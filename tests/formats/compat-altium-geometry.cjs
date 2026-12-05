@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const {nativeCAD,nativeRecords,nativeRoundTrip}=require("../support/native-cad.cjs");
 for(const name of ["board-shape","eco","revisions"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const A=Atrium, R=AtriumRevisions, F=AtriumFormat2, M=AtriumFormat2Model;
+const A=Waffle, R=WaffleRevisions, F=WaffleFormat2, M=WaffleFormat2Model;
 const fixture=()=>nativeCAD("source-geometry");
 const originalMetadata=()=>nativeCAD("source-metadata");
 const pcb=p=>p.documents.find(d=>d.kind==="pcb");
@@ -169,12 +169,12 @@ const time=new Date("2026-01-01T00:00:00Z");
   combined.sourceDrillPlots=drills.sourceDrillPlots;
   const raw=new TextEncoder().encode("RECORD=DrillDrawing|TOOL=4|DIAMETER=0.6");
   const provenance={version:1,files:[{name:"Drill legend.txt",bytes:raw,sha256:F.sha256(raw)}]};
-  AtriumTranslatorProvenance.separate(combined,provenance);
+  WaffleTranslatorProvenance.separate(combined,provenance);
   assert.equal(board.sourceRuleLayers,undefined); assert.equal(combined.sourceDrillPlots,undefined);
-  const store=AtriumImportSidecars.prepareSync([{scopeId:"synthetic-drill",documents:[board.id],names:[board.name],
+  const store=WaffleImportSidecars.prepareSync([{scopeId:"synthetic-drill",documents:[board.id],names:[board.name],
     report:{translator:"altium",kinds:["pcb"]},provenance}]);
-  const ref=store.refs[0], binding=AtriumImportSidecars.parse(store.files.get(ref.path),ref);
-  const restored=AtriumImportSidecars.restore(binding), projected=AtriumTranslatorProvenance.toLegacy(round(combined),restored.provenance);
+  const ref=store.refs[0], binding=WaffleImportSidecars.parse(store.files.get(ref.path),ref);
+  const restored=WaffleImportSidecars.restore(binding), projected=WaffleTranslatorProvenance.toLegacy(round(combined),restored.provenance);
   assert.deepEqual(pcb(projected).sourceRuleLayers,remappedBoard.sourceRuleLayers);
   assert.deepEqual(projected.sourceDrillPlots,drills.sourceDrillPlots);
 }

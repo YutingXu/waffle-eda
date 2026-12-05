@@ -1,15 +1,15 @@
 "use strict";
-// Output job sets (app/formats/output-jobs.js): format and validation, presets with
+// Output job sets (app/shell/project-io-staging/output-jobs.js): format and validation, presets with
 // board-house layouts, the headless runner, manifest checksums, DRC/ERC
 // thresholds, ZIP packaging, path safety and the asynchronous runner.
 require("../support/utc.cjs");   // job folders carry the local date of a fixed instant
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
-  "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const J = AtriumOutputJobs, Z = AtriumZip, date = new Date(Date.UTC(2026, 10, 18, 12, 0, 0));
+  "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const J = WaffleOutputJobs, Z = WaffleZip, date = new Date(Date.UTC(2026, 10, 18, 12, 0, 0));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
-const project = () => AtriumParts.example();
+const project = () => WaffleParts.example();
 // The sample passes DRC (tests/checks/sample-drc.cjs). flawed() puts U1's pin-1 dot back over pad 1's mask opening,
 // giving exactly one Silk To Solder Mask violation for the gate tests below.
 const flawed = () => { const p = project(); p.library.find(d => d.footprint?.name === "SOT-23-5").footprint.shapes.find(s => s.kind === "circle").x = -0.44; return p; };
@@ -65,7 +65,7 @@ assert.throws(() => J.normalise({name: "A", outputs: Array.from({length: 65}, ()
   assert.equal(J.list(p).length, 1, "saving a set with the same name replaces it");
   assert.equal(J.find(p, "MINE").outputs.length, 0, "names match without case");
   assert.equal(J.remove(p, "mine"), true); assert.ok(!("outputJobs" in p), "the key goes away with the last set");
-  assert.ok(Atrium.validate(JSON.parse(JSON.stringify({...p, outputJobs: [n]}))), "a project with job sets stays valid");
+  assert.ok(Waffle.validate(JSON.parse(JSON.stringify({...p, outputJobs: [n]}))), "a project with job sets stays valid");
 }
 
 // ---- Templates and path safety ------------------------------------------------
@@ -79,18 +79,18 @@ assert.deepEqual(presets.map(p => p.name), ["JLCPCB order", "PCBWay order", "Gen
 assert.deepEqual(J.presets({legacy: true}).slice(6).map(p => p.name), ["Full release", "Review pack"]);
 assert.equal(J.resolve(project(), "Full release").zip, true);
 for (const s of presets) assert.deepEqual(J.normalise(s).outputs.map(o => o.kind), s.outputs.map(o => o.kind));
-assert.equal(AtriumFabProfiles.outputLayout("jlcpcb-2l").vendor, "JLCPCB");
-assert.equal(AtriumFabProfiles.outputLayout("PCBWay").pnp.style, "altium");
+assert.equal(WaffleFabProfiles.outputLayout("jlcpcb-2l").vendor, "JLCPCB");
+assert.equal(WaffleFabProfiles.outputLayout("PCBWay").pnp.style, "altium");
 // The listed vendor orders write Gerbers the way the vendor's fab preset says (JLCPCB: no X2 attributes).
 for (const [name, vendor] of [["JLCPCB order", "JLCPCB"], ["PCBWay order", "PCBWay"]]) {
   const gerber = presets.find(p => p.name === name).outputs.find(o => o.kind === "gerber");
-  assert.equal(gerber.options.x2, AtriumFabProfiles.outputLayout(vendor).x2, name + " uses the vendor's X2 choice");
+  assert.equal(gerber.options.x2, WaffleFabProfiles.outputLayout(vendor).x2, name + " uses the vendor's X2 choice");
 }
-assert.equal(AtriumFabProfiles.outputLayout("oshpark-2l"), null);
+assert.equal(WaffleFabProfiles.outputLayout("oshpark-2l"), null);
 
 // Auxiliary films can contain artwork entirely owned by placed footprints.
 {
-  const F = AtriumFabOutputs, C = require("./gerber-compare.cjs");
+  const F = WaffleFabOutputs, C = require("./gerber-compare.cjs");
   const p = project(), pcb = p.documents.find(d => d.kind === "pcb");
   const top = pcb.items.find(i => i.ref === "C1"), bottom = pcb.items.find(i => i.ref === "U1");
   Object.assign(top, {x:5, y:4, angle:0});
@@ -169,7 +169,7 @@ assert.equal(AtriumFabProfiles.outputLayout("oshpark-2l"), null);
 // ---- Full release: one ZIP, every output kind --------------------------------
 {
   const p = project();
-  AtriumBOM.saveView(p, {name: "Purchasing", columns: ["comment", "quantity", "designator"], groupBy: ["comment"]});
+  WaffleBOM.saveView(p, {name: "Purchasing", columns: ["comment", "quantity", "designator"], groupBy: ["comment"]});
   const set = {...J.presets({legacy: true}).find(s => s.name === "Full release"), name: "Release", revision: "B2"};
   set.outputs = set.outputs.map(o => o.kind === "bom" && o.options.format === "xlsx" ? {...o, options: {...o.options, view: "Purchasing"}} : o);
   set.outputs = set.outputs.map(o => o.kind === "drc" ? {...o, options: {failOver: 5}} : o);
@@ -182,7 +182,7 @@ assert.equal(AtriumFabProfiles.outputLayout("oshpark-2l"), null);
     "BOM/Sensor interface-BOM.xlsx", "BOM/Sensor interface-BOM.csv", "3D/Sensor board.step", "IPC-2581/Sensor board.ipc2581.xml", "KiCad/Sensor board.kicad_pcb",
     "Reports/Sensor board DRC.html", "Reports/Sensor interface ERC.html", "README.txt", "SHA256SUMS"]) assert.ok(names.includes("Sensor interface-B2-2026-11-18/" + n), n + " in " + names.join());
   assert.ok(names.some(n => n.endsWith(".kicad_sch")), "schematic sheets exported");
-  assert.equal(r.outputs.find(o => o.kind === "pdf").status, "skipped", "PDF is skipped without AtriumPDF");
+  assert.equal(r.outputs.find(o => o.kind === "pdf").status, "skipped", "PDF is skipped without WafflePDF");
   assert.match(r.outputs.find(o => o.kind === "ipc2581").summary, /structural check passed/);
   assert.match(r.outputs.find(o => o.id === "bom").summary, /view Purchasing/);
   assert.equal(r.revision, "B2");
@@ -193,9 +193,9 @@ assert.equal(AtriumFabProfiles.outputLayout("oshpark-2l"), null);
 // ---- DRC waivers: the report and the gate leave waived violations out -------------
 {
   const p = flawed(), board = p.documents.find(d => d.kind === "pcb"), defs = new Map(p.library.map(d => [d.id, d]));
-  const found = AtriumRules.drc(board, defs, AtriumRules.stored(board, p) || AtriumRules.defaults(), {project: p}).violations;
+  const found = WaffleRules.drc(board, defs, WaffleRules.stored(board, p) || WaffleRules.defaults(), {project: p}).violations;
   assert.equal(found.length, 1, "the flawed board has one violation");
-  AtriumDRCWaivers.add(board, found[0], {note: "Pin-1 dot accepted by the fab"});
+  WaffleDRCWaivers.add(board, found[0], {note: "Pin-1 dot accepted by the fab"});
   const gate = {name: "Gate", folder: "", outputs: [{kind: "drc", options: {failOver: 0}}, {kind: "drc", id: "json", options: {failOver: 0, format: "json"}}]};
   const r = J.run(p, gate, {date}), [html, json] = r.files.map(f => text(f.data));
   assert.equal(r.report.ok, true, "a waived violation does not fail the 0-violation gate");
@@ -205,11 +205,11 @@ assert.equal(AtriumFabProfiles.outputLayout("oshpark-2l"), null);
   assert.deepEqual([j.total, j.violations.length, j.waived.length, j.waived[0].note], [0, 0, 1, "Pin-1 dot accepted by the fab"]);
   // Waivers v2: a measured violation's waiver holds while the value is no worse, so a nudge keeps it;
   // one held until-changed (every waiver made before v2) turns stale and stops hiding the violation.
-  const moved = () => board.items.find(i => i.id === AtriumDRCWaivers.list(board)[0].objects[0]);
-  const holds = AtriumDRCWaivers.list(board)[0].holds;
+  const moved = () => board.items.find(i => i.id === WaffleDRCWaivers.list(board)[0].objects[0]);
+  const holds = WaffleDRCWaivers.list(board)[0].holds;
   moved().x += 0.01;
   if (holds === "while-not-worse") assert.equal(J.run(p, gate, {date}).report.ok, true, "a nudge that is no worse keeps the waiver");
-  AtriumDRCWaivers.add(board, AtriumRules.drc(board, defs, AtriumRules.stored(board, p) || AtriumRules.defaults(), {project: p}).violations[0], {note: "again", holds: "until-changed"});
+  WaffleDRCWaivers.add(board, WaffleRules.drc(board, defs, WaffleRules.stored(board, p) || WaffleRules.defaults(), {project: p}).violations[0], {note: "again", holds: "until-changed"});
   moved().x += 0.01;
   assert.equal(J.run(p, gate, {date}).report.ok, false, "an until-changed waiver is stale after its object changed");
 }
@@ -248,19 +248,19 @@ assert.equal(AtriumFabProfiles.outputLayout("oshpark-2l"), null);
 // ---- Asynchronous runner with progress and an asynchronous PDF -----------------
 globalThis.__testDone = (async () => {
   const p = project(), events = [];
-  require("../../app/checks/diagnostics.js");
+  require("../../app/shell/problems-diagnostics/diagnostics.js");
   const one = {name:"Synthetic",outputs:[{kind:"readme"}]}, original = J.run(p, one, {date});
-  const recording = AtriumDiagnostics.startPerformance();
+  const recording = WaffleDiagnostics.startPerformance();
   try {
     assert.deepEqual(J.run(p, one, {date}).files, original.files);
     const cancelled = await J.runAsync(p, one, {date, settle:false, signal:{aborted:true}});
     assert.equal(cancelled.report.ok,false);
     assert.throws(()=>J.run(p,"missing synthetic job"),/There is no output job/);
-    const rows = AtriumDiagnostics.performanceSnapshot().rows;
+    const rows = WaffleDiagnostics.performanceSnapshot().rows;
     assert.deepEqual(rows.map(({component,operation,counts})=>[component,operation,counts.completed,counts.cancelled,counts.failed]),
       [["manufacturing","build",1,1,1]]);
   } finally {recording.stop();}
-  globalThis.AtriumPDF = {build: async (proj, o) => ({name: proj.name + ".pdf", data: new Uint8Array([37, 80, 68, 70, 45]), board: o.board})};
+  globalThis.WafflePDF = {build: async (proj, o) => ({name: proj.name + ".pdf", data: new Uint8Array([37, 80, 68, 70, 45]), board: o.board})};
   try {
     const set = {name: "Review", folder: "{job}", outputs: [{kind: "pdf"}, {kind: "assembly"}, {kind: "readme"}]};
     const sync = J.run(p, set, {date}).report.outputs[0];
@@ -270,13 +270,13 @@ globalThis.__testDone = (async () => {
     assert.equal(out.report.ok, true);
     assert.deepEqual(out.files.map(f => f.name), ["Review/PDF/Sensor interface.pdf", "Review/Assembly/Sensor-interface-Assembly-Top.svg", "Review/README.txt", "Review/SHA256SUMS"]);
     assert.ok(text(out.files[3].data).includes(J.sha256(new Uint8Array([37, 80, 68, 70, 45])) + "  PDF/Sensor interface.pdf"));
-  } finally { delete globalThis.AtriumPDF; }
+  } finally { delete globalThis.WafflePDF; }
   // Consecutive requests share only the matching panel geometry, even within a variant.
   const panels = project(), board = panels.documents.find(d => d.kind === "pcb");
-  const first = AtriumPanel.create(panels,{board:board.id,rows:1,cols:1});
-  const second = AtriumPanel.create(panels,{board:board.id,rows:1,cols:2,name:"Two-up"});
+  const first = WafflePanel.create(panels,{board:board.id,rows:1,cols:1});
+  const second = WafflePanel.create(panels,{board:board.id,rows:1,cols:2,name:"Two-up"});
   panels.documents.push(first,second);
-  const variant = AtriumVariants.create(panels,{name:"Assembly alternate"}).id;
+  const variant = WaffleVariants.create(panels,{name:"Assembly alternate"}).id;
   const films = {name:"Dated panels", outputs:[{kind:"gerber",options:{variant,drill:false,readme:false}}, {kind:"ipc2581",options:{variant}}]};
   const session = J.session(panels, films, {panel:first.id,date});
   const filesOf = async job => (await Promise.all(job.set.outputs.map(out => job.generate(out)))).flatMap(result => result.files);
@@ -300,10 +300,31 @@ globalThis.__testDone = (async () => {
   assert.ok(ms < 5000, "dense job took " + ms + " ms");
   // The real PDF path: print.js through the editor's renderer, synchronous and headless.
   for (const m of ["sch-appearance", "canvas", "path-record", "pdf", "print"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const pdfFields = new Map(J.KINDS.pdf.fields.map(f => [f[0], f]));
+  for (const [key, label] of [["viewerLayers", "Viewer layers"], ["properties", "Part property notes"], ["searchable", "Searchable text"]]) {
+    const f = pdfFields.get(key);
+    assert.ok(f, "KINDS.pdf.fields includes " + key);
+    assert.equal(f[1], label);
+    assert.equal(f[2], "bool");
+    assert.equal(f[3], true);
+  }
   const pdf = J.run(project(), {name: "P", folder: "", outputs: [{kind: "pdf", options: {paper: "A3", name: "{project}-{rev}"}}]}, {date});
   assert.equal(pdf.report.outputs[0].status === "ok" || pdf.report.outputs[0].status === "warning", true, JSON.stringify(pdf.report.outputs[0]));
   assert.equal(pdf.files[0].name, "PDF/Sensor interface-1.pdf");
   assert.equal(text(pdf.files[0].data.subarray(0, 8)), "%PDF-1.4");
+  const rawPdf = d => new TextDecoder("latin1").decode(d);
+  const smartOn = J.run(project(), {name: "SmartOn", folder: "", outputs: [{kind: "pdf", options: {compress: false, attachments: false}}]}, {date});
+  assert.equal(smartOn.report.outputs[0].status, "ok");
+  const smartOnText = rawPdf(smartOn.files[0].data);
+  assert.ok(smartOnText.includes("/OCProperties"), "default pdf output job emits viewer layers");
+  assert.ok(smartOnText.includes("/Subtype /Text"), "default pdf output job emits part property notes");
+  assert.match(smartOnText, /3 Tr/, "default pdf output job emits searchable text");
+  const smartOff = J.run(project(), {name: "SmartOff", folder: "", outputs: [{kind: "pdf", options: {compress: false, attachments: false, viewerLayers: false, properties: false, searchable: false}}]}, {date});
+  assert.equal(smartOff.report.outputs[0].status, "ok");
+  const smartOffText = rawPdf(smartOff.files[0].data);
+  assert.ok(!smartOffText.includes("/OCProperties"), "viewerLayers: false suppresses /OCProperties in pdf output job");
+  assert.ok(!smartOffText.includes("/Subtype /Text"), "properties: false suppresses /Subtype /Text in pdf output job");
+  assert.ok(!/3 Tr/.test(smartOffText), "searchable: false suppresses 3 Tr in pdf output job");
   const pagesProject = project(), sheet = pagesProject.documents.find(d=>d.kind==="schematic");
   sheet.sheet={infinite:true};
   sheet.items=["First","Second"].map((text,k)=>({id:"frame"+k,kind:"textframe",role:"frame",text,x:-350+450*k,y:0,w:100,h:70}));
@@ -313,7 +334,7 @@ globalThis.__testDone = (async () => {
     J.save(pagesProject,set);
     const restored=JSON.parse(JSON.stringify(pagesProject)), saved=J.find(restored,"Pages");
     assert.equal(saved.outputs[0].options.infiniteLayout,layout);
-    const out=J.run(restored,"Pages",{date}), expected=AtriumPrint.build(restored,{...options,date,title:restored.name});
+    const out=J.run(restored,"Pages",{date}), expected=WafflePrint.build(restored,{...options,date,title:restored.name});
     assert.equal(out.report.outputs[0].status,"ok");
     assert.deepEqual(out.files[0].data,expected.bytes());
   }

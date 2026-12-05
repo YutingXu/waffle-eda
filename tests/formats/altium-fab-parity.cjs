@@ -8,7 +8,7 @@
 // 21.5.1 generated for that board (the upstream RevA release; altium-outputs-reva/, unmodified).
 //
 // Two import scenarios, both on every layer, drill and outline:
-//   altium-rules  the "Use the board's rules" answer (AtriumImportRules.apply, MCP import_design
+//   altium-rules  the "Use the board's rules" answer (WaffleImportRules.apply, MCP import_design
 //                 source_rules:"use"): the converted rules drive mask and paste expansion, and
 //                 Altium's stored pour fill is kept (it was poured under those rules).
 //   as-imported   "Keep Waffle defaults": the 41 Altium rule records stay source records, so mask
@@ -22,14 +22,14 @@
 // Run: scripts/test-jsc.sh altium-fab-parity    (or node tests/formats/altium-fab-parity.cjs)
 //      jsc tests/jsc-shim.js -- $PWD/tests/altium-fab-parity.cjs --print   for the per-layer table.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 // The modules the editor has loaded when File › Fabrication Outputs runs on an imported board.
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance", "pcb-pours", "pcb-appearance", "zip", "vectorize",
   "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "query", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import",
   "io", "connectivity", "bom", "import-rules", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const C = require("./gerber-compare.cjs");
-const A = Atrium, F = AtriumFabOutputs, PCB = AtriumPCBAppearance;
+const A = Waffle, F = WaffleFabOutputs, PCB = WafflePCBAppearance;
 const FIX = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), REF = path.join(FIX, "altium-outputs-reva");
 const PRINT = process.argv.includes("--print");
 const started = Date.now();
@@ -48,7 +48,7 @@ const REFERENCE = {
   "PiDP11IOExpander.TXT": "e7fdf2a0145b4dd0e9934acdce2243598859c880f061b3edada198c8fc3e8e7e",
   "PiDP11IOExpander.DRR": "db70a097230326961091cfbd34f4bad7eeab8c5b29b309a1d0b525aa561a8b2e",
   "PiDP11IOExpander.EXTREP": "7f5746e970c25568e6281a95997700f47b1c014853f7f4e801d859189531e35e"};
-for (const [name, sha] of Object.entries(REFERENCE)) assert.equal(AtriumSourceFile.sha256(new Uint8Array(fs.readFileSync(path.join(REF, name)))), sha, name + " is the unmodified Altium output");
+for (const [name, sha] of Object.entries(REFERENCE)) assert.equal(WaffleSourceFile.sha256(new Uint8Array(fs.readFileSync(path.join(REF, name)))), sha, name + " is the unmodified Altium output");
 const refText = ext => fs.readFileSync(path.join(REF, "PiDP11IOExpander." + ext), "utf8");
 // Layer mapping: Altium's own extension report (EXTREP) against Waffle's file names and X2 file functions.
 const EXTREP = refText("EXTREP");
@@ -67,14 +67,14 @@ for (const L of LAYERS) assert.ok(new RegExp("^\\." + L.ext + "\\s+" + L.altium 
 // ---------------------------------------------------------------- import (File › Import › Altium) and generate
 const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
 function importProject() {
-  const read = FILES.map(name => AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))));
+  const read = FILES.map(name => WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))));
   const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = []; p.importNotes = [];
   for (const r of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); p.importNotes.push(...(r.notes || [])); }
   // As the editor does (editor.js importFiles; MCP headless.js importDesign): the PrjPcb's
   // [ParameterN] values become project parameters, which board special strings read.
   const manifest = read.find(r => r.manifest)?.manifest;
   if (manifest?.parameters) p.parameters = {...manifest.parameters};
-  AtriumImportLink.reconcile(p, p.documents);
+  WaffleImportLink.reconcile(p, p.documents);
   A.validate(p);
   return {p, pcb: p.documents.find(d => d.kind === "pcb")};
 }
@@ -82,7 +82,7 @@ const DATE = new Date(Date.UTC(2026, 5, 15, 12));
 function generate(scenario) {
   const {p, pcb} = importProject(), defs = new Map(p.library.map(d => [d.id, d]));
   let applied = null;
-  if (scenario === "altium-rules") applied = AtriumImportRules.apply(pcb, p, defs);
+  if (scenario === "altium-rules") applied = WaffleImportRules.apply(pcb, p, defs);
   const out = F.build(p, pcb.id, {date: DATE});
   return {p, pcb, defs, out, applied, file: suffix => out.files.find(f => f.name.endsWith(suffix))?.content ?? null};
 }
@@ -91,7 +91,7 @@ function generate(scenario) {
 // so silkscreen is compared with and without text. Glyph shapes of Altium's stroke font are
 // not Waffle's, so text is quantified on its own.
 function textBoxes(model, layer, margin = .3) {
-  const boxes = [], T = AtriumPCBText;
+  const boxes = [], T = WafflePCBText;
   const add = (s, frame) => {
     if (!s.text) return;
     const t = T.toPrimitives(s, {frame, layer});
@@ -220,9 +220,9 @@ const rules = compareScenario("altium-rules"), asImported = compareScenario("as-
 for (const name of ["sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
   "import-sidecars", "import-reports", "revisions", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 function checkNativeCopper(source, edit) {
-  const M = AtriumFormat2Model, C = AtriumFormat2, P = AtriumPolygonPour;
+  const M = WaffleFormat2Model, C = WaffleFormat2, P = WafflePolygonPour;
   const input = A.clone(source.p);
-  if (edit) AtriumRevisions.freeze(input, {letter:"A", date:"2026-06-15", time:DATE.getTime()});
+  if (edit) WaffleRevisions.freeze(input, {letter:"A", date:"2026-06-15", time:DATE.getTime()});
   const native = M.fromEditor(input), root = M.parse(C.serialize(native.manifest));
   const files = new Map(native.files.map(m => [m.path, m.file]));
   function reopen(manifest, membersByPath = files) {
@@ -262,7 +262,7 @@ function checkNativeCopper(source, edit) {
   assert.deepEqual(regions(frozenCopper.regions), original);
 
   // Exercise the same editor journal and import-report action used by Discard and Undo.
-  const R = AtriumImportReports, S = AtriumImportSidecars, U = AtriumUndoStore;
+  const R = WaffleImportReports, S = WaffleImportSidecars, U = WaffleUndoStore;
   const session = {}, history = [], future = [];
   U.reset();
   const mark = () => U.mark(project, {current:board.id, imports:R.capture()});

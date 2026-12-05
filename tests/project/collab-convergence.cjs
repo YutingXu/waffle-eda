@@ -1,18 +1,18 @@
 "use strict";
-// Randomised convergence of the live-session CRDT (app/project/collab-crdt.js) along the paths the
+// Randomised convergence of the live-session CRDT (app/kernel/collab/collab-crdt.js) along the paths the
 // session uses, which tests/project/collab-crdt.cjs (three replicas, full diff(next) commits on
 // replica projections) leaves out:
 //   * each replica edits an editor project in place, which incoming edits patch (preparePatch), as
 //     collab-presence.js does;
 //   * in-place item edits commit with scoped `updates` ({doc, before, after}, the shape
-//     AtriumUndoStore.itemEdits returns), structural edits with the full diff, mixed at random; the
+//     WaffleUndoStore.itemEdits returns), structural edits with the full diff, mixed at random; the
 //     first replica publishes everything from the real Undo journal (itemEdits {updates, structure}),
 //     so scoped structural commits, the incremental view and its verification are exercised;
 //   * block pastes and deletes, personal undo and redo, random delivery order and duplicates;
 //   * replicas drop off (their messages are lost) and catch up on return from a peer with since(vv),
 //     or snapshot + merge when the log was trimmed (trim() runs at random, as the heartbeat does).
 // Afterwards every replica holds the same project, each editor project equals its replica's, and
-// Atrium.validate accepts it. Seeded and reproducible:
+// Waffle.validate accepts it. Seeded and reproducible:
 //   node tests/project/collab-convergence.cjs                       # the fixed seeds below
 //   node tests/project/collab-convergence.cjs --seeds 1-200 --steps 400 --replicas 4
 //   node tests/project/collab-convergence.cjs --seeds 17 --verbose  # one seed, with a trace
@@ -25,11 +25,11 @@
 // that no edit is ever lost: when a guest catches the host up, its own edits are always still in its
 // log, and at the end the host holds every edit every guest made.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/formats/format-2-codec.js");
-require("../../app/history/undo-store.js");
-require("../../app/project/collab-crdt.js");
-const A = globalThis.Atrium, C = globalThis.AtriumCollabCRDT, U = globalThis.AtriumUndoStore;
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/format2/format-2-codec.js");
+require("../../app/kernel/transactions/undo-store.js");
+require("../../app/kernel/collab/collab-crdt.js");
+const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, U = globalThis.WaffleUndoStore;
 
 const argv = process.argv.slice(2), arg = (name, d) => { const i = argv.indexOf("--" + name); return i >= 0 ? argv[i + 1] : d; };
 const seedSpec = arg("seeds", process.env.CONVERGENCE_SEEDS || "3,11,29,58,404,1009");
@@ -137,7 +137,7 @@ function run(seed, mode = "crdt") {
   const H = R[0];   // session mode: the host
   const counts = {}, trace = [], all = [];
   const note = (k) => { counts[k] = (counts[k] || 0) + 1; };
-  // The first replica publishes as the session does: from the Undo journal (AtriumUndoStore.itemEdits),
+  // The first replica publishes as the session does: from the Undo journal (WaffleUndoStore.itemEdits),
   // in-place and structural edits scoped ({updates, structure}), the rest with the full diff, and
   // every patch it receives recorded in the journal before the next range (rememberCursor). In
   // session mode, on odd seeds that replica is a guest: its journal-published pastes, deletes and

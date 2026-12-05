@@ -282,17 +282,17 @@ const done = (async () => {
   require(appFile("variants.js")); require(appFile("bom.js"));
   require(appFile("atrium-api.js")); require(appFile("extension-host-worker.js")); require(appFile("extensions.js"));
   require(appFile("extensions/manifests.js"));
-  const E = AtriumExtensions;
+  const E = WaffleExtensions;
   const {realmWorker} = require("../extensions/extension-realm.js");
   // The sample design as an RC low-pass (R1 10 kΩ, C1 10 nF) driving a follower (U1) and R2 to VOUT.
-  let project = AtriumParts.example();
+  let project = WaffleParts.example();
   const sheet = project.documents.find(d => d.kind === "schematic"), part = r => sheet.items.find(i => i.ref === r);
   part("J1").parameters = {"Spice.Prefix": "V", "Spice.Pins": "2 3", DC: "0", AC: "1", PULSE: "0 1 0 1n 1n 1 2"};
   part("U1").parameters = {Spice: "OPAMP"};
   let current = project.documents.find(d => d.kind === "pcb").id, selection = new Set(); // a board is active: parts are read per sheet
   const exported = [], renderers = new Set(), reviews = [];
   let revision = 0, accept = true;
-  globalThis.AtriumNavHost = {addRenderer(f) { renderers.add(f); return () => renderers.delete(f); }, invalidate() {}};
+  globalThis.WaffleNavHost = {addRenderer(f) { renderers.add(f); return () => renderers.delete(f); }, invalidate() {}};
   const host = {project: () => project, documentId: () => current, revision: () => revision, selection: () => selection,
     select(ids) { selection = new Set(ids); E.notify("selectionChanged"); }, edit(fn) { fn(); revision++; E.notify("documentChanged"); },
     info() {}, activate(id) { current = id; }, locate() {}, exportFile: (name, text) => { exported.push({name, text}); return true; }};
@@ -333,7 +333,7 @@ const done = (async () => {
   assert.match(texts(), /Variant: base design · 7 simulated parts|Variant: base design · \d+ simulated parts/);
   current = sheet.id;
   // Probe a wire on the sheet: its net becomes a probe.
-  const conn = AtriumAPI.headless(project, {extension: {id: "t", permissions: AtriumAPI.SCRIPT_PERMISSIONS}}).api.query.connectivity({doc: sheet.id});
+  const conn = WaffleAPI.headless(project, {extension: {id: "t", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api.query.connectivity({doc: sheet.id});
   const wire = Object.entries(conn.byWire).find(([, n]) => n === "FILTER")[0];
   host.select([wire, part("R2").id]);
   const nets = await E.execute("spice.probeSelection");
@@ -343,9 +343,15 @@ const done = (async () => {
   await E.execute("spice.run", {tstop: "500u", tstep: "2u", method: "trap"});
   let plots = find("plot");
   assert.equal(plots.length, 1);
-  assert.deepEqual(plots[0].series.map(s => s.name).sort(), ["FILTER", "VOUT", "cursor A", "cursor B"]);
+  assert.equal(plots[0].size, "large");
+  assert.equal(plots[0].zoomCommand, "spice.zoom");
+  assert.equal(plots[0].cursorCommand, "spice.cursor");
+  assert.deepEqual(plots[0].xRange.map(x => Math.round(x * 1e3) / 1e3), [0, 500]);
+  assert.deepEqual(plots[0].series.map(s => s.name).sort(), ["FILTER", "VOUT"]);
+  assert.deepEqual(plots[0].vlines.map(c => c.label), ["A", "B"]);
   assert.equal(plots[0].xLabel, "Time (µs)");
   assert.ok(plots[0].series.every(s => s.x.length <= 1200), "decimated");
+  assert.match(texts(), /Drag across the plot to zoom, Ctrl\/⌘\+wheel zooms, double-click fits\. Click places cursor A, Shift\+click cursor B\./);
   const cursorRows = () => find("table").find(t => t.columns[0].title === "Cursor").rows;
   await E.execute("spice.cursors", {a: "100", b: "300", lo: "0", hi: "500"});
   const rowsC = cursorRows();
@@ -359,12 +365,57 @@ const done = (async () => {
   assert.ok(find("plot")[0].series[0].x[0] >= 95, "zoomed to the cursors");
   await E.execute("spice.view", "fit");
   assert.ok(find("plot")[0].series[0].x[0] <= 0.001);
-  // AC: magnitude and phase plots on a log axis.
+  // Declarative zoom & cursors on TRAN: drag zoom, wheel zoom, fit, click/Shift+click, a===b guard, prefix switch & re-run reset.
+  const zTran = await E.execute("spice.zoom", {x0: 80, x1: 240});
+  assert.ok(Math.abs(zTran.lo - 80e-6) < 1e-12 && Math.abs(zTran.hi - 240e-6) < 1e-12);
+  assert.deepEqual(find("plot")[0].xRange.map(x => Math.round(x * 1e3) / 1e3), [80, 240]);
+  await E.execute("spice.cursor", {x: 100, cursor: "a"});
+  await E.execute("spice.cursor", {x: 200, cursor: "b"});
+  assert.deepEqual(find("plot")[0].vlines.map(c => [c.label, Math.round(c.x)]), [["A", 100], ["B", 200]]);
+  assert.equal(cursorRows()[0].a, "100 µs");
+  assert.equal(cursorRows()[0].b, "200 µs");
+  assert.equal(cursorRows()[0].d, "100 µs");
+  assert.equal(cursorRows().find(r => r.sig === "1/Δ").d, "10 kHz");
+  // When cursor A === cursor B, 1/Δ renders "—" instead of "Infinity".
+  await E.execute("spice.cursor", {x: 100, cursor: "b"});
+  assert.equal(cursorRows().find(r => r.sig === "1/Δ").d, "—");
+  // Wheel zoom clamps to full range and respects min span.
+  await E.execute("spice.zoom", {x0: -50, x1: 600, wheel: true});
+  assert.deepEqual(find("plot")[0].xRange.map(x => Math.round(x * 1e3) / 1e3), [0, 500]);
+  await E.execute("spice.zoom", {x0: 100, x1: 100 + 1e-9});
+  assert.deepEqual(find("plot")[0].xRange.map(x => Math.round(x * 1e3) / 1e3), [0, 500], "sub-min-span zoom ignored");
+  // Dynamic xUnit prefix switch (ms <-> µs) and re-run zoom reset.
+  await E.execute("spice.run", {tstop: "5m", tstep: "20u", method: "trap"});
+  assert.equal(find("plot")[0].xLabel, "Time (ms)");
+  assert.deepEqual(find("plot")[0].xRange.map(x => Math.round(x * 1e3) / 1e3), [0, 5]);
+  await E.execute("spice.zoom", {x0: 0, x1: 0.5});
+  assert.equal(find("plot")[0].xLabel, "Time (µs)", "zooming from 5 ms to 0.5 ms switches unit prefix to µs");
+  assert.deepEqual(find("plot")[0].xRange.map(x => Math.round(x * 1e3) / 1e3), [0, 500]);
+  await E.execute("spice.cursor", {x: 250, cursor: "a"});
+  assert.equal(cursorRows()[0].a, "250 µs", "cursor uses current µs display unit after prefix switch");
+  await E.execute("spice.run", {tstop: "5m", tstep: "20u", method: "trap"});
+  assert.equal(find("plot")[0].xLabel, "Time (ms)", "re-running resets zoom to full range");
+  assert.deepEqual(find("plot")[0].xRange.map(x => Math.round(x * 1e3) / 1e3), [0, 5]);
+  // AC: magnitude and phase plots on a log axis share zoom & cursors.
   await E.execute("spice.analysis", "ac");
+  assert.equal(await E.execute("spice.zoom", {fit: true}), null, "switching analysis clears st.view");
   await E.execute("spice.run", {sweep: "dec", points: 20, fstart: "10", fstop: "1meg"});
   plots = find("plot");
-  assert.deepEqual(plots.map(p => p.title), ["Magnitude", "Phase"]); assert.ok(plots.every(p => p.xLog));
-  // Operating point and DC sweep.
+  assert.deepEqual(plots.map(p => p.title), ["Magnitude", "Phase"]);
+  assert.ok(plots.every(p => p.xLog && p.size === "large" && p.zoomCommand === "spice.zoom" && p.cursorCommand === "spice.cursor"));
+  assert.ok(plots.every(p => p.series.length === 2 && p.vlines.length === 2));
+  await E.execute("spice.zoom", {x0: 100, x1: 10000});
+  plots = find("plot");
+  assert.ok(plots.every(p => Math.abs(p.xRange[0] - 100) < 1e-6 && Math.abs(p.xRange[1] - 10000) < 1e-6), "both Magnitude and Phase zoom together on log-X");
+  await E.execute("spice.cursor", {x: fc, cursor: "a"});
+  await E.execute("spice.cursor", {x: fc * 10, cursor: "b"});
+  plots = find("plot");
+  assert.ok(plots.every(p => Math.abs(p.vlines[0].x - fc) < 1e-3 && Math.abs(p.vlines[1].x - fc * 10) < 1e-2));
+  near("AC cursor A Mag at fc", parseFloat(cursorRows().find(r => r.sig === "VOUT").a), -10 * Math.log10(2), 2e-2);
+  near("AC cursor A Phase at fc", parseFloat(cursorRows().find(r => r.sig === "VOUT ∠").a), -45, 2e-2);
+  await E.execute("spice.zoom", {fit: true});
+  assert.ok(find("plot").every(p => Math.abs(p.xRange[0] - 10) < 1e-6 && Math.abs(p.xRange[1] - 1e6) < 1e-3));
+  // Operating point and DC sweep (including negative & descending sweep).
   await E.execute("spice.analysis", "op");
   await E.execute("spice.run");
   assert.ok(!find("table").some(t => t.columns[1]?.title === "Voltage"), "voltages appear on the schematic");
@@ -373,6 +424,16 @@ const done = (async () => {
   for (const renderer of renderers) renderer(sheet)?.overlay(ctx, {scale: 4, dpr: 1, width: 3000, height: 3000, worldToScreen: p => [p[0]*4+500,p[1]*4+500]});
   assert.ok(ink.some(([v]) => /^VIN\s+0 V$/.test(v)), "operating point voltage drawn at a pin");
   await E.execute("spice.analysis", "dc");
+  await E.execute("spice.run", {source: "VJ1", start: "5", stop: "-5", step: "0.5"});
+  plots = find("plot");
+  assert.deepEqual(plots[0].xRange, [-5, 5], "negative descending DC sweep keeps full [-5, 5] range");
+  await E.execute("spice.zoom", {x0: -3.2, x1: -0.8});
+  plots = find("plot");
+  assert.deepEqual(plots[0].xRange.map(x => Math.round(x * 10) / 10), [-3.2, -0.8], "negative DC zoom is not clamped at 0");
+  const dxs = plots[0].series[0].x;
+  assert.ok(dxs[0] >= -0.8 && dxs[dxs.length - 1] <= -3.2, "decimate retains both boundary neighbors on descending DC sweep: " + dxs[0] + "…" + dxs[dxs.length - 1]);
+  await E.execute("spice.cursor", {x: -2, cursor: "a"});
+  near("negative DC sweep cursor A VOUT at -2 V", S.num(cursorRows().find(r => r.sig === "VOUT").a.replace(/\s/g, "").replace(/V$/, "")), -2, 1e-3);
   await E.execute("spice.run", {source: "VJ1", start: "0", stop: "2", step: "0.5"});
   assert.equal(find("plot")[0].title, "DC sweep");
   near("DC sweep VOUT at 0.5 V", S.num(cursorRows().find(r => r.sig === "VOUT").a.replace(/\s/g, "").replace(/V$/, "")), 0.5, 1e-3);
@@ -414,6 +475,7 @@ const done = (async () => {
   assert.ok(pre.measures.some(m => m.key === "GBW" && m.ok) && pre.measures.some(m => m.key === "SR" && m.ok));
   assert.ok(find("table").some(t => t.rows.some(r => r.k === "Gain-bandwidth" && r.src === "[datasheet p.5]")), "source chips"); assert.match(texts(), /Not modelled: THD/);
   assert.ok(find("plot").length >= 2, "bench plots");
+  assert.ok(find("plot").every(p => !p.zoomCommand && !p.cursorCommand), "bench preview plots stay static");
   const saved = await E.execute("spice.wizardSave");
   assert.equal(saved.rung, "Fitted");
   assert.equal(part("U1").sim.params.GBW.v, "2 MHz");
@@ -439,16 +501,16 @@ const done = (async () => {
   assert.ok(nodes < 2000, nodes + " nodes with the coverage report");
   void sim;
 
-  // A real placeholder (app/library/placeholder-parts.js through generic-parts.js, not a synthetic def): the
+  // A real placeholder (app/packages/library/placeholder-parts.js through generic-parts.js, not a synthetic def): the
   // extension reads its pin functions from the JSON netlist and orders the op-amp template's
   // nodes by them; the netlist names the placeholder as the model's source.
   for (const m of ["component-families", "library-store", "library-panel", "footprint-wizard", "symbol-wizard", "generic-parts", "placeholder-parts"]) require(appFile(m + ".js"));
   {
-    const {def, part: ph} = AtriumGenericParts.place(project, sheet, [203.2, 152.4], {family: "opamp", params: {units: 1}, package: "SOT-23-5", designator: "U9"});
+    const {def, part: ph} = WaffleGenericParts.place(project, sheet, [203.2, 152.4], {family: "opamp", params: {units: 1}, package: "SOT-23-5", designator: "U9"});
     assert.equal(def.generic.role, "placeholder");
     const fnPin = fn => def.symbol.pins.find(q => q.fn === fn);
-    const at = fn => Atrium.pins(ph, def, "schematic").find(q => String(q.number) === String(fnPin(fn).number)).at;
-    const label = (p, text) => sheet.items.push({id: Atrium.id(), kind: "wire", points: [p, [p[0] - 5.08, p[1]]]}, {id: Atrium.id(), kind: "netlabel", text, x: p[0] - 5.08, y: p[1]});
+    const at = fn => Waffle.pins(ph, def, "schematic").find(q => String(q.number) === String(fnPin(fn).number)).at;
+    const label = (p, text) => sheet.items.push({id: Waffle.id(), kind: "wire", points: [p, [p[0] - 5.08, p[1]]]}, {id: Waffle.id(), kind: "netlabel", text, x: p[0] - 5.08, y: p[1]});
     label(at("IN+"), "PH_IN"); label(at("IN-"), "PH_OUT"); label(at("OUT"), "PH_OUT"); label(at("V+"), "PH_VCC"); label(at("V-"), "GND");
     exported.length = 0;
     await E.execute("spice.exportNetlist");
@@ -488,7 +550,7 @@ const done = (async () => {
       u.parameters = {Spice: "BUFFER", "Spice.Lib": ".subckt BUFFER OUT PLUS MINUS|Ebuf OUT 0 PLUS MINUS 2|.ends BUFFER",
         "Spice.Pins": "1 3 4"};
     });
-    const pins = () => AtriumAPI.headless(project, {extension: {id: "test", permissions: AtriumAPI.SCRIPT_PERMISSIONS}}).api
+    const pins = () => WaffleAPI.headless(project, {extension: {id: "test", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api
       .project.netlist({format: "json"}).components.find(c => c.ref === "U1").pins;
     assert.deepEqual(pins().filter(pin => pin.name === "OUT").map(pin => [pin.number, pin.net]), [["1", "BUF"], ["4", "BUF"]]);
     await E.execute("spice.analysis", "op");

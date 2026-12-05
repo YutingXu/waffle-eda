@@ -5,7 +5,7 @@ const fs = require("node:fs"),
   assert = require("node:assert/strict");
 const root = path.resolve(process.argv[2] || path.join(__dirname, "../.."));
 const {appFileFrom} = require("../support/app-source-paths.cjs");
-for (const n of ["model", "vendor/stix-two-math", "math-font", "math-tex", "math", "path-record", "pdf", "print"])
+for (const n of ["model", "shared/pdf-fonts/vendor/stix-two-math", "math-font", "math-tex", "math", "path-record", "pdf", "print"])
   require(appFileFrom(path.join(root, "app"), n + ".js"));
 const rows = fs
   .readFileSync(path.join(__dirname, "../fixtures/math/electronics.tsv"), "utf8")
@@ -13,7 +13,7 @@ const rows = fs
   .split("\n")
   .slice(1)
   .map(r => r.split("\t")[4]);
-const p = Atrium.project("Equation notebook", []),
+const p = Waffle.project("Equation notebook", []),
   doc = p.documents[0];
 p.documents = [doc];
 doc.name = p.name;
@@ -24,8 +24,8 @@ const cpuStart = process.cpuUsage?.();
 for (let i = 0; i < 500; i++) {
   const tex = "a_{" + i + "}=" + rows[i % rows.length],
     size = 2.5,
-    l = AtriumMath.layout(tex, { display: true }),
-    { w, h } = AtriumMath.noteDimensions(l, size);
+    l = WaffleMath.layout(tex, { display: true }),
+    { w, h } = WaffleMath.noteDimensions(l, size);
   assert.equal(l.errors.length, 0, tex);
   assert.ok(Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0, tex);
   doc.items.push({
@@ -45,9 +45,9 @@ const coldCpu = cpuStart && process.cpuUsage(cpuStart);
 
 // The vector recorder accepts the editor's draw calls even in a shell without a raster canvas.
 function recordSheet(dx = 0, dy = 0) {
-  const recorder = AtriumPDF.recorder(1370, 860);
+  const recorder = WafflePDF.recorder(1370, 860);
   recorder.ctx.translate(dx, dy);
-  for (const item of doc.items) AtriumMath.drawItem(recorder.ctx, item, "#222");
+  for (const item of doc.items) WaffleMath.drawItem(recorder.ctx, item, "#222");
   return recorder.list;
 }
 const original = recordSheet();
@@ -98,21 +98,20 @@ async function browserPan() {
   const { pathToFileURL } = require("node:url");
   for (const module of ["source-file","format-2-codec","format-2-units","format-2-values","format-2-model","import-sidecars","zip"])
     require(appFileFrom(path.join(root,"app"),module+".js"));
-  const native=AtriumFormat2Model.fromEditor(p,{manifestPath:"Equations.waffle"});
-  const members=native.files.map(row=>({name:row.path,data:AtriumFormat2.serialize(row.file)}));
-  members.push({name:AtriumImportSidecars.IGNORE,data:AtriumImportSidecars.ignoreText});
-  const archive=AtriumZip.create(members);
+  const native=WaffleFormat2Model.fromEditor(p,{manifestPath:"Equations.waffle"});
+  const members=native.files.map(row=>({name:row.path,data:WaffleFormat2.serialize(row.file)}));
+  members.push({name:WaffleImportSidecars.IGNORE,data:WaffleImportSidecars.ignoreText});
+  const archive=WaffleZip.create(members);
   const browser = await chromium.launch({ channel: "chrome" }),
     page = await browser.newPage({ viewport: { width: 1370, height: 860 } });
   try {
-    await require("../fixtures/notebook-labs.cjs").profile(page);
     await page.addInitScript(() => {
       const measure = (window.mathPaints = { seen: [], draws: 0, cold: 0 });
-      for (const key of ["AtriumCanvas", "AtriumMath"])
+      for (const key of ["WaffleCanvas", "WaffleMath"])
         Object.defineProperty(window, key, {
           configurable: true,
           set(module) {
-            if (key === "AtriumMath") {
+            if (key === "WaffleMath") {
               const draw = module.drawItem;
               module = {
                 ...module,
@@ -133,7 +132,7 @@ async function browserPan() {
                   if (doc.name === "Equation notebook") {
                     const observation = {
                       ms: performance.now() - started,
-                      loaded: !!window.AtriumMath,
+                      loaded: !!window.WaffleMath,
                       objects: measure.draws - before
                     };
                     if (measure.seen.length < 120) measure.seen.push(observation);
@@ -148,8 +147,8 @@ async function browserPan() {
         });
     });
     await page.goto(pathToFileURL(path.join(root, "app/index.html")).href);
-    await page.waitForFunction(() => window.AtriumStartPage?.isOpen());
-    assert.equal(await page.evaluate(() => !!window.AtriumMath), false);
+    await page.waitForFunction(() => window.WaffleStartPage?.isOpen());
+    assert.equal(await page.evaluate(() => !!window.WaffleMath), false);
     await page
       .locator("#file-input")
       .setInputFiles({
@@ -159,17 +158,17 @@ async function browserPan() {
       });
     await page.getByRole("dialog",{name:"Open project ZIP"}).getByRole("button",{name:"Open project",exact:true}).click();
     await page.waitForFunction(
-      () => mathPaints.seen.length > 0 && AtriumNavHost.doc().name === "Equation notebook",
+      () => mathPaints.seen.length > 0 && WaffleNavHost.doc().name === "Equation notebook",
       null,
       { timeout: 15000 }
     );
     const stats = await page.evaluate(async () => {
-      const h = AtriumNavHost,
+      const h = WaffleNavHost,
         v = h.view(),
         doc = h.doc(),
         defs = h.defs(),
         measure = mathPaints;
-      globalThis.AtriumCamera?.takeCamera?.(v);
+      globalThis.WaffleCamera?.takeCamera?.(v);
       const times = [],
         perf = { first: measure.seen[0] },
         digit = v => +v.toFixed(2);
@@ -198,12 +197,12 @@ async function browserPan() {
       const first = doc.items[0],
         other = doc.items[1],
         source = first.text,
-        layout = AtriumMath.layout(first.text, { display: true }),
-        cached = AtriumMath.layout(first.text, { display: true }) === layout;
+        layout = WaffleMath.layout(first.text, { display: true }),
+        cached = WaffleMath.layout(first.text, { display: true }) === layout;
       h.edit(
         () => {
           first.text = "x+y";
-          const m = AtriumMath.noteDimensions(AtriumMath.layout(first.text, { display: true }), first.size);
+          const m = WaffleMath.noteDimensions(WaffleMath.layout(first.text, { display: true }), first.size);
           first.w = m.w;
           first.h = m.h;
         },

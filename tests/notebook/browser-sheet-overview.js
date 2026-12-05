@@ -9,7 +9,7 @@ const screens = process.argv.includes("--screenshots") ? process.argv[process.ar
 const url = pathToFileURL(path.resolve(__dirname,"../../app/index.html")).href;
 
 function fixture() {
-  const A = Atrium, S = AtriumSchObjects, project = A.project("Sensor controller");
+  const A = Waffle, S = WaffleSchObjects, project = A.project("Sensor controller");
   const [top, board] = project.documents;
   top.name = "Controller";
   const sensor = A.sheet("schematic","Sensor input"), power = A.sheet("schematic","Power supply"), debug = A.sheet("schematic","Debug port");
@@ -39,7 +39,7 @@ async function backOrForward(page, name, doc) {
   const menu = page.locator('.menubar [data-menu="view"]');
   await menu.locator(":scope > summary").click();
   await menu.getByRole("menuitem",{name,exact:true}).click();
-  await page.waitForFunction(id => AtriumNavHost.currentId() === id, doc);
+  await page.waitForFunction(id => WaffleNavHost.currentId() === id, doc);
 }
 
 (async () => {
@@ -57,13 +57,13 @@ async function backOrForward(page, name, doc) {
         await page.locator("#doc-name").filter({hasText:"Sensor board"}).waitFor();
         const {project,ids} = await page.evaluate(fixture);
         await page.evaluate(async ({project,theme}) => {
-          await AtriumLazy.need(AtriumLazy.validatorsFor(project));
-          await AtriumNavHost.replaceProject(Atrium.validate(project),{force:true,dirty:false});
-          AtriumTheme.set({preset:theme,followSystem:false},{persist:false});
+          await WaffleLazy.need(WaffleLazy.validatorsFor(project));
+          await WaffleNavHost.replaceProject(Waffle.validate(project),{force:true,dirty:false});
+          WaffleTheme.set({preset:theme,followSystem:false},{persist:false});
         },{project,theme});
-        assert.equal(await page.evaluate(() => globalThis.AtriumSheetOverviewModel),undefined,"the diagram is lazy");
-        const original = await page.evaluate(() => JSON.stringify(AtriumNavHost.project()));
-        assert.equal(await page.evaluate(() => AtriumNavHost.currentId()),ids.board);
+        assert.equal(await page.evaluate(() => globalThis.WaffleSheetOverviewModel),undefined,"the diagram is lazy");
+        const original = await page.evaluate(() => JSON.stringify(WaffleNavHost.project()));
+        assert.equal(await page.evaluate(() => WaffleNavHost.currentId()),ids.board);
         const box = await open(page);
         assert.equal(await box.getByRole("button",{name:"Open Controller",exact:true}).count(),1);
         assert.equal(await box.locator(".sheet-overview-node").count(),4);
@@ -75,21 +75,21 @@ async function backOrForward(page, name, doc) {
         assert.match(await page.evaluate(() => document.activeElement.getAttribute("aria-label")),/Sensor input/);
         await page.keyboard.press("Enter");
         await box.waitFor({state:"hidden"});
-        assert.equal(await page.evaluate(() => AtriumNavHost.currentId()),ids.sensor);
+        assert.equal(await page.evaluate(() => WaffleNavHost.currentId()),ids.sensor);
         await backOrForward(page,"Previous View",ids.board);
         await backOrForward(page,"Next View",ids.sensor);
 
-        await page.evaluate(id => AtriumNavHost.selectDocument(id), ids.top);
+        await page.evaluate(id => WaffleNavHost.selectDocument(id), ids.top);
         await open(page);
         const search = box.getByRole("searchbox",{name:"Filter connections"});
         await search.fill("DATA[0..3]");
         assert.equal(await box.locator(".sheet-overview-connection").count(),1);
         await box.locator(".sheet-overview-wire-label").click();
-        await page.waitForFunction(({sensor,bus}) => AtriumNavHost.currentId() === sensor && AtriumNavHost.selection().includes(bus),ids);
+        await page.waitForFunction(({sensor,bus}) => WaffleNavHost.currentId() === sensor && WaffleNavHost.selection().includes(bus),ids);
         await box.waitFor({state:"hidden"});
         await backOrForward(page,"Previous View",ids.top);
         await backOrForward(page,"Next View",ids.sensor);
-        assert.equal(await page.evaluate(() => JSON.stringify(AtriumNavHost.project())),original,"navigation has no project writes");
+        assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.project())),original,"navigation has no project writes");
 
         await open(page);
         await search.fill("nothing here");
@@ -100,11 +100,11 @@ async function backOrForward(page, name, doc) {
         assert.ok(await page.getByRole("tab",{name:"Sheet Overview",exact:true}).isVisible());
         if (theme === "light") {
           await page.evaluate(async () => {
-            const project = Atrium.project("Shared supply");
-            const sheets = Array.from({length:120}, (_,i) => Atrium.sheet("schematic","Sheet "+String(i+1).padStart(3,"0")));
-            for (const doc of sheets) doc.items.push(AtriumSchObjects.make("power",[0,0],{text:"GND"}));
+            const project = Waffle.project("Shared supply");
+            const sheets = Array.from({length:120}, (_,i) => Waffle.sheet("schematic","Sheet "+String(i+1).padStart(3,"0")));
+            for (const doc of sheets) doc.items.push(WaffleSchObjects.make("power",[0,0],{text:"GND"}));
             project.documents = [project.documents[1], ...sheets];
-            await AtriumNavHost.replaceProject(Atrium.validate(project),{force:true,dirty:false});
+            await WaffleNavHost.replaceProject(Waffle.validate(project),{force:true,dirty:false});
           });
           await open(page);
           await box.getByText("1–12 of 119",{exact:true}).waitFor();

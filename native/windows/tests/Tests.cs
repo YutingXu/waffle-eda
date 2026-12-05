@@ -101,6 +101,12 @@ namespace Waffle.Windows.Tests
                 Console.WriteLine("{0} Windows workspace router checks passed, {1} failed",passed,failed);
                 return failed == 0 ? 0 : 1;
             }
+            if (args.Length == 1 && args[0] == "--tool-window")
+            {
+                ToolWindowTests();
+                Console.WriteLine("{0} Windows tool window checks passed, {1} failed",passed,failed);
+                return failed == 0 ? 0 : 1;
+            }
             var scratch = Path.Combine(Path.GetTempPath(), "atrium-win-tests-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(scratch);
             scratch = new PortableFs().Canonical(scratch);
@@ -122,6 +128,7 @@ namespace Waffle.Windows.Tests
                 WindowedInputControllerTests();
                 WindowTests();
                 WorkspaceRoutingTests();
+                ToolWindowTests();
                 FolderTests(scratch);
                 StandaloneMemberTests(scratch);
                 DocumentOpenTests(scratch);
@@ -182,7 +189,7 @@ namespace Waffle.Windows.Tests
             var p = new PowerSaving();
             Check(!p.LowPower && p.State() == "{\"lowPower\":false}", "nothing reported: not saving power");
             var first = p.Script(false);
-            Check(first != null && first.Contains("globalThis.__atriumPowerState={\"lowPower\":false}") &&
+            Check(first != null && first.Contains("globalThis.__wafflePowerState={\"lowPower\":false}") &&
                   first.Contains("new CustomEvent('atrium-power',{detail:{\"lowPower\":false}})"), "the page hears the first state: " + first);
             Check(p.Script(false) == null, "no script when nothing changed");
             Check(p.Script(true) != null, "a navigation sends the state again");

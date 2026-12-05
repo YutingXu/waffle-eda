@@ -88,7 +88,7 @@ variant takes priority, including when one source spells the field `MPN` and ano
 
 ## For scripts and AI clients
 
-`AtriumCatalogue.find(query)` searches the library by text and parameters, for example
+`WaffleCatalogue.find(query)` searches the library by text and parameters, for example
 `find("10k 0603")`, `find("cat:diode mount:smd")` or `find("starter-ldo-sot223")`. It returns stable
 library ids with their category, value, package, pins and mounting. The result includes
 `supersededBy` when a built-in part has a starter twin. It never returns a supplier number the

@@ -1,14 +1,14 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/core/uuid-v7.js");
-require("../../app/core/model.js");
-require("../../app/history/undo-store.js");
-require("../../app/history/history-edits.js");
-const U=AtriumUndoStore, E=AtriumHistoryEdits;
+require("../../app/shared/encoding-crypto/uuid-v7.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/transactions/undo-store.js");
+require("../../app/packages/history-diff-merge/history-edits.js");
+const U=WaffleUndoStore, E=WaffleHistoryEdits;
 const copy=x=>JSON.parse(JSON.stringify(x));
 const p={format:"atrium",version:1,name:"Bench",library:[],documents:[
-  {...Atrium.sheet("schematic","Power"),id:"s",items:[{id:"u",kind:"label",text:"U1",x:0,y:0,value:"A"}]},
-  {...Atrium.sheet("pcb","Board"),id:"b",items:[{id:"r",kind:"label",text:"R1",x:2,y:0}]}]};
+  {...Waffle.sheet("schematic","Power"),id:"s",items:[{id:"u",kind:"label",text:"U1",x:0,y:0,value:"A"}]},
+  {...Waffle.sheet("pcb","Board"),id:"b",items:[{id:"r",kind:"label",text:"R1",x:2,y:0}]}]};
 const h=[],f=[],doc=p.documents[0], board=p.documents[1], item=doc.items[0];
 const host={project:()=>p,docById:key=>p.documents.find(d=>d.id===key),edit(fn,label){
   const mark=U.mark(p); fn(); U.checkpoint(h,f,mark,label); U.record(p); return true;
@@ -105,7 +105,7 @@ assert.equal(U.project(U.branches().at(-1).trees.at(-1)).name,"E","forking at an
 
 // A retained branch must keep the state of every field below its fork after the active
 // journal reuses those positions. Both stock branch adoption and previews use that path.
-const branched=Atrium.project("Anchored"), sheet=branched.documents[0], past=[], next=[];
+const branched=Waffle.project("Anchored"), sheet=branched.documents[0], past=[], next=[];
 sheet.items.push({id:"a",kind:"label",text:"A",x:0,y:0},{id:"b",kind:"label",text:"B",x:0,y:0});
 U.reset(branched);
 const branchEdit=change=>{
@@ -140,7 +140,7 @@ assert.deepEqual(branched,newTip);
 
 {
   for (const file of ["source-file","table-data","history-panel","visual-history"]) require(require("../support/app-source-paths.cjs").appFile(file+".js"));
-  const T=AtriumTableData, q=Atrium.project("Reviewed table"), doc=q.documents[0], past=[], future=[];
+  const T=WaffleTableData, q=Waffle.project("Reviewed table"), doc=q.documents[0], past=[], future=[];
   let id=0;
   const seed=T.create(2,2,()=>String(++id)), [r0,r1]=seed.rows, [c0,c1]=seed.columns;
   const literal=text=>({kind:"literal",text});
@@ -176,10 +176,10 @@ assert.deepEqual(branched,newTip);
   const alice=copy(q), beforeAlice=past[0], afterAlice=U.live(revision);
   assert.deepEqual(U.viewState(beforeAlice).project(),initial,"the table snapshot replays exactly");
   const snapshots=U.stats().tableSnapshots;
-  const label=AtriumHistoryPanel.label(beforeAlice,afterAlice);
+  const label=WaffleHistoryPanel.label(beforeAlice,afterAlice);
   assert.equal(label.label,"Edit table cell");assert.equal(label.count,1);
   assert.equal(U.stats().tableSnapshots,snapshots,"the timeline label needs no serialized table");
-  const art=AtriumVisualHistory.affected(label,doc.id);
+  const art=WaffleVisualHistory.affected(label,doc.id);
   assert.deepEqual(art.before[0].widget.state,initial.documents[0].items[0].widget.state);
   assert.deepEqual(art.after[0].widget.state,alice.documents[0].items[0].widget.state);
 
@@ -249,9 +249,9 @@ assert.deepEqual(branched,newTip);
 {
   // Older IDs and an occupied address must both block a stale write. A sibling
   // edit in the same reviewed restore can still apply.
-  const T=AtriumTableData, literal=text=>({kind:"literal",text});
+  const T=WaffleTableData, literal=text=>({kind:"literal",text});
   for (const occupied of [true,false]) {
-    const project=Atrium.project("Durable cell identity"), doc=project.documents[0];
+    const project=Waffle.project("Durable cell identity"), doc=project.documents[0];
     let i=0;
     const empty=T.create(2,2,()=>String(++i)), [row]=empty.rows, [column]=empty.columns;
     const state=occupied?T.change(empty,row.id,column.id,{content:literal("Common content")}):empty;
@@ -274,7 +274,7 @@ assert.deepEqual(branched,newTip);
   }
 
   for (const blocked of [false,true]) {
-    const project=Atrium.project("Legacy cell relocation"), doc=project.documents[0];
+    const project=Waffle.project("Legacy cell relocation"), doc=project.documents[0];
     let i=0;
     const state=T.create(2,2,()=>String(++i)), [source,destination]=state.rows, [column]=state.columns;
     const previous={id:"legacy-cell",rowId:source.id,columnId:column.id,content:literal("Introduced on the older row")};

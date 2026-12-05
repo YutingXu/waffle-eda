@@ -1,10 +1,10 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/checks/design-query-record.js");
-require("../../app/checks/rules.js");
-const R=AtriumRules, rules=R.defaults(), defs=new Map();
-const scope=AtriumDesignQueryRecord.selector;
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/records/design-query-record.js");
+require("../../app/packages/drc/rules.js");
+const R=WaffleRules, rules=R.defaults(), defs=new Map();
+const scope=WaffleDesignQueryRecord.selector;
 const track=(id,net,points,width=.2,layer="Top")=>({kind:"track",id,net,points,width,layer});
 const via=(id,net,x,y)=>({kind:"via",id,net,x,y,diameter:.6,drill:.29,layer:"Multi"});
 const run=(objects,r=rules,lib=defs)=>R.check({kind:"pcb",items:objects},lib,r);
@@ -44,7 +44,7 @@ assert.ok([issues[0].id,issues[0].otherId].includes("P"),"issue locates parent f
 assert.equal(clearance(run([{...component,layer:"Bottom"},a],rules,library)).length,0);
 
 // ---- Version 2 rule records, migration, scopes and the query API
-require("../../app/checks/altium-rules.js");
+require("../../app/packages/drc/altium-rules.js");
 const v2=R.migrate(rules);
 assert.equal(v2.version,2);assert.deepEqual(R.validate(JSON.parse(JSON.stringify(v2))),v2);
 assert.deepEqual(v2.defaults,rules.defaults,"version 2 keeps a version 1 summary");

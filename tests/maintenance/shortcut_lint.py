@@ -9,7 +9,7 @@ import re
 
 from css_style_lint import JS_PART, SCRIPT_ELEMENT, blank, declarations, js_text, sources
 
-RENDERER = "app/ui/shortcut.js"
+RENDERER = "app/shell/ui/shortcut.js"
 MOD = r"(?:Ctrl|Control|Cmd|Command|Meta|Super|Option|Opt|Alt|Shift|Win|Windows)"
 KEY = r"(?:[A-Za-z0-9]+|[+./,;=\[\]\\'\x60_-]|[⇥↩⎋⌫⌦↑↓←→␣])"
 PHYSICAL_KEY = r"(?:[A-Za-z0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Esc(?:ape)?|Enter|Return|Tab|Space|Backspace|Delete|Home|End|PageUp|PageDown|Arrow(?:Left|Right|Up|Down)|[+./,;=\[\]\\'\x60_⇥↩⎋⌫⌦↑↓←→␣-])"
@@ -32,7 +32,7 @@ SKIP_TEXT = {"script", "style", "code", "pre", "textarea", "select"}
 MENU_SHORTCUT = re.compile(r"(?<![\w$.])shortcut\s*:")
 MENU_LABEL = re.compile(r"(?<![\w$.])label\s*:")
 MENU_ADVICE = ("a menu command names its own key. Give it the keymap `action` instead "
-               "(register a list's keys with AtriumKeymap.registerCommand `focus`, as app/lazy.js LIST_COMMANDS does)")
+               "(register a list's keys with WaffleKeymap.registerCommand `focus`, as app/lazy.js LIST_COMMANDS does)")
 
 
 def handwritten(text, badge=False):
@@ -178,7 +178,7 @@ def problems(path, source):
 def check(root, app):
     out = []
     for path, text in sources(root, app):
-        out += [f"{path}:{line}: {message}. Use AtriumShortcut.render." for line, message in problems(path, text)]
+        out += [f"{path}:{line}: {message}. Use WaffleShortcut.render." for line, message in problems(path, text)]
         if path.startswith("app/") and path.endswith(".js"):
             out += [f"{path}:{line}: {MENU_ADVICE}." for line in menu_shortcuts(text)]
     return out
@@ -202,7 +202,7 @@ def self_test():
       if (event.key === "Enter") cancel();
       node.textContent = "Press Ctrl+S to save";
       node.setAttribute("aria-keyshortcuts", "Control+S");
-      button.append(AtriumShortcut.render("Escape"));
+      button.append(WaffleShortcut.render("Escape"));
     """
     assert len(list(problems("app/example.js", bad))) == 7
     assert not list(problems("app/example.js", good))

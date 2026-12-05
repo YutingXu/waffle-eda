@@ -16,7 +16,7 @@ function propose(placement, frozen) {
   const checked=evaluate(p,selected.plan.add,initial);
   p.documents[0].items.push(...checked.add);
   assert.deepEqual(placements(p),fixed);
-  Atrium.validate(p);
+  Waffle.validate(p);
   return {p,choice,initial:initial.opens,accepted:checked.accepted,withheldNets:checked.withheldNets,routeMs:selected.routeMs};
 }
 if(require.main===module) {

@@ -1,12 +1,12 @@
 "use strict";
-// Interactive Multi-Routing (app/pcb/multi-route.js): a bus of four nets is routed together, parallel at the
+// Interactive Multi-Routing (app/packages/pcb-routing/multi-route.js): a bus of four nets is routed together, parallel at the
 // clearance gap, around an obstacle, and verified with independent geometry (not the router's own checks).
 const assert = require("node:assert/strict");
 const {pointSeg, segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
-require("../../app/pcb/router.js");
-require("../../app/pcb/multi-route.js");
-const R = AtriumRouter, M = AtriumMultiRoute;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/multi-route.js");
+const R = WaffleRouter, M = WaffleMultiRoute;
 
 // Edge-to-edge gap between two tracks.
 function trackGap(t, u) {
@@ -123,22 +123,22 @@ const startsOf = b => b.items.filter(i => /^s\d$/.test(i.id)).map(p => ({at: [p.
   for (const t of r2.plan.add.filter(i => i.kind === "track")) assert.ok(padGap(t, blk) >= 0.28 - 1e-6, "custom rules clearance respected: " + padGap(t, blk));
 }
 
-// 6. Wave 2B: shadowBoard preserves project-stored rules and sibling document ownership in AtriumSignals.
+// 6. Wave 2B: shadowBoard preserves project-stored rules and sibling document ownership in WaffleSignals.
 {
   for (const m of ["net-intent", "signals", "project-rules", "rules"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const b = board(true);
   const sheet = {id: "sch", kind: "schematic", name: "Sheet", items: []};
   const project = {documents: [b, sheet], library: []};
-  const set = AtriumRules.defaults();
+  const set = WaffleRules.defaults();
   set.defaults.clearance = 0.3;
   delete b.rules;
-  AtriumRules.store(b, project, set);
-  AtriumSignals.attach(project);
+  WaffleRules.store(b, project, set);
+  WaffleSignals.attach(project);
   const r = M.plan(b, defs, {starts: startsOf(b), to: [30, 11.5], layer: "Top", width: 0.2, project});
   assert.equal(r.ok, true, JSON.stringify(r.members));
   assert.ok(Math.abs(r.gap - 0.3) < 1e-9, "project-stored clearance rule preserved: " + r.gap);
-  assert.equal(AtriumSignals.projectOf(sheet), project, "sibling schematic ownership preserved");
-  assert.equal(AtriumSignals.projectOf(b), project, "original board ownership preserved");
+  assert.equal(WaffleSignals.projectOf(sheet), project, "sibling schematic ownership preserved");
+  assert.equal(WaffleSignals.projectOf(b), project, "original board ownership preserved");
 }
 
 console.log("SHIM-OK multi-route");

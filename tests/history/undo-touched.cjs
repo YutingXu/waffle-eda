@@ -1,5 +1,5 @@
 "use strict";
-// Undo store touched sets and content hashes (app/history/undo-store.js). Random edit sequences on a board
+// Undo store touched sets and content hashes (app/kernel/transactions/undo-store.js). Random edit sequences on a board
 // and on a multi-sheet hierarchical project, each edit recorded from the items it reports (hinted),
 // with a few unhinted edits and derived changes mixed in; then undo all the way back must give the
 // original bytes, redo all the way forward the final bytes, and random jumps each step's bytes.
@@ -12,7 +12,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "hierarchy", "multichannel", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../schematic/sch-bench-project.js"); require("../pcb/dense-board.js");
-const U = AtriumUndoStore;
+const U = WaffleUndoStore;
 globalThis.ATRIUM_UNDO_VERIFY = "throw";
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -77,8 +77,8 @@ function exact(name, project, docs, steps) {
 }
 
 test("board: random hinted edits, undo/redo all the way and jumps reproduce every state's bytes", () => {
-  const p = Atrium.project("Board", AtriumParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
-  const {d} = makeAtriumBenchmarkBoard(40); p.documents = p.documents.map(x => x === old ? d : x);
+  const p = Waffle.project("Board", WaffleParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
+  const {d} = makeWaffleBenchmarkBoard(40); p.documents = p.documents.map(x => x === old ? d : x);
   d.pcbDrawing = {pours: [{polygon: "g", net: "GND", layer: "Top", bounds: [0, 0, 5, 5], count: 1, data: "A".repeat(9000)}]};
   seed = 11;
   exact("board", p, () => p.documents.filter(x => x.kind === "pcb"), 400);
@@ -92,7 +92,7 @@ test("multi-sheet project: random hinted edits across sheets reproduce every sta
 });
 
 test("an incomplete hint is caught by verification and still recorded", () => {
-  const p = Atrium.project("Board", AtriumParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
+  const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
   d.items.push({id: "a", kind: "via", x: 1, y: 1}, {id: "b", kind: "via", x: 2, y: 2});
   const E = editor(p), before = json(p);
   assert.throws(() => E.edit(() => { d.items[0].x = 5; d.items[1].x = 6; }, {doc: d, items: [d.items[0]]}), /did not report/);
@@ -108,7 +108,7 @@ test("an incomplete hint is caught by verification and still recorded", () => {
 });
 
 test("the hash check detects a restored state that differs", () => {
-  const p = Atrium.project("Board", AtriumParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
+  const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
   d.items.push({id: "a", kind: "via", x: 1, y: 1});
   const E = editor(p);
   E.edit(() => { d.items[0].x = 2; }, {doc: d, items: [d.items[0]]});
@@ -118,8 +118,8 @@ test("the hash check detects a restored state that differs", () => {
 });
 
 test("25.6k board: a hinted record is O(changed), the full comparison is not", () => {
-  const p = Atrium.project("Dense", AtriumParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
-  const {d} = makeAtriumBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
+  const p = Waffle.project("Dense", WaffleParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
+  const {d} = makeWaffleBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
   globalThis.ATRIUM_UNDO_VERIFY = false;
   const E = editor(p), parts = d.items.filter(i => i.kind === "part"), full = [], hint = [], undo = [];
   const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];

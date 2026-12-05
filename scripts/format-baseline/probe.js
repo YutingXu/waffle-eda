@@ -1,5 +1,5 @@
 "use strict";
-const host = AtriumNavHost;
+const host = WaffleNavHost;
 const native = (op, details = {}) => webkit.messageHandlers.formatBenchmark.postMessage({op, ...details});
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const check = (ok, message) => { if (!ok) throw Error(message); };
@@ -14,11 +14,11 @@ const sha = async string => Array.from(new Uint8Array(await crypto.subtle.digest
   byte => byte.toString(16).padStart(2, "0")).join("");
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
 await until(() => document.visibilityState === "visible", "Native window has no rendering opportunity", 4000);
-AtriumPower.host({occluded: false});
-const start = await AtriumLazy.need("AtriumStartPage");
+WafflePower.host({occluded: false});
+const start = await WaffleLazy.need("WaffleStartPage");
 start.open({launch: true});
 start.close();
-check(AtriumPower.visible(), "WebKit visibility " + document.visibilityState + ", occluded " + AtriumPower.state().occluded);
+check(WafflePower.visible(), "WebKit visibility " + document.visibilityState + ", occluded " + WafflePower.state().occluded);
 await nextFrame();
 await nextFrame();
 const starter = host.project();
@@ -46,11 +46,11 @@ try {
 } finally { clearTimeout(timeout); stopModel(); stopRender(); stopFrame(); }
 const memory = await native("finishOpen");
 const project = host.project();
-check(AtriumHost.projectPath && !host.isStarter() && !document.querySelector("dialog[open]") &&
+check(WaffleHost.projectPath && !host.isStarter() && !document.querySelector("dialog[open]") &&
   host.currentId() === project.documents[0].id && host.canvas().clientWidth > 0, "The painted editor is not usable");
 check(JSON.stringify(project.documents.map(d => d.items.length)) === JSON.stringify(trial.items), "Not every saved document was loaded");
 check(model >= 0 && paint >= model && memory.peakRSSBytes > 0 && memory.samples >= 2, "Invalid open measurement");
-const cache = await AtriumIO.serializer();
+const cache = await WaffleIO.serializer();
 await until(() => !!cache.base(), "The normal idle save cache did not prime");
 const selection = WaffleBaselineEdits.select(project, {kicadGlobalLabel: trial.globalLabel});
 const target = selection[trial.edit];
@@ -71,7 +71,7 @@ cache.setMode(trial.policy);
 function apply(p, picked) {
   const {doc, item} = picked;
   if (trial.edit === "part") {
-    Atrium.transformPart(doc, item, p.library.find(d => d.id === item.def), {x: item.x + WaffleBaselineEdits.MOVE_MM});
+    Waffle.transformPart(doc, item, p.library.find(d => d.id === item.def), {x: item.x + WaffleBaselineEdits.MOVE_MM});
   } else if (trial.edit === "label") {
     item.text += WaffleBaselineEdits.LABEL_SUFFIX;
   } else {
@@ -91,7 +91,7 @@ const actualHash = await sha(cache.serialize(project));
 const replay = JSON.parse(cache.text(baseline));
 const replayTarget = WaffleBaselineEdits.select(replay, {kicadGlobalLabel: trial.globalLabel})[trial.edit];
 apply(replay, replayTarget);
-const expectedModel = AtriumSaveCache.create().serialize(replay);
+const expectedModel = WaffleSaveCache.create().serialize(replay);
 const exactEdit = (await sha(expectedModel)) === actualHash;
 // Only aggregate differences between the saved native model and the isolated intended operation.
 const found = new Set();

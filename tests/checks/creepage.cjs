@@ -1,5 +1,5 @@
 "use strict";
-// Creepage and clearance by voltage (app/checks/creepage.js): the encoded tables and
+// Creepage and clearance by voltage (app/packages/drc/creepage.js): the encoded tables and
 // their lookups, the working voltage per net with its basis, the layout hint (names, power ports, connectors;
 // a false-positive set where it must stay quiet), the Creepage Distance rule in DRC (confirmed voltages only,
 // the unified violation shape, the MCP check tool), slots and poured copper, the isolation barrier rating
@@ -9,7 +9,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "pcb-appearance", "sch-objects", "hierarchy", "erc", "net-intent", "altium-rules", "query", "signals", "rules", "project-rules", "pcb-pours",
   "stackup", "board-shape", "viastack", "polygon-pour", "net-intent-index", "insights", "insights-sch", "insights-pcb", "insights-intent", "checks", "drc-pours", "creepage", "messages"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, K = AtriumCreepage, I = AtriumInsights, R = AtriumRules, PR = AtriumProjectRules, T = K.tables;
+const A = Waffle, K = WaffleCreepage, I = WaffleInsights, R = WaffleRules, PR = WaffleProjectRules, T = K.tables;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -37,7 +37,7 @@ function project(items, o = {}) {
     A.pins(part, DEFS.get(x.def), "schematic").forEach((pin, i) => { const n = x.nets[i]; if (n) sch.items.push({id: id("l"), kind: (o.power || []).includes(n) ? "power" : "netlabel", text: n, x: pin.at[0], y: pin.at[1]}); });
   }
   if (o.signals) p.signals = o.signals;
-  AtriumSignals.attach(p);
+  WaffleSignals.attach(p);
   return {p, sch, pcb};
 }
 const hints = (D, o = {}) => I.analyze(D.p, D.pcb, DEFS, {checks: ["creepage"], ...o}).insights.filter(x => x.check === "creepage");
@@ -159,9 +159,9 @@ test("48 V creepage groups only the same canonical net pair and expansion preser
     strip("+48V", 45), strip("SENSE", 46.3)]);
   const raw = hints(D);
   // Both pair names and every distinct set of copper objects survive the normal Insights engine and the check adapter.
-  const rows = raw.map((x, i) => ({no: i + 1, documentId: D.pcb.id, objectId: x.objects[0], text: x.message, problem: AtriumChecks.fromInsight(x)}));
+  const rows = raw.map((x, i) => ({no: i + 1, documentId: D.pcb.id, objectId: x.objects[0], text: x.message, problem: WaffleChecks.fromInsight(x)}));
   assert.equal(raw.length, 4);
-  const M = AtriumMessages, collapsed = M.groupNetPairs(rows, new Set());
+  const M = WaffleMessages, collapsed = M.groupNetPairs(rows, new Set());
   assert.equal(collapsed.length, 2);
   assert.deepEqual(collapsed.map(r => r.text).sort(), ["+48V ↔ 5V", "+48V ↔ GND"]);
   assert.ok(collapsed.every(r => r.netGroup.count === 2));
@@ -198,12 +198,12 @@ test("hint: a board cutout wider than the groove width lengthens the creepage pa
   const plain = project(items());
   assert.equal(hints(plain).length, 1, "2 mm straight: 4 mm asked");
   const slot = project(items());
-  AtriumBoardShape.apply(slot.pcb, {contour: AtriumBoardShape.fromPolygon(rect(0, 0, 80, 60)).contour, cutouts: [AtriumBoardShape.fromPolygon(rect(2, 10.6, 45, 11.7)).contour]});
-  const s = AtriumBoardShape.holes(slot.pcb);
+  WaffleBoardShape.apply(slot.pcb, {contour: WaffleBoardShape.fromPolygon(rect(0, 0, 80, 60)).contour, cutouts: [WaffleBoardShape.fromPolygon(rect(2, 10.6, 45, 11.7)).contour]});
+  const s = WaffleBoardShape.holes(slot.pcb);
   assert.equal(s.length, 1, "the cutout is read");
   assert.equal(hints(slot).length, 0, "the path goes round the 43 mm slot (2 mm straight, about 2 × 21 mm round it)");
   const narrow = project(items());
-  AtriumBoardShape.apply(narrow.pcb, {contour: AtriumBoardShape.fromPolygon(rect(0, 0, 80, 60)).contour, cutouts: [AtriumBoardShape.fromPolygon(rect(20, 10.9, 20.5, 11.4)).contour]});
+  WaffleBoardShape.apply(narrow.pcb, {contour: WaffleBoardShape.fromPolygon(rect(0, 0, 80, 60)).contour, cutouts: [WaffleBoardShape.fromPolygon(rect(20, 10.9, 20.5, 11.4)).contour]});
   assert.equal(hints(narrow).length, 1, "a cutout narrower than X does not count");
 });
 
@@ -218,11 +218,11 @@ test("rule: Creepage Distance checks confirmed voltages in DRC (unified violatio
   assert.ok(!v.some(x => /\+400V/.test(x.title)), "+400V is a voltage by name only: not a DRC violation");
   assert.equal(hints(D).length, 1, "it is a hint instead");
   assert.match(hints(D)[0].message, /^\+400V and GND/);
-  const u = AtriumChecks.fromDRC(v[0], D.pcb.id);
+  const u = WaffleChecks.fromDRC(v[0], D.pcb.id);
   assert.equal(u.check, "layout.creepage"); assert.equal(u.severity, "error"); assert.equal(u.domain, "layout");
   assert.deepEqual(u.measure, {actual: 1, required: 4, limit: "min", unit: "mm"});
   assert.equal(u.objects.length, 2, "both tracks, for cross-probe"); assert.ok(u.at[0].point.every(Number.isFinite));
-  assert.equal(AtriumChecks.check("layout.creepage").ruleTypes[0], "creepage", "in the check registry");
+  assert.equal(WaffleChecks.check("layout.creepage").ruleTypes[0], "creepage", "in the check registry");
   // Unknown nets not checked: the SDA pair goes.
   const S = withRule(project(items(), {signals: tagStore([{name: "HV", params: {voltage: 400}}], {DCLINK: "HV"})}), {unknown: "skip"});
   assert.deepEqual(drc(S).map(x => x.title), ["Track (Top Layer) DCLINK ↔ Track (Top Layer) GND"]);
@@ -241,17 +241,17 @@ test("rule: the project rule book keeps it (severity, standard, pollution degree
   const v = drc(D);
   assert.equal(v.length, 1); near(v[0].required, 6.3, "PD3, IIIb, 400 V");
   const env = {project: () => D.p, mutable: () => D.p, touched() {}, drcOf: d => R.drc(d, DEFS, R.stored(d, D.p), {project: D.p})};
-  const out = AtriumChecks.headless("check", {checks: ["layout.creepage"]}, env);
+  const out = WaffleChecks.headless("check", {checks: ["layout.creepage"]}, env);
   assert.equal(out.total, 1); assert.equal(out.items[0].check, "layout.creepage"); assert.equal(out.items[0].rule, "Creepage");
   assert.equal(out.items[0].measure.required, 6.3);
-  const hintsOut = AtriumChecks.headless("check", {checks: ["layout.hint.creepage"]}, {...env, project: () => project([track("+400V", [[5, 10], [40, 10]]), track("GND", [[5, 11.3], [40, 11.3]])]).p});
+  const hintsOut = WaffleChecks.headless("check", {checks: ["layout.hint.creepage"]}, {...env, project: () => project([track("+400V", [[5, 10], [40, 10]]), track("GND", [[5, 11.3], [40, 11.3]])]).p});
   assert.equal(hintsOut.total, 1, "the hint through the same tool"); assert.equal(hintsOut.items[0].severity, "hint");
 });
 
 // ---------------------------------------------------------------- poured copper and the isolation barrier
 test("poured copper: a ground pour too close to a 400 V track", () => {
   const D = project([track("+400V", [[10, 20], [40, 20]]), {id: id("g"), kind: "polygon", net: "GND", layer: "Top", points: rect(5, 21, 45, 40), clearance: .5, removeDeadCopper: false}]);
-  AtriumPolygonPour.apply(D.pcb, DEFS);
+  WafflePolygonPour.apply(D.pcb, DEFS);
   assert.ok((D.pcb.pcbDrawing?.pours || []).length, "poured");
   const [x] = hints(D);
   assert.ok(x, "found");
@@ -277,6 +277,34 @@ test("isolation barrier: the schematic hint asks for the part's rated creepage; 
 });
 
 // ---------------------------------------------------------------- incremental
+test("cloned design-worker voltage evidence preserves fresh findings and their bases", () => {
+  const line = (net, y) => track(net, [[5, y], [40, y]]);
+  const D = project([line("BIAS", 10), line("GND", 11.3), line("12V", 12), line("AC_PRIMARY", 20), line("GND", 22),
+    line("GND", 31), line("ISO_RETURN", 34), line("CONFIRMED", 40), line("GND", 42), line("+400V", 48), line("GND", 51)], {
+    parts: [{def: "reg", ref: "U1", nets: ["SUPPLY", "BIAS", "GND"]}, {def: "reg", ref: "U2", nets: ["SUPPLY", "12V", "GND"]},
+      {def: "inlet", ref: "J1", nets: ["AC_PRIMARY", "AC_RETURN", "PE"]},
+      {def: "iso", ref: "U3", nets: ["5V", "GND", "5V_ISO", "ISO_RETURN"], parameters: {Creepage: "8 mm"}}],
+    power: ["GND"], signals: {...tagStore([{name: "High", params: {Voltage: "400 V"}}], {CONFIRMED:"High"}),
+      conventions:{stems:{ground:["ISO_RETURN"]}}}
+  });
+  const defs = new Map(DEFS), def = {...DEFS.get("two"), id:"live-footprint", footprint:{pads:[],
+    shapes:[{kind:"path",net:"240V",layer:"Top",width:.3,points:[[0,0],[14,0]]}]}};
+  defs.set(def.id, def);
+  D.pcb.items.push({id:id("p"),kind:"part",def:def.id,ref:"U4",x:12,y:52,angle:0,pinNets:{1:"GND"}});
+  const compare = () => {
+    const options = {checks:["creepage"]};
+    const evidence = K.voltages(D.p, D.pcb, defs).evidence();
+    assert.ok(!evidence.values.has("240V"), "shape-only net is read by its name");
+    assert.equal(evidence.values.get("12V"), null, "conflicting regulator suppresses the name-only voltage");
+    const fresh = I.analyze(D.p,D.pcb,defs,options).insights;
+    assert.ok(fresh.some(row => row.netPair.includes("240V")));
+    assert.deepEqual(I.analyze(D.p,D.pcb,defs,{...options,creepageEvidence:structuredClone(evidence)}).insights, fresh);
+  };
+  compare();
+  D.sch.items.find(item => item.ref === "U1").parameters = {Vout:"12 V"};
+  compare();
+});
+
 test("voltage evidence refreshes distant PCB findings after a regulator edit, preserving other check caches", () => {
   const items = [track("BIAS", [[55, 37], [70, 37]]), track("GND", [[55, 38.3], [70, 38.3]])];
   const D = project(items, {parts: [{def: "reg", ref: "U1", nets: ["SUPPLY", "BIAS", "GND"]}]});

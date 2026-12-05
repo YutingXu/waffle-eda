@@ -9,14 +9,14 @@ const {existsSync} = require("node:fs");
 const app = nodePath.resolve(process.env.APP || nodePath.join(__dirname, "../app"));
 const trials = +(process.argv[2] || 30);
 // An explicit A/B checkout may still use the original flat application layout.
-const modules = process.env.APP && !existsSync(nodePath.join(app, "core/model.js"))
+const modules = process.env.APP && !existsSync(nodePath.join(app, "kernel/model/model.js"))
   ? ["model.js", "parts.js", "router.js", "diffpair.js"]
-  : ["core/model.js", "library/parts.js", "pcb/router.js", "pcb/diffpair.js"];
+  : ["kernel/model/model.js", "packages/library/parts.js", "packages/pcb-routing/router.js", "packages/pcb-routing/diffpair.js"];
 for (const module of modules) require(nodePath.join(app, module));
 require("../tests/pcb/dense-board.js");
-const R = globalThis.AtriumRouter, DP = globalThis.AtriumDiffPair;
+const R = globalThis.WaffleRouter, DP = globalThis.WaffleDiffPair;
 const timer = () => performance.now();
-const {d, defs} = makeAtriumBenchmarkBoard();
+const {d, defs} = makeWaffleBenchmarkBoard();
 let k = 0; for (const i of d.items) if (i.kind === "via" || i.kind === "track") i.net = "N" + (k++ % 400);
 // A diff-pair start: clear a small spot and put two pads there.
 const pads = [];

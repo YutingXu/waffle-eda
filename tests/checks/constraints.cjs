@@ -3,7 +3,7 @@
 // ECSet templates, the spacing matrix, CSV, the MCP op and speed on a 25k-object board.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "stackup", "impedance", "altium-rules", "net-intent", "signals", "rules", "length-tuning", "dfa", "constraints"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const R = AtriumRules, K = AtriumConstraints, S = AtriumStackup;
+const R = WaffleRules, K = WaffleConstraints, S = WaffleStackup;
 const close = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-4, (m || "") + " " + a + " differs from " + b);
 
 const track = (id, net, layer, width, points) => ({id, kind: "track", net, layer, width, points});
@@ -61,7 +61,7 @@ set = JSON.parse(JSON.stringify(R.effective(doc, project)));
 K.setCell(set, "classes", M.rows("classes")[0], "widthMin", .1, M);
 K.setCell(set, "classes", M.rows("classes")[0], "widthMax", null, M);
 next = R.validate(R.normalize(set));
-const cw = next.list.find(r => r.type === "width" && AtriumDesignQueryRecord.toSelector(r.scope)?.kind === "netclass");
+const cw = next.list.find(r => r.type === "width" && WaffleDesignQueryRecord.toSelector(r.scope)?.kind === "netclass");
 assert.equal(cw.min, .1); assert.equal(cw.max, null);
 assert.throws(() => K.setCell(set, "nets", M.rows("nets")[0], "length", 3, M), /not editable/);
 assert.throws(() => K.setCell(set, "nets", M.rows("nets")[0], "widthMin", null, M), /needs a value/);
@@ -87,8 +87,8 @@ set = JSON.parse(JSON.stringify(R.effective(doc, project)));
 K.setCell(set, "pairs", pairs[0], "maxUncoupled", 20, M);
 K.setCell(set, "pairs", pairs[0], "skewMax", .1, M);
 next = R.validate(R.normalize(set));
-assert.equal(next.list.find(r => r.type === "diffPairsRouting" && AtriumDesignQueryRecord.toSelector(r.scope)?.kind === "diffpair").maxUncoupled, 20);
-const ml = next.list.find(r => r.type === "matchedLengths" && AtriumDesignQueryRecord.toSelector(r.scope)?.kind === "diffpair");
+assert.equal(next.list.find(r => r.type === "diffPairsRouting" && WaffleDesignQueryRecord.toSelector(r.scope)?.kind === "diffpair").maxUncoupled, 20);
+const ml = next.list.find(r => r.type === "matchedLengths" && WaffleDesignQueryRecord.toSelector(r.scope)?.kind === "diffpair");
 assert.ok(ml.withinPair && ml.pairTolerance === .1);
 const groups = M.rows("groups");
 assert.ok(groups.some(g => g.name === "Match_Fast"), groups.map(g => g.name).join());
@@ -116,7 +116,7 @@ assert.equal(sp.cell("Fast", "All").own, false);
 set = JSON.parse(JSON.stringify(R.effective(doc, project)));
 K.setSpacing(set, "Fast", "All", .3);
 next = R.validate(R.normalize(set));
-const cr = next.list.find(r => r.type === "clearance" && AtriumDesignQueryRecord.toSelector(r.scope)?.kind === "netclass");
+const cr = next.list.find(r => r.type === "clearance" && WaffleDesignQueryRecord.toSelector(r.scope)?.kind === "netclass");
 assert.equal(cr.gap, .3); assert.deepEqual(cr.scope2, {languageVersion:1,source:"object"});
 assert.equal((q => K.model(q, q.documents[0], defs))(withRules(next)).spacing().cell("All", "Fast").gap, .3, "symmetric lookup");
 
@@ -167,12 +167,34 @@ K.headless({action: "set", changes: [{tab: "dfa", name: "0402", other: "0402", v
 assert.equal(K.headless({action: "list", tab: "dfa"}, H).rule.matrix.find(e => e.a === "0402" && e.b === "0402").gap, .3);
 assert.throws(() => K.headless({action: "set", tab: "nets", name: "NOPE", key: "widthMin", value: 1}, H), /No nets row/);
 
+// ---- xsignals tab passes defs to seriesXSignal -------------------------------------------------------
+{
+  const rn8 = {id: "rn8", name: "RN8", prefix: "RN", footprint: {shapes: [], pads: [
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n), x: n <= 4 ? -1 : 1, y: 0, w: .5, h: .5, shape: "rect"})),
+    {number: "MP1", x: 0, y: 2, w: .8, h: .8, shape: "round"},
+  ]}};
+  const pad1 = {id: "pad1", name: "Pad", footprint: {shapes: [], pads: [{number: "1", x: 0, y: 0, w: .5, h: .5, shape: "rect"}]}};
+  const xsDefs = new Map([["rn8", rn8], ["pad1", pad1]]);
+  const xsDoc = {kind: "pcb", id: "bxs", name: "XS", outline: [[0, 0], [40, 0], [40, 20], [0, 20]], stackup: {version: 1, layers: S.preset("4").layers}, items: [
+    {id: "u1", kind: "part", ref: "U1", def: "pad1", x: 0, y: 0, pinNets: {"1": "A2", "2": "S1"}},
+    {id: "u2", kind: "part", ref: "U2", def: "pad1", x: 20, y: 0, pinNets: {"1": "B2", "2": "S2"}},
+    {id: "rn1", kind: "part", ref: "RN1", def: "rn8", x: 10, y: 0, pinNets: {"2": "A2", "3": "A3", "6": "B3", "7": "B2"}},
+    {id: "rn2", kind: "part", ref: "RN2", def: "rn8", x: 10, y: 5, pinNets: {"1": "S1", "2": "S2"}},
+    track("xs1", "A2", "Top", .2, [[0, 0], [9, 0]]),
+    track("xs2", "B2", "Top", .2, [[11, 0], [20, 0]]),
+  ]};
+  const xsProj = {name: "PX", library: [rn8, pad1], documents: [xsDoc]};
+  const xsM = K.model(xsProj, xsDoc, xsDefs);
+  const xsRows = xsM.rows("xsignals");
+  assert.deepEqual(xsRows.map(r => [r.source, r.nets]), [["Series (auto)", "A2 → B2"]], "constraints xsignals tab passes defs for partially-wired RN and rejects sparse 2-pin RN");
+}
+
 // ---- speed: 25 600 objects, 3 000 nets ------------------------------------------------------------
 require("../pcb/dense-board.js");
-const bench = makeAtriumBenchmarkBoard(160);
+const bench = makeWaffleBenchmarkBoard(160);
 let n = 0;
 for (const i of bench.d.items) if (i.kind === "track" || i.kind === "via") i.net = "SIG" + (n++ % 3000);
-const bp = {name: "Bench", library: AtriumParts.catalogue, documents: [bench.d]};
+const bp = {name: "Bench", library: WaffleParts.catalogue, documents: [bench.d]};
 const t0 = Date.now(), BM = K.model(bp, bench.d, bench.defs), rows = BM.rows("nets");
 const tRows = Date.now() - t0;
 const t1 = Date.now(); for (const r of rows.slice(0, 40)) { const m = BM.metrics("nets", r); m.heavy?.(); }

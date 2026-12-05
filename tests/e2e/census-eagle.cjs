@@ -3,7 +3,7 @@
 //
 // census() lists every object and every field an Eagle 6-9 file holds. It reads the bytes with
 // its own small XML tokenizer and requires no app code (census-report.cjs only unpacks the Import Report), so it cannot share a blind spot with
-// app/formats/import-eagle.js. A kind is the element's path below <drawing> (board/elements/element,
+// app/packages/import-export-eagle-easyeda/import-eagle.js. A kind is the element's path below <drawing> (board/elements/element,
 // schematic/sheets/sheet/nets/net/segment/wire); a field is an XML attribute, "#text" for the
 // element's text, or, for <designrules> and an autorouter <pass>, the name of one of its <param>s.
 // Pure grouping elements (<plain>, <signals>, <segment>...) hold nothing of their own and are not
@@ -152,7 +152,12 @@ function view(imported, files) {
     const notes = [...new Set([...reportNotes.filter(t => t.startsWith(f.name + " — ")).map(t => t.slice(f.name.length + 3)), ...mine.flatMap(d => d.notes || [])])];
     byFile.set(f.name, {brd, docs: mine, pcb: brd ? mine[0] : null, parts, notes, items: mine.flatMap(d => d.items.map(it => ({doc: d, item: it})))});
   }
-  return {model, defs, report, byFile, rules: model.rules?.list || [], cache: new Map()};
+  return {model, defs, report, byFile, rules: model.rules?.list || [], cache: new Map(), claimed: new Set(), found: new Map()};
+}
+function claim(ctx, list, test) {
+  const hit = list.find(x => !ctx.claimed.has(x) && test(x));
+  if (hit) ctx.claimed.add(hit);
+  return hit || null;
 }
 
 // ------------------------------------------------------------ board: layers, rules, placements
@@ -282,52 +287,68 @@ const corners = t => !t ? lost("not found at its source position") : UNTURNED.ha
 
 // The model object a board <plain> primitive became.
 function plainTarget(ctx, e) {
+  if (ctx.found.has(e)) return ctx.found.get(e);
   const v = ctx.byFile.get(e.file), doc = v.pcb, a = e.node.attrs, name = e.node.name, l = +a.layer;
   if (!doc) return null;
   const items = doc.items;
+  let hit = null;
   if (name === "wire") {
     const p1 = W([n(a.x1), n(a.y1)]), p2 = W([n(a.x2), n(a.y2)]);
-    if (l === 20 || l === 46) { const o = outlineWire(doc, p1, p2); return o && {outline: o}; }
-    return items.find(it => (it.kind === "graphic" || it.kind === "track") && !it.net && endsMatch(it.points, p1, p2));
-  }
-  if (name === "circle") {
+    if (l === 20 || l === 46) {
+      const o = outlineWire(doc, p1, p2);
+      if (o && !ctx.claimed.has(o.seg)) { ctx.claimed.add(o.seg); hit = {outline: o}; }
+    } else hit = claim(ctx, items, it => (it.kind === "graphic" || it.kind === "track") && !it.net && endsMatch(it.points, p1, p2));
+  } else if (name === "circle") {
     const c = W([n(a.x), n(a.y)]), r = n(a.radius);
-    if (l === 20 || l === 46) { const s = outlineSegments(doc).find(s => s.kind === "arc" && closeP(s.c, c) && close(s.r, r) && arcSweep(s) % 360 === 0); return s && {outline: {seg: s}}; }
-    return items.find(it => it.kind === "graphic" && it.points?.length > 8 && it.points.every(p => close(Math.hypot(p[0] - c[0], p[1] - c[1]), r, .01)));
-  }
-  if (name === "rectangle") return findRect(a, W, ring => items.find(it => it.kind === "graphic" && ringMatch(it.points, ring)));
-  if (name === "polygon") {
+    if (l === 20 || l === 46) {
+      const s = outlineSegments(doc).find(s => !ctx.claimed.has(s) && s.kind === "arc" && closeP(s.c, c) && close(s.r, r) && arcSweep(s) % 360 === 0);
+      if (s) { ctx.claimed.add(s); hit = {outline: {seg: s}}; }
+    } else hit = claim(ctx, items, it => it.kind === "graphic" && it.points?.length > 8 && it.points.every(p => close(Math.hypot(p[0] - c[0], p[1] - c[1]), r, .01)));
+  } else if (name === "rectangle") hit = findRect(a, W, ring => claim(ctx, items, it => it.kind === "graphic" && ringMatch(it.points, ring)));
+  else if (name === "polygon") {
     const ring = kids(e.node, "vertex").map(v => W([n(v.attrs.x), n(v.attrs.y)]));
-    return items.find(it => (it.kind === "polygon" || it.kind === "graphic") && !it.net && ringMatch(it.points, ring));
+    hit = claim(ctx, items, it => (it.kind === "polygon" || it.kind === "graphic") && !it.net && ringMatch(it.points, ring));
+  } else if (name === "hole") hit = claim(ctx, items, it => it.kind === "pad" && closeP([it.x, it.y], W([n(a.x), n(a.y)])));
+  else if (name === "text") {
+    const at = W([n(a.x), n(a.y)]), want = textOf(e.node);
+    hit = claim(ctx, items, it => it.kind === "label" && it.text === want && closeP([it.x, it.y], at)) ||
+      claim(ctx, items, it => it.kind === "label" && it.text === want);
   }
-  if (name === "hole") return items.find(it => it.kind === "pad" && closeP([it.x, it.y], W([n(a.x), n(a.y)])));
-  if (name === "text") return items.find(it => it.kind === "label" && it.text === textOf(e.node));
-  if (name === "dimension") return items.find(it => it.kind === "graphic" && it.dimension && endsMatch(it.points, W([n(a.x1), n(a.y1)]), W([n(a.x2), n(a.y2)])));
-  if (name === "frame") return items.find(it => it.kind === "graphic" && ringMatch(it.points, rectCorners(a).map(W)));
-  return null;
+  else if (name === "dimension") hit = claim(ctx, items, it => it.kind === "graphic" && it.dimension && endsMatch(it.points, W([n(a.x1), n(a.y1)]), W([n(a.x2), n(a.y2)])));
+  else if (name === "frame") hit = claim(ctx, items, it => it.kind === "graphic" && ringMatch(it.points, rectCorners(a).map(W)));
+  ctx.found.set(e, hit);
+  return hit;
 }
 // The model shape or pad a package primitive became, in world coordinates of its first element.
 function packageTarget(ctx, e) {
+  if (ctx.found.has(e)) return ctx.found.get(e);
   const pl = packageHost(ctx, e);
   if (pl.missing) return pl;
   const a = e.node.attrs, name = e.node.name, fp = pl.def.footprint, l = +a.layer;
   const world = p => pl.world([n(p[0]), n(p[1])]), mw = q => pl.model(q);
   let hit = null;
-  if (name === "smd" || name === "pad") hit = fp.pads.find(p => String(p.number) === a.name && closeP(mw([p.x, p.y]), world([a.x, a.y])));
-  else if (name === "hole") hit = fp.pads.find(p => !p.number && p.plated === false && closeP(mw([p.x, p.y]), world([a.x, a.y])));
+  if (name === "smd" || name === "pad") hit = claim(ctx, fp.pads, p => String(p.number) === a.name && closeP(mw([p.x, p.y]), world([a.x, a.y])));
+  else if (name === "hole") hit = claim(ctx, fp.pads, p => !p.number && p.plated === false && closeP(mw([p.x, p.y]), world([a.x, a.y])));
   else if (l === 20 || l === 46) {
-    if (name === "wire") { const o = outlineWire(pl.facts && ctx.byFile.get(e.file).pcb, world([a.x1, a.y1]), world([a.x2, a.y2])); hit = o && {outline: o}; }
-  } else if (name === "wire") hit = fp.shapes.find(s => s.kind === "path" && !s.closed && endsMatch(s.points?.map(mw), world([a.x1, a.y1]), world([a.x2, a.y2])));
-  else if (name === "circle") hit = fp.shapes.find(s => s.kind === "circle" && closeP(mw([s.x, s.y]), world([a.x, a.y])));
-  else if (name === "rectangle") hit = findRect(a, p => pl.world(p), ring => fp.shapes.find(s => s.kind === "path" && s.closed && ringMatch(s.points?.map(mw), ring)));
-  else if (name === "polygon") { const ring = kids(e.node, "vertex").map(v => world([v.attrs.x, v.attrs.y])); hit = fp.shapes.find(s => s.kind === "path" && s.closed && ringMatch(s.points?.map(mw), ring)); }
+    if (name === "wire") {
+      const o = outlineWire(pl.facts && ctx.byFile.get(e.file).pcb, world([a.x1, a.y1]), world([a.x2, a.y2]));
+      if (o && !ctx.claimed.has(o.seg)) { ctx.claimed.add(o.seg); hit = {outline: o}; }
+    }
+  } else if (name === "wire") hit = claim(ctx, fp.shapes, s => s.kind === "path" && !s.closed && endsMatch(s.points?.map(mw), world([a.x1, a.y1]), world([a.x2, a.y2])));
+  else if (name === "circle") hit = claim(ctx, fp.shapes, s => s.kind === "circle" && closeP(mw([s.x, s.y]), world([a.x, a.y])));
+  else if (name === "rectangle") hit = findRect(a, p => pl.world(p), ring => claim(ctx, fp.shapes, s => s.kind === "path" && s.closed && ringMatch(s.points?.map(mw), ring)));
+  else if (name === "polygon") { const ring = kids(e.node, "vertex").map(v => world([v.attrs.x, v.attrs.y])); hit = claim(ctx, fp.shapes, s => s.kind === "path" && s.closed && ringMatch(s.points?.map(mw), ring)); }
   else if (name === "text") {
     const t = textOf(e.node), at = world([a.x, a.y]);
-    if (/^>NAME$/i.test(t)) hit = pl.part.refAt ? {field: "ref", at: pl.part.refAt} : null;
-    else if (/^>VALUE$/i.test(t)) hit = pl.part.valueAt ? {field: "value", at: pl.part.valueAt} : null;
-    else hit = fp.shapes.find(s => s.kind === "text" && s.text === t && closeP(mw([s.x, s.y]), at));
+    if (/^>NAME$/i.test(t)) {
+      if (pl.part.refAt && !ctx.claimed.has(pl.part.refAt)) { ctx.claimed.add(pl.part.refAt); hit = {field: "ref", at: pl.part.refAt}; }
+    } else if (/^>VALUE$/i.test(t)) {
+      if (pl.part.valueAt && !ctx.claimed.has(pl.part.valueAt)) { ctx.claimed.add(pl.part.valueAt); hit = {field: "value", at: pl.part.valueAt}; }
+    } else hit = claim(ctx, fp.shapes, s => s.kind === "text" && s.text === t && closeP(mw([s.x, s.y]), at));
   }
-  return hit ? Object.assign({pl}, {hit}) : {missing: "no " + name + " in footprint " + pl.def.footprint.name + " at the place element " + pl.part.ref + " puts it"};
+  const res = hit ? Object.assign({pl}, {hit}) : {missing: "no " + name + " in footprint " + pl.def.footprint.name + " at the place element " + pl.part.ref + " puts it"};
+  ctx.found.set(e, res);
+  return res;
 }
 
 // ------------------------------------------------------------ board field checks
@@ -408,7 +429,10 @@ rule(["board"], {find: (e, ctx) => ctx.byFile.get(e.file).pcb || null});
 const plainBoard = kind => ({
   find: (e, ctx) => plainTarget(ctx, e),
   fields: {
-    ...Object.fromEntries(["x", "y", "x1", "y1", "x2", "y2", "x3", "y3", "radius", "drill"].map(k => [k, (v, e, ctx, t) => corners(t)])),
+    ...Object.fromEntries(["x1", "y1", "x2", "y2", "x3", "y3", "radius"].map(k => [k, (v, e, ctx, t) => corners(t)])),
+    x: (v, e, ctx, t) => e.node.name === "text" ? (t && close(t.x, n(v)) ? HELD : lost("text x " + fmt(t?.x) + ", source " + fmt(n(v)))) : corners(t),
+    y: (v, e, ctx, t) => e.node.name === "text" ? (t && close(t.y, -n(v)) ? HELD : lost("text y " + fmt(t?.y) + ", source " + fmt(-n(v)))) : corners(t),
+    drill: (v, e, ctx, t) => !t ? lost("not found at its source position") : close(t.drill, n(v)) ? HELD : lost("drill " + fmt(t.drill) + ", source " + fmt(n(v))),
     layer: (v, e, ctx, t) => {
       if (!t) return lost("not found");
       if (t.outline) return +v === 20 || +v === 46 ? HELD : lost("on the outline");
@@ -550,7 +574,13 @@ rule([PKG + "/hole"], {find: (e, ctx) => packageTarget(ctx, e), fields: {
 const pkgShape = {
   find: (e, ctx) => packageTarget(ctx, e),
   fields: {
-    ...Object.fromEntries(["x", "y", "x1", "y1", "x2", "y2", "radius"].map(k => [k, (v, e, ctx, t) => t?.hit ? corners(t.hit) : lost(t?.missing || "not found")])),
+    ...Object.fromEntries(["x", "y", "x1", "y1", "x2", "y2"].map(k => [k, (v, e, ctx, t) => t?.hit ? corners(t.hit) : lost(t?.missing || "not found")])),
+    radius: (v, e, ctx, t) => {
+      if (!t?.hit) return lost(t?.missing || "not found");
+      if (e.node.name !== "circle") return corners(t.hit);
+      const s = t.hit, r = n(v);
+      return (r === 0 && s.fill && close(s.r * 2, n(e.fields.width))) || close(s.r, r) ? HELD : lost("radius " + fmt(s.r) + ", source " + fmt(r));
+    },
     layer: (v, e, ctx, t) => {
       if (!t?.hit) return lost(t?.missing || "not found");
       if (t.hit.outline) return HELD;
@@ -928,6 +958,7 @@ function symbolHost(ctx, e) {
   return {missing: "no instance draws symbol " + sym.attrs.name};
 }
 function symbolTarget(ctx, e) {
+  if (ctx.found.has(e)) return ctx.found.get(e);
   const h = symbolHost(ctx, e);
   if (h.missing || h.power) return h;
   const a = e.node.attrs, name = e.node.name, sy = h.def?.symbol;
@@ -936,18 +967,22 @@ function symbolTarget(ctx, e) {
   let hit = null;
   if (name === "pin") {
     const at = h.world([a.x, a.y]);
-    hit = sy.pins.filter(h.mine).find(p => closeP(mw([p.x, p.y]), at));
-  } else if (name === "wire") hit = shapes.find(s => s.kind === "path" && !s.closed && endsMatch(s.points?.map(mw), h.world([a.x1, a.y1]), h.world([a.x2, a.y2])));
-  else if (name === "circle") hit = shapes.find(s => s.kind === "circle" && closeP(mw([s.x, s.y]), h.world([a.x, a.y])));
-  else if (name === "rectangle" || name === "frame") hit = findRect(a, p => W(eaglePlace([n(h.inst.attrs.x), n(h.inst.attrs.y)], h.r, p)), ring => shapes.find(s => s.kind === "path" && s.closed && ringMatch(s.points?.map(mw), ring)));
-  else if (name === "polygon") { const ring = kids(e.node, "vertex").map(v => h.world([v.attrs.x, v.attrs.y])); hit = shapes.find(s => s.kind === "path" && s.closed && ringMatch(s.points?.map(mw), ring)); }
+    hit = claim(ctx, sy.pins.filter(h.mine), p => closeP(mw([p.x, p.y]), at));
+  } else if (name === "wire") hit = claim(ctx, shapes, s => s.kind === "path" && !s.closed && endsMatch(s.points?.map(mw), h.world([a.x1, a.y1]), h.world([a.x2, a.y2])));
+  else if (name === "circle") hit = claim(ctx, shapes, s => s.kind === "circle" && closeP(mw([s.x, s.y]), h.world([a.x, a.y])));
+  else if (name === "rectangle" || name === "frame") hit = findRect(a, p => W(eaglePlace([n(h.inst.attrs.x), n(h.inst.attrs.y)], h.r, p)), ring => claim(ctx, shapes, s => s.kind === "path" && s.closed && ringMatch(s.points?.map(mw), ring)));
+  else if (name === "polygon") { const ring = kids(e.node, "vertex").map(v => h.world([v.attrs.x, v.attrs.y])); hit = claim(ctx, shapes, s => s.kind === "path" && s.closed && ringMatch(s.points?.map(mw), ring)); }
   else if (name === "text") {
     const t = textOf(e.node), at = h.world([a.x, a.y]);
-    if (/^>NAME$/i.test(t)) hit = h.item.refAt && {field: "ref", at: mw(h.item.refAt)};
-    else if (/^>VALUE$/i.test(t)) hit = h.item.valueAt && {field: "value", at: mw(h.item.valueAt)};
-    else hit = shapes.find(s => s.kind === "text" && s.text === t && closeP(mw([s.x, s.y]), at));
+    if (/^>NAME$/i.test(t)) {
+      if (h.item.refAt && !ctx.claimed.has(h.item.refAt)) { ctx.claimed.add(h.item.refAt); hit = {field: "ref", at: mw(h.item.refAt)}; }
+    } else if (/^>VALUE$/i.test(t)) {
+      if (h.item.valueAt && !ctx.claimed.has(h.item.valueAt)) { ctx.claimed.add(h.item.valueAt); hit = {field: "value", at: mw(h.item.valueAt)}; }
+    } else hit = claim(ctx, shapes, s => s.kind === "text" && s.text === t && closeP(mw([s.x, s.y]), at));
   }
-  return hit ? {h, hit} : {missing: "no " + name + " of symbol " + up(e.node, "symbol").attrs.name + " where " + h.item.ref + " places it"};
+  const res = hit ? {h, hit} : {missing: "no " + name + " of symbol " + up(e.node, "symbol").attrs.name + " where " + h.item.ref + " places it"};
+  ctx.found.set(e, res);
+  return res;
 }
 const PIN_LEN = {point: 0, short: 2.54, middle: 5.08, long: 7.62};
 const PIN_TYPE = {in: 0, io: 1, out: 2, oc: 3, pas: 4, hiz: 5, pwr: 7};
@@ -956,7 +991,7 @@ const pinRule = {
   find: (e, ctx) => symbolTarget(ctx, e),
   fields: {
     x: symGeom(), y: symGeom(),
-    name: (v, e, ctx, t) => t?.power ? HELD : t?.hit ? same(v.replace(/@\d+$/, ""), t.hit.name, "pin name") : lost(t?.missing),
+    name: (v, e, ctx, t) => t?.power ? HELD : t?.hit ? same(v.replace(/@.*$/, ""), t.hit.name, "pin name") : lost(t?.missing),
     direction: (v, e, ctx, t) => {
       if (t?.power) return v === "sup" ? HELD : lost(v);
       if (!t?.hit) return lost(t?.missing);
@@ -1009,7 +1044,14 @@ rule([SYM + "/pin"], pinRule);
 const symShape = {
   find: (e, ctx) => symbolTarget(ctx, e),
   fields: {
-    ...Object.fromEntries(["x", "y", "x1", "y1", "x2", "y2", "radius"].map(k => [k, symGeom()])),
+    ...Object.fromEntries(["x", "y", "x1", "y1", "x2", "y2"].map(k => [k, symGeom()])),
+    radius: (v, e, ctx, t) => {
+      if (t?.power) return HELD;
+      if (!t?.hit) return lost(t?.missing || "not found");
+      if (e.node.name !== "circle") return corners(t.hit);
+      const s = t.hit, r = n(v);
+      return (r === 0 && s.fill && close(s.r * 2, n(e.fields.width))) || close(s.r, r) ? HELD : lost("radius " + fmt(s.r) + ", source " + fmt(r));
+    },
     layer: (v, e, ctx, t) => {
       if (t?.power) return HELD;
       if (!t?.hit) return lost(t?.missing);
@@ -1115,7 +1157,7 @@ rule([DS + "/devices/device/connects/connect"], {
 });
 function connectPads(e, t) {
   const gates = kids(up(e.node, "deviceset").kids.find(k => k.name === "gates"), "gate"), unit = gates.length > 1 ? gates.findIndex(g => g.attrs.name === e.fields.gate) + 1 : 0;
-  const pads = String(e.fields.pad || "").trim().split(/\s+/), name = e.fields.pin.replace(/@\d+$/, "");
+  const pads = String(e.fields.pad || "").trim().split(/\s+/), name = e.fields.pin.replace(/@.*$/, "");
   const pins = t.def.symbol.pins.filter(p => (!unit || !p.part || p.part === unit) && p.name === name);
   const missing = pads.filter(pad => !pins.some(p => String(p.number) === pad));
   return missing.length ? lost("pin " + e.fields.gate + "." + e.fields.pin + " has no pad " + missing.join(", ")) : HELD;
@@ -1254,17 +1296,26 @@ rule([SHEET + "/nets/net/segment/label"], {
 // Sheet <plain>: free text and drawing.
 const schPlain = {
   find: (e, ctx) => {
+    if (ctx.found.has(e)) return ctx.found.get(e);
     const doc = sheetDoc(ctx, e), a = e.fields, name = e.node.name, items = doc?.items || [];
-    if (name === "text") return items.find(it => it.kind === "label" && it.text === a["#text"]) || null;
-    if (name === "wire") return items.find(it => it.kind === "graphic" && endsMatch(it.points, W([n(a.x1), n(a.y1)]), W([n(a.x2), n(a.y2)]))) || null;
-    if (name === "circle") { const c = W([n(a.x), n(a.y)]); return items.find(it => it.kind === "graphic" && it.points?.length > 8 && it.points.every(p => close(Math.hypot(p[0] - c[0], p[1] - c[1]), n(a.radius), .01))) || null; }
-    if (name === "rectangle" || name === "frame") return findRect(a, W, ring => items.find(it => it.kind === "graphic" && ringMatch(it.points, ring))) || null;
-    if (name === "polygon") { const ring = kids(e.node, "vertex").map(v => W([n(v.attrs.x), n(v.attrs.y)])); return items.find(it => it.kind === "graphic" && ringMatch(it.points, ring)) || null; }
-    if (name === "dimension") return items.find(it => it.dimension) || null;
-    return null;
+    let hit = null;
+    if (name === "text") {
+      const at = W([n(a.x), n(a.y)]);
+      hit = claim(ctx, items, it => it.kind === "label" && it.text === a["#text"] && closeP([it.x, it.y], at)) ||
+        claim(ctx, items, it => it.kind === "label" && it.text === a["#text"]);
+    }
+    else if (name === "wire") hit = claim(ctx, items, it => it.kind === "graphic" && endsMatch(it.points, W([n(a.x1), n(a.y1)]), W([n(a.x2), n(a.y2)])));
+    else if (name === "circle") { const c = W([n(a.x), n(a.y)]); hit = claim(ctx, items, it => it.kind === "graphic" && it.points?.length > 8 && it.points.every(p => close(Math.hypot(p[0] - c[0], p[1] - c[1]), n(a.radius), .01))); }
+    else if (name === "rectangle" || name === "frame") hit = findRect(a, W, ring => claim(ctx, items, it => it.kind === "graphic" && ringMatch(it.points, ring)));
+    else if (name === "polygon") { const ring = kids(e.node, "vertex").map(v => W([n(v.attrs.x), n(v.attrs.y)])); hit = claim(ctx, items, it => it.kind === "graphic" && ringMatch(it.points, ring)); }
+    else if (name === "dimension") hit = claim(ctx, items, it => it.dimension);
+    ctx.found.set(e, hit);
+    return hit;
   },
   fields: {
-    ...Object.fromEntries(["x", "y", "x1", "y1", "x2", "y2", "x3", "y3", "radius"].map(k => [k, (v, e, ctx, t) => corners(t)])),
+    ...Object.fromEntries(["x1", "y1", "x2", "y2", "x3", "y3", "radius"].map(k => [k, (v, e, ctx, t) => corners(t)])),
+    x: (v, e, ctx, t) => e.node.name === "text" ? (t && close(t.x, n(v)) ? HELD : lost("text x " + fmt(t?.x) + ", source " + fmt(n(v)))) : corners(t),
+    y: (v, e, ctx, t) => e.node.name === "text" ? (t && close(t.y, -n(v)) ? HELD : lost("text y " + fmt(t?.y) + ", source " + fmt(-n(v)))) : corners(t),
     layer: (v, e) => [94, 97].includes(+v) ? HELD : lost("layer " + v + (+v === 98 ? " (Guide: not printed)" : "") + " has no counterpart"),
     width: (v, e, ctx, t) => !t ? lost("not found") : e.node.name === "circle" && n(v) === 0 ? (t.fill ? HELD : lost("filled disc drawn as an outline")) : close(t.width, n(v)) ? HELD : lost("width " + fmt(t.width)),
     curve: (v, e, ctx, t) => t?.arc ? HELD : lost("the curve is not a true arc"),

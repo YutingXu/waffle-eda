@@ -25,7 +25,7 @@ module.exports = async function symbolWizard(browser) {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.evaluate(async () => {
-      const W = await AtriumLazy.need("AtriumSymbolWizard");
+      const W = await WaffleLazy.need("WaffleSymbolWizard");
       const proto = CanvasRenderingContext2D.prototype, fillText = proto.fillText;
       window.wizardText = new Set();
       proto.fillText = function (text, ...args) {

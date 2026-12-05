@@ -1,10 +1,10 @@
 "use strict";
-// Document locking and presence (app/project/collab-lock.js) against an in-memory lock folder with the
+// Document locking and presence (app/packages/collab-ui/collab-lock.js) against an in-memory lock folder with the
 // host's rules (exclusive create, owner-only replace and remove, explicit take-over), plus the
 // three-way region merge a save uses when someone else saved first. Runs under Node and JSC.
 const assert = require("node:assert/strict");
-require("../../app/project/collab-lock.js");
-const L = globalThis.AtriumCollabLock, {STALE, HEARTBEAT, ASK_TTL, IDLE_RELEASE} = L.constants;
+require("../../app/packages/collab-ui/collab-lock.js");
+const L = globalThis.WaffleCollabLock, {STALE, HEARTBEAT, ASK_TTL, IDLE_RELEASE} = L.constants;
 
 // ---- a shared folder and one host per window -------------------------------------------------
 let clock = 1000000;
@@ -165,7 +165,7 @@ function win(nameText, session, open = []) {
     calls.push([grant,action]);
     return grant === first.grant ? AHost : BHost;
   }
-  const H = globalThis.AtriumHost = {
+  const H = globalThis.WaffleHost = {
     folderGitGrant:null, projectGeneration:0, historyPath:"Detached.kicad_sch",
     async collabLocks(grant) { const result = bound(grant,"list"); if (slow) await slow; return result.list(); },
     collabLockWrite: (grant,key,data,mode) => bound(grant,"write").write(key,data,mode),

@@ -79,7 +79,7 @@ def main():
     pkg = json.loads((EXT / "package.json").read_text(encoding="utf-8"))
     files = sorted({p for pattern in INCLUDE for p in EXT.glob(pattern) if p.is_file()})
     rel = [p.relative_to(EXT).as_posix() for p in files]
-    for need in ("package.json", "extension.js", "README.md", "LICENSE.txt", "media/app/canvas/canvas.js", "schema/waffle-folder-record.schema.json"):
+    for need in ("package.json", "extension.js", "README.md", "LICENSE.txt", "media/app/shell/canvas-host/canvas.js", "schema/waffle-folder-record.schema.json"):
         if need not in rel:
             sys.exit("package-vsix: missing " + need)
     out = EXT / "dist" / f"{pkg['name']}-{pkg['version']}.vsix"

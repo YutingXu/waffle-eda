@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 for (const name of ["model","parts","sch-objects","hierarchy","design-query-record","calculation-intent",
   "calculation-core","query-fields","design-query-parser","design-query-context","design-query-index",
   "design-query","altium-rules","rules","project-rules","erc","rule-lint"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const R = AtriumRules, L = AtriumRuleLint, S = AtriumDesignQueryRecord;
+const R = WaffleRules, L = WaffleRuleLint, S = WaffleDesignQueryRecord;
 const all = S.selector("all"), net = name => S.selector("net",name), scope = source => S.create(source);
 const width = (id, scope, priority, extra = {}) => ({id,type:"width",name:id,scope,priority,enabled:true,...extra});
 const rules = (list, extra = {}) => ({...R.create(),list,...extra});
@@ -50,7 +50,7 @@ assert.deepEqual(kinds(lint([fan("A","default",1),fan("B","bga",2)]),"B"),["shad
 assert.deepEqual(lint([width("A",all,1,{boards:["one"]}),width("B",all,2,{boards:["two"]})]),[],
   "a proof without a board cannot union different owners");
 
-const project = AtriumParts.example(), template = project.documents.find(doc => doc.kind === "pcb");
+const project = WaffleParts.example(), template = project.documents.find(doc => doc.kind === "pcb");
 const defs = new Map(project.library.map(def => [def.id,def]));
 const track = {id:"trace-lint",kind:"track",layer:"Top",width:.3,points:[[0,0],[1,0]],net:"VIN"};
 const via = {id:"via-lint",kind:"via",x:6,y:6,diameter:.6,drill:.3,net:"VIN"};

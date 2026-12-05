@@ -5,9 +5,10 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const {createHash} = require("node:crypto");
-require("../../app/formats/sexpr.js");
-require("../../app/core/zip.js");
+require("../../app/shared/parsers/sexpr.js");
+require("../../app/shared/encoding-crypto/zip.js");
 const {pathToFileURL} = require("node:url");
+const {openDocument} = require("../support/open-document.cjs");
 
 const app = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const fixtures = path.join(__dirname, "../fixtures");
@@ -53,10 +54,10 @@ async function checkOriginalLayout(page,{touch=false,wrapped=false}={}) {
   }
 }
 async function checkOriginalCommands(page,touch=false) {
-  const handle=await page.evaluateHandle(()=>AtriumNavHost.fileSession());
+  const handle=await page.evaluateHandle(()=>WaffleNavHost.fileSession());
   const state=()=>page.evaluate(async()=>{
-    const h=AtriumNavHost,bytes=new TextEncoder().encode(JSON.stringify(h.project()));
-    const entry=AtriumImportReports.recent(h.currentId());
+    const h=WaffleNavHost,bytes=new TextEncoder().encode(JSON.stringify(h.project()));
+    const entry=WaffleImportReports.recent(h.currentId());
     return {digest:Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))),revision:h.revision(),dirty:h.isDirty(),
       document:h.currentId(),selection:h.selection(),scope:entry.scopeId,originals:entry.provenance.files.map(f=>[f.name,f.sha256])};
   });
@@ -79,7 +80,7 @@ async function checkOriginalCommands(page,touch=false) {
   const cancel=page.getByRole("dialog").getByRole("button",{name:"Cancel",exact:true});
   await cancel.waitFor();await click(cancel);await cancel.waitFor({state:"hidden"});
   await page.waitForFunction(()=>document.querySelector(".import-report:not([hidden]) .import-report-actions button:last-child:enabled"));
-  assert.equal(await page.evaluate(s=>AtriumNavHost.fileSession()===s,handle),true);
+  assert.equal(await page.evaluate(s=>WaffleNavHost.fileSession()===s,handle),true);
   assert.deepEqual(await state(),before,"Compare and cancelled Re-import preserve the working design");
   await handle.dispose();
 }
@@ -117,7 +118,7 @@ async function checkTabs(browser) {
     // Return to the header before checking its button geometry and hit targets.
     await view(page).evaluate(report => {report.scrollTop=0;});
     for (const theme of ["light","dark"]) {
-      await page.evaluate(value => AtriumTheme.set({preset:value,followSystem:false},{persist:false}),theme);
+      await page.evaluate(value => WaffleTheme.set({preset:value,followSystem:false},{persist:false}),theme);
       await page.waitForFunction(value => document.documentElement.dataset.theme===value && !document.documentElement.hasAttribute("data-theme-fading"),theme);
       await checkOriginalLayout(page);
       const contrast = await view(page).evaluate(el => {
@@ -150,17 +151,17 @@ async function checkTabs(browser) {
       assert.ok(contrast.every(ratio=>ratio>=4.5),theme+" warning and original-action text contrast: "+contrast.join(", "));
     }
     const translated=await page.evaluate(async()=>{
-      await AtriumI18n.setLocale("en-XA");
-      return ["import_report.compare_with_original","import_report.reimport_original"].map(k=>AtriumI18n.t(k));
+      await WaffleI18n.setLocale("en-XA");
+      return ["import_report.compare_with_original","import_report.reimport_original"].map(k=>WaffleI18n.t(k));
     });
     for(let i=0;i<translated.length;i++){
       assert.notEqual(translated[i],originalActions[i]);
       await view(page).getByRole("button",{name:translated[i],exact:true}).waitFor();
     }
-    await page.evaluate(()=>AtriumI18n.setLocale("en"));
+    await page.evaluate(()=>WaffleI18n.setLocale("en"));
     await checkOriginalCommands(page);
-    const boardId = await page.evaluate(() => AtriumNavHost.currentId());
-    await page.locator('#document-tabs [data-tab="'+boardId+'"]').click();
+    // The import shows only its report: the board opens from the Projects panel.
+    const boardId = await openDocument(page, await page.evaluate(() => WaffleNavHost.currentId()));
     await page.locator('[data-menu="file"] > summary').click();
     await page.getByRole("menuitem",{name:"Fabrication Outputs…"}).click();
     const fab=page.getByRole("dialog",{name:"Fabrication outputs"});
@@ -168,12 +169,12 @@ async function checkTabs(browser) {
     await fab.getByRole("button",{name:"Download all (.zip)"}).click();
     const packageFile=await manufacturing;
     assert.equal(await packageFile.failure(),null);
-    const archive=AtriumImportFormats.unzip(await fs.readFile(await packageFile.path()));
+    const archive=WaffleImportFormats.unzip(await fs.readFile(await packageFile.path()));
     const members=[...archive.keys()];
     assert.ok(members.some(name=>/\.GTL$/i.test(name)) && members.some(name=>/\.(TXT|DRL)$/i.test(name)),"fabrication package includes copper and drill files");
     const expectedBottom = await page.evaluate(id => {
-      const project = AtriumNavHost.project(), doc = project.documents.find(d => d.id === id);
-      return AtriumFabOutputs.build(project, doc).files.find(f => f.name.endsWith(".GBL")).content;
+      const project = WaffleNavHost.project(), doc = project.documents.find(d => d.id === id);
+      return WaffleFabOutputs.build(project, doc).files.find(f => f.name.endsWith(".GBL")).content;
     }, boardId);
     const regions = film => film.match(/G36\*[\s\S]*?G37\*/g) || [];
     const bottom = members.find(name => name.endsWith(".GBL"));
@@ -187,10 +188,10 @@ async function checkTabs(browser) {
     await sheetTab.waitFor();
     assert.equal(await sheetTab.getAttribute("aria-selected"), "true");
     assert.equal(await firstTab.getAttribute("aria-selected"), "false");
-    const ids = await page.evaluate(() => [AtriumNavHost.currentId(), AtriumNavHost.project().documents.find(d=>d.kind==="pcb").id]);
+    const ids = await page.evaluate(() => [WaffleNavHost.currentId(), WaffleNavHost.project().documents.find(d=>d.kind==="pcb").id]);
     assert.notEqual(ids[0],boardId);
     await firstTab.focus(); await page.keyboard.press("Delete");
-    await page.locator('#document-tabs [data-tab="'+boardId+'"]').click();
+    await openDocument(page, boardId);
     await page.locator('[data-menu="reports"] > summary').click();
     await page.getByRole("menuitem",{name:"Import Report",exact:true}).click();
     assert.equal(await firstTab.getAttribute("aria-selected"),"true");
@@ -207,28 +208,28 @@ async function checkCoveredBoard(browser) {
   try {
     await page.goto(app);
     await open(page, path.join(fixtures,"import/demo.kicad_pcb"));
-    const initialGeometryDemand = await page.evaluate(() => AtriumNavHost.canvasGeometryRoots().length);
-    const id = await page.evaluate(() => AtriumNavHost.doc().id);
+    const initialGeometryDemand = await page.evaluate(() => WaffleNavHost.canvasGeometryRoots().length);
+    const id = await page.evaluate(() => WaffleNavHost.doc().id);
     const tab = page.getByRole("tab",{name:/Import Report.*demo.kicad_pcb/});
-    await page.locator('#document-tabs [data-tab="'+id+'"]').click();
+    await openDocument(page, id);
     const gpu = await page.evaluate(async id => {
-      const h = AtriumNavHost;
-      await AtriumLazy.need(["AtriumCanvasGPU","AtriumDRCView","AtriumInsightsUI"]);
+      const h = WaffleNavHost;
+      await WaffleLazy.need(["WaffleCanvasGPU","WaffleDRCView","WaffleInsightsUI"]);
       // The frame count isolates reveal from new markers published after checks complete.
-      AtriumDRCView.setEnabled(false);
-      AtriumInsightsUI.setEnabled(false,{quiet:true});
+      WaffleDRCView.setEnabled(false);
+      WaffleInsightsUI.setEnabled(false,{quiet:true});
       const probe = document.createElement("canvas");
       probe.width=probe.height=1;
       const gl = probe.getContext("webgl2");
       gl?.getExtension("WEBGL_lose_context")?.loseContext();
-      AtriumCanvasGPU.enable(!!gl);
+      WaffleCanvasGPU.enable(!!gl);
       await h.openSplit("right",id,{focus:false});
       return !!gl;
     },id);
-    await page.waitForFunction(gpu => AtriumNavHost.panes().length===2 && (!gpu ||
+    await page.waitForFunction(gpu => WaffleNavHost.panes().length===2 && (!gpu ||
       [...document.querySelectorAll(".atrium-gpu-board")].filter(c=>c.style.display!=="none").length===2),gpu);
     await page.evaluate(() => {
-      const h = AtriumNavHost, [main,split] = h.panes(), c = main.canvas;
+      const h = WaffleNavHost, [main,split] = h.panes(), c = main.canvas;
       const at = main.view.screenToWorld([c.clientWidth*.35,c.clientHeight*.38]);
       const witness = {id:"covered-pcb-witness",kind:"track",layer:"Top",width:1.5,
         points:[[at[0]-2,at[1]],[at[0]+2,at[1]]]};
@@ -241,7 +242,7 @@ async function checkCoveredBoard(browser) {
           if(canvas===split.canvas)state.split++;
           else if(canvas.inert)state.hidden++;
           else if(state.capture){
-            const painted = AtriumCanvasGPU.composite(view.internals()) || c;
+            const painted = WaffleCanvasGPU.composite(view.internals()) || c;
             const [x,y] = view.worldToScreen(at), scale = painted.width/c.clientWidth;
             state.pixel = Array.from(painted.getContext("2d").getImageData(Math.round(x*scale),Math.round(y*scale),1,1).data);
             state.revealed++;
@@ -257,7 +258,7 @@ async function checkCoveredBoard(browser) {
     await tab.click();
     await settle();
     const covered = await page.evaluate(() => {
-      const [main,split] = AtriumNavHost.panes(), r = main.canvas.getBoundingClientRect();
+      const [main,split] = WaffleNavHost.panes(), r = main.canvas.getBoundingClientRect();
       return {inert:main.canvas.inert,splitInert:split.canvas.inert,w:main.canvas.clientWidth,
         top:!!document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest(".doc-view"),frames:coveredBoardTest.hidden};
     });
@@ -265,7 +266,7 @@ async function checkCoveredBoard(browser) {
     await page.setViewportSize({width:1520,height:900});
     await settle();
     const edit = await page.evaluate(() => {
-      const h = AtriumNavHost, [main] = h.panes(), s = coveredBoardTest;
+      const h = WaffleNavHost, [main] = h.panes(), s = coveredBoardTest;
       const resized=s.hidden, split=s.split;
       h.edit(() => h.doc().items.push(s.witness),"Add witness");
       h.act("undo");
@@ -283,21 +284,21 @@ async function checkCoveredBoard(browser) {
     assert.equal(initialGeometryDemand,0,"the initial covered import defers rendering geometry work");
     assert.ok(hidden.split>edit.split,"the visible split repaints while the first board is covered");
     const before = await page.evaluate(() => {
-      const [main] = AtriumNavHost.panes(), r = main.canvas.getBoundingClientRect();
+      const [main] = WaffleNavHost.panes(), r = main.canvas.getBoundingClientRect();
       const camera = main.view.camera();
       main.canvas.dispatchEvent(new WheelEvent("wheel",{bubbles:true,cancelable:true,ctrlKey:true,
         deltaY:-14,clientX:r.x+r.width/2,clientY:r.y+r.height/2}));
       return camera;
     });
     await settle();
-    assert.deepEqual(await page.evaluate(() => AtriumNavHost.panes()[0].view.camera()),before,
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.panes()[0].view.camera()),before,
       "a wheel aimed at an inert canvas cannot move its camera");
     await page.locator("#canvas-2").click({position:{x:10,y:90}});
-    await page.waitForFunction(() => AtriumNavHost.panes()[1]?.active);
+    await page.waitForFunction(() => WaffleNavHost.panes()[1]?.active);
     await settle();
     assert.equal(await page.evaluate(() => coveredBoardTest.hidden),0,"the inactive covered pane stays paused");
     await tab.click();
-    await page.waitForFunction(() => AtriumNavHost.panes()[0]?.active && AtriumNavHost.panes()[0].canvas.inert);
+    await page.waitForFunction(() => WaffleNavHost.panes()[0]?.active && WaffleNavHost.panes()[0].canvas.inert);
     await settle();
     assert.equal(await page.evaluate(() => coveredBoardTest.hidden),0,"activating the report tab stays paused");
     await page.setViewportSize({width:1400,height:900});
@@ -306,20 +307,20 @@ async function checkCoveredBoard(browser) {
     await tab.locator(".view-tab-close").click();
     await settle();
     const revealed = await page.evaluate(() => {
-      const s = coveredBoardTest, [main] = AtriumNavHost.panes();
+      const s = coveredBoardTest, [main] = WaffleNavHost.panes();
       return {inert:main.canvas.inert,frames:s.revealed,pixel:s.pixel,gpu:s.gpu===main.canvas.parentNode.querySelector(".atrium-gpu-board")};
     });
     assert.ok(!revealed.inert&&revealed.gpu,"revealing the board keeps its live WebGL context");
     assert.equal(revealed.frames,1,"the revealed pane draws once at its current size");
     assert.notDeepEqual(revealed.pixel,initial,"the first revealed pixels contain the edited copper");
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     await settle();
     assert.deepEqual(await page.evaluate(() => coveredBoardTest.pixel),initial,"Undo restores the original pixels");
     await page.locator('.pane-tabs[data-pane="1"] .pane-close').click();
-    await page.waitForFunction(() => AtriumNavHost.panes().length===1 && !coveredBoardTest.splitGpu?.isConnected);
-    await page.evaluate(id => AtriumNavHost.openSplit("right",id,{focus:false}),id);
-    await page.waitForFunction(gpu => AtriumNavHost.panes().length===2 && (!gpu ||
-      AtriumNavHost.panes()[1].canvas.parentNode.querySelector(".atrium-gpu-board")),gpu);
+    await page.waitForFunction(() => WaffleNavHost.panes().length===1 && !coveredBoardTest.splitGpu?.isConnected);
+    await page.evaluate(id => WaffleNavHost.openSplit("right",id,{focus:false}),id);
+    await page.waitForFunction(gpu => WaffleNavHost.panes().length===2 && (!gpu ||
+      WaffleNavHost.panes()[1].canvas.parentNode.querySelector(".atrium-gpu-board")),gpu);
     if (gpu) assert.ok(await page.evaluate(() => coveredBoardTest.gpu.isConnected&&!coveredBoardTest.splitGpu.isConnected));
     assert.deepEqual(errors,[]);
     console.log("PASS Import Report defers covered PCB work, preserves split rendering and reveals the edited pixels",
@@ -339,7 +340,7 @@ async function downloadProject(page, imported = false) {
   assert.match(name,/\.zip$/);
   assert.equal(await file.failure(),null);
   const buffer=await fs.readFile(await file.path());
-  return {name,buffer,files:AtriumImportFormats.unzip(buffer)};
+  return {name,buffer,files:WaffleImportFormats.unzip(buffer)};
 }
 
 async function checkFormat2(browser) {
@@ -347,30 +348,30 @@ async function checkFormat2(browser) {
   const root=await fs.mkdtemp(path.join(os.tmpdir(),"waffle-browser-zip-"));
   const page=await browser.newPage(), restored=await browser.newPage(), fromFolder=await browser.newPage(), errors=[];
   for(const window of [page,restored,fromFolder])window.on("pageerror",error=>errors.push(error.message));
-  const ready=page=>page.waitForFunction(()=>AtriumNavHost.folderProject()?.temporary && AtriumNavHost.doc().items.some(o=>o.id==="browser-save-label"));
+  const ready=page=>page.waitForFunction(()=>WaffleNavHost.folderProject()?.temporary && WaffleNavHost.doc().items.some(o=>o.id==="browser-save-label"));
   try {
     await page.goto(app);
     await open(page,source);
-    await page.waitForFunction(()=>AtriumNavHost.importSession()?.state==="unsaved");
-    const pending=await page.evaluate(()=>({pending:AtriumNavHost.importSession(),dirty:AtriumNavHost.isDirty(),
-      folder:!!AtriumNavHost.folderProject()}));
+    await page.waitForFunction(()=>WaffleNavHost.importSession()?.state==="unsaved");
+    const pending=await page.evaluate(()=>({pending:WaffleNavHost.importSession(),dirty:WaffleNavHost.isDirty(),
+      folder:!!WaffleNavHost.folderProject()}));
     assert.equal(pending.folder,false);
     assert.equal(pending.dirty,true);
     assert.equal(pending.pending.translator,"kicad");
     await page.getByRole("button",{name:"Save",exact:true}).click();
     await page.getByRole("dialog",{name:/Save “.*” as a Waffle project/}).waitFor();
     await page.keyboard.press("Escape");
-    await page.waitForFunction(()=>AtriumNavHost.importSession()?.state==="unsaved");
-    assert.equal(await page.evaluate(()=>AtriumNavHost.importSession().id),pending.pending.id);
+    await page.waitForFunction(()=>WaffleNavHost.importSession()?.state==="unsaved");
+    assert.equal(await page.evaluate(()=>WaffleNavHost.importSession().id),pending.pending.id);
     assert.equal(await page.getByRole("button",{name:"Save",exact:true}).evaluate(button=>button===document.activeElement),true);
     await page.evaluate(async()=>{
-      const h=AtriumNavHost, sheet=h.documentRefs().find(d=>d.kind==="schematic");
+      const h=WaffleNavHost, sheet=h.documentRefs().find(d=>d.kind==="schematic");
       await h.selectDocument(sheet.id);
       const doc=h.doc();
       h.edit(()=>doc.items.push({id:"browser-save-label",kind:"netlabel",text:"SNAPSHOT_A",x:5.08,y:2.54}),"Place net label");
     });
     const first=await downloadProject(page,true);
-    assert.equal(await page.evaluate(()=>AtriumNavHost.importSession()),null);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.importSession()),null);
     const manifest=[...first.files.keys()].find(name=>name.endsWith(".waffle"));
     const sourceDigest=createHash("sha256").update(original).digest("hex");
     const sourcePath=[...first.files.keys()].find(name=>name.endsWith("/.waffle/imports/"+sourceDigest+"/source"));
@@ -386,7 +387,7 @@ async function checkFormat2(browser) {
     await restored.getByRole("dialog",{name:"Open project ZIP"}).getByRole("button",{name:"Open project",exact:true}).click();
     await ready(restored);
     await restored.evaluate(()=>{
-      const h=AtriumNavHost, label=h.doc().items.find(o=>o.id==="browser-save-label");
+      const h=WaffleNavHost, label=h.doc().items.find(o=>o.id==="browser-save-label");
       h.edit(()=>{label.text="SNAPSHOT_B";},"Edit net label");
       h.act("undo");
       if(h.doc().items.find(o=>o.id==="browser-save-label").text!=="SNAPSHOT_A")throw Error("Undo did not restore the saved label.");
@@ -402,11 +403,11 @@ async function checkFormat2(browser) {
 
     const referenceFile=restored.waitForEvent("filechooser");
     const compared=restored.evaluate(async()=>{
-      await AtriumLazy.need("AtriumGitPicker");
-      const active=AtriumNavHost.project();
-      const reference=await AtriumGit.readSpec({type:"file"},AtriumNavHost);
+      await WaffleLazy.need("WaffleGitPicker");
+      const active=WaffleNavHost.project();
+      const reference=await WaffleGit.readSpec({type:"file"},WaffleNavHost);
       return {text:reference.project.documents.flatMap(d=>d.items).find(o=>o.id==="browser-save-label").text,
-        active:AtriumNavHost.project()===active};
+        active:WaffleNavHost.project()===active};
     });
     await (await referenceFile).setFiles(input);
     assert.deepEqual(await compared,{text:"SNAPSHOT_A",active:true});
@@ -424,7 +425,7 @@ async function checkFormat2(browser) {
     await (await folderPick).setFiles(path.dirname(selected));
     await ready(fromFolder);
     await fromFolder.evaluate(async()=>{
-      const h=AtriumNavHost;await h.selectDocument(h.documentRefs().find(d=>d.kind==="pcb").id);
+      const h=WaffleNavHost;await h.selectDocument(h.documentRefs().find(d=>d.kind==="pcb").id);
       const track=h.doc().items.find(i=>i.kind==="track");h.edit(()=>{track.width+=.05;},"Change trace width");
       h.select([track.id]);
     });
@@ -450,16 +451,16 @@ async function checkLocalizedExport(browser) {
     await page.getByRole("button",{name:"Export to KiCad…",exact:true}).click();
     const review=page.locator("dialog.import-save-sheet").filter({has:page.locator("h2",{hasText:/Export.*KiCad/})});
     await review.waitFor();
-    await page.evaluate(()=>AtriumI18n.setLocale("en-XA"));
+    await page.evaluate(()=>WaffleI18n.setLocale("en-XA"));
     const [download]=await Promise.all([page.waitForEvent("download"),review.locator("button.is-primary").click()]);
     const name=download.suggestedFilename();
-    await page.waitForFunction(()=>AtriumNavHost.importSession()?.state==="unsaved");
+    await page.waitForFunction(()=>WaffleNavHost.importSession()?.state==="unsaved");
     const message=await page.locator("#status").textContent();
-    const translated=await page.evaluate(name=>AtriumI18n.t("import_save.editor.downloaded",{name}),name);
+    const translated=await page.evaluate(name=>WaffleI18n.t("import_save.editor.downloaded",{name}),name);
     assert.equal(message,translated);
     assert.notEqual(message,"Downloaded "+name+". The working design still needs a save.");
     assert.ok(message.includes(name));
-    assert.equal(await page.evaluate(()=>AtriumNavHost.isDirty()&&!AtriumNavHost.folderProject()),true);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.isDirty()&&!WaffleNavHost.folderProject()),true);
     console.log("PASS actual KiCad export download remains unsaved and preserves the filename in the pseudo-locale");
   } finally {await page.close();}
 }

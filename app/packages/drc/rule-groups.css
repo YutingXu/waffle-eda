@@ -1,0 +1,6 @@
+/* Sets on this board (rule-groups.js) inside Design › Rule Sets… (rule-sets.css). */
+.rgrp {display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden}
+.rgrp-row {gap:var(--s-8);padding:var(--s-6) var(--s-8);border-radius:var(--r-md)}
+.rgrp-row > input[type=checkbox] {margin:0;flex:none}
+.rgrp-row[data-enabled="false"] .rgrp-label {opacity:.55;text-decoration:line-through}
+.rgrp-move {max-width:164px}

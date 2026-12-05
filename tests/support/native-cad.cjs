@@ -3,7 +3,7 @@ const fs = require("node:fs"), path = require("node:path");
 for (const name of ["model", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) {
   require(require("./app-source-paths.cjs").appFile(name + ".js"));
 }
-const F = AtriumFormat2, M = AtriumFormat2Model;
+const F = WaffleFormat2, M = WaffleFormat2Model;
 
 function projectFromRecords(manifest, read, options = {}) {
   const {project, members} = M.manifest(manifest);
@@ -14,13 +14,13 @@ function projectFromRecords(manifest, read, options = {}) {
     else if (Object.hasOwn(F.documentSuffix, member.kind)) project.documents.push(M.document(record, {...options, name: member.name}));
     else throw Error("Unexpected CAD fixture member " + member.kind);
   }
-  globalThis.AtriumSignals?.attach(project); // The normal editor attaches board-to-project rule lookup after loading.
+  globalThis.WaffleSignals?.attach(project); // The normal editor attaches board-to-project rule lookup after loading.
   return project;
 }
 function storedProject(read) {
   const modelText = ref => {
-    for (const name of ["sexpr", "zip", "vendor/zipjs-deflate", "format-2-models"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
-    return new TextDecoder().decode(AtriumFormat2Models.decode(read(M.modelPath(ref)), ref));
+    for (const name of ["sexpr", "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
+    return new TextDecoder().decode(WaffleFormat2Models.decode(read(M.modelPath(ref)), ref));
   };
   return {nativeAssets:true, modelText};
 }
@@ -30,11 +30,11 @@ function nativeRecords(name) {
   return {read, manifest:M.parse(read("Project.waffle"))};
 }
 function encodeEditor(input) {
-  for(const name of ["sexpr","zip","vendor/zipjs-deflate","format-2-models"]) require(require("./app-source-paths.cjs").appFile(name+".js"));
+  for(const name of ["sexpr","zip","shared/encoding-crypto/vendor/zipjs-deflate","format-2-models"]) require(require("./app-source-paths.cjs").appFile(name+".js"));
   const project=input.model ?? input;
-  if(!globalThis.AtriumPolygonPour && project.documents.some(d=>d.pcbDrawing?.sourceFill || d.pcbDrawing?.pourSignatures)) {
+  if(!globalThis.WafflePolygonPour && project.documents.some(d=>d.pcbDrawing?.sourceFill || d.pcbDrawing?.pourSignatures)) {
     require("../../app/translator-worker-modules.js");
-    for(const file of AtriumTranslatorWorkerModules["polygon-pour"]) require(require("./app-source-paths.cjs").appFile(file));
+    for(const file of WaffleTranslatorWorkerModules["polygon-pour"]) require(require("./app-source-paths.cjs").appFile(file));
   }
   return M.fromEditor(input);
 }
@@ -67,19 +67,19 @@ function nativeCAD(name, revision) {
   return project;
 }
 function nativeImported(project, originals, priorProvenance) {
-  for(const module of ["sexpr","zip","vendor/zipjs-deflate","format-2-models","translator-provenance","import-sidecars"]) require(require("./app-source-paths.cjs").appFile(module+".js"));
+  for(const module of ["sexpr","zip","shared/encoding-crypto/vendor/zipjs-deflate","format-2-models","translator-provenance","import-sidecars"]) require(require("./app-source-paths.cjs").appFile(module+".js"));
   const documents=project.documents.map(d=>d.id), names=project.documents.map(d=>d.name);
   const provenance={version:1,...priorProvenance,files:originals.map(f=>({...f,sha256:F.sha256(f.bytes)}))};
-  const model=priorProvenance ? project : AtriumTranslatorProvenance.separate(Atrium.clone(project),provenance);
+  const model=priorProvenance ? project : WaffleTranslatorProvenance.separate(Waffle.clone(project),provenance);
   const storage=encodeEditor({model,provenance});
-  const retained=AtriumImportSidecars.prepareSync([{scopeId:"fixture-source",documents,names,
+  const retained=WaffleImportSidecars.prepareSync([{scopeId:"fixture-source",documents,names,
     report:{translator:"altium",kinds:["source"]},provenance,residuals:storage.residuals}]);
-  const ref=retained.refs[0], index=AtriumImportSidecars.parse(retained.files.get(ref.path),ref);
-  return {project:storedRoundTrip(storage),provenance:AtriumImportSidecars.exportProvenance(AtriumImportSidecars.restore(index))};
+  const ref=retained.refs[0], index=WaffleImportSidecars.parse(retained.files.get(ref.path),ref);
+  return {project:storedRoundTrip(storage),provenance:WaffleImportSidecars.exportProvenance(WaffleImportSidecars.restore(index))};
 }
 function nativeImportRoundTrip(project,originals,priorProvenance) {
   const saved=nativeImported(project,originals,priorProvenance);
-  return AtriumTranslatorProvenance.toLegacy(saved.project,saved.provenance);
+  return WaffleTranslatorProvenance.toLegacy(saved.project,saved.provenance);
 }
 function* nativeCADCases() {
   for(const name of ["sample-sensor","signal-board","eco-benchmark","design-diff","families","calculation",

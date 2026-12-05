@@ -24,7 +24,7 @@ class CalculationQueryCLI(unittest.TestCase):
             sheet = model["documents"][0]
             block = next(item for item in sheet["items"] if item["id"] == "corner")
             block["calculation"]["assertions"] = [{"id": "limit", "source": "assert 1 < 2", "bindings": []}]
-            rule = {"id": "corner-limit", "type": "ercCalculationAssertion", "name": "Corner limit",
+            rule = {"id": "01900000-0000-7000-8000-000000000001", "type": "ercCalculationAssertion", "name": "Corner limit",
                     "enabled": True, "priority": 1, "severity": "warning", "where": "schematic", "sheets": [sheet["id"]],
                     "origin": {"kind": "calculation", "sheet": sheet["id"], "object": block["id"], "assertion": "limit"},
                     "scope": {"languageVersion": 1, "source": "object"}}

@@ -22,15 +22,15 @@ async function scenario(browser, {state, values = {}, covered = false}, fn) {
       if (self !== top) return;
       if (state && !localStorage.getItem("atrium.update")) localStorage.setItem("atrium.update", JSON.stringify(state));
       localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values}));
-      if (covered) globalThis.__atriumPowerState = {occluded: true};
+      if (covered) globalThis.__wafflePowerState = {occluded: true};
     }, {state, values, covered});
     const ready = async () => {
-      await page.waitForFunction(() => !!globalThis.AtriumNavHost && !!globalThis.AtriumLazy);
-      await page.evaluate(() => new Promise(resolve => AtriumIdle.idle(() => resolve(), {timeout: 2000})));
+      await page.waitForFunction(() => !!globalThis.WaffleNavHost && !!globalThis.WaffleLazy);
+      await page.evaluate(() => new Promise(resolve => WaffleIdle.idle(() => resolve(), {timeout: 2000})));
     };
     const cold = async label => {
       await ready();
-      const flags = await page.evaluate(() => [AtriumLazy.has("AtriumUpdate"), AtriumLazy.pending("AtriumUpdate")]);
+      const flags = await page.evaluate(() => [WaffleLazy.has("WaffleUpdate"), WaffleLazy.pending("WaffleUpdate")]);
       assert.deepEqual(flags, [false, false], label);
       assert.deepEqual(requests, [], label);
       assert.deepEqual(remote, [], label);
@@ -73,13 +73,13 @@ module.exports = async function updateDemand(browser) {
       if (self !== top || sessionStorage.getItem("updateDemandHeldHome")) return;
       sessionStorage.setItem("updateDemandHeldHome", "1");
       const released = new Promise(resolve => { globalThis.releaseHomeForUpdateTest = () => resolve(); });
-      Object.defineProperty(globalThis, "AtriumStartPage", {configurable: true, set(home) {
-        Object.defineProperty(globalThis, "AtriumStartPage", {configurable: true,
+      Object.defineProperty(globalThis, "WaffleStartPage", {configurable: true, set(home) {
+        Object.defineProperty(globalThis, "WaffleStartPage", {configurable: true,
           value: {...home, launch: () => released.then(() => home.launch())}});
       }});
     });
     await page.goto(index);
-    await page.waitForFunction(() => AtriumLazy.has("AtriumUpdate"));
+    await page.waitForFunction(() => WaffleLazy.has("WaffleUpdate"));
     await ready();
     assert.equal(await page.locator("dialog[open]").count(), 0, "the upgrade notice yields to pending setup");
     await page.evaluate(() => releaseHomeForUpdateTest());
@@ -98,7 +98,7 @@ module.exports = async function updateDemand(browser) {
     await page.reload();
     // The request trace includes past navigations, so inspect the fresh document here.
     await ready();
-    assert.equal(await page.evaluate(() => AtriumLazy.has("AtriumUpdate") || AtriumLazy.pending("AtriumUpdate")), false);
+    assert.equal(await page.evaluate(() => WaffleLazy.has("WaffleUpdate") || WaffleLazy.pending("WaffleUpdate")), false);
     assert.equal(await page.locator("dialog.whats-new[open]").count(), 0);
   });
 
@@ -112,7 +112,7 @@ module.exports = async function updateDemand(browser) {
   await scenario(browser, {values: {...noHome, "general.efficiency": "always", "general.updateCheck": false}}, async ({page, requests, remote, cold}) => {
     await page.goto(index);
     await cold("Efficiency with automatic updates disabled leaves the update module unloaded");
-    assert.equal(await page.evaluate(() => AtriumPower.efficient()), true);
+    assert.equal(await page.evaluate(() => WafflePower.efficient()), true);
     const help = page.locator('.work-menu[data-menu="help"]');
     await help.locator("summary").click();
     await help.locator('[data-action="check-updates"]').click();
@@ -128,10 +128,10 @@ module.exports = async function updateDemand(browser) {
   const overdue = updateState({lastVersion: version, lastCheck: Date.now() - 2 * 86400000});
   await scenario(browser, {state: overdue, covered: true, values: {...noHome, "general.updateCheck": true}}, async ({page, requests, cold, stored}) => {
     await page.goto(index);
-    assert.equal(await page.evaluate(() => AtriumPower.visible()), false);
+    assert.equal(await page.evaluate(() => WafflePower.visible()), false);
     await cold("an opted-in due check waits while the window is covered");
     assert.deepEqual(await stored(), overdue);
-    await page.evaluate(() => AtriumPower.host({occluded: false}));
+    await page.evaluate(() => WafflePower.host({occluded: false}));
     await page.waitForFunction(last => JSON.parse(localStorage.getItem("atrium.update"))?.lastCheck > last, overdue.lastCheck);
     assert.equal(requests.length, 1, "showing the window admits the due check once");
   });

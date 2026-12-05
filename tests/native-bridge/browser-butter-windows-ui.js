@@ -11,8 +11,8 @@ run("windows", async ({browser, profile, shot}) => {
   const {page, errors} = await boot(browser, profile, {"butter.windows":true});
   try {
     await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumProjectWindowClient");
-      const H = AtriumNavHost, docs = H.documentRefs().map(row => row.id);
+      await WaffleLazy.need("WaffleProjectWindowClient");
+      const H = WaffleNavHost, docs = H.documentRefs().map(row => row.id);
       const id = n => `0000000${n}-0000-4000-8000-00000000000${n}`;
       const S = window.winFake = {
         calls:[], listeners:new Set(),
@@ -52,7 +52,7 @@ run("windows", async ({browser, profile, shot}) => {
     });
     const dialog = page.getByRole("dialog", {name:"Windows"});
     const openList = async () => {
-      await page.evaluate(() => AtriumLazy.need("AtriumWindowsUI").then(ui => ui.open({source:winSource})));
+      await page.evaluate(() => WaffleLazy.need("WaffleWindowsUI").then(ui => ui.open({source:winSource})));
       await dialog.waitFor();
     };
     await openList();
@@ -120,7 +120,7 @@ run("windows", async ({browser, profile, shot}) => {
     await detached.getByRole("button", {name:"Return"}).click();
     await page.waitForFunction(() => winFake.calls.some(([c]) => c === "return"));
     await page.evaluate(() => {
-      const many = Array.from({length:40}, (_, i) => AtriumNavHost.documentRefs()[i % AtriumNavHost.documentRefs().length].id);
+      const many = Array.from({length:40}, (_, i) => WaffleNavHost.documentRefs()[i % WaffleNavHost.documentRefs().length].id);
       winFake.layout.windows[0].tabs = [...new Set(many)];
       winFake.layout.windows.push({id:"00000009-0000-4000-8000-000000000009", tabs:many.map((t, i) => t + ":" + i).slice(0, 30), active:null});
       winFake.emit();
@@ -141,7 +141,7 @@ run("windows", async ({browser, profile, shot}) => {
 
     // Tear-out and drop-back on the settled strip. A drag that ends inside the window does nothing.
     const torn = await page.evaluate(async () => {
-      (await AtriumLazy.need("AtriumWindowsUI")).installTabs({source:winSource});
+      (await WaffleLazy.need("WaffleWindowsUI")).installTabs({source:winSource});
       winFake.calls.length = 0;
       const tab = document.querySelector("#document-tabs .document-tab[data-tab]"), id = tab.dataset.tab;
       const fire = (node, type, init = {}) => node.dispatchEvent(new DragEvent(type, {bubbles:true, cancelable:true, dataTransfer:new DataTransfer(), ...init}));

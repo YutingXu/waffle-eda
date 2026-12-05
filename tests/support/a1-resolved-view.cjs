@@ -3,8 +3,8 @@
 // This function also runs as-is in the browser. All geometry, edits and
 // publication inputs are the real loaded app APIs.
 async function exerciseResolvedView(request) {
-  const {Atrium: A, AtriumNavHost: host} = globalThis;
-  const geometry = () => globalThis.AtriumResolvedGeometry;
+  const {Waffle: A, WaffleNavHost: host} = globalThis;
+  const geometry = () => globalThis.WaffleResolvedGeometry;
   const check = (condition, why) => { if (!condition) throw Error(why); };
   const equal = (actual, want, why) => check(JSON.stringify(actual) === JSON.stringify(want),
     why + " wanted " + JSON.stringify(want) + ", received " + JSON.stringify(actual));
@@ -24,7 +24,7 @@ async function exerciseResolvedView(request) {
   const stackup = () => ({version:1, layers:[copper("Top"), core("Upper",.53), copper("Inner 1"), core("Middle",.5),
     copper("Inner 2"), core("Lower",.5), copper("Bottom")]});
   const blindVia = (id, x, y) => ({id,kind:"via",x,y,diameter:1,drill:.5,layer:"Multi",fromLayer:"Top",toLayer:"Inner 1"});
-  const fabrication = (project, root) => (root.kind==="panel" ? AtriumPanel : AtriumFabOutputs).build(project, root, {
+  const fabrication = (project, root) => (root.kind==="panel" ? WafflePanel : WaffleFabOutputs).build(project, root, {
     origin:"absolute",drillOrigin:"absolute",units:"mm",drillUnits:"mm",date:new Date("2025-01-01T00:00:00Z")
   }).files.filter(file => file.kind === "gerber" || file.kind === "drill");
   const take = (project, root, options) => {
@@ -64,15 +64,15 @@ async function exerciseResolvedView(request) {
   }
   const edit = (apply, why, touched) => check(host.edit(apply, why, touched) !== false, why);
   const inkOf = v => [...v.features()];
-  const production = globalThis.AtriumMaskOpenings;
-  const curves = globalThis.AtriumGeometryCurves;
+  const production = globalThis.WaffleMaskOpenings;
+  const curves = globalThis.WaffleGeometryCurves;
   let resolved = [];
   const trackResolutions = [];
-  globalThis.AtriumGeometryCurves = {...curves, pathEdges(item) {
+  globalThis.WaffleGeometryCurves = {...curves, pathEdges(item) {
     if (item.kind === "track") trackResolutions.push(item.id);
     return curves.pathEdges(item);
   }};
-  globalThis.AtriumMaskOpenings = {...production, collect(ctx) {
+  globalThis.WaffleMaskOpenings = {...production, collect(ctx) {
     resolved.push(ctx.owner);
     return production.collect(ctx);
   }};
@@ -103,7 +103,7 @@ async function exerciseResolvedView(request) {
   };
 
   async function exerciseSolvedPour() {
-    const P = AtriumPolygonPour;
+    const P = WafflePolygonPour;
     const {project, board} = await prepare("A1 solved copper", (_, d) => {
       d.items.push(P.make(box(2,2,18,10),{id:"copper",net:"GND",layer:"Top",clearance:.25,removeIslands:false}),
         {id:"anchor",kind:"pad",net:"GND",layer:"Top",x:4,y:5,w:1,h:1,shape:"round"},
@@ -144,7 +144,7 @@ async function exerciseResolvedView(request) {
           {...track("caption","Top",[[4,9],[20,9]]),width:1.5},
           {...blindVia("mirror-span",8,11),ipc4761:"I",ipcSides:"top"});
         d.stackup = stackup();
-        const panel = AtriumPanel.create(p, {board:d.id, rows:1, cols:2, spacing:2, cells:{"0,1":{rotation:180,mirror:true}},
+        const panel = WafflePanel.create(p, {board:d.id, rows:1, cols:2, spacing:2, cells:{"0,1":{rotation:180,mirror:true}},
           rails:{top:false,bottom:false,left:false,right:false}, text:{enabled:false},
           tooling:{enabled:false}, fiducials:{enabled:false}});
         p.documents.push(panel);
@@ -203,8 +203,8 @@ async function exerciseResolvedView(request) {
       const fileBytes = list => list.map(({name,content}) => [name,content]);
       check(files.some(f => f.kind==="gerber")&&files.some(f => f.kind==="drill"),"tested Gerber and NC output");
       equal(fileBytes(fabrication(project,panel)),fileBytes(files),"caption visibility leaves fabrication bytes unchanged");
-      await AtriumLazy.need("AtriumFormat2Closure");
-      const F = AtriumFormat2, M = AtriumFormat2Model, storage = M.fromEditor(project);
+      await WaffleLazy.need("WaffleFormat2Closure");
+      const F = WaffleFormat2, M = WaffleFormat2Model, storage = M.fromEditor(project);
       const records = new Map(storage.files.map(({path,file})=>[path,F.serialize(file)]));
       const native = M.manifest(M.parse(records.get(storage.manifestPath)));
       const member = native.members.find(row=>row.kind==="panel");
@@ -228,10 +228,10 @@ async function exerciseResolvedView(request) {
           {...blindVia("unknown",20,6),toLayer:"Opaque copper"},
           {id:"npth",kind:"pad",x:18,y:6,w:1,h:1,shape:"round",layer:"Multi",drill:.65,plated:false},
           {id:"smd",kind:"pad",x:4,y:10,w:1,h:1,shape:"rect",layer:"Top"});
-        const scope = (kind, value) => AtriumDesignQueryRecord.selector(kind,value);
+        const scope = (kind, value) => WaffleDesignQueryRecord.selector(kind,value);
         const rules = [{id:"top", type:"solderMask", name:"Top opening", enabled:true, priority:1, scope:scope("layer","Top"), expansion:.05},
           {id:"bottom", type:"solderMask", name:"Bottom opening", enabled:true, priority:2, scope:scope("layer","Bottom"), expansion:.20}];
-        AtriumRules.store(d,p,AtriumRules.normalize({list:rules}));
+        WaffleRules.store(d,p,WaffleRules.normalize({list:rules}));
       });
       const v = take(project,board), roof = v.layers.find(l => l.name === "Top").z;
       equal(roof,[1.6,1.635],"copper above the dielectric datum");
@@ -261,23 +261,23 @@ async function exerciseResolvedView(request) {
       check(!inside(v.layerArea("Top","finished",undefined,1.121),[12.33,6]),"just above backdrill");
       check(inside(top,[20,6]),"unknown depth leaves the film material");
       const files = fabrication(project,board).map(({name,kind,content}) => ({name,kind,content}));
-      const exported = AtriumSTEP.build(project,board,{copper:true,components:false,geometryView:v});
+      const exported = WaffleSTEP.build(project,board,{copper:true,components:false,geometryView:v});
       check(exported.notes.some(note=>note.includes("Unresolved physical drill depth on unknown")),"STEP reports unresolved cutter depth");
-      const step = [...AtriumSTEP.parse(exported.data).entities];
+      const step = [...WaffleSTEP.parse(exported.data).entities];
       const width = (view, id, layer) => {
         const feature = view.owner(owner(board,id)).features.find(f => f.key.layer===layer);
         check(feature,"expected feature on "+layer);
         return feature.bounds[2]-feature.bounds[0];
       };
       const round = () => board.items.find(i => i.id==="round");
-      const topRule = () => AtriumRules.effective(board,project).list.find(r => r.id==="top");
-      const initialRules = AtriumRules.effective(board,project).list.filter(r => r.type === "solderMask");
+      const topRule = () => WaffleRules.effective(board,project).list.find(r => r.id==="top");
+      const initialRules = WaffleRules.effective(board,project).list.filter(r => r.type === "solderMask");
       close(width(v,"smd","Top mask"),1.1,"original face rule "+JSON.stringify(initialRules));
       close(width(v,"round","Bottom mask"),2.4,"original bottom rule");
       edit(() => {
-        const set = AtriumRules.effective(board,project);
+        const set = WaffleRules.effective(board,project);
         set.list.find(r=>r.id==="top").expansion=.15;
-        AtriumRules.store(board,project,set);
+        WaffleRules.store(board,project,set);
       },"Increase Top-only mask rule",[{doc:board,items:[]}]);
       close(topRule().expansion,.15,"editor authored the rule change");
       const rulesView=take(project,board);
@@ -325,7 +325,8 @@ async function exerciseResolvedView(request) {
       check(view.camera().scale !== before.scale,"real camera zoom changed");
       equal(host.selection(),["wire"],"real selection changed");
       check(take(project,board) === first,"view and selection changes reuse the same geometry");
-      equal(first.changes(token),{kind:"incremental",owners:[],layers:[],bounds:[]},"same revision delta");
+      const emptyDamage = {layers:[],bounds:[]};
+      equal(first.changes(token),{kind:"incremental",owners:[],...emptyDamage,items:emptyDamage},"same revision delta");
       const cameraResolutions = resolved.length + trackResolutions.length;
       equal(cameraResolutions,0,"camera and selection resolve no owners");
 
@@ -335,6 +336,7 @@ async function exerciseResolvedView(request) {
       equal(keys(damage.owners),["wire@"],"only edited owner changes");
       equal(set(damage.layers),["Bottom","Top"],"old and new layers are invalidated");
       equal(damage.bounds,[oldBox,newBox],"both extents are invalidated");
+      equal(damage.items,{layers:damage.layers,bounds:damage.bounds},"an item edit's own extents are its whole damage");
       equal(trackResolutions,["wire"],"one edited track resolved");
       check(await pending===moved,"pending preparation returns the now-current revision");
       check(moved.owner(owner(board,"idle"))===neighbor,"unchanged owner identity");
@@ -352,12 +354,12 @@ async function exerciseResolvedView(request) {
       const removed = wire();
       edit(()=>board.items.splice(board.items.indexOf(removed),1),"Delete moved wire",[removed]);
       const deleted=take(project,board), deletedToken=deleted.revision;
-      const beforeUndo=AtriumUndoStore.documentVersions(board,project,true);
+      const beforeUndo=WaffleUndoStore.documentVersions(board,project,true);
       equal(deleted.changes(movedToken).bounds,[newBox],"delete invalidates the old extent");
       equal(deleted.owner(key),undefined,"delete removes the owner");
       await host.historyGo(-1);
       const undoDelete=take(project,board), undoDeleteToken=undoDelete.revision;
-      const afterUndo=AtriumUndoStore.documentVersions(board,project,true);
+      const afterUndo=WaffleUndoStore.documentVersions(board,project,true);
       const deleteUndoDamage=undoDelete.changes(deletedToken);
       equal(deleteUndoDamage.bounds,[newBox],"undo delete restores the moved extent "+JSON.stringify({beforeUndo,afterUndo}));
       await host.historyGo(-1);
@@ -396,8 +398,8 @@ async function exerciseResolvedView(request) {
       catch (error) { outcome.push({name, pass:false, error:String(error.stack || error)}); }
     }
   } finally {
-    globalThis.AtriumMaskOpenings = production;
-    globalThis.AtriumGeometryCurves = curves;
+    globalThis.WaffleMaskOpenings = production;
+    globalThis.WaffleGeometryCurves = curves;
   }
   return outcome;
 }

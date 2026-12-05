@@ -1,14 +1,14 @@
 "use strict";
-// AtriumI18n (app/editor/i18n.js): define/t, ICU plurals and selects, Intl formatting, locale choice,
-// English fallback; the extracted catalogues (app/locales/*.js); and AtriumI18nDOM's text
-// matching (app/editor/i18n-dom.js) for the shell's menus, status bar and dialog buttons.
+// WaffleI18n (app/shell/prefs-theme-i18n/i18n.js): define/t, ICU plurals and selects, Intl formatting, locale choice,
+// English fallback; the extracted catalogues (app/locales/*.js); and WaffleI18nDOM's text
+// matching (app/shell/prefs-theme-i18n/i18n-dom.js) for the shell's menus, status bar and dialog buttons.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh i18n).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const app = path.join(__dirname, "../../app");
-require("../../app/editor/i18n.js");
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 // The eager shim: English and {name} only, no catalogue.
 {
-  const S = AtriumI18n;
+  const S = WaffleI18n;
   const ts = S.define({"shim.hi": "Hi {name}", "shim.rows": "{count, plural, one {# row} other {# rows}}"});
   assert.equal(ts("shim.hi", {name: "Ada"}), "Hi Ada");
   assert.equal(S.t("shim.none"), "shim.none");
@@ -16,11 +16,11 @@ require("../../app/editor/i18n.js");
   assert.equal(S.text("Ready", "status"), "Ready");
   assert.equal(S.locale(), "en");
   assert.equal(S.available, undefined, "the locale list lives in the core");
-  assert.ok(fs.readFileSync(path.join(app, "editor/i18n.js")).length <= 1024, "the eager shim stays small");
+  assert.ok(fs.readFileSync(path.join(app, "shell/prefs-theme-i18n/i18n.js")).length <= 1024, "the eager shim stays small");
 }
-require("../../app/editor/i18n-core.js");
-const I = AtriumI18n;
-assert.ok(I.core && I === AtriumI18nCore, "the core replaces the shim");
+require("../../app/shell/prefs-theme-i18n/i18n-core.js");
+const I = WaffleI18n;
+assert.ok(I.core && I === WaffleI18nCore, "the core replaces the shim");
 assert.equal(I.t("shim.hi", {name: "Bo"}), "Hi Bo", "and keeps its English");
 
 // ---- English: define, params, plurals, selects ---------------------------------------------------------
@@ -96,7 +96,7 @@ assert.equal(I.catalogue("en-XA")["menu.file"], xa["menu.file"]);
   assert.equal(await I.setLocale("en-XA"), "en-XA");
   assert.equal(I.locale(), "en-XA");
   assert.equal(t("test.rows", {count: 2}), "[2 ŕöŵš]");
-  // Modules' plural()/count() helpers go through AtriumI18n.plural: the locale's message and rules.
+  // Modules' plural()/count() helpers go through WaffleI18n.plural: the locale's message and rules.
   assert.equal(I.plural(1, "object"), xa["plural.object"].replace(/\{count, plural, one \{# ([^}]*)\} other \{# ([^}]*)\}\}/, "1 $1"));
   assert.match(I.plural(3, "object"), /^\[3 öƀĵéçţš/);
   assert.equal(I.plural(2, "unlisted word"), "2 unlisted words", "a word without a catalogue entry falls back to English");
@@ -104,9 +104,9 @@ assert.equal(I.catalogue("en-XA")["menu.file"], xa["menu.file"]);
   assert.equal(t("test.hello", {name: "Ada"}), "Hello Ada", "a missing key falls back to English");
   assert.equal(I.t("menu.file"), xa["menu.file"]);
 
-  // ---- AtriumI18nDOM text matching ------------------------------------------------------------------
-  require("../../app/editor/i18n-dom.js");
-  const D = AtriumI18nDOM;
+  // ---- WaffleI18nDOM text matching ------------------------------------------------------------------
+  require("../../app/shell/prefs-theme-i18n/i18n-dom.js");
+  const D = WaffleI18nDOM;
   D.apply("en", "en-XA");
   assert.equal(D.translate("New Project…", ["menu"]), xa["menu.new_project_more"], "menu label");
   assert.equal(D.translate("  Ready ", ["status"]), "  " + xa["status.ready"] + " ", "surrounding space is kept");
@@ -118,7 +118,7 @@ assert.equal(I.catalogue("en-XA")["menu.file"], xa["menu.file"]);
   // Every menu item in index.html that is not data has a translation.
   const html = fs.readFileSync(path.join(app, "index.html"), "utf8");
   const menu = html.slice(html.indexOf('<nav class="menubar"'), html.indexOf("</nav>", html.indexOf('<nav class="menubar"')));
-  const labels = [...menu.matchAll(/role="menuitem"(?![^>]*data-power-net)[^>]*>([^<]+)</g)].map(m => m[1].replace(/&amp;/g, "&").trim());
+  const labels = [...menu.matchAll(/role="menuitem(?:checkbox|radio)?"(?![^>]*data-power-net)[^>]*>([^<]+)</g)].map(m => m[1].replace(/&amp;/g, "&").trim());
   assert.ok(labels.length > 200, "menu items: " + labels.length);
   for (const l of labels) assert.notEqual(D.translate(l, ["menu"]), l, "menu item " + l);
   // Back to English: translated text maps back to the source.
@@ -130,7 +130,7 @@ assert.equal(I.catalogue("en-XA")["menu.file"], xa["menu.file"]);
   assert.deepEqual(seen, ["en>en-XA", "en-XA>en"]);
   off();
   // Keymap command titles are extracted per id (cmd.<id>, cmd.<id>.<kind>, cmd.<id>.short).
-  const km = fs.readFileSync(path.join(app, "editor/keymap.js"), "utf8");
+  const km = fs.readFileSync(path.join(app, "shell/commands-keymap/keymap.js"), "utf8");
   assert.ok(km.includes('["new","' + en["cmd.new"] + '"'), "cmd.new is the keymap title");
   assert.equal(en["cmd.route.pcb"], "Route track");
   console.log("i18n ok:", keys.length, "keys");

@@ -111,10 +111,10 @@ def native_registry():
               "var LOAD = f => vm.runInThisContext(fs.readFileSync(f, 'utf8'), {filename:f});\n"
               "var PRINT = s => process.stdout.write(s + '\\n');\n")
     source = prefix + "var APP = " + json.dumps(str(ROOT / "app")) + ";\n" + """
-      for (const file of ["formats/format-2-codec", "formats/format-2-units", "formats/format-2-values", "formats/format-2-model"]) {
+      for (const file of ["kernel/format2/format-2-codec", "kernel/format2/format-2-units", "kernel/format2/format-2-values", "kernel/format2/format-2-model"]) {
         LOAD(APP + "/" + file + ".js");
       }
-      const F = globalThis.AtriumFormat2, M = globalThis.AtriumFormat2Model;
+      const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model;
       const rows = Object.fromEntries(F.headerKinds.map(kind =>
         [kind, Array.from(M.readOptions(kind).knownKinds ?? [])]));
       const project = {kind:"project", formatVersion:F.FORMAT, id:"schema", name:"Schema"};
@@ -130,7 +130,7 @@ def native_registry():
     if result.returncode:
         raise SystemExit("gen-schema: could not read native record kinds\n" + result.stderr)
     inventory = json.loads(result.stdout)
-    sidecars = (ROOT / "app/formats/import-sidecars.js").read_text(encoding="utf-8")
+    sidecars = (ROOT / "app/packages/translator-worker/import-sidecars.js").read_text(encoding="utf-8")
     header = re.search(r'\bHEADER_KIND\s*=\s*"([^"]+)"', sidecars)
     writer = sidecars.split("function* prepareSteps(", 1)[1].split("\n  async function prepare(", 1)[0]
     rows = sorted(set(re.findall(r'\{\s*kind\s*:\s*"([^"]+)"', writer)))
@@ -183,7 +183,7 @@ def geometry_defs():
     arc = obj({"kind": const("arc"), "c": POINT, "r": PNM, "start": integer(0, 359999999999),
                "sweep": {"allOf": [integer(-360000000000, 360000000000), {"not": const(0)}]}},
               ["kind", "c", "r", "start", "sweep"])
-    # Exact schematic curves beside a path's points (app/schematic/sch-curves.js), relative to the first point.
+    # Exact schematic curves beside a path's points (app/packages/schematic-authoring/sch-curves.js), relative to the first point.
     ellipse = obj({"a": POINT, "b": POINT, "sweep": {"allOf": [integer(-360000000000, 360000000000), {"not": const(0)}]}},
                   ["a", "b", "sweep"], description="Ellipse c + a·cos t + b·sin t, t from 0 to sweep; c is the first point minus a.")
     bezier = obj({"controlPoints": seq(POINT, minItems=4)}, ["controlPoints"],
@@ -326,7 +326,7 @@ def item_shapes():
     }
     label = {**text, "size": PNM, "layer": STRING, "justify": STRING, "mirrored": BOOL,
              "autoName": obj({"part": ID, "pin": STRING, "style": STRING}, ["part", "pin", "style"])}
-    # Signal and tag directive fields (app/core/signals.js directives), with the older netClass and diffPair.
+    # Signal and tag directive fields (app/kernel/model/signals.js directives), with the older netClass and diffPair.
     directive = {"signal": TEXT, "polarity": INT, "tags": seq(STRING), "netClass": TEXT, "diffPair": TEXT}
     letter = {**text, "io": STRING, "width": PNM, "net": TEXT, **directive}
     sheet_entry = obj({"id": ID, "name": TEXT, "io": STRING, "side": STRING, "offset": NM},

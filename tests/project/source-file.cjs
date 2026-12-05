@@ -1,9 +1,9 @@
 "use strict";
 const assert=require("node:assert/strict");
 const fs=require("node:fs"), path=require("node:path"), crypto=require("node:crypto");
-const CFB=require("../../app/vendor/cfb.min.js");
-require("../../app/project/source-file.js");
-const {open,sha256}=AtriumSourceFile, FREE=0xffffffff, END=0xfffffffe;
+const CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
+require("../../app/kernel/format2/source-file.js");
+const {open,sha256}=WaffleSourceFile, FREE=0xffffffff, END=0xfffffffe;
 const bytes=(n,seed)=>Uint8Array.from({length:n},(_,i)=>(i*17+seed)%251);
 function sourceFixture(){
   const c=CFB.utils.cfb_new();
@@ -77,8 +77,60 @@ const v4mini=Buffer.from(v4doc.write(new Map([['FileHeader',bytes(144,12)]])));
 assert.deepEqual(open(v4mini).read('FileHeader'),bytes(144,12));assert.deepEqual(v4.subarray(512,4096),v4mini.subarray(512,4096));verifyDirectory(v4,v4mini,['Root Entry','FileHeader']);
 const v4again=Buffer.from(open(v4mini).write(new Map([['FileHeader',bytes(10000,19)]])));assert.deepEqual(open(v4again).read('FileHeader'),bytes(10000,19));
 const big=checkChange(source,new Map([['FileHeader',new Uint8Array(8_000_000)]]));assert.ok(big.readUInt32LE(72)>0,"grew from inline DIFAT to external DIFAT sector");
-const bigger=checkChange(big,new Map([['Other',new Uint8Array(8_000_000)]]));assert.ok(bigger.readUInt32LE(72)>1,"extended DIFAT chain");
+const freeDifat=Buffer.from(big);
+{
+  const difCount=freeDifat.readUInt32LE(72), size=2**freeDifat.readUInt16LE(30);
+  let difId=freeDifat.readUInt32LE(68);
+  for(let i=1;i<difCount;i++)difId=freeDifat.readUInt32LE((difId+1)*size+size-4);
+  freeDifat.writeUInt32LE(FREE,(difId+1)*size+size-4);
+  assert.deepEqual(Buffer.from(open(freeDifat).write(new Map())),freeDifat,"accepts FREE-terminated last DIFAT sector");
+  const extraDifCount=Buffer.from(freeDifat);
+  extraDifCount.writeUInt32LE(difCount+1,72);
+  assert.deepEqual(Buffer.from(open(extraDifCount).write(new Map())),extraDifCount,"accepts FREE-terminated DIFAT chain when difCount exceeds sectors");
+  const trailingSentinel=Buffer.from(freeDifat);
+  const words=size/4, fatCount=trailingSentinel.readUInt32LE(44), usedInLast=fatCount-109-(difCount-1)*(words-1);
+  if(usedInLast+1<words-1)trailingSentinel.writeUInt32LE(1,(difId+1)*size+(usedInLast+1)*4);
+  assert.deepEqual(Buffer.from(open(trailingSentinel).read('Empty')),Buffer.alloc(0),"ignores trailing DIFAT slots after FREESECT terminator");
+}
+{
+  const inlineFreeDif=Buffer.from(source);
+  inlineFreeDif.writeUInt32LE(1,72);
+  inlineFreeDif.writeUInt32LE(FREE,68);
+  assert.deepEqual(Buffer.from(open(inlineFreeDif).write(new Map())),inlineFreeDif,"accepts FREE DIFAT head when all FAT sectors fit inline");
+  const incomplete=Buffer.from(big);
+  const size=2**incomplete.readUInt16LE(30);
+  incomplete.writeUInt32LE(FREE,(incomplete.readUInt32LE(68)+1)*size);
+  assert.throws(()=>open(incomplete),/incomplete FAT/i);
+}
+const bigger=checkChange(freeDifat,new Map([['Other',new Uint8Array(8_000_000)]]));assert.ok(bigger.readUInt32LE(72)>1,"extended DIFAT chain");
 console.log('PASS CFB byte-exact no-op and same-length edits, preserved directory metadata, small/large stream migration, mini/FAT/DIFAT growth, v4 sectors and SHA-256');
+{
+  // Real Altium files can omit trailing padding in the final stream sector while retaining all stream bytes.
+  const size = 4096, len = 4200, at = id => (id + 1) * size;
+  const full = Buffer.alloc((1 + 4) * size);
+  Buffer.from('d0cf11e0a1b11ae1', 'hex').copy(full);
+  full.writeUInt16LE(0x3e, 24); full.writeUInt16LE(4, 26); full.writeUInt16LE(0xfffe, 28); full.writeUInt16LE(12, 30); full.writeUInt16LE(6, 32);
+  for (const [off, val] of [[40, 1], [44, 1], [48, 1], [56, 4096], [60, END], [68, END]]) full.writeUInt32LE(val, off);
+  full.fill(255, 76, 512); full.writeUInt32LE(0, 76);
+  [0xfffffffd, END, 3, END].forEach((n, i) => full.writeUInt32LE(n, at(0) + 4 * i));
+  const dir = (name, type, id, child, start, n) => {
+    const off = at(1) + 128 * id, str = Buffer.from(name + '\0', 'utf16le');
+    str.copy(full, off); full.writeUInt16LE(str.length, off + 64); full[off + 66] = type; full[off + 67] = 1;
+    for (const [j, v] of [[68, FREE], [72, FREE], [76, child], [116, start], [120, n]]) full.writeUInt32LE(v, off + j);
+  };
+  dir('Root Entry', 5, 0, 1, END, 0);
+  dir('TailData', 2, 1, FREE, 2, len);
+  const payload = bytes(len, 41);
+  Buffer.from(payload.subarray(0, size)).copy(full, at(2));
+  Buffer.from(payload.subarray(size)).copy(full, at(3));
+  const shortTail = full.subarray(0, at(3) + (len - size));
+  const opened = open(shortTail);
+  assert.deepEqual(Buffer.from(opened.read('TailData')), Buffer.from(payload));
+  assert.deepEqual(Buffer.from(opened.write(new Map())), shortTail);
+  const grownShort = Buffer.from(opened.write(new Map([['TailData', bytes(10000, 13)]])));
+  assert.deepEqual(Buffer.from(open(grownShort).read('TailData')), Buffer.from(bytes(10000, 13)));
+  assert.throws(() => open(shortTail.subarray(0, -1)), /truncated/i);
+}
 const flag=process.argv.indexOf('--fixtures');
 if(flag>=0){
   const folder=process.argv[flag+1];let count=0;

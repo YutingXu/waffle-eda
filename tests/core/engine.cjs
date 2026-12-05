@@ -14,12 +14,12 @@ const option = name => {
 const asset = option("--asset"), fixtures = option("--fixtures");
 const mode = globalThis.ATRIUM_ENGINE ?? process.env.ATRIUM_ENGINE;
 require(asset || "../../app/engine-core.js");
-const wasm = globalThis.AtriumEngine?.available ? globalThis.AtriumEngine : null;
-if (asset || mode === "wasm") assert.ok(wasm, "The Wasm module must instantiate: " + globalThis.AtriumEngine?.failure);
-if (mode === "js") assert.equal(globalThis.AtriumEngine.available, false, "ATRIUM_ENGINE=js never loads the module");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/connectivity.js");
+const wasm = globalThis.WaffleEngine?.available ? globalThis.WaffleEngine : null;
+if (asset || mode === "wasm") assert.ok(wasm, "The Wasm module must instantiate: " + globalThis.WaffleEngine?.failure);
+if (mode === "js") assert.equal(globalThis.WaffleEngine.available, false, "ATRIUM_ENGINE=js never loads the module");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/connectivity/connectivity.js");
 let seed = 0xbead;
 function random() {
   seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
@@ -29,11 +29,11 @@ function random() {
 // JS sweep, so the module offers none.
 assert.equal(wasm?.openSweep, undefined);
 function inspect(engine, doc, defs) {
-  globalThis.AtriumEngine = engine || undefined;
-  try { return AtriumConnectivity.inspect(doc, defs); }
-  finally { globalThis.AtriumEngine = wasm || undefined; }
+  globalThis.WaffleEngine = engine || undefined;
+  try { return WaffleConnectivity.inspect(doc, defs); }
+  finally { globalThis.WaffleEngine = wasm || undefined; }
 }
-const board = Atrium.sheet("pcb","Intersecting copper");
+const board = Waffle.sheet("pcb","Intersecting copper");
 board.items = Array.from({length: 90}, (_,i) => ({
   kind: "pad", id: String(i), number: "1", net: "N" + i%4,
   x: (i%10)*.9, y: Math.floor(i/10)*.9, w: 1, h: 1, shape: "round",
@@ -51,14 +51,14 @@ function parity(doc, defs) {
   return reference;
 }
 parity(board, emptyDefs);
-const example = AtriumParts.example();
+const example = WaffleParts.example();
 parity(example.documents.find(d=>d.kind==="pcb"),new Map(example.library.map(d=>[d.id,d])));
 // Airwires: random boards whose nets have many equal distances (a grid) and object IDs that
 // JSON escapes differently from their raw order (quotes, backslashes, controls, surrogates).
 const ids = ["a", "a!", "a#", "a\"", "a\\", "\"q", "A", "a\u0001", "a\n", "ab", "\u00e9", "\ud800", "\ud83d\ude00", "\udc00x", "z"];
 function grid(count, nets, seedValue, unique = true) {
   seed = seedValue;
-  const doc = Atrium.sheet("pcb", "Airwire grid");
+  const doc = Waffle.sheet("pcb", "Airwire grid");
   doc.items = Array.from({length: count}, (_, i) => {
     const id = (unique ? i + ":" : "") + ids[Math.floor(random() * ids.length)];
     const x = Math.floor(random() * 30) * 1.27, y = Math.floor(random() * 20) * 1.27;
@@ -86,11 +86,11 @@ if (wasm) {
 }
 
 if (fixtures) {
-  global.CFB = require("../../app/vendor/cfb.min.js");
-  require("../../app/formats/pcb-import.js");
-  require("../../app/formats/io.js");
+  global.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
+  require("../../app/packages/import-export-altium/pcb-import.js");
+  require("../../app/packages/import-export-altium/io.js");
   const file = "qfsae-0.PcbDoc";
-  const data = AtriumIO.read(file, fs.readFileSync(path.join(fixtures,file)));
+  const data = WaffleIO.read(file, fs.readFileSync(path.join(fixtures,file)));
   const result = parity(data.documents[0],new Map(data.library.map(d=>[d.id,d])));
   assert.equal(result.nets.length,42);
   assert.equal(result.nets.reduce((n,net)=>n+net.vias,0),53);

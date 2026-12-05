@@ -1,10 +1,10 @@
 "use strict";
-// The customisable bars model (app/editor/bars.js, headless): normalising stored values, the default
+// The customisable bars model (app/shell/workbench/bars.js, headless): normalising stored values, the default
 // read from the static #tools markup, unknown ids, limits, malformed data and per-kind storage.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
-const B = require(appFile("editor/bars.js"));
+const B = require(appFile("shell/workbench/bars.js"));
 const {SEP, LIMITS} = B;
 
 // The markup's entries, as bars.js reads them from the DOM: [{id, scope} | {sep:true}].
@@ -20,7 +20,7 @@ const entries = [...bar.matchAll(/<span class="tool-divider"[^>]*>|<button\b([^>
   // The default is the markup, per kind: scoped buttons only on their kind, separators tidied.
   assert.deepEqual(B.defaults(entries, "schematic"),
     ["select", "pan", SEP, "library", "route", "junction", "label", "power:GND", "power:VDD", "insert-palette", SEP, "measure", "comment-mode"]);
-  assert.deepEqual(B.defaults(entries, "pcb"), ["select", "pan", SEP, "library", "route", "via", "label", SEP, "measure", "comment-mode"]);
+  assert.deepEqual(B.defaults(entries, "pcb"), ["select", "pan", SEP, "library", "route", "via", "polygon-pour", "label", SEP, "measure", "comment-mode"]);
   assert.deepEqual(B.defaults(entries, "drawing").filter(id => id.startsWith("drawing-")),
     ["drawing-view", "drawing-dim-linear", "drawing-callout", "drawing-table", "drawing-text", "drawing-line"]);
   // Extension buttons follow, for the kinds their context allows.

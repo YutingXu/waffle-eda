@@ -52,7 +52,7 @@ globalThis.makeAtriumDDRBoard = function(o = {}) {
     items.push({id: "H1", kind: "pad", x: 33, y: 24.6, w: 2.4, h: 2.4, shape: "round", layer: "Top", net: "GND"});
     items.push({id: "GPIO7", kind: "track", net: "GPIO7", layer: "Top", width: 0.1, points: [[23, 19], [25, 23.6], [27, 19]]});
   }
-  const R = globalThis.AtriumRules;
+  const R = globalThis.WaffleRules;
   const rules = R.create();
   const find = t => rules.list.find(r => r.type === t);
   find("clearance").gap = 0.1;
@@ -63,7 +63,7 @@ globalThis.makeAtriumDDRBoard = function(o = {}) {
   rules.netClasses = {DDR_BYTE0: BYTE.slice(), DDR_ADDR: ADDR.slice()};
   rules.diffPairs = [{name: "DQS0", positive: "DQS0_P", negative: "DQS0_N"}];
   rules.list.push({id: "ml-byte0", type: "matchedLengths", name: "MatchedLengths_Byte0", comment: "", enabled: true, priority: 1,
-    scope: globalThis.AtriumDesignQueryRecord.selector("netclass", "DDR_BYTE0"), tolerance: 0.254, withinPair: false, pairTolerance: 0.127});
+    scope: globalThis.WaffleDesignQueryRecord.selector("netclass", "DDR_BYTE0"), tolerance: 0.254, withinPair: false, pairTolerance: 0.127});
   R.validate?.(rules);
   const board = {id: "ddr", kind: "pcb", name: "DDR4 test board", grid: 0.05, items, outline: [[0, 0], [70, 0], [70, 50], [0, 50]], notes: [], rules};
   // Fly-by load order for the address group (Constraint Manager › Topology; topology.js specFor): U1 -> U2 -> U3.

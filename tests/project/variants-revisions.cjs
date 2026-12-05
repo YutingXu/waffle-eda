@@ -1,16 +1,16 @@
 "use strict";
-// Assembly variants + board revisions as one feature (app/project/revisions.js, app/project/variants.js):
+// Assembly variants + board revisions as one feature (app/packages/history-diff-merge/revisions.js, app/packages/editor-tools/variants.js):
 // the revision model and its content-addressed store, native folder revisions, outputs per
 // variant (BOM, pick and place, assembly drawing, STEP) and per revision (title block, {rev}),
 // the released read-only gate, compare between revisions, and the headless commands.
 const assert = require("node:assert/strict"), fs = require("node:fs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup",
-  "board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel",
+  "board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel",
   "waivers", "drc-waivers", "output-jobs", "release", "sch-objects", "hierarchy", "sch-appearance", "diff",
-  "automation/legacy-command-contract", "commands-headless", "revisions"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, V = AtriumVariants, RV = AtriumRevisions;
-const example = () => AtriumParts.example();
+  "legacy-command-contract", "commands-headless", "revisions"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const A = Waffle, V = WaffleVariants, RV = WaffleRevisions;
+const example = () => WaffleParts.example();
 const part = (doc, ref) => doc.items.find(i => i.kind === "part" && i.ref === ref);
 const key = (p, ref) => V.keyOf(part(p.documents[0], ref));
 const date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
@@ -155,7 +155,7 @@ globalThis.__testDone = (async () => {
     q => { delete q.revisionStore; },
     q => { q.revisionStore[q.revisions[0].root] = 5; },
   ]) { const q = A.clone(p); bad(q); assert.throws(() => RV.validate(q), /Board revisions/); }
-  const integrated = String(A.validationSteps || A.validate).includes("AtriumRevisions") || /AtriumRevisions/.test(require("node:fs").readFileSync(__dirname + "/../../app/core/model.js", "utf8"));
+  const integrated = String(A.validationSteps || A.validate).includes("WaffleRevisions") || /WaffleRevisions/.test(require("node:fs").readFileSync(__dirname + "/../../app/kernel/model/model.js", "utf8"));
   if (integrated) { const q = A.clone(p); q.revisions[0].status = "frozen"; assert.throws(() => A.validate(q), /Board revisions|Invalid Waffle editor model/); }
 
   // Independent native revision files retain their original placements after later edits.
@@ -189,16 +189,16 @@ globalThis.__testDone = (async () => {
     V.setActive(q, null);
   }
   {
-    const F = AtriumFabOutputs, boardId = q.documents[1].id;
+    const F = WaffleFabOutputs, boardId = q.documents[1].id;
     const pnpOf = variant => { const m = F.analyse(q, boardId, {variant}), plan = F.plan(m, {date: new Date(0)}); return F.generate(m, plan, plan.files.find(f => f.kind === "pnp")).content; };
     assert.ok(/\bU1\b/.test(pnpOf(null)) && !/\bU1\b/.test(pnpOf("Lite")), "pick and place follows the variant");
     const m = F.analyse(q, boardId, {variant: "Lite"}), plan = F.plan(m, {date: new Date(0)});
     const svg = F.generate(m, plan, plan.files.find(f => f.kind === "assembly")).content;
     assert.ok(svg.includes("Lite"), "the assembly drawing names the variant");
-    const S = AtriumSTEP, names = o => S.model(q, boardId, o).parts.map(x => x.ref);
+    const S = WaffleSTEP, names = o => S.model(q, boardId, o).parts.map(x => x.ref);
     assert.ok(names({variant: null}).includes("U1") && !names({variant: "Lite"}).includes("U1"), "3D/STEP follows the variant");
     // Output jobs take options.variant per output.
-    const J = AtriumOutputJobs;
+    const J = WaffleOutputJobs;
     const set = {name: "Per variant", outputs: [{kind: "bom", enabled: true, options: {variant: "Lite", formats: ["csv"]}}, {kind: "pnp", enabled: true, options: {variant: "Lite"}}]};
     const run = J.run(q, set, {date});
     const files = run.files || run.entries || [];
@@ -210,15 +210,15 @@ globalThis.__testDone = (async () => {
   // ------------------------------------------------------------ revision fields feed title blocks and outputs
   {
     const r = example(); RV.start(r, {letter: "C", date});
-    const S = AtriumSchAppearance;
+    const S = WaffleSchAppearance;
     const sheet = r.documents[0];
     const t = S.resolveSpecialStrings("Rev =Revision (=RevisionStatus)", r, sheet);
     if (/=Revision|\*/.test(t) === false) assert.equal(t, "Rev C (Draft)", "title block special strings");
     else assert.fail("=Revision does not resolve from project.revision: " + t);
     r.parameters = {Revision: "7"};
     assert.equal(S.resolveSpecialStrings("=Revision", r, sheet), "C", "the managed revision wins over a stale project parameter");
-    assert.equal(AtriumRelease.revisionOf(r, {}), "C", "release package names use the revision");
-    const F = AtriumFabOutputs, m = F.analyse(r, r.documents[1].id), plan = F.plan(m, {date: new Date(0)});
+    assert.equal(WaffleRelease.revisionOf(r, {}), "C", "release package names use the revision");
+    const F = WaffleFabOutputs, m = F.analyse(r, r.documents[1].id), plan = F.plan(m, {date: new Date(0)});
     const pnp = F.generate(m, plan, plan.files.find(f => f.kind === "pnp")).content;
     assert.ok(/Revision:\s+C\b/.test(pnp), "pick and place header carries the revision");
   }
@@ -236,11 +236,11 @@ globalThis.__testDone = (async () => {
     // scripts/test-undo-editor.cjs exercises the editor transaction gate and direct Add Schematic checkpoints.
     // Headless: an edit command on a released design is refused by the command runner.
     const s = example(); RV.start(s); RV.freeze(s);
-    assert.throws(() => AtriumCommandsHeadless.run(s, "variant_edit", {op: "create", name: "X"}), /read-only/);
-    assert.throws(() => AtriumCommandsHeadless.run(s, "rename_document", {document_id: s.documents[0].id, name: "Y"}), /read-only/);
-    assert.ok(AtriumCommandsHeadless.run(s, "list_revisions", {}).working.locked, "read commands still run");
-    AtriumCommandsHeadless.run(s, "new_revision", {});
-    AtriumCommandsHeadless.run(s, "rename_document", {document_id: s.documents[0].id, name: "Y"});
+    assert.throws(() => WaffleCommandsHeadless.run(s, "variant_edit", {op: "create", name: "X"}), /read-only/);
+    assert.throws(() => WaffleCommandsHeadless.run(s, "rename_document", {document_id: s.documents[0].id, name: "Y"}), /read-only/);
+    assert.ok(WaffleCommandsHeadless.run(s, "list_revisions", {}).working.locked, "read commands still run");
+    WaffleCommandsHeadless.run(s, "new_revision", {});
+    WaffleCommandsHeadless.run(s, "rename_document", {document_id: s.documents[0].id, name: "Y"});
   }
 
   // ------------------------------------------------------------ compare between revisions
@@ -251,18 +251,18 @@ globalThis.__testDone = (async () => {
     RV.freeze(r);
     const c = RV.compare(r, "A", "B");
     assert.equal(c.from.slice(0, 5), "Rev A"); assert.equal(c.to.slice(0, 5), "Rev B");
-    const res = AtriumDiff.compare(c.before, c.after, {validate: false});
+    const res = WaffleDiff.compare(c.before, c.after, {validate: false});
     const kinds = res.changes.map(x => x.kind);
     assert.ok(kinds.includes("part.moved") && kinds.includes("part.value"), "R1 moved and C1's value changed: " + kinds.join(", "));
-    assert.ok(AtriumDiff.compare(RV.designOf(r, "B"), RV.designOf(r, "working"), {validate: false}).summary.identical, "B equals the working design");
-    const h = AtriumCommandsHeadless.run(r, "compare_revisions", {before: "A", after: "B"});
+    assert.ok(WaffleDiff.compare(RV.designOf(r, "B"), RV.designOf(r, "working"), {validate: false}).summary.identical, "B equals the working design");
+    const h = WaffleCommandsHeadless.run(r, "compare_revisions", {before: "A", after: "B"});
     assert.equal(h.identical, false); assert.ok(h.total >= 2);
     assert.throws(() => RV.compare(r, "Q"), /no revision Q/);
   }
 
   // ------------------------------------------------------------ headless commands
   {
-    const H = AtriumCommandsHeadless, r = example();
+    const H = WaffleCommandsHeadless, r = example();
     for (const n of ["list_revisions", "variant_bom", "compare_revisions", "new_revision", "release_revision", "set_revision_status", "variant_edit"]) assert.ok(H.names().includes(n), n);
     assert.equal(H.kind("variant_bom"), "read"); assert.equal(H.kind("release_revision"), "edit");
     assert.equal(H.run(r, "list_revisions", {}).working, null);
@@ -287,9 +287,9 @@ globalThis.__testDone = (async () => {
   }
 
   // ------------------------------------------------------------ saved file stays small and line-oriented
-  if (globalThis.AtriumECO?.serialize) {
+  if (globalThis.WaffleECO?.serialize) {
     const r = example(); RV.start(r); RV.freeze(r);
-    const text = AtriumECO.serialize(r);
+    const text = WaffleECO.serialize(r);
     assert.ok(text.split("\n").some(l => /^    "[0-9a-f]{32}": "/.test(l)), "one chunk per line");
   }
   console.log("variants-revisions: ok");

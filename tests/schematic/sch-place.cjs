@@ -4,10 +4,10 @@
 // the tool armed without a dialog and exposes the floating object).
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "kicad-export", "kicad-schematic", "sch-place"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, S = AtriumSchObjects, P = AtriumSchPlace;
-const R = AtriumParts.catalogue.find(d => d.id === "std-r"), C = AtriumParts.catalogue.find(d => d.id === "std-c");
+const A = Waffle, S = WaffleSchObjects, P = WaffleSchPlace;
+const R = WaffleParts.catalogue.find(d => d.id === "std-r"), C = WaffleParts.catalogue.find(d => d.id === "std-c");
 const defsFor = p => new Map(p.library.map(d => [d.id, d]));
-function blank() {const p = A.project("SCH", AtriumParts.catalogue); return {p, sch:p.documents[0]};}
+function blank() {const p = A.project("SCH", WaffleParts.catalogue); return {p, sch:p.documents[0]};}
 const pinAt = (part, def, n) => A.pins(part, def, "schematic").find(q => q.number === String(n)).at.map(v => +v.toFixed(4));
 const near = (a, b, msg) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6, msg + ": " + JSON.stringify(a) + " vs " + JSON.stringify(b));
 
@@ -167,7 +167,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   const at = S.entryPoint(ss, ss.entries[0]), out = {left:[-10, 0], right:[10, 0], top:[0, -10], bottom:[0, 10]}[side], end = [at[0] + out[0], at[1] + out[1]];
   const wire = {id:A.id(), kind:"wire", points:[at, end]};
   sch.items.push(ss, wire, {id:A.id(), kind:"netlabel", x:end[0], y:end[1], text:"EN_PARENT"});
-  const net = () => AtriumHierarchy.compile(p, {defs, scope:"hierarchical"}).netOf(child.id, r.id, "1");
+  const net = () => WaffleHierarchy.compile(p, {defs, scope:"hierarchical"}).netOf(child.id, r.id, "1");
   assert.equal(net(), "EN_PARENT");
   const touched = new Set();
   P.mirrorItems(sch, defs, [ss.id], axis, undefined, touched);
@@ -205,7 +205,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
     return new Map([...out].map(([pin, net]) => [pin, nets.get(net).sort().join(" ")]));
   };
   for (const [ref, axis] of [["R1", "x"], ["R2", "x"]]) {
-    const p = AtriumParts.example(), doc = p.documents.find(d => d.kind === "schematic"), defs = defsFor(p);
+    const p = WaffleParts.example(), doc = p.documents.find(d => d.kind === "schematic"), defs = defsFor(p);
     const part = doc.items.find(i => i.ref === ref), before = groups(doc, defs);
     assert.equal(P.mirrorItems(doc, defs, new Set([part.id]), axis), 1);
     assert.deepEqual(groups(doc, defs), before, ref + " mirrored " + axis + " keeps every net of the example");
@@ -216,7 +216,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   // body while its label/branch geometry leaves no clear channel; and in the frame-channel
   // fixtures a half turn or X mirror lands R1 pin 1 on the label and wire pin 2 left behind.
   const fs = require("node:fs"), path = require("node:path"), dir = path.join(__dirname, "../fixtures/compat/projects");
-  const projects = [["example", AtriumParts.example()], ["ddr4", JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/bus/ddr4-byte-lane.atrium"), "utf8"))],
+  const projects = [["example", WaffleParts.example()], ["ddr4", JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/bus/ddr4-byte-lane.atrium"), "utf8"))],
     // Listed by name: the JavaScriptCore shim cannot enumerate fixture directories.
     ...["v1.4-calculation-frame", "v1.4-frame-channel-net-hyphen", "v1.4-frame-channel-net-underscore", "v1.4-notebook",
       "v1.4-schematic-canvas", "v1.5-altium-geometry", "v1.5-altium-source-metadata", "v1.5-imported-rule-ledger",
@@ -297,7 +297,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   const a = A.instantiate(p, R, [0, 0]); sch.items.push(a);
   const b = A.instantiate(p, R, [20, 0]); sch.items.push(b);
   P.mirrorItems(sch, defsFor(p), [b.id], "x");
-  const out = AtriumKiCadSchematic.exportSheet(p, sch.id).content;
+  const out = WaffleKiCadSchematic.exportSheet(p, sch.id).content;
   const libs = new Set(out.match(/\(symbol "[^"\s]+_[0-9a-f]{8}"/g) || []);
   assert.equal(libs.size, 2, "plain and mirrored resistors get their own embedded symbols");
 }
@@ -328,6 +328,168 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
     P.mirrorItems(sch, defs, [u.id], axis);
     assert.ok(A.sameGroups(before, A.pinGroups(sch.items, defs)),
       count + "-pin mirror " + axis + " keeps all pin nets isolated");
+  }
+}
+// 10. Interactive multi-part package completion (ghostPart, decorate, sheet preference, collisions, templates).
+{
+  const dual = {
+    id:"dual-opamp", name:"Dual OpAmp", prefix:"U", value:"LM358",
+    symbol:{parts:2, pins:[
+      {number:"1", name:"OUTA", x:5.08, y:0, part:1}, {number:"2", name:"INA-", x:-5.08, y:-2.54, part:1},
+      {number:"7", name:"OUTB", x:5.08, y:0, part:2}, {number:"6", name:"INB-", x:-5.08, y:-2.54, part:2}
+    ], shapes:[]}
+  };
+  const fp = {name:"FP", pads:[{number:"1", x:0, y:0, w:1, h:1, shape:"rect"}], shapes:[]};
+  const quad = {
+    id:"quad-gate", name:"Quad Gate", prefix:"U", value:"74HC00",
+    symbol:{parts:4, pins:[{number:"1", name:"A", x:-5.08, y:0, part:1}, {number:"4", name:"B", x:-5.08, y:0, part:2},
+      {number:"9", name:"C", x:-5.08, y:0, part:3}, {number:"12", name:"D", x:-5.08, y:0, part:4}], shapes:[]},
+    footprint:fp
+  };
+  const otherU = {id:"mcu", name:"MCU", prefix:"U", value:"STM32", symbol:{pins:[{number:"1", name:"VDD", x:0, y:0}], shapes:[]}, footprint:fp};
+  const {p, sch} = blank();
+  p.library.push(dual, quad, otherU);
+  P.setPrefs({autoIncrement:true, step:1});
+
+  // 10a. Sequential clicks complete U1A -> U1B -> U2A, sharing link and value within each package.
+  P.beginPart(dual);
+  const g1 = P.ghostPart(dual, p, sch);
+  assert.deepEqual([g1.ref, g1.unit, A.gateLabel({...g1, def:dual.id}, dual).ref], ["U1", 1, "U1A"]);
+  const u1a = P.decorate(A.instantiate(p, dual, [10, 10]), dual, p, sch); sch.items.push(u1a);
+  const g2 = P.ghostPart(dual, p, sch);
+  assert.deepEqual([g2.ref, g2.unit, A.gateLabel({...g2, def:dual.id}, dual).ref], ["U1", 2, "U1B"]);
+  const u1b = P.decorate(A.instantiate(p, dual, [30, 10]), dual, p, sch); sch.items.push(u1b);
+  assert.equal(u1b.link, u1a.link, "completed gate shares package link");
+  assert.equal(u1b.value, u1a.value, "completed gate keeps package comment");
+  const g3 = P.ghostPart(dual, p, sch);
+  assert.deepEqual([g3.ref, g3.unit, A.gateLabel({...g3, def:dual.id}, dual).ref], ["U2", 1, "U2A"], "full U1 is skipped");
+  const u2a = P.decorate(A.instantiate(p, dual, [50, 10]), dual, p, sch); sch.items.push(u2a);
+  assert.notEqual(u2a.link, u1a.link, "new package gets a new component link");
+
+  // 10b. Single-part components still increment normally without setting unit.
+  P.beginPart(R);
+  const r1 = P.decorate(A.instantiate(p, R, [0, 30]), R, p, sch); sch.items.push(r1);
+  const r2 = P.decorate(A.instantiate(p, R, [10, 30]), R, p, sch); sch.items.push(r2);
+  assert.deepEqual([r1.ref, r1.unit, r2.ref, r2.unit], ["R1", undefined, "R2", undefined]);
+
+  // 10c. Does NOT auto-join pre-existing incomplete packages on the same or other sheets;
+  // skips incompatible / colliding / PCB-only refs and starts a fresh package for the current run.
+  const {p:p2, sch:s2} = blank();
+  const s3 = A.sheet("schematic", "Sheet2"), pcb = A.sheet("pcb", "Board");
+  p2.documents.push(s3, pcb);
+  p2.library.push(dual, quad, otherU);
+  // U1 is another definition; U2 has a duplicate-unit collision; U3 is PCB-only;
+  // U4 has units 1 and 3 on Sheet1; U5 has unit 1 on Sheet2.
+  s2.items.push(
+    {id:A.id(), kind:"part", def:otherU.id, ref:"U1", value:"STM32", link:"l-u1", x:0, y:0, angle:0, pinNets:{}},
+    {id:A.id(), kind:"part", def:quad.id, ref:"U2", unit:1, value:"74HC00", link:"l-u2", x:10, y:0, angle:0, pinNets:{}},
+    {id:A.id(), kind:"part", def:quad.id, ref:"U2", unit:1, value:"74HC00", link:"l-u2", x:20, y:0, angle:0, pinNets:{}},
+    {id:A.id(), kind:"part", def:quad.id, ref:"U4", unit:1, value:"74HC00-custom", link:"l-u4", x:30, y:0, angle:0, pinNets:{}},
+    {id:A.id(), kind:"part", def:quad.id, ref:"U4", unit:3, value:"74HC00-custom", link:"l-u4", x:40, y:0, angle:0, pinNets:{}}
+  );
+  s3.items.push({id:A.id(), kind:"part", def:quad.id, ref:"U5", unit:1, value:"74HC00-s2", link:"l-u5", x:0, y:0, angle:0, pinNets:{}});
+  pcb.items.push(
+    {id:A.id(), kind:"part", def:otherU.id, ref:"U3", value:"STM32", link:"l-u3", x:0, y:0, angle:0, pinNets:{}},
+    {id:A.id(), kind:"part", def:quad.id, ref:"U4", value:"74HC00-custom", link:"l-u4", x:10, y:0, angle:0, pinNets:{}}
+  );
+  P.beginPart(quad);
+  // New placement run starts a fresh package (U6A -> U6B -> U6C -> U6D -> U7A) without stealing U4 or U5.
+  const q6a = P.decorate(A.instantiate(p2, quad, [50, 0]), quad, p2, s2); s2.items.push(q6a);
+  const q6b = P.decorate(A.instantiate(p2, quad, [60, 0]), quad, p2, s2); s2.items.push(q6b);
+  assert.deepEqual([q6a.ref, q6a.unit, q6b.ref, q6b.unit, q6b.link], ["U6", 1, "U6", 2, q6a.link]);
+  // Explicitly naming a gate designator ("U5B" or "U4B") joins that existing package and copies link/value.
+  P.beginPart(quad); P.setTemplate({ref:"U4B"});
+  const q4b = P.decorate(A.instantiate(p2, quad, [70, 0]), quad, p2, s2); s2.items.push(q4b);
+  assert.deepEqual([q4b.ref, q4b.unit, q4b.link, q4b.value], ["U4", 2, "l-u4", "74HC00-custom"]);
+  const q4d = P.decorate(A.instantiate(p2, quad, [80, 0]), quad, p2, s2); s2.items.push(q4d);
+  assert.deepEqual([q4d.ref, q4d.unit, q4d.link], ["U4", 4, "l-u4"]);
+  // Explicitly naming U5B joins U5 on Sheet2, then continues U5C -> U5D -> U7A (skipping U6).
+  P.beginPart(quad); P.setTemplate({ref:"U5B"});
+  const q5b = P.decorate(A.instantiate(p2, quad, [90, 0]), quad, p2, s2); s2.items.push(q5b);
+  assert.deepEqual([q5b.ref, q5b.unit, q5b.link, q5b.value], ["U5", 2, "l-u5", "74HC00-s2"]);
+
+  // 10d. Typed template designators: numbered (U10, U20B) and prefix-only (IC, U).
+  P.beginPart(dual); P.setTemplate({ref:"U10"});
+  const t1 = P.decorate(A.instantiate(p2, dual, [0, 40]), dual, p2, s2); s2.items.push(t1);
+  const t2 = P.decorate(A.instantiate(p2, dual, [20, 40]), dual, p2, s2); s2.items.push(t2);
+  const t3 = P.decorate(A.instantiate(p2, dual, [40, 40]), dual, p2, s2); s2.items.push(t3);
+  assert.deepEqual([[t1.ref, t1.unit], [t2.ref, t2.unit], [t3.ref, t3.unit]], [["U10", 1], ["U10", 2], ["U11", 1]]);
+  P.beginPart(dual); P.setTemplate({ref:"U20B"});
+  const e1 = P.decorate(A.instantiate(p2, dual, [0, 60]), dual, p2, s2); s2.items.push(e1);
+  const e2 = P.decorate(A.instantiate(p2, dual, [20, 60]), dual, p2, s2); s2.items.push(e2);
+  assert.deepEqual([[e1.ref, e1.unit], [e2.ref, e2.unit]], [["U20", 2], ["U20", 1]]);
+  // Prefix-only template ("IC", "U") appends "1" rather than leaving a bare unnumbered prefix.
+  P.beginPart(quad); P.setTemplate({ref:"IC"});
+  const ic1a = P.decorate(A.instantiate(p2, quad, [0, 80]), quad, p2, s2); s2.items.push(ic1a);
+  const ic1b = P.decorate(A.instantiate(p2, quad, [10, 80]), quad, p2, s2); s2.items.push(ic1b);
+  assert.deepEqual([[ic1a.ref, ic1a.unit], [ic1b.ref, ic1b.unit]], [["IC1", 1], ["IC1", 2]]);
+  P.beginPart(dual); P.setTemplate({ref:"U"});
+  const uNew = P.decorate(A.instantiate(p2, dual, [20, 80]), dual, p2, s2); s2.items.push(uNew);
+  assert.ok(/^U\d+$/.test(uNew.ref), "prefix-only 'U' is numbered: " + uNew.ref);
+
+  // 10e. Auto-increment off leaves ref as U? and unit unset for later annotation,
+  // and keeps an explicit template like "U10B" unchanged across placements.
+  P.setPrefs({autoIncrement:false});
+  P.beginPart(dual);
+  const offG = P.ghostPart(dual, p2, s2);
+  assert.equal(offG.ref, "U?"); assert.equal(offG.unit, undefined);
+  const offP = P.decorate(A.instantiate(p2, dual, [60, 60]), dual, p2, s2);
+  assert.equal(offP.ref, "U?"); assert.equal(offP.unit, undefined);
+  P.beginPart(dual); P.setTemplate({ref:"U10B"});
+  const k1 = P.decorate(A.instantiate(p2, dual, [70, 60]), dual, p2, s2);
+  const gAfter = P.ghostPart(dual, p2, s2);
+  const k2 = P.decorate(A.instantiate(p2, dual, [80, 60]), dual, p2, s2);
+  assert.deepEqual([[k1.ref, k1.unit], [gAfter.ref, gAfter.unit], [k2.ref, k2.unit]], [["U10", 2], ["U10", 2], ["U10", 2]]);
+  P.setPrefs({autoIncrement:true});
+  A.validate(A.clone(p2));
+
+  // 10f. Drop placement preserves nextRef numbering (even with auto-increment off) and
+  // does not clobber an in-progress WaffleSchPlace template.
+  const savedButter = globalThis.WaffleButter;
+  const routes = {};
+  globalThis.WaffleButter = {register(ns, map) { routes[ns] = map; }};
+  try {
+    require(require("../support/app-source-paths.cjs").appFile("design-drop-service.js"));
+    const p4 = A.project("DropSvc", WaffleParts.catalogue), [sSvc] = p4.documents;
+    p4.library.push(dual);
+    P.beginPart(R); P.setTemplate({ref:"R99"});
+    P.setPrefs({autoIncrement:false});
+    const dRes = routes.drop["place-library"]({documentId:sSvc.id, definitionId:R.id, x:0, y:0}, {project:p4});
+    assert.equal(dRes.ops[0].value.ref, "R1", "drop uses nextRef even with auto-increment off");
+    assert.equal(P.ghostPart(R, p4, sSvc).ref, "R99", "drop preserves in-progress placement template");
+    const dDual = routes.drop["place-library"]({documentId:sSvc.id, definitionId:dual.id, x:10, y:0}, {project:p4});
+    sSvc.items.push(dDual.ops[0].value);
+    const dDual2 = routes.drop["place-library"]({documentId:sSvc.id, definitionId:dual.id, x:20, y:0}, {project:p4});
+    sSvc.items.push(dDual2.ops[0].value);
+    assert.deepEqual([sSvc.items[0].ref, sSvc.items[0].unit, sSvc.items[1].ref, sSvc.items[1].unit], ["U1", 1, "U2", 1]);
+    P.setPrefs({autoIncrement:true});
+    A.validate(A.clone(p4));
+  } finally {
+    P.setPrefs({autoIncrement:true});
+    if (savedButter === undefined) delete globalThis.WaffleButter; else globalThis.WaffleButter = savedButter;
+  }
+  // 10g. Out-of-range gate designators clamp cleanly instead of mangling into U20C1A/U20CA;
+  // unitCount-only definitions gate pins properly; nextRef strips "?".
+  {
+    const {p:p5, sch:s5} = blank();
+    const ucDual = {
+      id:"uc-dual", name:"UC Dual", prefix:"U?", value:"LM358", unitCount:2,
+      symbol:{pins:[
+        {number:"1", name:"OUTA", x:5.08, y:0, part:1},
+        {number:"7", name:"OUTB", x:5.08, y:0, part:2}
+      ], shapes:[]}
+    };
+    p5.library.push(ucDual);
+    s5.items.push({id:A.id(), kind:"part", def:R.id, ref:"R1", value:"10k", link:A.id(), x:0, y:0, angle:0, pinNets:{}});
+    assert.equal(A.nextRef(p5, "R"), "R2", "nextRef skips existing R1");
+    assert.equal(A.nextRef(p5, "U?"), "U1", "nextRef strips '?' from prefix");
+    const u1a = {id:A.id(), kind:"part", def:ucDual.id, ref:"U1", unit:1, value:"LM358", link:A.id(), x:10, y:10, angle:0, pinNets:{}};
+    const u1b = {id:A.id(), kind:"part", def:ucDual.id, ref:"U1", unit:2, value:"LM358", link:u1a.link, x:30, y:10, angle:0, pinNets:{}};
+    assert.deepEqual(A.pins(u1a, ucDual, "schematic").map(x => x.number), ["1"], "unitCount-only gate 1 exposes only part 1 pins");
+    assert.deepEqual(A.pins(u1b, ucDual, "schematic").map(x => x.number), ["7"], "unitCount-only gate 2 exposes only part 2 pins");
+    P.beginPart(ucDual); P.setTemplate({ref:"U20E"});
+    const clamped = P.decorate(A.instantiate(p5, ucDual, [50, 10]), ucDual, p5, s5);
+    assert.deepEqual([clamped.ref, clamped.unit], ["U20", 2], "out-of-range gate letter clamps to unitCount instead of mangling ref");
   }
 }
 console.log("PASS sch-place: auto-increment, repeat placement, mirror X/Y with connected wires");

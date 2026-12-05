@@ -11,7 +11,7 @@ catch { console.log("SKIP Butter AI editor command proof: Playwright Core unavai
 function folderFixture() {
   for (const name of ["model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model"])
     require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-  const project = Atrium.project("Wired AI fixture",[{id:"test-part",name:"Test part",prefix:"R",
+  const project = Waffle.project("Wired AI fixture",[{id:"test-part",name:"Test part",prefix:"R",
     symbol:{shapes:[],pins:[{number:"1",name:"Terminal",x:0,y:0,io:"passive"}]}}]);
   const [sheet] = project.documents;
   project.documents = [sheet];
@@ -21,10 +21,10 @@ function folderFixture() {
     {kind:"wire",id:"attached-wire",points:[[5,0],[11,0]]},
     {kind:"netlabel",id:"target-label",text:"BASELINE",x:11,y:0});
   const version = () => {
-    const result = AtriumFormat2Model.fromEditor(project,{entryDocument:sheet.id});
+    const result = WaffleFormat2Model.fromEditor(project,{entryDocument:sheet.id});
     const files = result.files.map(({path,file}) => {
-      const bytes = AtriumFormat2.serialize(file);
-      return {path,base64:Buffer.from(bytes).toString("base64"),sha256:AtriumFormat2.sha256(bytes)};
+      const bytes = WaffleFormat2.serialize(file);
+      return {path,base64:Buffer.from(bytes).toString("base64"),sha256:WaffleFormat2.sha256(bytes)};
     });
     return {files,manifest:result.manifestPath};
   };
@@ -43,7 +43,7 @@ async function nativeFolderProof(browser,root,pkg) {
       addEventListener("unhandledrejection",event => openDiagnostics.push(event.reason?.stack ?? String(event.reason)));
       let files = new Map(payload.files.map(file => [file.path,file]));
       globalThis.changeFixtureFiles = () => {files = new Map(payload.revised.map(file => [file.path,file]));};
-      globalThis.AtriumHost = {
+      globalThis.WaffleHost = {
         platform:"mac", async open() {
           return [{name:payload.manifest,folderProject:{grant:"ai-fixture",manifest:payload.manifest,name:"Wired AI fixture"}}];
         },
@@ -61,29 +61,29 @@ async function nativeFolderProof(browser,root,pkg) {
       };
     },folderFixture());
     await page.goto(pathToFileURL(path.join(root,"app/index.html")).href);
-    await page.waitForFunction(() => globalThis.AtriumNavHost);
-    await page.evaluate(() => {AtriumPower.setMode("always"); return AtriumNavHost.act("open");});
-    await page.waitForFunction(() => AtriumNavHost.folderProject()?.hasPresented("wired-sheet"),null,{timeout:8000}).catch(async error => {
-      const state = await page.evaluate(() => ({title:document.title,current:AtriumNavHost.currentId(),
-        project:AtriumNavHost.project().name,folder:!!AtriumNavHost.folderProject(),openDiagnostics,
+    await page.waitForFunction(() => globalThis.WaffleNavHost);
+    await page.evaluate(() => {WafflePower.setMode("always"); return WaffleNavHost.act("open");});
+    await page.waitForFunction(() => WaffleNavHost.folderProject()?.hasPresented("wired-sheet"),null,{timeout:8000}).catch(async error => {
+      const state = await page.evaluate(() => ({title:document.title,current:WaffleNavHost.currentId(),
+        project:WaffleNavHost.project().name,folder:!!WaffleNavHost.folderProject(),openDiagnostics,
         status:[...document.querySelectorAll("[role=status]")].map(element => element.textContent)}));
       throw Error("Native folder fixture did not open: " + JSON.stringify({state,errors}),{cause:error});
     });
     const result = await page.evaluate(async bundle => {
-      const host = AtriumNavHost;
-      AtriumPrefs.set("butter.ai",true);
-      await AtriumLazy.need(["AtriumButterEditor","AtriumExtensions"]);
-      const X = AtriumExtensions;
+      const host = WaffleNavHost;
+      WafflePrefs.set("butter.ai",true);
+      await WaffleLazy.need(["WaffleButterEditor","WaffleExtensions"]);
+      const X = WaffleExtensions;
       X.attach({project:host.project,documentId:host.currentId,revision:host.revision,
         selection:() => new Set(host.selection()),info:host.info},
         {consent:() => ({"ai:provider":true,"propose:edits":true})});
       await X.install(bundle);
-      const editor = AtriumButterEditor, project = host.project(), folderProject = host.folderProject();
+      const editor = WaffleButterEditor, project = host.project(), folderProject = host.folderProject();
       const context = {project, folderProject, currentProject:host.project, defs:host.defs(), edit:host.edit};
       await editor.apply("butter.ai.set-policy",{allowed:true,proposeEdits:true});
       host.select(["wired-part"]);
       const ask = () => editor.apply("butter.ai.ask",{provider:"waffle.local-ai-example:local",prompt:"Move the wired part."});
-      const review = await AtriumLazy.need("AtriumAI");
+      const review = await WaffleLazy.need("WaffleAI");
       const held = (await ask()).result.proposal;
       const reviewed = review.inspect(held,project).length;
       let partial, copied, stale, digestChanged;
@@ -153,22 +153,22 @@ module.exports.respond = async input => {
     await page.getByRole("button",{name:"Try the Demo",exact:true}).click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     const result = await page.evaluate(async pkg => {
-      const host = AtriumNavHost, load = name => AtriumLazy.need(name);
-      const lazyBefore = !globalThis.AtriumAIProvidersDesktop;
-      await load("AtriumButter");
+      const host = WaffleNavHost, load = name => WaffleLazy.need(name);
+      const lazyBefore = !globalThis.WaffleAIProvidersDesktop;
+      await load("WaffleButter");
       let code;
-      try { await AtriumButter.run("butter.ai.providers"); } catch (error) {code = error.code;}
-      const remainedOff = !globalThis.AtriumAIProvidersDesktop && !globalThis.AtriumAIProviders;
-      AtriumPrefs.set("butter.ai",true);
-      AtriumPrefs.set("butter.query",true);
-      await load(["AtriumButterEditor","AtriumExtensions"]);
+      try { await WaffleButter.run("butter.ai.providers"); } catch (error) {code = error.code;}
+      const remainedOff = !globalThis.WaffleAIProvidersDesktop && !globalThis.WaffleAIProviders;
+      WafflePrefs.set("butter.ai",true);
+      WafflePrefs.set("butter.query",true);
+      await load(["WaffleButterEditor","WaffleExtensions"]);
       const id = "waffle.local-ai-example:local";
-      const X = AtriumExtensions;
+      const X = WaffleExtensions;
       X.attach({project:host.project, documentId:host.currentId, revision:host.revision,
         selection:() => new Set(host.selection()), info:host.info},
         {consent:request => request.kind === "install" ? {"ai:provider":true,"propose:edits":true} : true});
       await X.install(pkg);
-      const editor = AtriumButterEditor;
+      const editor = WaffleButterEditor;
       await editor.apply("butter.ai.set-policy",{allowed:true,tools:["query"]});
       const start = performance.now();
       const worked = await editor.apply("butter.ai.ask",{provider:id,prompt:"Which parts are in the active board?"});
@@ -181,9 +181,9 @@ module.exports.respond = async input => {
       const withoutGrant = await editor.apply("butter.ai.ask",{provider:id,prompt:"Draft a value edit."});
       await editor.apply("butter.ai.set-policy",{allowed:true,tools:["query"],proposeEdits:true});
       const suggested = await editor.apply("butter.ai.ask",{provider:id,prompt:"Draft a value edit."});
-      const proposal = await AtriumButter.run("butter.ai.draft",args);
+      const proposal = await WaffleButter.run("butter.ai.draft",args);
       const stayed = host.doc().items.find(item => item.id === part.id).value === old;
-      const review = await load("AtriumAI");
+      const review = await load("WaffleAI");
       const approved = suggested.result.proposal;
       const project = host.project();
       const context = {project, currentProject:host.project, defs:host.defs(), edit:host.edit};
@@ -202,10 +202,10 @@ module.exports.respond = async input => {
       const revoked = (await started).result;
       const ended = !X.workers.some(worker => worker.pool.startsWith("ai:"));
       const workspace = host.fileSession();
-      await host.replaceProject(Atrium.project("Separate unconsenting project",[]),{force:true});
+      await host.replaceProject(Waffle.project("Separate unconsenting project",[]),{force:true});
       const separate = {sameWorkspace:workspace === host.fileSession(),
-        policy:(await AtriumButter.run("butter.ai.policy")).result,
-        activity:(await AtriumButter.run("butter.ai.activity")).result.requests};
+        policy:(await WaffleButter.run("butter.ai.policy")).result,
+        activity:(await WaffleButter.run("butter.ai.activity")).result.requests};
       await host.replaceProject(project,{force:true});
       await editor.apply("butter.ai.set-policy",{allowed:false});
       let optedOut = false;

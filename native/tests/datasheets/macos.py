@@ -13,10 +13,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="waffle-wk-datasheets-") as tmp:
         stage = Path(tmp)
         for source, name in (
-            ('core/sha256.js', 'sha256.js'),
-            ('project/source-file.js', 'source-file.js'),
-            ('notebook/datasheet-record.js', 'datasheet-record.js'),
-            ('notebook/datasheets.js', 'datasheets.js'),
+            ('shared/encoding-crypto/sha256.js', 'sha256.js'),
+            ('kernel/format2/source-file.js', 'source-file.js'),
+            ('kernel/records/datasheet-record.js', 'datasheet-record.js'),
+            ('packages/datasheets/datasheets.js', 'datasheets.js'),
             ('datasheet-worker-source.js', 'datasheet-worker-source.js'),
         ):
             shutil.copyfile(ROOT / "app" / source, stage / name)
@@ -30,7 +30,7 @@ def main():
 <script src="sha256.js"></script><script src="source-file.js"></script>
 <script src="datasheet-worker-source.js"></script>
 <script src="datasheet-record.js"></script><script src="datasheets.js"></script>
-<script>globalThis.AtriumLazy={need:async name=>window[name]};</script>
+<script>globalThis.WaffleLazy={need:async name=>window[name]};</script>
 <script src="probe.js"></script>''')
         command = stage / "probe"
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", str(Path(__file__).with_name("main.swift")),

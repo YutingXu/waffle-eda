@@ -3,34 +3,34 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {pathToFileURL}=require("node:url"),{execFileSync}=require("node:child_process");
 const {appFile}=require("../support/app-source-paths.cjs");
-for(const file of ["core/model.js","library/parts.js","core/zip.js","schematic/sch-objects.js","project/hierarchy.js","lazy.js"]) require(appFile(file));
-globalThis.CFB=require(appFile("vendor/cfb.min.js"));
-for(const file of AtriumLazy.files(["AtriumImportLink","AtriumSourceFile","AtriumBoardShapeSources","AtriumDesignQuery","AtriumRuleLint","AtriumNetlistText"])) require(appFile(file));
-for(const file of ["formats/sch-import.js","formats/pcb-import.js","formats/io.js"]) require(appFile(file));
+for(const file of ["kernel/model/model.js","packages/library/parts.js","shared/encoding-crypto/zip.js","packages/schematic-authoring/sch-objects.js","kernel/model/hierarchy.js","lazy.js"]) require(appFile(file));
+globalThis.CFB=require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
+for(const file of WaffleLazy.files(["WaffleImportLink","WaffleSourceFile","WaffleBoardShapeSources","WaffleDesignQuery","WaffleRuleLint","WaffleNetlistText"])) require(appFile(file));
+for(const file of ["packages/import-export-altium/sch-import.js","packages/import-export-altium/pcb-import.js","packages/import-export-altium/io.js"]) require(appFile(file));
 require("../pcb/dense-board.js");
 const root=path.resolve(__dirname,"../.."), at=process.argv.indexOf("--screenshots"),screens=at>=0&&process.argv[at+1];
 function fixtures() {
-  const p=AtriumParts.example(),board=p.documents.find(d=>d.kind==="pcb");
+  const p=WaffleParts.example(),board=p.documents.find(d=>d.kind==="pcb");
   p.signals={version:1,signals:[{id:"in",name:"Input path",kind:"single",legs:[{nets:["VIN"]}],span:false,tags:["Analog"]},
     {id:"out",name:"Output path",kind:"single",legs:[{nets:["VOUT"]}],span:false,tags:["Analog"]}],
     tags:[{name:"Analog"},{name:"Power"}],nets:{GND:{tags:["Power"]},VDD:{tags:["Power"]}}};
-  const set=AtriumRules.create(),width=set.list.find(r=>r.type==="width");
+  const set=WaffleRules.create(),width=set.list.find(r=>r.type==="width");
   width.name="Board width";
   for(const [priority,name,source] of [
     [2,"Analog width",'object where net.name = "VIN"'],
     [3,"Future clock",'track where net.name = "CLK_25M"'],
     [4,"Input and ground",'object where net.name = "VIN" and net.name = "GND"']
-  ])set.list.push({...width,id:"width-"+priority,priority,name,scope:AtriumDesignQueryRecord.create(source)});
+  ])set.list.push({...width,id:"width-"+priority,priority,name,scope:WaffleDesignQueryRecord.create(source)});
   set.list.find(r=>r.type==="viaStyle").holeMin=.5;set.list.find(r=>r.type==="holeSize").max=.4;
   board.items.push({kind:"via",id:"lint-via",x:12,y:8,net:"VIN",diameter:.8,drill:.3});
-  AtriumProjectRules.store(p,board,set);
-  const big=Atrium.project("PiDP-11 I/O expander");big.documents=[];big.library=[];
+  WaffleProjectRules.store(p,board,set);
+  const big=Waffle.project("PiDP-11 I/O expander");big.documents=[];big.library=[];
   for(const n of ["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"]){
-    const e=AtriumIO.read(n,new Uint8Array(fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",n))));
+    const e=WaffleIO.read(n,new Uint8Array(fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",n))));
     big.documents.push(...(e.documents||[]));big.library.push(...(e.library||[]));
   }
-  AtriumImportLink.reconcile(big,big.documents);
-  const {d,defs}=makeAtriumBenchmarkBoard(),dense=Atrium.project("Dense signal board",[...defs.values()]);
+  WaffleImportLink.reconcile(big,big.documents);
+  const {d,defs}=makeWaffleBenchmarkBoard(),dense=Waffle.project("Dense signal board",[...defs.values()]);
   dense.documents=[d];
   for(const [i,item] of d.items.entries()){
     if(item.kind==="part")item.pinNets={1:"N"+i%64,2:"GND"};else item.net="N"+i%64;
@@ -39,16 +39,16 @@ function fixtures() {
 }
 function metrics(project) {
   const board=project.documents.find(d=>d.kind==="pcb"), defs=new Map(project.library.map(d=>[d.id,d]));
-  const d=AtriumNetlistText.compile(project), set=AtriumRules.migrate(AtriumRules.stored(board,project));
+  const d=WaffleNetlistText.compile(project), set=WaffleRules.migrate(WaffleRules.stored(board,project));
   const median=fn=>{
     fn();const samples=[];
     for(let i=0;i<11;i++){const before=performance.now();fn();samples.push(performance.now()-before);}
     return +samples.sort((a,b)=>a-b)[5].toFixed(2);
   };
   return {objects:project.documents.reduce((n,d)=>n+d.items.length,0),...d.counts,
-    kicadBytes:Buffer.byteLength(AtriumNetlist.kicad(AtriumNetlist.extract(project))),
-    textBytes:Buffer.byteLength(d.text),compileMs:median(()=>AtriumNetlistText.compile(project)),
-    validateMs:median(()=>AtriumNetlistText.validate(d.text)),lintMs:median(()=>AtriumRuleLint.analyze(set,{project,board,defs}))};
+    kicadBytes:Buffer.byteLength(WaffleNetlist.kicad(WaffleNetlist.extract(project))),
+    textBytes:Buffer.byteLength(d.text),compileMs:median(()=>WaffleNetlistText.compile(project)),
+    validateMs:median(()=>WaffleNetlistText.validate(d.text)),lintMs:median(()=>WaffleRuleLint.analyze(set,{project,board,defs}))};
 }
 (async()=>{
   if(process.argv.includes("--measure")){
@@ -71,7 +71,7 @@ function metrics(project) {
     for(const [label,project] of [["sensor",small],["pidp11",large],["dense",dense]]) {
       const input=path.join(tmp,label,"Project.waffle");
       const saved=JSON.parse(execFileSync("python3",["-B","-c",author,input],{
-        cwd:root,env,input:JSON.stringify(Atrium.validate(project)),encoding:"utf8",maxBuffer:32*1048576}));
+        cwd:root,env,input:JSON.stringify(Waffle.validate(project)),encoding:"utf8",maxBuffer:32*1048576}));
       const tool=(op,args={})=>JSON.parse(execFileSync("python3",["mcp/server.py","--project",input,"--cli",op,"--args",JSON.stringify(args)],
         {cwd:root,env,encoding:"utf8"}));
       const expected=tool("read_netlist"),txt=expected.untrusted_design_text.text;
@@ -85,15 +85,15 @@ function metrics(project) {
           await page.goto(pathToFileURL(path.join(root,"app","index.html")).href);
           await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();await page.locator("#doc-name").filter({hasText:"Sensor board"}).waitFor();
           const showProject=project=>page.evaluate(async({project,theme})=>{
-            await AtriumLazy.need(AtriumLazy.validatorsFor(project));await AtriumNavHost.replaceProject(Atrium.validate(project),{force:true,dirty:false});
-            AtriumTheme.set({preset:theme,followSystem:false},{persist:false});
-            AtriumNavHost.info("Ready");
+            await WaffleLazy.need(WaffleLazy.validatorsFor(project));await WaffleNavHost.replaceProject(Waffle.validate(project),{force:true,dirty:false});
+            WaffleTheme.set({preset:theme,followSystem:false},{persist:false});
+            WaffleNavHost.info("Ready");
           },{project,theme});
           const inspectSource=label==="pidp11"&&theme==="light";
           await showProject(inspectSource?project:saved);
-          assert.ok(await page.evaluate(()=>!globalThis.AtriumNetlistText && !globalThis.AtriumNetlistView && !globalThis.AtriumRuleLint),"closed tools do no work at startup");
+          assert.ok(await page.evaluate(()=>!globalThis.WaffleNetlistText && !globalThis.WaffleNetlistView && !globalThis.WaffleRuleLint),"closed tools do no work at startup");
           if(inspectSource){
-            const board=project.documents.find(d=>d.kind==="pcb"),row=AtriumRules.sourceReport(board.sourceRules,board).find(r=>r.status==="source-only");
+            const board=project.documents.find(d=>d.kind==="pcb"),row=WaffleRules.sourceReport(board.sourceRules,board).find(r=>r.status==="source-only");
             // The project's ⋯ menu opens the report; without a retained import it is the Import details sheet.
             await page.locator('[data-project-menu="more"]').click();
             await page.locator(".nav-menu [role=menuitem]",{hasText:"Import Report"}).click();
@@ -118,12 +118,12 @@ function metrics(project) {
             await view.getByRole("button",{name:"Check text"}).click();await view.locator(".netlist-diagnostics:visible").waitFor();
             if(label==="sensor" && kind==="schematic" && theme==="light"){
               await page.evaluate(()=>{
-                const h=AtriumNavHost,part=h.doc().items.find(i=>i.ref==="R1");
+                const h=WaffleNavHost,part=h.doc().items.find(i=>i.ref==="R1");
                 h.edit(()=>{part.value="Draft 11k";},"Change R1 value");
               });
               await page.waitForFunction(()=>document.querySelector(".netlist-source").textContent.includes("Draft 11k"));
-              assert.equal(await code.textContent(),await page.evaluate(()=>AtriumNetlistText.compile(AtriumNavHost.project()).text));
-              await page.evaluate(()=>AtriumNavHost.historyGo(-1));
+              assert.equal(await code.textContent(),await page.evaluate(()=>WaffleNetlistText.compile(WaffleNavHost.project()).text));
+              await page.evaluate(()=>WaffleNavHost.historyGo(-1));
               await page.waitForFunction(expected=>document.querySelector(".netlist-source").textContent===expected,txt);
             }
             if(label==="dense"){
@@ -131,17 +131,17 @@ function metrics(project) {
               await view.locator("pre").evaluate(n=>n.scrollTop=n.scrollHeight);
               await code.getByRole("link",{name:"Show net N9",exact:true}).waitFor();
               await code.getByRole("link",{name:"Show net N9",exact:true}).click();
-              await page.waitForFunction(()=>AtriumNavHost.highlight()==="N9" && !AtriumDocViews.isShown("netlist"));
+              await page.waitForFunction(()=>WaffleNavHost.highlight()==="N9" && !WaffleDocViews.isShown("netlist"));
             } else if(label==="sensor"){
               const what=kind==="schematic"?"Show pin R1.2":"Show net GND";
               await code.getByRole("link",{name:what,exact:true}).first().click();
-              await page.waitForFunction(()=>!AtriumDocViews.isShown("netlist")&&AtriumNavHost.selection().length>0);
-              assert.equal(await page.evaluate(()=>AtriumNavHost.doc().kind),kind);
-              if(kind==="pcb")assert.equal(await page.evaluate(()=>AtriumNavHost.highlight()),"GND");
+              await page.waitForFunction(()=>!WaffleDocViews.isShown("netlist")&&WaffleNavHost.selection().length>0);
+              assert.equal(await page.evaluate(()=>WaffleNavHost.doc().kind),kind);
+              if(kind==="pcb")assert.equal(await page.evaluate(()=>WaffleNavHost.highlight()),"GND");
               await page.getByRole("tab",{name:"Netlist",exact:false}).click();
               await code.getByRole("link",{name:kind==="pcb"?"Show tag Power":"Show signal Input path",exact:true}).first().click();
-              await page.waitForFunction(()=>!AtriumDocViews.isShown("netlist") && AtriumNavHost.selection().length>0);
-              assert.equal(await page.evaluate(()=>AtriumNavHost.highlight()),kind==="pcb"?"":"VIN");
+              await page.waitForFunction(()=>!WaffleDocViews.isShown("netlist") && WaffleNavHost.selection().length>0);
+              assert.equal(await page.evaluate(()=>WaffleNavHost.highlight()),kind==="pcb"?"":"VIN");
             } else {await view.locator("pre").focus();await page.keyboard.press("Escape");}
           }
           if(label==="sensor"){

@@ -5,10 +5,10 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 for (const name of ["model", "review-comments", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-require(path.resolve(process.argv[2] || path.join(__dirname, "../.."), "app/notebook/sheet-widgets.js"));
+require(path.resolve(process.argv[2] || path.join(__dirname, "../.."), "app/packages/widgets/sheet-widgets.js"));
 
-const widgets = AtriumSheetWidgets, comments = AtriumReviewComments, undo = AtriumUndoStore;
-const project = Atrium.project("Review"), sheet = Atrium.sheet("schematic", "Sheet");
+const widgets = WaffleSheetWidgets, comments = WaffleReviewComments, undo = WaffleUndoStore;
+const project = Waffle.project("Review"), sheet = Waffle.sheet("schematic", "Sheet");
 project.documents = [sheet];
 const checklist = widgets.make("todo", [5, 10], {argument: "Review the connector"});
 sheet.items.push(checklist);

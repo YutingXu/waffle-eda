@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Hardware-accelerated board renderer (app/canvas/canvas-gpu.js): the 2D canvas
+# Hardware-accelerated board renderer (app/shell/canvas-host/canvas-gpu.js): the 2D canvas
 # against WebGL2 on the 25.6k-object board with 64 nets and ten pours, in the real editor in headless Chrome
 # WITH the GPU (Metal through ANGLE; unlike scripts/perf-canvas.sh, which uses CPU raster). Runs
 # tests/canvas/perf-gpu.js over the DevTools protocol and prints its JSON. Nothing is budgeted: it is a measurement.
@@ -35,7 +35,7 @@ try:
     def call(method, **params):
         return wire.raw_reply(method, params, 1)
     for _ in range(100):
-        r = call("Runtime.evaluate", expression="typeof atriumGpuBench==='function'&&!!globalThis.AtriumNavHost", returnByValue=True)
+        r = call("Runtime.evaluate", expression="typeof waffleGpuBench==='function'&&!!globalThis.WaffleNavHost", returnByValue=True)
         if r.get("result", {}).get("result", {}).get("value"): break
         time.sleep(.1)
     time.sleep(1.5)
@@ -43,7 +43,7 @@ try:
     if mode: opts["mode"] = mode
     if os.environ.get("PIXELS_ONLY"): opts["pixelsOnly"] = True
     if os.environ.get("ONLY"): opts["modes"] = [os.environ["ONLY"]]; opts["pixels"] = False
-    r = call("Runtime.evaluate", expression="atriumGpuBench(%s).then(o=>JSON.stringify(o)).catch(e=>'ERR '+e.message+' '+e.stack)" % json.dumps(opts), awaitPromise=True, returnByValue=True)
+    r = call("Runtime.evaluate", expression="waffleGpuBench(%s).then(o=>JSON.stringify(o)).catch(e=>'ERR '+e.message+' '+e.stack)" % json.dumps(opts), awaitPromise=True, returnByValue=True)
     v = r.get("result", {}).get("result", {}).get("value")
     errs = call("Runtime.evaluate", expression="JSON.stringify(window.__errs)", returnByValue=True)["result"]["result"]["value"]
     if not v or v.startswith("ERR"): print("probe failed:", v or r); sys.exit(2)

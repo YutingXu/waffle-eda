@@ -1,12 +1,12 @@
 "use strict";
-// Search everything (app/editor/search-index.js + palette.js searchAll): golden ranking queries (typos,
+// Search everything (app/shell/palette-search/search-index.js + palette.js searchAll): golden ranking queries (typos,
 // transpositions, acronyms, synonyms, designators, pins), Unicode normalisation, kind and usage
 // ranking, incremental re-indexing after edits, and per-keystroke latency on the 25.6k-object
 // board with a 50,000-part library.
 const assert = require("node:assert/strict");
 for (const f of ["model.js", "parts.js", "import-link.js", "connectivity.js", "keymap.js", "nav-common.js", "palette-words.js", "palette.js", "search-data.js", "search-index.js"]) require(require("../support/app-source-paths.cjs").appFile(f));
 require("../pcb/dense-board.js");
-const S = AtriumSearchIndex, P = AtriumPalette, KW = AtriumPaletteWords;
+const S = WaffleSearchIndex, P = WafflePalette, KW = WafflePaletteWords;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 
 // ------------------------------------------------------------ text
@@ -25,7 +25,7 @@ assert.equal(S.osa("xyzzy", "update", 1), 2, "bounded: k + 1 when over");
 assert.equal(S.osa("upd", "update", 1, true), 0, "prefix distance"); assert.equal(S.osa("updt", "update", 1, true), 1, "typo in a prefix");
 
 // ------------------------------------------------------------ fixture
-const project = AtriumParts.example(), sch = project.documents.find(d => d.kind === "schematic"), pcb = project.documents.find(d => d.kind === "pcb");
+const project = WaffleParts.example(), sch = project.documents.find(d => d.kind === "schematic"), pcb = project.documents.find(d => d.kind === "pcb");
 // Values and nets with the symbols people type differently.
 const r1 = pcb.items.find(i => i.kind === "part" && i.ref === "R1");
 r1.value = "10 kΩ";
@@ -76,8 +76,9 @@ expect("polygn pour", label("Polygon Pour"));              // typo
 expect("plygon", label("Polygon Pour"));                   // typo as the word is typed
 expect("zone", label("Polygon Pour"));                     // KiCad synonym
 expect("copper pour", label("Polygon Pour"));              // synonym phrase
-expect("gerber", label("Fabrication Outputs…"), 3);        // synonym
-expect("gerbr", label("Fabrication Outputs…"), 3);         // synonym with a typo
+// PR #169 added three literal "Gerber" commands (Viewer, Overlay, Compare Gerbers) that rank ahead of fab's synonym match.
+expect("gerber", label("Fabrication Outputs…"), 5);        // synonym
+expect("gerbr", label("Fabrication Outputs…"), 5);         // synonym with a typo
 expect("bom", label("Bill of Materials…"));                // initials
 expect("r12", e => e.label === "R12" && e.kind === "component"); // designator first, before R120..R129
 expect("R1", e => e.label === "R1" && e.kind === "component");
@@ -148,7 +149,7 @@ assert.equal(st.removed, 1); assert.ok(!fresh.search("r999").some(h => h.rec.lab
 pcb.items.splice(pcb.items.findIndex(i => i.id === "t-neg"), 1);
 S.runNow(fresh.sync(project, defs));
 assert.ok(!fresh.has("net:-5V"), "net with no objects left is removed");
-const extra = Atrium.sheet("schematic", "Power supply");
+const extra = Waffle.sheet("schematic", "Power supply");
 extra.items.push({id: "pp1", kind: "port", x: 0, y: 0, text: "VBUS_SENSE"});
 project.documents.push(extra);
 S.runNow(fresh.sync(project, defs));
@@ -168,9 +169,28 @@ assert.ok(!fresh.search("checklist").some(h => h.rec.kind === "notebook"), "conv
 const checklist = {id:"widget-list",kind:"textframe",text:"Superseded words",widget:{type:"todo",
   state:{rows:[{id:"task-a",text:"Verify transient",assignee:"Jasper",due:"2027-05-20",done:false}]},
   fallback:{type:"text",text:"Superseded words"}}};
-extra.items.push(checklist,{id:"older-note",kind:"textframe",text:"Legacy annotation",richText:{blocks:[null,{runs:{}}]}});
+const plainFrame = {id:"plain-tf",kind:"textframe",x:0,y:0,w:20,h:10,text:"Board revision note"};
+const schLabel = {id:"sch-label",kind:"label",x:10,y:20,text:"Calibration point"};
+const schHiddenLabel = {id:"sch-hidden",kind:"label",x:10,y:30,text:"Hidden schematic text",hidden:true};
+const pcbSilkLabel = {id:"pcb-silk",kind:"label",x:5,y:5,text:"Silkscreen legend",layer:"Top silk"};
+const pcbHiddenLabel = {id:"pcb-hidden",kind:"label",x:6,y:6,text:"EasyEDA hidden ref",layer:"Top silk",hidden:true};
+extra.items.push(checklist,{id:"older-note",kind:"textframe",text:"Legacy annotation",richText:{blocks:[null,{runs:{}}]}},plainFrame,schLabel,schHiddenLabel);
+pcb.items.push(pcbSilkLabel,pcbHiddenLabel);
 S.runNow(fresh.sync(project,defs));
 assert.ok(fresh.search("legacy annotation").some(h => h.rec.target?.id === "older-note"),"an unreadable rich body keeps its plain fallback");
+assert.ok(fresh.search("calibration point").some(h => h.rec.key === "lbl:" + extra.id + ":" + schLabel.id && h.rec.detail === "Text · " + extra.name),"schematic label items are indexed as Text");
+assert.ok(!fresh.search("hidden schematic text").some(h => h.rec.target?.id === schHiddenLabel.id),"hidden schematic labels are skipped");
+assert.ok(!fresh.search("silkscreen legend").some(h => h.rec.target?.id === pcbSilkLabel.id),"PCB silk labels are not indexed in Quick Search");
+assert.ok(!fresh.search("easyeda hidden ref").some(h => h.rec.target?.id === pcbHiddenLabel.id),"hidden PCB labels are not indexed in Quick Search");
+// A schematic text string and a net label with the same text stay distinct in palette search.
+extra.items.push(
+  {id:"lbl-vcc",kind:"label",x:20,y:20,text:"VCC_TEST"},
+  {id:"nl-vcc",kind:"netlabel",x:25,y:20,text:"VCC_TEST"}
+);
+S.runNow(IX.sync(project,defs));
+const vccRows = P.searchAll("VCC_TEST").filter(e => e.label === "VCC_TEST" && e.kind === "port");
+assert.ok(vccRows.some(e => e.detail.startsWith("Text ·")),"text string is not folded into net label");
+assert.ok(vccRows.some(e => e.detail.startsWith("Net label ·")),"net label stays reachable alongside same-text label");
 const hasTask = term => fresh.search(term).some(h => h.rec.key === "note:" + extra.id + ":" + checklist.id);
 for (const term of ["transient","Jasper","2027-05-20","checklist"]) assert.ok(hasTask(term),"stored widget task indexed by " + term);
 assert.ok(!hasTask("superseded"),"stale print fallback does not resurrect a deleted task");
@@ -182,7 +202,11 @@ S.runNow(fresh.sync(project,defs));
 assert.ok(!hasTask("transient") && hasTask("checklist"),"removing the last task keeps the widget searchable");
 S.runNow(fresh.sync(project,defs,{notebook:false}));
 assert.ok(!hasTask("checklist"),"turning off Notebook removes the checklist from search");
+assert.ok(!fresh.search("superseded").some(h => h.rec.target?.id === checklist.id),"widget textframe is not indexed as a plain textframe when Notebook is off");
+assert.ok(fresh.search("board revision note").some(h => h.rec.key === "lbl:" + extra.id + ":" + plainFrame.id && h.rec.detail === "Text frame · " + extra.name),"plain textframe stays indexed when Notebook is off");
+assert.ok(fresh.search("calibration point").some(h => h.rec.key === "lbl:" + extra.id + ":" + schLabel.id),"schematic label stays indexed when Notebook is off");
 S.runNow(fresh.sync(project,defs));
+assert.ok(fresh.search("board revision note").some(h => h.rec.key === "lbl:" + extra.id + ":" + plainFrame.id && h.rec.detail === "Text frame · " + extra.name),"plain textframe stays indexed as Text frame when Notebook is on");
 extra.name = "Power input";
 S.runNow(fresh.sync(project, defs));
 assert.ok(fresh.search("power input").some(h => h.rec.kind === "document"), "renamed sheet");
@@ -206,12 +230,12 @@ for (let n = 0; n < 4000; n++) churn.remove("k" + n);
 assert.ok(churn.stats().stale < 2001, "compacted");
 assert.equal(churn.search("part 4999")[0].rec.key, "k4999");
 
-// Board net classes (signal model net tags, app/core/signals.js) have independent targets and follow rename,
+// Board net classes (signal model net tags, app/kernel/model/signals.js) have independent targets and follow rename,
 // deletion and undo.
 {
-  require("../../app/checks/net-intent.js");require("../../app/core/signals.js");require("../../app/checks/rules.js");require("../../app/history/undo-store.js");
-  const U = AtriumUndoStore, SG = AtriumSignals, name = "Review traces", renamed = "Review inputs";
-  const left = Atrium.sheet("pcb", "Driver"), right = Atrium.sheet("pcb", "Receiver");
+  require("../../app/packages/insights/net-intent.js");require("../../app/kernel/model/signals.js");require("../../app/packages/drc/rules.js");require("../../app/kernel/transactions/undo-store.js");
+  const U = WaffleUndoStore, SG = WaffleSignals, name = "Review traces", renamed = "Review inputs";
+  const left = Waffle.sheet("pcb", "Driver"), right = Waffle.sheet("pcb", "Receiver");
   const p = {documents: [left, right], library: []}, defs = new Map(), index = S.create();
   p.signals = {version: 1, signals: [], tags: [], nets: {VIN: {tags: [name], boards: [left.id]}, GND: {tags: [name], boards: [right.id]}}};
   const history = [], future = [], kinds = new Set(["netclass"]);
@@ -247,19 +271,19 @@ assert.equal(churn.search("part 4999")[0].rec.key, "k4999");
 }
 
 // ------------------------------------------------------------ latency: 25.6k objects + 50k library
-const {d: dense} = makeAtriumBenchmarkBoard();
+const {d: dense} = makeWaffleBenchmarkBoard();
 let k = 0;
 for (const i of dense.items) if (i.kind === "track" || i.kind === "via") i.net = "SIG" + (k++ % 400);
 const big = {documents: [dense], library: []};
-const base = AtriumParts.catalogue.find(p => p.id === "std-r");
+const base = WaffleParts.catalogue.find(p => p.id === "std-r");
 for (let n = 0; n < 50000; n++) big.library.push({...base, id: "bench-" + n, name: ["RC0603FR", "CRCW0805", "GRM188R7", "LM317", "STM32F4"][n % 5] + "-" + (1000 + n), description: ["Resistor", "Capacitor", "Regulator", "Microcontroller", "Diode"][n % 5]});
 for (let i=0; i<big.library.length; i++) {
   if (i % 9 === 0) big.library[i].symbol = null;
   if (i % 7 === 0) big.library[i].footprint = null;
 }
-require("../../app/library/component-families.js");
-AtriumComponentFamilies.create(big,"Receiver front ends",[{defId:"bench-3",part:"AD5940"},{defId:"bench-8",part:"AD5941"}]);
-AtriumComponentFamilies.create(big,"Precision impedance",[{defId:"bench-13",part:"AD5941"}]);
+require("../../app/packages/library/component-families.js");
+WaffleComponentFamilies.create(big,"Receiver front ends",[{defId:"bench-3",part:"AD5940"},{defId:"bench-8",part:"AD5941"}]);
+WaffleComponentFamilies.create(big,"Precision impedance",[{defId:"bench-13",part:"AD5941"}]);
 const bigDefs = new Map(big.library.map(d => [d.id, d]));
 const bix = S.create();
 bix.setGroup("commands", commands);
@@ -379,38 +403,38 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
   const sync = () => S.runNow(ix.sync(blank,map));
   const id = "starter-r-0603", key = "lib:" + id;
   sync();
-  const cold = ix.get(key), template = AtriumCatalogue.get(id);
+  const cold = ix.get(key), template = WaffleCatalogue.get(id);
   assert.equal(cold.def,template);
-  assert.equal(template,AtriumStarterLibrary.templates().find(d=>d.id===id));
+  assert.equal(template,WaffleStarterLibrary.templates().find(d=>d.id===id));
   sync();
   assert.equal(ix.get(key),cold,"warm starter postings remain in the palette index");
 
-  const local = {...Atrium.clone(template),name:"Project's resistor"};
-  const linked = {...Atrium.clone(template),name:"Linked library's resistor"};
+  const local = {...Waffle.clone(template),name:"Project's resistor"};
+  const linked = {...Waffle.clone(template),name:"Linked library's resistor"};
   const external = {id:"overlay-lib",name:"Overlay library",defs:[linked]};
   const externalKey = "lib:overlay-lib:" + id;
-  const sources = globalThis.AtriumLibrarySources;
+  const sources = globalThis.WaffleLibrarySources;
   try {
-    globalThis.AtriumLibrarySources = {libraries:()=>[external]};
+    globalThis.WaffleLibrarySources = {libraries:()=>[external]};
     blank.library.push(local);map.set(id,local);sync();
     assert.equal(ix.get(key).def,local);
     assert.equal(ix.get(externalKey).def,linked);
-    assert.equal(AtriumCatalogue.get(id,{project:blank}),local);
+    assert.equal(WaffleCatalogue.get(id,{project:blank}),local);
 
     blank.library.length=0;map.clear();
-    globalThis.AtriumLibrarySources = {libraries:()=>[]};
+    globalThis.WaffleLibrarySources = {libraries:()=>[]};
     sync();
     assert.equal(ix.get(externalKey),null);
     assert.equal(ix.get(key).def,template);
-  } finally {globalThis.AtriumLibrarySources=sources;}
+  } finally {globalThis.WaffleLibrarySources=sources;}
 }
 // Enhanced family lookup follows the owner's canonical metadata and its undo journal.
 {
-  require("../../app/library/component-families.js");
+  require("../../app/packages/library/component-families.js");
   require("../../mcp/authoring.js");
-  const A = Atrium, F = AtriumComponentFamilies, U = AtriumUndoStore;
+  const A = Waffle, F = WaffleComponentFamilies, U = WaffleUndoStore;
   const family = "Precision impedance AFE", rename = "Measurement network";
-  const source = AtriumStarterLibrary.defs()[0];
+  const source = WaffleStarterLibrary.defs()[0];
   const part = (id, name) => ({...A.clone(source),id,name});
   const q = part("afe40-qfn","Lab chip alpha"), l = part("afe41-lfcsp","Lab chip beta"), b = part("afe41-bga","Lab chip gamma");
   const p = {library:[q,l,b],documents:[]};
@@ -418,16 +442,16 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
   const lib = {id:"scoped-parts",name:"Fixture source",defs:[part(l.id,"External chip beta")]};
   F.create(lib,"External calibrated range",[{defId:l.id,part:"External AD9142"}]);
   const ix = S.create(), old = S.create(), defs = new Map(p.library.map(d=>[d.id,d]));
-  const kinds = new Set(["library"]), history = [], future = [], original = globalThis.AtriumLibrarySources;
+  const kinds = new Set(["library"]), history = [], future = [], original = globalThis.WaffleLibrarySources;
   let enhanced = true;
   const sync = (target = ix, mode = enhanced) => S.runNow(target.sync(p,defs,{journal:U,notebook:mode}));
   const results = (query, families) => ix.search(query,{kinds,families}).map(h=>h.rec.key).sort();
   try {
-    globalThis.AtriumLibrarySources = {libraries:()=>[lib]};
+    globalThis.WaffleLibrarySources = {libraries:()=>[lib]};
     U.record(p);sync();sync(old,false);
     const oracle = query => {
-      const catalogue = AtriumCatalogue.find(query,{project:p}).map(row=>"lib:"+row.id).sort();
-      const mcp = AtriumAuthorV2.headless("find_parts",{query},{project:()=>p,page:items=>({items})}).items.map(row=>"lib:"+row.def_id).sort();
+      const catalogue = WaffleCatalogue.find(query,{project:p}).map(row=>"lib:"+row.id).sort();
+      const mcp = WaffleAuthorV2.headless("find_parts",{query},{project:()=>p,page:items=>({items})}).items.map(row=>"lib:"+row.def_id).sort();
       assert.deepEqual(results(query),catalogue);
       assert.deepEqual(mcp,catalogue);
     };
@@ -455,11 +479,11 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     F.rename(lib,lib.componentFamilies[0].id,"New supplier family");sync();
     assert.deepEqual(results("External calibrated range"),[]);
     assert.deepEqual(results("New supplier family"),["lib:scoped-parts:afe41-lfcsp"]);
-    globalThis.AtriumLibrarySources = {libraries:()=>[]};sync();
+    globalThis.WaffleLibrarySources = {libraries:()=>[]};sync();
     assert.deepEqual(results("New supplier family"),[]);
     oracle("AD5941");
     enhanced = false;sync();
     assert.deepEqual(results("AD5941"),[]);
-  } finally {globalThis.AtriumLibrarySources=original;U.reset();}
+  } finally {globalThis.WaffleLibrarySources=original;U.reset();}
 }
 console.log("PASS search-index");

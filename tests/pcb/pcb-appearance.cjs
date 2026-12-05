@@ -1,11 +1,11 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 // View Configuration overrides persist in localStorage; isolate the test from any real store.
 const store=new Map(),storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
 for(const m of ["model","source-file","pcb-import","altium-rules","io","spatial","connectivity","pcb-appearance","canvas"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const PCB=AtriumPCBAppearance;
+const PCB=WafflePCBAppearance;
 function recorder(){
   const marks=[],stack=[];let path=[];
   const target={
@@ -17,8 +17,8 @@ function recorder(){
   };
   return {marks,ctx:new Proxy(target,{get:(obj,k)=>obj[k]??(()=>{})})};
 }
-const {marks,ctx}=recorder(),view=AtriumCanvas.create({getContext:()=>ctx,getBoundingClientRect:()=>({width:900,height:640})});
-const board=Atrium.sheet("pcb","Layers");
+const {marks,ctx}=recorder(),view=WaffleCanvas.create({getContext:()=>ctx,getBoundingClientRect:()=>({width:900,height:640})});
+const board=Waffle.sheet("pcb","Layers");
 board.outline=[[-8,-6],[8,-6],[8,6],[-8,6]];
 const trace=(id,y,layer)=>({id,kind:"track",points:[[-5,y],[5,y]],width:.35,layer,net:id});
 const pad={x:0,y:0,w:1,h:1,drill:0,number:"1",layer:"Top"};
@@ -52,7 +52,7 @@ render({layerMode:"dim",layer:"Bottom"});assert.ok(stroked(PCB.system.dim)>=0);a
 render({hidden:new Set(["Multi","Silk"])});assert.equal(holeAt(),-1);assert.equal(stroked(PCB.color("Silk")),-1);
 // Mixed footprint artwork and free board objects share the renderer's layer order.
 {
-  const mixed=Atrium.sheet("pcb","Mixed artwork");
+  const mixed=Waffle.sheet("pcb","Mixed artwork");
   mixed.outline=board.outline;
   const ref={field:"ref",at:[0,-1],angle:0,size:.8,layer:"Mechanical 5"};
   const note={field:"value",at:[0,1],angle:0,size:.8,layer:"Mechanical 4"};
@@ -89,8 +89,8 @@ render({hidden:new Set(["Multi","Silk"])});assert.equal(holeAt(),-1);assert.equa
 // (tenting adds nothing); a blind via 8 px across splits its ring into its span's colours; filled and
 // back-drilled vias add one mark at zoom (viastack.js paintMarks).
 {
-  require("../../app/pcb/viastack.js");
-  const one=Atrium.sheet("pcb","Via");one.outline=[[-2,-2],[2,-2],[2,2],[-2,2]];
+  require("../../app/packages/pcb-stackup/viastack.js");
+  const one=Waffle.sheet("pcb","Via");one.outline=[[-2,-2],[2,-2],[2,2],[-2,2]];
   const v={id:"t",kind:"via",x:0,y:0,diameter:.6,drill:.3,layer:"Multi",net:"N",tent:{top:true,bottom:true}};
   one.items=[v];view.fit(one,new Map());
   const drawn=opts=>{marks.length=0;view.render(one,new Map(),{grid:false,origin:false,...opts});
@@ -106,7 +106,7 @@ render({hidden:new Set(["Multi","Silk"])});assert.equal(holeAt(),-1);assert.equa
   assert.deepEqual(drawn({layer:"Top"}),[["fill",PCB.color("Top")],["fill",PCB.system.hole],["fill","#6e737a"]],"filled: the drill shows closed");
   delete v.ipc4761;v.backdrill={from:"Bottom",to:"Inner 2",diameter:.5};
   assert.deepEqual(drawn({layer:"Top"}).map(m=>m[0]),["fill","fill","stroke"],"back-drilled: one ring at the drill's edge");
-  assert.equal(AtriumViaStack.hasMark({kind:"via",tent:{top:true,bottom:true}}),false,"tenting draws no mark");
+  assert.equal(WaffleViaStack.hasMark({kind:"via",tent:{top:true,bottom:true}}),false,"tenting draws no mark");
   view.fit(board,defs);
 }
 render({selectedIds:new Set(["blue","u"])});assert.ok(stroked(PCB.system.selection)>=0);assert.ok(stroked(PCB.system.selection,"fill")>=0);
@@ -121,7 +121,7 @@ assert.equal(new Set(Object.values(PCB.system)).size,Object.keys(PCB.system).len
 assert.equal(PCB.name("Inner 2"),"Mid-Layer 2");assert.equal(PCB.group("Inner 2"),"Signal Layers");
 assert.equal(PCB.group("Mechanical 13"),"Mechanical Layers");assert.equal(PCB.group("Top mask"),"Other Layers");
 // Ratsnest is Altium's thin solid connection line.
-const unrouted=Atrium.sheet("pcb","Unrouted");
+const unrouted=Waffle.sheet("pcb","Unrouted");
 unrouted.items=[{id:"p1",kind:"pad",net:"N",x:0,y:0,w:1,h:1,layer:"Top"},{id:"p2",kind:"pad",net:"N",x:6,y:0,w:1,h:1,layer:"Top"}];
 let dashed=false;ctx.setLineDash=a=>{dashed=a.length>0;};
 view.fit(unrouted,new Map());marks.length=0;view.render(unrouted,new Map(),{grid:false,showUnrouted:true});
@@ -140,8 +140,8 @@ PCB.reset();assert.equal(PCB.color("Top"),"#ff0000");assert.equal(PCB.system.boa
 assert.deepEqual(JSON.parse(store.get(PCB.storageKey)),{colors:{},system:{},opacity:{}});
 store.set(PCB.storageKey,"{not json");assert.doesNotThrow(()=>PCB.setColor("Bottom","#0000ff"));
 store.set(PCB.storageKey,JSON.stringify({colors:{Top:"#010203",Silk:"yellow"},system:{selection:"#fafafa",bogus:"#000001"},opacity:{pour:2}}));
-if(require.cache)delete require.cache[require.resolve("../../app/pcb/pcb-appearance.js")];
-require("../../app/pcb/pcb-appearance.js");const reopened=AtriumPCBAppearance;globalThis.AtriumPCBAppearance=PCB;
+if(require.cache)delete require.cache[require.resolve("../../app/packages/pcb-editing/pcb-appearance.js")];
+require("../../app/packages/pcb-editing/pcb-appearance.js");const reopened=WafflePCBAppearance;globalThis.WafflePCBAppearance=PCB;
 assert.notEqual(reopened,PCB);assert.equal(reopened.color("Top"),"#010203");assert.equal(reopened.color("Silk"),"#ffff00");
 assert.equal(reopened.system.selection,"#fafafa");assert.equal(reopened.system.bogus,undefined);assert.equal(reopened.opacity.pour,1);
 board.items.push(trace("off sheet",30,"Top"));view.fit(board,defs,"board");const edgeOnly=view.scale();
@@ -151,7 +151,7 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
 {
   // Independently constructed Texts6 and Components6 records. A centred designator on a
   // rotated part and a right-anchored free label have deliberately distinct legacy origins.
-  require("../../app/canvas/vectorize.js");require("../../app/pcb/pcb-text-rich.js");require("../../app/pcb/pcb-text.js");
+  require("../../app/shared/geometry-graphics/vectorize.js");require("../../app/packages/pcb-editing/pcb-text-rich.js");require("../../app/packages/pcb-editing/pcb-text.js");
   const block = b => { const length=Buffer.alloc(4);length.writeUInt32LE(b.length,0);return Buffer.concat([length,b]); };
   const props = s => block(Buffer.from(s+"\0","latin1"));
   function textRecord(text,owner,anchor,x,y,options={}) {
@@ -214,12 +214,12 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   maskStreams.set("extendedprimitiveinformation/data",Buffer.concat([
     props("|PRIMITIVEINDEX=0|PRIMITIVEOBJECTID=Track|TYPE=Mask|SOLDERMASKEXPANSIONMODE=Manual|SOLDERMASKEXPANSION_MANUAL=0mil|PASTEMASKEXPANSIONMODE=None"),
     props("|PRIMITIVEINDEX=1|PRIMITIVEOBJECTID=Track|TYPE=Mask|SOLDERMASKEXPANSIONMODE=Manual|SOLDERMASKEXPANSION_MANUAL=-0.31mm|PASTEMASKEXPANSIONMODE=Manual|PASTEMASKEXPANSION_MANUAL=0.1mm")]));
-  const sample=AtriumPCB.read("Apertures.PcbDoc",maskStreams,null),board=sample.documents[0],project=Atrium.project("Apertures",[]);
+  const sample=WafflePCB.read("Apertures.PcbDoc",maskStreams,null),board=sample.documents[0],project=Waffle.project("Apertures",[]);
   board.outline=[[0,0],[14,0],[14,-5],[0,-5]];project.documents=[board];project.library=sample.library;
   const hole=board.items.find(i=>i.holeOnly);assert(hole && hole.drill>0 && !hole.plotLand);
   assert.deepEqual(board.items.filter(i=>i.kind==="via").map(v=>v.tent),[{top:true,bottom:false},{top:false,bottom:true}]);
   for(const m of ["zip","fab-outputs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-  const built=AtriumFabOutputs.build(project,board.id,{origin:"absolute",tentVias:true});
+  const built=WaffleFabOutputs.build(project,board.id,{origin:"absolute",tentVias:true});
   const film=ext=>require("../formats/gerber-compare.cjs").parseGerber(built.files.find(f=>f.name.endsWith("."+ext)).content).flashes;
   function aperture(ext,x){
     const flash=film(ext).find(f=>Math.abs(f.x-x)<.00001);
@@ -243,7 +243,7 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   assert(stroked(PCB.color("Top mask"))>=0,"the exposed route is visible when its copper layer is hidden");
   assert.strictEqual(view.hit(board,new Map(),[2,-1],{layer:"Top mask",layerMode:"single"}),copperTracks[0]);
   const e=copperTracks[0];e.width=.4;e.points=[[2,-1.5],[4,-1.5]];
-  const moved=parseExt(AtriumFabOutputs.build(project,board.id,{origin:"absolute"}),"GTS").draws;
+  const moved=parseExt(WaffleFabOutputs.build(project,board.id,{origin:"absolute"}),"GTS").draws;
   assert.equal(moved.length,1);assert(close(moved[0].width,.4));assert.deepEqual(moved[0].points,[[2,1.5],[4,1.5]]);
   const rounded=board.items.find(p=>p.shape==="roundrect");assert.equal(rounded.roundrectRadiusRatio,.125);
   function cornerRadius(ext){return film(ext).find(f=>Math.abs(f.x-14)<.00001).shapes.find(s=>s.k==="circle").r;}
@@ -255,30 +255,30 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   assert.equal(board.items.find(p=>p.stackMode==="tmb" && p.padStack.Top.w===0).holeOnly,undefined,"an inner or bottom land is still copper");
   const zeroTop=board.items.find(p=>p.padStack?.Top.w===0);
   assert.equal(PCB.displayPad(zeroTop,"Top").w,zeroTop.drill,"an empty pad land shows the physical hole");
-  require("../../app/pcb/viastack.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
   const stackVia={kind:"via",stackMode:"tmb",diameter:.9,drill:.35,padStack:{Top:{diameter:1.2},Mid:{diameter:.7},Bottom:{diameter:1}}};
   assert.equal(PCB.displayPad(stackVia,"Top").diameter,1.2,"via stack rows use their diameter");
   assert.equal(PCB.displayPad(stackVia,"Inner 1").diameter,.7);
   assert.equal(PCB.displayPad(stackVia,"Bottom").diameter,1);
-  assert.equal(AtriumViaStack.hasMark({...stackVia,tent:{top:false,bottom:false}}),false);
-  assert.equal(AtriumViaStack.hasMark({...stackVia,tent:{top:true,bottom:true}}),false);
-  assert.equal(AtriumViaStack.hasMark({...stackVia,ipc4761:"VII"}),true);
-  require("../../app/formats/altium-export.js");
-  const ascii=AtriumAltiumExport.exportBoard(project,board).content;
-  const asciiPads=AtriumPCB.read("Corners.PcbDoc",null,ascii).documents[0].items;
+  assert.equal(WaffleViaStack.hasMark({...stackVia,tent:{top:false,bottom:false}}),false);
+  assert.equal(WaffleViaStack.hasMark({...stackVia,tent:{top:true,bottom:true}}),false);
+  assert.equal(WaffleViaStack.hasMark({...stackVia,ipc4761:"VII"}),true);
+  require("../../app/packages/import-export-altium/altium-export.js");
+  const ascii=WaffleAltiumExport.exportBoard(project,board).content;
+  const asciiPads=WafflePCB.read("Corners.PcbDoc",null,ascii).documents[0].items;
   const openedTrack=asciiPads.find(p=>p.kind==="track" && p.maskExpansion===0);
   assert(openedTrack && close(openedTrack.width,.4) && openedTrack.pasteExpansion===undefined);
   assert(close(asciiPads.find(p=>p.kind==="track" && p.layer==="Bottom").pasteExpansion,.1));
   assert.equal(asciiPads.find(p=>p.shape==="roundrect").roundrectRadiusRatio,.125);
   assert(asciiPads.some(p=>p.stackMode==="tmb" && Math.abs(p.padStack.Bottom.w-2)<.00001));
-  const asm=AtriumFabOutputs.assembly({extents:[0,0,20,10],outline:[],doc:board,
+  const asm=WaffleFabOutputs.assembly({extents:[0,0,20,10],outline:[],doc:board,
     parts:[{item:{x:0,y:0,ref:"J1"},fp:{pads:[hole,{x:12,y:2,w:1,h:1,shape:"rect"}]},side:"Top"}]},"Top",{date:new Date(0)}).content;
   assert.equal(asm.match(/<g id="pads"[^>]*>([\s\S]*?)<\/g>/)[1].match(/<polygon/g).length,1,"drill-only geometry is not a component land");
   // An older board stores writing origins and font programs, before glyph
   // banks/justification. Use the shipped open font to construct an independent
   // source, including a mirrored, rotated glyph with a descender.
-  for(const m of ["sexpr","path-record","pdf","vendor/dejavu-sans","pdf-fonts","altium-typefaces"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-  const font=AtriumPDFFonts.font(),packed=AtriumPDF.deflate(font.bytes);
+  for(const m of ["sexpr","path-record","pdf","shared/pdf-fonts/vendor/dejavu-sans","pdf-fonts","altium-typefaces"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  const font=WafflePDFFonts.font(),packed=WafflePDF.deflate(font.bytes);
   const fontName=s=>block(Buffer.from(s+"\0","utf16le"));
   const embedded=Buffer.concat([fontName("Test typeface"),fontName("Test typeface"),fontName("Regular"),Buffer.from([0,0,1]),block(packed)]);
   const oldText=Buffer.from(textRecord("g",65535,5,0,0));
@@ -286,17 +286,17 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   oldText.writeInt32LE(0,5+124);oldText.writeInt32LE(0,5+128);
   Buffer.from("Test typeface","utf16le").copy(oldText,5+46);
   const oldStreams=new Map([["board6/data",props("|RECORD=Board")],["texts6/data",oldText],["embeddedfonts6/data",embedded]]);
-  const oldBoard=AtriumPCB.read("Old.PcbDoc",oldStreams,null).documents[0],oldLabel=oldBoard.items[0],T0=AtriumPCBText;
+  const oldBoard=WafflePCB.read("Old.PcbDoc",oldStreams,null).documents[0],oldLabel=oldBoard.items[0],T0=WafflePCBText;
   const ll=T0.layoutItem(T0.withLetters(oldLabel,oldBoard));
   assert.equal(ll.strokes.length,0);assert.equal(ll.polygons.length,1);assert.equal(ll.polygons[0].holes.length,1);
   assert(Math.abs(ll.box[2])<1e-8 && ll.box[3]>0,"mirrored legacy text starts at the ink edge and descends below the writing baseline");
-  assert(!JSON.stringify(oldBoard).includes(AtriumFontDejaVuSans),"used outlines only");
+  assert(!JSON.stringify(oldBoard).includes(WaffleFontDejaVuSans),"used outlines only");
   assert.equal(oldBoard.pcbDrawing.letterSets.length,1);
   assert(Number.isInteger(oldBoard.pcbDrawing.letterSets[0]["g".codePointAt(0)][0]));
-  const {documents:[d]}=AtriumPCB.read("Rotated.PcbDoc",streams,null);
-  const part=d.items.find(i=>i.kind==="part"),native=PCB.sourceLabels(d,part)[0],free=d.items.find(i=>i.kind==="label"),T=AtriumPCBText;
+  const {documents:[d]}=WafflePCB.read("Rotated.PcbDoc",streams,null);
+  const part=d.items.find(i=>i.kind==="part"),native=PCB.sourceLabels(d,part)[0],free=d.items.find(i=>i.kind==="label"),T=WafflePCBText;
   const near=(a,b)=>assert.ok(Math.abs(a-b)<.00001,a+" ≈ "+b);
-  const [wx,wy]=Atrium.world(native.at,part);
+  const [wx,wy]=Waffle.world(native.at,part);
   near(wx,20);near(wy,-15);near(part.angle+native.angle,-45);
   assert.equal(native.justify,"center");near(free.x,23);near(free.y,-15);assert.equal(free.justify,"bottom-right");
   const text=PCB.annotationText(part,native);
@@ -328,17 +328,122 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   const manual=d.items.find(i=>i.text==="A1");assert.equal(manual.sourceTextBox.mode,"baseline");
   near(manual.x,2);near(manual.y,-3);assert.equal(manual.mirrored,false);
   assert.equal(d.items.find(i=>i.text==="A\r\nB").sourceTextBox.mode,"frame");
-  const v1=AtriumPCB.read("Rotated.PcbDoc",streams,null,{textPlacement:1}).documents[0];
+  const v1=WafflePCB.read("Rotated.PcbDoc",streams,null,{textPlacement:1}).documents[0];
   assert.equal(v1.pcbDrawing.textPlacement,1);
   assert.equal(PCB.sourceLabels(v1,v1.items.find(i=>i.kind==="part"))[1].sourceTextBox,undefined);
-  const old=AtriumPCB.read("Rotated.PcbDoc",streams,null,{textPlacement:false}).documents[0];
+  const old=WafflePCB.read("Rotated.PcbDoc",streams,null,{textPlacement:false}).documents[0];
   const before=old.items.find(i=>i.kind==="label");near(before.x,2);near(before.y,-3);assert.equal(before.justify,undefined);
+}
+// Plated & non-plated slot rendering in 2D (cache invalidation, NPTH drillEdge stroke, mirrored capsule alignment, and batch fallthrough).
+{
+  require(require("../support/app-source-paths.cjs").appFile("path-record.js"));
+  require(require("../support/app-source-paths.cjs").appFile("pdf.js"));
+  require(require("../support/app-source-paths.cjs").appFile("print.js"));
+  require(require("../support/app-source-paths.cjs").appFile("canvas-board-batches.js"));
+
+  const slotPad = {id:"slot-1",kind:"pad",x:0,y:0,w:3.2,h:1.6,shape:"oval",layer:"Multi",drill:.8,slotLength:2.0,slotAngle:0};
+  const g0 = PCB.padGeometry(slotPad,"Top");
+  assert.equal(g0.slotLength,2.0); assert.equal(g0.slotAngle,0); assert.equal(g0.plated,true);
+  assert.equal(PCB.padGeometry(slotPad,"Top"),g0,"cached while unchanged");
+  slotPad.slotLength = 2.4;
+  const g1 = PCB.padGeometry(slotPad,"Top");
+  assert.notEqual(g1,g0,"slotLength edit invalidates padGeometry cache"); assert.equal(g1.slotLength,2.4);
+  slotPad.slotAngle = 30;
+  const g2 = PCB.padGeometry(slotPad,"Top");
+  assert.notEqual(g2,g1,"slotAngle edit invalidates padGeometry cache"); assert.equal(g2.slotAngle,30);
+  slotPad.plated = false;
+  const g3 = PCB.padGeometry(slotPad,"Top");
+  assert.notEqual(g3,g2,"plated edit invalidates padGeometry cache"); assert.equal(g3.plated,false);
+
+  // Plated vs non-plated slot rendering on the 2D canvas.
+  const bSlot = Waffle.sheet("pcb","Slots");
+  bSlot.outline = [[-10,-10],[10,-10],[10,10],[-10,10]];
+  const pthSlot = {id:"pth-slot",kind:"pad",x:-3,y:0,w:3.2,h:1.6,shape:"oval",layer:"Multi",drill:.8,slotLength:2.2,slotAngle:0};
+  const npthSlot = {id:"npth-slot",kind:"pad",x:3,y:0,w:3.2,h:1.6,shape:"oval",layer:"Multi",drill:.8,slotLength:2.2,slotAngle:0,plated:false};
+  bSlot.items = [pthSlot];
+  view.fit(bSlot,new Map());
+  marks.length = 0;
+  view.render(bSlot,new Map(),{grid:false,origin:false,layer:"Top"});
+  const holeFills = marks.filter(m=>m[0]==="fill"&&m[1]===PCB.system.padHole);
+  const edgeStrokes = marks.filter(m=>m[0]==="stroke"&&m[1]===PCB.system.drillEdge);
+  assert.equal(holeFills.length,1,"plated slot fills one capsule hole");
+  assert.equal(holeFills[0][2].filter(op=>op[0]==="A").length,2,"slot capsule uses two semicircular end arcs");
+  assert.equal(edgeStrokes.length,0,"plated slot with copper ring does not stroke drillEdge");
+
+  bSlot.items = [npthSlot];
+  marks.length = 0;
+  view.render(bSlot,new Map(),{grid:false,origin:false,layer:"Top"});
+  assert.equal(marks.filter(m=>m[0]==="fill"&&m[1]===PCB.system.padHole).length,1,"NPTH slot fills capsule hole");
+  const npthEdges = marks.filter(m=>m[0]==="stroke"&&m[1]===PCB.system.drillEdge);
+  assert.equal(npthEdges.length,1,"NPTH slot strokes drillEdge even with a copper ring");
+  assert.equal(npthEdges[0][2].filter(op=>op[0]==="A").length,2,"NPTH drillEdge strokes the slot capsule");
+
+  // Mirrored part with rotated slot: exact world coordinates match Waffle.drillCore in both exact and batched 2D paths.
+  const fpSlot = {pads:[{number:"1",x:2,y:0,w:3.2,h:1.6,shape:"oval",layer:"Multi",angle:15,drill:.8,slotLength:2.4,slotAngle:30,plated:false}],shapes:[]};
+  const slotDefs = new Map([["fp-slot",{id:"fp-slot",name:"SlotPart",footprint:fpSlot}]]);
+  const mPart = {id:"u-slot",kind:"part",def:"fp-slot",ref:"J1",showRef:false,x:4,y:1,angle:20,mirror:true,layer:"Bottom",pinNets:{}};
+  bSlot.items = [mPart];
+  const expectedCore = PCB.padDrillCore(fpSlot.pads[0],mPart);
+  const rgb = hex => [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).join();
+  for (const batch of [false, true]) {
+    const rec = WafflePDF.recorder(800,600), v2 = WaffleCanvas.create(rec.canvas);
+    v2.restoreCamera({cx:0,cy:0,scale:40,referenceScale:40});
+    v2.internals().lodForce = batch;
+    v2.render(bSlot,slotDefs,{layer:"Top",grid:false,origin:false,noReuse:true,hidden:new Set(["Board"]),showUnrouted:false});
+    const holeOp = rec.list.find(op=>op.k==="p"&&op.fill&&op.c?.slice(0,3).join()===rgb(PCB.system.padHole));
+    const edgeOp = rec.list.find(op=>op.k==="p"&&!op.fill&&op.c?.slice(0,3).join()===rgb(PCB.system.drillEdge));
+    assert.ok(holeOp,"mirrored slot hole drawn (batch="+batch+")");
+    assert.ok(edgeOp,"mirrored NPTH slot edge stroked (batch="+batch+")");
+    const pts = [];
+    for (let n=0; n<holeOp.d.length;) {
+      const cmd = holeOp.d[n++];
+      if (cmd===3) continue;
+      if (cmd===2) n+=4;
+      pts.push(v2.screenToWorld([holeOp.d[n++],holeOp.d[n++]]));
+    }
+    // Every vertex on the capsule boundary sits at distance drill/2 from the drillCore segment.
+    const r = fpSlot.pads[0].drill / 2;
+    for (const q of pts) assert.ok(Math.abs(Waffle.nearSegment(q, expectedCore[0], expectedCore[1]) - r) < 2e-3, "capsule boundary aligns with mirrored drillCore (batch="+batch+")");
+    // And the farthest points along the slot axis reach half + r from the pad centre.
+    const center = [(expectedCore[0][0]+expectedCore[1][0])/2, (expectedCore[0][1]+expectedCore[1][1])/2];
+    const maxDist = Math.max(...pts.map(q=>Math.hypot(q[0]-center[0], q[1]-center[1])));
+    assert.ok(Math.abs(maxDist - fpSlot.pads[0].slotLength / 2) < 5e-3, "capsule length matches slotLength (batch="+batch+")");
+  }
+
+  // Hole-only mounting slot hit testing in 2D canvas (standalone pad and placed footprint part).
+  const mountSlot = {id:"mh-slot",kind:"pad",x:0,y:0,w:1,h:1,shape:"round",layer:"Multi",drill:1,slotLength:4,slotAngle:0,plated:false,holeOnly:true};
+  bSlot.items = [mountSlot];
+  const recHit = WafflePDF.recorder(800,600), vHit = WaffleCanvas.create(recHit.canvas);
+  vHit.restoreCamera({cx:0,cy:0,scale:40,referenceScale:40});
+  assert.equal(vHit.hit(bSlot,new Map(),[1.8,0],{layer:"Top"}),mountSlot,"clicking near the end of a holeOnly slot selects it");
+  assert.equal(vHit.hit(bSlot,new Map(),[3.0,0],{layer:"Top"}),null,"outside the slot misses");
+  const fpMount = {id:"fp-mount-slot",name:"MountSlot",footprint:{pads:[{number:"",x:0,y:0,w:1,h:1,shape:"round",layer:"Multi",drill:1,slotLength:4,slotAngle:0,plated:false,holeOnly:true}],shapes:[]}};
+  const mountPart = {id:"u-mh-slot",kind:"part",def:"fp-mount-slot",ref:"H1",showRef:false,x:2,y:1,angle:0,pinNets:{}};
+  const mountDefs = new Map([[fpMount.id,fpMount]]);
+  bSlot.items = [mountPart];
+  vHit.invalidate(bSlot);
+  assert.equal(vHit.hit(bSlot,mountDefs,[3.8,1],{layer:"Top"}),mountPart,"clicking near the overhanging end of a placed part's holeOnly slot selects the part");
+  assert.equal(vHit.hit(bSlot,mountDefs,[5.0,1],{layer:"Top"}),null,"outside the placed part's holeOnly slot misses");
+
+  // Implicit holeOnly (drill >= min(w, h) without explicit holeOnly:true): never hit-tests against the invisible w x h copper land.
+  const implicitSlot = {id:"mh-imp-slot",kind:"pad",x:0,y:0,w:4,h:1,shape:"oval",layer:"Multi",drill:1,slotLength:3,slotAngle:90,plated:false};
+  bSlot.items = [implicitSlot];
+  vHit.invalidate(bSlot);
+  assert.equal(vHit.hit(bSlot,new Map(),[1.8,0],{layer:"Top"}),null,"implicit holeOnly 90-deg slot does NOT hit invisible w x h land at [1.8, 0]");
+  assert.equal(vHit.hit(bSlot,new Map(),[0,1.3],{layer:"Top"}),implicitSlot,"implicit holeOnly 90-deg slot hits along its vertical slot at [0, 1.3]");
+
+  const implicitRound = {id:"mh-imp-round",kind:"pad",x:0,y:0,w:4,h:1,shape:"rect",layer:"Multi",drill:1,plated:false};
+  bSlot.items = [implicitRound];
+  vHit.invalidate(bSlot);
+  assert.equal(vHit.hit(bSlot,new Map(),[1.8,0],{layer:"Top"}),null,"implicit holeOnly round pad does NOT hit invisible w x h land at [1.8, 0]");
+  assert.equal(vHit.hit(bSlot,new Map(),[0.3,0],{layer:"Top"}),implicitRound,"implicit holeOnly round pad hits inside its drill disc");
+  console.log("PASS 2D slot rendering: padGeometry cache, plated vs NPTH drillEdge, mirrored capsule alignment, batch fallthrough, holeOnly hit.");
 }
 const flag=process.argv.indexOf("--fixtures");
 if(flag>=0){
   const file="qfsae-0.PcbDoc",data=fs.readFileSync(path.join(process.argv[flag+1],file));
-  const {documents:[d],library}=AtriumIO.read(file,data), byDef=new Map(library.map(g=>[g.id,g]));
-  const source=AtriumSourceFile.open(data),t=Buffer.from(source.read("Texts6/Data"));
+  const {documents:[d],library}=WaffleIO.read(file,data), byDef=new Map(library.map(g=>[g.id,g]));
+  const source=WaffleSourceFile.open(data),t=Buffer.from(source.read("Texts6/Data"));
   let actual=0;
   for(let n=0;n<t.length;){
     const size=t.readUInt32LE(n+1)&0xffffff,body=t.subarray(n+5,n+5+size);n+=5+size;
@@ -346,7 +451,7 @@ if(flag>=0){
     if(!body[41])continue;
     const owner="components6/data#"+body.readUInt16LE(7),part=d.items.find(i=>i.sourceRecord===owner);
     const label=d.pcbDrawing.annotations[owner]?.find(a=>a.field==="ref");
-    assert.ok(label);const world=Atrium.world(label.at,part);
+    assert.ok(label);const world=Waffle.world(label.at,part);
     const start=body.length>=252 && body[240] && body[43]<2 && !body[110] && body[132]>=1 && body[132]<=9 && body.readInt32LE(124)>0 && body.readInt32LE(128)>0 ? 244 : 13;
     for(const [i,source] of [body.readInt32LE(start)*.00000254,-body.readInt32LE(start+4)*.00000254].entries())assert.ok(Math.abs(world[i]-source)<1e-7);
     assert.ok(Math.abs(part.angle+label.angle+body.readDoubleLE(27))<1e-8);

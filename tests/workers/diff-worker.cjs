@@ -1,5 +1,5 @@
 "use strict";
-// The diff worker's watchdog (app/history/diff.js inWorker, app/workers/diff-worker.js) is a silence timer, not a total
+// The diff worker's watchdog (app/packages/history-diff-merge/diff.js inWorker, app/packages/history-diff-merge/diff-worker.js) is a silence timer, not a total
 // time limit: the worker posts a {progress} heartbeat at least once a second while it compares, and each
 // heartbeat re-arms the 2-minute timer. A slow worker that keeps beating runs to its result (large
 // drc: true comparisons were killed at 2 minutes and redone in main-thread slices); a silent one is
@@ -12,10 +12,10 @@ const vm = require("node:vm");
 const {nativeCAD} = require("../support/native-cad.cjs");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "project-rules", "revision-review"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 // diff.js finds diff-worker.js beside its own script; the fake Worker stands in for it.
-globalThis.document = {currentScript: {src: "file:///atrium/app/history/diff.js"}};
-require("../../app/history/diff.js");
+globalThis.document = {currentScript: {src: "file:///atrium/app/packages/history-diff-merge/diff.js"}};
+require("../../app/packages/history-diff-merge/diff.js");
 delete globalThis.document;
-const D = AtriumDiff;
+const D = WaffleDiff;
 const workers = [];
 class FakeWorker {
   constructor(url) { this.url = url; this.sent = []; this.terminated = false; workers.push(this); }
@@ -95,9 +95,9 @@ moved.x += 2;
   // 3. diff-worker.js itself beats while it compares: once a second, then the result (equal to compare()).
   const posts = [];
   globalThis.self = {postMessage: m => posts.push(m)};
-  const workerDir = path.dirname(require.resolve("../../app/workers/diff-worker.js"));
+  const workerDir = path.dirname(require.resolve("../../app/packages/history-diff-merge/diff-worker.js"));
   globalThis.importScripts = (...names) => { for (const n of names) require(path.resolve(workerDir, n)); };
-  require("../../app/workers/diff-worker.js");
+  require("../../app/packages/history-diff-merge/diff-worker.js");
   const now = Date.now;
   let t = now();
   Date.now = () => (t += 250);   // every step takes a quarter of a second
@@ -112,24 +112,27 @@ moved.x += 2;
 
   // Each isolated worker has only the scripts loaded by its entry point.
   function coldWorker(entry) {
+    // A worker resolves its imports against its own folder.
+    const entryDir = path.dirname(require.resolve("../../app/" + entry));
+    entry = path.basename(entry);
     const scope = vm.createContext({TextDecoder, TextEncoder});
     scope.self = scope;
     scope.importScripts = (...names) => {
       for (const name of names) {
-        const filename = path.resolve(workerDir, name);
+        const filename = path.resolve(entryDir, name);
         vm.runInContext(fs.readFileSync(filename, "utf8"), scope, {filename});
       }
     };
     scope.importScripts(entry);
     return scope;
   }
-  const cold = coldWorker("diff-worker.js");
+  const cold = coldWorker("packages/history-diff-merge/diff-worker.js");
   const clear = nativeCAD("design-diff");
-  clear.rules = Atrium.clone(AtriumProjectRules.book(clear));
+  clear.rules = Waffle.clone(WaffleProjectRules.book(clear));
   const clearance = clear.rules.list.find(rule => rule.type === "clearance");
-  clearance.scope = AtriumDesignQueryRecord.selector("net", "VIN");
+  clearance.scope = WaffleDesignQueryRecord.selector("net", "VIN");
   clearance.origin = {kind: "import", tool: "Altium", board: clear.documents[1].id};
-  const near = Atrium.clone(clear);
+  const near = Waffle.clone(clear);
   near.documents[1].items.find(item => item.id === "thin").points = [[3.8, 11.12], [9.1, 11.12]];
   const newViolations = result => JSON.parse(JSON.stringify(result.changes.filter(change => change.kind === "drc.new")));
   const expectedViolations = newViolations(D.compare(clear, near, {drc: true}));
@@ -142,23 +145,23 @@ moved.x += 2;
     assert.deepEqual(newViolations(coldReply.result), expectedViolations, "the cold worker reports the same new DRC violations");
   }
 
-  const route = coldWorker("route-suggest-worker.js");
+  const route = coldWorker("packages/pcb-routing/route-suggest-worker.js");
   let routeReply;
   route.postMessage = reply => { routeReply = reply; };
   route.onmessage({data: {type: "ping"}});
   assert.equal(routeReply?.type, "ready", routeReply?.message);
 
-  const release = coldWorker("release-worker.js");
+  const release = coldWorker("packages/fab-outputs/release-worker.js");
   let releaseReply;
   release.postMessage = reply => { releaseReply = reply; };
-  const core = ["AtriumUUID", "Atrium"];
-  await release.onmessage({data: {type: "init", globals: [...core, "AtriumDesignQueryContext", "AtriumDesignQueryIndex"]}});
-  assert.ok(releaseReply.globals.includes("AtriumDesignQueryIndex"), "Release can load the query index used by the editor");
+  const core = ["WaffleUUID", "Waffle"];
+  await release.onmessage({data: {type: "init", globals: [...core, "WaffleDesignQueryContext", "WaffleDesignQueryIndex"]}});
+  assert.ok(releaseReply.globals.includes("WaffleDesignQueryIndex"), "Release can load the query index used by the editor");
 
-  const queryModules = cold.AtriumDesignQueryWorkerModules;
+  const queryModules = cold.WaffleDesignQueryWorkerModules;
   assert.ok(queryModules?.length, "cold DRC loads the shared query modules");
   const names = Array.from(queryModules, ([name]) => name);
-  for (const scope of [route, release]) assert.equal(JSON.stringify(scope.AtriumDesignQueryWorkerModules), JSON.stringify(queryModules));
+  for (const scope of [route, release]) assert.equal(JSON.stringify(scope.WaffleDesignQueryWorkerModules), JSON.stringify(queryModules));
   assert.ok(names.every(name => cold[name] && route[name]), "DRC and route suggestions load every query global");
   await release.onmessage({data: {type: "init", globals: [...core, ...names]}});
   assert.deepEqual([...releaseReply.globals], [...core, ...names], "Release loads the same query modules in dependency order");
@@ -168,7 +171,7 @@ moved.x += 2;
   const files = {}, objects = {};
   for (const name of [manifest, "Power.wsch"]) {
     const bytes = fs.readFileSync(path.join(fixtures, "format-2", "golden", name));
-    files[name] = AtriumFormat2.sha256(bytes);
+    files[name] = WaffleFormat2.sha256(bytes);
     objects[files[name]] = bytes.toString("base64");
   }
   const native = {revision:"working", blob:"native-golden", manifest, files};

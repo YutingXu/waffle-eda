@@ -1,9 +1,9 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/notebook/calculation-intent.js");
-require("../../app/notebook/calculation-core.js");
-const core = globalThis.AtriumCalculationCore;
-const intent = globalThis.AtriumCalculationIntent;
+require("../../app/packages/calculations/calculation-intent.js");
+require("../../app/packages/calculations/calculation-core.js");
+const core = globalThis.WaffleCalculationCore;
+const intent = globalThis.WaffleCalculationIntent;
 function valid(source, options) {
   const result = core.evaluate(source, options);
   assert.ok(result.ok, source + " " + JSON.stringify(result.diagnostic));

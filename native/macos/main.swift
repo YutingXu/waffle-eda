@@ -213,6 +213,11 @@ final class EditorWebView: WKWebView {
     }
     var butterDropEnabled = false
     var offerTypedDrop: ((Double, Double, DropSource, [URL]) -> Void)?
+    var hoverDrop: ((String, Double, Double, [[String:Any]]) -> Void)?
+    var reportUnsupportedDrop: (([String], Int) -> Void)?
+    private var hoverCache: (sequence: Int, meta: [[String:Any]]?)?
+    private var dropCache: (sequence: Int, urls: [URL]?)?
+    private var lastHoverPoint: NSPoint = .zero
     private let promiseQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "org.waffle.file-promise"
@@ -221,11 +226,17 @@ final class EditorWebView: WKWebView {
     }()
     private static let mediaByExtension = [
         "png":"image/png", "jpg":"image/jpeg", "jpeg":"image/jpeg", "heif":"image/heif", "heic":"image/heic",
-        "webp":"image/webp", "svg":"image/svg+xml", "pdf":"application/pdf", "step":"model/step", "stp":"model/step",
+        "webp":"image/webp", "svg":"image/svg+xml", "gif":"image/gif", "bmp":"image/bmp",
+        "pdf":"application/pdf", "step":"model/step", "stp":"model/step",
         "csv":"text/csv", "wlib":"application/octet-stream", "atrlib":"application/octet-stream",
-        "schlib":"application/octet-stream", "pcblib":"application/octet-stream",
-        "kicad_sym":"application/octet-stream", "kicad_mod":"application/octet-stream"
+        "schlib":"application/octet-stream", "pcblib":"application/octet-stream", "intlib":"application/octet-stream",
+        "kicad_sym":"application/octet-stream", "kicad_mod":"application/octet-stream", "lbr":"application/octet-stream"
     ]
+    private static let gerberExtensions: Set<String> = {
+        var set: Set<String> = ["gbr","gtl","gbl","gto","gbo","gts","gbs","gtp","gbp","gko","gm1","gml","gd1","gd2","gp1","drl","xln","ncd"]
+        for layer in 1...30 { set.insert("g\(layer)") }
+        return set
+    }()
 
     // WebKit reports both a 40-pixel trackpad update and one physical detent as 40/120.
     // Remember the AppKit detents before WebKit dispatches its trusted DOM event. A busy WebContent
@@ -403,13 +414,67 @@ final class EditorWebView: WKWebView {
     override func rotate(with event: NSEvent) { inputLog.gesture("rotate"); super.rotate(with: event) }
     override func tabletProximity(with event: NSEvent) { inputLog.proximity(); super.tabletProximity(with: event) }
 
-    private func fileDrop(_ sender: NSDraggingInfo) -> [URL]? {
+    private func droppedURLs(_ sender: NSDraggingInfo) -> [URL]? {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty else { return nil }
-        return urls.filter {
-            if ProjectFileType.documentName($0) { return (try? ProjectFileType.checkSelection($0)) != nil }
-            return translators.accepts($0) || ProjectFileType.projectName($0)
+        return urls
+    }
+
+    private func acceptsFileDrop(_ url: URL) -> Bool {
+        if Desktop.isFolder(url) {
+            return (try? FolderTransactions.selectedManifest(in: url)) != nil
         }
+        if ProjectFileType.documentName(url) { return (try? ProjectFileType.checkSelection(url)) != nil }
+        return translators.accepts(url) || ProjectFileType.projectName(url)
+    }
+
+    // AppKit sends drag updates continuously; the dragged items and their checks (folder manifests
+    // included) stay the same for one drag session, so they are worked out once per session.
+    private func fileDrop(_ sender: NSDraggingInfo) -> [URL]? {
+        if let cache = dropCache, cache.sequence == sender.draggingSequenceNumber { return cache.urls }
+        let urls = droppedURLs(sender).map { $0.filter(acceptsFileDrop) }
+        dropCache = (sender.draggingSequenceNumber, urls)
+        return urls
+    }
+
+    private func dragMetadata(_ sender: NSDraggingInfo) -> [[String:Any]]? {
+        if let urls = droppedURLs(sender) {
+            return urls.prefix(32).map { url in
+                let ext = url.pathExtension.lowercased()
+                let isDir = Desktop.isFolder(url)
+                let mime = isDir ? "" : (Self.mediaByExtension[ext] ?? "")
+                return ["name": url.lastPathComponent, "mime": mime, "directory": isDir]
+            }
+        }
+        let board = sender.draggingPasteboard
+        if let receivers = board.readObjects(forClasses:[NSFilePromiseReceiver.self], options:nil) as? [NSFilePromiseReceiver],
+           receivers.count == 1, let promise = receivers.first, promise.fileTypes.count == 1,
+           let kind = promise.fileTypes.first.flatMap({ UTType($0) }) {
+            let name = promise.fileNames.first ?? kind.preferredFilenameExtension.map { "Dropped." + $0 } ?? "Dropped"
+            let mime = Self.mediaByExtension[URL(fileURLWithPath:name).pathExtension.lowercased()] ?? kind.preferredMIMEType ?? ""
+            return [["name": name, "mime": mime, "directory": false]]
+        }
+        if board.types?.contains(.pdf) == true {
+            return [["name": "Dropped.pdf", "mime": "application/pdf", "directory": false]]
+        }
+        return nil
+    }
+
+    private func notifyHover(_ phase: String, _ sender: NSDraggingInfo?) {
+        guard butterDropEnabled, let hover = hoverDrop else { return }
+        if phase == "leave" {
+            hoverCache = nil
+            hover("leave", 0, 0, [])
+            return
+        }
+        guard let sender = sender else { return }
+        let sequence = sender.draggingSequenceNumber
+        if hoverCache?.sequence != sequence { hoverCache = (sequence, dragMetadata(sender)) }
+        guard let meta = hoverCache?.meta, !meta.isEmpty else { return }
+        let point = convert(sender.draggingLocation, from: nil)
+        if phase == "over", hypot(point.x - lastHoverPoint.x, point.y - lastHoverPoint.y) < 4 { return }
+        lastHoverPoint = point
+        hover(phase, point.x / max(1, bounds.width), (bounds.maxY - point.y) / max(1, bounds.height), meta)
     }
 
     private func dropSource(_ sender: NSDraggingInfo) -> DropSource? {
@@ -417,7 +482,9 @@ final class EditorWebView: WKWebView {
         let board = sender.draggingPasteboard
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         if let urls = board.readObjects(forClasses: [NSURL.self], options: options) as? [URL], urls.count == 1,
-           let url = urls.first, let mime = Self.mediaByExtension[url.pathExtension.lowercased()],
+           let url = urls.first,
+           let mime = Self.mediaByExtension[url.pathExtension.lowercased()]
+               ?? (Self.gerberExtensions.contains(url.pathExtension.lowercased()) ? "application/octet-stream" : nil),
            let info = try? url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]), info.isRegularFile == true,
            let size = info.fileSize {
             return DropSource(file:["name":url.lastPathComponent,"mime":mime,"size":size]) { cancellation, done in
@@ -481,8 +548,10 @@ final class EditorWebView: WKWebView {
         func check() throws { if cancellation.isCancelled { throw CocoaError(.userCancelled) } }
         try check()
         let name = url.lastPathComponent
+        let ext = url.pathExtension.lowercased()
+        let resolvedMime = mediaByExtension[ext] ?? (gerberExtensions.contains(ext) ? "application/octet-stream" : nil)
         guard name.utf8.count <= 255, name.rangeOfCharacter(from:.controlCharacters) == nil,
-              let mime = mediaByExtension[url.pathExtension.lowercased()],
+              let mime = resolvedMime,
               promisedRoot == nil || mime == "application/pdf" || mime.hasPrefix("image/") else {
             throw HostFiles.failure("The selected drop is not a supported file.")
         }
@@ -518,15 +587,22 @@ final class EditorWebView: WKWebView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        notifyHover("enter", sender)
         if dropSource(sender) != nil { return .copy }
         guard let urls = fileDrop(sender) else { return super.draggingEntered(sender) }
         return !urls.isEmpty && sender.draggingSourceOperationMask.contains(.copy) ? .copy : []
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        notifyHover("over", sender)
         if dropSource(sender) != nil { return .copy }
         guard let urls = fileDrop(sender) else { return super.draggingUpdated(sender) }
         return !urls.isEmpty && sender.draggingSourceOperationMask.contains(.copy) ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        notifyHover("leave", nil)
+        super.draggingExited(sender)
     }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -536,14 +612,18 @@ final class EditorWebView: WKWebView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        notifyHover("leave", nil)
         if let source = dropSource(sender), let offer = offerTypedDrop {
             let point = convert(sender.draggingLocation,from:nil)
             offer(point.x/max(1,bounds.width),(bounds.maxY-point.y)/max(1,bounds.height),source,fileDrop(sender) ?? [])
             return true
         }
-        guard let urls = fileDrop(sender) else { return super.performDragOperation(sender) }
-        guard !urls.isEmpty, let open = openDroppedFiles else { return false }
-        open(urls)
+        guard let allURLs = droppedURLs(sender) else { return super.performDragOperation(sender) }
+        let accepted = allURLs.filter(acceptsFileDrop)
+        let unsupported = allURLs.filter { !acceptsFileDrop($0) }.map { $0.lastPathComponent }
+        if !unsupported.isEmpty { reportUnsupportedDrop?(unsupported, accepted.count) }
+        guard !accepted.isEmpty, let open = openDroppedFiles else { return false }
+        open(accepted)
         return true
     }
 
@@ -701,6 +781,17 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var isWorkspacePeer: Bool { workspaceGroup.map { $0.writer !== self } ?? false }
     private var workspaceWindow: String?
     private var workspaceTab: String?
+    private struct PendingToolWindow {
+        let panelId: String
+        let title: String?
+        let bounds: CGRect?
+        let minSize: CGSize?
+        let theme: String?
+        let targetName: String?
+        let expiresAt: Date
+    }
+    private var pendingToolWindow: PendingToolWindow?
+    private var toolWindows: [String: ToolWindowPanelController] = [:]
     private static var editors: [Desktop] = []
     private static weak var documentFitMenuItem: NSMenuItem?
     private static var frontEditor: Desktop? {
@@ -904,7 +995,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let insets = captionInsets()
         guard lastCaptionInsets != insets else { return }
         lastCaptionInsets = insets
-        web.evaluateJavaScript("window.__atriumSetCaptionInsets(\(insets.left), \(insets.right), \(insets.height))", completionHandler: nil)
+        web.evaluateJavaScript("window.__waffleSetCaptionInsets(\(insets.left), \(insets.right), \(insets.height))", completionHandler: nil)
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) { updateCaptionInsets() }
@@ -916,14 +1007,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
           let captionHeight = 0, updateArea;
           const setInsets = (left, right, height) => {
             const root = document.documentElement;
-            root.dataset.atriumNativeTitlebar = 'macos';
+            root.dataset.waffleNativeTitlebar = 'macos';
             root.style.setProperty('--macos-caption-inset', left + 'px');
             root.style.setProperty('--macos-caption-right-inset', right + 'px');
             root.style.setProperty('--macos-caption-height', height + 'px');
             captionHeight = height;
             updateArea?.();
           };
-          window.__atriumSetCaptionInsets = setInsets;
+          window.__waffleSetCaptionInsets = setInsets;
           setInsets(\(insets.left), \(insets.right), \(insets.height));
           document.addEventListener('DOMContentLoaded', () => {
             const drag = document.querySelector('.appbar-leading > [data-caption-drag]');
@@ -983,16 +1074,16 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
           let recovery;
           let recovered = false;
           const noStartPage = () => {
-            if (document.readyState !== 'complete' || globalThis.__atriumOpeningProject ||
-                globalThis.AtriumPref?.get('general.startPage') !== 'never') return false;
+            if (document.readyState !== 'complete' || globalThis.__waffleOpeningProject ||
+                globalThis.WafflePref?.get('general.startPage') !== 'never') return false;
             // Recovery can still reopen a project even when Welcome is disabled.
-            recovery ??= Promise.resolve(globalThis.AtriumAutosave?.boot?.()).catch(() => {}).then(() => { recovered = true; check(); });
+            recovery ??= Promise.resolve(globalThis.WaffleAutosave?.boot?.()).catch(() => {}).then(() => { recovered = true; check(); });
             return recovered;
           };
           let done = false;
           const check = () => {
             if (done || document.readyState === 'loading') return false;
-            const editor = globalThis.AtriumNavHost, dialog = document.querySelector('dialog[open]');
+            const editor = globalThis.WaffleNavHost, dialog = document.querySelector('dialog[open]');
             if (!dialog && editor?.isStarter?.() !== false && !noStartPage()) return false;
             done = true; dialogs.disconnect();
             window.removeEventListener('atrium-recovery-restored', checkRestored);
@@ -1006,7 +1097,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
           };
           const checkRestored = () => {
             // The always-show preference still waits for Welcome itself.
-            if (globalThis.AtriumPref?.get('general.startPage') !== 'always') check();
+            if (globalThis.WafflePref?.get('general.startPage') !== 'always') check();
           };
           window.addEventListener('atrium-recovery-restored', checkRestored, {once: true});
           // The fallback also covers projects opened by the native file picker or Finder.
@@ -1027,6 +1118,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private func makeWebView(recoveringSession: String? = nil, dataStore: WKWebsiteDataStore? = nil) -> WKWebView {
         let config = WKWebViewConfiguration()
         if let dataStore = dataStore { config.websiteDataStore = dataStore }
+        // A tool tears off with window.open after the host has answered "authorize", so the call no
+        // longer runs inside the click. This is the macOS default; stated because the tear-off
+        // depends on it. createWebViewWith admits only the one about:blank window whose slot is armed.
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
         Desktop.unpinFrameRate(config.preferences)
         config.userContentController.add(self, name: "atriumHost")
         func inject(_ source: String) {
@@ -1034,7 +1129,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
         lastCaptionInsets = captionInsets()
         inject(installCaptionScript(lastCaptionInsets))
-        if !incoming.isEmpty || isWorkspacePeer { inject("window.__atriumOpeningProject = true") }
+        if !incoming.isEmpty || isWorkspacePeer { inject("window.__waffleOpeningProject = true") }
         if revealTimer != nil {
             if isWorkspacePeer {
                 inject("window.__waffleLaunchSettle = true; window.__waffleWorkspaceLaunch = true")
@@ -1045,15 +1140,25 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             var context: [String:String] = [:]
             context["session"] = recoveringSession
             let encoded = (try? JSONEncoder().encode(context)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-            inject("window.__atriumRendererRestart = \(encoded); window.__atriumBridgeRequestBase = \(requestBase)")
+            inject("window.__waffleRendererRestart = \(encoded); window.__waffleBridgeRequestBase = \(requestBase)")
         }
-        inject("window.__atriumHostAccent = \(systemAccent())")
+        inject("window.__waffleHostAccent = \(systemAccent())")
         inject(EditorWebView.wheelNotchScript)
         inject(bridgeSource)
         let view = EditorWebView(frame: .zero, configuration: config)
         let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
         view.registerForDraggedTypes(Array(Set(view.registeredDraggedTypes + [.fileURL,.pdf] + promises)))
         view.offerTypedDrop = { [weak self] in self?.offerTypedDrop($0,$1,source:$2,fallback:$3) }
+        view.hoverDrop = { [weak self] phase, x, y, files in
+            guard let self = self, self.initialPageReady, self.webProcessAvailable else { return }
+            self.web?.callAsyncJavaScript("window.__waffleNativeDropHover?.(phase,x,y,files);",
+                arguments:["phase":phase,"x":x,"y":y,"files":files],in:nil,in:.page,completionHandler:nil)
+        }
+        view.reportUnsupportedDrop = { [weak self] names, accepted in
+            guard let self = self, self.initialPageReady, self.webProcessAvailable else { return }
+            self.web?.callAsyncJavaScript("window.__waffleNativeDropUnsupported?.(files,accepted);",
+                arguments:["files":names,"accepted":accepted],in:nil,in:.page,completionHandler:nil)
+        }
         view.openDroppedFiles = { [weak self] in self?.queueDrop($0) }
         view.uiDelegate = self
         view.navigationDelegate = self
@@ -1076,8 +1181,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         webProcessAvailable && id > requestBase && id <= requestBase + Self.requestPageSize
     }
 
-    // Energy: what the page cannot see itself. Window occlusion and Low Power Mode go to AtriumPower
-    // (app/core/power.js) as the "atrium-power" event. Automatic Efficiency mode follows Low Power Mode
+    // Energy: what the page cannot see itself. Window occlusion and Low Power Mode go to WafflePower
+    // (app/kernel/runtime/power.js) as the "atrium-power" event. Automatic Efficiency mode follows Low Power Mode
     // only, so the power source (battery or mains) is not watched. A change in the project's folder
     // (someone's lock or presence file, a save, a Git checkout) goes as "waffle-project-folder",
     // so collaboration polling backs off instead of listing the folder every few seconds. All of it is
@@ -1105,7 +1210,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let state = ["occluded": !window.occlusionState.contains(.visible), "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled]
         if !force && state == lastPower { return }
         lastPower = state
-        web.callAsyncJavaScript("globalThis.__atriumPowerState = state; window.dispatchEvent(new CustomEvent('atrium-power', {detail: state}))",
+        web.callAsyncJavaScript("globalThis.__wafflePowerState = state; window.dispatchEvent(new CustomEvent('atrium-power', {detail: state}))",
                                 arguments: ["state": state], in: nil, in: .page, completionHandler: nil)
     }
 
@@ -1254,6 +1359,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        closeAllToolWindows()
         (web as? EditorWebView)?.inputLog.stop()
         revealTimer?.invalidate()
         revealTimer = nil
@@ -1290,7 +1397,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     @objc private func pauseExtensions(_ sender: NSMenuItem) {
         guard let editor = Self.frontEditor, editor.initialPageReady else { return }
-        editor.web.evaluateJavaScript("globalThis.AtriumExtensions?.pauseAll?.(); void 0", completionHandler: nil)
+        editor.web.evaluateJavaScript("globalThis.WaffleExtensions?.pauseAll?.(); void 0", completionHandler: nil)
     }
 
     // A keyboard equivalent follows the active keymap. Clicking a menu item still runs the action on its label.
@@ -1321,6 +1428,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     @objc private func closeWindow(_ sender: NSMenuItem) {
+        if let key = NSApp.keyWindow as? NSPanel,
+           key.styleMask.contains(.closable),
+           Self.editors.contains(where: { $0.toolWindows.values.contains(where: { $0.panel === key }) }) {
+            key.performClose(sender)
+            return
+        }
         if let editor = Self.frontEditor, editor !== self { editor.closeWindow(sender); return }
         if webKeyboardEquivalent(sender, unhandled: { [weak self] in self?.window.performClose(sender) }) { return }
         window.performClose(sender)
@@ -1336,7 +1449,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         guard NSApp.keyWindow === window, window.attachedSheet == nil, initialPageReady else { normalEditing(); return }
         let script = """
         const el=document.activeElement;
-        const history = (action==='undo'||action==='redo') && globalThis.AtriumEditorKeys?.ownsHistory(el);
+        const history = (action==='undo'||action==='redo') && globalThis.WaffleEditorKeys?.ownsHistory(el);
         if(!history && (document.querySelector('dialog[open]') || el?.isContentEditable ||
             el?.closest('input,textarea,select,[role=textbox]') || window.getSelection()?.toString()))return false;
         window.dispatchEvent(new CustomEvent('atrium-command',{detail:action}));
@@ -1351,7 +1464,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private func issue(_ action: String) {
         guard initialPageReady else { return }
         let script = """
-        if (openingFile) globalThis.__atriumOpeningProject = true;
+        if (openingFile) globalThis.__waffleOpeningProject = true;
         if (['undo','redo'].includes(action) && document.activeElement?.matches('input, textarea, [contenteditable=true]')) {
           document.execCommand(action);
         } else {
@@ -1558,7 +1671,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return
         }
         let target = web, grant = visibleFolder?.grant
-        target?.callAsyncJavaScript("return window.AtriumNavHost?.project()?.id;",
+        target?.callAsyncJavaScript("return window.WaffleNavHost?.project()?.id;",
                                     arguments:[:],in:nil,in:.page) { [weak self] initial in
             guard case .success(let id) = initial, let project = id as? String else { return }
             DispatchQueue.global(qos:.userInitiated).async {
@@ -1569,14 +1682,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     switch rows {
                     case .success(let files):
                         let script = """
-                        const host = window.AtriumNavHost;
+                        const host = window.WaffleNavHost;
                         if (!host || host.isStarter() || host.project()?.id !== project) return false;
                         return await window.__waffleCopyNativeDocuments(files);
                         """
                         let copies = self.copyDocumentPackets(files,grant:grant)
                         target?.callAsyncJavaScript(script,arguments:["files":copies,"project":project],in:nil,in:.page,completionHandler:nil)
                     case .failure(let error):
-                        target?.callAsyncJavaScript("window.AtriumNavHost?.info(error);",
+                        target?.callAsyncJavaScript("window.WaffleNavHost?.info(error);",
                                                     arguments:["error":error.localizedDescription],in:nil,in:.page,completionHandler:nil)
                     }
                 }
@@ -1585,14 +1698,17 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        if web === webView { (webView as? EditorWebView)?.inputLog.stop() }
+        if web === webView {
+            closeAllToolWindows()
+            (webView as? EditorWebView)?.inputLog.stop()
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard web === webView, webProcessAvailable else { return }
         initialPageReady = true
         if let item = Self.documentFitMenuItem, item.isHidden {
-            webView.evaluateJavaScript("window.AtriumKeymap.documentFitRegistration()") { result, _ in
+            webView.evaluateJavaScript("window.WaffleKeymap.documentFitRegistration()") { result, _ in
                 guard let command = result as? [String: String],
                       let title = command["title"], let key = command["key"], let action = command["action"] else { return }
                 item.title = title
@@ -1613,6 +1729,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard web === webView, webProcessAvailable else { return }
+        closeAllToolWindows()
         (webView as? EditorWebView)?.inputLog.stop()
         let pendingDetachedLaunch = isWorkspacePeer && revealTimer != nil
         if !pendingDetachedLaunch { revealWindow() }
@@ -1796,7 +1913,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         if let id = foreignImportID {
             guard initialPageReady, let view = web else { done(false); return }
             closeSave = done
-            view.callAsyncJavaScript("return await window.__atriumReviewForeignClose(id,false,deferDiscard)",
+            view.callAsyncJavaScript("return await window.__waffleReviewForeignClose(id,false,deferDiscard)",
                                      arguments:["id":id,"deferDiscard":deferForeignDiscard], in:nil, in:.page) { [weak self] result in
                 guard let self = self, let pending = self.closeSave else { return }
                 self.closeSave = nil
@@ -1831,7 +1948,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private func saveForClose(_ done: @escaping (Bool) -> Void) {
         guard webProcessAvailable, initialPageReady, let view = web else { done(false); return }
         closeSave = done
-        view.callAsyncJavaScript("return typeof window.__atriumSaveForClose === 'function' && await window.__atriumSaveForClose() === true",
+        view.callAsyncJavaScript("return typeof window.__waffleSaveForClose === 'function' && await window.__waffleSaveForClose() === true",
                                  arguments: [:], in: nil, in: .page) { [weak self] result in
             guard let self = self, let pending = self.closeSave else { return }
             self.closeSave = nil
@@ -1855,6 +1972,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                peer !== self && peer.workspaceGroup === group && peer.window.isVisible &&
                    peer.window.alphaValue > 0 && peer.web?.isHidden == false
            }) {
+            closeAllToolWindows()
             sender.orderOut(nil)
             return false
         }
@@ -1923,7 +2041,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         guard let view=editor.web, editor.webProcessAvailable else {
             finishForeign(remaining,commit:false) { _ in done(false) }; return
         }
-        view.callAsyncJavaScript("return await window.__atriumFinishForeignClose(id,commit)",
+        view.callAsyncJavaScript("return await window.__waffleFinishForeignClose(id,commit)",
                                  arguments:["id":id,"commit":commit],in:nil,in:.page) { result in
             let ok: Bool
             if case .success(let value)=result { ok=value as? Bool == true } else { ok=false }
@@ -1943,7 +2061,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     private func reply(_ id: Int, _ value: Any = NSNull(), error: String? = nil, verifiedRead: Bool = false) {
         guard currentRequest(id) else { return }
-        let receiver = verifiedRead ? "window.__waffleReceiveVerifiedFolderRead(id, value, error)" : "window.__atriumReceive(id, value, error)"
+        let receiver = verifiedRead ? "window.__waffleReceiveVerifiedFolderRead(id, value, error)" : "window.__waffleReceive(id, value, error)"
         web?.callAsyncJavaScript(receiver, arguments: [
             "id":id, "value":value, "error":error as Any? ?? NSNull()
         ], in: nil, in: .page, completionHandler: nil)
@@ -2615,7 +2733,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         case "snapshot", "command":
             guard writer.initialPageReady, writer.webProcessAvailable else { reply(id,error:"The project writer is recovering."); return }
             let packet: [String:Any] = ["operation":operation, "from":member, "value":request["value"] ?? NSNull()]
-            writer.web.callAsyncJavaScript("return await globalThis.AtriumProjectWindowClient.serve(packet);",
+            writer.web.callAsyncJavaScript("return await globalThis.WaffleProjectWindowClient.serve(packet);",
                 arguments:["packet":packet],in:nil,in:.page) { [weak self] result in
                 guard let self = self, self.currentRequest(id), self.workspaceGroup === group else { return }
                 switch result {
@@ -3168,6 +3286,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         switch action {
         case "butterDropTake": takeTypedDrop(id,request)
         case "workspaceWindow": performWorkspaceAction(id,request,byteCount:data.count)
+        case "toolWindow": performToolWindowAction(id, request)
         case "inputDiagnostics":
             let operation = request["operation"] as? String ?? "read"
             guard let report = (web as? EditorWebView)?.inputLog.inspect(operation) else {
@@ -3644,6 +3763,474 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.beginSheetModal(for: window) { response in completionHandler(response == .OK ? panel.urls : nil) }
+    }
+
+    // ---- OS tear-off tool windows ---------------------------------------------------------------
+
+    private static func isValidToolPanelId(_ value: String) -> Bool {
+        guard (1...64).contains(value.utf8.count) else { return false }
+        return value.utf8.allSatisfy { byte in
+            (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) || byte == 45 || byte == 95
+        }
+    }
+
+    private static func finiteDouble(_ value: Any?) -> Double? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let d = number.doubleValue
+        return d.isFinite ? d : nil
+    }
+
+    private static func pickFiniteDouble(_ map: [String: Any], _ primary: String, _ alt: String) -> Double? {
+        if map.keys.contains(primary) { return finiteDouble(map[primary]) }
+        return finiteDouble(map[alt])
+    }
+
+    private func performToolWindowAction(_ id: Int, _ request: [String: Any]) {
+        guard let operation = request["operation"] as? String,
+              ["authorize", "update", "focus", "close"].contains(operation),
+              let panelId = request["panelId"] as? String,
+              Self.isValidToolPanelId(panelId) else {
+            reply(id, error: "Invalid tool window request.")
+            return
+        }
+
+        var title: String?
+        if let rawTitle = request["title"], !(rawTitle is NSNull) {
+            guard let text = rawTitle as? String else { reply(id, error: "Invalid tool window title."); return }
+            title = String(text.prefix(160))
+        }
+
+        var bounds: CGRect?
+        if let rawBounds = request["bounds"], !(rawBounds is NSNull) {
+            guard let map = rawBounds as? [String: Any],
+                  let x = Self.pickFiniteDouble(map, "x", "left"),
+                  let y = Self.pickFiniteDouble(map, "y", "top"),
+                  let w = Self.pickFiniteDouble(map, "w", "width"),
+                  let h = Self.pickFiniteDouble(map, "h", "height"),
+                  w > 0, h > 0, (-100000...100000).contains(x), (-100000...100000).contains(y),
+                  w <= 32768, h <= 32768 else {
+                reply(id, error: "Invalid tool window bounds.")
+                return
+            }
+            bounds = CGRect(x: x, y: y, width: w, height: h)
+        }
+
+        var minSize: CGSize?
+        if let rawMin = request["minSize"], !(rawMin is NSNull) {
+            guard let map = rawMin as? [String: Any],
+                  let w = Self.pickFiniteDouble(map, "w", "width"),
+                  let h = Self.pickFiniteDouble(map, "h", "height"),
+                  w > 0, h > 0, w <= 32768, h <= 32768 else {
+                reply(id, error: "Invalid tool window minimum size.")
+                return
+            }
+            minSize = CGSize(width: w, height: h)
+        }
+
+        var theme: String?
+        if let rawTheme = request["theme"], !(rawTheme is NSNull) {
+            guard let t = rawTheme as? String, t == "dark" || t == "light" else {
+                reply(id, error: "Invalid tool window theme.")
+                return
+            }
+            theme = t
+        }
+
+        var targetName: String?
+        if let rawTarget = request["targetName"], !(rawTarget is NSNull) {
+            guard let tn = rawTarget as? String, tn.count <= 128 else {
+                reply(id, error: "Invalid tool window target name.")
+                return
+            }
+            targetName = tn.isEmpty ? nil : tn
+        }
+
+        switch operation {
+        case "authorize":
+            pendingToolWindow = PendingToolWindow(
+                panelId: panelId,
+                title: title,
+                bounds: bounds,
+                minSize: minSize,
+                theme: theme,
+                targetName: targetName,
+                expiresAt: Date().addingTimeInterval(2.0)
+            )
+            reply(id, true)
+        case "update":
+            guard let panel = toolWindows[panelId] else { reply(id, false); return }
+            panel.apply(title: title, bounds: bounds, minSize: minSize, theme: theme)
+            reply(id, true)
+        case "focus":
+            guard let panel = toolWindows[panelId] else { reply(id, false); return }
+            panel.focus()
+            reply(id, true)
+        case "close":
+            // The page abandons a window it armed (the tool closed, window.open was refused): the
+            // slot must not stay live for the next window.open to take.
+            if pendingToolWindow?.panelId == panelId { pendingToolWindow = nil }
+            guard let panel = toolWindows.removeValue(forKey: panelId) else { reply(id, false); return }
+            panel.closeProgrammatically()
+            reply(id, true)
+        default:
+            reply(id, error: "Unknown tool window operation.")
+        }
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard webView === self.web,
+              webProcessAvailable,
+              navigationAction.sourceFrame.isMainFrame,
+              navigationAction.sourceFrame.request.url?.standardizedFileURL == page else {
+            return nil
+        }
+        let targetUrl = navigationAction.request.url
+        guard targetUrl == nil || targetUrl?.absoluteString == "about:blank" || targetUrl?.absoluteString.isEmpty == true else {
+            return nil
+        }
+        guard let pending = pendingToolWindow else { return nil }
+        if pending.expiresAt < Date() {
+            pendingToolWindow = nil
+            return nil
+        }
+        pendingToolWindow = nil
+
+        // Keep the configuration's shared WKProcessPool / same-realm context,
+        // but detach userContentController so bridge.js and launchSettleScript are never injected.
+        configuration.userContentController = WKUserContentController()
+
+        if let existing = toolWindows.removeValue(forKey: pending.panelId) {
+            existing.closeProgrammatically()
+        }
+
+        let controller = ToolWindowPanelController(
+            owner: self,
+            ownerWindow: window,
+            panelId: pending.panelId,
+            title: pending.title,
+            bounds: pending.bounds,
+            minSize: pending.minSize,
+            theme: pending.theme,
+            configuration: configuration
+        )
+        toolWindows[pending.panelId] = controller
+        controller.show()
+        return controller.webView
+    }
+
+    fileprivate func emitToolWindowMoveEvent(panelId: String, kind: String, panelFrame: NSRect) {
+        guard initialPageReady, webProcessAvailable,
+              let ownerWin = window, ownerWin.isVisible, !ownerWin.isMiniaturized,
+              let ownerWeb = web else { return }
+        let mouseScreen = NSEvent.mouseLocation
+        let winPoint = ownerWin.convertPoint(fromScreen: mouseScreen)
+        let viewPoint = ownerWeb.convert(winPoint, from: nil)
+        let clientX = Double(viewPoint.x)
+        let clientY = Double(ownerWeb.isFlipped ? viewPoint.y : (ownerWeb.bounds.height - viewPoint.y))
+        let cssBounds = ToolWindowPanelController.cssBounds(fromAppKit: panelFrame)
+        sendToolWindowEvent([
+            "kind": kind,
+            "panelId": panelId,
+            "clientX": clientX,
+            "clientY": clientY,
+            "bounds": cssBounds,
+        ])
+    }
+
+    fileprivate func toolWindowDidClose(panelId: String, controller: ToolWindowPanelController, emitClosed: Bool) {
+        if toolWindows[panelId] === controller {
+            toolWindows.removeValue(forKey: panelId)
+        }
+        if emitClosed {
+            sendToolWindowEvent(["kind": "closed", "panelId": panelId])
+        }
+    }
+
+    private func sendToolWindowEvent(_ event: [String: Any]) {
+        guard initialPageReady, webProcessAvailable, let view = web else { return }
+        view.callAsyncJavaScript(
+            "window.__waffleToolWindowEvent?.(ev)",
+            arguments: ["ev": event],
+            in: nil,
+            in: .page,
+            completionHandler: nil
+        )
+    }
+
+    private func closeAllToolWindows() {
+        pendingToolWindow = nil
+        guard !toolWindows.isEmpty else { return }
+        let controllers = Array(toolWindows.values)
+        toolWindows.removeAll()
+        for controller in controllers {
+            controller.closeProgrammatically()
+        }
+    }
+}
+
+private final class ToolWebView: WKWebView {
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        menu.removeAllItems()
+        super.willOpenMenu(menu, with: event)
+    }
+
+    override func quickLook(with event: NSEvent) {}
+}
+
+private final class ToolWindowPanelController: NSObject, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate {
+    private weak var owner: Desktop?
+    private weak var ownerWindow: NSWindow?
+    let panelId: String
+    let panel: NSPanel
+    let webView: ToolWebView
+    private var minCssSize: CGSize
+    private var suppressMoveEvents = false
+    private var suppressClosedEvent = false
+    private var isDraggingPanel = false
+    private var isResizingPanel = false
+    private var mouseUpMonitor: Any?
+    private var dragEndTimer: Timer?
+
+    init(owner: Desktop, ownerWindow: NSWindow?, panelId: String, title: String?, bounds: CGRect?, minSize: CGSize?, theme: String?,
+         configuration: WKWebViewConfiguration) {
+        self.owner = owner
+        self.ownerWindow = ownerWindow
+        self.panelId = panelId
+        self.minCssSize = CGSize(width: max(120, minSize?.width ?? 300), height: max(100, minSize?.height ?? 240))
+
+        let initialFrame = Self.resolveAppKitFrame(
+            cssBounds: bounds,
+            minSize: self.minCssSize,
+            ownerWindow: self.ownerWindow
+        )
+        let styleMask: NSWindow.StyleMask = [.titled, .closable, .resizable, .utilityWindow]
+        let initialContentRect = NSPanel.contentRect(forFrameRect: initialFrame, styleMask: styleMask)
+        let panel = NSPanel(
+            contentRect: initialContentRect,
+            styleMask: styleMask,
+            backing: .buffered,
+            defer: false
+        )
+        panel.setFrame(initialFrame, display: false)
+        panel.hidesOnDeactivate = false
+        panel.isFloatingPanel = false
+        panel.isReleasedWhenClosed = false
+        panel.title = title ?? panelId
+        panel.contentMinSize = NSSize(width: self.minCssSize.width, height: self.minCssSize.height)
+        Self.applyTheme(theme, to: panel)
+
+        let webView = ToolWebView(frame: .zero, configuration: configuration)
+        webView.allowsMagnification = false
+        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsLinkPreview = false
+        webView.setValue(false, forKey: "drawsBackground")
+        webView.underPageBackgroundColor = Desktop.appBackground
+
+        self.panel = panel
+        self.webView = webView
+        super.init()
+
+        panel.delegate = self
+        panel.contentView = webView
+        webView.uiDelegate = self
+        webView.navigationDelegate = self
+    }
+
+    deinit {
+        stopDragMonitors()
+    }
+
+    static func primaryScreenTopY() -> CGFloat {
+        NSScreen.screens.first?.frame.maxY ?? NSScreen.main?.frame.maxY ?? 900
+    }
+
+    static func cssBounds(fromAppKit frame: NSRect) -> [String: Double] {
+        let topY = primaryScreenTopY()
+        return [
+            "x": Double(frame.minX),
+            "y": Double(topY - frame.maxY),
+            "w": Double(frame.width),
+            "h": Double(frame.height),
+        ]
+    }
+
+    static func resolveAppKitFrame(cssBounds: CGRect?, minSize: CGSize, ownerWindow: NSWindow?) -> NSRect {
+        let topY = primaryScreenTopY()
+        let candidate: NSRect
+        if let rect = cssBounds {
+            let w = max(rect.width, minSize.width)
+            let h = max(rect.height, minSize.height)
+            let appKitY = topY - rect.origin.y - h
+            candidate = NSRect(x: rect.origin.x, y: appKitY, width: w, height: h)
+        } else {
+            let w = max(560, minSize.width)
+            let h = max(460, minSize.height)
+            let base = ownerWindow?.frame ?? (NSScreen.main?.visibleFrame ?? NSRect(x: 100, y: 100, width: 1200, height: 800))
+            candidate = NSRect(
+                x: base.midX - w / 2,
+                y: base.midY - h / 2,
+                width: w,
+                height: h
+            )
+        }
+
+        var targetScreen: NSScreen?
+        var bestArea: CGFloat = 0
+        for screen in NSScreen.screens {
+            let inter = screen.visibleFrame.intersection(candidate)
+            if !inter.isNull && !inter.isEmpty {
+                let area = inter.width * inter.height
+                if area > bestArea {
+                    bestArea = area
+                    targetScreen = screen
+                }
+            }
+        }
+        let visible = (targetScreen ?? ownerWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        let clampedW = min(max(candidate.width, min(minSize.width, visible.width)), visible.width)
+        let clampedH = min(max(candidate.height, min(minSize.height, visible.height)), visible.height)
+        let clampedX = min(max(candidate.minX, visible.minX), visible.maxX - clampedW)
+        let clampedY = min(max(candidate.minY, visible.minY), visible.maxY - clampedH)
+        return NSRect(x: clampedX, y: clampedY, width: clampedW, height: clampedH)
+    }
+
+    private static func applyTheme(_ theme: String?, to panel: NSPanel) {
+        if theme == "dark" {
+            panel.appearance = NSAppearance(named: .darkAqua)
+        } else if theme == "light" {
+            panel.appearance = NSAppearance(named: .aqua)
+        }
+    }
+
+    func show() {
+        suppressMoveEvents = true
+        panel.makeKeyAndOrderFront(nil)
+        suppressMoveEvents = false
+    }
+
+    func focus() {
+        suppressMoveEvents = true
+        panel.makeKeyAndOrderFront(nil)
+        suppressMoveEvents = false
+    }
+
+    func apply(title: String?, bounds: CGRect?, minSize: CGSize?, theme: String?) {
+        if let title = title {
+            panel.title = title
+        }
+        if let theme = theme {
+            Self.applyTheme(theme, to: panel)
+        }
+        if let minSize = minSize {
+            minCssSize = CGSize(width: max(120, minSize.width), height: max(100, minSize.height))
+            panel.contentMinSize = NSSize(width: minCssSize.width, height: minCssSize.height)
+        }
+        if let bounds = bounds {
+            let frame = Self.resolveAppKitFrame(cssBounds: bounds, minSize: minCssSize, ownerWindow: ownerWindow)
+            suppressMoveEvents = true
+            panel.setFrame(frame, display: true)
+            suppressMoveEvents = false
+        }
+    }
+
+    func closeProgrammatically() {
+        suppressClosedEvent = true
+        stopDragMonitors()
+        isDraggingPanel = false
+        panel.close()
+    }
+
+    private func stopDragMonitors() {
+        if let monitor = mouseUpMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseUpMonitor = nil
+        }
+        dragEndTimer?.invalidate()
+        dragEndTimer = nil
+    }
+
+    private func beginDragTracking() {
+        isDraggingPanel = true
+        if mouseUpMonitor == nil {
+            mouseUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+                self?.finishDragIfNeeded()
+                return event
+            }
+        }
+        if dragEndTimer == nil {
+            let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+                if (NSEvent.pressedMouseButtons & 1) == 0 {
+                    self?.finishDragIfNeeded()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            dragEndTimer = timer
+        }
+    }
+
+    private func finishDragIfNeeded() {
+        stopDragMonitors()
+        guard isDraggingPanel else { return }
+        isDraggingPanel = false
+        owner?.emitToolWindowMoveEvent(panelId: panelId, kind: "dropped", panelFrame: panel.frame)
+    }
+
+    // A resize from the left or bottom edge changes the frame origin, so AppKit also reports it as
+    // a move while the button is down. That is not a drag: it must not dock the tool on release.
+    func windowWillStartLiveResize(_ notification: Notification) {
+        isResizingPanel = true
+        stopDragMonitors()
+        isDraggingPanel = false
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        isResizingPanel = false
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard !suppressMoveEvents, !isResizingPanel, !panel.inLiveResize,
+              let ownerWin = ownerWindow, ownerWin.isVisible, !ownerWin.isMiniaturized else { return }
+        if (NSEvent.pressedMouseButtons & 1) != 0 {
+            beginDragTracking()
+            owner?.emitToolWindowMoveEvent(panelId: panelId, kind: "moved", panelFrame: panel.frame)
+        } else if isDraggingPanel {
+            finishDragIfNeeded()
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        stopDragMonitors()
+        isDraggingPanel = false
+        panel.delegate = nil
+        panel.contentView = nil
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        owner?.toolWindowDidClose(panelId: panelId, controller: self, emitClosed: !suppressClosedEvent)
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        stopDragMonitors()
+        isDraggingPanel = false
+        panel.close()
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let frame = navigationAction.targetFrame, frame.isMainFrame,
+              let url = navigationAction.request.url, url.absoluteString == "about:blank" else {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        return nil
     }
 }
 

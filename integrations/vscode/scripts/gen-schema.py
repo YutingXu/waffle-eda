@@ -22,14 +22,14 @@ import native_schema
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-MODEL = ROOT / "app" / "core/model.js"
+MODEL = ROOT / "app" / "kernel/model/model.js"
 OUT = HERE.parent / "schema" / "waffle.schema.json"
 
 
 def one(pattern, text, what):
     found = re.findall(pattern, text)
     if len(found) != 1:
-        sys.exit(f"gen-schema: expected one match for {what} in app/core/model.js, found {len(found)}; update gen-schema.py")
+        sys.exit(f"gen-schema: expected one match for {what} in app/kernel/model/model.js, found {len(found)}; update gen-schema.py")
     return found[0]
 
 
@@ -61,7 +61,7 @@ def extract(src):
                    '(i.kind==="label"||i.kind==="netlabel")&&!str(i.text)', 'if(!xy(i.diameter)||i.diameter<=0)invalid();',
                    '!xy(d.grid)||d.grid<=0', 'if(!str(d.name)||(!d.symbol&&!d.footprint))invalid();']:
         if needle not in src:
-            sys.exit("gen-schema: app/core/model.js no longer contains " + needle + "; update gen-schema.py")
+            sys.exit("gen-schema: app/kernel/model/model.js no longer contains " + needle + "; update gen-schema.py")
     return c
 
 
@@ -311,6 +311,8 @@ def schema(c):
                     "pinNets": {"type": "object", "additionalProperties": {"type": "string"}},
                     "groupId": {"type": "string"}, "channel": {"type": "string"}, "sourceLink": {"type": "string"},
                     "locked": {"type": "boolean"}, "teardrop": {"type": "boolean"},
+                    "teardropStyle": {"type": "object", "required": ["style", "length", "width"], "description": "Settings the teardrop was made with.",
+                        "properties": {"style": {"enum": ["curved", "straight"]}, "length": positive, "width": positive, "clearance": {"type": "boolean"}}},
                     "arc": arc, "regionShape": ref("pcbRegionShape"), **keepout,
                     "sourceTextBox": ref("pcbSourceTextBox"), "bodies3d": body_list, "powerPlane": ref("pcbPowerPlane"),
                     "boardLabels": {"type": "array", "items": ref("pcbBoardLabel")},

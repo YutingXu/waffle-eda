@@ -1,11 +1,11 @@
 "use strict";
-// Library catalogue v2 (app/library/catalogue.js, PARITY-3 task 6): one category scheme with a tree,
+// Library catalogue v2 (app/packages/library/catalogue.js, PARITY-3 task 6): one category scheme with a tree,
 // hidden duplicates of the built-in parts, unique footprints in the picker, parametric facets,
 // and Unicode-folded search that leaves stored names alone.
 const assert = require("node:assert/strict");
 for (const m of ["model", "connectivity", "parts", "component-families", "library-panel", "footprint-wizard", "starter-library", "catalogue"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const C = AtriumCatalogue, P = AtriumParts, L = AtriumLibrary;
-const starter = AtriumStarterLibrary.defs(), lib = [...P.catalogue, ...starter], ids = new Set(lib.map(d => d.id));
+const C = WaffleCatalogue, P = WaffleParts, L = WaffleLibrary;
+const starter = WaffleStarterLibrary.defs(), lib = [...P.catalogue, ...starter], ids = new Set(lib.map(d => d.id));
 const by = id => lib.find(d => d.id === id);
 
 // ---- Folding: search only; stored names keep their Unicode.
@@ -21,7 +21,7 @@ assert.equal(P.fold("ＧＮＤ"), "gnd", "full-width letters");
 const usb = by("starter-usbc-16");
 assert.ok(usb.symbol.pins.some(p => p.name === "D−"), "stored pin names are unchanged");
 
-// ---- Search: dialog (catalogue) and Library panel (AtriumLibrary.search) agree.
+// ---- Search: dialog (catalogue) and Library panel (WaffleLibrary.search) agree.
 const names = defs => defs.map(d => d.name);
 const find = q => names(C.pick(lib, q, {ids}));
 assert.ok(find("D-").includes(usb.name), "D- finds the USB-C D− pins");
@@ -32,7 +32,7 @@ assert.deepEqual(find("10k ohm"), ["Resistor 0402", "Resistor 0603", "Resistor 0
 assert.deepEqual(find("10kΩ 0603"), ["Resistor 0603"], "spaces between number and unit don't matter");
 assert.ok(names(L.search(lib, "10k")).includes("Resistor 0603"));
 assert.ok(names(L.search(lib, "1 uH")).includes("Inductor 0603"));
-// One matcher: with the catalogue loaded, AtriumLibrary.search gives the catalogue's answer for every field term.
+// One matcher: with the catalogue loaded, WaffleLibrary.search gives the catalogue's answer for every field term.
 {
   const fp = {name: "MCU_FP", pads: [{number: "1", x: 0, y: 0, w: .3, h: .8}], shapes: []};
   const extra = [{id: "x-qfn", name: "MCU", prefix: "U", value: "", package: "QFN-32", footprint: fp}, {id: "x-mirror", name: "MCU mirror", prefix: "U", value: "", package: "QFN-32", footprint: fp, mirrorOf: "x-qfn"}];
@@ -88,8 +88,8 @@ assert.equal(C.pick(lib, "", {ids, footprints: true}).length, fps.length);
 
 // A physical shape shared by separately named options does not merge their exact placements.
 const groupedOptions = ["bench-option-a", "bench-option-b"].map(id => ({...by("std-r"), id, name: id}));
-const groupedProject = Atrium.project("Component families", groupedOptions);
-const families = AtriumComponentFamilies;
+const groupedProject = Waffle.project("Component families", groupedOptions);
+const families = WaffleComponentFamilies;
 const group = families.create(groupedProject, "Sample family", groupedOptions.map(d => ({defId: d.id, part: "Chip X"})));
 const groupedIds = groupedOptions.map(d => d.id);
 assert.deepEqual(C.query(groupedProject.library, "Sample Chip X pkg:0603", {footprints: true,
@@ -100,7 +100,7 @@ assert.deepEqual(C.find("Sample Chip", {project: groupedProject}), []);
 assert.deepEqual(C.find("Renamed Chip", {project: groupedProject}).map(d => d.id), groupedIds);
 
 // ---- Facets: value, package and voltage.
-assert.deepEqual(C.facets(by("starter-r-0603")), {value: "10 kΩ", tolerance: "1%", voltage: "75 V", package: "0603", pins: "2", mounting: "SMD"});
+assert.deepEqual(C.facets(by("starter-r-0603")), {state: "Released", value: "10 kΩ", tolerance: "1%", voltage: "75 V", package: "0603", pins: "2", mounting: "SMD"});
 assert.deepEqual(C.facets(by("starter-mcu-qfp48")).package, "LQFP-48");
 assert.equal(C.facets(by("starter-hdr-2x5")).package, "2×5 2.54 mm");
 assert.equal(C.facets(by("std-r")).package, "0603", "derived from the footprint name");
@@ -174,7 +174,7 @@ assert.equal(r10[0].id, "starter-r-0603");
 for (const k of ["id", "name", "category", "group", "value", "package", "pins", "mounting", "footprint", "source"]) assert.ok(k in r10[0], k);
 assert.equal(C.find("led", {...fopt, limit: 1}).length, 1);
 assert.equal(C.get("std-tp", fopt).id, "std-tp");
-// Without o.defs, find() searches AtriumParts.catalogue + the starter library + o.project.library.
+// Without o.defs, find() searches WaffleParts.catalogue + the starter library + o.project.library.
 assert.ok(C.find("starter-ldo-sot223").length === 1);
 assert.ok(C.find("custom", {project: {library: [{id: "p1", name: "Custom sensor", prefix: "U", symbol: {pins: []}}]}}).some(x => x.id === "p1"));
 assert.ok(!C.find("", {}).some(x => Object.keys(C.SUPERSEDED).includes(x.id)), "default pool hides twins");
@@ -186,10 +186,29 @@ const c = {id: "fc", name: "C", footprint: JSON.parse(JSON.stringify(a.footprint
 assert.deepEqual(C.uniqueFootprints([a, b, c]).map(d => d.id), ["fa", "fb"]);
 
 // ---- Index: records build lazily (once per def) and rebuild when the def changes.
-const fresh = AtriumStarterLibrary.defs(), before = C.built();
+const fresh = WaffleStarterLibrary.defs(), before = C.built();
 C.query(fresh, "x"); assert.equal(C.built() - before, fresh.length, "one record per def on first search");
 C.query(fresh, "xy"); C.query(fresh, "xyz"); assert.equal(C.built() - before, fresh.length, "reused on later keystrokes");
 fresh[0].name = "Renamed resistor"; assert.ok(C.matches(fresh[0], "renamed"), "a renamed def is re-indexed");
+
+// ---- Alternate footprints in def.footprints are indexed for free-text & pkg:/fp:/footprint: queries and invalidate cache on change.
+const multiFp = {
+  id: "multi-fp-cat", name: "MultiPkg Resistor", prefix: "R", value: "10k", category: "Resistors",
+  footprint: {name: "R_0603_PRI", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8}, {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.8}], shapes: []},
+  footprints: [
+    {name: "R_0603_PRI", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8}, {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.8}], shapes: []},
+    {name: "R_1206_ALT", pads: [{number: "1", x: -1.5, y: 0, w: 1.2, h: 1.6}, {number: "2", x: 1.5, y: 0, w: 1.2, h: 1.6}], shapes: []}
+  ]
+};
+assert.ok(C.matches(multiFp, "R_1206_ALT"), "free-text matches alternate footprint name");
+assert.ok(C.matches(multiFp, "pkg:R_1206_ALT"), "pkg: matches alternate footprint name");
+assert.ok(C.matches(multiFp, "fp:R_1206_ALT"), "fp: matches alternate footprint name");
+assert.ok(C.matches(multiFp, "footprint:R_1206_ALT"), "footprint: matches alternate footprint name");
+assert.equal(C.matches(multiFp, "fp:R_2512_NEW"), false);
+multiFp.footprints.push({name: "R_2512_NEW", pads: [], shapes: []});
+assert.ok(C.matches(multiFp, "fp:R_2512_NEW"), "in-place footprints push invalidates cache");
+multiFp.footprints = [multiFp.footprints[0]];
+assert.equal(C.matches(multiFp, "fp:R_1206_ALT"), false, "replacing footprints array invalidates cache");
 
 // ---- Performance: search + facet counts over 5,000 defs per keystroke, under 16 ms.
 const big = [];

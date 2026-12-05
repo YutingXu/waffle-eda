@@ -124,32 +124,32 @@ extension Harness {
     func startupSeed() async {
         _ = await until(20) { await self.truthy("return !!document.querySelector('dialog.sp-dialog[open]')") }
         if ProcessInfo.processInfo.environment["HARNESS_START_PAGE_NEVER"] == "1" {
-            _ = await js("AtriumPrefs.set('general.startPage', 'never'); return true")
+            _ = await js("WafflePrefs.set('general.startPage', 'never'); return true")
         }
         let target = ProcessInfo.processInfo.environment["HARNESS_STARTUP_TARGET"] ?? "board"
         let saved = await js("""
-            AtriumStartPage.close();
-            const p = Atrium.project('Reopened at launch', AtriumParts.catalogue);
+            WaffleStartPage.close();
+            const p = Waffle.project('Reopened at launch', WaffleParts.catalogue);
             const board = p.documents.find(doc => doc.kind === 'pcb');
             board.outline = [[0,0], [0,46], [60,46], [60,0]];
             for (const y of [4,12,20,28,36]) {
-                board.items.push({id:Atrium.id(), kind:'track', layer:'Top', width:2, points:[[4,y],[56,y]]});
+                board.items.push({id:Waffle.id(), kind:'track', layer:'Top', width:2, points:[[4,y],[56,y]]});
             }
             const target = '\(target)';
             if (target === 'sheet') {
                 const sheet = p.documents.find(doc => doc.kind === 'schematic');
                 p.documents = [sheet];
                 for (const y of [30,50,70,90,110]) {
-                    sheet.items.push({id:Atrium.id(), kind:'wire', width:1.5, points:[[30,y],[240,y]]});
+                    sheet.items.push({id:Waffle.id(), kind:'wire', width:1.5, points:[[30,y],[240,y]]});
                 }
             }
-            if (!await AtriumNavHost.replaceProject(p, {force: true, dirty: false})) return 'not replaced';
-            if (target === 'prompt') AtriumNavHost.markUnsaved();
+            if (!await WaffleNavHost.replaceProject(p, {force: true, dirty: false})) return 'not replaced';
+            if (target === 'prompt') WaffleNavHost.markUnsaved();
 
-            if (!await AtriumAutosave.save('manual', true)) return 'not saved';
+            if (!await WaffleAutosave.save('manual', true)) return 'not saved';
             // As a clean quit records it (WebKit does not fire pagehide when the app terminates).
             dispatchEvent(new Event('pagehide'));
-            return AtriumNavHost.isDirty?.() === (target === 'prompt') ? 'saved' : 'unexpected dirty state'
+            return WaffleNavHost.isDirty?.() === (target === 'prompt') ? 'saved' : 'unexpected dirty state'
             """)
         d.window.isDocumentEdited = false
         log(saved as? String == "saved", "a project is in the recovery store", saved)
@@ -164,13 +164,13 @@ extension Harness {
             log(shown, "the recovery prompt is the launch surface (\(appearance))")
         } else if suite == "startup-reopen" {
             let reopened = await until(20) { await self.truthy("""
-                const host = globalThis.AtriumNavHost;
+                const host = globalThis.WaffleNavHost;
                 return host?.isStarter?.() === false && host.project()?.name === 'Reopened at launch' &&
                     host.doc().items.filter(item => item.kind === '\(target == "sheet" ? "wire" : "track")').length === 5;
                 """) }
             log(reopened, "the last project reopens at launch (\(appearance))")
             if ProcessInfo.processInfo.environment["HARNESS_START_PAGE_NEVER"] == "1" {
-                let disabled = await truthy("return AtriumPref.get('general.startPage') === 'never' && !document.querySelector('dialog.sp-dialog[open]')")
+                let disabled = await truthy("return WafflePref.get('general.startPage') === 'never' && !document.querySelector('dialog.sp-dialog[open]')")
                 log(disabled, "Welcome stays closed on launch when disabled (\(appearance))")
             }
         } else {

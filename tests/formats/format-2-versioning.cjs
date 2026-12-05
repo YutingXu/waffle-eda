@@ -6,7 +6,7 @@ for (const name of ["model", "source-file", "format-2-codec", "format-2-upgrades
   "format-2-model", "format-2-closure", "import-sidecars", "folder-project-engine", "proposal", "atrium-api",
   "extensions", "sexpr", "zip", "format-2-models", "folder-project"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 require("../../mcp/folder-project.js");
-const F = AtriumFormat2, M = AtriumFormat2Model, C = AtriumFormat2Closure, E = AtriumFolderProjectEngine, H = AtriumMCPFolder;
+const F = WaffleFormat2, M = WaffleFormat2Model, C = WaffleFormat2Closure, E = WaffleFolderProjectEngine, H = WaffleMCPFolder;
 const base = path.join(__dirname, "../fixtures/format-2");
 const load = (dir, file) => fs.readFileSync(path.join(base, dir, file), "utf8");
 const utf8 = s => new TextEncoder().encode(s), decode = b => new TextDecoder().decode(b);
@@ -47,7 +47,7 @@ async function corpus({directory, manifest, sha256}) {
   while (step.request) {
     const ref = step.request, raw = bytes(ref.path);
     step = step.verify_model ?
-      H.run({action:"feed",path:ref.path,model:await AtriumFormat2Models.verify(raw, ref)}) :
+      H.run({action:"feed",path:ref.path,model:await WaffleFormat2Models.verify(raw, ref)}) :
       H.run({action:"feed",path:ref.path}, E.dataOf(raw));
   }
   assert.equal(step.source_sha256, sha256);
@@ -69,8 +69,8 @@ async function corpus({directory, manifest, sha256}) {
     assert.deepEqual(commands[0].calibration, {modes:[{range:[2,7],unit:"μV"}]});
     assert.equal(files["main.js"], 'exports.activate = api => api.commands.register("example.hello.say", () => "μV");\r\n');
     assert.equal(files["calibration.json"], '{"units":["μV","mV"],"range":[2,7]}\n');
-    AtriumExtensions.validateManifest(manifest, files);
-    assert.equal(AtriumExtensions._digest(manifest,files), "sha256:545da37e2666c09f6c9ec9e9017d56a183c57ba41b647f7592b345c38480f203");
+    WaffleExtensions.validateManifest(manifest, files);
+    assert.equal(WaffleExtensions._digest(manifest,files), "sha256:545da37e2666c09f6c9ec9e9017d56a183c57ba41b647f7592b345c38480f203");
     const label = owners.get("es").items[0];
     const {plan} = await editor.run({op:"plan", changes:[{id:"es",kind:"schematic",put:[{...label,text:"CAL"}],remove:[]}],attachments:[]});
     assert.deepEqual(plan.map(t => t.path), ["Input.wsch"]);
@@ -125,7 +125,7 @@ async function corpus({directory, manifest, sha256}) {
     return;
   }
   assert.deepEqual(project.atriumCompat, {newer:"2.2"});
-  assert.equal(project.formatVersion, Atrium.project("Live stamp").formatVersion);
+  assert.equal(project.formatVersion, Waffle.project("Live stamp").formatVersion);
   const projected = M.createManifest(project, {previous:root});
   assert.equal(projected.header.formatVersion, F.FORMAT);
   assert.equal(Array.from(projected.records()).some(row => row.key === "atriumCompat"), false);
@@ -209,7 +209,7 @@ async function policy(test) {
 }
 
 async function successiveUpgrade() {
-  const upgrade = globalThis.AtriumFormat2Upgrades.create("2.2", [
+  const upgrade = globalThis.WaffleFormat2Upgrades.create("2.2", [
     ["2.0", value => ({...value, records:value.records.map(row => ({...row, text:row.text + " one"}))})],
     ["2.1", value => {
       assert.equal(value.header.formatVersion, "2.1");
@@ -224,7 +224,7 @@ async function successiveUpgrade() {
   assert.equal(next.records[0].text,"Rail one two");
   assert.equal(source.get(next.records[0].id).text,"Rail");
   assert.equal(upgrade.project(next.header,next.records),null);
-  const missing = globalThis.AtriumFormat2Upgrades.create("2.2", [["2.1", value => value]]);
+  const missing = globalThis.WaffleFormat2Upgrades.create("2.2", [["2.1", value => value]]);
   assert.throws(() => missing.project(source.header,source.records()), matches("unsupported-version"));
 
   const activeId = source.header.id, otherId = "01991c5b-a000-7000-8000-000000000103";
@@ -258,7 +258,7 @@ async function successiveUpgrade() {
       },
     };
     let planObserved;
-    const session = await globalThis.AtriumFolderProject.open({grant:"upgrade",manifest},{host,
+    const session = await globalThis.WaffleFolderProject.open({grant:"upgrade",manifest},{host,
       workerFactory:() => ({run(op,message,read,readBatch) {
         if (op === "plan") planObserved?.();
         return editor.run({op,...message,read,readBatch});
@@ -274,12 +274,12 @@ async function successiveUpgrade() {
         assert.deepEqual(disk,original,"this manifest does not cover the upgrade");
         continue;
       }
-      const priorLock = globalThis.AtriumCollabLock;
+      const priorLock = globalThis.WaffleCollabLock;
       let finishOwnership, resolvePlan;
       const ownership = new Promise((_,reject) => { finishOwnership = reject; });
       const planned = new Promise(resolve => { resolvePlan = resolve; });
       planObserved = resolvePlan;
-      globalThis.AtriumCollabLock = {active:() => true,beforeSave:() => ownership};
+      globalThis.WaffleCollabLock = {active:() => true,beforeSave:() => ownership};
       const saving = session.save();
       const denied = assert.rejects(saving,/Someone else holds the editing lock/);
       let stopWaiting;
@@ -291,7 +291,7 @@ async function successiveUpgrade() {
         clearTimeout(stopWaiting);
         finishOwnership(Error("Someone else holds the editing lock"));
         await denied;
-        globalThis.AtriumCollabLock = priorLock;
+        globalThis.WaffleCollabLock = priorLock;
         planObserved = null;
       }
       assert.deepEqual(disk,original,"a refused plan cannot change the saved folder");
@@ -310,8 +310,8 @@ async function main() {
   const firstNative = M.parse(utf8(load("golden","Sensor Board.waffle")));
   assert.equal(firstNative.header.formatVersion,F.FORMAT);
   const schema = JSON.parse(fs.readFileSync(path.join(__dirname,"../../integrations/vscode/schema/waffle-folder-record.schema.json"),"utf8"));
-  assert.equal(AtriumImportSidecars.FORMAT, F.FORMAT);
-  assert.deepEqual(schema.$defs.header.properties.kind.enum, [...F.headerKinds, AtriumImportSidecars.HEADER_KIND].sort());
+  assert.equal(WaffleImportSidecars.FORMAT, F.FORMAT);
+  assert.deepEqual(schema.$defs.header.properties.kind.enum, [...F.headerKinds, WaffleImportSidecars.HEADER_KIND].sort());
   const fixtures = JSON.parse(load("","projects.json"));
   for (const fixture of fixtures) await corpus(fixture);
   // A project setting cannot supply the read mode or relax same-version validation.
@@ -319,10 +319,10 @@ async function main() {
     {kind:"projectSetting",id:"forged",key:"atriumCompat",value:{newer:"99.0",readOnly:"99.0"}}]);
   const projected = M.manifest(fake).project;
   assert.equal(Object.hasOwn(projected,"atriumCompat"),false);
-  assert.deepEqual(AtriumProposal.diff(projected, {...projected,atriumCompat:{newer:"99.0"}}), []);
+  assert.deepEqual(WaffleProposal.diff(projected, {...projected,atriumCompat:{newer:"99.0"}}), []);
   const forged = {format:"atrium-ai",version:2,project:projected.name,ops:[
     {op:"set",target:"project",path:["atriumCompat"],after:{newer:"99.0"}}]};
-  assert.throws(() => AtriumProposal.apply(projected,forged), /protected field/);
+  assert.throws(() => WaffleProposal.apply(projected,forged), /protected field/);
   assert.equal(Object.hasOwn(projected,"atriumCompat"),false);
   const cases = JSON.parse(load("","version-cases.json"));
   cases.push({name:"declared minimum reader", minimum:"2.4", rootReadOnly:true,

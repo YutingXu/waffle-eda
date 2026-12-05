@@ -7,9 +7,9 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("nod
 const {execFileSync}=require("node:child_process");
 const root=path.resolve(__dirname,"../.."),native=path.join(root,"native");
 require("./import-sidecars.cjs");
-for(const script of ["core/zip","vendor/zipjs-deflate","formats/format-2-models","formats/format-2-closure","project/project-archive"])
+for(const script of ["shared/encoding-crypto/zip","shared/encoding-crypto/vendor/zipjs-deflate","kernel/format2/format-2-models","kernel/format2/format-2-closure","shell/project-io-staging/project-archive"])
   require(path.join(root,"app",script+".js"));
-const F=AtriumFormat2,S=AtriumImportSidecars,Z=AtriumProjectArchive;
+const F=WaffleFormat2,S=WaffleImportSidecars,Z=WaffleProjectArchive;
 const encoder=new TextEncoder();
 function helper(args,input) {
   return execFileSync(process.env.PYTHON||"python3",["-I","-B",...args],{
@@ -44,8 +44,8 @@ async function translatedInput(q) {
   assert.ok(["tracked","copied"].includes(q.storage),"Choose a retention mode.");
   const files=q.files.map(f=>({name:f.name,...(f.path?{path:f.path}:{}),
     bytes:new Uint8Array(f.data?Buffer.from(f.data,"base64"):fs.readFileSync(f.selectedPath))}));
-  const input=AtriumTranslators.import(files,{translator:q.translator});
-  const model=AtriumFormat2Model.fromLegacy(input);
+  const input=WaffleTranslators.import(files,{translator:q.translator});
+  const model=WaffleFormat2Model.fromLegacy(input);
   const entry={scopeId:"validation",names:files.map(file=>file.name),documents:input.model.documents.map(d=>d.id),
     adopted:true,provenance:input.provenance,report:input.report,residuals:model.residuals};
   const originalSelections=new Map(input.provenance.files.map((file,i)=>[file,q.files[i]]));

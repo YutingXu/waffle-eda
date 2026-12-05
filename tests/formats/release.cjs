@@ -1,18 +1,18 @@
 "use strict";
-// Release (app/formats/release.js): package names, pre-flight gates and overrides, versioned packages with
+// Release (app/shell/project-io-staging/release.js): package names, pre-flight gates and overrides, versioned packages with
 // release.json and RELEASE.md, vendor bundles, zip packages, per-variant releases, the input-hash
 // cache, release records and compare, v1 job-set migration, the worker's module list and the
-// Gerber thumbnail renderer (app/formats/release-preview.js, DOM-free part).
+// Gerber thumbnail renderer (app/shell/project-io-staging/release-preview.js, DOM-free part).
 require("../support/utc.cjs");   // package names carry the local date of a fixed instant
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
-  "rigid-flex", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs",
-  "vendor/zipjs-deflate", "odb-eda", "odb", "release-worker-modules", "release", "release-preview", "translator-provenance", "import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const J = AtriumOutputJobs, R = AtriumRelease, date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
+  "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs",
+  "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "release-worker-modules", "release", "release-preview", "translator-provenance", "import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const J = WaffleOutputJobs, R = WaffleRelease, date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
-const project = () => AtriumParts.example();
+const project = () => WaffleParts.example();
 const flawed = () => { const p = project(); p.library.find(d => d.footprint?.name === "SOT-23-5").footprint.shapes.find(s => s.kind === "circle").x = -0.44; return p; };
 const output = (run, pattern) => run.files.find(f => pattern.test(f.name));
 const sha = (run, pattern) => J.sha256(output(run,pattern).data);
@@ -39,9 +39,9 @@ globalThis.__testDone = (async () => {
     assert.equal(R.packageName(p, {}, {date}), "Sensor interface-C-2026-11-19");
     assert.equal(R.packageName(p, {revision: "D"}, {date, variant: "Lite"}), "Sensor interface-D-Lite-2026-11-19");
     assert.deepEqual(R.targets(p, {}), [{ref: undefined, key: "", name: ""}]);
-    const lite = AtriumVariants.create(p, {name: "Lite"});
+    const lite = WaffleVariants.create(p, {name: "Lite"});
     assert.deepEqual(R.targets(p, {}).map(t => t.name), ["Base"], "the active variant: none, so the base design");
-    AtriumVariants.setActive(p, lite.id);
+    WaffleVariants.setActive(p, lite.id);
     assert.deepEqual(R.targets(p, {}).map(t => t.name), ["Lite"]);
     assert.deepEqual(R.targets(p, {variants: "all"}).map(t => t.name), ["Base", "Lite"]);
     assert.deepEqual(R.targets(p, {}, ["lite", "base"]).map(t => t.ref), [lite.id, null]);
@@ -71,7 +71,7 @@ globalThis.__testDone = (async () => {
     assert.deepEqual(b.files.map(f => J.sha256(f.data)), a.files.map(f => J.sha256(f.data)));
     assert.deepEqual(J.run(p, "Zipped", {date}).files.map(f => f.name), ["Sensor interface-1.zip"]);
     // The model accepts a project with v2 sets and release records.
-    assert.ok(Atrium.validate(JSON.parse(JSON.stringify({...p, outputJobs: [m], releases: []}))));
+    assert.ok(Waffle.validate(JSON.parse(JSON.stringify({...p, outputJobs: [m], releases: []}))));
   }
 
   // ---- Vendor packages fill in the board house's layout -----------------------------
@@ -89,11 +89,11 @@ globalThis.__testDone = (async () => {
   {
     const p = flawed(), board = p.documents.find(d => d.kind === "pcb");
     const defs = new Map(p.library.map(d=>[d.id,d]));
-    const initial = AtriumDRC.batch(board,defs);
+    const initial = WaffleDRC.batch(board,defs);
     assert.equal(initial.total,1);
     const type = initial.violations[0].type;
     board.ruleCheckSelection = {batch:[type],online:[type]};
-    assert.equal(AtriumDRC.batch(board,defs).total,0);
+    assert.equal(WaffleDRC.batch(board,defs).total,0);
     const pf = R.preflight(p, "JLCPCB order", {});
     assert.deepEqual(pf.checks.map(c => c.id), ["drc", "erc", "bom", "variants", "placeholders", "git", "outputs"]);
     const st = Object.fromEntries(pf.checks.map(c => [c.id, c.status]));
@@ -183,12 +183,12 @@ globalThis.__testDone = (async () => {
     // A cancelled preview reports its skipped work. A cancelled release cannot publish a package.
     const ac = new AbortController();
     ac.abort();
-    const erc = globalThis.AtriumERC;
+    const erc = globalThis.WaffleERC;
     let cancelled;
     try {
-      globalThis.AtriumERC = {...erc, prepareCalculations() { assert.fail("A cancelled preview must not prepare ERC calculations."); }};
+      globalThis.WaffleERC = {...erc, prepareCalculations() { assert.fail("A cancelled preview must not prepare ERC calculations."); }};
       cancelled = await R.generate(project(), "Everything", {date, signal: ac.signal});
-    } finally { globalThis.AtriumERC = erc; }
+    } finally { globalThis.WaffleERC = erc; }
     assert.equal(cancelled.report.ok, false);
     assert.ok(cancelled.report.outputs.length > 0);
     assert.ok(cancelled.report.outputs.every(o => o.status === "skipped" && /Cancelled/.test(o.message)));
@@ -221,8 +221,8 @@ globalThis.__testDone = (async () => {
       assert.equal(output(run, /\.tgz$/), undefined);
     }
     let labs = false;
-    const prefs = globalThis.AtriumPrefs;
-    globalThis.AtriumPrefs = {get:key => key === "butter.odb" ? labs : prefs?.get(key)};
+    const prefs = globalThis.WafflePrefs;
+    globalThis.WafflePrefs = {get:key => key === "butter.odb" ? labs : prefs?.get(key)};
     try {
       disabled(await preview());
       const enabled = await preview(true);
@@ -240,12 +240,12 @@ globalThis.__testDone = (async () => {
       assert.equal(releasedOn.stats.cached, 1);
       assert.equal(sha(releasedOn, /\.tgz$/), sha(R.releaseSync(p, odb, {...opts, odbEnabled: true}), /\.tgz$/));
       assert.equal(called, false, "the file worker has no ODB++ writer");
-    } finally { globalThis.AtriumPrefs = prefs; }
+    } finally { globalThis.WafflePrefs = prefs; }
 
     const sourced = {name:"Imported board",folder:"",outputs:[{kind:"gerber"},{kind:"kicad"}]};
-    const provenance = [{files:[]}], F = globalThis.AtriumFabOutputs;
+    const provenance = [{files:[]}], F = globalThis.WaffleFabOutputs;
     let received;
-    globalThis.AtriumFabOutputs = {...F, analyse(project, board, options) {
+    globalThis.WaffleFabOutputs = {...F, analyse(project, board, options) {
       received = options.provenance;
       return F.analyse(project, board, options);
     }};
@@ -257,16 +257,16 @@ globalThis.__testDone = (async () => {
       assert.equal(generated.stats.page, 2);
       assert.equal(called, false);
       assert.equal(sha(generated, /\.GTL$/), sha(J.run(p, sourced, {date, provenance}), /\.GTL$/));
-    } finally { globalThis.AtriumFabOutputs = F; }
+    } finally { globalThis.WaffleFabOutputs = F; }
   }
 
   // A cached release of unchanged native geometry must see changed retained drill artwork.
   {
-    const p = Atrium.project("Retained drill drawing"), board = p.documents.find(d => d.kind === "pcb");
+    const p = Waffle.project("Retained drill drawing"), board = p.documents.find(d => d.kind === "pcb");
     board.outline = [[0,0],[20,0],[20,15],[0,15]];
     board.items = [{id:"source-hole",kind:"pad",layer:"Multi",x:5,y:5,w:1,h:1,shape:"circle",drill:.6,plated:false}];
     board.sourceDrillDrawing = {tools:[0,1].map(mark => ({mark,diameter:.6,slot:0,plated:false,hits:1}))};
-    const panel = AtriumPanel.create(p,{board:board.id,rows:1,cols:1,separation:"vscore",
+    const panel = WafflePanel.create(p,{board:board.id,rows:1,cols:1,separation:"vscore",
       rails:{top:false,bottom:false},fiducials:{enabled:false},tooling:{enabled:false}});
     p.documents.push(panel);
     const set = {name:"Panel films",panel:panel.id,outputs:[{kind:"gerber",options:{readme:false}}]};
@@ -293,15 +293,15 @@ globalThis.__testDone = (async () => {
     assert.equal((await generate(ordinary)).stats.cached,1,"empty provenance keeps the ordinary output cache");
 
     const restoreWorker = require("../support/import-worker.cjs")({client:true});
-    const {document,AtriumNavHost,AtriumImportReports} = globalThis;
+    const {document,WaffleNavHost,WaffleImportReports} = globalThis;
     let hasIndexes = false, loaded = [], reads = 0;
     try {
       const folder = {hasImportIndexes:() => hasIndexes, async ensureImportReports() {
         if (hasIndexes) { loaded = provenance; reads++; }
       }};
       globalThis.document = {baseURI:"file:///application/index.html"};
-      globalThis.AtriumNavHost = {project:() => p,folderProject:() => folder};
-      globalThis.AtriumImportReports = {provenance:() => loaded};
+      globalThis.WaffleNavHost = {project:() => p,folderProject:() => folder};
+      globalThis.WaffleImportReports = {provenance:() => loaded};
       const opts = {date,provenance:[],cache:R.createCache()};
       assert.equal((await generate(opts)).stats.worker,1,"the folder runs through the translator client");
       assert.equal((await generate(opts)).stats.cached,1,"a folder without retained sources still uses the cache");
@@ -316,7 +316,7 @@ globalThis.__testDone = (async () => {
       await R.generate(p,unrelated,opts);
       assert.equal((await R.generate(p,unrelated,opts)).stats.cached,1,"an output that does not use retained sources still uses the cache");
     } finally {
-      Object.assign(globalThis,{document,AtriumNavHost,AtriumImportReports});
+      Object.assign(globalThis,{document,WaffleNavHost,WaffleImportReports});
       restoreWorker();
     }
   }
@@ -324,7 +324,7 @@ globalThis.__testDone = (async () => {
   // ---- Preview keys sign only the output's inputs, and include the effective selection --
   {
     const p = project(), board = p.documents.find(d => d.kind === "pcb"), sheet = p.documents.find(d => d.kind === "schematic");
-    const other = Atrium.clone(board);
+    const other = Waffle.clone(board);
     other.id = "other-board";
     for (const item of other.items) if (item.kind === "part") item.value = "Secondary placement";
     p.documents.push(other);
@@ -333,7 +333,7 @@ globalThis.__testDone = (async () => {
     const a = await R.generate(p,job(board),{date,cache}), b = await R.generate(p,job(other),{date,cache});
     assert.notEqual(sha(a,/BOM\.csv$/),sha(b,/BOM\.csv$/),"same board names do not identify the BOM");
     assert.match(text(output(b,/BOM\.csv$/).data),/Secondary placement/);
-    const panel = AtriumPanel.create(p,{board:board.id,rows:1,cols:2,spacing:3,cells:{"0,1":{board:other.id}}});
+    const panel = WafflePanel.create(p,{board:board.id,rows:1,cols:2,spacing:3,cells:{"0,1":{board:other.id}}});
     p.documents.push(panel);
     const panelJob = outputJob("gerber",{readme:false},{panel:panel.id});
     const oldPanel = await R.generate(p,panelJob,{date,cache});
@@ -366,12 +366,12 @@ globalThis.__testDone = (async () => {
   // ---- A pinned variant is part of every assembly and ODB++ cache entry --
   {
     const p = project(), pnp = p.documents.find(d => d.kind === "pcb").items.find(i => i.kind === "part" && i.ref === "R1");
-    const lite = AtriumVariants.create(p,{name:"Lite"});
-    AtriumVariants.setParts(p,lite.id,[pnp.link || pnp.id],{fitted:false});
+    const lite = WaffleVariants.create(p,{name:"Lite"});
+    WaffleVariants.setParts(p,lite.id,[pnp.link || pnp.id],{fitted:false});
     const set = {name:"Pinned variants",folder:"",outputs:[null,lite.id].flatMap((variant,i) =>
       ["pnp","assembly","odb"].map(kind => ({id:kind+"-"+i,kind,folder:i ? "Lite" : "Base",options:{variant}})))};
-    const prefs = globalThis.AtriumPrefs, cache = R.createCache(), opts = {date,cache,force:true};
-    globalThis.AtriumPrefs = {get:k => k === "butter.odb" ? true : prefs?.get(k)};
+    const prefs = globalThis.WafflePrefs, cache = R.createCache(), opts = {date,cache,force:true};
+    globalThis.WafflePrefs = {get:k => k === "butter.odb" ? true : prefs?.get(k)};
     try {
       const pair = await R.generate(p,set,opts);
       assert.match(text(output(pair,/Base\/Pick Place/).data),/"R1"/);
@@ -387,14 +387,14 @@ globalThis.__testDone = (async () => {
       }
       const sync = R.releaseSync(p,set,opts);
       assert.deepEqual(sync.files.map(f => [f.name,J.sha256(f.data)]),released.files.map(f => [f.name,J.sha256(f.data)]));
-    } finally { globalThis.AtriumPrefs = prefs; }
+    } finally { globalThis.WafflePrefs = prefs; }
   }
 
   // ---- Writes during an asynchronous output cannot enter the release cache --
   {
-    const p = project(), cache = R.createCache(), previous = globalThis.AtriumNavHost;
+    const p = project(), cache = R.createCache(), previous = globalThis.WaffleNavHost;
     let stamp = 0;
-    globalThis.AtriumNavHost = {project:()=>p,authoredRevision:()=>stamp};
+    globalThis.WaffleNavHost = {project:()=>p,authoredRevision:()=>stamp};
     try {
       const set = {name:"Guarded output",outputs:[{kind:"pnp"}]};
       const worker = {for:() => ({async run() {
@@ -403,7 +403,7 @@ globalThis.__testDone = (async () => {
       }, stop() { assert.fail("Release must leave the supplied worker running."); }})};
       await assert.rejects(R.generate(p,set,{date,cache,worker}),/design changed/);
       assert.equal(cache.size,0);
-    } finally { globalThis.AtriumNavHost = previous; }
+    } finally { globalThis.WaffleNavHost = previous; }
   }
 
   // Derived repours can advance the view revision. Authored edits or replacement
@@ -411,10 +411,10 @@ globalThis.__testDone = (async () => {
   {
     const {parseGerber} = require("./gerber-compare.cjs");
     const set = {name:"While settling",folder:"{rev}",outputs:[{kind:"gerber",options:{profileOnly:true,origin:"absolute"}}]};
-    const host = globalThis.AtriumNavHost, pour = globalThis.AtriumPolygonPour;
+    const host = globalThis.WaffleNavHost, pour = globalThis.WafflePolygonPour;
     let active, view = 0, authored = 0, settled, starts;
-    globalThis.AtriumNavHost = {project:() => active, authoredRevision:() => authored, revision:() => view};
-    globalThis.AtriumPolygonPour = {...pour, settle:() => new Promise(resolve => { settled = resolve; })};
+    globalThis.WaffleNavHost = {project:() => active, authoredRevision:() => authored, revision:() => view};
+    globalThis.WafflePolygonPour = {...pour, settle:() => new Promise(resolve => { settled = resolve; })};
     const verify = (result, revision, extent) => {
       assert.equal((result.report || result.record).revision,revision);
       const file = output(result,/\.GM1$/);
@@ -424,7 +424,7 @@ globalThis.__testDone = (async () => {
     };
     try {
       for (const run of [R.generate,R.release]) {
-        const p = Atrium.project("Synthetic proof");
+        const p = Waffle.project("Synthetic proof");
         const board = p.documents.find(d => d.kind === "pcb");
         board.outline = [[-2,-1],[21,-1],[21,22],[-2,22]];
         p.revision = "early"; active = p; starts = 0;
@@ -460,13 +460,13 @@ globalThis.__testDone = (async () => {
 
         cache.clear(); starts = 0;
         const stale = run(p,set,opts);
-        active = Atrium.project("Replacement");
+        active = Waffle.project("Replacement");
         settled();
         await assert.rejects(stale,/design changed/);
         assert.equal(starts,0);
         assert.equal(cache.size,0);
       }
-      globalThis.AtriumPolygonPour = {...pour, settle(_board, _defs, {signal}) {
+      globalThis.WafflePolygonPour = {...pour, settle(_board, _defs, {signal}) {
         return new Promise((_resolve, reject) => signal.addEventListener("abort",
           () => reject(Object.assign(Error("Cancelled."), {name:"AbortError"})), {once:true}));
       }};
@@ -478,14 +478,14 @@ globalThis.__testDone = (async () => {
         await assert.rejects(pending,{name:"AbortError",message:"Cancelled."});
         assert.equal(cache.size,0);
       }
-    } finally { globalThis.AtriumNavHost = host; globalThis.AtriumPolygonPour = pour; }
+    } finally { globalThis.WaffleNavHost = host; globalThis.WafflePolygonPour = pour; }
   }
 
   // ---- Per-variant release: one package per variant ---------------------------------
   {
-    const p = project(), lite = AtriumVariants.create(p, {name: "Lite"});
+    const p = project(), lite = WaffleVariants.create(p, {name: "Lite"});
     const r1 = p.documents.find(d => d.kind === "schematic").items.find(i => i.kind === "part" && /^R/.test(i.ref));
-    AtriumVariants.setParts(p, lite.id, [r1.link || r1.id], {fitted: false});
+    WaffleVariants.setParts(p, lite.id, [r1.link || r1.id], {fitted: false});
     const cache = R.createCache();
     const out = await R.release(p, {name: "Assy", outputs: [{kind: "gerber"}, {kind: "bom", options: {format: "csv"}}, {kind: "pnp"}]}, {date, variants: "all", cache});
     assert.deepEqual(out.packages.map(x => x.name), ["Sensor interface-1-Base-2026-11-19", "Sensor interface-1-Lite-2026-11-19"]);
@@ -544,23 +544,23 @@ globalThis.__testDone = (async () => {
 
   // ---- The Release client and worker share one ordered module inventory ------------
   {
-    assert.equal(R.WORKER_GLOBALS, globalThis.AtriumReleaseWorkerModules);
-    const workerDir = path.dirname(require.resolve("../../app/workers/release-worker.js"));
+    assert.equal(R.WORKER_GLOBALS, globalThis.WaffleReleaseWorkerModules);
+    const workerDir = path.dirname(require.resolve("../../app/packages/fab-outputs/release-worker.js"));
     const manifest = new Map(R.WORKER_GLOBALS);
     assert.equal(manifest.size, R.WORKER_GLOBALS.length);
     assert.equal(new Set(manifest.values()).size, manifest.size);
-    assert.equal(manifest.get("AtriumFabPresetsJLCPCB"), "../fab-presets/jlcpcb.js");
-    const profiles = [...manifest.keys()].filter(name => /^AtriumFabPresets/.test(name) || name === "AtriumFabProfiles");
-    assert.deepEqual(profiles, ["AtriumFabPresets", "AtriumFabPresetsJLCPCB", "AtriumFabProfiles"]);
+    assert.equal(manifest.get("WaffleFabPresetsJLCPCB"), "./presets/jlcpcb.js");
+    const profiles = [...manifest.keys()].filter(name => /^WaffleFabPresets/.test(name) || name === "WaffleFabProfiles");
+    assert.deepEqual(profiles, ["WaffleFabPresets", "WaffleFabPresetsJLCPCB", "WaffleFabProfiles"]);
     for (const [, f] of R.WORKER_GLOBALS) assert.ok(fs.existsSync(path.resolve(workerDir, f)), f);
   }
 
   // ---- The DFM gate uses the selected Gerber outputs' mask openings ------------------
   {
-    require("../../app/pcb/viastack.js");
-    require("../../app/checks/dfm.js");
+    require("../../app/packages/pcb-stackup/viastack.js");
+    require("../../app/packages/dfm-dfa/dfm.js");
     const {parseGerber} = require("./gerber-compare.cjs");
-    const p = Atrium.project("Mask policy"), board = Atrium.sheet("pcb", "Board");
+    const p = Waffle.project("Mask policy"), board = Waffle.sheet("pcb", "Board");
     board.fabPreset = {id: "jlcpcb-2l"};
     board.outline = [[0, 0], [26, 0], [26, 24], [0, 24]];
     const via = {id:"via", kind:"via", layer:"Multi", fromLayer:"Top", toLayer:"Bottom", x:8, y:10,
@@ -575,7 +575,7 @@ globalThis.__testDone = (async () => {
     const job = (...outputs) => ({name:"Mask jobs", board:board.id, folder:"", outputs,
       gates:{drc:false, erc:false, bom:false, variants:false, placeholders:false, git:false}});
     const gateOf = set => R.preflight(p, set).checks.find(row => row.id === "dfm");
-    const standalone = () => AtriumDFM.headless({document_id:board.id, checks:["silkPad"]}, {project:() => p}).issues;
+    const standalone = () => WaffleDFM.headless({document_id:board.id, checks:["silkPad"]}, {project:() => p}).issues;
     const readFilm = (release, ext) => parseGerber(text(output(release, new RegExp("\\." + ext + "$")).data));
     const small = film("Small", .03), large = film("Large", .26);
     assert.equal(gateOf(job(small)).status, "pass");
@@ -612,8 +612,8 @@ globalThis.__testDone = (async () => {
     delete via.ipc4761;
     delete via.ipcSides;
     for (const silk of board.items.slice(1)) for (const point of silk.points) point[1] = 10;
-    const scope = (kind, value) => AtriumDesignQueryRecord.selector(kind, value);
-    AtriumRules.store(board, p, AtriumRules.normalize({list:[
+    const scope = (kind, value) => WaffleDesignQueryRecord.selector(kind, value);
+    WaffleRules.store(board, p, WaffleRules.normalize({list:[
       {id:"top", type:"solderMask", name:"Top tent", enabled:true, priority:1, scope:scope("layer", "Top"), expansion:.04, tentTop:true},
       {id:"fallback", type:"solderMask", name:"Open fallback", enabled:true, priority:2, scope:scope("all"), expansion:.02, tentBottom:false}
     ]}));
@@ -629,7 +629,7 @@ globalThis.__testDone = (async () => {
 
     // The two faces of a through pad use their own applicable rules too.
     board.items[0] = {id:"pad", kind:"pad", number:"1", layer:"Multi", shape:"round", x:8, y:10, w:1, h:1, drill:.4, net:"SIG"};
-    AtriumRules.store(board, p, AtriumRules.normalize({list:[
+    WaffleRules.store(board, p, WaffleRules.normalize({list:[
       {id:"top", type:"solderMask", name:"Top expansion", enabled:true, priority:1, scope:scope("layer", "Top"), expansion:.05},
       {id:"bottom", type:"solderMask", name:"Bottom expansion", enabled:true, priority:2, scope:scope("layer", "Bottom"), expansion:.20}
     ]}));
@@ -649,13 +649,13 @@ globalThis.__testDone = (async () => {
     assert.equal(gateOf(job(film("Smaller corner", .1))).status, "pass");
 
     // A rotated secondary board contributes Gerber artwork and targets its own document.
-    const primary = Atrium.sheet("pcb", "Primary");
+    const primary = Waffle.sheet("pcb", "Primary");
     primary.outline = board.outline;
     primary.fabPreset = board.fabPreset;
     p.documents.unshift(primary);
     board.items = [via, {id:"secondary-legend", kind:"graphic", width:.16, layer:"Silk", points:[[7.3, 10.62], [8.7, 10.62]]}];
     via.tent = {top:false, bottom:true};
-    const panel = AtriumPanel.create(p, {board:primary.id, rows:1, cols:2, alternate:"cols", separation:"vscore", cells:{"0,1":{board:board.id}}});
+    const panel = WafflePanel.create(p, {board:primary.id, rows:1, cols:2, alternate:"cols", separation:"vscore", cells:{"0,1":{board:board.id}}});
     p.documents.push(panel);
     const panelJob = output => ({...job(output), board:undefined, panel:panel.id});
     const secondary = gateOf(panelJob(large)).items;
@@ -666,11 +666,11 @@ globalThis.__testDone = (async () => {
   // ---- Gerber thumbnail (DOM-free part of release-preview.js) ------------------------
   {
     const out = J.run(project(), {name: "G", folder: "", outputs: [{kind: "gerber"}]}, {date});
-    const gtl = text(out.files.find(f => /\.GTL$/.test(f.name)).data), svg = AtriumReleasePreview.gerberSVG(gtl);
+    const gtl = text(out.files.find(f => /\.GTL$/.test(f.name)).data), svg = WaffleReleasePreview.gerberSVG(gtl);
     assert.match(svg, /^<svg [^>]*viewBox="[-\d. ]+"/); assert.ok((svg.match(/<(path|circle|rect)/g) || []).length >= 10, "draws the pads and tracks, not just one shape");
     assert.ok(!/[<>"']\s*on\w+=|<script/i.test(svg), "no script in the thumbnail");
-    assert.equal(AtriumReleasePreview.gerberSVG("not gerber"), "");
-    const rows = AtriumReleasePreview.csvRows('a,"b,c",d\r\n1,"2 ""x""",3\r\n', 5);
+    assert.equal(WaffleReleasePreview.gerberSVG("not gerber"), "");
+    const rows = WaffleReleasePreview.csvRows('a,"b,c",d\r\n1,"2 ""x""",3\r\n', 5);
     assert.deepEqual(rows, [["a", "b,c", "d"], ["1", '2 "x"', "3"]]);
   }
   console.log("PASS release: names, migration, vendor bundles, pre-flight + overrides, manifest, zip, cache, variants, compare, worker list, thumbnails");

@@ -12,28 +12,28 @@ async function walk(browser, profile, shots) {
   const shot = (page, name, locator = ".panel-macros") => H.shot(page, shots && path.join(shots, profile.name), name, locator);
   const {page, errors} = await H.openDemo(browser, profile, []);
   const panel = page.locator(".panel-macros");
-  const widths = ids => page.evaluate(ids => ids.map(id => AtriumNavHost.doc().items.find(i => i.id === id).width), ids);
+  const widths = ids => page.evaluate(ids => ids.map(id => WaffleNavHost.doc().items.find(i => i.id === id).width), ids);
   try {
-    // AtriumIntelUI is already loaded for the graduated Links feature; Macros stays off until its flag.
-    assert.equal(await page.evaluate(() => !!document.querySelector(".intel-recording") || !!AtriumKeymap.command("assist.macros")), false);
-    await page.evaluate(async () => { AtriumPrefs.set("butter.macros", true); await AtriumLazy.need("AtriumButterEditor"); });
-    await page.waitForFunction(() => AtriumKeymap.command("assist.macros"));
-    await page.evaluate(() => AtriumKeymap.command("assist.macros").run());
+    // WaffleIntelUI is already loaded for the graduated Links feature; Macros stays off until its flag.
+    assert.equal(await page.evaluate(() => !!document.querySelector(".intel-recording") || !!WaffleKeymap.command("assist.macros")), false);
+    await page.evaluate(async () => { WafflePrefs.set("butter.macros", true); await WaffleLazy.need("WaffleButterEditor"); });
+    await page.waitForFunction(() => WaffleKeymap.command("assist.macros"));
+    await page.evaluate(() => WaffleKeymap.command("assist.macros").run());
     await panel.locator(".ui-empty", {hasText:"No macros yet"}).waitFor();
     await shot(page, "1-empty");
 
     // Record a width change; the status bar shows the count, then capacity.
     await panel.locator(".pane-heading").getByRole("button", {name:"Record"}).click();
     await page.locator(".intel-recording", {hasText:"Recording · 0 steps"}).waitFor();
-    const tracks = await page.evaluate(() => AtriumNavHost.doc().items.filter(i => i.kind === "track" && !i.locked).slice(0, 2).map(i => ({id:i.id, width:i.width})));
+    const tracks = await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "track" && !i.locked).slice(0, 2).map(i => ({id:i.id, width:i.width})));
     const ids = tracks.map(t => t.id);
-    await page.evaluate(id => { AtriumDock.reveal("properties"); AtriumNavHost.select([id], id); }, ids[0]);
+    await page.evaluate(id => { WaffleDock.reveal("properties"); WaffleNavHost.select([id], id); }, ids[0]);
     const width = page.locator("#inspector").getByLabel(/^Width \(/).first();
     await width.fill("0.63 mm");
     await width.press("Enter");
     await page.locator(".intel-recording", {hasText:"Recording · 1 step"}).waitFor();
     await shot(page, "2-recording", ".statusbar");
-    await page.evaluate(() => AtriumIntelUI.showRecording({status:"recording", count:64, full:true}));
+    await page.evaluate(() => WaffleIntelUI.showRecording({status:"recording", count:64, full:true}));
     await shot(page, "3-recording-full", ".statusbar");
     await page.locator(".intel-recording").getByRole("button", {name:"Stop"}).click();
     await panel.locator(".ui-section", {hasText:"New macro"}).waitFor();
@@ -60,20 +60,20 @@ async function walk(browser, profile, shots) {
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).waitFor();
 
     // An alias conflict on a second macro, and a macro whose command is off.
-    await page.evaluate(() => AtriumMacrosUI.edit({format:"waffle-macro", version:1, name:"Also widen", alias:"widen", parameters:[],
+    await page.evaluate(() => WaffleMacrosUI.edit({format:"waffle-macro", version:1, name:"Also widen", alias:"widen", parameters:[],
       steps:[{command:"butter.macros.set-track-width", args:{width:0.4}}]}, {draft:true}));
     await panel.getByRole("button", {name:"Save macro"}).click();
     await panel.locator(".ui-notice", {hasText:"Alias in use"}).waitFor();
     await shot(page, "7-alias-conflict");
     await panel.getByRole("button", {name:"Cancel"}).click();
-    await page.evaluate(() => AtriumButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, name:"Select thin tracks",
+    await page.evaluate(() => WaffleButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, name:"Select thin tracks",
       alias:"thin", steps:[{command:"butter.query.search", args:{source:"track where width < 0.2 mm"}, select:true}]}}));
-    await page.evaluate(() => AtriumMacrosUI.render());
+    await page.evaluate(() => WaffleMacrosUI.render());
     await panel.locator(".ui-row[data-state=broken]", {hasText:"Select thin tracks"}).waitFor();
     await shot(page, "8-catalogue");
 
     // Replay: steps and before/after in the shared review, applied as one Undo step.
-    await page.evaluate(ids => AtriumNavHost.select(ids, ids[0]), ids);
+    await page.evaluate(ids => WaffleNavHost.select(ids, ids[0]), ids);
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).hover();
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).getByRole("button", {name:"Run…"}).click();
     let dialog = page.locator("dialog[open].intel-review-dialog");
@@ -88,7 +88,7 @@ async function walk(browser, profile, shots) {
     assert.deepEqual(await widths(ids), [0.63, tracks[1].width]);
 
     // Stopped: nothing selected, so the step fails and nothing changes.
-    await page.evaluate(() => AtriumNavHost.select([]));
+    await page.evaluate(() => WaffleNavHost.select([]));
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).hover();
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).getByRole("button", {name:"Run…"}).click();
     dialog = page.locator("dialog[open].intel-review-dialog");
@@ -97,12 +97,12 @@ async function walk(browser, profile, shots) {
     await dialog.getByRole("button", {name:"Cancel"}).click();
 
     // A stale preview: the design changes before Apply.
-    await page.evaluate(ids => AtriumNavHost.select(ids, ids[0]), ids);
+    await page.evaluate(ids => WaffleNavHost.select(ids, ids[0]), ids);
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).hover();
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).getByRole("button", {name:"Run…"}).click();
     dialog = page.locator("dialog[open].intel-review-dialog");
     await dialog.waitFor();
-    await page.evaluate(id => { const h = AtriumNavHost; h.edit(() => { h.doc().items.find(i => i.id === id).width = 0.7; }, "Nudge"); }, ids[1]);
+    await page.evaluate(id => { const h = WaffleNavHost; h.edit(() => { h.doc().items.find(i => i.id === id).width = 0.7; }, "Nudge"); }, ids[1]);
     await dialog.getByRole("button", {name:/^Apply/}).click();
     await dialog.locator(".ui-notice", {hasText:"Out of date"}).waitFor();
     await shot(page, "12-stale", "dialog[open].intel-review-dialog");
@@ -136,8 +136,8 @@ async function walk(browser, profile, shots) {
     await panel.locator(".ui-badge", {hasText:"Imported"}).waitFor();
     await shot(page, "15-imported");
 
-    await page.evaluate(() => AtriumPrefs.set("butter.macros", false));
-    await page.waitForFunction(() => !document.querySelector(".panel-macros") && !AtriumKeymap.command("assist.macros"));
+    await page.evaluate(() => WafflePrefs.set("butter.macros", false));
+    await page.waitForFunction(() => !document.querySelector(".panel-macros") && !WaffleKeymap.command("assist.macros"));
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }

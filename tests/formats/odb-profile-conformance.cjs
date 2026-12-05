@@ -4,7 +4,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const {synthetic} = require("./odb-output.cjs");
 const {bboxOf,holeShapes,parseExcellon,parseGerber,rasterize} = require("./gerber-compare.cjs");
 const R = require("../support/odb-read.cjs");
-const {AtriumODB:ODB,AtriumBoardShape:S,AtriumFabOutputs:F,AtriumPanel:P} = globalThis;
+const {WaffleODB:ODB,WaffleBoardShape:S,WaffleFabOutputs:F,WafflePanel:P} = globalThis;
 const date = "2000-01-01T00:30:00Z", options = {date,origin:"absolute"};
 const film = (files,ext) => parseGerber(files.find(file => file.name.endsWith("." + ext)).content);
 const exact = (actual,reference,message) => {

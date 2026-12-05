@@ -1,5 +1,5 @@
 "use strict";
-// Interactive Bus Routing (app/pcb/bus-route.js) on a DDR4-style board (tests/pcb/ddr-board.js): bus discovery and ordering,
+// Interactive Bus Routing (app/packages/pcb-routing/bus-route.js) on a DDR4-style board (tests/pcb/ddr-board.js): bus discovery and ordering,
 // parallel spacing, diff pairs kept coupled, walkaround and group push, via arrays, arcs, neck-down, live length
 // readout, finishing into the destination pads with pin swaps, tune-to-tolerance, and DRC 0. Geometry is checked
 // independently of the router (segment distances computed here).
@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const {pointSeg, segSeg} = require("../support/segment-distance.cjs");
 for (const m of ["model", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "rules", "connectivity", "stackup", "query", "length-tuning", "topology", "router", "pin-swap", "multi-route", "bus-route"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./ddr-board.js");
-const B = AtriumBusRoute, R = AtriumRouter;
+const B = WaffleBusRoute, R = WaffleRouter;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
 
@@ -17,11 +17,11 @@ const plen = p => { let s = 0; for (let i = 1; i < p.length; i++) s += Math.hypo
 const clone = b => JSON.parse(JSON.stringify(b));
 function applyAll(board, plan) {
   for (const sw of plan.swaps || []) { const p = board.items.find(i => i.id === sw.partId); for (const [a, b] of sw.pairs) { const x = p.pinNets[a]; p.pinNets[a] = p.pinNets[b]; p.pinNets[b] = x; } }
-  R.apply(board, plan); AtriumLength.invalidate?.(board); R.invalidate(board);
+  R.apply(board, plan); WaffleLength.invalidate?.(board); R.invalidate(board);
   return board;
 }
 function drc(board, defs, nets) {
-  const out = AtriumRules.drc(board, defs, board.rules, {});
+  const out = WaffleRules.drc(board, defs, board.rules, {});
   return out.violations.filter(v => v.type !== "unrouted" || nets.includes(v.net));
 }
 // Every pair of bus tracks on the same layer and different nets keeps the clearance (0.1).
@@ -293,7 +293,7 @@ test("full byte lane: push, two via arrays, finish with swaps, tune; then the AD
   assert.deepEqual(fb.steps.filter(x => x.visited).map(x => [x.visited, x.next]), [["U2", "U3"]]);
   applyAll(b, fb.plan);
   for (const n of ADDR) {
-    const t = AtriumTopology.analyze(b, defs, n);
+    const t = WaffleTopology.analyze(b, defs, n);
     assert.equal(t.shape, "chain", n);
     assert.deepEqual(t.loads.map(l => l.ref), ["U2", "U3"], n + " load order");
     for (const l of t.loads) assert.ok(l.stub <= 0.5, n + " stub at " + l.ref + ": " + l.stub);
@@ -327,7 +327,7 @@ test("re-route bus: after U2 moves, the bus is routed again from its pads' new p
   const out = B.reroutePlan(b, defs, rec);
   assert.equal(out.r.done, true);
   assert.equal(out.remove.length, plan.add.length);
-  R.apply(b, {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify}); R.invalidate(b); AtriumLength.invalidate?.(b);
+  R.apply(b, {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify}); R.invalidate(b); WaffleLength.invalidate?.(b);
   assert.deepEqual(drc(b, defs, BYTE).filter(x => x.type !== "matchedLengths").map(x => x.type + " " + (x.net || "")), []);
 });
 
@@ -451,7 +451,7 @@ test("H3: switchLayer in any/arc modes, next-layer clearances, allowsLayer enfor
   const bDeny = clone(board);
   const rl = bDeny.rules.list.find(r => r.type === "routingLayers");
   if (rl) rl.excluded = ["Bottom"];
-  else bDeny.rules.list.unshift({id: "rl1", type: "routingLayers", name: "NoBottom", enabled: true, priority: 0, scope: AtriumDesignQueryRecord.selector("all"), excluded: ["Bottom"]});
+  else bDeny.rules.list.unshift({id: "rl1", type: "routingLayers", name: "NoBottom", enabled: true, priority: 0, scope: WaffleDesignQueryRecord.selector("all"), excluded: ["Bottom"]});
   assert.throws(() => B.begin(bDeny, defs, {nets: sub, near: [18, 25], layer: "Bottom"}), /not allowed for routing/i);
   const sd = B.begin(bDeny, defs, {nets: sub, near: [18, 25], layer: "Top"});
   sd.move([24, 24.6]);
@@ -462,7 +462,7 @@ test("H3: switchLayer in any/arc modes, next-layer clearances, allowsLayer enfor
 
   // 3. Wider clearance on next layer (Bottom = 0.25 vs Top = 0.1) respected by via array.
   const bClr = clone(board);
-  bClr.rules.list.unshift({id: "botclr", type: "clearance", name: "BotClr", enabled: true, priority: 0, scope: AtriumDesignQueryRecord.selector("layer", "Bottom"), gap: 0.25});
+  bClr.rules.list.unshift({id: "botclr", type: "clearance", name: "BotClr", enabled: true, priority: 0, scope: WaffleDesignQueryRecord.selector("layer", "Bottom"), gap: 0.25});
   const sc = B.begin(bClr, defs, {nets: sub, near: [18, 25], layer: "Top"});
   sc.move([24, 24.6]); sc.click();
   const vc = sc.switchLayer("Bottom");
@@ -477,7 +477,7 @@ test("H3: switchLayer in any/arc modes, next-layer clearances, allowsLayer enfor
   // 4. HDI microvia span: refused when part.extra violates viaStyle rules, succeeds and emits all stacked microvia parts when legal.
   require(require("../support/app-source-paths.cjs").appFile("viastack.js"));
   const bHdi = clone(board);
-  bHdi.stackup = AtriumStackup.build(["Signal", "Signal", "Signal", "Signal", "Signal", "Signal"]);
+  bHdi.stackup = WaffleStackup.build(["Signal", "Signal", "Signal", "Signal", "Signal", "Signal"]);
   bHdi.hdi = {top: 2, bottom: 2, skip: false, microvia: {diameter: 0.25, drill: 0.1, ipc4761: "VII"}};
   const shBad = B.begin(bHdi, defs, {nets: sub, near: [18, 25], layer: "Top"});
   shBad.move([24, 24.6]); shBad.click();
@@ -530,7 +530,7 @@ test("H4: collinear stop cut-back and 45arc multi-click preserve anchored copper
 test("H5: tuneGroup, route({tune:true}) and hopTargets preserve project rules and check explicit hop targets", () => {
   const {board, defs, BYTE, ADDR} = makeAtriumDDRBoard();
   const project = {documents: [board], library: [...defs.values()]};
-  const set = board.rules; delete board.rules; AtriumRules.store(board, project, set);
+  const set = board.rules; delete board.rules; WaffleRules.store(board, project, set);
   const r = B.route(board, defs, {nets: BYTE, from: [18, 25], layer: "Top", waypoints: [[26, 24.6], [40, 24.6]], finish: {to: [43, 25]}, tune: true, project});
   assert.equal(r.ok, true, JSON.stringify(r.tune));
   assert.equal(r.tune.ok, true);
@@ -552,7 +552,7 @@ test("M1-M9 & L fixes: updateRecord, toggleNeck before click, switchLayer rollba
 
   // M1: updateRecord & reroutePlan with project-only rules.
   const bProj = clone(board), proj = {documents: [bProj], library: [...defs.values()]};
-  { const set = bProj.rules; delete bProj.rules; AtriumRules.store(bProj, proj, set); }
+  { const set = bProj.rules; delete bProj.rules; WaffleRules.store(bProj, proj, set); }
   const s1 = B.begin(bProj, defs, {nets: BYTE, near: [18, 25], layer: "Top", project: proj});
   s1.move([26, 24.6]); s1.click(); s1.move([40, 24.6]); s1.click();
   assert.equal(s1.complete([43, 25]).done, true);
@@ -740,7 +740,7 @@ test("Wave 2B: pairsOf rejects STOP/STON & CAP/CAN, typed via-via clearance, swi
 
   // 5. traceConnectedSourceParts respects non-overlapping blind vias (Top..Inner 1 vs Inner 2..Bottom at same XY).
   const bBlind = clone(board);
-  bBlind.stackup = AtriumStackup.build(["Signal", "Signal", "Signal", "Signal"]);
+  bBlind.stackup = WaffleStackup.build(["Signal", "Signal", "Signal", "Signal"]);
   const u1Pads = B.membersNear(bBlind, defs, sub, [18, 25]);
   const u2Pads = B.membersNear(bBlind, defs, sub, [43, 25]);
   const startMembers = [];
@@ -778,6 +778,68 @@ test("Wave 2B: pairsOf rejects STOP/STON & CAP/CAN, typed via-via clearance, swi
   assert.ok(p95 <= 16, "45arc blocked multi-leg move p95 " + p95.toFixed(2) + " ms <= 16 ms");
 });
 
+test("staggered HDI bus routing: resolves staggered microvias, Inner 1 bridge tracks, preview, and full DRC", () => {
+  for (const m of ["viastack", "hdi"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const p = Waffle.project("BusHDI", []);
+  const board = p.documents.find(d => d.kind === "pcb");
+  board.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  const stack = WaffleStackup.preset("8");
+  let dk = 0;
+  for (const l of stack.layers) if (l.type === "Dielectric") { dk++; if (dk <= 2 || dk >= 6) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  board.stackup = {version: 1, layers: stack.layers, drillPairs: []};
+  WaffleHDI.apply(board, new Map(), {config: {top: 2, bottom: 2, stacking: "staggered", microvia: {diameter: .25, drill: .1, ipc4761: "VII"}}}, p);
+  const nets = ["D0", "D1", "D2"];
+  nets.forEach((net, i) => {
+    board.items.push(
+      {id: "s" + i, kind: "pad", x: 5, y: 14 + i * 0.8, w: .4, h: .4, shape: "round", layer: "Top", net},
+      {id: "e" + i, kind: "pad", x: 25, y: 14 + i * 0.8, w: .4, h: .4, shape: "round", layer: "Inner 2", net}
+    );
+  });
+  for (const viaPattern of ["inline", "staggered"]) {
+    const s = B.begin(board, new Map(), {nets, near: [5, 14.8], layer: "Top", viaPattern, project: p});
+    s.move([12, 14.8]); s.click();
+    const sw = s.switchLayer("Inner 2");
+    assert.ok(sw.ok, viaPattern + ": " + sw.message);
+    const preview = s.move([20, 14.8]);
+    assert.equal(preview.vias.length, 6, viaPattern + " preview expands all staggered parts");
+    assert.ok(preview.preview.some(t => t.layer === "Inner 1"), viaPattern + " preview includes Inner 1 bridge tracks");
+    s.click();
+    const done = s.complete([25, 14.8]);
+    assert.ok(done.ok, viaPattern + " complete: " + done.message);
+    const plan = s.commit();
+    const vias = plan.add.filter(i => i.kind === "via");
+    const bridges = plan.add.filter(i => i.kind === "track" && i.layer === "Inner 1");
+    assert.equal(vias.length, 6);
+    assert.equal(bridges.length, 3);
+    assert.ok(vias.every(v => v.microvia && v.diameter === .25 && v.drill === .1));
+    for (const net of nets) {
+      const nv = vias.filter(v => v.net === net);
+      assert.equal(nv.length, 2);
+      assert.ok(Math.hypot(nv[1].x - nv[0].x, nv[1].y - nv[0].y) >= 0.354 - 1e-6);
+      const nb = bridges.find(b => b.net === net);
+      assert.ok(nb && Math.hypot(nb.points[0][0] - nv[0].x, nb.points[0][1] - nv[0].y) < 1e-6 && Math.hypot(nb.points[1][0] - nv[1].x, nb.points[1][1] - nv[1].y) < 1e-6);
+    }
+    const after = {...board, items: [...board.items, ...plan.add]};
+    const res = WaffleRules.drc(after, new Map(), WaffleRules.effective(after, p), {project: p, types: ["layerPairs", "hdiVias", "holeToHole", "clearance", "viaStyle", "annularRing"]});
+    assert.deepEqual(res.violations, [], viaPattern + " DRC: " + JSON.stringify(res.violations));
+    const conn = WaffleConnectivity.inspect(after, new Map());
+    assert.equal(conn.airwires.length, 0); assert.equal(conn.shorts.length, 0);
+  }
+
+  // Tight clearance (0.10 mm) where vd + clearance (0.35) < drill + holeToHole (0.354): inline via array still includes holeToHole in pitch.
+  {
+    const set = Waffle.clone(WaffleRules.effective(board, p));
+    const clr = set.list.find(r => r.type === "clearance");
+    if (clr) clr.gap = 0.1;
+    WaffleRules.store(board, p, set);
+    const s = B.begin(board, new Map(), {nets, near: [5, 14.8], layer: "Top", viaPattern: "inline", project: p});
+    s.move([12, 14.8]); s.click();
+    const sw = s.switchLayer("Inner 2");
+    assert.ok(sw.ok, "inline bus honors holeToHole pitch when vd + clr < drill + h2h: " + sw.message);
+    assert.equal(sw.vias, 6, "switchLayer reports expanded microvia count");
+  }
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("ok - " + c.name); }
@@ -791,7 +853,7 @@ globalThis.__testDone = (async () => {
   const {board, defs, BYTE} = makeAtriumDDRBoard();
   const sheet = {id: "sch", kind: "schematic", name: "Sheet", items: []}, project = {documents: [board, sheet], library: [...defs.values()]};
   // In a project the board's rules are the project rule book's (its classes and pairs the signal model's).
-  { const set = board.rules; delete board.rules; AtriumRules.store(board, project, set); }
+  { const set = board.rules; delete board.rules; WaffleRules.store(board, project, set); }
   const calls = [];
   let session = null;
   // Select the bus by its copper: a zero-length stub on each source pad (as fanout would leave).

@@ -14,23 +14,23 @@ const timer = globalThis.setTimeout;
 globalThis.setTimeout = fn => { fn(); return 0; };
 globalThis.document = {readyState: "complete", addEventListener() {}, querySelector: () => null,
   querySelectorAll: () => [], getElementById: () => null};
-globalThis.AtriumNavHost = noop;
+globalThis.WaffleNavHost = noop;
 // The fixture supplies command metadata without starting the browser's editor watcher.
-globalThis.AtriumNavCommon = {menuItem() {}, setChecked() {}, ready() {}, host: noop};
+globalThis.WaffleNavCommon = {menuItem() {}, setChecked() {}, ready() {}, host: noop};
 for (const name of ["keymap", "editor-keys", "keymap-presets", "lazy", "prefs", "multichannel", "rooms",
   "library-panel", "theme", "bus-route", "route-suggest"]) require(appFile(name + ".js"));
-AtriumMultichannel.install(noop);
-AtriumRooms.install(noop);
+WaffleMultichannel.install(noop);
+WaffleRooms.install(noop);
 globalThis.setTimeout = timer;
 delete globalThis.document;
-delete globalThis.AtriumNavHost;
+delete globalThis.WaffleNavHost;
 
-const keymap = globalThis.AtriumKeymap;
-const keyboard = globalThis.AtriumEditorKeys;
+const keymap = globalThis.WaffleKeymap;
+const keyboard = globalThis.WaffleEditorKeys;
 for (const id of ["multichannel:mc-sync", "rooms:room-move", "bus:neck"])
   assert.ok(keymap.command(id), id + " is registered for the profile checks");
 require("../../app/extensions/manifests.js");
-for (const {manifest} of globalThis.AtriumBuiltinExtensionManifests) {
+for (const {manifest} of globalThis.WaffleBuiltinExtensionManifests) {
   if (manifest.enabledByDefault === false) continue;
   const {commands = [], keybindings = []} = manifest.contributes || {};
   for (const command of commands) {
@@ -109,7 +109,7 @@ function replay(rec, sequence, state, mac, target = state.canvas ? canvas : pane
 // Navigator is captured when the formatter loads. Use separate realms to check OS
 // names instead of using the dispatch table's Mac/PC toggle for presentation.
 const keymapSource = readFileSync(appFile("keymap.js"), "utf8");
-const shortcutSource = readFileSync(appFile("ui/shortcut.js"), "utf8");
+const shortcutSource = readFileSync(appFile("shell/ui/shortcut.js"), "utf8");
 const arrowMarks = {Up: "↑", Down: "↓", Left: "←", Right: "→"};
 const macKeyMarks = {...arrowMarks, Enter: "⏎", Escape: "esc", Tab: "⇥", Backspace: "⌫", Delete: "⌦",
   Home: "↖", End: "↘", PageUp: "⇞", PageDown: "⇟"};
@@ -146,7 +146,7 @@ for (const system of platforms) {
   const context = vm.createContext({navigator: {platform: system.platform}, document});
   vm.runInContext(shortcutSource, context);
   vm.runInContext(keymapSource, context);
-  system.formatter = context.AtriumKeymap;
+  system.formatter = context.WaffleKeymap;
   assert.equal(system.formatter.mac, system.mac, system.name);
 }
 const modifierOrder = [keymap.CTRL, keymap.ALT, keymap.SHIFT, keymap.META];
@@ -188,7 +188,7 @@ for (const preset of presets) {
       }
       for (const sequence of record.seqs) {
         variants++;
-        // A focused list's command runs only from that list (AtriumKeymap.focusBinding), never from the editor.
+        // A focused list's command runs only from that list (WaffleKeymap.focusBinding), never from the editor.
         const focus = record.command.focus;
         if (focus) {
           for (const kind of ["pcb", "schematic"]) {

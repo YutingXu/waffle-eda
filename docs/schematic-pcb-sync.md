@@ -36,7 +36,7 @@ After each Execute, Waffle remembers the values that both sides agreed on (desig
   - locked parts that are left alone
   - changes that will be skipped because a change they need is unticked
 
-  It also runs the design-diff engine (`AtriumDiff`) on that copy and summarises what Execute will change ("4 electrical changes", with sentences).
+  It also runs the design-diff engine (`WaffleDiff`) on that copy and summarises what Execute will change ("4 electrical changes", with sentences).
 - **Execute** validates first. If there are warnings, the button changes to **Execute anyway**. The whole ECO, including any schematic rows, is **one undo step**. Afterwards the report shows what was applied, what failed and why. **Report Changes…** saves it as text.
 - **Safety.** Locked footprints are never moved, changed or removed. Routed copper is never moved or deleted by an ECO.
 

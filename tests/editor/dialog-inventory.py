@@ -11,25 +11,29 @@ INVENTORY = ROOT / "docs/dialog-inventory.md"
 CONSTRUCTOR = re.compile(r"""(?<![\w$])(?:createElement|el|element|mk|node)\(\s*["']dialog["']""")
 ROLE = re.compile(r"""setAttribute\(\s*["']role["']\s*,\s*["']dialog["']""")
 STATIC = re.compile(r"^\s*(<dialog\b[^>]*>)", re.M)
-SHELL = re.compile(r"""\b(?:AtriumShell|AtriumUI|Shell|S)\.dialog\(\s*\{""")
+SHELL = re.compile(r"""\b(?:WaffleShell|WaffleUI|Shell|S)\.dialog\(\s*\{""")
 DOCK = re.compile(r"\bdialog\(\s*\{title:")
 LIBRARY = re.compile(r"\b(?:ui|U)\.dialog\(")
+# A tool surface (WaffleShell.openTool): docked, floating or torn off, it is probed like a dialog.
+# The site carries the tool's ID, which is how the browser suite recognises the opened surface.
+TOOL = re.compile(r"""\bopenTool(?:\?\.)?\(\s*\{\s*id\s*:\s*["']([\w-]+)["']""")
 
 
 PANEL_ELEMENT = re.compile(r"""\b(?:createElement|el|element|mk|node)\(\s*["']section["'](?:\s*,\s*null)?\s*,\s*["']([^"']+)["']""")
 PANEL_HTML = re.compile(r"""<section\b[^>]*\bclass\s*=\s*["']([^"']+)["']""")
 PANEL_CLASS = re.compile(r"""\.className\s*=\s*["']([^"']+)["']""")
 PANEL_SPEC = re.compile(r"\{([^{}]+)\}")
-DOCK_REGISTER = re.compile(r"\bAtriumDock(?:\?\.|\.)register(?:\?\.)?\(\s*(\{[^{}]+\}|[\w$]+)")
+DOCK_REGISTER = re.compile(r"\bWaffleDock(?:\?\.|\.)register(?:\?\.)?\(\s*(\{[^{}]+\}|[\w$]+)")
 
 
-def location(source, kind, script, start, template=None):
+def location(source, kind, script, start, template=None, tool=None):
     return {
         "source": source,
         "kind": kind,
         "line": script.count("\n", 0, start) + 1,
         "column": start - script.rfind("\n", 0, start),
         **({"template": template} if template else {}),
+        **({"tool": tool} if tool else {}),
     }
 
 
@@ -66,11 +70,11 @@ def dock_registrations(source, script):
 
 def field_surfaces():
     """Collect the shipped Dock surface IDs, including panels adopted when first opened."""
-    source = "app/editor/dock.js"
+    source = "app/shell/workbench/dock.js"
     dock = (ROOT / source).read_text()
     known = re.search(r"\bconst KNOWN\s*=\s*\[(.*?)\];", dock, re.S)
     if not known:
-        raise SystemExit("Cannot read AtriumDock.KNOWN for field coverage.")
+        raise SystemExit("Cannot read WaffleDock.KNOWN for field coverage.")
     panels = {}
     selectors = set()
     for spec in PANEL_SPEC.finditer(known[1]):
@@ -81,7 +85,7 @@ def field_surfaces():
         panels[panel] = {"id": panel, "selector": selector, "action": string_property(spec[1], "action"),
                          **location(source, "panel", dock, known.start(1) + spec.start())}
     if not panels:
-        raise SystemExit("AtriumDock.KNOWN has no panels to exercise.")
+        raise SystemExit("WaffleDock.KNOWN has no panels to exercise.")
     for file in sorted((ROOT / "app").rglob("*")):
         if file.suffix not in {".js", ".html"} or file.name.endswith("worker-source.js") or "vendor" in file.parts:
             continue
@@ -114,7 +118,7 @@ def main():
     documented = Counter()
     rows = []
     for source, kind, sites, name in re.findall(r"^\| (app/\S+) \| (\w+) \| (\d+) \| (.*?) \|$", INVENTORY.read_text(), re.M):
-        mode = kind if kind in {"popover", "shell", "library"} else "element"
+        mode = kind if kind in {"popover", "shell", "library", "tool"} else "element"
         documented[source, mode] += int(sites)
         rows.append({"source": source, "kind": kind, "count": int(sites), "name": name})
 
@@ -137,18 +141,22 @@ def main():
                 if not re.search(r'\bclass="[^"]*\bui-dialog\b', declaration):
                     missing.append(f"{source} is missing shared dialog styling in {declaration.strip()}.")
             continue
-        shell = DOCK if source == "app/editor/dock.js" else SHELL
+        shell = DOCK if source == "app/shell/workbench/dock.js" else SHELL
         for kind, pattern in (("element", CONSTRUCTOR), ("popover", ROLE), ("shell", shell), ("library", LIBRARY)):
             matches = list(pattern.finditer(script))
             if matches:
                 found[source, kind] = len(matches)
                 locations.extend(location(source, kind, script, match.start()) for match in matches)
-                shared = {"element": r"ui-dialog|adoptDialog|AtriumShell\.dialog|Atrium(?:Shell|UI)\.openDialog",
+                shared = {"element": r"ui-dialog|adoptDialog|WaffleShell\.dialog|Waffle(?:Shell|UI)\.openDialog",
                           "popover": r"ui-popover",
-                          "shell": r"\bdialog\(" if source == "app/editor/dock.js" else r"\.dialog\(",
+                          "shell": r"\bdialog\(" if source == "app/shell/workbench/dock.js" else r"\.dialog\(",
                           "library": r"\.show\("}
                 if not re.search(shared[kind], script):
                     missing.append(f"{source} is missing shared {kind} styling or construction.")
+        tools = list(TOOL.finditer(script))
+        if tools:
+            found[source, "tool"] = len(tools)
+            locations.extend(location(source, "tool", script, match.start(), tool=match[1]) for match in tools)
     for key in sorted(documented.keys() | found.keys()):
         if documented[key] != found[key]:
             source, kind = key

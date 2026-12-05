@@ -5,10 +5,10 @@
 // against destination, or supplies the contents if data is absent. Output is aggregate only.
 const fs=require("node:fs"),path=require("node:path"),{execFileSync}=require("node:child_process");
 const root=path.resolve(__dirname,"../.."),app=path.join(root,"app");
-globalThis.CFB=require(path.join(app,"vendor/cfb.min.js"));
+globalThis.CFB=require(path.join(app,"shared/encoding-crypto/vendor/cfb.min.js"));
 require(path.join(app,"translator-worker-modules.js"));
-for(const group of ["core","source-file","import-formats","import-rules"])for(const file of AtriumTranslatorWorkerModules[group]||[]){
-  if(file!=="vendor/cfb.min.js")require(path.join(app,file));
+for(const group of ["core","source-file","import-formats","import-rules"])for(const file of WaffleTranslatorWorkerModules[group]||[]){
+  if(file!=="shared/encoding-crypto/vendor/cfb.min.js")require(path.join(app,file));
 }
 for(const name of ["translator-table","translator-registry","translator-provenance","translator-adapters","translators",
   "format-2-codec","format-2-units","format-2-values","format-2-model","import-sidecars"])require(path.join(app,name+".js"));
@@ -16,12 +16,12 @@ async function measure(q){
   if(!Array.isArray(q.files)||q.files.length>500)throw Error("Choose a bounded source set.");
   const selected=q.files.map(f=>({name:f.name,...(f.path?{path:f.path}:{}),
     bytes:f.data ? new Uint8Array(Buffer.from(f.data,"base64")) : new Uint8Array(fs.readFileSync(f.selectedPath))}));
-  const input=AtriumTranslators.import(selected,{translator:q.translator});
-  const native=AtriumFormat2Model.fromLegacy(input);
+  const input=WaffleTranslators.import(selected,{translator:q.translator});
+  const native=WaffleFormat2Model.fromLegacy(input);
   const e={scopeId:"05aaab15-4e8d-45ab-8b6d-000000000001",names:selected.map(f=>f.name),documents:input.model.documents.map(d=>d.id),
     adopted:true,report:input.report,provenance:input.provenance,residuals:native.residuals};
   const original=new Map(input.provenance.files.map((f,i)=>[f,q.files[i]]));
-  const S=AtriumImportSidecars;
+  const S=WaffleImportSidecars;
   async function costs(p){
     const index=p.refs.map(r=>S.parse(p.files.get(r.path),r)),rows=index.flatMap(r=>r.inputs);
     const recovered=S.restore(index[0]);
@@ -32,7 +32,7 @@ async function measure(q){
        !identical(recovered.names,e.names)||originals.some((f,i)=>readFiles[i].sha256!==f.sha256))
       throw Error("Retained report, source projection or precision binding failed exact logical readback.");
     const total=Array.from(p.files.values()).reduce((n,b)=>n+b.length,0),meta=p.refs.reduce((n,r)=>n+p.files.get(r.path).length,0);
-    const F=AtriumFormat2,updated=F.applyDelta(native.manifest,{put:p.refs}).file;
+    const F=WaffleFormat2,updated=F.applyDelta(native.manifest,{put:p.refs}).file;
     const manifestReferenceBytes=F.serialize(updated).length-F.serialize(native.manifest).length;
     const ignoreBytes=new TextEncoder().encode(S.ignoreText).length;
     return {verifiedResiduals:recovered.residuals?.length||0,manifestReferenceBytes,ignoreBytes,bindingBytes:meta,copiedBytes:total-meta,sidecarBytes:total,sourceBindings:rows.length,gitBindings:rows.filter(r=>r.git).length,

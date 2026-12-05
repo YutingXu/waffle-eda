@@ -1,5 +1,5 @@
 "use strict";
-// Altium ASCII project export (app/formats/altium-export.js, PREVIEW). Waffle's own Altium importers
+// Altium ASCII project export (app/packages/import-export-altium/altium-export.js, PREVIEW). Waffle's own Altium importers
 // (sch-import.js, pcb-import.js, io.js) are the oracle: export, read the files back as an Altium
 // import, and compare parts, pins and net partitions on the sheet, and pads, nets, tracks, vias,
 // pours, outline and rules on the board.
@@ -10,25 +10,52 @@
 // Native Designer's saved board uses DXPRule for the authoritative rule and
 // Rule for its Protel companion. Check the transport separately from Waffle import.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, X = AtriumAltiumExport, R = AtriumRules;
+const A = Waffle, X = WaffleAltiumExport, R = WaffleRules;
 const near = (a, b, tol = 2e-4) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 2e-4) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 
 function reimport(out) {
-  const read = out.files.map(f => ({name: f.name, r: AtriumIO.read(f.name, f.bytes)}));
+  const read = out.files.map(f => ({name: f.name, r: WaffleIO.read(f.name, f.bytes)}));
   const manifest = read.find(x => x.r.manifest)?.r.manifest;
   const p = A.project("Imported"); p.documents = []; p.library = [];
   for (const {r} of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
-  if (globalThis.AtriumImportLink?.reconcile) AtriumImportLink.reconcile(p, p.documents);
+  if (globalThis.WaffleImportLink?.reconcile) WaffleImportLink.reconcile(p, p.documents);
   A.validate(p);
   return {project: p, manifest};
 }
+const cleanSchText = value => String(value ?? "").replace(/[\r\n\t]+/g, " ").replace(/\|/g, "\u00a6").replace(/[\x00-\x1f]/g, " ");
+const pinSwapGroup = pin => {
+  const g = pin?.swapGroup ?? pin?.pinGroup;
+  if (g == null) return "";
+  const s = cleanSchText(g).trim();
+  return s === "0" ? "" : s;
+};
+const RAW_CP1252 = {0x20ac: 0x80, 0x201a: 0x82, 0x192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87, 0x2c6: 0x88, 0x2030: 0x89, 0x160: 0x8a, 0x2039: 0x8b,
+  0x152: 0x8c, 0x17d: 0x8e, 0x2018: 0x91, 0x2019: 0x92, 0x201c: 0x93, 0x201d: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x2dc: 0x98, 0x2122: 0x99, 0x161: 0x9a,
+  0x203a: 0x9b, 0x153: 0x9c, 0x17e: 0x9e, 0x178: 0x9f};
+function decodeRawUtf8(v) {
+  if (typeof v !== "string" || !/[^\x00-\x7f]/.test(v)) return v;
+  const bytes = new Uint8Array(v.length);
+  for (let i = 0; i < v.length; i++) { const c = v.charCodeAt(i), x = c < 0x100 ? c : RAW_CP1252[c]; if (x == null) return v; bytes[i] = x; }
+  return new TextDecoder("utf-8", {fatal: true}).decode(bytes);
+}
+function parseRawSchRecord(line) {
+  const fields = Object.create(null);
+  for (const part of line.split("|")) {
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    fields[part.slice(0, eq)] = part.slice(eq + 1);
+  }
+  for (const key of Object.keys(fields)) if (key.startsWith("%UTF8%")) fields[key.slice(6)] = decodeRawUtf8(fields[key]);
+  return fields;
+}
 function pinsOf(doc, defs, shift = [0, 0]) {
-  return doc.items.filter(i => i.kind === "part").flatMap(i => A.pins(i, defs.get(i.def), "schematic").map(p => ({key: i.ref + "." + p.number, at: [p.at[0] + shift[0], p.at[1] + shift[1]], id: i.id + "/" + p.number})));
+  return doc.items.filter(i => i.kind === "part").flatMap(i => A.pins(i, defs.get(i.def), "schematic").map(p => ({key: i.ref + "." + p.number, at: [p.at[0] + shift[0], p.at[1] + shift[1]], id: i.id + "/" + p.number, swapGroup: pinSwapGroup(p)})));
 }
 function partition(doc, defs, pins) {
   const c = A.connectivity(doc, defs), groups = new Map();
@@ -51,7 +78,43 @@ function compareSheet(src, srcDefs, out, back, backDefs, label) {
   const shift = [out.offset[0], -out.offset[1]];
   const p1 = pinsOf(s1, srcDefs, shift), p2 = pinsOf(s2, backDefs);
   assert.equal(p2.length, p1.length, label + " pin count");
-  for (const p of p1) assert.ok(p2.some(q => q.key === p.key && nearP(q.at, p.at, 1e-3)), label + " pin " + p.key + " at " + p.at);
+  for (const p of p1) {
+    const match = p2.find(q => q.key === p.key && nearP(q.at, p.at, 1e-3));
+    assert.ok(match, label + " pin " + p.key + " at " + p.at);
+    assert.equal(match.swapGroup, p.swapGroup, label + " pin " + p.key + " swapGroup");
+  }
+  const parsed = records.map(parseRawSchRecord);
+  const rawPinsByOwner = new Map();
+  for (const rec of parsed) {
+    if (rec.RECORD !== "2") continue;
+    const owner = Number(rec.OWNERINDEX);
+    if (!rawPinsByOwner.has(owner)) rawPinsByOwner.set(owner, []);
+    rawPinsByOwner.get(owner).push(rec);
+  }
+  const compIndices = parsed.map((rec, idx) => rec.RECORD === "1" ? idx : -1).filter(idx => idx >= 0);
+  const srcParts = s1.items.filter(i => i.kind === "part" && srcDefs.get(i.def)?.symbol);
+  assert.equal(compIndices.length, srcParts.length, label + " raw RECORD=1 count");
+  let rawPinTotal = 0;
+  for (const [k, part] of srcParts.entries()) {
+    const ownerIdx = compIndices[k], sym = srcDefs.get(part.def).symbol, view = A.gate ? A.gate(sym, part) : sym;
+    const srcPins = view.pins || [], rawPins = rawPinsByOwner.get(ownerIdx) || [];
+    assert.equal(rawPins.length, srcPins.length, label + " " + part.ref + " raw RECORD=2 count");
+    for (const [pi, pin] of srcPins.entries()) {
+      const r = rawPins[pi], tag = label + " " + part.ref + "." + (pin.number || "");
+      assert.equal(r.DESIGNATOR, cleanSchText(pin.number || ""), tag + " raw DESIGNATOR");
+      assert.equal(r.NAME, cleanSchText(pin.name || ""), tag + " raw NAME");
+      assert.equal(Number(r.ELECTRICAL), Math.min(7, Math.max(0, pin.electrical ?? 4)), tag + " raw ELECTRICAL");
+      const wantSwap = cleanSchText(pinSwapGroup(pin));
+      if (wantSwap) {
+        assert.ok(Object.hasOwn(r, "SWAPIDPIN"), tag + " raw SWAPIDPIN present");
+        assert.equal(r.SWAPIDPIN, wantSwap, tag + " raw SWAPIDPIN");
+      } else {
+        assert.equal(Object.hasOwn(r, "SWAPIDPIN"), false, tag + " raw SWAPIDPIN omitted when unswappable");
+      }
+      rawPinTotal++;
+    }
+  }
+  assert.equal(parsed.filter(r => r.RECORD === "2").length, rawPinTotal, label + " total raw RECORD=2 count");
   assert.deepEqual(partition(s2, backDefs, p2), partition(s1, srcDefs, p1), label + " net partition");
   // %UTF8% fields of an ASCII file come back as written (sch-import.js decodeAscii decodes them as UTF-8).
   const refs = d => d.items.filter(i => i.kind === "part").map(i => i.ref + "=" + i.value).sort();
@@ -165,8 +228,8 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
 
 // ------------------------------------------------------------------ 1. the example project
 {
-  const project = AtriumParts.example(), sheet = project.documents.find(d => d.kind === "schematic"), board = project.documents.find(d => d.kind === "pcb");
-  const PP = AtriumPolygonPour;
+  const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic"), board = project.documents.find(d => d.kind === "pcb");
+  const PP = WafflePolygonPour;
   board.items.push(PP.make(board.outline.map(p => [...p]), {net: "GND", layer: "Bottom", name: "GND plane"}));
   board.items.push(PP.make([[20, 12], [34, 12], [34, 20], [20, 20]], {net: "VDD", layer: "Top", fillMode: "hatched", hatchPitch: .8, hatchWidth: .25, hatchAngle: 45, removeDeadCopper: false, pourIndex: 1}));
   board.items.push(PP.make([[5, 15], [9, 15], [9, 19], [5, 19]], {layer: "Bottom", cutout: true}));
@@ -175,7 +238,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const rules = R.create();
   rules.netClasses = {Power: ["VIN", "VDD", "GND"]};
   const width = rules.list.find(r => r.type === "width");
-  rules.list.push({...width, id: "w-power", name: "PowerWidth", priority: 1, scope: AtriumDesignQueryRecord.selector("netclass","Power"), min: .4, preferred: .5, max: 2});
+  rules.list.push({...width, id: "w-power", name: "PowerWidth", priority: 1, scope: WaffleDesignQueryRecord.selector("netclass","Power"), min: .4, preferred: .5, max: 2});
   width.priority = 2;
   R.store(board, project, rules);
   const frozen = JSON.stringify(project);
@@ -203,7 +266,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const converted = b2.sourceRules.map(R.fromAltium).filter(x => x.rule).map(x => x.rule);
   const pw = converted.find(r => r.name === "PowerWidth");
   // Lengths travel in mil to 1/10000 mil (Altium's resolution), so they come back within 2.54 nm.
-  assert.deepEqual(pw.scope, AtriumDesignQueryRecord.selector("netclass","Power"));
+  assert.deepEqual(pw.scope, WaffleDesignQueryRecord.selector("netclass","Power"));
   for (const [k, v] of [["min", .4], ["preferred", .5], ["max", 2]]) assert.ok(near(pw[k], v, 3e-6), "PowerWidth " + k);
   const clr = converted.find(r => r.type === "clearance");
   assert.ok(near(clr.gap, R.effective(board, project).list.find(r => r.type === "clearance").gap, 3e-6), "clearance gap");
@@ -215,10 +278,10 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
 {
   const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
   const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
-  const read = FILES.map(name => AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))));
+  const read = FILES.map(name => WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))));
   const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
   for (const r of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
-  if (globalThis.AtriumImportLink?.reconcile) AtriumImportLink.reconcile(p, p.documents);
+  if (globalThis.WaffleImportLink?.reconcile) WaffleImportLink.reconcile(p, p.documents);
   A.validate(p);
   const out = X.exportProject(p), {project: p2} = reimport(out), d1 = defsOf(p), d2 = defsOf(p2);
   const sch = p.documents.find(d => d.kind === "schematic"), pcb = p.documents.find(d => d.kind === "pcb");
@@ -244,24 +307,24 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const header = schFile.content.slice(0, firstLine).replace(/\|WEIGHT=\d+/, "|WEIGHT=0");
   const oldBytes = new Uint8Array(header.length + schFile.bytes.length - firstLine);
   oldBytes.set(new TextEncoder().encode(header)); oldBytes.set(schFile.bytes.subarray(firstLine), header.length);
-  const legacy = AtriumIO.read(schFile.name, oldBytes);
+  const legacy = WaffleIO.read(schFile.name, oldBytes);
   assert.equal(legacy.documents[0].items.filter(i => i.kind === "part").length, 23, "previous zero-weight Waffle files remain readable");
   const rules = p2.documents.find(d => d.kind === "pcb").sourceRules || [];
-  const D = AtriumAltiumRules, P = AtriumProjectRules;
+  const D = WaffleAltiumRules, P = WaffleProjectRules;
   const properties = records => records.map(line => D.describe(line).fields);
-  const recordsOf = board => AtriumPCB.asciiRuleRecords(new TextDecoder("windows-1252").decode(board.bytes));
+  const recordsOf = board => WafflePCB.asciiRuleRecords(new TextDecoder("windows-1252").decode(board.bytes));
   const original = properties(pcb.sourceRules);
   assert.equal(original.length, 41);
   assert.deepEqual(properties(rules),original,"keeping local checks preserves every original source rule field");
   assert.deepEqual([...pcbOut.content.matchAll(/^\|RECORD=DXPRule\|INDEXFORSAVE=(\d+)\|/gm)].map(m=>+m[1]),Array.from({length:41},(_,i)=>i));
   assert.doesNotMatch(pcbOut.content,/^\|RECORD=Rule\|/m);
-  const adopted = AtriumImportRules.apply(pcb,p,d1);
+  const adopted = WaffleImportRules.apply(pcb,p,d1);
   assert.ok(adopted.converted>0 && adopted.converted<original.length);
   assert.equal(pcb.appliedSourceRuleRecords.length,adopted.converted);
   const reopened=A.validate(JSON.parse(JSON.stringify(p))),saved=reopened.documents.find(d=>d.kind==="pcb");
   assert.deepEqual(properties(recordsOf(X.exportBoard(reopened,saved))),original,"adopt, save, reopen, export preserves all original properties and their order");
   const stockFanout = reopened.rules.list.find(r => r.type === "fanoutControl" && r.name === "Fanout_BGA" && r.origin?.kind === "default");
-  assert.ok(stockFanout && AtriumUUID.isV7(stockFanout.id), "adoption gives untouched default rules durable identities and provenance");
+  assert.ok(stockFanout && WaffleUUID.isV7(stockFanout.id), "adoption gives untouched default rules durable identities and provenance");
   const earlier = A.clone(reopened), earlierBoard = earlier.documents.find(d => d.id === saved.id);
   for (const r of earlier.rules.list) if (r.origin?.kind === "default") delete r.origin;
   assert.deepEqual(properties(recordsOf(X.exportBoard(earlier,earlierBoard))),original,"earlier UUID rule books retain unchanged originals without stock annotations");
@@ -276,9 +339,9 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   P.edit(reopened,book=>{
     const width=book.list.find(r=>sourceName(r)==="Width_1A"),other=book.list.find(r=>sourceName(r)==="Width");
     [width.priority,other.priority]=[other.priority,width.priority];
-    Object.assign(width,{name:"Fine power",min:.3048,scope: AtriumDesignQueryRecord.selector("net","GND"),enabled:false});
+    Object.assign(width,{name:"Fine power",min:.3048,scope: WaffleDesignQueryRecord.selector("net","GND"),enabled:false});
     book.list=book.list.filter(r=>sourceName(r)!=="SolderMaskExpansion_Via");
-    book.list.push({id:"new-bus-width",type:"width",name:"New bus width",enabled:true,priority:3,scope: AtriumDesignQueryRecord.selector("net","BUS"),min:.2,preferred:.3,max:.4});
+    book.list.push({id:"new-bus-width",type:"width",name:"New bus width",enabled:true,priority:3,scope: WaffleDesignQueryRecord.selector("net","BUS"),min:.2,preferred:.3,max:.4});
   });
   const edited=properties(recordsOf(X.exportBoard(reopened,saved)));
   const changed=edited.find(f=>f.UNIQUEID===rawWidth.UNIQUEID),fresh=edited.find(f=>f.NAME==="New bus width");
@@ -306,12 +369,12 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     common+"|NAME=General width|PRIORITY=7|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All",
     "RULEKIND=RoomDefinition|NAME=Legacy room|ENABLED=FALSE|PRIORITY=1|SCOPE1COUNT=2|SCOPE1_0_KIND=CustomV4Selector"
   ];
-  const read=()=>AtriumPCB.asciiRuleRecords(X.exportBoard(p,board).content).map(AtriumAltiumRules.describe);
-  assert.equal(AtriumImportRules.apply(board,p).converted,2);
+  const read=()=>WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(WaffleAltiumRules.describe);
+  assert.equal(WaffleImportRules.apply(board,p).converted,2);
   assert.equal(read()[0].fields.SCOPE1COUNT,"1");
-  AtriumProjectRules.edit(p,b=>{
+  WaffleProjectRules.edit(p,b=>{
     const [old,general]=[1,2].map(n=>b.list.find(r=>r.origin?.record===n));
-    [old.priority,general.priority]=[general.priority,old.priority];old.scope=AtriumDesignQueryRecord.selector("net","AUX");
+    [old.priority,general.priority]=[general.priority,old.priority];old.scope=WaffleDesignQueryRecord.selector("net","AUX");
   });
   const after=read();
   assert.deepEqual(after.map(x=>x.priority),["7","2","1"]);
@@ -321,7 +384,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   // Older Waffle projects had board provenance but no per-rule source index.
   for(const r of p.rules.list)if(r.origin)delete r.origin.record;
   delete board.appliedSourceRuleRecords;
-  AtriumProjectRules.edit(p,b=>{
+  WaffleProjectRules.edit(p,b=>{
     b.list=b.list.filter(r=>r.name!=="General width");
     b.list.find(r=>r.name==="Old width").name="Edited old width";
   });
@@ -334,15 +397,178 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const p=A.project("Layer widths"),board=p.documents.find(d=>d.kind==="pcb");
   board.stackup={version:1,layers:["Top","Inner 1","Bottom"].map(key=>({key,type:"Signal",name:key,material:"Copper",thickness:.035})),drillPairs:[]};
   board.items.push({kind:"track",id:A.id(),layer:"Inner 1",net:"DATA",width:.15,points:[[0,0],[4,0]]});
-  const scope=AtriumDesignQueryRecord.selector("net","DATA"),set=AtriumRules.create();
+  const scope=WaffleDesignQueryRecord.selector("net","DATA"),set=WaffleRules.create();
   const rule=set.list.find(r=>r.type==="width");
   Object.assign(rule,{scope,min:.127,preferred:.1524,max:.254,layers:{Top:{widthMin:.1524},"Inner 1":{widthMax:.1778}}});
-  AtriumRules.store(board,p,set);
-  const file=X.exportBoard(p,board),decoded=AtriumIO.read(file.name,file.bytes).documents[0];
-  const width=decoded.sourceRules.find(line=>AtriumAltiumRules.describe(line).kind==="Width");
+  WaffleRules.store(board,p,set);
+  const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
+  const width=decoded.sourceRules.find(line=>WaffleAltiumRules.describe(line).kind==="Width");
   assert.match(width,/TOPLAYER_MINWIDTH=6mil/);
   assert.match(width,/MIDLAYER1_MAXWIDTH=7mil/);
-  const imported=AtriumRules.fromAltium(width,decoded).rule;
+  const imported=WaffleRules.fromAltium(width,decoded).rule;
   assert.deepEqual(imported.layers,rule.layers);
   assert.match(imported.scope.source,/DATA/);
+}
+
+// Pin swap groups: SWAPIDPIN carries swapGroup / pinGroup, never pin designators, and is omitted on unswappable pins.
+{
+  const p = A.project("Pin swap groups"), sheet = p.documents.find(d => d.kind === "schematic");
+  const def = {
+    id: "swap-ic", name: "SwapIC",
+    symbol: {
+      shapes: [{kind: "path", style: "body", closed: true, points: [[0, -5], [10, -5], [10, 20], [0, 20]]}],
+      pins: [
+        {number: "1", name: "D0", x: 0, y: 0, electrical: 3, swapGroup: "DQ"},
+        {number: "2", name: "D1", x: 0, y: 2.54, electrical: 3, swapGroup: "DQ"},
+        {number: "3", name: "GPIOA", x: 0, y: 5.08, electrical: 1, pinGroup: "IO"},
+        {number: "4", name: "GPIOB", x: 0, y: 7.62, electrical: 2, pinGroup: "IO"},
+        {number: "5", name: "VCC", x: 10, y: 0, electrical: 7},
+        {number: "6", name: "GND", x: 10, y: 2.54, electrical: 7, swapGroup: "   \t "},
+        {number: "7", name: "NC0", x: 10, y: 5.08, electrical: 4, swapGroup: "0"},
+        {number: "8", name: "CTL", x: 10, y: 7.62, electrical: 4, swapGroup: "\x01\x02"}
+      ]
+    }
+  };
+  p.library.push(def);
+  sheet.items.push({id: "u1", kind: "part", def: def.id, ref: "U1", value: "SwapIC", x: 20, y: 20, angle: 0});
+  const exported = X.exportProject(p), schOut = X.exportSchematic(p, sheet);
+  const pinLines = schOut.content.split("\r\n").filter(l => /^\|RECORD=2\|/.test(l));
+  assert.equal(pinLines.length, 8);
+  for (const n of ["1", "2"]) {
+    const line = pinLines.find(l => l.includes("|DESIGNATOR=" + n));
+    assert.ok(line && /\|SWAPIDPIN=DQ(\||$)/.test(line), "pin " + n + " emits SWAPIDPIN=DQ");
+    assert.doesNotMatch(line, new RegExp("\\|SWAPIDPIN=" + n + "(\\||$)"));
+  }
+  for (const n of ["3", "4"]) {
+    const line = pinLines.find(l => l.includes("|DESIGNATOR=" + n));
+    assert.ok(line && /\|SWAPIDPIN=IO(\||$)/.test(line), "pin " + n + " emits SWAPIDPIN=IO");
+    assert.doesNotMatch(line, new RegExp("\\|SWAPIDPIN=" + n + "(\\||$)"));
+  }
+  for (const n of ["5", "6", "7", "8"]) {
+    const line = pinLines.find(l => l.includes("|DESIGNATOR=" + n));
+    assert.ok(line && !line.includes("SWAPIDPIN="), "unswappable pin " + n + " omits SWAPIDPIN");
+  }
+  const {project: back} = reimport(exported);
+  compareSheet(sheet, defsOf(p), schOut, back.documents.find(d => d.kind === "schematic"), defsOf(back), "swapGroup round trip");
+  const direct = WaffleSCH.read("Swap.SchDoc", null, schOut.content);
+  for (const pins of [back.library[0].symbol.pins, direct.library[0].symbol.pins]) {
+    const byNum = Object.fromEntries(pins.map(pin => [pin.number, pin]));
+    assert.equal(byNum["1"].swapGroup, "DQ");
+    assert.equal(byNum["2"].swapGroup, "DQ");
+    assert.equal(byNum["3"].swapGroup, "IO");
+    assert.equal(byNum["4"].swapGroup, "IO");
+    assert.equal(byNum["5"].swapGroup, undefined);
+    assert.equal(byNum["6"].swapGroup, undefined);
+    assert.equal(byNum["7"].swapGroup, undefined);
+    assert.equal(byNum["8"].swapGroup, undefined);
+  }
+  // Altium SWAPIDPIN=0 is a non-swappable sentinel: import drops it and export omits it.
+  const zeroDoc = [
+    "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
+    "|RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Arial",
+    "|RECORD=1|LIBREFERENCE=Buck|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=100|LOCATION.Y=100",
+    "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=4|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=100|NAME=VIN|DESIGNATOR=1|SWAPIDPIN=0",
+    "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=7|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=80|NAME=GND|DESIGNATOR=2|SWAPIDPIN=0"
+  ].join("\r\n");
+  const zeroRead = WaffleSCH.read("ZeroSwap.SchDoc", null, zeroDoc);
+  assert.ok(zeroRead.library[0].symbol.pins.every(pin => pin.swapGroup === undefined), "SWAPIDPIN=0 imports without swapGroup");
+  const zeroProj = A.project("ZeroSwap"); zeroProj.documents = zeroRead.documents; zeroProj.library = zeroRead.library;
+  const zeroOut = X.exportSchematic(zeroProj, zeroRead.documents[0]);
+  assert.ok(zeroOut.content.split("\r\n").filter(l => /^\|RECORD=2\|/.test(l)).every(l => !l.includes("SWAPIDPIN=")), "re-export of SWAPIDPIN=0 omits SWAPIDPIN");
+  console.log("PASS Altium SWAPIDPIN export and swapGroup import round trip");
+}
+
+// xSignal pinPairFields passes def and project.signals to WaffleSignals.series (SeriesPins / store.series).
+{
+  const ic = {id: "xs-ic", name: "IC", prefix: "U", symbol: {pins: [{number: "1", name: "P1", at: [0, 0]}]}, footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}]}};
+  const choke = {id: "xs-choke", name: "Choke", prefix: "L", parameters: {SeriesPins: "1-2,3-4"},
+    symbol: {pins: [1, 2, 3, 4].map(n => ({number: String(n), name: "P" + n, at: [0, n * 2.54]}))},
+    footprint: {pads: [1, 2, 3, 4].map(n => ({number: String(n), x: n * 2, y: 0, w: .8, h: .8, shape: "rect", layer: "Top"}))}};
+  const p = A.project("xSignalSeriesPins", [ic, choke]);
+  const board = p.documents.find(d => d.kind === "pcb");
+  board.items.push(
+    {id: "u1", kind: "part", def: ic.id, ref: "U1", x: 5, y: 10, pinNets: {"1": "NET_A"}},
+    {id: "l1", kind: "part", def: choke.id, ref: "L1", x: 15, y: 10, pinNets: {"1": "OTHER_1", "2": "OTHER_2", "3": "NET_A", "4": "NET_B"}},
+    {id: "u2", kind: "part", def: ic.id, ref: "U2", x: 25, y: 10, pinNets: {"1": "NET_B"}}
+  );
+  WaffleSignals.applyClasses(p, board, {xSignals: [{name: "XS_CH34", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L1"]}]});
+  const out = X.exportBoard(p, board);
+  assert.match(out.content, /PINPAIRNAME0=XS_CH34\|[^\r\n]*PINPAIRPINS0=U1-1,L1-3,L1-4,U2-1/, "exports paired SeriesPins 3-4 for NET_A -> NET_B");
+
+  // Reversed through order [R5, R4] walks by net rather than dropping R5.
+  const r2 = {id: "xs-r2", name: "R2", prefix: "R",
+    symbol: {pins: [1, 2].map(n => ({number: String(n), name: String(n), at: [0, n * 2.54]}))},
+    footprint: {pads: [1, 2].map(n => ({number: String(n), x: n * 2, y: 0, w: .8, h: .8, shape: "rect", layer: "Top"}))}};
+  const p2 = A.project("xSignalReversedThrough", [ic, r2]);
+  const b2 = p2.documents.find(d => d.kind === "pcb");
+  b2.items.push(
+    {id: "u1", kind: "part", def: ic.id, ref: "U1", x: 5, y: 10, pinNets: {"1": "N1"}},
+    {id: "r4", kind: "part", def: r2.id, ref: "R4", x: 10, y: 10, pinNets: {"1": "N1", "2": "N2"}},
+    {id: "r5", kind: "part", def: r2.id, ref: "R5", x: 15, y: 10, pinNets: {"1": "N2", "2": "N3"}},
+    {id: "u2", kind: "part", def: ic.id, ref: "U2", x: 25, y: 10, pinNets: {"1": "N3"}}
+  );
+  WaffleSignals.applyClasses(p2, b2, {xSignals: [{name: "XS_REV", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["R5", "R4"]}]});
+  const out2 = X.exportBoard(p2, b2);
+  assert.match(out2.content, /PINPAIRNAME0=XS_REV\|[^\r\n]*PINPAIRPINS0=U1-1,R4-1,R4-2,R5-1,R5-2,U2-1/, "walks reversed through parts by net");
+
+  // Missing pinNets on a SeriesPins through part does not crash; unconnected/dead-end pair is skipped in favor of connected pair;
+  // two independent elements of the same RN package both appear in PINPAIRPINS.
+  const rn8 = {id: "xs-rn8", name: "RN8", prefix: "RN",
+    symbol: {pins: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n), name: String(n), at: [0, n * 2.54]}))},
+    footprint: {pads: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n), x: n * 2, y: 0, w: .8, h: .8, shape: "rect", layer: "Top"}))}};
+  const p3 = A.project("xSignalEdgeCases", [ic, choke, rn8]);
+  const b3 = p3.documents.find(d => d.kind === "pcb");
+  b3.items.push(
+    {id: "u1", kind: "part", def: ic.id, ref: "U1", x: 5, y: 10, pinNets: {"1": "N1"}},
+    {id: "l-nopn", kind: "part", def: choke.id, ref: "L0", x: 10, y: 10},
+    {id: "l-half", kind: "part", def: choke.id, ref: "L1", x: 15, y: 10, pinNets: {"1": "N1", "3": "N1", "4": "N2"}},
+    {id: "u2", kind: "part", def: ic.id, ref: "U2", x: 25, y: 10, pinNets: {"1": "N2"}},
+    {id: "u3", kind: "part", def: ic.id, ref: "U3", x: 5, y: 20, pinNets: {"1": "M1"}},
+    {id: "rn1", kind: "part", def: rn8.id, ref: "RN1", x: 15, y: 20, pinNets: {"1": "M1", "8": "MID", "2": "MID", "7": "M2", "3": "M1", "6": "DEAD"}},
+    {id: "u4", kind: "part", def: ic.id, ref: "U4", x: 25, y: 20, pinNets: {"1": "M2"}}
+  );
+  WaffleSignals.applyClasses(p3, b3, {xSignals: [
+    {name: "XS_NOPN", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L0", "L1"]},
+    {name: "XS_MULTI_RN", from: {ref: "U3", pin: "1"}, to: {ref: "U4", pin: "1"}, through: ["RN1"]}
+  ]});
+  const out3 = X.exportBoard(p3, b3);
+  assert.match(out3.content, /PINPAIRNAME0=XS_MULTI_RN\|[^\r\n]*PINPAIRPINS0=U3-1,RN1-1,RN1-8,RN1-2,RN1-7,U4-1/, "walks branched and multi-crossing RN elements to destination net");
+  assert.match(out3.content, /PINPAIRNAME1=XS_NOPN\|[^\r\n]*PINPAIRPINS1=U1-1,L1-3,L1-4,U2-1/, "skips missing pinNets and unconnected dead-end pair");
+  console.log("PASS Altium xSignal export passes def and project.signals to WaffleSignals.series and walks through by net");
+}
+
+// ------------------------------------------------------------------ plane pours made in Waffle
+// Each layer with plane pours exports as an internal plane. Two layers that carry one number (a copied
+// pour, a layer change) are told apart in stack order, with a note; the board edge clearance the
+// layer's plane pours set is the plane's pullback, left out when none sets one; notes name a plane
+// layer that also holds signal copper and plane pours whose clearances differ.
+{
+  const project = WaffleParts.example(), board = project.documents.find(d => d.kind === "pcb"), PP = WafflePolygonPour;
+  const plane = (id, layer, net, extra) => PP.make(board.outline.map(p => [...p]), {id, net, layer, powerPlane: {sourceLayer: "PLANE1"}, ...extra});
+  board.items.push(plane("upper", "Inner 1", "GND", {boardClearance: .508}), plane("upper2", "Inner 1", "GND", {boardClearance: .3, pourIndex: 1}),
+    plane("lower", "Inner 2", "VDD"), {id: "inner-track", kind: "track", layer: "Inner 2", net: "VDD", width: .2, points: [[5, 5], [8, 5]]});
+  A.validate(project);
+  const out = X.exportBoard(project, board), fields = out.content.split("\r\n").find(l => l.startsWith("|RECORD=Board|"));
+  assert.match(fields, /\|LAYER39NAME=[^|]*\|LAYER39NEXT=40\|LAYER39PREV=1\|/, "Inner 1, first in the stack, keeps PLANE1");
+  assert.match(fields, /\|LAYER40NAME=[^|]*\|LAYER40NEXT=32\|LAYER40PREV=39\|/, "Inner 2 takes the free PLANE2");
+  assert.match(fields, /\|PLANE1PULLBACK=20mil\|/, "the largest edge clearance its pours set is the pullback");
+  assert.doesNotMatch(fields, /PLANE2PULLBACK/, "no pullback where no pour sets an edge clearance");
+  const polys = out.content.split("\r\n").filter(l => l.startsWith("|RECORD=Polygon|"));
+  assert.equal(polys.filter(l => /\|LAYER=PLANE1\|POLYGONTYPE=Split Plane\|/.test(l)).length, 2);
+  assert.equal(polys.filter(l => /\|LAYER=PLANE2\|POLYGONTYPE=Split Plane\|/.test(l)).length, 1);
+  const notes = out.diagnostics.join("\n");
+  assert.match(notes, /Internal plane PLANE1 is set on more than one layer: Inner 2 exports as PLANE2\./);
+  assert.match(notes, /The plane pours on Inner 1 have different board edge clearances \(0\.3 mm, 0\.508 mm\)/);
+  assert.match(notes, /Inner 2 is internal plane PLANE2 but also holds 1 track/);
+  assert.doesNotMatch(notes, /Inner 1 is internal plane/);
+  const {project: p2} = reimport(X.exportProject(project)), b2 = p2.documents.find(d => d.kind === "pcb");
+  const planes = b2.items.filter(i => i.powerPlane).map(i => [i.layer, i.net, i.powerPlane.sourceLayer, i.boardClearance ?? null]).sort();
+  assert.deepEqual(planes, [["Inner 1", "GND", "PLANE1", .508], ["Inner 1", "GND", "PLANE1", .508], ["Inner 2", "VDD", "PLANE2", null]], "numbers and pullback come back");
+  assert.deepEqual(b2.stackup.layers.filter(l => /Signal|Plane/.test(l.type)).map(l => l.type), ["Signal", "Plane", "Plane", "Signal"]);
+  // A board imported before pullbacks were read (no boardClearance on its planes) re-exports without one.
+  const qfn = WafflePCB.read("PlanesQfn.PcbDoc", null, fs.readFileSync(path.join(__dirname, "../fixtures/altium/planes-qfn/PlanesQfn.PcbDoc"), "utf8"));
+  const qp = A.project("Planes"); qp.documents = qfn.documents; qp.library = qfn.library || [];
+  assert.ok(qfn.documents[0].items.some(i => i.powerPlane && i.boardClearance === undefined));
+  assert.doesNotMatch(X.exportBoard(qp, qfn.documents[0]).content, /PULLBACK/, "no pullback field without an edge clearance");
+  console.log("PASS Altium export of plane pours: plane numbers, pullback and notes");
 }

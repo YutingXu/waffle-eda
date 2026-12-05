@@ -1,0 +1,327 @@
+"use strict";
+// Focused self-test for the PR B E2E gating checks:
+//   1. outputs.ipc2581 (WaffleIPC2581.build + check)
+//   2. outputs.gerber-x2 (GerberCheck.check(..., {x2: true}))
+//   3. bomCheck (row/total quantities, DNI rows, and MPNs)
+//   4. tests/e2e/run.py worse() and summarise() regression bounds on known-failures.json, the FIXED
+//      path, tighten-only --update-limits (tighten_limits) and the mutation coverage guard
+// Run by node tests/run.cjs and by scripts/ci-local.sh equiv.
+const assert = require("node:assert/strict");
+const {execFileSync} = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const ROOT = path.resolve(__dirname, "../..");
+require(path.join(ROOT, "tests/e2e/modules.cjs")).load(ROOT);
+const P = require("./pipeline.cjs");
+
+// 1. outputs.ipc2581
+{
+  const model = WaffleParts.example();
+  const board = P.boardOf(model);
+  const ok = P.ipc2581Check(model, board);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.result.id, "outputs.ipc2581");
+  assert.equal(ok.result.gating, true);
+  assert.equal(ok.result.pass, true);
+  assert.ok(ok.result.metric.bytes > 0);
+  assert.equal(ok.result.metric.errors, 0);
+
+  const empty = P.ipc2581Check(model, board, {}, {build: () => ({content: ""}), check: WaffleIPC2581.check});
+  assert.equal(empty.ok, false);
+  assert.equal(empty.result.pass, false);
+  assert.equal(empty.result.gating, true);
+
+  const corrupt = P.ipc2581Check(model, board, {}, {
+    build: () => ({content: "<IPC-2581 revision=\"B\" xmlns=\"http://webstds.ipc.org/2581\"><Bogus/></IPC-2581>"}),
+    check: WaffleIPC2581.check,
+  });
+  assert.equal(corrupt.ok, false);
+  assert.equal(corrupt.result.pass, false);
+  assert.ok(corrupt.result.metric.errors > 0);
+}
+
+// 2. outputs.gerber-x2
+{
+  const model = WaffleParts.example();
+  const board = P.boardOf(model);
+  const fab = WaffleFabOutputs.build(model, board.id, {date: new Date("2025-01-01T12:00:00Z"), origin: "auto"});
+  const ok = P.gerberX2Check(fab);
+  assert.equal(ok.id, "outputs.gerber-x2");
+  assert.equal(ok.gating, true);
+  assert.equal(ok.pass, true);
+  assert.ok(ok.metric.files > 0);
+  assert.equal(ok.metric.errors, 0);
+
+  // Stripping TF.* file attributes must fail {x2: true}.
+  const stripped = {
+    files: fab.files.map((f, i) => i === 0 && f.kind === "gerber"
+      ? {...f, content: f.content.replace(/^%TF\.[^\n]*\n/gm, "")}
+      : f),
+  };
+  const missingX2 = P.gerberX2Check(stripped);
+  assert.equal(missingX2.pass, false);
+  assert.ok(missingX2.metric.errors > 0);
+  assert.ok(missingX2.detail.some(d => /missing TF\.FileFunction/.test(d)));
+
+  // Bad TO.P attribute without pin must fail.
+  const badTop = {
+    files: fab.files.map(f => f.kind === "gerber" && /\.GTL$/i.test(f.name)
+      ? {...f, content: f.content.replace("M02*", "%TO.P,J2,*%\nM02*")}
+      : f),
+  };
+  const badTopRes = P.gerberX2Check(badTop);
+  assert.equal(badTopRes.pass, false);
+  assert.ok(badTopRes.detail.some(d => /TO\.P/.test(d)));
+
+  assert.equal(P.gerberX2Check({files: []}).pass, false);
+}
+
+// 3. bomCheck (quantities, DNI, and MPN)
+{
+  const gen = {
+    bom: {
+      columns: [{key: "designator"}, {key: "quantity"}, {key: "mpn"}],
+      rows: [["R1, R2", 2, "RC0402-10K"], ["C1", 1, "CC0402-100N"]],
+    },
+  };
+
+  const pass = P.bomCheck(gen, [
+    ["Designator", "Quantity", "Manufacturer Part Number", "DNP"],
+    ["R1, R2", "2", "RC0402-10K", ""],
+    ["C1", "1", "CC0402-100N", "No"],
+    ["R99", "1", "DNI-PART", "Yes"],
+  ]);
+  assert.equal(pass.pass, true);
+  assert.equal(pass.metric.reference, 3);
+  assert.equal(pass.metric.generated, 3);
+  assert.equal(pass.metric.referenceQty, 3);
+  assert.equal(pass.metric.generatedQty, 3);
+  assert.equal(pass.metric.qtyMismatch, 0);
+  assert.equal(pass.metric.mpnMismatch, 0);
+
+  // Row says Qty=3 for 2 refs.
+  const badRowQty = P.bomCheck(gen, [
+    ["Designator", "Quantity", "MPN"],
+    ["R1, R2", "3", "RC0402-10K"],
+    ["C1", "1", "CC0402-100N"],
+  ]);
+  assert.equal(badRowQty.pass, false);
+  assert.ok(badRowQty.metric.qtyMismatch > 0);
+  assert.equal(badRowQty.metric.referenceQty, 4);
+
+  // Row says Qty=2 for 1 ref (wrong qty vs generated BOM).
+  const badRefQty = P.bomCheck(gen, [
+    ["Designator", "Quantity"],
+    ["R1", "2"],
+    ["R2", "1"],
+    ["C1", "1"],
+  ]);
+  assert.equal(badRefQty.pass, false);
+  assert.ok(badRefQty.metric.qtyMismatch > 0);
+
+  // MPN mismatch.
+  const badMpn = P.bomCheck(gen, [
+    ["Designator", "Quantity", "Manufacturer Part Number"],
+    ["R1, R2", "2", "WRONG-MPN"],
+    ["C1", "1", "CC0402-100N"],
+  ]);
+  assert.equal(badMpn.pass, false);
+  assert.equal(badMpn.metric.mpnMismatch, 2);
+  assert.equal(badMpn.metric.wrong, 2);
+
+  // Negative / non-numeric shipped Qty must fail rather than falling back to refs.length.
+  const negQty = P.bomCheck(gen, [
+    ["Designator", "Quantity"],
+    ["R1", "-1"],
+    ["R2", "1"],
+    ["C1", "1"],
+  ]);
+  assert.equal(negQty.pass, false);
+  assert.ok(negQty.metric.qtyMismatch > 0);
+
+  // Missing generated mpn or quantity columns must fail rather than silently skipping checks.
+  const genNoMpn = {
+    bom: {
+      columns: [{key: "designator"}, {key: "quantity"}],
+      rows: [["R1, R2", 2], ["C1", 1]],
+    },
+  };
+  const missingMpnCol = P.bomCheck(genNoMpn, [
+    ["Designator", "Quantity", "Manufacturer Part Number"],
+    ["R1, R2", "2", "RC0402-10K"],
+    ["C1", "1", "CC0402-100N"],
+  ]);
+  assert.equal(missingMpnCol.pass, false);
+  assert.ok(missingMpnCol.metric.mpnMismatch > 0);
+
+  const genNoQty = {
+    bom: {
+      columns: [{key: "designator"}, {key: "mpn"}],
+      rows: [["R1, R2", "RC0402-10K"], ["C1", "CC0402-100N"]],
+    },
+  };
+  const missingQtyCol = P.bomCheck(genNoQty, [
+    ["Designator", "Quantity"],
+    ["R1, R2", "2"],
+    ["C1", "1"],
+  ]);
+  assert.equal(missingQtyCol.pass, false);
+  assert.ok(missingQtyCol.metric.qtyMismatch > 0);
+
+  // Header spellings from other tools and templates: each alias is read, so a wrong value fails.
+  for (const qtyHeader of ["Qty.", "QTY", "Quantity", "quantity ", "Qnty", "Count"]) {
+    const r = P.bomCheck(gen, [["Designator", qtyHeader], ["R1, R2", "3"], ["C1", "1"]]);
+    assert.equal(r.pass, false, qtyHeader);
+    assert.ok(r.metric.qtyMismatch > 0, qtyHeader);
+    assert.equal(r.metric.note, undefined, qtyHeader);
+  }
+  for (const mpnHeader of ["MPN", "mpn", "Manufacturer Part Number 1", "Manufacturer_Part_Number", "MANUFACTURER PART NUMBER",
+    "Manufacturer Part No.", "Mfr. Part #", "Mfr Part Number", "MFG Part No", "Manufacturer PN"]) {
+    const r = P.bomCheck(gen, [["Designator", mpnHeader], ["R1, R2", "WRONG"], ["C1", "CC0402-100N"]]);
+    assert.equal(r.pass, false, mpnHeader);
+    assert.equal(r.metric.mpnMismatch, 2, mpnHeader);
+  }
+  assert.equal(P.bomHeader("Manufacturer_Part_Number  2"), "manufacturer part number");
+  // "Part Number" alone may be a supplier code; it is not read as the MPN.
+  assert.equal(P.bomCheck(gen, [["Designator", "Part Number"], ["R1, R2", "WRONG"], ["C1", "X"]]).metric.mpnMismatch, 0);
+  // Neither a quantity nor an MPN column: only designators compare, and the result says so.
+  const refsOnly = P.bomCheck(gen, [["Designator", "Comment"], ["R1, R2", "10k"], ["C1", "100n"]]);
+  assert.equal(refsOnly.pass, true);
+  assert.match(refsOnly.metric.note, /no quantity or MPN column/);
+  assert.ok(refsOnly.detail.some(d => /no quantity or MPN column.*"Comment"/.test(d)));
+}
+
+// 4. run.py worse() and summarise() enforcement against known-failures.json
+{
+  const known = JSON.parse(fs.readFileSync(path.join(__dirname, "known-failures.json"), "utf8")).failures;
+  assert.ok(known.length >= 16);
+  for (const entry of known) {
+    assert.ok(entry.limit && typeof entry.limit === "object", `${entry.project} ${entry.check} missing limit`);
+  }
+
+  const pyScript = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, "tests/e2e"))})
+import run
+
+known = json.loads(open(${JSON.stringify(path.join(__dirname, "known-failures.json"))}).read())["failures"]
+
+# Within tolerance (exact limit and within +0.05 Mm2 slack)
+assert run.worse({"xorMm2": 52.442, "missingMm2": 0.003, "addedMm2": 52.439}, {"xorMm2": 52.442, "missingMm2": 0.003, "addedMm2": 52.439}) == []
+assert run.worse({"xorMm2": 52.480, "missingMm2": 0.003, "addedMm2": 52.439}, {"xorMm2": 52.442, "missingMm2": 0.003, "addedMm2": 52.439}) == []
+
+# Exceeds Mm2 slack (> +0.05)
+assert run.worse({"xorMm2": 52.50, "missingMm2": 0.003, "addedMm2": 52.439}, {"xorMm2": 52.442, "missingMm2": 0.003, "addedMm2": 52.439})
+
+# Exceeds integer counts
+assert run.worse({"missing": 0, "extra": 5, "wrongSize": 0}, {"missing": 0, "extra": 4, "wrongSize": 0})
+assert run.worse({"files": 8, "errors": 2}, {"errors": 1})
+
+# Nested dict limit, empty limit with nested dict metric, dotted 0.05 slack, and unexpected error/reason
+assert run.worse({"xorMm2": {"GTL": 2.0}}, {"xorMm2": {"GTL": 1.5}})
+assert run.worse({"xorMm2": {"GTL": 2.0}}, {})
+assert run.worse({"xorMm2": {"GTL": 1.04}}, {"xorMm2.GTL": 1.0}) == []
+assert run.worse({"xorMm2": {"GTL": 1.07}}, {"xorMm2.GTL": 1.0})
+assert run.worse({"error": "crash"}, {"errors": 1})
+assert run.worse({"xorMm2": None, "missingMm2": None, "addedMm2": None, "reason": "layer absent from export"}, {"xorMm2": 52.442, "missingMm2": 0.003, "addedMm2": 52.439})
+
+# summarise() turns known -> FAIL (exit status 1) on regression or missing layer, 0 within limit
+proj = {"id": "cm4-5-shim"}
+ok_rep = {"id": "cm4-5-shim", "seconds": 0.1, "results": [
+    {"id": "drill", "pass": False, "gating": True, "metric": {"referenceHits": 222, "missing": 0, "extra": 4, "wrongSize": 0}, "detail": []}
+]}
+bad_rep = {"id": "cm4-5-shim", "seconds": 0.1, "results": [
+    {"id": "drill", "pass": False, "gating": True, "metric": {"referenceHits": 222, "missing": 0, "extra": 5, "wrongSize": 0}, "detail": []}
+]}
+absent_rep = {"id": "cm4-5-shim", "seconds": 0.1, "results": [
+    {"id": "plot.G1", "pass": False, "gating": True, "metric": {"xorMm2": None, "missingMm2": None, "addedMm2": None, "reason": "layer absent from export"}, "detail": []}
+]}
+assert run.summarise(ok_rep, known, proj) == 0
+assert run.summarise(bad_rep, known, proj) == 1
+assert run.summarise(absent_rep, known, proj) == 1
+
+# FIXED: a listed check that now passes fails the run until its entry is removed
+fixed_rep = {"id": "cm4-5-shim", "seconds": 0.1, "results": [
+    {"id": "drill", "pass": True, "gating": True, "metric": {"referenceHits": 222, "missing": 0, "extra": 0, "wrongSize": 0}, "detail": []}
+]}
+assert run.summarise(fixed_rep, known, proj) == 1
+# ... but not for a wildcard entry, which other projects may still need
+assert run.summarise(fixed_rep, [{"project": "*", "check": "drill", "bug": "b", "limit": {"extra": 4}}], proj) == 0
+
+# --update-limits only tightens (tighten_limits), per metric and nested, never raising a bound
+import copy
+def rep(check, metric, ok=False):
+    return {"id": "p", "seconds": 0, "results": [{"id": check, "pass": ok, "gating": True, "metric": metric, "detail": []}]}
+entries = [
+    {"project": "p", "check": "drill", "bug": "b", "limit": {"missing": 0, "extra": 4, "wrongSize": 0}},
+    {"project": "p", "check": "plot.GTL", "bug": "b", "limit": {"xorMm2": 2.5, "missingMm2": 1.4, "addedMm2": 1.1}},
+    {"project": "p", "check": "nested", "bug": "b", "limit": {"xorMm2": {"GTL": 1.5, "GBL": 1.0}, "xorMm2.GTO": 2.0}},
+    {"project": "p", "check": "new", "bug": "b"},
+    {"project": "*", "check": "wild", "bug": "b", "limit": {"errors": 9}},
+]
+k = copy.deepcopy(entries)
+t, f = run.tighten_limits(rep("drill", {"missing": 0, "extra": 2, "wrongSize": 0}), k, "p")
+assert k[0]["limit"] == {"missing": 0, "extra": 2, "wrongSize": 0} and f == [] and t == ["drill: extra 4 -> 2"], (t, f)
+k = copy.deepcopy(entries)
+t, f = run.tighten_limits(rep("drill", {"missing": 1, "extra": 2, "wrongSize": 0}), k, "p")
+assert k[0]["limit"] == {"missing": 0, "extra": 2, "wrongSize": 0}, k[0]  # extra tightens, missing is not raised
+assert f == ["drill: missing 1 > 0"] and t == ["drill: extra 4 -> 2"], (t, f)
+k = copy.deepcopy(entries)
+t, f = run.tighten_limits(rep("plot.GTL", {"xorMm2": 2.53, "missingMm2": 1.20004, "addedMm2": 1.33}), k, "p")
+assert k[1]["limit"] == {"xorMm2": 2.5, "missingMm2": 1.2, "addedMm2": 1.1}, k[1]  # 2.53 is within the 0.05 slack: unchanged
+assert f == ["plot.GTL: addedMm2 1.33 > 1.1"] and t == ["plot.GTL: missingMm2 1.4 -> 1.2"], (t, f)
+k = copy.deepcopy(entries)
+t, f = run.tighten_limits(rep("nested", {"xorMm2": {"GTL": 1.0, "GBL": 1.2, "GTO": 0.5}}), k, "p")
+assert k[2]["limit"] == {"xorMm2": {"GTL": 1.0, "GBL": 1.0}, "xorMm2.GTO": 0.5}, k[2]
+assert f == ["nested: xorMm2.GBL 1.2 > 1.0"], f
+k = copy.deepcopy(entries)
+t, f = run.tighten_limits(rep("plot.GTL", {"xorMm2": None, "missingMm2": None, "addedMm2": None, "reason": "layer absent"}), k, "p")
+assert k[1] == entries[1] and len(f) == 3 and t == [], (t, f)
+k = copy.deepcopy(entries)
+t, f = run.tighten_limits(rep("new", {"errors": 3}), k, "p")
+assert k[3]["limit"] == {"errors": 3} and f == [], (t, f)
+k = copy.deepcopy(entries)
+assert run.tighten_limits(rep("wild", {"errors": 1}), k, "p") == ([], []) and k == entries  # wildcard entries are left alone
+assert run.tighten_limits(rep("drill", {"missing": 0, "extra": 0, "wrongSize": 0}, ok=True), k, "p") == ([], []) and k == entries
+
+# The zero-applied mutation guard: the whole corpus fails a mutation that applied nowhere; a subset
+# (--tier fast, --only) only needs one mutation to have applied.
+assert run.mutation_coverage({"a": 2, "b": 0}, subset=False) == 1
+assert run.mutation_coverage({"a": 2, "b": 1}, subset=False) == 0
+assert run.mutation_coverage({"a": 2, "b": 0}, subset=True) == 0
+assert run.mutation_coverage({"a": 0, "b": 0}, subset=True) == 1
+`;
+  execFileSync(process.env.WAFFLE_PYTHON || "python3", ["-B", "-c", pyScript], {encoding: "utf8"});
+}
+
+// 5. census.cjs --tier full selects and runs cached corpus SchDocs
+{
+  const {cachedCorpusFixtures} = require("./census.cjs");
+  const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-census-full-"));
+  const jsonOut = path.join(tmpCache, "report.json");
+  try {
+    const schFixtures = cachedCorpusFixtures("altium-sch", {tier: "full", cacheDir: tmpCache});
+    const pidp = schFixtures.find(f => f.id === "pidp11-io-expander");
+    assert.ok(pidp && pidp.absFiles.length === 1 && /PiDP11IOExpander\.SchDoc$/i.test(pidp.absFiles[0]));
+    fs.mkdirSync(path.dirname(pidp.absFiles[0]), {recursive: true});
+    fs.copyFileSync(path.join(ROOT, "tests/fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc"), pidp.absFiles[0]);
+    const stdout = execFileSync(process.execPath, [
+      path.join(__dirname, "census.cjs"),
+      "--tier", "full",
+      "--cache", tmpCache,
+      "--json", jsonOut,
+      "--only", "altium-sch",
+    ], {encoding: "utf8"});
+    assert.match(stdout, /ok\s+altium-sch pidp11-io-expander\b/);
+    assert.match(stdout, /SKIP\s+altium-sch snes-tap\b/);
+    const reports = JSON.parse(fs.readFileSync(jsonOut, "utf8"));
+    const ran = reports.find(r => r.format === "altium-sch" && r.id === "pidp11-io-expander");
+    assert.ok(ran && ran.results.every(r => !r.gating || r.pass), "cached corpus pidp11-io-expander SchDoc passes full-tier census");
+  } finally {
+    fs.rmSync(tmpCache, {recursive: true, force: true});
+  }
+}
+
+console.log("test-gates: ok");

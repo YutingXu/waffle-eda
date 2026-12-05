@@ -4,8 +4,8 @@
 // ECO net names and the SchDoc importer's hierarchy, bus and No ERC records.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "erc", "messages", "eco", "import-link", "sch-import"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, S = AtriumSchObjects, H = AtriumHierarchy, E = AtriumERC;
-const R = AtriumParts.catalogue.find(d => d.id === "std-r");
+const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy, E = WaffleERC;
+const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 function place(doc, ref, x, y) {const part = {id:A.id(), kind:"part", def:R.id, ref, value:"10k", link:A.id(), x, y, angle:0, pinNets:{}}; doc.items.push(part); return part;}
 const pin = (part, n) => A.pins(part, R, "schematic").find(p => p.number === String(n)).at;
 const add = (doc, item) => {doc.items.push(item); return item;};
@@ -14,7 +14,7 @@ const label = (doc, text, at) => add(doc, {id:A.id(), kind:"netlabel", x:at[0], 
 
 // A top sheet with R1 driving a Power sheet (U_Power) through entries VIN and VOUT.
 function design() {
-  const p = A.project("Hier", AtriumParts.catalogue), top = p.documents[0];
+  const p = A.project("Hier", WaffleParts.catalogue), top = p.documents[0];
   top.name = "Top";
   const child = A.sheet("schematic", "Power"); p.documents.push(child);
   const r1 = place(top, "R1", 0, 0), r2 = place(child, "R2", 0, 0);
@@ -76,7 +76,7 @@ function design() {
 
 // 4. Multi-channel: Repeat(CH,1,2) instantiates the child twice; Repeat(SIG) fans out.
 {
-  const p = A.project("Multi", AtriumParts.catalogue), top = p.documents[0];
+  const p = A.project("Multi", WaffleParts.catalogue), top = p.documents[0];
   const child = A.sheet("schematic", "Channel"); p.documents.push(child);
   const r = place(child, "R5", 0, 0);
   add(child, S.make("port", pin(r, 1), {text:"SIG", io:"input"}));
@@ -99,7 +99,7 @@ function design() {
 
 // 5. Bus-named ports and entries expand to members that meet net labels.
 {
-  const p = A.project("Bus", AtriumParts.catalogue), top = p.documents[0];
+  const p = A.project("Bus", WaffleParts.catalogue), top = p.documents[0];
   const child = A.sheet("schematic", "Mem"); p.documents.push(child);
   const c0 = place(child, "R10", 0, 0), c1 = place(child, "R11", 0, 20);
   label(child, "D0", pin(c0, 1)); label(child, "D1", pin(c1, 1));
@@ -139,7 +139,7 @@ function design() {
   const board = p.documents.find(d => d.kind === "pcb");
   for (const s of [r1, r2]) board.items.push({id:A.id(), kind:"part", def:R.id, ref:s.ref, value:s.value, link:s.link, x:0, y:0, angle:0, pinNets:{}});
   p.erc = {version:1, scope:"hierarchical", checks:{}, matrix:{}};
-  const rows = AtriumECO.preview(p, "*", board.id).eco.rows.filter(r => r.field === "net");
+  const rows = WaffleECO.preview(p, "*", board.id).eco.rows.filter(r => r.field === "net");
   const net = (ref, n) => rows.find(r => r.component === ref && r.pin === n)?.after;
   assert.equal(net("R1", "2"), "SUPPLY"); assert.equal(net("R2", "1"), "SUPPLY"); assert.equal(net("R2", "2"), "VOUT");
   void top; void child;
@@ -159,7 +159,7 @@ function design() {
     "|RECORD=37|LOCATION.X=50|LOCATION.Y=-10|CORNER.X=60|CORNER.Y=0|OWNERPARTID=-1",
     "|RECORD=22|LOCATION.X=300|LOCATION.Y=300|OWNERPARTID=-1"
   ].join("\n");
-  const top = AtriumSCH.read("Top.SchDoc", null, records).documents[0];
+  const top = WaffleSCH.read("Top.SchDoc", null, records).documents[0];
   const sym = top.items.find(i => i.kind === "sheetsymbol");
   assert.equal(sym.name, "U_Power"); assert.equal(sym.file, "Power.SchDoc");
   assert.deepEqual([sym.x, sym.y, sym.w, sym.h].map(v => +v.toFixed(3)), [25.4, -127, 25.4, 15.24]);
@@ -170,9 +170,9 @@ function design() {
   assert.ok(top.items.some(i => i.kind === "noerc" && Math.abs(i.x - 76.2) < 1e-9));
   assert.ok(!top.notes.join(" ").match(/No ERC markers|bus connectivity|hierarchical sheet symbols|sheet entries/));
   // Linking imported sheets resolves the symbol's file name to the child document.
-  const childDoc = AtriumSCH.read("Power.SchDoc", null, "|RECORD=31|SHEETSTYLE=0\n|RECORD=18|LOCATION.X=0|LOCATION.Y=0|NAME=VIN|WIDTH=50|STYLE=0").documents[0];
+  const childDoc = WaffleSCH.read("Power.SchDoc", null, "|RECORD=31|SHEETSTYLE=0\n|RECORD=18|LOCATION.X=0|LOCATION.Y=0|NAME=VIN|WIDTH=50|STYLE=0").documents[0];
   const p = A.project("Imported", []); p.documents = [top, childDoc];
-  AtriumImportLink.reconcile(p, [top, childDoc]);
+  WaffleImportLink.reconcile(p, [top, childDoc]);
   assert.equal(sym.sheet, childDoc.id);
   A.validate(p);
   const h = H.compile(p, {scope:"automatic"});
@@ -199,14 +199,14 @@ function design() {
   const {p, sym}=design(), board=p.documents.find(doc=>doc.kind==="pcb");
   const opts={board:board.id,removeExtras:true};
   sym.name="Repeat(CH,1,256)";
-  AtriumECO.update(p,opts);
+  WaffleECO.update(p,opts);
   const channels=board.items.filter(i=>i.kind==="part" && i.ref.startsWith("R2_CH"));
   assert.equal(channels.length,256,"the board already contains the complete valid repeat");
-  const earlier=AtriumECO.plan(p,opts);
+  const earlier=WaffleECO.plan(p,opts);
   sym.name="Repeat(CH,1,257)";
   const before=JSON.stringify(board);
-  assert.throws(()=>AtriumECO.plan(p,opts),/Cannot expand .*256 channels/,"comparison stops before proposing removals");
-  assert.throws(()=>AtriumECO.execute(p,earlier),/Cannot expand .*256 channels/,"an already opened ECO also stops");
+  assert.throws(()=>WaffleECO.plan(p,opts),/Cannot expand .*256 channels/,"comparison stops before proposing removals");
+  assert.throws(()=>WaffleECO.execute(p,earlier),/Cannot expand .*256 channels/,"an already opened ECO also stops");
   assert.equal(JSON.stringify(board),before);
 }
 console.log("hierarchy: all checks passed");

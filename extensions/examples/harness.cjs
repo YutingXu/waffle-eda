@@ -3,7 +3,7 @@
 //
 // Extension code runs in a SEPARATE JS realm (JavaScriptCore $262.createRealm, or Node's vm),
 // joined to the editor-side host only by JSON strings, the way a Worker is. The host is the
-// real AtriumExtensions + AtriumAPI over an in-memory project, so permissions, proposals,
+// real WaffleExtensions + WaffleAPI over an in-memory project, so permissions, proposals,
 // limits and panels behave as in the editor. Consent prompts are answered by `answers`.
 //
 //   const harness = require("<atrium>/extensions/examples/harness.cjs");
@@ -42,10 +42,10 @@ const BOOT = CODEC + `(function(){
 
 function setup() {
   if (ready) return ready;
-  for (const f of ["core/model.js", "library/parts.js", "core/spatial.js", "checks/altium-rules.js", "checks/rules.js", "checks/connectivity.js", "core/zip.js", "editor/keymap.js", "automation/proposal.js",
-    "editor/messages.js", "core/atrium-api.js", "workers/extension-host-worker.js", "extension-host/extensions.js", "automation/scripting.js", "extensions/manifests.js"]) require(APP + f);
+  for (const f of ["kernel/model/model.js", "packages/library/parts.js", "kernel/model/spatial.js", "packages/drc/altium-rules.js", "packages/drc/rules.js", "packages/connectivity/connectivity.js", "shared/encoding-crypto/zip.js", "shell/commands-keymap/keymap.js", "kernel/transactions/proposal.js",
+    "shell/problems-diagnostics/messages.js", "kernel/runtime/atrium-api.js", "kernel/runtime/extension-host-worker.js", "shell/extension-host/extensions.js", "shell/commands-keymap/scripting.js", "extensions/manifests.js"]) require(APP + f);
   const {__enc, __dec} = new Function(CODEC + ";return {__enc,__dec};")();
-  const X = globalThis.AtriumExtensions, A = globalThis.Atrium;
+  const X = globalThis.WaffleExtensions, A = globalThis.Waffle;
   const realms = [];
   function realmWorker(source, config) {
     const outer = {onmessage: null, terminated: false, config, terminate() { this.terminated = true; stopTimers?.(); }};
@@ -66,7 +66,7 @@ function setup() {
   }
 
   // An editor-like host over one in-memory project.
-  const state = {project: AtriumParts.example(), current: null, selection: new Set(), revision: 0, developerMode: false};
+  const state = {project: WaffleParts.example(), current: null, selection: new Set(), revision: 0, developerMode: false};
   state.current = state.project.documents.find(d => d.kind === "pcb").id;
   const history = [], messages = [], exported = [], actions = [], prompts = [];
   const host = {
@@ -94,7 +94,7 @@ function setup() {
     ref: (doc, r) => doc.items.find(i => i.ref === r),
     select: ids => host.select(ids),
     undo() { state.project = JSON.parse(history.pop()); state.revision++; X.notify("documentChanged"); },
-    reset() { state.project = AtriumParts.example(); state.current = state.project.documents.find(d => d.kind === "pcb").id; state.selection = new Set(); state.revision++; history.length = 0; X.notify("documentChanged"); },
+    reset() { state.project = WaffleParts.example(); state.current = state.project.documents.find(d => d.kind === "pcb").id; state.selection = new Set(); state.revision++; history.length = 0; X.notify("documentChanged"); },
     wait: ms => new Promise(r => setTimeout(r, ms)),
     // The package in a folder: waffle-extension.json, its main file and any extra files named.
     files(dir, extra = []) {
@@ -107,7 +107,7 @@ function setup() {
     panel: (id, panel) => X._panel(id, panel),
     logs: id => X.logs(id),
     // Messages panel rows an extension reported (ui.showMessage with {messages}).
-    reported: source => globalThis.AtriumMessages.messages().filter(m => !source || m.group === source)
+    reported: source => globalThis.WaffleMessages.messages().filter(m => !source || m.group === source)
   };
   return ready = Promise.resolve(h);
 }
@@ -121,7 +121,7 @@ function run(tests, dir) {
     h.X.shutdown();
     console.log("extension tests passed");
   })();
-  globalThis.__testDone = done.catch(e => { console.error(e && e.stack || e); globalThis.AtriumExtensions?.shutdown(); if (globalThis.process) process.exitCode = 1; throw e; });
+  globalThis.__testDone = done.catch(e => { console.error(e && e.stack || e); globalThis.WaffleExtensions?.shutdown(); if (globalThis.process) process.exitCode = 1; throw e; });
   return globalThis.__testDone;
 }
 

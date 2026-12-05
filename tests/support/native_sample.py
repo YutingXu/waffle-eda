@@ -61,8 +61,8 @@ def write_design(manifest, model):
     manifest = Path(manifest)
     manifest.parent.mkdir(parents=True, exist_ok=True)
     code = """((model, manifestPath) => {
-      const editor = Object.assign(Atrium.project(model.name, model.library || []), model);
-      const F = AtriumFormat2, converted = AtriumFormat2Model.fromEditor(editor, {manifestPath, encodeModel: AtriumFormat2Models.encode});
+      const editor = Object.assign(Waffle.project(model.name, model.library || []), model);
+      const F = WaffleFormat2, converted = WaffleFormat2Model.fromEditor(editor, {manifestPath, encodeModel: WaffleFormat2Models.encode});
       const entries = converted.files.map(({path,file}) => ({path,bytes:F.serialize(file)})).concat(converted.models, converted.assets);
       return JSON.stringify(entries.map(({path,bytes}) => {
         let text = "";

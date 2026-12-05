@@ -1,5 +1,5 @@
 // Public WK/Chromium probe body. It runs after a real folder was adopted through File Open.
-const H = globalThis.AtriumNavHost, session = H.folderProject();
+const H = globalThis.WaffleNavHost, session = H.folderProject();
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 async function wait(predicate) {
   for (const deadline = performance.now()+10000; performance.now()<deadline;) {
@@ -11,7 +11,7 @@ async function wait(predicate) {
 const recover = () => [...document.querySelectorAll("dialog[open]")].find(d => d.textContent.includes("Recover private draft"));
 const button = label => [...(recover()?.querySelectorAll("button") || [])].find(b=>b.textContent.trim()===label);
 if (phase === "preferences") {
-  const prefs=await AtriumLazy.need("AtriumPrefs"), start=session.draftMetrics();
+  const prefs=await WaffleLazy.need("WafflePrefs"), start=session.draftMetrics();
   const change=text=>H.edit(()=>{H.doc().items[0].text=text;},"Change net label",null,{documents:[H.currentId()]});
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   prefs.set("general.autosave",false);
@@ -43,11 +43,11 @@ if (phase === "preferences") {
     session.dirty && elapsedMs>=59000 && elapsedMs<68000,elapsedMs,scheduled};
 }
 if (phase === "preferences-reopen") {
-  const prefs=await AtriumLazy.need("AtriumPrefs");
+  const prefs=await WaffleLazy.need("WafflePrefs");
   if (!await wait(recover) || prefs.get("general.autosave")!==false) return {ok:false,reason:"stored preference or private draft missing after restart"};
   const [offer]=await session.listDrafts();
   await session.resolveDraft(offer,"keep");
-  const bundle=await AtriumFolderDrafts.storage.read(offer.head), text=bundle.rows[0].owner.items[0].text;
+  const bundle=await WaffleFolderDrafts.storage.read(offer.head), text=bundle.rows[0].owner.items[0].text;
   button("Discard Draft")?.click();
   const cleared=await wait(async()=>!(await session.listDrafts()).length);
   prefs.reset(["general.autosave","general.autosaveMinutes"]);
@@ -55,7 +55,7 @@ if (phase === "preferences-reopen") {
     !session.draftMetrics().pending && session.draftMetrics().writes===0,text,cleared};
 }
 if (phase === "preferences-save") {
-  const prefs=await AtriumLazy.need("AtriumPrefs");
+  const prefs=await WaffleLazy.need("WafflePrefs");
   const edit=text=>H.edit(()=>{H.doc().items[0].text=text;},"Edit during manual save",null,{documents:[H.currentId()]});
   prefs.set("general.autosave",true);
   edit("COVERED BY SAVE"); await session.flushDrafts();
@@ -66,12 +66,12 @@ if (phase === "preferences-save") {
   });
   try { await H.saveProject(); } finally { off(); }
   await session.flushDrafts();
-  const {lease}=await AtriumHost.folderReadLease({grant:session.grant});
+  const {lease}=await WaffleHost.folderReadLease({grant:session.grant});
   let disk;
   try {
-    const {files}=await AtriumHost.folderRead({grant:session.grant,lease,paths:["Power.wsch"]});
+    const {files}=await WaffleHost.folderRead({grant:session.grant,lease,paths:["Power.wsch"]});
     disk=atob(files[0].data).trim().split("\n").map(line=>JSON.parse(line)).find(r=>r.kind==="netlabel").text;
-  } finally { await AtriumHost.folderRelease({grant:session.grant,lease}); }
+  } finally { await WaffleHost.folderRelease({grant:session.grant,lease}); }
   const remaining=await new Promise((resolve,reject)=>{
     const open=indexedDB.open("waffle-folder-drafts");
     open.onerror=()=>reject(open.error);
@@ -90,7 +90,7 @@ if (phase === "edit") {
   const original = H.doc().items[0];
   const before = session.draftMetrics();
   const ownerId = H.currentId();
-  const stage = await AtriumHost.folderStageAsset({grant:session.grant,ownerId,sourceToken,mediaType:"image/png"});
+  const stage = await WaffleHost.folderStageAsset({grant:session.grant,ownerId,sourceToken,mediaType:"image/png"});
   const asset = session.stageAttachment({...stage,ownerId});
   H.edit(() => {
     original.text = "PRIVATE EDIT";
@@ -115,7 +115,7 @@ if (phase === "save") {
   const image = H.doc().items.find(i=>i.id==="draft-image");
   if (!image?.asset) return {ok:false,reason:"Recovered attachment is missing"};
   const read = await session.readAsset({ownerId:H.currentId(),assetRef:image.asset,purpose:"draft verification"});
-  if (AtriumFolderDrafts.base64(read.bytes)!=="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8XkAAAAASUVORK5CYII=")
+  if (WaffleFolderDrafts.base64(read.bytes)!=="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8XkAAAAASUVORK5CYII=")
     return {ok:false,reason:"Recovered original bytes differ"};
   H.act("undo");
   if (!await wait(()=>H.doc().items.length===1 && H.doc().items[0].text==="SENSE")) return {ok:false,reason:"Restore did not undo as one edit"};

@@ -152,12 +152,12 @@ function build(format, mode, seed, round) {
     if (format === "easyeda-pro" && mode !== "variation" && mode !== "missing") {
       return [file("Demo.epro", mode === "truncated" ? prefix(archive, rand) : archive)];
     }
-    const entries = AtriumImportFormats.unzip(archive);
+    const entries = WaffleImportFormats.unzip(archive);
     const isBoard = format !== "easyeda-esch", inner = isBoard ? "PCB/board1.epcb" : "SHEET/s1/1.esch";
     const data = textMutation(Buffer.from(entries.get(inner)), mode, rand, s => s.replaceAll('"SIG"', '"SIG' + n + '"'));
     if (format !== "easyeda-pro") return [file(inner, data)];
     entries.set(inner, data);
-    return [file("Demo.epro", AtriumZip.create(Array.from(entries, ([name, data]) => ({name, data})), {date: new Date(2000, 0, 1)}))];
+    return [file("Demo.epro", WaffleZip.create(Array.from(entries, ([name, data]) => ({name, data})), {date: new Date(2000, 0, 1)}))];
   }
   if (format === "step-reference") {
     const name = "kicad/Lab_Package.pretty/R_0603_Test.kicad_mod", source = bytes(name).toString();
@@ -170,8 +170,8 @@ function build(format, mode, seed, round) {
     return [file(name, data)];
   }
   if (format === "ipc2581") {
-    const project = AtriumParts.example(), doc = project.documents.find(d => d.kind === "pcb");
-    const source = AtriumIPC2581.build(project, doc, {date: new Date(2000, 0, 1)}).content;
+    const project = WaffleParts.example(), doc = project.documents.find(d => d.kind === "pcb");
+    const source = WaffleIPC2581.build(project, doc, {date: new Date(2000, 0, 1)}).content;
     const data = mode === "missing" ? Buffer.from(source.replace(/<LayerRef name="[^"]+"/, "<LayerRef")) :
       textMutation(Buffer.from(source), mode, rand, s => s.replaceAll('"TOP"', '"TOP_' + n + '"').replaceAll('side="TOP_' + n + '"', 'side="TOP"'));
     return [file("Sample.ipc2581.xml", data)];
@@ -188,7 +188,7 @@ function build(format, mode, seed, round) {
     {name: "sample/steps/board/profile", data: "UNITS=MM\nOB 0 0 I\nOS 10 0\nOS 10 10\nOS 0 0\nOE\n"}];
   if (mode === "variation") entries[1].data = entries[1].data.replaceAll("10", String(n));
   if (mode === "missing") entries.pop();
-  const archive = Buffer.from(AtriumZip.create(entries, {date: new Date(2000, 0, 1)}));
+  const archive = Buffer.from(WaffleZip.create(entries, {date: new Date(2000, 0, 1)}));
   return [file("sample-odb.zip", mode === "truncated" ? prefix(archive, rand) : archive)];
 }
 module.exports = {formats, modes, build, bytes};

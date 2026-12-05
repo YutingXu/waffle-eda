@@ -4,7 +4,7 @@ for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape
   "altium-rules","altium-ids","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","pcb-import","stackup","source-file","sexpr",
   "import-eagle","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters",
   "translators","messages","net-ties","erc","export-eagle","translator-exports"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const A = Atrium, T = AtriumTranslators, E = AtriumEagleExport, S = AtriumBoardShape, encoder = new TextEncoder();
+const A = Waffle, T = WaffleTranslators, E = WaffleEagleExport, S = WaffleBoardShape, encoder = new TextEncoder();
 const root = path.join(__dirname,"../fixtures/import");
 const file = (name,text) => ({name,bytes:encoder.encode(text)});
 const data = name => fs.readFileSync(path.join(root,name),"utf8");
@@ -62,7 +62,7 @@ assert.deepEqual(exchange.files,out.files);
 assert.equal(exchange.report.translator,"eagle");
 assert.equal(exchange.report.kinds.find(row=>row.kind === "frame").dropped,1);
 {
-  const Q = AtriumDesignQueryRecord, ruled = A.clone(state);
+  const Q = WaffleDesignQueryRecord, ruled = A.clone(state);
   const base = ruled.rules.list.find(r=>r.type === "clearance" && Q.toSelector(r.scope)?.kind === "all");
   const pair = {...base,id:"used-typed-rule",scope:Q.selector("net","SIG"),scope2:Q.selector("net","GND"),gap:.55};
   ruled.rules.keys = {...ruled.rules.keys,ruleSets:[{name:"Dormant",enabled:false}]};
@@ -88,11 +88,11 @@ assert.notDeepEqual(records(read,outSheet,"wire"),records(before,before.document
 assert.deepEqual(S.bounds(S.current(outBoard)).map(v=>+v.toFixed(3)),S.bounds(S.current(layout)).map(v=>+v.toFixed(3)));
 assert.equal(S.current(outBoard).cutouts.length,1);
 assert.ok(S.current(outBoard).contour.some(s=>s.kind==="arc"));
-assert.deepEqual(AtriumRules.stored(outBoard,read).defaults,AtriumRules.stored(layout,state).defaults);
-assert.deepEqual(AtriumRules.stored(outBoard,read).nets,AtriumRules.stored(layout,state).nets);
+assert.deepEqual(WaffleRules.stored(outBoard,read).defaults,WaffleRules.stored(layout,state).defaults);
+assert.deepEqual(WaffleRules.stored(outBoard,read).nets,WaffleRules.stored(layout,state).nets);
 {
   for (const name of ["format-2-codec","format-2-units","format-2-values","format-2-model"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-  const M = AtriumFormat2Model, F = AtriumFormat2;
+  const M = WaffleFormat2Model, F = WaffleFormat2;
   const imported = importPair([file("Saved.brd",board),file("Other.brd",board)]);
   const edited = imported.model, first = edited.documents.find(d=>d.kind === "pcb");
   const owns = rule=>rule.boards?.includes(first.id);
@@ -113,7 +113,7 @@ assert.deepEqual(AtriumRules.stored(outBoard,read).nets,AtriumRules.stored(layou
     if (["schematic","pcb"].includes(loaded.header.kind)) reopened.documents.push(M.document(loaded));
   }
   const restored = reopened.rules.list.find(r=>r.id === width.id);
-  assert.ok(AtriumUUID.isV7(restored.id));
+  assert.ok(WaffleUUID.isV7(restored.id));
   assert.deepEqual(restored.origin,width.origin,"the native save retains the stock template identity");
   assert.equal(restored.max,.45);
   const exported = write(reopened,saved.provenance,{scope:"document",documentId:first.id});
@@ -124,11 +124,11 @@ assert.deepEqual(AtriumRules.stored(outBoard,read).nets,AtriumRules.stored(layou
   const other = reopened.documents.find(d=>d.kind === "pcb" && d.id !== first.id);
   assert.ok(!write(reopened,saved.provenance,{scope:"document",documentId:other.id}).rows.some(r=>r.kind === "Design rule"));
   const roundTrip = importPair(exported.files.map(f=>file(f.name,f.text))).model;
-  const roundTripWidth = roundTrip.rules.list.find(r=>r.type === "width" && AtriumDesignQueryRecord.isAll(r.scope));
+  const roundTripWidth = roundTrip.rules.list.find(r=>r.type === "width" && WaffleDesignQueryRecord.isAll(r.scope));
   assert.equal(roundTripWidth.min,.31);
   assert.equal(roundTripWidth.max,null);
 }
-const xml = AtriumEagleImport.parseXML(out.files[0].text);
+const xml = WaffleEagleImport.parseXML(out.files[0].text);
 const sheetItems = node=>node.children.flatMap(child=>[child,...sheetItems(child)]);
 const all = sheetItems(xml);
 assert.ok(all.some(row=>row.name === "pinref") && all.some(row=>row.name === "connect"));
@@ -200,9 +200,9 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.doesNotMatch(brd(board),/locked=/,"an unlocked part is written without a lock");
 }
 // Pad details the model holds: a roundrect corner with no ratio of its own is the model's default
-// (Atrium.padCornerRatio), an SMD's mask opening is on its own side (a bottom tent on a top pad
+// (Waffle.padCornerRatio), an SMD's mask opening is on its own side (a bottom tent on a top pad
 // leaves it open), a through pad is tented only on both sides, and a full stack is reported.
-// Keep-outs go to the EAGLE restrict layer that blocks what they block (Atrium.keepoutBlocks).
+// Keep-outs go to the EAGLE restrict layer that blocks what they block (Waffle.keepoutBlocks).
 {
   const free = A.project("Pads"), board = free.documents.find(d=>d.kind === "pcb");
   free.library.push({id:"fp",name:"FP",footprint:{name:"FP",shapes:[],pads:[
@@ -240,6 +240,39 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.ok(imported.model.documents.some(d=>(d.notes || []).some(t=>/gate offsets/.test(t))),"the import says it too");
 }
 
+// The census pair round trip keeps each power pad on one net: U1's GND@1 is an unwired pwr pin (EAGLE
+// joins it to GND) whose pad EP is on board signal GND, so the written schematic puts it on GND as well.
+// Every written pin on a board signal is on that signal in the schematic, by pin reference or, for a
+// pwr pin that no net references, by EAGLE's join to the net named after the pin.
+{
+  const pair = ["census.sch","census.brd"].map(n=>file(n,fs.readFileSync(path.join(__dirname,"../fixtures/census/eagle",n),"utf8")));
+  const imported = importPair(pair), out = write(imported.model,imported.provenance,{scope:"project"});
+  const X = name => WaffleEagleImport.parseXML(out.files.find(f=>f.name.endsWith(name)).text);
+  const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+  const sch = X(".sch"), brd = X(".brd"), signal = new Map(), wired = new Map();
+  for (const s of allOf(brd,"signal")) for (const c of allOf(s,"contactref")) signal.set(c.attrs.element+"/"+c.attrs.pad,s.attrs.name);
+  for (const n of allOf(sch,"net")) for (const r of allOf(n,"pinref")) wired.set(r.attrs.part+"/"+r.attrs.gate+"/"+r.attrs.pin,n.attrs.name);
+  const sets = new Map(allOf(sch,"deviceset").map(d=>[d.attrs.name,d])), symbols = new Map(allOf(sch,"symbol").map(s=>[s.attrs.name,s]));
+  const pads = [];
+  for (const part of allOf(sch,"part")) {
+    const set = sets.get(part.attrs.deviceset), device = allOf(set,"device").find(d=>(d.attrs.name || "") === (part.attrs.device || ""));
+    for (const c of device ? allOf(device,"connect") : []) {
+      const gate = allOf(set,"gate").find(g=>g.attrs.name === c.attrs.gate), pin = allOf(symbols.get(gate.attrs.symbol),"pin").find(q=>q.attrs.name === c.attrs.pin);
+      const net = wired.get(part.attrs.name+"/"+c.attrs.gate+"/"+c.attrs.pin) ?? (pin.attrs.direction === "pwr" ? c.attrs.pin.replace(/@.*$/,"") : null);
+      for (const pad of c.attrs.pad.split(/\s+/)) if (signal.has(part.attrs.name+"/"+pad)) pads.push({pad:part.attrs.name+"/"+pad,direction:pin.attrs.direction,board:signal.get(part.attrs.name+"/"+pad),net});
+    }
+  }
+  const at = pad => pads.find(p=>p.pad === pad);
+  assert.deepEqual([at("U1/EP")?.board,at("U1/EP")?.net,at("U1/EP")?.direction],["GND","GND","pwr"],"U1 EP is on GND in the board and the schematic");
+  assert.deepEqual([at("U1/1")?.board,at("U1/1")?.net],["VCC","VCC"],"VDD, wired to VCC, stays on VCC");
+  // B1 (GND@2 in the source, on no board signal) keeps EAGLE's @n name, so it stays a pwr pin that EAGLE joins to GND.
+  const b1 = allOf(sch,"connect").find(c=>c.attrs.pad === "B1"), u1 = sets.get(allOf(sch,"part").find(p=>p.attrs.name === "U1").attrs.deviceset);
+  const b1Pin = allOf(symbols.get(allOf(u1,"gate").find(g=>g.attrs.name === b1?.attrs.gate)?.attrs.symbol) || {children:[]},"pin").find(q=>q.attrs.name === b1?.attrs.pin);
+  assert.deepEqual([b1?.attrs.pin,b1Pin?.attrs.direction],["GND@2","pwr"],"U1 B1 is written as pwr pin GND@2");
+  // SENSE (board) and SENSE_OUT (schematic) are named apart in the census sources themselves.
+  assert.deepEqual(pads.filter(p=>p.net?.toUpperCase() !== p.board.toUpperCase()).map(p=>p.pad+" "+p.board+"/"+p.net),["U1/2 SENSE/SENSE_OUT"],"no power pad changes net");
+}
+
 // The census board saved as EAGLE reads back with what the import held: keep-outs on their restrict
 // layers (not copper), the pour cutout, pad and via lands with their restring stacks, tenting, paste,
 // corner ratios, via shapes, do-not-populate, part labels and curved copper as arcs. One oblong pad
@@ -262,7 +295,7 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.deepEqual(of(back,"polygon",i=>({layer:i.layer,cutout:!!i.cutout,net:i.net,points:i.points})),of(board,"polygon",i=>({layer:i.layer,cutout:!!i.cutout,net:i.net,points:i.points})),"pours and the cutout");
   const via = i => ({x:i.x,y:i.y,diameter:i.diameter,drill:i.drill,stackMode:i.stackMode,padStack:i.padStack,shape:i.shape,tent:i.tent});
   assert.deepEqual(of(back,"via",via),of(board,"via",via),"via lands, shapes and tenting");
-  const track = i => ({layer:i.layer,net:i.net,width:i.width,arc:i.arc ? {c:i.arc.c,r:i.arc.r,sweep:Atrium.arcSweep(i.arc)} : null,ends:[i.points[0],i.points.at(-1)]});
+  const track = i => ({layer:i.layer,net:i.net,width:i.width,arc:i.arc ? {c:i.arc.c,r:i.arc.r,sweep:Waffle.arcSweep(i.arc)} : null,ends:[i.points[0],i.points.at(-1)]});
   assert.deepEqual(of(back,"track",track),of(board,"track",track),"tracks and arcs");
   const defsOf = model => new Map(model.library.map(d=>[d.id,d]));
   const parts = (model,doc) => Object.fromEntries(doc.items.filter(i=>i.kind === "part").map(i=>[i.ref,{dnp:!!i.dnp,locked:!!i.locked,
@@ -276,5 +309,257 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   }
   assert.deepEqual([want.J1.pads.find(p=>p.n === "3").shape,have.J1.pads.find(p=>p.n === "3").shape],["oval","round"]);
   assert.equal(out.rows.filter(r=>r.kind === "Footprint pad" && r.status === "approximated").length,1,"only the offset pad is reported");
+}
+{
+  const p = A.project("EagleOracles"), [sDoc,bDoc] = p.documents;
+  p.library.push({
+    id:"dual",name:"DUAL",prefix:"U",value:"OP2",
+    symbol:{parts:2,shapes:[{kind:"path",points:[[-2.54,-2.54],[2.54,-2.54],[2.54,2.54],[-2.54,2.54]],closed:true,part:0}],pins:[
+      {x:-5.08,y:0,number:"1",name:"IN1",part:1,electrical:0},
+      {x:5.08,y:0,number:"2",name:"OUT1",part:1,electrical:2},
+      {x:-5.08,y:0,number:"3",name:"IN2",part:2,electrical:0},
+      {x:5.08,y:0,number:"4",name:"OUT2",part:2,electrical:2},
+      {x:0,y:-5.08,number:"5",name:"VCC",part:0,electrical:7},
+      {x:0,y:5.08,number:"6",name:"GND",electrical:7}
+    ]},
+    footprint:{name:"SOIC6",pads:[
+      {number:"1",x:-2,y:-1,w:.6,h:.6,shape:"rect",layer:"Top",drill:0},
+      {number:"2",x:-2,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0},
+      {number:"3",x:-2,y:1,w:.6,h:.6,shape:"rect",layer:"Top",drill:0},
+      {number:"4",x:2,y:1,w:.6,h:.6,shape:"rect",layer:"Top",drill:0},
+      {number:"5",x:2,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0},
+      {number:"6",x:2,y:-1,w:.6,h:.6,shape:"rect",layer:"Top",drill:0}
+    ],shapes:[{kind:"text",x:1,y:2,text:"PIN1",size:1,angle:30,layer:"Silk",style:"silk"}]}
+  });
+  sDoc.items.push(
+    {id:"vcc",kind:"power",text:"VCC",style:"bar",x:0,y:0},
+    {id:"gnd",kind:"power",text:"GND",style:"gnd",x:10,y:0},
+    {id:"u1-a",kind:"part",def:"dual",ref:"U1",value:"OP2",unit:1,x:20,y:0,angle:0},
+    {id:"u1-b",kind:"part",def:"dual",ref:"U1",value:"OP2",unit:2,x:40,y:0,angle:0}
+  );
+  bDoc.items.push(
+    {id:"u1-top-mir",kind:"part",def:"dual",ref:"U1",value:"OP2",x:10,y:10,angle:90,layer:"Top",mirror:true,pinNets:{}},
+    {id:"u2-bot-fb",kind:"part",def:"dual",ref:"U2",value:"OP2",x:30,y:10,angle:90,layer:"Bottom",refAt:[1,2],valueAt:[-1,-2],pinNets:{}}
+  );
+  const exp = write(p,undefined,{scope:"project"});
+  const schXml = WaffleEagleImport.parseXML(exp.files.find(f=>f.name.endsWith(".sch")).text);
+  const brdXml = WaffleEagleImport.parseXML(exp.files.find(f=>f.name.endsWith(".brd")).text);
+  const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+  const symByName = name => allOf(schXml,"symbol").find(s=>s.attrs.name===name);
+  const vccSyms = allOf(schXml,"symbol").filter(s=>s.attrs.name.startsWith("VCC-supply"));
+  const gndSyms = allOf(schXml,"symbol").filter(s=>s.attrs.name.startsWith("GND-supply"));
+  assert.equal(vccSyms.length,1);assert.equal(gndSyms.length,1);
+  assert.ok(allOf(vccSyms[0],"wire").every(w=>+w.attrs.y1>=0 && +w.attrs.y2>=0) && allOf(vccSyms[0],"wire").some(w=>+w.attrs.y2===2.54));
+  assert.ok(allOf(gndSyms[0],"wire").every(w=>+w.attrs.y1<=0 && +w.attrs.y2<=0) && allOf(gndSyms[0],"wire").some(w=>+w.attrs.y2===-3.81));
+  const dualSet = allOf(schXml,"deviceset").find(d=>d.attrs.name==="DUAL");
+  const connects = allOf(dualSet,"connect");
+  const pads = connects.map(c=>c.attrs.pad);
+  assert.equal(connects.length,6);assert.equal(new Set(pads).size,pads.length,"zero duplicate pad connects in multi-gate device");
+  assert.deepEqual(connects.filter(c=>c.attrs.pad==="5"||c.attrs.pad==="6").map(c=>c.attrs.gate),["P","P"],"shared pins connect through the power gate");
+  const u1Elem = allOf(brdXml,"element").find(e=>e.attrs.name==="U1");
+  const u1Pkg = allOf(brdXml,"package").find(k=>k.attrs.name===u1Elem.attrs.package);
+  const silkText = allOf(u1Pkg,"text").find(t=>t.attrs.layer==="21");
+  assert.ok(silkText && !/M/.test(silkText.attrs.rot),"Top mirrored footprint silkscreen text has no MR flag");
+  assert.equal(silkText.attrs.rot,"R330");
+  const u2Elem = allOf(brdXml,"element").find(e=>e.attrs.name==="U2");
+  const u2Attrs = allOf(u2Elem,"attribute");
+  assert.equal(u2Attrs.find(a=>a.attrs.name==="NAME").attrs.layer,"26");
+  assert.equal(u2Attrs.find(a=>a.attrs.name==="NAME").attrs.rot,"MR90");
+  assert.equal(u2Attrs.find(a=>a.attrs.name==="VALUE").attrs.layer,"28");
+  assert.equal(u2Attrs.find(a=>a.attrs.name==="VALUE").attrs.rot,"MR90");
+  const rt = importPair(exp.files.map(f=>file(f.name,f.text))).model, [rtSch,rtBrd] = rt.documents;
+  assert.equal(rtSch.items.filter(i=>i.kind==="power").length,2);
+  assert.equal(rtSch.items.filter(i=>i.kind==="part").length,2);
+  const rtU1 = rtBrd.items.find(i=>i.ref==="U1"), rtU1Def = rt.library.find(d=>d.id===rtU1.def);
+  const rtSilk = rtU1Def.footprint.shapes.find(s=>s.kind==="text");
+  assert.equal(rtSilk.mirrored,false);assert.equal(rtSilk.angle,30);
+  const rtU2 = rtBrd.items.find(i=>i.ref==="U2");
+  assert.ok(rtU2.boardLabels.every(l=>l.mirrored===true && l.angle===0));
+  const powerGate = allOf(dualSet,"gate").find(g=>g.attrs.name==="P");
+  assert.equal(powerGate.attrs.addlevel,"request");
+  assert.deepEqual(symByName(powerGate.attrs.symbol).children.map(c=>[c.name,c.attrs.name,c.attrs.direction]),[["pin","VCC","pas"],["pin","GND","pas"]],"power gate symbol holds only the shared pins (unwired, so written passive)");
+  assert.ok(allOf(dualSet,"gate").filter(g=>g.attrs.name!=="P").every(g=>allOf(symByName(g.attrs.symbol),"pin").every(n=>!["VCC","GND"].includes(n.attrs.name))));
+  const instAt = (part,gate) => allOf(schXml,"instance").find(n=>n.attrs.part===part && n.attrs.gate===gate);
+  assert.deepEqual(["x","y","rot"].map(k=>instAt("U1","P").attrs[k]),["x","y","rot"].map(k=>instAt("U1","G$1").attrs[k]),"unwired power gate is placed on the first gate");
+  const rtDual = rt.library.find(d=>d.id===rtSch.items.find(i=>i.kind==="part").def);
+  assert.equal(rtDual.symbol.parts,2);
+  assert.deepEqual(rtDual.symbol.pins.filter(q=>q.number==="5"||q.number==="6").map(q=>q.part ?? 0),[0,0],"shared pins import back shared");
+}
+{
+  // A shared pin wired on gate 2 only: the power gate goes with gate 2 and the pin reference exists.
+  const dual = {
+    id:"dual",name:"DUAL",prefix:"U",value:"OP2",
+    symbol:{parts:2,shapes:[{kind:"path",points:[[-2.54,-2.54],[2.54,-2.54],[2.54,2.54],[-2.54,2.54]],closed:true}],pins:[
+      {x:-5.08,y:0,number:"1",name:"IN1",part:1,electrical:0},{x:5.08,y:0,number:"2",name:"OUT1",part:1,electrical:2},
+      {x:-5.08,y:0,number:"3",name:"IN2",part:2,electrical:0},{x:5.08,y:0,number:"4",name:"OUT2",part:2,electrical:2},
+      {x:0,y:-5.08,number:"5",name:"VCC",electrical:7},{x:0,y:5.08,number:"6",name:"GND",electrical:7}]},
+    footprint:{name:"SOIC6",pads:["1","2","3","4","5","6"].map((number,k)=>({number,x:k<3?-2:2,y:k%3-1,w:.6,h:.6,shape:"rect",layer:"Top",drill:0})),shapes:[]}
+  };
+  const build = gndOnGate1 => {
+    const p = A.project("EagleShared"), sDoc = p.documents[0];
+    p.library.push(structuredClone(dual));
+    sDoc.items.push(
+      {id:"u1-a",kind:"part",def:"dual",ref:"U1",value:"OP2",unit:1,x:20,y:0,angle:0},
+      {id:"u1-b",kind:"part",def:"dual",ref:"U1",value:"OP2",unit:2,x:40,y:0,angle:0},
+      {id:"vcc",kind:"power",text:"VCC",style:"bar",x:40,y:-10},
+      {id:"w-vcc",kind:"wire",points:[[40,-5.08],[40,-10]]},
+      ...(gndOnGate1 ? [{id:"gnd",kind:"power",text:"GND",style:"gnd",x:20,y:10},{id:"w-gnd",kind:"wire",points:[[20,5.08],[20,10]]}] : []));
+    assert.equal(A.connectivity(sDoc,new Map(p.library.map(d=>[d.id,d]))).byPin.get("u1-b/5"),"VCC");
+    const out = write(p,undefined,{scope:"project"}), text = out.files.find(f=>f.name.endsWith(".sch")).text;
+    const xml = WaffleEagleImport.parseXML(text);
+    const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+    const net = name => allOf(xml,"net").find(n=>n.attrs.name===name);
+    const instAt = gate => allOf(xml,"instance").find(n=>n.attrs.part==="U1" && n.attrs.gate===gate);
+    return {p,out,text,xml,allOf,net,instAt};
+  };
+  {
+    const {out,text,allOf,net,instAt} = build(false);
+    assert.deepEqual(allOf(net("VCC"),"pinref").map(r=>[r.attrs.part,r.attrs.gate,r.attrs.pin]).filter(r=>r[0]==="U1"),[["U1","P","VCC"]],"pinref for the gate-2 shared pin");
+    assert.ok(allOf(net("VCC"),"wire").length,"the VCC net keeps its wire");
+    assert.deepEqual(["x","y","rot"].map(k=>instAt("P").attrs[k]),["x","y","rot"].map(k=>instAt("G$2").attrs[k]),"power gate is placed on the gate that wires it");
+    assert.ok(!out.rows.some(r=>r.kind==="Pin connection"),"a host-gate shared pin needs no loss row");
+    const rt = importPair([file("Shared.sch",text)]).model, rtSch = rt.documents[0], defs = new Map(rt.library.map(d=>[d.id,d]));
+    const gate2 = rtSch.items.find(i=>i.kind==="part" && i.unit===2);
+    assert.equal(rtSch.items.filter(i=>i.kind==="part").length,2);
+    assert.equal(A.connectivity(rtSch,defs).byPin.get(gate2.id+"/5"),"VCC","the gate-2 shared pin is still on VCC after import");
+  }
+  {
+    const {out,allOf,net,instAt} = build(true);
+    assert.deepEqual(allOf(net("VCC"),"pinref").filter(r=>r.attrs.part==="U1").map(r=>r.attrs.gate+"/"+r.attrs.pin),["P/VCC"]);
+    assert.deepEqual(allOf(net("GND"),"pinref").filter(r=>r.attrs.part==="U1").map(r=>r.attrs.gate+"/"+r.attrs.pin),["P/GND"]);
+    assert.ok(instAt("P"));
+    const row = out.rows.find(r=>r.kind==="Pin connection");
+    assert.equal(row?.status,"approximated","a shared pin wired away from the power gate is reported");
+    assert.ok(!out.rows.some(r=>r.kind==="Pin connection" && r.status==="dropped"));
+  }
+}
+{
+  // EAGLE joins every pwr pin, shown or hidden, to the net named after the pin as it is written in
+  // the file; Waffle keeps a power pin on whatever net it is wired to.
+  const POWER = /Power pins not on the net named after the pin/;
+  const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+  const build = (def,wired) => {
+    const p = A.project("EaglePowerPins"), sDoc = p.documents[0];
+    p.library.push(def);
+    sDoc.items.push(
+      {id:"u1",kind:"part",def:def.id,ref:"U1",value:"REG",x:0,y:0,angle:0},
+      {id:"u2",kind:"part",def:def.id,ref:"U2",value:"REG",x:40,y:0,angle:0});
+    const defs = new Map(p.library.map(d=>[d.id,d]));
+    for (const [id,n,net] of wired) {
+      const at = A.pins(sDoc.items.find(i=>i.id===id),defs.get(def.id),"schematic").find(q=>q.number===n).at;
+      sDoc.items.push({id:id+"-w"+n,kind:"wire",net,points:[at,[at[0],at[1]-5.08]]});
+    }
+    const out = write(p,undefined,{scope:"document",documentId:sDoc.id}), text = out.files[0].text, xml = WaffleEagleImport.parseXML(text);
+    const dirsOf = ref => {
+      const part = allOf(xml,"part").find(n=>n.attrs.name===ref);
+      const set = allOf(xml,"deviceset").find(n=>n.attrs.name===part.attrs.deviceset);
+      const sym = allOf(xml,"symbol").find(n=>n.attrs.name===allOf(set,"gate")[0].attrs.symbol);
+      return Object.fromEntries(allOf(sym,"pin").map(n=>[n.attrs.name,n.attrs.direction]));
+    };
+    return {out,text,dirsOf};
+  };
+  const pins = [["VCC",true],["VDD",true],["VOUT",false],["VIN",false],["VDD/IO",false],["vbat",true],["GND",false],["GND",false]]
+    .map(([name,hidden],k)=>({x:2.54*k,y:0,number:String(k+1),name,electrical:7,...(hidden ? {hidden} : {})}));
+  const reg = {id:"reg",name:"REG",prefix:"U",value:"REG",symbol:{shapes:[],pins},
+    footprint:{name:"REG8",pads:pins.map((q,k)=>({number:q.number,x:k,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0})),shapes:[]}};
+  // U1: hidden VCC on +5V, hidden VDD unwired, visible VOUT unwired, visible VIN on +12V, VDD/IO (written VDD_IO)
+  //     on VDD/IO, hidden vbat on VBAT (EAGLE ignores case), GND on GND, and the second GND pin (written
+  //     GND@2, which EAGLE shows and joins as GND) on GND_2.
+  // U2: every pin on the net named after the pin as it is written, less an @n suffix: both GND pins on GND.
+  const {out,text,dirsOf} = build(reg,[["u1","1","+5V"],["u1","4","+12V"],["u1","5","VDD/IO"],["u1","6","VBAT"],["u1","7","GND"],["u1","8","GND_2"],
+    ["u2","1","VCC"],["u2","2","VDD"],["u2","3","VOUT"],["u2","4","VIN"],["u2","5","VDD_IO"],["u2","6","vbat"],["u2","7","GND"],["u2","8","GND"]]);
+  assert.deepEqual(dirsOf("U1"),{VCC:"pas",VDD:"pas",VOUT:"pas",VIN:"pas",VDD_IO:"pas",vbat:"pwr",GND:"pwr","GND@2":"pas"},
+    "hidden or visible power pins off the net named after their written name export as passive");
+  assert.deepEqual(dirsOf("U2"),{VCC:"pwr",VDD:"pwr",VOUT:"pwr",VIN:"pwr",VDD_IO:"pwr",vbat:"pwr",GND:"pwr","GND@2":"pwr"},
+    "power pins on the net named after their written name stay pwr; a repeated pin name takes EAGLE's @n suffix");
+  assert.ok(out.rows.some(r=>r.source.object==="u1" && r.status==="approximated" && POWER.test(r.reason)),"export report records the demoted power pins on the part");
+  assert.ok(!out.rows.some(r=>r.source.object==="u2" && POWER.test(r.reason)),"a part with every power pin on its own net needs no row");
+  for (const n of [3,4]) assert.ok(out.rows.some(r=>r.source.object==="reg/G$1/pin/"+n && r.status==="approximated" && POWER.test(r.reason)),
+    "export report records the demoted visible power pin "+n);
+  const rt = importPair([file("PowerPins.sch",text)]).model, rtSch = rt.documents[0], rtDefs = new Map(rt.library.map(d=>[d.id,d]));
+  const rtU1 = rtSch.items.find(i=>i.kind==="part" && i.ref==="U1");
+  assert.equal(A.connectivity(rtSch,rtDefs).byPin.get(rtU1.id+"/1"),"+5V","U1 pin 1 stays on +5V without shorting to VCC");
+  // A part with no pads writes its pins under their numbers, so a VCC pin on VCC is written as pin 1, off net 1.
+  const bare = build({...structuredClone(reg),id:"bare",footprint:null},[["u1","1","VCC"],["u2","1","1"]]);
+  assert.equal(bare.dirsOf("U1")["1"],"pas","a pin written under its number is matched against that number");
+  assert.equal(bare.dirsOf("U2")["1"],"pwr","a pin written under its number stays pwr on the net of that number");
+
+  // Unplaced gate with power pins: only gate 1 is placed, so gate 2's VCC/GND are disconnected in Waffle
+  // and must be demoted to passive so EAGLE does not join them to global nets.
+  {
+    const p = A.project("EagleUnplacedPowerGate"), sDoc = p.documents[0];
+    p.library.push({
+      id:"gated",name:"GATED",prefix:"U",value:"IC",
+      symbol:{parts:2,shapes:[],pins:[
+        {x:-5.08,y:0,number:"1",name:"IN",part:1,electrical:0},
+        {x:5.08,y:0,number:"2",name:"OUT",part:1,electrical:2},
+        {x:0,y:-5.08,number:"3",name:"VCC",part:2,electrical:7},
+        {x:0,y:5.08,number:"4",name:"GND",part:2,electrical:7}
+      ]},
+      footprint:{name:"SO4",pads:["1","2","3","4"].map((number,k)=>({number,x:k,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0})),shapes:[]}
+    });
+    sDoc.items.push({id:"u1-a",kind:"part",def:"gated",ref:"U1",value:"IC",unit:1,x:0,y:0,angle:0});
+    const out = write(p,undefined,{scope:"document",documentId:sDoc.id}), xml = WaffleEagleImport.parseXML(out.files[0].text);
+    const part = allOf(xml,"part").find(n=>n.attrs.name==="U1");
+    const set = allOf(xml,"deviceset").find(n=>n.attrs.name===part.attrs.deviceset);
+    const g2 = allOf(set,"gate").find(g=>g.attrs.name==="G$2");
+    const g2Sym = allOf(xml,"symbol").find(s=>s.attrs.name===g2.attrs.symbol);
+    assert.deepEqual(Object.fromEntries(allOf(g2Sym,"pin").map(n=>[n.attrs.name,n.attrs.direction])),{VCC:"pas",GND:"pas"},
+      "unplaced gate power pins export as passive so EAGLE does not silently join them");
+    assert.ok(out.rows.some(r=>r.source.object==="u1-a" && r.status==="approximated" && POWER.test(r.reason)));
+    const rtRows = [];
+    WaffleImportFormats.readSet([file("UnplacedGate.sch",out.files[0].text)],{fidelity:{add:(kind,status,source,reason)=>rtRows.push({kind,status,source,reason})}});
+    assert.ok(!rtRows.some(r=>/not placed/.test(r.reason || "")),"demoted unplaced gate triggers no EAGLE global-net join on import");
+  }
+
+  // Duplicate unannotated refs (U? -> U? and U?_2) partition into separate EAGLE parts before deciding
+  // which power pins stay pwr, so each part's wiring is evaluated on its own placed gates only.
+  {
+    const sharedDef = {
+      id:"dualu",name:"DUALU",prefix:"U",value:"OP2",
+      symbol:{parts:2,shapes:[],pins:[
+        {x:-5.08,y:0,number:"1",name:"IN1",part:1,electrical:0},
+        {x:-5.08,y:0,number:"2",name:"IN2",part:2,electrical:0},
+        {x:0,y:-5.08,number:"3",name:"VCC",part:0,electrical:7}
+      ]},
+      footprint:{name:"SO3",pads:["1","2","3"].map((number,k)=>({number,x:k,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0})),shapes:[]}
+    };
+    const runDup = secondNet => {
+      const p = A.project("EagleDupRef"), sDoc = p.documents[0];
+      p.library.push(structuredClone(sharedDef));
+      sDoc.items.push(
+        {id:"ua",kind:"part",def:"dualu",ref:"U?",value:"OP2",unit:1,x:0,y:0,angle:0},
+        {id:"ub",kind:"part",def:"dualu",ref:"U?",value:"OP2",unit:1,x:40,y:0,angle:0},
+        {id:"w1",kind:"wire",net:"VCC",points:[[0,-5.08],[0,-10.16]]},
+        ...(secondNet ? [{id:"w2",kind:"wire",net:secondNet,points:[[40,-5.08],[40,-10.16]]}] : []));
+      const out = write(p,undefined,{scope:"document",documentId:sDoc.id}), text = out.files[0].text, xml = WaffleEagleImport.parseXML(text);
+      const powerDir = ref => {
+        const part = allOf(xml,"part").find(n=>n.attrs.name===ref);
+        const set = allOf(xml,"deviceset").find(n=>n.attrs.name===part.attrs.deviceset);
+        const gate = allOf(set,"gate").find(g=>g.attrs.name==="P");
+        const sym = allOf(xml,"symbol").find(s=>s.attrs.name===gate.attrs.symbol);
+        return allOf(sym,"pin").find(n=>n.attrs.name==="VCC").attrs.direction;
+      };
+      return {out,text,powerDir};
+    };
+    // Case 1: U? #1 wires shared VCC to VCC; U? #2 leaves VCC unwired.
+    const unwired = runDup(null);
+    assert.equal(unwired.powerDir("U?"),"pwr","first U? keeps VCC as pwr");
+    assert.equal(unwired.powerDir("U?_2"),"pas","second U? (unwired VCC) demotes VCC to passive instead of shorting to VCC");
+    assert.ok(!unwired.out.rows.some(r=>r.source.object==="ua" && POWER.test(r.reason)),"first U? is not flagged");
+    const rtUnwired = importPair([file("DupUnwired.sch",unwired.text)]).model, rtUSch = rtUnwired.documents[0], rtUDefs = new Map(rtUnwired.library.map(d=>[d.id,d]));
+    const rtUC = A.connectivity(rtUSch,rtUDefs);
+    assert.equal(rtUC.byPin.get(rtUSch.items.find(i=>i.kind==="part" && i.ref==="U?").id+"/3"),"VCC");
+    assert.equal(rtUC.byPin.get(rtUSch.items.find(i=>i.kind==="part" && i.ref==="U?_2").id+"/3"),undefined,"second U? stays unwired on round trip");
+    // Case 2: U? #1 wires shared VCC to VCC; U? #2 wires shared VCC to +5V.
+    const diff = runDup("+5V");
+    assert.equal(diff.powerDir("U?"),"pwr","first U? is not wrongly demoted when second U? wires VCC to +5V");
+    assert.equal(diff.powerDir("U?_2"),"pas","second U? on +5V demotes VCC to passive");
+    assert.ok(!diff.out.rows.some(r=>r.source.object==="ua" && POWER.test(r.reason)),"first U? gets no power-pin warning");
+    const rtDiff = importPair([file("DupDiff.sch",diff.text)]).model, rtDSch = rtDiff.documents[0], rtDDefs = new Map(rtDiff.library.map(d=>[d.id,d]));
+    const rtDC = A.connectivity(rtDSch,rtDDefs);
+    assert.equal(rtDC.byPin.get(rtDSch.items.find(i=>i.kind==="part" && i.ref==="U?").id+"/3"),"VCC");
+    assert.equal(rtDC.byPin.get(rtDSch.items.find(i=>i.kind==="part" && i.ref==="U?_2").id+"/3"),"+5V");
+  }
 }
 console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes, locks, lands, keep-outs and exact loss rows");

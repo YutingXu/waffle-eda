@@ -2,7 +2,7 @@
 // IPC-7351B wizard: land equations, goal tables, names and generated library defs.
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","library-panel","footprint-wizard"])require(require("../support/app-source-paths.cjs").appFile(m));
-const W=AtriumFootprintWizard,L=AtriumLibrary;
+const W=WaffleFootprintWizard,L=WaffleLibrary;
 const near=(a,b,t=1e-6,msg)=>assert.ok(Math.abs(a-b)<=t,(msg||"")+" expected "+b+" got "+a);
 const pad=(def,n)=>def.footprint.pads.find(p=>p.number===String(n));
 {

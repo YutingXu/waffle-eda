@@ -4,7 +4,7 @@
 //   op mcad_status   {document_id, gap, list}  body: an enclosure STEP (optional) -> status (+ clearance)
 //   op mcad_import   {document_id, format, file, accept, reject, comment}  body: the file text -> proposals
 //   op mcad_export   {document_id, kind, date, record, batch, index}       -> [head, file text]
-globalThis.AtriumMCADHeadless = (() => {
+globalThis.WaffleMCADHeadless = (() => {
   const G = globalThis;
   const fail = m => { throw Error(m); };
   const need = (g, f) => G[g] || fail("ECAD-MCAD exchange is not available in this build (" + f + ").");
@@ -12,11 +12,11 @@ globalThis.AtriumMCADHeadless = (() => {
     before: p.before && p.kind !== "outline" ? p.before : p.before ? {points: p.before.outline.length, cutouts: (p.before.cutouts || []).length} : null,
     after: p.after && p.kind !== "outline" ? p.after : p.after ? {points: p.after.outline.length, cutouts: (p.after.cutouts || []).length} : null, comment: p.comment || null});
   function status(a, ctx, body) {
-    const MC = need("AtriumMCAD", "formats/mcad.js"), p = ctx.project(), d = ctx.board(p, a.document_id), out = MC.status(p, d);
+    const MC = need("WaffleMCAD", "packages/mcad-dxf/mcad.js"), p = ctx.project(), d = ctx.board(p, a.document_id), out = MC.status(p, d);
     if (a.list !== false) out.untrusted_design_text = {proposals: (MC.peek(d)?.inbox || []).filter(x => x.status === "pending").slice(0, 500).map(x => ({...brief(x), label: x.label})),
       received: (MC.peek(d)?.received || []).slice(-20).map(r => ({batch: r.batch, file: r.file, kind: r.kind, source: r.source, at: r.at, count: r.count}))};
     if (body) {
-      const ST = need("AtriumMCADStep", "formats/mcad-step.js"), e = MC.peek(d)?.enclosure;
+      const ST = need("WaffleMCADStep", "packages/mcad-dxf/mcad-step.js"), e = MC.peek(d)?.enclosure;
       const enc = ST.enclosure(String(body), {offset: a.offset || e?.offset, rz: a.rz ?? e?.rz});
       const r = ST.clearance(p, d, enc, {gap: a.gap ?? e?.gap ?? 1});
       out.clearance = {gap: r.gap, triangles: enc.triangles, bbox: enc.bbox, stats: r.stats, findings: r.findings.slice(0, 500).map(f => ({id: f.id, kind: f.kind, distance: f.distance, at3d: f.at3d})),
@@ -29,9 +29,9 @@ globalThis.AtriumMCADHeadless = (() => {
     return out;
   }
   function importChanges(a, ctx, body) {
-    const MC = need("AtriumMCAD", "formats/mcad.js"), text = String(body ?? ""), file = String(a.file || "mcad");
+    const MC = need("WaffleMCAD", "packages/mcad-dxf/mcad.js"), text = String(body ?? ""), file = String(a.file || "mcad");
     const fmt = a.format && a.format !== "auto" ? a.format : /\.(emn|idf|brd)$/i.test(file) || /^\s*\.HEADER/i.test(text.slice(0, 64)) ? "idf" : /\.(step|stp)$/i.test(file) || /^\s*ISO-10303-21/.test(text.slice(0, 64)) ? "step" : "idx";
-    const design = fmt === "idf" ? need("AtriumIDF", "formats/mcad-idf.js").read(text) : fmt === "step" ? need("AtriumMCADStep", "formats/mcad-step.js").boardFromStep(text) : need("AtriumIDX", "formats/mcad-idx.js").read(text);
+    const design = fmt === "idf" ? need("WaffleIDF", "packages/mcad-dxf/mcad-idf.js").read(text) : fmt === "step" ? need("WaffleMCADStep", "packages/mcad-dxf/mcad-step.js").boardFromStep(text) : need("WaffleIDX", "packages/mcad-dxf/mcad-idx.js").read(text);
     const p = ctx.mutable(), d = ctx.board(p, a.document_id);
     const r = MC.receive(p, d, design, {file, at: a.date || "", source: fmt});
     const ids = new Set(r.proposals.map(x => x.id)), applied = [], rejected = [], errors = [];
@@ -44,13 +44,13 @@ globalThis.AtriumMCADHeadless = (() => {
       untrusted_design_text: {labels: r.proposals.map(x => x.label), header: design.header || null, notes: design.notes || []}};
   }
   function exportFile(a, ctx) {
-    const MC = need("AtriumMCAD", "formats/mcad.js"), record = a.record !== false && (a.kind === "baseline" || a.kind === "changes");
+    const MC = need("WaffleMCAD", "packages/mcad-dxf/mcad.js"), record = a.record !== false && (a.kind === "baseline" || a.kind === "changes");
     const p = record ? ctx.mutable() : ctx.project(), d = ctx.board(p, a.document_id), o = {date: a.date, record, batch: a.batch, pinHoles: a.pin_holes, vias: a.vias};
     if (a.kind === "idf") {
-      const r = need("AtriumIDF", "formats/mcad-idf.js").write(p, d, o), f = a.index === 1 ? r.emp : r.emn;
+      const r = need("WaffleIDF", "packages/mcad-dxf/mcad-idf.js").write(p, d, o), f = a.index === 1 ? r.emp : r.emn;
       return [{name: f.name, kind: "idf", files: 2, stats: r.stats, recorded: false}, f.text];
     }
-    const I = need("AtriumIDX", "formats/mcad-idx.js"), r = a.kind === "changes" ? I.changes(p, d, o) : a.kind === "response" ? I.response(p, d, o) : I.baseline(p, d, o);
+    const I = need("WaffleIDX", "packages/mcad-dxf/mcad-idx.js"), r = a.kind === "changes" ? I.changes(p, d, o) : a.kind === "response" ? I.response(p, d, o) : I.baseline(p, d, o);
     if (record) ctx.touched();
     return [{name: r.name, kind: a.kind || "baseline", stats: r.stats, problems: r.problems, recorded: record, baseline: MC.peek(d)?.baseline ? {sequence: MC.peek(d).baseline.seq} : null}, r.text];
   }

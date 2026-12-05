@@ -5,18 +5,26 @@
 #
 # Usage: scripts/ci-local.sh [step ...]     (no steps = all, in this order)
 #   jsc      scripts/test-jsc.sh; fails only on suites not in tests/known-failures.txt
-#            (includes the end-to-end fidelity fast tier, tests/integration/e2e-fidelity.cjs, on the vendored PiDP-11 board)
-#   e2e      end-to-end fidelity, full tier: tests/e2e/run.py --fetch --mutations (pinned Altium and KiCad
-#            corpora fetched outside the checkout; import -> model vs an independent reader -> outputs vs
-#            the original tool's files -> render -> native round trip; known failures in
-#            tests/e2e/known-failures.json). Uses the pinned Node (installed like typecheck's).
-#            Then the edit flow on the vendored boards: tests/e2e/edit-flow.py --mutations (import -> edits
-#            through the MCP server -> save back as KiCad and Altium -> each saved file read by the
-#            independent reader -> outputs; known defects in tests/e2e/edit-known-failures.json).
-#            Its full tier (--tier full --fetch) runs the same corpora and is not gated yet.
-#            Then the import census: tests/e2e/census.cjs lists every object and field each vendored KiCad,
-#            Altium and Eagle file holds with an independent reader and fails on any the import neither
-#            holds nor reports (known losses in tests/e2e/census-known-failures.json).
+#            (includes the Format Equivalency fast tier, tests/integration/e2e-fidelity.cjs, on the vendored PiDP-11 board)
+#   equiv    Format Equivalency, full tier (alias: e2e): uses the pinned Node (installed like typecheck's)
+#            1. Import-to-output pipeline: tests/e2e/run.py --fetch --mutations (pinned Altium and KiCad
+#               corpora fetched outside the checkout; import -> model vs an independent reader -> outputs vs
+#               the original tool's files -> render -> native round trip; known failures in
+#               tests/e2e/known-failures.json; self-test tests/e2e/test-gates.cjs). Offline fast tier:
+#               tests/integration/e2e-fidelity.cjs (vendored PiDP-11); run.py --tier fast is PiDP-11 from the cache.
+#            2. Pour oracle: tests/formats/pour-oracle.cjs --require-corpus (repours PiDP-11 and the fetched
+#               corpora against the copper fills stored by the source tools). Fast tier omits --require-corpus.
+#            3. Edit round-trip: tests/e2e/edit-flow.py --mutations (fast tier by default on the vendored KiCad,
+#               Altium, and Eagle boards: import -> MCP edits -> save back as KiCad, Eagle, and Altium source
+#               copy -> independent readers -> outputs; known defects in tests/e2e/edit-known-failures.json).
+#               Full tier (--tier full --fetch) runs the same corpora and is not gated yet.
+#            4. Source census: tests/e2e/census.cjs (fast tier by default on vendored KiCad, Altium, and Eagle
+#               boards and KiCad and Altium schematics; --tier full adds cached corpora; fails on any field neither held nor reported; known
+#               losses in tests/e2e/census-known-failures.json).
+#            5. Equivalency mutation self-test: --mutations in run.py / edit-flow.py (run in equiv);
+#               census rule suites (tests/formats/census-altium-rules.cjs, eagle-census-rules.cjs,
+#               census-kicad-rules.cjs, census-kicad-sch-rules.cjs, census-altium-sch-rules.cjs) run under
+#               the JS unit suites (scripts/test-jsc.sh / node).
 #            WAFFLE_E2E_PRIVATE=/folder adds a local private corpus (never printed or committed).
 #   mcp      tests/automation/mcp.py, mcp_runner.py, headless-parity.py, eco-e2e.py
 #            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice)
@@ -35,7 +43,7 @@
 #            frames, part-drag work per move), then scripts/perf-ui.sh (UI-shell p95 budgets) and scripts/perf-sch.sh
 #            (30-sheet schematic budgets) and scripts/perf-sch.sh --board (idle on the 25.6k-object board, Efficiency
 #            mode) and --board pours (small edits on it with ten poured polygons); the last five skipped without a browser
-#   gpu      GPU board renderer (app/canvas/canvas-gpu.js): the pixel test against the 2D renderer in Chrome with
+#   gpu      GPU board renderer (app/shell/canvas-host/canvas-gpu.js): the pixel test against the 2D renderer in Chrome with
 #            its GPU (scripts/gpu-pixels.sh) and in WKWebView (native/tests/macos-harness/gpu-pixels.sh,
 #            needs a logged-in GUI session), geometry on each moving frame, isolated WebKit GPU-process recovery, and then click-through
 #            pcb with Renderer: GPU. The self-hosted job requires hardware for the retained copper
@@ -47,7 +55,7 @@
 # Every step runs to the end; the exit status is 1 when any check failed.
 root=${0:A:h:h}
 cd $root || exit 2
-steps=("$@"); (( $#steps )) || steps=(jsc e2e rust mcp static swift windows harness click perf gpu)
+steps=("$@"); (( $#steps )) || steps=(jsc equiv rust mcp static swift windows harness click perf gpu)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/atrium-ci.XXXXXX"); trap 'rm -rf $scratch' EXIT HUP INT TERM
 export PYTHONDONTWRITEBYTECODE=1
 fail=0 summary=()
@@ -76,13 +84,15 @@ e2e_full() {
     [[ -x $node ]] || PREFIX=${node:h:h} sh scripts/ci/install-node.sh >&2 || return 1
   fi
   local rc=0
+  # The gates' own self-test (also in node tests/run.cjs): checks, BOM header aliases, limit bounds.
+  $node tests/e2e/test-gates.cjs || rc=$?
   python3 tests/e2e/run.py --node $node --fetch --mutations || rc=$?
   # Repour the fetched boards against the fill their tools stored (tests/formats/pour-oracle.cjs).
-  $node tests/formats/pour-oracle.cjs --require-corpus || rc=1
+  $node tests/formats/pour-oracle.cjs --require-corpus || rc=$?
   # Edit the vendored boards through the MCP server, save back, read every saved file independently.
-  python3 tests/e2e/edit-flow.py --node $node --mutations || rc=1
+  python3 tests/e2e/edit-flow.py --node $node --mutations || rc=$?
   # Everything each vendored source file holds is held by the import, reported, or declared outside (tests/e2e/census.cjs).
-  $node tests/e2e/census.cjs || rc=1
+  $node tests/e2e/census.cjs || rc=$?
   return $rc
 }
 rust_build() {
@@ -146,8 +156,8 @@ python3 -B scripts/prepare-assets.py || exit 2
 for step in $steps; do
   case $step in
     jsc)     run "test-jsc vs tests/known-failures.txt" jsc_known ;;
-    e2e)     run "end-to-end fidelity, full tier (fetched corpora, render, mutations)" e2e_full ;;
-    mcp)     for test_path in tests/automation/mcp.py tests/automation/mcp_runner.py tests/automation/headless-parity.py tests/integration/eco-e2e.py tests/formats/compat-mcp.py tests/project/mcp-source-save.py tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/automation/mcp-signals.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/notebook/notebook-media-license.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done
+    equiv|e2e) run "Format Equivalency, full tier (fetched corpora, pour oracle, edit flow, census, mutations)" e2e_full ;;
+    mcp)     for test_path in tests/automation/mcp.py tests/automation/mcp_runner.py tests/automation/headless-parity.py tests/integration/eco-e2e.py tests/formats/compat-mcp.py tests/project/mcp-source-save.py tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/notebook/notebook-media-license.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done
              run "batch DRC parity in CLI and MCP" python3 -B tests/checks/mcp-drc-parity.py
              run "native compatibility corpus in CLI and MCP" python3 tests/formats/mcp-format-2.py
              run "Slides in CLI and MCP" python3 tests/automation/butter-acceptance.py --feature slides
@@ -189,7 +199,7 @@ for step in $steps; do
     swift)   run "swift typecheck native/macos" swift_typecheck
              run "macOS folder transaction and conflict recovery" folder_transactions
              run "build-mac.sh (universal, ad hoc)" build_app
-             for t in git_head host_state project_journal source_copies project_archive import_save_exports external_tools lan_relay power_saver; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
+             for t in git_head host_state project_journal source_copies project_archive import_save_exports external_tools lan_relay power_saver tool-window; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
     windows) run "Windows host: core tests + cross-built package" windows_build ;;
     harness) run "macos-harness" harness
              run "macOS component move, Edit menu Undo/Redo and durable reopen" env HARNESS_BACKGROUND=1 native/tests/macos-harness/component-undo.sh "$scratch/component-undo"
@@ -212,7 +222,7 @@ for step in $steps; do
              run "click-through pcb, Renderer: GPU" env RENDERER=gpu scripts/click-through.sh pcb ;;
     rust)    run "Rust kernels: cargo test + reproducible engine-core.js" rust_build
              run "Rust kernels: equivalence, ATRIUM_ENGINE=wasm and js" rust_equivalence ;;
-    *) print -u2 "unknown step $step (jsc e2e rust mcp static swift windows harness click perf gpu)"; exit 2 ;;
+    *) print -u2 "unknown step $step (jsc equiv e2e rust mcp static swift windows harness click perf gpu)"; exit 2 ;;
   esac
 done
 print "\n=== macOS CI summary"; print -l -- $summary

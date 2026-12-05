@@ -3,7 +3,7 @@
 // the adapter. The native original, encoded ASCII, KiCad UUIDs and companion
 // files must survive the registry/worker boundary without re-serializing them.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","parts","sch-objects","hierarchy","board-shape","board-shape-sources","stackup","net-intent","signals","altium-rules",
   "query","component-classes","rules","pcb-pours","pcb-appearance","pcb-text-rich","pcb-text","pcb-draw","designator-place",
   "altium-ids","source-file","sch-import","pcb-import","sch-patch","pcb-patch","source-copy","sexpr","import-kicad","import-link","io",
@@ -11,12 +11,12 @@ for (const name of ["model","parts","sch-objects","hierarchy","board-shape","boa
   "translator-provenance","translator-exports"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
 for (const name of ["translator-table", "translator-registry", "translator-worker-modules"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const A = Atrium, X = AtriumTranslatorExports, P = AtriumTranslatorProvenance;
+const A = Waffle, X = WaffleTranslatorExports, P = WaffleTranslatorProvenance;
 const file = (name,text) => ({name,bytes:Buffer.from(text)});
 function run(id, direction, value, options = {}) {
   // Exercise the direct adapter with the same optional modules as its registered worker.
-  for (const root of AtriumTranslatorRegistry.get(id).modules[direction]) {
-    for (const name of AtriumTranslatorWorkerModules[root]) require(require("../support/app-source-paths.cjs").appFile(name));
+  for (const root of WaffleTranslatorRegistry.get(id).modules[direction]) {
+    for (const name of WaffleTranslatorWorkerModules[root]) require(require("../support/app-source-paths.cjs").appFile(name));
   }
   const rows = [], notes = [];
   const fidelity = {add:(kind,status,source,reason,count=1) => {
@@ -41,14 +41,24 @@ const fixture = path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
   assert.ok(kicad.rows.filter(r=>r.kind==="offsheet").every(r=>r.status==="kept"));
   assert.equal(JSON.stringify(source),saved);
 }
+{
+  // A hidden power pin off the net named after it is written passive, and its part says so.
+  const source=A.project("Hidden power"),doc=source.documents[0];
+  source.documents=[doc];
+  source.library.push({id:"ldo",name:"LDO",prefix:"U",value:"LDO",symbol:{shapes:[],pins:[{x:-2.54,y:0,number:"1",name:"VIN",electrical:7,hidden:true}]},footprint:null});
+  doc.items.push({id:"u1",kind:"part",def:"ldo",ref:"U1",value:"LDO",x:0,y:0,angle:0});
+  const kicad=run("kicad","export",source,{scope:"document",documentId:doc.id}), row=kicad.rows.find(r=>r.kind==="part");
+  assert.equal(row.status,"approximated");assert.match(row.reason,/Hidden power pins .* KiCad passive/);
+  assert.match(kicad.files[0].text,/\(pin passive line [^\n]* hide \(name "VIN"/);
+}
 const name = "PiDP11IOExpander", sch = file(name + ".SchDoc",fs.readFileSync(path.join(fixture,name + ".SchDoc")));
 const board = file(name + ".PcbDoc",fs.readFileSync(path.join(fixture,name + ".PcbDoc")));
 const p = A.project(name); p.documents = []; p.library = [];
 const provenance = {version:1,files:[]};
 for (const f of [sch,board]) {
-  const read = AtriumIO.read(f.name,f.bytes);
+  const read = WaffleIO.read(f.name,f.bytes);
   p.documents.push(...read.documents); p.library.push(...read.library);
-  provenance.files.push({...f,sha256:AtriumSourceFile.sha256(f.bytes),documents:read.documents.map(d => d.id),library:read.library.map(d => d.id)});
+  provenance.files.push({...f,sha256:WaffleSourceFile.sha256(f.bytes),documents:read.documents.map(d => d.id),library:read.library.map(d => d.id)});
 }
 const legacy = A.clone(p);
 P.separate(p,provenance);
@@ -59,7 +69,7 @@ for (const [index,f] of [sch,board].entries()) {
   for (const doc of model.documents) doc.netScope = "automatic";
   const result = run("altium-source-copy","export",model,opts);
   assert.deepEqual(Buffer.from(result.files[0].bytes),f.bytes);
-  assert.equal(result.details.sourceSha256,AtriumSourceFile.sha256(f.bytes));
+  assert.equal(result.details.sourceSha256,WaffleSourceFile.sha256(f.bytes));
   assert.deepEqual(result.details.records,[]);
   assert.ok(result.rows.some(r => r.source.file === f.name && r.status === "kept"));
   assert.throws(() => run("altium-source-copy","export",p,{...opts,original:{...f,bytes:new Uint8Array(9)}}),/digest|differ|SHA-256/);
@@ -70,29 +80,29 @@ for (const item of legacyLink.documents[0].items) { delete item.schSource; delet
 const proposal = run("altium-source-copy","export",legacyLink,{documentId:sheetId,original:sch});
 assert.equal(proposal.files.length,0); assert.ok(proposal.details.binding.sha256);
 const ascii = run("altium","export",p,{provenance});
-const control = AtriumAltiumExport.exportProject(legacy);
+const control = WaffleAltiumExport.exportProject(legacy);
 assert.deepEqual(ascii.files.map(f => f.name),control.files.map(f => f.name));
 assert.deepEqual(ascii.files.map(f => Buffer.from(f.bytes)),control.files.map(f => Buffer.from(f.bytes)));
 assert.ok(ascii.files.some(f => /\.step$/i.test(f.name)));
 assert.ok(ascii.rows.some(r => r.kind === "part" && r.source.file === board.name));
-const pcb = ascii.files.find(f => f.name.endsWith(".PcbDoc")), reopened = AtriumIO.read(pcb.name,pcb.bytes);
+const pcb = ascii.files.find(f => f.name.endsWith(".PcbDoc")), reopened = WaffleIO.read(pcb.name,pcb.bytes);
 assert.equal(reopened.documents[0].items.filter(i => i.kind === "part").length,23);
 assert.throws(() => run("altium-source-copy","export",{...p,documents:reopened.documents,library:reopened.library},
   {documentId:reopened.documents[0].id,original:board}),/ASCII/);
 const justBoard = run("altium","export",p,{provenance,scope:"document",documentId:boardId});
 assert.deepEqual(justBoard.files.map(f => f.name),ascii.files.filter(f => /\.pcbdoc$|\.step$/i.test(f.name)).map(f => f.name));
 assert.deepEqual(justBoard.files[0].bytes,pcb.bytes);
-assert.deepEqual(AtriumKiCad.exportProject(legacy).files.map(f => [f.name,f.content]),
+assert.deepEqual(WaffleKiCad.exportProject(legacy).files.map(f => [f.name,f.content]),
   run("kicad","export",p,{provenance}).files.map(f => [f.name,f.text]));
 assert.throws(() => run("kicad","export",p,{documentId:"absent"}),/existing/);
 const another = A.clone(p);
 another.documents.push({...A.sheet("pcb","Second"),items:[]});
 assert.ok(run("kicad","export",another,{provenance}).rows.some(r => r.kind === "PCB document" && r.status === "dropped"));
 assert.equal(run("kicad","export",another,{scope:"documents",provenance}).files.filter(f => /\.kicad_pcb$/.test(f.name)).length,2);
-const repeated = AtriumParts.example(), firstBoard = repeated.documents.find(d => d.kind === "pcb");
+const repeated = WaffleParts.example(), firstBoard = repeated.documents.find(d => d.kind === "pcb");
 repeated.documents.push({...A.clone(firstBoard),id:"secondary-board"});
 const multi = run("kicad","export",repeated,{scope:"documents"});
-const originalName = AtriumKiCad.nameFor(firstBoard.name,"");
+const originalName = WaffleKiCad.nameFor(firstBoard.name,"");
 assert.ok(multi.files.some(f => f.name === originalName + "-2.kicad_pcb"));
 assert.equal(JSON.parse(multi.files.find(f => f.name === originalName + "-2.kicad_pro").text).meta.filename,originalName + "-2.kicad_pro");
 assert.equal(new Set(multi.files.map(f => f.name)).size,multi.files.length);
@@ -103,24 +113,24 @@ assert.ok(primary.rows.some(r => r.kind === "Design rule" && r.status === "dropp
 assert.ok(ascii.rows.some(r => r.kind === "polygon" && r.status === "kept"));
 assert.ok(ascii.rows.filter(r => r.kind === "Source design rule").length > 15);
 assert.ok(ascii.rows.some(r => r.kind === "STEP body" && r.status === "approximated"));
-const sample = AtriumParts.example(), sheet = sample.documents.find(d => d.kind === "schematic");
+const sample = WaffleParts.example(), sheet = sample.documents.find(d => d.kind === "schematic");
 sheet.items.push({id:"retained-logo-ref",kind:"image",x:1,y:1,w:2,h:2});
 for (const id of ["kicad","altium"]) {
   const r = run(id,"export",sample,{documentId:sheet.id});
   assert.ok(r.rows.some(e => e.kind === "image" && e.status === "dropped" && e.source.object.includes("retained-logo-ref")));
   assert.ok(r.rows.some(e => e.kind === "wire" && e.status === "kept"));
 }
-const project = AtriumParts.example();
+const project = WaffleParts.example();
 for (const format of ["kicad","protel","csv"]) {
   const id = "netlist-" + format, result = run(id,"export",project);
-  const f = file(result.files[0].name,result.files[0].text), parsed = AtriumNetlist.parse(f.bytes.toString());
+  const f = file(result.files[0].name,result.files[0].text), parsed = WaffleNetlist.parse(f.bytes.toString());
   const imported = run(id,"import",[f]);
   const again = run(id,"export",imported.model,{provenance:imported.provenance});
   const netSig = n => n.nets.map(t => [t.name,t.nodes.map(v => v.ref + "/" + v.pin).sort()]);
-  assert.deepEqual(netSig(AtriumNetlist.parse(again.files[0].text)),netSig(parsed),"retained connectivity " + id);
+  assert.deepEqual(netSig(WaffleNetlist.parse(again.files[0].text)),netSig(parsed),"retained connectivity " + id);
   assert.equal(result.details.connections,parsed.nets.reduce((n,x) => n+x.nodes.length,0));
   assert.equal(imported.provenance.netlist.components,parsed.components.length);
-  assert.equal(imported.provenance.files[0].sha256,AtriumSourceFile.sha256(f.bytes));
+  assert.equal(imported.provenance.files[0].sha256,WaffleSourceFile.sha256(f.bytes));
   const already = run(id,"import",[f],{project:imported.model});
   assert.equal(already.provenance.netlist.components,0);
   assert.ok(!already.provenance.fields.some(r => imported.model.library.some(def => def.id === r.id)));
@@ -141,7 +151,7 @@ def.rev = 4;
 const relative = {...A.clone(def),id:"relative",model3d:{file:"assets/relative.step",stepText:step}};
 const external = {...A.clone(def),id:"external",model3d:{file:"/fixture/external/reference.step"}};
 const lib = A.project("Portable",[def,relative,external]);
-lib.documents = []; AtriumLibraryStore.hoistAll(lib);
+lib.documents = []; WaffleLibraryStore.hoistAll(lib);
 const originalProject = JSON.stringify(lib);
 const portable = run("waffle-library","export",lib,{library:{id:"L",name:"Portable",description:"test",tombstones:[{id:"old",rev:3}]}});
 const raw = JSON.parse(portable.files[0].text);
@@ -161,7 +171,16 @@ assert.deepEqual(imported.rows.filter(r => r.status === "dropped").map(r => r.so
 const round = run("waffle-library","export",imported.model,{provenance:imported.provenance});
 assert.deepEqual(JSON.parse(round.files[0].text),raw);
 const target = {id:"shared-draft",defs:[]}, nativeDef = imported.model.library[0];
-AtriumLibrary.saveToLibrary(target,nativeDef,imported.model,P.toLegacy(imported.model,imported.provenance).library[0]);
+WaffleLibrary.saveToLibrary(target,nativeDef,imported.model,P.toLegacy(imported.model,imported.provenance).library[0]);
 assert.equal(target.defs[0].source.attribution.author,"Fixture author");
 assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.library,"shared-draft");
+{
+  const withVariant = A.clone(project);
+  withVariant.variants = [{id:"v-lite",name:"Lite",parts:{}}];
+  const altiumProject = run("altium","export",withVariant,{scope:"project",usedFeatures:true});
+  assert.ok(altiumProject.rows.some(r => r.kind === "Assembly variant" && r.status === "kept"));
+  assert.ok(!altiumProject.rows.some(r => r.kind === "Assembly variant" && r.status === "dropped"));
+  const kicadProject = run("kicad","export",withVariant,{scope:"project",usedFeatures:true});
+  assert.ok(kicadProject.rows.some(r => r.kind === "Assembly variant" && r.status === "dropped"));
+}
 console.log("PASS design translators: public PiDP-11 exact source copies, ASCII bytes/STEP files, KiCad UUIDs and scopes, three netlists, and attributed portable library.");

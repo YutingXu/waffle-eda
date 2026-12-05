@@ -1,0 +1,60 @@
+/* Polygon Pour properties dialog (WafflePolygonPour.open). Builds on the
+   .work-dialog base in workflows.css and the theme variables in style.css. */
+.polygon-pour-dialog {--ui-dialog-width:min(860px,var(--dialog-avail-w));--ui-dialog-max-height:min(88vh,800px);--ui-dialog-padding:0;display:flex;flex-direction:column;overflow:hidden;}
+.polygon-pour-dialog:not([open]) {display:none;}
+.polygon-pour-dialog .pp-head {display:flex;align-items:center;gap:var(--s-8);padding:var(--s-8) var(--s-16);background:var(--panel-head);border-bottom:1px solid var(--line);flex:none;}
+.polygon-pour-dialog .pp-head h2 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold);}
+.polygon-pour-dialog .pp-spacer {flex:1 1 auto;}
+.polygon-pour-dialog .pp-order-sub {color:var(--muted);font-size:var(--fs-12);font-variant-numeric:tabular-nums;}
+.polygon-pour-dialog .pp-body {display:grid;grid-template-columns:296px minmax(0,1fr);align-content:start;min-height:0;flex:1 1 auto;overflow:auto;}
+.polygon-pour-dialog .pp-left {padding:var(--s-12) var(--s-16);border-right:1px solid var(--line);background:color-mix(in srgb,var(--surface) 70%,var(--panel-head));display:flex;flex-direction:column;gap:var(--s-12);min-width:0;}
+.polygon-pour-dialog .pp-right {padding:var(--s-12) var(--s-16);display:flex;flex-direction:column;gap:var(--s-12);min-width:0;}
+.polygon-pour-dialog .pp-preview-wrap {display:flex;flex-direction:column;gap:var(--s-6);}
+.polygon-pour-dialog .pp-preview {position:relative;aspect-ratio:4/3;border:1px solid var(--line);border-radius:var(--r-md);background:var(--app);overflow:hidden;}
+.polygon-pour-dialog .pp-preview svg {display:block;width:100%;height:100%;}
+.polygon-pour-dialog .pp-board {fill:light-dark(var(--surface),var(--soft));stroke:var(--muted);stroke-width:.6px;vector-effect:non-scaling-stroke;}
+.polygon-pour-dialog .pp-copper {fill:currentColor;fill-opacity:.62;fill-rule:evenodd;stroke:none;}
+.polygon-pour-dialog .pp-outline {fill:none;stroke:var(--accent);stroke-width:1px;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;}
+.polygon-pour-dialog .pp-status {margin:0;font:var(--fs-11) var(--mono);color:var(--muted);font-variant-numeric:tabular-nums;min-height:1.4em;}
+.polygon-pour-dialog .pp-status[data-kind="error"] {color:var(--error);}
+.polygon-pour-dialog .pp-status[data-kind="warning"] {color:var(--warning);}
+.polygon-pour-dialog .pp-section + .pp-section {margin-block-start:0;}
+.polygon-pour-dialog .pp-rows {display:flex;flex-direction:column;gap:var(--s-4);margin-top:var(--s-6);}
+.polygon-pour-dialog .pp-hatch-rows {margin-top:0;}
+.polygon-pour-dialog .pp-fill-seg {display:flex;width:100%;}
+.polygon-pour-dialog .pp-fill-seg > .ui-segment {flex:1 1 0;}
+.polygon-pour-dialog .pp-inline-2 {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-12);}
+.polygon-pour-dialog .pp-field {--ui-prop-label:46%;}
+.polygon-pour-dialog .pp-left .pp-field {--ui-prop-label:34%;}
+.polygon-pour-dialog .pp-check {font-size:var(--fs-12);}
+/* Smart connect: per-pad decisions, reasons and overrides. */
+.polygon-pour-dialog .pp-mark {stroke:none;}
+.polygon-pour-dialog .pp-mark.pp-direct {fill:var(--accent);}
+.polygon-pour-dialog .pp-mark.pp-relief {fill:var(--ink);fill-opacity:.85;}
+.polygon-pour-dialog .pp-mark.pp-none {fill:var(--muted);}
+.polygon-pour-dialog .pp-connect {grid-column:1 / -1;border-top:1px solid var(--line);padding:var(--s-12) var(--s-16);min-width:0;}
+.polygon-pour-dialog .pp-conn-summary {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-6);margin:0 0 var(--s-8);font-size:var(--fs-12);color:var(--head-ink);cursor:default;list-style:none;}
+.polygon-pour-dialog .pp-conn-summary::-webkit-details-marker {display:none;}
+.polygon-pour-dialog .pp-connect:not([open]) .pp-conn-summary {margin-bottom:0;}
+.polygon-pour-dialog .pp-conn-hint {margin-inline-start:auto;color:var(--muted);font-size:var(--fs-11);}
+.polygon-pour-dialog .pp-table-wrap {max-height:220px;overflow:auto;}
+.polygon-pour-dialog .pp-table {table-layout:fixed;min-width:540px;}
+.polygon-pour-dialog .pp-table th:nth-child(1) {width:16%;} .polygon-pour-dialog .pp-table th:nth-child(2) {width:12%;}
+.polygon-pour-dialog .pp-table th:nth-child(4) {width:17%;} .polygon-pour-dialog .pp-table th:nth-child(5) {width:19%;}
+.polygon-pour-dialog .pp-table .pp-group th {background:var(--soft);color:var(--ink);font-weight:var(--fw-semibold);}
+.polygon-pour-dialog .pp-pad,.polygon-pour-dialog .pp-num {font-family:var(--mono);font-variant-numeric:tabular-nums;}
+.polygon-pour-dialog .pp-why {white-space:normal;}
+.polygon-pour-dialog .pp-why span {color:var(--ink);}
+.polygon-pour-dialog .pp-why small {display:block;color:var(--muted);font-size:var(--fs-10);margin-top:var(--s-2);}
+.polygon-pour-dialog .pp-why .pp-source {font:var(--fs-10) var(--mono);text-transform:uppercase;letter-spacing:.4px;}
+.polygon-pour-dialog [data-override] .pp-pad {color:var(--accent-text);}
+.polygon-pour-dialog .pp-table select {width:100%;}
+.polygon-pour-dialog .pp-note {font-size:var(--fs-11);color:var(--muted);margin:var(--s-4) 0 var(--s-8);}
+.polygon-pour-dialog .pp-foot {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--s-8);margin:0;padding:var(--s-8) var(--s-16);border-top:1px solid var(--line);background:var(--panel-head);flex:none;}
+.polygon-pour-dialog .pp-foot-actions {margin-block-start:0;margin-inline-start:auto;}
+@media (max-width:720px){
+  .polygon-pour-dialog .pp-body {grid-template-columns:minmax(0,1fr);}
+  .polygon-pour-dialog .pp-left {border-right:0;border-bottom:1px solid var(--line);}
+  .polygon-pour-dialog .pp-inline-2 {grid-template-columns:minmax(0,1fr);}
+  .polygon-pour-dialog .pp-preview {aspect-ratio:16/9;}
+}

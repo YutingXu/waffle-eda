@@ -3,7 +3,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 for (const mod of ["model", "board-shape","board-shape-sources", "sexpr", "import-eagle", "import-easyeda"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 const source = name => new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/import", name)));
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
-const io = AtriumImportFormats;
+const io = WaffleImportFormats;
 function run(name, bytes, reader) {
   const records = [], outputs = [];
   const sink = {
@@ -13,7 +13,7 @@ function run(name, bytes, reader) {
   };
   function read(fidelity) {
     io.resetBudget();
-    return Atrium.withRevisionIds("a".repeat(64), () => reader.read(name, bytes, {utf8: io.utf8, unzip: io.unzip, fidelity}));
+    return Waffle.withRevisionIds("a".repeat(64), () => reader.read(name, bytes, {utf8: io.utf8, unzip: io.unzip, fidelity}));
   }
   const plain = read(), actual = read(sink);
   assert.deepEqual(actual, plain, name + " produced the same editable model with and without the report");
@@ -26,7 +26,7 @@ function run(name, bytes, reader) {
   for (const r of records) { assert.ok(["kept", "approximated", "dropped"].includes(r.status)); if (r.status !== "kept") assert.ok(r.reason); }
   return {records, outputs, actual};
 }
-const E = AtriumEagleImport, Q = AtriumEasyEDAImport;
+const E = WaffleEagleImport, Q = WaffleEasyEDAImport;
 for (const name of ["demo-eagle.brd", "demo-eagle.sch", "demo-easyeda-pcb.json", "demo-easyeda-sch.json", "demo-easyeda.epro"]) {
   const {records, outputs} = run(name, source(name), name.startsWith("demo-eagle") ? E : Q);
   assert.ok(records.length && outputs.length);
@@ -41,7 +41,7 @@ for (const name of ["demo-eagle.brd", "demo-eagle.sch", "demo-easyeda-pcb.json",
   const wires = records.filter(r => r.kind === "wire");
   assert.deepEqual(wires.map(r => r.status), ["kept", "kept", "dropped"]);
   const arc = actual.documents[0].items.find(i => i.kind === "track" && i.arc)?.arc;
-  assert.ok(arc && Math.abs(Atrium.arcSweep(arc) - 90) < 1e-9 && Atrium.pathArc(actual.documents[0].items.find(i => i.arc)), "the curved wire is a 90 degree arc");
+  assert.ok(arc && Math.abs(Waffle.arcSweep(arc) - 90) < 1e-9 && Waffle.pathArc(actual.documents[0].items.find(i => i.arc)), "the curved wire is a 90 degree arc");
   assert.ok(records.some(r => r.kind === "Other Eagle element" && r.status === "dropped" && r.reason.includes("futureGraphic")));
   assert.ok(records.some(r => r.kind === "pad" && r.status === "dropped"));
   for (const r of records) assert.ok(xml.slice(Number(r.ref.object.split(" ").at(-1))).startsWith(r.ref.object.split("> ")[0]));

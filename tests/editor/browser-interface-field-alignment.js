@@ -16,7 +16,7 @@ const profiles = [
 
 async function changeDocument(page, kind, items = []) {
   await page.evaluate(({kind,items}) => {
-    const host = AtriumNavHost, design = host.project().documents.find(d => d.kind === kind);
+    const host = WaffleNavHost, design = host.project().documents.find(d => d.kind === kind);
     if (!design) throw Error(`The demo has no ${kind}.`);
     host.selectDocument(design.id);
     const ids = items.map((match, index) => {
@@ -31,16 +31,16 @@ async function changeDocument(page, kind, items = []) {
 }
 
 function openAction(page, action) {
-  return page.evaluate(action => AtriumNavHost.act(action), action);
+  return page.evaluate(action => WaffleNavHost.act(action), action);
 }
 
 async function populateDrawings(page) {
   await page.evaluate(async () => {
-    await AtriumLazy.need(["AtriumDrawing","AtriumPanel"]);
-    const host = AtriumNavHost, project = structuredClone(host.project());
+    await WaffleLazy.need(["WaffleDrawing","WafflePanel"]);
+    const host = WaffleNavHost, project = structuredClone(host.project());
     const board = project.documents.find(doc => doc.kind === "pcb");
-    project.documents.push(AtriumDrawing.create(project,{board:board.id,preset:"fabrication"}),
-      AtriumPanel.create(project,{board:board.id}));
+    project.documents.push(WaffleDrawing.create(project,{board:board.id,preset:"fabrication"}),
+      WafflePanel.create(project,{board:board.id}));
     await host.replaceProject(project,{force:true,dirty:false});
   });
 }
@@ -48,13 +48,13 @@ async function populateDrawings(page) {
 async function panelCell(page) {
   await changeDocument(page,"panel");
   await page.waitForFunction(() => {
-    const host = AtriumNavHost;
+    const host = WaffleNavHost;
     return host.doc().kind === "panel" && host.canvas().getBoundingClientRect().width > 0 &&
-      globalThis.AtriumPanelUI?.state.G?.instances?.length > 0;
+      globalThis.WafflePanelUI?.state.G?.instances?.length > 0;
   });
   const point = await page.evaluate(() => {
-    const host = AtriumNavHost, canvas = host.canvas(), view = host.view();
-    const box = AtriumPanelUI.state.G.instances[0].box, rect = canvas.getBoundingClientRect();
+    const host = WaffleNavHost, canvas = host.canvas(), view = host.view();
+    const box = WafflePanelUI.state.G.instances[0].box, rect = canvas.getBoundingClientRect();
     const [x,y] = view.worldToScreen([(box[0]+box[2])/2,(box[1]+box[3])/2]);
     return [x+rect.left,y+rect.top];
   });
@@ -69,8 +69,8 @@ async function surfaces(page, sample, profile) {
   await click(welcome.getByRole("button",{name:"All templates…",exact:true}));
   await sample("Welcome · template project name",welcome.locator(".sp-template-section"),["Project name"]);
   await click(welcome.locator("[data-start-action=demo]"));
-  await page.waitForFunction(() => !!globalThis.AtriumNavHost && AtriumNavHost.doc().kind === "pcb");
-  await page.evaluate(() => AtriumLazy.need("AtriumPartInspector"));
+  await page.waitForFunction(() => !!globalThis.WaffleNavHost && WaffleNavHost.doc().kind === "pcb");
+  await page.evaluate(() => WaffleLazy.need("WafflePartInspector"));
 
   const inspector = page.locator("#inspector");
   await inspector.getByRole("combobox",{name:"Component class filter"}).waitFor();
@@ -178,36 +178,36 @@ async function surfaces(page, sample, profile) {
   }
   // Documents family Dock panels (Butter, off by default): open each through its palette command.
   await page.evaluate(async () => {
-    const prefs = await AtriumLazy.need("AtriumPrefs");
+    const prefs = await WaffleLazy.need("WafflePrefs");
     for (const feature of ["savedViews","slides","datasheets"]) prefs.set("butter." + feature,true);
-    await AtriumLazy.need("AtriumButterEditor");
+    await WaffleLazy.need("WaffleButterEditor");
   });
   for (const {id, command, selector} of [
     {id:"views", command:"butter.savedViews.panel", selector:".panel-views"},
     {id:"datasheet", command:"butter.datasheets.reader", selector:".panel-datasheet"},
   ]) {
     // Commands register once the flag's descriptor loads, a turn or more after the preference.
-    await page.waitForFunction(name => AtriumKeymap.commands().some(entry => entry.id === name),command);
-    await page.evaluate(name => AtriumKeymap.commands().find(entry => entry.id === name).run(),command);
+    await page.waitForFunction(name => WaffleKeymap.commands().some(entry => entry.id === name),command);
+    await page.evaluate(name => WaffleKeymap.commands().find(entry => entry.id === name).run(),command);
     const scope = page.locator(selector + ":visible");
     await scope.waitFor();
     await sample("Dock · " + id,scope,[],id);
     const closeButton = scope.getByRole("button",{name:/^Close /}).first();
     if (await closeButton.isVisible()) await click(closeButton);
-    else await page.evaluate(name => AtriumKeymap.commands().find(entry => entry.id === name).run(),command);
+    else await page.evaluate(name => WaffleKeymap.commands().find(entry => entry.id === name).run(),command);
     await scope.waitFor({state:"hidden"});
   }
-  await page.evaluate(() => { for (const feature of ["savedViews","slides","datasheets"]) AtriumPrefs.set("butter." + feature,false); });
+  await page.evaluate(() => { for (const feature of ["savedViews","slides","datasheets"]) WafflePrefs.set("butter." + feature,false); });
   // Butter Dock panels (Ask AI, Query, Macros) exist only with their flags. Turn them on, open each
   // through its command, measure it, close it, and turn the flags off again before Properties.
   const butter = {ask:["ai","assist.ask-ai"], "design-query":["query","assist.design-query"], macros:["macros","assist.macros"]};
   await page.evaluate(async flags => {
-    for (const [flag] of flags) AtriumPrefs.set("butter." + flag, true);
-    await AtriumLazy.need("AtriumButterEditor");
+    for (const [flag] of flags) WafflePrefs.set("butter." + flag, true);
+    await WaffleLazy.need("WaffleButterEditor");
   }, Object.values(butter));
   for (const [id, [, command]] of Object.entries(butter)) {
-    await page.waitForFunction(command => !!AtriumKeymap.command(command), command);
-    await page.evaluate(command => AtriumKeymap.command(command).run(), command);
+    await page.waitForFunction(command => !!WaffleKeymap.command(command), command);
+    await page.evaluate(command => WaffleKeymap.command(command).run(), command);
     const scope = page.locator(`[data-dock-panel="${id}"]:visible`);
     await scope.locator(".intel-body > *").first().waitFor();
     if (id === "design-query") await scope.getByRole("combobox",{name:"Query"}).fill("resistor where value < 1 kΩ");
@@ -215,8 +215,8 @@ async function surfaces(page, sample, profile) {
     await scope.evaluate(node => node.querySelector(":scope > .pane-heading .ui-close").click());
     await scope.waitFor({state:"hidden"});
   }
-  await page.evaluate(flags => { for (const [flag] of flags) AtriumPrefs.set("butter." + flag, false); }, Object.values(butter));
-  await page.evaluate(() => AtriumDock.reveal("properties"));
+  await page.evaluate(flags => { for (const [flag] of flags) WafflePrefs.set("butter." + flag, false); }, Object.values(butter));
+  await page.evaluate(() => WaffleDock.reveal("properties"));
 
   await changeDocument(page,"schematic");
   // Properties repaints after the document switch; the board's Class filter must be gone before measuring.
@@ -228,12 +228,12 @@ async function surfaces(page, sample, profile) {
   await changeDocument(page,"schematic",["netlabel"]);
   await sample("Schematic · net label",inspector,["Text",/^X/]);
   // A generic resistor's Properties section stacks its Value caption above the field and its hints
-  // (library/generic-parts.css), beside same-row Package and rating rows.
+  // (packages/library/generic-parts.css), beside same-row Package and rating rows.
   await page.evaluate(async () => {
-    await AtriumLazy.need("AtriumGenericPartsUI");
-    const host = AtriumNavHost;
+    await WaffleLazy.need("WaffleGenericPartsUI");
+    const host = WaffleNavHost;
     let part;
-    host.edit(() => { part = AtriumGenericParts.place(host.project(),host.doc(),[40,40],{family:"resistor",value:"4k7"}).part; },
+    host.edit(() => { part = WaffleGenericParts.place(host.project(),host.doc(),[40,40],{family:"resistor",value:"4k7"}).part; },
       "Place generic resistor");
     host.select([part.id]);
   });
@@ -241,7 +241,7 @@ async function surfaces(page, sample, profile) {
   await sample("Schematic · generic resistor",inspector,[{control:"Value",mode:"stacked"},"Package"]);
   // A property row whose value is a four-row textarea: the caption keeps to the textarea's first line.
   await page.evaluate(() => {
-    const host = AtriumNavHost, frame = {id:Atrium.id(), kind:"textframe", x:10, y:10, w:40, h:20,
+    const host = WaffleNavHost, frame = {id:Waffle.id(), kind:"textframe", x:10, y:10, w:40, h:20,
       text:"Field text fixture\nSecond line\nThird line"};
     host.edit(() => host.doc().items.push(frame), "Place text frame", [frame]);
     host.select([frame.id]);
@@ -275,13 +275,13 @@ async function narrowSurfaces(page, sample) {
   const size = page.viewportSize();
   const closeDialogs = () => page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close()));
   try {
-    // Multichannel (schematic/multichannel.css) stacks its form at 620 px.
+    // Multichannel (packages/schematic-authoring/multichannel.css) stacks its form at 620 px.
     await page.setViewportSize({width:600,height:900});
     await changeDocument(page,"schematic");
     await openAction(page,"multichannel");
     await sample("Narrow · Multichannel",page.locator("dialog.mc-dialog[open]"),[{control:"Channel naming",mode:"stacked"}]);
     await closeDialogs();
-    // The Rules form (checks/rules-editor.css) stacks at 720 px.
+    // The Rules form (packages/drc/rules-editor.css) stacks at 720 px.
     await page.setViewportSize({width:700,height:900});
     await changeDocument(page,"pcb");
     await openAction(page,"rules");
@@ -289,25 +289,23 @@ async function narrowSurfaces(page, sample) {
     await rules.locator("[role=treeitem][aria-level='4']").first().click();
     await sample("Narrow · Rules",rules,[{control:"Rule name",mode:"stacked"},{control:"Severity",mode:"stacked"}]);
     await closeDialogs();
-    // The sheet widget editor (notebook/sheet-widgets.css) stacks at 420 px.
+    // The sheet widget editor (packages/widgets/sheet-widgets.css) stacks at 420 px.
     await page.setViewportSize({width:400,height:900});
     await changeDocument(page,"schematic");
     await page.evaluate(async () => {
-      const host = AtriumNavHost, editor = await AtriumLazy.need("AtriumSheetWidgetEditor");
-      AtriumPrefs.set("labs.notebook",true);
-      const widget = AtriumSheetWidgets.make("calculator",[12,20]);
+      const host = WaffleNavHost, editor = await WaffleLazy.need("WaffleSheetWidgetEditor");
+      const widget = WaffleSheetWidgets.make("calculator",[12,20]);
       host.edit(() => host.doc().items.push(widget),"Place calculator",[widget]);
       host.select([widget.id],widget.id);
       if (!editor.open(widget.id,host)) throw Error("The sheet widget editor did not open.");
     });
     await sample("Narrow · sheet widget editor",page.locator("dialog.sw-editor[open]"),[{control:"Calculator",mode:"stacked"}]);
     await closeDialogs();
-    await page.evaluate(() => AtriumPrefs.set("labs.notebook",false));
     // Preferences › Appearance following the system shows two theme fields, stacked in a window of 620 px or less.
     await page.setViewportSize({width:390,height:844});
     await page.evaluate(async () => {
-      AtriumTheme.set({followSystem:true});
-      (await AtriumLazy.need("AtriumPrefs")).open("appearance");
+      WaffleTheme.set({followSystem:true});
+      (await WaffleLazy.need("WafflePrefs")).open("appearance");
     });
     const appearance = page.locator(".prf-dialog[open] .prf-page");
     await appearance.locator("label.thp-field").first().waitFor();
@@ -316,7 +314,7 @@ async function narrowSurfaces(page, sample) {
     ]);
   } finally {
     await closeDialogs();
-    await page.evaluate(() => AtriumTheme.set({followSystem:false}));
+    await page.evaluate(() => WaffleTheme.set({followSystem:false}));
     await page.setViewportSize(size);
   }
 }
@@ -335,7 +333,7 @@ async function run(browser) {
       await page.goto(app);
       // Measure settled text rather than an intermediate animation frame. This is the real
       // user-selectable Off preference, exercised in each theme and pointer profile.
-      await page.evaluate(theme => AtriumTheme.set({preset:theme,followSystem:false,motion:"off"}),theme);
+      await page.evaluate(theme => WaffleTheme.set({preset:theme,followSystem:false,motion:"off"}),theme);
       assert.equal(await page.evaluate(() => matchMedia("(any-pointer:coarse)").matches),touch);
       const probes = [], failures = [];
       const read = scope => geometry.measureFieldText(page,session,scope);

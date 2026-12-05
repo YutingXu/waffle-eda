@@ -1,13 +1,13 @@
 "use strict";
-// Schematic | Board split with Follow (app/project/split-follow.js), headless: counterpart resolution, the follow
+// Schematic | Board split with Follow (app/shell/navigation/split-follow.js), headless: counterpart resolution, the follow
 // target, the in-view test and camera clamp, the eased camera (full, reduced, off) and Follow end to end
 // against a fake two-pane editor host. The active pane never moves and never takes focus.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/formats/import-link.js");require("../../app/checks/connectivity.js");
-require("../../app/editor/nav-common.js");require("../../app/editor/crossprobe.js");require("../../app/editor/editor-motion.js");require("../../app/project/split-follow.js");
-const A=Atrium,C=AtriumNavCommon,X=AtriumCrossProbe,F=AtriumSplitFollow,M=AtriumMotion;
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/translator-worker/import-link.js");require("../../app/packages/connectivity/connectivity.js");
+require("../../app/shell/workbench/nav-common.js");require("../../app/shell/navigation/crossprobe.js");require("../../app/shell/workbench/editor-motion.js");require("../../app/shell/navigation/split-follow.js");
+const A=Waffle,C=WaffleNavCommon,X=WaffleCrossProbe,F=WaffleSplitFollow,M=WaffleMotion;
 const clone=o=>JSON.parse(JSON.stringify(o));
-const project=AtriumParts.example(),defs=new Map(project.library.map(d=>[d.id,d]));
+const project=WaffleParts.example(),defs=new Map(project.library.map(d=>[d.id,d]));
 const sch=project.documents.find(d=>d.kind==="schematic"),pcb=project.documents.find(d=>d.kind==="pcb");
 const part=(d,ref)=>d.items.find(i=>i.kind==="part"&&i.ref===ref);
 const near=(a,b,eps=1e-6)=>Math.abs(a-b)<=eps*Math.max(1,Math.abs(a),Math.abs(b));
@@ -116,7 +116,7 @@ function fakePane(cam,{w=800,h=600}={}){
   assert.ok(near(rp.view.camera().scale,want.scale));
   // Off: the same.
   const op=fakePane(start);assert.equal(F.glide(op,box,{kind:"pcb",level:"off"}),"jumped");assert.equal(frames.length,0);
-  // The system setting, read by AtriumMotion: data-motion=reduce on the root.
+  // The system setting, read by WaffleMotion: data-motion=reduce on the root.
   const was=globalThis.document;globalThis.document={documentElement:{getAttribute:k=>k==="data-motion"?"reduce":null}};
   try{assert.equal(M.level(),"reduced");const sp=fakePane(start);assert.equal(F.glide(sp,box,{kind:"pcb"}),"jumped");assert.equal(frames.length,0);}
   finally{if(was===undefined)delete globalThis.document;else globalThis.document=was;}
@@ -187,5 +187,81 @@ function fakePane(cam,{w=800,h=600}={}){
   // From the board: the sheet.
   current=pcb.id;split=true;other.docId=pcb.id;shown.length=0;
   actions.get("split-counterpart")();assert.equal(shown[0],sch.id);
+}
+
+// ---------------------------------------------------------------- multichannel & hierarchical split-follow
+{
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const m of ["sch-objects", "hierarchy", "multichannel", "rooms"]) require(appFile(m + ".js"));
+  const S = WaffleSchObjects, H = WaffleHierarchy, M = WaffleMultichannel;
+  const mc = WaffleParts.example(), child = mc.documents[0], board = mc.documents[1];
+  const top = A.sheet("schematic", "Top"); mc.documents.unshift(top);
+  top.items.push(S.make("sheetsymbol", [40, 0], {name:"Repeat(CH,1,4)", sheet:child.id}));
+  const mcDefs = new Map(mc.library.map(d => [d.id, d]));
+  M.applySync(mc, M.syncPlan(mc, board.id, mcDefs));
+  M.applyReplicate(mc, M.replicatePlan(mc, board.id, mcDefs, {reference:"CH1"}), mcDefs);
+
+  // Add a spare empty board so counterpartFor has to pick the real board/sheet.
+  const spareBoard = {...clone(board), id:"spare-pcb", name:"Spare", items:[], rooms:[]};
+  mc.documents.push(spareBoard);
+
+  // Compiled net highlight follow: PCB VIN_CH2 -> schematic child, and schematic local VIN -> PCB VIN_CH1.
+  const vinFollowSch = F.followTarget(mc, mcDefs, board.id, [], {toId:child.id, highlight:"VIN_CH2"});
+  assert.equal(vinFollowSch.docId, child.id);
+  assert.equal(vinFollowSch.net, "VIN_CH2");
+  assert.ok(vinFollowSch.ids.some(id => child.items.find(i => i.id === id)?.text === "VIN"));
+  const vinFollowBoard = F.followTarget(mc, mcDefs, child.id, [], {toId:board.id, highlight:"VIN"});
+  assert.equal(vinFollowBoard.docId, board.id);
+  assert.equal(vinFollowBoard.net, "VIN_CH1");
+  assert.ok(vinFollowBoard.ids.length > 0);
+  // Selected track VIN_CH2 picks Child over Top in counterpartFor.
+  const trCh2 = board.items.find(i => i.kind === "track" && i.net === "VIN_CH2");
+  assert.equal(F.counterpartFor(mc, mcDefs, board.id, [trCh2.id]), child.id);
+  const wVin = child.items.find(i => i.kind === "wire" && X.netOf(child, mcDefs, i) === "VIN");
+  assert.equal(F.counterpartFor(mc, mcDefs, child.id, [wVin.id]), board.id);
+
+  // Unlinked channel parts: counterpartFor normalizes suffix and index refs.
+  for (const item of [...child.items, ...board.items]) if (item.kind === "part") {delete item.link; delete item.sourceLink;}
+  const r1Ch2 = board.items.find(i => i.kind === "part" && i.ref === "R1_CH2");
+  const r1Sch = child.items.find(i => i.kind === "part" && i.ref === "R1");
+  assert.equal(F.counterpartFor(mc, mcDefs, board.id, [r1Ch2.id]), child.id);
+  assert.equal(F.counterpartFor(mc, mcDefs, child.id, [r1Sch.id]), board.id);
+  assert.equal(F.counterpartFor(mc, mcDefs, child.id, []), board.id);
+  mc.multichannel = {naming:"index"};
+  board.items.filter(i => i.kind === "part" && /^R1_CH\d$/.test(i.ref)).forEach((p, idx) => {p.ref = "R" + (idx + 1) + "01";});
+  const r201 = board.items.find(i => i.kind === "part" && i.ref === "R201");
+  assert.equal(F.counterpartFor(mc, mcDefs, board.id, [r201.id]), child.id);
+  assert.equal(F.counterpartFor(mc, mcDefs, child.id, [r1Sch.id]), board.id);
+
+  // Flat project with WaffleHierarchy loaded: R1_CH1 does NOT match R1.
+  const flat = clone(project);
+  const fSch = flat.documents.find(d => d.kind === "schematic"), fPcb = flat.documents.find(d => d.kind === "pcb");
+  const fSpare = {...clone(fSch), id:"flat-spare", name:"Spare"};
+  flat.documents.unshift(fSpare);
+  for (const i of [...fSch.items, ...fPcb.items]) if (i.kind === "part") delete i.link;
+  const fr1 = part(fPcb, "R1"); fr1.ref = "R1_CH1";
+  const fDefs = new Map(flat.library.map(d => [d.id, d]));
+  assert.equal(F.counterpartFor(flat, fDefs, fPcb.id, [fr1.id]), fSpare.id, "flat R1_CH1 does not false-match R1 when WaffleHierarchy is loaded");
+
+  // Hierarchical renamed net follow (OUT_A <-> M1_OUT).
+  const hp = A.project("Hier follow", [clone(mc.library[0])]);
+  const htop = hp.documents[0], hpcb = hp.documents[1], hsub = A.sheet("schematic", "Sub");
+  hp.documents.splice(1, 0, hsub);
+  const rDef = hp.library[0], hdefs = new Map([[rDef.id, rDef]]);
+  const rSub = {id:"hf-r1", kind:"part", def:rDef.id, ref:"R1", x:0, y:0};
+  const rPin = A.pins(rSub, rDef, "schematic")[0];
+  const subWire = {id:"hf-sub-w", kind:"wire", points:[rPin.at, [rPin.at[0] + 10, rPin.at[1]]]};
+  const subPort = {...S.make("port", [rPin.at[0] + 10, rPin.at[1]], {text:"OUT_A", io:"output"}), id:"hf-sub-p"};
+  hsub.items.push(rSub, subWire, subPort);
+  const sym = {...S.make("sheetsymbol", [20, 0], {name:"U_Sub", sheet:hsub.id,
+    entries:[{id:"e-out", name:"OUT_A", side:"left", offset:5.08, io:"output"}]}), id:"hf-sym"};
+  const ep = S.entryPoint(sym, sym.entries[0]);
+  htop.items.push(sym, {id:"hf-top-w", kind:"wire", points:[ep, [ep[0] - 10, ep[1]]]},
+    {id:"hf-top-l", kind:"netlabel", text:"M1_OUT", x:ep[0] - 10, y:ep[1]});
+  hpcb.items.push({id:"hf-pcb-t", kind:"track", net:"M1_OUT", layer:"Top", width:.2, points:[[0, 0], [5, 0]]});
+  hp.erc = {scope:"hierarchical"};
+  assert.equal(F.followTarget(hp, hdefs, hsub.id, [], {toId:hpcb.id, highlight:"OUT_A"}).net, "M1_OUT");
+  assert.deepEqual(F.followTarget(hp, hdefs, hpcb.id, [], {toId:hsub.id, highlight:"M1_OUT"}).ids.sort(), ["hf-sub-p", "hf-sub-w"]);
+  void H;
 }
 console.log("PASS split-follow: counterpart, follow target, in-view no-op, clamp, eased camera, reduced motion, Follow end to end");

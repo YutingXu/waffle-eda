@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 for(const n of ["model","source-file","sexpr","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","format-2-closure","import-sidecars","zip","project-archive"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
-const S=AtriumImportSidecars,Z=AtriumProjectArchive,F=AtriumFormat2;
+const S=WaffleImportSidecars,Z=WaffleProjectArchive,F=WaffleFormat2;
 const enc=new TextEncoder(),dec=new TextDecoder();
 async function main(){
   const source=enc.encode("(kicad_pcb (version 20240108) (generator pcbnew))\n");
@@ -55,12 +55,12 @@ async function main(){
   const prior=dec.decode(compactBytes).trimEnd().split("\n");
   prior[prior.length-1]=S.canonical(output.metadata);
   assert.deepEqual(S.parse(enc.encode(prior.join("\n")+"\n"),encoded.refs[0]).metadata.residuals,residuals);
-  const project=Atrium.project("Board",[]),[sheet,pcb]=project.documents;
+  const project=Waffle.project("Board",[]),[sheet,pcb]=project.documents;
   sheet.id="sch";pcb.id="pcb";pcb.name="Layout";
   sheet.items.push({id:"photo",kind:"image",x:1,y:1,w:3,h:2,src:"data:image/png;base64,AQIV"});
-  AtriumRevisions.freeze(project,{letter:"A",date:"2026-01-01",time:1});
+  WaffleRevisions.freeze(project,{letter:"A",date:"2026-01-01",time:1});
   sheet.items=[]; // The release alone keeps this image reachable.
-  const native=AtriumFormat2Model.fromEditor(project,{importIndexes:[r]});
+  const native=WaffleFormat2Model.fromEditor(project,{importIndexes:[r]});
   const assetPath="assets/"+await S.sha(Uint8Array.of(1,2,21));
   const all=new Map([...native.files.map(f=>[f.path,F.serialize(f.file)]),...native.assets.map(a=>[a.path,a.bytes]),
     [r.path,p.files.get(r.path)],[S.IGNORE,enc.encode(S.ignoreText+"# team comment\n")],
@@ -68,7 +68,7 @@ async function main(){
   const read=async k=>all.get(k),verify=()=>Z.verifyClosure({manifestPath:"Board.waffle",read,original:async()=>source});
   const checked=await verify();assert.ok(checked.files.has(assetPath));assert.equal(checked.members.filter(k=>k.path===S.logical(sha)).length,1);
   const origins=[];
-  const grouped=await AtriumFormat2Closure.verify(native.manifest, (path,ref) => {
+  const grouped=await WaffleFormat2Closure.verify(native.manifest, (path,ref) => {
     if(ref.kind!=="source")return read(path);
     origins.push({path,bindingPath:ref.bindingPath,inputId:ref.inputId});
     return source;
@@ -89,13 +89,35 @@ async function main(){
   assert.deepEqual(got.files.get(r.path),all.get(r.path));assert.equal(dec.decode(got.files.get(S.IGNORE)),S.ignoreText+"# team comment\n");
   assert.ok(!dec.decode(got.files.get("Layout.wpcb")).includes("sourceRules"));
   assert.equal((await S.originalFiles(binding,async f=>got.files.get(f.sourcePath))).length,2);
+
+  require("../../app/kernel/format2/folder-project-engine.js");
+  const manifestPath="Board.waffle", boardPath="Layout.wpcb";
+  const receipts=new Map([...all,[S.logical(sha),source]].map(([path,bytes])=>[path,{path,bytes}]));
+  function archiveSaved(options={}) {
+    const get=path=>receipts.get(path);
+    const batch=paths=>paths.map(path=>{
+      assert.notEqual(path,S.logical(sha),"Retained inputs are read individually.");
+      return get(path);
+    });
+    return WaffleFolderProjectEngine.create().run({op:"archiveSaved",record:get(manifestPath),read:get,readBatch:batch,...options});
+  }
+  assert.deepEqual((await archiveSaved()).bytes,a.bytes,"Browser Save produces the same ZIP and includes the retained release and original.");
+  const olderBoard=enc.encode(dec.decode(all.get(boardPath)).replaceAll("\n","\r\n"));
+  receipts.set(boardPath,{path:boardPath,bytes:olderBoard});
+  const legacyZip=Z.zipDirectory((await archiveSaved()).bytes);
+  const legacyProject=await Z.extract(legacyZip,(await legacyZip.projects())[0],Z.verifyClosure);
+  assert.equal(legacyProject.version,checked.version);
+  assert.deepEqual(legacyProject.files.get(boardPath),olderBoard,"The earlier CRLF representation is retained exactly.");
+  receipts.set(assetPath,{path:assetPath,bytes:Uint8Array.of(1,2,20)});
+  await assert.rejects(archiveSaved(),/failed verification.*assets/);
+
   // The saved PDF and optional attached ZIP share an opaque read lease. A PDF-only lease
   // must not visit original inputs, models or release payloads until their use is requested.
-  require("../../app/project/project-archive-ui.js");
+  require("../../app/shell/project-io-staging/project-archive-ui.js");
   const expandedLF=enc.encode(prior.join("\n")+"\n"),expandedCRLF=enc.encode(prior.join("\r\n")+"\r\n");
   const physical=new Map([[olderRef.path,expandedCRLF],[S.IGNORE,enc.encode(S.ignoreText)]]);
   const oldEntry=S.restore(S.parse(expandedCRLF,olderRef));
-  const sibling=await AtriumProjectArchiveUI.sidecarPlan({entries:[oldEntry,{...entry,scopeId:"next-scope"}],
+  const sibling=await WaffleProjectArchiveUI.sidecarPlan({entries:[oldEntry,{...entry,scopeId:"next-scope"}],
     prior:[olderRef],read:async p=>physical.get(p)});
   assert.ok(!sibling.plan.some(p=>p.path===olderRef.path),"An unrelated import retains the old physical index byte for byte.");
   assert.equal(sibling.members.find(p=>p.path===olderRef.path).sha256,await S.sha(expandedLF));
@@ -106,10 +128,10 @@ async function main(){
   const session={readLease:async()=>fakeLease,async requireClosure(o){assert.equal(o.assets,false);assert.equal(o.lease,fakeLease);return {
     project,manifestPath:"Board.waffle",members:[{path:"Board.waffle",data:Buffer.from(all.get("Board.waffle")).toString("base64")}]};}};
   const H={project:()=>project,folderProject:()=>session};
-  globalThis.AtriumHost={async folderReadAsset(q){used.push(q.lease);assert.equal(q.ownerId,"sch");assert.equal(q.grant,"root");
+  globalThis.WaffleHost={async folderReadAsset(q){used.push(q.lease);assert.equal(q.ownerId,"sch");assert.equal(q.grant,"root");
       return {data:"AQIV",offset:0,length:3,eof:true};},
     async folderReadImportSource(q){used.push("original");assert.equal(q.lease,"held");return {data:Buffer.from(source).toString("base64")};}};
-  const saved=await AtriumProjectArchiveUI.acquireSavedExportSnapshot({project,host:H});
+  const saved=await WaffleProjectArchiveUI.acquireSavedExportSnapshot({project,host:H});
   assert.deepEqual(used,[]);const img=await saved.resolveAsset({owner:"sch",ref,purpose:"PDF"});
   assert.deepEqual(img.bytes,raw);assert.equal(img.snapshotId,saved.snapshotId);
   assert.deepEqual(used,["held"]);
@@ -120,11 +142,29 @@ async function main(){
   assert.deepEqual(used,["held","original"]);await saved.release();await saved.release();
   await assert.rejects(saved.projectArchive(),/stale/);await assert.rejects(saved.resolveAsset({owner:"sch",ref}),/stale/);
   assert.deepEqual(used,["held","original","release"]);
-  delete globalThis.AtriumHost;
+  delete globalThis.WaffleHost;
+  // File › Save as Zip and the download after Save both verify and pack a browser project in its
+  // folder worker, with the same result shape and bytes as the saved snapshot lease.
+  for(const path of [boardPath,assetPath])receipts.set(path,{path,bytes:all.get(path)});
+  const downloads=[],infos=[],packed=[];
+  const browserFolder={temporary:true,readLease:async()=>assert.fail("A browser project ZIP takes no editor-thread snapshot."),
+    async archiveSaved(o){const result=await archiveSaved(o);packed.push(result);return result;}};
+  const browserHost={project:()=>project,folderProject:()=>browserFolder,isDirty:()=>false,info:message=>infos.push(message)};
+  globalThis.WaffleIO={exportFile:async(name,bytes)=>{downloads.push({name,bytes});return true;}};
+  for(const current of [false,true])assert.equal(await WaffleProjectArchiveUI.save({host:browserHost,current}),true);
+  delete globalThis.WaffleIO;
+  assert.deepEqual(downloads.map(d=>d.name),["Board.zip","Board.zip"]);
+  for(const d of downloads)assert.deepEqual(d.bytes,a.bytes,"Save as Zip and the download after Save match the snapshot ZIP byte for byte.");
+  assert.deepEqual(infos,["Saved Board.zip.","Saved Board.zip."]);
+  for(const result of packed){
+    assert.deepEqual(Object.keys(result).sort(),Object.keys(exported).sort(),"Worker and lease archives have one shape.");
+    assert.equal(typeof result.snapshotId,"string");
+  }
+  assert.notEqual(packed[0].snapshotId,packed[1].snapshotId);
   all.delete(assetPath);await assert.rejects(verify(),/Missing required.*assets/);
   for(const path of ["../outside","C:/a","dir/.git/config","one/CON.txt","one/link."]){
     assert.throws(()=>Z.portable(path));}
-  const joined=AtriumZip.create([{name:"One.wsch",data:"a"},{name:"one.wsch",data:"b"}]);assert.throws(()=>Z.zipDirectory(joined),/colliding/);
+  const joined=WaffleZip.create([{name:"One.wsch",data:"a"},{name:"one.wsch",data:"b"}]);assert.throws(()=>Z.zipDirectory(joined),/colliding/);
   const ab=new AbortController();ab.abort();await assert.rejects(Z.archive(closed,{signal:ab.signal}));
   console.log("Portable project ZIP, retained source scope, exact portable bytes, transitive release assets and coherent identity passed.");
 }

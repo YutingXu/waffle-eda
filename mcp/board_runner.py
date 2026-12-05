@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -30,299 +31,315 @@ def _app(name, *deps, optional=False):
 # name -> (file, dependencies, optional)
 MODULES = {
     "headless": (HERE / "headless.js", (), False),
-    "diagnostic-failures": _app("checks/diagnostics"),
-    "diagnostics": _app("checks/performance-diagnostics", "diagnostic-failures"),
-    "motion": _app("editor/editor-motion"),
-    "proposal": (APP / "automation/proposal.js", (), False),
-    "format-2-codec": _app("formats/format-2-codec", "source-file"),
-    "format-2-units": _app("formats/format-2-units"),
-    "format-2-values": _app("formats/format-2-values", "format-2-units"),
-    "design-query-record": _app("checks/design-query-record"),
-    "link-record": _app("project/link-record", "uuid-v7"),
-    "datasheet-record": _app("notebook/datasheet-record"),
-    "links": _app("project/links", "link-record", "model", "datasheet-record", "design-query-record", "calculation-records"),
-    "format-2-model": _app("formats/format-2-model", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
-    "format-2-git": _app("formats/format-2-git", "format-2-model"),
-    "saved-views": _app("project/saved-views", "format-2-model"),
-    "slides": _app("notebook/slides", "saved-views", "sch-objects"),
-    "canvas-input": _app("canvas/canvas-input"),
-    "base64": _app("core/base64"),
-    "import-sidecars": _app("formats/import-sidecars", "source-file", "base64"),
-    "format-2-closure": _app("formats/format-2-closure", "format-2-model", "import-sidecars"),
+    "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
+    "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures"),
+    "motion": _app("shell/workbench/editor-motion"),
+    "proposal": (APP / "kernel/transactions/proposal.js", (), False),
+    "format-2-codec": _app("kernel/format2/format-2-codec", "source-file"),
+    "format-2-units": _app("kernel/format2/format-2-units"),
+    "format-2-values": _app("kernel/format2/format-2-values", "format-2-units"),
+    "design-query-record": _app("kernel/records/design-query-record"),
+    "link-record": _app("kernel/records/link-record", "uuid-v7"),
+    "datasheet-record": _app("kernel/records/datasheet-record"),
+    "links": _app("packages/slides-views/links", "link-record", "model", "datasheet-record", "design-query-record", "calculation-records"),
+    "format-2-model": _app("kernel/format2/format-2-model", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
+    "format-2-git": _app("packages/history-diff-merge/format-2-git", "format-2-model"),
+    "saved-views": _app("packages/slides-views/saved-views", "format-2-model"),
+    "slides": _app("packages/slides-views/slides", "saved-views", "sch-objects"),
+    "canvas-input": _app("shell/canvas-host/canvas-input"),
+    "base64": _app("shared/encoding-crypto/base64"),
+    "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "base64"),
+    "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure"), False),
-    "collab-crdt": _app("project/collab-crdt"),
+    "collab-crdt": _app("kernel/collab/collab-crdt"),
     "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models"), False),
     # The format registry and native editor validation are shared with the desktop.
-    "uuid-v7": _app("core/uuid-v7"),
-    "pour-marker": _app("pcb/pour-marker"),
-    "model": _app("core/model", "uuid-v7"),
-    "sch-objects": _app("schematic/sch-objects", "model"),
-    "placement": _app("pcb/placement", "model"),
-    "paste-plan": _app("editor/paste-plan", "placement", "notebook", "calculations"),
-    "edit-selection": _app("editor/edit-selection", "sch-objects", "paste-plan"),
-    "notebook-image-format": _app("notebook/notebook-image-format", "mcad-xml"),
-    "notebook-images": _app("notebook/notebook-images", "model", "notebook-image-format"),
-    "preferred-values": _app("notebook/preferred-values"),
-    "electrical-material": _app("analysis/electrical-material"),
-    "calculators": _app("analysis/calculators", "preferred-values", "electrical-material"),
-    "calculation-records": _app("notebook/calculation-records", "note-fields"),
-    "calculation-display": _app("notebook/calculation-display", "calculation-records", "calculation-core"),
-    "calculation-intent": _app("notebook/calculation-intent"),
-    "query-fields": _app("checks/query-fields", "model", "calculation-core", "note-fields"),
-    "design-query-parser": _app("checks/design-query-parser", "design-query-record", "calculation-intent"),
-    "design-query-geometry": _app("checks/design-query-geometry", "spatial", "board-shape"),
-    "design-query-context": _app("checks/design-query-context", "query-fields", "design-query-geometry"),
-    "design-query-index": _app("checks/design-query-index", "design-query-context"),
-    "design-query": _app("checks/design-query", "design-query-parser", "design-query-index"),
-    "butter-query-service": _app("checks/query-service", "design-query", "format-2-codec", "multichannel"),
-    "calculation-helpers": _app("notebook/calculation-helpers", "preferred-values"),
-    "calculation-core": _app("notebook/calculation-core", "calculation-intent"),
-    "calculation-design": _app("notebook/calculation-design", "model", "calculation-records", "note-fields", "query-fields"),
-    "calculation-graph": _app("notebook/calculation-graph", "calculation-core", "calculation-design", "calculation-helpers"),
-    "calculation-checks": _app("notebook/calculation-checks", "calculation-graph", "design-query-record"),
-    "calculations": _app("notebook/calculations", "calculation-intent", "calculation-checks"),
-    "numeric-fields": _app("editor/numeric-fields", "calculations", "calculators", "design-query", "rules", "viastack", "edit-selection"),
-    "hierarchy": _app("project/hierarchy", "model", "sch-objects", "design-query-record"),
-    "sheet-connections": _app("schematic/sheet-connections", "hierarchy", optional=True),
-    "altium-records": _app("formats/altium-records"),
-    "altium-rules": _app("checks/altium-rules", "altium-records"),
-    "pcb-appearance": _app("pcb/pcb-appearance"),
-    "geometry": _app("core/geometry"),
-    "land-contours": _app("pcb/land-contours", "pcb-appearance", "geometry-curves"),
-    "geometry-material": _app("pcb/geometry-material", "geometry-curves", "polygon-pour", "stackup", "viastack", "spatial"),
-    "resolved-geometry": _app("pcb/resolved-geometry", "geometry-material", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
-    "pcb-draw": _app("pcb/pcb-draw", "geometry", "model", "geometry-curves"),
-    "component-classes": _app("pcb/component-classes", "model"),
-    # Net-name intent (app/checks/net-intent.js): the one pair recogniser and rail/ground classifier.
-    "net-intent": _app("checks/net-intent"),
-    # The rule engine (app/checks/rules.js) and the project rule book it reads (app/checks/project-rules.js, project.rules):
+    "uuid-v7": _app("shared/encoding-crypto/uuid-v7"),
+    "pour-marker": _app("kernel/geometry/pour-marker"),
+    "model": _app("kernel/model/model", "uuid-v7"),
+    "sch-objects": _app("packages/schematic-authoring/sch-objects", "model"),
+    "placement": _app("packages/pcb-placement/placement", "model"),
+    "paste-plan": _app("packages/editor-tools/paste-plan", "placement", "notebook", "calculations"),
+    "edit-selection": _app("shell/workbench/edit-selection", "sch-objects", "paste-plan"),
+    "notebook-image-format": _app("packages/notebook-authoring/notebook-image-format", "mcad-xml"),
+    "notebook-images": _app("packages/notebook-authoring/notebook-images", "model", "notebook-image-format"),
+    "preferred-values": _app("shared/engineering-constants/preferred-values"),
+    "electrical-material": _app("shared/engineering-constants/electrical-material"),
+    "calculators": _app("packages/calculators/calculators", "preferred-values", "electrical-material"),
+    "calculation-records": _app("kernel/records/calculation-records", "note-fields"),
+    "calculation-display": _app("packages/calculations/calculation-display", "calculation-records", "calculation-core"),
+    "calculation-intent": _app("packages/calculations/calculation-intent"),
+    "query-fields": _app("packages/query/query-fields", "model", "calculation-core", "note-fields"),
+    "design-query-parser": _app("packages/query/design-query-parser", "design-query-record", "calculation-intent"),
+    "design-query-geometry": _app("packages/query/design-query-geometry", "spatial", "board-shape"),
+    "design-query-context": _app("packages/query/design-query-context", "query-fields", "design-query-geometry"),
+    "design-query-index": _app("packages/query/design-query-index", "design-query-context"),
+    "design-query": _app("packages/query/design-query", "design-query-parser", "design-query-index"),
+    "butter-query-service": _app("packages/query/query-service", "design-query", "format-2-codec", "multichannel"),
+    "calculation-helpers": _app("packages/calculations/calculation-helpers", "preferred-values"),
+    "calculation-core": _app("packages/calculations/calculation-core", "calculation-intent"),
+    "calculation-design": _app("packages/calculations/calculation-design", "model", "calculation-records", "note-fields", "query-fields"),
+    "calculation-graph": _app("packages/calculations/calculation-graph", "calculation-core", "calculation-design", "calculation-helpers"),
+    "calculation-checks": _app("packages/calculations/calculation-checks", "calculation-graph", "design-query-record"),
+    "calculations": _app("packages/calculations/calculations", "calculation-intent", "calculation-checks"),
+    "numeric-fields": _app("packages/calculations/numeric-fields", "calculations", "calculators", "design-query", "rules", "viastack", "edit-selection"),
+    "hierarchy": _app("kernel/model/hierarchy", "model", "sch-objects", "design-query-record"),
+    "sheet-connections": _app("packages/schematic-authoring/sheet-connections", "hierarchy", optional=True),
+    "altium-records": _app("shared/parsers/altium-records"),
+    "kicad-records": _app("shared/parsers/kicad-records"),
+    "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
+    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance"),
+    "geometry": _app("shared/geometry-graphics/geometry"),
+    "land-contours": _app("kernel/geometry/land-contours", "pcb-appearance", "geometry-curves"),
+    "geometry-material": _app("kernel/geometry/geometry-material", "geometry-curves", "polygon-pour", "stackup", "viastack", "spatial"),
+    "resolved-geometry": _app("kernel/geometry/resolved-geometry", "geometry-material", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
+    "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves"),
+    "component-classes": _app("packages/pcb-editing/component-classes", "model"),
+    # Net-name intent (app/packages/insights/net-intent.js): the one pair recogniser and rail/ground classifier.
+    "net-intent": _app("packages/insights/net-intent"),
+    # The rule engine (app/packages/drc/rules.js) and the project rule book it reads (app/kernel/records/project-rules.js, project.rules):
     # every module that needs "rules" gets both.
-    "rules-engine": _app("checks/rules", "model", "land-contours", "geometry-curves", "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "design-query", "query-exchange"),
-    "rules": _app("checks/project-rules", "rules-engine"),
-    # Signals and tags (format 1.4, app/core/signals.js): validates project.signals and keeps the legacy mirror.
-    "signals": _app("core/signals", "model", "net-intent"),
-    "blocks": _app("schematic/blocks", "placement"),
-    "net-ties": _app("checks/net-ties"),
+    "rules-engine": _app("packages/drc/rules", "model", "land-contours", "geometry-curves", "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "design-query", "query-exchange"),
+    "rules": _app("kernel/records/project-rules", "rules-engine"),
+    # Signals and tags (format 1.4, app/kernel/model/signals.js): validates project.signals and keeps the legacy mirror.
+    "signals": _app("kernel/model/signals", "model", "net-intent"),
+    "blocks": _app("packages/schematic-authoring/blocks", "placement"),
+    "net-ties": _app("kernel/model/net-ties"),
     # Rust/WebAssembly kernels (app/engine-core.js); connectivity.js falls back to JS without them.
     "engine-core": _app("engine-core", optional=True),
-    "connectivity": _app("checks/connectivity", "model", "pcb-appearance", "net-ties", "engine-core"),
-    "revision-review": _app("history/revision-review", "model"),
+    "connectivity": _app("packages/connectivity/connectivity", "model", "pcb-appearance", "net-ties", "engine-core"),
+    "revision-review": _app("packages/review/revision-review", "model"),
     "board-runner": (HERE / "board-runner.js", ("model", "net-intent", "altium-rules", "rules", "signals", "blocks", "connectivity", "revision-review", "query"), False),
-    "variants": _app("project/variants", "model"),
-    "multichannel": _app("schematic/multichannel", "model", "sch-objects", "hierarchy", optional=True),
-    "rooms": _app("pcb/rooms", "model", optional=True),
+    "variants": _app("packages/editor-tools/variants", "model"),
+    "multichannel": _app("packages/schematic-authoring/multichannel", "model", "sch-objects", "hierarchy", optional=True),
+    "rooms": _app("packages/pcb-editing/rooms", "model", optional=True),
     "core": (None, ("model", "sch-objects", "hierarchy", "altium-rules", "rules", "signals", "blocks", "proposal", "variants", "multichannel", "rooms"), False),
-    "parts": _app("library/parts", "model"),
-    "zip": _app("core/zip"),
-    "zipjs-deflate": _app("vendor/zipjs-deflate"),
-    "format-2-models": _app("formats/format-2-models", "zipjs-deflate", "source-file", "sexpr", "zip"),
-    "pcb-pours": _app("pcb/pcb-pours", "base64"),
-    "pcb-net-labels": _app("canvas/pcb-net-labels", "pcb-pours"),
-    "stackup": _app("pcb/stackup", "model"),
-    "mask-openings": _app("pcb/mask-openings", "pcb-appearance", "rules", "viastack"),
-    "fab-outputs": _app("formats/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry"),
+    "parts": _app("packages/library/parts", "model"),
+    "zip": _app("shared/encoding-crypto/zip"),
+    "zipjs-deflate": _app("shared/encoding-crypto/vendor/zipjs-deflate"),
+    "format-2-models": _app("kernel/format2/format-2-models", "zipjs-deflate", "source-file", "sexpr", "zip"),
+    "pcb-pours": _app("packages/pcb-pours/pcb-pours", "base64"),
+    "pcb-net-labels": _app("shell/canvas-host/pcb-net-labels", "pcb-pours"),
+    "stackup": _app("packages/pcb-stackup/stackup", "model"),
+    "mask-openings": _app("kernel/geometry/mask-openings", "pcb-appearance", "rules", "viastack"),
+    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry"),
     # Poured copper against the Clearance rules (drc-pours.js): outputs verify it before they are made.
-    "drc-pours": _app("checks/drc-pours", "rules", "pcb-pours"),
-    "bom": _app("formats/bom", "model", "zip"),
-    "bom-optimiser": _app("formats/bom-optimiser", "bom", optional=True),
-    "component-match": _app("library/component-match"),
-    "eco": _app("schematic/eco", "model", "hierarchy", "component-match"),
+    "drc-pours": _app("packages/drc/drc-pours", "rules", "pcb-pours"),
+    "bom": _app("packages/bom/bom", "model", "zip"),
+    "bom-optimiser": _app("packages/bom/bom-optimiser", "bom", optional=True),
+    "component-match": _app("packages/library/component-match"),
+    "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match"),
     # Design authoring (place_part, add_wire, ...) and ECO v2 (update_pcb).
-    "pcb-edit": _app("pcb/pcb-edit", "model", "pcb-appearance", optional=True),
-    "sch-author": _app("schematic/sch-author", "model", "sch-objects", "parts", "eco", "pcb-edit"),
-    "annotate": _app("notebook/annotate", "model", "eco"),
-    "erc": _app("checks/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
-    "rule-scope-demand": _app("checks/rule-scope-demand"),
-    "polygon-pour": _app("pcb/polygon-pour", "rule-scope-demand", "geometry", "model", "pour-marker", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
-    "pour-manager": _app("pcb/pour-manager", "polygon-pour"),
-    "kicad-export": _app("formats/kicad-export", "model", "stackup", "pcb-draw", "rules", "pcb-pours", "pcb-appearance",
+    "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", optional=True),
+    "sch-author": _app("packages/schematic-authoring/sch-author", "model", "sch-objects", "parts", "eco", "pcb-edit"),
+    "annotate": _app("packages/annotate/annotate", "model", "eco"),
+    "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
+    "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
+    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "rule-scope-demand", "geometry", "model", "pour-marker", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
+    "pour-manager": _app("packages/pcb-pours/pour-manager", "polygon-pour"),
+    "kicad-export": _app("packages/import-export-kicad/kicad-export", "kicad-records", "model", "stackup", "pcb-draw", "rules", "pcb-pours", "pcb-appearance",
                         "pcb-text", "designator-place", "board-shape", "zip", "variants"),
-    "frame-conversion": _app("formats/frame-conversion", "hierarchy", "sch-objects", "sch-appearance", "multichannel", "erc"),
-    "schematic-output": _app("formats/schematic-output", "sch-appearance", "sch-curves", "sch-objects", "canvas"),
-    "altium-export": _app("formats/altium-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "board-shape", "pcb-draw", "designator-place", "rules", "zip", "sch-objects"),
-    "geometry-curves": _app("pcb/resolved-geometry-curves"),
-    "board-shape-core": _app("pcb/board-shape-core", "model", "geometry-curves"),
-    "board-shape": _app("pcb/board-shape", "board-shape-core", optional=True),
-    "board-shape-sources": _app("formats/board-shape-sources", "board-shape"),
-    "rigid-flex": _app("pcb/rigid-flex", "geometry", "land-contours", "stackup", optional=True),
-    "step-import": _app("formats/step-import", optional=True),
-    "step-export": _app("formats/step-export", "sexpr", "step-import", "model", "stackup", "board-shape", "rigid-flex", "fab-outputs", "flex-fold"),
-    "kicad-schematic": _app("formats/kicad-schematic", "schematic-output", "kicad-export", "sch-objects"),
-    "spatial": _app("core/spatial"),
-    "sch-appearance": _app("schematic/sch-appearance", "model"),
-    "sch-curves": _app("schematic/sch-curves", "model"),
-    "canvas": _app("canvas/canvas", "model", "pcb-appearance", "pcb-text", "designator-place", "pcb-pours", "spatial", "connectivity",
+    "kicad-library-export": _app("packages/import-export-kicad/kicad-library-export", "kicad-records", "model", "pcb-appearance", "sch-curves", "board-shape", "zip"),
+    "frame-conversion": _app("packages/translator-worker/frame-conversion", "hierarchy", "sch-objects", "sch-appearance", "multichannel", "erc"),
+    "schematic-output": _app("packages/fab-outputs/schematic-output", "sch-appearance", "sch-curves", "sch-objects", "canvas"),
+    "altium-library-export": _app("packages/import-export-altium/altium-library-export", "model", "altium-records", "cfb", "sexpr", "zip", "zipjs-deflate", "base64", "sch-curves", "board-shape", "library-store"),
+    "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-library-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "board-shape", "pcb-draw", "designator-place", "rules", "rooms", "component-classes", "zip", "sch-objects"),
+    "geometry-curves": _app("kernel/geometry/resolved-geometry-curves"),
+    "board-shape-core": _app("kernel/geometry/board-shape-core", "model", "geometry-curves"),
+    "board-shape": _app("packages/pcb-editing/board-shape", "board-shape-core", optional=True),
+    "board-shape-editing": _app("packages/pcb-editing/board-shape-editing", "board-shape", optional=True),
+    "board-shape-sources": _app("packages/translator-worker/board-shape-sources", "board-shape"),
+    "rigid-flex": _app("packages/pcb-stackup/rigid-flex", "geometry", "land-contours", "stackup", optional=True),
+    "step-import": _app("packages/mcad-dxf/step-import", optional=True),
+    "step-export": _app("packages/mcad-dxf/step-export", "sexpr", "step-import", "model", "stackup", "board-shape", "rigid-flex", "fab-outputs", "flex-fold"),
+    "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "kicad-records", "schematic-output", "kicad-export", "sch-objects"),
+    "spatial": _app("kernel/model/spatial"),
+    "sch-appearance": _app("packages/schematic-authoring/sch-appearance", "model"),
+    "sch-curves": _app("packages/schematic-authoring/sch-curves", "model"),
+    "canvas": _app("shell/canvas-host/canvas", "model", "pcb-appearance", "pcb-text", "designator-place", "pcb-pours", "spatial", "connectivity",
                    "sch-appearance", "stackup"),
     "svg-canvas": (HERE / "svg-canvas.js", ("headless",), False),
-    "vectorize": _app("canvas/vectorize"),
-    "pcb-text-rich": _app("pcb/pcb-text-rich", "vectorize"),
-    "stroke-font": _app("canvas/stroke-font"),
-    "pcb-text": _app("pcb/pcb-text", "pcb-appearance", "stroke-font", "pcb-text-rich"),
-    "designator-place": _app("pcb/designator-place", "model", "pcb-text"),
-    "path-record": _app("core/path-record"),
-    "pdf": _app("formats/pdf", "path-record"),
-    "notebook-output": _app("formats/notebook-output"),
-    "stix-math-data": _app("vendor/stix-two-math"),
-    "math-font": _app("notebook/math-font", "base64", "stix-math-data"),
-    "math-tex": _app("notebook/math-tex"),
-    "math-pdf": _app("notebook/math-pdf"),
-    "math": _app("notebook/math", "math-font", "math-tex", "math-pdf"),
-    "note-fields": _app("notebook/note-fields", "model", "hierarchy"),
-    "notebook": _app("notebook/notebook", "note-fields", "link-record"),
-    "notebook-font-data": _app("vendor/notebook-fonts/faces"),
-    "notebook-fonts": _app("notebook/notebook-fonts", "base64", "notebook-font-data"),
-    "rich-text-view": _app("notebook/rich-text-view", "note-fields", "notebook-fonts"),
-    "rich-text": _app("notebook/rich-text", "notebook", "rich-text-view"),
-    "widget-fallback": _app("notebook/widget-fallback"),
-    "widget-catalogue": _app("notebook/widget-catalogue", "widget-fallback"),
-    "sheet-widgets": _app("notebook/sheet-widgets", "widget-catalogue"),
-    "table-data": _app("notebook/table-data", "source-file"),
-    "table-format": _app("notebook/table-format", "table-data", "format-2-codec", "notebook"),
-    "table-exchange": _app("notebook/table-exchange", "table-data"),
-    "table-formulas": _app("notebook/table-formulas", "table-data", "calculation-graph"),
-    "table-query": _app("notebook/table-query", "table-data", "design-query"),
-    "table-visual": _app("notebook/table-visual", "table-exchange", "table-formulas", "sheet-widgets"),
-    "review-comments": _app("history/review-comments", "model"),
-    "sch-note-ink": _app("notebook/sch-note-ink"),
-    "sch-note-leader": _app("notebook/sch-note-leader"),
-    "sch-note-layer": _app("notebook/sch-note-layer"),
-    "review-notes-model": _app("history/review-notes-model", "rich-text", "review-comments", "sheet-widgets",
+    "vectorize": _app("shared/geometry-graphics/vectorize"),
+    "pcb-text-rich": _app("packages/pcb-editing/pcb-text-rich", "vectorize"),
+    "stroke-font": _app("shared/geometry-graphics/stroke-font"),
+    "pcb-text": _app("packages/pcb-editing/pcb-text", "pcb-appearance", "stroke-font", "pcb-text-rich"),
+    "designator-place": _app("packages/pcb-placement/designator-place", "model", "pcb-text"),
+    "path-record": _app("shared/geometry-graphics/path-record"),
+    "pdf": _app("shared/pdf-fonts/pdf", "path-record"),
+    "notebook-output": _app("packages/fab-outputs/notebook-output"),
+    "stix-math-data": _app("shared/pdf-fonts/vendor/stix-two-math"),
+    "math-font": _app("packages/notebook-authoring/math-font", "base64", "stix-math-data"),
+    "math-tex": _app("packages/notebook-authoring/math-tex"),
+    "math-pdf": _app("packages/notebook-authoring/math-pdf"),
+    "math": _app("packages/notebook-authoring/math", "math-font", "math-tex", "math-pdf"),
+    "note-fields": _app("kernel/records/note-fields", "model", "hierarchy"),
+    "notebook": _app("kernel/records/notebook", "note-fields", "link-record"),
+    "notebook-font-data": _app("packages/notebook-authoring/notebook-fonts/faces"),
+    "notebook-fonts": _app("packages/notebook-authoring/notebook-fonts", "base64", "notebook-font-data"),
+    "rich-text-view": _app("packages/notebook-authoring/rich-text-view", "note-fields", "notebook-fonts"),
+    "rich-text": _app("packages/notebook-authoring/rich-text", "notebook", "rich-text-view"),
+    "widget-fallback": _app("kernel/records/widget-fallback"),
+    "widget-catalogue": _app("packages/widgets/widget-catalogue", "widget-fallback"),
+    "sheet-widgets": _app("packages/widgets/sheet-widgets", "widget-catalogue"),
+    "extension-widget-declarations": _app("shell/extension-host/extension-widget-declarations", "widget-fallback"),
+    "extension-widgets": _app("shell/extension-host/extension-widgets", "extension-widget-declarations", "sheet-widgets"),
+    "extension-host-worker": _app("kernel/runtime/extension-host-worker"),
+    "extension-palette-declarations": _app("shell/extension-host/extension-palette-declarations"),
+    "extension-notebook-host": _app("shell/extension-host/extension-notebook-host", "extension-palette-declarations", "extension-widget-declarations"),
+    "extensions": _app("shell/extension-host/extensions", "sha256", "base64", "api", "extension-host-worker", "extension-palette-declarations", "extension-widget-declarations", "extension-notebook-host"),
+    "extension-manifests": _app("extensions/manifests", optional=True),
+    "extension-bundled": _app("extensions/bundled", optional=True),
+    "table-data": _app("kernel/records/table-data", "source-file"),
+    "table-format": _app("kernel/records/table-format", "table-data", "format-2-codec", "notebook"),
+    "table-exchange": _app("packages/tables/table-exchange", "table-data"),
+    "table-formulas": _app("packages/tables/table-formulas", "table-data", "calculation-graph"),
+    "table-query": _app("packages/tables/table-query", "table-data", "design-query"),
+    "table-visual": _app("packages/tables/table-visual", "table-exchange", "table-formulas", "sheet-widgets"),
+    "review-comments": _app("packages/review/review-comments", "model"),
+    "sch-note-ink": _app("packages/notebook-authoring/sch-note-ink"),
+    "sch-note-leader": _app("packages/notebook-authoring/sch-note-leader"),
+    "sch-note-layer": _app("packages/notebook-authoring/sch-note-layer"),
+    "review-notes-model": _app("packages/review/review-notes-model", "rich-text", "review-comments", "sheet-widgets",
                                "sch-note-ink", "sch-note-leader", "sch-note-layer"),
-    "print": _app("formats/print", "notebook-output", "pdf", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
+    "print": _app("packages/fab-outputs/print", "notebook-output", "pdf", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
     # Embedded Unicode font for PDF output and drawing documents (draftsman).
-    "dejavu": _app("vendor/dejavu-sans"),
-    "pdf-fonts": _app("formats/pdf-fonts", "base64", "pdf", "dejavu"),
-    "drawing-views": _app("formats/drawing-views", "geometry", "print", "bom", "stackup", "board-shape", "step-export", optional=True),
-    "drawing": _app("formats/drawing", "drawing-views", optional=True),
-    "messages": _app("editor/messages"),
-    "sexpr": _app("formats/sexpr", "base64", "model", "geometry-curves"),
-    "import-kicad": _app("formats/import-kicad", "sexpr"),
+    "dejavu": _app("shared/pdf-fonts/vendor/dejavu-sans"),
+    "pdf-fonts": _app("shared/pdf-fonts/pdf-fonts", "base64", "pdf", "dejavu"),
+    "drawing-views": _app("packages/drawings/drawing-views", "geometry", "print", "bom", "stackup", "board-shape", "step-export", optional=True),
+    "drawing": _app("packages/drawings/drawing", "drawing-views", optional=True),
+    "messages": _app("shell/problems-diagnostics/messages"),
+    "sexpr": _app("shared/parsers/sexpr", "base64", "model", "geometry-curves"),
+    "import-kicad": _app("packages/import-export-kicad/import-kicad", "sexpr", "kicad-records"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
-    "library-import-kicad": _app("library/library-import-kicad", "import-kicad", "library-store"),
-    "catalogue": _app("library/catalogue", "model", "component-families"),
-    "library-sources": _app("library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io"),
-    "import-eagle": _app("formats/import-eagle", "sexpr"),
-    "import-easyeda": _app("formats/import-easyeda", "sexpr"),
-    "export-eagle": _app("formats/export-eagle", "model", "erc", "board-shape", "import-eagle", "source-file", "translator-provenance"),
-    "export-easyeda-standard": _app("formats/export-easyeda-standard"),
-    "export-easyeda-pro": _app("formats/export-easyeda-pro"),
-    "export-easyeda": _app("formats/export-easyeda", "model", "board-shape", "source-file", "zip", "import-formats",
+    "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "kicad-records", "import-kicad", "library-store"),
+    "catalogue": _app("packages/library/catalogue", "model", "component-families"),
+    "library-sources": _app("packages/library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io", "import-eagle"),
+    "import-eagle": _app("packages/import-export-eagle-easyeda/import-eagle", "sexpr", "component-families"),
+    "import-easyeda": _app("packages/import-export-eagle-easyeda/import-easyeda", "sexpr"),
+    "export-eagle": _app("packages/import-export-eagle-easyeda/export-eagle", "model", "erc", "board-shape", "import-eagle", "source-file", "translator-provenance"),
+    "export-easyeda-standard": _app("packages/import-export-eagle-easyeda/export-easyeda-standard"),
+    "export-easyeda-pro": _app("packages/import-export-eagle-easyeda/export-easyeda-pro"),
+    "export-easyeda": _app("packages/import-export-eagle-easyeda/export-easyeda", "model", "board-shape", "source-file", "zip", "import-formats",
                            "translator-provenance", "export-easyeda-standard", "export-easyeda-pro"),
-    "import-link": _app("formats/import-link", "model", "rules", "pcb-pours"),
+    "import-link": _app("packages/translator-worker/import-link", "model", "rules", "pcb-pours"),
     # Altium Designer files (binary OLE through the vendored SheetJS cfb reader, or ASCII): io.js picks the importer.
-    "cfb": _app("vendor/cfb.min"),
-    "sha256": _app("core/sha256"),
-    "source-file": _app("project/source-file", "sha256"),
-    "altium-ids": _app("formats/altium-ids"),  # stable ids of imported Altium objects
-    "sch-import": _app("formats/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
-    "altium-typefaces": _app("formats/altium-typefaces", "sexpr", "typeface-reader"),
-    "typeface-reader": _app("formats/pdf-fonts", "base64"),
-    "pcb-import": _app("formats/pcb-import", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-ids"),
-    "altium-io": _app("formats/io", "model", "cfb", "source-file", "sch-import", "pcb-import", "library-import-altium"),
-    "library-import-altium": _app("library/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
-    "sch-patch": _app("formats/sch-patch", "source-file", "altium-records"),
-    "pcb-patch": _app("formats/pcb-patch", "source-file", "altium-records"),
-    "source-copy": _app("formats/source-copy", "altium-io", "sch-patch", "pcb-patch", "pour-marker"),
+    "cfb": _app("shared/encoding-crypto/vendor/cfb.min"),
+    "sha256": _app("shared/encoding-crypto/sha256"),
+    "source-file": _app("kernel/format2/source-file", "sha256"),
+    "altium-ids": _app("shared/parsers/altium-ids"),  # stable ids of imported Altium objects
+    "sch-import": _app("packages/import-export-altium/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
+    "altium-typefaces": _app("shared/parsers/altium-typefaces", "sexpr", "typeface-reader"),
+    "typeface-reader": _app("shared/pdf-fonts/pdf-fonts", "base64"),
+    "pcb-import": _app("packages/import-export-altium/pcb-import", "altium-records", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-ids"),
+    "altium-io": _app("packages/import-export-altium/io", "model", "cfb", "source-file", "sexpr", "sch-import", "pcb-import", "library-import-altium"),
+    "library-import-altium": _app("packages/import-export-altium/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
+    "release-preview": _app("shell/project-io-staging/release-preview"),
+    "library-import-dblib": _app("packages/library/library-import-dblib", "library", "altium-io", "import-eagle", "release-preview", "mcad-xml", "source-file"),
+    "sch-patch": _app("packages/import-export-altium/sch-patch", "source-file", "altium-records"),
+    "pcb-patch": _app("packages/import-export-altium/pcb-patch", "source-file", "altium-records"),
+    "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch", "pour-marker"),
     # Imported board rules (import_design source_rules "use"): Altium source rules -> doc.rules, stale pours repoured.
-    "import-rules": _app("formats/import-rules", "rules", "polygon-pour", optional=True),
+    "import-rules": _app("packages/translator-worker/import-rules", "rules", "polygon-pour", optional=True),
     "import-formats": (None, ("sexpr", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io"), False),
-    "netlist": _app("schematic/netlist", "model", "hierarchy", optional=True),
-    "dxf": _app("formats/dxf", "model", "board-shape", optional=True),
-    "mcad": _app("formats/mcad", "model", "board-shape", "pcb-edit", "step-export", "stackup", optional=True),
-    "mcad-xml": _app("formats/mcad-xml", optional=True),
-    "mcad-idx": _app("formats/mcad-idx", "mcad-xml", "mcad", optional=True),
-    "mcad-idf": _app("formats/mcad-idf", "mcad", "mcad-idx", optional=True),
-    "mcad-step": _app("formats/mcad-step", "mcad", "step-import", "collision-3d", optional=True),
+    "netlist": _app("packages/eco-netlist/netlist", "model", "hierarchy", optional=True),
+    "dxf": _app("packages/mcad-dxf/dxf", "model", "board-shape", optional=True),
+    "mcad": _app("packages/mcad-dxf/mcad", "model", "board-shape", "pcb-edit", "step-export", "stackup", optional=True),
+    "mcad-xml": _app("shared/parsers/mcad-xml", optional=True),
+    "mcad-idx": _app("packages/mcad-dxf/mcad-idx", "mcad-xml", "mcad", optional=True),
+    "mcad-idf": _app("packages/mcad-dxf/mcad-idf", "mcad", "mcad-idx", optional=True),
+    "mcad-step": _app("packages/mcad-dxf/mcad-step", "mcad", "step-import", "collision-3d", optional=True),
     "translator-table": _app("translator-table"),
-    "translator-registry": _app("formats/translator-registry", "translator-table"),
-    "translator-precision": _app("formats/translator-precision", "format-2-model"),
-    "translator-provenance": _app("formats/translator-provenance"),
-    "import-export": _app("formats/import-export", "model", "translator-registry"),
-    "translator-adapters": _app("formats/translator-adapters"),
-    "translator-exports": _app("formats/translator-exports"),
-    "translator-manufacturing": _app("formats/translator-manufacturing"),
-    "translators": _app("formats/translators", "translator-registry", "translator-provenance"),
-    "viastack": _app("pcb/viastack", "stackup", optional=True),
-    "via-stubs": _app("pcb/via-stubs", "rules", "stackup", "viastack", optional=True),
-    "si": _app("analysis/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", optional=True),
-    "pdn": _app("analysis/pdn", "model", "land-contours", "stackup", "pcb-pours", "electrical-material", optional=True),
+    "translator-registry": _app("shell/project-io-staging/translator-registry", "translator-table"),
+    "translator-precision": _app("packages/translator-worker/translator-precision", "format-2-model"),
+    "translator-provenance": _app("packages/translator-worker/translator-provenance"),
+    "import-export": _app("shell/project-io-staging/import-export", "model", "translator-registry"),
+    "translator-adapters": _app("packages/translator-worker/translator-adapters"),
+    "translator-exports": _app("packages/translator-worker/translator-exports"),
+    "translator-manufacturing": _app("packages/translator-worker/translator-manufacturing"),
+    "translators": _app("packages/translator-worker/translators", "translator-registry", "translator-provenance"),
+    "viastack": _app("packages/pcb-stackup/viastack", "stackup", optional=True),
+    "via-fence": _app("packages/pcb-editing/via-fence", "geometry", "rules", "stackup", optional=True),
+    "via-stubs": _app("packages/pcb-stackup/via-stubs", "rules", "stackup", "viastack", optional=True),
+    "si": _app("packages/si/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", optional=True),
+    "copper-solver": _app("shared/geometry-graphics/copper-solver", "electrical-material", "land-contours", optional=True),
+    "pdn": _app("packages/pdn/pdn", "model", "copper-solver", "stackup", "pcb-pours", optional=True),
     # Thermal: IPC-2152 current capacity (also the Current Capacity DRC rule) and the temperature rise map.
-    "ipc2152": _app("analysis/ipc2152", "rules", "stackup", "pdn", optional=True),
-    "thermal": _app("analysis/thermal", "model", "stackup", "pcb-pours", "pdn", "variants", "board-shape", optional=True),
-    "stress": _app("analysis/stress", "model", "sch-objects", "hierarchy", "variants", "electrical-material", optional=True),
-    "rule-sets": _app("checks/rule-sets", "rules", "fab-profiles", optional=True),
-    "impedance": _app("analysis/impedance", optional=True),
-    # Impedance plan (app/analysis/impedance-plan.js): per-layer solutions and ranked fixes for an impedance spec.
-    "impedance-plan": _app("analysis/impedance-plan", "stackup", "impedance", "rigid-flex", optional=True),
-    "dfa": _app("checks/dfa", "rules", optional=True),
-    "constraints": _app("checks/constraints", "rules", "stackup", "impedance", "dfa", "length", optional=True),
+    "ipc2152": _app("packages/thermal/ipc2152", "rules", "stackup", "copper-solver", "pdn", optional=True),
+    "thermal": _app("packages/thermal/thermal", "model", "stackup", "pcb-pours", "copper-solver", "pdn", "variants", "board-shape", optional=True),
+    "stress": _app("packages/stress/stress", "model", "sch-objects", "hierarchy", "variants", "electrical-material", optional=True),
+    "rule-sets": _app("packages/drc/rule-sets", "rules", "fab-profiles", optional=True),
+    "impedance": _app("packages/impedance/impedance", optional=True),
+    # Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions and ranked fixes for an impedance spec.
+    "impedance-plan": _app("packages/impedance/impedance-plan", "stackup", "impedance", "rigid-flex", optional=True),
+    "dfa": _app("packages/dfm-dfa/dfa", "rules", optional=True),
+    "constraints": _app("packages/drc/constraints", "rules", "stackup", "impedance", "dfa", "length", optional=True),
     # Optional modules: skipped when this build does not include them.
-    "z-clearance": _app("checks/z-clearance", "geometry", "rules", "stackup", optional=True),
-    "flex-drc": _app("checks/flex-drc", "rigid-flex", "rules", optional=True),
-    "flex-fold": _app("canvas/flex-fold", "rigid-flex", optional=True),
-    "collision-3d": _app("canvas/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
-    # Creepage and clearance by voltage (app/checks/creepage.js): the Creepage Distance rule's DRC hook and the layout hint.
-    "creepage": _app("checks/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
-    "drc": _app("checks/drc", "rules", "connectivity", "length", "z-clearance", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
+    "z-clearance": _app("packages/drc/z-clearance", "geometry", "rules", "stackup", optional=True),
+    "flex-drc": _app("packages/drc/flex-drc", "rigid-flex", "rules", optional=True),
+    "flex-fold": _app("packages/view3d/flex-fold", "rigid-flex", optional=True),
+    "collision-3d": _app("packages/view3d/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
+    # Creepage and clearance by voltage (app/packages/drc/creepage.js): the Creepage Distance rule's DRC hook and the layout hint.
+    "creepage": _app("packages/drc/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
+    "drc": _app("packages/drc/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
-    "drc-fixes": _app("checks/drc-fixes", "rules"),
-    "waivers": _app("checks/waivers", "model", optional=True),
-    "drc-waivers": _app("checks/drc-waivers", "model", "waivers", optional=True),
-    "fab-profiles": _app("formats/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
-    "panel": _app("pcb/panel", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
-    "ipc2581": _app("formats/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rules", optional=True),
-    "odb-eda": _app("formats/odb-eda"),
-    "odb": _app("formats/odb", "odb-eda", "fab-outputs", "stackup", "board-shape", "variants", "bom", "rigid-flex", "viastack", "panel", "zipjs-deflate"),
-    "output-jobs": _app("formats/output-jobs", "sha256", "fab-outputs", "ipc2581", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
+    "drc-fixes": _app("packages/drc/drc-fixes", "rules"),
+    "waivers": _app("kernel/records/waivers", "model", optional=True),
+    "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", optional=True),
+    "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
+    "panel": _app("packages/panelize/panel", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
+    "ipc2581": _app("packages/fab-outputs/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rules", optional=True),
+    "odb-eda": _app("packages/fab-outputs/odb-eda"),
+    "odb": _app("packages/fab-outputs/odb", "odb-eda", "fab-outputs", "stackup", "board-shape", "variants", "bom", "rigid-flex", "viastack", "panel", "zipjs-deflate"),
+    "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
-    "release": _app("formats/release", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
+    "release": _app("shell/project-io-staging/release", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
-    "fab-presets": _app("formats/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
-    "fab-presets-jlcpcb": _app("fab-presets/jlcpcb", "fab-presets", optional=True),
-    "dfm": _app("checks/dfm", "geometry", "fab-presets-jlcpcb", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
+    "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
+    "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
+    "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-presets-jlcpcb", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
     # Design Insights (list_insights): the engine and its board and schematic checks; si/return-path/ipc2152 when present.
-    "insights-core": _app("checks/insights", "geometry", "model", "land-contours", optional=True),
-    "insights": _app("checks/insights-sch", "insights-core", "insights-pcb", "sch-objects", "erc", optional=True),
+    "insights-core": _app("packages/insights/insights", "geometry", "model", "land-contours", optional=True),
+    "insights": _app("packages/insights/insights-sch", "insights-core", "insights-pcb", "sch-objects", "erc", optional=True),
     # Net intent index (suggestions, conventions, completion) and the insights that read it (docs/design/net-intent.md P1/P2),
     # registered after the schematic checks, as the editor loads them.
-    "net-intent-index": _app("checks/net-intent-index", "net-intent", "model", "sch-objects", optional=True),
-    "insights-intent": _app("checks/insights-intent", "insights", "net-intent-index", optional=True),
-    "insights-pcb": _app("checks/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "si", "return-path", "ipc2152", optional=True),
-    "timing": _app("pcb/timing-vision", "rules", "stackup", "impedance", optional=True),
-    "length": _app("pcb/length-tuning", "geometry", "rules", "stackup", "timing", "xsignals", optional=True),
+    "net-intent-index": _app("packages/insights/net-intent-index", "net-intent", "model", "sch-objects", optional=True),
+    "insights-intent": _app("packages/insights/insights-intent", "insights", "net-intent-index", optional=True),
+    "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "si", "return-path", "ipc2152", optional=True),
+    "timing": _app("packages/pcb-routing/timing-vision", "rules", "stackup", "impedance", optional=True),
+    "length": _app("packages/pcb-routing/length-tuning", "geometry", "rules", "stackup", "timing", "xsignals", optional=True),
     # High-speed suite: rule query scopes (InxSignal...), xSignals, topology, parallel segments, return path, field solver.
-    "query-exchange": _app("checks/query-exchange"),
-    "query": _app("checks/query", "geometry", "model", "design-query", "query-exchange", optional=True),
-    "xsignals": _app("pcb/xsignals", "rules", "query", optional=True),
-    "signals-panel": _app("editor/signals-panel", "rules", "signals", "net-intent", "net-intent-index", optional=True),
-    "topology": _app("pcb/topology", "rules", optional=True),
-    "parallel-segment": _app("pcb/parallel-segment", "rules", "stackup", optional=True),
-    "return-path": _app("analysis/return-path", "si", optional=True),
-    "impedance-checks": _app("analysis/impedance-checks", "stackup", "si", optional=True),
-    "field-solver": _app("analysis/field-solver", "impedance", optional=True),
+    "query-exchange": _app("packages/query/query-exchange"),
+    "query": _app("packages/query/query", "geometry", "model", "design-query", "query-exchange", optional=True),
+    "xsignals": _app("packages/pcb-routing/xsignals", "rules", "query", optional=True),
+    "signals-panel": _app("packages/editor-tools/signals-panel", "rules", "signals", "net-intent", "net-intent-index", optional=True),
+    "topology": _app("packages/pcb-routing/topology", "rules", optional=True),
+    "parallel-segment": _app("packages/drc/parallel-segment", "rules", "stackup", optional=True),
+    "return-path": _app("packages/si/return-path", "si", optional=True),
+    "impedance-checks": _app("packages/impedance/impedance-checks", "stackup", "si", optional=True),
+    "field-solver": _app("packages/impedance/field-solver", "impedance", optional=True),
     # The source checkout can run the original files before preparing its built-in package.
     "si-package": (SI_PACKAGE, ("headless",), False),
     "si-ibis": (HERE.parent / "extensions" / "si" / "ibis.js", ("headless",), True),
     "si-solver": (HERE.parent / "extensions" / "si" / "solver.js", ("headless",), True),
     "si-channel": (HERE.parent / "extensions" / "si" / "channel.js", ("headless",), True),
     "si-sim": (HERE.parent / "extensions" / "si" / "engine.js", ("headless", "si-ibis", "si-solver", "si-channel", *SI_SUPPORT), True),
-    "router": _app("pcb/router", "geometry", "rules", "pcb-appearance", optional=True),
+    "router": _app("packages/pcb-routing/router", "geometry", "rules", "pcb-appearance", optional=True),
     # Route Suggestions (suggest_route): the engine and the habits profile.
-    "route-habits": _app("pcb/route-habits", optional=True),
-    "route-suggest": _app("pcb/route-suggest-engine", "geometry", "router", "route-habits", "stackup", "viastack", optional=True),
-    "fanout": _app("pcb/fanout", "rules", "pcb-appearance", optional=True),
-    "autorouter": _app("pcb/autorouter", "geometry", "rules", "connectivity", "pcb-appearance", "fanout", optional=True),
-    "autorouter-v2": _app("pcb/autorouter-v2", "autorouter", "fanout", "router", "length", "viastack", optional=True),
-    "api": _app("core/atrium-api", "model", "rules", "proposal", optional=True),
-    "scripting": _app("automation/scripting", "model", "api", optional=True),
+    "route-habits": _app("packages/pcb-routing/route-habits", optional=True),
+    "route-suggest": _app("packages/pcb-routing/route-suggest-engine", "geometry", "router", "route-habits", "stackup", "viastack", optional=True),
+    "fanout": _app("packages/pcb-autorouter/fanout", "rules", "pcb-appearance", optional=True),
+    "autorouter": _app("packages/pcb-autorouter/autorouter", "geometry", "rules", "connectivity", "pcb-appearance", "fanout", optional=True),
+    "autorouter-v2": _app("packages/pcb-autorouter/autorouter-v2", "autorouter", "fanout", "router", "length", "viastack", optional=True),
+    "api": _app("kernel/runtime/atrium-api", "model", "rules", "proposal", optional=True),
+    "scripting": _app("shell/commands-keymap/scripting", "model", "api", optional=True),
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
-    "component-families": _app("library/component-families", "model"),
-    "library-pairing": _app("library/library-pairing"),
-    "library-store": _app("library/library-store", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
-    "library": _app("library/library-panel", "model", "parts", "component-families", "library-store"),
+    "component-families": _app("packages/library/component-families", "model"),
+    "library-pairing": _app("packages/library/library-pairing"),
+    "library-store": _app("packages/library/library-store", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
+    "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store"),
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).
-    "footprint-packages": _app("library/footprint-packages", optional=True),
-    "footprint-wizard": _app("library/footprint-wizard", "library", "footprint-packages"),
+    "footprint-packages": _app("packages/library/footprint-packages", optional=True),
+    "footprint-wizard": _app("packages/library/footprint-wizard", "library", "footprint-packages"),
 }
 
 
@@ -494,17 +511,17 @@ class JavaScriptCore:
             if name not in self.loaded:
                 self.evaluate(path.read_text(encoding="utf-8"), str(path))
                 if name == "engine-core":
-                    requested = self.value_text(self.evaluate("AtriumEngine.candidates.join(',')")).split(",")
+                    requested = self.value_text(self.evaluate("WaffleEngine.candidates.join(',')")).split(",")
                     for variant in ("simd128", "mvp"):
                         if variant not in requested:
                             continue
                         asset = path.with_name("engine-" + variant + ".js")
                         if asset.is_file():
                             self.evaluate(asset.read_text(encoding="utf-8"), str(asset))
-                            self.evaluate("AtriumEngine.activate(" + json.dumps(variant) + ")")
-                            if self.value_text(self.evaluate("AtriumEngine.available")) == "true":
+                            self.evaluate("WaffleEngine.activate(" + json.dumps(variant) + ")")
+                            if self.value_text(self.evaluate("WaffleEngine.available")) == "true":
                                 break
-                    self.evaluate("AtriumEngine.finish()")
+                    self.evaluate("WaffleEngine.finish()")
                 self.loaded.add(name)
 
     def string(self, ref):
@@ -558,7 +575,7 @@ class JavaScriptCore:
             self.functions[name] = self.evaluate("globalThis." + name)
         return self.functions[name]
 
-    def run(self, payloads, entry="AtriumBoardReport", timeout=None, memory=None):
+    def run(self, payloads, entry="WaffleBoardReport", timeout=None, memory=None):
         """Call `entry`. With `timeout` (s) or `memory` (bytes of peak-RSS growth) the watchdog
         checks both every quarter second and terminates the call past either limit."""
         args = (c.c_void_p * len(payloads))()
@@ -631,22 +648,36 @@ def jsc_cli_path():
 
     ATRIUM_MCP_ENGINE=inprocess keeps every call in the server's own JavaScriptCore context;
     ATRIUM_JSC_CLI names another jsc binary."""
-    if os.environ.get("ATRIUM_MCP_ENGINE", "").lower() in ("inprocess", "in-process", "jsc", "node"):
+    if os.environ.get("ATRIUM_MCP_ENGINE", "").strip().lower() in ("inprocess", "in-process", "jsc", "node"):
         return None
     path = os.environ.get("ATRIUM_JSC_CLI") or (JSC_HELPER if sys.platform == "darwin" else None)
     return path if path and os.path.isfile(path) and os.access(path, os.X_OK) else None
 
 
 def _resident(pid):
-    """Resident bytes of process `pid` (macOS proc_pid_rusage), or None."""
-    try:
-        lib = _resident.lib = getattr(_resident, "lib", None) or c.CDLL("/usr/lib/libproc.dylib")
-        info = (c.c_uint64 * 32)()
-        if lib.proc_pid_rusage(int(pid), 0, info) != 0:
+    """Resident bytes of process `pid` (macOS proc_pid_rusage, Linux /proc, or ps fallback), or None."""
+    if sys.platform == "darwin":
+        try:
+            lib = _resident.lib = getattr(_resident, "lib", None) or c.CDLL("/usr/lib/libproc.dylib")
+            info = (c.c_uint64 * 32)()
+            if lib.proc_pid_rusage(int(pid), 0, info) != 0:
+                return None
+            return int(info[8])  # rusage_info_v0: uuid (2 words), user, system, idle wakeups, interrupt wakeups, pageins, wired, resident
+        except (OSError, AttributeError):
             return None
-        return int(info[8])  # rusage_info_v0: uuid (2 words), user, system, idle wakeups, interrupt wakeups, pageins, wired, resident
-    except (OSError, AttributeError):
-        return None
+    if sys.platform.startswith("linux"):
+        try:
+            pages = int(Path("/proc/%d/statm" % int(pid)).read_text().split()[1])
+            return pages * os.sysconf("SC_PAGE_SIZE")
+        except (OSError, ValueError, IndexError):
+            pass
+    if os.name != "nt":
+        try:
+            out = subprocess.run(["ps", "-o", "rss=", "-p", str(int(pid))], capture_output=True, text=True, timeout=2).stdout.strip()
+            return int(out) * 1024 if out else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+    return None
 
 
 class CliWorker:
@@ -750,10 +781,14 @@ def safe_which(name):
 
 class BoardRunner:
     def __init__(self, backend=None):
-        lib = load_jsc() if backend != "node" else None
+        env_engine = os.environ.get("ATRIUM_MCP_ENGINE", "").strip().lower()
+        want_node_only = backend == "node" or (backend is None and env_engine == "node")
+        want_jsc_only = backend == "jsc" or (backend is None and env_engine in ("inprocess", "in-process", "jsc"))
+        lib = load_jsc() if not want_node_only else None
         self.lib = lib
         self.jsc = JavaScriptCore(lib, ()) if lib else None
-        self.node = safe_which("node") if not self.jsc and backend != "jsc" else None
+        # Keep Node available for JIT _translate unless in-process JSC was explicitly chosen.
+        self.node = safe_which("node") if backend != "jsc" and (not self.jsc or not want_jsc_only) else None
         # Board calls run in the jsc helper when it is available (JIT); scripts keep their sandbox.
         self.cli = jsc_cli_path() if backend in (None, "jsc-cli") else None
         self.cli_worker = None
@@ -838,18 +873,18 @@ class BoardRunner:
         return self.run({"tool":"compare_git_head", "options":options})
 
     def run(self, payload, *snapshots):
-        text = self.call("AtriumBoardReport", ("board-runner",), payload, *snapshots,
+        text = self.call("WaffleBoardReport", ("board-runner",), payload, *snapshots,
                          retry=payload["tool"] != "compare_git_head", timeout=REPORT_TIMEOUT, memory=REPORT_MEMORY)
         return json.loads(text)
 
     # ------------------------------------------------------------ automation
     def headless(self, op, args=None, body=None, modules=(), timeout=None, memory=None):
-        """Call AtriumHeadless. Returns (header, body or None)."""
+        """Call WaffleHeadless. Returns (header, body or None)."""
         payload = {"op":op, "args":args or {}}
         parts = (body if isinstance(body, bytes) else body.encode("utf-8"),) if body is not None else ()
         if any(b"\0" in part for part in parts):
             raise ValueError("Invalid project JSON.")
-        text = self.call("AtriumHeadless", ("headless", "core") + tuple(modules), payload, *parts, timeout=timeout, retry=True, memory=memory)
+        text = self.call("WaffleHeadless", ("headless", "core") + tuple(modules), payload, *parts, timeout=timeout, retry=True, memory=memory)
         head, raw = _split(text)
         if isinstance(head, dict) and (requested := head.pop("updateNumericFields", None)):
             deadline = time.monotonic() + (timeout or 60)
@@ -869,7 +904,7 @@ class BoardRunner:
         if action == "start" and self.jsc and not self.cli:
             self.jsc.ensure(("headless",))
             self.jsc.install_diagnostics_clock()
-        text = self.call("AtriumHeadlessDiagnostics", ("diagnostics",), {"action": action, "outcome": outcome, "projection": projection},
+        text = self.call("WaffleHeadlessDiagnostics", ("diagnostics",), {"action": action, "outcome": outcome, "projection": projection},
                          timeout=5, retry=True)
         return json.loads(text)
 
@@ -982,7 +1017,7 @@ class BoardRunner:
         return json.dumps(reply["result"])
 
     def sandbox(self, modules, header, project_text, timeout):
-        """Run AtriumHeadlessScript in a short-lived child process and discard it afterwards.
+        """Run WaffleHeadlessScript in a short-lived child process and discard it afterwards.
 
         The child (this file with --script) builds a fresh JavaScriptCore context, arms the
         watchdog for every API call (asynchronous scripts settle in the microtask drain that
@@ -1024,7 +1059,9 @@ class BoardRunner:
         modules = translator_modules(entries, direction) + tuple(notebook_modules)
         if imported:
             modules += ("import-export",)
-        if direction == "export" and translator in ("kicad", "altium") and options.get("pageMode") == "frames":
+        is_lib_export = ((translator == "altium" and options.get("scope") in ("schlib", "pcblib", "libraries")) or
+                         (translator == "kicad" and options.get("scope") in ("kicad-sym", "kicad-mod", "symlib", "modlib", "libraries")))
+        if direction == "export" and translator in ("kicad", "altium") and options.get("pageMode") == "frames" and not is_lib_export:
             modules += ("frame-conversion",)
         request = {"op": "translate", "args": {"direction": direction, "translator": translator, "options": options, "imported": imported}}
         return self._translate(request, modules, body, timeout, memory, companion, output, cancel_event)
@@ -1041,15 +1078,16 @@ class BoardRunner:
 
     def _translate(self, request, modules, body, timeout, memory, companion, output, cancel_event=None):
         request["streamOutput"] = output is not None
-        if self.jsc:
-            request.update(modules=modules, timeoutS=timeout, memory=memory)
-            command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
-        else:
+        if self.node:
             request["modules"] = [str(path) for name, path in resolve(modules) if name != "headless"]
             command = [self.node, *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
+        else:
+            request.update(modules=modules, timeoutS=timeout, memory=memory)
+            command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
         head = json.dumps(request, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
         parts = (head, body) if companion is None else (head, body, companion)
-        response, data = _split(_run_child(command, parts, timeout, task="translation", output=output, cancel_event=cancel_event))
+        response, data = _split(_run_child(command, parts, timeout, task="translation", output=output,
+                                           cancel_event=cancel_event, memory=memory if self.node else None))
         if output is None:
             return response, data
         for file in response["files"]:
@@ -1087,28 +1125,49 @@ class TranslationCancelled(ValueError):
     code = "cancelled"
 
 
-def _run_child(command, parts, timeout, task="script", output=None, cancel_event=None):
-    """Run with a hard deadline. Return stdout text, or just its header if files are spooled."""
+def _run_child(command, parts, timeout, task="script", output=None, cancel_event=None, memory=None, env=None):
+    """Run with a hard deadline (and optional RSS limit). Return stdout text, or just its header if files are spooled."""
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE if output is None else output, stderr=subprocess.DEVNULL,
-                               start_new_session=True)
+                               start_new_session=True, env=env)
+
+    def kill_tree():
+        try:
+            if hasattr(os, "killpg") and process.pid and process.pid > 0:
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+        except (ProcessLookupError, PermissionError):
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+
     finished = None
-    if cancel_event is not None:
+    oom = None
+    if cancel_event is not None or memory is not None:
         from threading import Event, Thread
         finished = Event()
+        oom = Event()
         def monitor():
-            while not finished.wait(0.05):
-                if cancel_event.is_set():
-                    process.kill()
+            while not finished.wait(0.02):
+                if cancel_event is not None and cancel_event.is_set():
+                    kill_tree()
                     return
+                if memory is not None:
+                    rss = _resident(process.pid)
+                    if rss is not None and rss > memory:
+                        oom.set()
+                        kill_tree()
+                        return
         Thread(target=monitor, daemon=True).start()
     try:
         out, _ = process.communicate(_frames(parts), timeout=timeout + SCRIPT_GRACE)
     except subprocess.TimeoutExpired:
-        process.kill()
+        kill_tree()
         process.communicate()
         raise ValueError("The %s exceeded its time limit of %g s and its process was stopped." % (task, timeout)) from None
     except BaseException:
-        process.kill()
+        kill_tree()
         process.communicate()
         raise
     finally:
@@ -1116,6 +1175,8 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
             finished.set()
     if cancel_event is not None and cancel_event.is_set():
         raise TranslationCancelled("Import cancelled before the destination was published.")
+    if oom is not None and oom.is_set():
+        raise ValueError("The %s used more than %d MB of memory and was stopped." % (task, memory >> 20))
     if output is not None:
         output.seek(0)
         out = output.readline()
@@ -1131,15 +1192,22 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
 
 
 @lru_cache(maxsize=8)
-def _node_sandbox_flags(node, memory=SCRIPT_MEMORY):
-    """Node's permission model: no child processes, workers, native addons or writes; reads only the app."""
-    flags = ["--max-old-space-size=%d" % (memory >> 20)]
+def _node_major(node):
     try:
-        major = int(subprocess.run([node, "-p", "process.versions.node"], capture_output=True, text=True, timeout=10).stdout.split(".")[0])
+        return int(subprocess.run([node, "-p", "process.versions.node"], capture_output=True, text=True, timeout=10).stdout.split(".")[0])
     except (OSError, ValueError, subprocess.SubprocessError):
-        return flags
-    if major >= 20:
+        return None
+
+
+@lru_cache(maxsize=16)
+def _node_sandbox_flags(node, memory=SCRIPT_MEMORY, allow_child_process=False):
+    """Node's permission model: no child processes (unless opted in), workers, native addons or writes; reads only the app."""
+    flags = ["--max-old-space-size=%d" % (memory >> 20)]
+    major = _node_major(node)
+    if major is not None and major >= 20:
         flags += ["--permission" if major >= 22 else "--experimental-permission", "--allow-fs-read=" + str(APP), "--allow-fs-read=" + str(HERE)]
+        if allow_child_process:
+            flags.append("--allow-child-process")
     return flags
 
 
@@ -1177,15 +1245,15 @@ def _script_child():
             raise ValueError("JavaScriptCore is unavailable.")
         context = JavaScriptCore(lib, ("headless",) + modules)
         try:
-            context.function("AtriumHeadlessScript")
-            context.function("AtriumHeadlessScriptTake")
+            context.function("WaffleHeadlessScript")
+            context.function("WaffleHeadlessScriptTake")
             if context.timer:
                 context.arm(timeout)
-            head, body = _split(context.run((payload, parts[1]), "AtriumHeadlessScript"))
+            head, body = _split(context.run((payload, parts[1]), "WaffleHeadlessScript"))
             for _ in range(1000):
                 if "pending" not in head or time.monotonic() >= deadline:
                     break
-                head, body = _split(context.run((str(head["pending"]).encode(),), "AtriumHeadlessScriptTake"))
+                head, body = _split(context.run((str(head["pending"]).encode(),), "WaffleHeadlessScriptTake"))
         finally:
             context.close()
         if "pending" in head:
@@ -1214,7 +1282,7 @@ def _translate_child():
             parts = (header, stream.read(body_size))
             if companion_size:
                 parts += (stream.read(companion_size),)
-            out = context.run(parts, "AtriumHeadless", timeout=timeout)
+            out = context.run(parts, "WaffleHeadless", timeout=timeout)
             if request["streamOutput"]:
                 result = json.loads(out)
                 stream_out = sys.stdout.buffer
@@ -1222,7 +1290,7 @@ def _translate_child():
                 del parts, out
                 for index, file in enumerate(result["files"]):
                     query = json.dumps({"op": "translated_file", "args": {"index": index}}).encode("ascii")
-                    _, data = _split(context.run((query,), "AtriumHeadless", timeout=timeout))
+                    _, data = _split(context.run((query,), "WaffleHeadless", timeout=timeout))
                     raw = data.encode("latin-1" if file["binary"] else "utf-8")
                     stream_out.write(struct.pack("<I", len(raw)))
                     stream_out.write(raw)

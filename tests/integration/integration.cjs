@@ -20,7 +20,7 @@ class ImportWorker {
     if (blob) {
       blob.text().then(source => this.start(source)).catch(error => this.onerror?.(error));
     } else {
-      assert.equal(url, pathToFileURL(path.join(__dirname, "../../app/workers/import-worker.js")).href);
+      assert.equal(url, pathToFileURL(path.join(__dirname, "../../app/packages/translator-worker/import-worker.js")).href);
       this.start();
     }
   }
@@ -142,7 +142,7 @@ async function setup({demo=true,coldScripts=[]}={}) {
   };
   const interval=globalThis.setInterval;
   Object.assign(globalThis,{
-    window,self:window,document,location:new URL(pathToFileURL(path.join(app,"index.html"))),AtriumHost:host,
+    window,self:window,document,location:new URL(pathToFileURL(path.join(app,"index.html"))),WaffleHost:host,
     Option:class {constructor(name,value){const o=document.createElement("option");o.value=value;o.textContent=name;return o;}},
     addEventListener:window.addEventListener,removeEventListener:window.removeEventListener,dispatchEvent:window.dispatchEvent,
     Event:window.Event,CustomEvent:window.CustomEvent,MutationObserver:window.MutationObserver,HTMLElement:window.HTMLElement,
@@ -160,10 +160,10 @@ async function setup({demo=true,coldScripts=[]}={}) {
     if(loaded.has(src))return;
     loaded.add(src);
     const file=path.join(app,src);
-    if(src==="vendor/cfb.min.js")globalThis.CFB=require(file);
+    if(src==="shared/encoding-crypto/vendor/cfb.min.js")globalThis.CFB=require(file);
     // Supply this capability only to the translator. Other modules keep their
     // existing LinkeDOM host environment.
-    else if(src==="workers/import-worker-client.js")vm.compileFunction(fs.readFileSync(file,"utf8"),["Worker"],{filename:file})(ImportWorker);
+    else if(src==="packages/translator-worker/import-worker-client.js")vm.compileFunction(fs.readFileSync(file,"utf8"),["Worker"],{filename:file})(ImportWorker);
     else vm.runInThisContext(fs.readFileSync(file,"utf8"),{filename:file});
   };
   // LinkeDOM parses the page but does not execute its scripts or emit normal loading events.
@@ -184,19 +184,19 @@ async function setup({demo=true,coldScripts=[]}={}) {
   }
   // Keep opt-in features and their dependents out of the ordinary editor preload.
   // Real first-use requests still load the complete dependency graph.
-  const lazy = globalThis.AtriumLazy;
-  const optedIn = new Set([...lazy.files("AtriumButterEditor"), ...coldScripts]);
+  const lazy = globalThis.WaffleLazy;
+  const optedIn = new Set([...lazy.files("WaffleButterEditor"), ...coldScripts]);
   const ordinary = lazy.modules().filter(name => !lazy.files(name).some(file => optedIn.has(file)));
   for (const file of lazy.files(ordinary)) readScript(file);
   require("../support/folder-worker.cjs")();
   const folders=require("../support/editor-folders.cjs")(host);
   // These fixtures enter through File > Open in a blank editor. Use its saved startup preference
   // so the first-launch Home dialog cannot take focus during later pointer and keyboard steps.
-  if(!demo)AtriumPrefs.set("general.startPage","never");
+  if(!demo)WafflePrefs.set("general.startPage","never");
   document.readyState="interactive";document.dispatchEvent(new window.Event("DOMContentLoaded",{bubbles:true}));
   document.readyState="complete";window.dispatchEvent(new window.Event("load"));
   // Existing-object tests use the demo. File-open fixtures start in a new editor.
-  if(demo)await AtriumNavHost.replaceProject(AtriumParts.example(),{copy:true,dirty:false});
+  if(demo)await WaffleNavHost.replaceProject(WaffleParts.example(),{copy:true,dirty:false});
   async function openPanel(id){
     const selected=()=>document.querySelector('[data-dock-tab="'+id+'"][aria-selected="true"]');
     if(selected())return;
@@ -213,16 +213,16 @@ async function setup({demo=true,coldScripts=[]}={}) {
 
 async function run(){
   const {window,document,calls,files,writes,ruleFiles,openPanel,folders}=await setup({demo:false});
-  assert.equal(typeof AtriumRules.compiled, "function");
-  assert.equal(typeof AtriumMotion.sample, "function");
-  assert.equal(globalThis.AtriumMotionDiagnostics, undefined, "ordinary startup leaves developer diagnostics cold");
-  // Links has graduated (AtriumPrefs.GRADUATED), so the Butter editor may boot for it; beta features stay cold.
-  assert.ok((globalThis.AtriumButter?.list?.("editor") ?? []).every(c => AtriumPrefs.GRADUATED.includes(c.id.split(".")[1])),
+  assert.equal(typeof WaffleRules.compiled, "function");
+  assert.equal(typeof WaffleMotion.sample, "function");
+  assert.equal(globalThis.WaffleMotionDiagnostics, undefined, "ordinary startup leaves developer diagnostics cold");
+  // Links has graduated (WafflePrefs.GRADUATED), so the Butter editor may boot for it; beta features stay cold.
+  assert.ok((globalThis.WaffleButter?.list?.("editor") ?? []).every(c => WafflePrefs.GRADUATED.includes(c.id.split(".")[1])),
     "ordinary startup leaves Butter opt-in commands cold");
-  const sample=AtriumParts.example(), sampleBoard=sample.documents.find(d=>d.kind==="pcb");
+  const sample=WaffleParts.example(), sampleBoard=sample.documents.find(d=>d.kind==="pcb");
   await folders.openModel(sample);
-  await AtriumNavHost.folderProject().requireClosure({purpose:"editor fixture"});
-  await AtriumNavHost.selectDocument(sampleBoard.id);
+  await WaffleNavHost.folderProject().requireClosure({purpose:"editor fixture"});
+  await WaffleNavHost.selectDocument(sampleBoard.id);
   const fixtureDirectory=option("--fixtures");
   const step=()=>new Promise(resolve=>setTimeout(resolve,8));
   async function until(fn,context,timeout=3500){
@@ -254,7 +254,7 @@ async function run(){
   await until(()=>calls.get("stroke")>0,"first frame");
   assert.equal(node("#doc-name").textContent,"Sensor board");
   {
-    const host=AtriumNavHost, view=host.view(), originalCamera=view.camera(), originalCursor=host.canvas().style.cursor;
+    const host=WaffleNavHost, view=host.view(), originalCamera=view.camera(), originalCursor=host.canvas().style.cursor;
     const originalQuery=document.querySelectorAll;
     let toolQueries=0;
     document.querySelectorAll=function(selector){
@@ -296,8 +296,8 @@ async function run(){
   for(const [cmd,title] of [["mcp","AI integration"],["rules","Rules and Constraints Editor"],["blocks","Layout blocks"],["symbols","Symbol styles"]]){
     action(cmd);await until(()=>document.querySelector("dialog[open] h2"),"open "+cmd);assert.equal(node("dialog[open] h2").textContent.toLowerCase(),title.toLowerCase());
     if(cmd==="rules"){
-      const stylesheet=node('head link[rel="stylesheet"][href="checks/rules-editor.css"]');
-      assert.equal(stylesheet.nextElementSibling?.id,"lazy-style:checks/rules-editor.css",
+      const stylesheet=node('head link[rel="stylesheet"][href="packages/drc/rules-editor.css"]');
+      assert.equal(stylesheet.nextElementSibling?.id,"lazy-style:packages/drc/rules-editor.css",
         "the Rules stylesheet settles in its original cascade slot");
       // A document tab over the pane (doc-views.js), not a floating window: Escape shows the canvas and keeps the tab.
       assert.ok(node(".doc-view:not([hidden]) dialog.rules-window"),"the editor is in a view over the pane");
@@ -347,7 +347,7 @@ async function run(){
   await until(()=>writes.at(-1)?.name.endsWith(".kicad_sch") && !document.querySelector("dialog[open]"),"KiCad schematic export");
   assert.match(writes.at(-1).text,/^\(kicad_sch/);assert.match(writes.at(-1).text,/\(lib_symbols/);assert.match(writes.at(-1).text,/47 kΩ/);
   const rul="RULEKIND=Width|NAME=Bench width|ENABLED=TRUE|LAYERKIND=SameLayer|NETSCOPE=AnyNet|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|MINLIMIT=10mil";
-  const ruleFile=new TextEncoder().encode(rul+"¶\r\n"), host=AtriumNavHost;
+  const ruleFile=new TextEncoder().encode(rul+"¶\r\n"), host=WaffleNavHost;
   async function stageRule(){
     ruleFiles.push(new File([ruleFile],"bench.RUL"));action("rules");
     await until(()=>document.querySelector("dialog.rules-window[open]"),"open Rules editor");
@@ -371,8 +371,8 @@ async function run(){
   button(".rules-window [role=treeitem]","Altium Source Rules");
   assert.match(node(".rules-window .source-rule").textContent,/Bench width/);
   button(".rules-window .work-actions button","Close");await step();
-  const entry=AtriumImportReports.recent(sampleBoard.id),archive=await AtriumLazy.need("AtriumProjectArchiveUI");
-  assert.deepEqual(entry.names,["bench.RUL"]);assert.deepEqual(AtriumImportReports.sourceDocument(host.doc()).sourceRules,[rul]);
+  const entry=WaffleImportReports.recent(sampleBoard.id),archive=await WaffleLazy.need("WaffleProjectArchiveUI");
+  assert.deepEqual(entry.names,["bench.RUL"]);assert.deepEqual(WaffleImportReports.sourceDocument(host.doc()).sourceRules,[rul]);
   const [original]=await archive.originalFiles(entry.index);
   assert.equal(original.name,"bench.RUL");assert.deepEqual(original.bytes,ruleFile);
   action("import-report");await until(()=>document.querySelector(".doc-view.import-report:not([hidden])"),"retained rules report");
@@ -383,7 +383,7 @@ async function run(){
   await save();assert.deepEqual(host.folderProject().importIndexes(),[]);
   assert.deepEqual(host.project().rules,updated.rules,"discarding source data leaves translated rules intact");
   host.act("undo");await save();assert.equal(host.folderProject().importIndexes().length,1);
-  assert.deepEqual(AtriumImportReports.sourceDocument(host.doc()).sourceRules,[rul]);
+  assert.deepEqual(WaffleImportReports.sourceDocument(host.doc()).sourceRules,[rul]);
   console.log("PASS located a disconnected board pad, toggled airwires, exported editable KiCad sheets, copper and BOM data, cancelled and applied a staged .RUL on its board");
   // Place › Component: the Library panel with its search focused; Enter on a row places it like the catalogue dialog.
   let focused=null;const realFocus=window.HTMLElement.prototype.focus;window.HTMLElement.prototype.focus=function(...a){focused=this;return realFocus?.apply(this,a);};
@@ -392,11 +392,11 @@ async function run(){
   {const lib=node(".panel-library"),search=focused;search.value="test point";search.dispatchEvent(new window.Event("input",{bubbles:true}));
     const find=()=>[...lib.querySelectorAll(".lib-row")].find(r=>/test point/i.test(r.textContent));await until(find,"a Test point row");const row=find();
     row.click();const e=new window.Event("keydown",{bubbles:true,cancelable:true});e.key="Enter";row.dispatchEvent(e);
-    await until(()=>AtriumNavHost.tool?.()==="place","placing from the Library panel");key("Escape");}
+    await until(()=>WaffleNavHost.tool?.()==="place","placing from the Library panel");key("Escape");}
   action("library-catalogue");assert.ok(node("#library-dialog").open);
   button("#library-list button","Test point");pointer(560,105);
   const part=host.doc().items.find(i=>i.kind==="part"&&i.ref==="J1");
-  const pad=Atrium.pins(part,host.defs().get(part.def),"pcb").find(p=>part.pinNets[p.number]),view=host.view();
+  const pad=Waffle.pins(part,host.defs().get(part.def),"pcb").find(p=>part.pinNets[p.number]),view=host.view();
   view.restoreCamera({...view.camera(),cx:pad.at[0]+1.5,cy:pad.at[1],scale:40});host.redraw();
   action("route");await until(()=>host.tool()==="route","interactive router");
   pointer(...view.worldToScreen(pad.at));await until(()=>host.liveRoute(),"start a route on J1");
@@ -429,23 +429,23 @@ async function run(){
     assert.ok(all.library.length>snapshot.library.length);
     const pcb=all.documents.find(d=>d.kind==="pcb");
     await host.selectDocument(pcb.id);await host.folderProject().ensureImportReports();
-    const designScope=AtriumImportReports.recent(pcb.id).scopeId;
+    const designScope=WaffleImportReports.recent(pcb.id).scopeId;
     await stageRule();button(".rules-window .work-actions button","OK");
     await until(()=>!document.querySelector("dialog.rules-window[open]"),"apply rules to imported board");
     await save();await folders.reopen();await host.selectDocument(pcb.id);await host.folderProject().ensureImportReports();
-    assert.equal(AtriumImportReports.recent(pcb.id).scopeId,designScope,"a standalone rule file preserves the PCB's design report");
-    assert.deepEqual(AtriumImportReports.sourceDocument(host.doc()).sourceRules,[rul]);
+    assert.equal(WaffleImportReports.recent(pcb.id).scopeId,designScope,"a standalone rule file preserves the PCB's design report");
+    assert.deepEqual(WaffleImportReports.sourceDocument(host.doc()).sourceRules,[rul]);
     const importedRules=archive.discard();await until(()=>document.querySelector('dialog[aria-label="Discard Import Data"] select'),"select only rule data");
     const list=node('dialog[aria-label="Discard Import Data"] select');
     const selected=[...list.options].find(o=>o.textContent==="bench.RUL");assert.ok(selected);list.value=selected.value;
     button('dialog[aria-label="Discard Import Data"] button',"Discard selected import");
     assert.equal(await importedRules,true);await save();await folders.reopen();await host.selectDocument(pcb.id);await host.folderProject().ensureImportReports();
-    const design=AtriumImportReports.recent(pcb.id);assert.equal(design.scopeId,designScope);
+    const design=WaffleImportReports.recent(pcb.id);assert.equal(design.scopeId,designScope);
     const boardSource=(await archive.originalFiles(design.index)).find(file=>file.name==="Panel.PcbDoc");
     assert.deepEqual(Buffer.from(boardSource.bytes),files.get("Panel.PcbDoc"));
     console.log("PASS four real binary formats through Open, native Save and a byte-exact original after independently discarding a rule import");
   }
-  const routed=Atrium.project("Four layer board"),layout=Atrium.sheet("pcb","Stack");
+  const routed=Waffle.project("Four layer board"),layout=Waffle.sheet("pcb","Stack");
   routed.documents=[layout];
   layout.outline=[[0,0],[20,0],[20,15],[0,15]];
   layout.items=[
@@ -477,7 +477,7 @@ async function run(){
   assert.deepEqual(options("Copper layer"),["Top","Inner 2","Bottom"]);
   assert.equal(node('[aria-label="Copper layer"]').value,"Top");
   console.log("PASS routed on inner copper, retained existing track layers, ignored a buried via on Bottom, adopted its net on Inner 1 and switched off hidden copper");
-  const spec=AtriumPolygonPour.speculation;
+  const spec=WafflePolygonPour.speculation;
   const paletteIntents=spec.stats.intents.palette ?? 0;
   const typeRepour=input=>{
     const previous=input.value;
@@ -490,9 +490,9 @@ async function run(){
   typeRepour(node("#palette input"));
   assert.equal(spec.stats.intents.palette,paletteIntents+1,"the real palette input signals pour intent");
   console.log("PASS pour intent follows the command palette and ignores unrelated editor input");
-  const diagnostics = await AtriumLazy.need("AtriumMotionDiagnostics");
+  const diagnostics = await WaffleLazy.need("WaffleMotionDiagnostics");
   assert.equal(diagnostics.inspect("sample", {from:0, to:80, elapsedMs:50, durationMs:200, curve:"linear"}).value, 20);
-  assert.ok(!AtriumLazy.files(["AtriumMotionDiagnostics"]).includes("automation/editor-command-host.js"), "diagnostics need the broker without opening the Butter editor");
+  assert.ok(!WaffleLazy.files(["WaffleMotionDiagnostics"]).includes("shell/commands-keymap/editor-command-host.js"), "diagnostics need the broker without opening the Butter editor");
   console.log("PASS cold developer diagnostics load their registered providers on demand");
 }
 

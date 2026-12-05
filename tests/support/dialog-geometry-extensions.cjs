@@ -17,8 +17,8 @@ function cases(page) {
   const button = (scope, name) => scope.getByRole("button", {name, exact:typeof name === "string"});
   async function action(name) {
     await page.evaluate(async name => {
-      const host = AtriumNavHost, dependencies = AtriumLazy.forAction(name, host.doc().kind);
-      if (dependencies) await AtriumLazy.need(dependencies);
+      const host = WaffleNavHost, dependencies = WaffleLazy.forAction(name, host.doc().kind);
+      if (dependencies) await WaffleLazy.need(dependencies);
       host.act(name);
     }, name);
   }
@@ -69,12 +69,12 @@ function cases(page) {
     {name:"Local extension package permissions before install", async open() {
       await loadPackage(await manager());
       await install().getByRole("checkbox", {name:/read:project/}).waitFor();
-      assert.equal(await page.evaluate(id => AtriumExtensions.list().some(extension => extension.id === id), sampleManifest.id), false);
+      assert.equal(await page.evaluate(id => WaffleExtensions.list().some(extension => extension.id === id), sampleManifest.id), false);
     }},
     {name:"Modeless extension development console after loading an unpacked sample", async open() {
       await page.evaluate(async () => {
-        await AtriumLazy.need("AtriumExtensionDev");
-        await AtriumExtensionDev.setMode(true);
+        await WaffleLazy.need("WaffleExtensionDev");
+        await WaffleExtensionDev.setMode(true);
       });
       const target = await manager();
       await clickFile(button(target, "Load unpacked…"), sample);
@@ -95,7 +95,7 @@ function cases(page) {
     {name:"Modeless panel contributed by the local extension starter", async open() {
       const target = await manager();
       const packageFiles = await page.evaluate(async () => {
-        const D = await AtriumLazy.need("AtriumExtensionDev");
+        const D = await WaffleLazy.need("WaffleExtensionDev");
         const files = D.scaffoldFiles("geometry.inspect-parts").files;
         const manifest = JSON.parse(files["waffle-extension.json"]);
         manifest.contributes.panels[0].location = "dialog";
@@ -109,7 +109,7 @@ function cases(page) {
       await target.getByText("Inspect Parts 0.1.0 installed.").waitFor();
       await button(target, "Close").click();
       await target.waitFor({state:"hidden"});
-      await page.evaluate(() => AtriumExtensions.execute("inspectParts.show"));
+      await page.evaluate(() => WaffleExtensions.execute("inspectParts.show"));
       await dialog("Inspect Parts").getByRole("table").waitFor();
     }},
     {name:"Save a script in the current project without executing it", async open() {
@@ -143,10 +143,10 @@ function cases(page) {
       await target.getByRole("checkbox", {name:"Skip bindings that conflict with an existing Waffle key"}).waitFor();
     }},
     {name:"Imported Preferences holds developer mode and update checks for consent", async open() {
-      await page.evaluate(() => AtriumExtensionDev.setMode(false));
+      await page.evaluate(() => WaffleExtensionDev.setMode(false));
       await page.evaluate(async () => {
-        await AtriumLazy.need("AtriumPrefs");
-        AtriumPrefs.open("general");
+        await WaffleLazy.need("WafflePrefs");
+        WafflePrefs.open("general");
       });
       const prefs = dialog("Preferences");
       await clickFile(button(prefs, "Import all settings…"), {name:"waffle-settings.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify({

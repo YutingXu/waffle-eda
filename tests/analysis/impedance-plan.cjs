@@ -1,11 +1,11 @@
 "use strict";
-// Impedance plan (app/analysis/impedance-plan.js): per-layer solutions of an impedance spec on a stack-up,
+// Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions of an impedance spec on a stack-up,
 // per-layer targets ("inner 85"), substack zones, binding to a stored profile, and the ranked
 // one-step fixes for an unreachable target, each checked by solving the fixed geometry again.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh impedance-plan).
 const assert = require("node:assert/strict");
 for (const m of ["model", "impedance", "stackup", "rigid-flex", "impedance-plan"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const S = AtriumStackup, I = AtriumImpedance, P = AtriumImpedancePlan;
+const S = WaffleStackup, I = WaffleImpedance, P = WaffleImpedancePlan;
 const close = (a, b, eps, m) => assert.ok(Math.abs(a - b) <= eps, (m ? m + ": " : "") + a + " vs " + b);
 const four = () => S.normalize(S.preset(4));
 // Top / 0.075 prepreg / GND / core / PWR (as a signal layer) / 0.075 prepreg / Bottom.
@@ -106,9 +106,9 @@ const zAt = (layers, key, refs, w, extra) => I.solve({...I.geometry(layers, key,
 
   // The public command must not turn that fixed row into use_layer advice.
   require("../../mcp/headless.js");
-  const project = Atrium.project("Width plan"), doc = project.documents.find(d => d.kind === "pcb");
+  const project = Waffle.project("Width plan"), doc = project.documents.find(d => d.kind === "pcb");
   doc.stackup = st;
-  const mcp = (op, args, payload) => JSON.parse(AtriumHeadless(JSON.stringify({op, args}), payload));
+  const mcp = (op, args, payload) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), payload));
   mcp("load", {digest: "width-plan"}, JSON.stringify(project));
   const result = mcp("impedance_plan", {profile: "fixed"});
   assert.deepEqual(result.suggestions.filter(s => s.action === "use_layer").map(s => s.layer), ["Bottom"]);

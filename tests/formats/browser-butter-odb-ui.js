@@ -41,21 +41,21 @@ run("odb", async ({browser, profile, shot}) => {
 
     // The progress line and each reason it cannot run, drawn on the live card.
     const draw = (row, busy) => page.evaluate(async ({row, busy}) => {
-      const C = await AtriumLazy.need("AtriumODBCard"), node = document.querySelector('article[data-kind="odb"]');
+      const C = await WaffleLazy.need("WaffleODBCard"), node = document.querySelector('article[data-kind="odb"]');
       const entry = {node, summary:node.querySelector(".rel-summary"), thumb:node.querySelector(".rel-thumb")};
       const chip = node.querySelector(".rel-state");
       if (busy) { chip.textContent = "Making…"; chip.className = "rel-state is-muted"; }
       else { chip.textContent = row.status === "skipped" ? "Skipped" : "Error"; chip.className = "rel-state is-" + (row.status === "skipped" ? "muted" : "bad"); }
       window.odbActs = [];
       if (busy) return C.busy(entry);
-      C.fill(entry, row, {project:row.noBoard ? {documents:[]} : AtriumNavHost.project(), act:a => odbActs.push(a), retry:() => odbActs.push("retry")});
+      C.fill(entry, row, {project:row.noBoard ? {documents:[]} : WaffleNavHost.project(), act:a => odbActs.push(a), retry:() => odbActs.push("retry")});
     }, {row, busy});
     await draw(null, true);
     await lines.getByRole("progressbar").waitFor();
     await lines.getByText("1 s").waitFor();
     await shot(card, "progress");
     const cases = [
-      ["disabled", {status:"skipped", message:"ODB++ output is disabled in Experimental features."}, "ODB++ is turned off", "Experimental features…", "labs"],
+      ["disabled", {status:"skipped", message:"ODB++ output is disabled in Experimental features."}, "ODB++ is turned off", null, null],
       ["no-board", {status:"skipped", message:"The project has no PCB layout.", noBoard:true}, "This project has no PCB", "Add PCB…", "add-pcb"],
       ["no-outline", {status:"error", message:"Define a closed board shape before exporting ODB++."}, "Define a closed board shape", "Board shape…", "board-shape"],
       ["worker", {status:"error", message:"The output worker stopped."}, "The output worker is unavailable", "Try again", "retry"],
@@ -64,8 +64,10 @@ run("odb", async ({browser, profile, shot}) => {
       await draw(row);
       await lines.getByText(text, {exact:false}).waitFor();
       assert.equal(await card.getAttribute("data-odb"), key);
-      await lines.getByRole("button", {name:action}).click();
-      assert.deepEqual(await page.evaluate(() => odbActs), [act]);
+      if (action) {
+        await lines.getByRole("button", {name:action}).click();
+        assert.deepEqual(await page.evaluate(() => odbActs), [act]);
+      } else assert.equal(await lines.getByRole("button").count(), 0);
       await shot(card, "problem-" + key);
     }
     assert.deepEqual(errors, []);

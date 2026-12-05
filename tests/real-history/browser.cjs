@@ -67,14 +67,14 @@ async function main() {
       return null;
     });
     const bridge = await fs.readFile(path.join(root,"native/bridge.js"),"utf8");
-    await page.addInitScript({content:'window.__waffleTopFramePost = raw => {const m = JSON.parse(raw); window.nativeCall(raw).then(v => window.__atriumReceive(m.id,v), e => window.__atriumReceive(m.id,null,e.message));};\n'+bridge});
+    await page.addInitScript({content:'window.__waffleTopFramePost = raw => {const m = JSON.parse(raw); window.nativeCall(raw).then(v => window.__waffleReceive(m.id,v), e => window.__waffleReceive(m.id,null,e.message));};\n'+bridge});
     const url = "http://127.0.0.1:"+server.address().port+"/app/index.html";
     const open = async ()=>{
       await page.goto(url);
       await page.locator("#canvas").waitFor();
       await page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Open…", exact:true}).click();
-      await page.waitForFunction(()=>!!window.AtriumHost.historyPath);
-      assert.equal(await page.evaluate(()=>AtriumHost.projectPath),null);
+      await page.waitForFunction(()=>!!window.WaffleHost.historyPath);
+      assert.equal(await page.evaluate(()=>WaffleHost.projectPath),null);
     };
     await open();
     const view=page.locator(".hv-view"), scroll=view.locator(".hv-scroll"), details=view.locator(".hv-details");
@@ -87,7 +87,7 @@ async function main() {
     await commits.first().click();
     await firstResult();
     metrics.firstSummaryMs=Math.round(performance.now()-start);
-    await page.waitForFunction(n=>AtriumHistoryView.state()?.commits >= n, rows.length);
+    await page.waitForFunction(n=>WaffleHistoryView.state()?.commits >= n, rows.length);
     const samples=await scroll.evaluate(async s=>{
       const frames=[]; let previous;
       for(let i=0;i<=75;i++){
@@ -98,14 +98,14 @@ async function main() {
       return {frames,dom:document.querySelectorAll(".hv-row").length};
     });
     const p95=a=>a.length ? +a.sort((x,y)=>x-y)[Math.floor(a.length*.95)].toFixed(2) : null;
-    metrics.frameP95Ms=p95(samples.frames);metrics.longestRowPaintMs=await page.evaluate(()=>AtriumHistoryView.perf().longest);metrics.domRows=samples.dom;
+    metrics.frameP95Ms=p95(samples.frames);metrics.longestRowPaintMs=await page.evaluate(()=>WaffleHistoryView.perf().longest);metrics.domRows=samples.dom;
     const target=publicRevision ? rows.find(r=>r.revision?.startsWith(publicRevision)) :
       rows.find(r=>r.total>0 && r.beforeInk && r.afterInk) || rows.find(r=>r.total>0 && (r.beforeInk || r.afterInk)) || rows.find(r=>r.total>0) || rows.find(r=>r.error);
     if (publicRevision) assert.ok(target?.total,"The requested public revision must have a semantic change");
     if(target){
       const revision=listing.commits[target.index-1].revision;
       const row=view.locator('[data-key="'+revision+'"]');
-      await page.evaluate(rev=>AtriumHistoryView.instance().select(rev),revision);
+      await page.evaluate(rev=>WaffleHistoryView.instance().select(rev),revision);
       await row.waitFor(); await firstResult();
       if(target.total>0){
         const visible=await details.locator(".hv-changes .ui-badge, .ui-section-head .ui-badge").evaluateAll(elements=>
@@ -120,19 +120,19 @@ async function main() {
         if(shots && publicDesign && target.regions){
           await fs.mkdir(shots,{recursive:true});
           if (publicRevision) {
-            await page.evaluate(()=>AtriumTheme.setPreset("light"));
+            await page.evaluate(()=>WaffleTheme.setPreset("light"));
             await details.screenshot({path:path.join(shots,"row-"+publicDesign.id+"-"+target.revision.slice(0,8)+".png"),style:privacy});
           } else await details.locator(".hv-pair").screenshot({path:path.join(shots,"preview-"+publicDesign.id+".png"),style:privacy});
         }
         if(shots && publicDesign?.id==="snes-tap"){
           await fs.mkdir(shots,{recursive:true});
-          await page.evaluate(()=>AtriumTheme.setPreset("light"));
+          await page.evaluate(()=>WaffleTheme.setPreset("light"));
           await view.screenshot({path:path.join(shots,"history-light.png"),style:privacy});
         }
         await details.getByRole("button",{name:"Compare",exact:true}).click();
-        await page.waitForFunction(()=>window.AtriumDiffView?.session()?.metrics.diffDone!==undefined);
+        await page.waitForFunction(()=>window.WaffleDiffView?.session()?.metrics.diffDone!==undefined);
         const c=await page.evaluate(()=>{
-          const s=AtriumDiffView.session(), counts={electrical:0,mechanical:0,cosmetic:0};
+          const s=WaffleDiffView.session(), counts={electrical:0,mechanical:0,cosmetic:0};
           for (const change of s.model.changes) {
             const severity=change.severity==="layout" ? "mechanical" : change.severity;
             counts[severity]++;
@@ -148,7 +148,7 @@ async function main() {
         assert.deepEqual(c.counts,visible,"Compare and History agree in each severity");
         assert.ok(c.a.startsWith(revision.slice(0,7)));
         if(shots && publicDesign?.id==="snes-tap"){
-          await page.evaluate(()=>AtriumTheme.setPreset("dark"));
+          await page.evaluate(()=>WaffleTheme.setPreset("dark"));
           await page.screenshot({path:path.join(shots,"compare-dark.png")});
         }
         await page.locator(".dv-close").click();
@@ -159,8 +159,8 @@ async function main() {
     const measured = rows.filter(r=>r.sourceChanged ?? (r.total>0));
     const changed = measured.map(r=>listing.commits[r.index-1]);
     const actual = await page.evaluate(async list=>{
-      AtriumHistoryView.close();
-      const data=AtriumProjectHistoryData.source(AtriumGit), signal=new AbortController().signal, results=[];
+      WaffleHistoryView.close();
+      const data=WaffleProjectHistoryData.source(WaffleGit), signal=new AbortController().signal, results=[];
       try {
         for (const row of list) {
           const r=await data.summary(row,signal), first=r.regions[0];
@@ -186,11 +186,11 @@ async function main() {
     });
     if (changed.length) {
       await page.reload();
-      await page.evaluate(async()=>{const pick=await AtriumHost.open();AtriumHost.acceptHistorySource(pick);});
+      await page.evaluate(async()=>{const pick=await WaffleHost.open();WaffleHost.acceptHistorySource(pick);});
       const before=queries.filter(x=>x==="sourceRevision").length;
       await page.evaluate(async c=>{
-        await AtriumLazy.need("AtriumProjectHistoryData");
-        const data=AtriumProjectHistoryData.source(AtriumGit);
+        await WaffleLazy.need("WaffleProjectHistoryData");
+        const data=WaffleProjectHistoryData.source(WaffleGit);
         try { await data.summary(c,new AbortController().signal); } finally { data.close(); }
       },changed[0]);
       metrics.reloadSourceReads=queries.filter(x=>x==="sourceRevision").length-before;

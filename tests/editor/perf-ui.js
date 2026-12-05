@@ -19,14 +19,14 @@
 // interactions that redraw the board (selection, tab switch, theme, sash drag) include the frame
 // that redraw lands in, because that is what the user waits for.
 //
-// atriumUiProbe({reps}) resolves to {metrics: {name: {n, p50, p95, p99, sync50, sync95, longTasks,
+// waffleUiProbe({reps}) resolves to {metrics: {name: {n, p50, p95, p99, sync50, sync95, longTasks,
 // longMaxMs, loafs}}, checks: {...}, env: {...}}.
-globalThis.atriumUiProbe = async function(options = {}) {
+globalThis.waffleUiProbe = async function(options = {}) {
   const REPS = options.reps || 1;
   // options.only: run just these sections (menus context palette props messages tree dialogs tabs dock theme).
   const want = name => !options.only || options.only.includes(name);
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const H = () => globalThis.AtriumNavHost, L = globalThis.AtriumLazy;
+  const H = () => globalThis.WaffleNavHost, L = globalThis.WaffleLazy;
   const act = a => window.dispatchEvent(new CustomEvent("atrium-command", {detail: a}));
   const nextPaint = () => new Promise(r => requestAnimationFrame(() => {const c = new MessageChannel(); c.port1.onmessage = () => r(performance.now()); c.port2.postMessage(0);}));
   const frames = async n => {for (let i = 0; i < n; i++) await nextPaint();};
@@ -78,8 +78,8 @@ globalThis.atriumUiProbe = async function(options = {}) {
     const d = t.slice(1).map((v, i) => v - t[i]).sort((a, b) => a - b); done(+(1000 / d[d.length >> 1]).toFixed(1));}}; requestAnimationFrame(tick); setTimeout(() => done(null), 3000);});
 
   // ---- the stress project: 25.6k-object board (nets on vias, pads and parts) plus 60 sheets
-  const A = globalThis.Atrium, p = A.project("Perf UI", AtriumParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
-  const {d} = makeAtriumBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
+  const A = globalThis.Waffle, p = A.project("Perf UI", WaffleParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
+  const {d} = makeWaffleBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
   let k = 0;
   for (const i of d.items) {if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++;}
   const sch = p.documents.find(x => x.kind === "schematic");
@@ -88,11 +88,11 @@ globalThis.atriumUiProbe = async function(options = {}) {
   H().selectDocument(d.id); act("fit");
   await settle(400);
   // Modules a user has by the time they interact (idle prefetches); first loads are not timed here.
-  for (const m of ["AtriumPalette", "AtriumContextMenu", "AtriumMessages", "AtriumPrefs", "AtriumDock", "AtriumNavigatorPanel"])
+  for (const m of ["WafflePalette", "WaffleContextMenu", "WaffleMessages", "WafflePrefs", "WaffleDock", "WaffleNavigatorPanel"])
     try {await L.need(m);} catch (e) {errors.push("load " + m + ": " + e.message);}
   // DRC markers (drc-markers.js) on this synthetic board number in the thousands and are budgeted
   // with their module; hidden here as in perf-canvas. MARKERS=1 (options.markers) keeps them.
-  if (!options.markers) globalThis.AtriumDRCMarkers?.setVisible?.(false, H());
+  if (!options.markers) globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
   // A first launch opens the start page (modal); close it as a user would before working.
   for (let i = 0; i < 3 && document.querySelector("dialog[open]"); i++) {closeDialogs(); await settle(100);}
   H().canvas().focus();
@@ -124,7 +124,7 @@ globalThis.atriumUiProbe = async function(options = {}) {
   }
   // ---- command palette: open (Cmd/Ctrl+Shift+P), type a command, close
   if (want("palette")) {
-  const P = globalThis.AtriumPalette;
+  const P = globalThis.WafflePalette;
   for (let r = 0; r < 10 * REPS; r++) {
     H().canvas().focus(); await sample("palette-open", () => key(H().canvas(), "P", {code: "KeyP", shiftKey: true, metaKey: isMac, ctrlKey: !isMac}));
     if (!P.isOpen()) {P.open(">"); checks.paletteKey = false;} else checks.paletteKey ??= true;
@@ -165,7 +165,7 @@ globalThis.atriumUiProbe = async function(options = {}) {
   }
   // ---- Messages panel with 5,000 DRC rows: show, scroll, filter, sort, keyboard
   if (want("messages")) {
-  const M = globalThis.AtriumMessages, ctx = H().messageContext();
+  const M = globalThis.WaffleMessages, ctx = H().messageContext();
   const rows = [];
   for (let n = 0; n < 5000; n++) {const it = d.items[(n * 5) % d.items.length];
     rows.push({class: n % 7 ? "Error" : "Warning", source: "DRC", document: d.name, objectId: it.id, point: it.x != null ? [it.x, it.y] : it.points[0],

@@ -46,7 +46,7 @@ async function run() {
     });
     await page.addInitScript(name => {
       const entry = {grant: "opened-folder", manifest: name, name: "Sensor Board"};
-      window.AtriumHost = {
+      window.WaffleHost = {
         projectGeneration: 0, projectPath: null, folderGitGrant: null,
         open: async () => [{name, folderProject: entry}], finishedOpening() {},
         clearProjectPath() {},
@@ -68,7 +68,7 @@ async function run() {
     await page.goto("http://127.0.0.1:" + server.address().port + "/app/index.html");
     const action = name => page.locator('[data-action="' + name + '"]').first().evaluate(b => b.click());
     await page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Open…", exact:true}).click();
-    await page.waitForFunction(() => AtriumNavHost.project().id === "p1" && AtriumNavHost.folderProject());
+    await page.waitForFunction(() => WaffleNavHost.project().id === "p1" && WaffleNavHost.folderProject());
     assert.ok(reads.every(r => r.op === "refs" || r.op === "projectLog"), "opening a folder reads only Git history metadata");
     assert.deepEqual(await readSettings(), initialSettings, "opening leaves native Git settings byte-identical");
 
@@ -121,11 +121,11 @@ async function run() {
     await row(info.unsupported).click();
     await details.getByText(/Summary unavailable.*unsupported Waffle project format/).waitFor();
     const openRows = new Set(await page.locator('.hv-row[data-type="commit"]').evaluateAll(rows => rows.map(row => row.dataset.key)));
-    const log = await page.evaluate(() => AtriumGit.q("projectLog", {limit: 20}));
+    const log = await page.evaluate(() => WaffleGit.q("projectLog", {limit: 20}));
     for (const request of reads.filter(r => r.op === "folderRevisions")) {
       assert.ok(request.args.revisions.every(id => openRows.has(id) || log.commits.some(row => openRows.has(row.revision) && row.parents[0] === id)));
     }
-    const viewerScript = "**/history/diff-view.js";
+    const viewerScript = "**/packages/history-diff-merge/diff-view.js";
     await page.route(viewerScript, route => route.abort(), {times: 1});
     await row(info.merge).click();
     await details.getByRole("button", {name:"Compare", exact:true}).click();
@@ -136,9 +136,9 @@ async function run() {
     await retry.waitFor({state: "detached"});
     const close = page.locator(".dv-close");
     await close.waitFor();
-    await page.waitForFunction(() => AtriumDiffView.session()?.model?.changes?.length > 0);
-    assert.deepEqual(await page.evaluate(() => [AtriumDiffView.session().b.project.documents[0].items[0].text,
-      AtriumDiffView.session().a.project.documents[0].items[0].text]), ["SENSE", "SIGNAL"]);
+    await page.waitForFunction(() => WaffleDiffView.session()?.model?.changes?.length > 0);
+    assert.deepEqual(await page.evaluate(() => [WaffleDiffView.session().b.project.documents[0].items[0].text,
+      WaffleDiffView.session().a.project.documents[0].items[0].text]), ["SENSE", "SIGNAL"]);
     await close.click();
     await close.waitFor({state: "detached"});
 
@@ -147,12 +147,12 @@ async function run() {
     await projectMenu.getByRole("menuitem", {name:"Compare", exact:true}).click();
     await projectMenu.locator('[data-action="review-changes"]').click();
     await close.waitFor();
-    await page.waitForFunction(() => AtriumDiffView.session()?.model?.changes?.length > 0);
-    assert.deepEqual(await page.evaluate(() => [AtriumDiffView.session().b.project.documents[0].items[0].text,
-      AtriumDiffView.session().a.project.documents[0].items[0].text]), ["SIGNAL", "WORKING"]);
+    await page.waitForFunction(() => WaffleDiffView.session()?.model?.changes?.length > 0);
+    assert.deepEqual(await page.evaluate(() => [WaffleDiffView.session().b.project.documents[0].items[0].text,
+      WaffleDiffView.session().a.project.documents[0].items[0].text]), ["SIGNAL", "WORKING"]);
     const stale = await page.evaluate(async revision => {
-      const host = AtriumHost, original = host.gitQuery;
-      const source = AtriumProjectHistoryData.source(AtriumGit);
+      const host = WaffleHost, original = host.gitQuery;
+      const source = WaffleProjectHistoryData.source(WaffleGit);
       source.refresh({commits:true}); // Compare above deliberately warms this real revision.
       let release, intercepted, timeout;
       const held = new Promise(resolve => { release = resolve; });

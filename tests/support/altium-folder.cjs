@@ -2,18 +2,18 @@
 // Save an imported editor model and its retained original through the same typed
 // records, gzip model store and checked import index used by a Waffle folder.
 require("./native-cad.cjs");
-for (const name of ["sexpr","zip","vendor/zipjs-deflate","format-2-models","signals","translator-provenance","import-sidecars"]) {
+for (const name of ["sexpr","zip","shared/encoding-crypto/vendor/zipjs-deflate","format-2-models","signals","translator-provenance","import-sidecars"]) {
   require(require("./app-source-paths.cjs").appFile(name + ".js"));
 }
 require("../../app/translator-worker-modules.js");
-for (const file of AtriumTranslatorWorkerModules["polygon-pour"]) require(require("./app-source-paths.cjs").appFile(file));
-const M = AtriumFormat2Model, F = AtriumFormat2, P = AtriumTranslatorProvenance, S = AtriumImportSidecars;
+for (const file of WaffleTranslatorWorkerModules["polygon-pour"]) require(require("./app-source-paths.cjs").appFile(file));
+const M = WaffleFormat2Model, F = WaffleFormat2, P = WaffleTranslatorProvenance, S = WaffleImportSidecars;
 
 const modelStores = new WeakMap();
 function reopenAltium(project, original, previous, {loadModels=true}={}) {
   const editor = project.model || project;
   const documents = editor.documents.map(d => d.id), library = editor.library.map(d => d.id);
-  const input = {name:original.name, bytes:original.bytes, sha256:AtriumSourceFile.sha256(original.bytes), documents, library};
+  const input = {name:original.name, bytes:original.bytes, sha256:WaffleSourceFile.sha256(original.bytes), documents, library};
   const provenance = project.provenance || {version:1, files:[input]};
   const model = project.model || P.separate(structuredClone(project), provenance);
   const imported = {model, provenance};
@@ -33,7 +33,7 @@ function reopenAltium(project, original, previous, {loadModels=true}={}) {
   let modelReads = 0;
   const modelText = ref => {
     modelReads++;
-    return new TextDecoder().decode(AtriumFormat2Models.decode(models.get(M.modelPath(ref)),ref));
+    return new TextDecoder().decode(WaffleFormat2Models.decode(models.get(M.modelPath(ref)),ref));
   };
   function readDesign(withModels) {
     const {project:design,members} = M.manifest(manifest);

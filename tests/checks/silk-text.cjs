@@ -2,11 +2,11 @@
 
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const module of ["model", "pcb-appearance", "pcb-text", "vectorize", "pcb-text-rich", "designator-place", "pcb/mask-openings", "rules", "query-exchange", "nav-common", "drc-view"])
+for (const module of ["model", "pcb-appearance", "pcb-text", "vectorize", "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "query-exchange", "nav-common", "drc-view"])
   require(appFile(module + ".js"));
 
 require("../support/drc-geometry.cjs");
-const R = AtriumRules, scope = source => AtriumQueryExchange.fromAltium(source, {layer: name => name === "Top Overlay" ? "Silk" : name}).scope;
+const R = WaffleRules, scope = source => WaffleQueryExchange.fromAltium(source, {layer: name => name === "Top Overlay" ? "Silk" : name}).scope;
 const ink = (id, text, fields = {}) => ({kind: "label", id, text, x: 0, y: 0, size: 6, width: .2, layer: "Silk", ...fields});
 const pad = (id, x, y, fields = {}) => ({kind: "pad", id, x, y, w: .2, h: .2, drill: 0, shape: "circle", layer: "Top", maskExpansion: 0, ...fields});
 const board = (items, fields = {}) => ({kind: "pcb", items, ...fields});
@@ -42,7 +42,7 @@ assert.ok(!result.emptyScopes.some(entry => entry.id === silk.id));
   const mask = combined.list.find(rule => rule.type === "silkToMask");
   Object.assign(mask, {gap: .2, exposedCopper: false});
   combined.list.push({id:"imported-edge",type:"boardOutlineClearance",name:"Imported edge",enabled:true,priority:1,
-    scope:AtriumDesignQueryRecord.selector("all"),includeOverlay:true,gap:.25});
+    scope:WaffleDesignQueryRecord.selector("all"),includeOverlay:true,gap:.25});
   const track = {id:"overlay-track",kind:"graphic",layer:"Silk",width:.2,points:[[-.8,4],[-.8,6]]};
   const outline = [[-1,-10],[25,-10],[25,10],[-1,10]];
   const doc = board([...visibleInk.items, track, pad("track-pad", -.7, 5)], {outline});
@@ -55,16 +55,16 @@ assert.ok(!result.emptyScopes.some(entry => entry.id === silk.id));
 // Headless outline clearance uses the fine physical arc even without Board Shape.
 {
   const outlineRules=R.create(), arc={kind:"arc",c:[4,4],r:3.81,start:48.65,end:139.1,ccw:true};
-  const graphic={kind:"graphic",id:"close-arc",layer:"Silk",width:.2,arc,points:Atrium.arcProjection(arc)};
+  const graphic={kind:"graphic",id:"close-arc",layer:"Silk",width:.2,arc,points:Waffle.arcProjection(arc)};
   outlineRules.list.push({id:"outline-arc",type:"boardOutlineClearance",name:"Outline arc",enabled:true,priority:1,
-    scope:AtriumDesignQueryRecord.selector("all"),includeOverlay:true,gap:.091});
-  const oldBoardShape=globalThis.AtriumBoardShape;
+    scope:WaffleDesignQueryRecord.selector("all"),includeOverlay:true,gap:.091});
+  const oldBoardShape=globalThis.WaffleBoardShape;
   try {
-    globalThis.AtriumBoardShape=undefined;
+    globalThis.WaffleBoardShape=undefined;
     const {violations}=R.drc(board([graphic],{outline:[[0,0],[0,11],[12,11],[12,0]]}),new Map(),outlineRules,{types:["boardOutlineClearance"]});
     assert.deepEqual(violations.map(v=>v.id),["close-arc"]);
     assert.ok(Math.abs(violations[0].actual-.09)<1e-5,"the true arc is .09 mm from the edge");
-  } finally { globalThis.AtriumBoardShape=oldBoardShape; }
+  } finally { globalThis.WaffleBoardShape=oldBoardShape; }
 }
 
 // Ordinary traced and filled legend geometry shares its physical edges with
@@ -72,7 +72,7 @@ assert.ok(!result.emptyScopes.some(entry => entry.id === silk.id));
 {
   const outlineRules=R.create();
   outlineRules.list.push({id:"polygonal-ink",type:"boardOutlineClearance",name:"Polygonal overlay",enabled:true,priority:1,
-    scope:AtriumDesignQueryRecord.selector("all"),includeOverlay:true,gap:.34});
+    scope:WaffleDesignQueryRecord.selector("all"),includeOverlay:true,gap:.34});
   const shape=(id,points,extra={})=>({id,kind:"graphic",layer:"Silk",points,...extra});
   const polygon=(x,y)=>[[x,y],[x+.6,y],[x+.6,y+1],[x,y+1]];
   const items=[
@@ -98,11 +98,11 @@ assert.ok(!result.emptyScopes.some(entry => entry.id === silk.id));
 {
   require(appFile("board-shape.js"));
   const outlineRules=R.create(), arc={kind:"arc",c:[1.35,5],r:1,start:45,end:45,ccw:true};
-  const points=Atrium.arcProjection(arc,90).slice(0,-1);
+  const points=Waffle.arcProjection(arc,90).slice(0,-1);
   const region={kind:"graphic",id:"curved-region",layer:"Silk",width:.4,fill:true,points,strokeOutline:true,
-    regionShape:{version:1,contour:[arc],cutouts:[],sig:AtriumBoardShape.signature(points)}};
+    regionShape:{version:1,contour:[arc],cutouts:[],sig:WaffleBoardShape.signature(points)}};
   outlineRules.list.push({id:"outline-region",type:"boardOutlineClearance",name:"Curved overlay region",enabled:true,priority:1,
-    scope:AtriumDesignQueryRecord.selector("all"),includeOverlay:true,gap:.2});
+    scope:WaffleDesignQueryRecord.selector("all"),includeOverlay:true,gap:.2});
   const outline=[[0,0],[0,10],[10,10],[10,0]], check=item=>
     R.drc(board([item],{outline}),new Map(),outlineRules,{types:["boardOutlineClearance"]}).violations;
   const violations=check(region);
@@ -185,7 +185,7 @@ assert.deepEqual(hits(findings(board([ink("parameter", ".Legend"), pad("resolved
   {parameters: {Legend: "L"}})), [["parameter", "resolved"]]);
 
 // A filled glyph has ink strictly inside its outline but a clear counter.
-AtriumPCBText.setGlyphSource({
+WafflePCBText.setGlyphSource({
   available: () => true, metrics: () => ({cap: 1, descent: 0, cell: 1}), advance: (_font, text) => text.length,
   glyph: () => [{outer: [[0, -1], [1, -1], [1, 0], [0, 0]],
     holes: [[[.25, -.75], [.25, -.25], [.75, -.25], [.75, -.75]]]}]
@@ -234,36 +234,38 @@ const remote = {...plainPart, ref: "L", x: 0, y: 0, showRef: true,
   boardLabels: [{field: "ref", at: [100, 0], angle: 0, size: 6, width: .2, layer: "Silk"}]};
 const edited = pad("moving-pad", 102, -3);
 const updateBoard = board([remote, edited]);
-const live = AtriumDRCView.online(), resolver = AtriumResolvedGeometry, receipts = AtriumGeometryReceipts;
-let snapshots = 0, bounds = 0;
-globalThis.AtriumResolvedGeometry = {...resolver,read(source) {
-  assert.equal(source.kind,"snapshot");
-  snapshots++;
-  return resolver.read(source);
-}};
-globalThis.AtriumGeometryReceipts = {...receipts,ownerBounds(...args) {
-  bounds++;
-  return receipts.ownerBounds(...args);
+const live = WaffleDRCView.online(), resolver = WaffleResolvedGeometry, receipts = WaffleGeometryReceipts;
+let scans = 0, bounds = 0;
+globalThis.WaffleGeometryReceipts = {...receipts,boardItemBounds(project,doc,defs) {
+  scans++;
+  const reference = resolver.read({kind:"snapshot",project,root:doc,
+    revision:{kind:"snapshot",projectId:project.id,rootId:doc.id,generation:"bounds"}});
+  const read = receipts.boardItemBounds(project,doc,defs);
+  return item => {
+    bounds++;
+    const box = read(item);
+    assert.deepEqual(box,receipts.ownerBounds(reference,{documentId:doc.id,instancePath:[],kind:"item",id:item.id}));
+    return box;
+  };
 }};
 try {
   assert.deepEqual(hits(live.update(updateBoard, defs, rules)), []);
-  assert.deepEqual([snapshots,bounds],[1,2],"one detached board supplies both initial bounds");
+  assert.deepEqual([scans,bounds],[1,2],"one scan supplies both initial bounds");
   edited.x = 100;
   const incremental = live.update(updateBoard, defs, rules);
   assert.equal(incremental.mode, "incremental");
   assert.deepEqual(hits(incremental), hits(findings(updateBoard, defs)));
   assert.deepEqual(hits(incremental), [["part-owner", "moving-pad"]]);
   assert.equal(live.update(updateBoard,defs,rules).mode,"none");
-  assert.deepEqual([snapshots,bounds],[2,3],"the edit resolves just the edited owner and an unchanged call resolves nothing");
+  assert.deepEqual([scans,bounds],[2,3],"the edit resolves just the edited owner and an unchanged call resolves nothing");
 
-  delete globalThis.AtriumResolvedGeometry;
+  delete globalThis.WaffleGeometryReceipts;
   edited.x = 102;
   const cold = live.update(updateBoard,defs,rules);
   assert.equal(cold.why,"geometry unavailable");
   assert.deepEqual(hits(cold),hits(findings(updateBoard,defs)));
 } finally {
-  globalThis.AtriumResolvedGeometry = resolver;
-  globalThis.AtriumGeometryReceipts = receipts;
+  globalThis.WaffleGeometryReceipts = receipts;
 }
 
 console.log("PASS silk-to-mask uses plotted legend ink and authored per-face apertures");

@@ -1,5 +1,5 @@
 "use strict";
-// Fab Capability Presets (app/formats/fab-presets.js, app/fab-presets/jlcpcb.json): the data and its sources,
+// Fab Capability Presets (app/packages/fab-outputs/fab-presets.js, app/packages/fab-outputs/presets/jlcpcb.json): the data and its sources,
 // preset application as one idempotent change, the preview diff, adopting updated data, the JLCPCB
 // BOM / CPL goldens against JLCPCB's documented format, the vendor bundle, MCP operations, and the
 // controlled-impedance widths of the stack-ups against JLCPCB calculator results.
@@ -8,13 +8,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "query", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "stackup",
-  "board-shape", "rigid-flex", "viastack", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers",
+  "board-shape", "rigid-flex", "viastack", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers",
   "output-jobs", "impedance", "field-solver", "dfm"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const FP = AtriumFabPresets, ST = AtriumStackup, I = AtriumImpedance, J = AtriumOutputJobs, MIL = .0254;
+const FP = WaffleFabPresets, ST = WaffleStackup, I = WaffleImpedance, J = WaffleOutputJobs, MIL = .0254;
 const APP = path.join(__dirname, "../../app"), GOLD = path.join(__dirname, "../goldens/fab-presets");
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
-const json = JSON.parse(fs.readFileSync(path.join(APP, "fab-presets", "jlcpcb.json"), "utf8"));
+const json = JSON.parse(fs.readFileSync(path.join(APP, "packages", "fab-outputs", "presets", "jlcpcb.json"), "utf8"));
 
 // ---- data: format, every value sourced or marked unverified, loader in step with the JSON
 assert.equal(json.format, "atrium-fab-preset"); assert.equal(json.version, 1); assert.match(json.retrieved, /^\d{4}-\d{2}-\d{2}$/);
@@ -26,7 +26,7 @@ for (const [k, s] of Object.entries(json.sources)) { assert.match(s.url, /^https
   if ("src" in o && o.src !== null) assert.ok(json.sources[o.src], where + ": unknown source " + o.src);
   for (const [k, v] of Object.entries(o)) if (k !== "sources") walk(v, where + "." + k);
 })(json, "jlcpcb");
-const loader = fs.readFileSync(path.join(APP, "fab-presets", "jlcpcb.js"), "utf8");
+const loader = fs.readFileSync(path.join(APP, "packages", "fab-outputs", "presets", "jlcpcb.js"), "utf8");
 assert.deepEqual(JSON.parse(loader.slice(loader.indexOf("define(") + 7, loader.lastIndexOf(");"))), json, "jlcpcb.js is generated from jlcpcb.json (scripts/fab-presets.py)");
 assert.throws(() => FP.readData({...json, version: 2}), /newer Waffle/);
 assert.throws(() => FP.readData({...json, format: "x"}), /Not a fab preset/);
@@ -50,7 +50,7 @@ assert.ok(FP.sourceOf(two, two.limits.track).url.startsWith("https://jlcpcb.com/
 for (const p of FP.list()) ST.normalize({version: 1, layers: p.stackup.layers}); // every stack-up is valid
 
 // ---- applying: one change, previewed, idempotent, recorded
-const sample = () => AtriumParts.example();
+const sample = () => WaffleParts.example();
 const boardOf = p => p.documents.find(d => d.kind === "pcb");
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 {
@@ -64,39 +64,39 @@ const defsOf = p => new Map(p.library.map(d => [d.id, d]));
   const out = FP.apply(p, doc, pl, {defs});
   assert.equal(out.changed, true);
   assert.deepEqual(doc.fabPreset, {format: "atrium-fab-preset", version: 1, vendor: "JLCPCB", id: "jlcpcb-2l", name: "JLCPCB 2-layer (cheapest)", dataVersion: json.dataVersion, hash: two.hash});
-  AtriumRules.validate(AtriumRules.stored(doc, p));
+  WaffleRules.validate(WaffleRules.stored(doc, p));
   const once = JSON.stringify(p);
   assert.equal(FP.plan(p, doc, "jlcpcb-2l", {defs}).noop, true, "re-applying has nothing to do");
   assert.equal(FP.apply(p, doc, "jlcpcb-2l", {defs}).changed, false);
   assert.equal(JSON.stringify(p), once, "re-applying is idempotent");
-  Atrium.validate(JSON.parse(once));
+  Waffle.validate(JSON.parse(once));
   // 2 -> 4 -> 6 -> 2 layers: every step is a plan, and coming back gives the same board.
   for (const id of ["jlcpcb-4l", "jlcpcb-6l", "jlcpcb-2l"]) { const x = FP.plan(p, doc, id, {defs}); assert.ok(x.stack.ok, id + ": " + x.stack.problems); FP.apply(p, doc, x, {defs}); }
   assert.equal(JSON.stringify(p), once, "switching presets and back is lossless");
   assert.equal(ST.copperLayers(doc, defs).length, 2);
   // Net-scoped user rules stay ahead of the preset.
-  const set = AtriumRules.migrate(AtriumRules.stored(doc, p));
+  const set = WaffleRules.migrate(WaffleRules.stored(doc, p));
   set.list.push({id: "power-width", type: "width", name: "Power width", enabled: true, priority: 1, scope: {kind: "net", value: "VOUT"}, min: .5, preferred: .6, max: null});
-  AtriumRules.store(doc, p, set);
+  WaffleRules.store(doc, p, set);
   FP.apply(p, doc, "jlcpcb-4l", {defs});
-  assert.ok(AtriumRules.stored(doc, p).list.some(r => r.name === "Power width"), "net rules are kept");
-  const installed = AtriumRules.stored(doc, p).list.filter(r => r.presetKey?.startsWith("fp-"));
+  assert.ok(WaffleRules.stored(doc, p).list.some(r => r.name === "Power width"), "net rules are kept");
+  const installed = WaffleRules.stored(doc, p).list.filter(r => r.presetKey?.startsWith("fp-"));
   assert.equal(installed.length, FP.ruleRecords(four).length);
-  assert.ok(installed.every(r => AtriumUUID.isV7(r.id)));
+  assert.ok(installed.every(r => WaffleUUID.isV7(r.id)));
 }
 // Rule sets (format 1.3): a preset replaces the Default set's board-wide rules only; a rule in another
 // set is kept, and every replaced rule is listed (two of one type and scope used to show as one).
 {
-  const p = sample(), doc = boardOf(p), defs = defsOf(p), R = AtriumRules, base = R.migrate(R.stored(doc, p));
+  const p = sample(), doc = boardOf(p), defs = defsOf(p), R = WaffleRules, base = R.migrate(R.stored(doc, p));
   const clr = base.list.find(r => r.type === "clearance");
-  const production = {...clr, id: Atrium.id(), name: "Prod clearance", set: "Production", presetKey: "fp-jlcpcb-2l-clearance", gap: .3};
+  const production = {...clr, id: Waffle.id(), name: "Prod clearance", set: "Production", presetKey: "fp-jlcpcb-2l-clearance", gap: .3};
   R.store(doc, p, ({...base, ruleSets: [{name: "Default", enabled: true}, {name: "Production", enabled: false}],
     list: [...base.list, production, {...clr, id: "clr-2", name: "Clearance 2", priority: 2}]}));
   const pl = FP.plan(p, doc, "jlcpcb-2l", {defs}), rows = pl.rules.rows.filter(r => r.type === "clearance");
   assert.ok(!rows.some(r => r.name === "Prod clearance" || r.from === "Prod clearance"), JSON.stringify(rows));
   assert.deepEqual(rows.map(r => r.kind).sort(), ["changed", "removed"], "both replaced Default rules are listed");
   FP.apply(p, doc, pl, {defs});
-  const kept = AtriumRules.stored(doc, p).list.find(r => r.id === production.id);
+  const kept = WaffleRules.stored(doc, p).list.find(r => r.id === production.id);
   assert.ok(kept && kept.set === "Production" && kept.gap === .3, "the Production set keeps its clearance rule");
   R.validate(R.stored(doc, p));
 }
@@ -104,7 +104,7 @@ const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 {
   const p = sample(), doc = boardOf(p), defs = defsOf(p);
   FP.apply(p, doc, "jlcpcb-2l", {defs});
-  const r = AtriumRules.drc(doc, defs, AtriumRules.stored(doc, p), {connections: null, project: p});
+  const r = WaffleRules.drc(doc, defs, WaffleRules.stored(doc, p), {connections: null, project: p});
   assert.equal(r.total, 0, JSON.stringify(r.violations.slice(0, 3).map(v => v.ruleName + " " + v.title)));
 }
 // A rigid-flex board keeps its stack-up; the rules still apply.
@@ -140,8 +140,8 @@ const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 {
   const L = FP.outputLayout("JLCPCB");
   assert.equal(L.x2, false, "JLCPCB's Altium guide: RS-274X, not X2"); assert.equal(L.gerberZip, "{stem}-Gerber.zip");
-  assert.deepEqual(AtriumFabProfiles.outputLayout("JLCPCB").pnp, L.pnp, "fab-profiles and the preset agree on the CPL");
-  assert.deepEqual(AtriumFabProfiles.outputLayout("JLCPCB").bom, L.bom);
+  assert.deepEqual(WaffleFabProfiles.outputLayout("JLCPCB").pnp, L.pnp, "fab-profiles and the preset agree on the CPL");
+  assert.deepEqual(WaffleFabProfiles.outputLayout("JLCPCB").bom, L.bom);
   const p = sample(), doc = boardOf(p), defs = defsOf(p);
   // LCSC numbers on two lines (test fixtures, not real parts), so the golden shows the fourth column.
   // R2 becomes a second 10 kΩ so one BOM line carries two designators.
@@ -180,7 +180,7 @@ const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 {
   const p = sample(), doc = boardOf(p);
   FP.apply(p, doc, "jlcpcb-2l", {defs: defsOf(p)});
-  const g = AtriumDFM.releaseGate(p, FP.releaseSet("jlcpcb-2l"), (id, label, status, summary, items = [], fix = null) => ({id, label, status, summary, items, fix}));
+  const g = WaffleDFM.releaseGate(p, FP.releaseSet("jlcpcb-2l"), (id, label, status, summary, items = [], fix = null) => ({id, label, status, summary, items, fix}));
   assert.equal(g.id, "dfm"); assert.ok(["pass", "warn"].includes(g.status), g.summary);
 }
 
@@ -200,7 +200,7 @@ const defsOf = p => new Map(p.library.map(d => [d.id, d]));
   assert.equal(done.applied, true); assert.equal(touched, 1);
   assert.equal(FP.headless("fab_preset_apply", {preset: "jlcpcb-4l"}, env).noop, true, "idempotent through MCP too");
   assert.throws(() => FP.headless("fab_preset_apply", {preset: "nope"}, env), /Unknown fab preset/);
-  const dfm = AtriumDFM.headless({}, env);
+  const dfm = WaffleDFM.headless({}, env);
   assert.equal(dfm.preset, "jlcpcb-4l"); assert.ok(Array.isArray(dfm.issues));
 }
 
@@ -216,7 +216,7 @@ for (const p of [two, four]) for (const c of p.impedanceChecks) {
   const geom = {structure: g.structure, h: g.h, er: g.er, t: g.t, cover: g.cover, etch: etchOf(p, g.t), ...(c.ground ? {g: c.ground} : {})};
   const z = I.solve({...geom, w: c.width}).z;
   assert.ok(Math.abs(z - c.target) <= c.target * .1, p.id + " " + c.id + ": " + z.toFixed(1) + " Ω at JLCPCB's " + c.width + " mm (target " + c.target + " Ω ±10 %)");
-  const fs_ = AtriumFieldSolver.solve({...geom, w: c.width}, {quality: "fast"});
+  const fs_ = WaffleFieldSolver.solve({...geom, w: c.width}, {quality: "fast"});
   if (fs_.ok !== false) { const zf = fs_.z0 ?? fs_.z; assert.ok(Math.abs(zf - c.target) <= c.target * .1, p.id + " " + c.id + " field solver: " + zf); solverChecks++; }
   if (c.type === "single") { const w = I.synthesize(geom, {target: c.target}).w; assert.ok(Math.abs(w - c.width) <= c.width * .1, c.id + " width " + w + " vs " + c.width); }
 }
@@ -241,8 +241,8 @@ assert.ok(solverChecks >= 2, "the field solver checked the published points");
 }
 // ---- the new-project step: File › New / start page templates that start with a preset
 globalThis.__testDone = (async () => {
-  require("../../app/project/templates.js"); require("../../app/formats/fab-presets-start.js");
-  const T = AtriumTemplates;
+  require("../../app/packages/editor-tools/templates.js"); require("../../app/packages/fab-outputs/fab-presets-start.js");
+  const T = WaffleTemplates;
   for (const [id, layers] of [["jlcpcb-2l", 2], ["jlcpcb-4l", 4], ["jlcpcb-6l", 6]]) {
     assert.ok(T.list().some(t => t.id === id), id + " is offered");
     const p = await T.build(id, {name: "New"}), doc = boardOf(p);

@@ -2,14 +2,14 @@
 // Import report accounting (translators.js notApplicable, sch-import.js): Altium bookkeeping that has no
 // meaning in Waffle is reported apart from real losses. Pin UniqueIDs, model containers and preview image
 // lists are not applicable; the copy of another part of a multi-part component is not applicable when that
-// part is placed somewhere in the project, and dropped when it is not. Alternate footprints stay dropped.
+// part is placed somewhere in the project, and dropped when it is not. Alternate footprints are retained.
 // Fixtures: synthetic ASCII SchDocs built below.
 const assert = require("node:assert/strict");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
   "pdf-fonts","altium-typefaces","altium-ids","source-file","sch-import","pcb-import","pcb-appearance","library-import-altium",
   "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const T = AtriumTranslators, R = AtriumTranslatorRegistry;
+const T = WaffleTranslators, R = WaffleTranslatorRegistry;
 const encoded = (name, text) => ({name, bytes: new TextEncoder().encode(text)});
 // Records in order; a child names its owner by key and belongs to part 1 unless it says otherwise.
 function schDoc(records) {
@@ -58,8 +58,8 @@ assert.equal(statusOf("Parameter", "A.SchDoc", 5).status, "notApplicable");
 assert.equal(statusOf("Parameter", "A.SchDoc", 6).status, "dropped");
 assert.equal(statusOf("Parameter", "A.SchDoc", 13).status, "notApplicable", "the model's preview image list");
 for (const kind of ["Implementation list", "Implementation map", "Parameter map"]) assert.deepEqual([row(kind).notApplicable, row(kind).dropped], [1, 0], kind);
-// The current footprint is the association; the alternate read before it is a loss, not an approximation.
-assert.deepEqual([statusOf("Implementation", "A.SchDoc", 9).status, statusOf("Implementation", "A.SchDoc", 9).reason], ["dropped", "Alternate footprint. Waffle keeps the component's current footprint."]);
+// Both the current and alternate footprints are retained as component associations.
+assert.deepEqual([statusOf("Implementation", "A.SchDoc", 9).status, statusOf("Implementation", "A.SchDoc", 9).reason], ["approximated", "Alternate footprint name retained as a component association."]);
 assert.equal(statusOf("Implementation", "A.SchDoc", 10).status, "approximated");
 // Rows keep their v1 shape: the count appears only where it is nonzero, and totals still add up.
 for (const r of report.kinds) {

@@ -1,11 +1,11 @@
 "use strict";
-// Temperature Rise Map (app/analysis/thermal.js): the grid solver against closed forms (a uniformly heated
+// Temperature Rise Map (app/packages/thermal/thermal.js): the grid solver against closed forms (a uniformly heated
 // plate with convection, one layer and two layers through the dielectric; a 1D convecting fin
 // with a held base), the direction of a thermal-via array, board extraction (part power from a
 // parameter, variant DNP, PDN I²R scaled to the PDN's power), the MCP op and the speed.
 const assert = require("node:assert/strict");
 for (const m of ["model", "stackup", "pcb-pours", "pdn", "variants", "thermal"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const TH = AtriumThermal, P = AtriumPDN, S = AtriumStackup;
+const TH = WaffleThermal, P = WafflePDN, S = WaffleStackup;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
 const near = (a, b, tol, m) => assert.ok(rel(a, b) <= tol, (m || "") + ": " + a + " vs " + b + " (" + (rel(a, b) * 100).toFixed(3) + " %)");
@@ -150,8 +150,8 @@ const part = (id, ref, def, x, y, extra = {}) => ({id, kind: "part", ref, def, x
     setTimeout(fn, ms) { deadlines.set(++timer, ms); return timer; },
     clearTimeout(id) { deadlines.delete(id); }
   });
-  for (const name of ["worker-pool", "electrical-material", "pdn", "thermal"]) vm.runInContext(fs.readFileSync(files.appFile(name + ".js"), "utf8"), realm);
-  Promise.all([realm.AtriumPDN, realm.AtriumThermal].flatMap(api => [false, true].map(ready => {
+  for (const name of ["worker-pool", "electrical-material", "copper-solver", "pdn", "thermal"]) vm.runInContext(fs.readFileSync(files.appFile(name + ".js"), "utf8"), realm);
+  Promise.all([realm.WafflePDN, realm.WaffleThermal].flatMap(api => [false, true].map(ready => {
     const request = api.run({meta: {}, q: []});
     if (ready) worker.onmessage({data: {type: "ready"}});
     assert.equal([...deadlines.values()].includes(4000), !ready, "only an unready worker has a startup deadline");
@@ -225,17 +225,17 @@ log("thermal: ok");
   const message = "fixed hotter/colder copper values must distinguish it from the reference control";
   for (const T of [-20, 0, 20, 100]) {
     const want = analytical(T);
-    assert.equal(AtriumCalc._internal.resistance(1, 1, T), 1.7241e-8 * (1 + 0.00393 * (T - 20)) * 1e3, message);
+    assert.equal(WaffleCalc._internal.resistance(1, 1, T), 1.7241e-8 * (1 + 0.00393 * (T - 20)) * 1e3, message);
     assert.equal(P.rhoAt(T), want, message);
     assert.equal(P.RHO20, 1.7241e-5, message);
     const res = {meta: {temperature: T, net: "V"}, layers: [{key: "Top", grid}]};
     assert.equal(TH.job(doc, new Map(), setup, {pdn: [res]}).meta.sources.pdn, heat(want), message);
   }
-  globalThis.AtriumPDN = {...P, rhoAt: undefined};
+  globalThis.WafflePDN = {...P, rhoAt: undefined};
   try {
     const legacy = {meta: {temperature: 100, net: "V"}, layers: [{key: "Top", grid}]};
     assert.equal(TH.job(doc, new Map(), setup, {pdn: [legacy]}).meta.sources.pdn, heat(1.7241e-5), "no PDN resistivity API uses the reference");
-  } finally { globalThis.AtriumPDN = P; }
+  } finally { globalThis.WafflePDN = P; }
   const sibling = {rho: 2.5e-5, meta: {temperature: 100, net: "V"}, layers: [{key: "Top", grid}]};
   assert.equal(TH.job(doc, new Map(), setup, {pdn: [sibling]}).meta.sources.pdn, heat(2.5e-5), "explicit resistivity");
   log("annealed copper: −20 °C, 0 °C, 20 °C and 100 °C match; explicit 2.5e-5 stays");

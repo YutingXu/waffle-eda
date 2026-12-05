@@ -1,4 +1,4 @@
-// Imported board rules (app/formats/import-rules.js): an imported Altium board is checked against its own
+// Imported board rules (app/packages/translator-worker/import-rules.js): an imported Altium board is checked against its own
 // rules once the user accepts them ("Use the board's rules", the pcb.importRules preference or MCP
 // import_design source_rules:"use"). The real fixture showed 111 markers under Waffle's defaults
 // (52 Clearance + 59 Routing Via Style; the via hits went when DRC got a 10 nm size tolerance for
@@ -8,14 +8,14 @@
 // Fixture: tests/fixtures/altium/pidp11-io-expander/ (BSD-2-Clause; see its NOTICE).
 // Run: scripts/test-jsc.sh import-rules   (or node tests/formats/import-rules.cjs)
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "sch-import",
   "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "query", "net-intent", "signals", "rules", "drc", "drc-fixes", "import-rules"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, R = AtriumRules, I = AtriumImportRules, DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
-const name = "PiDP11IOExpander.PcbDoc", r = AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
-const p = A.project("PiDP"); p.documents = r.documents; p.library = r.library; AtriumImportLink.reconcile(p, p.documents); A.validate(p);
+const A = Waffle, R = WaffleRules, I = WaffleImportRules, DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
+const name = "PiDP11IOExpander.PcbDoc", r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+const p = A.project("PiDP"); p.documents = r.documents; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); A.validate(p);
 const defs = new Map(p.library.map(d => [d.id, d])), pcb = p.documents.find(d => d.kind === "pcb");
-const drc = doc => R.drc(doc, defs, R.stored(doc, p) || R.defaults(), {connections: () => AtriumConnectivity.inspect(doc, defs), project: p});
+const drc = doc => R.drc(doc, defs, R.stored(doc, p) || R.defaults(), {connections: () => WaffleConnectivity.inspect(doc, defs), project: p});
 
 // ---------------------------------------------------------------- pending boards
 assert.equal(p.rules, undefined, "the importer keeps Altium rules as source records only");
@@ -23,7 +23,7 @@ assert.equal(pcb.sourceRules.length, 41);
 assert.deepEqual(I.pending(p).map(x => [x.doc.id, x.count, x.tool]), [[pcb.id, 41, "Altium"]]);
 
 // A raw reader leaves source indexing to the import owner.
-assert.ok(AtriumPolygonPour.adopt(pcb,defs,{project:p},false));
+assert.ok(WafflePolygonPour.adopt(pcb,defs,{project:p},false));
 // ---------------------------------------------------------------- Waffle defaults: 54 violations
 const before = drc(pcb), byType = t => before.violations.filter(v => v.type === t).length;
 assert.equal(before.total, 54, "defaults: " + JSON.stringify(before.rules.filter(x => x.count).map(x => [x.name, x.count])));
@@ -35,7 +35,7 @@ assert.equal(byType("unrouted"), 2);
 const out = I.apply(pcb, p, defs);
 // Altium poured the stored fill under these very rules: it is kept (re-signed), not repoured.
 assert.ok(out.kept === 2 && out.repoured === 0, "Altium's stored fill is kept under the board's own rules: " + JSON.stringify(out));
-assert.deepEqual(AtriumPolygonPour.stale(pcb, defs), []);
+assert.deepEqual(WafflePolygonPour.stale(pcb, defs), []);
 assert.equal(out.total, 41);
 assert.ok(out.converted > 0 && out.converted <= 41 && out.types > 0, JSON.stringify(out));
 const own = R.stored(pcb, p);  // the board's rules, now in the project rule book
@@ -51,40 +51,40 @@ assert.ok(after.violations.every(v => v.type === "unrouted"), "only the two stub
 // The editor's DRC adds the Missing Courtyard check (drc-fixes.js): the fixture's courtyards are on
 // Mechanical 4, which the board names "Top Courtyard", so no part is reported.
 const parts = pcb.items.filter(i => i.kind === "part" && defs.get(i.def)?.footprint?.pads?.length);
-assert.ok(parts.length > 20 && parts.every(i => AtriumDRCFixes.hasCourtyard(defs.get(i.def).footprint, pcb.layerNames)), "courtyards on the named mechanical layer count");
-assert.ok(!parts.every(i => AtriumDRCFixes.hasCourtyard(defs.get(i.def).footprint)), "without the board's layer names they would not");
+assert.ok(parts.length > 20 && parts.every(i => WaffleDRCFixes.hasCourtyard(defs.get(i.def).footprint, pcb.layerNames)), "courtyards on the named mechanical layer count");
+assert.ok(!parts.every(i => WaffleDRCFixes.hasCourtyard(defs.get(i.def).footprint)), "without the board's layer names they would not");
 
 // ---------------------------------------------------------------- headless (MCP import_design): nothing inspected the board first
 {
-  const fresh = AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), q = A.project("Fresh");
-  q.documents = fresh.documents; q.library = fresh.library; AtriumImportLink.reconcile(q, q.documents);  // as MCP import_design assembles it
+  const fresh = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), q = A.project("Fresh");
+  q.documents = fresh.documents; q.library = fresh.library; WaffleImportLink.reconcile(q, q.documents);  // as MCP import_design assembles it
   const d = q.documents.find(x => x.kind === "pcb"), lib = new Map(q.library.map(x => [x.id, x]));
   const res = I.apply(d, q, lib);
   assert.ok(res.kept === 2 && res.repoured === 0, "the stored fill is adopted under the old rules, then kept under the new ones (Altium poured it under them)");
-  assert.deepEqual(AtriumPolygonPour.stale(d, lib), []);
+  assert.deepEqual(WafflePolygonPour.stale(d, lib), []);
   // A pour edited before the rules are adopted is repoured; the other keeps Altium's fill.
-  const edited = AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), e = edited.documents.find(x => x.kind === "pcb"), elib = new Map(edited.library.map(x => [x.id, x]));
-  const eq = A.project("Edited"); eq.documents = edited.documents; eq.library = edited.library; AtriumImportLink.reconcile(eq, eq.documents);
-  assert.ok(AtriumPolygonPour.adopt(e,elib,{project:eq},false));
+  const edited = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), e = edited.documents.find(x => x.kind === "pcb"), elib = new Map(edited.library.map(x => [x.id, x]));
+  const eq = A.project("Edited"); eq.documents = edited.documents; eq.library = edited.library; WaffleImportLink.reconcile(eq, eq.documents);
+  assert.ok(WafflePolygonPour.adopt(e,elib,{project:eq},false));
   const poly = e.items.find(i => i.kind === "polygon"); poly.clearance = .5;
   const er = I.apply(e, eq, elib);
   assert.ok(er.kept >= 1 && er.repoured > 0 && e.pcbDrawing.pours.some(r => r.polygon === poly.id && r.source !== "altium"), "edited pour repoured: " + JSON.stringify(er));
-  assert.deepEqual(AtriumPolygonPour.stale(e, elib), []);
-  assert.equal(R.drc(d, lib, R.stored(d, q), {connections: () => AtriumConnectivity.inspect(d, lib), project: q}).total, 2);
+  assert.deepEqual(WafflePolygonPour.stale(e, elib), []);
+  assert.equal(R.drc(d, lib, R.stored(d, q), {connections: () => WaffleConnectivity.inspect(d, lib), project: q}).total, 2);
 }
 
 // ---------------------------------------------------------------- same as the rules editor's Replace button
 // A later .RUL file can have the same rule names and entirely different clearances.
 // Even after saving the board, only a new pour establishes copper under those constraints.
 {
-  const raw=AtriumIO.read(name,new Uint8Array(fs.readFileSync(path.join(DIR,name)))),project=A.project("External constraints");
+  const raw=WaffleIO.read(name,new Uint8Array(fs.readFileSync(path.join(DIR,name)))),project=A.project("External constraints");
   project.documents=raw.documents;project.library=raw.library;const board=project.documents[0];
-  board.sourceRules=board.sourceRules.map(line=>AtriumAltiumRules.describe(line).name==="Clearance"?line.replace(/\bGAP=[^|]+/,"GAP=25mil"):line);
+  board.sourceRules=board.sourceRules.map(line=>WaffleAltiumRules.describe(line).name==="Clearance"?line.replace(/\bGAP=[^|]+/,"GAP=25mil"):line);
   board.sourceRulesReplaced=true;
   const saved=A.validate(JSON.parse(JSON.stringify(project))),reopened=saved.documents[0],library=new Map(saved.library.map(def=>[def.id,def]));
   const result=I.apply(reopened,saved,library);
   assert.equal(result.kept,0);assert.ok(result.repoured>0,"changed external rules repour the two source polygons");
-  assert.deepEqual(AtriumPolygonPour.stale(reopened,library,{project:saved}),[]);
+  assert.deepEqual(WafflePolygonPour.stale(reopened,library,{project:saved}),[]);
 }
 const set = R.migrate(null), again = R.replaceWithSource(set, pcb.sourceRules);
 assert.equal(again.converted, out.converted);
@@ -169,7 +169,7 @@ for(const side of [1,2]){
   const widthsOf=w=>[w.min,w.preferred,w.max];
   function check(project){
     const board=project.documents.find(d=>d.kind==="pcb"),defs=new Map();
-    const route=AtriumRouter.core.rulesFor(board,{},project,defs);
+    const route=WaffleRouter.core.rulesFor(board,{},project,defs);
     for(const [layer,values] of Object.entries(expect)){
       const rule=R.query(board,"width",{net:"DATA",layer},{project});
       assert.deepEqual(widthsOf(rule),values);assert.equal(rule.ruleName,"Fast widths");
@@ -212,7 +212,7 @@ for(const side of [1,2]){
   const items=[{id:"a",kind:"track",layer:"Top",net:"A",width:.10,points:[[0,0],[2,0]]},
     {id:"b",kind:"track",layer:"Top",net:"B",width:.10,points:[[0,.2],[2,.2]]}];
   b.items=A.clone(items);native.items=items.map(i=>({...A.clone(i),id:"native-"+i.id}));
-  const defs=new Map(),batch=(p,b,options={})=>AtriumDRC.batch(b,defs,R.stored(b,p),{project:p,...options});
+  const defs=new Map(),batch=(p,b,options={})=>WaffleDRC.batch(b,defs,R.stored(b,p),{project:p,...options});
   assert.equal(b.ruleCheckSelection,undefined);assert.ok(batch(p,b).violations.some(v=>v.type==="clearance"));
   const adopted=I.apply(b,p);
   assert.deepEqual(adopted.report.map(r=>[r.enabled,r.checks]),[
@@ -227,7 +227,7 @@ for(const side of [1,2]){
     assert.deepEqual(byType(batch(p,b,{checkMode:"all"})),["clearance","width"]);
     assert.deepEqual(byType(batch(p,native)),["clearance","width"]);
     assert.equal(R.query(b,"clearance",{net:"A",net2:"B",layer:"Top"},{project:p}).gap,.35);
-    const online=AtriumDRCView.online(),opt={project:p};
+    const online=WaffleDRCView.online(),opt={project:p};
     online.seed(b,defs,R.stored(b,p),first.violations,undefined,undefined,undefined,undefined,p);
     assert.deepEqual(byType(online.update(b,defs,R.stored(b,p),opt)),["clearance"]);
     assert.deepEqual(byType(online.update(native,defs,R.stored(native,p),opt)),["clearance","width"]);
@@ -249,7 +249,7 @@ for(const side of [1,2]){
   assert.ok(project.rules.list.filter(r=>r.origin?.board).every(r=>r.boards.length===1&&r.boards[0]===r.origin.board));
   const third=A.sheet("pcb","Future");saved.documents.push(third);
   assert.equal(R.query(third,"clearance",{net:"A",net2:"B"},{project:saved}).gap,R.defaults().defaults.clearance);
-  assert.ok(!AtriumProjectRules.book(saved).list.some(r=>r.origin?.kind==="import"&&AtriumProjectRules.appliesToBoard(r,third.id)));
+  assert.ok(!WaffleProjectRules.book(saved).list.some(r=>r.origin?.kind==="import"&&WaffleProjectRules.appliesToBoard(r,third.id)));
 }
 
 // The same source records feed physical objects, the rule resolver and batch DRC.
@@ -285,7 +285,7 @@ for(const side of [1,2]){
   const older={stackup:{...layerDoc.stackup,source:"Altium"},notes:["Mid layers were renumbered to their stack order: Inner 2 → Inner 4."]};
   assert.deepEqual(R.fromAltium(route,older).rule.excluded,R.fromAltium(route,layerDoc).rule.excluded);
   assert.equal(R.fromAltium(good.replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=OnLayer('Mid Layer 4')"),older).rule,null);
-  assert.deepEqual(R.fromAltium(good.replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=OnLayer('Mid Layer 2')"),layerDoc).rule.scope,AtriumDesignQueryRecord.selector("layer","Inner 4"));
+  assert.deepEqual(R.fromAltium(good.replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=OnLayer('Mid Layer 2')"),layerDoc).rule.scope,WaffleDesignQueryRecord.selector("layer","Inner 4"));
 }
 
 // Component body mode 3 has explicit geometry eligibility. Its source cannot be
@@ -334,7 +334,7 @@ for(const side of [1,2]){
 
 // A physical drill with zero copper participates in explicit drill checks, even when its selection outline is larger.
 {
-  require("../../app/pcb/viastack.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
   const board=A.sheet("pcb","Drills"),rules=R.create();
   board.items=[{id:"np",kind:"pad",x:0,y:0,w:4,h:4,drill:1,layer:"Multi",net:"A",holeOnly:true,plated:false},
     {id:"land",kind:"pad",x:.7,y:0,w:.5,h:.5,drill:0,shape:"round",layer:"Top",net:"B"},
@@ -351,7 +351,7 @@ for(const side of [1,2]){
 for(const f of ["altium-ids","sexpr","library-import-altium","translator-table","translator-registry","translator-provenance","translator-adapters","translators"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
 require("../../mcp/headless.js");
 const headless=(files,source_rules)=>{
-  const ans=AtriumHeadless(JSON.stringify({op:"translate",args:{direction:"import",translator:"altium",options:{source_rules}}}),JSON.stringify(files));
+  const ans=WaffleHeadless(JSON.stringify({op:"translate",args:{direction:"import",translator:"altium",options:{source_rules}}}),JSON.stringify(files));
   const split=ans.indexOf("\n");return {head:JSON.parse(ans.slice(0,split)),project:JSON.parse(ans.slice(split+1))};
 };
 const file={name,data:fs.readFileSync(path.join(DIR,name)).toString("base64")};
@@ -376,27 +376,27 @@ console.log("PASS imported board rules: PiDP-11 fixture " + before.total + " vio
 
 // A failed compiler load leaves the imported rule offer and source artwork available for retry.
 globalThis.__testDone = (async () => {
-  const raw = AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+  const raw = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
   const project = A.project("Compiler retry");
   project.documents = raw.documents;
   project.library = raw.library;
-  AtriumImportLink.reconcile(project, project.documents);
+  WaffleImportLink.reconcile(project, project.documents);
   const doc = project.documents.find(d => d.kind === "pcb");
   const library = new Map(project.library.map(def => [def.id, def]));
   const drawing = JSON.stringify(doc.pcbDrawing);
   const copper = () => doc.pcbDrawing.pours.map(region => [region.source, region.data]);
   const artwork = copper();
-  const compiler = globalThis.AtriumDesignQuery;
-  const {AtriumLazy: oldLazy, AtriumPrefs: oldPrefs} = globalThis;
+  const compiler = globalThis.WaffleDesignQuery;
+  const {WaffleLazy: oldLazy, WafflePrefs: oldPrefs} = globalThis;
   let edits = 0, attempts = 0;
   const host = {project:() => project, defs:() => library, info() {}, edit(fn) {edits++; fn();}};
   assert.ok(compiler);
-  delete globalThis.AtriumDesignQuery;
-  globalThis.AtriumPrefs = {get:() => "use"};
-  globalThis.AtriumLazy = {async need(module) {
-    assert.equal(module, "AtriumDesignQuery");
+  delete globalThis.WaffleDesignQuery;
+  globalThis.WafflePrefs = {get:() => "use"};
+  globalThis.WaffleLazy = {async need(module) {
+    assert.equal(module, "WaffleDesignQuery");
     if (++attempts === 1) throw Error("injected compiler failure");
-    globalThis.AtriumDesignQuery = compiler;
+    globalThis.WaffleDesignQuery = compiler;
   }};
   try {
     await assert.rejects(I.offer(host), /injected compiler failure/);
@@ -407,12 +407,12 @@ globalThis.__testDone = (async () => {
     assert.equal(edits, 1);
     assert.equal(attempts, 2);
     assert.deepEqual(I.pending(project), []);
-    assert.equal(AtriumPolygonPour.state(doc, library, {project}), "source");
+    assert.equal(WafflePolygonPour.state(doc, library, {project}), "source");
     assert.deepEqual(copper(), artwork);
     console.log("PASS imported rules compiler failure preserves stored copper and a retry uses the same source rules");
   } finally {
-    globalThis.AtriumDesignQuery = compiler;
-    globalThis.AtriumLazy = oldLazy;
-    globalThis.AtriumPrefs = oldPrefs;
+    globalThis.WaffleDesignQuery = compiler;
+    globalThis.WaffleLazy = oldLazy;
+    globalThis.WafflePrefs = oldPrefs;
   }
 })().catch(error => {console.error(error); process.exitCode = 1;});

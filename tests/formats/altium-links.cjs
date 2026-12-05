@@ -9,15 +9,15 @@
 //     kept on the placement's footprint; System rows (vault GUIDs) and Footprint rows are not.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "altium-ids", "sch-import",
   "altium-rules", "pcb-pours", "pcb-import", "io", "import-worker-client", "altium-export", "sch-object-inspector"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
-const A = Atrium, enc = new TextEncoder(), clone = v => JSON.parse(JSON.stringify(v));
-const {linksOf, webURL} = AtriumSchObjectInspector;
+const A = Waffle, enc = new TextEncoder(), clone = v => JSON.parse(JSON.stringify(v));
+const {linksOf, webURL} = WaffleSchObjectInspector;
 function open(files) {
-  const all = files.map(f => AtriumIO.read(f.name, f.bytes));
-  return A.validate(clone(AtriumImport.assemble(all, files, A.project("x", AtriumParts.catalogue), null, false).after));
+  const all = files.map(f => WaffleIO.read(f.name, f.bytes));
+  return A.validate(clone(WaffleImport.assemble(all, files, A.project("x", WaffleParts.catalogue), null, false).after));
 }
 const imported = p => p.documents.filter(d => d.sourceName);
 
@@ -69,7 +69,7 @@ assert.equal(webURL(" https://example.com/a b "), "https://example.com/a%20b");
 
 // ---------------------------------------------------------------- 3. save and reopen; Altium round trip
 check(A.validate(nativeRoundTrip(first)), "native save and reopen");
-const out = AtriumAltiumExport.exportProject(first);
+const out = WaffleAltiumExport.exportProject(first);
 const sheet = out.files.find(f => /\.SchDoc$/i.test(f.name)), content = new TextDecoder().decode(sheet.bytes);
 assert.match(content, /\|RECORD=4\|[^\r\n]*\|TEXT=Power notes\|URL=https:\/\/example\.com\/notes\/power/, "Altium text record carries URL");
 assert.match(content, /\|TEXT=Hyperlink object\|URL=https:\/\/example\.org\/hyper/, "a Hyperlink object exports as a text with its URL");

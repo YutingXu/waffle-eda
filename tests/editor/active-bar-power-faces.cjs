@@ -1,11 +1,12 @@
 "use strict";
-// The Active Bar's GND and VDD faces (#i-power-gnd, #i-power-bar in app/index.html) are the power-port
-// glyphs the schematic paints (AtriumSchAppearance.label), recorded and fitted into the 24-unit icon
-// box. If the schematic geometry changes, this test prints the new path data for the sprite.
+// The Active Bar's generic power-port faces (#i-power-gnd, #i-power-bar in app/index.html) are the
+// power-port glyphs the schematic paints (WaffleSchAppearance.label), recorded and fitted into the
+// 24-unit icon box. If the schematic geometry changes, this test prints the new path data for the
+// sprite. The default VDD button uses #i-power-vdd (VDD text above the bar T, following Altium).
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
-globalThis.CFB = require(appFile("vendor/cfb.min.js"));
+globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const file of ["model", "parts", "sch-import", "io", "source-file", "spatial", "pcb-appearance", "sch-appearance", "canvas", "sch-objects"]) require(appFile(file + ".js"));
 
 // A context that keeps every stroked polyline in sheet millimetres.
@@ -26,7 +27,7 @@ function recorder() {
 // Fit the glyph into the icon box (24 units, 2 units of margin), centred, rounded to 0.01.
 function face(style, direction) {
   const {ctx, lines} = recorder();
-  AtriumSchAppearance.label(ctx, {kind: "power", x: 0, y: 0, text: "", schPaint: {type: "power", style: AtriumSchObjects.POWER[style], direction, showName: false}}, 1, false);
+  WaffleSchAppearance.label(ctx, {kind: "power", x: 0, y: 0, text: "", schPaint: {type: "power", style: WaffleSchObjects.POWER[style], direction, showName: false}}, 1, false);
   const pts = lines.flat(), xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
   const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   const s = 20 / Math.max(box[2] - box[0], box[3] - box[1]), cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
@@ -39,4 +40,7 @@ for (const [id, style, direction] of [["i-power-gnd", "gnd", 3], ["i-power-bar",
   assert.ok(m, id + " is in the icon bank");
   assert.equal(m[1], d, id + " follows the schematic power-port glyph (" + style + "): " + d);
 }
+assert.ok(/<symbol id="i-power-vdd" viewBox="0 0 24 24"><path d="[^"]+"\/><\/symbol>/.test(html), "i-power-vdd is in the icon bank");
+assert.ok(/data-power-net="GND"[^>]*><svg[^>]*><use href="#i-power-gnd"\/>/.test(html), "Active Bar GND button uses #i-power-gnd");
+assert.ok(/data-power-net="VDD"[^>]*><svg[^>]*><use href="#i-power-vdd"\/>/.test(html), "Active Bar VDD button uses #i-power-vdd");
 console.log("active bar power faces: ok");

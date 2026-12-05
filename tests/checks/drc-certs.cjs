@@ -1,6 +1,6 @@
 "use strict";
-// Margin certificates for copper Clearance (app/checks/drc-certs.js): after
-// every random edit the store's results equal AtriumRules.drc's copper-pair Clearance results, field
+// Margin certificates for copper Clearance (app/packages/drc/drc-certs.js): after
+// every random edit the store's results equal WaffleRules.drc's copper-pair Clearance results, field
 // for field (rule, objects, title, distance, location). Edits: small and large moves, part rotations,
 // width, net, pin net and layer changes, deletes, re-adds (at the end and back in place), a reorder,
 // footprint edits in the library, and rule edits (gaps up and down, a net-scoped rule on and off, a
@@ -11,12 +11,12 @@ const assert = require("node:assert/strict");
 const path = require("node:path"), fs = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-globalThis.CFB = require(appFile("vendor/cfb.min.js"));
+globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "polygon-pour", "component-classes", "query",
   "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "net-intent", "signals", "rules", "import-rules", "drc-certs"]) require(appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const R = AtriumRules, C = AtriumDRCCerts, X = R.kit;
-const scope = AtriumDesignQueryRecord.selector;
+const R = WaffleRules, C = WaffleDRCCerts, X = R.kit;
+const scope = WaffleDesignQueryRecord.selector;
 const EDITS = Number(process.argv[2]) || 240;
 const key = v => JSON.stringify(Object.keys(v).sort().map(k => [k, v[k]]));
 const truth = (doc, defs, rules) => R.drc(doc, defs, rules, {types: ["clearance"], limit: 1e6}).violations.filter(C.isPair);
@@ -24,14 +24,14 @@ function same(store, doc, defs, rules, what) {
   const want = truth(doc, defs, rules).map(key).sort(), got = store.violations().map(key).sort();
   if (want.join("\n") === got.join("\n")) return want.length;
   const w = new Set(want), g = new Set(got);
-  assert.fail(what + ": the store differs from AtriumRules.drc\n  missing " + (want.find(x => !g.has(x)) || "-") + "\n  extra   " + (got.find(x => !w.has(x)) || "-"));
+  assert.fail(what + ": the store differs from WaffleRules.drc\n  missing " + (want.find(x => !g.has(x)) || "-") + "\n  extra   " + (got.find(x => !w.has(x)) || "-"));
 }
 const clone = x => JSON.parse(JSON.stringify(x));
 
 {
   require(appFile("undo-store.js"));
-  const U = AtriumUndoStore, project = Atrium.project("Clearance order"), history = [], future = [];
-  const doc = Atrium.sheet("pcb", "Clearance order"), defs = new Map();
+  const U = WaffleUndoStore, project = Waffle.project("Clearance order"), history = [], future = [];
+  const doc = Waffle.sheet("pcb", "Clearance order"), defs = new Map();
   project.documents = [doc];
   const track = (id, x) => ({id, kind: "track", layer: "Top", width: .2, net: id, points: [[x, 0], [x, 1]]});
   const left = track("left", 0), right = track("right", 1.04);
@@ -95,7 +95,7 @@ const clone = x => JSON.parse(JSON.stringify(x));
 }
 
 {
-  const doc = Atrium.sheet("pcb", "Dense clearance results"), defs = new Map(), rules = R.defaults();
+  const doc = Waffle.sheet("pcb", "Dense clearance results"), defs = new Map(), rules = R.defaults();
   const track = (id, x) => ({id, kind: "track", layer: "Top", width: .2, net: id, points: [[x, 0], [x, 1]]});
   for (let n = 0; n < 12; n++) doc.items.push(track("a" + n, 2 * n), track("b" + n, 2 * n + .36));
   const items = new Map(doc.items.map(i => [i.id, i])), ids = new Set(items.keys());
@@ -112,10 +112,10 @@ const clone = x => JSON.parse(JSON.stringify(x));
 function fuzz(seed0, edits) {
   let seed = seed0;
   const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345 >>> 0) % 2147483648) / 2147483648;
-  const {d: doc, defs: base} = makeAtriumBenchmarkBoard(36);
+  const {d: doc, defs: base} = makeWaffleBenchmarkBoard(36);
   // A private copy of the library: footprint edits below change it in place.
   const defs = new Map([...base].map(([id, def]) => [id, clone(def)]));
-  const tie = AtriumParts.catalogue.find(x => x.id === "std-nettie-2"); defs.set(tie.id, clone(tie));
+  const tie = WaffleParts.catalogue.find(x => x.id === "std-nettie-2"); defs.set(tie.id, clone(tie));
   let k = 0;
   for (const i of doc.items) {if (i.kind === "part") i.pinNets = {"1": "N" + (k % 12), "2": "N" + ((k + 1) % 12)}; else i.net = "N" + (k % 12); k++;}
   for (let t = 0; t < 4; t++) doc.items.push({id: "tie" + t, kind: "part", def: tie.id, ref: "NT" + t, x: 10 + t * 15, y: 20 + t * 5, angle: 0, layer: "Top", pinNets: {1: "N" + t, 2: "N" + (t + 1)}});
@@ -164,22 +164,22 @@ function fuzz(seed0, edits) {
 for (const seed of [1, 2, 3]) {
   const r = fuzz(seed, EDITS);
   assert.ok(r.stats.advanced > 0 && r.stats.rechecked > 0 && r.stats.requeries > 0 && r.stats.arithmetic > 0, "advancement, re-checks, re-queries and arithmetic all ran: " + JSON.stringify(r.stats));
-  console.log("ok - seed " + seed + ": " + EDITS + " random edits " + JSON.stringify(r.kinds) + ", " + r.rebuilds + " rebuilds, every result equal to AtriumRules.drc");
+  console.log("ok - seed " + seed + ": " + EDITS + " random edits " + JSON.stringify(r.kinds) + ", " + r.rebuilds + " rebuilds, every result equal to WaffleRules.drc");
 }
 
 {
   // The real Altium board with its imported rules.
   const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
-  const p = Atrium.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
+  const p = Waffle.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
   for (const name of ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
-    const r = AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+    const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
     p.documents.push(...(r.documents || [])); p.library.push(...(r.library || []));
   }
-  AtriumImportLink.reconcile(p, p.documents);
+  WaffleImportLink.reconcile(p, p.documents);
   const defs = new Map(p.library.map(x => [x.id, x])), doc = p.documents.find(x => x.kind === "pcb");
-  assert.ok(AtriumImportRules.apply(doc, p, defs).converted > 0);
+  assert.ok(WaffleImportRules.apply(doc, p, defs).converted > 0);
   const imported = p.rules.list.find(r => r.type === "clearance" && r.origin?.tool === "Altium" && r.origin.board === doc.id);
-  assert.ok(imported && AtriumDesignQueryRecord.valid(imported.scope) && AtriumDesignQueryRecord.valid(imported.scope2));
+  assert.ok(imported && WaffleDesignQueryRecord.valid(imported.scope) && WaffleDesignQueryRecord.valid(imported.scope2));
   let rules = R.stored(doc, p);
   assert.equal(rules.list.find(r => r.id === imported.id)?.gap, .1524, "the certificate test uses the source's 6 mil clearance");
   assert.ok(C.supports(doc, rules, p), "the imported rules have no hole cells");

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 // Live-session smoke test against a relay: two headless Chromium editors join one room with the
-// real transport (app/project/collab-transport.js), exchange edits, and report the path each mode used and
+// real transport (app/packages/collab-ui/collab-transport.js), exchange edits, and report the path each mode used and
 // the round-trip time of an edit and its echo.
 //
 //   node scripts/collab-smoke.cjs wss://collab.example.org [--host-token TOKEN] [--modes auto,turn,relay] [--rounds 20] [--json]
@@ -34,7 +34,7 @@ function serve() {
   const page = "<!doctype html><meta charset=utf-8><title>Waffle collab smoke</title><script src=/collab-transport.js></script>";
   const server = http.createServer((req, res) => {
     if (req.url === "/") { res.writeHead(200, {"content-type": "text/html"}); res.end(page); return; }
-    if (req.url === "/collab-transport.js") { res.writeHead(200, {"content-type": "text/javascript"}); res.end(fs.readFileSync(path.join(APP, "project/collab-transport.js"))); return; }
+    if (req.url === "/collab-transport.js") { res.writeHead(200, {"content-type": "text/javascript"}); res.end(fs.readFileSync(path.join(APP, "packages/collab-ui/collab-transport.js"))); return; }
     res.writeHead(404); res.end();
   });
   return new Promise(r => server.listen(0, "127.0.0.1", () => r(server)));
@@ -42,7 +42,7 @@ function serve() {
 
 // Runs in each page: join, then echo or ping.
 const PAGE = async ({relay, roomKey, mode, role, rounds, hostToken}) => {
-  const T = globalThis.AtriumCollabTransport, log = [];
+  const T = globalThis.WaffleCollabTransport, log = [];
   let resolveEcho, other = null;
   const t = await T.connect({url: relay, roomKey, path: mode, hostToken: role === "ping" ? hostToken : undefined, owner: role === "ping" ? "smoke-owner-" + roomKey : undefined,
     onMessage(kind, body, from) {
@@ -82,7 +82,7 @@ const PAGE = async ({relay, roomKey, mode, role, rounds, hostToken}) => {
   let failed = false;
   try {
     for (const mode of modes) {
-      const roomKey = await (async () => { const p = await browser.newPage(); await p.goto(base); const k = await p.evaluate(() => AtriumCollabTransport.newRoomKey()); await p.close(); return k; })();
+      const roomKey = await (async () => { const p = await browser.newPage(); await p.goto(base); const k = await p.evaluate(() => WaffleCollabTransport.newRoomKey()); await p.close(); return k; })();
       const [a, b] = await Promise.all([browser.newContext(), browser.newContext()]);
       const [pa, pb] = await Promise.all([a.newPage(), b.newPage()]);
       await Promise.all([pa.goto(base), pb.goto(base)]);

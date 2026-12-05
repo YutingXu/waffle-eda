@@ -1,7 +1,7 @@
 "use strict";
 
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const m of ["model","eco","source-file","io","pcb-pours","altium-rules","pcb-import","pcb-patch","source-copy","pcb-appearance","spatial","canvas","connectivity","kicad-export"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const unit=.00000254,defs=new Map(),args=key=>process.argv.includes(key)?process.argv[process.argv.indexOf(key)+1]:null;
 function props(text){
@@ -24,9 +24,9 @@ const zone="LAYER=TOP|HATCHSTYLE=Solid|POLYGONTYPE=Polygon|SHELVED=FALSE|NET=0|"
 const native=new Map([["board6/data",props(perimeter)],["nets6/data",props("NAME=GND")],["polygons6/data",props(zone)]]);
 function imported(frames,source=native,appearance=true){
   const streams=new Map(source);if(frames)streams.set("regions6/data",frames);
-  return AtriumPCB.read("Example.PcbDoc",streams,null,{appearance}).documents[0];
+  return WafflePCB.read("Example.PcbDoc",streams,null,{appearance}).documents[0];
 }
-const raw=Buffer.concat([region([outer,hole]),region([island])]),doc=imported(raw),P=AtriumPCBPours;
+const raw=Buffer.concat([region([outer,hole]),region([island])]),doc=imported(raw),P=WafflePCBPours;
 assert.deepEqual(doc.pcbDrawing.pours.map(r=>[r.layer,r.net,r.count,r.bounds.map(v=>+v.toFixed(12))]),[["Top","GND",2,[0,0,20,20]],["Top","GND",1,[0,22,2,23]]]);
 assert.deepEqual(P.contours(doc.pcbDrawing.pours[0]).map(r=>Array.from(r)),[outer.flat(),hole.flat()]);
 // The zone becomes an editable polygon pour; its stored islands are that pour's copper.
@@ -41,7 +41,7 @@ const shelved=new Map(native);shelved.set("polygons6/data",props(zone.replace("S
 assert.equal(imported(raw,shelved).pcbDrawing.pours,undefined);
 const faulty=imported(raw.subarray(0,-2));assert.equal(faulty.pcbDrawing.pours,undefined);assert.ok(faulty.notes.some(n=>n.includes("Truncated Regions6")));
 const marks=[],ctx=new Proxy({fill(...args){if(args.includes("evenodd"))marks.push(this.fillStyle);}},{get:(o,k)=>o[k]??(()=>{})});
-const view=AtriumCanvas.create({getContext:()=>ctx,getBoundingClientRect:()=>({width:800,height:570})});
+const view=WaffleCanvas.create({getContext:()=>ctx,getBoundingClientRect:()=>({width:800,height:570})});
 function render(opts={}){marks.length=0;view.render(doc,defs,{grid:false,layer:"Top",...opts});return marks.length;}
 view.fit(doc,defs,"board");
 let computes=0;const original=P.signature;P.signature=(...a)=>{computes++;return original(...a);};
@@ -50,29 +50,29 @@ for(let i=0;i<12;i++){view.pan(1,0);render();}assert.equal(computes,1,"panning n
 assert.equal(render({layer:"Bottom",layerMode:"single"}),0);assert.equal(render({hidden:new Set(["Top"])}),0);
 assert.equal(render({hidden:new Set(["Source pours"])}),0);assert.equal(render({transientGeometry:true}),0);
 assert.equal(view.hit(doc,defs,[8,8],{}),null);assert.deepEqual(view.snapPoint(doc,defs,[8.13,8.27],{grid:false}),[8.13,8.27]);
-const graph=AtriumConnectivity.inspect(doc,defs);
+const graph=WaffleConnectivity.inspect(doc,defs);
 assert.equal(graph.nets.length,0);
 // Unedited, the stored islands are the pour's current copper, and a KiCad save carries them as filled polygons.
 const filledPolygons=text=>(text.match(/\(filled_polygon \(layer "F\.Cu"\)/g)||[]).length;
-{const fresh=Atrium.project("Pours");fresh.documents=[doc];
-  assert.equal(filledPolygons(AtriumKiCad.exportBoard(fresh,doc.id).content),doc.pcbDrawing.pours.length,"stored islands as filled polygons");}
-const track={id:Atrium.id(),kind:"track",layer:"Top",net:"SIG",width:.3,points:[[9,9],[13,9]]};
+{const fresh=Waffle.project("Pours");fresh.documents=[doc];
+  assert.equal(filledPolygons(WaffleKiCad.exportBoard(fresh,doc.id).content),doc.pcbDrawing.pours.length,"stored islands as filled polygons");}
+const track={id:Waffle.id(),kind:"track",layer:"Top",net:"SIG",width:.3,points:[[9,9],[13,9]]};
 doc.items.push(track);view.invalidate(doc,[track]);assert.equal(render(),0);assert.equal(view.pourState(doc,defs),"stale");
-const project=Atrium.project("Pours");project.documents=[doc];
+const project=Waffle.project("Pours");project.documents=[doc];
 const {nativeRoundTrip,nativeImported}=require("../support/native-cad.cjs");
 function reopened(){return nativeRoundTrip(project).documents[0];}
 assert.equal(view.pourState(reopened(),defs),"stale");
-const output=AtriumKiCad.exportBoard(project,doc.id);
+const output=WaffleKiCad.exportBoard(project,doc.id);
 assert.match(output.content,/\(segment /);
 // The pour exports as a KiCad zone on its layer and net. The board has changed since the fill was stored, so
 // the zone carries the copper the fabrication outputs plot (the fill made on a copy), never the stale islands.
 const zones=output.content.split("\n").filter(l=>/^\s*\(zone /.test(l));
 assert.equal(zones.length,1,"one zone for the one pour");
 assert.match(zones[0],/\(net_name "GND"\) \(layer "F\.Cu"\)/);assert.doesNotMatch(zones[0],/\(keepout /);
-assert.equal(filledPolygons(zones[0]),AtriumPolygonPour.outputCopper(doc,defs,{project}).regions.filter(r=>r.polygon===doc.items.find(i=>i.kind==="polygon").id).length,"the outputs' copper as filled polygons");
+assert.equal(filledPolygons(zones[0]),WafflePolygonPour.outputCopper(doc,defs,{project}).regions.filter(r=>r.polygon===doc.items.find(i=>i.kind==="polygon").id).length,"the outputs' copper as filled polygons");
 assert.match(output.content,/\(width 0\.3\)/);
 doc.items.pop();view.invalidate(doc);assert.equal(render(),2);assert.equal(view.pourState(reopened(),defs),"source");
-assert.equal(view.pourState(Atrium.sheet("pcb","Older project"),defs),"none");
+assert.equal(view.pourState(Waffle.sheet("pcb","Older project"),defs),"none");
 P.signature=original;
 const annotation={field:"ref",at:[1,-2],angle:90,size:1.25,layer:"Silk",mirrored:false};
 doc.pcbDrawing.annotations["components6/data#0"]=[annotation];assert.doesNotThrow(reopened);
@@ -86,7 +86,7 @@ for(const change of [
   d=>d.pcbDrawing.pours[0].data={},d=>d.pcbDrawing.pours[0].data="AA==",d=>d.pcbDrawing.pours[0].data=d.pcbDrawing.pours[0].data.replace(/^./,"%"),
   d=>d.pcbDrawing.pours[0].layer="Silk",d=>d.kind="schematic"
 ]){
-  const bad=Atrium.clone(project);change(bad.documents[0]);assert.throws(()=>Atrium.validate(bad),/Invalid Waffle editor model/);
+  const bad=Waffle.clone(project);change(bad.documents[0]);assert.throws(()=>Waffle.validate(bad),/Invalid Waffle editor model/);
 }
 console.log("PASS saved board drawing validation rejects malformed annotations, bounds, layers, signatures and packed contour envelopes.");
 console.log("PASS stored island and hole geometry, rendering, visibility, viewport cache, source bounds, stale save/reopen, undo, copper-only export and picking.");
@@ -99,8 +99,8 @@ console.log("PASS stored island and hole geometry, rendering, visibility, viewpo
     ["Polygons6/Data",Buffer.concat([props(zone),props(zone.replace(perimeter,outline))])],
     ["Regions6/Data",Buffer.concat([region([outer,hole]),region([island],{polygon:1})])]])
     CFB.utils.cfb_add(compound,p,data);
-  const bytes=Buffer.from(CFB.write(compound,{type:"buffer"})),read=AtriumIO.read("Pours.PcbDoc",bytes);
-  const project=Atrium.project("Pours",read.library);project.documents=read.documents;
+  const bytes=Buffer.from(CFB.write(compound,{type:"buffer"})),read=WaffleIO.read("Pours.PcbDoc",bytes);
+  const project=Waffle.project("Pours",read.library);project.documents=read.documents;
   const [a,b]=read.documents[0].items, drawing=read.documents[0].pcbDrawing;
   assert.deepEqual([a.sourceRecord,b.sourceRecord],["polygons6/data#0","polygons6/data#1"]);
   delete drawing.sourceFill;
@@ -108,14 +108,14 @@ console.log("PASS stored island and hole geometry, rendering, visibility, viewpo
   drawing.pours[0].links=[[a.id,0]];
   const source={name:"Pours.PcbDoc",bytes,documents:[read.documents[0].id]};
   const stored=nativeImported(project,[source]);
-  const {documents:[saved],library}=AtriumTranslatorProvenance.toLegacy(stored.project,stored.provenance);
-  const copy=d=>AtriumSourceCopy.prepare(d,library,bytes,{provenance:stored.provenance});
+  const {documents:[saved],library}=WaffleTranslatorProvenance.toLegacy(stored.project,stored.provenance);
+  const copy=d=>WaffleSourceCopy.prepare(d,library,bytes,{provenance:stored.provenance});
   assert.deepEqual(Buffer.from(copy(saved).bytes),bytes);
-  const legacy=Atrium.clone(saved);for(const p of legacy.items)delete p.sourceRecord;
+  const legacy=Waffle.clone(saved);for(const p of legacy.items)delete p.sourceRecord;
   assert.deepEqual(Buffer.from(copy(legacy).bytes),bytes);
   for(const edit of [d=>d.pcbDrawing.pours[0].polygon=b.id,d=>d.pcbDrawing.pours[0].data=d.pcbDrawing.pours[1].data,
     d=>d.items[0].points[0][0]+=.01]){
-    const changed=Atrium.clone(saved);edit(changed);
+    const changed=Waffle.clone(saved);edit(changed);
     assert.throws(()=>copy(changed),/pcbDrawing|standalone copper|lock of a source polygon/);
   }
   console.log("PASS byte-identical native copies of saved and older pours; changed artwork, ownership and polygon geometry rejected.");
@@ -123,15 +123,15 @@ console.log("PASS stored island and hole geometry, rendering, visibility, viewpo
 {
   // An imported board first visited after the undo store was initialized. Adopting its
   // stored artwork precedes the next user edit, even when that edit is on another sheet.
-  require("../../app/pcb/polygon-pour.js"); require("../../app/history/undo-store.js");
-  const board = imported(raw), sheet = Atrium.sheet("schematic", "Sheet");
+  require("../../app/packages/pcb-pours/polygon-pour.js"); require("../../app/kernel/transactions/undo-store.js");
+  const board = imported(raw), sheet = Waffle.sheet("schematic", "Sheet");
   const label = {id: "note", kind: "label", x: 2, y: 3, text: "Before"};
   sheet.items.push(label);
   board.items.push({id: "copper", kind: "track", layer: "Top", net: "GND", width: .3, points: [[1, 1], [2, 1]]});
   board.sourcePourSignature = P.signature(board, defs);
-  const design = Atrium.project("Stored copper"), U = AtriumUndoStore, history = [], future = [];
+  const design = Waffle.project("Stored copper"), U = WaffleUndoStore, history = [], future = [];
   design.documents = [sheet, board]; U.mark(design);
-  assert.ok(AtriumPolygonPour.adopt(board, defs, {project: design}, false));
+  assert.ok(WafflePolygonPour.adopt(board, defs, {project: design}, false));
   assert.ok(board.pcbDrawing.pours[0].links.some(l => l[0] === "copper"));
   const before = JSON.stringify(design);
   U.checkpoint(history, future, U.mark(design)); label.text = "After"; U.record(design, {doc: sheet, items: [label]});
@@ -143,15 +143,15 @@ console.log("PASS stored island and hole geometry, rendering, visibility, viewpo
 }
 {
   for (const mod of ["project-rules", "import-reports", "translator-provenance"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
-  const board = imported(raw), project = Atrium.project("Translated copper");
+  const board = imported(raw), project = Waffle.project("Translated copper");
   project.documents = [board];
   board.sourceRules = ["RULEKIND=Width|NAME=Native rule|ENABLED=TRUE|MINLIMIT=10mil"];
   P.storeSignature(board, defs);
 
   const provenance = {}, session = {};
-  AtriumTranslatorProvenance.separate(project, provenance);
-  AtriumImportReports.attach({fileSession: () => session, on() {}, registerAction() {}});
-  AtriumImportReports.remember(session, {provenance}, [board.id], ["Example.PcbDoc"]);
+  WaffleTranslatorProvenance.separate(project, provenance);
+  WaffleImportReports.attach({fileSession: () => session, on() {}, registerAction() {}});
+  WaffleImportReports.remember(session, {provenance}, [board.id], ["Example.PcbDoc"]);
   assert.equal(board.sourceRules, undefined);
   assert.ok(P.matchesSignature(board, defs), "the original fill stamp includes the rule rows held in provenance");
   board.items[0].points[1][0] += 1;
@@ -161,16 +161,16 @@ if(args("--fixtures")){
   const dump={};
   for(const [name,islands,holes] of [["qfsae-0",8,131],["qfsae-1",1,47],["RegressionA",1,3],["Panel",0,0],["Routing",0,0]]){
     const file=name+".PcbDoc",bytes=fs.readFileSync(path.join(args("--fixtures"),file));
-    const {documents:[d],library}=AtriumIO.read(file,bytes),byDef=new Map(library.map(v=>[v.id,v])),pour=d.pcbDrawing.pours||[];
+    const {documents:[d],library}=WaffleIO.read(file,bytes),byDef=new Map(library.map(v=>[v.id,v])),pour=d.pcbDrawing.pours||[];
     assert.equal(pour.length,islands);assert.equal(pour.reduce((n,r)=>n+r.count-1,0),holes);
     if(islands)assert.equal(view.pourState(d,byDef),"source");
     if(args("--dump"))dump[file]=pour.map(r=>({layer:r.layer,net:r.net,bounds:r.bounds,rings:P.contours(r).map(a=>Array.from(a))}));
     if(name==="qfsae-0"){
       const record=d.items.find(i=>i.sourceRecord==="tracks6/data#497");record.width=.3302;
       view.invalidate(d,[record]);assert.equal(view.pourState(d,byDef),"stale");
-      const out=AtriumSourceCopy.prepare(d,library,bytes);
+      const out=WaffleSourceCopy.prepare(d,library,bytes);
       assert.deepEqual(out.records,["tracks6/data#497"]);
-      const orig=AtriumSourceFile.open(bytes),copy=AtriumSourceFile.open(out.bytes);
+      const orig=WaffleSourceFile.open(bytes),copy=WaffleSourceFile.open(out.bytes);
       for(const key of ["Regions6/Data","Polygons6/Data"])assert.deepEqual(copy.read(key),orig.read(key));
       assert.match(out.diagnostics.join(" "),/repour/i);
     }

@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "rules", "project-rules", "erc", "undo-store", "project-tree", "import-link", "altium-export"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, H = AtriumHierarchy, P = AtriumProjectRules, U = AtriumUndoStore, T = AtriumProjectTree, S = AtriumSchObjects;
+const A = Waffle, H = WaffleHierarchy, P = WaffleProjectRules, U = WaffleUndoStore, T = WaffleProjectTree, S = WaffleSchObjects;
 const project = A.project("Project tree"), [top, board] = project.documents;
 const child = A.sheet("schematic", "Filter"), leaf = A.sheet("schematic", "Input"), other = A.sheet("schematic", "Other root");
 project.documents.push(child, leaf, other);
@@ -17,7 +17,7 @@ const valid = H.scopeRule(project.rules);
 project.rules.list.unshift({...valid, id:"disabled", enabled:false, netScope:"global"}, {...valid, id:"scoped", sheets:[child.id], netScope:"global"},
   {...valid, id:"later", priority:200, netScope:"global"});
 P.setNetScope(project, "automatic");
-assert.equal(H.scopeSetting(project), "automatic"); assert.equal(AtriumERC.settings(project).scope, "automatic");
+assert.equal(H.scopeSetting(project), "automatic"); assert.equal(WaffleERC.settings(project).scope, "automatic");
 assert.equal(H.effectiveScope(project, "automatic"), "flat");
 const entry = {id:"entry", name:"SIG", side:"left", offset:2.54, io:"input"};
 repeat.entries.push(entry);
@@ -62,12 +62,12 @@ const mark = U.mark(project); port.text = "renamed"; U.rollback(mark); assert.eq
 // Real manifest section and BOM, source-specific scope, and a native → Altium ASCII → native round trip.
 for (const [ordinal, mode] of ["automatic","flat","hierarchical","global"].entries()) {
   P.setNetScope(project, mode);
-  const f = AtriumAltiumExport.exportProject(project).files[0];
+  const f = WaffleAltiumExport.exportProject(project).files[0];
   assert.ok(f.content.includes("HierarchyMode=" + ordinal));
   const parsed = {manifest:{},notes:[]};
-  AtriumImportLink.manifestScope(parsed, f.bytes); assert.equal(parsed.manifest.netScope, mode);
+  WaffleImportLink.manifestScope(parsed, f.bytes); assert.equal(parsed.manifest.netScope, mode);
 }
 const marked = new Uint8Array(Buffer.from("\uFEFF[Design]\r\nHierarchyMode=4\r\n[Document1]\r\nHierarchyMode=1","utf16le"));
-const strict = AtriumImportLink.manifestScope({manifest:{}, notes:[]}, marked);
+const strict = WaffleImportLink.manifestScope({manifest:{}, notes:[]}, marked);
 assert.equal(strict.manifest.netScope,"hierarchical"); assert.match(strict.notes[0], /Power ports/);
 console.log("PASS project scope, occurrence levels and positions, directed ports, incremental/full hierarchy, undo and source scopes");

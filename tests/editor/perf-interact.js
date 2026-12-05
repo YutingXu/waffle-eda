@@ -2,7 +2,7 @@
 // Interaction frame probe for scripts/perf-canvas.sh (stage 2), on the 25.6k-object board of
 // tests/pcb/dense-board.js with nets and ten poured polygons. It drives the real editor: pointer,
 // wheel and key events go to the canvas, and each frame is timed synchronously (rAF is queued and
-// flushed inside the timed block, then getImageData forces the raster). atriumInteractionProbe()
+// flushed inside the timed block, then getImageData forces the raster). waffleInteractionProbe()
 // resolves to {metrics: {name: ms | {p50, p95}}, checks: {name: value}}.
 //   Frame metrics (ms): pan, zoom and exact redraws; hover; click-select; box marquee drag; part
 //   move-drag with tracks; interactive routing (walkaround, push); undo, redo; Ctrl+click net
@@ -13,7 +13,7 @@
 //   slice, and the longest main-thread task in the 2 s after the edit (online DRC, airwires …).
 //   Checks: frames that reuse the board layer are compared with a full repaint of the same state
 //   (differing bytes must be 0); the live repour must finish with no stale pour.
-globalThis.atriumInteractionProbe = function(options = {}) {
+globalThis.waffleInteractionProbe = function(options = {}) {
   // A probe that stalls (a broken page) fails instead of hanging the caller.
   return Promise.race([probeAll(options), new Promise((_, no) => setTimeout(() => no(Error("interaction probe timed out after 300 s")), 300000))]);
 };
@@ -26,7 +26,7 @@ async function probeAll(options) {
   const RQ = [];
   window.requestAnimationFrame = cb => {RQ.push(cb); return RQ.length;}; window.cancelAnimationFrame = () => {};
   const flushRAF = () => {for (let k = 0; k < 5 && RQ.length; k++) for (const cb of RQ.splice(0)) cb(performance.now());};
-  const H = () => AtriumNavHost, cv = () => H().canvas(), g2 = () => cv().getContext("2d");
+  const H = () => WaffleNavHost, cv = () => H().canvas(), g2 = () => cv().getContext("2d");
   const pixels = () => g2().getImageData(0, 0, cv().width, cv().height).data;
   // The last frame against a full repaint of exactly the same inputs (the captured render call with
   // board-layer reuse off): the count of differing bytes, 0 when the reuse is exact.
@@ -65,10 +65,10 @@ async function probeAll(options) {
   const metrics = {}, checks = {refreshHz, frameBudgetMs: refreshHz ? +(1000 / refreshHz).toFixed(2) : null};
 
   // The board: dense-board.js, vias, pads and parts on 64 nets, ten pours poured once.
-  await AtriumLazy.need("AtriumRules"); await AtriumLazy.need("AtriumPCBDraw"); await AtriumLazy.need("AtriumRouter");
-  await AtriumLazy.need("AtriumCanvasFast"); // board-layer copy, selection frames, pour index
-  const PP = AtriumPolygonPour, p = Atrium.project("Dense", AtriumParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
-  const {d} = makeAtriumBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
+  await WaffleLazy.need("WaffleRules"); await WaffleLazy.need("WafflePCBDraw"); await WaffleLazy.need("WaffleRouter");
+  await WaffleLazy.need("WaffleCanvasFast"); // board-layer copy, selection frames, pour index
+  const PP = WafflePolygonPour, p = Waffle.project("Dense", WaffleParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
+  const {d} = makeWaffleBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
   let k = 0;
   for (const i of d.items) {if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++;}
   const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
@@ -76,13 +76,13 @@ async function probeAll(options) {
   for (let j = 0; j < 6; j++) polys.push([j % 2 ? "Top" : "Bottom", "N" + j, rect(10 + j * 55, 10, 50 + j * 55, 40)]);
   polys.forEach(([layer, net, o], j) => d.items.push(PP.make(o, {layer, net, pourIndex: j, removeDeadCopper: false})));
   await H().replaceProject(p, {force: true}); H().selectDocument(d.id);
-  globalThis.AtriumStartPage?.close();
+  globalThis.WaffleStartPage?.close();
   await settle(300);
   H().edit(() => PP.apply(H().doc(), H().defs(), {project: H().project()}));
   act("fit"); await settle(2500);
   checks.items = H().doc().items.length; checks.heapLoadedMB = heap();
   // DRC markers are drawn by drc-markers.js (budgeted with it); here they are hidden.
-  if (options.markers === false) globalThis.AtriumDRCMarkers?.setVisible?.(false, H());
+  if (options.markers === false) globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
   const b = cv().getBoundingClientRect(), mid = [b.left + b.width / 2, b.top + b.height / 2];
   const series = (n, f) => {const s = []; for (let i = 0; i < n; i++) s.push(frame(() => f(i))); return stat(s);};
   const exact = n => {full = true; try {return series(n, () => H().redraw());} finally {full = false;}};
@@ -96,7 +96,7 @@ async function probeAll(options) {
   metrics.zoomZoomed = series(30, i => wheel(...mid, {deltaY: i % 2 ? -40 : 40, deltaMode: 1}));
   metrics.hover = series(30, i => pev("pointermove", [mid[0] + i * 3, mid[1] + i], {buttons: 0}));
   // Layer toggles: single-layer view cycles (Shift+S) and the active layer (+ / -).
-  await AtriumLazy.need("AtriumAltiumKeys");
+  await WaffleLazy.need("WaffleAltiumKeys");
   const layer0 = H().activeLayer();
   metrics.layerToggle = series(12, i => act(i % 4 === 3 ? "layer-next" : "layer-mode"));
   H().setLayerMode?.("all"); H().setLayer(layer0 || "Top"); flushRAF(); await settle(100);
@@ -120,7 +120,7 @@ async function probeAll(options) {
   // Move-drag of a part whose pads have tracks (re-routed while dragging), and the drop.
   {
     await zoomedAt(180, 130);
-    const part = H().doc().items.find(i => i.kind === "part" && visible(i, 200)), pins = Atrium.pins(part, H().defs().get(part.def), "pcb");
+    const part = H().doc().items.find(i => i.kind === "part" && visible(i, 200)), pins = Waffle.pins(part, H().defs().get(part.def), "pcb");
     H().edit(() => {for (const pin of pins) H().doc().items.push({id: "mv" + pin.number, kind: "track", layer: "Top", width: .2, net: part.pinNets[pin.number],
       points: [pin.at, [pin.at[0] + 1, pin.at[1] + 1.2], [pin.at[0] + 3, pin.at[1] + 1.2]]});});
     await settle(400);
@@ -143,7 +143,7 @@ async function probeAll(options) {
     flushRAF(); pev("pointermove", q, {buttons: 0});
     frame(() => {pev("pointerdown", q); pev("pointerup", q);});
     while (!H().routeTool?.() && performance.now() < deadline) await settle(20);
-    for (let g = 0; g < AtriumRouter.modes.length && H().routeTool?.() && H().routeTool().state().mode !== mode; g++) {
+    for (let g = 0; g < WaffleRouter.modes.length && H().routeTool?.() && H().routeTool().state().mode !== mode; g++) {
       cv().dispatchEvent(new KeyboardEvent("keydown", {key: "R", code: "KeyR", shiftKey: true, bubbles: true, cancelable: true}));
       flushRAF();
     }
@@ -176,7 +176,7 @@ async function probeAll(options) {
     for (let n = 0; n < 200 && PP.live.busy; n++) await settle(20);
     // Recording a step: the undo store's mark when the editor is idle (undo-store.js; the change
     // itself is recorded later, when idle).
-    const U = globalThis.AtriumUndoStore, rec = [];
+    const U = globalThis.WaffleUndoStore, rec = [];
     if (U?.mark) for (let i = 0; i < 20; i++) {const t = performance.now(); U.mark(H().project(), {}); rec.push(+(performance.now() - t).toFixed(3));}
     metrics.undoRecord = stat(rec);
   }
@@ -189,8 +189,8 @@ async function probeAll(options) {
     const its = H().doc().items.filter(i => i.kind === "via" || i.kind === "track");
     const one = n => {const it = its[(n * 7919) % its.length]; if (n % 6 === 4) act("undo"); else if (n % 6 === 5) act("redo");
       else H().edit(() => {if (it.points) it.points = it.points.map(q => [q[0] + .01, q[1]]); else it.x += .01;});};
-    const U = globalThis.AtriumUndoStore, undoMB = () => {const s = U?.stats?.(); return s ? +(s.bytes / 1048576).toFixed(1) : null;};
-    const P = globalThis.AtriumPref, had = P?.get?.("history.undoBudgetMB");
+    const U = globalThis.WaffleUndoStore, undoMB = () => {const s = U?.stats?.(); return s ? +(s.bytes / 1048576).toFixed(1) : null;};
+    const P = globalThis.WafflePref, had = P?.get?.("history.undoBudgetMB");
     P?.set?.("history.undoBudgetMB", 4);
     try {
       for (let n = 0; n < 60; n++) {one(n); flushRAF(); await settle(40);}
@@ -204,7 +204,7 @@ async function probeAll(options) {
   }
   // Ctrl+click net highlight (Altium): the click, then pan and exact frames with the mask.
   {
-    await zoomedAt(180, 130); await AtriumLazy.need("AtriumAltiumKeys");
+    await zoomedAt(180, 130); await WaffleLazy.need("WaffleAltiumKeys");
     const it = H().doc().items.find(i => i.kind === "via" && visible(i, 100) && H().hitAt([i.x, i.y])?.net);
     if (!it) throw Error("no via to Ctrl+click: " + JSON.stringify({vias: H().doc().items.filter(i => i.kind === "via" && visible(i, 100)).length, hit: (v => v && H().hitAt([v.x, v.y]))(H().doc().items.find(i => i.kind === "via" && visible(i, 100)))?.kind, layer: H().activeLayer(), cam: H().view().camera(), status: document.getElementById("status")?.textContent}));
     const q = scr([it.x, it.y]);
@@ -220,7 +220,7 @@ async function probeAll(options) {
   }
   // Filter panel, Mask mode.
   {
-    const Q = globalThis.AtriumQuery || await AtriumLazy.need("AtriumQuery"), m = {select: false, zoom: false, mask: true, highlight: false};
+    const Q = globalThis.WaffleQuery || await WaffleLazy.need("WaffleQuery"), m = {select: false, zoom: false, mask: true, highlight: false};
     metrics.maskApply = frame(() => Q.apply("InNet('N5') Or InNet('N6')", m, {quiet: true}));
     metrics.maskExact = exact(8);
     metrics.maskPan = series(25, () => wheel(...mid, {deltaX: 6, deltaY: 4}));
@@ -231,13 +231,13 @@ async function probeAll(options) {
   // Navigator: click net rows (highlight, mask, zoom).
   {
     await zoomedAt(180, 130);
-    const N = globalThis.AtriumNavigatorPanel || await AtriumLazy.need("AtriumNavigatorPanel");
+    const N = globalThis.WaffleNavigatorPanel || await WaffleLazy.need("WaffleNavigatorPanel");
     N.toggle(true); await settle(200);
     const rows = t => [...document.querySelectorAll(".navp-row:not([hidden])")].filter(n => n.dataset.type === t);
     rows("group").find(g => /^Components/.test(g.textContent))?.click(); flushRAF();
     const s = []; for (let j = 0; j < 8; j++) {const r = rows("net")[j]; if (!r) break; s.push(frame(() => r.click())); await settle(30);}
     metrics.navClick = stat(s); checks.navRows = s.length;
-    N.toggle(false); globalThis.AtriumQuery?.clear(true); H().clearHighlight(); flushRAF();
+    N.toggle(false); globalThis.WaffleQuery?.clear(true); H().clearHighlight(); flushRAF();
   }
   checks.heapEndMB = heap();
   return {metrics, checks};

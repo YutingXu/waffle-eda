@@ -1,12 +1,12 @@
 "use strict";
-// PCB editing tools (app/pcb/pcb-edit.js, app/pcb/teardrops.js): flip to the bottom side through
+// PCB editing tools (app/packages/pcb-editing/pcb-edit.js, app/packages/pcb-editing/teardrops.js): flip to the bottom side through
 // Gerber, PnP, connectivity and DRC; lock and unions; multi-object editing; Find Similar
 // and the selection filter; object snap and HUD (with per-move benchmarks); teardrops;
 // the flipped board camera (canvas.js, once integrated).
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "fab-outputs", "connectivity", "rules", "router", "edit-selection", "smart-guides", "via-fence", "pcb-edit", "teardrops"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./dense-board.js");
-const A = Atrium, E = AtriumPCBEdit, T = AtriumTeardrops, PCB = AtriumPCBAppearance;
+const A = Waffle, E = WafflePCBEdit, T = WaffleTeardrops, PCB = WafflePCBAppearance;
 const now = typeof performance !== "undefined" ? () => performance.now() : () => Date.now();
 const close = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, msg + ": " + a + " vs " + b);
 const board = p => p.documents.find(d => d.kind === "pcb");
@@ -15,7 +15,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
 
 // ---------------------------------------------------------------- flip
 {
-  const proj = AtriumParts.example(), d = board(proj), defs = defsOf(proj);
+  const proj = WaffleParts.example(), d = board(proj), defs = defsOf(proj);
   const u1 = d.items.find(i => i.kind === "part" && defs.get(i.def).footprint.pads.length === 5);
   const j = d.items.find(i => i.kind === "part" && defs.get(i.def).footprint.pads.some(p => p.drill > 0));
   u1.angle = 90; u1.refAt = [1, -2];
@@ -59,27 +59,27 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
 }
 // Gerber, pick and place, connectivity and DRC see the bottom part.
 {
-  const proj = AtriumParts.example(), d = board(proj), defs = defsOf(proj);
+  const proj = WaffleParts.example(), d = board(proj), defs = defsOf(proj);
   const u1 = d.items.find(i => i.kind === "part" && defs.get(i.def).footprint.pads.length === 5);
   const count = (model, l) => model.layers.get(l)?.length || 0;
-  const m0 = AtriumFabOutputs.analyse(proj, d.id);
+  const m0 = WaffleFabOutputs.analyse(proj, d.id);
   E.flip(d, proj, [u1.id]);
-  const m1 = AtriumFabOutputs.analyse(proj, d.id);
+  const m1 = WaffleFabOutputs.analyse(proj, d.id);
   assert.equal(count(m1, "Bottom paste") - count(m0, "Bottom paste"), 5, "five pads gain bottom paste");
   assert.equal(count(m0, "Top paste") - count(m1, "Top paste"), 5);
   assert.equal(count(m1, "Bottom mask") - count(m0, "Bottom mask"), 5);
-  const pnp = AtriumFabOutputs.pickPlace(m1, {pnpUnits: "mm", origin: "absolute", date: new Date(2026, 0, 1)}).content;
+  const pnp = WaffleFabOutputs.pickPlace(m1, {pnpUnits: "mm", origin: "absolute", date: new Date(2026, 0, 1)}).content;
   const line = pnp.split("\r\n").find(l => l.startsWith("\"" + u1.ref + "\""));
   assert.match(line, /"BottomLayer"/, "PnP side column");
-  const c = AtriumConnectivity.inspect(d, defsOf(proj));
+  const c = WaffleConnectivity.inspect(d, defsOf(proj));
   assert.ok(c.nets.length > 0);
-  const r = AtriumRules.drc(d, defsOf(proj), AtriumRules.defaults());
+  const r = WaffleRules.drc(d, defsOf(proj), WaffleRules.defaults());
   assert.ok(Array.isArray(r.violations));
 }
 
 // ---------------------------------------------------------------- lock and unions
 {
-  const proj = AtriumParts.example(), d = board(proj), ids = d.items.slice(0, 4).map(i => i.id);
+  const proj = WaffleParts.example(), d = board(proj), ids = d.items.slice(0, 4).map(i => i.id);
   const lp = E.lockPlan(d, ids, true); assert.equal(lp.ids.length, 4); E.applyLock(d, lp);
   assert.equal(E.lockedIn(d, ids).length, 4); assert.equal(E.lockPlan(d, ids, true).ids.length, 0);
   E.applyLock(d, E.lockPlan(d, ids.slice(0, 2), false)); assert.equal(E.lockedIn(d, ids).length, 2);
@@ -97,7 +97,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
 
 // ---------------------------------------------------------------- multi-edit, Find Similar, selection filter
 {
-  const proj = AtriumParts.example(), d = board(proj), defs = defsOf(proj);
+  const proj = WaffleParts.example(), d = board(proj), defs = defsOf(proj);
   const tracks = d.items.filter(i => i.kind === "track"), ids = tracks.map(i => i.id);
   const f = E.sharedFields(d, ids); assert.equal(f.kind, "track");
   const width = f.fields.find(x => x.key === "width"); assert.equal(width.value, E.VARIES, "widths differ in the example");
@@ -118,14 +118,19 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   if (vias.length) assert.equal(E.findSimilar(d, defs, vias[0], {diameter: "same"}).length, vias.filter(v => v.diameter === vias[0].diameter).length);
   assert.ok(E.similarProps(d, defs, d.items.find(i => i.kind === "part")).some(p => p.key === "footprint"));
   // Selection filter.
-  assert.equal(E.kindOf(gnd), "tracks"); assert.equal(E.kindOf({kind: "graphic", fill: true, layer: "Top"}), "regions"); assert.equal(E.kindOf({kind: "track", layer: "Keep-Out"}), "keepouts"); assert.equal(E.kindOf({kind: "power"}, "schematic"), "power"); assert.equal(E.kindOf({kind: "wire"}, "schematic"), "wires"); assert.equal(E.kindOf({kind: "label"}), "text");
+  assert.equal(E.kindOf(gnd), "tracks"); assert.equal(E.kindOf({kind: "graphic", fill: true, layer: "Top"}), "regions"); assert.equal(E.kindOf({kind: "graphic", fill: true, fillRect: true, layer: "Mechanical"}), "fills"); assert.equal(E.kindOf({kind: "graphic", fill: true, layer: "Mechanical"}), "regions"); assert.equal(E.kindOf({kind: "track", layer: "Keep-Out"}), "keepouts"); assert.equal(E.kindOf({kind: "power"}, "schematic"), "power"); assert.equal(E.kindOf({kind: "wire"}, "schematic"), "wires"); assert.equal(E.kindOf({kind: "label"}), "text");
+  assert.equal(E.kindOf({kind: "label"}, "schematic"), "text");
+  assert.equal(E.kindOf({kind: "textframe"}, "schematic"), "text");
+  assert.equal(E.kindOf({kind: "textframe", note: true}, "schematic"), "text");
+  E.setFilter("text", false, "schematic"); assert.equal(E.allows({kind: "textframe"}, E.filters.schematic, "schematic"), false);
+  E.setFilter("text", true, "schematic"); assert.equal(E.allows({kind: "textframe"}, E.filters.schematic, "schematic"), true);
   E.setFilter("tracks", false); assert.equal(E.allows(gnd), false); E.setFilter("tracks", true); assert.equal(E.allows(gnd), true);
 }
 
 {
   const {appFile} = require("../support/app-source-paths.cjs");
-  require(appFile("automation/legacy-command-contract.js"));
-  require(appFile("automation/commands-headless.js"));
+  require(appFile("legacy-command-contract.js"));
+  require(appFile("shell/commands-keymap/commands-headless.js"));
   const project = A.project("Find Similar");
   const doc = board(project);
   doc.items = [
@@ -136,7 +141,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
     {id: "zero", kind: "pad", drill: 0},
     {id: "positive", kind: "pad", drill: .8},
   ];
-  const find = (id, criteria, within_ids) => AtriumCommandsHeadless.run(project, "find_similar",
+  const find = (id, criteria, within_ids) => WaffleCommandsHeadless.run(project, "find_similar",
     {document_id: doc.id, id, criteria, within_ids});
   const layers = find("layerless", {layer: "same"});
   assert.equal(layers.properties.find(p => p.key === "layer").value, "Top");
@@ -154,8 +159,8 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
 
 // ---------------------------------------------------------------- object snap and HUD (benchmarks)
 {
-  const {d, defs} = makeAtriumBenchmarkBoard(160);
-  const index = AtriumSpatial.create(d.items, i => i.points ? A.bounds(i.points) : [i.x - 1.5, i.y - 1.5, i.x + 1.5, i.y + 1.5], 4);
+  const {d, defs} = makeWaffleBenchmarkBoard(160);
+  const index = WaffleSpatial.create(d.items, i => i.points ? A.bounds(i.points) : [i.x - 1.5, i.y - 1.5, i.x + 1.5, i.y + 1.5], 4);
   const query = b => index.query(b);
   const via = d.items.find(i => i.kind === "via");
   const s = E.objectSnap(d, defs, [via.x + .05, via.y - .04], {radius: .2, query});
@@ -211,19 +216,19 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   assert.ok(T.plan(d, defs, {tjunctions: true}).add.some(i => i.teardropTrack === "t3"));
   // Gerber: teardrops plot as conductor regions on the track's layer.
   const proj = A.project("td", []); proj.documents = [d]; T.apply(d, T.plan(d, defs, {}));
-  const model = AtriumFabOutputs.analyse(proj, d.id);
+  const model = WaffleFabOutputs.analyse(proj, d.id);
   assert.ok(model.layers.get("Top").some(f => f.t === "region" && f.fn === "Conductor"));
   assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
   // DRC raises no false violations for them (same net).
-  const r = AtriumRules.drc(d, defs, AtriumRules.defaults());
+  const r = WaffleRules.drc(d, defs, WaffleRules.defaults());
   assert.ok(!r.violations.some(v => /teardrop/i.test(v.title || "")));
 }
 
 // ---------------------------------------------------------------- flipped board camera (canvas.js after integration)
 {
   globalThis.document = globalThis.document || undefined;
-  try { require("../../app/canvas/canvas.js"); } catch {}
-  const C = globalThis.AtriumCanvas;
+  try { require("../../app/shell/canvas-host/canvas.js"); } catch {}
+  const C = globalThis.WaffleCanvas;
   if (C?.create) {
     const stub = new Proxy({}, {get: (t, k) => k in t ? t[k] : typeof k === "string" && /^(fill|stroke|line|font|text|global)/.test(k) && !/^(fill|stroke)(Rect|Text)?$/.test(k) ? undefined : () => ({width: 0})});
     const canvas = {width: 0, height: 0, getContext: () => stub, getBoundingClientRect: () => ({width: 400, height: 300, left: 0, top: 0})};
@@ -263,16 +268,16 @@ const tdBoard = (R, w) => {
     assert.ok(p.skipped.some(k => k.reason === "clearance"));
     // The same copper placed by hand: DRC flags it and connectivity reports the short.
     d.items.push({...free, id: "td"});
-    const drc = AtriumRules.drc(d, new Map(), AtriumRules.defaults());
+    const drc = WaffleRules.drc(d, new Map(), WaffleRules.defaults());
     assert.ok(drc.violations.some(v => v.type === "clearance" && [v.id, v.otherId].includes("td") && [v.id, v.otherId].includes("v")), "DRC checks the filled area");
     assert.ok(drc.violations.some(v => v.type === "short"), "the short is reported");
-    assert.equal(AtriumConnectivity.inspect(d, new Map()).shorts.length, 1, "connectivity treats the teardrop as filled area");
+    assert.equal(WaffleConnectivity.inspect(d, new Map()).shorts.length, 1, "connectivity treats the teardrop as filled area");
   }
   // A filled copper graphic near another net: clearance measured to the real outline.
   const d = A.sheet("pcb", "g"); d.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
   d.items.push({id: "g", kind: "graphic", points: [[2, 2], [8, 2], [8, 3], [3, 3], [3, 8], [2, 8]], closed: true, fill: true, width: 0, layer: "Top", net: "A"},
     {id: "tb", kind: "track", points: [[3.1, 3.1], [3.1, 7]], width: .1, layer: "Top", net: "B"}, {id: "tc", kind: "track", points: [[5, 5], [7, 5]], width: .1, layer: "Top", net: "C"});
-  const v = AtriumRules.drc(d, new Map(), AtriumRules.defaults()).violations.filter(x => x.type === "clearance");
+  const v = WaffleRules.drc(d, new Map(), WaffleRules.defaults()).violations.filter(x => x.type === "clearance");
   assert.ok(v.some(x => [x.id, x.otherId].includes("tb")), "a track 0.05 mm from an L-shaped fill is flagged");
   assert.ok(!v.some(x => [x.id, x.otherId].includes("tc")), "the concave notch of the fill is not copper");
 }
@@ -338,14 +343,14 @@ const tdBoard = (R, w) => {
     }
   }
   T.apply(d, p);
-  const ids = new Set(p.add.map(i => i.id)), drc = AtriumRules.drc(d, defs, d.rules || AtriumRules.defaults(), {types: ["clearance"]});
+  const ids = new Set(p.add.map(i => i.id)), drc = WaffleRules.drc(d, defs, d.rules || WaffleRules.defaults(), {types: ["clearance"]});
   const drcBad = drc.violations.filter(v => ids.has(v.id) || ids.has(v.otherId)).length;
   console.log("dense routed board: " + p.add.length + " teardrops, " + bad + " violations (autorouter.cjs copperOf, exact), " + drcBad + " DRC violations");
   assert.ok(p.add.length > 300); assert.equal(bad, 0); assert.equal(drcBad, 0);
 }
 // 2. A mirrored definition never goes stale: settle regenerates it under the same id.
 {
-  const proj = AtriumParts.example(), d = board(proj), defs = defsOf(proj);
+  const proj = WaffleParts.example(), d = board(proj), defs = defsOf(proj);
   const [r1, r2] = d.items.filter(i => i.kind === "part" && /^R[12]$/.test(i.ref));
   assert.equal(r1.def, r2.def, "R1 and R2 share a definition");
   E.flip(d, proj, [r1.id]);
@@ -371,7 +376,7 @@ const tdBoard = (R, w) => {
 // 3. L during a drag with drag re-route: the session restarts on the flipped pads; no
 // track lands on another pin, and nothing shorts that the plain move and flip do not.
 {
-  const S = AtriumEditSelection, R = AtriumRouter;
+  const S = WaffleEditSelection, R = WaffleRouter;
   const header = () => {
     const d = A.sheet("pcb", "B"); d.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
     const proj = A.project("t", []); proj.documents = [d];
@@ -382,7 +387,7 @@ const tdBoard = (R, w) => {
       {id: "tb", kind: "track", points: [[21.27, 15], [30, 15]], width: .25, layer: "Top", net: "B"});
     return {proj, d, ref: "J1"};
   };
-  const example = () => { const proj = AtriumParts.example(); return {proj, d: board(proj), ref: "U1"}; };
+  const example = () => { const proj = WaffleParts.example(); return {proj, d: board(proj), ref: "U1"}; };
   const dragFlip = (make, delta, flip) => {
     const {proj, d, ref} = make(); let defs = defsOf(proj);
     const u = d.items.find(i => i.ref === ref);
@@ -394,7 +399,7 @@ const tdBoard = (R, w) => {
       sess.restart(d, defs);
       tr.apply(...delta); sess.move(delta); R.apply(d, sess.commit());
     }
-    const all = defsOf(proj), c = AtriumConnectivity.inspect(d, all);
+    const all = defsOf(proj), c = WaffleConnectivity.inspect(d, all);
     const pads = all.get(u.def).footprint.pads.map(p => ({at: A.world([p.x, p.y], u), net: u.pinNets?.[p.number]}));
     const wrong = d.items.filter(i => i.kind === "track").flatMap(t => [t.points[0], t.points.at(-1)].filter(q => pads.some(p => Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) < 1e-3 && p.net !== t.net)));
     return {shorts: c.shorts.length, airwires: c.airwires.length, wrong: wrong.length};
@@ -432,16 +437,16 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   assert.equal(p.add.length, 1, "a track end 0.3 mm from the via centre gets a teardrop " + end);
   assert.ok(p.add[0].points.every(q => Math.hypot(q[0] - 10, q[1] - 10) <= .5 + 1e-6 || q[0] < 10 - 1e-9), "the flanks start inside the land");
   T.apply(d, p);
-  assert.deepEqual(AtriumRules.staleTeardrops(d, new Map()), [], "the teardrop is current");
+  assert.deepEqual(WaffleRules.staleTeardrops(d, new Map()), [], "the teardrop is current");
 }
 // 5. Teardrop lifecycle: stale teardrops are found, flagged by DRC and removed by settle.
 {
   const fresh = () => {
-    const proj = AtriumParts.example(), d = board(proj), defs = defsOf(proj);
+    const proj = WaffleParts.example(), d = board(proj), defs = defsOf(proj);
     T.apply(d, T.plan(d, defs, {}));
     return {proj, d, defs, n: d.items.filter(T.isTeardrop).length};
   };
-  { const {proj, d, n} = fresh(); assert.ok(n > 10); assert.deepEqual(AtriumRules.staleTeardrops(d, defsOf(proj)), [], "fresh teardrops are not stale"); assert.deepEqual(E.settle(d, proj).teardrops, []); }
+  { const {proj, d, n} = fresh(); assert.ok(n > 10); assert.deepEqual(WaffleRules.staleTeardrops(d, defsOf(proj)), [], "fresh teardrops are not stale"); assert.deepEqual(E.settle(d, proj).teardrops, []); }
   { // Delete a track: its teardrops go with it.
     const {proj, d, n} = fresh(), td = d.items.find(T.isTeardrop), track = td.teardropTrack;
     d.items = d.items.filter(i => i.id !== track);
@@ -452,25 +457,25 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   { // Move a part: its teardrops are stale.
     const {proj, d} = fresh(), part = d.items.find(i => i.kind === "part" && d.items.some(t => T.isTeardrop(t) && String(t.teardropAnchor).startsWith(i.id + ":")));
     part.x += 3;
-    const stale = AtriumRules.staleTeardrops(d, defsOf(proj));
+    const stale = WaffleRules.staleTeardrops(d, defsOf(proj));
     assert.ok(stale.length && stale.every(s => /moved|track/.test(s.reason)));
     // DRC reports stale teardrops (a locked one survives settle and stays flagged).
     const lockedId = stale[0].id; d.items.find(i => i.id === lockedId).locked = true;
     E.settle(d, proj);
-    assert.deepEqual(d.items.filter(i => T.isTeardrop(i) && AtriumRules.staleTeardrops(d, defsOf(proj)).some(s => s.id === i.id)).map(i => i.id), [lockedId]);
-    const drc = AtriumRules.drc(d, defsOf(proj), AtriumRules.defaults());
+    assert.deepEqual(d.items.filter(i => T.isTeardrop(i) && WaffleRules.staleTeardrops(d, defsOf(proj)).some(s => s.id === i.id)).map(i => i.id), [lockedId]);
+    const drc = WaffleRules.drc(d, defsOf(proj), WaffleRules.defaults());
     assert.ok(drc.violations.some(v => v.id === lockedId && v.stale), "DRC flags the stale teardrop");
   }
   { // Net and layer changes on tracks leave no teardrop on the old net (no short through it).
     const {proj, d} = fresh(), tracks = d.items.filter(i => i.kind === "track" && i.net === "VIN").map(i => i.id);
     E.applyField(d, proj, tracks, "net", "RENAMED"); E.settle(d, proj);
-    const shorts = AtriumConnectivity.inspect(d, defsOf(proj)).shorts;
+    const shorts = WaffleConnectivity.inspect(d, defsOf(proj)).shorts;
     const bare = {...d, items: d.items.filter(i => !T.isTeardrop(i))};
-    assert.deepEqual(shorts.map(x => x.nets), AtriumConnectivity.inspect(bare, defsOf(proj)).shorts.map(x => x.nets), "no extra short through a teardrop left on the old net");
+    assert.deepEqual(shorts.map(x => x.nets), WaffleConnectivity.inspect(bare, defsOf(proj)).shorts.map(x => x.nets), "no extra short through a teardrop left on the old net");
     assert.ok(!d.items.some(i => T.isTeardrop(i) && i.net === "VIN" && tracks.includes(i.teardropTrack)));
     const top = d.items.filter(i => i.kind === "track" && i.layer === "Top").map(i => i.id);
     E.applyField(d, proj, top, "layer", "Bottom"); E.settle(d, proj);
-    assert.deepEqual(AtriumRules.staleTeardrops(d, defsOf(proj)), []);
+    assert.deepEqual(WaffleRules.staleTeardrops(d, defsOf(proj)), []);
   }
   { // Flipping a part removes its top-side teardrops.
     const {proj, d} = fresh(), part = d.items.find(i => i.ref === "U1");
@@ -480,7 +485,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
 }
 // 6. Unions keep fence, logo and teardrop groups.
 {
-  const d = A.sheet("pcb", "u"), VF = AtriumViaFence;
+  const d = A.sheet("pcb", "u"), VF = WaffleViaFence;
   d.items.push({id: "f1", kind: "via", x: 1, y: 1, diameter: .5, drill: .25, net: "GND", groupId: "fence:F"},
     {id: "f2", kind: "via", x: 2, y: 1, diameter: .5, drill: .25, net: "GND", groupId: "fence:F"},
     {id: "a", kind: "track", points: [[0, 0], [1, 0]], width: .2, layer: "Top", net: "A"},
@@ -507,12 +512,12 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
 // 7, 8. Locks: align plans report locked movers (the editor asks first); teardrop and via
 // fence regeneration keep locked members.
 {
-  const proj = AtriumParts.example(), d = board(proj), defs = defsOf(proj);
+  const proj = WaffleParts.example(), d = board(proj), defs = defsOf(proj);
   const parts = d.items.filter(i => i.kind === "part").map(i => i.id);
   for (const p of d.items.filter(i => i.kind === "part")) p.locked = true;
-  const plan = AtriumGuides.align(d, defs, parts, "top");
+  const plan = WaffleGuides.align(d, defs, parts, "top");
   assert.ok(plan.moves.length > 0); assert.deepEqual(plan.locked.sort(), plan.moves.map(m => m.id).sort(), "every locked mover is reported");
-  assert.deepEqual(AtriumGuides.distribute(d, defs, parts, "x").locked.length > 0, true);
+  assert.deepEqual(WaffleGuides.distribute(d, defs, parts, "x").locked.length > 0, true);
   T.apply(d, T.plan(d, defs, {}));
   const td = d.items.find(T.isTeardrop); td.locked = true;
   const again = T.plan(d, defs, {});
@@ -521,7 +526,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   assert.ok(!T.removePlan(d).remove.includes(td.id));
   const vf = A.sheet("pcb", "vf"); vf.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
   vf.items.push({id: "s", kind: "track", points: [[2, 10], [18, 10]], width: .2, layer: "Top", net: "SIG"});
-  const VF = AtriumViaFence;
+  const VF = WaffleViaFence;
   VF.applyPlan(vf, VF.plan(vf, new Map(), {kind: "path", source: {trackIds: ["s"]}, params: {net: "GND"}}));
   const fenceVias = vf.items.filter(i => i.kind === "via" && VF.fenceOfItem(i));
   assert.ok(fenceVias.length > 4);
@@ -532,24 +537,24 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
 }
 // 9. Multi-edit checks the design rules and can clamp.
 {
-  const proj = AtriumParts.example(), d = board(proj);
+  const proj = WaffleParts.example(), d = board(proj);
   const tracks = d.items.filter(i => i.kind === "track").map(i => i.id), vias = d.items.filter(i => i.kind === "via");
   const w = E.ruleCheck(d, proj, tracks, "width", .01);
   assert.equal(new Set(w.issues.map(i => i.id)).size, tracks.length, "0.01 mm is below the Width rule for every track");
   E.applyField(d, proj, tracks, "width", .01, null, {values: w.values});
   assert.ok(d.items.filter(i => i.kind === "track").every(t => t.width >= .01 + 1e-9));
-  assert.equal(AtriumRules.drc(d, defsOf(proj), AtriumRules.defaults(), {types: ["width"]}).violations.length, 0, "clamped widths pass DRC");
+  assert.equal(WaffleRules.drc(d, defsOf(proj), WaffleRules.defaults(), {types: ["width"]}).violations.length, 0, "clamped widths pass DRC");
   assert.equal(E.ruleCheck(d, proj, tracks, "width", .25).issues.length, 0);
   for (const v of vias) { v.drill = .4; v.diameter = .8; }
   const ring = E.ruleCheck(d, proj, vias.map(v => v.id), "diameter", .41);
   assert.equal(ring.issues.length, vias.length, "a 5 µm annular ring is flagged");
   assert.ok(ring.issues.every(i => i.what === "Annular ring" || i.what === "Via diameter"));
   E.applyField(d, proj, vias.map(v => v.id), "diameter", .41, null, {values: ring.values});
-  assert.equal(AtriumRules.drc(d, defsOf(proj), AtriumRules.defaults(), {types: ["annularRing", "viaStyle"]}).violations.length, 0, "clamped vias pass DRC");
+  assert.equal(WaffleRules.drc(d, defsOf(proj), WaffleRules.defaults(), {types: ["annularRing", "viaStyle"]}).violations.length, 0, "clamped vias pass DRC");
 }
 // 10. A pasted union is still a union that Break Union breaks; teardrops follow their copy.
 {
-  const proj = AtriumParts.example(), d = board(proj), defs = defsOf(proj), S = AtriumEditSelection;
+  const proj = WaffleParts.example(), d = board(proj), defs = defsOf(proj), S = WaffleEditSelection;
   const t2 = d.items.filter(i => i.kind === "track").slice(0, 2).map(i => i.id);
   E.applyUnion(d, E.unionPlan(d, t2, "create"));
   const clip = S.capture(d, defs, new Set(t2)), ids = S.prepare(proj, d, clip, defs).commit([50, 50]);
@@ -559,7 +564,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   const d2 = tdBoard(1, .2); T.apply(d2, T.plan(d2, new Map(), {}));
   const proj2 = A.project("p", []); proj2.documents = [d2];
   const all = new Set(d2.items.map(i => i.id)), ids2 = S.prepare(proj2, d2, S.capture(d2, new Map(), all), new Map()).commit([30, 0]);
-  assert.deepEqual(AtriumRules.staleTeardrops(d2, new Map()), [], "pasted teardrops point at the pasted track and pad");
+  assert.deepEqual(WaffleRules.staleTeardrops(d2, new Map()), [], "pasted teardrops point at the pasted track and pad");
   assert.equal(ids2.length, 3);
 }
 // 11. Object snap: hidden layers and the selection filter.
@@ -578,7 +583,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   assert.equal(m.pads[0].layer, "Inner 3"); assert.deepEqual([m.pads[1].fromLayer, m.pads[1].toLayer], ["Bottom", "Inner 4"], "a Top→Inner 1 microvia becomes Bottom→Inner 4");
   const d = A.sheet("pcb", "i"); d.items.push({id: "x", kind: "via", x: 0, y: 0, fromLayer: "Top", toLayer: "Inner 4"});
   assert.equal(E.innerCount(d, new Map()), 4);
-  const proj = AtriumParts.example(), b = board(proj), snap = JSON.stringify(proj);
+  const proj = WaffleParts.example(), b = board(proj), snap = JSON.stringify(proj);
   const all = b.items.filter(i => i.kind === "part").map(i => i.id);
   E.flip(b, proj, all); E.flip(b, proj, all);
   for (const id of all) { E.flip(b, proj, [id]); E.flip(b, proj, [id]); }
@@ -594,5 +599,504 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     {id: "tt", kind: "track", points: [[0, 0], [-4, 0]], width: .15, layer: "Top", net: "A"});
   const add = T.plan(d, new Map(), {}).add;
   assert.deepEqual(add.map(i => i.layer), ["Top"], "no teardrop on Bottom for a Top→Inner 1 via");
+}
+// 19. Selection inspector on schematics uses SCH_LABELS (label, graphic, imageMarkup) and skips PCB layer fields.
+{
+  const {appFile} = require("../support/app-source-paths.cjs");
+  require(appFile("packages/pcb-editing/pcb-selection-inspector.js"));
+  const makeEl = (tag, text, cls) => {
+    const attrs = new Map(), children = [];
+    return {
+      tag, textContent: text ?? "", className: cls || "", children, dataset: {},
+      classList: {add: c => {}},
+      setAttribute: (k, v) => attrs.set(k, v), getAttribute: k => attrs.get(k),
+      append: (...nodes) => children.push(...nodes),
+      add: opt => children.push(opt)
+    };
+  };
+  const savedHost = globalThis.WaffleNavHost, savedCommon = globalThis.WaffleNavCommon, savedOption = globalThis.Option;
+  const sections = [];
+  globalThis.Option = function (text, value) { return {text, value}; };
+  globalThis.WaffleNavHost = {ui: {section: (panel, title) => { const s = makeEl("section", title); sections.push(title); panel.append(s); return s; }}};
+  globalThis.WaffleNavCommon = {appendSwitchRow: (p, l) => { const r = makeEl("div", l); p.append(r); return r; }, measure: input => input};
+  try {
+    const doc = A.sheet("schematic", "S");
+    doc.items.push(
+      {id: "l1", kind: "label", x: 0, y: 0, text: "A"}, {id: "l2", kind: "label", x: 5, y: 0, text: "B"},
+      {id: "g1", kind: "graphic", points: [[0, 0], [1, 0]]}, {id: "g2", kind: "graphic", points: [[0, 1], [1, 1]]},
+      {id: "m1", kind: "imageMarkup", imageId: "img", shape: "box", at: [1, 1], to: [2, 2], width: 1, colour: "#000000"},
+      {id: "m2", kind: "imageMarkup", imageId: "img", shape: "box", at: [3, 3], to: [4, 4], width: 1, colour: "#000000"}
+    );
+    let sel = [];
+    const insp = WafflePCBSelectionInspector.install({
+      pcb: () => false, doc: () => doc, selection: () => sel, defs: () => new Map(), project: () => ({documents: [doc], library: []}),
+      unit: () => "mm", layers: () => { throw Error("schematic inspector must not request PCB layers"); },
+      select() {}, edit() {}, inspect() {}, info() {}
+    }, {el: makeEl, button: (t, fn, c) => makeEl("button", t, c), isBottom: () => false, LABELS: {}, plural: n => n, guardLocked: () => true, changeSnap() {}});
+    sel = ["l1", "g1", "m1"];
+    const mixed = makeEl("div"), sec = makeEl("section");
+    insp.inspectMulti(mixed, sec);
+    const chipTexts = sec.children[0].children.map(c => c.textContent);
+    assert.deepEqual(chipTexts, ["Texts (1)", "Graphics (1)", "Image annotations (1)"]);
+    for (const [ids, want] of [[["l1", "l2"], "Texts · 2"], [["g1", "g2"], "Graphics · 2"], [["m1", "m2"], "Image annotations · 2"]]) {
+      sel = ids;
+      const panel = makeEl("div");
+      assert.equal(insp.inspectMulti(panel, makeEl("section")), true);
+      assert.equal(sections.at(-1), want);
+    }
+    assert.deepEqual(E.sharedFields(doc, ["g1", "g2"]).fields.map(f => f.key), ["width", "locked"], "schematic graphic multi-select omits PCB-only net/layer");
+    assert.equal(E.sharedFields(doc, ["l1", "l2"]).fields.find(f => f.key === "size").value, 2, "schematic label multi-select uses 2 mm default height");
+    assert.equal(E.kindOf({kind: "label", text: "Rev A"}, "schematic"), "text");
+    assert.equal(E.kindOf({kind: "textframe", text: "Plain"}, "schematic"), "text");
+    assert.equal(E.kindOf({kind: "textframe", text: "Calc", calculation: {source: "1+1"}}, "schematic"), "other");
+    assert.equal(E.kindOf({kind: "textframe", text: "Widget", widget: {type: "todo"}}, "schematic"), "other");
+    assert.equal(E.kindOf({kind: "textframe", text: "Sticky", sticky: {colour: "amber"}}, "schematic"), "other");
+    assert.equal(E.kindOf({kind: "textframe", text: "Ink", ink: {brush: "pen"}}, "schematic"), "other");
+  } finally {
+    globalThis.WaffleNavHost = savedHost; globalThis.WaffleNavCommon = savedCommon; globalThis.Option = savedOption;
+  }
+}
+// 20. Teardrops remember their settings and settle rebuilds them after an edit (last: it loads
+// the undo store and the native format, which other blocks run without).
+{
+  for (const m of ["undo-store", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const U = WaffleUndoStore, M = WaffleFormat2Model, STYLE = {style: "straight", length: 120, width: 80};
+  const make = () => {
+    const proj = A.project("rb", []), d = board(proj), defs = new Map();
+    d.outline = [[0, 0], [30, 0], [30, 30], [0, 30]];
+    d.items.push({id: "v1", kind: "via", x: 5, y: 5, diameter: 1, drill: .4, net: "A", layer: "Multi"},
+      {id: "t1", kind: "track", points: [[5, 5], [7, 5], [10, 5], [12, 5]], width: .2, layer: "Top", net: "A"},
+      {id: "p1", kind: "pad", x: 12, y: 5, w: 1.6, h: 1.6, layer: "Top", net: "A", shape: "round"},
+      {id: "t3", kind: "track", points: [[6, 12], [6, 5]], width: .2, layer: "Top", net: "A"});
+    T.apply(d, T.plan(d, defs, {...STYLE, tjunctions: true}));
+    const at = (track, anchor) => d.items.find(i => T.isTeardrop(i) && i.teardropTrack === track && String(i.teardropAnchor).startsWith(anchor));
+    return {proj, d, defs, at, item: id => d.items.find(i => i.id === id), drops: () => d.items.filter(T.isTeardrop)};
+  };
+  // What a fresh Add (same settings, no teardrops yet) makes for one track and anchor.
+  const fresh = (d, track, anchor) => { const c = {...d, items: A.clone(d.items.filter(i => !T.isTeardrop(i)))}; return T.plan(c, new Map(), {...STYLE, tjunctions: true}).add.find(i => i.teardropTrack === track && String(i.teardropAnchor).startsWith(anchor)); };
+  const same = (a, b, msg) => assert.deepEqual([a.points, a.layer, a.net, a.teardropAnchor, a.groupId, a.teardropStyle], [b.points, b.layer, b.net, b.teardropAnchor, b.groupId, b.teardropStyle], msg);
+  {
+    const {d, drops} = make();
+    assert.equal(drops().length, 3, "t1 at the via and the pad, t3 at its T junction on t1");
+    assert.ok(drops().every(i => JSON.stringify(i.teardropStyle) === JSON.stringify(STYLE)), "every teardrop stores the settings it was made with");
+    assert.deepEqual(T.plan(d, new Map(), {style: "line"}).add[0].teardropStyle.style, "straight", "the MCP style name line means straight");
+    assert.equal(T.plan(d, new Map(), {clearance: false}).add[0].teardropStyle.clearance, false, "an unchecked clearance is remembered");
+  }
+  { // Move the track next to its pad end: rebuilt there, same id and settings; a second settle changes nothing.
+    const {proj, d, at, item} = make(), old = at("t1", "p1"), others = at("t1", "v1");
+    item("t1").points[2] = [10.2, 5.4];
+    const r = E.settle(d, proj);
+    assert.deepEqual(r.rebuilt, [old.id], "the pad-end teardrop is rebuilt"); assert.deepEqual(r.teardrops, [old.id]);
+    const now = at("t1", "p1");
+    assert.ok(now !== old && now.id === old.id && JSON.stringify(now.points) !== JSON.stringify(old.points), "a new outline under the same id");
+    same(now, fresh(d, "t1", "p1"), "the rebuilt teardrop equals a fresh one with the stored settings");
+    assert.equal(at("t1", "v1"), others, "the current teardrop at the other end is untouched");
+    assert.deepEqual(WaffleRules.staleTeardrops(d, new Map()), []);
+    const snap = JSON.stringify(d.items), again = E.settle(d, proj);
+    assert.deepEqual([again.teardrops, again.rebuilt, JSON.stringify(d.items)], [[], [], snap], "settling again is a no-op");
+  }
+  { // Move a via with the track end on it: its teardrop follows; the junction teardrop on t1 is gone.
+    const {proj, d, at, item} = make(), via = at("t1", "v1"), pad = at("t1", "p1"), tj = at("t3", "t1@");
+    item("v1").y = 6; item("t1").points[0] = [5, 6];
+    const r = E.settle(d, proj);
+    assert.deepEqual(r.rebuilt, [via.id]); assert.equal(at("t1", "p1"), pad, "the pad end's segment did not move");
+    assert.ok(!d.items.some(i => i.id === tj.id), "t3 no longer ends on t1: its junction teardrop is removed");
+    same(at("t1", "v1"), fresh(d, "t1", "v1"), "rebuilt at the moved via");
+    assert.equal(r.teardrops.length - r.rebuilt.length, 1, "one removed, one rebuilt");
+  }
+  { // Slide a T junction along its track: rebuilt at the new junction.
+    const {proj, d, at, item} = make(), tj = at("t3", "t1@");
+    item("t3").points = [[6.5, 12], [6.5, 5]];
+    E.settle(d, proj);
+    const now = at("t3", "t1@");
+    assert.equal(now.id, tj.id); assert.equal(now.teardropAnchor, "t1@6.5,5"); same(now, fresh(d, "t3", "t1@"));
+  }
+  { // Delete the track: its teardrops go and nothing is added.
+    const {proj, d, drops} = make();
+    d.items = d.items.filter(i => i.id !== "t1");
+    const r = E.settle(d, proj);
+    assert.deepEqual(r.rebuilt, []); assert.equal(r.teardrops.length, 3);
+    assert.equal(drops().length, 0, "no teardrop is left on or at t1");
+  }
+  { // Net change: removed, not rebuilt on either net.
+    const {proj, d, item, drops} = make();
+    item("t1").net = "B";
+    const r = E.settle(d, proj);
+    assert.deepEqual(r.rebuilt, []);
+    assert.ok(!drops().some(i => i.teardropTrack === "t1" || String(i.teardropAnchor).startsWith("t1@")));
+  }
+  { // A teardrop made before the settings were stored is only removed; a locked one is left alone.
+    const {proj, d, at, item} = make(), legacy = at("t1", "p1"), locked = at("t1", "v1"), lockedPoints = A.clone(locked.points);
+    delete legacy.teardropStyle; locked.locked = true;
+    item("t1").points[2] = [10.2, 5.4]; item("v1").x = 5.1; item("t1").points[0] = [5.1, 5];
+    const r = E.settle(d, proj);
+    assert.deepEqual(r.rebuilt, []); assert.ok(!at("t1", "p1"), "a legacy teardrop is removed, not guessed");
+    assert.equal(at("t1", "v1"), locked); assert.deepEqual(locked.points, lockedPoints, "the locked teardrop is untouched");
+  }
+  { // Copper of another net where the rebuilt teardrop would go: it is skipped, so the stale one is just removed.
+    const {proj, d, at, item} = make(), old = at("t1", "p1");
+    d.items.push({id: "x", kind: "via", x: 10.994, y: 4.882, diameter: .2, drill: .1, net: "C", layer: "Multi"});
+    item("p1").y = 6; item("t1").points[3] = [12, 6];
+    assert.equal(fresh(d, "t1", "p1"), undefined, "Add would skip it too");
+    const r = E.settle(d, proj);
+    assert.ok(r.teardrops.includes(old.id) && !r.rebuilt.includes(old.id) && !d.items.some(i => i.id === old.id), "no teardrop that breaks clearance");
+  }
+  { // Rebuilding reads only the objects near the new shapes, yet decides exactly as a board-wide
+    // Add would: track ends off the anchor centre, rotated pads and parts, padstack lands, other-net
+    // vias, padstack pads and holes placed just inside and just outside the clearance band, and on
+    // odd boards a rule set whose via and hole cells are wider than the base clearance.
+    let seed = 11, rebuilt = 0, lost = 0;
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, key = i => i.teardropTrack + "|" + i.teardropAnchor;
+    const fz = {id: "fz", name: "fz", footprint: {shapes: [], pads: [
+      {number: "1", x: -1.2, y: 0, w: 1.1, h: 1.5, angle: 30, shape: "rect", layer: "Top"},
+      {number: "2", x: 1.4, y: .3, w: 1.6, h: 1.4, shape: "roundrect", layer: "Top"},
+      {number: "3", x: 0, y: 2, w: .7, h: .7, drill: .3, shape: "round", stackMode: "tmb", padStack: {Top: {w: 2.2, h: 2.2}}}]}};
+    const cells = WaffleRules.create(); cells.list.find(r => r.type === "clearance").objects = {"track-via": .4, "track-hole": .5, "track-th": .35}; WaffleRules.validate(cells);
+    for (let b = 0; b < 16; b++) {
+      const proj = A.project("f", [fz]), d = board(proj), defs = new Map([[fz.id, fz]]), wide = b % 2 === 1;
+      d.outline = [[-1, -1], [41, -1], [41, 41], [-1, 41]];
+      if (wide) WaffleRules.store(d, proj, A.clone(cells));
+      const chains = [];
+      for (let k = 0; k < 14; k++) {
+        const x = 3 + rnd() * 34, y = 3 + rnd() * 34, R = .5 + rnd() * 1.2, net = "N" + k, kind = Math.floor(rnd() * 4);
+        const a = kind === 0 ? {id: "a" + k, kind: "via", x, y, diameter: 2 * R, drill: R * .6, net}
+          : kind === 1 ? {id: "a" + k, kind: "pad", x, y, w: 2 * R, h: 1.6 * R, angle: Math.round(rnd() * 90), shape: "rect", layer: "Top", net}
+          : kind === 2 ? {id: "a" + k, kind: "pad", x, y, w: 1.4 * R, h: 1.4 * R, shape: "round", layer: "Top", net, stackMode: "tmb", padStack: {Top: {w: 2 * R, h: 2 * R}}}
+          : {id: "a" + k, kind: "part", def: "fz", x, y, angle: Math.round(rnd() * 360), ref: "U" + k, value: "", pinNets: {1: net, 2: net, 3: net}};
+        const centre = () => a.kind === "part" ? A.world([fz.footprint.pads[1].x, fz.footprint.pads[1].y], a) : [a.x, a.y];
+        const r0 = a.kind === "part" ? .6 : Math.min(a.w || a.diameter, a.h || a.diameter) / 2, off = [(rnd() - .5) * r0, (rnd() - .5) * r0];
+        const ang = rnd() * Math.PI * 2, L = 2 + rnd() * 4, c = centre(), s = [c[0] + off[0], c[1] + off[1]];
+        const t = {id: "t" + k, kind: "track", points: [s, [s[0] + Math.cos(ang) * L, s[1] + Math.sin(ang) * L]], width: .1 + rnd() * .3, layer: "Top", net};
+        d.items.push(a, t); chains.push({a, t, centre, off});
+      }
+      for (let k = 0; k < 120; k++) d.items.push({id: "o" + k, kind: "via", x: rnd() * 40, y: rnd() * 40, diameter: .2 + rnd() * .3, drill: .1, net: "X" + (k % 9)});
+      const o = {style: rnd() < .5 ? "curved" : "straight", length: Math.round(100 + rnd() * 100), width: Math.round(60 + rnd() * 30), tjunctions: true};
+      T.apply(d, T.plan(d, defs, {...o, project: proj}));
+      const made = new Set(d.items.filter(T.isTeardrop).map(key));
+      // The edit: every chain moves; parts also turn, and their track follows the pad, still off centre.
+      for (const {a, t, centre, off} of chains) {
+        const dx = (rnd() - .5) * 2, dy = (rnd() - .5) * 2, old = t.points[0];
+        if (a.kind === "part") a.angle = (a.angle + 20) % 360;
+        a.x += dx; a.y += dy;
+        const c = centre(), s = a.kind === "part" ? [c[0] + off[0], c[1] + off[1]] : [old[0] + dx, old[1] + dy];
+        t.points = [s, [t.points[1][0] + s[0] - old[0], t.points[1][1] + s[1] - old[1]]];
+      }
+      // Other-net copper at the edge of the clearance band of where each teardrop will go.
+      const shapes = T.plan({...d, items: d.items.filter(i => !T.isTeardrop(i))}, defs, {...o, clearance: false}).add;
+      shapes.forEach((s, k) => {
+        const v = s.points[Math.floor(rnd() * s.points.length)], m = s.points.reduce((a, q) => [a[0] + q[0] / s.points.length, a[1] + q[1] / s.points.length], [0, 0]);
+        const n = Math.hypot(v[0] - m[0], v[1] - m[1]) || 1, u = [(v[0] - m[0]) / n, (v[1] - m[1]) / n], edge = rnd() < .5 ? -.03 : .03, which = k % 3;
+        const gap = which === 2 ? (wide ? .5 : 0) : wide && which === 0 ? .4 : wide ? .35 : .2;
+        const put = (r, item) => d.items.push({...item, id: "b" + k, x: v[0] + u[0] * (gap + r + edge), y: v[1] + u[1] * (gap + r + edge)});
+        if (which === 0) put(.15, {kind: "via", diameter: .3, drill: .15, net: "Y"});
+        else if (which === 1) put(1, {kind: "pad", w: .4, h: .4, drill: .2, shape: "round", net: "Y", stackMode: "tmb", padStack: {Top: {w: 2, h: 2}}});
+        else if (wide) put(.3, {kind: "pad", w: .6, h: .6, drill: .6, plated: false, shape: "round", net: ""});
+      });
+      E.settle(d, proj, defs);
+      const want = T.plan({...d, items: d.items.filter(i => !T.isTeardrop(i))}, defs, {...o, project: proj}).add.filter(i => made.has(key(i)));
+      const got = d.items.filter(T.isTeardrop);
+      assert.deepEqual(got.map(i => key(i) + JSON.stringify(i.points)).sort(), want.map(i => key(i) + JSON.stringify(i.points)).sort(), "board " + b);
+      rebuilt += got.length; lost += made.size - got.length;
+    }
+    assert.ok(rebuilt > 30 && lost > 30, rebuilt + " rebuilt, " + lost + " not (clearance band or the end left its anchor)");
+  }
+  { // The reviewer's cases: a track end near the back of a big pad (the shape reaches past the end's
+    // own radius), and an other-net pad whose Top padstack land is far larger than its nominal size.
+    for (const [first, then, x] of [[[0, -1.4], [-1.4, 0], {id: "vx", kind: "via", x: 3.9, y: .45, diameter: .15, drill: .08, net: "B", layer: "Multi"}],
+      [[0, 0], [0, 0], {id: "pB", kind: "pad", x: 2, y: 5.6, w: .8, h: .8, drill: .4, shape: "rect", layer: "Multi", net: "B", stackMode: "tmb", padStack: {Top: {w: 9.6, h: 9.6}}}]]) {
+      const proj = A.project("p", []), d = board(proj); d.outline = [[-20, -20], [40, -20], [40, 40], [-20, 40]];
+      d.items.push({id: "p1", kind: "pad", x: 0, y: 0, w: 3, h: 3, shape: "round", layer: "Top", net: "A"}, {id: "t1", kind: "track", points: [first, [0, 10]], width: .2, layer: "Top", net: "A"});
+      T.apply(d, T.plan(d, new Map(), {style: "straight"}));
+      d.items.push(x); d.items.find(i => i.id === "t1").points = [then, [10, 0]];
+      assert.equal(T.plan({...d, items: d.items.filter(i => !T.isTeardrop(i))}, new Map(), {style: "straight"}).add.length, 0, "a board-wide Add skips it");
+      const r = E.settle(d, proj);
+      assert.deepEqual([r.teardrops.length, r.rebuilt.length], [1, 0], x.id + ": removed, not rebuilt into the other net's clearance");
+    }
+  }
+  { // A track whose both ends meet one junction track: moving one end rebuilds that end only, under its id.
+    const proj = A.project("u", []), d = board(proj); d.outline = [[-5, -5], [30, -5], [30, 20], [-5, 20]];
+    d.items.push({id: "bus", kind: "track", points: [[0, 0], [20, 0]], width: .5, layer: "Top", net: "A"},
+      {id: "u", kind: "track", points: [[4, 0], [4, 5], [12, 5], [12, 0]], width: .2, layer: "Top", net: "A"});
+    T.apply(d, T.plan(d, new Map(), {tjunctions: true}));
+    const at = a => d.items.find(i => i.teardropAnchor === a), keep = at("bus@4,0"), moved = at("bus@12,0"), u = d.items.find(i => i.id === "u");
+    u.points[2] = [14, 5]; u.points[3] = [14, 0];
+    const r = E.settle(d, proj);
+    assert.deepEqual(r.rebuilt, [moved.id]); assert.equal(at("bus@4,0"), keep, "the untouched end keeps its teardrop");
+    assert.equal(at("bus@14,0")?.id, moved.id, "the moved end's teardrop is rebuilt there with its id");
+    assert.equal(d.items.filter(T.isTeardrop).length, 2);
+  }
+  { // A rebuilt teardrop keeps the fields plan does not set (its union, a name).
+    const {proj, d, at, item} = make(), old = at("t1", "p1");
+    E.applyUnion(d, E.unionPlan(d, ["p1", "t1", old.id], "create")); old.name = "TD";
+    const union = old.unionId;
+    item("t1").points[2] = [10.2, 5.4]; E.settle(d, proj);
+    const now = at("t1", "p1");
+    assert.ok(now !== old && union && now.unionId === union && now.name === "TD", "union and name survive the rebuild");
+  }
+  { // Without the clearance checker nothing checked is rebuilt (removed instead); unchecked ones still are.
+    const {proj, d, at, item} = make(), old = at("t1", "p1"), router = globalThis.WaffleRouter;
+    globalThis.WaffleRouter = undefined;
+    try {
+      item("t1").points[2] = [10.2, 5.4];
+      assert.deepEqual(E.settle(d, proj).rebuilt, [], "never added unchecked");
+      assert.ok(!d.items.some(i => i.id === old.id));
+      const c = make(); c.at("t1", "p1").teardropStyle.clearance = false; c.item("t1").points[2] = [10.2, 5.4];
+      assert.equal(E.settle(c.d, c.proj).rebuilt.length, 1, "a teardrop made with clearance off comes back");
+    } finally { globalThis.WaffleRouter = router; }
+  }
+  { // A true circular arc track gets no teardrop from Add (its shape would follow the chord, off the
+    // copper), so editing one never rebuilds a wrong shape: the old teardrop is removed cleanly.
+    const proj = A.project("arc", []), d = board(proj); d.outline = [[-20, -20], [20, -20], [20, 20], [-20, 20]];
+    const arc = {kind: "arc", c: [0, 0], r: 5, start: 0, end: 90, ccw: true};
+    d.items.push({id: "p", kind: "pad", x: 5, y: 0, w: 2, h: 2, shape: "round", layer: "Top", net: "A"}, {id: "t", kind: "track", points: [[5, 0], [0, -5]], arc, width: .2, layer: "Top", net: "A"});
+    assert.ok(A.pathArc(d.items[1]));
+    assert.equal(T.plan(d, new Map(), {}).add.length, 0, "no teardrop along the chord of an arc");
+    // One made before (or by hand) on the arc goes stale when the arc moves: removed, nothing added.
+    const legacyArc = T.plan({...d, items: [d.items[0], {...d.items[1], arc: undefined}]}, new Map(), {}).add[0];
+    d.items.push(legacyArc);
+    d.items[1].points = [[5, 0], [0, -5]].map(q => [q[0] + .2, q[1]]); d.items[1].arc = {...arc, c: [.2, 0]}; d.items[0].x += .2;
+    const r = E.settle(d, proj);
+    assert.deepEqual([r.teardrops, r.rebuilt], [[legacyArc.id], []]);
+  }
+  { // Headless rotate settles like the canvas: a part turned under a track end rebuilds the teardrop.
+    const fp = {id: "q", name: "q", footprint: {shapes: [], pads: [{number: "1", x: 0, y: .7, w: 2, h: 2, shape: "round", layer: "Top"}]}};
+    const proj = A.project("h", [fp]), d = board(proj); d.outline = [[-20, -20], [40, -20], [40, 40], [-20, 40]];
+    d.items.push({id: "U1", kind: "part", def: "q", x: 10, y: 10, ref: "U1", value: "", pinNets: {1: "A"}}, {id: "t", kind: "track", points: [[10, 10], [10, 18]], width: .2, layer: "Top", net: "A"});
+    T.apply(d, T.plan(d, new Map([[fp.id, fp]]), {}));
+    const old = d.items.find(T.isTeardrop), before = JSON.stringify(old.points);
+    WaffleCommandsHeadless.run(proj, "rotate", {document_id: d.id, ids: ["U1"]});
+    const now = d.items.find(T.isTeardrop);
+    assert.ok(now && now.id === old.id && JSON.stringify(now.points) !== before, "rebuilt under the same id");
+    assert.deepEqual(WaffleRules.staleTeardrops(d, new Map([[fp.id, fp]])), []);
+  }
+  { // Undo gives back the original teardrop's exact points and redo the rebuilt ones, in one step.
+    const {proj, d, at, item} = make(), old = at("t1", "p1"), before = A.clone(old.points);
+    const history = [], future = [], mark = U.mark(proj);
+    U.duringEdit(() => { item("t1").points[2] = [10.2, 5.4]; E.settle(d, proj); });
+    U.record(proj, {doc: d, items: [item("t1")]}); U.checkpoint(history, future, mark);
+    const rebuiltPoints = A.clone(at("t1", "p1").points);
+    assert.equal(history.length, 1, "one undo step for the edit and the rebuild");
+    assert.deepEqual(rebuiltPoints, fresh(d, "t1", "p1").points, "the rebuilt shape sits at the moved end");
+    assert.notDeepEqual(rebuiltPoints, before);
+    U.jump(history, future, U.mark(proj), -1);
+    assert.deepEqual([at("t1", "p1").id, at("t1", "p1").points, item("t1").points[2]], [old.id, before, [10, 5]], "undo restores the track and the original teardrop");
+    U.jump(history, future, U.mark(proj), 1);
+    assert.deepEqual([at("t1", "p1").id, at("t1", "p1").points, item("t1").points[2]], [old.id, rebuiltPoints, [10.2, 5.4]], "redo brings back the rebuilt one");
+    U.reset();
+  }
+  { // The native format keeps the settings, and a reopened board rebuilds the same way.
+    const {proj, d} = make();
+    const reopened = M.document(M.parse(WaffleFormat2.serialize(M.createDocument(d))));
+    assert.deepEqual(reopened.items.filter(T.isTeardrop).map(i => i.teardropStyle), d.items.filter(T.isTeardrop).map(i => i.teardropStyle));
+    proj.documents[proj.documents.indexOf(d)] = reopened; assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
+    reopened.items.find(i => i.id === "t1").points[2] = [10.2, 5.4];
+    assert.equal(E.settle(reopened, proj).rebuilt.length, 1);
+    const bad = JSON.parse(JSON.stringify(proj)); bad.documents.find(x => x.id === reopened.id).items.find(T.isTeardrop).teardropStyle = {style: "curved", length: -1, width: 90};
+    assert.throws(() => A.validate(bad), /Invalid/, "teardropStyle is checked");
+  }
+}
+// ---------------------------------------------------------------- multi-select pad slots & plating, Find Similar
+{
+  const proj = A.project("Pad slots multi-edit"), d = board(proj), defs = defsOf(proj);
+  const p1 = {id: "p1", kind: "pad", x: 0, y: 0, w: 3, h: 1.6, shape: "oval", layer: "Multi", drill: .8, net: "GND"};
+  const p2 = {id: "p2", kind: "pad", x: 5, y: 0, w: 3, h: 1.6, shape: "oval", layer: "Multi", drill: .8, plated: false, net: "GND"};
+  const smd1 = {id: "s1", kind: "pad", x: 10, y: 0, w: 1.2, h: .8, shape: "rect", layer: "Top", net: "SIG"};
+  const smd2 = {id: "s2", kind: "pad", x: 12, y: 0, w: 1.2, h: .8, shape: "rect", layer: "Top", net: "SIG"};
+  d.items = [p1, p2, smd1, smd2];
+
+  // SMD-only selection hides slot and plated fields.
+  const smdFields = E.sharedFields(d, ["s1", "s2"]).fields.map(f => f.key);
+  assert.deepEqual(smdFields, ["net", "locked"]);
+
+  // Drilled pads expose slotLength and plated (mixed -> VARIES); slotAngle appears once any pad is slotted.
+  const thBefore = E.sharedFields(d, ["p1", "p2"]);
+  assert.equal(thBefore.fields.find(f => f.key === "plated").value, E.VARIES);
+  assert.equal(thBefore.fields.find(f => f.key === "slotLength").value, 0);
+  assert.equal(thBefore.fields.find(f => f.key === "slotAngle"), undefined);
+
+  // Applying plated and slotLength updates drilled pads cleanly; SMD pads in a mixed selection are untouched.
+  E.applyField(d, proj, ["p1", "p2", "s1"], "plated", false, defs);
+  assert.equal(p1.plated, false); assert.equal(p2.plated, false); assert.equal(smd1.plated, undefined);
+  E.applyField(d, proj, ["p1", "p2"], "plated", true, defs);
+  assert.equal(p1.plated, undefined); assert.equal(p2.plated, undefined);
+
+  E.applyField(d, proj, ["p1", "p2", "s1"], "slotLength", 2.2, defs);
+  assert.equal(p1.slotLength, 2.2); assert.equal(p2.slotLength, 2.2); assert.equal(smd1.slotLength, undefined);
+  const thSlotted = E.sharedFields(d, ["p1", "p2"]);
+  assert.equal(thSlotted.fields.find(f => f.key === "slotLength").value, 2.2);
+  assert.equal(thSlotted.fields.find(f => f.key === "slotAngle").value, 0);
+
+  E.applyField(d, proj, ["p1", "p2"], "slotAngle", -30, defs);
+  assert.equal(p1.slotAngle, 330); assert.equal(p2.slotAngle, 330);
+
+  // Find Similar sees slotLength, slotAngle, and plated on pads.
+  p2.plated = false; p2.slotAngle = 90;
+  const props = E.similarProps(d, defs, p1);
+  assert.equal(props.find(p => p.key === "slotLength").value, 2.2);
+  assert.equal(props.find(p => p.key === "slotAngle").value, 330);
+  assert.equal(props.find(p => p.key === "plated").value, true);
+  assert.deepEqual(E.findSimilar(d, defs, p1, {slotLength: "same"}).sort(), ["p1", "p2"]);
+  assert.deepEqual(E.findSimilar(d, defs, p1, {slotAngle: "same"}), ["p1"]);
+  assert.deepEqual(E.findSimilar(d, defs, p1, {plated: "same"}), ["p1"]);
+  assert.deepEqual(E.findSimilar(d, defs, p2, {plated: "same"}), ["p2"]);
+
+  // Mixed TH + SMD selection scopes drill-only fields to the pads they apply to (not falsely VARIES).
+  const mixedSmdTh = E.sharedFields(d, ["s1", "p1"]);
+  assert.equal(mixedSmdTh.fields.find(f => f.key === "plated").value, true, "plated reads from drilled pads only");
+  assert.equal(mixedSmdTh.fields.find(f => f.key === "slotLength").value, 2.2, "slotLength reads from drilled pads only");
+  assert.equal(mixedSmdTh.fields.find(f => f.key === "slotAngle").value, 330, "slotAngle reads from slotted pads only");
+  // Even when a round TH pad is included alongside a slotted TH pad, slotAngle reads from slotted pads only.
+  const pRound = {id: "p3", kind: "pad", x: 15, y: 0, w: 2, h: 2, shape: "round", layer: "Multi", drill: .8, plated: false};
+  d.items.push(pRound);
+  const mixedRoundSlot = E.sharedFields(d, ["s1", "p1", "p3"]);
+  assert.equal(mixedRoundSlot.fields.find(f => f.key === "plated").value, E.VARIES);
+  assert.equal(mixedRoundSlot.fields.find(f => f.key === "slotLength").value, E.VARIES);
+  assert.equal(mixedRoundSlot.fields.find(f => f.key === "slotAngle").value, 330, "slotAngle scoped to slotted pads");
+  d.items.pop();
+
+  // Resetting slotLength to 0 clears slotLength & slotAngle and keeps project valid.
+  E.applyField(d, proj, ["p1", "p2"], "slotLength", 0, defs);
+  assert.equal(p1.slotLength, undefined); assert.equal(p1.slotAngle, undefined);
+  assert.equal(p2.slotLength, undefined); assert.equal(p2.slotAngle, undefined);
+  assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
+}
+// ---------------------------------------------------------------- multi-select keepouts & restriction checkboxes
+{
+  const proj = A.project("Keepout multi-edit"), d = board(proj), defs = defsOf(proj);
+  const k1 = {id: "k1", kind: "graphic", layer: "Keepout", fill: true, closed: true, width: 0, points: [[0, 0], [3, 0], [3, 3], [0, 3]], keepoutRestrictions: 3}; // via | track
+  const k2 = {id: "k2", kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: [[5, 0], [8, 0], [8, 3], [5, 3]], keepoutRestrictions: 5}; // via | copper
+  const k3 = {id: "k3", kind: "track", layer: "Top", keepout: true, width: .3, points: [[0, 6], [6, 6]]}; // legacy track keepout, all 5 (undefined)
+  d.items = [k1, k2, k3];
+
+  // Pure-keepout filled graphic selection: no Net, no Width, Layer is keepout type (<varies>).
+  const filledInfo = E.sharedFields(d, ["k1", "k2"]);
+  assert.equal(filledInfo.keepout, true);
+  assert.deepEqual(filledInfo.fields.map(f => f.key), ["layer", "locked"], "pure filled keepouts omit Net and Width");
+  assert.equal(filledInfo.fields.find(f => f.key === "layer").type, "keepout");
+  assert.equal(filledInfo.fields.find(f => f.key === "layer").value, E.VARIES);
+
+  // Mixed graphic + legacy track keepout selection: still treated as pure-keepout, includes Width scoped to non-fill, omits Net.
+  const mixedKo = E.sharedFields(d, ["k1", "k3"]);
+  assert.equal(mixedKo.keepout, true);
+  assert.equal(mixedKo.kinds.size, 2);
+  assert.deepEqual(mixedKo.fields.map(f => f.key), ["layer", "width", "locked"]);
+  assert.equal(mixedKo.fields.find(f => f.key === "width").value, .3, "width scoped to non-fill keepouts");
+
+  // applyField Layer keeps item.keepout in sync when switching between "Keepout" and a copper layer.
+  E.applyField(d, proj, ["k1", "k2", "k3"], "layer", "Bottom", defs);
+  assert.deepEqual([k1.layer, k1.keepout, k2.layer, k2.keepout, k3.layer, k3.keepout], ["Bottom", true, "Bottom", true, "Bottom", true]);
+  E.applyField(d, proj, ["k1", "k2", "k3"], "layer", "Keepout", defs);
+  assert.deepEqual([k1.layer, k1.keepout, k2.layer, k2.keepout, k3.layer, k3.keepout], ["Keepout", undefined, "Keepout", undefined, "Keepout", undefined]);
+
+  // applyField Width updates non-fill keepout tracks without modifying filled keepout regions.
+  E.applyField(d, proj, ["k1", "k3"], "width", .45, defs);
+  assert.equal(k1.width, 0, "filled keepout keeps width 0");
+  assert.equal(k3.width, .45, "track keepout width updated");
+
+  // ruleCheck does not treat legacy kind:"track" keepouts as copper tracks.
+  assert.deepEqual(E.ruleCheck(d, proj, ["k3"], "width", .01).issues, []);
+
+  // Multi-select inspector: indeterminate states, per-bit non-destructive toggle in one edit, no Net, legacy track guarded in inspectItem.
+  const appFile = require("../support/app-source-paths.cjs").appFile;
+  require(appFile("nav-common.js"));
+  require(appFile("pcb-selection-inspector.js"));
+  class MiniEl {
+    constructor(tag, doc) {
+      this.tagName = tag.toUpperCase(); this.ownerDocument = doc; this.children = []; this.attrs = {}; this.dataset = {};
+      this.className = ""; this.textContent = ""; this.value = ""; this.type = ""; this.checked = false; this.indeterminate = false;
+      this.parentNode = null;
+      this.classList = {add: (...cs) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...cs])].join(" "); }};
+    }
+    append(...xs) { for (const x of xs) if (x) { x.parentNode = this; this.children.push(x); } }
+    add(opt) { this.children.push(opt); }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    all(pred) { const out = []; const w = n => { for (const c of n.children || []) { if (pred(c)) out.push(c); w(c); } }; w(this); return out; }
+  }
+  const savedDom = {document: globalThis.document, Option: globalThis.Option, WaffleNavHost: globalThis.WaffleNavHost};
+  try {
+    const docDom = {activeElement: null, createElement(tag) { return new MiniEl(tag, docDom); }};
+    globalThis.document = docDom;
+    globalThis.Option = function (text, value) { return {text, value: value ?? text}; };
+    globalThis.WaffleNavHost = {ui: {
+      section(p, title) { const s = docDom.createElement("section"); s.title = title; p.append(s); return s; },
+      row(p, k, v) { const r = docDom.createElement("div"); r.textContent = k + ":" + v; p.append(r); return r; },
+      field(p, label) { const i = docDom.createElement("input"); i.setAttribute("aria-label", label); p.append(i); return i; }
+    }};
+    let editCalls = 0, lastTouched = null, sel = new Set(["k1", "k2"]);
+    const inspector = WafflePCBSelectionInspector.install({
+      pcb: () => true, doc: () => d, project: () => proj, defs: () => defs, selection: () => sel,
+      layers: () => ["Top", "Bottom"], unit: () => "mm", inspect() {}, info() {}, len: v => v + "mm",
+      edit(fn, _l, touched) { editCalls++; lastTouched = touched; fn(); }
+    }, {
+      el: (t, txt, cls) => { const n = docDom.createElement(t); if (txt != null) n.textContent = txt; if (cls) n.className = cls; return n; },
+      button: (t, fn, cls) => { const b = docDom.createElement("button"); b.textContent = t; b.className = cls || ""; b.onclick = fn; return b; },
+      isBottom: () => false, LABELS: {graphic: "Graphics", track: "Tracks"}, plural: n => String(n), guardLocked: () => true, changeSnap() {}
+    });
+
+    // k1 = 3 (via|track), k2 = 5 (via|copper): via=checked, track=indeterminate, copper=indeterminate, smdPad=off, throughPad=off
+    const panel = docDom.createElement("div"), summary = docDom.createElement("section");
+    inspector.inspectMulti(panel, summary);
+    const boxes = Object.fromEntries(panel.all(n => n.tagName === "INPUT" && n.dataset.keepoutRestriction).map(n => [n.dataset.keepoutRestriction, n]));
+    assert.deepEqual([boxes.via.checked, boxes.via.indeterminate], [true, false]);
+    assert.deepEqual([boxes.track.checked, boxes.track.indeterminate], [false, true]);
+    assert.deepEqual([boxes.copper.checked, boxes.copper.indeterminate], [false, true]);
+    assert.deepEqual([boxes.smdPad.checked, boxes.smdPad.indeterminate], [false, false]);
+    assert.deepEqual([boxes.throughPad.checked, boxes.throughPad.indeterminate], [false, false]);
+    assert.equal(panel.all(n => n.getAttribute?.("aria-label") === "Net").length, 0, "Net field is hidden for pure-keepout multi-select");
+
+    // Toggle track ON -> k1 stays 3 (via|track), k2 becomes 7 (via|track|copper) without disturbing k2's copper bit!
+    boxes.track.checked = true; boxes.track.onchange();
+    assert.equal(editCalls, 1, "one ctx.edit for multi-select bit toggle");
+    assert.equal(lastTouched.length, 2);
+    assert.equal(k1.keepoutRestrictions, 3, "k1 preserved other bits");
+    assert.equal(k2.keepoutRestrictions, 7, "k2 gained track bit while preserving copper & via");
+
+    // Mixed graphic (k1=3) + legacy track (k3=undefined/31): toggle via OFF -> k1=2, k3=30 in one edit.
+    sel = new Set(["k1", "k3"]);
+    const panel2 = docDom.createElement("div");
+    inspector.inspectMulti(panel2, docDom.createElement("section"));
+    const boxes2 = Object.fromEntries(panel2.all(n => n.tagName === "INPUT" && n.dataset.keepoutRestriction).map(n => [n.dataset.keepoutRestriction, n]));
+    assert.deepEqual([boxes2.via.checked, boxes2.via.indeterminate], [true, false]);
+    assert.deepEqual([boxes2.smdPad.checked, boxes2.smdPad.indeterminate], [false, true]);
+    boxes2.via.checked = false; boxes2.via.onchange();
+    assert.equal(k1.keepoutRestrictions, 2);
+    assert.equal(k3.keepoutRestrictions, 30);
+
+    // Single-select inspectItem on legacy kind:"track" keepout does NOT render copper Net/Mask fields, DOES render Locked.
+    const singleSec = docDom.createElement("section");
+    let maskGroupRequested = false;
+    inspector.inspectItem(singleSec, k3, key => { if (key === "Mask expansion") maskGroupRequested = true; return singleSec; });
+    assert.equal(maskGroupRequested, false, "legacy track keepout does not open copper Mask expansion group");
+    assert.equal(singleSec.all(n => n.getAttribute?.("aria-label") === "Net").length, 0, "legacy track keepout has no Net field");
+    assert.equal(singleSec.all(n => n.getAttribute?.("aria-label") === "Locked").length, 1, "legacy track keepout keeps Locked switch");
+
+    // Multi-select cutout polygons: omit Net and include "Multi" in Layer choices.
+    const c1 = {id: "cut1", kind: "polygon", cutout: true, layer: "Top", closed: true, width: 0, points: [[0, 0], [4, 0], [4, 4], [0, 4]]};
+    const c2 = {id: "cut2", kind: "polygon", cutout: true, layer: "Multi", closed: true, width: 0, points: [[6, 0], [10, 0], [10, 4], [6, 4]]};
+    const p1 = {id: "pour1", kind: "polygon", layer: "Top", net: "GND", closed: true, width: 0, points: [[0, 6], [10, 6], [10, 10], [0, 10]]};
+    d.items.push(c1, c2, p1);
+    const cutInfo = E.sharedFields(d, ["cut1", "cut2"]);
+    assert.deepEqual(cutInfo.fields.map(f => f.key), ["layer", "locked"], "all-cutout polygon selection omits Net");
+    assert.equal(cutInfo.fields.find(f => f.key === "layer").type, "cutoutlayer");
+    sel = new Set(["cut1", "cut2"]);
+    const cutPanel = docDom.createElement("div");
+    inspector.inspectMulti(cutPanel, docDom.createElement("section"));
+    assert.equal(cutPanel.all(n => n.getAttribute?.("aria-label") === "Net").length, 0, "cutout multi-select hides Net");
+    const cutLayerSel = cutPanel.all(n => n.tagName === "SELECT" && n.getAttribute?.("aria-label") === "Layer")[0];
+    assert.ok(cutLayerSel, "cutout multi-select renders Layer select");
+    assert.ok(cutLayerSel.children.some(o => o.value === "Multi"), "cutout Layer choices include Multi");
+    E.applyField(d, proj, ["cut1", "cut2"], "layer", "Multi", defs);
+    assert.deepEqual([c1.layer, c2.layer], ["Multi", "Multi"]);
+    // Mixed pour + cutout selection keeps Net scoped to pours and does not pollute cutouts.
+    const mixPoly = E.sharedFields(d, ["cut1", "pour1"]);
+    assert.equal(mixPoly.fields.find(f => f.key === "net").value, "GND", "mixed pour+cutout Net reads pour net");
+    E.applyField(d, proj, ["cut1", "pour1"], "net", "VCC", defs);
+    assert.equal(p1.net, "VCC");
+    assert.equal(c1.net, undefined, "applyField net skips cutout polygons");
+  } finally {
+    for (const k of ["document", "Option", "WaffleNavHost"]) if (savedDom[k] === undefined) delete globalThis[k]; else globalThis[k] = savedDom[k];
+  }
+  assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
 }
 console.log("PASS pcb-edit");

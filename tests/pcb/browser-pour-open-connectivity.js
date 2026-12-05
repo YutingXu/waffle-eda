@@ -50,11 +50,11 @@ async function livePourBrowser(browser, cases = ["connectivity"]) {
 }
 
 async function checkConnectivity(page, test) {
-  await page.waitForFunction(() => globalThis.AtriumNavHost?.replaceProject);
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.replaceProject);
   const {project, doc} = stitchedBoard()(test.options);
   const pourNets = [...new Set(doc.items.filter(i => i.kind === "polygon").map(i => i.net))].sort();
   const opened = await page.evaluate(async ({json, nets}) => {
-    const h = AtriumNavHost, p = JSON.parse(json);
+    const h = WaffleNavHost, p = JSON.parse(json);
     // What the graph shows on every frame from the first one on (the canvas draw's own query):
     // the airwires on nets that have pours.
     const frames = globalThis.pourOpenFrames = [];
@@ -69,29 +69,29 @@ async function checkConnectivity(page, test) {
     };
     requestAnimationFrame(watch);
     await h.replaceProject(p, {force:true, dirty:true});
-    return {compiler:!!globalThis.AtriumDesignQuery};
+    return {compiler:!!globalThis.WaffleDesignQuery};
   }, {json:JSON.stringify(project), nets:pourNets});
   assert.equal(opened.compiler, false, "the scoped-rule compiler loads on demand, after the board opens");
-  await page.waitForFunction(() => AtriumNavHost.doc()?.kind === "pcb");
+  await page.waitForFunction(() => WaffleNavHost.doc()?.kind === "pcb");
 
   // Settled: the compiler loaded (as Design Rule Check or Query load it), no verification pending.
   const settled = () => page.waitForFunction(() => {
-    const h = AtriumNavHost, doc = h.doc(), P = globalThis.AtriumPolygonPour;
-    if (!P || !globalThis.AtriumDesignQuery || P.live.busy) return false;
+    const h = WaffleNavHost, doc = h.doc(), P = globalThis.WafflePolygonPour;
+    if (!P || !globalThis.WaffleDesignQuery || P.live.busy) return false;
     const defs = new Map(h.project().library.map(d => [d.id, d]));
     const shown = h.view().internals().airwireConnectivity(doc, defs);
     return !!shown && P.state(doc, defs) === "source";
   }, null, {timeout:20000});
-  await page.evaluate(() => AtriumLazy.need("AtriumDesignQuery"));
+  await page.evaluate(() => WaffleLazy.need("WaffleDesignQuery"));
   await settled();
   await page.evaluate(() => new Promise(r => setTimeout(r, 600)));
   await settled();
   const graph = () => page.evaluate(nets => {
-    const h = AtriumNavHost, doc = h.doc(), defs = new Map(h.project().library.map(d => [d.id, d]));
-    const shown = h.view().internals().airwireConnectivity(doc, defs), full = AtriumConnectivity.inspectFull(doc, defs);
-    const checked = AtriumConnectivity.inspect(doc, defs), missing = r => Object.fromEntries(nets.map(n => [n, r.nets.find(x => x.name === n)?.missing ?? 0]));
+    const h = WaffleNavHost, doc = h.doc(), defs = new Map(h.project().library.map(d => [d.id, d]));
+    const shown = h.view().internals().airwireConnectivity(doc, defs), full = WaffleConnectivity.inspectFull(doc, defs);
+    const checked = WaffleConnectivity.inspect(doc, defs), missing = r => Object.fromEntries(nets.map(n => [n, r.nets.find(x => x.name === n)?.missing ?? 0]));
     return {shown:shown?.airwires, full:full.airwires, missing:missing(checked), fullMissing:missing(full),
-      polygons:AtriumPolygonPour.stateOf(doc, defs).polygons, sources:doc.pcbDrawing.pours.map(r => r.source),
+      polygons:WafflePolygonPour.stateOf(doc, defs).polygons, sources:doc.pcbDrawing.pours.map(r => r.source),
       sourceFill:doc.pcbDrawing.sourceFill ?? null};
   }, pourNets);
   const after = await graph();
@@ -107,12 +107,12 @@ async function checkConnectivity(page, test) {
   assert.deepEqual(after.shown, after.full, test.name + ": the displayed graph is the full pass's");
 
   // A real break still shows, on its own net only.
-  await page.evaluate(cut => {const h = AtriumNavHost; h.edit(() => new Function("doc", cut)(h.doc()));},
+  await page.evaluate(cut => {const h = WaffleNavHost; h.edit(() => new Function("doc", cut)(h.doc()));},
     "(" + test.cut.toString() + ")(doc)");
   await page.waitForFunction(() => {
-    const h = AtriumNavHost, doc = h.doc(), P = AtriumPolygonPour, defs = new Map(h.project().library.map(d => [d.id, d]));
+    const h = WaffleNavHost, doc = h.doc(), P = WafflePolygonPour, defs = new Map(h.project().library.map(d => [d.id, d]));
     const shown = h.view().internals().airwireConnectivity(doc, defs);
-    return !P.live.busy && shown && JSON.stringify(shown.airwires) === JSON.stringify(AtriumConnectivity.inspectFull(doc, defs).airwires);
+    return !P.live.busy && shown && JSON.stringify(shown.airwires) === JSON.stringify(WaffleConnectivity.inspectFull(doc, defs).airwires);
   }, null, {timeout:20000});
   const broken = await graph(), byNet = {};
   for (const net of Object.keys(test.expect)) byNet[net] = broken.shown.filter(w => w.net === net).length;
@@ -121,7 +121,7 @@ async function checkConnectivity(page, test) {
 }
 
 async function checkComposition(page) {
-  await page.waitForFunction(() => globalThis.AtriumNavHost && globalThis.AtriumLazy);
+  await page.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WaffleLazy);
   const {firstHide, first2D, firstGPU, firstGPUHidden, bandFrame, failedGPU} = await page.evaluate(exerciseComposition);
   const first = {net: "PREVIEW", id: "first preview"}, stored = {net: "ACCEPTED", id: "stored"};
   assert.deepEqual(firstHide.reads, [], "an empty 2D board does not resolve region artwork");
@@ -146,19 +146,19 @@ async function checkComposition(page) {
 }
 
 async function exerciseComposition() {
-  await AtriumLazy.need(["AtriumCanvasGPU","AtriumPolygonPour","AtriumPourAnim","AtriumPCBNetLabels"]);
-  const real = AtriumPolygonPour, animation = AtriumPourAnim, pcb = AtriumPCBAppearance;
-  const engine = AtriumCanvasGPU, labels = AtriumPCBNetLabels;
-  const realPower = AtriumPower, realMotion = AtriumMotion;
-  globalThis.AtriumPower = {...realPower, efficient:()=>false};
-  globalThis.AtriumMotion = {...realMotion,level:()=>"full"};
+  await WaffleLazy.need(["WaffleCanvasGPU","WafflePolygonPour","WafflePourAnim","WafflePCBNetLabels"]);
+  const real = WafflePolygonPour, animation = WafflePourAnim, pcb = WafflePCBAppearance;
+  const engine = WaffleCanvasGPU, labels = WafflePCBNetLabels;
+  const realPower = WafflePower, realMotion = WaffleMotion;
+  globalThis.WafflePower = {...realPower, efficient:()=>false};
+  globalThis.WaffleMotion = {...realMotion,level:()=>"full"};
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "position:fixed;left:12px;top:18px;width:320px;height:240px;z-index:10000";
   document.body.append(canvas);
-  const view = AtriumCanvas.create(canvas), I = view.internals(), defs = new Map();
-  const board = Atrium.sheet("pcb","Software copper frame");
+  const view = WaffleCanvas.create(canvas), I = view.internals(), defs = new Map();
+  const board = Waffle.sheet("pcb","Software copper frame");
   board.outline = [[-12,-9],[12,-9],[12,9],[-12,9]];
-  const rectangle = (net, x=0) => AtriumPCBPours.region([[[-9+x,-7],[9+x,-7],[9+x,7],[-9+x,7]]],"Top",net);
+  const rectangle = (net, x=0) => WafflePCBPours.region([[[-9+x,-7],[9+x,-7],[9+x,7],[-9+x,7]]],"Top",net);
   const preview = rectangle("PREVIEW"), accepted = rectangle("ACCEPTED"), decoy = rectangle("SECOND_READ",30);
   const graphic = (id,layer,y) => ({kind:"graphic",id,layer,width:.2,points:[[-6,y],[6,y]]});
   board.items = [graphic("two","Mechanical 15",-8), graphic("one","Mechanical",8),
@@ -169,7 +169,7 @@ async function exerciseComposition() {
   const identify = list => list ? {net:list[0]?.net??null,id:listIds.get(list)??null} : null;
   const identity = (list,id) => {if(list)listIds.set(list,id);return list;};
   let tracing = null, alternate = false;
-  globalThis.AtriumPolygonPour = {...real,
+  globalThis.WafflePolygonPour = {...real,
     displayPours(doc){
       if(doc!==board || !tracing)return real.displayPours(doc);
       const result = alternate && tracing.reads.length ? identity([decoy],"second read") : real.displayPours(doc);
@@ -177,7 +177,7 @@ async function exerciseComposition() {
       return result;
     },
   };
-  globalThis.AtriumPCBNetLabels = {...labels, place(data){
+  globalThis.WafflePCBNetLabels = {...labels, place(data){
     if(tracing)tracing.labels.push(identify(data.pours));
     return labels.place(data);
   }};
@@ -212,7 +212,7 @@ async function exerciseComposition() {
   const first2D=draw(false), firstGPU=draw(true), firstGPUHidden=draw(true,{hidden});
   animation.end(token,{committed:false});
   board.pcbDrawing={annotations:{},pours:identity([accepted],"stored")};
-  board.sourcePourSignature=AtriumPCBPours.signature(board,defs);
+  board.sourcePourSignature=WafflePCBPours.signature(board,defs);
   view.invalidate(board);
   const oldOpacity=pcb.opacity.track;
   pcb.setOpacity("track",.5);

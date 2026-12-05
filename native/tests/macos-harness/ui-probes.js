@@ -19,7 +19,7 @@ globalThis.__uiProbes = (() => {
   const clickEl = (el, o) => {const [x, y] = center(el); return mouse(x, y, o);};
   const key = (k, mods = []) => post("key", {key: k, mods});
   const shot = name => post("shot", {name});
-  const host = () => globalThis.AtriumNavHost;
+  const host = () => globalThis.WaffleNavHost;
   const act = a => window.dispatchEvent(new CustomEvent("atrium-command", {detail: a}));
   const visible = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
   const onScreen = r => r.width > 0 && r.height > 0 && r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1;
@@ -43,8 +43,8 @@ globalThis.__uiProbes = (() => {
   async function cleanup() {
     for (const d of document.querySelectorAll("dialog[open]")) try {d.close();} catch {}
     for (const m of document.querySelectorAll(".work-menu[open]")) m.open = false;
-    globalThis.AtriumContextMenu?.close?.(false);
-    globalThis.AtriumActiveBar?.close?.(false);
+    globalThis.WaffleContextMenu?.close?.(false);
+    globalThis.WaffleActiveBar?.close?.(false);
     document.querySelectorAll("body > .nav-menu").forEach(n => n.remove());
     await wait(60);
   }
@@ -70,14 +70,14 @@ globalThis.__uiProbes = (() => {
     const choice = (id, value) => '[data-step="' + id + '"] label:has(input[value="' + value + '"])';
     await visit(head("units"));
     await visit(head("mouse"));
-    log(AtriumWelcome.state().done.units && !AtriumWelcome.state().done.mouse, "opening the next step accepts only the defaults reviewed");
+    log(WaffleWelcome.state().done.units && !WaffleWelcome.state().done.mouse, "opening the next step accepts only the defaults reviewed");
     const mouseHead = rect(sp.querySelector(head("mouse"))), column = rect(sp.querySelector(".sp-right"));
     log(mouseHead.top >= column.top - 1 && mouseHead.bottom < column.bottom, "the expanded heading scrolls into the setup column");
     for (const val of ["zoom", "altium"]) {
-      if (AtriumWelcome.state().open !== "mouse") await visit(head("mouse"));
+      if (WaffleWelcome.state().open !== "mouse") await visit(head("mouse"));
       await visit(choice("mouse", val));
-      log(AtriumWelcome.state().done.mouse && AtriumWelcome.value("mouse") === val, "the wheel choice alone completes Mouse and navigation: " + val);
-      const moved = await until(2000, () => AtriumWelcome.state().open === "motion");
+      log(WaffleWelcome.state().done.mouse && WaffleWelcome.value("mouse") === val, "the wheel choice alone completes Mouse and navigation: " + val);
+      const moved = await until(2000, () => WaffleWelcome.state().open === "motion");
       await wait(400);
       const next = rect(sp.querySelector(head("motion"))), col = rect(sp.querySelector(".sp-right"));
       log(moved && next.top >= col.top - 1 && next.bottom <= col.bottom, "a click on the wheel choice opens Animations and scrolls it into view: " + val);
@@ -90,7 +90,7 @@ globalThis.__uiProbes = (() => {
     obs.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme", "data-theme-id", "data-theme-fading"]});
     for (const val of ["full", "reduce", "off", "system"]) {
       await visit(choice("motion", val));
-      log(AtriumTheme.get().motion === val && AtriumTheme.effectivePreset() === "ember" && panel.isConnected, "the preview applies " + val + " in place and retains Ember");
+      log(WaffleTheme.get().motion === val && WaffleTheme.effectivePreset() === "ember" && panel.isConnected, "the preview applies " + val + " in place and retains Ember");
     }
     obs.disconnect();
     log(events.length === 0, "the four animation choices never reapply the window palette", events);
@@ -101,7 +101,7 @@ globalThis.__uiProbes = (() => {
     log(sp.open && !sp.querySelector(".wl-panel") && host().isStarter(), "finishing setup stays on the home screen");
   }
   async function boot(testSetup) {
-    const ok = await until(20000, () => globalThis.AtriumNavHost && document.querySelector("dialog.sp-dialog[open]"));
+    const ok = await until(20000, () => globalThis.WaffleNavHost && document.querySelector("dialog.sp-dialog[open]"));
     log(ok, "app boots in WKWebView and the start page opens");
     note("window " + JSON.stringify({...await post("focusWindow"), page: document.visibilityState, focus: document.hasFocus()}));
     await wait(300);
@@ -251,7 +251,7 @@ globalThis.__uiProbes = (() => {
   // ------------------------------------------------------------------ canvas objects
   // A screen point on the canvas where the editor's hit test finds this item.
   function pointOn(item) {
-    const h = host(), c = h.canvas(), b = rect(c), v = h.view(), NC = globalThis.AtriumNavCommon;
+    const h = host(), c = h.canvas(), b = rect(c), v = h.view(), NC = globalThis.WaffleNavCommon;
     const box = NC?.itemBox?.(h.doc(), h.defs(), item);
     if (!box) return null;
     const tryAt = (wx, wy) => {
@@ -275,7 +275,7 @@ globalThis.__uiProbes = (() => {
   }
   // A point on copper (pcb) or a wire (schematic) that belongs to a net.
   function netPoint() {
-    const h = host(), c = h.canvas(), X = globalThis.AtriumCrossProbe;
+    const h = host(), c = h.canvas(), X = globalThis.WaffleCrossProbe;
     const kinds = h.doc().kind === "pcb" ? ["track", "via", "part"] : ["wire", "part"];
     for (const k of kinds) for (const it of h.doc().items.filter(i => i.kind === k).slice(0, 40)) {
       const p = pointOn(it); if (!p) continue;
@@ -396,7 +396,7 @@ globalThis.__uiProbes = (() => {
   // ------------------------------------------------------------------ sticky dialog footers
   async function sticky() {
     await cleanup();
-    const S = globalThis.AtriumShell;
+    const S = globalThis.WaffleShell;
     const body = Array.from({length: 60}, (_, i) => {const p = document.createElement("p"); p.textContent = "Row " + (i + 1) + " of a long form."; return p;});
     const d = S.dialog({title: "Sticky footer probe", body, actions: [{label: "Cancel"}, {label: "OK", primary: true}]});
     const f = d.matches("dialog:modal.ui-dialog") && d.querySelector(":scope > .ui-dialog-actions:last-child");
@@ -465,7 +465,7 @@ globalThis.__uiProbes = (() => {
   // ------------------------------------------------------------------ Filter panel
   async function filterPanel() {
     await toKind("pcb"); await cleanup(); await fitView();
-    const Q = globalThis.AtriumQuery;
+    const Q = globalThis.WaffleQuery;
     const panel = () => document.querySelector(".panel-query");
     if (!visible(panel())) {
       // Open it from the menus with real clicks: View/Window › … or the palette action.
@@ -522,7 +522,7 @@ globalThis.__uiProbes = (() => {
       {groups, row: row?.textContent?.trim().slice(0, 30), highlight: host().highlight(), before, afterRow});
     await key("Escape");
     act("navigator-panel"); await wait(100);
-    host().setHighlight(""); globalThis.AtriumQuery?.clear?.(true);
+    host().setHighlight(""); globalThis.WaffleQuery?.clear?.(true);
   }
 
   // ------------------------------------------------------------------ net highlight clicks
@@ -562,7 +562,7 @@ globalThis.__uiProbes = (() => {
     let start = null;
     for (const it of h.doc().items.filter(i => i.kind === "part").slice(0, 20)) {
       const p = pointOn(it); if (!p) continue;
-      const hit = h.hit(h.canvas(), ...p), net = hit?.item && globalThis.AtriumCrossProbe?.targetAt?.(hit.doc, h.defs(), hit.item, hit.point)?.net;
+      const hit = h.hit(h.canvas(), ...p), net = hit?.item && globalThis.WaffleCrossProbe?.targetAt?.(hit.doc, h.defs(), hit.item, hit.point)?.net;
       if (net) {start = p; break;}
     }
     const t = netPoint();
@@ -630,7 +630,7 @@ globalThis.__uiProbes = (() => {
       if (input === "hover") await shot("power-port-submenu");
       const before = JSON.stringify(h.doc().items), ids = new Set(h.doc().items.map(i => i.id));
       if (keyboard) await key("Enter"); else await clickEl(gnd);
-      const armed = !!await until(1500, () => h.tool() === "sch-place" && globalThis.AtriumSchObjects?.floating()?.mode === "power" && !place.open);
+      const armed = !!await until(1500, () => h.tool() === "sch-place" && globalThis.WaffleSchObjects?.floating()?.mode === "power" && !place.open);
       const point = armed && emptyPoint();
       if (point) await mouse(...point);
       const added = point && await until(1500, () => h.doc().items.find(i => !ids.has(i.id) && i.kind === "power"));
@@ -706,7 +706,7 @@ globalThis.__uiProbes = (() => {
     const c=document.createElement("canvas");c.style.cssText="position:fixed;left:-400px;top:0;width:240px;height:180px";document.body.append(c);
     const ref=c.cloneNode();document.body.append(ref);
     try{
-      const v=AtriumCanvas.create(c),expected=AtriumCanvas.create(ref),g=c.getContext("2d"),defs=new Map();
+      const v=WaffleCanvas.create(c),expected=WaffleCanvas.create(ref),g=c.getContext("2d"),defs=new Map();
       for(const kind of ["schematic","pcb"]){
         const d={id:"grid-"+kind,kind,grid:1,items:[],outline:[]},opts={grid:true,origin:false};
         v.restoreCamera({...v.camera(),cx:50,cy:kind==="pcb"?50:-50,scale:10});
@@ -751,8 +751,8 @@ globalThis.__uiProbes = (() => {
   async function camera() {
     await toKind("pcb"); await cleanup(); await fitView();
     const h = host(), c = h.canvas(), r = rect(c), cam = () => h.view().camera(), out = {};
-    if (!globalThis.AtriumCamera) await globalThis.AtriumLazy.need("AtriumCamera");
-    globalThis.AtriumCamera.setPref("camera.animate", false);
+    if (!globalThis.WaffleCamera) await globalThis.WaffleLazy.need("WaffleCamera");
+    globalThis.WaffleCamera.setPref("camera.animate", false);
     const x = r.left + r.width * .45, y = r.top + r.height * .5;
     // Right-drag pans; no page or native menu.
     let a = cam(); await post("nativeMenus");
@@ -772,22 +772,22 @@ globalThis.__uiProbes = (() => {
     await key("Escape"); await cleanup();
     // Wheels: the Altium preset scrolls, a horizontal (side or tilt) wheel pans sideways, Ctrl zooms.
     for (const preset of ["altium", "zoom"]) {
-      globalThis.AtriumCamera.setPref("mouse.wheel", preset);
+      globalThis.WaffleCamera.setPref("mouse.wheel", preset);
       a = cam(); await post("wheel", {x, y, dx: 0, dy: -3}); const b = cam();
       await post("wheel", {x, y, dx: -3, dy: 0}); const s = cam();
       out["wheel " + preset] = {ok: (preset === "altium" ? b.scale === a.scale && b.cy !== a.cy : b.scale !== a.scale) && s.cx !== b.cx && s.cy === b.cy && s.scale === b.scale,
         notch: [a.cy !== b.cy, a.scale !== b.scale], side: [s.cx !== b.cx, s.cy === b.cy, s.scale === b.scale]};
     }
-    globalThis.AtriumCamera.setPref("mouse.wheel", "zoom");
+    globalThis.WaffleCamera.setPref("mouse.wheel", "zoom");
     // Thumb buttons step the view history and never navigate the page.
-    await fitView(); globalThis.AtriumCamera.settle();
-    const v = h.view(), f = v.camera(); v.restoreCamera({...f, cx: f.cx + 900 / f.scale}); h.redraw(); globalThis.AtriumCamera.settle();
+    await fitView(); globalThis.WaffleCamera.settle();
+    const v = h.view(), f = v.camera(); v.restoreCamera({...f, cx: f.cx + 900 / f.scale}); h.redraw(); globalThis.WaffleCamera.settle();
     const url = location.href, far = cam().cx;
     await post("other", {x, y, button: 3}); await wait(250); const back = cam().cx;
     await post("other", {x, y, button: 4}); await wait(250);
     out.thumbButtons = {ok: Math.abs(back - f.cx) < 1e-6 && Math.abs(cam().cx - far) < 1e-6 && location.href === url, back: Math.abs(back - f.cx) < 1e-6, forward: Math.abs(cam().cx - far) < 1e-6, url: location.href === url,
       event: lastSeen("pointerdown") && {button: lastSeen("pointerdown").button, trusted: lastSeen("pointerdown").trusted}};
-    globalThis.AtriumCamera.setPref("camera.animate", true);
+    globalThis.WaffleCamera.setPref("camera.animate", true);
     touchCamera(c,h.view());gridFrames();
     const bad = Object.entries(out).filter(([, v]) => !v.ok);
     log(!bad.length, "Mouse: right-drag pans, a still right click opens the menu, side wheel pans, Altium wheel preset, thumb buttons step the view history", out);
@@ -798,7 +798,7 @@ globalThis.__uiProbes = (() => {
     if (!view || !await openTop(view)) {log(false, "View menu opens for the 3D walkthrough"); return;}
     const entry = view.querySelector('[data-action="view-3d"]');
     await clickEl(entry);
-    const v = await until(5000, () => [...(globalThis.Atrium3D?.viewers.values() || [])][0]);
+    const v = await until(5000, () => [...(globalThis.Waffle3D?.viewers.values() || [])][0]);
     if (!v?.R) {log(false, "3D opens with a WebGL viewer"); return;}
     const c = v.canvas, cam = () => v.camera(), same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
     const r = rect(c), x = Math.round(r.left + r.width*.43), y = Math.round(r.top + r.height*.42);
@@ -862,10 +862,10 @@ globalThis.__uiProbes = (() => {
         resumed.dist===lifted.dist && !same(lifted.target,resumed.target) && same(resumed,cam()) && same(h.selection(),selection),
         "3D touch PointerEvents pan, pinch, resume after release and stop at capture loss in WebKit");
       await key("2");
-      log(!!await until(900,()=>!Atrium3D.isOpen() && document.activeElement===h.canvas()), "3D exits to the focused 2D viewport");
+      log(!!await until(900,()=>!Waffle3D.isOpen() && document.activeElement===h.canvas()), "3D exits to the focused 2D viewport");
     }finally{
       for(const type of types)c.removeEventListener(type,record);
-      if (Atrium3D.isOpen()) v.close();
+      if (Waffle3D.isOpen()) v.close();
       await cleanup();
     }
   }
@@ -877,7 +877,7 @@ globalThis.__uiProbes = (() => {
     for(const type of types)window.addEventListener(type,record,true);
     const camera=p.view.camera();
     try{
-      active.focus();h.setTool("pan");globalThis.AtriumCamera?.takeCamera?.(p.view);
+      active.focus();h.setTool("pan");globalThis.WaffleCamera?.takeCamera?.(p.view);
       const b=rect(p.canvas),x=Math.round(b.left+b.width*.45),y=Math.round(b.top+b.height*.48);
       const at=[x-b.left,y-b.top],anchor=p.view.screenToWorld(at);
       for(const finish of ["end","cancel"]){
@@ -898,7 +898,7 @@ globalThis.__uiProbes = (() => {
     }
   }
   async function schematicEditing(){
-    const h=host(),previous=h.project(),previousId=h.currentId(),p=Atrium.project("Wire grip probe"),d=p.documents[0];
+    const h=host(),previous=h.project(),previousId=h.currentId(),p=Waffle.project("Wire grip probe"),d=p.documents[0];
     const tip=[10,-15],tap=[16,-15],far=[24,-15],destination=[18,-23];
     const w=(id,...points)=>({kind:"wire",id,points}),label=(id,at)=>({kind:"netlabel",id,x:at[0],y:at[1],text:id});
     d.grid=1;d.items=[w("editable",tip,far),w("tap",tap,[16,-12]),w("target",[10,-23],[24,-23]),label("OLD",tip),label("DEST",[24,-23])];
@@ -910,16 +910,16 @@ globalThis.__uiProbes = (() => {
     const editable=()=>h.doc().items.find(i=>i.id==="editable"),initial=JSON.stringify(editable().points);
     try{
       h.select(["editable"]);await input("down",tip);await input("drag",destination);await input("up",destination);
-      const moved=JSON.stringify(editable().points),nets=Atrium.connectivity(h.doc(),h.defs()).byWire;
-      const reconnected=Atrium.same(editable().points[0],destination)&&Atrium.same(editable().points.at(-1),far)&&nets.get("tap")==="DEST"&&nets.get("editable")==="DEST";
+      const moved=JSON.stringify(editable().points),nets=Waffle.connectivity(h.doc(),h.defs()).byWire;
+      const reconnected=Waffle.same(editable().points[0],destination)&&Waffle.same(editable().points.at(-1),far)&&nets.get("tap")==="DEST"&&nets.get("editable")==="DEST";
       act("undo");const restored=JSON.stringify(editable().points)===initial;act("redo");const redone=JSON.stringify(editable().points)===moved;
       log(reconnected&&restored&&redone,"Dragging a selected wire end off a label reconnects to the target wire and undoes in one step",{reconnected,restored,redone,moved});
       act("undo");
       h.edit(()=>{const old=h.doc().items.find(i=>i.id==="OLD");[old.x,old.y]=far;});
       h.select(["editable"]);await input("down",far);await input("drag",destination);await input("up",destination);
-      const tail=Atrium.connectivity(h.doc(),h.defs()).byWire,old=h.doc().items.find(i=>i.id==="OLD");
-      log(Atrium.same(editable().points[0],tip)&&Atrium.same(editable().points.at(-1),destination)&&
-        tail.get("editable")==="DEST"&&tail.get("tap")==="DEST"&&Atrium.same([old.x,old.y],far),
+      const tail=Waffle.connectivity(h.doc(),h.defs()).byWire,old=h.doc().items.find(i=>i.id==="OLD");
+      log(Waffle.same(editable().points[0],tip)&&Waffle.same(editable().points.at(-1),destination)&&
+        tail.get("editable")==="DEST"&&tail.get("tap")==="DEST"&&Waffle.same([old.x,old.y],far),
         "The opposite wire end also takes precedence over its net label and preserves the interior branch");
       act("undo");act("undo");h.select(["editable"]);
       await input("down",tip);await input("drag",destination);await key("Escape");await input("up",destination);
@@ -929,7 +929,7 @@ globalThis.__uiProbes = (() => {
       // drag event with no button down is delivered as a trusted hover move (buttons 0).
       for(const x of [12,20]){await input("drag",[x,-15]);await key("w",["ctrl"]);await input("drag",[x,-23]);await input("click",[x,-23]);}
       const added=h.doc().items.filter(i=>i.kind==="wire").slice(before);
-      log(count()===before+2&&[12,20].every((x,n)=>Atrium.same(added[n]?.points[0]||[],[x,-15])&&Atrium.same(added[n].points.at(-1),[x,-23])),
+      log(count()===before+2&&[12,20].every((x,n)=>Waffle.same(added[n]?.points[0]||[],[x,-15])&&Waffle.same(added[n].points.at(-1),[x,-23])),
         "Control-W starts a fresh wire at the pointer, including while the Wire tool is active",added.map(i=>i.points));
       await key("Escape");act("select");h.select([]);
       const source=[7,-26],end=[27,-10];await input("down",source);await input("drag",end);
@@ -940,8 +940,8 @@ globalThis.__uiProbes = (() => {
       // A joint of two wires dragged directly (nothing selected first) keeps both wires on it.
       await key("Escape");h.select([]);h.edit(()=>h.doc().items.push(w("j1",[27,-7],[31,-7]),w("j2",[31,-7],[31,-5])));
       await input("down",[31,-7]);await input("drag",[30,-9]);await input("up",[30,-9]);
-      const j=id=>h.doc().items.find(i=>i.id===id).points,jn=Atrium.connectivity(h.doc(),h.defs()).byWire;
-      log(Atrium.same(j("j1").at(-1),[30,-9])&&Atrium.same(j("j2")[0],[30,-9])&&jn.get("j1")===jn.get("j2"),"Dragging a wire joint directly moves both wire ends together",{j1:j("j1"),j2:j("j2")});
+      const j=id=>h.doc().items.find(i=>i.id===id).points,jn=Waffle.connectivity(h.doc(),h.defs()).byWire;
+      log(Waffle.same(j("j1").at(-1),[30,-9])&&Waffle.same(j("j2")[0],[30,-9])&&jn.get("j1")===jn.get("j2"),"Dragging a wire joint directly moves both wire ends together",{j1:j("j1"),j2:j("j2")});
     }finally{await h.replaceProject(previous,{force:true,dirty:false});h.selectDocument(previousId);}
   }
   // Right-click on every kind of surface: the Projects panel and tabs open the app's
@@ -996,7 +996,7 @@ globalThis.__uiProbes = (() => {
       const native = (await post("nativeMenus")).filter(Boolean);
       log(!!item && !!left && left[0] === tab && host().project().documents.length === count && !native.length,
         "a mouse click on the tab menu's Close Others leaves the clicked tab; the documents stay in the project", {left: tabs().map(t => t.textContent), native});
-      for (const d of host().project().documents) globalThis.AtriumVSKeys?.show?.(d.id);
+      for (const d of host().project().documents) globalThis.WaffleVSKeys?.show?.(d.id);
     }
     // Close Project from the Projects panel.
     const h = host(), name = h.project().name;
@@ -1055,12 +1055,12 @@ globalThis.__uiProbes = (() => {
   // and animation frame, never moves back and opens no menu. Shots: pan-<mode>-gesture is taken mid-drag,
   // pan-<mode>-rest after the exact frame at the same camera (the two should match).
   async function panPath(){
-    const h=host(),P=globalThis.AtriumPrefs||await globalThis.AtriumLazy.need("AtriumPrefs"),renderer=P.get?.("display.renderer");
-    if(globalThis.__uiProject){await h.replaceProject(Atrium.validate(JSON.parse(globalThis.__uiProject)),{force:true,dirty:false});}
-    globalThis.AtriumCamera?.setPref?.("camera.animate",false);
+    const h=host(),P=globalThis.WafflePrefs||await globalThis.WaffleLazy.need("WafflePrefs"),renderer=P.get?.("display.renderer");
+    if(globalThis.__uiProject){await h.replaceProject(Waffle.validate(JSON.parse(globalThis.__uiProject)),{force:true,dirty:false});}
+    globalThis.WaffleCamera?.setPref?.("camera.animate",false);
     for(const [kind,mode] of [["pcb","auto"],["pcb","2d"],["schematic","2d"]]){
       P.set("display.renderer",mode);await toKind(kind);await cleanup();act("fit");h.redraw();
-      if(mode==="auto")await until(6000,()=>globalThis.AtriumCanvasGPU?.stats?.()?.acc?.frames>0);await wait(800);
+      if(mode==="auto")await until(6000,()=>globalThis.WaffleCanvasGPU?.stats?.()?.acc?.frames>0);await wait(800);
       const c=h.canvas(),r=rect(c),v=h.view(),x=Math.round(r.left+r.width*.3),y=Math.round(r.top+r.height*.45);
       const start=v.camera(),grab=v.screenToWorld([x-r.left,y-r.top]);
       const events=[],frames=[];let on=true;
@@ -1101,7 +1101,7 @@ globalThis.__uiProbes = (() => {
     return got?[x-got[0],y-got[1]]:[0,0];
   }
   async function wheelNotch() {
-    const h=host(), C=await AtriumLazy.need("AtriumCamera"), classify=window.__waffleIsWheelNotch;
+    const h=host(), C=await WaffleLazy.need("WaffleCamera"), classify=window.__waffleIsWheelNotch;
     const mode=document.documentElement.getAttribute("data-motion"), animation=C.cfg["camera.animate"], preset=C.cfg["mouse.wheel"], zoomAt=C.cfg["mouse.zoomAt"];
     try {
       document.documentElement.setAttribute("data-motion","full");
@@ -1153,12 +1153,12 @@ globalThis.__uiProbes = (() => {
     }
   }
   async function zoomPath(){
-    const h=host(),P=globalThis.AtriumPrefs||await globalThis.AtriumLazy.need("AtriumPrefs"),renderer=P.get?.("display.renderer");
-    if(globalThis.__uiProject&&!h.project().documents.some(d=>d.sourceName))await h.replaceProject(Atrium.validate(JSON.parse(globalThis.__uiProject)),{force:true,dirty:false});
-    globalThis.AtriumCamera?.setPref?.("camera.animate",false);
+    const h=host(),P=globalThis.WafflePrefs||await globalThis.WaffleLazy.need("WafflePrefs"),renderer=P.get?.("display.renderer");
+    if(globalThis.__uiProject&&!h.project().documents.some(d=>d.sourceName))await h.replaceProject(Waffle.validate(JSON.parse(globalThis.__uiProject)),{force:true,dirty:false});
+    globalThis.WaffleCamera?.setPref?.("camera.animate",false);
     for(const [kind,mode] of [["pcb","auto"],["pcb","2d"],["schematic","2d"]]){
       P.set("display.renderer",mode);await toKind(kind);await cleanup();act("fit");h.redraw();
-      if(mode==="auto")await until(6000,()=>globalThis.AtriumCanvasGPU?.stats?.()?.acc?.frames>0);await wait(800);
+      if(mode==="auto")await until(6000,()=>globalThis.WaffleCanvasGPU?.stats?.()?.acc?.frames>0);await wait(800);
       const c=h.canvas(),r=rect(c),v=h.view(),x=Math.round(r.left+r.width*.45),y=Math.round(r.top+r.height*.5);
       const start=v.camera(),grab=v.screenToWorld([x-r.left,y-r.top]),frames=[];let on=true;
       const tick=t=>{if(!on)return;const s=v.worldToScreen(grab);frames.push([t,Math.hypot(s[0]-(x-r.left),s[1]-(y-r.top)),v.scale()]);requestAnimationFrame(tick);};requestAnimationFrame(tick);
@@ -1177,10 +1177,10 @@ globalThis.__uiProbes = (() => {
   // Two-finger trackpad scrolling (pixel scroll events, no modifier) pans by exactly the scrolled distance with
   // either wheel preset, on boards and sheets; it never zooms. Pinch is covered by native-pinch and zoom-path.
   async function trackpad(){
-    const h=host();globalThis.AtriumCamera?.setPref?.("camera.animate",false);
+    const h=host();globalThis.WaffleCamera?.setPref?.("camera.animate",false);
     const out={};
     for(const kind of ["pcb","schematic"])for(const preset of ["zoom","altium"]){
-      await toKind(kind);await cleanup();act("fit");await wait(300);globalThis.AtriumCamera?.setPref?.("mouse.wheel",preset);
+      await toKind(kind);await cleanup();act("fit");await wait(300);globalThis.WaffleCamera?.setPref?.("mouse.wheel",preset);
       const c=h.canvas(),r=rect(c),v=h.view(),x=Math.round(r.left+r.width*.5),y=Math.round(r.top+r.height*.5),o=await wheelOffset(x,y);
       const seen=[];const rec=e=>seen.push([e.deltaX,e.deltaY,e.deltaMode]);window.addEventListener("wheel",rec,true);
       const a=v.camera();await post("wheels",{x,y,ox:o[0],oy:o[1],dx:-3,dy:-5,count:12,ms:8,pixels:true});await wait(100);
@@ -1189,7 +1189,7 @@ globalThis.__uiProbes = (() => {
       const moved=[(a.cx-b.cx)*b.scale,(a.cy-b.cy)*b.scale];
       out[kind+" "+preset]={ok:b.scale===a.scale&&seen.length===12&&Math.abs(moved[0]+sx)<.01&&Math.abs(moved[1]+sy)<.01,moved,scrolled:[sx,sy],modes:[...new Set(seen.map(e=>e[2]))]};
     }
-    globalThis.AtriumCamera?.setPref?.("mouse.wheel","zoom");
+    globalThis.WaffleCamera?.setPref?.("mouse.wheel","zoom");
     const bad=Object.entries(out).filter(([,v])=>!v.ok);
     log(!bad.length,"Two-finger trackpad scrolling pans by the scrolled distance and never zooms (both wheel presets, boards and sheets)",bad.length?Object.fromEntries(bad):out);
   }
@@ -1198,26 +1198,26 @@ globalThis.__uiProbes = (() => {
   // Single "\" negation on and then off. Screenshots: negation-on, negation-off.
   async function negation() {
     await cleanup();
-    const h = host(), previous = h.project(), previousId = h.currentId(), P = await AtriumLazy.need("AtriumPrefs"), was = P.get("schematic.singleNegation");
+    const h = host(), previous = h.project(), previousId = h.currentId(), P = await WaffleLazy.need("WafflePrefs"), was = P.get("schematic.singleNegation");
     try {
-      const p = Atrium.project("Negation", []), s = p.documents.find(d => d.kind === "schematic");
-      [["\\RESET", 0], ["R\\E\\S\\E\\T\\", -6], ["\\\\RESET", -12], ["\\CS_FLASH", -18]].forEach(([text, y]) => s.items.push({id: Atrium.id(), kind: "netlabel", x: 0, y, text}));
-      s.items.push({id: Atrium.id(), kind: "port", x: 30, y: 0, text: "\\IRQ", io: "input"}, {id: Atrium.id(), kind: "offsheet", x: 30, y: -10, text: "\\OE"});
+      const p = Waffle.project("Negation", []), s = p.documents.find(d => d.kind === "schematic");
+      [["\\RESET", 0], ["R\\E\\S\\E\\T\\", -6], ["\\\\RESET", -12], ["\\CS_FLASH", -18]].forEach(([text, y]) => s.items.push({id: Waffle.id(), kind: "netlabel", x: 0, y, text}));
+      s.items.push({id: Waffle.id(), kind: "port", x: 30, y: 0, text: "\\IRQ", io: "input"}, {id: Waffle.id(), kind: "offsheet", x: 30, y: -10, text: "\\OE"});
       await h.replaceProject(p, {force: true, dirty: false}); h.selectDocument(s.id); await wait(200);
       h.act("fit-objects"); await wait(400);
       P.set("schematic.singleNegation", true); await wait(400); await shot("negation-on");
-      const on = AtriumSchAppearance.negation("\\RESET");
+      const on = WaffleSchAppearance.negation("\\RESET");
       P.set("schematic.singleNegation", false); await wait(400); await shot("negation-off");
-      const off = AtriumSchAppearance.negation("\\RESET");
+      const off = WaffleSchAppearance.negation("\\RESET");
       log(on.all && on.text === "RESET" && !off.bars && off.text === "\\RESET" && !h.isDirty(),
         "the Single \\ negation preference redraws the sheet without touching the design (screenshots negation-on, negation-off)", {on, off});
     } finally {P.set("schematic.singleNegation", was); await h.replaceProject(previous, {force: true, dirty: false}); h.selectDocument(previousId);}
   }
   async function groupIdentity() {
-    await AtriumLazy.need("AtriumGroupLibraryUI");
-    const local = AtriumGroupLocal, core = AtriumGroupLibrary;
+    await WaffleLazy.need("WaffleGroupLibraryUI");
+    const local = WaffleGroupLocal, core = WaffleGroupLibrary;
     log(!!globalThis.crypto?.subtle && !!globalThis.indexedDB, "The desktop file origin exposes Web Crypto and IndexedDB");
-    const member = await local.member("Fixture reviewer"), info = {id: "native-" + Atrium.id(), name: "Native fixtures"};
+    const member = await local.member("Fixture reviewer"), info = {id: "native-" + Waffle.id(), name: "Native fixtures"};
     log(!member.localOnly && member.privateKey?.extractable === false, "The desktop profile supplies a non-exportable member key");
     const record = await local.edit(info, async group => {
       const revision = await group.propose({id: "fixture", name: "Bench part", symbol: {pins: [], shapes: []}}, {author: member, note: "First revision"});
@@ -1269,7 +1269,7 @@ globalThis.__uiProbes = (() => {
     const inspect=operation=>post("inputDiagnostics",{operation});
     log((await inspect("read"))?.rows?.length===0,"native input logging is off before its inspector starts");
     await inspect("start");
-    globalThis.AtriumCamera?.setPref?.("camera.animate",false);
+    globalThis.WaffleCamera?.setPref?.("camera.animate",false);
     const pointers=[];document.addEventListener("pointerdown",e=>pointers.push(e.pointerType+(e.isTrusted?"":"*")),true);
     async function run(name,send,expect,keep){
       // keep: a part stays selected; the gesture (on blank canvas) must not change the selection.
@@ -1379,7 +1379,7 @@ globalThis.__uiProbes = (() => {
       out[theme] = states;
       for (const [state, list] of Object.entries(states)) {
         const fonts = new Set(list.map(m => m.font)), glyphs = new Set(list.map(m => m.glyph[0] + "/" + m.glyph[1])), scaled = list.filter(m => Math.abs(m.scale - 1) > .001);
-        // The same pixel phase for every title: WebKit rounds the boxes in ui/whole-pixels.js (no calc-size()).
+        // The same pixel phase for every title: WebKit rounds the boxes in shell/ui/whole-pixels.js (no calc-size()).
         const phase = new Set(list.map(m => (((m.left % 1) + 1) % 1).toFixed(3)));
         log(list.length > 5 && fonts.size === 1 && glyphs.size === 1 && !scaled.length && phase.size === 1, "every top-level menu title renders with identical font metrics on the same pixel phase (" + theme + ", " + state + ")", {fonts: [...fonts], glyphs: [...glyphs], scaled, phase: [...phase]});
       }
@@ -1388,7 +1388,7 @@ globalThis.__uiProbes = (() => {
     if (scaled) await post("ink-raster-scale", {scale: 0});
     act("theme-dark"); await wait(150); await cleanup();
   }
-  // WebKit has no calc-size(), so ui/whole-pixels.js rounds content-sized chrome up instead: menu titles,
+  // WebKit has no calc-size(), so shell/ui/whole-pixels.js rounds content-sized chrome up instead: menu titles,
   // document tabs, dock tabs and context menus have whole-pixel edges, so every label after the first
   // starts on a whole pixel, and no label is cut short.
   async function wholePixelChrome() {
@@ -1405,13 +1405,13 @@ globalThis.__uiProbes = (() => {
     const all = found.flat(), bad = all.filter(m => !Number.isInteger(m.x) || !Number.isInteger(m.width) || m.cut);
     const calcSize = CSS.supports("inline-size", "calc-size(max-content, size)");
     log(!!menu && found.every(list => list.length) && !bad.length, "menu titles, document and dock tabs and context menus sit on whole pixels with full labels" +
-      (calcSize ? " (calc-size)" : " (rounded by AtriumWholePixels)"), bad.length ? bad : {measured: all.length, rounder: !!globalThis.AtriumWholePixels});
+      (calcSize ? " (calc-size)" : " (rounded by WaffleWholePixels)"), bad.length ? bad : {measured: all.length, rounder: !!globalThis.WaffleWholePixels});
     if (menu) {await key("Escape"); await until(800, () => !document.body.contains(menu));}
     act("nets-panel"); await cleanup();
   }
   async function dockPanels() {
     await toKind("pcb"); await cleanup();
-    const dock = await AtriumLazy.need("AtriumDock");
+    const dock = await WaffleLazy.need("WaffleDock");
     const right = document.getElementById("properties");
     const strip = () => right.querySelector(".dock-tabs:not([hidden])");
     const button = () => strip()?.querySelector(".dock-tab-more");
@@ -1420,7 +1420,7 @@ globalThis.__uiProbes = (() => {
     const edge = rect(document.getElementById("workbench")).right, names = menuNames();
     log(rect(right).right === edge && !document.querySelector(".panel-rail") && names[0] === "File" && names.at(-1) === "Help",
       "Properties reaches the window edge and the app menus end after Help", names);
-    const initial = AtriumTheme.get(), opened = [];
+    const initial = WaffleTheme.get(), opened = [];
     try {
       const more = await until(2000, () => visible(button()) && button());
       const bounds = more && rect(more);
@@ -1434,7 +1434,7 @@ globalThis.__uiProbes = (() => {
       }
       dock.reveal("nets");
       for (const [preset,density] of [["light","default"],["dark","default"],["light","comfortable"]]) {
-        AtriumTheme.set({preset,density,followSystem:false,motion:"off"},{persist:false});
+        WaffleTheme.set({preset,density,followSystem:false,motion:"off"},{persist:false});
         const tag = preset + "-" + density;
         await wait(150);
         const shown = tabs().filter(visible), hidden = tabs().filter(t => !visible(t)).map(t => t.textContent.trim());
@@ -1466,7 +1466,7 @@ globalThis.__uiProbes = (() => {
       await cleanup();
       for (const id of opened) {dock.reveal(id); await wait(30); dock.toggle(id);}
       dock.reveal("properties");
-      AtriumTheme.set({preset:initial.preset,density:initial.density,followSystem:initial.followSystem,motion:initial.motion},{persist:false});
+      WaffleTheme.set({preset:initial.preset,density:initial.density,followSystem:initial.followSystem,motion:initial.motion},{persist:false});
     }
   }
   const PROBES = [

@@ -8,12 +8,12 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "rules", "viastack", "board-shape", "polygon-pour", "bom", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const {check} = require("../formats/gerber-check.cjs");
-const A = Atrium, F = AtriumFabOutputs, S = AtriumStackup, date = new Date(2026, 10, 18, 10, 30, 0);
+const A = Waffle, F = WaffleFabOutputs, S = WaffleStackup, date = new Date(2026, 10, 18, 10, 30, 0);
 const file = (out, suffix) => out.files.find(f => f.name.endsWith(suffix))?.content;
 const header = (text, name) => (new RegExp("^; #@! " + name.replace(".", "\\.") + ",(.*)$", "m").exec(text) || [])[1];
 const hits = text => text.split("\n").filter(l => /^X-?[\d.]+Y-?[\d.]+$/.test(l));
 
-const p = A.project("Pairs", AtriumParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
+const p = A.project("Pairs", WaffleParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
 pcb.name = "Pairs"; pcb.outline = [[0, 0], [60, 0], [60, 30], [0, 30]];
 // Six copper layers; Top–Inner 2 and the Top–Inner 1 microvia pair are defined, Inner 1–Inner 4 is not.
 pcb.stackup = {version: 1, layers: S.preset("6").layers, drillPairs: [{from: "Top", to: "Inner 2"}, {from: "Top", to: "Inner 1"}]};
@@ -102,7 +102,7 @@ assert.match(file(inch, "-DrillReport.txt"), /Size \(in\)/);
 assert.deepEqual(check(file(inch, ".GD1"), {x2: true}).issues, []);
 // Many tools: symbols run out of shapes and continue with letters.
 {
-  const q = A.project("Many", AtriumParts.catalogue), b = q.documents.find(d => d.kind === "pcb");
+  const q = A.project("Many", WaffleParts.catalogue), b = q.documents.find(d => d.kind === "pcb");
   b.name = "Many"; b.outline = [[0, 0], [80, 0], [80, 20], [0, 20]];
   for (let i = 0; i < 20; i++) b.items.push({kind: "via", id: "v" + i, x: 2 + i * 3.5, y: 10, diameter: 1.2, drill: .2 + i * .05, layer: "Multi", net: "N"});
   const r = F.build(q, b, {date});
@@ -112,7 +112,7 @@ assert.deepEqual(check(file(inch, ".GD1"), {x2: true}).issues, []);
 }
 // The sample board's drill drawing passes too.
 {
-  const s = AtriumParts.example(), r = F.build(s, s.documents[1], {date});
+  const s = WaffleParts.example(), r = F.build(s, s.documents[1], {date});
   assert.deepEqual(check(file(r, ".GD1"), {x2: true}).issues, []);
   assert.match(file(r, "-DrillReport.txt"), /^File: Sensor board-NonPlated\.TXT\r$/m);
 }

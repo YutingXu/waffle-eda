@@ -1,17 +1,17 @@
 "use strict";
-// VS Code import (app/editor/vscode-theme.js): JSONC parsing, workbench colours onto Waffle tokens with
+// VS Code import (app/packages/onboarding-compat/vscode-theme.js): JSONC parsing, workbench colours onto Waffle tokens with
 // WCAG checks, the three built-in example themes, the optional syntax-colour canvas palette,
 // .vsix reading (stored entries), and keybindings.json import with conflict reporting.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh vscode-theme).
 const assert = require("node:assert/strict");
 const store = new Map(), storage = {getItem:k => store.has(k) ? store.get(k) : null, setItem:(k, v) => store.set(k, String(v)), removeItem:k => store.delete(k)};
 Object.defineProperty(globalThis, "localStorage", {value:storage, configurable:true, writable:true});
-require("../../app/core/model.js");
-require("../../app/editor/theme.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/editor/keymap.js");
-require("../../app/editor/vscode-theme.js");
-const V = AtriumVSCode, T = AtriumTheme, K = AtriumKeymap, c = T.color;
+require("../../app/kernel/model/model.js");
+require("../../app/shell/prefs-theme-i18n/theme.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/shell/commands-keymap/keymap.js");
+require("../../app/packages/onboarding-compat/vscode-theme.js");
+const V = WaffleVSCode, T = WaffleTheme, K = WaffleKeymap, c = T.color;
 T.useStorage(storage); K.useStorage(storage);
 
 // ---- JSONC ------------------------------------------------------------------------------------
@@ -83,11 +83,11 @@ assert.deepEqual(presets, ["dark", "light", "hc"]);
   const s = T.get();
   assert.equal(s.preset, "light"); assert.equal(s.name, "Paper Studio");
   assert.equal(T.tokensFor().panel, r.tokens.panel);
-  assert.equal(AtriumPCBAppearance.color("Top"), "#ff0000", "layer colours untouched by default");
+  assert.equal(WafflePCBAppearance.color("Top"), "#ff0000", "layer colours untouched by default");
   V.applyTheme(V.EXAMPLES[0].json, {canvas:true});
-  assert.notEqual(AtriumPCBAppearance.color("Top"), "#ff0000", "canvas option recolours copper");
+  assert.notEqual(WafflePCBAppearance.color("Top"), "#ff0000", "canvas option recolours copper");
   assert.ok(T.get().canvas.pcbBackground);
-  AtriumPCBAppearance.reset(); T.reset();
+  WafflePCBAppearance.reset(); T.reset();
   assert.ok(V.recent().length === 0, "examples are not listed as imported");
   V.applyTheme({name:"Mine", colors:{"editor.background":"#101820"}});
   assert.equal(V.recent()[0].name, "Mine");
@@ -120,8 +120,8 @@ assert.deepEqual(presets, ["dark", "light", "hc"]);
 
 // ---- atrium-theme v1 documents (docs/themes.md)
 {
-  require("../../app/editor/theme-library.js");
-  const Lib = globalThis.AtriumThemes;
+  require("../../app/shell/prefs-theme-i18n/theme-library.js");
+  const Lib = globalThis.WaffleThemes;
   for (const ex of V.EXAMPLES) {
     const r = V.toDocument(ex.json, {canvas:true});
     const v = Lib.validate(r.doc);
@@ -129,6 +129,55 @@ assert.deepEqual(presets, ["dark", "light", "hc"]);
     assert.ok(Object.keys(r.doc.colors).length >= T.TOKENS.length - 2, ex.name + " carries every token");
     assert.ok(r.doc.canvas.pcb.layers.Top && r.doc.canvas.pcb.system.board, ex.name + " canvas");
     assert.equal(r.doc.type, {dark:"dark", light:"light", hc:"hc-dark", hcLight:"hc-light"}[r.report.kind]);
+    // Bundled VS Code examples pass all composited tint-on-surface checks through WaffleThemes.resolve().
+    const resolved = Lib.resolve(v.doc);
+    for (const x of resolved.report.contrast.filter(entry => entry.tint)) {
+      assert.ok(x.ratio >= x.min - .01, ex.name + " resolved --" + x.token + " on --" + x.tint + " / --" + x.on + " " + x.ratio);
+    }
+  }
+  // Typical VS Code Dark+ and Light+ themes also pass every composited tint pair after conversion.
+  const darkPlus = {name:"Dark+", type:"dark", colors:{
+    "editor.background":"#1e1e1e", "sideBar.background":"#252526", "titleBar.activeBackground":"#3c3c3c",
+    "sideBarSectionHeader.background":"#383838", foreground:"#cccccc", descriptionForeground:"#9d9d9d",
+    errorForeground:"#f48771", "editorWarning.foreground":"#cca700", "editorInfo.foreground":"#3794ff",
+    "testing.iconPassed":"#73c991", "activityBar.activeBorder":"#007acc"
+  }};
+  const lightPlus = {name:"Light+", type:"light", colors:{
+    "editor.background":"#ffffff", "sideBar.background":"#f3f3f3", "titleBar.activeBackground":"#dddddd",
+    "sideBarSectionHeader.background":"#e0e0e0", foreground:"#333333", descriptionForeground:"#717171",
+    errorForeground:"#e51400", "editorWarning.foreground":"#bf8803", "editorInfo.foreground":"#1a85ff",
+    "testing.iconPassed":"#388a34", "activityBar.activeBorder":"#005fb8"
+  }};
+  for (const sample of [darkPlus, lightPlus]) {
+    const conv = V.convert(sample);
+    for (const x of conv.report.contrast) assert.ok(x.ratio >= x.min - .01, sample.name + " convert --" + x.token + " on " + x.on + " " + x.ratio);
+    const resolved = Lib.resolve(Lib.validate(V.toDocument(sample).doc).doc);
+    for (const x of resolved.report.contrast.filter(entry => entry.tint)) {
+      assert.ok(x.ratio >= x.min - .01, sample.name + " resolved --" + x.token + " on --" + x.tint + " / --" + x.on + " " + x.ratio);
+    }
+  }
+  // Warning/error aliases stay synced even when TEXT nudges warn-ink on panel-head before TINT_PAIRS runs,
+  // and solid TEXT warnings for danger/warning do not duplicate error-ink/warn-ink warnings.
+  {
+    const warnSync = V.convert({name:"WarnSync", type:"dark", colors:{
+      "editor.background":"#1d1d1d", "sideBar.background":"#303030", "sideBarSectionHeader.background":"#3b3b3b",
+      foreground:"#e2e2e2", "editorWarning.foreground":"#c89220", errorForeground:"#c83c36"
+    }});
+    assert.equal(warnSync.tokens["warn-ink"], warnSync.tokens.warning, "warn-ink stays synced with tint-nudged warning");
+    assert.equal(warnSync.tokens["error-ink"], warnSync.tokens.danger, "error-ink stays synced with tint-nudged danger");
+    const panelErrWarns = warnSync.report.warnings.filter(w => /^errorForeground on sideBar\.background is /.test(w));
+    assert.equal(panelErrWarns.length, 1, "no duplicate solid warning for danger vs error-ink on panel");
+    const dangerAdj = warnSync.report.adjusted.find(a => a.token === "danger");
+    assert.equal(dangerAdj?.source, "errorForeground", "danger adjustment records mapped VS Code source key");
+    // HC neutral --soft warning/adjustment omits " over " and tint field (#747474 passes on #fff surfaces, fails on #f2f2f2 soft).
+    const hcSoft = V.convert({name:"BadHCLight", type:"hcLight", colors:{
+      "editor.background":"#ffffff", "sideBar.background":"#ffffff", "titleBar.activeBackground":"#ffffff",
+      "sideBarSectionHeader.background":"#ffffff", "menu.background":"#ffffff", foreground:"#000000", descriptionForeground:"#747474"
+    }});
+    const softWarn = hcSoft.report.warnings.find(w => /descriptionForeground on --soft is /.test(w));
+    assert.ok(softWarn && !/ over /.test(softWarn), "HC --soft warning omits 'over': " + softWarn);
+    const softAdj = hcSoft.report.adjusted.find(a => a.token === "muted" && a.on === "soft");
+    assert.ok(softAdj && !("tint" in softAdj), "HC --soft adjustment omits tint");
   }
   assert.equal(V.toDocument({type:"hcLight", colors:{"editor.background":"#ffffff"}}).doc.type, "hc-light");
   const id = Lib.saveUser(V.toDocument(V.EXAMPLES[0].json).doc);

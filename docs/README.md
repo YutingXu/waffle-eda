@@ -15,6 +15,7 @@
 | [Sourcing](sourcing.md) | How part numbers and supplier data get into the BOM offline; Waffle never invents MPNs |
 | [Keyboard shortcuts](shortcuts.md) | Every bound command for the Altium-style, KiCad-like and VS Code-like presets (generated) |
 | [Links to Waffle](links.md) | Copying and opening `waffle://` links to objects, stored links and references, and registering the link type on each desktop |
+| [Design Query language](query-language.md) | Structured design queries with typed physical units, saved smart groups, rule scope previews and `butter.query.*` commands |
 | [MCP and command line](mcp-and-cli.md) | Connecting an AI client, proposals, `--allow-write`, CI recipes |
 | [Extensions](extensions.md) | Writing, permissions, testing and publishing a sandboxed extension |
 | [Theming](theming.md) | Presets, accent, density, theme JSON, VS Code® theme and keybinding import |
@@ -41,11 +42,11 @@ These notes describe the architecture and the original design proposals. See the
 | [Generic SPICE models](design/spice-models.md) | Model provenance and simulation fallbacks |
 | [Unified rules and checks](design/unified-rules-and-checks.md) | Shared schematic and PCB rule architecture |
 
-Reference material lives beside the code: [mcp/README.md](../mcp/README.md) (every MCP tool and argument) and [extensions/README.md](../extensions/README.md) (AtriumAPI v1 and the threat model).
+Reference material lives beside the code: [mcp/README.md](../mcp/README.md) (every MCP tool and argument) and [extensions/README.md](../extensions/README.md) (WaffleAPI v1 and the threat model).
 
 To regenerate the generated pages:
 
 ```sh
-python3 scripts/gen-shortcuts.py        # docs/shortcuts.md from app/editor/keymap.js
+python3 scripts/gen-shortcuts.py        # docs/shortcuts.md from app/shell/commands-keymap/keymap.js
 python3 scripts/headless-inventory.py   # docs/headless-parity.md
 ```

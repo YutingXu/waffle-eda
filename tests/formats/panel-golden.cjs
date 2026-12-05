@@ -1,5 +1,5 @@
 "use strict";
-// Golden self-regression of one panel's fabrication outputs (app/pcb/panel.js through fab-outputs.js).
+// Golden self-regression of one panel's fabrication outputs (app/packages/panelize/panel.js through fab-outputs.js).
 // The panel: the sample board, 2 x 2, "Assembly frame, copper thieving" preset (5-sided frame of
 // 7 mm rails, mouse-bite tabs, routing-bit fillets as exact arcs, copper thieving dots on every
 // copper layer, fiducials, tooling holes, rail text), every other column turned 180° and one dragged tab.
@@ -14,16 +14,16 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "spatial", "stackup", "pcb-pours", "pcb-appearance", "board-shape",
-  "rigid-flex", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "bom", "source-file", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "source-file", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const {check: gerberCheck} = require("./gerber-check.cjs"), GC = require("./gerber-compare.cjs");
-const P = AtriumPanel, F = AtriumFabOutputs, DIR = path.join(__dirname, "../goldens/panel"), EMIT = process.argv.includes("--emit");
+const P = WafflePanel, F = WaffleFabOutputs, DIR = path.join(__dirname, "../goldens/panel"), EMIT = process.argv.includes("--emit");
 const DATE = new Date(Date.UTC(2026, 5, 15, 12));
 const normalise = text => text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?/g, "<date>").replace(/\b\d{4}-\d\d-\d\d\b/g, "<date>")
   .replace(/^(Date:\s*)\d\d\/\d\d\/\d\d(\d\d)?/gm, "$1<date>").replace(/^(Time:\s*)\d\d:\d\d(:\d\d)?/gm, "$1<time>");
-const sha = text => AtriumSourceFile.sha256(new TextEncoder().encode(text));
+const sha = text => WaffleSourceFile.sha256(new TextEncoder().encode(text));
 const HASH_ONLY = /\.GD1$|-Assembly-Top\.svg$/;   // large derived drawings: SHA-256 and size only
 
-const p = AtriumParts.example(), b = p.documents.find(d => d.kind === "pcb");
+const p = WaffleParts.example(), b = p.documents.find(d => d.kind === "pcb");
 const d = P.create(p, {board: b.id});
 d.panel = P.applyPreset(d.panel, "assembly-frame");
 d.panel = P.normalize({...d.panel, rows: 2, cols: 2, alternate: "cols", tabs: {...d.panel.tabs, manual: {"0,0:bottom": [.3, .7]}}});

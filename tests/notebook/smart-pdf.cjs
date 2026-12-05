@@ -2,15 +2,15 @@
 const assert = require("node:assert/strict");
 for (const name of ["model","parts","spatial","connectivity","pcb-appearance","pcb-pours","stackup","sch-appearance","sch-objects","hierarchy",
   "multichannel","rules","erc","netlist","netlist-text","vectorize","pcb-text-rich","pcb-text","canvas","zip","bom","fab-outputs","path-record",
-  "pdf","vendor/dejavu-sans","pdf-fonts","print","drawing-views","drawing"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+  "pdf","shared/pdf-fonts/vendor/dejavu-sans","pdf-fonts","print","drawing-views","drawing"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 
-const PR=AtriumPrint, P=AtriumPDF, date=new Date("2026-01-05T00:00:00Z");
+const PR=WafflePrint, P=WafflePDF, date=new Date("2026-01-05T00:00:00Z");
 const raw=bytes=>new TextDecoder("latin1").decode(bytes);
 const hex=s=>"<FEFF"+Array.from(s,c=>c.charCodeAt(0).toString(16).padStart(4,"0")).join("")+">";
 const fixture=()=>{
-  const p=AtriumParts.example(), [root,board]=p.documents;
+  const p=WaffleParts.example(), [root,board]=p.documents;
   root.id="analogue"; board.id="board";
-  const child=Atrium.sheet("schematic","Controller"); child.id="controller";
+  const child=Waffle.sheet("schematic","Controller"); child.id="controller";
   root.items.push({id:"sheet-child",kind:"sheetsymbol",x:122,y:95,w:27,h:12,name:"Controller",sheet:child.id,entries:[]},
     {id:"clock-source",kind:"offsheet",x:106,y:98,text:"SPI_CLK",angle:0},
     {id:"wire-only",kind:"wire",points:[[88,101],[107,101]],net:"WIRE_SENSE"});
@@ -50,8 +50,8 @@ const prop="Value: Analog buffer\nMPN: WA-TEST-42\nFootprint: "+project.library.
   "\nDescription: Rail-to-rail test amplifier\nGain bandwidth: 2 MHz";
 assert.ok(plain.includes("/Contents "+hex(prop)),"canonical procurement aliases and user parameters");
 assert.ok(plain.includes("/Type /EmbeddedFile /Subtype /text#2Fcsv"));
-assert.ok(plain.includes(AtriumBOM.csv(AtriumBOM.report(project,{titleBlock:false})).split("\n")[0].replace(/^\uFEFF/,"")));
-assert.ok(plain.includes(AtriumNetlistText.compile(project).text.split("\n")[0]));
+assert.ok(plain.includes(WaffleBOM.csv(WaffleBOM.report(project,{titleBlock:false})).split("\n")[0].replace(/^\uFEFF/,"")));
+assert.ok(plain.includes(WaffleNetlistText.compile(project).text.split("\n")[0]));
 assert.ok(plain.includes("/UF "+hex("netlist.txt")));
 assert.equal(raw(result.bytes()),raw(PR.build(project,options).bytes()));
 assert.deepEqual(result.notes,[]);
@@ -61,6 +61,14 @@ assert.ok(pcb.marks.some(m=>m.net==="PCB_ONLY_SENSE"));
 assert.ok(pcb.list.some(o=>o.layer?.name==="Sensor board · Inner 1" && o.k==="p"));
 const without=raw(PR.build(project,{...options,viewerLayers:false,includeNotes:false,properties:false,attachments:false}).bytes({compress:false}));
 assert.ok(!without.includes("/OCProperties") && !without.includes("/Subtype /Text") && !without.includes("/EmbeddedFiles"));
+assert.match(without,/3 Tr/,"searchable text stays enabled by default when other Smart PDF options are disabled");
+const noSearch=raw(PR.build(project,{...options,searchable:false}).bytes({compress:false}));
+assert.ok(!/3 Tr/.test(noSearch),"searchable: false suppresses invisible 3 Tr text runs");
+assert.ok(noSearch.includes("/OCProperties") && noSearch.includes("/Subtype /Text"),"searchable: false keeps viewer layers and pop-up notes");
+const propsOnly=raw(PR.build(project,{...options,links:false,bookmarks:false,properties:true}).bytes({compress:false}));
+assert.match(propsOnly,/\/Subtype \/Text/,"properties: true emits pop-up notes without links");
+assert.ok(!/\/Subtype \/Link/.test(propsOnly),"links: false suppresses /Subtype /Link annotations");
+assert.ok(propsOnly.includes("/Contents "+hex(prop)),"pop-up note content stays intact when links: false");
 const top=PR.build(project,{...options,documents:["board"],layerSets:["top"]});
 assert.ok(!top.pages[0].marks.some(m=>m.net==="PCB_ONLY_SENSE"));
 assert.ok(!raw(top.bytes({compress:false})).includes("/Title "+hex("PCB_ONLY_SENSE")));
@@ -74,7 +82,7 @@ assert.equal(cropped.ctx.getTransform().e,1);
 
 // Wall-clock and local-time defaults must not leak through schematic, assembly
 // or drawing title blocks when the export has its own frozen timestamp.
-const withDrawing=fixture(), drawing={...Atrium.sheet("schematic","Assembly drawing"),kind:"drawing",id:"draft",
+const withDrawing=fixture(), drawing={...Waffle.sheet("schematic","Assembly drawing"),kind:"drawing",id:"draft",
   drawing:{version:1,board:"board",sheets:[{id:"drawing-sheet",name:"Sheet 1",size:"A4",titleBlock:true}],
     views:[],dimensions:[],notes:[],revisions:[],parameters:{}}};
 withDrawing.documents.push(drawing);
@@ -98,7 +106,7 @@ assert.equal(JSON.stringify(drawing),drawingSource,"printing leaves drawing reco
 async function snapshot() {
   let released=0, prepared=0;
   const saved=fixture(), current=fixture(); saved.name="Saved revision";current.name="Unsaved changes";
-  const archive=AtriumZip.create([{name:"Design.waffle",data:"synthetic saved snapshot"}],{date});
+  const archive=WaffleZip.create([{name:"Design.waffle",data:"synthetic saved snapshot"}],{date});
   const provider={
     acquireSavedExportSnapshot:async()=>({project:saved,snapshotId:"revision-4",
       projectArchive:async()=>({name:"Design.zip",bytes:archive,snapshotId:"revision-4"}),release:()=>released++}),

@@ -16,7 +16,8 @@ suite_paths=$(python3 -B "$root/tests/support/suite-paths.py" node "$@") || exit
 # Keep the full Chromium inventory in the test file. Each group gets the normal suite limit.
 run_integration_browser() {
   [ -z "${CHROME:-}" ] || set -- "$@" --executable "$CHROME"
-  browser_timeout=${NODE_TEST_TIMEOUT:-300}
+  # A group runs many suites: the audits group alone takes about five minutes on a fast machine.
+  browser_timeout=${NODE_BROWSER_GROUP_TIMEOUT:-900}
   browser_groups=$(timeout "$browser_timeout" node "$@" --list-ci-groups) || return $?
   if [ -z "$browser_groups" ]; then
     echo "FAIL Chromium integration has no groups"

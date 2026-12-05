@@ -1,5 +1,5 @@
 "use strict";
-// The live pour worker (app/workers/live-pour-worker.js) answers a refill in messages of bounded size,
+// The live pour worker (app/packages/pcb-pours/live-pour-worker.js) answers a refill in messages of bounded size,
 // also when new copper travels as runs: on a board with 2,500 vias in one pour, the first fill and a
 // refill after one via moved send no message over 128 KB of copper (plus a little for the fields),
 // and the copper the editor builds from them equals a full repour.
@@ -12,7 +12,7 @@ const {resolve} = require("node:path");
 const app = resolve(__dirname, "../../app");
 const {appFileFrom} = require("../support/app-source-paths.cjs");
 new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))();
-for (const file of [...AtriumTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "live-pour-client.js", "diagnostics.js"])
+for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "live-pour-client.js", "diagnostics.js"])
   require(appFileFrom(app, file));
 
 const bootstrap = `
@@ -20,20 +20,20 @@ const bootstrap = `
   const {readFileSync} = require("node:fs");
   const {resolve} = require("node:path");
   globalThis.importScripts = (...files) => {
-    for (const file of files) new Function("require", "module", readFileSync(resolve(app,"workers",file),"utf8"))();
+    for (const file of files) new Function("require", "module", readFileSync(resolve(app,"packages","pcb-pours",file),"utf8"))();
   };
   globalThis.postMessage = data => parentPort.postMessage(data);
   importScripts("live-pour-worker.js");
   parentPort.on("message", data => globalThis.onmessage({data}));
 `;
-const G = globalThis, P = AtriumPolygonPour, U = AtriumUndoStore;
+const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore;
 G.document = {baseURI: "https://waffle.test/app/index.html"};
 G.Worker = Worker;
 // Bytes of a message as structured clone carries them (strings, typed arrays, numbers).
 const weigh = v => typeof v === "string" ? v.length : ArrayBuffer.isView(v) ? v.byteLength :
   Array.isArray(v) ? v.reduce((n, x) => n + weigh(x), 8) : v && typeof v === "object" ? Object.values(v).reduce((n, x) => n + weigh(x), 8) : 8;
 let sizes = [], parts = 0;
-G.AtriumWorkerPool = {script() {
+G.WaffleWorkerPool = {script() {
   const w = new Worker(bootstrap, {eval: true, workerData: app});
   const client = {postMessage: data => w.postMessage(data), terminate: () => w.terminate()};
   w.on("message", data => { if (data.type === "regions" || data.type === "regionField") sizes.push(weigh(data)); if (data.runs?.some(r => r.more)) parts++; client.onmessage?.({data}); });
@@ -42,7 +42,7 @@ G.AtriumWorkerPool = {script() {
 }};
 
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
-const project = Atrium.project("Live pour messages");
+const project = Waffle.project("Live pour messages");
 const board = project.documents.find(d => d.kind === "pcb");
 const defs = new Map(project.library.map(d => [d.id, d]));
 board.outline = rect(0, 0, 110, 110);
@@ -50,7 +50,7 @@ board.outline = rect(0, 0, 110, 110);
 for (let k = 0; k < 2500; k++) board.items.push({id: "v" + k, kind: "via", layer: "Multi", net: "N" + (k % 7), x: 4 + (k % 50) * 2, y: 4 + Math.floor(k / 50) * 2, diameter: .6, drill: .3});
 board.items.push({id: "anchor", kind: "via", layer: "Multi", net: "GND", x: 2, y: 2, diameter: .6, drill: .3});
 board.items.push(P.make(rect(1, 1, 108, 108), {id: "gnd", net: "GND", layer: "Top"}));
-AtriumSignals.attach(project);
+WaffleSignals.attach(project);
 P.apply(board, defs, {project, reuse: false});   // opened with its copper (poured on this thread)
 
 let revision = 0;
@@ -67,7 +67,7 @@ async function fill(label) {
   const out = await P.settle(board, defs, {project});
   assert.equal(out.state, "current", label);
   const copy = JSON.parse(JSON.stringify(project)), expected = copy.documents.find(d => d.kind === "pcb");
-  AtriumSignals.attach(copy);
+  WaffleSignals.attach(copy);
   P.apply(expected, defs, {project: copy, reuse: false});
   assert.deepEqual(JSON.parse(JSON.stringify(board.pcbDrawing.pours)), JSON.parse(JSON.stringify(expected.pcbDrawing.pours)), label + ": the copper equals a full repour");
   const largest = Math.max(0, ...sizes);

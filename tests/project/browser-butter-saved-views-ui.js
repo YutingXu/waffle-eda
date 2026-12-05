@@ -11,24 +11,41 @@ module.exports = async function savedViewsUI(browser) {
     assert.deepEqual(await S.commands(page, "butter.savedViews."), [], "flag off registers nothing");
     assert.ok(!page.scripts.some(n => ["views-panel.js", "docs-family.js"].includes(n)), "flag off loads no family UI");
     await S.enable(page, ["savedViews"]);
+    assert.equal(await page.evaluate(() => WafflePrefs.get("butter.slides")), true, "Slides is on by default");
     const ids = await S.commands(page, "butter.savedViews.");
     assert.ok(ids.includes("butter.savedViews.panel") && ids.includes("butter.savedViews.capture-current"));
     assert.ok(!page.scripts.includes("views-panel.js"), "the panel loads only when opened");
 
+    // The default pair, Saved views and Slides: one Views panel with a tab for each.
     await S.run(page, "butter.savedViews.panel");
     const panel = page.locator(".panel-views"), pane = panel.locator("[data-pane=views]");
     await pane.locator(".ui-row").first().waitFor();
+    assert.equal(await panel.locator("#views-heading").textContent(), "Views");
+    assert.equal(await panel.locator(".ui-tabs").isHidden(), false, "two features, a tab strip");
+    assert.equal(await panel.getByRole("tab", {name:"Saved views"}).getAttribute("aria-selected"), "true");
+    await panel.getByRole("tab", {name:"Slides"}).click();
+    const slidesPane = panel.locator("[data-pane=slides]");
+    await slidesPane.locator(".ui-empty", {hasText:"No slides"}).waitFor();
+    assert.match(await slidesPane.locator(".ui-empty").textContent(), /saved view/, "with Saved views on, a slide can show a saved view");
+    await slidesPane.getByRole("button", {name:"Add saved view…", exact:true}).waitFor();
+    await panel.getByRole("tab", {name:"Saved views"}).click();
+    await pane.locator(".ui-row").first().waitFor();
+
+    // Turning Slides off leaves one feature: the panel stays, without a tab strip.
+    await page.evaluate(() => WafflePrefs.set("butter.slides", false));
+    await panel.locator(".ui-tabs").waitFor({state:"hidden"});
+    assert.equal(await panel.locator("#views-heading").textContent(), "Views");
     assert.equal(await panel.locator(".ui-tabs").isHidden(), true, "one feature, no tab strip");
     assert.deepEqual(await pane.locator(".ui-row .ui-row-title").allTextContents(), ["Copper probe", "Schematic signal"]);
     assert.match(await pane.locator(".ui-status-line").textContent(), /2 views/);
 
     // Apply: the row becomes current and the board camera moves.
     await pane.locator(".ui-row").first().click();
-    await page.waitForFunction(() => AtriumNavHost.currentId() === "board");
+    await page.waitForFunction(() => WaffleNavHost.currentId() === "board");
     await pane.locator(".ui-row[aria-current=true]").waitFor();
 
     // Capture opens an inline rename; Enter commits one Undo step each.
-    const undo = () => page.evaluate(() => AtriumNavHost.undoSteps().history.length);
+    const undo = () => page.evaluate(() => WaffleNavHost.undoSteps().history.length);
     const before = await undo();
     await pane.getByRole("button", {name:"Save view", exact:true}).click();
     const field = pane.getByRole("textbox", {name:"View name"});
@@ -40,7 +57,7 @@ module.exports = async function savedViewsUI(browser) {
 
     // Partial: a highlighted object is gone; the notice says so and navigation stays.
     await page.evaluate(() => {
-      const h = AtriumNavHost, d = h.project().documents.find(x => x.kind === "pcb"), it = d.items.find(i => i.id === "run");
+      const h = WaffleNavHost, d = h.project().documents.find(x => x.kind === "pcb"), it = d.items.find(i => i.id === "run");
       h.edit(() => d.items.splice(d.items.indexOf(it), 1), "Delete track", new Set(["run"]));
     });
     await pane.locator(".ui-row").first().click();
@@ -54,7 +71,7 @@ module.exports = async function savedViewsUI(browser) {
     const count = await pane.locator(".ui-row").count();
     await page.keyboard.press("Delete");
     await page.waitForFunction(n => document.querySelectorAll(".panel-views [data-pane=views] .ui-row").length === n - 1, count);
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     await page.waitForFunction(n => document.querySelectorAll(".panel-views [data-pane=views] .ui-row").length === n, count);
 
     // The row menu shows the list's keys from the keymap, and a rebinding moves the key and the hint.
@@ -70,12 +87,12 @@ module.exports = async function savedViewsUI(browser) {
     };
     const keys = await hints();
     assert.deepEqual([keys["Rename"], keys["Copy link"], keys["Remove"], keys["Go to view"]], ["F2", "Mod+C", "Backspace", null]);
-    await page.evaluate(() => AtriumKeymap.setBindings("views-rename", ["Shift+F2"]));
+    await page.evaluate(() => WaffleKeymap.setBindings("views-rename", ["Shift+F2"]));
     assert.equal((await hints())["Rename"], "Shift+F2", "the menu hint follows the rebinding");
     await pane.locator(".ui-list").focus();
     await page.keyboard.press("Shift+F2");
     await pane.getByRole("textbox", {name:"View name"}).press("Escape");
-    await page.evaluate(() => AtriumKeymap.resetCommand("views-rename"));
+    await page.evaluate(() => WaffleKeymap.resetCommand("views-rename"));
 
     // Context menu: a right-click on a row opens its menu 2 px up and left of the pointer; Escape closes it.
     // A right-click on an unselected row selects it, so the row the menu acts on reads selected.
@@ -117,7 +134,7 @@ module.exports = async function savedViewsUI(browser) {
       await menu.waitFor();
       await page.keyboard.press("Escape");
       await menu.waitFor({state:"hidden"});
-      await page.evaluate(() => AtriumNavHost.act("undo"));
+      await page.evaluate(() => WaffleNavHost.act("undo"));
       await page.waitForFunction(n => document.querySelectorAll(".panel-views [data-pane=views] .ui-row").length === n, beforeRemove);
     }
 
@@ -141,12 +158,12 @@ module.exports = async function savedViewsUI(browser) {
     assert.equal(await page.evaluate(() => document.documentElement.dataset.presenting ?? null), null);
 
     // Empty: removing every view leaves one action.
-    await page.evaluate(async () => { for (const v of [...AtriumNavHost.project().savedViews]) await AtriumButterEditor.apply("butter.savedViews.remove", {id:v.id}); });
+    await page.evaluate(async () => { for (const v of [...WaffleNavHost.project().savedViews]) await WaffleButterEditor.apply("butter.savedViews.remove", {id:v.id}); });
     await pane.locator(".ui-empty", {hasText:"No saved views"}).waitFor();
     assert.equal(await pane.getByRole("button", {name:"Present", exact:true}).isDisabled(), true);
 
     // Flag off closes the panel.
-    await page.evaluate(() => AtriumPrefs.set("butter.savedViews", false));
+    await page.evaluate(() => WafflePrefs.set("butter.savedViews", false));
     await panel.waitFor({state:"hidden"});
     assert.deepEqual(page.errors, []);
     console.log("PASS saved views panel: cold default, list, capture and rename, partial notice, keys, export, presentation, empty, flag off");

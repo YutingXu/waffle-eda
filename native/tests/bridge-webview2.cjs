@@ -1,6 +1,6 @@
 "use strict";
 // The WebView2 (Windows) branch of native/bridge.js: chrome.webview carries requests,
-// host messages carry replies and commands, and subframes never get AtriumHost.
+// host messages carry replies and commands, and subframes never get WaffleHost.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -13,7 +13,7 @@ function load({top = true, mac = false, gtk = false, launch = false, workspace =
   const webview = {postMessage(s) { calls.push(JSON.parse(s)); }, addEventListener(type, fn) { if (type === "message") listeners.push(fn); }};
   const windowEvents = new EventTarget(), document = new EventTarget();
   document.hasFocus = () => true;
-  if (input) document.documentElement = {dataset:{atriumNativeTitlebar:"macos"}};
+  if (input) document.documentElement = {dataset:{waffleNativeTitlebar:"macos"}};
   const native = mac || gtk ? {webkit:{messageHandlers:{atriumHost:webview}}} : {chrome:{webview}};
   const window = {...native, dispatchEvent(e) { events.push(e); },
     addEventListener: windowEvents.addEventListener.bind(windowEvents), removeEventListener: windowEvents.removeEventListener.bind(windowEvents)};
@@ -39,7 +39,7 @@ function load({top = true, mac = false, gtk = false, launch = false, workspace =
     context.setTimeout = (callback, delay) => timers.push({callback, delay});
   }
   vm.runInNewContext(source, context);
-  const host = message => mac || gtk ? window.__atriumReceive(message.id,message.result,message.error) : listeners.forEach(fn => fn({data:message}));
+  const host = message => mac || gtk ? window.__waffleReceive(message.id,message.result,message.error) : listeners.forEach(fn => fn({data:message}));
   return {window, windowEvents, calls, events, host, listeners, context, frames, timers,
     openDialog() { dialog = true; notify?.(); }};
 }
@@ -47,21 +47,21 @@ function load({top = true, mac = false, gtk = false, launch = false, workspace =
 async function performanceBoundaries() {
   for (const options of [{mac:true, input:true}, {gtk:true}, {}]) {
     const {window, context, calls, host} = load(options), rows = [];
-    context.AtriumDiagnostics = {performance:{begin(...tokens) {
+    context.WaffleDiagnostics = {performance:{begin(...tokens) {
       return {end(...status) {rows.push([...tokens,...status]);}};
     }}};
-    context.AtriumHost = window.AtriumHost;
-    vm.runInNewContext(appSource("formats/io-browser.js"), context);
+    context.WaffleHost = window.WaffleHost;
+    vm.runInNewContext(appSource("shell/project-io-staging/io-browser.js"), context);
     const reply = (result, error) => host({id:calls.at(-1).id, result, error});
-    const support = context.AtriumHost.supportDiagnostics();
+    const support = context.WaffleHost.supportDiagnostics();
     reply({platform:"macos"}); await support;
     if (options.input) {
-      const input = context.AtriumHost.inputDiagnostics("read");
+      const input = context.WaffleHost.inputDiagnostics("read");
       reply({rows:[]}); await input;
     }
-    const status = context.AtriumHost.folderStatus({grant:"synthetic"});
+    const status = context.WaffleHost.folderStatus({grant:"synthetic"});
     reply({}); await status;
-    const saveReport = context.AtriumIO.exportFile("synthetic.json", "private report", {diagnostics:true});
+    const saveReport = context.WaffleIO.exportFile("synthetic.json", "private report", {diagnostics:true});
     reply(true); assert.equal(await saveReport,true);
     assert.deepEqual(rows,[],"diagnostic and status requests cannot create more samples");
     const pickerCancels = [
@@ -71,14 +71,14 @@ async function performanceBoundaries() {
       ["folderResolve", {grant:"synthetic"}],
     ];
     for (const [action,payload] of pickerCancels) {
-      const selection = context.AtriumHost[action](payload);
+      const selection = context.WaffleHost[action](payload);
       assert.equal(calls.at(-1).action,action);
       reply(false);
       assert.equal(await selection,false,action+" preserves the host reply");
       assert.deepEqual(rows.pop(),["native","request","cancelled"],action+" records the user's cancellation");
     }
     for (const [result,error] of [[true,undefined],[false,undefined],[null,"private failure"]]) {
-      const publishing = context.AtriumIO.exportFile("synthetic.zip","private design",{manufacturing:true});
+      const publishing = context.WaffleIO.exportFile("synthetic.zip","private design",{manufacturing:true});
       assert.deepEqual(Object.keys(calls.at(-1)).sort(),["action","id","name","text"]);
       assert.equal(calls.at(-1).action,"export");
       reply(result,error);
@@ -106,11 +106,11 @@ async function launchSettle() {
 
   const windows = load({launch:true});
   windows.context.document.readyState = "complete";
-  windows.context.AtriumPref = {get: () => "never"};
+  windows.context.WafflePref = {get: () => "never"};
   let restore;
   let starter = true, preparations = 0;
-  windows.context.AtriumNavHost = {isStarter: () => starter, prepareLaunch: () => ++preparations};
-  windows.context.AtriumAutosave = {boot: () => new Promise(resolve => {
+  windows.context.WaffleNavHost = {isStarter: () => starter, prepareLaunch: () => ++preparations};
+  windows.context.WaffleAutosave = {boot: () => new Promise(resolve => {
     restore = () => { starter = false; resolve(); };
   })};
   windows.timers.shift().callback();
@@ -124,13 +124,13 @@ async function launchSettle() {
   assert.deepEqual(windows.calls, [{action:"launchReady"}], "an occluded WebView2 can reveal without animation frames");
 
   const detached = load({launch:true, workspace:true});
-  detached.window.__atriumOpeningProject = true;
+  detached.window.__waffleOpeningProject = true;
   detached.context.document.readyState = "complete";
-  detached.context.AtriumPref = {get: () => "never"};
+  detached.context.WafflePref = {get: () => "never"};
   let finishArrival;
   let displayed = false;
-  detached.context.AtriumNavHost = {isStarter: () => !displayed};
-  detached.context.AtriumLazy = {need: async () => ({receive: () => new Promise(resolve => {
+  detached.context.WaffleNavHost = {isStarter: () => !displayed};
+  detached.context.WaffleLazy = {need: async () => ({receive: () => new Promise(resolve => {
     finishArrival = () => { displayed = true; resolve(); };
   })})};
   const arrival = detached.window.__waffleWorkspaceEvent({type:"arrival"});
@@ -138,23 +138,23 @@ async function launchSettle() {
   detached.openDialog();
   assert.deepEqual(detached.calls, []);
   assert.equal(detached.timers.length, 0, "a detached window does not use the ordinary reveal timer");
-  assert.equal(detached.window.__atriumOpeningProject, true);
+  assert.equal(detached.window.__waffleOpeningProject, true);
   finishArrival();
   await arrival;
-  assert.equal(detached.window.__atriumOpeningProject, false);
+  assert.equal(detached.window.__waffleOpeningProject, false);
   detached.frames.shift()();
   detached.frames.shift()();
   assert.deepEqual(detached.calls, [{action:"launchReady"}], "a detached window reveals after its own document loads");
 
   const missing = load({gtk:true, launch:true, workspace:true});
-  missing.window.__atriumOpeningProject = true;
-  missing.context.AtriumNavHost = {isStarter: () => true};
+  missing.window.__waffleOpeningProject = true;
+  missing.context.WaffleNavHost = {isStarter: () => true};
   await missing.window.__waffleWorkspaceEvent({type:"arrival"});
   assert.deepEqual(missing.calls, [{action:"workspaceLaunchFailed"}], "an unavailable detached project requests a native failure dialog");
 }
 
 async function currentFolderActions(mac) {
-  const {window, calls, host} = load({mac}), H = window.AtriumHost;
+  const {window, calls, host} = load({mac}), H = window.WaffleHost;
   const reply = result => host({id:calls.at(-1).id, result});
   assert.equal(H.canRevealProject,false);
   assert.equal(await H.revealProject(),false);
@@ -193,17 +193,13 @@ async function currentFolderActions(mac) {
 // same real bridge handles delayed host messages and the final single-use placement.
 async function notebookDrops() {
   const {window, windowEvents, calls, host, context} = load();
-  context.document.documentElement = {dataset:{release:"apricot-preview"},toggleAttribute(){}};
-  vm.runInNewContext(appSource("editor/labs.js"),context);
-  let enabled=false, sync;
-  context.AtriumLabs.bind({get:()=>enabled,on(_key,listener){sync=listener;}});
-  const setLabs = next => {enabled=next; sync();};
+  vm.runInNewContext(appSource("shell/prefs-theme-i18n/labs.js"),context);
   const sheets = [{kind:"schematic", id:"cover"}, {kind:"schematic", id:"gallery"}], session = {grant:"folder"};
   let doc = sheets[0], currentSession = session, inputLoads = 0, imageLoads = 0, resumeLoad;
   const events = new EventTarget(), placed = [];
-  const editor = context.AtriumNavHost = {doc:()=>doc, folderProject:()=>currentSession,
+  const editor = context.WaffleNavHost = {doc:()=>doc, folderProject:()=>currentSession,
     on(type, fn) { events.addEventListener(type, fn); return () => events.removeEventListener(type, fn); }, info:assert.fail};
-  context.AtriumNotebookImageDrop = {capture() {
+  context.WaffleNotebookImageDrop = {capture() {
     const first = doc, folder = currentSession, stop = new AbortController();
     const current = () => !stop.signal.aborted && first === doc && folder === currentSession;
     const offDoc = editor.on("document", () => { if (!current()) stop.abort(); });
@@ -211,12 +207,12 @@ async function notebookDrops() {
     return {doc:first, session:folder, signal:stop.signal, current, close() { offDoc(); offProject(); }};
   }};
   const ui = {dropCaptured(grant, token, x, y, {signal}) { placed.push({grant, token, x, y, signal}); }};
-  context.AtriumLazy = {need(name) {
-    if (name === "AtriumNotebookNativeInput") {
-      inputLoads++; vm.runInNewContext(appSource("notebook/notebook-native-input.js"),context);
-      return Promise.resolve(context.AtriumNotebookNativeInput);
+  context.WaffleLazy = {need(name) {
+    if (name === "WaffleNotebookNativeInput") {
+      inputLoads++; vm.runInNewContext(appSource("packages/notebook-authoring/notebook-native-input.js"),context);
+      return Promise.resolve(context.WaffleNotebookNativeInput);
     }
-    assert.equal(name,"AtriumNotebookImageUI");
+    assert.equal(name,"WaffleNotebookImageUI");
     imageLoads++; return new Promise(resolve => { resumeLoad = () => resolve(ui); });
   }};
   const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -226,13 +222,8 @@ async function notebookDrops() {
   function offer(token, target = last("notebookDropTarget")) {
     host({type:"notebookDropOffer", grant:target.grant, ownerId:target.ownerId, epoch:target.epoch, dropToken:token, x:.25, y:.5});
   }
-  const adopted = window.AtriumHost.folderAdopt({grant:session.grant});
-  reply(last("folderAdopt"), true); await adopted;
-  assert.equal(inputLoads,0,"cold Labs-off folder never loads the typed drop implementation");
-  assert.equal(last("notebookDropTarget"),undefined);
-  offer("off",{grant:session.grant,ownerId:"cover",epoch:0});
-  assert.equal(last("notebookDropCancel").dropToken,"off");
-  setLabs(true); await tick();
+  const adopted = window.WaffleHost.folderAdopt({grant:session.grant});
+  reply(last("folderAdopt"), true); await adopted; await tick();
   assert.equal(inputLoads,1);
   const first = last("notebookDropTarget");
   go(1); go(0); offer("delayed", first);
@@ -261,13 +252,6 @@ async function notebookDrops() {
   assert.equal(last("notebookDropTarget").ownerId, null, "a hidden or navigating page withdraws its receiving sheet");
   windowEvents.dispatchEvent(new Event("pageshow"));
   assert.equal(last("notebookDropTarget").ownerId, "cover");
-  offer("disabling"); reply(last("notebookDropAccept"),true); await tick();
-  setLabs(false); resumeLoad(); await tick();
-  assert.equal(last("notebookDropTarget").ownerId,null);
-  assert.equal(last("notebookDropCancel").dropToken,"disabling");
-  assert.equal(placed.length,1,"disabling cannot commit an in-flight drop");
-  setLabs(true); await tick();
-  assert.equal(last("notebookDropTarget").ownerId,"cover");
   offer("closing"); const closing = last("notebookDropAccept");
   currentSession = {grant:"replacement"}; events.dispatchEvent(new Event("replace")); reply(closing, true); await tick();
   assert.equal(last("notebookDropTarget").ownerId, null);
@@ -282,28 +266,28 @@ async function typedDrops() {
   window.innerWidth=800; window.innerHeight=600;
   document.elementFromPoint=()=>target;
   document.querySelector=()=>null;
-  context.AtriumPrefs={get:key=>key==="butter.drop",on:()=>()=>{}};
-  context.AtriumNavHost={canvas:()=>canvas,doc:()=>doc,project:()=>project,revision:()=>0,folderProject:()=>null,
+  context.WafflePrefs={get:key=>key==="butter.drop",on:()=>()=>{}};
+  context.WaffleNavHost={canvas:()=>canvas,doc:()=>doc,project:()=>project,revision:()=>0,folderProject:()=>null,
     hit:()=>({doc,item:hit,point:[1,2]}),on(type,fn){events.addEventListener(type,fn);return ()=>events.removeEventListener(type,fn);},
     info:assert.fail,edit(change){change();edits++;return true;}};
   let dropUIRegistered=false;
-  context.AtriumLazy={
+  context.WaffleLazy={
     register(name, spec) {
-      assert.equal(name,"AtriumDropUI");
-      assert.deepEqual([...spec.scripts],["editor/drop-ui.js"]);
+      assert.equal(name,"WaffleDropUI");
+      assert.deepEqual([...spec.scripts],["packages/editor-tools/drop-ui.js"]);
       dropUIRegistered=true;
     },
     async need(name) {
-      if (name==="AtriumDropUI") {
+      if (name==="WaffleDropUI") {
         assert.ok(dropUIRegistered);
         return {install(){}};
       }
-      assert.equal(name,"AtriumDropEditor");
-      return context.AtriumDropEditor;
+      assert.equal(name,"WaffleDropEditor");
+      return context.WaffleDropEditor;
     }
   };
-  context.AtriumDropData={table(_item,bytes){return {state:new TextDecoder().decode(bytes)};}};
-  for (const name of ["project/drop-receiver.js","editor/drop-editor.js"]) vm.runInNewContext(appSource(name),context);
+  context.WaffleDropData={table(_item,bytes){return {state:new TextDecoder().decode(bytes)};}};
+  for (const name of ["shell/project-io-staging/drop-receiver.js","packages/editor-tools/drop-editor.js"]) vm.runInNewContext(appSource(name),context);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const last=action=>calls.findLast(row=>row.action===action);
   function offer(token) {
@@ -334,6 +318,58 @@ async function typedDrops() {
   assert.equal(edits,1);
   assert.equal(item.widget.state,"a,b");
   assert.deepEqual(last("butterDropFinish"),{action:"butterDropFinish",token:"applied",handled:true});
+
+  // Dropping a PDF onto the Datasheet Reader panel (.panel-datasheet) must work on native hosts.
+  let readerOpened = null, hoverEvents = [], unsupportedEvents = [];
+  context.WafflePrefs={get:key=>key==="butter.drop" || key==="butter.datasheets",on:()=>()=>{}};
+  context.WaffleDropUI={
+    track(){return ()=>true;},
+    settle(){},
+    nativeHover(phase,x,y,files){hoverEvents.push({phase,x,y,files});},
+    unsupported(files){unsupportedEvents.push({files});},
+    summary(info){unsupportedEvents.push(info);}
+  };
+  const realNeed = context.WaffleLazy.need;
+  context.WaffleLazy.need = async name => {
+    if (name === "WaffleDatasheets") return {async referenceBytes({name}){return {id:"ds-1", name};}};
+    if (name === "WaffleDatasheetReader") return {async show(id, page){readerOpened = {id, page};}};
+    if (name === "WaffleDropUI") return context.WaffleDropUI;
+    return realNeed(name);
+  };
+  target = {closest: sel => sel === ".panel-datasheet" ? {} : null};
+  host({type:"butterDropOffer",token:"pdf-reader",x:.8,y:.4,file:{name:"LMV321.pdf",mime:"application/pdf",size:12}});
+  await tick();
+  const pdfTake = last("butterDropTake");
+  assert.equal(pdfTake.token, "pdf-reader");
+  host({id:pdfTake.id, result:{name:"LMV321.pdf", mime:"application/pdf", data:Buffer.from("%PDF-1.7\nabc").toString("base64")}});
+  await tick();
+  assert.deepEqual(readerOpened, {id:"ds-1", page:1});
+  assert.deepEqual(last("butterDropFinish"), {action:"butterDropFinish", token:"pdf-reader", handled:true});
+
+  // Dropping an image onto Logo Creator (.logo-stage) and Gerber onto Gerber Viewer (.gv-stage) works natively.
+  let logoFile = null, gerberFiles = null;
+  const logoStage = {__waffleReceiveFile: f => { logoFile = f; }};
+  target = {closest: sel => sel === ".logo-stage" ? logoStage : null};
+  host({type:"butterDropOffer",token:"logo-img",x:.5,y:.5,file:{name:"mark.png",mime:"image/png",size:4}});
+  await tick();
+  host({id:last("butterDropTake").id, result:{name:"mark.png", mime:"image/png", data:Buffer.from([137,80,78,71]).toString("base64")}});
+  await tick();
+  assert.equal(logoFile?.name, "mark.png");
+  const gerberStage = {__waffleReceiveFiles: list => { gerberFiles = list; }};
+  target = {closest: sel => sel === ".gv-stage" ? gerberStage : null};
+  host({type:"butterDropOffer",token:"gerber-top",x:.5,y:.5,file:{name:"top.gtl",mime:"application/octet-stream",size:4}});
+  await tick();
+  host({id:last("butterDropTake").id, result:{name:"top.gtl", mime:"application/octet-stream", data:Buffer.from("G04*").toString("base64")}});
+  await tick();
+  assert.equal(gerberFiles?.[0]?.name, "top.gtl");
+
+  // Native drag hover and unsupported drop notifications reach WaffleDropUI.
+  host({type:"butterDropHover", phase:"over", x:.5, y:.5, files:[{name:"slides.pptx", mime:"", directory:false}]});
+  host({type:"butterDropUnsupported", files:["slides.pptx"], accepted:0});
+  assert.equal(hoverEvents.length, 1);
+  assert.equal(hoverEvents[0].files[0].name, "slides.pptx");
+  assert.equal(unsupportedEvents.length, 1);
+  assert.deepEqual(unsupportedEvents[0].files, ["slides.pptx"]);
 }
 
 async function main() {
@@ -342,12 +378,12 @@ async function main() {
   await currentFolderActions(true);
   await typedDrops();
   const framed = load({top: false});
-  assert.equal(framed.window.AtriumHost, undefined, "a subframe gets no bridge");
+  assert.equal(framed.window.WaffleHost, undefined, "a subframe gets no bridge");
   assert.equal(framed.listeners.length, 0);
 
   const {window, calls, events, host, context} = load();
-  const api = window.AtriumHost;
-  assert.ok(api, "the top-level document gets AtriumHost");
+  const api = window.WaffleHost;
+  assert.ok(api, "the top-level document gets WaffleHost");
   const listed = api.refreshRecentFiles();
   assert.equal(calls.at(-1).action, "recentFiles");
   host({id: calls.at(-1).id, result: [{name: "A.waffle", path: "C:\\design\\A.waffle", openedAt: 1}], error: null});
@@ -379,7 +415,7 @@ async function main() {
   // Save on the native close prompt: the page's own save, then {action:"saveForClose", saved} for the host.
   const until = async test => { for (let n = 0; n < 50 && !test(); n++) await new Promise(r => setTimeout(r, 0)); };
   let dirty = true, saveResult = true;
-  context.AtriumNavHost = {saveProject: async () => { if (saveResult) dirty = false; return saveResult; }, isDirty: () => dirty};
+  context.WaffleNavHost = {saveProject: async () => { if (saveResult) dirty = false; return saveResult; }, isDirty: () => dirty};
   host({command: "save-for-close"});
   await until(() => calls.at(-1).action === "saveForClose");
   assert.deepEqual(calls.at(-1), {action: "saveForClose", saved: true}, "a finished save reports saved");
@@ -389,11 +425,11 @@ async function main() {
   host({command: "save-for-close"});
   await until(() => calls.length > count);
   assert.deepEqual(calls.at(-1), {action: "saveForClose", saved: false}, "a cancelled save dialog reports not saved");
-  context.AtriumNavHost.saveProject = async () => true;
-  assert.equal(await window.__atriumSaveForClose(), false, "a save that leaves edits unsaved is not saved");
+  context.WaffleNavHost.saveProject = async () => true;
+  assert.equal(await window.__waffleSaveForClose(), false, "a save that leaves edits unsaved is not saved");
   assert.equal(calls.length, count + 1, "without report nothing is posted");
-  delete context.AtriumNavHost;
-  assert.equal(await window.__atriumSaveForClose(), false, "no editor, nothing saved");
+  delete context.WaffleNavHost;
+  assert.equal(await window.__waffleSaveForClose(), false, "no editor, nothing saved");
   host("not an object"); host(null); host({id: 99999, result: 1});
   await notebookDrops();
   await performanceBoundaries();

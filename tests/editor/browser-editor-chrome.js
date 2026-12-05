@@ -16,14 +16,14 @@ const topControls = {
 async function measure(page,{peers = 0} = {}) {
   return page.evaluate(({top,peers}) => {
     if (peers) {
-      const lock = globalThis.AtriumCollabLock, current = AtriumNavHost.currentId();
+      const lock = globalThis.WaffleCollabLock, current = WaffleNavHost.currentId();
       // Feed presence data through the real renderer without starting a network session.
-      globalThis.AtriumCollabLock = {manager:()=>({
+      globalThis.WaffleCollabLock = {manager:()=>({
         docState:()=>({viewers:[]}),
         people:()=>Array.from({length:peers},(_,index)=>({session:"fixture-"+index,name:"Reviewer "+index,viewing:[current],editing:[]}))
       })};
-      try {AtriumCollabPresence.paintBadges();}
-      finally {globalThis.AtriumCollabLock = lock;}
+      try {WaffleCollabPresence.paintBadges();}
+      finally {globalThis.WaffleCollabLock = lock;}
     }
     const one = selector => document.querySelector(selector);
     const box = element => {
@@ -59,6 +59,10 @@ async function measure(page,{peers = 0} = {}) {
     const propertyTab = one('[data-dock-tab="properties"]');
     const propertyHeading = box(propertyTab) ? propertyTab.closest(".dock-tabs") : one("#properties > .pane-heading");
     const propertyTitle = box(propertyTab) ? propertyTab : propertyHeading?.querySelector("h2");
+    // Projects is titled by its dock tab once the dock loads (every docked panel is a tab, 2026-12-01).
+    const projectTab = one('[data-dock-tab="projects"]');
+    const projectHeading = box(projectTab) ? projectTab.closest(".dock-tabs") : one(".panel-projects > .pane-heading");
+    const projectTitle = box(projectTab) ? projectTab : projectHeading?.querySelector("h2");
     const tabRow = one(".editor-tabbar");
     const strip = one(".layer-bar"), activeLayer = one('.layer-tab.copper[aria-pressed="true"]');
     const tree = all(".project-tree > summary,.tree-folder > summary,#documents .doc-row",node => {
@@ -156,7 +160,7 @@ async function measure(page,{peers = 0} = {}) {
       geometry:{
         menu:sizing(".appbar"),mark:sizing(".appbar .brand-mark"),brand:(node=>node && {...pick(node),tag:node.localName,label:node.getAttribute("aria-label"),role:node.getAttribute("role"),
           parent:box(node.parentElement),ink:getComputedStyle(node).stroke,color:getComputedStyle(node.parentElement).color})(one(".appbar .brand-wordmark")),
-        project:sizing(".panel-projects > .pane-heading"),projectTitle:sizing(".panel-projects > .pane-heading h2"),
+        project:pick(projectHeading,["border-radius","font-size","font-weight","border-top-width","border-left-width"]),projectTitle:pick(projectTitle,["border-radius","font-size","font-weight","border-top-width","border-left-width"]),
         properties:pick(propertyHeading),propertiesTitle:pick(propertyTitle,["font-size"]),
         tabs:box(tabRow),status:sizing(".statusbar"),
         bar:pick(one("#tools"),["padding","border-radius"]),split:sizing(".editor-tabbar .split-button")
@@ -208,10 +212,15 @@ async function measure(page,{peers = 0} = {}) {
         divider:layerDivider && {box:box(layerDivider),previous:box(layerDivider.previousElementSibling),next:box(layerDivider.nextElementSibling),
           hidden:layerDivider.getAttribute("aria-hidden")},
         swatches:all(".layer-bar .layer-swatch",node=>box(node)),
+        swatchAlignment:all(".layer-bar .layer-tab",node=>{
+          const sw=node.querySelector(".layer-swatch"),sp=node.querySelector("span"),tb=box(node),sb=box(sw),lb=box(sp);
+          if(!tb||!sb||!lb)return null;
+          return {layer:node.dataset.layer,tabMid:tb.y+tb.h/2,swatchMid:sb.y+sb.h/2,labelMid:lb.y+lb.h/2};
+        }).filter(Boolean),
         active:styles(activeLayer,["outline-width","outline-color","border-top-width","border-top-color","box-shadow"])},
       insert:box(one(".palette-insert-launch"))
     };
-    if (peers) AtriumCollabPresence.paintBadges();
+    if (peers) WaffleCollabPresence.paintBadges();
     return metrics;
   },{top:topControls,peers});
 }
@@ -416,7 +425,11 @@ function geometryProblems(m) {
       else dimension(gap,4,"ordinary layer pill gap");
     }
     for (const pill of layer?.pills || []) rect(pill,null,22,"layer pill");
-    for (const swatch of layer?.swatches || []) rect(swatch,9,9,"layer swatch");
+    for (const swatch of layer?.swatches || []) rect(swatch,10,10,"layer swatch");
+    for (const item of layer?.swatchAlignment || []) {
+      dimension(item.swatchMid,item.tabMid,item.layer+" swatch centered in tab");
+      dimension(item.swatchMid,item.labelMid,item.layer+" swatch centered with label");
+    }
     check(layer?.active && (parseFloat(layer.active["outline-width"])===1 ||
       parseFloat(layer.active["border-top-width"])===1 || /\b1px\b/.test(layer.active["box-shadow"])),
     "active layer has a one-pixel outline",layer?.active);
@@ -486,15 +499,15 @@ async function switchTo(page,kind,touch = false) {
   const target = page.locator(`#document-tabs [data-kind="${kind}"]`).first();
   if (touch) await target.tap();
   else await target.click();
-  await page.waitForFunction(kind=>document.body.dataset.kind===kind && AtriumNavHost.doc().kind===kind,kind);
+  await page.waitForFunction(kind=>document.body.dataset.kind===kind && WaffleNavHost.doc().kind===kind,kind);
   await settle(page);
 }
 
 async function menuScopeRefresh(page) {
   await switchTo(page,"schematic");
   const result=await page.evaluate(()=>{
-    const host=AtriumNavHost,view=document.querySelector('.menubar .work-menu[data-menu="view"]');
-    const refresh=()=>AtriumWorkbench.sync(host.project().documents,host.currentId(),host.selectDocument,host.doc().grid,host.units());
+    const host=WaffleNavHost,view=document.querySelector('.menubar .work-menu[data-menu="view"]');
+    const refresh=()=>WaffleWorkbench.sync(host.project().documents,host.currentId(),host.selectDocument,host.doc().grid,host.units());
     refresh();
     const query=view.querySelectorAll;
     let walks=0;
@@ -540,6 +553,262 @@ async function menuScopeRefresh(page) {
   await added.evaluate(node=>node.remove());
 }
 
+async function menuCheckboxes(browser,url) {
+  const page = await browser.newPage({viewport:{width:1440,height:900},colorScheme:"light",reducedMotion:"reduce"});
+  const errors = [];
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", error=>errors.push(error.message));
+  page.on("console", message=>{if (message.type()==="error") errors.push(message.text());});
+  try {
+    await page.goto(url);
+    // Cold-start hud preference fallback before WafflePCBEdit loads.
+    await page.waitForFunction(()=>!!globalThis.WaffleNavHost?.syncChecks && !!globalThis.WafflePref);
+    const coldHud = await page.evaluate(()=>{
+      const unloaded = !globalThis.WafflePCBEdit;
+      const n = document.querySelector('.menubar [data-action="hud"]');
+      WafflePref.set("pcb.hud", true);
+      WaffleNavHost.syncChecks();
+      const onState = [n.getAttribute("aria-checked"), n.getAttribute("data-checked")];
+      WafflePref.set("pcb.hud", false);
+      WaffleNavHost.syncChecks();
+      const offState = [n.getAttribute("aria-checked"), n.getAttribute("data-checked")];
+      return {unloaded, onState, offState};
+    });
+    assert.deepEqual(coldHud, {unloaded:true, onState:["true","true"], offState:["false","false"]},
+      "syncChecks honors pcb.hud preference before WafflePCBEdit installs");
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.waitForFunction(()=>WaffleNavHost.doc()?.kind==="pcb");
+    const cold = await page.evaluate(()=>{
+      const items = [...document.querySelectorAll(".menubar .menu-items [data-checkable]")];
+      const plainItems = [...document.querySelectorAll('.menubar .menu-items [role="menuitem"]')];
+      const stateOf = action => {
+        const n = document.querySelector(`.menubar [data-action="${action}"]`);
+        return n ? [n.getAttribute("role"), n.getAttribute("aria-checked"), n.getAttribute("data-checked")] : null;
+      };
+      return {
+        syncChecks: typeof WaffleNavHost.syncChecks === "function",
+        count: items.length,
+        badRole: items.filter(n=>n.getAttribute("role")!=="menuitemcheckbox").map(n=>n.dataset.action),
+        badChecked: items.filter(n=>!["true","false"].includes(n.getAttribute("aria-checked"))).map(n=>n.dataset.action),
+        badDataChecked: items.filter(n=>n.getAttribute("data-checked")!==n.getAttribute("aria-checked")).map(n=>[n.dataset.action,n.getAttribute("aria-checked"),n.getAttribute("data-checked")]),
+        badLabel: items.filter(n=>/\((?:on|off)\)$/.test(n.getAttribute("aria-label")||"")).map(n=>[n.dataset.action,n.getAttribute("aria-label")]),
+        badAria: items.filter(n=>n.hasAttribute("aria-pressed")||n.hasAttribute("aria-expanded")).map(n=>n.dataset.action),
+        badPlainPressed: plainItems.filter(n=>n.hasAttribute("aria-pressed")).map(n=>n.dataset.action),
+        stubs: {
+          insights: stateOf("insights-markers"),
+          drcOnline: stateOf("drc-online"),
+          rooms: stateOf("rooms-show"),
+          snapObject: stateOf("snap-object"),
+          splitFollow: stateOf("split-follow")
+        },
+        unloaded: {
+          nets: !globalThis.WaffleNetsPanel,
+          drcMarkers: !globalThis.WaffleDRCMarkers,
+          timing: !globalThis.WaffleTimingVision,
+          gerber: !globalThis.WaffleGerberOverlay,
+          splitFollow: !globalThis.WaffleSplitFollow,
+          insights: !globalThis.WaffleInsightsUI,
+          drcView: !globalThis.WaffleDRCView,
+          workflows: !globalThis.WaffleEditorWorkflows
+        }
+      };
+    });
+    assert.equal(cold.syncChecks, true, "WaffleNavHost exposes syncChecks");
+    assert.ok(cold.count >= 40, "expected all static and stubbed checkable menu items on cold start");
+    assert.deepEqual(cold.badRole, [], "every checkable menu item has role=menuitemcheckbox on cold start");
+    assert.deepEqual(cold.badChecked, [], "every checkable menu item has aria-checked true/false on cold start");
+    assert.deepEqual(cold.badDataChecked, [], "every checkable menu item keeps data-checked aligned with aria-checked on cold start");
+    assert.deepEqual(cold.badLabel, [], "checkable menu items do not append (on)/(off) to aria-label");
+    assert.deepEqual(cold.badAria, [], "checkable menu items do not carry stray aria-pressed or aria-expanded");
+    assert.deepEqual(cold.badPlainPressed, [], "plain role=menuitem items in .menu-items never receive aria-pressed");
+    assert.deepEqual(cold.stubs, {
+      insights: ["menuitemcheckbox", "true", "true"],
+      drcOnline: ["menuitemcheckbox", "true", "true"],
+      rooms: ["menuitemcheckbox", "true", "true"],
+      snapObject: ["menuitemcheckbox", "true", "true"],
+      splitFollow: ["menuitemcheckbox", "true", "true"]
+    }, "default-on lazy stubs and static toggles initialize checked on cold start");
+    assert.deepEqual(cold.unloaded, {
+      nets:true, drcMarkers:true, timing:true, gerber:true, splitFollow:true, insights:true, drcView:true, workflows:true
+    }, "lazy modules start unloaded");
+
+    const openOverlays = async () => {
+      const view = page.locator('.menubar .work-menu[data-menu="view"]');
+      await view.locator(":scope > summary").click();
+      await page.locator("#sub-view-overlays > .submenu-trigger").hover();
+      const list = page.locator("#sub-view-overlays > .submenu-items");
+      await list.waitFor({state:"visible"});
+      return list;
+    };
+    const readItem = action => page.evaluate(action=>{
+      const n = document.querySelector(`#sub-view-overlays [data-action="${action}"]`);
+      return {
+        role: n.getAttribute("role"),
+        ariaChecked: n.getAttribute("aria-checked"),
+        dataChecked: n.getAttribute("data-checked"),
+        ariaLabel: n.getAttribute("aria-label"),
+        checkmark: getComputedStyle(n, "::before").content.includes("✓")
+      };
+    }, action);
+    const verifyToggle = async (action, firstExpected, secondExpected) => {
+      const list = await openOverlays();
+      const before = await readItem(action);
+      assert.equal(before.role, "menuitemcheckbox", action + " role before toggle");
+      assert.equal(before.ariaChecked, secondExpected, action + " cold aria-checked");
+      assert.equal(before.checkmark, secondExpected === "true", action + " cold checkmark");
+      await list.locator(`[data-action="${action}"]`).click();
+      await page.waitForFunction(({action, want})=>{
+        const n = document.querySelector(`#sub-view-overlays [data-action="${action}"]`);
+        return n?.getAttribute("aria-checked") === want && n?.getAttribute("data-checked") === want;
+      }, {action, want:firstExpected});
+      const list2 = await openOverlays();
+      const afterFirst = await readItem(action);
+      assert.deepEqual(afterFirst, {role:"menuitemcheckbox",ariaChecked:firstExpected,dataChecked:firstExpected,ariaLabel:null,checkmark:firstExpected==="true"},
+        action + " state after first lazy toggle");
+      await list2.locator(`[data-action="${action}"]`).click();
+      await page.waitForFunction(({action, want})=>{
+        const n = document.querySelector(`#sub-view-overlays [data-action="${action}"]`);
+        return n?.getAttribute("aria-checked") === want && n?.getAttribute("data-checked") === want;
+      }, {action, want:secondExpected});
+      await openOverlays();
+      const afterSecond = await readItem(action);
+      assert.deepEqual(afterSecond, {role:"menuitemcheckbox",ariaChecked:secondExpected,dataChecked:secondExpected,ariaLabel:null,checkmark:secondExpected==="true"},
+        action + " state after second toggle");
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+    };
+
+    // Exercise unrouted BEFORE WaffleNetsPanel loads so editor.js:syncChecks() alone is verified.
+    assert.equal(await page.evaluate(()=>!!globalThis.WaffleNetsPanel), false, "WaffleNetsPanel stays cold before unrouted toggle");
+    await verifyToggle("unrouted", "false", "true");
+    assert.equal(await page.evaluate(()=>!!globalThis.WaffleNetsPanel), false, "toggling unrouted does not load WaffleNetsPanel");
+
+    // Cold split-follow click: starts checked ("true"), first click loads WaffleSplitFollow and toggles to "false".
+    const winMenu = page.locator('.menubar .work-menu[data-menu="window"]');
+    await winMenu.locator(":scope > summary").click();
+    await winMenu.locator('[data-action="split-follow"]').click();
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="split-follow"]');
+      return !!globalThis.WaffleSplitFollow && n?.getAttribute("aria-checked") === "false" && n?.getAttribute("data-checked") === "false";
+    });
+    await winMenu.locator(":scope > summary").click();
+    await winMenu.locator('[data-action="split-follow"]').click();
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="split-follow"]');
+      return n?.getAttribute("aria-checked") === "true" && n?.getAttribute("data-checked") === "true";
+    });
+
+    await verifyToggle("net-colours", "false", "true");
+    await verifyToggle("drc-markers", "false", "true");
+    await verifyToggle("timing-vision", "true", "false");
+    // Dynamically installed timing-vision-live exposes checkbox ARIA state and toggles cleanly.
+    await verifyToggle("timing-vision-live", "false", "true");
+    await verifyToggle("gerber-overlay", "true", "false");
+
+    // lazyRetry(): messages hits workflow() -> lazyRetry("messages", "WaffleEditorWorkflows") and syncs checkboxes.
+    assert.equal(await page.evaluate(()=>!!globalThis.WaffleEditorWorkflows), false, "WaffleEditorWorkflows starts cold");
+    await page.evaluate(()=>WaffleNavHost.act("messages"));
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="messages"]');
+      return !!globalThis.WaffleEditorWorkflows && n?.getAttribute("aria-checked") === "true" && n?.getAttribute("data-checked") === "true";
+    });
+    await page.evaluate(()=>WaffleNavHost.act("messages"));
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="messages"]');
+      return n?.getAttribute("aria-checked") === "false" && n?.getAttribute("data-checked") === "false";
+    });
+
+    // scripting-console uses menuitemcheckbox without stray aria-pressed.
+    await page.evaluate(()=>WaffleNavHost.act("scripting-console"));
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="scripting-console"]');
+      return n?.getAttribute("aria-checked") === "true" && n?.getAttribute("data-checked") === "true" && !n.hasAttribute("aria-pressed");
+    });
+    await page.evaluate(()=>WaffleNavHost.act("scripting-console"));
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="scripting-console"]');
+      return n?.getAttribute("aria-checked") === "false" && n?.getAttribute("data-checked") === "false" && !n.hasAttribute("aria-pressed");
+    });
+
+    // Dynamic Datasheet item from editor-command-host.js initializes as menuitemcheckbox.
+    await page.evaluate(async ()=>{
+      const P = await WaffleLazy.need("WafflePrefs");
+      P.set("butter.datasheets", true);
+    });
+    await page.waitForFunction(()=>!!document.querySelector('#sub-window-panels [data-dock-target="datasheet"]'));
+    const datasheetState = await page.evaluate(()=>{
+      const n = document.querySelector('#sub-window-panels [data-dock-target="datasheet"]');
+      return [n.getAttribute("role"), n.getAttribute("aria-checked"), n.getAttribute("data-checked")];
+    });
+    assert.deepEqual(datasheetState, ["menuitemcheckbox", "false", "false"], "dynamic Datasheet item exposes checkbox ARIA state");
+    await page.evaluate(()=>WafflePrefs.set("butter.datasheets", false));
+
+    // route-suggest-toggle keeps aria-checked and data-checked aligned across action and Preferences changes.
+    await page.evaluate(async ()=>{ await WaffleLazy.need("WaffleRouteSuggest"); });
+    await page.waitForFunction(()=>!!document.querySelector('.menubar [data-action="route-suggest-toggle"]'));
+    const routeSuggestState = () => page.evaluate(()=>{
+      const n = document.querySelector('.menubar [data-action="route-suggest-toggle"]');
+      return [n.getAttribute("role"), n.getAttribute("aria-checked"), n.getAttribute("data-checked")];
+    });
+    assert.deepEqual(await routeSuggestState(), ["menuitemcheckbox", "true", "true"], "route-suggest-toggle starts checked");
+    await page.evaluate(()=>WaffleNavHost.act("route-suggest-toggle"));
+    assert.deepEqual(await routeSuggestState(), ["menuitemcheckbox", "false", "false"], "route-suggest-toggle action syncs both attributes");
+    await page.evaluate(()=>WafflePrefs.set("routing.suggest", true));
+    assert.deepEqual(await routeSuggestState(), ["menuitemcheckbox", "true", "true"], "routing.suggest preference change syncs menu checkbox");
+
+    // Dock-owned [data-dock-target] items: closing Properties while Components stays open in right dock
+    // must keep toggle-right unchecked even after editor.js:syncChecks() runs.
+    await page.waitForFunction(()=>!!globalThis.WaffleDock?.current?.());
+    const dockSync = await page.evaluate(()=>{
+      if (!WaffleDock.panels().find(p=>p.id==="components")?.open) WaffleDock.toggle("components");
+      if (WaffleDock.panels().find(p=>p.id==="properties")?.open) WaffleDock.toggle("properties");
+      WaffleNavHost.syncChecks();
+      const right = document.querySelector('.menubar [data-action="toggle-right"]');
+      return {
+        rightHidden: document.body.classList.contains("hide-right"),
+        propsOpen: !!WaffleDock.panels().find(p=>p.id==="properties")?.open,
+        compOpen: !!WaffleDock.panels().find(p=>p.id==="components")?.open,
+        ariaChecked: right.getAttribute("aria-checked"),
+        dataChecked: right.getAttribute("data-checked")
+      };
+    });
+    assert.deepEqual(dockSync, {rightHidden:false, propsOpen:false, compOpen:true, ariaChecked:"false", dataChecked:"false"},
+      "syncChecks delegates [data-dock-target] items to WaffleDock without overwriting closed Properties");
+
+    // Tools › Calculators and Window › Panels › Calculators share data-dock-target="calculators"
+    // so opening Calculators checks both and collapsing the sidebar unchecks both consistently.
+    await page.evaluate(()=>WaffleNavHost.act("calculators"));
+    await page.waitForFunction(()=>{
+      const both = [...document.querySelectorAll('.menubar [data-action="calculators"]')];
+      return both.length === 2 && both.every(n=>n.dataset.dockTarget === "calculators" && n.getAttribute("aria-checked") === "true" && n.getAttribute("data-checked") === "true");
+    });
+
+    // No aria-expanded on menuitemcheckbox after dock sidebar collapse or narrow viewport (max-width: 620px).
+    await page.evaluate(()=>{
+      if (WaffleDock.panels().find(p=>p.id==="projects")?.open) WaffleDock.toggle("projects");
+    });
+    await page.setViewportSize({width:600, height:800});
+    await page.waitForFunction(()=>document.body.classList.contains("hide-left") && document.body.classList.contains("hide-right"));
+    const narrowCheck = await page.evaluate(()=>{
+      const badExpanded = [...document.querySelectorAll(".menubar .menu-items [role=menuitemcheckbox]")].filter(n=>n.hasAttribute("aria-expanded")).map(n=>n.dataset.action);
+      const left = document.querySelector('.menubar [data-action="toggle-left"]');
+      const right = document.querySelector('.menubar [data-action="toggle-right"]');
+      const calcs = [...document.querySelectorAll('.menubar [data-action="calculators"]')].map(n=>[n.getAttribute("aria-checked"), n.getAttribute("data-checked")]);
+      return {
+        badExpanded,
+        left: [left.getAttribute("aria-checked"), left.getAttribute("data-checked")],
+        right: [right.getAttribute("aria-checked"), right.getAttribute("data-checked")],
+        calcs
+      };
+    });
+    assert.deepEqual(narrowCheck, {badExpanded:[], left:["false","false"], right:["false","false"], calcs:[["false","false"],["false","false"]]},
+      "dock collapse and narrow viewport never stamp aria-expanded on menuitemcheckboxes and uncheck both Calculators entries");
+    assert.deepEqual(errors, [], "no page errors during checkable menu verification");
+  } finally {
+    await page.close();
+  }
+}
+
 async function preferences(page,touch) {
   const file = page.locator('.menubar .work-menu[data-menu="file"]');
   const action = touch ? "tap" : "click";
@@ -567,12 +836,12 @@ async function controlsWork(page) {
   await picking.setFiles([]);
   const before = await measure(page);
   const identity = await page.evaluate(()=>{
-    const host=AtriumNavHost, item=host.doc().items.find(item=>item.kind==="part"&&!item.locked);
+    const host=WaffleNavHost, item=host.doc().items.find(item=>item.kind==="part"&&!item.locked);
     const x=item.x;
     host.edit(()=>{item.x+=1;},"Chrome fixture move");
     return {id:item.id,x};
   });
-  const position = () => page.evaluate(id=>AtriumNavHost.doc().items.find(item=>item.id===id).x,identity.id);
+  const position = () => page.evaluate(id=>WaffleNavHost.doc().items.find(item=>item.id===id).x,identity.id);
   const moved = await measure(page);
   assert.deepEqual(fixedProblems(before.tops,moved.tops),[],"enabling Undo never shifts controls");
   await page.locator(topControls.undo).click();
@@ -580,10 +849,10 @@ async function controlsWork(page) {
   await page.locator(topControls.redo).click();
   assert.equal(await position(),identity.x+1);
   assert.deepEqual(fixedProblems(moved.tops,(await measure(page)).tops),[],"Undo/Redo availability never shifts controls");
-  await page.evaluate(async()=>{if (!await AtriumNavHost.saveAll({download:false})) throw Error("Scratch project save failed");});
-  await page.evaluate(()=>AtriumNavHost.edit(()=>{AtriumNavHost.doc().name+=" edited";}));
+  await page.evaluate(async()=>{if (!await WaffleNavHost.saveAll({download:false})) throw Error("Scratch project save failed");});
+  await page.evaluate(()=>WaffleNavHost.edit(()=>{WaffleNavHost.doc().name+=" edited";}));
   await page.locator(topControls.save).click();
-  await page.waitForFunction(()=>!AtriumNavHost.isDirty());
+  await page.waitForFunction(()=>!WaffleNavHost.isDirty());
   await page.locator(topControls.share).click();
   const sharing = page.getByRole("dialog",{name:/live session|share/i}).first();
   await sharing.waitFor();
@@ -593,7 +862,7 @@ async function controlsWork(page) {
 
 function mockMacShortcutHost() {
   Object.defineProperty(navigator,"platform",{value:"MacIntel"});
-  document.documentElement.dataset.atriumNativeTitlebar="macos";
+  document.documentElement.dataset.waffleNativeTitlebar="macos";
   document.documentElement.style.setProperty("--macos-caption-inset","78px");
   // Replay an AppKit-sized mask through the real host bridge and shared presentation.
   const bitmap=document.createElement("canvas");
@@ -607,7 +876,7 @@ function mockMacShortcutHost() {
     if (id==null) return;
     const value=action==="macShortcutGlyphs" ? Object.fromEntries(labels.filter(label=>widths[label]).map(label=>
       [label,{png,width:widths[label],height:1.25,descent:.25}])) : null;
-    window.__atriumReceive(id,value,null);
+    window.__waffleReceive(id,value,null);
   }}}};
 }
 
@@ -626,7 +895,6 @@ async function verifyNativeSearch(browser,viewport,errors) {
     const body = html.replace("<head>", `<head><script>(${mockMacShortcutHost})();
 ${bridge}</script>`);
     await page.route(url, route=>route.fulfill({contentType:"text/html; charset=utf-8",body}), {times:1});
-    await require("../fixtures/notebook-labs.cjs").profile(page);
     await page.goto(url);
     const welcome = page.locator("dialog.sp-dialog[open]");
     await welcome.locator("[data-start-action=demo]").click();
@@ -661,9 +929,9 @@ ${bridge}</script>`);
 
 async function zeroProblems(page) {
   await page.evaluate(async()=>{
-    const host=AtriumNavHost;
-    await host.replaceProject(Atrium.project("No problems",[]),{force:true,dirty:false});
-    await AtriumLazy.need("AtriumChecks");
+    const host=WaffleNavHost;
+    await host.replaceProject(Waffle.project("No problems",[]),{force:true,dirty:false});
+    await WaffleLazy.need("WaffleChecks");
   });
   await page.locator('#status-problems[data-state="ok"]').waitFor();
   const {zero,success}=(await measure(page)).snapColors;
@@ -725,12 +993,11 @@ module.exports = async function editorChrome(browser,{report} = {}) {
       page.on("pageerror", error=>errors.push(error.message));
       page.on("console", message=>{if (message.type()==="error") errors.push(message.text());});
       await page.addInitScript(()=>{Object.defineProperty(navigator,"platform",{value:"MacIntel"});});
-      await require("../fixtures/notebook-labs.cjs").profile(page);
       try {
         await page.goto(url);
         await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-        await page.waitForFunction(()=>!!AtriumNavHost.project()?.documents.length);
-        await page.evaluate(theme=>AtriumTheme.set({preset:theme,followSystem:false},{persist:false}),theme);
+        await page.waitForFunction(()=>!!WaffleNavHost.project()?.documents.length);
+        await page.evaluate(theme=>WaffleTheme.set({preset:theme,followSystem:false},{persist:false}),theme);
         const selectionFilter = page.locator("#inspector .pcb-edit-filter-section .section-toggle");
         await selectionFilter.waitFor();
         assert.equal(await selectionFilter.getAttribute("aria-expanded"), "false", "Properties initially collapses the Selection Filter");
@@ -748,7 +1015,7 @@ module.exports = async function editorChrome(browser,{report} = {}) {
           failures.push(...problems.map(message=>title+" "+kind+" "+message));
         }
         if (!touch && theme==="light") {
-          await page.evaluate(()=>AtriumLazy.need("AtriumCollabPresence"));
+          await page.evaluate(()=>WaffleLazy.need("WaffleCollabPresence"));
           const withPeople = await measure(page,{peers:5});
           assert.equal(withPeople.peerCount,3,"real presence renderer shows three avatars");
           assert.ok(withPeople.more,"presence overflow control is visible");
@@ -779,6 +1046,7 @@ module.exports = async function editorChrome(browser,{report} = {}) {
       }
     }
   }
+  await menuCheckboxes(browser,url);
   if (report) await fs.writeFile(report,JSON.stringify({results,failures},null,2)+"\n");
   assert.equal(failures.length,0,failures.slice(0,25).join("\n"));
   console.log("PASS editor chrome in both themes and on touch for schematic and PCB at 1440×900 and 1280×800");

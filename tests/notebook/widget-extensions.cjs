@@ -1,6 +1,5 @@
 "use strict";
-require("../fixtures/notebook-labs.cjs").enable();
-require("../../app/checks/diagnostics.js");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 const assert=require("node:assert/strict"),root=__dirname+"/../../extensions/examples/",harness=require(root+"harness.cjs");
 for(const m of ["widget-catalogue","sheet-widgets","extension-widgets"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 async function additiveState(h,E,type,p,doc) {
@@ -56,8 +55,8 @@ async function additiveState(h,E,type,p,doc) {
   await assert.rejects(act("increment"),/invalid state/,"merged known and opaque state must still fit the byte limit");
 }
 async function queuedInteractions(E) {
-  require("../../app/notebook/sheet-widget-runtime.js");
-  const runtime=AtriumSheetWidgetRuntime, priorDocument=globalThis.document, seen=[];
+  require("../../app/packages/widgets/sheet-widget-runtime.js");
+  const runtime=WaffleSheetWidgetRuntime, priorDocument=globalThis.document, seen=[];
   const record={id:"test.queue",manifest:{id:"test.queue",permissions:["ui:widgets"],contributes:{
     commands:[{command:"queue.render",title:"Render"},{command:"queue.event",title:"Event"}],
     widgets:[{id:"counter",name:"Counter",render:"queue.render",event:"queue.event",inputs:[],
@@ -102,15 +101,15 @@ async function queuedInteractions(E) {
   }
 }
 async function run(){
-  const h=await harness.setup(),E=AtriumExtensionWidgets,W=AtriumSheetWidgets,X=h.X;
+  const h=await harness.setup(),E=WaffleExtensionWidgets,W=WaffleSheetWidgets,X=h.X;
   await h.installFolder(root+"widget-inspection");await h.installFolder(root+"widget-rail");
   const [counter,rail]=E.entries().map(e=>e.type);assert.equal(counter,"ext.example.inspection.counter");
   const doc=h.sheet(),p=h.project,ctx={revision:1,fields:{resolve:()=>({text:"3.3 V"})}};
   const a=E.make(counter,[0,0]),r=E.make(rail,[0,0]);
-  const recording=AtriumDiagnostics.startPerformance();
+  const recording=WaffleDiagnostics.startPerformance();
   const out=await E.request(p,doc,a,ctx);assert.equal(out.view.rows[0].cells[0].text,"0 complete");assert(Object.isFrozen(out.view.rows[1].cells));
   recording.stop();
-  const snapshot=AtriumDiagnostics.performanceSnapshot(), requests=snapshot.rows.find(row=>row.component==="extensions"&&row.operation==="request");
+  const snapshot=WaffleDiagnostics.performanceSnapshot(), requests=snapshot.rows.find(row=>row.component==="extensions"&&row.operation==="request");
   assert.ok(requests.counts.completed>=1,"installed widget reply is counted at the worker boundary");
   assert.equal(requests.counts.queued,requests.counts.started);
   if (globalThis.performance?.now) assert.notEqual(requests.runP95,null);
@@ -141,4 +140,4 @@ async function run(){
   await queuedInteractions(E);
   X.shutdown();console.log("widget-extensions: two actual packages, owner and grant checks, bounded output, slow-worker budget and independent interaction passed");
 }
-globalThis.__testDone=run().catch(e=>{console.error(e.stack || e);globalThis.AtriumExtensions?.shutdown();if(globalThis.process)process.exitCode=1;throw e;});
+globalThis.__testDone=run().catch(e=>{console.error(e.stack || e);globalThis.WaffleExtensions?.shutdown();if(globalThis.process)process.exitCode=1;throw e;});

@@ -22,10 +22,10 @@ async function check(browser, {theme, touch = false, rtl = false}) {
     const designator = inspector.getByRole("textbox",{name:"Designator",exact:true});
     await select.waitFor();
     await page.evaluate(({theme,rtl,name}) => {
-      AtriumTheme.setPreset(theme);
+      WaffleTheme.setPreset(theme);
       if (rtl) document.documentElement.dir = "rtl";
-      const host = AtriumNavHost, pcb = host.doc();
-      host.edit(() => AtriumComponentClasses.set(pcb,name,["R1"]),"Test class",[{doc:pcb}]);
+      const host = WaffleNavHost, pcb = host.doc();
+      host.edit(() => WaffleComponentClasses.set(pcb,name,["R1"]),"Test class",[{doc:pcb}]);
       host.select([pcb.items.find(item => item.ref === "U1").id]);
     },{theme,rtl,name:className});
     await designator.waitFor();
@@ -90,7 +90,7 @@ async function check(browser, {theme, touch = false, rtl = false}) {
     // Touch keeps the system picker; a mouse or the keyboard opens the option list on the field.
     await page.waitForFunction(touch => {
       const node = document.querySelector('#inspector select[aria-label="Component class filter"]');
-      return touch ? node?.matches(":open") : globalThis.AtriumSelectPopup?.field() === node;
+      return touch ? node?.matches(":open") : globalThis.WaffleSelectPopup?.field() === node;
     }, touch, {timeout:2000});
     if (!touch) await page.keyboard.press("Escape");
     await select.evaluate(node => node.blur());
@@ -100,15 +100,15 @@ async function check(browser, {theme, touch = false, rtl = false}) {
     assert.equal(await select.inputValue(),className);
     assert.ok(near((await select.boundingBox()).width,control.field.width),"the long label keeps the existing value column");
     assert.equal(await select.evaluate(node => node === document.activeElement),true,"class selection retains keyboard focus");
-    assert.equal(await page.evaluate(() => AtriumNavHost.selection().length),0,"choosing a class clears the selected nonmember");
+    assert.equal(await page.evaluate(() => WaffleNavHost.selection().length),0,"choosing a class clears the selected nonmember");
     assert.deepEqual(await page.evaluate(() => {
-      const host = AtriumNavHost, component = ref => host.doc().items.find(i => i.ref === ref);
-      return [AtriumComponentClasses.allows(component("R1")),AtriumComponentClasses.allows(component("U1"))];
+      const host = WaffleNavHost, component = ref => host.doc().items.find(i => i.ref === ref);
+      return [WaffleComponentClasses.allows(component("R1")),WaffleComponentClasses.allows(component("U1"))];
     }),[true,false]);
     await select.selectOption("");
     assert.equal(await select.inputValue(),"");
-    assert.equal(await page.evaluate(() => AtriumComponentClasses.filterValue()),"");
-    assert.equal(await page.evaluate(() => AtriumComponentClasses.allows(AtriumNavHost.doc().items.find(i => i.ref === "U1"))),true);
+    assert.equal(await page.evaluate(() => WaffleComponentClasses.filterValue()),"");
+    assert.equal(await page.evaluate(() => WaffleComponentClasses.allows(WaffleNavHost.doc().items.find(i => i.ref === "U1"))),true);
 
     if (theme === "hc") {
       await page.emulateMedia({forcedColors:"active"});

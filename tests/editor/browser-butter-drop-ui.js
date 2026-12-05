@@ -9,9 +9,11 @@ const {boot, run} = require("../support/butter-design.cjs");
 const fixtures = path.join(__dirname, "../fixtures/butter-acceptance/drop");
 const notes = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "drop-ui-")), "notes.txt");
 fs.writeFileSync(notes, "Not a design file.\n");
+const pptx = path.join(path.dirname(notes), "deck.pptx");
+fs.writeFileSync(pptx, "PK\x03\x04placeholder");
 
 run("drop", async ({browser, profile, shot}) => {
-  const {page, errors} = await boot(browser, profile, {"butter.drop":true, "labs.notebook":true});
+  const {page, errors} = await boot(browser, profile, {"butter.drop":true});
   const client = await page.context().newCDPSession(page);
   const status = page.locator(".statusbar .drop-status");
   const bar = page.locator(".statusbar");
@@ -19,20 +21,20 @@ run("drop", async ({browser, profile, shot}) => {
   const shotArea = name => shot({page:() => page, screenshot:o => page.screenshot({...o, scale:"css"})}, name);
   try {
     await page.evaluate(async () => {
-      const H = AtriumNavHost;
+      const H = WaffleNavHost;
       await H.selectDocument(H.project().documents.find(doc => doc.kind === "schematic").id);
-      await AtriumLazy.need("AtriumSheetWidgets");
-      const table = AtriumSheetWidgets.make("table", [-12, -10]);
+      await WaffleLazy.need("WaffleSheetWidgets");
+      const table = WaffleSheetWidgets.make("table", [-12, -10]);
       H.edit(() => H.doc().items.push(table), "Create the receiving table", [table]);
       H.act("fit-document");
       window.dropUI = {id:table.id};
-      await AtriumLazy.need("AtriumDropEditor");
-      await AtriumLazy.need("AtriumDropUI");
-      await AtriumLazy.need("AtriumUIKit");
+      await WaffleLazy.need("WaffleDropEditor");
+      await WaffleLazy.need("WaffleDropUI");
+      await WaffleLazy.need("WaffleUIKit");
     });
     const dropPoint = async kind => (await page.waitForFunction(kind => {
-      const H = AtriumNavHost, c = H.canvas(), b = c.getBoundingClientRect(), doc = H.doc();
-      if (doc.kind !== (kind === "table" ? "schematic" : "pcb") || globalThis.AtriumMotion?.active()) return;
+      const H = WaffleNavHost, c = H.canvas(), b = c.getBoundingClientRect(), doc = H.doc();
+      if (doc.kind !== (kind === "table" ? "schematic" : "pcb") || globalThis.WaffleMotion?.active()) return;
       const table = doc.items.find(item => item.id === dropUI.id);
       const targets = kind === "table" ? [[12, 8], [10, 2], [1, 1], [28, 15]]
         .map(([x,y]) => ({id:table.id,x:table.x+x,y:table.y+y})) :
@@ -42,10 +44,10 @@ run("drop", async ({browser, profile, shot}) => {
         if (document.elementFromPoint(x,y) === c && H.hit(c,x,y)?.item?.id === item.id) return {x,y,name:item.ref};
       }
     },kind)).jsonValue();
-    const offTable = async () => (await page.evaluate(() => { const b = AtriumNavHost.canvas().getBoundingClientRect(); return {x:b.left + 24, y:b.top + 24}; }));
+    const offTable = async () => (await page.evaluate(() => { const b = WaffleNavHost.canvas().getBoundingClientRect(); return {x:b.left + 24, y:b.top + 24}; }));
     const drag = async (type, at, files) => client.send("Input.dispatchDragEvent", {type, ...at, data:{items:[], files, dragOperationsMask:1}});
     const csv = path.join(fixtures, "input.csv");
-    const rows = () => page.evaluate(() => { const s = AtriumNavHost.doc().items.find(i => i.id === dropUI.id).widget.state; return s.rows.filter(r => Object.keys(r).length > 1).length; });
+    const rows = () => page.evaluate(() => { const s = WaffleNavHost.doc().items.find(i => i.id === dropUI.id).widget.state; return s.rows.filter(r => Object.keys(r).length > 1).length; });
 
     // Ready and over: the pane under the pointer takes the library target face; the status says what happens.
     let at = await dropPoint("table");
@@ -94,7 +96,7 @@ run("drop", async ({browser, profile, shot}) => {
     await drag("dragOver", at, [csv]);
     await drag("drop", at, [csv]);
     await status.getByText(/^Reading/).waitFor();
-    await page.evaluate(() => AtriumNavHost.edit(() => { AtriumNavHost.doc().name += " "; }, "Rename"));
+    await page.evaluate(() => WaffleNavHost.edit(() => { WaffleNavHost.doc().name += " "; }, "Rename"));
     await status.getByText(/cancelled|changed/).waitFor();
     await shot(bar, "stale");
     await page.evaluate(() => { dropUI.stall = false; });
@@ -106,12 +108,34 @@ run("drop", async ({browser, profile, shot}) => {
     await status.getByText("1 of 2 files accepted · 1 not supported (notes.txt)").waitFor();
     await shot(bar, "mixed");
 
-    // Approval first: a STEP model replaces a footprint other parts share.
+    // Unsupported export-only file (.pptx): clearly refused via status line without opening a modal error.
+    await drag("dragEnter", off, [pptx]);
+    await drag("dragOver", off, [pptx]);
+    await drag("drop", off, [pptx]);
+    await status.getByText(/exports PowerPoint \(\.pptx\).*cannot open \.pptx/i).waitFor();
+    assert.equal(await page.locator("dialog[open]").count(), 0);
+
+    // Native drag hover preview (macOS/Linux/Windows): hovering .pptx denies with reason, leave fades warning.
+    await page.evaluate(pt => WaffleDropUI.nativeHover("enter", pt.x, pt.y, [{name:"deck.pptx", mime:"", directory:false}]), off);
+    await page.locator("#editor-panes .split-pane[data-drop=denied]").waitFor();
+    await status.getByText(/exports PowerPoint \(\.pptx\)/i).waitFor();
+    await page.evaluate(() => WaffleDropUI.nativeHover("leave", 0, 0, []));
+    assert.equal(await page.locator("#editor-panes .split-pane[data-drop]").count(), 0);
+    await status.getByText(/exports PowerPoint \(\.pptx\)/i).waitFor();
+
+    // PDF dropped onto PCB canvas still opens in Datasheet Reader when butter.datasheets is on.
     await page.evaluate(async () => {
-      const H = AtriumNavHost;
+      const H = WaffleNavHost;
       await H.selectDocument(H.project().documents.find(doc => doc.kind === "pcb").id);
       H.act("fit-document");
     });
+    const pcbPt = await page.evaluate(() => { const b = WaffleNavHost.canvas().getBoundingClientRect(); return {x:b.left + 40, y:b.top + 40}; });
+    await page.evaluate(pt => WaffleDropUI.nativeHover("over", pt.x, pt.y, [{name:"LMV321.pdf", mime:"application/pdf", directory:false}]), pcbPt);
+    await page.locator("#editor-panes .split-pane[data-drop=over]").waitFor();
+    await status.getByText("Drop to open in Datasheet Reader").waitFor();
+    await page.evaluate(() => WaffleDropUI.nativeHover("leave", 0, 0, []));
+
+    // Approval first: a STEP model replaces a footprint other parts share.
     const part = await dropPoint("part");
     const step = path.join(fixtures, "body.step");
     await drag("dragEnter", part, [step]);

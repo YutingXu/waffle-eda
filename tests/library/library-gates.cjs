@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "impedance", "altium-rules", "rules", "viastack",
   "board-shape", "rigid-flex", "polygon-pour", "bom", "fab-outputs", "ipc2581", "eco", "annotate", "messages", "erc", "library-panel", "footprint-wizard"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, L = AtriumLibrary, N = AtriumAnnotate, E = AtriumECO, R = AtriumERC, F = AtriumFabOutputs, X = AtriumIPC2581;
+const A = Waffle, L = WaffleLibrary, N = WaffleAnnotate, E = WaffleECO, R = WaffleERC, F = WaffleFabOutputs, X = WaffleIPC2581;
 const date = new Date(2026, 10, 18, 10, 30, 0);
 
 // A dual op amp with a separate power gate C (V+ and V−).
@@ -21,7 +21,7 @@ const gatePatched = !!A.gateLabel && /autoUnit/.test(String(N.plan));
 {
   if (!gatePatched) console.log("SKIP gate-aware annotation (apply library-followups.py --only gates)");
   else {
-    const p = A.project("Gates", AtriumParts.catalogue), [sch, pcb] = p.documents, def = dualOpAmp(p);
+    const p = A.project("Gates", WaffleParts.catalogue), [sch, pcb] = p.documents, def = dualOpAmp(p);
     const a = A.instantiate(p, def, [20, 20]), b = A.instantiate(p, def, [60, 20]);
     a.ref = b.ref = "U?"; sch.items.push(a, b);
     // Annotate: the second placement becomes gate B of the same package.

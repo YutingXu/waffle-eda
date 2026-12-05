@@ -7,49 +7,49 @@ extension Harness {
             log(false,"prepare the synthetic folder Git tree"); return
         }
         d.application(NSApp,openFiles:[manifest])
-        let opened = await until(15) { await self.truthy("return !!AtriumHost.folderGitGrant && AtriumNavHost.project().id === 'p1'") }
+        let opened = await until(15) { await self.truthy("return !!WaffleHost.folderGitGrant && WaffleNavHost.project().id === 'p1'") }
         guard opened else { log(false,"Finder opens the verified folder and binds Git"); return }
         let screen = UIProbes(self)
         screen.setOcclusionDetection(false)
         defer { screen.setOcclusionDetection(true) }
         d.window.orderOut(nil); d.window.orderFrontRegardless(); d.window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)
-        _ = await js("AtriumStartPage.close(); AtriumPower.host({occluded:false}); return true")
+        _ = await js("WaffleStartPage.close(); WafflePower.host({occluded:false}); return true")
         let args = ["merge":merge]
         let query = await truthy("""
-            const list = await AtriumHost.gitQuery('projectLog',{limit:20});
-            const item = await AtriumHost.gitQuery('folderRevisions',{revisions:[merge]});
+            const list = await WaffleHost.gitQuery('projectLog',{limit:20});
+            const item = await WaffleHost.gitQuery('folderRevisions',{revisions:[merge]});
             let refused = false;
-            try { await AtriumHost.gitQuery('installMergeDriver',{confirm:true,plan:'unapproved'}); } catch { refused = true; }
+            try { await WaffleHost.gitQuery('installMergeDriver',{confirm:true,plan:'unapproved'}); } catch { refused = true; }
             return list.commits.find(c=>c.revision===merge)?.parents.length===2 && item.revisions[0]?.files?.['Power.wsch'] && refused;
             """,args)
         log(query,"native grant reads the committed folder and refuses a write operation")
-        _ = await js("AtriumNavHost.act('project-history'); return true")
+        _ = await js("WaffleNavHost.act('project-history'); return true")
         let row = await until(12) { await self.truthy("""
             const row = document.querySelector('.hv-row[data-key="'+merge+'"]');
-            if (row && AtriumHistoryView.state().sel !== merge) row.click();
+            if (row && WaffleHistoryView.state().sel !== merge) row.click();
             return !!document.querySelector('.hv-details .hv-headline') &&
                 document.querySelector('.hv-details .ui-badge') !== null;
             """,args) }
         let state = row ? nil : await js("""
             return {status:document.querySelector('.hv-foot')?.textContent, rows:document.querySelectorAll('.hv-row').length,
               line:document.querySelector('.hv-details .hv-headline')?.textContent,
-              hidden:document.hidden, power:AtriumPower.state()};
+              hidden:document.hidden, power:WafflePower.state()};
             """,args)
         log(row,"Project History draws a first-parent sheet change on the merge row",state)
         _ = await js("""
             [...document.querySelectorAll('.hv-detail-actions button')].find(button => button.textContent === 'Compare')?.click(); return true
             """)
         let compared = await until(12) { await self.truthy("""
-            const view = globalThis.AtriumDiffView?.session();
+            const view = globalThis.WaffleDiffView?.session();
             return view?.b.project.documents[0].items[0].text === 'SENSE' && view?.a.project.documents[0].items[0].text === 'SIGNAL';
             """) }
         log(compared,"the normal history row opens the two exact Git designs in Compare")
         let revoked = await truthy("""
-            const grant = AtriumHost.folderGitGrant;
-            const reading = AtriumHost.gitQuery('folderRevisions',{revisions:[merge]}).then(() => false, () => true);
-            await AtriumHost.folderClose({grant});
-            return await reading && !AtriumHost.folderGitGrant;
+            const grant = WaffleHost.folderGitGrant;
+            const reading = WaffleHost.gitQuery('folderRevisions',{revisions:[merge]}).then(() => false, () => true);
+            await WaffleHost.folderClose({grant});
+            return await reading && !WaffleHost.folderGitGrant;
             """,args)
         log(revoked,"closing the folder invalidates an outstanding Git reply")
     }
@@ -78,7 +78,7 @@ extension Harness {
         let opened = await until(25) {
             for window in NSApp.windows.compactMap({ $0.delegate as? Desktop }) where window.web != nil && !window.web.isLoading {
                 let h = Harness(window)
-                if await h.truthy("return globalThis.AtriumNavHost?.folderProject?.()?.activeId === 's1'") {page=h;return true}
+                if await h.truthy("return globalThis.WaffleNavHost?.folderProject?.()?.activeId === 's1'") {page=h;return true}
             }
             return false
         }
@@ -95,7 +95,7 @@ extension Harness {
             let png = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8XkAAAAASUVORK5CYII=")!
             let url = work.appendingPathComponent("outside/selected.png")
             try! png.write(to:url)
-            guard let grant = await h.js("return AtriumNavHost.folderProject().grant") as? String else { log(false,"native grant"); return }
+            guard let grant = await h.js("return WaffleNavHost.folderProject().grant") as? String else { log(false,"native grant"); return }
             let token = UUID().uuidString.lowercased()
             let fixture = try! FileHandle(forReadingFrom:url)
             let media = try! FolderTransactions.mediaType(of:fixture)
@@ -112,14 +112,14 @@ extension Harness {
     }
     func folderTransactions() async {
         let ready = await truthy("""
-            const send = window.webkit.messageHandlers.atriumHost, receive = window.__atriumReceive;
+            const send = window.webkit.messageHandlers.atriumHost, receive = window.__waffleReceive;
             let next = 1000000000;
             const pending = new Map();
             window.__folderCall = (action,args={}) => new Promise((resolve,reject) => {
               const id=++next; pending.set(id,{resolve,reject});
               send.postMessage(JSON.stringify({...args,action,id}));
             });
-            window.__atriumReceive = (id,value,error) => {
+            window.__waffleReceive = (id,value,error) => {
               const job=pending.get(id);
               if (!job) return receive(id,value,error);
               pending.delete(id); if (error) job.reject(Error(error)); else job.resolve(value);
@@ -180,7 +180,7 @@ extension Harness {
             const l2=(await call('folderReadLease',{grant})).lease;
             const after=await call('folderRead',{grant,lease:l2,paths:['Power.wsch',manifest]});
             await call('folderRelease',{grant,lease:l2});
-            AtriumHost.clearProjectPath();
+            WaffleHost.clearProjectPath();
             let revoked=false; try { await call('folderReadLease',{grant}); } catch { revoked=true; }
             return {ok:first.saved&&ack.saved&&/DRIVE/.test(atob(after.files[0].data))&&atob(after.files[1].data)===meta&&
               !('path' in pick)&&revoked&&previousRevoked,elapsed,manifest};

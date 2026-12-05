@@ -3,19 +3,19 @@
 // selected manifest grants document and library paths to this read-only viewer.
 const fs = require("node:fs");
 const path = require("node:path");
-const modules = ["core/base64.js", "core/sha256.js", "project/source-file.js", "formats/format-2-codec.js", "formats/format-2-units.js", "formats/format-2-values.js", "formats/format-2-model.js"];
+const modules = ["shared/encoding-crypto/base64.js", "shared/encoding-crypto/sha256.js", "kernel/format2/source-file.js", "kernel/format2/format-2-codec.js", "kernel/format2/format-2-units.js", "kernel/format2/format-2-values.js", "kernel/format2/format-2-model.js"];
 const kinds = {".waffle": "project", ".wsch": "schematic", ".wpcb": "pcb", ".wdraw": "drawing", ".wpanel": "panel", ".wlib": "library", ".wblock": "block"};
 // Match the native folder hosts' per-file and per-batch read limits.
 const oneFile = 256 * 1024 * 1024, totalSize = 2 * oneFile;
 const utf8Length = typeof Buffer.byteLength === "function" ? Buffer.byteLength : s => new TextEncoder().encode(s).length;
 
 function core() {
-  if (!globalThis.AtriumFormat2Model) {
+  if (!globalThis.WaffleFormat2Model) {
     const packaged = path.join(__dirname, "../media/app");
     const dir = fs.existsSync(path.join(packaged, modules[0])) ? packaged : path.join(__dirname, "../../../app");
     for (const file of modules) require(path.join(dir, file));
   }
-  return {codec: globalThis.AtriumFormat2, model: globalThis.AtriumFormat2Model};
+  return {codec: globalThis.WaffleFormat2, model: globalThis.WaffleFormat2Model};
 }
 
 function parse(text, name, expected = {}) {

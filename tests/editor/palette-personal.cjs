@@ -2,10 +2,9 @@
 const assert = require("node:assert/strict");
 const data = new Map();
 globalThis.localStorage = {getItem:key=>data.get(key) ?? null,setItem:(key,value)=>data.set(key,String(value)),removeItem:key=>data.delete(key)};
-require("../fixtures/notebook-labs.cjs").enable();
 for (const m of ["i18n", "model", "prefs", "blocks", "edit-selection", "selection-clipboard", "clip-history", "palette-personal"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const P = AtriumPalettePersonal, C = AtriumClipHistory, A = Atrium;
+const P = WafflePalettePersonal, C = WaffleClipHistory, A = Waffle;
 
 assert.deepEqual(P.saveAliases("cmd:grid","wire dot, Wire dot, layout-grid"),["wire dot","layout-grid"]);
 assert.throws(() => P.saveAliases("cmd:undo","Layout-grid"), /already belongs/);
@@ -19,8 +18,8 @@ assert.throws(()=>P.saveAliases("command:another-source:divider","no"));
 
 const opened = [];
 let presented, handler, scoped;
-globalThis.AtriumHost = {openURL:target=>opened.push(target)};
-globalThis.AtriumPalette = {present:(m,h)=>{presented=m; handler=h;},close(){},scope:(kind,text)=>{scoped={kind,text};}};
+globalThis.WaffleHost = {openURL:target=>opened.push(target)};
+globalThis.WafflePalette = {present:(m,h)=>{presented=m; handler=h;},close(){},scope:(kind,text)=>{scoped={kind,text};}};
 // The standalone JSC shell has no browser or WHATWG URL. Node and Chromium
 // run these URL checks against the same production URL implementation.
 if (typeof URL === "function") {

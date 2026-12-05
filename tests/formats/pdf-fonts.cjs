@@ -1,10 +1,10 @@
 "use strict";
-// Embedded Unicode fonts in AtriumPDF (app/formats/pdf-fonts.js, app/vendor/dejavu-sans.js): TrueType
+// Embedded Unicode fonts in WafflePDF (app/shared/pdf-fonts/pdf-fonts.js, app/shared/pdf-fonts/vendor/dejavu-sans.js): TrueType
 // parsing, per-PDF subsetting, Type 0 / CIDFontType2 objects with ToUnicode, measurement, and
-// the tiling helpers (AtriumPDF.tiles/shift).
+// the tiling helpers (WafflePDF.tiles/shift).
 const assert = require("node:assert/strict");
-for (const m of ["path-record", "pdf", "vendor/dejavu-sans", "pdf-fonts"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const P = AtriumPDF, F = AtriumPDFFonts;
+for (const m of ["path-record", "pdf", "shared/pdf-fonts/vendor/dejavu-sans", "pdf-fonts"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const P = WafflePDF, F = WafflePDFFonts;
 
 // ---- the vendored font parses and covers the symbols drawings need ----
 const font = F.font();

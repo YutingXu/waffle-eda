@@ -3,12 +3,12 @@
 // checkout. Separate branches edit one component; Git keeps both candidates for visual review.
 const assert = require("node:assert/strict"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const {execFileSync} = require("node:child_process");
-for (const m of ["core/model", "library/library-store", "library/library-panel", "library/group-library"]) require("../../app/" + m + ".js");
+for (const m of ["kernel/model/model", "packages/library/library-store", "packages/library/library-panel", "packages/group-library/group-library"]) require("../../app/" + m + ".js");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atrium-group-git-"));
 const git = (...args) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false",
   "-c", "core.hooksPath=" + os.devNull, ...args], {cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]});
 async function run() {
-  const Core = AtriumGroupLibrary, info = {id: "group-fixture", name: "Group fixture"}, author = {...await Core.newSigningKey(), name: "Fixture"};
+  const Core = WaffleGroupLibrary, info = {id: "group-fixture", name: "Group fixture"}, author = {...await Core.newSigningKey(), name: "Fixture"};
   const source = {kind: "fixture", attribution: {credit: "Fixture contributors", licence: "CC0-1.0", sourceUrl: "https://example.invalid/fixture"}};
   const def = {id: "D", name: "Test diode", prefix: "D", source, symbol: {pins: [{number: "1", x: 0, y: 0}], shapes: []}};
   git("init", "--quiet", "-b", "fixture");

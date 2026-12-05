@@ -1,11 +1,11 @@
 "use strict";
 globalThis.WaffleManufacturingInputProbe=async function(){
-  await AtriumLazy.need(["AtriumCamera","AtriumDrawing","AtriumPanelUI","AtriumContextMenu"]);
-  const H=AtriumNavHost,P=Atrium.project("Drawing and panel input"),board=P.documents.find(d=>d.kind==="pcb");
+  await WaffleLazy.need(["WaffleCamera","WaffleDrawing","WafflePanelUI","WaffleContextMenu"]);
+  const H=WaffleNavHost,P=Waffle.project("Drawing and panel input"),board=P.documents.find(d=>d.kind==="pcb");
   board.outline=[[0,0],[32,0],[32,18],[0,18],[0,0]];
-  const drawing=AtriumDrawing.create(P,{preset:"empty"}),panel=AtriumPanel.create(P,{rows:1,cols:2,spacing:3});
+  const drawing=WaffleDrawing.create(P,{preset:"empty"}),panel=WafflePanel.create(P,{rows:1,cols:2,spacing:3});
   P.documents.push(drawing,panel);
-  AtriumDrawing.apply(P,drawing,[{op:"add_line",points:[[25,40],[45,40]],sheet:drawing.drawing.sheets[0].id}]);
+  WaffleDrawing.apply(P,drawing,[{op:"add_line",points:[[25,40],[45,40]],sheet:drawing.drawing.sheets[0].id}]);
   await H.replaceProject(P,{force:true,dirty:false});H.selectDocument(drawing.id);
   const c=H.canvas(),v=H.view(),checks=[];
   const check=(ok,label)=>{if(!ok)throw Error(label);checks.push(label);};
@@ -19,10 +19,10 @@ globalThis.WaffleManufacturingInputProbe=async function(){
     move=(id,p,kind)=>event("pointermove",id,p,kind),end=(id,p,kind)=>event("pointercancel",id,p,kind);
   const tap=(id,p,kind)=>{down(id,p,kind);up(id,p,kind);};
   const position=()=>JSON.stringify(H.doc().drawing.lines[0].points);
-  const [ox,oy]=AtriumDrawing.sheetOrigins(drawing.drawing)[0],line=[35+ox,40+oy],target=[line[0]+3,line[1]+3];
+  const [ox,oy]=WaffleDrawing.sheetOrigins(drawing.drawing)[0],line=[35+ox,40+oy],target=[line[0]+3,line[1]+3];
   setView(line);const original=position(),before=H.undoSteps().history.length;
   down(250,line);move(250,target);up(250,target);check(position()===original,"one finger on an unselected drawing line pans");setView(line);
-  tap(249,line);down(251,line);move(251,target);check(position()===original&&AtriumDrawing.inputAt(target,v.scale())?.item?.kind==="line"&&!AtriumDrawing.inputAt(line,v.scale())?.item,"one finger previews the drawing line move without changing the document");
+  tap(249,line);down(251,line);move(251,target);check(position()===original&&WaffleDrawing.inputAt(target,v.scale())?.item?.kind==="line"&&!WaffleDrawing.inputAt(line,v.scale())?.item,"one finger previews the drawing line move without changing the document");
   end(251,target);check(position()===original&&H.undoSteps().history.length===before,"drawing cancellation restores geometry without a history entry");
   down(252,line,"pen");move(252,target,"pen");up(252,target,"pen");
   check(position()!==original&&H.undoSteps().history.length===before+1,"releasing a pen commits the drawing edit once");
@@ -41,7 +41,7 @@ globalThis.WaffleManufacturingInputProbe=async function(){
   raw("pointerup");
   await WaffleInputProbe.waitFor(menu,"The drawing hold did not open its object menu");
   check(menu()?.getAttribute("aria-label")==="Drawing line"&&menu().textContent.includes("Properties"),"holding a drawing object opens its own context menu");
-  AtriumContextMenu.close();
+  WaffleContextMenu.close();
   setView(line);H.act("drawing-line");const lines=H.doc().drawing.lines.length;
   const start=[line[0],line[1]+5],placed=[start[0]+6,start[1]+2],next=[placed[0]+5,placed[1]];
   down(260,start);move(260,placed);up(260,placed);tap(261,next);
@@ -50,11 +50,11 @@ globalThis.WaffleManufacturingInputProbe=async function(){
   check(H.doc().drawing.lines.length===lines+1&&made.points[0][0]===41&&made.points[0][1]===47,"touch places an armed drawing line at release and Enter completes it");
   H.act("undo");check(H.doc().drawing.lines.length===lines,"one Undo removes the added drawing line");
   H.selectDocument(panel.id);
-  const G=AtriumPanel.layout(H.project(),H.doc()),gap=AtriumPanelUI.handles(G).find(h=>h.kind==="gapx").at;
+  const G=WafflePanel.layout(H.project(),H.doc()),gap=WafflePanelUI.handles(G).find(h=>h.kind==="gapx").at;
   const change=[gap[0]+4,gap[1]],spacing=()=>H.doc().panel.spacing,base=spacing(),steps=H.undoSteps().history.length;setView(gap);
-  down(255,gap);move(255,change);check(AtriumPanelUI.state.draft.spacing!==base,"a finger previews the manufacturing panel gap");
+  down(255,gap);move(255,change);check(WafflePanelUI.state.draft.spacing!==base,"a finger previews the manufacturing panel gap");
   down(256,[gap[0]+12,gap[1]+4]);end(256,gap);up(255,change);
-  check(!AtriumPanelUI.state.drag&&!AtriumPanelUI.state.draft&&spacing()===base&&H.undoSteps().history.length===steps,"a second finger cancels the panel edit before navigation");
+  check(!WafflePanelUI.state.drag&&!WafflePanelUI.state.draft&&spacing()===base&&H.undoSteps().history.length===steps,"a second finger cancels the panel edit before navigation");
   down(257,gap);move(257,change);up(257,change);
   check(spacing()!==base&&H.undoSteps().history.length===steps+1,"a panel drop creates one normal undo step");
   H.act("undo");check(spacing()===base,"Undo restores the panel parameters");

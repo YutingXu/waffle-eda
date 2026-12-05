@@ -2,10 +2,10 @@
 // Altium saves editable region outlines and the last tessellation in parallel streams.
 // Exercise the binary reader, footprint transforms, pour solver, film and ASCII re-import.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","board-shape","board-shape-sources","altium-ids","pcb-pours","pcb-import","io","pcb-appearance","spatial","stackup",
   "polygon-pour","pcb-draw","pcb-text","rules","zip","fab-outputs","altium-export","ipc2581"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const A=Atrium, B=AtriumBoardShape, U=.00000254, none=65535;
+const A=Waffle, B=WaffleBoardShape, U=.00000254, none=65535;
 const rect=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
 const tick=x=>Math.round(x/U);
 function props(text) {
@@ -41,10 +41,10 @@ function read(flat,shape,extra=[]) {
     ["components6/data",props("SOURCEDESIGNATOR=U1|PATTERN=Test|X=6mm|Y=6mm|LAYER=TOP|ROTATION=90")],...extra]);
   if(flat.length)streams.set("regions6/data",Buffer.concat(flat));
   if(shape.length)streams.set("shapebasedregions6/data",Buffer.concat(shape));
-  return AtriumPCB.read("Regions.PcbDoc",streams,null);
+  return WafflePCB.read("Regions.PcbDoc",streams,null);
 }
 function project(input) {const p=A.project("Regions",input.library);p.documents=input.documents;return p;}
-function ascii(p) {const out=AtriumAltiumExport.exportBoard(p,p.documents[0]);return {out,back:project(AtriumIO.read("Regions.PcbDoc",out.bytes))};}
+function ascii(p) {const out=WaffleAltiumExport.exportBoard(p,p.documents[0]);return {out,back:project(WaffleIO.read("Regions.PcbDoc",out.bytes))};}
 
 {
   // Synthetic source records using the independently documented binary
@@ -93,7 +93,7 @@ function ascii(p) {const out=AtriumAltiumExport.exportBoard(p,p.documents[0]);re
   }
   for (const m of ["sha256", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const C = AtriumFormat2, M = AtriumFormat2Model, R = AtriumRules;
+  const C = WaffleFormat2, M = WaffleFormat2Model, R = WaffleRules;
   function restore(input) {
     const native = M.fromEditor(input);
     const {project: reopened, members} = M.manifest(M.parse(C.serialize(native.manifest)));
@@ -164,7 +164,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   assert.equal(art[0].layer,"Silk");
   assert.equal(art[0].regionShape.cutouts.length,1);
   assert.equal(d.pcbDrawing.pours,undefined);
-  const fab=AtriumFabOutputs.analyse(p,d.id);
+  const fab=WaffleFabOutputs.analyse(p,d.id);
   const [face]=fab.layers.get("Silk").filter(f=>f.t==="region");
   assert.equal(face.holes.length,1);
 }
@@ -183,13 +183,13 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   const topIsland=island(17,"TOP",9),bottomIsland=island(3,"BOTTOM",8);
   const free="RECORD=Region|LAYER=TOPOVERLAY|KIND=0|ISSHAPEBASED=TRUE|MAINCONTOURVERTEXCOUNT=4|"+boardFields+"|HOLECOUNT=1|HOLE0VERTEXCOUNT=3|"+fields("H0",hole);
   const legacy="RECORD=Region|LAYER=BOTTOMOVERLAY|KIND=0|"+boardFields+"|HOLECOUNT=1|HOLE0COUNT=3|HOLE0VX0=2mm|HOLE0VY0=2mm|HOLE0VX1=4mm|HOLE0VY1=2mm|HOLE0VX2=2mm|HOLE0VY2=4mm";
-  const parse=rows=>project(AtriumPCB.read("Exchange.PcbDoc",null,[...header,...rows].join("\r\n")));
+  const parse=rows=>project(WafflePCB.read("Exchange.PcbDoc",null,[...header,...rows].join("\r\n")));
   const p=parse([topIsland,bottom,free,bottomIsland,legacy,top,island(42,"TOP",1)]);
   const d=p.documents[0],clean=JSON.stringify(d),zones=d.items.filter(i=>i.kind==="polygon");
   assert.deepEqual(zones.map(i=>[i.name,i.layer,i.net,i.pourIndex]),[["B","Bottom","Ground",1],["G","Top","Ground",6]]);
   const G=zones[1],get=(board,name)=>board.pcbDrawing?.pours?.find(r=>r.polygon===board.items.find(i=>i.kind==="polygon"&&i.name===name).id);
   assert.equal(get(d,"G").subPolygonIndex,9);
-  assert.deepEqual(AtriumPCBPours.nativeContours(get(d,"G")),[outer,hole],"fractional native ticks survive exactly");
+  assert.deepEqual(WafflePCBPours.nativeContours(get(d,"G")),[outer,hole],"fractional native ticks survive exactly");
   assert.equal(d.items.filter(i=>i.kind==="graphic"&&i.regionShape?.cutouts?.length===1).length,2,"authored and prior Waffle hole names both decode");
   assert(d.notes.some(v=>v.includes("Omitted unsupported polygon-owned region")),"unresolved owner never becomes free artwork");
   const {out,back}=ascii(p),b=back.documents[0],again=b.items.find(i=>i.name==="G");
@@ -217,7 +217,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   assert.equal(micro.regionShape.cutouts.length,1);assert.deepEqual(returned.regionShape.cutouts,micro.regionShape.cutouts);
 }
 {
-  const P=AtriumPolygonPour;
+  const P=WafflePolygonPour;
   const p=A.project("Edit"),d=p.documents.find(d=>d.kind==="pcb"),defs=new Map();
   d.outline=rect(0,-30,30,30);
   const filled=P.make(rect(2,-12,20,9),{id:"filled",name:"Poured",layer:"Top",net:"GND",removeDeadCopper:false});
@@ -229,7 +229,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   P.apply(fresh,defs,{project:copy,only:[filled.id],reuse:false});
   const expected=fresh.pcbDrawing.pours.map(r=>r.data);
   assert.notEqual(expected[0],old,"moving the obstacle changes actual copper");
-  const out=AtriumAltiumExport.exportBoard(p,d),back=AtriumIO.read("Edit.PcbDoc",out.bytes).documents[0];
+  const out=WaffleAltiumExport.exportBoard(p,d),back=WaffleIO.read("Edit.PcbDoc",out.bytes).documents[0];
   assert.equal(JSON.stringify(d),prior,"exporting a stale design cannot repour the working document");
   assert.deepEqual(back.pcbDrawing.pours.map(r=>r.data),expected);
   assert.deepEqual(back.pcbDrawing.pours.map(r=>back.items.find(i=>i.id===r.polygon).name),["Poured"]);
@@ -238,11 +238,11 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   P.apply(d,defs,{project:p,only:[filled.id]});
   assert.equal(d.pcbDrawing.pours?.length||0,0,"an evaluated dead island has no region rows");
   d.items.push({...t,net:"GND"});
-  const exposed=AtriumAltiumExport.exportBoard(p,d);
+  const exposed=WaffleAltiumExport.exportBoard(p,d);
   assert.equal(exposed.counts.regions,1,"a new anchor exposes copper in a previously evaluated empty pour");
 }
 {
-  const read=()=>project(AtriumPCB.read("Hatch.PcbDoc",null,[
+  const read=()=>project(WafflePCB.read("Hatch.PcbDoc",null,[
     "RECORD=Board|"+boardFields,"RECORD=Net|ID=7|NAME=GND",
     "RECORD=Track|POLYGON=21|LAYER=TOP|X1=1mm|Y1=3mm|X2=9mm|Y2=3mm|WIDTH=.2mm",
     "RECORD=Track|POLYGON=22|LAYER=TOP|X1=1mm|Y1=3mm|X2=9mm|Y2=3mm|WIDTH=.2mm",
@@ -288,17 +288,17 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     const exact=B.placeContour(item.regionShape.contour,p=>A.world(p,part),part.angle),g=exact.find(s=>s.kind==="arc");
     assert(Math.hypot(g.c[0]-arc.x,g.c[1]+arc.y)<.00003);
   }
-  const fab=AtriumFabOutputs.build(p,d),film=ext=>fab.files.find(f=>f.name.endsWith("."+ext))?.content;
+  const fab=WaffleFabOutputs.build(p,d),film=ext=>fab.files.find(f=>f.name.endsWith("."+ext))?.content;
   assert(/G36\*[\s\S]*?G0[23]X[\s\S]*?G37\*/.test(film("GTP")),"region keeps a Gerber circular edge and its hole");
   assert(!fab.model.layers.get("Top").some(f=>f.t==="region"),"polygon cutout adds no conductor");
   assert(!fab.model.layers.get("Bottom").some(f=>f.t==="region"),"keepout adds no conductor");
   assert((film("GM1").match(/D02\*/g)||[]).length===3,"profile mills three separate closed paths without a cut-in");
-  const ipc=AtriumIPC2581.build(p,d).content;
+  const ipc=WaffleIPC2581.build(p,d).content;
   assert(/<Contour><Polygon>[\s\S]*?<PolyStepCurve[\s\S]*?<Cutout>/.test(ipc));
   const defs=new Map(p.library.map(x=>[x.id,x]));
-  const zone=AtriumPolygonPour.make(rect(13,-18,14,10),{layer:"Top",net:"GND",removeDeadCopper:false,clearance:0});
-  const poured=AtriumPolygonPour.pour({...d,items:[part,zone]},defs,zone);
-  function hasCopper(q){return poured.some(r=>{const rings=AtriumPCBPours.contours(r).map(a=>Array.from({length:a.length/2},(_,j)=>[a[2*j],a[2*j+1]]));return B.polyContains(rings[0],q)&&!rings.slice(1).some(h=>B.polyContains(h,q));});}
+  const zone=WafflePolygonPour.make(rect(13,-18,14,10),{layer:"Top",net:"GND",removeDeadCopper:false,clearance:0});
+  const poured=WafflePolygonPour.pour({...d,items:[part,zone]},defs,zone);
+  function hasCopper(q){return poured.some(r=>{const rings=WafflePCBPours.contours(r).map(a=>Array.from({length:a.length/2},(_,j)=>[a[2*j],a[2*j+1]]));return B.polyContains(rings[0],q)&&!rings.slice(1).some(h=>B.polyContains(h,q));});}
   assert(hasCopper([20,-14]));assert(!hasCopper([16,-14]),"footprint polygon cutout removes only its own area on its copper layer");
 }
 {
@@ -320,10 +320,10 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   d.items.push({id:"top",kind:"track",points:[[15,-15],[16,-16]],width:.15,layer:"Top",net:"A"},
     {id:"bottom",kind:"track",points:[[15,-15],[16,-16]],width:.15,layer:"Bottom",net:"A"},
     {id:"via",kind:"via",x:15.5,y:-15.5,diameter:.5,drill:.25,layer:"Multi",net:"A"});
-  assert.deepEqual(AtriumPCBDraw.keepoutViolations(d,defs).map(v=>v.id),["top"],"component keepout restricts tracks on Top and permits vias and Bottom tracks");
-  const poly=AtriumPolygonPour.make(rect(12,-20,8,8),{layer:"Top",net:"GND",removeDeadCopper:false});
-  const pdoc={...d,items:[d.items[0],poly]},rs=AtriumPolygonPour.pour(pdoc,defs,poly);
-  const inside=rs.some(r=>AtriumPCBPours.contours(r).every((xy,j)=>{
+  assert.deepEqual(WafflePCBDraw.keepoutViolations(d,defs).map(v=>v.id),["top"],"component keepout restricts tracks on Top and permits vias and Bottom tracks");
+  const poly=WafflePolygonPour.make(rect(12,-20,8,8),{layer:"Top",net:"GND",removeDeadCopper:false});
+  const pdoc={...d,items:[d.items[0],poly]},rs=WafflePolygonPour.pour(pdoc,defs,poly);
+  const inside=rs.some(r=>WafflePCBPours.contours(r).every((xy,j)=>{
     const ring=Array.from({length:xy.length/2},(_,k)=>[xy[2*k],xy[2*k+1]]);
     return B.polyContains(ring,[15,-15])===(j===0);
   }));
@@ -331,7 +331,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
 }
 {
   const name="PiDP11IOExpander.PcbDoc",file=path.join(__dirname,"../fixtures/altium/pidp11-io-expander",name);
-  const p=project(AtriumIO.read(name,new Uint8Array(fs.readFileSync(file)))),d=p.documents[0];
+  const p=project(WaffleIO.read(name,new Uint8Array(fs.readFileSync(file)))),d=p.documents[0];
   const source=d.items.filter(i=>i.sourceRecord?.startsWith("regions6/"));assert.equal(source.length,19);
   const {out,back}=ascii(p),copy=back.documents[0];assert.equal(out.counts.regions,24);
   const archived=doc=>(doc.pcbDrawing?.pours||[]).map(r=>[doc.items.find(i=>i.id===r.polygon)?.name,r.layer,r.net,r.subPolygonIndex,r.count,r.data]);
@@ -343,7 +343,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   // PcbLib/Data begins with the footprint's byte-counted name, followed by primitive frames.
   const name=Buffer.from([4,84,101,115,116]),length=Buffer.alloc(4);length.writeUInt32LE(name.length);
   const flat=raw(rect(0,0,3,3),[],{layer:35}),shape=raw(curved,[hole],{shape:true,arc,keep:true,scope:1});
-  const fp=AtriumPCB.read("Regions.PcbLib",new Map([["test/parameters",props("PATTERN=Test")],
+  const fp=WafflePCB.read("Regions.PcbLib",new Map([["test/parameters",props("PATTERN=Test")],
     ["test/data",Buffer.concat([length,name,flat,shape])]]),null).library[0].footprint;
   assert.equal(fp.shapes.length,2);assert.equal(fp.shapes[0].layer,"Top paste");
   assert(fp.shapes[1].keepout);assert.equal(fp.shapes[1].keepoutRestrictions,1);
@@ -359,7 +359,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     const x=2+(n%46)*.5,y=-2-Math.floor(n/46)*.5;
     d.items.push({id:"r"+n,kind:"track",points:[[x,y],[x+.15,y]],width:.1,layer:"Top"});
   }
-  const pdf=()=>AtriumPrint.build(p,{date:new Date(Date.UTC(2025,0,1)),documents:[d.id],layerSets:["composite"],footer:false}).pages[0].list;
+  const pdf=()=>WafflePrint.build(p,{date:new Date(Date.UTC(2025,0,1)),documents:[d.id],layerSets:["composite"],footer:false}).pages[0].list;
   const withGuide=pdf(),fp=p.library[0].footprint;
   assert(fp.shapes.some(s=>s.cutout));fp.shapes=fp.shapes.filter(s=>!s.cutout);
   assert(JSON.stringify(withGuide)===JSON.stringify(pdf()),"adding an editor cutout leaves printed assembly strokes identical");

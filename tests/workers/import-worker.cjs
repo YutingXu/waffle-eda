@@ -18,15 +18,17 @@ if (!isMainThread) {
   const port = moveMessagePortToContext(parentPort, w);
   w.self = w;
   w.postMessage = (message, transfers) => port.postMessage(message, transfers);
+  // A browser resolves importScripts() against the folder of the worker entry; the import worker's unless told.
+  const folder = workerData.folder ?? path.dirname(worker);
   w.importScripts = (...files) => files.forEach(f => {
-    const file = path.resolve(path.dirname(worker), f);
+    const file = path.resolve(folder, f);
     vm.runInContext(fs.readFileSync(file, "utf8"), w, {filename: file});
   });
   port.onmessage = event => w.onmessage(event);
   port.start();
   vm.runInContext(workerData.source ?? fileText("import-worker.js"),w,{filename:"import-worker.js"});
 } else {
-  globalThis.CFB = require("../../app/vendor/cfb.min.js");
+  globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   for(const module of ["model","design-query-record","signals","source-file","altium-ids","altium-rules","pcb-pours","pcb-import","sch-import","pcb-patch","sch-patch","source-copy","io","translator-table","translator-registry","panel","import-sidecars"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 
   const workers = [];
@@ -59,10 +61,10 @@ if (!isMainThread) {
       }
       terminate(){this.thread?.terminate();}
     }
-    const page = vm.createContext({Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, AtriumImportSidecars,
-      AtriumPrefs:{get:key=>key === "butter.odb" && odbEnabled},
-      AtriumSourceCopy:{usedLibrary:AtriumSourceCopy.usedLibrary, prepare(...args){stats.sourceFallback++;return AtriumSourceCopy.prepare(...args);}},
-      TextDecoder, location:{href:"file:///application/index.html"}, AtriumIO:{read(name,bytes){stats.fallback++;return AtriumIO.read(name,bytes);}}});
+    const page = vm.createContext({Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, WaffleImportSidecars,
+      WafflePrefs:{get:key=>key === "butter.odb" && odbEnabled},
+      WaffleSourceCopy:{usedLibrary:WaffleSourceCopy.usedLibrary, prepare(...args){stats.sourceFallback++;return WaffleSourceCopy.prepare(...args);}},
+      TextDecoder, location:{href:"file:///application/index.html"}, WaffleIO:{read(name,bytes){stats.fallback++;return WaffleIO.read(name,bytes);}}});
     if(bundle)vm.runInContext(fileText("worker-source.js"),page);
     vm.runInContext(fileText("translator-table.js"),page);
     vm.runInContext(fileText("translator-registry.js"),page);
@@ -71,7 +73,7 @@ if (!isMainThread) {
       page.performance = performance;
       for (const file of ["performance-diagnostics.js", "diagnostics.js"]) vm.runInContext(fileText(file),page);
     }
-    return {api:page.AtriumImport,stats,diagnostics:page.AtriumDiagnostics,enableOdb() {odbEnabled = true;}};
+    return {api:page.WaffleImport,stats,diagnostics:page.WaffleDiagnostics,enableOdb() {odbEnabled = true;}};
   }
   function sourceBoard() {
     const compound=CFB.utils.cfb_new();
@@ -87,10 +89,10 @@ if (!isMainThread) {
   async function verifySourceRecovery(){
     const input=sourceBoard(),backing=Buffer.alloc(input.length+4,0xff);
     input.copy(backing,2);const bytes=backing.subarray(2,-2);
-    const imported=AtriumIO.read("sample.PcbDoc",bytes),doc=imported.documents[0];
+    const imported=WaffleIO.read("sample.PcbDoc",bytes),doc=imported.documents[0];
     const track=doc.items.find(i=>i.kind==="track");
     assert.ok(track);track.width+=.1;const before=JSON.stringify(imported);
-    const expected=AtriumSourceCopy.prepare(doc,imported.library,bytes);
+    const expected=WaffleSourceCopy.prepare(doc,imported.library,bytes);
     assert.ok(expected.changes.length);assert.notDeepEqual(Buffer.from(expected.bytes),input);
     for(const opts of [{},{crash:true},{noWorker:true}]){
       const {api,stats}=host(opts);
@@ -133,18 +135,51 @@ if (!isMainThread) {
     const second = await imported.api.export("altium",opened.model,options);
     assert.deepEqual(pcbFile(first),pcbFile(second));
     assert.deepEqual(fs.readFileSync(fixture),original);
+    // Cold source-copy with {project} must load polygon-pour + component-classes in the isolated worker.
+    {
+      for (const m of ["component-classes", "import-link"]) require(appFile(m + ".js"));
+      const cf = WaffleSourceFile.open(original), clsRaw = cf.read("Classes6/Data");
+      const part = board.items.find(i => i.kind === "part");
+      const rec = "|RECORD=Class|NAME=SheetOne|KIND=1|SUPERCLASS=FALSE|M0=" + part.ref + "|";
+      const enc = Buffer.alloc(4 + rec.length + 1);
+      enc.writeUInt32LE(rec.length + 1, 0); enc.write(rec, 4, "latin1"); enc[4 + rec.length] = 0;
+      const withClass = cf.write(new Map([["classes6/data", Buffer.concat([Buffer.from(clsRaw), enc])]]));
+      const prj = WaffleIO.read(path.basename(fixture), withClass);
+      const d = prj.documents[0], pItem = d.items.find(i => i.kind === "part" && i.ref === part.ref);
+      pItem.link = "link-1";
+      prj.documents.push({id: "sch-1", kind: "schematic", name: "SheetOne", items: [{id: "sp-1", kind: "part", ref: part.ref, def: pItem.def, link: "link-1"}]});
+      WaffleImportLink.settleComponentClasses(prj, prj.documents);
+      const trk = d.items.find(i => i.kind === "track" && i.sourceRecord?.startsWith("tracks6/data#") && !i.sourcePour);
+      trk.width += 0.0254;
+      const copyRes = await host({bundle: true}).api.prepareSource(d, prj.library, withClass, {project: prj});
+      assert.ok(copyRes.records.includes(trk.sourceRecord) && copyRes.changes.length >= 1 && copyRes.bytes.byteLength > 0);
+    }
+    // Cold bundled worker export of Altium .SchLib, .PcbLib, and combined libraries.
+    {
+      const libWorker = host({bundle: true}).api;
+      const pcbLibRes = await libWorker.export("altium", opened.model, {scope: "pcblib", name: "WorkerPiDP", provenance: opened.provenance});
+      assert.equal(pcbLibRes.files.length, 1);
+      assert.equal(pcbLibRes.files[0].name, "WorkerPiDP.PcbLib");
+      assert.deepEqual([...pcbLibRes.files[0].bytes.slice(0, 8)], [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+      assert.ok(pcbLibRes.details.counts.footprints > 0 && pcbLibRes.details.counts.models > 0, "bundled worker .PcbLib preserves footprints and embedded STEP models");
+    }
 
     for (const name of ["parts","sch-objects","hierarchy","multichannel","erc","netlist"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-    const project = AtriumParts.example(), child = project.documents.find(d => d.kind === "schematic");
-    const parent = Atrium.sheet("schematic","Two channels");
-    parent.items.push(AtriumSchObjects.make("sheetsymbol",[40,0],{name:"Repeat(CH,1,2)",sheet:child.id}));
+    const project = WaffleParts.example(), child = project.documents.find(d => d.kind === "schematic");
+    {
+      const bothRes = await host({bundle: true}).api.export("altium", project, {scope: "libraries", name: "WorkerExample"});
+      assert.deepEqual(bothRes.files.map(f => f.name), ["WorkerExample.SchLib", "WorkerExample.PcbLib"]);
+      assert.ok(bothRes.details.counts.components > 0 && bothRes.details.counts.footprints > 0);
+    }
+    const parent = Waffle.sheet("schematic","Two channels");
+    parent.items.push(WaffleSchObjects.make("sheetsymbol",[40,0],{name:"Repeat(CH,1,2)",sheet:child.id}));
     project.documents.unshift(parent);
     project.multichannel = {naming:"index"};
     const part = child.items.find(i => i.kind === "part"), definition = project.library.find(d => d.id === part.def);
     for (const pin of definition.symbol.pins) pin.electrical = "open collector";
-    const netlist = AtriumNetlist.extract(project,{source:"schematic"});
+    const netlist = WaffleNetlist.extract(project,{source:"schematic"});
     for (const format of ["kicad","protel","csv"]) {
-      const expected = AtriumNetlist[format](netlist,{name:project.name});
+      const expected = WaffleNetlist[format](netlist,{name:project.name});
       assert.match(expected,/R101/);
       if (format === "kicad") assert.match(expected,/open_collector/);
       const actual = await host({bundle:false}).api.export("netlist-"+format,project,{source:"schematic"});
@@ -153,7 +188,7 @@ if (!isMainThread) {
   }
   async function verifyFrameExports(api) {
     for (const name of ["sch-objects","design-query-record","hierarchy"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-    const p=Atrium.project("Frame example",[]), root=p.documents[0], original=JSON.stringify(p.documents[1]);
+    const p=Waffle.project("Frame example",[]), root=p.documents[0], original=JSON.stringify(p.documents[1]);
     root.name="Assembly"; root.sheet={infinite:true,titleBlock:"none"};
     p.library=[{id:"test-point",name:"Test point",prefix:"TP",symbol:{pins:[{number:"1",name:"SIG",x:0,y:0,electrical:4}],shapes:[]}}];
     for (const [n,x,title] of [[1,-6000,"Input"],[2,6000,"Control"]]) {
@@ -165,7 +200,7 @@ if (!isMainThread) {
     const snapshot=JSON.stringify(p);
     const pins=graph=>graph.nets.filter(n=>n.pins.length).map(n=>[n.name,n.pins.map(c=>c.ref+"."+c.pin.number).sort()]).sort();
     const expected=[["SIGNAL",["TP1.1","TP2.1"]]];
-    assert.deepEqual(pins(AtriumHierarchy.compile(p)),expected);
+    assert.deepEqual(pins(WaffleHierarchy.compile(p)),expected);
     for (const format of ["kicad","altium"]) {
       const opts={scope:"document",documentId:root.id};
       await assert.rejects(api.export(format,p,opts),/One sheet per frame/);
@@ -179,7 +214,7 @@ if (!isMainThread) {
       assert.equal(out.files.filter(f=>/\.(SchDoc|kicad_sch)$/i.test(f.name)).length,3);
       assert(!out.files.some(f=>/\.(PcbDoc|kicad_pcb)$/i.test(f.name)),"unrelated board stays out of a selected-sheet export");
       const imported=await api.import(out.files.map(f=>({name:f.name,bytes:f.bytes || new TextEncoder().encode(f.text)})),{translator:format});
-      assert.deepEqual(pins(AtriumHierarchy.compile(imported.model)),expected,format+" exported files reconnect both test points");
+      assert.deepEqual(pins(WaffleHierarchy.compile(imported.model)),expected,format+" exported files reconnect both test points");
       if (format === "kicad") for (const sheet of imported.model.documents) {
         assert.equal(sheet.sheetOrigin,"top-left","the editable KiCad page keeps its origin after provenance is separated");
       }
@@ -196,7 +231,7 @@ if (!isMainThread) {
     const sheet = {name:path.basename(fixture),bytes:fs.readFileSync(fixture)};
     const file = scope => ({name:"Scope.PrjPcb",bytes:bytes("[Design]\nHierarchyMode="+scope+"\n[Document1]\nDocumentPath="+sheet.name)});
     const original = await api.import([file(0),sheet],{translator:"altium"});
-    const {model,provenance,report} = original, H = AtriumHierarchy;
+    const {model,provenance,report} = original, H = WaffleHierarchy;
     const setting = H.scopeSetting(model);
     assert.equal(setting,H.effectiveScope(model,"automatic"));
     assert.equal(H.sourceAutomatic(model),true);
@@ -252,11 +287,11 @@ if (!isMainThread) {
       const [, imported] = await api.readSet(kiCadFiles);
       const [board] = imported.documents, defs = new Map(imported.library.map(def => [def.id, def]));
       assert.equal(board.pcbDrawing.pours.length, 1);
-      assert.equal(board.sourcePourSignature, AtriumPCBPours.signature(board, defs), "the worker preserves KiCad's fill after installing project rules");
+      assert.equal(board.sourcePourSignature, WafflePCBPours.signature(board, defs), "the worker preserves KiCad's fill after installing project rules");
       const [, withRules] = await api.readSet([{...kiCadFiles[0],bytes:Buffer.from(JSON.stringify(projectWithMinimum))},kiCadFiles[1],viaRules]);
       const [constrained] = withRules.documents, ruleDefs = new Map(withRules.library.map(def => [def.id, def]));
       assert.deepEqual(constrained.rules.list.filter(rule => rule.diameterMin != null).map(rule => rule.diameterMin), [.7,.15]);
-      assert.equal(constrained.sourcePourSignature, AtriumPCBPours.signature(constrained, ruleDefs),
+      assert.equal(constrained.sourcePourSignature, WafflePCBPours.signature(constrained, ruleDefs),
         "the worker preserves KiCad's fill after linking board and custom via limits");
     }
     for(const bundle of [true,false]) {
@@ -267,7 +302,7 @@ if (!isMainThread) {
       largeHeader.set(new TextEncoder().encode('{"format":"atrium","name":"header"}'));
       await api.detect("renamed.json",largeHeader);
       assert.equal(largeHeader.length,1024*1024);
-      assert.deepEqual(stats.probes,[AtriumTranslatorRegistry.limits.sniffBytes],"the isolated chooser receives only the bounded signature");
+      assert.deepEqual(stats.probes,[WaffleTranslatorRegistry.limits.sniffBytes],"the isolated chooser receives only the bounded signature");
       const result = await api.import([{name:"one.PcbDoc",bytes:view}]);
       const [board] = result.model.documents;
       assert.ok(board.items.some(item => item.kind === "track" && item.net === "CLK"));
@@ -296,7 +331,7 @@ if (!isMainThread) {
       ]);
       assert.deepEqual(await api.export("ipc2581",model,opts),expected[1],"closing a job leaves the worker usable");
       const panelProject = structuredClone(model);
-      const panel = AtriumPanel.create(panelProject,{board:opts.documentId,rows:1,cols:2});
+      const panel = WafflePanel.create(panelProject,{board:opts.documentId,rows:1,cols:2});
       panelProject.documents.push(panel);
       const panelOptions = {...opts,panelId:panel.id};
       enableOdb();
@@ -313,12 +348,12 @@ if (!isMainThread) {
         ["translate-export",2,1,false],["translate-export",2,1,false],["close-export-session",2,undefined,false]
       ],"Flattened and repeat outputs receive one immutable panel snapshot per job");
       assert.deepEqual(await write(api,rows[0]),freshPanel[0],"The panel snapshot is usable in a new job");
-      const retainedProject = Atrium.project("Retained drill drawing",[]);
+      const retainedProject = Waffle.project("Retained drill drawing",[]);
       const retainedBoard = retainedProject.documents.find(d=>d.kind === "pcb");
       retainedBoard.outline = [[0,0],[20,0],[20,15],[0,15]];
       retainedBoard.items = [{id:"source-hole",kind:"pad",layer:"Multi",x:5,y:5,w:1,h:1,shape:"circle",drill:.6,plated:false}];
       retainedBoard.sourceDrillDrawing = {tools:[0,1].map(mark=>({mark,diameter:.6,slot:0,plated:false,hits:1}))};
-      const retainedPanel = AtriumPanel.create(retainedProject,{board:retainedBoard.id,rows:1,cols:1,separation:"vscore",
+      const retainedPanel = WafflePanel.create(retainedProject,{board:retainedBoard.id,rows:1,cols:1,separation:"vscore",
         rails:{top:false,bottom:false},fiducials:{enabled:false},tooling:{enabled:false}});
       retainedProject.documents.push(retainedPanel);
       const mark = [JSON.stringify(["source-hole","pad"]),0];
@@ -340,7 +375,7 @@ if (!isMainThread) {
       const row = measured.report.kinds.find(r => r.kind === "Unsupported PCB record");
       assert.equal(row.dropped,320);
       assert.ok(row.references.some(ref => ref.grouped && ref.objects.some(v => v?.last - v?.first > 20)), "the worker compacted later source record numbers");
-      const references = [...AtriumTranslatorRegistry.references(row)];
+      const references = [...WaffleTranslatorRegistry.references(row)];
       assert.equal(references.length,320);
       assert.equal(new Set(references.map(r => r.source.object)).size,320);
       assert.equal(references[309].source.file,"templates.PcbDoc");
@@ -352,12 +387,12 @@ if (!isMainThread) {
     // A first export in a fresh worker must plot dimension arrows and the dimension's
     // actual stroke lettering. A previous Gerber or KiCad job must not supply missing code.
     for (const f of ["board-shape","vectorize","pcb-text-rich","pcb-text","pcb-draw","pcb-appearance","dxf"]) require(require("../support/app-source-paths.cjs").appFile(f+".js"));
-    const dimensions = Atrium.project("Dimension check",[]), drawing = dimensions.documents.find(d=>d.kind === "pcb");
-    const dimension = AtriumPCBDraw.dimensionItem("linear",[[0,0],[12.7,3]],{dir:"h",offset:-4});
+    const dimensions = Waffle.project("Dimension check",[]), drawing = dimensions.documents.find(d=>d.kind === "pcb");
+    const dimension = WafflePCBDraw.dimensionItem("linear",[[0,0],[12.7,3]],{dir:"h",offset:-4});
     dimension.layer = "Mechanical 1";
     drawing.items.push(dimension);
     const dxfOptions = {documentId:drawing.id,outline:false,holes:false,layers:[dimension.layer]};
-    const expectedDXF = AtriumDXF.exportBoard(drawing,new Map(),dxfOptions);
+    const expectedDXF = WaffleDXF.exportBoard(drawing,new Map(),dxfOptions);
     assert.ok(expectedDXF.entities > 5,"the reference includes the dimension label");
     for (const bundle of [true,false]) {
       const {api,stats} = host({bundle});
@@ -394,9 +429,9 @@ if (!isMainThread) {
       const bytes=fs.readFileSync(path.join(fixtureDir,name));
       const result=await api.read(name,bytes);
       assert.ok(result.documents.length||result.library.length);
-      const p=Atrium.project(name,result.library);
+      const p=Waffle.project(name,result.library);
       if(result.documents.length)p.documents=result.documents;
-      Atrium.validate(p);
+      Waffle.validate(p);
     }
     const bytes=fs.readFileSync(path.join(fixtureDir,"qfsae-0.PcbDoc"));
     let ticks=0;
@@ -416,7 +451,7 @@ if (!isMainThread) {
     assert.ok(ticks>0);assert.equal(stats.fallback,0);
     console.log("Real-worker dense-board median "+times.sort((a,b)=>a-b)[1].toFixed(1)+" ms over three opens; "+ticks+" main-thread timer callbacks during those opens. All four Altium file types validated.");
     const imported=await api.read("PDP_V3.PcbDoc",bytes),board=imported.documents[0];
-    const foreground=AtriumIO.read("PDP_V3.PcbDoc",bytes).documents[0];
+    const foreground=WaffleIO.read("PDP_V3.PcbDoc",bytes).documents[0];
     assert.equal(board.pcbDrawing.pours.length,8,"PDP_V3 has eight stored copper fill regions");
     assert.deepEqual(board.pcbDrawing,foreground.pcbDrawing,"foreground and worker preserve the same source drawing");
     assert.equal(board.sourcePourSignature,foreground.sourcePourSignature);

@@ -92,6 +92,7 @@ function stackNames(board) {
 function census(files) {
   const entries = [];
   for (const file of files) {
+    if (!/\.pcbdoc$/i.test(file.name)) continue;
     const s = O.compoundFile(u8s(file.bytes)), named = p => s.names?.get(p) || p;
     const storage = p => named(p).split("/")[0];
     const boardRec = O.textRecords(s.get("board6/data"))[0] || {};
@@ -281,7 +282,14 @@ function modelIndex(imported, files) {
   const texts = new Set();
   for (const p of prims) if (typeof p.obj.text === "string") texts.add(p.obj.text);
   for (const it of items) if (it.kind === "part") { texts.add(it.ref); texts.add(it.value); for (const l of [...(it.boardLabels || []), ...(it.hiddenBoardLabels || [])]) if (l.sourceTextBox?.text) texts.add(l.sourceTextBox.text); }
-  return {model, report, doc, defs, items, byId, status, srcToId, notes, omitted, prims, netNames, texts, place, claimed:new Set(), files};
+  const sheetOf = new Map();
+  for (const d of model.documents || []) if (d.kind === "schematic") for (const p of d.items || []) if (p.kind === "part" && p.link && !sheetOf.has(p.link)) sheetOf.set(p.link, d.name);
+  const sheetClasses = new Map();
+  for (const p of items) if (p.kind === "part" && p.ref && p.link) {
+    const s = sheetOf.get(String(p.link).split("@")[0]);
+    if (s) (sheetClasses.get(s) || sheetClasses.set(s, []).get(s)).push(p.ref);
+  }
+  return {model, report, doc, defs, items, byId, status, srcToId, notes, omitted, prims, netNames, texts, sheetClasses, place, claimed:new Set(), files};
 }
 
 // The report's word on one source record: its own reference, else its stream's (Compound stream rows,
@@ -408,7 +416,7 @@ const WHY = {
   teardropDialog:"The last settings of Altium's Teardrops dialog. The teardrops it made are primitives on the board and are compared as such.",
   padViaLibrary:"The board's link to Altium's pad and via template library (<Local> for templates kept in the document), and its cache of those templates. Every pad and via holds its own sizes, which are compared.",
 };
-// Import notes that name what the importer leaves behind (app/formats/pcb-import.js).
+// Import notes that name what the importer leaves behind (app/packages/import-export-altium/pcb-import.js).
 const NOTE = {
   mechKind:/^Mechanical layer kinds are not kept: (.*)\.$/, mechPair:/^Mechanical layer pairs are not kept: (.*?)\. Flipping/,
   stack:/^The layer stack comes from the board's layer table\. Altium's Layer Stack Manager data is not imported/,
@@ -483,7 +491,7 @@ const PRIM = {
   // the plane: Waffle keeps it as a plane void (planeVoid, cut with no gap), flagged keepout.
   KEEPOUT:H((v, e, o) => !o || (waffleLayer(e.fields.LAYER) === "Keepout" ? o.layer === "Keepout" : !!v === !!o.obj?.keepout) ||
     !v && o.obj?.planeVoid === true && /^Inner \d+$/.test(o.layer || "") || "keep-out flag differs"),
-  POLYGONOUTLINE:H(v => v === false || "polygon outline primitive"),
+  POLYGONOUTLINE:H((v, e, o) => (/^(Tracks6|Arcs6)$/.test(e.kind) ? (v ? !!o?.obj?.sourcePour : e.fields.POLYGON != null && e.fields.POLYGON < 0xfffe ? !!o?.obj?.sourcePour : !o?.obj?.sourcePour) : v === false) || "polygon outline primitive"),
   POLYGON:H((v, e, o) => (v == null ? !o?.obj?.sourcePour && o?.kind !== "pour" || "pour-owned in Waffle" : o?.kind === "pour" || !!o?.obj?.sourcePour || "not tied to its pour")),
   TESTPOINTTOP:H((v, e, o) => !!v === /^(Top|Both)$/.test(o?.obj?.fabTestpoint || "") || "test point (top) differs"),
   TESTPOINTBOTTOM:H((v, e, o) => !!v === /^(Bottom|Both)$/.test(o?.obj?.fabTestpoint || "") || "test point (bottom) differs"),
@@ -527,7 +535,8 @@ const slotHeld = (e, p) => sameNum(p.drill, Math.min(e.fields.HOLESIZE, e.fields
 const rounded = e => e.fields.TOPSHAPE === 1 && e.fields.TOPALTSHAPE === 9;
 const topOf = p => (p.padStack?.Top?.shape ? p.padStack.Top : p);
 // A top-middle-bottom pad keeps the top row in padStack.Top and its nominal size in w/h.
-function padSize(p, k, v) { const top = p.padStack?.Top; return top ? sameNum(top[k], v) && (!(top.w > 0) || sameNum(p[k], top[k])) : sameNum(p[k], v); }
+// A zero-land drilled pad (holeOnly) holds w = h = drill in Waffle.
+function padSize(p, k, v) { if (p.holeOnly && v === 0) return sameNum(p[k], p.drill); const top = p.padStack?.Top; return top ? sameNum(top[k], v) && (!(top.w > 0) || sameNum(p[k], top[k])) : sameNum(p[k], v); }
 function sweepOK(f, arc) {
   const s = mod360(f.ENDANGLE - f.STARTANGLE) || 360, w = mod360(Math.abs(arc.end - arc.start)) || 360;
   return near(s, w, 1e-3) || near(360 - s, w, 1e-3);
@@ -536,12 +545,13 @@ function sweepOK(f, arc) {
 const REGION_FIELDS = {
   ...PRIM, LAYER:H((v, e, o, M) => (highMech(e.fields.V7_LAYER) ? {outside:WHY.legacyLayer} : layerRule.held(v, e, o, M))),
   NET:H((v, e, o) => !o || (v || "") === (o.net || "") || !v && o.kind === "pour" || "net " + v + " ≠ " + o.net), V7_LAYER:textLayerRule, NAME:H(v => !String(v).trim() || "named region"), KIND:H((v, e, o) => Number(v) === 0 && (!o || !o.obj.cutout && !o.obj.keepout) || Number(v) !== 0 && !!(o?.obj.cutout || o?.obj.keepout) || "region kind " + v),
-  SUBPOLYINDEX:H((v, e, o) => (Number(v) < 0 ? true : o?.kind === "pour" || "an island of a pour, not tied to it")),
+  SUBPOLYINDEX:H((v, e, o) => (e.fields.POLYGON == null ? Number(v) <= 0 : Number(v) < 0 ? true : o?.kind === "pour") || "an island of a pour, not tied to it"),
   ARCRESOLUTION:OUT("The tessellation tolerance Altium used for this record's stored contour; the contour itself is compared."),
-  ISSHAPEBASED:H(v => falsy(v) || "shape-based flag"), CAVITYHEIGHT:H(v => near(dim(v), 0, 1e-9) || "cavity"),
+  ISSHAPEBASED:H((v, e, o) => falsy(v) || !!o?.obj?.regionShape || "shape-based flag"), CAVITYHEIGHT:H(v => near(dim(v), 0, 1e-9) || "cavity"),
   ISBOARDCUTOUT:H((v, e, o) => falsy(v) || !!o?.obj?.boardCutout), UNIONINDEX:noGroup,
 };
 const isFile = e => Number(e.fields["MODEL.MODELTYPE"]) === 1;  // 0 extruded, 1 model file, 2 cylinder, 3 sphere
+const hasModelPayload = (M, m) => !!m && (!!m.zlib || !!m.assetId && (M.doc.bodyModels || []).some(a => a.id === m.assetId && a.zlib));
 const BODY_FIELDS = {
   ...PRIM, V7_LAYER:textLayerRule, NAME:H(v => !String(v).trim()), KIND:H(v => Number(v) === 0), SUBPOLYINDEX:H(v => Number(v) < 0), UNIONINDEX:noGroup,
   ARCRESOLUTION:OUT("The tessellation tolerance of the body's stored outline."), ISSHAPEBASED:H(v => falsy(v)), CAVITYHEIGHT:H(v => near(dim(v), 0, 1e-9)),
@@ -551,7 +561,8 @@ const BODY_FIELDS = {
   "MODEL.CHECKSUM":H((v, e, o, M) => (!isFile(e) ? {outside:WHY.generated} : (M.doc.bodyModels || []).some(m => m.id === o.obj.modelId && m.checksum === (Number(v) >>> 0)) || "checksum")),
   "MODEL.EXTRUDED.MINZ":H((v, e, o) => (Number(e.fields["MODEL.MODELTYPE"]) !== 0 ? {outside:"Only read for an extruded body."} : near(dim(v), o.obj.minZ, 1e-3) || "extrusion bottom " + o.obj.minZ)),
   "MODEL.EXTRUDED.MAXZ":H((v, e, o) => (Number(e.fields["MODEL.MODELTYPE"]) !== 0 ? {outside:"Only read for an extruded body."} : near(dim(v), o.obj.maxZ, 1e-3) || "extrusion top " + o.obj.maxZ)),
-  "MODEL.EMBED":H((v, e, o, M) => !truthy(v) || (M.doc.bodyModels || []).some(m => m.id === o.obj.modelId && m.zlib) || "embedded model"),
+  "MODEL.EMBED":H((v, e, o, M) => !truthy(v) || hasModelPayload(M, (M.doc.bodyModels || []).find(m => m.id === o.obj.modelId)) || "embedded model"),
+  "MODEL.SNAPCOUNT":OUT("3D alignment snap points on the model, used only when placing bodies in Altium.", v => Number(v) === 0),
   IDENTIFIER:H((v, e, o) => chars(v) === o.obj.identifier || "identifier"),
   STANDOFFHEIGHT:H((v, e, o) => near(dim(v), o.obj.minZ, 1e-3) || "standoff " + o.obj.minZ),
   OVERALLHEIGHT:H((v, e, o) => near(dim(v), o.obj.maxZ, 1e-3) || "overall height " + o.obj.maxZ),
@@ -623,12 +634,14 @@ function ruleValue(field, v, rule, kind) {
   const hit = leaves.some(([k, x]) => eq(x) && (named(k) || bool == null && (typeof x === "string" ? x.length > 1 : x !== 0)));
   return hit || {unmapped:"no property of the Waffle rule is known to hold " + field + ", and none has an equal value"};
 }
-function ruleScope(expr, scope) {
+function ruleScope(expr, scope, M) {
   if (!scope) return "no scope";
   const src = String(scope.source || "");
   if (/^\s*All\s*$/i.test(expr)) return /^object$/.test(src.trim()) || "All became " + src;
   const names = [...String(expr).matchAll(/'([^']*)'/g)].map(m => m[1]);
-  if (names.length) return names.every(n => src.toLowerCase().includes(n.toLowerCase())) || "scope " + expr + " became " + src;
+  const has = n => { const lo = n.toLowerCase(), s = src.toLowerCase();
+    return s.includes(lo) || [waffleLayer(n), M?.layerKey?.(n)].some(k => k && s.includes(String(k).toLowerCase())); };
+  if (names.length) return names.every(has) || "scope " + expr + " became " + src;
   return src.trim() !== "object" || "scope " + expr + " became " + src;
 }
 // A rule keeps a width per layer in layers[<layer>] where it differs from the rule's own.
@@ -643,8 +656,8 @@ const RULE_FIELDS = {
   "SCOPE<n>EXPRESSION":H((v, e, o, M, nf, f) => {
     // A Waffle rule with one scope holds a pair's only restriction in it, whichever side Altium wrote it on.
     const all = x => /^\s*All\s*$/i.test(x ?? "All"), first = f === "SCOPE1EXPRESSION", other = e.fields[first ? "SCOPE2EXPRESSION" : "SCOPE1EXPRESSION"];
-    if (!o.obj.scope2 && all(v) !== all(other)) return ruleScope(all(v) ? other : v, o.obj.scope);
-    return ruleScope(v, first ? o.obj.scope : o.obj.scope2 ?? (all(v) ? {source:"object"} : null));
+    if (!o.obj.scope2 && all(v) !== all(other)) return ruleScope(all(v) ? other : v, o.obj.scope, M);
+    return ruleScope(v, first ? o.obj.scope : o.obj.scope2 ?? (all(v) ? {source:"object"} : null), M);
   }),
   NETSCOPE:H(v => /^(AnyNet|DifferentNets)$/i.test(v) || "net scope " + v), LAYERKIND:H(v => /^SameLayer$/i.test(v) || "layer kind " + v),
   DEFINEDBYLOGICALDOCUMENT:H(v => falsy(v) || "defined by a schematic directive"),
@@ -669,13 +682,15 @@ const RULE_FIELDS = {
   // HoleSize: percentages apply only when ABSOLUTEVALUES is FALSE.
   MAXPERCENT:H((v, e) => truthy(e.fields.ABSOLUTEVALUES) || "relative hole-size limits"), MINPERCENT:H((v, e) => truthy(e.fields.ABSOLUTEVALUES) || "relative hole-size limits"),
   ABSOLUTEVALUES:H(v => truthy(v) || "relative hole-size limits"),
-  CORNERSTYLE:H((v, e, o) => String(o.obj.style) === String(v).replace(/-Degrees?$/i, "") || /^rounded$/i.test(v) && /round/.test(o.obj.style) || "corner style " + v + " ≠ " + o.obj.style),
+  CORNERSTYLE:H((v, e, o) => String(o.obj.style) === String(v).replace(/-Degrees?$/i, "") || /^round(?:ed)?$/i.test(v) && /round/.test(o.obj.style) || "corner style " + v + " ≠ " + o.obj.style),
   CONNECTSTYLE:H((v, e, o) => String(o.obj.style).toLowerCase() === String(v).toLowerCase() || "connect style"),
   POLYGONRELIEFANGLE:H((v, e, o) => Number(String(v).replace(/\D+/g, "")) === o.obj.angle || "relief angle"),
+  ...Object.fromEntries([["THPAD", "th"], ["SMDPAD", "smd"], ["VIA", "via"]].map(([p, k]) =>
+    [p + ".POLYGONRELIEFANGLE", H((v, e, o) => Number(String(v).replace(/\D+/g, "")) === o.obj.kinds?.[k]?.angle || "relief angle")])),
   VIASTYLE:H(v => /^Through Hole$/i.test(v) || "via style " + v),
   TOPOLOGY:H((v, e, o) => String(o.obj.topology).toLowerCase() === String(v).toLowerCase() || "topology"),
   // MatchedLengths comparison groups. The importer keeps such a rule only when its scope selects xSignals alone
-  // (app/checks/rules.js): Waffle's rule then compares the xSignals, and the pair and other-net groups have nothing to add.
+  // (app/packages/drc/rules.js): Waffle's rule then compares the xSignals, and the pair and other-net groups have nothing to add.
   CHECKXSIGNALS:H((v, e) => (xSignalsOnly(e) ? truthy(v) || "xSignals left out of the comparison" : "comparison groups the Waffle rule cannot express")),
   CHECKDIFFPAIRVSDIFFPAIR:H((v, e) => (xSignalsOnly(e) ? {outside:WHY.xsGroups} : "comparison groups the Waffle rule cannot express")),
   CHECKOTHERS:H((v, e) => (xSignalsOnly(e) ? {outside:WHY.xsGroups} : "comparison groups the Waffle rule cannot express")),
@@ -707,7 +722,7 @@ const BOARD_RULES = [
   [/^(SELECTION)$/, OUT(WHY.selection)], [/^UNIQUEID$/, OUT(WHY.identity)],
   [/^(LAYER|LOCKED|POLYGONOUTLINE|USERROUTED|KEEPOUT|UNIONINDEX|PRIMITIVELOCK)$/, OUT(WHY.base)],
   [/^(FILENAME|KIND|VERSION|DATE|TIME|RECORD)$/, OUT(WHY.file)],
-  [/^(POLYGONTYPE|POUROVER|REMOVEDEAD|GRIDSIZE|TRACKWIDTH|HATCHSTYLE|USEOCTAGONS|MINPRIMLENGTH|SHELVED|RESTORELAYER|RESTORENET|REMOVEISLANDSBYAREA|REMOVENECKS|AREATHRESHOLD|ARCRESOLUTION|NECKWIDTHTHRESHOLD|POUROVERSTYLE|NAME|POURINDEX|IGNOREVIOLATIONS|OPTIMALVOIDROTATION)$/, OUT(WHY.outlinePolygon)],
+  [/^(POLYGONTYPE|POUROVER|REMOVEDEAD|GRIDSIZE|TRACKWIDTH|HATCHSTYLE|USEOCTAGONS|MINPRIMLENGTH|SHELVED|RESTORELAYER|RESTORENET|REMOVEISLANDSBYAREA|REMOVENECKS|AREATHRESHOLD|ARCRESOLUTION|NECKWIDTHTHRESHOLD|POUROVERSTYLE|NAME|POURINDEX|IGNOREVIOLATIONS|OPTIMALVOIDROTATION|POURED|COPPERINVALID|COPPERINVALIDATE)$/, OUT(WHY.outlinePolygon)],
   // Outline: VX/VY vertices, KIND 1 arcs about CX/CY from SA to EA.
   [/^V[XY]<n>$/, H((v, e, o, M, nf, f) => { const i = +/\d+/.exec(f)[0], x = dim(e.fields["VX" + i]), y = -dim(e.fields["VY" + i]);
     return (M.doc.outline || []).some(p => near(p[0], x, 1e-4) && near(p[1], y, 1e-4)) || "outline vertex " + i + " missing"; })],
@@ -755,14 +770,23 @@ const BOARD_RULES = [
     return lo === "Top" && hi === "Bottom" && !pairs.length || pairs.some(p => JSON.stringify(p).includes(lo) && JSON.stringify(p).includes(hi)) || "drill pair " + lo + "-" + hi; })],
   [/^LAYERPAIR<n>(DRILLGUIDE|DRILLDRAWING)$/, H(v => falsy(v) || "drill guide or drill drawing output for the pair")],
   [/^LAYERPAIR<n>SUBSTACK_<n>$/, OUT(WHY.identity)],
-  [/^PLANE<n>NETNAME$/, H((v, e, o, M, f) => v === "(No Net)" || M.items.some(i => i.powerPlane && i.net === v) || "plane net")],
+  [/^PLANE<n>NETNAME$/, H((v, e, o, M, nf, f) => !M.hasLayer("PLANE" + /\d+/.exec(f)[0]) ? {outside:WHY.unused} : v === "(No Net)" || M.items.some(i => i.powerPlane && i.net === v) || "plane net")],
   [/^V9_CACHE_.*$/, OUT(WHY.cache)],
   [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>|LAYERV7_<n>_?)(ID|LAYERID)$/, OUT(WHY.identity)],
   [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>|LAYERV7_<n>_?)(USEDBYPRIMS)$|USEDBYPRIMS$/, OUT(WHY.cache)],
   [/^(V9_MASTERSTACK|LAYERMASTERSTACK_V8|V9_SUBSTACK<n>|LAYERSUBSTACK_V8_<n>)_?(ID)$/, OUT(WHY.identity)],
   [/^(V9_MASTERSTACK|LAYERMASTERSTACK_V8|V9_SUBSTACK<n>|LAYERSUBSTACK_V8_<n>)_?(SHOWTOPDIELECTRIC|SHOWBOTTOMDIELECTRIC|STYLE)$/, OUT(WHY.view)],
   [/^(V9_MASTERSTACK|LAYERMASTERSTACK_V8|V9_SUBSTACK<n>|LAYERSUBSTACK_V8_<n>)_?ISFLEX$/, H(v => falsy(v) || "flex stack")],
-  [/^LAYERV7_<n>_?(NAME|PREV|NEXT|MECHENABLED|COPTHICK|DIEL.*)$/, OUT(WHY.unused, (v, e, raw) => !truthy(e.fields[raw.replace(/(NAME|PREV|NEXT|COPTHICK|DIEL\w+)$/, "MECHENABLED")]))],
+  [/^LAYERV7_<n>_?(NAME|PREV|NEXT|MECHENABLED|COPTHICK|DIEL.*|MECHKIND)$/, H((v, e, o, M, nf, f) => {
+    const stem = f.replace(/(NAME|PREV|NEXT|MECHENABLED|COPTHICK|DIEL\w+|MECHKIND)$/, "");
+    if (!truthy(e.fields[stem + "MECHENABLED"])) return {outside:WHY.unused};
+    const k = Number(e.fields[stem + "LAYERID"]) - 16908288;
+    if (!(k >= 1 && k <= 32)) return {outside:WHY.unused};
+    if (/NAME$/.test(f)) return mechName(M, k, v, e.fields[stem + "MECHENABLED"]);
+    if (/MECHENABLED$/.test(f)) return mechEnabled(M, k, v);
+    if (/MECHKIND$/.test(f)) return mechKind(M, k, v, e.fields[stem + "MECHENABLED"]);
+    return {outside:WHY.unused};
+  })],
   [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>)NAME$/, H((v, e, o, M, nf, f) => {
     // V8/V9 layer ids: 0x1020001.. are Mechanical 1..32; 0x1030010..0x103001A are display layers (connections, grids, markers, selections).
     const lid = Number(e.fields[f.replace(/NAME$/, "LAYERID")]), en = e.fields[f.replace(/NAME$/, "MECHENABLED")];
@@ -795,7 +819,8 @@ const BOARD_RULES = [
   // A stack layer's context: 0 on every layer of those boards.
   [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>_)\{substack\}CONTEXT$/, H(v => Number(v) === 0 || "layer context " + v)],
   [/^V9_STACK_LAYER<n>_COPPERORIENTATION$/, H(reportedBy("stack", "copper orientation not kept"))],
-  [/^V9_STACKCUSTOMDATA$/, H(reportedBy("stack", "Layer Stack Manager data (surface finish, material and impedance properties) not kept"))],
+  [/^(V9_STACK_LAYER<n>_DIELLOSSTANGENT|LAYER_V8_<n>DIELLOSSTANGENT|V9_IMPEDANCEPROFILE<n>_.*|V9_TRACEIMPEDANCE<n>_.*|V9_STACKCUSTOMDATA)$/,
+    H(reportedBy("stack", "Layer Stack Manager data (surface finish, material and impedance properties) not kept"))],
   [/^MECHPAIR<n>L<n>$/, H(reportedBy("mechPair", "mechanical layer pair not kept", (s, v) => s.split(", ").some(p => p.split(" and ").includes("Mechanical " + /\d+$/.exec(v)?.[0]))))],
   [/^(SURFACEMICROSTRIP|SYMMETRICSTRIPLINE)_[IW]$/, OUT(WHY.formula)],
   [/^DRILLSYMBOLSIZE$/, OUT(WHY.drillDrawing)],
@@ -819,7 +844,7 @@ const mechKind = (M, k, v, enabled) => (!(k >= 1 && k <= 32) || !truthy(enabled)
 
 // ------------------------------------------------------------------ per-kind specs
 // locate(e, M) -> located model object or null; fields: rule table; recordReport: whether a
-// record-level "approximated" status covers its fields (false where the reason is generic).
+// record-level "approximated" status covers its fields (false by default; opt in with true).
 const KIND_SPECS = [
   [/^(Tracks6|Arcs6|Vias6|Pads6|Fills6|Texts6)$/, k => ({locate:(e, M, strict) => LOCATE[k](M, e, strict), fields:PRIMITIVE_FIELDS[k]})],
   [/^(Regions6|ShapeBasedRegions6)$/, k => ({locate:(e, M) => LOCATE[k](M, e), fields:REGION_FIELDS})],
@@ -828,7 +853,16 @@ const KIND_SPECS = [
   [/^Texts$/, () => ({outside:WHY.legacyText})],
   [/^Connections6$/, () => ({outside:WHY.ratsnest})],
   [/^(Pin Swap Options6|Advanced Placer Options6)$/, () => ({outside:WHY.tool})],
-  [/^SimbeorCacheSection$/, () => ({outside:WHY.solver})],
+  [/^Simbe(?:or|rian)CacheSection$/, () => ({outside:WHY.solver})],
+  [/^DrillManager$/, () => ({locate:(e, M) => (M.drillTable() ? {obj:{}} : null)})],
+  // Stream-level approximated reports cover the fields of these four auxiliary Altium tables:
+  // EmbeddedFonts6 projects glyph geometry for used faces (altium-typefaces.js);
+  // UniqueIDPrimitiveInformation projects pad UniqueIDs and PrimitiveGuids projects primitive GUIDs (altium-ids.js);
+  // Design Rule Checker Options6 projects batch/online rule enables while leaving report/UI options in the original document.
+  [/^EmbeddedFonts6$/, () => ({recordReport:true})],
+  [/^UniqueIDPrimitiveInformation$/, () => ({recordReport:true})],
+  [/^PrimitiveGuids$/, () => ({recordReport:true})],
+  [/^Design Rule Checker Options6$/, () => ({recordReport:true})],
   [/^(PadViaLibrary|PadViaLibraryCache)$/, () => ({outside:WHY.padViaLibrary})],
   [/\/Header$/, () => ({outside:WHY.file})],
   [/\/Data \(empty\)$/, () => ({outside:"An empty stream: it holds no record, so there is nothing to carry."})],
@@ -853,6 +887,7 @@ const KIND_SPECS = [
       ...Object.fromEntries(["SOURCEFOOTPRINTLIBRARY", "SOURCECOMPONENTLIBRARY", "SOURCELIBREFERENCE", "SOURCEDESCRIPTION", "FOOTPRINTDESCRIPTION", "SOURCECOMPLIBRARYIDENTIFIER"]
         .map(f => [f, H((v, e, o, M) => !String(v ?? "").trim() || reportedBy("library", f + " not kept")(v, e, o, M))])),
       SOURCECOMPLIBIDENTIFIERKIND:H((v, e, o, M) => (!String(e.fields.SOURCECOMPLIBRARYIDENTIFIER ?? "").trim() ? {outside:"The kind of an empty library identifier."} : reportedBy("library", "library identifier kind not kept")(v, e, o, M))),
+      VAULTGUID:OUT(WHY.vault), ITEMGUID:OUT(WHY.vault), ITEMREVISIONGUID:OUT(WHY.vault), AREA:OUT(WHY.computed),
       SOURCEHIERARCHICALPATH:OUT("The schematic sheet a single-level design's component comes from. The part's schematic link comes from SOURCEUNIQUEID (compared above), which is unique within a single-level design.", v => !String(v || "").includes("\\")),
       CHANNELOFFSET:OUT("Index Altium's ECO assigns from the schematic's channel numbering; it has no effect on a board whose SOURCEHIERARCHICALPATH has a single level.", (v, e) => !String(e.fields.SOURCEHIERARCHICALPATH || "").includes("\\")),
     }})],
@@ -868,7 +903,10 @@ const KIND_SPECS = [
     locate:(e, M) => {
       const name = e.fields.NAME, kind = Number(e.fields.KIND), sig = M.model.signals || {};
       if (truthy(e.fields.SUPERCLASS)) return told(reportOf(M, e)) ? null : {obj:{name}, members:[]};
-      if (kind === 1) return M.doc.componentClasses?.[name] ? {obj:{name}, members:M.doc.componentClasses[name]} : null;
+      if (kind === 1) {
+        const members = M.doc.componentClasses?.[name] || M.sheetClasses.get(name);
+        return members ? {obj:{name}, members} : null;
+      }
       const as = {0:"net", 6:"pair", 10:"xsignal"}[kind], tag = (sig.tags || []).find(t => t.name === name && t.as?.[as]);
       if (!tag) return null;
       const members = kind === 0 ? Object.entries(sig.nets || {}).filter(([, n]) => (n.tags || []).includes(name)).map(([n]) => n)
@@ -887,7 +925,11 @@ const KIND_SPECS = [
     locate:(e, M) => { const it = M.byId.get(M.srcToId.get(e.id.toLowerCase())); return it ? {obj:it, layer:it.layer, net:it.net} : null; },
     fields:{...COMMON, LAYER:textLayerRule, LOCKED:lockRule, PRIMITIVELOCK:H(v => truthy(v) || "editable pour primitives"),
       NET:H((v, e, o, M) => o.obj.net === M.netList[+v] || "net"), NAME:H((v, e, o) => o.obj.name === chars(v) || "name"),
-      POLYGONTYPE:H(v => /^Polygon$/i.test(v) || "polygon type " + v), POURINDEX:H((v, e, o) => Number(v) === o.obj.pourIndex || "pour order"),
+      POLYGONTYPE:H((v, e, o) => (/^Polygon$/i.test(v) ? !o.obj.powerPlane : /^Split Plane$/i.test(v) && !!o.obj.powerPlane) || "polygon type " + v), POURINDEX:H((v, e, o) => Number(v) === o.obj.pourIndex || "pour order"),
+      POURED:H((v, e, o, M) => truthy(v) === (M.doc.pcbDrawing?.pours || []).some(r => r.polygon === o.obj.id) || "poured state"),
+      COPPERINVALID:OUT(WHY.cache, v => falsy(v)), COPPERINVALIDATE:OUT(WHY.cache, v => falsy(v)),
+      DEADCOPPERINDICES:OUT(WHY.cache), AUTONAME:OUT("Whether Altium generated the pour's name; NAME itself is compared."),
+      OBEYPOLYGONCUTOUT:H(v => truthy(v) || "polygon ignores cutouts"),
       REMOVEDEAD:H((v, e, o) => truthy(v) === o.obj.removeDeadCopper || "dead copper"), POUROVER:H((v, e, o) => truthy(v) === o.obj.pourOverSameNet || "pour over"),
       // Altium's three pour-over styles: 0 none and 1 all same-net objects are pourOverSameNet false and true. Style 2, same-net
       // polygons only, is neither: the import provenance keeps it for the Altium writers, the design model does not.
@@ -934,7 +976,7 @@ const KIND_SPECS = [
   [/^Models$/, () => ({
     locate:(e, M) => { const m = (M.doc.bodyModels || []).find(b => b.id === e.fields.ID); return m ? {obj:m} : null; },
     fields:{ID:H(() => true), NAME:H((v, e, o) => o.obj.file === v || "file"), CHECKSUM:H((v, e, o) => o.obj.checksum === (Number(v) >>> 0) || "checksum"),
-      EMBED:H((v, e, o) => !truthy(v) || !!o.obj.zlib || "embedded payload"), MODELSOURCE:H(v => /^Undefined$/i.test(v) || "model source " + v),
+      EMBED:H((v, e, o, M) => !truthy(v) || hasModelPayload(M, o.obj) || "embedded payload"), MODELSOURCE:H(v => /^Undefined$/i.test(v) || "model source " + v),
       ROTX:H((v, e, o, M) => bodyRot(M, e, 0, v)), ROTY:H((v, e, o, M) => bodyRot(M, e, 1, v)), ROTZ:H((v, e, o, M) => bodyRot(M, e, 2, v)),
       // Each body that places the model stores its own MODEL.3D.DZ (compared in ComponentBodies6). Where the source's bodies all differ from this copy, the copy places nothing.
       DZ:H((v, e, o, M) => M.bodies.some(b => b.modelId === e.fields.ID && near(b.dz ?? 0, dim(v), 1e-3)) ||
@@ -1012,7 +1054,7 @@ function account(entries, imported, files) {
       else if (spec.outside) objMetric.outside++;
       else if (!spec.locate) { objMetric.unmapped++; if (objDetail.length < 6) objDetail.push(e.id + ": unmapped: the census has no rule for this kind of record"); }
       else { objMetric.lost++; if (objDetail.length < 6) objDetail.push(e.id + (rep ? " (report: " + rep.status + ")" : "") + " not found in the model"); }
-      const recordTold = told(rep) && (rep.status !== "approximated" || spec.recordReport !== false);
+      const recordTold = told(rep) && (rep.status !== "approximated" || spec.recordReport === true);
       for (let [f, v] of Object.entries(e.fields)) {
         const nf = norm(f);
         if (!fieldRows.has(nf)) fieldRows.set(nf, {metric:{source:0, held:0, reported:0, outside:0, lost:0, unmapped:0, unplaced:0}, detail:[]});

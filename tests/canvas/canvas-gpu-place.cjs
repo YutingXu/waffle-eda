@@ -9,16 +9,16 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-require("../../app/core/model.js");
-require("../../app/pcb/pcb-appearance.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
 
-const file = process.argv[2] || path.join(__dirname, "../../app/canvas/canvas-gpu.js");
+const file = process.argv[2] || path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js");
 const allocations = [];
-const sandbox = vm.createContext({Atrium, AtriumPCBAppearance, AtriumCanvas: {resizeBacking(c, w, h) { if (c.width !== w || c.height !== h) allocations.push([w, h]); c.width = w; c.height = h; }}});
+const sandbox = vm.createContext({Waffle, WafflePCBAppearance, WaffleCanvas: {resizeBacking(c, w, h) { if (c.width !== w || c.height !== h) allocations.push([w, h]); c.width = w; c.height = h; }}});
 const code = fs.readFileSync(file, "utf8"), exported = "{render, damage, stats,";
 assert.ok(code.includes(exported));
 vm.runInContext(code.replace(exported, "{render, damage, stats, place,"), sandbox);
-const {place} = sandbox.AtriumCanvasGPU;
+const {place} = sandbox.WaffleCanvasGPU;
 
 const canvas = {width: 1836, height: 1568, offsetLeft: 0, offsetTop: 28, style: {position: "relative"}};
 const board = {width: 1, height: 1, style: {}};

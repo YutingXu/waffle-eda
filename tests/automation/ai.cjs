@@ -5,13 +5,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {spawnSync} = require("node:child_process");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 for (const name of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "import-sidecars",
   "format-2-closure", "project-archive", "browser-project", "folder-project-engine", "folder-project"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-require("../../app/library/parts.js");
-require("../../app/automation/proposal.js");
-require("../../app/core/atrium-api.js");
-require("../../app/automation/ai.js");
+require("../../app/packages/library/parts.js");
+require("../../app/kernel/transactions/proposal.js");
+require("../../app/kernel/runtime/atrium-api.js");
+require("../../app/packages/ai-assistant/ai.js");
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-ai-"));
 let session;
@@ -19,15 +19,15 @@ async function run() {
   const name = "Board.waffle", source = path.join(directory, name);
   fs.cpSync(path.join(__dirname, "../../mcp/examples/sensor-interface"), directory, {recursive: true});
   const read = file => new Uint8Array(fs.readFileSync(path.join(directory, file)));
-  const manifest = AtriumFormat2Model.parse(read(name), {kind: "project"});
-  const receipt = await AtriumFormat2Closure.verify(manifest, read);
+  const manifest = WaffleFormat2Model.parse(read(name), {kind: "project"});
+  const receipt = await WaffleFormat2Closure.verify(manifest, read);
   const files = new Map([name, ...receipt.members.map(m => m.path)].map(file => [file, read(file)]));
   const assertSavedBytes = () => {
     for (const [file, bytes] of files) assert.deepEqual(read(file), bytes, file);
   };
-  const folder = AtriumBrowserProject.create(name, files);
-  session = await AtriumFolderProject.open(folder, {host: folder.host, workerFactory() {
-    const engine = AtriumFolderProjectEngine.create();
+  const folder = WaffleBrowserProject.create(name, files);
+  session = await WaffleFolderProject.open(folder, {host: folder.host, workerFactory() {
+    const engine = WaffleFolderProjectEngine.create();
     return {run: (op, message, read, readBatch) => engine.run({op, ...message, read, readBatch}), close() {}};
   }});
   let project = await session.requireClosure({purpose: "proposal", assets: false});
@@ -72,7 +72,7 @@ async function run() {
   const proposal = JSON.parse(fs.readFileSync(proposalPath, "utf8"));
   assert.equal(proposal.source_sha256, receipt.sha256);
   assert.deepEqual(proposal.format2_base, {
-    project_id: manifest.header.id, manifest_sha256: AtriumFormat2.sha256(AtriumFormat2.serialize(manifest)),
+    project_id: manifest.header.id, manifest_sha256: WaffleFormat2.sha256(WaffleFormat2.serialize(manifest)),
     members: receipt.members.map(({path, sha256}) => [path, sha256])
   });
   assert.deepEqual(fs.readdirSync(directory).filter(file => file.endsWith(".waffle-ai")), [path.basename(proposalPath)]);
@@ -82,16 +82,16 @@ async function run() {
     project, currentProject: () => project, folderProject: session, defs: new Map(project.library.map(d => [d.id, d])),
     edit(fn) {undo.push(structuredClone(project)); fn();}
   });
-  await AtriumAI.prepareFolderProposal(context(), proposal);
-  await assert.rejects(AtriumAI.prepareFolderProposal(context(), {...proposal, source_sha256: "0".repeat(64)}), /saved project changed/);
+  await WaffleAI.prepareFolderProposal(context(), proposal);
+  await assert.rejects(WaffleAI.prepareFolderProposal(context(), {...proposal, source_sha256: "0".repeat(64)}), /saved project changed/);
   const otherFolder = {...proposal.format2_base, project_id: "another-folder"};
-  await assert.rejects(AtriumAI.prepareFolderProposal(context(), {...proposal, format2_base: otherFolder}), /saved project folder/);
+  await assert.rejects(WaffleAI.prepareFolderProposal(context(), {...proposal, format2_base: otherFolder}), /saved project folder/);
   const currentResistor = () => project.documents[0].items.find(i => i.id === resistor.id);
-  assert.equal(AtriumAI.inspect(proposal, project).length, 2);
+  assert.equal(WaffleAI.inspect(proposal, project).length, 2);
   // Unrelated edits survive targeted optimistic concurrency checks.
   project.documents[0].name = "Updated sheet name";
   const before = structuredClone(project);
-  AtriumAI.apply(context(), proposal);
+  WaffleAI.apply(context(), proposal);
   assert.equal(undo.length, 1, "all selected edits make one undo transaction");
   assert.equal(currentResistor().value, "47 kΩ");
   assert.equal(currentResistor().y, changes[1].value);
@@ -102,7 +102,7 @@ async function run() {
   const ops=[{op:"update",id:resistor.id,set:{value:changes[0].value}},{op:"transform",id:resistor.id,set:{y:changes[1].value}}];
   const results=[];
   for(const queued of [false,true]){
-    const host=AtriumAPI.headless(structuredClone(before),{extension:{id:queued?"assistant":"extension",permissions:{"read:project":true,"propose:edits":true}},
+    const host=WaffleAPI.headless(structuredClone(before),{extension:{id:queued?"assistant":"extension",permissions:{"read:project":true,"propose:edits":true}},
       approve:view=>{results.push(structuredClone(view.proposal.ops));return view.rows.map(r=>r.index);}});
     if(queued){const d=host.api.proposals.draft("transaction",{ops});assert.equal(host.steps.length,0);host.api.proposals.review(d.handle);}
     else host.api.transaction("Change component",tx=>{tx.update(resistor.id,ops[0].set);tx.transform(resistor.id,ops[1].set);});
@@ -110,34 +110,34 @@ async function run() {
   }
   assert.deepEqual(results[0],results[1],"extension and assistant present the same guarded operations");
   const afterApply = structuredClone(project);
-  assert.throws(() => AtriumAI.apply(context(), proposal), /changed|stale|fresh/i);
+  assert.throws(() => WaffleAI.apply(context(), proposal), /changed|stale|fresh/i);
   assert.deepEqual(project, afterApply);
   project = undo.pop();
   assert.deepEqual(project, before);
   const bad = (overrides) => ({...proposal, changes: [{...proposal.changes[0], ...overrides}]});
   for (const p of [bad({id: "unknown"}), bad({field: "unexpected"}), bad({before: "stale"}), bad({after: 99}),
     {...proposal, changes: [proposal.changes[0], proposal.changes[0]]}, {...proposal, project: "A different design"}]) {
-    assert.throws(() => AtriumAI.apply(context(), p));
+    assert.throws(() => WaffleAI.apply(context(), p));
     assert.deepEqual(project, before, "rejection must leave the whole project alone");
     assert.equal(undo.length, 0);
   }
   // A stale second edit rejects the entire proposal, including an otherwise valid first change.
-  const v2 = AtriumProposal.build(before, afterApply, {allowV1: false}).proposal;
+  const v2 = WaffleProposal.build(before, afterApply, {allowV1: false}).proposal;
   const valueIndex = v2.ops.findIndex(op => op.id === resistor.id && op.path?.[0] === "value");
   assert.notEqual(valueIndex, -1);
-  assert.equal(AtriumAI.inspect(v2, project).length, v2.ops.length);
+  assert.equal(WaffleAI.inspect(v2, project).length, v2.ops.length);
   currentResistor().y += 1;
   const liveY = currentResistor().y;
-  assert.throws(() => AtriumAI.inspect(v2, project), /changed since/);
-  assert.throws(() => AtriumAI.apply(context(), proposal));
-  assert.throws(() => AtriumAI.apply(context(), v2), /changed since/);
+  assert.throws(() => WaffleAI.inspect(v2, project), /changed since/);
+  assert.throws(() => WaffleAI.apply(context(), proposal));
+  assert.throws(() => WaffleAI.apply(context(), v2), /changed since/);
   assert.equal(currentResistor().value, originalValue, "the preceding edit is still unapplied");
   assert.equal(undo.length, 0);
   const selectedV1 = {...proposal, changes: proposal.changes.filter(row => row.field === "value")};
-  assert.equal(AtriumAI.apply(context(), selectedV1), 1);
+  assert.equal(WaffleAI.apply(context(), selectedV1), 1);
   const appliedV1 = structuredClone(project);
   project = undo.pop();
-  assert.equal(AtriumAI.apply(context(), v2, [valueIndex]), 1);
+  assert.equal(WaffleAI.apply(context(), v2, [valueIndex]), 1);
   assert.deepEqual(project, appliedV1);
   assert.equal(undo.length, 1);
   project = undo.pop();

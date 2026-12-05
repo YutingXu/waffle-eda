@@ -5,10 +5,10 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "impedance", "rigid-flex", "rules", "viastack", "board-shape", "board-shape-editing", "polygon-pour", "drc-pours", "bom", "fab-outputs", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const {check} = require("./gerber-check.cjs");
-const {compareLayer, compareOutlines, parseExcellon, parseGerber} = require("./gerber-compare.cjs");
-const A = Atrium, F = AtriumFabOutputs, PP = AtriumPolygonPour, date = new Date(2026, 10, 18, 10, 30, 0);
+const {compareLayer, compareOutlines, parseExcellon, parseGerber, rasterize} = require("./gerber-compare.cjs");
+const A = Waffle, F = WaffleFabOutputs, PP = WafflePolygonPour, date = new Date(2026, 10, 18, 10, 30, 0);
 function board(name) {
-  const p = A.project(name, AtriumParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
+  const p = A.project(name, WaffleParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
   pcb.name = name; pcb.outline = [[0, 0], [50, 0], [50, 40], [0, 40]];
   return {p, pcb, defs: () => new Map(p.library.map(d => [d.id, d]))};
 }
@@ -18,7 +18,7 @@ const ff = text => /%TF\.FileFunction,([^*]*)\*%/.exec(text)?.[1] ?? /TF\.FileFu
 // ---- H1: the copper stack comes from the layer stack ------------------------
 {
   const {p, pcb} = board("H1");
-  pcb.stackup = {version: 1, layers: AtriumStackup.preset("4").layers};
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("4").layers};
   pcb.items.push({id: "v", kind: "via", x: 5, y: 5, diameter: .6, drill: .3, layer: "Multi", net: "GND"}, {id: "t", kind: "track", layer: "Top", width: .2, points: [[1, 1], [4, 4]]});
   const out = F.build(p, pcb, {date});
   assert.deepEqual(out.files.filter(f => f.kind === "gerber" && /\.(G\w\w|G\d)$/.test(f.name) && /Copper/.test(ff(f.content))).map(f => [f.name.split(".").pop(), ff(f.content)]),
@@ -28,7 +28,7 @@ const ff = text => /%TF\.FileFunction,([^*]*)\*%/.exec(text)?.[1] ?? /TF\.FileFu
   assert.equal(ff(file(out, "-Plated.TXT")), "Plated,1,4,PTH");
   assert.equal(out.model.stack.length, 4);
   // 6-layer stack with only Inner 3 used: Inner 3 is L4, every layer plotted.
-  pcb.stackup = {version: 1, layers: AtriumStackup.preset("6").layers};
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("6").layers};
   pcb.items.push({id: "t3", kind: "track", layer: "Inner 3", width: .2, points: [[10, 10], [20, 10]]},
     {id: "b", kind: "via", x: 10, y: 10, diameter: .6, drill: .3, net: "A", fromLayer: "Top", toLayer: "Inner 3"});
   const six = F.build(p, pcb, {date});
@@ -37,7 +37,7 @@ const ff = text => /%TF\.FileFunction,([^*]*)\*%/.exec(text)?.[1] ?? /TF\.FileFu
   assert.equal(ff(file(six, "-Plated.TXT")), "Plated,1,6,PTH");
   assert.equal(ff(file(six, "-Plated-TOP-IN3.TXT")), "Plated,1,4,Blind");
   // Objects on a layer the stack lacks are reported.
-  pcb.stackup = {version: 1, layers: AtriumStackup.preset("4").layers};
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("4").layers};
   const lost = F.build(p, pcb, {date});
   assert.ok(lost.warnings.some(w => /missing from the layer stack \(Inner 3\)/.test(w)));
   // No stored stack: Top, Inner 1 .. deepest used, Bottom; the type is omitted.
@@ -110,7 +110,7 @@ const ff = text => /%TF\.FileFunction,([^*]*)\*%/.exec(text)?.[1] ?? /TF\.FileFu
 
 // A profile aperture change affects both outline filenames and preserves their centerlines.
 for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], ["Arc profile", "in", .0254]]) {
-  const {p, pcb} = board(name), S = AtriumBoardShape;
+  const {p, pcb} = board(name), S = WaffleBoardShape;
   const outline = width => {
     if (units === "mm") pcb.outline = [[0, 0], [width, 0], [width, 10], [0, 10]];
     else S.apply(pcb, S.addCutout(S.circle(width, [8, 8]), S.circle(2, [8, 8]).contour));
@@ -215,15 +215,15 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.ok(!lines.some(l => /^"U[45]"/.test(l)), "DNP parts are not placed");
   assert.ok(out.warnings.some(w => /pick and place file: U4, U5\./.test(w)));
   assert.match(file(out, "Readme.txt"), /U4, U5/);
-  const bom = AtriumBOM.collect(p, {source: "pcb", board: pcb.id});
+  const bom = WaffleBOM.collect(p, {source: "pcb", board: pcb.id});
   assert.deepEqual(bom.dnp.map(e => e.ref).sort(), ["U4", "U5"], "the BOM marks the same parts DNP");
   // Without bom.js the item flags still apply.
-  const keep = globalThis.AtriumBOM; globalThis.AtriumBOM = undefined;
-  try { assert.deepEqual([...F.analyse(p, pcb).dnp].map(i => i.ref), ["U4"]); } finally { globalThis.AtriumBOM = keep; }
+  const keep = globalThis.WaffleBOM; globalThis.WaffleBOM = undefined;
+  try { assert.deepEqual([...F.analyse(p, pcb).dnp].map(i => i.ref), ["U4"]); } finally { globalThis.WaffleBOM = keep; }
 }
 // ---- Rigid-flex: coverlay/stiffener Gerbers and per-substack drill files -----
 {
-  const S = AtriumStackup, RF = AtriumRigidFlex;
+  const S = WaffleStackup, RF = WaffleRigidFlex;
   const p = A.project("Flex", []), doc = p.documents.find(d => d.kind === "pcb");
   doc.name = "Flex"; doc.outline = [[0, 0], [60, 0], [60, 20], [0, 20]];
   const st = S.preset(4); delete st.derived;
@@ -290,7 +290,7 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
 // Isolated positive lands can be dropped only by an explicit output option.
 {
   const {p,pcb,defs} = board("Inner lands");
-  pcb.stackup = {version:1,layers:AtriumStackup.preset("4").layers};
+  pcb.stackup = {version:1,layers:WaffleStackup.preset("4").layers};
   const via = (id,x,extra) => ({id,kind:"via",x,y:6,diameter:.6,drill:.3,layer:"Multi",net:"SIGNAL",...extra});
   const pad = (id,x,extra) => ({id,kind:"pad",x,y:6,w:1,h:1,shape:"round",drill:.4,layer:"Multi",number:id,plated:true,net:"FILL",...extra});
   const track = (id,x,dy) => ({id,kind:"track",layer:"Inner 1",width:.25,points:[[x-1,6+dy],[x+1,6+dy]]});
@@ -312,15 +312,15 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
     assert.ok(file(before,ext));
     assert.equal(file(after,ext),file(before,ext),ext);
   }
-  const J = AtriumOutputJobs;
+  const J = WaffleOutputJobs;
   J.save(p,{name:"Production",outputs:[{kind:"gerber",options:{origin:"absolute",readme:false,omitUnconnectedMidLayerPads:true}}]});
   const saved = J.run(p,"Production",{date});
   assert.deepEqual(centres(saved.files.find(f => f.name.endsWith(".G1")).data),centres(file(after,".G1")));
   assert.equal(J.find(p,"Production").outputs[0].options.omitUnconnectedMidLayerPads,true);
 
   // A panel can add copper around a child and has a different contact graph.
-  require("../../app/pcb/panel.js");
-  const P = AtriumPanel, panel = P.create(p,{board:pcb.id,rows:1,cols:2,gapX:4,gapY:4});
+  require("../../app/packages/panelize/panel.js");
+  const P = WafflePanel, panel = P.create(p,{board:pcb.id,rows:1,cols:2,gapX:4,gapY:4});
   p.documents.push(panel);
   const array = P.build(p,panel,opts), guarded = P.build(p,panel,selected);
   assert.ok(guarded.warnings.some(w => w.includes("Panel output retains inner-layer lands")));
@@ -328,7 +328,7 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
 
   // True region arcs may reconstruct differently in the two writers. Keep
   // all candidate lands on that layer, and still analyse the other layer.
-  const S = AtriumBoardShape, shape = S.circle(1,[40,15]), points = S.flattenContour(shape.contour);
+  const S = WaffleBoardShape, shape = S.circle(1,[40,15]), points = S.flattenContour(shape.contour);
   pcb.items.push({id:"curved-region",kind:"graphic",layer:"Inner 1",fill:true,closed:true,points,
     regionShape:{...shape,sig:S.signature(points)}});
   const uncertain = F.build(p,pcb,selected);
@@ -358,12 +358,12 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   for (const [x, y] of expected)
     assert.ok([slot.a, slot.b].some(([u, v]) => Math.hypot(x - u, y - v) < .001),
       "the Excellon slot follows the reflected footprint axis");
-  const [hole] = AtriumRules.kit.extract(pcb, defs()).holes;
+  const [hole] = WaffleRules.kit.extract(pcb, defs()).holes;
   assert.ok(hole);
   for (const [x, y] of expected)
     assert.ok(hole.core.some(([u, v]) => Math.hypot(x - u, -y - v) < .000001),
       "DRC checks the same reflected slot as Excellon");
-  assert.equal(AtriumPCBAppearance.padTurn(pad, part), part.angle - pad.angle);
+  assert.equal(WafflePCBAppearance.padTurn(pad, part), part.angle - pad.angle);
 }
 // Drill report and drill drawing separate slots by slot length while keeping one Excellon cutter tool.
 {
@@ -383,6 +383,111 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.match(report, /1 tool, 3 hits/);
   const map = parseGerber(file(out, ".GD1"));
   assert.ok(map.draws.some(d => d.points?.length === 2 && Math.abs(d.points[0][0] - 11.3) < .01 && Math.abs(d.points[1][0] - 12.7) < .01 && Math.abs(d.points[0][1] + 10) < .01), "drill drawing plots slot centerline");
+}
+// Contour arcs bridge sub-grid prev-tail to arc-head offsets before G02/G03 so verifyArcs stays clean.
+{
+  const {p, pcb} = board("Contour arc bridge"), S = WaffleBoardShape;
+  S.apply(pcb, {
+    contour: [
+      {kind: "line", a: [10, 10], b: [15, 10]},
+      {kind: "arc", c: [15.000005, 11], r: 1, start: 270, end: 360, ccw: false, a: [15.000005, 10], b: [16.000005, 11]},
+      {kind: "line", a: [16.000005, 11], b: [16.000005, 20]},
+      {kind: "line", a: [16.000005, 20], b: [10, 20]},
+      {kind: "line", a: [10, 20], b: [10, 10]}
+    ],
+    cutouts: []
+  });
+  pcb.items.push(
+    {id: "a1", kind: "track", layer: "Top", width: 0.25, points: [[25, 10], [25.0000004, 10]],
+      arc: {kind: "arc", c: [25, 10], r: 0.0000004, start: 0, end: 90, ccw: true}},
+    {id: "c0", kind: "graphic", layer: "Top", kindShape: "circle", shape: "circle", c: [30, 10], r: 0.0000001, width: 0.2}
+  );
+  const out = F.build(p, pcb, {date, layers: {GKO: true}});
+  for (const ext of [".GKO", ".GTL"]) {
+    const g = parseGerber(file(out, ext), {verifyArcs: true});
+    assert.deepEqual(g.warnings, [], ext + " emits zero verifyArcs warnings");
+  }
+  assert.ok(parseGerber(file(out, ".GKO"), {verifyArcs: true}).arcDrawCount > 0);
+}
+
+// ---- Silk regions that touch or cross themselves plot as valid contours ----------
+// From the e2e corpus: esp32c3-haptic's bottom-silk pixel logo, whose 1.2 x 0.6 mm hole meets
+// its outline at one corner (Gerber §4.10.3: a contour must not touch itself), and a saved
+// TrueType glyph of snes-tap that doubles back 8 µm across its own edge (a self-crossing).
+// Both are written in dark polarity only: a line drawn earlier under the logo's hole, under the
+// glyph and under a hole touching its outline at a vertex stays on the rendered film.
+{
+  const {p, pcb} = board("Pinch");
+  const logo = [[30.3999773, -27.50001104], [30.3999773, -28.10000984], [31.5999749, -28.10000984], [31.5999749, -27.50001104], [32.1999737, -27.50001104],
+    [32.1999737, -28.70000864], [31.5999749, -28.70000864], [31.5999749, -29.30000744], [34.5999689, -29.30000744], [34.5999689, -28.70000864],
+    [33.3999713, -28.70000864], [33.3999713, -28.10000984], [32.7999725, -28.10000984], [32.7999725, -26.90001224], [33.3999713, -26.90001224],
+    [33.3999713, -27.50001104], [33.9999701, -27.50001104], [33.9999701, -26.90001224], [34.5999689, -26.90001224], [34.5999689, -27.50001104],
+    [36.9999641, -27.50001104], [36.9999641, -26.90001224], [35.7999665, -26.90001224], [35.7999665, -26.30001344], [36.9999641, -26.30001344],
+    [36.9999641, -25.70001464], [36.3999653, -25.70001464], [36.3999653, -25.10001584], [35.7999665, -25.10001584], [35.7999665, -24.50001704],
+    [35.1999677, -24.50001704], [35.1999677, -23.90001824], [33.9999701, -23.90001824], [33.9999701, -23.30001944], [34.5999689, -23.30001944],
+    [34.5999689, -22.70002064], [33.3999713, -22.70002064], [33.3999713, -24.50001704], [34.5999689, -24.50001704], [34.5999689, -25.10001584],
+    [33.3999713, -25.10001584], [33.3999713, -25.70001464], [34.5999689, -25.70001464], [34.5999689, -26.30001344], [33.3999713, -26.30001344],
+    [33.3999713, -25.70001464], [32.7999725, -25.70001464], [32.7999725, -26.30001344], [32.1999737, -26.30001344], [32.1999737, -26.90001224],
+    [31.5999749, -26.90001224], [31.5999749, -26.30001344], [30.9999761, -26.30001344], [30.9999761, -27.50001104]].map(([x, y]) => [x, y + 50]);
+  const glyph = [[82.11141973608613, -89.57690663742983], [82.13642523835253, -89.57921768222225], [82.14469877791942, -89.5806043090977],
+    [82.13624035478679, -89.58106651805618], [82.16970941584042, -89.57653687026304], [82.2, -89.2], [82.1, -89.2]].map(([x, y]) => [x - 60, y + 100]);
+  const line = (id, layer, points) => ({id, kind: "graphic", layer, points, width: .2});
+  pcb.items.push(line("under-hole", "Bottom silk", [[33, 24], [35, 24]]), line("under-glyph", "Silk", [[22.12, 10.3], [22.18, 10.3]]),
+    {id: "logo", kind: "graphic", layer: "Bottom silk", points: logo, closed: true, fill: true, width: 0},
+    {id: "glyph", kind: "graphic", layer: "Silk", points: glyph, closed: true, fill: true, width: 0},
+    {id: "tie", kind: "graphic", layer: "Silk", points: [[40, 30], [44, 34], [44, 30], [40, 34]], closed: true, fill: true, width: 0});
+  const out = F.build(p, pcb, {date, origin: "absolute"});
+  for (const ext of [".GTO", ".GBO"]) assert.deepEqual(check(file(out, ext), {x2: true}).issues, [], ext);
+  const gbo = file(out, ".GBO"), gto = file(out, ".GTO");
+  for (const [name, text] of [["GBO", gbo], ["GTO", gto]]) assert.doesNotMatch(text, /%LPC/, name + " has no clear polarity");
+  // Rendered film, model (x, y) at CAM (x, -y): ink where ink is, nothing in the hole but the line.
+  const film = text => { const {shapes} = parseGerber(text); return (x, y) => rasterize(shapes, {x0: x - .005, y0: -y - .005, w: 1, h: 1, s: .01})[0]; };
+  const bottom = film(gbo), top = film(gto);
+  assert.equal(bottom(34, 24), 1, "the line under the logo's hole survives the logo");
+  assert.equal(bottom(34, 24.2), 0, "the logo's corner-touching hole stays open");
+  // Every 0.6 mm logo pixel (at its centre and off the line) is ink exactly where the source
+  // outline (even-odd) or the line puts it.
+  const evenOdd = (ring, x, y) => { let odd = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [px, py] = ring[i], [qx, qy] = ring[j]; if ((py > y) !== (qy > y) && x < qx + (y - qy) * (px - qx) / (py - qy)) odd = !odd; } return odd; };
+  let pixels = 0;
+  for (let i = 0; i < 11; i++) for (let j = 0; j < 11; j++) for (const dy of [0, .2]) {
+    const x = 30.7 + .6 * i, y = 21 + .6 * j + dy, want = evenOdd(logo, x, y) || Math.abs(y - 24) < .1 && x > 33 && x < 35;
+    assert.equal(bottom(x, y), want ? 1 : 0, "logo film at " + x.toFixed(2) + "," + y.toFixed(2));
+    pixels += want;
+  }
+  assert.ok(pixels > 80, "the logo has ink");
+  assert.equal(top(22.15, 10.3), 1, "the glyph and the line under it");
+  assert.equal(top(22.15, 10.6), 1, "glyph ink");
+  assert.deepEqual([top(41, 32), top(43, 32), top(42, 31), top(42, 33)], [1, 1, 0, 0], "bow tie: two lobes of ink");
+  // The logo is fractured into hole-free pieces; the glyph and the bow tie are two ink loops each.
+  assert.ok(gbo.match(/G36\*/g).length > 2, "the logo is written as pieces");
+  assert.equal(gto.match(/G36\*/g).length, 4);
+  // A region with holes whose hole meets the outline at a vertex (no cut-in can reach it) and an
+  // ordinary hole, over a line drawn first: dark pieces only, and the line still shows in the hole.
+  {
+    const {p, pcb} = board("Touch"), model = F.analyse(p, pcb), silk = model.layers.get("Silk");
+    silk.push({t: "stroke", points: [[21, 22], [25, 22]], width: .2},
+      {t: "region", points: [[20, 20], [24, 20], [24, 22], [24, 24], [20, 24]], holes: [[[24, 22], [22, 21], [22, 23]], [[20.5, 20.5], [21.5, 20.5], [21.5, 21.5], [20.5, 21.5]]]});
+    const layer = F.gerberLayers(model).find(row => row.key === "Silk"), text = F.gerber(model, layer, F.settle({date, origin: "absolute"})).content;
+    assert.deepEqual(check(text, {x2: true}).issues, [], "touching hole");
+    assert.doesNotMatch(text, /%LPC/);
+    const lit = film(text);
+    assert.equal(lit(23, 22), 1, "the line under the touching hole survives");
+    assert.equal(lit(23, 22.35), 0, "the touching hole stays open");
+    assert.equal(lit(21, 21), 0, "the ordinary hole stays open");
+    for (const [x, y] of [[20.2, 22], [23.8, 20.4], [23.8, 23.6], [22, 20.2], [21, 23.5]]) assert.equal(lit(x, y), 1, "ink at " + x + "," + y);
+    const pieces = F.fracture([[0, 0], [10, 0], [10, 10], [6, 10], [5, 5], [4, 10], [0, 10]], [[[5, 5], [7, 2], [3, 2]]]);
+    assert.ok(pieces.length >= 2 && pieces.every(r => F.simpleLoops(r) === null), "fracture gives simple pieces");
+  }
+  // Simple contours are untouched, and cut-ins are not split.
+  assert.equal(F.simpleLoops([[0, 0], [10, 0], [10, 10], [0, 10]]), null);
+  assert.equal(F.simpleLoops([[0, 0], [10, 0], [10, 5], [7, 5], [7, 3], [3, 3], [3, 7], [7, 7], [7, 5], [10, 5], [10, 10], [0, 10]]), null);
+  const bow = F.simpleLoops([[0, 0], [4, 4], [4, 0], [0, 4]]);
+  assert.deepEqual(bow.map(l => l.hole), [false, false]);
+  assert.ok(bow.every(l => l.points.some(q => q[0] === 2 && q[1] === 2)), "both loops end at the crossing");
+  // A hole that shares a vertex with its outline gets no cut-in (it would touch there).
+  const notch = [[0, 0], [10, 0], [10, 10], [6, 10], [5, 5], [4, 10], [0, 10]], touching = [[5, 5], [7, 2], [3, 2]], apart = [[1, 6], [2, 6], [2, 7]];
+  const c = F.cutIns(notch, [touching, apart]);
+  assert.deepEqual([c.failed, c.contained.length], [[touching], 1]);
 }
 
 console.log("fab-regressions: ok");

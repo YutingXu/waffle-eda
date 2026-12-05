@@ -4,10 +4,10 @@
 // within the max uncoupled length, instead of stopping "Blocked".
 const assert = require("node:assert/strict");
 const {segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
-require("../../app/pcb/router.js");
-require("../../app/pcb/diffpair.js");
-const DP = globalThis.AtriumDiffPair;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/diffpair.js");
+const DP = globalThis.WaffleDiffPair;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
 
@@ -198,7 +198,7 @@ test("computeHead preserves auto-shrink zones on padEntry reuse and restores W.s
 test("padEntry honors real diffPairsRouting neckLength and impedance profile neck budget", () => {
   const {appFile} = require("../support/app-source-paths.cjs");
   for (const m of ["rules", "impedance", "stackup", "rigid-flex"]) require(appFile(m + ".js"));
-  const A = globalThis.Atrium, R = globalThis.AtriumRules, S = globalThis.AtriumStackup, RT = globalThis.AtriumRouter;
+  const A = globalThis.Waffle, R = globalThis.WaffleRules, S = globalThis.WaffleStackup, RT = globalThis.WaffleRouter;
   const makeBoard = (dpExtra, profileNeck) => {
     const b = A.sheet("pcb", "QFN");
     const st = S.preset(4); delete st.derived;

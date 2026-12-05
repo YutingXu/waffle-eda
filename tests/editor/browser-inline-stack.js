@@ -21,10 +21,10 @@ module.exports = async function inlineStack(browser) {
     const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
     await demo.waitFor(); await demo.click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
-    await page.evaluate(() => AtriumLazy.need(["AtriumViaStack", "AtriumPCBSelectionInspector"]));
-    const via = () => page.evaluate(() => JSON.parse(JSON.stringify(AtriumNavHost.doc().items.find(i => i.id === "inline-via"))));
+    await page.evaluate(() => WaffleLazy.need(["WaffleViaStack", "WafflePCBSelectionInspector"]));
+    const via = () => page.evaluate(() => JSON.parse(JSON.stringify(WaffleNavHost.doc().items.find(i => i.id === "inline-via"))));
     await page.evaluate(() => {
-      const h = AtriumNavHost, d = h.doc();
+      const h = WaffleNavHost, d = h.doc();
       h.edit(() => d.items.push({id:"inline-via", kind:"via", x:12, y:6, diameter:.6, drill:.3, net:"GND", layer:"Multi"}));
       h.select(["inline-via"]);
     });
@@ -42,25 +42,25 @@ module.exports = async function inlineStack(browser) {
 
     // Top-Mid-Bottom: a land per layer, edited in place.
     await control("Pad stack").selectOption("tmb");
-    await page.waitForFunction(() => AtriumNavHost.doc().items.find(i => i.id === "inline-via").stackMode === "tmb");
+    await page.waitForFunction(() => WaffleNavHost.doc().items.find(i => i.id === "inline-via").stackMode === "tmb");
     const land = control("Land · Top (mm)");
     await land.fill("0.7"); await land.press("Enter");
-    await page.waitForFunction(() => AtriumNavHost.doc().items.find(i => i.id === "inline-via").padStack?.Top?.diameter === .7);
+    await page.waitForFunction(() => WaffleNavHost.doc().items.find(i => i.id === "inline-via").padStack?.Top?.diameter === .7);
     assert.equal((await via()).diameter, .7, "the via's diameter follows its largest land");
     // Protection, mask and back-drill.
     await control("IPC-4761").selectOption("VII");
-    await page.waitForFunction(() => AtriumNavHost.doc().items.find(i => i.id === "inline-via").ipc4761 === "VII");
+    await page.waitForFunction(() => WaffleNavHost.doc().items.find(i => i.id === "inline-via").ipc4761 === "VII");
     await control("Back-drill").check();
-    await page.waitForFunction(() => !!AtriumNavHost.doc().items.find(i => i.id === "inline-via").backdrill);
+    await page.waitForFunction(() => !!WaffleNavHost.doc().items.find(i => i.id === "inline-via").backdrill);
     await control("Drill from").waitFor();
     // One change, one undo step.
-    await page.evaluate(() => AtriumNavHost.act("undo"));
-    await page.waitForFunction(() => !AtriumNavHost.doc().items.find(i => i.id === "inline-via").backdrill);
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(() => !WaffleNavHost.doc().items.find(i => i.id === "inline-via").backdrill);
     assert.equal((await via()).ipc4761, "VII", "undo takes back only the back-drill");
 
     // A pad: mask and paste openings and plating in place.
     await page.evaluate(() => {
-      const h = AtriumNavHost, d = h.doc();
+      const h = WaffleNavHost, d = h.doc();
       h.edit(() => d.items.push({id:"inline-pad", kind:"pad", x:14, y:6, w:1, h:.6, shape:"rect", layer:"Top", net:"GND"}));
       h.select(["inline-pad"]);
     });
@@ -68,9 +68,9 @@ module.exports = async function inlineStack(browser) {
     await mask.waitFor();
     assert.equal(await ins.locator('[aria-label="Paste expand (mm)"]').count(), 1, "an SMD pad shows its paste opening");
     await mask.fill("0.05"); await mask.press("Enter");
-    await page.waitForFunction(() => AtriumNavHost.doc().items.find(i => i.id === "inline-pad").maskExpansion === .05);
+    await page.waitForFunction(() => WaffleNavHost.doc().items.find(i => i.id === "inline-pad").maskExpansion === .05);
     await ins.locator('[aria-label="Paste"]').uncheck();
-    await page.waitForFunction(() => AtriumNavHost.doc().items.find(i => i.id === "inline-pad").noPaste === true);
+    await page.waitForFunction(() => WaffleNavHost.doc().items.find(i => i.id === "inline-pad").noPaste === true);
     assert.deepEqual(errors, [], "no page errors");
     console.log("inline via stack and pad openings: ok");
   } finally {

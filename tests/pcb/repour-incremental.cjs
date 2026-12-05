@@ -9,14 +9,14 @@
 //     sometimes with gaps) and by the task key (no journal);
 //   - the serial path (repourAll / apply) and the parallel path (repourParallel on a pool that
 //     answers in random order);
-//   - the real undo store (app/history/undo-store.js) through edits, undo and redo.
+//   - the real undo store (app/kernel/transactions/undo-store.js) through edits, undo and redo.
 // Run: scripts/test-jsc.sh repour-incremental   (ATRIUM_ENGINE=wasm|js picks the core) or node.
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","spatial","pcb-appearance","pcb-pours","board-shape","rules","polygon-pour","undo-store"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 try{require("../../app/engine-core.js");}catch{/* JS core */}
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
-const PP=AtriumPolygonPour,A=Atrium,U=AtriumUndoStore;
-const defs=new Map(AtriumParts.catalogue.map(p=>[p.id,p]));
+const PP=WafflePolygonPour,A=Waffle,U=WaffleUndoStore;
+const defs=new Map(WaffleParts.catalogue.map(p=>[p.id,p]));
 let seed=4242;const rnd=()=>{seed=(Math.imul(seed,1103515245)+12345)>>>0;return seed/4294967296;};
 const pick=a=>a[Math.floor(rnd()*a.length)];
 const rect=(x0,y0,x1,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];

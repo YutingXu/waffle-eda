@@ -5,8 +5,8 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 
 async function setup() {
-  await AtriumLazy.need(["AtriumCamera", "AtriumCanvasInput", "AtriumMotion", "AtriumSchPlace", "AtriumTouchPrecision"]);
-  const h = AtriumNavHost, project = Atrium.project("Gesture editing"), sheet = project.documents[0];
+  await WaffleLazy.need(["WaffleCamera", "WaffleCanvasInput", "WaffleMotion", "WaffleSchPlace", "WaffleTouchPrecision"]);
+  const h = WaffleNavHost, project = Waffle.project("Gesture editing"), sheet = project.documents[0];
   const wire = (id, ...points) => ({id, kind:"wire", points});
   const label = (id, x, y) => ({id, kind:"netlabel", text:id, x, y});
   sheet.grid = 1;
@@ -20,14 +20,14 @@ async function setup() {
   h.selectDocument(sheet.id);
   h.openSplit("right", project.documents.find(d => d.kind === "pcb").id, {focus:false});
   h.canvas().focus();
-  AtriumCamera.setPref("mouse.wheel", "zoom");
-  for (const {view} of h.panes()) AtriumCamera.takeCamera(view);
+  WaffleCamera.setPref("mouse.wheel", "zoom");
+  for (const {view} of h.panes()) WaffleCamera.takeCamera(view);
   h.view().restoreCamera({...h.view().camera(), cx:0, cy:6, scale:12});
   h.redraw();
 }
 
 async function checkDomNavigation() {
-  const h = AtriumNavHost, sheet = h.panes()[0], board = h.panes()[1], original = JSON.stringify(h.project().documents);
+  const h = WaffleNavHost, sheet = h.panes()[0], board = h.panes()[1], original = JSON.stringify(h.project().documents);
   const count = h.doc().items.length;
   const errors = [], check = (ok, message) => { if (!ok) errors.push(message); };
   const same = (a, b) => a.every((x, n) => Math.abs(x - b[n]) < .001);
@@ -110,7 +110,7 @@ async function checkDomNavigation() {
 
 async function checkTrustedWheel(page) {
   const before = await page.evaluate(() => {
-    const h = AtriumNavHost, {canvas,view} = h.panes()[1], r = canvas.getBoundingClientRect();
+    const h = WaffleNavHost, {canvas,view} = h.panes()[1], r = canvas.getBoundingClientRect();
     const client = [Math.round(r.left + 110), Math.round(r.top + 125)];
     const at = [client[0] - r.left, client[1] - r.top];
     return {client, at, world:view.screenToWorld(at), scale:view.scale(), active:h.canvas().id, tool:h.tool()};
@@ -118,10 +118,10 @@ async function checkTrustedWheel(page) {
   await page.mouse.move(...before.client);
   await page.mouse.wheel(0,-120);
   const target = before.scale * Math.exp(.96);
-  await page.waitForFunction(target => Math.abs(AtriumNavHost.panes()[1].view.scale() / target - 1) < 1e-9,
+  await page.waitForFunction(target => Math.abs(WaffleNavHost.panes()[1].view.scale() / target - 1) < 1e-9,
     target, {timeout:1000});
   const after = await page.evaluate(world => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     return {at:h.panes()[1].view.worldToScreen(world), active:h.canvas().id, tool:h.tool()};
   },before.world);
   assert.ok(Math.hypot(after.at[0] - before.at[0], after.at[1] - before.at[1]) < .001,
@@ -134,16 +134,16 @@ async function checkTrustedWheel(page) {
 async function checkColdWheel(page) {
   let release;
   const ready = new Promise(resolve => {release = resolve;});
-  const pattern = "**/canvas/camera.js";
+  const pattern = "**/shell/canvas-host/camera.js";
   await page.route(pattern, async route => {await ready; await route.continue();});
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
-    await page.evaluate(async () => {await AtriumLazy.need("AtriumCanvasInput");});
+    await page.evaluate(async () => {await WaffleLazy.need("WaffleCanvasInput");});
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !!globalThis.AtriumNavHost && AtriumNavHost.doc().kind === "pcb");
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost && WaffleNavHost.doc().kind === "pcb");
     const before = await page.evaluate(() => {
-      const h = AtriumNavHost, canvas = h.canvas(), view = h.view(), r = canvas.getBoundingClientRect();
-      if (!globalThis.AtriumCanvasInput || globalThis.AtriumCamera) throw Error("Expected only the contact module to be warm");
+      const h = WaffleNavHost, canvas = h.canvas(), view = h.view(), r = canvas.getBoundingClientRect();
+      if (!globalThis.WaffleCanvasInput || globalThis.WaffleCamera) throw Error("Expected only the contact module to be warm");
       const client = [Math.round(r.left+100), Math.round(r.top+90)], at = [client[0]-r.left,client[1]-r.top];
       const world = view.screenToWorld(at), scale = view.scale();
       const wheel = new WheelEvent("wheel",{bubbles:true,cancelable:true,ctrlKey:true,deltaY:-2.5,clientX:client[0],clientY:client[1]});
@@ -153,17 +153,16 @@ async function checkColdWheel(page) {
     assert.equal(before.prevented,true);
     assert.equal(before.held,before.scale,"the gesture waits for the camera owner");
     release();
-    await page.evaluate(async () => {await AtriumLazy.need("AtriumCamera");});
+    await page.evaluate(async () => {await WaffleLazy.need("WaffleCamera");});
     const target = before.scale * Math.exp(.02);
-    await page.waitForFunction(target => Math.abs(AtriumNavHost.view().scale()/target-1)<1e-9,target,{timeout:2000});
-    const anchor = await page.evaluate(world => AtriumNavHost.view().worldToScreen(world),before.world);
+    await page.waitForFunction(target => Math.abs(WaffleNavHost.view().scale()/target-1)<1e-9,target,{timeout:2000});
+    const anchor = await page.evaluate(world => WaffleNavHost.view().worldToScreen(world),before.world);
     assert.ok(Math.hypot(anchor[0]-before.at[0],anchor[1]-before.at[1])<.001,"the first wheel replays once at the original anchor");
   } finally {release(); await page.unroute(pattern);}
 }
 
 module.exports = async function touchNavigation(browser) {
   const page = await browser.newPage({viewport:{width:1480,height:950}, hasTouch:true}), errors = [];
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   page.on("pageerror", err => errors.push(err.message));
   try {
     await checkColdWheel(page);
@@ -173,20 +172,20 @@ module.exports = async function touchNavigation(browser) {
     await checkTrustedWheel(page);
     const cdp = await page.context().newCDPSession(page);
     const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", {type, touchPoints:points.map(([id,x,y]) => ({id,x,y}))});
-    const focus = id => page.evaluate(id => { const h = AtriumNavHost; h.panes()[0].canvas.focus(); h.setTool(id); }, id);
+    const focus = id => page.evaluate(id => { const h = WaffleNavHost; h.panes()[0].canvas.focus(); h.setTool(id); }, id);
     const coords = (world, pane = 0) => page.evaluate(([world,n]) => {
-      const p = AtriumNavHost.panes()[n], r = p.canvas.getBoundingClientRect(), [x,y] = p.view.worldToScreen(world);
+      const p = WaffleNavHost.panes()[n], r = p.canvas.getBoundingClientRect(), [x,y] = p.view.worldToScreen(world);
       return [r.left+x,r.top+y];
     }, [world,pane]);
     const data = () => page.evaluate(() => {
-      const h = AtriumNavHost, d = h.project().documents[0];
+      const h = WaffleNavHost, d = h.project().documents[0];
       return {items:d.items, tool:h.tool(), active:h.canvas().id, camera:h.panes()[1].view.camera(), drag:h.drag()?.kind || null};
     });
     await focus("route");
     const origin = [-8,0], destination = [-8,4];
     await page.mouse.click(...await coords(origin));
     const start = await data(), other = await page.locator("#canvas-2").boundingBox(), x = other.x + 90, y = other.y + 105;
-    const midpoint = await page.evaluate(() => AtriumNavHost.panes()[1].view.screenToWorld([110,105]));
+    const midpoint = await page.evaluate(() => WaffleNavHost.panes()[1].view.screenToWorld([110,105]));
     await touch("touchStart", [[1,x,y]]); await touch("touchMove", [[1,x+12,y+5]]);
     await touch("touchStart", [[1,x+12,y+5],[2,x+52,y+5]]);
     await touch("touchMove", [[1,x+12,y+5],[2,x+72,y+5]]);
@@ -197,21 +196,21 @@ module.exports = async function touchNavigation(browser) {
     assert.equal(end.active, start.active, "browser touch in the second pane keeps an unfinished wire in the first");
     assert.equal(end.tool, "route"); assert.deepEqual(end.items, start.items);
     assert.ok(Math.abs(end.camera.scale / start.camera.scale - 1.5) < .001, "trusted touch pinches once");
-    const screen = await page.evaluate(midpoint => AtriumNavHost.panes()[1].view.worldToScreen(midpoint), midpoint);
+    const screen = await page.evaluate(midpoint => WaffleNavHost.panes()[1].view.worldToScreen(midpoint), midpoint);
     assert.ok(Math.hypot(screen[0]-139, screen[1]-114) < 1, "the remaining browser contact pans from the pinch midpoint without resetting it");
     await page.mouse.click(...await coords(destination));
     const committed = await data();
     assert.deepEqual(committed.items.at(-1).points, [origin, destination], "the original wire anchor survives split navigation");
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
 
     for (const [id,tip,target,far] of [["head",[-8,0],[-5,4],[8,0]], ["tail",[8,9],[5,13],[-8,9]]]) {
       await focus("select");
-      await page.evaluate(id => AtriumNavHost.select([id]), id);
+      await page.evaluate(id => WaffleNavHost.select([id]), id);
       const original = (await data()).items;
       const press = await coords(tip), drop = await coords(target);
       await page.mouse.move(...press); await page.mouse.down(); await page.mouse.move(...drop); await page.mouse.up();
       const result = await page.evaluate(id => {
-        const h = AtriumNavHost, items = h.doc().items, nets = Atrium.connectivity(h.doc(),h.defs()).byWire;
+        const h = WaffleNavHost, items = h.doc().items, nets = Waffle.connectivity(h.doc(),h.defs()).byWire;
         return {points:items.find(i=>i.id===id).points, selection:h.selection(), wire:nets.get(id), tap:nets.get(id+"-tap"),
           labels:items.filter(i=>i.kind==="netlabel")};
       }, id);
@@ -219,13 +218,13 @@ module.exports = async function touchNavigation(browser) {
       assert.deepEqual([result.points[0],result.points.at(-1)], id==="head"?[target,far]:[far,target]);
       assert.equal(result.wire, "NEW_"+id.toUpperCase()); assert.equal(result.tap, result.wire);
       assert.deepEqual(result.labels, original.filter(i=>i.kind==="netlabel"), "coincident net label stays at its anchor");
-      await page.evaluate(() => AtriumNavHost.act("undo")); assert.deepEqual((await data()).items, original);
-      await page.evaluate(() => AtriumNavHost.act("redo")); assert.deepEqual((await data()).items.find(i=>i.id===id).points, result.points);
-      await page.evaluate(() => AtriumNavHost.act("undo"));
-      await page.evaluate(id => AtriumNavHost.select([id]),id);
+      await page.evaluate(() => WaffleNavHost.act("undo")); assert.deepEqual((await data()).items, original);
+      await page.evaluate(() => WaffleNavHost.act("redo")); assert.deepEqual((await data()).items.find(i=>i.id===id).points, result.points);
+      await page.evaluate(() => WaffleNavHost.act("undo"));
+      await page.evaluate(id => WaffleNavHost.select([id]),id);
       await page.mouse.move(...press); await page.mouse.down(); await page.mouse.move(...drop);
       await page.evaluate(() => {
-        const c = AtriumNavHost.canvas();
+        const c = WaffleNavHost.canvas();
         c.releasePointerCapture(1); // Playwright's real mouse is pointer 1.
       });
       await page.mouse.move(drop[0]+2,drop[1]);

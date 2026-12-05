@@ -12,9 +12,9 @@
 // imported: the copper is the source tool's artwork (tagged regions without links, adopted on first
 // inspection), as the Altium importer leaves it.
 function board({imported = false, twoNets = false, barePour = false} = {}) {
-  const A = globalThis.Atrium, P = globalThis.AtriumPolygonPour, R = globalThis.AtriumRules;
+  const A = globalThis.Waffle, P = globalThis.WafflePolygonPour, R = globalThis.WaffleRules;
   const project = A.project("Stitched ground"), doc = project.documents.find(d => d.kind === "pcb");
-  globalThis.AtriumBoardShape.apply(doc, globalThis.AtriumBoardShape.rect({x:0, y:20, width:40, height:20}));
+  globalThis.WaffleBoardShape.apply(doc, globalThis.WaffleBoardShape.rect({x:0, y:20, width:40, height:20}));
   const via = (id, x, y, net) => ({id, kind:"via", x, y, diameter:0.8, drill:0.4, layer:"Multi", net});
   doc.items = [via("v1", 4, 10, "GND"), via("stitch", 24, 10, "GND"), via("v3", 34, 10, "GND"),
     {id:"t-gnd", kind:"track", layer:"Top", net:"GND", width:0.3, points:[[24, 10], [34, 10]]},
@@ -55,7 +55,7 @@ function board({imported = false, twoNets = false, barePour = false} = {}) {
     // The source stored no copper and no record of a fill for the bare pour.
     if (barePour) for (const p of doc.items) if (p.id === "pour-bare") delete p.copperBasis;
     d.sourceFill = true;
-    globalThis.AtriumPCBPours.storeSignature(doc, defs, project);
+    globalThis.WafflePCBPours.storeSignature(doc, defs, project);
   }
   return {project, doc, defs};
 }

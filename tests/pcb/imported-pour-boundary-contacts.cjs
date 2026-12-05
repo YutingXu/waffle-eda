@@ -6,7 +6,7 @@ for (const name of ["model", "pcb-pours", "polygon-pour", "board-shape", "spatia
   "net-ties", "net-intent", "signals", "pcb-appearance", "geometry", "rules", "viastack"]) require(appFile(name + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 
-const A = Atrium, P = AtriumPolygonPour, Archive = AtriumPCBPours, C = AtriumConnectivity, defs = new Map();
+const A = Waffle, P = WafflePolygonPour, Archive = WafflePCBPours, C = WaffleConnectivity, defs = new Map();
 const rectangle = (x, y, right, top) => [[x,y],[right,y],[right,top],[x,top]];
 const docOf = p => p.documents.find(d=>d.kind==="pcb");
 const track = (id, net, points, layer="Top") => ({id,kind:"track",net,points,layer,width:.2});

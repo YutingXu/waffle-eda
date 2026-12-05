@@ -1,9 +1,9 @@
 "use strict";
-// Via stacks (AtriumViaStack): per-layer lands, solder mask by IPC-4761 type,
+// Via stacks (WaffleViaStack): per-layer lands, solder mask by IPC-4761 type,
 // drill spans with back-drill, validation and via templates.
 const assert=require("node:assert/strict");
 for(const m of ["model","stackup","rules","viastack"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const V=AtriumViaStack,S=AtriumStackup;
+const V=WaffleViaStack,S=WaffleStackup;
 const close=(a,b,m)=>assert.ok(Math.abs(a-b)<1e-6,(m||"")+" "+a+" differs from "+b);
 const board=(items,extra={})=>({kind:"pcb",name:"T",id:"b",grid:1,items,notes:[],outline:[[0,0],[50,0],[50,40],[0,40]],...extra});
 const six=board([],{stackup:{version:1,layers:S.preset("6").layers}});
@@ -57,7 +57,7 @@ assert.equal(V.ipcCode(ipc("I",{ipcSides:"top"})),"Ia");assert.equal(V.ipcCode(i
 assert.equal(V.implications(ipc("VII")).viaInPadOk,true);assert.equal(V.implications(ipc("I")).viaInPadOk,false);
 assert.equal(V.implications(ipc("V")).fillFile,true);assert.equal(V.implications(ipc("V")).x2,"ViaDrill,V");
 // Expansion: number, via override, rules.
-const rules=AtriumRules.create();rules.list.find(r=>r.type==="solderMask").expansion=.075;
+const rules=WaffleRules.create();rules.list.find(r=>r.type==="solderMask").expansion=.075;
 close(V.maskOpening(plainVia,"top",rules).diameter,.75);
 close(V.maskOpening({...plainVia,maskExpansion:0},"top",rules).diameter,.6);
 // Mask uses the outer land of a T-M-B via; a buried via has no mask opening.
@@ -102,7 +102,7 @@ close(r.aspect,.12/.125,"microvia aspect is dielectric over drill");
 assert.ok(!r.messages.some(x=>x.code==="aspect"),"0.12 mm prepreg over 0.125 mm is within 1:1 ("+r.aspect+")");
 assert.ok(V.validate(uvia,six).messages.some(x=>x.code==="aspect"),"0.12 mm prepreg over 0.1 mm exceeds 1:1");
 // Rule lookup for the annular ring minimum.
-const ringRules=AtriumRules.create();ringRules.list.find(x=>x.type==="annularRing").min=.12;
+const ringRules=WaffleRules.create();ringRules.list.find(x=>x.type==="annularRing").min=.12;
 assert.ok(V.validate(tmb,six,{rules:ringRules}).messages.some(x=>x.code==="ring"&&x.layer==="Inner 2"));
 // Profile capabilities.
 const prof={name:"Shop",maxAspect:10,microviaAspect:1,blind:false,buried:false,microvia:false,viaInPad:false,viaDrill:.2};
@@ -137,8 +137,8 @@ for(const k of ["diameter","drill","stackMode","padStack","ipc4761","ipcSides","
 assert.equal(V.library(other).defaults.via,back.id);
 assert.equal(JSON.parse(V.exportLibrary(other)).list[0].name,"Round trip");
 // Defaults: board default, diff pair and net class.
-const pairRules=AtriumRules.create();pairRules.diffPairs=[{name:"USB",positive:"D+",negative:"D-"}];pairRules.netClasses={Power:["VCC"]};
-doc.rules=AtriumRules.normalize(pairRules);
+const pairRules=WaffleRules.create();pairRules.diffPairs=[{name:"USB",positive:"D+",negative:"D-"}];pairRules.netClasses={Power:["VCC"]};
+doc.rules=WaffleRules.normalize(pairRules);
 V.setDefault(doc,"via","stock-045-020-through");V.setDefault(doc,"diffPair","stock-030-015-tented");V.setDefault(doc,"netClass",t.id,"Power");
 assert.equal(V.defaultFor(doc,{net:"SIG"}).id,"stock-045-020-through");
 assert.equal(V.defaultFor(doc,{net:"D-"}).id,"stock-030-015-tented");
@@ -148,15 +148,15 @@ assert.deepEqual([placed.diameter,placed.drill,placed.template,placed.ipc4761],[
 assert.equal(V.removeTemplate(doc,t.id),true);assert.equal(V.library(doc).defaults.netClasses.Power,undefined);
 // Without a default the via tool uses the preferred Routing Via Style, then 0.84/0.4.
 const plainDoc=board([]);assert.deepEqual([V.place(plainDoc,{id:"a",x:0,y:0}).diameter,V.place(plainDoc,{id:"a",x:0,y:0}).drill],[.84,.4]);
-const pref=AtriumRules.create();Object.assign(pref.list.find(x=>x.type==="viaStyle"),{diameterPreferred:.55,holePreferred:.25});
-plainDoc.rules=AtriumRules.normalize(pref);assert.deepEqual([V.place(plainDoc,{id:"a",x:0,y:0}).diameter,V.place(plainDoc,{id:"a",x:0,y:0}).drill],[.55,.25]);
+const pref=WaffleRules.create();Object.assign(pref.list.find(x=>x.type==="viaStyle"),{diameterPreferred:.55,holePreferred:.25});
+plainDoc.rules=WaffleRules.normalize(pref);assert.deepEqual([V.place(plainDoc,{id:"a",x:0,y:0}).diameter,V.place(plainDoc,{id:"a",x:0,y:0}).drill],[.55,.25]);
 // Template validation.
 assert.throws(()=>V.cleanTemplate({name:"x",diameter:.3,drill:.3}),/smaller/);
 assert.throws(()=>V.cleanTemplate({name:"x",diameter:.5,drill:.3,ipc4761:"VIII"}),/IPC-4761/);
 assert.throws(()=>V.cleanTemplate({name:"x",diameter:.5,drill:.3,fromLayer:"Top"}),/both span layers/);
 // The project still validates with the new optional fields.
-const project=Atrium.project("P",[]);const pcb=project.documents.find(d=>d.kind==="pcb");
-pcb.items.push(again);pcb.viaTemplates=V.library(other);Atrium.validate(JSON.parse(JSON.stringify(project)));
+const project=Waffle.project("P",[]);const pcb=project.documents.find(d=>d.kind==="pcb");
+pcb.items.push(again);pcb.viaTemplates=V.library(other);Waffle.validate(JSON.parse(JSON.stringify(project)));
 
 // ---- cross-section SVG -------------------------------------------------------
 const svg=V.section({...target,ipc4761:"VII",viaInPad:true},six,new Map());
@@ -168,4 +168,13 @@ const many=[];for(let i=0;i<20000;i++)many.push({...tmb,id:"m"+i,x:i%200,y:Math.
 let t0=Date.now();let sum=0;for(const v of many)for(const k of keys)sum+=V.diameterOn(v,k);
 for(const v of many)sum+=V.maskOpening(v,"top",.05).diameter;
 const ms=Date.now()-t0;assert.ok(ms<1000,"20k vias × 6 layers in "+ms+" ms");
+// ---- HDI routeSpan: stacked vs staggered ---------------------------------------
+const hdiDoc=board([],{stackup:six.stackup,hdi:{version:1,top:2,bottom:2,microvia:{diameter:.25,drill:.1,ipc4761:"VII"}}});
+const spStacked=V.hdi.routeSpan(hdiDoc,"Top","Inner 2");
+assert.equal(spStacked.staggered,undefined);assert.equal(spStacked.parts.length,2);
+const spStag=V.hdi.routeSpan({...hdiDoc,hdi:{...hdiDoc.hdi,stacking:"staggered"}},"Top","Inner 2");
+assert.equal(spStag.staggered,true);close(spStag.staggerPitch,.354);
+assert.deepEqual(spStag.parts.map(q=>[q.fromLayer,q.toLayer,q.stagger,q.linkLayer]),[["Top","Inner 1",0,undefined],["Inner 1","Inner 2",1,"Inner 1"]]);
+const spRule=V.hdi.routeSpan(hdiDoc,"Top","Inner 2",undefined,{allowStacked:false,minStagger:.4,holeGap:.254,rulesResolved:true});
+assert.equal(spRule.staggered,true);close(spRule.staggerPitch,.4);
 console.log("PASS via stacks: per-layer lands, IPC-4761 mask, back-drill and microvia spans, validation, templates and cross-section ("+ms+" ms for 20k vias)");

@@ -2,8 +2,8 @@
 // DFA spacing matrix: package types, matrix lookup, body/courtyard gaps, sides, the
 // dfaSpacing DRC rule, starter rule sets, live check and speed on a dense board.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "stackup", "altium-rules", "rules", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "rule-sets", "dfa"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, D = AtriumDFA, R = AtriumRules;
+for (const m of ["model", "parts", "stackup", "altium-rules", "rules", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "dfa"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const A = Waffle, D = WaffleDFA, R = WaffleRules;
 const close = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-6, (m || "") + " " + a + " differs from " + b);
 
 // ---- package types ---------------------------------------------------------------------------
@@ -85,7 +85,7 @@ assert.match(out.violations[0].title, /C1 \(0402\) ↔ C2 \(0402\)/);
 const scoped = R.normalize({...valid, list: [...valid.list, {...D.defaultRule({id: "dfa-c1", name: "DFA_C1", scope: {kind: "component", value: "C1"}}), priority: 0.5, matrix: [{a: "0402", b: "0402", gap: .1}]}]});
 assert.equal(R.drc(doc, defs, scoped, {types: ["dfaSpacing"]}).total, 0, "the C1 rule allows 0.1 mm");
 // Starter rule sets carry the default matrix.
-for (const s of AtriumRuleSets.starters()) assert.ok(s.rules.list.some(r => r.type === "dfaSpacing" && r.matrix.length === D.DEFAULT_MATRIX.length), s.name + " has a DFA rule");
+for (const s of WaffleRuleSets.starters()) assert.ok(s.rules.list.some(r => r.type === "dfaSpacing" && r.matrix.length === D.DEFAULT_MATRIX.length), s.name + " has a DFA rule");
 assert.equal(D.activeRule({rules: valid}, null).type, "dfaSpacing");
 
 // ---- live check (moving parts against a static index) -----------------------------------------
@@ -94,7 +94,7 @@ assert.ok(live.violations.some(v => v.refs.includes("C2")), "a part dragged next
 
 // ---- speed: 2 000+ parts on the dense benchmark board -------------------------------------------
 require("../pcb/dense-board.js");
-const bench = makeAtriumBenchmarkBoard(160);
+const bench = makeWaffleBenchmarkBoard(160);
 const t0 = Date.now(), big = D.check(bench.d, bench.defs, rule);
 const ms = Date.now() - t0;
 assert.ok(big.parts > 2000, "parts " + big.parts);

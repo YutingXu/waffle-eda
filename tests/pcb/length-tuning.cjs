@@ -5,12 +5,12 @@
 const assert = require("node:assert/strict");
 const {F4,F5,mirroredLandPoint,mirroredTopRow,landContacts}=require("../support/a1-geometry.cjs");
 const {segSeg:segDist} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/net-intent.js");
-require("../../app/core/signals.js");
-require("../../app/pcb/length-tuning.js");
-const L = globalThis.AtriumLength, A = globalThis.Atrium;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/insights/net-intent.js");
+require("../../app/kernel/model/signals.js");
+require("../../app/packages/pcb-routing/length-tuning.js");
+const L = globalThis.WaffleLength, A = globalThis.Waffle;
 const bench = (globalThis.process?.argv || []).includes("--bench");
 const now = () => globalThis.performance.now();
 const close = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, (msg || "") + " " + a + " vs " + b);
@@ -43,7 +43,7 @@ const via = (net, x, y) => ({id: id(), kind: "via", net, x, y, diameter: .6, dri
 function board(items) { const d = A.sheet("pcb", "Test"); d.items.push(...items); return d; }
 
 test("net length on the sample board matches a hand calculation", () => {
-  const p = AtriumParts.example(), pcb = p.documents[1], lib = new Map(p.library.map(d => [d.id, d]));
+  const p = WaffleParts.example(), pcb = p.documents[1], lib = new Map(p.library.map(d => [d.id, d]));
   const tracks = net => pcb.items.filter(i => i.kind === "track" && i.net === net);
   const vout = L.netLength(pcb, lib, "VOUT");
   assert.equal(vout.mode, "path");
@@ -125,6 +125,224 @@ test("xSignal through a series resistor spans both nets", () => {
   const g = L.evaluate(b, defs).find(x => x.name === "xSignals");
   assert.ok(g && g.members[0].kind === "xsignal"); close(g.members[0].length, r.length, 1e-9);
   A.validate(p);
+});
+
+test("xSignal through a multi-pad resistor network or SeriesPins part routes only paired pins", () => {
+  // 4-resistor / 8-pad DIP/SOIC network: pads 1-4 on left (x=-1), pads 8-5 on right (x=+1); pairs 1-8, 2-7, 3-6, 4-5.
+  const rn8 = {id: "rn8", name: "RN8", prefix: "RN", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: -1.5, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: -1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "3", x: -1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "4", x: -1, y: 1.5, w: .6, h: .5, shape: "rect"},
+    {number: "5", x: 1, y: 1.5, w: .6, h: .5, shape: "rect"},
+    {number: "6", x: 1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "7", x: 1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "8", x: 1, y: -1.5, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const cmc4 = {id: "cmc4", name: "CMC4", prefix: "L", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "3", x: -1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "4", x: 1, y: 0.5, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const lib = new Map([...defs, [rn8.id, rn8], [cmc4.id, cmc4]]);
+  const b = board([
+    part("U1", "pad1", -9, -1.5, {"1": "A1"}),
+    part("U2", "pad1", 13, -1.5, {"1": "B1"}),
+    part("U3", "pad1", -9, -0.5, {"1": "A2"}),
+    part("U4", "pad1", 13, -0.5, {"1": "B2"}),
+    part("RN1", "rn8", 0, 0, {"1": "A1", "2": "A2", "3": "A3", "4": "A4", "5": "B4", "6": "B3", "7": "B2", "8": "B1"}),
+    track("A1", "Top", [[-9, -1.5], [-1, -1.5]]),
+    track("B1", "Top", [[1, -1.5], [13, -1.5]]),
+    track("A2", "Top", [[-9, -0.5], [-1, -0.5]]),
+    track("B2", "Top", [[1, -0.5], [13, -0.5]]),
+  ]);
+  // Signal enters pad 1 and exits pad 8 (paired 1 <-> 8): 8 mm + 2 mm (RN1 body) + 12 mm = 22 mm.
+  for (const xs of [
+    {name: "XS_RN_AUTO", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}},
+    {name: "XS_RN_EXPLICIT", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["RN1"]},
+  ]) {
+    const r = L.xSignalLength(b, lib, xs);
+    assert.equal(r.unrouted, false, xs.name + ": " + r.reason);
+    close(r.track, 20, 1e-9, xs.name + " track");
+    close(r.series, 2, 1e-9, xs.name + " RN1 pad-to-pad");
+    close(r.length, 22, 1e-9, xs.name + " total");
+    assert.deepEqual(r.nets, ["A1", "B1"]);
+    assert.deepEqual(r.through, ["RN1"]);
+  }
+  // Second resistor in the same package (pad 2 <-> pad 7) also resolves cleanly.
+  const r27 = L.xSignalLength(b, lib, {name: "XS_RN_2_7", from: {ref: "U3", pin: "1"}, to: {ref: "U4", pin: "1"}, through: ["RN1"]});
+  assert.equal(r27.unrouted, false);
+  close(r27.length, 22, 1e-9, "2 <-> 7 total");
+  // matchLength and discoverXSignals also resolve through RN1.
+  const ml = L.matchLength(b, lib, "A1");
+  assert.equal(ml.unrouted, false);
+  close(ml.length, 22, 1e-9, "matchLength through RN1");
+  assert.deepEqual(ml.through, ["RN1"]);
+  assert.equal(L.discoverXSignals(b, lib, "U1", "U2").length, 1);
+  assert.equal(L.discoverXSignals(b, lib, "U1", "U4").length, 0, "unrelated RN1 pins not discovered");
+
+  // Unrelated pins on RN1 (pad 1 -> pad 7) are NOT connected, even with explicit through.
+  for (const xs of [
+    {name: "BAD_AUTO", from: {ref: "U1", pin: "1"}, to: {ref: "U4", pin: "1"}},
+    {name: "BAD_THROUGH", from: {ref: "U1", pin: "1"}, to: {ref: "U4", pin: "1"}, through: ["RN1"]},
+  ]) {
+    const bad = L.xSignalLength(b, lib, xs);
+    assert.equal(bad.unrouted, true, xs.name + " must not cross unrelated RN1 pins");
+    assert.equal(bad.reason, "No routed path");
+  }
+
+  // Sparse 8-pad network with only pins 1 and 2 wired: must not fall back to 2-pin shortcut.
+  const sparse = board([
+    part("U1", "pad1", -9, -1.5, {"1": "S1"}),
+    part("U2", "pad1", -9, -0.5, {"1": "S2"}),
+    part("RN1", "rn8", 0, 0, {"1": "S1", "2": "S2"}),
+    track("S1", "Top", [[-9, -1.5], [-1, -1.5]]),
+    track("S2", "Top", [[-9, -0.5], [-1, -0.5]]),
+  ]);
+  const sparseBad = L.xSignalLength(sparse, lib, {name: "SPARSE", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["RN1"]});
+  assert.equal(sparseBad.unrouted, true, "8-pad RN1 must not short pin 1 to pin 2 when only 2 pins have nets");
+
+  // Bussed resistor network (pin 1 on GND): never crosses.
+  const bussed = board([
+    part("U1", "pad1", -9, -0.5, {"1": "S1"}),
+    part("U2", "pad1", 13, -0.5, {"1": "S2"}),
+    part("RN2", "rn8", 0, 0, {"1": "GND", "2": "S1", "7": "S2", "8": "S3"}),
+    track("S1", "Top", [[-9, -0.5], [-1, -0.5]]),
+    track("S2", "Top", [[1, -0.5], [13, -0.5]]),
+  ]);
+  assert.equal(L.xSignalLength(bussed, lib, {name: "BUSSED", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["RN2"]}).unrouted, true);
+
+  // 4-pin choke with SeriesPins "1-2,3-4": pairs 1-2 and 3-4 only, never 1-4.
+  const choke = board([
+    part("U1", "pad1", -6, -0.5, {"1": "P1"}),
+    part("U2", "pad1", 6, -0.5, {"1": "P2"}),
+    part("U3", "pad1", 6, 0.5, {"1": "N2"}),
+    part("L1", "cmc4", 0, 0, {"1": "P1", "2": "P2", "3": "N1", "4": "N2"}, {parameters: {SeriesPins: "1-2,3-4"}}),
+    track("P1", "Top", [[-6, -0.5], [-1, -0.5]]),
+    track("P2", "Top", [[1, -0.5], [6, -0.5]]),
+    track("N2", "Top", [[1, 0.5], [6, 0.5]]),
+  ]);
+  const chOk = L.xSignalLength(choke, lib, {name: "CMC_OK", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}});
+  assert.equal(chOk.unrouted, false);
+  close(chOk.length, 5 + 2 + 5, 1e-9, "4-pin SeriesPins choke");
+  assert.equal(L.xSignalLength(choke, lib, {name: "CMC_BAD", from: {ref: "U1", pin: "1"}, to: {ref: "U3", pin: "1"}, through: ["L1"]}).unrouted, true);
+});
+
+test("series parts handle mechanical/thermal pads, partial RN, missing defs/WaffleSignals, and through guards", () => {
+  const rn8Mech = {id: "rn8m", name: "RN8M", prefix: "RN", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: -1.5, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: -1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "3", x: -1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "4", x: -1, y: 1.5, w: .6, h: .5, shape: "rect"},
+    {number: "5", x: 1, y: 1.5, w: .6, h: .5, shape: "rect"},
+    {number: "6", x: 1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "7", x: 1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "8", x: 1, y: -1.5, w: .6, h: .5, shape: "rect"},
+    {number: "", x: 0, y: 0, w: 1, h: 1, shape: "rect"},
+    {number: "MP1", x: 0, y: 2, w: .8, h: .8, shape: "round"},
+    {number: "EP", x: 0, y: -2, w: 1.2, h: .8, shape: "rect"},
+    {number: "9", x: 0, y: 3, w: .8, h: .8, shape: "round", holeOnly: true},
+  ]}};
+  const cmc4 = {id: "cmc4", name: "CMC4", prefix: "L", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "3", x: -1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "4", x: 1, y: 0.5, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const lib = new Map([...defs, [rn8Mech.id, rn8Mech], [cmc4.id, cmc4]]);
+
+  // Partially-wired 4-of-8 RN (pins 2,3,6,7 wired; pins 1,8 unwired) + extra thermal/mechanical pads.
+  const partialBoard = board([
+    part("U1", "pad1", -9, -0.5, {"1": "A2"}),
+    part("U2", "pad1", 13, -0.5, {"1": "B2"}),
+    part("RN1", "rn8m", 0, 0, {"2": "A2", "3": "A3", "6": "B3", "7": "B2"}),
+    track("A2", "Top", [[-9, -0.5], [-1, -0.5]]),
+    track("B2", "Top", [[1, -0.5], [13, -0.5]]),
+  ]);
+  const xsPartial = L.seriesXSignal(partialBoard, "A2", {defs: lib});
+  assert.ok(xsPartial, "4-of-8 RN pairs 2 <-> 7 even with thermal/mechanical pads");
+  assert.deepEqual(xsPartial.nets, ["A2", "B2"]);
+  assert.deepEqual(xsPartial.through, ["RN1"]);
+  close(L.xSignalLength(partialBoard, lib, xsPartial).length, 22, 1e-9);
+
+  // One-side 4-of-8 RN (pins 1-4 only) must not pair 1 <-> 4.
+  const oneSide = board([
+    part("U1", "pad1", -9, -1.5, {"1": "A1"}),
+    part("U2", "pad1", -9, 1.5, {"1": "A4"}),
+    part("RN1", "rn8m", 0, 0, {"1": "A1", "2": "A2", "3": "A3", "4": "A4"}),
+  ]);
+  assert.equal(L.seriesXSignal(oneSide, "A1", {defs: lib}), null);
+
+  // Sparse 8-pad RN with defs does not short pin 1 to pin 2; two-pad RN1 / RP1 crosses as a two-pin part.
+  const rn2 = {id: "rn2", name: "RN2", prefix: "RN", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: 0, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const jp3 = {id: "jp3", name: "JP3", prefix: "JP", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: 0, w: .6, h: .5, shape: "rect"},
+    {number: "3", x: 0, y: 2, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const lib2 = new Map([...lib, [rn2.id, rn2], [jp3.id, jp3]]);
+  const sparseRn = board([
+    part("U1", "pad1", -9, -1.5, {"1": "S1"}),
+    part("U2", "pad1", -9, -0.5, {"1": "S2"}),
+    part("RN1", "rn8m", 0, 0, {"1": "S1", "2": "S2"}),
+    track("S1", "Top", [[-9, -1.5], [-1, -1.5]]),
+    track("S2", "Top", [[-9, -0.5], [-1, -0.5]]),
+  ]);
+  assert.equal(L.seriesXSignal(sparseRn, "S1", {defs: lib2}), null, "sparse 8-pad RN with defs does not short 1-2");
+  const twoPadRn = board([
+    part("U1", "pad1", -9, 0, {"1": "A"}),
+    part("U2", "pad1", 13, 0, {"1": "B"}),
+    part("RN1", "rn2", 0, 0, {"1": "A", "2": "B"}),
+    track("A", "Top", [[-9, 0], [-1, 0]]),
+    track("B", "Top", [[1, 0], [13, 0]]),
+  ]);
+  assert.deepEqual(L.seriesXSignal(twoPadRn, "A", {defs: lib2}).nets, ["A", "B"], "two-pad RN1 crosses automatically");
+  close(L.xSignalLength(twoPadRn, lib2, {name: "RN2_EX", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["RN1"]}).length, 22, 1e-9);
+  const jumperBoard = board([
+    part("U1", "pad1", -9, 0, {"1": "A"}),
+    part("U2", "pad1", 13, 0, {"1": "B"}),
+    part("JP1", "jp3", 0, 0, {"1": "A", "2": "B"}),
+    track("A", "Top", [[-9, 0], [-1, 0]]),
+    track("B", "Top", [[1, 0], [13, 0]]),
+  ]);
+  assert.deepEqual(L.seriesXSignal(jumperBoard, "A", {defs: lib2}).nets, ["A", "B"], "3-pad solder jumper wired 1-2 crosses automatically");
+  close(L.xSignalLength(jumperBoard, lib2, {name: "JP3_EX", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["JP1"]}).length, 22, 1e-9);
+
+  // Sparse 2-pin choke L1 with SeriesPins + through must not short 1 <-> 2.
+  const chokeSeriesPins = board([
+    part("U1", "pad1", -6, -0.5, {"1": "P1"}),
+    part("U2", "pad1", 6, -0.5, {"1": "P2"}),
+    part("L1", "cmc4", 0, 0, {"1": "P1", "2": "P2"}, {parameters: {SeriesPins: "3-4"}}),
+    track("P1", "Top", [[-6, -0.5], [-1, -0.5]]),
+    track("P2", "Top", [[1, -0.5], [6, -0.5]]),
+  ]);
+  assert.equal(L.xSignalLength(chokeSeriesPins, lib, {name: "SP_THROUGH", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L1"]}).unrouted, true);
+
+  // Sparse 2-pin choke L1 with store.series pair array + through must not short 1 <-> 2.
+  const lStore = part("L1", "cmc4", 0, 0, {"1": "P1", "2": "P2"});
+  const chokeStore = board([
+    part("U1", "pad1", -6, -0.5, {"1": "P1"}),
+    part("U2", "pad1", 6, -0.5, {"1": "P2"}),
+    lStore,
+    track("P1", "Top", [[-6, -0.5], [-1, -0.5]]),
+    track("P2", "Top", [[1, -0.5], [6, -0.5]]),
+  ]);
+  const projStore = {format: "atrium", version: 1, name: "P", library: [], documents: [chokeStore], signals: {version: 1, signals: [], tags: [], nets: {}, series: {[lStore.id]: [["3", "4"]]}}};
+  assert.equal(L.xSignalLength(chokeStore, lib, {name: "OV_THROUGH", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L1"]}, {project: projStore}).unrouted, true);
+
+  // 4-pad choke with 4 connected pins without SeriesPins or store.series + through must not short 1 <-> 2.
+  const chokeNoMap = board([
+    part("U1", "pad1", -6, -0.5, {"1": "P1"}),
+    part("U2", "pad1", 6, -0.5, {"1": "P2"}),
+    part("L1", "cmc4", 0, 0, {"1": "P1", "2": "P2", "3": "P3", "4": "P4"}),
+    track("P1", "Top", [[-6, -0.5], [-1, -0.5]]),
+    track("P2", "Top", [[1, -0.5], [6, -0.5]]),
+  ]);
+  assert.equal(L.xSignalLength(chokeNoMap, lib, {name: "4P_THROUGH", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L1"]}).unrouted, true);
 });
 
 test("results are cached per net and invalidated by that net's copper only", () => {
@@ -498,14 +716,14 @@ if (bench) {
   console.log("session begin " + beginMs.toFixed(1) + " ms on 25k objects; move worst " + worst.toFixed(2) + " ms; 60 mm drag among 4000 vias: worst move " + worst2.toFixed(2) + " ms");
 }
 test("a differential pair's members are timed in odd mode (its gap and profile)", () => {
-  require("../../app/checks/rules.js"); require("../../app/pcb/stackup.js"); require("../../app/analysis/impedance.js");
-  const p = A.project("Odd", AtriumParts.catalogue), b = p.documents.find(d => d.kind === "pcb"), D = new Map(p.library.map(d => [d.id, d]));
+  require("../../app/packages/drc/rules.js"); require("../../app/packages/pcb-stackup/stackup.js"); require("../../app/packages/impedance/impedance.js");
+  const p = A.project("Odd", WaffleParts.catalogue), b = p.documents.find(d => d.kind === "pcb"), D = new Map(p.library.map(d => [d.id, d]));
   const tr = (id, net, y) => ({id, kind: "track", net, layer: "Top", width: .15, points: [[0, y], [20, y]]});
   b.items = [tr("a", "D_P", 0), tr("b", "D_N", .3), tr("c", "X", 5)]; A.validate(p);
   const se = L.netLength(b, D, "X").delay;
   close(L.netLength(b, D, "D_P").delay, se, 1e-9, "not a pair yet: single-ended");
-  globalThis.AtriumSignals.edit(p, st => { st.signals.push({id: "d", name: "D", kind: "diff", legs: [{polarity: 1, nets: ["D_P"]}, {polarity: -1, nets: ["D_N"]}]}); });
-  const gap = g => { const set = JSON.parse(JSON.stringify(AtriumRules.stored(b, p))), r = set.list.find(x => x.type === "diffPairsRouting"); r.gapPreferred = r.gapMin = g; if (r.gapMax != null && r.gapMax < g) r.gapMax = g; AtriumRules.store(b, p, set); };
+  globalThis.WaffleSignals.edit(p, st => { st.signals.push({id: "d", name: "D", kind: "diff", legs: [{polarity: 1, nets: ["D_P"]}, {polarity: -1, nets: ["D_N"]}]}); });
+  const gap = g => { const set = JSON.parse(JSON.stringify(WaffleRules.stored(b, p))), r = set.list.find(x => x.type === "diffPairsRouting"); r.gapPreferred = r.gapMin = g; if (r.gapMax != null && r.gapMax < g) r.gapMax = g; WaffleRules.store(b, p, set); };
   gap(.15);
   const odd = L.netLength(b, D, "D_P").delay;
   assert.ok(odd < se - 1, "odd mode is faster on a microstrip: " + odd + " < " + se);
@@ -524,7 +742,7 @@ test("tuning uses a placed copper row for contact and clearance", () => {
     const target=mirroredLandPoint(local,row), anchor=mirroredLandPoint([local[0]+.7,local[1]+.5],row);
     localDef.footprint.pads=[{...F4.pad,number:"1",layer:"Top",drill:0,...pad}];
     const d=board([source,{...end,layer},track("T",layer,[target,[-8,-5]],.04),track("T",layer,tail,.04)]);
-    d.stackup=AtriumStackup.build(Array(4).fill("Signal"));
+    d.stackup=WaffleStackup.build(Array(4).fill("Signal"));
     const result=L.netLength(d,lib,"T");
     assert.equal(result.mode,connected?"path":"total",label+" electrical contact");
     assert.equal(result.unrouted,!connected,label+" pad-to-pad path");
@@ -549,6 +767,214 @@ test("tuning uses a placed copper row for contact and clearance", () => {
   probe({...pad,padStack:{Top:{w:0}}},[.75,.22],{},false,"explicit zero");
   probe(pad,[.556,.3],mirroredTopRow,true,"track edge reaches the land");
   probe(pad,[.57,.3],mirroredTopRow,false,"track electrical allowance ends",true);
+});
+
+test("parametric meanders: store, detect staleness, retune up/down/collapse, and remove", () => {
+  const b = board([
+    part("U1", "pad1", 0, 0, {"1": "SIG"}), part("U2", "pad1", 30, 0, {"1": "SIG"}),
+    track("SIG", "Top", [[0, 0], [30, 0]])
+  ]);
+  const tr = b.items[2];
+  const r1 = L.tuneNet(b, defs, "SIG", {target: 36, style: "accordion", amplitude: 1.0, gap: 0.3});
+  assert.ok(r1.ok && r1.plan.meanders.set.length === 1);
+  L.applyPlan(b, r1.plan);
+  assert.equal(L.meanders(b).length, 1);
+  const m0 = L.meanders(b)[0];
+  assert.equal(m0.kind, "single");
+  assert.equal(m0.source.origin, "waffle");
+  assert.equal(m0.source.trackId, tr.id);
+  assert.deepEqual(m0.source.a, [0, 0]);
+  assert.deepEqual(m0.source.b, [30, 0]);
+  assert.equal(L.meanderOfItem(b, tr), m0.id);
+  assert.equal(L.meanderOfSelection(b, [tr.id]), m0.id);
+  assert.equal(L.meanderStatus(b, defs)[0].stale, false);
+  close(L.netLength(b, defs, "SIG").length, 36, .02);
+
+  // Manual edit to the track marks the meander stale.
+  const savedPts = tr.points.map(p => [...p]);
+  tr.points[2][1] += 0.5;
+  assert.equal(L.meanderStatus(b, defs)[0].stale, true);
+  tr.points = savedPts;
+  assert.equal(L.meanderStatus(b, defs)[0].stale, false);
+
+  // Retune to a larger target and different style/sides without stacking meanders.
+  const r2 = L.retune(b, defs, [m0.id], {target: 40, style: "accordion", sides: 2, amplitude: 1.2, gap: 0.35});
+  assert.equal(r2.failed.length, 0);
+  L.applyPlan(b, r2);
+  assert.equal(L.meanders(b).length, 1, "reuses existing meander definition");
+  assert.equal(L.meanders(b)[0].id, m0.id);
+  assert.equal(L.meanders(b)[0].params.sides, 2);
+  assert.equal(L.meanderStatus(b, defs)[0].stale, false);
+  close(L.netLength(b, defs, "SIG").length, 40, .02);
+
+  // Shrink target from 40 mm down to 33 mm cleanly.
+  const r3 = L.retune(b, defs, [m0.id], {target: 33});
+  assert.equal(r3.failed.length, 0);
+  L.applyPlan(b, r3);
+  close(L.netLength(b, defs, "SIG").length, 33, .02);
+
+  // Collapse target below baseline (28 mm < 30 mm) restores straight baseline and removes definition.
+  const r4 = L.retune(b, defs, [m0.id], {target: 28});
+  assert.equal(r4.failed.length, 0);
+  assert.deepEqual(r4.meanders.remove, [m0.id]);
+  L.applyPlan(b, r4);
+  assert.equal(L.meanders(b).length, 0);
+  assert.deepEqual(tr.points, [[0, 0], [30, 0]]);
+
+  // Interactive begin() stores meander and re-editing it updates in-place.
+  const s1 = L.begin(b, defs, {trackId: tr.id, at: [2, .5], target: 35, style: "accordion", amplitude: 1.5});
+  s1.move([28, 1]);
+  L.applyPlan(b, s1.commit());
+  assert.equal(L.meanders(b).length, 1);
+  const mid = L.meanders(b)[0].id;
+  close(L.netLength(b, defs, "SIG").length, 35, .05);
+  const s2 = L.begin(b, defs, {trackId: tr.id, at: tr.points[2], target: 38});
+  s2.move([28, 1]);
+  L.applyPlan(b, s2.commit());
+  assert.equal(L.meanders(b).length, 1);
+  assert.equal(L.meanders(b)[0].id, mid);
+  close(L.netLength(b, defs, "SIG").length, 38, .05);
+
+  // Explicit removal restores straight baseline.
+  L.applyPlan(b, L.removeMeanderPlan(b, [mid]));
+  assert.equal(L.meanders(b).length, 0);
+  assert.deepEqual(tr.points, [[0, 0], [30, 0]]);
+});
+
+test("autoTune stores and retunes group meanders on target raise and shrink", () => {
+  const d = .35;
+  const b = board([
+    part("A0", "pad1", 0, 0, {"1": "D0"}), part("B0", "pad1", 20, 0, {"1": "D0"}), track("D0", "Top", [[0, 0], [20, 0]]),
+    part("A1", "pad1", 0, 8, {"1": "D1"}), part("B1", "pad1", 30, 8, {"1": "D1"}), track("D1", "Top", [[0, 8], [30, 8]]),
+    part("P1", "pad1", 0, 16, {"1": "CLK_P"}), part("P2", "pad1", 24, 16, {"1": "CLK_P"}), track("CLK_P", "Top", [[0, 16], [24, 16]]),
+    part("N1", "pad1", 0, 16 + d, {"1": "CLK_N"}), part("N2", "pad1", 24, 16 + d, {"1": "CLK_N"}), track("CLK_N", "Top", [[0, 16 + d], [24, 16 + d]])
+  ]);
+  b.lengthTuning = {version: 1, groups: [{name: "Bus", members: ["D0", "D1", "CLK_P", "CLK_N"], tolerance: .1, pairTolerance: .02}], targets: {}};
+
+  const first = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(first.failed.length, 0, JSON.stringify(first.failed));
+  L.applyPlan(b, first.plan);
+  assert.ok(L.meanders(b).some(m => m.kind === "single" && m.net === "D0"));
+  assert.ok(L.meanders(b).some(m => m.kind === "pair" && m.net === "CLK_P"));
+  close(L.netLength(b, defs, "D0").length, 30, .1);
+  close(L.netLength(b, defs, "CLK_P").length, 30, .1);
+
+  // Raise explicit target to 33 mm -> retunes both D0 and pair CLK_P/N without stacking.
+  b.lengthTuning.targets["group:Bus"] = 33;
+  const raised = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(raised.failed.length, 0, JSON.stringify(raised.failed));
+  L.applyPlan(b, raised.plan);
+  close(L.netLength(b, defs, "D0").length, 33, .1);
+  close(L.netLength(b, defs, "CLK_P").length, 33, .1);
+  close(L.netLength(b, defs, "CLK_N").length, 33, .1);
+
+  // Shrink explicit target to 26 mm -> D0 shrinks from 33 to 26 cleanly; CLK_P/N shrinks to 26 cleanly!
+  b.lengthTuning.targets["group:Bus"] = 26;
+  b.items.find(i => i.net === "D1" && i.kind === "track").points = [[0, 8], [26, 8]];
+  b.items.find(i => i.ref === "B1").x = 26;
+  L.invalidate(b);
+  const shrunk = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(shrunk.failed.length, 0, JSON.stringify(shrunk.failed));
+  L.applyPlan(b, shrunk.plan);
+  close(L.netLength(b, defs, "D0").length, 26, .1);
+  close(L.netLength(b, defs, "CLK_P").length, 26, .1);
+});
+
+test("retune failure is atomic and autoTune removes stripped waffle pair meander when retune falls back to another segment", () => {
+  // 1. Atomic failed retune preserves copper and meander definition
+  const b1 = board([
+    part("A", "pad1", 0, 0, {"1": "SIG"}), part("B", "pad1", 30, 0, {"1": "SIG"}),
+    track("SIG", "Top", [[0, 0], [30, 0]])
+  ]);
+  const init = L.tuneNet(b1, defs, "SIG", {target: 35, style: "accordion", amplitude: 1.5, gap: .3});
+  assert.equal(init.ok, true);
+  L.applyPlan(b1, init.plan);
+  const mSingle = L.meanders(b1)[0];
+  const pointsBefore = JSON.parse(JSON.stringify(b1.items.find(i => i.id === mSingle.source.trackId).points));
+
+  b1.items.push(
+    track("OBS", "Top", [[2, .5], [28, .5]], .4),
+    track("OBS", "Top", [[2, -.5], [28, -.5]], .4)
+  );
+  L.invalidate(b1);
+  const failedRetune = L.retune(b1, defs, [mSingle.id], {target: 38, amplitude: 1.5});
+  assert.equal(failedRetune.failed.length, 1);
+  assert.equal(failedRetune.add.length, 0);
+  assert.equal(failedRetune.remove.length, 0);
+  assert.equal(failedRetune.modify.length, 0);
+  assert.equal(failedRetune.meanders.set.length, 0);
+  assert.equal(failedRetune.meanders.remove.length, 0);
+  assert.deepEqual(b1.items.find(i => i.id === mSingle.source.trackId).points, pointsBefore);
+  assert.equal(L.meanders(b1).length, 1);
+
+  // 2. Waffle pair meander: first coupled segment becomes obstructed -> autoTune tunes second segment and removes old meander id (no orphan)
+  const d = .35;
+  const b2 = board([
+    part("P1", "pad1", 0, 0, {"1": "CLK_P"}), part("P2", "pad1", 36, 0, {"1": "CLK_P"}),
+    part("N1", "pad1", 0, d, {"1": "CLK_N"}), part("N2", "pad1", 36, d, {"1": "CLK_N"}),
+    // Segment 1 (x=0..18), corner/jog, Segment 2 (x=18..36, y=12)
+    track("CLK_P", "Top", [[0, 0], [18, 0]]),
+    track("CLK_P", "Top", [[18, 0], [18, 12]]),
+    track("CLK_P", "Top", [[18, 12], [36, 12]]),
+    track("CLK_N", "Top", [[0, d], [18 - d, d]]),
+    track("CLK_N", "Top", [[18 - d, d], [18 - d, 12 + d]]),
+    track("CLK_N", "Top", [[18 - d, 12 + d], [36, 12 + d]])
+  ]);
+  b2.items[b2.items.findIndex(i => i.ref === "P2")].y = 12;
+  b2.items[b2.items.findIndex(i => i.ref === "N2")].y = 12 + d;
+  b2.lengthTuning = {version: 1, groups: [{name: "DP", members: ["CLK_P", "CLK_N"], tolerance: .1, pairTolerance: .02}], targets: {"group:DP": 53}};
+
+  const pairInit = L.autoTune(b2, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(pairInit.failed.length, 0, JSON.stringify(pairInit.failed));
+  L.applyPlan(b2, pairInit.plan);
+  const oldPair = L.meanders(b2).find(m => m.kind === "pair");
+  assert.ok(oldPair);
+  const oldAnchorY = oldPair.source.a[1];
+
+  // Block the segment where oldPair sits so retuneOneOnShadow cannot regenerate there, while the other segment remains clear
+  const blockY = oldAnchorY < 6 ? [0, d] : [12, 12 + d];
+  const blockX = oldAnchorY < 6 ? [1, 16] : [20, 34];
+  b2.items.push(
+    track("OBS", "Top", [[blockX[0], blockY[0] - .5], [blockX[1], blockY[0] - .5]], .4),
+    track("OBS", "Top", [[blockX[0], blockY[1] + .5], [blockX[1], blockY[1] + .5]], .4)
+  );
+  b2.lengthTuning.targets["group:DP"] = 55;
+  L.invalidate(b2);
+
+  const pairFallback = L.autoTune(b2, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(pairFallback.failed.length, 0, JSON.stringify(pairFallback.failed));
+  L.applyPlan(b2, pairFallback.plan);
+  const pairAfter = L.meanders(b2).filter(m => m.kind === "pair");
+  assert.equal(pairAfter.length, 1, "no orphaned waffle pair meander remains after fallback retune");
+  assert.notEqual(pairAfter[0].id, oldPair.id);
+  close(L.netLength(b2, defs, "CLK_P").length, 55, .15);
+  close(L.netLength(b2, defs, "CLK_N").length, 55, .15);
+});
+
+test("stripMeanderOnShadow validates partner segment before mutating primary track", () => {
+  const b = board([
+    part("P1", "pad1", 0, 0, {"1": "DP_P"}), part("P2", "pad1", 20, 0, {"1": "DP_P"}),
+    part("N1", "pad1", 0, .35, {"1": "DP_N"}), part("N2", "pad1", 20, .35, {"1": "DP_N"}),
+    part("S1", "pad1", 0, 10, {"1": "SIG"}), part("S2", "pad1", 20, 10, {"1": "SIG"}),
+    track("DP_P", "Top", [[0, 0], [20, 0]]),
+    track("DP_N", "Top", [[0, .35], [20, .35]]),
+    track("SIG", "Top", [[0, 10], [20, 10]])
+  ]);
+  b.lengthTuning = {version: 1, groups: [{name: "DP", members: ["DP_P", "DP_N"], tolerance: .1, pairTolerance: .02}], targets: {"group:DP": 24}};
+  const r = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, gap: .3});
+  assert.equal(r.failed.length, 0, JSON.stringify(r.failed));
+  L.applyPlan(b, r.plan);
+  const m = L.meanders(b).find(x => x.kind === "pair");
+  assert.ok(m);
+  const primary = b.items.find(i => i.id === m.source.trackId);
+  const primaryPts = JSON.parse(JSON.stringify(primary.points));
+  // Delete partner track so partner lookup fails during autoTune strip while another net (SIG) still tunes cleanly.
+  b.items.splice(b.items.findIndex(i => i.id === m.source.partnerTrackId), 1);
+  b.lengthTuning.targets = {"group:DP": 25, SIG: 24};
+  L.invalidate(b);
+  const res = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, gap: .3});
+  L.applyPlan(b, res.plan);
+  assert.deepEqual(b.items.find(i => i.id === primary.id).points, primaryPts);
 });
 
 console.log("PASS " + passed + " length-tuning tests");

@@ -1,4 +1,4 @@
-// run:external for connector extensions (app/native-bridge/external-tools.js) on Windows. The contract is the one in
+// run:external for connector extensions (app/shell/project-io-staging/external-tools.js) on Windows. The contract is the one in
 // native/external_tools.py (the Linux host, with its tests) and native/macos/ExternalTools.swift.
 // NOT YET TESTED ON WINDOWS: written to the same contract, it has not been built or run here.
 //

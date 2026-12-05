@@ -5,9 +5,9 @@ async function measureSaveInteraction() {
   check(board && target?.doc === board, "No frozen board move target");
   await h.selectDocument(board.id);
   if (!h.showUnrouted()) h.act("unrouted");
-  check(h.showUnrouted() && AtriumPower.visible(), "The board overlay must stay visible");
-  await AtriumLazy.need(["AtriumConnectivityLive", "AtriumCamera"]);
-  AtriumKeymap.setBindings("camera-pan-right", ["F10"]);
+  check(h.showUnrouted() && WafflePower.visible(), "The board overlay must stay visible");
+  await WaffleLazy.need(["WaffleConnectivityLive", "WaffleCamera"]);
+  WaffleKeymap.setBindings("camera-pan-right", ["F10"]);
   const canvas = h.canvas(), view = h.view(), definition = h.defs().get(target.item.def);
   canvas.focus();
   const camera = view.camera();
@@ -30,7 +30,7 @@ async function measureSaveInteraction() {
   }
 
   let work = null;
-  const paint = view.render, live = AtriumConnectivityLive;
+  const paint = view.render, live = WaffleConnectivityLive;
   function record(kind, start) {
     if (work) work.push({kind, start, duration:clock() - start, pendingWrites:session.pendingWrites});
   }
@@ -38,7 +38,7 @@ async function measureSaveInteraction() {
     const start = clock();
     try {return paint.apply(this,args);} finally {record("paint",start);}
   };
-  globalThis.AtriumConnectivityLive = {...live, deferAirwires(doc, defs, journal, stage, key, ready, publish, started) {
+  globalThis.WaffleConnectivityLive = {...live, deferAirwires(doc, defs, journal, stage, key, ready, publish, started) {
     const instrumented = (phase, id, callback, options) => stage(phase, id, (...args) => {
       const start = clock();
       try {return callback(...args);} finally {record(phase,start);}
@@ -91,7 +91,7 @@ async function measureSaveInteraction() {
   }
 
   function sameOverlay() {
-    const full = AtriumConnectivity.inspectFull(Atrium.clone(board),h.defs());
+    const full = WaffleConnectivity.inspectFull(Waffle.clone(board),h.defs());
     const state = view.internals();
     const shown = states().current ? state.connectivity.result : view.boardConnectivity(board,h.defs());
     const comparable = result => [result.nets,result.airwires,result.shorts,result.excluded,result.unassigned,
@@ -113,7 +113,7 @@ async function measureSaveInteraction() {
       await frame(); await frame();
 
       work = [];
-      h.edit(() => Atrium.transformPart(board,target.item,definition,{x:target.item.x+WaffleBaselineEdits.MOVE_MM}),
+      h.edit(() => Waffle.transformPart(board,target.item,definition,{x:target.item.x+WaffleBaselineEdits.MOVE_MM}),
         "Measured board move", [target.item.id], {documents:[board.id], items:[target.item.id]});
       let cleanSeen;
       const offSave = session.on(kind => {if (kind === "saved" && !h.isDirty()) cleanSeen = clock();});
@@ -143,6 +143,6 @@ async function measureSaveInteraction() {
     return {...out, rows, clockBoundMs:1+minRoundTrip/2, overlay:{saved,undo}, pendingWrites:session.pendingWrites};
   } finally {
     view.render = paint;
-    globalThis.AtriumConnectivityLive = live;
+    globalThis.WaffleConnectivityLive = live;
   }
 }

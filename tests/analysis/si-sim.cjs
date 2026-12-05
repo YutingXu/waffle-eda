@@ -217,7 +217,7 @@ function synthetic(o = {}) {
 
 const done = (async () => {
   const project = BOARD.project();
-  const h = AtriumAPI.headless(project, {extension: {id: "t", permissions: {"read:project": true}}});
+  const h = WaffleAPI.headless(project, {extension: {id: "t", permissions: {"read:project": true}}});
   // API: the routed copper, stack-up and via data of one net.
   const ch = await h.call("simulation.channel", ["DQ0_R", {neighbours: 0.8}], false);
   assert.deepEqual(ch.tracks.map(t => t.id), ["t-dqr1", "t-dqr2", "t-dqr3"]);
@@ -227,7 +227,7 @@ const done = (async () => {
   assert.deepEqual(ch.neighbours.map(n => n.net).sort(), ["CLK", "DQ0"]);
   assert.deepEqual(ch.parts.map(p => p.ref).sort(), ["R1", "U2"]);
   assert.throws(() => h.call("simulation.channel", [""], false), /expects a net name/);
-  const denied = AtriumAPI.headless(project, {extension: {id: "x", permissions: {}}});
+  const denied = WaffleAPI.headless(project, {extension: {id: "x", permissions: {}}});
   assert.throws(() => denied.call("simulation.channel", ["DQ0"], false), /read:project/);
   assert.throws(() => denied.call("simulation.fieldSolve", [{structure: "microstrip"}], false), /read:project/);
   assert.throws(() => h.call("simulation.fieldSolve", [{structure: "microstrip", big: "x".repeat(5000)}], false), /cross-section object/);
@@ -248,14 +248,14 @@ const done = (async () => {
     const pp = BOARD.project(), pd = pp.documents.find(x => x.kind === "pcb"), layer = ch.tracks[0].layer;
     pd.stackup.impedanceProfiles = [{id: "cpw50", name: "50 Ω CPWG", type: "cpw", target: 50, tolerance: 10,
       layers: {[layer]: {enabled: true, etch: 2, ground: 0.15, reference: [null, "Inner 2"]}}}];
-    const rs = AtriumRules.create();
+    const rs = WaffleRules.create();
     rs.list.unshift({id: "w-dq", type: "width", name: "Width_DQ0_R", comment: "", enabled: true, priority: 1, scope: {kind: "net", value: "DQ0_R"}, min: 0.1, preferred: 0.2, max: 0.5, impedanceProfile: "cpw50"});
-    AtriumRules.store(pd, pp, rs);  // the board's rules in the project rule book
-    const hp = AtriumAPI.headless(pp, {extension: {id: "t", permissions: {"read:project": true}}});
+    WaffleRules.store(pd, pp, rs);  // the board's rules in the project rule book
+    const hp = WaffleAPI.headless(pp, {extension: {id: "t", permissions: {"read:project": true}}});
     const cp = await hp.call("simulation.channel", ["DQ0_R", {}], false);
     const t = cp.tracks.find(x => x.layer === layer);
     assert.equal(t.profile, "cpw50");
-    const want = AtriumStackup.profileValues(pd, "cpw50", layer, new Map()).geom, got = CH.solverGeometry(cp.stackup, layer, t.width, null, t.profile);
+    const want = WaffleStackup.profileValues(pd, "cpw50", layer, new Map()).geom, got = CH.solverGeometry(cp.stackup, layer, t.width, null, t.profile);
     for (const k of ["structure", "h", "er", "t", "etch", "g"]) assert.equal(got[k], want[k], "SI cross-section " + k);
     assert.equal(got.etch, 2); assert.equal(got.g, 0.15);
     ok(got.h > CH.solverGeometry(cp.stackup, layer, t.width).h, "referenced to Inner 2, not the adjacent plane");
@@ -306,7 +306,7 @@ const done = (async () => {
   ok(sweep.best > 0 && sweep.rows.length === 14 && sweep.theory > 5, "CLK series sweep " + JSON.stringify([sweep.best, sweep.theory]));
 
   // ---------------------------------------------------------------- the extension in the host
-  const E = AtriumExtensions;
+  const E = WaffleExtensions;
   const BOOT = `(function(){
     const post = globalThis.__hostPost; delete globalThis.__hostPost;
     const inbox = [];

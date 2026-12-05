@@ -1,5 +1,5 @@
 "use strict";
-// AtriumCanvasFast.observe (app/canvas/canvas-fast.js): the canvas-size ResizeObserver starts observing
+// WaffleCanvasFast.observe (app/shell/canvas-host/canvas-fast.js): the canvas-size ResizeObserver starts observing
 // after the current pass, never inside it. A view's first measure often runs inside another
 // ResizeObserver's callback (the library stage and the Symbol Wizard preview fit their canvas
 // when it gets a size); an element observed there could not be delivered in that pass, and the
@@ -14,10 +14,10 @@ globalThis.ResizeObserver = class {
   observe(el) { observed.push(el); }
   disconnect() { disconnected++; }
 };
-require("../../app/canvas/canvas-fast.js");
+require("../../app/shell/canvas-host/canvas-fast.js");
 const canvas = {getBoundingClientRect: () => ({width: 300, height: 200})}, I = {canvas};
-AtriumCanvasFast.observe(I);
-AtriumCanvasFast.observe(I);
+WaffleCanvasFast.observe(I);
+WaffleCanvasFast.observe(I);
 assert.equal(created, 1, "one observer per view");
 assert.equal(observed.length, 0, "nothing is observed during the caller's pass");
 globalThis.__testDone = new Promise(resolve => setTimeout(resolve, 5)).then(() => {
@@ -34,9 +34,9 @@ function verifyClosedPane() {
     get width() { return width; }, set width(w) { width=w; sizes.push([w,height]); },
     get height() { return height; }, set height(h) { height=h; sizes.push([width,h]); },
   };
-  AtriumCanvas.resizeBacking(backing,4000,2000);
-  AtriumCanvas.resizeBacking(backing,2000,4000);
-  AtriumCanvas.resizeBacking(backing,2000,4000);
+  WaffleCanvas.resizeBacking(backing,4000,2000);
+  WaffleCanvas.resizeBacking(backing,2000,4000);
+  WaffleCanvas.resizeBacking(backing,2000,4000);
   assert.deepEqual(sizes, [[2000,2000],[4000,2000],[2000,2000],[2000,4000]], "turning the viewport avoids an oversized intermediate");
   const ctx = new Proxy({}, {get: (o,k) => o[k] ?? (()=>{})}), surfaces = [];
   globalThis.OffscreenCanvas = class {
@@ -48,19 +48,19 @@ function verifyClosedPane() {
   const nativeSet = globalThis.setTimeout, nativeClear = globalThis.clearTimeout;
   globalThis.setTimeout = (fn, ms) => { timers.set(++next, {fn, ms}); return next; };
   globalThis.clearTimeout = id => timers.delete(id);
-  globalThis.AtriumIdle = {idle(fn) { jobs.set(++next, fn); return next; }, cancel(id) { jobs.delete(id); }};
+  globalThis.WaffleIdle = {idle(fn) { jobs.set(++next, fn); return next; }, cancel(id) { jobs.delete(id); }};
   try {
     const board = {id:"a",kind:"pcb",items:[]}, defs = new Map();
     const surface = {width:2000,height:1500,getContext:() => ctx,
       getBoundingClientRect:() => ({width:2000,height:1500}),
       addEventListener:(type,fn) => listeners.set(type,fn),
       removeEventListener:(type,fn) => { if (listeners.get(type) === fn) listeners.delete(type); }};
-    const view = AtriumCanvas.create(surface), i = view.internals(), fast = AtriumCanvasFast;
+    const view = WaffleCanvas.create(surface), i = view.internals(), fast = WaffleCanvasFast;
     view.render(board, defs, {grid:false});
     fast.under(i, board, {}, 300);
     fast.saved(i, board, defs, {}, 8, 300);
     assert.deepEqual(surfaces.map(c => [c.width,c.height]), [[2000,1500],[2000,1500]]);
-    globalThis.AtriumCanvasGPU = {render:() => true, release() {}};
+    globalThis.WaffleCanvasGPU = {render:() => true, release() {}};
     view.render(board, defs, {grid:false});
     assert.deepEqual(surfaces.map(c => [c.width,c.height]), [[1,1],[1,1]], "GPU takeover releases the saved 2D frame and underlay");
     surfaces.length = 0;
@@ -69,7 +69,7 @@ function verifyClosedPane() {
     fast.under(i, {...board}, {}, 300);
     assert.equal(surfaces.length, 3);
     const owner = i.connectivity = {result:{airwires:[]}};
-    globalThis.AtriumSpatial = {create() { indexes++; }};
+    globalThis.WaffleSpatial = {create() { indexes++; }};
     fast.later(i, owner, () => {});
     const [stale] = jobs.values();
     i.armIdle();

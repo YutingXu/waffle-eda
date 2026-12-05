@@ -8,6 +8,7 @@ const {execFile} = require("node:child_process");
 const {pathToFileURL} = require("node:url");
 const exec = require("node:util").promisify(execFile);
 const serveApp = require("../support/browser-app-server.cjs");
+const {openDocument} = require("../support/open-document.cjs");
 
 const root = path.resolve(__dirname, "../..");
 const partId = "15a74096-22a5-4f23-9d9b-14f2cb390881";
@@ -26,7 +27,7 @@ async function openFile(page, button, name, contents) {
 
 async function clickBoard(page, point) {
   const screen = await page.evaluate(point => {
-    const host = AtriumNavHost, canvas = host.canvas(), rect = canvas.getBoundingClientRect();
+    const host = WaffleNavHost, canvas = host.canvas(), rect = canvas.getBoundingClientRect();
     const [x, y] = host.view().worldToScreen(point);
     const screen = [rect.left + x, rect.top + y];
     if (document.elementFromPoint(...screen) !== canvas) throw Error("The placement point is covered.");
@@ -37,11 +38,11 @@ async function clickBoard(page, point) {
 
 async function activateBoard(page) {
   await page.locator(".import-report:visible").waitFor();
-  const boardName = await page.evaluate(() => AtriumNavHost.project().documents.find(doc => doc.kind === "pcb").name);
-  await page.getByRole("tab", {name: boardName, exact: true}).click();
+  // The import shows only its report: the board opens from the Projects panel.
+  await openDocument(page, {kind: "pcb"});
   await page.evaluate(async () => {
-    await AtriumLazy.need(["AtriumBlame", "AtriumTranslatorProvenance"]);
-    const host = AtriumNavHost;
+    await WaffleLazy.need(["WaffleBlame", "WaffleTranslatorProvenance"]);
+    const host = WaffleNavHost;
     host.view().restoreCamera({...host.view().camera(), cx: 8, cy: 5, scale: 25});
     host.redraw(true);
   });
@@ -62,12 +63,12 @@ async function placeAt(page, name, point) {
 
 function snapshot(page) {
   return page.evaluate(() => {
-    const host = AtriumNavHost;
+    const host = WaffleNavHost;
     // Home's translation puts imported IDs in session provenance. Materialize them on a copy
     // before checking the original against the placed items.
-    const joined = AtriumTranslatorProvenance.toLegacy(host.project(), AtriumImportReports.provenance());
+    const joined = WaffleTranslatorProvenance.toLegacy(host.project(), WaffleImportReports.provenance());
     const board = joined.documents.find(doc => doc.id === host.doc().id);
-    const source = item => AtriumBlame.engine.sourceValue(joined, {item, docId: board.id}, true, board.kind);
+    const source = item => WaffleBlame.engine.sourceValue(joined, {item, docId: board.id}, true, board.kind);
     const parts = board.items.filter(item => item.kind === "part");
     const tracks = board.items.filter(item => item.kind === "track");
     const describe = (item, net) => ({id: item.id, sourceId: item.kicadSourceId, sourcePath: item.kicadPath, net});
@@ -192,12 +193,12 @@ async function objectHistory(browser, portable, blockName) {
         });
         await page.addInitScript({content: `window.__waffleTopFramePost = raw => {
           const {id} = JSON.parse(raw);
-          window.nativeCall(raw).then(value => window.__atriumReceive(id, value), error => window.__atriumReceive(id, null, error.message));
+          window.nativeCall(raw).then(value => window.__waffleReceive(id, value), error => window.__waffleReceive(id, null, error.message));
         };\n${bridge}`});
         await page.goto(server.url);
         await page.locator("dialog.sp-dialog[open]").getByRole("button", {name: "Open…", exact: true}).click();
         await activateBoard(page);
-        await page.waitForFunction(name => AtriumHost.historyPath === name, name);
+        await page.waitForFunction(name => WaffleHost.historyPath === name, name);
         await check(page, queries);
         assert.deepEqual(errors, []);
       } finally { await page.close(); }
@@ -206,7 +207,7 @@ async function objectHistory(browser, portable, blockName) {
     async function history(page, label, queries) {
       const start = queries.length;
       const selected = await page.evaluate(label => {
-        const host = AtriumNavHost;
+        const host = WaffleNavHost;
         const item = host.doc().items.find(item => (item.ref || item.kind) === label);
         host.select([item.id], item.id);
         return {id:item.id, doc:host.doc().id};
@@ -230,7 +231,7 @@ async function objectHistory(browser, portable, blockName) {
       const status = await statusHandle.jsonValue();
       await statusHandle.dispose();
       const subjects = await view.locator('.hv-row[data-type="commit"] .ui-row-title').allTextContents();
-      assert.deepEqual(await page.evaluate(() => ({id:AtriumNavHost.selection()[0], doc:AtriumNavHost.doc().id})), selected,
+      assert.deepEqual(await page.evaluate(() => ({id:WaffleNavHost.selection()[0], doc:WaffleNavHost.doc().id})), selected,
         "Showing history retains the exact selected board object");
       await page.getByRole("tab", {name:"History", exact:true}).locator(".view-tab-close").click();
       await view.waitFor({state:"detached"});
@@ -277,6 +278,14 @@ async function objectHistory(browser, portable, blockName) {
 
     await withSource(duplicateFile, duplicateText, async (page, queries) => {
       assert.deepEqual((await snapshot(page)).parts.map(part => part.sourceId), [partId, partId]);
+      // The first selection in a bound file has Properties ask once whether Git tracks it (one sourceLog
+      // read, blame.js inRepository). Let that answer land, so the queries below are Object History's own.
+      await page.evaluate(() => {
+        const host = WaffleNavHost, item = host.doc().items.find(item => item.ref === "R5");
+        host.select([item.id], item.id);
+      });
+      await page.locator("#inspector .blame-show").waitFor();
+      assert.deepEqual(queries, ["sourceLog"], "Properties asks the repository once");
       const duplicate = await history(page, "R5", queries);
       assert.match(duplicate.status, /history is ambiguous/i);
       assert.deepEqual(duplicate.subjects, []);

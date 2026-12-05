@@ -14,12 +14,12 @@
 // BOMDOC_ONLY and asserted to be absent from Waffle's BOM.
 // Run: node tests/formats/bom-altium-report.cjs   (or scripts/test-jsc.sh bom-altium-report)
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "sch-import",
+for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "altium-ids", "import-link", "source-file", "sch-import",
   "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "variants", "zip", "bom"]) require(appFile(f + ".js"));
-const REPORTS = require("../support/altium-reports.cjs"), A = Atrium, B = AtriumBOM, V = AtriumVariants;
+const REPORTS = require("../support/altium-reports.cjs"), A = Waffle, B = WaffleBOM, V = WaffleVariants;
 const ref = REPORTS.reference(), FIX = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
 const VARIANT = "Default";
 
@@ -42,12 +42,13 @@ const components = altium.filter(l => !BOMDOC_ONLY.includes(lineKey(l)));
 
 // ---------------------------------------------------------------- Waffle's BOM with Altium's variant
 const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
-const read = FILES.map(name => AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))));
+const read = FILES.map(name => WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))));
 const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
 for (const r of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
 const manifest = read.find(r => r.manifest)?.manifest;
 if (manifest?.parameters) p.parameters = {...manifest.parameters};
-AtriumImportLink.reconcile(p, p.documents);
+WaffleImportLink.reconcile(p, p.documents);
+WaffleImportLink.applyVariants(p, manifest);
 A.validate(p);
 const variant = V.list(p).find(v => v.name.toLowerCase() === VARIANT.toLowerCase()) || null;
 const collected = B.collect(p, {variant: variant ? variant.id : null}), bom = B.build(collected);

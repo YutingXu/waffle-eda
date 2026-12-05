@@ -28,7 +28,7 @@ and how they scale.
 | Content | 42 starter parts (no MPNs), generic parts with deterministic hashed IDs, the IPC-7351B footprint wizard, and a symbol wizard that reads CSV, `.kicad_sym` and SchLib | `starter-library.js`, `generic-parts.js`, `footprint-wizard.js`, `symbol-wizard.js` |
 | Import | Altium `.SchLib`/`.PcbLib` (binary and ASCII) and KiCad `.kicad_sym` (symbols only). There is no IntLib, DbLib, `.kicad_mod`/`.pretty` or EAGLE `.lbr` import. | [Importing](../importing.md) |
 | BOM | Columns similar to ActiveBOM: MPN, supplier, supplier part number and lifecycle. It reads an offline JLC CSV and calls opt-in supplier APIs. Keys stay in `localStorage`. Alternates come from `def.related`. | `app/bom.js`, `app/bom-optimiser.js`, `app/related-parts.js` |
-| Diff and merge | AtriumDiff has a `library` category (`library.symbol`, `library.footprint` and the designators affected). Merge3 matches `library/<id>`. | [Diff](../../app/history/diff.js), [folder format](../format-2.md) |
+| Diff and merge | AtriumDiff has a `library` category (`library.symbol`, `library.footprint` and the designators affected). Merge3 matches `library/<id>`. | [Diff](../../app/packages/history-diff-merge/diff.js), [folder format](../format-2.md) |
 
 **Current pain points:**
 

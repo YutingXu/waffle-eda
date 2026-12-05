@@ -1,14 +1,14 @@
 "use strict";
-// EasyEDA import (app/formats/import-easyeda.js): Standard JSON schematics and boards, and the
+// EasyEDA import (app/packages/import-export-eagle-easyeda/import-easyeda.js): Standard JSON schematics and boards, and the
 // Professional line format inside an .epro ZIP. Fixtures in tests/fixtures/import are
 // synthetic documents written for this test (MIT, like the rest of the repository).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-easyeda", "net-intent", "signals", "rules", "import-link"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, I = AtriumImportFormats, enc = new TextEncoder();
+const A = Waffle, I = WaffleImportFormats, enc = new TextEncoder();
 const bytes = n => new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/import", n)));
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q[1], tol);
-const valid = r => { const p = A.project("EasyEDA"); p.documents = r.documents; p.library = r.library; AtriumImportLink.reconcile(p, p.documents); return A.validate(p); };
+const valid = r => { const p = A.project("EasyEDA"); p.documents = r.documents; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); return A.validate(p); };
 const pinAt = (doc, defs, ref, n, kind) => {
   for (const part of doc.items.filter(i => i.kind === "part" && i.ref === ref)) {
     const hit = A.pins(part, defs.get(part.def), kind).find(q => q.number === n);
@@ -19,7 +19,7 @@ const pinAt = (doc, defs, ref, n, kind) => {
 
 // ------------------------------------------------------------------ helpers
 {
-  const lines = AtriumEasyEDAImport.svgPath("M 0 0 L 10 0 A 5 5 0 0 1 10 10 Z m 20 0 h 5 v 5");
+  const lines = WaffleEasyEDAImport.svgPath("M 0 0 L 10 0 A 5 5 0 0 1 10 10 Z m 20 0 h 5 v 5");
   assert.equal(lines.length, 2);
   for (const p of lines[0].slice(2, -2)) assert.ok(near(Math.hypot(p[0] - 10, p[1] - 5), 5, 1e-6), "arc radius");
   assert.ok(lines[0].slice(2, -2).every(p => p[0] >= 10 - 1e-9), "sweep flag picks the right side");
@@ -101,11 +101,11 @@ const pinAt = (doc, defs, ref, n, kind) => {
   assert.deepEqual([via.x, via.y, via.diameter, via.drill, via.net], [25.4, 7.62, .6096, .3048, "SIG"]);
   const pour = board.items.find(i => i.kind === "polygon");
   assert.deepEqual([pour.layer, pour.net, pour.clearance, pour.points.length, pour.removeDeadCopper], ["Bottom", "GND", .508, 4, true]);
-  AtriumPolygonPour.validate(pour);
+  WafflePolygonPour.validate(pour);
   assert.ok(board.items.some(i => i.kind === "graphic" && i.layer === "Silk" && i.points.length > 3), "silk arc");
   assert.ok(board.items.some(i => i.kind === "label" && i.text === "EASYEDA"));
-  assert.deepEqual(AtriumRules.stored(board, p).defaults, {clearance: .1524, trackWidth: .254, viaDrill: .3048});
-  const k = AtriumKiCad.exportBoard(p, board);
+  assert.deepEqual(WaffleRules.stored(board, p).defaults, {clearance: .1524, trackWidth: .254, viaDrill: .3048});
+  const k = WaffleKiCad.exportBoard(p, board);
   assert.deepEqual([k.counts.components, k.counts.vias, k.counts.segments], [3, 1, 6]);
   console.log("PASS EasyEDA Standard PCB: footprints, rotation, sides, pads, holes, tracks, vias, copper areas, outline and rules");
 }
@@ -181,7 +181,7 @@ const pinAt = (doc, defs, ref, n, kind) => {
   assert.deepEqual(board.library.find(d => d.id === R1.def).footprint.shapes.map(s => s.points.length), [2]);
   assert.equal(board.documents[0].items.filter(i => i.kind === "graphic").length, 0, "malformed arc paths are skipped");
   malformed(board);
-  assert.throws(() => AtriumEasyEDAImport.svgPath("M 0 0 L 10 X 20 30"), /Invalid EasyEDA path/);
+  assert.throws(() => WaffleEasyEDAImport.svgPath("M 0 0 L 10 X 20 30"), /Invalid EasyEDA path/);
   const [sheet] = I.readSet([{name: "sheet.json", bytes: enc.encode(JSON.stringify({head: {docType: "1"}, shape: ["J~bad~0", "J~10~0"]}))}]);
   assert.deepEqual(sheet.documents[0].items.filter(i => i.kind === "junction").map(j => [j.x, j.y]), [[2.54, 0]]);
   console.log("PASS EasyEDA malformed numbers reject their record; pad nets read in any order");

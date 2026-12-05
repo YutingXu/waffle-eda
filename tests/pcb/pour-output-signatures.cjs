@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 for (const name of ["model", "spatial", "pcb-appearance", "pcb-pours", "rules", "board-shape", "polygon-pour"]) {
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 }
-const P = AtriumPolygonPour;
+const P = WafflePolygonPour;
 const box = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 const clone = value => JSON.parse(JSON.stringify(value));
 const fill = (doc, options) => P.apply(doc, null, {reuse: false, ...options});
@@ -15,12 +15,12 @@ const wide = P.make(box(1, 1, 34, 14), {id: "upstream", net: "GND", pourIndex: 0
 const overlap = P.make(box(25, 5, 48, 20), {id: "downstream", net: "VCC", pourIndex: 1, removeDeadCopper: false});
 const bottom = P.make(box(10, 24, 20, 34), {id: "untouched", net: "GND", layer: "Bottom", pourIndex: 2, removeDeadCopper: false});
 const unpoured = P.make(box(30, 25, 42, 34), {id: "unpoured", net: "VCC", pourIndex: 3, removeDeadCopper: false});
-const doc = Atrium.sheet("pcb", "Detached copper");
+const doc = Waffle.sheet("pcb", "Detached copper");
 const outline = box(0, 0, 50, 40), cutout = box(39, 10, 41, 12);
-const shape = AtriumBoardShape.fromPolygon(outline);
-shape.cutouts.push(AtriumBoardShape.polySegments(cutout, true));
-AtriumBoardShape.apply(doc, shape);
-assert.equal(AtriumBoardShape.holes(doc).length, 1);
+const shape = WaffleBoardShape.fromPolygon(outline);
+shape.cutouts.push(WaffleBoardShape.polySegments(cutout, true));
+WaffleBoardShape.apply(doc, shape);
+assert.equal(WaffleBoardShape.holes(doc).length, 1);
 doc.items = [track, wide, overlap, bottom];
 fill(doc);
 assert.deepEqual(P.stale(doc, null), []);

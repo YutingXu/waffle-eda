@@ -22,7 +22,7 @@ const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "undo-store"]) require(P.appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const A = Atrium, U = AtriumUndoStore, PP = AtriumPolygonPour, I = PP._internal;
+const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, I = PP._internal;
 const quick = process.argv.includes("--quick"), large = process.argv.includes("--large");
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const pick = (r, list) => list[Math.floor(r() * list.length)];
@@ -44,7 +44,7 @@ const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
 // dense-board.js with 64 nets and ten pours: four large ones (dead copper removal, a variable connect
 // style, Remove Necks, Outlines Only) and six small ones inside them, poured later (dependent).
 function bench(n) {
-  const {d, defs} = makeAtriumBenchmarkBoard(n);
+  const {d, defs} = makeWaffleBenchmarkBoard(n);
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); else if (k % 3 === 0) i.net = "N" + (k % 64); k++; }
   const w = d.outline[1][0], h = d.outline[2][1];
@@ -71,7 +71,7 @@ function viaGrid() {
 }
 // The perf-sch.sh --board pours board (tests/editor/perf-interact.js polygons).
 function perfBoard() {
-  const {d, defs} = makeAtriumBenchmarkBoard();
+  const {d, defs} = makeWaffleBenchmarkBoard();
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++; }
   const polys = [["Top", "GND", rect(1, 1, 180, 270)], ["Top", "VCC", rect(180, 1, 367, 270)], ["Bottom", "GND", rect(1, 1, 367, 140)], ["Bottom", "VCC", rect(1, 140, 367, 270)]];
@@ -168,7 +168,7 @@ function workerRefill(ed, doc, mirror, area, mirrorSignatures) {
     if (v.drawing) ed.derive(() => {
       const drawing = doc.pcbDrawing ||= {annotations: {}};
       for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourSignatureVersion"]) if (Object.hasOwn(v.drawing, key)) drawing[key] = v.drawing[key]; else delete drawing[key];
-      AtriumPourMarker.write(drawing, v.unverified);
+      WafflePourMarker.write(drawing, v.unverified);
       if (v.drawing.pours) drawing.pours = v.drawing.pours; else delete drawing.pours;
       if (v.stamp) doc.sourcePourSignature = v.stamp; else delete doc.sourcePourSignature;
     });

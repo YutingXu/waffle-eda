@@ -3,7 +3,7 @@ const assert=require("node:assert/strict");
 const vm=require("node:vm");
 const source=require("node:fs").readFileSync(require("node:path").join(__dirname,"../bridge.js"),"utf8");
 const diagnostics=["performance-diagnostics.js","diagnostics.js"].map(file=>
-  require("node:fs").readFileSync(require("node:path").join(__dirname,"../../app/checks",file),"utf8")).join("\n");
+  require("node:fs").readFileSync(require("node:path").join(__dirname,"../../app/shell/problems-diagnostics",file),"utf8")).join("\n");
 const crypto=require("node:crypto").webcrypto;
 
 async function main() {
@@ -13,10 +13,10 @@ async function main() {
   const context=vm.createContext({window,File,Uint8Array,atob,btoa,AbortController,DOMException,performance});
   vm.runInContext(diagnostics,context);
   vm.runInContext(source,context);
-  const host=window.AtriumHost;
+  const host=window.WaffleHost;
   const key="d".repeat(64);
   const row={name:"Board.kicad_pcb",data:"YQ==",importSaveKey:key,retainedInputToken:"private-input"};
-  const done=(value,request=messages.at(-1))=>window.__atriumReceive(request.id,value);
+  const done=(value,request=messages.at(-1))=>window.__waffleReceive(request.id,value);
   const choose=host.open();done([row]);
   const [file]=await choose;
   assert.equal(host.importSaveKey(file),key);
@@ -33,7 +33,7 @@ async function main() {
   const bytes=Uint8Array.of(1,2,255);const exported=host.writeImportExport({file,name:"Board",files:[{name:"nested/child.kicad_sch",bytes}]});
   assert.deepEqual(messages.at(-1).files,[{name:"nested/child.kicad_sch",data:"AQL/"}]);
   done({destination:"destination-grant",name:"Board"});assert.equal((await exported).name,"Board");
-  const recorder=context.AtriumDiagnostics, capture=recorder.startPerformance();
+  const recorder=context.WaffleDiagnostics, capture=recorder.startPerformance();
   for(const [pending,value] of [
     [()=>host.importSaveChoice(args),"cancel"],
     [()=>host.writeImportExport({file,name:"Board.kicad_pcb",bytes}),false],

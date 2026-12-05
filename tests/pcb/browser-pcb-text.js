@@ -1,6 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=require("node:path"),{pathToFileURL}=require("node:url");
 const {openProjectZIP,saveFirstProjectZIP,readProjectZIP}=require("../support/browser-native-project.cjs");
+const {openDocument}=require("../support/open-document.cjs");
 
 // Independent printed ink extents in board coordinates (mm, Y down), measured from the
 // release's unmodified PiDP11IOExpander.GTO circular apertures and centreline endpoints.
@@ -12,8 +13,8 @@ module.exports=async function pcbTextPixels(browser){
     const directory=path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
     const names=["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"];
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
-    assert.equal(await page.evaluate(()=>!!globalThis.AtriumDesignReader),false);
-    assert.equal(await page.evaluate(()=>Boolean(globalThis.AtriumPCBText || document.querySelector('script[src$="/pcb-text.js"], script[src="pcb-text.js"]'))),false);
+    assert.equal(await page.evaluate(()=>!!globalThis.WaffleDesignReader),false);
+    assert.equal(await page.evaluate(()=>Boolean(globalThis.WafflePCBText || document.querySelector('script[src$="/pcb-text.js"], script[src="pcb-text.js"]'))),false);
     // Hold the lazy script until the reader has reached its first visible board.
     // A slow load must never leave a usable canvas with missing text and bounds.
     await holdPCBText(page);
@@ -22,13 +23,13 @@ module.exports=async function pcbTextPixels(browser){
     const chooser=await choosing;
     await chooser.setFiles(names.map(name=>path.join(directory,name)));
     await page.waitForFunction(()=>typeof globalThis.releasePCBText==="function");
-    assert.equal(await page.evaluate(()=>AtriumNavHost.project().name==="PCB-PiDP11IOExpander"),false);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.project().name==="PCB-PiDP11IOExpander"),false);
     await page.evaluate(()=>globalThis.releasePCBText());
-    await page.waitForFunction(()=>globalThis.AtriumNavHost?.project().name==="PCB-PiDP11IOExpander");
-    assert.equal(await page.evaluate(()=>typeof globalThis.AtriumPCBText.projectItem), "function");
-    assert.deepEqual(await page.evaluate(()=>AtriumNavHost.project().documents.map(d=>AtriumImportReports.sourceDocument(d).sourceName).sort()),names.slice(1).sort());
+    await page.waitForFunction(()=>globalThis.WaffleNavHost?.project().name==="PCB-PiDP11IOExpander");
+    assert.equal(await page.evaluate(()=>typeof globalThis.WafflePCBText.projectItem), "function");
+    assert.deepEqual(await page.evaluate(()=>WaffleNavHost.project().documents.map(d=>WaffleImportReports.sourceDocument(d).sourceName).sort()),names.slice(1).sort());
     // The detached canvas includes an authored reference that the opened source lacks.
-    await page.evaluate(()=>AtriumLazy.need("AtriumDesignators"));
+    await page.evaluate(()=>WaffleLazy.need("WaffleDesignators"));
     const measured=await page.evaluate(paintedInk);
     for(const {name,target,ink,tolerance} of measured)for(let k=0;k<4;k++)
       assert.ok(Math.abs(target[k]-ink[k])<=tolerance,`${name}: painted edge ${k} at ${ink[k]} mm, expected ${target[k]} mm`);
@@ -50,9 +51,9 @@ module.exports=async function pcbTextPixels(browser){
       assert.ok(Math.abs(initial.inks[n][k]-native[n][k])<=.04,`parameter ${n}, painted edge ${k}: ${initial.inks[n][k]} vs ${native[n][k]} mm`);
     const original=await fs.readFile(path.join(directory,names[2]));
     assert.equal(await page.evaluate(async base64=>{
-      const p=AtriumNavHost.project(),doc=p.documents.find(d=>d.kind==="pcb");
+      const p=WaffleNavHost.project(),doc=p.documents.find(d=>d.kind==="pcb");
       const source=Uint8Array.from(atob(base64),char=>char.charCodeAt(0));
-      const copy=await AtriumTranslatorClient.export("altium-source-copy",p,{documentId:doc.id,original:{name:"PiDP11IOExpander.PcbDoc",bytes:source},provenance:AtriumImportReports.provenance()});
+      const copy=await WaffleTranslatorClient.export("altium-source-copy",p,{documentId:doc.id,original:{name:"PiDP11IOExpander.PcbDoc",bytes:source},provenance:WaffleImportReports.provenance()});
       const bytes=copy.files[0].bytes;
       return copy.details.records.length===0 && bytes.length===source.length && bytes.every((v,k)=>v===source[k]);
     },original.toString("base64")),true,"editing project parameters preserves the original Altium PCB bytes");
@@ -78,12 +79,12 @@ module.exports=async function pcbTextPixels(browser){
 };
 
 async function footprintOutlines(){
-  await AtriumLazy.need(["AtriumBoardShape","AtriumCanvasBoardBatches","AtriumCanvasGPU"]);
-  const GPU=AtriumCanvasGPU, S=AtriumBoardShape;
+  await WaffleLazy.need(["WaffleBoardShape","WaffleCanvasBoardBatches","WaffleCanvasGPU"]);
+  const GPU=WaffleCanvasGPU, S=WaffleBoardShape;
   const canvas=document.createElement("canvas");
   canvas.style.cssText="position:fixed;left:-4000px;top:0;width:320px;height:320px";
   document.body.append(canvas);
-  const view=AtriumCanvas.create(canvas), I=view.internals();
+  const view=WaffleCanvas.create(canvas), I=view.internals();
   view.restoreCamera({cx:0,cy:0,scale:100,referenceScale:100});
   const supported=!!document.createElement("canvas").getContext("webgl2");
   const rect=[[-.8,-.5],[.805,-.5],[.805,.5],[-.8,.5]], curve=S.circle(2,[0,0]);
@@ -130,9 +131,9 @@ async function footprintOutlines(){
     for(const [name,[variant,at,expected,expectedGPU=expected]] of Object.entries(cases)){
       const shape={kind:"path",layer:"Silk",style:"silk",closed:true,points:rect,...variant};
       const defs=new Map([["outline",{footprint:{shapes:[shape],pads:[]}}]]);
-      const doc=Atrium.sheet("pcb",name);
+      const doc=Waffle.sheet("pcb",name);
       doc.items=[{kind:"part",id:"outline",def:"outline",ref:"",x:0,y:0,angle:0,layer:"Top",showRef:false}];
-      const dense={...Atrium.sheet("pcb",name+" with dense copper"),items:[...doc.items,...tracks]};
+      const dense={...Waffle.sheet("pcb",name+" with dense copper"),items:[...doc.items,...tracks]};
       const screen=sample(doc,defs,at,shape.layer,false),batched=sample(dense,defs,at,shape.layer,false);
       if(!I.lodUsed)throw Error("Dense PCB did not draw a batched 2D frame");
       const batchedPart=I.cache.lod.info.has(doc.items[0]);
@@ -146,23 +147,23 @@ async function footprintOutlines(){
 async function reopenedSourceCopy(browser,page,source){
   const saved=await saveFirstProjectZIP(page);
   const archive=await readProjectZIP(saved.buffer);
-  const digest=AtriumFormat2.sha256(source);
+  const digest=WaffleFormat2.sha256(source);
   assert.deepEqual(Buffer.from(archive.files.get(".waffle/imports/"+digest+"/source")),source);
   const reopened=await browser.newPage();
   try{
     await reopened.goto(page.url());
     await openProjectZIP(reopened,saved);
-    await reopened.waitForFunction(()=>AtriumNavHost.folderProject()?.temporary);
-    await reopened.locator('#document-tabs [data-kind="pcb"]').first().click();
+    await reopened.waitForFunction(()=>WaffleNavHost.folderProject()?.temporary);
+    await openDocument(reopened,{kind:"pcb"});
     await reopened.evaluate(async original=>{
-      await AtriumLazy.need("AtriumTranslatorClient");
-      const h=AtriumNavHost;
+      await WaffleLazy.need("WaffleTranslatorClient");
+      const h=WaffleNavHost;
       await h.requireProjectClosure({purpose:"export"});
       await h.folderProject().ensureImportReports();
       globalThis.exactSourceCopy=async ()=>{
         const bytes=Uint8Array.from(atob(original),char=>char.charCodeAt(0));
-        const copy=await AtriumTranslatorClient.export("altium-source-copy",h.project(),{
-          documentId:h.doc().id,original:{name:"PiDP11IOExpander.PcbDoc",bytes},provenance:AtriumImportReports.provenance()
+        const copy=await WaffleTranslatorClient.export("altium-source-copy",h.project(),{
+          documentId:h.doc().id,original:{name:"PiDP11IOExpander.PcbDoc",bytes},provenance:WaffleImportReports.provenance()
         });
         const output=copy.files[0].bytes;
         return copy.details.records.length===0 && output.length===bytes.length && output.every((byte,index)=>byte===bytes[index]);
@@ -170,10 +171,11 @@ async function reopenedSourceCopy(browser,page,source){
     },source.toString("base64"));
     assert.equal(await reopened.evaluate(()=>globalThis.exactSourceCopy()),true,"the native ZIP reopen exports the same Altium PCB bytes");
     await reopened.evaluate(()=>{
-      const h=AtriumNavHost, polygon=h.doc().items.find(item=>item.kind==="polygon");
+      const h=WaffleNavHost, polygon=h.doc().items.find(item=>item.kind==="polygon");
       h.edit(()=>{polygon.points[0][0]+=.2;},"Change the original copper contour");
     });
-    await assert.rejects(reopened.evaluate(()=>globalThis.exactSourceCopy()),/Only existing standalone copper tracks|polygon.*changed/i);
+    // A changed contour is refused by name; only a polygon's lock is written back (#147).
+    await assert.rejects(reopened.evaluate(()=>globalThis.exactSourceCopy()),/Copper polygon on Bottom \(GND\) — Only the lock of a source polygon can be written to this Altium source format\. Undo this edit, or export as KiCad \/ Save as Waffle Project\./);
   }finally{await reopened.close();}
 }
 
@@ -198,10 +200,10 @@ async function firstPlacement(browser){
     // The optional starter library loads the footprint renderer during setup.
     // A blank project without those parts exercises the genuinely cold board tool.
     await page.evaluate(async()=>{
-      const prefs=await AtriumLazy.need("AtriumPrefs");
+      const prefs=await WaffleLazy.need("WafflePrefs");
       prefs.set("library.starterInNewProjects",false);
     });
-    assert.equal(await page.evaluate(()=>Boolean(globalThis.AtriumPCBText)),false);
+    assert.equal(await page.evaluate(()=>Boolean(globalThis.WafflePCBText)),false);
     await holdPCBText(page);
     await page.getByRole("button", {name:"Continue to editor", exact:true}).click();
     await page.locator('details[data-menu="file"] summary').click();
@@ -209,7 +211,7 @@ async function firstPlacement(browser){
     const name = page.getByRole("dialog", {name:"New project", exact:true}).getByRole("textbox", {name:"New project", exact:true});
     await name.fill("Cold board");
     await name.press("Enter");
-    await page.waitForFunction(() => AtriumNavHost.project().name === "Cold board");
+    await page.waitForFunction(() => WaffleNavHost.project().name === "Cold board");
     await page.locator('#document-tabs [data-kind="pcb"]').first().click();
     await page.locator('details[data-menu="place"] summary').click();
     await page.getByRole("menuitem",{name:"String",exact:true}).click();
@@ -220,14 +222,14 @@ async function firstPlacement(browser){
     const prompt=page.getByRole("dialog",{name:"Board text",exact:true});
     await prompt.getByRole("textbox",{name:"Board text",exact:true}).fill("FIRST");
     await prompt.getByRole("button",{name:"Apply",exact:true}).click();
-    await page.waitForFunction(()=>AtriumNavHost.doc().items.some(i=>i.kind==="label" && i.text==="FIRST"));
+    await page.waitForFunction(()=>WaffleNavHost.doc().items.some(i=>i.kind==="label" && i.text==="FIRST"));
   }finally{await page.close();}
 }
 
 function paintedInk(){
-  const source=AtriumNavHost.project().documents.find(d=>d.kind==="pcb");
+  const source=WaffleNavHost.project().documents.find(d=>d.kind==="pcb");
   const refs=new Map(source.items.filter(i=>i.kind==="part").map(i=>[i.ref,i]));
-  const pcb=Atrium.sheet("pcb","Lettering"),testPart={...refs.get("R1"),value:"PCB",x:0,y:0,angle:90};
+  const pcb=Waffle.sheet("pcb","Lettering"),testPart={...refs.get("R1"),value:"PCB",x:0,y:0,angle:90};
   const placed={...testPart,ref:"HH",layer:"Bottom",designator:{x:0,y:0,angle:0,height:.8}};
   const authored={...testPart,boardLabels:undefined,sourceRecord:undefined,ref:"HH",layer:"Bottom",refAt:[0,0]};
   const value={at:[0,0],angle:0,field:"value",layer:"Bottom silk",font:"truetype",size:1.524,justify:"bottom-left",mirrored:true,
@@ -244,7 +246,7 @@ function paintedInk(){
   return cases.map(([name,item,target])=>{
     const canvas=document.createElement("canvas"),width=700,height=700;
     canvas.getBoundingClientRect=()=>({width,height});
-    const c=AtriumCanvas.create(canvas),scale=130;
+    const c=WaffleCanvas.create(canvas),scale=130;
     c.restoreCamera({cx:(target[0]+target[2])/2,cy:(target[1]+target[3])/2,scale,referenceScale:scale});
     const documentItem=item===testPart?{...item,boardLabels:[value]}:item;
     const doc={...pcb,items:[documentItem],pcbDrawing:{annotations:{}}};
@@ -261,24 +263,24 @@ function paintedInk(){
 }
 
 async function placedFields(){
-  await AtriumLazy.need(["AtriumPrint","AtriumFabOutputs","AtriumCanvasGPU","AtriumUndoStore"]);
-  const h=AtriumNavHost,T=AtriumCanvasGPU,lib=Atrium.clone(AtriumParts.catalogue.find(d=>d.id==="std-r"));
+  await WaffleLazy.need(["WafflePrint","WaffleFabOutputs","WaffleCanvasGPU","WaffleUndoStore"]);
+  const h=WaffleNavHost,T=WaffleCanvasGPU,lib=Waffle.clone(WaffleParts.catalogue.find(d=>d.id==="std-r"));
   const fields=["REV .bUiLd",".DeSiGnAtOr",".cOmMeNt"];
   lib.id="placed-fields";lib.footprint={name:"Markings",pads:[],shapes:fields.map((text,n)=>({
     kind:"text",text,x:2,y:1+n*4,size:1.2,width:.2,style:"silk",justify:"bottom-left"}))};
-  const p=Atrium.project("Placed fields",[lib]),doc=p.documents.find(d=>d.kind==="pcb");
+  const p=Waffle.project("Placed fields",[lib]),doc=p.documents.find(d=>d.kind==="pcb");
   p.parameters={Build:"F1",Designator:"Wrong project field",Comment:"Wrong project field"};
   doc.outline=[[0,0],[60,0],[60,50],[0,50]];
   doc.items=[["pt","F1","LF",10,12,0,"Top"],["pb","L1","FL",42,28,90,"Bottom"]].map(([id,ref,value,x,y,angle,layer])=>({
     kind:"part",id,ref,value,x,y,angle,layer,showRef:false,def:lib.id,pinNets:{}}));
-  await h.replaceProject(p,{force:true});h.selectDocument(doc.id);AtriumUndoStore.record(p);
+  await h.replaceProject(p,{force:true});h.selectDocument(doc.id);WaffleUndoStore.record(p);
   const holder=document.createElement("div");holder.style.cssText="position:fixed;left:-4000px;top:0";document.body.append(holder);
   const surface=()=>{
     const canvas=document.createElement("canvas");holder.append(canvas);canvas.getBoundingClientRect=()=>({width:1000,height:570});
-    const view=AtriumCanvas.create(canvas);view.restoreCamera({cx:28,cy:21,scale:23,referenceScale:23});return {canvas,view};
+    const view=WaffleCanvas.create(canvas);view.restoreCamera({cx:28,cy:21,scale:23,referenceScale:23});return {canvas,view};
   };
   const flat=surface(),gpu=surface(),ready=!!document.createElement("canvas").getContext("webgl2"),changed=[];
-  globalThis.AtriumCanvasGPU={...T,damage(i,cache,d){if(i.canvas===flat.canvas)changed.push(...d.changed.map(v=>v.id));return T.damage(i,cache,d);}};
+  globalThis.WaffleCanvasGPU={...T,damage(i,cache,d){if(i.canvas===flat.canvas)changed.push(...d.changed.map(v=>v.id));return T.damage(i,cache,d);}};
   function mask(surface,design,accelerated){
     const {canvas,view}=surface,board=design.documents.find(d=>d.kind==="pcb"),defs=new Map(design.library.map(d=>[d.id,d]));
     const opts={grid:false,origin:false,showUnrouted:false,project:design};
@@ -292,9 +294,9 @@ async function placedFields(){
     if(!out.includes(1))throw Error("No footprint ink");return out;
   }
   function literal(){
-    const q=Atrium.clone(p),board=q.documents.find(d=>d.kind==="pcb");q.library=[];
+    const q=Waffle.clone(p),board=q.documents.find(d=>d.kind==="pcb");q.library=[];
     for(const i of board.items){
-      const def=Atrium.clone(lib);def.id+="-"+i.id;i.def=def.id;
+      const def=Waffle.clone(lib);def.id+="-"+i.id;i.def=def.id;
       def.footprint.shapes.forEach((s,n)=>{s.text=["REV "+p.parameters.Build,i.ref,i.value][n];});
       q.library.push(def);
     }
@@ -302,8 +304,8 @@ async function placedFields(){
   }
   const same=(a,b)=>a.length===b.length && a.every((v,k)=>v===b[k]);
   const date=new Date(Date.UTC(2026,10,20));
-  const print=q=>AtriumPrint.build(q,{date,documents:[doc.id],layerSets:["top","bottom"],footer:false,links:false,bookmarks:false}).pages.map(pg=>pg.list);
-  const films=q=>AtriumFabOutputs.build(q,doc.id,{date,origin:"absolute"}).files.filter(f=>/\.(?:GTO|GBO)$/.test(f.name)).map(f=>f.content);
+  const print=q=>WafflePrint.build(q,{date,documents:[doc.id],layerSets:["top","bottom"],footer:false,links:false,bookmarks:false}).pages.map(pg=>pg.list);
+  const films=q=>WaffleFabOutputs.build(q,doc.id,{date,origin:"absolute"}).files.filter(f=>/\.(?:GTO|GBO)$/.test(f.name)).map(f=>f.content);
   async function frame(){
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
     const q=literal(),fresh=surface(),expected=mask(fresh,q,false);
@@ -325,25 +327,25 @@ async function placedFields(){
     if(ready)T.enable(true);
     const result=[await frame()];h.edit(()=>{p.parameters.Build="LLLLLLLL";},"Change footprint marking");result.push(await frame());
     h.act("undo");result.push(await frame());h.act("redo");result.push(await frame());return result;
-  }finally{globalThis.AtriumCanvasGPU=T;T.enable(null);holder.remove();}
+  }finally{globalThis.WaffleCanvasGPU=T;T.enable(null);holder.remove();}
 }
 
 async function projectStrings(){
-  await AtriumLazy.need(["AtriumCanvasFast","AtriumCanvasGPU","AtriumUndoStore"]);
-  const h=AtriumNavHost,doc=h.project().documents.find(d=>d.kind==="pcb");
+  await WaffleLazy.need(["WaffleCanvasFast","WaffleCanvasGPU","WaffleUndoStore"]);
+  const h=WaffleNavHost,doc=h.project().documents.find(d=>d.kind==="pcb");
   h.selectDocument(doc.id);
   // Give the retained views a committed baseline before asking for precise edit damage.
-  AtriumUndoStore.record(h.project());
+  WaffleUndoStore.record(h.project());
   const width=1600,height=200,scale=48,opts={grid:false,origin:false,showUnrouted:false,layer:"Bottom silk",layerMode:"single"};
   const holder=document.createElement("div");holder.style.cssText="position:fixed;left:-4000px;top:0";document.body.append(holder);
   function surface(){
     const canvas=document.createElement("canvas");holder.append(canvas);canvas.getBoundingClientRect=()=>({width,height});
-    const view=AtriumCanvas.create(canvas);view.restoreCamera({cx:41.8,cy:-2.25,scale,referenceScale:scale});
+    const view=WaffleCanvas.create(canvas);view.restoreCamera({cx:41.8,cy:-2.25,scale,referenceScale:scale});
     return {canvas,view};
   }
-  const flat=surface(),accelerated=surface(),gpu=AtriumCanvasGPU;
+  const flat=surface(),accelerated=surface(),gpu=WaffleCanvasGPU;
   const damage=[];
-  globalThis.AtriumCanvasGPU={...gpu,damage(i,cache,delta){
+  globalThis.WaffleCanvasGPU={...gpu,damage(i,cache,delta){
     if(i.canvas===flat.canvas)damage.push(...delta.changed.map(obj=>obj.text || obj.kind));
     return gpu.damage(i,cache,delta);
   }};
@@ -381,7 +383,7 @@ async function projectStrings(){
   const wait=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   async function frame(){
     await wait();
-    const labels=rows.map(t=>doc.items.find(i=>i.text===t)),values=labels.map(i=>AtriumPCBText.projectItem(i,h.project()).text);
+    const labels=rows.map(t=>doc.items.find(i=>i.text===t)),values=labels.map(i=>WafflePCBText.projectItem(i,h.project()).text);
     const current=pixels(flat,false),fresh=surface(),exact=pixels(fresh,false);fresh.canvas.remove();
     const hit=flat.view.hit(doc,h.defs(),[30,-1.1],{...opts,kinds:["label"]})===labels[2];
     let digest=2166136261;for(const bit of current.mask)digest=Math.imul(digest^bit,16777619);
@@ -395,5 +397,5 @@ async function projectStrings(){
     h.act("undo");result.push(await frame());h.act("redo");result.push(await frame());
     h.edit(()=>{h.project().parameters.OrderNumber="1234";},"Edit unrelated parameter");result.push(await frame());
     return result;
-  }finally{globalThis.AtriumCanvasGPU=gpu;gpu.enable(null);holder.remove();}
+  }finally{globalThis.WaffleCanvasGPU=gpu;gpu.enable(null);holder.remove();}
 }

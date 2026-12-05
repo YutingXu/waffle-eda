@@ -4,11 +4,11 @@
 // working-copy rule (a rules copy with other classes keeps its own), and pair detection by net-intent.js.
 const assert = require("node:assert/strict");
 for (const f of ["model", "design-query-record", "net-intent", "query-exchange", "query", "rules", "signals"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const R = AtriumRules, S = AtriumSignals, Q = AtriumQuery;
-const scope=AtriumDesignQueryRecord.selector;
+const R = WaffleRules, S = WaffleSignals, Q = WaffleQuery;
+const scope=WaffleDesignQueryRecord.selector;
 function fromClassic(text) {
-  const result=AtriumQueryExchange.fromClassic(text);
-  assert.ok(result.ok && AtriumDesignQueryRecord.valid(result.scope),text);
+  const result=WaffleQueryExchange.fromClassic(text);
+  assert.ok(result.ok && WaffleDesignQueryRecord.valid(result.scope),text);
   return result.scope;
 }
 const part = (ref, pinNets) => ({id: "p-" + ref, kind: "part", ref, def: "d", value: "", x: 0, y: 0, pinNets});

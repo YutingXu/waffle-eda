@@ -1,16 +1,16 @@
 "use strict";
 
 const assert=require("node:assert/strict");
-require("../../app/project/source-file.js");
-require("../../app/notebook/table-data.js");
-require("../../app/history/undo-store.js");
-const T=AtriumTableData,U=AtriumUndoStore;
+require("../../app/kernel/format2/source-file.js");
+require("../../app/kernel/records/table-data.js");
+require("../../app/kernel/transactions/undo-store.js");
+const T=WaffleTableData,U=WaffleUndoStore;
 
 let loads=0,workers=0;
-const lazy=globalThis.AtriumLazy,worker=globalThis.Worker;
-globalThis.AtriumLazy={need(){loads++;throw Error("Unexpected module request.");}};
+const lazy=globalThis.WaffleLazy,worker=globalThis.Worker;
+globalThis.WaffleLazy={need(){loads++;throw Error("Unexpected module request.");}};
 globalThis.Worker=class {constructor(){workers++;throw Error("Unexpected worker.");}};
-assert.equal(globalThis.AtriumNumericFields,undefined);
+assert.equal(globalThis.WaffleNumericFields,undefined);
 
 try{
   let n=0,s=T.create(3,2,()=>"id"+(++n));
@@ -68,10 +68,10 @@ try{
   edit(T.change(state(),r1,c1,{content:null}));
   assert.equal(Object.hasOwn(p,"numericExpressions"),false);
   jump(-1);assert.deepEqual(p.numericExpressions,[main]);
-  assert.equal(globalThis.AtriumNumericFields,undefined);assert.equal(loads,0);assert.equal(workers,0);
+  assert.equal(globalThis.WaffleNumericFields,undefined);assert.equal(loads,0);assert.equal(workers,0);
   console.log("Cold table edit: exact target and changed-unit cleanup, one Undo/Redo, preserved other owners, zero module loads and zero workers.");
 }finally{
   U.reset();
-  if(lazy===undefined)delete globalThis.AtriumLazy;else globalThis.AtriumLazy=lazy;
+  if(lazy===undefined)delete globalThis.WaffleLazy;else globalThis.WaffleLazy=lazy;
   if(worker===undefined)delete globalThis.Worker;else globalThis.Worker=worker;
 }

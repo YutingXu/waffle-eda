@@ -9,7 +9,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DESKTOP_RELEASE = ROOT / "app/editor/update-check.js"
+DESKTOP_RELEASE = ROOT / "app/shell/workbench/update-check.js"
 CORPUS = ROOT / "tests" / "fixtures" / "compat"
 GUARD = CORPUS / "guard.json"
 NATIVE_CORPUS = ROOT / "tests/fixtures/format-2"
@@ -31,10 +31,10 @@ def corpus_digest():
 
 
 def folder_state():
-    codec = (ROOT / "app/formats/format-2-codec.js").read_text()
-    model = (ROOT / "app/formats/format-2-model.js").read_text()
-    query_record = (ROOT / "app/checks/design-query-record.js").read_text()
-    upgrades = (ROOT / "app/formats/format-2-upgrades.js").read_text()
+    codec = (ROOT / "app/kernel/format2/format-2-codec.js").read_text()
+    model = (ROOT / "app/kernel/format2/format-2-model.js").read_text()
+    query_record = (ROOT / "app/kernel/records/design-query-record.js").read_text()
+    upgrades = (ROOT / "app/kernel/format2/format-2-upgrades.js").read_text()
     version = re.search(r'const FORMAT = "(\d+\.\d+)"', codec)
     if not version:
         raise SystemExit("The native codec must declare its current FORMAT.")
@@ -60,7 +60,7 @@ def folder_problems(recorded, now):
     desktop = json.loads(declared.group(1)) if declared else []
     definitions = json.loads(NATIVE_SCHEMA.read_text())["$defs"]
     schema_version = definitions["version"]["default"]
-    binding = re.search(r'const FORMAT = "(\d+\.\d+)", HEADER_KIND = "([^"]+)"', (ROOT / "app/formats/import-sidecars.js").read_text())
+    binding = re.search(r'const FORMAT = "(\d+\.\d+)", HEADER_KIND = "([^"]+)"', (ROOT / "app/packages/translator-worker/import-sidecars.js").read_text())
     registered_kinds = definitions["header"]["properties"]["kind"]["enum"]
     if not binding or binding.group(1) != version or binding.group(2) not in registered_kinds:
         errors.append("The retained-source binding stamp and header kind must match the folder registry and schema.")

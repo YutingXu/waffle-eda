@@ -795,8 +795,8 @@ class FolderTests(unittest.TestCase):
         script = node_preload("format-2-closure") + """
           const fs = require('fs'), path = require('path');
           const manifest = process.argv[1];
-          const root = AtriumFormat2Model.parse(fs.readFileSync(manifest), {kind:'project'});
-          AtriumFormat2Closure.verify(root, key => fs.readFileSync(path.join(path.dirname(manifest), key))).then(v => console.log(v.sha256));
+          const root = WaffleFormat2Model.parse(fs.readFileSync(manifest), {kind:'project'});
+          WaffleFormat2Closure.verify(root, key => fs.readFileSync(path.join(path.dirname(manifest), key))).then(v => console.log(v.sha256));
         """
         direct = subprocess.check_output(["node", "-e", script, str(manifest)], text=True).strip()
         with MCP(p, self.env, "--allow-write") as transport:
@@ -824,7 +824,7 @@ class FolderTests(unittest.TestCase):
             script = node_preload("format-2-closure", "proposal") + """
               const fs = require('fs'), path = require('path');
               const [manifest, member, change] = process.argv.slice(1);
-              const F = AtriumFormat2, M = AtriumFormat2Model;
+              const F = WaffleFormat2, M = WaffleFormat2Model;
               const read = name => fs.readFileSync(path.join(path.dirname(manifest), name));
               const root = M.parse(fs.readFileSync(manifest), {kind:'project'});
               const before = {...M.manifest(root).project, documents:[M.document(M.parse(read(member)), {name:'Power'})], library:[]};
@@ -832,8 +832,8 @@ class FolderTests(unittest.TestCase):
               if (change === 'fields') Object.assign(after.documents[0].items[0], {x:.0011, y:.0022, text:'DRIVE'});
               if (change === 'extension') after.documents[0].items[0].future.nested[1].measurement = 22;
               if (change === 'rename') after.documents[0].name = 'Renamed';
-              AtriumFormat2Closure.verify(root, read).then(({sha256, members}) => {
-                const packet = AtriumProposal.build(before,after,{source_sha256:sha256,allowV1:false}).proposal;
+              WaffleFormat2Closure.verify(root, read).then(({sha256, members}) => {
+                const packet = WaffleProposal.build(before,after,{source_sha256:sha256,allowV1:false}).proposal;
                 packet.format2_base = {project_id:root.header.id,manifest_sha256:F.sha256(F.serialize(root)),members:members.map(({path,sha256}) => [path,sha256])};
                 console.log(JSON.stringify(packet));
               });

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {openDocument} = require("../support/open-document.cjs");
 
 async function assertCatalog(picker) {
   const ids = await picker.locator("option").evaluateAll(options => options.map(option => option.value));
@@ -32,7 +33,7 @@ module.exports = async function calculators(browser) {
     await section.locator('[data-action="'+action+'"]').click();
   }
   async function shot(name,theme) {
-    await page.evaluate(theme => AtriumTheme.set({preset:theme,followSystem:false},{persist:false}),theme);
+    await page.evaluate(theme => WaffleTheme.set({preset:theme,followSystem:false},{persist:false}),theme);
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     await page.waitForFunction(()=>!document.documentElement.hasAttribute("data-theme-fading"));
     if (!await page.evaluate(()=>!!globalThis.axe)) await page.addScriptTag({path:require.resolve("axe-core/axe.min.js")});
@@ -48,19 +49,19 @@ module.exports = async function calculators(browser) {
   async function selectCanvas(query,extend = false) {
     if (query.ref) {
       await page.evaluate(ref => {
-        const h = AtriumNavHost, item = h.doc().items.find(i => i.ref === ref);
+        const h = WaffleNavHost, item = h.doc().items.find(i => i.ref === ref);
         const [x,y] = [item.x,item.y]; h.zoomTo([x-45,y-32,x+45,y+32]);
       },query.ref);
     }
     // Let the canvas resize after document switches and zooms before computing the click position.
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     const picked = await page.evaluate(({kind,ref,id}) => {
-      const h = AtriumNavHost, d = h.doc(), c = h.canvas(), r = c.getBoundingClientRect(), v = h.view();
+      const h = WaffleNavHost, d = h.doc(), c = h.canvas(), r = c.getBoundingClientRect(), v = h.view();
       for (const i of d.items) {
         if (i.kind !== kind || id && i.id !== id || ref && i.ref !== ref || i.keepout || i.fill || kind === "track" && (!i.net || i.layer !== "Top")) continue;
         const points = kind === "track" ? i.points.slice(1).map(([x,y],n) => [(x+i.points[n][0])/2,(y+i.points[n][1])/2]) : [[i.x,i.y]];
         if (kind === "part") {
-          const [x,y,a,b] = AtriumNavCommon.itemBox(d,h.defs(),i);
+          const [x,y,a,b] = WaffleNavCommon.itemBox(d,h.defs(),i);
           for (let n=1;n<10;n++) for (let k=1;k<10;k++) points.push([x+(a-x)*n/10,y+(b-y)*k/10]);
         }
         for (const pt of points) {
@@ -75,15 +76,15 @@ module.exports = async function calculators(browser) {
     if (extend) await page.keyboard.down("Shift");
     try { await page.mouse.click(picked.x,picked.y); }
     finally { if (extend) await page.keyboard.up("Shift"); }
-    await page.waitForFunction(id => AtriumNavHost.selection().includes(id),picked.id);
+    await page.waitForFunction(id => WaffleNavHost.selection().includes(id),picked.id);
     return picked;
   }
   async function expectField(id,value) {
     await page.waitForFunction(([id,value]) => document.getElementById("calc-"+id)?.value === value,[id,value]);
   }
-  const design = () => page.evaluate(() => AtriumNavHost.project());
-  const steps = () => page.evaluate(()=>AtriumNavHost.undoSteps().history.length);
-  const action = cmd => page.evaluate(cmd=>AtriumNavHost.act(cmd),cmd);
+  const design = () => page.evaluate(() => WaffleNavHost.project());
+  const steps = () => page.evaluate(()=>WaffleNavHost.undoSteps().history.length);
+  const action = cmd => page.evaluate(cmd=>WaffleNavHost.act(cmd),cmd);
   try {
     await page.addInitScript(() => {
       globalThis.ATRIUM_UNDO_VERIFY = "throw";
@@ -96,18 +97,15 @@ module.exports = async function calculators(browser) {
     const files = ["PCB-PiDP11IOExpander.PrjPcb", sources.schematic, sources.pcb];
     await (await choose).setFiles(files.map(name => path.join(dir, name)));
     await page.getByRole("article", {name:"Import fidelity report"}).waitFor();
-    const imported = await page.evaluate(() => AtriumNavHost.project().documents.map(doc => ({
-      id:doc.id, kind:doc.kind, source:AtriumImportReports.sourceDocument(doc).sourceName,
-      translator:AtriumImportReports.recent(doc.id)?.report.translator
+    const imported = await page.evaluate(() => WaffleNavHost.project().documents.map(doc => ({
+      id:doc.id, kind:doc.kind, source:WaffleImportReports.sourceDocument(doc).sourceName,
+      translator:WaffleImportReports.recent(doc.id)?.report.translator
     })));
     assert.deepEqual(Object.fromEntries(imported.map(d => [d.kind, d.source])), sources);
     assert.ok(imported.every(d => d.translator === "altium"));
     const ids = Object.fromEntries(imported.map(d => [d.kind, d.id]));
-    async function tab(kind) {
-      const el = page.locator('#document-tabs [data-tab="'+ids[kind]+'"]');
-      if (await el.count()) await el.click(); else await page.locator('#documents [data-doc="'+ids[kind]+'"]').first().click();
-      await page.waitForFunction(id => AtriumNavHost.currentId() === id, ids[kind]);
-    }
+    // The import shows only its report: a document opens from its tab once open, else from the Projects panel.
+    const tab = kind => openDocument(page, ids[kind]);
     await tab("pcb");
     const entry = '[data-action="calculators"]', label = /^Calculators$/;
     assert.equal(await page.locator('details[data-menu=tools] '+entry).filter({hasText:label}).count(),1,"Tools offers one calculator shortcut");
@@ -116,11 +114,11 @@ module.exports = async function calculators(browser) {
     await menu("tools");
     await picker.waitFor();
     await assertCatalog(picker);
-    assert.equal(await page.evaluate(() => AtriumExtensions.workers.length),0);
+    assert.equal(await page.evaluate(() => WaffleExtensions.workers.length),0);
     const t = await selectCanvas({kind:"track"}); await state("track_resistance");
     assert.match(await panel.locator(".calc-out").innerText(),/Resistance[\s\S]*Current capacity/);
     const width = await panel.locator("#calc-track_resistance-width").inputValue();
-    assert.ok(Math.abs(await page.evaluate(n=>Atrium.units.parse(n,AtriumNavHost.units()),width)-t.width)<1e-6);
+    assert.ok(Math.abs(await page.evaluate(n=>Waffle.units.parse(n,WaffleNavHost.units()),width)-t.width)<1e-6);
     await shot("track","light");
     await panel.getByRole("button",{name:"Pin calculator"}).click();
     const via = await selectCanvas({kind:"via"});
@@ -134,17 +132,20 @@ module.exports = async function calculators(browser) {
     await state("track_resistance");
     await selectCanvas({kind:"via"}); await state("via_current");
     const drill = panel.locator("#calc-via_current-drill");
-    assert.ok(Math.abs(await page.evaluate(n=>Atrium.units.parse(n,AtriumNavHost.units()),await drill.inputValue())-via.drill)<1e-6);
-    const initial = await page.evaluate(()=>AtriumNavHost.undoSteps().history.length);
+    assert.ok(Math.abs(await page.evaluate(n=>Waffle.units.parse(n,WaffleNavHost.units()),await drill.inputValue())-via.drill)<1e-6);
+    const initial = await page.evaluate(()=>WaffleNavHost.undoSteps().history.length);
     await drill.fill("0.31mm"); await panel.getByRole("button",{name:"Apply",exact:true}).click();
-    const viaDrill = id => AtriumNavHost.doc().items.find(i=>i.id===id).drill;
+    const viaDrill = id => WaffleNavHost.doc().items.find(i=>i.id===id).drill;
+    // A press that leaves a number still evaluating is held until the value commits, then replayed
+    // (lazy.js leavingInput), so Apply can land after the click returns.
+    await page.waitForFunction(([id,drill]) => WaffleNavHost.doc().items.find(i=>i.id===id).drill === drill,[via.id,.31]);
     assert.equal(await page.evaluate(viaDrill,via.id),.31);
-    assert.equal(await page.evaluate(()=>AtriumNavHost.undoSteps().history.length),initial+1);
-    await page.evaluate(()=>AtriumNavHost.act("undo")); assert.equal(await page.evaluate(viaDrill,via.id),via.drill);
-    await page.evaluate(()=>AtriumNavHost.act("redo")); assert.equal(await page.evaluate(viaDrill,via.id),.31);
-    await page.evaluate(()=>AtriumNavHost.act("undo"));
+    assert.equal(await page.evaluate(()=>WaffleNavHost.undoSteps().history.length),initial+1);
+    await page.evaluate(()=>WaffleNavHost.act("undo")); assert.equal(await page.evaluate(viaDrill,via.id),via.drill);
+    await page.evaluate(()=>WaffleNavHost.act("redo")); assert.equal(await page.evaluate(viaDrill,via.id),.31);
+    await page.evaluate(()=>WaffleNavHost.act("undo"));
     await picker.focus(); await page.keyboard.press("Escape");
-    await page.waitForFunction(()=>document.querySelector(".panel-calc")?.hidden && document.activeElement === AtriumNavHost.canvas());
+    await page.waitForFunction(()=>document.querySelector(".panel-calc")?.hidden && document.activeElement === WaffleNavHost.canvas());
     await tab("schematic");
     await menu("window");
     await selectCanvas({kind:"part",ref:"R4"}); await state("rclc");
@@ -152,22 +153,22 @@ module.exports = async function calculators(browser) {
     assert.equal(await panel.locator("#calc-rclc-c").inputValue(),"0.033");
     assert.match(await panel.locator(".calc-out").innerText(),/128\.7 ns/);
     const publicPair = await selectCanvas({kind:"part",ref:"C2"},true);
-    assert.equal(await page.evaluate(()=>AtriumNavHost.selection().length),2);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.selection().length),2);
     assert.ok(publicPair.id);
     await expectField("rclc-c","0.033");
     await shot("rc","dark");
     await picker.focus(); await page.keyboard.press("Escape");
     const backgroundJobs = await page.evaluate(()=>{
-      const h=AtriumNavHost, stage=h.stageEdit; let count=0;
+      const h=WaffleNavHost, stage=h.stageEdit; let count=0;
       h.stageEdit=(...args)=>{ if (args[1]==="calculators") count++;return stage(...args); };
       try { h.select([]);h.setHighlight("CLK");h.setHighlight(""); }
       finally { h.stageEdit=stage; }
       return count;
     });
     assert.equal(backgroundJobs,0,"closed calculators schedule no selection or highlight work");
-    await page.evaluate(()=>AtriumKeymap.importJSON({format:"atrium-keys",version:1,preset:"altium",bindings:{"calculators.show":[{key:"Alt+Shift+7"}]}}));
+    await page.evaluate(()=>WaffleKeymap.importJSON({format:"atrium-keys",version:1,preset:"altium",bindings:{"calculators.show":[{key:"Alt+Shift+7"}]}}));
     await page.keyboard.press("Alt+Shift+7"); await picker.waitFor();
-    await page.evaluate(()=>AtriumExtensions.execute("calculators.show"));
+    await page.evaluate(()=>WaffleExtensions.execute("calculators.show"));
     assert.equal(await page.locator(".panel-calc").count(),1);
     assert.equal(await page.locator('[data-extension="waffle.calculators"].ext-panel').count(),0);
     console.log("PASS public Altium board and schematic: canvas track/via and connected RC, both menus, pin, units and undo");
@@ -176,9 +177,9 @@ module.exports = async function calculators(browser) {
     // those paths using an explicit rule book, pin-level electrical connections and mil display.
     const bench = await page.evaluate(require("./calculator-design.js"));
     await page.evaluate(async p => {
-      Atrium.validate(p);
-      await AtriumNavHost.replaceProject(p,{force:true,dirty:false});
-      AtriumNavHost.selectDocument("board");
+      Waffle.validate(p);
+      await WaffleNavHost.replaceProject(p,{force:true,dirty:false});
+      WaffleNavHost.selectDocument("board");
     },bench);
     const apply = panel.getByRole("button",{name:"Apply",exact:true});
     await selectCanvas({kind:"track",id:"clock"}); await state("impedance");
@@ -202,37 +203,37 @@ module.exports = async function calculators(browser) {
       await page.getByRole("searchbox",{name:"Filter nets"}).fill(name);
       await table.locator("td.nets-col-name").filter({hasText:new RegExp("^"+name+"$")}).click();
       if (!await panel.count()) {
-        // The Calculators tab, or the dock's ⋯ menu when the tab has no room in the strip.
+        // The Calculators tab, or the strip's counted overflow button (») when the tab has no room in the strip.
         const tab = page.locator('[data-dock-tab="calculators"]:visible');
         if (await tab.count()) await tab.click();
         else {
-          await page.locator('.dock-tabs:has([data-dock-tab="calculators"]) .dock-tab-more').click();
+          await page.locator('.dock-tabs:has([data-dock-tab="calculators"]) .dock-tab-hidden-button').click();
           await page.locator(".nav-menu").getByRole("menuitem",{name:"Calculators",exact:true}).first().click();
         }
       }
-      await page.waitForFunction(name=>AtriumNavHost.highlight()===name && AtriumNavHost.highlightSelected(),name);
+      await page.waitForFunction(name=>WaffleNavHost.highlight()===name && WaffleNavHost.highlightSelected(),name);
     }
     await chooseNet("D_P"); await expectField("impedance-mode","differential"); await expectField("impedance-target","90");
-    const dims = await page.evaluate(()=>["width","gap"].map(k=>Atrium.units.parse(document.getElementById("calc-impedance-"+k).value,AtriumNavHost.units())));
+    const dims = await page.evaluate(()=>["width","gap"].map(k=>Waffle.units.parse(document.getElementById("calc-impedance-"+k).value,WaffleNavHost.units())));
     assert.ok(Math.abs(dims[0]-.24)<1e-7 && Math.abs(dims[1]-.18)<1e-7);
     await chooseNet("CLOCK"); await expectField("impedance-mode","single");
     assert.match(await panel.locator(".calc-proposal").innerText(),/Clock 50.*Top/);
 
     // A reviewed result may be activated after a target changes but before the next animation frame.
     async function freshTrack() {
-      await page.evaluate(()=>{const h=AtriumNavHost; h.setHighlight(""); h.select(["clock"]);});
+      await page.evaluate(()=>{const h=WaffleNavHost; h.setHighlight(""); h.select(["clock"]);});
       await page.waitForFunction(()=>document.querySelector(".calc-proposal:not([hidden]) .ui-notice-text")?.textContent.startsWith("Track width"));
     }
     await freshTrack();
     const staleMeasures = await page.evaluate(()=>{
-      const h=AtriumNavHost, button=document.querySelector(".calc-proposal button"), before=JSON.stringify(h.project()), n=h.undoSteps().history.length;
+      const h=WaffleNavHost, button=document.querySelector(".calc-proposal button"), before=JSON.stringify(h.project()), n=h.undoSteps().history.length;
       h.select(["spare"]);button.click();
       return [before===JSON.stringify(h.project()),n===h.undoSteps().history.length];
     });
     assert.deepEqual(staleMeasures,[true,true],"stale selection leaves the exact design and history alone");
     await freshTrack();
     const lockChecks = await page.evaluate(()=>{
-      const h=AtriumNavHost, i=h.doc().items.find(i=>i.id==="clock"), button=document.querySelector(".calc-proposal button");
+      const h=WaffleNavHost, i=h.doc().items.find(i=>i.id==="clock"), button=document.querySelector(".calc-proposal button");
       h.edit(()=>{i.locked=true;},"Lock track",[i]);
       const before=JSON.stringify(h.project()), n=h.undoSteps().history.length; button.click();
       return [before===JSON.stringify(h.project()),n===h.undoSteps().history.length];
@@ -240,7 +241,7 @@ module.exports = async function calculators(browser) {
     assert.deepEqual(lockChecks,[true,true],"an intervening lock prevents Apply"); await action("undo");
     await freshTrack();
     const oldInputs = await page.evaluate(()=>{
-      const h=AtriumNavHost, old=document.querySelector(".calc-proposal button").onclick, input=document.getElementById("calc-impedance-target");
+      const h=WaffleNavHost, old=document.querySelector(".calc-proposal button").onclick, input=document.getElementById("calc-impedance-target");
       const before=JSON.stringify(h.project()), n=h.undoSteps().history.length;
       input.value="55"; input.dispatchEvent(new Event("input",{bubbles:true})); old();
       const hidden=document.querySelector(".calc-proposal").hidden;
@@ -250,10 +251,10 @@ module.exports = async function calculators(browser) {
       return [hidden,before===JSON.stringify(h.project()),n===h.undoSteps().history.length];
     });
     assert.deepEqual(oldInputs,[true,true,true],"edited inputs cannot activate a previous calculation");
-    await page.evaluate(()=>{const h=AtriumNavHost;h.select(["spare"]);});
+    await page.evaluate(()=>{const h=WaffleNavHost;h.select(["spare"]);});
     await freshTrack();
     const freshProject = await page.evaluate(async()=>{
-      const h=AtriumNavHost, p=Atrium.clone(h.project()), old=document.querySelector(".calc-proposal button").onclick;
+      const h=WaffleNavHost, p=Waffle.clone(h.project()), old=document.querySelector(".calc-proposal button").onclick;
       await h.replaceProject(p,{force:true,dirty:false}); h.select(["clock"]);
       const before=JSON.stringify(p), n=h.undoSteps().history.length; old();
       return [p===h.project(),before===JSON.stringify(p),n===h.undoSteps().history.length];
@@ -261,17 +262,19 @@ module.exports = async function calculators(browser) {
     assert.deepEqual(freshProject,[true,true,true],"a replacement with the same project name and IDs invalidates the old edit");
 
     await page.locator('#document-tabs [data-tab="sheet"],#documents [data-doc="sheet"]').first().click();
-    await page.waitForFunction(()=>AtriumNavHost.doc().id==="sheet");
+    await page.waitForFunction(()=>WaffleNavHost.doc().id==="sheet");
     await selectCanvas({kind:"part",ref:"R90"}); await state("divider");
     await selectCanvas({kind:"part",ref:"R3"},true);
     await page.waitForFunction(()=>JSON.parse(document.getElementById("calc-divider-top").dataset.selection)[0].length===2);
     await expectField("divider-top","30000");
-    assert.equal(await page.evaluate(()=>AtriumNavHost.selection().length),2);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.selection().length),2);
     await expectField("divider-bottom","10000"); assert.match(await panel.locator(".calc-out").innerText(),/3\.2 V/);
     await panel.locator("#calc-divider-solve").selectOption("resistors"); await panel.locator("#calc-divider-vout").fill("4.8");
     const dividerBase=await design(), divSteps=await steps();
     assert.ok(await apply.isVisible(),await panel.innerText());
     await apply.click();
+    // As for the via drill: the typed output voltage commits first, then the held press applies.
+    await page.waitForFunction(n => WaffleNavHost.undoSteps().history.length > n,divSteps);
     assert.equal(await steps(),divSteps+1);
     assert.notDeepEqual((await design()).documents[0].items,dividerBase.documents[0].items);
     await action("undo"); assert.deepEqual(await design(),dividerBase);

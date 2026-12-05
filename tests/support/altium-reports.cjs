@@ -60,8 +60,8 @@ function erc(html) {
 }
 // .xlsx (Office Open XML): shared strings and the first worksheet's cells, as text per row.
 function bom(bytes) {
-  if (!globalThis.AtriumImportFormats) require(require("./app-source-paths.cjs").appFile("sexpr.js"));
-  const Z = globalThis.AtriumImportFormats;
+  if (!globalThis.WaffleImportFormats) require(require("./app-source-paths.cjs").appFile("sexpr.js"));
+  const Z = globalThis.WaffleImportFormats;
   const files = Z.unzip(bytes), text = n => files.has(n) ? new TextDecoder("utf-8").decode(files.get(n)) : "";
   const strings = [...text("xl/sharedStrings.xml").matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => entity([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(t => t[1]).join("")));
   const rows = [];
@@ -85,8 +85,8 @@ function reference() {
   const home = typeof process !== "undefined" && process.env && (process.env.XDG_CACHE_HOME || (process.env.HOME && path.join(process.env.HOME, ".cache")));
   const dir = home && path.join(home, "waffle/altium-fidelity/pidp11-io-expander", ref.source.revision);
   if (dir && fs.existsSync(path.join(dir, "Design Rules Check.html"))) {
-    if (!globalThis.AtriumSourceFile) require(require("./app-source-paths.cjs").appFile("source-file.js"));
-    const sha = globalThis.AtriumSourceFile.sha256, read = name => new Uint8Array(fs.readFileSync(path.join(dir, name)));
+    if (!globalThis.WaffleSourceFile) require(require("./app-source-paths.cjs").appFile("source-file.js"));
+    const sha = globalThis.WaffleSourceFile.sha256, read = name => new Uint8Array(fs.readFileSync(path.join(dir, name)));
     const latin1 = b => { let s = ""; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return s; };
     for (const f of ref.source.files) if (sha(read(f.name)) !== f.sha256) throw Error(f.name + " in the fetched cache is not the release file");
     const again = {drc: drc(latin1(read("Design Rules Check.html"))), erc: erc(latin1(read("Electrical Rules Check.html"))), bom: bom(read("Bill of Materials.xlsx"))};

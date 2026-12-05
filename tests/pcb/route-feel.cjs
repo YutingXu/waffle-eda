@@ -1,14 +1,14 @@
 "use strict";
-// Routing feel (app/pcb/route-feel.js): snapping with hysteresis, pad entry, the 45° ray, the Space key
+// Routing feel (app/packages/pcb-routing/route-feel.js): snapping with hysteresis, pad entry, the 45° ray, the Space key
 // policy, shove interpolation and release, glossing after commit, reduced motion.
 const assert = require("node:assert/strict");
 let T = 0;
 globalThis.performance = {now: () => T};
 let motion = null;   // data-motion on <html>
 globalThis.document = {documentElement: {getAttribute: k => k === "data-motion" ? motion : null}, getElementById: () => null};
-require("../../app/core/model.js");
-require("../../app/pcb/route-feel.js");
-const F = globalThis.AtriumRouteFeel, A = globalThis.Atrium;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/pcb-routing/route-feel.js");
+const F = globalThis.WaffleRouteFeel, A = globalThis.Waffle;
 let failed = 0;
 const test = (name, run) => { try { run(); console.log("PASS " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n  " + (e && e.message || e)); } };
 const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
@@ -26,11 +26,11 @@ const board = {kind: "pcb", grid: .25, items: [
   {id: "v1", kind: "via", x: 10, y: 10, diameter: .6, drill: .3},
   {id: "t1", kind: "track", layer: "Top", width: .25, points: [[0, 0], [4, 0]]}]};
 let scale = 10, prefs = {};
-globalThis.AtriumPrefs = {get: k => prefs[k]};
-globalThis.AtriumNavHost = {doc: () => board, defs: () => new Map(), revision: () => 1, units: () => "mm",
+globalThis.WafflePrefs = {get: k => prefs[k]};
+globalThis.WaffleNavHost = {doc: () => board, defs: () => new Map(), revision: () => 1, units: () => "mm",
   view: () => ({scale: () => scale, query: (d) => d.items})};
 // The object snap of pcb-edit.js: the nearest via, pad centre or track vertex within the radius.
-globalThis.AtriumPCBEdit = {snapPrefs: {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true},
+globalThis.WafflePCBEdit = {snapPrefs: {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true},
   objectSnap(d, defs, p, o) {
     let best = null, d2 = o.radius * o.radius;
     const consider = (q, kind, id) => { const e = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2; if (e < d2) { d2 = e; best = {point: q, kind, id}; } };
@@ -74,10 +74,10 @@ test("object snap is sticky up to 1.6x the radius and labels track ends", () => 
   const rel = F.snap([11.4, 10]); assert.ok(!nearPt(rel, [10, 10]), "released past 1.28 mm: " + rel + " " + JSON.stringify(F.debug().snap));
   F.snap([4.5, .3]); assert.equal(F.debug().snap.kind, "track-end");
   // Object snap off (Shift+E): grid only, but a pad still takes the head.
-  AtriumPCBEdit.snapPrefs.objects = false;
+  WafflePCBEdit.snapPrefs.objects = false;
   assert.deepEqual(F.snap([10.7, 10]), [10.75, 10]);
   assert.deepEqual(F.snap([5.8, 5.1]), [5, 5]);
-  AtriumPCBEdit.snapPrefs.objects = true;
+  WafflePCBEdit.snapPrefs.objects = true;
 });
 
 test("45° ray from the last anchor", () => {
@@ -176,8 +176,8 @@ test("motion levels: reduced keeps fades, off keeps nothing", () => {
 });
 
 // ---------------------------------------------------------------- router layer changes
-require("../../app/pcb/router.js");
-const RT = globalThis.AtriumRouter;
+require("../../app/packages/pcb-routing/router.js");
+const RT = globalThis.WaffleRouter;
 const layerBoard = (extra = []) => ({kind: "pcb", items: [...extra], outline: [[-5, -5], [30, -5], [30, 10], [-5, 10]],
   layers: ["Top", "Bottom"], stackup: {layers: [{name: "Top", type: "signal"}, {name: "Bottom", type: "signal"}]}});
 
@@ -213,7 +213,7 @@ test("never two vias of a route within a via diameter", () => {
 });
 
 test("padLayer does not double-flip Bottom SMD pads, blind vias filter by layer, standalone pads work in start()", () => {
-  const prevHost = globalThis.AtriumNavHost;
+  const prevHost = globalThis.WaffleNavHost;
   const defs = new Map([["fp", {id: "fp", footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Bottom"}]}}]]);
   const b2 = {kind: "pcb", grid: .25, items: [
     {id: "u1", kind: "part", def: "fp", ref: "U1", x: 2.13, y: 2.13, angle: 0, layer: "Bottom", pinNets: {1: "NET1"}},
@@ -221,7 +221,7 @@ test("padLayer does not double-flip Bottom SMD pads, blind vias filter by layer,
     {id: "sp", kind: "pad", x: 14, y: 2, w: 2, h: 2, layer: "Top", net: "STANDALONE"}
   ]};
   let liveLayer = "Bottom";
-  globalThis.AtriumNavHost = {
+  globalThis.WaffleNavHost = {
     doc: () => b2, defs: () => defs, revision: () => 2, units: () => "mm",
     view: () => ({scale: () => 10, query: () => b2.items, hit: () => null}),
     liveRoute: () => ({net: "NET1", preview: {layer: liveLayer}}),
@@ -249,12 +249,12 @@ test("padLayer does not double-flip Bottom SMD pads, blind vias filter by layer,
     assert.equal(st.net, "STANDALONE");
     assert.deepEqual(st.point, [14, 2]);
   } finally {
-    globalThis.AtriumNavHost = prevHost;
+    globalThis.WaffleNavHost = prevHost;
   }
 });
 
 test("pairDeclared memoises within a revision and updates immediately when revision changes", () => {
-  const prevHost = globalThis.AtriumNavHost, prevDoc = globalThis.document, prevRules = globalThis.AtriumRules;
+  const prevHost = globalThis.WaffleNavHost, prevDoc = globalThis.document, prevRules = globalThis.WaffleRules;
   let rev = 1, calls = 0, declared = [];
   const offerBtn = {id: "route-pair-offer", hidden: true, textContent: "", title: "", setAttribute() {}, after() {}};
   const d = {kind: "pcb", items: []};
@@ -262,10 +262,10 @@ test("pairDeclared memoises within a revision and updates immediately when revis
     getElementById: id => id === "route-pair-offer" ? offerBtn : null,
     documentElement: {getAttribute: () => "off"}
   };
-  globalThis.AtriumRules = {
+  globalThis.WaffleRules = {
     diffPairs: () => { calls++; return declared; }
   };
-  globalThis.AtriumNavHost = {
+  globalThis.WaffleNavHost = {
     doc: () => d, project: () => null, revision: () => rev, defs: () => new Map(),
     view: () => ({scale: () => 10}), redraw: () => {}
   };
@@ -287,10 +287,150 @@ test("pairDeclared memoises within a revision and updates immediately when revis
     assert.equal(calls, 3, "diffPairs re-evaluated after undo revision bump");
     assert.equal(offerBtn.hidden, false, "declare offer shown again after undo");
   } finally {
-    globalThis.AtriumNavHost = prevHost;
+    globalThis.WaffleNavHost = prevHost;
     globalThis.document = prevDoc;
-    globalThis.AtriumRules = prevRules;
+    globalThis.WaffleRules = prevRules;
   }
+});
+
+test("mid-segment same-net track snap for T-junctions; rotated pad bounds in start(); routeOptions prefs", () => {
+  // While routing net SIG on Top, mid-segment of same-net track snaps; endpoints/vias still win near ends.
+  const tBoard = {kind: "pcb", grid: .25, items: [
+    {id: "tSig", kind: "track", layer: "Top", width: .25, net: "SIG", points: [[0, 10], [10, 10]]},
+    {id: "tOther", kind: "track", layer: "Top", width: .25, net: "OTHER", points: [[0, 12], [10, 12]]}
+  ]};
+  const savedDoc = globalThis.WaffleNavHost.doc, savedLive = globalThis.WaffleNavHost.liveRoute;
+  globalThis.WaffleNavHost.doc = () => tBoard;
+  globalThis.WaffleNavHost.liveRoute = () => ({net: "SIG", preview: {layer: "Top"}});
+  try {
+    F.frame({preview: [{points: [[5, 5], [5, 9]], width: .25, layer: "Top", head: true}], vias: [], pushed: [], hidden: [], corner: "45", layer: "Top"}, true);
+    const hit = F.snap([5.13, 10.2]);
+    assert.ok(nearPt(hit, [5.13, 10]), "snapped onto mid-segment of same-net track: " + hit);
+    assert.equal(F.debug().snap.kind, "track");
+    const endWin = F.snap([.3, 10.1]);
+    assert.deepEqual(endWin, [0, 10], "track end still wins within radius");
+    const missOther = F.snap([5.13, 12.2]);
+    assert.notDeepEqual(missOther, [5.13, 12], "does not snap onto other-net track mid-segment");
+  } finally {
+    F.frame(null, false);
+    globalThis.WaffleNavHost.doc = savedDoc;
+    globalThis.WaffleNavHost.liveRoute = savedLive;
+  }
+
+  // start() uses exact rotated rectangular pad bounds (not bounding circle).
+  globalThis.Waffle.pins = (part, def) => def.footprint.pads.map(pd => ({...pd, at: [part.x + pd.x, part.y + pd.y]}));
+  globalThis.WaffleCanvas = {canContact: () => true};
+  try {
+    const defs = new Map([["fp", {footprint: {pads: [{number: "1", x: 0, y: 0, w: 2, h: .4, angle: 0}]}}]]);
+    const pBoard = {kind: "pcb", items: [{id: "U1", kind: "part", def: "fp", x: 5, y: 5, angle: 0, pinNets: {1: "SIG"}}]};
+    const mockC = {
+      netAt: () => ({hit: false}),
+      opts: {},
+      doc: pBoard,
+      defs,
+      view: {query: () => pBoard.items, hit: () => null}
+    };
+    // (5, 5.6) is inside radius 1.0 of a 2x0.4 pad, but outside its 0.2 half-height!
+    mockC.pointer = [5, 5.6];
+    assert.equal(F.start([5, 5.6], mockC).net, "", "outside narrow pad short side is not a hit");
+    mockC.pointer = [5.8, 5.1];
+    assert.equal(F.start([5.8, 5.1], mockC).net, "SIG", "inside pad long side hits and picks pad centre");
+  } finally {
+    delete globalThis.WaffleCanvas;
+  }
+
+  // routeOptions reads conflictMode, glossEffort, and pushVias.
+  prefs["routing.conflictMode"] = "hug";
+  prefs["routing.glossEffort"] = "off";
+  prefs["routing.pushVias"] = false;
+  const opts = F.routeOptions("45", "walkaround");
+  assert.equal(opts.mode, "hug");
+  assert.equal(opts.glossEffort, "off");
+  assert.equal(opts.pushVias, false);
+  delete prefs["routing.conflictMode"];
+  delete prefs["routing.glossEffort"];
+  delete prefs["routing.pushVias"];
+});
+
+test("Ctrl+Shift+G cycles the gloss effort of the route in progress and the preference", () => {
+  globalThis.WafflePrefs.set = (k, v) => { prefs[k] = v; };
+  try {
+    const items = [{id: "a", kind: "pad", x: 0, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "SIG"}];
+    const s = RT.begin({kind: "pcb", items}, new Map(), {net: "SIG", layer: "Top", start: [0, 0], interactive: true, width: .25});
+    assert.equal(F.glossKey(s), "Gloss on finish: Strong");
+    assert.equal(prefs["routing.glossEffort"], "strong");
+    // The route commits with the cycled effort: strong straightens the clicked jog.
+    s.move([5, 0]); s.click(); s.move([9, 4]); s.click(); s.move([10, 4]); s.click();
+    assert.equal(s.commit().add[0].points.length, 3);
+    assert.equal(F.glossKey(s), "Gloss on finish: Off");
+    // Without a session (or in a pair session) the preference cycles: off -> weak.
+    assert.equal(F.glossKey(null), "Gloss on finish: Weak (keep clicks)");
+    assert.equal(prefs["routing.glossEffort"], "weak");
+  } finally { delete globalThis.WafflePrefs.set; delete prefs["routing.glossEffort"]; }
+});
+
+test("Gloss Selected and Retrace Selected: one undo step, counts, pair tracks left to the pair commands", () => {
+  require("../../app/packages/pcb-routing/diffpair.js");
+  const doc = {kind: "pcb", rules: {defaults: {trackWidth: .6, clearance: .2}}, items: [
+    {id: "w", kind: "track", points: [[0, 5], [2, 5], [2, 6], [4, 6], [4, 5], [8, 5]], width: .25, layer: "Top", net: "Y"},
+    {id: "t", kind: "track", points: [[0, 0], [10, 0]], width: .15, layer: "Top", net: "S"},
+    {id: "n", kind: "track", points: [[0, 2], [1.5, .5], [8.5, .5], [10, 2]], width: .15, layer: "Top", net: "A"},
+    {id: "p", kind: "track", points: [[0, -3], [10, -3]], width: .15, layer: "Top", net: "CLK_P"},
+    {id: "q", kind: "track", points: [[0, -3.6], [10, -3.6]], width: .15, layer: "Top", net: "CLK_N"}]};
+  let sel = [], edits = 0, text = "", mode;
+  const host = {doc: () => doc, defs: () => new Map(), selection: () => sel, project: () => null, revision: () => 0,
+    info: t => { text = t; }, edit: fn => { edits++; fn(); return true; }};
+  const run = (action, ids) => { sel = ids; edits = 0; F.editTracks(action, host, {mode: () => mode}); return text; };
+  try {
+    // Weak (the default) keeps the deliberate wiggle; strong straightens it. Off has nothing to do.
+    assert.equal(run("route-gloss", ["w", "p"]), "Nothing to gloss · 1 pair track left to Smooth Pair Transitions");
+    assert.equal(edits, 0);
+    prefs["routing.glossEffort"] = "off";
+    assert.match(run("route-gloss", ["w"]), /^Gloss on finish is Off/);
+    prefs["routing.glossEffort"] = "strong";
+    assert.equal(run("route-gloss", ["w"]), "Glossed 1 track");
+    assert.equal(edits, 1);
+    assert.deepEqual(doc.items[0].points, [[0, 5], [8, 5]]);
+    assert.match(run("route-gloss", ["p", "q"]), /^Differential pair tracks: use Route › Differential Pairs › Smooth Pair Transitions/);
+    // Retrace at the rule's 0.6 mm: walkaround (the last mode) goes round the neighbour; the push preference shoves it.
+    mode = "walkaround";
+    assert.equal(run("route-retrace", ["t"]), "Retraced 1 track");
+    assert.equal(doc.items[1].width, .6);
+    assert.equal(doc.items[2].points[1][1], .5, "the neighbour stays put");
+    doc.items[1].points = [[0, 0], [10, 0]];
+    prefs["routing.conflictMode"] = "push";
+    assert.equal(run("route-retrace", ["t", "q"]), "Retraced 1 track · pushed 1 · 1 pair track left to Retrace Differential Pair");
+    assert.equal(edits, 1);
+    assert.deepEqual(doc.items[1].points, [[0, 0], [10, 0]]);
+    assert.ok(doc.items[2].points[1][1] > .5, "the neighbour was pushed");
+  } finally { delete prefs["routing.glossEffort"]; delete prefs["routing.conflictMode"]; }
+});
+
+test("track commands honour the push-vias preference and report nothing when the edit is refused", () => {
+  const mk = () => ({kind: "pcb", rules: {defaults: {trackWidth: .6, clearance: .2}}, outline: [[-2, -5], [12, -5], [12, 5], [-2, 5]], items: [
+    {id: "t", kind: "track", points: [[0, 0], [10, 0]], width: .15, layer: "Top", net: "S"},
+    {id: "w", kind: "track", points: [[0, 3], [2, 3], [2, 4], [4, 4], [4, 3], [8, 3]], width: .25, layer: "Top", net: "Y"},
+    {id: "q", kind: "via", x: 5, y: .65, diameter: .6, drill: .3, layer: "Multi", net: "Q"}]});
+  let doc = mk(), text = "", allow = true;
+  const host = {doc: () => doc, defs: () => new Map(), selection: () => ["t"], project: () => null, revision: () => 0, units: () => "mm",
+    info: t => { text = t; }, edit: fn => { if (!allow) { text = "This revision is released and read-only."; return false; } fn(); return true; }};
+  prefs["routing.conflictMode"] = "push"; prefs["routing.pushVias"] = false;
+  try {
+    F.editTracks("route-retrace", host, {});
+    assert.deepEqual([doc.items[2].x, doc.items[2].y], [5, .65], "the via stays put: " + text);
+    assert.equal(doc.items[0].width, .6, "the track walked round it instead");
+    delete prefs["routing.pushVias"];
+    doc = mk(); F.editTracks("route-retrace", host, {});
+    assert.ok(doc.items[2].y > .65, "with the default the via is pushed");
+    // A refused edit (released revision) leaves the guard's notice, not a count.
+    allow = false; prefs["routing.glossEffort"] = "strong";
+    for (const [action, sel] of [["route-retrace", ["t"]], ["route-gloss", ["w"]]]) {
+      doc = mk(); host.selection = () => sel;
+      F.editTracks(action, host, {len: v => v + " mm", transition: () => "mitered"});
+      assert.equal(text, "This revision is released and read-only.", action);
+      assert.deepEqual(doc, mk(), action + " leaves the board unchanged");
+    }
+  } finally { delete prefs["routing.conflictMode"]; delete prefs["routing.pushVias"]; delete prefs["routing.glossEffort"]; }
 });
 
 if (failed) { if (typeof process !== "undefined") process.exitCode = 1; throw Error(failed + " route-feel test(s) failed"); }

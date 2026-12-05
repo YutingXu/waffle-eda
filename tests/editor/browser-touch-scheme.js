@@ -12,52 +12,52 @@ const N = 40, PITCH = [2.3, 1.72];
 
 async function setup(page) {
   await page.evaluate(async ([n]) => {
-    await AtriumLazy.need(["AtriumCamera", "AtriumCanvasInput", "AtriumContextMenu"]);
+    await WaffleLazy.need(["WaffleCamera", "WaffleCanvasInput", "WaffleContextMenu"]);
     // The demo project keeps its part library; its board becomes the dense benchmark layout.
-    const h = AtriumNavHost, p = structuredClone(h.project()), {d} = makeAtriumBenchmarkBoard(n);
+    const h = WaffleNavHost, p = structuredClone(h.project()), {d} = makeWaffleBenchmarkBoard(n);
     p.documents[p.documents.findIndex(doc => doc.kind === "pcb")] = {...p.documents.find(doc => doc.kind === "pcb"), items:d.items, outline:d.outline};
     const board = p.documents.find(doc => doc.kind === "pcb");
     await h.replaceProject(p, {force:true, dirty:false}); h.selectDocument(board.id); h.setTool("select"); h.select([]);
-    AtriumCamera.setPref("camera.animate", false); AtriumCamera.setPref("camera.momentum", false);
+    WaffleCamera.setPref("camera.animate", false); WaffleCamera.setPref("camera.momentum", false);
     // The board's right edge sits inside the canvas: blank space to its right, dense copper everywhere else.
     const c = h.canvas(), v = h.view();
-    AtriumCamera.takeCamera(v);
+    WaffleCamera.takeCamera(v);
     v.restoreCamera({...v.camera(), scale:9, cx:n*2.3 - c.clientWidth/9*.3, cy:n*1.72/2, rotation:0}); h.redraw();
     // Warm the undo store so the gesture status line can name the step.
-    await AtriumLazy.need("AtriumUndoStore");
+    await WaffleLazy.need("WaffleUndoStore");
   }, [N]);
   await finishLiveCheck(page);
 }
 
 // A completed online publication includes the optional open-track findings in this fixture.
 async function finishLiveCheck(page) {
-  await page.evaluate(() => AtriumLazy.need(["AtriumDRCView", "AtriumDRCMarkers", "AtriumInsightsUI"]));
+  await page.evaluate(() => WaffleLazy.need(["WaffleDRCView", "WaffleDRCMarkers", "WaffleInsightsUI"]));
   await page.waitForFunction(() => {
-    const report = AtriumDRCView.check();
+    const report = WaffleDRCView.check();
     return report && report.mode !== "partial" &&
-      AtriumDRCView.violations(AtriumNavHost.currentId()).some(v => v.type === "netAntennae");
+      WaffleDRCView.violations(WaffleNavHost.currentId()).some(v => v.type === "netAntennae");
   });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
 // In-page: screen targets on the dense board.
 function targets([n, stackOnly]) {
-  const h = AtriumNavHost, c = h.canvas(), v = h.view(), r = c.getBoundingClientRect();
+  const h = WaffleNavHost, c = h.canvas(), v = h.view(), r = c.getBoundingClientRect();
   const client = w => { const s = v.worldToScreen(w); return [r.left + s[0], r.top + s[1]]; };
   const inside = ([x, y]) => x > r.left + 80 && y > r.top + 80 && x < r.right - 80 && y < r.bottom - 80;
   const hitAt = at => h.hit(c, at[0], at[1])?.item || null;
   const all = at => h.hit(c, at[0], at[1], true) || [];
   let stack = null;
   const parts = [], pane = h.panes().find(p => p.canvas === c), board = h.doc();
-  const badges = AtriumChecksCross.projected(h, board);
+  const badges = WaffleChecksCross.projected(h, board);
   // A finding glyph has its own action. Test copper selection where the real pickers leave it to copper.
-  const clear = ([x, y]) => !AtriumDRCView.groupAt(pane, x, y) && !AtriumInsightsUI.markerAt(pane, x, y) &&
-    !AtriumProblemMarks.badgeUnder(pane, badges, board.kind, x - r.left, y - r.top);
+  const clear = ([x, y]) => !WaffleDRCView.groupAt(pane, x, y) && !WaffleInsightsUI.markerAt(pane, x, y) &&
+    !WaffleProblemMarks.badgeUnder(pane, badges, board.kind, x - r.left, y - r.top);
   // Points where the topmost object is a part (its pads and the copper around it win elsewhere).
   for (const item of stackOnly ? [] : board.items) {
     if (item.kind !== "part" || parts.length >= 12) continue;
     let part = null;
-    const box = AtriumNavCommon.itemBox(h.doc(), h.defs(), item), a = client([box[0], box[1]]), b = client([box[2], box[3]]);
+    const box = WaffleNavCommon.itemBox(h.doc(), h.defs(), item), a = client([box[0], box[1]]), b = client([box[2], box[3]]);
     for (let y = Math.ceil(Math.min(a[1], b[1])); y <= Math.max(a[1], b[1]) && !part; y += 2)
       for (let x = Math.ceil(Math.min(a[0], b[0])); x <= Math.max(a[0], b[0]) && !part; x += 2)
         if (inside([x, y]) && clear([x, y]) && hitAt([x, y])?.id === item.id) part = {id:item.id, at:[x, y]};
@@ -79,16 +79,16 @@ function targets([n, stackOnly]) {
 }
 
 const state = page => page.evaluate(() => {
-  const h = AtriumNavHost;
+  const h = WaffleNavHost;
   return {camera:h.view().camera(), selection:h.selection(), drag:h.drag()?.kind || null, tool:h.tool(),
     count:h.doc().items.length, status:document.getElementById("status").textContent};
 });
-const item = (page, id) => page.evaluate(id => JSON.stringify(AtriumNavHost.doc().items.find(i => i.id === id)), id);
+const item = (page, id) => page.evaluate(id => JSON.stringify(WaffleNavHost.doc().items.find(i => i.id === id)), id);
 const menuOpen = page => page.evaluate(() => {
   const m = document.querySelector('.nav-menu[role=menu],.ctx-menu[role=menu]');
   if (!m) return null; const b = m.getBoundingClientRect(); return {x:b.left, y:b.top, w:b.width, h:b.height};
 });
-const closeMenu = page => page.evaluate(() => AtriumContextMenu.close(false));
+const closeMenu = page => page.evaluate(() => WaffleContextMenu.close(false));
 const sameCamera = (a, b) => Math.abs(a.cx - b.cx) < 1e-9 && Math.abs(a.cy - b.cy) < 1e-9 && Math.abs(a.scale - b.scale) < 1e-9;
 
 async function checkScheme(page, label) {
@@ -117,7 +117,7 @@ async function checkScheme(page, label) {
     const picked = (await state(page)).selection;
     if (picked.length === 1 && picked[0] === p.id) { t.part = p; break; }
   }
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   await page.mouse.move(5, 5);
   assert.ok(t.density > .6, `${label}: the fixture is dense (${(t.density*100).toFixed(0)}% of the board hits an object)`);
   assert.ok(t.part && t.stack && t.blankEmpty, `${label}: a part, a stack of objects and blank space are on screen`);
@@ -133,7 +133,7 @@ async function checkScheme(page, label) {
   assert.equal(await item(page, t.part.id), original, `${label}: a one-finger drag over an unselected part does not move it`);
   assert.ok(Math.abs((before.camera.cx - after.camera.cx)*after.camera.scale - 56) < 1.5, `${label}: a one-finger drag over a part pans`);
   assert.deepEqual(after.selection, [], `${label}: panning selects nothing`);
-  await page.evaluate(cam => { AtriumNavHost.view().restoreCamera(cam); AtriumNavHost.redraw(); }, before.camera);
+  await page.evaluate(cam => { WaffleNavHost.view().restoreCamera(cam); WaffleNavHost.redraw(); }, before.camera);
 
   // Tap selects what is under the finger; tap empty space clears the selection.
   await tap(t.part.at);
@@ -162,10 +162,10 @@ async function checkScheme(page, label) {
   assert.equal(await item(page, t.part.id), moved, `${label}: a three-finger tap redoes the move`);
   assert.match(after.status, /^Redo: \S/, `${label}: the status line names the redone step (${after.status})`);
   await page.clock.resume();
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
 
   // Tap a selected object again: cycle to the next object under the finger.
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   await finishLiveCheck(page);
   t.stack = await page.evaluate(targets, [N, true]);
   assert.ok(t.stack, `${label}: a marker-free copper stack is available after the history operations`);
@@ -182,7 +182,7 @@ async function checkScheme(page, label) {
   assert.deepEqual((await state(page)).selection, [t.stack.ids[0]], `${label}: cycling wraps back to the topmost object`);
 
   // Long press then drag picks up an unselected part and moves it in one gesture, with a lift cue.
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   before = await state(page);
   await hold(t.part.at);
   const cue = await page.evaluate(() => {
@@ -199,11 +199,11 @@ async function checkScheme(page, label) {
   assert.notEqual(await item(page, t.part.id), original, `${label}: long press then drag moves an unselected part`);
   assert.deepEqual(after.selection, [t.part.id], `${label}: the picked-up part is selected`);
   assert.ok(sameCamera(after.camera, before.camera), `${label}: a pick-up does not pan`);
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.equal(await item(page, t.part.id), original, `${label}: one Undo restores the picked-up part`);
 
   // Long press on empty space then drag draws a selection box.
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   before = await state(page);
   await hold(t.blank);
   assert.equal(await page.evaluate(() => document.querySelector(".touch-lift")?.dataset.kind), "marquee", `${label}: the empty-space hold shows the marquee origin`);
@@ -217,7 +217,7 @@ async function checkScheme(page, label) {
   assert.ok(sameCamera(after.camera, before.camera), `${label}: box selection does not pan`);
 
   // Long press and release without moving: the context menu at the finger.
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   await hold(t.part.at); await touch("touchEnd", []);
   await page.waitForFunction(() => !!document.querySelector('.nav-menu[role=menu],.ctx-menu[role=menu]'));
   const menu = await menuOpen(page);
@@ -227,7 +227,7 @@ async function checkScheme(page, label) {
   await closeMenu(page);
 
   // Two fingers pinch-zoom and pan, never select or move.
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   before = await state(page);
   const [mx, my] = t.part.at;
   await touch("touchStart", [[1, mx - 40, my], [2, mx + 40, my]]);
@@ -237,10 +237,10 @@ async function checkScheme(page, label) {
   assert.ok(Math.abs(after.camera.scale/before.camera.scale - 2) < .02, `${label}: spreading two fingers over a part zooms 2x`);
   assert.deepEqual(after.selection, [], `${label}: two fingers select nothing`);
   assert.equal(await item(page, t.part.id), original, `${label}: two fingers move nothing`);
-  await page.evaluate(cam => { AtriumNavHost.view().restoreCamera(cam); AtriumNavHost.redraw(); }, before.camera);
+  await page.evaluate(cam => { WaffleNavHost.view().restoreCamera(cam); WaffleNavHost.redraw(); }, before.camera);
 
   // An active tool: one finger places, two fingers still navigate.
-  await page.evaluate(() => AtriumNavHost.setTool("via"));
+  await page.evaluate(() => WaffleNavHost.setTool("via"));
   before = await state(page);
   await tap(t.part.at);
   after = await state(page);
@@ -252,12 +252,12 @@ async function checkScheme(page, label) {
   const pinched = await state(page);
   assert.ok(Math.abs(pinched.camera.scale/before.camera.scale - 2) < .02 && pinched.count === after.count && pinched.tool === "via",
     `${label}: two fingers zoom with the tool armed and place nothing`);
-  await page.evaluate(cam => { const h = AtriumNavHost; h.view().restoreCamera(cam); h.redraw(); h.act("undo"); h.setTool("select"); }, before.camera);
+  await page.evaluate(cam => { const h = WaffleNavHost; h.view().restoreCamera(cam); h.redraw(); h.act("undo"); h.setTool("select"); }, before.camera);
 
   // A stylus is a mouse: a drag on an object moves it, a drag on empty space draws a box.
   const pen = async (type, at) => cdp.send("Input.dispatchMouseEvent", {type, x:at[0], y:at[1], button:"left",
     buttons:type === "mouseReleased" ? 0 : 1, clickCount:1, pointerType:"pen", force:.6});
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   before = await state(page);
   await pen("mousePressed", t.part.at);
   for (let i = 1; i <= 6; i++) await pen("mouseMoved", [t.part.at[0] + i*7, t.part.at[1] + i*4]);
@@ -265,7 +265,7 @@ async function checkScheme(page, label) {
   after = await state(page);
   assert.notEqual(await item(page, t.part.id), original, `${label}: a pen drag moves an unselected part`);
   assert.ok(sameCamera(after.camera, before.camera), `${label}: a pen drag does not pan`);
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   await pen("mousePressed", t.blank);
   for (let i = 1; i <= 4; i++) await pen("mouseMoved", [t.blank[0] - i*10, t.blank[1] - i*6]);
   const penBox = await state(page);
@@ -273,10 +273,10 @@ async function checkScheme(page, label) {
   assert.equal(penBox.drag, "box", `${label}: a pen drag on empty space draws a selection box`);
 
   // Hover-only UI never comes from touch: WebKit's mouse echo where a finger lifts shows no card.
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   await page.mouse.move(5, 5); await page.clock.runFor(800);
   await tap(t.part.at);
-  await page.evaluate(([x, y]) => AtriumNavHost.canvas().dispatchEvent(new PointerEvent("pointermove",
+  await page.evaluate(([x, y]) => WaffleNavHost.canvas().dispatchEvent(new PointerEvent("pointermove",
     {bubbles:true, cancelable:true, pointerType:"mouse", pointerId:1, clientX:x, clientY:y, buttons:0})), t.part.at);
   await page.clock.runFor(450);
   assert.equal(await page.evaluate(() => !!document.querySelector(".is-card:not([hidden])")), false, `${label}: a touch shows no hover card`);
@@ -287,15 +287,15 @@ async function checkScheme(page, label) {
   await page.mouse.move(5, 5);
 
   // An actual DRC glyph over copper keeps its own touch action and opens the violation inspector.
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   await finishLiveCheck(page);
   const marker = await page.evaluate(() => {
-    const h = AtriumNavHost, pane = h.panes().find(p => p.active), r = pane.canvas.getBoundingClientRect();
-    for (const v of AtriumDRCView.violations(h.currentId())) {
+    const h = WaffleNavHost, pane = h.panes().find(p => p.active), r = pane.canvas.getBoundingClientRect();
+    for (const v of WaffleDRCView.violations(h.currentId())) {
       if (v.type !== "netAntennae" || !v.at) continue;
       const [x, y] = pane.view.worldToScreen(v.at);
       if (x < 80 || x > r.width - 80 || y < 80 || y > r.height - 80) continue;
-      const at = [x + r.left, y + r.top], hit = AtriumDRCView.groupAt(pane, ...at);
+      const at = [x + r.left, y + r.top], hit = WaffleDRCView.groupAt(pane, ...at);
       if (hit?.v === v && h.hit(pane.canvas, ...at)?.item) return {at, id: v.id, type: v.type};
     }
     return null;
@@ -303,11 +303,11 @@ async function checkScheme(page, label) {
   assert.ok(marker, `${label}: a visible native open-track marker lands over copper`);
   await tap(marker.at);
   await page.waitForFunction(({id, type}) => {
-    const v = globalThis.AtriumDRCInspector?.current?.();
+    const v = globalThis.WaffleDRCInspector?.current?.();
     return v?.id === id && v.type === type;
   }, marker);
   assert.deepEqual((await state(page)).selection, [], `${label}: tapping the actual marker opens its action without selecting underlying copper`);
-  await page.evaluate(() => AtriumDRCInspector.close({reason: "canvas"}));
+  await page.evaluate(() => WaffleDRCInspector.close({reason: "canvas"}));
   await cdp.detach();
 }
 
@@ -315,12 +315,12 @@ async function checkScheme(page, label) {
 async function checkOwnerOutline(page, label) {
   // Part text picking (sch-fields.js) is an idle prefetch, or loads on the first move over a sheet; the
   // synchronous sweep below cannot wait for it, so it is loaded first (under load the idle may not have come).
-  await page.evaluate(() => AtriumLazy.need(["AtriumCamera", "AtriumCanvasInput", "AtriumSchFields"]).then(() => true));
-  await page.evaluate(() => { const h = AtriumNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
+  await page.evaluate(() => WaffleLazy.need(["WaffleCamera", "WaffleCanvasInput", "WaffleSchFields"]).then(() => true));
+  await page.evaluate(() => { const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
     h.setTool("select"); h.select([]); h.act("fit"); });
-  await page.waitForFunction(() => AtriumNavHost.doc().kind === "schematic" && !globalThis.AtriumMotion?.active());
+  await page.waitForFunction(() => WaffleNavHost.doc().kind === "schematic" && !globalThis.WaffleMotion?.active());
   const spot = await page.evaluate(() => {
-    const h = AtriumNavHost, c = h.canvas(), r = c.getBoundingClientRect();
+    const h = WaffleNavHost, c = h.canvas(), r = c.getBoundingClientRect();
     const send = (x, y) => c.dispatchEvent(new PointerEvent("pointermove", {bubbles:true, pointerType:"mouse", pointerId:1, clientX:x, clientY:y, buttons:0}));
     for (let y = r.top + 40; y < r.bottom - 40; y += 4) for (let x = r.left + 40; x < r.right - 40; x += 4) {
       send(x, y); if (h.fieldFocus()?.mode === "hover") { send(r.left + 2, r.top + 2); return [x, y]; }
@@ -334,9 +334,9 @@ async function checkOwnerOutline(page, label) {
   });
   await page.touchscreen.tap(...spot);
   await page.waitForFunction(() => window.__waffleInputTrace === null);
-  await page.evaluate(([x, y]) => AtriumNavHost.canvas().dispatchEvent(new PointerEvent("pointermove",
+  await page.evaluate(([x, y]) => WaffleNavHost.canvas().dispatchEvent(new PointerEvent("pointermove",
     {bubbles:true, pointerType:"mouse", pointerId:1, clientX:x, clientY:y, buttons:0})), spot);
-  assert.notEqual(await page.evaluate(() => AtriumNavHost.fieldFocus()?.mode), "hover", `${label}: touch shows no owner outline`);
+  assert.notEqual(await page.evaluate(() => WaffleNavHost.fieldFocus()?.mode), "hover", `${label}: touch shows no owner outline`);
 }
 
 // Touch never leaves a sticky :hover on canvas chrome. WebKit keeps :hover where a finger lifted (the
@@ -372,19 +372,18 @@ async function openDemo(page) {
   await page.clock.install();
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-  await page.waitForFunction(() => !!globalThis.AtriumNavHost && AtriumNavHost.doc().kind === "pcb");
+  await page.waitForFunction(() => !!globalThis.WaffleNavHost && WaffleNavHost.doc().kind === "pcb");
   await page.addScriptTag({path:path.join(__dirname, "../pcb/dense-board.js")});
 }
 
 module.exports = async function touchScheme(browser) {
-  for (const labs of [false, true]) for (const theme of ["light", "dark"]) {
-    const label = `${theme}${labs ? " with Labs" : ""}`;
+  for (const theme of ["light", "dark"]) {
+    const label = theme;
     const page = await browser.newPage({viewport:{width:1280, height:860}, hasTouch:true}), errors = [];
-    if (labs) await require("../fixtures/notebook-labs.cjs").profile(page);
     page.on("pageerror", error => errors.push(error.message));
     try {
       await openDemo(page);
-      await page.evaluate(theme => AtriumTheme.set({preset:theme, followSystem:false}, {persist:false}), theme);
+      await page.evaluate(theme => WaffleTheme.set({preset:theme, followSystem:false}, {persist:false}), theme);
       await checkOwnerOutline(page, label);
       await checkScheme(page, label);
       await checkStickyHover(page, label);
@@ -407,7 +406,7 @@ module.exports = async function touchScheme(browser) {
     assert.equal(cue, false, "reduced motion: the lift cue shows without a scale pulse");
     assert.equal(await page.locator(".touch-lift").count(),0,"cancelling a held touch removes the lift cue");
   } finally { await page.close(); }
-  console.log("PASS touch scheme on a dense board: pan anywhere unselected, tap select and cycle, drag the selection, hold to pick up or box-select, hold for the menu, pinch, two/three-finger undo/redo, tools, stylus, no touch hover, light/dark, Preview/Labs, reduced motion");
+  console.log("PASS touch scheme on a dense board: pan anywhere unselected, tap select and cycle, drag the selection, hold to pick up or box-select, hold for the menu, pinch, two/three-finger undo/redo, tools, stylus, no touch hover, light/dark, reduced motion");
 };
 
 if (require.main === module) {

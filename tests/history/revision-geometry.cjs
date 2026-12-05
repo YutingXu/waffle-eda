@@ -2,15 +2,15 @@
 
 const assert = require("node:assert/strict");
 const { loadDOM } = require("../integration/integration.cjs");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/history/revision-review.js");
-require("../../app/history/revision-geometry.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/review/revision-review.js");
+require("../../app/packages/review/revision-geometry.js");
 
 async function main() {
   const {parseHTML}=await loadDOM();
   globalThis.document=parseHTML("<html><body></body></html>").document;
-  const baseline=AtriumParts.example(),current=Atrium.clone(baseline);
+  const baseline=WaffleParts.example(),current=Waffle.clone(baseline);
   const [sheet,board]=current.documents;
   const item=(d,k)=>d.items.find(i=>i.kind===k);
   const track=item(board,"track"), wire=item(sheet,"wire"), via=item(board,"via"), pad=item(board,"pad");
@@ -23,10 +23,10 @@ async function main() {
   const removed=board.items.find(i=>i.ref==="J1");board.items=board.items.filter(i=>i!==removed);
   const added={id:"new-flat",kind:"wire",points:[[50,50],[50,50]]};
   sheet.items.push(added);
-  const report=AtriumRevisionReview.compare(baseline,current);
+  const report=WaffleRevisionReview.compare(baseline,current);
   const preview=id=>{
     const row=report.rows.find(r=>(r.next||r.previous).data.id===id);
-    assert.ok(row,id);return AtriumRevisionGeometry.preview(report,row);
+    assert.ok(row,id);return WaffleRevisionGeometry.preview(report,row);
   };
   const group=(fig,side)=>fig.querySelector('g[data-revision="'+side+'"]');
   const svg=fig=>fig.querySelector('svg[role="img"]');
@@ -49,7 +49,7 @@ async function main() {
   // Pin 1 SOT-23-5 is roundrect. Its corner and angle must follow parent placement.
   const firstPad=fpAfter.querySelector("rect");
   assert.ok(firstPad);
-  const padDef=defs.footprint.pads[0],at=Atrium.world([padDef.x,padDef.y],part);
+  const padDef=defs.footprint.pads[0],at=Waffle.world([padDef.x,padDef.y],part);
   assert.ok(Math.abs(Number(firstPad.getAttribute("x"))+padDef.w/2-at[0])<1e-8);
   assert.ok(Math.abs(Number(firstPad.getAttribute("y"))+padDef.h/2-at[1])<1e-8);
   assert.match(firstPad.getAttribute("transform"),/^rotate\(90 /);
@@ -59,19 +59,19 @@ async function main() {
   const deletion=preview(removed.id);assert.ok(group(deletion,"Before"));assert.equal(group(deletion,"After"),null);
   const addition=preview(added.id);assert.equal(group(addition,"Before"),null);assert.ok(group(addition,"After"));
   assert.ok(view(addition).every(Number.isFinite));assert.ok(view(addition)[2]>0&&view(addition)[3]>0);
-  const reversed=Atrium.clone(baseline);
+  const reversed=Waffle.clone(baseline);
   reversed.documents[1].items.find(i=>i.id===oldTrack.id).points.reverse();
-  const reversedReport=AtriumRevisionReview.compare(baseline,reversed);
-  assert.equal(AtriumRevisionGeometry.preview(reversedReport,reversedReport.rows[0]),null,"reversing identical copper has no visible overlay");
+  const reversedReport=WaffleRevisionReview.compare(baseline,reversed);
+  assert.equal(WaffleRevisionGeometry.preview(reversedReport,reversedReport.rows[0]),null,"reversing identical copper has no visible overlay");
   const outer=[[0,0],[10,0],[10,10],[0,10]];
   const contour=points=>points.map((a,i)=>({kind:"line",a,b:points[(i+1)%points.length]}));
-  const film=Atrium.clone(baseline);
+  const film=Waffle.clone(baseline);
   film.documents[1].items.push({kind:"graphic",id:"foil",layer:"Top",fill:true,points:outer,
-    regionShape:{version:1,contour:contour(outer),cutouts:[],sig:AtriumBoardShape.signature(outer)}});
-  const drilled=Atrium.clone(film);
+    regionShape:{version:1,contour:contour(outer),cutouts:[],sig:WaffleBoardShape.signature(outer)}});
+  const drilled=Waffle.clone(film);
   drilled.documents[1].items.at(-1).regionShape.cutouts=[contour([[2,2],[2,3],[3,3],[3,2]])];
-  const diff=AtriumRevisionReview.compare(film,drilled);
-  const overlay=AtriumRevisionGeometry.preview(diff,diff.rows.find(row=>row.next?.data.id==="foil"));
+  const diff=WaffleRevisionReview.compare(film,drilled);
+  const overlay=WaffleRevisionGeometry.preview(diff,diff.rows.find(row=>row.next?.data.id==="foil"));
   assert.ok(overlay,"a change confined to an interior hole must have a visible comparison");
   const cut=group(overlay,"After").querySelector('path[fill-rule="evenodd"]');
   assert.ok(cut);assert.equal(cut.getAttribute("d").split("M").length-1,2);

@@ -95,7 +95,7 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
     });
     await page.addInitScript(()=>{
       const call=(a,q)=>testArchiveHost(a,q),decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-      globalThis.AtriumHost={
+      globalThis.WaffleHost={
         open:async()=>{const p=await call("pick");return [p.folderProject?p:new File([decode(p.data)],p.name)];},
         chooseProjectFolder:q=>call("create",q),canConvertSibling:f=>f.name==="Sensor.kicad_pcb",
         bindImportSave:({file})=>file.name==="Sensor.kicad_pcb" ? "fixture-source" : null,
@@ -122,27 +122,27 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
       extracted=path.join(destination,"Instrument.waffle");picked="folder";
       const nextGrant=()=>"grant-"+grants.size;
       async function opened(grant) {
-        await page.waitForFunction(g=>globalThis.AtriumNavHost?.folderProject()?.grant===g && AtriumNavHost.doc().items.some(i=>i.id==="inspection"),grant);
+        await page.waitForFunction(g=>globalThis.WaffleNavHost?.folderProject()?.grant===g && WaffleNavHost.doc().items.some(i=>i.id==="inspection"),grant);
         return page.evaluate(async()=>{
-          const h=AtriumNavHost,folder=h.folderProject(),sheet=h.doc(),item=sheet.items.find(i=>i.id==="inspection");
+          const h=WaffleNavHost,folder=h.folderProject(),sheet=h.doc(),item=sheet.items.find(i=>i.id==="inspection");
           await folder.ensureImportReports();
           const {bytes}=await folder.readAsset({ownerId:sheet.id,assetRef:item.asset});
           const bitmap=await createImageBitmap(new Blob([bytes],{type:"image/png"})), canvas=document.createElement("canvas");
           canvas.width=bitmap.width;canvas.height=bitmap.height;const ctx=canvas.getContext("2d");ctx.drawImage(bitmap,0,0);bitmap.close();
-          return [canvas.width,canvas.height,...ctx.getImageData(0,0,1,1).data,AtriumImportReports.retained().length];
+          return [canvas.width,canvas.height,...ctx.getImageData(0,0,1,1).data,WaffleImportReports.retained().length];
         });
       }
       const exportedAngle=()=>page.evaluate(async()=>{
-        const h=AtriumNavHost, folder=h.folderProject(), board=folder.documents().find(row=>row.kind==="pcb");
+        const h=WaffleNavHost, folder=h.folderProject(), board=folder.documents().find(row=>row.kind==="pcb");
         await folder.ensureDocument(board.id);
-        const client=await AtriumLazy.need("AtriumTranslatorClient");
+        const client=await WaffleLazy.need("WaffleTranslatorClient");
         const result=await client.export("kicad",h.project(),{scope:"document",documentId:board.id});
         const pcb=result.files.find(file=>file.name.endsWith(".kicad_pcb"));
         return /\(at 2\.000003 3\.000007 ([^)]+)\)/.exec(pcb.text)?.[1];
       });
       const firstGrant=nextGrant();await action("open");
       assert.deepEqual(await opened(firstGrant),[2,2,20,62,92,255,1]);
-      const firstSave=commits;await page.evaluate(()=>AtriumNavHost.saveAll());assert.equal(commits,firstSave);unchanged(destination);
+      const firstSave=commits;await page.evaluate(()=>WaffleNavHost.saveAll());assert.equal(commits,firstSave);unchanged(destination);
       const count=exportCount;await action("save-project-zip");await page.waitForFunction(n=>globalThis.testArchiveCount>n,count);
       const offlineGrant=nextGrant();picked="zip";await action("open");
       await page.getByRole("button",{name:"Extract and open…",exact:true}).click();
@@ -152,8 +152,8 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
       await action("discard-import-data");
       const dialog=page.getByRole("dialog",{name:"Discard Import Data",exact:true});
       await dialog.getByRole("button",{name:"Discard selected import",exact:true}).click();
-      await page.waitForFunction(()=>AtriumNavHost.isDirty()&&AtriumImportReports.retained().length===0);
-      assert.equal(await page.evaluate(()=>AtriumNavHost.saveAll()),true);
+      await page.waitForFunction(()=>WaffleNavHost.isDirty()&&WaffleImportReports.retained().length===0);
+      assert.equal(await page.evaluate(()=>WaffleNavHost.saveAll()),true);
       const provenance=files.filter(name=>name.startsWith(".waffle/imports/"));
       assert.equal(provenance.length,2);
       for(const name of provenance)assert.equal(fs.existsSync(path.join(offline,name)),false);
@@ -161,19 +161,19 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
       const withoutBinding=fs.readFileSync(path.join(fixture,"Instrument.waffle"),"utf8").split("\n").filter(line=>!line||JSON.parse(line).kind!=="importIndex").join("\n");
       assert.equal(fs.readFileSync(extracted,"utf8"),withoutBinding);
       assert.equal(await exportedAngle(),"12.123456789");
-      await page.evaluate(()=>AtriumNavHost.act("undo"));
-      await page.waitForFunction(()=>AtriumNavHost.isDirty()&&AtriumImportReports.retained().length===1);
-      assert.equal(await page.evaluate(()=>AtriumNavHost.saveAll()),true);unchanged(offline);unchanged(destination);
+      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.waitForFunction(()=>WaffleNavHost.isDirty()&&WaffleImportReports.retained().length===1);
+      assert.equal(await page.evaluate(()=>WaffleNavHost.saveAll()),true);unchanged(offline);unchanged(destination);
       assert.equal(await exportedAngle(),"12.1234567894");
       assert.deepEqual(errors,[]);
       console.log("PASS physical folder open and clean Save, decoded RGBA, offline ZIP extraction, scoped Discard and Undo of source proof");
     }
     if(instrumentOnly){await instrument();return;}
     await action("open");
-    await page.waitForFunction(()=>AtriumNavHost.importSession()?.state==="unsaved");
+    await page.waitForFunction(()=>WaffleNavHost.importSession()?.state==="unsaved");
     assert.equal(converted,undefined,"opening the foreign design does not publish a folder");
     await page.evaluate(() => {
-      const h = AtriumNavHost, post = Worker.prototype.postMessage;
+      const h = WaffleNavHost, post = Worker.prototype.postMessage;
       const trial = window.testFirstSave = {next:"authored",revisions:[],restore:()=>{Worker.prototype.postMessage=post;}};
       Worker.prototype.postMessage = function(message,...transfer){
         const convert = message?.op === "convert";
@@ -192,18 +192,18 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
     await action("save");
     await page.waitForFunction(()=>document.getElementById("status").textContent.includes("The design changed during preparation"));
     assert.equal(converted,undefined,"an authored edit cancels first Save before publishing a sibling");
-    assert.equal(await page.evaluate(()=>AtriumNavHost.importSession()?.state),"unsaved");
+    assert.equal(await page.evaluate(()=>WaffleNavHost.importSession()?.state),"unsaved");
     await page.evaluate(() => {
-      AtriumNavHost.act("undo");
+      WaffleNavHost.act("undo");
       window.testFirstSave.revisions.length = 0;
       window.testFirstSave.next = "derived";
     });
     await action("save");
-    const ready=()=>page.waitForFunction(()=>globalThis.AtriumNavHost?.folderProject?.()&&globalThis.AtriumNavHost.doc().kind==="pcb");
+    const ready=()=>page.waitForFunction(()=>globalThis.WaffleNavHost?.folderProject?.()&&globalThis.WaffleNavHost.doc().kind==="pcb");
     await ready();
     assert.equal(await page.evaluate(async()=>{
-      await AtriumNavHost.folderProject().ensureImportReports();
-      return AtriumImportReports.retained().length;
+      await WaffleNavHost.folderProject().ensureImportReports();
+      return WaffleImportReports.retained().length;
     }),1);
     assert.equal(firstSaveChoices,2);
     const projections = await page.evaluate(() => {
@@ -217,15 +217,15 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
     assert.deepEqual(fs.readFileSync(path.join(path.dirname(converted),logical)),input);
     assert.deepEqual(fs.readFileSync(source),input);
     const info=()=>page.evaluate(async()=>{
-      await AtriumLazy.need(["AtriumConnectivity","AtriumRules","AtriumPolygonPour","AtriumPCBText"]);
-      const host=AtriumNavHost,p=host.project(),b=host.doc(),defs=host.defs();
-      const drc=AtriumRules.drc(b,defs,AtriumRules.stored(b,p),{project:p,connections:()=>AtriumConnectivity.inspect(b,defs)});
-      const copper=AtriumPolygonPour.outputCopper(b,defs,{project:p});
+      await WaffleLazy.need(["WaffleConnectivity","WaffleRules","WafflePolygonPour","WafflePCBText"]);
+      const host=WaffleNavHost,p=host.project(),b=host.doc(),defs=host.defs();
+      const drc=WaffleRules.drc(b,defs,WaffleRules.stored(b,p),{project:p,connections:()=>WaffleConnectivity.inspect(b,defs)});
+      const copper=WafflePolygonPour.outputCopper(b,defs,{project:p});
       // Draw the native board at a fixed size and camera. The live canvas also carries
       // editor overlays and can be resized or switched to a separate GPU board surface.
       const canvas=document.createElement("canvas");
       canvas.getBoundingClientRect=()=>({width:640,height:460});
-      const view=AtriumCanvas.create(canvas);
+      const view=WaffleCanvas.create(canvas);
       view.restoreCamera({cx:15,cy:10,scale:17,referenceScale:17,flipped:false});
       view.render(b,defs,{project:p,noReuse:true,grid:false,showUnrouted:false,netNames:false,viaMarks:false,hideRegionGuides:true});
       return {drc:drc.total,geometry:b.items.map(i=>[i.kind,i.width,i.points]),copper:JSON.stringify(copper.regions),
@@ -244,42 +244,42 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
     const indexPath = path.join(path.dirname(retainedSource),indexName);
     const rows = fs.readFileSync(indexPath,"utf8").trimEnd().split("\n").map(JSON.parse);
     rows.find(row=>row.kind==="input").git = native("locate",{root:repo,source,sha256:sourceHash,byteLength:input.length}).git;
-    const legacy = await page.evaluate(rows=>rows.map(AtriumImportSidecars.canonical).join("\n")+"\n",rows);
+    const legacy = await page.evaluate(rows=>rows.map(WaffleImportSidecars.canonical).join("\n")+"\n",rows);
     fs.writeFileSync(indexPath,legacy);
     fs.unlinkSync(retainedSource);
     fs.writeFileSync(source,"changed working copy\n");
-    assert.equal(await page.evaluate(()=>AtriumNavHost.saveProject({as:true})),false);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.saveProject({as:true})),false);
     assert.match(await page.locator("#status").textContent(),/retained original has no local copy/i);
     assert.equal(fs.existsSync(path.join(tmp,"new-project")),false);
     await action("save-project-zip");await page.waitForFunction(()=>document.getElementById("status").textContent.includes(".zip"));
     assert.equal(exportCount,1);
-    const first=zip;await page.evaluate(async()=>{await (await AtriumLazy.need("AtriumProjectArchiveUI")).save();});
+    const first=zip;await page.evaluate(async()=>{await (await WaffleLazy.need("WaffleProjectArchiveUI")).save();});
     assert.deepEqual(zip,first);assert.equal(exportCount,2);
     const exportsAtLeast=n=>page.waitForFunction(count=>globalThis.testArchiveCount>=count,n);
     await page.evaluate(()=>{
-      const h=AtriumNavHost,doc=h.doc(),track=doc.items.find(i=>i.kind==="track");
+      const h=WaffleNavHost,doc=h.doc(),track=doc.items.find(i=>i.kind==="track");
       h.edit(()=>{track.width+=0.1;},"Change track width",[track.id],{documents:[doc.id],items:[track.id]});
     });
     const version=page.locator('dialog[open][aria-label="Use saved project"]');
     await action("save-project-zip");await version.getByRole("button",{name:"Cancel",exact:true}).click();
     await version.waitFor({state:"hidden"});assert.equal(exportCount,2);
     await action("save-project-zip");await version.getByRole("button",{name:"Zip Last Saved",exact:true}).click();
-    await exportsAtLeast(3);assert.deepEqual(zip,first);assert.equal(await page.evaluate(()=>AtriumNavHost.isDirty()),true);
+    await exportsAtLeast(3);assert.deepEqual(zip,first);assert.equal(await page.evaluate(()=>WaffleNavHost.isDirty()),true);
     await action("save-project-zip");await version.getByRole("button",{name:"Save All and Zip",exact:true}).click();
-    await exportsAtLeast(4);assert.notDeepEqual(zip,first);assert.equal(await page.evaluate(()=>AtriumNavHost.isDirty()),false);
-    await page.evaluate(()=>AtriumNavHost.act("undo"));assert.equal(await page.evaluate(()=>AtriumNavHost.saveAll()),true);
+    await exportsAtLeast(4);assert.notDeepEqual(zip,first);assert.equal(await page.evaluate(()=>WaffleNavHost.isDirty()),false);
+    await page.evaluate(()=>WaffleNavHost.act("undo"));assert.equal(await page.evaluate(()=>WaffleNavHost.saveAll()),true);
     await action("save-project-zip");await exportsAtLeast(5);
     // Select the untouched first export. The later width edit can legitimately repour copper.
     zip=first;picked="zip";await action("open");
     await page.getByRole("button",{name:"Extract and open…",exact:true}).click();
-    await page.waitForFunction(()=>globalThis.AtriumNavHost.folderProject()?.grant==="grant-1");
+    await page.waitForFunction(()=>globalThis.WaffleNavHost.folderProject()?.grant==="grant-1");
     assert.deepEqual(fs.readFileSync(path.join(path.dirname(extracted),logical)),input);
     assert.equal(fs.readFileSync(path.join(path.dirname(extracted),".waffle/.gitignore"),"utf8"),custom);
     assert.equal(fs.existsSync(path.join(path.dirname(extracted),".waffle/cache/private")),false);
     assert.equal(fs.readFileSync(source,"utf8"),"changed working copy\n");
-    await page.evaluate(async()=>{await AtriumNavHost.folderProject().ensureImportReports();});
+    await page.evaluate(async()=>{await WaffleNavHost.folderProject().ensureImportReports();});
     const foreignAngles=()=>page.evaluate(async()=>{
-      const h=AtriumNavHost,client=await AtriumLazy.need("AtriumTranslatorClient");
+      const h=WaffleNavHost,client=await WaffleLazy.need("WaffleTranslatorClient");
       const values=[];
       for(const translator of ["kicad","altium"]){
         const out=await client.export(translator,h.project(),{scope:"document",documentId:h.doc().id});
@@ -297,23 +297,23 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
     const exact=["12.1234567894","12.1234567894"], canonicalAngles=["12.123456789","12.123456789"];
     assert.deepEqual(await foreignAngles(),exact,"reopened 2.0 folder emits the imported angle in both design formats");
     await page.evaluate(()=>{
-      const h=AtriumNavHost,doc=h.doc(),label=doc.items.find(i=>i.text==="Precision");
+      const h=WaffleNavHost,doc=h.doc(),label=doc.items.find(i=>i.text==="Precision");
       h.edit(()=>{label.angle=-13.987654321;},"Rotate label",[label.id],{documents:[doc.id],items:[label.id]});
     });
     assert.deepEqual(await foreignAngles(),["13.987654321","13.987654321"]);
-    await page.evaluate(()=>AtriumNavHost.act("undo"));
+    await page.evaluate(()=>WaffleNavHost.act("undo"));
     assert.deepEqual(await foreignAngles(),exact);
     const imported=await page.evaluate(async()=>{
-      const entry=AtriumImportReports.retained()[0],ui=await AtriumLazy.need("AtriumProjectArchiveUI");
-      const h=AtriumNavHost,client=await AtriumLazy.need("AtriumTranslatorClient");
+      const entry=WaffleImportReports.retained()[0],ui=await WaffleLazy.need("WaffleProjectArchiveUI");
+      const h=WaffleNavHost,client=await WaffleLazy.need("WaffleTranslatorClient");
       const files=await ui.originalFiles(entry.index),translation=await client.import(files,{translator:"kicad"});
       await ui.useOriginal(entry,"compare",{host:h});
-      const comparison=!!AtriumDiffView.session();AtriumDiffView.close();
+      const comparison=!!WaffleDiffView.session();WaffleDiffView.close();
       const encoded=await client.export("kicad",h.project(),{scope:"document",documentId:h.doc().id});
       const file=encoded.files.find(f=>f.name.endsWith(".kicad_pcb"));
       const exported=await client.import([{name:file.name,bytes:new TextEncoder().encode(file.text)}],{translator:"kicad"});
       const geometry=p=>p.documents.flatMap(d=>d.items.filter(i=>i.kind==="track").map(i=>i.width)).sort();
-      return {sha:await AtriumImportSidecars.sha(files[0].bytes),widths:geometry(translation.model),
+      return {sha:await WaffleImportSidecars.sha(files[0].bytes),widths:geometry(translation.model),
         roundTrip:geometry(exported.model),comparison};
     });
     assert.equal(imported.sha,sourceHash);assert.equal(imported.comparison,true);
@@ -326,10 +326,10 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
     const discard=page.getByRole("dialog",{name:"Discard Import Data",exact:true});
     await discard.getByRole("button",{name:"Cancel",exact:true}).click();
     await discard.waitFor({state:"hidden"});
-    assert.equal(await page.evaluate(()=>AtriumImportReports.retained().length),1);
+    assert.equal(await page.evaluate(()=>WaffleImportReports.retained().length),1);
     await action("discard-import-data");await discard.getByRole("button",{name:"Discard selected import",exact:true}).click();
-    await page.waitForFunction(()=>AtriumNavHost.isDirty()&&AtriumImportReports.retained().length===0);
-    assert.equal(await page.evaluate(()=>AtriumNavHost.saveAll()),true);
+    await page.waitForFunction(()=>WaffleNavHost.isDirty()&&WaffleImportReports.retained().length===0);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.saveAll()),true);
     assert.equal(fs.existsSync(path.join(path.dirname(extracted),logical)),false);
     assert.deepEqual(fs.readFileSync(boardPath),savedBoard,"Discard preserves the authored native PCB file");
     assert.equal(fs.readFileSync(source,"utf8"),"changed working copy\n");
@@ -337,15 +337,15 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
     assert.deepEqual(await foreignAngles(),canonicalAngles,"discard exports the authored native rotation");
     const after=await info();assert.deepEqual(after.geometry,before.geometry);assert.equal(after.drc,beforeDiscard.drc);assert.equal(after.copper,beforeDiscard.copper);
     assert.ok(after.render.length>1000 && after.render===beforeDiscard.render,"Discard keeps the native PCB artwork pixels identical");
-    await page.evaluate(()=>AtriumNavHost.act("undo"));
-    await page.waitForFunction(()=>AtriumNavHost.isDirty()&&AtriumImportReports.retained().length===1);
-    assert.equal(await page.evaluate(()=>AtriumNavHost.saveAll()),true);
+    await page.evaluate(()=>WaffleNavHost.act("undo"));
+    await page.waitForFunction(()=>WaffleNavHost.isDirty()&&WaffleImportReports.retained().length===1);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.saveAll()),true);
     assert.deepEqual(fs.readFileSync(path.join(path.dirname(extracted),logical)),input);
-    picked="folder";await action("open");await page.waitForFunction(()=>globalThis.AtriumNavHost.folderProject()?.grant==="grant-2");
-    await page.evaluate(()=>AtriumNavHost.folderProject().ensureImportReports());
-    assert.equal(await page.evaluate(()=>AtriumImportReports.retained().length),1);
+    picked="folder";await action("open");await page.waitForFunction(()=>globalThis.WaffleNavHost.folderProject()?.grant==="grant-2");
+    await page.evaluate(()=>WaffleNavHost.folderProject().ensureImportReports());
+    assert.equal(await page.evaluate(()=>WaffleImportReports.retained().length),1);
     assert.deepEqual(await foreignAngles(),exact,"Undo restores the import proof across Save All and native reopen");
-    await page.reload();await page.waitForFunction(()=>globalThis.AtriumNavHost?.project() && !AtriumNavHost.folderProject());
+    await page.reload();await page.waitForFunction(()=>globalThis.WaffleNavHost?.project() && !WaffleNavHost.folderProject());
     await action("save-project-zip");const initial=page.getByRole("dialog",{name:"Save project first",exact:true});
     await initial.getByRole("button",{name:"Cancel",exact:true}).click();await initial.waitFor({state:"hidden"});
     assert.equal(exportCount,5);

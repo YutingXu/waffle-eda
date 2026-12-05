@@ -1,16 +1,16 @@
 "use strict";
 // MCP authoring v2 and netlists, for mcp/headless.js (tools in mcp/authoring.py).
 //
-//   AtriumAuthorV2.headless(op, args, ctx, body) with ctx {project, mutable, touched, page, board, defsOf, author, endpoint, applyPlan}
+//   WaffleAuthorV2.headless(op, args, ctx, body) with ctx {project, mutable, touched, page, board, defsOf, author, endpoint, applyPlan}
 //   ops: find_parts, place_part, connect, export_netlist, import_netlist, multi_route
 //
-// Parts come from the project library, the starter library (app/library/starter-library.js) and the built-in
-// parts (app/library/parts.js), by ID, name or a query over value, footprint, category and part-number
+// Parts come from the project library, the starter library (app/packages/library/starter-library.js) and the built-in
+// parts (app/packages/library/parts.js), by ID, name or a query over value, footprint, category and part-number
 // parameters. Part numbers are only ever read from parameters a library already has: nothing here
 // invents a manufacturer or supplier part number. Strings that come from the design or a netlist file
 // are returned under untrusted_design_text.
-globalThis.AtriumAuthorV2 = (() => {
-  const A = globalThis.Atrium;
+globalThis.WaffleAuthorV2 = (() => {
+  const A = globalThis.Waffle;
   const fail = m => { throw Error(m); };
   const up = s => String(s ?? "").trim().toUpperCase();
   const round = v => Math.round(v * 1e4) / 1e4 + 0;
@@ -20,13 +20,13 @@ globalThis.AtriumAuthorV2 = (() => {
 
   // ---------------------------------------------------------------- part search
   function starter() {
-    try { return globalThis.AtriumStarterLibrary?.templates() || []; } catch { return []; }
+    try { return globalThis.WaffleStarterLibrary?.templates() || []; } catch { return []; }
   }
   function pool(p) {
-    const members = p.componentFamilies && globalThis.AtriumComponentFamilies?.memberships(p);
-    const have = new Set(p.library.map(d => d.id)), out = p.library.map(d => ({d, source: "project", family: members?.get(d.id)}));
+    const members = p.componentFamilies && globalThis.WaffleComponentFamilies?.memberships(p);
+    const have = new Set(p.library.map(d => d.id)), out = p.library.filter(d => !d.mirrorOf).map(d => ({d, source: "project", family: members?.get(d.id)}));
     for (const d of starter()) if (!have.has(d.id)) { have.add(d.id); out.push({d, source: "starter"}); }
-    for (const d of globalThis.AtriumParts?.catalogue || []) if (!have.has(d.id)) { have.add(d.id); out.push({d, source: "builtin"}); }
+    for (const d of globalThis.WaffleParts?.catalogue || []) if (!have.has(d.id)) { have.add(d.id); out.push({d, source: "builtin"}); }
     return out;
   }
   // The project library first, then the starter library, then the built-in parts; the query only orders within a source.
@@ -63,27 +63,32 @@ globalThis.AtriumAuthorV2 = (() => {
     if (m.pins != null && pinCount(d) !== m.pins) return -1;
     return s;
   }
+  const primaryDef = (p, d) => d?.mirrorOf && p?.library ? (p.library.find(x => x.id === d.mirrorOf) || d) : d;
+  const lifecycleOf = (d, p) => {
+    const primary = primaryDef(p, d);
+    return globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(primary) : (typeof primary?.state === "string" && primary.state.trim() ? primary.state.trim().toLowerCase() : "draft");
+  };
+  const isPlaceable = (d, p) => lifecycleOf(d, p) !== "obsolete";
   function search(p, a) {
     const q = words(a.query), m = a.match || {}, sources = new Set(a.sources || ["project", "starter", "builtin"]);
     const hits = [];
     for (const e of pool(p)) {
       if (!sources.has(e.source)) continue;
-      if (a.placeable !== false && !e.d.symbol) continue;
+      if (a.placeable !== false && (!e.d.symbol || !isPlaceable(e.d, p))) continue;
       const s = score(e, q, m);
       if (s >= 0) hits.push({...e, score: s});
     }
     hits.sort((x, y) => y.score - x.score || RANK[y.source] - RANK[x.source] || String(x.d.name).localeCompare(String(y.d.name)) || String(x.d.id).localeCompare(String(y.d.id)));
     return hits;
   }
-  const row = h => ({def_id: h.d.id, source: h.source, score: h.score, placeable: !!h.d.symbol, has_footprint: !!h.d.footprint, pins: pinCount(h.d),
+  const row = (h, p) => ({def_id: h.d.id, source: h.source, score: h.score, state: lifecycleOf(h.d, p), placeable: !!h.d.symbol && isPlaceable(h.d, p), has_footprint: !!h.d.footprint, pins: pinCount(h.d),
     pads: (h.d.footprint?.pads || []).filter(x => !x.thermalVia).length, gates: h.d.symbol?.parts || 1,
     untrusted_design_text: {name: h.d.name || "", value: h.d.value || "", prefix: h.d.prefix || "", category: h.d.category || "", footprint: fpName(h.d),
       ...(h.family ? {family: h.family.name, part: h.family.part} : {}),
       part_numbers: partNumbers(h.d), description: String(h.d.description || "").slice(0, 300)}});
   function findParts(a, ctx) {
-    if (!a.query && !a.match) fail("Give a query or match.");
-    const hits = search(ctx.project(), {...a, placeable: a.placeable_only !== false});
-    return {...ctx.page(hits.map(row), a),
+    const proj = ctx.project(), hits = search(proj, {...a, placeable: a.placeable_only !== false});
+    return {...ctx.page(hits.map(h => row(h, proj)), a),
       note: "Starter and built-in parts are generic and carry no manufacturer or supplier part number. Waffle never invents part numbers; set them from your own sourcing."};
   }
   // A definition ID in the project library for `def` (ID or name) or the best match of query/match.
@@ -92,16 +97,22 @@ globalThis.AtriumAuthorV2 = (() => {
       fail("Choose an exact definition ID for the chip and package: " + matches.slice(0, 8).map(e => e.d.id + " (" + fpName(e.d) + ")").join(", ") + ".");
     }
   }
-  function resolve(p, a) {
+  function resolve(p, a, forPlacement = false) {
     if (a.def != null) {
       const key = up(a.def), all = pool(p);
       let hit = all.find(e => e.d.id === a.def);
+      if (!hit) {
+        const mir = p.library.find(d => d.id === a.def);
+        if (mir) hit = {d: primaryDef(p, mir), source: "project"};
+      }
       if (!hit) {
         const named = all.filter(e => up(e.d.name) === key);
         requireExactFamilyMatch(named.filter(e => e.source === "project"));
         hit = named[0];
       }
       if (!hit) return {id: a.def, source: null, alternatives: []};   // sch-author.js reports the miss (and the shared library)
+      const primary = primaryDef(p, hit.d);
+      if (forPlacement && !isPlaceable(primary, p)) fail(globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
       if (hit.source !== "project") p.library.push(A.clone(hit.d));
       return {id: hit.d.id, source: hit.source, alternatives: []};
     }
@@ -119,8 +130,17 @@ globalThis.AtriumAuthorV2 = (() => {
     if (best.source !== "project") p.library.push(A.clone(best.d));
     return {id: best.d.id, source: best.source, alternatives: hits.slice(1, 5).map(h => h.d.id), tied: hits.length > 1 && hits[1].score === best.score};
   }
+  function addLibraryPart(a, ctx) {
+    const p = ctx.mutable(), r = resolve(p, a);
+    if (r.source === null) fail("No library part matches " + JSON.stringify(String(a.def)) + ".");
+    if (r.source !== "project") ctx.touched();
+    const def = p.library.find(d => d.id === r.id);
+    return {def_id: r.id, source: r.source, added: r.source !== "project",
+      ...(a.query || a.match ? {alternatives: r.alternatives, tied: !!r.tied} : {}),
+      untrusted_design_text: {name: def?.name || "", value: def?.value || "", footprint: fpName(def)}};
+  }
   function placePart(a, ctx) {
-    const p = ctx.mutable(), {query, match, ...rest} = a, r = resolve(p, a);
+    const p = ctx.mutable(), {query, match, ...rest} = a, r = resolve(p, a, true);
     const out = ctx.author.place_part({...rest, def: r.id});
     return {...out, matched: {def_id: r.id, source: r.source, ...(query || match ? {alternatives: r.alternatives, tied: !!r.tied} : {})}};
   }
@@ -128,10 +148,10 @@ globalThis.AtriumAuthorV2 = (() => {
   // ---------------------------------------------------------------- connect
   const POWER = /^([+-]?\d+(\.\d+)?V\d*|[+-]\d+V\d*|V(CC|DD|EE|SS|BUS|BAT|IN|REF|IO)\w*|A?GND\w*|D?GND\w*|P?GND\w*|0V|EARTH|\+?\d+V\d+)$/i;
   function connect(a, ctx) {
-    const W = globalThis.AtriumSchAuthor || fail("Authoring is not available in this build (sch-author.js).");
+    const W = globalThis.WaffleSchAuthor || fail("Authoring is not available in this build (sch-author.js).");
     const p = ctx.mutable(), doc = W.documentOf(p, a.sheet, "schematic"), net = String(a.net ?? "").trim();
     if (!net) fail("Name the net.");
-    if (globalThis.AtriumSchObjects?.isBus?.(net)) fail("connect joins single nets; " + net + " is a bus name.");
+    if (globalThis.WaffleSchObjects?.isBus?.(net)) fail("connect joins single nets; " + net + " is a bus name.");
     const style = a.style === "auto" || !a.style ? (POWER.test(net) ? "power" : "label") : a.style;
     const pins = a.pins || [], seen = new Set();
     if (!pins.length) fail("List the pins to connect.");
@@ -180,7 +200,7 @@ globalThis.AtriumAuthorV2 = (() => {
 
   // ---------------------------------------------------------------- netlists
   function importNetlist(a, ctx, body) {
-    const N = globalThis.AtriumNetlist || fail("Netlists are not available in this build (netlist.js).");
+    const N = globalThis.WaffleNetlist || fail("Netlists are not available in this build (netlist.js).");
     const parsed = N.parse(String(body ?? ""), {format: a.format || "auto"});
     if (!parsed.components.length) fail("The netlist lists no components.");
     const p = ctx.mutable();
@@ -197,7 +217,7 @@ globalThis.AtriumAuthorV2 = (() => {
 
   // ---------------------------------------------------------------- multi-route
   function multiRoute(a, ctx) {
-    const M = globalThis.AtriumMultiRoute || fail("Multi-routing is not available in this build (multi-route.js).");
+    const M = globalThis.WaffleMultiRoute || fail("Multi-routing is not available in this build (multi-route.js).");
     const p = ctx.mutable(), doc = ctx.board(p, a.document_id), defs = ctx.defsOf(p);
     const starts = (a.starts || []).map((s, i) => ctx.endpoint(doc, defs, s, "start " + (i + 1)));
     const nets = a.nets || [];
@@ -215,7 +235,7 @@ globalThis.AtriumAuthorV2 = (() => {
 
   // ---------------------------------------------------------------- route bus
   function routeBus(a, ctx) {
-    const B = globalThis.AtriumBusRoute || fail("Bus routing is not available in this build (bus-route.js).");
+    const B = globalThis.WaffleBusRoute || fail("Bus routing is not available in this build (bus-route.js).");
     const p = ctx.mutable(), doc = ctx.board(p, a.document_id), defs = ctx.defsOf(p);
     const r = B.route(doc, defs, {nets: a.nets, netClass: a.net_class, query: a.query, from: a.from, waypoints: a.waypoints || [], layer: a.layer,
       layers: (a.layer_changes || []).map(c => ({after: c.after, layer: c.layer, pattern: c.pattern})), mode: a.conflict, corner: a.corner,
@@ -223,7 +243,7 @@ globalThis.AtriumAuthorV2 = (() => {
       visits: (a.visits || []).map(v => ({after: v.after, to: v.to})), finish: a.to ? {to: a.to} : null, swap: a.swap_pins !== false,
       tune: !!a.tune, target: a.target, tolerance: a.tolerance, hopTargets: a.hop_targets, project: p, budgetMs: a.time_limit_ms});
     if (a.require_finish && !r.done) fail("The bus did not reach its destination pads; nothing was changed (require_finish).");
-    if (r.swaps?.length) { const PS = globalThis.AtriumPinSwap; if (PS?.applyPlans && p.documents.some(d => d.kind === "schematic")) PS.applyPlans(p, doc, defs, r.swaps); else B.applySwaps(doc, r.swaps); }
+    if (r.swaps?.length) { const PS = globalThis.WafflePinSwap; if (PS?.applyPlans && p.documents.some(d => d.kind === "schematic")) PS.applyPlans(p, doc, defs, r.swaps); else B.applySwaps(doc, r.swaps); }
     const counts = ctx.applyPlan(doc, r.plan);
     ctx.touched();
     return {document_id: doc.id, done: r.done, ok: r.ok, ...counts, swaps: (r.swaps || []).map(s => ({component: s.ref, pins: s.pairs[0]})),
@@ -232,7 +252,7 @@ globalThis.AtriumAuthorV2 = (() => {
       untrusted_design_text: {nets: r.nets}};
   }
 
-  const OPS = {find_parts: findParts, place_part: placePart, connect, import_netlist: importNetlist, multi_route: multiRoute, route_bus: routeBus};
+  const OPS = {find_parts: findParts, add_library_part: addLibraryPart, place_part: placePart, connect, import_netlist: importNetlist, multi_route: multiRoute, route_bus: routeBus};
   function headless(op, a, ctx, body) { return (OPS[op] || fail("Unknown authoring operation " + op + "."))(a || {}, ctx, body); }
   return Object.freeze({headless, search, resolve, POWER});
 })();

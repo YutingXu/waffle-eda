@@ -1,5 +1,5 @@
 "use strict";
-// Drawing documents (app/formats/drawing.js, app/formats/drawing-views.js): the stored form and model validation,
+// Drawing documents (app/packages/drawings/drawing.js, app/packages/drawings/drawing-views.js): the stored form and model validation,
 // the starting layout, live views and dimensions (they follow board edits), operations, title
 // block parameters, and vector PDF output with an embedded Unicode font (structure, page size,
 // path counts), tiling at 1:1, Smart PDF and output jobs. Section and detail views, break lines,
@@ -7,14 +7,14 @@
 // 1:1 tiling, and a PDF golden (tests/goldens/drawing/sample.json; --emit prints a new one).
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "stackup", "sch-appearance", "vectorize", "pcb-text-rich", "pcb-text", "canvas", "zip",
-  "board-shape", "variants", "fab-outputs", "bom", "rigid-flex", "step-export", "path-record", "pdf", "vendor/dejavu-sans", "pdf-fonts", "print",
+  "board-shape", "variants", "fab-outputs", "bom", "rigid-flex", "step-export", "path-record", "pdf", "shared/pdf-fonts/vendor/dejavu-sans", "pdf-fonts", "print",
   "drawing-views", "drawing", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, DR = AtriumDrawing, DV = AtriumDrawingViews, P = AtriumPDF;
+const A = Waffle, DR = WaffleDrawing, DV = WaffleDrawingViews, P = WafflePDF;
 const date = new Date(Date.UTC(2026, 10, 19));
 const clone = v => JSON.parse(JSON.stringify(v));
 const latin = b => { let s = ""; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return s; };
 
-const base = AtriumParts.example();
+const base = WaffleParts.example();
 base.parameters = {CompanyName: "Waffle Labs", DocumentNumber: "PRJ-7"};
 const board = base.documents.find(d => d.kind === "pcb");
 
@@ -176,7 +176,7 @@ if (owner) {
   assert.match(t, /\/Subtype \/Type0 \/BaseFont \/[A-Z]{6}\+DejaVuSans \/Encoding \/Identity-H/, "embedded Unicode font");
   assert.match(t, /\/FontFile2 \d+ 0 R/); assert.match(t, /\/ToUnicode \d+ 0 R/);
   assert.doesNotMatch(t, /\/Subtype \/Type1/, "no standard-14 fonts");
-  const font = AtriumPDFFonts.font(), dia = font.gid(0x2300).toString(16).toUpperCase().padStart(4, "0");
+  const font = WafflePDFFonts.font(), dia = font.gid(0x2300).toString(16).toUpperCase().padStart(4, "0");
   assert(t.includes("<" + dia + "> <2300>"), "⌀ in the radial dimension maps back to Unicode");
   const content = t.slice(t.indexOf("stream\n1 0 0 -1 0"), t.indexOf("endstream", t.indexOf("stream\n1 0 0 -1 0")));
   assert((content.match(/ l\n/g) || []).length > 100, "vector lines in the page content");
@@ -192,12 +192,12 @@ if (owner) {
 
 // ---- Smart PDF (print.js) includes drawing sheets; output jobs have a drawing kind ----
 {
-  const r = AtriumPrint.build(project, {date, layerSets: ["top"], paper: "A3"});   // A3 sheets on A3 paper: one page each
+  const r = WafflePrint.build(project, {date, layerSets: ["top"], paper: "A3"});   // A3 sheets on A3 paper: one page each
   const kinds = r.pages.map(p => p.kind);
   assert.deepEqual(kinds.filter(k => k === "drawing").length, 2);
   assert(r.pages.filter(p => p.kind === "drawing").every(p => /Sensor drawing — /.test(p.title)));
-  assert.equal(AtriumPrint.build(project, {date, layerSets: ["top"], drawings: false}).pages.filter(p => p.kind === "drawing").length, 0);
-  const OJ = AtriumOutputJobs;
+  assert.equal(WafflePrint.build(project, {date, layerSets: ["top"], drawings: false}).pages.filter(p => p.kind === "drawing").length, 0);
+  const OJ = WaffleOutputJobs;
   assert(OJ.KINDS.drawing && OJ.ORDER.includes("drawing"));
   const run = OJ.run(project, {name: "Docs", folder: "", outputs: [{kind: "drawing", options: {}}]}, {date, revision: "A"});
   const row = run.report.outputs[0];
@@ -361,7 +361,7 @@ if (owner) {
   assert.equal(f.variant, "Lite");
   f = DV.titleFields(DR.contextFor(p, d, {date, variant: null}), 0);
   assert.equal(f.variant, "Base design");
-  if (globalThis.AtriumRevisions?.fields) {
+  if (globalThis.WaffleRevisions?.fields) {
     const p2 = clone(project), d2 = DR.drawingOf(p2, "Sensor drawing");
     d2.drawing.revisions = []; p2.revision = {letter: "C", status: "draft"};
     const f2 = DV.titleFields(DR.contextFor(p2, d2, {date}), 0);
@@ -374,14 +374,14 @@ if (owner) {
   const tiles = DR.tile(DR.pages(project, doc, {date}).list[0], "A4", [], {});
   assert(tiles.length >= 4 && tiles.every(t => t.tile && Math.abs(t.w - 297 * 72 / 25.4) < .01));
   assert.equal(DR.tile(DR.pages(project, doc, {date}).list[0], [600, 400], []).length, 1, "a custom paper as large as the sheet: no tiling");
-  const r = AtriumPrint.build(project, {date, layerSets: ["top"], paper: "A4"});
+  const r = WafflePrint.build(project, {date, layerSets: ["top"], paper: "A4"});
   const pages = r.pages.filter(p => p.kind === "drawing");
   assert(pages.length >= 8 && pages.every(p => p.tile), "the Print dialog tiles drawing sheets at 1:1: " + pages.length);
   assert(r.notes.some(n => /tiled at 1:1/.test(n)));
   assert(pages.every(p => /tile \d+ of \d+/.test(p.title)));
-  const whole = AtriumPrint.build(project, {date, layerSets: ["top"], paper: "A3"}).pages.filter(p => p.kind === "drawing");
+  const whole = WafflePrint.build(project, {date, layerSets: ["top"], paper: "A3"}).pages.filter(p => p.kind === "drawing");
   assert.equal(whole.length, 2, "A3 sheets on A3 paper print whole");
-  const fit = AtriumPrint.build(project, {date, layerSets: ["top"], paper: "A4", tile: false}).pages.filter(p => p.kind === "drawing");
+  const fit = WafflePrint.build(project, {date, layerSets: ["top"], paper: "A4", tile: false}).pages.filter(p => p.kind === "drawing");
   assert.equal(fit.length, 2, "tile off: one page per sheet");
 }
 
@@ -391,7 +391,7 @@ if (owner) {
   const p = A.project("Laminate"), pcb = p.documents.find(doc => doc.kind === "pcb");
   pcb.outline = [[0, 0], [22, 0], [22, 13], [0, 13]];
   const thickness = 1.8;
-  pcb.stackup = {version: 1, layers: AtriumStackup.preset("2").layers.map(layer =>
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("2").layers.map(layer =>
     layer.type === "Dielectric" ? {...layer, thickness} : layer)};
   const d = DR.create(p, {name: "Laminate", date}), view = d.drawing.views.find(v => v.type === "isometric");
   Object.assign(view, {x: 30, y: 30, scale: 1});
@@ -416,7 +416,7 @@ if (owner) {
   const prevId = A.id;
   let n = 0; A.id = () => "g" + (++n);
   try {
-    const p = AtriumParts.example(); p.parameters = {CompanyName: "Waffle Labs", DocumentNumber: "PRJ-7"};
+    const p = WaffleParts.example(); p.parameters = {CompanyName: "Waffle Labs", DocumentNumber: "PRJ-7"};
     const d = DR.create(p, {name: "Sensor drawing", date}); p.documents.push(d);
     const fnv = b => { let h = 0x811c9dc5; for (const x of b) h = Math.imul(h ^ x, 0x01000193); return (h >>> 0).toString(16).padStart(8, "0"); };
     const sample = DR.build(p, {date}).bytes({compress: false});

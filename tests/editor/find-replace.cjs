@@ -4,9 +4,9 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "undo-store", "find-replace", "find-worker"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, F = AtriumFindReplace, S = AtriumSchObjects;
-const R = AtriumParts.catalogue.find(d => d.id === "std-r");
-const p = A.project("FR", AtriumParts.catalogue), top = p.documents[0], child = A.sheet("schematic", "Child");
+const A = Waffle, F = WaffleFindReplace, S = WaffleSchObjects;
+const R = WaffleParts.catalogue.find(d => d.id === "std-r");
+const p = A.project("FR", WaffleParts.catalogue), top = p.documents[0], child = A.sheet("schematic", "Child");
 p.documents.push(child);
 const part = (doc, ref, value, extra = {}) => {const i = {...A.instantiate(p, R, [0, 0]), ref, value, ...extra}; doc.items.push(i); return i;};
 const r1 = part(top, "R1", "10k", {parameters:{Tolerance:"1%", MPN:"RC0603FR-0710KL"}});
@@ -49,7 +49,7 @@ A.validate(A.clone(p));
 // The worker retains the preview's matches, but only a checked edit on the live
 // project owns the write and journal records for both documents.
 async function workerReplace() {
-  const W = AtriumFindWorker, U = AtriumUndoStore, history = [], future = [];
+  const W = WaffleFindWorker, U = WaffleUndoStore, history = [], future = [];
   const options = {query:"^I2C_SDA_(\\w+)$",scope:"project",regex:true};
   const args = {key:JSON.stringify(options),options};
   const project = A.clone(p);

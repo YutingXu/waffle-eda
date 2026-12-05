@@ -1,5 +1,5 @@
 "use strict";
-// GPU pixel test in WKWebView (gpu-pixels.sh): runs tests/canvas/gpu-pixels.js's atriumGpuPixels in the real Desktop
+// GPU pixel test in WKWebView (gpu-pixels.sh): runs tests/canvas/gpu-pixels.js's waffleGpuPixels in the real Desktop
 // class and WKWebView. Images go to the work folder through the harness's "save" op (one data URL a file);
 // the numbers come back on one line. See docs/design/gpu-renderer.md.
 globalThis.__uiProbes = {run: async () => {
@@ -9,10 +9,10 @@ globalThis.__uiProbes = {run: async () => {
     // override. Keep this window visible for pixel captures and the simulated lifecycle checks.
     await post("window", {act: "unhide"});
     await post("window", {act: "restore"});
-    globalThis.AtriumPower?.host?.({occluded: false});
+    globalThis.WafflePower?.host?.({occluded: false});
     const {dpr, ...select} = globalThis.__gpuSelect || {}, native = globalThis.devicePixelRatio;
     if (typeof dpr === "number") Object.defineProperty(globalThis, "devicePixelRatio", {value: dpr, configurable: true});
-    const o = await atriumGpuPixels({...select, images: globalThis.__gpuImages ? true : select.images});
+    const o = await waffleGpuPixels({...select, images: globalThis.__gpuImages ? true : select.images});
     if (o.pixelRatio) Object.assign(o.pixelRatio, {native, requested: dpr ?? "native"});
     if (dpr && dpr !== 1) (o.notes ??= []).push("Per-case WKWebView budgets use DPR 1. This run uses the general limits.");
     const images = o.images || {}; delete o.images;

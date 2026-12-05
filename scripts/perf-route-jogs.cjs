@@ -5,13 +5,13 @@ const path = require("node:path");
 const {existsSync} = require("node:fs");
 const app = path.resolve(process.env.APP || path.join(__dirname, "../app"));
 // An explicit A/B checkout may still use the original flat application layout.
-const modules = process.env.APP && !existsSync(path.join(app, "core/model.js"))
+const modules = process.env.APP && !existsSync(path.join(app, "kernel/model/model.js"))
   ? ["model", "parts", "router"]
-  : ["core/model", "library/parts", "pcb/router"];
+  : ["kernel/model/model", "packages/library/parts", "packages/pcb-routing/router"];
 for (const module of modules) require(path.join(app, module + ".js"));
 require("../tests/pcb/dense-board.js");
 
-const {d: board, defs} = makeAtriumBenchmarkBoard(60);
+const {d: board, defs} = makeWaffleBenchmarkBoard(60);
 let net = 0;
 for (const item of board.items) if (item.kind === "via" || item.kind === "track") item.net = "N" + (net++ % 400);
 const vias = board.items.filter(i => i.kind === "via");
@@ -40,7 +40,7 @@ function measure(points) {
 const results = {};
 for (let trial = 0; trial < 30; trial++) {
   const via = vias[Math.floor(random() * vias.length)], angle = random() * Math.PI * 2;
-  const s = AtriumRouter.begin(board, defs, {net: via.net, layer: "Top", start: [via.x, via.y], mode: "walkaround", revision: "gloss", moveBudgetMs: 50});
+  const s = WaffleRouter.begin(board, defs, {net: via.net, layer: "Top", start: [via.x, via.y], mode: "walkaround", revision: "gloss", moveBudgetMs: 50});
   for (let move = 0; move < 30; move++) {
     const dist = .5 + move * .25;
     const r = s.move([via.x + Math.cos(angle) * dist, via.y + Math.sin(angle) * dist]);

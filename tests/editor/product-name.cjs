@@ -6,25 +6,25 @@ for (const mod of ["i18n","model","source-file","format-2-codec","format-2-units
   "io","io-browser","parts","folder-project-ui"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 
 globalThis.__testDone = (async () => {
-  const project = Atrium.project("Sensor");
-  const converted = AtriumFormat2Model.fromEditor(project);
-  const bytes = AtriumFormat2.serialize(converted.manifest);
+  const project = Waffle.project("Sensor");
+  const converted = WaffleFormat2Model.fromEditor(project);
+  const bytes = WaffleFormat2.serialize(converted.manifest);
   assert.equal(converted.manifestPath, "Sensor.waffle");
-  assert.equal(AtriumFormat2Model.parse(bytes,{kind:"project"}).header.formatVersion, "2.0");
+  assert.equal(WaffleFormat2Model.parse(bytes,{kind:"project"}).header.formatVersion, "2.0");
   let choice, picked;
-  globalThis.AtriumHost = {
+  globalThis.WaffleHost = {
     chooseProjectFolder(options) { choice = options; return null; },
     pickFile(exts) { picked = exts; }
   };
   const fileSession = {};
   const editor = {revision:()=>0, fileSession:()=>fileSession};
   const context = {session:()=>null, project:()=>project, host:()=>editor, current:()=>project.documents[0].id};
-  assert.equal(await AtriumFolderProjectUI.create(context),false,"cancel leaves the new design alone");
+  assert.equal(await WaffleFolderProjectUI.create(context),false,"cancel leaves the new design alone");
   assert.deepEqual(choice,{mode:"create",name:"Sensor.waffle"});
-  await AtriumIO.pickFile([".waffle"]);
+  await WaffleIO.pickFile([".waffle"]);
   assert.deepEqual(picked,[".waffle"]);
 
-  const board = AtriumParts.example().documents.find(doc => doc.kind === "pcb");
+  const board = WaffleParts.example().documents.find(doc => doc.kind === "pcb");
   assert.ok(board.items.some(item => item.layer === "Silk" && item.text === "WAFFLE"));
   const ui = read("app/index.html");
   assert.match(ui, /<title>Waffle<\/title>/);

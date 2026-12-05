@@ -20,7 +20,7 @@
 // stable id and version ("opamp@1"); a changed netlist needs a version bump (tests/spice-models.cjs
 // keeps goldens). They use only R C L, E/F/G/H, D, Q, M and B sources, so they also suit ngspice later.
 (function () {
-  const S = typeof require === "function" ? require("./spice.js") : globalThis.AtriumSpice;
+  const S = typeof require === "function" ? require("./spice.js") : globalThis.WaffleSpice;
   const RUNGS = ["Vendor", "Fitted", "Generic", "Ideal", "Load-only", "Primitive", "Excluded", "Missing"];
   const SOURCES = ["datasheet", "user", "derived", "default", "ai", "placeholder"];
   const SOURCE_LABEL = {datasheet: "datasheet", user: "user", derived: "derived", default: "Waffle default", ai: "AI, unconfirmed", placeholder: "from placeholder"};
@@ -681,5 +681,5 @@
 
   const api = {RUNGS, SOURCES, SOURCE_LABEL, TEMPLATES: T, BUILTIN_NOTE, hnum, supply, rec, chip, norm, SYN, template, values, rungOf, instantiate, benchCheck, suggest, fromPart, mapPins, fitJunction, cross, PLACEHOLDER};
   if (typeof module === "object" && module && module.exports) module.exports = api;
-  if (typeof globalThis === "object" && globalThis) globalThis.AtriumSpiceModels = api;
+  if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpiceModels = api;
 })();

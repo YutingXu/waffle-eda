@@ -1,18 +1,18 @@
 "use strict";
-// Route Suggestions (app/route-suggest*.js, app/pcb/route-habits.js): legality on fixtures, Tab accept as
+// Route Suggestions (app/route-suggest*.js, app/packages/pcb-routing/route-habits.js): legality on fixtures, Tab accept as
 // one undo step, cycling and partial accept, habits changing suggestions within the rules, reset,
 // the Tab key policy in the keymap, and the router's all-layer holes and edges.
 // The evaluation against human routing is tests/pcb/route-suggest-eval.cjs (thresholds there).
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
-globalThis.CFB ??= (() => { try { return require("../../app/vendor/cfb.min.js"); } catch { return undefined; } })();
+globalThis.CFB ??= (() => { try { return require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); } catch { return undefined; } })();
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-pours", "import-link", "connectivity", "net-ties", "rules", "router", "keymap"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 for (const f of ["sexpr", "altium-rules", "source-file", "sch-import", "pcb-import", "io"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* importer optional */ } }
-require("../../app/pcb/route-suggest-engine.js"); require("../../app/pcb/route-habits.js"); require("../../app/pcb/route-suggest.js");
-require("../../app/checks/diagnostics.js");
+require("../../app/packages/pcb-routing/route-suggest-engine.js"); require("../../app/packages/pcb-routing/route-habits.js"); require("../../app/packages/pcb-routing/route-suggest.js");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 require("./autorouter-bench-boards.js");
 const H = require("./autorouter.cjs");
-const A = globalThis.Atrium, E = globalThis.AtriumRouteSuggestEngine, HB = globalThis.AtriumRouteHabits, RS = globalThis.AtriumRouteSuggest, R = globalThis.AtriumRouter;
+const A = globalThis.Waffle, E = globalThis.WaffleRouteSuggestEngine, HB = globalThis.WaffleRouteHabits, RS = globalThis.WaffleRouteSuggest, R = globalThis.WaffleRouter;
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -39,7 +39,7 @@ const legal = (d, defs, alt, net) => {
 
 test("suggestions on the PiDP-11 fixture are legal (every alternative, independent checker)", () => {
   const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
-  const p = globalThis.AtriumBenchBoards.importFiles(["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(n => [n, new Uint8Array(fs.readFileSync(path.join(dir, n)))]), "PiDP-11");
+  const p = globalThis.WaffleBenchBoards.importFiles(["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(n => [n, new Uint8Array(fs.readFileSync(path.join(dir, n)))]), "PiDP-11");
   const d = p.documents.find(x => x.kind === "pcb"), defs = new Map(p.library.map(x => [x.id, x]));
   const M = require("./route-suggest-eval.cjs");
   const cases = M.cases({d, defs, project: p}).slice(0, 8);
@@ -103,7 +103,7 @@ test("learning requires an opt-in and reset restores the defaults", () => {
   try {
     assert.equal(HB.enabled(), false);
     assert.equal(HB.observe({add:[{kind:"track",net:"SIG",points:[[0,0],[1,0]]}]}, d, defs), false);
-    globalThis.AtriumPref = {get: k => k === "routing.habits" ? true : undefined};
+    globalThis.WafflePref = {get: k => k === "routing.habits" ? true : undefined};
     for (let i = 0; i < 5; i++) HB.observe({add: [{kind: "track", layer: "Bottom", width: 0.25, net: "N" + i, points: [[0, i], [20, i]]}]}, d, defs, {project: {name: "T"}});
     const p = HB.load({name: "T"});
     assert.equal(p.routes, 5);
@@ -115,7 +115,7 @@ test("learning requires an opt-in and reset restores the defaults", () => {
     // Corrupt or foreign profiles load as empty; export/import round-trips.
     assert.equal(HB.clean({format: "x", routes: 9}).routes, 0);
     assert.deepEqual(HB.importText(HB.exportText(p)), HB.clean(p));
-  } finally { delete globalThis.localStorage; delete globalThis.AtriumPref; }
+  } finally { delete globalThis.localStorage; delete globalThis.WafflePref; }
 });
 
 // A minimal editor host: one undo step per edit(), airwires from the test board.
@@ -141,8 +141,8 @@ test("a moved obstacle invalidates the preview with the same net and endpoints",
   const wall = {id: "wall", kind: "track", layer: "Top", width: 0.5, net: "GND", points: [[20, 0], [20, 8]], locked: true};
   d.items.push(wall);
   const h = fakeHost(d, defs, wiresOf(d));
-  const recording = AtriumDiagnostics.startPerformance();
-  globalThis.AtriumNavHost = h;
+  const recording = WaffleDiagnostics.startPerformance();
+  globalThis.WaffleNavHost = h;
   try {
     RS.install();
     RS.probe([12, 15]);
@@ -160,11 +160,11 @@ test("a moved obstacle invalidates the preview with the same net and endpoints",
     const full = E.suggest(d, defs, {...built.query, budgetMs: 400});
     assert.ok(full.ok);
     assert.deepEqual(revised.legs, full.alternatives[0].legs, "the new preview matches a fresh search on the full board");
-    const rows = AtriumDiagnostics.performanceSnapshot().rows;
+    const rows = WaffleDiagnostics.performanceSnapshot().rows;
     assert.equal(rows.find(row => row.component === "routing" && row.operation === "fallback").counts.completed, 2);
     assert.equal(rows.find(row => row.component === "routing" && row.operation === "publish").counts.completed, 2);
   } finally {
-    RS.probe(null); RS._state.installed = false; delete globalThis.AtriumNavHost;
+    RS.probe(null); RS._state.installed = false; delete globalThis.WaffleNavHost;
     recording.stop();
   }
 });
@@ -174,9 +174,9 @@ test("workers require routing intent and cancel when it is lost", async () => {
   const h = fakeHost(d, defs, wiresOf(d)), workers = [];
   let efficient = false;
   const priorWorker = globalThis.Worker;
-  const recording = AtriumDiagnostics.startPerformance();
-  globalThis.AtriumNavHost = h;
-  globalThis.AtriumPower = {visible: () => true, efficient: () => efficient};
+  const recording = WaffleDiagnostics.startPerformance();
+  globalThis.WaffleNavHost = h;
+  globalThis.WafflePower = {visible: () => true, efficient: () => efficient};
   globalThis.Worker = class {
     constructor() { workers.push(this); }
     postMessage(message) {
@@ -201,7 +201,7 @@ test("workers require routing intent and cancel when it is lost", async () => {
     const msg = workers[0].suggestion, late = E.suggest(msg.board, defs, msg.query, msg.options);
     workers[0].onmessage({data: {type: "result", id: msg.id, result: late}});
     assert.equal(RS.visible(), false, "a result from the cancelled worker cannot paint");
-    const counts = operation => AtriumDiagnostics.performanceSnapshot().rows
+    const counts = operation => WaffleDiagnostics.performanceSnapshot().rows
       .find(row => row.component === "routing" && row.operation === operation).counts;
     assert.equal(counts("compute").cancelled, 1);
     assert.equal(counts("compute").ready, 0, "the late reply is ignored by the recorder as well");
@@ -220,7 +220,7 @@ test("workers require routing intent and cancel when it is lost", async () => {
     assert.equal(counts("publish").completed, 1);
   } finally {
     h.routeSessionNow = null; RS.probe(null); RS.stopWorker(); RS._state.installed = false;
-    delete globalThis.AtriumNavHost; delete globalThis.AtriumPower;
+    delete globalThis.WaffleNavHost; delete globalThis.WafflePower;
     if (priorWorker) globalThis.Worker = priorWorker; else delete globalThis.Worker;
     recording.stop();
   }
@@ -228,13 +228,13 @@ test("workers require routing intent and cancel when it is lost", async () => {
 
 test("Tab accepts the whole suggestion as one undo step; Shift+Tab cycles; Escape dismisses", async () => {
   const {d, defs} = board({wall: true});
-  const host = fakeHost(d, defs, wiresOf(d)); globalThis.AtriumNavHost = host;
+  const host = fakeHost(d, defs, wiresOf(d)); globalThis.WaffleNavHost = host;
   try {
     RS.probe([12, 15]);                                 // hover the connection line
     await until(() => RS.visible());
     assert.ok(RS.visible(), "ghost shown");
     // Keys: Tab accepts while the ghost shows (it runs before Altium's Tab = routing properties).
-    const K = globalThis.AtriumKeymap, st = {kind: "pcb", tool: "route", canvas: true, canProperties: true, interactive: true};
+    const K = globalThis.WaffleKeymap, st = {kind: "pcb", tool: "route", canvas: true, canProperties: true, interactive: true};
     assert.equal(K.resolve("Tab", st), "route-suggest-accept");
     assert.equal(K.resolve("Shift+Tab", st), "route-suggest-next");
     assert.equal(K.resolve("Escape", st), "route-suggest-dismiss");
@@ -248,10 +248,10 @@ test("Tab accepts the whole suggestion as one undo step; Shift+Tab cycles; Escap
       assert.equal(K.resolve("Tab", st), "toggle-units", "user binding takes priority over a suggested route");
     } finally { K.resetCommand("route-suggest-dismiss"); K.resetCommand("toggle-units"); }
     // Preferences › Route Suggestions › Tab key: Always routing properties.
-    globalThis.AtriumPrefs = {get: k => k === "routing.suggestTab" ? "altium" : undefined};
+    globalThis.WafflePrefs = {get: k => k === "routing.suggestTab" ? "altium" : undefined};
     assert.equal(K.resolve("Tab", st), "tool-properties");
     assert.equal(K.resolve("Alt+Enter", st), "route-suggest-accept");
-    delete globalThis.AtriumPrefs;
+    delete globalThis.WafflePrefs;
     const n = RS._state.result.alternatives.length;
     assert.ok(n >= 2, "alternatives " + n);
     const first = RS.current();
@@ -270,12 +270,12 @@ test("Tab accepts the whole suggestion as one undo step; Shift+Tab cycles; Escap
     RS.dismiss(); assert.ok(!RS.visible());
     assert.equal(K.resolve("Tab", st), "tool-properties", "Tab is Altium's again without a ghost");
     RS.probe([12, 15]); await sleep(40); assert.ok(!RS.visible(), "stays dismissed");
-  } finally { delete globalThis.AtriumNavHost; RS._state.dismissed = ""; }
+  } finally { delete globalThis.WaffleNavHost; RS._state.dismissed = ""; }
 });
 
 test("partial accept takes the suggestion to the next bend or via, then Tab takes the rest", async () => {
   const {d, defs} = board({wall: true});
-  const host = fakeHost(d, defs, wiresOf(d)); globalThis.AtriumNavHost = host;
+  const host = fakeHost(d, defs, wiresOf(d)); globalThis.WaffleNavHost = host;
   try {
     RS.probe([12, 15.2]); await until(() => RS.visible());
     assert.ok(RS.visible());
@@ -291,7 +291,7 @@ test("partial accept takes the suggestion to the next bend or via, then Tab take
     const all = d.items.slice(before).filter(i => i.kind === "track").reduce((s, t) => s + E.pathLength(t.points), 0);
     assert.ok(Math.abs(all - total) < 1e-3, "all of it: " + all + " vs " + total);
     assert.equal(d.items.slice(before).filter(i => i.kind === "via").length, alt.viaCount);
-  } finally { delete globalThis.AtriumNavHost; }
+  } finally { delete globalThis.WaffleNavHost; }
 });
 
 test("length targets: a short connection is tuned into the band; over the band is refused", () => {
@@ -318,8 +318,8 @@ test("differential pairs: a coupled single-layer ghost with both tracks legal", 
 });
 
 test("every key preset binds the suggestion keys (table presets too) with no new conflicts", () => {
-  require("../../app/editor/keymap-presets.js");
-  const K = globalThis.AtriumKeymap, before = K.preset();
+  require("../../app/shell/commands-keymap/keymap-presets.js");
+  const K = globalThis.WaffleKeymap, before = K.preset();
   try {
     for (const p of K.presets()) {
       K.setPreset(p.id);
@@ -371,8 +371,8 @@ test("route-suggest guards partial accept on push suggestions and validates shov
   ]};
   const defs = new Map();
   let rev = 1, lastInfo = "";
-  const prevHost = globalThis.AtriumNavHost;
-  globalThis.AtriumNavHost = {
+  const prevHost = globalThis.WaffleNavHost;
+  globalThis.WaffleNavHost = {
     doc: () => d, defs: () => defs, revision: () => rev, project: () => null, tool: () => "route",
     activeLayer: () => "Top", view: () => ({scale: () => 10}), redrawOverlay: () => {},
     info: m => { lastInfo = m; }, edit: fn => { fn(); rev++; }
@@ -393,7 +393,7 @@ test("route-suggest guards partial accept on push suggestions and validates shov
     assert.match(lastInfo, /out of date/i);
   } finally {
     RS.dismiss();
-    globalThis.AtriumNavHost = prevHost;
+    globalThis.WaffleNavHost = prevHost;
   }
 });
 
@@ -412,16 +412,16 @@ test("route-habits: importText rejects invalid JSON format and neck-down compare
   assert.equal(p.classes.Default.neck.necked, 1, "narrow entry segment is counted as necked down");
 });
 
-test("AtriumRouter.invalidate(board) invalidates route-suggest-engine cached world", () => {
+test("WaffleRouter.invalidate(board) invalidates route-suggest-engine cached world", () => {
   const {d, defs} = board();
   const W1 = E.world(d, defs, {revision: 1});
   assert.equal(E.world(d, defs, {revision: 1}), W1, "reuses shared cached world at same revision");
-  assert.equal(R.world(d, defs, {revision: 1}), W1, "shares cache with AtriumRouter.world");
-  // Mutate items in place (same array ref and revision) and invalidate through AtriumRouter:
+  assert.equal(R.world(d, defs, {revision: 1}), W1, "shares cache with WaffleRouter.world");
+  // Mutate items in place (same array ref and revision) and invalidate through WaffleRouter:
   d.items.push({id: "lateObs", kind: "pad", x: 20, y: 15, w: 2, h: 2, shape: "round", layer: "Top", net: "BLK"});
   R.invalidate(d);
   const W2 = E.world(d, defs, {revision: 1});
-  assert.notEqual(W2, W1, "AtriumRouter.invalidate(board) forces a fresh suggestion world");
+  assert.notEqual(W2, W1, "WaffleRouter.invalidate(board) forces a fresh suggestion world");
   assert.ok(W2.ownerById.has("lateObs"), "fresh world sees the newly added obstacle");
 });
 
@@ -460,7 +460,7 @@ test("route-suggest-engine audits stacked HDI microvia parts via viaSpanClear an
 });
 
 test("validatePush reuses cached world + W.scene and enforces project clearance rules", () => {
-  require("../../app/checks/project-rules.js");
+  require("../../app/kernel/records/project-rules.js");
   const d = {id: "pcb-push", kind: "pcb", outline: [[-2, -6], [14, -6], [14, 6], [-2, 6]], items: [
     {id: "p1", kind: "pad", x: 0, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "A"},
     {id: "p2", kind: "pad", x: 10, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "A"},
@@ -471,13 +471,13 @@ test("validatePush reuses cached world + W.scene and enforces project clearance 
   // Project clearance rule of 0.8 mm: shoved track at x=5.5 clears `near` (x=6.5, r=0.3, hw=0.125 -> edge gap 0.575 mm)
   // under default 0.2 mm rules, but MUST be rejected under project's 0.8 mm clearance rule!
   const project = {name: "PRJ", documents: [d], library: []};
-  globalThis.AtriumProjectRules.edit(project, b => {
+  globalThis.WaffleProjectRules.edit(project, b => {
     const r = b.list.find(x => x.type === "clearance");
     if (r) r.gap = 0.8;
   });
   let rev = 1, lastInfo = "";
-  const prevHost = globalThis.AtriumNavHost;
-  globalThis.AtriumNavHost = {
+  const prevHost = globalThis.WaffleNavHost;
+  globalThis.WaffleNavHost = {
     doc: () => d, defs: () => defs, revision: () => rev, project: () => project, tool: () => "route",
     activeLayer: () => "Top", view: () => ({scale: () => 10}), redrawOverlay: () => {},
     info: m => { lastInfo = m; }, edit: fn => { fn(); rev++; }
@@ -506,10 +506,82 @@ test("validatePush reuses cached world + W.scene and enforces project clearance 
     }
   } finally {
     RS.dismiss();
-    globalThis.AtriumNavHost = prevHost;
+    globalThis.WaffleNavHost = prevHost;
   }
 });
 
+test("staggered HDI route suggestions emit staggered microvias + Inner 1 bridge tracks and pass DRC", () => {
+  require(require("../support/app-source-paths.cjs").appFile("hdi.js"));
+  const p = A.project("SuggestHDI", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
+  d.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const stack = WaffleStackup.preset("8");
+  let dk = 0;
+  for (const l of stack.layers) if (l.type === "Dielectric") { dk++; if (dk <= 2 || dk >= 6) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  d.stackup = {version: 1, layers: stack.layers, drillPairs: []};
+  WaffleHDI.apply(d, new Map(), {config: {top: 2, bottom: 2, stacking: "staggered", microvia: {diameter: .25, drill: .1, ipc4761: "VII"}}}, p);
+  d.items.push(
+    {id: "pa", kind: "pad", x: 5, y: 10, w: .5, h: .5, shape: "round", layer: "Top", net: "HSIG"},
+    {id: "pb", kind: "pad", x: 20, y: 10, w: .5, h: .5, shape: "round", layer: "Inner 2", net: "HSIG"},
+    {id: "wall", kind: "track", points: [[12, 1], [12, 19]], width: .3, layer: "Top", net: "GND"}
+  );
+  const r = E.suggest(d, new Map(), {net: "HSIG", from: [5, 10], to: [20, 10], fromLayer: "Top", toLayer: "Inner 2", layers: ["Top", "Inner 2"]}, {project: p});
+  assert.ok(r.ok && r.alternatives.length, r.reason);
+  const alt = r.alternatives[0];
+  assert.ok(alt.viaCount >= 2, "staggered microvia chain expands viaCount");
+  assert.ok(alt.vias[0].parts && alt.vias[0].parts.length === 2, "via carries resolved staggered parts");
+  assert.ok(alt.legs.some(l => l.layer === "Inner 1" && l.bridge), "includes Inner 1 bridge track");
+  assert.equal(E.validate(d, new Map(), {...alt, net: "HSIG"}, {net: "HSIG", project: p}).ok, true);
+
+  // Partial accept at the via step preserves the Inner 1 bridge track in head and keeps rest on Inner 2.
+  const viaStep = E.steps(alt).findIndex(s => s.via);
+  assert.ok(viaStep >= 0);
+  const {head, rest} = E.prefix(alt, viaStep);
+  assert.ok(head.legs.some(l => l.layer === "Inner 1" && l.bridge), "partial accept includes bridge track");
+  assert.ok(rest.legs.every(l => l.layer === "Inner 2"));
+
+  const plan = E.toPlan(alt, {net: "HSIG"});
+  const vias = plan.add.filter(i => i.kind === "via");
+  const bridge = plan.add.find(i => i.kind === "track" && i.layer === "Inner 1");
+  assert.equal(vias.length, 2);
+  assert.ok(Math.hypot(vias[1].x - vias[0].x, vias[1].y - vias[0].y) >= 0.354 - 1e-6);
+  assert.ok(bridge && Math.hypot(bridge.points[0][0] - vias[0].x, bridge.points[0][1] - vias[0].y) < 1e-6);
+  assert.ok(Math.hypot(bridge.points[1][0] - vias[1].x, bridge.points[1][1] - vias[1].y) < 1e-6);
+
+  const after = {...d, items: [...d.items, ...plan.add]};
+  const drc = WaffleRules.drc(after, new Map(), WaffleRules.effective(after, p), {project: p, types: ["layerPairs", "hdiVias", "holeToHole", "clearance", "viaStyle", "annularRing"]});
+  assert.deepEqual(drc.violations, [], JSON.stringify(drc.violations));
+  const conn = WaffleConnectivity.inspect(after, new Map());
+  assert.equal(conn.airwires.length, 0); assert.equal(conn.shorts.length, 0);
+
+  // Length-target tuning when staggered Inner 1 bridge leg is the longest leg (and Inner 1 is not in layers) does not crash.
+  {
+    const set = Waffle.clone(WaffleRules.effective(d, p));
+    const hv = set.list.find(r => r.type === "hdiVias");
+    if (hv) hv.minStagger = 0.8;
+    WaffleRules.store(d, p, set);
+    const dShort = {...d, items: [
+      {id: "pa", kind: "pad", x: 5, y: 10, w: .5, h: .5, shape: "round", layer: "Top", net: "HSIG"},
+      {id: "pb", kind: "pad", x: 5.9, y: 10, w: .5, h: .5, shape: "round", layer: "Inner 2", net: "HSIG"}
+    ]};
+    const rLen = E.suggest(dShort, new Map(), {net: "HSIG", from: [5, 10], to: [5.9, 10], fromLayer: "Top", toLayer: "Inner 2", fromFree: true, layers: ["Top", "Inner 2"], length: {min: 2, max: 3, offset: 0, final: true}}, {project: p});
+    assert.ok(rLen && typeof rLen.ok === "boolean", "length-target tuning skips bridge legs without throwing");
+  }
+});
+
+test("pair suggestions reject via transitions that violate partner-net via rules", () => {
+  const d = A.sheet("pcb", "PairViaRule"); d.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  const pad = (id, x, y, net, layer) => ({id, kind: "pad", x, y, w: 0.5, h: 0.5, shape: "rect", layer, net});
+  d.items.push(
+    pad("p1", 5, 14.6, "D_P", "Top"), pad("n1", 5, 15.4, "D_N", "Top"),
+    pad("p2", 35, 14.6, "D_P", "Bottom"), pad("n2", 35, 15.4, "D_N", "Bottom")
+  );
+  // Make default via illegal for partner D_N (requiring hole >= 2 mm, larger than default 0.6 mm diameter).
+  const rs = WaffleRules.create();
+  rs.list.unshift({id: "dn-via", name: "DN Via", type: "viaStyle", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.create('via in net "D_N"'), holeMin: 2.0, holePreferred: 2.0, holeMax: 2.5, diameterMin: 2.6, diameterPreferred: 2.6, diameterMax: 3.0});
+  d.rules = WaffleRules.normalize(rs);
+  const r = E.suggest(d, new Map(), {net: "D_P", from: [5, 14.6], to: [35, 14.6], fromLayer: "Top", toLayer: "Bottom", pair: {partner: "D_N", from2: [5, 15.4], to2: [35, 15.4], gap: 0.3, width: 0.2}});
+  assert.equal(r.ok, false, "should refuse when partner net via fails viaFitsSpan");
+});
 globalThis.__testDone = (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); console.log("ok   " + name); }

@@ -2,9 +2,9 @@
 const assert=require("node:assert/strict");
 for(const n of ["model","source-file","table-data","calculation-intent","calculation-core","calculation-graph","calculation-records",
   "note-fields","calculation-design","table-formulas","table-exchange"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
-const T=AtriumTableData,R=AtriumTableFormulas,X=AtriumTableExchange;
+const T=WaffleTableData,R=WaffleTableFormulas,X=WaffleTableExchange;
 let id=0,s=T.create(5,5,()=>String(++id));const r=s.rows.map(x=>x.id),c=s.columns.map(x=>x.id),point=(ri,ci)=>({rowId:r[ri],columnId:c[ci]});
-const p=Atrium.project("Inputs"),doc=Atrium.sheet("schematic","Sheet");p.documents=[doc];
+const p=Waffle.project("Inputs"),doc=Waffle.sheet("schematic","Sheet");p.documents=[doc];
 doc.items=[{id:"r5",kind:"part",ref:"R5",value:"10 kΩ",pins:[]}];
 const e=R.engine({project:p,doc,item:{id:"t"}});let status=e.compute(s,{revision:1});
 const put=(ri,ci,text)=>{s=T.change(s,r[ri],c[ci],{content:text.startsWith("=")?status.bind(text):{kind:"literal",text}});};
@@ -24,7 +24,7 @@ const more=T.axis(s,"rows",0,1,true,()=>String(++id));
 assert.equal(R.spelling(more,locked),"=$A2+A$2+$A$2+B3");
 assert.equal(R.spelling(T.axis(s,"columns",0,1,false),locked),"=#REF!+#REF!+#REF!+A2");
 const withUnits={...s,columns:s.columns.map((col,i)=>i===0?{...col,unit:"mm"}:col)};
-const units=R.engine().compute(withUnits);assert.equal(units.value(r[0],c[1]).value,AtriumCalculationCore.evaluate("2 mm + 9 mm + 4 mm").value);
+const units=R.engine().compute(withUnits);assert.equal(units.value(r[0],c[1]).value,WaffleCalculationCore.evaluate("2 mm + 9 mm + 4 mm").value);
 const bad=T.change(withUnits,r[1],c[0],{content:{kind:"literal",text:"4 A"}});
 assert.equal(R.engine().compute(bad).value(r[1],c[0]).ok,false);
 const pasted=X.paste(s,point(0,0),X.tsv('A\t"B\nC"\r\n=1+1\t"quote ""x"""'),()=>String(++id));
@@ -54,8 +54,8 @@ assert.equal(raw.value(wide.rows[0].id,output).value,1);
 }
 
 {
-  require("../../app/history/undo-store.js");
-  const U=AtriumUndoStore,board=Atrium.sheet("pcb","Board"),part=doc.items[0],history=[],future=[];
+  require("../../app/kernel/transactions/undo-store.js");
+  const U=WaffleUndoStore,board=Waffle.sheet("pcb","Board"),part=doc.items[0],history=[],future=[];
   const track={id:"track",kind:"track",width:.2,x1:0,y1:0,x2:3,y2:0,layer:"F.Cu"};
   board.items=[track];p.documents.push(board);
   U.reset(p);
@@ -121,18 +121,18 @@ let adapter,registrations=0,drops=0;const numeric={registerTargetResolver(name,h
 const unsubscribe=T.registerNumericFields(numeric);assert.equal(T.registerNumericFields(numeric),unsubscribe);assert.equal(registrations,1);
 const service=adapter.resolve(numericProject,nt);assert.equal(service.owner,owner);assert.equal(service.read(),null);assert(service.write(3.2));assert.equal(service.read(),"3.2");
 owner.widget.state=T.change(owner.widget.state,r[3],c[3],{style:{bold:true}});assert(service.write(null));assert.equal(T.get(owner.widget.state,r[3],c[3]).style.bold,true);
-globalThis.AtriumNumericFields=numeric;numericProject.numericExpressions=[{target:nt}];
+globalThis.WaffleNumericFields=numeric;numericProject.numericExpressions=[{target:nt}];
 const original=owner.widget.state,next=T.change(original,r[3],c[3],{content:R.scan(original,"=12+3")});
 T.clearReplacedNumericTargets(numericProject,"sheet",owner,original,next);owner.widget.state=next;
 assert.equal(Object.hasOwn(numericProject,"numericExpressions"),false);assert.equal(adapter.resolve(numericProject,nt),null);assert.equal(service.write(1),false);
 assert.equal(adapter.resolve(numericProject,{...nt,path:["cells","removed",c[3],"value"]}),null);
-unsubscribe();assert.equal(drops,1);delete globalThis.AtriumNumericFields;
+unsubscribe();assert.equal(drops,1);delete globalThis.WaffleNumericFields;
 if(process.argv.includes("--numeric-peer")){
   const revision=process.argv[process.argv.indexOf("--numeric-peer")+1];
   assert.match(revision,/^[a-f0-9]{8,40}$/);
-  const source=require("node:child_process").execFileSync("git",["show",revision+":app/editor/numeric-fields.js"],{encoding:"utf8"});
+  const source=require("node:child_process").execFileSync("git",["show",revision+":app/packages/calculations/numeric-fields.js"],{encoding:"utf8"});
   require("node:vm").runInThisContext(source,{filename:"numeric-fields-"+revision+".js"});
-  const peer=globalThis.AtriumNumericFields;
+  const peer=globalThis.WaffleNumericFields;
   owner.widget.state=T.change(s,r[3],c[3],{content:null});
   const recipient=peer.locate(numericProject,nt);
   assert.equal(recipient.owner,owner);assert.equal(recipient.read(),null);
@@ -158,8 +158,8 @@ if(process.argv.includes("--numeric-peer")){
 }
 
 {
-  require("../../app/notebook/preferred-values.js");
-  require("../../app/notebook/calculation-helpers.js");
+  require("../../app/shared/engineering-constants/preferred-values.js");
+  require("../../app/packages/calculations/calculation-helpers.js");
   let table=T.create(4,5,()=>String(++id));
   const [first,,third,fourth]=table.rows.map(row=>row.id),[result,,,,seriesColumn]=table.columns.map(col=>col.id);
   table=T.batch(table,[{rowId:third,columnId:seriesColumn,content:{kind:"literal",text:"7"}},
@@ -172,7 +172,7 @@ if(process.argv.includes("--numeric-peer")){
   for(const source of ["=log10(100)","=20*log10 (2)","=3.3k in E24","=3.3k in E3","=nearest E3 3.3k"]){
     const content=engine.compute(table).bind(source);
     assert.deepEqual(content.references,[],source);
-    check(content,AtriumCalculationCore.evaluate(source.slice(1)).value);
+    check(content,WaffleCalculationCore.evaluate(source.slice(1)).value);
   }
   check(engine.compute(table).bind("=E3"),7);
   check(engine.compute(table).bind("=SUM(E3:E4)"),8);
@@ -187,8 +187,8 @@ if(process.argv.includes("--numeric-peer")){
 }
 
 {
-  const project=Atrium.project("Qualified"),
-    board=Atrium.sheet("schematic","Board"),other=Atrium.sheet("schematic","Other"),namedLikeCell=Atrium.sheet("schematic","D1");
+  const project=Waffle.project("Qualified"),
+    board=Waffle.sheet("schematic","Board"),other=Waffle.sheet("schematic","Other"),namedLikeCell=Waffle.sheet("schematic","D1");
   board.items=[{id:"board-r5",kind:"part",ref:"R5",value:"10k",pins:[]}];
   other.items=[{id:"other-r5",kind:"part",ref:"R5",value:"4k7",pins:[]}];
   namedLikeCell.items=[{id:"d1-r5",kind:"part",ref:"R5",value:"2k2",pins:[]}];
@@ -213,7 +213,7 @@ if(process.argv.includes("--numeric-peer")){
 
 {
   // A table cell binds a net field with the sheet's spelling, including digit-led and quoted names.
-  const project=Atrium.project("Rails"),board=Atrium.sheet("schematic","Board");project.documents=[board];
+  const project=Waffle.project("Rails"),board=Waffle.sheet("schematic","Board");project.documents=[board];
   project.signals={version:1,tags:[],signals:[["vdd","VDD","3.3 V"],["v48","48V","48 V"],["bat","Battery +/A::sense.1","12 V"]]
     .map(([id,name,Voltage])=>({id,name,kind:"single",legs:[{nets:[name]}],params:{Voltage}}))};
   let table=T.create(1,2,()=>String(++id));
@@ -227,7 +227,7 @@ if(process.argv.includes("--numeric-peer")){
     assert.equal(R.spelling(table,content),source);
     table=T.change(table,rowId,columnId,{content});
     const result=engine.compute(table,{revision:1}).value(rowId,columnId);
-    assert.equal(result.value,AtriumCalculationCore.evaluate(source.slice(1),{bindings:{[name]:{raw:rail}}}).value,source+" "+JSON.stringify(result.diagnostic));
+    assert.equal(result.value,WaffleCalculationCore.evaluate(source.slice(1),{bindings:{[name]:{raw:rail}}}).value,source+" "+JSON.stringify(result.diagnostic));
   }
   // A column of absolute temperatures averages in °C.
   table=T.batch(table,[{rowId,columnId:unitColumn,content:{kind:"literal",text:"25"}},
@@ -247,7 +247,7 @@ if(process.argv.includes("--numeric-peer")){
   for(const [row,column,source,display] of [[0,b,"=A1-A2","10 Δ°C"],[1,b,"=MAX(A1:A2)","30 °C"],[2,b,"=A2+C1","25 °C"],
     [1,d,"=A1-A2","10 Δ°C"],[2,d,"=A1","30 °C"]]){
     table=T.change(table,rows[row],column,{content:bind(source)});
-    const sheet=AtriumCalculationCore.evaluate(source.slice(1).replace(/MAX\(A1:A2\)/,"max(A1,A2)").replace(/A1/g,"30 °C").replace(/A2/g,"20 °C").replace(/C1/g,"5 Δ°C"),
+    const sheet=WaffleCalculationCore.evaluate(source.slice(1).replace(/MAX\(A1:A2\)/,"max(A1,A2)").replace(/A1/g,"30 °C").replace(/A2/g,"20 °C").replace(/C1/g,"5 Δ°C"),
       {displayUnit:column===d?"Δ°C":"°C"});
     const result=engine.compute(table).value(rows[row],column);
     assert.equal(result.display,display,source); assert.equal(sheet.display,display,source); assert.equal(result.copyText,display,source);

@@ -1,10 +1,10 @@
 "use strict";
-// Component stress and derating (app/analysis/stress.js): net-name voltages, capacitor voltage derating,
+// Component stress and derating (app/packages/stress/stress.js): net-name voltages, capacitor voltage derating,
 // resistor V²/R with tolerance and temperature derating, LED current through a series resistor,
 // diode reverse voltage, missing ratings, variants, SPICE node voltages and the MCP op.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "variants", "calculators", "stress"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const T = AtriumStress, A = Atrium;
+const T = WaffleStress, A = Waffle;
 const close = (a, b, tol, m) => assert.ok(Math.abs(a - b) <= tol, (m || "") + " " + a + " differs from " + b);
 
 // ---- net names -------------------------------------------------------------------------------
@@ -19,7 +19,7 @@ for (const [t, k, v] of [["10 kΩ", "R", 1e4], ["4k7", "R", 4700], ["2R2", "R", 
 close(T.derate(.25, 25), .25, 0); close(T.derate(.25, 112.5), .125, 1e-12, "half way 70..155 °C"); assert.equal(T.derate(.25, 160), 0);
 // Both public callers, below, at and above the knee. 32*(128-80)/64 = 24; 8*(96-64)/64 = 4.
 {
-  const calc = (rated, ambient, knee, tmax) => AtriumCalc.calculate("derating", {rated, knee, tmax, ambient, power: 0, margin: 100}).values.allowed;
+  const calc = (rated, ambient, knee, tmax) => WaffleCalc.calculate("derating", {rated, knee, tmax, ambient, power: 0, margin: 100}).values.allowed;
   for (const [rated, ambient, knee, tmax, want] of [
     [32, 63, 64, 128, 32], [32, 64, 64, 128, 32], [32, 80, 64, 128, 24], [32, 96, 64, 128, 16], [32, 112, 64, 128, 8], [32, 128, 64, 128, 0], [32, 129, 64, 128, 0],
     [8, 31, 32, 96, 8], [8, 32, 32, 96, 8], [8, 64, 32, 96, 4], [8, 96, 32, 96, 0], [8, 97, 32, 96, 0],
@@ -90,7 +90,7 @@ assert.ok(lite.notes.some(n => /not fitted/.test(n)));
 
 // ---- schematic design (project-wide nets, power ports) -------------------------------------------
 {
-  const ex = AtriumParts.example(), sch = ex.documents.find(d => d.kind === "schematic");
+  const ex = WaffleParts.example(), sch = ex.documents.find(d => d.kind === "schematic");
   const r = T.check(ex, {voltages: {VDD: 5}});
   const c2 = r.rows.find(x => x.ref === "C2");
   assert.ok(c2 && c2.nets.includes("VDD") && c2.nets.includes("GND"), "nets from the schematic");

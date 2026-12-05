@@ -1,12 +1,12 @@
 "use strict";
-// History panel (app/history/history-panel.js): step labels made from the undo store's changes between two
+// History panel (app/packages/history-diff-merge/history-panel.js): step labels made from the undo store's changes between two
 // states (move, rotate, route, unroute, delete, place, repour, document and settings changes, the
 // action's name for generic edits, explicit labels), and that a label costs only what changed.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh history-panel).
 const assert = require("node:assert/strict");
-require(globalThis.UNDO_STORE_PATH || "../../app/history/undo-store.js");
-require("../../app/history/history-panel.js");
-const U = AtriumUndoStore, P = AtriumHistoryPanel;
+require(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
+require("../../app/packages/history-diff-merge/history-panel.js");
+const U = WaffleUndoStore, P = WaffleHistoryPanel;
 
 function project() {
   const items = [];
@@ -51,7 +51,7 @@ assert.equal(step((it, q) => { q.documents.push({id: "s2", kind: "schematic", na
 assert.equal(step((it, q) => { q.documents.pop(); }).label, "Delete sheet Power");
 assert.equal(step(() => { part("R11").x += 1; }, {label: "Align left"}).label, "Align left", "an explicit label wins");
 // The action's title for a generic edit.
-globalThis.AtriumKeymap = {command: id => id === "find-replace" ? {title: "Find and replace…"} : null};
+globalThis.WaffleKeymap = {command: id => id === "find-replace" ? {title: "Find and replace…"} : null};
 assert.equal(step(() => { part("R12").value = "x"; part("R13").value = "y"; part("R14").value = "z"; }, {action: "find-replace"}).label, "Find and replace (3 objects)");
 assert.equal(step(() => { part("R12").x += 5; }, {action: "find-replace"}).label, "Move R12", "a clear edit keeps its own label");
 

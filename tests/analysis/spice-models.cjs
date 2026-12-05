@@ -109,7 +109,7 @@ assert.deepEqual(M.supply("±15 V"), {lo: -15, hi: 15}); assert.deepEqual(M.supp
 // ------------------------------------------------------------------ the netlister: placeholders, assignments, coverage
 const pin = (number, name, net) => ({number: String(number), name, net});
 const comp = (id, ref, value, pins) => ({id, ref, value, pins});
-// Synthetic placeholders in the shape of app/library/placeholder-parts.js: def.generic {role: "placeholder",
+// Synthetic placeholders in the shape of app/packages/library/placeholder-parts.js: def.generic {role: "placeholder",
 // family, params}; the symbol's pins carry pin.fn (and part = unit). The extension passes them on as def.pins.
 const phDef = (id, family, params, pins) => ({id, name: family + " (placeholder)", generic: {role: "placeholder", family, params}, pins});
 const defs = [

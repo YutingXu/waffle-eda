@@ -14,19 +14,22 @@ async function assertCaps(shortcut, binding, height = 20, variant = "keycap") {
     return {
       variant:node.dataset.variant,
       order:groups.map(caps=>caps.map(cap=>cap.querySelector(".ui-shortcut-visual").textContent)),
-      visual:AtriumKeymap.displayKeys(binding),
+      visual:WaffleKeymap.displayKeys(binding),
       stepGaps:steps.slice(1).map((step, i)=>gap(steps[i],step)),
       chordGaps:groups.flatMap(caps=>caps.slice(1).map((cap, i)=>gap(caps[i],cap))),
       sizes:groups.flatMap(caps=>caps.map(cap=>rect(cap).height)),
+      squares:groups.flat().filter(cap=>Array.from(cap.querySelector(".ui-shortcut-visual").textContent).length===1).map(cap=>[rect(cap).width,rect(cap).height]),
       raw:[...node.childNodes].filter(child=>child.nodeType===Node.TEXT_NODE).map(child=>child.textContent).join("").trim(),
       spoken:node.querySelector(".shortcut-spoken")?.textContent,
-      expectedSpoken:AtriumKeymap.display(binding,true),
+      expectedSpoken:WaffleKeymap.display(binding,true),
     };
   },binding);
   assert.equal(badge.variant,variant,"the real surface draws shared outlined keycaps");
   assert.deepEqual(badge.order,badge.visual,"each physical key keeps the platform order");
   assert.ok(badge.sizes.length >= 1 && badge.sizes.every(size=>size===height), "every cap has the specified height");
-  assert.ok(badge.stepGaps.every(gap=>gap===8), "steps are 8 px apart");
+  assert.ok(badge.squares.every(([width, tall])=>width===height && tall===height), `a one-glyph cap is a ${height} px square whatever the glyph's width: ${JSON.stringify(badge.squares)}`);
+  const chorded=badge.order.some(keys=>keys.length>1);
+  assert.ok(badge.stepGaps.every(gap=>gap===(chorded?8:4)), chorded?"steps of a sequence with a chord are 8 px apart":"steps of single keys are 4 px apart, as chord caps are");
   assert.ok(badge.chordGaps.every(gap=>gap===4), "chord caps are 4 px apart");
   assert.equal(badge.raw,"","no handwritten shortcut appears next to the caps");
   assert.equal(badge.spoken,badge.expectedSpoken);
@@ -77,19 +80,19 @@ module.exports = async function shortcutLabels(browser) {
       const summary = name => menu(name).locator(":scope > summary");
       const toolbar = name => page.locator(`#tools [data-action="${name}"]`);
       const action = (menuName, name) => menu(menuName).locator(`[data-action="${name}"]`);
-      const hintFor = (name, words) => page.evaluate(([name, words]) => AtriumKeymap.display(AtriumKeymap.hintKey(name, AtriumNavHost.doc().kind), words), [name, words]);
+      const hintFor = (name, words) => page.evaluate(([name, words]) => WaffleKeymap.display(WaffleKeymap.hintKey(name, WaffleNavHost.doc().kind), words), [name, words]);
       const assertTitle = async (node, label, name) => {
-        const binding = await page.evaluate(id => AtriumKeymap.hintKey(id, AtriumNavHost.doc().kind) || null, name);
+        const binding = await page.evaluate(id => WaffleKeymap.hintKey(id, WaffleNavHost.doc().kind) || null, name);
         assert.equal(await node.getAttribute("data-tooltip-label"), label);
         assert.equal(await node.getAttribute("data-tooltip-shortcut"), binding);
         assert.equal(await node.getAttribute("aria-description"), await hintFor(name, true) || null);
       };
 
       await page.evaluate(() => {
-        AtriumKeymap.setBindings("save", ["Mod+Alt+F7"]);
-        AtriumKeymap.setBindings("split-toggle", ["Mod+F9"]);
-        AtriumKeymap.setBindings("measure", ["Mod+F2"]);
-        AtriumKeymap.setBindings("command-palette", ["Meta+Shift+F8"]);
+        WaffleKeymap.setBindings("save", ["Mod+Alt+F7"]);
+        WaffleKeymap.setBindings("split-toggle", ["Mod+F9"]);
+        WaffleKeymap.setBindings("measure", ["Mod+F2"]);
+        WaffleKeymap.setBindings("search", ["Meta+Shift+F8"]);
       });
       const quickSave = page.locator('.quick-access [data-action="save"]');
       await assertTitle(quickSave, "Save", "save");
@@ -120,11 +123,11 @@ module.exports = async function shortcutLabels(browser) {
       const savedShortcut = menuSave.locator('.ui-shortcut[data-variant="inline"]');
       assert.equal(await savedShortcut.locator(".ui-shortcut-visual").textContent(), visual);
       const metrics = await savedShortcut.evaluate(node => {
-        const inline = AtriumShortcut.render("Mod+Shift+P", {variant:"inline"});
-        const inlineSave = AtriumShortcut.render("Mod+Alt+F7", {variant:"inline"});
-        const inlineP = AtriumShortcut.render("P", {variant:"inline"});
-        const caps = AtriumShortcut.render("Mod+Shift+P Mod+S");
-        const capsInSpan = AtriumShortcut.render("Mod+Shift+P Mod+S", {node:document.createElement("span")});
+        const inline = WaffleShortcut.render("Mod+Shift+P", {variant:"inline"});
+        const inlineSave = WaffleShortcut.render("Mod+Alt+F7", {variant:"inline"});
+        const inlineP = WaffleShortcut.render("P", {variant:"inline"});
+        const caps = WaffleShortcut.render("Mod+Shift+P Mod+S");
+        const capsInSpan = WaffleShortcut.render("Mod+Shift+P Mod+S", {node:document.createElement("span")});
         const fixture = document.createElement("div");
         fixture.style.position = "fixed";
         fixture.append(inline, inlineSave, inlineP, caps, capsInSpan);
@@ -174,21 +177,37 @@ module.exports = async function shortcutLabels(browser) {
       await page.keyboard.press("Escape");
       await summary("window").press("ArrowDown");
       assert.equal(await action("window", "split-right").getAttribute("data-hint"), null, "a different split command has no phantom hint");
-      await page.evaluate(() => AtriumKeymap.setBindings("split-right", ["Ctrl+Alt+F4"]));
+      await page.evaluate(() => WaffleKeymap.setBindings("split-right", ["Ctrl+Alt+F4"]));
       assert.equal(await action("window", "split-right").getAttribute("data-hint"), await hintFor("split-right"));
       await page.keyboard.press("Escape");
 
-      // View › Command Palette… shows the live key before the palette loads (the app bar has no Search field).
-      const paletteItem = action("view", "command-palette");
+      // View › Quick Search… shows the live key before the palette loads (the app bar has no Search field).
+      const paletteItem = action("view", "search");
       await summary("view").click();
       await paletteItem.waitFor();
-      assert.equal(await paletteItem.getAttribute("data-hint"), await hintFor("command-palette"));
-      assert.equal(await paletteItem.getAttribute("aria-description"), await hintFor("command-palette", true));
-      assert.equal(await page.evaluate(() => typeof globalThis.AtriumPalette), "undefined", "the cold menu exposes live keys before the palette loads");
+      assert.equal(await paletteItem.getAttribute("data-hint"), await hintFor("search"));
+      assert.equal(await paletteItem.getAttribute("aria-description"), await hintFor("search", true));
+      assert.equal(await page.evaluate(() => typeof globalThis.WafflePalette), "undefined", "the cold menu exposes live keys before the palette loads");
       await paletteItem.click();
       releasePalette();
       const palette = page.locator("dialog.nav-palette[open]"), input = palette.locator("input");
       await palette.waitFor();
+      // End-aligned shortcuts form a column: two-key sequences such as P W (wide W) and P P, and a chord
+      // such as ⌃W, start at the same x.
+      for (const query of [">place", ">wire"]) {
+      await input.fill(query);
+      await palette.locator(".nav-palette-item .ui-shortcut-cap").first().waitFor();
+      const columns = await palette.evaluate(dialog => {
+        const byCount = {};
+        for (const row of dialog.querySelectorAll(".nav-palette-item")) {
+          const caps = [...row.querySelectorAll(".ui-shortcut-cap")];
+          if (caps.length) (byCount[caps.length] ??= new Set()).add(caps.map(cap => cap.getBoundingClientRect().left.toFixed(1)).join(" "));
+        }
+        return Object.fromEntries(Object.entries(byCount).map(([count, lefts]) => [count, [...lefts]]));
+      });
+      assert.ok(Object.keys(columns).length, "the palette lists commands with keycaps");
+      for (const [count, lefts] of Object.entries(columns)) assert.equal(lefts.length, 1, `${query}: ${count}-cap shortcuts line up whatever their glyphs: ${lefts.join(" | ")}`);
+      }
       await input.fill(">save");
       const saveRow = palette.locator('.nav-palette-item').filter({has: page.locator('.nav-palette-label', {hasText: /^Save Project$/})});
       await assertCaps(saveRow.locator(".ui-shortcut"), "Mod+Alt+F7");
@@ -210,22 +229,25 @@ module.exports = async function shortcutLabels(browser) {
         });
         assert.ok(position<=0.5,"the footer cap is centred in its button");
       }
-      await page.evaluate(() => AtriumKeymap.setBindings("save", ["Mod+Alt+F7 U U N"]));
+      await page.evaluate(() => WaffleKeymap.setBindings("save", ["Mod+Alt+F7 U U N"]));
       await assertCaps(saveRow.locator(".ui-shortcut"), "Mod+Alt+F7 U U N");
       assert.equal(await saveRow.locator(".ui-shortcut-step").count(),4,"a real palette sequence draws one group for every step");
       assert.equal(await input.inputValue(), "save");
-      assert.equal(await palette.getByRole("button", {name:"Remove Commands scope"}).isVisible(), true);
+      assert.equal(await palette.locator('.nav-palette-scopes [data-palette-filter="commands"][aria-pressed="true"]').isVisible(), true);
       await input.fill(">qzxqzxqzx");
       await assertCaps(escape.locator(".ui-shortcut"), "Escape");
       await page.keyboard.press("Escape");
 
       await palette.waitFor({state:"hidden"});
-      await page.evaluate(async () => (await AtriumLazy.need("AtriumPrefs")).open("general"));
+      await page.evaluate(async () => (await WaffleLazy.need("WafflePrefs")).open("general"));
       const preferences = page.locator("dialog.prf-dialog[open]"), units = preferences.locator("#prf-general-units-help");
       await units.waitFor();
       const shortcut = units.locator(".ui-shortcut");
-      const unitBinding = await page.evaluate(() => AtriumKeymap.hintKey("toggle-units",AtriumNavHost.doc().kind));
+      const unitBinding = await page.evaluate(() => WaffleKeymap.hintKey("toggle-units",WaffleNavHost.doc().kind));
       assert.equal(unitBinding,"Q","the stock canvas action binds Q");
+      // Measure settled caps: when the sheet opens with its transition, it is scaled for about 240 ms.
+      await preferences.evaluate(dialog => Promise.allSettled(dialog.getAnimations({subtree:true})
+        .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished)));
       await assertCaps(shortcut,unitBinding,16,"inline-keycap");
       assert.deepEqual(await units.evaluate(node=>[...node.childNodes].filter(child=>child.nodeType===Node.TEXT_NODE)
         .map(child=>child.textContent)),["Press "," on the canvas to switch units."]);
@@ -243,33 +265,33 @@ module.exports = async function shortcutLabels(browser) {
         return difference;
       });
       assert.ok(baseline<=0.5,"the inline cap glyph shares the real Preferences text baseline");
-      await page.evaluate(() => AtriumKeymap.setBindings("toggle-units", ["Mod+F8"]));
+      await page.evaluate(() => WaffleKeymap.setBindings("toggle-units", ["Mod+F8"]));
       await assertCaps(shortcut,"Mod+F8",16,"inline-keycap");
-      await page.evaluate(() => AtriumKeymap.setBindings("toggle-units", []));
+      await page.evaluate(() => WaffleKeymap.setBindings("toggle-units", []));
       assert.equal(await shortcut.count(),0,"an unbound units command has no phantom Q");
       assert.equal(await units.textContent(),"Switch units on the canvas.");
       await page.evaluate(async () => {
-        AtriumKeymap.resetCommand("toggle-units");
-        await AtriumI18n.setLocale("en-XA");
+        WaffleKeymap.resetCommand("toggle-units");
+        await WaffleI18n.setLocale("en-XA");
       });
       await page.waitForFunction(() => document.querySelector("#prf-general-units-help")?.firstChild.textContent !== "Press ");
       await assertCaps(shortcut,"Q",16,"inline-keycap");
       assert.doesNotMatch(await units.textContent(), /\{shortcut\}|\uFFFC/,"the translated placeholder becomes a rendered cap");
-      await page.evaluate(() => AtriumI18n.setLocale("en"));
+      await page.evaluate(() => WaffleI18n.setLocale("en"));
       await page.keyboard.press("Escape");
       console.log(`PASS ${platform} palette caps and inline Preferences help (baseline delta ${baseline} px)`);
 
       await page.locator(".project-tree > summary").click({button: "right"});
       const context = page.locator('.nav-menu[role="menu"] [data-menu-action="save"]');
       assert.equal(await context.locator(".ui-shortcut .shortcut-spoken").textContent(), await hintFor("save", true));
-      await page.evaluate(() => AtriumKeymap.setBindings("save", []));
+      await page.evaluate(() => WaffleKeymap.setBindings("save", []));
       assert.equal(await context.locator(".ui-shortcut").count(), 0);
       await page.keyboard.press("Escape");
       await assertTitle(quickSave, "Save", "save");
 
       await page.evaluate(async () => {
-        await AtriumLazy.need("AtriumKeymapPresets");
-        AtriumKeymap.setPreset("kicad");
+        await WaffleLazy.need("WaffleKeymapPresets");
+        WaffleKeymap.setPreset("kicad");
       });
       await assertTitle(toolbar("route"), "Route track", "route");
       await page.locator('#document-tabs [data-kind="schematic"]').click();
@@ -286,10 +308,10 @@ module.exports = async function shortcutLabels(browser) {
 
       await page.locator('#document-tabs [data-kind="pcb"]').click();
       await page.evaluate(() => {
-        AtriumKeymap.setBindings("layer-mode", ["Alt+Shift+F7"]);
-        AtriumKeymap.setBindings("snap-object", ["Alt+Shift+F8"]);
-        AtriumKeymap.setBindings("query-clear", ["Mod+F10"]);
-        AtriumKeymap.setBindings("net-colours", ["Alt+F2"]);
+        WaffleKeymap.setBindings("layer-mode", ["Alt+Shift+F7"]);
+        WaffleKeymap.setBindings("snap-object", ["Alt+Shift+F8"]);
+        WaffleKeymap.setBindings("query-clear", ["Mod+F10"]);
+        WaffleKeymap.setBindings("net-colours", ["Alt+F2"]);
       });
       await assertTitle(page.locator(".layer-menu-button"), "Layer display · All layers", "layer-mode");
       await page.locator('[data-action="snap-options"]').click();
@@ -299,24 +321,24 @@ module.exports = async function shortcutLabels(browser) {
       assert.equal(await snapKey.textContent(), await hintFor("snap-object"));
       await snap.press("Escape");
 
-      await page.evaluate(() => AtriumNavHost.act("query-panel"));
+      await page.evaluate(() => WaffleNavHost.act("query-panel"));
       const filter = page.locator(".panel-query:visible"), clear = filter.getByRole("button", {name:"Clear", exact:true});
       assert.equal(await filter.locator('.query-apply').getAttribute("aria-description"), platform === "MacIntel" ? "Return" : "Enter");
       await assertTitle(clear, "Clear the filter", "query-clear");
-      await page.evaluate(() => AtriumKeymap.setBindings("query-clear", []));
+      await page.evaluate(() => WaffleKeymap.setBindings("query-clear", []));
       await assertTitle(clear, "Clear the filter", "query-clear");
 
-      await page.evaluate(() => AtriumNavHost.act("nets-panel"));
+      await page.evaluate(() => WaffleNavHost.act("nets-panel"));
       const override = page.locator(".panel-nets:visible").getByRole("button", {name:"Net colour override", exact:true});
       assert.equal(await override.locator(".ui-shortcut-visual").textContent(), await hintFor("net-colours"));
-      await page.evaluate(() => AtriumKeymap.setBindings("net-colours", []));
+      await page.evaluate(() => WaffleKeymap.setBindings("net-colours", []));
       assert.equal(await override.textContent(), "Override");
       await assertTitle(override, "Net colour override on the board", "net-colours");
 
       await page.evaluate(() => {
-        AtriumKeymap.setBindings("clipboard-picker", ["Mod+Alt+F6"]);
-        AtriumKeymap.setBindings("copy", ["Mod+F6"]);
-        AtriumNavHost.act("clipboard-picker");
+        WaffleKeymap.setBindings("clipboard-picker", ["Mod+Alt+F6"]);
+        WaffleKeymap.setBindings("copy", ["Mod+F6"]);
+        WaffleNavHost.act("clipboard-picker");
       });
       const clipboard = page.getByRole("dialog", {name:"Clipboard history", exact:true});
       const hint = clipboard.locator('.clip-picker-key.ui-shortcut[data-variant="inline"]');
@@ -329,15 +351,15 @@ module.exports = async function shortcutLabels(browser) {
       await page.keyboard.press("Escape");
       await clipboard.waitFor({state:"hidden"});
       await page.evaluate(() => {
-        AtriumKeymap.setBindings("copy", []);
-        AtriumNavHost.act("clipboard-picker");
+        WaffleKeymap.setBindings("copy", []);
+        WaffleNavHost.act("clipboard-picker");
       });
       await empty.waitFor();
       assert.equal(await copyHint.count(), 0, "an unbound Copy action does not show a shortcut");
       assert.equal(await empty.textContent(), "Copy something and it appears here.");
       await page.keyboard.press("Escape");
 
-      await page.evaluate(() => AtriumNavHost.act("shortcuts"));
+      await page.evaluate(() => WaffleNavHost.act("shortcuts"));
       const reference = page.getByRole("dialog", {name:"Keyboard shortcuts", exact:true});
       await reference.waitFor();
       for (const [width, height, columns] of [[1400, 960, 3], [390, 780, 1]]) {

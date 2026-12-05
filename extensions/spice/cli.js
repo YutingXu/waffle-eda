@@ -1,10 +1,10 @@
-// Command-line SPICE runner over AtriumSpice (no editor, no DOM).
+// Command-line SPICE runner over WaffleSpice (no editor, no DOM).
 //   node extensions/spice/cli.js deck.cir [--csv] [--probe out,in]
 //   jsc extensions/spice/expr.js extensions/spice/spice.js extensions/spice/cli.js -- deck.cir [--csv]
 // Runs the deck's first analysis card (.op by default) and prints JSON, or CSV with --csv.
 (function () {
   const node = typeof process === "object" && process.versions && process.versions.node;
-  const S = node ? require("./spice.js") : globalThis.AtriumSpice;
+  const S = node ? require("./spice.js") : globalThis.WaffleSpice;
   const argv = node ? process.argv.slice(2) : Array.from(globalThis.scriptArgs || globalThis.arguments || []);
   const out = t => (node ? process.stdout.write(t + "\n") : globalThis.print(t));
   const file = argv.find(a => !a.startsWith("--") && argv[argv.indexOf(a) - 1] !== "--probe");

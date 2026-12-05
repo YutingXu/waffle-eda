@@ -317,7 +317,7 @@ class BoardRunnerTests(unittest.TestCase):
         project = {"format": "atrium", "version": 1, "name": "First saved board",
                    "documents": [self.doc], "library": []}
         result = json.loads(runner.call(
-            "AtriumProjectHistoryReport", ("project-history-summary",),
+            "WaffleProjectHistoryReport", ("project-history-summary",),
             {"before": None, "after": "first", "nativeFolder": True},
             b"", json.dumps(project).encode("utf-8"), timeout=5, retry=True))
         self.assertGreater(result["total"], 0)
@@ -350,6 +350,103 @@ class BoardRunnerTests(unittest.TestCase):
             with patch.object(worker, "revision_page", crash_once):
                 self.assertEqual(server.call("compare_git_head", {}), first)
             self.assertNotEqual(worker.worker.pid, initial_pid)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for engine selection")
+    def test_translate_engine_selection_and_import_limits(self):
+        import base64
+        from board_runner import _run_child
+        for engine in ("node", " node "):
+            with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": engine}):
+                self.assertIsNone(jsc_cli_path())
+                runner = BoardRunner()
+                self.addCleanup(runner.close)
+                self.assertEqual(runner.backend, "node")
+                self.assertIsNone(runner.jsc)
+                self.assertIsNotNone(runner.node)
+                with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
+                    runner._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
+                self.assertEqual(run_child.call_args.args[0][0], runner.node)
+
+        # Real non-mocked Node translate("import", "altium", ...) on Signals.PcbDoc
+        with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": " node "}):
+            runner = BoardRunner()
+            self.addCleanup(runner.close)
+            signals = ROOT / "tests/fixtures/altium/signals-ascii/Signals.PcbDoc"
+            payload = json.dumps([{"name": "Signals.PcbDoc", "path": "Signals.PcbDoc",
+                                   "data": base64.b64encode(signals.read_bytes()).decode("ascii")}],
+                                 separators=(",", ":")).encode("ascii")
+            head, body = runner.translate("import", "altium", {}, payload, 30, 512 << 20)
+            self.assertEqual(head["report"]["translator"], "altium")
+            project = json.loads(body)
+            pcb = next(d for d in project["documents"] if d["kind"] == "pcb")
+            self.assertEqual(len(pcb["outline"]), 4)
+            self.assertEqual(sum(1 for item in pcb["items"] if item["kind"] == "track"), 3)
+
+        # Real Node RSS limit enforcement via _run_child
+        node_bin = shutil.which("node")
+        with self.assertRaisesRegex(ValueError, "used more than 32 MB of memory and was stopped"):
+            _run_child([node_bin, "-e", "const a=[]; for(;;) a.push(Buffer.alloc(4<<20, 1));"],
+                       (), 10, task="translation", memory=32 << 20)
+
+        if load_jsc():
+            for engine in ("jsc", "inprocess"):
+                with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": engine}):
+                    self.assertIsNone(jsc_cli_path())
+                    runner = BoardRunner()
+                    self.addCleanup(runner.close)
+                    self.assertEqual(runner.backend, "jsc")
+                    self.assertIsNotNone(runner.jsc)
+                    self.assertIsNone(runner.node)
+                    with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
+                        runner._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
+                    self.assertEqual(run_child.call_args.args[0][0], sys.executable)
+
+            with patch("board_runner.safe_which", return_value=None), patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": ""}):
+                fallback = BoardRunner()
+                self.addCleanup(fallback.close)
+                self.assertIsNone(fallback.node)
+                self.assertIsNotNone(fallback.jsc)
+                with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
+                    fallback._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
+                self.assertEqual(run_child.call_args.args[0][0], sys.executable)
+                with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": "node"}):
+                    self.assertRaises(ValueError, BoardRunner)
+
+            explicit = BoardRunner("jsc")
+            self.addCleanup(explicit.close)
+            self.assertEqual(explicit.backend, "jsc")
+            self.assertIsNone(explicit.node)
+            with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
+                explicit._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
+            self.assertEqual(run_child.call_args.args[0][0], sys.executable)
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Signals.PcbDoc"
+            shutil.copy2(ROOT / "tests/fixtures/altium/signals-ascii/Signals.PcbDoc", path)
+            server = Server(path)
+            self.addCleanup(server.close)
+            self.assertIn("export", server.automation.SLOW_OPS)
+            self.assertIn("folder_project", server.automation.SLOW_OPS)
+            with patch.dict(os.environ, {"ATRIUM_MCP_MEMORY_MB": "3072"}):
+                self.assertEqual(server.automation.limits("import")[1], 3072 << 20)
+            with patch.object(server.automation.runner(), "translate", return_value=({"folder_provenance": {}}, None)) as tr:
+                server.automation.tool_import_design({"paths": [path.name], "translator": "altium", "mode": "preview"})
+                self.assertEqual(tr.call_args.args[5], 2048 << 20)
+
+            class FakeFolder:
+                def run(self, *args, **kwargs): return ({"source_sha256": server.digest}, "[]")
+                def export_originals(self, *args, **kwargs): raise AssertionError("export_originals must not run")
+
+            server.folder = FakeFolder()
+            with patch.object(server.folder, "run", wraps=server.folder.run) as frun, \
+                 patch.object(server.folder, "export_originals") as f_orig, \
+                 patch.object(server.automation, "js", side_effect=[({"modules": []}, None), ({"working": False}, "{}")]), \
+                 patch.object(server.automation.runner(), "translate", return_value=({"files": []}, None)):
+                server.automation.loaded = (server.digest, server.automation.runner().generation)
+                with server.automation.translated_output("kicad", {}):
+                    pass
+                self.assertFalse(frun.call_args.kwargs["originals"])
+                f_orig.assert_not_called()
 
 class ScriptSandboxTests(unittest.TestCase):
     """MCP run_script: filesystem, process and network access must stay confined."""

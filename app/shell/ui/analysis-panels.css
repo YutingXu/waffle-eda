@@ -1,0 +1,39 @@
+/* Shared body pieces (.ui-tool-*: status line, field grid, results table, legend) for the PDN Analyzer and
+   Thermal Analysis tools. The surface around them is the library's .ui-tool-surface (shell/ui/components.css). */
+.ui-tool-status {margin:0;font-size:var(--fs-12);color:var(--muted);line-height:var(--lh)}
+.ui-tool-status[data-kind="error"] {color:var(--error-ink)}
+.ui-tool-status[data-kind="warn"] {color:var(--warn-ink)}
+.ui-tool-status[data-kind="ok"] {color:var(--ok-ink)}
+.ui-tool-body {display:flex;flex-direction:column;gap:6px}
+.ui-tool-bar {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.ui-tool-grid {display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}
+.ui-tool-field {display:flex;flex-direction:column;gap:2px;font-size:var(--fs-12);min-width:0}
+.ui-tool-field.ui-tool-wide {grid-column:1 / -1}
+.ui-tool-bar .ui-tool-field {flex-direction:row;align-items:center}
+.ui-tool-label {color:var(--muted)}
+.ui-tool-field input:not([type=number]),.ui-tool-field select {min-width:0;width:100%}
+.ui-tool-field:has(.ui-tool-unit) {display:grid;grid-template-columns:1fr auto;column-gap:4px}
+.ui-tool-field:has(.ui-tool-unit) .ui-tool-label {grid-column:1 / -1}
+.ui-tool-unit {color:var(--muted);font-size:var(--fs-11);align-self:center}
+.ui-tool-more summary {cursor:default;font-size:var(--fs-12);color:var(--muted)}
+.ui-tool-more[open] summary {margin-bottom:6px}
+.ui-tool-actions {margin-top:0}
+
+.ui-tool-empty {color:var(--muted);font-size:var(--fs-12);line-height:var(--lh-loose)}
+.ui-tool-table-wrap {overflow:auto;max-height:28vh;border:1px solid var(--line)}
+.ui-tool-table {border-collapse:collapse;width:100%;font-size:var(--fs-12)}
+.ui-tool-table th,.ui-tool-table td {padding:2px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.ui-tool-table thead th {position:sticky;top:0;z-index:var(--z-sticky);background:var(--panel-head);color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-medium)}
+.analysis-table {border-collapse:collapse;width:100%;font-size:var(--fs-12)}
+.analysis-table th,.analysis-table td {padding:4px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.analysis-table th {position:sticky;top:0;background:var(--soft);font-weight:600}
+.ui-tool-row {cursor:default}
+.ui-tool-row:hover,.ui-tool-row:focus-visible {background:var(--hover);outline:none}
+.ui-tool-row.is-fail td:last-child {color:var(--error-ink);font-weight:var(--fw-semibold)}
+.ui-tool-row.is-ok td:last-child {color:var(--ok-ink)}
+
+.ui-tool-legend {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px;font-size:var(--fs-11);color:var(--muted)}
+.ui-tool-ramp {height:10px;border-radius:var(--r-sm);border:1px solid var(--line)}
+.ui-tool-tick {white-space:nowrap;font-variant-numeric:tabular-nums}
+.ui-tool-readout {margin:0;font-size:var(--fs-12);font-variant-numeric:tabular-nums;color:var(--ink);min-height:1.35em}
+.ui-tool-notes {margin:0;padding-left:16px;font-size:var(--fs-12);line-height:var(--lh-loose);color:var(--muted)}

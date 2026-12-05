@@ -22,13 +22,13 @@ def raw_placement(repo, revision, ref):
     # Read just the actual KiCad footprint record; the editor importer and attribution are not used.
     script = """
 require(process.argv[1]);
-const S = AtriumSexpr, root = S.parse(require('node:fs').readFileSync(0, 'utf8'));
+const S = WaffleSexpr, root = S.parse(require('node:fs').readFileSync(0, 'utf8'));
 const fp = S.all(root, 'footprint').find(f => S.all(f, 'property').some(p => p[1] === 'Reference' && p[2] === process.argv[2]) ||
                                               S.all(f, 'fp_text').some(p => p[1] === 'reference' && p[2] === process.argv[2]));
 process.stdout.write(JSON.stringify({id: S.val(fp, 'uuid') || S.val(fp, 'tstamp'), xy: S.one(fp, 'at').slice(1,3)}));
 """
     raw = common.git(repo, "show", revision + ":" + BOARD)
-    return json.loads(subprocess.check_output(["node", "-e", script, str(common.ROOT / "app/formats/sexpr.js"), ref], input=raw))
+    return json.loads(subprocess.check_output(["node", "-e", script, str(common.ROOT / "app/shared/parsers/sexpr.js"), ref], input=raw))
 
 
 def main():

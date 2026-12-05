@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 for (const m of ["model","calculators","review-comments","collab-crdt","widget-catalogue","sheet-widgets","extension-widgets"]) require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const W=AtriumSheetWidgets,A=Atrium,C=AtriumCollabCRDT,copy=x=>JSON.parse(JSON.stringify(x));
+const W=WaffleSheetWidgets,A=Waffle,C=WaffleCollabCRDT,copy=x=>JSON.parse(JSON.stringify(x));
 const d=A.sheet("schematic","Notes"),p=A.project();p.documents=[d];p.library=[];
 const make=(type,o)=>{const i=W.make(type,[2,4],o);d.items.push(i);return i;};
 const todo=make("todo",{argument:"Review the rail"}),table=make("table"),map=make("pin-map"),power=make("power-budget"),bode=make("bode"),cal=make("calculator"),link=make("link");
@@ -33,9 +33,9 @@ map.widget.state.part={docId:d.id,itemId:"ic"};assert.equal(W.view(p,d,map).rows
 power.widget.state.sources.push({id:"source",rail:"VDD",use:"load",input:{kind:"calculation",documentId:d.id,blockId:"calc"}});
 const out=W.view(p,d,power,values).rows[1].cells;assert.equal(out[1].text,"25 mA");assert.equal(out[3].text,"Over rating");
 assert.equal(W.view(p,d,power,{}).rows[1].cells[3].text,"1 unavailable");
-assert.equal(W.view(p,d,cal).rows[0].cells[1].text,AtriumCalc.calculate("voltage_divider",{}).rows[0].text);
-assert.equal(AtriumCalc.calculate("led_resistor",{supply:5,forward:2,current:10}).values.resistance,300);
-assert.throws(()=>AtriumCalc.calculate("led_resistor",{supply:1,forward:2,current:10}));
+assert.equal(W.view(p,d,cal).rows[0].cells[1].text,WaffleCalc.calculate("voltage_divider",{}).rows[0].text);
+assert.equal(WaffleCalc.calculate("led_resistor",{supply:5,forward:2,current:10}).values.resistance,300);
+assert.throws(()=>WaffleCalc.calculate("led_resistor",{supply:1,forward:2,current:10}));
 cal.widget.state={calculator:"rclc",r:1000,c:100};assert.equal(W.view(p,d,cal).rows.length,2);
 link.widget.state.url="javascript:alert(1)";assert.equal(W.view(p,d,link).rows[0].cells[0].token,"broken");assert.equal(W.safeURL("https://secrets@example.org/"),null);
 bode.widget.state.probe="OUT";const trace=W.bodeResult({x:[10,100,1000],signals:{OUT:{db:[-1,-6,-12],phase:[-4,-20,-55]}}},"OUT");
@@ -60,4 +60,63 @@ const red=a.redo();b.receive(red);const del=copy(a.project()),edit=copy(b.projec
 del.documents[0].items[0].widget.state.rows.shift();edit.documents[0].items[0].widget.state.rows[0].text="Edited as removed";
 const da=a.commit(del),eb=b.commit(edit);a.receive(eb);b.receive(da);assert.equal(C.canon(a.project()),C.canon(b.project()));
 assert(!a.project().documents[0].items[0].widget.state.rows.some(r=>r.id===t.id));
+
+// Regression tests for canvas widget drawing: fallback/invalid routing, dark-paper polarity,
+// header reading order, and PDF ActualText/save-restore nesting.
+function mockCtx() {
+  const texts = [], ops = [], stack = [];
+  const noop = () => {};
+  const ctx = {
+    fillStyle: "#000", strokeStyle: "#000", font: "", textAlign: "left", textBaseline: "top", lineWidth: 1, lineCap: "butt", lineJoin: "miter",
+    shadowColor: "", shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
+    save() { stack.push({fillStyle: this.fillStyle, strokeStyle: this.strokeStyle}); ops.push("save"); },
+    restore() { const s = stack.pop(); if (s) Object.assign(this, s); ops.push("restore"); },
+    beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop, arcTo: noop, arc: noop, quadraticCurveTo: noop, rect: noop, clip: noop, fill: noop, stroke: noop, setLineDash: noop,
+    fillRect: noop, strokeRect: noop, translate: noop,
+    measureText: s => ({width: String(s).length * 0.9}),
+    beginActualText(t) { ops.push("beginActual:" + t); },
+    endActualText() { ops.push("endActual"); },
+    fillText(t, x, y) { texts.push({text: String(t), x, y, fill: this.fillStyle}); }
+  };
+  return {ctx, texts, ops};
+}
+for (const type of ["todo", "link", "bode"]) {
+  const item = W.make(type, [0, 0]);
+  const fb = W.storedFallback({...item, widget: {...item.widget, fallback: {type: "text", text: "Stored fallback for " + type}}});
+  const m1 = mockCtx();
+  W.draw(m1.ctx, fb, {x: 0, y: 0, w: 60, h: 30, scale: 4});
+  const joined1 = m1.texts.map(t => t.text).join(" | ");
+  assert(joined1.includes("Stored fallback for " + type), type + " fallback text rendered");
+  assert(!joined1.includes("Add a datasheet"), type + " fallback did not fabricate link prompt");
+  assert(!joined1.includes("Awaiting AC sweep"), type + " fallback did not fabricate bode prompt");
+  assert(!m1.ops.some(op => op.startsWith("beginActual:☐") || op.startsWith("beginActual:☑")), type + " fallback did not draw checkboxes");
+
+  const invalidView = W.view(p, d, {...item, text: "Invalid widget", widget: {type, state: null}});
+  assert.equal(invalidView.invalid, true);
+  const m2 = mockCtx();
+  W.draw(m2.ctx, invalidView, {x: 0, y: 0, w: 60, h: 30, scale: 4});
+  const joined2 = m2.texts.map(t => t.text).join(" | ");
+  assert(joined2.includes("Widget unavailable") && joined2.includes("Invalid widget"), type + " invalid view rendered error text");
+  assert(!joined2.includes("Add a datasheet") && !joined2.includes("Awaiting AC sweep"));
+}
+{
+  const darkM = mockCtx();
+  W.draw(darkM.ctx, W.view(p, d, todo), {x: 0, y: 0, w: 60, h: 24, scale: 4, theme: {paper: "#1a1c20"}});
+  assert(darkM.texts.some(t => t.text === "To-do list" && t.fill === "#e8ecf1"), "dark paper uses light ink");
+  const titleIdx = darkM.texts.findIndex(t => t.text === "To-do list");
+  const badgeIdx = darkM.texts.findIndex(t => /^\d+\/\d+$/.test(t.text));
+  assert(titleIdx >= 0 && badgeIdx > titleIdx, "header title paints before badge pill for reading order");
+  // Every beginActualText/endActualText pair stays at the same save/restore nesting depth.
+  let depth = 0, actualDepth = null;
+  for (const op of darkM.ops) {
+    if (op === "save") depth++;
+    else if (op === "restore") { assert.notEqual(actualDepth, depth, "restore inside ActualText"); depth--; }
+    else if (op.startsWith("beginActual:")) actualDepth = depth;
+    else if (op === "endActual") { assert.equal(actualDepth, depth, "ActualText crossed save/restore boundary"); actualDepth = null; }
+  }
+  assert.equal(actualDepth, null);
+  const shortDarkM = mockCtx();
+  W.draw(shortDarkM.ctx, W.view(p, d, todo), {x: 0, y: 0, w: 60, h: 24, scale: 4, theme: {paper: "#123"}});
+  assert(shortDarkM.texts.some(t => t.text === "To-do list" && t.fill === "#e8ecf1"), "3-digit dark hex paper uses light ink");
+}
 console.log("sheet-widgets: built-ins, circuit isolation, stable list and property merges, snapshot rejoin, personal undo and deletion passed");

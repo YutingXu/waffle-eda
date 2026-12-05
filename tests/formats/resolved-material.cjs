@@ -7,11 +7,11 @@ for (const name of ["model", "pcb-appearance", "board-shape", "panel", "pcb-edit
   "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) require(appFile(name + ".js"));
 
 require("../support/3d-geometry.cjs");
-const A = Atrium, S = AtriumSTEP, F = AtriumFabOutputs, Native = AtriumFormat2Model;
+const A = Waffle, S = WaffleSTEP, F = WaffleFabOutputs, Native = WaffleFormat2Model;
 function design() {
   const project = A.project("Physical bores", []), doc = project.documents.find(d => d.kind === "pcb");
   doc.outline = [[0,0],[22,0],[22,10],[0,10]];
-  doc.stackup = AtriumStackup.build(Array(4).fill("Signal"));
+  doc.stackup = WaffleStackup.build(Array(4).fill("Signal"));
   const dielectrics = doc.stackup.layers.filter(l => l.type === "Dielectric");
   dielectrics.forEach((row, i) => { row.thickness = i === 1 ? .73 : .4; });
   const place = (x, y, values) => ({id: A.id(), kind: "pad", x, y, layer: "Multi", w: 2, h: 2, shape: "round", ...values});
@@ -78,7 +78,7 @@ const checkCoverage = parts => {
   }
 };
 checkCoverage(meshed.parts);
-checkCoverage(Atrium3D.meshFor(project, doc, 0, true).layers);
+checkCoverage(Waffle3D.meshFor(project, doc, 0, true).layers);
 
 {
   const {project, doc, slot} = design();
@@ -95,7 +95,7 @@ checkCoverage(Atrium3D.meshFor(project, doc, 0, true).layers);
   };
   for (const [revision, [expansion, radius]] of [[undefined,.1016],[.35,.35],[0,0]].entries()) {
     if (expansion !== undefined) pad.maskExpansion = expansion;
-    const layerMesh = Atrium3D.meshFor(project, doc, revision, true).layers;
+    const layerMesh = Waffle3D.meshFor(project, doc, revision, true).layers;
     const generated = films(project, doc);
     for (const [side,z] of [["Top",top],["Bottom",bottom]]) {
       const covers = point => layerMesh.some(part => part.layerKey === side + " mask" && occupied(part, point, z));
@@ -138,7 +138,7 @@ assert.equal(boardHas([16.33,4], 1.6), false, "upper substrate follows the backd
 assert.equal(boardHas([16.33,4], 0), true, "lower substrate keeps material outside the primary tool");
 assert.ok(meshScene.notes.some(s => s.includes(noDepth.id) && s.includes("unknown-bore-depth")));
 {
-  const geometryView = AtriumResolvedGeometry.read({kind:"snapshot", project, root:doc,
+  const geometryView = WaffleResolvedGeometry.read({kind:"snapshot", project, root:doc,
     revision:{kind:"snapshot", projectId:project.id, rootId:doc.id, generation:"body diagnostics"}});
   const body = S.model(project, doc, {components:false, geometryView});
   const unresolved = [...geometryView.bores()].find(bore => bore.key.owner.id === noDepth.id);
@@ -161,8 +161,8 @@ for (const [{id, kind}, expected] of [[slot, "slot"], [blind, "round"], [back, "
 const nativeBefore = Native.fromEditor(project);
 const nativeBoards = nativeBefore.files.filter(({file}) => file.header.kind === "pcb");
 for (const {file} of nativeBoards) {
-  const bytes = AtriumFormat2.serialize(file), read = Native.parse(bytes);
-  assert.deepEqual(AtriumFormat2.serialize(read), bytes, "native source retains its bytes after physical projection");
+  const bytes = WaffleFormat2.serialize(file), read = Native.parse(bytes);
+  assert.deepEqual(WaffleFormat2.serialize(read), bytes, "native source retains its bytes after physical projection");
   const reopened = Native.document(read);
   assert.deepEqual(reopened.items.find(i => i.id === annulus.id).padStack, annulus.padStack);
   assert.match(films({...project, documents:[reopened]}, reopened).drill, /X8\.0Y-3\.25G85X8\.0Y-4\.75/);
@@ -180,9 +180,9 @@ for (const side of ["Top", "Bottom"]) assert.equal(covered(undrilled.parts, side
 assert.doesNotMatch(films(project, doc).drill, /X3\.0Y-4\.0/);
 annulus.drill = 1;
 
-const panel = AtriumPanel.create(project, {rows:1, cols:2, alternate:"cols"});
+const panel = WafflePanel.create(project, {rows:1, cols:2, alternate:"cols"});
 project.documents.push(panel);
-const {doc: flat, layout} = AtriumPanel.flatten(project, panel);
+const {doc: flat, layout} = WafflePanel.flatten(project, panel);
 assert.equal(layout.instances.length, 2);
 const repeatedMesh = S.mesh(sceneOf(project, flat)), copies = layout.instances.map(occurrence => occurrence.T([3,4]));
 assert.notDeepEqual(copies[0], copies[1]);
@@ -202,7 +202,7 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   const nearEnd = [center[0] + .65 * Math.cos(radians(68)), center[1] + .65 * Math.sin(radians(68))];
   const preview = () => S.mesh(sceneOf(project, doc)).parts;
   assert.equal(covered(preview(), "Top", nearEnd), false, "original slot axis");
-  assert.equal(AtriumPCBEdit.flip(doc, project, [part.id]).length, 1);
+  assert.equal(WafflePCBEdit.flip(doc, project, [part.id]).length, 1);
   const mirrored = [18 - nearEnd[0], nearEnd[1]];
   assert.equal(covered(preview(), "Bottom", mirrored), false, "physical flip mirrors the slot axis");
   const offAxis = [18 - center[0] + .65 * Math.cos(radians(68)), nearEnd[1]];
@@ -215,17 +215,17 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   const design = A.project("Native QFN receipt", [Native.library(native("libraries/QFN16.wlib"))]);
   design.documents = [board];
   let walks = 0, plotHits = 0, itemArtwork = 0;
-  const material = AtriumGeometryMaterial, mask = AtriumMaskOpenings, text = AtriumPCBText;
-  globalThis.AtriumGeometryMaterial = {...material,
+  const material = WaffleGeometryMaterial, mask = WaffleMaskOpenings, text = WafflePCBText;
+  globalThis.WaffleGeometryMaterial = {...material,
     collect(ctx) { walks++; return material.collect(ctx); },
     visitPad(...args) { plotHits++; return material.visitPad(...args); }
   };
-  globalThis.AtriumMaskOpenings = {...mask, collect(ctx) { if (ctx.item) itemArtwork++; return mask.collect(ctx); }};
-  globalThis.AtriumPCBText = {...text, collect(ctx) { if (ctx.item) itemArtwork++; return text.collect(ctx); }};
+  globalThis.WaffleMaskOpenings = {...mask, collect(ctx) { if (ctx.item) itemArtwork++; return mask.collect(ctx); }};
+  globalThis.WafflePCBText = {...text, collect(ctx) { if (ctx.item) itemArtwork++; return text.collect(ctx); }};
   try {
-    const body = Atrium3D.meshFor(design, board, 0, false), initialWalks = walks;
+    const body = Waffle3D.meshFor(design, board, 0, false), initialWalks = walks;
     assert.equal(itemArtwork, 0, "a cold body build does not materialize item artwork");
-    const viewer = Atrium3D.meshFor(design, board, 0, true);
+    const viewer = Waffle3D.meshFor(design, board, 0, true);
     assert.equal(viewer, body, "copper uses the already prepared 3D body receipt");
     assert.ok(initialWalks > 0 && itemArtwork > 0, "the body asks for drills and the subsequent film asks for artwork");
     assert.equal(walks, initialWalks, "late copper builds no new drill walk");
@@ -234,24 +234,24 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
     assert.equal(covered(viewer.layers, "Bottom", pad), true);
     const part = board.items.find(i => i.id === "pU1");
     part.x += 3;
-    const edited = Atrium3D.meshFor(design, board, 1, true);
+    const edited = Waffle3D.meshFor(design, board, 1, true);
     assert.notEqual(edited, viewer);
     assert.equal(covered(edited.layers, "Bottom", pad), false);
     assert.equal(covered(edited.layers, "Bottom", moved), true);
     part.x -= 3;
-    const restored = Atrium3D.meshFor(design, board, 2, true);
+    const restored = Waffle3D.meshFor(design, board, 2, true);
     assert.equal(covered(restored.layers, "Bottom", pad), true);
     assert.equal(covered(restored.layers, "Bottom", moved), false);
   } finally {
-    globalThis.AtriumGeometryMaterial = material;
-    globalThis.AtriumMaskOpenings = mask;
-    globalThis.AtriumPCBText = text;
+    globalThis.WaffleGeometryMaterial = material;
+    globalThis.WaffleMaskOpenings = mask;
+    globalThis.WafflePCBText = text;
   }
 }
 {
   const {project, doc} = design();
   doc.items = [];
-  const material = AtriumGeometryMaterial, layers = material.layers(doc, project);
+  const material = WaffleGeometryMaterial, layers = material.layers(doc, project);
   const owner = {kind:"board", documentId:doc.id, instancePath:[]};
   const disk = (at, r) => [{outer:[{kind:"arc", center:at, radius:r, start:0, sweep:360}], holes:[]}];
   const feature = (layer, member, polarity, islands) => ({key:{owner, member:[member], role:"drawing", layer},
@@ -325,8 +325,8 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   assert.deepEqual(capFaces(S.step(scene),"Top copper"),[[1,1],[1,1]],"both true STEP shells have separate open bores");
 }
 {
-  require("../../app/history/undo-store.js");
-  const R = AtriumResolvedGeometry, U = AtriumUndoStore;
+  require("../../app/kernel/transactions/undo-store.js");
+  const R = WaffleResolvedGeometry, U = WaffleUndoStore;
   const {project, doc} = design();
   const track = {id:"moved",kind:"track",layer:"Top",width:.2,points:[[2,3],[6,3]]};
   const stable = {id:"steady",kind:"track",layer:"Bottom",width:.3,points:[[4,6],[9,6]]};

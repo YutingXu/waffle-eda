@@ -6,10 +6,10 @@
 // copy (`work`) that editing tools change. The Python host turns the working
 // copy into an .waffle-ai proposal or, when writing is allowed, a saved file.
 //
-// AtriumHeadless(headerJSON, body?) -> headerJSON + ("\n" + body)?
+// WaffleHeadless(headerJSON, body?) -> headerJSON + ("\n" + body)?
 //   header {op, args}. Large text (project files, generated outputs) travels
 //   as the raw body so it is never quoted inside JSON.
-// AtriumHeadlessScript(headerJSON, projectJSON) runs a user script in a
+// WaffleHeadlessScript(headerJSON, projectJSON) runs a user script in a
 // separate context with only the app modules loaded; see runScript below.
 
 // ---------------------------------------------------------------- polyfills
@@ -123,9 +123,42 @@
   }
   // Keep the legacy wall clock available to analysis and script code, but never measure with it.
   if (!g.performance) g.performance = {now: () => Date.now(), __waffleDiagnosticsNow: null};
+  if (typeof g.URL !== "function") {
+    g.URL = class URL {
+      constructor(raw) {
+        const s = String(raw).trim();
+        const sm = /^([a-z][a-z0-9+.-]*):(.*)$/i.exec(s);
+        if (!sm) throw TypeError("Invalid URL");
+        this.protocol = sm[1].toLowerCase() + ":";
+        const rest = sm[2];
+        if (this.protocol === "http:" || this.protocol === "https:" || rest.startsWith("//")) {
+          if (!rest.startsWith("//")) throw TypeError("Invalid URL");
+          const m = /^\/\/(?:([^/@?#]*?)@)?(\[[0-9a-f:]+\]|[^:/?#\s]+)(?::(\d{1,5}))?([/?#][^\s]*)?$/i.exec(rest);
+          if (!m) throw TypeError("Invalid URL");
+          const hostOnly = m[2];
+          if (/[\u0000-\u0020<>^`{|}\\]/.test(hostOnly)) throw TypeError("Invalid URL");
+          if (m[3] !== undefined && Number(m[3]) > 65535) throw TypeError("Invalid URL");
+          if (m[1] !== undefined) {
+            const ui = m[1];
+            const colon = ui.indexOf(":");
+            this.username = colon >= 0 ? ui.slice(0, colon) : ui;
+            this.password = colon >= 0 ? ui.slice(colon + 1) : "";
+          } else {
+            this.username = "";
+            this.password = "";
+          }
+          this.host = hostOnly.toLowerCase() + (m[3] ? ":" + m[3] : "");
+          this.href = this.protocol + "//" + (this.username || this.password ? this.username + (this.password ? ":" + this.password : "") + "@" : "") + this.host + (m[4] || "/");
+        } else {
+          if (!rest || /[\s\u0000-\u001f]/.test(rest)) throw TypeError("Invalid URL");
+          this.username = ""; this.password = ""; this.host = ""; this.href = this.protocol + rest;
+        }
+      }
+    };
+  }
 })();
 
-globalThis.AtriumHeadless = (() => {
+globalThis.WaffleHeadless = (() => {
   const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), fab: null};
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const fail = m => { throw Error(m); };
@@ -145,7 +178,7 @@ globalThis.AtriumHeadless = (() => {
   const board = (p, id) => documentFor(p, id, "pcb");
   function mutable() {
     if (!S.base) fail("Load the saved project first.");
-    if (!S.work) S.work = JSON.parse(JSON.stringify(S.base));
+    if (!S.work) { S.work = JSON.parse(JSON.stringify(S.base)); globalThis.WaffleSignals?.attach?.(S.work); }
     return S.work;
   }
   function touched() { S.version++; S.cache.clear(); S.fab = null; S.checkedButter = null; }
@@ -175,7 +208,11 @@ globalThis.AtriumHeadless = (() => {
   // ---------------------------------------------------------------- session
   const calculationSheets = p => p.documents.filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "textframe" && i.calculation)).map(d=>d.id);
   function load(a, body) {
-    const p = Atrium.validate(JSON.parse(body));
+    const parsed = JSON.parse(body);
+    if (parsed && typeof parsed === "object" && parsed.format === "atrium" && parsed.version === 1 && typeof parsed.name === "string" && parsed.name.length > 0 && Array.isArray(parsed.library) && Array.isArray(parsed.documents) && parsed.documents.length === 0) {
+      throw Error("Empty Waffle project: documents is empty. A valid Waffle project requires at least one document (e.g., an empty schematic or PCB sheet) before editor tools can run.");
+    }
+    const p = Waffle.validate(parsed);
     S.base = p; S.digest = a.digest; S.work = null; S.baseCache.clear(); touched();
     const calculationDocuments=calculationSheets(p);
     return {name: p.name, working_revision: revisionOf(p), documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, items: d.items.length})),
@@ -186,17 +223,17 @@ globalThis.AtriumHeadless = (() => {
     const has = n => !!globalThis[n];
     return {loaded: !!S.base, digest: S.digest, working: !!S.work,
       documents: S.base ? project().documents.map(d => ({id: d.id, kind: d.kind, name: d.name})) : [],
-      variants: S.base ? (globalThis.AtriumVariants?.list(project()) || []).map(v => ({id: v.id, name: v.name, description: v.description || ""})) : [],
-      active_variant: S.base ? (globalThis.AtriumVariants?.find(project(), project().activeVariant)?.name || null) : null,
-      modules: {drc: has("AtriumDRC"), router: has("AtriumRouter"), autorouter: has("AtriumAutorouter"), fanout: has("AtriumFanout"),
-        length: has("AtriumLength"), scripting: has("AtriumScripting"), api: has("AtriumAPI")}};
+      variants: S.base ? (globalThis.WaffleVariants?.list(project()) || []).map(v => ({id: v.id, name: v.name, description: v.description || ""})) : [],
+      active_variant: S.base ? (globalThis.WaffleVariants?.find(project(), project().activeVariant)?.name || null) : null,
+      modules: {drc: has("WaffleDRC"), router: has("WaffleRouter"), autorouter: has("WaffleAutorouter"), fanout: has("WaffleFanout"),
+        length: has("WaffleLength"), scripting: has("WaffleScripting"), api: has("WaffleAPI")}};
   }
 
   // ---------------------------------------------------------------- ERC
   function erc(a) {
     const p = project(), documentId = a.document_id;
     if (documentId != null) documentFor(p,documentId);
-    const r = need("AtriumERC", "checks/erc.js").run(p);
+    const r = need("WaffleERC", "packages/erc/erc.js").run(p);
     const want = new Set(a.classes || ["Fatal", "Error", "Warning", "Info"]), limit = a.limit ?? 50, checks = a.checks ? new Set(a.checks) : null;
     const classes = {}, byCheck = {};
     const counts = documentId == null ? {...r.counts,Info:Math.max(0,r.counts.Info - 1)} :
@@ -226,17 +263,17 @@ globalThis.AtriumHeadless = (() => {
   const ruleSource = (doc, p) => p.rules ? "project" : "defaults";
   // run_drc and unified checks share the desktop batch and its revision-scoped cache.
   function drcOf(doc, {types, limit = 2000, ruleSet, checkMode, antennae = false} = {}) {
-    const p = project(), R = AtriumRules;
+    const p = project(), R = WaffleRules;
     const mode = R.checkMode({types, checkMode});
     const key = "drc|" + doc.id + "|" + (types?.join(",") ?? "*") + "|" + limit + "|" + (ruleSet || "") + "|" + mode + "|" + antennae;
     return cached(key, () => {
       const defs = defsOf(p);
       // Link imported fill (or pour Eagle polygons that store none) before checking connectivity.
-      if (doc.pcbDrawing?.sourceFill) globalThis.AtriumPolygonPour?.adopt(doc, defs, {project:p});
-      const rules = ruleSet ? need("AtriumRuleSets", "checks/rule-sets.js").rulesFor(p, doc, ruleSet) : R.stored(doc, p) || R.defaults();
-      const connections = () => globalThis.AtriumConnectivity ? cached("conn|" + doc.id, () => AtriumConnectivity.inspect(doc, defs, undefined, {project:p})) : null;
-      const result = need("AtriumDRC", "checks/drc.js").batch(doc, defs, rules, {types, limit, connections, project:p, checkMode:mode});
-      if (antennae) need("AtriumDRCFixes", "checks/drc-fixes.js").augment(result, doc, defs, {types:["netAntennae"], limit, checkMode:mode});
+      if (doc.pcbDrawing?.sourceFill) globalThis.WafflePolygonPour?.adopt(doc, defs, {project:p});
+      const rules = ruleSet ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(p, doc, ruleSet) : R.stored(doc, p) || R.defaults();
+      const connections = () => globalThis.WaffleConnectivity ? cached("conn|" + doc.id, () => WaffleConnectivity.inspect(doc, defs, undefined, {project:p})) : null;
+      const result = need("WaffleDRC", "packages/drc/drc.js").batch(doc, defs, rules, {types, limit, connections, project:p, checkMode:mode});
+      if (antennae) need("WaffleDRCFixes", "packages/drc/drc-fixes.js").augment(result, doc, defs, {types:["netAntennae"], limit, checkMode:mode});
       return result;
     });
   }
@@ -245,11 +282,11 @@ globalThis.AtriumHeadless = (() => {
     const isAntennaRule = type => /^(?:netantennae|net antennae|atrium-netantennae)$/i.test(type);
     const antennae = !!filter?.some(isAntennaRule);
     const engineTypes = filter?.filter(type => !isAntennaRule(type));
-    const onlyTypes = engineTypes?.every(type => Object.hasOwn(AtriumRules.types, type)) ? [...new Set(engineTypes)].sort() : undefined;
+    const onlyTypes = engineTypes?.every(type => Object.hasOwn(WaffleRules.types, type)) ? [...new Set(engineTypes)].sort() : undefined;
     const checkMode = a.all_checks || filter || a.rule_set ? "all" : undefined;
     const out = drcOf(doc, {types:onlyTypes, limit:a.max_per_rule, ruleSet:a.rule_set, antennae, checkMode});
     // Waivers saved with the board (drc-waivers.js): waived violations are listed, marked, and not counted.
-    const W = doc.drcWaivers?.length ? globalThis.AtriumDRCWaivers : null, waived = new Map();
+    const W = doc.drcWaivers?.length ? globalThis.WaffleDRCWaivers : null, waived = new Map();
     if (W) for (const {violation, waiver} of W.split(doc, out.violations).waived) waived.set(violation, waiver);
     let rows = out.violations, diagnostics = out.diagnostics;
     if (filter && !onlyTypes) {
@@ -276,20 +313,20 @@ globalThis.AtriumHeadless = (() => {
     });
     const less = new Map(); for (const v of waived.keys()) less.set(v.ruleId, (less.get(v.ruleId) || 0) + 1);
     const rules = out.rules.map(r => ({id: r.id, name: r.name, type: r.type, ...(r.ruleSet ? {rule_set: r.ruleSet} : {}), count: r.count - (less.get(r.id) || 0), ...(less.get(r.id) ? {waived: less.get(r.id)} : {})})).filter(r => r.count || r.waived);
-    return {document_id: doc.id, rules_source: a.rule_set ? "rule_set" : ruleSource(doc, p), rule_set: a.rule_set ? AtriumRuleSets.get(p, a.rule_set).name : globalThis.AtriumRuleSets?.label(p, doc) || null, units: "mm", total: out.total, waived: waived.size, matching: rows.length,
+    return {document_id: doc.id, rules_source: a.rule_set ? "rule_set" : ruleSource(doc, p), rule_set: a.rule_set ? WaffleRuleSets.get(p, a.rule_set).name : globalThis.WaffleRuleSets?.label(p, doc) || null, units: "mm", total: out.total, waived: waived.size, matching: rows.length,
       rules_checked: out.rules.length, rules, notes: out.notes, stats: {objects: out.stats.objects, ms: out.stats.ms}, ...window,
       ...(waived.size ? {total: rows.reduce((n, v) => n + (waived.has(v) ? 0 : 1), 0)} : {}),
       ...(diagnostics.length ? {complete:false, diagnostics:diagnostics.slice(0, a.limit ?? 50)} : {})};
   }
   // DRC waivers saved with a board: rule, objects, note, and whether they still hold (an object changed: cleared at the next edit).
   function drcWaivers(a) {
-    const W = need("AtriumDRCWaivers", "checks/drc-waivers.js"), p = project(), doc = board(p, a.document_id);
+    const W = need("WaffleDRCWaivers", "packages/drc/drc-waivers.js"), p = project(), doc = board(p, a.document_id);
     const items = W.list(doc).map(w => ({id: w.id, type: w.type, rule: w.rule, objects: w.objects, note: w.note || "", title: w.title || "", created: w.created || null,
       current: w.current, ...(w.at ? {at: point(w.at)} : {})}));
     return {document_id: doc.id, total: items.length, current: items.filter(w => w.current).length, ...page(items, a)};
   }
   function viaStubs(a) {
-    const VS = need("AtriumViaStubs", "pcb/via-stubs.js"), p = project(), doc = board(p, a.document_id);
+    const VS = need("WaffleViaStubs", "packages/pcb-stackup/via-stubs.js"), p = project(), doc = board(p, a.document_id);
     const rep = VS.report(doc, defsOf(p), {project: p, max: a.max_stub, defaultMax: a.max_stub});
     let rows = rep.rows;
     if (a.only_flagged) rows = rows.filter(r => r.status === "over" || r.status === "severed");
@@ -300,14 +337,14 @@ globalThis.AtriumHeadless = (() => {
     return {document_id: doc.id, units: "mm", board_thickness: rep.total, estimated_stack: rep.estimated, layers: rep.layers, counts: rep.counts, ...page(items, a)};
   }
   function ruleSets(a) {
-    const RS = need("AtriumRuleSets", "checks/rule-sets.js"), p = project(), doc = board(p, a.document_id), act = RS.active(p, doc);
+    const RS = need("WaffleRuleSets", "packages/drc/rule-sets.js"), p = project(), doc = board(p, a.document_id), act = RS.active(p, doc);
     const sets = RS.list(p).map(s => ({name: s.name, builtin: !!s.builtin, approximate: !!s.approximate, source: s.source || null,
       description: s.description || "", rules: s.rules.list.length, types: [...new Set(s.rules.list.map(r => r.type))]}));
     return {document_id: doc.id, active: act ? act.name : null, active_modified: act ? act.modified : false, ...page(sets, a)};
   }
-  function ruleSet(p, doc) { return AtriumRules.effective(doc, p); }
+  function ruleSet(p, doc) { return WaffleRules.effective(doc, p); }
   function fieldsOf(type) {
-    return AtriumRules.types[type].fields.map(f => {
+    return WaffleRules.types[type].fields.map(f => {
       const row = {key: f.key, label: f.label, kind: f.kind};
       if (f.def !== undefined) row.default = f.def;
       if (f.optional) row.optional = true;
@@ -319,23 +356,36 @@ globalThis.AtriumHeadless = (() => {
   function rulesList(a) {
     const p = project(), doc = board(p, a.document_id), set = ruleSet(p, doc), q = (a.query || "").toLowerCase();
     const rows = set.list.filter(r => (!a.type || r.type === a.type) && (!q || (r.name + " " + r.type + " " + JSON.stringify(r.scope) + " " + JSON.stringify(r.scope2 || "")).toLowerCase().includes(q)))
-      .map(r => ({id: r.id, name: r.name, type: r.type, category: AtriumRules.types[r.type].category, enabled: r.enabled, priority: r.priority,
-        scope: r.scope, ...(r.scope2 ? {scope2: r.scope2} : {}), description: AtriumRules.describe(r, "mm")}));
+      .map(r => ({id: r.id, name: r.name, type: r.type, category: WaffleRules.types[r.type].category, enabled: r.enabled, priority: r.priority,
+        scope: r.scope, ...(r.scope2 ? {scope2: r.scope2} : {}), description: WaffleRules.describe(r, "mm")}));
     return {document_id: doc.id, rules_source: ruleSource(doc, p), units: "mm",
       net_classes: Object.keys(set.netClasses || {}).length, diff_pairs: (set.diffPairs || []).length,
-      types: Object.keys(AtriumRules.types), ...page(rows, a)};
+      types: Object.keys(WaffleRules.types), ...page(rows, a)};
   }
   function ruleGet(a) {
     const p = project(), doc = board(p, a.document_id), set = ruleSet(p, doc);
     if (a.rule_id == null) return {document_id: doc.id, rules_source: ruleSource(doc, p), net_classes: set.netClasses || {}, diff_pairs: set.diffPairs || [], diff_pair_classes: set.diffPairClasses || {}};
     const r = set.list.find(x => x.id === a.rule_id) || set.list.find(x => x.name === a.rule_id) || fail("No rule has the ID or name " + a.rule_id + ".");
-    const t = AtriumRules.types[r.type];
-    return {document_id: doc.id, rules_source: ruleSource(doc, p), units: "mm", rule: r, description: AtriumRules.describe(r, "mm"),
+    const t = WaffleRules.types[r.type];
+    return {document_id: doc.id, rules_source: ruleSource(doc, p), units: "mm", rule: r, description: WaffleRules.describe(r, "mm"),
       type: {key: r.type, title: t.title, category: t.category, help: t.help, two_scopes: !!t.two, fields: fieldsOf(r.type)}};
   }
   const SCOPE_KEYS = ["name", "comment", "enabled", "priority", "scope", "scope2"];
+  const SCOPE_ALIASES = {
+    all: "all", net: "net", netclass: "netclass", diffpair: "diffpair", diffpairclass: "diffpairclass",
+    layer: "layer", component: "component", componentclass: "componentclass", signal: "signal",
+    tag: "tag", xsignal: "xsignal", xsignalclass: "xsignalclass"
+  };
+  function normalizeScope(v) {
+    if (!plain(v) || typeof v.kind !== "string" || v.languageVersion != null) return v;
+    if (v.kind === "query") return v;
+    const kind = SCOPE_ALIASES[v.kind.toLowerCase()];
+    if (!kind) fail("Unknown rule scope kind " + JSON.stringify(v.kind) + ". Valid selector kinds: " + Object.values(SCOPE_ALIASES).join(", ") + ".");
+    try { return WaffleDesignQueryRecord.fromSelector({kind, value: v.value}); }
+    catch (e) { fail("Invalid rule scope: " + (e?.message || "check selector kind and value.") + " Valid selector kinds: " + Object.values(SCOPE_ALIASES).join(", ") + "."); }
+  }
   function ruleChange(a) {
-    const p = mutable(), doc = board(p, a.document_id), R = AtriumRules;
+    const p = mutable(), doc = board(p, a.document_id), R = WaffleRules;
     // The board's rules in the project rule book; net classes and pairs are the signal model's (R.effective).
     if (a.target && a.target !== "board") fail("Rules are the project's: change a board's rules (target \"board\").");
     const target = "board", set = JSON.parse(JSON.stringify(R.effective(doc, p)));
@@ -344,7 +394,7 @@ globalThis.AtriumHeadless = (() => {
       const keys = new Set([...SCOPE_KEYS, ...R.types[r.type].fields.map(f => f.key)]);
       for (const [k, v] of Object.entries(values || {})) {
         if (!keys.has(k) || k === "scope2" && !R.types[r.type].two) fail("A " + r.type + " rule has no setting " + k + ".");
-        r[k] = k === "priority" && Number.isInteger(v) ? v - 0.5 : v;  // Sort before the rule now at that priority.
+        r[k] = k === "priority" && Number.isInteger(v) ? v - 0.5 : (k === "scope" || k === "scope2") ? normalizeScope(v) : v;  // Sort before the rule now at that priority.
       }
     };
     const done = [];
@@ -392,7 +442,7 @@ globalThis.AtriumHeadless = (() => {
   // generate leaves the panel's fabrication plan in S.fab for fab_file.
   function panelOptions(a) {
     const o = {};
-    for (const k of ["rows", "cols", "spacing", "rotation", "separation", "cells"]) if (a[k] !== undefined) o[k] = a[k];
+    for (const k of ["rows", "cols", "spacing", "rotation", "separation", "cells", "cuts"]) if (a[k] !== undefined) o[k] = a[k];
     if (a.fab_profile !== undefined) o.fabProfile = a.fab_profile;
     if (a.rails !== undefined) o.rails = a.rails;
     const tabs = {}; for (const [k, v] of [["tab_width", "width"], ["tabs_per_edge", "perEdge"], ["hole", "hole"], ["pitch", "pitch"], ["hole_offset", "offset"]]) if (a[k] !== undefined) tabs[v] = a[k];
@@ -403,8 +453,9 @@ globalThis.AtriumHeadless = (() => {
     return o;
   }
   function panelize(a) {
-    const PN = need("AtriumPanel", "pcb/panel.js"), apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : JSON.parse(JSON.stringify(project()));
+    const PN = need("WafflePanel", "packages/panelize/panel.js"), apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : JSON.parse(JSON.stringify(project()));
     const opts = panelOptions(a), date = dateOf(a.date);
+    if (a.cuts) { const cur = a.panel_id != null ? PN.normalize(PN.panelOf(p, a.panel_id).panel) : PN.DEFAULTS; PN.validate({board: "", rows: opts.rows ?? cur.rows, cols: opts.cols ?? cur.cols, cuts: a.cuts}); }
     let doc;
     if (a.panel_id != null) {
       doc = PN.panelOf(p, a.panel_id);
@@ -422,10 +473,10 @@ globalThis.AtriumHeadless = (() => {
     const G = PN.layout(p, doc, null, {date}), r = PN.check(p, doc, {date, fabProfile: a.fab_profile});
     let files = null, description = null;
     if (a.generate) {
-      const model = PN.analyse(p, doc, {date}), plan = AtriumFabOutputs.plan(model, {date});
+      const model = PN.analyse(p, doc, {date}), plan = WaffleFabOutputs.plan(model, {date});
       S.fab = {model, plan, files: plan.files};
       files = plan.files.map(f => ({name: f.name, kind: f.kind, title: f.title}));
-      const base = AtriumFabOutputs.baseName(doc.name);
+      const base = WaffleFabOutputs.baseName(doc.name);
       description = {name: base + "-Panel.txt", text: PN.describe(model.panel, doc.name)};
     }
     return {panel_id: doc.id, name: doc.name, boards: G.instances.length, board_names: [...new Set(G.instances.map(i => i.board.name))], size: [round(G.W), round(G.H)],
@@ -435,26 +486,26 @@ globalThis.AtriumHeadless = (() => {
   }
   function fabFile(a) {
     const f = S.fab?.files[a.index] || fail("Plan the fabrication outputs first.");
-    const r = S.fab.drills?.get(f) || AtriumFabOutputs.generate(S.fab.model, S.fab.plan, f), t = text(r.content);
+    const r = S.fab.drills?.get(f) || WaffleFabOutputs.generate(S.fab.model, S.fab.plan, f), t = text(r.content);
     return [{name: f.name, kind: f.kind, binary: t.binary}, t.body];
   }
 
   // ---------------------------------------------------------------- output job sets
   // List saved output job sets and run one in the disposable translation worker.
   function outputJobs(a={}) {
-    const J = need("AtriumOutputJobs", "formats/output-jobs.js"), p = project();
+    const J = need("WaffleOutputJobs", "shell/project-io-staging/output-jobs.js"), p = project();
     const brief = s => ({name: s.name, description: s.description || "", folder: s.folder, zip: s.zip,
       outputs: s.outputs.map(o => ({id: o.id, kind: o.kind, enabled: o.enabled, label: o.label || J.KINDS[o.kind]?.label || o.kind, options: o.options}))});
     return {job_sets: J.list(p).map(s => brief(J.normalise(s))), presets: J.presets(a).map(brief), legacy_presets: (J.presets({legacy: true}) || []).filter(s => s.legacy).map(brief),
       kinds: Object.fromEntries(J.ORDER.filter(k=>k!=="odb"||a.odbEnabled===true).map(k => [k, {label: J.KINDS[k].label, folder: J.KINDS[k].folder, options: J.KINDS[k].fields.map(f => f[0])}]))};
   }
   function translatedJob(a, body) {
-    const J = need("AtriumOutputJobs", "formats/output-jobs.js"), p = JSON.parse(body);
+    const J = need("WaffleOutputJobs", "shell/project-io-staging/output-jobs.js"), p = JSON.parse(body);
     let ref = a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition.");
     if (a.board != null) { board(p, a.board); ref = {...J.resolve(p, ref, a), board: a.board}; }
     if (a.panel != null) ref = {...J.resolve(p, ref, a), panel: a.panel};
     const r = J.run(p, ref, {date: dateOf(a.date), revision: a.revision, reportHashes: false, provenance:a.provenance,
-      odbEnabled:a.odbEnabled===true, translate: AtriumTranslators.exportSession()});
+      odbEnabled:a.odbEnabled===true, translate: WaffleTranslators.exportSession()});
     const files = r.files.map(({name, data}) => data instanceof Uint8Array ? {name, bytes: data} : {name, text: data});
     return translatedSet(files, {report: r.report});
   }
@@ -463,15 +514,15 @@ globalThis.AtriumHeadless = (() => {
   // a.variant: id or name of an assembly variant; null or "" for the base design; omitted for the
   // project's active variant. Returns the resolved copy the outputs read.
   function variantOf(p, a) {
-    const V = globalThis.AtriumVariants;
+    const V = globalThis.WaffleVariants;
     if (!V) { if (a.variant != null && a.variant !== "") fail("Assembly variants are not available in this build (variants.js)."); return p; }
     try { return V.forOutput(p, a.variant); } catch (e) { fail(e.message); }
   }
-  const variantName = p => p.variantApplied?.name ?? (globalThis.AtriumVariants?.find(p, p.activeVariant)?.name || null);
+  const variantName = p => p.variantApplied?.name ?? (globalThis.WaffleVariants?.find(p, p.activeVariant)?.name || null);
 
   // ---------------------------------------------------------------- BOM
   function bom(a) {
-    const B = need("AtriumBOM", "formats/bom.js"), base = project();
+    const B = need("WaffleBOM", "packages/bom/bom.js"), base = project();
     const p = variantOf(base, a.variant !== undefined ? a : {variant: B.findView(base, a.view || "")?.variant});
     if (a.board != null) board(p, a.board);
     const view = a.view ? (B.findView(p, a.view) || fail("There is no BOM view called " + a.view + ". Views: " + (B.views(p).map(v => v.name).join(", ") || "none") + ".")) : null;
@@ -496,7 +547,7 @@ globalThis.AtriumHeadless = (() => {
 
   // ---------------------------------------------------------------- annotation
   function bomOptimise(a) {
-    const B = need("AtriumBOM", "formats/bom.js"); need("AtriumBOMOptimiser", "formats/bom-optimiser.js");
+    const B = need("WaffleBOM", "packages/bom/bom.js"); need("WaffleBOMOptimiser", "packages/bom/bom-optimiser.js");
     const apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : project();
     if (a.board != null) board(p, a.board);
     const r = B.optimise(p, {source: a.source, board: a.board, checks: a.checks !== false});
@@ -508,10 +559,10 @@ globalThis.AtriumHeadless = (() => {
       applied = B.applyOptimisation(p, r, ids);
       if (applied.changed) touched();
     }
-    return {...AtriumBOMOptimiser.summarise(r, {limit: a.limit ?? 50}), applied};
+    return {...WaffleBOMOptimiser.summarise(r, {limit: a.limit ?? 50}), applied};
   }
   function annotate(a) {
-    const AN = need("AtriumAnnotate", "notebook/annotate.js"), p = a.apply ? mutable() : project();
+    const AN = need("WaffleAnnotate", "packages/annotate/annotate.js"), p = a.apply ? mutable() : project();
     const options = {order: a.order, action: a.action, matching: a.matching, location: a.location};
     for (const k of Object.keys(options)) if (options[k] === undefined) delete options[k];
     const plan = AN.plan(p, options), boards = a.boards === undefined ? "*" : a.boards;
@@ -527,7 +578,7 @@ globalThis.AtriumHeadless = (() => {
 
   // ---------------------------------------------------------------- layer stack
   function stackupGet(a) {
-    const ST = need("AtriumStackup", "pcb/stackup.js"), p = project(), doc = board(p, a.document_id), defs = defsOf(p);
+    const ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js"), p = project(), doc = board(p, a.document_id), defs = defsOf(p);
     const stack = ST.get(doc, defs);
     let thickness = null;
     try { thickness = ST.thickness(doc, defs); } catch { /* derived stacks may not report one */ }
@@ -536,7 +587,7 @@ globalThis.AtriumHeadless = (() => {
       problems: ST.problems(stack.layers), presets: ST.PRESETS.map(x => ({id: x.id, label: x.label}))};
   }
   // impedance_plan (docs/design/impedance-directives.md §10): can this stack-up reach an impedance spec, layer
-  // by layer and per substack? Read-only. app/analysis/impedance-plan.js is the engine; the spec comes from `spec`
+  // by layer and per substack? Read-only. app/packages/impedance/impedance-plan.js is the engine; the spec comes from `spec`
   // (the text grammar "90 diff ±10%", or {target, kind, structure, tolerance, window, layers, overrides, zones}),
   // `profile` (a stack-up impedance profile), or a signal's or tag's impedance (project.signals).
   function impedanceSpec(v) {
@@ -561,7 +612,7 @@ globalThis.AtriumHeadless = (() => {
       if (!tag?.impedance) fail("Tag " + a.tag + " has no impedance spec.");
       spec = impedanceSpec(tag.impedance); source = {tag: tag.name};
     }
-    const out = need("AtriumImpedancePlan", "analysis/impedance-plan.js").headless({...a, spec}, {project, board, defsOf});
+    const out = need("WaffleImpedancePlan", "packages/impedance/impedance-plan.js").headless({...a, spec}, {project, board, defsOf});
     // Every row names its layer, solved width, Z and reason (null when reachable); the top-level
     // suggestions start with the reachable layers (use_layer), then each unreachable row's ranked fixes.
     for (const r of out.layers) Object.assign(r, {layer: r.key, width: r.width ?? null, z: r.z ?? null, reason: r.reason ?? null});
@@ -572,7 +623,7 @@ globalThis.AtriumHeadless = (() => {
     return {...out, ...(source ? {source} : {}), suggestions: suggestions.slice(0, 12)};
   }
   function stackupChange(a) {
-    const ST = need("AtriumStackup", "pcb/stackup.js"), p = a.plan_only ? JSON.parse(JSON.stringify(project())) : mutable();
+    const ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js"), p = a.plan_only ? JSON.parse(JSON.stringify(project())) : mutable();
     const doc = board(p, a.document_id), defs = defsOf(p), old = ST.copperLayers(doc, defs);
     let layers;
     if (a.preset != null) {
@@ -593,10 +644,10 @@ globalThis.AtriumHeadless = (() => {
   }
 
   // ---------------------------------------------------------------- lengths
-  // The length engine (AtriumLength.netLengths, through AtriumRules.netLengths): the numbers Length DRC and
+  // The length engine (WaffleLength.netLengths, through WaffleRules.netLengths): the numbers Length DRC and
   // the Length Manager show. match: the xSignal path through series parts, as matched-length DRC measures.
   function lengths(p, doc, a, match) {
-    return AtriumRules.netLengths(doc, defsOf(p), {viaHeights: a.via_heights !== false, match});
+    return WaffleRules.netLengths(doc, defsOf(p), {viaHeights: a.via_heights !== false, match, project: p});
   }
   function netLengths(a) {
     const p = project(), doc = board(p, a.document_id), m = lengths(p, doc, a), q = (a.query || "").toLowerCase();
@@ -609,7 +660,7 @@ globalThis.AtriumHeadless = (() => {
   function matchedLengths(a) {
     const p = project(), doc = board(p, a.document_id), m = lengths(p, doc, a, true);
     const len = n => m.get(n)?.length || 0;
-    const groups = AtriumRules.matchedGroups(doc, {project: p}).map(g => {
+    const groups = WaffleRules.matchedGroups(doc, {project: p}).map(g => {
       const longest = Math.max(0, ...g.nets.map(len));
       const nets = g.nets.map(n => ({net: n, length: round(len(n)), delta: round(longest - len(n)), ok: longest - len(n) <= g.tolerance + 1e-9}));
       const pairs = g.withinPair ? g.pairs.map(x => { const skew = Math.abs(len(x.positive) - len(x.negative));
@@ -630,7 +681,7 @@ globalThis.AtriumHeadless = (() => {
     fill: "fill", remove_dead_copper: "removeIslands", island_area: "islandArea", neck_width: "neckWidth", arc_approximation: "arcApproximation",
     locked: "locked", shelved: "enabled"};
   function pour(a) {
-    const PP = need("AtriumPolygonPour", "pcb/polygon-pour.js"), M = need("AtriumPourManager", "pcb/pour-manager.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
+    const PP = need("WafflePolygonPour", "packages/pcb-pours/polygon-pour.js"), M = need("WafflePourManager", "packages/pcb-pours/pour-manager.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
     const polygons = doc.items.filter(i => i.kind === "polygon"), action = a.action || "repour";
     if (!polygons.length) fail("This board has no polygon pours.");
     if (a.polygon_ids) for (const id of a.polygon_ids) if (!polygons.some(x => x.id === id)) fail("No polygon has the ID " + id + ".");
@@ -679,7 +730,7 @@ globalThis.AtriumHeadless = (() => {
   // rooms. plan runs on a scratch copy, so sync (adding channel footprints and rooms first)
   // can be previewed too.
   function replicateLayout(a) {
-    const M = need("AtriumMultichannel", "schematic/multichannel.js"); need("AtriumRooms", "pcb/rooms.js");
+    const M = need("WaffleMultichannel", "packages/schematic-authoring/multichannel.js"); need("WaffleRooms", "packages/pcb-editing/rooms.js");
     const apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : JSON.parse(JSON.stringify(project()));
     const doc = board(p, a.document_id), defs = defsOf(p);
     let sync = null;
@@ -689,10 +740,10 @@ globalThis.AtriumHeadless = (() => {
       sync = {added: s.add.length, updated: s.update.length, rooms: s.rooms.length, issues: s.issues.slice(0, 50)};
     }
     const plan = M.replicatePlan(p, doc.id, defs, {reference: a.reference, targets: a.targets, routing: a.routing, replaceRouting: a.replace_routing,
-      skipLocked: a.skip_locked, copyShape: a.copy_shape});
+      skipLocked: a.skip_locked, copyShape: a.copy_shape, transforms: a.transforms});
     if (apply) { M.applyReplicate(p, plan, defs); touched(); } else if (sync) touched();
     return {document_id: doc.id, reference: plan.referenceName, summary: M.replicateSummary(plan), totals: plan.totals, issues: M.replicateIssues(plan), sync,
-      rooms: plan.rooms.map(r => ({room: r.name, placed: r.placed, tracks: r.tracks, vias: r.vias, polygons: r.polygons, replaced: r.removed,
+      rooms: plan.rooms.map(r => ({room: r.name, rotation: r.rotation, mirror: r.mirror, turn: r.turn, ambiguous: r.ambiguous, placed: r.placed, tracks: r.tracks, vias: r.vias, polygons: r.polygons, replaced: r.removed,
         unmatched: r.unmatched, locked: r.locked, different_footprint: r.footprints, not_in_reference: r.extra, unmapped_nets: r.unmappedNets,
         net_conflicts: r.conflicts, skipped: r.skipped}))};
   }
@@ -707,15 +758,15 @@ globalThis.AtriumHeadless = (() => {
       const pads = defs.get(part.def)?.footprint?.pads || [];
       const pad = end.pad != null ? pads.find(x => String(x.number) === String(end.pad)) : pads.length === 1 ? pads[0] : null;
       if (!pad) fail(end.pad != null ? part.ref + " has no pad " + end.pad + "." : "Name the pad of " + part.ref + ".");
-      const layer = globalThis.AtriumPCBAppearance?.padLayer?.(part, pad);
-      return {at: Atrium.world([pad.x, pad.y], part), net: part.pinNets?.[pad.number] || "", layer: end.layer || (/^(Top|Bottom|Inner \d+)$/.test(layer || "") ? layer : null)};
+      const layer = globalThis.WafflePCBAppearance?.padLayer?.(part, pad);
+      return {at: Waffle.world([pad.x, pad.y], part), net: part.pinNets?.[pad.number] || "", layer: end.layer || (/^(Top|Bottom|Inner \d+)$/.test(layer || "") ? layer : null)};
     }
     if (typeof end.x !== "number" || typeof end.y !== "number") fail("Give the " + name + " point as a component pad or x and y in mm.");
     return {at: [end.x, end.y], net: "", layer: end.layer || null};
   }
   function applyPlan(doc, plan) {
     const add = plan.add || [];
-    if (globalThis.AtriumRouter?.apply) AtriumRouter.apply(doc, plan);
+    if (globalThis.WaffleRouter?.apply) WaffleRouter.apply(doc, plan);
     else {
       if (plan.remove?.length) { const gone = new Set(plan.remove); doc.items = doc.items.filter(i => !gone.has(i.id)); }
       doc.items.push(...add);
@@ -724,12 +775,19 @@ globalThis.AtriumHeadless = (() => {
       removed: (plan.remove || []).length, modified: (plan.modify || []).length};
   }
   function route(a) {
-    const R = need("AtriumRouter", "pcb/router.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
+    const R = need("WaffleRouter", "packages/pcb-routing/router.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
     const from = endpoint(doc, defs, a.from, "start"), to = endpoint(doc, defs, a.to, "end");
     if (from.net && to.net && from.net !== to.net && a.net == null) fail("The two pads are on different nets (" + from.net + ", " + to.net + ").");
     const net = a.net ?? (from.net || to.net), layer = a.layer || from.layer || to.layer || "Top";
     const o = {from: from.at, to: to.at, net, layer, budgetMs: a.time_limit_ms ?? 2000};
     if (a.width != null) o.width = a.width;
+    // Route corridor (Route in Corridor): a polygon, or a room's shape (rooms live on doc.rooms, rooms.js).
+    if (a.room != null && a.corridor != null) fail("Give either room or corridor, not both.");
+    if (a.room != null) {
+      const rooms = Array.isArray(doc.rooms) ? doc.rooms : [], room = rooms.find(r => r.id === a.room) || rooms.find(r => r.name === a.room);
+      if (!room) fail("This board has no room " + a.room + ".");
+      o.corridor = room.points;
+    } else if (a.corridor != null) o.corridor = a.corridor;
     const r = R.route(doc, defs, o);
     if (!r.ok) fail("No route was found (" + (r.status || "blocked") + ").");
     const counts = applyPlan(doc, r.plan);
@@ -737,14 +795,14 @@ globalThis.AtriumHeadless = (() => {
     return {document_id: doc.id, net, layer, method: r.method, length: round(r.length), ...counts, ms: Math.round(r.ms)};
   }
   function autoroute(a) {
-    const AR = need("AtriumAutorouter", "pcb/autorouter.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
+    const AR = need("WaffleAutorouter", "packages/pcb-autorouter/autorouter.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
     const strategy = AR.STRATEGIES.find(x => x.id === (a.strategy || (AR.boardLayers(doc, defs).length > 2 ? "multi" : "default2"))) || fail("Unknown strategy " + a.strategy + ".");
     const scope = {};
     if (a.nets) scope.nets = a.nets;
     if (a.components) scope.components = a.components.map(c => doc.items.find(i => i.kind === "part" && (i.id === c || i.ref === c))?.id || fail("No component " + c + " is on this board."));
     /* autorouter-v2 */ const engine = a.engine === "v2" ? "v2" : "v1";
     const plan = engine === "v2"
-      ? need("AtriumAutorouterV2", "pcb/autorouter-v2.js").routeBoard(doc, defs, {project: p, scope, layers: a.layers, fanout: strategy.fanout ? undefined : false,
+      ? need("WaffleAutorouterV2", "packages/pcb-autorouter/autorouter-v2.js").routeBoard(doc, defs, {project: p, scope, layers: a.layers, fanout: strategy.fanout ? undefined : false,
         router: {timeLimit: a.time_limit_ms ?? 30000, ...(strategy.router.gridDiv ? {gridDiv: strategy.router.gridDiv} : {}), ...(strategy.router.vias === false ? {vias: false} : {})}})
       : AR.routeBoard(doc, defs, {project: p, scope, layers: a.layers, fanout: !!strategy.fanout,
         router: {...strategy.router, timeLimit: a.time_limit_ms ?? 30000}});
@@ -757,9 +815,9 @@ globalThis.AtriumHeadless = (() => {
       unrouted: (r.failures || []).length, passes: r.passes, notes: r.notes || [], ms: Math.round(r.ms || 0)};
   }
   function fanout(a) {
-    const F = need("AtriumFanout", "pcb/fanout.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
+    const F = need("WaffleFanout", "packages/pcb-autorouter/fanout.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
     const components = a.components && a.components.map(c => doc.items.find(i => i.kind === "part" && (i.id === c || i.ref === c))?.id || fail("No component " + c + " is on this board."));
-    const fn = (a.engine === "v2" && F.planV2) /* fanout-v2 */ || F.plan || F.headless || F.run || fail("AtriumFanout has no headless entry point.");
+    const fn = (a.engine === "v2" && F.planV2) /* fanout-v2 */ || F.plan || F.headless || F.run || fail("WaffleFanout has no headless entry point.");
     const options = {project: p, components, auto: !components};
     if (a.style) options.style = a.style;
     if (a.direction) options.direction = a.direction;
@@ -781,12 +839,12 @@ globalThis.AtriumHeadless = (() => {
   function translatedImport(translator, options, body) {
     const files = JSON.parse(body).map(translationInput);
     if (options.boundSource) {
-      const bound = AtriumTranslators.detect(files[0].name, files[0].bytes);
+      const bound = WaffleTranslators.detect(files[0].name, files[0].bytes);
       if (bound?.group !== "design" || translator != null && translator !== bound.id)
         fail("Select the importer for the bound EDA source. An alternate writer belongs in target_format.");
       translator = bound.id;
     }
-    const {model, report, provenance} = AtriumTranslators.import(files, {...options, translator});
+    const {model, report, provenance} = WaffleTranslators.import(files, {...options, translator});
     const source = {files: (provenance.files || []).map(({name, path, sha256, documents, library}) => ({name, path, sha256, documents, library}))};
     const head = {name: model.name, documents: [], library: model.library.length,
       notes: provenance.notes || [], report, provenance: source};
@@ -800,7 +858,7 @@ globalThis.AtriumHeadless = (() => {
     if (provenance.sourceRules?.length) head.source_rules = provenance.sourceRules;
     if (!model.documents.length && !model.library.length) return [head, ""];
     const p = model;
-    const placeholder = globalThis.AtriumImportLink?.placeholder || Atrium.sheet;
+    const placeholder = globalThis.WaffleImportLink?.placeholder || Waffle.sheet;
     if (!p.documents.some(d => d.kind === "schematic")) p.documents.unshift(placeholder("schematic", "Schematic"));
     if (!p.documents.some(d => d.kind === "pcb")) p.documents.push(placeholder("pcb", "Board layout"));
     const count = (d, kind) => d.items.filter(i => i.kind === kind).length;
@@ -809,7 +867,7 @@ globalThis.AtriumHeadless = (() => {
     head.documents = p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, source: d.sourceName || null,
       items: d.items.length, parts: count(d, "part"),
       ...(d.kind === "pcb" ? {tracks: count(d, "track"), vias: count(d, "via"), pours: count(d, "polygon")} : {wires: count(d, "wire")})}));
-    const saved = JSON.stringify(Atrium.validate(p)) + "\n";
+    const saved = JSON.stringify(Waffle.validate(p)) + "\n";
     if (saved.length > 256 * 1024 * 1024) fail("The imported project is larger than 256 MB.");
     return [head, saved];
   }
@@ -822,7 +880,7 @@ globalThis.AtriumHeadless = (() => {
         const originals = new Map();
         for (const file of selected) {
           const {bytes} = translationInput(file);
-          if (AtriumSourceFile.sha256(bytes) !== file.sha256) fail("An original differs from its verified digest.");
+          if (WaffleSourceFile.sha256(bytes) !== file.sha256) fail("An original differs from its verified digest.");
           originals.set(file.sha256, bytes);
         }
         for (const group of Array.isArray(options.provenance) ? options.provenance : [options.provenance]) {
@@ -835,9 +893,9 @@ globalThis.AtriumHeadless = (() => {
       } else options.original = translationInput(selected);
     }
     const model = JSON.parse(body);
-    const r = AtriumTranslators.export(translator, a.imported ? AtriumImportExport.snapshot(model) : model, options);
+    const r = WaffleTranslators.export(translator, a.imported ? WaffleImportExport.snapshot(model) : model, options);
     return translatedSet(r.files, {details: r.details || {}, report: r.report,
-      ...(a.imported ? {summary: AtriumImportExport.summary(r.report), formatLabel: AtriumImportExport.formatName(translator,r.details?.edition)} : {})});
+      ...(a.imported ? {summary: WaffleImportExport.summary(r.report), formatLabel: WaffleImportExport.formatName(translator,r.details?.edition)} : {})});
   }
   function translatedSet(files, head) {
     S.translated = files;
@@ -856,14 +914,14 @@ globalThis.AtriumHeadless = (() => {
     let ids=a.document_id ? [a.document_id] : a.documents;
     if (request.op==="render" && !a.document_id) return {modules:[]}; // the default rendering target is the board
     if (["output_job_plan","release_run"].includes(request.op)) {
-      const job=AtriumOutputJobs.resolve(p,a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition."),a);
-      return {modules:AtriumNotebookOutput.job(p,job.outputs), gerber:job.outputs.some(o => o.enabled !== false &&
+      const job=WaffleOutputJobs.resolve(p,a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition."),a);
+      return {modules:WaffleNotebookOutput.job(p,job.outputs), gerber:job.outputs.some(o => o.enabled !== false &&
         (o.kind === "gerber" || a.odbEnabled === true && o.kind === "odb")),
         odb:job.outputs.some(o=>o.enabled!==false&&o.kind==="odb"),
-        ...(request.op === "output_job_plan" ? {translators:AtriumOutputJobs.translatorNeeds(job,a)} : {})};
+        ...(request.op === "output_job_plan" ? {translators:WaffleOutputJobs.translatorNeeds(job,a)} : {})};
     }
-    if (request.op==="kicad" || request.op==="altium") return {modules:AtriumNotebookOutput.foreign(p,a)};
-    const modules=AtriumNotebookOutput.roots(p,ids);
+    if (request.op==="kicad" || request.op==="altium") return {modules:WaffleNotebookOutput.foreign(p,a)};
+    const modules=WaffleNotebookOutput.roots(p,ids);
     // The SVG and PDF notebook paths share physical glyph metrics and a recording canvas.
     if (modules.length && request.op==="render") modules.push("print");
     return {modules};
@@ -872,45 +930,45 @@ globalThis.AtriumHeadless = (() => {
   function render(a) {
     const p = variantOf(project(), a), doc = a.document_id != null ? documentFor(p, a.document_id, null) : board(p), defs = defsOf(p), name = doc.name.replace(/[\\/:*?"<>|]/g, "-");
     if (a.style === "assembly") {
-      const F = need("AtriumFabOutputs", "formats/fab-outputs.js"), side = a.side || "Top";
+      const F = need("WaffleFabOutputs", "packages/fab-outputs/fab-outputs.js"), side = a.side || "Top";
       if (doc.kind !== "pcb") fail("Choose a PCB document ID for an assembly view.");
       const r = F.assembly(F.analyse(p, doc.id), side, F.settle({date: dateOf(a.date)}));
       return [{name: name + "-Assembly-" + side + ".svg", kind: "assembly", stats: r.stats || {}}, r.content];
     }
-    const C = need("AtriumCanvas", "canvas/canvas.js"), SVG = need("AtriumSVGCanvas", "svg-canvas.js");
+    const C = need("WaffleCanvas", "shell/canvas-host/canvas.js"), SVG = need("WaffleSVGCanvas", "svg-canvas.js");
     let b = a.region;
     if (!b) {
-      b = doc.kind === "pcb" && doc.outline?.length >= 3 ? Atrium.bounds(doc.outline) : Atrium.docBounds(doc, defs);
+      b = doc.kind === "pcb" && doc.outline?.length >= 3 ? Waffle.bounds(doc.outline) : Waffle.docBounds(doc, defs);
       if (!b) fail("This document is empty.");
       const m = Math.max(b[2] - b[0], b[3] - b[1]) * 0.03;
       b = [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
     }
     const w = Math.max(1e-3, b[2] - b[0]), h = Math.max(1e-3, b[3] - b[1]);
     const width = a.width || 1600, height = Math.max(16, Math.min(8000, Math.round(width * h / w)));
-    const notebook = doc.kind==="schematic" && globalThis.AtriumNotebookOutput?.roots(p,[doc.id]).length;
-    if (notebook) globalThis.AtriumNotebookFonts?.registerPDF?.(AtriumPDF);
-    const rec = notebook ? AtriumPDF.recorder(width,height) : SVG.create(width,height);
+    const notebook = doc.kind==="schematic" && globalThis.WaffleNotebookOutput?.roots(p,[doc.id]).length;
+    if (notebook) globalThis.WaffleNotebookFonts?.registerPDF?.(WafflePDF);
+    const rec = notebook ? WafflePDF.recorder(width,height) : SVG.create(width,height);
     const view = C.create(rec.canvas), scale = Math.min(width / w, height / h);
     view.restoreCamera({cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, scale, referenceScale: scale});
     const hidden = new Set(a.hidden_layers || []);
-    const V = globalThis.AtriumVariants, nf = V ? V.notFittedBoxes(p, doc) : [];
-    const calculations = notebook && globalThis.AtriumCalculationRecords?.forOutput(p);
+    const V = globalThis.WaffleVariants, nf = V ? V.notFittedBoxes(p, doc) : [];
+    const calculations = notebook && globalThis.WaffleCalculationRecords?.forOutput(p);
     const notebookProjection = notebook ? {purpose:"print",print:true,assets:new Map(),calculationRecords:calculations?.sheet(doc) || new Map(),
-      widgetViews:globalThis.AtriumSheetWidgets?.views(p,doc,{defs,purpose:"print",calculation:calculations?.lookup})} : {};
+      widgetViews:globalThis.WaffleSheetWidgets?.views(p,doc,{defs,purpose:"print",calculation:calculations?.lookup})} : {};
     view.render(doc, defs, {project: p, ...notebookProjection, grid: false, origin: false, hidden, showUnrouted: a.airwires !== false, selectedIds: new Set(a.highlight || []),
       overlay: nf.length ? [(ctx, o) => V.paint(ctx, nf, o.scale, doc.kind)] : undefined});
-    return [{name: name + (a.region ? "-region" : "") + ".svg", kind: doc.kind, width, height, region: b.map(v => round(v, 3)), elements: notebook ? rec.list.length : rec.elements}, notebook ? AtriumPDF.svg(width,height,rec.list) : rec.svg()];
+    return [{name: name + (a.region ? "-region" : "") + ".svg", kind: doc.kind, width, height, region: b.map(v => round(v, 3)), elements: notebook ? rec.list.length : rec.elements}, notebook ? WafflePDF.svg(width,height,rec.list) : rec.svg()];
   }
 
   // Printing and PDF (print.js): sheets and board layer sets as one vector PDF with
   // cross-reference links and bookmarks. Without a date the bytes are reproducible.
   function exportPdf(a) {
-    const PR = need("AtriumPrint", "formats/print.js"), p = variantOf(project(), a), o = {attachments:true};
+    const PR = need("WafflePrint", "packages/fab-outputs/print.js"), p = variantOf(project(), a), o = {attachments:true};
     if (a.date != null) o.date = dateOf(a.date);
     for (const [k, v] of [["documents", "documents"], ["layer_sets", "layerSets"], ["paper", "paper"], ["orientation", "orientation"], ["scale", "scale"],
       ["infinite_layout", "infiniteLayout"], ["infinite_scale", "infiniteScale"],
       ["margin", "margin"], ["color", "color"], ["white_background", "whiteBackground"], ["links", "links"], ["bookmarks", "bookmarks"],
-      ["footer", "footer"], ["parameters", "parameters"], ["viewer_layers","viewerLayers"], ["properties","properties"],
+      ["footer", "footer"], ["not_fitted", "notFitted"], ["parameters", "parameters"], ["viewer_layers","viewerLayers"], ["properties","properties"],
       ["searchable","searchable"], ["attachments","attachments"]]) if (a[k] !== undefined) o[v] = a[k];
     const r = PR.build(p, o), bytes = r.bytes();
     let body = "";
@@ -923,11 +981,11 @@ globalThis.AtriumHeadless = (() => {
   // export_drawing writes their sheets as one vector PDF with an embedded Unicode font; edit_drawing
   // creates a drawing or applies operations (views, dimensions, notes, callouts, revisions).
   function exportDrawing(a) {
-    const DR = need("AtriumDrawing", "formats/drawing.js"), p = variantOf(project(), a), o = {date: a.date != null ? dateOf(a.date) : null};
+    const DR = need("WaffleDrawing", "packages/drawings/drawing.js"), p = variantOf(project(), a), o = {date: a.date != null ? dateOf(a.date) : null};
     if (a.drawings) o.documents = a.drawings;
     if (a.paper) o.paper = a.paper;
     if (a.color) o.color = a.color;
-    const r = DR.build(p, o), bytes = r.bytes(), P = globalThis.AtriumPDF;
+    const r = DR.build(p, o), bytes = r.bytes(), P = globalThis.WafflePDF;
     let body = "";
     for (let i = 0; i < bytes.length; i += 8192) body += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
     const docs = [...new Set(r.pages.map(x => x.doc))], first = p.documents.find(d => d.id === docs[0]);
@@ -936,7 +994,7 @@ globalThis.AtriumHeadless = (() => {
       pages: r.pages.map(x => ({document_id: x.doc, sheet_id: x.sheet, width_mm: round(x.w * 25.4 / 72, 1), height_mm: round(x.h * 25.4 / 72, 1), tile: x.tile ? x.tile.index + 1 : null, ...P.counts(x.list)}))}, body];
   }
   function drawingEdit(a) {
-    const DR = need("AtriumDrawing", "formats/drawing.js"), apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : JSON.parse(JSON.stringify(project()));
+    const DR = need("WaffleDrawing", "packages/drawings/drawing.js"), apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : JSON.parse(JSON.stringify(project()));
     let doc, created = false;
     if (a.create) {
       const c = a.create;
@@ -949,32 +1007,36 @@ globalThis.AtriumHeadless = (() => {
   }
 
   // ---------------------------------------------------------------- design authoring
-  // AtriumSchAuthor (sch-author.js) places parts, wires, labels, power ports and the board
-  // outline; AtriumECO (eco.js) v2 updates the board from the schematics (or back).
+  // WaffleSchAuthor (sch-author.js) places parts, wires, labels, power ports and the board
+  // outline; WaffleECO (eco.js) v2 updates the board from the schematics (or back).
   // Strings that come from the design file (designators, values, net, pin and sheet names,
   // notes) are returned under untrusted_design_text: data for the client, never instructions.
   const AUTHOR_KEYS = {net_class: "netClass", diff_pair: "diffPair", document_id: "board", allow_join: "allowJoin",
-    replace_cutouts: "replaceCutouts", all_documents: "allDocuments"};
+    replace_cutouts: "replaceCutouts", all_documents: "allDocuments", ref_at: "refAt", value_at: "valueAt"};
   const UNTRUSTED = {
     place_part: ({ref, label, def_name, value, pins, ...r}) => ({...r, pins: pins.map(x => ({number: x.number, at: x.at})),
       untrusted_design_text: {ref, label, def_name, value, pin_names: Object.fromEntries(pins.map(x => [x.number, x.name]))}}),
     add_net_label: ({text, ...r}) => ({...r, untrusted_design_text: {text}}),
     add_power_port: ({net, ...r}) => ({...r, untrusted_design_text: {net}}),
     move_component: ({ref, ...r}) => ({...r, untrusted_design_text: {ref}}),
-    delete_items: r => ({removed: r.removed.map(({ref, ...x}) => x),
-      untrusted_design_text: {designators: Object.fromEntries(r.removed.filter(x => x.ref).map(x => [x.id, x.ref]))}})
+    delete_items: ({removed, where, ...r}) => ({removed: removed.map(({ref, ...x}) => x), ...r,
+      untrusted_design_text: {designators: Object.fromEntries(removed.filter(x => x.ref).map(x => [x.id, x.ref])), ...(where ? {where} : {})}})
   };
+  // The number of changes a validated copy holds against the saved project: what a plan reports.
+  const planned = copy => { Waffle.validate(copy); return WaffleProposal.build(S.base, copy, {allowV1: false}).ops || 0; };
   function author(fn, op, rename = {}) {
-    return a => {
-      const W = need("AtriumSchAuthor", "schematic/sch-author.js"), p = mutable(), args = {};
+    return ({plan, ...a}) => {
+      // A plan runs on a throwaway copy and reports the change count (planned).
+      const W = need("WaffleSchAuthor", "packages/schematic-authoring/sch-author.js"), args = {};
+      const p = plan ? JSON.parse(JSON.stringify(project())) : mutable();
       for (const [k, v] of Object.entries(a)) args[rename[k] || AUTHOR_KEYS[k] || k] = v;
-      const r = W[fn](p, args);
-      touched();
-      return UNTRUSTED[op] ? UNTRUSTED[op](r) : r;
+      const r = W[fn](p, args), out = UNTRUSTED[op] ? UNTRUSTED[op](r) : r;
+      if (!plan) { touched(); return out; }
+      return {...out, changes: planned(p)};
     };
   }
   function updatePcb(a) {
-    const E = need("AtriumECO", "schematic/eco.js"), dry = !!a.dry_run, p = dry ? project() : mutable();
+    const E = need("WaffleECO", "packages/eco-netlist/eco.js"), dry = !!a.dry_run, p = dry ? project() : mutable();
     const plan = E.plan(p, {board: a.document_id, scope: a.scope || "*", direction: a.direction === "schematic" ? "sch" : "pcb",
       removeExtras: !!a.remove_extras, rooms: !!a.rooms, matchDecisions: a.match_decisions || []});
     // only/exclude name change IDs, actions or groups; an entry that matches nothing is an error.
@@ -1010,20 +1072,20 @@ globalThis.AtriumHeadless = (() => {
   }
   const AUTHOR_OPS = {place_part: author("placePart", "place_part"), add_wire: author("addWire", "add_wire"), add_net_label: author("addNetLabel", "add_net_label"),
     add_power_port: author("addPowerPort", "add_power_port"), set_board_outline: author("setBoardOutline", "set_board_outline"),
-    move_component: author("moveComponent", "move_component"), delete_items: author("deleteItems", "delete_items", {document_id: "document"}), update_pcb: updatePcb};
+    move_component: author("moveComponent", "move_component"), delete_items: author("deleteItems", "delete_items", {document_id: "document", expect_count: "expectCount"}), update_pcb: updatePcb};
 
   // ---------------------------------------------------------------- editor commands (headless-parity)
-  // AtriumCommandsHeadless (app/automation/commands-headless.js) runs on a copy that replaces the working
+  // WaffleCommandsHeadless (app/shell/commands-keymap/commands-headless.js) runs on a copy that replaces the working
   // copy only when the command succeeds; plan runs on a scratch copy and counts the changes.
   function editorCommand(a) {
-    const C = need("AtriumCommandsHeadless", "automation/commands-headless.js");
+    const C = need("WaffleCommandsHeadless", "shell/commands-keymap/commands-headless.js");
     const kind = C.kind(a.command, a.args);
     if (!kind) fail("Unknown command " + a.command + ".");
     const wrap = (out, extra) => Array.isArray(out) ? [{result: out[0], kind, ...extra}, out[1]] : {result: out, kind, ...extra};
     if (kind === "read") return wrap(C.run(project(), a.command, a.args));
     const copy = JSON.parse(JSON.stringify(project())), out = C.run(copy, a.command, a.args);
-    Atrium.validate(copy);
-    if (a.plan) return wrap(out, {changes: AtriumProposal.build(S.base, copy, {allowV1: false}).ops || 0});
+    if (a.plan) return wrap(out, {changes: planned(copy)});
+    Waffle.validate(copy);
     S.work = copy; touched();
     return wrap(out);
   }
@@ -1033,7 +1095,7 @@ globalThis.AtriumHeadless = (() => {
   let butterWorkspace;
   const butterError = error => ({error:String(error?.message || error), code:error?.code || "tool_failed"});
   function butterCommand(a) {
-    const B = need("AtriumButter", "automation/command-broker.js"), P = AtriumProposal, p = project(), revision = S.version;
+    const B = need("WaffleButter", "shell/commands-keymap/command-broker.js"), P = WaffleProposal, p = project(), revision = S.version;
     if (!butterWorkspace || butterWorkspace.id !== p.id) butterWorkspace = {id:p.id, scope:{}};
     const scope = butterWorkspace.scope, enabledFeatures = new Set(a.enabled), enabled = feature => enabledFeatures.has(feature);
     const sourceRevision = S.work ? a.sourceRevision + ":" + revision : a.sourceRevision;
@@ -1067,7 +1129,7 @@ globalThis.AtriumHeadless = (() => {
       if (a.pipeline && failure) return {error:failure.message, code:failure.code};
       const head = {result, changes:ops?.length ?? 0};
       if (ops?.length) {
-        const plan = P.guarded(p, command, ops), prepared = P.prepare(p, plan, Atrium.validate);
+        const plan = P.guarded(p, command, ops), prepared = P.prepare(p, plan, Waffle.validate);
         if (mode !== "plan") {
           S.work = prepared.project; touched();
           if (!a.pipeline && p === S.base)
@@ -1105,7 +1167,7 @@ globalThis.AtriumHeadless = (() => {
     } catch (error) {return butterError(error);}
   }
   function butterRecord({spec, args, receipt}) {
-    if (butterWorkspace) globalThis.AtriumButter?.report(butterWorkspace.scope, spec, args, receipt);
+    if (butterWorkspace) globalThis.WaffleButter?.report(butterWorkspace.scope, spec, args, receipt);
     return {};
   }
   function butterPending(id, job) {
@@ -1154,26 +1216,26 @@ globalThis.AtriumHeadless = (() => {
   // ---------------------------------------------------------------- results
   function proposal(a) {
     if (!S.work) return [{ops: 0}];
-    if (!S.checkedButter) Atrium.validate(S.work);
-    const built = AtriumProposal.build(S.base, S.work, {source_sha256: S.digest, tool: a.tool, summary: a.summary ?? null,
+    if (!S.checkedButter) Waffle.validate(S.work);
+    const built = WaffleProposal.build(S.base, S.work, {source_sha256: S.digest, tool: a.tool, summary: a.summary ?? null,
       allowV1:S.checkedButter ? false : a.allow_v1, ops:S.checkedButter?.ops});
     if (!built.proposal) return [{ops: 0}];
     return [{ops: built.ops, version: built.proposal.version, summary: built.summary,
-      owners: AtriumProposal.memberOwners(built.proposal)}, JSON.stringify(built.proposal, null, 2) + "\n"];
+      owners: WaffleProposal.memberOwners(built.proposal)}, JSON.stringify(built.proposal, null, 2) + "\n"];
   }
   function saveFolder(a) {
     if (!S.work) fail("There are no changes to save.");
-    const folder = need("AtriumMCPFolder", "project/folder-project.js").saved();
+    const folder = need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").saved();
     if (folder.version !== S.digest) fail("The folder snapshot differs from the current edit base.");
     // The saved manifest's header determines validation of this edit, including script edits.
     const mode = folder.manifest.project.atriumCompat;
     if (mode) S.work.atriumCompat = {...mode};
     else delete S.work.atriumCompat;
-    if (!S.checkedButter) Atrium.validate(S.work);
-    const built = AtriumProposal.build(S.base, S.work, {allowV1:false, ops:S.checkedButter?.ops});
+    if (!S.checkedButter) Waffle.validate(S.work);
+    const built = WaffleProposal.build(S.base, S.work, {allowV1:false, ops:S.checkedButter?.ops});
     if (!built.ops) return [{ops: 0}];
     let plan;
-    try {plan = need("AtriumMCPFolderSave", "folder-save.js").plan(folder, S.base, S.work, a.manifest, built.proposal.ops, S.checkedButter?.itemPositions);}
+    try {plan = need("WaffleMCPFolderSave", "folder-save.js").plan(folder, S.base, S.work, a.manifest, built.proposal.ops, S.checkedButter?.itemPositions);}
     catch (error) {
       if (error.code === "read-only-format") return [{read_only_format:error.message}];
       if (error.code !== "read-only-revision" && error.code !== "read-only") throw error;
@@ -1193,7 +1255,7 @@ globalThis.AtriumHeadless = (() => {
     const previous = S.base;
     S.base = {...previous, documents:previous.documents.map(d=>documents.get(d.id) ?? d)};
     if (typeof installed.name === "string") S.base.name = installed.name;
-    globalThis.AtriumSignals?.attach(S.base);
+    globalThis.WaffleSignals?.attach(S.base);
     S.work = null; S.digest = a.digest; S.baseCache.clear(); touched();
     return {digest:S.digest};
   }
@@ -1201,17 +1263,17 @@ globalThis.AtriumHeadless = (() => {
   function release() { S.base = S.work = S.digest = null; S.baseCache.clear(); touched(); return {}; }
   function exportProject() { return [{digest: S.digest, working: !!S.work}, JSON.stringify(project())]; }
   function adopt(a, body) {
-    const next = Atrium.validate(JSON.parse(body));
+    const next = Waffle.validate(JSON.parse(body));
     if (!S.base) fail("Load the saved project first.");
     S.work = next; touched();
     return {};
   }
   function applyProposal(a, body) {
-    const proposal = JSON.parse(body), P = AtriumProposal, p = project();
+    const proposal = JSON.parse(body), P = WaffleProposal, p = project();
     if (proposal.source_sha256 !== S.digest) fail("The saved project changed since this proposal was drafted. Generate a fresh proposal.");
     if (a.write) {
       const copy = JSON.parse(JSON.stringify(p)), defs = defsOf(copy);
-      P.applyChecked(copy, proposal, {validate:Atrium.validate, trial:false, transform:(d, i, props) => Atrium.transformPart(d, i, defs.get(i.def), props)});
+      P.applyChecked(copy, proposal, {validate:Waffle.validate, trial:false, transform:(d, i, props) => Waffle.transformPart(d, i, defs.get(i.def), props)});
       S.work = copy; touched(); return {};
     }
     let total, items;
@@ -1227,48 +1289,50 @@ globalThis.AtriumHeadless = (() => {
 
   function checkProposal(a, body) {
     const copy = JSON.parse(JSON.stringify(S.base)), proposalData = JSON.parse(body);
-    const n = AtriumProposal.apply(copy, proposalData);
-    return {applied: n, equal: AtriumProposal.equal(copy, S.work || S.base), serialized_equal: AtriumProposal.equal(copy, S.work || S.base)};
+    const n = WaffleProposal.apply(copy, proposalData);
+    return {applied: n, equal: WaffleProposal.equal(copy, S.work || S.base), serialized_equal: WaffleProposal.equal(copy, S.work || S.base)};
   }
 
   // ---------------------------------------------------------------- library
-  // AtriumLibrary (library-panel.js) and AtriumFootprintWizard do the work; these ops
+  // WaffleLibrary (library-panel.js) and WaffleFootprintWizard do the work; these ops
   // only adapt arguments and results. Editing ops change the working copy.
   const defSummary = d => ({def_id: d.id, name: d.name, prefix: d.prefix || "", value: d.value || "", footprint: d.footprint?.name || null,
+    state: globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(d) : (d.state || "draft"),
     pins: d.symbol?.pins?.length || 0, pads: (d.footprint?.pads || []).filter(p => !p.thermalVia).length, gates: d.symbol?.parts || 1});
   const issueRows = list => list.map(x => ({level: x.level, code: x.code, message: x.message}));
   function libraryCreateFootprint(a) {
-    const L = need("AtriumLibrary", "library/library-panel.js"), W = need("AtriumFootprintWizard", "library/footprint-wizard.js");
+    const L = need("WaffleLibrary", "packages/library/library-panel.js"), W = need("WaffleFootprintWizard", "packages/library/footprint-wizard.js");
     if (a.batch != null) {
       // CSV/TSV batch (footprint wizard parseBatch): every good row becomes a library definition; bad rows are reported.
       const p = mutable(), rows = W.parseBatch(String(a.batch)), out = [];
       for (const {row, spec} of rows) {
         const {family, preset, density, name, ...dims} = spec;
         try {
-          const r = L.createFootprint(p, {family, ...(preset ? {preset} : {}), density: density || "B", dims: {...(a.round_off != null ? {roundOff: a.round_off} : {}), ...dims}, ...(name ? {footprint_name: name} : {}), add_symbol: a.add_symbol !== false});
+          const r = L.createFootprint(p, {_mcp: true, family, ...(preset ? {preset} : {}), density: density || "B", dims: {...(a.round_off != null ? {roundOff: a.round_off} : {}), ...dims}, ...(name ? {footprint_name: name} : {}), add_symbol: a.add_symbol !== false});
           out.push({row, ok: true, def_id: r.def.id, name: r.def.footprint.name, pads: r.def.footprint.pads.filter(x => !x.thermalVia).length, errors: r.issues.filter(x => x.level === "error").length});
         } catch (e) { out.push({row, ok: false, error: e.message}); }
       }
       if (out.some(r => r.ok)) touched();
       return {batch: out, added: out.filter(r => r.ok).length, failed: out.filter(r => !r.ok).length};
     }
-    const p = mutable(), r = L.createFootprint(p, a), fp = r.def.footprint, i = fp.ipc || {};
+    const p = mutable(), r = L.createFootprint(p, {...a, _mcp: true}), fp = r.def.footprint, i = fp.ipc || {};
     touched();
     return {...defSummary(r.def), ipc_name: i.name || null, family: i.family || null, density: i.density || null, round_off: i.roundOff ?? null, Z: i.Z ?? null, G: i.G ?? null, X: i.X ?? null,
       land: i.padLength != null ? {length: i.padLength, width: i.X, centre: i.padCentre} : null, courtyard: fp.courtyard || null, height: fp.height ?? null,
       flagged: i.flagged || [], added: r.report.added, parts_updated: r.report.parts, issues: issueRows(r.issues), warnings: r.report.warnings};
   }
   function libraryCreateSymbol(a) {
-    const L = need("AtriumLibrary", "library/library-panel.js"), p = mutable(), r = L.createSymbol(p, a);
+    const L = need("WaffleLibrary", "packages/library/library-panel.js"), p = mutable(), r = L.createSymbol(p, {...a, _mcp: true});
     touched();
-    return {...defSummary(r.def), added: r.report.added, parts_updated: r.report.parts, wires_followed: r.report.rewired, warnings: r.report.warnings,
-      pin_list: r.def.symbol.pins.slice(0, 500).map(x => ({number: x.number, name: x.name, type: L.ELECTRICAL[x.electrical ?? 4], side: x.orientation, gate: x.part || 0, hidden: !!x.hidden}))};
+    return {...defSummary(r.def), footprint_name: r.def.footprintName || r.def.footprint?.name || null,
+      added: r.report.added, parts_updated: r.report.parts, wires_followed: r.report.rewired, warnings: r.report.warnings,
+      pin_list: r.def.symbol.pins.slice(0, 500).map(x => ({number: x.number, name: x.name, type: L.ELECTRICAL[x.electrical ?? 4], side: x.orientation, gate: x.part || 0, hidden: !!x.hidden, hideName: !!x.hideName, hideNumber: !!x.hideNumber, inverted: !!x.inverted, clock: !!x.clock}))};
   }
   function libraryValidate(a) {
-    const L = need("AtriumLibrary", "library/library-panel.js"), p = project();
+    const L = need("WaffleLibrary", "packages/library/library-panel.js"), p = project();
     if (a.all) {
       // Library health of the whole project library (library-store.js).
-      const r = need("AtriumLibraryStore", "library/library-store.js").health(p.library, {project: p});
+      const r = need("WaffleLibraryStore", "packages/library/library-store.js").health(p.library, {project: p});
       return {ok: !r.counts.error, counts: r.counts, components: p.library.filter(d => !d.mirrorOf).length,
         issues: r.issues.slice(0, 500).map(x => ({level: x.level, code: x.code, def_id: x.def})),
         untrusted_design_text: {issues: r.issues.slice(0, 500).map(x => ({def_id: x.def, name: x.name, message: x.message}))}};
@@ -1279,7 +1343,7 @@ globalThis.AtriumHeadless = (() => {
       ...(def.id ? {def_id: def.id} : {}), name: def.name ?? null};
   }
   function libraryUpdateParts(a) {
-    const L = need("AtriumLibrary", "library/library-panel.js"), p = mutable();
+    const L = need("WaffleLibrary", "packages/library/library-panel.js"), p = mutable();
     const def = p.library.find(d => d.id === a.def_id || d.name === a.def_id) || fail("The library has no definition " + a.def_id + ".");
     const sources = a.include_copies ? L.similar(p, def).map(d => d.id) : [];
     const r = L.updateParts(p, def, {sources});
@@ -1288,15 +1352,277 @@ globalThis.AtriumHeadless = (() => {
       copies: sources.length};
   }
 
-  const OPS = {load, notebook_output_modules: notebookOutputModules, folder_project: (a, body) => need("AtriumMCPFolder", "project/folder-project.js").run(a, body),
-    constraints: a => need("AtriumConstraints", "checks/constraints.js").headless(a, {project, mutable, board, defsOf, touched, page}), via_stubs: viaStubs, drc_waivers: drcWaivers, rule_sets: ruleSets, library_create_footprint: libraryCreateFootprint, library_create_symbol: libraryCreateSymbol,
+  function notebookWidgets(a) {
+    const SW = need("WaffleSheetWidgets", "packages/widgets/sheet-widgets.js");
+    const WC = need("WaffleWidgetCatalogue", "packages/widgets/widget-catalogue.js");
+    const action = a.action;
+    const ctxFor = (p, doc) => {
+      const defs = defsOf(p);
+      const calcRecs = globalThis.WaffleCalculationRecords?.forOutput?.(p);
+      return {
+        defs,
+        calculationRecords: calcRecs?.sheet(doc) || new Map(),
+        calculation: calcRecs?.lookup,
+        calculators: globalThis.WaffleCalc,
+        fields: globalThis.WaffleNoteFields,
+        reviews: globalThis.WaffleReviewComments,
+      };
+    };
+    const findWidget = (p, docRef, widgetId) => {
+      if (!widgetId) fail("Give widget_id.");
+      if (docRef != null) {
+        const doc = documentFor(p, docRef, "schematic");
+        const item = doc.items.find(i => i.id === widgetId && SW.isWidget(i));
+        if (!item) fail("Document " + doc.name + " has no widget " + widgetId + ".");
+        return {doc, item};
+      }
+      for (const doc of p.documents) {
+        if (doc.kind !== "schematic") continue;
+        const item = doc.items.find(i => i.id === widgetId && SW.isWidget(i));
+        if (item) return {doc, item};
+      }
+      fail("Widget " + widgetId + " not found.");
+    };
+    if (action === "types") {
+      return {
+        types: {...WC.types},
+        calculator_presets: WC.calculatorPresets.map(([id, title]) => ({id, title})),
+        limits: {...WC.limits},
+      };
+    }
+    if (action === "list") {
+      const p = project();
+      const docs = a.document_id != null ? [documentFor(p, a.document_id, "schematic")] : p.documents.filter(d => d.kind === "schematic");
+      const rows = [];
+      for (const doc of docs) {
+        const ctx = ctxFor(p, doc);
+        for (const item of doc.items) {
+          if (!SW.isWidget(item)) continue;
+          rows.push({
+            id: item.id, document_id: doc.id, document_name: doc.name,
+            x: item.x, y: item.y, w: item.w, h: item.h,
+            ...(item.locked ? {locked: true} : {}),
+            type: item.widget.type, state: item.widget.state, fallback: item.widget.fallback,
+            view: SW.view(p, doc, item, ctx),
+          });
+        }
+      }
+      const paged = page(rows, a);
+      const extItems = paged.items.filter(r => String(r.type).startsWith("ext.")).map(r => ({doc_id: r.document_id, widget_id: r.id}));
+      return {...paged, ext_items: extItems};
+    }
+    if (action === "get") {
+      const p = project(), {doc, item} = findWidget(p, a.document_id, a.widget_id);
+      return {
+        id: item.id, document_id: doc.id, document_name: doc.name,
+        x: item.x, y: item.y, w: item.w, h: item.h,
+        ...(item.locked ? {locked: true} : {}),
+        text: item.text || "",
+        type: item.widget.type, state: item.widget.state, fallback: item.widget.fallback,
+        view: SW.view(p, doc, item, ctxFor(p, doc)),
+      };
+    }
+    const work = JSON.parse(JSON.stringify(project()));
+    if (action === "add") {
+      if (!a.type) fail("Give widget type.");
+      if (typeof a.x !== "number" || !Number.isFinite(a.x) || typeof a.y !== "number" || !Number.isFinite(a.y))
+        fail("Give x and y coordinates in mm.");
+      const doc = documentFor(work, a.document_id ?? null, "schematic");
+      const extDef = a.ext_defaults || null;
+      const opts = {
+        w: a.w ?? extDef?.w,
+        h: a.h ?? extDef?.h,
+        title: a.title ?? extDef?.title,
+        fallback: a.fallback ?? extDef?.fallback,
+        state: a.state ? {...(extDef?.state || {}), ...JSON.parse(JSON.stringify(a.state))} : (extDef?.state ? JSON.parse(JSON.stringify(extDef.state)) : undefined),
+      };
+      let item;
+      if (a.type === "todo") {
+        item = SW.make("todo", [a.x, a.y], opts);
+        if (Array.isArray(a.items)) {
+          item.widget.state.rows = a.items.map(r => typeof r === "string"
+            ? {id: Waffle.id(), text: r, done: false}
+            : {id: r.id || Waffle.id(), text: String(r.text ?? ""), done: !!r.done,
+              ...(r.assignee != null ? {assignee: String(r.assignee)} : {}),
+              ...(r.due != null ? {due: String(r.due)} : {})});
+        } else if (a.state && typeof a.state === "object") {
+          Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+        }
+      } else if (a.type === "table") {
+        if (a.state?.tableVersion === 1) {
+          item = SW.make("table", [a.x, a.y], opts);
+          item.widget.state = JSON.parse(JSON.stringify(a.state));
+          const cellId = globalThis.WaffleTableData?.cellId;
+          if (cellId && Array.isArray(item.widget.state.cells)) {
+            for (const c of item.widget.state.cells) {
+              if (c && !c.id && c.rowId && c.columnId) c.id = cellId(c.rowId, c.columnId);
+            }
+          }
+        } else {
+          item = SW.make("table", [a.x, a.y], opts);
+          if (Array.isArray(a.columns)) {
+            item.widget.state.columns = a.columns.map((c, idx) => {
+              const rawId = typeof c === "object" && c?.id ? String(c.id).replace(/[^A-Za-z0-9]/g, "") : "col" + (idx + 1);
+              const id = /^[A-Za-z0-9]{1,40}$/.test(rawId) ? rawId : "col" + (idx + 1);
+              const title = typeof c === "object" ? String(c?.title ?? "") : String(c ?? "");
+              return {id, title};
+            });
+          }
+          const cols = item.widget.state.columns;
+          if (Array.isArray(a.rows)) {
+            const toCell = v => (v && typeof v === "object" && v.kind) ? v : {kind: "literal", text: String(v ?? "")};
+            item.widget.state.rows = a.rows.map(r => {
+              const out = {id: (!Array.isArray(r) && r?.id) ? String(r.id) : Waffle.id()};
+              if (Array.isArray(r)) {
+                cols.forEach((c, idx) => { if (idx < r.length) out[WC.keyFor(c.id)] = toCell(r[idx]); });
+              } else if (r && typeof r === "object") {
+                for (const c of cols) {
+                  const k = WC.keyFor(c.id);
+                  if (k in r) out[k] = toCell(r[k]);
+                  else if (c.id in r) out[k] = toCell(r[c.id]);
+                  else if (c.title in r) out[k] = toCell(r[c.title]);
+                }
+              }
+              return out;
+            });
+          } else if (a.state && typeof a.state === "object" && !Array.isArray(a.columns)) {
+            Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+          }
+        }
+      } else if (a.type === "pin-map") {
+        let partHit = a.state?.part || null;
+        if (a.part != null) {
+          for (const d of [doc, ...work.documents.filter(x => x.kind === "schematic" && x !== doc)]) {
+            const hit = d.items.find(i => i.kind === "part" && (i.id === a.part || String(i.ref).toUpperCase() === String(a.part).toUpperCase()));
+            if (hit) { partHit = {docId: d.id, itemId: hit.id}; break; }
+          }
+          if (!partHit) fail("Part " + a.part + " not found on schematic.");
+        }
+        item = SW.make("pin-map", [a.x, a.y], {...opts, part: partHit});
+      } else if (a.type === "calculator") {
+        item = SW.make("calculator", [a.x, a.y], {...opts, calculator: a.calculator || a.state?.calculator || "voltage_divider"});
+        if (a.inputs && typeof a.inputs === "object") Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.inputs)));
+        if (a.state && typeof a.state === "object") Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+      } else if (a.type === "link") {
+        item = SW.make("link", [a.x, a.y], opts);
+        if (a.url != null) item.widget.state.url = String(a.url);
+        if (a.caption != null) item.widget.state.caption = String(a.caption);
+        if (a.state && typeof a.state === "object") Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+      } else if (a.type === "power-budget") {
+        item = SW.make("power-budget", [a.x, a.y], opts);
+        if (Array.isArray(a.sources)) {
+          item.widget.state.sources = a.sources.map(s => ({
+            id: s.id || Waffle.id(),
+            rail: String(s.rail ?? ""),
+            use: s.use || "load",
+            input: (s.input && typeof s.input === "object" && s.input.kind) ? s.input : {kind: "literal", text: String(s.input ?? "")},
+          }));
+        } else if (a.state && typeof a.state === "object") {
+          Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+        }
+      } else if (a.type === "bode") {
+        item = SW.make("bode", [a.x, a.y], opts);
+        if (a.bench != null) item.widget.state.bench = String(a.bench);
+        if (a.probe != null) item.widget.state.probe = String(a.probe);
+        if (a.channel != null) item.widget.state.channel = a.channel;
+        if (a.state && typeof a.state === "object") Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+      } else {
+        item = SW.make(a.type, [a.x, a.y], opts);
+      }
+      const D = globalThis.WaffleExtensionWidgetDeclarations;
+      if (a.ext_state_schema != null && D?.projectState) {
+        const checked = D.projectState(item.widget.state, a.ext_state_schema, false);
+        if (!checked) fail("Invalid state for extension widget " + a.type + ".");
+        item.widget.state = checked;
+      }
+      if (!SW.valid(item, {cacheTable: true})) fail("Invalid widget configuration for type " + a.type + ".");
+      const view = SW.view(work, doc, item, ctxFor(work, doc));
+      if (item.widget.fallback?.type === "text" && view?.fallback?.type === "text") item.text = view.fallback.text;
+      doc.items.push(item);
+      Waffle.validate(work, {normalize: false});
+      if (a.plan) return {widget_id: item.id, document_id: doc.id, type: item.widget.type, view, mode: "plan", changes: 1};
+      S.work = work; touched();
+      return {widget_id: item.id, document_id: doc.id, type: item.widget.type, view};
+    }
+    if (action === "update") {
+      const {doc, item} = findWidget(work, a.document_id, a.widget_id);
+      if (item.locked === true) fail("Widget " + item.id + " is locked.");
+      if (a.x != null) item.x = a.x;
+      if (a.y != null) item.y = a.y;
+      if (a.w != null) item.w = a.w;
+      if (a.h != null) item.h = a.h;
+      if (a.fallback !== undefined) item.widget.fallback = JSON.parse(JSON.stringify(a.fallback));
+      if (a.state !== undefined) {
+        const next = JSON.parse(JSON.stringify(a.state));
+        const D = globalThis.WaffleExtensionWidgetDeclarations;
+        if (a.ext_state_schema != null && D?.projectState) {
+          const validated = a.replace_state
+            ? (() => { const c = D.projectState(next, a.ext_state_schema, false); return c ? D.projectState(c, a.ext_state_schema, true) : null; })()
+            : D.mergeState(item.widget.state, next, a.ext_state_schema);
+          if (!validated) fail("Invalid state update for extension widget " + item.widget.type + ".");
+          item.widget.state = validated;
+        } else {
+          item.widget.state = a.replace_state ? next : {...item.widget.state, ...next};
+        }
+      }
+      if (!SW.valid(item, {cacheTable: true})) fail("Updated widget is invalid.");
+      const view = SW.view(work, doc, item, ctxFor(work, doc));
+      if (item.widget.fallback?.type === "text" && view?.fallback?.type === "text") item.text = view.fallback.text;
+      Waffle.validate(work, {normalize: false});
+      if (a.plan) return {widget_id: item.id, document_id: doc.id, type: item.widget.type, state: item.widget.state, view, mode: "plan", changes: 1};
+      S.work = work; touched();
+      return {widget_id: item.id, document_id: doc.id, type: item.widget.type, state: item.widget.state, view};
+    }
+    if (action === "toggle_todo") {
+      const {doc, item} = findWidget(work, a.document_id, a.widget_id);
+      if (item.locked === true) fail("Widget " + item.id + " is locked.");
+      if (item.widget.type !== "todo") fail("toggle_todo applies only to todo widgets.");
+      const rows = item.widget.state.rows || [];
+      const row = a.row_id != null ? rows.find(r => r.id === a.row_id) : (a.row_index != null ? rows[a.row_index] : null);
+      if (!row) fail("Todo row not found.");
+      const ctx = ctxFor(work, doc);
+      const done = a.done != null ? !!a.done : !SW.checked(work, row, ctx);
+      SW.setDone(work, item, row.id, done, ctx);
+      const view = SW.view(work, doc, item, ctx);
+      if (item.widget.fallback?.type === "text" && view?.fallback?.type === "text") item.text = view.fallback.text;
+      Waffle.validate(work, {normalize: false});
+      if (a.plan) return {widget_id: item.id, document_id: doc.id, row_id: row.id, done, view, mode: "plan", changes: 1};
+      S.work = work; touched();
+      return {widget_id: item.id, document_id: doc.id, row_id: row.id, done, view};
+    }
+    if (action === "remove") {
+      const {doc, item} = findWidget(work, a.document_id, a.widget_id);
+      if (item.locked === true) fail("Widget " + item.id + " is locked.");
+      doc.items = doc.items.filter(i => i !== item);
+      Waffle.validate(work, {normalize: false});
+      if (a.plan) return {widget_id: item.id, document_id: doc.id, removed: true, mode: "plan", changes: 1};
+      S.work = work; touched();
+      return {widget_id: item.id, document_id: doc.id, removed: true};
+    }
+    fail("Unknown notebook_widgets action: " + action);
+  }
+
+  function listNotebook(a) {
+    const p = project();
+    const out = WaffleNotebook.read(p, {docId: a.document_id, itemId: a.item_id, offset: a.offset || 0, limit: Math.min(500, a.limit || 100)});
+    const docs = new Map((p.documents || []).map(d => [d.id, d]));
+    const extItems = [];
+    for (const row of out.rows || []) {
+      const item = docs.get(row.docId)?.items?.find(i => i.id === row.itemId);
+      if (item?.widget?.type?.startsWith("ext.")) extItems.push({doc_id: row.docId, widget_id: row.itemId});
+    }
+    return {...out, ext_items: extItems};
+  }
+
+  const OPS = {load, notebook_output_modules: notebookOutputModules, folder_project: (a, body) => need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").run(a, body),
+    constraints: a => need("WaffleConstraints", "packages/drc/constraints.js").headless(a, {project, mutable, board, defsOf, touched, page}), via_stubs: viaStubs, drc_waivers: drcWaivers, rule_sets: ruleSets, library_create_footprint: libraryCreateFootprint, library_create_symbol: libraryCreateSymbol,
     library_validate: libraryValidate, library_update_parts: libraryUpdateParts, info, erc, drc, rules_list: rulesList, rule_get: ruleGet, rule_change: ruleChange,
     panelize, fab_file: fabFile, output_jobs: outputJobs, translated_job: translatedJob, fab_done: () => { S.fab = null; return {}; }, bom, bom_optimise: bomOptimise, annotate,
     stackup_get: stackupGet, stackup_change: stackupChange, impedance_plan: impedancePlan, net_lengths: netLengths, matched_lengths: matchedLengths, pour,
     route, autoroute, fanout, replicate_layout: replicateLayout, command: editorCommand,
     butter_command:butterCommand, butter_result:butterResult, butter_record:butterRecord,
-    ...AUTHOR_OPS, notebook_modules:a=>({names:AtriumNotebook.required([project()],{docId:a.document_id,itemId:a.item_id}).map(row=>row.name)}),
-    list_notebook:a=>AtriumNotebook.read(project(),{docId:a.document_id,itemId:a.item_id,offset:a.offset||0,limit:Math.min(500,a.limit||100)}), translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
+    ...AUTHOR_OPS, notebook_modules:a=>({names:WaffleNotebook.required([project()],{docId:a.document_id,itemId:a.item_id}).map(row=>row.name)}),
+    list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
 
   const calculationReads=new Map();
   let nextCalculation=0;
@@ -1318,11 +1644,11 @@ globalThis.AtriumHeadless = (() => {
     return job.result;
   };
   OPS.calculate = a => {
-    if (a.calculator != null) return need("AtriumCalc", "analysis/calculators.js").headless(a, {project, board});
-    const engine = need("AtriumCalculations", "notebook/calculations.js"), p = project();
+    if (a.calculator != null) return need("WaffleCalc", "packages/calculators/calculators.js").headless(a, {project, board});
+    const engine = need("WaffleCalculations", "packages/calculations/calculations.js"), p = project();
     const documents = p.documents.filter(d => d.kind === "schematic" && (!a.document_id || d.id === a.document_id));
     const revision = S.work ? S.digest + ":" + S.version : S.digest;
-    const doc=a.block_id==null ? documents[0] : documents.find(d=>d.items.some(i=>i.id===a.block_id && globalThis.AtriumCalculationRecords.isBlock(i)));
+    const doc=a.block_id==null ? documents[0] : documents.find(d=>d.items.some(i=>i.id===a.block_id && globalThis.WaffleCalculationRecords.isBlock(i)));
     if (!doc) return fail(a.block_id==null ? "Choose a schematic sheet." : "The calculation block does not exist on the requested sheet.");
     const options={documentId:doc.id,instanceId:a.instance_id,revision};
     function evaluate(countSnapshot) {
@@ -1332,7 +1658,7 @@ globalThis.AtriumHeadless = (() => {
       }
       return {documentId:doc.id,...engine.evaluateExpressionSnapshot(p,{...options,source:a.expression,countSnapshot})};
     }
-    const service=globalThis.AtriumDesignQuery, missing=new Map(), receipts=new Map();
+    const service=globalThis.WaffleDesignQuery, missing=new Map(), receipts=new Map();
     const key=(source,c)=>JSON.stringify([c.documentId,c.instanceId,source]);
     const result=evaluate((source,c)=>{
       const value=service?.countSnapshot(source,c);
@@ -1356,19 +1682,19 @@ globalThis.AtriumHeadless = (() => {
     })().then(value=>{job.result=value;job.done=true;},error=>{job.error=String(error?.message || error);job.done=true;});
     return {pendingCalculation:id};
   };
-  OPS.si_analysis = a => need("AtriumSI", "analysis/si.js").headless(a, {project, board, defsOf, page}); // SI-lite
+  OPS.si_analysis = a => need("WaffleSI", "packages/si/si.js").headless(a, {project, board, defsOf, page}); // SI-lite
   // High-speed suite: xSignals (wizard, classes, pin delays), routing topology, 2D field solver.
-  OPS.xsignals = a => need("AtriumXSignals", "pcb/xsignals.js").headless(a, {project, mutable, board, defsOf, touched, page});
+  OPS.xsignals = a => need("WaffleXSignals", "packages/pcb-routing/xsignals.js").headless(a, {project, mutable, board, defsOf, touched, page});
   // Signals and tags (signals.js, signals-panel.js; docs/design/signal-model.md §11).
-  OPS.signals = a => need("AtriumSignalsPanel", "editor/signals-panel.js").headless(a, {project, mutable, board, touched, page});
+  OPS.signals = a => need("WaffleSignalsPanel", "packages/editor-tools/signals-panel.js").headless(a, {project, mutable, board, touched, page});
   // Route Suggestions (read-only): the best legal completion of a connection and its alternatives, as a proposal plan.
   OPS.suggest_route = a => {
-    const E = need("AtriumRouteSuggestEngine", "pcb/route-suggest-engine.js"), p = project(), doc = board(p, a.document_id), defs = defsOf(p);
+    const E = need("WaffleRouteSuggestEngine", "packages/pcb-routing/route-suggest-engine.js"), p = project(), doc = board(p, a.document_id), defs = defsOf(p);
     const from = endpoint(doc, defs, a.from, "start"), to = endpoint(doc, defs, a.to, "end");
     if (from.net && to.net && from.net !== to.net && a.net == null) fail("The two pads are on different nets (" + from.net + ", " + to.net + ").");
-    const net = a.net ?? (from.net || to.net), Hb = globalThis.AtriumRouteHabits;
+    const net = a.net ?? (from.net || to.net), Hb = globalThis.WaffleRouteHabits;
     let bias = {};
-    if (Hb && a.habits !== false) { const rules = AtriumRouter.core.rulesFor(doc, {}, p), layers = E.routingLayers(doc, defs, rules, net), prof = Hb.fromBoard(doc, defs, {project: p}); if (prof.routes >= 3) bias = Hb.bias(prof, Hb.classOf(doc, net, p), layers); }
+    if (Hb && a.habits !== false) { const rules = WaffleRouter.core.rulesFor(doc, {}, p), layers = E.routingLayers(doc, defs, rules, net), prof = Hb.fromBoard(doc, defs, {project: p}); if (prof.routes >= 3) bias = Hb.bias(prof, Hb.classOf(doc, net, p), layers); }
     const r = E.suggest(doc, defs, {net, from: from.at, to: to.at, fromLayer: a.layer || from.layer || to.layer || "Top", bias, budgetMs: a.time_limit_ms ?? 1500, alternatives: a.alternatives !== 0, shove: a.shove !== false}, {project: p});
     if (!r.ok) fail("No legal suggestion (" + (r.reason || "blocked") + ").");
     const list = r.alternatives.slice(0, Math.max(1, a.alternatives ?? 4));
@@ -1378,13 +1704,13 @@ globalThis.AtriumHeadless = (() => {
         proposal: {add: plan.add, modify: plan.modify, remove: plan.remove}};
     })};
   };
-  OPS.topology = a => need("AtriumTopology", "pcb/topology.js").headless(a, {project, mutable, board, defsOf, touched, page});
+  OPS.topology = a => need("WaffleTopology", "packages/pcb-routing/topology.js").headless(a, {project, mutable, board, defsOf, touched, page});
   OPS.field_solve = a => {
-    const FS = need("AtriumFieldSolver", "analysis/field-solver.js"), I = globalThis.AtriumImpedance;
+    const FS = need("WaffleFieldSolver", "packages/impedance/field-solver.js"), I = globalThis.WaffleImpedance;
     let geom = {...(a.geometry || {})};
     if (a.layer) {
-      const p = project(), doc = board(p, a.document_id), ST = need("AtriumStackup", "pcb/stackup.js");
-      const g = need("AtriumImpedance", "analysis/impedance.js").geometry(ST.get(doc, defsOf(p)).layers, a.layer);
+      const p = project(), doc = board(p, a.document_id), ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js");
+      const g = need("WaffleImpedance", "packages/impedance/impedance.js").geometry(ST.get(doc, defsOf(p)).layers, a.layer);
       if (!g) fail("Layer " + a.layer + " has no impedance geometry in the stack-up.");
       geom = {...g, ...geom};
     }
@@ -1396,10 +1722,10 @@ globalThis.AtriumHeadless = (() => {
   // Signal Integrity extension (extensions/si), headless: the same engine and the same read-only
   // simulation.* API reads the extension uses, with the field solver run synchronously. Read-only.
   OPS.si_simulate = a => {
-    const E = need("AtriumSIEngine", "extensions/si/engine.js"), IB = need("AtriumIBIS", "extensions/si/ibis.js"), FS = need("AtriumFieldSolver", "analysis/field-solver.js");
+    const E = need("WaffleSIEngine", "extensions/si/engine.js"), IB = need("WaffleIBIS", "extensions/si/ibis.js"), FS = need("WaffleFieldSolver", "packages/impedance/field-solver.js");
     const p = project(), doc = board(p, a.document_id);
     if (typeof a.net !== "string" || !a.net) fail("si_simulate needs a net.");
-    const api = need("AtriumAPI", "core/atrium-api.js").headless(p, {documentId: doc.id, extension: {id: "mcp.si", permissions: {"read:project": true}}});
+    const api = need("WaffleAPI", "kernel/runtime/atrium-api.js").headless(p, {documentId: doc.id, extension: {id: "mcp.si", permissions: {"read:project": true}}});
     const call = (m, args) => { const v = api.call(m, args, false); if (v && typeof v.then === "function") fail(m + " needs a module this build did not load."); return v; };
     const crosstalk = a.crosstalk !== false, gap = Math.min(5, Math.max(0.05, Number(a.gap_mm) || 0.5));
     const first = call("simulation.channel", [a.net, {doc: doc.id, neighbours: crosstalk ? gap + 0.3 : 0}]), recs = [first];
@@ -1424,26 +1750,26 @@ globalThis.AtriumHeadless = (() => {
     out.units = {time: "s", voltage: "V", length: "mm", z: "ohm"};
     return out;
   };
-  OPS.pdn_analyze = a => need("AtriumPDN", "analysis/pdn.js").headless(a, {project, board, defsOf, page}); // PDN Analyzer (DC drop)
-  OPS.thermal_map = a => need("AtriumThermal", "analysis/thermal.js").headless(a, {project, board, defsOf}); // Temperature Rise Map (estimate)
-  OPS.current_capacity_check = a => need("AtriumIPC2152", "analysis/ipc2152.js").headless(a, {project, board, defsOf}); // IPC-2152 current capacity
-  OPS.stress_check = a => need("AtriumStress", "analysis/stress.js").headless(a, {project, page}); // component stress
-  for (const op of ["library_folder_update", "library_import"]) OPS[op] = (a, body) => need("AtriumLibrarySources", "library/library-sources.js").headless(op, a, body, {project, mutable, touched}); // folder libraries, library import
-  OPS.symbol_from_table = a => need("AtriumSymbolWizard", "library/symbol-wizard.js").headless(a, {project, mutable, touched}); // Symbol Wizard (create_symbol_from_table)
-  OPS.footprint_wizard = a => need("AtriumFootprintWizard", "library/footprint-wizard.js").headless(a); // read-only: list / describe / generate / batch
-  OPS.generic_part = a => need("AtriumGenericParts", "library/generic-parts.js").headless(a.op, a.args || {}, {project, mutable, touched}); // generic parts (place/edit/list_generic_parts)
-  OPS.support_place = a => need("AtriumSupportPlace", "editor/support-placement.js").headless(a, {project, mutable, board, touched}); // sync-placement
-  OPS.review_comments = a => need("AtriumReviewComments", "history/review-comments.js").headless(a, {project, mutable, touched, page}); // review comments (review.py)
-  for (const op of ["release_plan", "release_run", "release_file", "release_done", "list_releases"]) OPS[op] = a => need("AtriumRelease", "formats/release.js").headless(op, a, {project, board, dateOf, text, state: S}); // releases (release.js)
-  for (const op of ["fab_presets_list", "fab_preset_apply"]) OPS[op] = a => need("AtriumFabPresets", "formats/fab-presets.js").headless(op, a, {project, mutable, touched}); // fab-presets
-  OPS.dfm_check = a => need("AtriumDFM", "checks/dfm.js").headless(a, {project}); // fab-presets
-  OPS.list_insights = a => need("AtriumInsights", "checks/insights.js").headless(a, {project}); // Design Insights (read-only advice)
-  // Unified checks (app/checks/checks.js): view and waive findings from the same batch as run_drc.
-  for (const op of ["check", "waive", "waivers"]) OPS[op] = a => need("AtriumChecks", "checks/checks.js").headless(op, a,
+  OPS.pdn_analyze = a => need("WafflePDN", "packages/pdn/pdn.js").headless(a, {project, board, defsOf, page}); // PDN Analyzer (DC drop)
+  OPS.thermal_map = a => need("WaffleThermal", "packages/thermal/thermal.js").headless(a, {project, board, defsOf}); // Temperature Rise Map (estimate)
+  OPS.current_capacity_check = a => need("WaffleIPC2152", "packages/thermal/ipc2152.js").headless(a, {project, board, defsOf}); // IPC-2152 current capacity
+  OPS.stress_check = a => need("WaffleStress", "packages/stress/stress.js").headless(a, {project, page}); // component stress
+  for (const op of ["library_folder_update", "library_import"]) OPS[op] = (a, body) => need("WaffleLibrarySources", "packages/library/library-sources.js").headless(op, a, body, {project, mutable, touched}); // folder libraries, library import
+  OPS.symbol_from_table = a => need("WaffleSymbolWizard", "packages/library/symbol-wizard.js").headless(a, {project, mutable, touched}); // Symbol Wizard (create_symbol_from_table)
+  OPS.footprint_wizard = a => need("WaffleFootprintWizard", "packages/library/footprint-wizard.js").headless(a); // read-only: list / describe / generate / batch
+  OPS.generic_part = a => need("WaffleGenericParts", "packages/library/generic-parts.js").headless(a.op, a.args || {}, {project, mutable, touched}); // generic parts (place/edit/list_generic_parts)
+  OPS.support_place = a => need("WaffleSupportPlace", "packages/pcb-placement/support-placement.js").headless(a, {project, mutable, board, touched}); // sync-placement
+  OPS.review_comments = a => need("WaffleReviewComments", "packages/review/review-comments.js").headless(a, {project, mutable, touched, page}); // review comments (review.py)
+  for (const op of ["release_plan", "release_run", "release_file", "release_done", "list_releases"]) OPS[op] = a => need("WaffleRelease", "shell/project-io-staging/release.js").headless(op, a, {project, board, dateOf, text, state: S}); // releases (release.js)
+  for (const op of ["fab_presets_list", "fab_preset_apply"]) OPS[op] = a => need("WaffleFabPresets", "packages/fab-outputs/fab-presets.js").headless(op, a, {project, mutable, touched}); // fab-presets
+  OPS.dfm_check = a => need("WaffleDFM", "packages/dfm-dfa/dfm.js").headless(a, {project}); // fab-presets
+  OPS.list_insights = a => need("WaffleInsights", "packages/insights/insights.js").headless(a, {project}); // Design Insights (read-only advice)
+  // Unified checks (app/shell/problems-diagnostics/checks.js): view and waive findings from the same batch as run_drc.
+  for (const op of ["check", "waive", "waivers"]) OPS[op] = a => need("WaffleChecks", "shell/problems-diagnostics/checks.js").headless(op, a,
     {project, mutable, touched, drcOf:(doc, options) => drcOf(doc, {...options, antennae:true})});
-  for (const [op, g, f] of [["autoplace", "AtriumAutoplace", "pcb/autoplace.js"], ["route_plan", "AtriumRoutePlanner", "pcb/route-planner.js"], ["plane_plan", "AtriumPlanePlanner", "pcb/plane-planner.js"]]) OPS[op] = a => need(g, f).headless(a, {project, mutable, board, defsOf, touched, page}); // AI placement, routing, planes
+  for (const [op, g, f] of [["autoplace", "WaffleAutoplace", "packages/pcb-placement/autoplace.js"], ["route_plan", "WaffleRoutePlanner", "packages/pcb-routing/route-planner.js"], ["plane_plan", "WafflePlanePlanner", "packages/pcb-pours/plane-planner.js"]]) OPS[op] = a => need(g, f).headless(a, {project, mutable, board, defsOf, touched, page}); // AI placement, routing, planes
   OPS.read_netlist = a => {
-    const d = need("AtriumNetlistText","schematic/netlist-text.js").compile(project(), {board:a.document_id});
+    const d = need("WaffleNetlistText","packages/eco-netlist/netlist-text.js").compile(project(), {board:a.document_id});
     const lines = d.text.split("\n"); lines.pop();
     const start = Math.min(a.line_offset || 0,lines.length), end = Math.min(start+(a.line_limit ?? lines.length),lines.length);
     const raw = start === 0 && end === lines.length ? d.text : start < end ? lines.slice(start,end).join("\n")+"\n" : "";
@@ -1451,12 +1777,12 @@ globalThis.AtriumHeadless = (() => {
       untrusted_design_text:{issues:d.issues.slice(0,100)}}, raw];
   };
   OPS.validate_netlist = (a, body) => {
-    const {diagnostics,...summary} = need("AtriumNetlistText","schematic/netlist-text.js").validate(body,{matrix:AtriumERC.settings(project()).matrix});
+    const {diagnostics,...summary} = need("WaffleNetlistText","packages/eco-netlist/netlist-text.js").validate(body,{matrix:WaffleERC.settings(project()).matrix});
     return {...summary, untrusted_design_text:{diagnostics}};
   };
-  // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/schematic/netlist.js, app/pcb/multi-route.js).
-  for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("AtriumMCADHeadless", "formats/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
-  for (const op of ["find_parts", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("AtriumAuthorV2", "authoring.js")
+  // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/packages/eco-netlist/netlist.js, app/packages/pcb-routing/multi-route.js).
+  for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
+  for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("WaffleAuthorV2", "authoring.js")
     .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan}, body);
   // Materialise affected fields on a detached copy before a working edit can
   // be reported, proposed or saved. Projects without bindings skip this path.
@@ -1470,16 +1796,16 @@ globalThis.AtriumHeadless = (() => {
     if(!numericJob) {
       if(!S.work?.numericExpressions?.length)return {};
       const original=S.work,revision=S.version,signal={aborted:false};
-      const ops=S.checkedButter?.ops ?? AtriumProposal.diff(S.base,original);
+      const ops=S.checkedButter?.ops ?? WaffleProposal.diff(S.base,original);
       const copy=JSON.parse(JSON.stringify(original));
       const job=numericJob={signal};
       const finish=error=>{job.done=true;job.error=error && String(error.message || error);};
-      need("AtriumNumericFields","editor/numeric-fields.js").settle(copy,ops,signal).then(changed=>{
+      need("WaffleNumericFields","packages/calculations/numeric-fields.js").settle(copy,ops,signal).then(changed=>{
         if(signal.aborted || S.work!==original || S.version!==revision)throw Error("The design revision changed during numeric field updates.");
         if(changed) {
-          Atrium.validate(copy,{normalize:false});
+          Waffle.validate(copy,{normalize:false});
           S.work=copy;touched();
-        } else AtriumNumericFields.copyIssues(copy,original);
+        } else WaffleNumericFields.copyIssues(copy,original);
       }).then(()=>finish(),finish);
     }
     if(!numericJob.done && typeof globalThis.drainMicrotasks==="function")globalThis.drainMicrotasks();
@@ -1487,7 +1813,7 @@ globalThis.AtriumHeadless = (() => {
     const {error}=numericJob;numericJob=null;
     return error ? {error} : {};
   };
-  return function AtriumHeadless(headerText, body, companion) {
+  return function WaffleHeadless(headerText, body, companion) {
     const h = JSON.parse(headerText), fn = OPS[h.op] || fail("Unknown headless operation " + h.op + ".");
     const before=S.version, out = fn(h.args || {}, body, companion);
     const [head, raw] = Array.isArray(out) ? out : [out];
@@ -1499,10 +1825,10 @@ globalThis.AtriumHeadless = (() => {
 })();
 
 // The stdio host serializes tools. Its control calls never carry command or design data.
-globalThis.AtriumHeadlessDiagnostics = (() => {
+globalThis.WaffleHeadlessDiagnostics = (() => {
   let lease, span;
   return function performanceControl(headerText) {
-    const {action, outcome, projection} = JSON.parse(headerText), diagnostics = globalThis.AtriumDiagnostics;
+    const {action, outcome, projection} = JSON.parse(headerText), diagnostics = globalThis.WaffleDiagnostics;
     if (action === "start") {
       lease?.stop();
       lease = diagnostics.startPerformance();
@@ -1525,9 +1851,9 @@ globalThis.AtriumHeadlessDiagnostics = (() => {
 
 // ---------------------------------------------------------------- scripts
 // Runs in its own context, created for one script and then discarded.
-// With the scripting module, AtriumScripting owns the one job map. This adapter
+// With the scripting module, WaffleScripting owns the one job map. This adapter
 // starts through headlessStart and projects the raw settled value through finish
-// (AtriumHeadlessScriptTake), so a large project is not parsed twice. The promise
+// (WaffleHeadlessScriptTake), so a large project is not parsed twice. The promise
 // settles between calls because JavaScriptCore drains microtasks when each API
 // call returns.
 // Without it, the code runs synchronously as a strict function body with
@@ -1544,20 +1870,20 @@ globalThis.AtriumHeadlessDiagnostics = (() => {
     return error || !v.project || head.unchanged ? JSON.stringify(head) :
       JSON.stringify(head) + "\n" + (typeof v.project === "string" ? v.project : JSON.stringify(v.project));
   }
-  globalThis.AtriumHeadlessScriptTake = function(id) {
-    const project = globalThis.AtriumScripting?.headlessProject;
+  globalThis.WaffleHeadlessScriptTake = function(id) {
+    const project = globalThis.WaffleScripting?.headlessProject;
     if (typeof project !== "function") return JSON.stringify({log: [], error: "Unknown script job.", result: null});
     const raw = project(id);
     if (typeof raw === "string") return raw;
     if (raw?.pending != null) return JSON.stringify({pending: Number(raw.pending)});
     return raw == null ? JSON.stringify({log: [], error: "Unknown script job.", result: null}) : finish(raw, false);
   };
-  globalThis.AtriumHeadlessScript = function(headerText, projectText) {
-    const h = JSON.parse(headerText), S = globalThis.AtriumScripting;
+  globalThis.WaffleHeadlessScript = function(headerText, projectText) {
+    const h = JSON.parse(headerText), S = globalThis.WaffleScripting;
     if (typeof S?.runHeadless === "function" && typeof S.headlessStart === "function" && typeof S.headlessProject === "function") {
       const omitUnchanged = h.omitUnchanged === true;
       const id = S.headlessStart(JSON.stringify({code: h.code, timeoutMs: h.timeoutMs, args: h.args ?? null}), projectText, value => finish(value, omitUnchanged));
-      return globalThis.AtriumHeadlessScriptTake(id);
+      return globalThis.WaffleHeadlessScriptTake(id);
     }
     const plainObj = x => x !== null && typeof x === "object" && !Array.isArray(x) &&
       (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null) && !Object.prototype.hasOwnProperty.call(x, "key");
@@ -1582,7 +1908,7 @@ globalThis.AtriumHeadlessDiagnostics = (() => {
         return out;
       } finally { path.delete(v); }
     };
-    const plainOf = v => globalThis.AtriumAPI?.toPlain ? globalThis.AtriumAPI.toPlain(v, true) : toPlainLocal(v);
+    const plainOf = v => globalThis.WaffleAPI?.toPlain ? globalThis.WaffleAPI.toPlain(v, true) : toPlainLocal(v);
     const log = [], project = JSON.parse(projectText);
     const write = (level, args) => {
       if (log.length >= 2000) return;
@@ -1591,7 +1917,7 @@ globalThis.AtriumHeadlessDiagnostics = (() => {
     const sink = Object.freeze({log: (...a) => write("info", a), info: (...a) => write("info", a), warn: (...a) => write("warn", a), error: (...a) => write("error", a)});
     try {
       globalThis.console = sink;
-      const result = new Function("project", "Waffle", "api", "console", "args", "\"use strict\";\n" + h.code)(project, globalThis.Atrium, globalThis.AtriumAPI, sink, h.args ?? null);
+      const result = new Function("project", "Waffle", "api", "console", "args", "\"use strict\";\n" + h.code)(project, globalThis.Waffle, globalThis.WaffleAPI, sink, h.args ?? null);
       if (result && typeof result.then === "function") return finish({ok: false, log, error: "Without the scripting module, scripts must finish synchronously."});
       let shown = null;
       try { shown = result === undefined ? null : JSON.parse(JSON.stringify(plainOf(result))); } catch { shown = String(result); }
@@ -1620,16 +1946,20 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
   try {
     if (Number(process.versions.node.split(".")[0]) < 18) throw Error("Node.js 18 or later is required.");
     if (process.argv[2] === "--translate") {
+      const loadMod = file => {
+        const mod = require(file);
+        if (file.endsWith("cfb.min.js") && mod?.utils?.cfb_new && !globalThis.CFB) globalThis.CFB = mod;
+      };
       try {
         const {args} = frames(), request = JSON.parse(args[0]);
-        for (const file of request.modules) require(file);
-        const head = globalThis.AtriumHeadless(...args);
+        for (const file of request.modules) loadMod(file);
+        const head = globalThis.WaffleHeadless(...args);
         if (request.streamOutput) {
           const {files} = JSON.parse(head);
           send(head + "\n");
           args.length = 0;
           for (const [index, file] of files.entries()) {
-            const part = globalThis.AtriumHeadless(JSON.stringify({op: "translated_file", args: {index}}));
+            const part = globalThis.WaffleHeadless(JSON.stringify({op: "translated_file", args: {index}}));
             const bytes = Buffer.from(part.slice(part.indexOf("\n") + 1), file.binary ? "latin1" : "utf8");
             const length = Buffer.allocUnsafe(4);
             length.writeUInt32LE(bytes.length);
@@ -1652,11 +1982,11 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
       for (const file of [__filename, ...request.modules]) vm.runInContext(fs.readFileSync(file, "utf8"), context, {filename: file});
       context.__header = frame.args[0]; context.__project = frame.args[1];
       (async () => {
-        let text = vm.runInContext("AtriumHeadlessScript(__header, __project)", context, {timeout: limit});
+        let text = vm.runInContext("WaffleHeadlessScript(__header, __project)", context, {timeout: limit});
         while (/^\{"pending":/.test(text) && Date.now() - started < limit) {
           await new Promise(resolve => setImmediate(resolve));
           context.__job = JSON.parse(text.split("\n")[0]).pending;
-          text = vm.runInContext("AtriumHeadlessScriptTake(__job)", context, {timeout: Math.max(1, limit - (Date.now() - started))});
+          text = vm.runInContext("WaffleHeadlessScriptTake(__job)", context, {timeout: Math.max(1, limit - (Date.now() - started))});
         }
         if (/^\{"pending":/.test(text)) text = JSON.stringify({log: [], error: "The script did not finish within its time limit.", result: null});
         return text;
@@ -1674,11 +2004,15 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
           let line, pending=false;
           try {
             const request = JSON.parse(frame.args[0]);
-            for (const file of request.modules || []) if (!loaded.has(file)) { require(file); loaded.add(file); }
-            const fn = globalThis[request.entry || "AtriumBoardReport"];
+            for (const file of request.modules || []) if (!loaded.has(file)) {
+              const mod = require(file);
+              if (file.endsWith("cfb.min.js") && mod?.utils?.cfb_new && !globalThis.CFB) globalThis.CFB = mod;
+              loaded.add(file);
+            }
+            const fn = globalThis[request.entry || "WaffleBoardReport"];
             const text = fn(...frame.args);
-            pending = request.entry==="AtriumHeadless" && /^\{"pending(?:Calculation|Butter)":/.test(text);
-            line = request.entry === "AtriumBoardReport" || !request.entry ? '{"result":' + text + "}" : JSON.stringify({text});
+            pending = request.entry==="WaffleHeadless" && /^\{"pending(?:Calculation|Butter)":/.test(text);
+            line = request.entry === "WaffleBoardReport" || !request.entry ? '{"result":' + text + "}" : JSON.stringify({text});
           } catch (error) { line = JSON.stringify({error: error.message || String(error)}); }
           if (frame.large) { frame.args.length = 0; global.gc?.(); }
           send(line + "\n");

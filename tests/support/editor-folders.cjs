@@ -5,22 +5,22 @@ const assert = require("node:assert/strict");
 // member hashes and verified saved projections are the same code used by the application.
 module.exports = function editorFolders(native) {
   // Reuse the page's codec so its parsed member objects match the worker/archive adapters.
-  if (!globalThis.AtriumFormat2Model) require("../../app/formats/format-2-model.js");
-  const M = AtriumFormat2Model, F = AtriumFormat2;
+  if (!globalThis.WaffleFormat2Model) require("../../app/kernel/format2/format-2-model.js");
+  const M = WaffleFormat2Model, F = WaffleFormat2;
   // LinkeDOM has no IndexedDB. Store the real private draft records in this test window.
   const {list,read,write} = require("../project/folder-drafts.cjs").shelf();
-  Object.assign(AtriumFolderDrafts.storage,{list,read,write});
+  Object.assign(WaffleFolderDrafts.storage,{list,read,write});
   const disks = new Map(), commits = [];
   let lastSaved;
 
   function grant(disk) {
-    const token = Atrium.id();
+    const token = Waffle.id();
     disks.set(token,disk);
     return {grant:token,manifest:disk.volume.manifest,name:disk.name,draftScope:disk.scope};
   }
   function create(manifest, files = new Map()) {
-    const volume = AtriumBrowserProject.create(manifest,files);
-    return grant({name:manifest.replace(/\.waffle$/i,""),volume,scope:Atrium.id()});
+    const volume = WaffleBrowserProject.create(manifest,files);
+    return grant({name:manifest.replace(/\.waffle$/i,""),volume,scope:Waffle.id()});
   }
   function createModel(project, manifestName) {
     const stored = M.fromEditor(project,manifestName ? {manifestPath:manifestName} : {});
@@ -54,25 +54,25 @@ module.exports = function editorFolders(native) {
     }
   });
   async function open(folder) {
-    const ok=await AtriumNavHost.openFiles([{name:folder.manifest,folderProject:folder}]);
+    const ok=await WaffleNavHost.openFiles([{name:folder.manifest,folderProject:folder}]);
     assert.equal(ok,true,globalThis.document.getElementById("status").textContent);
-    assert.equal(AtriumNavHost.folderProject().grant,folder.grant);
+    assert.equal(WaffleNavHost.folderProject().grant,folder.grant);
     return folder;
   }
   async function snapshot() {
-    const session = AtriumNavHost.folderProject();
+    const session = WaffleNavHost.folderProject();
     assert.ok(session,"Save produced an editable native folder");
     const saved = await session.requireClosure({purpose:"verified saved test project",saved:true});
     lastSaved=disks.get(session.grant);
     return saved.project;
   }
   async function save() {
-    const H=AtriumNavHost, saved=await H.saveAll({download:false});
+    const H=WaffleNavHost, saved=await H.saveAll({download:false});
     assert.ok(saved || H.folderProject() && !H.isDirty(),globalThis.document.getElementById("status").textContent);
     return snapshot();
   }
   async function saveImportedAsWaffle() {
-    const source=AtriumNavHost.fileSession().imported;
+    const source=WaffleNavHost.fileSession().imported;
     if (!source) return save();
     let chosen=false;
     const previous=native.importSaveChoice;

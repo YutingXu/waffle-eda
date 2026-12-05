@@ -3,22 +3,24 @@
 // Run the actual editor with the DOM and simulated local IO from integration.cjs.
 const assert = require("node:assert/strict");
 const {File} = require("node:buffer");
+const path = require("node:path");
 const {Worker} = require("node:worker_threads");
+const {appFile} = require("../support/app-source-paths.cjs");
 const {setup} = require("../integration/integration.cjs");
 
 async function check(workers) {
   const {window,document,ruleFiles,folders}=await setup();
-  const pool=globalThis.AtriumWorkerPool;
-  globalThis.AtriumWorkerPool={...pool,script(name){
+  const pool=globalThis.WaffleWorkerPool;
+  globalThis.WaffleWorkerPool={...pool,script(name){
     const local=String(name).split("/").pop();
     if(local!=="diff-worker.js")return pool.script(name);
-    const thread=new Worker(require.resolve("../workers/import-worker.cjs"),{workerData:{source:"importScripts("+JSON.stringify(local)+")"}});
+    const thread=new Worker(require.resolve("../workers/import-worker.cjs"),{workerData:{folder:path.dirname(appFile(local)),source:"importScripts("+JSON.stringify(local)+")"}});
     const worker={postMessage:(...args)=>thread.postMessage(...args),terminate:()=>thread.terminate()};
     thread.on("message",data=>worker.onmessage?.({data}));
     thread.on("error",error=>worker.onerror?.(error));
     workers.push(worker);return worker;
   }};
-  const manifest="Sensor.waffle", C=AtriumFormat2, M=AtriumFormat2Model;
+  const manifest="Sensor.waffle", C=WaffleFormat2, M=WaffleFormat2Model;
   function nativeFiles(project){
     const storage=M.fromEditor(project,{manifestPath:manifest});
     return new Map([...storage.files.map(r=>[r.path,C.serialize(r.file)]),...[...storage.assets,...storage.models].map(r=>[r.path,r.bytes])]);
@@ -65,15 +67,15 @@ async function check(workers) {
   async function clickAndWait(name,check){button(name).click();await until(()=>!/^(Reading|Comparing) /.test(status()) && check(),name);}
   async function choose(project,name){
     const files=nativeFiles(project),read=path=>files.get(path);
-    files.set(AtriumImportSidecars.IGNORE,new TextEncoder().encode(AtriumImportSidecars.ignoreText));
-    const archive=AtriumProjectArchive,closure=await archive.verifyClosure({manifestPath:manifest,read});
+    files.set(WaffleImportSidecars.IGNORE,new TextEncoder().encode(WaffleImportSidecars.ignoreText));
+    const archive=WaffleProjectArchive,closure=await archive.verifyClosure({manifestPath:manifest,read});
     const {bytes}=await archive.archive({...closure,manifestPath:manifest,read});
     ruleFiles.push(new File([bytes],name));
   }
   const ownerIDs=p=>[p.documents,p.library].map(list=>list.map(owner=>owner.id));
-  const authored=ownerIDs(AtriumNavHost.project()),live=await folders.save(),baseline=structuredClone(live);
+  const authored=ownerIDs(WaffleNavHost.project()),live=await folders.save(),baseline=structuredClone(live);
   assert.deepEqual(ownerIDs(live),authored,"verified Save All retains manifest document and library order");
-  assert.deepEqual(ownerIDs(await AtriumNavHost.requireProjectClosure({purpose:"comparison"})),authored,
+  assert.deepEqual(ownerIDs(await WaffleNavHost.requireProjectClosure({purpose:"comparison"})),authored,
     "the working folder retains authored order when definitions were loaded by dependency");
   const [sheet,board]=baseline.documents,currentBoard=live.documents.find(d=>d.kind==="pcb");
   const part=board.items.find(i=>i.ref==="R1");
@@ -81,14 +83,14 @@ async function check(workers) {
   sheet.items.find(i=>i.ref==="C1").value="5.1 nF";
   baseline.library.find(i=>i.id===part.def).prefix="OLD_PREFIX";
   // Author the shared rule book before making a second revision of the same design.
-  const defaults=AtriumRules.migrate(AtriumRules.defaults());
-  baseline.rules={format:"atrium-rules",version:3,units:"mm",list:defaults.list.map(rule=>({...rule,id:Atrium.id()}))};
+  const defaults=WaffleRules.migrate(WaffleRules.defaults());
+  baseline.rules={format:"atrium-rules",version:3,units:"mm",list:defaults.list.map(rule=>({...rule,id:Waffle.id()}))};
   const template=board.items.find(i=>i.kind==="via");
   for(let i=0;i<85;i++)board.items.push({...template,id:"deleted-via-"+i,net:"REMOVED_RAIL_"+i});
   const earlier=structuredClone(baseline);
   earlier.documents[1].items.find(i=>i.ref==="R1").value="82 kΩ";
   const headId="123456789abcdef0123456789abcdef012345678", oldId="abcdef9876543210abcdef9876543210abcdef98";
-  const host=globalThis.AtriumHost;
+  const host=globalThis.WaffleHost;
   const projects=new Map([[headId,baseline],[oldId,earlier]]), committed=new Map();
   for(const [revision,project] of projects){
     const files={},objects={};
@@ -142,22 +144,22 @@ async function check(workers) {
   assert.ok(node('svg[role="img"]',details()).getAttribute("aria-label").includes("Before and after"));
   assert.ok(list().querySelector('[role="group"][aria-label="'+board.name+'"]'));
   await button("Choose project ZIP…").onclick();assert.equal(options().length,1);assert.deepEqual(rowValues("Value"),["Value","18 kΩ","10 kΩ"]);
-  const recreated=AtriumParts.example();recreated.id=live.id;
+  const recreated=WaffleParts.example();recreated.id=live.id;
   await choose(recreated,"Recreated sensor.zip");
   await clickAndWait("Choose project ZIP…",()=>status().includes("Recreated sensor.zip")&&status().includes("No differences"));
   const editedPadProject=structuredClone(recreated);
   const editedPad=editedPadProject.library.find(def=>def.id===part.def).footprint.pads[0];
   const beforePadWidth=editedPad.w;
-  editedPad.w=Atrium.projectNumber(editedPad.w+.1);
+  editedPad.w=Waffle.projectNumber(editedPad.w+.1);
   await choose(editedPadProject,"Wider pad.zip");
   await clickAndWait("Choose project ZIP…",()=>status().includes("Wider pad.zip")&&options().length===1);
   const padWidthRow=[...details().querySelectorAll("tr")].find(row=>/Footprint.*Pad 1.*Width/.test(row.firstElementChild?.textContent));
   assert.ok(padWidthRow,"a real pad-width edit appears in the revision details");
   assert.deepEqual([...padWidthRow.children].slice(1).map(cell=>cell.textContent.trim()),[editedPad.w+" mm",beforePadWidth+" mm"]);
   assert.doesNotMatch(details().textContent,/Native Id/);
-  const unrelated=Atrium.project("Fabrication drawing");
+  const unrelated=Waffle.project("Fabrication drawing");
   unrelated.documents=[];
-  unrelated.documents.push(AtriumDrawing.create(unrelated));
+  unrelated.documents.push(WaffleDrawing.create(unrelated));
   await choose(unrelated,"unrelated.zip");
   await clickAndWait("Choose project ZIP…",()=>/share no document IDs/.test(status()));
   assert.equal(dialog().querySelectorAll('[role="option"]').length,0);
@@ -182,7 +184,7 @@ async function check(workers) {
   // testing a failed response and a separate late response after closing the table.
   const originalQuery=host.gitQuery;
   function holdHead(){
-    const source=AtriumProjectHistoryData.source(AtriumGit);
+    const source=WaffleProjectHistoryData.source(WaffleGit);
     source.refresh({commits:true});
     source.close();
     let release;

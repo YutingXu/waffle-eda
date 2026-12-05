@@ -11,10 +11,10 @@ const prepared = spawnSync(python, ["-B", path.join(__dirname, "../scripts/prepa
 if (prepared.error) throw prepared.error;
 if (prepared.status !== 0) process.exit(prepared.status ?? 1);
 
-require("../app/core/model.js");
-require("../app/library/parts.js");
+require("../app/kernel/model/model.js");
+require("../app/packages/library/parts.js");
 const {nativeRoundTrip}=require("./support/native-cad.cjs");
-const A = globalThis.Atrium;
+const A = globalThis.Waffle;
 const fixturesAt = process.argv.indexOf("--fixtures");
 const fixtures = fixturesAt >= 0 ? process.argv[fixturesAt + 1] : null;
 if (fixturesAt >= 0 && !fixtures) throw Error("--fixtures requires a directory");
@@ -51,7 +51,7 @@ const count = (list, kind) => list.filter(i => i.kind === kind).length;
 const close = (a,b) => assert.ok(Math.abs(a-b) < 1e-6, a + " differs from " + b);
 
 test("the sample persists every document and pin assignment through native project records", () => {
-  const project = AtriumParts.example();
+  const project = WaffleParts.example();
   const loaded = A.validate(nativeRoundTrip(project));
   assert.deepEqual(nativeRoundTrip(loaded),loaded);
   assert.deepEqual(loaded.documents.map(d => d.kind), ["schematic", "pcb"]);
@@ -84,7 +84,7 @@ test("wire crossings, explicit junctions, T connections and conflicting names", 
 });
 
 test("moving and rotating a schematic part keeps wire terminals attached", () => {
-  const d = AtriumParts.catalogue.find(d => d.prefix === "R");
+  const d = WaffleParts.catalogue.find(d => d.prefix === "R");
   const doc = A.sheet("schematic","Movement");
   const project = A.project("Movement",[d]);
   const item = A.instantiate(project,d,[0,0]); doc.items.push(item);
@@ -102,7 +102,7 @@ test("moving and rotating a schematic part keeps wire terminals attached", () =>
 });
 
 test("unsupported project versions and missing part definitions fail on load", () => {
-  const p = AtriumParts.example();
+  const p = WaffleParts.example();
   assert.throws(() => A.validate({...p,version:42}));
   p.library = p.library.slice(1);
   assert.throws(() => A.validate(p));
@@ -117,6 +117,12 @@ test("diagonal routing has one diagonal and one orthogonal leg in every quadrant
       assert.ok((dx || dy) && (dx===dy || dx===0 || dy===0));
     }
   }
+});
+
+test("Format Equivalency gates: IPC-2581, Gerber X2, BOM and known-failure limits (tests/e2e/test-gates.cjs)", () => {
+  const r = spawnSync(process.execPath, [path.join(__dirname, "e2e/test-gates.cjs")], {encoding: "utf8", env: {...process.env, WAFFLE_PYTHON: python}});
+  if (r.error) throw r.error;
+  assert.equal(r.status, 0, (r.stderr || r.stdout).trim().split("\n").slice(-12).join("\n"));
 });
 
 function sourceFixture(file,sha) {
@@ -134,16 +140,16 @@ async function main(){
   if(!process.exitCode) console.log(cases.length+" checks passed");
 }
 
-globalThis.CFB = require("../app/vendor/cfb.min.js");
-require("../app/formats/sch-import.js"); require("../app/formats/pcb-import.js"); require("../app/formats/io.js");
+globalThis.CFB = require("../app/shared/encoding-crypto/vendor/cfb.min.js");
+require("../app/packages/import-export-altium/sch-import.js"); require("../app/packages/import-export-altium/pcb-import.js"); require("../app/packages/import-export-altium/io.js");
 
 test("the file opener accepts Altium ASCII schematics and rejects unrelated documents", () => {
   const bytes = new TextEncoder().encode("|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0\r\n|RECORD=31\r\n|RECORD=27|LocationCount=2|X1=10|Y1=12|X2=20|Y2=12\r\n");
-  const result = AtriumIO.read("test.SchDoc",bytes);
+  const result = WaffleIO.read("test.SchDoc",bytes);
   const [wire] = result.documents[0].items;
   assert.equal(wire.kind,"wire"); close(wire.points[0][0],2.54); close(wire.points[0][1],-3.048);
-  assert.throws(()=>AtriumIO.read("broken.SchDoc",new TextEncoder().encode("garbage")));
-  assert.throws(()=>AtriumIO.read("image.png",bytes));
+  assert.throws(()=>WaffleIO.read("broken.SchDoc",new TextEncoder().encode("garbage")));
+  assert.throws(()=>WaffleIO.read("image.png",bytes));
 });
 
 test("two unnamed Altium ports do not join unrelated wires", () => {
@@ -152,7 +158,7 @@ test("two unnamed Altium ports do not join unrelated wires", () => {
     "|RECORD=27|LocationCount=2|X1=10|Y1=30|X2=20|Y2=30",
     "|RECORD=18|LOCATION.X=10|LOCATION.Y=10|WIDTH=10",
     "|RECORD=18|LOCATION.X=10|LOCATION.Y=30|WIDTH=10|NAME=  "].join("\r\n");
-  const result=AtriumIO.read("ports.SchDoc",new TextEncoder().encode(file)),doc=result.documents[0];
+  const result=WaffleIO.read("ports.SchDoc",new TextEncoder().encode(file)),doc=result.documents[0];
   assert.equal(count(doc.items,"netlabel"),0);
   assert.equal(count(doc.items,"wire"),2);
   assert.equal(A.connectivity(doc,new Map()).nets.length,2);
@@ -161,7 +167,7 @@ test("two unnamed Altium ports do not join unrelated wires", () => {
 
 test("ASCII PCB copper retains dimensions, layer and assigned net", () => {
   const bytes = new TextEncoder().encode("|RECORD=Board|VX0=0mil|VY0=0mil|VX1=300mil|VY1=0mil|VX2=300mil|VY2=300mil\r\n|RECORD=Net|ID=0|NAME=SIGNAL\r\n|RECORD=Track|LAYER=BOTTOM|NET=0|X1=100mil|Y1=200mil|X2=300mil|Y2=200mil|WIDTH=10mil\r\n");
-  const result = AtriumIO.read("test.PcbDoc",bytes);
+  const result = WaffleIO.read("test.PcbDoc",bytes);
   const t = result.documents[0].items.find(i=>i.kind==="track");
   assert.equal(t.net,"SIGNAL");assert.equal(t.layer,"Bottom");close(t.width,0.254);
   close(t.points[0][0],2.54);close(t.points[0][1],-5.08);
@@ -169,16 +175,18 @@ test("ASCII PCB copper retains dimensions, layer and assigned net", () => {
 
 test("Project History summarises Altium revisions with a net identifier scope", async () => {
   const vm = require("node:vm");
-  const workerDir = path.join(__dirname, "../app/workers");
+  const stack = [path.join(__dirname, "../app/packages/history-diff-merge")];
   const worker = vm.createContext({TextDecoder, TextEncoder, atob, btoa, crypto: crypto.webcrypto});
   worker.self = worker;
   worker.importScripts = (...names) => {
     for (const name of names) {
-      const filename = path.resolve(workerDir, name);
-      vm.runInContext(fs.readFileSync(filename, "utf8"), worker, {filename});
+      const filename = path.resolve(stack[stack.length - 1], name);
+      stack.push(path.dirname(filename));
+      try { vm.runInContext(fs.readFileSync(filename, "utf8"), worker, {filename}); }
+      finally { stack.pop(); }
     }
   };
-  worker.importScripts("diff-worker.js");
+  worker.importScripts("./diff-worker.js");
 
   function revision(wireEnd) {
     const manifest = "[Design]\r\nHierarchyMode=3\r\n[Document1]\r\nDocumentPath=Main.SchDoc\r\n";
@@ -207,7 +215,7 @@ test("Project History summarises Altium revisions with a net identifier scope", 
 if(fixtures){
   function read(file,sha){
     const {reopenAltium}=require("./support/altium-folder.cjs");
-    const bytes=sourceFixture(file,sha), original={name:file,bytes}, r=AtriumIO.read(file,bytes), p=A.project("Imported",r.library);
+    const bytes=sourceFixture(file,sha), original={name:file,bytes}, r=WaffleIO.read(file,bytes), p=A.project("Imported",r.library);
     if(r.documents.length)p.documents = r.documents;
     const saved=reopenAltium(p,original), again=reopenAltium(saved.project,original,saved.entry);
     assert.deepEqual(again.files,saved.files,"every native document and library record survives a second save");

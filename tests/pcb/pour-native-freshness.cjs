@@ -8,7 +8,7 @@ for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "bo
   "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "design-query-record",
   "query", "net-intent", "signals", "rules", "viastack", "polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
-const A = Atrium, P = AtriumPolygonPour, R = AtriumPCBPours, S = AtriumSignals;
+const A = Waffle, P = WafflePolygonPour, R = WafflePCBPours, S = WaffleSignals;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 const pcb = p => p.documents.find(d => d.kind === "pcb");
 const defs = p => new Map(p.library.map(d => [d.id, d]));

@@ -1,9 +1,9 @@
 "use strict";
-// Constraint Manager (app/checks/constraints.js), review M3: an edit that lands on a disabled or
+// Constraint Manager (app/packages/drc/constraints.js), review M3: an edit that lands on a disabled or
 // lower-priority rule enables it and lifts it so the edited value applies, and says so.
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","stackup","impedance","altium-rules","net-intent","signals","rules","length-tuning","dfa","constraints"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const R=AtriumRules,K=AtriumConstraints,S=AtriumStackup;
+const R=WaffleRules,K=WaffleConstraints,S=WaffleStackup;
 const track=(id,net,width,points)=>({id,kind:"track",net,layer:"Top",width,points});
 function setup(extra){
   const doc={kind:"pcb",id:"b",name:"Board",outline:[[0,0],[60,0],[60,40],[0,40]],stackup:{version:1,layers:S.preset("4").layers},

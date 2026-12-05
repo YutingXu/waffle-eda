@@ -1,12 +1,12 @@
 "use strict";
-// Query language (app/checks/query.js): grammar, evaluation on the example project and a 25k-object
+// Query language (app/packages/query/query.js): grammar, evaluation on the example project and a 25k-object
 // board, rule-scope reuse (rules.js "query" scope kind), the MCP entry point, and robustness
 // (deep nesting, long input, random input: always a QueryError or a result, never a hang).
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "connectivity", "stackup", "altium-rules", "rooms", "component-classes", "query", "rules"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const Q = AtriumQuery, R = AtriumRules;
-const p = AtriumParts.example(), sch = p.documents[0], board = p.documents[1];
+const Q = WaffleQuery, R = WaffleRules;
+const p = WaffleParts.example(), sch = p.documents[0], board = p.documents[1];
 const ids = (doc, q) => Q.run(p, doc, q).ids;
 
 // 1. Grammar: the brief's examples parse and normalise.
@@ -56,7 +56,7 @@ const schGnd = Q.run(p, sch, "IsPin And InNet('GND')");
 assert.ok(schGnd.subs.length >= 2, "schematic pins carry compiled nets");
 assert.ok(ids(sch, "IsWire").length > 0);
 // Component classes (user class on the board) and net classes.
-AtriumComponentClasses.set(board, "Passives", ["R1", "R2", "C1"]);
+WaffleComponentClasses.set(board, "Passives", ["R1", "R2", "C1"]);
 assert.deepEqual(ids(board, "InComponentClass('passives')").length, 3);
 board.rules = R.migrate ? board.rules : board.rules;
 // fromItem builds a query that finds the object again.
@@ -86,7 +86,7 @@ assert.throws(() => Q.headless(p, {expression:"IsVia", document_id:"nope"}), /no
 }
 
 // 5. 25k-object board: a full query is fast and the result is exact.
-const {d:dense, defs:denseDefs} = makeAtriumBenchmarkBoard(160);
+const {d:dense, defs:denseDefs} = makeWaffleBenchmarkBoard(160);
 const dp = {name:"dense", library:[...denseDefs.values()], documents:[dense]};
 let t = Date.now();
 const big = Q.run(dp, dense, "IsTrack And OnLayer('Top') And Width < 0.3mm");

@@ -1,20 +1,20 @@
 "use strict";
 
 const assert = require("node:assert/strict"), os = require("node:os");
-for (const mod of ["core/model","library/parts","project/source-file","formats/format-2-codec","checks/design-query","history/undo-store","schematic/sch-objects","project/hierarchy","schematic/multichannel","checks/query-service"])
+for (const mod of ["kernel/model/model","packages/library/parts","kernel/format2/source-file","kernel/format2/format-2-codec","packages/query/design-query","kernel/transactions/undo-store","packages/schematic-authoring/sch-objects","kernel/model/hierarchy","packages/schematic-authoring/multichannel","packages/query/query-service"])
   require("../app/"+mod+".js");
 require("../tests/pcb/dense-board.js");
-const Q = AtriumQueryService, U = AtriumUndoStore;
+const Q = WaffleQueryService, U = WaffleUndoStore;
 const simple = ref => "part where designator = " + JSON.stringify(ref);
 const complex = value => 'track where width < ' + value + ' mm and (layer = "Top" or width < 0.14 mm)';
 const local = "track where width < 0.23 mm";
 const percentile = (list,p) => +list.slice().sort((a,b) => a-b)[Math.max(0,Math.ceil(list.length*p)-1)].toFixed(3);
 const summary = values => ({p50:percentile(values,.5),p95:percentile(values,.95)});
 function setup() {
-  const project = Atrium.project("Butter query benchmark",AtriumParts.catalogue), {d:board} = makeAtriumBenchmarkBoard();
+  const project = Waffle.project("Butter query benchmark",WaffleParts.catalogue), {d:board} = makeWaffleBenchmarkBoard();
   const def = project.library.find(d => d.symbol);
   const sheets = Array.from({length:60},(_,i) => {
-    const sheet = Atrium.sheet("schematic","Sheet "+(i+1));
+    const sheet = Waffle.sheet("schematic","Sheet "+(i+1));
     sheet.id = "sheet-" + String(i).padStart(2,"0");
     for (let j=0;j<100;j++)
       sheet.items.push({id:"part-"+j,kind:"part",ref:"R"+(j+1),def:def.id,value:"1k",x:j%10*10,y:Math.floor(j/10)*10,angle:0});
@@ -72,7 +72,7 @@ async function main() {
   const track = board.items.find(item => item.kind === "track");
   track.width = .35; U.record(project,{doc:board,items:[track]});
   const changed = await run(state,local); assert.equal(changed.visited,1);
-  const note = {id:Atrium.id(),kind:"graphic",shape:"text",x:0,y:0,layer:"Top Silk",text:"A benchmark note"};
+  const note = {id:Waffle.id(),kind:"graphic",shape:"text",x:0,y:0,layer:"Top Silk",text:"A benchmark note"};
   board.items.push(note); U.record(project,{doc:board,items:[note]});
   const unchanged = await run(state,local); assert.equal(unchanged.visited,0);
   const aggregate = await run(state,simple("R1"),{documentId:undefined});

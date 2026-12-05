@@ -1,15 +1,15 @@
 "use strict";
-// Dynamic re-route on component drag (AtriumRouter.dragSession) and tabbed routing
-// (AtriumRouter.tabs). Clearances are verified with an independent geometry checker.
+// Dynamic re-route on component drag (WaffleRouter.dragSession) and tabbed routing
+// (WaffleRouter.tabs). Clearances are verified with an independent geometry checker.
 const assert = require("node:assert/strict");
 const {audit} = require("../support/placed-route-clearance.cjs");
 const {segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/pcb/router.js");
-require("../../app/pcb/diffpair.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/diffpair.js");
 require("./dense-board.js");
-const R = globalThis.AtriumRouter;
+const R = globalThis.WaffleRouter;
 const timer = typeof performance !== "undefined" ? () => performance.now() : typeof preciseTime === "function" ? () => preciseTime() * 1000 : () => Date.now();
 const cases = [];
 const test = (name, run) => cases.push({name, run});
@@ -152,7 +152,7 @@ test("tabs skip positions that would violate clearance and corners", () => {
 });
 
 test("dense 25k-object board: drag re-route of 16 connections stays within the frame budget", () => {
-  const {d, defs:bd} = makeAtriumBenchmarkBoard();
+  const {d, defs:bd} = makeWaffleBenchmarkBoard();
   let k = 0; for (const i of d.items) if (i.kind === "via" || i.kind === "track") i.net = "N" + (k++ % 400);
   const parts = d.items.filter(i => i.kind === "part");
   // Eight parts near the middle, each pad wired to a fresh via 2.4 mm away (16 connections).
@@ -165,7 +165,7 @@ test("dense 25k-object board: drag re-route of 16 connections stays within the f
   for (const p of chosen) {
     for (const pd of fp.pads) {
       const net = p.pinNets[pd.number];
-      const c = Atrium.world([pd.x, pd.y], p);
+      const c = Waffle.world([pd.x, pd.y], p);
       let best = null;
       for (let a = 0; a < 16 && !best; a++) for (const L of [2.4, 1.6, 1.0]) {
         const v = [c[0] + Math.cos(a * Math.PI / 8) * L, c[1] + Math.sin(a * Math.PI / 8) * L];

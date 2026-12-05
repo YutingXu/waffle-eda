@@ -1,13 +1,13 @@
 "use strict";
-// Real-time co-editing CRDT (app/project/collab-crdt.js): randomised concurrent edits on three replicas
+// Real-time co-editing CRDT (app/kernel/collab/collab-crdt.js): randomised concurrent edits on three replicas
 // converge, and applying the same operations in any order gives the same project; per-user
 // undo; sequences (track and polygon vertices); untrusted remote operations; snapshots and the
 // bounded log. Runs under Node and JavaScriptCore (scripts/test-jsc.sh collab-crdt).
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/formats/format-2-codec.js");
-require("../../app/project/collab-crdt.js");
-const A = globalThis.Atrium, C = globalThis.AtriumCollabCRDT;
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/format2/format-2-codec.js");
+require("../../app/kernel/collab/collab-crdt.js");
+const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT;
 
 // ---- a deterministic random source -----------------------------------------------------------
 function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
@@ -481,8 +481,8 @@ function item(p, id) { return p.documents.flatMap(d => d.items).find(i => i.id =
 // An independent, full replica must stamp the exact same operations for a settled
 // burst, even when records arrive in a different order from the project lists.
 {
-  require("../../app/history/undo-store.js");
-  const U = globalThis.AtriumUndoStore, p = fixture(), board = p.documents[1], sheet = p.documents[0];
+  require("../../app/kernel/transactions/undo-store.js");
+  const U = globalThis.WaffleUndoStore, p = fixture(), board = p.documents[1], sheet = p.documents[0];
   const scoped = C.create({replica: "mine", project: p}), full = C.create({replica: "mine", project: p});
   const peer = C.create({replica: "peer", project: p}), target = clone(p);
   const keepBoard = target.documents[1].items, keepSheet = target.documents[0].items, keepLibrary = target.library;
@@ -555,7 +555,7 @@ function item(p, id) { return p.documents.flatMap(d => d.items).find(i => i.id =
 // publication; the audit (a whole-project comparison at save or before leaving) publishes it and
 // counts it, and finds nothing when the replica already holds the editor's project.
 {
-  const U = globalThis.AtriumUndoStore, p = fixture(), board = p.documents[1];
+  const U = globalThis.WaffleUndoStore, p = fixture(), board = p.documents[1];
   const a = C.create({replica: "alice", project: p}), b = C.create({replica: "bob", project: p}), seen = clone(p);
   U.reset(); U.mark(p);
   const cursor = U.itemEdits(p).cursor, quiet = item(p, "v1"), hinted = item(p, "p1b");
@@ -715,7 +715,7 @@ const nextMinor = version => {
 {
   // The network replica owns peer-only objects, including data outside the current editor's projection.
   const base=fixture();
-  base.formatVersion=nextMinor(AtriumFormat2.FORMAT);
+  base.formatVersion=nextMinor(WaffleFormat2.FORMAT);
   base.documents[1].items.push({id: "holo-1", kind: "hologram", x: 1, y: 2, glow: 3});
   base.documents.push({id: "doc-harness", kind: "harness", name: "Harness", items: [{id: "wire-h1", kind: "harnesswire", gauge: 22}]});
   const newer = C.create({replica: "pNEW", project: clone(base), validate: null});   // the newer build understands these kinds
@@ -745,7 +745,7 @@ const nextMinor = version => {
 {
   // N4: only the session's owner (the host) changes the format stamp; a guest's change is seen and
   // ignored the same way on every replica, so it can neither lock the host out nor mark the file newer.
-  const base = fixture(), current = AtriumFormat2.FORMAT, future = nextMinor(current);
+  const base = fixture(), current = WaffleFormat2.FORMAT, future = nextMinor(current);
   base.formatVersion = current;
   const host = C.create({replica: "pH", project: clone(base), owner: "pH"});
   const guest = C.create({replica: "pG", snapshot: clone(host.snapshot()), owner: "pH"});

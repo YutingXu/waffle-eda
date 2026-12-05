@@ -1,6 +1,6 @@
 // The standalone kernel instance is also serialised into the pour workers. All its dependencies
 // travel with the selected module, so workers need no fetch or filesystem access.
-function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
+function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   const stats = {calls: 0, fallbacks: 0};
   let api = null, memory = null, compiled = null, failure = null, ready = null;
 
@@ -22,7 +22,7 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
   }
   function accept(instance, module) {
     const e = instance.exports;
-    if (!(e.memory instanceof WebAssembly.Memory) || e.engine_version() !== 3) throw Error("Unsupported Waffle engine module");
+    if (!(e.memory instanceof WebAssembly.Memory) || e.engine_version() !== 4) throw Error("Unsupported Waffle engine module");
     api = e; memory = e.memory; compiled = module;
   }
   if (base64 && mode !== "js") {
@@ -54,12 +54,13 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
 
   // Size caps (the module checks them again): beyond these the JS fallback runs.
   const EMPTY = new Int32Array(0);
-  const REFUSED_POUR_MAX_RETAINED = 256 * 1024 * 1024;
+  const LARGE_POUR_MAX_RETAINED = 256 * 1024 * 1024;
 
-  // Releasing an oversized backing leaves room for the JS fallback on a refused solve.
-  // An instance cannot shrink its linear memory, but its compiled module can start a fresh one.
+  // Releasing an oversized backing avoids pinning hundreds of MB after heavy pours (both
+  // refused and completed) and leaves room for the JS fallback. An instance cannot shrink
+  // its linear memory, but its compiled module can start a fresh one.
   function retireLargePour() {
-    if (memory.buffer.byteLength < REFUSED_POUR_MAX_RETAINED) return;
+    if (memory.buffer.byteLength < LARGE_POUR_MAX_RETAINED) return;
     api = memory = null;
     try { accept(new WebAssembly.Instance(compiled, {}), compiled); }
     catch (error) {
@@ -67,6 +68,8 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
       failure = String(error.message || error);
     }
   }
+  // MAX_POUR_VALUES also bounds the reassembled component records (componentWords; pour.rs
+  // MAX_COMPONENT_WORDS): polygon-pour.js stops a partitioned solve as soon as it passes it.
   const MAX_POUR_VALUES = 64 * 1024 * 1024, MAX_ANCHORS = 4_000_000, MAX_KEY_UNITS = 16 * 1024 * 1024;
 
   // Airwires of every net (connectivity.js airwireEdges) in one call. `nets` holds each net's
@@ -148,32 +151,49 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
 
   // One polygon pour task (polygon-pour.js PourCore().solve): the same {islands, stats} the JS
   // core returns, or null. Timings in stats: tSolve is the whole call; the per-phase ones are 0.
-  function pourSolve(task) {
-    if (!api) return null;
+  function pourSolve(task, mode = 0, componentData = EMPTY) {
+    if (!api || mode && !api.pour_component) return null;
     stats.calls++;
     try {
       const started = typeof performance === "object" && performance.now ? performance.now() : Date.now();
-      const {shapes, anchors} = task;
-      const header = [task.K, task.hasBoard ? 1 : 0, task.removeDead ? 1 : 0, shapes.length, anchors.length];
+      const packed = task.packed === 1, {shapes, anchors} = task;
+      const ns = packed ? task.nShapes : shapes.length, na = packed ? task.nAnchors : anchors.length;
+      const meta = 4 * ns + na;
       let values = 0;
-      for (const s of shapes) {
-        const ring = s.ring, tags = s.tags;
-        if (!(ring instanceof Int32Array) || tags != null && !(tags instanceof Int32Array) || (s.sign !== 1 && s.sign !== -1) || !Number.isInteger(s.cls) || s.cls < 0) return refuse();
-        header.push(s.cls, s.sign === 1 ? 0 : 1, ring.length, tags ? 1 : 0);
-        values += ring.length + (tags ? tags.length : 0);
+      if (packed) {
+        if (!(task.data instanceof Int32Array) || !(task.head instanceof Int32Array) || task.head.length !== meta) return refuse();
+        values = task.data.length;
+      } else {
+        for (const {ring, tags} of shapes) {
+          if (!(ring instanceof Int32Array) || tags != null && !(tags instanceof Int32Array)) return refuse();
+          values += ring.length + (tags ? tags.length : 0);
+        }
+        for (const a of anchors) { if (!(a instanceof Int32Array)) return refuse(); values += a.length; }
       }
-      for (const a of anchors) { if (!(a instanceof Int32Array)) return refuse(); header.push(a.length); values += a.length; }
       if (values > MAX_POUR_VALUES || !Number.isInteger(task.K) || task.K < 0) return refuse();
-      const pHeader = api.in_u32(0, header.length), pData = api.in_i32(0, values), pParams = api.in_f64(0, 2);
+      const pHeader = api.in_u32(0, 5 + meta), pData = api.in_i32(0, values), pParams = api.in_f64(0, 2);
       if (!pHeader || !pData || !pParams) return refuse();
-      u32(pHeader, header.length).set(header);
-      const data = i32(pData, values);
-      let o = 0;
-      for (const s of shapes) {
-        data.set(s.ring, o); o += s.ring.length;
-        if (s.tags) { data.set(s.tags, o); o += s.tags.length; }
+      const header = u32(pHeader, 5 + meta), data = i32(pData, values);
+      header.set([task.K, task.hasBoard ? 1 : 0, task.removeDead ? 1 : 0, ns, na]);
+      let h = 5, o = 0;
+      const shape = (cls, sign, n, tags) => {
+        if (!Number.isInteger(cls) || cls < 0 || sign !== 1 && sign !== -1 || n < 0 || tags !== -1 && tags !== n / 2) return false;
+        header[h++] = cls; header[h++] = sign === -1 ? 1 : 0; header[h++] = n; header[h++] = tags < 0 ? 0 : 1;
+        return true;
+      };
+      if (packed) {
+        for (let i = 0; i < 4 * ns; i += 4)
+          if (!shape(task.head[i], task.head[i + 1], task.head[i + 2], task.head[i + 3])) return refuse();
+        header.set(task.head.subarray(4 * ns), h);
+        data.set(task.data);
+      } else {
+        for (const s of shapes) {
+          if (!shape(s.cls, s.sign, s.ring.length, s.tags ? s.tags.length : -1)) return refuse();
+          data.set(s.ring, o); o += s.ring.length;
+          if (s.tags) { data.set(s.tags, o); o += s.tags.length; }
+        }
+        for (const a of anchors) { header[h++] = a.length; data.set(a, o); o += a.length; }
       }
-      for (const a of anchors) { data.set(a, o); o += a.length; }
       f64(pParams, 2).set([+task.minArea, +task.minSize]);
       // Remove Necks / Outlines Only (task.morph): [mode, |t|, t, |u|, u, keep count, (|ring|, ring)...], or [0].
       const mo = task.morph, on = mo && (mo.mode === 1 || mo.mode === 2);
@@ -193,8 +213,16 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
         mv[o++] = mo.mode; mv[o++] = mo.t.length; mv.set(mo.t, o); o += mo.t.length; mv[o++] = u.length; mv.set(u, o); o += u.length; mv[o++] = mo.keep.length;
         for (const r of mo.keep) { mv[o++] = r.length; mv.set(r, o); o += r.length; }
       }
-      const status = api.pour_solve();
-      if (status === -2) retireLargePour();
+      if (mode) {
+        if (!(componentData instanceof Int32Array) || componentData.length > MAX_POUR_VALUES) return refuse();
+        const p = api.in_i32(2, componentData.length);
+        if (!p) return refuse();
+        i32(p, componentData.length).set(componentData);
+      }
+      const status = mode ? api.pour_component(mode) : api.pour_solve();
+      if (status === 0 && (mode === 1 || mode === 2)) {
+        return {edges: i32(api.out_i32(0), api.out_i32_len(0)).slice(), metrics: u32(api.out_u32(0), 5).slice()};
+      }
       if (status !== 0) return refuse();
       const out = i32(api.out_i32(0), api.out_i32_len(0)), st = u32(api.out_u32(0), 9);
       let at = 0;
@@ -219,13 +247,18 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
       return {islands, stats: result};
     } catch (error) {
       return refuse(error);
+    } finally {
+      // All returned arrays own their bytes. A trap already dropped the instance.
+      if (memory) retireLargePour();
     }
   }
 
-  const workerSource = () => api ? "globalThis.AtriumEngine=(" + createAtriumEngine.toString() + ")(" +
+  const workerSource = () => api ? "globalThis.WaffleEngine=(" + createWaffleEngine.toString() + ")(" +
     JSON.stringify(kind) + "," + JSON.stringify(base64) + ");\n" : "";
   return Object.freeze({
     get available() { return !!api; },
+    get components() { return !!api?.pour_component; },
+    componentWords: MAX_POUR_VALUES,
     get failure() { return failure ? String(failure.message || failure) : null; },
     get variant() { return api ? kind : null; }, mode, ready, stats, airwires, pourSolve, gridPairs, workerSource
   });

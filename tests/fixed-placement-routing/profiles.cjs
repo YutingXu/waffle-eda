@@ -1,6 +1,6 @@
 "use strict";
 const {definitions, resetClock, now} = require("./runtime.cjs");
-const A = AtriumAutorouter, V2 = AtriumAutorouterV2;
+const A = WaffleAutorouter, V2 = WaffleAutorouterV2;
 const profiles = [
   {id: "single", router: {}},
   {id: "margin", margin: .06, order: "crowded", router: {viaCost: 14, againstCost: .35, shortLength: 4}},
@@ -15,10 +15,10 @@ function placementFeatures(p) {
   const d = p.documents[0], defs = definitions(p), pads = [];
   A.eachCopper(d, defs, o => {
     if (!o.pad || !o.net) return;
-    const at = o.parent ? Atrium.world([o.item.x, o.item.y], o.parent) : [o.item.x, o.item.y];
+    const at = o.parent ? Waffle.world([o.item.x, o.item.y], o.parent) : [o.item.x, o.item.y];
     pads.push({x: at[0], y: at[1], net: o.net, through: o.layers === "all"});
   });
-  const [x0,y0,x1,y1] = Atrium.bounds(d.outline);
+  const [x0,y0,x1,y1] = Waffle.bounds(d.outline);
   const nets = new Set(pads.map(x => x.net));
   return [Math.log1p(pads.length / Math.max(1, (x1-x0)*(y1-y0)) * 10),
     Math.log1p(pads.length / Math.max(1, nets.size)), pads.filter(p => p.through).length / Math.max(1, pads.length)];

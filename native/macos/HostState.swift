@@ -134,7 +134,7 @@ struct TranslatorFiles {
     init(_ url: URL?) {
         guard let url = url, let bytes = try? Data(contentsOf: url),
               let rows = (try? JSONSerialization.jsonObject(with: bytes)) as? [[String: Any]] else { return }
-        types.formUnion(["waffle","zip"]) // A native project archive is opened by the folder reader.
+        types.formUnion(["waffle","zip","stackup","rul"]) // Native project archives and Altium stackup/rules files.
         types.formUnion(ProjectFileType.documentKinds.keys)
         for row in rows where row["import"] as? Bool == true && row["id"] as? String != "legacy" {
             let extensions = Set((row["extensions"] as? [String] ?? []).compactMap(Self.extensionType))
@@ -223,7 +223,7 @@ enum HostFiles {
     }()
 
     static func failure(_ message: String, code: Int = 1) -> NSError {
-        NSError(domain: "AtriumHost", code: code, userInfo: [NSLocalizedDescriptionKey: message])
+        NSError(domain: "WaffleHost", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     /// An absolute, canonical path from page input, or nil. Rejects relative paths, NUL bytes,

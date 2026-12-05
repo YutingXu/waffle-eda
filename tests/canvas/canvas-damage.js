@@ -1,12 +1,12 @@
 "use strict";
 // The exact composed pixels of the retained 2D frame versus a fresh independent view. Open
 // canvas-damage.html, or run it with headless Chrome --dump-dom --disable-accelerated-2d-canvas.
-globalThis.atriumCanvasDamage = async function () {
-  const A = Atrium, U = AtriumUndoStore, original = AtriumCanvasFast;
+globalThis.waffleCanvasDamage = async function () {
+  const A = Waffle, U = WaffleUndoStore, original = WaffleCanvasFast;
   const trace = new WeakMap(), cases = [], failures = [];
-  const efficient = AtriumPower.mode();
-  AtriumPower.setMode("always");
-  globalThis.AtriumCanvasFast = {...original, reuse(I, ...args) {
+  const efficient = WafflePower.mode();
+  WafflePower.setMode("always");
+  globalThis.WaffleCanvasFast = {...original, reuse(I, ...args) {
     const paint = I.paint, areas = [];
     I.paint = (...inputs) => { areas.push(inputs[3]); return paint(...inputs); };
     try {
@@ -26,16 +26,16 @@ globalThis.atriumCanvasDamage = async function () {
   const opts = {reuseBase:true, grid:true, layer:"Top", hidden:new Set(), measure:{a:[176,130],b:[185,142],text:"12.4 mm"}};
   const camera = {cx:182, cy:135, scale:16, referenceScale:16, flipped:false};
   const load = (doc, defs, position = camera, drawing = opts, verified = false) => {
-    const p = project(doc, defs), canvas = surface(), view = AtriumCanvas.create(canvas), history = [], future = [];
+    const p = project(doc, defs), canvas = surface(), view = WaffleCanvas.create(canvas), history = [], future = [];
     U.reset(verified ? p : null);
     if (!verified) U.sync(p);
     view.restoreCamera(position); view.render(doc, defs, drawing);
     function edit(change) {
       const before = U.mark(p);
       change(); U.checkpoint(history, future, before);
-      U.record(p); AtriumCanvas.edited();
+      U.record(p); WaffleCanvas.edited();
     }
-    function undo(n) { U.jump(history, future, U.mark(p), n); AtriumCanvas.edited(); }
+    function undo(n) { U.jump(history, future, U.mark(p), n); WaffleCanvas.edited(); }
     return {doc, defs, canvas, view, edit, undo, drawing, history, future};
   };
   function compare(scene, name, mode, drawing = scene.drawing, expectedRects = 1) {
@@ -44,7 +44,7 @@ globalThis.atriumCanvasDamage = async function () {
     const retained = trace.get(canvas);
     const reference = surface();
     reference.style.cssText = canvas.style.cssText;
-    const fullView = AtriumCanvas.create(reference);
+    const fullView = WaffleCanvas.create(reference);
     fullView.restoreCamera(view.camera());
     fullView.render(doc, defs, {...drawing, noReuse:true});
     const width = canvas.width, height = canvas.height;
@@ -66,13 +66,13 @@ globalThis.atriumCanvasDamage = async function () {
   }
   const rect = (x0,y0,x1,y1) => [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
   try {
-    const epochs = atriumCanvasPourEpoch();
+    const epochs = waffleCanvasPourEpoch();
     failures.push(...epochs.failures);
     cases.push(...epochs.cases);
-    const zoom = await atriumCanvasViaMarkZoom();
+    const zoom = await waffleCanvasViaMarkZoom();
     failures.push(...zoom.failures);
     cases.push(...zoom.cases);
-    const {d, defs} = makeAtriumBenchmarkBoard();
+    const {d, defs} = makeWaffleBenchmarkBoard();
     const moving = line("moving", [[179.1,135.25],[184.65,135.35]], "Top", .41);
     const other = line("second", [[194.25,149.8],[197.9,150.2]], "Bottom", .32);
     const under = line("overlap-under", [[162.31,134.17],[203.67,136.03]], "Bottom", 1.21);
@@ -80,7 +80,7 @@ globalThis.atriumCanvasDamage = async function () {
     const text = {id:"test-text",kind:"label",layer:"Silk",text:"GÄTÈ CONTROL",x:175.5,y:139.25,size:.9,angle:8};
     const polygon = {id:"imported-region",kind:"graphic",layer:"Mechanical",points:rect(178,132,187,138),closed:true,fill:true,width:0};
     const via = {id:"mask", kind:"via", layer:"Multi", x:183, y:135.5, diameter:1, drill:.4, tent:{top:false,bottom:false}};
-    const B = AtriumBoardShape, [width,height] = d.outline[2];
+    const B = WaffleBoardShape, [width,height] = d.outline[2];
     B.apply(d, {...B.rect({x:0,y:height,width,height}), cutouts:[B.circle(.55, [181.1,135.3]).contour]});
     d.items.push(under, crossing, moving, other, text, polygon, via);
     const scene = load(d, defs, camera, opts, true), selected = {...opts, selected:moving.id};
@@ -119,12 +119,12 @@ globalThis.atriumCanvasDamage = async function () {
     compare(scene, "A different camera invalidates the retained artwork", "full");
     scene.canvas.remove();
 
-    const imported = makeAtriumBenchmarkBoard().d;
+    const imported = makeWaffleBenchmarkBoard().d;
     const silk = {id:"pour-label",kind:"label",layer:"Silk",text:"Copper underneath",x:178,y:136,size:.75};
     imported.items.push(silk);
-    const region = AtriumPCBPours.region([rect(169,122,198,154),rect(182,130,184,144)], "Bottom", "GND");
+    const region = WafflePCBPours.region([rect(169,122,198,154),rect(182,130,184,144)], "Bottom", "GND");
     imported.pcbDrawing = {pours:[region]};
-    imported.sourcePourSignature = AtriumPCBPours.signature(imported, defs);
+    imported.sourcePourSignature = WafflePCBPours.signature(imported, defs);
     const importedScene = load(imported, defs, {...camera,flipped:true});
     importedScene.edit(() => {silk.x += 1.11; silk.y -= .4;});
     compare(importedScene, "Stable imported copper under changed silk, flipped PCB", "partial");
@@ -132,7 +132,7 @@ globalThis.atriumCanvasDamage = async function () {
     compare(importedScene, "Imported copper removal invalidates retained pixels", "full");
     importedScene.canvas.remove();
 
-    const airwires = makeAtriumBenchmarkBoard().d;
+    const airwires = makeWaffleBenchmarkBoard().d;
     const a = {id:"wire-start",kind:"via",x:171,y:122,diameter:1.2,drill:.4,layer:"Multi",net:"U"};
     const b = {...a,id:"wire-end",x:200,y:149};
     airwires.items.push(a,b);
@@ -262,7 +262,7 @@ globalThis.atriumCanvasDamage = async function () {
 
     const infinite = A.sheet("schematic", "Infinite");
     infinite.sheet = {infinite:true};
-    const frame = AtriumSchObjects.make("frame", [-16,-12], {w:13,h:10,text:"Block"});
+    const frame = WaffleSchObjects.make("frame", [-16,-12], {w:13,h:10,text:"Block"});
     const pin = {id:"member",kind:"junction",x:-12,y:-6};
     infinite.items = [frame, pin, {id:"outlier",kind:"junction",x:25,y:16}];
     // Keep this viewport above the 300-object retained-artwork threshold.
@@ -288,7 +288,7 @@ globalThis.atriumCanvasDamage = async function () {
     // pan's, that frame can differ at the view's edges (a fresh paint culls objects there) and by half a pixel,
     // and batching (LOD) follows the number of objects in view: once the size rests the idle frame paints it whole.
     {
-      const board = makeAtriumBenchmarkBoard().d, dpr = devicePixelRatio;
+      const board = makeWaffleBenchmarkBoard().d, dpr = devicePixelRatio;
       const scene = load(board, defs, {cx:150, cy:120, scale:12, referenceScale:12, flipped:false}, {...opts, measure:null, selected:board.items[40].id});
       const size = (w, h) => { Object.assign(scene.canvas.style, {width:w + "px", height:h + "px"}); scene.view.resized(); };
       const pixels = () => scene.canvas.getContext("2d").getImageData(0, 0, scene.canvas.width, scene.canvas.height).data;
@@ -322,7 +322,7 @@ globalThis.atriumCanvasDamage = async function () {
     // elsewhere on its scanlines: the partial frame is marked inexact and the idle frame (as after
     // a gesture) paints in full. That frame must equal a full paint of the same view.
     {
-      const board = makeAtriumBenchmarkBoard().d, view = {cx:150, cy:120, scale:5, referenceScale:5, flipped:false};
+      const board = makeWaffleBenchmarkBoard().d, view = {cx:150, cy:120, scale:5, referenceScale:5, flipped:false};
       const scene = load(board, defs, view, {...opts, measure:null, showUnrouted:true});
       const pixels = () => scene.canvas.getContext("2d").getImageData(0, 0, scene.canvas.width, scene.canvas.height).data;
       const parts = board.items.filter(i => i.kind === "part" && Math.abs(i.x-150) < 30 && Math.abs(i.y-120) < 20).slice(0, 3);
@@ -350,7 +350,7 @@ globalThis.atriumCanvasDamage = async function () {
     // Close DRC inspections above 250 rows draw into a layer kept per canvas. A frame that
     // reuses the layer equals a fresh view's frame; an edit redraws the pixel rows of its markers'
     // old and new areas, and the frame after the edits stop redraws the layer whole.
-    if (globalThis.AtriumDRCMarkers) {
+    if (globalThis.WaffleDRCMarkers) {
       const moved = line("changed-drc-track", [[178,128],[181,128]]);
       const mate = line("opposing-drc-track", [[178,129],[181,129]]);
       const board = {id:A.id(),name:"Close DRC patch fixture",kind:"pcb",grid:.25,items:[moved,mate]};
@@ -361,16 +361,16 @@ globalThis.atriumCanvasDamage = async function () {
       const close = {...camera, scale:32, referenceScale:32};
       const scene = load(board, defs, close, {...opts, measure:null});
       let rev = 1;
-      const markers = (extra = {}) => ({...scene.drawing, overlay:[AtriumDRCMarkers.overlay(board, defs, list, {rev, ...extra})]});
+      const markers = (extra = {}) => ({...scene.drawing, overlay:[WaffleDRCMarkers.overlay(board, defs, list, {rev, ...extra})]});
       const pixels = canvas => canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
       const fresh = drawing => {
         const reference = surface(); reference.style.cssText = scene.canvas.style.cssText;
-        const v = AtriumCanvas.create(reference); v.restoreCamera(scene.view.camera()); v.render(board, defs, {...drawing, noReuse:true});
+        const v = WaffleCanvas.create(reference); v.restoreCamera(scene.view.camera()); v.render(board, defs, {...drawing, noReuse:true});
         const data = pixels(reference); reference.remove(); return data;
       };
       const delta = (a, b) => { let n = 0, max = 0, box = null; for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) { n++; max = Math.max(max, Math.abs(a[k] - b[k])); const x = (k >> 2) % scene.canvas.width, y = Math.floor((k >> 2) / scene.canvas.width); box = box ? [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)] : [x, y, x, y]; } return {n, max, box}; };
-      const record = (name, d, pass) => { cases.push({name, mode:"partial", reused:true, rects:0, pixels:d.n, ...(pass ? {} : {max:d.max, box:d.box, rows:list.length, stats:AtriumDRCMarkers.overviewStats()})}); if (!pass) failures.push(name); };
-      const stats = () => AtriumDRCMarkers.overviewStats();
+      const record = (name, d, pass) => { cases.push({name, mode:"partial", reused:true, rects:0, pixels:d.n, ...(pass ? {} : {max:d.max, box:d.box, rows:list.length, stats:WaffleDRCMarkers.overviewStats()})}); if (!pass) failures.push(name); };
+      const stats = () => WaffleDRCMarkers.overviewStats();
       scene.view.render(board, defs, markers());
       const first = pixels(scene.canvas), s0 = stats();
       scene.view.render(board, defs, markers());
@@ -394,7 +394,7 @@ globalThis.atriumCanvasDamage = async function () {
       scene.canvas.remove();
     }
 
-    if (globalThis.AtriumDRCMarkers) {
+    if (globalThis.WaffleDRCMarkers) {
       const long = line("long-drc-outline", [[181, 133], [199, 133]]);
       const board = {id:A.id(),name:"Coarse DRC edit fixture",kind:"pcb",grid:.25,items:[long]};
       const scene = load(board, defs, camera, {...opts, noReuse:true, measure:null});
@@ -403,7 +403,7 @@ globalThis.atriumCanvasDamage = async function () {
       const moving = {type:"width",warning:true}, list = [error,moving,...stable];
       const draw = (view, at) => {
         moving.at = at;
-        view.render(board, defs, {...scene.drawing, overlay:[AtriumDRCMarkers.overlay(board,defs,list,{rev:1})]});
+        view.render(board, defs, {...scene.drawing, overlay:[WaffleDRCMarkers.overlay(board,defs,list,{rev:1})]});
       };
       const pixels = c => c.getContext("2d").getImageData(0,0,c.width,c.height).data;
       const remote = data => {
@@ -413,9 +413,9 @@ globalThis.atriumCanvasDamage = async function () {
       };
       const separate = [184.2,133.5], joined = [181.8,133.5];
       draw(scene.view,separate);
-      const outlined = remote(pixels(scene.canvas)), intact = AtriumDRCMarkers.overviewStats();
+      const outlined = remote(pixels(scene.canvas)), intact = WaffleDRCMarkers.overviewStats();
       const compare = (name,at) => {
-        const reference = surface(), fresh = AtriumCanvas.create(reference);
+        const reference = surface(), fresh = WaffleCanvas.create(reference);
         fresh.restoreCamera(camera);
         draw(scene.view,at); draw(fresh,at);
         const actual = pixels(scene.canvas), expected = pixels(reference);
@@ -428,14 +428,14 @@ globalThis.atriumCanvasDamage = async function () {
         fresh.dispose(); reference.remove();
       };
       compare("Joining a coarse cell removes the old singleton's remote outline",joined);
-      const rebuilt = AtriumDRCMarkers.overviewStats();
+      const rebuilt = WaffleDRCMarkers.overviewStats();
       if (rebuilt.whole < intact.whole + 1 || rebuilt.patched !== intact.patched)
         failures.push("Coarse cell changes invalidate the whole retained marker layer");
       compare("Splitting a coarse cell restores the original singleton outline",separate);
       scene.view.dispose(); scene.canvas.remove();
     }
 
-    if (globalThis.AtriumDRCMarkers) {
+    if (globalThis.WaffleDRCMarkers) {
       const top = line("drc-top", [[170, 126], [194, 126]]);
       const bottom = line("drc-bottom", [[170, 144], [194, 144]], "Bottom");
       const board = {id: A.id(), name: "Layer switch fixture", kind: "pcb", grid: .25, items: [top, bottom]};
@@ -443,16 +443,16 @@ globalThis.atriumCanvasDamage = async function () {
       const list = [{type: "clearance", id: top.id, otherId: bottom.id, at: [175, 126], otherAt: [175, 144]},
         ...Array.from({length: 250}, () => ({type: "width", at: [182, 135]}))];
       const paint = (view, hidden) => view.render(board, defs, {...scene.drawing,
-        overlay: [AtriumDRCMarkers.overlay(board, defs, list, {rev: 1, hidden: new Set([hidden])})]});
+        overlay: [WaffleDRCMarkers.overlay(board, defs, list, {rev: 1, hidden: new Set([hidden])})]});
       const pixels = c => c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
-      const reference = surface(), ref = AtriumCanvas.create(reference);
+      const reference = surface(), ref = WaffleCanvas.create(reference);
       ref.restoreCamera(camera);
       paint(scene.view, "Bottom");
-      const before = pixels(scene.canvas), first = AtriumDRCMarkers.overviewStats();
+      const before = pixels(scene.canvas), first = WaffleDRCMarkers.overviewStats();
       paint(scene.view, "Bottom");
-      const warm = AtriumDRCMarkers.overviewStats();
+      const warm = WaffleDRCMarkers.overviewStats();
       paint(scene.view, "Top");
-      const switched = AtriumDRCMarkers.overviewStats();
+      const switched = WaffleDRCMarkers.overviewStats();
       paint(ref, "Top");
       const actual = pixels(scene.canvas), expected = pixels(reference);
       let difference = 0, changed = 0;
@@ -468,7 +468,7 @@ globalThis.atriumCanvasDamage = async function () {
       scene.canvas.remove();
     }
 
-    const dense = makeAtriumBenchmarkBoard().d;
+    const dense = makeWaffleBenchmarkBoard().d;
     const sample = dense.items.find(i => i.kind === "track" && Math.abs(i.points[0][0]-182)<4 && Math.abs(i.points[0][1]-135)<4);
     const bench = load(dense, defs, camera, {...opts,measure:null});
     const timing = {full:[],retained:[]}; let reused = 0;
@@ -492,16 +492,16 @@ globalThis.atriumCanvasDamage = async function () {
     };
     return {dpr:devicePixelRatio,cases,failures,timing:{objects:dense.items.length,reused,samplesPerMode,full:stats(timing.full),retained:stats(timing.retained)}};
   } finally {
-    U.reset(); AtriumPower.setMode(efficient); globalThis.AtriumCanvasFast = original;
+    U.reset(); WafflePower.setMode(efficient); globalThis.WaffleCanvasFast = original;
   }
 };
 
 
 // Make a real idle pour publication while three editor views keep their backing frames.
-globalThis.atriumCanvasPourEpoch = function () {
-  const P = AtriumPCBPours, defs = new Map(), cases = [], failures = [];
+globalThis.waffleCanvasPourEpoch = function () {
+  const P = WafflePCBPours, defs = new Map(), cases = [], failures = [];
   const opts = {reuseBase:true, grid:false, layer:"Top", origin:false};
-  const board = Atrium.sheet("pcb", "Pour epoch");
+  const board = Waffle.sheet("pcb", "Pour epoch");
   board.items = Array.from({length:320}, (_, i) => ({id:"t"+i,kind:"track",layer:"Top",width:.14,
     points:[[9+i%20*.7,4+Math.floor(i/20)*.65],[9.5+i%20*.7,4+Math.floor(i/20)*.65]]}));
   board.outline = [[0,0],[32,0],[32,18],[0,18]];
@@ -512,15 +512,15 @@ globalThis.atriumCanvasPourEpoch = function () {
   const pours = [P.region([board.outline,...holes], "Top", "GND")];
   board.pcbDrawing = {pours};
   board.sourcePourSignature = P.signature(board, defs);
-  const sheet = Atrium.sheet("schematic", "Unaffected sheet");
+  const sheet = Waffle.sheet("schematic", "Unaffected sheet");
   sheet.items = board.items.map(t => ({id:t.id,kind:"wire",points:t.points}));
-  const views = [], idle = globalThis.AtriumIdle, jobs = [];
-  globalThis.AtriumIdle = {idle: fn => jobs.push(fn), cancel() {}};
+  const views = [], idle = globalThis.WaffleIdle, jobs = [];
+  globalThis.WaffleIdle = {idle: fn => jobs.push(fn), cancel() {}};
   const here = (doc, k, flipped = false) => {
     const c = document.createElement("canvas");
     c.style.cssText = "display:block;width:360px;height:260px";
     document.body.append(c);
-    const ctx = c.getContext("2d"), view = AtriumCanvas.create(c);
+    const ctx = c.getContext("2d"), view = WaffleCanvas.create(c);
     const fill = ctx.fillRect, copy = ctx.drawImage;
     let repaints = 0, copies = 0;
     ctx.fillRect = function (...args) { repaints++; return fill.apply(this,args); };
@@ -550,7 +550,7 @@ globalThis.atriumCanvasPourEpoch = function () {
       check(name+" caches before the publication", warm.reused && !warm.repaints && warm.copies === 1, warm);
       return {scene, start:scene.pixels()};
     });
-    const I = states[0].scene.view.internals(), keyOf = AtriumCanvasFast.keyOf;
+    const I = states[0].scene.view.internals(), keyOf = WaffleCanvasFast.keyOf;
     const overview = keyOf(I,board,defs,opts,[]);
     const keyAt = P.lod.keyAt;
     const withoutAccessor = () => {
@@ -585,7 +585,7 @@ globalThis.atriumCanvasPourEpoch = function () {
     check("A PCB edit under the stored-rings key still paints new geometry", !editDiff && editMoved>0, {diff:editDiff,moved:editMoved});
   } finally {
     for (const {view,c} of views) { view.dispose(); c.remove(); }
-    P.release(pours,[]); globalThis.AtriumIdle = idle;
+    P.release(pours,[]); globalThis.WaffleIdle = idle;
   }
   return {cases,failures};
 };
@@ -593,8 +593,8 @@ globalThis.atriumCanvasPourEpoch = function () {
 
 // Compare only the via mark's neighbourhood with the exact camera. The other
 // artwork is intentionally sampled from a scaled copy during a wheel gesture.
-globalThis.atriumCanvasViaMarkZoom = async function () {
-  const PCB = AtriumPCBAppearance, T = AtriumPCBText;
+globalThis.waffleCanvasViaMarkZoom = async function () {
+  const PCB = WafflePCBAppearance, T = WafflePCBText;
   const css = "display:block;width:520px;height:360px";
   const defs = new Map(), cases = [], failures = [];
   const opts = {grid:false, origin:false, layer:"Top", netNames:false};
@@ -602,7 +602,7 @@ globalThis.atriumCanvasViaMarkZoom = async function () {
   const makeView = () => {
     const canvas = document.createElement("canvas");
     canvas.style.cssText = css; document.body.append(canvas);
-    const ctx = canvas.getContext("2d", {willReadFrequently:true}), view = AtriumCanvas.create(canvas);
+    const ctx = canvas.getContext("2d", {willReadFrequently:true}), view = WaffleCanvas.create(canvas);
     let copies = 0;
     const drawImage = ctx.drawImage;
     ctx.drawImage = function (...args) { copies++; return drawImage.apply(this, args); };
@@ -645,7 +645,7 @@ globalThis.atriumCanvasViaMarkZoom = async function () {
 
   for (const mode of ["ordinary", "translucent", "covered"]) for (const direction of ["in", "out"]) {
     const surface = makeView(), reference = makeView(), control = makeView();
-    const doc = Atrium.sheet("pcb", "Via zoom");
+    const doc = Waffle.sheet("pcb", "Via zoom");
     doc.outline = [[-20,-13],[20,-13],[20,13],[-20,13]];
     const via = {id:"mark",kind:"via",x:0,y:0,diameter:2.8,drill:1.5,layer:"Multi",ipc4761:"VII",
       backdrill:{from:"Bottom",to:"Inner 1",diameter:1.7}};

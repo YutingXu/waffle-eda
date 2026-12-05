@@ -1,9 +1,9 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/history/undo-store.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/transactions/undo-store.js");
 
-const A = Atrium, U = AtriumUndoStore;
+const A = Waffle, U = WaffleUndoStore;
 const project = A.project("Dense document items"), board = project.documents.find(d => d.kind === "pcb");
 const tracks = Array.from({length: 25596}, (_, i) => ({id: "track-" + i, kind: "track", width: .2, layer: "Top", points: [[i,0],[i,1]]}));
 const parts = Array.from({length: 4}, (_, i) => ({id: "part-" + i, kind: "part", ref: "R" + i, def: "def", x: i, y: 0}));

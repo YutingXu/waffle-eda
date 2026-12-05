@@ -34,11 +34,11 @@ async function until(probe, message) {
 }
 
 async function importBoard(name) {
-  const h = AtriumNavHost, base64 = globalThis.__winFeelFixture.join("");
+  const h = WaffleNavHost, base64 = globalThis.__winFeelFixture.join("");
   delete globalThis.__winFeelFixture;
   const bin = atob(base64), bytes = Uint8Array.from(bin, ch => ch.charCodeAt(0));
   const file = new File([bytes], name);
-  AtriumPrefs.set("general.autosave", false);
+  WafflePrefs.set("general.autosave", false);
   const accept = setInterval(() => {
     const button = [...document.querySelectorAll("dialog[open] button")].find(b =>
       ["Open here", "Replace project", "Don’t Save"].includes(b.textContent.trim()));
@@ -52,15 +52,15 @@ async function importBoard(name) {
   const board = h.project().documents.find(doc => doc.kind === "pcb" && doc.items.length);
   if (!board) throw Error("Imported fixture has no populated PCB");
   h.selectDocument(board.id);
-  await AtriumLazy.need(["AtriumCamera", "AtriumCanvasGPU"]);
+  await WaffleLazy.need(["WaffleCamera", "WaffleCanvasGPU"]);
   for (const [key, value] of [["camera.animate", true], ["mouse.zoomAt", "pointer"],
-    ["mouse.zoomSpeed", 1], ["mouse.invertZoom", false]]) AtriumCamera.setPref(key, value);
+    ["mouse.zoomSpeed", 1], ["mouse.invertZoom", false]]) WaffleCamera.setPref(key, value);
   return {id: board.id, items: board.items.length, tracks: board.items.filter(item => item.kind === "track").length,
     parts: board.items.filter(item => item.kind === "part").length};
 }
 
 function editorState() {
-  const h = AtriumNavHost, view = h.view(), canvas = h.canvas(), gpu = globalThis.AtriumCanvasGPU;
+  const h = WaffleNavHost, view = h.view(), canvas = h.canvas(), gpu = globalThis.WaffleCanvasGPU;
   const r = canvas.getBoundingClientRect();
   const at = [Math.round(r.left + r.width * .43), Math.round(r.top + r.height * .46)];
   const hit = document.elementFromPoint(...at);
@@ -73,10 +73,10 @@ function editorState() {
     cssViewport:[innerWidth,innerHeight,visualViewport.width,visualViewport.height], scale: visualViewport.scale,
     dpr: devicePixelRatio, visible: document.visibilityState === "visible", focused: document.hasFocus(),
     canvasHit: hit === canvas, hit: hit && [hit.tagName,hit.id,String(hit.className).slice(0,100)],
-    openInsight: ownedCard && globalThis.AtriumInsightsUI?.cardFor?.()?.key || null,
+    openInsight: ownedCard && globalThis.WaffleInsightsUI?.cardFor?.()?.key || null,
     insightAtPoint: !!ownedCard?.contains(hit),
     renderer: g?.renderer || "2d", adapter: stats?.renderer || null,
-    submitted: (stats?.submitted || 0) > 0, power: globalThis.AtriumPower?.state(),
+    submitted: (stats?.submitted || 0) > 0, power: globalThis.WafflePower?.state(),
   };
 }
 
@@ -86,7 +86,7 @@ function verifiedEditorSurface(page, expectedInsight) {
 }
 
 function startObserver(mark, freezePaint, observeInputCamera) {
-  const h = AtriumNavHost, view = h.view(), canvas = h.canvas(), W = window;
+  const h = WaffleNavHost, view = h.view(), canvas = h.canvas(), W = window;
   if (!W.__rawRAF || W.__winFeelStop || W.__waffleFrameTrace || W.__waffleInputTrace)
     throw Error("The fresh callback probe is missing or another diagnostic owns the page");
   const camera = () => view.camera();
@@ -101,7 +101,7 @@ function startObserver(mark, freezePaint, observeInputCamera) {
   }, {capture:true, passive:true, signal:events.signal});
   W.__waffleInputTrace = (event, taken, pane) => {
     if (event.type === "wheel") inputs.push({...record(event), accepted:!!taken, canvas:pane?.canvas === canvas,
-      pinchStyle:AtriumCamera.wheelPinch(event),legacyDeltaY:event.wheelDeltaY,
+      pinchStyle:WaffleCamera.wheelPinch(event),legacyDeltaY:event.wheelDeltaY,
       ...(observeInputCamera && {scaleAfter:camera().scale})});
   };
   W.__waffleFrameTrace = {commit() {}, editTask() {}, wheel(target, stamp) { if (target === canvas) tracedNotches.push(stamp); },
@@ -143,7 +143,7 @@ function startObserver(mark, freezePaint, observeInputCamera) {
 }
 
 async function restObservation() {
-  const ticks = [], canvas = AtriumNavHost.canvas(), W = window;
+  const ticks = [], canvas = WaffleNavHost.canvas(), W = window;
   for (let i = 0; i < 36; i++) ticks.push(await new Promise(W.__rawRAF));
   let draws = 0;
   W.__waffleFrameTrace = {draw(target) { if (target === canvas) draws++; }, commit() {}, editTask() {}, wheel() {}};
@@ -561,7 +561,7 @@ async function qualifyViewFeel(client, options) {
     for (const [i, intervalMs] of [35,35,25,60,35].entries()) {
       const kind = i === 4 ? "native-scroll" : "native-wheel";
       await client.evaluate('dispatchEvent(new CustomEvent("atrium-command",{detail:"fit"}));');
-      if (kind === "native-scroll") await client.evaluate('AtriumCamera.setPref("mouse.wheel","altium");');
+      if (kind === "native-scroll") await client.evaluate('WaffleCamera.setPref("mouse.wheel","altium");');
       await wait(16000);
       const row = await one("gpu",board,kind,i+1,false,intervalMs);
       if (row.nativeInput?.transport !== "SendInput" || row.nativeInput.acceptedDetents !== row.steps.length)
@@ -583,14 +583,14 @@ async function qualifyViewFeel(client, options) {
     });
     if (!hostInput.cdpPinchStyle) receipt.invalid.push("CDP pinch-style zoom did not apply directly at each input");
     await verifyPointerControls(board,["inside","outside","cancel","pan"]);
-    await client.evaluate('AtriumCamera.setPref("mouse.wheel","zoom");');
+    await client.evaluate('WaffleCamera.setPref("mouse.wheel","zoom");');
   }
   try {
     const early = fs.readFileSync(path.join(__dirname,"../../tests/macos-harness/pan-early.js"),"utf8");
     await client.send("Page.enable");
     const {identifier} = await client.send("Page.addScriptToEvaluateOnNewDocument",{source:early+"\nglobalThis.__winFeelEarly=true;"});
     await client.send("Page.reload");
-    await until(() => client.evaluate("!!globalThis.__winFeelEarly && !!globalThis.AtriumNavHost && document.readyState === 'complete'"),
+    await until(() => client.evaluate("!!globalThis.__winFeelEarly && !!globalThis.WaffleNavHost && document.readyState === 'complete'"),
       "Fresh WebView2 startup did not install callback instrumentation");
     await client.send("Page.removeScriptToEvaluateOnNewDocument",{identifier});
     const b64 = bytes.toString("base64");
@@ -602,7 +602,7 @@ async function qualifyViewFeel(client, options) {
     assert.ok(board.items >= Math.max(expected.items,expectedItems || 0) && board.parts>=expected.parts &&
       board.tracks>=expected.tracks,"Wrong public PCB or missing imported geometry");
     for (const renderer of pointerOnly ? ["gpu"] : ["gpu","2d"]) {
-      await client.evaluate('AtriumPrefs.set("display.renderer",'+JSON.stringify(renderer === "gpu" ? "auto" : "2d")+'); AtriumNavHost.redraw(true);');
+      await client.evaluate('WafflePrefs.set("display.renderer",'+JSON.stringify(renderer === "gpu" ? "auto" : "2d")+'); WaffleNavHost.redraw(true);');
       const initial = await until(() => verified(renderer,board),"Native window or requested hardware/renderer never became ready");
       const mode = receipt.modes[renderer] = {initial,bursts:[]};
       await wait(850);
@@ -615,9 +615,9 @@ async function qualifyViewFeel(client, options) {
         await verifyPointerControls(board,["marker","insight"]);
         const clear = await evaluate(client,require("./view-feel-input-controls.cjs").mountTwoPartBoard);
         const findings = await until(()=>client.evaluate(`(() => {
-          const H=AtriumNavHost, insights=AtriumInsightsUI, pass=insights.lastPass();
+          const H=WaffleNavHost, insights=WaffleInsightsUI, pass=insights.lastPass();
           if (pass?.docId!==H.doc().id || insights.running()) return null;
-          return {designInsights:insights.current().length, shownDRC:AtriumDRCView.violations(H.doc().id).length};
+          return {designInsights:insights.current().length, shownDRC:WaffleDRCView.violations(H.doc().id).length};
         })()`),"Checks did not complete for the two-part native pointer fixture");
         receipt.hostInput.clearBoard={...clear,...findings,renderer:"2d"};
         assert.ok(clear.partCount===2 && clear.rules===0 && findings.designInsights===0 && findings.shownDRC===0,
@@ -652,7 +652,7 @@ async function qualifyViewFeel(client, options) {
       if (!row.faults.includes("changed PCB draws") || !row.faults.includes("nonblank changed compositor pixels") ||
           row.faults.includes("trusted signed wheel delivery") || row.faults.includes("zoom endpoint and pointer anchor"))
         receipt.invalid.push("Frozen paint control was not rejected despite valid trusted camera motion");
-      await client.evaluate("AtriumNavHost.redraw(true)");
+      await client.evaluate("WaffleNavHost.redraw(true)");
     }
     const bursts = Object.values(receipt.modes).flatMap(mode => mode.bursts);
     receipt.fixedRefreshQualified = bursts.length > 0 && bursts.every(row => !row.faults.length && row.refresh.matchedRequested);

@@ -7,10 +7,10 @@
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "net-intent", "altium-rules", "pcb-draw", "component-classes", "signals", "rules", "pcb-appearance", "pcb-edit", "eco", "diff"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, S = AtriumSignals, R = AtriumRules, E = AtriumECO, D = AtriumDiff;
+const A = Waffle, S = WaffleSignals, R = WaffleRules, E = WaffleECO, D = WaffleDiff;
 const clone = v => JSON.parse(JSON.stringify(v));
 function sample() {
-  const p = AtriumParts.example(), sch = p.documents.find(d => d.kind === "schematic"), pcb = p.documents.find(d => d.kind === "pcb");
+  const p = WaffleParts.example(), sch = p.documents.find(d => d.kind === "schematic"), pcb = p.documents.find(d => d.kind === "pcb");
   const label = name => sch.items.find(i => i.kind === "netlabel" && i.text === name);
   return {p, sch, pcb, label};
 }

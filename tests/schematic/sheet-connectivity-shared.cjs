@@ -3,14 +3,14 @@ const assert = require("node:assert/strict");
 for (const name of ["model","parts","spatial","sch-objects","hierarchy","multichannel","rules","project-rules","component-match",
   "component-classes","eco","erc","insights","insights-sch","nav-common","crossprobe","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 require("./sch-bench-project.js");
-const A=Atrium, U=AtriumUndoStore, H=AtriumHierarchy, X=AtriumCrossProbe, E=AtriumERC, I=AtriumInsights;
+const A=Waffle, U=WaffleUndoStore, H=WaffleHierarchy, X=WaffleCrossProbe, E=WaffleERC, I=WaffleInsights;
 let project=makeAtriumSchBenchProject({sheets:6,cells:3,channels:2}).project, revision=0, dragged=null, active=null;
 const history=[], future=[], cache=new WeakMap(), time=new Date(0);
 const definitions=p=>new Map(p.library.map(d=>[d.id,d]));
 let defs=definitions(project);
 const host={project:()=>project,doc:()=>active,defs:()=>defs,drag:()=>dragged,revision:()=>revision,
   registerAction(){},on(){},addRenderer(){}};
-globalThis.AtriumNavHost=host; X.attach(host);
+globalThis.WaffleNavHost=host; X.attach(host);
 const ids=project.documents.filter(d=>d.kind==="schematic").map(d=>d.id);
 const sheet=id=>project.documents.find(d=>d.id===id);
 function edit(fn,hint) {const mark=U.mark(project); fn(); U.checkpoint(history,future,mark); U.record(project,hint); revision++; defs=definitions(project);}
@@ -28,7 +28,7 @@ function check(label) {
   const options={direction:"pcb",scope:d.id};
   function plan(p) {
     let next=0; const id=A.id; A.id=()=>"planned-"+(++next);
-    try {return AtriumECO.plan(p,options);} finally {A.id=id;}
+    try {return WaffleECO.plan(p,options);} finally {A.id=id;}
   }
   assert.deepEqual(plan(project),plan(copy),label+" ECO");
   const hints=(p,s,defs)=>I.analyze(p,s,defs,{checks:["singlePin","floatingInput","netTypo"]}).insights.map(i=>[i.key,i.message,i.at]);
@@ -42,7 +42,7 @@ const names=X.schematicNets(s,defs);
 assert.equal(e.names,names); assert.equal(e.erc,undefined); assert.equal(e.local,undefined);
 check("initial");
 assert.equal(e.insights.conn,names,"Insights and cross-probe share the compact graph");
-assert.equal(AtriumECO.cachedLocal(project,defs)(s,()=>assert.fail("duplicate hierarchy build")),e.local);
+assert.equal(WaffleECO.cachedLocal(project,defs)(s,()=>assert.fail("duplicate hierarchy build")),e.local);
 const stableEntry=A.sheetEntry(project,stable,defs), before=JSON.stringify(project);
 let moved;
 edit(()=>{moved=A.transformPart(s,part,defs.get(part.def),{x:part.x+2.54});}, {doc:s,get items(){return moved;}});
@@ -110,5 +110,5 @@ const done=engine.update(project,current,defs,hint,checkOpts);while(!done.next()
 const freshProject=A.clone(project);
 const fresh=I.analyze(freshProject,freshProject.documents.find(d=>d.id===current.id),definitions(freshProject),checkOpts).insights;
 assert.deepEqual(engine.list(current.id).map(i=>i.key),fresh.map(i=>i.key));
-U.reset();delete globalThis.AtriumNavHost;
+U.reset();delete globalThis.WaffleNavHost;
 console.log("PASS all four consumers match fresh computations through scoped edits, library, hierarchy, previews, project replacement and history");

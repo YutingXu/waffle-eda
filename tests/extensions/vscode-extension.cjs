@@ -3,7 +3,7 @@
 // change reports under Node and JSC. Node also exercises the physical folder boundary.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-require("../../app/core/model.js"); require("../../app/library/parts.js"); require("../../app/schematic/sch-objects.js");
+require("../../app/kernel/model/model.js"); require("../../app/packages/library/parts.js"); require("../../app/packages/schematic-authoring/sch-objects.js");
 const J = require("../../integrations/vscode/lib/jsonpos.js");
 const V = require("../../integrations/vscode/lib/validate.js");
 const P = require("../../integrations/vscode/lib/problems.js");
@@ -143,9 +143,9 @@ if (process.versions.node) {
 
     // A future decoder dependency reaches another local module and data file.
     // The production packaging path must pick up every edge and archive subdirectories.
-    const dependency = path.join(scratch,"app","formats","preview-test-dependency");
+    const dependency = path.join(scratch,"app","kernel","format2","preview-test-dependency");
     fs.mkdirSync(dependency);
-    const modelSource = path.join(scratch,"app","formats","format-2-model.js"), entry = "function queryRecords() {";
+    const modelSource = path.join(scratch,"app","kernel","format2","format-2-model.js"), entry = "function queryRecords() {";
     const model = fs.readFileSync(modelSource,"utf8");
     assert.ok(model.includes(entry));
     fs.writeFileSync(modelSource,model.replace(entry,entry+'\n    if(typeof require === "function") require("./preview-test-dependency/check.js");'));
@@ -165,8 +165,8 @@ if (process.versions.node) {
     const ids = JSON.parse(execFileSync(process.execPath,["-e",probe,path.join(installed,"lib","folder.js"),query],{encoding:"utf8"}));
     assert.deepEqual(ids,["analog","control","power","monitor"],"the installed package opens Query proof with all documents in project order");
     const scripts = JSON.parse(fs.readFileSync(path.join(installed,"media","app","viewer-scripts.json"),"utf8"));
-    assert.ok(scripts.indexOf("canvas/stroke-font.js") >= 0 && scripts.indexOf("canvas/stroke-font.js") < scripts.indexOf("pcb/pcb-text.js"));
-    assert.ok(scripts.indexOf("canvas/pcb-net-labels.js") >= 0 && scripts.indexOf("canvas/pcb-net-labels.js") < scripts.indexOf("canvas/canvas.js"));
+    assert.ok(scripts.indexOf("shared/geometry-graphics/stroke-font.js") >= 0 && scripts.indexOf("shared/geometry-graphics/stroke-font.js") < scripts.indexOf("packages/pcb-editing/pcb-text.js"));
+    assert.ok(scripts.indexOf("shell/canvas-host/pcb-net-labels.js") >= 0 && scripts.indexOf("shell/canvas-host/pcb-net-labels.js") < scripts.indexOf("shell/canvas-host/canvas.js"));
     script("bundle-viewer.py","--check");
     fs.writeFileSync(data,JSON.stringify({token:"changed"}));
     assert.throws(()=>script("bundle-viewer.py","--check"),error=>/preview-test-dependency[/\\]value\.json/.test(error.stderr));
@@ -210,7 +210,7 @@ if (process.versions.node) {
   assert.equal(rs.documents.find(x => x.status === "removed").parts.removed.length, 7);
   // Waivers (waivers.js loads with the engine): their own section, not a raw "drcWaivers" field.
   const wa = board(), wb = board(), wpcb = wb.documents.find(x => x.kind === "pcb"), track = wpcb.items.find(i => i.kind === "track");
-  wpcb.drcWaivers = [{id: "w1", type: "width", rule: "Width", objects: [track.id], geometry: {[track.id]: globalThis.AtriumWaivers.signature(track)}, note: "fab ok", created: "2026-11-20T00:00:00Z",
+  wpcb.drcWaivers = [{id: "w1", type: "width", rule: "Width", objects: [track.id], geometry: {[track.id]: globalThis.WaffleWaivers.signature(track)}, note: "fab ok", created: "2026-11-20T00:00:00Z",
     title: "Track", key: "layout.width:x", check: "layout.width", holds: "while-not-worse"}];
   const ws = D.summarize(wa, wb);
   assert.equal(ws.identical, false); assert.deepEqual(ws.totals.waivers, {added: 1, removed: 0, changed: 0, stale: 0}); assert.deepEqual(ws.projectFields, []);

@@ -1,11 +1,11 @@
 "use strict";
-// Signals (app/core/signals.js): series parts, spanning, stages, paths, tags,
+// Signals (app/kernel/model/signals.js): series parts, spanning, stages, paths, tags,
 // class keys and xSignals as signals and tags (applyClasses, fromLegacy), adoption and class edits.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/checks/rules.js");
-require("../../app/core/signals.js");
-const S = AtriumSignals;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/kernel/model/signals.js");
+const S = WaffleSignals;
 let uid = 0;
 const part = (ref, pinNets, extra = {}) => ({id: "p-" + ref, kind: "part", ref, def: "d", value: "", x: 0, y: 0, pinNets, ...extra});
 const board = (items, extra = {}) => ({id: "b" + (++uid), kind: "pcb", name: "Board", items, ...extra});
@@ -26,6 +26,30 @@ const replace = p => { p.signals = JSON.parse(JSON.stringify(p.signals)); };
   assert.deepEqual(S.series(cmc), [["1", "4"], ["2", "3"]], "SeriesPins parameter");
   assert.deepEqual(S.series(cmc, null, {series: {"p-L3": false}}), [], "store override: never series");
   assert.deepEqual(S.series(part("FL1", {1: "A", 2: "B", 3: "C", 4: "D"}), {parameters: {SeriesPins: "1:2 3:4"}}), [["1", "2"], ["3", "4"]], "library parameter");
+  // Multi-pad resistor networks vs two-pad RN/RP parts and extra thermal/exposed/mounting pads.
+  const rn8 = {footprint: {pads: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n)}))}};
+  const rn8Mech = {footprint: {pads: [...rn8.footprint.pads, {number: ""}, {number: "MP1"}, {number: "EP"}, {number: "9", holeOnly: true}, {number: "10", drill: 1, plated: false}]}};
+  const rn8Thermal9 = {footprint: {pads: [...rn8.footprint.pads, {number: "9", thermal: true}]}};
+  const rn8Exposed9 = {footprint: {pads: [...rn8.footprint.pads, {number: "9", role: "exposed"}]}};
+  const rn2 = {footprint: {pads: [{number: "1"}, {number: "2"}]}};
+  const jp3 = {footprint: {pads: [{number: "1"}, {number: "2"}, {number: "3"}]}};
+  const r2Mech = {footprint: {pads: [{number: "1"}, {number: "2"}, {number: "MP1"}, {number: ""}]}};
+  const cmc4 = {footprint: {pads: [1, 2, 3, 4].map(n => ({number: String(n)}))}};
+  assert.deepEqual(S.series(part("RN2", {1: "A", 2: "B"})), [["1", "2"]], "two-pin RN without multi-pad def crosses as two-pin part");
+  assert.deepEqual(S.series(part("RP1", {1: "A", 2: "B"}), rn2), [["1", "2"]], "two-pad RP rheostat crosses as two-pin part");
+  assert.deepEqual(S.series(part("RN2", {1: "A", 2: "B"}), rn8), [], "sparse 2-pin RN with 8-pad def does not short 1-2");
+  // Partially-wired 4-of-8 RN uses true package N from footprint pads (ignoring mechanical/thermal/exposed pads).
+  assert.deepEqual(S.series(part("RN3", {1: "A", 2: "B", 3: "C", 4: "D"}), rn8), [], "4-of-8 RN on one side does not pair 1-4");
+  assert.deepEqual(S.series(part("RN4", {2: "A", 3: "B", 6: "C", 7: "D"}), rn8Mech), [["2", "7"], ["3", "6"]], "partially-wired 4-of-8 RN with extra thermal/mechanical pads");
+  assert.deepEqual(S.series(part("RN5", {1: "A", 2: "B", 7: "C", 8: "D"}), rn8Thermal9), [["1", "8"], ["2", "7"]], "exposed thermal pad numbered N+1 does not make N odd");
+  assert.deepEqual(S.series(part("RN6", {1: "A", 2: "B", 7: "C", 8: "D"}), rn8Exposed9), [["1", "8"], ["2", "7"]], "exposed role pad numbered N+1 does not make N odd");
+  assert.deepEqual(S.series(part("R10", {1: "A", 2: "B"}), r2Mech), [["1", "2"]], "2-pin resistor with mechanical/unnumbered pads still crosses");
+  assert.deepEqual(S.series(part("JP1", {1: "A", 2: "B"}), jp3), [["1", "2"]], "3-pad solder jumper wired 1-2 crosses by connected pin count");
+  assert.deepEqual(S.series(part("R11", {1: "A", 2: "B"}), jp3), [["1", "2"]], "resistor with unconnected mounting pad 3 crosses");
+  // Four-pad choke with four connected pins requires SeriesPins or store.series.
+  assert.deepEqual(S.series(part("L4", {1: "A", 2: "B", 3: "C", 4: "D"}), cmc4), [], "4-pad choke with 4 connected pins requires SeriesPins");
+  assert.deepEqual(S.series(part("L4", {1: "A", 2: "B", 3: "C", 4: "D"}, {parameters: {SeriesPins: "1-2,3-4"}}), cmc4), [["1", "2"], ["3", "4"]], "SeriesPins pairs 4-pad choke");
+  assert.deepEqual(S.series(part("L4", {1: "A", 2: "B", 3: "C", 4: "D"}), cmc4, {series: {"p-L4": [["1", "2"]]}}), [["1", "2"]], "store.series pairs 4-pad choke");
 }
 
 // ---------------------------------------------------------------- an AC-coupled PCIe lane
@@ -112,6 +136,40 @@ const diff = (extra = {}) => ({id: "s-1", name: "PCIE_TX0", kind: "diff", legs: 
   const M = S.model(p, b, {revision: 4});
   assert.deepEqual(M.signals[0].legs[0].nets, ["USB_DP", "USB_C_DP"]);
   assert.deepEqual(M.signals[0].legs[1].nets, ["USB_DN"]);
+}
+{
+  // s.through respects multi-pad RN, SeriesPins, store.series, and 4-connected-pin chokes,
+  // while honouring explicit through on a part with exactly two connected pins (even with extra unconnected pads).
+  const rn8 = {id: "rn8", footprint: {pads: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n)}))}};
+  const cmc4 = {id: "cmc4", footprint: {pads: [1, 2, 3, 4].map(n => ({number: String(n)}))}};
+  const k3 = {id: "k3", footprint: {pads: [{number: "1"}, {number: "2"}, {number: "3"}]}};
+  const defs = new Map([["rn8", rn8], ["cmc4", cmc4], ["k3", k3]]);
+  const b = board([
+    ic("U1", ["S_RN", "S_SP", "S_OV", "S_4P", "S_JP", "x1", "x2", "x3"]),
+    part("RN1", {1: "S_RN", 2: "T_RN"}, {def: "rn8"}),
+    part("L1", {1: "S_SP", 2: "T_SP"}, {def: "cmc4", parameters: {SeriesPins: "3-4"}}),
+    part("L2", {1: "S_OV", 2: "T_OV"}, {def: "cmc4"}),
+    part("L3", {1: "S_4P", 2: "T_4P", 3: "X3", 4: "X4"}, {def: "cmc4"}),
+    part("K1", {1: "S_JP", 2: "T_JP"}, {def: "k3"}),
+    ic("U2", ["T_RN", "T_SP", "T_OV", "T_4P", "T_JP", "y1", "y2", "y3"]),
+  ]), p = project(b);
+  p.signals = {
+    version: 1,
+    series: {"p-L2": [["3", "4"]]},
+    signals: [
+      {id: "s1", name: "S1", kind: "single", legs: [{nets: ["S_RN"]}], through: ["p-RN1"]},
+      {id: "s2", name: "S2", kind: "single", legs: [{nets: ["S_SP"]}], through: ["p-L1"]},
+      {id: "s3", name: "S3", kind: "single", legs: [{nets: ["S_OV"]}], through: ["p-L2"]},
+      {id: "s4", name: "S4", kind: "single", legs: [{nets: ["S_4P"]}], through: ["p-L3"]},
+      {id: "s5", name: "S5", kind: "single", legs: [{nets: ["S_JP"]}], through: ["p-K1"]},
+    ],
+  };
+  const M = S.model(p, b, {defs});
+  assert.deepEqual(M.signals[0].legs[0].nets, ["S_RN"], "through does not short sparse 8-pad RN");
+  assert.deepEqual(M.signals[1].legs[0].nets, ["S_SP"], "through does not short SeriesPins part");
+  assert.deepEqual(M.signals[2].legs[0].nets, ["S_OV"], "through does not short store.series pair-array part");
+  assert.deepEqual(M.signals[3].legs[0].nets, ["S_4P"], "through does not short 4-connected-pin choke");
+  assert.deepEqual(M.signals[4].legs[0].nets, ["S_JP", "T_JP"], "explicit through crosses 3-pad part with 2 connected pins");
 }
 {
   // Bus: member signals inherit the bus tags; the bus name selects every member net.
@@ -201,10 +259,10 @@ const xsBoard = () => board(classBoard().items);
   assert.equal(S.effective(p), p.signals, "the store is used as is");
   // A signals edit: tag DQ1 and give USB a series exclusion; the rules see it at once.
   S.edit(p, st => { st.signals.find(s => s.name === "USB").exclude = ["p-C1"]; st.tags.push({name: "Debug"}); (st.nets.DQ1 ||= {tags: []}).tags.push("Debug"); });
-  assert.deepEqual(AtriumRules.effective(b, p).netClasses.Debug, ["DQ1"]);
-  AtriumRules.validate(AtriumRules.effective(b, p));
+  assert.deepEqual(WaffleRules.effective(b, p).netClasses.Debug, ["DQ1"]);
+  WaffleRules.validate(WaffleRules.effective(b, p));
   // A class edit: a net added to HS, the CLK pair dropped.
-  const cur = AtriumRules.effective(b, p), ids = p.signals.signals.find(s => s.name === "USB").id;
+  const cur = WaffleRules.effective(b, p), ids = p.signals.signals.find(s => s.name === "USB").id;
   S.applyClasses(p, b, {netClasses: {...cur.netClasses, HS: [...cur.netClasses.HS, "DQ1"]}, diffPairs: cur.diffPairs.filter(x => x.name !== "CLK"), diffPairClasses: {...cur.diffPairClasses, HS: ["USB"]}});
   const L = S.model(p, b).legacy();
   assert.deepEqual(L.netClasses.HS, ["CLK_N", "CLK_P", "DQ1", "USB_N", "USB_P"]);
@@ -225,10 +283,10 @@ const xsBoard = () => board(classBoard().items);
   // Topology changes the span between edits: the classes the rules read follow at once.
   const b = lane(), p = project(b);
   S.edit(p, st => { st.signals.push(diff({tags: ["PCIe"]})); });
-  assert.deepEqual(AtriumRules.effective(b, p).netClasses.PCIe, ["TX_N", "TX_N_C", "TX_P", "TX_P_C"]);
+  assert.deepEqual(WaffleRules.effective(b, p).netClasses.PCIe, ["TX_N", "TX_N_C", "TX_P", "TX_P_C"]);
   b.items = [...b.items, part("R5", {1: "TX_P_C", 2: "TX_P_J"}), part("R6", {1: "TX_N_C", 2: "TX_N_J"})];
-  assert.deepEqual(AtriumRules.effective(b, p).netClasses.PCIe, ["TX_N", "TX_N_C", "TX_N_J", "TX_P", "TX_P_C", "TX_P_J"]);
-  assert.deepEqual(AtriumRules.effective(b, p).diffPairs.map(x => x.name), ["PCIE_TX0", "PCIE_TX0.1", "PCIE_TX0.2"]);
+  assert.deepEqual(WaffleRules.effective(b, p).netClasses.PCIe, ["TX_N", "TX_N_C", "TX_N_J", "TX_P", "TX_P_C", "TX_P_J"]);
+  assert.deepEqual(WaffleRules.effective(b, p).diffPairs.map(x => x.name), ["PCIE_TX0", "PCIE_TX0.1", "PCIE_TX0.2"]);
 }
 {
   // Renames.
@@ -258,5 +316,17 @@ const xsBoard = () => board(classBoard().items);
   assert.deepEqual(S.model(p, b1).legacy().netClasses, {X: ["A"]});
   assert.deepEqual(S.model(p, b2).legacy().netClasses, {X: ["C"]});
   assert.equal(b1.rules, undefined); assert.equal(b2.rules, undefined);
+}
+{
+  // Non-signal pads (shield/mounting/thermal/via), symbol.pins fallback, empty-net pinNets keys, and 3-pin RN guard.
+  const rn2Shield = {id: "rn2s", footprint: {pads: [{number: "1"}, {number: "2"}, {number: "MP1"}, {number: "3", kind: "via"}, {number: "E-PAD"}]}};
+  assert.deepEqual(S.series({id: "p1", ref: "RN1", pinNets: {"1": "A", "2": "B", "MP1": "GND"}}, rn2Shield), [["1", "2"]], "2-pin RN ignores grounded shield pad");
+  assert.deepEqual(S.series({id: "p2", ref: "RN1", pinNets: {"1": "A", "MP1": "B"}}, rn2Shield), [], "2-pin RN never pairs a signal pin with a mounting pad");
+  assert.deepEqual(S.series({id: "p3", ref: "L1", pinNets: {"1": "A", "2": "B", "E-PAD": "GND"}}, rn2Shield), [["1", "2"]], "SERIES2 inductor ignores exposed thermal pad");
+  assert.deepEqual(S.series({id: "p4", ref: "RN2", pinNets: {"1": "A", "2": "B", "3": ""}}, null), [], "empty-net pinNets key preserves 3-pin odd RN count when def is absent");
+  const symOnlyRn = {id: "symrn8", symbol: {pins: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n), name: String(n)}))}};
+  assert.deepEqual(S.series({id: "p5", ref: "RN3", pinNets: {"2": "A2", "7": "B2"}}, symOnlyRn), [["2", "7"]], "falls back to def.symbol.pins when footprint.pads is absent");
+  const sot23Rn = {id: "rn3", footprint: {pads: [{number: "1"}, {number: "2"}, {number: "3"}]}};
+  assert.deepEqual(S.seriesPairs({id: "p6", ref: "RN4", pinNets: {"1": "A", "2": "B"}}, sot23Rn, null, {through: true}), [], "through:true does not bypass odd 3-pin RN guard");
 }
 console.log("signals ok");

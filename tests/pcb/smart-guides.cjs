@@ -3,10 +3,10 @@
 // Node:  node tests/pcb/smart-guides.cjs [--bench]
 // JSC:   jsc shim.js -- tests/pcb/smart-guides.cjs [--bench]
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/pcb/smart-guides.js");
-const G = globalThis.AtriumGuides, A = globalThis.Atrium;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/pcb-editing/smart-guides.js");
+const G = globalThis.WaffleGuides, A = globalThis.Waffle;
 const now = () => globalThis.performance.now();
 const close = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= (eps ?? 1e-9), (msg || "") + " " + a + " vs " + b);
 let passed = 0;
@@ -15,7 +15,7 @@ const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 // The starter library has courtyards (so the sample passes DRC). These cases were written for the
 // pads-and-body boxes, so they use the parts without their courtyard outlines.
 const bare = d => { const c = JSON.parse(JSON.stringify(d)); if (c.footprint) { delete c.footprint.courtyard; c.footprint.shapes = (c.footprint.shapes || []).filter(s => s.style !== "courtyard"); } return c; };
-const defs = new Map(AtriumParts.catalogue.map(d => [d.id, bare(d)]));
+const defs = new Map(WaffleParts.catalogue.map(d => [d.id, bare(d)]));
 let n = 0;
 const part = (def, x, y, angle = 0, extra = {}) => ({id: "p" + (++n), kind: "part", def, ref: "X" + n, value: "", x, y, angle, pinNets: {}, ...extra});
 const board = (items, outline = []) => ({kind: "pcb", grid: .25, items, outline});

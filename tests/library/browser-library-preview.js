@@ -9,15 +9,15 @@ module.exports = async function libraryPreview(browser) {
     await page.setContent('<main id="properties"></main><dialog><input id="library-search"><div id="library-list"></div></dialog>' +
       '<style>#library-list,.lib-list{max-height:400px;overflow:auto}.cat-pv-pics canvas{width:90px;height:58px}</style>');
     for (const file of [
-      "core/uuid-v7.js", "core/model.js", "library/parts.js", "library/component-families.js", "library/library-pairing.js", "pcb/pcb-appearance.js",
-      "canvas/canvas.js", "library/catalogue.js", "editor/keymap.js", "ui/dialog.js", "ui/kit.js", "editor/nav-common.js", "history/undo-store.js",
-      "library/library-ui.js", "library/library-panel.js",
+      "shared/encoding-crypto/uuid-v7.js", "kernel/model/model.js", "packages/library/parts.js", "packages/library/component-families.js", "packages/library/library-pairing.js", "packages/pcb-editing/pcb-appearance.js",
+      "shell/canvas-host/canvas.js", "packages/library/catalogue.js", "shell/commands-keymap/keymap.js", "shell/ui/dialog.js", "shell/ui/kit.js", "shell/workbench/nav-common.js", "kernel/transactions/undo-store.js",
+      "packages/library/library-ui.js", "packages/library/library-panel.js",
     ]) {
       await page.addScriptTag({path: path.join(__dirname, "../../app", file)});
     }
     await page.evaluate(() => {
-      const A = Atrium, C = AtriumCatalogue, F = AtriumComponentFamilies, U = AtriumUndoStore;
-      const original = A.project("First", []), template = AtriumParts.catalogue.find(d => d.id === "std-r");
+      const A = Waffle, C = WaffleCatalogue, F = WaffleComponentFamilies, U = WaffleUndoStore;
+      const original = A.project("First", []), template = WaffleParts.catalogue.find(d => d.id === "std-r");
       for (let f = 0; f < 3; f++) {
         const members = [];
         for (let n = 0; n < 12; n++) for (let k = 0; k < 2; k++) {
@@ -30,16 +30,16 @@ module.exports = async function libraryPreview(browser) {
       }
       let project = original, revision = 0;
       const H = [], future = [], signals = new Map();
-      globalThis.AtriumNavHost = {on(type, fn) { signals.set(type, fn); return () => signals.delete(type); }};
+      globalThis.WaffleNavHost = {on(type, fn) { signals.set(type, fn); return () => signals.delete(type); }};
       const ctx = {currentProject: () => project, documentKind: () => "schematic", revision: () => revision, selection: () => [],
         edit(fn) { const mark = U.mark(project, {}); fn(); U.checkpoint(H, future, mark); U.touch(project); revision++; signals.get("change")?.(); }};
-      const real = AtriumCanvas.preview, calls = [], frame = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
+      const real = WaffleCanvas.preview, calls = [], frame = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
       const held = new Map();
       let holding = false, serial = -1, cancelled = 0;
       window.requestAnimationFrame = fn => { if (!holding) return frame(fn); const id = serial--; held.set(id, fn); return id; };
       window.cancelAnimationFrame = id => { if (held.delete(id)) cancelled++; else cancel(id); };
-      AtriumCanvas.preview = (c, d, k) => { calls.push([d.id, k]); return real(c, d, k); };
-      const panel = AtriumLibrary.togglePanel(ctx, true), dialog = document.querySelector("dialog"), list = document.querySelector("#library-list");
+      WaffleCanvas.preview = (c, d, k) => { calls.push([d.id, k]); return real(c, d, k); };
+      const panel = WaffleLibrary.togglePanel(ctx, true), dialog = document.querySelector("dialog"), list = document.querySelector("#library-list");
       const wait = () => new Promise(r => frame(() => frame(r)));
       const choice = (host, id) => host.querySelector('[data-def="' + id + '"]');
       const probe = {
@@ -65,7 +65,7 @@ module.exports = async function libraryPreview(browser) {
           });
         },
         hideDock() { panel.node.querySelector(".lib-panel-close").click(); },
-        showDock() { AtriumLibrary.togglePanel(ctx, true); },
+        showDock() { WaffleLibrary.togglePanel(ctx, true); },
         changeWidth(id, w) { ctx.edit(() => { project.library.find(d => d.id === id).footprint.pads[0].w = w; }); },
         undo() { U.jump(H, future, U.mark(project, {}), -1); U.touch(project); revision++; signals.get("change")?.(); },
         newProject() {

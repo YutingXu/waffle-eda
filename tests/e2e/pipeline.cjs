@@ -14,6 +14,7 @@
 // The caller loads the app modules (modules.cjs) before requiring this file.
 
 const C = require("../formats/gerber-compare.cjs");
+const GerberCheck = require("../formats/gerber-check.cjs");
 const Films = require("../altium-fidelity/films.cjs");
 const AltiumOracle = require("./altium-oracle.cjs");
 const KicadOracle = require("./kicad-oracle.cjs");
@@ -77,7 +78,7 @@ function defsOf(model) { return new Map(model.library.map(d => [d.id, d])); }
 
 // Placed copper from the Waffle model, in the Waffle frame (mm, Y down).
 function waffleCopper(model) {
-  const A = Atrium, board = boardOf(model), defs = defsOf(model);
+  const A = Waffle, board = boardOf(model), defs = defsOf(model);
   const rows = {tracks:[], arcs:[], pads:[], vias:[], slots:[]}, parts = [];
   function path(layer, item, place, net, ref) {
     const arc = item.arc || A.pathArc?.(item);
@@ -123,7 +124,7 @@ function waffleCopper(model) {
       const def = defs.get(item.def);
       parts.push({ref:item.ref, x:item.x, y:item.y, angle:item.angle || 0, side:item.layer === "Bottom" ? "bottom" : "top"});
       for (const s of def?.footprint?.shapes || []) {
-        const l = neutralLayer(AtriumPCBAppearance.shapeLayer(item, s));
+        const l = neutralLayer(WafflePCBAppearance.shapeLayer(item, s));
         if (COPPER(l) && !s.fill && !s.closed && !s.keepout && (s.kind === "path" || s.kind === "track" || s.points || s.arc))
           path(l, s, q => A.world(q, item), "", item.ref);
       }
@@ -131,7 +132,7 @@ function waffleCopper(model) {
         // A footprint-owned via (Altium: a via whose component is set) is a via, not a pad.
         if (p.kind === "via") { via(p, p.at, p.net); continue; }
         const angle = (item.mirror ? -(p.angle || 0) : (p.angle || 0)) + (item.angle || 0);
-        pad(p, p.at, angle, neutralLayer(AtriumPCBAppearance.padLayer(item, p)), item.ref + "." + p.number, item.mirror);
+        pad(p, p.at, angle, neutralLayer(WafflePCBAppearance.padLayer(item, p)), item.ref + "." + p.number, item.mirror);
       }
     }
   }
@@ -143,7 +144,7 @@ function waffleBoardNets(model) {
   const board = boardOf(model), defs = defsOf(model), groups = new Map();
   for (const item of board.items) {
     if (item.kind !== "part") continue;
-    for (const p of Atrium.pins(item, defs.get(item.def), "pcb")) {
+    for (const p of Waffle.pins(item, defs.get(item.def), "pcb")) {
       if (p.kind === "via") continue;  // footprint-owned vias are not pins
       const net = item.pinNets?.[p.number] ?? p.net ?? "";
       if (!net) continue;
@@ -254,7 +255,10 @@ function primitiveChecks(source, actual, label) {
     for (const r of extra) inc(byCat, "extra " + r.cat);
     let nets = 0;
     const netDetail = [];
-    for (const [s, w] of pairs) if (s.net && w.net !== undefined && w.net !== "" && s.net !== w.net) { nets++; netDetail.push(describe(s) + " net " + s.net + " -> " + w.net); }
+    for (const [s, w] of pairs) {
+      const sn = s.net || "", wn = w.net || "";
+      if (sn !== wn) { nets++; netDetail.push(describe(s) + " net " + (sn || "(none)") + " -> " + (wn || "(none)")); }
+    }
     out.push(check("model." + kind, !missing.length && !extra.length && !nets,
       {source:source.rows[kind].length, waffle:actual.rows[kind].length, matched:pairs.length, approximated:(approximated[kind] || []).length,
         missing:missing.length, extra:extra.length, netMismatch:nets, byCategory:byCat},
@@ -347,12 +351,12 @@ function sourceChecks(source, model, label, out = []) {
 
 // ------------------------------------------------------------------ outputs
 function generate(model, fixture, layers) {
-  const F = AtriumFabOutputs, board = boardOf(model);
+  const F = WaffleFabOutputs, board = boardOf(model);
   const fab = F.build(model, board.id, {date:DATE, origin:fixture.origin || "auto", layers, pnp:true, drillDrawing:false,
     ...(fixture.drillOrigin && F.drillOriginFor ? {drillOrigin:fixture.drillOrigin} : {})});
-  const bom = AtriumBOM.report(model, {titleBlock:false, columns:["designator", "quantity"], now:DATE.toISOString()});
-  const netlist = AtriumNetlist.protel(AtriumNetlist.extract(model, {source:"pcb", board:board.id}), {name:model.name, date:DATE.toISOString()});
-  return {fab, bom, bomCsv:AtriumBOM.csv(bom), netlist};
+  const bom = WaffleBOM.report(model, {titleBlock:false, columns:["designator", "quantity", "mpn"], now:DATE.toISOString()});
+  const netlist = WaffleNetlist.protel(WaffleNetlist.extract(model, {source:"pcb", board:board.id}), {name:model.name, date:DATE.toISOString()});
+  return {fab, bom, bomCsv:WaffleBOM.csv(bom), netlist};
 }
 const ext = name => (/\.([^.]+)$/.exec(name)?.[1] || "").toUpperCase();
 // Dates and times are the only legitimate difference between two runs.
@@ -366,23 +370,38 @@ function outputDigest(gen) {
   return out;
 }
 
-// Protel netlist: "(" NET "REF-PIN"... ")" blocks.
-function protelGroups(text) {
-  const groups = new Map();
-  for (const block of text.split(/\(\s*\r?\n/).slice(1)) {
-    const lines = block.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const end = lines.indexOf(")");
-    const body = end < 0 ? lines : lines.slice(0, end);
-    if (!body.length || body[0].startsWith("[")) continue;
-    const [net, ...nodes] = body;
-    groups.set(net, new Set(nodes.map(n => { const i = n.lastIndexOf("-"); return n.slice(0, i) + "." + n.slice(i + 1); })));
+// Protel netlist: "[" DESIGNATOR ... "]" parts and "(" NET "REF-PIN"... ")" net blocks.
+function protelGroups(text, knownRefs) {
+  const refs = new Set(knownRefs || []), groups = new Map();
+  const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] === "[") {
+      if (i + 1 < lines.length && lines[i + 1] !== "]") refs.add(lines[i + 1]);
+      while (i + 1 < lines.length && lines[i] !== "]") i++;
+    } else if (lines[i] === "(") {
+      const net = lines[++i];
+      if (!net || net === ")") continue;
+      const raw = [];
+      while (i + 1 < lines.length && lines[i + 1] !== ")") raw.push(lines[++i]);
+      if (lines[i + 1] === ")") i++;
+      groups.set(net, raw);
+    }
   }
+  const sortedRefs = [...refs].sort((a, b) => b.length - a.length);
+  const splitNode = n => {
+    for (const r of sortedRefs) if (n.startsWith(r + "-")) return r + "." + n.slice(r.length + 1);
+    let i = n.lastIndexOf("-");
+    if (i <= 0) return n;
+    while (i > 1 && n[i - 1] === "-") i--;
+    return n.slice(0, i) + "." + n.slice(i + 1);
+  };
+  for (const [net, raw] of groups) groups.set(net, new Set(raw.map(splitNode)));
   return groups;
 }
 
 // Shipped plot comparison: per-layer XOR area on the shipped protocol's grid.
 function plotChecks(gen, references, fixture) {
-  const F = AtriumFabOutputs, fab = gen.fab;
+  const F = WaffleFabOutputs, fab = gen.fab;
   const legacy = F.originFor(fab.model, {...fab.options, origin:fixture.origin === "auto" ? "outline" : fixture.origin});
   const actual = F.originFor(fab.model, fab.options);
   const offset = Films.referenceOffset(fixture.plotOffsetMm, legacy, actual);
@@ -408,7 +427,7 @@ function plotChecks(gen, references, fixture) {
 
 function drillCheck(gen, referenceTexts, fixture) {
   if (!referenceTexts.length) return check("drill", true, {reason:"no shipped NC drill"}, [], false);
-  const F = AtriumFabOutputs, fab = gen.fab;
+  const F = WaffleFabOutputs, fab = gen.fab;
   const parse = texts => texts.reduce((all, t) => { const p = C.parseExcellon(t); for (const k of ["hits", "slots", "warnings"]) all[k].push(...p[k]); return all; }, {hits:[], slots:[], warnings:[]});
   const out = parse(fab.files.filter(f => f.kind === "drill").map(f => f.content)), ref = parse(referenceTexts);
   const legacy = F.originFor(fab.model, {...fab.options, origin:fixture.origin === "auto" ? "outline" : fixture.origin});
@@ -449,10 +468,16 @@ function pnpCheck(gen, referenceText) {
   const file = gen.fab.files.find(f => f.kind === "pnp");
   const ref = placementTable(referenceText), out = new Map(placementTable(file.content).map(r => [r.ref, r]));
   const pairs = ref.filter(r => out.has(r.ref)).map(r => [r, out.get(r.ref)]);
+  const finite = (r, o) => [r.x, r.y, r.rot, o.x, o.y, o.rot].every(Number.isFinite);
+  const validPairs = pairs.filter(([r, o]) => finite(r, o));
   const median = xs => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
-  const dx = median(pairs.map(([r, o]) => r.x - o.x)), dy = median(pairs.map(([r, o]) => r.y - o.y));
+  const dx = median(validPairs.map(([r, o]) => r.x - o.x)), dy = median(validPairs.map(([r, o]) => r.y - o.y));
   const bad = [];
   for (const [r, o] of pairs) {
+    if (!finite(r, o)) {
+      bad.push(r.ref + " non-finite PnP value (ref=" + r.x + "," + r.y + "," + r.rot + " out=" + o.x + "," + o.y + "," + o.rot + ")");
+      continue;
+    }
     const d = Math.hypot(o.x + dx - r.x, o.y + dy - r.y), rot = Math.abs(mod(o.rot - r.rot + 180, 360) - 180);
     if (d > TOL.placeMm || rot > TOL.rotDeg || o.side !== r.side) bad.push(r.ref + " " + round(d, 3) + " mm " + round(rot, 2) + " deg " + r.side + "/" + o.side);
   }
@@ -462,7 +487,7 @@ function pnpCheck(gen, referenceText) {
     [...bad, ...missing.map(r => "missing " + r), ...extra.map(r => "extra " + r)]);
 }
 
-// BOM: every designator the shipped BOM lists, and nothing else.
+// BOM: every populated designator the shipped BOM lists, its quantity, and MPN where present.
 function expandRefs(text) {
   const out = [];
   for (const part of String(text).split(/\s*[,;]\s*|\s+/)) {
@@ -472,24 +497,119 @@ function expandRefs(text) {
   }
   return out;
 }
+// Shipped BOM headers vary by tool and template ("Qty.", "Quantity", "Manufacturer Part Number 1",
+// "Manufacturer_Part_Number", "MPN"): compare them lower-cased, with punctuation, underscores and
+// runs of whitespace folded to one space and a trailing index ("... 1") dropped.
+function bomHeader(cell) {
+  return String(cell ?? "").toLowerCase().replace(/[\s_.,:;#/\\()[\]-]+/g, " ").trim().replace(/\s+\d+$/, "");
+}
+const BOM_QTY = new Set(["qty", "quantity", "qnty", "count"]);
+const BOM_MPN = new Set(["mpn", "manufacturer part number", "manufacturer part no", "manufacturer part", "manufacturer pn",
+  "mfr part number", "mfr part no", "mfr part", "mfr pn", "mfg part number", "mfg part no", "mfg part", "mfg pn"]);
+const BOM_DNP = new Set(["dnp", "dni", "dnf", "do not populate", "do not fit", "fitted", "populate", "populated"]);
 function bomCheck(gen, referenceRows) {
   if (!referenceRows) return check("bom", true, {reason:"no shipped BOM"}, [], false);
   const head = referenceRows.findIndex(r => r.some(c => /designator|reference/i.test(c)));
   const col = referenceRows[head]?.findIndex(c => /designator|reference/i.test(c));
   if (head < 0 || col < 0) return check("bom", false, {reason:"the shipped BOM has no designator column"}, [], false);
-  const want = new Set(referenceRows.slice(head + 1).flatMap(r => expandRefs(r[col] || "")));
+  const header = referenceRows[head].map(bomHeader);
+  const qtyCol = header.findIndex(c => BOM_QTY.has(c));
+  const mpnCol = header.findIndex(c => BOM_MPN.has(c));
+  const dnpCol = header.findIndex(c => BOM_DNP.has(c));
+  const dnpHeaderNeg = dnpCol >= 0 && /^(fitted|populate|populated)$/.test(header[dnpCol]);
+  const isUnpopulated = (cell, qty) => {
+    if (qty === 0) return true;
+    if (dnpCol < 0) return false;
+    const v = String(cell ?? "").trim().toLowerCase();
+    if (!v) return false;
+    return dnpHeaderNeg ? /^(0|n|no|false|f|dnp|dni|dnf|not\s*fitted)$/.test(v)
+      : /^(1|y|yes|true|t|x|dnp|dni|dnf|do\s*not\s*(?:populate|fit))$/.test(v);
+  };
+  const normMpn = s => {
+    const t = String(s ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+    return /^(|-|N\/A|NA|NONE|\[NOPARAM\])$/.test(t) ? "" : t;
+  };
+  const want = new Set(), wantQty = new Map(), wantMpn = new Map(), qtyErrors = [];
+  let refTotalQty = 0;
+  for (const r of referenceRows.slice(head + 1)) {
+    const refs = expandRefs(r[col] || "");
+    if (!refs.length) continue;
+    const rawQty = qtyCol >= 0 ? String(r[qtyCol] ?? "").trim() : "";
+    const hasNumericQty = qtyCol >= 0 && /^\d+$/.test(rawQty);
+    const statedQty = hasNumericQty ? +rawQty : refs.length;
+    if (isUnpopulated(dnpCol >= 0 ? r[dnpCol] : "", hasNumericQty ? +rawQty : null)) continue;
+    if (qtyCol >= 0 && rawQty !== "" && !hasNumericQty) {
+      if (/^(dnp|dni|dnf|no\s*pop|not\s*fitted|do\s*not\s*(?:populate|fit))$/i.test(rawQty)) continue;
+      qtyErrors.push(refs.join(",") + ": invalid shipped BOM quantity " + JSON.stringify(rawQty));
+    } else if (hasNumericQty && statedQty !== refs.length) {
+      qtyErrors.push(refs.join(",") + ": shipped BOM row quantity " + statedQty + " != " + refs.length + " designators");
+    }
+    refTotalQty += statedQty;
+    const perRefQty = statedQty / refs.length;
+    const mpn = mpnCol >= 0 ? normMpn(r[mpnCol]) : "";
+    for (const d of refs) {
+      want.add(d);
+      wantQty.set(d, (wantQty.get(d) || 0) + perRefQty);
+      if (mpn && !wantMpn.has(d)) wantMpn.set(d, mpn);
+    }
+  }
   const col2 = gen.bom.columns.findIndex(c => c.key === "designator");
-  const have = new Set(gen.bom.rows.flatMap(r => expandRefs(r[col2] || "")));
+  const qtyCol2 = gen.bom.columns.findIndex(c => c.key === "quantity");
+  const mpnCol2 = gen.bom.columns.findIndex(c => c.key === "mpn");
+  if (col2 < 0) return check("bom", false, {reason:"the generated BOM has no designator column"}, ["generated BOM is missing the designator column"]);
+  if (qtyCol2 < 0) qtyErrors.push("generated BOM is missing the quantity column");
+  const have = new Set(), haveQty = new Map(), haveMpn = new Map();
+  let genTotalQty = 0;
+  for (const r of gen.bom.rows) {
+    const refs = expandRefs(r[col2] || "");
+    if (!refs.length) continue;
+    const rowQty = qtyCol2 >= 0 && Number.isFinite(+r[qtyCol2]) ? +r[qtyCol2] : refs.length;
+    if (qtyCol2 >= 0 && rowQty !== refs.length)
+      qtyErrors.push(refs.join(",") + ": generated BOM row quantity " + rowQty + " != " + refs.length + " designators");
+    genTotalQty += rowQty;
+    const perRefQty = rowQty / refs.length;
+    const mpn = mpnCol2 >= 0 ? normMpn(r[mpnCol2]) : "";
+    for (const d of refs) {
+      have.add(d);
+      haveQty.set(d, (haveQty.get(d) || 0) + perRefQty);
+      if (mpn) haveMpn.set(d, mpn);
+    }
+  }
   const missing = [...want].filter(r => !have.has(r)), extra = [...have].filter(r => !want.has(r));
-  return check("bom", !missing.length && !extra.length, {reference:want.size, generated:have.size, missing:missing.length, extra:extra.length},
-    [...missing.map(r => "missing " + r), ...extra.map(r => "extra " + r)]);
+  for (const d of want) {
+    if (!have.has(d)) continue;
+    const rq = wantQty.get(d), hq = haveQty.get(d);
+    if (Math.abs(rq - hq) > 1e-6) qtyErrors.push(d + ": quantity " + hq + " != shipped " + rq);
+  }
+  if (refTotalQty !== genTotalQty && !qtyErrors.length)
+    qtyErrors.push("total quantity " + genTotalQty + " != shipped " + refTotalQty);
+  const mpnErrors = [];
+  if (wantMpn.size > 0 && mpnCol2 < 0) {
+    mpnErrors.push("generated BOM is missing the mpn column");
+  } else if (mpnCol >= 0 && mpnCol2 >= 0) {
+    for (const [d, expectedMpn] of wantMpn) {
+      if (!have.has(d)) continue;
+      const actualMpn = haveMpn.get(d) || "";
+      if (actualMpn !== expectedMpn) mpnErrors.push(d + ": MPN " + (actualMpn || "(empty)") + " != shipped " + expectedMpn);
+    }
+  }
+  const wrong = qtyErrors.length + mpnErrors.length;
+  const metric = {reference:want.size, generated:have.size, referenceQty:refTotalQty, generatedQty:genTotalQty,
+    missing:missing.length, extra:extra.length, qtyMismatch:qtyErrors.length, mpnMismatch:mpnErrors.length, wrong};
+  const notes = [];
+  if (qtyCol < 0 && mpnCol < 0) {
+    metric.note = "the shipped BOM has no quantity or MPN column; only designators were compared";
+    notes.push(metric.note + " (headers: " + referenceRows[head].map(c => JSON.stringify(String(c ?? ""))).join(", ").slice(0, 160) + ")");
+  }
+  return check("bom", !missing.length && !extra.length && !wrong && refTotalQty === genTotalQty, metric,
+    [...notes, ...missing.map(r => "missing " + r), ...extra.map(r => "extra " + r), ...qtyErrors, ...mpnErrors]);
 }
 
 // ------------------------------------------------------------------ render stage
 // The editor's 2D renderer, one copper layer at a time, against the original tool's film for
 // that layer (see render.cjs). Inner films are numbered by stack position like Waffle's layers.
 function renderChecks(model, gen, references, fixture) {
-  const F = AtriumFabOutputs, fab = gen.fab, board = boardOf(model), defs = defsOf(model);
+  const F = WaffleFabOutputs, fab = gen.fab, board = boardOf(model), defs = defsOf(model);
   const legacy = F.originFor(fab.model, {...fab.options, origin:fixture.origin === "auto" ? "outline" : fixture.origin});
   const origin = F.originFor(fab.model, fab.options);
   const offset = Films.referenceOffset(fixture.plotOffsetMm, legacy, origin) || [0, 0];
@@ -499,7 +619,7 @@ function renderChecks(model, gen, references, fixture) {
   const hole = (at, d) => { if (d > 0) { const [x, y] = plot(at); holes.push({x, y, r:d / 2}); } };
   for (const i of board.items) {
     if (i.kind === "via" || i.kind === "pad") hole([i.x, i.y], i.drill);
-    if (i.kind === "part") for (const p of Atrium.pins(i, defs.get(i.def), "pcb")) hole(p.at, p.drill);
+    if (i.kind === "part") for (const p of Waffle.pins(i, defs.get(i.def), "pcb")) hole(p.at, p.drill);
   }
   const out = [];
   for (const ref of references) {
@@ -544,42 +664,42 @@ function nativeSave(model, report, provenance, sources) {
   // As mcp/headless.js hands it to the host: provenance carries file identities, not their bytes.
   provenance = {...provenance, files:(provenance.files || []).map(({bytes, ...identity}) => identity)};
   const body = {project:model, report, provenance, sources:sources.map(s => ({name:s.name, path:s.name, data:base64(s.bytes)}))};
-  const [head, files] = AtriumMCPFolder.run({action:"initial"}, base64(utf8(JSON.stringify(body))));
+  const [head, files] = WaffleMCPFolder.run({action:"initial"}, base64(utf8(JSON.stringify(body))));
   return {manifest:head.manifest, members:new Map(JSON.parse(files).map(f => [f.path, unbase64(f.data)]))};
 }
 // A gzip member through the app's own inflater, for hosts without zlib (JavaScriptCore).
 function gunzipWithApp(bytes) {
   const size = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 4, 4).getUint32(0, true);
-  return AtriumImportFormats.inflate(bytes.subarray(10, -8), size, size, true);
+  return WaffleImportFormats.inflate(bytes.subarray(10, -8), size, size, true);
 }
 function nativeOpen(saved, gunzip) {
-  const run = (args, bytes) => AtriumMCPFolder.run(args, bytes == null ? null : base64(bytes));
+  const run = (args, bytes) => WaffleMCPFolder.run(args, bytes == null ? null : base64(bytes));
   let part = run({action:"start", full:true, models:false}, saved.members.get(saved.manifest)), raw = null;
   while (part.request) {
     const ref = part.request;
     if (part.verify_model) {
       if (!gunzip) throw Error("model verification needs zlib (Node)");
       const data = gunzip(raw);
-      part = run({action:"feed", path:ref.path, model:{length:data.length, sha256:AtriumFormat2.sha256(data)}, modelEncoding:null}, null);
+      part = run({action:"feed", path:ref.path, model:{length:data.length, sha256:WaffleFormat2.sha256(data)}, modelEncoding:null}, null);
     } else {
       raw = saved.members.get(ref.path);
       if (!raw) throw Error("saved project is missing a member it references");
       part = run({action:"feed"}, raw);
     }
   }
-  const [, json] = AtriumMCPFolder.run({action:"project"});
+  const [, json] = WaffleMCPFolder.run({action:"project"});
   // The import data a host hands its plot worker (mcp/automation.py export_provenance, manufacturing).
-  const [, grouped] = AtriumMCPFolder.run({action:"export_provenance", manufacturing:true});
+  const [, grouped] = WaffleMCPFolder.run({action:"export_provenance", manufacturing:true});
   return Object.defineProperty(JSON.parse(json), "manufacturing", {value:JSON.parse(grouped)});
 }
 // The editor's copper state of a native project's board (polygon-pour.js state: none, source or stale).
 function pourState(project) {
   const board = boardOf(project);
   if (!board) return "none";
-  globalThis.AtriumSignals?.attach?.(project);
+  globalThis.WaffleSignals?.attach?.(project);
   const defs = defsOf(project);
-  if(board.pcbDrawing?.sourceFill)AtriumPolygonPour.adopt(board,defs,{project},false);
-  return AtriumPolygonPour.state(board, defs, {project});
+  if(board.pcbDrawing?.sourceFill)WafflePolygonPour.adopt(board,defs,{project},false);
+  return WafflePolygonPour.state(board, defs, {project});
 }
 function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, model) {
   const saved = nativeSave(imported.model, imported.report, imported.provenance, sources);
@@ -587,7 +707,7 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
   // Save the opened project again, unedited, the way the editor saves (folder-project-engine.js):
   // every document item and setting is put back through documentEdits, every library through
   // libraryEdits, the manifest through manifestEdits. No member may change by a byte.
-  const M = AtriumFormat2Model, F2 = AtriumFormat2, rewritten = [];
+  const M = WaffleFormat2Model, F2 = WaffleFormat2, rewritten = [];
   const manifest = M.manifest(M.parse(saved.members.get(saved.manifest), {kind:"project"}));
   const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
   const resave = (path, base, patch) => {
@@ -610,7 +730,7 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
   const root = M.parse(saved.members.get(saved.manifest), {kind:"project"});
   resave(saved.manifest, root, M.manifestEdits(root, reopened));
   // As the hosts plot a saved project: its legacy view with the retained manufacturing data.
-  const second = outputDigest(generate(Atrium.validate(AtriumTranslatorProvenance.toLegacy(reopened, reopened.manufacturing)), fixture, layers));
+  const second = outputDigest(generate(Waffle.validate(WaffleTranslatorProvenance.toLegacy(reopened, reopened.manufacturing)), fixture, layers));
   const pours = {legacy:pourState(model), imported:pourState(imported.model), reopened:pourState(reopened)};
   // Byte-identical, or geometry-identical: the same text with every number within two units of
   // its last written digit (the native format stores integer nanometres; imported floats round once).
@@ -621,7 +741,7 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
     const na = a.match(num) || [], nb = b.match(num) || [];
     return na.every((x, i) => {
       const places = Math.max((x.split(".")[1] || "").length, (nb[i].split(".")[1] || "").length);
-      return Math.abs(+x - +nb[i]) <= 2 * 10 ** -places + 1e-12;
+      return Math.abs(+x - +nb[i]) <= (places === 0 ? 0 : 2 * 10 ** -places + 1e-12);
     });
   };
   const keys = Object.keys({...first, ...second});
@@ -651,12 +771,45 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
     check("roundtrip.reopen-no-rewrite", rewritten.length === 0, {members:saved.members.size, resaved:manifest.members.length + 1, rewritten:rewritten.length}, rewritten),
     // The working copy, its legacy view and the reopened project agree on the stored copper: none
     // of them may judge it stale while another does (a background repour would replace it).
-    check("roundtrip.pours-current", pours.reopened === pours.imported && pours.imported === pours.legacy, pours),
+    check("roundtrip.pours-current", (pours.imported === "none" || pours.reopened !== "stale") && pours.reopened === pours.imported && pours.imported === pours.legacy, pours),
     check("roundtrip.outputs-identical", !changed.length, {files:keys.length, byteIdentical:keys.length - changed.length - rounded.length - reordered.length, lastDigitRounding:rounded.length, sameImageReordered:reordered.length, changed:changed.length}, changed.map(k => {
       const xor = /\.(G[A-Z0-9]+|gbr)$/i.test(k) ? (() => { try { return R.compare(C.parseGerber(first[k]), C.parseGerber(second[k])).xorMm2; } catch { return null; } })() : null;
       return describeChange(k) + (xor != null ? ", image XOR " + xor + " mm²" : "");
     })),
   ];
+}
+
+function ipc2581Check(model, board, fixture = {}, ipcMod = globalThis.WaffleIPC2581) {
+  try {
+    if (!ipcMod?.build || !ipcMod?.check) return {ok:false, status:"missing WaffleIPC2581", result:check("outputs.ipc2581", false, {bytes:0, errors:1, warnings:0}, ["WaffleIPC2581.build/check unavailable"])};
+    const built = ipcMod.build(model, board, {date:DATE, origin:fixture.origin || "auto"});
+    const content = typeof built?.content === "string" ? built.content : "";
+    const chk = content.length > 0 ? ipcMod.check(content) : {ok:false, errors:["empty IPC-2581 output"], warnings:[]};
+    const errors = Array.isArray(chk?.errors) ? chk.errors : [];
+    const warnings = Array.isArray(chk?.warnings) ? chk.warnings : [];
+    const ok = content.length > 0 && Boolean(chk?.ok) && errors.length === 0;
+    return {
+      ok,
+      status: ok ? "ok" : (errors[0] || "invalid IPC-2581 output"),
+      result: check("outputs.ipc2581", ok, {bytes:content.length, errors:errors.length, warnings:warnings.length, ...(built?.stats || {})}, errors)
+    };
+  } catch (e) {
+    const msg = String(e?.message || e);
+    return {ok:false, status:msg, result:check("outputs.ipc2581", false, {bytes:0, errors:1, warnings:0}, [msg])};
+  }
+}
+
+function gerberX2Check(fab) {
+  const gerberFiles = (fab?.files || []).filter(f => f.kind === "gerber");
+  const issues = [];
+  let errors = 0;  // every defect, not only the (capped) listed messages, so the bound can see growth
+  for (const f of gerberFiles) {
+    const r = GerberCheck.check(f.content, {x2:true});
+    errors += r.total;
+    for (const issue of r.issues) issues.push(f.name + ": " + issue);
+  }
+  return check("outputs.gerber-x2", gerberFiles.length > 0 && errors === 0,
+    {files:gerberFiles.length, errors}, issues);
 }
 
 // ------------------------------------------------------------------ project runner
@@ -673,11 +826,11 @@ function run(spec) {
     finally { timings[name] = Date.now() - t; }
   };
   // 1. Import exactly as File > Import does.
-  const imported = stage("import", () => AtriumTranslators.import(spec.sources, {name:fixture.name || fixture.id, source_rules:"use",
+  const imported = stage("import", () => WaffleTranslators.import(spec.sources, {name:fixture.name || fixture.id, source_rules:"use",
     ...(spec.translator ? {translator:spec.translator} : {})}));
   const accounting = {};
   for (const row of imported?.report?.kinds || []) accounting[row.kind] = {kept:row.kept, approximated:row.approximated, dropped:row.dropped};
-  const model = imported && stage("validate", () => Atrium.validate(AtriumTranslatorProvenance.toLegacy(imported.model, imported.provenance)));
+  const model = imported && stage("validate", () => Waffle.validate(WaffleTranslatorProvenance.toLegacy(imported.model, imported.provenance)));
   if (!model) return {id:fixture.id, results, accounting, timings, ms:Date.now() - t0};
   if (spec.mutate) spec.mutate(model);
   const board = boardOf(model);
@@ -686,7 +839,7 @@ function run(spec) {
 
   // 2. Model against the source read independently.
   stage("model", () => {
-    const source = oracleBoard(spec.sources.find(f => /\.(pcbdoc|kicad_pcb)$/i.test(f.name)));
+    const source = oracleBoard(spec.sources.find(f => /\.(pcbdoc|kicad_pcb)$/i.test(f.name)) || spec.sources.find(f => /\.brd$/i.test(f.name)));
     sourceChecks(source, model, fixture.id, results);
     if (source.copper.owned) results.push(check("model.pour-strokes", true, source.copper.owned, [], false));
   });
@@ -694,7 +847,7 @@ function run(spec) {
   // 2b. ERC and DRC run on the imported design without crashing.
   stage("checks", () => {
     try {
-      const command = (op, args, body) => JSON.parse(AtriumHeadless(JSON.stringify({op, args}), body));
+      const command = (op, args, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body));
       command("load", {digest:fixture.id}, JSON.stringify(model));
       const erc = command("erc", {limit:0}), drc = command("drc", {document_id:board.id, limit:0});
       const drcTotal = drc.rules.reduce((n, r) => n + r.count, 0);
@@ -712,9 +865,11 @@ function run(spec) {
   let gen;
   stage("outputs", () => {
     gen = generate(model, fixture, layers);
-    const ipc = (() => { try { return AtriumIPC2581?.export ? !!AtriumIPC2581.export(model, {documentId:board.id}) : null; } catch (e) { return String(e.message || e); } })();
+    const ipc = ipc2581Check(model, board, fixture);
     results.push(check("outputs.generated", gen.fab.files.some(f => f.kind === "gerber") && gen.fab.files.some(f => f.kind === "drill") && gen.fab.files.some(f => f.kind === "pnp"),
-      {files:gen.fab.files.length, gerbers:gen.fab.files.filter(f => f.kind === "gerber").length, bomLines:gen.bom.lineCount, ipc2581:ipc === true ? "ok" : ipc}));
+      {files:gen.fab.files.length, gerbers:gen.fab.files.filter(f => f.kind === "gerber").length, bomLines:gen.bom.lineCount, ipc2581:ipc.status}));
+    results.push(ipc.result);
+    results.push(gerberX2Check(gen.fab));
     const ours = protelGroups(gen.netlist), theirs = waffleBoardNets(model);
     const n = compareNets(theirs, ours);
     results.push(check("outputs.netlist", !n.missing.length && !n.extra.length, {groups:n.groups, missing:n.missing.length, extra:n.extra.length},
@@ -795,7 +950,7 @@ const MUTATIONS = {
   },
 };
 // Checks a mutation made red, or (for a check already failing) measurably worse.
-const WORSE = ["xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2"];
+const WORSE = ["xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2", "errors"];
 function newlyRed(clean, mutated) {
   const before = new Map(clean.results.map(r => [r.id, r]));
   return mutated.results.filter(r => {
@@ -810,7 +965,7 @@ function newlyRed(clean, mutated) {
 // exporter regression (not only a model error) is shown to turn the suite red.
 const SOURCE_MUTATIONS = {
   // Revert 2d00bf08: pour (and zero-width region) outlines drawn at the 0.18 mm default width in copper colour ("spaghetti").
-  "pour-outline-stroke":{file:"app/canvas/canvas.js", find:"PCB.boardStrokeWidth(i)",
+  "pour-outline-stroke":{file:"app/shell/canvas-host/canvas.js", find:"PCB.boardStrokeWidth(i)",
     replace:"(PCB.boardStrokeWidth(i) === 0 ? .18 : PCB.boardStrokeWidth(i))"},
 };
 function applySourceMutation(name, readText) {
@@ -826,4 +981,4 @@ function applySourceMutation(name, readText) {
 function altiumModelChecks(src, model) { return primitiveChecks(altiumCopper(src), waffleCopper(model)); }
 
 module.exports = {oracleBoard, sourceChecks, waffleCopper, generate, check, match, describe, mod, boardOf,
-  newlyRed, altiumModelChecks, SOURCE_MUTATIONS, applySourceMutation, _native:{save:nativeSave, open:nativeOpen}, run, verdict, MUTATIONS, TOL, face, placementTable, protelGroups, expandRefs, compareNets};
+  newlyRed, altiumModelChecks, SOURCE_MUTATIONS, applySourceMutation, _native:{save:nativeSave, open:nativeOpen}, run, verdict, MUTATIONS, TOL, face, placementTable, protelGroups, expandRefs, compareNets, bomCheck, bomHeader, ipc2581Check, gerberX2Check};

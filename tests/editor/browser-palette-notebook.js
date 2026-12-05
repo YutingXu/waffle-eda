@@ -21,20 +21,19 @@ function localPDF() {
 
 async function check(browser, origin) {
   const page = await browser.newPage({viewport:{width:1300,height:880},hasTouch:true});
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   page.setDefaultTimeout(7000);
   const errors = []; page.on("pageerror",error => errors.push(error.message));
   const palette = page.locator("#palette[open]"), input = palette.getByRole("combobox");
   const anchor=[13.25,17.5], wait = (fn,arg) => page.waitForFunction(fn,arg);
-  const model = () => page.evaluate(() => JSON.stringify(AtriumNavHost.project()));
+  const model = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project()));
   async function open(q) {
     const xy = await page.evaluate(at => {
-      const h=AtriumNavHost,v=h.view(),c=h.canvas(),r=c.getBoundingClientRect();
+      const h=WaffleNavHost,v=h.view(),c=h.canvas(),r=c.getBoundingClientRect();
       v.restoreCamera({...v.camera(),cx:at[0],cy:at[1],scale:8});h.redraw();c.focus();
       const p=v.worldToScreen(at);return [p[0]+r.left,p[1]+r.top];
     },anchor);
     await page.mouse.move(...xy); await page.keyboard.press("/");
-    await input.waitFor(); await input.fill(q); await wait(() => globalThis.AtriumPalette?.context());
+    await input.waitFor(); await input.fill(q); await wait(() => globalThis.WafflePalette?.context());
   }
   async function choose(name,touch=false) {
     const row = palette.getByRole("option").filter({has:page.locator(".nav-palette-label",{hasText:name})}).first();
@@ -49,13 +48,13 @@ async function check(browser, origin) {
     }
     await palette.waitFor({state:"hidden"});
   }
-  async function undo(before) {await page.evaluate(()=>AtriumNavHost.act("undo")); assert.equal(await model(),before);}
+  async function undo(before) {await page.evaluate(()=>WaffleNavHost.act("undo")); assert.equal(await model(),before);}
   try {
     await page.goto(origin+"/app/index.html");
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     const png = await page.evaluate(async pdf => {
-      const h=AtriumNavHost,p=Atrium.project("Notebook palette",[]),[sheet,board]=p.documents;
+      const h=WaffleNavHost,p=Waffle.project("Notebook palette",[]),[sheet,board]=p.documents;
       sheet.grid=.25; await h.replaceProject(p,{force:true,dirty:false});h.selectDocument(sheet.id);
       const c=document.createElement("canvas");c.width=32;c.height=24;const g=c.getContext("2d");
       g.fillStyle="#174363";g.fillRect(0,0,32,24);
@@ -74,7 +73,7 @@ async function check(browser, origin) {
         releaseAsset:({assetToken})=>fixture.released.push(assetToken),stageAttachment:r=>fixture.staged.push(r.assetRef)};
       // The picker, clipboard, camera and retained token are privileged native boundaries.
       // The JS image importer, PDF picker, decoder, owner validation and editor Undo stay real.
-      Object.assign(globalThis.AtriumHost ||= {}, {
+      Object.assign(globalThis.WaffleHost ||= {}, {
         async folderPickAsset(o){fixture.history.push(["pick",o]);if(fixture.hold)await new Promise(r=>fixture.resume=r);
           return {sourceToken:"source",name:fixture.selected==="application/pdf"?"Example.pdf":"Example.png",mediaType:fixture.selected};},
         async folderStageAsset(o){fixture.history.push(["stage",o]);return receipt(o.ownerId,o.mediaType);},
@@ -87,14 +86,14 @@ async function check(browser, origin) {
     },localPDF());
 
     await open("Image from Clipboard");
-    assert.equal(await page.evaluate(()=>!!AtriumPalette.index().get("insert:media-clipboard")),false);
+    assert.equal(await page.evaluate(()=>!!WafflePalette.index().get("insert:media-clipboard")),false);
     await input.press("Escape");
     await page.evaluate(()=>{mediaFixture.folder=true;mediaFixture.writable=false;});
-    await open("PDF Datasheet Clip"); assert.equal(await page.evaluate(()=>!!AtriumPalette.index().get("insert:media-pdf")),false);
+    await open("PDF Datasheet Clip"); assert.equal(await page.evaluate(()=>!!WafflePalette.index().get("insert:media-pdf")),false);
     await input.press("Escape");
     await page.evaluate(()=>{mediaFixture.writable=true;});
     await open("Image from File");
-    const sources = await page.evaluate(()=>["image","pdf","clipboard","camera"].map(k=>!!AtriumPalette.index().get("insert:media-"+k)));
+    const sources = await page.evaluate(()=>["image","pdf","clipboard","camera"].map(k=>!!WafflePalette.index().get("insert:media-"+k)));
     const capture = await page.evaluate(()=>navigator.maxTouchPoints>0 && "capture" in HTMLInputElement.prototype);
     assert.deepEqual(sources,[true,true,true,capture]);
     if (!capture) await page.evaluate(()=>{
@@ -102,7 +101,7 @@ async function check(browser, origin) {
       // Supply that platform capability only for the positive capture-picker test.
       Object.defineProperty(HTMLInputElement.prototype,"capture",{configurable:true,get(){return this.getAttribute("capture");}});
     });
-    assert.equal(await page.evaluate(()=>!!globalThis.AtriumNotebookImageUI||!!globalThis.AtriumNotebookMedia),false);
+    assert.equal(await page.evaluate(()=>!!globalThis.WaffleNotebookImageUI||!!globalThis.WaffleNotebookMedia),false);
     assert.deepEqual(await page.evaluate(()=>[mediaFixture.hydrations,mediaFixture.assetReads,mediaFixture.history.length]),[0,0,0]);
     await input.press("Escape");
 
@@ -116,8 +115,8 @@ async function check(browser, origin) {
         const crop=page.locator("dialog.notebook-image-dialog[open]");
         await crop.getByRole("button",{name:"Use region"}).click();
       }
-      await wait(()=>AtriumNavHost.doc().items.some(i=>i.asset));
-      const placed = await page.evaluate(()=>({item:AtriumNavHost.doc().items.at(-1),ids:AtriumNavHost.selection(),log:mediaFixture.history}));
+      await wait(()=>WaffleNavHost.doc().items.some(i=>i.asset));
+      const placed = await page.evaluate(()=>({item:WaffleNavHost.doc().items.at(-1),ids:WaffleNavHost.selection(),log:mediaFixture.history}));
       assert.deepEqual([placed.item.x,placed.item.y],anchor); assert.ok(placed.ids.includes(placed.item.id));
       assert.equal(placed.item.asset.mediaType,"image/png"); assert.ok(placed.log.some(([op])=>op===operation));
       if(operation==="pick") assert.ok(!placed.log[0][1].mediaTypes.includes("application/pdf"));
@@ -127,7 +126,7 @@ async function check(browser, origin) {
     }
     const before=await model(); await page.evaluate(()=>{mediaFixture.hold=true;mediaFixture.history.length=0;});
     await open("Image from File"); await choose("Image from File"); await wait(()=>!!mediaFixture.resume);
-    await page.evaluate(()=>{const f=mediaFixture,h=AtriumNavHost;h.selectDocument(f.ids[1]);h.selectDocument(f.ids[0]);f.resume();});
+    await page.evaluate(()=>{const f=mediaFixture,h=WaffleNavHost;h.selectDocument(f.ids[1]);h.selectDocument(f.ids[0]);f.resume();});
     await wait(()=>mediaFixture.released.length>0 || /cancel|abort|changed|switch/i.test(document.getElementById("status").textContent));
     assert.equal(await model(),before);
 
@@ -136,18 +135,18 @@ async function check(browser, origin) {
     const composer=page.getByRole("dialog",{name:"Place calculation"});
     assert.equal(await composer.getByLabel("Expression",{exact:true}).inputValue(),"3 V * 2");
     await composer.getByRole("button",{name:"Insert calculation",exact:true}).click();
-    await wait(()=>AtriumNavHost.doc().items.some(i=>i.calculation));
+    await wait(()=>WaffleNavHost.doc().items.some(i=>i.calculation));
     const block=await page.evaluate(()=>{
-      const item=AtriumNavHost.doc().items.at(-1);
-      return {point:[item.x,item.y],source:AtriumCalculationRecords.read(item).source};
+      const item=WaffleNavHost.doc().items.at(-1);
+      return {point:[item.x,item.y],source:WaffleCalculationRecords.read(item).source};
     });
     assert.deepEqual(block.point,anchor);assert.equal(block.source,"3 V * 2");
     await undo(before);
     console.log("  Tab-switch cancellation, calculation composer and Undo");
     for (const [text,name] of [["/todo Inspect LED","Checklist"],["/todo-list Verify regulator","To-do list"]]) {
       await open(text); await choose(name, name==="To-do list");
-      await wait(()=>AtriumNavHost.doc().items.some(i=>i.richText||i.widget));
-      const item=await page.evaluate(()=>AtriumNavHost.doc().items.at(-1));
+      await wait(()=>WaffleNavHost.doc().items.some(i=>i.richText||i.widget));
+      const item=await page.evaluate(()=>WaffleNavHost.doc().items.at(-1));
       if (name==="Checklist") {
         assert.equal(item.richText.blocks[0].style,"check"); assert.match(item.text,/Inspect LED/);
       } else {
@@ -159,8 +158,8 @@ async function check(browser, origin) {
     const equation=page.getByRole("dialog",{name:"Insert equation"});
     assert.equal(await equation.getByLabel("TeX source").inputValue(),"x^2");
     await equation.getByRole("button",{name:"Insert equation",exact:true}).click();
-    await wait(()=>AtriumNavHost.doc().items.some(i=>i.math));
-    const item=await page.evaluate(()=>AtriumNavHost.doc().items.at(-1));
+    await wait(()=>WaffleNavHost.doc().items.some(i=>i.math));
+    const item=await page.evaluate(()=>WaffleNavHost.doc().items.at(-1));
     assert.deepEqual([item.x,item.y],anchor); assert.equal(item.text,"x^2"); await undo(before);
     console.log("  Rich checklist, To-do list widget and TeX editor with Undo");
     for (const [action,label] of [["Print","Print…"],["Export PDF","Export: PDF…"]]) {
@@ -170,16 +169,16 @@ async function check(browser, origin) {
       await output.getByRole("button",{name:"Close",exact:true}).click();
       assert.equal(await model(),before);
     }
-    if (await page.evaluate(()=>AtriumLazy.modules().includes("AtriumReviewNotes"))) {
+    if (await page.evaluate(()=>WaffleLazy.modules().includes("WaffleReviewNotes"))) {
       for (const [title,kind] of [["Sticky note","sticky"],["Callout","callout"],["Review checklist","reviewChecklist"]]) {
         await open(title); await choose(title);
-        await wait(kind=>AtriumNavHost.doc().items.some(i=>AtriumMarkup.kind(i)===kind),kind);
-        const card=await page.evaluate(kind=>AtriumNavHost.doc().items.find(i=>AtriumMarkup.kind(i)===kind&&AtriumNavHost.selection().includes(i.id)),kind);
+        await wait(kind=>WaffleNavHost.doc().items.some(i=>WaffleMarkup.kind(i)===kind),kind);
+        const card=await page.evaluate(kind=>WaffleNavHost.doc().items.find(i=>WaffleMarkup.kind(i)===kind&&WaffleNavHost.selection().includes(i.id)),kind);
         assert.deepEqual([card.x,card.y],anchor);
         if (kind!=="reviewChecklist") await page.getByRole("button",{name:"Finish editing",exact:true}).click();
         await undo(before);
       }
-      await open("Sketch"); await choose("Sketch"); await wait(()=>AtriumNavHost.tool()==="sketch");
+      await open("Sketch"); await choose("Sketch"); await wait(()=>WaffleNavHost.tool()==="sketch");
       await page.keyboard.press("Escape"); assert.equal(await model(),before);
     }
     assert.deepEqual(errors,[]);console.log("  Existing Print, Export PDF and installed Review Notes actions");

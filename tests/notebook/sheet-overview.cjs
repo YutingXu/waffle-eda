@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const m of ["model", "sch-objects", "hierarchy", "sheet-connections", "sheet-overview-model"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const H = AtriumHierarchy, M = AtriumSheetOverviewModel;
+const H = WaffleHierarchy, M = WaffleSheetOverviewModel;
 const sheet = name => ({id:name, kind:"schematic", name, items:[]});
 const source = (doc, kind, name, y = 0) => {
   const item = {id:doc.id+"/"+doc.items.length, kind, text:name, x:8, y};
@@ -17,7 +17,7 @@ function symbol(doc, name, child, names = []) {
 function build(documents, scope) {
   const project = {documents, library:[]}, before = JSON.stringify(project);
   const compiled = H.compile(project, {scope});
-  const graph = M.build(compiled, AtriumSheetConnections.index(compiled).nets);
+  const graph = M.build(compiled, WaffleSheetConnections.index(compiled).nets);
   assert.equal(JSON.stringify(project), before, "building an overview leaves the project untouched");
   return {compiled, graph};
 }

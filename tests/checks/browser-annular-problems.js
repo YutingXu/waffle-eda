@@ -9,7 +9,7 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {chromium} = require("../support/playwright.cjs");
 const {projectZIP, openProjectZIP, readProjectZIP} = require("../support/browser-native-project.cjs");
-require("../../app/pcb/stackup.js");
+require("../../app/packages/pcb-stackup/stackup.js");
 
 const root = path.resolve(__dirname, "../..");
 const app = process.argv.includes("--app") ? path.resolve(process.argv[process.argv.indexOf("--app") + 1]) : path.join(root, "app");
@@ -19,24 +19,24 @@ const ringCheck = "layout.annularRing";
 function fixture() {
   const pad = (number, x, size) => ({kind:"pad", number, x, y:0, w:size, h:size, layer:"Multi", drill:.4, shape:"round", plated:true});
   // Pad 1 fails the scoped design rule. Pad 2 fails the four-layer fab's PTH limit.
-  const def = {id:Atrium.id(), name:"Ring test footprint", footprint:{pads:[pad("1", 0, .78), pad("2", 6, .56)], shapes:[]}};
-  const project = Atrium.project("Annular ring regression", [def]);
+  const def = {id:Waffle.id(), name:"Ring test footprint", footprint:{pads:[pad("1", 0, .78), pad("2", 6, .56)], shapes:[]}};
+  const project = Waffle.project("Annular ring regression", [def]);
   const board = project.documents.find(doc => doc.kind === "pcb");
-  const part = {id:Atrium.id(), kind:"part", def:def.id, ref:"U1", value:"", x:10, y:10, angle:90, layer:"Top",
+  const part = {id:Waffle.id(), kind:"part", def:def.id, ref:"U1", value:"", x:10, y:10, angle:90, layer:"Top",
     pinNets:{"1":"STRICT", "2":"FAB"}};
   // The inner land fails DRC at .04 mm, and the authored land fails DFM at .12 mm.
-  const stack = {...pad("3", 25, .64), id:Atrium.id(), y:10, net:"STRICT", stackMode:"tmb",
+  const stack = {...pad("3", 25, .64), id:Waffle.id(), y:10, net:"STRICT", stackMode:"tmb",
     padStack:{Top:{w:.64, h:.64, shape:"round"}, Mid:{w:.48, h:.48, shape:"round"}, Bottom:{w:.64, h:.64, shape:"round"}}};
-  const via = {id:Atrium.id(), kind:"via", x:25, y:25, layer:"Multi", net:"CONTROL", diameter:.38, drill:.3};
+  const via = {id:Waffle.id(), kind:"via", x:25, y:25, layer:"Multi", net:"CONTROL", diameter:.38, drill:.3};
   board.items = [part, stack, via];
   board.outline = [[0, 0], [40, 0], [40, 40], [0, 40]];
-  board.stackup = AtriumStackup.preset("4");
+  board.stackup = WaffleStackup.preset("4");
   board.fabPreset = {id:"jlcpcb-4l"};
-  const rule = (name, net, min) => ({id:Atrium.id(), name, type:"annularRing", comment:"", enabled:true, priority:1,
-    scope:AtriumDesignQueryRecord.selector("net", net), min});
+  const rule = (name, net, min) => ({id:Waffle.id(), name, type:"annularRing", comment:"", enabled:true, priority:1,
+    scope:WaffleDesignQueryRecord.selector("net", net), min});
   project.rules = {format:"atrium-rules", version:3, units:"mm",
     list:[rule("Strict pad ring", "STRICT", .22), rule("Control via ring", "CONTROL", .1)]};
-  return {project:Atrium.validate(project), board, part, stack, via};
+  return {project:Waffle.validate(project), board, part, stack, via};
 }
 
 const sortRows = list => list.sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1] || a.actual - b.actual || a.required - b.required);
@@ -56,13 +56,13 @@ function expected({part, stack, via}, moved = false) {
 
 async function snapshot(page) {
   return page.evaluate(() => {
-    const board = AtriumNavHost.doc();
+    const board = WaffleNavHost.doc();
     const check = "layout.annularRing", alias = "layout.fab.ring";
     const read = v => ({key:v.key, check:v.check, source:v.source, id:v.objects[0].id, at:v.at[0].point,
       actual:v.measure?.actual, required:v.measure?.required, text:v.text, merged:v.merged});
     return {
-      raw:AtriumChecks.violations({doc:board.id}).filter(v => v.check === check || v.check === alias).map(read),
-      merged:AtriumMessages.problems().filter(row => row.problem?.check === check)
+      raw:WaffleChecks.violations({doc:board.id}).filter(v => v.check === check || v.check === alias).map(read),
+      merged:WaffleMessages.problems().filter(row => row.problem?.check === check)
         .map(row => ({...read(row.problem), text:row.text}))
     };
   });
@@ -70,12 +70,12 @@ async function snapshot(page) {
 
 async function runCheckDesign(page) {
   const previous = await page.evaluate(() =>
-    AtriumChecks.sources().find(s => s.scope === AtriumNavHost.currentId() && s.source === "dfm")?.at ?? null);
+    WaffleChecks.sources().find(s => s.scope === WaffleNavHost.currentId() && s.source === "dfm")?.at ?? null);
   await page.locator('.work-menu[data-menu="tools"] > summary').click();
   await page.getByRole("menuitem", {name:"Check Design", exact:true}).click();
   await page.waitForFunction(previous => {
-    const dfm = AtriumChecks.sources().find(s => s.scope === AtriumNavHost.currentId() && s.source === "dfm");
-    return dfm?.at > (previous ?? 0) && globalThis.AtriumMessages?.view() === "problems" && AtriumMessages.isOpen();
+    const dfm = WaffleChecks.sources().find(s => s.scope === WaffleNavHost.currentId() && s.source === "dfm");
+    return dfm?.at > (previous ?? 0) && globalThis.WaffleMessages?.view() === "problems" && WaffleMessages.isOpen();
   }, previous);
 }
 
@@ -105,21 +105,21 @@ async function verifyTarget(page, fixture, row) {
   const visible = visibleRows(page).filter({hasText:row.text});
   assert.equal(await visible.count(), 1);
   // Move away first, so the check observes a fresh camera move even for the two stacked-pad rows.
-  await page.evaluate(() => AtriumNavHost.centerOn([4, 4]));
-  await page.waitForFunction(() => Math.abs(AtriumNavHost.view().camera().cx - 4) < .05);
+  await page.evaluate(() => WaffleNavHost.centerOn([4, 4]));
+  await page.waitForFunction(() => Math.abs(WaffleNavHost.view().camera().cx - 4) < .05);
   await visible.click();
   assert.equal(await visible.getAttribute("aria-selected"), "true");
   await page.waitForFunction(({board, point}) => {
-    const host = AtriumNavHost, {cx, cy} = host.view().camera();
+    const host = WaffleNavHost, {cx, cy} = host.view().camera();
     return host.currentId() === board && Math.hypot(cx - point[0], cy - point[1]) < .05;
   }, {board:fixture.board.id, point:row.at});
   await page.waitForFunction(({actual, required, source}) => {
-    const finding = globalThis.AtriumDRCInspector?.current();
+    const finding = globalThis.WaffleDRCInspector?.current();
     const measure = source === "dfm" && finding?.source === source ? finding.measure
       : source === "drc" && finding?.type === "annularRing" ? finding : null;
     return measure && Math.abs(measure.actual - actual) < 1e-9 && measure.required === required;
   }, row);
-  if (row.source === "dfm") assert.deepEqual(await page.evaluate(() => AtriumNavHost.selection()), [row.id]);
+  if (row.source === "dfm") assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [row.id]);
 }
 
 async function checkMCP(file, fixture, editorRows) {
@@ -161,32 +161,32 @@ async function run(browser, {mcp = false} = {}) {
     await page.goto(editor);
     await openProjectZIP(page, file);
     await page.waitForFunction(({boardId, defId}) => {
-      const host = AtriumNavHost, pads = host.defs().get(defId)?.footprint?.pads;
+      const host = WaffleNavHost, pads = host.defs().get(defId)?.footprint?.pads;
       return host.currentId() === boardId && pads?.length === 2 && pads.every(pad => pad.nativeId);
     }, {boardId:data.board.id, defId:data.part.def});
-    await page.evaluate(() => AtriumLazy.need("AtriumChecks"));
+    await page.evaluate(() => WaffleLazy.need("WaffleChecks"));
     await runCheckDesign(page);
     const initial = await verifyView(page, data, false, "Initial");
     for (const row of expected(data)) await verifyTarget(page, data, row);
-    await page.evaluate(() => AtriumNavHost.act("toggle-units"));
+    await page.evaluate(() => WaffleNavHost.act("toggle-units"));
     await runCheckDesign(page);
     await visibleRows(page).filter({hasText:/1\.575mil < 3\.937mil.*rule Control via ring applied/}).waitFor();
-    await page.evaluate(() => AtriumNavHost.act("toggle-units"));
+    await page.evaluate(() => WaffleNavHost.act("toggle-units"));
 
     assert.ok(await page.evaluate(({partId, viaId}) => {
-      const host = AtriumNavHost, [part, via] = [partId, viaId].map(id => host.doc().items.find(item => item.id === id));
+      const host = WaffleNavHost, [part, via] = [partId, viaId].map(id => host.doc().items.find(item => item.id === id));
       return host.edit(() => {part.x += 3; via.diameter = .65;}, "Move footprint and enlarge via", [part, via]);
     }, {partId:data.part.id, viaId:data.via.id}));
     await runCheckDesign(page);
     const edited = await verifyView(page, data, true, "Edited");
     await verifyTarget(page, data, expected(data, true)[1]);
 
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     await runCheckDesign(page);
     assert.deepEqual(await verifyView(page, data, false, "Undo"), initial);
     await verifyTarget(page, data, expected(data)[0]);
 
-    await page.evaluate(() => AtriumNavHost.act("redo"));
+    await page.evaluate(() => WaffleNavHost.act("redo"));
     await runCheckDesign(page);
     assert.deepEqual(await verifyView(page, data, true, "Redo"), edited);
     await verifyTarget(page, data, expected(data, true)[1]);

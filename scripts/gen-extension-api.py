@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Generate docs/extension-api.md from the AtriumAPI registry.
+"""Generate docs/extension-api.md from the WaffleAPI registry.
 
     python3 scripts/gen-extension-api.py           # write docs/extension-api.md
     python3 scripts/gen-extension-api.py --check   # CI: fail if it is stale or a call is undocumented
 
 From the source it reads:
-  app/core/atrium-api.js   the facade an extension sees (`api.*`), permission names and descriptions,
+  app/kernel/runtime/atrium-api.js   the facade an extension sees (`api.*`), permission names and descriptions,
                       every handler with its permission and parameters, and the transaction and storage limits;
-  app/extension-host/extensions.js   the host limits (time, rate,
+  app/shell/extension-host/extensions.js   the host limits (time, rate,
                       message, panel, dialog, network, CPU, Messages rows);
-  app/automation/proposal.js     the proposal size limit.
+  app/kernel/transactions/proposal.js     the proposal size limit.
 Words (summaries, parameter descriptions, returns, examples) come from scripts/extension_api_notes.py.
 --check fails when a call has no note, a note names a call that no longer exists, a parameter count
 differs from the handler's signature, or the generated file differs from docs/extension-api.md.
@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "extension-api.md"
-API_JS, EXT_JS, PROPOSAL_JS = ROOT / "app" / "core/atrium-api.js", ROOT / "app" / "extension-host/extensions.js", ROOT / "app" / "automation/proposal.js"
+API_JS, EXT_JS, PROPOSAL_JS = ROOT / "app" / "kernel/runtime/atrium-api.js", ROOT / "app" / "shell/extension-host/extensions.js", ROOT / "app" / "kernel/transactions/proposal.js"
 
 spec = importlib.util.spec_from_file_location("extension_api_notes", ROOT / "scripts" / "extension_api_notes.py")
 N = importlib.util.module_from_spec(spec)
@@ -122,7 +122,7 @@ def facade_calls(src):
     """Map of public call name -> handler method (or None for calls that run in the worker)."""
     m = re.search(r"function facade\(invoke, env\) \{", src)
     if not m:
-        raise SourceError("facade() not found in app/core/atrium-api.js")
+        raise SourceError("facade() not found in app/kernel/runtime/atrium-api.js")
     fn = block(src, m.end() - 1)
     am = re.search(r"\n    const api = \{", fn)
     if not am:
@@ -166,7 +166,7 @@ def handlers(src):
     """Handler method -> (permission code, [parameter names])."""
     m = re.search(r"\n    const handlers = \{", src)
     if not m:
-        raise SourceError("handlers table not found in app/core/atrium-api.js")
+        raise SourceError("handlers table not found in app/kernel/runtime/atrium-api.js")
     body = block(src, m.end() - 1)
     out = {}
     for entry in split_top(body[1:-1]):
@@ -207,12 +207,12 @@ def limits(api, ext, proposal):
     view = re.search(r"const VIEW_LIMITS = \{([^}]*)\}", ext)
     cpu = re.search(r"const CPU = \{([^}]*)\}", ext)
     if not (lim and view and cpu):
-        raise SourceError("LIMITS, VIEW_LIMITS or CPU not found in app/extension-host/extensions.js")
+        raise SourceError("LIMITS, VIEW_LIMITS or CPU not found in app/shell/extension-host/extensions.js")
     kv = lambda t: {k: float(v) for k, v in re.findall(r"(\w+):\s*([\d.e]+)", t)}
     L, V, C = kv(lim.group(1)), kv(view.group(1)), kv(cpu.group(1))
     frozen = lambda name: re.search(r"const %s = Object\.freeze\(\{([^}]*)\}\)" % name, api)
     if not (frozen("DECORATION_LIMITS") and frozen("EXTERNAL_LIMITS") and frozen("PROPOSE_LIMITS")):
-        raise SourceError("DECORATION_LIMITS, EXTERNAL_LIMITS or PROPOSE_LIMITS not found in app/core/atrium-api.js")
+        raise SourceError("DECORATION_LIMITS, EXTERNAL_LIMITS or PROPOSE_LIMITS not found in app/kernel/runtime/atrium-api.js")
     D, X, P = kv(frozen("DECORATION_LIMITS").group(1)), kv(frozen("EXTERNAL_LIMITS").group(1)), kv(frozen("PROPOSE_LIMITS").group(1))
     g = lambda pat, what, src=ext: number(src, pat, what)
     n = lambda v: f"{int(v):,}" if v == int(v) else str(v)
@@ -233,7 +233,8 @@ def limits(api, ext, proposal):
         "CPU_BUDGET": ("Background CPU", s(C["budgetMs"]) + " of processor time per " + n(C["window"]) + " s outside a running command, and a heartbeat every " + s(C["beatMs"]) + " (silence for " + s(C["silenceMs"]) + " stops the worker)."),
         "IDLE": ("Idle", "An active extension with nothing open or pending stops after " + n(T["IDLE_STOP"] / 60000) + " min and restarts on demand."),
         "callsPerSecond": ("API calls", n(L["callsPerSecond"]) + " per second per extension."),
-        "messageChars": ("Message size", mb(L["messageChars"]) + " per message."),
+        "messageChars": ("Message size", mb(L["messageChars"]) + " per message (text counts one per character). A binary `files.export` payload is limited separately."),
+        "exportBytes": ("Exported file", mb(L["exportBytes"]) + " for a binary `files.export` payload (Uint8Array or ArrayBuffer); text passed to `files.export` stays within the message size."),
         "MAX_ITEMS": ("Objects per read", n(T["MAX_ITEMS"]) + "; page with `limit` and `offset`, or narrow the filter."),
         "MAX_OPS_TRANSACTION": ("Operations per transaction", n(T["OPS"]) + "."),
         "MAX_OPS_PROPOSAL": ("Operations per proposal", n(T["PROPOSAL_OPS"]) + "."),
@@ -256,7 +257,7 @@ def limits(api, ext, proposal):
 def permissions(api):
     m = re.search(r"const PERMISSION_DESCRIPTIONS = Object\.freeze\((\{.*?\n  \})\);", api, re.S)
     if not m:
-        raise SourceError("Permission descriptions not found in app/core/atrium-api.js")
+        raise SourceError("Permission descriptions not found in app/kernel/runtime/atrium-api.js")
     return json.loads(m.group(1)).items()
 
 
@@ -278,7 +279,7 @@ def generate():
     reached = {m for m in calls.values() if m} | {N.NOTES[n]["via"] for n in calls if n in N.NOTES and N.NOTES[n].get("via")}
     for name, note in N.NOTES.items():
         if note.get("via") and '"%s"' % note["via"] not in api:
-            problems.append("api.%s: %s is no longer called in app/core/atrium-api.js" % (name, note["via"]))
+            problems.append("api.%s: %s is no longer called in app/kernel/runtime/atrium-api.js" % (name, note["via"]))
     for method in table:
         if method not in reached and method not in N.INTERNAL:
             problems.append("handler %s is not reached by any api.* call and is not listed in INTERNAL" % method)
@@ -287,7 +288,7 @@ def generate():
             problems.append("api.%s has no note in scripts/extension_api_notes.py" % name)
     for name in N.NOTES:
         if name not in calls:
-            problems.append("note %s names a call that is not in the facade (app/core/atrium-api.js)" % name)
+            problems.append("note %s names a call that is not in the facade (app/kernel/runtime/atrium-api.js)" % name)
     for name, method in calls.items():
         note = N.NOTES.get(name)
         if not note:
@@ -339,9 +340,9 @@ def generate():
 
     out = []
     w = out.append
-    w("# AtriumAPI v1 reference")
+    w("# WaffleAPI v1 reference")
     w("")
-    w("_Generated by `scripts/gen-extension-api.py` from `app/core/atrium-api.js` and `app/extension-host/extensions.js`. Do not edit: change the source or `scripts/extension_api_notes.py`, then run `python3 scripts/gen-extension-api.py` (CI runs it with `--check`)._")
+    w("_Generated by `scripts/gen-extension-api.py` from `app/kernel/runtime/atrium-api.js` and `app/shell/extension-host/extensions.js`. Do not edit: change the source or `scripts/extension_api_notes.py`, then run `python3 scripts/gen-extension-api.py` (CI runs it with `--check`)._")
     w("")
     w("Extensions, console scripts and MCP `run_script` all program against this one object, `api`. "
       "In an extension every call is a message from its sandboxed worker to the editor, which checks the extension's permissions on every call, so **every call returns a Promise**: write `await`. "
@@ -369,7 +370,7 @@ def generate():
     w("")
     w("| Limit | Value |")
     w("| --- | --- |")
-    for key in ["TIME", "CPU_BUDGET", "IDLE", "callsPerSecond", "messageChars", "MAX_ITEMS", "MAX_OPS_TRANSACTION", "MAX_OPS_PROPOSAL", "viewChars", "VIEW_NODES",
+    for key in ["TIME", "CPU_BUDGET", "IDLE", "callsPerSecond", "messageChars", "exportBytes", "MAX_ITEMS", "MAX_OPS_TRANSACTION", "MAX_OPS_PROPOSAL", "viewChars", "VIEW_NODES",
                 "MAX_REPORT", "STORAGE_VALUE", "logsPerSecond", "DIALOGS", "NET_OPEN", "NET_BYTES", "PACKAGE"]:
         w("| %s | %s |" % L[key])
     w("")

@@ -19,25 +19,25 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
     });
     await page.goto(url);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.kind === "pcb");
-    const boardId = await page.evaluate(() => AtriumNavHost.currentId());
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb");
+    const boardId = await page.evaluate(() => WaffleNavHost.currentId());
     // A first visit to Dimensions uses only the eager geometry. Defining an outline
     // loads its constructor once. The DXF adapter must load it independently in its worker.
-    await page.evaluate(() => AtriumNavHost.act("board-dimensions"));
-    const outlineDialog = page.getByRole("dialog",{name:"Board Shape"});
+    await page.evaluate(() => WaffleNavHost.act("board-dimensions"));
+    const outlineDialog = page.locator('[data-tool-surface="board-shape"]');
     await outlineDialog.getByRole("tab",{name:"Dimensions & Corners"}).waitFor();
-    assert.equal(await page.evaluate(()=>!!globalThis.AtriumBoardShapeSources),false);
+    assert.equal(await page.evaluate(()=>!!globalThis.WaffleBoardShapeSources),false);
     await outlineDialog.getByRole("tab",{name:"Define from Selection"}).click();
     await outlineDialog.getByRole("button",{name:"Define Board Shape"}).waitFor();
-    assert.equal(await page.evaluate(()=>typeof AtriumBoardShapeSources.fromSegments),"function");
-    await outlineDialog.getByRole("button",{name:"Close",exact:true}).click();
+    assert.equal(await page.evaluate(()=>typeof WaffleBoardShapeSources.fromSegments),"function");
+    await page.locator('[data-dock-close="board-shape"]').click();
     const area=await page.evaluate(async()=>{
       const pairs=[0,"SECTION",2,"ENTITIES"], points=[[0,0],[12,0],[12,6],[0,6]];
       points.forEach(([x,y],i)=>{const [a,b]=points[(i+1)%points.length];pairs.push(0,"LINE",8,"EDGE",10,x,20,y,11,a,21,b);});
       pairs.push(0,"ENDSEC",0,"EOF");
-      const drawing={name:"rectangle.dxf",bytes:new TextEncoder().encode(pairs.join("\n")+"\n")}, client=await AtriumLazy.need("AtriumTranslatorClient");
+      const drawing={name:"rectangle.dxf",bytes:new TextEncoder().encode(pairs.join("\n")+"\n")}, client=await WaffleLazy.need("WaffleTranslatorClient");
       const out=await client.import([drawing],{translator:"dxf",mode:"outline",mm:1});
-      return AtriumBoardShape.area(out.model.documents[0].boardShape);
+      return WaffleBoardShape.area(out.model.documents[0].boardShape);
     });
     assert.equal(area,72);
     assert.equal(await page.evaluate(()=>window.exchangeRequests.filter(([type,id])=>type==="translate-import"&&id==="dxf").length),1);
@@ -55,7 +55,7 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
     assert.ok(actual.startsWith("(export")); assert.match(actual,/\(node \(ref "/);
 
     const raw = await page.evaluate(() => {
-      const def = Atrium.clone(AtriumNavHost.project().library.find(d => d.symbol && d.footprint));
+      const def = Waffle.clone(WaffleNavHost.project().library.find(d => d.symbol && d.footprint));
       def.source = {kind:"kicad-symbol",attribution:{author:"Fixture contributors",licence:"CC0"}};
       return {format:"atrium-library",version:1,id:"translator-portable",name:"Portable test library",description:"Fixture",defs:[def]};
     });
@@ -73,8 +73,8 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
     assert.deepEqual(JSON.parse(await fs.readFile(await library.path(),"utf8")),raw);
     await page.waitForFunction(() => document.querySelector('.doc-view article')?.textContent?.includes('Portable.atrlib') || document.querySelector('.import-report')?.textContent?.includes('Portable.atrlib'));
     assert.equal(await page.evaluate(id => {
-      const groups = AtriumImportReports.provenance();
-      const projected = AtriumTranslatorProvenance.toLegacy(AtriumNavHost.project(),groups).library.find(d => d.id === id);
+      const groups = WaffleImportReports.provenance();
+      const projected = WaffleTranslatorProvenance.toLegacy(WaffleNavHost.project(),groups).library.find(d => d.id === id);
       return !!projected && !groups.some(g => g.portableLibrary?.id === "translator-portable") && projected.source?.attribution?.author !== "Fixture contributors";
     },raw.defs[0].id),true);
     await page.keyboard.press("Escape");
@@ -82,15 +82,15 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
 
     const [choosing] = await Promise.all([page.waitForEvent("filechooser"),action("file","import","import-netlist")]);
     await choosing.setFiles({name:"Unique.csv",mimeType:"text/csv",buffer:Buffer.from("Net,Designator,Pin,Pin Name\nTRANSLATOR_NET,ZX990,1,Out\nTRANSLATOR_NET,ZX991,1,In\n")});
-    await page.waitForFunction(() => AtriumNavHost.project().documents.some(d => d.items.some(i => i.ref === "ZX990")));
+    await page.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.items.some(i => i.ref === "ZX990")));
     await page.waitForFunction(() => {
-      const sheet = AtriumNavHost.project().documents.find(d => d.items.some(i => i.ref === "ZX990"));
-      return globalThis.AtriumImportReports?.recent(sheet?.id)?.names?.includes("Unique.csv");
+      const sheet = WaffleNavHost.project().documents.find(d => d.items.some(i => i.ref === "ZX990"));
+      return globalThis.WaffleImportReports?.recent(sheet?.id)?.names?.includes("Unique.csv");
     });
-    await page.getByRole("dialog",{name:"Engineering change order"}).waitFor();
+    await page.locator('[data-tool-surface="eco"]').waitFor();
     const summary = await page.evaluate(() => {
-      const p = AtriumNavHost.project(), d = p.documents.find(d => d.items.some(i => i.ref === "ZX990"));
-      const result = AtriumImportReports.recent(d.id);
+      const p = WaffleNavHost.project(), d = p.documents.find(d => d.items.some(i => i.ref === "ZX990"));
+      const result = WaffleImportReports.recent(d.id);
       return {refs:d.items.filter(i => i.kind === "part").map(i => i.ref).sort(),labels:d.items.filter(i => i.kind === "netlabel").map(i => i.text),
         pins:result.report.kinds.find(k => k.kind === "Pin connection")?.kept,requests:window.exchangeRequests};
     });
@@ -100,22 +100,22 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
       assert.ok(summary.requests.some(([type,translator]) => type === op && translator === id),op+" "+id);
     }
     assert.ok(summary.requests.filter(([type])=>type==="translate-import").length >= 2);
-    await page.getByRole("dialog", {name: "Engineering change order"}).getByRole("button", {name: "Close", exact: true}).click();
+    await page.locator('[data-dock-close="eco"]').click();
     await page.locator('#document-tabs [data-tab="' + boardId + '"]').click();
 
-    const layerGraphics = () => page.evaluate(() => AtriumNavHost.doc().items.filter(i => i.kind === "graphic" && i.layer === "Mechanical 7").length);
+    const layerGraphics = () => page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "graphic" && i.layer === "Mechanical 7").length);
     const before = await layerGraphics();
     await action("file", "import", "import-dxf");
-    const shape = page.getByRole("dialog", {name: "Board Shape"});
+    const shape = page.locator('[data-tool-surface="board-shape"]');
     const [drawing] = await Promise.all([page.waitForEvent("filechooser"), shape.getByRole("button", {name: "Choose DXF file…"}).click()]);
     const line = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOUTLINE\n10\n0\n20\n0\n11\n20\n21\n8\n0\nENDSEC\n0\nEOF\n";
     await drawing.setFiles({name: "Bracket.dxf", mimeType: "application/dxf", buffer: Buffer.from(line)});
     await shape.getByLabel("Import as", {exact: true}).selectOption("graphics");
     await shape.getByLabel("Layer", {exact: true}).selectOption("Mechanical 7");
     await shape.getByRole("button", {name: "Import", exact: true}).click();
-    await page.waitForFunction(id => globalThis.AtriumImportReports?.recent(id)?.names.includes("Bracket.dxf"), boardId);
+    await page.waitForFunction(id => globalThis.WaffleImportReports?.recent(id)?.names.includes("Bracket.dxf"), boardId);
     assert.equal(await layerGraphics(), before + 1);
-    assert.equal(await page.evaluate(id => AtriumImportReports.recent(id).report.kinds.find(k => k.kind === "DXF LINE")?.kept, boardId), 1);
+    assert.equal(await page.evaluate(id => WaffleImportReports.recent(id).report.kinds.find(k => k.kind === "DXF LINE")?.kept, boardId), 1);
     assert.equal(await page.evaluate(() => window.exchangeRequests.filter(([op, id]) => op === "translate-import" && id === "dxf").length), 2);
     assert.deepEqual(errors,[]);
     console.log("PASS browser translator exchange: DXF graphic on the selected board layer, menu netlist, attributed portable library, isolated imports and ECO sheet.");

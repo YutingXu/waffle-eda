@@ -5,7 +5,7 @@ for (const name of ["model", "source-file", "format-2-codec", "format-2-units", 
   "format-2-model", "format-2-closure", "import-sidecars", "project-archive", "browser-project",
   "folder-project-engine", "folder-project"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
 
-const F = AtriumFormat2;
+const F = WaffleFormat2;
 const files = (kind,id,rows,other = {}) => F.serialize(F.create({kind,formatVersion:"2.0",id,...other},rows));
 async function open({name = "Sensor", draftStore, beforeCommit} = {}) {
   const manifest = name + ".waffle";
@@ -13,15 +13,15 @@ async function open({name = "Sensor", draftStore, beforeCommit} = {}) {
   const originals = new Map([[manifest,files("project","p",members,{name,entryDocument:"Power"})]]);
   for (const {id,path} of members)
     originals.set(path,files("schematic",id,[{kind:"netlabel",id:"n",at:[0,0],text:id}]));
-  const folder = AtriumBrowserProject.create(manifest,originals);
+  const folder = WaffleBrowserProject.create(manifest,originals);
   const commits = [];
   const host = {...folder.host,async folderCommit(request) {
     commits.push(request);
     await beforeCommit?.(request);
     return folder.host.folderCommit(request);
   }};
-  const engine=AtriumFolderProjectEngine.create();
-  const session=await AtriumFolderProject.open({...folder,draftScope:name},{
+  const engine=WaffleFolderProjectEngine.create();
+  const session=await WaffleFolderProject.open({...folder,draftScope:name},{
     host, draftStore, workerFactory:()=>({run:(op,m,read,readBatch)=>engine.run({op,...m,read,readBatch}),close(){}})
   });
   function edit(id,text) {

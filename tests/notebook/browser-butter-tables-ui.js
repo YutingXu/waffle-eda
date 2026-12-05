@@ -7,14 +7,13 @@ const assert = require("node:assert/strict"), path = require("node:path"), {path
 async function open(browser, touch) {
   const page = await browser.newPage({viewport:{width:1250, height:900}, hasTouch:touch, reducedMotion:"reduce"});
   page.errors = []; page.on("pageerror", e => page.errors.push(e.message)); page.setDefaultTimeout(10000);
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.getByRole("button", {name:/^(Try the Demo|Load a demo)$/i}).click();
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
   await page.evaluate(async () => {
-    const h = AtriumNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
-    await AtriumLazy.need("AtriumSheetWidgetEditor"); const i = AtriumSheetWidgets.make("table", [12, 20]);
-    h.edit(() => { h.doc().items.push(i); }, "Place table", [i]); await AtriumPrefs.set("butter.tables", true); h.select([i.id], i.id); AtriumSheetWidgetEditor.open(i.id, h);
+    const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
+    await WaffleLazy.need("WaffleSheetWidgetEditor"); const i = WaffleSheetWidgets.make("table", [12, 20]);
+    h.edit(() => { h.doc().items.push(i); }, "Place table", [i]); await WafflePrefs.set("butter.tables", true); h.select([i.id], i.id); WaffleSheetWidgetEditor.open(i.id, h);
   });
   await page.getByRole("button", {name:"Upgrade to full table"}).click();
   const dialog = page.getByRole("dialog", {name:"Edit table", exact:true});
@@ -77,17 +76,17 @@ module.exports = async function tablesUI(browser) {
     await columnB(2).click({modifiers:["Shift"]});
     await grid.press("ControlOrMeta+d");
     assert.deepEqual(await values(), ["7","7","21"]);
-    await page.evaluate(() => AtriumKeymap.setBindings("undo", ["Mod+K U"]));
+    await page.evaluate(() => WaffleKeymap.setBindings("undo", ["Mod+K U"]));
     await grid.press("ControlOrMeta+z");
     assert.deepEqual(await values(), ["7","7","21"], "the replaced shortcut no longer undoes a table edit");
     await grid.press("ControlOrMeta+k");
     await grid.press("u");
     assert.deepEqual(await values(), ["7","1","15"], "the configured shortcut undoes fill and recalculates");
-    await page.evaluate(() => AtriumKeymap.resetCommand("undo"));
+    await page.evaluate(() => WaffleKeymap.resetCommand("undo"));
 
     await columnB(1).click();
     await grid.press("F2");
-    const revision = await page.evaluate(() => AtriumNavHost.revision());
+    const revision = await page.evaluate(() => WaffleNavHost.revision());
     await page.keyboard.insertText("draft");
     assert.equal(await entry.inputValue(), "draft");
     await entry.press("ControlOrMeta+z");
@@ -96,10 +95,10 @@ module.exports = async function tablesUI(browser) {
     assert.equal(await entry.inputValue(), "draft", "the entry retains native text redo");
     await entry.press("Escape");
 
-    await page.evaluate(() => { AtriumUI.dialog({title:"Another modal"}); });
+    await page.evaluate(() => { WaffleUI.dialog({title:"Another modal"}); });
     const other = page.getByRole("dialog", {name:"Another modal"});
     await other.getByRole("button", {name:"Close", exact:true}).press("ControlOrMeta+z");
-    assert.equal(await page.evaluate(() => AtriumNavHost.revision()), revision, "text and other modal shortcuts leave project history alone");
+    assert.equal(await page.evaluate(() => WaffleNavHost.revision()), revision, "text and other modal shortcuts leave project history alone");
     await other.getByRole("button", {name:"Close", exact:true}).click();
     assert.deepEqual(await values(), ["7","1","15"]);
     await dialog.getByRole("button", {name:"Done", exact:true}).click();

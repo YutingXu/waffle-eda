@@ -4,7 +4,7 @@
 // reaches the shipping editor through trusted AppKit or actual Edit-menu input.
 globalThis.__uiProbes = {async run() {
   const send = (op, fields = {}) => webkit.messageHandlers.harness.postMessage({op, ...fields});
-  const host = AtriumNavHost;
+  const host = WaffleNavHost;
   const pause = ms => new Promise(resolve => setTimeout(resolve,ms));
   // Snapshot requests still wait for WebKit drawing when the locked console
   // suspends regular page animation callbacks.
@@ -31,7 +31,7 @@ globalThis.__uiProbes = {async run() {
     return board.id;
   };
   await send("note",{text:"Opening the Workshop component canvas"});
-  await AtriumLazy.need(["AtriumUndoStore","AtriumKeymapPresets"]);
+  await WaffleLazy.need(["WaffleUndoStore","WaffleKeymapPresets"]);
   const boardId = await selectBoard();
   const part = () => host.doc().items.find(row => row.id===id && row.ref===ref && row.kind==="part");
   const position = () => {
@@ -97,7 +97,7 @@ globalThis.__uiProbes = {async run() {
   await observe("menu-undone",initial);
   const menuRedo = await editMenu("redo");
   await observe("menu-redone",moved);
-  AtriumKeymap.setPreset("modern");
+  WaffleKeymap.setPreset("modern");
   host.canvas().focus();
   const keyUndo = await send("componentHistoryKey",{action:"undo"});
   await observe("key-undone",initial);

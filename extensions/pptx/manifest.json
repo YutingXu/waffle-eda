@@ -1,0 +1,32 @@
+{
+  "id": "waffle.pptx",
+  "name": "PowerPoint Export",
+  "publisher": "Waffle",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "builtin": true,
+  "enabledByDefault": true,
+  "description": "Export presentation slides as a native PowerPoint (.pptx) deck with high-resolution artwork, editable slide titles, clickable waffle:// links and speaker notes. A slide that cannot be drawn leaves a marked gap instead of failing the export.",
+  "main": "main.js",
+  "worker": "dedicated",
+  "timeoutMs": 120000,
+  "permissions": ["read:project", "outputs:write", "ui:command"],
+  "activationEvents": ["onCommand:pptx.exportSlides"],
+  "contributes": {
+    "commands": [
+      {
+        "command": "pptx.exportSlides",
+        "title": "Export Slides as PowerPoint (.pptx)…"
+      }
+    ],
+    "menus": {
+      "file": [
+        {
+          "command": "pptx.exportSlides",
+          "title": "Slides (PowerPoint)…",
+          "group": "Export"
+        }
+      ]
+    }
+  }
+}

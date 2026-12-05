@@ -1,5 +1,5 @@
 "use strict";
-// Leaving a project (app/project/leave-project.js): one ordered transaction asks an editor tab, an unfinished review
+// Leaving a project (app/shell/project-io-staging/leave-project.js): one ordered transaction asks an editor tab, an unfinished review
 // note, an unapplied table entry and the project's save prompt, in that order. A cancel at any step keeps the project
 // and every piece of work; work changed while the destination loads asks again; and a foreign import's Discard deletes
 // its recovery copy only when the switch commits, so a cancel after it keeps the copy.
@@ -11,7 +11,6 @@ const PROMPTS = {tab: "Discard the probe tab?", note: "Discard the unfinished re
 async function boot(browser) {
   const page = await browser.newPage({viewport: {width: 1400, height: 900}, reducedMotion: "reduce"});
   page.errors = []; page.on("pageerror", e => page.errors.push(e.message)); page.setDefaultTimeout(10000);
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   await page.goto(url);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
@@ -19,7 +18,7 @@ async function boot(browser) {
   await page.evaluate(PROMPTS => {
     globalThis.__asked = []; globalThis.__answers = [];
     globalThis.confirm = text => { __asked.push(text); return __answers.length ? __answers.shift() : false; };
-    globalThis.__other = () => Atrium.project("Other project", AtriumParts.catalogue);
+    globalThis.__other = () => Waffle.project("Other project", WaffleParts.catalogue);
     globalThis.__PROMPTS = PROMPTS;
   }, PROMPTS);
   return page;
@@ -28,14 +27,14 @@ async function boot(browser) {
 // An editor tab, a sticky note being edited, a table with a typed entry, and an unsaved project.
 async function arrange(page) {
   await page.evaluate(async () => {
-    const h = AtriumNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
-    await AtriumLazy.need(["AtriumDocViews", "AtriumSheetWidgetEditor", "AtriumRichText"]);
+    const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
+    await WaffleLazy.need(["WaffleDocViews", "WaffleSheetWidgetEditor", "WaffleRichText"]);
     // A tab that remembers a Discard for its current draft, as the symbol and footprint editors do.
     const tab = globalThis.__tab = {draft: "first", discarded: null};
-    AtriumDocViews.open("probe-tab", {title: "Probe", mount() {},
+    WaffleDocViews.open("probe-tab", {title: "Probe", mount() {},
       mayDiscard: () => { if (tab.discarded === tab.draft) return true; if (!confirm(__PROMPTS.tab)) return false; tab.discarded = tab.draft; return true; },
       keep: () => { tab.discarded = null; }});
-    AtriumDocViews.showCanvas();
+    WaffleDocViews.showCanvas();
   });
   // A sticky note, placed from the / palette and finished once.
   await page.locator("#canvas").focus(); await page.keyboard.press("/");
@@ -45,30 +44,30 @@ async function arrange(page) {
   await page.getByRole("textbox", {name: "Engineering note"}).fill("Reviewed");
   await page.getByRole("button", {name: "Finish editing"}).click();
   await page.evaluate(async () => {
-    const h = AtriumNavHost, table = AtriumSheetWidgets.make("table", [12, 20]);
+    const h = WaffleNavHost, table = WaffleSheetWidgets.make("table", [12, 20]);
     globalThis.__note = h.selection()[0];
     h.edit(() => { h.doc().items.push(table); }, "Place table", [table]);
-    await AtriumPrefs.set("butter.tables", true);
-    h.select([table.id], table.id); AtriumSheetWidgetEditor.open(table.id, h);
+    await WafflePrefs.set("butter.tables", true);
+    h.select([table.id], table.id); WaffleSheetWidgetEditor.open(table.id, h);
   });
   await page.getByRole("button", {name: "Upgrade to full table"}).click();
   const dialog = page.getByRole("dialog", {name: "Edit table", exact: true});
   await dialog.getByRole("grid").waitFor();
   await dialog.getByRole("textbox", {name: "Cell contents or formula"}).fill("Typed, not applied");
   await page.evaluate(async () => {
-    const h = AtriumNavHost; await AtriumRichTextEditor.open(h, h.doc().items.find(i => i.id === __note));
+    const h = WaffleNavHost; await WaffleRichTextEditor.open(h, h.doc().items.find(i => i.id === __note));
     const root = document.querySelector(".rn-editor"); root.firstElementChild.append(" with an unfinished comment");
   });
 }
 
 const state = page => page.evaluate(() => ({
-  project: AtriumNavHost.project().name, tab: AtriumDocViews.isOpen("probe-tab"), dirty: AtriumNavHost.isDirty(),
+  project: WaffleNavHost.project().name, tab: WaffleDocViews.isOpen("probe-tab"), dirty: WaffleNavHost.isDirty(),
   note: document.querySelector(".rn-editor")?.textContent.includes("unfinished comment") || false,
   table: document.querySelector("dialog.table-editor[open] textarea")?.value || null
 }));
 
 async function switchWith(page, answers, projectChoice) {
-  await page.evaluate(answers => { __asked.length = 0; __answers = answers; globalThis.__switch = AtriumNavHost.replaceProject(__other()); }, answers);
+  await page.evaluate(answers => { __asked.length = 0; __answers = answers; globalThis.__switch = WaffleNavHost.replaceProject(__other()); }, answers);
   if (projectChoice) {
     const prompt = page.locator("dialog[open]").filter({has: page.getByRole("button", {name: "Don’t Save", exact: true})});
     // The keyboard: a click outside the open note would finish it (rich-text-editor.js), which is not under test here.
@@ -100,7 +99,7 @@ module.exports = async function leaveProject(browser) {
     // Edits made while the destination loads ask again, before the commit.
     r = await page.evaluate(async () => {
       __asked.length = 0; __answers = [true, true, true];
-      const loading = AtriumNavHost.replaceProject(__other(), {force: true});
+      const loading = WaffleNavHost.replaceProject(__other(), {force: true});
       // The note changes after its Discard: that answer no longer holds.
       document.querySelector(".rn-editor").firstElementChild.append(" and more");
       __answers = [false];
@@ -111,14 +110,14 @@ module.exports = async function leaveProject(browser) {
     // force settles only the project's own prompt: the tab, the note and the table still ask.
     r = await page.evaluate(async () => {
       __asked.length = 0; __answers = [true, true, false];
-      return {switched: await AtriumNavHost.replaceProject(__other(), {force: true}), asked: [...__asked]};
+      return {switched: await WaffleNavHost.replaceProject(__other(), {force: true}), asked: [...__asked]};
     });
     assert.deepEqual(r, {switched: false, asked: order}, "a forced switch still asks every holder of unsaved input");
     // An edit to the project during the load makes the save prompt ask again (it was clean when asked).
     r = await page.evaluate(async () => {
-      for (const id of ["probe-tab"]) AtriumDocViews.close(id);
-      AtriumRichTextEditor.close(false); document.querySelector("dialog.table-editor[open]")?.close();
-      const h = AtriumNavHost, p = JSON.parse(JSON.stringify(h.project()));
+      for (const id of ["probe-tab"]) WaffleDocViews.close(id);
+      WaffleRichTextEditor.close(false); document.querySelector("dialog.table-editor[open]")?.close();
+      const h = WaffleNavHost, p = JSON.parse(JSON.stringify(h.project()));
       await h.replaceProject(p, {force: true, dirty: false});
       __asked.length = 0;
       globalThis.__switch = h.replaceProject(__other());
@@ -127,74 +126,74 @@ module.exports = async function leaveProject(browser) {
     });
     assert.deepEqual(r, {dirty: true});
     await page.locator("dialog[open]").getByRole("button", {name: "Cancel", exact: true}).press("Space");
-    r = await page.evaluate(async () => ({switched: await __switch, name: AtriumNavHost.doc().name, project: AtriumNavHost.project().name}));
+    r = await page.evaluate(async () => ({switched: await __switch, name: WaffleNavHost.doc().name, project: WaffleNavHost.project().name}));
     assert.equal(r.switched, false, "a project edited while the destination loaded asks to save before it goes");
     assert.ok(r.name.endsWith("(edited while loading)") && r.project === "Sensor interface");
     // Accepting every prompt switches, and the tab and the editors close with the old project.
     r = await switchWith(page, [], "Don’t Save");
     assert.deepEqual(r, {switched: true, asked: []});
-    assert.equal(await page.evaluate(() => AtriumNavHost.project().name), "Other project");
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Other project");
     assert.deepEqual(page.errors, []);
     await page.close();
 
     // A foreign import's Discard deletes its recovery copy only at the commit: a cancel after it keeps the copy.
     page = await boot(browser);
-    await page.evaluate(text => { globalThis.__opening = AtriumNavHost.openFiles([new File([text], "Leave.kicad_pcb")]); }, kicad);
+    await page.evaluate(text => { globalThis.__opening = WaffleNavHost.openFiles([new File([text], "Leave.kicad_pcb")]); }, kicad);
     await page.getByRole("button", {name: "Open here", exact: true}).click();
     const recovery = await page.evaluate(async () => {
-      const h = AtriumNavHost;
+      const h = WaffleNavHost;
       if (!await __opening) throw Error("The KiCad fixture did not open");
-      const id = h.importSession()?.id, heads = async () => (await AtriumFolderDrafts.storage.list("foreign-import-v1")).map(r => r.writer);
-      await AtriumLazy.need("AtriumDocViews");
+      const id = h.importSession()?.id, heads = async () => (await WaffleFolderDrafts.storage.list("foreign-import-v1")).map(r => r.writer);
+      await WaffleLazy.need("WaffleDocViews");
       // A tab that lets the close go once, then has new work when the close re-checks before its commit.
       let calls = 0;
-      AtriumDocViews.open("probe-late", {title: "Late", mount() {}, mayDiscard: () => ++calls === 1});
-      AtriumDocViews.showCanvas();
+      WaffleDocViews.open("probe-late", {title: "Late", mount() {}, mayDiscard: () => ++calls === 1});
+      WaffleDocViews.showCanvas();
       const before = await heads();
       globalThis.__closing = h.act("close-project");
-      return {id, before, needsReview: AtriumForeignDrafts.needsReview(h)};
+      return {id, before, needsReview: WaffleForeignDrafts.needsReview(h)};
     });
     assert.ok(recovery.id && recovery.needsReview && recovery.before.includes(recovery.id), "the import has a recovery copy");
     await page.locator("dialog.foreign-import-close [data-choice=discard]").click();
     const cancelled = await page.evaluate(async id => {
       await new Promise(r => setTimeout(r, 300));
-      const heads = (await AtriumFolderDrafts.storage.list("foreign-import-v1")).map(r => r.writer);
-      return {starter: AtriumNavHost.isStarter(), session: AtriumNavHost.importSession()?.id, kept: heads.includes(id)};
+      const heads = (await WaffleFolderDrafts.storage.list("foreign-import-v1")).map(r => r.writer);
+      return {starter: WaffleNavHost.isStarter(), session: WaffleNavHost.importSession()?.id, kept: heads.includes(id)};
     }, recovery.id);
     assert.deepEqual(cancelled, {starter: false, session: recovery.id, kept: true}, "Discard then a cancel keeps the project and its recovery copy");
     // Discard with nothing else holding the close: the copy goes once the project has left.
-    await page.evaluate(() => { AtriumDocViews.close("probe-late"); globalThis.__closing = AtriumNavHost.act("close-project"); });
+    await page.evaluate(() => { WaffleDocViews.close("probe-late"); globalThis.__closing = WaffleNavHost.act("close-project"); });
     await page.locator("dialog.foreign-import-close [data-choice=discard]").click();
-    await page.waitForFunction(() => AtriumNavHost.isStarter());
-    await page.waitForFunction(async id => !(await AtriumFolderDrafts.storage.list("foreign-import-v1")).some(r => r.writer === id), recovery.id);
+    await page.waitForFunction(() => WaffleNavHost.isStarter());
+    await page.waitForFunction(async id => !(await WaffleFolderDrafts.storage.list("foreign-import-v1")).some(r => r.writer === id), recovery.id);
     assert.deepEqual(page.errors, []);
     await page.close();
 
     // A background repour while the close re-checks is not an edit: the import's review is not asked again.
     page = await boot(browser);
-    await page.evaluate(text => { globalThis.__opening = AtriumNavHost.openFiles([new File([text], "Repour.kicad_pcb")]); }, kicad);
+    await page.evaluate(text => { globalThis.__opening = WaffleNavHost.openFiles([new File([text], "Repour.kicad_pcb")]); }, kicad);
     await page.getByRole("button", {name: "Open here", exact: true}).click();
     await page.evaluate(async () => {
-      const h = AtriumNavHost;
+      const h = WaffleNavHost;
       if (!await __opening) throw Error("The KiCad fixture did not open");
-      await AtriumLazy.need("AtriumDocViews");
+      await WaffleLazy.need("WaffleDocViews");
       let calls = 0;
-      AtriumDocViews.open("probe-repour", {title: "Repour", mount() {},
+      WaffleDocViews.open("probe-repour", {title: "Repour", mount() {},
         mayDiscard: () => { if (++calls === 2) h.derive(() => {}, {source: "pours"}); return true; }});
-      AtriumDocViews.showCanvas();
+      WaffleDocViews.showCanvas();
       globalThis.__closing = h.act("close-project");
     });
     await page.locator("dialog.foreign-import-close [data-choice=discard]").click();
-    await page.waitForFunction(() => AtriumNavHost.isStarter() || document.querySelector("dialog.foreign-import-close[open]"));
-    assert.equal(await page.evaluate(() => AtriumNavHost.isStarter()), true, "a repour does not ask the import's review again");
+    await page.waitForFunction(() => WaffleNavHost.isStarter() || document.querySelector("dialog.foreign-import-close[open]"));
+    assert.equal(await page.evaluate(() => WaffleNavHost.isStarter()), true, "a repour does not ask the import's review again");
     assert.deepEqual(page.errors, []);
     await page.close();
 
     // A forced replace asks nobody about the project, so an edit made while the destination loads stops it.
     page = await boot(browser);
     const forced = await page.evaluate(async () => {
-      const h = AtriumNavHost, L = AtriumLazy, need = L.need, renderers = L.boardRenderers;
-      L.boardRenderers = () => ["AtriumKeymap"];
+      const h = WaffleNavHost, L = WaffleLazy, need = L.need, renderers = L.boardRenderers;
+      L.boardRenderers = () => ["WaffleKeymap"];
       L.need = (...a) => new Promise(r => setTimeout(r, 300)).then(() => need.apply(L, a));
       try {
         const doc = h.doc(), replacing = h.replaceProject(__other(), {force: true});
@@ -207,26 +206,26 @@ module.exports = async function leaveProject(browser) {
     // New Project leaves only once its fab preset has loaded: a tab edited meanwhile is asked again, and its Cancel
     // keeps the project and the tab.
     await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumDocViews", "AtriumStartPage"]);
+      await WaffleLazy.need(["WaffleDocViews", "WaffleStartPage"]);
       const tab = globalThis.__fabTab = {draft: "first", discarded: null};
-      AtriumDocViews.open("probe-fab", {title: "Fab", mount() {},
+      WaffleDocViews.open("probe-fab", {title: "Fab", mount() {},
         mayDiscard: () => { if (tab.discarded === tab.draft) return true; if (!confirm(__PROMPTS.tab)) return false; tab.discarded = tab.draft; return true; },
         keep: () => { tab.discarded = null; }});
-      AtriumDocViews.showCanvas();
-      await AtriumPrefs.set("start.fabPreset", "probe");
-      const S = AtriumStartPage;
-      globalThis.AtriumStartPage = {...S, withFab: () => new Promise(r => setTimeout(() => { __fabTab.draft = "second"; r(null); }, 300))};
-      AtriumNavHost.markUnsaved(); AtriumNavHost.saveProject = () => true;
+      WaffleDocViews.showCanvas();
+      await WafflePrefs.set("start.fabPreset", "probe");
+      const S = WaffleStartPage;
+      globalThis.WaffleStartPage = {...S, withFab: () => new Promise(r => setTimeout(() => { __fabTab.draft = "second"; r(null); }, 300))};
+      WaffleNavHost.markUnsaved(); WaffleNavHost.saveProject = () => true;
       __answers.push(true, false);
-      AtriumNavHost.act("new");
+      WaffleNavHost.act("new");
     });
     const name = page.getByRole("dialog", {name: "New project", exact: true});
     await name.getByRole("button", {name: "Apply", exact: true}).click();
     const save = page.locator("dialog[open]").filter({hasText: "Don’t Save"});
     await save.getByRole("button", {name: "Don’t Save", exact: true}).click();
-    await page.waitForFunction(() => __asked.length >= 2 || AtriumNavHost.project().name !== "Sensor interface");
+    await page.waitForFunction(() => __asked.length >= 2 || WaffleNavHost.project().name !== "Sensor interface");
     await page.waitForTimeout(100);
-    const fab = await page.evaluate(() => ({asked: __asked.length, project: AtriumNavHost.project().name, tab: AtriumDocViews.isOpen?.("probe-fab") ?? !!document.querySelector("[data-doc-view=probe-fab]")}));
+    const fab = await page.evaluate(() => ({asked: __asked.length, project: WaffleNavHost.project().name, tab: WaffleDocViews.isOpen?.("probe-fab") ?? !!document.querySelector("[data-doc-view=probe-fab]")}));
     assert.deepEqual(fab, {asked: 2, project: "Sensor interface", tab: true}, "an edit during the fab load is asked again before New Project leaves");
     assert.deepEqual(page.errors, []);
     console.log("PASS leave project: ordered prompts, cancel at each step, edits during load, force asks the work holders, recovery copy kept on cancel");

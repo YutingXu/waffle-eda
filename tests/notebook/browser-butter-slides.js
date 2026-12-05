@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 const {createHash} = require("node:crypto");
 const {pathToFileURL} = require("node:url");
+const {appFile} = require("../support/app-source-paths.cjs");
 const serveApp = require("../support/browser-app-server.cjs");
 const fixture = path.join(__dirname,"../fixtures/butter-acceptance/slides");
 const names = ["Slide study.waffle","Top.wsch","Sensor.wsch"];
@@ -12,31 +13,34 @@ async function test(browser) {
   const page = await browser.newPage({viewport:{width:1360,height:960},reducedMotion:"reduce"}), errors = [];
   page.on("pageerror",error => errors.push(error.message));
   try {
-    await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
+    await page.goto(pathToFileURL(appFile("index.html")).href);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.captureViewState?.());
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.captureViewState?.());
     const outcome = await page.evaluate(async fixture => {
-      const G = globalThis, host = G.AtriumNavHost;
-      await G.AtriumLazy.need("AtriumFormat2Closure");
-      const M = G.AtriumFormat2Model, bytes = name => new TextEncoder().encode(fixture[name]);
+      const G = globalThis, host = G.WaffleNavHost;
+      await G.WaffleLazy.need("WaffleFormat2Closure");
+      const M = G.WaffleFormat2Model, bytes = name => new TextEncoder().encode(fixture[name]);
       const {project,members} = M.manifest(M.parse(bytes("Slide study.waffle")));
       for (const member of members) project.documents.push(M.document(M.parse(bytes(member.path)),{name:member.name}));
       await host.replaceProject(project,{force:true,dirty:false});
       const [top,sensor] = host.project().documents, [first,second] = host.project().slides;
-      const toggle = value => G.AtriumPrefs.set("butter.slides",value);
-      const off = !G.AtriumKeymap.commands().some(command => command.id.startsWith("butter.slides."));
+      const toggle = value => G.WafflePrefs.set("butter.slides",value);
+      const defaultOn = G.WafflePrefs.get("butter.slides") === true && G.WaffleKeymap.commands().some(command => command.id.startsWith("butter.slides."));
+      toggle(false);
+      const off = !G.WaffleKeymap.commands().some(command => command.id.startsWith("butter.slides.")) &&
+        (await G.WaffleButter.run("butter.slides.list").catch(error => error.code)) === "butter_disabled";
       toggle(true);
-      G.AtriumPrefs.set("butter.query",true);
-      await G.AtriumLazy.need("AtriumButterEditor");
-      const apply = (command,args = {}) => G.AtriumButterEditor.apply("butter.slides." + command,args);
-      const read = (command,args = {}) => G.AtriumButter.run("butter.slides." + command,args);
+      G.WafflePrefs.set("butter.query",true);
+      await G.WaffleLazy.need("WaffleButterEditor");
+      const apply = (command,args = {}) => G.WaffleButterEditor.apply("butter.slides." + command,args);
+      const read = (command,args = {}) => G.WaffleButter.run("butter.slides." + command,args);
       await host.selectDocument(sensor.id);
       await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       const live = () => ({...host.captureViewState(),selection:host.selection(),net:host.highlight()});
       host.view().restoreCamera({...host.view().camera(),cx:13.125,cy:-16.25,scale:8.75});
       host.select([sensor.items[0].id]); host.setHighlight("SENSE");
-      await G.AtriumLazy.need("AtriumQuery");
-      G.AtriumQuery.apply("object",{highlight:true},{quiet:true});
+      await G.WaffleLazy.need("WaffleQuery");
+      G.WaffleQuery.apply("object",{highlight:true},{quiet:true});
       const snapshot = live(), journal = host.undoSteps().history.length;
       const plan = (await read("start",{presenter:true})).result;
       const plannedWithoutNavigation = host.currentId() === sensor.id && host.view().camera().cx === 13.125;
@@ -46,32 +50,32 @@ async function test(browser) {
       const liveSecond = live();
       // Leave the slide to inspect the live design, change it, and then resume from the saved camera.
       await host.selectDocument(top.id);
-      const note = {id:G.Atrium.id(),kind:"netlabel",x:31,y:16,text:"LIVE_EDIT"};
+      const note = {id:G.Waffle.id(),kind:"netlabel",x:31,y:16,text:"LIVE_EDIT"};
       host.edit(() => host.doc().items.push(note),"Live presentation edit",new Set([note.id]));
       host.view().restoreCamera({...host.view().camera(),cx:45,cy:55,scale:2});
       const resumed = (await apply("resume")).result;
       const resumedView = live();
       const presenter = (await read("presenter")).result;
       const stop = (await apply("stop")).result, restored = live();
-      const filter = G.AtriumQuery.applied();
+      const filter = G.WaffleQuery.applied();
       const retainedEdit = host.project().documents.find(doc => doc.id === top.id).items.some(item => item.id === note.id);
       const update = await apply("update",{id:first.id,notes:"One guarded slide edit"});
       const changed = host.project().slides[0].notes;
       host.act("undo");
       const restoredNote = host.project().slides[0].notes, history = host.undoSteps().history.length;
       const maskedId = sensor.items[0].id;
-      G.AtriumQuery.applyIds(sensor.id,[maskedId],[],{mask:true,highlight:false});
+      G.WaffleQuery.applyIds(sensor.id,[maskedId],[],{mask:true,highlight:false});
       await apply("start");
       await apply("stop");
-      const navigatorMask = G.AtriumQuery.applied();
+      const navigatorMask = G.WaffleQuery.applied();
       toggle(false);
       const hidden = (await read("list").catch(error => error.code)) === "butter_disabled";
-      return {off,hidden,plan,plannedWithoutNavigation,firstSlide,secondSlide,resumed,presenter,stop,
+      return {defaultOn,off,hidden,plan,plannedWithoutNavigation,firstSlide,secondSlide,resumed,presenter,stop,
         liveFirst,liveSecond,resumedView,snapshot,restored,restoredFilter:filter?.text,retainedEdit,
         changed,restoredNote,journal,history,changes:update.changes,top:top.id,sensor:sensor.id,first:first.id,second:second.id,
         navigatorMask,maskedId};
     },files);
-    assert.ok(outcome.off && outcome.hidden && outcome.plannedWithoutNavigation);
+    assert.ok(outcome.defaultOn && outcome.off && outcome.hidden && outcome.plannedWithoutNavigation);
     assert.equal(outcome.plan.current.id,outcome.first);
     assert.equal(outcome.plan.presenterWindow.status,"planned");
     assert.equal(outcome.firstSlide.presenterWindow.status,"unavailable");
@@ -124,7 +128,7 @@ async function preparedExports(browser) {
     await page.addInitScript(({root,payload}) => {
       const members = new Map(payload.map(row => [row.path,row]));
       globalThis.outputProof = {reads:[],pdfs:[],prints:[]};
-      globalThis.AtriumHost = {
+      globalThis.WaffleHost = {
         platform:"mac",
         async open(){return [{name:root,folderProject:{grant:"local-project",manifest:root,name:"Slide study"}}];},
         async folderReadLease(){return {lease:"read"};},
@@ -155,28 +159,28 @@ async function preparedExports(browser) {
     await page.goto(server.url);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
     await page.evaluate(async () => {
-      AtriumPower.setMode("always");
-      AtriumNavHost.act("open");
+      WafflePower.setMode("always");
+      WaffleNavHost.act("open");
     });
-    await page.waitForFunction(() => AtriumNavHost.folderProject()?.hasPresented("018cc251-f400-7001-8000-000000000002"));
+    await page.waitForFunction(() => WaffleNavHost.folderProject()?.hasPresented("018cc251-f400-7001-8000-000000000002"));
     const result = await page.evaluate(async viewId => {
-      const G = globalThis, host = G.AtriumNavHost;
-      for (const feature of ["slides","savedViews","drop","links"]) AtriumPrefs.set("butter."+feature,true);
-      const B = await AtriumLazy.need("AtriumButterEditor");
-      const list = async command => (await AtriumButter.run(command)).result;
+      const G = globalThis, host = G.WaffleNavHost;
+      for (const feature of ["slides","savedViews","drop","links"]) WafflePrefs.set("butter."+feature,true);
+      const B = await WaffleLazy.need("WaffleButterEditor");
+      const list = async command => (await WaffleButter.run(command)).result;
       const [first, second] = host.project().slides, [sensor] = host.project().savedViews;
       const before = {view:(await list("butter.savedViews.list")).views[0].status,slide:(await list("butter.slides.list")).slides[1].status};
       const frame = await B.apply("butter.drop.export-frame", {documentId:host.currentId(),frameId:first.source.frameId});
       const saved = await B.apply("butter.savedViews.export-pdf",{ids:[viewId]});
       const slide = await B.apply("butter.slides.export-pdf",{ids:[first.id]});
       const printReads = host.folderProject().metrics().reads.filter(row => row.purpose === "print").map(row => row.path);
-      const prepared = await AtriumPrint.prepareDocument(host.project(),{documents:[first.source.documentId],attachments:false},{},result => result);
-      await AtriumPrint.output(prepared,"Prepared source.pdf");
+      const prepared = await WafflePrint.prepareDocument(host.project(),{documents:[first.source.documentId],attachments:false},{},result => result);
+      await WafflePrint.output(prepared,"Prepared source.pdf");
       const stayedOnTop = host.currentId() === first.source.documentId;
       const reads = outputProof.reads.slice(), pdfs = outputProof.pdfs.slice();
       const started = await B.apply("butter.savedViews.present",{ids:[sensor.id]});
       await B.apply("butter.slides.stop");
-      const command = AtriumKeymap.commands().find(row => row.id === "butter.slides.start");
+      const command = WaffleKeymap.commands().find(row => row.id === "butter.slides.start");
       command.run();
       return {before,outputs:[frame.result,saved.result,slide.result],stayedOnTop,reads,printReads,pdfs,started:started.result,
         prints:outputProof.prints,
@@ -200,11 +204,11 @@ async function preparedExports(browser) {
     assert.ok(result.pdfs[1].data.includes("waffle://"+result.projectId+"/"+viewId));
     assert.ok(result.pdfs[2].data.includes("waffle://"+result.projectId+"/"+result.firstId));
     await page.waitForFunction(async firstId =>
-      (await AtriumButter.run("butter.slides.presenter")).result.current?.id === firstId,result.firstId);
-    await page.evaluate(() => AtriumKeymap.commands().find(row => row.id === "butter.slides.step").run());
-    await page.waitForFunction(async id => (await AtriumButter.run("butter.slides.presenter")).result.current?.id === id,result.secondId);
-    await page.evaluate(() => AtriumKeymap.commands().find(row => row.id === "butter.slides.stop").run());
-    await page.waitForFunction(async () => (await AtriumButter.run("butter.slides.presenter")).result.status === "inactive");
+      (await WaffleButter.run("butter.slides.presenter")).result.current?.id === firstId,result.firstId);
+    await page.evaluate(() => WaffleKeymap.commands().find(row => row.id === "butter.slides.step").run());
+    await page.waitForFunction(async id => (await WaffleButter.run("butter.slides.presenter")).result.current?.id === id,result.secondId);
+    await page.evaluate(() => WaffleKeymap.commands().find(row => row.id === "butter.slides.stop").run());
+    await page.waitForFunction(async () => (await WaffleButter.run("butter.slides.presenter")).result.status === "inactive");
     assert.deepEqual(errors,[]);
     console.log("PASS cold folder view, three prepared image PDFs, bounded asset reads, source links and palette playback");
   } finally {

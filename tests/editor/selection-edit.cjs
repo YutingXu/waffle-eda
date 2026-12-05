@@ -7,11 +7,11 @@ async function run(){
   const action=name=>{const button=document.querySelector('[data-action="'+name+'"]');assert.ok(button&&!button.disabled,name);button.click();};
   async function until(test,msg){const end=Date.now()+4000;while(!test()){if(Date.now()>end)throw Error(msg+" · "+status());await new Promise(done=>setTimeout(done,5));}}
   const save=folders.save;
-  const project=Atrium.project("Placement QA",AtriumParts.catalogue),[sheet,board]=project.documents;
+  const project=Waffle.project("Placement QA",WaffleParts.catalogue),[sheet,board]=project.documents;
   for(const [id,x] of [["Q1",10],["Q2",20],["Q3",30]])board.items.push({kind:"part",def:"std-r",id,link:"linked-"+id,ref:id,value:"10 kΩ",x,y:10,angle:0,pinNets:{"1":"GND"}});
   board.outline=[[0,0],[40,0],[40,30],[0,30]];project.documents=[board,sheet];
   await folders.openModel(project,"Selection.waffle");
-  const coord=AtriumNavHost.view();
+  const coord=WaffleNavHost.view();
   function send(type,p,extra={}){
     const [clientX,clientY]=coord.worldToScreen(p),e=new window.Event(type,{bubbles:true,cancelable:true});
     Object.assign(e,{button:0,pointerId:1,clientX,clientY,...extra});canvas.dispatchEvent(e);
@@ -29,7 +29,7 @@ async function run(){
   assert.deepEqual(added.slice(3).map(i=>[i.x,i.y]),[[10,20],[20,20]]);assert.equal(new Set(added.map(i=>i.id)).size,5);
   assert.deepEqual(added[3].pinNets,added[0].pinNets);assert.notEqual(added[3].link,added[0].link);
   action("delete");assert.equal(docOf(await save()).items.length,3);action("undo");count(2);
-  let system=null;AtriumHost.writeSelection=async packet=>{system=packet;return true;};AtriumHost.readSelection=async()=>system;
+  let system=null;WaffleHost.writeSelection=async packet=>{system=packet;return true;};WaffleHost.readSelection=async()=>system;
   action("cut");await until(()=>status().includes("cut"),"cut");
   assert.equal(docOf(await save()).items.length,3);
   action("paste");await until(()=>status().startsWith("Click to place"),"paste");click([10,16]);
@@ -37,11 +37,11 @@ async function run(){
   action("measure");click([2,2]);click([5,6]);
   assert.match(status(),/^Board distance 5 mm \(196\.85 mil\)\s+Δx 3 mm\s+Δy 4 mm$/);
   assert.deepEqual(docOf(await save()),restored);
-  await AtriumNavHost.selectDocument(sheet.id);action("measure");assert.equal(status(),"Click the first measurement point.");
-  const curves=Atrium.project("Arc properties",[]),arcBoard=curves.documents[1];
+  await WaffleNavHost.selectDocument(sheet.id);action("measure");assert.equal(status(),"Click the first measurement point.");
+  const curves=Waffle.project("Arc properties",[]),arcBoard=curves.documents[1];
   curves.documents=[arcBoard,curves.documents[0]];arcBoard.outline=board.outline;
   const arc={kind:"arc",c:[12,12],r:4,start:0,end:90,ccw:true};
-  arcBoard.items.push({id:"arc",kind:"track",layer:"Top",width:.4,net:"",arc,points:Atrium.arcProjection(arc)});
+  arcBoard.items.push({id:"arc",kind:"track",layer:"Top",width:.4,net:"",arc,points:Waffle.arcProjection(arc)});
   const legacy={id:"legacy",kind:"graphic",layer:"Top",width:.25,arc:true,points:[[24,12],[25,11],[26,12]]};
   arcBoard.items.push(legacy);
   await folders.openModel(curves,"Curves.waffle");
@@ -51,13 +51,13 @@ async function run(){
   const change=(label,v)=>{const input=property(label);assert.ok(input,label);input.value=v;input.dispatchEvent(new window.Event("change",{bubbles:true}));};
   change("Radius","5mm");change("Direction","cw");change("Center X","14mm");
   const edited=(await save()).documents[0].items[0];
-  assert.deepEqual(edited.arc,{...arc,c:[14,12],r:5,ccw:false});assert.ok(Atrium.pathArc(edited));
+  assert.deepEqual(edited.arc,{...arc,c:[14,12],r:5,ccw:false});assert.ok(Waffle.pathArc(edited));
   action("undo");assert.deepEqual((await save()).documents[0].items[0].arc.c,[12,12]);
   click([25,11]);
   assert.deepEqual((await save()).documents[0].items[1],legacy,"inspecting a legacy arc keeps its saved vertices");
   change("Radius","2mm");
   const converted=(await save()).documents[0].items[1];
-  assert.ok(Atrium.pathArc(converted));assert.equal(converted.arc.r,2);
+  assert.ok(Waffle.pathArc(converted));assert.equal(converted.arc.r,2);
   action("undo");assert.deepEqual((await save()).documents[0].items[1],legacy);
   console.log("PASS marquee / shift selection, group drag, undo, duplicate, cut and paste identities, and a 3–4–5 board measurement with no project edits.");
 }

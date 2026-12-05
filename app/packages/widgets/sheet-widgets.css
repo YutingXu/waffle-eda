@@ -1,0 +1,19 @@
+.sw-editor {width:min(38rem,calc(100vw - 24px));max-height:min(90dvh,48rem);padding:0}
+.sw-editor header {position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.sw-editor h2,.sw-editor header > .ui-dialog-actions {margin:0}.sw-editor button {min-height:var(--ctl-h-touch)}
+.sw-body {display:grid;gap:var(--s-12);padding:var(--s-16);overflow-wrap:anywhere}
+.sw-body fieldset {display:grid;gap:var(--s-6);min-width:0;margin:0;padding:var(--s-8) 0 0;border:0;border-top:1px solid var(--line)}
+.sw-body > fieldset:first-child {padding-top:0;border-top:0}
+.sw-body legend {padding:0 0 var(--s-4);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted)}
+.sw-field {display:grid;grid-template-columns:minmax(7rem,1fr) minmax(0,2fr);align-items:center;gap:var(--s-8)}.sw-field .ui-field {min-width:0}
+.sw-field input[type=date]::-webkit-datetime-edit-day-field,
+.sw-field input[type=date]::-webkit-datetime-edit-month-field,
+.sw-field input[type=date]::-webkit-datetime-edit-year-field {padding-inline-start:0}
+.sw-check {display:flex;align-items:center;gap:var(--s-8);min-height:var(--ctl-h-touch);font-weight:var(--fw-semibold)}.sw-check input {min-width:22px;accent-color:var(--accent)}
+.sw-table,.sw-result {display:grid;gap:var(--s-8)}.sw-table fieldset {row-gap:var(--s-12)}.sw-result pre {margin:0;padding:var(--s-8);border-radius:var(--r-md);background:var(--soft);white-space:pre-wrap;font-size:var(--fs-11);color:var(--muted)}.sw-status {margin:0 var(--s-16) var(--s-12);color:var(--danger,var(--ink))}.sw-status:empty {display:none}
+@media (max-width:420px) {.sw-field {grid-template-columns:1fr;gap:var(--s-2)}.sw-body {padding:var(--s-12)}}
+/* A same-row caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md › Field text alignment).
+   Below 421 px a field stacks its caption above the control, where it keeps its line. */
+@supports (text-box: trim-both cap alphabetic) {
+  @media (min-width:421px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover) label.sw-field > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}
+}

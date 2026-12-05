@@ -27,49 +27,49 @@ async function run(browser){
     await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
     await page.addInitScript(()=>{globalThis.ATRIUM_UNDO_VERIFY="throw";});
     await page.goto("http://127.0.0.1:"+server.address().port+"/app/index.html");
-    assert.equal(await page.evaluate(()=>!!window.AtriumVisualHistory),false);
+    assert.equal(await page.evaluate(()=>!!window.WaffleVisualHistory),false);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.evaluate(async()=>{await AtriumLazy.need("AtriumHistoryPanel");AtriumNavHost.act("history-panel");});
+    await page.evaluate(async()=>{await WaffleLazy.need("WaffleHistoryPanel");WaffleNavHost.act("history-panel");});
     await page.locator('.ui-dock-panel[data-dock="history"] .ui-dock-list:visible').first().waitFor();
     await page.locator(".hist-scrub").waitFor();
     assert.equal(await page.locator(".ui-dock-list > .hist-row").count(),0,"only reviewed Undo rows are mounted");
     await page.getByRole("button",{name:"Close History",exact:true}).click();
     await page.evaluate(async()=>{
-      const prefs=await AtriumLazy.need("AtriumPrefs");
-      prefs.set("butter.visualHistory",true);prefs.set("labs.notebook",true);
+      const prefs=await WaffleLazy.need("WafflePrefs");
+      prefs.set("butter.visualHistory",true);
     });
     assert.equal(await page.evaluate(async()=>{
-      const [art, captions]=await AtriumLazy.need(["AtriumHistoryArtwork","AtriumPCBNetLabels"]);
-      const board=Atrium.sheet("pcb","Thumbnail");
+      const [art, captions]=await WaffleLazy.need(["WaffleHistoryArtwork","WafflePCBNetLabels"]);
+      const board=Waffle.sheet("pcb","Thumbnail");
       board.outline=[[0,0],[24,0],[24,12],[0,12]];
       const via={id:"caption-via",kind:"via",x:8,y:3,diameter:2,drill:.4,net:"POWER"};
       board.items=[{id:"caption-track",kind:"track",layer:"Top",net:"CLOCK",width:2,points:[[2,6],[22,6]]},via];
       const thumbnail=()=>art.render(board,new Map(),{w:400,h:220},[0,0,24,12]).toDataURL();
       let cold;
       try {
-        globalThis.AtriumPCBNetLabels=undefined;
+        globalThis.WafflePCBNetLabels=undefined;
         cold=thumbnail();
-      } finally {globalThis.AtriumPCBNetLabels=captions;}
+      } finally {globalThis.WafflePCBNetLabels=captions;}
       const warm=thumbnail();
       via.net="OTHER";
       return warm===cold && thumbnail()===warm;
     }),true,"history and clipboard artwork exclude track captions and pad net names");
     for(const kind of ["schematic","pcb"]){
-      await page.evaluate(theme=>AtriumTheme.setPreset(theme),kind==="schematic"?"light":"dark");
+      await page.evaluate(theme=>WaffleTheme.setPreset(theme),kind==="schematic"?"light":"dark");
       await page.locator('#document-tabs [data-kind="'+kind+'"]:visible').first().click();
       await page.evaluate(async kind=>{
-        const h=AtriumNavHost;await AtriumLazy.need("AtriumUndoStore");
+        const h=WaffleNavHost;await WaffleLazy.need("WaffleUndoStore");
         const d=h.doc(),i=d.items.find(x=>x.kind==="part");
         window.histCase={id:i.id,doc:d.id,x:i.x,oldValue:i.value||"",len:h.undoSteps().history.length};
         h.edit(()=>{i.x+=1;},"Move "+i.ref,[i]);
         h.edit(()=>{i.value="Butter test";},"Set value "+i.ref,[i]);
-        AtriumNavHost.act("history-panel");
+        WaffleNavHost.act("history-panel");
       },kind);
       const panel=page.locator('.ui-dock-panel[data-dock="history"]'),list=panel.locator(".ui-dock-list[aria-label='Undo steps']");
       await panel.waitFor();await list.locator(".hist-row").first().waitFor();
       const index=await page.evaluate(()=>histCase.len+1), entry=panel.locator('.hist-row[data-index="'+index+'"]');
       await entry.click();await panel.locator('.hist-design-preview[data-ready=true]').waitFor();
-      assert.equal(await page.evaluate(()=>AtriumNavHost.doc().items.find(i=>i.id===histCase.id).value),"Butter test");
+      assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.id===histCase.id).value),"Butter test");
       if(process.env.WAFFLE_HISTORY_SHOTS){await fs.mkdir(process.env.WAFFLE_HISTORY_SHOTS,{recursive:true});
         await panel.screenshot({path:path.join(process.env.WAFFLE_HISTORY_SHOTS,kind+"-undo.png")});}
       const enabled=panel.getByRole("button",{name:"Restore",exact:true});await enabled.waitFor();
@@ -81,19 +81,19 @@ async function run(browser){
       await options.waitFor();
       await page.keyboard.press("Escape");
       await options.waitFor({state:"hidden"});
-      await page.evaluate(()=>{const h=AtriumNavHost,i=h.doc().items.find(i=>i.id===histCase.id);h.edit(()=>{i.x+=4;},"Later move",[i]);});
+      await page.evaluate(()=>{const h=WaffleNavHost,i=h.doc().items.find(i=>i.id===histCase.id);h.edit(()=>{i.x+=4;},"Later move",[i]);});
       await entry.click();
-      assert.deepEqual(await page.evaluate(()=>{const i=AtriumNavHost.doc().items.find(i=>i.id===histCase.id);return [i.value||"",i.x];}),
+      assert.deepEqual(await page.evaluate(()=>{const i=WaffleNavHost.doc().items.find(i=>i.id===histCase.id);return [i.value||"",i.x];}),
         await page.evaluate(()=>[histCase.oldValue,histCase.x+5]));
-      await page.evaluate(()=>AtriumNavHost.act("undo"));
-      assert.equal(await page.evaluate(()=>AtriumNavHost.doc().items.find(i=>i.id===histCase.id).value),"Butter test");
+      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.id===histCase.id).value),"Butter test");
       await list.focus();await page.keyboard.press("Home");await panel.locator(".hist-preview:not([hidden])").waitFor();
       await page.keyboard.press("Escape");await panel.locator(".hist-preview").waitFor({state:"hidden"});
       await page.getByRole("button",{name:"Close History",exact:true}).click();
       await page.evaluate(async()=>{
-        const h=AtriumNavHost,d=h.doc(),i=d.items.find(x=>x.kind==="part");h.select([i.id]);
+        const h=WaffleNavHost,d=h.doc(),i=d.items.find(x=>x.kind==="part");h.select([i.id]);
         const transfer=new DataTransfer();h.canvas().dispatchEvent(new ClipboardEvent("copy",{bubbles:true,cancelable:true,clipboardData:transfer}));
-        await AtriumLazy.need("AtriumClipHistory");AtriumNavHost.act("clipboard-panel");
+        await WaffleLazy.need("WaffleClipHistory");WaffleNavHost.act("clipboard-panel");
       });
       const clip=page.locator('.ui-dock-panel[data-dock="clipboard"]');await clip.waitFor();
       const pins=clip.getByRole("button",{name:"Pinned",exact:true});if(await pins.getAttribute("aria-pressed")==="true")await pins.click();
@@ -105,7 +105,7 @@ async function run(browser){
       if(process.env.WAFFLE_HISTORY_SHOTS)await clip.screenshot({path:path.join(process.env.WAFFLE_HISTORY_SHOTS,kind+"-clips.png")});
       await page.getByRole("button",{name:"Close Clipboard",exact:true}).click();
     }
-    await page.evaluate(()=>AtriumNavHost.act("clipboard-picker"));
+    await page.evaluate(()=>WaffleNavHost.act("clipboard-picker"));
     const picker=page.getByRole("dialog",{name:"Clipboard history"});await picker.waitFor();
     await picker.getByRole("searchbox").fill("pcb");await picker.locator(".clip-item").first().waitFor();
     // Library search field: the first Escape clears the query, the next closes the picker.
@@ -113,35 +113,35 @@ async function run(browser){
     await page.keyboard.press("Escape");await picker.waitFor({state:"detached"});
     await page.locator('#document-tabs [data-kind="schematic"]:visible').first().click();
     await page.evaluate(()=>{
-      const h=AtriumNavHost,transfer=new DataTransfer();transfer.setData("text/plain","Thermal reference");
+      const h=WaffleNavHost,transfer=new DataTransfer();transfer.setData("text/plain","Thermal reference");
       h.canvas().dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:transfer}));
     });
-    await page.waitForFunction(()=>AtriumClipHistory.list("Thermal reference Text").length===1);
-    const n0=await page.evaluate(()=>AtriumNavHost.doc().items.length);
+    await page.waitForFunction(()=>WaffleClipHistory.list("Thermal reference Text").length===1);
+    const n0=await page.evaluate(()=>WaffleNavHost.doc().items.length);
     await page.locator("#canvas").click({position:{x:120,y:120}});
-    assert.equal(await page.evaluate(()=>AtriumNavHost.doc().items.length),n0+1);
-    await page.evaluate(async()=>{const h=AtriumNavHost,m=await AtriumLazy.need("AtriumMathEditor");
+    assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.length),n0+1);
+    await page.evaluate(async()=>{const h=WaffleNavHost,m=await WaffleLazy.need("WaffleMathEditor");
       void m.open({context:{host:h,docId:h.currentId(),point:[0,0]},argument:"V=IR"});});
     const tex=page.getByRole("textbox",{name:"TeX source"});await tex.waitFor();
     await tex.evaluate(e=>{e.select();e.dispatchEvent(new ClipboardEvent("copy",{bubbles:true,clipboardData:new DataTransfer()}));});
-    await page.waitForFunction(()=>AtriumClipHistory.list("V=IR Math").length===1);
+    await page.waitForFunction(()=>WaffleClipHistory.list("V=IR Math").length===1);
     await tex.press("Escape");
-    await page.evaluate(()=>AtriumNavHost.act("clipboard-picker"));await picker.waitFor();
+    await page.evaluate(()=>WaffleNavHost.act("clipboard-picker"));await picker.waitFor();
     await picker.getByRole("searchbox").fill("V=IR");const mathRow=picker.locator(".clip-item").first();await mathRow.waitFor();
     await mathRow.locator(".clip-thumb[data-ready=true]").waitFor();
     await mathRow.tap();await picker.waitFor({state:"detached"});
     await page.locator("#canvas").click({position:{x:150,y:150}});
-    assert.ok(await page.evaluate(()=>AtriumNavHost.doc().items.some(i=>i.math&&i.text==="V=IR")));
+    assert.ok(await page.evaluate(()=>WaffleNavHost.doc().items.some(i=>i.math&&i.text==="V=IR")));
     await page.evaluate(()=>{
-      const h=AtriumNavHost,d=h.doc(),i=d.items.find(x=>x.kind==="part");
+      const h=WaffleNavHost,d=h.doc(),i=d.items.find(x=>x.kind==="part");
       h.edit(()=>{i.x+=2;},"Anchor fork",[i]);h.edit(()=>{i.y+=3;},"Later fork edit",[i]);
-      window.forksBefore=AtriumUndoStore.branches().length;h.act("history-panel");
+      window.forksBefore=WaffleUndoStore.branches().length;h.act("history-panel");
     });
     const sessionPanel=page.locator('.ui-dock-panel[data-dock="history"]');
     const anchor=sessionPanel.getByRole("option").filter({hasText:"Anchor fork"});
     await anchor.click();await sessionPanel.locator(".hist-design-preview[data-ready=true]").waitFor();
     await sessionPanel.getByRole("button",{name:"Fork here"}).click();
-    assert.equal(await page.evaluate(()=>AtriumUndoStore.branches().length),await page.evaluate(()=>forksBefore+1));
+    assert.equal(await page.evaluate(()=>WaffleUndoStore.branches().length),await page.evaluate(()=>forksBefore+1));
     await sessionPanel.locator(".hist-branches summary").click();
     await sessionPanel.locator(".hist-branch").first().getByRole("button",{name:"Preview"}).click();
     await sessionPanel.locator(".hist-design-preview[data-ready=true]").waitFor();
@@ -152,17 +152,17 @@ async function run(browser){
       const g=c.getContext("2d");g.fillStyle="rgb(150,48,235)";g.fillRect(0,0,12,12);g.fillStyle="rgb(16,205,145)";g.fillRect(12,0,12,12);
       const blob=await new Promise(done=>c.toBlob(done,"image/png")),bytes=new Uint8Array(await blob.arrayBuffer());
       const sha256=[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(i=>i.toString(16).padStart(2,"0")).join("");
-      const ref={mediaType:"image/png",byteLength:bytes.length,sha256},d=AtriumNavHost.doc();
+      const ref={mediaType:"image/png",byteLength:bytes.length,sha256},d=WaffleNavHost.doc();
       const row={id:"clipboard-test-photo",kind:"image",name:"Colour sample.png",x:0,y:0,w:24,h:12,extent:[24,12],asset:ref};
-      const entry=AtriumClipHistory.recordImage(row,d);
-      const media=await AtriumLazy.need("AtriumClipboardMedia");
+      const entry=WaffleClipHistory.recordImage(row,d);
+      const media=await WaffleLazy.need("WaffleClipboardMedia");
       await media.capture(entry,{readAsset:()=>Promise.resolve({bytes})},d,[row]);
-      AtriumClipHistory.pin(entry.id,true);AtriumClipHistory.save();
+      WaffleClipHistory.pin(entry.id,true);WaffleClipHistory.save();
       return entry.id;
     });
     await page.waitForFunction(durableMedia,{id:photo,present:true});
     const storeImage=async (letter, byteLength, largeEntry=false)=>page.evaluate(async ({letter,byteLength,largeEntry})=>{
-      const H=AtriumClipHistory, d=AtriumNavHost.doc(), M=await AtriumLazy.need("AtriumClipboardMedia");
+      const H=WaffleClipHistory, d=WaffleNavHost.doc(), M=await WaffleLazy.need("WaffleClipboardMedia");
       const row={id:"clipboard-"+letter,kind:"image",name:letter+".png",x:0,y:0,w:24,h:12,
         asset:{sha256:letter.repeat(64),mediaType:"image/png",byteLength}};
       const entry=largeEntry?
@@ -188,9 +188,9 @@ async function run(browser){
     assert.equal(sizes[large.id],undefined,"metadata that cannot be persisted cannot retain original bytes");
     assert.equal(sizes[exceeds.id],undefined);
     assert.ok(Object.values(sizes).reduce((a,b)=>a+b,0)<=48*1048576);
-    await page.reload();await page.waitForFunction(()=>!!window.AtriumNavHost);
+    await page.reload();await page.waitForFunction(()=>!!window.WaffleNavHost);
     const retained=await page.evaluate(async id=>{
-      const history=await AtriumLazy.need("AtriumClipHistory");
+      const history=await WaffleLazy.need("WaffleClipHistory");
       const found=history.list("Colour sample Image",true).find(e=>e.id===id);
       const canvas=found&&await history.imagePreview(id);
       if(!canvas)return null;
@@ -203,9 +203,9 @@ async function run(browser){
       return [violet,green];
     },photo);
     assert.ok(retained?.every(n=>n>100),"pinned preview renders both original image colours after a restart");
-    await page.reload();await page.waitForFunction(()=>!!window.AtriumNavHost);
+    await page.reload();await page.waitForFunction(()=>!!window.WaffleNavHost);
     const removed=await page.evaluate(async id=>{
-      const history=await AtriumLazy.need("AtriumClipHistory"), lazy=!window.AtriumClipboardMedia;
+      const history=await WaffleLazy.need("WaffleClipHistory"), lazy=!window.WaffleClipboardMedia;
       const removed=history.remove(id);
       history.save();
       return lazy && removed;
@@ -223,11 +223,11 @@ async function measure(browser){
   try{
     await page.goto(pathToFileURL(path.resolve(__dirname,"../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.evaluate(async()=>{(await AtriumLazy.need("AtriumPrefs")).set("butter.visualHistory",true);});
+    await page.evaluate(async()=>{(await WaffleLazy.need("WafflePrefs")).set("butter.visualHistory",true);});
     await page.locator('#document-tabs [data-kind="schematic"]:visible').first().click();
     const fixture=await page.evaluate(async()=>{
-      const h=AtriumNavHost,d=h.doc(),u=await AtriumLazy.need("AtriumUndoStore");
-      AtriumPower.setMode("always");
+      const h=WaffleNavHost,d=h.doc(),u=await WaffleLazy.need("WaffleUndoStore");
+      WafflePower.setMode("always");
       const objects=Array.from({length:1200},(_,i)=>({id:"measure-"+i,kind:"label",x:i%60*3,y:Math.floor(i/60)*3,text:"N"+i,size:1.5}));
       h.edit(()=>d.items.push(...objects),"Import labels",objects);
       const {history,future}=h.undoSteps();
@@ -242,7 +242,7 @@ async function measure(browser){
     await cdp.send("HeapProfiler.collectGarbage");
     const baseline=(await cdp.send("Runtime.getHeapUsage")).usedSize;
     const firstAt=performance.now();
-    await page.evaluate(()=>AtriumNavHost.act("history-panel"));
+    await page.evaluate(()=>WaffleNavHost.act("history-panel"));
     const panel=page.locator('.ui-dock-panel[data-dock="history"]'),list=panel.locator(".ui-dock-list[aria-label='Undo steps']");
     await list.locator(".hist-row").first().waitFor();
     const firstMs=performance.now()-firstAt;
@@ -268,10 +268,10 @@ async function measure(browser){
     }
     await page.getByRole("button",{name:"Close History",exact:true}).click();
     await cdp.send("HeapProfiler.collectGarbage");
-    const idleStart=await page.evaluate(()=>AtriumHistoryArtwork.stats());
+    const idleStart=await page.evaluate(()=>WaffleHistoryArtwork.stats());
     const task=async()=>Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map(({name,value})=>[name,value])).TaskDuration;
     const activeAt=await task();await new Promise(resolve=>setTimeout(resolve,2500));
-    const idleMs=(await task()-activeAt)*1000,final=await page.evaluate(()=>AtriumHistoryArtwork.stats());
+    const idleMs=(await task()-activeAt)*1000,final=await page.evaluate(()=>WaffleHistoryArtwork.stats());
     const restored=(await cdp.send("Runtime.getHeapUsage")).usedSize;
     assert.equal(final.draws,idleStart.draws);assert.equal(final.scheduled,0);assert.ok(run.peakRows<=20);
     const p95=arr=>+arr.slice().sort((a,b)=>a-b)[Math.floor(arr.length*.95)].toFixed(1);
@@ -281,10 +281,10 @@ async function measure(browser){
       peakMeasuredHeapMiB:mib(Math.max(...peaks)),baselineHeapMiB:mib(baseline),idleHeapMiB:mib(restored),
       idleSampleMs:2500,idleBrowserTaskMs:+idleMs.toFixed(1),idleArtworkDraws:final.draws-idleStart.draws,idleScheduled:final.scheduled};
     await page.evaluate(async()=>{
-      const h=await AtriumLazy.need("AtriumClipHistory"),prefs=await AtriumLazy.need("AtriumPrefs");
+      const h=await WaffleLazy.need("WaffleClipHistory"),prefs=await WaffleLazy.need("WafflePrefs");
       prefs.set("clipboard.historySize",100);
       for(let i=0;i<100;i++)h.recordText((i%2?"Filter":"Clock")+" node "+i,{kind:i%4?"schematic":"pcb"});
-      AtriumNavHost.act("clipboard-panel");
+      WaffleNavHost.act("clipboard-panel");
     });
     const clip=page.locator('.ui-dock-panel[data-dock="clipboard"]'),search=clip.getByRole("searchbox");
     await clip.locator(".clip-thumb[data-ready=true]").first().waitFor();
@@ -292,14 +292,14 @@ async function measure(browser){
     for(const query of ["Clock","Filter schematic","node 9","node","missing","pcb"]){
       const t=performance.now();await search.fill(query);
       const actual=await clip.locator(".clip-item").evaluateAll(rows=>rows.map(r=>r.dataset.id));
-      const expected=await page.evaluate(q=>AtriumClipHistory.list(q).map(e=>e.id),query);
+      const expected=await page.evaluate(q=>WaffleClipHistory.list(q).map(e=>e.id),query);
       assert.deepEqual(actual,expected,"incremental search agrees with the full result list");
       searches.push(performance.now()-t);heap.push((await cdp.send("Runtime.getHeapUsage")).usedSize);
     }
     await page.getByRole("button",{name:"Close Clipboard",exact:true}).click();
-    const clipStart=await page.evaluate(()=>AtriumHistoryArtwork.stats().draws);
+    const clipStart=await page.evaluate(()=>WaffleHistoryArtwork.stats().draws);
     await cdp.send("HeapProfiler.collectGarbage");await new Promise(resolve=>setTimeout(resolve,1000));
-    const stats=await page.evaluate(()=>({...AtriumClipHistory.stats(),art:AtriumHistoryArtwork.stats()}));
+    const stats=await page.evaluate(()=>({...WaffleClipHistory.stats(),art:WaffleHistoryArtwork.stats()}));
     assert.equal(stats.entries,100);assert.equal(stats.art.draws,clipStart);assert.equal(stats.art.scheduled,0);
     console.log(JSON.stringify({session:sessionResult,clipboard:{entries:stats.entries,peakMeasuredHeapMiB:mib(Math.max(...heap)),
       idleHeapMiB:mib((await cdp.send("Runtime.getHeapUsage")).usedSize),retainedThumbnailCount:stats.thumbs,

@@ -11,8 +11,8 @@ globalThis.requestAnimationFrame = fn => {
   return next.id;
 };
 globalThis.cancelAnimationFrame = id => { if (next?.id === id) next = null; };
-require("../../app/editor/editor-motion.js");
-const M = globalThis.AtriumMotion;
+require("../../app/shell/workbench/editor-motion.js");
+const M = globalThis.WaffleMotion;
 
 function run(hz, count, n) {
   const samples = [], frameMs = 1000 / hz, owner = {};

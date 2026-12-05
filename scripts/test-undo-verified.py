@@ -36,9 +36,9 @@ def main():
                 run(["git", "apply", "--binary", "-"], checkout, input=diff)
             # Engines with no environment API (including nested realms) execute this same store.
             # The existing negative-control/performance tests retain their explicit boolean override.
-            store = checkout / "app/history/undo-store.js"
+            store = checkout / "app/kernel/transactions/undo-store.js"
             source = store.read_text()
-            anchor = 'globalThis.AtriumUndoStore = (() => {'
+            anchor = 'globalThis.WaffleUndoStore = (() => {'
             assert source.count(anchor) == 1
             store.write_text(source.replace(anchor, 'globalThis.ATRIUM_UNDO_VERIFY ??= "throw";\n' + anchor))
             run([sys.executable, "-B", "scripts/prepare-assets.py"], checkout)

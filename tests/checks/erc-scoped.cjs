@@ -1,11 +1,11 @@
 "use strict";
-// Scoped ERC rules from the project rule book (project.rules, app/checks/project-rules.js): ERC applies the
+// Scoped ERC rules from the project rule book (project.rules, app/kernel/records/project-rules.js): ERC applies the
 // first matching erc<Check> rule per finding (off drops it, a severity sets its class), by component,
 // component class, net, net class, query and sheets; a scoped ercPinMatrix replaces matrix cells on its
 // nets. A book without scoped ERC rules gives exactly what its unscoped rules give. Run: scripts/test-jsc.sh erc-scoped   (or node tests/checks/erc-scoped.cjs)
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "query", "component-classes", "altium-rules", "pcb-draw", "net-intent", "signals", "rules", "project-rules"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const E = AtriumERC, P = AtriumProjectRules;
+const E = WaffleERC, P = WaffleProjectRules;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const pin = (number, electrical, x) => ({number, name: number, x, y: 0, electrical});

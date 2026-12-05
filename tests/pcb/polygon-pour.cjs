@@ -6,7 +6,7 @@ const assert=require("node:assert/strict");
 const {segSeg} = require("../support/segment-distance.cjs");
 for(const m of ["model","spatial","pcb-appearance","pcb-pours","pcb-import","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 if(!globalThis.performance)globalThis.performance=require("node:perf_hooks").performance;
-const PP=AtriumPolygonPour;
+const PP=WafflePolygonPour;
 const ok=(c,msg)=>assert.ok(c,msg);
 function near(a,b,eps,msg){ok(Math.abs(a-b)<=eps,msg+" (got "+a+", want "+b+" ±"+eps+")");}
 function ringArea(r){let s=0;const n=r.length>>1;for(let i=0,j=n-1;i<n;j=i++)s+=r[2*j]*r[2*i+1]-r[2*i]*r[2*j+1];return s/2;}
@@ -27,6 +27,29 @@ const via=(x,y,net,d=.6)=>({id:id(),kind:"via",x,y,diameter:d,drill:.3,layer:"Mu
 const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,width,layer,net});
 
 // ---- cases
+{
+  const p=PP.make(rect(0,0,30,20),{id:"ground",layer:"Top",removeDeadCopper:false});
+  const invalid={id:"void",kind:"polygon",layer:"Top",cutout:true,points:[[5,5],[10,5],[10,NaN],[5,10]]};
+  const shapes=(d,options)=>PP._internal.prepare(d,new Map(),p,options).task.shapes.map(s=>Array.from(s.ring));
+  for(const options of [{},{keyed:true,frame:{ox:15,oy:10,S:100000,extent:160}}])
+    assert.deepEqual(shapes(board([p,invalid]),options),shapes(board([p]),options),"a non-finite cutout cannot turn into copper geometry at zero");
+}
+{
+  // The outline alone fits the finest frame. A cutout that overlaps the pour
+  // can extend well beyond it, even far enough to require a larger clearance margin.
+  const p=PP.make(rect(0,0,30,20),{id:"plane",layer:"Top",removeDeadCopper:false});
+  for(const reach of [180,500]){
+    const cutout=PP.make(rect(5,5,reach,10),{id:"void",layer:"Top",cutout:true});
+    const doc=board([p,cutout,via(3,3,"SIG")]);
+    const prepare=opts=>PP._internal.prepare(doc,new Map(),p,opts);
+    const eager=prepare({clearance:.2}),deferred=prepare({clearanceFor:()=>.2});
+    assert.ok(eager.S<100000);
+    assert.equal(eager.S,deferred.S);
+    assert.deepEqual(eager.task,deferred.task,"all rings use the final verified scale");
+    assert.deepEqual(eager.arcs,deferred.arcs);
+  }
+}
+
 // 1. simple full-board pour, one anchor
 {
   const p=PP.make(rect(-5,-5,55,45),{net:"GND",layer:"Top"});
@@ -36,7 +59,7 @@ const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,w
   near(totalArea(regs),2000,1e-6,"simple: clipped to board outline area");
   ok(regs[0].links.length===1&&regs[0].links[0][0]===doc.items[0].id,"simple: link to via");
   ok(regs[0].polygon===p.id&&regs[0].layer==="Top"&&regs[0].net==="GND","simple: tags");
-  const c=AtriumPCBPours.contours(regs[0]);ok(c.length===1&&c[0].length===8,"simple: pcb-pours decodes 4-vertex outline");
+  const c=WafflePCBPours.contours(regs[0]);ok(c.length===1&&c[0].length===8,"simple: pcb-pours decodes 4-vertex outline");
 }
 // 2. other-net track crossing the pour splits it
 {
@@ -232,7 +255,7 @@ const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,w
   PP.apply(doc,defs);
   ok(doc.pcbDrawing.pours.length===1,"apply stores regions");
   ok(/^[0-9a-f]{16}$/.test(doc.sourcePourSignature),"apply stores signature");
-  ok(doc.sourcePourSignature===AtriumPCBPours.signature(doc,defs),"canvas pourState would read source");
+  ok(doc.sourcePourSignature===WafflePCBPours.signature(doc,defs),"canvas pourState would read source");
   ok(PP.state(doc,defs)==="source"&&PP.stale(doc,defs).length===0,"fresh");
   t.points[1][0]=40;
   ok(PP.state(doc,defs)==="stale"&&PP.stale(doc,defs)[0]===p.id,"track edit marks stale");
@@ -242,11 +265,11 @@ const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,w
   // model validation of stored regions (polygon item removed: model.js does not know the kind yet)
   // (the scratch board's own rules are not a project field: boards read the project rule book)
   const proj={format:"atrium",version:1,name:"x",library:[],documents:[{...doc,rules:undefined,items:doc.items.filter(i=>i.kind!=="polygon")}]};
-  let valid=true;try{Atrium.validate(JSON.parse(JSON.stringify(proj)));}catch(e){valid=e.message;}
-  ok(valid===true,"stored regions pass Atrium.validate: "+valid);
+  let valid=true;try{Waffle.validate(JSON.parse(JSON.stringify(proj)));}catch(e){valid=e.message;}
+  ok(valid===true,"stored regions pass Waffle.validate: "+valid);
   // imported pours kept while board unchanged
   const imp={layer:"Bottom",net:"GND",bounds:[0,0,1,1],count:1,data:PP.encode([[0,0,1,0,1,1]],"Bottom","GND").data};
-  const d2=board([via(10,10,"GND")],undefined,{});d2.pcbDrawing={annotations:{},pours:[imp]};d2.sourcePourSignature=AtriumPCBPours.signature(d2,defs);
+  const d2=board([via(10,10,"GND")],undefined,{});d2.pcbDrawing={annotations:{},pours:[imp]};d2.sourcePourSignature=WafflePCBPours.signature(d2,defs);
   const p2=PP.make(rect(0,0,50,40),{net:"GND"});d2.items.push(p2);
   PP.apply(d2,defs);ok(d2.pcbDrawing.pours.length===2&&d2.pcbDrawing.pours[0]===imp,"imported region kept when only polygons changed");
   d2.items[0].x=11;PP.apply(d2,defs);ok(d2.pcbDrawing.pours.length===1,"stale imported region dropped");
@@ -259,6 +282,26 @@ const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,w
   const t=PP.difference([rect(0,0,2,2),rect(2,2,4,4)],[]);ok(t.length===2,"touching squares stay separate rings: "+t.length);
   const x=PP.intersection([rect(0,0,2,2)],[rect(1,1,3,3)]);ok(x.length===1&&Math.abs(Math.abs(ringArea(x[0].outline.flat()))-1)<1e-9,"intersection");
   const s=PP.union([rect(0,0,2,2),rect(0,0,2,2),rect(2,0,4,2)]);ok(s.length===1&&s[0].outline.length===4,"coincident edges merge: "+s[0]?.outline.length);
+}
+// Rounded crossings between these two triangles require a snap round. The
+// points (5,6) and (5,7) are shared by both paths. Each fragment must retain
+// its original class, winding and arc tag, including custom overlay metadata.
+{
+  const core=PP._internal.core;
+  const rings=[[5,8,3,4,7,0],[8,2,10,0,5,7]];
+  const paths=[
+    [[5,8],[5,7],[3,4],[7,0],[5,6],[5,7],[5,8]],
+    [[8,2],[10,0],[8,2],[5,6],[5,7],[5,6],[8,2]]
+  ];
+  for(const [classes,signs] of [[[2,3],[1,-1]],[[258,0],[0.5,-1]]]){
+    const shapes=rings.map((ring,i)=>({ring,cls:classes[i],sign:signs[i],tags:[4097+i,4097+i,4097+i]}));
+    const stats={},edges=core.planarize(core.edgeList(shapes),stats);
+    const expected=paths.flatMap((points,i)=>points.slice(1).map((end,j)=>
+      [...points[j],...end,classes[i],signs[i],4097+i]));
+    const rows=Array.from(edges.X1,(_,i)=>[edges.X1[i],edges.Y1[i],edges.X2[i],edges.Y2[i],edges.C[i],edges.S[i],edges.T[i]]);
+    assert.equal(stats.passes,13);
+    assert.deepEqual(rows,expected);
+  }
 }
 // Merge uses fixed-width winding storage on large integer inputs. Coincidence
 // can cancel one class and leave another while vertex IDs and arc tags stay ordered.
@@ -440,5 +483,70 @@ ok(!st.brokenRings&&!st.unresolved,"dense: clean arrangement");
   const closed=new Set(seed);
   PP._internal.forwardMarkPrerequisites(list,deps,()=>true,i=>closed.has(ids[i]),p=>closed.add(p.id));
   ok([...closed].join(",")===[...full].join(",")&&closed.has("chain2")&&closed.has("fan")&&!closed.has("sibling")&&!closed.has("clearChild"),"chain, fan-in and unrelated pour match the full traversal");
+}
+// A reduced AFC inner-layer failure. Changing clearance edges around the track
+// at x=6 used to move the exposed edge of the independent graphic at x=18.
+{
+  const layer="Top",net="SIGNAL";
+  const pour={id:"zone",kind:"polygon",layer,net:"GND",arcApproximation:.00254,removeDeadCopper:false,
+    points:[[18.649999,-18.350002],[18.649999,20.500007],[-5.9,20.500007]]};
+  const graphic=(id,points)=>({id,kind:"graphic",layer,net,closed:true,fill:true,points});
+  const doc={kind:"pcb",outline:[[-105,-50],[75,-50],[-105,110]],items:[pour,
+    {id:"trace",kind:"track",layer,net,width:.08001,points:[[6.156399,-9.332799],[6.65,-8.839198]]},
+    graphic("exposed",[[17.984814,-9.273122],[17.974809,-9.277396],[17.963826,-9.280721]]),
+    graphic("near-trace",[[6.351527,-9.081095],[6.340036,-9.091174],[6.398025,-9.149162],[6.408103,-9.137671]])]};
+  const regions=PP.pour(doc,null,pour);
+  assert.equal(regions.length,1);
+  const rings=PP.rings(regions[0]);
+  assert.deepEqual(rings.map(r=>r.length/2),[4,125]);
+  const hole=rings[1],edges=[];
+  for(let i=0,j=hole.length-2;i<hole.length;j=i,i+=2)edges.push([hole[j],hole[j+1],hole[i],hole[i+1]]);
+  for(const expected of [[18.0919895,-9.4448475,18.0872295,-9.4468775],
+                         [18.0630895,-9.4596575,18.0432595,-9.4656575]]){
+    ok(edges.some(e=>e.every((v,i)=>v===expected[i])),"snap rounding preserves the exposed clearance segment");
+  }
+}
+// A plane pour made in Waffle fills exactly as an imported one with the same settings (antipads
+// from the drill, thermals from the barrel with the plane's own reliefs), whatever its number.
+{
+  const relief={expansion:.2,airGap:.25,width:.3,entries:4};
+  const fill=powerPlane=>{
+    const p=PP.make(rect(0,0,30,20),{id:"plane",net:"GND",layer:"Inner 1",clearance:.3,connectStyle:"relief",viaConnectStyle:"relief",powerPlane});
+    PP.validate(p);
+    return PP.pour(board([via(10,10,"GND",.8),via(20,10,"SIG",.8),p],rect(0,0,30,20)),null,p,{});
+  };
+  const native=fill({sourceLayer:PP.planeSource(board([]),"Inner 1"),pad:relief,via:relief}),imported=fill({sourceLayer:"PLANE3",pad:relief,via:relief});
+  assert.deepEqual(native.map(r=>PP.rings(r).map(x=>Array.from(x))),imported.map(r=>PP.rings(r).map(x=>Array.from(x))),"a native plane fills as an imported one");
+  const pos=PP.make(rect(0,0,30,20),{net:"GND",layer:"Inner 1",clearance:.3,removeDeadCopper:false});
+  const positive=PP.pour(board([via(20,10,"SIG",.8),pos],rect(0,0,30,20)),null,pos,{});
+  ok(inRegions(20.5,10,native)&&!inRegions(20.4,10,native),"plane antipad: drill radius .15 + clearance .3 from the barrel");
+  ok(positive.length&&!inRegions(20.5,10,positive)&&inRegions(20.8,10,positive),"a positive pour clears the land instead");
+  ok(!inRegions(10.5,10,native),"plane thermal air gap round the barrel and its expansion");
+  assert.throws(()=>PP.validate(PP.make(rect(0,0,5,5),{layer:"Inner 2",powerPlane:{}})),/power plane/,"a plane pour carries its plane number");
+  assert.throws(()=>PP.validate(PP.make(rect(0,0,5,5),{layer:"Top",powerPlane:{sourceLayer:"PLANE1"}})),/power plane/,"a plane pour sits on an inner layer");
+  assert.throws(()=>PP.validate(PP.make(rect(0,0,5,5),{layer:"Inner 1",powerPlane:{sourceLayer:"MID1"}})),/power plane/,"a plane number is PLANE1-16");
+}
+// Plane numbers: one per layer, the lowest free for a new plane layer, none past 16. Plane layers
+// are the stack's Plane-type inner layers; a plane pour moved to another layer is renumbered there,
+// and off a plane layer it is a positive pour.
+{
+  const plane=(id,layer,n)=>PP.make(rect(0,0,5,5),{id,layer,net:"GND",powerPlane:{sourceLayer:n}});
+  const copper=types=>types.map((type,i)=>({type,key:i===0?"Top":i===types.length-1?"Bottom":"Inner "+i}));
+  const d=board([plane("a","Inner 1","PLANE2"),plane("b","Inner 3","PLANE1")],undefined,{stackup:{layers:copper(["Signal","Plane","Signal","Plane","Plane","Signal"])}});
+  assert.equal(PP.planeSource(d,"Inner 1"),"PLANE2","the layer's own number");
+  assert.equal(PP.planeSource(d,"Inner 4"),"PLANE3","the lowest number no other layer uses");
+  assert.equal(PP.planeSource(d,"Inner 1","a"),"PLANE2","leaving a layer's only pour out frees its number");
+  assert.equal(PP.planeSource(d,"Inner 4","b"),"PLANE1");
+  const full=board(Array.from({length:16},(_,k)=>plane("p"+k,"Inner "+(k+1),"PLANE"+(k+1))));
+  assert.equal(PP.planeSource(full,"Inner 17"),null,"all 16 numbers taken");
+  assert.equal(PP.planeSource(full,"Inner 3"),"PLANE3");
+  assert.deepEqual(["Top","Inner 1","Inner 2","Inner 3","Inner 4","Bottom"].map(l=>PP.planeLayer(d,l)),[false,true,false,true,true,false],"Plane-type inner layers");
+  assert.equal(PP.planeLayer(board([]),"Inner 1"),false,"a board without a stack has no plane layers");
+  assert.equal(PP.planeOnLayer(d,d.items[0],"Inner 1"),d.items[0].powerPlane,"same layer: unchanged");
+  assert.deepEqual(PP.planeOnLayer(d,d.items[0],"Inner 4"),{sourceLayer:"PLANE2"},"the only pour of a plane keeps its number on a new layer");
+  assert.deepEqual(PP.planeOnLayer(d,d.items[0],"Inner 3"),{sourceLayer:"PLANE1"},"onto another plane layer: that layer's number");
+  assert.equal(PP.planeOnLayer(d,d.items[0],"Inner 2"),undefined,"off a plane layer: a positive pour");
+  assert.equal(PP.planeOnLayer(d,d.items[0],"Top"),undefined);
+  assert.throws(()=>PP.planeOnLayer({...full,stackup:{layers:copper(["Signal",...Array(17).fill("Plane"),"Signal"])}},plane("x","Inner 18","PLANE1"),"Inner 17"),/All 16 internal plane numbers/);
 }
 console.log("polygon-pour: ok");

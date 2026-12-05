@@ -1,5 +1,5 @@
 "use strict";
-// Folder libraries and KiCad library import (app/library/library-sources.js, app/library/library-import-kicad.js):
+// Folder libraries and KiCad library import (app/packages/library/library-sources.js, app/packages/import-export-kicad/library-import-kicad.js):
 // KiCad symbols paired with the footprints their Footprint field names, inside the chosen files only;
 // derived symbols across a KiCad 10 .kicad_symdir; 3D model references; File › Open of library files;
 // the incremental folder index (an edit re-reads only that file; a touched file with the same content is
@@ -7,9 +7,9 @@
 // folder; saving into a writable folder; a fuzz pass over malformed input.
 // Fixtures: tests/fixtures/kicad (hand-written, no KiCad library files).
 const assert = require("node:assert/strict"), fs = require("node:fs");
-for (const m of ["vendor/cfb.min", "model", "parts", "sch-objects", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium",
+for (const m of ["shared/encoding-crypto/vendor/cfb.min", "model", "parts", "sch-objects", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium",
   "sexpr", "import-kicad", "catalogue", "component-families", "library-store", "library-panel", "library-import-kicad", "library-sources", "zip"]) require(require("../support/app-source-paths.cjs").appFile(m));
-const A = Atrium, K = AtriumLibraryImportKiCad, S = AtriumLibrarySources, L = AtriumLibrary;
+const A = Waffle, K = WaffleLibraryImportKiCad, S = WaffleLibrarySources, L = WaffleLibrary;
 const {appFile} = require("../support/app-source-paths.cjs");
 const dir = __dirname + "/../fixtures/kicad/";
 const FILES = ["Lab_Amp.kicad_sym", "Lab_Package.pretty/SOIC-8_Test.kicad_mod", "Lab_Package.pretty/R_0603_Test.kicad_mod", "Lab_Package.pretty/SOT-223_Test.kicad_mod",
@@ -33,7 +33,7 @@ const run = async () => {
     assert.deepEqual(opa.footprint.model3d, {file: "${KICAD8_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8_Test.step", offset: [0, 0, 0], rotation: [0, 0, 0], source: "kicad"});
     assert.ok(opa.footprint.shapes.some(s => s.layer === "Silk"), "silk lines kept");
     // Pins equal pads by number: the op-amp maps fully; the SOT-223 tab is reported, no pin map is invented.
-    assert.ok(!AtriumLibraryStore.health([opa]).issues.some(x => /unmapped/.test(x.code)));
+    assert.ok(!WaffleLibraryStore.health([opa]).issues.some(x => /unmapped/.test(x.code)));
     assert.deepEqual(report.mismatches, [{name: "LDO_Test", noPad: [], noPin: ["4"]}]);
     // A derived symbol draws its parent's pins; its own footprint is not among the chosen files.
     assert.equal(by("OPA_DUAL_DFN").symbol.pins.length, 8);
@@ -57,7 +57,7 @@ const run = async () => {
   {
     // File › Open with library files only: one paired library and the report as notes (sexpr.js importerFor).
     const set = ["Lab_Amp.kicad_sym", "Lab_Package.pretty/SOIC-8_Test.kicad_mod"].map(p => ({name: p.split("/").pop(), bytes: new TextEncoder().encode(text(p))}));
-    const results = AtriumImportFormats.readSet(set);
+    const results = WaffleImportFormats.readSet(set);
     assert.equal(results[0].library.length, 4);
     assert.equal(results[1].library.length, 0);
     assert.ok(results[0].notes.some(n => /inside the selected files only/.test(n)));
@@ -98,7 +98,7 @@ const run = async () => {
     assert.deepEqual(S.needs(stub).sort(), ["Lab_Logic.kicad_symdir/BUF_Test.kicad_sym", "Lab_Logic.kicad_symdir/BUF_Test_Alt.kicad_sym", "Legacy.pretty/DIP-4_Legacy.kicad_mod"]);
     const files = new Map(); for (const p of S.needs(stub)) files.set(p, await prov.read(p));
     const indexStub = r.library.defs.find(d => d.name === "OPA_DUAL");
-    assert.ok(AtriumCatalogue.matches(indexStub, "supply:1.8"), "arbitrary KiCad parameters are searchable before materialisation");
+    assert.ok(WaffleCatalogue.matches(indexStub, "supply:1.8"), "arbitrary KiCad parameters are searchable before materialisation");
     const full = S.materialise(stub, files);
     assert.equal(full.id, stub.id); assert.equal(full.symbol.pins.length, 4); assert.equal(full.footprint.pads.length, 4); assert.ok(full.symbol.shapes.length > 0);
     assert.ok(L.validateDef(full).ok);
@@ -206,11 +206,11 @@ const run = async () => {
   {
     // Altium SchLib/PcbLib pairs and Waffle component files in one folder; saving writes one component file.
     const lab = n => new Uint8Array(fs.readFileSync(__dirname + "/../fixtures/library/" + n));
-    const comp = JSON.parse(JSON.stringify(AtriumParts.catalogue.find(d => d.id === "std-r")));
+    const comp = JSON.parse(JSON.stringify(WaffleParts.catalogue.find(d => d.id === "std-r")));
     comp.id = "atr-1"; comp.name = "Lab resistor"; comp.rev = 2;
     const writes = new Map();
     const map = new Map([["alt/Lab.SchLib", {data: lab("Lab.SchLib"), mtime: 1}], ["alt/Lab.PcbLib", {data: lab("Lab.PcbLib"), mtime: 1}],
-      ["components/lab-resistor-atr-1.json", {data: AtriumLibraryStore.serialise(comp), mtime: 1}],
+      ["components/lab-resistor-atr-1.json", {data: WaffleLibraryStore.serialise(comp), mtime: 1}],
       ["library.json", {data: JSON.stringify({format: "atrium-library-dir", formatVersion: "1.0", id: "lab-lib", name: "Lab library"}), mtime: 1}],
       ["notes/readme.txt", {data: "ignored", mtime: 1}], [".git/config", {data: "ignored", mtime: 1}]]);
     const prov = {...S.providers.memory(map), write: async (path, t) => { writes.set(path, t); map.set(path, {data: t, mtime: 99}); }};
@@ -225,9 +225,9 @@ const run = async () => {
     assert.equal(full.footprint.pads.length, 5); assert.equal(full.source.kind, "altium-schlib");
     const atr = r.library.defs.find(d => d.id === "atr-1");
     assert.equal(atr.rev, 2); assert.equal(atr.stub.hash, L.defHash(comp));
-    const noBody = AtriumLibraryStore.health([opamp]);
+    const noBody = WaffleLibraryStore.health([opamp]);
     assert.deepEqual(noBody.issues.map(x => x.code), ["unread-geometry"]);
-    assert.equal(AtriumLibraryStore.health([full]).issues.some(x => x.code === "unread-geometry"), false);
+    assert.equal(WaffleLibraryStore.health([full]).issues.some(x => x.code === "unread-geometry"), false);
     // save(): only on request, into components/<slug>-<id>.json, rev +1 when the content changed.
     S.addFolder({...folder});
     const lib = (await S.scan(folder, {provider: prov})).library;
@@ -235,7 +235,7 @@ const run = async () => {
     const project = A.project("Test", [{...comp, value: "22k",
       source: {kind:"kicad-symbol", file:"fixture.kicad_sym", attribution:{credit:"Fixture author"}},
       model3d: {file:"\\\\fixture\\authoring\\tray.step", stepText:step}}]);
-    AtriumLibraryStore.hoistAll(project);
+    WaffleLibraryStore.hoistAll(project);
     const edited = project.library[0], original = JSON.stringify(project);
     const saved = await S.save(lib, edited, project);
     assert.deepEqual([saved.path, saved.rev, [...writes.keys()]], ["components/lab-resistor-atr-1.json", 3, ["components/lab-resistor-atr-1.json"]]);
@@ -258,10 +258,10 @@ const run = async () => {
     console.log("PASS mixed folder: Altium pairs, Waffle component files and library.json; only library files listed; save writes one file");
   }
   {
-    const original = globalThis.AtriumIO;
+    const original = globalThis.WaffleIO;
     const bytes = new Map([["Chip.SchLib", {data: "1", mtime: 1}], ["A.PcbLib", {data: "a", mtime: 1}], ["B.PcbLib", {data: "b", mtime: 1}]]);
     let different = true;
-    globalThis.AtriumIO = {read(name) {
+    globalThis.WaffleIO = {read(name) {
       if (name.endsWith(".SchLib")) return {library: [{id: "u", name: "Chip", symbol: {pins: [], shapes: []}, footprintName: "QFN"}]};
       return {library: [{id: "package", name: "QFN", footprint: {name: "QFN", pads: [], shapes: [],
         bodies3d: [{kind: "body", model: "m"}], bodyModels: [{id: "m", file: "body.step", zlib: different && name === "B.PcbLib" ? "second" : "first"}]}}]};
@@ -275,12 +275,12 @@ const run = async () => {
       const same = await S.refresh({id: "bodies", name: "Models"}, S.providers.memory(bytes), {index: first.index});
       assert.equal(same.library.report.paired, 1);
       assert.equal(same.library.report.ambiguous.length, 0);
-    } finally { globalThis.AtriumIO = original; }
+    } finally { globalThis.WaffleIO = original; }
   }
   {
     const libraries = [], providers = [];
     for (let i = 0; i < 5; i++) {
-      const folder = {id: "resident-" + i, name: "Folder " + i}, def = {...A.clone(AtriumParts.catalogue[0]), id: "r", name: "Resistor " + i};
+      const folder = {id: "resident-" + i, name: "Folder " + i}, def = {...A.clone(WaffleParts.catalogue[0]), id: "r", name: "Resistor " + i};
       const provider = S.providers.memory(new Map([["components/r.json", {data: JSON.stringify(def), mtime: 1}]]));
       const {library} = await S.scan(folder, {provider});
       await S.load(library, "r");
@@ -296,7 +296,7 @@ const run = async () => {
   }
   {
     // ZIP archives (the downloaded KiCad libraries): listed from the central directory, entries read on demand.
-    const zip = AtriumZip.create(FILES.map(p => ({name: "kicad-symbols-0123abc/" + p, data: text(p)})));
+    const zip = WaffleZip.create(FILES.map(p => ({name: "kicad-symbols-0123abc/" + p, data: text(p)})));
     // JSC's shell lacks Blob, but the provider only needs size and sliced bytes.
     const blob = bytes => typeof Blob === "function" ? new Blob([bytes]) : {
       size: bytes.length, slice(start, end) { return {arrayBuffer: async () => bytes.slice(start, end).buffer}; }
@@ -306,14 +306,14 @@ const run = async () => {
     assert.equal(list.length, 8); assert.ok(list.every(f => f.path.startsWith("kicad/") && f.tag));
     const r = await S.refresh({id: "z", name: "Z"}, prov, {});
     assert.equal(r.library.defs.length, 7);
-    const downloadedAgain = AtriumZip.create(FILES.map(p => ({name: "kicad-symbols-9999/" + p, data: text(p), date: new Date(2030, 0, 1)})));
+    const downloadedAgain = WaffleZip.create(FILES.map(p => ({name: "kicad-symbols-9999/" + p, data: text(p), date: new Date(2030, 0, 1)})));
     const again = await S.refresh({id: "z", name: "Z"}, S.providers.archiveProvider({kicad: blob(downloadedAgain)}), {index: r.index});
     assert.equal(again.stats.read, 0, "a new download with the same contents (same CRC and size) reads nothing");
     console.log("PASS ZIP provider: central directory listing, CRC tags, on-demand reads");
   }
   {
     const libFile = (id, name, width) => {
-      const d = A.clone(AtriumParts.catalogue[0]); d.id = "shared-entry"; d.name = name; d.footprint.pads[0].w = width;
+      const d = A.clone(WaffleParts.catalogue[0]); d.id = "shared-entry"; d.name = name; d.footprint.pads[0].w = width;
       return L.libraryFile({id, name, defs: [d], componentFamilies: [{id: "shared-family", name: "AD5940/AD5941", members: [{defId: d.id, part: name}]}]}).text;
     };
     const rec = {id: "portable-folder", name: "Mixed archive folder", kind: "files"};
@@ -321,7 +321,7 @@ const run = async () => {
     const provider = S.providers.memory(new Map([["first.atrlib", {data: libFile("first", "AD5940", .6)}], ["second.atrlib", {data: libFile("second", "AD5941", .8)}]]));
     const {library: lib} = await S.scan(rec, {provider});
     assert.equal(new Set(lib.defs.map(d => d.id)).size, 2);
-    assert.equal(AtriumComponentFamilies.memberships(lib).size, 2);
+    assert.equal(WaffleComponentFamilies.memberships(lib).size, 2);
     const second = lib.defs[1], one = S.load(lib, second.id);
     assert.equal(S.load(lib, second.id), one, "one promise owns all reads of the immutable row");
     const part = await one;
@@ -379,7 +379,7 @@ const run = async () => {
       const src = fs.readFileSync(appFile(f), "utf8");
       assert.ok(!/\beval\s*\(|new Function\s*\(/.test(src), f + " has no eval");
     }
-    const ui = fs.readFileSync(__dirname + "/../../app/library/library-sources-ui.js", "utf8");
+    const ui = fs.readFileSync(__dirname + "/../../app/packages/library/library-sources-ui.js", "utf8");
     assert.match(ui, /credentials: "omit", referrerPolicy: "no-referrer"/, "downloads send no cookies or referrer");
     assert.ok(!/headers\s*:/.test(ui), "downloads add no custom headers");
     console.log("PASS readers have no eval; the KiCad download sends no credentials, referrer or custom headers");

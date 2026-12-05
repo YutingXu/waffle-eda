@@ -83,7 +83,7 @@ async function checkButtonHover(page, theme, failures) {
       const rest = await buttonFace(button);
       await button.hover();
       const hover = await buttonFace(button);
-      const ratio = await page.evaluate(([a, b]) => AtriumTheme.color.contrast(a, b), [rest.fill, hover.fill]);
+      const ratio = await page.evaluate(([a, b]) => WaffleTheme.color.contrast(a, b), [rest.fill, hover.fill]);
       const label = theme + " " + name;
       if ([...rest.durations, ...hover.durations].some(time => time !== "0.113s"))
         failures.push(label + " hover and press must use --motion-instant (" + hover.durations.join(", ") + ")");
@@ -99,9 +99,9 @@ async function checkButtonHover(page, theme, failures) {
           failures.push(label + " border changed on press");
         if (pressed.durations.some(time => time !== "0.113s"))
           failures.push(label + " press must use --motion-instant");
-        if (await page.evaluate(({fill, ink}) => AtriumTheme.color.contrast(fill, ink) < 4.5, pressed))
+        if (await page.evaluate(({fill, ink}) => WaffleTheme.color.contrast(fill, ink) < 4.5, pressed))
           failures.push(label + " pressed label does not meet 4.5:1 contrast");
-        if (name === "Pressed" && await page.evaluate(([a, b]) => AtriumTheme.color.contrast(a, b), [rest.fill, pressed.fill]) <= ratio)
+        if (name === "Pressed" && await page.evaluate(([a, b]) => WaffleTheme.color.contrast(a, b), [rest.fill, pressed.fill]) <= ratio)
           failures.push(label + " press must deepen the selected button's fill");
       }
     }
@@ -133,14 +133,14 @@ async function checkCustomButtonHover(browser, failures) {
     await open(page, profile);
     for (const [preset, accent, name] of [["light", "#000000", "Primary"], ["dark", "#ffd900", "Primary"], ["dark", "#ffd900", "Pressed"]]) {
       await page.mouse.move(4, 4);
-      await page.evaluate(([preset, accent]) => AtriumTheme.set({preset, accent}, {persist:false}), [preset, accent]);
+      await page.evaluate(([preset, accent]) => WaffleTheme.set({preset, accent}, {persist:false}), [preset, accent]);
       const button = page.locator("#ui-button").getByRole("button", {name, exact:true});
       const rest = await buttonFace(button);
       await button.hover();
       const hover = await buttonFace(button);
       const [step, readability] = await page.evaluate(([rest, hover]) => [
-        AtriumTheme.color.contrast(rest.fill, hover.fill),
-        AtriumTheme.color.contrast(hover.ink, hover.fill)
+        WaffleTheme.color.contrast(rest.fill, hover.fill),
+        WaffleTheme.color.contrast(hover.ink, hover.fill)
       ], [rest, hover]);
       const label = preset + " " + accent + " " + name;
       if (step < 1.12) failures.push(label + " hover fill changes by only " + step.toFixed(2) + ":1");
@@ -148,7 +148,7 @@ async function checkCustomButtonHover(browser, failures) {
       const pressed = await pressedFace(page, button);
       if (pressed.fill === hover.fill || pressed.fill === rest.fill)
         failures.push(label + " needs a distinct pressed fill");
-      if (await page.evaluate(({fill, ink}) => AtriumTheme.color.contrast(fill, ink) < 4.5, pressed))
+      if (await page.evaluate(({fill, ink}) => WaffleTheme.color.contrast(fill, ink) < 4.5, pressed))
         failures.push(label + " pressed label does not meet 4.5:1 contrast");
     }
   } finally {
@@ -157,7 +157,7 @@ async function checkCustomButtonHover(browser, failures) {
 }
 
 // Full motion: a pointer change slides the segmented control's raised face by a rounded clip-path from the old
-// segment to the new one (ui/kit.js, ui/controls.css), and the checkbox tick and radio dot grow in with
+// segment to the new one (shell/ui/kit.js, shell/ui/controls.css), and the checkbox tick and radio dot grow in with
 // background-size. Reduced and Efficiency change both at once. The probe runs inside the change's own event,
 // after the kit's handler, so it pauses each transition before the kit's end-of-slide timer can fire.
 async function checkToggleMotion(browser, failures) {
@@ -166,7 +166,7 @@ async function checkToggleMotion(browser, failures) {
   await efficiencyOff(page);
   try {
     await open(page, profile);
-    await page.evaluate(() => AtriumLazy.need("AtriumMotionUI"));
+    await page.evaluate(() => WaffleLazy.need("WaffleMotionUI"));
     await page.evaluate(() => {
       // A computed inset() keeps calc(100% - Npx) for the right edge; % is of the clipped box's width.
       const inset = (css, width) => {
@@ -270,6 +270,98 @@ async function checkToggleMotion(browser, failures) {
   finally { await page.close(); }
 }
 
+async function checkTintedContrast(page, label, failures) {
+  const problems = await page.evaluate(() => {
+    const out = [], rootStyle = getComputedStyle(document.documentElement);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d");
+    const composite = (...layers) => {
+      ctx.clearRect(0, 0, 1, 1);
+      for (const layer of layers) {
+        if (layer == null) continue;
+        if (!layer || !CSS.supports("color", layer)) throw new Error("invalid colour layer: " + JSON.stringify(layer));
+        ctx.fillStyle = layer;
+        ctx.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      return "rgb(" + r + ", " + g + ", " + b + ")";
+    };
+    const surfaceColor = surf => {
+      const value = rootStyle.getPropertyValue(surf).trim();
+      if (!value || !CSS.supports("color", value)) throw new Error(`missing or invalid surface ${surf}: ${JSON.stringify(value)}`);
+      return value;
+    };
+    // Extract the uniform tint colour from linear-gradient(C, C) on floating notices.
+    const gradientTint = bgImage => {
+      const m = /linear-gradient\((.*)\)/.exec(bgImage || "");
+      if (!m) return null;
+      let depth = 0, part = "";
+      for (const ch of m[1]) {
+        if (ch === "(") depth++;
+        else if (ch === ")") depth--;
+        else if (ch === "," && depth === 0) break;
+        part += ch;
+      }
+      return part.trim() || null;
+    };
+    const groups = [
+      ["badge", "#ui-badge .ui-badge:not([data-outline])", n => "tone=" + (n.dataset.tone || "neutral")],
+      ["count", "#ui-badge .ui-count", n => "tone=" + (n.dataset.tone || "neutral") + ("strong" in n.dataset ? " strong" : "")],
+      ["avatar", "#ui-avatar .ui-avatar:not([data-state=stale])", n => "hue=" + (n.dataset.hue ?? "neutral") + (n.dataset.state ? " state=" + n.dataset.state : "")],
+      ["notice", "#ui-notice .ui-notice", n => "tone=" + (n.dataset.tone || "neutral") + ("floating" in n.dataset ? " floating" : "")],
+    ];
+    for (const [kind, selector, describe] of groups) {
+      const nodes = [...document.querySelectorAll(selector)];
+      if (!nodes.length) { out.push(`${kind}: matched 0 elements (${selector})`); continue; }
+      for (const node of nodes) {
+        const cs = getComputedStyle(node);
+        const floating = "floating" in node.dataset;
+        const grad = floating ? gradientTint(cs.backgroundImage) : null;
+        if (floating && !grad) out.push(`notice[${describe(node)}]: missing linear-gradient tint in backgroundImage (${cs.backgroundImage})`);
+        const surfaces = floating ? ["--panel"] : ["--panel", "--chrome", "--panel-head"];
+        for (const surf of surfaces) {
+          const fill = composite(surfaceColor(surf), cs.backgroundColor, grad);
+          const ink = composite(fill, cs.color);
+          const ratio = WaffleTheme.color.contrast(ink, fill);
+          if (!Number.isFinite(ratio) || ratio < 4.5)
+            out.push(`${kind}[${describe(node)}] on ${surf}: ${Number.isFinite(ratio) ? ratio.toFixed(2) : String(ratio)}:1 (color=${ink} fill=${fill})`);
+        }
+      }
+    }
+    // Selected-row badges and non-strong counts (neutral & toned) keep >= 4.5:1 over --selection.
+    const selRow = document.querySelector("#ui-row .ui-row[aria-selected=true]");
+    if (!selRow) out.push("selected-row: missing #ui-row .ui-row[aria-selected=true]");
+    else {
+      const probes = [
+        ["badge", "ui-badge", null, "Current"],
+        ["badge[danger]", "ui-badge", "danger", "Failed"],
+        ["count", "ui-count", null, "3"],
+        ["count[warning]", "ui-count", "warning", "12"],
+      ];
+      for (const [desc, cls, tone, text] of probes) {
+        const probe = document.createElement("span");
+        probe.className = cls;
+        if (tone) probe.dataset.tone = tone;
+        probe.textContent = text;
+        selRow.append(probe);
+        try {
+          const rcs = getComputedStyle(selRow), bcs = getComputedStyle(probe);
+          const fill = composite(surfaceColor("--panel"), rcs.backgroundColor, bcs.backgroundColor);
+          const ink = composite(fill, bcs.color);
+          const ratio = WaffleTheme.color.contrast(ink, fill);
+          if (!Number.isFinite(ratio) || ratio < 4.5)
+            out.push(`selected-row ${desc}: ${Number.isFinite(ratio) ? ratio.toFixed(2) : String(ratio)}:1 (color=${ink} fill=${fill})`);
+        } finally {
+          probe.remove();
+        }
+      }
+    }
+    return [...new Set(out)];
+  });
+  failures.push(...problems.map(m => label + ": " + m));
+}
+
 module.exports = async function gallery(browser) {
   const failures = [], styles = {}, out = opt("--out"), docs = opt("--docs");
   const families = documented();
@@ -288,6 +380,7 @@ module.exports = async function gallery(browser) {
         const missing = families.filter(f => !shown.includes(f)), extra = shown.filter(f => !families.includes(f));
         if (missing.length || extra.length) failures.push("gallery and docs/ui-library.md disagree: missing " + missing.join(",") + "; undocumented " + extra.join(","));
       }
+      await checkTintedContrast(page, profile.name, failures);
       // Native-behaviour policies on every specimen.
       const quirks = await page.evaluate(() => {
         const out = [];
@@ -368,6 +461,35 @@ module.exports = async function gallery(browser) {
           fs.mkdirSync(dir, {recursive:true});
           for (const f of shown) await page.locator("#ui-" + f).screenshot({path:path.join(dir, f + ".png")});
         }
+      }
+      // Also verify badge, count, avatar and notice contrast across all remaining built-in themes.
+      if (profile.name === "dark") {
+        const extraThemes = await page.evaluate(async () => {
+          const L = await WaffleLazy.need("WaffleThemes");
+          return ["hc", "classic", ...L.BUILTIN_IDS];
+        });
+        for (const themeId of extraThemes) {
+          await page.evaluate(id => {
+            if (WaffleTheme.PRESETS[id]) WaffleTheme.set({preset: id, followSystem: false, accent: ""}, {persist: false});
+            else WaffleThemes.select(id, {persist: false});
+          }, themeId);
+          await checkTintedContrast(page, themeId, failures);
+        }
+        // Custom hc-light themes receive data-hc and use opaque --soft instead of translucent --button-face.
+        const customHcErr = await page.evaluate(() => {
+          const id = WaffleThemes.saveUser({"atrium-theme": 1, name: "Gallery HC Light", type: "hc-light"});
+          try {
+            WaffleThemes.select(id, {persist: false});
+            const root = document.documentElement, hasHc = root.hasAttribute("data-hc");
+            const btnFace = getComputedStyle(root).getPropertyValue("--button-face").trim();
+            if (!hasHc) return "custom hc-light missing data-hc attribute";
+            if (btnFace) return "custom hc-light unexpectedly set --button-face=" + btnFace;
+            return null;
+          } finally {
+            WaffleThemes.removeUser(id);
+          }
+        });
+        if (customHcErr) failures.push("custom-hc-light: " + customHcErr);
       }
     } catch (error) { failures.push(profile.name + ": " + error.message.split("\n")[0]); }
     finally { await page.close(); }

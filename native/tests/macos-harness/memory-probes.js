@@ -5,20 +5,20 @@ globalThis.__nativeMemory = (() => {
   const expectedCount = 25601;
   const stats = {edits: 0, undos: 0, redos: 0, repours: 0, drcs: 0, autosaves: 0, pans: 0};
   const fixtureState = {docId: null, previousAutosave: null, previousPour: null, pendingDRC: null};
-  const h = () => AtriumNavHost;
-  const pp = () => AtriumPolygonPour;
+  const h = () => WaffleNavHost;
+  const pp = () => WafflePolygonPour;
   const assert = (test, reason) => { if (!test) throw Error(reason); };
   const position = item => item?.points?.[0][0] ?? item?.x;
   const read = id => h().doc().items.find(item => item.id === id);
-  const statsSave = () => AtriumAutosave.stats();
+  const statsSave = () => WaffleAutosave.stats();
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   let started = 0;
 
   function sample() {
-    const host = h(), doc = host.doc(), view = host.view(), undo = AtriumUndoStore.stats();
+    const host = h(), doc = host.doc(), view = host.view(), undo = WaffleUndoStore.stats();
     const boardView = view.internals();
     const canvas = boardView.cache;
-    const gpu = globalThis.AtriumCanvasGPU;
+    const gpu = globalThis.WaffleCanvasGPU;
     const gpuStats = gpu?.stats(boardView);
     const pour = pp();
     const save = statsSave();
@@ -28,7 +28,7 @@ globalThis.__nativeMemory = (() => {
       docId: doc.id,
       boardItems: doc.items.length,
       webVisibility: document.visibilityState,
-      pagePowerVisible: AtriumPower.visible(),
+      pagePowerVisible: WafflePower.visible(),
       undo: {bytes: undo.bytes, budget: undo.budget, records: undo.records, branches: undo.branches, shadow: undo.shadow, warm: undo.warm},
       canvas: {indexedItems: canvas?.byId?.size ?? null, boxes: canvas?.boxes?.size ?? null,
         renderWidth: boardView.canvas.width, renderHeight: boardView.canvas.height,
@@ -44,8 +44,8 @@ globalThis.__nativeMemory = (() => {
 
   async function setup() {
     document.querySelector('[data-start-action="close"]')?.click();
-    await AtriumLazy.need(["AtriumUndoStore", "AtriumPolygonPour"]);
-    const {d} = makeAtriumBenchmarkBoard(), project = Atrium.project("Dense PCB memory soak", AtriumParts.catalogue);
+    await WaffleLazy.need(["WaffleUndoStore", "WafflePolygonPour"]);
+    const {d} = makeWaffleBenchmarkBoard(), project = Waffle.project("Dense PCB memory soak", WaffleParts.catalogue);
     project.documents = [d];
     d.items.push(pp().make([[1, 1], [18, 1], [18, 16], [1, 16]], {id: "soak-pour", layer: "Top", net: "GND", removeDeadCopper: false}));
     await h().replaceProject(project, {force: true});
@@ -54,10 +54,10 @@ globalThis.__nativeMemory = (() => {
     pp().live.setMode("manual");
     fixtureState.docId = d.id;
     assert(h().doc().id === d.id && h().doc().items.length === expectedCount, "dense board did not load");
-    assert(AtriumUndoStore.stats().budget === 64 * mib, "undo budget differs from shipping default");
+    assert(WaffleUndoStore.stats().budget === 64 * mib, "undo budget differs from shipping default");
     await wait(600);
     started = performance.now();
-    return {...sample(), macNativeBridge: typeof AtriumHost.folderAdopt === "function",
+    return {...sample(), macNativeBridge: typeof WaffleHost.folderAdopt === "function",
       performanceGCObserverSupported: PerformanceObserver.supportedEntryTypes?.includes("gc") === true,
       measureUserAgentSpecificMemorySupport: typeof performance.measureUserAgentSpecificMemory === "function",
       userAgent: navigator.userAgent};
@@ -72,11 +72,11 @@ globalThis.__nativeMemory = (() => {
       fixtureState.previousPour = null;
     }
     const status = document.querySelector("#status")?.textContent ?? "";
-    if (fixtureState.pendingDRC && globalThis.AtriumMessages?.isOpen() &&
-        AtriumMessages.messages().some(message => message.group === "DRC") && /rule violation/.test(status)) {
+    if (fixtureState.pendingDRC && globalThis.WaffleMessages?.isOpen() &&
+        WaffleMessages.messages().some(message => message.group === "DRC") && /rule violation/.test(status)) {
       stats.drcs++;
       fixtureState.pendingDRC = null;
-      AtriumMessages.close();
+      WaffleMessages.close();
     }
     if (fixtureState.previousAutosave != null) {
       const auto = statsSave();

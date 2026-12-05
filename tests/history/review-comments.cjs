@@ -5,11 +5,11 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 for (const m of ["model", "proposal", "review-comments"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const C = AtriumReviewComments;
+const C = WaffleReviewComments;
 
 function project() {
-  const p = Atrium.project("Review");
-  const board = Atrium.sheet("pcb", "Board"), sheet = Atrium.sheet("schematic", "Sheet");
+  const p = Waffle.project("Review");
+  const board = Waffle.sheet("pcb", "Board"), sheet = Waffle.sheet("schematic", "Sheet");
   board.id = "board-1"; sheet.id = "sheet-1";
   p.library = [{id: "def-r", name: "R", footprint: {shapes: [], pads: [{number: "1", x: -1, y: 0, w: .6, h: .6}, {number: "2", x: 1, y: 0, w: .6, h: .6}]}}];
   board.items.push({id: "u1", kind: "part", def: "def-r", ref: "R1", value: "10k", x: 10, y: 10, angle: 0, layer: "Top"},
@@ -62,17 +62,17 @@ assert.ok(!at.live); assert.deepEqual(at.at.map(v => +v.toFixed(3)), [10, 9.7], 
 board.items.unshift(saved);
 
 // ---- storage: valid project, sorted keyed records, one block per record; proposals carry them
-Atrium.validate(p);
+Waffle.validate(p);
 const text = JSON.stringify(p, Object.keys(p).sort(), 2);
 void text;
 assert.deepEqual(Object.keys(p.review.records).sort(), ["c-one", "c-three", "c-two", "r-one"]);
 assert.equal(p.review.records["r-one"].thread, "c-one", "a reply is its own record");
 const before = JSON.parse(JSON.stringify(p));
 C.add(p, {doc: "board-1", anchor: {kind: "point", at: [1, 1]}, text: "new", author: "Z", id: "c-new", now: "2026-11-03T00:00:00Z"});
-const built = AtriumProposal.build(before, p, {allowV1: false});
+const built = WaffleProposal.build(before, p, {allowV1: false});
 assert.equal(built.ops, 1, "one added comment is one proposal operation");
 const applied = JSON.parse(JSON.stringify(before));
-AtriumProposal.apply(applied, built.proposal);
+WaffleProposal.apply(applied, built.proposal);
 assert.deepEqual(applied.review, p.review, "a proposal applies the comment");
 // Merge: two branches each add a comment; their records are disjoint keys, so a three-way merge
 // of the keyed map is the union (what Git's line merge sees as separate blocks).
@@ -143,7 +143,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     prepend(...n) { this.children.unshift(...n); }
     replaceChildren(...n) { this.children = []; this.append(...n); }
     querySelector() { return null; } querySelectorAll() { return []; }
-    addEventListener() {} focus() {} scrollIntoView() {} remove() {} showModal() { this.open = true; } close() { this.onclose?.(); }
+    addEventListener() {} removeEventListener() {} focus() {} scrollIntoView() {} remove() {} showModal() { this.open = true; } close() { this.onclose?.(); }
     add(o) { this.children.push(o); }
     getBoundingClientRect() { return {left: 0, top: 0, width: 800, height: 600}; }
   }
@@ -153,7 +153,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     // SVG icons from the in-page icon bank (<use href="#i-…">) are not links; any other href still fails.
     createElementNS: (ns, t) => Object.assign(new Node(t), {setAttribute(k, v) { this.attributes[k] = String(v); if (/^on/i.test(k) || /href|src/i.test(k) && !/^#i-[\w-]+$/.test(v)) violations.push("attribute " + k); }}),
     createTextNode: t => new Text(t), getElementById: id => id === "navigator" ? nav : null, body: new Node("body"),
-    documentElement: new Node("html"), addEventListener() {}, querySelector: () => null};
+    documentElement: new Node("html"), addEventListener() {}, removeEventListener() {}, querySelector: () => null};
   const hp = project(), acted = [];
   for (const t of HOSTILE) C.add(hp, {doc: "board-1", anchor: {kind: "point", at: [1, 1], label: t}, text: t, author: t});
   const thread0 = C.threads(hp)[0];
@@ -163,18 +163,18 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     revision: () => 1, edit: fn => fn(), info() {}, invalidate() {}, canvas: () => null, selection: () => [], tool: () => "select", panes: () => [],
     registerAction(id) { acted.push("register " + id); }, addRenderer() {}, on() {}, zoomTo() {}, selectDocument() {},
     act: a => acted.push("act " + a), executeKey: a => acted.push("key " + a)};
-  const globals = ["document", "Option", "AtriumNavCommon", "AtriumUI", "AtriumReviewComments", "__pwned"];
+  const globals = ["document", "Option", "WaffleNavCommon", "WaffleUI", "WaffleReviewComments", "WaffleNoteFields", "WaffleMentions", "__pwned"];
   const saved = globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   try {
     globalThis.document = fakeDocument;
     globalThis.Option = class { constructor(t, v) { const o = new Node("option"); o.textContent = t; o.value = v; return o; } };
     const load = file => vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../../app", file), "utf8"));
-    load("editor/nav-common.js");
-    Object.assign(globalThis.AtriumNavCommon, {ready: f => { attached = f; }, setChecked() {}});
-    load("ui/dialog.js");
+    load("shell/workbench/nav-common.js");
+    Object.assign(globalThis.WaffleNavCommon, {ready: f => { attached = f; }, setChecked() {}});
+    load("shell/ui/dialog.js");
     globalThis.__pwned = 0;
-    load("history/review-comments.js");
-    const UI = globalThis.AtriumReviewComments;
+    load("packages/review/review-comments.js");
+    const UI = globalThis.WaffleReviewComments;
     attached(host);
     UI.toggle(true);
     UI.focus(thread0.id, true);  // expands the thread: replies, reply box, buttons
@@ -192,6 +192,26 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     // The composer takes hostile anchor labels as option text only.
     UI.compose(hp.documents[0], [{kind: "point", at: [0, 0], label: HOSTILE[0]}]);
     assert.deepEqual(violations, []);
+
+    // With WaffleMentions loaded: resolved design @mentions render as <button class="ui-mention rc-mention">
+    // via textContent + JS .onclick only, while hostile @admin remains an inert <span>.
+    load("kernel/records/note-fields.js");
+    load("packages/notebook-authoring/mentions.js");
+    const r1Item = hp.documents[0].items.find(i => i.kind === "part");
+    const tLive = C.add(hp, {doc: "board-1", anchor: {kind: "part", id: r1Item.id, at: [5, 5], label: r1Item.ref}, text: "Inspect @" + r1Item.ref + " and @admin", author: "Reviewer"});
+    const jumped = [];
+    host.select = ids => jumped.push(ids);
+    created.length = 0;
+    UI.focus(tLive.id, false);
+    const afterAll = created.filter(n => n.tagName !== "#text");
+    const r1Btn = afterAll.find(n => n.tagName === "BUTTON" && (n.className || "").includes("ui-mention") && n.textContent === "@" + r1Item.ref);
+    const adminSpan = afterAll.find(n => n.tagName === "SPAN" && (n.className || "").includes("ui-mention") && n.textContent === "@admin");
+    assert.ok(r1Btn && typeof r1Btn.onclick === "function", "resolved @mention renders interactive <button class='ui-mention'>");
+    assert.ok(adminSpan && !adminSpan.onclick, "hostile @admin renders inert <span> with no handler");
+    assert.deepEqual(violations, [], "mentions pass adds zero HTML/link/attr violations");
+    assert.ok(!afterAll.some(n => n.dataset.action || n.attributes["data-action"] || n.attributes.href || n.tagName === "A"), "no href, <a>, or data-action");
+    r1Btn.onclick();
+    assert.deepEqual(jumped, [[r1Item.id]], "clicking @mention button jumps to target part");
   } finally {
     for (const [key, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

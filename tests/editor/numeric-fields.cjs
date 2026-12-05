@@ -3,9 +3,9 @@ const assert=require("node:assert/strict");
 for (const file of ["model","parts","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","sch-objects","hierarchy","undo-store","signals","rules","project-rules","note-fields","calculation-intent",
   "calculation-core","query-fields","calculators","calculation-helpers","calculation-records","calculation-graph","calculation-design","calculations","numeric-fields","command-bar"])
   require(require("../support/app-source-paths.cjs").appFile(file+".js"));
-const N=AtriumNumericFields, mm={unit:"mm",storageUnit:"mm",nanometres:true};
+const N=WaffleNumericFields, mm={unit:"mm",storageUnit:"mm",nanometres:true};
 {
-  const A=Atrium;
+  const A=Waffle;
   const definition={id:"one-pin",name:"Terminal",prefix:"U",symbol:{pins:[{number:"1",name:"A",x:0,y:0}],shapes:[]}};
   const project=A.project("Numeric move",[definition]), doc=project.documents[0];
   const part=A.instantiate(project,definition,[0,0]);
@@ -35,9 +35,9 @@ const N=AtriumNumericFields, mm={unit:"mm",storageUnit:"mm",nanometres:true};
 }
 {
   // A typed rotation keeps a power port on its pin: a half turn puts pin 1 where GND sat.
-  const A=Atrium, R=AtriumParts.catalogue.find(d=>d.id==="std-r"), defs=new Map([[R.id,R]]);
+  const A=Waffle, R=WaffleParts.catalogue.find(d=>d.id==="std-r"), defs=new Map([[R.id,R]]);
   const project=A.project("Numeric turn",[R]), doc=project.documents[0], part=A.instantiate(project,R,[0,0]);
-  const [a,b]=A.pins(part,R,"schematic").map(pin=>pin.at), gnd=AtriumSchObjects.make("power",b,{text:"GND"});
+  const [a,b]=A.pins(part,R,"schematic").map(pin=>pin.at), gnd=WaffleSchObjects.make("power",b,{text:"GND"});
   doc.items.push(part,{id:"in",kind:"wire",points:[a,[a[0]-10,a[1]]]},gnd,{id:"IN",kind:"netlabel",x:a[0]-10,y:a[1],text:"IN"});
   const move=N.planGeometryMove(project,{owner:part,object:part,doc,field:"angle"},180);
   assert.deepEqual([gnd.x,gnd.y],b,"planning leaves the sheet intact");
@@ -67,7 +67,7 @@ async function main() {
     ["16.667%","%",16.667,"16.67 %"],["50 ppm/K","ppm/K",50,"50 ppm/K"]]){
     const result=await evaluate(source,{unit});assert.equal(result.value,value);assert.equal(result.display,display);
   }
-  const typed=(source,fieldUnit)=>AtriumCalculations.fieldExpression(noScan,{source,fieldUnit}).then(r=>r.result);
+  const typed=(source,fieldUnit)=>WaffleCalculations.fieldExpression(noScan,{source,fieldUnit}).then(r=>r.result);
   assert.equal((await typed("2 ea + 3 pcs","ea")).tag,"count");
   assert.equal((await typed("6 ea / 3 ea","")).tag,"");
   assert.equal((await typed("2 V / 2 V","ea")).diagnostic.code,"dimension");
@@ -81,14 +81,14 @@ async function main() {
   const target={scope:"item",documentId:"s",itemId:"rect",path:["width"]};
   assert.equal((await evaluate("=2*w",{...mm,locals,target})).diagnostic.code,"cycle");
   const rdef={id:"rdef",name:"Resistor",prefix:"R",symbol:{shapes:[],pins:[]}};
-  const p=Atrium.project("Bench",[rdef]), d=p.documents[0]; d.id="s";
+  const p=Waffle.project("Bench",[rdef]), d=p.documents[0]; d.id="s";
   const r={id:"source",kind:"part",ref:"R5",def:"rdef",value:"10k",x:1,y:2};
   const out={...r,id:"out",ref:"R7",value:"1k"};d.items.push(r,out);
   const dst={scope:"item",documentId:d.id,itemId:out.id,path:["value"]};
   const lookup=(text,prior)=>N.evaluate(text,{unit:"Ω",target:dst},{project:p,documentId:d.id,prior});
   r.parameters={Power:"250m"};
   const powerOptions={source:"R5.Power",fieldUnit:"W",documentId:d.id};
-  const detail=(fields,opts=powerOptions)=>AtriumCalculations.fieldExpression(p,{...opts,authority:{canReadField:fields}});
+  const detail=(fields,opts=powerOptions)=>WaffleCalculations.fieldExpression(p,{...opts,authority:{canReadField:fields}});
   const closed=await detail(k=>k!=="power");
   assert.equal(closed.result.diagnostic.code,"denied");assert.equal(closed.bindings,undefined);assert.equal(closed.watches,undefined);
   const two=await detail(k=>k!=="power",{...powerOptions,source:"R5.Value * R5.Power"});
@@ -103,8 +103,8 @@ async function main() {
   const first=await lookup("= R5.Value"); assert.equal(first.value,10000);assert.ok(first.warnings.some(w=>w.includes("tolerance unknown")));
   assert.equal(first.entry.bindings[0].target.itemId,r.id);
   N.remember(p,dst,first.entry);
-  const m=AtriumFormat2Model,file=m.createManifest(p,{id:"bench-manifest",entryDocument:d.id});
-  const native=m.manifest(m.parse(AtriumFormat2.serialize(file))).project;
+  const m=WaffleFormat2Model,file=m.createManifest(p,{id:"bench-manifest",entryDocument:d.id});
+  const native=m.manifest(m.parse(WaffleFormat2.serialize(file))).project;
   assert.deepEqual(native.numericExpressions,p.numericExpressions);
   r.ref="R8"; r.value="22k";
   assert.equal((await lookup("= R5.Value",first.entry)).value,22000);
@@ -117,7 +117,7 @@ async function main() {
   assert.equal(state.records.size,1000);assert.equal(state.pending.size,0);assert.equal(N.stats(host).evaluations,0);
   const board=p.documents.find(doc=>doc.kind==="pcb"), via={id:"v",kind:"via",drill:.25,diameter:.5},track={id:"t",kind:"track",width:.1};
   board.items.push(via,track);
-  AtriumProjectRules.edit(p,b=>{b.list.find(r=>r.type==="width").max=.45;});
+  WaffleProjectRules.edit(p,b=>{b.list.find(r=>r.type==="width").max=.45;});
   const width=p.rules.list.find(r=>r.type==="width");
   const viaDrill={scope:"item",documentId:board.id,itemId:via.id,path:["drill"]};
   const ruleMin={scope:"rule",documentId:board.id,ruleId:width.id,path:["min"]};
@@ -145,7 +145,7 @@ async function main() {
   assert.ok(Math.abs((await N.evaluate("1 oz/ft²",{unit:"kg/m²"},opts)).value-.305151727273)<1e-7);
   assert.equal((await N.evaluate("50 mW/m/K",{unit:"W/m/K"},opts)).value,.05);
   assert.equal((await N.evaluate("2 ea / 2 ea",mm,opts)).ok,false);
-  const unitProject=Atrium.project("Declared units",[rdef]),[unitSheet,unitBoard]=unitProject.documents;
+  const unitProject=Waffle.project("Declared units",[rdef]),[unitSheet,unitBoard]=unitProject.documents;
   const resistor={...r,id:"unit-source",ref:"R1",parameters:{Bias:"2"}};
   unitSheet.items.push(resistor);unitProject.parameters={Bias:{value:"1",unit:"mm"}};
   const unitTrack={id:"unit-width",kind:"track",width:2,points:[[0,0],[1,0]],layer:"Top"};
@@ -153,7 +153,7 @@ async function main() {
   const widthTarget={scope:"item",documentId:unitBoard.id,itemId:unitTrack.id,path:["width"]};
   const fresh=()=>N.evaluate("=R1.Bias",{...mm,target:widthTarget},{project:unitProject});
   const binding=await fresh();assert.equal(binding.value,2);N.remember(unitProject,widthTarget,binding.entry);
-  const U=AtriumUndoStore, undo=[], redo=[];
+  const U=WaffleUndoStore, undo=[], redo=[];
   U.reset();U.record(unitProject);
   let revision=0;
   const unitsHost={project:()=>unitProject,revision:()=>revision,derive(fn,{touched}){fn();revision++;U.record(unitProject,touched);}};
@@ -177,15 +177,15 @@ async function main() {
   // its renderer. Its provisional canvas still needs exactly one invalidation.
   let finish,joins=0,repaints=0;
   const waiting=new Promise(done=>{finish=done;});
-  globalThis.AtriumLazy={pending:()=>true,need(){joins++;return waiting;}};
-  globalThis.AtriumWidgetCatalogue={paint(_ctx,_item,_o,request){if(!globalThis.AtriumSheetWidgetRuntime)request("AtriumSheetWidgetRuntime");return true;}};
-  globalThis.AtriumNavHost={panes:()=>[{docId:"sheet"},{docId:"board"}],docById:id=>({kind:id==="sheet"?"schematic":"pcb"}),
+  globalThis.WaffleLazy={pending:()=>true,need(){joins++;return waiting;}};
+  globalThis.WaffleWidgetCatalogue={paint(_ctx,_item,_o,request){if(!globalThis.WaffleSheetWidgetRuntime)request("WaffleSheetWidgetRuntime");return true;}};
+  globalThis.WaffleNavHost={panes:()=>[{docId:"sheet"},{docId:"board"}],docById:id=>({kind:id==="sheet"?"schematic":"pcb"}),
     invalidateDocument(id,artwork){assert.equal(id,"sheet");assert.equal(artwork,true);repaints++;}};
   const widget={id:"table",kind:"textframe",x:0,y:0,w:10,h:5,widget:{type:"table"}};
-  AtriumSchObjects.draw({},widget,{scale:1});AtriumSchObjects.draw({},widget,{scale:1});
+  WaffleSchObjects.draw({},widget,{scale:1});WaffleSchObjects.draw({},widget,{scale:1});
   assert.equal(joins,1);assert.equal(repaints,0);
-  globalThis.AtriumSheetWidgetRuntime={};finish();await Promise.resolve();
-  AtriumSchObjects.draw({},widget,{scale:1});assert.equal(repaints,1);assert.equal(joins,1);
+  globalThis.WaffleSheetWidgetRuntime={};finish();await Promise.resolve();
+  WaffleSchObjects.draw({},widget,{scale:1});assert.equal(repaints,1);assert.equal(joins,1);
   console.log("PASS numeric fields: mixed units, SI grid, dimension errors, full precision, domain limits, local geometry, identity and tolerance.");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

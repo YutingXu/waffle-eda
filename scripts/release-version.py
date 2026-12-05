@@ -21,10 +21,10 @@ def release_notes(name):
 
 
 def release_name(version):
-    about = (ROOT / "app/editor/about.js").read_text(encoding="utf-8")
+    about = (ROOT / "app/shell/workbench/about.js").read_text(encoding="utf-8")
     match = re.search(r'^  const CODENAME = "([A-Za-z]+(?: [A-Za-z]+)*)";$', about, re.M)
     if not match:
-        raise SystemExit("app/editor/about.js: expected a release name")
+        raise SystemExit("app/shell/workbench/about.js: expected a release name")
     name = match[1]
     if version.startswith("0.6.") and release_flavour(name) == "Apricot":
         raise SystemExit("Waffle 0.6 builds are internal QA only")
@@ -47,8 +47,8 @@ def check(version, name):
         raise SystemExit(f"Missing macOS artwork for {name}")
     mirrors = {
         "app/index.html": r'name="application-version" content="([^"]+)"',
-        "app/editor/about.js": r'const VERSION = "([^"]+)"',
-        "app/editor/update-check.js": r'const APP_VERSION = "([^"]+)"',
+        "app/shell/workbench/about.js": r'const VERSION = "([^"]+)"',
+        "app/shell/workbench/update-check.js": r'const APP_VERSION = "([^"]+)"',
     }
     for name, pattern in mirrors.items():
         value = re.search(pattern, (ROOT / name).read_text(encoding="utf-8"))

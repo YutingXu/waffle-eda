@@ -1,16 +1,16 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../app/core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../app/shared/encoding-crypto/base64.js");
 
 // This engine only receives bytes from the Python host's native read lease.
-globalThis.AtriumMCPFolder = (() => {
-  const F = globalThis.AtriumFormat2, M = globalThis.AtriumFormat2Model;
-  const C = globalThis.AtriumFormat2Closure;
+globalThis.WaffleMCPFolder = (() => {
+  const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model;
+  const C = globalThis.WaffleFormat2Closure;
   const DOCS = new Set(Object.keys(F.documentSuffix));
   const utf8 = new TextDecoder("utf-8", {fatal: true});
   const stepUTF8 = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
   let opened;
 
-  const {encode: base64, decode: bytes} = globalThis.AtriumBase64;
+  const {encode: base64, decode: bytes} = globalThis.WaffleBase64;
 
   function formatDiagnostic(file, owner) {
     const message = F.unsupportedMessage(file);
@@ -92,7 +92,7 @@ globalThis.AtriumMCPFolder = (() => {
   function readRules({path,documentId}, body) {
     const ref = opened.manifest.members.find(member => member.path === path && member.kind === "import-index");
     if (!ref) throw Error("The project does not reference the selected import binding.");
-    const binding = globalThis.AtriumImportSidecars.parse(bytes(body),ref);
+    const binding = globalThis.WaffleImportSidecars.parse(bytes(body),ref);
     return {rules:sourceRules(binding,documentId)};
   }
 
@@ -139,7 +139,7 @@ globalThis.AtriumMCPFolder = (() => {
   // receipt hashes can replace the corresponding verified owner projections.
   function refresh({previous, manifestPath}, body) {
     if (!opened || opened.version !== previous) return [{refresh:false}];
-    const rows = JSON.parse(utf8.decode(bytes(body))), P = globalThis.AtriumProposal;
+    const rows = JSON.parse(utf8.decode(bytes(body))), P = globalThis.WaffleProposal;
     let root = opened.root, manifest = opened.manifest;
     const files = new Map(), documents = [], changed = new Map();
     const modelPayload = opened.models && (ref => opened.models.get(M.modelPath(ref)));
@@ -172,7 +172,7 @@ globalThis.AtriumMCPFolder = (() => {
 
   function exportProvenance({documentId, manufacturing, originals}) {
     if (!opened?.version) throw Error("Verify the saved native project before using its import data.");
-    const I = globalThis.AtriumImportSidecars;
+    const I = globalThis.WaffleImportSidecars;
     const entries = opened.bindings.map(I.restore).filter(entry => !documentId || entry.documents.includes(documentId));
     const groups = entries.map(I.exportProvenance);
     const head = {source_sha256: opened.version};
@@ -183,7 +183,7 @@ globalThis.AtriumMCPFolder = (() => {
   }
 
   function initial(a, body) {
-    const I = globalThis.AtriumImportSidecars, G = globalThis.AtriumFormat2Models;
+    const I = globalThis.WaffleImportSidecars, G = globalThis.WaffleFormat2Models;
     const {project, report, provenance, sources} = JSON.parse(utf8.decode(bytes(body)));
     const inputs = sources.map(source => {
       const reported = (provenance.files || []).find(file => file.name === source.name && (file.path || file.name) === source.path);

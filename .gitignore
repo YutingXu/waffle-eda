@@ -18,6 +18,7 @@ native/tests/macos-harness/target/
 # Generated application assets (python3 scripts/prepare-assets.py)
 /app/worker-source.js
 /app/folder-*-worker-source.js
+/app/drc-worker-source.js
 /app/calculation-worker-source.js
 /app/datasheet-worker-source.js
 /app/design-worker-source.js
@@ -32,12 +33,12 @@ native/tests/macos-harness/target/
 /app/engine-mvp.js
 /app/engine-simd128.js
 /app/extension-template.js
-/app/fab-presets/*.js
+/app/packages/fab-outputs/presets/*.js
 /app/search-data.js
 /app/getting-started-guide.js
-/app/automation/command-catalog.js
-/app/automation/legacy-command-contract.js
-/app/vendor/notebook-fonts/faces.js
+/app/shell/commands-keymap/command-catalog.js
+/app/shell/commands-keymap/legacy-command-contract.js
+/app/packages/notebook-authoring/notebook-fonts/faces.js
 
 # Generated end-to-end fidelity manifest (python3 scripts/prepare-assets.py)
 /tests/e2e/modules.cjs

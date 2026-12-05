@@ -3,7 +3,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 for (const name of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "design-query-record",
   "format-2-model", "format-2-closure", "folder-project-engine"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const {checkSchema} = require("../../integrations/vscode/lib/validate.js");
-const root = path.join(__dirname, "../.."), F = AtriumFormat2, M = AtriumFormat2Model, Q = AtriumDesignQueryRecord;
+const root = path.join(__dirname, "../.."), F = WaffleFormat2, M = WaffleFormat2Model, Q = WaffleDesignQueryRecord;
 const json = file => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
 const ledger = json("tests/fixtures/format-2/apricot-rule-scope-freeze.json");
 const schema = json("integrations/vscode/schema/waffle-folder-record.schema.json");
@@ -24,7 +24,7 @@ async function checkHistoricalRoots() {
     const file = path.join(root,name), bytes = read(file), manifest = M.parse(bytes);
     const load = name => read(path.join(path.dirname(file),name));
     assert.equal(F.sha256(bytes), receipt.afterManifest, name);
-    assert.equal((await AtriumFormat2Closure.verify(manifest, load)).sha256, receipt.afterClosure);
+    assert.equal((await WaffleFormat2Closure.verify(manifest, load)).sha256, receipt.afterClosure);
     M.manifest(manifest);
     const put = [];
     let count = 0;
@@ -37,7 +37,7 @@ async function checkHistoricalRoots() {
     assert.equal(count, receipt.scopes);
     const old = F.applyDelta(manifest,{put}).file;
     assert.equal(F.sha256(F.serialize(old)), receipt.beforeManifest);
-    assert.equal((await AtriumFormat2Closure.verify(old,load)).sha256, receipt.beforeClosure);
+    assert.equal((await WaffleFormat2Closure.verify(old,load)).sha256, receipt.beforeClosure);
     assert.throws(() => M.manifest(old), invalid);
     ruleCount += put.length; scopeCount += count;
   }
@@ -62,7 +62,7 @@ async function checkAuthoredRecord() {
   assert.deepEqual(native.get("clear").value,rule);
   assert.equal(native.header.formatVersion,"2.0");
   assert.equal(native.header.requires,undefined);
-  assert.equal(globalThis.AtriumDesignQuery,undefined);
+  assert.equal(globalThis.WaffleDesignQuery,undefined);
   for (const scope of [{kind:"all"}, {kind:"query",value:"IsPad"}, {languageVersion:1,source:"legacy.caseFold = true"},
     {languageVersion:1,source:"waffle-filter/1"}, {languageVersion:1,source,bindings:[{...bindings[0],span:[1,source.length+1]}]}]) {
     const bad = {...rule,scope};
@@ -83,7 +83,7 @@ async function checkAuthoredRecord() {
   assert.deepEqual(M.createManifest(carried,{previous:withFuture}).get("clear").value.scope,unknown);
   assert.throws(() => M.createManifest(carried),invalid);
   assert.throws(() => M.createManifest({...carried,rules:{...carried.rules,list:[{...carried.rules.list[0],scope:{...unknown,source:"edited"}}]}},{previous:withFuture}),invalid);
-  const e = AtriumFolderProjectEngine.create(), bytes = F.serialize(original);
+  const e = WaffleFolderProjectEngine.create(), bytes = F.serialize(original);
   const attachment = await e.run({op:"manifest",record:{path:"Reference.waffle",bytes,sha256:F.sha256(bytes)}});
   const copy = attachment.project;
   copy.rules.list[0].scope = Q.copy(rule.scope);
@@ -99,7 +99,7 @@ async function checkAuthoredRecord() {
 }
 
 function checkParameterBinding() {
-  require("../../app/checks/design-query.js");
+  require("../../app/packages/query/design-query.js");
   const dir = path.join(root,"tests/fixtures/format-2/query-parameter");
   const file = M.parse(read(path.join(dir,"Parameters.waffle"))), row = file.get("minimum");
   const {project,members} = M.manifest(file), ref = members.find(r => r.kind==="pcb");
@@ -117,7 +117,7 @@ function checkParameterBinding() {
   const refs = [...file.records()].filter(r=>r.kind==="document");
   assert.deepEqual(F.serialize(M.createManifest(project,{previous:file,references:refs,entryDocument:ref.id})),F.serialize(file));
   const selected = () => {
-    const D = AtriumDesignQuery, compiled = D.compile(scope,D.context(project,board));
+    const D = WaffleDesignQuery, compiled = D.compile(scope,D.context(project,board));
     assert.equal(compiled.ok,true,JSON.stringify(compiled.diagnostics));
     return board.items.filter(compiled.plan.matches).map(t=>t.id);
   };

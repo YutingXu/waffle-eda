@@ -1,5 +1,5 @@
 "use strict";
-// The display-only pour preview (app/pcb/pour-preview.js) against the exact core on small random
+// The display-only pour preview (app/packages/pcb-pours/pour-preview.js) against the exact core on small random
 // boards (vias, tracks, parts, several pours in pour order on both layers, earlier copper):
 //   - well-formed: Int32 rings of >= 3 vertices, implicitly closed (no repeated vertex, no
 //     zero-length edge), tags one per edge, outers counter-clockwise and holes clockwise,
@@ -16,8 +16,8 @@ const assert=require("node:assert/strict");
 for(const m of ["model","parts","spatial","pcb-appearance","pcb-pours","board-shape","polygon-pour","pour-preview"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 try{require("../../app/engine-core.js");}catch{/* JS core */}
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
-const PP=AtriumPolygonPour,PV=AtriumPourPreview,A=Atrium,I=PP._internal,CORE=I.core;
-const defs=new Map(AtriumParts.catalogue.map(p=>[p.id,p]));
+const PP=WafflePolygonPour,PV=WafflePourPreview,A=Waffle,I=PP._internal,CORE=I.core;
+const defs=new Map(WaffleParts.catalogue.map(p=>[p.id,p]));
 let seed=4242;const rnd=()=>{seed=(Math.imul(seed,1103515245)+12345)>>>0;return seed/4294967296;};
 const pick=a=>a[Math.floor(rnd()*a.length)];
 const rect=(x0,y0,x1,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
@@ -114,6 +114,8 @@ for(const n of [24,48]){
     wellFormed(PV.solve(t.task,{core:CORE,pixel:px,smooth:0}),0,label+" staircase");
     assert.equal(bytes(PV.solve(t.task,{core:CORE,pixel:px})),bytes(res),label+": same bytes twice");
     assert.equal(bytes(isolated.solve(t.task,{core:CORE,pixel:px})),bytes(res),label+": same bytes from the source text");
+    const packed=CORE.pack(t.task).task;
+    assert.equal(bytes(isolated.solve(packed,{core:CORE,pixel:px})),bytes(res),label+": packed worker raster");
     // Deviation on the preview's own grid, and the mean boundary error.
     const st=res.stats,a=sample(t.exact.islands,st),b=sample(res.islands,st);
     let diff=0,cu=0;for(let i=0;i<a.length;i++){if(a[i]!==b[i])diff++;if(a[i]|b[i])cu++;}
@@ -123,9 +125,11 @@ for(const n of [24,48]){
     assert.ok(mean<.5,label+": mean boundary error "+mean.toFixed(3)+" px");
     // The view limits the copper to the view (plus a pixel).
     const v=[-5*t.S,-5*t.S,4*t.S,3*t.S],rv=PV.solve(t.task,{core:CORE,pixel:px,view:v});
+    assert.equal(bytes(isolated.solve(packed,{core:CORE,pixel:px,view:v})),bytes(rv),label+": packed viewport raster");
     for(const r of ringsOf(rv.islands))for(let i=0;i<r.length;i+=2)assert.ok(r[i]>=v[0]-px&&r[i]<=v[2]+px&&r[i+1]>=v[1]-px&&r[i+1]<=v[3]+px,label+": copper outside the view");
     // Method "reduce": exact core on the reduced task.
     const rr=PV.solve(t.task,{core:CORE,pixel:px,method:"reduce",tolPx:.5});
+    assert.equal(bytes(isolated.solve(packed,{core:CORE,pixel:px,method:"reduce",tolPx:.5})),bytes(rr),label+": packed reduced preview");
     wellFormed(rr,px,label+" reduce");
     const mr=per?xorArea(t.exact.islands,rr.islands)/per/px:0;worstReduce=Math.max(worstReduce,mr);
     assert.ok(mr<.4,label+" reduce: mean boundary error "+mr.toFixed(3)+" px");

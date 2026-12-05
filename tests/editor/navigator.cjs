@@ -9,7 +9,7 @@ const {pathToFileURL}=require("node:url");
 function panelModel(){
   for(const m of ["model","parts","sch-objects","hierarchy","navigator-panel"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
   require("../pcb/dense-board.js");
-  const N=AtriumNavigatorPanel,p=AtriumParts.example(),defs=new Map(p.library.map(d=>[d.id,d])),cache=new Map();
+  const N=WaffleNavigatorPanel,p=WaffleParts.example(),defs=new Map(p.library.map(d=>[d.id,d])),cache=new Map();
   const m=N.model(p,defs,cache);
   assert.deepEqual(m.sheets.map(s=>s.label),p.documents.map(d=>d.name));
   assert.equal(m.parts.length,p.documents[0].items.filter(i=>i.kind==="part").length,"schematic components");
@@ -31,7 +31,7 @@ function panelModel(){
   p.documents[0].items.push({id:"extra",kind:"part",def:"std-r",x:0,y:0,ref:"R99",value:"1k"});
   const m2=N.model(p,defs,cache);assert.equal(cache.get(p.documents[1].id),before);assert.ok(m2.parts.some(x=>x.label==="R99"));
   // 25k-object board, board-only project: build then search well under a frame budget.
-  const {d,defs:dd}=makeAtriumBenchmarkBoard(160),bp={name:"b",library:[...dd.values()],documents:[d]};
+  const {d,defs:dd}=makeWaffleBenchmarkBoard(160),bp={name:"b",library:[...dd.values()],documents:[d]};
   let t=Date.now();const bm=N.model(bp,dd,new Map());const build=Date.now()-t;
   assert.equal(bm.parts.length,d.items.filter(i=>i.kind==="part").length);
   t=Date.now();for(let k=0;k<20;k++)N.flatten(bm,{query:"r1"+k});const search=(Date.now()-t)/20;
@@ -41,14 +41,14 @@ function panelModel(){
 panelModel();
 
 function panelCompilation(){
-  require("../../app/history/undo-store.js");
-  const A=Atrium,N=AtriumNavigatorPanel,H=AtriumHierarchy,U=AtriumUndoStore;
-  const p=A.project("Navigator test",[A.clone(AtriumParts.catalogue.find(d=>d.id==="std-r"))]);
+  require("../../app/kernel/transactions/undo-store.js");
+  const A=Waffle,N=WaffleNavigatorPanel,H=WaffleHierarchy,U=WaffleUndoStore;
+  const p=A.project("Navigator test",[A.clone(WaffleParts.catalogue.find(d=>d.id==="std-r"))]);
   const [top]=p.documents,child=A.sheet("schematic","Sensor"),[def]=p.library;
   const part={id:"sensor-r",kind:"part",def:def.id,ref:"R1",value:"10k",x:0,y:0};
   const pin=A.pins(part,def,"schematic")[0];
-  const port=AtriumSchObjects.make("port",pin.at,{text:"SENSE",io:"output"});
-  const symbol=AtriumSchObjects.make("sheetsymbol",[40,0],{name:"Sensor",sheet:child.id,
+  const port=WaffleSchObjects.make("port",pin.at,{text:"SENSE",io:"output"});
+  const symbol=WaffleSchObjects.make("sheetsymbol",[40,0],{name:"Sensor",sheet:child.id,
     entries:[{id:"sense",name:"SENSE",side:"left",offset:5.08,io:"output"}]});
   top.items.push(symbol);child.items.push(part,port);p.documents.push(child);
   p.erc={scope:"hierarchical"};
@@ -112,18 +112,18 @@ panelCompilation();
 
 function sharedHierarchyWork() {
   for (const name of ["multichannel", "erc"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-  const A=Atrium, N=AtriumNavigatorPanel, H=AtriumHierarchy, U=AtriumUndoStore, E=AtriumERC;
-  const p=AtriumParts.example(), [main]=p.documents, child=A.sheet("schematic", "Child");
+  const A=Waffle, N=WaffleNavigatorPanel, H=WaffleHierarchy, U=WaffleUndoStore, E=WaffleERC;
+  const p=WaffleParts.example(), [main]=p.documents, child=A.sheet("schematic", "Child");
   const wire={kind:"wire", id:"child-wire", points:[[0,0],[12,0]]};
   const label={kind:"netlabel", id:"child-label", text:"TEST", x:0, y:0};
   child.items.push(wire, label);
-  main.items.push(AtriumSchObjects.make("sheetsymbol", [55,0], {name:"Child", sheet:child.id}));
+  main.items.push(WaffleSchObjects.make("sheetsymbol", [55,0], {name:"Child", sheet:child.id}));
   p.documents.push(child);
   const defs=new Map(p.library.map(def=>[def.id,def])), navCache=new Map(), ercCache=new WeakMap();
-  const near=A.nearSegment, decorate=AtriumMultichannel.decorate;
+  const near=A.nearSegment, decorate=WaffleMultichannel.decorate;
   let segments=0, instances=0;
   A.nearSegment=(...args)=>{segments++;return near(...args);};
-  AtriumMultichannel.decorate=(...args)=>{instances++;return decorate(...args);};
+  WaffleMultichannel.decorate=(...args)=>{instances++;return decorate(...args);};
   try {
     U.record(p);
     const erc=E.run(p,{cache:ercCache});
@@ -161,22 +161,144 @@ function sharedHierarchyWork() {
     assert.ok(workerAfter.rows.some(row=>row.type==="net" && row.label==="TEST_OUT"),"worker generation publishes the new net name");
     assert.ok(rename("DATA[0..3]").buses.some(row=>row.name==="DATA[0..3]"),"typing a bus range adds a Navigator row");
     assert.ok(!rename("DATA").buses.some(row=>row.name==="DATA[0..3]"),"removing the range clears the bus row");
-  } finally {A.nearSegment=near;AtriumMultichannel.decorate=decorate;U.reset();}
+  } finally {A.nearSegment=near;WaffleMultichannel.decorate=decorate;U.reset();}
 }
 sharedHierarchyWork();
+
+function multichannelPinCounterpart() {
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const name of ["rooms", "nav-common", "crossprobe"]) require(appFile(name + ".js"));
+  const A = Waffle, N = WaffleNavigatorPanel, H = WaffleHierarchy, M = WaffleMultichannel, CP = WaffleCrossProbe;
+  const p = WaffleParts.example(), child = p.documents[0], board = p.documents[1];
+  const top = A.sheet("schematic", "Top"); p.documents.unshift(top);
+  top.items.push(WaffleSchObjects.make("sheetsymbol", [40, 0], {name:"Repeat(CH,1,4)", sheet:child.id}));
+  const defs = new Map(p.library.map(d => [d.id, d]));
+  M.applySync(p, M.syncPlan(p, board.id, defs));
+  const r1Ch1 = board.items.find(i => i.kind === "part" && i.ref === "R1_CH1");
+  const r1Ch3 = board.items.find(i => i.kind === "part" && i.ref === "R1_CH3");
+  // Place R1_CH3 far away from R1_CH1 so the split camera assertion distinguishes them cleanly.
+  r1Ch3.x = r1Ch1.x + 200; r1Ch3.y = r1Ch1.y + 150;
+  const ch3Inst = H.instances(p).instances.find(i => i.doc === child && i.suffix === "_CH3");
+  assert.ok(ch3Inst);
+
+  const makeNode = (tag = "div") => {
+    const listeners = new Map(), attrs = new Map();
+    const node = {
+      tagName: tag.toUpperCase(), style: {}, dataset: {}, children: [], hidden: false,
+      parentElement: null, textContent: "", className: "", id: "", value: "", scrollTop: 0, clientHeight: 2000,
+      get childElementCount() { return this.children.length; },
+      get lastElementChild() { return this.children[this.children.length - 1] || null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      classList: {
+        toggle() {}, add() {}, remove() {}
+      },
+      append(...kids) {
+        for (const k of kids) {
+          if (k && typeof k === "object") { k.parentElement = node; node.children.push(k); }
+        }
+      },
+      remove() {
+        if (!node.parentElement) return;
+        const list = node.parentElement.children;
+        const idx = list.indexOf(node);
+        if (idx >= 0) list.splice(idx, 1);
+        node.parentElement = null;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, event) {
+        for (const fn of listeners.get(type) || []) fn(event);
+      },
+      closest(sel) {
+        let cur = node;
+        const cls = sel.startsWith(".") ? sel.slice(1) : null;
+        while (cur) {
+          if (cls && String(cur.className).split(/\s+/).includes(cls)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      focus() {}
+    };
+    return node;
+  };
+  const navRoot = makeNode("aside");
+  const prevDoc = globalThis.document, prevQuery = globalThis.WaffleQuery, prevPreview = globalThis.WaffleConnectionPreview;
+  const prevResolve = CP.resolve;
+  const resolvedTargets = [];
+  let otherCam = {cx:0, cy:0, scale:1};
+  const otherPane = {
+    active: false, docId: board.id, canvas: {clientWidth:800, clientHeight:600},
+    view: {camera: () => ({...otherCam}), restoreCamera(c) { otherCam = {...c}; }}
+  };
+  const activePane = {active: true, docId: child.id, canvas: {clientWidth:800, clientHeight:600}, view: {camera: () => ({cx:0, cy:0, scale:1}), restoreCamera() {}}};
+  let curDoc = child;
+  globalThis.document = {
+    body: makeNode("body"),
+    getElementById: id => id === "navigator" ? navRoot : null,
+    createElement: tag => makeNode(tag),
+    createElementNS: (_, tag) => makeNode(tag),
+    querySelectorAll: () => []
+  };
+  globalThis.WaffleQuery = {applyIds() {}, clear() {}};
+  globalThis.WaffleConnectionPreview = {activateInstance() {}};
+  CP.resolve = (proj, ds, fromId, target) => { resolvedTargets.push(target); return prevResolve(proj, ds, fromId, target); };
+  try {
+    N.attach({
+      project: () => p, defs: () => defs, doc: () => curDoc, currentId: () => curDoc.id,
+      docById: id => p.documents.find(d => d.id === id),
+      selectDocument(id) { curDoc = p.documents.find(d => d.id === id); },
+      panes: () => [activePane, otherPane],
+      showInOther: id => id === board.id,
+      setHighlight() {}, highlight: () => "", zoomTo() {}, invalidate() {},
+      registerAction() {}, info() {}, canvas: () => null, on() {}
+    });
+    N.toggle(true);
+    const rows = N.rows();
+    const vinIdx = rows.findIndex(r => r.type === "net" && r.name === "VIN_CH3");
+    assert.ok(vinIdx >= 0);
+    const inner = navRoot.children[0].children[2].children[0];
+    const rowEl = inner.children[vinIdx];
+    const twisty = rowEl.children[0];
+    inner.dispatch("click", {target: twisty});
+    const pinIdx = N.rows().findIndex(r => r.type === "pin" && r.label === "R1_CH3-1");
+    assert.ok(pinIdx >= 0);
+    const pinEl = inner.children[pinIdx];
+    inner.dispatch("click", {target: pinEl});
+    assert.equal(resolvedTargets.length, 1);
+    assert.equal(resolvedTargets[0].instanceId, ch3Inst.id, "Navigator passes pin row instanceId to counterpart()");
+    const pad3 = A.pins(r1Ch3, defs.get(r1Ch3.def), "pcb")[0];
+    assert.ok(Math.hypot(otherCam.cx - pad3.at[0], otherCam.cy - pad3.at[1]) < 1, "split board pane centers on CH3 pad, not CH1");
+  } finally {
+    CP.resolve = prevResolve;
+    N.toggle(false);
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevQuery === undefined) delete globalThis.WaffleQuery; else globalThis.WaffleQuery = prevQuery;
+    if (prevPreview === undefined) delete globalThis.WaffleConnectionPreview; else globalThis.WaffleConnectionPreview = prevPreview;
+    // Reset module-scoped panel state so panelEdits (when linkedom is installed) gets a fresh panel.
+    delete require.cache[require.resolve(appFile("navigator-panel.js"))];
+    require(appFile("navigator-panel.js"));
+  }
+  console.log("PASS Navigator pin probe passes instanceId to counterpart() for multichannel split pan");
+}
+multichannelPinCounterpart();
 
 async function panelEdits(parseHTML) {
   const {window,document}=parseHTML('<html><body><aside id="navigator"></aside></body></html>');
   for(const module of ["annotate","undo-store","nav-common"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
-  const N=AtriumNavigatorPanel,U=AtriumUndoStore,p=AtriumParts.example(),[main]=p.documents;
-  const hidden=Atrium.sheet("schematic","Hidden sheet"),part=main.items.find(i=>i.ref==="R1");
+  const N=WaffleNavigatorPanel,U=WaffleUndoStore,p=WaffleParts.example(),[main]=p.documents;
+  const hidden=Waffle.sheet("schematic","Hidden sheet"),part=main.items.find(i=>i.ref==="R1");
   part.value="Review sensor AA";
   const other={...part,id:"hidden-part",link:"hidden-link",ref:"R?",value:"Review sensor AB"};
   hidden.items.push(other);p.documents.push(hidden);
   const defs=new Map(p.library.map(d=>[d.id,d])),history=[],future=[],events=new Map();
   let picked,reads=0;
   globalThis.document=document;
-  globalThis.AtriumQuery={applyIds(docId,ids){picked=[docId,ids];}};
+  globalThis.WaffleQuery={applyIds(docId,ids){picked=[docId,ids];}};
   N.attach({project:()=>p,currentId:()=>main.id,defs:()=>{reads++;return defs;},docById:id=>p.documents.find(d=>d.id===id),
     registerAction(){},info(){},canvas:()=>null,on:(name,callback)=>events.set(name,callback)});
   const edit=(fn,commit=true)=>{
@@ -220,7 +342,7 @@ async function panelEdits(parseHTML) {
     assert.deepEqual(picked,[hidden.id,[other.id]]);
 
     // Annotate updates an unopened sheet in place while the main sheet stays active.
-    edit(()=>AtriumAnnotate.apply(p,AtriumAnnotate.plan(p)));
+    edit(()=>WaffleAnnotate.apply(p,WaffleAnnotate.plan(p)));
     await expectFresh();
     assert.notEqual(other.ref,"R?");
     const active=document.querySelector("#navp-active");
@@ -236,7 +358,7 @@ async function panelEdits(parseHTML) {
       await expectFresh();
     }
     assert.equal(other.ref,"R?");assert.equal(other.value,"Review sensor AB");
-    const loaded=Atrium.sheet("schematic","Hydrated sheet");
+    const loaded=Waffle.sheet("schematic","Hydrated sheet");
     loaded.items.push({...part,id:"hydrated-part",value:"Review sensor late"});
     U.reconcile(p,()=>p.documents.push(loaded),{structureChanged:true});
     events.get("document")();
@@ -244,7 +366,7 @@ async function panelEdits(parseHTML) {
     assert.ok(N.rows().some(r=>r.entry?.id==="hydrated-part"),"navigation sees an idle-loaded sheet");
     console.log("PASS Navigator refreshes queried rows for hidden-sheet annotation, closed-panel edits and undo");
   } finally {
-    N.toggle(false);U.reset();delete globalThis.document;delete globalThis.AtriumQuery;
+    N.toggle(false);U.reset();delete globalThis.document;delete globalThis.WaffleQuery;
   }
 }
 
@@ -259,9 +381,9 @@ async function run(){
   scroller.getBoundingClientRect=()=>({top:15,height:620});
   list.getBoundingClientRect=()=>({top:15+140-scroller.scrollTop,height:parseInt(list.style.height)||620});
   global.requestAnimationFrame=cb=>setTimeout(cb,0);
-  require("../../app/editor/navigator.js");
+  require("../../app/shell/navigation/navigator.js");
   let lastPick;
-  const view=AtriumNavigator.create(list,(id,activate)=>{lastPick=[id,activate];view.select(id);});
+  const view=WaffleNavigator.create(list,(id,activate)=>{lastPick=[id,activate];view.select(id);});
   const parts=Array.from({length:20000},(_,i)=>{const n=(i*7919)%20000+1;return {id:"r"+n,kind:"part",ref:"R"+n,value:"1 kΩ"};});
   const board={id:"board",items:parts},defs=new Map();
   const start=performance.now();

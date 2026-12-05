@@ -2,8 +2,8 @@
 // Fanout tests. Run with Node 18+: node tests/pcb/fanout.cjs
 const assert = require("node:assert/strict");
 const H = require("./autorouter.cjs");
-require("../../app/pcb/fanout.js");
-const A = globalThis.Atrium, F = globalThis.AtriumFanout, AR = globalThis.AtriumAutorouter, C = globalThis.AtriumConnectivity;
+require("../../app/packages/pcb-autorouter/fanout.js");
+const A = globalThis.Waffle, F = globalThis.WaffleFanout, AR = globalThis.WaffleAutorouter, C = globalThis.WaffleConnectivity;
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 function applyAndCheck(d, defs, plan) {
@@ -123,6 +123,35 @@ test("thermal via-in-pad follows a rotated exposed pad", () => {
   }
   assert.ok(span(0) >= 3, "array runs along the pad's long axis, span " + span(0));
   assert.ok(span(1) <= ep.pad.h, "array stays on the pad's short axis, span " + span(1));
+});
+
+test("staggered HDI BGA fanout honours routingLayers exclusion on Inner 1 bridge tracks", () => {
+  for (const m of ["viastack", "hdi", "design-query-record"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const pads = [];
+  const pinNets = {};
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const num = String.fromCharCode(65 + r) + (c + 1);
+    pads.push({number: num, x: (c - 3.5) * 0.65, y: (r - 3.5) * 0.65, w: 0.3, h: 0.3, shape: "round", layer: "Top"});
+    pinNets[num] = "N_" + num;
+  }
+  const bga = {id: "bga64", footprint: {name: "BGA64", pads}};
+  const p = A.project("FanoutHDI", [bga]), doc = p.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [40, 0], [40, 40], [0, 40]];
+  const stack = WaffleStackup.preset("6");
+  let dk = 0;
+  for (const l of stack.layers) if (l.type === "Dielectric") { dk++; if (dk <= 2 || dk >= 4) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  doc.stackup = {version: 1, layers: stack.layers, drillPairs: []};
+  WaffleHDI.apply(doc, new Map([["bga64", bga]]), {config: {top: 2, bottom: 2, stacking: "staggered", microvia: {diameter: .25, drill: .1, ipc4761: "VII"}}}, p);
+  const set = A.clone(WaffleRules.effective(doc, p));
+  set.list.unshift({id: "rl-no-i1", name: "No I1", type: "routingLayers", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("all"), excluded: ["Inner 1"]});
+  WaffleRules.store(doc, p, set);
+  doc.items = [
+    {id: "u1", kind: "part", def: "bga64", ref: "U1", x: 20, y: 20, angle: 0, pinNets},
+    ...Object.values(pinNets).map((net, i) => ({id: "dst" + i, kind: "pad", x: 2 + (i % 16) * 2, y: 2 + Math.floor(i / 16) * 2, w: .4, h: .4, shape: "round", layer: "Inner 2", net}))
+  ];
+  const plan = F.planV2(doc, new Map([["bga64", bga]]), {components: ["u1"], project: p});
+  const i1Tracks = plan.add.filter(i => i.kind === "track" && i.layer === "Inner 1");
+  assert.equal(i1Tracks.length, 0, "no staggered bridge tracks emitted on excluded Inner 1 layer");
 });
 
 let failed = 0;

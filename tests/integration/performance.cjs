@@ -1,18 +1,18 @@
 "use strict";
 const assert=require("node:assert/strict");
 const {performance}=require("node:perf_hooks");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/core/spatial.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/canvas/canvas.js");
-require("../../app/history/undo-store.js");
-const A=Atrium, spatial=AtriumSpatial;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/kernel/model/spatial.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/shell/canvas-host/canvas.js");
+require("../../app/kernel/transactions/undo-store.js");
+const A=Waffle, spatial=WaffleSpatial;
 const argv=new Set(process.argv.slice(2));
 function viewport(){
   const noop=()=>{};
   const ctx=new Proxy({}, {get:(t,k)=>t[k]??noop});
-  return AtriumCanvas.create({width:0,height:0,getContext:()=>ctx,getBoundingClientRect:()=>({width:960,height:640})});
+  return WaffleCanvas.create({width:0,height:0,getContext:()=>ctx,getBoundingClientRect:()=>({width:960,height:640})});
 }
 function intersect(a,b){return !(a[0]>b[2]||a[2]<b[0]||a[1]>b[3]||a[3]<b[1]);}
 function checkIndex(){
@@ -28,13 +28,13 @@ function checkSharedLibrary(){
     footprint:{pads:[{x:0,y:0,w:1,h:1,layer:"Top"}],shapes:[]}}]);
   const d=p.documents[1],def=p.library[0],defs=new Map([[def.id,def]]);
   const part={id:"U1",kind:"part",def:def.id,x:2,y:2,showRef:false};d.items.push(part);
-  const U=AtriumUndoStore,v=viewport(),near=x=>v.query(d,defs,[x-.2,1.8,x+.2,2.2]).includes(part);
+  const U=WaffleUndoStore,v=viewport(),near=x=>v.query(d,defs,[x-.2,1.8,x+.2,2.2]).includes(part);
   U.mark(p);
-  const layers=()=>AtriumPCBAppearance.footprintLayers(part,def.footprint).map(x=>x.layer);
+  const layers=()=>WafflePCBAppearance.footprintLayers(part,def.footprint).map(x=>x.layer);
   assert.equal(near(2),true);assert.equal(near(12),false);assert.deepEqual(layers(),["Top"]);
   assert.equal(A.gate(def.symbol,part).pins.length,1);
   def.footprint.pads[0].x=10;def.footprint.pads[0].layer="Bottom";def.symbol.pins[0].part=2;
-  U.touch(p);AtriumCanvas.edited();
+  U.touch(p);WaffleCanvas.edited();
   assert.equal(near(2),false);assert.equal(near(12),true);assert.deepEqual(layers(),["Bottom"]);
   assert.equal(A.gate(def.symbol,part).pins.length,0);
   let recorded=0;const off=U.onLibraryChange(()=>recorded++);
@@ -47,24 +47,24 @@ function checkSharedLibrary(){
   off();U.reset();
 }
 function checkPouredConnections(){
-  require("../../app/checks/connectivity.js");
-  require("../../app/pcb/pcb-pours.js");
-  require("../../app/pcb/polygon-pour.js");
+  require("../../app/packages/connectivity/connectivity.js");
+  require("../../app/packages/pcb-pours/pcb-pours.js");
+  require("../../app/packages/pcb-pours/polygon-pour.js");
   const p=A.project("Poured link"),d=p.documents[1],defs=new Map();
   d.items=["a","b"].map((id,n)=>({id,kind:"pad",layer:"Top",x:n*8,y:0,w:1,h:1,net:"N"}));
-  const region=AtriumPCBPours.region([[[-1,-1],[9,-1],[9,1],[-1,1]]],"Top","N",{links:[["a",0],["b",0]]});
+  const region=WafflePCBPours.region([[[-1,-1],[9,-1],[9,1],[-1,1]]],"Top","N",{links:[["a",0],["b",0]]});
   d.pcbDrawing={annotations:{},pours:[region]};
-  AtriumPCBPours.storeSignature(d,defs,p);
-  const v=viewport(),U=AtriumUndoStore;
+  WafflePCBPours.storeSignature(d,defs,p);
+  const v=viewport(),U=WaffleUndoStore;
   U.mark(p);
   try{
     const cached=v.boardConnectivity(d,defs);
     assert.equal(cached.airwires.length,0);
     assert.equal(v.boardConnectivity(d,defs),cached,"an unchanged board reuses the cached graph");
     // The connection links change while the contour and its input stamp stay current.
-    region.links=[["a",0]];U.record(p);AtriumCanvas.edited(false);
-    assert.ok(AtriumPCBPours.matchesSignature(d,defs,p));
-    const fresh=AtriumConnectivity.inspectFull(d,defs);
+    region.links=[["a",0]];U.record(p);WaffleCanvas.edited(false);
+    assert.ok(WafflePCBPours.matchesSignature(d,defs,p));
+    const fresh=WaffleConnectivity.inspectFull(d,defs);
     assert.equal(fresh.airwires.length,1);
     const updated=v.boardConnectivity(d,defs);
     assert.notEqual(updated,cached);
@@ -75,7 +75,7 @@ require("../pcb/dense-board.js");
 function run(){
   checkIndex();
   checkSharedLibrary();checkPouredConnections();
-  const {d,defs}=makeAtriumBenchmarkBoard(),v=viewport();v.fit(d,defs);v.zoom(12);
+  const {d,defs}=makeWaffleBenchmarkBoard(),v=viewport();v.fit(d,defs);v.zoom(12);
   const probes=[];
   let state=27017;
   function random(){state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296;}
@@ -89,9 +89,9 @@ function run(){
   robust.refAt=[-75,-30];v.invalidate(d,[robust]);
   baseline.push([robust.x-74,robust.y-30.3]);
   const indexed=baseline.map(p=>[v.hit(d,defs,p,opts)?.id,v.snapPoint(d,defs,p,opts)]);
-  globalThis.AtriumSpatial=undefined;
+  globalThis.WaffleSpatial=undefined;
   const linear=baseline.map(p=>[v.hit(d,defs,p,opts)?.id,v.snapPoint(d,defs,p,opts)]);
-  globalThis.AtriumSpatial=spatial;
+  globalThis.WaffleSpatial=spatial;
   assert.deepEqual(indexed,linear);
   const two={...robust,id:"duplicate",ref:"",refAt:undefined},one={...two,id:"first"};
   const overlap={...d,items:[one,two]},original=[two.x,two.y];
@@ -102,7 +102,7 @@ function run(){
   assert.equal(v.hit(overlap,defs,A.pins(two,defs.get(two.def),"pcb")[0].at).id,"duplicate");
   two.x=original[0];two.y=original[1];v.invalidate(overlap,[two]);
   assert.equal(v.hit(overlap,defs,pad).id,"duplicate");
-  const sch=AtriumParts.example(),sd=sch.documents[0],part=sd.items.find(i=>i.ref==="R1");
+  const sch=WaffleParts.example(),sd=sch.documents[0],part=sd.items.find(i=>i.ref==="R1");
   const attached=v.connectedWires(sd,defs,part);
   assert.equal(attached.length,2);
   // Real render entry point, with a canvas stub to exercise culling and draw order.
@@ -120,11 +120,11 @@ function run(){
     median_candidates:count[Math.floor(count.length*.5)],viewport_query:timing(query,probes),
     hit:timing(p=>v.hit(d,defs,p,opts),probes),snap:timing(p=>v.snapPoint(d,defs,p,opts),probes)};
   if(fullScanSamples.length){
-    globalThis.AtriumSpatial=undefined;
+    globalThis.WaffleSpatial=undefined;
     stats.linear_probe_count=fullScanSamples.length;
     stats.linear_hit=timing(p=>v.hit(d,defs,p,opts),fullScanSamples);
     stats.linear_snap=timing(p=>v.snapPoint(d,defs,p,opts),fullScanSamples);
-    globalThis.AtriumSpatial=spatial;
+    globalThis.WaffleSpatial=spatial;
   }
   console.log(JSON.stringify(stats,null,2));
 }

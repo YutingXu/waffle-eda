@@ -191,8 +191,8 @@ class Probe:
                         ".find(b => b.textContent.trim() === " + json.dumps(label) + ")")
 
     def opened_source(self, file, name):
-        binding = "return !!globalThis.AtriumHost?.folderGitGrant && " \
-                  "globalThis.AtriumNavHost?.project().name === " + json.dumps(name) + ";"
+        binding = "return !!globalThis.WaffleHost?.folderGitGrant && " \
+                  "globalThis.WaffleNavHost?.project().name === " + json.dumps(name) + ";"
 
         def with_project():
             return next((w for w in self.on_gtk(self.editors)
@@ -200,7 +200,7 @@ class Probe:
 
         opened = wait_for("saved folder and its declared sheet to open", with_project)
         self.click_page(opened, "[...document.querySelectorAll('#document-tabs [data-tab]')]"
-                        ".find(tab => tab.dataset.tab === AtriumNavHost.currentId())")
+                        ".find(tab => tab.dataset.tab === WaffleNavHost.currentId())")
         return opened
 
     def open(self, window, file, name):
@@ -234,21 +234,21 @@ class Probe:
             self.on_gtk(source.destroy)
 
     def detached_open(self, window):
-        binding = self.js(window,"return AtriumHost.folderGitGrant;")
+        binding = self.js(window,"return WaffleHost.folderGitGrant;")
         sheet = self.work / "Detached.KICAD_SCH"
         sheet.write_text("(kicad_sch)\n")
-        self.begin(window, 'AtriumHost.open([".kicad_sch"], {into:true}).then(async files =>' +
-                   ' ({files: await Promise.all(files.map(async f => [f.name, await f.text()])), grant: AtriumHost.folderGitGrant}))')
+        self.begin(window, 'WaffleHost.open([".kicad_sch"], {into:true}).then(async files =>' +
+                   ' ({files: await Promise.all(files.map(async f => [f.name, await f.text()])), grant: WaffleHost.folderGitGrant}))')
         self.choose_file(window, sheet)
         assert self.result(window)["value"] == {"files": [[sheet.name, sheet.read_text()]], "grant": binding}
         assert self.on_gtk(lambda: len(self.editors()) == 1)
-        self.begin(window, 'AtriumHost.open([".gbr"])')
+        self.begin(window, 'WaffleHost.open([".gbr"])')
         assert self.result(window)["error"] == "Unrecognised import file type."
         print("PASS native registry accepts a KiCad document into the active window and refuses the export-only filter", flush=True)
 
     def remove_wire(self, window, wire):
         xy = self.js(window, f"""
-            const h = AtriumNavHost, item = h.doc().items.find(i => i.id === {json.dumps(wire)});
+            const h = WaffleNavHost, item = h.doc().items.find(i => i.id === {json.dumps(wire)});
             const [a, b] = item.points, point = a.map((n, i) => (n + b[i]) / 2);
             const position = h.view().worldToScreen(point), canvas = h.canvas();
             const box = canvas.getBoundingClientRect(), x = box.left + position[0], y = box.top + position[1];
@@ -257,10 +257,10 @@ class Probe:
         assert xy, "the wire must be visible and hit-testable"
         self.click(window, window.get_child, *xy)
         wait_for("wire selection", lambda: self.js(
-            window, "return AtriumNavHost.selection().includes(" + json.dumps(wire) + ");"))
+            window, "return WaffleNavHost.selection().includes(" + json.dumps(wire) + ");"))
         xdo("key", "--clearmodifiers", "Delete")
         wait_for("dirty editor and deleted wire", lambda: self.js(
-            window, "return AtriumNavHost.isDirty() && !AtriumNavHost.doc().items.some(i => i.id === " +
+            window, "return WaffleNavHost.isDirty() && !WaffleNavHost.doc().items.some(i => i.id === " +
             json.dumps(wire) + ");"))
         wait_for("unsaved mark on GTK window", lambda: self.on_gtk(lambda: "•" in window.get_title()))
 
@@ -289,7 +289,7 @@ class Probe:
         signal = "script-message-received::atriumHost"
         token = self.on_gtk(lambda: manager.connect(signal, record))
         try:
-            self.begin(window, "AtriumHost.folderStatus({grant:AtriumHost.folderGitGrant})")
+            self.begin(window, "WaffleHost.folderStatus({grant:WaffleHost.folderGitGrant})")
             assert "value" in self.result(window, "live window's folder status")
             assert received.wait(8), "the authenticated request was not observed"
         finally:
@@ -307,12 +307,12 @@ class Probe:
         tool = self.work / "test-ngspice"
         tool.write_text("#!/bin/sh\nset -eu\ntest \"$1\" = -b\ncat \"$2\" > result.raw\nprintf '%s\\n' simulated\n")
         tool.chmod(0o700)
-        self.begin(window, 'AtriumHost.externalToolChoose({id:"ngspice", name:"ngspice"})')
+        self.begin(window, 'WaffleHost.externalToolChoose({id:"ngspice", name:"ngspice"})')
         self.choose_file(window, tool)
         assert self.result(window)["value"]["path"] == str(tool)
         self.begin(window, """(async () => {
-            await AtriumLazy.need("AtriumExtensions");
-            return AtriumExternalTools.run({tool: "ngspice", toolName: "ngspice", extension: "test.simulator",
+            await WaffleLazy.need("WaffleExtensions");
+            return WaffleExternalTools.run({tool: "ngspice", toolName: "ngspice", extension: "test.simulator",
                 extensionName: "Test Simulator", extensionHash: "sha256:" + "a".repeat(64),
                 argTemplate: ["-b"], args: ["-b", "deck.cir"], files: {"deck.cir": "Synthetic deck\\n"},
                 outputs: ["*.raw"], timeoutMs: 5000, maxOutputBytes: 4096, runKey: "test.simulator:1"});
@@ -371,8 +371,8 @@ class Probe:
         """)
         self.page_button(guest, "Join Session")
         wait_for("guest project snapshot over the relay", lambda: self.js(
-            guest, "return AtriumNavHost.project().name === " + json.dumps(name) +
-            " && AtriumNavHost.doc().items.map(i => i.id).join(',') === 'wire-b';"))
+            guest, "return WaffleNavHost.project().name === " + json.dumps(name) +
+            " && WaffleNavHost.doc().items.map(i => i.id).join(',') === 'wire-b';"))
         assert listening(port)
         self.page_button(owner, "Leave Session")
         wait_for("relay to stop listening", lambda: not listening(port))
@@ -387,7 +387,7 @@ class Probe:
         replace = os.replace
 
         def write(grant):
-            self.begin(window, "AtriumHost.libraryFolderWrite(" + json.dumps(grant) +
+            self.begin(window, "WaffleHost.libraryFolderWrite(" + json.dumps(grant) +
                        ", 'components/part.json', " + json.dumps(updated) + ")")
             return self.result(window, "native library write")
 
@@ -397,7 +397,7 @@ class Probe:
             return replace(source, target, **options)
 
         for purpose in ("read", "write"):
-            self.begin(window, "AtriumHost.chooseLibraryFolder(" + json.dumps(purpose) + ")")
+            self.begin(window, "WaffleHost.chooseLibraryFolder(" + json.dumps(purpose) + ")")
             self.choose_file(window, root)
             grant = self.result(window, "native library grant")["value"]["grant"]
             if purpose == "read":
@@ -426,15 +426,15 @@ class Probe:
             window = wait_for("packaged WebKitGTK window", lambda: self.on_gtk(
                 lambda: next((w for w in self.editors() if w.get_child().get_uri() and
                               not w.get_child().is_loading()), None)))
-            wait_for("editor to initialise", lambda: self.js(window, "return !!globalThis.AtriumNavHost;"))
-            self.js(window, "globalThis.AtriumStartPage?.close(); return true;")
+            wait_for("editor to initialise", lambda: self.js(window, "return !!globalThis.WaffleNavHost;"))
+            self.js(window, "globalThis.WaffleStartPage?.close(); return true;")
             self.library_write(window)
             assert self.drop(window, first, "Synthetic schematic") == window
             self.remove_wire(window, "wire-a")
             self.focus(window)
             xdo("key", "--clearmodifiers", "ctrl+s")
             wait_for("ordinary Save to persist the selected sheet and mark it clean", lambda:
-                     wire_ids(first_sheet) == ["wire-b"] and self.js(window,"return !AtriumNavHost.isDirty();"))
+                     wire_ids(first_sheet) == ["wire-b"] and self.js(window,"return !WaffleNavHost.isDirty();"))
             assert first.read_bytes() == original[first]
             print("PASS native drop adopts a folder and Ctrl+S writes only its changed sheet",flush=True)
             self.detached_open(window)
@@ -450,7 +450,7 @@ class Probe:
             persisted = first_sheet.read_bytes()
             prompt = self.close_prompt(window, "Synthetic schematic")
             self.answer(prompt, Gtk.ResponseType.CANCEL, "Cancel")
-            assert first_sheet.read_bytes() == persisted and self.js(window, "return AtriumNavHost.isDirty();")
+            assert first_sheet.read_bytes() == persisted and self.js(window, "return WaffleNavHost.isDirty();")
             print("PASS native close Cancel retains the window and edit without writing the file", flush=True)
 
             with patch("lan_relay.LanRelay", partial(LanRelay, addresses=[], advertise=False)):
@@ -465,7 +465,7 @@ class Probe:
             print("PASS native close Save commits the edit before the window closes", flush=True)
             # Force collection off GTK's thread while another window and its bridge are active.
             gc.collect()
-            self.begin(window, "AtriumHost.collabLocks()")
+            self.begin(window, "WaffleHost.collabLocks()")
             assert "value" in self.result(window, "remaining window's collaboration reply")
             assert not self.callback_errors, "a GTK callback failed during window teardown"
             print("PASS late bridge message is ignored and worker collection leaves the remaining window active", flush=True)

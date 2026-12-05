@@ -10,7 +10,7 @@ over app/mcad*.js):
                        recording the baseline in the project is itself a proposal (or a write)
 
 Input files are read only from inside the project folder, with size caps; XML is read by the safe
-reader in app/formats/mcad-xml.js (no DTD, no entities) and STEP by the bounded reader in app/step-import.js.
+reader in app/shared/parsers/mcad-xml.js (no DTD, no entities) and STEP by the bounded reader in app/step-import.js.
 Nothing referenced by a file (3D models, schema locations) is fetched.
 """
 from pathlib import Path

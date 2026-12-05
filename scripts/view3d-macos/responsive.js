@@ -15,10 +15,10 @@ try {
       await Promise.race([frame(), pause(50)]);
     }
   };
-  const power = AtriumPower, h = AtriumNavHost;
-  const prefs = await AtriumLazy.need("AtriumPrefs");
+  const power = WafflePower, h = WaffleNavHost;
+  const prefs = await WaffleLazy.need("WafflePrefs");
   prefs.set("general.startPage", "never");
-  const startPage = await AtriumLazy.need("AtriumStartPage");
+  const startPage = await WaffleLazy.need("WaffleStartPage");
   startPage.close();
   await native("open");
   const boardRef = () => h.documentRefs().find(d => d.kind === "pcb");
@@ -29,7 +29,7 @@ try {
   const id = boardRef().id;
   const tab = () => document.querySelector('#document-tabs [data-tab="' + CSS.escape(id) + '"]') ||
     document.querySelector('#documents [data-doc="' + CSS.escape(id) + '"]');
-  if (fromSource) await wait(() => !!globalThis.AtriumImportReports?.recent(id), "The import did not finish");
+  if (fromSource) await wait(() => !!globalThis.WaffleImportReports?.recent(id), "The import did not finish");
   if (fromSource || h.doc().id !== id) {
     await wait(tab, "The opened project's PCB tab is missing");
     tab().click();
@@ -42,7 +42,7 @@ try {
   h.canvas().focus({preventScroll: true});
   await frame(); await frame();
   check(document.visibilityState === "visible" && power.visible(), "Native editor is hidden");
-  check(!globalThis.Atrium3D, "The cold viewer was already loaded");
+  check(!globalThis.Waffle3D, "The cold viewer was already loaded");
   const startedDirty = h.isDirty();
   check(fromSource || !startedDirty, "The editor marked the opened project as changed");
 
@@ -58,7 +58,7 @@ try {
   const assets = (pcb.bodyModels || []).filter(a => placedAliases.has(a.id));
   check(assets.length === placedAliases.size && expectedSteps.size + expectedExtrusions.size > 0,
     "The test requires source-authored 3D bodies and all referenced assets");
-  const viewer = () => [...(globalThis.Atrium3D?.viewers.values() || [])].find(v => v.doc?.()?.id === pcb.id);
+  const viewer = () => [...(globalThis.Waffle3D?.viewers.values() || [])].find(v => v.doc?.()?.id === pcb.id);
   function detail(v) {
     const s = v?.scene();
     const visible = new Set();
@@ -170,7 +170,7 @@ try {
   check(!trial.displayID || gpu.displayID === trial.displayID, "Native window chose the wrong display");
 
   const camera = () => structuredClone(v.camera());
-  const math = Atrium3D.math;
+  const math = Waffle3D.math;
   const hash = c => [c.yaw, c.pitch, c.dist, c.fov, ...c.target].join("|");
   const targetDelta = (a, b) => Math.hypot(...a.target.map((value, i) => value - b.target[i]));
   const componentState = () => JSON.stringify(detail(v));

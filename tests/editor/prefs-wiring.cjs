@@ -1,7 +1,7 @@
 "use strict";
-// Preferences wiring: every preference a Preferences page shows has a reader (AtriumPrefs.READERS,
-// checked against the files named), live changes reach the editor through AtriumNavHost.setPref,
-// AtriumPref (theme.js) reads and writes before prefs.js loads, schematic placement's old
+// Preferences wiring: every preference a Preferences page shows has a reader (WafflePrefs.READERS,
+// checked against the files named), live changes reach the editor through WaffleNavHost.setPref,
+// WafflePref (theme.js) reads and writes before prefs.js loads, schematic placement's old
 // auto-increment key migrates, auto-junctions, autosave and router readers, and the settings
 // bundle (export / import, never with secrets).
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh prefs-wiring).
@@ -10,19 +10,19 @@ const store = new Map(), storage = {getItem:k => store.has(k) ? store.get(k) : n
 Object.defineProperty(globalThis, "localStorage", {value:storage, configurable:true, writable:true});
 const app = path.join(__dirname, "../../app"), read = f => fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(app, f), "utf8");
 
-require("../../app/core/model.js");
-require("../../app/editor/theme.js");
+require("../../app/kernel/model/model.js");
+require("../../app/shell/prefs-theme-i18n/theme.js");
 
-// ---- AtriumPref before prefs.js has loaded -----------------------------------------------------------
+// ---- WafflePref before prefs.js has loaded -----------------------------------------------------------
 store.set("atrium.snap.v1", JSON.stringify({objects:false}));
 store.set("atrium-sch-place", JSON.stringify({autoIncrement:false, step:2}));
-assert.equal(AtriumPref.get("pcb.smartGuides", true), true, "nothing stored: the fallback");
-AtriumPref.set("pcb.smartGuides", false);
-assert.equal(AtriumPref.get("pcb.smartGuides", true), false);
+assert.equal(WafflePref.get("pcb.smartGuides", true), true, "nothing stored: the fallback");
+WafflePref.set("pcb.smartGuides", false);
+assert.equal(WafflePref.get("pcb.smartGuides", true), false);
 assert.equal(JSON.parse(store.get("atrium.prefs")).migrate, true, "a store written early still migrates");
 
-require("../../app/editor/prefs.js");
-const P = AtriumPrefs;
+require("../../app/shell/prefs-theme-i18n/prefs.js");
+const P = WafflePrefs;
 assert.equal(P.get("pcb.smartGuides"), false, "the early write survives");
 assert.equal(P.get("pcb.snapObjects"), false, "and the old snap key still migrated");
 assert.equal(JSON.parse(store.get("atrium.prefs")).migrate, undefined);
@@ -31,7 +31,7 @@ assert.equal(P.get("general.autoIncrement"), false);
 assert.deepEqual(JSON.parse(store.get("atrium-sch-place")), {step:2});
 P.reload();
 assert.equal(P.get("general.autoIncrement"), false, "migrates once");
-assert.equal(AtriumPref.get("general.autoIncrement", true), false, "AtriumPref reads through AtriumPrefs once loaded");
+assert.equal(WafflePref.get("general.autoIncrement", true), false, "WafflePref reads through WafflePrefs once loaded");
 
 // ---- every page row has a reader -----------------------------------------------------------------------
 {
@@ -50,24 +50,24 @@ assert.equal(AtriumPref.get("general.autoIncrement", true), false, "AtriumPref r
   const ed = read("editor.js");
   for (const k of ["pcb.rerouteOnDrag", "pcb.smartGuides", "pcb.designatorsFollow", "pcb.hud", "schematic.hopOvers"])
     assert.ok(ed.includes('prefOut("' + k + '"') || ed.includes('?"' + k + '"'), "editor writes " + k);
-  assert.ok(/AtriumPrefs\?\.junctions\?\.\(doc\(\)/.test(ed), "finished wires get auto-junctions");
-  assert.ok(/AtriumPref\?\.get\("general\.units"/.test(ed), "File › New reads the units");
+  assert.ok(/WafflePrefs\?\.junctions\?\.\(doc\(\)/.test(ed), "finished wires get auto-junctions");
+  assert.ok(/WafflePref\?\.get\("general\.units"/.test(ed), "File › New reads the units");
 }
 
 // ---- live changes reach the editor -----------------------------------------------------------------------
 {
   const calls = [], snaps = [];
-  globalThis.AtriumNavHost = {setPref:(k, v) => { calls.push([k, v]); return true; }, redraw() {}};
-  globalThis.AtriumPCBEdit = {setSnap:(k, v) => snaps.push([k, v]), snapPrefs:{}};
+  globalThis.WaffleNavHost = {setPref:(k, v) => { calls.push([k, v]); return true; }, redraw() {}};
+  globalThis.WafflePCBEdit = {setSnap:(k, v) => snaps.push([k, v]), snapPrefs:{}};
   P.set("pcb.rerouteOnDrag", false); P.set("pcb.hud", true); P.set("pcb.designatorsFollow", true); P.set("pcb.smartGuides", true);
   P.set("pcb.trackWidth", .4); P.set("schematic.hopOvers", true);
   P.set("pcb.snapObjects", true); P.set("pcb.snapRadius", 12);
   assert.deepEqual(calls, [["pcb.rerouteOnDrag", false], ["pcb.hud", true], ["pcb.designatorsFollow", true], ["pcb.smartGuides", true], ["pcb.trackWidth", .4], ["schematic.hopOvers", true]]);
   assert.deepEqual(snaps, [["objects", true], ["radius", 12]]);
   // A write back with the same value is not an event (no loop).
-  calls.length = 0; AtriumPref.set("pcb.hud", true); assert.equal(calls.length, 0);
-  AtriumPref.set("pcb.hud", false); assert.deepEqual(calls, [["pcb.hud", false]]);
-  delete globalThis.AtriumNavHost; delete globalThis.AtriumPCBEdit;
+  calls.length = 0; WafflePref.set("pcb.hud", true); assert.equal(calls.length, 0);
+  WafflePref.set("pcb.hud", false); assert.deepEqual(calls, [["pcb.hud", false]]);
+  delete globalThis.WaffleNavHost; delete globalThis.WafflePCBEdit;
 }
 
 // ---- sheet defaults and auto-junctions ---------------------------------------------------------------------
@@ -94,8 +94,8 @@ assert.equal(AtriumPref.get("general.autoIncrement", true), false, "AtriumPref r
 
 // ---- schematic placement reads general.autoIncrement ---------------------------------------------------------
 {
-  require("../../app/schematic/sch-place.js");
-  const S = AtriumSchPlace;
+  require("../../app/packages/schematic-authoring/sch-place.js");
+  const S = WaffleSchPlace;
   assert.equal(S.prefs().autoIncrement, false); assert.equal(S.prefs().step, 2);
   assert.equal(S.toggleAutoIncrement(), true);
   assert.equal(P.get("general.autoIncrement"), true, "the menu toggle writes the preference");
@@ -106,10 +106,10 @@ assert.equal(AtriumPref.get("general.autoIncrement", true), false, "AtriumPref r
 
 // ---- autosave: the enable flag and the interval ------------------------------------------------------------
 async function checkAutosave() {
-  require("../../app/project/folder-drafts.js");
+  require("../../app/shell/project-io-staging/folder-drafts.js");
   const {shelf} = require("../project/folder-drafts.cjs");
   const fixture = require("../support/native-save-session.cjs"), store = shelf();
-  const real = {now:Date.now,set:setTimeout,clear:clearTimeout,host:globalThis.AtriumNavHost};
+  const real = {now:Date.now,set:setTimeout,clear:clearTimeout,host:globalThis.WaffleNavHost};
   let time=100000, serial=0, session, beforeCommit;
   const timers = new Map();
   const advance = async ms => {
@@ -120,7 +120,7 @@ async function checkAutosave() {
   const open = async () => {const f=await fixture.open({draftStore:store,beforeCommit:r=>beforeCommit?.(r)});session=f.session;return f;};
   P.set("general.autosave",false);
   let f=await open();
-  globalThis.AtriumNavHost={folderProject:()=>session};
+  globalThis.WaffleNavHost={folderProject:()=>session};
   Date.now=()=>time;
   globalThis.setTimeout=(call,ms)=>{timers.set(++serial,{call,when:time+ms});return serial;};
   globalThis.clearTimeout=id=>timers.delete(id);
@@ -185,7 +185,7 @@ async function checkAutosave() {
     assert.deepEqual(remaining.head.rows.map(row=>row.id),["Control"],"an explicit Save retires only its covered private row");
     assert.equal(remaining.members.get("Control").owner.items[0].text,"PREVIOUS PRIVATE","retiring a row does not checkpoint a disabled edit");
     assert.deepEqual(f.commits.at(-1).plan.map(entry=>entry.path),["Power.wsch"]);
-    assert.equal(AtriumFormat2.parse(await f.read("Power.wsch")).get("n").text,"RESTARTED");
+    assert.equal(WaffleFormat2.parse(await f.read("Power.wsch")).get("n").text,"RESTARTED");
     assert.equal(session.project.documents.find(d=>d.id==="Power").items[0].text,"AFTER THE MANUAL SAVE STARTED");
     assert.deepEqual(await f.read("Control.wsch"),f.originals.get("Control.wsch"));
 
@@ -211,31 +211,31 @@ async function checkAutosave() {
   } finally {
     await session.close();
     Date.now=real.now;globalThis.setTimeout=real.set;globalThis.clearTimeout=real.clear;
-    globalThis.AtriumNavHost=real.host;
+    globalThis.WaffleNavHost=real.host;
     P.reset(["general.autosave","general.autosaveMinutes"]);
   }
 }
 
 // ---- router defaults ---------------------------------------------------------------------------------------
 {
-  require("../../app/pcb/router.js");
+  require("../../app/packages/pcb-routing/router.js");
   const board = {id:"b", kind:"pcb", name:"B", grid:.1, outline:[[0, 0], [20, 0], [20, 20], [0, 20]], items:[]};
   P.set("pcb.trackWidth", .33); P.set("pcb.viaDiameter", .7); P.set("pcb.viaDrill", .35);
-  const pr = AtriumRouter.presets(board, "N1");
+  const pr = WaffleRouter.presets(board, "N1");
   assert.equal(pr.preferredWidth, .33, "no width rule: the preference");
   assert.deepEqual(pr.preferredVia, {diameter:.7, drill:.35});
   P.reset(["pcb.trackWidth", "pcb.viaDiameter", "pcb.viaDrill"]);
-  const d = AtriumRouter.presets(board, "N1");
+  const d = WaffleRouter.presets(board, "N1");
   assert.equal(d.preferredWidth, .25); assert.deepEqual(d.preferredVia, {diameter:.6, drill:.3});
 }
 
 // ---- settings bundle -------------------------------------------------------------------------------------------
 {
-  require("../../app/editor/keymap.js");
-  AtriumKeymap.useStorage(storage); AtriumTheme.useStorage(storage);
+  require("../../app/shell/commands-keymap/keymap.js");
+  WaffleKeymap.useStorage(storage); WaffleTheme.useStorage(storage);
   P.set("general.units", "mil");
-  AtriumTheme.set({preset:"light", accent:"#2bb3a3"});
-  AtriumKeymap.setBindings("save", ["Mod+Alt+9"]);
+  WaffleTheme.set({preset:"light", accent:"#2bb3a3"});
+  WaffleKeymap.setBindings("save", ["Mod+Alt+9"]);
   store.set("atrium.collapsed-panels", JSON.stringify(["Projects"]));
   store.set("atrium.pcbView.v1", JSON.stringify({colors:{Top:"#ff2200"}, system:{}, opacity:{}, apiKey:"x", note:"sk-abcdef"}));
   const text = P.exportSettings(), b = JSON.parse(text);
@@ -247,12 +247,12 @@ async function checkAutosave() {
   assert.equal(b.layout.pcbView.colors.Top, "#ff2200");
   assert.ok(!/apiKey|sk-abc/.test(text), "no secrets in the bundle");
   // Fresh machine: import everything.
-  P.reset(); AtriumTheme.reset(); AtriumKeymap.resetAll(); store.delete("atrium.collapsed-panels");
+  P.reset(); WaffleTheme.reset(); WaffleKeymap.resetAll(); store.delete("atrium.collapsed-panels");
   const r = P.importSettings(JSON.stringify({...b, prefs:{...b.prefs, "ai.token":"t"}, extra:{password:"p"}}));
   assert.deepEqual(r.applied, ["preferences", "appearance", "key map", "panel layout"]);
   assert.ok(r.skipped.some(s => /token/.test(s)), "secret-looking keys are dropped on import");
-  assert.equal(P.get("general.units"), "mil"); assert.equal(AtriumTheme.get().preset, "light");
-  assert.deepEqual(AtriumKeymap.bindingsFor("save").map(x => x.key), ["Mod+Alt+9"]);
+  assert.equal(P.get("general.units"), "mil"); assert.equal(WaffleTheme.get().preset, "light");
+  assert.deepEqual(WaffleKeymap.bindingsFor("save").map(x => x.key), ["Mod+Alt+9"]);
   assert.equal(store.get("atrium.collapsed-panels"), '["Projects"]');
   assert.throws(() => P.importSettings('{"format":"atrium-prefs"}'), /not a Waffle settings file/);
   assert.throws(() => P.importSettings('{"format":"atrium-settings","version":9}'), /newer/);

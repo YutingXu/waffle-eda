@@ -86,7 +86,9 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const QUIET=new Set(["open","close-dialog","copy","cut","duplicate","delete","paste","rotate","redo","undo","fit","fit-objects","fit-document",
   "align-left","align-right","align-top","align-bottom","align-hcenter","align-vcenter","distribute-h","distribute-v","align-grid","make-row","make-column",
   "lock","unlock","union-create","union-break","union-add","flip-side","select-all","snap-options","save","zoom-in","zoom-out","theme-dark","split-close",
-  "drc-clear"]); // drc-clear with no markers is a valid no-op
+  "drc-clear", // drc-clear with no markers is a valid no-op
+  // View-only camera commands: turning the view changes no DOM, and Zoom to Selected Object keeps a fitted view.
+  "camera-zoom-selection","camera-turn-left","camera-turn-right","camera-turn-reset"]);
 // A module that failed to load, or a feature reported missing, is a failure even with a status.
 const MISSING=/unavailable in this build|Couldn.t load|did not load|is not loaded|not available in this build|support is not loaded|on the way/i;
 // Board-only actions do nothing on a schematic, and schematic-only ones nothing on a board.
@@ -154,7 +156,7 @@ async function runOne(a,loadWait){
   if(!n && candidates.length)return {a,skip:"out-of-scope"};
   const startPageVisible=()=>document.querySelector("dialog.sp-dialog[open]")?.getClientRects().length>0;
   const startPageWasOpen=a==="start-page"&&startPageVisible();
-  const suffixes=EXPORTS[a] || (ONE&&COLD_SAVES.has(a)&&!globalThis.AtriumHost?.chooseProjectFolder ? [".zip"] : null);
+  const suffixes=EXPORTS[a] || (ONE&&COLD_SAVES.has(a)&&!globalThis.WaffleHost?.chooseProjectFolder ? [".zip"] : null);
   const before=JSON.stringify(sig()),errs=__errs.length,marks=missingCount(),from=downloadRequests.length,pickerStart=pickerRequests.length;
   document.getElementById("status").textContent="·";seen.length=0;
   const t0=performance.now();
@@ -175,17 +177,17 @@ async function runOne(a,loadWait){
     for(let i=0;i<loadWait&&pickerRequests.length===pickerStart&&__errs.length===errs;i++)await wait(10);
   }
   const panelId=ONE && ({messages:"messages","navigator-panel":"navigator","library-panel":"library"})[a];
-  const panelOpen=()=>globalThis.AtriumDock?.panels().find(p=>p.id===panelId)?.open && !/^Loading/.test(st());
+  const panelOpen=()=>globalThis.WaffleDock?.panels().find(p=>p.id===panelId)?.open && !/^Loading/.test(st());
   if(panelId){
     for(let i=0;i<loadWait&&!panelOpen()&&__errs.length===errs;i++)await wait(10);
   }
   const insights=a==="insights-panel";
   const insightsInView=()=>{
     const list=document.querySelector(".msg-panel .msg-grid");
-    const docId=globalThis.AtriumNavHost?.doc()?.id;
+    const docId=globalThis.WaffleNavHost?.doc()?.id;
     return list?.getClientRects().length && list===document.activeElement &&
       document.querySelector('#msg-tab-problems[aria-selected="true"]') &&
-      globalThis.AtriumMessages?.messages().some(m=>m.group==="Insights"&&m.documentId===docId&&m.insightSummary);
+      globalThis.WaffleMessages?.messages().some(m=>m.group==="Insights"&&m.documentId===docId&&m.insightSummary);
   };
   if(insights){
     // The Messages dock may already be open and render the same number of rows.
@@ -223,37 +225,17 @@ async function runOne(a,loadWait){
 }
 async function runAction(a,loadWait){
   if(a!=="insert-palette")return runOne(a,loadWait);
-  const labs=globalThis.AtriumLabs,pref="labs.notebook";
-  const prefs=await AtriumLazy.need("AtriumPrefs"),before=prefs.get(pref);
-  const changed=Object.hasOwn(prefs.changed(),pref);
   const button=document.querySelector('[data-action="insert-palette"]');
   const palette=()=>document.getElementById("palette");
   const fail=(result,error)=>({...result,ok:false,skip:undefined,errors:[...(result.errors||[]),error]});
-  const optional=()=>JSON.stringify({
-    scripts:[...document.scripts].map(script=>script.src).filter(src=>/\/(?:palette-(?:view|actions|personal)|extension-palette(?:-view)?|sheet-widgets?|calculation-intent)\.js$/.test(src)),
-    workers:globalThis.AtriumExtensions?.workers.length||0,
-    calculations:globalThis.AtriumCalculations?.stats?.().jobs||0
-  });
-  try{
-    if(labs.preview){
-      prefs.set(pref,false);
-      const hidden=button && getComputedStyle(button).display==="none",work=optional();
-      const off=await runOne(a,loadWait);
-      if(!hidden||palette()?.open||off.errors?.length||off.missing?.length||optional()!==work)
-        return fail(off,"Labs off must hide Insert or Search and leave the palette and optional work idle");
-      prefs.set(pref,true);
-    }
-    const menu=button?.closest("details.work-menu");
-    if(menu)menu.open=true;
-    const available=button && !button.disabled && button.getClientRects().length>0;
-    const on=await runOne(a,loadWait);
-    const dialog=palette(),input=dialog?.querySelector("[role=combobox]");
-    if(!available||!dialog?.open||dialog.dataset.mode!=="insert"||document.activeElement!==input)
-      return fail(on,"Insert or Search must be available and focus the open insert palette");
-    return {...on,profiles:labs.preview?["off","on"]:["on"]};
-  }finally{
-    if(labs.preview){if(changed)prefs.set(pref,before);else prefs.reset([pref]);}
-  }
+  const menu=button?.closest("details.work-menu");
+  if(menu)menu.open=true;
+  const available=button && !button.disabled && button.getClientRects().length>0;
+  const on=await runOne(a,loadWait);
+  const dialog=palette(),input=dialog?.querySelector("[role=combobox]");
+  if(!available||!dialog?.open||dialog.dataset.mode!=="insert"||document.activeElement!==input)
+    return fail(on,"Insert or Search must be available and focus the open insert palette");
+  return on;
 }
 async function probe(){
   await wait(300);
@@ -271,8 +253,8 @@ async function probe(){
   if(ONE){cleanup();await wait(50);const r=await runAction(ONE,500);parent.postMessage({one:r},"*");return {one:r};}
   const out=[];
   for(const a of actionList()){out.push(await runAction(a,200));cleanup();await wait(10);}
-  return {kind:KIND,via:VIA,pass:"warm",count:out.length,actions:actionList(),loaded:Object.keys(globalThis).filter(k=>/^Atrium/.test(k)).length,results:out,
-    renderer:globalThis.AtriumCanvasGPUPref?.describe?.()||"2D (canvas-gpu-pref.js not loaded)"};
+  return {kind:KIND,via:VIA,pass:"warm",count:out.length,actions:actionList(),loaded:Object.keys(globalThis).filter(k=>/^Waffle/.test(k)).length,results:out,
+    renderer:globalThis.WaffleCanvasGPUPref?.describe?.()||"2D (canvas-gpu-pref.js not loaded)"};
 }
 '''%(json.dumps(kind),json.dumps(via))
 h=h.replace("<head>","<head>"+pre,1)

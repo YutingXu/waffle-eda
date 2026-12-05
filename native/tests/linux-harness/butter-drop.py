@@ -64,22 +64,21 @@ def main():
             try:
                 editor = wait_for("WebKit editor", lambda: probe.on_gtk(lambda: next(iter(probe.editors()), None)))
                 wait_for("native project open", lambda: probe.js(editor, """
-                    const h=globalThis.AtriumNavHost;
+                    const h=globalThis.WaffleNavHost;
                     return h?.project()?.name==="Drop Board" && h.folderProject?.()?.grant;
                 """))
                 probe.begin(editor, """(async()=>{
-                  const h=AtriumNavHost;
-                  AtriumPrefs.set("labs.notebook",true);
+                  const h=WaffleNavHost;
                   await h.selectDocument(h.project().documents.find(doc=>doc.kind==="schematic").id);
-                  AtriumPrefs.set("butter.drop",true);
-                  AtriumPrefs.set("butter.datasheets",true);
-                  await AtriumLazy.need(["AtriumButterEditor","AtriumDropEditor"]);
+                  WafflePrefs.set("butter.drop",true);
+                  WafflePrefs.set("butter.datasheets",true);
+                  await WaffleLazy.need(["WaffleButterEditor","WaffleDropEditor"]);
                   return true;
                 })()""")
                 assert probe.result(editor) == {"value": True}
 
                 point = probe.js(editor, """
-                  const c=AtriumNavHost.canvas(), b=c.getBoundingClientRect();
+                  const c=WaffleNavHost.canvas(), b=c.getBoundingClientRect();
                   const x=Math.round(b.left+b.width/2),y=Math.round(b.top+b.height/2);
                   return document.elementFromPoint(x,y)===c ? [x,y] : null;
                 """)
@@ -100,7 +99,7 @@ def main():
                 xdo("mouseup", 1)
 
                 value = wait_for("approved PDF reference from a native MIME drag", lambda: probe.js(editor, """
-                  const refs=AtriumNavHost.project().datasheets || [];
+                  const refs=WaffleNavHost.project().datasheets || [];
                   return refs.length && refs;
                 """), timeout=8)
                 assert source_log.read_text().splitlines().count("application/pdf") == 1
@@ -116,8 +115,8 @@ def main():
                 if editor is not None:
                     print(probe.js(editor, """return {
                       status: document.getElementById('status')?.textContent,
-                      drop: AtriumPrefs.get('butter.drop'), datasheets: AtriumPrefs.get('butter.datasheets'),
-                      document: AtriumNavHost.doc().kind
+                      drop: WafflePrefs.get('butter.drop'), datasheets: WafflePrefs.get('butter.datasheets'),
+                      document: WaffleNavHost.doc().kind
                     };"""), flush=True)
             finally:
                 if source is not None:

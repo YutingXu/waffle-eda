@@ -1,4 +1,4 @@
-"""MCP place_generic_part, edit_generic_part and list_generic_parts (app/library/generic-parts.js) through the stdio server.
+"""MCP place_generic_part, edit_generic_part and list_generic_parts (app/packages/library/generic-parts.js) through the stdio server.
 
 Proposals by default; mode write only with --allow-write; design text under untrusted_design_text;
 binding needs a library part with an MPN (never a made-up number). Run: python3 tests/library/mcp-generic-parts.py

@@ -2,8 +2,8 @@
 // Exercise prepositioned mathematical text independently of parsing. The source clusters here
 // deliberately include a ligature, two meanings of one glyph, a composite accent, and a radical.
 const assert = require("node:assert/strict");
-for (const name of ["path-record","pdf","pdf-fonts","print","vendor/stix-two-math","math-font","math-tex","math","math-pdf"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const F=AtriumMathFont, P=AtriumPDF;
+for (const name of ["path-record","pdf","pdf-fonts","print","shared/pdf-fonts/vendor/stix-two-math","math-font","math-tex","math","math-pdf"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+const F=WaffleMathFont, P=WafflePDF;
 const glyph=(char,x,y,scale=1,text=char)=>({kind:"glyph",gid:F.idFor(char.codePointAt(0)),x,y,scale,text,start:0,end:char.length});
 const commands=[glyph("𝑓",0,0,1,"f"),glyph("c",.46,.17,.68),glyph("=",1.15,0),
   glyph("é",2.16,-.47,.7),glyph("ﬁ",2.65,-.47,.7,"fi"),glyph("+",3.20,-.47,.7),glyph("Ω",3.82,-.47,.7),
@@ -33,18 +33,18 @@ assert(raw.length < F.bytes().length/2);
 // Exercise the same callback used by inline and display notes. An assembled delimiter
 // has many decorative segments but exposes one logical token to the PDF.
 const tex=String.raw`\left(\begin{matrix}a\\b\\c\\d\\e\\f\\g\\h\\i\\j\\k\\l\\m\\n\\o\\p\end{matrix}\right)`;
-const tall=AtriumMath.layout(tex,{display:true});assert.deepEqual(tall.errors,[]);
+const tall=WaffleMath.layout(tex,{display:true});assert.deepEqual(tall.errors,[]);
 const pieces=tall.commands.filter(c=>c.kind==="glyph" && !c.text);
 assert(pieces.length>20,"STIX assembly actually used");
 const real=P.recorder(180,515);
-AtriumMath.draw(real.ctx,tall,{x:8,y:14+tall.ascent*24,size:24,ink:"#222"});
+WaffleMath.draw(real.ctx,tall,{x:8,y:14+tall.ascent*24,size:24,ink:"#222"});
 assert.equal(real.list[0].layout,tall);
 const tallDoc=P.document();tallDoc.page(180,515,real.list);
 const realBytes=tallDoc.bytes();assert.deepEqual(realBytes,tallDoc.bytes());
-const inline=AtriumMath.layout("x=\\frac{1}{2}"), line=P.recorder(400,120),lc=line.ctx,logical="Owner Bench "+inline.plain;
+const inline=WaffleMath.layout("x=\\frac{1}{2}"), line=P.recorder(400,120),lc=line.ctx,logical="Owner Bench "+inline.plain;
 lc.beginActualText(logical);lc.font="12px sans-serif";lc.fillText("Owner",10,50);lc.fillText("Bench",51,50);
 lc.drawMath(inline,100,50,12);lc.endActualText();
-const lineDoc=AtriumPDF.document();lineDoc.page(400,120,line.list);
+const lineDoc=WafflePDF.document();lineDoc.page(400,120,line.list);
 if (process.argv[2]) {
   const fs=require("node:fs"),path=require("node:path"),dir=process.argv[2];fs.mkdirSync(dir,{recursive:true});
   fs.writeFileSync(path.join(dir,"math.pdf"),bytes(true));fs.writeFileSync(path.join(dir,"math.svg"),svg);

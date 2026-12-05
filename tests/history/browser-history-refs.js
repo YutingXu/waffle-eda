@@ -71,9 +71,9 @@ async function demoHistoryDirty(browser) {
     const start = page.locator("dialog.sp-dialog[open]");
     await start.getByRole("button", {name:"Try the Demo",exact:true}).click();
     await start.waitFor({state:"hidden"});
-    await page.waitForFunction(() => globalThis.AtriumHistoryEntry?.status().installed && !AtriumNavHost.isDirty());
+    await page.waitForFunction(() => globalThis.WaffleHistoryEntry?.status().installed && !WaffleNavHost.isDirty());
     return await page.evaluate(() => {
-      const host = AtriumNavHost, transitions = [];
+      const host = WaffleNavHost, transitions = [];
       const unsubscribe = host.on("dirty", dirty => transitions.push(dirty));
       try { host.derive(() => {}, {source:"pours",touched:[]}); }
       finally { unsubscribe(); }
@@ -87,7 +87,7 @@ async function demoHistoryDirty(browser) {
 
 async function pickerSearch(page) {
   await page.evaluate(() => {
-    const original = AtriumHost, reads = [];
+    const original = WaffleHost, reads = [];
     const revision = (read,index) => (read * 10 + index).toString(16).padStart(40, "0");
     const date = "2025-01-02T03:04:05Z", head = revision(1,0);
     window.pickerFixture = {
@@ -105,7 +105,7 @@ async function pickerSearch(page) {
           ({revision:revision(i,index), subject, touches, author:"Fixture", date, parents})), more});
       }
     };
-    window.AtriumHost = {...original, folderGitGrant:"picker-fixture", gitQuery(op,args) {
+    window.WaffleHost = {...original, folderGitGrant:"picker-fixture", gitQuery(op,args) {
       if (op === "refs") return new Promise(resolve => {
         pickerFixture.refRequests++;
         pickerFixture.replyRefs = () => resolve({head, ref:"refs/heads/feature",
@@ -114,8 +114,8 @@ async function pickerSearch(page) {
       if (op !== "log") throw Error("Unexpected Git query " + op);
       return new Promise((resolve,reject) => reads.push({args, resolve, reject}));
     }};
-    pickerFixture.branchRead = AtriumGit.refs(true);
-    void AtriumGitPicker.pickPair().then(result => { pickerFixture.result = result; });
+    pickerFixture.branchRead = WaffleGit.refs(true);
+    void WaffleGitPicker.pickPair().then(result => { pickerFixture.result = result; });
   });
   const reads = () => page.evaluate(() => pickerFixture.reads.map(read => read.args));
   const waitForReads = count => page.waitForFunction(count => pickerFixture.reads.length >= count, count);
@@ -173,7 +173,7 @@ async function pickerSearch(page) {
   assert.deepEqual((await reads())[4],{refs:["refs/heads/feature"],skip:0,limit:150,search:"New term"});
   assert.equal(await rows.count(), 0, "old pages cannot append after the query changes");
   await page.evaluate(() => {
-    AtriumHost.projectGeneration++;
+    WaffleHost.projectGeneration++;
     window.dispatchEvent(new CustomEvent("atrium-git-binding"));
     pickerFixture.reply(4, [["Obsolete project",true]]);
   });
@@ -182,8 +182,8 @@ async function pickerSearch(page) {
   assert.equal((await reads()).length, 5);
   await page.evaluate(() => {
     pickerFixture.reads.length = 0;
-    AtriumHost.parallelGitReads = true;
-    void AtriumGitPicker.pick();
+    WaffleHost.parallelGitReads = true;
+    void WaffleGitPicker.pick();
   });
   await waitForReads(1);
   await page.evaluate(() => pickerFixture.input("Second"));
@@ -220,8 +220,8 @@ async function pickerSearch(page) {
   await search.waitFor({state:"detached"});
   await page.evaluate(async () => {
     pickerFixture.reads.length = 0;
-    AtriumHost.parallelGitReads = true;
-    void AtriumGitPicker.pick();
+    WaffleHost.parallelGitReads = true;
+    void WaffleGitPicker.pick();
     await new Promise(resolve => requestAnimationFrame(() => {
       pickerFixture.input("Search on opening");
       resolve();
@@ -239,9 +239,9 @@ async function pickerSearch(page) {
   await search.waitFor({state:"detached"});
   await page.evaluate(async () => {
     pickerFixture.reads.length = 0;
-    AtriumHost.parallelGitReads = false;
-    AtriumGit.reset();
-    void AtriumGitPicker.pick().then(result => { pickerFixture.serialSelection = result; });
+    WaffleHost.parallelGitReads = false;
+    WaffleGit.reset();
+    void WaffleGitPicker.pick().then(result => { pickerFixture.serialSelection = result; });
     await new Promise(requestAnimationFrame);
     pickerFixture.input("Short prefix");
     await new Promise(requestAnimationFrame);
@@ -265,8 +265,8 @@ async function pickerSearch(page) {
   try {
     await page.evaluate(() => {
       pickerFixture.reads.length = 0;
-      AtriumHost.parallelGitReads = true;
-      void AtriumGitPicker.pick();
+      WaffleHost.parallelGitReads = true;
+      void WaffleGitPicker.pick();
       pickerFixture.input("Running request");
       pickerFixture.submit();
       pickerFixture.input("Intermediate prefix");
@@ -313,7 +313,7 @@ async function pickerSearch(page) {
       if (packet?.gitGraph) pickerFixture.graphs.push(packet.gitGraph);
       return post.call(this, packet, ...rest);
     };
-    void AtriumGitPicker.pickPair();
+    void WaffleGitPicker.pickPair();
   });
   await waitForReads(1);
   await page.evaluate(() => {
@@ -349,7 +349,7 @@ async function pickerSearch(page) {
   assert.equal(await page.evaluate(() => pickerFixture.graphs[2].tail), undefined, "another branch starts independent graph lanes");
   await page.locator("dialog.gp-dialog").getByRole("button",{name:"Cancel",exact:true}).click();
   await search.waitFor({state:"detached"});
-  await page.evaluate(() => { pickerFixture.restoreWorker(); window.AtriumHost = pickerFixture.original; delete window.pickerFixture; });
+  await page.evaluate(() => { pickerFixture.restoreWorker(); window.WaffleHost = pickerFixture.original; delete window.pickerFixture; });
 }
 
 async function run(browser) {
@@ -375,7 +375,7 @@ async function run(browser) {
     });
     await page.addInitScript(({manifest}) => {
       const grant = "history-probe", entry = {grant,manifest,name:"History probe",draftScope:"history-probe-scope"};
-      globalThis.AtriumHost = {
+      globalThis.WaffleHost = {
         platform:"mac", projectGeneration:0, folderGitGrant:null,
         open:async () => [{name:manifest,folderProject:entry}], setDirty(){}, finishedOpening(){}, clearProjectPath(){},
         async folderAdopt(q) { if (q.grant !== grant) throw Error("Wrong grant."); this.folderGitGrant = grant; this.projectGeneration++; return true; },
@@ -388,16 +388,16 @@ async function run(browser) {
     await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
     await page.goto("http://127.0.0.1:"+server.address().port+"/app/index.html");
     await page.locator("dialog.sp-dialog[open]").getByRole("button",{name:"Open…",exact:true}).click();
-    await page.waitForFunction(() => AtriumNavHost.folderProject() && !!AtriumHost.folderGitGrant);
+    await page.waitForFunction(() => WaffleNavHost.folderProject() && !!WaffleHost.folderGitGrant);
     await page.locator('#document-tabs [data-kind="schematic"]:visible').first().click();
     await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumUndoStore","AtriumHistoryPanel","AtriumHistorySession","AtriumGitPicker",
-        "AtriumSourceHistory","AtriumDiffView","AtriumBlame"]);
-      AtriumPower.setMode("always");
-      await AtriumNavHost.requireProjectClosure({purpose:"comparison"});
+      await WaffleLazy.need(["WaffleUndoStore","WaffleHistoryPanel","WaffleHistorySession","WaffleGitPicker",
+        "WaffleSourceHistory","WaffleDiffView","WaffleBlame"]);
+      WafflePower.setMode("always");
+      await WaffleNavHost.requireProjectClosure({purpose:"comparison"});
     });
     const edit = await page.evaluate(({ref}) => {
-      const host = AtriumNavHost, doc = host.doc(), item = doc.items.find(i => i.id === ref);
+      const host = WaffleNavHost, doc = host.doc(), item = doc.items.find(i => i.id === ref);
       const x = item.x;
       const base = host.undoSteps().history.length;
       const accepted = host.edit(() => { item.x += 2; },"Move R1 for history",[item]);
@@ -406,11 +406,11 @@ async function run(browser) {
     assert.deepEqual([edit.accepted,edit.delta,edit.checkpoints],[true,2,1]);
 
     const project = await page.evaluate(async ({ref,head,x}) => {
-      const host = AtriumNavHost, U = AtriumUndoStore, G = AtriumGit;
+      const host = WaffleNavHost, U = WaffleUndoStore, G = WaffleGit;
       const doc = host.doc(), from = host.undoSteps().history.at(-1), to = U.live(host.revision());
-      const session = AtriumHistorySession.bind(host), list = session.list({}), baseline = String(from.id);
+      const session = WaffleHistorySession.bind(host), list = session.list({}), baseline = String(from.id);
       const capture = model => model.documents.find(d => d.id === doc.id).items.find(i => i.id === ref).x - x;
-      const label = AtriumHistoryPanel.label(from, to);
+      const label = WaffleHistoryPanel.label(from, to);
       const itemRows = label.changes.filter(row => row.doc?.id === doc.id && row.path === "items");
       const thumb = session.thumbnail({step:list.current,documentId:doc.id}).scene;
       const preview = session.preview({step:baseline,documentId:doc.id});
@@ -424,22 +424,22 @@ async function run(browser) {
         readOnly:host.undoSteps().history.at(-1)===from && host.doc().items.find(i=>i.id===ref).x === x+2 && host.isDirty()};
       const work = await G.readSpec({type:"working"},host);
       const git = await G.readSpec({type:"commit",rev:head},host);
-      const reader = AtriumSourceHistory.open();
+      const reader = WaffleSourceHistory.open();
       try {
         const source = await reader.side({type:"commit",rev:head},host);
         stats.gitBaselineAgreement = JSON.stringify(git.project) === JSON.stringify(source.project);
-        const blame = await AtriumBlame.sourceHistory(reader,host,AtriumBlame.targetOf(host,doc.items.find(i=>i.id===ref)),true);
+        const blame = await WaffleBlame.sourceHistory(reader,host,WaffleBlame.targetOf(host,doc.items.find(i=>i.id===ref)),true);
         stats.blameWorkingFields = blame.working.map(row=>row.field);
         stats.blameCommittedStatus = blame.entries.map(row=>row.status);
       } finally { reader.close(); }
       const before = await G.readSpec({type:"undo",mark:from,label:"Undo baseline"},host);
       await G.compare(before,work,{doc:doc.id});
-      const model = AtriumDiffView.session().model;
+      const model = WaffleDiffView.session().model;
       const change = model.changes.find(c=>c.item===ref || c.beforeItem===ref);
       stats.compare={total:model.changes.length,kinds:keep(model.changes),sameDocument:change?.doc===doc.id,
         sameObject:change?.item===ref && change?.beforeItem===ref};
-      AtriumDiffView.close();
-      const committed = AtriumHistorySummary.fromProjects(git.project,work.project);
+      WaffleDiffView.close();
+      const committed = WaffleHistorySummary.fromProjects(git.project,work.project);
       stats.gitToWorking={delta:[capture(git.project),capture(work.project)],total:committed.total};
       return stats;
     },{ref,head,x:edit.x});
@@ -458,12 +458,12 @@ async function run(browser) {
 
     const beforeSaveQueries = queries.length;
     const saved = await page.evaluate(async ({ref,x}) => {
-      const host = AtriumNavHost, folder = host.folderProject(), did = host.doc().id;
+      const host = WaffleNavHost, folder = host.folderProject(), did = host.doc().id;
       const delta = p => p.documents.find(d=>d.id===did).items.find(i=>i.id===ref).x-x;
-      const cursor = async () => (await AtriumGit.readSpec({type:"worktree"},host)).project;
+      const cursor = async () => (await WaffleGit.readSpec({type:"worktree"},host)).project;
       const beforeSave = delta(await cursor());
       await folder.flushDrafts({required:true});
-      const drafts = await AtriumFolderDrafts.storage.list(JSON.stringify(["history-probe-scope",host.project().id]));
+      const drafts = await WaffleFolderDrafts.storage.list(JSON.stringify(["history-probe-scope",host.project().id]));
       const {history} = host.undoSteps(), stepCount = history.length, stepBeforeSave = history.at(-1);
       const result = await host.saveProject();
       const badge = document.querySelector(".hv-status"), dot = badge.querySelector(".ui-dot");
@@ -473,13 +473,13 @@ async function run(browser) {
       const savedDelta = delta(await cursor());
       host.historyGo(-1);
       const undone = delta(host.project());
-      const undoneSession = AtriumHistorySession.bind(host), list = undoneSession.list({});
+      const undoneSession = WaffleHistorySession.bind(host), list = undoneSession.list({});
       const undoneThumb = undoneSession.thumbnail({step:list.items.at(-1).id,documentId:did}).scene;
-      const undoneFromSaved = AtriumHistorySummary.fromProjects(await cursor(),(await AtriumGit.readSpec({type:"working"},host)).project);
+      const undoneFromSaved = WaffleHistorySummary.fromProjects(await cursor(),(await WaffleGit.readSpec({type:"working"},host)).project);
       const dirtyAfterUndo = host.isDirty();
       host.historyGo(1);
       const redone = delta(host.project());
-      const redoneFromSaved = AtriumHistorySummary.fromProjects(await cursor(),(await AtriumGit.readSpec({type:"working"},host)).project);
+      const redoneFromSaved = WaffleHistorySummary.fromProjects(await cursor(),(await WaffleGit.readSpec({type:"working"},host)).project);
       return {beforeSave,result,savedDelta,privateDraftsBeforeSave:drafts.length,
         noUndoStepOnSave,historyAfterSave,undone,undoneThumb:undoneThumb.after[0].x-x,
         undoneFromSaved:undoneFromSaved.total,dirtyAfterUndo,redone,redoneFromSaved:redoneFromSaved.total,finalSaved:delta(await cursor())};
@@ -493,7 +493,7 @@ async function run(browser) {
     assert.deepEqual(gitState(),gitBefore);
     assert.deepEqual(errors,[]);
     const fork = await page.evaluate(async ({ref,x}) => {
-      const host = AtriumNavHost, U = AtriumUndoStore, git = AtriumGit;
+      const host = WaffleNavHost, U = WaffleUndoStore, git = WaffleGit;
       host.historyGo(-1);
       const state = U.timeline(host), obsolete = state.current, priorTip = state.list.at(-1);
       const item = host.doc().items.find(row => row.id===ref);
@@ -511,7 +511,7 @@ async function run(browser) {
     git("commit","--allow-empty","-qm","Same design, new commit");
     const next = git("rev-parse","HEAD").trim();
     const lifecycle = await page.evaluate(async ({head,next}) => {
-      const host = AtriumNavHost, git = AtriumGit, data = AtriumProjectHistoryData;
+      const host = WaffleNavHost, git = WaffleGit, data = WaffleProjectHistoryData;
       const latest = await git.readSpec({type:"head"},host), old = await git.readSpec({type:"commit",rev:head},host);
       const sameDesign = latest.version === old.version && latest.spec.rev === next && old.spec.rev === head;
       latest.project.name = "Local copy changed";
@@ -546,7 +546,7 @@ async function run(browser) {
       fresh();
       const second = pending();
       const oldBinding = rejected(data.readCommit({async q(op,args) { await second.wait; return git.q(op,args); }}, head));
-      AtriumHost.projectGeneration++;
+      WaffleHost.projectGeneration++;
       const rebound = await data.readCommit(git,head);
       const scopeChanged = await oldBinding && !!rebound.project;
       second.release();

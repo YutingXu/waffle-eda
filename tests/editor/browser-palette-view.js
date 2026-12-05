@@ -18,11 +18,10 @@ async function holdPalette(page) {
 }
 
 async function loadDemo(page, theme) {
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   await page.goto(app, {waitUntil:"domcontentloaded"});
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.locator('#document-tabs [data-kind="schematic"]').click();
-  await page.evaluate(theme => AtriumTheme.setPreset(theme), theme);
+  await page.evaluate(theme => WaffleTheme.setPreset(theme), theme);
 }
 
 async function audit(page, label) {
@@ -49,7 +48,7 @@ async function coldOpen(page, input, release) {
   await page.keyboard.press("/");
   await page.waitForFunction(() => !!window.paletteFirstFrame);
   assert.deepEqual(await page.evaluate(() => window.paletteFirstFrame), {focusedInDispatch:true, open:true, focused:true, visible:true});
-  assert.equal(await page.evaluate(() => typeof AtriumPalette), "undefined");
+  assert.equal(await page.evaluate(() => typeof WafflePalette), "undefined");
   await page.keyboard.type("res 10k");
   await page.keyboard.insertText(" Ω");
   assert.equal(await input.inputValue(), "res 10k Ω");
@@ -123,11 +122,11 @@ async function testDesktop(browser, theme, capture) {
       const panel = node.getBoundingClientRect();
       const shortcutLabels = [...node.querySelectorAll(".nav-palette-foot-btn:not([hidden]) .ui-shortcut-visual")].map(key => key.textContent);
       return {y:panel.top, panelHeight:panel.height, rowHeight:row.getBoundingClientRect().height, height:innerHeight,
-        border:input.borderWidth, size:input.fontSize, shortcutLabels, mac:AtriumKeymap.mac, close:!!node.querySelector(".nav-palette-query [aria-label='Close palette']"), fill:result.backgroundColor,
+        border:input.borderWidth, size:input.fontSize, shortcutLabels, mac:WaffleKeymap.mac, close:!!node.querySelector(".nav-palette-query [aria-label='Close palette']"), fill:result.backgroundColor,
         edge:result.borderTopColor, shadow:result.boxShadow, weight:mark.fontWeight, decoration:mark.textDecorationLine};
     });
     assert.ok(style.y > 0 && style.y < style.height / 3);
-    assert.equal(style.size, "20px"); assert.equal(style.border, "0px"); assert.equal(style.close, false);
+    assert.equal(style.size, "14px"); assert.equal(style.border, "0px"); assert.equal(style.close, false);
     assert.equal(style.fill, style.edge); assert.equal(style.shadow, "none");
     assert.equal(style.weight, "700"); assert.equal(style.decoration, "none");
     assert.deepEqual(style.shortcutLabels, style.mac ? ["⏎", "⌘", "K"] : ["Enter", "Ctrl", "K"]);
@@ -144,7 +143,7 @@ async function testDesktop(browser, theme, capture) {
     await page.keyboard.press("Escape");
     assert.equal(await focused(input), true);
     assert.equal(await input.getAttribute("aria-activedescendant"), active);
-    const actionsKey = await page.evaluate(() => AtriumKeymap.mac ? "Meta+k" : "Control+k");
+    const actionsKey = await page.evaluate(() => WaffleKeymap.mac ? "Meta+k" : "Control+k");
     const back = dialog.getByRole("button", {name:"Back to results", exact:true});
     await page.keyboard.press(actionsKey);
     const menu = dialog.getByRole("menu", {name:"Actions", exact:true});
@@ -157,16 +156,38 @@ async function testDesktop(browser, theme, capture) {
     assert.equal(await focused(input), true);
     await input.fill("@GND");
     await dialog.getByRole("button", {name:"Go to", exact:true}).waitFor();
+    await dialog.locator('.nav-palette-preview canvas[data-artwork="scene-schematic"], .nav-palette-preview canvas[data-artwork="scene-pcb"]').waitFor();
+    assert.ok((await dialog.locator(".nav-palette-preview-title-row .ui-badge").textContent())?.trim().length > 0, "object preview renders a badge");
+    assert.ok(await dialog.locator(".nav-palette-preview-meta .ui-prop-row").count() >= 1, "object preview renders metadata rows");
+    assert.ok(await dialog.locator(".nav-palette-preview-actions button").count() >= 1, "object preview renders action buttons");
     await page.keyboard.press(actionsKey);
     await menu.waitFor();
     assert.ok(await focused(menu.getByRole("menuitem").first()));
     await page.keyboard.press(actionsKey);
     await menu.waitFor({state:"hidden"});
     assert.equal(await focused(input), true);
+    // A document result previews the whole document, drawn, with its facts and an Open action, both from
+    // the project index (@) and from the Documents scope.
+    for (const [query, artwork, name] of [["@Analog front end", "scene-schematic", "Analog front end"], ["Sensor board", "scene-pcb", "Sensor board"]]) {
+      await input.fill(query);
+      const row = dialog.getByRole("option", {name:new RegExp("^" + name)}).first();
+      await row.hover();
+      await dialog.getByRole("option", {name:new RegExp("^" + name), selected:true}).waitFor();
+      const art = dialog.locator(`.nav-palette-preview canvas[data-artwork="${artwork}"]`);
+      await art.waitFor();
+      assert.ok(await art.evaluate(node => {
+        const data = node.getContext("2d").getImageData(0, 0, node.width, node.height).data, first = data.slice(0, 4).join();
+        for (let i = 0; i < data.length; i += 4) if (data.slice(i, i + 4).join() !== first) return true;
+        return false;
+      }), `the ${name} preview draws the document`);
+      const facts = await dialog.locator(".nav-palette-preview-meta .ui-prop-row").allTextContents();
+      assert.ok(facts.some(text => /^Components\d+$/.test(text)), `the ${name} preview counts its components: ${facts}`);
+      await dialog.locator(".nav-palette-preview-actions button", {hasText:"Open " + name}).waitFor();
+    }
     if (theme === "light") await testScreens(page, dialog, input, capture);
     await input.fill(">waffle-palette-view-no-command");
     await dialog.getByText("No matching commands.", {exact:true}).last().waitFor();
-    const close = dialog.getByRole("button", {name:"Close palette", exact:true});
+    const close = dialog.getByRole("button", {name:"Close", exact:true});
     await page.keyboard.press("Tab");
     assert.ok(await focused(close), "Tab from an empty result set reaches Close");
     await input.fill(">Fit Document");
@@ -206,7 +227,7 @@ async function testScreens(page, dialog, input, capture) {
     const ctx = canvas.getContext("2d"); ctx.fillStyle = "#5795cf"; ctx.fillRect(0, 0, 24, 24);
     const image = {kind:"png", data:canvas.toDataURL(), alt:"Fixture thumbnail"};
     const recordings = [], unsafe = "<img src=unsafe onerror=alert(1)>";
-    const list = () => AtriumPalette.present({kind:"list", title:"Worksheet tools", items:[
+    const list = () => WafflePalette.present({kind:"list", title:"Worksheet tools", items:[
       {id:"grid", label:"Browse cards", detail:"Examples", accessory:"2 cards", thumbnail:image, actions:[{id:"pin", label:"Pin"}]},
       {id:"form", label:"Board fields"}
     ]}, {run(id, item) {
@@ -214,19 +235,19 @@ async function testScreens(page, dialog, input, capture) {
       if (id === "form") form();
       if (id === "pin") recordings.push([id, item]);
     }});
-    const grid = () => AtriumPalette.present({kind:"grid", title:"Worksheet cards", items:[{id:"detail", label:"Ohm’s Law", thumbnail:image},
+    const grid = () => WafflePalette.present({kind:"grid", title:"Worksheet cards", items:[{id:"detail", label:"Ohm’s Law", thumbnail:image},
       {id:"external", label:"Remote thumbnail", thumbnail:{kind:"png", data:"https://invalid.example/preview.png", alt:"Remote image"}}]},
     {run:detail, back:list});
-    const detail = () => AtriumPalette.present({kind:"detail", title:"Ohm’s Law", blocks:[{kind:"math", text:"V = IR"},
+    const detail = () => WafflePalette.present({kind:"detail", title:"Ohm’s Law", blocks:[{kind:"math", text:"V = IR"},
       {kind:"text", text:unsafe}, {kind:"image", image}]}, {back:grid});
-    const form = () => AtriumPalette.present({kind:"form", title:"Board fields", primary:{id:"store", label:"Apply"}, fields:[
+    const form = () => WafflePalette.present({kind:"form", title:"Board fields", primary:{id:"store", label:"Apply"}, fields:[
       {id:"count", type:"number", label:"Count", min:1, max:3, required:true},
       {id:"side", type:"select", label:"Side", choices:[{id:"top", label:"Top"}, {id:"bottom", label:"Bottom"}]}
     ]}, {back:list, submit:(values, id) => recordings.push([id, values])});
     window.paletteViewRecordings = recordings;
     window.releasePaletteViewStream = null;
     const delay = new Promise(resolve => {window.releasePaletteViewStream = resolve;});
-    AtriumPalette.registerProvider("browser-palette-view", {label:"Worksheet extension", stream:async ({query}) => {
+    WafflePalette.registerProvider("browser-palette-view", {label:"Worksheet extension", stream:async ({query}) => {
       if (query !== "fit") return [];
       await delay;
       return [{key:"browser-fixture:worksheet", label:"Worksheet tools", source:"Worksheet extension", kind:"command", icon:"book", keepOpen:true, run:list}];
@@ -298,7 +319,7 @@ async function testTouch(browser, capture) {
   const release = await holdPalette(page);
   try {
     await loadDemo(page, "light");
-    await page.evaluate(() => AtriumLazy.need("AtriumTouchPrecision"));
+    await page.evaluate(() => WaffleLazy.need("WaffleTouchPrecision"));
     const plus = page.getByRole("button", {name:"Insert at pointer", exact:true}), dialog = page.locator("#palette"), input = dialog.getByRole("combobox");
     const target = await plus.boundingBox();
     assert.ok(target.width >= 44 && target.height >= 44);
@@ -306,7 +327,7 @@ async function testTouch(browser, capture) {
     await plus.tap();
     const cold = await dialog.boundingBox();
     assert.ok(cold.y >= 8 && cold.y + cold.height <= 371, "the first palette uses the existing keyboard viewport");
-    assert.equal(await page.evaluate(() => typeof AtriumPalette), "undefined");
+    assert.equal(await page.evaluate(() => typeof WafflePalette), "undefined");
     await keyboardViewport(page, 316, 21);
     const resized = await dialog.boundingBox();
     assert.ok(resized.y >= 21 && resized.y + resized.height <= 337, "the touch keyboard keeps the unloaded palette inside the visible viewport");
@@ -326,7 +347,7 @@ async function testTouch(browser, capture) {
     await page.waitForFunction(() => document.querySelector("#palette").hasAttribute("data-palette-short"));
     const [panel, list, preview, action] = await Promise.all([
       dialog.boundingBox(), dialog.getByRole("listbox").boundingBox(), dialog.locator(".nav-palette-preview").boundingBox(),
-      dialog.getByRole("button", {name:"Insert", exact:true}).boundingBox()
+      dialog.locator(".nav-palette-foot").getByRole("button", {name:"Insert", exact:true}).boundingBox()
     ]);
     assert.ok(panel.y >= 21 && panel.y + panel.height <= 337, "palette stays above the simulated keyboard");
     assert.ok(preview.y >= list.y + list.height - tolerance, "narrow preview sits below results");
@@ -366,7 +387,7 @@ async function testNativeShortcutBridge(browser) {
   try {
     await loadDemo(page, "dark");
     await page.evaluate(() => {
-      AtriumKeymap.setPlatform(true);
+      WaffleKeymap.setPlatform(true);
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 2;
       canvas.getContext("2d").fillRect(0, 0, 2, 2);
@@ -375,16 +396,16 @@ async function testNativeShortcutBridge(browser) {
       let release;
       const wait = new Promise(resolve => {release = resolve;});
       window.releaseShortcuts = release;
-      document.documentElement.dataset.atriumNativeTitlebar = "macos";
+      document.documentElement.dataset.waffleNativeTitlebar = "macos";
       window.webkit = {messageHandlers:{atriumHost:{postMessage(message) {
         const {action, labels, id} = JSON.parse(message);
-        if (action !== "macShortcutGlyphs") {window.__atriumReceive(id, null, null); return;}
+        if (action !== "macShortcutGlyphs") {window.__waffleReceive(id, null, null); return;}
         requests.push(labels);
-        wait.then(() => window.__atriumReceive(id, Object.fromEntries(labels.map(label => [label, glyph])), null));
+        wait.then(() => window.__waffleReceive(id, Object.fromEntries(labels.map(label => [label, glyph])), null));
       }}}};
     });
     await page.addScriptTag({path:path.join(__dirname,"../../native/bridge.js")});
-    await page.evaluate(() => AtriumKeymap.setBindings("command-palette", ["Mod+Alt+P"]));
+    await page.evaluate(() => WaffleKeymap.setBindings("search", ["Mod+Alt+P"]));
     assert.deepEqual(await page.evaluate(() => window.nativeShortcutRequests), []);
     await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     const dialog = page.locator("#palette"), input = dialog.getByRole("combobox");
@@ -410,12 +431,12 @@ async function testNativeShortcutBridge(browser) {
     await page.keyboard.press("Escape");
     assert.ok(await focused(input));
     await input.press("Escape");
-    // The command palette's key on its View menu item (the app bar has no Search field since 2026-11-23).
+    // Quick Search's key on its View menu item (the app bar has no Search field since 2026-11-23).
     const viewMenu = page.locator('.work-menu[data-menu=view]');
     await viewMenu.locator("summary").click();
-    const centre = viewMenu.locator('[data-action="command-palette"]');
-    assert.equal(await centre.getAttribute("data-hint"), await page.evaluate(() => AtriumKeymap.display("Mod+Alt+P")));
-    assert.equal(await centre.getAttribute("aria-description"), await page.evaluate(() => AtriumKeymap.display("Mod+Alt+P",true)));
+    const centre = viewMenu.locator('[data-action="search"]');
+    assert.equal(await centre.getAttribute("data-hint"), await page.evaluate(() => WaffleKeymap.display("Mod+Alt+P")));
+    assert.equal(await centre.getAttribute("aria-description"), await page.evaluate(() => WaffleKeymap.display("Mod+Alt+P",true)));
     await page.keyboard.press("Escape");
     const file = page.locator('.work-menu[data-menu=file]');
     await file.locator("summary").click();
@@ -439,7 +460,7 @@ async function testMotion(browser) {
     assert.equal(await focused(input),true);
     await page.evaluate(() => {
       window.motionPreviewCalls = [];
-      AtriumPalette.registerProvider("motion-fixture",{entries:() => ["A","B","C"].map(letter => ({
+      WafflePalette.registerProvider("motion-fixture",{entries:() => ["A","B","C"].map(letter => ({
         key:"motion-fixture:"+letter,label:"Motion Fixture "+letter,
         preview() {
           window.motionPreviewCalls.push(letter);
@@ -477,7 +498,7 @@ async function testMotion(browser) {
     assert.deepEqual(await page.evaluate(()=>window.motionPreviewCalls),["A","C"],"intermediate providers are cancelled");
     assert.equal(await art.evaluate(node=>getComputedStyle(node).transitionDuration),"0s","keyboard previews do not fade");
     await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumMotionUI");
+      await WaffleLazy.need("WaffleMotionUI");
       document.addEventListener("pointermove", function measure(event) {
         if (!event.target.closest?.("[role=option]")?.textContent.includes("Motion Fixture B")) return;
         document.removeEventListener("pointermove",measure,true);
@@ -504,7 +525,7 @@ async function testMotion(browser) {
     assert.equal(await dialog.evaluate(node=>node.getAnimations().length),0,"keyboard opening is immediate");
     assert.equal(await focused(input),true);
     await input.fill("no such palette command fixture");
-    await dialog.getByRole("button",{name:"Close palette",exact:true}).click();
+    await dialog.getByRole("button",{name:"Close",exact:true}).click();
     assert.deepEqual(await dialog.evaluate(node=>({open:node.open,display:getComputedStyle(node).display,
       animations:node.getAnimations().length})),{open:false,display:"none",animations:0});
   } finally {await page.close();}
@@ -525,7 +546,7 @@ async function testCommandIconsAndFade(browser) {
     });
     const dark = await fadeStyle();
     assert.ok(dark.gradient.includes(dark.surface) && dark.events === "none");
-    await page.evaluate(() => AtriumTheme.setPreset("light"));
+    await page.evaluate(() => WaffleTheme.setPreset("light"));
     await page.waitForFunction(previous=>getComputedStyle(document.getElementById("palette")).backgroundColor!==previous,dark.surface);
     const light = await fadeStyle();
     assert.ok(light.gradient.includes(light.surface) && light.surface !== dark.surface && light.events === "none");

@@ -228,5 +228,5 @@
 
   const api = {parse, compile, LIMITS};
   if (typeof module === "object" && module && module.exports) module.exports = api;
-  if (typeof globalThis === "object" && globalThis) globalThis.AtriumSpiceExpr = api;
+  if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpiceExpr = api;
 })();

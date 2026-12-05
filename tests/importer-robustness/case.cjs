@@ -14,7 +14,7 @@ let threadError;
 class BrowserWorker {
   constructor(url) {
     const blob = url.startsWith("blob:") ? resolveObjectURL(url) : null;
-    if (!blob) assert.equal(new URL(url).pathname, "/application/workers/import-worker.js");
+    if (!blob) assert.equal(new URL(url).pathname, "/application/packages/translator-worker/import-worker.js");
     this.started = Promise.resolve(blob ? blob.text() : null).then(source => {
       const thread = new Worker(require.resolve("./browser-worker.cjs"), {workerData: source});
       thread.on("message", data => this.onmessage?.({data}));
@@ -28,7 +28,7 @@ class BrowserWorker {
 }
 globalThis.Worker = BrowserWorker;
 globalThis.location = {href: "file:///application/index.html"};
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const mod of ["model", "parts", "altium-ids", "source-file", "altium-rules", "pcb-pours", "sch-import", "pcb-import",
   "io", "translator-table", "translator-registry", "import-worker-client", "board-shape", "board-shape-sources", "sexpr", "import-kicad", "import-eagle", "import-easyeda", "library-import-kicad",
   "library-import-altium", "import-link", "rules", "design-reader", "zip", "kicad-models", "step-import"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
@@ -56,17 +56,17 @@ function legacyStreams(bytes) {
   return new Map(entries);
 }
 function checkStreams(bytes, expected) {
-  const actual = AtriumIO.streams(new Uint8Array(bytes));
+  const actual = WaffleIO.streams(new Uint8Array(bytes));
   assert.deepEqual([...actual.keys()], [...expected.keys()], "original compound directory order");
   for (const [name, content] of actual) assert.ok(expected.get(name).equals(content), name + " stream bytes");
 }
 const work = {check() {}, cancelled: false};
 async function openDesign(input) {
   const files = input.map(f => new File([f.bytes], f.name));
-  return AtriumDesignReader.read(files, work, () => {});
+  return WaffleDesignReader.read(files, work, () => {});
 }
 async function checkStep(text, good, mesh) {
-  const r = mesh || await AtriumSTEPImport.load(text);
+  const r = mesh || await WaffleSTEPImport.load(text);
   strings(r.notes);
   assert.ok(Array.isArray(r.parts));
   if (r.error) {
@@ -87,7 +87,7 @@ async function stepReference(library, mode) {
   const model = library.find(d => d.footprint?.model3d)?.footprint.model3d;
   assert.ok(model, "a footprint preserves its model reference");
   let reads = 0;
-  globalThis.AtriumHost = {
+  globalThis.WaffleHost = {
     chooseLibraryFolder: async () => ({name: "Models", grant: "fixture"}),
     libraryFolderRead: async (grant, paths) => {
       reads++;
@@ -97,8 +97,8 @@ async function stepReference(library, mode) {
       return [{data: bytes("mcad/tray.step").toString("base64")}];
     }
   };
-  await AtriumKiCadModels.choose();
-  const text = await AtriumKiCadModels.load(model.file);
+  await WaffleKiCadModels.choose();
+  const text = await WaffleKiCadModels.load(model.file);
   if (mode === "missing" || mode === "truncated") {
     assert.equal(text, null);
     assert.equal(reads, mode === "missing" ? 1 : 0);
@@ -114,21 +114,21 @@ async function design(input, format, mode, publicSource) {
   try { read = await openDesign(input); }
   catch (err) {
     cleanError(err);
-    assert.equal(AtriumImport.mode, "worker", "a parse rejection leaves the worker available");
+    assert.equal(WaffleImport.mode, "worker", "a parse rejection leaves the worker available");
     assert.ok(!good, err.message);
     return "rejected";
   }
-  assert.equal(AtriumImport.mode, "worker");
+  assert.equal(WaffleImport.mode, "worker");
   const {model, files, report, provenance} = read;
   strings(report.notes);
   assert.ok(Array.isArray(model.library) && Array.isArray(model.documents));
   assert.deepEqual(provenance.files.map(f => f.name), files.map(f => f.name));
   for (const row of report.kinds) for (const n of ["kept","approximated","dropped"]) assert.ok(Number.isSafeInteger(row[n]) && row[n] >= 0);
-  const current = Atrium.project("Current design", []);
+  const current = Waffle.project("Current design", []);
   const before = JSON.stringify(current);
   try {
-    const {after} = await AtriumDesignReader.assemble(read, current, current.documents[0].id, {into:false});
-    await AtriumDesignReader.prepare(after, files, work, () => {});
+    const {after} = await WaffleDesignReader.assemble(read, current, current.documents[0].id, {into:false});
+    await WaffleDesignReader.prepare(after, files, work, () => {});
   } catch (err) {
     cleanError(err);
     assert.ok(!good, err.message);
@@ -180,7 +180,7 @@ async function run({format, mode, seed, round, source}, maxInput) {
       if (format === "odb") return "unsupported";
       const text = files[0].bytes.toString();
       if (format === "ipc2581") {
-        const result = AtriumIPC2581.check(text);
+        const result = WaffleIPC2581.check(text);
         strings(result.errors); strings(result.warnings);
         assert.equal(result.ok, result.errors.length === 0);
         if (good) assert.ok(result.ok && result.counts.components > 0, result.errors.join("\n"));

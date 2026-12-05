@@ -1,38 +1,38 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/core/spatial.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/canvas/canvas.js");
-require("../../app/canvas/pcb-net-labels.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/model/spatial.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/shell/canvas-host/canvas.js");
+require("../../app/shell/canvas-host/pcb-net-labels.js");
 
 const events = [], defs = new Map();
 const ctx = new Proxy({}, {get: (target, key) => target[key] ?? (() => {})});
 const canvas = {isConnected: true, getContext: () => ctx, getBoundingClientRect: () => ({width: 400, height: 300})};
-const view = AtriumCanvas.create(canvas), I = view.internals();
-const board = Atrium.sheet("pcb", "Frame copper");
+const view = WaffleCanvas.create(canvas), I = view.internals();
+const board = Waffle.sheet("pcb", "Frame copper");
 const region = net => ({layer: "Top", net, bounds: [-4, -3, 4, 3]});
 const original = [region("original")], edited = [region("edited")], decoy = [region("second read")];
 const opts = {editorPane: true, noReuse: true, grid: false, origin: false};
 let source = true, animated = false, drag = false, reads = 0, states = 0, idle = 0, queries = 0;
 let next = original;
-const spatialCreate = AtriumSpatial.create;
-AtriumSpatial.create = (...args) => {
+const spatialCreate = WaffleSpatial.create;
+WaffleSpatial.create = (...args) => {
   const index = spatialCreate(...args), query = index.query;
   index.query = box => { queries++; return query(box); };
   return index;
 };
-globalThis.AtriumPCBPours = {paint: (_, r) => events.push(["fill", r])};
-globalThis.AtriumPolygonPour = {
+globalThis.WafflePCBPours = {paint: (_, r) => events.push(["fill", r])};
+globalThis.WafflePolygonPour = {
   displayState() { states++; return source ? "source" : "stale"; },
   displayPours() { return ++reads === 1 ? next : decoy; },
   tiles: {dragVisible: () => drag},
 };
-globalThis.AtriumPourAnim = {active: () => animated};
-globalThis.AtriumPCBNetLabels = {...AtriumPCBNetLabels,
+globalThis.WafflePourAnim = {active: () => animated};
+globalThis.WafflePCBNetLabels = {...WafflePCBNetLabels,
   place({pours}) { events.push(["labels", pours]); return []; }, draw() {},
 };
-globalThis.AtriumIdle = {idle() { return ++idle; }, cancel() {}};
+globalThis.WaffleIdle = {idle() { return ++idle; }, cancel() {}};
 view.onRepaint(() => {});
 
 function fresh(list) {
@@ -75,8 +75,8 @@ for (const revision of [original, edited, original]) {
 
 // An attempted GPU frame can fail after selecting its source and ordering the
 // layers. The ordinary Canvas2D fallback must finish that same frame.
-globalThis.AtriumCanvasGPU = {render(I, doc, defs, opts, gesture, frame) {
-  const pours = frame ? frame.pours : AtriumPolygonPour.displayPours(doc);
+globalThis.WaffleCanvasGPU = {render(I, doc, defs, opts, gesture, frame) {
+  const pours = frame ? frame.pours : WafflePolygonPour.displayPours(doc);
   events.push(["gpu", pours]);
   assert.deepEqual(I.paintOrder(doc, defs, opts, undefined, undefined, pours), ["Top"]);
   return false;
@@ -84,7 +84,7 @@ globalThis.AtriumCanvasGPU = {render(I, doc, defs, opts, gesture, frame) {
 fresh(edited);
 view.render(board, defs, opts);
 verify(edited, ["gpu", "fill", "labels"]);
-delete globalThis.AtriumCanvasGPU;
+delete globalThis.WaffleCanvasGPU;
 
 source = false;
 view.invalidate(board);
@@ -123,7 +123,7 @@ verify(edited, ["fill", "labels"]);
 
 // The retained fast path still reuses the existing physical layer. Labels are
 // resolved for the shown frame, and unchanged pixels do not fetch live copper.
-require("../../app/canvas/canvas-fast.js");
+require("../../app/shell/canvas-host/canvas-fast.js");
 globalThis.OffscreenCanvas = class {
   getContext() { return new Proxy({}, {get: (target, key) => target[key] ?? (() => {})}); }
 };

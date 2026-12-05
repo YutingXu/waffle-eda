@@ -1,13 +1,14 @@
 "use strict";
 
 // One print path in real Chrome: BOM Print…, Messages › Export › Print…, the comparison's
-// Export › Print… and File › Print… each end in exactly one AtriumHost.printPDF call (the
+// Export › Print… and File › Print… each end in exactly one WaffleHost.printPDF call (the
 // macOS/Linux host's system print panel) with valid PDF bytes and a sensible job name. Mod+P
 // over the BOM prints the BOM, not the document. Nothing prints through a hidden iframe.
 // SHOTS=dir also saves the report Print dialog.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const zlib = require("node:zlib");
 
 const appUrl = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const jobs = page => page.evaluate(() => window.__printJobs.splice(0));
@@ -15,7 +16,7 @@ async function stubHost(page) {
   await page.evaluate(() => {
     window.__printJobs = [];
     // Only printPDF: the rest of the app keeps its browser behaviour.
-    window.AtriumHost = {printPDF: async (name, bytes) => {
+    window.WaffleHost = {printPDF: async (name, bytes) => {
       let text = ""; for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
       window.__printJobs.push({name, head: text.slice(0, 5), eof: /%%EOF\s*$/.test(text.slice(-32)), pages: (text.match(/\/Type\s*\/Page(?![s\w])/g) || []).length,
         iframes: document.querySelectorAll("iframe").length});
@@ -46,7 +47,7 @@ async function reportDialog(page) {
 }
 
 async function bom(page) {
-  await page.evaluate(() => AtriumNavHost.act("bom"));
+  await page.evaluate(() => WaffleNavHost.act("bom"));
   const b = page.locator("dialog.bom-dialog[open]");
   await b.locator(".ui-sheet-grid tbody tr.bom-line").first().waitFor();
   const opener = b.locator(".bom-actions").getByRole("button", {name: "Print…", exact: true});
@@ -78,7 +79,7 @@ async function bom(page) {
 
 async function messages(page) {
   await page.evaluate(async () => {
-    const M = await AtriumLazy.need("AtriumMessages");
+    const M = await WaffleLazy.need("WaffleMessages");
     M.show({info() {}}, {title: "Compile", group: "Compile", messages: [
       {class: "Error", document: "Sheet1", source: "ERC", text: "Net VCC has no driver"},
       {class: "Warning", document: "Sheet1", source: "ERC", text: "Unconnected pin U1-4"}]});
@@ -98,27 +99,27 @@ async function messages(page) {
   const d = await reportDialog(page);
   await d.locator(".ui-dialog-actions").getByRole("button", {name: "Print…", exact: true}).click();
   await onePrintJob(page, / messages\.pdf$/, "Messages Print…");
-  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); AtriumMessages.close(); });
+  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); WaffleMessages.close(); });
   console.log("PASS Messages › Export › Print… prints through printPDF");
 }
 
 async function comparison(page) {
   await page.evaluate(async () => {
-    await AtriumLazy.need("AtriumDiffView");
-    const after = AtriumNavHost.project(), before = Atrium.clone(after);
+    await WaffleLazy.need("WaffleDiffView");
+    const after = WaffleNavHost.project(), before = Waffle.clone(after);
     const part = before.documents[0].items.find(i => i.ref);
     part.ref = part.ref + "9";
-    await AtriumDiffView.start({project: before, label: "Before"}, {project: after, label: "After"});
+    await WaffleDiffView.start({project: before, label: "Before"}, {project: after, label: "After"});
   });
   await page.locator("button.dv-export").click();
   await page.locator('.dv-pop[aria-label="Export review report"]').locator("button.dv-pop-item", {hasText: /^Print…$/}).click();
   await onePrintJob(page, / compare .*\.pdf$/, "comparison Print…", 20000);
-  await page.evaluate(() => AtriumDiffView.close());
+  await page.evaluate(() => WaffleDiffView.close());
   console.log("PASS comparison Export › Print… prints through printPDF");
 }
 
 async function filePrint(page) {
-  await page.evaluate(() => AtriumNavHost.act("print"));
+  await page.evaluate(() => WaffleNavHost.act("print"));
   const d = page.locator("dialog.print-dialog[open]");
   await d.waitFor();
   await d.locator(".print-thumb img").first().waitFor();
@@ -136,6 +137,243 @@ async function filePrint(page) {
   console.log("PASS File › Print… and Mod+P use printPDF and report cancellation");
 }
 
+async function printVariants(page) {
+  const thumbSvgs = async d => {
+    const urls = await d.locator(".print-thumb img").evaluateAll(imgs => imgs.map(i => i.src));
+    return page.evaluate(list => Promise.all(list.map(u => fetch(u).then(r => r.text()))), urls);
+  };
+  const crossCount = svg => (svg.match(/opacity="0\.45"/g) || []).length;
+  const waitRefresh = async (d, prevUrl) => {
+    await page.clock.runFor(220);
+    await page.waitForFunction(old => {
+      const img = document.querySelector("dialog.print-dialog[open] .print-thumb img");
+      return img && img.src && img.src !== old;
+    }, prevUrl);
+  };
+
+  const variantSelect = d => d.locator("label.print-row", {has: page.locator("span", {hasText: /^Variant$/})}).locator("select");
+
+  // 1. Variant-less project: no Variant selector, checkbox visible and checked by default.
+  await page.evaluate(() => WaffleNavHost.act("print"));
+  let d = page.locator("dialog.print-dialog[open]");
+  await d.waitFor();
+  await d.locator(".print-thumb img").first().waitFor();
+  assert.equal(await variantSelect(d).count(), 0, "no Variant select without variants");
+  const nfCheckNoVar = d.getByLabel("Cross out not-fitted parts", {exact: true});
+  assert.equal(await nfCheckNoVar.isChecked(), true, "Cross out not-fitted parts defaults on");
+  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); });
+
+  // 2. Project with assembly variants: Variant selector appears, defaults to active variant, live SVG crosses update.
+  const variantIds = await page.evaluate(async () => {
+    const V = await WaffleLazy.need("WaffleVariants"), p = WaffleNavHost.project();
+    const sch = p.documents.find(doc => doc.kind === "schematic");
+    const keys = ["R2", "U1"].map(ref => V.keyOf(sch.items.find(i => i.kind === "part" && i.ref === ref)));
+    const lite = V.create(p, {name: "Lite"}), pro = V.create(p, {name: "Pro"});
+    V.setParts(p, lite.id, keys, {fitted: false});
+    V.setActive(p, lite.id);
+    return {lite: lite.id, pro: pro.id};
+  });
+
+  await page.evaluate(() => WaffleNavHost.act("print"));
+  d = page.locator("dialog.print-dialog[open]");
+  await d.waitFor();
+  await d.locator(".print-thumb img").first().waitFor();
+
+  const variantSel = variantSelect(d);
+  const nfCheck = d.getByLabel("Cross out not-fitted parts", {exact: true});
+  assert.equal(await variantSel.count(), 1, "Variant select shown when project has variants");
+  assert.equal(await variantSel.inputValue(), variantIds.lite, "Variant defaults to active variant");
+  assert.deepEqual(
+    await variantSel.locator("option").allTextContents(),
+    ["Base design", "Lite", "Pro"]
+  );
+
+  // Under Lite, schematic (page 0) and PCB Top (page 1) previews show not-fitted crosses.
+  let svgs = await thumbSvgs(d);
+  assert.ok(crossCount(svgs[0]) >= 2, "schematic SVG preview shows crosses for Lite (" + crossCount(svgs[0]) + ")");
+  assert.ok(crossCount(svgs[1]) >= 2, "PCB Top SVG preview shows crosses for Lite (" + crossCount(svgs[1]) + ")");
+
+  // Switching to Base design removes crosses live.
+  let prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  await variantSel.selectOption("");
+  await waitRefresh(d, prev);
+  svgs = await thumbSvgs(d);
+  assert.equal(crossCount(svgs[0]), 0, "Base design schematic preview has no crosses");
+  assert.equal(crossCount(svgs[1]), 0, "Base design PCB Top preview has no crosses");
+
+  // Switching back to Lite restores crosses live.
+  prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  await variantSel.selectOption(variantIds.lite);
+  await waitRefresh(d, prev);
+  svgs = await thumbSvgs(d);
+  assert.ok(crossCount(svgs[0]) >= 2 && crossCount(svgs[1]) >= 2, "switching back to Lite restores crosses");
+
+  // Toggling "Cross out not-fitted parts" off removes crosses live while keeping Lite selected.
+  prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  await nfCheck.uncheck();
+  await waitRefresh(d, prev);
+  svgs = await thumbSvgs(d);
+  assert.equal(crossCount(svgs[0]), 0, "unchecking hides schematic crosses");
+  assert.equal(crossCount(svgs[1]), 0, "unchecking hides PCB Top crosses");
+
+  // Re-checking restores crosses.
+  prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  await nfCheck.check();
+  await waitRefresh(d, prev);
+  svgs = await thumbSvgs(d);
+  assert.ok(crossCount(svgs[0]) >= 2 && crossCount(svgs[1]) >= 2, "re-checking restores crosses");
+
+  // localStorage must NOT persist variant across projects.
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("atrium.print.v1") || "{}"));
+  assert.equal("variant" in stored, false, "variant is not persisted to localStorage");
+  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); });
+
+  // 3. Reopening Print on a variant-less project must not throw on a stale variant.
+  await page.evaluate(() => {
+    const p = WaffleNavHost.project();
+    delete p.variants;
+    delete p.activeVariant;
+    WaffleNavHost.act("print");
+  });
+  d = page.locator("dialog.print-dialog[open]");
+  await d.waitFor();
+  await d.locator(".print-thumb img").first().waitFor();
+  assert.equal(await variantSelect(d).count(), 0, "Variant select hidden again on variant-less project");
+  assert.match(await d.locator(".print-status").textContent(), /page/, "renders cleanly without stale-variant error");
+  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); });
+  console.log("PASS Print dialog Variant selector, live not-fitted preview crosses, and clean reopen");
+}
+
+function inspectPdf(bytes) {
+  const buf = Buffer.from(bytes), raw = buf.toString("latin1");
+  let searchable = false;
+  const re = /(\d+) 0 obj\n(<<[\s\S]*?>>)\nstream\n/g;
+  for (let m; (m = re.exec(raw)); ) {
+    const dict = m[2], lenMatch = /\/Length\s+(\d+)/.exec(dict);
+    if (!lenMatch) continue;
+    const start = re.lastIndex, len = Number(lenMatch[1]);
+    const slice = buf.subarray(start, start + len);
+    re.lastIndex = start + len;
+    let streamText = "";
+    if (/\/Filter\s+\/FlateDecode\b/.test(dict)) {
+      try { streamText = zlib.inflateSync(slice).toString("latin1"); } catch { continue; }
+    } else streamText = slice.toString("latin1");
+    if (/\b3 Tr\b/.test(streamText)) searchable = true;
+  }
+  return {
+    head: raw.slice(0, 5),
+    eof: /%%EOF\s*$/.test(raw.slice(-32)),
+    ocProperties: raw.includes("/OCProperties"),
+    popupNotes: /\/Subtype\s+\/Text\b/.test(raw),
+    links: /\/Subtype\s+\/Link\b/.test(raw),
+    searchable
+  };
+}
+
+async function smartPdfDialog(page) {
+  // Confirm no notebook preference is enabled.
+  const notebookPref = await page.evaluate(() => globalThis.WafflePrefs?.get?.("labs.notebook"));
+  assert.equal(notebookPref, undefined, "no labs.notebook preference required");
+
+  await page.evaluate(() => {
+    window.__exportedPdfs = [];
+    window.WaffleHost.exportFile = async (name, bytes) => {
+      const u8 = bytes instanceof Uint8Array ? bytes : new TextEncoder().encode(String(bytes));
+      let bin = "";
+      for (let i = 0; i < u8.length; i += 8192) bin += String.fromCharCode(...u8.subarray(i, i + 8192));
+      window.__exportedPdfs.push({name, b64: btoa(bin)});
+      return true;
+    };
+  });
+
+  const exportOne = async d => {
+    await page.evaluate(() => { window.__exportedPdfs.length = 0; });
+    await d.locator(".ui-dialog-actions").getByRole("button", {name: "Export PDF…", exact: true}).click();
+    await page.waitForFunction(() => window.__exportedPdfs.length >= 1 && /^Exported /.test(document.querySelector("dialog.print-dialog[open] .print-status")?.textContent || ""), null, {timeout: 20000});
+    const file = await page.evaluate(() => window.__exportedPdfs.pop());
+    assert.match(file.name, /\.pdf$/);
+    const info = inspectPdf(Buffer.from(file.b64, "base64"));
+    assert.equal(info.head, "%PDF-");
+    assert.ok(info.eof, "exported PDF ends with %%EOF");
+    return info;
+  };
+
+  // Open Export PDF dialog: all three Smart PDF controls are visible and checked by default.
+  await page.evaluate(() => WaffleNavHost.act("export-pdf"));
+  const d = page.locator("dialog.print-dialog[open]");
+  await d.waitFor();
+  await d.locator(".print-thumb img").first().waitFor();
+
+  const linksCheck = d.getByLabel("Links and bookmarks (Smart PDF)", {exact: true});
+  const layersCheck = d.getByLabel("Viewer layers", {exact: true});
+  const notesCheck = d.getByLabel("Part property notes", {exact: true});
+  const searchCheck = d.getByLabel("Searchable text", {exact: true});
+
+  assert.equal(await linksCheck.isChecked(), true, "Links and bookmarks defaults on");
+  assert.equal(await layersCheck.isChecked(), true, "Viewer layers defaults on");
+  assert.equal(await notesCheck.isChecked(), true, "Part property notes defaults on");
+  assert.equal(await searchCheck.isChecked(), true, "Searchable text defaults on");
+
+  // Default export includes all Smart PDF structures.
+  let info = await exportOne(d);
+  assert.equal(info.ocProperties, true, "default export includes /OCProperties");
+  assert.equal(info.popupNotes, true, "default export includes /Subtype /Text");
+  assert.equal(info.links, true, "default export includes /Subtype /Link");
+  assert.equal(info.searchable, true, "default export includes 3 Tr searchable text");
+
+  // Unchecking "Links and bookmarks (Smart PDF)" must keep "Part property notes" checked AND effective.
+  await linksCheck.uncheck();
+  assert.equal(await notesCheck.isChecked(), true, "Part property notes stays visually checked when links are unchecked");
+  info = await exportOne(d);
+  assert.equal(info.links, false, "unchecking links suppresses /Subtype /Link");
+  assert.equal(info.popupNotes, true, "Part property notes remains effective when links are unchecked");
+  assert.equal(info.ocProperties, true, "Viewer layers remains effective when links are unchecked");
+  assert.equal(info.searchable, true, "Searchable text remains effective when links are unchecked");
+  await linksCheck.check();
+
+  // Unchecking "Viewer layers" removes /OCProperties while keeping notes and searchable text.
+  await layersCheck.uncheck();
+  info = await exportOne(d);
+  assert.equal(info.ocProperties, false, "unchecking Viewer layers removes /OCProperties");
+  assert.equal(info.popupNotes, true, "unchecking Viewer layers keeps /Subtype /Text");
+  assert.equal(info.searchable, true, "unchecking Viewer layers keeps 3 Tr");
+  await layersCheck.check();
+
+  // Unchecking "Part property notes" removes /Subtype /Text while keeping layers, links, and searchable text.
+  await notesCheck.uncheck();
+  info = await exportOne(d);
+  assert.equal(info.popupNotes, false, "unchecking Part property notes removes /Subtype /Text");
+  assert.equal(info.ocProperties, true, "unchecking Part property notes keeps /OCProperties");
+  assert.equal(info.links, true, "unchecking Part property notes keeps /Subtype /Link");
+  assert.equal(info.searchable, true, "unchecking Part property notes keeps 3 Tr");
+  await notesCheck.check();
+
+  // Unchecking "Searchable text" removes 3 Tr while keeping layers, notes, and links.
+  await searchCheck.uncheck();
+  info = await exportOne(d);
+  assert.equal(info.searchable, false, "unchecking Searchable text removes 3 Tr");
+  assert.equal(info.ocProperties, true, "unchecking Searchable text keeps /OCProperties");
+  assert.equal(info.popupNotes, true, "unchecking Searchable text keeps /Subtype /Text");
+  assert.equal(info.links, true, "unchecking Searchable text keeps /Subtype /Link");
+  await searchCheck.check();
+
+  await page.evaluate(() => {
+    for (const x of document.querySelectorAll("dialog[open]")) x.close();
+    delete window.WaffleHost.exportFile;
+  });
+
+  // Print dialog also displays all three Smart PDF checkboxes checked by default.
+  await page.evaluate(() => WaffleNavHost.act("print"));
+  const pd = page.locator("dialog.print-dialog[open]");
+  await pd.waitFor();
+  await pd.locator(".print-thumb img").first().waitFor();
+  assert.equal(await pd.getByLabel("Viewer layers", {exact: true}).isChecked(), true);
+  assert.equal(await pd.getByLabel("Part property notes", {exact: true}).isChecked(), true);
+  assert.equal(await pd.getByLabel("Searchable text", {exact: true}).isChecked(), true);
+  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); });
+  console.log("PASS Print / Export PDF dialog Smart PDF checkboxes independently control layers, pop-up notes, and searchable text");
+}
+
 module.exports = async function printUnify(browser) {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}, deviceScaleFactor: 2, reducedMotion: "reduce"});
   const errors = [];
@@ -146,14 +384,16 @@ module.exports = async function printUnify(browser) {
     await page.clock.install();
     await page.goto(appUrl);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.project()?.documents?.length);
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.project()?.documents?.length);
     await stubHost(page);
     // Mod+P is Quick open since 2026-11-23; a user binding for Print keeps the context print (reports, dialogs).
-    await page.evaluate(() => AtriumKeymap.setBindings("print", ["Mod+Alt+P"]));
+    await page.evaluate(() => WaffleKeymap.setBindings("print", ["Mod+Alt+P"]));
     await bom(page);
     await messages(page);
     await comparison(page);
     await filePrint(page);
+    await printVariants(page);
+    await smartPdfDialog(page);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 };

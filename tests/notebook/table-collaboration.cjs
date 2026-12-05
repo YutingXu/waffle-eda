@@ -2,16 +2,16 @@
 const assert=require("node:assert/strict");
 for(const name of ["model","source-file","sch-objects","hierarchy","multichannel","note-fields","notebook","diff","collab-crdt","undo-store",
   "widget-catalogue","sheet-widgets","table-data","table-exchange","table-visual"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const T=AtriumTableData,C=AtriumCollabCRDT,U=AtriumUndoStore;
+const T=WaffleTableData,C=WaffleCollabCRDT,U=WaffleUndoStore;
 let id=0,state=T.create(3,3,()=>String(++id));const [r1,r2,r3]=state.rows.map(r=>r.id),[c1,c2]=state.columns.map(r=>r.id);
-const p=Atrium.project("Review"),d=p.documents[0],item={kind:"textframe",id:"table",x:0,y:0,w:40,h:25,text:"Input",widget:{type:"table",state,fallback:{type:"text",text:"Input"}}};
+const p=Waffle.project("Review"),d=p.documents[0],item={kind:"textframe",id:"table",x:0,y:0,w:40,h:25,text:"Input",widget:{type:"table",state,fallback:{type:"text",text:"Input"}}};
 d.items=[item];
 const update=(project,edit)=>{const result=structuredClone(project),owner=result.documents[0].items[0];owner.widget.state=edit(owner.widget.state);return result;};
 const literal=(s,r,c,text)=>T.change(s,r,c,{content:{kind:"literal",text}});
 const owner=project=>project.documents[0].items[0];
 const table=project=>owner(project).widget.state;
 const changed=update(p,s=>literal(s,r1,c1,"Design revision"));
-const rows=AtriumDiff.compare(p,changed,{validate:false}).changes.filter(row=>row.category==="notes");
+const rows=WaffleDiff.compare(p,changed,{validate:false}).changes.filter(row=>row.category==="notes");
 assert.equal(rows.length,1);assert.equal(rows[0].text,"Table cell A1 changed");assert.deepEqual(rows[0].fields,["cells",r1,c1]);
 function concurrent(base,left,right) {
   const a=C.create({replica:"alice",project:base}),b=C.create({replica:"bob",project:base});
@@ -74,7 +74,7 @@ const cross=(left,right,leftBatch,rightBatch)=>{
   const base=update(p,s=>literal(literal(s,r1,c1,"Before"),r1,c2,"Neighbour"));
   const left=C.create({replica:"alice",project:base});
   const validate=draft=>{
-    const checked=Atrium.validate(draft),cell=owner(checked)?T.get(table(checked),r1,c1):null;
+    const checked=Waffle.validate(draft),cell=owner(checked)?T.get(table(checked),r1,c1):null;
     if(cell?.content.aux)cell.content.aux.values[2].number=99;
     return checked;
   };

@@ -22,20 +22,20 @@ SCHEMA_KEYS = {"type", "enum", "minLength", "maxLength", "pattern", "minimum", "
 
 INSTALLED_APP = APP
 FEATURE_HANDLERS = {
-    'ai': 'automation/ai-service.js',
-    'datasheets': 'notebook/datasheet-commands.js',
-    'drop': 'automation/design-drop-service.js',
-    'links': 'project/link-commands.js',
-    'macros': 'automation/macro-service.js',
-    'motion': 'editor/motion-service.js',
-    'numericFields': 'editor/numeric-field-commands.js',
-    'odb': 'formats/odb-commands.js',
-    'query': 'checks/query-commands.js',
-    'savedViews': 'project/saved-view-commands.js',
-    'slides': 'notebook/slide-commands.js',
-    'tables': 'notebook/table-commands.js',
-    'visualHistory': 'history/visual-history-commands.js',
-    'windows': 'native-bridge/window-commands.js',
+    'ai': 'packages/ai-assistant/ai-service.js',
+    'datasheets': 'packages/datasheets/datasheet-commands.js',
+    'drop': 'shell/commands-keymap/design-drop-service.js',
+    'links': 'packages/slides-views/link-commands.js',
+    'macros': 'packages/macros/macro-service.js',
+    'motion': 'packages/editor-tools/motion-service.js',
+    'numericFields': 'packages/calculations/numeric-field-commands.js',
+    'odb': 'packages/fab-outputs/odb-commands.js',
+    'query': 'packages/query/query-commands.js',
+    'savedViews': 'packages/slides-views/saved-view-commands.js',
+    'slides': 'packages/slides-views/slide-commands.js',
+    'tables': 'packages/tables/table-commands.js',
+    'visualHistory': 'packages/history-diff-merge/visual-history-commands.js',
+    'windows': 'shell/project-io-staging/window-commands.js',
 }
 
 
@@ -50,7 +50,7 @@ def feature_paths(app, feature):
     if handler is None:
         return None
     slug = re.sub(r"[A-Z]", lambda match: "-" + match[0].lower(), feature)
-    return app / "automation/descriptors" / (slug + ".json"), app / handler
+    return app / "shell/commands-keymap/descriptors" / (slug + ".json"), app / handler
 
 
 def check_schema(schema, command):
@@ -187,7 +187,7 @@ def module_plan(data, spec, *, load_adapter=True):
         adapter = importlib.import_module(f"butter_{snake}")
         for name, entry in getattr(adapter, "MODULES", {}).items():
             MODULES.setdefault(name, entry)
-    broker = APP / ("automation/command-broker.js" if APP == INSTALLED_APP else "butter.js")
+    broker = APP / ("shell/commands-keymap/command-broker.js" if APP == INSTALLED_APP else "butter.js")
     binding = feature_paths(APP, feature)
     if binding is None:
         return adapter, None

@@ -2,12 +2,12 @@
 // The library-management dialogs in the real editor (LinkeDOM, integration.cjs): Place › Placeholder…,
 // Resolve…, the visual library update review and Library › Check…. Each opens, renders and applies one
 // undo step without errors.
-const assert = require("node:assert/strict");
+const assert = require("node:assert/strict"), fs = require("node:fs");
 const {setup} = require("../integration/integration.cjs");
 
 async function run() {
   const {document} = await setup();
-  const H = AtriumNavHost, GP = AtriumGenericParts, SW = AtriumSymbolWizard;
+  const H = WaffleNavHost, GP = WaffleGenericParts, SW = WaffleSymbolWizard;
   const open = label => { const d = [...document.querySelectorAll("dialog[open]")].find(x => (x.getAttribute("aria-label") || "").startsWith(label)); assert.ok(d, "dialog " + label); return d; };
   const button = (d, text) => { const b = [...d.querySelectorAll("button")].find(x => x.textContent.trim() === text); assert.ok(b, "button " + text + " in " + d.getAttribute("aria-label")); return b; };
   const tick = () => new Promise(r => setTimeout(r, 10));
@@ -25,7 +25,7 @@ async function run() {
   const table = SW.detect("Pin\tName\tType\tGate\n1\tOUTA\toutput\tA\n2\t-INA\tinput\tA\n3\t+INA\tinput\tA\n4\tV-\tpower\t\n5\t+INB\tinput\tB\n6\t-INB\tinput\tB\n7\tOUTB\toutput\tB\n8\tV+\tpower\t");
   const real = {...SW.build(SW.pinsOf(table).pins, {layout: "gates", name: "OPA2333", prefix: "U"}).def, id: "opa2333-ui", name: "OPA2333"};
   H.edit(() => { p.library.push(real); }, "Add part");
-  AtriumPlaceholderUI.resolveDialog(H, part); await tick();
+  WafflePlaceholderUI.resolveDialog(H, part); await tick();
   const res = open("Resolve U77");
   const row = [...res.querySelectorAll(".ph-row")].find(r => /OPA2333/.test(r.textContent));
   assert.ok(row, "candidates listed: " + [...res.querySelectorAll(".ph-row")].map(r => r.textContent).join(" | "));
@@ -41,7 +41,7 @@ async function run() {
   const q = H.project(), def = q.library.find(d => d.id === live.def);
   const lib = {id: "lab-ui", name: "Lab", defs: [{...JSON.parse(JSON.stringify(def)), id: "lab-opa", rev: 2, value: "OPA2333A"}]};
   const ctx = {currentProject: () => H.project(), edit: (fn, label) => H.edit(fn, label), info() {}};
-  AtriumLibraryDiff.review(ctx, [{def, lib, src: lib.defs[0]}]); await tick();
+  WaffleLibraryDiff.review(ctx, [{def, lib, src: lib.defs[0]}]); await tick();
   const rev = open("Update OPA2333 from Lab");
   assert.ok(rev.querySelector("svg.ld-svg"), "the overlay is drawn");
   assert.match(rev.textContent, /U77/);
@@ -49,10 +49,76 @@ async function run() {
   assert.equal(H.project().library.find(d => d.id === def.id).value, "OPA2333A");
 
   // Library › Check….
-  AtriumLibrary.checkLibrary(ctx); await tick();
+  WaffleLibrary.checkLibrary(ctx); await tick();
   const chk = open("Check project library");
   assert.match(chk.textContent, /error\(s\)/);
   button(chk, "Close").click();
-  console.log("PASS library dialogs in the editor: Place Placeholder, Resolve, the visual update review and Check");
+
+  // Inspector pin table distinguishes De Morgan pin.alt views while keeping ordinary parts unchanged.
+  const stdPinsTbl = WaffleLibraryInspector.buildPinsTable({symbol: {pins: [{id: "1", number: "1", name: "IN", type: "input"}]}});
+  assert.deepEqual([...stdPinsTbl.querySelectorAll("th")].map(th => th.textContent.trim()), ["#", "Name", "Type"]);
+  const altPinsTbl = WaffleLibraryInspector.buildPinsTable({
+    symbol: {
+      alternate: true,
+      pins: [
+        {id: "1", number: "1", name: "VDD", type: "power"},
+        {id: "2", number: "2", name: "Y", type: "output", alt: false},
+        {id: "2b", number: "2", name: "Y", type: "output", alt: true}
+      ]
+    }
+  });
+  assert.deepEqual([...altPinsTbl.querySelectorAll("th")].map(th => th.textContent.trim()), ["#", "Name", "Type", "View"]);
+  assert.deepEqual([...altPinsTbl.querySelectorAll("tbody tr td:last-child")].map(td => td.textContent.trim()), ["Both", "Normal", "De Morgan"]);
+
+  // Altium DbLib wizard: UI layout rules, malformed file notice (no unhandled rejection), and folder-stub materialization.
+  const DbLib = await WaffleLazy.need("WaffleLibraryImportDbLib");
+  const S = WaffleLibrarySources;
+  const kicadSym = fs.readFileSync(__dirname + "/../fixtures/kicad/Lab_Amp.kicad_sym", "utf8");
+  const kicadMod = fs.readFileSync(__dirname + "/../fixtures/kicad/Lab_Package.pretty/SOIC-8_Test.kicad_mod", "utf8");
+  const dblibFolder = {id: "f-dblib-ui", name: "DbLib KiCad", kind: "memory", root: "DbLib KiCad"};
+  const dblibProvider = S.providers.memory(new Map([
+    ["Lab_Amp.kicad_sym", {data: kicadSym, mtime: 1}],
+    ["Lab_Package.pretty/SOIC-8_Test.kicad_mod", {data: kicadMod, mtime: 1}]
+  ]));
+  S.addFolder(dblibFolder);
+  await S.scan(dblibFolder, {provider: dblibProvider});
+  try {
+    const pickFile = async (dlg, btnLabel, expectedAccept, name, bytes) => {
+      button(dlg, btnLabel).click();
+      const inp = [...document.querySelectorAll('input[type="file"]')].at(-1);
+      assert.ok(inp, "file input for " + btnLabel);
+      assert.equal(inp.accept, expectedAccept);
+      const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      Object.defineProperty(inp, "files", {configurable: true, value: [{name, arrayBuffer: async () => buf}]});
+      await inp.onchange();
+      await tick();
+    };
+    const dbDlg = DbLib.openDialog(ctx); await tick();
+    assert.equal(open("Import Altium DbLib").getAttribute("aria-label"), "Import Altium DbLib");
+    assert.equal(dbDlg.querySelectorAll(".ui-prop-row .ui-row").length, 0, "no .ui-row nested inside propRow");
+
+    await pickFile(dbDlg, "Choose .DbLib…", ".dblib,.svndblib", "bad.DbLib", new Uint8Array([0, 65]));
+    assert.equal(dbDlg.querySelector(".ui-notice")?.dataset.tone, "danger");
+
+    await pickFile(dbDlg, "Choose CSV / XLSX…", ".csv,.tsv,.txt,.xlsx", "bad.xlsx", new Uint8Array([1, 2, 3, 4]));
+    assert.equal(dbDlg.querySelector(".ui-notice")?.dataset.tone, "danger");
+
+    const tsv = new TextEncoder().encode("Part Number\tLibrary Ref\tFootprint Ref\tValue\nAMP-DB\tOPA_DUAL\tSOIC-8_Test\tOPA_UI\n");
+    await pickFile(dbDlg, "Choose CSV / XLSX…", ".csv,.tsv,.txt,.xlsx", "parts.tsv", tsv);
+    for (let i = 0; i < 40 && ![...dbDlg.querySelectorAll("tbody .ui-badge")].some(b => /Ready/.test(b.textContent)); i++) await tick();
+    assert.match(dbDlg.textContent, /AMP-DB/);
+    assert.match(dbDlg.textContent, /Ready/);
+    const impBtn = button(dbDlg, "Import 1 component");
+    assert.equal(impBtn.disabled, false);
+    const beforeLen = H.project().library.length;
+    await impBtn.click(); await tick();
+    assert.equal(H.project().library.length, beforeLen + 1);
+    const added = H.project().library.find(d => d.name === "AMP-DB");
+    assert.ok(added, "DbLib imported component from folder stub");
+    assert.ok(added.symbol?.shapes?.length > 0 && added.footprint?.pads?.length === 8, "materialized shapes and pads from folder stub");
+  } finally {
+    await S.removeFolder?.(dblibFolder.id);
+  }
+  console.log("PASS library dialogs in the editor: Place Placeholder, Resolve, the visual update review, Check and Import Altium DbLib");
 }
 run().then(() => process.exit(0), e => { console.error(e); process.exit(1); });

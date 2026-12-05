@@ -37,7 +37,7 @@ Route a whole memory byte lane (DQ0–7, the DQS pair and DM) or an address/comm
 
 An address/command or clock group is one ribbon that visits every load in turn.
 
-- **Load order.** The loads are visited in the topology's order (Constraint Manager › Topology, or the fly-by topology from Design › xSignals Wizard…; `AtriumTopology.specFor`), so the terminator comes last. Without a topology, loads are visited nearest first.
+- **Load order.** The loads are visited in the topology's order (Constraint Manager › Topology, or the fly-by topology from Design › xSignals Wizard…; `WaffleTopology.specFor`), so the terminator comes last. Without a topology, loads are visited nearest first.
 - **Reaching a load.** Ctrl+click anywhere reaches the **next** load.
 - **Continuing.** The ribbon passes through the load's pads (via-in-pad balls, or pads on the routing layer), so the stub is 0 mm, well within any rule's limit. It then carries on from those pads on the same layer, in the same lanes.
 - **Readout.** The panel shows the hop and the next load. After the last load the bus is finished.
@@ -58,7 +58,7 @@ A panel beside the ribbon head lists each member with these columns:
 
 Each member's track also shows its colour band along the head.
 
-- **Tolerance and target.** These come from the members' matched-length group: a Matched Lengths rule, a length group or an xSignal group, read with the high-speed suite's `AtriumLength.targetFor`. Without a group, the tolerance is 0.254 mm.
+- **Tolerance and target.** These come from the members' matched-length group: a Matched Lengths rule, a length group or an xSignal group, read with the high-speed suite's `WaffleLength.targetFor`. Without a group, the tolerance is 0.254 mm.
 - **xSignal paths.** A member that is part of an xSignal (for example through a series resistor) reads its whole path.
 - **Projected lengths.** While the bus is unfinished, Δ compares *projected* lengths: so far plus the straight distance to each member's destination. That shows the mismatch the route is heading for.
 

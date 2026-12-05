@@ -3,7 +3,9 @@
 // output tests. When run directly it checks every Gerber of the sample board
 // and of a 4-layer board with knockout text, pours and via stacks.
 //
-// check(text, {legacy}) -> {issues, fs, mo, regions, cutIns}
+// check(text, {legacy, x2}) -> {issues, total, fs, mo, regions, cutIns}
+//  issues lists the first 50 messages; total counts every defect found,
+//  including those past that cap and contour defects summarised as one line.
 //  - format: FS present before coordinates, 6 decimal digits (unless
 //    legacy), MO, every D code and macro defined before use, G75 before arcs
 //  - regions: no D03, LP or other non-attribute commands inside G36/G37,
@@ -76,7 +78,9 @@ function x2Required(st, warn) {
   for (const n of [".FileFunction", ".FilePolarity", ".GenerationSoftware", ".CreationDate"]) if (!st.file.has(n)) warn("missing TF" + n);
 }
 function check(text, options = {}) {
-  const issues = [], warn = m => { if (issues.length < 50) issues.push(m); };
+  const issues = [];
+  let total = 0;
+  const warn = m => { total++; if (issues.length < 50) issues.push(m); };
   if (/NaN|undefined|Infinity/.test(text)) warn("contains NaN, undefined or Infinity");
   if (!/M02\*\n?$/.test(text)) warn("does not end with M02");
   let fs = null, mo = null, g75 = false, interp = "G01", pos = [0, 0], region = false, contour = null, cur = null;
@@ -156,9 +160,12 @@ function check(text, options = {}) {
   if (region) warn("unterminated region");
   if (!fs || !mo) warn("missing FS or MO");
   let cutIns = 0;
-  for (const c of contours) cutIns += contourIssues(c, warn);
+  for (const c of contours) {
+    const r = contourIssues(c, warn);
+    cutIns += r.cutIns; total += r.unlisted;
+  }
   if (options.x2) x2Required(x2, warn);
-  return {issues, fs, mo, regions: contours.length, cutIns, x2};
+  return {issues, total, fs, mo, regions: contours.length, cutIns, x2};
 }
 
 const orient = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
@@ -213,7 +220,8 @@ function contourIssues(pts, warn) {
     }
   }
   if (bad > 3) warn(bad + " contour defects in total");
-  return count;
+  // Defects past the three listed ones are counted, less the summary line already counted.
+  return {cutIns: count, unlisted: Math.max(0, bad - 4)};
 }
 module.exports = {check};
 
@@ -221,7 +229,7 @@ if (require.main === module) {
   const assert = require("node:assert/strict");
   if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
   for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "rules", "viastack", "board-shape", "polygon-pour", "bom", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const A = Atrium, F = AtriumFabOutputs, date = new Date(2026, 10, 18, 10, 30, 0);
+  const A = Waffle, F = WaffleFabOutputs, date = new Date(2026, 10, 18, 10, 30, 0);
   const all = (result, label) => {
     let n = 0;
     for (const f of result.files.filter(f => f.kind === "gerber" || f.kind === "drillmap")) {
@@ -242,6 +250,12 @@ if (require.main === module) {
   const diag = [[0, 0], [10, 0], [10, 10], [7, 7], [7, 3], [3, 3], [3, 7], [7, 7], [10, 10], [0, 10], [0, 0]];
   assert.ok(check(region(diag)).issues.some(m => /diagonal cut-in/.test(m)));
   assert.ok(check(head.replace("46Y46", "44Y44") + "M02*\n").issues.some(m => /6/.test(m)));
+  // The message list stops at 50; total keeps counting (the e2e error bound relies on it).
+  const many = check(head + "Q1*\n".repeat(70) + "M02*\n");
+  assert.equal(many.issues.length, 50); assert.equal(many.total, 70);
+  const zigzag = [[0, 0]]; for (let k = 1; k <= 8; k++) zigzag.push([k * 10, k % 2 ? 50 : -50]); zigzag.push([90, 0], [45, 60], [0, 0]);
+  const zz = check(region(zigzag)); assert.ok(zz.issues.some(m => /contour defects in total/.test(m)));
+  assert.ok(zz.total > zz.issues.length, "contour defects past the listed three are counted");
   // X2 attribute syntax.
   const tf = "%TF.GenerationSoftware,Waffle,Waffle,1.0*%\n%TF.CreationDate,2026-11-18T10:30:00+01:00*%\n%TF.FileFunction,Copper,L1,Top*%\n%TF.FilePolarity,Positive*%\n";
   const x2ok = tf + head + "%TA.AperFunction,SMDPad,CuDef*%\n%ADD10C,0.5*%\n%TD.AperFunction*%\n%TO.N,V\\u2212*%\n%TO.P,U1,2,V\\u2212*%\n%TO.C,U1*%\nD10*\nX0Y0D03*\n%TD*%\nM02*\n";
@@ -253,13 +267,13 @@ if (require.main === module) {
   assert.ok(check(head + "M02*\n", {x2: true}).issues.some(m => /missing TF.FileFunction/.test(m)));
 
   // Sample board.
-  const project = AtriumParts.example(), doc = project.documents[1];
+  const project = WaffleParts.example(), doc = project.documents[1];
   all(F.build(project, doc, {date}), "sample");
   // 4-layer board: stored stack, knockout and TrueType-style text with holes,
   // a pour, a via stack with an oversized top land.
-  const p = A.project("Four", AtriumParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
+  const p = A.project("Four", WaffleParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
   pcb.name = "Four"; pcb.outline = [[0, 0], [50, 0], [50, 40], [0, 40]];
-  pcb.stackup = {version: 1, layers: AtriumStackup.preset("4").layers};
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("4").layers};
   pcb.rules = {format: "atrium-rules", version: 1, units: "mm", defaults: {clearance: .2, trackWidth: .15, viaDrill: .3}, nets: {}};
   pcb.items.push(
     {id: "k1", kind: "label", text: "OAB8 PCB 08", x: 5, y: 8, size: 2, inverted: true, margin: .4, layer: "Silk"},
@@ -268,8 +282,8 @@ if (require.main === module) {
     {id: "t", kind: "track", layer: "Inner 1", net: "SIG", width: .25, points: [[20, 30], [40, 30]]},
     {id: "v1", kind: "via", x: 40, y: 30, diameter: .6, drill: .3, layer: "Multi", net: "SIG", stackMode: "tmb", padStack: {Top: {diameter: 1.2}, Mid: {diameter: .6}, Bottom: {diameter: .6}}},
     {id: "v2", kind: "via", x: 45, y: 35, diameter: .6, drill: .3, layer: "Multi", net: "GND"},
-    AtriumPolygonPour.make([[30, 25], [50, 25], [50, 40], [30, 40]], {net: "GND", layer: "Top"}));
-  AtriumPolygonPour.apply(pcb, new Map(p.library.map(d => [d.id, d])));
+    WafflePolygonPour.make([[30, 25], [50, 25], [50, 40], [30, 40]], {net: "GND", layer: "Top"}));
+  WafflePolygonPour.apply(pcb, new Map(p.library.map(d => [d.id, d])));
   const four = F.build(p, pcb, {date});
   assert.ok(four.files.some(f => f.name === "Four.G1") && four.files.some(f => f.name === "Four.G2"));
   assert.ok(all(four, "4-layer") >= 10, "knockout text uses cut-ins");

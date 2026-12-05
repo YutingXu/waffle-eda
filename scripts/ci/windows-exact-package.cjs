@@ -69,8 +69,8 @@ function connect(address) {
 const js = (fn, ...args) => "(" + fn.toString() + ")(" + args.map(x => JSON.stringify(x)).join(",") + ")";
 
 function boardReady() {
-  const H = globalThis.AtriumNavHost;
-  if (!H || window.__atriumOpeningProject || H.project()?.id !== "sensor-interface" || !H.folderProject?.()) return null;
+  const H = globalThis.WaffleNavHost;
+  if (!H || window.__waffleOpeningProject || H.project()?.id !== "sensor-interface" || !H.folderProject?.()) return null;
   if (H.currentId() !== "pcb" && H.documentRefs().some(d => d.id === "pcb")) H.selectDocument("pcb");
   const d = H.project().documents.find(d => d.id === "pcb" && d.kind === "pcb");
   if (!d || !d.items.some(i => i.id === "gndpour" && i.kind === "polygon")) return null;
@@ -78,9 +78,9 @@ function boardReady() {
   return {name:d.name, id:d.id, items:d.items.length};
 }
 function renderer() {
-  const H = AtriumNavHost, G = globalThis.AtriumCanvasGPU, I = H.view().internals();
+  const H = WaffleNavHost, G = globalThis.WaffleCanvasGPU, I = H.view().internals();
   const status = G?.status(I), stats = G?.stats(I);
-  return {device:stats?.renderer || null, status, preference:AtriumPrefs.get("display.renderer"),
+  return {device:stats?.renderer || null, status, preference:WafflePrefs.get("display.renderer"),
     backing:[H.canvas().width,H.canvas().height], frames:stats?.acc?.frames || 0, visibility:document.visibilityState};
 }
 function physicalGpu(row) {
@@ -88,7 +88,7 @@ function physicalGpu(row) {
     row.frames > 0 && row.device?.includes(expectedAdapter) && !/swiftshader|warp|llvmpipe|software/i.test(row.device);
 }
 async function copper() {
-  const H = AtriumNavHost, P = await AtriumLazy.need("AtriumPolygonPour"), d = H.doc();
+  const H = WaffleNavHost, P = await WaffleLazy.need("WafflePolygonPour"), d = H.doc();
   const regions = (d.pcbDrawing?.pours || []).filter(r => r.polygon === "gndpour");
   const rings = regions.map(r => P.rings(r));
   if (!regions.length || !rings.some(r => r.length) || !P.current(d,H.defs(),{project:H.project()})) return null;
@@ -111,7 +111,7 @@ async function main() {
     report.board = await until(() => client.evaluate(js(boardReady)), "The native persisted project did not open");
     assert.equal(report.board.name, "Sensor board");
     const about = await client.evaluate(js(async expected => {
-      await AtriumNavHost.act("about");
+      await WaffleNavHost.act("about");
       for (let attempt = 0; attempt < 40; attempt++) {
         const dialog = document.querySelector("dialog.about-dialog[open]");
         if (dialog) {
@@ -140,9 +140,9 @@ async function main() {
 
     if (phase === "save") {
       await client.evaluate(js(async () => {
-        const H = AtriumNavHost;
-        AtriumPrefs.set("general.autosave", false);
-        const P = await AtriumLazy.need("AtriumPolygonPour");
+        const H = WaffleNavHost;
+        WafflePrefs.set("general.autosave", false);
+        const P = await WaffleLazy.need("WafflePolygonPour");
         if (P.current(H.doc(),H.defs(),{project:H.project()})) throw Error("The fixture unexpectedly starts with a certified fill");
         H.act("repour");
         return true;
@@ -151,7 +151,7 @@ async function main() {
         const result = await client.evaluate(js(copper));
         return result?.worker?.solved > 0 && result.worker.worker > 0 ? result : null;
       }, "Repour All did not publish fresh copper using the background worker", 60000);
-      assert.equal(await client.evaluate(js(() => AtriumNavHost.saveProject({download:false})), 60000), true,
+      assert.equal(await client.evaluate(js(() => WaffleNavHost.saveProject({download:false})), 60000), true,
         "Native Save failed");
     } else {
       report.copper = await until(() => client.evaluate(js(copper)), "The saved copper was unavailable after a fresh native launch");
@@ -166,7 +166,7 @@ async function main() {
         for (const file of ["tests/pcb/dense-board.js", "tests/canvas/gpu-pixels.js"])
           await client.evaluate(fs.readFileSync(path.join(root,file), "utf8"));
         const pixels = await client.evaluate(js(async () => {
-          const result = await atriumGpuPixels({boards:["pours"]});
+          const result = await waffleGpuPixels({boards:["pours"]});
           delete result.images;
           return result;
         }), 180000);

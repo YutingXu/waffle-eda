@@ -2,8 +2,8 @@
 const assert = require("node:assert/strict");
 for (const name of ["model", "source-file", "sexpr", "revisions", "translator-provenance", "format-2-codec", "format-2-units",
   "format-2-values", "format-2-model", "format-2-closure", "format-2-worker",
-  "zip", "vendor/zipjs-deflate", "format-2-models", "folder-project-engine", "import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const F = AtriumFormat2, M = AtriumFormat2Model, C = AtriumFormat2Closure;
+  "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models", "folder-project-engine", "import-sidecars", "project-archive"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+const F = WaffleFormat2, M = WaffleFormat2Model, C = WaffleFormat2Closure;
 const utf8 = value => new TextEncoder().encode(value);
 const text = file => new TextDecoder().decode(F.serialize(file));
 
@@ -11,7 +11,7 @@ const text = file => new TextDecoder().decode(F.serialize(file));
   const {F5}=require("../support/a1-geometry.cjs");
   const names=[...F5.aliases,"ellipse","roundrect","roundedrectangle"];
   const pads=names.map((shape,n)=>({x:2*n,y:0,w:F5.w,h:F5.h,number:String(n+1),shape,roundrectRadiusRatio:F5.radiusRatio}));
-  const model=Atrium.project("Authored pad aliases",[{id:"library",name:"Alias witness",footprint:{pads,shapes:[]}}]);
+  const model=Waffle.project("Authored pad aliases",[{id:"library",name:"Alias witness",footprint:{pads,shapes:[]}}]);
   const library=M.fromEditor(model).files.find(row=>row.file.header.kind==="library").file;
   const before=F.serialize(library), reopened=M.parse(before);
   assert.deepEqual(F.serialize(reopened),before,"F5 native member bytes");
@@ -25,7 +25,7 @@ function authoredDesign() {
   const definition = {id: "def1", name: "Simple",
     source: {...credit, path: "/opaque/host-only", attribution: {...credit.attribution, path: "/opaque/host-only"}},
     footprint: {name: "Pad", shapes: [], pads: [{x: 1.4, y: -0.2, w: 0.25, h: 0.5, number: "1", shape: "rect"}]}};
-  const project = Atrium.project("Print", [definition]);
+  const project = Waffle.project("Print", [definition]);
   const [sheet, pcb] = project.documents;
   sheet.id = "sheet";
   pcb.id = "board";
@@ -43,13 +43,13 @@ function authoredDesign() {
     {id: "model2", file: "alias.stp", assetId: "model1"}, {id: "model3", file: "unresolved.step"}];
   project.library[0].footprint.bodyModelVersion = 1;
   project.library[0].footprint.bodyModels = [{...pcb.bodyModels[0]}];
-  const drawing = {...Atrium.sheet("drawing", "Drawing"), id: "drawing",
+  const drawing = {...Waffle.sheet("drawing", "Drawing"), id: "drawing",
     drawing: {views: [{id: "view1", at: [1.25, 2.5]}], dimensions: [{id: "dim1", width: 1.2}]}};
-  const panel = {...Atrium.sheet("panel", "Panel"), id: "panel", panel: {cells: [{id: "cell1", x: 1, y: 2}]}};
+  const panel = {...Waffle.sheet("panel", "Panel"), id: "panel", panel: {cells: [{id: "cell1", x: 1, y: 2}]}};
   project.documents.push(drawing, panel);
   project.layoutBlocks = [{format: "atrium-block", version: 1, name: "Block", size: [12, 4],
     items: [pcb.items[0]], library: [definition]}];
-  AtriumRevisions.freeze(project, {letter: "A", date: "2026-01-01", time: 1});
+  WaffleRevisions.freeze(project, {letter: "A", date: "2026-01-01", time: 1});
   return {project, credit};
 }
 function nativeSchematicFields() {
@@ -66,8 +66,8 @@ function nativeSchematicFields() {
     }
     return {storage,recovered};
   }
-  const design = Atrium.project("Schematic pages", []);
-  const wide = Atrium.sheet("schematic","Analogue"), fixed = Atrium.sheet("schematic","Controller");
+  const design = Waffle.project("Schematic pages", []);
+  const wide = Waffle.sheet("schematic","Analogue"), fixed = Waffle.sheet("schematic","Controller");
   design.documents = [wide,fixed];
   wide.sheet = {infinite:true,params:{Title:"Analogue inputs"},size:"A3",titleBlock:"ansi"};
   fixed.sheet = {size:"A4",infinite:false};
@@ -103,7 +103,7 @@ function nativeSchematicFields() {
   assert.equal(patched.header.sheet.infinite,undefined);
   assert.equal(patched.header.sheet.size,"A3");
 
-  const pins = p => AtriumHierarchy.compile(p).nets.filter(n=>n.pins.length)
+  const pins = p => WaffleHierarchy.compile(p).nets.filter(n=>n.pins.length)
     .map(n=>[n.name,n.pins.map(c=>c.ref+"."+c.pin.number).sort()]).sort();
   const definition = {id:"net-part",name:"Signal part",prefix:"R",footprint:{shapes:[],pads:[]},
     symbol:{shapes:[],pins:[{x:0,y:0,number:"1",name:"Signal",electrical:0}]}};
@@ -115,8 +115,8 @@ function nativeSchematicFields() {
     "future-channel":["SIGNAL_CH1","SIGNAL_CH2"],
   };
   for (const [style, names] of Object.entries(expectedNames)) {
-    const input = Atrium.project("Repeated channels",[definition]);
-    const top = input.documents[0], child = Atrium.sheet("schematic","Channel");
+    const input = Waffle.project("Repeated channels",[definition]);
+    const top = input.documents[0], child = Waffle.sheet("schematic","Channel");
     input.documents.push(child);
     input.rules = {version:3,list:[rule("hierarchical")]};
     top.items.push({id:"repeat",kind:"sheetsymbol",name:"Repeat(CH,1,2)",sheet:child.id,x:25,y:0,w:20,h:10,entries:[]});
@@ -139,10 +139,10 @@ function nativeSchematicFields() {
     assert.deepEqual(normalized(edited.get(label.id).autoName),label.autoName);
   }
 
-  const imported=Atrium.project("Imported geometry",[]), [schematic,board]=imported.documents;
+  const imported=Waffle.project("Imported geometry",[]), [schematic,board]=imported.documents;
   schematic.netScope="automatic";
   imported.rules={version:3,list:[{...rule("flat"),origin:{kind:"import",tool:"Altium"}}]};
-  const shape = AtriumBoardShape;
+  const shape = WaffleBoardShape;
   const outline = shape.fromPolygon([[0,0],[30,0],[30,20],[0,20]]);
   const opening = shape.fromPolygon([[23,11],[28,11],[28,16],[23,16]]).contour;
   shape.apply(board,{...outline,cutouts:[opening]},"altium");
@@ -153,8 +153,8 @@ function nativeSchematicFields() {
     regionShape:{version:1,contour,cutouts,sig:shape.signature(points)}};
   board.items.push(region);
   const back=roundTrip(imported).recovered;
-  assert.equal(AtriumHierarchy.scopeSetting(back),"flat");
-  assert.equal(AtriumHierarchy.sourceAutomatic(back),true);
+  assert.equal(WaffleHierarchy.scopeSetting(back),"flat");
+  assert.equal(WaffleHierarchy.sourceAutomatic(back),true);
   const reopened=back.documents.find(d=>d.id===board.id);
   assert.deepEqual(reopened.boardShape.cutouts,board.boardShape.cutouts);
   assert.deepEqual(reopened.items.find(i=>i.id===region.id).regionShape.cutouts,region.regionShape.cutouts);
@@ -170,7 +170,7 @@ async function main() {
   const first = M.fromEditor(unkeyed), second = M.fromEditor(unkeyed);
   const firstDoc = M.document(first.files[1].file), secondDoc = M.document(second.files[1].file);
   const assigned = [first.manifest.header.id, firstDoc.id, ...firstDoc.items.map(i => i.id)];
-  assert.ok(assigned.every(AtriumUUID.isV7));
+  assert.ok(assigned.every(WaffleUUID.isV7));
   assert.notEqual(first.manifest.header.id, second.manifest.header.id);
   assert.notEqual(firstDoc.id, secondDoc.id, "independently adopted objects have their own native IDs");
   assert.equal(unkeyed.documents[0].id, undefined);
@@ -333,16 +333,16 @@ async function main() {
   const verified = await C.verify(root.manifest, read, {verifyModel: bytes => bytes});
   {
     const gzipFiles = new Map(files);
-    for (const model of root.models) gzipFiles.set(model.path, AtriumFormat2Models.encode(model.raw));
-    const record = {path:"Print.waffle",bytes:F.serialize(root.manifest)}, boot = () => AtriumFolderProjectEngine.create();
-    const readFile = path => ({path,bytes:gzipFiles.get(path)});
+    for (const model of root.models) gzipFiles.set(model.path, WaffleFormat2Models.encode(model.raw));
+    const record = {path:"Print.waffle",bytes:F.serialize(root.manifest)}, boot = () => WaffleFolderProjectEngine.create();
+    const readFile = path => gzipFiles.has(path) ? {path,bytes:gzipFiles.get(path)} : undefined;
     const calls = [];
     const readBatch = paths => {
       calls.push(paths);
       return paths.map(readFile);
     };
     const saved = await boot().run({op:"closure",record,full:true,read:readFile,readBatch});
-    const oracle = await C.verify(root.manifest, path => gzipFiles.get(path), {verifyModel:AtriumFormat2Models.decode});
+    const oracle = await C.verify(root.manifest, path => gzipFiles.get(path), {verifyModel:WaffleFormat2Models.decode});
     assert.equal(saved.sha256,oracle.sha256);
     assert.deepEqual(saved.members,oracle.members);
     const manifest = M.manifest(root.manifest);
@@ -356,9 +356,15 @@ async function main() {
     }
     assert.ok(calls.some(paths => paths.length>1) && calls.every(paths => paths.length<=8));
     const modelPath = root.models[0].path;
+    const archive = () => boot().run({op:"archiveSaved",record,read:readFile,readBatch,strictModels:true});
+    const zipped = WaffleProjectArchive.zipDirectory((await archive()).bytes);
+    const archived = await WaffleProjectArchive.extract(zipped,(await zipped.projects())[0],WaffleProjectArchive.verifyClosure);
+    assert.equal(archived.version,oracle.sha256);
+    assert.deepEqual(archived.files.get(modelPath),gzipFiles.get(modelPath));
     const corrupt = gzipFiles.get(modelPath).slice(); corrupt[corrupt.length-8] ^= 1;
     gzipFiles.set(modelPath, corrupt);
     await assert.rejects(boot().run({op:"closure",record,full:true,read:readFile,readBatch}), /CRC32/);
+    await assert.rejects(archive(), /CRC32/);
   }
   {
     const sheetPath = M.manifest(root.manifest).members.find(ref => ref.id === "sheet").path;
@@ -372,13 +378,13 @@ async function main() {
     const read = path => members.get(path), readBatch = paths => paths.map(read);
     const verifyModel = bytes => bytes;
     const expected = await C.verify(root.manifest,read,{readBatch,verifyModel});
-    const sidecars = globalThis.AtriumImportSidecars;
+    const sidecars = globalThis.WaffleImportSidecars;
     const descriptor = Object.getOwnPropertyDescriptor(globalThis,"crypto");
     if (!globalThis.crypto?.subtle) Object.defineProperty(globalThis,"crypto",{value:{subtle:{}},configurable:true});
     const sha = globalThis.crypto.subtle.digest ? sidecars.sha : async value => F.sha256(value);
     try {
       let calls = 0;
-      globalThis.AtriumImportSidecars = {...sidecars, async sha(value) {
+      globalThis.WaffleImportSidecars = {...sidecars, async sha(value) {
         calls++; return sha(value);
       }};
       const options = {readBatch,verifyModel,accelerateDigests:true};
@@ -393,18 +399,18 @@ async function main() {
       assert.deepEqual(await C.verify(root.manifest,read,{...options,readBatch:verifiedModels,proveModels:true,
         verifyModel(){throw Error("Native model proof should leave the model payload in the host");}}),expected);
       assert.equal(calls,2);
-      globalThis.AtriumImportSidecars = {...sidecars, async sha() {
+      globalThis.WaffleImportSidecars = {...sidecars, async sha() {
         calls++; throw Error("Web Crypto unavailable");
       }};
       assert.deepEqual(await C.verify(root.manifest,read,options),expected);
       assert.equal(calls,3);
       const controller = new AbortController();
-      globalThis.AtriumImportSidecars = {...sidecars, async sha(value) {
+      globalThis.WaffleImportSidecars = {...sidecars, async sha(value) {
         controller.abort(Error("Cancelled during digest")); return sha(value);
       }};
       await assert.rejects(C.verify(root.manifest,read,{...options,signal:controller.signal}), /Cancelled during digest/);
     } finally {
-      globalThis.AtriumImportSidecars = sidecars;
+      globalThis.WaffleImportSidecars = sidecars;
       if (descriptor) Object.defineProperty(globalThis,"crypto",descriptor);
       else delete globalThis.crypto;
     }
@@ -421,7 +427,7 @@ async function main() {
     const schematic = root.files.find(member => member.file === sheet);
     const toEarlierAlias = ({file}) => {
       const alias = [...file.records()].find(row => row.kind === "modelAlias" && row.value.id === "model1");
-      assert.ok(AtriumUUID.isV7(alias?.id));
+      assert.ok(WaffleUUID.isV7(alias?.id));
       return F.edit(file, {remove: [alias.id], put: [{...alias, id: alias.value.id}]});
     };
     const earlierBoard = toEarlierAlias(working), earlierLibrary = toEarlierAlias(library);
@@ -464,7 +470,7 @@ async function main() {
     path: ".waffle/imports/" + "a".repeat(64) + "/bindings-imports.json"}]}), ["imports"]);
   assert.equal(text(withoutIndex), text(root.manifest));
 
-  const worker = AtriumFormat2Worker.create();
+  const worker = WaffleFormat2Worker.create();
   const load = worker.dispatch({op: "load", key: "board", bytes: F.serialize(board)});
   const delta = worker.dispatch({op: "editDocument", key: "board", cursor: load.cursor,
     put: [{...live.items[0], x: 2}]});
@@ -473,6 +479,56 @@ async function main() {
   assert.notEqual(worker.dispatch({op: "serialize", key: "board", cursor: delta.cursor}).sha256, load.physicalSha256);
   worker.dispatch({op: "release", key: "board", cursor: load.cursor});
   assert.throws(() => worker.dispatch({op: "serialize", key: "board", cursor: load.cursor}), /expired/);
+  {
+    for (const name of ["parts", "spatial", "stackup", "impedance", "pcb-pours", "pcb-appearance", "altium-rules",
+      "pcb-draw", "component-classes", "design-query-record", "query", "net-intent", "signals", "rules", "viastack",
+      "polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+    const P = WafflePolygonPour, R = WafflePCBPours, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+    const def = {id: WaffleUUID.next(), kind: "component", name: "R", footprint: {name: "R0603", pads: [
+      {number: "1", x: -0.75, y: 0, w: 0.8, h: 0.9, shape: "rect", layer: "Top"},
+      {number: "2", x: 0.75, y: 0, w: 0.8, h: 0.9, shape: "rect", layer: "Top"},
+    ], shapes: []}};
+    const proj = Waffle.project("Multi-sheet sheet class", [def]);
+    const [power, board] = proj.documents;
+    power.name = "Power.SchDoc";
+    const logic = Waffle.sheet("schematic", "Logic.SchDoc");
+    proj.documents.push(logic);
+    const linkPower = WaffleUUID.next(), linkLogic = WaffleUUID.next();
+    power.items.push({id: WaffleUUID.next(), kind: "part", def: def.id, ref: "R1", x: 5, y: 5, angle: 0, link: linkPower});
+    logic.items.push({id: WaffleUUID.next(), kind: "part", def: def.id, ref: "R2", x: 5, y: 5, angle: 0, link: linkLogic});
+    board.outline = rect(0, 0, 40, 30);
+    const poly = P.make(rect(1, 1, 39, 29), {id: WaffleUUID.next(), net: "GND", layer: "Top"});
+    board.items = [
+      {id: WaffleUUID.next(), kind: "part", def: def.id, ref: "R1", link: linkPower, x: 15, y: 15, angle: 0, layer: "Top", pinNets: {1: "VCC", 2: "GND"}},
+      {id: WaffleUUID.next(), kind: "part", def: def.id, ref: "R2", link: linkLogic, x: 25, y: 15, angle: 0, layer: "Top", pinNets: {1: "VCC", 2: "GND"}},
+      poly,
+    ];
+    proj.rules = WaffleRules.create();
+    proj.rules.list.push({
+      id: WaffleUUID.next(), type: "clearance", name: "PowerSheetClearance", comment: "", enabled: true, priority: 1, gap: 0.8,
+      scope: WaffleDesignQueryRecord.selector("componentclass", "Power.SchDoc"),
+      scope2: WaffleDesignQueryRecord.selector("all")
+    });
+    WaffleSignals.attach(proj);
+    const defs = new Map(proj.library.map(d => [d.id, d]));
+    P.apply(board, defs, {project: proj, reuse: false});
+    R.storeSignature(board, defs, proj);
+    const saved = M.fromEditor(proj);
+    const mem = new Map(saved.files.map(f => [f.path, F.serialize(f.file)]));
+    const parsedManifest = M.manifest(M.parse(mem.get(saved.manifestPath), {kind: "project"}));
+    const reopened = {...parsedManifest.project, documents: [], library: []};
+    for (const ref of parsedManifest.members) {
+      const parsed = M.parse(mem.get(ref.path), {kind: ref.kind, id: ref.id});
+      if (ref.kind === "library") reopened.library.push(M.library(parsed));
+      else if (["pcb", "schematic"].includes(ref.kind)) reopened.documents.push(M.document(parsed, {name: ref.name}));
+    }
+    const rdefs = new Map(reopened.library.map(d => [d.id, d]));
+    const rboard = reopened.documents.find(d => d.kind === "pcb");
+    WaffleSignals.attach(reopened);
+    assert.equal(P.inspectCopper(rboard, rdefs, {project: reopened}).state, "current");
+    assert.equal(P.state(rboard, rdefs, {project: reopened}), "source");
+    assert.equal(R.matchesSignature(rboard, rdefs, reopened), true);
+  }
   console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
 }
 globalThis.__testDone=main().catch(error => { console.error(error); process.exitCode = 1; });

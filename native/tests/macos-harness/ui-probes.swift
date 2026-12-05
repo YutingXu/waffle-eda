@@ -92,11 +92,11 @@ private final class ProbeTouchEvent: NSEvent {
         }
         window.makeFirstResponder(web)
         // Match the page's editor gate to the test window's WebKit occlusion override.
-        _ = await h.js("globalThis.AtriumPower?.host({occluded: false}); return true")
+        _ = await h.js("globalThis.WafflePower?.host({occluded: false}); return true")
         if let path = ProcessInfo.processInfo.environment["HARNESS_OPEN_PROJECT"] {
             let project = URL(fileURLWithPath: path)
             h.d.application(NSApp, openFiles: [project.path])
-            guard await h.until(25, { await self.h.truthy("return AtriumHost.projectPath === path || AtriumHost.historyPath === name || AtriumNavHost.folderProject?.()?.manifestPath === name", ["path": canon(project), "name": project.lastPathComponent]) }) else {
+            guard await h.until(25, { await self.h.truthy("return WaffleHost.projectPath === path || WaffleHost.historyPath === name || WaffleNavHost.folderProject?.()?.manifestPath === name", ["path": canon(project), "name": project.lastPathComponent]) }) else {
                 h.log(false, "the scratch project opened through the desktop host"); return
             }
         }
@@ -137,7 +137,7 @@ private final class ProbeTouchEvent: NSEvent {
         else { h.note("probe summary: \(result ?? "nil")") }
         if let o = observer { NotificationCenter.default.removeObserver(o) }
         // The probes edited the project (a placed power port, undone): close without the unsaved-changes alert.
-        _ = await h.js("globalThis.AtriumHost?.setDirty?.(false); return true")
+        _ = await h.js("globalThis.WaffleHost?.setDirty?.(false); return true")
         window.isDocumentEdited = false
     }
 
@@ -383,7 +383,7 @@ private final class ProbeTouchEvent: NSEvent {
             // Every stylesheet the app ships, by file name (the probe parses each one with WebKit).
             let dir = Bundle.main.resourceURL!.appendingPathComponent("app")
             var out: [String: String] = [:]
-            let toolkit: Set<String> = ["ui/analysis-panels.css", "ui/components.css", "ui/controls.css", "ui/gallery.css", "ui/history-panels.css", "ui/rule-set-lists.css", "ui/shortcut.css", "ui/spatial-motion.css", "ui/spreadsheet.css", "ui/tooltip.css"]
+            let toolkit: Set<String> = ["shell/ui/analysis-panels.css", "shell/ui/components.css", "shell/ui/controls.css", "shell/ui/gallery.css", "shell/ui/history-panels.css", "shell/ui/rule-set-lists.css", "shell/ui/shortcut.css", "shell/ui/spatial-motion.css", "shell/ui/spreadsheet.css", "shell/ui/tooltip.css"]
             let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
             while let file = files?.nextObject() as? URL {
                 guard file.pathExtension == "css" else { continue }
