@@ -991,7 +991,7 @@ const pinRule = {
   find: (e, ctx) => symbolTarget(ctx, e),
   fields: {
     x: symGeom(), y: symGeom(),
-    name: (v, e, ctx, t) => t?.power ? HELD : t?.hit ? same(v.replace(/@\d+$/, ""), t.hit.name, "pin name") : lost(t?.missing),
+    name: (v, e, ctx, t) => t?.power ? HELD : t?.hit ? same(v.replace(/@.*$/, ""), t.hit.name, "pin name") : lost(t?.missing),
     direction: (v, e, ctx, t) => {
       if (t?.power) return v === "sup" ? HELD : lost(v);
       if (!t?.hit) return lost(t?.missing);
@@ -1157,7 +1157,7 @@ rule([DS + "/devices/device/connects/connect"], {
 });
 function connectPads(e, t) {
   const gates = kids(up(e.node, "deviceset").kids.find(k => k.name === "gates"), "gate"), unit = gates.length > 1 ? gates.findIndex(g => g.attrs.name === e.fields.gate) + 1 : 0;
-  const pads = String(e.fields.pad || "").trim().split(/\s+/), name = e.fields.pin.replace(/@\d+$/, "");
+  const pads = String(e.fields.pad || "").trim().split(/\s+/), name = e.fields.pin.replace(/@.*$/, "");
   const pins = t.def.symbol.pins.filter(p => (!unit || !p.part || p.part === unit) && p.name === name);
   const missing = pads.filter(pad => !pins.some(p => String(p.number) === pad));
   return missing.length ? lost("pin " + e.fields.gate + "." + e.fields.pin + " has no pad " + missing.join(", ")) : HELD;

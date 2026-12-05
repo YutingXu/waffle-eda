@@ -117,7 +117,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       if (item.keepout) graphic(ctx, {...item, fill: true}, []);
     } else if (item.kind === "part") {
       const transform = curves().artworkFrame(item);
-      const footprint = ctx.defs.get(item.def)?.footprint;
+      const footprint = Waffle.resolveFootprint(ctx.defs.get(item.def), item);
       for (const [index, shape] of (footprint?.shapes || []).entries()) {
         if (shape.kind === "text" || shape.kind === "label") continue;
         graphic(ctx, {...shape, layer: PCB.shapeLayer(item, shape)}, ["artwork", String(index)], transform);
@@ -266,16 +266,21 @@ globalThis.WaffleResolvedGeometry = (() => {
   // by region), its resolved ink and its identity carry over, and a refill costs the regions it
   // changed, not a serialisation of all poured copper. A region whose fields were reassigned is
   // copied again. The copy is the JSON copy the whole board used to get.
+  // A region the pour engine holds as runs reads its data (and arcs) through an accessor that joins
+  // and encodes all of its copper as text. Neither the comparison nor the copy reads that text: the
+  // copy shares the region's copper (WafflePCBPours.heldFields, as the undo store's shared fields
+  // do), and its data still reads as the same text for whoever asks.
   const pourCopies = new WeakMap();
   const jsonValue = value => value !== null && typeof value === "object" ? clone(value) : typeof value === "number" && !Number.isFinite(value) ? null : value;
   function pourCopy(region) {
     if (region == null || typeof region === "function" || typeof region === "symbol") return null; // as in a JSON array
     if (typeof region !== "object" || Array.isArray(region) || typeof region.toJSON === "function") return clone(region);
+    const P = G.WafflePCBPours, shared = P?.heldFields?.(region) || null, copper = shared && P.copperOf(region);
     const held = pourCopies.get(region);
     if (held) {
       let k = 0, same = true;
       for (const key of Object.keys(region)) {
-        const value = region[key];
+        const value = shared?.[key] ? copper : region[key];
         if (value === undefined || typeof value === "function" || typeof value === "symbol") continue;
         if (held.fields[k] !== key || held.fields[k + 1] !== value) { same = false; break; }
         k += 2;
@@ -284,6 +289,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     }
     const fields = [], copy = {};
     for (const key of Object.keys(region)) {
+      if (shared?.[key]) { fields.push(key, copper); P.withCopper(copy, copper, key); continue; }
       const value = region[key];
       if (value === undefined || typeof value === "function" || typeof value === "symbol") continue;
       fields.push(key, value);
@@ -598,12 +604,17 @@ globalThis.WaffleResolvedGeometry = (() => {
     }
   }
   const noRegions = Object.freeze([]);
+  // What a region's true arcs are compared by: the copper that holds them (no list is built from
+  // its runs), or the list itself.
+  const arcsKey = pour => module("WafflePCBPours").heldField?.(pour, "arcs") || pour.arcs;
   function sameCopperInk(a, b) {
-    const left = a.arcs || noRegions, right = b.arcs || noRegions, P = module("WafflePCBPours");
+    const P = module("WafflePCBPours");
     // sameData: the pour engine compares a region's data without joining its text.
-    return a.layer === b.layer && (a.net || null) === (b.net || null) &&
-      a.count === b.count && (P.sameData ? P.sameData(a, b) : a.data === b.data) &&
-      (left === right || Array.isArray(left) && Array.isArray(right) && same(left, right));
+    if (!(a.layer === b.layer && (a.net || null) === (b.net || null) &&
+      a.count === b.count && (P.sameData ? P.sameData(a, b) : a.data === b.data))) return false;
+    if (arcsKey(a) === arcsKey(b)) return true;
+    const left = a.arcs || noRegions, right = b.arcs || noRegions;
+    return left === right || Array.isArray(left) && Array.isArray(right) && same(left, right);
   }
   // The extent of a stored region's copper, kept by region (pourCopy: a kept region keeps its copy),
   // so a board that loses or regains its whole archive costs the regions not seen before.
@@ -612,8 +623,8 @@ globalThis.WaffleResolvedGeometry = (() => {
     // A region this row resolved already has its extent (resolved(): pourInks).
     const inked = row.result?.pourInks?.get(pour);
     if (inked) return inked.bounds;
-    const P = module("WafflePCBPours"), data = P.dataKey ? P.dataKey(pour) : pour.data, held = copperBoxes.get(pour);
-    if (held && held.data === data && held.count === pour.count && held.arcs === pour.arcs) return held.box;
+    const P = module("WafflePCBPours"), data = P.dataKey ? P.dataKey(pour) : pour.data, arcs = arcsKey(pour), held = copperBoxes.get(pour);
+    if (held && held.data === data && held.count === pour.count && held.arcs === arcs) return held.box;
     let box = null;
     if (pour.arcs?.length) {
       const ink = copperInk(pour);
@@ -631,7 +642,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       }
     }
     if (box) bounded(box, row.owner);
-    copperBoxes.set(pour, {data, count: pour.count, arcs: pour.arcs, box});
+    copperBoxes.set(pour, {data, count: pour.count, arcs, box});
     return box;
   }
   // The layers and extents a replaced board row changed. A board's copper report is read here, as

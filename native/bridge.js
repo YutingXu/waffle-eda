@@ -312,6 +312,7 @@
     if (message.type === "folderChanged") return window.__waffleFolderChanged(message);
     if (message.type === "waffleLink") return window.__waffleOpenLink(message.url);
     if (message.type === "workspaceWindow") return window.__waffleWorkspaceEvent(message.event);
+    if (message.type === "toolWindow") return window.__waffleToolWindowEvent(message.event);
     if (message.type === "lanSocket") return lanSocketEvent(message);
     if (message.type === "copyNativeDocuments") {
       if (typeof message.error === "string") return globalThis.WaffleNavHost?.info(message.error);
@@ -574,7 +575,12 @@
       }
     }
   };
+  window.__waffleToolWindowEvent = ev => {
+    if (ev && typeof ev === "object") globalThis.WaffleToolWindow?.onNativeEvent?.(ev);
+  };
   const host = Object.freeze({
+    capabilities: Object.freeze({ toolWindows: true }),
+    toolWindow(payload){return request("toolWindow", payload);},
     workspaceWindow(payload){return request("workspaceWindow", payload);},
     chooseProjectFolder(payload){return request("chooseProjectFolder", payload);},
     async folderAdopt({fromSave = false,...payload}){

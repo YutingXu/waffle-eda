@@ -1068,7 +1068,8 @@ globalThis.WaffleUndoStore = (() => {
   }
   function jot(doc, ref, was, present, next) {
     if (isObj(ref)) {
-      jlog.push([doc,ref,was?.table?{table:true,id:was.id}:was,present]);
+      // [document, item, its value before (undefined: absent), present after, its value after]
+      jlog.push([doc,ref,was?.table?{table:true,id:was.id}:was,present,next?.table?{table:true,id:next.id}:next]);
       // A part on another sheet or board can determine whether its linked body is fitted.
       if (ref.kind === "part" || partValue(was) || partValue(next)) assemblyVersion++;
       if (doc.kind === "schematic" && sheetTreeValue(was) !== sheetTreeValue(next)) sheetTreeVersion++;
@@ -1085,10 +1086,17 @@ globalThis.WaffleUndoStore = (() => {
     if (path === "lengthTuning") return r.key === "meanders";
     return path === "" && r.key === "lengthTuning" && [r.before, r.after].every(v => v === undefined || emptyTuning(v));
   }
-  function bumpDocument(doc, key) {
+  let everyItems = 0, everyOuter = 0;
+  function bumpDocument(doc, key, top) {
     let v = docVersions.get(doc);
-    if (!v) { v = {items: 0, outer: 0, pours: 0, meanders: 0, sourceFill: 0}; docVersions.set(doc, v); }
+    if (!v) { v = {items: 0, outer: 0, pours: 0, meanders: 0, sourceFill: 0, keys: null}; docVersions.set(doc, v); }
     v[key]++;
+    // Across every document: a reader of one document sees by the difference that another one changed,
+    // without asking each of them (a folder project holds the others unread).
+    if (key === "items") everyItems++; else if (key === "outer") everyOuter++;
+    // Which of the document's own fields the outer records changed (rules, stackup, rooms, outline …):
+    // a reader that depends on some of them alone compares these (documentKeyVersions).
+    if (top != null) (v.keys ??= Object.create(null))[top] = (v.keys[top] || 0) + 1;
   }
   function journal(r, dir) {
     if (quiet) return;
@@ -1108,7 +1116,7 @@ globalThis.WaffleUndoStore = (() => {
       const pour = n.sh || r.t === "k" && (n.path === "pcbDrawing" ? (POUR_KEYS.has(r.key)||globalThis.WafflePourMarker?.isKey(r.key)) : n.path === "" && r.key === "sourcePourSignature");
       if (!pour) outer++;
       if (d) {
-        bumpDocument(d, pour ? "pours" : "outer");
+        bumpDocument(d, pour ? "pours" : "outer", pour ? null : n.path === "" ? r.key : n.path.split(".", 1)[0]);
         if (!pour && meanderRecord(r)) bumpDocument(d, "meanders");
         if (!pour && r.t === "k" && n.path === "pcbDrawing" && r.key === "sourceFill") bumpDocument(d, "sourceFill");
       }
@@ -1135,6 +1143,8 @@ globalThis.WaffleUndoStore = (() => {
     const v = docVersions.get(doc);
     return {seq: jend(), floor, items: v?.items ?? 0, outer: v?.outer ?? 0, pours: v?.pours ?? 0, meanders: v?.meanders ?? 0,
       sourceFill: v?.sourceFill ?? 0,
+      // others: the item and field changes of every other document, counted together.
+      others: (everyItems - (v?.items ?? 0)) + "," + (everyOuter - (v?.outer ?? 0)),
       project: projectVersion, parameters: parameterVersion, library: libraryVersion, assembly: assemblyVersion};
   }
   // Scope non-item dependencies without scanning a project. A prior sequence below
@@ -1144,6 +1154,10 @@ globalThis.WaffleUndoStore = (() => {
   }
   function documentVersions(doc, project = root?.ref, committedItems = false) {
     return canReadVersions(project, committedItems) && project.documents?.includes(doc) ? versionsOf(doc) : null;
+  }
+  // How often each of the document's own fields changed (outer records, by top-level key), as a copy.
+  function documentKeyVersions(doc, project = root?.ref, committedItems = false) {
+    return canReadVersions(project, committedItems) && project.documents?.includes(doc) ? {...docVersions.get(doc)?.keys} : null;
   }
   function projectDocumentVersions(project, committedItems = false) {
     return canReadVersions(project, committedItems) ? project.documents.map(doc => versionsOf(doc)) : null;
@@ -1233,6 +1247,39 @@ globalThis.WaffleUndoStore = (() => {
     const items = new Map();
     for (const [ref, present] of last) if (present) items.set(ref.id, ref);
     return {seq, ids, items};
+  }
+  // The items of `doc` edited since journal position `since`, each with both of its sides
+  // (edit-summary.js reads the facts of an object as it was from them, so no reader keeps its own
+  // copy of the board to compare with): {seq, sides: [{item, was, now, present}]}.
+  //   item     the live object
+  //   was      its value at `since` (as recorded: JSON text, or {table, id} for a table), undefined when absent then
+  //   now      its recorded value at seq (as the journal's last record of it left it, which a drag preview
+  //            does not move), undefined when absent now
+  // sides is null when the journal cannot say (a gap, more than `limit` items, an unrecorded edit).
+  function recordedSides(doc, since, limit = 2000) {
+    if (dirty || scope || quiet) return {seq: null, sides: null};
+    const seq = jend();
+    if (!root || since == null || since < floor || since > seq) return {seq, sides: null};
+    const first = new Map();
+    for (let k = since - jbase; k < jlog.length; k++) {
+      const [d, ref, was, present, next] = jlog[k];
+      if (d !== doc) continue;
+      const e = first.get(ref);
+      // The last record of an item says whether it is there now, and with what value.
+      if (e) { e.present = present; e.now = present ? next : undefined; }
+      else {
+        if (first.size >= limit) return {seq, sides: null};
+        first.set(ref, {item: ref, was, now: present ? next : undefined, present});
+      }
+    }
+    const sides = [];
+    for (const e of first.values()) if (e.was !== undefined || e.present) sides.push(e);
+    return {seq, sides};
+  }
+  // As changed(): an unrecorded edit is recorded first.
+  function changedSides(doc, since, limit) {
+    if (dirty || scope) sync();
+    return recordedSides(doc, since, limit);
   }
   // Live collaboration needs the exact after-values of committed edits. A drag preview
   // can already be mutating the live objects when its preceding edit is published.
@@ -1945,7 +1992,7 @@ globalThis.WaffleUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),

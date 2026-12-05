@@ -1,0 +1,381 @@
+"use strict";
+// WaffleEditSummary: what the edits between two journal positions of one document changed, worked
+// out once and read by every consumer (online DRC, pour DRC, the pour engine, Design Insights, the
+// DRC fix extras, the query index, signals). Each of them then keeps only what is its own: its
+// reach, and which of its cached results to drop.
+//
+//   S = WaffleEditSummary.of(doc, cursor, {store, defs, project})
+//     cursor   S.cursor of the consumer's last pass (or WaffleEditSummary.cursor(doc, env) for a
+//              first one); a bare journal position works too, but then S.outside is not known
+//     null     the journal cannot say (a gap, too many items, an unrecorded edit): redo everything
+//   S.from, S.to      journal positions
+//   S.cursor          pass it back next time
+//   S.objects         Map<id, {was, now}>: each edited object as it was at from and as it is at to
+//                     (null: not on the document then). A side is
+//                       {id, item, kind, nets, ref, layers, box(which)}
+//                     item    the object: the live one while the journal still stands at S.to,
+//                             else its recorded value (was: always its recorded value)
+//                     nets    every net it carries; "" for an object or a pin without one
+//                     ref     a part's designator
+//                     layers  the layers it is confined to, or null for any (a via, a part, a hole)
+//                     box     "copper" (default): its lands and strokes, null when it has none;
+//                             "extent": everything it draws, body included
+//   S.ids, S.items    every id on either side; id -> live object for those present now (the shape
+//                     of WaffleUndoStore.changed, for a consumer that only needs that)
+//   S.nets, S.components   every net and designator on either side
+//   S.boxes(which)    the old and the new boxes
+//   S.outside         what changed outside the items since the cursor: {library, project, parameters,
+//                     pours, documents, keys: Set of the document's own fields (rules, stackup,
+//                     rooms, outline …), any}; null when not known
+//   S.scope(types)    the rule scope table's answer (WaffleRules.kit.membership) for these rule types
+//                     over the range: {all, why, rules, nets, components, ids, boxes}. It needs a
+//                     whole cursor, and is asked while the journal still stands at S.to
+//   S.touched(types)  the ids of the objects that answer names beyond the edited ones (null: all)
+//   S.compiled()      WaffleRules.compiled for the board at S.to, compiled once for every consumer
+//
+// Every side is read from the journal (WaffleUndoStore.recordedSides): the value before the first
+// edit of the range and the value after the last. Nothing keeps a copy of the board to compare
+// with. Facts are worked out on first read and kept; summaries of the same range are shared, and
+// a summary that starts where another ended takes over what that one worked out, so an object
+// edited step after step (a drag) costs one reading of it per step.
+// A worker's mirror answers the same questions from the rows it replaced (design-worker.js).
+globalThis.WaffleEditSummary = (() => {
+  const G = globalThis, A = () => G.Waffle;
+  const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0};
+  const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+  const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
+  const finite = b => !!b && b.length === 4 && b.every(Number.isFinite);
+
+  // ---------------------------------------------------------------- facts of one object
+  // The one definition of each. "" stands for no net: a consumer that wants named nets filters.
+  function netsOf(item) {
+    if (item.kind !== "part") return [item.net || ""];
+    const out = new Set();
+    for (const n of Object.values(item.pinNets || {})) out.add(n || "");
+    return [...out];
+  }
+  // A drawn object on one named layer stays on it. A keep-out, a hole and anything without a
+  // layer of its own (a via, a part) may reach any.
+  const CONFINED = new Set(["track", "graphic", "label", "text", "polygon"]);
+  function layersOf(item) {
+    const layer = item.layer;
+    if (typeof layer !== "string" || !layer || layer === "Multi" || item.keepout || item.dimension) return null;
+    if (CONFINED.has(item.kind) || item.kind === "pad" && !(item.drill > 0)) return [layer];
+    return null;
+  }
+  // Points grown by half the stroke; a true arc adds what its chords cut off.
+  function strokeBox(item) {
+    const pts = item.points;
+    if (!Array.isArray(pts) || !pts.length) return null;
+    const b = A().bounds(pts);
+    if (!b) return null;
+    let m = (+item.width || 0) / 2;
+    const arc = !item.fill && A().pathArc?.(item);
+    if (arc?.r > 0) {
+      let chord = 0;
+      for (let k = 1; k < pts.length; k++) chord = Math.max(chord, Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
+      const half = Math.min(chord / 2, arc.r);
+      m += arc.r - Math.sqrt(arc.r * arc.r - half * half);
+    }
+    return grow(b, m);
+  }
+  const padsOf = (item, doc, defs) => item.kind === "part" ?
+    (G.WafflePCBAppearance?.readDefinition?.(defs, item.def, doc) ?? defs?.get?.(item.def))?.footprint?.pads || [] : [item];
+  // Its lands, each with its search radius (land-contours.js), and its strokes.
+  function copperBox(item, doc, defs, copper) {
+    if (doc.kind === "pcb" && (item.kind === "via" || item.kind === "pad" || item.kind === "part")) {
+      const C = G.WaffleLandContours, part = item.kind === "part" ? item : null;
+      if (!C || !G.WafflePCBAppearance) return null;
+      let b = null;
+      for (const p of padsOf(item, doc, defs)) for (const q of C.placedCopper(p, part, copper)) b = union(b, C.contactBox(q));
+      return finite(b) ? b : null;
+    }
+    const b = strokeBox(item);
+    return finite(b) ? b : null;
+  }
+  // Everything it draws: the model's outline of it, its strokes and its lands (its copper box,
+  // when the caller already has it).
+  function extentBox(item, doc, defs, copper, lands) {
+    let b = null;
+    try { const m = A().bounds(A().itemPoints(item, defs?.get?.(item.def), doc.kind)); if (finite(m)) b = m; } catch { /* the parts below */ }
+    if (!b && item.kind === "part") {
+      try { for (const p of A().pins(item, defs.get(item.def), doc.kind)) { const r = Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2 || .3; b = union(b, [p.at[0] - r, p.at[1] - r, p.at[0] + r, p.at[1] + r]); } } catch { b = null; }
+    }
+    if (lands === undefined) { try { lands = copperBox(item, doc, defs, copper); } catch { lands = null; /* a definition that cannot be read has no lands */ } }
+    b = union(b, lands);
+    if (finite(b)) return b;
+    if (!Number.isFinite(item.x) || !Number.isFinite(item.y)) return null;
+    const r = item.kind === "part" ? 2 : Math.max(+item.diameter || 0, +item.w || 0, +item.h || 0) / 2 || .5;
+    return [item.x - r, item.y - r, item.x + r, item.y + r];
+  }
+  const BOXES = {copper: copperBox, extent: extentBox};
+  function boxOf(which, item, doc, defs, copper) {
+    const f = BOXES[which || "copper"];
+    if (!f) throw Error("WaffleEditSummary: no box named " + which);
+    stats.boxes++;
+    return f(item, doc, defs, copper ?? G.WaffleLandContours?.copperLookup?.(doc, defs));
+  }
+  const recorded = v => v === undefined ? null : typeof v === "string" ? (stats.parses++, JSON.parse(v)) : v.table ? {id: v.id, kind: "textframe"} : v;
+  // One side of an edit: an object at one journal position. Each fact is worked out on first read.
+  //   rec    its recorded value there (WaffleUndoStore.recordedSides), when the journal has one
+  //   live   the live object, for a side that is the object as it is now: it is read while
+  //          env.current(), and its recorded value after that
+  //   same   this object at this position as an earlier summary knew it: the facts that one
+  //          worked out are taken over, so an object edited step after step is read once
+  class Side {
+    constructor(id, rec, live, env, same) {
+      this.id = id;
+      this._rec = rec; this._live = live; this._env = env; this._item = undefined;
+      this._kind = same?._kind; this._ref = same?._ref; this._nets = same?._nets; this._layers = same?._layers;
+      this._boxes = same?._boxes ? new Map(same._boxes) : null;
+      stats.sides++;
+    }
+    get item() { return this._item ??= this._live && (this._rec === undefined || this._env.current()) ? this._live : recorded(this._rec); }
+    get kind() { return this._kind ??= this.item.kind; }
+    // A part's designator; false inside stands for an object that has none.
+    get ref() { if (this._ref === undefined) { const i = this.item; this._ref = i.kind === "part" ? i.ref || "" : false; } return this._ref === false ? undefined : this._ref; }
+    get nets() { return this._nets ??= netsOf(this.item); }
+    get layers() { return this._layers === undefined ? this._layers = layersOf(this.item) : this._layers; }
+    box(which = "copper") {
+      const boxes = this._boxes ??= new Map();
+      let b = boxes.get(which);
+      if (b === undefined && !boxes.has(which)) {
+        const e = this._env;
+        if (which === "extent") { stats.boxes++; b = extentBox(this.item, e.doc, e.defs, e.copper(), this.box("copper")); }
+        else b = boxOf(which, this.item, e.doc, e.defs, e.copper());
+        boxes.set(which, b);
+      }
+      return b;
+    }
+  }
+  // The facts of a live object, for a consumer that indexes objects no edit named.
+  // copper: the board's copper layers (WaffleLandContours.copperLookup), when the caller holds one.
+  function facts(item, doc, defs, copper) {
+    return new Side(item.id, undefined, item, {doc, defs, copper: () => copper ??= G.WaffleLandContours?.copperLookup?.(doc, defs), current: () => true});
+  }
+
+  // ---------------------------------------------------------------- positions
+  // What a position holds beside the items: the journal's versions of everything else.
+  function stampOf(store, doc, project) {
+    let v;
+    try { v = store.documentVersions?.(doc, project, true); } catch { v = null; }
+    if (!v) return null;
+    // What the other documents hold: the journal counts their changes together (a folder project keeps
+    // the other documents unread, and a position must not read them). A journal that does not (a worker's
+    // mirror) is asked for each.
+    let others = v.others ?? "";
+    if (v.others === undefined) for (const d of project?.documents || []) {
+      if (d === doc) continue;
+      let o;
+      try { o = store.documentVersions(d, project, true); } catch { o = null; }
+      if (!o) return null;
+      others += "|" + o.floor + "," + o.items + "," + o.outer;
+    }
+    let keys = null;
+    try { keys = store.documentKeyVersions?.(doc, project, true) ?? null; } catch { keys = null; }
+    return {floor: v.floor, outer: v.outer, pours: v.pours, project: v.project, parameters: v.parameters, library: v.library, others, keys,
+      text: [v.floor, v.outer, v.project, v.parameters, v.library, (project?.documents || []).length, others].join("/")};
+  }
+  const seqOf = (store, doc) => { try { return store.recordedChanges?.(doc, null)?.seq ?? null; } catch { return null; } };
+  const projectOf = (store, env) => env.project ?? store.root?.() ?? null;
+  function cursor(doc, env = {}) {
+    const store = env.store || G.WaffleUndoStore;
+    if (!store || !doc) return null;
+    if (env.settle && store.unrecorded?.()) store.changed?.(doc, null);
+    const seq = seqOf(store, doc);
+    return seq == null ? null : {seq, stamp: stampOf(store, doc, projectOf(store, env))};
+  }
+  function outsideOf(before, now) {
+    if (!before || !now) return null;
+    const keys = new Set();
+    if (before.keys && now.keys) for (const k of Object.keys(now.keys)) if (now.keys[k] !== before.keys[k]) keys.add(k);
+    const out = {library: before.library !== now.library, project: before.project !== now.project, parameters: before.parameters !== now.parameters,
+      pours: before.pours !== now.pours, documents: before.others !== now.others, keys};
+    // "*": a field changed that this thread's journal cannot name (a worker's mirror counts them together).
+    if (!keys.size && before.outer !== now.outer) keys.add("*");
+    out.any = out.library || out.project || out.parameters || out.documents || keys.size > 0;
+    return out;
+  }
+
+  // The board's copper layers, read once for as long as nothing outside the items changes (the
+  // stack-up is a field of the document, the lands come from the library).
+  const coppers = new WeakMap();
+  function copperFor(doc, defs, stamp) {
+    const old = stamp && coppers.get(doc);
+    if (old && old.key === stamp.text && old.defs === defs) return old.lookup;
+    const lookup = G.WaffleLandContours?.copperLookup?.(doc, defs);
+    if (stamp && lookup) coppers.set(doc, {key: stamp.text, defs, lookup});
+    return lookup;
+  }
+
+  // ---------------------------------------------------------------- the summary
+  const memo = new WeakMap(), KEEP = 6;
+  // The id a recorded value carries, without parsing it when it is the live object's.
+  const idIn = (v, id) => typeof v === "string" ? (v.includes('"id":"' + id + '"') ? id : recorded(v).id) : v.id;
+  function of(doc, from, env = {}) {
+    const store = env.store || G.WaffleUndoStore;
+    if (!store?.recordedSides || !doc) return null;
+    const since = typeof from === "number" ? from : from?.seq;
+    if (since == null) return null;
+    if (env.settle && store.unrecorded?.()) store.changed?.(doc, since);
+    const to = seqOf(store, doc);
+    if (to == null) return null;
+    const project = projectOf(store, env), stamp = stampOf(store, doc, project), defs = env.defs ?? null;
+    const before = typeof from === "number" ? null : from.stamp;
+    let list = memo.get(doc);
+    if (!list) memo.set(doc, list = []);
+    const hit = list.find(e => e.store === store && e.project === project && e.defs === defs && e.from === since && e.to === to && e.stamp === stamp?.text && e.before === before?.text);
+    if (hit) { stats.shared++; return hit.summary; }
+    const read = store.recordedSides(doc, since, env.limit ?? 8192);
+    if (!read?.sides || read.seq !== to) return null;
+    let copper, moved = false;
+    // The journal stands at `to` and nothing is unrecorded: a live object is its recorded value.
+    // Positions only grow, so a journal that has moved on stays moved on.
+    const current = () => !moved && !(moved = seqOf(store, doc) !== to);
+    const side = {doc, defs, copper: () => copper ??= copperFor(doc, defs, stamp), current};
+    // A summary that ended where this one starts, with nothing outside the items changed since
+    // (the counters of a stamp only grow): its objects as they are now are these as they were.
+    const prior = stamp && list.find(e => e.store === store && e.project === project && e.defs === defs && e.to === since && e.stamp === stamp.text)?.summary.objects;
+    const objects = new Map();
+    for (const e of read.sides) {
+      const live = e.item, wasId = e.was === undefined ? null : idIn(e.was, live.id), nowId = e.present ? live.id : null;
+      let same = null;
+      if (prior && wasId != null) { const o = prior.get(wasId); if (o && o.live === live && o.now) { same = o.now; stats.carried++; } }
+      const was = wasId == null ? null : new Side(wasId, e.was, null, side, same);
+      const now = nowId == null ? null : new Side(nowId, e.now, live, side, null);
+      // Two objects under one id cannot be told apart by it.
+      const put = (id, was, now) => !objects.has(id) && !!objects.set(id, {was, now, live: now ? live : null});
+      // An object whose id changed left under one id and arrived under the other.
+      if (was && now && wasId !== nowId) { if (!put(wasId, was, null) || !put(nowId, null, now)) return null; }
+      else if (!put(wasId ?? nowId, was, now)) return null;
+    }
+    stats.summaries++;
+    let ids, items, nets, components;
+    const boxes = new Map(), scopes = new Map(), touched = new Map();
+    const each = fn => { for (const o of objects.values()) for (const x of [o.was, o.now]) if (x) fn(x); };
+    const summary = {
+      from: since, to, cursor: {seq: to, stamp}, objects,
+      outside: outsideOf(before, stamp),
+      get ids() { return ids ??= new Set(objects.keys()); },
+      get items() { if (!items) { items = new Map(); for (const [id, o] of objects) if (o.live) items.set(id, o.live); } return items; },
+      get nets() { if (!nets) { nets = new Set(); each(x => { for (const n of x.nets) nets.add(n); }); } return nets; },
+      get components() { if (!components) { components = new Set(); each(x => { if (x.ref) components.add(x.ref); }); } return components; },
+      boxes(which = "copper") {
+        let out = boxes.get(which);
+        if (!out) { out = []; each(x => { const b = x.box(which); if (b) out.push(b); }); boxes.set(which, out); }
+        return out;
+      },
+      // The rules compiled for the board at this position: one compile for every consumer on the thread.
+      compiled(o) {
+        if (!G.WaffleRules?.compiled || seqOf(store, doc) !== to) return null;
+        try { return compiledFor(doc, project, defs, to, stamp, o?.rules); } catch { return null; }
+      },
+      scope(types, o) {
+        const key = typesKey(types, o);
+        if (!scopes.has(key)) scopes.set(key, scopeAnswer(summary, store, doc, project, defs, [...types], before, stamp, o));
+        return scopes.get(key);
+      },
+      touched(types, o) {
+        const key = typesKey(types, o);
+        if (!touched.has(key)) touched.set(key, touchedBy(summary, summary.scope(types, o), doc, side));
+        return touched.get(key);
+      }
+    };
+    list.unshift({store, project, defs, from: since, to, stamp: stamp?.text, before: before?.text, summary});
+    if (list.length > KEEP) list.length = KEEP;
+    return summary;
+  }
+
+  // ---------------------------------------------------------------- rule scopes
+  // One membership table per document and set of rule types on this thread. It is brought up to
+  // the journal's position when a consumer asks, one step per call, and the last steps' answers
+  // are kept: a consumer that is several steps behind gets them joined.
+  // S.scope(types, {rules}) reads a rule set the consumer holds in place of the stored one (as
+  // WaffleRules.compiled's own option); such a consumer has a table of its own.
+  const tables = new WeakMap(), RING = 32;
+  const typesKey = (types, o) => [...types].sort().join(",") + (o?.rules || o?.compiled ? "|given" : "");
+  const compiledAt = new WeakMap();
+  function compiledFor(doc, project, defs, to, stamp, rules) {
+    const R = G.WaffleRules, key = to + "/" + (stamp?.text ?? "?");
+    const old = compiledAt.get(doc);
+    if (old && old.key === key && old.defs === defs && old.project === project && old.rules === rules && stamp) return old.compiled;
+    stats.compiles++;
+    const compiled = R.compiled(doc, {defs: defs ?? undefined, project: project ?? undefined, ...(rules && {rules})});
+    compiledAt.set(doc, {key, defs, project, rules, compiled});
+    return compiled;
+  }
+  const everything = why => ({all: true, why, nets: new Set(), components: new Set(), ids: new Set(), boxes: []});
+  function scopeAnswer(S, store, doc, project, defs, types, before, stamp, o) {
+    const K = G.WaffleRules?.kit;
+    if (!K?.membership) return everything("rules");
+    // The table follows the board as it is: a summary the journal has moved past cannot ask.
+    if (seqOf(store, doc) !== S.to || stampOf(store, doc, project)?.text !== stamp?.text) return everything("stale");
+    let byDoc = tables.get(doc);
+    if (!byDoc) tables.set(doc, byDoc = new Map());
+    const key = typesKey(types, o);
+    let T = byDoc.get(key);
+    if (!T || T.store !== store || T.project !== project) byDoc.set(key, T = {store, project, table: K.membership(types, {boxes: true}), seq: null, stamp: null, ring: [], dropped: -1});
+    // Bring the table to this position.
+    if (T.seq !== S.to || T.stamp !== (stamp?.text ?? null) || !stamp) {
+      let compiled, changes = null;
+      try { compiled = o?.compiled ?? compiledFor(doc, project, defs, S.to, stamp, o?.rules); } catch { compiled = null; }
+      // Only this board's items changed since the table's last step: the journal names them.
+      if (T.seq != null && stamp && T.stamp === stamp.text) {
+        let ch = null;
+        try { ch = store.recordedChanges(doc, T.seq, 8192); } catch { ch = null; }
+        if (ch?.ids && ch.seq === S.to) changes = {ids: ch.ids, items: ch.items};
+      }
+      stats.scopeUpdates++;
+      let answer;
+      try { answer = compiled ? T.table.update(doc, compiled, changes) : everything("rules"); } catch { answer = everything("rules"); }
+      T.ring.push({fromSeq: T.seq, toSeq: S.to, toStamp: stamp?.text ?? null, answer});
+      if (T.ring.length > RING) T.dropped = Math.max(T.dropped, T.ring.shift().toSeq);
+      T.seq = S.to; T.stamp = stamp?.text ?? null;
+    }
+    // The steps after the consumer's position, which only a whole cursor names (a rule edit does
+    // not move the journal's item position). Where the table made no step that ended there, every
+    // step that ended at or after that item position is taken: more than needed, never less.
+    if (!before) return everything("cursor");
+    const ring = T.ring;
+    let start = -1;
+    for (let k = ring.length - 1; k >= 0; k--) if (ring[k].toSeq === S.from && ring[k].toStamp === before.text) { start = k + 1; break; }
+    if (start < 0) {
+      if (T.dropped >= S.from) return everything("history");
+      start = ring.findIndex(e => e.toSeq >= S.from);
+      if (start < 0) start = ring.length;
+    }
+    const out = {all: false, nets: new Set(), components: new Set(), ids: new Set(), boxes: []};
+    for (let k = start; k < ring.length; k++) {
+      const a = ring[k].answer;
+      if (a.all) return a;
+      for (const n of a.nets) out.nets.add(n);
+      for (const n of a.components) out.components.add(n);
+      for (const n of a.ids) out.ids.add(n);
+      out.boxes.push(...a.boxes);
+    }
+    return out;
+  }
+  const overlap = (a, b) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+  // The membership table's own reading of an answer (rules.js touches), with the object's extent.
+  function touchedBy(S, a, doc, side) {
+    if (!a || a.all) return null;
+    if (!a.nets.size && !a.components.size && !a.ids.size && !a.boxes.length) return [];
+    stats.scans++;
+    const out = [], any = a.nets.has("");
+    for (const item of doc.items || []) {
+      if (S.objects.has(item.id)) continue;
+      let hit = a.ids.has(item.id);
+      // A region is asked of everything the object draws; one that cannot be placed counts as inside.
+      if (!hit && a.boxes.length) { const b = boxOf("extent", item, doc, side.defs, side.copper()); hit = !b || a.boxes.some(x => overlap(x, b)); }
+      if (!hit) hit = item.kind === "part" ? a.components.has(item.ref) || a.nets.size > 0 && (any || Object.values(item.pinNets || {}).some(n => a.nets.has(n))) :
+        a.nets.has(item.net || "") || !!item.keepout && any;
+      if (hit) out.push(item.id);
+    }
+    return out;
+  }
+  function reset(doc) {
+    if (doc) { memo.delete(doc); tables.delete(doc); compiledAt.delete(doc); coppers.delete(doc); }
+    for (const k of Object.keys(stats)) stats[k] = 0;
+  }
+  return Object.freeze({of, cursor, facts, netsOf, layersOf, box: boxOf, stats: () => ({...stats}), reset});
+})();

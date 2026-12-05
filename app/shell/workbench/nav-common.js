@@ -28,6 +28,58 @@ globalThis.WaffleNavCommon = (() => {
     const l = el("label", null, "ui-switch-row"), box = elWithAttributes("input", null, "ui-switch", {type: "checkbox", role: "switch", "aria-label": name});
     box.checked = checked; box.onchange = () => update(box.checked, box); l.append(box); appendPropertyRow(parent, label, null, l); return box;
   }
+  function renderKeepoutRestrictions(parent, itemsOrRead, onToggle, opts = {}) {
+    const d = opts.doc || parent.ownerDocument || document;
+    const mk = (tag, text, cls) => elementIn(d, tag, text, cls);
+    const row = mk("div", null, "ui-prop-row" + (opts.rowClass ? " " + opts.rowClass : ""));
+    row.dataset.stacked = "";
+    const caption = mk("span", "Restrictions");
+    caption.title = "Restrictions";
+    const list = mk("div", null, "ui-checkbox-list");
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-label", "Keep-out restrictions");
+    const bits = A().keepoutBits;
+    const entries = globalThis.WafflePCBAppearance?.KEEPOUT_RESTRICTIONS || [
+      ["track", "Tracks"], ["via", "Vias"], ["copper", "Copper pours"], ["smdPad", "SMD pads"], ["throughPad", "Through-hole pads"]
+    ];
+    const read = key => {
+      if (Array.isArray(itemsOrRead)) {
+        const all = itemsOrRead.every(it => A().keepoutBlocks(it, key));
+        const any = itemsOrRead.some(it => A().keepoutBlocks(it, key));
+        return {checked: all, indeterminate: any && !all};
+      }
+      if (typeof itemsOrRead === "function") {
+        const v = itemsOrRead(key);
+        return v === "mixed" ? {checked: false, indeterminate: true} : {checked: !!v, indeterminate: false};
+      }
+      const m = Number.isInteger(itemsOrRead) ? itemsOrRead : 31;
+      return {checked: !!(m & bits[key]), indeterminate: false};
+    };
+    const inputs = {};
+    for (const [key, label] of entries) {
+      const state = read(key);
+      const lab = mk("label", null, "ui-checkbox-row");
+      const inp = mk("input", null, "ui-checkbox");
+      inp.type = "checkbox";
+      inp.checked = state.checked;
+      inp.indeterminate = state.indeterminate;
+      inp.dataset.keepoutRestriction = key;
+      inp.onchange = () => {
+        const scope = parent.closest?.("#inspector, .pcbdraw-props, .fe-props, dialog") || parent.parentNode || d;
+        const wasFocused = d.activeElement === inp;
+        onToggle(key, inp.checked, inp);
+        if (wasFocused && !inp.isConnected) {
+          scope.querySelector?.(`[data-keepout-restriction="${key}"]`)?.focus?.({preventScroll: true});
+        }
+      };
+      lab.append(inp, mk("span", label));
+      list.append(lab);
+      inputs[key] = inp;
+    }
+    row.append(caption, list);
+    parent.append(row);
+    return {row, list, inputs};
+  }
   const measure = (input, unit) => { const m = el("span", null, "ui-field-measure"); m.append(input, el("span", unit, "ui-field-unit")); return m; };
   // The icon bank in index.html owns the geometry. The enclosing control owns the label.
   function icon(name) {
@@ -244,13 +296,18 @@ globalThis.WaffleNavCommon = (() => {
   function hostReady(host) {while (waiting.length) {const fn = waiting.shift(); try {fn(host);} catch (e) {globalThis.console?.error?.(e);}}}
 
   // Install menu items once into an existing menu (by data-menu), after an anchor action if given.
-  function menuItem(menu, action, text, {after = null, scope = null, separator = false, checkable = false} = {}) {
+  function menuItem(menu, action, text, {after = null, scope = null, separator = false, checkable = false, checked = false} = {}) {
     if (!hasDOM()) return null;
     const list = document.querySelector('.work-menu[data-menu="' + menu + '"] .menu-items');
     if (!list || list.querySelector('[data-action="' + action + '"]')) return list?.querySelector('[data-action="' + action + '"]') || null;
-    const b = el("button", globalThis.WaffleI18n?.text?.(text, "menu") ?? text); b.type = "button"; b.setAttribute("role", "menuitem"); b.dataset.action = action; // i18n: menu label
+    const b = el("button", globalThis.WaffleI18n?.text?.(text, "menu") ?? text); b.type = "button"; b.setAttribute("role", checkable ? "menuitemcheckbox" : "menuitem"); b.dataset.action = action; // i18n: menu label
     if (scope) b.dataset.scope = scope;
-    if (checkable) b.dataset.checkable = "true";
+    if (checkable) {
+      const state = String(!!checked);
+      b.dataset.checkable = "true";
+      b.setAttribute("aria-checked", state);
+      b.dataset.checked = state;
+    }
     // integ-slot: index.html names a home for known items (<i data-slot>) inside the menu
     // structure (submenus); the item takes the slot's short label. A slot in another menu
     // (Window › Panels for the status-bar Panels menu) receives a copy.
@@ -269,10 +326,11 @@ globalThis.WaffleNavCommon = (() => {
   }
   function setChecked(action, on) {
     if (!hasDOM()) return;
+    const checked = String(!!on);
     for (const b of document.querySelectorAll('[data-action="' + action + '"][data-checkable]')) {
-      b.dataset.checked = String(!!on);
-      const base = b.dataset.label || (b.dataset.label = menuLabel(b));
-      b.setAttribute("aria-label", base + (on ? " (on)" : " (off)"));
+      b.setAttribute("role", "menuitemcheckbox");
+      b.setAttribute("aria-checked", checked);
+      b.dataset.checked = checked;
     }
   }
 
@@ -301,7 +359,7 @@ globalThis.WaffleNavCommon = (() => {
     try { return globalThis.localStorage?.getItem("atrium-cross-select") === "1"; }
     catch { return false; }
   }
-  return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, appendSwitchRow, measure, icon, button, actionButton, actionMenu, shortcutTitle, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+  return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, ready, hostReady, menuItem, menuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};

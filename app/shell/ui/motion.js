@@ -6,6 +6,12 @@ globalThis.WaffleMotionUI = (() => {
   const disabledListeners = new Map();
   const hidden = Object.freeze({transform: "scale(.97)", opacity: 0});
   const fallbackCurve = "cubic-bezier(.23,1,.32,1)";
+  const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : G.document) || null);
+  const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
+  const cssOf = n => {
+    const fn = winOf(n)?.getComputedStyle || G.getComputedStyle;
+    return typeof fn === "function" ? fn(n) : null;
+  };
   let reduced, hoverQuery, stopWatching;
 
   function systemMotion() {
@@ -16,17 +22,18 @@ globalThis.WaffleMotionUI = (() => {
     if (input === "keyboard" || input === "pointer") return input;
     if (input?.type?.startsWith("key") || input?.type === "click" && input.detail === 0) return "keyboard";
     if (input?.type) return "pointer";
-    return G.document?.documentElement?.getAttribute?.("data-motion-input") || "pointer";
+    const d = input?.target ? docOf(input.target) : G.document;
+    return d?.documentElement?.getAttribute?.("data-motion-input") || G.document?.documentElement?.getAttribute?.("data-motion-input") || "pointer";
   }
-  function eligible(input) {
-    const root = G.document?.documentElement;
+  function eligible(input, element) {
+    const root = (element ? docOf(element) : G.document)?.documentElement;
     return intentOf(input) !== "keyboard" && root?.getAttribute?.("data-motion") !== "off" &&
       !root?.hasAttribute?.("data-efficient") && !G.WafflePower?.efficient?.();
   }
-  const visible = () => G.document?.visibilityState !== "hidden" && G.WafflePower?.visible?.() !== false;
-  const enabled = input => eligible(input) && visible();
-  const allowTravel = () => G.document?.documentElement?.getAttribute?.("data-motion") !== "reduce" && !systemMotion()?.matches;
-  const moves = input => enabled(input) && allowTravel();
+  const visible = element => (element ? docOf(element) : G.document)?.visibilityState !== "hidden" && G.WafflePower?.visible?.() !== false;
+  const enabled = (input, element) => eligible(input, element) && visible(element);
+  const allowTravel = element => (element ? docOf(element) : G.document)?.documentElement?.getAttribute?.("data-motion") !== "reduce" && !systemMotion()?.matches;
+  const moves = (input, element) => enabled(input, element) && allowTravel(element);
   function hover(input) {
     if (!enabled(input)) return false;
     if (hoverQuery === undefined) hoverQuery = G.matchMedia?.("(hover:hover) and (pointer:fine)") ?? null;
@@ -35,17 +42,19 @@ globalThis.WaffleMotionUI = (() => {
   function refresh() {
     const fade = eligible(), shown = visible(), move = fade && allowTravel();
     for (const track of [...active.values()]) {
-      if (!fade) finish(track, true);
-      else if (!move && track.keys.includes("transform")) {
+      const el = track.element;
+      const tFade = eligible(undefined, el), tShown = visible(el), tMove = tFade && allowTravel(el);
+      if (!tFade) finish(track, true);
+      else if (!tMove && track.keys.includes("transform")) {
         if (!track.keys.includes("opacity") || !track.animation.effect?.setKeyframes) finish(track, true);
         else {
           track.keys = ["opacity"];
           track.animation.effect.setKeyframes(track.frames.map(({opacity}) => ({opacity})));
         }
       }
-      if (!track.live || track.paused === !shown) continue;
-      track.paused = !shown;
-      if (shown) track.animation.play();
+      if (!track.live || track.paused === !tShown) continue;
+      track.paused = !tShown;
+      if (tShown) track.animation.play();
       else {
         const at = track.animation.currentTime;
         track.animation.pause();
@@ -63,12 +72,21 @@ globalThis.WaffleMotionUI = (() => {
     const observer = root && G.MutationObserver ? new G.MutationObserver(refresh) : null;
     observer?.observe(root, {attributes:true, attributeFilter:["data-motion", "data-motion-input", "data-efficient"]});
     media?.addEventListener?.("change", refresh);
-    doc?.addEventListener?.("visibilitychange", refresh);
+    const visDocs = new Set();
+    const offDocs = G.WaffleHostDocuments?.onDocument?.(({type, doc: d}) => {
+      if (!d?.addEventListener) return;
+      if (type === "attach") { visDocs.add(d); d.addEventListener("visibilitychange", refresh); }
+      else if (type === "detach") { visDocs.delete(d); d.removeEventListener("visibilitychange", refresh); }
+    });
+    if (!offDocs) doc?.addEventListener?.("visibilitychange", refresh);
     const unpower = G.WafflePower?.onChange?.(refresh);
     stopWatching = () => {
       observer?.disconnect();
       media?.removeEventListener?.("change", refresh);
-      doc?.removeEventListener?.("visibilitychange", refresh);
+      offDocs?.();
+      for (const d of visDocs) d.removeEventListener?.("visibilitychange", refresh);
+      visDocs.clear();
+      if (!offDocs) doc?.removeEventListener?.("visibilitychange", refresh);
       unpower?.();
       stopWatching = null;
     };
@@ -118,17 +136,18 @@ globalThis.WaffleMotionUI = (() => {
   }
   function transition(element, start, target, {curve = "decelerate", duration = "base", delay = 0, intent, done} = {}) {
     const old = active.get(element);
-    if (!enabled(intent) || typeof element?.animate !== "function" || typeof G.getComputedStyle !== "function") {
+    const getStyle = winOf(element)?.getComputedStyle || G.getComputedStyle;
+    if (!enabled(intent, element) || typeof element?.animate !== "function" || typeof getStyle !== "function") {
       cancel(element);
       return immediate(done);
     }
     // ComputedStyle is live. Copy the evaluated values before cancelling the old effect.
-    const live = old && G.getComputedStyle(element);
+    const live = old && cssOf(element);
     const previous = old && {keys:old.keys, style:{transform:live.transform, opacity:live.opacity}};
     cancel(element);
-    const base = G.getComputedStyle(element);
+    const base = cssOf(element);
     const frames = framesOf(base,start,target,previous);
-    if (!moves(intent)) for (const frame of frames) delete frame.transform;
+    if (!moves(intent, element)) for (const frame of frames) delete frame.transform;
     const keys = Object.keys(frames[0]);
     const token = typeof duration === "string" ? base.getPropertyValue("--motion-" + duration).trim() : "";
     const ms = Math.min(299,typeof duration === "number" ? duration :
@@ -166,15 +185,16 @@ globalThis.WaffleMotionUI = (() => {
       enter:incoming ? enter(incoming,options.enter) : null};
   }
   function flip(elements, mutate, options) {
-    if (!moves(options?.intent)) {
+    const list = [...elements];
+    if (!moves(options?.intent, list[0])) {
       mutate();
       return [];
     }
     // All reads precede each layout write. Capturing the current animated rect
     // also makes a second relayout continue from the position already on screen.
-    const first = new Map([...elements].filter(el => typeof el.animate === "function")
+    const first = new Map(list.filter(el => typeof el.animate === "function")
       .map(el => [el,{rect:el.getBoundingClientRect(),
-        opacity:active.get(el)?.keys.includes("opacity") ? G.getComputedStyle(el).opacity : undefined}]));
+        opacity:active.get(el)?.keys.includes("opacity") ? cssOf(el)?.opacity : undefined}]));
     for (const el of first.keys()) cancel(el);
     mutate();
     const targets = [];
@@ -185,7 +205,7 @@ globalThis.WaffleMotionUI = (() => {
       const dx = before.left - after.left, dy = before.top - after.top;
       const sx = before.width / after.width, sy = before.height / after.height;
       if (!dx && !dy && sx === 1 && sy === 1 && opacity === undefined) continue;
-      const style = G.getComputedStyle(el);
+      const style = cssOf(el);
       const [ox,oy] = style.transformOrigin.split(" ").map(Number.parseFloat);
       const x = dx + (sx-1)*(ox || 0), y = dy + (sy-1)*(oy || 0);
       const rest = style.transform === "none" ? "" : " " + style.transform;

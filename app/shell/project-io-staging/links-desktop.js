@@ -284,5 +284,5 @@ globalThis.WaffleLinksDesktop = (() => {
     return result;
   }
   const receive = url => open(url).then(result => result.status === "found");
-  return Object.freeze({index:currentIndex, covered, complete, resolveTargets, gitPage, follow, open, message, copyLink, copyTarget, receive});
+  return Object.freeze({index:currentIndex, covered, complete, resolveTargets, gitPage, reveal, follow, open, message, copyLink, copyTarget, receive});
 })();

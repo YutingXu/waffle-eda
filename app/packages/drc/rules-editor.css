@@ -57,7 +57,7 @@
 .rules-unit { color: var(--muted); font-size: var(--fs-11); min-width: 22px; }
 .rules-editor fieldset { border: 0; margin: var(--s-12) 0 var(--s-8); padding: 0; min-width: 0; }
 .rules-editor legend { width: 100%; padding: 0 0 var(--s-4); margin-bottom: var(--s-6); border-bottom: 1px solid var(--line); font-size: var(--fs-12); font-weight: var(--fw-semibold); color: var(--head-ink); }
-.rules-scope-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+.rules-scope-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 4px 0 8px; }
 .rules-scope-row select { min-width: 160px; }
 .rules-query { display: block; font: var(--fs-11)/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; margin-top: 2px; }
 td .rules-query { display: inline; }
@@ -76,6 +76,11 @@ td .rules-query { display: inline; }
 .rules-table .rules-scope-col { min-width: 84px; max-width: 180px; }
 .rules-table .rules-scope-code { overflow-wrap: anywhere; white-space: normal; }
 .rules-table .rules-attr-col { min-width: 140px; }
+.rules-table tr.rules-checks-group > td { font-weight: var(--fw-semibold); color: var(--head-ink); background: var(--rules-head); font-size: var(--fs-11); padding: var(--s-4) var(--s-8); }
+.rules-check-modes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-16); margin: var(--s-4) 0 var(--s-8); }
+.rules-check-notice { margin: var(--s-4) 0 var(--s-8); }
+.rules-check-note { display: block; color: var(--muted); font-size: var(--fs-11); }
+.rules-check-batch-only { display: inline-flex; justify-content: center; font-size: var(--fs-11); white-space: nowrap; }
 .rules-layer-table input { width: 76px; }
 .rules-layer-table .rules-unit { display: none; }
 .rules-layer-box { margin-top: 8px; display: grid; gap: 4px; }

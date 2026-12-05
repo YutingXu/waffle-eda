@@ -549,6 +549,108 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   console.log("PASS KiCad rule bounds exceeding ±2147.483647 mm omit/skip cleanly and re-import");
 }
 
+// Round-2 C2 (switchable footprints in board & BOM export) & C5 (pad.pasteApertures in board export)
+{
+  const fpPrimary = {
+    name: "SOIC-8",
+    pads: [
+      {number: "1", x: -2, y: 0, w: 1.2, h: 0.6, shape: "rect", layer: "Top"},
+      {number: "2", x: 2, y: 0, w: 1.2, h: 0.6, shape: "rect", layer: "Top"}
+    ],
+    shapes: []
+  };
+  const fpAlt = {
+    name: "QFN-16",
+    pads: [
+      {
+        number: "1", x: -1, y: 0, w: 2.4, h: 2.4, shape: "rect", angle: 90,
+        pasteApertures: [{x: -0.5, y: 0, w: 0.8, h: 1.2}, {x: 0.5, y: 0, w: 0.8, h: 1.2}]
+      },
+      {number: "2", x: 1, y: 0, w: 0.7, h: 0.4, shape: "rect", layer: "Top"},
+      {number: "3", x: 0, y: 1.5, w: 0.8, h: 0.8, shape: "circle", layer: "Inner 2"}
+    ],
+    shapes: []
+  };
+  const fpPrecisionSentinel = {
+    name: "SOIC-8",
+    pads: [
+      {number: "1", x: -2.125, y: 0, w: 1.2, h: 0.6, shape: "rect", layer: "Top"},
+      {number: "2", x: 2.125, y: 0, w: 1.2, h: 0.6, shape: "rect", layer: "Top"}
+    ],
+    shapes: []
+  };
+  const def = {
+    id: "def-switch",
+    name: "SWITCH_IC",
+    prefix: "U",
+    value: "SW1",
+    footprint: fpPrimary,
+    footprints: [fpPrimary, fpAlt],
+    activeFootprint: "SOIC-8",
+    source: {kind: "kicad-footprint", entry: "Pkg:SOIC-8"},
+    symbol: {
+      pins: [{x: -5.08, y: 0, number: "1", name: "A", electrical: 0}, {x: 5.08, y: 0, number: "2", name: "B", electrical: 2}],
+      shapes: []
+    }
+  };
+  const p = A.project("SwitchableFP", [def]);
+  const sch = p.documents[0], pcb = p.documents[1];
+  pcb.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  sch.items.push(
+    {id: "s1", kind: "part", def: def.id, ref: "U1", value: "SW1", link: "lnk-1", x: 10, y: 10, angle: 0},
+    {id: "s2", kind: "part", def: def.id, ref: "U2", value: "SW1", link: "lnk-2", x: 30, y: 10, angle: 0, footprintName: "QFN-16"}
+  );
+  pcb.items.push(
+    {id: "b1", kind: "part", def: def.id, ref: "U1", value: "SW1", link: "lnk-1", x: 8, y: 10, angle: 0, layer: "Top", pinNets: {"1": "N1", "2": "N2"}},
+    {id: "b2", kind: "part", def: def.id, ref: "U2", value: "SW1", link: "lnk-2", x: 20, y: 10, angle: 90, layer: "Top", footprintName: "QFN-16", pinNets: {"1": "N1", "3": "ALT_ONLY_NET"}},
+    {id: "b3", kind: "part", def: def.id, ref: "U3", value: "SW1", x: 25, y: 10, angle: 0, layer: "Bottom", mirror: true, footprintName: "QFN-16", pinNets: {"1": "N1"}}
+  );
+  const observer = {
+    precision: {footprint: () => fpPrecisionSentinel, rule: (_, r) => r, angle: () => undefined},
+    items: (_, list) => list,
+    diagnostics: fn => fn,
+    observed() {}
+  };
+  const out = K.exportBoard(p, pcb, observer);
+  const tree = parse(out.content);
+  const layerNames = kids(tree, "layers")[0].slice(1).map(l => l[1]);
+  assert.ok(layerNames.includes("In2.Cu"), "C2: inner copper layer from alternate footprint is declared");
+  const netNames = kids(tree, "net").map(x => x[2]);
+  assert.ok(netNames.includes("ALT_ONLY_NET"), "C2: pad net from alternate footprint is declared");
+  const fps = kids(tree, "footprint");
+  const fpU1 = fps.find(f => kids(f, "fp_text").some(t => t[1] === "reference" && t[2] === "U1"));
+  const fpU2 = fps.find(f => kids(f, "fp_text").some(t => t[1] === "reference" && t[2] === "U2"));
+  const fpU3 = fps.find(f => kids(f, "fp_text").some(t => t[1] === "reference" && t[2] === "U3"));
+  assert.equal(fpU1[1], "Pkg:SOIC-8", "C2: primary placement preserves def.source.entry");
+  assert.ok(kids(fpU1, "pad").some(pd => Math.abs(Number(kids(pd, "at")[0][1]) - (-2.125)) < 1e-4), "C2: primary placement applies observer.precision.footprint");
+  assert.equal(fpU2[1], "Waffle:QFN-16", "C2: alternate placement uses resolved alternate footprint name, not def.source.entry");
+  const u2Pads = kids(fpU2, "pad");
+  assert.equal(u2Pads.length, 5, "C2+C5: U2 emits 3 QFN-16 pads + 2 paste-only aperture pads");
+  const u2Pad1 = u2Pads.find(pd => pd[1] === "1");
+  const u2Pad1Layers = kids(u2Pad1, "layers")[0].slice(1);
+  assert.ok(u2Pad1Layers.includes("F.Cu") && u2Pad1Layers.includes("F.Mask") && !u2Pad1Layers.includes("F.Paste"), "C5: board export suppresses F.Paste on copper pad with pasteApertures");
+  const u2PastePads = u2Pads.filter(pd => pd[1] === "" && kids(pd, "layers")[0].slice(1).join(",") === "F.Paste");
+  assert.equal(u2PastePads.length, 2, "C5: board export emits 2 F.Paste aperture pads");
+  // Pad 1 at (-1, 0) rotated 90 deg CW: apertures (-0.5, 0) -> (-1, -0.5) and (0.5, 0) -> (-1, 0.5); global angle = 90+90=180
+  const u2PastePts = u2PastePads.map(pd => kids(pd, "at")[0].slice(1).map(Number)).sort((a, b) => a[1] - b[1]);
+  assert.ok(nearP(u2PastePts[0], [-1, -0.5]) && near(u2PastePts[0][2], 180), "C5: rotated board paste aperture 0 position & global angle");
+  assert.ok(nearP(u2PastePts[1], [-1, 0.5]) && near(u2PastePts[1][2], 180), "C5: rotated board paste aperture 1 position & global angle");
+  // Mirrored bottom part U3 emits B.Paste aperture pads and suppresses B.Paste on copper pad
+  const u3Pads = kids(fpU3, "pad");
+  const u3Pad1 = u3Pads.find(pd => pd[1] === "1");
+  assert.ok(!kids(u3Pad1, "layers")[0].slice(1).includes("B.Paste"), "C5: mirrored bottom copper pad suppresses B.Paste");
+  assert.equal(u3Pads.filter(pd => pd[1] === "" && kids(pd, "layers")[0].slice(1).join(",") === "B.Paste").length, 2, "C5: mirrored bottom part emits 2 B.Paste aperture pads");
+  assert.ok(reimport(out).board, "C2+C5: board with alternate footprint & pasteApertures re-imports cleanly");
+
+  // C2: BOM export resolves placed alternate footprint
+  const pcbBom = K.exportBOM(p, pcb).content;
+  assert.match(pcbBom, /"U1","SW1","SOIC-8"/, "C2: PCB BOM resolves primary footprint");
+  assert.match(pcbBom, /"U2","SW1","QFN-16"/, "C2: PCB BOM resolves alternate footprint");
+  const schBom = K.exportBOM(p, sch).content;
+  assert.match(schBom, /"U2","SW1","QFN-16"/, "C2: Schematic BOM resolves item.footprintName");
+  console.log("PASS Round-2 C2/C5 KiCad board & BOM export regressions (switchable footprints + pasteApertures)");
+}
+
 // ------------------------------------------------------------------ 4. real designs (optional)
 const at = process.argv.indexOf("--real");
 if (at >= 0) {

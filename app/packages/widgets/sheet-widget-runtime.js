@@ -3,21 +3,81 @@
 globalThis.WaffleSheetWidgetRuntime = (() => {
   const G=globalThis,W=G.WaffleSheetWidgets;
   const tableInputs=new WeakMap(), interactions=new WeakMap();
-  let projects=new WeakMap(), colours=null;
+  let projects=new WeakMap(), colours=null, uiColours=null;
   const optional=name=>G[name]?Promise.resolve(G[name]):G.WaffleLazy?.modules().includes(name)?G.WaffleLazy.need(name):Promise.resolve(null);
   function storage(project) {
     let state=projects.get(project);
     if (!state) {state={views:new Map(),sweeps:new Map()};projects.set(project,state);}
     return state;
   }
-  function theme() {
-    if (colours) return colours;
+  function darkSheet() {
+    const paper=G.WaffleSchAppearance?.paper || G.WaffleTheme?.canvasPalette?.("sch")?.paper || "#fffcf8";
+    const m=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(paper).trim());
+    if (m) {
+      const h=m[1].length===3?m[1].replace(/./g,c=>c+c):m[1];
+      const rgb=[0,2,4].map(n=>parseInt(h.slice(n,n+2),16));
+      return .213*rgb[0]+.715*rgb[1]+.072*rgb[2]<120;
+    }
+    return false;
+  }
+  function checkInk(accent,fallback="#ffffff") {
+    try { return G.WaffleTheme?.color?.bestInk?.(accent) || fallback; } catch { return fallback; }
+  }
+  function theme({surface="canvas"}={}) {
     if (typeof document==="undefined") return {};
     const style=getComputedStyle(document.documentElement),get=k=>style.getPropertyValue("--"+k).trim();
-    colours={paper:get("field"),ink:get("ink"),line:get("line-strong"),muted:get("muted"),accent:get("accent"),warning:get("warning"),broken:get("danger")};
-    return Object.fromEntries(Object.entries(colours).filter(([,v])=>v));
+    const uiTheme=document.documentElement.dataset.theme, hc=uiTheme==="hc", uiDark=uiTheme==="dark" || hc;
+    if (surface==="ui") {
+      if (uiColours) return uiColours;
+      const accent=get("accent") || (uiDark?"#0a84ff":"#1559a7");
+      const accentText=get("accent-text") || accent;
+      uiColours=Object.fromEntries(Object.entries({
+        paper:hc?(get("field") || "#000000"):uiDark?"#252629":(get("field") || "#ffffff"),
+        headerBg:hc?(get("panel-head") || "#121212"):uiDark?"#2c2d31":"#fafbfc",
+        surface:get("panel"), subtle:hc?(get("raised") || "#2a2a2a"):uiDark?"#34363c":"#f1f4f8",
+        ink:get("ink"), line:hc?(get("line-strong") || "#6fc3df"):uiDark?"rgba(255,255,255,0.12)":(get("line") || "#dce3ec"),
+        lineStrong:get("line-strong"), muted:get("muted"),
+        accent, accentText,
+        onPrimary:hc?(get("on-accent") || "#000000"):checkInk(accent,get("on-accent") || "#ffffff"),
+        success:get("success") || get("ok-ink"), warning:get("warning"), broken:get("danger"),
+        shadow:uiDark?"rgba(0,0,0,0.34)":"rgba(15,23,42,0.10)",
+        tintAccent:uiDark?"rgba(137,196,255,0.16)":"rgba(21,89,167,0.10)",
+        tintSuccess:uiDark?"rgba(125,216,165,0.15)":"rgba(21,107,42,0.11)",
+        tintWarning:uiDark?"rgba(240,196,106,0.16)":"rgba(154,91,0,0.12)",
+        tintDanger:uiDark?"rgba(255,131,124,0.16)":"rgba(196,40,28,0.11)"
+      }).filter(([,v])=>v));
+      return uiColours;
+    }
+    if (colours) return colours;
+    const dark=darkSheet();
+    if (dark) {
+      const accent=uiDark ? (get("accent") || "#0a84ff") : "#0a84ff";
+      const accentText=uiDark ? (get("accent-text") || "#89c4ff") : "#89c4ff";
+      colours={
+        paper:hc?"#000000":"#252629", headerBg:hc?"#121212":"#2c2d31", surface:hc?"#000000":"#2a2b2f", subtle:hc?"#2a2a2a":"#34363c",
+        ink:hc?"#ffffff":"#e8ecf1", muted:hc?"#dedede":"#a8b2be", line:hc?"#6fc3df":"rgba(255,255,255,0.14)", lineStrong:hc?"#8a8a8a":"#6c7684",
+        accent, accentText, onPrimary:hc?"#000000":checkInk(accent,"#ffffff"),
+        success:"#7dd8a5", warning:"#f0c46a", broken:"#ff837c",
+        shadow:"rgba(0,0,0,0.36)",
+        tintAccent:"rgba(137,196,255,0.16)", tintSuccess:"rgba(125,216,165,0.15)",
+        tintWarning:"rgba(240,196,106,0.16)", tintDanger:"rgba(255,131,124,0.16)"
+      };
+    } else {
+      const accent=!uiDark && get("accent") || "#1559a7";
+      const accentText=!uiDark && (get("accent-text") || get("accent")) || "#1559a7";
+      colours={
+        paper:"#ffffff", headerBg:"#fafbfc", surface:"#f8fafc", subtle:"#f1f4f8",
+        ink:"#1d2530", muted:"#5c6878", line:"#dce3ec", lineStrong:"#94a3b8",
+        accent, accentText, onPrimary:checkInk(accent,"#ffffff"),
+        success:"#156b2a", warning:"#9a5b00", broken:"#c4281c",
+        shadow:"rgba(15,23,42,0.09)",
+        tintAccent:"rgba(21,89,167,0.10)", tintSuccess:"rgba(21,107,42,0.11)",
+        tintWarning:"rgba(154,91,0,0.12)", tintDanger:"rgba(196,40,28,0.11)"
+      };
+    }
+    return colours;
   }
-  function invalidate() {projects=new WeakMap();colours=null;G.WaffleNavHost?.invalidate?.();}
+  function invalidate() {projects=new WeakMap();colours=null;uiColours=null;G.WaffleNavHost?.invalidate?.();}
   const current=(h,p,rev)=>!h || h.project()===p && h.revision()===rev;
   function calculationInputs(item) {
     const s=item.widget.state;
@@ -191,7 +251,9 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
   function entries(ctx) {
     if (!ctx || ctx.surface || ctx.kind!=="schematic") return [];
     const available=[...Object.entries(W.types).map(([type,title])=>({type,title})),...(G.WaffleExtensionWidgetDeclarations?.entries() || [])];
-    return available.map(({type,title})=>({key:"widget:"+type,kind:"insert",label:title,detail:"Sheet widget",group:"Widgets",keywords:"notebook widget "+type,
+    return available.map(({type,title})=>{
+      const info=G.WaffleWidgetCatalogue.meta?.[type] || {icon:"widgets",detail:"Extension widget"};
+      return {key:"widget:"+type,kind:"insert",label:title,detail:info.detail,icon:info.icon,group:"Widgets",keywords:"notebook widget "+type,
       ...(type==="todo"?{inline:G.WaffleWidgetCatalogue.todoAliases}:{}),preview:async r=>{
         const directTable=type==="table" && G.WafflePrefs?.get("butter.tables")===true;
         const [ext,T]=await Promise.all([
@@ -214,7 +276,8 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
         let i=ext?ext.make(type,at):W.make(type,at,{argument:r.argument || "",part:partIn(c)});
         if (T) i=T.upgrade(i);
         h.edit(()=>d.items.push(i),"Place "+title,[i]);h.setTool("select");h.select([i.id]);h.canvas()?.focus();return i;
-      }}));
+      }};
+    });
   }
   function activateRow(h,doc,item,point,pointerType) {
     if (h?.tool?.()!=="select" || !W.isWidget(item) || !doc || !point) return false;
@@ -236,22 +299,26 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
       if (M) {
         const viewRow=preparedView(project,doc,item,h.revision())?.rows[index] || W.view(project,doc,item,{host:h,mentions:M}).rows[index];
         const spans=viewRow?.cells?.[0]?.spans;
+        let rightEdge=item.w-1.5;
         if (spans?.length && typeof document!=="undefined") {
           const mctx=document.createElement("canvas").getContext?.("2d");
-          if (mctx) mctx.font="1.65px system-ui";
-          const mark=viewRow.checked==null?"":viewRow.checked?"☑ ":"☐ ";
-          const widthOf=s=>mctx ? mctx.measureText(s).width : s.length*1.65*.55;
-          let dx=1.35 + (mark ? widthOf(mark) : 0);
-          for (const sp of spans) {
+          const pFont=1.18, measureP=s=>mctx?mctx.measureText(s).width:s.length*pFont*.54;
+          const due=viewRow?.cells?.[2]?.text, assignee=viewRow?.cells?.[1]?.text;
+          if (due && rightEdge>14) { if (mctx) mctx.font="400 "+pFont+"px system-ui"; rightEdge-=Math.min(item.w*.24,measureP(due))+.95; }
+          if (assignee && rightEdge>14) { if (mctx) mctx.font="500 "+pFont+"px system-ui"; rightEdge-=Math.min(item.w*.26,measureP(assignee)+pFont*1.3)+.75; }
+          if (mctx) mctx.font="1.6px system-ui";
+          const widthOf=s=>mctx ? mctx.measureText(s).width : s.length*1.6*.54;
+          let dx=4.0;
+          if (x<=rightEdge) for (const sp of spans) {
             const w=widthOf(sp.text);
             if (sp.target) {
               first ||= sp.target;
-              if (x>=dx && x<=dx+w) { picked=sp.target; break; }
+              if (x>=dx-.3 && x<=Math.min(rightEdge,dx+w+.3)) { picked=sp.target; break; }
             }
             dx+=w;
           }
         }
-        if (!first) for (const seg of M.segments(r.text)) {
+        if (!first && x<=rightEdge) for (const seg of M.segments(r.text)) {
           if (!seg.mention) continue;
           first=M.resolveTarget(project,doc,seg.mention,h);
           if (first) break;
@@ -269,7 +336,7 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
       }
       return false;
     }
-    if (item.widget.type==="link" && index===0 && W.safeURL(item.widget.state.url)) {
+    if (item.widget.type==="link" && (index===0 || index===1) && W.safeURL(item.widget.state.url)) {
       try {Promise.resolve(W.openURL(item.widget.state.url)).catch(error=>h.info?.(error.message));}
       catch(error) {h.info?.(error.message);}
       return true;

@@ -129,7 +129,9 @@ globalThis.WaffleBOM = (() => {
       ref: clean(item.ref), comment: clean(item.value), def,
       description: alternateDescription?.(item, params) ?? (ownDescription(item) || clean(def?.description) || params.DESCRIPTION || ""),
       libRef: clean(def?.libRef ?? (doc.kind === "schematic" ? def?.name : "")) || params.LIBREF || params["LIB REF"] || "",
-      footprint: doc.kind === "pcb" ? clean(def?.footprint?.name || def?.name) : clean(def?.footprintName || def?.footprint?.name || params.FOOTPRINT),
+      footprint: doc.kind === "pcb"
+        ? clean(globalThis.Waffle?.resolveFootprint?.(def, item)?.name || item.footprintName || def?.footprint?.name || def?.name)
+        : clean(globalThis.Waffle?.resolveFootprint?.(def, item)?.name || item.footprintName || def?.footprintName || def?.footprint?.name || params.FOOTPRINT),
       params, item, mate: null
     };
   }
@@ -171,8 +173,13 @@ globalThis.WaffleBOM = (() => {
     const read = appliedParams || parameters;
     const sch = [], notes = [], multichannel = globalThis.WaffleMultichannel;
     const hierarchy = multichannel && sheets.length ? globalThis.WaffleHierarchy?.instancesCached?.(project) : null;
-    for (const sheet of sheets) for (const item of (multichannel?.sheetParts(project, sheet, hierarchy) || parts(sheet))) sch.push(describe(item, defs.get(item.def), sheet, read, alternateDescription));
-    const brd = parts(board).map(item => describe(item, defs.get(item.def), board, read, alternateDescription));
+    const withPrimary = (entry, item) => {
+      const d = defs.get(item.def);
+      entry.primaryDef = d?.mirrorOf ? defs.get(d.mirrorOf) || d : d;
+      return entry;
+    };
+    for (const sheet of sheets) for (const item of (multichannel?.sheetParts(project, sheet, hierarchy) || parts(sheet))) sch.push(withPrimary(describe(item, defs.get(item.def), sheet, read, alternateDescription), item));
+    const brd = parts(board).map(item => withPrimary(describe(item, defs.get(item.def), board, read, alternateDescription), item));
     const index = list => {
       const byLink = new Map(), byRef = new Map();
       for (const e of list) {
@@ -257,7 +264,7 @@ globalThis.WaffleBOM = (() => {
         const b = right.get(ref);
         if (!b) { add("schematic-only", s, null); continue; }
         if (!sameText(s.comment, b.comment)) add("comment", s, b);
-        const sf = clean(s.def?.footprintName || s.def?.footprint?.name || s.params.FOOTPRINT);
+        const sf = clean(globalThis.Waffle?.resolveFootprint?.(s.def, s.item)?.name || s.item?.footprintName || s.def?.footprintName || s.def?.footprint?.name || s.params.FOOTPRINT);
         if (sf && !sameText(sf, b.footprint)) add("footprint", {...s, footprint: sf}, b);
       }
       for (const [ref, b] of right) if (!left.has(ref)) add("board-only", null, b);
@@ -338,7 +345,7 @@ globalThis.WaffleBOM = (() => {
     return "";
   }
   const STATUS_TEXT = {dnp: "DNP", placeholder: "Placeholder", "missing-mpn": "No MPN", unbalanced: "Unbalanced", duplicate: "Duplicate", mismatch: "Board differs",
-    "out-of-stock": "Out of stock", eol: "EOL", nrnd: "NRND", obsolete: "Obsolete"};
+    "out-of-stock": "Out of stock", eol: "EOL", nrnd: "NRND", obsolete: "Obsolete", deprecated: "Deprecated"};
   const sortList = sort => (Array.isArray(sort) ? sort : sort ? [sort] : []).filter(s => s && typeof s.key === "string").map(s => ({key: s.key, dir: s.dir < 0 ? -1 : 1}));
   // Group included parts and compute every column value and status per line.
   function build(collected, settings = {}, all) {
@@ -407,6 +414,11 @@ globalThis.WaffleBOM = (() => {
         const sol = list.map(p => solutionFor(p, settings)).filter(Boolean);
         if (!dnp && sol.some(x => Number.isFinite(x.stock) && x.stock < list.length * boards)) status.push("out-of-stock");
         for (const life of ["eol", "nrnd", "obsolete"]) if (sol.some(x => x.lifecycle === life)) status.push(life);
+      }
+      if (!dnp) {
+        const lifeOf = d => globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(d) : String(d?.state || "").trim().toLowerCase();
+        if (list.some(p => lifeOf(p.primaryDef || p.def) === "obsolete") && !status.includes("obsolete")) status.push("obsolete");
+        else if (list.some(p => lifeOf(p.primaryDef || p.def) === "deprecated") && !status.includes("deprecated")) status.push("deprecated");
       }
       values.status = status.map(s => STATUS_TEXT[s]).join(", ");
       rows.push({parts: list, refs, first: refs[0] || "", values, status, dnp});

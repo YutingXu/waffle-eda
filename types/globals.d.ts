@@ -165,6 +165,10 @@ interface WaffleBoardTransform {
 interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
+  /** True when a textframe carries rich notebook, markup, sketch or checklist content. */
+  isRichTextFrame(item: {kind?: string} | null | undefined): boolean;
+  /** True when a schematic textframe is classified as a Note (plain note, sticky, callout or ink). */
+  isNoteTextFrame(item: {kind?: string} | null | undefined): boolean;
   notebookImage: {
     readonly MEDIA: ReadonlySet<string>;
     valid(image: object): boolean;
@@ -270,16 +274,31 @@ interface WaffleModelAPI {
   /** A new project with one schematic and one board. (Literal fields are widened: model.js builds it untyped.) */
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
   preferredDocument<D extends DocumentBase>(project: {documents: D[]}, kind: DocumentKind, activeId?: string | null): D | null;
+  childSheet<D extends DocumentBase>(project: {documents?: D[]} | null | undefined, doc: {id?: string} | null | undefined, symbol: {sheet?: string} | null | undefined): D | null;
   pristineImportPlaceholder(doc: DocumentBase): boolean;
   isOffsheet(item: {kind: string; schPaint?: any}): boolean;
   offsheetAngle(item: {angle?: number; schPaint?: any}): number;
   offsheetIO(value?: unknown): PortIO;
   geometries(def: Definition | undefined | null, kind: DocumentKind): Geometry | undefined;
-  gate<G extends Geometry | undefined | null>(g: G, item?: Partial<PartItem> | null): G;
+  gate<G extends Geometry | undefined | null>(g: G, item?: Partial<PartItem> | null, count?: number | Definition | null): G;
+  unitOf(item?: {unit?: unknown; part?: unknown} | null): number | null;
+  unitCount(def?: {unitCount?: unknown; symbol?: {parts?: number} | null} | null): number | null;
+  designatorPrefix(ref?: unknown, def?: {prefix?: unknown} | null, suffix?: string): string;
   gateLabel<T extends {ref?: string}>(item: T, def?: Definition | null): T;
+  parseGateRef(raw: unknown, count?: number | Definition | null): {ref: string; unit: number | null; explicit: boolean; letter: string; outOfRange: boolean};
+  packageTracker(proj?: Project | null): {
+    used: Map<string, any[]>;
+    packages: Map<string, any>;
+    reserve(ref: string, entry: any, fresh?: boolean): void;
+    finalize(): void;
+    freeUnit(p: any, unit: number | null | undefined, autoUnit?: boolean): number;
+    findFit(entry: any, opts?: {match?: (pkg: any, unit: number) => boolean; preferSheet?: string | null}): {pkg: any; unit: number} | null;
+  };
   padsForPin(def: Definition | undefined | null, pinNum: string | number | null | undefined): string[];
   pinForPad(def: Definition | undefined | null, padNum: string | number | null | undefined): string | null;
-  special<S>(s: S, item?: {ref?: string; value?: string} | null): S;
+  fieldReference(text: unknown): {whole: boolean; name?: string; eagle?: boolean} | null;
+  partText(text: string, item?: {ref?: string; value?: string; parameters?: unknown} | null, def?: Definition | null): string;
+  special<S>(s: S, item?: {ref?: string; value?: string; parameters?: unknown} | null, def?: Definition | null): S;
   projectText(project: {parameters?: unknown} | null | undefined, text: string): string;
   pins(item: Item, def: Definition | undefined | null, kind: DocumentKind): PlacedPin[];
   symbolPoints(g: Partial<SymbolDef & FootprintDef> | undefined | null): Point[];
@@ -302,15 +321,23 @@ interface WaffleModelAPI {
   restoreWireStretch(wire: WireItem, state?: WireStretchState): void;
   schematicAttachments(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, terminals: Point[], selected: Set<string>, options?: SchematicAttachmentOptions): SchematicAttachmentSession;
   /** `wires` may also list pin tags (pinTags) to carry with their pins. avoidPinShorts defaults to true. */
-  transformPart(doc: WaffleDocument | DocumentBase, item: PartItem, def: Definition | undefined, change: Partial<PartItem>, wires?: (WireItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[], options?: {defs?: Map<string, Definition>; query?: (box: Box) => Item[]; junctionCopies?: Map<string, JunctionItem>; avoidPinShorts?: boolean}): (PartItem | WireItem | JunctionItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
+  transformPart(doc: WaffleDocument | DocumentBase, item: PartItem, def: Definition | undefined, change: Partial<PartItem>, wires?: (WireItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[], options?: {defs?: Map<string, Definition>; query?: (box: Box) => Item[]; junctionCopies?: Map<string, JunctionItem>; avoidPinShorts?: boolean; selected?: Iterable<string>}): (PartItem | WireItem | JunctionItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Power ports, ports, off sheet connectors and net labels placed on one of a part's pins alone. */
   pinTags(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, item: PartItem, selected?: Set<string>, query?: (box: Box) => Item[]): (PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Each schematic pin ("part id/number") mapped to the first pin of its net. */
   pinGroups(items: Item[], defs: Map<string, Definition>): Map<string, string>;
   /** True when two pinGroups results put the same pins together (a missing pin stands alone). */
   sameGroups(a: Map<string, string>, b: Map<string, string>): boolean;
+  /** Number of non-zero wire arms meeting at `p` along `points`. */
+  wireArms(p: Point, points: Point[]): number;
   /** Points along a wire, other than its ends, where objects not in `moving` touch it. */
   wireTaps(items: Item[], defs: Map<string, Definition>, wire: {id: string; points: Point[]}, moving: Set<string>): Point[];
+  /** True for a zero-length wire carrying an implicit power join (implicitNet: true). */
+  isImplicitWire(item: Item | null | undefined): boolean;
+  /** True when an implicit power join at `at` has no stationary non-junction contact and at most `maxArms` wire arms. */
+  implicitExclusive(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, at: Point, selected: Set<string>, query?: ((box: Box) => Item[]) | null, maxArms?: number): boolean;
+  /** Zero-length implicitNet wires sitting on pins of `targets` (items or IDs). */
+  implicitPinWires(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, targets: Iterable<Item | string>, options?: {selected?: Set<string>; lone?: boolean; query?: ((box: Box) => Item[]) | null}): WireItem[];
   validOutline(pts: unknown): boolean;
   /**
    * Throws Error("This file is not a supported Waffle project.") or a module's own message.
@@ -372,7 +399,7 @@ interface WaffleIOAPI {
     IterableIterator<{asset: {id: string; file: string; stepText?: string}, f: F, parsed: ImportResult}>;
   modelNotes(parsed: ImportResult, count: number): void;
   serializer(): Promise<any>;
-  pickFile(exts: string[]): Promise<File | null>;
+  pickFile(exts: string[], options?: {doc?: Document}): Promise<File | null>;
   exportFile(name: string, text: string | Uint8Array, options?: {diagnostics?: boolean; manufacturing?: boolean}): Promise<unknown>;
   exportBinaryCopy(name: string, bytes: Uint8Array, sourceFile: File | null | undefined): Promise<unknown>;
 }
@@ -412,6 +439,7 @@ declare var Waffle: WaffleModelAPI; // app/model.js (hand-typed above)
 declare var WaffleAIProviders: WaffleGen<"WaffleAIProviders">; // app/butter-ai.js
 declare var WaffleAIProvidersDesktop: WaffleGen<"WaffleAIProvidersDesktop">; // app/ai-provider-desktop.js
 declare var WaffleAIProvidersMCP: WaffleGen<"WaffleAIProvidersMCP">; // app/ai-provider-mcp.js
+declare var WaffleAltiumLibraryExport: WaffleGen<"WaffleAltiumLibraryExport">; // app/packages/import-export-altium/altium-library-export.js
 declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared/parsers/altium-records.js
 declare var WaffleAskUI: WaffleGen<"WaffleAskUI">; // app/packages/ai-assistant/ai-ui.js
 declare var WaffleBars: WaffleGen<"WaffleBars">; // app/shell/workbench/bars.js
@@ -429,6 +457,7 @@ declare var WaffleDrop: WaffleGen<"WaffleDrop">; // app/drop-receiver.js
 declare var WaffleDropData: WaffleGen<"WaffleDropData">; // app/drop-data.js
 declare var WaffleDropEditor: WaffleGen<"WaffleDropEditor">; // app/drop-editor.js
 declare var WaffleDropUI: WaffleGen<"WaffleDropUI">; // app/packages/editor-tools/drop-ui.js
+declare var WaffleEditSummary: WaffleGen<"WaffleEditSummary">; // app/kernel/transactions/edit-summary.js
 declare var WaffleElectricalMaterial: WaffleGen<"WaffleElectricalMaterial">; // app/shared/engineering-constants/electrical-material.js
 declare var WaffleFindSimilarDialog: WaffleGen<"WaffleFindSimilarDialog">; // app/packages/editor-tools/find-similar-dialog.js
 declare var WaffleFindWorker: WaffleGen<"WaffleFindWorker">; // app/packages/editor-tools/find-worker.js
@@ -437,6 +466,7 @@ declare var WaffleGeometryCurves: WaffleGen<"WaffleGeometryCurves">; // app/kern
 declare var WaffleGeometryMaterial: WaffleGen<"WaffleGeometryMaterial">; // app/kernel/geometry/geometry-material.js
 declare var WaffleHistoryEntry: WaffleGen<"WaffleHistoryEntry">; // app/packages/history-diff-merge/history-entry.js
 declare var WaffleHistoryView: WaffleGen<"WaffleHistoryView">; // app/packages/history-diff-merge/history-view.js
+declare var WaffleHostDocuments: WaffleGen<"WaffleHostDocuments">; // app/shell/ui/host-documents.js
 declare var WaffleIntelUI: WaffleGen<"WaffleIntelUI">; // app/shell/workbench/workspace-tools.js
 declare var WaffleLandContours: WaffleGen<"WaffleLandContours">; // app/kernel/geometry/land-contours.js
 declare var WaffleLayer: WaffleGen<"WaffleLayer">; // app/shell/ui/owner-layer.js
@@ -725,7 +755,10 @@ declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-e
 declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
 declare var WaffleKiCad: WaffleGen<"WaffleKiCad">; // app/kicad-export.js
 declare var WaffleKiCadImport: WaffleGen<"WaffleKiCadImport">; // app/import-kicad.js
+declare var WaffleKiCadLibraryExport: WaffleGen<"WaffleKiCadLibraryExport">; // app/packages/import-export-kicad/kicad-library-export.js
+declare var WaffleKiCadLibraryUI: WaffleGen<"WaffleKiCadLibraryUI">; // app/packages/import-export-kicad/kicad-library-ui.js
 declare var WaffleKiCadModels: WaffleGen<"WaffleKiCadModels">;
+declare var WaffleKiCadRecords: WaffleGen<"WaffleKiCadRecords">; // app/shared/parsers/kicad-records.js
 declare var WaffleKiCadSchematic: WaffleGen<"WaffleKiCadSchematic">; // app/kicad-schematic.js
 declare var WaffleLabs: WaffleGen<"WaffleLabs">; // app/labs.js
 declare var WaffleLasso: WaffleGen<"WaffleLasso">; // app/lasso.js
@@ -868,6 +901,7 @@ declare var WaffleProjectTree: WaffleGen<"WaffleProjectTree">; // app/project-tr
 declare var WaffleProjectWindows: WaffleGen<"WaffleProjectWindows">; // app/project-windows.js
 declare var WaffleProposal: WaffleGen<"WaffleProposal">; // app/proposal.js
 declare var WaffleQuery: WaffleGen<"WaffleQuery">; // app/query.js
+declare var WaffleQueryComplete: WaffleGen<"WaffleQueryComplete">; // app/packages/query/query-complete.js
 declare var WaffleQueryExchange: WaffleGen<"WaffleQueryExchange">; // app/query-exchange.js
 declare var WaffleQueryFields: WaffleGen<"WaffleQueryFields">; // app/query-fields.js
 declare var WaffleQueryFieldUI: WaffleGen<"WaffleQueryFieldUI">; // app/query-field-ui.js
@@ -948,6 +982,7 @@ declare var WaffleWholePixels: WaffleGen<"WaffleWholePixels">; // app/shell/ui/w
 declare var WaffleShell: Pick<WaffleGen<"WaffleUI">, "dialog" | "confirm" | "adoptDialog" | "openDialog"> & {
   decorateInspector(): void;
   focusEditor(): void;
+  openTool(spec: any): Promise<any>;
   browserShortcut(event: KeyboardEvent): boolean;
 };
 declare var WaffleSI: WaffleGen<"WaffleSI">; // app/si.js
@@ -990,6 +1025,8 @@ declare var WaffleThemes: WaffleGen<"WaffleThemes">; // app/theme-library.js
 declare var WaffleThermal: WaffleGen<"WaffleThermal">; // app/thermal.js
 declare var WaffleThermalView: WaffleGen<"WaffleThermalView">; // app/thermal-view.js
 declare var WaffleTiming: WaffleGen<"WaffleTiming">; // app/timing-vision.js
+declare var WaffleToolSurface: WaffleGen<"WaffleToolSurface">; // app/shell/ui/tool-surface.js
+declare var WaffleToolWindow: WaffleGen<"WaffleToolWindow">; // app/shell/workbench/tool-window.js
 declare var WaffleToast: WaffleGen<"WaffleToast">; // app/nav-common.js
 declare var WaffleTopology: WaffleGen<"WaffleTopology">; // app/topology.js
 declare var WaffleTouchPrecision: WaffleGen<"WaffleTouchPrecision">;

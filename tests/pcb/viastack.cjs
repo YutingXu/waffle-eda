@@ -168,4 +168,13 @@ const many=[];for(let i=0;i<20000;i++)many.push({...tmb,id:"m"+i,x:i%200,y:Math.
 let t0=Date.now();let sum=0;for(const v of many)for(const k of keys)sum+=V.diameterOn(v,k);
 for(const v of many)sum+=V.maskOpening(v,"top",.05).diameter;
 const ms=Date.now()-t0;assert.ok(ms<1000,"20k vias × 6 layers in "+ms+" ms");
+// ---- HDI routeSpan: stacked vs staggered ---------------------------------------
+const hdiDoc=board([],{stackup:six.stackup,hdi:{version:1,top:2,bottom:2,microvia:{diameter:.25,drill:.1,ipc4761:"VII"}}});
+const spStacked=V.hdi.routeSpan(hdiDoc,"Top","Inner 2");
+assert.equal(spStacked.staggered,undefined);assert.equal(spStacked.parts.length,2);
+const spStag=V.hdi.routeSpan({...hdiDoc,hdi:{...hdiDoc.hdi,stacking:"staggered"}},"Top","Inner 2");
+assert.equal(spStag.staggered,true);close(spStag.staggerPitch,.354);
+assert.deepEqual(spStag.parts.map(q=>[q.fromLayer,q.toLayer,q.stagger,q.linkLayer]),[["Top","Inner 1",0,undefined],["Inner 1","Inner 2",1,"Inner 1"]]);
+const spRule=V.hdi.routeSpan(hdiDoc,"Top","Inner 2",undefined,{allowStacked:false,minStagger:.4,holeGap:.254,rulesResolved:true});
+assert.equal(spRule.staggered,true);close(spRule.staggerPitch,.4);
 console.log("PASS via stacks: per-layer lands, IPC-4761 mask, back-drill and microvia spans, validation, templates and cross-section ("+ms+" ms for 20k vias)");

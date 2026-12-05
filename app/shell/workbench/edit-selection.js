@@ -11,11 +11,20 @@ globalThis.WaffleEditSelection = (() => {
   }
   // blobs: project.blobs; the 3D models the copied parts use travel with them.
   function capture(doc,defs,ids,cut=false,blobs=null,project=globalThis.WaffleNavHost?.project?.()){
-    const items=doc.items.filter(i=>ids.has(i.id)).map(i=>A.clone(i));
-    if(!items.length)return null;
+    const picked=doc.items.filter(i=>ids.has(i.id));
+    if(!picked.length)return null;
+    const items=picked.map(i=>A.clone(i));
+    if(doc.kind==="schematic" && A.implicitPinWires){
+      const lone=cut ? new Set(A.implicitPinWires(doc,defs,picked,{selected:ids,lone:true})) : null;
+      for(const w of A.implicitPinWires(doc,defs,picked,{selected:ids,lone:false})){
+        const copy=A.clone(w);
+        if(cut && !lone.has(w))copy.id=A.id();
+        items.push(copy);
+      }
+    }
     const PCB=doc.kind==="pcb" && globalThis.WafflePCBAppearance;
     const used=new Set(items.filter(i=>i.kind==="part").map(i=>i.def)),library=[...used].map(id=>A.clone(PCB?PCB.readDefinition(defs,id,doc):defs.get(id))),b={};
-    if(blobs)for(const d of library)for(const m of [d.model3d,d.footprint?.model3d])if(blobs[m?.sha256])b[m.sha256]=blobs[m.sha256];
+    if(blobs)for(const d of library)for(const m of [d.model3d,d.footprint?.model3d,...(Array.isArray(d.footprints)?d.footprints.map(f=>f?.model3d):[])])if(blobs[m?.sha256])b[m.sha256]=blobs[m.sha256];
     const owner=project&&items.some(i=>i.calculation)?{calculationProject:globalThis.WaffleCalculationRecords?.projectToken(project),calculationDoc:doc.id}:{};
     const source=globalThis.WaffleNotebook?.clipboardSource(doc,items,project);
     return {kind:doc.kind,doc:doc.id,cut,origin:originOf(items[0],doc).slice(),items,library,...owner,...source,...(Object.keys(b).length?{blobs:b}:{})};

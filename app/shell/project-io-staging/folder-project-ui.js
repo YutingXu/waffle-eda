@@ -9,7 +9,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     "import_save.folder.saved_snapshot": "Saved a project snapshot. Newer changes remain open.",
     "import_save.folder.saved": "Saved Waffle project {name}"
   });
-  const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
+  const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
   const clone = value => JSON.parse(JSON.stringify(value));
   const label = error => error?.message || String(error);
   const explorers = new WeakMap();
@@ -281,7 +281,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (ctx.session() !== session || project !== session.project || ctx.derived()) return;
         const changes = ownerChanges(records, dir, project);
         const sheetStructure = changes.some(change => change.kind === "schematic" && (change.owner || change.deleted));
-        const atomic = sheetStructure || atomicWork.has(session) || /^(eco|update-from-schematic)/.test(action || "") ||
+        const atomic = sheetStructure || atomicWork.has(session) || /^(eco|update-from-schematic|annotate)/.test(action || "") ||
           bindingChangesOwner(records, changes);
         if (changes.length) session.record(changes,{atomic,restored});
       });

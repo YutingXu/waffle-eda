@@ -181,12 +181,13 @@ function instrument(){
   stub(globalThis.WaffleIO,"pickFile","file picker");stub(globalThis.WaffleIO,"exportFile","save panel");stub(globalThis.WaffleIO,"exportBinaryCopy","save panel");
   stub(globalThis.WaffleIO,"save","save panel");stub(globalThis.WaffleHost,"open","file picker");
 }
-// Floating panels with role=dialog (View Configuration) count as dialogs too.
-const floating=()=>[...document.querySelectorAll('[role="dialog"]:not(dialog)')].filter(n=>!n.hidden&&n.isConnected&&n.getClientRects().length);
+// Floating panels with role=dialog (View Configuration) or [data-tool-surface] (WaffleShell.openTool) count as dialogs too.
+const floating=()=>[...document.querySelectorAll('[role="dialog"]:not(dialog), [data-tool-surface]')].filter(n=>!n.hidden&&n.isConnected&&n.getClientRects().length);
 function settle(kind){
   for(const d of document.querySelectorAll("dialog[open]"))try{d.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));if(d.open)d.close();}catch{}
   for(const d of document.querySelectorAll("details[open]"))d.open=false;
   globalThis.WaffleContextMenu?.close?.(false);
+  for(const id of globalThis.WaffleToolSurface?.list?.()||[])try{globalThis.WaffleToolSurface.get(id)?.close?.();}catch{}
   for(const n of floating())n.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
   // An action that opened the 3D view (3D STEP…) would leave the next ones answering "Press 2".
   if(kind==="pcb")window.dispatchEvent(new CustomEvent("atrium-command",{detail:"view-2d"}));

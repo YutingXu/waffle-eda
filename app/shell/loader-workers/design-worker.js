@@ -34,6 +34,27 @@
       }
       return {seq,ids,items};
     },
+    // As the editor's journal: each edited item with its row as it was at `since` (undefined when
+    // absent then) and whether it is present now. A mirror row is its own recorded value.
+    recordedSides(doc,since,limit=2000){
+      const entry=byDocument.get(doc),seq=generation;
+      if (!entry || since==null || since<entry.floor || since>seq) return {seq,sides:null};
+      const first=new Map();
+      for (const row of entry.history) if (row.generation>since) {
+        for (const [id,was] of row.was) {
+          if (first.has(id)) continue;
+          if (first.size>=limit) return {seq,sides:null};
+          first.set(id,was);
+        }
+      }
+      const sides=[];
+      for (const [id,was] of first) {
+        const offset=entry.positions.get(id),item=offset===undefined ? null : doc.items[offset];
+        if (was!==undefined || item) sides.push({item:item ?? was,was,now:undefined,present:!!item});
+      }
+      return {seq,sides};
+    },
+    changedSides:(doc,since,limit)=>store.recordedSides(doc,since,limit),
     onlyRecordedItemUpdates(doc,since,matches){
       const entry=byDocument.get(doc);
       if (!entry || since==null || since<entry.floor || since>generation) return false;
@@ -60,19 +81,23 @@
     }
   });
   function edit(entry, update, at) {
-    const changed=new Set(), removed=new Set(), before=new Map();
+    const changed=new Set(), removed=new Set(), before=new Map(), was=new Map();
     const {items}=entry.doc;
     for (const [id,row] of update.changes || []) {
       const offset=entry.positions.get(id);
       if (offset===undefined) throw Error("A design mirror update has no source row.");
+      const item=items[offset];
       if (row) {
         // Hierarchy indexes retain live item references. The writer waits for
         // running requests before applying the same in-place edit as Undo.
-        const item=items[offset];
-        if (item.id===id && row.id===id) before.set(id,{...item});
+        const copy={...item};
+        if (item.id===id && row.id===id) before.set(id,copy);
+        was.set(id,copy);
         for (const key of Object.keys(item)) if (!Object.hasOwn(row,key)) delete item[key];
         Object.assign(item,row);
       } else {
+        // A removed row is no longer edited: it is its own value as it was.
+        was.set(id,item);
         removed.add(id);
         entry.positions.delete(id);
       }
@@ -90,17 +115,38 @@
       entry.positions.set(row.id,items.length);
       items.push(row);
       changed.add(row.id);
+      if (!was.has(row.id)) was.set(row.id,undefined);
     }
     if (!changed.size) return;
     entry.items=at;
     const updatesOnly=before.size===changed.size && !removed.size && !update.append?.length;
-    entry.history.push({generation:at,ids:changed,before:updatesOnly ? before : null});
+    // was: every changed row as it was before this step (undefined: not on the board then).
+    entry.history.push({generation:at,ids:changed,before:updatesOnly ? before : null,was});
     entry.historyRows+=changed.size;
     while (entry.historyRows>historyLimit) {
       const old=entry.history.shift();
       entry.floor=old.generation;
       entry.historyRows-=old.ids.size;
     }
+  }
+  // A document's fields replaced in place, its objects and their history kept. Poured regions the
+  // sender did not send again are the ones held here, by their place in the previous list.
+  function refield(entry, update, at) {
+    const doc=entry.doc, fields=update.fields, regions=update.regions;
+    if (regions) {
+      const held=doc.pcbDrawing?.pours;
+      if (!Array.isArray(held) || !fields.pcbDrawing) throw Error("A design mirror update has no source regions.");
+      let fresh=0;
+      fields.pcbDrawing.pours=Array.from(regions.keep,place=>{
+        if (place<0) return regions.fresh[fresh++];
+        if (place>=held.length) throw Error("A design mirror update has no source region.");
+        return held[place];
+      });
+    }
+    for (const key of Object.keys(doc)) if (key!=="items" && !Object.hasOwn(fields,key)) delete doc[key];
+    Object.assign(doc,fields);
+    entry.outer=at;
+    entry.pours=update.pours;
   }
   function install(next) {
     const at=next.generation;
@@ -123,7 +169,10 @@
         doc.items.forEach((row,offset)=>positions.set(row.id,offset));
         entry={doc,positions,items:at,outer:at,floor:at,pours:update.pours,history:[],historyRows:0};
         byDocument.set(doc,entry);
-      } else if (entry && update) edit(entry,update,at);
+      } else if (entry && update) {
+        if (update.fields) refield(entry,update,at);
+        edit(entry,update,at);
+      }
       if (!entry) throw Error("A design mirror document was not sent.");
       entry.index=index;
       entry.version={seq:at,floor:entry.floor,items:entry.items,outer:entry.outer,pours:entry.pours,
@@ -290,6 +339,11 @@
     if (!update) pending.updates.set(msg.index,update={});
     if (msg.type==="document") {
       update.doc={...msg.fields,items:[]};
+      update.pours=msg.pours;
+    }
+    else if (msg.type==="fields") {
+      update.fields=msg.fields;
+      update.regions=msg.regions;
       update.pours=msg.pours;
     }
     else if (msg.type==="items") update.doc.items.push(...msg.rows);

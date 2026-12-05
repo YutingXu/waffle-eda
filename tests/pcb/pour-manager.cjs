@@ -63,6 +63,11 @@ const doc=board([via("v1",25,20,"GND"),via("v2",15,15,"VCC"),gnd,vcc,bot,cut]),d
   assert.deepEqual(M.affected(doc,[vcc.id]),[vcc.id]);
   assert.deepEqual(M.affected(doc,[bot.id]),[bot.id]);
   assert.deepEqual(M.affected(doc,[cut.id]),[gnd.id,vcc.id]);
+  M.setField(doc,cut.id,"layer","Multi");
+  assert.equal(cut.layer,"Multi");
+  assert.deepEqual(M.affected(doc,[cut.id]),[gnd.id,vcc.id,bot.id],"Multi cutout affects pours on every copper layer");
+  M.setField(doc,cut.id,"layer","Top");
+  assert.deepEqual(M.affected(doc,[cut.id]),[gnd.id,vcc.id]);
   M.repour(doc,defs,[vcc.id],{});
   assert.ok(M.rows(doc,defs).slice(0,3).every(x=>x.state==="poured"),"repour selected refreshes");
 }

@@ -378,4 +378,25 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   assert.equal(of(E.run(p),"missingPowerGate").length,0,"placed power gate");
 }
 
+// Multi-unit parts specified via def.unitCount (without symbol.parts > 1).
+{
+  const {p, sch} = blank();
+  const uc = {id:"uc-pwr", name:"DualUC", prefix:"U", value:"DualUC", unitCount:2, footprint:R.footprint,
+    symbol:{shapes:[], pins:[
+      {number:"1", name:"IN", x:-5, y:0, electrical:0, part:1},
+      {number:"8", name:"VCC", x:0, y:5, electrical:"power", part:2}]}};
+  p.library.push(uc);
+  place(p, sch, uc, "U1", 0, 0, {unit:1});
+  assert.equal(of(E.run(p), "missingPowerGate").length, 1);
+  const g2 = place(p, sch, uc, "U1", 40, 0, {unit:2});
+  let res = E.run(p);
+  assert.equal(of(res, "missingPowerGate").length, 0);
+  assert.equal(of(res, "duplicateDesignators").length, 0);
+  assert.equal(of(res, "duplicateGate").length, 0);
+  g2.unit = 1;
+  res = E.run(p);
+  assert.equal(of(res, "duplicateGate").length, 1);
+  assert.equal(of(res, "duplicateDesignators").length, 0);
+}
+
 if (typeof print === "function") print("erc: ok"); else console.log("erc: ok");

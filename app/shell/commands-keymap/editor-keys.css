@@ -11,13 +11,13 @@
 .km-tools .km-find {flex:1 1 260px;min-width:0}
 .km-body {flex:1 1 auto;min-height:0;display:grid;grid-template-columns:var(--km-rail-w,184px) auto minmax(0,1fr)}
 .km-rail {overflow:auto;padding:var(--s-8);background:var(--chrome);gap:var(--s-2)}
-.km-cat[aria-selected=true] .ui-count:not([data-tone]) {--ui-tone:var(--selection-ink);--ui-tone-fill:color-mix(in srgb,var(--selection-ink) 14%,transparent)}
 .km-rail-sep {border:0;border-block-start:1px solid var(--line);margin:var(--s-6) var(--s-4)}
 .km-scroll {min-width:0;min-height:0;overflow:auto;background:var(--surface)}
 .km-table thead th {padding:var(--s-6) var(--s-12)}
 .km-table thead th:nth-child(1) {width:36%}
 .km-table thead th:nth-child(2) {width:25%}
 .km-table td {padding:var(--s-6) var(--s-12);border-block-end:1px solid var(--soft);vertical-align:middle;white-space:normal;overflow:visible}
+.km-table tbody tr[data-state=recording] {--ui-recorder-fill:transparent}
 .km-table tbody tr[data-state=recording] > td {background:var(--tint-accent)}
 .km-table tbody tr[data-state=conflict] > td:first-child {box-shadow:inset var(--s-2) 0 var(--error)}
 .km-group th {padding:var(--s-12) var(--s-12) var(--s-4);color:var(--head-ink);font-weight:var(--fw-semibold);font-size:var(--fs-11);background:var(--surface);border-block-end:1px solid var(--soft)}

@@ -94,7 +94,8 @@ globalThis.WafflePastePlan = (() => {
         doc.items.push(item);
       }
       if(items.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length))globalThis.WaffleCalculations.syncRules(project);
-      return items.map(i=>i.id);
+      const selectable=items.filter(i=>!A.isImplicitWire?.(i));
+      return (selectable.length?selectable:items).map(i=>i.id);
     }};
   }
   return Object.freeze({prepare});

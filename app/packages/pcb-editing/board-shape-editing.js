@@ -29,6 +29,21 @@ globalThis.WaffleBoardShapeEditing = (() => {
     if (Math.abs(Math.abs(signedArea(test.contour)) - Math.abs(signedArea(shape.contour))) > 1e-6 * w * h + 1e-9 || Math.abs(contourLength(test.contour) - contourLength(shape.contour)) > 1e-6 * (w + h)) return null;
     return params;
   }
+  // Recognise a circular contour made of 1-2 full-circle arcs.
+  function analyzeCircle(contour) {
+    const c = Array.isArray(contour) ? contour : contour?.contour;
+    if (!Array.isArray(c) || c.length < 1 || c.length > 2) return null;
+    if (!c.every(g => g?.kind === "arc" && g.r > 0)) return null;
+    const r = c[0].r, ctr = c[0].c, ccw = c[0].ccw, eps = Math.max(1e-5, 1e-6 * r);
+    if (c.length === 1) {
+      if (Math.abs(Math.abs(sweep(c[0])) - 360) > 1e-3) return null;
+      return {center: P(ctr), r: r6(r), diameter: r6(2 * r)};
+    }
+    if (c[1].ccw !== ccw || Math.abs(c[1].r - r) > eps || dist(c[1].c, ctr) > eps) return null;
+    if (dist(tail(c[0]), head(c[1])) > eps || dist(tail(c[1]), head(c[0])) > eps) return null;
+    if (Math.abs(Math.abs(sweep(c[0])) + Math.abs(sweep(c[1])) - 360) > 1e-3) return null;
+    return {center: P(ctr), r: r6(r), diameter: r6(2 * r)};
+  }
   // Edit dimensions. Rectangular boards rebuild parametrically; others scale
   // about their lower-left corner. Cutouts keep their place relative to the
   // lower-left corner when only the size changes and move with the board.
@@ -302,10 +317,45 @@ globalThis.WaffleBoardShapeEditing = (() => {
     return withContour(shape, ref, c);
   }
   function addCutout(shape, contour) { return {...shape, cutouts: [...(shape.cutouts || []), orient(contour, false)]}; }
+  function replaceCutout(shape, i, contour) {
+    if (!shape?.cutouts || !Number.isInteger(i) || i < 0 || i >= shape.cutouts.length) throw Error("No such cutout.");
+    const cutouts = shape.cutouts.slice();
+    cutouts[i] = orient(contour, false);
+    const result = {...shape, cutouts};
+    if (shape.cutoutRegions) {
+      const extra = Object.fromEntries(Object.entries(shape.cutoutRegions).filter(([k]) => +k !== i));
+      if (Object.keys(extra).length) result.cutoutRegions = extra;
+      else delete result.cutoutRegions;
+    }
+    return result;
+  }
   function removeCutout(shape, i) {
     const result={...shape,cutouts:(shape.cutouts||[]).filter((_,k)=>k!==i)};
-    if (shape.cutoutRegions) result.cutoutRegions=Object.fromEntries(Object.entries(shape.cutoutRegions).filter(([k])=>+k!==i).map(([k,r])=>[+k>i?+k-1:k,r]));
+    if (shape.cutoutRegions) {
+      const extra=Object.fromEntries(Object.entries(shape.cutoutRegions).filter(([k])=>+k!==i).map(([k,r])=>[+k>i?+k-1:k,r]));
+      if (Object.keys(extra).length) result.cutoutRegions=extra;
+      else delete result.cutoutRegions;
+    }
     return result;
+  }
+  // Check whether adding (ignoreIndex < 0) or replacing cutout `ignoreIndex` with
+  // `contour` keeps the board valid. Tolerates pre-existing misplaced cutouts elsewhere.
+  function cutoutProblem(shape, contour, ignoreIndex = -1) {
+    if (!shape?.contour?.length) return "The board has no outline.";
+    if (!Array.isArray(contour) || !contour.length) return "The cutout encloses no area.";
+    const cutCount = (shape.cutouts || []).length;
+    const replacing = Number.isInteger(ignoreIndex) && ignoreIndex >= 0 && ignoreIndex < cutCount;
+    const preMisplaced = new Set(misplacedCutouts(shape));
+    if (replacing) preMisplaced.delete(ignoreIndex);
+    const next = replacing ? replaceCutout(shape, ignoreIndex, contour) : addCutout(shape, contour);
+    const targetIdx = replacing ? ignoreIndex : cutCount;
+    const cross = crossingProblem(next, next.cutouts[targetIdx]);
+    if (cross) return cross;
+    if (!(Math.abs(signedArea(contour)) >= 1e-9)) return "The cutout encloses no area.";
+    const bad = misplacedCutouts(next);
+    if (bad.includes(targetIdx)) return "The cutout must lie inside the board outline and outside other cutouts.";
+    if (bad.some(i => !preMisplaced.has(i))) return "The cutout would enclose another cutout.";
+    return null;
   }
 
   // Offset a polygon by d (positive grows it): round joins on the outer side,
@@ -352,6 +402,6 @@ globalThis.WaffleBoardShapeEditing = (() => {
     return [o, offset(o, -Math.abs(width))];
   }
 
-  return Object.assign(geometry, { PRESETS, analyze, resize, wizard, holeItems, vertices, moveVertex, roundCorner, roundCorners, roundCornersEach,
-    insertVertex, deleteVertex, convertToArc, convertToLine, addCutout, removeCutout, offset, keepoutRing});
+  return Object.assign(geometry, { PRESETS, analyze, analyzeCircle, resize, wizard, holeItems, vertices, moveVertex, roundCorner, roundCorners, roundCornersEach,
+    insertVertex, deleteVertex, convertToArc, convertToLine, addCutout, replaceCutout, removeCutout, cutoutProblem, offset, keepoutRing});
 })();

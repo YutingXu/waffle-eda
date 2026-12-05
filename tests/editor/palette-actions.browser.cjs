@@ -247,7 +247,7 @@ async function check(browser, root) {
     assert.equal(await model(),beforeBoardNavigation);
     console.log("  Designator, pad, coordinate, PCB cross-probe and net actions");
 
-    for (const [title,id] of [["Polygon Pour","pcb-polygon"],["Keepout Region","pcb-keepout-region"],["Linear Dimension","pcb-dim-linear"]]) {
+    for (const [title,id] of [["Polygon Pour","pcb-polygon"],["Polygon Pour Cutout","pcb-pour-cutout"],["Keepout Region","pcb-keepout-region"],["Linear Dimension","pcb-dim-linear"]]) {
       const before = await model(), n = await editCount();
       await open(title,boardAnchor); await commit(title);
       await wait(id => globalThis.WafflePCBDraw?.session?.id === id,id);
@@ -258,6 +258,7 @@ async function check(browser, root) {
       await wait(n => WaffleNavHost.undoSteps().history.length > n,n);
       const item = await page.evaluate(() => WaffleNavHost.doc().items.at(-1));
       if (id === "pcb-polygon") assert.equal(item.kind,"polygon");
+      if (id === "pcb-pour-cutout") { assert.equal(item.kind,"polygon"); assert.equal(item.cutout,true); }
       if (id === "pcb-keepout-region") assert.ok(item.keepout || item.layer === "Keepout");
       if (id === "pcb-dim-linear") assert.equal(item.dimension.type,"linear");
       await page.keyboard.press("Escape"); await page.keyboard.press("Escape"); await undo(before,n);

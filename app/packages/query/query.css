@@ -32,9 +32,24 @@
 .query-lists {display:flex;gap:4px;padding:6px}
 .query-lists select {flex:1 1 0}
 .query-help {margin:0 8px 8px;color:var(--muted);font-size:var(--fs-11);line-height:1.45}
-.rules-query-input {flex:1 1 160px;min-width:0}
-.rules-query-input[hidden],.rules-query-status[hidden] {display:none}
-.rules-query-status {color:var(--error-ink);flex-basis:100%}
+.rules-query-box {display:grid;gap:var(--s-4);flex:1 1 220px;min-width:0}
+.rules-query-box[hidden] {display:none}
+.rules-query-input {inline-size:100%;min-width:0;font-family:var(--mono)}
+.rules-query-input[hidden],.rules-query-status[hidden],.rules-query-preview[hidden] {display:none}
+.rules-query-status {flex-basis:100%;font-size:var(--fs-11);color:var(--muted)}
+.rules-query-status[data-tone=danger] {color:var(--error-ink)}
+.rules-query-status:empty {display:none}
+.query-complete-list {position:relative;inset:auto;inline-size:100%;max-inline-size:100%;max-block-size:12rem;overflow:auto}
+.query-complete-list[hidden] {display:none}
+.query-complete-list .ui-select-option {gap:var(--s-8);justify-content:space-between}
+.query-complete-label {font-family:var(--mono);overflow:hidden;text-overflow:ellipsis}
+.query-complete-detail {color:var(--muted);font-size:var(--fs-11);flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;margin-inline-start:auto}
+.query-complete-list .ui-select-option[aria-selected=true] .query-complete-detail {color:inherit;opacity:.85}
+.rules-query-preview {flex-basis:100%;display:grid;gap:var(--s-4);padding-top:var(--s-4);border-top:1px solid var(--line);min-width:0}
+.rules-query-preview-head {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap;min-width:0}
+.rules-query-preview-head > .ui-status-line {flex:1 1 auto;min-width:0}
+.rules-query-samples {max-block-size:144px;overflow:auto;overscroll-behavior:contain}
+.rules-query-samples[hidden] {display:none}
 
 /* ---------------------------------------------------------------- Navigator */
 .navp-tools {display:flex;flex-direction:column;gap:4px;padding:4px 6px 6px;border-bottom:1px solid var(--line)}

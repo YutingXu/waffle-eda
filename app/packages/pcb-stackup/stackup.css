@@ -27,7 +27,7 @@
 :where(:root:not([data-pointer=touch])) .stk-table tbody tr:hover:not([aria-selected="true"]) {background:var(--hover)}
 .stk-table tbody tr[aria-selected="true"] {background:var(--selection);color:var(--selection-ink)}
 .stk-table tbody tr[aria-selected="true"] :is(.stk-cell-strong,.stk-cell-val,.stk-ro) {color:var(--selection-ink)}
-.stk-table tbody tr[aria-selected="true"] :is(.stk-num-cell,.stk-key,.stk-muted,.stk-type) {color:var(--sel-sub-ink)}
+.stk-table tbody tr[aria-selected="true"] :is(.stk-num-cell,.stk-key,.stk-muted,.stk-type,.stk-imp-delta) {color:var(--sel-sub-ink)}
 :root[data-focus-nav=keys] .stk-table tbody tr:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 .stk-num-cell {color:var(--muted);text-align:right;width:28px;font-weight:var(--fw-semibold)}
 .stk-r,.stk-table :is(th,td).stk-r {text-align:right}
@@ -74,6 +74,10 @@
 .stk-imp-side .stk-toolbar {flex-wrap:wrap}
 .stk-imp-list {min-height:120px}
 .stk-imp-main {min-width:0}
+.stk-solver-bar {gap:var(--s-6) var(--s-8);padding-block-start:var(--s-6);border-block-start:1px solid var(--line)}
+.stk-solver-status {margin-inline-start:auto}
+.stk-solver-notice {margin:0 0 var(--s-8)}
+.stk-imp-delta {color:var(--muted);font-variant-numeric:tabular-nums}
 .stk-field-box {display:inline-flex;align-items:center;gap:var(--s-4)}
 .stk-imp-table {max-height:30vh}
 .stk-imp-table .stk-num::placeholder {color:var(--muted);font-style:italic}
