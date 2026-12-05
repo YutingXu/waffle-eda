@@ -443,12 +443,12 @@ test("a board first checked before its journal knew it: the journal takes over a
     outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), library: v.library, pours: v.pours, floor: v.floor, project, journal: U}; };
   // The journal has versions now, and no item list since the first check: the engine compares the board itself, once.
   let r = engine.update(doc, defs, rules, hint(0));
-  assert.deepEqual([r.mode, r.tracked], ["incremental", false], r.why);
+  assert.deepEqual([r.mode, r.tracked], ["incremental", false], "the first edit: " + r.why);
   assert.deepEqual(got(r), fresh());
   // From here on the journal says what changed, whatever the caller's own reading of it.
   part.x += .4; U.touch(project); U.sync(project);
   r = engine.update(doc, defs, rules, {...hint(engine.at()), ids: undefined, items: undefined});
-  assert.deepEqual([r.mode, r.tracked, r.dirty], ["incremental", true, 1], r.why);
+  assert.deepEqual([r.mode, r.tracked, r.dirty], ["incremental", true, 1], "the second edit: " + r.why);
   assert.deepEqual(got(r), fresh());
 });
 
