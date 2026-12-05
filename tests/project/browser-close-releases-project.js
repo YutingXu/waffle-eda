@@ -26,6 +26,11 @@ async function run() {
         await new Promise(resolve => setTimeout(resolve, 1500));
         seen.push(d.kind);
       }
+      // Parts selected and deselected (no edit): Properties and the answers kept for it (the placement
+      // roles, the panel's position in the journal) have been built for this board.
+      try { await WaffleLazy.need(["WaffleSupportPlace", "WaffleEditSummary"].filter(n => WaffleLazy.modules().includes(n))); } catch {}
+      for (const part of board.items.filter(i => i.kind === "part").slice(0, 4)) { WaffleNavHost.select([part.id]); await new Promise(resolve => setTimeout(resolve, 200)); }
+      WaffleNavHost.select([]); await new Promise(resolve => setTimeout(resolve, 300));
       globalThis.__closed = {project: new WeakRef(project), board: new WeakRef(board), name: project.name};
       return seen;
     });
