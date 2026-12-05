@@ -8,7 +8,9 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //   WaffleDRCPours.verify(doc, defs, rules, {project, regions?, polygons?, limit}) → {violations, checked, ms}
 //   WaffleDRCPours.steps(...)   the same as a generator for idle slices (a yield after setup, after each
 //                               region's edge index and every 64 features; no step is long on a 25k board)
-//   WaffleDRCPours.session()    online: steps() re-checking only what changed since its last run (below)
+//   WaffleDRCPours.session()    online: steps() re-checking only what changed since its last run (below);
+//                               its result adds {mode, objects, why}: "full" or "incremental", the copper
+//                               objects it checked, and why a full run was one
 // Violations have DRC's shape ({type: "pourClearance", ruleId, ruleName, id: polygon, otherId, actual,
 // required, limit: "min", at, title}), so markers, the inspector, Problems and reports show them:
 //   - copper of another net closer to a poured region than the Clearance rule asks (or inside it);
@@ -271,16 +273,21 @@ globalThis.WaffleDRCPours = (() => {
   function verify(doc, defs, rules, o = {}) { const it = steps(doc, defs, rules, o); let r = it.next(); while (!r.done) r = it.next(); return r.value; }
 
   // ---------------------------------------------------------------- online: one session per board
-  // session().steps(doc, defs, rules, {project, changes, key}) gives what steps() gives, the same
+  // session().steps(doc, defs, rules, {project, journal, key, seq}) gives what steps() gives, the same
   // violations in the same order, re-checking only what an edit can have changed:
-  //   changes  the items changed since the session's last completed run ({ids, items}, the undo
-  //            journal's WaffleUndoStore.changed), or null when unknown;
+  //   journal  the journal of the board (the undo store, or a worker's mirror). The session reads the
+  //            change summary (edit-summary.js) of the edits since its last completed run from it:
+  //            the items changed, and the items a Clearance rule may now treat differently;
+  //   changes  for a caller that reads its journal itself: the items changed since the last completed
+  //            run ({ids, items}), or null when unknown. Nothing then says how a rule scope's answer
+  //            moved, so with a scoped Clearance rule every run is a full one;
   //   key      the board's other inputs (its floor, outer, project, parameters and library versions);
-  //   seq      the journal position of `changes` (since() gives it back for the next run).
-  // A run re-checks the copper objects of the changed items, the objects within the rule's reach of
-  // copper that changed (WafflePCBPours.copperChange) and every finding of a polygon whose regions
-  // were replaced, against the regions near them (localGrid). Anything else or anything unknown (a
-  // first run, other inputs, rules, polygons, rule scopes that read other objects) is a full run.
+  //   seq      the journal position of the run (since() gives it back).
+  // A run re-checks the copper objects of the changed items, of the items the scope table names
+  // (rules.js membership), the objects within the rule's reach of copper that changed
+  // (WafflePCBPours.copperChange) and every finding of a polygon whose regions were replaced,
+  // against the regions near them (localGrid). Anything else or anything unknown (a first run,
+  // other inputs, rules, polygons, a scope answer of all) is a full run.
   // The session is updated only when a run completes, so an abandoned run changes nothing; a run
   // reads the board as it was when it started.
   // Objects are keyed by item and rank among the item's copper objects (steps(): the object index),
@@ -315,12 +322,7 @@ globalThis.WaffleDRCPours = (() => {
       }
     }
     // Only Clearance rules, including the rules their predicates depend on, can change a pour finding.
-    function local(C) {
-      const dep = C.recheckFor?.(["clearance"]) ?? C.recheckBoardItems;
-      const dependencies = dep?.dependencies ?? C.dependencies;
-      return !C.diagnostics?.length && !C.measurementIssues?.size && !!dep && !dep.length && !dep.bound && !dep.usesParts &&
-        !dep.anchors?.size && !dep.names?.size && !dependencies?.has("geometry:body") && !dependencies?.has("geometry:origin");
-    }
+    const SCOPES = ["clearance"];
     function byPolygon(list) {
       const m = new Map();
       for (const r of list) { let l = m.get(r.polygon); if (!l) m.set(r.polygon, l = []); l.push(r); }
@@ -335,7 +337,12 @@ globalThis.WaffleDRCPours = (() => {
       for (const item of doc.items) if (item.kind === "polygon" && (regions.length || item.clearance > 0)) polygons.set(item.id, item);
       if (!regions.length && !polygons.size) { st = null; return done(0, "full"); }
       if (globalThis.WafflePolygonPour?.queryPending(doc, {project: o.project, rules})) return {violations: out, checked: 0, ms: 0, pending: true};
-      const C = R().compiled(doc, {rules, defs, project: o.project});
+      // The edits since the last completed run, and a summary at this position: the rules compiled
+      // for it are shared with the thread's other consumers, and the scope table is stepped to it.
+      const E = G.WaffleEditSummary, env = o.journal && E ? {store: o.journal, defs, project: o.project} : null;
+      const S = env && st?.cursor ? E.of(doc, st.cursor, env) : null;
+      const cursor = env ? S?.cursor ?? E.cursor(doc, env) : null, here = S ?? (cursor && E.of(doc, cursor, env));
+      const C = here?.compiled({rules}) ?? R().compiled(doc, {rules, defs, project: o.project});
       const CR = C.byType.clearance || [];
       if (!CR.length) { st = null; return done(0, "full"); }
       const pourOf = region => K.copperSubject(polygons.get(region.polygon) || {...region, kind: "polygon"}, null, "polygon");
@@ -360,12 +367,25 @@ globalThis.WaffleDRCPours = (() => {
       }
       const reach = Math.max(planeReach, ...CR.map(K.clearanceMax)), cell = Math.max(1, reach * 4), gcell = Math.max(.5, reach * 2);
       const ties = G.WaffleNetTies?.drcTies?.(doc, defs) || null, extractOptions = {planeHoles: true, nettedCopperOnly: true};
-      const rulesSig = JSON.stringify(rules), polySig = JSON.stringify([...polygons.values()]), ids = o.changes?.ids;
+      const rulesSig = JSON.stringify(rules), polySig = JSON.stringify([...polygons.values()]);
+      const changes = env ? S && {ids: S.ids, items: S.items} : o.changes, ids = changes?.ids;
+      // The objects, beyond the changed ones, that a Clearance rule may now treat differently. The
+      // table is asked on every run, so an answer covers the edits since the run before.
+      const scoped = s => !!s && K.allScope(s) !== true;
+      const scope = here ? here.scope(SCOPES, {rules}) : {all: CR.some(r => scoped(r.scope) || scoped(r.scope2)), why: "no journal"};
+      const named = S && !scope.all ? S.touched(SCOPES, {rules}) : [];
+      // A pour is asked about as its polygon: one a scope let in or out has every pair to check again.
+      const narrow = !scope.all && !named.some(id => polygons.has(id));
       // The definitions are compared by the library version in o.key (the editor builds a new index
       // whenever the journal's outer count moves, with the same definitions).
       const same = !!st && st.doc === doc && o.key != null && st.key === o.key && st.rulesSig === rulesSig &&
-        st.polySig === polySig && st.reach === reach && st.planes === planeIds.size > 0 && ids instanceof Set && !st.cold && local(C);
+        st.polySig === polySig && st.reach === reach && st.planes === planeIds.size > 0 && ids instanceof Set && !st.cold && narrow;
       const copper = same ? P().copperChange?.(st.pours, all) : null;
+      // Why this run is a full one (reported with its result).
+      const why = copper ? null : !st ? "first run" : st.cold ? "the run that builds the index" : st.doc !== doc ? "another board" :
+        o.key == null || st.key !== o.key ? "board dependencies changed" : st.rulesSig !== rulesSig ? "rules changed" : st.polySig !== polySig ? "polygons changed" :
+        st.reach !== reach || st.planes !== planeIds.size > 0 ? "clearance reach changed" : !(ids instanceof Set) ? "change history unavailable" :
+        scope.all ? "rule scopes: " + scope.why : !narrow ? "a rule scope names a pour" : "poured copper replaced";
       // Everything a run reads is taken when it starts (the regions, the extracted objects, the board
       // order), so its result is the board's at its journal position o.seq even when the board changes
       // while it runs (a refill landing during the run): the next run continues from there.
@@ -373,7 +393,7 @@ globalThis.WaffleDRCPours = (() => {
       // The previous run's positions still hold when every changed item is where it was: an added,
       // removed or moved row is not, and then the positions are read again (once, when a tie needs them).
       let index = same && st.order?.size === order0.length &&
-        [...ids].every(id => {const k = st.order.get(id); return k != null && order0[k].id === id && o.changes.items?.get(id)?.id === id;}) ? st.order : null;
+        [...ids].every(id => {const k = st.order.get(id); return k != null && order0[k].id === id && changes.items?.get(id)?.id === id;}) ? st.order : null;
       const itemIndex = id => (index ??= new Map(order0.map((item, k) => [item.id, k]))).get(id) ?? -1;
       const scanOrder = (a, b) => a.cx - b.cx || a.cy - b.cy || (a.rec.id === b.rec.id ? 0 : itemIndex(a.rec.id) - itemIndex(b.rec.id)) || a.rec.seq - b.rec.seq;
       // One region against feature records in the region's scan order (steps(): cells by x then y,
@@ -407,7 +427,7 @@ globalThis.WaffleDRCPours = (() => {
         if (!prev) entries.set(key, {v, region: r, polygon: r.polygon, cx: e.cx, cy: e.cy, rec: e.rec});
         else if (v.actual < prev.v.actual) prev.v = v;
       };
-      let checked = 0, mode, next;
+      let checked = 0, objects = 0, mode, next;
       const byItem0 = copper ? null : records(K.extract(doc, defs, extractOptions).copper);
       if (copper) {
         // ---- incremental: the changed items' objects, objects near changed copper, replaced polygons
@@ -418,12 +438,14 @@ globalThis.WaffleDRCPours = (() => {
           if (old) { removed.set(id, old); for (const rec of old) refs.add(rec.ref); }
         }
         for (const id of ids) {
-          const item = o.changes.items?.get(id);
+          const item = changes.items?.get(id);
           if (!item) continue;
           const recs = records(K.extract(doc, defs, {...extractOptions, items: [item]}).copper);
           if (!recs) { st = null; return yield* run(doc, defs, rules, {...o, changes: null}); }
           for (const [rid, list] of recs) { added.set(rid, list); for (const rec of list) refs.add(rec.ref); }
         }
+        // An unedited item a scope let in or out keeps its copper objects: they are checked again.
+        for (const id of named) if (!ids.has(id)) for (const rec of st.byItem.get(id) || []) refs.add(rec.ref);
         for (const {layer, boxes} of copper.changes) {
           const idx = K.copperIndex(layer);
           for (const box of boxes) {
@@ -449,6 +471,7 @@ globalThis.WaffleDRCPours = (() => {
           const id = ref.slice(0, ref.lastIndexOf("#")), list = added.get(id) || (removed.has(id) ? null : st.byItem.get(id));
           for (const rec of list || []) if (rec.ref === ref) recs.push(rec);
         }
+        objects = recs.length;
         const fresh = new Map();
         yield {part: true};
         if (recs.length) for (const r of regions) if (yield* region(r, recs, false, note(fresh, r))) checked++;
@@ -465,7 +488,7 @@ globalThis.WaffleDRCPours = (() => {
         // ---- full: steps()'s scan, keyed by item, recorded for the next run
         mode = "full";
         const grid = new Map(), entries = new Map();
-        for (const list of byItem0.values()) for (const rec of list) gridEdit(grid, rec, cell, true);
+        for (const list of byItem0.values()) for (const rec of list) { gridEdit(grid, rec, cell, true); objects++; }
         yield {part: true};
         for (const r of regions) {
           const b = r.bounds, list = new Set();
@@ -486,9 +509,9 @@ globalThis.WaffleDRCPours = (() => {
       // is opened and only looked at does not hold every copper object and the grid over them (about
       // 130 MiB on a 70,000-item board). The next run is then a full one that keeps them, so the index
       // exists from the first edit on and every later edit is re-checked incrementally.
-      st = st ? {doc, defs, key: o.key, seq: o.seq ?? null, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, order: index, ...next} :
-        {cold: true, seq: o.seq ?? null};
-      return done(checked, mode);
+      st = st ? {doc, defs, key: o.key, seq: o.seq ?? null, cursor, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, order: index, ...next} :
+        {cold: true, seq: o.seq ?? null, cursor};
+      return {...done(checked, mode), objects, ...(why && mode === "full" && {why})};
     }
     return {steps: run, reset() { st = null; }, since: () => st?.seq ?? null,
       size: () => st && !st.cold ? {items: st.byItem.size, findings: st.entries.size} : null};

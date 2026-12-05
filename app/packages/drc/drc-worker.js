@@ -24,6 +24,8 @@ globalThis.WaffleDRCWorker = (() => {
   }
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
   // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.
+  // changes: {ids, items, reader}. reader is the mirror's journal (live-pour-worker.js): the online
+  // engine and the pour checker each read the edits since their own last pass from it.
   async function check(project, doc, defs, request, changes, stopped = () => false) {
     const {operation, checkMode, preferences, version} = request;
     globalThis.WafflePref = {get:(key, fallback) => preferences[key] ?? fallback};
@@ -55,7 +57,7 @@ globalThis.WaffleDRCWorker = (() => {
       let copper;
       if (request.checkPours && online("clearance")) {
         const session = state.copper ??= WaffleDRCPours.session();
-        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,request.from,changes);
+        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader);
         let step = steps.next();
         while (!step.done) step = steps.next();
         copper = step.value;
@@ -71,7 +73,7 @@ globalThis.WaffleDRCWorker = (() => {
     const findings = WaffleDRCFixes.checks(doc,defs,selected);
     WaffleDRCFixes.augment(result,doc,defs,options,findings);
     const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,
-      {...options,seedOnline:request.seedOnline},undefined,hint.floor);
+      {...options,seedOnline:request.seedOnline,reader:changes.reader},undefined,hint.floor);
     const list = local.filter(v => !Object.hasOwn(WaffleDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
     return marked(state,request,{result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
       [["list","serials"],["pours","pourSerials"]],false);

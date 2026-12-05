@@ -1,5 +1,9 @@
 "use strict";
 // Incremental PCB rules shared by the worker and standalone callers.
+// What an edit changed, and which objects a rule may now treat differently, come from the change
+// summary (edit-summary.js) of the journal the engine follows: the undo store, a worker's mirror, or,
+// for a caller that has neither, a journal the engine keeps of its own (snapshots()).
+if (!globalThis.WaffleEditSummary && typeof require === "function") require("../../kernel/transactions/edit-summary.js");
 globalThis.WaffleDRCOnline = (() => {
   const C = globalThis.WaffleNavCommon;
   const R = () => globalThis.WaffleRules;
@@ -14,6 +18,66 @@ globalThis.WaffleDRCOnline = (() => {
   // ------------------------------------------------------------------ online engine
   // Standalone object signature includes every authored field read by rule scopes.
   function signature(i) {return JSON.stringify(i) ?? "";}
+  // A journal for a caller that has none (a headless snapshot, a test that edits a board in place).
+  // record() compares the board with the values it last saw, every object or only the ones named, and
+  // keeps what differs as one step. WaffleEditSummary reads it as it reads the undo store
+  // (recordedSides, recordedChanges, documentVersions): a value is the object's signature, its JSON text.
+  // Positions are numbered across every such journal, so one never repeats for a board that is
+  // followed by a second journal later (the summary keeps what it worked out by position).
+  let snapshotClock = 0;
+  function snapshots() {
+    const seen = new Map(), steps = [], KEEP = 64;
+    let board = null, seq = 0, floor = 0, outer = 0, outside;
+    const covers = (doc, at) => doc === board && at != null && at >= floor && at <= seq;
+    return {
+      // key: everything the caller's check reads outside the items (rules included), as one text.
+      record(doc, ids, items, key) {
+        if (doc !== board) {
+          board = doc; seen.clear(); steps.length = 0; floor = seq = ++snapshotClock; outside = key;
+          for (const item of doc.items) seen.set(item.id, {item, text: signature(item)});
+          return;
+        }
+        if (key !== outside) {outside = key; outer++;}
+        const was = new Map();
+        const look = (id, item) => {
+          const old = seen.get(id), text = item ? signature(item) : undefined;
+          if (old?.text === text) {if (old) old.item = item; return;}
+          was.set(id, old);
+          if (item) seen.set(id, {item, text}); else seen.delete(id);
+        };
+        if (ids) for (const id of ids) look(id, items?.get(id));
+        else {
+          const live = new Map(doc.items.map(item => [item.id, item]));
+          for (const id of new Set([...seen.keys(), ...live.keys()])) look(id, live.get(id));
+        }
+        if (!was.size) return;
+        steps.push({seq: seq = ++snapshotClock, was});
+        // A reader at a dropped step's position still has every later step.
+        if (steps.length > KEEP) floor = steps.shift().seq;
+      },
+      recordedChanges(doc, at, limit = 2000) {
+        if (!covers(doc, at)) return {seq: doc === board ? seq : null, ids: null, items: null};
+        const ids = new Set(), items = new Map();
+        for (const step of steps) if (step.seq > at) for (const id of step.was.keys()) ids.add(id);
+        if (ids.size > limit) return {seq, ids: null, items: null};
+        for (const id of ids) {const now = seen.get(id); if (now) items.set(id, now.item);}
+        return {seq, ids, items};
+      },
+      recordedSides(doc, at, limit = 2000) {
+        if (!covers(doc, at)) return {seq: doc === board ? seq : null, sides: null};
+        const first = new Map();
+        for (const step of steps) if (step.seq > at) for (const [id, old] of step.was) if (!first.has(id)) first.set(id, old);
+        if (first.size > limit) return {seq, sides: null};
+        const sides = [];
+        for (const [id, old] of first) {
+          const now = seen.get(id);
+          if (old || now) sides.push({item: now?.item ?? old.item, was: old?.text, now: undefined, present: !!now});
+        }
+        return {seq, sides};
+      },
+      documentVersions: doc => doc === board ? {seq, floor, outer, pours: 0, project: 0, parameters: 0, library: 0, others: ""} : null
+    };
+  }
   function reachOf(rules) {
     let gap = 0, maskExpansion = 0;
     const silk = rules?.list?.some(r => r.type === "silkToMask" && r.enabled !== false);
@@ -147,40 +211,49 @@ globalThis.WaffleDRCOnline = (() => {
       project ??= globalThis.WaffleSignals?.projectOf?.(doc) ?? {documents:[doc],library:[...defs.values()]};
       return withPours(doc, receipts.boardItemBounds(project,doc,defs));
     }
-    function indexBoard(doc, bounds, tracked) {
-      const sigs = tracked ? null : new Map(), boxes = bounds ? new Map() : null;
-      for (const item of doc.items) {
-        sigs?.set(item.id,signature(item));
-        if (boxes) boxes.set(item.id,boxes.has(item.id) ? null : bounds(item));
-      }
-      return {sigs,boxes};
+    // Every object's extent, for the XY candidate index (pick). It spans every affected layer,
+    // including through-holes.
+    function indexBoard(doc, bounds) {
+      const boxes = bounds ? new Map() : null;
+      if (boxes) for (const item of doc.items) boxes.set(item.id,boxes.has(item.id) ? null : bounds(item));
+      return {boxes};
     }
-    // The XY candidate index spans every affected layer, including through-holes.
-    function indexedChanges(doc, hint, delta, known, physical) {
-      const geometry = hint?.geometry, {sigs, boxes} = state, regions = new Map(), dirty = new Set();
-      let items = known ? hint.items : null;
-      if (geometry) {
-        for (const owner of delta?.owners ?? [])
-          if (owner.kind === "item" && owner.documentId === doc.id && !owner.instancePath.length) dirty.add(owner.id);
-        if ([...dirty].some(id => !known || !hint.ids.has(id)))
-          items = new Map(doc.items.filter(item => dirty.has(item.id)).map(item => [item.id,item]));
-      } else if (!sigs) {
-        // The worker mirror already verified and applied these ordered journal edits.
-        // If a different request advanced its cursor, rebuild from the current mirror.
-        if (!known) return null;
-        for (const id of hint.ids) dirty.add(id);
-      } else {
-        // A standalone snapshot has no journal of its own. Detect authored record
-        // edits before doing any detached geometry work, including on rule-only updates.
-        items ??= new Map(doc.items.map(item => [item.id,item]));
-        for (const id of known ? hint.ids : new Set([...sigs.keys(),...items.keys()])) {
-          const item = items.get(id), next = item && signature(item);
-          if (sigs.get(id) === next) continue;
-          dirty.add(id);
-          if (item) sigs.set(id,next);
-          else sigs.delete(id);
-        }
+    const E = () => globalThis.WaffleEditSummary;
+    // The journal the engine reads its changes from, with the engine's position in it: the caller's
+    // (hint.reader, else hint.journal: the undo store, or a worker's mirror) when it can place this board,
+    // else one the engine keeps itself.
+    function follow(doc, store, project, key) {
+      const cursor = store?.recordedSides ? E().cursor(doc, {store, project}) : null;
+      if (cursor?.stamp) return {store, cursor, own: null};
+      const own = snapshots();
+      own.record(doc, null, null, key);
+      return {store: own, cursor: E().cursor(doc, {store: own, project}), own};
+    }
+    const storeOf = hint => hint?.reader ?? hint?.journal;
+    const outsideKey = (rulesSig, deps) => rulesSig + "\n" + deps.geometry;
+    // Whether no rule the engine checks has a scope: then no object can move in or out of one.
+    const allScope = s => !s || R().kit?.allScope?.(s) === true;
+    const unscoped = (compiled, doc) => types(doc).every(t => (compiled.byType[t] || []).every(r => allScope(r.scope) && allScope(r.scope2)));
+    // The rules for the scope table: compiled for this position (once for every consumer of the
+    // summary), or, when no checked rule has a scope, the engine's own, which then still stand.
+    const scopeRules = (rules, compiled, doc) => unscoped(compiled, doc) ? {rules, compiled} : {rules};
+    // The objects to re-check: the ones the journal says were edited or, with a resolved-geometry view,
+    // the owners whose geometry changed. items: id -> the live object (absent when it was removed).
+    function editedObjects(doc, hint, delta, S) {
+      if (!hint?.geometry) return {dirty: new Set(S.ids), items: S.items};
+      const dirty = new Set();
+      let beyond = false;
+      for (const owner of delta?.owners ?? []) {
+        if (owner.kind !== "item" || owner.documentId !== doc.id || owner.instancePath.length) continue;
+        beyond ||= !S.ids.has(owner.id);
+        dirty.add(owner.id);
       }
+      return {dirty, items: beyond ? new Map(doc.items.filter(item => dirty.has(item.id)).map(item => [item.id,item])) : S.items};
+    }
+    // The old and the new extent of each of these objects. The old one is what the candidate index
+    // holds; the new one is resolved (the view's, or the board scan's) and takes its place there.
+    function extentsOf(dirty, items, delta, physical) {
+      const {boxes} = state, regions = new Map();
       const bounds = dirty.size && boxes ? physical() : null;
       if (dirty.size && !bounds) return null;
       const extents = delta && new Map((delta.items ?? delta).bounds.map(box => [box.join(","),box]));
@@ -192,7 +265,7 @@ globalThis.WaffleDRCOnline = (() => {
         if (item) boxes.set(id,current);
         else boxes.delete(id);
       }
-      return {dirty,regions,items};
+      return regions;
     }
     // A large edit is re-checked in parts (CHUNK changed objects each, split at the median along the
     // longer side of their spread), so each idle slice runs one or a few parts; the parts not yet
@@ -216,11 +289,19 @@ globalThis.WaffleDRCOnline = (() => {
     // Shorts on the whole board: the editor's incremental connectivity (connectivity-live.js) through the
     // undo journal, the cache the ratsnest keeps, so a check after the airwires were drawn reuses it.
     const connections = (doc, defs, hint) => hint?.journal && globalThis.WaffleConnectivityLive && globalThis.WaffleConnectivity ? () => WaffleConnectivity.inspect(doc, defs, hint.journal) : undefined;
+    // A whole-board pass starts the engine's reading of the journal here. The scope table's first step
+    // reads the board, so it is made with the pass and the first edit after it is answered narrowly.
+    function started(doc, defs, rules, project, store, key, given) {
+      const reader = follow(doc, store, project, key), S = E().of(doc, reader.cursor, {store: reader.store, defs, project});
+      const compiled = given ?? S?.compiled({rules}) ?? R().compiled(doc,{rules,defs,project});
+      S?.scope(types(doc), {rules, compiled});
+      return {reader, compiled};
+    }
     function full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, bounds) {
-      const compiled = hint?.compiled ?? R().compiled(doc,{rules,defs,project:hint?.project});
+      const {reader, compiled} = started(doc, defs, rules, hint?.project, storeOf(hint), outsideKey(rulesSig, deps), hint?.compiled);
       const c = hint?.connections ?? connections(doc, defs, hint), r = R().drc(doc, defs, rules, {compiled,project:hint?.project,types:types(doc), limit:5000, ...(c ? {connections:c} : null)});
       const geometry = hint?.geometry;
-      state = {rulesSig, rulesObj:rules, lib:defs, ...deps, compiled, ...indexBoard(doc, bounds, !!geometry || hint?.ordered), revision:geometry?.revision, floor:hint?.floor,
+      state = {rulesSig, rulesObj:rules, lib:defs, ...deps, compiled, reader, issues:compiled.measurementIssues.size, ...indexBoard(doc, bounds), revision:geometry?.revision, floor:hint?.floor,
         violations:r.violations, at, certs:null, print:hint ? outerPrint(doc, hint.project) : null, planeSig:planeState(doc, defs),
         content:hint?.library == null ? (({geometry, copper}) => ({geometry, copper}))(hint?.outer != null ? dependencies(doc, defs, rules, null) : deps) : null};
       return {violations:r.violations, complete:r.complete, mode:"full", why, ms:now() - t0, dirty:doc.items.length};
@@ -235,7 +316,7 @@ globalThis.WaffleDRCOnline = (() => {
     // again, Clearance from the store; these per-object checks read no other type's rules. Any other
     // change (rule set fields, other rule types) is a full check.
     const SELF = new Set(["clearance", "width", "routingLayers", "viaStyle", "holeSize", "annularRing"]);
-    function rulesChange(doc, defs, rules, project) {
+    function rulesChange(doc, defs, rules, project, S) {
       const X = R().kit;
       if (!X || state.pending?.length) return null;
       let a, b;
@@ -246,7 +327,7 @@ globalThis.WaffleDRCOnline = (() => {
       const group = s => {const m = new Map(); for (const r of s.list || []) m.set(r.type, (m.get(r.type) || "") + JSON.stringify(r) + "\n"); return m;};
       const ga = group(a), gb = group(b), changed = new Set();
       for (const t of new Set([...ga.keys(), ...gb.keys()])) if (ga.get(t) !== gb.get(t)) changed.add(t);
-      const compiled = R().compiled(doc,{rules,defs,project});
+      const compiled = S.compiled({rules}) ?? R().compiled(doc,{rules,defs,project});
       // A winning width/stack rule is an input to every rule using rule(MinWidth).
       if (changed.has("width")) for (const view of [compiled,state.compiled].filter(Boolean)) {
         for (const [type,rs] of Object.entries(view.byType)) if (rs.some(r=>[r.scopePlan,r.scope2Plan].some(p=>p?.dependencies.includes("rule:MinWidth")))) changed.add(type);
@@ -268,8 +349,10 @@ globalThis.WaffleDRCOnline = (() => {
       return {types:[...changed], store:!!fromStore};
     }
     const now = () => globalThis.performance?.now?.() ?? Date.now();
-    // hint (optional): {from, to, ids, items, outer}, the items and outer revision from the journal;
-    // used when from is where the last check left off, else every object is re-signed.
+    // hint (optional): {from, to, outer, reader | journal, ids, items}. reader (else journal) is the
+    // journal the engine reads the edits since its last pass from; without one the board is compared
+    // with what the engine last saw of it: the objects in ids when from is where the last check left
+    // off, else every object.
     // opts.timeRemaining (optional, an idle deadline's): a large edit is re-checked in parts until it
     // runs low (at least one part); the result is then mode "partial" with `pending` parts left, and the
     // next update continues. Without it every part runs.
@@ -310,9 +393,22 @@ globalThis.WaffleDRCOnline = (() => {
         return rebuild("geometry history unavailable");
       if (state.defs !== deps.defs && (!geometry || delta?.owners.some(o => o.kind === "item")))
         return rebuild("board dependencies changed");
+      // What changed since the engine's last pass (edit-summary.js), from the journal it follows.
+      const reader = state.reader;
+      reader.own?.record(doc, known ? hint.ids : null, known ? hint.items : null, outsideKey(rulesSig, deps));
+      const S = E().of(doc, reader.cursor, {store:reader.store, defs, project:hint?.project});
+      if (!S) return rebuild("change history unavailable");
+      // The engine has read the journal up to here. A caller's journal that can now place the board
+      // takes over from the engine's own (a board first checked before its journal knew it).
+      const advance = () => {
+        const store = storeOf(hint), next = reader.own && store?.recordedSides ? E().cursor(doc, {store, project:hint.project}) : null;
+        state.reader = next?.stamp ? {store, cursor:next, own:null} : {...reader, cursor:S.cursor};
+        // The scope table of that journal makes its first step here, as with a whole-board pass.
+        if (next?.stamp) E().of(doc, next, {store, defs, project:hint.project})?.scope(types(doc), scopeRules(rules, state.compiled, doc));
+      };
       let rulesRun = null;
       if (state.rulesSig !== rulesSig) {
-        rulesRun = rulesChange(doc, defs, rules, hint?.project);
+        rulesRun = rulesChange(doc, defs, rules, hint?.project, S);
         if (!rulesRun) return rebuild("rules changed");
         state.rulesSig = rulesSig; state.lib = defs;
       }
@@ -344,43 +440,53 @@ globalThis.WaffleDRCOnline = (() => {
         const r = R().drc({...doc, items}, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:["clearance"], limit:5000});
         return kept.concat(r.violations.filter(mine));
       };
-      const changes = indexedChanges(doc,hint,delta,known,physical);
-      if (!changes) return rebuild("geometry unavailable");
-      const {dirty,regions,items:changedItems} = changes, {boxes} = state;
-      // An anchor, signal path or broken reference may affect an object outside
-      // the edited copper's neighborhood. Rebuild the scope against the full board
-      // before reusing geometric certificates or publishing an incremental result.
+      const edited = editedObjects(doc,hint,delta,S), {dirty} = edited, {boxes} = state;
+      let changedItems = edited.items;
+      // The rule scopes (rules.js membership, through the summary): asked on every pass, so the table
+      // follows each position the engine reads and an answer covers the edits since the pass before.
+      // Only the scopes of the rules online DRC runs: net-wide rules stay in batch DRC.
+      const kinds = types(doc), given = scopeRules(rules, state.compiled, doc), scope = S.scope(kinds, given);
       if (dirty.size) {
         if (planeState(doc, defs) !== state.planeSig) return rebuild("negative plane state changed");
-        // Only the scopes of the rules online DRC runs (rules.js recheckFor): net-wide rules stay in batch DRC.
-        const prior=state.compiled, dep=prior.recheckFor?.(types(doc)) ?? prior.recheckBoardItems;
-        const scoped=dep.dependencies ?? prior.dependencies, changesGeometry=scoped.has("geometry:body") || scoped.has("geometry:origin");
-        if (prior.diagnostics.length || prior.measurementIssues.size || dep.length)
-          return rebuild("rule scope dependencies changed");
-        if(dep.bound || dep.usesParts || changesGeometry) {
-          for(const id of dirty) {
-            const item=changedItems.get(id);
-            if(dep.anchors.has(id) || dep.names.has(item?.ref) || dep.names.has(item?.name) ||
-                dep.usesParts && (!item || item.kind==="part"))
-              return rebuild("referenced object changed");
-          }
-          // The anchor is unchanged. Bind the current revision for the local
-          // candidates; a previous revision's prepared predicate cannot be reused.
-          state.compiled=R().compiled(doc,{rules,defs,project:hint?.project});
+        // A scope that could not be compiled or measured leaves the check incomplete, which only a
+        // whole-board pass reports: before this edit (the rule may read again now), or after it.
+        const incomplete = () => rebuild("rule scope incomplete");
+        if (state.compiled.diagnostics.length || state.issues) return incomplete();
+        // An anchor, a named set or a signal path may put an object outside the edited copper's
+        // neighbourhood in or out of a scope: the table names those objects, and they are re-checked
+        // with the edited ones. Only an answer of all is a whole-board pass.
+        if (scope.all) return rebuild("rule scopes: " + scope.why);
+        const named = S.touched(kinds, given).filter(id => !dirty.has(id));
+        if (named.length) {
+          const want = new Set(named);
+          changedItems = new Map(changedItems);
+          for (const item of doc.items) if (want.has(item.id)) {changedItems.set(item.id, item); dirty.add(item.id);}
+        }
+        // The rules as they bind the board now: a scope prepared for an earlier position is not reused.
+        if (!given.compiled) {
+          const bound = S.compiled(given) ?? R().compiled(doc,{rules,defs,project:hint?.project});
+          if (bound.diagnostics.length) return incomplete();
+          state.compiled = bound;
         }
       }
-      const pending = state.pending;
+      const regions = extentsOf(dirty,changedItems,delta,physical);
+      if (!regions) return rebuild("geometry unavailable");
+      const pending = state.pending, tracked = known || !reader.own;
       if (!dirty.size && !pending?.length) {
         if (copperChanged) state.violations = refreshCopper(state.violations);
         Object.assign(state, deps, {at, lib:defs, revision:geometry?.revision, floor:hint?.floor});
+        if (copperChanged || rulesRun) state.issues = state.compiled.measurementIssues.size;
+        advance();
         return {violations:state.violations, mode:rulesRun ? "rules" : copperChanged ? "copper" : "none", ms:now()-t0,
-          dirty:0, tracked:known, ...(rulesRun ? {rules:rulesRun} : null)};
+          dirty:0, tracked, ...(rulesRun ? {rules:rulesRun} : null)};
       }
-      if (!known && dirty.size > Math.max(maxDirty, doc.items.length * .25)) return rebuild("large edit");
+      if (!tracked && dirty.size > Math.max(maxDirty, doc.items.length * .25)) return rebuild("large edit");
       // This edit's parts first, then those still pending from earlier ones (kept as they were split, so
       // each stays compact).
       const reach = reachOf(rules), parts = (!dirty.size ? [] : dirty.size > CHUNK ? partsOf(regions) : [[...regions].map(([id, bs]) => ({id, bs}))]).concat(pending || []);
       let violations = state.violations, checked = 0, k = 0;
+      // The certificate store reads scopes through the rules as they bind the board now.
+      if (state.certs && dirty.size && !state.certs.bind(state.compiled)) state.certs = null;
       const store = state.certs, all = types(), local = copperChanged ? all.filter(t => !COPPER_TYPES.has(t)) : all;
       const noClear = store ? local.filter(t => t !== "clearance") : local;
       if (store && dirty.size) store.update(dirty, changedItems);
@@ -405,6 +511,8 @@ globalThis.WaffleDRCOnline = (() => {
         // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
         const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
         const r = R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:skip ? noClear : local, limit:5000});
+        // A scope that lacked a measurement here leaves the check incomplete.
+        if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
         const touches = v => part.has(v.id) || part.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
         violations = violations.filter(v => !touches(v) || (copperChanged && COPPER_TYPES.has(v.type)) ||
           (skip && v.type === "clearance")).concat(r.violations.filter(touches));
@@ -420,30 +528,33 @@ globalThis.WaffleDRCOnline = (() => {
       }
       const left = k < parts.length ? parts.slice(k) : null;
       if (copperChanged && !left) violations = refreshCopper(violations);
-      state = {...state, ...deps, rulesSig, rulesObj:rules, lib:defs, violations, at,
+      state = {...state, ...deps, rulesSig, rulesObj:rules, lib:defs, violations, at, issues:state.compiled.measurementIssues.size,
         copper:left ? state.copper : deps.copper, pending:left, certs:store, revision:geometry?.revision, floor:hint?.floor};
+      advance();
       const ms = now() - t0;
       return {violations, mode:left ? "partial" : "incremental", ms, dirty:parts.reduce((n, p) => n + p.length, 0),
-        checked, layers:(delta?.items ?? delta)?.layers, overBudget:ms > budget, tracked:known, ...(left ? {pending:parts.length-k} : null)};
+        checked, layers:(delta?.items ?? delta)?.layers, overBudget:ms > budget, tracked, ...(left ? {pending:parts.length-k} : null)};
     }
     // Project the batch findings into online marker types, and seed the live engine when needed.
+    // batchOptions.reader (else .journal): the journal the engine reads later edits from (as update's hint).
     function seed(doc, defs, rules, violations, at, outer, library, pours, project, batchOptions, geometry, floor) {
       const keep = new Set(types(doc)), local = violations.filter(v => keep.has(v.type));
       // A batch can omit online-only checks. The next online pass must check the whole board.
       if (batchOptions?.seedOnline === false || geometry === null || [...keep].some(t=>!R().checkSelected(doc,t,batchOptions))) {
         state = null;return local;
       }
-      const compiled = batchOptions?.compiled ?? R().compiled(doc,{rules,defs,project});
       const deps = dependencies(doc, defs, rules, {outer,library,pours,project});
       // An engine that already follows this board at this journal position holds its item extents, and
       // the spatial index over them: a Manual DRC of a checked board keeps both instead of resolving
       // every object again. Poured polygons follow their copper (repoured), as after a refill.
-      const held = state && !geometry && batchOptions?.ordered && state.doc === doc && state.boxes && !state.sigs && !state.revision &&
+      const held = state && !geometry && batchOptions?.ordered && state.doc === doc && state.boxes && !state.reader.own && !state.revision &&
         at != null && state.at === at && state.floor === floor && state.geometry === deps.geometry && state.defs === deps.defs &&
         !state.pending?.length ? state.boxes : null;
       if (held) repoured(doc, held);
-      const index = held ? {sigs:null, boxes:held} : indexBoard(doc, boundsOf(doc,defs,project,geometry), !!geometry || batchOptions?.ordered);
-      state = {rulesSig:JSON.stringify(rules), rulesObj:rules, lib:defs, compiled, ...deps,
+      const index = held ? {boxes:held} : indexBoard(doc, boundsOf(doc,defs,project,geometry));
+      const rulesSig = JSON.stringify(rules);
+      const {reader, compiled} = started(doc, defs, rules, project, storeOf(batchOptions), outsideKey(rulesSig, deps), batchOptions?.compiled);
+      state = {rulesSig, rulesObj:rules, lib:defs, compiled, reader, issues:compiled.measurementIssues.size, ...deps,
         ...index, violations:local, at, revision:geometry?.revision, floor, certs:null, print:outerPrint(doc,project), planeSig:planeState(doc, defs)};
       return state.violations;
     }
@@ -476,13 +587,12 @@ globalThis.WaffleDRCOnline = (() => {
       wantsStore, buildStore, store:() => state?.certs || null};
   }
 
-  // Use the pour checker's own journal position. Other worker requests can advance
-  // the board mirror in between two clearance checks.
-  function pourSteps(session, doc, defs, rules, project, version, from, changes) {
+  // The pour checker reads the journal (the undo store, or a worker's mirror) from its own position:
+  // other requests can advance the board in between two clearance checks.
+  function pourSteps(session, doc, defs, rules, project, version, journal) {
     if (!session) return WaffleDRCPours.steps(doc,defs,rules,{project});
-    return session.steps(doc,defs,rules,{project,seq:version?.seq,
-      changes:session.since() === from ? changes : null,
+    return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,
       key:version ? version.floor + "/" + version.library + "/" + outerPrint(doc,project) : null});
   }
-  return {create:online,signature,reachOf,pick,pourSteps,NET_WIDE};
+  return {create:online,signature,snapshots,reachOf,pick,pourSteps,NET_WIDE};
 })();
