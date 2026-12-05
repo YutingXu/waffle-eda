@@ -3,7 +3,7 @@
 // The active board's copper tabs, layer visibility and named sets.
 globalThis.WafflePCBLayerBar = (() => {
   const groupSize = 16;
-  let group = "auto", cachedLayers, renderedDoc, menuTrigger;
+  let group = "auto", renderedDoc, menuTrigger;
   globalThis.WaffleI18n?.define({
     "pcb_layers.display": "Layer display · {mode}",
     "pcb_layers.all": "All layers",
@@ -46,9 +46,12 @@ globalThis.WafflePCBLayerBar = (() => {
     }
     for (const name of names) add(name);
   }
-  let otherTally = null, footprintOther = new WeakMap(), footprintOtherAt, summaryAsked = false, tallied = null;
+  // The answer is kept under the board it is of, weakly: a closed project is not held by it.
+  const layersOf = new WeakMap();
+  let otherTally = null, footprintOther = new WeakMap(), footprintOtherAt, summaryAsked = false;
   function otherLayers(host) {
     const doc = host.doc(), defs = host.defs(), revision = host.revision();
+    let cachedLayers = layersOf.get(doc), tallied = null;
     if (cachedLayers?.items === doc.items && cachedLayers.length === doc.items.length &&
         cachedLayers.defs === defs && cachedLayers.revision === revision) return cachedLayers.names;
     const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), E = globalThis.WaffleEditSummary;
@@ -76,6 +79,7 @@ globalThis.WafflePCBLayerBar = (() => {
       /keep/i.test(key) ? 6 : key === "Multi" ? 8 : 7;
     cachedLayers = {items:doc.items, length:doc.items.length, defs, revision, state: tallied, version: tallied?.version,
       names:[...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, undefined, {numeric:true}))};
+    layersOf.set(doc, cachedLayers);
     return cachedLayers.names;
   }
 
@@ -266,7 +270,7 @@ globalThis.WafflePCBLayerBar = (() => {
     }
   }
   function release(bar) {
-    cachedLayers = renderedDoc = undefined;
+    renderedDoc = undefined;
     if (menuTrigger?.getAttribute("aria-expanded") === "true") globalThis.WaffleContextMenu?.close(false, true);
     if (bar) {
       bar.replaceChildren();

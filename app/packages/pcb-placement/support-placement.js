@@ -522,7 +522,7 @@ globalThis.WaffleSupportPlace = (() => {
   }
 
   // ------------------------------------------------------------------ editor UI (browser)
-  let H = null, card = null, session = null, inspectObs = null, cache = null;
+  let H = null, card = null, session = null, inspectObs = null;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const css = (name, fallback) => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback; } catch { return fallback; } };
@@ -681,9 +681,11 @@ globalThis.WaffleSupportPlace = (() => {
     }
     return true;
   }
+  // Kept under the board they are of, weakly: a closed project is not held by them.
+  const rolesOf = new WeakMap();
   function rolesStand(board, project) {
-    const E = globalThis.WaffleEditSummary, c = cache;
-    if (!c || c.board !== board || c.project !== project) return false;
+    const E = globalThis.WaffleEditSummary, c = rolesOf.get(board);
+    if (!c || c.project !== project) return false;
     if (!E || !c.cursor) return !c.cursor && c.rev === H.revision?.();
     const S = E.of(board, c.cursor, {project, defs: H.defs?.()});
     if (!S?.outside || S.outside.any) return false;
@@ -699,9 +701,9 @@ globalThis.WaffleSupportPlace = (() => {
     if (!rolesStand(board, project)) {
       let a = null; try { a = associate(project, board, {termination: prefsOf(board).termination}); } catch { a = {roles: [], model: null}; }
       const cursor = globalThis.WaffleEditSummary?.cursor?.(board, {project, defs: H.defs?.()});
-      cache = {rev: H.revision?.(), board, project, a, by: new Map(a.roles.map(r => [r.id, r])), cursor: cursor?.stamp ? cursor : null};
+      rolesOf.set(board, {rev: H.revision?.(), project, a, by: new Map(a.roles.map(r => [r.id, r])), cursor: cursor?.stamp ? cursor : null});
     }
-    return cache;
+    return rolesOf.get(board);
   }
   function decorate() {
     const panel = document.getElementById("inspector"), board = H.doc();

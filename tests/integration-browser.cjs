@@ -758,9 +758,9 @@ async function main(){
     await action("undo");assert.equal(await orientation.inputValue(),originalOrientation);
     assert.ok(await page.evaluate(async()=>{
       const host=WaffleNavHost,first=host.doc().items.find(i=>i.kind==="part" && i.id!=="s-R1");
-      host.select([first.id]);
+      host.select([first.id]);host.flushChrome(); // Properties is drawn when the task ends, or on request
       const requested=WaffleLazy.pending("WaffleSchObjectInspector");
-      WaffleNavHost.select(["s-R1"]);
+      WaffleNavHost.select(["s-R1"]);host.flushChrome();
       const input=document.querySelector('#inspector [aria-label="Comment"]');
       input.focus();
       await WaffleLazy.need(["WafflePartInspector","WaffleSchObjectInspector"]);
