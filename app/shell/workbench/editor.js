@@ -1206,11 +1206,12 @@
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Delete",()=>deleteSelection()))return;
     const d=doc(),targets=d.items.filter(i=>selectedIds.has(i.id));
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
-    for(const w of A.implicitPinWires(d,defs,targets,{selected:ids,query:b=>view.query(d,defs,b)}))ids.add(w.id);
+    const gone=[...targets];
+    for(const w of A.implicitPinWires(d,defs,targets,{selected:ids,query:b=>view.query(d,defs,b)}))if(!ids.has(w.id)){ids.add(w.id);gone.push(w);}
     const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
     // The edit names what it removes (the wires that only joined a removed part's pins go with it), and
     // the rule book when a calculation's checks go with it.
-    const gone=ids.size===targets.length?targets:d.items.filter(i=>ids.has(i.id)),touched=removedAssertions?[{doc:d,items:gone},{fields:["rules"]}]:gone;
+    const touched=removedAssertions?[{doc:d,items:gone},{fields:["rules"]}]:gone;
     edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,touched);
   }
   function storeSelection(copy,cut){
