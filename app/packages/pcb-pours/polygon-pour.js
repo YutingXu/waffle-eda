@@ -2955,8 +2955,18 @@ globalThis.WafflePolygonPour=(()=>{
   // whose box meets a spoke's, in the task's order.
   function spokeEnv(rings,input,S){
     const env=[];if(!rings.length)return env;
-    const over=boxIndex(rings.map(k=>boxOf(k.ring)),S);
-    for(const e of input)if(e.cls===CLS.A||e.cls===CLS.B||e.cls===CLS.O&&!e.hatch&&over(boxOf(e.ring)))env.push({cls:e.cls,ring:e.ring,sign:e.sign,tags:e.tags});
+    const over=boxIndex(rings.map(k=>boxOf(k.ring)),S),q=[0,0,0,0];
+    for(const e of input){
+      if(e.cls!==CLS.A&&e.cls!==CLS.B){
+        if(e.cls!==CLS.O||e.hatch)continue;
+        // The ring's box (boxOf), into one array for every shape of the task.
+        const r=e.ring;let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+        for(let i=0;i<r.length;i+=2){const x=r[i],y=r[i+1];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+        q[0]=x0;q[1]=y0;q[2]=x1;q[3]=y1;
+        if(!over(q))continue;
+      }
+      env.push({cls:e.cls,ring:e.ring,sign:e.sign,tags:e.tags});
+    }
     return env;
   }
   // Whether box meets a spoke of sp (job.spokes), through a grid of the spokes' boxes kept with it.
@@ -3037,6 +3047,15 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return Object.assign(by,{memo:{lands:new Map(),pads:new WeakMap()}});
   }
+  // The same for a run, read when the first pour asks for its layer's list: a refill whose pours all
+  // stand or prepare only their changed rows (prepareSteps) never does, and the board is not read.
+  // The memo (runLand, runPads) is the run's from the start.
+  function runItemsByLayer(doc,defs){
+    const {padLayer,onLayer}=appearance()||{};
+    if(!padLayer||!onLayer)return null;
+    let by=null;
+    return {memo:{lands:new Map(),pads:new WeakMap()},get(layer){by||=itemsByLayer(doc,defs);return by.get(layer);}};
+  }
   // What a run's index remembers besides the lists (byLayer.memo): pours on one layer ask the same of
   // the same pads. runLand: a pad's land on a layer (padOnLayer, never changed by its readers);
   // runPads: a part's pads as prepareSteps and connectTargets read them.
@@ -3076,7 +3095,9 @@ globalThis.WafflePolygonPour=(()=>{
     // options.noGlobals leaves the polygon-wide shapes out; options.frame fixes the integer frame.
     const keyed=!!options.keyed,subset=options.items||null,globals=!options.noGlobals;let cur="*";
     // The items to read: the given ones, else this layer's list of the run (itemsByLayer), else all.
-    const scan=subset||(options.byLayer?options.byLayer.get(layer)||AREA_NONE:null);
+    // (read when a full preparation walks them: a pour that stands or is mended never asks)
+    let scanned;
+    const scan=()=>scanned!==undefined?scanned:(scanned=subset||(options.byLayer?options.byLayer.get(layer)||AREA_NONE:null));
     // Tiled pours (a display patch until the exact repour lands) and options.earlySpokes keep the
     // relief spokes in stage 1, before the island tests; untiled pours add them in stage 3.
     const deferSpokes=!keyed&&!options.earlySpokes;
@@ -3159,7 +3180,7 @@ globalThis.WafflePolygonPour=(()=>{
     let whyFull=!sourceRecords?null:!candidate?"first":!previous?"other-settings":!since?"unlisted":since.ids.has(P.id)?"polygon":!previous.kept||!previous.layout||previous.S!==MEND_SCALE?"frame":
       previous.power!==power?"power":previous.boardShape!==doc.boardShape?"board-shape":since.rows.length>MEND_ROWS?"many-rows":null;
     const mend=since&&!noWork&&!whyFull&&!contrib&&globals?since:null;
-    targets(mend?mend.rows:scan);
+    targets(mend?mend.rows:scan());
     if(!mend)stats.connections=[...decided.values()];
     if(noWork)return done;
     // Keeping the previous catalog numbers preserves arc identity between
@@ -3510,10 +3531,10 @@ globalThis.WafflePolygonPour=(()=>{
       // Not as many as before somewhere: from every row.
       whyFull||="shape";
       shapes.length=0;input.length=0;anchors.length=0;spokes.length=0;decided.clear();sourceDecisions.clear();extent=workExtent;
-      targets(scan);stats.connections=[...decided.values()];
+      targets(scan());stats.connections=[...decided.values()];
       outlines();
-    }else if(mend){targets(scan);stats.connections=[...decided.values()];outlines();}
-    for(const i of scan||doc.items||[]){
+    }else if(mend){targets(scan());stats.connections=[...decided.values()];outlines();}
+    for(const i of scan()||doc.items||[]){
       if(options.slices&&++tick%SLICE_CHUNK===0)yield;
       if(trace)options.traceItem?.(i);
       const id=i.id;cur=id;
@@ -3768,21 +3789,42 @@ globalThis.WafflePolygonPour=(()=>{
   function* earlierSteps(job,poured,offsets){
     const {P,layer,net}=job,{clearance,tol,work}=job.clear,box=clipBox(work),uClass=new Map(),shapes=[];
     const near=b=>b[0]<=work[2]&&b[2]>=work[0]&&b[1]<=work[3]&&b[3]>=work[1];
-    const arcs=job.arcs?job.arcs.slice():null;
+    const own=job.arcs||null;
+    // What an offset depends on besides its ring, clearance and side: one token for the frame, clip
+    // box and tolerance (not a text a ring: a pour clears thousands of earlier rings at each refill).
+    let frame=null;
+    if(offsets){
+      const text=[...box,job.S,job.ox,job.oy,tol,!!own].join(",");
+      if(offsets.frameText!==text){offsets.frameText=text;offsets.frame={};}
+      frame=offsets.frame;
+    }
     // The earlier copper's arcs follow the pour's own in the table. With kept preparation that table
     // grows by the arcs of each changed item (prepareSteps keeps the arcs of the others and appends),
     // which would renumber every earlier arc at every refill, and so change the tags of every earlier
     // shape and every component the solver keeps with one in it. They start at a multiple of
     // ARC_BLOCK instead (the numbers between name no arc): the same until the table grows past it.
-    if(arcs&&offsets)for(let n=3*ARC_BLOCK*Math.ceil(arcs.length/(3*ARC_BLOCK));arcs.length<n;)arcs.push(0);
-    // What an offset depends on besides its ring, clearance and side: one token for the frame, clip
-    // box and tolerance (not a text a ring: a pour clears thousands of earlier rings at each refill).
-    let frame=null;
-    if(offsets){
-      const text=[...box,job.S,job.ox,job.oy,tol,!!arcs].join(",");
-      if(offsets.frameText!==text){offsets.frameText=text;offsets.frame={};}
-      frame=offsets.frame;
-    }
+    // The table itself is kept with the offsets (offsets.table: the array, how many of the pour's
+    // own values it began with, where the earlier arcs start, and the offsets in the order their
+    // arcs follow). While the pour's own arcs begin as they did and each earlier ring brings the
+    // offset it brought, in the same place, the table is the one kept: the own arcs added since are
+    // written into it (they are numbers that named no arc), and nothing is copied. From the first
+    // ring that differs it is copied up to there and built on as before. The kept table is a typed
+    // array (a pour that clears much copper has some hundred thousand values in it, and as a list
+    // they would stay in the JavaScript heap from refill to refill).
+    const start=own&&offsets?3*ARC_BLOCK*Math.ceil(own.length/(3*ARC_BLOCK)):0;
+    let arcs=null,table=null,seq=null,at=0,len=0;
+    if(own&&offsets){
+      const T=offsets.table;
+      let same=!!T&&T.frame===frame&&T.start===start&&own.length>=T.own;
+      for(let i=0;same&&i<T.own;i++)if(!Object.is(own[i],T.arcs[i]))same=false;
+      if(same){table=T;len=start;}
+      else{arcs=own.slice();while(arcs.length<start)arcs.push(0);seq=[];}
+    }else if(own)arcs=own.slice();
+    // The kept table ends before its place `len`: a copy up to there, with the own arcs added since.
+    const leave=()=>{
+      arcs=Array.from(table.arcs.subarray(0,len));for(let i=table.own;i<own.length;i++)arcs[i]=own[i];
+      seq=table.seq.slice(0,at);table=null;
+    };
     let rebuilt=0,reused=0;
     const offsetShape=(ring,k,c,cls,sink)=>{
       let flat=Array.from(ring);
@@ -3808,14 +3850,18 @@ globalThis.WafflePolygonPour=(()=>{
         let entry=old&&old.frame===frame&&old.c===c&&old.hole===hole?old:null;
         if(entry)reused++;
         else{
-          const localArcs=arcs?[]:null,shape=offsetShape(ring,k,c,cls,localArcs);
+          const localArcs=own?[]:null,shape=offsetShape(ring,k,c,cls,localArcs);
           // present: the shape as the task last took it, its tags numbered from entry.base (one
           // shape and one tag list a ring, not the offset's own beside the task's).
           entry={frame,c,hole,present:shape,base:0,arcs:localArcs};rebuilt++;
           offsets.set(ring,entry);
         }
-        const base=arcs?arcs.length/3:0;
-        if(arcs)for(const x of entry.arcs)arcs.push(x);
+        if(table){
+          if(table.seq[at]===entry&&entry.base===len/3){at++;len+=entry.arcs.length;}
+          else leave();
+        }
+        const base=arcs?arcs.length/3:table?entry.base:0;
+        if(arcs){for(const x of entry.arcs)arcs.push(x);if(seq)seq.push(entry);}
         let shape=entry.present;
         if(!shape)return;
         if(shape.cls!==cls||entry.base!==base){
@@ -3826,7 +3872,13 @@ globalThis.WafflePolygonPour=(()=>{
         shapes.push(shape);
       });
     }
-    return {shapes,K:6+uClass.size,arcs,preparedOffsets:offsets?{rebuilt,reused}:null};
+    if(table){
+      // Every ring brought what it brought: the table as it is, with the own arcs added since.
+      if(at===table.seq.length){for(let i=table.own;i<own.length;i++)table.arcs[i]=own[i];table.own=own.length;arcs=table.arcs;}
+      else leave();
+    }
+    if(seq){arcs=Float64Array.from(arcs);offsets.table={arcs,own:own.length,start,frame,seq};}
+    return {shapes,K:6+uClass.size,arcs,preparedOffsets:offsets?{rebuilt,reused,table:!!table}:null};
   }
   // Stage 2 of `job` given stage 1's solution and the earlier regions it may read (in pour order):
   // {job, task} to solve (job: the job finish() encodes with), or {job, solved} at once when no
@@ -5340,7 +5392,16 @@ globalThis.WafflePolygonPour=(()=>{
       else if(v!==null&&typeof v==="object"){mix(0x7b7b7b7b);for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){value(k);value(v[k]);}mix(0x7d7d7d7d);}
       else mix(v===true?1:v===false?2:v===null?3:4);
     }
-    return {mix,value,words:()=>[h1>>>0,h2>>>0],hex:()=>(h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")};
+    // The words value(v) mixes, appended to out and not mixed: mixing them later, in order, is
+    // value(v) (signRows keeps them for the rows a refill does not change). Branch for branch as value.
+    function record(v,out){
+      if(typeof v==="number"){F64[0]=projectPrecision&&globalThis.Waffle?.projectNumber?(Waffle.projectNumber(v)||0):v;out.push(U32[0]|0,U32[1]|0);}
+      else if(typeof v==="string"){out.push(0x73000000|v.length);for(let i=0;i<v.length;i++)out.push(v.charCodeAt(i));}
+      else if(Array.isArray(v)){out.push(0x5b5b5b5b);for(const x of v)record(x,out);out.push(0x5d5d5d5d);}
+      else if(v!==null&&typeof v==="object"){out.push(0x7b7b7b7b);for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){record(k,out);record(v[k],out);}out.push(0x7d7d7d7d);}
+      else out.push(v===true?1:v===false?2:v===null?3:4);
+    }
+    return {mix,value,record,words:()=>[h1>>>0,h2>>>0],hex:()=>(h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")};
   }
   const geometryFields=["kind","id","x","y","angle","points","outline","arc","fillRect","sourcePour","number","ref","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","cutout","planeVoid","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761"];
   function landExtent(p){
@@ -5496,18 +5557,34 @@ globalThis.WafflePolygonPour=(()=>{
   const mirrorBoards=new WeakMap(),SIGNED_ROWS=Symbol("rows");
   const mirrorBoard=(doc,entries)=>{if(entries)mirrorBoards.set(doc,entries);else mirrorBoards.delete(doc);};
   // What each row of a list gives a polygon's signature (its connect decisions, its scoped clearance
-  // gaps), kept between passes of a board mirror: {rows, ends, values}, the values of rows[j] being
-  // values[ends[j]..ends[j+1]]. signRows mixes the values of `rows` in order: those `old` holds for a
-  // row that is not `dirty`, else the ones compute(subset, emit) gives (emit(row, value), row by row
-  // in the subset's order). Returns the new record, or null where compute emitted for no row (the
-  // caller then signs the list whole, without a record).
+  // gaps), kept between passes of a board mirror: {rows, ends, mixed}, where what rows[j] gave is
+  // mixed[ends[j]..ends[j+1]], the words h.value() mixes for its values (h.record), in a typed array:
+  // a polygon near ten thousand rows keeps numbers, not ten thousand strings and small arrays.
+  // signRows mixes the words of `rows` in order: those `old` holds for a row that is not `dirty`,
+  // else the ones of the values compute(subset, emit) gives (emit(row, value), row by row in the
+  // subset's order). Where the rows are the ones `old` has, in the same places but for the dirty
+  // ones, and each of those gives as many words as it did, `old` is written in place and returned:
+  // nothing is rebuilt for the rows that stand. Returns the record, or null where compute emitted
+  // for no row (the caller then signs the list whole, without a record).
   function* signRows(h,rows,dirty,old,compute){
-    const n=rows.length,from=new Int32Array(n).fill(-1),need=[];
-    if(old){
-      const at=new Map();
-      for(let i=0;i<old.rows.length;i++)at.set(old.rows[i],i);
-      for(let j=0;j<n;j++){const i=dirty?.(rows[j])?undefined:at.get(rows[j]);if(i===undefined)need.push(rows[j]);else from[j]=i;}
-    }else for(const row of rows)need.push(row);
+    const n=rows.length,need=[];
+    // place: where the rows to read again are, while every other row is the one `old` has there.
+    let place=old&&old.rows.length===n?[]:null,from=null;
+    if(place)for(let j=0;j<n;j++){
+      const row=rows[j];
+      if(dirty&&dirty(row)){need.push(row);place.push(j);}
+      else if(old.rows[j]!==row){place=null;break;}
+    }
+    if(!place){
+      // from[j]: where `old` has rows[j], -1 for a row to read again.
+      from=new Int32Array(n).fill(-1);need.length=0;
+      if(old){
+        const at=new Map();
+        for(let i=0;i<old.rows.length;i++)at.set(old.rows[i],i);
+        for(let j=0;j<n;j++){const i=dirty?.(rows[j])?undefined:at.get(rows[j]);if(i===undefined)need.push(rows[j]);else from[j]=i;}
+      }else for(const row of rows)need.push(row);
+    }
+    // The words of the rows to read again: fresh[starts[k]..starts[k+1]] for need[k].
     const fresh=[],starts=new Uint32Array(need.length+1);let q=-1,loose=false;
     if(need.length)yield* compute(need,(row,value)=>{
       if(q<0||need[q]!==row){
@@ -5515,18 +5592,33 @@ globalThis.WafflePolygonPour=(()=>{
         if(k>=need.length){loose=true;return;}
         while(q<k)starts[++q]=fresh.length;
       }
-      fresh.push(value);
+      h.record(value,fresh);
     });
     if(loose)return null;
     while(q<need.length-1)starts[++q]=fresh.length;
     starts[need.length]=fresh.length;
-    const ends=new Uint32Array(n+1),values=[];
-    for(let j=0,k=0;j<n;j++){
-      if(from[j]>=0)for(let i=old.ends[from[j]];i<old.ends[from[j]+1];i++){const v=old.values[i];h.value(v);values.push(v);}
-      else{for(let i=starts[k];i<starts[k+1];i++){const v=fresh[i];h.value(v);values.push(v);}k++;}
-      ends[j+1]=values.length;
+    if(place){
+      let fits=true;
+      for(let k=0;fits&&k<place.length;k++){const j=place[k];if(old.ends[j+1]-old.ends[j]!==starts[k+1]-starts[k])fits=false;}
+      if(fits){
+        const M=old.mixed;
+        for(let k=0;k<place.length;k++){const j=place[k];old.rows[j]=rows[j];for(let i=starts[k],o=old.ends[j];i<starts[k+1];i++,o++)M[o]=fresh[i];}
+        for(let i=0;i<M.length;i++)h.mix(M[i]);
+        return old;
+      }
+      // A row gives another number of words: the record is built again, every other row where it was.
+      from=new Int32Array(n);for(let j=0;j<n;j++)from[j]=j;
+      for(let k=0;k<place.length;k++)from[place[k]]=-1;
     }
-    return {rows,ends,values};
+    const ends=new Uint32Array(n+1);
+    for(let j=0,k=0;j<n;j++)ends[j+1]=ends[j]+(from[j]>=0?old.ends[from[j]+1]-old.ends[from[j]]:starts[k+1]-starts[k++]);
+    const mixed=new Int32Array(ends[n]);
+    for(let j=0,k=0;j<n;j++){
+      if(from[j]>=0)mixed.set(old.mixed.subarray(old.ends[from[j]],old.ends[from[j]+1]),ends[j]);
+      else{for(let i=starts[k],o=ends[j];i<starts[k+1];i++,o++)mixed[o]=fresh[i];k++;}
+    }
+    for(let i=0;i<mixed.length;i++)h.mix(mixed[i]);
+    return {rows,ends,mixed};
   }
   // The circuit inputs and resolved rules do not read the newly poured regions.
   // A revision-guarded repour prepares them once while the geometry worker runs.
@@ -6206,7 +6298,7 @@ globalThis.WafflePolygonPour=(()=>{
     const list=polygons(doc),connect=options.connect||(list.length?connectContext(doc,defs,options):null);
     options={...options,connect,ruleReach:ruleReach(pourRules(doc,options),options)};
     // One reading of the board for the whole run: each pour then prepares from its layer's items.
-    if(!options.items&&options.byLayer===undefined)options.byLayer=itemsByLayer(doc,defs);
+    if(!options.items&&options.byLayer===undefined)options.byLayer=runItemsByLayer(doc,defs);
     for(const k of ["active","onProgress","concurrency","onSolving","onDone"])delete options[k];
     const rc=list.length&&!options.area?.sessions?reuseRun(doc,defs,options,connect):null;
     const unavailable=new Uint8Array(list.length),previous=doc.pcbDrawing?.pours||[],unverified=globalThis.WafflePourMarker.read(doc.pcbDrawing);
@@ -9713,5 +9805,5 @@ globalThis.WafflePolygonPour=(()=>{
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
-    mainSolve,_internal:{heldRules,signedKept,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{heldRules,signedKept,signRows,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();
