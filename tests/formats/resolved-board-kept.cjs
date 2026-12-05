@@ -27,6 +27,10 @@ function run(extra, steps, seed, label) {
       : k % 2 ? {id: "xv" + k, kind: "via", x, y, diameter: .5, drill: .25, layer: "Multi", net: "S" + (k % 7)}
         : {id: "xg" + k, kind: "graphic", layer: pick(["Top Silk", "Mechanical 3"]), width: .1, points: [[x, y], [x + .4, y]]});
   }
+  // A part whose footprint draws on a layer no other object uses.
+  const pkg = {id: "pkg-own-layer", name: "PKG", footprint: {pads: [{number: "1", x: 0, y: 0, w: .6, h: .6, shape: "rect", layer: "Top"}],
+    shapes: [{kind: "path", layer: "Mechanical 5", width: .1, points: [[-1, -1], [1, -1]]}]}};
+  project.library.push(pkg); defs.set(pkg.id, pkg);
   if (extra) P.apply(doc, defs, {project});
   P.live.reset(); U.reset(); U.touch(project); U.sync(project);
   const history = [], future = [];
@@ -36,6 +40,10 @@ function run(extra, steps, seed, label) {
     ["move a track", () => { const t = pick(kinds("track")); t.points = t.points.map(p => [p[0] + .05, p[1]]); return [t]; }],
     ["a track changes layer", () => { const t = pick(kinds("track")); t.layer = pick(["Top", "Bottom"]); return [t]; }],
     ["a graphic on a layer of its own comes", () => { const g = {id: "ng" + (++uid), kind: "graphic", layer: pick(["Mechanical 3", "Mechanical 9", "Top Silk", "Bottom Paste"]), width: .1, points: [[30, 2 + r() * 10], [31, 3]]}; doc.items.push(g); return [g]; }],
+    ["a graphic comes in the middle of the list", () => { const g = {id: "ng" + (++uid), kind: "graphic", layer: pick(["Mechanical 3", "Mechanical 9", "Top Silk"]), width: .1, points: [[30, 2 + r() * 10], [31, 3]]}; doc.items.splice(Math.floor(r() * doc.items.length), 0, g); return [g]; }],
+    ["a graphic changes layer", () => { const l = kinds("graphic"); if (!l.length) return undefined; const g = pick(l); g.layer = pick(["Mechanical 3", "Mechanical 9", "Top", "Bottom Paste"]); return [g]; }],
+    ["a part comes", () => { if (r() < .5) return undefined; const part = {id: "np" + (++uid), kind: "part", def: pkg.id, ref: "U" + uid, x: 31 + r() * 6, y: 3 + r() * 12, pinNets: {"1": "S1"}}; doc.items.push(part); return [part]; }],
+    ["a part goes", () => { const l = kinds("part"); if (!l.length) return undefined; const part = pick(l); doc.items.splice(doc.items.indexOf(part), 1); return [part]; }],
     ["a graphic goes", () => { const l = kinds("graphic"); if (!l.length) return undefined; const g = pick(l); doc.items.splice(doc.items.indexOf(g), 1); return [g]; }],
     ["a via comes", () => { const v = {id: "nv" + (++uid), kind: "via", x: 30 + r() * 8, y: 2 + r() * 16, diameter: .5, drill: .25, layer: "Multi", net: "S1"}; doc.items.push(v); return [v]; }],
     ["a via comes in the middle of the list", () => { const v = {id: "nv" + (++uid), kind: "via", x: 30 + r() * 8, y: 2 + r() * 16, diameter: .5, drill: .25, layer: "Multi", net: "S2"}; doc.items.splice(Math.floor(r() * doc.items.length), 0, v); return [v]; }],

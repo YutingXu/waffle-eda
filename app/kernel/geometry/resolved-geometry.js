@@ -491,6 +491,22 @@ globalThis.WaffleResolvedGeometry = (() => {
     }
     return dirty(rows, boards);
   }
+  // Whether an object that came, went or changed layer leaves the board's layers (material.layers)
+  // as they are, told from the object alone. The layers are the stack-up's, seven fixed ones, and
+  // each other layer an object uses, in the order first met: an object on a copper layer, on Multi
+  // or on a fixed layer adds none and is the first on none, and an object appended to the list on
+  // a layer the board already has comes after that layer's first. Anything else (a part, whose
+  // layers are its footprint's; the last or first object of a layer of its own) is not told here.
+  const FIXED_LAYERS = new Set(["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"]);
+  function sameLayers(group, a, b, appended) {
+    if (a?.kind === "part" || b?.kind === "part") return false;
+    const PCB = module("WafflePCBAppearance");
+    const none = name => !name || name === "Multi" || PCB.index(name) >= 0 || FIXED_LAYERS.has(name);
+    if (a && !none(PCB.boardLayer(a))) return false;
+    if (!b) return true;
+    const layer = PCB.boardLayer(b);
+    return none(layer) || !a && appended.includes(b) && group.geometry.layers.some(row => row.name === layer);
+  }
   function advance(binding, next, plan, definitionChanges) {
     const U = G.WaffleUndoStore, previous = binding.stamp;
     if (!previous) { cold(binding, plan); return null; }
@@ -521,7 +537,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       }
       const mayChangeLayers = delta && [...delta.change.ids].some(id => {
         const a = rows.get(id)?.item, b = delta.change.items.get(id);
-        return ["kind", "layer", "fromLayer", "toLayer", "def"].some(key => a?.[key] !== b?.[key]);
+        return ["kind", "layer", "fromLayer", "toLayer", "def"].some(key => a?.[key] !== b?.[key]) && !sameLayers(group, a, b, delta.append);
       }) || copperVersion(v) !== copperVersion(old) || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
       if (mayChangeLayers && JSON.stringify(material().layers(input.doc, binding.project)) !== JSON.stringify(group.geometry.layers)) {
         const old = binding.groups;
