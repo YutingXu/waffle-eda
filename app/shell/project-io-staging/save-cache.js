@@ -74,9 +74,11 @@ globalThis.WaffleSaveCache = (() => {
     let ids = new WeakMap(), byText = new Map(), held = 0;
     // Journal-certified documents (WaffleUndoStore.documentVersions): the item versions of each
     // document when a whole pass last read it. While the undo journal reports the same versions,
-    // none of that document's items changed (the store compares every item's JSON itself), so a
-    // later pass takes each item's cached entry by identity without stringifying it again. A
-    // project the store does not track, or an edit it has not recorded yet, reads every item.
+    // none of that document's items changed, so a later pass takes each item's cached entry by
+    // identity without stringifying it again. After edits the journal names the items that changed
+    // since that pass (recordedChanges): only those are read again, and the rest stay certified. A
+    // project the store does not track, an edit it has not recorded yet, or a range of edits it can
+    // no longer name reads every item.
     let certified = new WeakMap();
     const journal = () => G.WaffleUndoStore?.documentVersions ? G.WaffleUndoStore : null;
     const sameVersion = (a, b) => !!a && !!b && a.floor === b.floor && a.items === b.items;
@@ -209,20 +211,34 @@ globalThis.WaffleSaveCache = (() => {
       const U = o.journal ? journal() : null, at0 = new Map();
       const versions = o.documentVersions || (U && (d => U.documentVersions(d, p)));
       if (versions && Array.isArray(p?.documents)) for (const d of p.documents) at0.set(d, versions(d));
+      // trusted: per document, true (no item changed since the pass that certified it), a Set of the
+      // items the journal says changed since then (every other item is certified), or false.
       const trusted = new Map();
-      const certifiedNow = d => {
+      // still: the documents whose versions hold in this step (no edit is made while a step runs).
+      const certifiedNow = (d, v, still) => {
         if (!d || !versions) return false;
         let t = trusted.get(d);
-        if (t === undefined) { t = sameVersion(at0.get(d), certified.get(d)); trusted.set(d, t); }
-        return t && sameVersion(versions(d), at0.get(d));
+        if (t === undefined) {
+          const now = at0.get(d), was = certified.get(d);
+          t = sameVersion(now, was);
+          if (!t && U && !o.documentVersions && now && was && now.floor === was.floor && was.seq != null) {
+            const edits = U.recordedChanges?.(d, was.seq);
+            if (edits?.ids && edits.seq === now.seq) t = new Set(edits.items.values());
+          }
+          trusted.set(d, t);
+        }
+        if (!t || t !== true && t.has(v)) return false;
+        let holds = still.get(d);
+        if (holds === undefined) still.set(d, holds = sameVersion(versions(d), at0.get(d)));
+        return holds;
       };
       return {
         step(ms = Infinity) {
           if (done) return true;
-          const t = perf();
+          const t = perf(), still = new Map();
           while (i < nodes.length) {
             const v = nodes[i], depth = nodes[i + 1], c = ids.get(v);
-            const e = c && c.d === depth && certifiedNow(owners[i / 3]) ? (stats.reused++, stats.certified++, c) : node(v, depth), at = nodes[i + 2];
+            const e = c && c.d === depth && certifiedNow(owners[i / 3], v, still) ? (stats.reused++, stats.certified++, c) : node(v, depth), at = nodes[i + 2];
             segs[at] = e.t; ents[at] = e;
             if (e.t.length > BIG_KEY) liveLarge.add(e);
             i += 3;
@@ -334,13 +350,17 @@ globalThis.WaffleSaveCache = (() => {
     // {segs: [first, end), key}; a chunk whose segments are the same as in `prev` keeps its key.
     function chunks(st, prev, {mask = 63, maxBytes = 262144} = {}) {
       const out = [], before = new Map(), probe = (x, c) => (c.first + 1 < c.end && x.ents[c.first + 1]) || x.ents[c.first] || x.segs[c.first];
-      if (prev) for (const c of prev.list) before.set(probe(prev.state, c), c);
+      // Equal nodes share one entry, so several chunks can start alike (a board's net classes, a
+      // library's pads): each is kept, and a new chunk takes the key of the one with its very segments.
+      if (prev) for (const c of prev.list) { const k = probe(prev.state, c), l = before.get(k); if (l) l.push(c); else before.set(k, [c]); }
       let first = 0, size = 0;
       const close = end => {
-        const c = {first, end, key: null, bytes: size}, old = before.get(probe(st, c));
-        if (old && old.end - old.first === end - first) {
-          c.key = old.key;
-          for (let i = 0; i < end - first; i++) if (prev.state.segs[old.first + i] !== st.segs[first + i]) { c.key = null; break; }
+        const c = {first, end, key: null, bytes: size}, alike = before.get(probe(st, c));
+        if (alike) for (const old of alike) {
+          if (old.end - old.first !== end - first) continue;
+          let same = true;
+          for (let i = 0; i < end - first; i++) if (prev.state.segs[old.first + i] !== st.segs[first + i]) { same = false; break; }
+          if (same) { c.key = old.key; break; }
         }
         out.push(c);
         first = end; size = 0;
