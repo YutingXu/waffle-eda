@@ -241,6 +241,43 @@ await test("on a list of thousands, an object added, edited and removed is still
   step("replace the list", () => { doc.items = doc.items.filter(i => i !== mid); doc.items[40].x += 1; });
 });
 
+await test("a part's lands are those of the footprint it is placed with", () => {
+  const lands = at => [{number: "1", x: -at, y: 0, w: .6, h: .6, shape: "rect"}, {number: "2", x: at, y: 0, w: .6, h: .6, shape: "rect"}];
+  const def = {id: "two-fp", name: "Two", prefix: "U", footprint: {name: "narrow", shapes: [], pads: lands(1)}, footprints: [{name: "narrow", shapes: [], pads: lands(1)}, {name: "wide", shapes: [], pads: lands(6)}]};
+  const doc = A.sheet("pcb", "Board"), own = new Map([[def.id, def]]);
+  const part = {id: "u1", kind: "part", def: "two-fp", ref: "U1", x: 20, y: 10, angle: 0, pinNets: {"1": "A", "2": "B"}};
+  doc.items = [part];
+  const narrow = E.box("copper", part, doc, own);
+  assert.ok(narrow[0] > 18 && narrow[2] < 22, "the definition's first footprint: " + JSON.stringify(narrow));
+  part.footprintName = "wide";
+  const wide = E.box("copper", part, doc, own), extent = E.box("extent", part, doc, own);
+  assert.ok(wide[0] < 14.5 && wide[2] > 25.5, "the lands of the footprint named by the part: " + JSON.stringify(wide));
+  assert.ok(inside(wide, extent));
+  assert.deepEqual(E.facts(part, doc, own).box("copper"), wide);
+});
+
+await test("summaries of one range read an object once between them, each with its own definitions", () => {
+  const T = setup(44), {doc, project} = T, part = doc.items.find(i => i.kind === "part"), track = doc.items.find(i => i.kind === "track");
+  const c = E.cursor(doc, {project, defs});
+  part.x += 1; track.width = .37;
+  U.touch(project, {doc, items: [part, track]}); U.sync(project);
+  // The same definition with larger lands, as a reader with definitions of its own holds it.
+  const other = new Map(defs), std = defs.get(part.def);
+  other.set(part.def, {...std, footprint: {...std.footprint, pads: std.footprint.pads.map(p => ({...p, w: p.w + 4, h: p.h + 4}))}});
+  const before = E.stats();
+  const S = E.of(doc, c, {project, defs}), R = E.of(doc, c, {project, defs: other}), bare = E.of(doc, c.seq, {project, defs});
+  assert.ok(S !== R && S !== bare && R !== bare);
+  for (const X of [S, R, bare]) for (const o of X.objects.values()) { void o.was.nets; void o.was.kind; void o.now.nets; o.was.box("extent"); o.now.box("extent"); }
+  assert.equal(E.stats().parses - before.parses, 2, "each object as it was is parsed once for the three");
+  const o = S.objects.get(part.id), q = R.objects.get(part.id), b = bare.objects.get(part.id);
+  assert.equal(q.was.item, o.was.item); assert.equal(b.was.item, o.was.item);
+  assert.deepEqual(b.was.box("copper"), o.was.box("copper"), "the same definitions: the same box");
+  assert.ok(!inside(q.was.box("copper"), o.was.box("copper")) && inside(o.was.box("copper"), q.was.box("copper")), "other definitions: a box of their own");
+  assert.deepEqual(q.now.box("copper"), E.box("copper", part, doc, other));
+  assert.deepEqual(o.now.box("copper"), E.box("copper", part, doc, defs));
+  assert.equal(bare.outside, null); assert.ok(S.outside && R.outside);
+});
+
 await test("the journal says when it cannot tell", () => {
   const T = setup(42), {doc, project, env} = T, c = E.cursor(doc, env);
   const track = doc.items.find(i => i.kind === "track");
