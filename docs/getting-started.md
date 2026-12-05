@@ -79,8 +79,8 @@ The same gestures work on every canvas, however dense the design:
 
 ## 4. Route
 
-- **Route → Interactive Routing** (`P` `T`): Shift+R cycles walkaround, push and hug modes; Shift+Space cycles corner styles; `*` changes layer; `2` adds a via; Backspace retracts. Ctrl+click auto-completes the connection.
-- **Differential pairs** (`P` `I`) show the live skew in the status bar. **Length tuning** (`T` `R`) and **Route → Length Manager…** handle matched groups.
+- **Route → Interactive Routing** (`P` `T`): Shift+R cycles walkaround, push, hug, stop and ignore modes; Shift+Space cycles corner styles; `*` changes layer; `2` adds a via; Backspace retracts. Ctrl+click auto-completes the connection, and **Route Suggestions** previews rule-checked ghost completions (`Tab` accepts). Dragging placed parts dynamically re-routes attached tracks when **Route → Re-Route on Component Drag** is on ([routing.md](routing.md)).
+- **Differential pairs** (`P` `I`) route coupled with live skew in the status bar and paired via transitions ([routing.md](routing.md#interactive-differential-pair-routing-p-i)). **Interactive Bus Routing** (`P` `M`) routes byte lanes and fly-by groups as one ribbon ([bus-routing.md](bus-routing.md)). **Length tuning** (`T` `R`), **Route → Length Manager…**, xSignals, return paths and impedance checks are covered in [high-speed.md](high-speed.md).
 - **Route → Auto Route » All…** runs the autorouter. **Auto Route » Fanout…** escapes BGAs and fine-pitch parts. Choose **Engine v2** in either dialog for a previewed proposal with fewer vias ([autorouter.md](autorouter.md)).
 - **Place → Polygon Pour** (`P` `G`): draw the outline, then set its properties. A new pour connects to GND when the board has a ground net (otherwise the net with the most pads). **Tools → Polygon Pours → Repour All** repours them. **Design → Pour Manager…** lists every pour.
 - Optional finishing: **Tools → Teardrops…**, **Place → Via Fencing…**, **Tools → Stitching**.

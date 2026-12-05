@@ -1424,7 +1424,7 @@
       }catch(e){routeSession=null;info(e.message);return;}
       routeCornerOverride=null;routeModeOverride=null;routePreview=routeSession.move(p);routeStatus();draw();return;
     }
-    if(clickCtrl&&routeSession.complete){const r=routeSession.complete(p);if(r?.done){finishRoute();return;}info(r?.message||"Couldn't complete this connection automatically.");draw();return;}
+    if(clickCtrl&&routeSession.complete){const r=routeSession.complete(p);routePointer=null;if(r?.done){finishRoute();return;}if(r?.ok){routePreview=routeSession.move(p);if(r.message)info(r.message);else routeStatus();}else info(r?.message||"Couldn't complete this connection automatically.");draw();return;}
     routePreview=routeSession.move(p);const r=routeSession.click();routePointer=null;
     if(r?.done)finishRoute();else{routeStatus();draw();}
   }
@@ -1438,7 +1438,8 @@
       const touched=[];
       if(!edit(()=>WaffleRouter.apply(doc(),plan,touched),undefined,touched))return;
       globalThis.WaffleRouteFeel?.committed(plan,pre);
-      info((tool==="route-diffpair"?"Differential pair placed":"Track placed")+(plan.length?" · "+len(plan.length):""));
+      const meta=plan.lengthP!=null?" · "+len(plan.lengthP)+" (skew "+len(Math.abs(plan.skew||0))+")":plan.length?" · "+len(plan.length):"";
+      info((tool==="route-diffpair"?"Differential pair placed":"Track placed")+meta);
     }
     else draw();
   }
@@ -2540,15 +2541,21 @@
       case "route-gloss-effort":if(globalThis.WaffleRouteFeel){info(WaffleRouteFeel.glossKey(routeSession));draw();}return;
       case "route-follow":if(globalThis.WaffleRouteFeel&&useRouter()){info(WaffleRouteFeel.followKey(routeSession));routePointer=null;draw();}return;
       case "route-layer-next":case "route-layer-prev":{
-        if(!routeSession)return;const ls=currentLayers();if(ls.length<2)return;
-        const k=ls.indexOf(layer),step=action==="route-layer-next"?1:-1;routerLayer(ls[(k+step+ls.length)%ls.length]);return;}
+        if(!routeSession)return;const all=currentLayers();if(all.length<2)return;
+        const st=routeSession.state||{},nets=Array.isArray(st.nets)&&st.nets.length?st.nets:st.pair?[st.pair.positive,st.pair.negative].filter(Boolean):[st.net||""];
+        const at=routeSession.anchor?.()?.point||routePreview?.end||routeSession.cursor||st.cursor||pointer,R=globalThis.WaffleRouter;
+        const ok=R?.routingLayers?new Set(R.routingLayers(doc(),defs,R.core?.rulesFor?.(doc(),{},project,defs),nets,at)):null;
+        const k=Math.max(0,all.indexOf(layer)),step=action==="route-layer-next"?1:-1;
+        let next=null;for(let i=1;i<all.length;i++){const c=all[(k+step*i+all.length*i)%all.length];if(!ok||ok.has(c)){next=c;break;}}
+        if(!next){info("No other copper layer is allowed for routing.");return;}
+        routerLayer(next);return;}
       case "route-via":if(routeSession?.addVia){const r=routeSession.addVia();if(r?.ok&&r.layer){layer=r.layer;syncTools();}if(r?.message)info(r.message);routePointer=null;draw();}return;
       case "route-autoshrink":if(routeSession?.toggleAutoShrink){routePrefs.autoShrink=routeSession.toggleAutoShrink();info("Diff pair auto-shrink "+(routePrefs.autoShrink?"on":"off"));routePointer=null;draw();}else{routePrefs.autoShrink=routePrefs.autoShrink===false;info("Diff pair auto-shrink "+(routePrefs.autoShrink?"on":"off"));}return;
       case "route-transition":{const list=globalThis.WaffleDiffPair?.transitions||["mitered","rounded","step"];
         routePrefs.transition=routeSession?.cycleTransition?routeSession.cycleTransition(1):list[(list.indexOf(routePrefs.transition||list[0])+1)%list.length];
         info(globalThis.WaffleDiffPair?.transitionNames?.[routePrefs.transition]||routePrefs.transition);routePointer=null;draw();return;}
-      case "route-width":if(routeSession?.nextWidth){routeSession.nextWidth(param===-1?-1:1);routePointer=null;draw();}return;
-      case "route-via-size":if(routeSession?.nextVia){routeSession.nextVia(param===-1?-1:1);routePointer=null;draw();}return;
+      case "route-width":if(routeSession?.nextWidth){const w=routeSession.nextWidth(param===-1?-1:1);routePointer=null;if(Number.isFinite(w))info("Track width "+len(w));inspect();draw();}return;
+      case "route-via-size":if(routeSession?.nextVia){const v=routeSession.nextVia(param===-1?-1:1);routePointer=null;if(v?.diameter)info("Via "+len(v.diameter)+" / "+len(v.drill));inspect();draw();}return;
       case "route-arc":if(routeSession&&globalThis.WaffleRouteFeel){info(WaffleRouteFeel.arcKey(routeSession,param));routePointer=null;draw();}return;
       case "route-back":
         if(routeSession){if(!routeSession.back()){routeSession.cancel();routeSession=null;routePreview=null;}routePointer=null;const bl=routeSession?.state?.layer;if(bl&&bl!==layer){layer=bl;syncTools();inspect();}draw();return;}
