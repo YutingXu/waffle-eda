@@ -496,8 +496,9 @@ globalThis.WaffleLazy = (() => {
   register("WaffleClipHistory", {scripts: ["packages/editor-tools/clip-history.js"], css: ["shell/ui/history-panels.css", "packages/editor-tools/clip-history.css"], deps:["WaffleHistoryArtwork"]}, ["clipboard-panel", "clipboard-picker"]);
   // History panel (history-panel.js): undo steps, branches and the local history timeline.
   register("WaffleUndoStore", {scripts: ["kernel/transactions/undo-store.js"]});
-  // What the edits between two journal positions changed, shared by every reader of the journal.
-  register("WaffleEditSummary", {scripts: ["kernel/transactions/edit-summary.js"], deps: ["WaffleUndoStore"]});
+  // What the edits between two journal positions changed, shared by every reader of the journal
+  // (each names it as a module it needs, and hands it the journal it reads).
+  register("WaffleEditSummary", {scripts: ["kernel/transactions/edit-summary.js"]});
   register("WaffleConnectivityLive", {scripts: ["packages/connectivity/connectivity-live.js"], deps: ["WaffleConnectivity"]});
   register("WaffleHistoryPanel", {scripts:["packages/history-diff-merge/history-panel.js"], css:["shell/ui/history-panels.css", "packages/history-diff-merge/history-panel.css"], deps:["WaffleUndoStore"]}, ["history-panel"]);
   register("WaffleVisualHistory", {scripts:["packages/history-diff-merge/history-edits.js","packages/history-diff-merge/visual-history.js"], deps:["WaffleHistoryArtwork"]});
