@@ -15,10 +15,10 @@ const rnd = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return se
 const sig = list => list.map(v => JSON.stringify(v)).sort();
 function run(doc, defs, project, rounds, label) {
   U.reset(); U.touch(project); U.sync(project);
-  const E = F.extras();
-  let at = U.changed(doc, null).seq;
+  // The engine reads the undo journal from where its last update ended.
+  const E = F.extras(), journal = {store: U, project};
   E.update(doc, defs, null);
-  E.update(doc, defs, {from: null, to: at, ids: null, items: null});
+  E.update(doc, defs, journal);
   const inc = [], fullMs = [];
   const NETS = ["A", "B", "C", "", "GND"];
   for (let k = 0; k < rounds; k++) {
@@ -32,9 +32,9 @@ function run(doc, defs, project, rounds, label) {
     else if (op === 6) doc.items.push({id: "v" + k, kind: "via", x: rnd(300) / 10, y: rnd(200) / 10, diameter: .6, drill: .3, layer: "Multi", net: NETS[rnd(NETS.length)]});
     else if (op === 7 && i.kind === "part") i.def = i.def === "std-r" ? "std-c" : "std-r";
     U.touch(project); U.sync(project);
-    const ch = U.changed(doc, at), t = now();
-    const got = E.update(doc, defs, {from: at, to: ch.seq, ids: ch.ids, items: ch.items});
-    inc.push(now() - t); at = ch.seq;
+    const t = now();
+    const got = E.update(doc, defs, journal);
+    inc.push(now() - t);
     if (k % 9 === 8 || k === rounds - 1) {
       const t2 = now(), want = F.checks(doc, defs); fullMs.push(now() - t2);
       assert.deepEqual(sig(got), sig(want), label + ": after edit " + (k + 1) + " the incremental extras equal a full pass");

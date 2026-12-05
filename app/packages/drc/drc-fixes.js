@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleEditSummary && typeof require === "function") require("../../kernel/transactions/edit-summary.js");
 // Suggested DRC fixes (KiCad 10 style) and two extra checks.
 //
 // For common violations the Violation inspector (drc-inspector.js; click a marker) lists the
@@ -242,26 +243,21 @@ globalThis.WaffleDRCFixes = (() => {
   }
   // The extras kept per board and re-checked per edit: the nets
   // of the changed objects (old and new nets) for net antennae, the changed components for courtyards.
-  // update(doc, defs, hint) → the extras of the whole board; hint {from, to, ids, items, outer} is the undo
-  // store's journal since the last update (WaffleUndoStore.changed). Without one, or after a library, layer
-  // name or outer change, everything is checked again. Equal to checks() as a set (tests/drc-fixes.cjs).
+  // update(doc, defs, journal) → the extras of the whole board; journal is {store, project, settle}: the
+  // undo journal (WaffleUndoStore, or a worker's mirror of it), which the engine reads from where its
+  // last update ended as one summary of what changed (WaffleEditSummary): each edited object as it
+  // was and as it is, with its nets and copper box. Without one, where the journal cannot say, or
+  // after a change outside the objects, everything is checked again. Equal to checks() as a set
+  // (tests/drc-fixes.cjs).
   function extras() {
     let st = null;
-    const SMALL = 64, CELL = 2, ck = (x, y) => x * 73856093 ^ y * 19349663;
-    const netsOf = i => i.kind === "part" ? [...new Set(Object.values(i.pinNets || {}).map(n => n ?? ""))] :
-      i.kind === "track" || i.kind === "via" || i.kind === "pad" ? [i.net || ""] : (i.kind === "polygon" || i.kind === "graphic" && i.fill) && i.net ? [i.net] : [];
-    // What an end can touch of this object lies in its box (tracks: grown by their half width).
-    function boxOf(doc, defs, i) {
-      let b = null;
-      const add = (x0, y0, x1, y1) => { b = b ? [Math.min(b[0], x0), Math.min(b[1], y0), Math.max(b[2], x1), Math.max(b[3], y1)] : [x0, y0, x1, y1]; };
-      if (i.kind === "track" && i.points?.length) { const w = (i.width || 0) / 2; for (const q of i.points) add(q[0] - w, q[1] - w, q[0] + w, q[1] + w); }
-      else if (i.kind === "via" || i.kind === "pad" || i.kind === "part") {
-        const C = WaffleLandContours;
-        for (const p of contactsOf(doc, defs, i, st.copper)) add(...C.contactBox(p));
-      }
-      else if (i.points?.length) for (const q of i.points) add(q[0], q[1], q[0], q[1]);
-      return b && b.every(Number.isFinite) ? [b[0] - 1e-5, b[1] - 1e-5, b[2] + 1e-5, b[3] + 1e-5] : null;
-    }
+    const SMALL = 64, CELL = 2, ck = (x, y) => x * 73856093 ^ y * 19349663, NONE = [];
+    // The nets an object stands under for net antennae: a part, track, via or pad under each of its
+    // nets ("" for none), a polygon or filled shape under its net when it has one. Nothing else is copper here.
+    const copperNets = (item, nets) => item.kind === "part" || item.kind === "track" || item.kind === "via" || item.kind === "pad" ? nets :
+      (item.kind === "polygon" || item.kind === "graphic" && item.fill) && nets[0] ? nets : NONE;
+    // What an end can touch of an object lies in its copper box.
+    const reachBox = b => b && [b[0] - 1e-5, b[1] - 1e-5, b[2] + 1e-5, b[3] + 1e-5];
     function grid(id, b, on) {
       if (!b) return;
       const x0 = Math.floor(b[0] / CELL), x1 = Math.floor(b[2] / CELL), y0 = Math.floor(b[1] / CELL), y1 = Math.floor(b[3] / CELL);
@@ -275,39 +271,47 @@ globalThis.WaffleDRCFixes = (() => {
         for (const id of st.grid.get(ck(x, y)) || []) if (!seen.has(id)) { seen.add(id); fn(id); }
     }
     const overlaps = (a, b) => !!a && !!b && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
-    function index(doc, defs, id, item) {
-      const old = st.items.get(id);
-      if (old) { for (const n of old.nets) { const m = st.members.get(n); if (m) { m.delete(id); if (!m.size) st.members.delete(n); } } grid(id, old.box, false); }
-      if (!item) { st.items.delete(id); return old; }
-      const e = {nets: netsOf(item), kind: item.kind, item, box: boxOf(doc, defs, item)};
-      st.items.set(id, e);
-      for (const n of e.nets) { let m = st.members.get(n); if (!m) st.members.set(n, m = new Set()); m.add(id); }
-      grid(id, e.box, true);
+    // The copper objects of the board: id → {item, box}, each under its nets (st.members) and in the grid.
+    // An object joins with its nets and box as they are, and leaves with them as they were.
+    function index(id, item, nets, box) {
+      st.items.set(id, {item, box});
+      for (const n of nets) { let m = st.members.get(n); if (!m) st.members.set(n, m = new Set()); m.add(id); }
+      grid(id, box, true);
       if (item.kind === "track") st.maxW = Math.max(st.maxW, (item.width || 0) / 2);
-      return old;
+    }
+    function unindex(id, nets, box) {
+      for (const n of nets) { const m = st.members.get(n); if (m) { m.delete(id); if (!m.size) st.members.delete(n); } }
+      grid(id, box, false);
+      st.items.delete(id);
     }
     function put(list) { for (const v of list) { let l = st.byTrack.get(v.id); if (!l) st.byTrack.set(v.id, l = []); l.push(v); } }
-    function full(doc, defs, hint) {
-      st = {at: hint?.to ?? null, outer: hint?.outer, defs, names: JSON.stringify(doc.layerNames ?? null), items: new Map(), members: new Map(), grid: new Map(), big: new Set(), maxW: 0,
+    function full(doc, defs, cursor) {
+      st = {cursor, defs, items: new Map(), members: new Map(), grid: new Map(), big: new Set(), maxW: 0,
         byTrack: new Map(), byPart: new Map(), byObsolete: new Map(), copper: WaffleLandContours.copperLookup(doc, defs)};
-      for (const i of doc.items) if (!st.items.has(i.id)) index(doc, defs, i.id, i);
-      const court = courter(doc);
-      put(antennae(danglingEnds(doc, defs), id => st.items.get(id)?.item, labeller()));
-      for (const [id, e] of st.items) if (e.kind === "part") {
-        const v = courtyardOf(doc, defs, e.item, court); if (v) st.byPart.set(id, v);
-        const ob = obsoletePartOf(doc, defs, e.item); if (ob) st.byObsolete.set(id, ob);
+      const S = globalThis.WaffleEditSummary, court = courter(doc), seen = new Set();
+      // Of two objects under one id the first counts.
+      for (const i of doc.items) {
+        if (seen.has(i.id)) continue;
+        seen.add(i.id);
+        const nets = copperNets(i, S.netsOf(i));
+        if (nets.length) index(i.id, i, nets, reachBox(S.box("copper", i, doc, defs, st.copper)));
+        if (i.kind === "part") {
+          const v = courtyardOf(doc, defs, i, court); if (v) st.byPart.set(i.id, v);
+          const ob = obsoletePartOf(doc, defs, i); if (ob) st.byObsolete.set(i.id, ob);
+        }
       }
+      put(antennae(danglingEnds(doc, defs), id => st.items.get(id)?.item, labeller()));
     }
-    const isTrack = e => e?.kind === "track" && e.item.points?.length > 1;
+    const isTrack = i => i?.kind === "track" && i.points?.length > 1;
     // The tracks of net n whose antenna status an edit with these boxes can change: those with an end in a box.
     function tracksNear(n, boxes, out) {
       const g = st.maxW + 1e-5;
       for (const b0 of boxes) {
         const b = [b0[0] - g, b0[1] - g, b0[2] + g, b0[3] + g];
         near(b, id => {
-          const e = st.items.get(id);
-          if (!isTrack(e) || (e.item.net || "") !== n) return;
-          const p = e.item.points, a = p[0], z = p.at(-1);
+          const i = st.items.get(id)?.item;
+          if (!isTrack(i) || (i.net || "") !== n) return;
+          const p = i.points, a = p[0], z = p.at(-1);
           if (a[0] >= b[0] && a[0] <= b[2] && a[1] >= b[1] && a[1] <= b[3] || z[0] >= b[0] && z[0] <= b[2] && z[1] >= b[1] && z[1] <= b[3]) out.add(id);
         });
       }
@@ -315,37 +319,52 @@ globalThis.WaffleDRCFixes = (() => {
     function recheck(doc, defs, n, tracks, label) {
       if (!tracks.size) return;
       // Everything of the net an end of these tracks can touch, and the tracks themselves.
-      const items = new Set(), g = st.maxW + 1e-5;
+      const items = new Set(), g = st.maxW + 1e-5, members = st.members.get(n);
       for (const id of tracks) {
-        const e = st.items.get(id); items.add(e.item);
-        for (const q of [e.item.points[0], e.item.points.at(-1)]) near([q[0] - g, q[1] - g, q[0] + g, q[1] + g], other => {
+        const i = st.items.get(id).item; items.add(i);
+        for (const q of [i.points[0], i.points.at(-1)]) near([q[0] - g, q[1] - g, q[0] + g, q[1] + g], other => {
           const o = st.items.get(other);
-          if (o && o.nets.includes(n) && overlaps(o.box, [q[0] - g, q[1] - g, q[0] + g, q[1] + g])) items.add(o.item);
+          if (o && members.has(other) && overlaps(o.box, [q[0] - g, q[1] - g, q[0] + g, q[1] + g])) items.add(o.item);
         });
       }
       for (const id of tracks) st.byTrack.delete(id);
       const ends = danglingEnds(doc, defs, [...items], new Set([n])).filter(x => tracks.has(x.id));
       put(antennae(ends, id => st.items.get(id)?.item, label));
     }
-    function update(doc, defs, hint) {
-      if (!st || !hint?.ids || hint.from == null || hint.from !== st.at || hint.outer !== st.outer || defs !== st.defs || JSON.stringify(doc.layerNames ?? null) !== st.names) full(doc, defs, hint);
-      else if (hint.ids.size) {
+    // What the extras read outside the objects: the library, the project, parameters and the board's own
+    // fields (layer names, layer stack …). Length tuning's records are read by length tuning alone.
+    const outsideMoved = o => o.library || o.project || o.parameters || [...o.keys].some(k => k !== "lengthTuning");
+    function update(doc, defs, journal) {
+      const E = globalThis.WaffleEditSummary, store = journal && (journal.store || globalThis.WaffleUndoStore);
+      const env = store ? {store, project: journal.project, defs, settle: journal.settle !== false} : null;
+      const S = env && st?.cursor ? E.of(doc, st.cursor, env) : null, cursor = S ? S.cursor : env ? E.cursor(doc, env) : null;
+      if (!st || !S?.outside || defs !== st.defs || outsideMoved(S.outside)) full(doc, defs, cursor);
+      else if (S.objects.size) {
+        st.cursor = cursor;
         st.dirty = true;
         const whole = new Set(), local = new Map(), parts = new Set(), label = labeller();
-        for (const id of hint.ids) {
-          const live = hint.items.get(id), old = index(doc, defs, id, live || null), now = st.items.get(id);
-          if (old?.kind === "track" || now?.kind === "track") st.byTrack.delete(id);
-          if (old?.kind === "part" || live?.kind === "part") parts.add(id);
-          for (const [e, n] of [...(old?.nets || []).map(n => [old, n]), ...(now?.nets || []).map(n => [now, n])]) {
-            if ((st.members.get(n)?.size || 0) <= SMALL) { whole.add(n); continue; }
-            let l = local.get(n); if (!l) local.set(n, l = {boxes: [], tracks: new Set()});
-            if (e.box) l.boxes.push(e.box);
-            if (e === now && isTrack(now)) l.tracks.add(id);
-          }
+        // A net with few members is checked whole. Of a larger one, the tracks with an end in the
+        // object's old or new box, and the object itself when it is a track.
+        const note = (n, box, track) => {
+          if ((st.members.get(n)?.size || 0) <= SMALL) { whole.add(n); return; }
+          let l = local.get(n); if (!l) local.set(n, l = {boxes: [], tracks: new Set()});
+          if (box) l.boxes.push(box);
+          if (track != null) l.tracks.add(track);
+        };
+        for (const [id, o] of S.objects) {
+          const was = o.was, live = o.now ? S.items.get(id) : null;
+          const wasNets = was ? copperNets(was.item, was.nets) : NONE, nowNets = live ? copperNets(live, o.now.nets) : NONE;
+          const wasBox = wasNets.length ? reachBox(was.box()) : null, nowBox = nowNets.length ? reachBox(o.now.box()) : null;
+          if (wasNets.length) unindex(id, wasNets, wasBox);
+          if (nowNets.length) index(id, live, nowNets, nowBox);
+          if (was?.kind === "track" || live?.kind === "track") st.byTrack.delete(id);
+          if (was?.kind === "part" || live?.kind === "part") parts.add(id);
+          for (const n of wasNets) note(n, wasBox, null);
+          for (const n of nowNets) note(n, nowBox, isTrack(live) ? id : null);
         }
         for (const n of whole) {
           const tracks = new Set();
-          for (const id of st.members.get(n) || []) if (isTrack(st.items.get(id))) tracks.add(id);
+          for (const id of st.members.get(n) || []) if (isTrack(st.items.get(id)?.item)) tracks.add(id);
           recheck(doc, defs, n, tracks, label);
         }
         for (const [n, l] of local) { if (whole.has(n)) continue; tracksNear(n, l.boxes, l.tracks); recheck(doc, defs, n, l.tracks, label); }
@@ -353,15 +372,14 @@ globalThis.WaffleDRCFixes = (() => {
           const court = courter(doc);
           for (const id of parts) {
             st.byPart.delete(id); st.byObsolete.delete(id);
-            const e = st.items.get(id);
-            if (e?.kind === "part") {
-              const v = courtyardOf(doc, defs, e.item, court); if (v) st.byPart.set(id, v);
-              const ob = obsoletePartOf(doc, defs, e.item); if (ob) st.byObsolete.set(id, ob);
+            const i = S.items.get(id);
+            if (i?.kind === "part") {
+              const v = courtyardOf(doc, defs, i, court); if (v) st.byPart.set(id, v);
+              const ob = obsoletePartOf(doc, defs, i); if (ob) st.byObsolete.set(id, ob);
             }
           }
         }
-      }
-      st.at = hint?.to ?? st.at;
+      } else st.cursor = cursor;
       if (!st.out || st.dirty !== false) {
         const out = [];
         for (const l of st.byTrack.values()) for (const v of l) out.push(v);
@@ -371,7 +389,7 @@ globalThis.WaffleDRCFixes = (() => {
       }
       return st.out;
     }
-    return {update, advance(from, to) {if (st && st.at === from) st.at = to;}, reset() { st = null; }};
+    return {update, reset() { st = null; }, state: () => st};
   }
   function augment(result, doc, defs, options = {}, findings) {
     if (!result || doc?.kind !== "pcb") return result;
@@ -393,9 +411,9 @@ globalThis.WaffleDRCFixes = (() => {
     return result;
   }
   const mine = v => Object.hasOwn(EXTRA, v.type);
-  // engine (optional, from extras()) with hint: only what the edit touched is checked again.
-  function online(doc, defs, list, engine, hint) {
-    try { return list.filter(v => !mine(v)).concat(engine ? engine.update(doc, defs, hint) : checks(doc, defs)); } catch { engine?.reset(); return list; }
+  // engine (optional, from extras()) with the journal it reads: only what the edits touched is checked again.
+  function online(doc, defs, list, engine, journal) {
+    try { return list.filter(v => !mine(v)).concat(engine ? engine.update(doc, defs, journal) : checks(doc, defs)); } catch { engine?.reset(); return list; }
   }
 
   // ------------------------------------------------------------------ fixes
