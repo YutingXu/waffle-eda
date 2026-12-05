@@ -296,6 +296,16 @@ await test("the journal says when it cannot tell", () => {
     assert.ok(o?.was && o.now, "a replaced object has both sides");
     assert.equal(o.was.item.x, old.x); assert.equal(o.now.item, fresh); assert.equal(o.live, fresh);
     assert.equal(E.of(doc, c1, env).items.get(old.id), fresh);
+    // The same where the new object was on the board first, under an id of its own.
+    const gone = doc.items.find(i => i.kind === "via" && i !== fresh), late = {...gone, id: "late-arrival", x: gone.x + 7}, c2 = E.of(doc, c, env).cursor, goneId = gone.id, goneX = gone.x;
+    const record = (...items) => { U.touch(project, {doc, items}); U.sync(project); };
+    doc.items.push(late); record(late);
+    doc.items.splice(doc.items.indexOf(gone), 1); record(gone);
+    late.id = goneId; record(late);
+    const S = E.of(doc, c2, env), e = S?.objects.get(goneId);
+    assert.ok(e?.was && e.now, "an object that took the id of one that left");
+    assert.equal(e.was.item.x, goneX); assert.equal(e.now.item, late); assert.equal(S.items.get(goneId), late);
+    assert.equal(S.objects.has("late-arrival"), false, "the id it arrived under is not on either side");
   }
   // Two objects under one id.
   const twin = doc.items.find(i => i.kind === "via"), other = doc.items.find(i => i.kind === "via" && i !== twin), c2 = E.of(doc, c, env).cursor;
