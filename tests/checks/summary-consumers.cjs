@@ -95,6 +95,9 @@ function operations(B) {
     ["move track", (ed, r) => { const t = pick(r, of("track")), dx = (r() - .5) * 8, dy = (r() - .5) * 6; ed.edit(() => { t.points = t.points.map(q => [q[0] + dx, q[1] + dy]); }, on(t)); return true; }],
     ["bend track", (ed, r) => { const t = pick(r, of("track")); ed.edit(() => { t.points[1] = [t.points[1][0] + (r() - .5) * 3, t.points[1][1] + (r() - .5) * 3]; }, on(t)); return true; }],
     ["track net", (ed, r) => { const t = pick(r, of("track")); ed.edit(() => { t.net = pick(r, NETS); }, on(t)); return true; }],
+    // A net only this track is on: it appears with the edit and is gone with the next one.
+    ["track on a net of its own", (ed, r) => { const t = pick(r, of("track")); ed.edit(() => { t.net = "ONLY" + (++n); }, on(t)); return true; }],
+    ["part pin on a net of its own", (ed, r) => { const p = pick(r, of("part")); ed.edit(() => { p.pinNets = {...p.pinNets, "2": "PIN" + (++n)}; }, on(p)); return true; }],
     ["track layer", (ed, r) => { const t = pick(r, of("track")); ed.edit(() => { t.layer = pick(r, LAYERS); }, on(t)); return true; }],
     ["track width", (ed, r) => { const t = pick(r, of("track")); ed.edit(() => { t.width = pick(r, [.1, .2, .5, 1.2]); }, on(t)); return true; }],
     ["move via", (ed, r) => { const v = pick(r, of("via")); ed.edit(() => { v.x = r() * W; v.y = r() * H; }, on(v)); return true; }],
@@ -201,8 +204,20 @@ async function signalCases() {
   const X = SG.index(doc, ed.project), gen = X.gen;
   ed.edit(() => { p.x += 1; }, {doc, items: [p]});
   assert.equal(SG.index(doc, ed.project), X); assert.equal(X.gen, gen, "a moved part leaves the netlist as it is");
+  const t = doc.items.find(i => i.kind === "track");
+  ed.edit(() => { t.net = "N5"; doc.items.push({id: "new-via", kind: "via", net: "N1", layer: "Multi", x: 3, y: 3, diameter: .6, drill: .3}); }, {doc, items: [t, doc.items.at(-1)]});
+  assert.equal(SG.index(doc, ed.project), X); assert.equal(X.gen, gen, "objects that are no parts leave it as it is");
+  // Pins that are not numbers keep the order they were written in, which is part of what a part contributes.
+  const named = doc.items.filter(i => i.kind === "part")[2];
+  ed.edit(() => { named.pinNets = {A: "N1", K: "N2"}; }, {doc, items: [named]});
+  const g1 = SG.index(doc, ed.project).gen;
+  ed.edit(() => { named.x += 2; }, {doc, items: [named]});
+  assert.equal(SG.index(doc, ed.project).gen, g1);
+  ed.edit(() => { named.pinNets = {K: "N2", A: "N1"}; }, {doc, items: [named]});
+  assert.equal(SG.index(doc, ed.project).gen, g1 + 1, "the same nets on the same pins, written in another order");
+  const gen2 = X.gen;
   ed.edit(() => { p.pinNets = {...p.pinNets, "1": p.pinNets["1"] === "N4" ? "N5" : "N4"}; }, {doc, items: [p]});
-  assert.equal(SG.index(doc, ed.project), X); assert.equal(X.gen, gen + 1, "a pin's net is a change of it");
+  assert.equal(SG.index(doc, ed.project), X); assert.equal(X.gen, gen2 + 1, "a pin's net is a change of it");
   assert.ok(X.pinsOf.get(p.pinNets["1"]).some(e => e.id === p.id));
   // Not recorded yet: the journal has no position, and the parts are compared as they are.
   const q = doc.items.filter(i => i.kind === "part")[1], net = q.pinNets["2"] === "N0" ? "N1" : "N0";
