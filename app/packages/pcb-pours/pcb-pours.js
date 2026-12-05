@@ -99,9 +99,11 @@ globalThis.WafflePCBPours=(()=>{
   // regionLike's answer when the caller knows the rings are those of `region` (the area patch left
   // the island as it was): that region, removed from `prior`, if `prior` still holds it and its other
   // fields equal extra's; else null, and the caller encodes. No ring is converted, hashed or compared.
-  function regionAgain(prior,region,extra){
+  // known ({field: true}): fields of extra the caller knows are the region's (the very values it
+  // was made or found with before), which are then neither read from the region nor compared.
+  function regionAgain(prior,region,extra,known){
     const i=prior&&region?prior.indexOf(region):-1;
-    if(i<0||!sameFields(region,extra))return null;
+    if(i<0||!sameFields(region,extra,known))return null;
     prior.splice(i,1);
     return region;
   }
@@ -109,10 +111,10 @@ globalThis.WafflePCBPours=(()=>{
   const BASE_FIELDS=new Set(["layer","net","bounds","count","data"]);
   const sameValue=(a,b)=>a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&(a.every(x=>typeof x==="number")&&b.every(x=>typeof x==="number")?a.every((x,i)=>x===b[i]):JSON.stringify(a)===JSON.stringify(b))||
     !Array.isArray(a)&&!Array.isArray(b)&&JSON.stringify(a)===JSON.stringify(b);
-  function sameFields(p,extra){
-    const keys=Object.keys(p).filter(k=>!BASE_FIELDS.has(k)&&p[k]!==undefined),more=Object.keys(extra||{}).filter(k=>extra[k]!==undefined);
+  function sameFields(p,extra,known){
+    const keys=Object.keys(p).filter(k=>!BASE_FIELDS.has(k)&&(known?.[k]===true||p[k]!==undefined)),more=Object.keys(extra||{}).filter(k=>extra[k]!==undefined);
     if(keys.length!==more.length)return false;
-    for(const k of keys)if(!(k in extra)||!sameValue(p[k],extra[k]))return false;
+    for(const k of keys)if(!(k in extra)||!(known?.[k]===true||sameValue(p[k],extra[k])))return false;
     return true;
   }
   // A region's arcs split by the runs of table t (each relative to its run's first ring), or null when
@@ -161,21 +163,62 @@ globalThis.WafflePCBPours=(()=>{
   const geometryFields=["kind","x","y","angle","points","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761","slotLength","slotAngle","holeOnly","roundrectRadiusRatio"];
   const zoneFields=["outline","priority","pourIndex","clearance","pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle","connectOverrides","reliefConductorWidth","reliefEntries","reliefAngle","reliefAirGap","minPrimLength","arcApproximation","islandAreaThreshold","boardClearance","cutout","shelved","fillMode","hatchPitch","hatchWidth","hatchAngle","powerPlane"];
   // signatureSteps yields every `chunk` items (live pours hash in idle slices); signature drains it.
+  // memo (a board mirror whose edits replace item objects, never change them): an object the caller
+  // keeps between calls. It holds each item's and each footprint's text, so an edit builds the text
+  // of the items it replaced and the stamp is hashed from the kept text: the same stamp.
   // Signals by name, whether stored natively or derived from imported classes.
   function signalScope(doc,p){
     const S=globalThis.WaffleSignals;
     try{if(S?.toLegacy&&S.canonicalLegacy)return S.canonicalLegacy(S.toLegacy(p||null,doc));}catch{/* raw store below */}
     return p?.signals??null;
   }
+  // text()'s two running words over one kept text. Its own function: it reads only the flat strings
+  // the memo joined, and the engine compiles its loop for exactly those.
+  const hashWords=new Int32Array(2);
+  function hashKept(s){
+    const n=s.length;let a=hashWords[0],b=hashWords[1];
+    for(let i=0;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
+    hashWords[0]=a;hashWords[1]=b;
+  }
+  // The memo's texts are kept as bytes in one buffer (pool.bytes; a kept text is the number
+  // start*TEXT_SPAN+length), not as strings: a board of 70,000 items has some 28 MB of them, which
+  // as strings is 28 MB of the JavaScript heap. A text with a character past 255, or too long for
+  // the number, stays a string.
+  const TEXT_SPAN=65536;
+  function keepText(memo,t){
+    const n=t.length;if(n>=TEXT_SPAN)return t;
+    const pool=memo.pool||(memo.pool={bytes:new Uint8Array(1<<16),used:0});
+    if(pool.used+n>pool.bytes.length){const more=new Uint8Array(Math.max(2*pool.bytes.length,pool.used+n));more.set(pool.bytes.subarray(0,pool.used));pool.bytes=more;}
+    const u=pool.bytes,o=pool.used;
+    for(let i=0;i<n;i++){const c=t.charCodeAt(i);if(c>255)return t;u[o+i]=c;}
+    pool.used=o+n;
+    return o*TEXT_SPAN+n;
+  }
+  function hashKeptBytes(u,at){
+    const n=at%TEXT_SPAN,o=(at-n)/TEXT_SPAN,end=o+n;let a=hashWords[0],b=hashWords[1];
+    for(let i=o;i<end;i++){const c=u[i];a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
+    hashWords[0]=a;hashWords[1]=b;
+    return n;
+  }
   function signature(doc,defs,project,verify=false,ruleBook,publication){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook,publication);let r=g.next();while(!r.done)r=g.next();return r.value;}
-  function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication){
-    let hash1=2166136261,hash2=5381,n=0;
-    let published=null;
+  function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication,memo=null){
+    // The stamp's two running words, in a typed array: as variables of this function, read by the
+    // closures below, each write would make a heap number, and the walk writes them for every item.
+    const H=new Int32Array(2);H[0]=2166136261;H[1]=5381;
+    let n=0;
+    let published=null,sink=null;
     const numberText=new Map(),digest=(a,b)=>(a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
+    // (the running words in locals for the loop: as this closure's variables each character would
+    // make heap numbers of them)
     function text(s){
-      for(let i=0;i<s.length;i++){
-        const c=s.charCodeAt(i);hash1=Math.imul(hash1^c,16777619);hash2=Math.imul(hash2,33)^c;
-        if(published){published[0]=Math.imul(published[0]^c,16777619);published[1]=Math.imul(published[1],33)^c;}
+      if(sink){sink.push(s);return;}
+      const n=s.length;let a=H[0],b=H[1];
+      for(let i=0;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
+      H[0]=a;H[1]=b;
+      if(published){
+        let p=published[0],q=published[1];
+        for(let i=0;i<n;i++){const c=s.charCodeAt(i);p=Math.imul(p^c,16777619);q=Math.imul(q,33)^c;}
+        published[0]=p;published[1]=q;
       }
     }
     function value(v){
@@ -210,7 +253,7 @@ globalThis.WafflePCBPours=(()=>{
         // The input-only pass excludes all stored regions, including the artwork being verified.
         // Both stamps have the same item stream. The source stamp alone
         // includes this prefix. Feed the common suffix to both in one walk.
-        const before=publication&&[hash1,hash2];
+        const before=publication&&[H[0],H[1]];
         text("scoped source copper");
         if(engine?.polygonSignatureSteps&&G.WaffleRules?.kit){
           value(yield* engine.polygonSignatureSteps(doc,defs,{rules,project:project||p||undefined,sourceInputs:true,keepItemHashes:publication?.keepItemHashes},chunk));
@@ -219,23 +262,43 @@ globalThis.WafflePCBPours=(()=>{
         published=before;
       }
     }
-    for(const i of doc.items){
-      if(++n>=chunk){n=0;yield;}
-      if(i.kind==="netlabel" || i.kind==="label" && !/^(?:Top|Bottom|Multi|Inner \d+)$/.test(i.layer))continue;
+    // The text of one item up to its footprint, and of one footprint: what the walk below hashes.
+    const itemText=i=>{
       for(const field of geometryFields)if(i[field]!==undefined){text(field);value(i[field]);}
       if(i.kind==="polygon")for(const f of zoneFields)if(i[f]!==undefined){text(f);value(i[f]);}
       if(i.keepout){text("keepout");value(i.keepout);}
       for(const k of ["arc","fillRect","sourcePour","planeVoid"])if(i[k]!=null){text(k);value(i[k]);}
       if(scoped)value([i.name,i.ref,i.number]);
+      if(i.kind==="part"&&variable){const def=defs.get(i.def);value([i.ref,i.value,def?.name,def?.value,def?.footprintName,def?.footprint?.name]);}
+    };
+    const footprintText=g=>{value(g?.pads||[]);value(g?.shapes||[]);};
+    if(memo&&(memo.scoped!==scoped||memo.variable!==variable||memo.defs!==defs||!memo.items)){
+      memo.scoped=scoped;memo.variable=variable;memo.defs=defs;memo.items=new WeakMap();memo.footprints=new WeakMap();memo.pool=null;
+    }
+    // live: the bytes of the pool this walk read. The texts of objects that are gone stay in the
+    // pool; when they outweigh the live ones the memo starts again (below).
+    let live=0;
+    const kept=(map,key,write)=>{
+      const object=key!==null&&typeof key==="object";
+      let s=object?map.get(key):undefined;
+      if(s===undefined){sink=[];write(key);s=sink.join("");sink=null;if(object){s=keepText(memo,s);map.set(key,s);}}
+      const bytes=typeof s==="number"?memo.pool.bytes:null;
+      hashWords[0]=H[0];hashWords[1]=H[1];if(bytes)live+=hashKeptBytes(bytes,s);else hashKept(s);H[0]=hashWords[0];H[1]=hashWords[1];
+      if(published){hashWords[0]=published[0];hashWords[1]=published[1];if(bytes)hashKeptBytes(bytes,s);else hashKept(s);published[0]=hashWords[0];published[1]=hashWords[1];}
+    };
+    for(const i of doc.items){
+      if(++n>=chunk){n=0;yield;}
+      if(i.kind==="netlabel" || i.kind==="label" && !/^(?:Top|Bottom|Multi|Inner \d+)$/.test(i.layer))continue;
+      if(memo)kept(memo.items,i,itemText);else itemText(i);
       if(i.kind==="part"){
-        const def=defs.get(i.def),g=def?.footprint;
-        if(variable)value([i.ref,i.value,def?.name,def?.value,def?.footprintName,g?.name]);
-        if(!used.has(g)){used.set(g,used.size);value(g?.pads||[]);value(g?.shapes||[]);}
+        const g=defs.get(i.def)?.footprint;
+        if(!used.has(g)){used.set(g,used.size);if(memo)kept(memo.footprints,g,footprintText);else footprintText(g);}
         text("def"+used.get(g));
       }
       text(";");
     }
-    const stamp=digest(hash1,hash2);
+    if(memo?.pool&&memo.pool.used>2*live+(1<<20)){memo.items=null;memo.pool=null;}
+    const stamp=digest(H[0],H[1]);
     if(publication)publication.sig=published?digest(...published):stamp;
     return stamp;
   }
@@ -270,7 +333,13 @@ globalThis.WafflePCBPours=(()=>{
   // entries no paint used recently are dropped (oldest first); a dropped entry is rebuilt if needed.
   const RUN_BITS=5,RUN_MASK=(1<<RUN_BITS)-1,RUN_MAX=262144;
   const tables=new WeakMap(),runCache=new Map(),RUN_BUDGET=1200000;
-  const paths=new Map(),decoded=new Map(),PATH_BUDGET=400000,RUN_PATH_BUDGET=600000,DECODED_MAX=256;
+  const paths=new Map(),PATH_BUDGET=400000,RUN_PATH_BUDGET=600000,DECODED_MAX=256;
+  // A region's decoded rings are found through the region itself and ordered by `recent` (entry ->
+  // WeakRef of its region, least recently read first). An entry names its region's data, so it must
+  // not outlive the region: a board mirror replaces a pour's regions on every refill, and each
+  // replaced region would otherwise stay, with its data text, until 256 newer ones had been read.
+  const decoded=new WeakMap(),recent=new Map();
+  function forgetDecoded(region){const e=decoded.get(region);if(e){decoded.delete(region);recent.delete(e);}}
   let pathVertices=0,runVertices=0,runPathVertices=0;
   // Caches remember the data they were made from by dataKey (no text is joined to check them).
   const sameGeometry=(entry,region)=>entry.data===dataKey(region)&&entry.ringCount===region.count;
@@ -457,6 +526,31 @@ globalThis.WafflePCBPours=(()=>{
     for(const [k,v] of texts){if(textChars<=TEXT_BUDGET||k===c)break;texts.delete(k);textChars-=v.length;}
     return s;
   }
+  // The digest polygon-pour.js makes of a copper's text (its hasher over the string: "s", the length,
+  // ":" and the Base64 characters), read from the runs' bytes. No text is joined or kept for it.
+  function textDigest(c){
+    const head="s"+4*Math.ceil(c.bytes/3)+":",T=globalThis.WaffleBase64.codes;
+    let a=2166136261|0,b=5381,acc=0,have=0,ch=0;
+    for(let i=0;i<head.length;i++){ch=head.charCodeAt(i);a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;}
+    for(const r of c.runs){
+      const u=r.bytes,m=u.length;
+      for(let i=0;i<m;i++){
+        acc=acc<<8|u[i];
+        if(++have<3)continue;
+        ch=T[acc>>>18&63];a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;
+        ch=T[acc>>>12&63];a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;
+        ch=T[acc>>>6&63];a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;
+        ch=T[acc&63];a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;
+        acc=0;have=0;
+      }
+    }
+    if(have){
+      acc<<=have===1?16:8;
+      const tail=[T[acc>>>18&63],T[acc>>>12&63],have===2?T[acc>>>6&63]:61,61];
+      for(ch of tail){a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;}
+    }
+    return (a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
+  }
   // A region's own fields with the ones its copper holds left empty in place (no text joined), for a
   // message to or from the worker: {fields, runs: ids} and fromRuns rebuild it.
   function fieldsOf(region){
@@ -612,11 +706,18 @@ globalThis.WafflePCBPours=(()=>{
   }
   function contours(region){
     const cached=decoded.get(region);
-    if(cached&&sameGeometry(cached,region)){decoded.delete(region);decoded.set(region,cached);return cached.rings;}
+    if(cached&&sameGeometry(cached,region)){recent.delete(cached);recent.set(cached,cached.region);return cached.rings;}
+    if(cached)forgetDecoded(region);
     const rings=[],boxes=[];
     for(const e of runEntries(region)){for(const xy of e.rings)rings.push(xy);boxes.push(e.boxes);}
-    decoded.set(region,{rings,boxes,data:dataKey(region),ringCount:region.count});
-    while(decoded.size>DECODED_MAX)decoded.delete(decoded.keys().next().value);
+    const entry={rings,boxes,data:dataKey(region),ringCount:region.count,region:new WeakRef(region)};
+    // Entries whose region is gone go first, then the least recently read past DECODED_MAX.
+    for(const [e,ref] of recent)if(!ref.deref())recent.delete(e);
+    decoded.set(region,entry);recent.set(entry,entry.region);
+    for(const [e,ref] of recent){
+      if(recent.size<=DECODED_MAX)break;
+      recent.delete(e);const r=ref.deref();if(r&&decoded.get(r)===e)decoded.delete(r);
+    }
     return rings;
   }
   // Each ring's box [x0, y0, x1, y1, ...] (one for one with contours(region)).
@@ -711,7 +812,7 @@ globalThis.WafflePCBPours=(()=>{
       kind: "arc", c: g.center, r: g.radius, start: g.start, end: g.start + g.sweep, ccw: g.sweep > 0
     }));
   }
-  function dropContours(region){decoded.delete(region);}
+  function dropContours(region){forgetDecoded(region);}
   // No closePath: the path is only filled, which closes each ring, and Chrome's
   // Path2D.closePath costs time proportional to the whole path (quadratic over many holes).
   function ringsPath(rings){
@@ -1104,7 +1205,7 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The rings of a region and their boxes are cached (no decoding needed to read them).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
-  const api={read,signalScope,signature,signatureSteps,matchesSignature,storeSignature,contours,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
+  const api={read,signalScope,signature,signatureSteps,textDigest,matchesSignature,storeSignature,contours,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;

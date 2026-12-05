@@ -60,7 +60,7 @@ mod abi {
 
     // The ABI revision engine/bridge.js accepts (exact match). 4 added `pour_component`.
     #[no_mangle]
-    extern "C" fn engine_version() -> u32 { 4 }
+    extern "C" fn engine_version() -> u32 { 5 }
 
     #[no_mangle]
     extern "C" fn in_f64(slot: u32, n: u32) -> *mut f64 { input(&mut state().f64_in, slot, n) }
@@ -135,7 +135,7 @@ mod abi {
     }
 
     // ---- Polygon pour solve (polygon-pour.js PourCore().solve). Inputs: u32_in[0] header
-    // [k, hasBoard, removeDead, shapes, anchors, then per shape cls, sign (0 = +1, 1 = -1),
+    // [k, hasBoard, removeDead, shapes, anchors, inside (pour::Task::inside), then per shape cls, sign (0 = +1, 1 = -1),
     // ring length, has tags; then per anchor ring length]; i32_in[0] every shape ring, then
     // its tags when it has them, in shape order, then every anchor ring; f64_in[0] [minArea,
     // minSize]; i32_in[1] Remove Necks / Outlines Only (pour_morph). Outputs: i32_out[0] the islands [count, then per island ring length, ring,
@@ -168,13 +168,13 @@ mod abi {
     }
 
     fn pour_task<'a>(header: &'a [u32], data: &'a [i32], params: &'a [f64], morph: &'a [i32]) -> Option<pour::Task<'a>> {
-        let (&[k, has_board, remove_dead, shapes, anchors], rest) = header.split_first_chunk::<5>()?;
+        let (&[k, has_board, remove_dead, shapes, anchors, inside], rest) = header.split_first_chunk::<6>()?;
         let (shape_meta, rest) = rest.split_at_checked((shapes as usize).checked_mul(4)?)?;
         if rest.len() != anchors as usize || params.len() != 2 { return None; }
         let mut at = 0usize;
         let mut take = |n: usize| -> Option<&'a [i32]> { let s = data.get(at..at.checked_add(n)?)?; at += n; Some(s) };
         let mut task = pour::Task { shapes: Vec::new(), k: k as usize, has_board: has_board != 0, anchors: Vec::new(), remove_dead: remove_dead != 0, min_area: params[0], min_size: params[1],
-            morph: pour_morph(morph)? };
+            morph: pour_morph(morph)?, inside };
         task.shapes.try_reserve_exact(shapes as usize).ok()?;
         for m in shape_meta.chunks_exact(4) {
             let ring = take(m[2] as usize)?;
@@ -193,9 +193,12 @@ mod abi {
     // records and its sweep counts. i32_in[2] supplies the exterior winding.
     // Mode 2 forces a snap witnessed in another group. Mode 3 takes the
     // reassembled records in i32_in[2] and finishes the original task.
+    // Modes 4 and 5 are island shaping's two per-island steps on their own (pour::erode,
+    // pour::dilate): the task's shapes name the islands, the words go to i32_out[0] and mode 4's
+    // areas to f64_out[0].
     #[no_mangle]
     extern "C" fn pour_component(mode: u32) -> i32 {
-        if !(1..=3).contains(&mode) { return -1; }
+        if !(1..=5).contains(&mode) { return -1; }
         pour_run(mode)
     }
 
@@ -209,6 +212,14 @@ mod abi {
                     s.u32_out[0] = vec![st.passes, st.edges, st.merged, st.faces.unwrap_or(0), st.rays.unwrap_or(0)];
                     0
                 }
+                Err(pour::Error::Invalid) => -1,
+                Err(pour::Error::Fallback) => -2,
+            };
+        }
+        if mode == 4 || mode == 5 {
+            let result = if mode == 4 { pour::erode(&task) } else { pour::dilate(&task).map(|words| (words, Vec::new())) };
+            return match result {
+                Ok((words, areas)) => { s.i32_out[0] = words; s.f64_out[0] = areas; 0 }
                 Err(pour::Error::Invalid) => -1,
                 Err(pour::Error::Fallback) => -2,
             };

@@ -275,6 +275,232 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
   edit([outline,obstacle,a,surround],{hasBoard:true});
   edit([outline,obstacle,a,surround],{hasBoard:true,K:7});
   edit([outline,obstacle,a],{anchors:[obstacle.ring],removeDead:true});
+
+  // The exact refill of a board sent whole prepares every shape again, so its cache goes by content
+  // (cache.content): copies of the same shapes reuse the solved boundaries, and a changed vertex,
+  // tag, class, winding or board flag does not.
+  const copy = list => list.map(s => ({...s, ring:s.ring.slice(), tags:s.tags ? s.tags.slice() : null}));
+  let kept = new Map();
+  function resent(shapes,options={}) {
+    const t = {...task,shapes:copy(shapes),...options}, cache = {previous:kept,next:new Map(),content:true};
+    const calls = engine.stats.calls, result = core.solve(t,cache), used = engine.stats.calls-calls;
+    kept = cache.next;
+    assert.deepEqual(clean(result),clean(engine.pourSolve(t)));
+    return used;
+  }
+  const cold = resent(before), warm = resent(before);
+  assert.ok(warm<cold,"copies of unchanged groups reuse their native boundaries");
+  assert.equal(warm,1,"only the trace runs when no group changed");
+  resent([c,b,a,outline,obstacle]);
+  resent([outline,obstacle,join,a,b,c]);
+  const moved = {...a,ring:a.ring.map((v,i)=>i%2?v:v+3)};
+  assert.ok(resent([outline,obstacle,moved,b,c])>1,"a moved group is solved again");
+  const retagged = {...obstacle,tags:Int32Array.of(4,-1,7,5)};
+  assert.ok(resent([retagged,outline,a,b,c])>1,"an edge tag is part of a group's content");
+  resent([outline,obstacle,a,surround]);
+  resent([outline,obstacle,a,surround],{hasBoard:true});
+  resent([outline,obstacle,a,surround],{hasBoard:true,K:7});
+  resent([outline,obstacle,a],{anchors:[obstacle.ring],removeDead:true});
+}
+
+// A large snap-rounded component a few shapes changed in is solved again only in windows around them
+// (PourCore windowPatch): its boundary rows must be the full solve's, row for row and in the same
+// order, or it declines. Clusters of discs, slabs and grid-aligned rectangles (shared edges and
+// corners) in several classes, with and without a board; one to four shapes move, go or arrive.
+{
+  let seed = 0xC0FFEE;
+  const r = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const disc = (cls, cx, cy, rad, n, tag) => { const ring = new Int32Array(2 * n); for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n; ring[2 * i] = Math.round(cx + rad * Math.cos(a)); ring[2 * i + 1] = Math.round(cy + rad * Math.sin(a)); } return {cls, sign: 1, ring, tags: new Int32Array(n).fill(tag)}; };
+  const slab = (cls, cx, cy, len, wid, ang) => { const c = Math.cos(ang), q = Math.sin(ang); return {cls, sign: 1, tags: null, ring: Int32Array.from([[-len, -wid], [len, -wid], [len, wid], [-len, wid]].flatMap(([x, y]) => [Math.round(cx + x * c - y * q), Math.round(cy + x * q + y * c)]))}; };
+  const boxes = list => { const b = new Int32Array(4 * list.length); list.forEach((sh, k) => { const q = core.boxOf(sh.ring); b.set([q[0], q[1], q[2], q[3]], 4 * k); }); return b; };
+  let patched = 0, declined = 0, snapped = 0;
+  for (let c = 0; c < 80; c++) {
+    const world = c % 4, K = world === 3 ? 8 : 6, hasBoard = world >= 2, G = 64;
+    const size = world === 1 ? 20000 + Math.floor(r() * 20000) : 400 + Math.floor(r() * 6000), n = world === 1 ? 150 + Math.floor(r() * 250) : 12 + Math.floor(r() * 70);
+    const cls = () => { const v = r(); return K === 8 ? (v < .6 ? 2 : v < .7 ? 3 : v < .8 ? 5 : v < .9 ? 6 : 7) : v < .85 ? 2 : v < .92 ? 3 : 5; };
+    const make = () => {
+      const v = r(), small = world === 1;
+      if (world === 2 && v < .5) { const x = Math.floor(r() * size / G) * G, y = Math.floor(r() * size / G) * G, w = (1 + Math.floor(r() * 4)) * G, h = (1 + Math.floor(r() * 4)) * G; return {cls: cls(), sign: 1, tags: null, ring: Int32Array.from([x, y, x + w, y, x + w, y + h, x, y + h])}; }
+      return v < .55 ? disc(cls(), r() * size, r() * size, small ? 40 + r() * 400 : 20 + r() * 120, 8 + Math.floor(r() * 20), Math.floor(r() * 50))
+        : slab(cls(), r() * size, r() * size, small ? 200 + r() * 4000 : 40 + r() * size / 2, 8 + r() * (small ? 150 : 40), r() < .3 ? Math.floor(r() * 4) * Math.PI / 2 : r() * Math.PI);
+    };
+    let shapes = [{cls: 0, sign: 1, tags: null, ring: Int32Array.from([-50, -50, size + 50, -50, size + 50, size + 50, -50, size + 50])}];
+    if (hasBoard) shapes.push({cls: 1, sign: 1, tags: null, ring: Int32Array.from([-20, -30, size + 30, -20, size + 20, size + 30, -30, size + 20])});
+    const fixed = shapes.length, exterior = new Int32Array(K);
+    for (let i = 0; i < n; i++) shapes.push(make());
+    const whole = list => engine.pourSolve({shapes: list, K, hasBoard, anchors: [], minArea: 0, minSize: 0}, 2, exterior);
+    let old = whole(shapes);
+    if (!old || old.metrics[0] !== 13) continue;
+    snapped++;
+    for (let step = 0; step < 5; step++) {
+      const next = shapes.slice();
+      for (let q = r() < .7 ? 1 : 2 + Math.floor(r() * 3); q > 0; q--) {
+        const kind = r(), at = fixed + Math.floor(r() * (next.length - fixed));
+        if (kind < .5 && at < next.length) { const sh = next[at], g = world === 2 && r() < .5 ? G : 1, dx = Math.round((r() - .5) * 60) * g, dy = Math.round((r() - .5) * 60) * g; next[at] = {...sh, ring: sh.ring.map((v, i) => v + (i % 2 ? dy : dx))}; }
+        else if (kind < .75 && next.length > fixed + 2) next.splice(at, 1);
+        else next.splice(Math.min(at, next.length), 0, make());
+      }
+      const want = whole(next);
+      if (!want || want.metrics[0] !== 13) break;
+      const donor = {snapped: old, keys: core.shapeDigests(shapes), boxes: boxes(shapes)};
+      const got = core.windowPatch(donor, next, core.shapeDigests(next), boxes(next), exterior, K, hasBoard);
+      if (!got) declined++;
+      else { patched++; assert.deepEqual(Array.from(got.edges), Array.from(want.edges), "window rows, case " + c + " step " + step); }
+      shapes = next; old = want;
+    }
+  }
+  assert.ok(snapped > 60 && patched > 250 && declined < patched / 4, "the windowed solve ran: " + patched + " patched, " + declined + " declined, " + snapped + " snapped clusters");
+  console.log("engine-pour: " + patched + " windowed component solves equal full solves row for row (" + declined + " declined)");
+
+  // Before the snap round is settled, a windowed solve needs a witness: a place where the component
+  // provably needs that round (findWitnesses). Any set of shapes that keeps the shapes near a witness
+  // must still need it in the solver's ordinary mode, whatever goes, moves or arrives elsewhere.
+  const touches = (sh, box) => { const g = sh.ring; for (let a = 0; a < g.length; a += 2) { const b = (a + 2) % g.length, x0 = Math.min(g[a], g[b]), x1 = Math.max(g[a], g[b]), y0 = Math.min(g[a + 1], g[b + 1]), y1 = Math.max(g[a + 1], g[b + 1]); if (x0 <= box[2] && x1 >= box[0] && y0 <= box[3] && y1 >= box[1]) return true; } return false; };
+  let witnesses = 0, trials = 0, solvesWindowed = {}, edits = 0;
+  for (let c = 0; c < 60; c++) {
+    const K = 6, hasBoard = false, size = c % 2 ? 9000 + Math.floor(r() * 6000) : 1200 + Math.floor(r() * 5000), n = c % 2 ? 220 + Math.floor(r() * 120) : 70 + Math.floor(r() * 80);
+    const make = () => r() < .55 ? disc(2, r() * size, r() * size, 30 + r() * 220, 8 + Math.floor(r() * 20), Math.floor(r() * 50)) : slab(2, r() * size, r() * size, 60 + r() * size / 3, 8 + r() * 60, r() < .3 ? Math.floor(r() * 4) * Math.PI / 2 : r() * Math.PI);
+    let shapes = [{cls: 0, sign: 1, tags: null, ring: Int32Array.from([-50, -50, size + 50, -50, size + 50, size + 50, -50, size + 50])}];
+    for (let i = 0; i < n; i++) shapes.push(make());
+    const ext = new Int32Array(K), ordinary = list => engine.pourSolve({shapes: list, K, hasBoard, anchors: [], minArea: 0, minSize: 0}, 1, ext);
+    const first = ordinary(shapes);
+    if (first && first.metrics[0] === 13) {
+      const W = core.findWitnesses(shapes, boxes(shapes));
+      for (let q = 0; q < W.length; q += 4) {
+        const box = [W[q], W[q + 1], W[q + 2], W[q + 3]], members = shapes.filter(sh => touches(sh, box));
+        witnesses++;
+        for (let t = 0; t < 3; t++) {
+          const others = t ? shapes.filter(sh => !touches(sh, box) && r() < .5).map(sh => r() < .3 ? {...sh, ring: sh.ring.map((v, i) => v + (i % 2 ? 7 : -5))} : sh).filter(sh => !touches(sh, box)) : [];
+          const res = ordinary([...members, ...others]);
+          trials++;
+          assert.equal(res?.metrics[0], 13, "a witness stands while the shapes near it stay, case " + c);
+        }
+      }
+    }
+    // The component cache as the exact refill uses it (copies of the shapes, by content): the islands
+    // equal a fresh solve's after each edit, whichever way each component was solved.
+    const far = disc(2, 3 * size, 3 * size, 200, 12, 1), stats = {};
+    const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
+    let kept = new Map();
+    // Each step moves a shape; later steps also delete one or add one elsewhere in the list, so the
+    // shapes after it change places (the cache's kept groups follow shapes by content, not by place).
+    for (let step = 0; step < 7; step++) {
+      if (step) {
+        const at = 1 + Math.floor(r() * (shapes.length - 1)), sh = shapes[at], dx = Math.round((r() - .5) * 80), dy = Math.round((r() - .5) * 80), moved = {...sh, ring: sh.ring.map((v, i) => v + (i % 2 ? dy : dx))};
+        shapes = shapes.slice();
+        if (step === 4 && shapes.length > 8) shapes.splice(at, 1);
+        else if (step === 5) shapes.splice(1 + Math.floor(r() * (shapes.length - 1)), 0, {...moved, ring: moved.ring.map((v, i) => v + (i % 2 ? 37 : -53))});
+        else shapes[at] = moved;
+        edits++;
+      }
+      const outline = {cls: 0, sign: 1, tags: null, ring: Int32Array.from([-50, -50, 4 * size, -50, 4 * size, 4 * size, -50, 4 * size])};
+      const t = {shapes: copy([outline, ...shapes.slice(1), far]), K, hasBoard, anchors: [], removeDead: false, minArea: 0, minSize: 0}, cache = {previous: kept, next: new Map(), content: true, stats};
+      const got = core.solve(t, cache), want = engine.pourSolve(t);
+      kept = cache.next;
+      assert.deepEqual(clean(got).islands, clean(want).islands, "cached solve, case " + c + " step " + step);
+    }
+    for (const [k, v] of Object.entries(stats)) solvesWindowed[k] = (solvesWindowed[k] || 0) + v;
+  }
+  assert.ok(witnesses > 20 && trials > 60, "witnesses were found and tried: " + witnesses);
+  assert.ok(solvesWindowed.windowed > 20, "the component cache solved changed components in windows: " + JSON.stringify(solvesWindowed));
+  // The cache keeps a pour's groups between solves (PourCore planAgain): obstacles in many separate
+  // clusters inside one outline, as a real pour has, then moves (some onto a neighbour, some out of
+  // their cluster), deletions and insertions. Only the groups a change reaches are joined again, and
+  // the islands must equal a fresh solve's every time.
+  {
+    const K = 6, plan = {}, pitch = 600, side = 24;
+    let obstacles = [];
+    for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) {
+      const x = 400 + i * pitch, y = 400 + j * pitch;
+      obstacles.push(disc(2, x, y, 120, 10, 1));
+      if (r() < .4) obstacles.push(disc(2, x + 150, y + 40, 90, 8, 1));
+      if (r() < .15) obstacles.push(disc(2, x - 100, y - 160, 110, 9, 1));
+    }
+    const span = 800 + side * pitch;
+    const outline = {cls: 0, sign: 1, tags: null, ring: Int32Array.from([0, 0, span, 0, span, span, 0, span])};
+    const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
+    let kept = new Map(), steps = 0, ring = null;
+    for (let step = 0; step < 60; step++) {
+      if (step) {
+        const at = Math.floor(r() * obstacles.length), sh = obstacles[at], kind = step % 5, far = kind === 3;
+        const dx = Math.round((r() - .5) * (far ? 3 * pitch : 260)), dy = Math.round((r() - .5) * (far ? 3 * pitch : 260)), moved = {...sh, ring: sh.ring.map((v, i) => v + (i % 2 ? dy : dx))};
+        obstacles = obstacles.slice();
+        // A wide obstacle comes around whole clusters without touching them (they stand, with a new
+        // winding around them), later moves, and goes.
+        if (step === 20) obstacles.splice(7, 0, ring = disc(2, 400 + 10 * pitch + 290, 400 + 9 * pitch + 310, 1400, 48, 1));
+        else if (step === 30) obstacles[obstacles.indexOf(ring)] = ring = {...ring, ring: ring.ring.map((v, i) => v + (i % 2 ? 2 * pitch : -pitch))};
+        else if (step === 45) obstacles.splice(obstacles.indexOf(ring), 1);
+        else if (sh === ring) continue;
+        else if (kind === 1) obstacles.splice(at, 1);
+        else if (kind === 2) obstacles.splice(Math.floor(r() * obstacles.length), 0, moved);
+        else obstacles[at] = moved;
+      }
+      const t = {shapes: copy([outline, ...obstacles]), K, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0}, cache = {previous: kept, next: new Map(), content: true, stats: plan};
+      const got = core.solve(t, cache), want = engine.pourSolve(t);
+      kept = cache.next; steps++;
+      assert.deepEqual(clean(got).islands, clean(want).islands, "kept groups, step " + step);
+    }
+    assert.ok(plan.planKept >= steps - 6, "the groups were kept between solves: " + JSON.stringify(plan));
+    console.log("engine-pour: over " + steps + " edits of " + obstacles.length + " clustered obstacles the cache kept its groups " + plan.planKept + " times; islands equal fresh solves");
+  }
+  // Stage 2 with island shaping through the cache (PourCore shapedSolve): the copper of a pour among
+  // clustered obstacles, less earlier copper, with Remove Necks and with Outlines Only, anchors and
+  // Remove Dead Copper. Obstacles move, go and come; some pinch the copper into necks and slivers.
+  // Each island's erosion and growth is kept by content and the two overlays by groups, and the
+  // islands, their links and their order must equal the one-call solve every time.
+  for (const shaping of [1, 2]) {
+    const K = 7, counts = {}, pitch = 520, side = 14, span = 800 + side * pitch;
+    let obstacles = [];
+    for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) {
+      const x = 400 + i * pitch, y = 400 + j * pitch;
+      obstacles.push(disc(2, x, y, 110 + Math.round(r() * 60), 10, 1));
+      if (r() < .5) obstacles.push(disc(2, x + 170 + Math.round(r() * 60), y + 30, 90, 8, 1));
+      if (r() < .3) obstacles.push(disc(2, x - 40, y + 230 + Math.round(r() * 50), 100, 9, 1));
+    }
+    // Bars across the whole pour cut the copper into a dozen islands and more; the copper between a
+    // bar and a disc is a neck. One bar stops short, so two of the islands join by a wide passage.
+    const bar = (x0, y0, x1, y1) => ({cls: 2, sign: 1, tags: null, ring: Int32Array.from([x0, y0, x1, y0, x1, y1, x0, y1])});
+    for (const i of [3, 7, 10]) obstacles.push(bar(400 + i * pitch + 350, -50, 400 + i * pitch + 390, i === 7 ? span - 1300 : span + 50));
+    for (const j of [4, 9]) obstacles.push(bar(-50, 400 + j * pitch + 350, span + 50, 400 + j * pitch + 390));
+    const outline = {cls: 0, sign: 1, tags: null, ring: Int32Array.from([0, 0, span, 0, span, span, 0, span])};
+    // A ring-shaped obstacle clear of the others: the copper inside it is an island within a convex
+    // hole of the copper around it. A small obstacle comes and goes in that island; with it there the
+    // island has a convex hole of its own, which counts in the outer copper's hole (shapedSolve step
+    // 3), so the outer copper's erosion is grown again although the copper itself did not change.
+    const well = [disc(2, 7800, 3620, 150, 24, 1), {...disc(2, 7800, 3620, 110, 24, 1), sign: -1}], plug = disc(2, 7800, 3620, 40, 12, 1);
+    const earlier = [disc(6, 2 * pitch, 8 * pitch, 900, 40, null), bar(10 * pitch, 5 * pitch, 13 * pitch, 5 * pitch + 700), disc(6, 11 * pitch + 200, 11 * pitch + 300, 500, 24, null)].map(sh => ({...sh, cls: 6, tags: null}));
+    const anchors = [];
+    for (let i = 0; i < side; i += 2) for (let j = 0; j < side; j += 3) { const x = 400 + i * pitch + 260, y = 400 + j * pitch + 260; anchors.push(Int32Array.from([x, y, x + 30, y, x + 30, y + 30, x, y + 30])); }
+    const t = PP._internal.discTemplate(34, 2).t, k = t.length / 2, u = PP._internal.discTemplate(37, 2, k).t;
+    const keep = [Int32Array.from([300, 300, 700, 300, 700, 340, 300, 340])];
+    const morph = shaping === 1 ? {mode: 1, t, u, keep} : {mode: 2, t, keep};
+    const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
+    let kept = new Map(), steps = 0, islands = 0;
+    for (let step = 0; step < 40; step++) {
+      if (step) {
+        const at = Math.floor(r() * obstacles.length), sh = obstacles[at], kind = step % 5;
+        const dx = Math.round((r() - .5) * 300), dy = Math.round((r() - .5) * 300), moved = {...sh, ring: sh.ring.map((v, i) => v + (i % 2 ? dy : dx))};
+        obstacles = obstacles.slice();
+        if (kind === 1) obstacles.splice(at, 1);
+        else if (kind === 2) obstacles.splice(Math.floor(r() * obstacles.length), 0, moved);
+        else obstacles[at] = moved;
+      }
+      // Stage 1's copper, as stage 2 takes it: every ring of its islands in class 0.
+      const first = engine.pourSolve({shapes: copy([outline, ...obstacles, ...well, ...(step % 20 >= 10 ? [plug] : [])]), K: 6, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0}), shapes = [];
+      for (const isl of first.islands) { shapes.push({cls: 0, sign: 1, ring: isl.ring, tags: isl.tags}); for (const h of isl.holes) shapes.push({cls: 0, sign: 1, ring: h.ring, tags: h.tags}); }
+      const task = {shapes: [...shapes, ...copy(earlier)], K, hasBoard: false, anchors, removeDead: step % 3 !== 0, minArea: step % 4 === 1 ? 40000 : 0, minSize: 0, morph};
+      const cache = {previous: kept, next: new Map(), content: true, stats: counts, witness: false};
+      const got = core.solve(task, cache), want = engine.pourSolve(task);
+      kept = cache.next; steps++; islands += want.islands.length;
+      assert.deepEqual(clean(got).islands, clean(want).islands, "island shaping in kept steps, mode " + shaping + ", step " + step);
+      assert.equal(got.stats.passes, want.stats.passes, "the main overlay's passes, step " + step);
+    }
+    assert.equal(counts.shaped, steps, "every solve went by the kept steps: " + JSON.stringify(counts));
+    assert.ok(islands > 8 * steps && counts.eroded < counts.shapedIslands / 4, "most islands kept their erosion: " + JSON.stringify(counts));
+    if (shaping === 1) assert.ok(counts.dilated < counts.erodedIslands / 4, "most islands of the erosion kept their growth: " + JSON.stringify(counts));
+    console.log("engine-pour: " + (shaping === 1 ? "Remove Necks" : "Outlines Only") + " in kept steps equals the one-call solve over " + steps + " edits (" + islands + " islands; " + JSON.stringify({eroded: counts.eroded, of: counts.shapedIslands, grown: counts.dilated, ofEroded: counts.erodedIslands, planKept: counts.planKept, planJoined: counts.planJoined}) + ")");
+  }
+  console.log("engine-pour: " + witnesses + " snap witnesses stand in " + trials + " trials; over " + edits + " edits the component cache counted " + JSON.stringify(solvesWindowed));
 }
 
 // ---------------------------------------------------------------- 2. boards

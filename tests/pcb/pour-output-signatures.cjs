@@ -66,4 +66,66 @@ const replacement = P.encode([box(11, 25, 19, 33).flat()], stored.layer, stored.
 stored.data = replacement.data;
 assert.deepEqual(P.outputCopper(restored, null, {solve: false}).pending, ["untouched"]);
 assert.deepEqual(P.outputCopper(restored, null).regions, initial.pcbDrawing.pours);
+// A board mirror keeps each item's signature text between stamps (pcb-pours.js signatureSteps, memo):
+// the stamp is the one a plain walk gives, after rows are replaced, added and removed.
+{
+  const S = WafflePCBPours, defs = new Map([["d", {id: "d", name: "R", footprint: {pads: [{x: 0, y: 0, w: 1, h: 1}], shapes: []}}]]);
+  const items = [];
+  for (let i = 0; i < 40; i++) items.push(i % 4 === 3 ? {id: "p" + i, kind: "part", def: "d", x: i, y: 2, angle: 0, ref: "R" + i} :
+    {id: "t" + i, kind: "track", layer: "Top", net: "N" + i % 3, width: .2, points: [[i, 0], [i + .5, 1]]});
+  items.push(P.make(box(0, 0, 50, 10), {id: "z", net: "GND", connectStyle: "auto"}));
+  const board = {id: "b", kind: "pcb", outline: box(0, 0, 50, 10), items};
+  const stamp = memo => { const g = S.signatureSteps(board, defs, 7, null, false, undefined, undefined, memo); let r = g.next(); while (!r.done) r = g.next(); return r.value; };
+  const memo = {};
+  assert.equal(stamp(memo), stamp(null));
+  for (let step = 0; step < 12; step++) {
+    const k = step * 7 % items.length, row = items[k];
+    if (step % 4 === 0) items.splice(k, 1);
+    else if (step % 4 === 1) items.splice(k, 0, {id: "n" + step, kind: "via", x: step, y: 3, diameter: .6, drill: .3, net: "N1"});
+    else items[k] = row.points ? {...row, points: row.points.map(q => [q[0] + .1, q[1]])} : {...row, x: (row.x || 0) + .1};
+    assert.equal(stamp(memo), stamp(null), "kept text, step " + step);
+  }
+  // The kept texts are bytes in one buffer. A text with a character past 255 or too long for its
+  // slot stays a string, and the stamp is the same either way.
+  assert.ok(memo.pool.used > 0, "kept texts are in the pool");
+  items.push({id: "wide", kind: "part", def: "d", x: 1, y: 4, angle: 0, ref: "R\u03a9\u4e2d"});
+  const long = n => ({id: "long", kind: "track", layer: "Top", net: "N0", width: .2, points: Array.from({length: 9000}, (_, k) => [k / 1000 + n / 1e4, 5])});
+  items.push(long(0));
+  assert.equal(stamp(memo), stamp(null), "kept text, wide characters and a long row");
+  assert.equal(stamp(memo), stamp(null), "kept text, read again");
+  // Texts of rows that are gone stay in the buffer until they outweigh the live ones; then the
+  // memo starts again.
+  items[items.length - 1] = {id: "mid", kind: "track", layer: "Top", net: "N0", width: .2, points: Array.from({length: 3000}, (_, k) => [k / 1000, 5])};
+  let most = 0, restarted = false;
+  for (let step = 1; step < 60; step++) {
+    items[items.length - 1] = {...items[items.length - 1], points: items[items.length - 1].points.map(q => [q[0] + 1e-4, q[1]])};
+    assert.equal(stamp(memo), stamp(null), "kept text, churn " + step);
+    const used = memo.pool?.used || 0;
+    if (used < most) restarted = true;
+    most = Math.max(most, used);
+  }
+  assert.ok(restarted && most < 4 << 20, "the buffer starts again when dead texts outweigh the live ones");
+  // A rule that makes the stamp read component identity changes what an item's text holds.
+  board.items = items.filter(i => i.id !== "z");
+  assert.equal(stamp(memo), stamp(null));
+}
+// The digest of packed copper is the digest of its text, read from the bytes (pcb-pours.js textDigest).
+{
+  const S = WafflePCBPours;
+  const reference = text => {
+    let a = 2166136261, b = 5381;
+    for (const part of ["s" + text.length + ":", text]) for (let i = 0; i < part.length; i++) { const c = part.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) ^ c; }
+    return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+  };
+  const remainders = new Set();
+  for (let rings = 1; rings < 7; rings++) for (let extra = 0; extra < 5; extra++) {
+    const list = [];
+    for (let k = 0; k < rings; k++) { const n = 3 + (k * 5 + extra) % 9, ring = new Int32Array(2 * n); for (let i = 0; i < 2 * n; i++) ring[i] = (i * 7919 + k * 104729 + extra * 31) % 2000003 - 1e6; list.push(ring); }
+    const made = S.regionLike(null, list, "Top", "GND", {}, {S: 1000, ox: 0, oy: 0}), copper = S.copperOf(made);
+    assert.ok(copper, "the engine holds new copper as runs");
+    remainders.add(copper.bytes % 3);
+    assert.equal(S.textDigest(copper), reference(made.data));
+  }
+  assert.equal(remainders.size, 3, "every Base64 tail is covered");
+}
 console.log("pour-output-signatures: chained fills and detached output match a full repour");
