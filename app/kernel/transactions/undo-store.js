@@ -2021,6 +2021,30 @@ globalThis.WaffleUndoStore = (() => {
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
     // fresh: worked out again from the stored values, with nothing kept from before (a test compares the two).
     hash: fresh => { sync(); if (fresh && root) forget(root); return root ? nodeHash(root) : null; }, prime: () => prime(null),
+    // The content hash of a board and what surrounds it, as recorded: the document (its items in
+    // order, and its other fields), the project's own fields and library, and the other documents
+    // without their items. Equal for equal content, at a cost of what changed since it was last
+    // asked. null while an edit is unrecorded.
+    boardHash(doc) {
+      if (dirty || scope || quiet || !root) return null;
+      const L = root.kids.get("documents");
+      if (L?.t !== "l" || !L.refs.includes(doc)) return null;
+      const kidHash = (n, k, kid) => {
+        if (typeof kid !== "string") return nodeHash(kid);
+        const c = (n.kh ??= new Map()).get(k);
+        if (c && c[0] === kid) return c[1];
+        const x = hstr(kid); n.kh.set(k, [kid, x]); return x;
+      };
+      let h = 17;
+      for (const [k, kid] of root.kids) if (k !== "documents") h = mix(mix(h, keyHash(k)), kidHash(root, k, kid));
+      for (let i = 0; i < L.vals.length; i++) {
+        const d = L.vals[i], mine = L.refs[i] === doc;
+        if (d?.t !== "o") return null;
+        for (const [k, kid] of d.kids) if (mine || k !== "items") h = mix(mix(h, keyHash(k)), kidHash(d, k, kid));
+        h = mix(h, mine ? 29 : 23);
+      }
+      return h;
+    },
     unrecorded: () => dirty || !!scope, outer: () => outer, libraryVersion: () => libraryVersion, reconciledVersion: () => diskEpoch, reconcile,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion: () => jend() + "/" + outer + "/" + familyVersion,

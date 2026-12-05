@@ -6317,17 +6317,21 @@ globalThis.WafflePolygonPour=(()=>{
     // changes). A rule edit need not move the editor's revision or the board's undo version, and
     // equal defs no longer force a miss, so the verdict is kept only for the same rules.
     const rules=environment?pourRules(doc,options):undefined;
-    const sameVersion=!!m&&m.outer===outer&&m.seq===version?.seq&&m.pourVersion===version?.pours;
+    const sameVersion=!!m&&m.outer===outer&&m.pourVersion===version?.pours;
     const lengthModule=environment?.length-1;
     const sameEnvironment=environment&&m?.environment&&environment.every((v,k)=>k===lengthModule||v===m.environment[k]);
-    let sameInputs=sameEnvironment&&sameVersion&&m.doc===doc&&m.drawing===d&&m.pours===pours&&m.sigs===d?.pourSignatures&&
+    // Everything the report reads but the board's objects, then the objects.
+    const sameBoard=sameEnvironment&&sameVersion&&m.doc===doc&&m.drawing===d&&m.pours===pours&&m.sigs===d?.pourSignatures&&
       m.unverified===unverified&&m.stamp===doc.sourcePourSignature&&m.sourceFill===d?.sourceFill&&
-      m.importedStamp===d?.importedPourSignature&&m.hatchStamp===d?.sourceHatchSignature&&m.items===doc.items&&m.n===doc.items.length&&m.rules===rules&&equalDefs(m.defs,defs);
+      m.importedStamp===d?.importedPourSignature&&m.hatchStamp===d?.sourceHatchSignature&&m.items===doc.items&&m.rules===rules&&equalDefs(m.defs,defs);
+    let sameInputs=sameBoard&&m.seq===version?.seq&&m.n===doc.items.length;
     if(sameInputs&&m.environment[lengthModule]!==environment[lengthModule]){
       sameInputs=!readsNetLength(doc,defs,options);
       if(sameInputs)m.environment[lengthModule]=environment[lengthModule];
     }
     if(sameInputs&&(m.rev===rev||version&&H===G.WaffleNavHost&&H.defs?.()===defs))return m.report;
+    // "stale": no report is made. True when the last one's stale verdict stands (staleStands), else false.
+    if(cachedOnly==="stale")return !!(sameBoard&&version&&m.environment[lengthModule]===environment[lengthModule])&&staleStands(m,doc,project,undo,version.seq);
 
     if(cachedOnly)return null;
     const context=project===options.project?options:{...options,project};
@@ -6385,7 +6389,34 @@ globalThis.WafflePolygonPour=(()=>{
     if(environment&&report.reason!=="project-members"&&(source||evaluated.size||imported))stateMemo={doc,rev,drawing:d,pours,sigs:d?.pourSignatures,unverified,stamp:doc.sourcePourSignature,
       sourceFill:d?.sourceFill,importedStamp:d?.importedPourSignature,hatchStamp:d?.sourceHatchSignature,
       items:doc.items,n:doc.items.length,rules,defs,report,environment,outer,seq:version?.seq,pourVersion:version?.pours};
+    // A board that came with its copper and is not stale: remembered by its content (staleStands).
+    if(source&&version&&undo.boardHash&&(report.state!=="stale"||report.reason)){
+      let seen=freshBoards.get(doc);
+      if(!seen)freshBoards.set(doc,seen=new Set());
+      seen.add(undo.boardHash(doc));
+    }
     return report;
+  }
+  // A board that came with its copper (sourceMode) reads as current only while it signs as it did
+  // when that copper was made (WafflePCBPours.matchesSignature): the report says "stale" for any
+  // other board. Once a report said so, an edit of the board's objects leaves it so, and the frame
+  // after the edit asks this in place of a report that signs the whole board. The report is made
+  // again when the board is again one a report found not stale (the journal's content hash of the
+  // board and what surrounds it: an undo, or the objects put back by hand), and when anything else
+  // the report reads changed (inspectCopper compares those itself before it asks).
+  //   m.stood       the journal position the verdict stands at (m.seq: where the report was made)
+  //   freshBoards   document -> the content hashes of the board at each report that was not stale
+  const freshBoards=new WeakMap();
+  function staleStands(m,doc,project,undo,seq){
+    const E=globalThis.WaffleEditSummary,r=m.report;
+    if(!E||!undo.boardHash||r.state!=="stale"||r.reason||!r.source)return false;
+    const from=m.stood??m.seq;
+    // (The summary is asked only whether the journal can name what changed: any object may have.)
+    if(from!==seq){const S=E.of(doc,from,{project,store:undo});if(!S||S.to!==seq)return false;}
+    const seen=freshBoards.get(doc);
+    if(seen?.size){const h=undo.boardHash(doc);if(h==null||seen.has(h))return false;}
+    m.stood=seq;
+    return true;
   }
   // Compatibility projection for the display and command paths.
   function state(doc,defs,options){
@@ -7291,9 +7322,10 @@ globalThis.WafflePolygonPour=(()=>{
     const pours=doc.pcbDrawing?.pours;
     if(liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&!(live.failed&&live.failed.doc===doc)&&!doc?.pcbDrawing?.sourceFill&&
       Array.isArray(pours)&&pours.length&&pours.every(r=>r.polygon!=null)){schedule();return "source";}
-    const report=inspectCopper(doc,defs);
-    if(report.reason==="source-adoption")return "source";
-    const s=report.state==="current"?"source":report.state==="none"?"none":"stale";
+    // The kept report where it is current; true where its stale verdict stands over the edits since (staleStands).
+    const kept=inspectCopper(doc,defs,{},"stale"),report=kept===true?null:kept||inspectCopper(doc,defs);
+    if(report?.reason==="source-adoption")return "source";
+    const s=!report?"stale":report.state==="current"?"source":report.state==="none"?"none":"stale";
     if(s!=="stale"||liveMode()!=="live"||!live.host||live.host.doc?.()!==doc)return s;
     if(live.failed&&live.failed.doc===doc)return s;
     if((doc.pcbDrawing?.pours||[]).some(r=>r.polygon==null))return s;
