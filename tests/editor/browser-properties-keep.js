@@ -575,6 +575,7 @@ module.exports = async function propertiesKeep(browser) {
           {id: "fq5", kind: "polygon", layer: "Fixture notes", cutout: true, closed: true, points: square(24, 22)},
           {id: "fx1", kind: "label", layer: "Silk", x: 26, y: 20, text: "One", size: 1, width: .15}, {id: "fx2", kind: "label", layer: "Bottom silk", x: 26, y: 22, text: "Two\nlines", size: 1.5, width: .2, mirrored: true, angle: 90},
           {id: "fx3", kind: "label", layer: "Silk", x: 26, y: 24, text: "Type", size: 1.2, font: "truetype", bold: true}, {id: "fx4", kind: "label", layer: "Silk", x: 26, y: 26, text: "Framed", size: 1, width: .15, frame: true, locked: true}];
+        items.push({id: "fpd1", kind: "pad", x: 30, y: 20, w: 1, h: 1.2, shape: "rect", layer: "Top", net: nets[0], number: "1"}, {id: "fpd2", kind: "pad", x: 32, y: 20, w: 1.6, h: 1.6, shape: "round", layer: "Multi", drill: .8, net: nets[1], number: "2"});
         const dim = WafflePCBDraw.dimensionItem?.("linear", [[2, 28], [8, 28]], {offset: -2}); if (dim) { dim.id = "fgd"; items.push(dim); }
         h.edit(() => { d.items.push(...items); }, "Add drawn objects", items);
         h.select([]); h.flushChrome(); await __quiet();
@@ -622,6 +623,8 @@ module.exports = async function propertiesKeep(browser) {
       r = await to(["fx2"], true, "a text of two lines, mirrored and turned: the form stays");
       assert.ok(r.shown.includes("Line spacing"), "and has the controls of a text of several lines");
       await to(["fx3"], true, "a TrueType text: the form stays"); await to(["fx4"], true, "a framed, locked text: the form stays"); await to(["fx1"], true, "and back to the first");
+      // A pad's rows follow its shape, its hole and its layer: its panel is built for each pad.
+      await to(["fpd1"], false, "a surface pad is built"); await to(["fpd2"], false, "a drilled pad is built"); await to(["fpd1"], false, "and the first again");
 
       // The fields of a kept form act on the object shown now and on no other. Each is used on a form built
       // for another object and just taken over.
@@ -638,6 +641,8 @@ module.exports = async function propertiesKeep(browser) {
         await use("net", "fg3", "fg2", () => type("Net", "DRAWN"), () => [by("fg2").net, by("fg3").net === JSON.parse(JSON.stringify(by("fg3"))).net]);   // text
         await use("width", "fg1", "fg5", () => type("Width (" + unit + ")", String(U.value(.5, unit))), () => [by("fg5").width, by("fg1").width]); // length
         await use("lock", "fg1", "fg2", () => press(input("Locked")), () => [by("fg2").locked === true, !!by("fg1").locked]);                       // switch
+        // An entry that is no length goes back to the width of the graphic shown now.
+        await over("fg1", "fg5"); await type("Width (" + unit + ")", "no length"); out.rejected = input("Width (" + unit + ")").value === String(U.value(by("fg5").width, unit));
         await use("radius", "fg6", "fg7", () => type("Radius (" + unit + ")", String(U.value(2, unit))), () => [by("fg7").arc.r, by("fg6").arc.r]); // length of a curve
         await use("keepLayer", "fg8", "fg10", () => type("Keep-out layer", "Top"), () => [by("fg10").layer, by("fg8").layer]);                      // select of a keep-out
         await use("keeps", "fg8", "fg10", () => press(panel.querySelector('[data-keepout-restriction="via"]')), () => [WafflePCBAppearance.keepoutMask ? WafflePCBAppearance.keepoutMask(by("fg10")) !== WafflePCBAppearance.keepoutMask(by("fg8")) : JSON.stringify(by("fg10")) !== JSON.stringify(by("fg8"))]);   // checkbox
@@ -651,7 +656,7 @@ module.exports = async function propertiesKeep(browser) {
         h.select([]); h.flushChrome(); await __quiet();
         return out;
       });
-      assert.deepEqual(r, {taken: Array(13).fill(true), layer: ["Bottom", "Silk"], net: ["DRAWN", true], width: [.5, .15], lock: [true, false], radius: [2, 1], keepLayer: ["Top", "Keepout"], keeps: [true],
+      assert.deepEqual(r, {taken: Array(14).fill(true), layer: ["Bottom", "Silk"], net: ["DRAWN", true], width: [.5, .15], lock: [true, false], rejected: true, radius: [2, 1], keepLayer: ["Top", "Keepout"], keeps: [true],
         name: ["Cut B", "Cut A"], cutLayer: ["Bottom", "Top"], pourLock: [false, false], text: ["Typed", "One"], height: [2, 1], textX: [30, 26], back: true}, "the fields of kept forms change the drawn object they show, and no other");
 
       // The names offered under a net field are the board's, filled when the field takes the focus.
@@ -694,7 +699,7 @@ module.exports = async function propertiesKeep(browser) {
       });
       assert.deepEqual(r.bad, [], "a random walk over drawn objects reads as built afresh at every step");
       assert.ok(r.kept > r.steps / 2, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
-      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f[gqx]\w+$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
+      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f([gqx]|pd)\w+$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
     }
 
     // A board of thousands of objects (the journal keeps a long list differently, and the kept answers follow
