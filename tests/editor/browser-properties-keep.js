@@ -181,6 +181,8 @@ module.exports = async function propertiesKeep(browser) {
         // A track that is an arc: its centre, radius and angles have fields of their own.
         const arc = {kind: "arc", c: [10, 10], r: 1, start: 0, end: 90, ccw: true};
         items.push(track("ft5", Waffle.arcProjection(arc, 5), nets[0], .2, "Top", {arc}));
+        // A track on the keep-out layer is a keep-out: it has restrictions, and no net.
+        items.push(track("ft6", [[4, 13], [6, 13]], "", .2, "Keepout"));
         h.edit(() => { d.items.push(...items); }, "Add", items);
         h.select([]); h.flushChrome(); await __quiet();
         const panel = document.getElementById("inspector"), mark = () => panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)");
@@ -199,7 +201,7 @@ module.exports = async function propertiesKeep(browser) {
           return {kept, shown, state, afresh: await __quiet(), stateAfresh: __state(), told, toldAfresh: document.getElementById("canvas-selection-summary")?.textContent};
         };
         globalThis.__mark = mark;
-        return {nets: nets.slice(0, 2), inner: !!inner, arc: !!Waffle.pathArc(items.at(-1))};
+        return {nets: nets.slice(0, 2), inner: !!inner, arc: !!Waffle.pathArc(items.find(i => i.id === "ft5"))};
       });
       assert.ok(made.nets.length === 2, "the demo board has two nets");
       assert.equal(made.arc, true, "the test track is an arc (inner copper layer on this board: " + made.inner + ")");
@@ -222,21 +224,26 @@ module.exports = async function propertiesKeep(browser) {
       await to(["fv4"], false, "a via of another size: a form of its own");
       await to(["fv1"], true, "back to the first size: its form waited and is put back");
       await to(["fv2"], true, "and serves the next");
-      // The kept form acts on the object it shows now.
+      // The kept form acts on the object it shows now. Each field is used on a form just taken over from
+      // another via (an edit of the net or the lock builds the form again, so each starts anew).
       r = await run(async () => {
         const h = WaffleNavHost, d = h.doc(), by = id => d.items.find(i => i.id === id), panel = document.getElementById("inspector");
-        const input = key => [...panel.querySelectorAll("input")].find(i => i._shows === key), type = async (key, text) => { const i = input(key); i.value = text; i.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet(); };
-        const before = JSON.stringify(by("fv1")), x = by("fv2").x;
-        await type("net", "FORMNET");
-        const net = by("fv2").net;
-        await type("x", String(Waffle.units.value(x + 1.5, Waffle.units.normal(h.project().units))));
-        const moved = Math.abs(by("fv2").x - (x + 1.5)) < 1e-6;
-        const lock = [...panel.querySelectorAll("input[role=switch]")].find(i => i.getAttribute("aria-label") === "Locked"); lock.click(); h.flushChrome(); await __quiet();
-        const locked = by("fv2").locked === true;
+        const input = key => [...panel.querySelectorAll("input")].find(i => i._shows === key), toggle = name => [...panel.querySelectorAll("input[role=switch]")].find(i => i.getAttribute("aria-label") === name);
+        // (The form is built for the first via, so that nothing in it was made for the second.)
+        const over = async () => { h.select(["fv1"]); h.flushChrome(); h.inspect(); await __quiet(); const form = __mark(); h.select(["fv2"]); h.flushChrome(); return __mark() === form; };
+        const type = async (key, text) => { const i = input(key); i.value = text; i.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet(); };
+        const before = JSON.stringify(by("fv1")), x = by("fv2").x, out = {taken: []};
+        out.taken.push(await over()); await type("net", "FORMNET"); out.net = by("fv2").net;
+        out.taken.push(await over()); await type("x", String(Waffle.units.value(x + 1.5, Waffle.units.normal(h.project().units)))); out.moved = Math.abs(by("fv2").x - (x + 1.5)) < 1e-6;
+        out.taken.push(await over()); toggle("Locked").click(); h.flushChrome(); await __quiet(); out.locked = by("fv2").locked === true;
+        h.act("undo"); h.flushChrome(); await __quiet();
+        out.taken.push(await over()); toggle("Via-in-pad").click(); h.flushChrome(); await __quiet(); out.inPad = by("fv2").viaInPad === true;
+        out.untouched = JSON.stringify(by("fv1")) === before;
         h.act("undo"); h.act("undo"); h.act("undo"); h.flushChrome(); await __quiet();
-        return {net, moved, locked, untouched: JSON.stringify(by("fv1")) === before, back: by("fv2").net !== "FORMNET" && Math.abs(by("fv2").x - x) < 1e-6 && !by("fv2").locked};
+        out.back = by("fv2").net !== "FORMNET" && Math.abs(by("fv2").x - x) < 1e-6 && !by("fv2").locked && !by("fv2").viaInPad;
+        return out;
       });
-      assert.deepEqual(r, {net: "FORMNET", moved: true, locked: true, untouched: true, back: true}, "the fields of a kept form change the via it shows, and no other");
+      assert.deepEqual(r, {taken: [true, true, true, true], net: "FORMNET", moved: true, locked: true, inPad: true, untouched: true, back: true}, "the fields of a kept form change the via it shows, and no other");
       // Tracks.
       await to(["ft1"], false, "the first track: its form is built");
       r = await to(["ft2"], true, "a track of another net, width, path, layer and lock: the form stays");
@@ -244,6 +251,7 @@ module.exports = async function propertiesKeep(browser) {
       await to(["ft3"], true, "a track with a mask opening: the form stays");
       if (made.inner) { await to(["ft4"], false, "a track on an inner layer has no mask openings: a form of its own"); await to(["ft1"], true, "and the outer tracks' form is put back after it"); }
       await to(["ft5"], false, "an arc has fields of its own: a form of its own"); await to(["ft3"], true, "and the straight tracks' form is put back after it");
+      await to(["ft6"], false, "a keep-out drawn as a track: a form of its own"); await to(["ft1"], true, "and the tracks' form is put back after it");
       r = await run(async () => {
         const h = WaffleNavHost, d = h.doc(), by = id => d.items.find(i => i.id === id), panel = document.getElementById("inspector");
         h.select(["ft2"]); h.flushChrome(); await __quiet();
@@ -294,7 +302,7 @@ module.exports = async function propertiesKeep(browser) {
       assert.equal(r.kept, false, "after an object was added the overview is built again"); same(r, "and counts it");
       // Seeded random walk over the objects, the empty selection and edits between: always as one built afresh.
       r = await run(async () => {
-        const h = WaffleNavHost, d = h.doc(), pool = ["fv1", "fv2", "fv3", "fv4", "fv5", "ft1", "ft2", "ft3", "ft4", "ft5"].filter(id => d.items.some(i => i.id === id));
+        const h = WaffleNavHost, d = h.doc(), pool = ["fv1", "fv2", "fv3", "fv4", "fv5", "ft1", "ft2", "ft3", "ft4", "ft5", "ft6"].filter(id => d.items.some(i => i.id === id));
         let seed = 20261205; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
         const bad = []; let kept = 0, steps = 0;
         for (let k = 0; k < 140 && bad.length < 3; k++) {
