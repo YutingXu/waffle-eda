@@ -254,7 +254,7 @@ globalThis.WaffleAutosave = (() => {
       const rev = host.revision?.(), tasks = plan(p), parts = [];
       let i = 0;
       while (i < tasks.length) {
-        if (!urgent) { await pause(); if (host.revision?.() !== rev) return null; }
+        if (!urgent) { await pause(); if (host.project?.() !== p || host.revision?.() !== rev) return null; }
         const t0 = perf();
         while (i < tasks.length && (urgent || perf() - t0 < SLICE_MS)) parts.push(tasks[i++]());
         const d = perf() - t0; cost.serialize += d; cost.slice = Math.max(cost.slice, d);
@@ -277,7 +277,7 @@ globalThis.WaffleAutosave = (() => {
         cost.serialize += d; cost.slice = Math.max(cost.slice, d);
         if (done) break;
         await pause();
-        if (host.revision?.() !== rev) return null;
+        if (host.project?.() !== p || host.revision?.() !== rev) return null;
         t0 = perf();
       }
       t0 = perf();
@@ -389,9 +389,10 @@ globalThis.WaffleAutosave = (() => {
           reason, revision, session: SESSION, kind, docs: p.documents.length, items: p.documents.reduce((n, d) => n + (d.items?.length || 0), 0), ...extra};
         const slotRec = {slot: s, name: meta.name, updated: ts, size, dirty: meta.dirty, latest: meta.id,kind};
         // The session names its project before the write, so a crash during it still finds the slot.
-        const stillActive = active(), latest = host.project();
-        const currentSlot = stillActive ? s : !host.folderProject?.() && latest?.documents ? slotFor(latest) : null;
-        const v = touch({slot: currentSlot}); v.last = {slot: currentSlot, ts, dirty: stillActive ? meta.dirty : !!host.isDirty?.()};
+        const stillActive = active();
+        const currentSlot = stillActive ? s : (!host.folderProject?.() && !host.importSession?.() && !host.isStarter?.() ? slot : null);
+        const v = touch({slot: currentSlot});
+        if (currentSlot) v.last = {slot: currentSlot, ts, dirty: stillActive ? meta.dirty : !!host.isDirty?.()};
         if (wasDismissed(v, meta.id)) { v.dismissedSnapshots = dismissals(v).filter(id => id !== meta.id); delete v.dismissed; }
         writeIndex(v);
         timing?.ready();
@@ -496,7 +497,8 @@ globalThis.WaffleAutosave = (() => {
         if (copy) p.name = String(p.name || "Untitled") + " (recovered)";
         const open = add && host?.openProject ? host.openProject : host?.replaceProject;
         if (!open) throw Error("This editor build can't restore projects.");
-        const slotTaken = add && !copy && openSlots().has(meta.slot);
+        const parkedSlots = new Set(host?.parkedAutosaveSlots?.() || []);
+        const slotTaken = !copy && (add ? openSlots().has(meta.slot) : parkedSlots.has(meta.slot));
         if (atLaunch && (G.__waffleOpeningProject || host.isStarter?.() === false) ||
             !await open(p, {copy: copy || slotTaken, force, dirty: copy || meta.dirty, current})) {
           outcome = "cancelled";

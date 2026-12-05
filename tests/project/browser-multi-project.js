@@ -49,6 +49,11 @@ module.exports = async function multiProject(browser) {
     assert.equal(await page.locator(".panel-projects .project-entry").count(), 2);
     assert.equal(await page.locator('.project-entry[data-active="false"] .project-dirty-dot[data-tone="warning"]').count(), 1,
       "dirty inactive project shows its warning unsaved dot in multi-project view");
+    // Hovering the dirty dot inside <summary> should surface its tooltip ("Unsaved changes").
+    const dirtyDot = page.locator('.project-entry[data-active="false"] .project-dirty-dot');
+    await dirtyDot.hover();
+    await page.locator("#waffle-tooltip", {hasText: "Unsaved changes"}).waitFor({state: "visible"});
+    await page.mouse.move(3, 3);
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".project-documents")].map(el => el.getAttribute("aria-label"))),
       ["Sensor interface documents", "Power supply documents"],
       "each project tree has a distinct accessible name");
@@ -141,24 +146,65 @@ module.exports = async function multiProject(browser) {
     await page.evaluate(() => WaffleNavHost.historyGo(1));
     assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Sensor board rev B", "Sensor interface redo works");
 
-    // Re-focus pane[1] before switching to Power supply.
-    await page.evaluate(() => { const p = WaffleNavHost.panes()[1]; if (p) WaffleNavHost.activatePane(p); });
-    const splitBeforeSwitch = await page.evaluate(() => WaffleNavHost.panes().map(p => [p.docId, p.active]));
+    // Re-focus pane[1] before switching to Power supply, select an item in pane[1], and move its camera.
+    const splitBeforeSwitch = await page.evaluate(() => {
+      const panes = WaffleNavHost.panes();
+      if (panes[1]) WaffleNavHost.activatePane(panes[1]);
+      const sch = WaffleNavHost.doc();
+      const schItem = sch.items.find(i => i.kind === "symbol" || i.kind === "part" || i.kind === "wire");
+      if (schItem) WaffleNavHost.select([schItem.id], schItem.id);
+      panes[0].view.restoreCamera({...panes[0].view.camera(), cx: 123, cy: 45, scale: 6});
+      panes[1].view.restoreCamera({...panes[1].view.camera(), cx: 77, cy: 88, scale: 4});
+      return {
+        panes: WaffleNavHost.panes().map(p => [p.docId, p.active]),
+        sel: WaffleNavHost.selection(),
+        cam0: {cx: panes[0].view.camera().cx, cy: panes[0].view.camera().cy},
+        cam1: {cx: panes[1].view.camera().cx, cy: panes[1].view.camera().cy}
+      };
+    });
 
-    // Switch back to Power supply and verify its edit, undo stack, and Quick Open index refresh.
+    // Prime the palette search index before switching so we verify readyIndex()/searchAll() recover after a project switch.
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WafflePalette");
+      await WafflePalette.loadIndex();
+    });
+
+    // Switch back to Power supply and verify its edit, undo stack, and programmatic Quick Open index refresh.
     await page.evaluate(() => WaffleNavHost.act("next-project"));
     await page.waitForFunction(() => WaffleNavHost.project().name === "Power supply");
+    const paletteApi = await page.evaluate(() => {
+      const ready = WafflePalette.readyIndex();
+      const hits = WafflePalette.searchAll("save", ">");
+      return {ready, hitCount: hits?.length || 0};
+    });
+    assert.equal(paletteApi.ready, true, "WafflePalette.readyIndex() re-initializes after project switch");
+    assert.ok(paletteApi.hitCount > 0, "WafflePalette.searchAll() returns commands after project switch");
     assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Power sheet 1", "Power supply kept its edit untouched");
     await page.evaluate(() => WaffleNavHost.historyGo(-1));
     assert.notEqual(await page.evaluate(() => WaffleNavHost.doc().name), "Power sheet 1", "Power supply has its own undo stack");
     await page.evaluate(() => WaffleNavHost.historyGo(1));
     assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Power sheet 1");
 
-    // Switch back to Sensor interface and verify split pane order + active pane did not swap.
+    // Switch back to Sensor interface and verify split pane order, active pane, pane[1] selection, and cameras did not swap.
     await page.evaluate(() => WaffleNavHost.act("prev-project"));
     await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface");
-    assert.deepEqual(await page.evaluate(() => WaffleNavHost.panes().map(p => [p.docId, p.active])), splitBeforeSwitch,
+    const splitAfterSwitch = await page.evaluate(() => {
+      const panes = WaffleNavHost.panes();
+      return {
+        panes: WaffleNavHost.panes().map(p => [p.docId, p.active]),
+        sel: WaffleNavHost.selection(),
+        cam0: {cx: Math.round(panes[0].view.camera().cx), cy: Math.round(panes[0].view.camera().cy)},
+        cam1: {cx: Math.round(panes[1].view.camera().cx), cy: Math.round(panes[1].view.camera().cy)}
+      };
+    });
+    assert.deepEqual(splitAfterSwitch.panes, splitBeforeSwitch.panes,
       "split view preserves pane order and active pane across project switches");
+    assert.deepEqual(splitAfterSwitch.sel, splitBeforeSwitch.sel,
+      "split view preserves panes[1] selection across project switches");
+    assert.deepEqual(splitAfterSwitch.cam0, splitBeforeSwitch.cam0,
+      "split view preserves panes[0] camera across project switches");
+    assert.deepEqual(splitAfterSwitch.cam1, splitBeforeSwitch.cam1,
+      "split view preserves panes[1] camera across project switches");
     await page.evaluate(() => WaffleNavHost.act("split-close"));
 
     // 7. Inactive project + menu works directly on that inactive project.
@@ -241,6 +287,33 @@ module.exports = async function multiProject(browser) {
     assert.equal(await page.evaluate(() => WaffleNavHost.activeProjectId()), activeBeforeDirtyClose,
       "Don't Save on dirty inactive project closes it without switching active project");
     assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 3);
+
+    // Closing a clean inactive project via context menu closes immediately without a prompt;
+    // if the active project is collapsed and focus was inside the removed project, focus moves to the visible active summary.
+    await page.evaluate(() => WaffleNavHost.act("start-page"));
+    await home.waitFor();
+    await home.locator("[data-start-action=demo]").click();
+    await home.waitFor({state: "hidden"});
+    const cleanInactive = await page.evaluate(() => WaffleNavHost.activeProjectId());
+    assert.equal(await page.evaluate(() => WaffleNavHost.isDirty()), false, "fresh Demo is clean");
+    await page.evaluate(id => WaffleNavHost.activateProject(id), activeBeforeDirtyClose);
+    await page.waitForFunction(id => WaffleNavHost.activeProjectId() === id, activeBeforeDirtyClose);
+    await page.evaluate(() => {
+      const activeTree = document.querySelector('.project-entry[data-active="true"] .project-tree');
+      if (activeTree) activeTree.open = false;
+    });
+    await page.locator(`.project-entry[data-project-id="${cleanInactive}"] .project-tree > summary`).focus();
+    await page.locator(`.project-entry[data-project-id="${cleanInactive}"] .project-tree > summary`).click({button: "right"});
+    await menu.waitFor();
+    await menu.getByRole("menuitem", {name: "Close Project", exact: true}).click();
+    await page.waitForFunction(id => !WaffleNavHost.projects().some(p => p.id === id), cleanInactive);
+    assert.equal(await page.locator("dialog[open]").count(), 0, "clean inactive project closes without a save dialog");
+    assert.equal(await page.evaluate(() => document.activeElement?.matches('.project-entry[data-active="true"] .project-tree > summary')), true,
+      "when active project is collapsed, removing focused inactive project moves focus to visible active summary");
+    await page.evaluate(() => {
+      const activeTree = document.querySelector('.project-entry[data-active="true"] .project-tree');
+      if (activeTree) activeTree.open = true;
+    });
 
     // 11. Closing Project 1 (which owned the initial static .project-entry DOM) releases it for GC!
     const firstId = await page.evaluate(() => {

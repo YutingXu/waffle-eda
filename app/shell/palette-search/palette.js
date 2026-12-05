@@ -596,6 +596,7 @@ globalThis.WafflePalette = (() => {
   }
   // Explicit diagnostic/headless drain. Interactive searches always read the current postings.
   function readyIndex() {
+    if (!IX) startIndex();
     if (!IX) return false;
     if (indexing) indexing.finish();
     if (indexedAt !== indexChanges) {
@@ -1550,7 +1551,7 @@ globalThis.WafflePalette = (() => {
     const resetIndex = detail => {
       commandCache = null; legacyDirty = true; indexChanges++; stopIndex();
       if (dialog?.open) close(false);
-      if (detail && !detail.sameProject) { IX = null; indexedAt = -1; }
+      if (detail && !detail.sameProject) { IX = null; indexedAt = -1; indexStats = null; }
     };
     host.on("document", () => resetIndex());
     host.on("replace", detail => resetIndex(detail || {switched: true}));
@@ -1569,6 +1570,7 @@ globalThis.WafflePalette = (() => {
     actions, scope:setScope, present:(model,callbacks) => dialog?.open && view?.present?.(model,callbacks),context:() => session,
     entries:mode => sources(mode || "", ""), recent:() => recent.slice(), remember, attach,
     searchAll(q,mode="") {
+      if (!IX) startIndex();
       if (!IX || !host) return null;
       if (!session && legacyDirty) {IX.setGroup("commands",commandEntries()); IX.setGroup("files",fileEntries()); IX.setGroup("settings",settingEntries()); legacyDirty = false;}
       return ranked(mode,q,session);

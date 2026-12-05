@@ -567,13 +567,20 @@ globalThis.WaffleHistoryPanel = (() => {
     host = h;
     h.registerAction?.("history-panel", () => toggle());
     h.addRenderer?.(render);
-    const refreshProject = () => {
+    const refreshProject = (clearPreview = false) => {
+      if (clearPreview) preview(null);
       if (panel && !panel.hidden && tab === "timeline" && timelineProject !== h.project()) loadTimeline();
       else if (panel && !panel.hidden && tab === "git" && (gitProject !== h.project() || gitSession !== h.fileSession?.())) loadGit();
-      else schedule();
+      else {
+        if (clearPreview) {
+          if (timelineProject !== h.project()) timelineProject = null;
+          if (gitProject !== h.project() || gitSession !== h.fileSession?.()) { gitProject = null; gitSession = null; }
+        }
+        schedule();
+      }
     };
-    h.on?.("change", refreshProject);
-    h.on?.("replace", refreshProject);
+    h.on?.("change", () => refreshProject(false));
+    h.on?.("replace", () => refreshProject(true));
     h.on?.("document", schedule);
     U()?.on?.(schedule);
     if (G.WafflePrefs?.registerPage) prefsPage(G.WafflePrefs); else G.WaffleLazy?.need?.("WafflePrefs")?.then?.(prefsPage, () => {});

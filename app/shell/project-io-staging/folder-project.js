@@ -482,7 +482,7 @@ globalThis.WaffleFolderProject = (() => {
       const next = !!on;
       if (parked === next) return;
       parked = next;
-      if (parked) { cancelBackground(); return; }
+      if (parked) { cancelBackground(); foreground?.abort(); return; }
       if (pendingJournalConflict) {
         const st = pendingJournalConflict; pendingJournalConflict = null;
         notify("diagnostic",{message:"Saved, external conflict. The durable changes were retained for recovery."});
@@ -492,6 +492,7 @@ globalThis.WaffleFolderProject = (() => {
         changedPaths.clear(); overflow = false;
         synchronize(paths,all).catch(() => {});
       }
+      if (conflicts.size) for (const [id, c] of conflicts) notify("conflict",{id, path:member(id)?.path, message:c.message, missing:!c.disk, base:c.base});
       schedule();
     }
     function schedule() {
@@ -1222,10 +1223,13 @@ globalThis.WaffleFolderProject = (() => {
             continue;
           }
           if (!record || record.sha256 === base?.sha256 && ref.path === base.path) continue;
+          if (parked) { changedPaths.add(ref.path); continue; }
           const disk = await worker.run("owner", {record, ref, install:false});
+          if (parked) { changedPaths.add(ref.path); continue; }
           if (dirty.has(ref.id)) conflictAt(ref, ref.name+" changed on disk while you have unsaved changes.", disk, record);
           else {
             await o.prepareOwner?.(disk.owner);
+            if (parked) { changedPaths.add(ref.path); continue; }
             install(disk, true);
             await worker.run("acceptExternal",{id:ref.id});
             delete ref.missing;
@@ -1276,6 +1280,7 @@ globalThis.WaffleFolderProject = (() => {
       refreshQueued = true;
       queueMicrotask(() => {
         refreshQueued = false;
+        if (parked || closed) return;
         const paths = [...changedPaths], all = overflow;
         changedPaths.clear(); overflow = false;
         if (paths.length || all) synchronize(paths,all).catch(() => {});
@@ -1367,7 +1372,7 @@ globalThis.WaffleFolderProject = (() => {
         globalThis.requestAnimationFrame?.(() => { timings.statusFrame = stamp(); });
       },
       on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-      get project() { return project; }, get readOnly() { return readOnly; }, get dirty() { return !!dirty.size || !!sharedEdit || !!sidecarsDirty; },
+      get project() { return project; }, get readOnly() { return readOnly; }, get closed() { return closed; }, get dirty() { return !!dirty.size || !!sharedEdit || !!sidecarsDirty; },
       get initialDiagnostic() { return initialDiagnostic; },
       get pendingSave() { return pendingSave > 0; }, get pendingWrites() { return pendingSave; }, get localState() { return local; }, get activeId() { return activeDoc; },
       get grant() { return grant; }, get manifestPath() { return manifestPath; }, get conflicts() { return new Map(conflicts); }, synchronize, resolveConflict,

@@ -212,6 +212,14 @@ globalThis.WaffleFolderProjectUI = (() => {
   // reopening its own project from the folder it just wrote, the same project ("save-reopen"), so nobody is asked.
   async function open(folder, ctx, options = {}) {
     const H = folder.host || globalThis.WaffleHost;
+    if (options.fromSave && H === globalThis.WaffleHost && ctx.hasOtherNativeFolder?.()) {
+      const closedOther = await ctx.closeOtherNativeFolderForSave?.();
+      if (!closedOther) {
+        await H.folderClose?.({grant:folder.grant});
+        ctx.info("Saved a copy to disk. Close the other disk project before opening this folder in this window.");
+        return false;
+      }
+    }
     const replacesNative = !options.fromSave && H === globalThis.WaffleHost && !!ctx.hasNativeFolder?.();
     if (replacesNative) {
       const nativeId = ctx.nativeFolderProjectId?.();
@@ -285,15 +293,9 @@ globalThis.WaffleFolderProjectUI = (() => {
       }
       // The native adopt moves the host to the new folder and cannot be undone, so the leave's last prompt is
       // above it; only a programmatic stop is checked across its round trip.
-      if (fromSave && H === globalThis.WaffleHost && ctx.hasOtherNativeFolder?.()) {
-        const closedOther = await ctx.closeOtherNativeFolderForSave?.();
-        if (!closedOther) {
-          outcome = "completed";
-          await session.close();
-          await H.folderClose?.({grant:folder.grant});
-          ctx.info("Saved to disk. Close the other disk project before opening this folder in this window.");
-          return true;
-        }
+      if (!leave.current() || current && !current()) {
+        outcome = "cancelled";
+        throw Error(t("import_save.folder.changed_before_open"));
       }
       if (await H.folderAdopt({grant:folder.grant,fromSave}) === false) throw Error("The folder could not be opened.");
       if (!leave.current() || current && !current()) {
@@ -349,7 +351,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (!restoredSplit) { restoredSplit = true; restoreSplit(session,ctx.host()); }
         checkRecovery();
       };
-      ctx.adopt(session, () => { off(); subscribed(); session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
+      ctx.adopt(session, () => { off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
       leave.commit();
       timing?.ready();
       // A folder opened by Finder can be occluded from its first frame. WebKit suppresses rAF
@@ -457,7 +459,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
     confirm(detail.message, "Document changed on disk", [
       {label:"Keep My Changes", value:"keep"}, {label:"Use Disk Version", value:"disk"}, {label:"Merge", value:"merge", primary:true}
-    ]).then(choice => choice && session.resolveConflict(detail.id, choice)).then(() => {
+    ]).then(choice => choice && ctx.session() === session && session.resolveConflict(detail.id, choice)).then(() => {
       if (ctx.session() === session) ctx.dirty(session.dirty);
       else ctx.syncEntryDirty?.(session);
     }, e => ctx.info(label(e)));

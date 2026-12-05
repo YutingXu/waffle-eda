@@ -476,7 +476,7 @@ globalThis.WaffleWorkbench = (() => {
     const summary = event.target.closest?.(".project-tree > summary");
     if (!summary) return;
     const chevron = summary.querySelector(".tree-chevron")?.getBoundingClientRect();
-    const coarse = event.pointerType === "touch" || matchMedia("(any-pointer:coarse)").matches;
+    const coarse = event.pointerType ? event.pointerType === "touch" : matchMedia("(any-pointer:coarse)").matches;
     const pad = coarse ? Math.max(4, (44 - (chevron?.width || 12)) / 2) : 4;
     const hitChevron = !!(chevron && event.detail > 0 && event.clientX >= chevron.left - pad && event.clientX <= chevron.right + pad);
     if (hitChevron) return;
@@ -560,7 +560,12 @@ globalThis.WaffleWorkbench = (() => {
       projectEntries.delete(id);
     }
     if (lostFocus && activeDom) {
-      const target = activeDom.docs?.querySelector('[aria-current="true"]') || activeDom.summary;
+      const isReachable = el => !!(el && !el.closest("[inert], [hidden], details:not([open]) > :not(summary)") && el.getClientRects().length);
+      const target = [
+        activeDom.docs?.querySelector('[aria-current="true"]'),
+        activeDom.root.querySelector(".tree-folder > summary"),
+        activeDom.summary
+      ].find(isReachable);
       target?.focus?.({preventScroll:true});
     }
     return pairs;

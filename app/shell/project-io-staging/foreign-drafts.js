@@ -218,7 +218,7 @@ globalThis.WaffleForeignDrafts = (() => {
   function anyNeedsReview(host=G.WaffleNavHost) {
     if (needsReview(host)) return true;
     const entries=host?.openImportEntries?.() || [];
-    return entries.some(e=>e.pending && !e.pending.exported && e.pending.state!=="export-preferred");
+    return entries.some(e=>e.pending && (!e.pending.exported && e.pending.state!=="export-preferred" || e.dirty));
   }
   function park(host=G.WaffleNavHost) {
     const pending=pendingOf(host);
@@ -237,8 +237,8 @@ globalThis.WaffleForeignDrafts = (() => {
       return written;
     }).catch(e=>host.info?.(e.message));
   }
-  async function flushParked(pending,model,revision,entries) {
-    if (!pending || pending.exported || pending.state==="export-preferred") return false;
+  async function flushParked(pending,model,revision,entries,dirty=false) {
+    if (!pending || (pending.exported || pending.state==="export-preferred") && !dirty) return false;
     const record=records.get(pending.id);
     if (!record || (!record.edited && !record.timer)) return false;
     clearTimeout(record.timer); record.timer=null; record.firstChange=null;

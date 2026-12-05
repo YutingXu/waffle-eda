@@ -579,7 +579,7 @@ globalThis.WaffleContextMenu = (() => {
       SEP, ...save, ...reveal,
       SEP,
       ["Compare With…", "diff-compare", {run:compare(v => v.open({doc:id}))}],
-      ...(grant && grant === H?.folderGitGrant && H.gitHead
+      ...(grant && (H?.ownsFolderGrant ? H.ownsFolderGrant(grant) : grant === H?.folderGitGrant) && H?.gitHead
         ? [["Compare With HEAD", "diff-compare", {run:compare(v => v.quick({type:"head"}, {type:"working"}, id))}]] : []),
       ...(doc.kind === "pcb" ? [["Run Design Rule Check", "drc", {run:onDocument("drc")}]]
         : doc.kind === "schematic" ? [["Validate Project (ERC)", "compile", {run:onDocument("compile")}]] : [])
@@ -695,11 +695,23 @@ globalThis.WaffleContextMenu = (() => {
         }
         returnToId = host.activeProjectId?.();
         if (!await host.activateProject?.(entry.id) || host.activeProjectId?.() !== entry.id) return false;
-        if (await host.saveProject?.() === false || host.isDirty()) return false;
+        if (await host.saveProject?.() === false || host.isDirty()) {
+          if (returnToId && host.projects?.().some(p => p.id === returnToId)) await host.activateProject?.(returnToId);
+          return false;
+        }
         lastCtx = null;
-        if (!host.closeProjectEntry?.(entry.id)) return false;
+        if ((host.projects?.()?.length || 1) > 1) {
+          if (!host.closeProjectEntry?.(entry.id)) return false;
+          host.info?.("Closed " + entry.name);
+          if (returnToId && host.activeProjectId?.() !== returnToId && host.projects?.().some(p => p.id === returnToId))
+            await host.activateProject?.(returnToId);
+          return true;
+        }
+        const empty = globalThis.Waffle.project("Untitled", globalThis.WaffleParts?.catalogue || []);
+        if (!await host.replaceProject(empty, {copy:true, starter:true, force:true, closeProject:true})) return false;
+        globalThis.WaffleAutosave?.closed?.();
         host.info?.("Closed " + entry.name);
-        if (returnToId && host.activeProjectId?.() !== returnToId) await host.activateProject?.(returnToId);
+        host.act("start-page");
         return true;
       }
       returnToId = host.activeProjectId?.();
@@ -713,11 +725,16 @@ globalThis.WaffleContextMenu = (() => {
         return false;
       }
       if ((host.projects?.()?.length || 1) > 1) {
-        if (!await t.ready() || !t.current()) return false;
+        if (!await t.ready() || !t.current()) {
+          if (returnToId && host.projects?.().some(p => p.id === returnToId)) await host.activateProject?.(returnToId);
+          return false;
+        }
         lastCtx = null;
         if (!host.closeProjectEntry?.(host.activeProjectId?.())) return false;
         t.commit();
         host.info?.("Closed " + name);
+        if (returnToId && host.activeProjectId?.() !== returnToId && host.projects?.().some(p => p.id === returnToId))
+          await host.activateProject?.(returnToId);
         return true;
       }
       lastCtx = null;
@@ -971,6 +988,7 @@ globalThis.WaffleContextMenu = (() => {
     host.registerAction("add-existing", () => addExisting(host));
     host.registerAction("reveal-project", () => revealProject(host));
     host.on?.("document", () => {lastCtx = null;});
+    host.on?.("replace", () => {lastCtx = null;});
     host.on?.("selection", () => {if (lastCtx && !root) lastCtx = null;});
   }
   // The browser's editing menu also contains page navigation or inspection commands.
