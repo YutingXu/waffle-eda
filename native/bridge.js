@@ -273,9 +273,12 @@
     if (report) channel.postMessage(JSON.stringify({action: "saveForClose", saved}));
     return saved;
   };
+  const deferredForeignCloses = new Map();
   window.__waffleReviewForeignClose = async (id, report, deferDiscard = false) => {
     const host=globalThis.WaffleNavHost;
     let approved=false;
+    const deferred=[];
+    const startEntryId=host?.activeProjectId?.()||null;
     try {
       if (id && host) {
         const reviewed = new Set();
@@ -289,29 +292,90 @@
             if (!match || !await host.activateProject?.(match.id)) { approved = false; break; }
           }
           if (host.importSession?.()?.id !== nextId) { approved = false; break; }
-          const ok = await globalThis.WaffleForeignDrafts.review(host, deferDiscard && nextId === id);
+          const ok = await globalThis.WaffleForeignDrafts.review(host, true);
+          deferred.push(nextId);
           if (ok !== true) { approved = false; break; }
           nextId = host.projects?.().map(p => host.projectEntryInfo?.(p.id))
             .find(e => e?.importedId && !reviewed.has(e.importedId) && e.needsForeignReview)?.importedId || null;
         }
-        // If any non-import projects still have unsaved edits, close/review them before approving window close.
+        // If any non-import projects still have unsaved edits, prompt/save without closing entries so Cancel stays non-destructive.
         if (approved && host.projects) {
           const remainingDirty = host.projects().filter(p => p.dirty && !host.projectEntryInfo?.(p.id)?.imported);
-          if (remainingDirty.length) {
-            const menu = await globalThis.WaffleLazy?.need?.("WaffleContextMenu");
-            for (const p of remainingDirty) {
-              if (!host.projectEntryInfo?.(p.id)?.dirty) continue;
-              if (!menu || !await menu.closeProject(host, p.id)) { approved = false; break; }
+          for (const p of remainingDirty) {
+            const cur = host.projectEntryInfo?.(p.id);
+            if (!cur?.dirty) continue;
+            const S = globalThis.WaffleShell;
+            let choice = null;
+            if (S?.dialog) {
+              const body = document.createElement("p");
+              body.textContent = "Your changes to “" + cur.name + "” are lost if you close it without saving.";
+              choice = await S.dialog({title:"Save changes to “" + cur.name + "” before closing?", body:[body], className:"close-project-dialog",
+                actions:[{label:"Cancel"}, {label:"Don’t Save"}, {label:"Save", primary:true}]}).done;
+            } else choice = globalThis.confirm?.("Close " + cur.name + " without saving?") ? "Don’t Save" : null;
+            if (!choice || choice === "Cancel") { approved = false; break; }
+            if (choice === "Save") {
+              if (host.activeProjectId?.() !== cur.id && !await host.activateProject?.(cur.id)) { approved = false; break; }
+              if (host.activeProjectId?.() !== cur.id || await (host.saveAll?.() ?? host.saveProject?.()) === false || host.isDirty?.()) {
+                approved = false; break;
+              }
             }
           }
         }
+        if (approved) {
+          if (deferDiscard) {
+            deferredForeignCloses.set(id, {ids: deferred, startEntryId});
+          } else {
+            for (let i = 0; i < deferred.length; i++) {
+              if (await globalThis.WaffleForeignDrafts.finishReview(host, deferred[i], true) !== true) {
+                approved = false;
+                for (let j = i + 1; j < deferred.length; j++) await globalThis.WaffleForeignDrafts.finishReview(host, deferred[j], false);
+                break;
+              }
+            }
+          }
+        }
+        if (!approved) {
+          for (const rid of deferred) await globalThis.WaffleForeignDrafts.finishReview(host, rid, false);
+          if (startEntryId && host.activeProjectId?.() !== startEntryId && host.projects?.().some(p => p.id === startEntryId))
+            await host.activateProject?.(startEntryId);
+          host.syncHostDirty?.();
+        } else {
+          // Ensure the native host sees either the expected importId or a completely clean window so its close guard accepts approval.
+          const anyDirty = !!(host.hasAnyDirty?.() ?? host.isDirty?.());
+          const stillNeedsClose = anyDirty || !!(host.firstReviewImportId?.() || globalThis.WaffleForeignDrafts?.needsReview?.(host));
+          const projectName = host.project?.()?.name;
+          channel.postMessage(JSON.stringify({
+            action:"dirty",
+            dirty:anyDirty,
+            projectName:typeof projectName === "string" ? projectName : null,
+            ...(stillNeedsClose ? {importId:id} : {})
+          }));
+        }
       }
-    } catch (e) { approved = false; host?.info?.(e.message); }
+    } catch (e) {
+      approved = false;
+      for (const rid of deferred) await globalThis.WaffleForeignDrafts?.finishReview?.(host, rid, false).catch?.(()=>{});
+      host?.info?.(e.message);
+    }
     if (report) channel.postMessage(JSON.stringify({action:"foreignCloseReviewed",importId:id,approved:approved===true}));
     return approved===true;
   };
-  window.__waffleFinishForeignClose = (id,commit) =>
-    globalThis.WaffleForeignDrafts.finishReview(globalThis.WaffleNavHost,id,commit);
+  window.__waffleFinishForeignClose = async (id, commit) => {
+    const host = globalThis.WaffleNavHost;
+    const entry = deferredForeignCloses.get(id);
+    deferredForeignCloses.delete(id);
+    const ids = entry?.ids?.length ? entry.ids : [id];
+    let ok = true;
+    for (const rid of ids) {
+      if (await globalThis.WaffleForeignDrafts.finishReview(host, rid, commit) !== true) ok = false;
+    }
+    if (!commit) {
+      if (entry?.startEntryId && host?.activeProjectId?.() !== entry.startEntryId && host?.projects?.().some(p => p.id === entry.startEntryId))
+        await host.activateProject?.(entry.startEntryId);
+      host?.syncHostDirty?.();
+    }
+    return ok;
+  };
   let dropInput, dropIntent = 0;
   function watchDropTarget(grant) {
     if (!webview) return;
@@ -658,7 +722,7 @@
         if (pendingAdopt !== attempt) return false;
         if (result !== false) {
           forgetImportSession();
-          projectGeneration++; historyBinding = null;
+          projectGeneration++; historyBinding = null; historyOwner = null;
           folderGitGrant = attempt.grant; watchDropTarget(folderGitGrant); recentAsked = false; gitBindingChanged(fromSave);
         }
         return result;

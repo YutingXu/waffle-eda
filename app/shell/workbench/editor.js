@@ -178,10 +178,10 @@
       e.preventDefault();e.stopPropagation();splitState.ratio=clampRatio(splitState.ratio+step*.02);applySplitLayout();saveSplit();
     });
   }
-  function openSplit(orientation="right",docId=null,{focus=true,ratio,refit=true,quiet=false,savedView=null}={}){
+  function openSplit(orientation="right",docId=null,{focus=true,ratio,refit=true,quiet=false,savedView=null,savedState=null}={}){
     const session=folder(), requested=docId||counterpart();
     if(session?.getDocumentRef(requested)&&!docById(requested)){
-      return session.ensureDocument(requested,{purpose:"view"}).then(()=>folder()===session&&openSplit(orientation,requested,{focus,ratio,refit,quiet,savedView}),e=>info(e.message));
+      return session.ensureDocument(requested,{purpose:"view"}).then(()=>folder()===session&&openSplit(orientation,requested,{focus,ratio,refit,quiet,savedView,savedState}),e=>info(e.message));
     }
     if(panes[1]){
       splitState.orientation=orientation;if(ratio!==undefined)splitState.ratio=clampRatio(ratio);applySplitLayout();
@@ -197,9 +197,9 @@
     sash.id="canvas-sash";sash.tabIndex=0;sash.setAttribute("role","separator");sash.setAttribute("aria-label","Resize split editor");
     sash.setAttribute("aria-valuemin","10");sash.setAttribute("aria-valuemax","90");
     host.append(sash,stage);
-    const saved=documentViews.get(id);
+    const saved=documentViews.get(id), paneState=savedState||saved;
     const p={canvas:c,stage,view:WaffleCanvas.create(c),docId:id,version:0,sig:"",
-      state:saved?{refScale:saved.refScale,hidden:new Set(saved.hidden),layer:saved.layer,layerMode:saved.layerMode}:{refScale:1,hidden:new Set(),layer:"Top",layerMode:"all"}};
+      state:paneState?{refScale:paneState.refScale,hidden:new Set(paneState.hidden),layer:paneState.layer,layerMode:paneState.layerMode}:{refScale:1,hidden:new Set(),layer:"Top",layerMode:"all"}};
     panes.push(p);p.view.saveWritePending?.(folderPending||folderSaving);p.view.onRepaint?.(cameraMoving=>paneRepaint(p,cameraMoving));splitState={orientation,ratio:clampRatio(ratio)};applySplitLayout();
     bindCanvas(c);bindSash(sash);paneObserver.observe(c);
     // The new pane is narrower than the canvas any saved camera came from: fit it unless restoring a split.
@@ -366,12 +366,16 @@
     if(drag)endDrag(true);
     rememberDocumentView();
     const splitTabs=globalThis.WaffleSplitTabs?.captureState?.()||null;
+    const clonePaneState=s=>s?{refScale:s.refScale,hidden:new Set(s.hidden),layer:s.layer,layerMode:s.layerMode}:null;
+    const livePaneState=()=>({refScale,hidden:new Set(hidden),layer,layerMode});
     activeEntry.split=splitState&&panes[1]?{
       orientation:splitState.orientation,ratio:splitState.ratio,
       primary:panes[0]===activePane?current:panes[0].docId,
       secondary:panes[1]===activePane?current:panes[1].docId,
       primaryView:panes[0].view?.camera?.()||null,
       secondaryView:panes[1].view?.camera?.()||null,
+      primaryState:panes[0]===activePane?livePaneState():clonePaneState(panes[0].state),
+      secondaryState:panes[1]===activePane?livePaneState():clonePaneState(panes[1].state),
       activePaneIndex:activePane===panes[1]?1:0,
       tabs:splitTabs
     }:null;
@@ -403,7 +407,7 @@
     revision=entry.revision;authoredRevision=entry.authoredRevision;
     fileSession=entry.fileSession;documentViews=entry.documentViews;
     history=entry.history;future=entry.future;lockRevert=null;scopeCheckpoint=false;routeCorridor=null;
-    const primarySaved=restoreSplitValid&&savedSplit.activePaneIndex===1&&savedSplit.primary!==savedSplit.secondary?documentViews.get(savedSplit.primary):null;
+    const primarySaved=restoreSplitValid?savedSplit.primaryState||null:null;
     hidden=primarySaved?new Set(primarySaved.hidden):entry.hidden;
     layer=primarySaved?primarySaved.layer:entry.layer;
     layerMode=primarySaved?primarySaved.layerMode:entry.layerMode;
@@ -441,7 +445,7 @@
     if(!hadView)fit();
     if(restoreSplitValid){
       globalThis.WaffleSplitTabs?.restoreState?.(savedSplit.tabs);
-      openSplit(savedSplit.orientation,savedSplit.secondary,{focus:false,ratio:savedSplit.ratio,refit:false,quiet:true,savedView:savedSplit.secondaryView});
+      openSplit(savedSplit.orientation,savedSplit.secondary,{focus:false,ratio:savedSplit.ratio,refit:false,quiet:true,savedView:savedSplit.secondaryView,savedState:savedSplit.secondaryState});
       if(savedSplit.activePaneIndex===1&&panes[1]){activatePane(panes[1]);restoreSelection();selectComponent();inspect();syncTools();draw();}
     }
     importSessionChanged();
@@ -485,6 +489,15 @@
     const next=workspaceProjects[(idx+step+workspaceProjects.length)%workspaceProjects.length];
     return activateProject(next.id);
   }
+  let pendingNativeClose=Promise.resolve();
+  function trackNativeClose(hadNative,closing){
+    if(!hadNative)return closing;
+    const clear=()=>{if(!hasNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();};
+    if(!closing?.then){clear();return closing;}
+    const settled=closing.then(clear,clear);
+    pendingNativeClose=pendingNativeClose.then(()=>settled,()=>settled);
+    return settled;
+  }
   function closeOtherEntry(entry,o={}){
     if(!entry||entry===activeEntry||workspaceProjects.length<2)return false;
     const idx=workspaceProjects.indexOf(entry);
@@ -495,13 +508,10 @@
     workspaceProjects.splice(idx,1);
     releaseProjectEntry(entry);
     if(closedImport)globalThis.WaffleForeignDrafts?.release?.(closedImport);
-    if(hadNative&&!hasNativeBindings()){
-      const clear=()=>{if(!hasNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();};
-      if(closing?.then)closing.then(clear,clear);else clear();
-    }
+    const settled=hadNative&&!hasNativeBindings()?trackNativeClose(true,closing):closing;
     syncHostDirty();
     renderExplorer();
-    return o.closingPromise?closing:true;
+    return o.closingPromise?settled:true;
   }
   function detachActiveEntry(o={}){
     if(workspaceProjects.length<2)return false;
@@ -515,10 +525,7 @@
     resetHistory();
     workspaceProjects.splice(idx,1);
     releaseProjectEntry(old);
-    if(hadNative&&!hasNativeBindings()){
-      const clear=()=>{if(!hasNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();};
-      if(closing?.then)closing.then(clear,clear);else clear();
-    }
+    if(hadNative&&!hasNativeBindings())trackNativeClose(true,closing);
     restoreProjectEntry(next);
     return true;
   }
@@ -644,10 +651,12 @@
         const savingEntry=activeEntry;
         if(!entryDirty(other)){
           await Promise.resolve(closeOtherEntry(other,{closingPromise:true})).catch(()=>{});
+          await pendingNativeClose.catch(()=>{});
           return !hasOtherNativeFolder();
         }
         const menu=await WaffleLazy.need("WaffleContextMenu");
         const closed=await menu.closeProject(navHost,other.id);
+        await pendingNativeClose.catch(()=>{});
         if(activeEntry!==savingEntry&&workspaceProjects.includes(savingEntry))await activateProject(savingEntry.id);
         return !!closed&&!hasOtherNativeFolder();
       },
@@ -3209,6 +3218,11 @@
         if(p&&(!p.exported&&p.state!=="export-preferred"||entryDirty(e)))return p.id;
       }
       return null;
+    },
+    importRevision(importId){
+      if(!importId)return undefined;
+      const e=workspaceProjects.find(x=>x.fileSession?.imported?.id===importId);
+      return e?(e===activeEntry?revision:e.revision):undefined;
     },
     autosaveSlots:()=>workspaceProjects.map(e=>e===activeEntry?globalThis.WaffleAutosave?.slot?.():e.autosaveState?.slot).filter(Boolean),
     parkedAutosaveSlots:()=>workspaceProjects.filter(e=>e!==activeEntry).map(e=>e.autosaveState?.slot).filter(Boolean),

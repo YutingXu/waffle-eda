@@ -33,6 +33,7 @@ module.exports = async function multiProject(browser) {
       WaffleNavHost.edit(() => { WaffleNavHost.doc().name = "Sensor board rev B"; }, "Rename board");
     });
     const sensorSel = await page.evaluate(() => WaffleNavHost.selection());
+    assert.ok(sensorSel.length > 0, "Sensor interface has a non-empty selection before switching");
     assert.equal(await page.evaluate(() => WaffleNavHost.isDirty()), true);
 
     // 2. File -> New Project must NOT prompt to save/close Sensor interface.
@@ -163,6 +164,7 @@ module.exports = async function multiProject(browser) {
       };
     });
 
+    assert.ok(splitBeforeSwitch.sel.length > 0, "split pane[1] has a non-empty selection before switching");
     // Prime the palette search index before switching so we verify readyIndex()/searchAll() recover after a project switch.
     await page.evaluate(async () => {
       await WaffleLazy.need("WafflePalette");
@@ -207,10 +209,15 @@ module.exports = async function multiProject(browser) {
       "split view preserves panes[1] camera across project switches");
     await page.evaluate(() => WaffleNavHost.act("split-close"));
 
-    // 7. Inactive project + menu works directly on that inactive project.
+    // 7. Inactive project + and ⋯ menus work directly on that inactive project.
     const secondDemoEntry = page.locator(".project-entry").nth(3);
-    await secondDemoEntry.locator('[data-project-menu="add"]').click();
+    await secondDemoEntry.locator('[data-project-menu="more"]').click();
     const menu = page.locator(".nav-menu-portal > .nav-menu[role=menu]:not([inert])");
+    await menu.waitFor();
+    await menu.getByRole("menuitem", {name: "Switch to Project", exact: true}).waitFor();
+    await page.keyboard.press("Escape");
+    await menu.waitFor({state: "hidden"});
+    await secondDemoEntry.locator('[data-project-menu="add"]').click();
     await menu.waitFor();
     await menu.getByRole("menuitem", {name: "Add New Schematic…", exact: true}).click();
     const addSheetDlg = page.getByRole("dialog", {name: "Add schematic sheet", exact: true});

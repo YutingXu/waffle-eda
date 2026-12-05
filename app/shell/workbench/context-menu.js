@@ -695,7 +695,9 @@ globalThis.WaffleContextMenu = (() => {
         }
         returnToId = host.activeProjectId?.();
         if (!await host.activateProject?.(entry.id) || host.activeProjectId?.() !== entry.id) return false;
-        if (await host.saveProject?.() === false || host.isDirty()) {
+        const save = await host.saveProject?.();
+        if (!host.projectEntryInfo?.(entry.id)) return true;
+        if (save === false || host.activeProjectId?.() !== entry.id || host.isDirty()) {
           if (returnToId && host.projects?.().some(p => p.id === returnToId)) await host.activateProject?.(returnToId);
           return false;
         }

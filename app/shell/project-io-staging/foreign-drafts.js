@@ -325,7 +325,11 @@ globalThis.WaffleForeignDrafts = (() => {
     if (!record || record.discardRevision===undefined) return true;
     const expected=record.discardRevision; delete record.discardRevision;
     if (!commit) return true;
-    const same=()=>pendingOf(host)?.id===pendingId && host.revision()===expected;
+    const same=()=>{
+      if (pendingOf(host)?.id===pendingId) return host.revision()===expected;
+      const rev=host?.importRevision?.(pendingId);
+      return rev!==undefined && rev===expected;
+    };
     return serialized(record,async () => {
       if (!same() || !record.head) return false;
       clearTimeout(record.timer); record.timer=null;

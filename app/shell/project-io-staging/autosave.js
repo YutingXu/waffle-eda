@@ -251,10 +251,10 @@ globalThis.WaffleAutosave = (() => {
     // Serialise in slices of about SLICE_MS between idle periods. Returns null when the project
     // changed meanwhile (the snapshot would mix two states); urgent runs in one go.
     async function produce(p, urgent, cost) {
-      const rev = host.revision?.(), tasks = plan(p), parts = [];
+      const owner = host.project?.(), rev = host.revision?.(), tasks = plan(p), parts = [];
       let i = 0;
       while (i < tasks.length) {
-        if (!urgent) { await pause(); if (host.project?.() !== p || host.revision?.() !== rev) return null; }
+        if (!urgent) { await pause(); if (host.project?.() !== owner || host.revision?.() !== rev) return null; }
         const t0 = perf();
         while (i < tasks.length && (urgent || perf() - t0 < SLICE_MS)) parts.push(tasks[i++]());
         const d = perf() - t0; cost.serialize += d; cost.slice = Math.max(cost.slice, d);
@@ -269,7 +269,7 @@ globalThis.WaffleAutosave = (() => {
     // The same in slices with the incremental serialiser: {state, chunks, fresh, text()} where
     // fresh lists the chunks no stored snapshot has yet (only those are written).
     async function produceChunks(S, p, urgent, cost, s, documentVersions) {
-      const rev = host.revision?.();
+      const owner = host.project?.(), rev = host.revision?.();
       let t0 = perf();
       const j = S.job(p, {journal:true, documentVersions});
       for (;;) {
@@ -277,7 +277,7 @@ globalThis.WaffleAutosave = (() => {
         cost.serialize += d; cost.slice = Math.max(cost.slice, d);
         if (done) break;
         await pause();
-        if (host.project?.() !== p || host.revision?.() !== rev) return null;
+        if (host.project?.() !== owner || host.revision?.() !== rev) return null;
         t0 = perf();
       }
       t0 = perf();
@@ -357,6 +357,7 @@ globalThis.WaffleAutosave = (() => {
           if (automatic && !pref("general.autosave", true)) { outcome = "cancelled"; return null; }
           const adopted = host.folderProject?.();
           if (adopted || host.importSession?.()) {
+            if (host.project() !== startProject) host.markAutosavePending?.(startProject);
             timing?.end("cancelled"); timing = null;
             return adopted ? adopted.flushDrafts() : G.WaffleForeignDrafts?.flush(host);
           }

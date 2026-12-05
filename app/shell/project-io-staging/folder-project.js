@@ -492,7 +492,7 @@ globalThis.WaffleFolderProject = (() => {
         changedPaths.clear(); overflow = false;
         synchronize(paths,all).catch(() => {});
       }
-      if (conflicts.size) for (const [id, c] of conflicts) notify("conflict",{id, path:member(id)?.path, message:c.message, missing:!c.disk, base:c.base});
+      if (conflicts.size) for (const [id, c] of conflicts) notify("conflict",{...c, path:member(id)?.path ?? c.path});
       schedule();
     }
     function schedule() {
