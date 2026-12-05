@@ -248,7 +248,8 @@ globalThis.WaffleDRCFixes = (() => {
   // last update ended as one summary of what changed (WaffleEditSummary): each edited object as it
   // was and as it is, with its nets and copper box. Without one, where the journal cannot say, or
   // after a change outside the objects, everything is checked again. Equal to checks() as a set
-  // (tests/drc-fixes.cjs).
+  // (tests/drc-fixes.cjs). The list returned is the engine's own and changes in place with the next
+  // update: a caller that keeps findings copies them.
   function extras() {
     let st = null;
     const SMALL = 64, CELL = 2, ck = (x, y) => x * 73856093 ^ y * 19349663, NONE = [];
@@ -285,10 +286,29 @@ globalThis.WaffleDRCFixes = (() => {
       grid(id, box, false);
       st.items.delete(id);
     }
-    function put(list) { for (const v of list) { let l = st.byTrack.get(v.id); if (!l) st.byTrack.set(v.id, l = []); l.push(v); } }
+    // The findings: st.out lists every one, and is the list update() returns. It is changed in place:
+    // a finding joins at the end and leaves by the last one taking its place (st.at: finding → place),
+    // so an update costs the findings it changed. byTrack, byPart and byObsolete say which are an object's.
+    function add(v) { st.at.set(v, st.out.length); st.out.push(v); }
+    function drop(v) {
+      const k = st.at.get(v);
+      if (k === undefined) return;
+      const last = st.out.pop();
+      if (last !== v) { st.out[k] = last; st.at.set(last, k); }
+      st.at.delete(v);
+    }
+    function put(list) { for (const v of list) { let l = st.byTrack.get(v.id); if (!l) st.byTrack.set(v.id, l = []); l.push(v); add(v); } }
+    function clearTrack(id) { const l = st.byTrack.get(id); if (!l) return; for (const v of l) drop(v); st.byTrack.delete(id); }
+    // A part's courtyard and lifecycle findings, found again.
+    function checkPart(doc, defs, id, part, court) {
+      for (const by of [st.byPart, st.byObsolete]) { const v = by.get(id); if (v) { drop(v); by.delete(id); } }
+      if (part?.kind !== "part") return;
+      const v = courtyardOf(doc, defs, part, court); if (v) { st.byPart.set(id, v); add(v); }
+      const ob = obsoletePartOf(doc, defs, part); if (ob) { st.byObsolete.set(id, ob); add(ob); }
+    }
     function full(doc, defs, cursor) {
       st = {cursor, defs, items: new Map(), members: new Map(), grid: new Map(), big: new Set(), maxW: 0,
-        byTrack: new Map(), byPart: new Map(), byObsolete: new Map(), copper: WaffleLandContours.copperLookup(doc, defs)};
+        byTrack: new Map(), byPart: new Map(), byObsolete: new Map(), out: [], at: new Map(), copper: WaffleLandContours.copperLookup(doc, defs)};
       const S = globalThis.WaffleEditSummary, court = courter(doc), seen = new Set();
       // Of two objects under one id the first counts.
       for (const i of doc.items) {
@@ -301,7 +321,10 @@ globalThis.WaffleDRCFixes = (() => {
           const ob = obsoletePartOf(doc, defs, i); if (ob) st.byObsolete.set(i.id, ob);
         }
       }
+      // The list starts as a full pass gives it: track ends, then courtyards, then lifecycle.
       put(antennae(danglingEnds(doc, defs), id => st.items.get(id)?.item, labeller()));
+      for (const v of st.byPart.values()) add(v);
+      for (const v of st.byObsolete.values()) add(v);
     }
     const isTrack = i => i?.kind === "track" && i.points?.length > 1;
     // The tracks of net n whose antenna status an edit with these boxes can change: those with an end in a box.
@@ -328,7 +351,7 @@ globalThis.WaffleDRCFixes = (() => {
           if (o && members.has(other) && overlaps(o.box, [q[0] - g, q[1] - g, q[0] + g, q[1] + g])) items.add(o.item);
         });
       }
-      for (const id of tracks) st.byTrack.delete(id);
+      for (const id of tracks) clearTrack(id);
       const ends = danglingEnds(doc, defs, [...items], new Set([n])).filter(x => tracks.has(x.id));
       put(antennae(ends, id => st.items.get(id)?.item, label));
     }
@@ -342,7 +365,6 @@ globalThis.WaffleDRCFixes = (() => {
       if (!st || !S?.outside || defs !== st.defs || outsideMoved(S.outside)) full(doc, defs, cursor);
       else if (S.objects.size) {
         st.cursor = cursor;
-        st.dirty = true;
         const whole = new Set(), local = new Map(), parts = new Set(), label = labeller();
         // A net with few members is checked whole. Of a larger one, the tracks with an end in the
         // object's old or new box, and the object itself when it is a track.
@@ -358,7 +380,7 @@ globalThis.WaffleDRCFixes = (() => {
           const wasBox = wasNets.length ? st.items.get(id)?.box ?? null : null, nowBox = nowNets.length ? reachBox(o.now.box()) : null;
           if (wasNets.length) unindex(id, wasNets, wasBox);
           if (nowNets.length) index(id, live, nowNets, nowBox);
-          if (was?.kind === "track" || live?.kind === "track") st.byTrack.delete(id);
+          if (was?.kind === "track" || live?.kind === "track") clearTrack(id);
           if (was?.kind === "part" || live?.kind === "part") parts.add(id);
           for (const n of wasNets) note(n, wasBox, null);
           for (const n of nowNets) note(n, nowBox, isTrack(live) ? id : null);
@@ -371,23 +393,9 @@ globalThis.WaffleDRCFixes = (() => {
         for (const [n, l] of local) { if (whole.has(n)) continue; tracksNear(n, l.boxes, l.tracks); recheck(doc, defs, n, l.tracks, label); }
         if (parts.size) {
           const court = courter(doc);
-          for (const id of parts) {
-            st.byPart.delete(id); st.byObsolete.delete(id);
-            const i = S.items.get(id);
-            if (i?.kind === "part") {
-              const v = courtyardOf(doc, defs, i, court); if (v) st.byPart.set(id, v);
-              const ob = obsoletePartOf(doc, defs, i); if (ob) st.byObsolete.set(id, ob);
-            }
-          }
+          for (const id of parts) checkPart(doc, defs, id, S.items.get(id), court);
         }
       } else st.cursor = cursor;
-      if (!st.out || st.dirty !== false) {
-        const out = [];
-        for (const l of st.byTrack.values()) for (const v of l) out.push(v);
-        for (const v of st.byPart.values()) out.push(v);
-        for (const v of st.byObsolete.values()) out.push(v);
-        st.out = out; st.dirty = false;
-      }
       return st.out;
     }
     return {update, reset() { st = null; }, state: () => st};

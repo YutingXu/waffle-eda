@@ -162,9 +162,13 @@ async function run(label, count, {seed, steps, checks, script}) {
     assert.deepEqual(insightsState(st), insightsState(fresh.state(doc.id)), where + ": the net index, grid and boxes equal a fresh engine's");
     for (const [id, item] of st.live) assert.equal(item, fresh.state(doc.id).live.get(id), where + ": " + id + " is the live object");
   }]); };
-  const extras = every => { const e = F.extras(); let last = null; readers.push([every, "extras/" + every, async (step, kind) => {
+  const extras = every => { const e = F.extras(); let last = null, list = null; readers.push([every, "extras/" + every, async (step, kind) => {
     const got = e.update(doc, defs, {store: U, project: ed.project}), st = e.state(), where = label + " seed " + seed + " step " + step + " (" + kind + ", fix extras)";
-    tally.extras[st === last ? "incremental" : "full"]++; last = st;
+    // The list of findings is kept from update to update and changed in place; every finding knows its place in it.
+    if (st === last) assert.equal(got, list, where + ": the list of findings is kept");
+    assert.ok(st.at.size === got.length && got.every((v, k) => st.at.get(v) === k), where + ": every finding stands where the engine holds it");
+    assert.equal(got.length, [...st.byTrack.values()].reduce((n, l) => n + l.length, 0) + st.byPart.size + st.byObsolete.size, where + ": the list holds each object's findings once");
+    tally.extras[st === last ? "incremental" : "full"]++; last = st; list = got;
     assert.deepEqual(sorted(got.map(v => JSON.stringify(v))), sorted(F.checks(doc, defs).map(v => JSON.stringify(v))), where + ": the findings equal a full pass");
     const fresh = F.extras(); fresh.update(doc, defs, null);
     assert.deepEqual(extrasState(st), extrasState(fresh.state()), where + ": the net members, grid and boxes equal a fresh engine's");
