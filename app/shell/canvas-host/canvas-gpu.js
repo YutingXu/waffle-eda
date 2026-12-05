@@ -2560,6 +2560,21 @@ void main(){
     }
   }
 
+  // Layers that tie in PCB.order paint in the order the objects in view are met (scope). An edit
+  // of objects leaves that order when every layer they paint, before and after, is a layer of the
+  // scene with a rank of its own: such an object is not one a tied layer is first met at, and it
+  // brings or takes no layer. The change summary (edit-summary.js) names the objects; anything
+  // else that changed, or an edit the journal cannot name, asks the order again.
+  function orderStands(I, S, doc, defs) {
+    const E = G.WaffleEditSummary, at = S.orderAt;
+    if (!E || !at || at.doc !== doc || at.defs !== defs || at.size !== S.layers.size || !I.paintLayers || G.WaffleUndoStore?.unrecorded?.()) return false;
+    const sum = E.of(doc, at.cursor, {defs});
+    if (!sum?.outside || sum.outside.any || sum.outside.pours) return false;
+    for (const o of sum.objects.values()) for (const side of [o.was, o.now])
+      if (side) for (const layer of I.paintLayers(doc, defs, side.item)) if (!at.alone.has(layer)) return false;
+    at.cursor = sum.cursor;
+    return true;
+  }
   // A frame's view for the 2D top layer: the viewport, whether the active layer is painted
   // above everything, and the options for a flipped board. It also settles the order of layers that tie in
   // PCB.order, which canvas.js paints in the order it meets them in view.
@@ -2574,8 +2589,11 @@ void main(){
     const plan = layerPlan(st, opts, flipped);
     // Single-layer mode shows only the active layer and spanning Multi copper, whose ranks differ.
     const tied = opts.layerMode !== "single" && I.paintOrder && plan.tied;
-    const key = tied ? [c.rev, ...cam, active, opts.layerMode, ...(opts.hidden || []), opts.highlight || "", opts.selected,
-      ...(opts.selectedIds || []), ...(goneIds(opts) || [])].join("|") : null;
+    const viewKey = tied ? [...cam, active, opts.layerMode, ...(opts.hidden || []), opts.highlight || "", opts.selected,
+      ...(opts.selectedIds || []), ...(goneIds(opts) || [])].join("|") : null, key = tied ? c.rev + "|" + viewKey : null;
+    // The same view after an edit that cannot change the order (orderStands): the order is not asked again.
+    if (tied && key !== S.orderKey && S.order && S.orderView === viewKey && S.orderPours === list && !opts.transientGeometry &&
+        orderStands(I, S, doc, defs)) S.orderKey = key;
     const orderChanged = tied && (key !== S.orderKey || S.orderPours !== list);
     if (orderChanged) {
       let pourLayers = null;
@@ -2604,11 +2622,23 @@ void main(){
         const names = [...new Set([...exact, ...[...S.layers.values()].map(l => l.layer)])].sort((a, b) => plan.rank(a) - plan.rank(b));
         if (S.order?.size !== names.length || names.some((layer, i) => S.order.get(layer) !== i))
           S.order = new Map(names.map((l, i) => [l, i]));
-        S.orderKey = key; S.orderPourSignature = contribution;
+        S.orderKey = key; S.orderPourSignature = contribution; S.orderView = viewKey;
+        // The scene's layers whose rank no other layer of the order shares (orderStands).
+        const E = G.WaffleEditSummary, cursor = !opts.transientGeometry && E ? E.cursor(doc, {defs}) : null;
+        if (!cursor?.stamp) S.orderAt = null;
+        else {
+          const alone = new Set(), scene = new Set();
+          for (const l of S.layers.values()) scene.add(l.layer);
+          names.forEach((layer, i) => {
+            const r = plan.rank(layer);
+            if (scene.has(layer) && (!i || plan.rank(names[i - 1]) !== r) && (i + 1 === names.length || plan.rank(names[i + 1]) !== r)) alone.add(layer);
+          });
+          S.orderAt = {doc, defs, cursor, size: S.layers.size, alone};
+        }
       }
       S.orderPours = list;
     } else if (!tied) {
-      S.order = null; S.orderKey = null; S.orderPours = null;
+      S.order = null; S.orderKey = null; S.orderPours = null; S.orderAt = null;
     }
     return {viewport, top, active, o2};
   }
