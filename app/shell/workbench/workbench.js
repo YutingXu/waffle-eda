@@ -10,16 +10,17 @@ globalThis.WaffleWorkbench = (() => {
     if (G.document) fn({type: "attach", doc: G.document, win: G.window || G});
     return () => {};
   };
-  const tablist=document.getElementById("document-tabs"),stage=document.getElementById("canvas-stage"),explorer=document.getElementById("documents"),explorerPane=document.getElementById("navigator");
-  const projectEntry=explorer?.closest(".project-entry"), projectsBody=projectEntry?.parentElement, projectOwners=new WeakMap();
-  const projectEntryTemplate=projectEntry?.cloneNode(true);
+  const tablist=document.getElementById("document-tabs"),stage=document.getElementById("canvas-stage"),explorerPane=document.getElementById("navigator");
+  let initialProjectEntry=document.getElementById("documents")?.closest(".project-entry")||null;
+  const projectsBody=initialProjectEntry?.parentElement||null, projectOwners=new WeakMap();
+  const projectEntryTemplate=initialProjectEntry?.cloneNode(true)||null;
   if(projectEntryTemplate){
     projectEntryTemplate.querySelector("#project-name")?.removeAttribute("id");
     const docs=projectEntryTemplate.querySelector("#documents");
     if(docs){docs.removeAttribute("id");docs.replaceChildren();}
   }
   const projectEntries=new Map();
-  let initialProjectEntry=projectEntry, activateProjectFn=null;
+  let activateProjectFn=null;
   function wrapProjectEntry(root){
     return {
       root, details:root.querySelector(".project-tree"),
@@ -78,7 +79,7 @@ globalThis.WaffleWorkbench = (() => {
   const componentsAction = () => globalThis.WaffleNavCommon?.ready?.(host => host.registerAction?.("components-panel", () => togglePanel("components")));
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", componentsAction, {once:true}); else queueMicrotask(componentsAction);
   function explorerTarget(e) {
-    return e.target.closest?.(":is(#documents,.project-documents) [data-doc], #document-tabs [data-tab], .pane-tabs [data-tab], .project-tree summary, .panel-projects") ||
+    return e.target.closest?.(":is(#documents,.project-documents) [data-doc], #document-tabs [data-tab], .pane-tabs [data-tab], .project-tree summary, .project-entry, .panel-projects") ||
       (e.target === explorerPane ? explorerPane.firstElementChild : null) || // the empty left pane, as in Altium
       emptyProjectsDock(e.target) || projectsTab(e.target);
   }
@@ -447,6 +448,23 @@ globalThis.WaffleWorkbench = (() => {
     currentId=id;
     if(focused&&tablist.contains(focused)&&document.activeElement!==focused)focused.focus({preventScroll:true});
   }
+  function openProjectDetails(details, summary, event) {
+    if (!details) return;
+    const body = details.querySelector(":scope > .ui-collapse");
+    if (details.open && !details.classList.contains("ui-detail-closing")) {
+      if (body) body.inert = false;
+      return;
+    }
+    const motion = globalThis.WaffleMotionUI;
+    if (motion?.disclosure && body) {
+      motion.disclosure(details, summary, body, event);
+      return;
+    }
+    details.open = true;
+    details.classList.remove("ui-detail-closing");
+    summary?.removeAttribute("aria-expanded");
+    if (body) body.inert = false;
+  }
   projectsBody?.addEventListener("click", event => {
     const trigger = event.target.closest?.("[data-project-menu]");
     if (trigger) {
@@ -458,13 +476,17 @@ globalThis.WaffleWorkbench = (() => {
     const summary = event.target.closest?.(".project-tree > summary");
     if (!summary) return;
     const chevron = summary.querySelector(".tree-chevron")?.getBoundingClientRect();
-    const hitChevron = !!(chevron && event.detail > 0 && event.clientX >= chevron.left - 4 && event.clientX <= chevron.right + 4);
+    const coarse = event.pointerType === "touch" || matchMedia("(any-pointer:coarse)").matches;
+    const pad = coarse ? Math.max(4, (44 - (chevron?.width || 12)) / 2) : 4;
+    const hitChevron = !!(chevron && event.detail > 0 && event.clientX >= chevron.left - pad && event.clientX <= chevron.right + pad);
     if (hitChevron) return;
     const entry = summary.closest(".project-entry"), owner = entry && projectOwners.get(entry);
     if (entry?.dataset.active === "false" && owner?.id) {
       event.preventDefault();
-      if (summary.parentElement) summary.parentElement.open = true;
-      activateProjectFn?.(owner.id);
+      const details = summary.parentElement;
+      Promise.resolve(activateProjectFn?.(owner.id)).then(ok => {
+        if (ok !== false && details?.isConnected) openProjectDetails(details, summary, event);
+      }, () => {});
     }
   });
   let treeLoading, latestExplorer;
@@ -472,6 +494,7 @@ globalThis.WaffleWorkbench = (() => {
     if (dom.title && dom.title.textContent !== name) dom.title.textContent = name;
     if (dom.menuName === name) return;
     dom.menuName = name;
+    if (dom.docs) dom.docs.setAttribute("aria-label", name + " documents");
     for (const button of [dom.addBtn, dom.moreBtn]) {
       if (!button) continue;
       const add = button.dataset.projectMenu === "add";
@@ -483,17 +506,20 @@ globalThis.WaffleWorkbench = (() => {
   }
   function reconcileProjectEntries(list, select, activate) {
     if (!projectsBody || !projectEntryTemplate) return [];
+    const ownerDoc = docOf(projectsBody) || document;
+    const activeEl = ownerDoc.activeElement;
     const keep = new Set(), multi = list.length > 1, pairs = [];
-    let cursor = projectsBody.firstElementChild;
+    let cursor = projectsBody.firstElementChild, activeDom = null;
     for (const item of list) {
       keep.add(item.id);
       let dom = projectEntries.get(item.id);
       if (!dom) {
-        const root = initialProjectEntry || (projectsBody.ownerDocument || document).importNode(projectEntryTemplate, true);
+        const root = initialProjectEntry || ownerDoc.importNode(projectEntryTemplate, true);
         initialProjectEntry = null;
         dom = wrapProjectEntry(root);
         projectEntries.set(item.id, dom);
       }
+      if (item.active) activeDom = dom;
       if (dom.root === cursor) cursor = cursor.nextElementSibling;
       else projectsBody.insertBefore(dom.root, cursor);
       dom.root.dataset.projectId = item.id;
@@ -507,10 +533,16 @@ globalThis.WaffleWorkbench = (() => {
         if (item.active) { if (dom.docs.id !== "documents") dom.docs.id = "documents"; }
         else if (dom.docs.id === "documents") dom.docs.removeAttribute("id");
       }
+      if (dom.summary) {
+        const desc = multi ? (item.active ? (item.dirty ? "Active project, unsaved changes" : "Active project") : (item.dirty ? "Unsaved changes" : "")) : "";
+        if (desc) dom.summary.setAttribute("aria-description", desc);
+        else dom.summary.removeAttribute("aria-description");
+      }
       if (multi && item.dirty) {
         if (!dom.dirtyDot && dom.summary) {
-          const dot = (dom.summary.ownerDocument || document).createElement("span");
-          dot.className = "ui-dot project-dirty-dot"; dot.dataset.tone = "accent"; dot.setAttribute("aria-hidden", "true");
+          const dot = ownerDoc.createElement("span");
+          dot.className = "ui-dot project-dirty-dot"; dot.dataset.tone = "warning";
+          dot.dataset.tooltip = "Unsaved changes"; dot.setAttribute("aria-hidden", "true");
           dom.summary.append(dot); dom.dirtyDot = dot;
         }
       } else if (dom.dirtyDot) { dom.dirtyDot.remove(); dom.dirtyDot = null; }
@@ -519,14 +551,22 @@ globalThis.WaffleWorkbench = (() => {
       const onSelect = item.active ? select : docId => activate?.(item.id, docId);
       pairs.push([dom, item, onSelect]);
     }
+    let lostFocus = false;
     for (const [id, dom] of projectEntries) if (!keep.has(id)) {
+      if (activeEl && dom.root.contains(activeEl)) lostFocus = true;
+      projectOwners.delete(dom.root);
+      globalThis.WaffleProjectTree?.release?.(dom.docs);
       dom.root.remove();
       projectEntries.delete(id);
+    }
+    if (lostFocus && activeDom) {
+      const target = activeDom.docs?.querySelector('[aria-current="true"]') || activeDom.summary;
+      target?.focus?.({preventScroll:true});
     }
     return pairs;
   }
   function syncExplorer(project, id, select, revision, refs, projectsList, activate) {
-    if (!explorer && !projectsBody) return;
+    if (!projectsBody) return;
     if (activate) activateProjectFn = activate;
     const list = Array.isArray(projectsList) && projectsList.length ? projectsList :
       [{id: projectEntries.keys().next().value || "primary", project, name: project.name || "Untitled", dirty: false, active: true, currentId: id, revision, refs}];

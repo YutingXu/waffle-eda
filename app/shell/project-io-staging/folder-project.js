@@ -477,8 +477,25 @@ globalThis.WaffleFolderProject = (() => {
       }
       background?.abort(); background = null;
     }
+    let parked = false, pendingJournalConflict = null;
+    function setParked(on) {
+      const next = !!on;
+      if (parked === next) return;
+      parked = next;
+      if (parked) { cancelBackground(); return; }
+      if (pendingJournalConflict) {
+        const st = pendingJournalConflict; pendingJournalConflict = null;
+        notify("diagnostic",{message:"Saved, external conflict. The durable changes were retained for recovery."});
+        notify("journal-conflict",st);
+      } else if (changedPaths.size || overflow) {
+        const paths = [...changedPaths], all = overflow;
+        changedPaths.clear(); overflow = false;
+        synchronize(paths,all).catch(() => {});
+      }
+      schedule();
+    }
     function schedule() {
-      if (closed || paused() || !firstPresented || idle !== undefined || background || closureRequests) return;
+      if (closed || parked || paused() || !firstPresented || idle !== undefined || background || closureRequests) return;
       const next = nextDocument();
       if (!next) return;
       const run = () => {
@@ -1250,11 +1267,12 @@ globalThis.WaffleFolderProject = (() => {
       }
       overflow ||= !!m.overflow;
       if (m.status === "conflict" || m.status?.state === "conflict") {
+        if (parked) { pendingJournalConflict = m.status; return; }
         notify("diagnostic",{message:"Saved, external conflict. The durable changes were retained for recovery."});
         notify("journal-conflict",m.status);
         return;
       }
-      if (m.status === "applying" || m.status?.state === "applying" || refreshQueued) return;
+      if (parked || m.status === "applying" || m.status?.state === "applying" || refreshQueued) return;
       refreshQueued = true;
       queueMicrotask(() => {
         refreshQueued = false;
@@ -1333,7 +1351,7 @@ globalThis.WaffleFolderProject = (() => {
       offPower?.(); listeners.clear();
       await host.folderClose?.({grant});
     }
-    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,
+    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,
       importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),
       workspaceDocuments,

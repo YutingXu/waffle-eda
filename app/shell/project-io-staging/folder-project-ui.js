@@ -285,6 +285,16 @@ globalThis.WaffleFolderProjectUI = (() => {
       }
       // The native adopt moves the host to the new folder and cannot be undone, so the leave's last prompt is
       // above it; only a programmatic stop is checked across its round trip.
+      if (fromSave && H === globalThis.WaffleHost && ctx.hasOtherNativeFolder?.()) {
+        const closedOther = await ctx.closeOtherNativeFolderForSave?.();
+        if (!closedOther) {
+          outcome = "completed";
+          await session.close();
+          await H.folderClose?.({grant:folder.grant});
+          ctx.info("Saved to disk. Close the other disk project before opening this folder in this window.");
+          return true;
+        }
+      }
       if (await H.folderAdopt({grant:folder.grant,fromSave}) === false) throw Error("The folder could not be opened.");
       if (!leave.current() || current && !current()) {
         outcome = "cancelled";
@@ -299,7 +309,10 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (changes.length) session.record(changes,{atomic,restored});
       });
       subscribed = session.on((event, detail) => {
-        if (ctx.session() !== session) return;
+        if (ctx.session() !== session) {
+          if (event === "dirty" || event === "saved") ctx.syncEntryDirty?.(session);
+          return;
+        }
         if (event === "dirty" || event === "saved") ctx.dirty(session.dirty);
         if (event === "saving") ctx.saving?.(session.pendingWrites > 0);
         if (event === "write-start" || event === "write-stop") ctx.pending(event === "write-start");
@@ -444,7 +457,10 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
     confirm(detail.message, "Document changed on disk", [
       {label:"Keep My Changes", value:"keep"}, {label:"Use Disk Version", value:"disk"}, {label:"Merge", value:"merge", primary:true}
-    ]).then(choice => choice && session.resolveConflict(detail.id, choice)).then(() => ctx.dirty(session.dirty), e => ctx.info(label(e)));
+    ]).then(choice => choice && session.resolveConflict(detail.id, choice)).then(() => {
+      if (ctx.session() === session) ctx.dirty(session.dirty);
+      else ctx.syncEntryDirty?.(session);
+    }, e => ctx.info(label(e)));
   }
   function reviewJournal(folder,ctx) {
     const {grant} = folder;

@@ -413,6 +413,11 @@ globalThis.WaffleImportReports = (() => {
     files.report(messages, "Import details", extras);
     return null;
   }
+  function availableForSession(session, project, folder = null) {
+    const st = session && sessions.get(session);
+    return !!(st?.all?.length || project?.importNotes?.length || project?.documents?.some(d => d.sourceName || d.sourceRules?.length || d.notes?.length) ||
+      !st?.loadedRetained && folder?.hasImportIndexes?.());
+  }
   function available(id = host?.currentId?.()) {
     const project = host?.project?.(), doc = project?.documents.find(d => d.id === id);
     return !!(recent(id) || project?.importNotes?.length || doc?.notes?.length || doc?.sourceName || doc?.sourceRules?.length ||
@@ -502,5 +507,5 @@ globalThis.WaffleImportReports = (() => {
     h.registerAction("import-report", () => openDocument());
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({remember, show, showImport, recent, available, retained, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
+  return Object.freeze({remember, show, showImport, recent, available, availableForSession, retained, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
 })();

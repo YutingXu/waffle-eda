@@ -465,14 +465,16 @@ globalThis.WaffleContextMenu = (() => {
       b.onclick = () => {
         close();
         const run = async () => {
-          if (ctx.project) {
-            const open = ctx.host.projects ? ctx.host.projects().some(p => p.project === ctx.project) : ctx.host.project() === ctx.project;
-            if (!open) return;
-            if (ctx.host.project() !== ctx.project && !e.keepInactive) {
-              if (!ctx.projectId || !await ctx.host.activateProject?.(ctx.projectId) || ctx.host.project() !== ctx.project) return;
+          try {
+            if (ctx.project) {
+              const open = ctx.host.projects ? ctx.host.projects().some(p => p.project === ctx.project) : ctx.host.project() === ctx.project;
+              if (!open) return;
+              if (ctx.host.project() !== ctx.project && !e.keepInactive) {
+                if (!ctx.projectId || !await ctx.host.activateProject?.(ctx.projectId) || ctx.host.project() !== ctx.project) return;
+              }
             }
-          }
-          try {e.run ? e.run(ctx, e.action) : ctx.host.act(e.action);} catch (err) {ctx.host.info(err.message);}
+            await (e.run ? e.run(ctx, e.action) : ctx.host.act(e.action));
+          } catch (err) { ctx.host.info(err.message); }
         };
         const L = globalThis.WaffleLazy, modules = ctx.project && !e.run && L?.forAction(e.action, kind);
         if (modules && !L.has(modules)) L.need(modules).then(run, err => ctx.host.info(err.message));
@@ -547,7 +549,10 @@ globalThis.WaffleContextMenu = (() => {
     const doc = id && (active ? host.docById(id) : project.documents.find(d => d.id === id) || entry?.refs?.documents?.find(d => d.id === id));
     const H = globalThis.WaffleHost, starter = active && (host.projects?.()?.length || 1) <= 1 && !!host.isStarter?.();
     const grant = active ? host.folderProject?.()?.grant : host.projectEntryInfo?.(projectId)?.folderProject?.grant;
-    const onDocument = action => () => { host.selectDocument(id); host.act(action); };
+    const onDocument = action => async () => {
+      await host.selectDocument(id);
+      if (host.project() === project && host.currentId() === id) host.act(action);
+    };
     const compare = fn => () => globalThis.WaffleLazy.need("WaffleDiffView").then(fn, e => host.info(e.message));
     const reveal = revealable(host, projectId) ? [["Reveal in Finder", "reveal-project"]] : [];
     const save = [["Save Project", "save"], ["Save Project As…", "save-as"]];
@@ -624,7 +629,7 @@ globalThis.WaffleContextMenu = (() => {
     ] : [
       ...(!active ? [["Switch to Project", "activate-project", {keepInactive:true, run:() => host.activateProject?.(pid)}], SEP] : []),
       ["Validate Project", "compile"], ["Project Options…", "erc"],
-      ...(importable(host, project) ? [["Import Report", "import-report"]] : []),
+      ...(importable(host, project, pid) ? [["Import Report", "import-report"]] : []),
       ...(revealable(host, pid) ? [["Reveal in Finder", "reveal-project"]] : []),
     ];
     const list = resolve(actions, ctx);
@@ -640,16 +645,21 @@ globalThis.WaffleContextMenu = (() => {
     hang(trigger);
   }
   // An imported design keeps its import report here and in Reports, not in Properties.
-  function importable(host, target = null) {
+  function importable(host, target = null, projectId = null) {
     const R = globalThis.WaffleImportReports, project = target || host.project?.();
-    if (target && target !== host.project?.()) return !!(project?.importNotes?.length || project?.documents?.some(d => d.sourceName || d.sourceRules?.length || d.notes?.length));
+    if (target && target !== host.project?.()) {
+      const info = host.projectEntryInfo?.(projectId ?? target);
+      if (R?.availableForSession) return R.availableForSession(info?.fileSession, project, info?.folderProject);
+      return !!(project?.importNotes?.length || project?.documents?.some(d => d.sourceName || d.sourceRules?.length || d.notes?.length) || info?.folderProject?.hasImportIndexes?.());
+    }
     return R ? R.available() : !!(project?.importNotes?.length || project?.documents?.some(d => d.sourceName || d.sourceRules?.length || d.notes?.length));
   }
   function revealable(host, projectId = null) {
     const H = globalThis.WaffleHost;
     const grant = projectId && projectId !== host.activeProjectId?.()
       ? host.projectEntryInfo?.(projectId)?.folderProject?.grant : host.folderProject?.()?.grant;
-    return !!(H?.canRevealProject && H.revealProject && grant && grant === H.folderGitGrant);
+    const owns = H?.ownsFolderGrant ? H.ownsFolderGrant(grant) : grant === H?.folderGitGrant;
+    return !!(H?.canRevealProject && H.revealProject && grant && owns);
   }
 
   // ------------------------------------------------------------------ project actions
@@ -661,26 +671,56 @@ globalThis.WaffleContextMenu = (() => {
   async function closeProject(host, targetId = null) {
     const list = host.projects?.() || [];
     if (list.length <= 1 && host.isStarter?.()) return true;
-    const entry = targetId ? host.projectEntryInfo?.(targetId) : host.projectEntryInfo?.();
+    const entry = targetId != null ? host.projectEntryInfo?.(targetId) : host.projectEntryInfo?.();
+    if (targetId != null && !entry) return false;
+    let returnToId = null;
     if (entry && !entry.active) {
       if (!entry.dirty && !entry.imported) {
+        lastCtx = null;
         if (!host.closeProjectEntry?.(entry.id)) return false;
         host.info?.("Closed " + entry.name);
         return true;
       }
-      if (!await host.activateProject?.(entry.id)) return false;
+      if (!entry.imported) {
+        const S = globalThis.WaffleShell, p = document.createElement("p");
+        p.textContent = "Your changes to “" + entry.name + "” are lost if you close it without saving.";
+        const choice = S?.dialog ? await S.dialog({title:"Save changes to “" + entry.name + "” before closing?", body:[p], className:"close-project-dialog",
+          actions:[{label:"Cancel"}, {label:"Don’t Save"}, {label:"Save", primary:true}]}).done : (globalThis.confirm?.("Close " + entry.name + " without saving?") ? "Don’t Save" : null);
+        if (!choice || choice === "Cancel") return false;
+        if (choice === "Don’t Save") {
+          lastCtx = null;
+          if (!host.closeProjectEntry?.(entry.id)) return false;
+          host.info?.("Closed " + entry.name);
+          return true;
+        }
+        returnToId = host.activeProjectId?.();
+        if (!await host.activateProject?.(entry.id) || host.activeProjectId?.() !== entry.id) return false;
+        if (await host.saveProject?.() === false || host.isDirty()) return false;
+        lastCtx = null;
+        if (!host.closeProjectEntry?.(entry.id)) return false;
+        host.info?.("Closed " + entry.name);
+        if (returnToId && host.activeProjectId?.() !== returnToId) await host.activateProject?.(returnToId);
+        return true;
+      }
+      returnToId = host.activeProjectId?.();
+      if (!await host.activateProject?.(entry.id) || host.activeProjectId?.() !== entry.id) return false;
     }
     const name = host.project().name || "Untitled";
     const t = globalThis.WaffleLeaveProject.begin(host, {reason:"close", prompt});
     try {
-      if (!await t.ask()) return false;
+      if (!await t.ask()) {
+        if (returnToId && host.projects?.().some(p => p.id === returnToId)) await host.activateProject?.(returnToId);
+        return false;
+      }
       if ((host.projects?.()?.length || 1) > 1) {
         if (!await t.ready() || !t.current()) return false;
+        lastCtx = null;
         if (!host.closeProjectEntry?.(host.activeProjectId?.())) return false;
         t.commit();
         host.info?.("Closed " + name);
         return true;
       }
+      lastCtx = null;
       const empty = globalThis.Waffle.project("Untitled", globalThis.WaffleParts?.catalogue || []);
       if (!t.current() || !await host.replaceProject(empty, {copy:true, starter:true, leave:t, current:t.current, closeProject:true})) return false;
       globalThis.WaffleAutosave?.closed?.();

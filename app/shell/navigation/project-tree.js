@@ -15,11 +15,24 @@ globalThis.WaffleProjectTree = (() => {
     }
     return st;
   }
+  function release(container) {
+    const st = container && containerStates.get(container);
+    if (!st) return;
+    clearTreeExit(st);
+    for (const entry of st.documentRows.values()) { entry.row.onclick = null; entry.data = null; }
+    st.documentRows.clear(); st.expansion.clear(); st.occurrence.clear();
+    st.moreDocuments?.remove?.(); st.moreDocuments = null;
+    st.explorerState = null; st.panelState = null; st.currentRow = null; st.selectFromExplorer = null;
+    container.removeEventListener("keydown", keydown);
+    containerStates.delete(container);
+  }
   function connectionLabel(project) {
     const H = globalThis.WaffleHierarchy, view = panelStates.get(project) || null;
     const setting = view?.setting ?? H?.scopeSetting(project) ?? "global";
-    const active = globalThis.WaffleNavHost?.project?.() === project;
-    const complete = view?.complete ?? (!active || globalThis.WaffleNavHost?.folderProject?.()?.completeFor("schematic-connections") !== false);
+    const folder = globalThis.WaffleNavHost?.project?.() === project
+      ? globalThis.WaffleNavHost?.folderProject?.()
+      : globalThis.WaffleNavHost?.projectEntryInfo?.(project)?.folderProject;
+    const complete = view?.complete ?? (folder?.completeFor("schematic-connections") !== false);
     const effective = view?.effective ?? (setting === "automatic" && complete ? H.effectiveScope(project, setting) : setting);
     const value = setting !== "automatic" ? scopeName(setting) : complete ? "Automatic → " + scopeName(effective) : "Automatic";
     return globalThis.WaffleI18n?.t("project.connection_scope", {value}) || "Connections: " + value;
@@ -53,8 +66,10 @@ globalThis.WaffleProjectTree = (() => {
     const changed = structureChanged(project, revision, stamp, previous);
     const setting = H?.scopeSetting(project) || "global";
     const effective = setting !== "automatic" ? setting : changed || previous.setting !== setting ? H.effectiveScope(project, setting) : previous.effective;
-    const active = globalThis.WaffleNavHost?.project?.() === project;
-    const complete = setting !== "automatic" || !active || globalThis.WaffleNavHost?.folderProject?.()?.completeFor("schematic-connections") !== false;
+    const folder = globalThis.WaffleNavHost?.project?.() === project
+      ? globalThis.WaffleNavHost?.folderProject?.()
+      : globalThis.WaffleNavHost?.projectEntryInfo?.(project)?.folderProject;
+    const complete = setting !== "automatic" || folder?.completeFor("schematic-connections") !== false;
     const documents = refs?.documents || refs || project.documents, documentsChanged = previous?.project !== project || !Waffle.sameDocumentMetadata(documents, previous?.refs);
     st.panelState = {project, revision, stamp, store, setting, effective, complete,
       documents:changed ? Waffle.documentMetadata(project.documents) : previous.documents,
@@ -316,11 +331,11 @@ globalThis.WaffleProjectTree = (() => {
           else if (r.inst.parent && globalThis.WaffleLazy.modules().includes("WaffleConnectionPreview"))
             globalThis.WaffleLazy.need("WaffleConnectionPreview").then(setInstance, e => host.info(e.message));
         }
-        if (row.isConnected && !document.body.classList.contains("hide-left")) row.focus({preventScroll:true});
+        if (row.isConnected && row.getClientRects().length > 0) row.focus({preventScroll:true});
       };
       const pending = st.selectFromExplorer?.(r.doc.id);
       if (pending?.then) pending.then(activated, e => host.info(e.message)); else activated();
     }
   }
-  return {model, visible, direction, show, syncPanel, reviewScope, connectionLabel};
+  return {model, visible, direction, show, syncPanel, release, reviewScope, connectionLabel};
 })();

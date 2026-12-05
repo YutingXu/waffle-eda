@@ -345,6 +345,7 @@ globalThis.WaffleAutosave = (() => {
         return urgentFollowup;
       }
       clearTimeout(timer); timer = 0; firstChange = 0;
+      const startProject = host.project();
       let timing = G.WaffleDiagnostics?.performance?.begin("autosave","save"), outcome = "failed";
       const run = (async () => {
         const cost = {serialize: 0, write: 0, slice: 0, written: 0};
@@ -359,12 +360,22 @@ globalThis.WaffleAutosave = (() => {
             timing?.end("cancelled"); timing = null;
             return adopted ? adopted.flushDrafts() : G.WaffleForeignDrafts?.flush(host);
           }
+          if (host.project() !== startProject) {
+            host.markAutosavePending?.(startProject);
+            outcome = "cancelled";
+            return null;
+          }
           p = host.project(); s = slotFor(p);
           generation = G.WaffleHost?.projectGeneration;
           revision = host.revision?.() ?? null; dirty = !!host.isDirty?.(); name = String(p.name || "Untitled");
           try {
             imported = G.WaffleImportReports?.needsProjection();
             const data = imported ? await G.WaffleImportReports.snapshot(p) : p;
+            if (host.project() !== startProject) {
+              host.markAutosavePending?.(startProject);
+              outcome = "cancelled";
+              return null;
+            }
             if (imported && (host.project() !== p || (host.revision?.() ?? null) !== revision)) continue;
             parts = S ? await produceChunks(S, data, urgent || attempt >= 2, cost, s, imported && G.WaffleImportReports.storageVersion) : await produce(data, urgent || attempt >= 2, cost);
           }
@@ -432,20 +443,51 @@ globalThis.WaffleAutosave = (() => {
       if (L) await L.need(L.validatorsFor(p));
       try { return G.Waffle?.validate ? G.Waffle.validate(p) : p; } catch { throw invalid(); }
     }
+    function openSlots() {
+      const set = new Set();
+      if (slot) set.add(slot);
+      for (const s of host?.autosaveSlots?.() || []) if (s) set.add(s);
+      return set;
+    }
+    async function flushParked(p, saved, {dirty: isDirty = true, revision: rev = null, reason = "exit"} = {}) {
+      if (!p?.documents) return null;
+      const s = saved?.slot || ("doc:" + p.documents[0].id);
+      if (saved) { saved.slot = s; saved.hadPending = false; }
+      const ts = now(), cost = {serialize: 0, write: 0, slice: 0, written: 0};
+      const parts = await produce(p, true, cost);
+      const size = parts.reduce((n, x) => n + x.length, 0);
+      const kind = p.documents.length === 1 ? p.documents[0].kind : "project";
+      const meta = {id: s + "@" + ts + "-" + SESSION + "-" + ++saves, slot: s, ts, name: String(p.name || "Untitled"),
+        size, dirty: !!isDirty, reason, revision: rev, session: SESSION, kind, docs: p.documents.length,
+        items: p.documents.reduce((n, d) => n + (d.items?.length || 0), 0)};
+      const slotRec = {slot: s, name: meta.name, updated: ts, size, dirty: meta.dirty, latest: meta.id, kind};
+      await write(meta, parts, slotRec, true, cost);
+      if (saved) saved.head = {id: meta.id, slot: s, reason, created: ts, ts};
+      await refreshRecent().catch(() => {});
+      return meta;
+    }
     function park() {
-      const hadPending = !!timer;
-      clearTimeout(timer); timer = 0; firstChange = 0; chunked = null;
+      const hadPending = !!timer || !!again;
+      clearTimeout(timer); timer = 0; firstChange = 0; again = false; chunked = null;
+      const p = host?.project?.();
       const saved = {slot, anchor, head, hadPending};
+      if (hadPending && p?.documents && !host.folderProject?.() && !host.importSession?.() && !host.isStarter?.() && pref("general.autosave", true) !== false) {
+        if (!saved.slot) saved.slot = slotFor(p);
+        flushParked(p, saved, {dirty: !!host.isDirty?.(), revision: host.revision?.() ?? null, reason: "auto"}).catch(() => { saved.hadPending = true; });
+      }
       slot = anchor = head = null;
       return saved;
     }
     function resume(saved) {
-      clearTimeout(timer); timer = 0; firstChange = 0; chunked = null;
+      clearTimeout(timer); timer = 0; firstChange = 0; again = false; chunked = null;
       slot = saved?.slot ?? null; anchor = saved?.anchor ?? null; head = saved?.head ?? null;
-      touch({slot});
+      const v = touch({slot});
+      if (slot) v.last = {slot, ts: now(), dirty: !!host?.isDirty?.()};
+      else if (v.last && !openSlots().has(v.last.slot)) delete v.last;
+      writeIndex(v);
       if (saved?.hadPending && host?.isDirty?.()) schedule();
     }
-    function detach(p) { slot = "copy:" + SESSION + "-" + (++detachedCount); anchor = p.documents[0]?.id || null; head = null; }
+    function detach(p) { again = false; slot = "copy:" + SESSION + "-" + (++detachedCount); anchor = p.documents[0]?.id || null; head = null; }
     async function restore(id, {copy = false, force = false, atLaunch = false, add = false, current} = {}) {
       const timing = G.WaffleDiagnostics?.performance?.begin("project","load");
       let outcome = "failed";
@@ -454,13 +496,14 @@ globalThis.WaffleAutosave = (() => {
         if (copy) p.name = String(p.name || "Untitled") + " (recovered)";
         const open = add && host?.openProject ? host.openProject : host?.replaceProject;
         if (!open) throw Error("This editor build can't restore projects.");
+        const slotTaken = add && !copy && openSlots().has(meta.slot);
         if (atLaunch && (G.__waffleOpeningProject || host.isStarter?.() === false) ||
-            !await open(p, {copy, force, dirty: copy || meta.dirty, current})) {
+            !await open(p, {copy: copy || slotTaken, force, dirty: copy || meta.dirty, current})) {
           outcome = "cancelled";
           return false;
         }
         timing?.ready();
-        if (copy) detach(p);
+        if (copy || slotTaken) detach(p);
         else { slot = meta.slot; anchor = p.documents.some(d => "doc:" + d.id === meta.slot) ? meta.slot.slice(4) : p.documents[0]?.id || null; }
         const v = touch({slot}); v.last = {slot, ts: now(), dirty: copy || meta.dirty}; writeIndex(v);
         host.info?.((copy ? "Opened a copy of " : "Restored ") + meta.name + " from " + fmtTime(meta.ts, now()) + " (" + fmtSize(meta.size) + ")");
@@ -472,6 +515,8 @@ globalThis.WaffleAutosave = (() => {
       } finally { timing?.end(outcome); }
     }
     async function openRecent(s) {
+      const existing = host?.projectIdForAutosaveSlot?.(s);
+      if (existing) return !!await host.activateProject?.(existing);
       const rec = recentCache.find(r => r.slot === s) || (await refreshRecent()).find(r => r.slot === s);
       const list = (await allMetas()).filter(m => m.slot === s).sort((a, b) => b.ts - a.ts);
       const id = list[0]?.id || rec?.latest;
@@ -595,7 +640,12 @@ globalThis.WaffleAutosave = (() => {
       if (!lockLive && typeof G.setInterval === "function") G.setInterval(() => touch({}), BEAT)?.unref?.();
       G.addEventListener?.("pagehide", () => { const v = touch({clean: true}); if (slot) v.last = {slot, ts: now(), dirty: !!host.isDirty?.()}; writeIndex(v); });
       G.addEventListener?.("pageshow", e => { if (e.persisted) touch({clean: false}); });
-      G.document?.addEventListener?.("visibilitychange", () => { if (G.document.visibilityState !== "hidden") return; if (lockLive) touch({}); if (timer || host.importSession?.()) save("hidden", true).catch(e=>host.info?.(e.message)); });
+      G.document?.addEventListener?.("visibilitychange", () => {
+        if (G.document.visibilityState !== "hidden") return;
+        if (lockLive) touch({});
+        if (timer || host.importSession?.()) save("hidden", true).catch(e=>host.info?.(e.message));
+        host.flushParkedProjects?.("hidden");
+      });
       h.registerAction?.("recover", () => { openBrowser(); });
       h.registerAction?.("crash-diagnostics", () => { openDiagnostics(); });
       G.WaffleNavCommon?.menuItem?.("file", "save-as", "Save As…", {after: "save"});
@@ -605,11 +655,11 @@ globalThis.WaffleAutosave = (() => {
       later(() => boot().catch(e => host.info?.("Recovery storage: " + e.message)));
     }
     const self = {
-      retain, decide, decideRestart, plan, fmtSize, fmtTime, schedule, flush, closed, save, park, resume, detach, attach, boot, launchHome, restore, openRecent, openRecovery, openBrowser, dismiss,
+      retain, decide, decideRestart, plan, fmtSize, fmtTime, schedule, flush, flushParked, closed, save, park, resume, detach, attach, boot, launchHome, restore, openRecent, openRecovery, openBrowser, dismiss,
       // Stable API: one snapshot's metadata and project text, whatever the storage layout (chunks
       // shared between snapshots, numbered parts, or localStorage). Rejects when it is gone.
       read: id => readData(id).then(({meta, json}) => ({meta, text: json})),
-      foreignHeads, list: allMetas, remove: removeIds, recent: () => recentCache.filter(r => r.slot !== slot), refreshRecent, stats: () => ({...stats, backend, pending: !!timer}),
+      foreignHeads, list: allMetas, remove: removeIds, recent: () => { const open = openSlots(); return recentCache.filter(r => !open.has(r.slot)); }, refreshRecent, stats: () => ({...stats, backend, pending: !!timer}),
       slot: () => slot, session: SESSION, backend: () => backend, describe: m => [fmtTime(m.ts, now()), fmtSize(m.size), (m.items || 0).toLocaleString() + " objects",
         REASONS[m.reason] || m.label || m.reason, m.dirty ? "unsaved changes" : "saved"].join(" · "), fmtTimeNow: ts => fmtTime(ts, now())};
     return self;

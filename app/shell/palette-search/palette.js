@@ -1547,7 +1547,13 @@ globalThis.WafflePalette = (() => {
   }
   function attach(h) {
     host = h; legacyDirty = true;
-    host.on("document",() => {commandCache = null; legacyDirty = true; indexChanges++; stopIndex(); if (dialog?.open) close(false);});
+    const resetIndex = detail => {
+      commandCache = null; legacyDirty = true; indexChanges++; stopIndex();
+      if (dialog?.open) close(false);
+      if (detail && !detail.sameProject) { IX = null; indexedAt = -1; }
+    };
+    host.on("document", () => resetIndex());
+    host.on("replace", detail => resetIndex(detail || {switched: true}));
     host.on("change",detail => {
       if (detail?.source === "pours") return;
       indexChanges++; legacyDirty = true; stopIndex(); requestIndex();

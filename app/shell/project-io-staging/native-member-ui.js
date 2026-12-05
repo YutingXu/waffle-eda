@@ -238,7 +238,19 @@ globalThis.WaffleNativeMemberUI = (() => {
     }
   }
   async function focusMember(path,host) {
-    const session = host.folderProject(), selected = session?.memberAtPath(path);
+    let session = host.folderProject(), selected = session?.memberAtPath(path);
+    if (!selected && host.projects) {
+      for (const p of host.projects()) {
+        if (p.active) continue;
+        const info = host.projectEntryInfo?.(p.id);
+        if (info?.folderProject?.memberAtPath?.(path)) {
+          if (!await host.activateProject?.(p.id)) return false;
+          session = host.folderProject();
+          selected = session?.memberAtPath(path);
+          break;
+        }
+      }
+    }
     if (!selected) return false;
     if (selected.kind !== "library") { await host.selectDocument(selected.id); return true; }
     const component = await session.ensureDocument(selected.id);

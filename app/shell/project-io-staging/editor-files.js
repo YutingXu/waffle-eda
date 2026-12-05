@@ -99,8 +99,9 @@ globalThis.WaffleEditorFiles = (() => {
       for (const doc of project.documents) globalThis.WafflePrefs?.sheetDefaults?.(doc);
       // The fab preset loads inside the leave, so the old project is left only once the new one is ready to show.
       let rules;
-      if (!await before(async () => { rules = await fab(project); })) return;
-      show(project,project.documents[0].id);
+      const done = await before(async () => { rules = await fab(project); }, project);
+      if (!done) return;
+      if (done !== "shown") show(project,project.documents[0].id);
       info(rules ? "Project created with " + rules + " rules" : "Project created");
     });
   }
@@ -223,7 +224,8 @@ globalThis.WaffleEditorFiles = (() => {
     const state = importState(anchor,host,{id:stored.id,sourceKey:stored.sourceKey,nativeKey:stored.nativeKey,inputs:stored.inputs,
       name:model.name,translator:format.id,formatLabel:format.label,canExport:format.export === true,
       sourceLabel:stored.sourceLabel,sourceFile,sourceFiles,entry,restored:true});
-    const opened = await host.replaceProject(model,{dirty:true,importFileSession:anchor});
+    const open = host.openProject ? host.openProject : host.replaceProject;
+    const opened = await open(model,{dirty:true,importFileSession:anchor});
     if (opened && state.current()) native()?.bindRestoredImportSave?.({id:state.id,sourceKey:state.sourceKey,format:state.translator});
     return opened;
   }

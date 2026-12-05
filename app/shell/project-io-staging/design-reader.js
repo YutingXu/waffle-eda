@@ -250,12 +250,12 @@ globalThis.WaffleDesignReader = (() => {
       work.check();
       options.beforeCommit?.();
       bar?.stage?.(.97, 1, 0, "Opening the project…");
-      if (replacing && !adding) H?.clearProjectPath?.();
+      if (replacing && !adding && !host.hasOtherNativeBindings?.()) H?.clearProjectPath?.();
       adopt(plan,imported);
       t?.commit();
       let entry;
       try {
-        if (replacing && !host.projects?.().some(p => !p.active && p.refs)) H?.acceptHistorySource?.(read.files);
+        if (replacing && !host.hasNativeFolder?.() && !host.hasOtherNativeBindings?.()) H?.acceptHistorySource?.(read.files);
         if (imported) activateImported(imported,host);
         entry = imported?.imported.entry || reports.remember(host.fileSession(), read, ids.length ? ids : [host.currentId()], names);
         if (!replacing) host.folderProject?.()?.markSidecarsDirty();

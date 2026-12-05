@@ -246,8 +246,19 @@ globalThis.WaffleUndoStore = (() => {
     warm = false;
     if (warming || typeof setTimeout !== "function") return;
     // Only while there is a shadow left to hash (a reset or an unloaded project stops it).
-    const I = G.WaffleIdle, step = d => { warming = 0; if (root && !warm && !prime(d)) warmLater(); };
+    const I = G.WaffleIdle, step = d => { warming = 0; warmIdle = false; if (root && !warm && !prime(d)) warmLater(); };
+    warmIdle = !!I;
     warming = I ? I.idle(step, {timeout: 4000}) : setTimeout(() => step({timeRemaining: () => 8}), 50);
+  }
+  let warmIdle = false, touchIdle = 0;
+  function cancelTimers() {
+    G.clearTimeout?.(timer); timer = 0;
+    if (touchIdle) { G.WaffleIdle?.cancel?.(touchIdle); touchIdle = 0; }
+    if (warming) {
+      if (warmIdle) G.WaffleIdle?.cancel?.(warming);
+      else G.clearTimeout?.(warming);
+      warming = 0; warmIdle = false;
+    }
   }
   function checkHash(state) {
     if (!warm || state?.hash == null || !root || state.diskEpoch !== diskEpoch) return;
@@ -795,11 +806,11 @@ globalThis.WaffleUndoStore = (() => {
     settled = false;
     gen++;
     if (timer || typeof setTimeout !== "function") return;
-    const run = () => { timer = 0; if (later) { later = false; dirty = true; } if (dirty || scope) sync(); };
+    const run = () => { G.clearTimeout?.(timer); timer = 0; if (touchIdle) { G.WaffleIdle?.cancel?.(touchIdle); touchIdle = 0; } if (later) { later = false; dirty = true; } if (dirty || scope) sync(); };
     // When idle (idle.js: requestIdleCallback, or in WebKit after input and frames have stopped), at most 400 ms later.
     const I = G.WaffleIdle;
     if (!I) { timer = setTimeout(run, 30); return; }
-    const id = I.idle(run, {timeout: 400}); timer = setTimeout(() => { I.cancel(id); run(); }, 400);
+    touchIdle = I.idle(run, {timeout: 400}); timer = setTimeout(() => { if (touchIdle) { I.cancel(touchIdle); touchIdle = 0; } run(); }, 400);
   }
   // A visible PCB commit uses its exact journal for the next paint.
   function record(project, hint) {
@@ -1770,8 +1781,9 @@ globalThis.WaffleUndoStore = (() => {
       && !c.added?.length && !c.removed?.length && (c.modified || []).every(same));
   }
   function park(p) {
+    if (later) { later = false; dirty = true; }
     if (p && (root?.ref === p || pending === p)) sync(p);
-    G.clearTimeout?.(timer); timer = 0; later = false; warming = 0;
+    cancelTimers(); later = false;
     const saved = {
       root, log, base, logBytes, shadowBytes, dirty, settled, pending,
       branches: branches.slice(), liveAct, liveFrom, H, F, liveState,
@@ -1785,7 +1797,7 @@ globalThis.WaffleUndoStore = (() => {
     return saved;
   }
   function resume(saved, verifiedProject = null) {
-    G.clearTimeout?.(timer); timer = 0; later = false; warming = 0;
+    cancelTimers(); later = false;
     if (!saved) {
       root = null; log = []; base = 0; logBytes = shadowBytes = 0;
       dirty = settled = false; scope = only = null; warm = false;
@@ -1816,6 +1828,6 @@ globalThis.WaffleUndoStore = (() => {
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
-    reset(verifiedProject = null) { root = null; log = []; base = 0; logBytes = shadowBytes = 0; dirty = settled = later = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; G.clearTimeout?.(timer); timer = 0; branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
+    reset(verifiedProject = null) { root = null; log = []; base = 0; logBytes = shadowBytes = 0; dirty = settled = later = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
     limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})});
 })();

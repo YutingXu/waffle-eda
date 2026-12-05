@@ -2,12 +2,15 @@
 // Multi-project support in one window (issue #239):
 //  1. New Project, Start Page templates, Try the Demo and Open here add projects to the same window
 //     without prompting to close or save the open project.
-//  2. The Projects panel lists every open project with independent trees, dirty indicators, roving
-//     keyboard focus, chevron collapse without switching, and + / ⋯ / context menus on inactive projects.
-//  3. Switching projects isolates document tabs, undo/redo history, dirty state, and selection.
-//  4. Closing a clean inactive project closes it without interrupting the active project; closing a
-//     dirty project prompts once and switches to a remaining project; closing the last project returns
-//     to the empty starter and Start Page.
+//  2. The Projects panel lists every open project with independent trees, warning dirty indicators,
+//     per-project tree labels, roving keyboard navigation (ArrowLeft/ArrowRight collapse/expand
+//     without activating), focus-projects, chevron collapse, and + / ⋯ / context menus on inactive projects.
+//  3. Switching projects isolates document tabs (including hidden tabs across shared doc IDs),
+//     undo/redo history, dirty state, selection, split view pane order, and Quick Open search index.
+//  4. Parked foreign imports retain their draft/session across switches and are not offered as crashed drafts.
+//  5. Closing a clean or dirty inactive project via Don't Save keeps the active project; Cancel leaves
+//     everything untouched; stale IDs fail safely; closing Project 1 of 2 releases it for GC; closing
+//     the last project returns to the empty starter and Start Page.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), {pathToFileURL} = require("node:url");
 const url = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const kicad = fs.readFileSync(path.join(__dirname, "../fixtures/import/demo.kicad_pcb"), "utf8");
@@ -23,10 +26,13 @@ module.exports = async function multiProject(browser) {
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.projects().map(p => [p.name, p.active, p.dirty])),
       [["Sensor interface", true, false]]);
 
-    // Edit Sensor interface so it is dirty and has undo history.
+    // Edit Sensor interface so it is dirty and has undo history, and select an item on its board.
     await page.evaluate(() => {
+      const part = WaffleNavHost.doc().items.find(i => i.kind === "part");
+      if (part) WaffleNavHost.select([part.id], part.id);
       WaffleNavHost.edit(() => { WaffleNavHost.doc().name = "Sensor board rev B"; }, "Rename board");
     });
+    const sensorSel = await page.evaluate(() => WaffleNavHost.selection());
     assert.equal(await page.evaluate(() => WaffleNavHost.isDirty()), true);
 
     // 2. File -> New Project must NOT prompt to save/close Sensor interface.
@@ -41,10 +47,38 @@ module.exports = async function multiProject(browser) {
       [["Sensor interface", false, true], ["Power supply", true, true]],
       "both Sensor interface (dirty, inactive) and Power supply (active) are open");
     assert.equal(await page.locator(".panel-projects .project-entry").count(), 2);
-    assert.equal(await page.locator('.project-entry[data-active="false"] .project-dirty-dot').count(), 1,
-      "dirty inactive project shows its unsaved dot in multi-project view");
+    assert.equal(await page.locator('.project-entry[data-active="false"] .project-dirty-dot[data-tone="warning"]').count(), 1,
+      "dirty inactive project shows its warning unsaved dot in multi-project view");
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".project-documents")].map(el => el.getAttribute("aria-label"))),
+      ["Sensor interface documents", "Power supply documents"],
+      "each project tree has a distinct accessible name");
 
-    // 3. Start Page template and Try the Demo must NOT prompt to close open projects.
+    // Stale ID safety: unknown target ID must not fall back to active project.
+    assert.deepEqual(await page.evaluate(() => ({
+      closed: WaffleNavHost.closeProjectEntry("nonexistent-project-id"),
+      info: WaffleNavHost.projectEntryInfo("nonexistent-project-id"),
+      count: WaffleNavHost.projects().length
+    })), {closed: false, info: null, count: 2}, "unknown project ID fails safely without closing active project");
+
+    // 3. Keyboard nav: ArrowLeft/ArrowRight on an inactive project's <summary> collapses/expands WITHOUT activating.
+    const sensorSummary = page.locator(".project-entry").first().locator(".project-tree > summary");
+    await sensorSummary.focus();
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await page.locator(".project-entry").first().locator(".project-tree").evaluate(d => d.open), false,
+      "ArrowLeft collapses inactive project tree");
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Power supply",
+      "ArrowLeft on inactive summary does not switch active project");
+    // focus-projects while Project 1 is collapsed must focus a reachable item in active Project 2.
+    await page.evaluate(async () => { await WaffleLazy.need("WaffleVSKeys"); document.body.focus(); WaffleNavHost.act("focus-projects"); });
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest('.project-entry[data-active="true"]')), true,
+      "focus-projects focuses active project even when inactive Project 1 is collapsed");
+    await sensorSummary.focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.locator(".project-entry").first().locator(".project-tree").evaluate(d => d.open), true,
+      "ArrowRight expands inactive project tree without activating");
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Power supply");
+
+    // 4. Start Page template and Try the Demo must NOT prompt to close open projects.
     await page.evaluate(() => WaffleNavHost.act("start-page"));
     const home = page.locator("dialog.sp-dialog[open]");
     await home.waitFor();
@@ -58,20 +92,25 @@ module.exports = async function multiProject(browser) {
     await home.waitFor({state: "hidden"});
     assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 4, "Try the Demo adds a fourth project");
 
-    // 4. Edit Power supply and verify isolated undo/redo across project switches.
+    // 5. Hidden-tab isolation across projects sharing identical document IDs (two Demos):
+    // Close Schematic tab in Demo #2, switch to Demo #1, verify Schematic tab is NOT hidden in Demo #1.
+    const demo2SchId = await page.evaluate(() => WaffleNavHost.project().documents.find(d => d.kind === "schematic")?.id);
+    assert.ok(demo2SchId);
+    await page.evaluate(id => WaffleVSKeys.hide([id]), demo2SchId);
+    assert.equal(await page.evaluate(id => document.querySelector(`#document-tabs [data-tab="${id}"]`)?.hidden, demo2SchId), true);
+
+    // 6. Chevron collapse vs title click, isolated undo/redo, selection, and split view preservation.
     const powerEntry = page.locator(".project-entry").filter({hasText: "Power supply"});
-    // Clicking chevron on an inactive project collapses it WITHOUT switching active project.
     await powerEntry.locator(".project-tree > summary").scrollIntoViewIfNeeded();
     const chevBox = await powerEntry.locator(".project-tree > summary .tree-chevron").boundingBox();
     await page.mouse.click(chevBox.x + chevBox.width / 2, chevBox.y + chevBox.height / 2);
     await page.waitForFunction(() => !document.querySelectorAll(".project-entry")[1]?.querySelector(".project-tree")?.open);
-    assert.equal(await powerEntry.locator(".project-tree").evaluate(d => d.open), false);
     assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Sensor interface", "chevron collapse does not switch active project");
-    // Clicking the inactive project title row activates it and opens its tree.
+
     const titleBox = await powerEntry.locator(".project-tree > summary .tree-label").boundingBox();
     await page.mouse.click(titleBox.x + titleBox.width / 2, titleBox.y + titleBox.height / 2);
     await page.waitForFunction(() => WaffleNavHost.project().name === "Power supply");
-    assert.equal(await powerEntry.locator(".project-tree").evaluate(d => d.open), true);
+    await page.waitForFunction(() => !!document.querySelectorAll(".project-entry")[1]?.querySelector(".project-tree")?.open);
 
     await page.evaluate(() => {
       WaffleNavHost.edit(() => { WaffleNavHost.doc().name = "Power sheet 1"; }, "Rename power sheet");
@@ -83,14 +122,30 @@ module.exports = async function multiProject(browser) {
     await sensorEntry.locator(".project-documents .doc-row", {hasText: "Sensor board rev B"}).click();
     await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface" && WaffleNavHost.doc().name === "Sensor board rev B");
     assert.equal(await page.evaluate(() => WaffleNavHost.isDirty()), true, "Sensor interface preserved its dirty state");
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), sensorSel, "Sensor interface preserved its selection");
+    // Verify Demo #1's schematic tab is visible (not leaked from Demo #2's closed tab).
+    await page.waitForFunction(id => !document.querySelector(`#document-tabs [data-tab="${id}"]`)?.hidden, demo2SchId);
 
-    // Undo in Sensor interface reverts ONLY Sensor interface's rename.
+    // Open split view in Sensor interface (panes[0]=board, panes[1]=schematic, focus panes[1]), switch away & back.
+    await page.evaluate(async schId => {
+      await WaffleNavHost.openSplit("right", schId, {focus: true});
+    }, demo2SchId);
+    const splitBefore = await page.evaluate(() => WaffleNavHost.panes().map(p => [p.docId, p.active]));
+    assert.equal(splitBefore.length, 2);
+    assert.equal(splitBefore[1][1], true, "second pane is active before switch");
+
+    // Undo in Sensor interface reverts ONLY Sensor interface's rename (switch to board pane first).
+    await page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.kind === "pcb").id));
     await page.evaluate(() => WaffleNavHost.historyGo(-1));
     assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Sensor board", "Sensor interface undo works after switching back");
     await page.evaluate(() => WaffleNavHost.historyGo(1));
     assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Sensor board rev B", "Sensor interface redo works");
 
-    // Switch back to Power supply and verify its edit & undo stack are completely intact.
+    // Re-focus pane[1] before switching to Power supply.
+    await page.evaluate(() => { const p = WaffleNavHost.panes()[1]; if (p) WaffleNavHost.activatePane(p); });
+    const splitBeforeSwitch = await page.evaluate(() => WaffleNavHost.panes().map(p => [p.docId, p.active]));
+
+    // Switch back to Power supply and verify its edit, undo stack, and Quick Open index refresh.
     await page.evaluate(() => WaffleNavHost.act("next-project"));
     await page.waitForFunction(() => WaffleNavHost.project().name === "Power supply");
     assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Power sheet 1", "Power supply kept its edit untouched");
@@ -99,7 +154,14 @@ module.exports = async function multiProject(browser) {
     await page.evaluate(() => WaffleNavHost.historyGo(1));
     assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Power sheet 1");
 
-    // 5. Inactive project + menu works directly on that inactive project.
+    // Switch back to Sensor interface and verify split pane order + active pane did not swap.
+    await page.evaluate(() => WaffleNavHost.act("prev-project"));
+    await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface");
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.panes().map(p => [p.docId, p.active])), splitBeforeSwitch,
+      "split view preserves pane order and active pane across project switches");
+    await page.evaluate(() => WaffleNavHost.act("split-close"));
+
+    // 7. Inactive project + menu works directly on that inactive project.
     const secondDemoEntry = page.locator(".project-entry").nth(3);
     await secondDemoEntry.locator('[data-project-menu="add"]').click();
     const menu = page.locator(".nav-menu-portal > .nav-menu[role=menu]:not([inert])");
@@ -112,51 +174,108 @@ module.exports = async function multiProject(browser) {
     assert.equal(await page.evaluate(() => WaffleNavHost.projects().findIndex(p => p.active)), 3,
       "adding a document via an inactive project's + menu activates and modifies that project");
 
-    // 6. Quick Open lists other open projects in this window.
+    // 8. Quick Open refreshes index on project switch and lists other open projects in this window.
     await page.evaluate(() => WaffleNavCommon.openPalette("files"));
     const palette = page.locator("dialog#palette[open]");
     await palette.waitFor();
     await palette.locator("input").fill("Power supply");
     await palette.getByRole("option", {name: /Power supply/}).first().click();
     await page.waitForFunction(() => WaffleNavHost.project().name === "Power supply");
+    // Open Quick Open again on Power supply and verify Power supply's own document ("Power sheet 1") is indexed.
+    await page.evaluate(() => WaffleNavCommon.openPalette("files"));
+    await palette.waitFor();
+    await palette.locator("input").fill("Power sheet 1");
+    await palette.getByRole("option", {name: /Power sheet 1/}).first().waitFor();
+    await page.keyboard.press("Escape");
+    await palette.waitFor({state: "hidden"});
 
-    // 7. File -> Open ("Open here") adds a foreign project alongside without replacing.
+    // 9. File -> Open ("Open here") adds a foreign project alongside; parking it preserves its draft & hides it from available().
     await page.evaluate(text => { globalThis.__openKicad = WaffleNavHost.openFiles([new File([text], "AddedBoard.kicad_pcb")]); }, kicad);
     await page.getByRole("button", {name: "Open here", exact: true}).click();
     assert.equal(await page.evaluate(() => __openKicad), true);
     assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "AddedBoard");
     assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 5);
+    const addedImportId = await page.evaluate(() => WaffleNavHost.importSession()?.id);
+    assert.ok(addedImportId, "AddedBoard has an active foreign import session");
 
-    // Close AddedBoard (Discard foreign draft) -> switches to adjacent open project, NOT Start Page.
+    // Switch away to Power supply and verify AddedBoard's draft is NOT exposed in available(), while anyNeedsReview() stays true.
+    await page.evaluate(() => WaffleNavHost.activateProject(WaffleNavHost.projects().find(p => p.name === "Power supply").id));
+    await page.waitForFunction(() => WaffleNavHost.project().name === "Power supply");
+    const parkedImportState = await page.evaluate(async id => ({
+      inAvailable: (await WaffleForeignDrafts.available(WaffleNavHost)).some(r => r.writer === id),
+      anyNeedsReview: WaffleForeignDrafts.anyNeedsReview(WaffleNavHost)
+    }), addedImportId);
+    assert.deepEqual(parkedImportState, {inAvailable: false, anyNeedsReview: true},
+      "parked foreign import is not offered as crashed draft and still requires review");
+
+    // Switch back to AddedBoard and close it with Discard -> returns to adjacent open project, NOT Start Page.
+    await page.evaluate(() => WaffleNavHost.activateProject(WaffleNavHost.projects().find(p => p.name === "AddedBoard").id));
+    await page.waitForFunction(() => WaffleNavHost.project().name === "AddedBoard" && WaffleNavHost.importSession()?.id);
     await page.evaluate(() => { WaffleNavHost.act("close-project"); });
     await page.locator("dialog.foreign-import-close [data-choice=discard]").click();
     await page.waitForFunction(() => WaffleNavHost.projects().length === 4);
     assert.equal(await page.evaluate(() => WaffleStartPage.isOpen()), false, "closing one of several projects does not open Start Page");
 
-    // 8. Closing a clean inactive project via context menu closes it immediately without switching active project.
-    await page.evaluate(async () => {
-      // Mark template project clean so we can test clean background close.
-      const tpl = WaffleNavHost.projects().find(p => !p.active && p.project.name !== "Power supply" && p.project.name !== "Sensor interface");
-      if (tpl) {
-        const prev = WaffleNavHost.activeProjectId();
-        await WaffleNavHost.activateProject(tpl.id);
-        await WaffleNavHost.replaceProject(WaffleNavHost.project(), {force: true, dirty: false});
-        await WaffleNavHost.activateProject(prev);
-      }
-    });
-    const activeBefore = await page.evaluate(() => WaffleNavHost.activeProjectId());
-    const cleanInactive = await page.evaluate(() => WaffleNavHost.projects().find(p => !p.active && !p.dirty)?.id);
-    assert.ok(cleanInactive, "found a clean inactive project");
-    await page.locator(`.project-entry[data-project-id="${cleanInactive}"] .project-tree > summary`).click({button: "right"});
+    // 10. Closing a dirty inactive project: Cancel keeps active project untouched; Don't Save closes in background.
+    const dirtyInactive = await page.evaluate(() => WaffleNavHost.projects().find(p => !p.active && p.dirty && p.name === "Power supply")?.id
+      || WaffleNavHost.projects().find(p => !p.active && p.dirty)?.id);
+    assert.ok(dirtyInactive, "found a dirty inactive project");
+    const activeBeforeDirtyClose = await page.evaluate(() => WaffleNavHost.activeProjectId());
+    await page.locator(`.project-entry[data-project-id="${dirtyInactive}"] .project-tree > summary`).click({button: "right"});
     await menu.waitFor();
-    assert.ok(await menu.getByRole("menuitem", {name: "Switch to Project", exact: true}).isVisible(), "inactive project context menu offers Switch to Project");
     await menu.getByRole("menuitem", {name: "Close Project", exact: true}).click();
-    await page.waitForFunction(id => !WaffleNavHost.projects().some(p => p.id === id), cleanInactive);
-    assert.equal(await page.evaluate(() => WaffleNavHost.activeProjectId()), activeBefore, "closing a clean inactive project keeps the active project");
+    const closeAsk = page.locator("dialog.close-project-dialog[open]");
+    await closeAsk.waitFor();
+    await closeAsk.getByRole("button", {name: "Cancel", exact: true}).click();
+    await closeAsk.waitFor({state: "hidden"});
+    assert.equal(await page.evaluate(() => WaffleNavHost.activeProjectId()), activeBeforeDirtyClose,
+      "cancelling close of dirty inactive project keeps active project");
+    assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 4);
+
+    await page.locator(`.project-entry[data-project-id="${dirtyInactive}"] .project-tree > summary`).click({button: "right"});
+    await menu.waitFor();
+    await menu.getByRole("menuitem", {name: "Close Project", exact: true}).click();
+    await closeAsk.waitFor();
+    await closeAsk.getByRole("button", {name: "Don’t Save", exact: true}).click();
+    await page.waitForFunction(id => !WaffleNavHost.projects().some(p => p.id === id), dirtyInactive);
+    assert.equal(await page.evaluate(() => WaffleNavHost.activeProjectId()), activeBeforeDirtyClose,
+      "Don't Save on dirty inactive project closes it without switching active project");
     assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 3);
 
-    // 9. Closing remaining projects one by one; closing the LAST project returns to empty starter + Start Page.
-    for (let left = 3; left >= 1; left--) {
+    // 11. Closing Project 1 (which owned the initial static .project-entry DOM) releases it for GC!
+    const firstId = await page.evaluate(() => {
+      const p1 = WaffleNavHost.projects()[0];
+      globalThis.__p1Ref = new WeakRef(p1.project);
+      return p1.id;
+    });
+    // Ensure Project 1 is inactive before closing, or close it directly if active.
+    if (await page.evaluate(id => WaffleNavHost.activeProjectId() === id, firstId)) {
+      await page.evaluate(() => WaffleNavHost.act("next-project"));
+      await page.waitForFunction(id => WaffleNavHost.activeProjectId() !== id, firstId);
+    }
+    const p1Dirty = await page.evaluate(id => WaffleNavHost.projectEntryInfo(id).dirty, firstId);
+    await page.locator(`.project-entry[data-project-id="${firstId}"] .project-tree > summary`).click({button: "right"});
+    await menu.waitFor();
+    await menu.getByRole("menuitem", {name: "Close Project", exact: true}).click();
+    if (p1Dirty) {
+      await closeAsk.waitFor();
+      await closeAsk.getByRole("button", {name: "Don’t Save", exact: true}).click();
+    }
+    await page.waitForFunction(id => !WaffleNavHost.projects().some(p => p.id === id), firstId);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("HeapProfiler.enable");
+    let collected = false;
+    for (let i = 0; i < 8 && !collected; i++) {
+      await cdp.send("HeapProfiler.collectGarbage");
+      collected = await page.evaluate(() => globalThis.__p1Ref.deref() === undefined);
+      if (!collected) await page.waitForTimeout(500);
+    }
+    await cdp.detach();
+    assert.equal(collected, true, "closing Project 1 in a multi-project window releases its project object for GC");
+
+    // 12. Closing remaining projects one by one; closing the LAST project returns to empty starter + Start Page.
+    const remaining = await page.evaluate(() => WaffleNavHost.projects().length);
+    for (let left = remaining; left >= 1; left--) {
       const dirty = await page.evaluate(() => WaffleNavHost.isDirty());
       await page.evaluate(() => { WaffleNavHost.act("close-project"); });
       if (dirty) {
@@ -173,7 +292,7 @@ module.exports = async function multiProject(browser) {
     }
 
     assert.deepEqual(errors, []);
-    console.log("PASS multi-project window: New Project, templates, Demo, Open here, isolated undo/dirty/tabs, inactive menus, Quick Open, and closing");
+    console.log("PASS multi-project window: New Project, templates, Demo, Open here, keyboard nav, split preservation, foreign import parking, Quick Open, dirty/clean inactive close, GC release, and closing last");
   } finally { await page.close(); }
 };
 

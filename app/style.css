@@ -230,7 +230,7 @@ h1,h2,h3,h4,p {margin:0}
   --project-title-gutter:calc((var(--project-action-size) - var(--chrome-row-height)) / 2);
   padding-block-start:var(--project-title-gutter)
 }
-.project-entry + .project-entry {margin-block-start:var(--s-4);padding-block-start:calc(var(--project-title-gutter) + var(--s-4));border-top:1px solid var(--divider)}
+.project-entry + .project-entry {margin-block-start:var(--s-4);padding-block-start:calc(var(--project-title-gutter) + var(--s-4));border-block-start:1px solid var(--divider)}
 .project-actions {
   position:absolute;inset-block-start:0;inset-inline-end:calc(var(--s-6) + var(--s-4));
   block-size:var(--project-action-size);display:flex;align-items:center;gap:var(--s-2)
@@ -250,7 +250,7 @@ h1,h2,h3,h4,p {margin:0}
 .project-tree > summary .tree-icon {color:var(--accent-text)}
 .project-entry[data-active=false] > .project-tree > summary {font-weight:var(--fw-medium);color:var(--muted)}
 .project-entry[data-active=false] > .project-tree > summary .tree-icon {color:var(--muted)}
-.project-entry .project-dirty-dot {grid-column:4;margin-inline-end:var(--s-4)}
+.project-entry .project-dirty-dot {grid-column:4}
 .tree-folder > summary .tree-icon {color:var(--icon-folder)}
 .doc-row[data-kind=pcb] .tree-icon {color:var(--icon-pcb)}
 .project-tree .tree-chevron,.doc-row .tree-chevron {width:var(--s-12);height:var(--s-12);color:var(--muted);transition:transform calc(var(--motion-base) * var(--motion-move)) var(--ease-decelerate)}

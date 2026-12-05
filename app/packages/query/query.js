@@ -1010,6 +1010,13 @@ globalThis.WaffleQuery = (() => {
       }, 300);
     });
     host.on("document", () => {stopApply();if(ui)ui.published=null;if(ui && panel && !panel.hidden){ui.fillWhich();validate();}});
+    host.on("replace", detail => {
+      if (detail?.sameProject) return;
+      stopApply(); clearTimeout(rerun);
+      if (applied) clear(true);
+      if (ui) ui.published = null;
+      if (ui && panel && !panel.hidden) { ui.fillWhich(); validate(); }
+    });
   }
   if (typeof document !== "undefined") globalThis.WaffleNavCommon?.ready(attach);
 
