@@ -77,7 +77,8 @@ function run(n, steps, seed, label, {inPlace = false} = {}) {
     if (r() < .08) take();
     check(label + ", step " + k);
   }
-  assert.ok(reads > steps * .5, label + ": most moments are read (" + reads + " of " + steps + ", " + unknown + " unknown)");
+  // (no steps are dropped here and the branches stay within the eight kept: every moment is held)
+  assert.equal(unknown, 0, label + ": every moment is read");
   console.log("ok - " + label + ": " + checked + " checks against snapshots, " + unknown + " moments no longer held");
   U.reset();
 }
@@ -99,6 +100,20 @@ run(1200, 200, 9, "thousands of objects");
   for (let k = 0; k < 20; k++) { const before = U.mark(p); p.documents[0].items[0].note = big + k; U.checkpoint(history, future, before, "big"); U.record(p, {doc: p.documents[0], items: [p.documents[0].items[0]]}); }
   assert.ok(history.length < 20, "the budget dropped steps");
   assert.equal(U.savedChanges(m2), null, "a moment whose steps were dropped is unknown");
+  // A moment is read exactly while the history still reaches it, also when the steps dropped end where
+  // it is (each step here is large enough that the budget drops one at a time).
+  const marks = [], half = "y".repeat(300000);
+  let heldAt = 0;
+  for (let k = 0; k < 24; k++) {
+    const before = U.mark(p); p.documents[0].items[1].note = half + k; U.checkpoint(history, future, before, "note"); U.record(p, {doc: p.documents[0], items: [p.documents[0].items[1]]});
+    marks.push({mark: U.savedMark(p), docs: snapshot(p)});
+    for (const m of marks) {
+      const held = m.mark.pos >= history[0].pos, changed = U.savedChanges(m.mark);
+      assert.equal(changed !== null, held, "a moment is read while the history reaches it (" + m.mark.pos + ", oldest " + history[0].pos + ")");
+      if (held && m.mark.pos === history[0].pos) { heldAt++; assert.equal(json(U.savedView(m.mark).doc("b")), m.docs.get("b")); }
+    }
+  }
+  assert.ok(heldAt > 4, "moments where the dropped steps end are tested (" + heldAt + ")");
   // A moment after the dropped steps is still read.
   const m3 = U.savedMark(p), before = U.mark(p);
   p.documents[1].name = "Renamed"; U.checkpoint(history, future, before, "rename"); U.record(p, {doc: p.documents[1], fields: ["name"]});

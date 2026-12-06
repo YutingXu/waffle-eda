@@ -95,7 +95,7 @@ globalThis.WaffleSaveCache = (() => {
     const journal = () => G.WaffleUndoStore?.documentVersions ? G.WaffleUndoStore : null;
     const sameVersion = (a, b) => !!a && !!b && a.floor === b.floor && a.items === b.items;
     const largeEntries = new Set();
-    const stats = {passes: 0, nodes: 0, made: 0, reused: 0, shared: 0, ms: 0};
+    const stats = {passes: 0, nodes: 0, made: 0, reused: 0, shared: 0, relaid: 0, ms: 0};
     const perf = () => G.performance?.now?.() ?? Date.now();
 
     // ---- serialisation -------------------------------------------------------------------
@@ -142,7 +142,8 @@ globalThis.WaffleSaveCache = (() => {
     }
     // An entry's canonical text: kept, or laid out again from its compact text.
     // s: the text a segment holds for it, when it holds one.
-    const layoutOf = (e, s) => s ?? e.t ?? layoutValue(sorted(JSON.parse(e.c)), e.d);
+    // (stats.relaid counts the texts laid out again)
+    const layoutOf = (e, s) => s ?? e.t ?? (stats.relaid++, layoutValue(sorted(JSON.parse(e.c)), e.d));
     // The text of segment i of a list of segments (a node whose text is not held is laid out again).
     const segText = (segs, ents, i) => segs[i] ?? (ents[i] ? layoutOf(ents[i]) : segs[i]);
     const joinSegs = (segs, ents) => segs.map((x, i) => x ?? segText(segs, ents, i)).join("");
@@ -249,6 +250,8 @@ globalThis.WaffleSaveCache = (() => {
     // what it is), and only the text of a node made in this pass is held, until its chunk is written.
     function job(p, o = {}) {
       const t0 = perf(), {segs, nodes, owners, defs} = layout(p), ents = new Array(segs.length), liveLarge = new Set(), texts = o.texts !== false, J = journal();
+      // (the texts made in this pass, for equal nodes met again in it)
+      const fresh = texts ? null : new Map();
       let i = 0, spent = perf() - t0, done = null, owner = null, at = 0;
       stats.made = stats.reused = 0; stats.certified = 0;
       // Versions now, per document; a document whose versions are unchanged since the last pass
@@ -289,7 +292,8 @@ globalThis.WaffleSaveCache = (() => {
             if (c && c.d === depth && certifiedNow(d, v, still)) { stats.reused++; stats.certified++; e = c; madeText = null; }
             else e = node(v, depth, d ? J?.elementText?.(d, v, at) : undefined, !!d);
             const seg = nodes[i + 2];
-            segs[seg] = e.t ?? madeText ?? (texts ? layoutOf(e) : null); ents[seg] = e;
+            if (fresh && madeText) fresh.set(e, madeText);
+            segs[seg] = e.t ?? madeText ?? fresh?.get(e) ?? (texts ? layoutOf(e) : null); ents[seg] = e;
             if (e.t && e.t.length > BIG_KEY) liveLarge.add(e);
             i += 3;
             if ((i & 63) === 0 && perf() - t >= ms) { spent += perf() - t; return false; }
@@ -412,7 +416,7 @@ globalThis.WaffleSaveCache = (() => {
         if (alike) for (const old of alike) {
           if (old.end - old.first !== end - first) continue;
           let same = true;
-          for (let i = 0; i < end - first; i++) if (!sameSeg(prev.state.segs, prev.state.ents, old.first + i, st.segs, st.ents, first + i)) { same = false; break; }
+          for (let i = 0; i < end - first; i++) if (segText(prev.state.segs, prev.state.ents, old.first + i) !== segText(st.segs, st.ents, first + i)) { same = false; break; }
           if (same) { c.key = old.key; break; }
         }
         out.push(c);
