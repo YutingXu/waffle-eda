@@ -24,7 +24,7 @@ function run(size, steps, seed, label) {
   const w = size * 2.3, h = size * 1.72, spare = [];
   U.reset(); U.touch(project); U.sync(project);
   const history = [], future = [];
-  let uid = 0, n = 0, tail = 0;
+  let uid = 0, n = 0, tail = 0, inside = 0;
   const via = () => ({id: "nv" + (++uid), kind: "via", x: r() * w, y: r() * h, diameter: .6, drill: .3, layer: "Multi"});
   const ops = [
     ["move", () => { const i = pick(doc.items); if (i.points) i.points = i.points.map(q => [q[0] + .3, q[1]]); else i.x += .3; return [i]; }],
@@ -37,6 +37,16 @@ function run(size, steps, seed, label) {
     ["one comes back at the end", () => { const i = spare.pop(); if (!i || doc.items.some(x => x.id === i.id)) return undefined; doc.items.push(i); return [i]; }],
     ["one is replaced under its id", () => { if (r() < .5) return undefined; const k = Math.floor(r() * doc.items.length), was = doc.items[k]; if (was.kind === "part") return undefined; const now = {...was}; if (now.points) now.points = now.points.map(q => [q[0], q[1] + .2]); else now.y += .2; doc.items[k] = now; return [was, now]; }],
     ["one comes at the end while another moves in the list", () => { if (r() < .6) return undefined; const v = via(), k = Math.floor(r() * (doc.items.length - 1)); [doc.items[k], doc.items[k + 1]] = [doc.items[k + 1], doc.items[k]]; doc.items.push(v); return null; }],
+    // Order alone: nothing of the objects changes.
+    ["two change places in the list", () => { const k = Math.floor(r() * (doc.items.length - 1)), a = doc.items[k], b = doc.items[k + 1]; doc.items[k] = b; doc.items[k + 1] = a; return [a, b]; }],
+    ["one moves elsewhere in the list", () => { const k = Math.floor(r() * doc.items.length), i = doc.items[k]; doc.items.splice(k, 1); doc.items.splice(Math.floor(r() * doc.items.length), 0, i); return [i]; }],
+    ["one comes back in the middle", () => { const i = spare.pop(); if (!i || doc.items.some(x => x.id === i.id)) return undefined; doc.items.splice(Math.floor(r() * doc.items.length), 0, i); return [i]; }],
+    ["three come in the middle", () => { const l = [via(), via(), via()]; for (const v of l) doc.items.splice(Math.floor(r() * doc.items.length), 0, v); return l; }],
+    ["one goes while another comes in the middle", () => { if (doc.items.length < 12) return undefined; const i = pick(doc.items), v = via(); doc.items.splice(doc.items.indexOf(i), 1); doc.items.splice(Math.floor(r() * doc.items.length), 0, v); spare.push(i); return [i, v]; }],
+    // Gains or loses what it draws, in place, while another comes at the end.
+    ["one loses its drawing while another comes at the end", () => { const t = doc.items.find(i => i.kind === "track" && i.points.length); if (!t) return undefined; t.points = r() < .5 ? [] : t.points; const v = via(); doc.items.push(v); return [t, v]; }],
+    ["one gains its drawing while another comes in the middle", () => { const t = doc.items.find(i => i.kind === "track" && !i.points.length); if (!t) return undefined; t.points = [[r() * w, r() * h], [r() * w, r() * h]]; const v = via(); doc.items.splice(Math.floor(r() * doc.items.length), 0, v); return [t, v]; }],
+    ["one loses its drawing while another comes in the middle", () => { const t = doc.items.find(i => i.kind === "track" && i.points.length > 1); if (!t) return undefined; t.points = []; const v = via(); doc.items.splice(Math.floor(r() * doc.items.length), 0, v); return [t, v]; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
@@ -70,10 +80,12 @@ function run(size, steps, seed, label) {
     const now = check(name + " (step " + k + ")");
     // The same list object, changed in place: the objects came at its end or went, and nothing else was read.
     if (now === list && /comes at the end|comes back|^one goes/.test(name)) tail++;
+    if (now === list && /in the middle|places in the list|elsewhere in the list|replaced/.test(name)) inside++;
     list = now;
   }
-  console.log("ok - " + label + ": " + doc.items.length + " objects, " + n + " caches equal a new view's, " + tail + " brought up to date in place");
+  console.log("ok - " + label + ": " + doc.items.length + " objects, " + n + " caches equal a new view's, " + tail + " brought up to date at the end, " + inside + " with objects put inside the list");
   assert.ok(tail > 5, label + ": objects that came at the end or went were taken in place (" + tail + ")");
+  assert.ok(inside > 5, label + ": objects that came inside the list or moved in it were put in their places (" + inside + ")");
   U.reset();
 }
 run(6, quick ? 150 : 700, 3, "small board");

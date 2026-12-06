@@ -1123,7 +1123,8 @@ void main(){
   // A move or property change with the same slots writes those instances back in place.
   function reorder(S) {
     if (!S.reorder.size) return;
-    const order = new Map(S.cache.all.map((item, index) => [item, index]));
+    // (The cache's ranks grow along its list where it keeps them: canvas.js ranksOf.)
+    const ranks = S.cache.ranks, order = ranks || new Map(S.cache.all.map((item, index) => [item, index]));
     for (const b of S.reorder) {
       const slots = [];
       for (let s = 0; s < b.n; s++) if (b.own[s]) slots.push(s);
@@ -1149,7 +1150,7 @@ void main(){
   function fillOrder(S, l) {
     const tri = l.tri, seg = l.seg, key = [S.rev, tri.n, seg.n, tri.dead, seg.dead].join("|");
     if (l.fillOrder?.key === key) return l.fillOrder.runs;
-    if (S.itemOrder?.rev !== S.rev) S.itemOrder = {rev: S.rev, of: new Map(S.cache.all.map((item, n) => [item, n]))};
+    if (S.itemOrder?.rev !== S.rev) S.itemOrder = {rev: S.rev, of: S.cache.ranks || new Map(S.cache.all.map((item, n) => [item, n]))};
     const of = S.itemOrder.of, runs = [];
     let s = 0, owner = null, rank = 0;
     for (let v = 0; v < tri.n;) {
@@ -1290,8 +1291,12 @@ void main(){
         }
       }
       S.rev = c.rev; S.cache = c; S.lib = c.lib; S.defs = c.defs; S.byId = c.byId; S.viewItems = null;
+      // An object put in place of another under its id takes over its slots (replace), as an edit in place does.
+      let again = null;
       for (const {id, item} of contiguous ? p ? p.removed.values() : delta.removed : []) {
-        kill(S, id); S.prints?.delete(item);
+        again ??= new Set(Array.from(changed = Array.from(changed), i => i.id));
+        if (!again.has(id)) kill(S, id);
+        S.prints?.delete(item);
         S.textItems.delete(item);
         n++;
       }
@@ -1307,7 +1312,8 @@ void main(){
       }
       for (const i of changed) {
         if (twoD(i)) S.textItems.add(i); else S.textItems.delete(i);
-        if (c.boxes.has(i)) replace(S, i, !delta?.appendOnly, effective); n++;
+        if (c.boxes.has(i)) replace(S, i, !delta?.appendOnly, effective); else if (again?.has(i.id)) kill(S, i.id);
+        n++;
       }
     }
     // Pad and via stacks show the active layer's land. The first scene can

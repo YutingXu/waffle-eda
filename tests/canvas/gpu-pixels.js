@@ -690,6 +690,11 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       check("remove", () => h.edit(() => doc.items.splice(doc.items.indexOf(a), 1)));
       check("restoreInOrder", () => act("undo"));
       check("redo", () => act("redo"));
+      // An object put in place of another under its id (both named), then the first back by Undo.
+      const put = {...b, x: b.x + size / 4};
+      check("replaceUnderId", () => { const k = doc.items.indexOf(b); h.edit(() => { doc.items[k] = put; }, undefined, [b, put]); });
+      check("replaceUndone", () => act("undo"));
+      check("replaceRedone", () => act("redo"));
       const unselected = frame();
       const selected = check("selectText", () => { opts.selected = label.id; }, unselected);
       check("deselectText", () => { opts.selected = null; }, selected);
@@ -730,7 +735,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         if (results.origin.differentBytes || !upload) out.failures.push("moved origin: " + JSON.stringify(results.origin));
       } finally { h.edit(() => { doc.origin = origin; }); delete opts.origin; }
     } catch (e) { out.failures.push("retained edit: " + e.message); }
-    finally { h.edit(() => { for (const i of [a, b, label, via]) if (doc.items.includes(i)) doc.items.splice(doc.items.indexOf(i), 1); }); }
+    finally { h.edit(() => { for (const i of doc.items.filter(i => String(i.id).startsWith(id))) doc.items.splice(doc.items.indexOf(i), 1); }); }
   }
   // Robustness on the last board: a lost context is restored (2D meanwhile), the memory cap falls back to 2D
   // with a reason, a document switch takes the parked scene back, a split pane gets its own context and gives
