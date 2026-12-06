@@ -1958,6 +1958,7 @@ globalThis.WaffleUndoStore = (() => {
   function dropBefore(pos, copper) {
     if (!(pos > base)) return;
     const k = Math.min(log.length, pos - base);
+    if (k > 0) lastDropped = log[k - 1];
     for (let i = 0; i < k; i++) logBytes -= weigh(log[i]);
     copper?.drop(log.slice(0, k));
     log.splice(0, k); base += k;
@@ -2221,9 +2222,116 @@ globalThis.WaffleUndoStore = (() => {
     if(s.pos<base || s.pos>end() || (s.pos>base && s.lastRecord!==log[s.pos-base-1])) return null;
     return log.slice(s.pos-base);
   }
-  function readState(s, libraryOnly) {
+  // ---- saved moments -----------------------------------------------------------------------------------
+  // A moment of the journal a reader comes back to later (the document tabs keep the last clean one, to
+  // tell which documents changed since and to put one back as it was). It names the shadow it belongs to
+  // (a serial given to the root node), its log position and the record just before that position; it
+  // holds no text. While the moment is still on a line the journal holds (the log, the redo states after
+  // an undo past it, or an alternate branch), savedPath() is the way from the live state to it: the log's
+  // records after it, undone, then the records of the line that leads to it. null once it is not (the
+  // steps that reach it were dropped, the project was replaced or reset, the shadow was reconciled).
+  let serials = 0, lastDropped;
+  const recordBefore = pos => pos > base ? log[pos - base - 1] : pos === base ? lastDropped : null;
+  function savedMark(project) {
+    sync(project);
+    if (!root) return null;
+    return {serial: root.serial ??= ++serials, pos: end(), last: recordBefore(end()), diskEpoch};
+  }
+  function savedPath(m) {
     sync();
-    const path = pathTo(s);
+    if (!m || !root || root.serial !== m.serial || m.diskEpoch !== diskEpoch) return null;
+    if (m.pos >= base && m.pos <= end() && recordBefore(m.pos) === m.last) return {back: log.slice(m.pos - base).reverse(), forward: []};
+    if (m.last === undefined) return null;
+    // Undone past it: the moment is where its record is on the redo states' records (they continue the
+    // log from where the undo left it) or on an alternate branch's (they continue it from its anchor).
+    const lines = [];
+    if (F?.length && liveFrom >= base) {
+      const recs = [];
+      for (let i = F.length - 1; i >= 0 && F[i].recs; i--) for (const r of F[i].recs) recs.push(r);
+      lines.push([liveFrom, recs]);
+    }
+    for (const br of branches) lines.push([br.anchor, branchRecs(br)]);
+    for (const [from, recs] of lines) {
+      if (from < base || from > end()) continue;
+      const j = m.pos - from - 1;
+      if (j >= 0 && j < recs.length && recs[j] === m.last) return {back: log.slice(from - base).reverse(), forward: recs.slice(0, j + 1)};
+    }
+    return null;
+  }
+  // The ids of the documents whose content differs between a saved moment and the live state, at a cost
+  // of the records between the two: each value the way changes is compared as it is live and as it was
+  // then (a change made and undone by hand compares equal). A list that gained or lost elements, keys put
+  // in another order and a value held as an object count as changed. null: the journal cannot say.
+  function savedChanges(m) {
+    const path = savedPath(m);
+    if (!path) return null;
+    const docs = new Set(), slots = new Map(), spliced = new Set();
+    const note = (n, k, doc, from, to) => {
+      let s = slots.get(n);
+      if (!s) slots.set(n, s = new Map());
+      const x = s.get(k);
+      if (x) x.to = to; else s.set(k, {doc, from, to});
+    };
+    const step = (r, dir) => {
+      const n = r.node;
+      if (r.t === "s") {
+        // A document that came or went: whether it is there, live and then.
+        if (n.t === "l") { for (const op of r.removed) note(n, op[1], op[1]?.id, dir > 0, dir < 0); for (const op of r.inserted) note(n, op[1], op[1]?.id, dir < 0, dir > 0); }
+        else if (n.doc) spliced.add(n);
+        return;
+      }
+      if (!n.doc) return;
+      const {before, after} = valuesOf(r);
+      if (r.t === "k" && before === after) docs.add(n.doc.ref.id);
+      else note(n, r.t === "k" ? r.key : r.ref, n.doc.ref.id, dir < 0 ? after : before, dir < 0 ? before : after);
+    };
+    for (const r of path.back) { if (r.t === "r") return null; step(r, -1); }
+    for (const r of path.forward) { if (r.t === "r") return null; step(r, 1); }
+    for (const [n, s] of slots) if (!spliced.has(n)) for (const x of s.values()) if (x.from !== x.to) docs.add(x.doc);
+    // A list that gained or lost elements on the way (an object replaced under its id, one that came and
+    // went) is compared as a whole: its values as the records leave them, against the shadow's.
+    const same = (a, b) => a === b || isObj(a) && isObj(b) && !a.t && !b.t && valHash(a) === valHash(b);
+    for (const n of spliced) {
+      if (docs.has(n.doc.ref.id)) continue;
+      const refs = n.refs.slice(), vals = n.vals.slice();
+      let at = null;
+      const put = (r, dir) => {
+        if (r.node !== n) return;
+        if (r.t === "s") { const rem = dir < 0 ? r.inserted : r.removed, ins = dir < 0 ? r.removed : r.inserted; edit(refs, rem, ins, 1); edit(vals, rem, ins, 2); at = null; return; }
+        at ||= new Map(refs.map((x, i) => [x, i]));
+        const i = at.get(r.ref), v = valuesOf(r);
+        if (i !== undefined) vals[i] = dir < 0 ? v.before : v.after;
+      };
+      for (const r of path.back) put(r, -1);
+      for (const r of path.forward) put(r, 1);
+      let differs = vals.length !== n.vals.length;
+      for (let i = 0; !differs && i < vals.length; i++) if (!same(vals[i], n.vals[i])) differs = true;
+      if (differs) docs.add(n.doc.ref.id);
+    }
+    return docs;
+  }
+  // The project as it was at a saved moment (readState's reader: unchanged objects are the live ones),
+  // or null when the journal no longer holds the way to it.
+  function savedView(m) {
+    const path = savedPath(m);
+    return path ? readState(null, false, path) : null;
+  }
+  // The JSON text the shadow holds for an item of a document, when it holds one (a reader that stringifies
+  // the same item shares this string instead of keeping an equal copy). at: where the caller expects it in
+  // the list; without it the shadow's position index is asked only when a declared edit already built it.
+  function elementText(doc, item, at) {
+    const L = root?.kids.get("documents");
+    if (L?.t !== "l") return undefined;
+    const d = L.vals[L.refs.indexOf(doc)], n = d?.t === "o" ? d.kids.get("items") : null;
+    if (n?.t !== "a") return undefined;
+    const i = at !== undefined && n.refs[at] === item ? at : n.at ? place(n, item) : -1;
+    const v = i >= 0 ? n.vals[i] : undefined;
+    return typeof v === "string" ? v : undefined;
+  }
+  // way: the path to read (savedPath), else the way to state s.
+  function readState(s, libraryOnly, way) {
+    sync();
+    const path = way || pathTo(s);
     if (!root || !path) return null;
     let head = root;
     const overrides = new Map(), peers = [];
@@ -2362,9 +2470,9 @@ globalThis.WaffleUndoStore = (() => {
     const saved = {
       root, log, base, logBytes, shadowBytes, dirty, settled, pending,
       branches: branches.slice(), liveAct, liveFrom, H, F, liveState,
-      scope, warm, index, cleanFolder
+      scope, warm, index, cleanFolder, lastDropped
     };
-    root = null; log = []; base = 0; logBytes = shadowBytes = 0;
+    root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined;
     dirty = settled = false; scope = only = null; warm = false;
     pending = null; branches.length = 0; liveAct = null; liveFrom = -1;
     H = F = null; motionSince = null; liveState = null; cleanFolder = null;
@@ -2374,7 +2482,7 @@ globalThis.WaffleUndoStore = (() => {
   function resume(saved, verifiedProject = null) {
     cancelTimers(); owed = false;
     if (!saved) {
-      root = null; log = []; base = 0; logBytes = shadowBytes = 0;
+      root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined;
       dirty = settled = false; scope = only = null; warm = false;
       for (const k in vs) vs[k] = 0; pending = null; branches.length = 0;
       liveAct = null; liveFrom = -1; H = F = null; motionSince = null;
@@ -2382,7 +2490,7 @@ globalThis.WaffleUndoStore = (() => {
       return;
     }
     ({root, log, base, logBytes, shadowBytes, dirty, settled, pending,
-      liveAct, liveFrom, H, F, liveState, scope, warm, index, cleanFolder} = saved);
+      liveAct, liveFrom, H, F, liveState, scope, warm, index, cleanFolder, lastDropped} = saved);
     branches.length = 0; branches.push(...saved.branches);
     only = null; motionSince = null;
     gap();
@@ -2392,7 +2500,7 @@ globalThis.WaffleUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, park, resume, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
@@ -2428,6 +2536,6 @@ globalThis.WaffleUndoStore = (() => {
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
-    reset(verifiedProject = null) { root = null; log = []; base = 0; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
+    reset(verifiedProject = null) { root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
     limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})});
 })();
