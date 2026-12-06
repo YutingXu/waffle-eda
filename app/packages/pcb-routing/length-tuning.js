@@ -1704,11 +1704,17 @@ globalThis.WaffleLength = (() => {
   const planIds = plan => [...(plan?.modify || []).map(m => m.id), ...(plan?.remove || [])];
   // Storing targets writes the board's length tuning record and no object.
   const targetsHint = board => [{doc: board, items: [], fields: ["lengthTuning"]}];
-  function applyPlan(board, plan) {
+  // byId: the board's objects by id when the caller keeps them (the editor's journal index); without it
+  // the list is read once. A few removals are taken out by their place.
+  function applyPlan(board, plan, {byId} = {}) {
     if (!plan) return;
-    const byId = new Map((board.items || []).map(i => [i.id, i]));
+    byId ??= new Map((board.items || []).map(i => [i.id, i]));
     for (const m of plan.modify || []) { const i = byId.get(m.id); if (i) Object.assign(i, JSON.parse(JSON.stringify(m.set))); }
-    if (plan.remove?.length) { const gone = new Set(plan.remove); board.items = board.items.filter(i => !gone.has(i.id)); }
+    if (plan.remove?.length) {
+      const objects = plan.remove.length <= 32 ? plan.remove.map(id => byId.get(id)) : null;
+      if (objects?.every(Boolean) && new Set(objects).size === objects.length) for (const i of objects) { const at = board.items.indexOf(i); if (at >= 0) board.items.splice(at, 1); }
+      else { const gone = new Set(plan.remove); board.items = board.items.filter(i => !gone.has(i.id)); }
+    }
     for (const i of plan.add || []) board.items.push(JSON.parse(JSON.stringify(i)));
     const mx = plan.meanders;
     if (mx && (mx.remove?.length || mx.set?.length)) {
