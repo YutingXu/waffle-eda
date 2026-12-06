@@ -93,8 +93,14 @@ globalThis.WafflePartInspector = (() => {
     const lifeStates = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
     const lifeLabels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
     const lifeTones = S?.LIFECYCLE_TONES || {draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"};
-    const libRow = row(section, "Library", "");
-    let primary = null, proj = null, life = "", shownLife = null, libText = "", libTip = null, badge = null, sel = null, lastRow = libRow, notice = null;
+    const libraryText = () => {
+      const lib = def ? (def.library || def.source || def.libraryName || (def.builtin || def.id?.startsWith?.("std-") ? "Waffle standard parts" : "Project library")) : "Missing from the library";
+      return typeof lib === "string" ? lib : "Project library";
+    };
+    // The row is made with its text: the value it shows is changed only when another part's differs.
+    let libText = libraryText();
+    const libRow = row(section, "Library", libText);
+    let primary = null, proj = null, life = "", shownLife = null, libTip = null, badge = null, sel = null, lastRow = libRow, notice = null, built = false;
     if (def) {
       const badgeRow = el("div", null, "ui-prop-row");
       badge = el("span", "", "ui-badge");
@@ -119,8 +125,7 @@ globalThis.WafflePartInspector = (() => {
       }
     }
     const library = () => {
-      const lib = def ? (def.library || def.source || def.libraryName || (def.builtin || def.id?.startsWith?.("std-") ? "Waffle standard parts" : "Project library")) : "Missing from the library";
-      const text = typeof lib === "string" ? lib : "Project library";
+      const text = libraryText();
       const tip = def ? text + " · library component " + def.name : "This part's library component is missing.";
       if (text !== libText) libRow.lastChild.textContent = libText = text;
       if (tip !== libTip) libRow.title = libTip = tip;
@@ -143,10 +148,12 @@ globalThis.WafflePartInspector = (() => {
         notice.textContent = life === "obsolete"
           ? "Obsolete component: already placed on this design, but new placements are blocked. Replace it or change its lifecycle state."
           : "Deprecated component: prefer a newer replacement for new designs.";
-        if (!notice.isConnected) lastRow.after(notice);
+        // Built now, the notice ends the section; shown for a later part, it follows the library rows.
+        if (!built) section.append(notice);
+        else if (!notice.isConnected) lastRow.after(notice);
       } else if (notice) { notice.remove(); notice = null; }
     };
-    library(); next.push(library);
+    library(); built = true; next.push(library);
     if (!pcb && def?.symbol) {
       const A = globalThis.Waffle;
       const modes = A?.displayModesOf ? A.displayModesOf(def.symbol) : (Array.isArray(def.symbol.displayModes) && def.symbol.displayModes.length ? def.symbol.displayModes : def.symbol.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
