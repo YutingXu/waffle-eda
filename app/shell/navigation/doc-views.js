@@ -209,6 +209,6 @@ globalThis.WaffleDocViews = (() => {
     });
   }
   // The first participant of every project switch (shell/project-io-staging/leave-project.js); a same-project replace keeps the views.
-  G.WaffleLeaveProject?.register("editor-tabs", {order: G.WaffleLeaveProject.order.tabs, ask: t => t.sameProject || mayDiscard(), keep});
+  G.WaffleLeaveProject?.register("editor-tabs", {order: G.WaffleLeaveProject.order.tabs, ask: t => t.sameProject || t.inactive || mayDiscard(), keep: t => { if (!t.inactive) keep(); }});
   return Object.freeze({open, show, hide, close, decorate, showCanvas, mayDiscard, keep, focusPane, rememberOrder, move, isOpen: id => views.has(id), isShown: id => !!views.get(id) && !views.get(id).el.hidden});
 })();
