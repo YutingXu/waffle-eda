@@ -924,12 +924,12 @@ globalThis.WafflePCBEdit = (() => {
         }
         case "lock": case "unlock": {
           const plan = lockPlan(d, ctx.selection(), a === "lock");
-          if (plan.ids.length) ctx.edit(() => applyLock(ctx.doc(), plan));
+          if (plan.ids.length) ctx.edit(() => applyLock(ctx.doc(), plan), undefined, plan.ids);
           ctx.info(plural(plan.ids.length, "object") + (a === "lock" ? " locked." : " unlocked.")); return true;
         }
         case "union-create": case "union-break": case "union-add": {
           const plan = unionPlan(d, ctx.selection(), a.slice(6), ctx.primary());
-          if (plan.set.length) { ctx.edit(() => applyUnion(ctx.doc(), plan)); if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
+          if (plan.set.length) { ctx.edit(() => applyUnion(ctx.doc(), plan), undefined, plan.set.map(([id]) => id)); if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
           ctx.info(plan.message); return true;
         }
         case "find-similar": if (ctx.pcb()) openPropertiesDialog(ui => ui.findSimilarDialog()); else if (d?.kind === "schematic") schSimilar(); return true;

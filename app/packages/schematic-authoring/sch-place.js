@@ -198,7 +198,7 @@ globalThis.WaffleSchPlace = (() => {
   function labelGhost(p) {return {id:"preview", kind:"netlabel", x:p[0], y:p[1], text:label};}
   function placeLabel(p, ctx) {
     const item = {id:Waffle.id(), kind:"netlabel", x:p[0], y:p[1], text:label};
-    ctx.edit(() => ctx.doc().items.push(item));
+    ctx.edit(() => ctx.doc().items.push(item), undefined, [item]);
     const was = label;
     if (prefs().autoIncrement) label = increment(label, prefs().step);
     ctx.info(was + " placed. Click to place " + label + ". Tab edits the name; Escape or right-click ends.");
@@ -494,7 +494,7 @@ globalThis.WaffleSchPlace = (() => {
     const sel = new Set(h.selection?.() || []), parts = doc.items.filter(i => i.kind === "part" && sel.has(i.id));
     const ids = parts.length ? parts.map(i => i.id) : null;
     let added = [];
-    if (unusedPins(doc, h.defs(), ids).length) h.edit(() => {added = noErcUnused(doc, h.defs(), ids);});
+    if (unusedPins(doc, h.defs(), ids).length) h.edit(() => {added = noErcUnused(doc, h.defs(), ids);}, undefined, () => [{doc, items:added}]);
     const where = parts.length ? (parts.length === 1 ? parts[0].ref || "the selected part" : parts.length + " selected parts") : doc.name;
     h.info(added.length ? "Placed " + added.length + " No ERC marker" + (added.length === 1 ? "" : "s") + " on unused pins of " + where + ". Undo removes them." : "No unused pins on " + where + ".");
     h.redraw?.();

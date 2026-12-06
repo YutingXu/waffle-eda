@@ -499,7 +499,7 @@ globalThis.WaffleInsightsPCB = (() => {
           let sug = null;
           try { sug = RP.suggest(ctx._si, x, {distance: s.viaDistance, outline: ctx.doc.outline}); } catch { sug = null; }
           if (sug && isRef(sug.net)) fix = {label: t("insights.return.fix_via", {net: sug.net}), preview: {kind: "via", at: sug.at, diameter: sug.diameter},
-            apply(doc) { const v = RP.apply(doc, sug, {drill: G.WafflePref?.get?.("pcb.viaDrill", .3) ?? .3}); return [v.id]; }};
+            apply(doc, _project, _defs, touched) { const v = RP.apply(doc, sug, {drill: G.WafflePref?.get?.("pcb.viaDrill", .3) ?? .3}); touched?.push({doc, items: [v]}); return [v.id]; }};
         }
         const unassignedLayers = [...new Set(allRefs.filter(q => !isRef(q.net)).map(q => layerName(q.layer)))];
         const message = x.kind === "missing-via" ? t("insights.return.via", {net, from: layerName(x.from), to: layerName(x.to), ref: refs[0] || "reference", distance: N(s.viaDistance)})
@@ -529,13 +529,14 @@ globalThis.WaffleInsightsPCB = (() => {
         const id = tr.id, at = P[k].slice(), idx = k;
         out.push({objects: [id], at, net: tr.net || null, layer: tr.layer, value: Math.round(ang), message: t("insights.acute.corner", {layer: layerName(tr.layer || "Top"), angle: Math.round(ang)}),
           sig: ["corner", idx, Math.round(ang / 5), tr.layer].join("|"),
-          fix: {label: t("insights.acute.fix"), apply(doc) {
+          fix: {label: t("insights.acute.fix"), apply(doc, _project, _defs, touched) {
             const it = doc.items.find(i => i.id === id), pts = it?.points;
             if (!pts || !pts[idx] || Math.hypot(pts[idx][0] - at[0], pts[idx][1] - at[1]) > 1e-6) throw Error("The track changed; check the board again.");
             const p = pts[idx], a = pts[idx - 1], b = pts[idx + 1], la = Math.hypot(a[0] - p[0], a[1] - p[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
             const c = Math.min(.4 * la, .4 * lb, Math.max(2 * (+it.width || .2), .5));
             const q1 = [p[0] + (a[0] - p[0]) / la * c, p[1] + (a[1] - p[1]) / la * c], q2 = [p[0] + (b[0] - p[0]) / lb * c, p[1] + (b[1] - p[1]) / lb * c];
             pts.splice(idx, 1, q1.map(v => Math.round(v * 1e4) / 1e4), q2.map(v => Math.round(v * 1e4) / 1e4));
+            touched?.push({doc, items: [it]});
             return [id];
           }}});
       }
@@ -638,7 +639,7 @@ globalThis.WaffleInsightsPCB = (() => {
         out.push({objects: [id], at: p.length === 2 ? [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2] : mid.slice(), net, layer: tr.layer, value: w, severity: below ? "advice" : "tip",
           message: below ? t("insights.width.below", {net, amps: N(amps), width: N3(w), need: N3(need), rise: N(s.rise)}) : t("insights.width.marginal", {net, amps: N(amps), width: N3(w), margin: Math.round((w / need - 1) * 100), need: N3(need)}),
           sig: [below ? "below" : "marginal", N3(w), N(amps)].join("|"),
-          fix: {label: t("insights.width.fix", {width: N3(to)}), apply(doc) { const it = doc.items.find(i => i.id === id); if (!it) throw Error("The track is gone."); it.width = Math.round(to * 1e4) / 1e4; return [id]; }}});
+          fix: {label: t("insights.width.fix", {width: N3(to)}), apply(doc, _project, _defs, touched) { const it = doc.items.find(i => i.id === id); if (!it) throw Error("The track is gone."); it.width = Math.round(to * 1e4) / 1e4; touched?.push({doc, items: [it]}); return [id]; }}});
       }
     }
     return out;
@@ -664,9 +665,10 @@ globalThis.WaffleInsightsPCB = (() => {
       out.push({objects: [id], at: w.d.at || [poly.points[0][0], poly.points[0][1]], net: poly.net, layer: poly.layer, value: w.total, severity: "advice",
         message: t("insights.thermal.message", {count: weak.length, net: poly.net, label: weak.slice(0, 3).map(x => x.d.label).join(", ") + (weak.length > 3 ? " …" : ""), spokes: N(w.total), amps: N(amps), need: N(w.need)}),
         sig: ["thermal", weak.length, N(w.total), N(amps)].join("|"),
-        fix: {label: t("insights.thermal.fix"), apply(doc) {
+        fix: {label: t("insights.thermal.fix"), apply(doc, _project, _defs, touched) {
           const it = doc.items.find(i => i.id === id); if (!it) throw Error("The polygon is gone.");
           it.connectOverrides = {...(it.connectOverrides && typeof it.connectOverrides === "object" ? it.connectOverrides : {}), ...Object.fromEntries(keys.map(k => [k, "direct"]))};
+          touched?.push({doc, items: [it]});
           return [id];
         }}});
     }
@@ -692,7 +694,7 @@ globalThis.WaffleInsightsPCB = (() => {
       const id = v.id, label = (hit.part.ref || "") + "-" + hit.number;
       out.push({objects: [id, hit.part.id], at, land: (+v.diameter || .6) / 2, net: v.net || null, severity: "advice", message: t("insights.vip.message", {pad: label, type: v.ipc4761 && v.ipc4761 !== "none" ? v.ipc4761 : "none"}),
         sig: ["vip", hit.number, v.ipc4761 || "none"].join("|"),
-        fix: {label: t("insights.vip.fix"), apply(doc) { const it = doc.items.find(i => i.id === id); if (!it) throw Error("The via is gone."); it.ipc4761 = "VII"; it.viaInPad = true; return [id]; }}});
+        fix: {label: t("insights.vip.fix"), apply(doc, _project, _defs, touched) { const it = doc.items.find(i => i.id === id); if (!it) throw Error("The via is gone."); it.ipc4761 = "VII"; it.viaInPad = true; touched?.push({doc, items: [it]}); return [id]; }}});
     }
     return out;
   }
@@ -874,7 +876,7 @@ globalThis.WaffleInsightsPCB = (() => {
       out.push({objects: [id], at, land: d / 2, net: net || null, value: ring, subject, legacyPartDismissal,
         message: t("insights.ring.message", {what: t(via ? "insights.ring.via" : "insights.ring.pad"), ring: N3(ring), min: N3(min)}),
         sig: ["ring", N3(ring), N3(min)].join("|"),
-        fix: via ? {label: t("insights.ring.fix", {diameter: N(to)}), apply(doc) { const it = doc.items.find(i => i.id === id); if (!it) throw Error("The via is gone."); it.diameter = to; return [id]; }} : null});
+        fix: via ? {label: t("insights.ring.fix", {diameter: N(to)}), apply(doc, _project, _defs, touched) { const it = doc.items.find(i => i.id === id); if (!it) throw Error("The via is gone."); it.diameter = to; touched?.push({doc, items: [it]}); return [id]; }} : null});
     }
     return out;
   }
@@ -898,7 +900,7 @@ globalThis.WaffleInsightsPCB = (() => {
       const name = poly.name || (poly.net + " on " + layerName(poly.layer));
       out.push({objects: [poly.id], at, net: poly.net, layer: poly.layer, value: area, message: t("insights.dead.message", {name, area: N(area), net: poly.net}),
         sig: ["dead", Math.round(at[0] * 2), Math.round(at[1] * 2)].join("|"),
-        fix: {label: t("insights.dead.fix"), apply(doc) { const it = doc.items.find(i => i.id === poly.id); if (!it) throw Error("The polygon is gone."); it.removeDeadCopper = true; return [poly.id]; }}});
+        fix: {label: t("insights.dead.fix"), apply(doc, _project, _defs, touched) { const it = doc.items.find(i => i.id === poly.id); if (!it) throw Error("The polygon is gone."); it.removeDeadCopper = true; touched?.push({doc, items: [it]}); return [poly.id]; }}});
     }
     return out;
   }

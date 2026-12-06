@@ -21,7 +21,7 @@ assert.equal(F.altium("=Title"),"sheet.Title");assert.equal(F.altium("=CurrentDa
 const history=[],future=[];
 const m=U.mark(p);r.ref="R42";delete r.parameters.Tolerance;U.checkpoint(history,future,m);U.record(p,{doc,items:[r]});
 assert.equal(get("R1.Value",val.binding).label,"R42.Value");assert.equal(get("R42").tolerance,"1%");assert.equal(get("R42").toleranceSource,"library");
-const m2=U.mark(p);doc.items.splice(0,1,{...r,id:"different",ref:"R1",value:"22k"});U.checkpoint(history,future,m2);U.record(p,{doc,items:[]});
+const m2=U.mark(p);doc.items.splice(0,1,{...r,id:"different",ref:"R1",value:"22k"});U.checkpoint(history,future,m2);U.record(p,{doc,items:[r]});
 assert.equal(get("R1").raw,"22k");assert.ok(get("R1.Value",val.binding).broken,"same name never repairs an authored ID");
 U.jump(history,future,U.mark(p),-1);U.record(p);assert.equal(get("R1.Value",val.binding).raw,"4k7");U.jump(history,future,U.mark(p),-1);U.record(p);assert.equal(get("R1.Value",val.binding).label,"R1.Value");
 const rebased=F.remap(val.binding,{docIds:new Map([[doc.id,"d"]]),itemIds:{abc:"new"}},true);

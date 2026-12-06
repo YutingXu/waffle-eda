@@ -273,7 +273,7 @@ async function cardFollowsPass(browser) {
         if (fixture.gone) return [];
         const x = fixture.x;
         return [{at:[20,10], objects:[track.id], message:fixture.message, fix:{label:"Add via",
-          preview:{kind:"via", at:[x,10], diameter:.6}, apply:() => { fixture.ran.push(x); }}}];
+          preview:{kind:"via", at:[x,10], diameter:.6}, apply:(doc, _project, _defs, touched) => { fixture.ran.push(x); touched?.push({doc, items:[track]}); }}}];
       }});
       WaffleInsightsUI.schedule({force:true, now:true});
     });

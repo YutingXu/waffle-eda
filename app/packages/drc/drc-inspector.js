@@ -133,7 +133,7 @@ globalThis.WaffleDRCInspector = (() => {
     const W = globalThis.WaffleWaivers, S = /** @type {any} */ (globalThis.WaffleShell);
     if (!W) { host.info?.("Waivers are unavailable in this build."); return; }
     const commit = note => {
-      try { host.edit(() => W.waive(host.project(), v, {note})); } catch (e) { host.info?.(e.message); return false; }
+      try { host.edit(() => W.waive(host.project(), v, {note}), undefined, W.touched(host.project())); } catch (e) { host.info?.(e.message); return false; }
       host.invalidate?.(); after();
       host.info?.("Waived: " + (K()?.title?.(v.check) || v.check) + ". Saved with the project; it is listed for review if its objects change.");
       return true;
@@ -235,7 +235,7 @@ globalThis.WaffleDRCInspector = (() => {
   function unwaive(v) {
     const W = globalThis.WaffleDRCWaivers, d = host.doc();
     if (!W || !v.waived?.id) return;
-    host.edit(() => W.remove(d, v.waived.id));
+    host.edit(() => W.remove(d, v.waived.id), undefined, W.touched(d));
     V()?.refresh?.();
     host.info?.("Waiver removed: the violation is checked again.");
     after();

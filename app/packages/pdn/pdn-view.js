@@ -42,7 +42,7 @@ globalThis.WafflePDNView = (() => {
     if (!doc || doc.id !== docId || !setup) return;
     const next = P().normalize(setup);
     if (JSON.stringify(next) === JSON.stringify(P().read(doc)) && doc.pdn) return;
-    try { H.edit(() => { P().write(doc, next); }); } catch (e) { H.info?.(e.message); }
+    try { H.edit(() => { P().write(doc, next); }, undefined, [{doc, items: [], fields: ["pdn"]}]); } catch (e) { H.info?.(e.message); }
   }
 
   // ---------------------------------------------------------------- dialog

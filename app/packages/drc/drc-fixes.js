@@ -27,7 +27,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // (checks.courtyard; WaffleRules.checkSelected).
 //
 // Pure API (tests): checks(doc, defs), fixesFor(doc, defs, rules, v, {project}) → [{id, label,
-// detail, run(doc, lib)}], preview(doc, defs, rules, v, fix, {project}) → {doc, defs, clears,
+// detail, run(doc, lib), items: ids of the objects it changes, lib: the definition it edits}], preview(doc, defs, rules, v, fix, {project}) → {doc, defs, clears,
 // remaining, introduced}, apply(doc, project, fix), augment(result, doc, defs), online(doc, defs, list).
 globalThis.WaffleDRCFixes = (() => {
   const A = () => globalThis.Waffle, R = () => globalThis.WaffleRules;
@@ -452,21 +452,21 @@ globalThis.WaffleDRCFixes = (() => {
       for (const mult of [1, 1.6, 2.5]) {
         const delta = r4(deficit * mult), plan = bump(t, on, n, delta, F);
         if (!plan) break;
-        out.push({id: "nudge-" + id + "-" + mult, track: id, label: "Nudge track " + delta.toFixed(3) + " mm", detail: "Moves the track away from the other object with a short 45° jog.",
+        out.push({id: "nudge-" + id + "-" + mult, track: id, label: "Nudge track " + delta.toFixed(3) + " mm", detail: "Moves the track away from the other object with a short 45° jog.", items: [id],
           run: d => { const x = item(d, id); if (x) x.points = plan.points; }});
       }
       const w = t.width || 0, w2 = r4(w - 2 * deficit);
-      if (w2 > 0) out.push({id: "width-" + id, track: id, label: "Reduce width to " + w2.toFixed(3) + " mm", detail: "Narrows this track; the width rule must allow it.",
+      if (w2 > 0) out.push({id: "width-" + id, track: id, label: "Reduce width to " + w2.toFixed(3) + " mm", detail: "Narrows this track; the width rule must allow it.", items: [id],
         run: d => { const x = item(d, id); if (x) x.width = w2; }});
     }
     return out;
   }
   function stubFixes(doc, v) {
     const t = item(doc, v.id); if (!t || t.kind !== "track") return [];
-    if (v.end < 0 || t.points.length < 3) return [{id: "delete-" + t.id, label: "Delete the unconnected track", detail: "Removes the track; nothing of its net is lost.", run: d => { d.items = d.items.filter(i => i.id !== t.id); }}];
-    return [{id: "trim-" + t.id, label: "Delete the stub segment", detail: "Removes the last segment, which leads nowhere.",
+    if (v.end < 0 || t.points.length < 3) return [{id: "delete-" + t.id, label: "Delete the unconnected track", detail: "Removes the track; nothing of its net is lost.", items: [t.id], run: d => { d.items = d.items.filter(i => i.id !== t.id); }}];
+    return [{id: "trim-" + t.id, label: "Delete the stub segment", detail: "Removes the last segment, which leads nowhere.", items: [t.id],
       run: d => { const x = item(d, t.id); if (x) x.points = v.end ? x.points.slice(0, -1) : x.points.slice(1); }},
-    {id: "delete-" + t.id, label: "Delete the whole track", detail: "Removes the track.", run: d => { d.items = d.items.filter(i => i.id !== t.id); }}];
+    {id: "delete-" + t.id, label: "Delete the whole track", detail: "Removes the track.", items: [t.id], run: d => { d.items = d.items.filter(i => i.id !== t.id); }}];
   }
   // Clips a polyline against a (rotated) rectangle; returns the pieces outside it.
   function clipOut(points, c, w, h, angle, minLen = 1e-6) {
@@ -504,7 +504,7 @@ globalThis.WaffleDRCFixes = (() => {
       const grow = (Math.max(exp, 0) + (v.required ?? .1)) * mult + .01;
       if (owner.kind === "graphic" && owner.points?.length > 1 && SILK.has(owner.layer)) {
         const pieces = clipOut(owner.closed ? [...owner.points, owner.points[0]] : owner.points, pad.at, pad.w + 2 * (grow + (owner.width || 0) / 2), pad.h + 2 * (grow + (owner.width || 0) / 2), pad.angle, Math.max(.05, owner.width || 0));
-        out.push({id: "clip-" + owner.id + "-" + mult, label: "Clip the overlay line" + (mult > 1 ? " (wider gap)" : ""), detail: "Cuts the line where it crosses the mask opening of the pad.",
+        out.push({id: "clip-" + owner.id + "-" + mult, label: "Clip the overlay line" + (mult > 1 ? " (wider gap)" : ""), detail: "Cuts the line where it crosses the mask opening of the pad.", items: [owner.id],
           run: d => { const i = d.items.findIndex(x => x.id === owner.id); if (i < 0) return; const base = d.items[i], next = pieces.map((pts, k) => ({...base, id: k ? A().id() : base.id, points: pts, closed: false}));
             d.items.splice(i, 1, ...next); }});
       } else if (owner.kind === "part" && owner === padOwner) {
@@ -528,8 +528,8 @@ globalThis.WaffleDRCFixes = (() => {
   }
   function ringFixes(doc, defs, v) {
     const o = item(doc, v.id), need = (v.required ?? .1) + .001; if (!o) return [];
-    if (o.kind === "via") { const d = r4((o.drill || 0) + 2 * need); return [{id: "via-" + o.id, label: "Enlarge the via to " + d.toFixed(3) + " mm", detail: "Keeps the drill, grows the land.", run: x => { const i = item(x, o.id); if (i) i.diameter = d; }}]; }
-    if (o.kind === "pad") { const d = r4((o.drill || 0) + 2 * need); return [{id: "pad-" + o.id, label: "Enlarge the pad to " + d.toFixed(3) + " mm", detail: "Grows the pad's smaller side.", run: x => { const i = item(x, o.id); if (i) { i.w = Math.max(i.w || 0, d); i.h = Math.max(i.h || 0, d); } }}]; }
+    if (o.kind === "via") { const d = r4((o.drill || 0) + 2 * need); return [{id: "via-" + o.id, label: "Enlarge the via to " + d.toFixed(3) + " mm", detail: "Keeps the drill, grows the land.", items: [o.id], run: x => { const i = item(x, o.id); if (i) i.diameter = d; }}]; }
+    if (o.kind === "pad") { const d = r4((o.drill || 0) + 2 * need); return [{id: "pad-" + o.id, label: "Enlarge the pad to " + d.toFixed(3) + " mm", detail: "Grows the pad's smaller side.", items: [o.id], run: x => { const i = item(x, o.id); if (i) { i.w = Math.max(i.w || 0, d); i.h = Math.max(i.h || 0, d); } }}]; }
     if (o.kind === "part") {
       const pads = padsOf({items: [o]}, defs); let pad = null; for (const p of pads) if (p.drill > 0 && (!pad || dist(p.at, v.at) < dist(pad.at, v.at))) pad = p;
       if (!pad) return [];
@@ -556,7 +556,7 @@ globalThis.WaffleDRCFixes = (() => {
     if (!v || !FIXABLE.has(v.type)) return [];
     try {
       if (v.type === "clearance") return v.stale ? [] : clearanceFixes(doc, defs, v);
-      if (v.type === "width") { const t = item(doc, v.id); return t?.kind === "track" && v.limit === "min" && v.required > 0 ? [{id: "minw-" + t.id, label: "Set width to " + v.required.toFixed(3) + " mm (minimum)", detail: "Widens the track to the rule's minimum.", run: d => { const x = item(d, t.id); if (x) x.width = v.required; }}] : []; }
+      if (v.type === "width") { const t = item(doc, v.id); return t?.kind === "track" && v.limit === "min" && v.required > 0 ? [{id: "minw-" + t.id, label: "Set width to " + v.required.toFixed(3) + " mm (minimum)", detail: "Widens the track to the rule's minimum.", items: [t.id], run: d => { const x = item(d, t.id); if (x) x.width = v.required; }}] : []; }
       if (v.type === "netAntennae") return stubFixes(doc, v);
       if (v.type === "silkToMask") return silkFixes(doc, defs, rules, v);
       if (v.type === "annularRing") return ringFixes(doc, defs, v);
@@ -602,6 +602,9 @@ globalThis.WaffleDRCFixes = (() => {
     return {doc: d, defs: defs2, lib, clears: !remaining.length, remaining, introduced, ok: !remaining.length && !introduced.length};
   }
   // Applies a fix to the live document (and library); call inside one editor edit.
+  // What a fix changes, for the edit that applies it (the undo journal's hint): the object it names, by id
+  // (a clipped line keeps its id and gains pieces after it), or the footprint it edits in the library.
+  const touchedBy = (doc, fix) => [{doc, items: fix.items || [], ...(fix.lib ? {library: true} : {})}];
   function apply(doc, project, fix) {
     const lib = new Map();
     if (fix.lib) { const def = project.library.find(x => x.id === fix.lib); if (def) lib.set(fix.lib, def); }
@@ -733,7 +736,7 @@ globalThis.WaffleDRCFixes = (() => {
   function run(v, f) {
     const d = host.doc(), project = host.project();
     closePop();
-    try { host.edit(() => apply(d, project, f)); } catch (e) { host.info(e.message); return; }
+    try { host.edit(() => apply(d, project, f), undefined, touchedBy(d, f)); } catch (e) { host.info(e.message); return; }
     // Re-check locally (online DRC) at once, then report.
     let r = null; try { r = globalThis.WaffleDRCView?.check?.(); } catch { r = null; }
     const still = (globalThis.WaffleDRCView?.violations?.(d.id) || []).some(x => x.type === v.type && (x.id === v.id || x.id === v.otherId) && (!v.at || !x.at || dist(x.at, v.at) < 1.5));

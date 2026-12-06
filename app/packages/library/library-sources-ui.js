@@ -338,7 +338,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
               if (members.length > 1) WaffleComponentFamilies.create(project, fam.name, members);
             }
           }
-        });
+        }, undefined, [{library: true}, {fields: ["blobs", "componentFamilies"]}]);   // the new definitions, their 3D models stored once and their families
         status(ctx, n(defs.length, "component") + " added to the project library as drafts.");
         d.close(); o.done?.("project");
         const h = globalThis.WaffleNavHost, session = h?.fileSession?.(), selected = new Set(defs.map(def => def.id));

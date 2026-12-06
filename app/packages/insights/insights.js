@@ -12,7 +12,9 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // Checks: register({id, kind:"pcb"|"schematic", severity:"tip"|"advice", title, why, learnMore,
 //   scope, heavy?, needs?, dirtyKinds?, reach?, defaults, settings?, run(ctx, scope)}) where run
 //   returns (or, as a generator, yields its way to) [{objects, at, line?, box?, message, why?,
-//   sig, net?, fix?: {label, apply(doc, project, defs)}}]. Scopes, for incremental runs:
+//   sig, net?, fix?: {label, apply(doc, project, defs, touched)}}]. A fix that pushes onto touched what it
+//   changed ({doc, items}, as the undo journal's hints) has said all of it; one that pushes nothing has
+//   the whole project compared. Scopes, for incremental runs:
 //     net    run(ctx, {nets, kept}) re-checks the nets the edit touched (old and new nets of each
 //            object); kept is the insights of the other nets, which stay as they are (a check
 //            that reports a pair of nets once reads there which pairs are already reported)

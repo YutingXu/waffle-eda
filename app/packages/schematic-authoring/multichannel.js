@@ -354,26 +354,32 @@ globalThis.WaffleMultichannel = (() => {
     if (opts.renameOnly) {plan.add = []; plan.rooms = []; plan.renames = []; plan.update = plan.update.filter(u => u.set.ref).map(u => ({...u, set:{ref:u.set.ref}}));}
     return plan;
   }
-  function applySync(project, plan) {
+  // touched (optional): a list that receives what the call changed, as the undo journal's hints: the
+  // board's footprints it updated or added, the copper it renamed, and the rooms and poured regions.
+  function applySync(project, plan, touched) {
     const board = project.documents.find(d => d.id === plan.board), byId = new Map(board.items.map(i => [i.id, i]));
-    for (const u of plan.update) {const i = byId.get(u.id); if (i) Object.assign(i, A().clone(u.set));}
-    for (const i of plan.add) board.items.push(A().clone(i));
-    if (plan.rooms.length) {board.rooms ||= []; board.rooms.push(...A().clone(plan.rooms));}
+    const items = [], fields = [];
+    for (const u of plan.update) {const i = byId.get(u.id); if (i) {Object.assign(i, A().clone(u.set)); items.push(i);}}
+    for (const i of plan.add) {const made = A().clone(i); board.items.push(made); items.push(made);}
+    if (plan.rooms.length) {board.rooms ||= []; board.rooms.push(...A().clone(plan.rooms)); fields.push("rooms");}
     const renames = new Map((plan.renames || []).map(r => [r.from, r.to]));
     if (renames.size) {
-      for (const i of board.items) if (!isPart(i) && renames.has(i.net)) i.net = renames.get(i.net);
+      for (const i of board.items) if (!isPart(i) && renames.has(i.net)) {i.net = renames.get(i.net); items.push(i);}
       for (const r of board.pcbDrawing?.pours || []) if (renames.has(r.net)) r.net = renames.get(r.net);
+      fields.push("pcbDrawing.pours");
     }
+    if (items.length || fields.length) touched?.push({doc:board, items, fields});
     return plan.add.length + plan.update.length + plan.rooms.length + renames.size;
   }
   // Channel designators on the board follow renamed schematic parts (annotate.js calls this
   // inside its edit, after the schematic changes).
-  function renameChannels(project, boards = "*") {
+  // touched (optional): a list that receives what the call changed (applySync).
+  function renameChannels(project, boards = "*", touched) {
     if (!H() || !hasChannels(instances(project).instances)) return 0;
     let n = 0;
     for (const b of project.documents) {
       if (b.kind !== "pcb" || !(boards === "*" || boards === true || boards === b.id || Array.isArray(boards) && boards.includes(b.id))) continue;
-      try {n += applySync(project, syncPlan(project, b.id, undefined, {renameOnly:true}));} catch {}
+      try {n += applySync(project, syncPlan(project, b.id, undefined, {renameOnly:true}), touched);} catch {}
     }
     return n;
   }
@@ -537,26 +543,31 @@ globalThis.WaffleMultichannel = (() => {
       problems:plan.rooms.reduce((n, r) => n + r.unmatched.length + r.locked.length + r.unmappedNets.length + r.conflicts.length + r.footprints.length + (r.skipped ? 1 : 0), 0)};
     return plan;
   }
-  function applyReplicate(project, plan, defs = new Map(project.library.map(d => [d.id, d]))) {
+  // touched (optional): a list that receives what the call changed, as the undo journal's hints: the
+  // objects it moved, removed and added, the board's fields (rooms, poured regions, label rows) and the
+  // library, where a flip makes or refreshes mirrored definitions.
+  function applyReplicate(project, plan, defs = new Map(project.library.map(d => [d.id, d])), touched) {
     const board = project.documents.find(d => d.id === plan.board), byId = new Map(board.items.map(i => [i.id, i]));
     // Every side change is a flip (replicatePlan): it makes or refreshes mirrored definitions in this edit and mirrors
     // the part's text and label rows. pre runs where the part stands; side runs at its new place.
     const flip = steps => steps.length && PE().applyFlip(board, project, {parts:steps}, defs);
     const moves = plan.moves.map(m => [m, byId.get(m.id)]).filter(([, i]) => i);
     flip(moves.filter(([m]) => m.pre).map(([m, i]) => ({id:i.id, to:{side:m.pre, angle:(-(i.angle || 0) % 360 + 360) % 360, x:i.x, y:i.y}})));
+    const items = moves.map(([, i]) => i);
     for (const [m, i] of moves) {Object.assign(i, A().clone(m.set)); for (const k of m.unset) delete i[k];}
     flip(moves.filter(([m]) => m.side).map(([m, i]) => ({id:i.id, to:{side:m.side, angle:m.set.angle, x:m.set.x, y:m.set.y}})));
     const gone = new Set(plan.remove);
     if (gone.size) {
-      for (let k = board.items.length - 1; k >= 0; k--) if (gone.has(board.items[k].id)) board.items.splice(k, 1);
+      for (let k = board.items.length - 1; k >= 0; k--) if (gone.has(board.items[k].id)) {items.push(board.items[k]); board.items.splice(k, 1);}
       const pours = board.pcbDrawing?.pours;
       if (Array.isArray(pours)) {const kept = pours.filter(r => !gone.has(r.polygon)); if (kept.length) board.pcbDrawing.pours = kept; else delete board.pcbDrawing.pours;}
     }
-    for (const i of plan.add) board.items.push(A().clone(i));
+    for (const i of plan.add) {const made = A().clone(i); board.items.push(made); items.push(made);}
     const rooms = new Map(R().list(board).map(r => [r.id, r]));
     for (const s of plan.shapes) {const r = rooms.get(s.id); if (r) r.points = s.points.map(p => [...p]);}
     const polys = plan.add.filter(i => i.kind === "polygon").map(i => i.id);
     if (polys.length) R().repour(board, defs, polys);
+    touched?.push({doc:board, items, fields:true}, {library:true});
     return plan.moves.length + plan.add.length + plan.remove.length;
   }
   function replicateSummary(plan) {
@@ -620,7 +631,8 @@ globalThis.WaffleMultichannel = (() => {
     if (!plan.channels) {h.info(plan.issues[0]); return plan;}
     if (plan.add.length || plan.update.length || plan.rooms.length || plan.renames.length) {
       if (h.doc().id !== board.id) h.selectDocument(board.id);
-      h.edit(() => applySync(h.project(), plan));
+      const touched = [];
+      h.edit(() => applySync(h.project(), plan, touched), undefined, () => touched);
     }
     h.info(syncSummary(plan) + (plan.issues.length ? " " + plan.issues[0] : ""));
     return plan;
@@ -666,11 +678,12 @@ globalThis.WaffleMultichannel = (() => {
     const actions = el("div", null, "work-actions");
     button(actions, "Close", () => d.close());
     button(actions, "Apply naming", () => {
-      h.edit(() => {store(h.project(), state); renameChannels(h.project(), "*");});
+      const touched = [{fields:["multichannel"]}];
+      h.edit(() => {store(h.project(), state); renameChannels(h.project(), "*", touched);}, undefined, () => touched);
       status.textContent = "Channel naming saved; board designators follow it."; paint();
     });
     button(actions, "Update Board from Channels", () => {
-      if (JSON.stringify(settings(h.project())) !== JSON.stringify({...settings(h.project()), ...state})) h.edit(() => store(h.project(), state));
+      if (JSON.stringify(settings(h.project())) !== JSON.stringify({...settings(h.project()), ...state})) h.edit(() => store(h.project(), state), undefined, [{fields:["multichannel"]}]);
       const plan = runSync(); if (plan) {status.textContent = syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : ""); paint();}
     }, true);
     d.append(actions);
@@ -733,7 +746,8 @@ globalThis.WaffleMultichannel = (() => {
     button(actions, "Preview", () => {const p = plan(); if (p) show(p, false);});
     button(actions, "Apply", () => {
       const p = plan(); if (!p) return;
-      h.edit(() => applyReplicate(h.project(), p, h.defs()));
+      const touched = [];
+      h.edit(() => applyReplicate(h.project(), p, h.defs(), touched), undefined, () => touched);
       show(p, true); h.info(replicateSummary(p));
     }, true);
     d.append(actions);

@@ -149,7 +149,7 @@ globalThis.WaffleSymbols = (() => {
     const mkBtn=(text,fn,cls,variant)=>globalThis.WaffleUI?.nativeButton?WaffleUI.nativeButton(text,fn,cls,null,{variant}):Object.assign(node("button",text,cls),{type:"button",onclick:fn});
     const cancel=mkBtn("Cancel",()=>dialog.close()),apply=mkBtn("Apply to project",()=>{
       const settings={...prefs,mappings:[...mapped]};
-      let report;edit(()=>{report=applyPreferences(project,settings);});
+      let report;edit(()=>{report=applyPreferences(project,settings);},undefined,[{library:true},{fields:["symbolPreferences"]}]);
       const msg=report.changed+" symbol definition"+(report.changed===1?"":"s")+" updated.";
       info(msg);if(!report.skipped.length){dialog.close();return;}
       dialog.replaceChildren(heading,node("p",msg),node("p","These symbols kept their library drawings."));

@@ -664,7 +664,7 @@ globalThis.WaffleSchAppearance = (() => {
     const source=await WaffleImport.read(doc.sourceName,new Uint8Array(await original.arrayBuffer()));
     if(!ctx.current())throw Error("The design changed while reading the SchDoc. Choose the original again.");
     const {appearance,matched,custom}=planRestore(doc,project.library,source);
-    ctx.edit(()=>{doc.schRestored=appearance;});
+    ctx.edit(()=>{doc.schRestored=appearance;},undefined,[{doc,items:[],fields:["schRestored"]}]);
     ctx.info("Restored sheet appearance · "+matched+" matched objects"+(custom?" · "+custom+" custom symbol placements kept":""));
   }
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.

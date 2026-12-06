@@ -691,7 +691,7 @@ globalThis.WaffleFanout = (() => {
           out.append(b);
         }
         if (result.add.length) {
-          ctx.edit(() => { for (const item of result.add) ctx.doc.items.push(item); }); // one undo step
+          ctx.edit(() => { for (const item of result.add) ctx.doc.items.push(item); }, undefined, [{doc: ctx.doc, items: result.add}]); // one undo step: the vias and stubs it adds
           ctx.info?.("Fanout added " + r.vias + " vias.");
         }
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }

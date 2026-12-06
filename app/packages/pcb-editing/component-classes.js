@@ -292,6 +292,9 @@ globalThis.WaffleComponentClasses = (() => {
 
   // ------------------------------------------------------------------ selection filter (pcb-edit.js)
   // One class narrows what can be selected on the board: its components and their pads.
+  // What an edit of the classes dialog changes: fields of the board (its class store) and of the project
+  // (a rule that names a renamed class). No object's content.
+  const classFields = doc => [{doc, items: [], fields: true}, {fields: true}];
   let H = null, filterClass = "", filterCache = null;
   function filterIds() {
     const doc = H?.doc?.();
@@ -410,7 +413,7 @@ globalThis.WaffleComponentClasses = (() => {
           if (!name) throw Error("Enter a class name.");
           if (names(host.doc(), host.project()).includes(name)) throw Error("A class named " + name + " already exists.");
           const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
-          host.edit(() => set(host.doc(), name, refs)); input.value = "";
+          host.edit(() => set(host.doc(), name, refs), undefined, classFields(host.doc())); input.value = "";
           current = {name, source: "user"}; pickerOpen = !refs.length; paint();
           say(refs.length ? "Created " + name + " with " + refs.length + " selected components." : "Created " + name + ". Add components below.");
         });
@@ -643,7 +646,7 @@ globalThis.WaffleComponentClasses = (() => {
                   if (Object.hasOwn(store(doc), value)) throw Error("A class named " + value + " already exists.");
                   const commit = () => {
                     if (closed || host.doc() !== doc || host.project() !== project) return;
-                    host.edit(() => rename(doc, c.name, value, project));
+                    host.edit(() => rename(doc, c.name, value, project), undefined, classFields(host.doc()));
                     current = {name: value, source: "user"};
                     paint();
                   };
@@ -652,13 +655,13 @@ globalThis.WaffleComponentClasses = (() => {
                   else commit();
                 });
               }), "quiet", "sm"),
-              cbtn("Delete", safe(() => { host.edit(() => remove(host.doc(), c.name)); current = null; paint(); }), "quiet", "sm")
+              cbtn("Delete", safe(() => { host.edit(() => remove(host.doc(), c.name), undefined, classFields(host.doc())); current = null; paint(); }), "quiet", "sm")
             );
           } else {
             barActs.append(cbtn("Copy as user class", safe(() => {
               let name = c.name + " copy", n = 2; const taken = new Set(names(host.doc(), host.project()));
               while (taken.has(name)) name = c.name + " copy " + n++;
-              host.edit(() => set(host.doc(), name, c.members)); current = {name, source: "user"}; paint();
+              host.edit(() => set(host.doc(), name, c.members), undefined, classFields(host.doc())); current = {name, source: "user"}; paint();
             }), "secondary", "sm"));
           }
           bar.append(barLeft, barActs);
@@ -686,7 +689,7 @@ globalThis.WaffleComponentClasses = (() => {
             const addSelBtn = cbtn("Add selected", safe(() => {
               const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
               if (!refs.length) throw Error("Select components on the board first.");
-              host.edit(() => add(host.doc(), c.name, refs)); paint();
+              host.edit(() => add(host.doc(), c.name, refs), undefined, classFields(host.doc())); paint();
             }));
             toolBar.append(addBtn, addSelBtn);
           } else {
@@ -716,7 +719,7 @@ globalThis.WaffleComponentClasses = (() => {
               for (const ref of shown.slice(0, 60)) {
                 const info = infoMap.get(ref);
                 const chip = cbtn("+ " + ref + (info?.val && info.val !== "—" ? " · " + info.val : ""), safe(() => {
-                  host.edit(() => add(host.doc(), c.name, [ref])); selectedRef = ref; paint();
+                  host.edit(() => add(host.doc(), c.name, [ref]), undefined, classFields(host.doc())); selectedRef = ref; paint();
                 }), "secondary", "sm");
                 plist.append(chip);
               }
@@ -767,7 +770,7 @@ globalThis.WaffleComponentClasses = (() => {
                 const rm = cel("button", null, "ui-icon-button"); rm.type = "button"; rm.dataset.size = "sm";
                 rm.setAttribute("aria-label", "Remove " + ref); rm.title = "Remove from class";
                 rm.append(cicon("delete"));
-                rm.onclick = safe(() => { host.edit(() => removeMembers(host.doc(), c.name, [ref])); if (selectedRef === ref) selectedRef = null; paint(); });
+                rm.onclick = safe(() => { host.edit(() => removeMembers(host.doc(), c.name, [ref]), undefined, classFields(host.doc())); if (selectedRef === ref) selectedRef = null; paint(); });
                 actTd.append(rm);
                 tr.append(actTd);
               }

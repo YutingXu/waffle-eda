@@ -7,6 +7,9 @@ globalThis.WaffleBoardShapeUI = (() => {
   const Shape = globalThis.WaffleBoardShape;
   const {CHAIN_TOL, apply, area, pointAt:at, bounds, contourBounds, current, fromUser, head, holes, line, originPoint, setOrigin, svgPath, toUser} = Shape;
   const editing = () => globalThis.WaffleBoardShapeEditing;
+  // What storing a board shape changes, for the undo journal: the board's outline and its exact shape,
+  // with any objects added beside it.
+  const shapeHint = (doc, items = []) => [{doc, items, fields: ["outline", "boardShape"]}];
   const SVGNS = "http://www.w3.org/2000/svg";
   function elIn(doc, tag, text, cls, attrs) {
     const d = doc || document;
@@ -169,7 +172,7 @@ globalThis.WaffleBoardShapeUI = (() => {
     if (!shape) { host.append(elIn(d, "p", "The board has no outline yet. Use the Board Wizard or define it from selected objects.", "bsh-note")); return; }
     const b = bounds(shape), params = editing().analyze(shape), ll = toUser(doc, [b[0], b[3]]);
     const commit = o => {
-      try { const next = editing().resize(shape, o); ctx.edit(() => apply(doc, next, shape.source)); opt.after?.(); }
+      try { const next = editing().resize(shape, o); ctx.edit(() => apply(doc, next, shape.source), undefined, shapeHint(doc)); opt.after?.(); }
       catch (e) { say(e.message); }
     };
     const grid = elIn(d, "div", null, "bsh-grid");
@@ -225,7 +228,7 @@ globalThis.WaffleBoardShapeUI = (() => {
         acts.append(WaffleUIKit.iconButton("delete", "Delete cutout " + (i + 1), {size: "sm", doc: d, run: e => {
           e.stopPropagation();
           try {
-            ctx.edit(() => apply(doc, editing().removeCutout(shape, i), shape.source));
+            ctx.edit(() => apply(doc, editing().removeCutout(shape, i), shape.source), undefined, shapeHint(doc));
             opt.after?.();
             say("Cutout " + (i + 1) + " removed.");
           } catch (err) { say(err.message); }
@@ -245,7 +248,7 @@ globalThis.WaffleBoardShapeUI = (() => {
     // Board origin.
     const o = elIn(d, "div", null, "bsh-origin");
     o.append(elIn(d, "h4", "Board origin", "bsh-sub"), elIn(d, "p", doc.origin ? "At " + u.fmt(doc.origin[0]) + ", " + u.fmt(doc.origin[1]) + " (design coordinates)" : "Design origin (0, 0)", "bsh-note"));
-    const setO = p => { try { ctx.edit(() => setOrigin(doc, p)); opt.after?.(); say(p ? "Board origin set." : "Board origin cleared."); } catch (e) { say(e.message); } };
+    const setO = p => { try { ctx.edit(() => setOrigin(doc, p), undefined, [{doc, items: [], fields: ["origin"]}]); opt.after?.(); say(p ? "Board origin set." : "Board origin cleared."); } catch (e) { say(e.message); } };
     const row = elIn(d, "div", null, "bsh-row");
     row.append(buttonIn(d, "Lower-left", () => setO(originPoint(doc, "lower-left")), null, "Set the origin at the board's lower-left corner"),
       buttonIn(d, "Centre", () => setO(originPoint(doc, "centre")), null, "Set the origin at the centre of the board extents"));
@@ -457,7 +460,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             run() {
               const r = st.result;
               if (!r?.shape) throw Error("No closed outline to define.");
-              ctx.edit(() => apply(live(), r.shape, st.source === "component" ? "component" : "primitives"));
+              ctx.edit(() => apply(live(), r.shape, st.source === "component" ? "component" : "primitives"), undefined, shapeHint(live()));
               done("Board shape defined: " + summaryText(current(live()), u) + ".");
             }
           };
@@ -589,7 +592,7 @@ globalThis.WaffleBoardShapeUI = (() => {
                   e.stopPropagation();
                   try {
                     const cur = current(live());
-                    ctx.edit(() => apply(live(), editing().removeCutout(cur, i), cur.source));
+                    ctx.edit(() => apply(live(), editing().removeCutout(cur, i), cur.source), undefined, shapeHint(live()));
                     st.editError = "";
                     st.editBadContour = null;
                     const rem = (current(live())?.cutouts || []).length;
@@ -690,7 +693,7 @@ globalThis.WaffleBoardShapeUI = (() => {
                 st.editError = "";
                 st.editBadContour = null;
                 try {
-                  ctx.edit(() => apply(live(), editing().replaceCutout(cur, idx, nextContour), cur.source));
+                  ctx.edit(() => apply(live(), editing().replaceCutout(cur, idx, nextContour), cur.source), undefined, shapeHint(live()));
                   say("Cutout " + (idx + 1) + " updated.");
                   refreshHead();
                   paint();
@@ -756,7 +759,7 @@ globalThis.WaffleBoardShapeUI = (() => {
                       const res = editing().roundCorners(cur, {contour: idx}, {style: st.roundStyle, size: st.roundSize});
                       if (!res.applied.length) { st.editError = res.skipped[0]?.reason || "No corners could be rounded."; st.editBadContour = null; paint(); return; }
                       st.editError = ""; st.editBadContour = null;
-                      ctx.edit(() => apply(live(), res.shape, cur.source));
+                      ctx.edit(() => apply(live(), res.shape, cur.source), undefined, shapeHint(live()));
                       say("Cutout " + (idx + 1) + ": cut " + res.applied.length + " corner" + (res.applied.length === 1 ? "" : "s") + (res.reduced.length ? " (reduced to fit)" : "") + ".");
                       refreshHead();
                       paint();
@@ -799,7 +802,7 @@ globalThis.WaffleBoardShapeUI = (() => {
                 if (prob) throw Error(prob);
                 next = editing().addCutout(next, c);
               }
-              ctx.edit(() => apply(live(), next, cur.source));
+              ctx.edit(() => apply(live(), next, cur.source), undefined, shapeHint(live()));
               const total = (current(live())?.cutouts || []).length;
               st.mode = "edit";
               st.selected = Math.max(0, total - 1);
@@ -860,7 +863,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             run() {
               if (!last) throw Error("Check the board parameters.");
               const holes = editing().holeItems(last.holes, {pad: st.pad});
-              ctx.edit(() => { apply(live(), last.shape, "wizard"); live().items.push(...holes); });
+              ctx.edit(() => { apply(live(), last.shape, "wizard"); live().items.push(...holes); }, undefined, shapeHint(live(), holes));
               done("Board created: " + summaryText(current(live()), u) + (holes.length ? " with " + holes.length + " mounting hole" + (holes.length === 1 ? "" : "s") : "") + ".");
             }
           };
@@ -977,10 +980,10 @@ globalThis.WaffleBoardShapeUI = (() => {
               if (ctx.currentProject && ctx.currentProject() !== project || live() !== target) throw Error("The target board changed. Import the drawing again.");
               const added = r.model.documents[0];
               if (kind === "shape") {
-                ctx.edit(() => apply(target, globalThis.WaffleBoardShape.fresh(added), "dxf"));
+                ctx.edit(() => apply(target, globalThis.WaffleBoardShape.fresh(added), "dxf"), undefined, shapeHint(target));
                 done("Board shape imported from " + st.name + ". " + summaryText(current(target), u) + ".");
               } else {
-                ctx.edit(() => { for (const item of added.items) target.items.push(item); });
+                ctx.edit(() => { for (const item of added.items) target.items.push(item); }, undefined, [{doc: target, items: added.items}]);
                 done("Imported " + added.items.length + " graphics onto " + st.target + ".");
               }
               await globalThis.WaffleNavHost.showImportReport(r, [target.id], [st.name]);

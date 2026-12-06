@@ -224,6 +224,11 @@ globalThis.WaffleTutorial = (() => {
   // [skip spot: dx, dy from the centre]
   const SPOT = {conn: [-35.56, 0], res: [-12.7, -10.16], led: [10.16, -10.16]};
 
+  // What a skipped step writes, for the undo journal. The authoring calls and engines a step runs do not
+  // report their changes and the tutorial design is a handful of objects, so a step declares the whole of
+  // the document it works on: the sheet (with the library, for a part new to it) or the board.
+  const wholeDoc = d => ({doc: d, items: d.items, fields: true});
+  const sheet = f => () => [wholeDoc(f.sch), {library: true}], board = f => () => [wholeDoc(f.pcb)];
   const tutorialPart = (project, template) => project.library.find(def => def.catalogueId === template)?.id || template;
 
   // ------------------------------------------------------------------ steps
@@ -232,19 +237,19 @@ globalThis.WaffleTutorial = (() => {
   // done(f, c): completion from the project facts f and the controller c (ran flags, start state).
   const STEPS = [
     {id: "led", kind: "schematic", action: "library", done: f => !!f.led,
-      skip: (c, f) => c.editSch(p => c.author().placePart(p, {sheet: f.sch.id, def: ledDef(p), ...c.spot(f, "led"), rotation: 0}))},
+      skip: (c, f) => c.editSch(p => c.author().placePart(p, {sheet: f.sch.id, def: ledDef(p), ...c.spot(f, "led"), rotation: 0}), sheet(f))},
     {id: "resistor", kind: "schematic", action: "library", done: f => !!f.res,
-      skip: (c, f) => c.editSch(p => c.author().placePart(p, {sheet: f.sch.id, def: tutorialPart(p, "std-r"), ...c.spot(f, "res"), value: "330 Ω"}))},
+      skip: (c, f) => c.editSch(p => c.author().placePart(p, {sheet: f.sch.id, def: tutorialPart(p, "std-r"), ...c.spot(f, "res"), value: "330 Ω"}), sheet(f))},
     {id: "connector", kind: "schematic", action: "library", done: f => !!f.conn,
-      skip: (c, f) => c.editSch(p => c.author().placePart(p, {sheet: f.sch.id, def: tutorialPart(p, "std-j2"), ...c.spot(f, "conn"), value: "Power"}))},
+      skip: (c, f) => c.editSch(p => c.author().placePart(p, {sheet: f.sch.id, def: tutorialPart(p, "std-j2"), ...c.spot(f, "conn"), value: "Power"}), sheet(f))},
     {id: "wire", kind: "schematic", action: "route", done: f => f.wired,
       skip: (c, f) => { need(f.res && f.led, "Place the resistor and the LED first.");
-        c.editSch(p => c.author().addWire(p, {sheet: f.sch.id, from: {designator: f.res.ref, pin: "2"}, to: {designator: f.led.ref, pin: anode(f)}})); }},
+        c.editSch(p => c.author().addWire(p, {sheet: f.sch.id, from: {designator: f.res.ref, pin: "2"}, to: {designator: f.led.ref, pin: anode(f)}}), sheet(f)); }},
     {id: "power", kind: "schematic", action: "sch-power", menu: '[data-action="sch-power"][data-power-net="GND"]', done: f => f.powered,
       skip: (c, f) => { need(f.res && f.led && f.conn, "Place the three parts first.");
         const nets = f.nets, has = (part, pin, net) => nets.get(part.id + "/" + pin) === net;
         const want = [[f.res, otherPin(f, f.res), "VCC"], [f.conn, "1", "VCC"], [f.led, cathode(f), "GND"], [f.conn, "2", "GND"]].filter(([part, pin, net]) => !has(part, pin, net));
-        c.editSch(p => { for (const [part, pin, net] of want) c.author().addPowerPort(p, {sheet: f.sch.id, net, at: {designator: part.ref, pin}}); }); }},
+        c.editSch(p => { for (const [part, pin, net] of want) c.author().addPowerPort(p, {sheet: f.sch.id, net, at: {designator: part.ref, pin}}); }, sheet(f)); }},
     {id: "annotate", kind: "schematic", action: "annotate", done: (f, c) => f.annotated && (c.ran.annotate || c.seen.annotate || c.entry.annotated === false),
       skip: async c => { const AN = await c.need("WaffleAnnotate"); c.edit(p => { const plan = AN.plan(p, {}); if (plan.changes.length) AN.apply(p, plan, {boards: "*"}); }); c.ran.annotate = true; }},
     {id: "erc", kind: "schematic", action: "compile", done: (f, c) => c.ran.erc?.errors === 0,
@@ -256,25 +261,25 @@ globalThis.WaffleTutorial = (() => {
         c.edit(p => { const plan = E.plan(p, {board: f.pcb.id, scope: "*", direction: "pcb"}); const r = E.execute(p, plan, null); if (r.failed) throw Error(r.error || r.failed + " changes failed"); });
         c.view(f.pcb.id, "fit-document"); }},
     {id: "shape", kind: "pcb", action: "board-wizard", done: f => !!f.outline,
-      skip: (c, f) => { c.edit(p => c.author().setBoardOutline(p, {board: f.pcb.id, rect: [0, 0, 30, 20]})); c.view(f.pcb.id, "fit-document"); }},
+      skip: (c, f) => { c.edit(p => c.author().setBoardOutline(p, {board: f.pcb.id, rect: [0, 0, 30, 20]}), board(f)); c.view(f.pcb.id, "fit-document"); }},
     {id: "place", kind: "pcb", action: "arrange-board", done: f => f.placed,
       skip: (c, f) => { need(f.outline, "Give the board a shape first.");
         const [x0, y0, x1, y1] = A().bounds(f.outline), w = x1 - x0, h = y1 - y0, cy = y0 + h / 2, ref = d => f.boardParts.find(i => i.link === d?.link);
         const slots = [[ref(f.conn), x0 + w * .18, cy, 0], [ref(f.res), x0 + w * .48, cy - h * .2, 0], [ref(f.led), x0 + w * .78, cy - h * .2, 180]];
         let k = 0; for (const i of f.boardParts) if (!slots.some(s => s[0] === i)) slots.push([i, x0 + w * (.3 + .15 * k), y0 + h * .78, 0]), k++;
-        c.edit(p => { for (const [i, x, y, rotation] of slots) if (i) c.author().moveComponent(p, {board: f.pcb.id, component: i.id, x, y, rotation}); });
+        c.edit(p => { for (const [i, x, y, rotation] of slots) if (i) c.author().moveComponent(p, {board: f.pcb.id, component: i.id, x, y, rotation}); }, board(f));
         c.view(f.pcb.id, "fit-document"); }},
     {id: "route", kind: "pcb", action: "route", menu: '[data-action="route"][data-scope="pcb"][data-hint], [data-action="route"][data-scope="pcb"]', done: f => f.tracks > 0,
       skip: async (c, f) => { const R = await c.need("WaffleRouter"), [from, to] = firstConnection(f) || need(null, "Update the PCB and place the parts first.");
-        c.edit(() => { const r = R.route(f.pcb, f.defs, {from: from.at, to: to.at, net: from.net, layer: "Top", budgetMs: 2000}); if (!r.ok) throw Error("No route was found (" + (r.status || "blocked") + ")."); R.apply(f.pcb, r.plan); }); }},
+        c.edit(() => { const r = R.route(f.pcb, f.defs, {from: from.at, to: to.at, net: from.net, layer: "Top", budgetMs: 2000}); if (!r.ok) throw Error("No route was found (" + (r.status || "blocked") + ")."); R.apply(f.pcb, r.plan); }, board(f)); }},
     {id: "autoroute", kind: "pcb", action: "autoroute-all", done: f => f.synced && f.unrouted === 0,
       wait: f => f.unrouted ? t("step.autoroute.wait", {count: f.unrouted}) : null,
       skip: async (c, f) => { const AR = await c.need("WaffleAutorouter"), st = AR.STRATEGIES.find(s => s.id === "default2") || AR.STRATEGIES[0];
         c.edit(p => { const plan = AR.routeBoard(f.pcb, f.defs, {project: p, scope: {}, fanout: false, router: {...st.router, timeLimit: 20000}});
-          globalThis.WaffleRouter?.apply ? WaffleRouter.apply(f.pcb, plan) : (f.pcb.items.push(...(plan.add || []))); }); }},
+          globalThis.WaffleRouter?.apply ? WaffleRouter.apply(f.pcb, plan) : (f.pcb.items.push(...(plan.add || []))); }, board(f)); }},
     {id: "pour", kind: "pcb", action: "polygon-pour", done: f => f.pour,
       skip: async (c, f) => { const PP = await c.need("WafflePolygonPour"); need(f.outline, "Give the board a shape first.");
-        c.edit(() => { f.pcb.items.push(PP.make(f.outline.map(q => [...q]), {net: "GND", layer: "Top", name: "GND pour"})); PP.apply(f.pcb, f.defs, {}); }); }},
+        c.edit(() => { f.pcb.items.push(PP.make(f.outline.map(q => [...q]), {net: "GND", layer: "Top", name: "GND pour"})); PP.apply(f.pcb, f.defs, {}); }, board(f)); }},
     {id: "drc", kind: "pcb", action: "drc", done: (f, c) => c.ran.drc?.errors === 0,
       wait: (f, c) => c.ran.drc?.errors ? t("step.drc.errors", {count: c.ran.drc.errors}) : null,
       skip: async (c, f) => { const R = await c.need("WaffleRules"), defs = f.defs, p = c.host.project();
@@ -325,8 +330,10 @@ globalThis.WaffleTutorial = (() => {
       if (list.every(n => globalThis[n] != null)) return Promise.resolve(Array.isArray(names) ? list.map(n => globalThis[n]) : globalThis[names]);
       if (!L) return Promise.reject(Error(list.find(n => globalThis[n] == null) + " is not loaded."));
       return L.need(names); };
-    c.edit = fn => host.edit(() => fn(host.project()));
-    c.editSch = fn => { if (c.ids && host.currentId?.() !== c.ids.sch) host.selectDocument?.(c.ids.sch); c.edit(fn); };
+    // touched: what the step writes, for the undo journal; a step that says nothing (Annotate and Update PCB
+    // work across the project) declares the whole project.
+    c.edit = (fn, touched = host.touchedAll) => host.edit(() => fn(host.project()), undefined, touched);
+    c.editSch = (fn, touched) => { if (c.ids && host.currentId?.() !== c.ids.sch) host.selectDocument?.(c.ids.sch); c.edit(fn, touched); };
     c.spot = (f, k) => { const [cx, cy] = sheetCentre(f.sch), [dx, dy] = SPOT[k]; return {x: cx + dx, y: cy + dy}; };
     c.view = (id, a) => { try { if (host.currentId?.() !== id) host.selectDocument?.(id); if (a) host.act?.(a); } catch {} };
     // Read-only checks also run the real command in the editor, so Messages shows the result.

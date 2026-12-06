@@ -148,6 +148,10 @@ globalThis.WaffleRuleSets = (() => {
   }
 
   // ---------------------------------------------------------------- project store
+  // What save() and remove() write, as the undo journal's hint: the project's rule sets. Making a set
+  // active also stores the board's rules (what WaffleProjectRules.touched names).
+  const SETS = [{fields: ["ruleSets"]}];
+  const rulesTouched = project => globalThis.WaffleProjectRules.touched(project);
   const store = (project, create) => {
     if (!project.ruleSets && create) project.ruleSets = {version: VERSION, sets: []};
     return project.ruleSets || null;
@@ -195,12 +199,14 @@ globalThis.WaffleRuleSets = (() => {
   function remove(project, name) {
     const s = store(project, false);
     if (!s) return false;
-    const before = s.sets.length;
-    s.sets = s.sets.filter(x => x.name.toLowerCase() !== String(name).toLowerCase());
-    for (const [id, n] of Object.entries(s.active || {})) if (n.toLowerCase() === String(name).toLowerCase()) delete s.active[id];
-    if (s.active && !Object.keys(s.active).length) delete s.active;
-    if (!s.sets.length && !s.active) delete project.ruleSets;
-    return s.sets.length !== before;
+    const before = s.sets.length, lower = String(name).toLowerCase();
+    const sets = s.sets.filter(x => x.name.toLowerCase() !== lower);
+    const active = Object.fromEntries(Object.entries(s.active || {}).filter(([, n]) => n.toLowerCase() !== lower));
+    // The store that goes with its last set is taken off the project as it was: undo puts that object back.
+    if (!sets.length && !Object.keys(active).length) { delete project.ruleSets; return before > 0; }
+    s.sets = sets;
+    if (Object.keys(active).length) s.active = active; else delete s.active;
+    return sets.length !== before;
   }
   // The board's current rules as a set.
   function fromBoard(project, doc, name, meta = {}) {
@@ -323,7 +329,7 @@ globalThis.WaffleRuleSets = (() => {
     const saveBtn = button("Save board rules…", safe(() => {
       const name = globalThis.prompt?.("Rule set name", (board().name || "Board") + " rules");
       if (!name) return;
-      ctx.edit(() => save(project(), fromBoard(project(), board(), name.trim())));
+      ctx.edit(() => save(project(), fromBoard(project(), board(), name.trim())), undefined, SETS);
       selected = name.trim(); paint(); say("Saved rule set " + selected + ".");
     }), "rset-save-btn", "Store the board's current rules as a named set in this project");
     const libFoot = el("div", null, "ui-manager-side-foot"); libFoot.append(saveBtn);
@@ -341,7 +347,7 @@ globalThis.WaffleRuleSets = (() => {
           if (!f) return;
           const text = f.text ? await f.text() : new TextDecoder().decode(await f.arrayBuffer());
           const got = importText(text, f.name || "");
-          ctx.edit(() => { for (const x of got) save(project(), x); });
+          ctx.edit(() => { for (const x of got) save(project(), x); }, undefined, SETS);
           selected = got[0].name; paint(); say(got.length + " rule set" + (got.length === 1 ? "" : "s") + " imported.");
         })},
         {label: "Export…", enabled: !!s, run: safe(async () => {
@@ -352,7 +358,7 @@ globalThis.WaffleRuleSets = (() => {
         "-",
         {label: "Delete", enabled: !!s && !s.builtin, run: safe(() => {
           if (!s || s.builtin) { say("Starter sets cannot be deleted."); return; }
-          ctx.edit(() => remove(project(), s.name));
+          ctx.edit(() => remove(project(), s.name), undefined, SETS);
           selected = list(project())[0]?.name || null; paint(); say("Deleted " + s.name + ".");
         })}
       ];
@@ -365,12 +371,12 @@ globalThis.WaffleRuleSets = (() => {
       const s = selected && get(project(), selected);
       if (!s) return;
       let x = null;
-      ctx.edit(() => { x = WaffleRuleGroups.edit(board(), project(), r => WaffleRuleGroups.addSet(r, s)); });
+      ctx.edit(() => { x = WaffleRuleGroups.edit(board(), project(), r => WaffleRuleGroups.addSet(r, s)); }, undefined, rulesTouched(project()));
       paint(); say(x.set.name + " added to the board as a rule set (" + x.rules + " rules).");
     }), "", "Add the selected set's rules to this board as a separate rule set") : null;
     const makeActive = button("Make active", safe(() => {
       if (!selected) return;
-      ctx.edit(() => activate(project(), board(), selected));
+      ctx.edit(() => activate(project(), board(), selected), undefined, [...rulesTouched(project()), ...SETS]);
       paint(); say(selected + " is now the active rule set of " + (board().name || "the board") + ". Run the design rule check to see its violations.");
     }), "", "Copy the selected set into the board rules");
     makeActive.dataset.variant = "primary";

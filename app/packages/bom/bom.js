@@ -660,7 +660,15 @@ globalThis.WaffleBOM = (() => {
     return out;
   }
   // Apply planned changes; refuses everything if any part changed meanwhile.
-  function applyChanges(project, changes) {
+  // What a list of [item, change] pairs changed, as the undo journal's hints: the parts, by document.
+  function partsTouched(project, plan, touched) {
+    if (!touched) return;
+    const by = new Map();
+    for (const [item, c] of plan) { if (!by.has(c.doc)) by.set(c.doc, new Set()); by.get(c.doc).add(item); }
+    for (const d of project.documents) if (by.has(d.id)) touched.push({doc: d, items: [...by.get(d.id)]});
+  }
+  // touched (optional): a list that receives what the call changed (partsTouched).
+  function applyChanges(project, changes, touched) {
     const items = new Map(), docs = new Set(changes.map(c => c.doc));
     for (const d of project.documents) if (docs.has(d.id)) for (const i of d.items) items.set(d.id + "\u0001" + i.id, i);
     const plan = changes.map(c => {
@@ -676,6 +684,7 @@ globalThis.WaffleBOM = (() => {
       if (sub == null) item[k] = c.after;
       else { if (!item.parameters || typeof item.parameters !== "object") item.parameters = {}; item.parameters[sub] = c.after; }
     }
+    partsTouched(project, plan, touched);
     return plan.length;
   }
   // Tab-separated text for the clipboard (Excel-compatible quoting).
@@ -1805,8 +1814,8 @@ globalThis.WaffleBOM = (() => {
         const on = clean(value) !== "" && !falsy(value) && !/^fitted$/i.test(clean(value));
         const keys = targetParts(f).flatMap(p => [p.item, p.mate?.item].filter(Boolean).map(V.keyOf));
         try {
-          const run = () => V.setParts(live(), collected.variant.id, keys, {fitted: !on});
-          if (typeof ctx.edit === "function") ctx.edit(run); else run();
+          const touched = [], run = () => V.setParts(live(), collected.variant.id, keys, {fitted: !on}, touched);
+          if (typeof ctx.edit === "function") ctx.edit(run, undefined, () => touched); else run();
         } catch (e) { status.textContent = e.message || String(e); return; }
         status.textContent = (on ? "Not fitted" : "Fitted") + " in " + collected.variant.name + ": " + count(targetParts(f).length, "part") + ".";
         recollect();
@@ -1818,8 +1827,8 @@ globalThis.WaffleBOM = (() => {
     function edit(changes, what) {
       if (!changes.length) return;
       try {
-        const run = () => applyChanges(live(), changes);
-        if (typeof ctx.edit === "function") ctx.edit(run); else run();
+        const touched = [], run = () => applyChanges(live(), changes, touched);
+        if (typeof ctx.edit === "function") ctx.edit(run, undefined, () => touched); else run();
       } catch (e) { status.textContent = e.message || String(e); return; }
       const parts = new Set(changes.map(x => x.ref)).size;
       status.textContent = "Set " + what + " on " + count(parts, "part") + ".";
@@ -1891,7 +1900,7 @@ globalThis.WaffleBOM = (() => {
         try {
           let saved;
           const run = () => { saved = saveView(live(), v); };
-          if (typeof ctx.edit === "function") ctx.edit(run); else run();
+          if (typeof ctx.edit === "function") ctx.edit(run, undefined, [{fields: ["bomViews"]}]); else run();
           state.viewName = saved.name; paintViews(); remember(); paintPanel();
           status.textContent = "Saved view " + saved.name + " in the project.";
         } catch (e) { status.textContent = e.message; }
@@ -1899,7 +1908,7 @@ globalThis.WaffleBOM = (() => {
       const del = button("Delete", () => {
         const n = state.viewName; if (!n) return;
         const run = () => deleteView(live(), n);
-        if (typeof ctx.edit === "function") ctx.edit(run); else run();
+        if (typeof ctx.edit === "function") ctx.edit(run, undefined, [{fields: ["bomViews"]}]); else run();
         state.viewName = ""; Object.assign(state, viewState(prefsView())); paintViews(); recollect(true);
         status.textContent = "Deleted view " + n + ".";
       });

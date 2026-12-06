@@ -298,20 +298,34 @@ globalThis.WaffleHistoryEdits = (() => {
       if (!cells) globalThis.Waffle.validate(trial,{normalize:false});
     } catch (error) { throw Error("Restoring this history step would leave the design invalid. "+error.message); }
 
-    const itemScopes=new Map();
-    let precise=true;
+    // What the restore declares to the undo journal: the objects it changes, adds or removes, by document;
+    // the fields it sets on a document or on the project; the library. A document that comes or goes, and
+    // the order of the documents, are seen in the project's list of documents. Objects put in another order
+    // are not something a declaration can name: that restore is compared in full.
+    const itemScopes=new Map(), docFields=new Map(), projectFields=new Set();
+    let precise=true, library=false;
     for (const op of ops) {
       const [root,d,field,item]=op.path;
       if (root === "documents" && d?.id) {
         docs.add(d.id);
         if (!field) for (const row of op.before?.items || []) ids.add(row.id);
       }
-      if (root !== "documents" || !d?.id || field !== "items" || !item?.id) {precise=false;continue;}
-      ids.add(item.id);
+      if (root === "library") {library=true;continue;}
+      if (root !== "documents") {if (typeof root === "string") projectFields.add(root); else precise=false; continue;}
+      if (op.path.length === 1 || d?.id && !field) continue;
+      if (!d?.id || typeof field !== "string") {precise=false;continue;}
       if (!itemScopes.has(d.id)) itemScopes.set(d.id,new Set());
+      if (field !== "items") {
+        if (!docFields.has(d.id)) docFields.set(d.id,new Set());
+        docFields.get(d.id).add(field);continue;
+      }
+      if (!item?.id) {precise=false;continue;}
+      ids.add(item.id);
       itemScopes.get(d.id).add(item.id);
     }
-    const hint=precise ? () => cells?.hints ?? [...itemScopes].map(([did,keys]) => ({doc:host.docById(did),items:[...keys]})) : undefined;
+    const hint=precise ? () => cells?.hints ?? [...[...itemScopes].filter(([did]) => host.docById(did)).map(([did,keys]) =>
+      docFields.has(did) ? {doc:host.docById(did),items:[...keys],fields:[...docFields.get(did)]} : {doc:host.docById(did),items:[...keys]}),
+      ...(library ? [{library:true}] : []),{fields:[...projectFields]}] : undefined;
     const changed=host.edit(cells?.apply ?? (()=>apply(p,ops,true)),label,hint,{documents:[...docs],items:[...ids]});
     return {applied:changed === false ? 0 : ops.length,preserved:preserved()};
   }

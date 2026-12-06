@@ -1,0 +1,222 @@
+"use strict";
+// Project records and whole-design edits made from the editor shell that declare what they change:
+// job sets and release records, revisions, proposals (the checked path of scripts, commands and AI
+// tools), history restore, the guided tutorial's skipped steps and frame-to-sheet conversion. Each runs
+// with strict journal verification, then is undone and redone (tests/support/declared-edits.cjs).
+const assert = require("node:assert/strict");
+const {open, step: checked, state, idle, caught} = require("../support/declared-edits.cjs");
+// DECLARED_EDITS_TRACE=1 prints each step as it starts.
+const step = (page, label, ...rest) => { if (process.env.DECLARED_EDITS_TRACE) console.log("  " + label); return checked(page, label, ...rest); };
+
+const act = (page, name) => page.evaluate(name => WaffleNavHost.act(name), name);
+const show = (page, id) => page.evaluate(id => { const h = WaffleNavHost; h.selectDocument(id); h.setTool("select"); h.select([]); h.view().fit(h.doc(), h.defs()); h.redraw(); h.flushChrome?.(); }, id);
+
+// step() for an edit that takes the project's own keys out and puts them back (a design replaced by a
+// stored one): undo and redo restore every value, and may leave the project's keys in another order.
+const content = json => { const p = JSON.parse(json); return JSON.stringify(Object.fromEntries(Object.keys(p).sort().map(k => [k, p[k]]))); };
+async function replaced(page, label, run) {
+  await idle(page);
+  const before = await state(page);
+  await run(page);
+  const after = await state(page);
+  assert.notEqual(content(after.json), content(before.json), label + ": changed the project");
+  assert.equal(after.missed, before.missed, label + ": declared everything it changed");
+  assert.ok(after.scoped > before.scoped, label + ": was recorded from its declaration");
+  assert.equal(after.full, before.full, label + ": did not compare the whole project");
+  assert.equal(after.steps - before.steps, 1, label + ": one undo step");
+  await page.evaluate(() => WaffleNavHost.act("undo")); await idle(page);
+  assert.equal(content((await state(page)).json), content(before.json), label + ": undo restores the project");
+  await page.evaluate(() => WaffleNavHost.act("redo")); await idle(page);
+  assert.equal(content((await state(page)).json), content(after.json), label + ": redo restores the edit");
+  assert.deepEqual(page.declaredErrors, [], label + ": no page error");
+}
+
+async function jobSets(page) {
+  await show(page, "board");
+  await act(page, "output-jobs");
+  const dialog = page.locator("dialog.rel-dialog[open]");
+  // A release of the design as opened (pre-flight wants it saved), then its record removed.
+  await step(page, "record a release", async () => {
+    await dialog.getByRole("button", {name: "Run pre-flight, then make the versioned release package"}).click();
+    await page.waitForFunction(() => WaffleNavHost.project().releases?.length === 1).catch(async e => { throw Error("No release was recorded: " + await dialog.locator(".rel-status").innerText() + " / " + e.message); });
+  });
+  await dialog.getByRole("tab", {name: /Releases/}).click();
+  await dialog.getByRole("radio", {name: /^Compare to /}).check();
+  await step(page, "remove a release record", async () => {
+    await dialog.getByRole("button", {name: "Remove the B release (or A) from the history"}).click();
+    await page.locator("dialog[open]").filter({hasText: "Remove this release from the history"}).getByRole("button", {name: "Remove", exact: true}).click();
+    await page.waitForFunction(() => !WaffleNavHost.project().releases);
+  });
+  await dialog.getByRole("tab", {name: /Outputs/}).click();
+  await step(page, "save a job set", () => dialog.getByRole("button", {name: "Save a copy of this preset in the project"}).click());
+  await step(page, "duplicate a job set", () => dialog.getByRole("button", {name: "Save a copy under a new name"}).click());
+  await step(page, "delete a job set", async () => {
+    await dialog.getByRole("button", {name: "Delete this job set"}).click();
+    await page.locator("dialog[open]").filter({hasText: "Delete the job set"}).getByRole("button", {name: "Delete", exact: true}).click();
+    await page.waitForFunction(() => WaffleNavHost.project().outputJobs?.length === 1);
+  });
+  await page.keyboard.press("Escape");
+}
+
+// The shared clipboard commands (the History session and MCP run the same adapters): record an edit, paste an entry.
+async function clipboardCommands(page) {
+  await show(page, "board");
+  await page.evaluate(() => WaffleLazy.need(["WaffleVisualHistory", "WaffleClipHistory", "WaffleProposal"]));
+  await step(page, "drop a clipboard entry on the canvas", async () => {
+    const entries = await page.evaluate(() => WaffleClipHistory.list().length);
+    await page.evaluate(() => { WaffleNavHost.select(["viaB2"]); WaffleNavHost.act("copy"); });
+    await page.waitForFunction(n => WaffleClipHistory.list().length > n && WaffleClipHistory.list()[0].kind === "pcb", entries);
+    const count = await page.evaluate(() => WaffleNavHost.doc().items.length);
+    await page.evaluate(() => {
+      const h = WaffleNavHost, r = h.canvas().getBoundingClientRect(), at = h.view().worldToScreen([14, 24]), data = new DataTransfer();
+      data.setData("application/x-atrium-clip", WaffleClipHistory.list()[0].id);
+      h.canvas().dispatchEvent(new DragEvent("drop", {bubbles: true, cancelable: true, clientX: r.left + at[0], clientY: r.top + at[1], dataTransfer: data}));
+    });
+    await page.waitForFunction(n => WaffleNavHost.doc().items.length > n, count);
+  });
+}
+
+async function revisions(page) {
+  await show(page, "board");
+  await act(page, "revisions");
+  const dialog = page.locator("dialog[open]").filter({has: page.locator(".revisions-body")});
+  await step(page, "start a revision", () => dialog.getByRole("button", {name: /^Start Rev/}).click());
+  await step(page, "revision notes", () => dialog.getByLabel("Revision notes").evaluate(n => { n.value = "First build"; n.dispatchEvent(new Event("change")); }));
+  // Release without outputs: the checks run, failures are overridden with a reason, the design freezes.
+  await dialog.getByRole("button", {name: /^Release Rev A…/}).click();
+  await dialog.locator("#rev-outputs").uncheck();
+  await dialog.getByRole("button", {name: "Run Checks"}).click();
+  await dialog.getByRole("button", {name: "Run Checks Again"}).waitFor();
+  for (const why of await dialog.locator("input.revisions-override").all()) await why.fill("Driver project");
+  await step(page, "release a revision", async () => {
+    await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
+    await page.waitForFunction(() => WaffleNavHost.project().revisions?.length === 1);
+  });
+  if (await dialog.getByRole("button", {name: "← Back"}).count()) await dialog.getByRole("button", {name: "← Back"}).click();
+  await step(page, "mark a revision obsolete", () => dialog.getByRole("button", {name: /^Mark Rev A obsolete/}).click());
+  await replaced(page, "start the next revision from a released one", async () => {
+    await dialog.getByRole("button", {name: "Start the next revision from Rev A"}).click();
+    await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "B");
+  });
+  await page.keyboard.press("Escape");
+}
+
+// A proposal: the difference between the project and an edited copy of it, applied through the checked path
+// that scripts, Butter commands, macros and AI tools share. `how` picks the direct path or the staged one.
+const propose = (page, edit, how = "checked") => page.evaluate(async ([edit, how]) => {
+  await WaffleLazy.need(["WaffleProposal"]);
+  const h = WaffleNavHost, p = h.project(), next = JSON.parse(JSON.stringify(p));
+  new Function("p", "doc", edit)(next, id => next.documents.find(d => d.id === id));
+  const {proposal} = WaffleProposal.build(p, next, {allowV1: false});
+  if (!proposal) throw Error("The edit changed nothing.");
+  const count = how === "staged" ? WaffleProposal.prepare(p, proposal, Waffle.validate).apply((change, touched, scope) => h.edit(change, "Proposal", touched, scope))
+    : WaffleProposal.applyChecked(p, proposal, {validate: Waffle.validate, edit: (fn, _, touched, scope) => h.edit(fn, "Proposal", touched, scope)});
+  if (!count) throw Error("The proposal was not applied.");
+}, [edit, how]);
+
+async function proposals(page) {
+  await show(page, "board");
+  await step(page, "proposal: change, add and remove objects on two documents", () => propose(page, `
+    const b = doc("board"), s = doc("sheet");
+    b.items.find(i => i.id === "viaA2").drill = .35;
+    b.items = b.items.filter(i => i.id !== "trackA2");
+    b.items.push({kind: "via", id: "v-new", net: "B2", layer: "Multi", x: 5, y: 5, diameter: .6, drill: .3});
+    s.items.push({id: "note-new", kind: "textframe", text: "Added", x: 30, y: 0, w: 10, h: 6});`));
+  await step(page, "proposal: fields of a document and of the project", () => propose(page, `
+    doc("board").viaTemplates = [{name: "Small", diameter: .5, drill: .25}];
+    doc("sheet").sheet = {...(doc("sheet").sheet || {}), params: {Title: "Power"}};
+    p.parameters = {...(p.parameters || {}), Rev: "B"};`));
+  await step(page, "proposal: a field inside a project record", () => propose(page, `p.parameters.Rev = "C"; p.parameters.Owner = "Lab";`));
+  await step(page, "proposal: staged sets on an object, a document and the project", () => propose(page, `
+    doc("board").items.find(i => i.id === "br").x = 12;
+    doc("board").grid = .25;
+    doc("sheet").sheet.params.Title = "Supply";
+    p.parameters.Rev = "D";`, "staged"));
+  await step(page, "proposal: a library entry", () => propose(page, `p.library.find(d => d.id === "std-c").value = "1 uF";`));
+  await step(page, "proposal: a document added", () => propose(page, `p.documents.push({...Waffle.sheet("schematic", "Extra"), id: "extra"});`));
+}
+
+// A history restore: the reviewed difference between the design and an earlier state of it, written back.
+const restore = (page, edit) => page.evaluate(async edit => {
+  await WaffleLazy.need(["WaffleVisualHistory"]);
+  const h = WaffleNavHost, p = h.project(), earlier = JSON.parse(JSON.stringify(p));
+  new Function("p", "doc", edit)(earlier, id => earlier.documents.find(d => d.id === id));
+  const result = WaffleHistoryEdits.restore(h, WaffleHistoryEdits.plan(JSON.parse(JSON.stringify(p)), earlier), "Restore from history");
+  if (!result.applied) throw Error("Nothing was restored.");
+}, edit);
+
+async function historyRestore(page) {
+  await show(page, "board");
+  await step(page, "restore: objects changed, added and removed", () => restore(page, `
+    const b = doc("board");
+    b.items.find(i => i.id === "viaB2").diameter = .7;
+    b.items = b.items.filter(i => i.id !== "trackB2");
+    b.items.push({kind: "via", id: "v-old", net: "A2", layer: "Multi", x: 8, y: 22, diameter: .6, drill: .3});`));
+  await step(page, "restore: fields of a document and of the project", () => restore(page, `
+    doc("board").grid = 1.27;
+    doc("board").outline[2] = [42, 31];
+    p.parameters = {Rev: "A"};`));
+  await step(page, "restore: a library entry with an object", () => restore(page, `
+    p.library.find(d => d.id === "std-c").value = "10 nF";
+    doc("sheet").items.find(i => i.id === "R3").value = "22k";`));
+}
+
+// The guided tutorial's "Skip this step" does each step for the user in a fresh practice project.
+async function tutorial(browser) {
+  const page = await open(browser);
+  try {
+    await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleTutorial"]);
+      globalThis.tutorialRun = WaffleTutorial.create(WaffleNavHost, {ui: false, storage: null});
+      if (await tutorialRun.begin() === false) throw Error("The tutorial did not start.");
+    });
+    // The steps that edit the design; the others (the checks, the outputs) only read it.
+    const edits = ["led", "resistor", "connector", "wire", "power", "annotate", "eco", "shape", "place", "route", "autoroute", "pour"], done = [];
+    for (;;) {
+      const id = await page.evaluate(() => tutorialRun.state().step);
+      if (!id || done.includes(id)) break;
+      const skip = () => page.evaluate(async () => { if (!await tutorialRun.skip()) throw Error("Skip failed: " + tutorialRun.state().error); });
+      // Annotate has work to do when a part has no number yet.
+      if (id === "annotate") await page.evaluate(() => { const h = WaffleNavHost, part = h.doc().items.find(i => i.kind === "part" && /^R/.test(i.ref)); h.edit(() => { part.ref = "R?"; }, "Clear a designator", [part]); });
+      if (edits.includes(id)) await step(page, "tutorial: skip " + id, skip); else await skip().catch(() => {});
+      done.push(id);
+    }
+    for (const id of edits.filter(id => id !== "autoroute")) assert.ok(done.includes(id), "the tutorial skipped " + id + " (" + done.join(", ") + ")");
+  } finally { await page.close(); }
+}
+
+// Closing a modified document's tab with Don't Save puts the document back as it was saved, in one undo step.
+async function dontSave(browser) {
+  const page = await open(browser);
+  try {
+    await show(page, "board");
+    // The tabs note each document's saved state at an idle moment after the project opens; the edit comes after it.
+    await page.waitForTimeout(700);
+    await page.evaluate(() => { WaffleDocTabs.capture(); const h = WaffleNavHost, via = h.doc().items.find(i => i.id === "viaA1"); h.edit(() => { via.drill = .4; h.doc().grid = .5; }, "Edit", [{doc: h.doc(), items: [via], fields: ["grid"]}]); });
+    await step(page, "close a tab without saving", async () => {
+      const closed = page.evaluate(() => WaffleDocTabs.run(WaffleNavHost, "close", {id: "board"}));
+      await page.locator("dialog.doc-tabs-dialog[open]").getByRole("button", {name: "Don’t Save"}).click();
+      await closed;
+    });
+  } finally { await page.close(); }
+}
+
+async function test(browser) {
+  await dontSave(browser);
+  await tutorial(browser);
+  const page = await open(browser);
+  try {
+    await jobSets(page);
+    await proposals(page);
+    await historyRestore(page);
+    await clipboardCommands(page);
+    await revisions(page);
+  } finally { await page.close(); }
+}
+module.exports = test;
+if (require.main === module) {
+  const {chromium} = require("../support/playwright.cjs");
+  chromium.launch({headless: true, ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"})})
+    .then(async browser => { try { await test(browser); console.log("ok - declared shell edits (records)"); } finally { await browser.close(); } })
+    .catch(e => { console.error(e); process.exit(1); });
+}

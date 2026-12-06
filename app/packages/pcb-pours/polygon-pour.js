@@ -5136,7 +5136,8 @@ globalThis.WafflePolygonPour=(()=>{
   // the commit does not void their input key. Nothing moves when any item changed since `seq`.
   // The undo store's touched set for a live commit: apply() edits no item in place (it writes the pours and
   // signatures and drops replaced imported pour tracks from the list); adopting an imported fill can.
-  const hintFor=doc=>doc.pcbDrawing?.sourceFill?undefined:{doc,items:[]};
+  // What a refill writes: the board's drawing (its pours and their markers), no item.
+  const hintFor=doc=>doc.pcbDrawing?.sourceFill?undefined:{doc,items:[],fields:["pcbDrawing"]};
   function restamp(doc,seq){
     const J=journalOf();if(seq==null||!J?.changed)return;
     let ch;try{ch=J.recordedChanges?.(doc,seq)??J.changed(doc,seq);}catch{return;}
@@ -6181,6 +6182,9 @@ globalThis.WafflePolygonPour=(()=>{
       !report.stale.length&&!report.imported;
   }
   // The editor's Repour All (Tools › Polygon Pours): one undo step, none when nothing would change.
+  // What a repour writes, for the edit that commits it (the undo journal's hint): the copper basis of the
+  // pours it fills (those named, else every pour) and the board's poured copper with its signatures.
+  const repourHint=(doc,only)=>[{doc,items:only||polygons(doc).map(p=>p.id),fields:["pcbDrawing","sourcePourSignature"]}];
   function repour(doc,defs,options={},edit,info){
     if(!(doc.items||[]).some(i=>i.kind==="polygon"))return info("This board has no polygon pours.");
     if(queryPending(doc,options)){
@@ -6553,7 +6557,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!options.detached&&!doc.pcbDrawing.sourceFill){
       stateMemo=null;
       if(live.cache?.doc===doc)live.cache=null;
-      noteAdoption(doc,mode!=="pour"&&!repair?{doc,items:[]}:undefined);
+      noteAdoption(doc,mode!=="pour"&&!repair?hintFor(doc):undefined);
     }
     return changed;
   }
@@ -7200,7 +7204,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!picked.length){host.info?.("Select a polygon pour to repour. Repour All repours every pour.");return;}
     const defs=host.defs(),only=affected(d,picked.map(i=>i.id),defs);
     let r;
-    try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
+    try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
     if(!r)return;
     const name=p=>p.name||((p.net||"No Net")+" on "+p.layer),more=only.length-picked.length;
     host.info?.("Repoured "+(picked.length===1?name(picked[0]):picked.length+" pours")+(more>0?" and "+more+" later pour"+(more===1?"":"s")+" on the same layer":"")+".");
@@ -7469,7 +7473,7 @@ globalThis.WafflePolygonPour=(()=>{
         }
         started=true;
         try{options.onProgress?.({done:0,total:polygons(doc).length});}catch{/* display only */}
-        await repour(doc,d,{...o,signal},fn=>H.edit(fn),m=>H.info?.(m));
+        await repour(doc,d,{...o,signal},fn=>H.edit(fn,undefined,()=>repourHint(doc,o.only)),m=>H.info?.(m));
       }
     }finally{SETTLE.progress.delete(progress);}
   }
@@ -8613,16 +8617,17 @@ globalThis.WafflePolygonPour=(()=>{
         button("OK",()=>{
           const values=read();
           if(outlineOf(base).length<3)throw Error("The polygon outline needs at least three vertices.");
-          let result;
+          let result,item,only;
           ctx.edit(()=>{
-            let item=existing&&(doc.items||[]).find(i=>i.id===existing.id);
+            item=existing&&(doc.items||[]).find(i=>i.id===existing.id);
             if(!item){item=base;doc.items.push(item);}
             for(const [k,v] of Object.entries(values)){if(v===undefined||(k==="name"&&!v))delete item[k];else item[k]=v;}
             validate(item);
             // Pour on OK in the same undo step: this polygon and every pour it
             // affects (a new pour fills at once; Altium pours on OK).
-            result=apply(doc,defs,{...(ctx.options||{}),only:affected(doc,[item.id],defs)});
-          });
+            only=affected(doc,[item.id],defs);
+            result=apply(doc,defs,{...(ctx.options||{}),only});
+          },undefined,()=>[{doc,items:[item,...only],fields:["pcbDrawing","sourcePourSignature"]}]);
           const n=result?.regions?.length||0;
           const warn=Object.values(result?.stats?.polygons||{}).map(x=>x.warning).filter(Boolean);
           ctx.info?.("Polygon poured · "+n+" region"+(n===1?"":"s")+" · "+Math.round(result?.stats?.ms||0)+" ms"+(warn.length?" · Warning: "+warn.join(" "):""));
@@ -8637,7 +8642,7 @@ globalThis.WafflePolygonPour=(()=>{
 
   // Place a new pour or edit the selected one. Repour All commits a single undo step.
   function command(action, {doc, defs, project, edit, info}, selected, layer) {
-    if (action === "repour") return repour(doc, defs, {project}, edit, info);
+    if (action === "repour") return repour(doc, defs, {project}, fn => edit(fn, undefined, () => repourHint(doc)), info);
     const base = {doc, defs, unit: project.units || "mm", edit, info, layer: layer || "Top", options: {project}};
     const draw = globalThis.WafflePCBDraw;
     if (selected?.kind === "polygon" && !draw?.drawPour) { open({...base, polygon: selected}); return; }
@@ -8646,7 +8651,7 @@ globalThis.WafflePolygonPour=(()=>{
     open({...base, outline: doc.outline.map(p => [...p])});
   }
 
-  return Object.freeze({DEFAULTS,command,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,pour,repourAll,repourParallel,pourDependencies,repour,apply,stale,current,state,inspectCopper,ownerState,contactRegions,strip,place,affected,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
+  return Object.freeze({DEFAULTS,command,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,pour,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,ownerState,contactRegions,strip,place,affected,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
       get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},

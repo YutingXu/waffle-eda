@@ -2457,7 +2457,7 @@ globalThis.WaffleExtensions = (() => {
     const e = exts.get(id), files = e && await code.get(id);
     if (!files) throw Error("Install the extension first.");
     const bundle = {manifest: e.manifest, files: Object.fromEntries(Object.entries(files).filter(([k]) => k !== "waffle-extension.json"))};
-    host.edit(() => { const p = host.project(); p.extensions = (p.extensions || []).filter(x => x?.manifest?.id !== id).concat([bundle]); });
+    host.edit(() => { const p = host.project(); p.extensions = (p.extensions || []).filter(x => x?.manifest?.id !== id).concat([bundle]); }, undefined, [{fields: ["extensions"]}]);
     const set = trustSet(); set.add(id + "@" + bundleDigest(bundle.manifest, bundle.files)); ls.set(TRUST, [...set]);
     host.info?.(e.manifest.name + " is now saved with the project.");
   }
@@ -2518,7 +2518,7 @@ globalThis.WaffleExtensions = (() => {
     lastProject = null; syncProject();
     lastKind = host.project().documents.find(d => d.id === host.documentId())?.kind;
     for (const e of exts.values()) if (e.enabled && e.status !== "blocked") { registerContributions(e); startupCheck(e); }
-    globalThis.WaffleScripting?.bind?.({project: () => host.project(), edit: fn => host.edit(() => fn(host.project()), undefined, [])});
+    globalThis.WaffleScripting?.bind?.({project: () => host.project(), edit: (fn, touched) => host.edit(() => fn(host.project()), undefined, touched)});
     doc?.addEventListener("toggle", ev => { if (whenNodes && ev.target?.open && ev.target.matches?.("details.work-menu")) syncWhen(ev.target); }, true);
     globalThis.WaffleWorkbench?.onOpen?.(tidyExtGroup); // menu-groups: extension group last, before the menu is fitted
     // Kill switch, registered on the window in the capture phase so it works while any

@@ -27,14 +27,17 @@ globalThis.WaffleRevisionsUI = (() => {
     return b;
   }
   let host = null, chip = null, banner = null, chipSig = "";
+  // What starting a revision or editing its notes changes, for the undo journal: the working revision record.
+  const REVISION = [{fields: ["revision"]}];
 
   function ctxOf(ctx) {
     const live = () => ctx?.currentProject?.() || host?.project?.() || ctx?.project;
     const info = m => (ctx?.info || host?.info)?.(m);
     // One undo step, allowed through the read-only gate (these are the revision operations).
-    const edit = (fn, label) => {
+    // touched: what fn changes, for the undo journal (the project fields the operation writes).
+    const edit = (fn, label, touched) => {
       let out;
-      RV().allow(() => { const run = () => { out = fn(live()); }; if (host?.edit) host.edit(run, label); else if (typeof ctx?.edit === "function") ctx.edit(run); else run(); });
+      RV().allow(() => { const run = () => { out = fn(live()); }; if (host?.edit) host.edit(run, label, touched); else if (typeof ctx?.edit === "function") ctx.edit(run, undefined, touched); else run(); });
       sync(true);
       return out;
     };
@@ -106,7 +109,7 @@ globalThis.WaffleRevisionsUI = (() => {
     d.append(head, body, foot);
     let view = options.view || "overview", focusRow = 0;
     const say = (m, bad) => { status.textContent = m || ""; status.classList.toggle("is-bad", !!bad); };
-    const run = (fn, label, done) => { try { const r = c.edit(fn, label); say(done ? done(r) : ""); } catch (e) { say(e.message, true); } paint(); };
+    const run = (fn, label, done, touched) => { try { const r = c.edit(fn, label, touched); say(done ? done(r) : ""); } catch (e) { say(e.message, true); } paint(); };
 
     function paint() {
       const p = c.live(), w = R.working(p), revs = R.list(p), st = R.storeStats(p);
@@ -125,7 +128,7 @@ globalThis.WaffleRevisionsUI = (() => {
           el("p", "A revision is a named, frozen copy of the board (A, B, C…). Start Rev A, edit as usual, then Release: Waffle runs the DRC and ERC, " +
             "writes the outputs to " + R.outputsFolder(p, "A") + "/ and freezes the design. Released revisions are read-only; New Revision From… starts the next one."));
         const letter = el("input", null, "revisions-letter ui-field", {"aria-label": "First revision", maxlength: "8", value: R.nextLetter(p)});
-        const go = btn("Start Rev " + R.nextLetter(p), () => run(q => R.start(q, {letter: letter.value}), "Start revision " + letter.value, r => "Rev " + r.letter + " started as a draft."), "primary");
+        const go = btn("Start Rev " + R.nextLetter(p), () => run(q => R.start(q, {letter: letter.value}), "Start revision " + letter.value, r => "Rev " + r.letter + " started as a draft.", REVISION), "primary");
         letter.oninput = () => { go.textContent = "Start Rev " + (letter.value.trim().toUpperCase() || "?"); };
         const row = el("div", null, "revisions-row"); row.append(el("label", "First revision", null, {for: "rev-first"}), letter, go); letter.id = "rev-first";
         empty.append(row);
@@ -143,7 +146,7 @@ globalThis.WaffleRevisionsUI = (() => {
       notes.value = w.notes || "";
       const acts = el("div", null, "revisions-actions");
       if (w.status === "draft") {
-        notes.onchange = () => run(q => R.setNotes(q, notes.value), "Edit revision notes", () => "Notes saved.");
+        notes.onchange = () => run(q => R.setNotes(q, notes.value), "Edit revision notes", () => "Notes saved.", REVISION);
         acts.append(btn("Release Rev " + w.letter + "…", () => { view = "release"; paint(); }, "primary"));
       } else {
         notes.readOnly = true;
@@ -168,7 +171,7 @@ globalThis.WaffleRevisionsUI = (() => {
           const cmp = btn("Compare", () => startDiff(ctx, r.id, "working"), null, "Compare Rev " + r.letter + " with the working design");
           const from = btn("Start from", () => { newFrom(ctx, r.id); paint(); }, null, "Start the next revision from Rev " + r.letter);
           const flip = btn(r.status === "obsolete" ? "Reinstate" : "Obsolete", () => run(q => R.setStatus(q, r.id, r.status === "obsolete" ? "released" : "obsolete"),
-            "Mark revision " + r.letter + " " + (r.status === "obsolete" ? "released" : "obsolete"), x => "Rev " + x.letter + " is " + R.statusLabel(x.status).toLowerCase() + "."), null,
+            "Mark revision " + r.letter + " " + (r.status === "obsolete" ? "released" : "obsolete"), x => "Rev " + x.letter + " is " + R.statusLabel(x.status).toLowerCase() + ".", [{fields: ["revision", "revisions"]}]), null,
             (r.status === "obsolete" ? "Mark Rev " + r.letter + " released again" : "Mark Rev " + r.letter + " obsolete"));
           const tdA = el("td", null, "revisions-row-actions"); tdA.append(cmp, from, flip);
           const stDiv = el("td"); stDiv.append(chipOf(r.status));
@@ -277,7 +280,7 @@ globalThis.WaffleRevisionsUI = (() => {
           const e = R.freeze(q, {date, letter, checks: rel.checks || [], overrides, outputs: rel.outputs ? folder + "/" : undefined, release: res?.record?.id});
           if (res?.record) G.WaffleRelease.add(q, res.record);
           return e;
-        }, "Release revision " + letter);
+        }, "Release revision " + letter, [{fields: ["revision", "revisions", "revisionStore", "releases"]}]);
         rel.files = res ? res.files.map(f => ({name: folder + "/" + f.name, data: f.data})) : null;
         rel.folder = folder;
         say("Released Rev " + letter + (res ? (res.ok ? "" : " (some outputs failed: see the Release page)") + ". Save the outputs below." : ". No outputs were made."), res && !res.ok);
@@ -314,7 +317,8 @@ globalThis.WaffleRevisionsUI = (() => {
       replace = true;
     }
     try {
-      const r = c.edit(q => R.newFrom(q, ref, {replaceDraft: replace}), src ? "New revision from " + src.letter : "New revision");
+      // Starting from a stored revision replaces the whole design with it.
+      const r = c.edit(q => R.newFrom(q, ref, {replaceDraft: replace}), src ? "New revision from " + src.letter : "New revision", src ? host?.touchedAll : REVISION);
       c.info("Rev " + r.letter + " is a draft" + (r.from ? " from Rev " + r.from : "") + ". Edit away.");
       host?.moduleLoaded?.();
       return r;

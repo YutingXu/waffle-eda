@@ -93,7 +93,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       for(const r of s.rows) {
         const box=el("fieldset"),check=el("input",null,"ui-checkbox");check.type="checkbox";check.checked=W.checked(project,r)===true;check.disabled=W.checked(project,r)===null;
         const label=el("label",null,"sw-check"), rowTitle=el("span",r.text);label.append(check,rowTitle);box.append(label);
-        check.onchange=()=>{const live=get();try{h.edit(()=>W.setDone(project,live,r.id,check.checked),"Check to-do",r.threadId?undefined:[live]);}catch(e){status.textContent=e.message;}};
+        check.onchange=()=>{const live=get();try{h.edit(()=>W.setDone(project,live,r.id,check.checked),"Check to-do",r.threadId?[{fields:["review"]}]:[live]);}catch(e){status.textContent=e.message;}};
         const prop=(k,v)=>write("Edit checklist row",n=>{const live=n.rows.find(x=>x.id===r.id);if(v==null||v===""&&k!=="text")delete live[k];else live[k]=v;if(k==="text")rowTitle.textContent=v;});
         const itemInput=input(box,"Item",r.text,v=>prop("text",v));
         const assigneeInput=input(box,"Assignee",r.assignee,v=>prop("assignee",v),{max:128});
@@ -119,7 +119,8 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         G.WaffleReviewNotes?.links(box,{project,doc,item,row:r,input,closeDialog:close,refresh:schedule,edit(fn){
           const live=get(),target=live?.widget.state.rows.find(v=>v.id===r.id);
           if(!target)throw Error("Checklist row unavailable.");
-          h.edit(()=>fn(target),"Link Review thread");
+          // The row takes or drops its thread; a thread made here is a new record of project.review.
+          h.edit(()=>fn(target),"Link Review thread",[{doc,items:[live]},{fields:["review"]}]);
         }});
         box.append(button("Remove item",()=>write("Remove checklist row",n=>{n.rows=n.rows.filter(x=>x.id!==r.id);},true)));body.append(box);linked(r);
       }

@@ -337,7 +337,7 @@ globalThis.WafflePaletteActions = (() => {
         const P = await need("WafflePanel"), d = owner(c);
         const old = P.normalize(d.panel);
         if (old[key] >= 30) return;
-        c.host.edit(() => {d.panel = P.normalize({...old, [key]:old[key] + 1});}, label);
+        c.host.edit(() => {d.panel = P.normalize({...old, [key]:old[key] + 1});}, label, [{doc:d, items:[], fields:["panel"]}]);
         c.host.info("Board array " + d.panel.rows + " × " + d.panel.cols + ".");
       }));
     }

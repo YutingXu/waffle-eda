@@ -1708,6 +1708,9 @@ globalThis.WaffleRouter = (() => {
     else persistFeatures(W, from);
     W.hullEpoch = (W.hullEpoch || 0) + 1;
   }
+  // What applying a plan changes, for the edit that applies it (the undo journal's hint): the objects it
+  // modifies (the list apply() filled, else their ids), the ids it removes and the objects it adds.
+  const planHint = (board, plan, touched) => [{doc: board, items: [...(touched || (plan?.modify || []).map(m => m.id)), ...(plan?.remove || []), ...(plan?.add || [])].filter(x => x && (typeof x === "string" || typeof x === "object"))}];
   // Applies an edit plan to the board items. The undo hint can collect in-place changes here;
   // the journal records insertions and removals from the array itself.
   function apply(board, plan, touched) {
@@ -3972,6 +3975,6 @@ globalThis.WaffleRouter = (() => {
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,
     hdiRuleHints, staggerDirs, offsetPoint, placeSpan, viaItems, partInterval, viaTooClose, previewVias, spansClear, holeGapFor, spanDia, spanDrill,
     boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify, loops, touching};
-  return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, slideSession, slideRefusal, tabs,
+  return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, planHint, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, slideSession, slideRefusal, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, slideStatusNames:SLIDE_STATUS, core});
 })();

@@ -15,6 +15,9 @@ globalThis.WaffleImportReports = (() => {
   const state = () => sessions.get(host?.fileSession?.());
   const records = () => state()?.all || [];
   const empty = () => ({all:[], byDocument:new Map(), ruleRows:new Map(), ruleOwners:new Map()});
+  // The import data is kept beside the project and travels with each undo step (capture and restore):
+  // an edit of it alone declares that it writes nothing in the project.
+  const NOTHING = [{fields:[]}];
   function restore(session, value) {
     if (value) sessions.set(session, value);
     else sessions.delete(session);
@@ -270,7 +273,7 @@ globalThis.WaffleImportReports = (() => {
         ruleRows.delete(id);ruleOwners.delete(id);
       }
       restore(host.fileSession(),{...old,all,byDocument,ruleRows,ruleOwners});
-    },"Discard import data");
+    },"Discard import data",NOTHING);
     return !state()?.all.some(e=>e.scopeId===scopeId);
   }
   async function withOriginals(groups, signal, documentId) {
@@ -363,7 +366,7 @@ globalThis.WaffleImportReports = (() => {
       const key = appearance.sourceKey(item);
       if (key && Object.hasOwn(plan.appearance.items, key)) items[item.id] = plan.appearance.items[key];
     }
-    ctx.edit(() => {doc.schRestored = {...plan.appearance, items};});
+    ctx.edit(() => {doc.schRestored = {...plan.appearance, items};}, undefined, [{doc, items:[], fields:["schRestored"]}]);
     ctx.info("Restored sheet appearance · " + plan.matched + " matched objects" +
       (plan.custom ? " · " + plan.custom + " custom symbol placements kept" : ""));
   }
@@ -382,7 +385,7 @@ globalThis.WaffleImportReports = (() => {
       const byDocument = new Map(old.byDocument);
       for (const id of entry.documents) if (byDocument.get(id) === entry) byDocument.set(id, bound);
       sessions.set(host.fileSession(), {...old, all:old.all.map(r => r === entry ? bound : r), byDocument});
-    }, "Link Altium source");
+    }, "Link Altium source", NOTHING);
     host.fileSession().folder?.markSidecarsDirty?.();
   }
   // Reports › Import Report, the project's ⋯ menu and the import notice: the document's report, with
@@ -433,7 +436,7 @@ globalThis.WaffleImportReports = (() => {
         const live = target();
         if (!live) return;
         const at = host.revision(); restore.disabled = true;
-        const ctx = {pickFile:globalThis.WaffleIO.pickFile, current:() => host.doc() === live && host.revision() === at, edit:fn => host.edit(fn, undefined, []), info:text => host.info(text)};
+        const ctx = {pickFile:globalThis.WaffleIO.pickFile, current:() => host.doc() === live && host.revision() === at, edit:(fn, label, touched) => host.edit(fn, label, touched), info:text => host.info(text)};
         try {
           if (entry) await restoreAppearance(host.project(), live, ctx);
           else { await globalThis.WaffleLazy.need("WaffleImport"); await appearance.restore(live, host.project(), ctx); }

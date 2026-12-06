@@ -1698,6 +1698,12 @@ globalThis.WaffleLength = (() => {
     return list;
   }
   // Apply an edit plan to the board (call inside ctx.edit).
+  // What applying a plan writes, for the edit that applies it: the items it names (those it
+  // changes and removes; the ones it adds are at the end of the list) and the board's meander records.
+  const planHint = (board, items) => [{doc: board, items, fields: ["lengthTuning"]}];
+  const planIds = plan => [...(plan?.modify || []).map(m => m.id), ...(plan?.remove || [])];
+  // Storing targets writes the board's length tuning record and no object.
+  const targetsHint = board => [{doc: board, items: [], fields: ["lengthTuning"]}];
   function applyPlan(board, plan) {
     if (!plan) return;
     const byId = new Map((board.items || []).map(i => [i.id, i]));
@@ -3008,7 +3014,7 @@ globalThis.WaffleLength = (() => {
         const title = el("div"); title.append(el("strong", g.name), el("small", (({matched: "Matched Lengths rule", delay: "Matched Delays rule", pairs: "Differential pairs", class: "Net class", custom: "Group"})[g.kind] || "Group") +
           " · target " + target.toFixed(prec) + unit + " ±" + tolerance.toFixed(prec) + unit + " · " + (g.fails ? g.fails + " failing" : "all pass")));
         const acts = el("div", null, "length-group-actions");
-        const fromMax = button(timed ? "Target from slowest" : "Target from longest", () => { ctx.edit(() => setTargetFromLongest(board, defs, [g.key], opts())); invalidate(board); paint(); }, "Store this group's largest measured value as its target");
+        const fromMax = button(timed ? "Target from slowest" : "Target from longest", () => { ctx.edit(() => setTargetFromLongest(board, defs, [g.key], opts()), undefined, targetsHint(board)); invalidate(board); paint(); }, "Store this group's largest measured value as its target");
         const tuneGroup = button("Tune group", () => runTune([g.key]), "Add patterns to every short member of this group");
         fromMax.dataset.groupAction = "target"; tuneGroup.dataset.groupAction = "tune";
         acts.append(fromMax, tuneGroup);
@@ -3048,7 +3054,7 @@ globalThis.WaffleLength = (() => {
       const ids = new Set([...res.plan.modify.map(m => m.id), ...(res.plan.remove || [])]);
       const touched = board.items.filter(i => ids.has(i.id));
       if (touched.length || res.plan.add?.length || res.plan.meanders?.set?.length || res.plan.meanders?.remove?.length)
-        ctx.edit(() => applyPlan(board, res.plan), "Tune matched group", touched);
+        ctx.edit(() => applyPlan(board, res.plan), "Tune matched group", planHint(board, touched));
       const netCount = new Set(touched.map(i => i.net)).size;
       invalidate(board);
       report.replaceChildren();
@@ -3059,7 +3065,7 @@ globalThis.WaffleLength = (() => {
     }
     const done = button("Done", () => d.close());
     done.dataset.variant = "primary";
-    foot.append(button("Set group targets", () => { ctx.edit(() => setTargetFromLongest(board, defs, null, opts())); invalidate(board); paint(); }, "Use the longest length or slowest delay in each group"),
+    foot.append(button("Set group targets", () => { ctx.edit(() => setTargetFromLongest(board, defs, null, opts()), undefined, targetsHint(board)); invalidate(board); paint(); }, "Use the longest length or slowest delay in each group"),
       button("Auto-tune all", () => runTune(null)),
       button("Export CSV", async () => { try { await ctx.exportFile?.((board.name || "board") + " lengths.csv", csv(evaluated)); } catch (e) { ctx.info?.(e.message); } }),
       done);
@@ -3071,7 +3077,7 @@ globalThis.WaffleLength = (() => {
 
   function matchPhase(doc, defs, {rounding, edit, info}) {
     const result = autoTune(doc, defs, {phase: {tolerance: .025, distance: 5}, rounding});
-    if (result.plan.modify.length || result.plan.add?.length || result.plan.remove?.length) edit(() => applyPlan(doc, result.plan));
+    if (result.plan.modify.length || result.plan.add?.length || result.plan.remove?.length) edit(() => applyPlan(doc, result.plan), undefined, planHint(doc, planIds(result.plan)));
     const bumps = result.phase.reduce((count, pair) => count + pair.bumps, 0);
     const bad = result.phase.filter(pair => !pair.ok).length;
     info(result.phase.length ? "Static phase matching: " + bumps + " compensation" + (bumps === 1 ? "" : "s") +
@@ -3106,7 +3112,7 @@ globalThis.WaffleLength = (() => {
           return;
         }
         const touched = touchedOf(p);
-        ctx.edit?.(() => applyPlan(doc, p), "Regenerate meander", touched);
+        ctx.edit?.(() => applyPlan(doc, p), "Regenerate meander", planHint(doc, touched));
         const next = meanderById(doc, id);
         if (next) ctx.select?.(meanderItems(doc, next).map(i => i.id));
         ctx.info?.(p.failed.length ? p.failed[0].reason : "Meander regenerated");
@@ -3114,7 +3120,7 @@ globalThis.WaffleLength = (() => {
       ui.button("Remove meander", () => {
         const p = removeMeanderPlan(doc, [id]);
         const touched = touchedOf(p);
-        ctx.edit?.(() => applyPlan(doc, p), "Remove meander", touched);
+        ctx.edit?.(() => applyPlan(doc, p), "Remove meander", planHint(doc, touched));
         const sel = p.add.length ? p.add.map(i => i.id) : p.modify.length ? p.modify.map(m => m.id) : [];
         ctx.select?.(sel);
         ctx.info?.("Meander removed");

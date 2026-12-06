@@ -771,6 +771,15 @@ globalThis.WafflePCBDraw = (() => {
   function affectedPours(doc, poly, defs, options) {
     return globalThis.WafflePolygonPour?.affected(doc, [poly.id], defs, options) || [];
   }
+  // What an edit that refills pours changes, for the undo journal: the objects it names (objects or
+  // ids, in lists) and the board's poured copper with its signature. A repour also drops the tracks
+  // an importer derived from a pour, which the pour engine does not name: the journal finds objects
+  // that left a list by comparing the list's members, at no cost per object's content.
+  const POURED = ["pcbDrawing", "sourcePourSignature"];
+  const pouring = doc => (...lists) => [{doc, items: lists.flat().filter(Boolean), fields: POURED}];
+  // The board's outline and exact shape, and its rooms.
+  const shapeHint = doc => [{doc, items: [], fields: ["outline", "boardShape"]}];
+  const roomsHint = doc => [{doc, items: [], fields: ["rooms"]}];
 
   function outlineProblem(pts) {
     const clean = cleanPoints(pts);
@@ -783,14 +792,14 @@ globalThis.WafflePCBDraw = (() => {
   /**
    * Polygon modify (one undo step; call inside the editor's edit()): set a cleaned outline and,
    * for a polygon pour, repour it and every pour it affects at once. Throws on an invalid outline.
-   * Returns {points, repoured:[ids], ms, error}.
+   * Returns {points, repoured:[ids], touched:[ids of the pours it refilled or tried to], ms, error}.
    */
   function modifyOutline(doc, defs, item, pts, o = {}) {
     const bad = outlineProblem(pts); if (bad) throw Error(bad);
     item.points = cleanPoints(pts); if (item.fillRect) delete item.fillRect;
-    const out = {points: item.points, repoured: [], ms: 0, error: null}, PP = globalThis.WafflePolygonPour;
+    const out = {points: item.points, repoured: [], touched: [], ms: 0, error: null}, PP = globalThis.WafflePolygonPour;
     if (item.kind !== "polygon" || !PP?.apply) return out;
-    const ids = affectedPours(doc, item, defs, o); if (!ids.length) return out;
+    const ids = out.touched = affectedPours(doc, item, defs, o); if (!ids.length) return out;
     const t0 = Date.now();
     try { PP.apply(doc, defs, {project: o.project, only: ids, reuse: false}); out.repoured = ids; } catch (err) { out.error = err.message; }
     out.ms = Date.now() - t0;
@@ -1000,9 +1009,9 @@ globalThis.WafflePCBDraw = (() => {
   function commit(items, msg) {
     const list = (Array.isArray(items) ? items : [items]).filter(Boolean);
     if (!list.length) return;
-    // The scoped journal already records list insertions. These tools only append items.
+    // These tools only append items, and say which.
     try {
-      H.edit(() => { H.doc().items.push(...list); }, undefined, []);
+      H.edit(() => { H.doc().items.push(...list); }, undefined, list);
       const hidden = H.hiddenLayers?.();
       if (hidden) {
         let unhid = false;
@@ -1060,16 +1069,17 @@ globalThis.WafflePCBDraw = (() => {
     }
     if (s.def.group === "cutout") {
       const layer = cutoutLayer(), it = pourCutoutItem(pts, {layer}), d = H.doc(), PP = globalThis.WafflePolygonPour;
-      let repoured = 0, err = null;
+      let repoured = 0, err = null, poured = [];
+      const hint = pouring(d);
       try {
         H.edit(() => {
           d.items.push(it);
-          const ids = PP?.apply ? affectedPours(d, it, H.defs(), {project: H.project()}) : [];
+          const ids = poured = PP?.apply ? affectedPours(d, it, H.defs(), {project: H.project()}) : [];
           if (ids.length) {
             try { PP.apply(d, H.defs(), {project: H.project(), only: ids, reuse: false}); repoured = ids.length; }
             catch (e) { err = e.message; }
           }
-        });
+        }, undefined, () => hint([it], poured));
         const hidden = H.hiddenLayers?.();
         if (hidden && it.layer && hidden.has(it.layer)) {
           hidden.delete(it.layer);
@@ -1097,7 +1107,7 @@ globalThis.WafflePCBDraw = (() => {
     const problem = E.cutoutProblem(shape, contour);
     if (problem) { H.info(problem); return false; }
     try {
-      H.edit(() => S.apply(d, E.addCutout(shape, contour), shape.source));
+      H.edit(() => S.apply(d, E.addCutout(shape, contour), shape.source), undefined, shapeHint(d));
       H.info("Board cutout placed. " + prompt(s));
       return true;
     } catch (err) { H.info(err.message); return false; }
@@ -1124,7 +1134,7 @@ globalThis.WafflePCBDraw = (() => {
     const R = globalThis.WaffleRooms, d = H.doc(), bind = roomBindings(s).some(([v]) => v && v === prefs.room.bind) ? prefs.room.bind : "";
     const spec = bind.startsWith("class:") ? {componentClass: bind.slice(6)} : bind.startsWith("channel:") ? {channel: bind.slice(8)} : s.members?.length ? {members: s.members} : {};
     let room = null;
-    try { H.edit(() => { room = R.add(d, {points: pts, ...spec, project: H.project()}); }); }
+    try { H.edit(() => { room = R.add(d, {points: pts, ...spec, project: H.project()}); }, undefined, roomsHint(d)); }
     catch (err) { H.info(err.message); return; }
     if (!room) return;
     s.members = [];  // the selection binds the first room only; later ones take the parts inside them
@@ -1183,8 +1193,9 @@ globalThis.WafflePCBDraw = (() => {
         return;
       }
       let res = null;
+      const hint = pouring(d);
       try {
-        H.edit(() => { res = PP.slicePolygons(d, H.defs(), pts, opts); });
+        H.edit(() => { res = PP.slicePolygons(d, H.defs(), pts, opts); }, undefined, () => hint(res?.sliced, res?.created, res?.cutouts, res?.repoured));
       } catch (err) {
         notifyPoly(err.message, "danger");
         H.redraw();
@@ -1399,7 +1410,8 @@ globalThis.WafflePCBDraw = (() => {
     if (check) { H.info(check + " Nothing changed."); H.redraw(); return; }
     let res = null;
     try {
-      H.edit(() => { res = modifyOutline(H.doc(), H.defs(), it, pts, {project: H.project()}); });
+      const d = H.doc(), hint = pouring(d);
+      H.edit(() => { res = modifyOutline(d, H.defs(), it, pts, {project: H.project()}); }, undefined, () => hint([it], res?.touched));
       H.info(msg + (res.repoured.length ? " · repoured " + res.repoured.length + " pour" + (res.repoured.length === 1 ? "" : "s") + " (" + res.ms + " ms)" : "") + (res.error ? " · repour failed (" + res.error + "); pours are marked stale" : ""));
     } catch (err) { H.info(err.message); }
   }
@@ -1458,7 +1470,7 @@ globalThis.WafflePCBDraw = (() => {
       const cur = S.current(H.doc()), next = globalThis.WaffleBoardShapeEditing.deleteVertex(cur, hover.ref);
       const problem = boardContourProblem(cur, next, hover.ref?.contour ?? -1);
       if (problem) { H.info(problem + " Nothing changed."); hover = null; H.redraw(); return; }
-      H.edit(() => S.apply(H.doc(), next, "vertices"));
+      H.edit(() => S.apply(H.doc(), next, "vertices"), undefined, shapeHint(H.doc()));
       H.info("Board vertex removed");
     } catch (err) { H.info(err.message); }
     hover = null; H.redraw();
@@ -1480,7 +1492,7 @@ globalThis.WafflePCBDraw = (() => {
     if (room.locked) { H.info("Room " + room.name + " is locked."); return; }
     const check = outlineProblem(pts);
     if (check) { H.info(check + " Nothing changed."); H.redraw(); return; }
-    try { H.edit(() => { R.setPoints(d, room, pts); }); H.info(msg + " · room " + room.name); }
+    try { H.edit(() => { R.setPoints(d, room, pts); }, undefined, roomsHint(d)); H.info(msg + " · room " + room.name); }
     catch (err) { H.info(err.message); }
   }
   function roomDelete(s) {
@@ -1553,7 +1565,7 @@ globalThis.WafflePCBDraw = (() => {
     if (d.board) {
       const problem = boardContourProblem(d.shape, d.preview, d.h?.ref?.contour ?? -1);
       if (problem) { H.info(problem + " Nothing changed."); H.redraw(); return; }
-      try { const S = globalThis.WaffleBoardShape; H.edit(() => S.apply(H.doc(), d.preview, "vertices")); H.info("Board shape changed"); }
+      try { const S = globalThis.WaffleBoardShape; H.edit(() => S.apply(H.doc(), d.preview, "vertices"), undefined, shapeHint(H.doc())); H.info("Board shape changed"); }
       catch (err) { H.info(err.message); }
       H.redraw(); return;
     }
@@ -2066,15 +2078,17 @@ globalThis.WafflePCBDraw = (() => {
           if (v === item.layer) return;
           const d = H.doc(), PP = globalThis.WafflePolygonPour;
           try {
+            let poured = [];
+            const hint = pouring(d);
             H.edit(() => {
               const before = PP?.apply ? affectedPours(d, item, H.defs(), {project: H.project()}) : [];
               item.layer = v;
               const after = PP?.apply ? affectedPours(d, item, H.defs(), {project: H.project()}) : [];
-              const ids = [...new Set([...before, ...after])];
+              const ids = poured = [...new Set([...before, ...after])];
               if (ids.length) {
                 try { PP.apply(d, H.defs(), {project: H.project(), only: ids, reuse: false}); } catch (e) { H.info("Repour failed: " + e.message); }
               }
-            });
+            }, undefined, () => hint([item], poured));
           } catch (e) { H.info(e.message); }
         }});
         sec.append(el("p", "Drag vertex handles to reshape, midpoints to add a vertex, edges to move them.", "pcbdraw-hint"));
@@ -2163,8 +2177,9 @@ globalThis.WafflePCBDraw = (() => {
     const check = PP.combinePolygons(d, H.defs(), ids, {...opts, dryRun: true});
     if (!check.ok) { notifyPoly(check.message, "warning"); return; }
     let res = null;
+    const hint = pouring(d);
     try {
-      H.edit(() => { res = PP.combinePolygons(d, H.defs(), ids, opts); });
+      H.edit(() => { res = PP.combinePolygons(d, H.defs(), ids, opts); }, undefined, () => hint(ids, res?.created, res?.cutouts, res?.repoured));
     } catch (err) {
       notifyPoly(err.message, "danger");
       return;
@@ -2223,8 +2238,9 @@ globalThis.WafflePCBDraw = (() => {
       return;
     }
     let res = null;
+    const hint = pouring(d);
     try {
-      H.edit(() => { res = PP.subtractPolygons(d, H.defs(), targetId, cutterIds, opts); });
+      H.edit(() => { res = PP.subtractPolygons(d, H.defs(), targetId, cutterIds, opts); }, undefined, () => hint([targetId], res?.created, res?.cutouts, res?.repoured));
     } catch (err) {
       notifyPoly(err.message, "danger");
       return;

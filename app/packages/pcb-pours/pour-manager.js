@@ -70,7 +70,8 @@ globalThis.WafflePourManager = (() => {
   }
   const find = (doc, id) => (doc.items || []).find(i => i.id === id && i.kind === "polygon") || fail("No polygon pour has the ID " + id + ".");
   // One field of one pour. Values: lengths in mm (clearance and neck width null = from the rules / off), area in mm².
-  function setField(doc, id, key, value) {
+  // touched (optional, here and below): a list that receives the pours the call changed.
+  function setField(doc, id, key, value, touched) {
     const f = FIELDS[key] || fail("Unknown pour field " + key + ".");
     const p = find(doc, id), [prop, kind] = f, next = {...p};
     const numberOf = v => { const n = typeof v === "number" ? v : parseFloat(v); if (!Number.isFinite(n) || n < 0 || n > 1000) fail("Enter a value from 0 to 1000."); return n; };
@@ -97,32 +98,34 @@ globalThis.WafflePourManager = (() => {
     if (kind === "layer") { if (next.powerPlane) p.powerPlane = next.powerPlane; else delete p.powerPlane; }
     // Shelving removes the pour's copper at once (Altium Shelve); un-shelving leaves it to repour.
     if (key === "enabled" && !value) PP().strip(doc, [id]);
+    touched?.push(p);
     return p;
   }
   // Pour order (priority 1 pours first and wins) follows `ids`; pours not listed keep their
   // relative order after them. Cutouts have no order.
-  function reorder(doc, ids) {
+  function reorder(doc, ids, touched) {
     const list = order(doc).filter(p => !p.cutout), pos = new Map(ids.map((id, i) => [id, i]));
     const sorted = [...list.filter(p => pos.has(p.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id)), ...list.filter(p => !pos.has(p.id))];
     let changed = false;
     sorted.forEach((p, i) => { if (p.pourIndex !== i) { p.pourIndex = i; changed = true; } if ("priority" in p) delete p.priority; });
+    touched?.push(...sorted);
     return changed;
   }
   // Move the pours `ids` one place up (step -1, poured earlier) or down (+1) in pour order.
-  function move(doc, ids, step) {
+  function move(doc, ids, step, touched) {
     const now = order(doc).filter(p => !p.cutout).map(p => p.id), sel = now.filter(id => ids.includes(id));
     if (!sel.length) return false;
     const idx = sel.map(id => now.indexOf(id));
     if (step < 0 ? idx[0] === 0 : idx.at(-1) === now.length - 1) return false;
     for (const i of step < 0 ? idx : idx.slice().reverse()) [now[i], now[i + step]] = [now[i + step], now[i]];
-    return reorder(doc, now);
+    return reorder(doc, now, touched);
   }
   // Shelve (on) or restore the pours `ids` (all pours when null); returns the ids that changed.
-  function shelve(doc, ids, on) {
+  function shelve(doc, ids, on, touched) {
     const changed = [];
     for (const p of order(doc)) {
       if (p.cutout || (ids && !ids.includes(p.id)) || !!p.shelved === !!on) continue;
-      setField(doc, p.id, "enabled", !on); changed.push(p.id);
+      setField(doc, p.id, "enabled", !on, touched); changed.push(p.id);
     }
     return changed;
   }
@@ -278,11 +281,13 @@ globalThis.WafflePourManager = (() => {
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     return true;
   }
-  // One undo step per change; the panel repaints on the editor's change event.
+  // One undo step per change; the panel repaints on the editor's change event. The undo journal is told
+  // the pours fn changed (the list it fills) and the two fields shelving strips the copper from.
   function change(label, fn) {
     const doc = boardDoc();
     if (!doc) return;
-    try { let out; host.edit(() => { out = fn(doc); }); say(label); return out; } catch (e) { say(e.message, true); paint(); }
+    const touched = [];
+    try { let out; host.edit(() => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
   }
   async function doRepour(ids) {
     if (busy) return;
@@ -293,13 +298,13 @@ globalThis.WafflePourManager = (() => {
       if (!doc) return;
       if (!P.polygons(doc).length) fail("This board has no poured polygons (shelved and cutout polygons do not pour).");
       const only = ids ? affected(doc, ids) : undefined;
-      const r = await P.repour(doc, host.defs(), {project: host.project(), only}, fn => host.edit(fn), say);
+      const r = await P.repour(doc, host.defs(), {project: host.project(), only}, fn => host.edit(fn, undefined, () => P.repourHint(doc, only)), say);
       if (!r) return;
       say(t("pours.said.repoured", {n: Object.keys(r?.stats?.polygons || {}).length, ms: Date.now() - t0}) + (r.failed?.length ? " " + r.failed.length + " failed." : ""));
     } catch (e) { say(e.message, true); } finally { busy = false; paint(); }
   }
   async function doShelve(ids, on) {
-    const done = change("", doc => shelve(doc, ids, on)) || [];
+    const done = change("", (doc, touched) => shelve(doc, ids, on, touched)) || [];
     if (on) { say(t("pours.said.shelved", {n: done.length})); return; }
     if (done.length) { await doRepour(done); say(t("pours.said.restored", {n: done.length})); }
   }
@@ -397,7 +402,7 @@ globalThis.WafflePourManager = (() => {
     if (!doc || !r) { ui.detail.replaceChildren(el("p", t("pours.none_selected"), "pm-hint")); return; }
     const focusKey = document.activeElement?.closest?.(".pm-detail") ? document.activeElement.getAttribute("data-key") : null;
     const form = el("div", null, "pm-form");
-    const set = (key, label) => v => change(t("pours.said.changed", {name: nameOf(r), field: label}), d => setField(d, r.id, key, v));
+    const set = (key, label) => v => change(t("pours.said.changed", {name: nameOf(r), field: label}), (d, touched) => setField(d, r.id, key, v, touched));
     const field = (label, control) => { const l = el("label", null, "pm-field"); l.append(el("span", label, "pm-label"), control); form.append(l); return control; };
     const select = (key, label, options, value) => {
       const s = el("select", null, "pm-in ui-field", {"data-key": key, "data-size":"sm"}); for (const [v, text] of options) s.add(new Option(text, v)); s.value = value; s.onchange = () => set(key, label)(s.value); return field(label, s);
@@ -448,7 +453,7 @@ globalThis.WafflePourManager = (() => {
       });
       const rep = btn(t(r.state === "failed" ? "pours.retry" : "pours.repour"), () => doRepour([r.id])); rep.disabled = !r.enabled;
       actions.append(rep, r.enabled ? btn(t("pours.shelve"), () => doShelve([r.id], true)) : btn(t("pours.restore"), () => doShelve([r.id], false)));
-      const up = btn(t("pours.up"), () => change(t("pours.said.order"), d => move(d, [r.id], -1))), down = btn(t("pours.down"), () => change(t("pours.said.order"), d => move(d, [r.id], 1)));
+      const up = btn(t("pours.up"), () => change(t("pours.said.order"), (d, touched) => move(d, [r.id], -1, touched))), down = btn(t("pours.down"), () => change(t("pours.said.order"), (d, touched) => move(d, [r.id], 1, touched)));
       up.disabled = r.priority === 1; down.disabled = r.priority === rowsNow.filter(x => !x.cutout).length;
       const more = btn(t("pours.more"));
       more.setAttribute("aria-label", t("pours.more_selected", {name:nameOf(r)}));
@@ -464,7 +469,7 @@ globalThis.WafflePourManager = (() => {
     if (step) {
       e.preventDefault();
       const i = rowsNow.findIndex(r => selected.has(r.id)), j = Math.max(0, Math.min(rowsNow.length - 1, i < 0 ? 0 : i + step));
-      if (e.altKey && i >= 0) { change(t("pours.said.order"), d => move(d, [...selected], step)); return; }
+      if (e.altKey && i >= 0) { change(t("pours.said.order"), (d, touched) => move(d, [...selected], step, touched)); return; }
       if (rowsNow[j]) select([rowsNow[j].id], false);
     } else if (e.key === "Enter" && selected.size) { e.preventDefault(); select([...selected], true); }
     else if (e.key === "Escape") { e.preventDefault(); host.canvas?.()?.focus?.(); }

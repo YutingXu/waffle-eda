@@ -13,7 +13,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         if (off) item.kind = "offsheet";
         item.io = value;
       }
-    }), {options:IO.map(v => [v, v[0].toUpperCase() + v.slice(1)])});
+    }, undefined, [item]), {options:IO.map(v => [v, v[0].toUpperCase() + v.slice(1)])});
   }
   const el=(...args)=>globalThis.WaffleSchObjects.toolHost.el(...args);
   // A property row (docs/ui-library.md › Property rows). A check is a switch; a unit suffix in the label,
@@ -119,7 +119,8 @@ globalThis.WaffleSchObjectInspector = (() => {
   function inspector(s, item, c, {el, button, field = defaultField, descend, grid}) {
     const A = globalThis.Waffle;
     const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, entryWires} = globalThis.WaffleSchObjects;
-    const edit = (fn, touched) => c.edit(fn, undefined, touched), project = c.project();
+    // An edit of this inspector changes the inspected object, unless it says what else (touched).
+    const edit = (fn, touched) => c.edit(fn, undefined, touched ?? [item]), project = c.project();
     const len = (label, key, obj = item, min = 0) => {const input=field(s, label + " (" + c.unit() + ")", A.units.value(obj[key], c.unit()), v => {
       const n = A.units.parse(v, c.unit()); if (!(n > min)) {c.info("Enter a length such as 0.25mm or 10mil."); return;}
       let touched;
@@ -161,7 +162,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         else actions.append(button("Create child sheet", () => {
           const d = A.sheet("schematic", item.name.replace(/^U_/, "") || "Sheet"), {entryPort} = globalThis.WaffleSchObjects;
           item.entries.forEach((e, n) => d.items.push(make("port", [0, n * grid * 2], {text:entryPort(e.name), io:e.io})));
-          edit(() => {c.project().documents.push(d); item.sheet = d.id;});
+          edit(() => {c.project().documents.push(d); item.sheet = d.id;}, [{doc:c.doc(), items:[item]}, {doc:d, items:[], fields:true}]);
         }));
         if (item.entries.length) actions.append(button("Fit to entries", () => {
           let touched;
@@ -238,10 +239,10 @@ globalThis.WaffleSchObjectInspector = (() => {
         part.paramShow = {...part.paramShow}; if (show.checked) part.paramShow[k] = true; else delete part.paramShow[k];
         if (show.checked && !ownRows.has(k)) setValue(k,String(raw(libRows.get(k))));
         if (!Object.keys(part.paramShow).length) delete part.paramShow;
-      });
+      }, undefined, [part]);
       const value = el("input"); value.value = String(raw(ownRows.has(k)?ownRows.get(k):libRows.get(k))); value.setAttribute("aria-label", k + " value");
       if (!ownRows.has(k)) value.classList.add("sch-param-inherited");
-      value.onchange = () => c.edit(() => {setValue(k,value.value);});
+      value.onchange = () => c.edit(() => {setValue(k,value.value);}, undefined, [part]);
       const metadata=ownRows.get(k), declared=metadata?.unit || libRows.get(k)?.unit;
       if(declared || /^(?:power(?: rating)?|rated power|voltage(?: rating)?|rated voltage|tolerance|tcr|tempco|temperature coefficient)$/i.test(k)) {
         const schema={kind:"part",field:k,item:part,definition:def,documentId:c.doc().id},
@@ -253,7 +254,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         const p=Array.isArray(part.parameters)?part.parameters.filter(r=>r.name!==k):{...part.parameters};
         if(!Array.isArray(p))delete p[k];if(Object.keys(p).length)part.parameters=p;else delete part.parameters;
         if (part.paramShow) {delete part.paramShow[k]; if (!Object.keys(part.paramShow).length) delete part.paramShow;}
-      }), "sch-entry-remove");
+      }, undefined, [part]), "sch-entry-remove");
       remove.title=libRows.has(k)?"Revert to the library value":"Remove parameter";remove.disabled=!ownRows.has(k);
       const name=el("span",k,"sch-param-name"),decl=ownRows.get(k)?.unit || libRows.get(k)?.unit;
       const unit=button(decl || "Unit…",async()=>{
@@ -276,7 +277,7 @@ globalThis.WaffleSchObjectInspector = (() => {
     quick.onchange = () => {if (quick.value) {nameIn.value = quick.value; valueIn.focus();} quick.value = "";};
     add.append(quick, nameIn, valueIn, button("Add", () => {
       const k = nameIn.value.trim(); if (!k) {nameIn.focus(); return;}
-      c.edit(() => {setValue(k,valueIn.value);});
+      c.edit(() => {setValue(k,valueIn.value);}, undefined, [part]);
     }));
     s.append(add);
   }
@@ -287,7 +288,7 @@ globalThis.WaffleSchObjectInspector = (() => {
     // A text takes a URL even when it has none yet (Altium's hyperlinked text); other items show one they carry.
     if (item.url != null || linkable(item)) {
       s.append(el("h4", "Link", "sch-subhead"));
-      field(s, "URL", item.url, v => c.edit(() => {if (v.trim()) item.url = v.trim(); else delete item.url;}));
+      field(s, "URL", item.url, v => c.edit(() => {if (v.trim()) item.url = v.trim(); else delete item.url;}, undefined, [item]));
       if (webURL(item.url)) s.append(linkRow(el, {title: "Open link", url: webURL(item.url)}));
     }
     if (item.kind === "label" || item.kind === "textframe") return;
@@ -295,7 +296,7 @@ globalThis.WaffleSchObjectInspector = (() => {
     if (item.kind === "netlabel") Promise.resolve().then(() => complete(s.querySelector?.('input[aria-label="Text"]') || s.ownerDocument?.getElementById?.("inspector")?.querySelector?.('input[aria-label="Text"]'), "netlabel", c));
     if (item.kind === "netlabel" && Waffle.isOffsheet(item)) ioField(s, item, c, field);
     s.append(el("h4", "Signal", "sch-subhead"));
-    const edit = fn => c.edit(fn), set = (k, v) => edit(() => {if (v == null || v === "") delete item[k]; else item[k] = v;});
+    const edit = fn => c.edit(fn, undefined, [item]), set = (k, v) => edit(() => {if (v == null || v === "") delete item[k]; else item[k] = v;});
     field(s, "Signal", item.signal || "", v => set("signal", v.trim()));
     field(s, "Polarity", item.polarity === 1 ? "1" : item.polarity === -1 ? "-1" : "", v => set("polarity", v ? +v : null), {options: [["", "Auto"], ["1", "+ (positive)"], ["-1", "− (negative)"]]});
     field(s, "Tags", (item.tags || []).join(", "), v => {const t = [...new Set(String(v).split(",").map(x => x.trim()).filter(Boolean))]; set("tags", t.length ? t : null);});
