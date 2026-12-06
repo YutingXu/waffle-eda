@@ -4,8 +4,9 @@
 // checked against what it replaces:
 //   - each object as it was, read from the journal, equals what a snapshot of the board before the
 //     step says of it, for a reader that follows every step and for readers several steps behind;
-//   - its nets and boxes agree with each consumer's own derivation, restated here with its source
-//     (equal, equal once "" is dropped, or contained: a larger box only widens a re-check);
+//   - its nets and boxes agree with each consumer's own reading of an object where one is left,
+//     restated here with its source (equal, equal once "" is dropped, or contained: a larger box
+//     only widens a re-check);
 //   - the rule scope answer equals a table the test keeps itself, also for a reader that lags;
 //   - a worker's mirror of the board gives the same summary as the editor.
 // Run: node tests/checks/edit-summary.cjs [--quick]
@@ -370,32 +371,34 @@ await test("what changed outside the items is named", () => {
   assert.equal(E.of(doc, c.seq, env).outside, null);
 });
 
-// ------------------------------------------------------------------ each consumer's own derivation
+// ------------------------------------------------------------------ each consumer's own reading
+// Design Insights and the DRC fix extras take an object's nets from the summary (netsOf), so no
+// reading of nets of their own is left to agree with. What their checks read of an object's shape
+// is still their own, and must lie in the box the summary finds the object by.
 const copperOf = doc => WaffleLandContours.copperLookup(doc, defs);
 const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
 const own = {
-  // Design Insights: insights.js netsOf, itemBox (the navigation module is loaded, as in the editor).
-  insightsNets: i => i?.kind === "part" ? [...new Set(Object.values(i.pinNets || {}).filter(Boolean))] : i?.net ? [i.net] : [],
+  // Design Insights: insights.js itemBox, a check's reading of an object's outline (the navigation
+  // module is loaded, as in the editor).
   insightsBox(doc, i, copper) {
     let box = null;
     try { const b = WaffleNavCommon?.itemBox?.(doc, defs, i); if (b && b.every(Number.isFinite)) box = b; } catch { /* fall back */ }
     if (!box && Array.isArray(i.points) && i.points.length) { for (const p of i.points) box = union(box, [p[0], p[1], p[0], p[1]]); const d = (+i.width || 0) / 2; box = [box[0] - d, box[1] - d, box[2] + d, box[3] + d]; }
     if (!box && i.kind === "part") { try { for (const p of A.pins(i, defs.get(i.def), doc.kind)) { const r = Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2 || .3; box = union(box, [p.at[0] - r, p.at[1] - r, p.at[0] + r, p.at[1] + r]); } } catch { box = null; } }
     if (doc.kind === "pcb" && (i.kind === "part" || i.kind === "pad")) {
-      const C = WaffleLandContours, part = i.kind === "part" ? i : null, pads = i.kind === "pad" ? [i] : WafflePCBAppearance.readDefinition(defs, i.def, doc)?.footprint?.pads || [];
+      const C = WaffleLandContours, part = i.kind === "part" ? i : null, pads = i.kind === "pad" ? [i] : WafflePCBAppearance.readDefinition(defs, i.def, doc, i)?.footprint?.pads || [];
       for (const p of pads) if (p.padStack || p.poly) for (const q of C.placedCopper(p, part, copper)) box = union(box, C.contactBox(q));
     }
     if (box || !Number.isFinite(i.x)) return box;
     const r = i.kind === "part" ? 2 : Math.max(+i.diameter || 0, +i.w || 0, +i.h || 0) / 2 || .5;
     return [i.x - r, i.y - r, i.x + r, i.y + r];
   },
-  // DRC fix extras: drc-fixes.js extras() netsOf, boxOf (without its 1e-5 margin) and contactsOf.
-  fixNets: i => i.kind === "part" ? [...new Set(Object.values(i.pinNets || {}).map(n => n ?? ""))] :
-    i.kind === "track" || i.kind === "via" || i.kind === "pad" ? [i.net || ""] : (i.kind === "polygon" || i.kind === "graphic" && i.fill) && i.net ? [i.net] : [],
+  // DRC fix extras: what a dangling track end can touch of an object (drc-fixes.js danglingEnds: a
+  // track's stroke, the lands of contactsOf, an area's outline).
   fixBox(doc, i, copper) {
     let b = null;
     const C = WaffleLandContours, PCB = WafflePCBAppearance, add = (x0, y0, x1, y1) => { b = union(b, [x0, y0, x1, y1]); };
-    const contacts = i.kind === "pad" || i.kind === "via" ? C.placedCopper(i, null, copper) : i.kind === "part" ? (PCB.readDefinition(defs, i.def, doc)?.footprint?.pads || []).flatMap(p => C.placedCopper(p, i, copper)) : [];
+    const contacts = i.kind === "pad" || i.kind === "via" ? C.placedCopper(i, null, copper) : i.kind === "part" ? (PCB.readDefinition(defs, i.def, doc, i)?.footprint?.pads || []).flatMap(p => C.placedCopper(p, i, copper)) : [];
     if (i.kind === "track" && i.points?.length) { const w = (i.width || 0) / 2; for (const q of i.points) add(q[0] - w, q[1] - w, q[0] + w, q[1] + w); }
     else if (i.kind === "via" || i.kind === "pad" || i.kind === "part") for (const p of contacts) add(...C.contactBox(p));
     else if (i.points?.length) for (const q of i.points) add(q[0], q[1], q[0], q[1]);
@@ -423,17 +426,13 @@ await test("one definition of an object's nets and boxes covers each consumer's 
         count.objects++;
         // Nets. "" is kept: the DRC fix extras need it for copper without a net, the scope table for
         // an object asked about without one.
-        assert.deepEqual(sorted(new Set(own.insightsNets(i))), named, label + ": Design Insights' nets are the named ones");
         assert.deepEqual(sorted(new Set(own.queryNets(i))), named, label + ": the query index's nets are the named ones");
         assert.deepEqual(sorted(new Set(own.scopeNets(i))), named, label + ": the scope table's nets are the named ones");
         if (i.kind === "part") assert.deepEqual(sorted(new Set(own.signalNets(i))), named, label + ": signals' nets are the named ones");
-        const fix = sorted(own.fixNets(i));
-        if (["part", "track", "via", "pad"].includes(i.kind)) assert.deepEqual(fix, sorted(f.nets), label + ": the DRC fix extras' nets, \"\" included");
-        else assert.deepEqual(fix, named, label + ": the DRC fix extras' nets of other copper are the named ones");
         assert.equal(f.nets.length, new Set(f.nets).size);
         // Boxes: a consumer's own box lies inside the one it would read.
         const copperBox = f.box("copper"), extent = f.box("extent"), fb = own.fixBox(doc, i, copper), ib = own.insightsBox(doc, i, copper);
-        assert.ok(inside(fb, copperBox), label + ": the DRC fix extras' box " + JSON.stringify(fb) + " lies in the copper box " + JSON.stringify(copperBox));
+        assert.ok(inside(fb, copperBox), label + ": what a track end can touch " + JSON.stringify(fb) + " lies in the copper box " + JSON.stringify(copperBox));
         assert.ok(inside(ib, extent), label + ": Design Insights' box " + JSON.stringify(ib) + " lies in the extent " + JSON.stringify(extent));
         assert.ok(inside(copperBox, extent), label + ": the copper box lies in the extent");
         if (fb) { count.fixBoxes++; if (inside(copperBox, fb)) count.fixEqual++; }
@@ -450,7 +449,7 @@ await test("one definition of an object's nets and boxes covers each consumer's 
     }
   }
   assert.ok(count.objects > 1000 && count.arcs > 10);
-  console.log("  " + count.objects + " objects: copper box equals the DRC fix extras' on " + count.fixEqual + " of " + count.fixBoxes + ", extent equals Design Insights' on " + count.insightsEqual + " of " + count.insightsBoxes +
+  console.log("  " + count.objects + " objects: copper box equals what a track end can touch on " + count.fixEqual + " of " + count.fixBoxes + ", extent equals Design Insights' on " + count.insightsEqual + " of " + count.insightsBoxes +
     (pour ? ", extent lies in the pour engine's box on " + count.pourInside + " of " + count.pourBoxes : ""));
 });
 

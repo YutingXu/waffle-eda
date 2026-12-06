@@ -513,7 +513,8 @@ globalThis.WaffleInsights = (() => {
     }
     function views(st, pending, doc) {
       const item = id => pending.has(id) ? pending.get(id)?.item ?? null : st.live.get(id);
-      const boxOf = id => pending.has(id) ? pending.get(id)?.box : st.boxes.get(id);
+      // The box each object is indexed by (the summary's, as of this pass).
+      const kept = id => pending.has(id) ? pending.get(id)?.box : st.boxes.get(id);
       // Items in document order, as a full pass visits them: a check that keeps the first of several
       // hits (silk over pads) then picks the same one from the index as from the whole board.
       let count = pending.size ? follow(st, pending, doc) : st.order?.items === doc.items ? st.order.n : null, order = null;
@@ -527,13 +528,13 @@ globalThis.WaffleInsights = (() => {
       return {
         // The number of objects the kept document order describes after this pass (null: none kept).
         get count() { return count; },
-        boxOf,
+        boxOf: kept,
         itemsIn(boxes) {
           const ids = new Set(st.big);
           for (const b of boxes) for (let x = Math.floor(b[0] / CELL); x <= Math.floor(b[2] / CELL); x++) for (let y = Math.floor(b[1] / CELL); y <= Math.floor(b[3] / CELL); y++) for (const id of st.grid.get(ck(x, y)) || []) ids.add(id);
           for (const [id, n] of pending) if (n) ids.add(id);
           const out = [];
-          for (const id of ids) { const i = item(id), b = i && boxOf(id); if (i && b && boxes.some(q => overlaps(b, q))) out.push(i); }
+          for (const id of ids) { const i = item(id), b = i && kept(id); if (i && b && boxes.some(q => overlaps(b, q))) out.push(i); }
           return out.length > 1 ? out.sort((a, b) => rank(a) - rank(b)) : out;
         },
         // In document order, as a full pass reads them: a check that takes the first of several
