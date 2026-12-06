@@ -1076,11 +1076,12 @@
       // The form shown, asked for its own object again, is the caller's to decide: after a change of
       // selection alone it stands, otherwise it is built again.
       if(was===next&&there&&!same)continue;
-      // Can this form serve the object? Each part of it is asked.
-      const changed=changedKeys(was,next);let serves=true;
+      // Can this form serve the object? Each part of it is asked. (Which properties differ is worked out
+      // only for a part that names the ones it may take.)
+      let changed=null;let serves=true;
       for(const b of form.binders){
         const free=typeof b.free==="function"?b.free():b.free;
-        if(free!=="*"&&changed.some(k=>!free.includes(k))||b.can&&!b.can(next,changed)){serves=false;break;}
+        if(free!=="*"&&(changed??=changedKeys(was,next)).some(k=>!free.includes(k))||b.can&&!b.can(next)){serves=false;break;}
       }
       if(!serves)continue;
       // Does it still stand? What it reads besides the object is as it was, and nothing in it is in use.
@@ -1093,8 +1094,9 @@
       // (Nothing touched the form while it waited: its tooltips stand, tooltip.js.)
       if(!there){setAside(panel,overviewStamp);globalThis.WaffleTooltip?.standing?.(form.nodes);panel.replaceChildren(...form.nodes);form.nodes=null;formShown=form;}
       else panel.querySelector(":scope > .intel-links")?.remove();
-      for(const b of form.binders)b.to(next,changed);
-      for(const tag of ["input","select"])for(const i of panel.getElementsByTagName(tag)){if(i._shows&&changed.includes(i._shows))i._show(next[i._shows]);i._rewire?.();}
+      for(const b of form.binders)b.to(next);
+      // (A field shows a plain value: one that differs is given the new value.)
+      for(const tag of ["input","select"])for(const i of panel.getElementsByTagName(tag)){const k=i._shows;if(k&&next[k]!==was[k])i._show(next[k]);i._rewire?.();}
       for(const fold of form.folds)fold._rekey();
       if(list[0]!==form){list.splice(list.indexOf(form),1);list.unshift(form);}
       built.items=[next];built.cursor=S.cursor;built.inputs=inputs;selectionBuilt=built;
