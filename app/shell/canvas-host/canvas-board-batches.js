@@ -10,7 +10,7 @@ globalThis.WaffleCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer
   function batchPad(p){
     if(PCB.hasPadRows(p))return null;
     const g=PCB.padGeometry(p);
-    if(!g || g.holeOnly || g.drill>0 && PCB.partialSpan(p))return null;
+    if(!g || g.holeOnly || g.slotLength>g.drill || g.drill>0 && (p.plated===false || PCB.partialSpan(p)))return null;
     if((g.shape==="roundrect" || g.shape==="obround") && (!Path2D.prototype.roundRect || typeof DOMMatrix!=="function"))return null;
     return g;
   }
@@ -28,7 +28,7 @@ globalThis.WaffleCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer
       return geom?{box,kind:"p",geom}:null;
     }
     if(i.kind!=="part")return null;
-    const fp=PCB.readDefinition(defs,i.def,doc)?.footprint;
+    const fp=PCB.readDefinition(defs,i.def,doc,i)?.footprint;
     if(!fp)return null;
     const info={box,kind:"part",groups:[],texts:[],maxText:0,pads:[],maxPad:0,nets:new Set()};
     for(const group of PCB.footprintLayers(i,fp)){

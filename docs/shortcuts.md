@@ -110,7 +110,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-320 of 493 commands have a default key.
+328 of 509 commands have a default key.
 
 ### File
 
@@ -288,6 +288,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Interactive differential pair routing | `P` `I` | On boards |
 |  | `U` `I` | On boards |
 | Place polygon pour… | `P` `G` | On boards |
+| Place polygon pour cutout | `P` `Y` | On boards |
 | Place pad | `P` `P` | On boards |
 | Place fill | `P` `F` | On boards |
 | Place solid region | `P` `R` | On boards |
@@ -312,6 +313,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Keep routing | `Ctrl+W` | On boards, while routing |
 | Cycle routing conflict mode | `Shift+R` | On boards, while routing |
 | Cycle gloss effort (weak, strong, off) | `Mod+Shift+G` | On boards, while routing |
+| Toggle following the cursor's path while routing | `5` | On boards, while routing |
 | Add via while routing | `2` | On boards, while routing |
 | Next track width | `3` | On boards, while routing |
 | Next via size | `4` | On boards, while routing |
@@ -528,7 +530,13 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Previous design insight | `Alt+Shift+F8` | Always |
 | Design rule check… | `T` `D` | Always |
 | Repour all polygons | `T` `G` `A` | On boards |
+| Slice polygon pour | `T` `G` `S` | On boards |
+| Combine selected polygons | `T` `G` `C` | On boards |
+| Subtract polygons from selected | `T` `G` `U` | On boards |
 | Annotate schematics… | `T` `A` `A` | On schematics |
+| Annotate schematics quietly | `T` `A` `Q` | On schematics |
+| Force annotate all schematics | `T` `A` `F` | On schematics |
+| Reset schematic designators | `T` `A` `R` | On schematics |
 | Keyboard shortcuts… | `Mod+K` `Mod+S` | Always |
 | IPC footprint wizard… | `T` `F` | Always |
 | New symbol / edit selected symbol… | `T` `Y` | Always |
@@ -570,7 +578,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Waffle Classic
 
-Only the commands this preset changes are listed (168). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (176). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Waffle Classic)
 
@@ -662,6 +670,7 @@ Only the commands this preset changes are listed (168). Everything else is as in
 |  | `W` | Not routing |
 | Start wire at cursor | — | |
 | Interactive differential pair routing | `P` `I` | On boards |
+| Place polygon pour cutout | — | |
 | Insert or Search… | `/` | Always |
 
 ### Routing (Waffle Classic)
@@ -670,6 +679,7 @@ Only the commands this preset changes are listed (168). Everything else is as in
 | --- | --- | --- |
 | Keep routing | `Ctrl+W` | While routing |
 | Cycle gloss effort (weak, strong, off) | — | |
+| Toggle following the cursor's path while routing | — | |
 | Next routing layer | `*` | On boards, while routing |
 | Interactive length tuning | `T` `R` | On boards |
 | Delete net copper (un-route net) | — | |
@@ -776,6 +786,12 @@ Only the commands this preset changes are listed (168). Everything else is as in
 | Previous violation | — | |
 | Next design insight | — | |
 | Previous design insight | — | |
+| Slice polygon pour | — | |
+| Combine selected polygons | — | |
+| Subtract polygons from selected | — | |
+| Annotate schematics quietly | — | |
+| Force annotate all schematics | — | |
+| Reset schematic designators | — | |
 | Keyboard shortcuts… | — | |
 
 ### Project (Waffle Classic)
@@ -802,7 +818,7 @@ Only the commands this preset changes are listed (168). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (182). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (190). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -909,6 +925,7 @@ Only the commands this preset changes are listed (182). Everything else is as in
 | Place junction | `J` | On schematics, not placing |
 |  | `P` `J` | On schematics |
 | Interactive differential pair routing | `P` `I` | On boards |
+| Place polygon pour cutout | — | |
 | Insert or Search… | `/` | Always |
 
 ### Routing (KiCad-like)
@@ -917,6 +934,7 @@ Only the commands this preset changes are listed (182). Everything else is as in
 | --- | --- | --- |
 | Keep routing | `Ctrl+W` | While routing |
 | Cycle gloss effort (weak, strong, off) | — | |
+| Toggle following the cursor's path while routing | — | |
 | Next routing layer | `*` | On boards, while routing |
 | Interactive length tuning | `T` `R` | On boards |
 | Delete net copper (un-route net) | — | |
@@ -1032,6 +1050,12 @@ Only the commands this preset changes are listed (182). Everything else is as in
 | Previous violation | — | |
 | Next design insight | — | |
 | Previous design insight | — | |
+| Slice polygon pour | — | |
+| Combine selected polygons | — | |
+| Subtract polygons from selected | — | |
+| Annotate schematics quietly | — | |
+| Force annotate all schematics | — | |
+| Reset schematic designators | — | |
 | Keyboard shortcuts… | — | |
 
 ### Project (KiCad-like)
@@ -1205,7 +1229,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 
 ## Modern (Mac)
 
-Only the commands this preset changes are listed (254). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (262). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Modern (Mac))
 
@@ -1330,6 +1354,7 @@ Only the commands this preset changes are listed (254). Everything else is as in
 | Place image… | — | |
 | Interactive differential pair routing | `D` | On boards, not placing |
 | Place polygon pour… | `Shift+P` | On boards, not placing |
+| Place polygon pour cutout | — | |
 | Place pad | — | |
 | Place fill | — | |
 | Place solid region | — | |
@@ -1353,6 +1378,7 @@ Only the commands this preset changes are listed (254). Everything else is as in
 | --- | --- | --- |
 | Keep routing | — | |
 | Cycle gloss effort (weak, strong, off) | — | |
+| Toggle following the cursor's path while routing | — | |
 | Add via while routing | `V` | On boards, while routing |
 |  | `2` | On boards, while routing |
 | Turn the next corner | `Shift+Space` | While routing |
@@ -1509,7 +1535,13 @@ Only the commands this preset changes are listed (254). Everything else is as in
 | Previous design insight | — | |
 | Design rule check… | `Mod+K` `Mod+D` | Always |
 | Repour all polygons | — | |
+| Slice polygon pour | — | |
+| Combine selected polygons | — | |
+| Subtract polygons from selected | — | |
 | Annotate schematics… | `Mod+K` `Mod+A` | On schematics |
+| Annotate schematics quietly | — | |
+| Force annotate all schematics | — | |
+| Reset schematic designators | — | |
 | IPC footprint wizard… | — | |
 | New symbol / edit selected symbol… | — | |
 

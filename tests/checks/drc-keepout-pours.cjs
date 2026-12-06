@@ -61,4 +61,70 @@ for (const step of ["move", "refill", "move", "refill", "move"]) {
   poured += full.violations.filter(v => v.what === "Keep-out" && polygons.has(v.id)).length;
 }
 assert.ok(poured > 0, "the moved keep-out covers poured copper at least once");
+
+// Tiled live-pour invalidation (KIND_FIELDS) & until-changed waiver invalidation (PCB_FIELDS)
+// when ONLY keepoutRestrictions changes on a keepout graphic or legacy keepout track.
+{
+  const p2 = WaffleSignals.attach(Waffle.project("Keepout bit invalidation"));
+  const d2 = p2.documents.find(d => d.kind === "pcb"), defs2 = new Map();
+  d2.outline = rect(0, 0, 20, 20);
+  const koGraphic = {id: "ko-g", kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: rect(4, 4, 8, 8)};
+  const koTrack = {id: "ko-t", kind: "track", layer: "Top", keepout: true, width: .4, points: [[12, 4], [12, 10]]};
+  const trX = {id: "tr-x", kind: "track", layer: "Top", width: .25, points: [[5, 6], [7, 6]]};
+  const pour = P.make(rect(1, 1, 19, 19), {id: "pour1", net: "GND", layer: "Top", removeDeadCopper: false});
+  d2.items = [koGraphic, koTrack, trX, pour];
+  P.apply(d2, defs2, {project: p2, reuse: false});
+
+  const st = P.tiles.build(d2, defs2, {project: p2});
+  // Unchanged -> empty diff.
+  assert.deepEqual(P.tiles.diff(d2, defs2, st, {project: p2}).changed, []);
+  // Changing ONLY keepoutRestrictions on graphic keepout invalidates tileDiff!
+  koGraphic.keepoutRestrictions = 3; // copper bit OFF
+  assert.deepEqual(P.tiles.diff(d2, defs2, st, {project: p2}).changed.map(i => i.id), ["ko-g"]);
+  // Deleting keepoutRestrictions (back to all 31) also invalidates tileDiff!
+  delete koGraphic.keepoutRestrictions;
+  assert.deepEqual(P.tiles.diff(d2, defs2, st, {project: p2}).changed.map(i => i.id), ["ko-g"]);
+  // Changing ONLY keepoutRestrictions on legacy track keepout invalidates tileDiff too!
+  koTrack.keepoutRestrictions = 0;
+  assert.deepEqual(P.tiles.diff(d2, defs2, st, {project: p2}).changed.map(i => i.id), ["ko-t"]);
+
+  // Waivers: until-changed waiver signature changes when ONLY keepoutRestrictions changes.
+  const sigBefore = WaffleWaivers.signature(koGraphic, "pcb");
+  const viol = WaffleChecks.fromDRC({type: "keepout", id: trX.id, otherId: koGraphic.id, title: "Track in keep-out", ruleName: "Keep-out"}, d2);
+  WaffleWaivers.waive(p2, viol, {note: "ok", holds: "until-changed", doc: d2});
+  assert.equal(WaffleWaivers.match(p2, [viol]).waived.length, 1);
+  koGraphic.keepoutRestrictions = 27;
+  assert.notEqual(WaffleWaivers.signature(koGraphic, "pcb"), sigBefore, "waiver signature tracks keepoutRestrictions");
+  const after = WaffleWaivers.match(p2, [viol]);
+  assert.equal(after.stale.length, 1, "until-changed waiver turns stale when keepoutRestrictions changes");
+  assert.equal(after.active.length, 1, "violation re-surfaces when waiver turns stale");
+
+  // Waivers & live tile pours: track pad slotLength, slotAngle, and holeOnly.
+  const padSlot = {id: "pad-slot", kind: "pad", x: 10, y: 10, w: 3, h: 1.6, shape: "oval", layer: "Multi", drill: .8, plated: true};
+  d2.items.push(padSlot);
+  const stPad = P.tiles.build(d2, defs2, {project: p2});
+  assert.deepEqual(P.tiles.diff(d2, defs2, stPad, {project: p2}).changed, []);
+  const sig0 = WaffleWaivers.signature(padSlot, "pcb");
+  const padViol = WaffleChecks.fromDRC({type: "keepout", id: padSlot.id, otherId: koGraphic.id, title: "Pad in keep-out", ruleName: "Keep-out"}, d2);
+  WaffleWaivers.waive(p2, padViol, {note: "ok", holds: "until-changed", doc: d2});
+  assert.equal(WaffleWaivers.match(p2, [padViol]).waived.length, 1);
+
+  padSlot.slotLength = 2.4;
+  assert.deepEqual(P.tiles.diff(d2, defs2, stPad, {project: p2}).changed.map(i => i.id), ["pad-slot"], "tileDiff tracks pad slotLength");
+  const sig1 = WaffleWaivers.signature(padSlot, "pcb");
+  assert.notEqual(sig1, sig0, "waiver signature tracks slotLength");
+  const afterSlot = WaffleWaivers.match(p2, [padViol]);
+  assert.ok(afterSlot.stale.some(w => w.key === padViol.key), "until-changed waiver turns stale when slotLength changes");
+  assert.equal(afterSlot.active.length, 1, "pad violation re-surfaces when slotLength changes");
+
+  padSlot.slotAngle = 45;
+  assert.deepEqual(P.tiles.diff(d2, defs2, stPad, {project: p2}).changed.map(i => i.id), ["pad-slot"], "tileDiff tracks pad slotAngle");
+  const sig2 = WaffleWaivers.signature(padSlot, "pcb");
+  assert.notEqual(sig2, sig1, "waiver signature tracks slotAngle");
+
+  padSlot.holeOnly = true;
+  assert.deepEqual(P.tiles.diff(d2, defs2, stPad, {project: p2}).changed.map(i => i.id), ["pad-slot"], "tileDiff tracks pad holeOnly");
+  const sig3 = WaffleWaivers.signature(padSlot, "pcb");
+  assert.notEqual(sig3, sig2, "waiver signature tracks holeOnly");
+}
 console.log("PASS online DRC re-checks poured copper under a moved keep-out and after a refill");

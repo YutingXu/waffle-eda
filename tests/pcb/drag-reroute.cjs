@@ -110,6 +110,33 @@ test("re-route keeps the layer, width and corner style, and clears other copper"
   assert.ok(connected(after, defs, "A") && connected(after, defs, "B"));
 });
 
+test("a part with a keep-out shape dragged in push mode re-routes and shoves exactly as before route corridors", () => {
+  // Recorded on main before route corridors (router.js WALL): the drag's moved keep-out and the shoved
+  // track must not be mistaken for corridor walls.
+  const kd = new Map([["dk", {id:"dk", footprint:{pads:[pad("1", -1, 0), pad("2", 1, 0)], shapes:[{layer:"Keepout", width:.1, closed:true, points:[[-.4, -.6], [.4, -.6], [.4, .6], [-.4, .6]]}]}}]]);
+  const board = {kind:"pcb", items:[
+    {id:"U1", kind:"part", def:"dk", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
+    {id:"t", kind:"track", points:[[-1, 0], [-4, 0], [-8, 0]], width:.3, layer:"Top", net:"A"},
+    {id:"v", kind:"via", x:-8, y:0, diameter:.6, drill:.3, layer:"Multi", net:"A"},
+    {id:"b", kind:"track", points:[[1, 0], [6, 0]], width:.4, layer:"Top", net:"B"},
+    {id:"x", kind:"track", points:[[-6, 1.6], [-2, 1.6]], width:.25, layer:"Top", net:"C"},
+    {id:"y", kind:"track", points:[[2.5, -3], [2.5, 4]], width:.25, layer:"Top", net:"C"}
+  ], outline:[[-15, -10], [10, -10], [10, 10], [-15, 10]]};
+  const want = {
+    "0,2.5":[{id:"t", points:[[-1, 2.5], [-1, 1.927966], [-2.927966, 0], [-8, 0]]}, {id:"b", points:[[1, 2.5], [3.5, 0], [6, 0]]},
+      {id:"y", points:[[2.5, -3], [2.5, 0.257255], [3.282455, -0.5252], [6.217545, -0.5252], [6.5252, -0.217545], [6.5252, 0.217545], [6.217545, 0.5252], [3.717545, 0.5252], [2.5, 1.742745], [2.5, 4]]}, {id:"U1", x:0, y:2.5}],
+    "-1,3.2":[{id:"t", points:[[-2, 3.2], [-2, 2.272034], [-1.5248, 1.796834], [-1.5248, 1.403166], [-2.927966, 0], [-8, 0]]}, {id:"b", points:[[0, 3.2], [3.2, 0], [6, 0]]},
+      {id:"y", points:[[2.5, -3], [2.5, -0.042745], [2.982455, -0.5252], [6.217545, -0.5252], [6.5252, -0.217545], [6.5252, 0.217545], [6.217545, 0.5252], [3.417545, 0.5252], [2.5, 1.442745], [2.5, 4]]}, {id:"U1", x:-1, y:3.2}]};
+  for (const [key, modify] of Object.entries(want)) {
+    const s = D.dragSession(board, kd, ["U1"], {revision:1, depth:3, mode:"push"});
+    s.move(key.split(",").map(Number)); const r = s.flush();
+    assert.equal(r.statusText, "Drag re-route · 2 re-routed · 1 shoved", key);
+    const plan = s.commit();
+    assert.deepEqual([plan.add, plan.remove], [[], []], key);
+    assert.deepEqual(plan.modify, modify, key);
+  }
+});
+
 test("90° corner style and arcs come from the router's current style", () => {
   const board = {kind:"pcb", items:[
     {id:"U1", kind:"part", def:"d2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
@@ -413,6 +440,86 @@ function measureDenseDrag() {
   assert.ok(plan.routed >= 44, plan.message);
   return times;
 }
+
+test("restart() mid-drag after footprint flip preserves same-layer connections and restores live positions", () => {
+  const fdefs = new Map([["f2", {id:"f2", footprint:{pads:[
+    {number:"1", x:-1, y:0, w:.6, h:.6, shape:"round", drill:.3, layer:"Multi"},
+    {number:"2", x:1, y:0, w:.6, h:.6, shape:"round", drill:.3, layer:"Multi"}
+  ]}}]]);
+  const board = {kind:"pcb", items:[
+    {id:"U1", kind:"part", def:"f2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
+    {id:"ta", kind:"track", points:[[-1, 0], [-6, 0]], width:.2, layer:"Top", net:"A"},
+    {id:"tb", kind:"track", points:[[1, 0], [6, 0]], width:.2, layer:"Top", net:"B"}
+  ], outline:[[-15, -10], [15, -10], [15, 10], [-15, 10]]};
+  const s = D.dragSession(board, fdefs, ["U1"], {});
+  s.move([0, 2]); s.flush();
+  // Simulate live drag position + mid-drag flip (mirror:true swaps x of pins 1 and 2).
+  const u1 = board.items[0];
+  u1.y = 2; u1.mirror = true;
+  const pv = s.restart(board, fdefs);
+  assert.equal(u1.y, 2, "live part y restored after restart()");
+  assert.equal(s.state.connections, 2, "both through-hole connections kept after flip");
+  assert.ok(pv.pushed.length >= 2);
+  s.cancel();
+});
+
+test("bus record sync calls updateRecord on commit with new tracks and hops", () => {
+  const {board, defs:qd} = qfnBoard(4);
+  board.id = "pcb1";
+  const project = {name:"P", documents:[board, {id:"sch1", kind:"schematic", items:[]}]};
+  const B0 = globalThis.WaffleBusRoute, members = ["t1", "t2", "t3"];
+  let gotBoard = null, gotOpts = null, updated = null;
+  const rec = {ids:members.slice()};
+  globalThis.WaffleBusRoute = {
+    owns:id => members.includes(id),
+    recordOf:(b, id) => members.includes(id) ? rec : null,
+    reroutePlan:(b, d, r, opts) => {
+      gotBoard = b; gotOpts = opts;
+      const u = b.items.find(i => i.id === "U1");
+      return {r:{plan:{add:r.ids.map((id, k) => ({id:"bus" + k, kind:"track", net:"S" + (k + 1), layer:"Top", width:.15, points:[[u.x, u.y], [u.x + 1, u.y]]})), modify:[], hops:[["bus0", "bus1", "bus2"]]}}, remove:r.ids};
+    },
+    updateRecord:(b, r, add, hops) => { updated = {b, r, add, hops}; }
+  };
+  try {
+    const s = D.dragSession(board, qd, ["U1"], {project});
+    s.move([1, 1]); s.flush();
+    s.commit();
+    assert.ok(gotOpts && gotOpts.project?.name === "P", "project forwarded to reroutePlan");
+    assert.equal(gotOpts.project.documents.length, 2, "shadow project has no duplicate PCB document");
+    assert.equal(gotOpts.project.documents.filter(d => d.kind === "pcb").length, 1, "exactly one PCB document in shadow project");
+    assert.equal(gotOpts.project.documents[0], gotBoard, "shadow board replaces original PCB document");
+    assert.equal(gotOpts.project.documents[1].id, "sch1", "sibling schematic document preserved");
+    assert.equal(typeof gotOpts.rules?.clearance, "function", "resolved rules forwarded to reroutePlan");
+    assert.ok(updated && updated.r === rec && updated.add.length === 3 && updated.hops?.length === 1, "updateRecord called with rec, add, hops");
+  } finally { globalThis.WaffleBusRoute = B0; }
+});
+
+test("pairsCached forwards {project, rules} and keys cache by them so project-declared diff pairs are picked up", () => {
+  require("../../app/kernel/model/signals.js");
+  const pdefs = new Map([["dp2", {id:"dp2", footprint:{pads:[pad("1", 0, -0.3, .4, .3), pad("2", 0, 0.3, .4, .3)]}}]]);
+  const board = {id:"pcb-dp", kind:"pcb", items:[
+    {id:"U1", kind:"part", def:"dp2", x:0, y:0, angle:0, pinNets:{1:"ALPHA", 2:"BETA"}},
+    {id:"ta", kind:"track", points:[[0, -0.3], [6, -0.3]], width:.15, layer:"Top", net:"ALPHA"},
+    {id:"tb", kind:"track", points:[[0, 0.3], [6, 0.3]], width:.15, layer:"Top", net:"BETA"},
+    {id:"va", kind:"via", x:6, y:-0.3, diameter:.45, drill:.2, layer:"Multi", net:"ALPHA"},
+    {id:"vb", kind:"via", x:6, y:0.3, diameter:.45, drill:.2, layer:"Multi", net:"BETA"}
+  ], outline:[[-5, -5], [12, -5], [12, 5], [-5, 5]]};
+  // Without project/rules, non-suffix-matched nets ALPHA/BETA are not detected as a diff pair.
+  const s0 = D.dragSession(board, pdefs, ["U1"], {revision:7});
+  assert.equal(s0.state.pairs, 0, "no diff pair without project signals");
+  s0.cancel();
+  // Same board & revision, now with project-signal diff pair: cache must not return stale [].
+  const project = {name:"DP", documents:[board], library:[], signals:{version:1, tags:[], nets:{},
+    signals:[{id:"sig-link0", name:"LINK0", kind:"diff", legs:[{polarity:1, nets:["ALPHA"]}, {polarity:-1, nets:["BETA"]}]}]}};
+  const s1 = D.dragSession(board, pdefs, ["U1"], {revision:7, project});
+  assert.equal(s1.state.pairs, 1, "project-signal diff pair picked up at same revision");
+  s1.cancel();
+  // Explicit rules override also misses the old cache key and detects the pair.
+  const rules = {format:"atrium-rules", version:2, list:[], diffPairs:[{name:"LINK1", positive:"ALPHA", negative:"BETA"}]};
+  const s2 = D.dragSession(board, pdefs, ["U1"], {revision:7, rules});
+  assert.equal(s2.state.pairs, 1, "explicit rules diff pair picked up at same revision");
+  s2.cancel();
+});
 
 test("dense 25.6k-object board: a QFN-48 with 48 tracks, cap 32, move budget", () => {
   retrySamples(measureDenseDrag, times => {

@@ -634,7 +634,7 @@ class Automation:
                   paper={"enum": ["A4", "A3", "A2", "Letter", "Tabloid"]}, color={"enum": ["color", "mono"]},
                   variant=VARIANT, output_dir=OUTPUT, date=DATE), (), "output")
         tool("replicate_layout", "Copy Room Formats for a multichannel design: apply a reference room's component placement and routing "
-             "(tracks, vias, polygon pours, relative to the room origin) to the other channel rooms. Locked rooms, components and copper are skipped; "
+             "(tracks, vias, polygon pours) to the other channel rooms, turned and mirrored as each room's outline shows or as transforms gives. Locked rooms, components and copper are skipped; "
              "the result lists what could not be mapped. plan (default) changes nothing.",
              dict(document_id=DOC, reference={"type": "string", "maxLength": 256, "description": "Reference room name or ID. Defaults to the room with the most copper."},
                   targets={"type": "array", "items": STRING, "minItems": 1, "maxItems": 1024, "uniqueItems": True,
@@ -643,6 +643,11 @@ class Automation:
                   replace_routing={"type": "boolean", "description": "Remove the target rooms' existing copper first (default true)."},
                   skip_locked={"type": "boolean", "description": "Leave locked rooms, components and copper alone (default true)."},
                   copy_shape={"type": "boolean", "description": "Give the target rooms the reference room's shape (default true)."},
+                  transforms={"type": "object", "maxProperties": 1024, "description": "Turn per target room (name or ID): rotation in degrees in a part angle's sense "
+                              "(90 takes +X to +Y, clockwise on screen) and mirror (flip X first, onto the other side), about the reference room's centre placed on the target's. "
+                              "A room left out is turned as its outline shows (identity when it matches no turn). Each room in the result reports rotation, mirror, turn (given, outline or none) and ambiguous (other turns fit its outline too).",
+                              "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {
+                                  "rotation": {"enum": [0, 90, 180, 270]}, "mirror": {"type": "boolean"}}}},
                   sync={"type": "boolean", "description": "First update the board from the schematic channels: add missing channel footprints and rooms."},
                   mode=dict(plan_mode, description="plan (default) reports the changes without writing anything. " + mode["description"]),
                   source_sha256=SHA), (), "edit")
@@ -650,6 +655,9 @@ class Automation:
              "Proposes the new tracks and vias.",
              dict(document_id=DOC, net={"type": "string", "maxLength": 512}, **{"from": POINT, "to": POINT},
                   layer={"type": "string", "maxLength": 64}, width={"type": "number", "minimum": 0.01, "maximum": 50},
+                  corridor={"type": "array", "minItems": 3, "maxItems": 4096, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+                            "description": "Keep the route's centreline inside this closed polygon of [x, y] points in mm (a route corridor). Both ends must lie inside it. Not with room."},
+                  room={"type": "string", "maxLength": 512, "description": "Keep the route inside the room with this name (or id), as Route in Corridor does. Not with corridor."},
                   time_limit_ms={"type": "integer", "minimum": 10, "maximum": 60000}, **edit), ["from", "to"], "edit")
         tool("suggest_route", "Suggest how to route one connection (Route Suggestions): the best legal completion between two pads (or points) and up to three alternatives "
              "(fewer vias, shorter, another layer, push aside), each with length, vias, layers, the reasons it looks that way, and its edit plan as a proposal. "
@@ -767,7 +775,7 @@ class Automation:
                  "Only generated files are saved." + UNTRUSTED_NOTE,
                  {"translator": TRANSLATOR_ID, "document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT,
                   "source_path": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "Original file for a source-copy translator, inside the project folder."},
-                  "options": {"type": "object", "maxProperties": 32, "description": "Options accepted by the selected translator, such as date or variant."},
+                  "options": {"type": "object", "maxProperties": 32, "description": "Options accepted by the selected translator, such as scope (project, document, schlib, pcblib, kicad-sym, kicad-mod, libraries), date, or variant."},
                   "source_sha256": SHA}, ["translator"], "output")
         tool("export_kicad", "Export PCB layouts to .kicad_pcb (with .kicad_pro net classes and .kicad_dru design rules) and schematic sheets to .kicad_sch (all documents, or one).",
              {"document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT}, (), "output")
@@ -807,7 +815,7 @@ class Automation:
               "infinite_layout": {"enum": ["fit", "frames", "tile"], "description": "Print the whole infinite sheet, each named frame, or overlapping tiles."},
               "infinite_scale": {"type": "number", "exclusiveMinimum": 0, "description": "Physical tile scale. 1 prints at 1:1."},
               "margin": {"type": "number", "minimum": 0, "maximum": 50, "description": "Page margin in mm (default 10)."},
-              "color": {"enum": ["color", "grey", "mono"]}, "white_background": BOOL, "links": BOOL, "bookmarks": BOOL, "footer": BOOL,
+              "color": {"enum": ["color", "grey", "mono"]}, "white_background": BOOL, "links": BOOL, "bookmarks": BOOL, "footer": BOOL, "not_fitted": BOOL,
               "viewer_layers": BOOL, "properties": BOOL, "searchable": BOOL, "attachments": BOOL,
               "parameters": {"type": "object", "maxProperties": 32, "additionalProperties": {"type": "string", "maxLength": 256},
                              "description": "Title block values for this export (Revision, DocumentNumber, DrawnBy, CompanyName…); sheet parameters win."},
@@ -930,7 +938,7 @@ class Automation:
              "batch takes CSV/TSV text (header row: family, preset, density, name, then dimension columns; ranges 5.8..6.2 or 6±0.2) and adds every good row. "
              "Returns the IPC name, the Z/G/X lands, courtyard, height and live footprint checks. Set replace_def_id to regenerate an existing definition.",
              dict(family={"enum": FP_FAMILIES}, batch={"type": "string", "minLength": 1, "maxLength": 200000}, round_off=ROUND_OFF,
-                  preset={"type": "string", "maxLength": 64, "description": "e.g. 0603, SOIC-8, QFN-32 5×5, BGA-256 1.0, 2×5 2.54, DIP-8."},
+                  preset={"type": "string", "maxLength": 64, "description": "One of the family's presets (footprint_wizard action list), e.g. chip 0603, gullwing SOIC-8, nolead QFN-32 5×5, bga BGA-256 1.0, header 2×5 2.54, dip DIP-8. Another family's preset is an error; leave it out for the family default."},
                   density={"enum": ["A", "B", "C"], "description": "IPC-7351B density level: A most, B nominal (default), C least."},
                   dims={"type": "object", "maxProperties": 40, "additionalProperties": dim},
                   footprint={"type": "object", "maxProperties": 16, "description": "Raw footprint instead of a family: {pads:[{number,x,y,w,h,shape,drill}], shapes, height}."},
@@ -1949,7 +1957,9 @@ class Automation:
         notebook_modules = ()
         translator_ids = None
         manufacturing = translator in ("gerber", "fabrication", "odb")
-        if translator is None or translator in ("kicad", "altium"):
+        is_lib_export = ((translator == "altium" and options.get("scope") in ("schlib", "pcblib", "libraries")) or
+                         (translator == "kicad" and options.get("scope") in ("kicad-sym", "kicad-mod", "symlib", "modlib", "libraries")))
+        if (translator is None or translator in ("kicad", "altium")) and not is_lib_export:
             op = translator or "output_job_plan"
             probe = ("notebook-output",) if translator else ("notebook-output", "output-jobs")
             result, _ = self.js("notebook_output_modules", {"op": op, "args": options}, modules=probe)
@@ -2485,7 +2495,7 @@ class Automation:
 
     def tool_replicate_layout(self, a):
         mode = a.get("mode", "plan")
-        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "polygon-pour"))[0]
+        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "polygon-pour", "pcb-edit", "stackup", "board-shape-core"))[0]
         if mode == "plan":
             return dict(result, file_revision=self.server.digest)
         return self.edited("replicate_layout", dict(a, mode=mode), result)

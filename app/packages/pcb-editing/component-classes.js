@@ -263,20 +263,11 @@ globalThis.WaffleComponentClasses = (() => {
     return sel;
   }
 
-  // ------------------------------------------------------------------ dialog (Design → Classes…)
-  // The stylesheet loads with the first dialog (lazy.js loads scripts only for this module).
+  // ------------------------------------------------------------------ tool surface (Design → Classes…)
+  // The stylesheet loads with the first panel (lazy.js loads scripts only for this module).
   function ensureCss() {
     if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="packages/pcb-editing/component-classes.css"]')) return;
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "packages/pcb-editing/component-classes.css"; document.head.append(l);
-  }
-  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function button(text, click, variant = "secondary", size = null) {
-    const b = el("button", text, "ui-button");
-    b.dataset.variant = variant;
-    if (size) b.dataset.size = size;
-    b.type = "button";
-    b.onclick = click;
-    return b;
   }
   const SOURCE = {user: "User", sheet: "Sheet", room: "Room", parameter: "Param"};
   const SOURCE_DESC = {user: "User class", sheet: "Generated from schematic sheet", room: "Generated from PCB room", parameter: "Generated from ComponentClass parameter"};
@@ -284,388 +275,483 @@ globalThis.WaffleComponentClasses = (() => {
     H = H || host; ensureCss();
     const doc0 = host.doc();
     if (doc0?.kind !== "pcb") { host.info("Open a board layout to edit its component classes."); return null; }
-    document.querySelector("dialog.cc-dialog[open]")?.close();
 
-    const d = el("dialog", null, "ui-dialog ui-split-dialog cc-dialog");
-    d.setAttribute("aria-label", "Component Classes");
+    let closed = false, offs = [], paintFn = null, paintMapFn = null, winFn = () => globalThis.window;
 
-    const head = el("header", null, "ui-split-head"), headMain = el("div", null, "ui-split-head-main"), headActs = el("div", null, "ui-split-head-actions");
-    const title = el("h2", "Component Classes", "ui-dialog-title");
-    const headMeta = el("span", "", "ui-split-meta");
-    headMain.append(title, headMeta);
-    const dockBtn = el("button", null, "ui-icon-button"); dockBtn.type = "button";
-    dockBtn.title = "Dock to side"; dockBtn.setAttribute("aria-label", "Dock to side"); dockBtn.setAttribute("aria-pressed", "false");
-    if (globalThis.WaffleNavCommon?.icon) dockBtn.append(WaffleNavCommon.icon("right"));
-    dockBtn.onclick = () => {
-      const docked = d.dataset.docked === "true";
-      if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
-      dockBtn.setAttribute("aria-pressed", String(!docked));
-      dockBtn.title = docked ? "Dock to side" : "Float dialog";
-      dockBtn.setAttribute("aria-label", dockBtn.title);
-      if (docked) paintMap();
-    };
-    const closeX = el("button", "×", "ui-close"); closeX.type = "button"; closeX.setAttribute("aria-label", "Close Component Classes"); closeX.onclick = () => d.close();
-    headActs.append(dockBtn, closeX);
-    head.append(headMain, headActs);
+    return globalThis.WaffleShell.openTool({
+      id: "component-classes",
+      title: "Component Classes",
+      scope: "pcb",
+      defaultHost: "float",
+      preferredDockArea: "right",
+      defaultSize: {w: 820, h: 580},
+      minSize: {w: 320, h: 300},
+      rememberPosition: true,
+      tearable: true,
+      className: "ui-split-dialog cc-dialog",
+      build(sctx) {
+        const tDoc = () => sctx.doc(), tWin = () => sctx.win();
+        winFn = tWin;
+        const cel = (tag, text, cls) => {
+          const n = tDoc().createElement(tag);
+          if (text != null) n.textContent = text;
+          if (cls) n.className = cls;
+          return n;
+        };
+        const cbtn = (text, click, variant = "secondary", size = null) => {
+          const b = cel("button", text, "ui-button");
+          b.dataset.variant = variant;
+          if (size) b.dataset.size = size;
+          b.type = "button";
+          b.onclick = click;
+          return b;
+        };
+        const cicon = name => {
+          const ns = "http://www.w3.org/2000/svg", svg = tDoc().createElementNS(ns, "svg"), use = tDoc().createElementNS(ns, "use");
+          svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true");
+          use.setAttribute("href", "#i-" + name); svg.append(use);
+          return svg;
+        };
 
-    const body = el("div", null, "ui-split-manager");
-    const side = el("div", null, "ui-manager-side");
-    const sideList = el("div", null, "ui-list ui-manager-side-list");
-    sideList.setAttribute("role", "listbox"); sideList.setAttribute("aria-label", "Component classes");
-    const sideFoot = el("div", null, "ui-manager-side-foot");
-    const input = el("input", null, "ui-field"); input.placeholder = "New class name…"; input.setAttribute("aria-label", "New class name");
-    const main = el("div", null, "ui-manager-main");
-    body.append(side, main);
+        const headMeta = cel("span", "", "ui-badge");
+        sctx.setBadge(headMeta);
 
-    const status = el("span", "", "cc-status"); status.setAttribute("role", "status");
-    const selectBtn = button("Select on PCB", () => {
-      if (!activeClass) return;
-      const refs = new Set(activeClass.members);
-      const ids = parts(host.doc()).filter(p => refs.has(p.ref)).map(p => p.id);
-      host.select(ids);
-      say(ids.length + " component" + (ids.length === 1 ? "" : "s") + " selected on PCB.");
-    });
-    const rulesBtn = button("Design Rules…", () => { d.close(); host.act?.("rules"); });
-    const doneBtn = button("Done", () => d.close(), "primary");
-    const foot = el("footer", null, "ui-split-foot");
-    const footStart = el("div", null, "ui-split-foot-start"); footStart.append(selectBtn, rulesBtn, status);
-    const footEnd = el("div", null, "work-actions ui-split-foot-end"); footEnd.append(doneBtn);
-    foot.append(footStart, footEnd);
+        const body = cel("div", null, "ui-split-manager");
+        const side = cel("div", null, "ui-manager-side");
+        const sideList = cel("div", null, "ui-list ui-manager-side-list");
+        sideList.setAttribute("role", "listbox"); sideList.setAttribute("aria-label", "Component classes");
+        const sideFoot = cel("div", null, "ui-manager-side-foot");
+        const input = cel("input", null, "ui-field"); input.placeholder = "New class name…"; input.setAttribute("aria-label", "New class name");
+        const main = cel("div", null, "ui-manager-main");
+        body.append(side, main);
 
-    let current = null, activeClass = null, selectedRef = null, filterQuery = "", pickerOpen = false;
-    let mapCanvas = null;
-    const say = t => { status.textContent = t || ""; };
-    const safe = fn => (...a) => { try { say(""); fn(...a); } catch (e) { say(e.message); } };
+        const status = cel("span", "", "cc-status"); status.setAttribute("role", "status");
+        const selectBtn = cbtn("Select on PCB", () => {
+          if (!activeClass) return;
+          const refs = new Set(activeClass.members);
+          const ids = parts(host.doc()).filter(p => refs.has(p.ref)).map(p => p.id);
+          host.select(ids);
+          say(ids.length + " component" + (ids.length === 1 ? "" : "s") + " selected on PCB.");
+        });
+        const rulesBtn = cbtn("Design Rules…", () => { sctx.close(); host.act?.("rules"); });
+        const footFrag = tDoc().createDocumentFragment ? tDoc().createDocumentFragment() : cel("div");
+        const footStart = cel("div", null, "ui-split-foot-start"); footStart.append(selectBtn, rulesBtn, status);
+        footFrag.append(footStart);
 
-    const create = safe(() => {
-      const name = input.value.trim();
-      if (!name) throw Error("Enter a class name.");
-      if (names(host.doc(), host.project()).includes(name)) throw Error("A class named " + name + " already exists.");
-      const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
-      host.edit(() => set(host.doc(), name, refs)); input.value = "";
-      current = {name, source: "user"}; pickerOpen = !refs.length; paint();
-      say(refs.length ? "Created " + name + " with " + refs.length + " selected components." : "Created " + name + ". Add components below.");
-    });
-    input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); create(); } };
-    sideFoot.append(input, button("New", create));
-    side.append(sideList, sideFoot);
+        let current = null, activeClass = null, selectedRef = null, filterQuery = "", pickerOpen = false;
+        let mapCanvas = null;
+        const say = t => { status.textContent = t || ""; };
+        const safe = fn => (...a) => { try { say(""); fn(...a); } catch (e) { say(e.message); } };
 
-    function partInfoMap() {
-      const board = host.doc(), defs = host.defs?.();
-      const map = new Map();
-      for (const p of parts(board)) {
-        const def = defs?.get?.(p.def);
-        const fp = def?.footprint?.name || def?.footprintName || p.parameters?.Footprint || "—";
-        const val = p.value || def?.value || def?.name || "—";
-        const layer = p.side === "bottom" || p.layer === "Bottom" ? "Bottom" : "Top";
-        map.set(p.ref, {part: p, def, fp, val, layer});
-      }
-      return map;
-    }
-
-    function paintMap() {
-      if (!mapCanvas || d.dataset.docked === "true") return;
-      const board = host.doc(), defs = host.defs?.();
-      const W = Math.max(320, Math.round(mapCanvas.clientWidth || 540)), H = 118, dpr = Math.min(2, globalThis.devicePixelRatio || 1);
-      if (mapCanvas.width !== Math.round(W * dpr) || mapCanvas.height !== Math.round(H * dpr)) {
-        mapCanvas.width = Math.round(W * dpr); mapCanvas.height = Math.round(H * dpr);
-      }
-      const g = mapCanvas.getContext("2d");
-      if (!g) return;
-      g.save();
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.fillStyle = "#15191f";
-      g.fillRect(0, 0, W, H);
-
-      const boardParts = parts(board), memberSet = new Set(activeClass?.members || []);
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      const grow = (x, y, r = 0) => {
-        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-        if (x - r < minX) minX = x - r; if (y - r < minY) minY = y - r;
-        if (x + r > maxX) maxX = x + r; if (y + r > maxY) maxY = y + r;
-      };
-      for (const pt of board.outline || []) grow(pt[0], pt[1], 1);
-      for (const p of boardParts) grow(p.x, p.y, 2);
-      if (!Number.isFinite(minX)) { minX = 0; minY = 0; maxX = 50; maxY = 25; }
-      const bw = Math.max(4, maxX - minX), bh = Math.max(4, maxY - minY);
-      const scale = Math.min((W - 28) / bw, (H - 22) / bh);
-      const ox = (W - bw * scale) / 2 - minX * scale, oy = (H - bh * scale) / 2 - minY * scale;
-
-      g.save();
-      g.translate(ox, oy); g.scale(scale, scale);
-      const px = 1 / scale;
-
-      if (board.outline?.length >= 3) {
-        g.beginPath();
-        board.outline.forEach((pt, i) => i ? g.lineTo(pt[0], pt[1]) : g.moveTo(pt[0], pt[1]));
-        g.closePath();
-        g.fillStyle = "#1c232c"; g.fill();
-        g.strokeStyle = "#475569"; g.lineWidth = 1.1 * px; g.stroke();
-      }
-      g.strokeStyle = "rgba(148,163,184,0.22)"; g.lineWidth = 1.2 * px; g.lineCap = "round"; g.lineJoin = "round";
-      for (const it of board.items || []) {
-        if (it.kind !== "track") continue;
-        const pts = Array.isArray(it.points) && it.points.length >= 2 ? it.points
-          : (Number.isFinite(it.x1) && Number.isFinite(it.x2) ? [[it.x1, it.y1], [it.x2, it.y2]] : null);
-        if (!pts) continue;
-        g.beginPath();
-        pts.forEach((pt, i) => i ? g.lineTo(pt[0], pt[1]) : g.moveTo(pt[0], pt[1]));
-        g.stroke();
-      }
-      for (const p of boardParts) {
-        const def = defs?.get?.(p.def), fp = def?.footprint;
-        const rot = (p.rot || 0) * Math.PI / 180, c = Math.cos(rot), s = Math.sin(rot);
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const pad of fp?.pads || []) {
-          const wx = p.x + pad.x * c - pad.y * s, wy = p.y + pad.x * s + pad.y * c;
-          const rw = (pad.w || pad.size || 0.8) / 2, rh = (pad.h || pad.size || 0.8) / 2;
-          if (wx - rw < x0) x0 = wx - rw; if (wy - rh < y0) y0 = wy - rh;
-          if (wx + rw > x1) x1 = wx + rw; if (wy + rh > y1) y1 = wy + rh;
-        }
-        if (!Number.isFinite(x0)) { x0 = p.x - 1.2; y0 = p.y - 1.2; x1 = p.x + 1.2; y1 = p.y + 1.2; }
-        const w = Math.max(x1 - x0 + 0.8, 12 * px), h = Math.max(y1 - y0 + 0.8, 10 * px);
-        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-        const inCls = memberSet.has(p.ref), isSel = p.ref === selectedRef;
-        g.fillStyle = inCls ? (isSel ? "rgba(59,130,246,0.44)" : "rgba(59,130,246,0.26)") : "rgba(148,163,184,0.08)";
-        g.strokeStyle = inCls ? (isSel ? "#93c5fd" : "#60a5fa") : "rgba(148,163,184,0.28)";
-        g.lineWidth = (inCls ? (isSel ? 2.1 : 1.5) : 0.9) * px;
-        g.fillRect(cx - w / 2, cy - h / 2, w, h);
-        g.strokeRect(cx - w / 2, cy - h / 2, w, h);
-        if (p.ref) {
-          g.fillStyle = inCls ? "#eff6ff" : "rgba(148,163,184,0.48)";
-          g.font = `${inCls ? 700 : 500} ${9 * px}px ui-monospace, Menlo, monospace`;
-          g.textAlign = "center"; g.textBaseline = "middle";
-          g.fillText(p.ref, cx, cy);
-        }
-      }
-      g.restore();
-
-      const lbl = memberSet.size + " of " + boardParts.length + " parts highlighted";
-      g.font = "500 9.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-      const lw = g.measureText(lbl).width + 24;
-      g.fillStyle = "rgba(15,20,27,0.88)";
-      g.beginPath(); g.roundRect(W - lw - 10, H - 24, lw, 17, 4); g.fill();
-      g.strokeStyle = "rgba(96,165,250,0.38)"; g.lineWidth = 1; g.stroke();
-      g.fillStyle = "rgba(59,130,246,0.45)"; g.fillRect(W - lw - 2, H - 18.5, 8, 6);
-      g.strokeStyle = "#60a5fa"; g.strokeRect(W - lw - 2, H - 18.5, 8, 6);
-      g.fillStyle = "#dbeafe"; g.textAlign = "left"; g.textBaseline = "middle";
-      g.fillText(lbl, W - lw + 10, H - 15.2);
-      g.restore();
-    }
-
-    function paint() {
-      const board = host.doc(), rows = list(board, host.project()), boardParts = parts(board);
-      headMeta.textContent = rows.length + " class" + (rows.length === 1 ? "" : "es") + " · " + boardParts.length + " board component" + (boardParts.length === 1 ? "" : "s");
-      const hadSideFocus = sideList.contains(document.activeElement);
-      sideList.replaceChildren();
-      if (current && !rows.some(r => r.name === current.name && r.source === current.source)) current = null;
-      current = current || rows[0] || null;
-      activeClass = rows.find(r => r.name === current?.name && r.source === current?.source) || null;
-      for (const c of rows) {
-        const b = el("button", null, "ui-row cc-row"); b.type = "button";
-        b.setAttribute("role", "option");
-        const isSel = activeClass === c;
-        b.setAttribute("aria-selected", String(isSel));
-        b.tabIndex = isSel ? 0 : -1;
-        b.onclick = () => { current = c; selectedRef = null; pickerOpen = false; paint(); };
-        const badge = el("span", SOURCE[c.source] || c.source, "ui-badge");
-        if (c.source === "user") badge.dataset.tone = "accent";
-        b.append(el("span", c.name, "cc-row-name"), badge, el("span", String(c.members.length), "ui-row-meta"));
-        sideList.append(b);
-      }
-      sideList.onkeydown = e => {
-        const step = {ArrowDown: 1, ArrowUp: -1}[e.key];
-        const edge = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : -1;
-        if (!step && edge < 0 || !rows.length) return;
-        e.preventDefault();
-        const idx = rows.indexOf(activeClass);
-        const next = edge >= 0 ? edge : Math.max(0, Math.min(rows.length - 1, idx + step));
-        if (rows[next]) { current = rows[next]; selectedRef = null; pickerOpen = false; paint(); sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true}); }
-      };
-      if (hadSideFocus) sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
-      if (!rows.length) {
-        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
-        emp.append(el("p", "No classes yet", "ui-empty-title"), el("p", "Create a user class below."));
-        sideList.append(emp);
-      }
-      selectBtn.disabled = !activeClass?.members?.length;
-      selectBtn.textContent = activeClass?.members?.length ? "Select " + activeClass.members.length + " on PCB" : "Select on PCB";
-      paintMain(activeClass);
-    }
-
-    function paintMain(c) {
-      main.replaceChildren();
-      mapCanvas = null;
-      if (!c) {
-        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
-        emp.append(el("p", "No component class selected", "ui-empty-title"), el("p", "Select a class on the left or create a new user class."));
-        main.append(emp);
-        return;
-      }
-      const user = c.source === "user", infoMap = partInfoMap(), memberSet = new Set(c.members);
-
-      // Detail header bar
-      const bar = el("div", null, "ui-manager-bar");
-      const barLeft = el("div", null, "cc-bar-left");
-      const srcBadge = el("span", SOURCE[c.source] || c.source, "ui-badge");
-      if (user) srcBadge.dataset.tone = "accent";
-      barLeft.append(el("span", c.name, "cc-detail-title"), srcBadge, el("code", "InComponentClass('" + c.name + "')", "ui-code"));
-      const barActs = el("div", null, "cc-bar-acts");
-      if (user) {
-        barActs.append(
-          button("Rename…", safe(() => {
-            const to = globalThis.prompt?.("Rename component class", c.name); if (to == null || to === c.name) return;
-            const doc = host.doc(), project = host.project(), value = to.trim();
-            const commit = () => {
-              if (host.doc() !== doc || host.project() !== project) return;
-              host.edit(() => rename(doc, c.name, value, project)); current = {name: value, source: "user"}; paint();
-            };
-            if (hasClassScopes(project) && (!globalThis.WaffleProjectRules || !globalThis.WaffleDesignQuery) && globalThis.WaffleLazy)
-              globalThis.WaffleLazy.need("WaffleRules").then(commit).catch(e => say(e.message));
-            else commit();
-          }), "quiet", "sm"),
-          button("Delete", safe(() => { host.edit(() => remove(host.doc(), c.name)); current = null; paint(); }), "quiet", "sm")
-        );
-      } else {
-        barActs.append(button("Copy as user class", safe(() => {
-          let name = c.name + " copy", n = 2; const taken = new Set(names(host.doc(), host.project()));
-          while (taken.has(name)) name = c.name + " copy " + n++;
-          host.edit(() => set(host.doc(), name, c.members)); current = {name, source: "user"}; paint();
-        }), "secondary", "sm"));
-      }
-      bar.append(barLeft, barActs);
-
-      // Live PCB mini-map band
-      const mapBand = el("div", null, "cc-map-band");
-      const cadWell = el("div", null, "ui-cad-well");
-      mapCanvas = el("canvas", null, "cc-canvas");
-      mapCanvas.setAttribute("role", "img");
-      mapCanvas.setAttribute("aria-label", c.members.length + " highlighted components on PCB");
-      cadWell.append(mapCanvas); mapBand.append(cadWell);
-
-      // Filter & add toolbar
-      const toolBar = el("div", null, "ui-manager-bar cc-filter-bar");
-      const searchIn = el("input", null, "ui-field");
-      searchIn.type = "search"; searchIn.value = filterQuery;
-      searchIn.placeholder = "Filter components…";
-      searchIn.setAttribute("aria-label", "Filter class members");
-      const searchWrap = globalThis.WaffleUI?.searchField ? WaffleUI.searchField(searchIn, {cls: "cc-search"}) : searchIn;
-      globalThis.WaffleUIKit?.adoptSearch?.(searchIn);
-      toolBar.append(searchWrap);
-      if (user) {
-        const addBtn = button(pickerOpen ? "Done adding" : "+ Add components…", () => { pickerOpen = !pickerOpen; paintMain(c); });
-        if (pickerOpen) addBtn.setAttribute("aria-pressed", "true");
-        const addSelBtn = button("Add selected", safe(() => {
+        const create = safe(() => {
+          const name = input.value.trim();
+          if (!name) throw Error("Enter a class name.");
+          if (names(host.doc(), host.project()).includes(name)) throw Error("A class named " + name + " already exists.");
           const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
-          if (!refs.length) throw Error("Select components on the board first.");
-          host.edit(() => add(host.doc(), c.name, refs)); paint();
-        }));
-        toolBar.append(addBtn, addSelBtn);
-      } else {
-        toolBar.append(el("span", (SOURCE_DESC[c.source] || "Generated class") + " · read-only", "cc-ro-note"));
-      }
+          host.edit(() => set(host.doc(), name, refs)); input.value = "";
+          current = {name, source: "user"}; pickerOpen = !refs.length; paint();
+          say(refs.length ? "Created " + name + " with " + refs.length + " selected components." : "Created " + name + ". Add components below.");
+        });
+        input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); create(); } };
+        sideFoot.append(input, cbtn("New", create));
+        side.append(sideList, sideFoot);
 
-      // Optional inline component picker (for user classes)
-      let picker = null;
-      if (user && pickerOpen) {
-        picker = el("div", null, "cc-picker");
-        const nonMembers = [...infoMap.keys()].filter(ref => !memberSet.has(ref)).sort(natural);
-        const phd = el("div", null, "cc-picker-hd");
-        phd.append(el("span", "ADD COMPONENTS FROM BOARD (" + nonMembers.length + " AVAILABLE)"));
-        const plist = el("div", null, "cc-picker-list");
-        const fillPicker = () => {
-          plist.replaceChildren();
-          const q = filterQuery.trim().toLowerCase();
-          const shown = nonMembers.filter(ref => {
-            if (!q) return true;
-            const info = infoMap.get(ref);
-            return (ref + " " + (info?.val || "") + " " + (info?.fp || "")).toLowerCase().includes(q);
-          });
-          if (!shown.length) {
-            plist.append(el("span", nonMembers.length ? "No non-member components match the filter." : "Every board component is already in this class.", "cc-ro-note"));
+        function openRenameDialog(currentName, onCommit) {
+          const Shell = globalThis.WaffleShell;
+          if (!Shell?.dialog) {
+            const to = tWin()?.prompt?.("Rename component class", currentName) ?? globalThis.prompt?.("Rename component class", currentName);
+            if (to != null && to !== currentName) onCommit(to.trim());
             return;
           }
-          for (const ref of shown.slice(0, 60)) {
-            const info = infoMap.get(ref);
-            const chip = button("+ " + ref + (info?.val && info.val !== "—" ? " · " + info.val : ""), safe(() => {
-              host.edit(() => add(host.doc(), c.name, [ref])); selectedRef = ref; paint();
-            }), "secondary", "sm");
-            plist.append(chip);
-          }
-        };
-        fillPicker();
-        picker.append(phd, plist);
-        searchIn._fillPicker = fillPicker;
-      }
-
-      // Flush member table
-      const wrap = el("div", null, "ui-manager-table-wrap");
-      const renderTable = () => {
-        wrap.replaceChildren();
-        const q = filterQuery.trim().toLowerCase();
-        const shown = c.members.filter(ref => {
-          if (!q) return true;
-          const info = infoMap.get(ref);
-          return (ref + " " + (info?.val || "") + " " + (info?.fp || "") + " " + (info?.layer || "")).toLowerCase().includes(q);
-        });
-        if (!shown.length) {
-          const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
-          emp.append(el("p", c.members.length ? "No matching components" : "No components in this class", "ui-empty-title"),
-            el("p", c.members.length ? "Try clearing the filter." : (user ? "Use + Add components… or select parts on the PCB and click Add selected." : "No members generated for this class.")));
-          wrap.append(emp);
-          return;
+          const field = cel("input", null, "ui-field");
+          field.type = "text";
+          field.value = currentName;
+          field.setAttribute("aria-label", "Class name");
+          // The library's property row carries its own error line (.ui-prop-error).
+          const row = cel("label", null, "ui-prop-row");
+          const err = cel("span", "", "ui-prop-error");
+          err.setAttribute("role", "status");
+          err.hidden = true;
+          row.append(cel("span", "Class name"), field, err);
+          Shell.dialog({
+            title: "Rename component class",
+            body: [row],
+            doc: tDoc(),
+            actions: [
+              {label: "Cancel"},
+              {label: "Rename", primary: true, run: () => {
+                const value = field.value.trim();
+                if (!validName(value)) {
+                  err.textContent = "Give a class name of 1 to " + MAX_NAME + " characters, without quotes.";
+                  err.hidden = false;
+                  field.setAttribute("aria-invalid", "true");
+                  field.focus();
+                  return false;
+                }
+                try {
+                  onCommit(value);
+                } catch (e) {
+                  err.textContent = e.message;
+                  err.hidden = false;
+                  field.setAttribute("aria-invalid", "true");
+                  field.focus();
+                  return false;
+                }
+              }}
+            ]
+          });
         }
-        const tbl = el("table", null, "ui-table cc-table"); tbl.dataset.flush = "";
-        const thead = el("thead"), htr = el("tr");
-        const cols = user ? ["Designator", "Value", "Footprint", "Layer", ""] : ["Designator", "Value", "Footprint", "Layer"];
-        for (const h of cols) htr.append(el("th", h));
-        thead.append(htr); tbl.append(thead);
-        const tbody = el("tbody");
-        for (const ref of shown) {
-          const info = infoMap.get(ref) || {val: "—", fp: "—", layer: "—"};
-          const tr = el("tr");
-          if (ref === selectedRef) tr.setAttribute("aria-selected", "true");
-          tr.onclick = e => {
-            if (e.target.closest("button")) return;
-            selectedRef = ref;
-            for (const row of tbody.children) row.setAttribute("aria-selected", String(row === tr));
-            if (info.part) { host.select([info.part.id]); host.redraw?.(); }
-            paintMap();
+
+        function partInfoMap() {
+          const board = host.doc(), defs = host.defs?.();
+          const map = new Map();
+          for (const p of parts(board)) {
+            const def = defs?.get?.(p.def);
+            const fp = def?.footprint?.name || def?.footprintName || p.parameters?.Footprint || "—";
+            const val = p.value || def?.value || def?.name || "—";
+            const layer = p.side === "bottom" || p.layer === "Bottom" ? "Bottom" : "Top";
+            map.set(p.ref, {part: p, def, fp, val, layer});
+          }
+          return map;
+        }
+
+        function paintMap() {
+          if (closed || !mapCanvas || !mapCanvas.isConnected || mapCanvas.clientWidth === 0) return;
+          const board = host.doc(), defs = host.defs?.();
+          if (!board || board.kind !== "pcb") return;
+          // The stylesheet sets the height (shorter when the tool is narrow): draw at that size.
+          const W = Math.max(320, Math.round(mapCanvas.clientWidth || 540)), H = Math.max(72, Math.round(mapCanvas.clientHeight || 118)), dpr = Math.min(2, tWin()?.devicePixelRatio || globalThis.devicePixelRatio || 1);
+          if (mapCanvas.width !== Math.round(W * dpr) || mapCanvas.height !== Math.round(H * dpr)) {
+            mapCanvas.width = Math.round(W * dpr); mapCanvas.height = Math.round(H * dpr);
+          }
+          const g = mapCanvas.getContext("2d");
+          if (!g) return;
+          g.save();
+          g.setTransform(dpr, 0, 0, dpr, 0, 0);
+          g.fillStyle = "#15191f";
+          g.fillRect(0, 0, W, H);
+
+          const boardParts = parts(board), memberSet = new Set(activeClass?.members || []);
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          const grow = (x, y, r = 0) => {
+            if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+            if (x - r < minX) minX = x - r; if (y - r < minY) minY = y - r;
+            if (x + r > maxX) maxX = x + r; if (y + r > maxY) maxY = y + r;
           };
-          const refTd = el("td", null, "cc-mono"); refTd.append(el("strong", ref));
-          tr.append(refTd, el("td", info.val), el("td", info.fp, "cc-mono cc-muted"), el("td", info.layer));
-          if (user) {
-            const actTd = el("td");
-            const rm = el("button", null, "ui-icon-button"); rm.type = "button"; rm.dataset.size = "sm";
-            rm.setAttribute("aria-label", "Remove " + ref); rm.title = "Remove from class";
-            if (globalThis.WaffleNavCommon?.icon) rm.append(WaffleNavCommon.icon("delete"));
-            else rm.textContent = "×";
-            rm.onclick = safe(() => { host.edit(() => removeMembers(host.doc(), c.name, [ref])); if (selectedRef === ref) selectedRef = null; paint(); });
-            actTd.append(rm);
-            tr.append(actTd);
+          for (const pt of board.outline || []) grow(pt[0], pt[1], 1);
+          for (const p of boardParts) grow(p.x, p.y, 2);
+          if (!Number.isFinite(minX)) { minX = 0; minY = 0; maxX = 50; maxY = 25; }
+          const bw = Math.max(4, maxX - minX), bh = Math.max(4, maxY - minY);
+          const scale = Math.min((W - 28) / bw, (H - 22) / bh);
+          const ox = (W - bw * scale) / 2 - minX * scale, oy = (H - bh * scale) / 2 - minY * scale;
+
+          g.save();
+          g.translate(ox, oy); g.scale(scale, scale);
+          const px = 1 / scale;
+
+          if (board.outline?.length >= 3) {
+            g.beginPath();
+            board.outline.forEach((pt, i) => i ? g.lineTo(pt[0], pt[1]) : g.moveTo(pt[0], pt[1]));
+            g.closePath();
+            g.fillStyle = "#1c232c"; g.fill();
+            g.strokeStyle = "#475569"; g.lineWidth = 1.1 * px; g.stroke();
           }
-          tbody.append(tr);
+          g.strokeStyle = "rgba(148,163,184,0.22)"; g.lineWidth = 1.2 * px; g.lineCap = "round"; g.lineJoin = "round";
+          for (const it of board.items || []) {
+            if (it.kind !== "track") continue;
+            const pts = Array.isArray(it.points) && it.points.length >= 2 ? it.points
+              : (Number.isFinite(it.x1) && Number.isFinite(it.x2) ? [[it.x1, it.y1], [it.x2, it.y2]] : null);
+            if (!pts) continue;
+            g.beginPath();
+            pts.forEach((pt, i) => i ? g.lineTo(pt[0], pt[1]) : g.moveTo(pt[0], pt[1]));
+            g.stroke();
+          }
+          for (const p of boardParts) {
+            const def = defs?.get?.(p.def), fp = def?.footprint;
+            const rot = (p.rot || 0) * Math.PI / 180, c = Math.cos(rot), s = Math.sin(rot);
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (const pad of fp?.pads || []) {
+              const wx = p.x + pad.x * c - pad.y * s, wy = p.y + pad.x * s + pad.y * c;
+              const rw = (pad.w || pad.size || 0.8) / 2, rh = (pad.h || pad.size || 0.8) / 2;
+              if (wx - rw < x0) x0 = wx - rw; if (wy - rh < y0) y0 = wy - rh;
+              if (wx + rw > x1) x1 = wx + rw; if (wy + rh > y1) y1 = wy + rh;
+            }
+            if (!Number.isFinite(x0)) { x0 = p.x - 1.2; y0 = p.y - 1.2; x1 = p.x + 1.2; y1 = p.y + 1.2; }
+            const w = Math.max(x1 - x0 + 0.8, 12 * px), h = Math.max(y1 - y0 + 0.8, 10 * px);
+            const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            const inCls = memberSet.has(p.ref), isSel = p.ref === selectedRef;
+            g.fillStyle = inCls ? (isSel ? "rgba(59,130,246,0.44)" : "rgba(59,130,246,0.26)") : "rgba(148,163,184,0.08)";
+            g.strokeStyle = inCls ? (isSel ? "#93c5fd" : "#60a5fa") : "rgba(148,163,184,0.28)";
+            g.lineWidth = (inCls ? (isSel ? 2.1 : 1.5) : 0.9) * px;
+            g.fillRect(cx - w / 2, cy - h / 2, w, h);
+            g.strokeRect(cx - w / 2, cy - h / 2, w, h);
+            if (p.ref) {
+              g.fillStyle = inCls ? "#eff6ff" : "rgba(148,163,184,0.48)";
+              g.font = `${inCls ? 700 : 500} ${9 * px}px ui-monospace, Menlo, monospace`;
+              g.textAlign = "center"; g.textBaseline = "middle";
+              g.fillText(p.ref, cx, cy);
+            }
+          }
+          g.restore();
+
+          const lbl = memberSet.size + " of " + boardParts.length + " parts highlighted";
+          g.font = "500 9.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+          const lw = g.measureText(lbl).width + 24;
+          g.fillStyle = "rgba(15,20,27,0.88)";
+          g.beginPath(); g.roundRect(W - lw - 10, H - 24, lw, 17, 4); g.fill();
+          g.strokeStyle = "rgba(96,165,250,0.38)"; g.lineWidth = 1; g.stroke();
+          g.fillStyle = "rgba(59,130,246,0.45)"; g.fillRect(W - lw - 2, H - 18.5, 8, 6);
+          g.strokeStyle = "#60a5fa"; g.strokeRect(W - lw - 2, H - 18.5, 8, 6);
+          g.fillStyle = "#dbeafe"; g.textAlign = "left"; g.textBaseline = "middle";
+          g.fillText(lbl, W - lw + 10, H - 15.2);
+          g.restore();
         }
-        tbl.append(tbody); wrap.append(tbl);
-      };
-      searchIn.oninput = () => { filterQuery = searchIn.value; renderTable(); searchIn._fillPicker?.(); };
-      renderTable();
+        paintMapFn = paintMap;
 
-      main.append(bar, mapBand, toolBar);
-      if (picker) main.append(picker);
-      main.append(wrap);
-      paintMap();
-      globalThis.requestAnimationFrame?.(() => paintMap());
-    }
+        function paint() {
+          if (closed) return;
+          const board = host.doc();
+          if (!board || board.kind !== "pcb") return;
+          const rows = list(board, host.project()), boardParts = parts(board);
+          headMeta.textContent = rows.length + " class" + (rows.length === 1 ? "" : "es") + " · " + boardParts.length + " part" + (boardParts.length === 1 ? "" : "s");
+          const hadSideFocus = sideList.contains(tDoc().activeElement);
+          sideList.replaceChildren();
+          if (current && !rows.some(r => r.name === current.name && r.source === current.source)) current = null;
+          current = current || rows[0] || null;
+          activeClass = rows.find(r => r.name === current?.name && r.source === current?.source) || null;
+          for (const c of rows) {
+            const b = cel("button", null, "ui-row cc-row"); b.type = "button";
+            b.setAttribute("role", "option");
+            const isSel = activeClass === c;
+            b.setAttribute("aria-selected", String(isSel));
+            b.tabIndex = isSel ? 0 : -1;
+            b.onclick = () => { current = c; selectedRef = null; pickerOpen = false; paint(); };
+            const badge = cel("span", SOURCE[c.source] || c.source, "ui-badge");
+            if (c.source === "user") badge.dataset.tone = "accent";
+            b.append(cel("span", c.name, "cc-row-name"), badge, cel("span", String(c.members.length), "ui-row-meta"));
+            sideList.append(b);
+          }
+          sideList.onkeydown = e => {
+            const step = {ArrowDown: 1, ArrowUp: -1}[e.key];
+            const edge = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : -1;
+            if (!step && edge < 0 || !rows.length) return;
+            e.preventDefault();
+            const idx = rows.indexOf(activeClass);
+            const next = edge >= 0 ? edge : Math.max(0, Math.min(rows.length - 1, idx + step));
+            if (rows[next]) { current = rows[next]; selectedRef = null; pickerOpen = false; paint(); sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true}); }
+          };
+          if (hadSideFocus) sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
+          if (!rows.length) {
+            const emp = cel("div", null, "ui-empty"); emp.dataset.centred = "";
+            emp.append(cel("p", "No classes yet", "ui-empty-title"), cel("p", "Create a user class below."));
+            sideList.append(emp);
+          }
+          selectBtn.disabled = !activeClass?.members?.length;
+          selectBtn.textContent = activeClass?.members?.length ? "Select " + activeClass.members.length + " on PCB" : "Select on PCB";
+          paintMain(activeClass);
+        }
+        paintFn = paint;
 
-    d.append(head, body, foot);
-    d.addEventListener("keydown", e => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); d.close(); } });
-    d.addEventListener("close", () => { d.remove(); host.redraw?.(); }, {once: true});
-    document.body.append(d);
-    globalThis.WaffleShell?.adoptDialog?.(d, {title, body, actions: footEnd, modeless: true, order: "provided", defaultAction: false});
-    d.show();
-    paint();
-    return d;
+        function paintMain(c) {
+          main.replaceChildren();
+          mapCanvas = null;
+          if (!c) {
+            const emp = cel("div", null, "ui-empty"); emp.dataset.centred = "";
+            emp.append(cel("p", "No component class selected", "ui-empty-title"), cel("p", "Select a class on the left or create a new user class."));
+            main.append(emp);
+            return;
+          }
+          const user = c.source === "user", infoMap = partInfoMap(), memberSet = new Set(c.members);
+
+          // Detail header bar
+          const bar = cel("div", null, "ui-manager-bar");
+          const barLeft = cel("div", null, "cc-bar-left");
+          const srcBadge = cel("span", SOURCE[c.source] || c.source, "ui-badge");
+          if (user) srcBadge.dataset.tone = "accent";
+          barLeft.append(cel("span", c.name, "cc-detail-title"), srcBadge, cel("code", "InComponentClass('" + c.name + "')", "ui-code"));
+          const barActs = cel("div", null, "cc-bar-acts");
+          if (user) {
+            barActs.append(
+              cbtn("Rename…", safe(() => {
+                openRenameDialog(c.name, value => {
+                  if (value === c.name) return;
+                  const doc = host.doc(), project = host.project();
+                  // Only another user class blocks the name, as rename() itself decides: a class
+                  // generated from a sheet, room or parameter may share it.
+                  if (Object.hasOwn(store(doc), value)) throw Error("A class named " + value + " already exists.");
+                  const commit = () => {
+                    if (closed || host.doc() !== doc || host.project() !== project) return;
+                    host.edit(() => rename(doc, c.name, value, project));
+                    current = {name: value, source: "user"};
+                    paint();
+                  };
+                  if (hasClassScopes(project) && (!globalThis.WaffleProjectRules || !globalThis.WaffleDesignQuery) && globalThis.WaffleLazy)
+                    globalThis.WaffleLazy.need("WaffleRules").then(commit).catch(e => say(e.message));
+                  else commit();
+                });
+              }), "quiet", "sm"),
+              cbtn("Delete", safe(() => { host.edit(() => remove(host.doc(), c.name)); current = null; paint(); }), "quiet", "sm")
+            );
+          } else {
+            barActs.append(cbtn("Copy as user class", safe(() => {
+              let name = c.name + " copy", n = 2; const taken = new Set(names(host.doc(), host.project()));
+              while (taken.has(name)) name = c.name + " copy " + n++;
+              host.edit(() => set(host.doc(), name, c.members)); current = {name, source: "user"}; paint();
+            }), "secondary", "sm"));
+          }
+          bar.append(barLeft, barActs);
+
+          // Live PCB mini-map band
+          const mapBand = cel("div", null, "cc-map-band");
+          const cadWell = cel("div", null, "ui-cad-well");
+          mapCanvas = cel("canvas", null, "cc-canvas");
+          mapCanvas.setAttribute("role", "img");
+          mapCanvas.setAttribute("aria-label", c.members.length + " highlighted components on PCB");
+          cadWell.append(mapCanvas); mapBand.append(cadWell);
+
+          // Filter & add toolbar
+          const toolBar = cel("div", null, "ui-manager-bar cc-filter-bar");
+          const searchIn = cel("input", null, "ui-field");
+          searchIn.type = "search"; searchIn.value = filterQuery;
+          searchIn.placeholder = "Filter components…";
+          searchIn.setAttribute("aria-label", "Filter class members");
+          const searchWrap = globalThis.WaffleUI?.searchField ? WaffleUI.searchField(searchIn, {cls: "cc-search"}) : searchIn;
+          globalThis.WaffleUIKit?.adoptSearch?.(searchIn);
+          toolBar.append(searchWrap);
+          if (user) {
+            const addBtn = cbtn(pickerOpen ? "Done adding" : "+ Add components…", () => { pickerOpen = !pickerOpen; paintMain(c); });
+            if (pickerOpen) addBtn.setAttribute("aria-pressed", "true");
+            const addSelBtn = cbtn("Add selected", safe(() => {
+              const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
+              if (!refs.length) throw Error("Select components on the board first.");
+              host.edit(() => add(host.doc(), c.name, refs)); paint();
+            }));
+            toolBar.append(addBtn, addSelBtn);
+          } else {
+            toolBar.append(cel("span", (SOURCE_DESC[c.source] || "Generated class") + " · read-only", "cc-ro-note"));
+          }
+
+          // Optional inline component picker (for user classes)
+          let picker = null;
+          if (user && pickerOpen) {
+            picker = cel("div", null, "cc-picker");
+            const nonMembers = [...infoMap.keys()].filter(ref => !memberSet.has(ref)).sort(natural);
+            const phd = cel("div", null, "cc-picker-hd");
+            phd.append(cel("span", "ADD COMPONENTS FROM BOARD (" + nonMembers.length + " AVAILABLE)"));
+            const plist = cel("div", null, "cc-picker-list");
+            const fillPicker = () => {
+              plist.replaceChildren();
+              const q = filterQuery.trim().toLowerCase();
+              const shown = nonMembers.filter(ref => {
+                if (!q) return true;
+                const info = infoMap.get(ref);
+                return (ref + " " + (info?.val || "") + " " + (info?.fp || "")).toLowerCase().includes(q);
+              });
+              if (!shown.length) {
+                plist.append(cel("span", nonMembers.length ? "No non-member components match the filter." : "Every board component is already in this class.", "cc-ro-note"));
+                return;
+              }
+              for (const ref of shown.slice(0, 60)) {
+                const info = infoMap.get(ref);
+                const chip = cbtn("+ " + ref + (info?.val && info.val !== "—" ? " · " + info.val : ""), safe(() => {
+                  host.edit(() => add(host.doc(), c.name, [ref])); selectedRef = ref; paint();
+                }), "secondary", "sm");
+                plist.append(chip);
+              }
+            };
+            fillPicker();
+            picker.append(phd, plist);
+            searchIn._fillPicker = fillPicker;
+          }
+
+          // Flush member table
+          const wrap = cel("div", null, "ui-manager-table-wrap");
+          const renderTable = () => {
+            wrap.replaceChildren();
+            const q = filterQuery.trim().toLowerCase();
+            const shown = c.members.filter(ref => {
+              if (!q) return true;
+              const info = infoMap.get(ref);
+              return (ref + " " + (info?.val || "") + " " + (info?.fp || "") + " " + (info?.layer || "")).toLowerCase().includes(q);
+            });
+            if (!shown.length) {
+              const emp = cel("div", null, "ui-empty"); emp.dataset.centred = "";
+              emp.append(cel("p", c.members.length ? "No matching components" : "No components in this class", "ui-empty-title"),
+                cel("p", c.members.length ? "Try clearing the filter." : (user ? "Use + Add components… or select parts on the PCB and click Add selected." : "No members generated for this class.")));
+              wrap.append(emp);
+              return;
+            }
+            const tbl = cel("table", null, "ui-table cc-table"); tbl.dataset.flush = "";
+            const thead = cel("thead"), htr = cel("tr");
+            const cols = user ? ["Designator", "Value", "Footprint", "Layer", ""] : ["Designator", "Value", "Footprint", "Layer"];
+            for (const h of cols) htr.append(cel("th", h));
+            thead.append(htr); tbl.append(thead);
+            const tbody = cel("tbody");
+            for (const ref of shown) {
+              const info = infoMap.get(ref) || {val: "—", fp: "—", layer: "—"};
+              const tr = cel("tr");
+              if (ref === selectedRef) tr.setAttribute("aria-selected", "true");
+              tr.onclick = e => {
+                if (e.target.closest("button")) return;
+                selectedRef = ref;
+                for (const row of tbody.children) row.setAttribute("aria-selected", String(row === tr));
+                if (info.part) { host.select([info.part.id]); host.redraw?.(); }
+                paintMap();
+              };
+              const refTd = cel("td", null, "cc-mono"); refTd.append(cel("strong", ref));
+              tr.append(refTd, cel("td", info.val), cel("td", info.fp, "cc-mono cc-muted"), cel("td", info.layer));
+              if (user) {
+                const actTd = cel("td");
+                const rm = cel("button", null, "ui-icon-button"); rm.type = "button"; rm.dataset.size = "sm";
+                rm.setAttribute("aria-label", "Remove " + ref); rm.title = "Remove from class";
+                rm.append(cicon("delete"));
+                rm.onclick = safe(() => { host.edit(() => removeMembers(host.doc(), c.name, [ref])); if (selectedRef === ref) selectedRef = null; paint(); });
+                actTd.append(rm);
+                tr.append(actTd);
+              }
+              tbody.append(tr);
+            }
+            tbl.append(tbody); wrap.append(tbl);
+          };
+          searchIn.oninput = () => { filterQuery = searchIn.value; renderTable(); searchIn._fillPicker?.(); };
+          renderTable();
+
+          main.append(bar, mapBand, toolBar);
+          if (picker) main.append(picker);
+          main.append(wrap);
+          paintMap();
+          (tWin()?.requestAnimationFrame || globalThis.requestAnimationFrame)?.(() => { if (!closed) paintMap(); });
+        }
+
+        const onUpdate = () => { if (!closed && host.doc()?.kind === "pcb") paint(); };
+        offs = [
+          host.on?.("change", onUpdate),
+          host.on?.("replace", onUpdate),
+          host.on?.("document", onUpdate)
+        ];
+        paint();
+        return {content: body, footer: footFrag};
+      },
+      onReuse() {
+        paintFn?.();
+      },
+      onHostChange() {
+        const raf = winFn()?.requestAnimationFrame || globalThis.requestAnimationFrame;
+        raf?.(() => { if (!closed) paintMapFn?.(); });
+      },
+      onResize() {
+        const raf = winFn()?.requestAnimationFrame || globalThis.requestAnimationFrame;
+        raf?.(() => { if (!closed) paintMapFn?.(); });
+      },
+      onClose() {
+        closed = true;
+        offs.forEach(f => f?.());
+        offs = [];
+        paintFn = null;
+        paintMapFn = null;
+        host.redraw?.();
+      }
+    });
   }
 
   // ------------------------------------------------------------------ install

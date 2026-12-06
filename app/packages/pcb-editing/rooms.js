@@ -130,6 +130,19 @@ globalThis.WaffleRooms = (() => {
     return globalThis.WafflePCBDraw?.outlineProblem?.(points) || null;
   }
   const cleanShape = points => (globalThis.WafflePCBDraw?.cleanPoints?.(points) || points).map(p => [p[0], p[1]]);
+  // An outline's corners: the clean shape without vertices on a straight run or repeating a neighbour
+  // (a closing vertex), so two outlines drawn differently compare alike (Copy Room Formats' turn detection).
+  function corners(points) {
+    const pts = cleanShape(points);
+    for (let again = true; again;) {
+      again = false;
+      for (let i = 0; i < pts.length && pts.length > 3; i++) {
+        const n = pts.length;
+        if (onSegment(pts[i], pts[(i + n - 1) % n], pts[(i + 1) % n])) {pts.splice(i--, 1); again = true;}
+      }
+    }
+    return pts;
+  }
   // Parts whose origin lies inside an outline.
   const partsInside = (doc, points) => doc.items.filter(i => i.kind === "part" && inside(points, [i.x, i.y]));
   // Hand-drawn rooms (Place Rectangular / Polygonal Room, MCP room add). Bindings: members (part ids),
@@ -370,7 +383,7 @@ globalThis.WaffleRooms = (() => {
   }
   // One room pick for the room commands: the editor's pickPoint, then the room under the pointer.
   async function pickRoom(doc, what) {
-    shown = true; H.redraw();
+    shown = true; globalThis.WaffleNavCommon?.setChecked?.("rooms-show", true); H.redraw();
     const p = await H.pickPoint(what + ": click inside a room. Escape cancels.");
     if (!p || H.doc() !== doc) return null;
     const room = roomFor(doc, {point:H.pointer?.() || p});
@@ -465,6 +478,6 @@ globalThis.WaffleRooms = (() => {
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
 
-  return {validate, list, make, rectPoints, bbox, origin, inside, channelOf, roomOf, members, contents, roomFor, ecoRoom, uniqueName, shapeProblem, partsInside, add, setPoints, remove, partPoints, itemPoints, within, copperIn, around,
+  return {validate, list, make, rectPoints, bbox, origin, inside, channelOf, roomOf, members, contents, roomFor, ecoRoom, uniqueName, shapeProblem, corners, partsInside, add, setPoints, remove, partPoints, itemPoints, within, copperIn, around,
     fitPlan, applyFit, movePlan, applyMove, repour, check, drc, roomAt, install, ensureRuleType};
 })();

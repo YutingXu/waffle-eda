@@ -3,15 +3,25 @@
 globalThis.WaffleTooltip = (() => {
   const G = globalThis, doc = G.document;
   if (!doc?.body) return;
+  const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : doc) || null);
+  const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
+  const onDoc = fn => {
+    if (G.WaffleHostDocuments?.onDocument) return G.WaffleHostDocuments.onDocument(fn);
+    if (doc) fn({type: "attach", doc, win: G.window || G});
+    return () => {};
+  };
   const canvasHover = G.WaffleCanvasHover;
   const attributes = ["title", "data-tooltip", "data-tooltip-label", "data-tooltip-shortcut", "data-tooltip-shortcut-suffix", "disabled", "aria-disabled"];
   const selector = "[title], [data-tooltip], [data-tooltip-label]";
-  const labels = new WeakMap(), descriptions = new WeakMap();
+  const labels = new WeakMap(), descriptions = new WeakMap(), boxes = new WeakMap(), cleanups = new WeakMap();
   const interactive = "button, a[href], input, select, textarea, summary, [role=button], [role=tab], [role=menuitem], [role=img], img";
   const disabled = ":disabled, [aria-disabled=true]", lettering = /[\p{L}\p{N}]/u;
   const halo = 8, slop = 4;
-  let box, trigger, visible, timer, warmUntil = 0, touch, spatial;
-  const remaining = (event,ms) => Math.max(0,ms-Math.max(0,performance.now()-event.timeStamp));
+  let trigger, visible, timer, warmUntil = 0, touch, spatial;
+  const remaining = (event,ms) => {
+    const now = (winOf(event?.target)?.performance || performance).now();
+    return Math.max(0,ms-Math.max(0,now-event.timeStamp));
+  };
   const motion = () => G.WaffleMotion?.ui || G.WaffleMotionUI;
   const canFade = (source,fx) => source === "hover" && fx.hover("pointer");
 
@@ -54,18 +64,19 @@ globalThis.WaffleTooltip = (() => {
   function hasVisibleLabel(element) {
     const control = element.closest(interactive + ", [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem], [role=option]");
     if (!control) return false;
-    const labels = doc.createTreeWalker(control,NodeFilter.SHOW_TEXT);
-    const range = doc.createRange();
+    const d = docOf(element) || doc, w = winOf(d), css = w.getComputedStyle || getComputedStyle;
+    const labels = d.createTreeWalker(control,NodeFilter.SHOW_TEXT);
+    const range = d.createRange();
     let visible = false;
     for (let node = labels.nextNode(); node; node = labels.nextNode()) {
       const parent = node.parentElement, word = node.textContent.trim();
       if (!lettering.test(word) || parent.closest("svg, .ui-shortcut, .visually-hidden, .sr-only, [hidden]") ||
-          getComputedStyle(parent).visibility !== "visible") continue;
+          css(parent).visibility !== "visible") continue;
       range.selectNodeContents(node);
       const boxes = [...range.getClientRects()].filter(rect=>rect.width && rect.height);
       if (!boxes.length) continue;
       for (let clip = parent; control.contains(clip); clip = clip.parentElement) {
-        if (getComputedStyle(clip).overflowX === "visible" || !clip.clientWidth) continue;
+        if (css(clip).overflowX === "visible" || !clip.clientWidth) continue;
         const bounds = clip.getBoundingClientRect(), left = bounds.left+clip.clientLeft, right = left+clip.clientWidth;
         if (boxes.some(rect=>rect.left < left-1 || rect.right > right+1)) return false;
       }
@@ -81,28 +92,33 @@ globalThis.WaffleTooltip = (() => {
     if (root.matches(selector)) manage(root);
     for (const element of root.querySelectorAll(selector)) manage(element);
   }
-  function describe(element, add) {
-    if (!element) return;
-    const ids = (element.getAttribute("aria-describedby") || "").split(/\s+/).filter(id => id && id !== box.id);
-    if (add) ids.push(box.id);
+  function describe(element, add, targetBox) {
+    if (!element || !targetBox) return;
+    const ids = (element.getAttribute("aria-describedby") || "").split(/\s+/).filter(id => id && id !== targetBox.id);
+    if (add) ids.push(targetBox.id);
     if (ids.length) element.setAttribute("aria-describedby", ids.join(" "));
     else element.removeAttribute("aria-describedby");
   }
-  function ensureBox() {
-    if (box) return box;
-    box = doc.createElement("div");
-    box.id = "waffle-tooltip";
-    box.className = "ui-tooltip";
-    box.setAttribute("role", "tooltip");
-    box.hidden = true;
-    if (typeof box.showPopover === "function") box.popover = "manual";
-    doc.body.append(box);
-    return box;
+  function ensureBox(targetDoc = doc) {
+    let b = boxes.get(targetDoc);
+    if (b && b.ownerDocument === targetDoc) {
+      if (!b.isConnected && targetDoc.body) targetDoc.body.append(b);
+      return b;
+    }
+    b = targetDoc.createElement("div");
+    b.id = "waffle-tooltip";
+    b.className = "ui-tooltip";
+    b.setAttribute("role", "tooltip");
+    b.hidden = true;
+    if (typeof b.showPopover === "function") b.popover = "manual";
+    targetDoc.body?.append(b);
+    boxes.set(targetDoc, b);
+    return b;
   }
-  function conceal() {
-    if (visible || !box) return;
-    if (box.popover === "manual" && box.matches(":popover-open")) box.hidePopover();
-    box.hidden = true;
+  function conceal(targetBox) {
+    if (visible || !targetBox) return;
+    try { if (targetBox.popover === "manual" && targetBox.matches(":popover-open")) targetBox.hidePopover(); } catch {}
+    targetBox.hidden = true;
     canvasHover.release("object");
   }
   function hide(instant = false) {
@@ -111,93 +127,96 @@ globalThis.WaffleTooltip = (() => {
     const last = visible;
     if (!last && !instant) return;
     visible = null;
+    const targetBox = last?.box || boxes.get(doc);
     if (last?.element) {
-      describe(last.element, false);
+      describe(last.element, false, targetBox);
       warmUntil = performance.now() + 1000;
     }
     const fx = motion();
-    if (fx && last && !instant && canFade(last.source,fx)) {
+    if (fx && last && !instant && canFade(last.source,fx) && targetBox) {
       const to = {opacity:0};
       if (last.offset && fx.moves("pointer")) to.transform = last.offset;
-      fx.exit(box,{to,duration:last.card ? 100 : 80,intent:"pointer",done:conceal});
+      fx.exit(targetBox,{to,duration:last.card ? 100 : 80,intent:"pointer",done:() => conceal(targetBox)});
     } else {
-      if (box) fx?.cancel(box);
-      conceal();
+      if (targetBox) { fx?.cancel(targetBox); conceal(targetBox); }
     }
   }
-  function position(bounds, width, height, clear) {
-    const viewport = G.visualViewport;
+  function position(bounds, width, height, clear, targetDoc = doc) {
+    const w = winOf(targetDoc), viewport = w.visualViewport, css = w.getComputedStyle || getComputedStyle;
     // The top edge stays below the macOS title bar (--window-caption-height).
-    const x = viewport?.offsetLeft || 0, y = (viewport?.offsetTop || 0) + (parseFloat(getComputedStyle(doc.documentElement).getPropertyValue("--window-caption-height")) || 0);
-    const right = x + (viewport?.width || G.innerWidth), bottom = y + (viewport?.height || G.innerHeight);
+    const x = viewport?.offsetLeft || 0, y = (viewport?.offsetTop || 0) + (parseFloat(css(targetDoc.documentElement).getPropertyValue("--window-caption-height")) || 0);
+    const right = x + (viewport?.width || w.innerWidth), bottom = y + (viewport?.height || w.innerHeight);
     return canvasHover.firstFit(bounds, width, height, {
       left: x + halo, top: y + halo, right: right - halo, bottom: bottom - halo
     }, {
       gap: halo,
       order: ["bottom", "top", "right", "left"],
-      rtl: doc.documentElement.dir === "rtl",
+      rtl: targetDoc.documentElement.dir === "rtl",
       clear
     });
   }
-  function contents(element, card) {
-    box.replaceChildren();
+  function contents(targetBox, targetDoc, element, card) {
+    targetBox.replaceChildren();
     if (card) {
-      const title = doc.createElement("strong"), detail = doc.createElement("div");
+      const title = targetDoc.createElement("strong"), detail = targetDoc.createElement("div");
       title.textContent = card.label;
       detail.className = "ui-tooltip-detail";
       detail.textContent = card.detail;
-      box.append(title);
-      if (card.detail) box.append(detail);
+      targetBox.append(title);
+      if (card.detail) targetBox.append(detail);
       return;
     }
-    box.append(label(element));
+    targetBox.append(label(element));
     const binding = element.getAttribute("data-tooltip-shortcut");
     const key = binding && G.WaffleShortcut?.render(binding,{variant:"keycap"});
-    if (key) box.append(" ", key);
+    if (key) targetBox.append(" ", key);
     const suffix = element.getAttribute("data-tooltip-shortcut-suffix");
-    if (suffix) box.append(suffix);
+    if (suffix) targetBox.append(suffix);
   }
   function show(element, card, source) {
     if (!card && (!element?.isConnected || !label(element) || hasVisibleLabel(element))) {
       if (element && visible?.element === element) hide(true);
       return false;
     }
-    ensureBox();
+    const targetDoc = element ? (docOf(element) || doc) : doc;
+    if (visible && visible.box?.ownerDocument !== targetDoc) hide(true);
+    const targetBox = ensureBox(targetDoc);
+    if (!targetBox) return false;
     if (!card) canvasHover.release("object");
     const refresh = element && visible?.element === element;
-    if (visible?.element && visible.element !== element) describe(visible.element, false);
+    if (visible?.element && visible.element !== element) describe(visible.element, false, visible.box);
     const moving = motion();
-    box.lang = doc.documentElement.lang;
-    box.classList.toggle("is-card", !!card);
-    box.hidden = false;
-    if (box.popover === "manual" && !box.matches(":popover-open")) box.showPopover();
-    else if (box.popover !== "manual") {
-      const layer = element?.closest("dialog[open]") || doc.body;
-      if (box.parentElement !== layer) layer.append(box);
+    targetBox.lang = targetDoc.documentElement.lang;
+    targetBox.classList.toggle("is-card", !!card);
+    targetBox.hidden = false;
+    if (targetBox.popover === "manual" && !targetBox.matches(":popover-open")) try { targetBox.showPopover(); } catch {}
+    else if (targetBox.popover !== "manual") {
+      const layer = element?.closest("dialog[open]") || targetDoc.body;
+      if (targetBox.parentElement !== layer) layer.append(targetBox);
     }
-    contents(element, card);
+    contents(targetBox, targetDoc, element, card);
     const bounds = card?.bounds || element.getBoundingClientRect();
-    const place = (bounds.width || bounds.height || card) && position(bounds,box.offsetWidth,box.offsetHeight,card?.clear);
+    const place = (bounds.width || bounds.height || card) && position(bounds,targetBox.offsetWidth,targetBox.offsetHeight,card?.clear,targetDoc);
     if (!place) {
-      moving?.cancel(box);
-      if (box.popover === "manual" && box.matches(":popover-open")) box.hidePopover();
-      box.hidden = true;
-      if (visible?.element) describe(visible.element, false);
+      moving?.cancel(targetBox);
+      try { if (targetBox.popover === "manual" && targetBox.matches(":popover-open")) targetBox.hidePopover(); } catch {}
+      targetBox.hidden = true;
+      if (visible?.element) describe(visible.element, false, visible.box);
       visible = null;
       return false;
     }
-    box.style.left = place.left + "px";
-    box.style.top = place.top + "px";
+    targetBox.style.left = place.left + "px";
+    targetBox.style.top = place.top + "px";
     if (element && (element.hasAttribute("data-tooltip-shortcut") ||
-      label(element) !== element.getAttribute("aria-label") && label(element) !== element.textContent.trim())) describe(element, true);
+      label(element) !== element.getAttribute("aria-label") && label(element) !== element.textContent.trim())) describe(element, true, targetBox);
     const offset = card && {bottom:"translateY(2px)", top:"translateY(-2px)", right:"translateX(2px)", left:"translateX(-2px)"}[place.side];
-    visible = {element, card, source, offset};
+    visible = {element, card, source, offset, box: targetBox};
     if (!refresh && moving) {
       if (canFade(source,moving)) {
         const from = {opacity:0};
         if (offset && moving.moves("pointer")) from.transform = offset;
-        moving.enter(box,{from,duration:card ? 150 : 125,intent:"pointer"});
-      } else moving.cancel(box);
+        moving.enter(targetBox,{from,duration:card ? 150 : 125,intent:"pointer"});
+      } else moving.cancel(targetBox);
     }
     return true;
   }
@@ -213,7 +232,8 @@ globalThis.WaffleTooltip = (() => {
   function stopSpatial(instant = false) {
     canvasHover.cancel("object");
     spatial = null;
-    if (visible?.card || instant && box?.classList.contains("is-card") && !box.hidden) hide(instant);
+    const b = visible?.box || boxes.get(doc);
+    if (visible?.card || instant && b?.classList.contains("is-card") && !b.hidden) hide(instant);
   }
   function hoverCard(canvas,x,y) {
     const nav = G.WaffleNavHost;
@@ -322,7 +342,7 @@ globalThis.WaffleTooltip = (() => {
     });
   }
   canvasHover.register("object", {
-    hide() { if (box?.classList.contains("is-card")) hide(true); },
+    hide() { const b = visible?.box || boxes.get(doc); if (b?.classList.contains("is-card")) hide(true); },
     reset(reason) { if (reason !== "frame") spatial = null; }
   });
 
@@ -335,30 +355,9 @@ globalThis.WaffleTooltip = (() => {
     } else if (trigger) hide();
     if (!element) spatialAt(event);
   }
-  doc.addEventListener("pointerover", pointerOver, true);
-  doc.addEventListener("pointerout", event => {
-    if (event.pointerType === "touch") return;
-    if (trigger && anchor(event.target) === trigger && !trigger.contains(event.relatedTarget)) {
-      const next = anchor(event.relatedTarget);
-      if (!next) hide();
-    }
-    if (spatial?.canvas === event.target && event.relatedTarget !== event.target) stopSpatial();
-  }, true);
   function focusIn(event) {
     if (event.target.matches?.(":focus-visible")) queue(anchor(event.target),performance.now() < warmUntil ? 0 : remaining(event,500),"keyboard");
   }
-  doc.addEventListener("focusin", focusIn);
-  doc.addEventListener("focusout", event => {
-    if (trigger?.contains(event.target) && !trigger.contains(event.relatedTarget)) hide(true);
-  });
-  doc.addEventListener("pointermove", event => {
-    if (event.pointerType === "touch") {
-      if (touch && !touch.shown && Math.hypot(touch.x-event.clientX,touch.y-event.clientY)>slop) cancelTouch();
-      return;
-    }
-    if (spatial || event.target.tagName === "CANVAS") spatialAt(event);
-  }, {capture:true,passive:true});
-
   function cancelTouch() {
     if (touch) clearTimeout(touch.timer);
     touch = null;
@@ -377,64 +376,142 @@ globalThis.WaffleTooltip = (() => {
       touch.shown = show(element,null,"touch");
     },remaining(event,500))};
   }
-  doc.addEventListener("pointerdown", pointerDown, true);
-  doc.addEventListener("pointerup", event => {
-    if (!touch || touch.pointer !== event.pointerId) return;
-    if (touch.shown) {
-      clearTimeout(touch.timer);
-      touch.timer = setTimeout(() => {cancelTouch(); hide();},1600);
-    } else cancelTouch();
-  }, true);
-  doc.addEventListener("contextmenu", event => {
-    if (touch?.element.contains(event.target)) event.preventDefault();
-    else { stopSpatial(); hide(); }
-  }, true);
-  doc.addEventListener("click", event => {
-    if (touch?.shown && touch.element.contains(event.target)) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-  }, true);
   function dismiss() { stopSpatial(true); cancelTouch(); hide(true); }
-  doc.addEventListener("pointercancel", dismiss, true);
-  doc.addEventListener("visibilitychange", dismiss);
-  doc.addEventListener("scroll", dismiss, {capture:true,passive:true});
-  doc.addEventListener("keydown", event => {
-    if (event.key === "Escape") {
-      if (visible) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      dismiss();
-    } else if (spatial) stopSpatial(true);
-  }, true);
-  G.addEventListener("resize", dismiss, {passive:true});
-  G.addEventListener("blur", dismiss);
-  G.visualViewport?.addEventListener("resize", dismiss, {passive:true});
-  G.visualViewport?.addEventListener("scroll", dismiss, {passive:true});
-  doc.addEventListener("wheel", dismiss, {capture:true,passive:true});
-  scan(doc.body);
-  new MutationObserver(records => {
-    let changed = false;
-    for (const record of records) {
-      if (record.type === "attributes") {
-        if ((record.attributeName === "disabled" || record.attributeName === "aria-disabled") && !record.target.matches(selector)) continue;
-        if (record.target.hasAttribute("title") || record.attributeName !== "title") manage(record.target);
-        if (visible?.element === record.target && record.attributeName !== "title") changed = true;
-      } else {
-        for (const element of record.addedNodes) scan(element);
-      }
+
+  onDoc(({type, doc: d, win: w}) => {
+    if (!d) return;
+    const win = w || d.defaultView || G;
+    if (type === "attach") {
+      if (cleanups.has(d)) return;
+      const onOut = event => {
+        if (event.pointerType === "touch") return;
+        if (trigger && anchor(event.target) === trigger && !trigger.contains(event.relatedTarget)) {
+          const next = anchor(event.relatedTarget);
+          if (!next) hide();
+        }
+        if (spatial?.canvas === event.target && event.relatedTarget !== event.target) stopSpatial();
+      };
+      const onFocusOut = event => {
+        if (trigger?.contains(event.target) && !trigger.contains(event.relatedTarget)) hide(true);
+      };
+      const onMove = event => {
+        if (event.pointerType === "touch") {
+          if (touch && !touch.shown && Math.hypot(touch.x-event.clientX,touch.y-event.clientY)>slop) cancelTouch();
+          return;
+        }
+        if (spatial || event.target.tagName === "CANVAS") spatialAt(event);
+      };
+      const onUp = event => {
+        if (!touch || touch.pointer !== event.pointerId) return;
+        if (touch.shown) {
+          clearTimeout(touch.timer);
+          touch.timer = setTimeout(() => {cancelTouch(); hide();},1600);
+        } else cancelTouch();
+      };
+      const onContext = event => {
+        if (touch?.element.contains(event.target)) event.preventDefault();
+        else { stopSpatial(); hide(); }
+      };
+      const onClick = event => {
+        if (touch?.shown && touch.element.contains(event.target)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      };
+      const onKey = event => {
+        if (event.key === "Escape") {
+          if (visible) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          dismiss();
+        } else if (spatial) stopSpatial(true);
+      };
+      d.addEventListener("pointerover", pointerOver, true);
+      d.addEventListener("pointerout", onOut, true);
+      d.addEventListener("focusin", focusIn);
+      d.addEventListener("focusout", onFocusOut);
+      d.addEventListener("pointermove", onMove, {capture:true,passive:true});
+      d.addEventListener("pointerdown", pointerDown, true);
+      d.addEventListener("pointerup", onUp, true);
+      d.addEventListener("contextmenu", onContext, true);
+      d.addEventListener("click", onClick, true);
+      d.addEventListener("pointercancel", dismiss, true);
+      d.addEventListener("visibilitychange", dismiss);
+      d.addEventListener("scroll", dismiss, {capture:true,passive:true});
+      d.addEventListener("keydown", onKey, true);
+      d.addEventListener("wheel", dismiss, {capture:true,passive:true});
+      win.addEventListener?.("resize", dismiss, {passive:true});
+      win.addEventListener?.("blur", dismiss);
+      win.visualViewport?.addEventListener("resize", dismiss, {passive:true});
+      win.visualViewport?.addEventListener("scroll", dismiss, {passive:true});
+      let obs = null;
+      const startObs = () => {
+        if (!d.body) return;
+        scan(d.body);
+        const MO = win.MutationObserver || G.MutationObserver;
+        if (typeof MO !== "function") return;
+        obs = new MO(records => {
+          let changed = false;
+          for (const record of records) {
+            if (record.type === "attributes") {
+              if ((record.attributeName === "disabled" || record.attributeName === "aria-disabled") && !record.target.matches(selector)) continue;
+              if (record.target.hasAttribute("title") || record.attributeName !== "title") manage(record.target);
+              if (visible?.element === record.target && record.attributeName !== "title") changed = true;
+            } else {
+              for (const element of record.addedNodes) scan(element);
+            }
+          }
+          if (trigger && !trigger.isConnected) hide();
+          else if (changed && visible?.element) {
+            if (label(visible.element)) show(visible.element,null,visible.source);
+            else hide();
+          }
+        });
+        obs.observe(d.body,{subtree:true,childList:true,attributes:true,attributeFilter:attributes});
+      };
+      if (d.body) startObs();
+      else d.addEventListener("DOMContentLoaded", startObs, {once:true});
+      cleanups.set(d, () => {
+        d.removeEventListener("pointerover", pointerOver, true);
+        d.removeEventListener("pointerout", onOut, true);
+        d.removeEventListener("focusin", focusIn);
+        d.removeEventListener("focusout", onFocusOut);
+        d.removeEventListener("pointermove", onMove, true);
+        d.removeEventListener("pointerdown", pointerDown, true);
+        d.removeEventListener("pointerup", onUp, true);
+        d.removeEventListener("contextmenu", onContext, true);
+        d.removeEventListener("click", onClick, true);
+        d.removeEventListener("pointercancel", dismiss, true);
+        d.removeEventListener("visibilitychange", dismiss);
+        d.removeEventListener("scroll", dismiss, true);
+        d.removeEventListener("keydown", onKey, true);
+        d.removeEventListener("wheel", dismiss, true);
+        win.removeEventListener?.("resize", dismiss);
+        win.removeEventListener?.("blur", dismiss);
+        win.visualViewport?.removeEventListener("resize", dismiss);
+        win.visualViewport?.removeEventListener("scroll", dismiss);
+        d.removeEventListener("DOMContentLoaded", startObs);
+        obs?.disconnect();
+        if (touch && docOf(touch.element) === d) cancelTouch();
+        if (visible?.box === boxes.get(d) || (trigger && docOf(trigger) === d)) hide(true);
+        const box = boxes.get(d);
+        if (box) {
+          motion()?.cancel?.(box);
+          box.remove();
+          boxes.delete(d);
+        }
+      });
+    } else if (type === "detach") {
+      cleanups.get(d)?.();
+      cleanups.delete(d);
     }
-    if (trigger && !trigger.isConnected) hide();
-    else if (changed && visible?.element) {
-      if (label(visible.element)) show(visible.element,null,visible.source);
-      else hide();
-    }
-  }).observe(doc.body,{subtree:true,childList:true,attributes:true,attributeFilter:attributes});
+  });
   function begin(event) {
+    const d = docOf(event.target) || doc;
     if (event.type === "focusin") {
-      if (doc.activeElement === event.target) focusIn(event);
-    } else if (event.target.contains(doc.elementFromPoint(event.clientX,event.clientY))) {
+      if (d.activeElement === event.target) focusIn(event);
+    } else if (event.target.contains(d.elementFromPoint(event.clientX,event.clientY))) {
       if (event.type === "pointerover") pointerOver(event);
       else if (event.type === "pointerdown") pointerDown(event);
     }

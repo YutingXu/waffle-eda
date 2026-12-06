@@ -342,6 +342,246 @@ test("habits learn from hand-routed plans: layers, directions, corners, vias, pa
   assert.match(lines, /Learned from 1 route/); assert.match(lines, /Top 100%/);
 });
 
+test("tune() resets amplitude across signs and chamfers 45° corners when !ortho", () => {
+  const {d, defs} = board();
+  // Block sign = +1 (y > 15) with an obstacle track so tune() must use sign = -1 at full amplitude.
+  d.items.push({id: "blk", kind: "track", layer: "Top", width: 0.4, net: "OTHER", points: [[8, 15.6], [32, 15.6]]});
+  const W = E.world(d, defs, {});
+  const rules = R.core.rulesFor(d, {}, null, defs);
+  const ctx = R.core.makeContext(W, rules, {layer: "Top", hw: 0.125, net: W.nid("SIG"), netName: "SIG"});
+  const out = E.tune(ctx, W, {}, [[5, 15], [35, 15]], 4.0, 0.125, false);
+  assert.ok(out && out.length > 4, "meander placed on clear negative side");
+  assert.ok(E.pathLength(out) >= 30 + 3.9, "length increased into target band: " + E.pathLength(out));
+  // Verify no 90° interior corners (every turn <= 50°).
+  for (let i = 1; i < out.length - 1; i++) {
+    const a1 = Math.atan2(out[i][1] - out[i - 1][1], out[i][0] - out[i - 1][0]);
+    const a2 = Math.atan2(out[i + 1][1] - out[i][1], out[i + 1][0] - out[i][0]);
+    let turn = Math.abs(a2 - a1); if (turn > Math.PI) turn = 2 * Math.PI - turn;
+    assert.ok(turn < Math.PI / 3, "chamfered 45° corner instead of 90°: " + (turn * 180 / Math.PI).toFixed(1) + "°");
+  }
+});
+
+test("route-suggest guards partial accept on push suggestions and validates shoved copper against full board", () => {
+  const d = {kind: "pcb", outline: [[-2, -6], [14, -6], [14, 6], [-2, 6]], items: [
+    {id: "p1", kind: "pad", x: 0, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "A"},
+    {id: "p2", kind: "pad", x: 10, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "A"},
+    {id: "sh", kind: "track", layer: "Top", width: 0.25, net: "B", points: [[5, -4], [5, 4]]},
+    // An obstacle on the full board that the fake shoved path collides with:
+    {id: "farObs", kind: "pad", x: 5, y: 2, w: 1, h: 1, shape: "round", layer: "Top", net: "C"}
+  ]};
+  const defs = new Map();
+  let rev = 1, lastInfo = "";
+  const prevHost = globalThis.WaffleNavHost;
+  globalThis.WaffleNavHost = {
+    doc: () => d, defs: () => defs, revision: () => rev, project: () => null, tool: () => "route",
+    activeLayer: () => "Top", view: () => ({scale: () => 10}), redrawOverlay: () => {},
+    info: m => { lastInfo = m; }, edit: fn => { fn(); rev++; }
+  };
+  try {
+    const pushAlt = {kind: "shove", label: "Push aside", legs: [{layer: "Top", width: 0.25, points: [[0, 0], [5, 0], [10, 0]]}], vias: [],
+      modify: [{id: "sh", points: [[5, -4], [5, 2], [5, 4]]}], length: 10, viaCount: 0, bends: 0, layers: ["Top"]};
+    RS._state.query = {net: "A", from: [0, 0], to: [10, 0], fromLayer: "Top", doc: d, rev};
+    RS._state.result = {ok: true, alternatives: [pushAlt], net: "A"};
+    RS._state.index = 0; RS._state.key = "test-push";
+    // Partial accept ("word") must be guarded on push suggestions.
+    assert.equal(RS.accept("word"), true);
+    assert.equal(rev, 1, "word accept did not prematurely modify board on push suggestion");
+    assert.match(lastInfo, /whole/i);
+    // Full accept must validate shoved copper against full board and reject collision with farObs.
+    assert.equal(RS.accept("all"), true);
+    assert.equal(rev, 1, "full accept rejected invalid shove colliding with farObs");
+    assert.match(lastInfo, /out of date/i);
+  } finally {
+    RS.dismiss();
+    globalThis.WaffleNavHost = prevHost;
+  }
+});
+
+test("route-habits: importText rejects invalid JSON format and neck-down compares against main track width", () => {
+  assert.throws(() => HB.importText("{}"), /not a Waffle routing habits file/i);
+  assert.throws(() => HB.importText('{"format":"other","routes":5}'), /not a Waffle routing habits file/i);
+  const defs = new Map([["fp", {id: "fp", footprint: {pads: [{number: "1", x: 0, y: 0, w: 0.3, h: 0.3, layer: "Top"}]}}]]);
+  const d = {kind: "pcb", items: [{id: "u1", kind: "part", def: "fp", ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {1: "SIG"}}]};
+  const p = HB.empty();
+  // Main segment 0.5 mm + necked segment 0.15 mm entering 0.3 mm pad:
+  HB.observeInto(p, d, defs, {add: [
+    {kind: "track", layer: "Top", width: 0.15, net: "SIG", points: [[0, 0], [1, 0]]},
+    {kind: "track", layer: "Top", width: 0.5, net: "SIG", points: [[1, 0], [10, 0]]}
+  ]});
+  assert.equal(p.classes.Default.neck.seen, 1, "small pad relative to main track width is seen");
+  assert.equal(p.classes.Default.neck.necked, 1, "narrow entry segment is counted as necked down");
+});
+
+test("WaffleRouter.invalidate(board) invalidates route-suggest-engine cached world", () => {
+  const {d, defs} = board();
+  const W1 = E.world(d, defs, {revision: 1});
+  assert.equal(E.world(d, defs, {revision: 1}), W1, "reuses shared cached world at same revision");
+  assert.equal(R.world(d, defs, {revision: 1}), W1, "shares cache with WaffleRouter.world");
+  // Mutate items in place (same array ref and revision) and invalidate through WaffleRouter:
+  d.items.push({id: "lateObs", kind: "pad", x: 20, y: 15, w: 2, h: 2, shape: "round", layer: "Top", net: "BLK"});
+  R.invalidate(d);
+  const W2 = E.world(d, defs, {revision: 1});
+  assert.notEqual(W2, W1, "WaffleRouter.invalidate(board) forces a fresh suggestion world");
+  assert.ok(W2.ownerById.has("lateObs"), "fresh world sees the newly added obstacle");
+});
+
+test("route-suggest-engine audits stacked HDI microvia parts via viaSpanClear and rounds toPlan via coords", () => {
+  const d = {kind: "pcb", outline: [[0, 0], [30, 0], [30, 20], [0, 20]],
+    stackup: {layers: [{key: "Top", type: "Signal"}, {key: "Inner 1", type: "Signal"}, {key: "Inner 2", type: "Signal"}, {key: "Bottom", type: "Signal"}]},
+    items: [
+      // Obstacle on Bottom (outside Top..Inner 2 stack): must NOT block the stacked microvia!
+      {id: "botObs", kind: "pad", x: 10, y: 5, w: 1, h: 1, shape: "round", layer: "Bottom", net: "OTHER"}
+    ]};
+  const stackedAlt = {
+    legs: [{layer: "Top", width: 0.2, points: [[2, 5], [10, 5]]}, {layer: "Inner 2", width: 0.2, points: [[10, 5], [18, 5]]}],
+    vias: [{x: 10.123456789, y: 5.987654321, diameter: 0.6, drill: 0.3, parts: [
+      {fromLayer: "Top", toLayer: "Inner 1", extra: {diameter: 0.6, drill: 0.3}},
+      {fromLayer: "Inner 1", toLayer: "Inner 2", extra: {diameter: 0.8, drill: 0.3}}
+    ]}],
+    length: 16
+  };
+  // Verify toPlan emits round6 coordinates and per-part diameters/drills/spans.
+  const plan = E.toPlan(stackedAlt, {net: "SIG"});
+  const vias = plan.add.filter(i => i.kind === "via");
+  assert.equal(vias.length, 2, "stacked via expands to 2 board via items");
+  assert.equal(vias[0].x, 10.123457); assert.equal(vias[0].y, 5.987654);
+  assert.equal(vias[0].fromLayer, "Top"); assert.equal(vias[0].toLayer, "Inner 1"); assert.equal(vias[0].diameter, 0.6);
+  assert.equal(vias[1].fromLayer, "Inner 1"); assert.equal(vias[1].toLayer, "Inner 2"); assert.equal(vias[1].diameter, 0.8);
+  // With obstacle only on Bottom (outside Top..Inner 2), stacked via at (10, 5) is legal.
+  const altClear = {...stackedAlt, vias: [{...stackedAlt.vias[0], x: 10, y: 5}]};
+  const resOk = E.validate(d, new Map(), altClear, {net: "SIG"});
+  assert.equal(resOk.ok, true, "Bottom obstacle outside Top..Inner 2 does not block stacked microvia: " + resOk.reason);
+  // Add an obstacle on Inner 2 at y = 5.55 (0.55 mm from center): clears base 0.6/2 + 0.2 = 0.50 mm,
+  // but collides with the Inner 1..Inner 2 part's 0.8/2 + 0.2 = 0.60 mm radius+clearance!
+  d.items.push({id: "in2Obs", kind: "track", layer: "Inner 2", width: 0.02, net: "OTHER", points: [[8, 5.55], [12, 5.55]]});
+  R.invalidate(d);
+  const resBad = E.validate(d, new Map(), altClear, {net: "SIG"});
+  assert.equal(resBad.ok, false, "stacked part with larger diameter on Inner 2 fails viaSpanClear audit");
+});
+
+test("validatePush reuses cached world + W.scene and enforces project clearance rules", () => {
+  require("../../app/kernel/records/project-rules.js");
+  const d = {id: "pcb-push", kind: "pcb", outline: [[-2, -6], [14, -6], [14, 6], [-2, 6]], items: [
+    {id: "p1", kind: "pad", x: 0, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "A"},
+    {id: "p2", kind: "pad", x: 10, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "A"},
+    {id: "sh", kind: "track", layer: "Top", width: 0.25, net: "B", points: [[5, -4], [5, 4]]},
+    {id: "near", kind: "pad", x: 6.5, y: 3, w: 0.6, h: 0.6, shape: "round", layer: "Top", net: "C"}
+  ]};
+  const defs = new Map();
+  // Project clearance rule of 0.8 mm: shoved track at x=5.5 clears `near` (x=6.5, r=0.3, hw=0.125 -> edge gap 0.575 mm)
+  // under default 0.2 mm rules, but MUST be rejected under project's 0.8 mm clearance rule!
+  const project = {name: "PRJ", documents: [d], library: []};
+  globalThis.WaffleProjectRules.edit(project, b => {
+    const r = b.list.find(x => x.type === "clearance");
+    if (r) r.gap = 0.8;
+  });
+  let rev = 1, lastInfo = "";
+  const prevHost = globalThis.WaffleNavHost;
+  globalThis.WaffleNavHost = {
+    doc: () => d, defs: () => defs, revision: () => rev, project: () => project, tool: () => "route",
+    activeLayer: () => "Top", view: () => ({scale: () => 10}), redrawOverlay: () => {},
+    info: m => { lastInfo = m; }, edit: fn => { fn(); rev++; }
+  };
+  try {
+    // Pre-warm the cached world and ensure validatePush reuses it without rebuilding and resets W.scene.
+    const rules = R.core.rulesFor(d, {}, project, defs);
+    const W0 = R.world(d, defs, {revision: rev, project, rules});
+    const origBuild = R.core.buildWorld;
+    let builds = 0;
+    R.core.buildWorld = (...a) => { builds++; return origBuild(...a); };
+    try {
+      const pushAlt = {kind: "shove", label: "Push aside",
+        legs: [{layer: "Top", width: 0.25, points: [[0, 0], [10, 0]]}], vias: [],
+        modify: [{id: "sh", points: [[5, -4], [5.5, 3], [5, 4]]}], length: 10, viaCount: 0, bends: 0, layers: ["Top"]};
+      RS._state.query = {net: "A", from: [0, 0], to: [10, 0], fromLayer: "Top", doc: d, rev};
+      RS._state.result = {ok: true, alternatives: [pushAlt], net: "A"};
+      RS._state.index = 0; RS._state.key = "test-push-prj";
+      assert.equal(RS.accept("all"), true);
+      assert.equal(rev, 1, "rejected shoved track violating 0.8 mm project clearance rule");
+      assert.match(lastInfo, /out of date/i);
+      assert.equal(builds, 0, "validatePush reused cached R.world without calling buildWorld");
+      assert.equal(W0.scene.dirty, false, "W.scene was cleanly reset after validatePush");
+    } finally {
+      R.core.buildWorld = origBuild;
+    }
+  } finally {
+    RS.dismiss();
+    globalThis.WaffleNavHost = prevHost;
+  }
+});
+
+test("staggered HDI route suggestions emit staggered microvias + Inner 1 bridge tracks and pass DRC", () => {
+  require(require("../support/app-source-paths.cjs").appFile("hdi.js"));
+  const p = A.project("SuggestHDI", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
+  d.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const stack = WaffleStackup.preset("8");
+  let dk = 0;
+  for (const l of stack.layers) if (l.type === "Dielectric") { dk++; if (dk <= 2 || dk >= 6) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  d.stackup = {version: 1, layers: stack.layers, drillPairs: []};
+  WaffleHDI.apply(d, new Map(), {config: {top: 2, bottom: 2, stacking: "staggered", microvia: {diameter: .25, drill: .1, ipc4761: "VII"}}}, p);
+  d.items.push(
+    {id: "pa", kind: "pad", x: 5, y: 10, w: .5, h: .5, shape: "round", layer: "Top", net: "HSIG"},
+    {id: "pb", kind: "pad", x: 20, y: 10, w: .5, h: .5, shape: "round", layer: "Inner 2", net: "HSIG"},
+    {id: "wall", kind: "track", points: [[12, 1], [12, 19]], width: .3, layer: "Top", net: "GND"}
+  );
+  const r = E.suggest(d, new Map(), {net: "HSIG", from: [5, 10], to: [20, 10], fromLayer: "Top", toLayer: "Inner 2", layers: ["Top", "Inner 2"]}, {project: p});
+  assert.ok(r.ok && r.alternatives.length, r.reason);
+  const alt = r.alternatives[0];
+  assert.ok(alt.viaCount >= 2, "staggered microvia chain expands viaCount");
+  assert.ok(alt.vias[0].parts && alt.vias[0].parts.length === 2, "via carries resolved staggered parts");
+  assert.ok(alt.legs.some(l => l.layer === "Inner 1" && l.bridge), "includes Inner 1 bridge track");
+  assert.equal(E.validate(d, new Map(), {...alt, net: "HSIG"}, {net: "HSIG", project: p}).ok, true);
+
+  // Partial accept at the via step preserves the Inner 1 bridge track in head and keeps rest on Inner 2.
+  const viaStep = E.steps(alt).findIndex(s => s.via);
+  assert.ok(viaStep >= 0);
+  const {head, rest} = E.prefix(alt, viaStep);
+  assert.ok(head.legs.some(l => l.layer === "Inner 1" && l.bridge), "partial accept includes bridge track");
+  assert.ok(rest.legs.every(l => l.layer === "Inner 2"));
+
+  const plan = E.toPlan(alt, {net: "HSIG"});
+  const vias = plan.add.filter(i => i.kind === "via");
+  const bridge = plan.add.find(i => i.kind === "track" && i.layer === "Inner 1");
+  assert.equal(vias.length, 2);
+  assert.ok(Math.hypot(vias[1].x - vias[0].x, vias[1].y - vias[0].y) >= 0.354 - 1e-6);
+  assert.ok(bridge && Math.hypot(bridge.points[0][0] - vias[0].x, bridge.points[0][1] - vias[0].y) < 1e-6);
+  assert.ok(Math.hypot(bridge.points[1][0] - vias[1].x, bridge.points[1][1] - vias[1].y) < 1e-6);
+
+  const after = {...d, items: [...d.items, ...plan.add]};
+  const drc = WaffleRules.drc(after, new Map(), WaffleRules.effective(after, p), {project: p, types: ["layerPairs", "hdiVias", "holeToHole", "clearance", "viaStyle", "annularRing"]});
+  assert.deepEqual(drc.violations, [], JSON.stringify(drc.violations));
+  const conn = WaffleConnectivity.inspect(after, new Map());
+  assert.equal(conn.airwires.length, 0); assert.equal(conn.shorts.length, 0);
+
+  // Length-target tuning when staggered Inner 1 bridge leg is the longest leg (and Inner 1 is not in layers) does not crash.
+  {
+    const set = Waffle.clone(WaffleRules.effective(d, p));
+    const hv = set.list.find(r => r.type === "hdiVias");
+    if (hv) hv.minStagger = 0.8;
+    WaffleRules.store(d, p, set);
+    const dShort = {...d, items: [
+      {id: "pa", kind: "pad", x: 5, y: 10, w: .5, h: .5, shape: "round", layer: "Top", net: "HSIG"},
+      {id: "pb", kind: "pad", x: 5.9, y: 10, w: .5, h: .5, shape: "round", layer: "Inner 2", net: "HSIG"}
+    ]};
+    const rLen = E.suggest(dShort, new Map(), {net: "HSIG", from: [5, 10], to: [5.9, 10], fromLayer: "Top", toLayer: "Inner 2", fromFree: true, layers: ["Top", "Inner 2"], length: {min: 2, max: 3, offset: 0, final: true}}, {project: p});
+    assert.ok(rLen && typeof rLen.ok === "boolean", "length-target tuning skips bridge legs without throwing");
+  }
+});
+
+test("pair suggestions reject via transitions that violate partner-net via rules", () => {
+  const d = A.sheet("pcb", "PairViaRule"); d.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  const pad = (id, x, y, net, layer) => ({id, kind: "pad", x, y, w: 0.5, h: 0.5, shape: "rect", layer, net});
+  d.items.push(
+    pad("p1", 5, 14.6, "D_P", "Top"), pad("n1", 5, 15.4, "D_N", "Top"),
+    pad("p2", 35, 14.6, "D_P", "Bottom"), pad("n2", 35, 15.4, "D_N", "Bottom")
+  );
+  // Make default via illegal for partner D_N (requiring hole >= 2 mm, larger than default 0.6 mm diameter).
+  const rs = WaffleRules.create();
+  rs.list.unshift({id: "dn-via", name: "DN Via", type: "viaStyle", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.create('via in net "D_N"'), holeMin: 2.0, holePreferred: 2.0, holeMax: 2.5, diameterMin: 2.6, diameterPreferred: 2.6, diameterMax: 3.0});
+  d.rules = WaffleRules.normalize(rs);
+  const r = E.suggest(d, new Map(), {net: "D_P", from: [5, 14.6], to: [35, 14.6], fromLayer: "Top", toLayer: "Bottom", pair: {partner: "D_N", from2: [5, 15.4], to2: [35, 15.4], gap: 0.3, width: 0.2}});
+  assert.equal(r.ok, false, "should refuse when partner net via fails viaFitsSpan");
+});
 globalThis.__testDone = (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); console.log("ok   " + name); }

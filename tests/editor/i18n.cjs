@@ -118,7 +118,7 @@ assert.equal(I.catalogue("en-XA")["menu.file"], xa["menu.file"]);
   // Every menu item in index.html that is not data has a translation.
   const html = fs.readFileSync(path.join(app, "index.html"), "utf8");
   const menu = html.slice(html.indexOf('<nav class="menubar"'), html.indexOf("</nav>", html.indexOf('<nav class="menubar"')));
-  const labels = [...menu.matchAll(/role="menuitem"(?![^>]*data-power-net)[^>]*>([^<]+)</g)].map(m => m[1].replace(/&amp;/g, "&").trim());
+  const labels = [...menu.matchAll(/role="menuitem(?:checkbox|radio)?"(?![^>]*data-power-net)[^>]*>([^<]+)</g)].map(m => m[1].replace(/&amp;/g, "&").trim());
   assert.ok(labels.length > 200, "menu items: " + labels.length);
   for (const l of labels) assert.notEqual(D.translate(l, ["menu"]), l, "menu item " + l);
   // Back to English: translated text maps back to the source.

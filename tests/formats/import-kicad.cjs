@@ -8,7 +8,7 @@
 //    mirrored symbols, hierarchical sheets, global labels and project net classes.
 // 3. A KiCad 6 sheet whose references live in symbol_instances.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "kicad-export", "kicad-schematic", "import-link", "pcb-pours", "polygon-pour", "sexpr", "import-kicad", "net-intent", "signals", "rules"])
+for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "kicad-export", "kicad-schematic", "import-link", "pcb-pours", "polygon-pour", "sexpr", "import-kicad", "net-intent", "signals", "rules", "edit-selection", "sch-place"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, K = WaffleKiCad, I = WaffleImportFormats, enc = new TextEncoder();
 const fixture = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", n), "utf8");
@@ -437,6 +437,40 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     assert.ok(h, "hierarchy resolves");
   }
   assert.equal(net("U1", "8"), "VCC");
+  // Hidden power_in pin implicitNet wires follow move, rotate, mirror, undo and delete (#280).
+  {
+    const copyDoc = A.clone(root);
+    const u1a = copyDoc.items.find(i => i.kind === "part" && i.ref === "U1" && i.unit === 1);
+    const u1b = copyDoc.items.find(i => i.kind === "part" && i.ref === "U1" && i.unit === 2);
+    const p8 = p => A.pins(p, dual, "schematic").find(q => q.number === "8").at;
+    const oldA8 = p8(u1a).slice(), origItems = A.clone(copyDoc.items);
+    const vccWires = () => copyDoc.items.filter(i => A.isImplicitWire(i) && i.net === "VCC");
+    assert.equal(vccWires().length, 2);
+    // Move U1A: its implicit VCC wire follows, no stranded wire at oldA8, U1A/8 stays on VCC.
+    A.transformPart(copyDoc, u1a, dual, {x: u1a.x + 5.08, y: u1a.y + 2.54}, undefined, {defs});
+    assert.equal(A.connectivity(copyDoc, defs).byPin.get(u1a.id + "/8"), "VCC");
+    assert.equal(A.connectivity(copyDoc, defs).byPin.get(u1b.id + "/8"), "VCC");
+    assert.ok(!vccWires().some(w => A.same(w.points[0], oldA8)), "no stranded VCC wire at old U1A pin 8");
+    assert.ok(vccWires().some(w => A.same(w.points[0], p8(u1a))), "VCC wire moved to new U1A pin 8");
+    // Rotate U1A 90° and mirror X: pin 8 stays on VCC and U1B's implicit wire stays intact (length 2).
+    A.transformPart(copyDoc, u1a, dual, {angle: 90}, undefined, {defs});
+    assert.equal(A.connectivity(copyDoc, defs).byPin.get(u1a.id + "/8"), "VCC");
+    assert.ok(vccWires().some(w => A.same(w.points[0], p8(u1a))));
+    WaffleSchPlace.mirrorItems(copyDoc, defs, new Set([u1a.id]), "x");
+    assert.equal(A.connectivity(copyDoc, defs).byPin.get(u1a.id + "/8"), "VCC");
+    assert.equal(A.connectivity(copyDoc, defs).byPin.get(u1b.id + "/8"), "VCC");
+    assert.ok(vccWires().every(w => w.points.length === 2), "mirror leaves other implicit wires valid");
+    // Undo (snapshot restore) restores exact original items.
+    copyDoc.items = A.clone(origItems);
+    const u1aUndo = copyDoc.items.find(i => i.id === u1a.id);
+    assert.ok(vccWires().some(w => A.same(w.points[0], oldA8)));
+    // Delete U1A: removes U1A's lone VCC wire, leaves U1B's VCC wire intact.
+    const drop = new Set([u1aUndo.id]);
+    for (const w of A.implicitPinWires(copyDoc, defs, [u1aUndo], {selected: drop})) drop.add(w.id);
+    copyDoc.items = copyDoc.items.filter(i => !drop.has(i.id));
+    assert.equal(vccWires().length, 1, "deleting U1A removes only its lone VCC implicit wire");
+    assert.equal(A.connectivity(copyDoc, defs).byPin.get(u1b.id + "/8"), "VCC");
+  }
   // Gates survive the gate-aware KiCad schematic export and a second import.
   // (Power ports are left out: their export is checked by importers-followups.py's fix.)
   const plainRoot = {...root, items: root.items.filter(i => i.kind !== "power")}, gp = {...project, documents: project.documents.map(d => d === root ? plainRoot : d)};

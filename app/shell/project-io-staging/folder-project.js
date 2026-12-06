@@ -4,7 +4,7 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 // Native hosts own permissions, coherent read leases and durable multi-file transactions.
 globalThis.WaffleFolderProject = (() => {
   const docs = new Set(["schematic", "pcb", "drawing", "panel"]);
-  const sheetPurposes = new Set(["compile", "erc", "bom", "annotate", "schematic-connections", "schematic-export", "sch-convert-frame"]);
+  const sheetPurposes = new Set(["compile", "erc", "bom", "annotate-reset", "schematic-connections", "schematic-export", "sch-convert-frame"]);
   const stopped = () => Object.assign(Error("The folder operation was cancelled."), {name: "AbortError"});
   const check = signal => { if (signal?.aborted) throw stopped(); };
   const unexpectedModelProof = "A saved body read returned an unexpected model proof.";

@@ -37,27 +37,70 @@ globalThis.WaffleBusRoute = (() => {
   const RT = () => globalThis.WaffleRouter || fail("Bus routing needs the router (router.js).");
   const MAX = 64, EPS = 1e-6, SQ2 = Math.SQRT2, SLACK = 5e-5;   // SLACK: lanes sit this far outside the exact gap (survives rounding)
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-  const plen = pts => { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; };
+  const plen = pts => (globalThis.WaffleGeometry?.polylineLength || RT().core.pathLength)(pts);
   const PATTERNS = ["inline", "staggered"];
   const PATTERN_NAMES = {inline: "In-line via array", staggered: "Staggered via array"};
 
   // ---------------------------------------------------------------- bus discovery
-  // Differential pairs among the nets: the rules' pair list, else _P/_N, +/- name pairs.
-  function pairsOf(board, nets) {
-    const out = new Map(), have = new Set(nets);
-    let list = [];
-    try { list = globalThis.WaffleRules?.diffPairs?.(board) || []; } catch { list = []; }
-    for (const p of list) if (have.has(p.positive) && have.has(p.negative)) { const x = {name: p.name, positive: p.positive, negative: p.negative}; out.set(p.positive, x); out.set(p.negative, x); }
+  // Differential pairs among the nets: declared pairs (rules / WaffleDiffPair) plus WaffleRules.detectDiffPairs / WaffleNetIntent.
+  function pairsOf(board, nets, o = {}) {
+    const out = new Map(), have = new Set(nets), declared = [];
+    const add = p => {
+      if (!p) return;
+      const pos = p.positive ?? p.p ?? p.netP ?? p.pos ?? p.plus;
+      const neg = p.negative ?? p.n ?? p.netN ?? p.neg ?? p.minus;
+      if (!pos || !neg || !have.has(pos) || !have.has(neg) || out.has(pos) || out.has(neg)) return;
+      const x = {name: p.name || pos, positive: pos, negative: neg};
+      out.set(pos, x); out.set(neg, x);
+    };
+    const dpOpts = globalThis.WaffleRouter?.core?.diffPairOpts?.(o);
+    const DP = globalThis.WaffleDiffPair, AR = globalThis.WaffleRules, NI = globalThis.WaffleNetIntent;
+    if (DP?.pairs && board) {
+      try {
+        for (const p of DP.pairs(board, dpOpts) || []) {
+          add(p);
+          if (p.source !== "names") declared.push(p);
+        }
+      } catch { /* ignore */ }
+    } else if (AR?.diffPairs && board) {
+      try {
+        for (const p of AR.diffPairs(board, dpOpts) || []) { add(p); declared.push(p); }
+      } catch { /* ignore */ }
+    }
+    for (const p of board?.diffPairs || []) { add(p); declared.push(p); }
+    let detected = null;
+    if (AR?.detectDiffPairs) { try { detected = AR.detectDiffPairs(nets, declared); } catch { detected = null; } }
+    if (!detected && NI?.pairs) { try { detected = NI.pairs(nets, declared); } catch { detected = null; } }
+    if (detected) {
+      for (const p of detected) add(p);
+      return out;
+    }
+    // Minimal fallback when neither rules.js nor net-intent.js is loaded (delimited suffixes only, no bare P/N).
+    const mateMap = {"_P": "_N", "_N": "_P", "_p": "_n", "_n": "_p", "_T": "_C", "_C": "_T", "_t": "_c", "_c": "_t", "+": "-", "-": "+"};
     for (const n of nets) {
       if (out.has(n)) continue;
-      const m = /^(.*?)(_P|_N|\+|-|P|N)$/.exec(n);
+      const m = /^(.+?)(_P|_N|_p|_n|_T|_C|_t|_c|\+|-)$/.exec(n);
       if (!m) continue;
-      const other = {"_P": "_N", "_N": "_P", "+": "-", "-": "+", P: "N", N: "P"}[m[2]], partner = m[1] + other;
-      if (!have.has(partner) || out.has(partner) || !m[1]) continue;
-      const pos = /P|\+/.test(m[2]) ? n : partner, neg = pos === n ? partner : n, x = {name: m[1], positive: pos, negative: neg};
-      out.set(pos, x); out.set(neg, x);
+      const partner = m[1] + mateMap[m[2]];
+      if (!have.has(partner) || out.has(partner)) continue;
+      const pos = /^(?:_[PpTt]|\+)$/.test(m[2]) ? n : partner, neg = pos === n ? partner : n;
+      add({name: m[1], positive: pos, negative: neg});
     }
     return out;
+  }
+  // Group adjacent diff-pair members into atomic units when reordering a bus with up/down buttons.
+  function moveInOrder(order, index, delta, pairs) {
+    const units = [];
+    for (let i = 0; i < order.length; i++) {
+      const p = pairs.get(order[i]);
+      if (p && i + 1 < order.length && pairs.get(order[i + 1]) === p) { units.push([i, i + 1]); i++; }
+      else units.push([i]);
+    }
+    const u = units.findIndex(x => x.includes(index)), v = u + delta;
+    if (u < 0 || v < 0 || v >= units.length) return null;
+    const swapped = units.slice();
+    [swapped[u], swapped[v]] = [swapped[v], swapped[u]];
+    return swapped.flatMap(x => x.map(k => order[k]));
   }
   // Groups a bus can be picked from: net classes, matched-length groups (incl. xSignals and timing groups), pair classes.
   function groups(board, defs, project) {
@@ -252,63 +295,20 @@ globalThis.WaffleBusRoute = (() => {
   }
   // Starts from selected tracks and vias (Interactive Multi-Routing's selection), one per net.
   function membersFromSelection(board, ids, target) {
-    const M = globalThis.WaffleMultiRoute;
+    const M = globalThis.WaffleMultiRoute, want = new Set(ids);
     const list = M?.startsFrom ? M.startsFrom(board, ids, target) : [];
     return list.map(s => {
-      const it = board.items.find(i => i.net === s.net && (i.kind === "via" ? dist([i.x, i.y], s.at) < 1e-6 : i.kind === "track" && (dist(i.points[0], s.at) < 1e-6 || dist(i.points[i.points.length - 1], s.at) < 1e-6)));
+      const it = board.items.find(i => want.has(i.id) && i.net === s.net && (i.kind === "via" ? dist([i.x, i.y], s.at) < 1e-6 : i.kind === "track" && (dist(i.points[0], s.at) < 1e-6 || dist(i.points[i.points.length - 1], s.at) < 1e-6)));
       return {net: s.net, at: s.at, layer: s.layer, r: it?.kind === "via" ? (it.diameter || 0.6) / 2 : (it?.width || 0.2) / 2, kind: it?.kind || "track"};
     });
   }
 
   // ---------------------------------------------------------------- geometry
   // Octilinear unit vector nearest to the direction (dx, dy).
-  function octant(dx, dy) {
-    const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
-    const c = Math.cos(a), s = Math.sin(a);
-    return [Math.abs(c) < 1e-12 ? 0 : c, Math.abs(s) < 1e-12 ? 0 : s];
-  }
+  const octant = (dx, dy) => RT().core.snapDirection(dx, dy, "45");
   // Parallel offset of a polyline, left of travel for d > 0, mitred. Segments that would reverse (a corner tighter than
   // the offset) are folded away by intersecting their neighbours. Returns {pts, src} (src: spine vertex of each point).
-  function offsetPath(pts, d) {
-    if (pts.length < 2) return {pts: pts.map(p => [p[0], p[1]]), src: pts.map((p, i) => i)};
-    if (Math.abs(d) < 1e-12) return {pts: pts.map(p => [p[0], p[1]]), src: pts.map((p, i) => i)};
-    // Offset lines per segment: point + direction.
-    let segs = [];
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1], b = pts[i], l = dist(a, b);
-      if (l < 1e-12) continue;
-      const u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l], nn = [-u[1], u[0]];
-      segs.push({a: [a[0] + nn[0] * d, a[1] + nn[1] * d], b: [b[0] + nn[0] * d, b[1] + nn[1] * d], u, i0: i - 1, i1: i});
-    }
-    if (!segs.length) return {pts: [pts[0].slice()], src: [0]};
-    const meet = (s, t) => {
-      const den = s.u[0] * t.u[1] - s.u[1] * t.u[0];
-      if (Math.abs(den) < 1e-12) return null;   // parallel: no corner
-      const wx = t.a[0] - s.a[0], wy = t.a[1] - s.a[1], k = (wx * t.u[1] - wy * t.u[0]) / den;
-      return [s.a[0] + s.u[0] * k, s.a[1] + s.u[1] * k];
-    };
-    for (let guard = 0; guard < 4 * segs.length + 4; guard++) {
-      // Vertices: first start, joints, last end.
-      const V = [segs[0].a];
-      for (let i = 1; i < segs.length; i++) {
-        const m = meet(segs[i - 1], segs[i]);
-        V.push(m || segs[i].a);
-      }
-      V.push(segs[segs.length - 1].b);
-      let bad = -1;
-      for (let i = 0; i < segs.length; i++) {
-        const v = [V[i + 1][0] - V[i][0], V[i + 1][1] - V[i][1]];
-        if (v[0] * segs[i].u[0] + v[1] * segs[i].u[1] < -1e-9) { bad = i; break; }
-      }
-      if (bad < 0 || segs.length <= 1) {
-        const src = [segs[0].i0, ...segs.slice(1).map(s => s.i0), segs[segs.length - 1].i1];
-        return {pts: V, src};
-      }
-      // A reversed end segment: drop it (the ribbon end is then the neighbour's end); else fold it away.
-      segs.splice(bad, 1);
-    }
-    return {pts: segs.length ? [segs[0].a, segs[segs.length - 1].b] : [pts[0]], src: [0, pts.length - 1]};
-  }
+  const offsetPath = (pts, d) => RT().core.offsetPolyline(pts, d, {mode: "miter", foldReversed: true, bevelLimit: 3, withSource: true});
   // Converges members from start points onto parallel lanes along direction u (a unit octilinear vector).
   //   starts[k] {at, r}: start point and the radius of the copper there (pad, via or track end)
   //   lanes[k]: lane offset of member k across the ribbon (left of travel positive)
@@ -368,24 +368,28 @@ globalThis.WaffleBusRoute = (() => {
   // ---------------------------------------------------------------- rules and lanes
   // The matched-length group of the nets: target (explicit only) and tolerance.
   function groupTarget(board, defs, nets, o = {}) {
-    let target = finite(o.target) ? o.target : null, tolerance = finite(o.tolerance) ? o.tolerance : null, name = null;
+    let target = finite(o.target) ? o.target : null, tolerance = finite(o.tolerance) ? o.tolerance : null;
+    let pairTolerance = finite(o.maxSkew) ? o.maxSkew : finite(o.pairTolerance) ? o.pairTolerance : null;
+    let withinPair = finite(o.maxSkew) || finite(o.pairTolerance), name = null;
     // targetFor (high-speed suite): the tolerance that applies to the net, xSignal and delay groups included.
     try {
       const L = globalThis.WaffleLength;
       const groups = L?.groups?.(board, defs, o) || [];
-      if (tolerance == null) {
+      if (tolerance == null || pairTolerance == null) {
         const t = L?.targetFor?.(board, defs, nets[0], {...o, groups});
-        if (finite(t?.tolerance)) tolerance = t.tolerance;
+        if (tolerance == null && finite(t?.tolerance)) tolerance = t.tolerance;
+        if (pairTolerance == null && finite(t?.pairTolerance)) pairTolerance = t.pairTolerance;
       }
       for (const g of groups) {
         const mine = g.members.flatMap(m => m.nets || []);
         if (!nets.some(n => mine.includes(n))) continue;
         if (tolerance == null && finite(g.tolerance)) tolerance = g.tolerance;
         if (target == null && finite(g.explicit)) target = g.explicit;
+        if (g.withinPair) { withinPair = true; if (pairTolerance == null && finite(g.pairTolerance)) pairTolerance = g.pairTolerance; }
         name = g.name; break;
       }
     } catch { /* no length module */ }
-    return {target, tolerance: tolerance ?? 0.254, name};
+    return {target, tolerance: tolerance ?? 0.254, pairTolerance, withinPair, name};
   }
   const bandOf = (delta, tol) => Math.abs(delta) <= tol + 1e-9 ? "ok" : Math.abs(delta) <= 2 * tol + 1e-9 ? "close" : "out";
 
@@ -408,9 +412,12 @@ globalThis.WaffleBusRoute = (() => {
     const W = R.world(board, defs, {revision:o.revision,project:o.project,rules:o.rules}), rules = C.rulesFor(board, o.rules, o.project, defs);
     W.scene.reset();
     let layer = o.layer && C.layerIndex(o.layer) >= 0 ? o.layer : members.find(m => m.layer)?.layer || "Top";
+    for (const m of members) if (!rules.allowsLayer(m.net, layer, m.at)) fail("Layer " + layer + " is not allowed for routing (" + m.net + ").");
     const NET0 = (() => { const c = C.makeContext(W, rules, {layer, hw: 0.1, net: -1, netName: ""}); return c.clr.length - W.netNames.length; })();
     const netId = net => W.netIds.has(net) ? W.netIds.get(net) : 1e9;
-    const pairs = pairsOf(board, nets);
+    const pairs = pairsOf(board, nets, {project: o.project, rules: o.rules});
+    const netIdx = new Map(nets.map((n, k) => [n, k]));
+    let prevCache = null;
     const grp = groupTarget(board, defs, nets, o);
     const corner0 = rules.corners(nets[0]);
     // Each member's destination (its nearest other copper end): the readout projects lengths onto it while routing.
@@ -540,6 +547,38 @@ globalThis.WaffleBusRoute = (() => {
       const Rr = Math.max(st.arcRadius || 0, cfg.half + Math.max(...cfg.widths) * 1.5, 2.5 * Math.max(...cfg.widths));
       return C.fillet(spine, Rr, okFn || null);
     }
+    // Fillet only the unanchored head (plus the turn at the last anchor, if non-collinear),
+    // keeping earlier anchored copper untouched and returning the exact anchoredLen in the result.
+    function filletSpine(anchored, head, lay, cfg, checkFn) {
+      if (!C.hasArc(st.corner) || anchored.length + head.length - 1 < 3) {
+        return {spine: [...anchored.slice(0, -1), ...head], anchoredLen: anchored.length};
+      }
+      const okFn = !checkFn ? null : pts => !checkFn(nets.map((_, k) => ({k, net: nets[k], pts: offsetPath(pts, cfg.offsets[k]).pts, width: cfg.widths[k], layer: lay})));
+      const a = anchored[anchored.length - 1];
+      let hasTurnAtAnchor = false;
+      if (anchored.length >= 2 && head.length >= 2) {
+        const p0 = anchored[anchored.length - 2], p2 = head[1];
+        const l1 = dist(p0, a), l2 = dist(a, p2);
+        if (l1 > 1e-9 && l2 > 1e-9) {
+          const dot = ((a[0] - p0[0]) * (p2[0] - a[0]) + (a[1] - p0[1]) * (p2[1] - a[1])) / (l1 * l2);
+          hasTurnAtAnchor = dot < 1 - 1e-9;
+        }
+      }
+      if (!hasTurnAtAnchor) {
+        const hd2 = head.length >= 3 ? rounded(head, cfg, okFn) : head;
+        return {spine: [...anchored.slice(0, -1), ...hd2], anchoredLen: anchored.length};
+      }
+      const prefix = anchored.slice(0, -2), p0 = anchored[anchored.length - 2];
+      const tailOut = rounded([p0, ...head], cfg, okFn);
+      const spine = [...prefix, ...tailOut];
+      let anchoredLen = prefix.length + 2;
+      if (tailOut.length >= 2 && dist(tailOut[0], p0) < 1e-9) {
+        const segLen = dist(p0, a);
+        const onSeg = dist(p0, tailOut[1]) + dist(tailOut[1], a) - segLen < 1e-5;
+        if (!onSeg) anchoredLen = prefix.length + 1;
+      }
+      return {spine, anchoredLen: Math.min(anchoredLen, spine.length)};
+    }
     // Member polylines of a leg for a spine: gather + offset (+ tail). heads mark where the unanchored head begins.
     function memberLines(L, spine, cfg) {
       const out = [];
@@ -562,7 +601,7 @@ globalThis.WaffleBusRoute = (() => {
       const lead = L.spine.length ? 0 : Math.max(L.cfg.half, 0.2);
       const start = L.spine.length ? a : [a[0] + L.u[0] * lead, a[1] + L.u[1] * lead];
       const ahead = (p[0] - a[0]) * L.u[0] + (p[1] - a[1]) * L.u[1];
-      if (!L.spine.length && ahead < lead + 1e-6) return {spine: [a, start], head: [a, start], status: "ok", anchoredLen: 1};
+      if (!L.spine.length && ahead < lead + 1e-6) return {spine: [a, start], anchored, head: [a, start], status: "ok", side: 0, anchoredLen: 1};
       const direct = C.simplify([...(L.spine.length ? [] : [a]), ...C.connector(start, p, base, bend)]);
       if (!c) head = direct;
       else {
@@ -573,17 +612,129 @@ globalThis.WaffleBusRoute = (() => {
         head = C.simplify([...(L.spine.length ? [] : [a]), ...r.path]);
         status = r.status;
       }
-      const spine = C.simplify([...anchored.slice(0, -1), ...head]);
-      return {spine, head, status, side, anchoredLen: anchored.length};
+      const spine = [...anchored.slice(0, -1), ...head];
+      return {spine, anchored, head, status, side, anchoredLen: anchored.length};
     }
     const scMax = rules.maxClearance() ?? Infinity;
-    // Validates member lines against the board (exact clearance): first failing member and segment, or null.
+    function trackGap(aNet, aLay, aW, aBox, bNet, bLay, bW, bBox) {
+      if (rules.physical) {
+        const liA = C.layerIndex(aLay), liB = C.layerIndex(bLay);
+        const sa = {kind: "track", ck: "track", net: aNet, layer: aLay, width: aW, span: [liA, liA], box: aBox};
+        const sb = {kind: "track", ck: "track", net: bNet, layer: bLay, width: bW, span: [liB, liB], box: bBox};
+        return rules.physical(sa, sb) ?? 0;
+      }
+      return rules.clearance(aNet, bNet, aLay);
+    }
+    function viaTrackGap(vNet, vDia, vAt, vLo, vHi, tNet, tLay, tW, tBox) {
+      if (rules.physical) {
+        const vr = vDia / 2, li = C.layerIndex(tLay);
+        const sv = {kind: "via", ck: "via", net: vNet, layer: "Multi", diameter: vDia, at: vAt, span: [vLo, vHi], box: [vAt[0] - vr, vAt[1] - vr, vAt[0] + vr, vAt[1] + vr]};
+        const st2 = {kind: "track", ck: "track", net: tNet, layer: tLay, width: tW, span: [li, li], box: tBox};
+        return rules.physical(sv, st2) ?? 0;
+      }
+      return rules.clearance(vNet, tNet, tLay);
+    }
+    function getPrevCache(lay) {
+      const legsLen = st.legs.length, viasLen = st.vias.length;
+      if (prevCache && prevCache.legsLen === legsLen && prevCache.viasLen === viasLen && prevCache.lay === lay) return prevCache;
+      const li = lay ? C.layerIndex(lay) : -1;
+      const prevSegs = [], layerVias = [];
+      let maxSegSpan = 0, maxViaDia = 0;
+      if (legsLen > 1) {
+        for (let idx = 0; idx < legsLen - 1; idx++) {
+          const L = st.legs[idx];
+          if (L.layer !== lay || !L.lines?.length) continue;
+          for (const em of L.lines) {
+            const pieces = em.pre ? [[em.pts, em.width], [em.pre.pts, em.pre.width]] : [[em.pts, em.width]];
+            for (const [pts, w] of pieces) for (let i = 1; i < pts.length; i++) {
+              const a = pts[i - 1], b = pts[i], r = w / 2;
+              const x0 = Math.min(a[0], b[0]) - r, x1 = Math.max(a[0], b[0]) + r;
+              const y0 = Math.min(a[1], b[1]) - r, y1 = Math.max(a[1], b[1]) + r;
+              if (x1 - x0 > maxSegSpan) maxSegSpan = x1 - x0;
+              prevSegs.push({a, b, r, w, k: em.k, net: em.net, layer: em.layer, box: [x0, y0, x1, y1]});
+            }
+          }
+        }
+        prevSegs.sort((a, b) => a.box[0] - b.box[0]);
+      }
+      if (viasLen > 0 && li >= 0) {
+        for (const v of st.vias) {
+          const k = netIdx.get(v.net) ?? -1;
+          for (const vp of C.viaParts(v)) {
+            if (vp.lo <= li && vp.hi >= li) {
+              const r = vp.diameter / 2;
+              const vx = finite(vp.x) ? vp.x : v.x, vy = finite(vp.y) ? vp.y : v.y;
+              if (vp.diameter > maxViaDia) maxViaDia = vp.diameter;
+              layerVias.push({x: vx, y: vy, diameter: vp.diameter, r, lo: vp.lo, hi: vp.hi, net: v.net, k, x0: vx - r});
+            }
+          }
+        }
+        layerVias.sort((a, b) => a.x0 - b.x0);
+      }
+      prevCache = {legsLen, viasLen, lay, prevSegs, layerVias, maxSegSpan, maxViaDia};
+      return prevCache;
+    }
+    function lowerBoundSegs(arr, xMin) {
+      let lo = 0, hi = arr.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (arr[mid].box[0] < xMin) lo = mid + 1; else hi = mid; }
+      return lo;
+    }
+    function lowerBoundVias(arr, xMin) {
+      let lo = 0, hi = arr.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (arr[mid].x0 < xMin) lo = mid + 1; else hi = mid; }
+      return lo;
+    }
+    // Validates member lines against the board (exact clearance), earlier legs and placed vias: first failing member and segment, or null.
     function firstHit(lines, pendingJoin = false) {
       for (const m of lines) {
         const c = memberCtx(m.layer, m.k, m.width);
         const h = C.pathHit(c, m.pts, true);
         if (h) return {k: m.k, seg: h.seg, f: h.f};
         if (m.pre) { const hp = C.pathHit(memberCtx(m.layer, m.k, m.pre.width), m.pre.pts, true); if (hp) return {k: m.k, seg: 0, f: hp.f}; }
+      }
+      // Cross-leg and self-via collisions on overlapping layers (excluding same-net joints).
+      if (st.legs.length > 1 || st.vias.length > 0) {
+        const lay = lines[0]?.layer;
+        const {prevSegs, layerVias, maxSegSpan, maxViaDia} = getPrevCache(lay);
+        if (prevSegs.length || layerVias.length) {
+          const finClr = Number.isFinite(scMax);
+          for (const m of lines) {
+            const pieces = m.pre ? [[m.pts, m.width, false], [m.pre.pts, m.pre.width, true]] : [[m.pts, m.width, false]];
+            for (const [pts, w, isPre] of pieces) {
+              const r = w / 2;
+              for (let i = 1; i < pts.length; i++) {
+                const a = pts[i - 1], b = pts[i];
+                const box = [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r];
+                if (prevSegs.length) {
+                  const maxX = box[2] + scMax;
+                  const start = prevSegs.length > 8 && finClr ? lowerBoundSegs(prevSegs, box[0] - scMax - maxSegSpan) : 0;
+                  for (let j = start; j < prevSegs.length; j++) {
+                    const s = prevSegs[j];
+                    if (s.box[0] > maxX) break;
+                    if (s.k === m.k) continue;
+                    if (s.box[2] + scMax < box[0] || box[3] + scMax < s.box[1] || s.box[3] + scMax < box[1]) continue;
+                    const gap = trackGap(m.net, m.layer, w, box, s.net, s.layer, s.w, s.box);
+                    const need = Math.max(0, r + s.r + gap - 1e-6);
+                    if (C.segSeg2(a[0], a[1], b[0], b[1], s.a[0], s.a[1], s.b[0], s.b[1]) < need * need) return {k: m.k, seg: isPre ? 0 : i - 1, f: -1};
+                  }
+                }
+                if (layerVias.length) {
+                  const maxX = box[2] + scMax;
+                  const start = layerVias.length > 8 && finClr ? lowerBoundVias(layerVias, box[0] - scMax - maxViaDia) : 0;
+                  for (let j = start; j < layerVias.length; j++) {
+                    const v = layerVias[j];
+                    if (v.x0 > maxX) break;
+                    if (v.k === m.k || v.net === m.net) continue;
+                    if (v.x + v.r + scMax < box[0] || box[3] + v.r + scMax < v.y || v.y + v.r + scMax < box[1]) continue;
+                    const gap = viaTrackGap(v.net, v.diameter, [v.x, v.y], v.lo, v.hi, m.net, m.layer, w, box);
+                    const need = Math.max(0, r + v.r + gap - 1e-6);
+                    if (C.pt2(v.x, v.y, a[0], a[1], b[0], b[1]) < need * need) return {k: m.k, seg: isPre ? 0 : i - 1, f: -1};
+                  }
+                }
+              }
+            }
+          }
+        }
       }
       if (pendingJoin) return null; // the final incoming fan changes the offset joints and is verified as a whole
       const segments = [];
@@ -596,14 +747,13 @@ globalThis.WaffleBusRoute = (() => {
       }
       segments.sort((a, b) => a.box[0] - b.box[0]);
       const broad = scMax;
-      const subject = s => ({kind:"track",ck:"track",net:s.net,layer:s.layer,width:2*s.r,span:[C.layerIndex(s.layer),C.layerIndex(s.layer)],box:s.box});
       for (let i = 0; i < segments.length; i++) {
         const a = segments[i], A = a.box;
         for (let j = i+1; j < segments.length; j++) {
           const b = segments[j], B = b.box;
           if (A[2]+broad < B[0]) break;
           if (a.k === b.k || a.layer !== b.layer || A[3]+broad < B[1] || B[3]+broad < A[1]) continue;
-          const gap = rules.physical ? rules.physical(subject(a),subject(b)) ?? 0 : rules.clearance(a.net,b.net,a.layer);
+          const gap = trackGap(a.net, a.layer, 2 * a.r, A, b.net, b.layer, 2 * b.r, B);
           const need = Math.max(0,a.r+b.r+gap-1e-6);
           if (C.segSeg2(...a.a,...a.b,...b.a,...b.b) < need*need) return {k:b.k,seg:b.seg,f:-1};
         }
@@ -617,7 +767,9 @@ globalThis.WaffleBusRoute = (() => {
         if (C.layerIndex(L.layer) !== li) continue;
         for (const m of L.lines || []) { out.push({pts: m.pts, hw: m.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}); if (m.pre) out.push({pts: m.pre.pts, hw: m.pre.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}); }
       }
-      for (const v of st.vias) if (v.lo <= li && v.hi >= li) out.push({pts: [[v.x, v.y]], hw: v.diameter / 2, net: netId(v.net), net2: -99, lo: v.lo, hi: v.hi});
+      for (const v of st.vias) for (const vp of C.viaParts(v)) if (vp.lo <= li && vp.hi >= li) {
+        out.push({pts: [[finite(vp.x) ? vp.x : v.x, finite(vp.y) ? vp.y : v.y]], hw: vp.diameter / 2, net: netId(v.net), net2: -99, lo: vp.lo, hi: vp.hi});
+      }
       return out;
     }
     function compute(p, pendingJoin = false) {
@@ -672,27 +824,61 @@ globalThis.WaffleBusRoute = (() => {
         }
       }
       status = pushed ? "pushed" : res.sp.status;
-      // Arc corners: fillet the spine where every member stays clear.
-      if (C.hasArc(st.corner) && res.sp.spine.length > 2) {
-        const okFn = st.mode === "ignore" ? null : pts => !test(memberLines(L, pts, cfg));
-        const sp2 = rounded(res.sp.spine, cfg, okFn);
-        res = {sp: {...res.sp, spine: sp2}, lines: memberLines(L, sp2, cfg)};
-      }
       // Exact check; a blocked head is cut back to its longest clear prefix (anchored copper is never cut).
-      if (st.mode !== "ignore") {
+      if (st.mode === "ignore") {
+        if (C.hasArc(st.corner) && res.sp.spine.length > 2) {
+          const fs = filletSpine(res.sp.anchored, res.sp.head, lay, cfg, null);
+          res = {sp: {...res.sp, spine: fs.spine, anchoredLen: fs.anchoredLen}, lines: memberLines(L, fs.spine, cfg)};
+        }
+      } else {
         const hit = "hit" in res ? res.hit : test(res.lines);
-        if (hit) {
-          const anchoredSpine = res.sp.spine.slice(0, Math.max(1, res.sp.anchoredLen));
-          const headPart = res.sp.spine.slice(Math.max(0, res.sp.anchoredLen - 1));
+        if (!hit) {
+          // Clear unfilleted path: fillet once with test, falling back to unfilleted if the splice clips gather/anchored copper.
+          if (C.hasArc(st.corner) && res.sp.spine.length > 2) {
+            const fs = filletSpine(res.sp.anchored, res.sp.head, lay, cfg, test);
+            const changed = fs.spine.length !== res.sp.spine.length || fs.spine.some((q, i) => q[0] !== res.sp.spine[i][0] || q[1] !== res.sp.spine[i][1]);
+            if (changed) {
+              const fl = memberLines(L, fs.spine, cfg);
+              if (!test(fl)) res = {sp: {...res.sp, spine: fs.spine, anchoredLen: fs.anchoredLen}, lines: fl};
+            }
+          }
+        } else {
+          const anchoredSpine = res.sp.anchored, headPart = res.sp.head;
           const total = plen(headPart);
-          const cut = t => { const out = [headPart[0]]; let left = t * total; for (let i = 1; i < headPart.length; i++) { const s = dist(headPart[i - 1], headPart[i]); if (left >= s) { out.push(headPart[i]); left -= s; } else { const f = left / s; out.push([headPart[i - 1][0] + (headPart[i][0] - headPart[i - 1][0]) * f, headPart[i - 1][1] + (headPart[i][1] - headPart[i - 1][1]) * f]); break; } } return C.simplify([...anchoredSpine.slice(0, -1), ...out]); };
-          let lo = 0, hi = 1, best = null;
-          const zero = cut(0), zl = memberLines(L, zero.length > 1 ? zero : [zero[0], zero[0]], cfg);
+          const cutHead = t => {
+            if (t <= 0 || headPart.length < 2 || total <= 1e-12) return [headPart[0]];
+            const out = [headPart[0]]; let left = t * total;
+            for (let i = 1; i < headPart.length; i++) {
+              const s = dist(headPart[i - 1], headPart[i]);
+              if (left >= s) { out.push(headPart[i]); left -= s; }
+              else { const f = left / s; out.push([headPart[i - 1][0] + (headPart[i][0] - headPart[i - 1][0]) * f, headPart[i - 1][1] + (headPart[i][1] - headPart[i - 1][1]) * f]); break; }
+            }
+            return C.simplify(out);
+          };
+          const buildUnfilleted = hd => hd.length < 2
+            ? {spine: anchoredSpine.slice(), anchoredLen: anchoredSpine.length}
+            : {spine: [...anchoredSpine.slice(0, -1), ...hd], anchoredLen: anchoredSpine.length};
+          const zero = buildUnfilleted([headPart[0]]), zSpine = zero.spine.length > 1 ? zero.spine : [zero.spine[0], zero.spine[0]];
+          const zl = memberLines(L, zSpine, cfg);
           if (test(zl)) { status = "violation"; }
           else {
-            for (let i = 0; i < 18; i++) { const t = (lo + hi) / 2, s = cut(t); if (s.length > 1 && !test(memberLines(L, s, cfg))) { lo = t; best = s; } else hi = t; }
-            if (best && plen(best) > 1e-6) res = {sp: {...res.sp, spine: best}, lines: memberLines(L, best, cfg)};
-            else res = {sp: {...res.sp, spine: zero}, lines: zl};
+            let lo = 0, hi = 1, best = null, bestHd = null, bestLines = null;
+            for (let i = 0; i < 18; i++) {
+              const t = (lo + hi) / 2, hd = cutHead(t), cand = buildUnfilleted(hd);
+              const cl = cand.spine.length > 1 ? memberLines(L, cand.spine, cfg) : null;
+              if (cl && !test(cl)) { lo = t; best = cand; bestHd = hd; bestLines = cl; } else hi = t;
+            }
+            if (best && plen(best.spine) > 1e-6) {
+              if (C.hasArc(st.corner) && best.spine.length > 2 && bestHd && bestHd.length >= 2) {
+                const fs = filletSpine(anchoredSpine, bestHd, lay, cfg, test);
+                const changed = fs.spine.length !== best.spine.length || fs.spine.some((q, i) => q[0] !== best.spine[i][0] || q[1] !== best.spine[i][1]);
+                if (changed) {
+                  const fl = memberLines(L, fs.spine, cfg);
+                  if (!test(fl)) { best = fs; bestLines = fl; }
+                }
+              }
+              res = {sp: {...res.sp, spine: best.spine, anchoredLen: best.anchoredLen}, lines: bestLines};
+            } else res = {sp: {...res.sp, spine: zero.spine, anchoredLen: zero.anchoredLen}, lines: zl};
             status = "blocked";
           }
         }
@@ -724,8 +910,11 @@ globalThis.WaffleBusRoute = (() => {
       for (let i = 0; i < st.legs.length - 1; i++) for (const m of st.legs[i].lines || []) addLine(m);
       for (const m of r?.lines || []) addLine(m);
       if (timing) for (const via of st.vias) {
-        const k = nets.indexOf(via.net), barrel = timing.via(via);
-        lens[k] += barrel.length; dly[k] += barrel.ps;
+        const k = nets.indexOf(via.net);
+        for (const p of via.parts || [via]) {
+          const barrel = timing.via({diameter: p.extra?.diameter ?? via.diameter, drill: p.extra?.drill ?? via.drill, fromLayer: p.fromLayer ?? via.fromLayer, toLayer: p.toLayer ?? via.toLayer});
+          lens[k] += barrel.length; dly[k] += barrel.ps;
+        }
       }
       const ends = (r?.lines || []).map(m => m.pts[m.pts.length - 1]);
       // With destinations known, compare projected lengths (so far + straight to the destination).
@@ -745,25 +934,31 @@ globalThis.WaffleBusRoute = (() => {
         if (a.length > 1) preview.push({points: a, width: m.width, layer: m.layer, net: m.net});
         if (h.length > 1) preview.push({points: h, width: m.width, layer: m.layer, net: m.net, head: true});
       }
-      const pushedItems = [], hidden = [];
-      for (const [ow, g] of W.scene.mods) {
-        const rec = W.owners[ow]; hidden.push(rec.id);
-        if (g.kind === "track") pushedItems.push({id: rec.id, kind: "track", points: g.points, width: g.width, layer: g.layer, net: W.netName(g.net)});
-        else pushedItems.push({id: rec.id, kind: "via", x: g.x, y: g.y, diameter: g.diameter, drill: rec.item.drill, net: W.netName(g.net)});
-      }
+      const {pushed: pushedItems, hidden} = C.sceneOverlays(W);
       const rows = readout(r), L = r?.L || leg();
       const cfg = r?.cfg || L.cfg || {half: 0.5, widths: [0.2]};
       const clr = rules.clearance(nets[0], "", L.layer);
       const end = r?.spine ? r.spine[r.spine.length - 1] : members[0].at;
       const longest = Math.max(...rows.map(x => x.length));
-      const out = {preview, vias: st.vias.map(v => ({x: v.x, y: v.y, diameter: v.diameter, drill: v.drill, fromLayer: v.fromLayer, toLayer: v.toLayer})),
+      const busSpan = (() => {
+        if (!cfg.order || cfg.order.length < 2) return {pitch: 0, gap: 0};
+        let idx = 0;
+        for (let s = 0; s < cfg.order.length - 1; s++) {
+          const p = pairs.get(nets[cfg.order[s]]);
+          if (!p || pairs.get(nets[cfg.order[s + 1]]) !== p) { idx = s; break; }
+        }
+        const a = cfg.order[idx], b = cfg.order[idx + 1];
+        const pitch = Math.abs(cfg.offsets[b] - cfg.offsets[a]);
+        return {pitch: r6(pitch), gap: r6(pitch - (cfg.widths[a] + cfg.widths[b]) / 2)};
+      })();
+      const out = {preview, vias: C.previewVias(st.vias),
         pushed: pushedItems, hidden, status: r ? r.status : "ok", reached: st.done, end, length: longest, headLength: r ? plen(r.spine || []) : 0,
         mode: st.mode, modeName: C.MODE_NAMES[st.mode], corner: st.corner, cornerName: C.CORNER_NAMES[st.corner], layer: L.layer, width: Math.max(...(cfg.widths || [0.2]).filter(finite)), via: {...st.via}, ms: r ? r.ms : 0,
         halo: r?.spine && r.spine.length > 1 ? {points: r.spine, width: 2 * cfg.half + 2 * clr, layer: L.layer} : null, boundaries: [],
         bus: {nets: nets.slice(), order: (cfg.order || []).map(k => nets[k]), members: rows, target: grp.target, tolerance: grp.tolerance, group: grp.name, neck: !!cfg.neck,
-          pattern: st.pattern, patternName: PATTERN_NAMES[st.pattern], pitch: cfg.order?.length > 1 ? r6(Math.abs(cfg.offsets[cfg.order[1]] - cfg.offsets[cfg.order[0]])) : 0,
+          pattern: st.pattern, patternName: PATTERN_NAMES[st.pattern], pitch: busSpan.pitch,
           half: cfg.half, crossing: !!r?.L?.gather?.crossing, swaps: st.swaps.map(s => s.label), done: st.done,
-          width: Math.max(...(cfg.widths || [0.1]).filter(finite)), gap: cfg.order?.length > 1 ? r6(Math.abs(cfg.offsets[cfg.order[1]] - cfg.offsets[cfg.order[0]]) - (cfg.widths[cfg.order[0]] + cfg.widths[cfg.order[1]]) / 2) : 0,
+          width: Math.max(...(cfg.widths || [0.1]).filter(finite)), gap: busSpan.gap,
           orderFixed: st.legs.length > 1 || !!leg().frozen, hop: st.hop + 1, loads: st.visited.map(id => inventory.byId.get(id)?.ref).filter(Boolean),
           next: (() => { try { const n = loads()[0]; return n ? inventory.byId.get(n)?.ref || null : null; } catch { return null; } })(), stub: st.visited.length ? 0 : null,
           flyBy: st.visited.length > 0 || (() => { try { return loads().length > 1; } catch { return false; } })()},
@@ -778,7 +973,7 @@ globalThis.WaffleBusRoute = (() => {
       return {legs: st.legs.map(L => ({...L, starts: L.starts.map(s => ({...s})), spine: L.spine.map(q => q.slice()), tails: L.tails ? L.tails.map(t => t && t.map(q => q.slice())) : null, lines: L.lines})),
         vias: st.vias.slice(), base: new Map(st.base), done: st.done, swaps: st.swaps.slice(), dests: st.dests, visited: st.visited.slice(), hop: st.hop, arrivals: st.arrivals.slice(), clicks: st.clicks.slice()};
     }
-    function restore(s) { st.legs = s.legs; st.vias = s.vias; st.base = s.base; st.done = s.done; st.swaps = s.swaps; st.dests = s.dests; st.visited = s.visited; st.hop = s.hop; st.arrivals = s.arrivals; st.clicks = s.clicks; st.last = null; ctxCache.clear(); }
+    function restore(s) { st.legs = s.legs; st.vias = s.vias; st.base = s.base; st.done = s.done; st.swaps = s.swaps; st.dests = s.dests; st.visited = s.visited; st.hop = s.hop; st.arrivals = s.arrivals; st.clicks = s.clicks; st.last = null; ctxCache.clear(); prevCache = null; }
     // Freezes the current computation into the leg: direction, lanes, gather and spine.
     function anchor(r) {
       const L = leg();
@@ -790,7 +985,80 @@ globalThis.WaffleBusRoute = (() => {
     // Destination copper per member: pads of the member's net nearest `near`, not its start.
     // Fly-by: the loads in order (WaffleTopology.specFor: custom source and order, terminator last), else every part
     // other than the source that has pads of most members, nearest first. Visited loads drop out.
+    function traceConnectedSourceParts(m) {
+      const nid = netId(m.net);
+      if (nid >= 1e9) return [];
+      const tol = 1e-4, seenO = new Set(), found = new Map(), q = [];
+      const noteOwner = ow => {
+        if (seenO.has(ow)) return;
+        seenO.add(ow);
+        const rec = W.owners[ow];
+        if (!rec || rec.net !== nid) return;
+        if (rec.parent?.id) {
+          const cx = (W.x0[rec.first] + W.x1[rec.first]) / 2, cy = (W.y0[rec.first] + W.y1[rec.first]) / 2;
+          const d = dist(m.at, [cx, cy]);
+          if (!found.has(rec.parent.id) || d < found.get(rec.parent.id)) found.set(rec.parent.id, d);
+        }
+        q.push(ow);
+      };
+      const seedAt = (lo, hi) => {
+        const r0 = (m.r || 0) + tol;
+        const cnt = C.candidates(W, m.at[0], m.at[1], m.at[0], m.at[1], r0, lo, hi);
+        for (let i = 0; i < cnt; i++) {
+          const f = W.qb[i], ow = W.own[f];
+          if (ow < 0 || W.net[f] !== nid) continue;
+          if (C.fdist(W, f, m.at[0], m.at[1], m.at[0], m.at[1]) <= r0) noteOwner(ow);
+        }
+      };
+      const seedLay = m.layer || layer;
+      const li = seedLay ? C.layerIndex(seedLay) : -1;
+      if (li >= 0) seedAt(li, li);
+      else seedAt(0, 127);
+      for (let head = 0; head < q.length; head++) {
+        const rec = W.owners[q[head]];
+        for (let f = rec.first; f < rec.first + rec.count; f++) {
+          if (W.net[f] !== nid || (W.dead[f] & 3)) continue;
+          const fLo = W.lo[f], fHi = W.hi[f], fR = W.r[f];
+          let ax, ay, bx, by, rad;
+          if (W.kind[f] === 0) {
+            ax = W.ax[f]; ay = W.ay[f]; bx = W.bx[f]; by = W.by[f];
+            rad = fR + tol;
+          } else {
+            ax = (W.x0[f] + W.x1[f]) / 2; ay = (W.y0[f] + W.y1[f]) / 2;
+            bx = ax; by = ay;
+            rad = Math.hypot(W.x1[f] - W.x0[f], W.y1[f] - W.y0[f]) / 2 + tol;
+          }
+          const cnt = C.candidates(W, ax, ay, bx, by, rad, fLo, fHi);
+          for (let i = 0; i < cnt; i++) {
+            const g = W.qb[i], ow2 = W.own[g];
+            if (ow2 < 0 || seenO.has(ow2) || W.net[g] !== nid) continue;
+            if (W.x0[g] > W.x1[f] + tol || W.x1[g] < W.x0[f] - tol || W.y0[g] > W.y1[f] + tol || W.y1[g] < W.y0[f] - tol) continue;
+            let touch = false;
+            if (W.kind[f] === 0) {
+              touch = C.fdist(W, g, ax, ay, bx, by) <= fR + tol;
+            } else if (W.kind[g] === 0) {
+              touch = C.fdist(W, f, W.ax[g], W.ay[g], W.bx[g], W.by[g]) <= W.r[g] + tol;
+            } else {
+              const o = W.poff[f], mLen = W.plen[f], pv = W.pv;
+              for (let e = 0; e < mLen && !touch; e++) {
+                const e2 = e + 1 === mLen ? 0 : e + 1;
+                if (C.fdist(W, g, pv[o + 2 * e], pv[o + 2 * e + 1], pv[o + 2 * e2], pv[o + 2 * e2 + 1]) <= fR + tol) touch = true;
+              }
+              if (!touch && W.plen[g] > 0) {
+                const og = W.poff[g];
+                if (C.fdist(W, f, pv[og], pv[og + 1], pv[og], pv[og + 1]) <= W.r[g] + tol) touch = true;
+              }
+            }
+            if (touch) noteOwner(ow2);
+          }
+        }
+      }
+      if (found.size <= 1) return [...found.keys()];
+      // If a net was already routed end-to-end, treat only the nearest connected part as the source.
+      return [[...found.entries()].sort((a, b) => a[1] - b[1])[0][0]];
+    }
     const sourceParts = new Set(members.map(m => m.part).filter(Boolean));
+    for (const m of members) if (!m.part) for (const id of traceConnectedSourceParts(m)) sourceParts.add(id);
     // Cached per number of visited loads: the readout asks on every move, and a scan of every pad is not free on big boards.
     let loadsKey = -1, loadsVal = null;
     function loads() {
@@ -880,8 +1148,12 @@ globalThis.WaffleBusRoute = (() => {
       setGap(g) { if (finite(g) && g >= 0 && !leg().frozen && st.legs.length === 1) { st.gap = g; st.last = null; } return st.gap; },
       setPattern(p) { if (PATTERNS.includes(p)) st.pattern = p; return st.pattern; },
       canReorder: () => st.legs.length === 1 && !leg().frozen,
-      record: () => ({nets: nets.slice(), members: members.map(m => ({...m})), mode: st.mode, corner: st.corner, width: st.width, gap: st.gap,
-        clicks: st.clicks.slice(), layer: st.legs[0].layer, finished: st.done, loadParts: st.visited.slice()}),
+      record: () => ({nets: nets.slice(), members: members.map(m => ({...m})), mode: st.mode, corner: st.corner,
+        bend: st.fixedBend ? st.bend : undefined, arcRadius: st.arcRadius, width: st.width, gap: st.gap,
+        via: {...st.via}, viaPattern: st.pattern, neck: !!st.legs[0].neck,
+        order: st.manualOrder ? st.manualOrder.slice() : st.legs[0].cfg?.order ? st.legs[0].cfg.order.map(k => nets[k]) : null,
+        clicks: st.clicks.map(c => ({...c, ...(c.at ? {at: c.at.slice()} : {}), ...(c.to ? {to: c.to.slice()} : {}), ...(c.via ? {via: {...c.via}} : {})})),
+        layer: st.legs[0].layer, finished: st.done, loadParts: st.visited.slice()}),
       move(p) {
         const m = st.memo;
         if (m && m.last === st.last && m.gen === W.scene.gen && m.via === st.via && m.pattern === st.pattern &&
@@ -912,8 +1184,17 @@ globalThis.WaffleBusRoute = (() => {
       // Neck down (minimum widths and gaps from the rules) or spread back out: a transition on the same layer.
       toggleNeck() {
         const L = leg();
+        if (!L.frozen) {
+          const prevLeg = st.legs[st.legs.length - 2];
+          L.neck = !L.neck;
+          if (L.cfg) L.cfg = cfgFor(L.cfg.order, L.neck, L.layer);
+          if (!L.neck && prevLeg?.neck && prevLeg.cfg?.widths) L.preWidths = prevLeg.cfg.widths.slice();
+          else delete L.preWidths;
+          st.last = null;
+          if (st.legs.length > 1) st.clicks.push({kind: "neck"});
+          return L.neck;
+        }
         if (st.last && st.last.spine.length > 1) api.click();
-        if (!L.frozen) { L.neck = !L.neck; st.last = null; return L.neck; }
         const ends = (L.lines || []).map(m => m.pts[m.pts.length - 1]);
         st.undo.push(snapshot());
         const neck = !L.neck, cfg = cfgFor(L.cfg.order, neck, L.layer);
@@ -921,20 +1202,26 @@ globalThis.WaffleBusRoute = (() => {
         nl.neck = neck; nl.fixedOrder = true; nl.fixedU = L.gather ? octant(...dirOf(L.spine)) : null;
         if (!neck) nl.preWidths = L.cfg.widths.slice();
         st.clicks.push({kind: "neck"});
-        st.legs.push(nl); st.last = null;
+        st.legs.push(nl); st.last = null; prevCache = null;
         return neck;
       },
       cycleViaPattern(step = 1) { st.pattern = PATTERNS[(PATTERNS.indexOf(st.pattern) + PATTERNS.length + step) % PATTERNS.length]; return st.pattern; },
       // Reorders the members (leg 1 only, before its first anchor).
       setOrder(order) {
+        if (st.legs.length > 1 || leg().frozen) return false;
         const idx = (order || []).map(n => nets.indexOf(String(n)));
         if (idx.length !== nets.length || idx.some(k => k < 0) || new Set(idx).size !== idx.length) return false;
         st.manualOrder = order.map(String); st.last = null; return true;
       },
       reverse() {
         if (st.legs.length > 1 || leg().frozen) return false;
-        const cur = st.last?.cfg?.order || leg().cfg?.order;
-        if (!cur) return false;
+        const L = leg();
+        let cur = st.last?.cfg?.order || L.cfg?.order;
+        if (!cur && st.manualOrder) cur = st.manualOrder.map(n => nets.indexOf(n)).filter(k => k >= 0);
+        if (!cur || cur.length !== nets.length) {
+          const g = legGeometry(L, st.cursor || [L.starts[0].at[0] + 1, L.starts[0].at[1]]);
+          cur = g.cfg.order;
+        }
         return api.setOrder(cur.map(k => nets[k]).reverse());
       },
       // A via array at the ribbon end, then the next leg on `next`. Staggered or in-line, at the via-to-via clearance.
@@ -943,54 +1230,156 @@ globalThis.WaffleBusRoute = (() => {
         const L0 = leg();
         if (next === L0.layer) return {ok: false, message: "Already routing on " + next + "."};
         if (st.done) return {ok: false, message: "The bus is finished."};
-        const viaStyle = style && finite(style.diameter) ? style : st.via;
-        if (!rules.via(nets,viaStyle).legal) return {ok:false,message:"No shared via of this diameter and drill meets the member nets' design rules."};
+        const denied = nets.find(n => !rules.allowsLayer(n, next));
+        if (denied) return {ok: false, message: "Layer " + next + " is not allowed for routing (" + denied + ")."};
+        const v = style && finite(style.diameter) ? {...style, drill: finite(style.drill) ? style.drill : st.via.drill} : st.via;
+        const spans = nets.map(net => C.viaSpan(board, L0.layer, next, C.hdiRuleHints(rules, net, defs, o)));
+        const checkAt = L0.spine[L0.spine.length - 1] || members[0].at;
+        if (!nets.every((net, k) => C.viaFitsSpan(rules, net, v, checkAt, spans[k])))
+          return {ok: false, message: "No shared via of this diameter and drill meets the member nets' design rules."};
+        const preSnap = snapshot(), preUndoLen = st.undo.length;
+        const rollback = message => {
+          st.undo.length = preUndoLen;
+          restore(preSnap);
+          restoreScene();
+          st.last = null;
+          if (st.cursor) st.last = compute(st.cursor);
+          return {ok: false, message};
+        };
         if (st.last && st.last.spine && st.last.spine.length > 1) api.click();
         const L = leg();
-        if (!L.frozen || !L.lines) return {ok: false, message: "Route the bus away from its start before changing layer."};
-        const v = style && finite(style.diameter) ? style : st.via, span = C.viaSpan(board, L.layer, next);
-        const u = octant(...dirOf(L.spine)), nrm = [-u[1], u[0]], E = L.spine[L.spine.length - 1], cfg = L.cfg, order = cfg.order, n = order.length;
-        const vgap = Math.max(...nets.map((a, i) => Math.max(...nets.map((b, j) => i === j ? 0 : rules.clearance(a, b, L.layer))))), wmax = Math.max(...cfg.widths);
-        const pv = v.diameter + vgap;
+        if (!L.frozen || !L.lines) return rollback("Route the bus away from its start before changing layer.");
+        restoreScene();
+        const d0 = dirOf(L.spine), oct = octant(...d0), u = dist(d0, oct) < 1e-6 ? oct : d0;
+        const nrm = [-u[1], u[0]], E = L.spine[L.spine.length - 1], cfg = L.cfg, order = cfg.order, n = order.length;
+        const nextCfg = cfgFor(order, L.neck, next);
+        const partsByNet = spans.map(sp => C.viaParts(sp, v));
+        const curLi = C.layerIndex(L.layer), nextLi = C.layerIndex(next);
+        const curDiaOf = k => {
+          const cov = partsByNet[k].filter(pt => pt.lo <= curLi && pt.hi >= curLi);
+          return cov.length ? Math.max(...cov.map(pt => pt.diameter)) : (partsByNet[k][0]?.diameter ?? v.diameter);
+        };
+        const nextDiaOf = k => {
+          const cov = partsByNet[k].filter(pt => pt.lo <= nextLi && pt.hi >= nextLi);
+          return cov.length ? Math.max(...cov.map(pt => pt.diameter)) : (partsByNet[k].at(-1)?.diameter ?? v.diameter);
+        };
+        const vd = Math.max(...spans.map(sp => C.spanDia(sp, v.diameter)));
+        const vDrill = Math.max(...spans.map(sp => C.spanDrill(sp, v.drill)));
+        const h2h = Math.max(...nets.map(net => C.holeGapFor(rules, net)));
+        let vgap = 0;
+        for (let i = 0; i < nets.length; i++) {
+          for (let j = i + 1; j < nets.length; j++) {
+            for (const ptA of partsByNet[i]) for (const ptB of partsByNet[j]) {
+              const g = C.viaPairClearance(board, defs, rules, nets[i], nets[j], ptA, ptB, E);
+              if (g > vgap) vgap = g;
+            }
+          }
+        }
+        const wmax = Math.max(...cfg.widths, ...nextCfg.widths);
+        const pv = Math.max(vd + vgap, h2h > 0 ? vDrill + h2h : 0), anyStaggered = spans.some(sp => sp.staggered);
         // Via positions per slot (across, along) relative to the ribbon end.
         const pos = new Array(nets.length);
         if (st.pattern === "staggered") {
-          const sx = Math.max(pv / 2, (v.diameter + 2 * vgap + wmax) / 2), sy = Math.sqrt(Math.max(0, pv * pv - sx * sx)) + 1e-3;
+          const sx = anyStaggered ? Math.max(pv, (vd + 2 * vgap + wmax) / 2) : Math.max(pv / 2, (vd + 2 * vgap + wmax) / 2);
+          const sy = anyStaggered ? pv * 0.5 : Math.sqrt(Math.max(0, pv * pv - sx * sx)) + 1e-3;
           order.forEach((k, s) => { pos[k] = [(s - (n - 1) / 2) * sx, (s % 2) * Math.max(sy, pv * 0.5)]; });
         } else order.forEach((k, s) => { pos[k] = [(s - (n - 1) / 2) * pv, 0]; });
         // Spread on the old layer: the gather from the vias back toward the ribbon end, shifted so it lands on it.
         const back = [-u[0], -u[1]], at = (x, al) => [E[0] + nrm[0] * x + u[0] * al, E[1] + nrm[1] * x + u[1] * al];
         const lanesBack = cfg.offsets.map(x => -x);
         const trial = shift => {
-          const starts = nets.map((_, k) => ({at: at(pos[k][0], pos[k][1] + shift), r: v.diameter / 2}));
+          const starts = nets.map((_, k) => ({at: at(pos[k][0], pos[k][1] + shift), r: curDiaOf(k) / 2}));
           return {starts, g: gather(starts, lanesBack, cfg.widths, gapOf(L.layer), back, {c: 0, origin: E})};
         };
+        const prevLegs = st.legs.slice(0, -1).filter(lg => lg.lines?.length);
         const D0 = trial(0).g.D;
         let shift = D0, placed = null;
         const netIdOf = k => netId(nets[k]);
+        const viaHitsLines = (sAt, k, pt, linesList) => {
+          const r = pt.diameter / 2;
+          for (const m of linesList) {
+            if (m.net === nets[k]) continue;
+            const mli = C.layerIndex(m.layer);
+            if (mli < pt.lo || mli > pt.hi) continue;
+            const pieces = m.pre ? [[m.pts, m.width], [m.pre.pts, m.pre.width]] : [[m.pts, m.width]];
+            for (const [pts, w] of pieces) {
+              const hr = w / 2;
+              for (let i = 1; i < pts.length; i++) {
+                const a = pts[i - 1], b = pts[i];
+                const box = [Math.min(a[0], b[0]) - hr, Math.min(a[1], b[1]) - hr, Math.max(a[0], b[0]) + hr, Math.max(a[1], b[1]) + hr];
+                if (box[2] + r + scMax < sAt[0] || sAt[0] + r + scMax < box[0] || box[3] + r + scMax < sAt[1] || sAt[1] + r + scMax < box[1]) continue;
+                const gap = viaTrackGap(nets[k], pt.diameter, sAt, pt.lo, pt.hi, m.net, m.layer, w, box);
+                const need = Math.max(0, r + hr + gap - 1e-6);
+                if (C.pt2(sAt[0], sAt[1], a[0], a[1], b[0], b[1]) < need * need) return true;
+              }
+            }
+          }
+          return false;
+        };
         for (let tries = 0; tries < 40 && !placed; tries++, shift += pv / 4) {
           const t = trial(shift);
-          const okVias = t.starts.every((s, k) => rules.via(nets[k],v,s.at,[span.lo,span.hi]).legal && C.viaClear(W, rules, netIdOf(k), nets[k], s.at, v.diameter / 2, span.lo, span.hi, st.mode === "ignore"))
-            && t.starts.every((s, k) => t.starts.every((q, j) => j === k || dist(s.at, q.at) >= v.diameter + rules.clearance(nets[k], nets[j], L.layer) - 1e-9));
-          if (!okVias) continue;
+          const mp = nets.map((net, k) => C.placeSpan(W, rules, netIdOf(k), net, v, t.starts[k].at, spans[k], u, {
+            ignore: st.mode === "ignore", width: cfg.widths[k], widthOverride: st.width != null, corner: st.corner, existingVias: st.vias, nextLayer: next
+          }));
+          if (mp.some(p => !p.ok)) continue;
+          if (!C.spansClear(rules, nets.map((net, k) => ({net, span: spans[k], placed: mp[k]})), v, {ignore: st.mode === "ignore"})) continue;
+          const resolvedParts = mp.map((p, k) => C.viaParts(p.parts ? {...spans[k], parts: p.parts} : spans[k], v));
+          if (st.mode !== "ignore") {
+            let pairBad = false;
+            for (let k = 0; k < nets.length && !pairBad; k++) {
+              const recSpan = mp[k].parts ? {...spans[k], parts: mp[k].parts} : spans[k];
+              if (!C.viaClearsOwnVias(board, defs, rules, nets[k], mp[k].pos, v, recSpan, st.vias)) { pairBad = true; break; }
+              for (let j = k + 1; j < nets.length && !pairBad; j++) {
+                for (const ptA of resolvedParts[k]) for (const ptB of resolvedParts[j]) {
+                  if (Math.max(ptA.lo, ptB.lo) > Math.min(ptA.hi, ptB.hi)) continue;
+                  const pA = finite(ptA.x) && finite(ptA.y) ? [ptA.x, ptA.y] : mp[k].pos;
+                  const pB = finite(ptB.x) && finite(ptB.y) ? [ptB.x, ptB.y] : mp[j].pos;
+                  const clr = C.viaPairClearance(board, defs, rules, nets[k], nets[j], {...ptA, x: pA[0], y: pA[1]}, {...ptB, x: pB[0], y: pB[1]}, pA);
+                  if (dist(pA, pB) < ptA.diameter / 2 + ptB.diameter / 2 + clr - 1e-9) { pairBad = true; break; }
+                }
+              }
+            }
+            if (pairBad) continue;
+          }
           // Tails: reversed spread paths, extended along the ribbon if the vias were moved further out.
           const tails = t.g.paths.map(pth => { const rev = pth.slice().reverse(); const lane = rev[0]; const back0 = [lane[0] + u[0] * t.g.D, lane[1] + u[1] * t.g.D]; return C.simplify([back0, ...rev]); });
-          const test = tails.map((tl, k) => ({k, net: nets[k], pts: tl, width: cfg.widths[k], layer: L.layer}));
-          if (st.mode !== "ignore" && firstHit(test)) continue;
-          placed = {t, tails};
+          const spliced = L.lines.map(m => {
+            const tl = tails[m.k];
+            const joined = dist(m.pts[m.pts.length - 1], tl[0]) > 1e-6 ? [...m.pts, ...tl] : [...m.pts, ...tl.slice(1)];
+            return {...m, pts: C.simplify(joined)};
+          });
+          if (st.mode !== "ignore") {
+            if (firstHit(spliced)) continue;
+            const hitSelf = mp.some((p, k) => resolvedParts[k].some(pt => {
+              const sAt = finite(pt.x) && finite(pt.y) ? [pt.x, pt.y] : p.pos;
+              return viaHitsLines(sAt, k, pt, spliced) || prevLegs.some(lg => viaHitsLines(sAt, k, pt, lg.lines));
+            }));
+            if (hitSelf) continue;
+          }
+          placed = {t, tails, spliced, mp};
         }
-        if (!placed) return {ok: false, message: "No room for a " + (st.pattern === "staggered" ? "staggered" : "in-line") + " via array here."};
+        if (!placed) return rollback("No room for a " + (st.pattern === "staggered" ? "staggered" : "in-line") + " via array here.");
         st.undo.push(snapshot());
         L.tails = placed.tails;
-        L.lines = L.lines.map(m => ({...m, pts: C.simplify([...m.pts, ...placed.tails[m.k].slice(1)])}));
-        placed.t.starts.forEach((s, k) => st.vias.push({x: s.at[0], y: s.at[1], diameter: v.diameter, drill: v.drill, lo: span.lo, hi: span.hi, fromLayer: span.fromLayer, toLayer: span.toLayer, net: nets[k],
-          ...span.parts ? {parts: span.parts} : {}, ...span.extra ? {extra: span.extra} : {}}));
-        const nl = newLeg(next, placed.t.starts, cfgFor(order, L.neck, next));
-        nl.neck = L.neck; nl.fixedOrder = true; nl.fixedU = u;
-        st.legs.push(nl); st.last = null; ctxCache.clear();
-        st.clicks.push({kind: "layer", layer: next, pattern: st.pattern});
+        L.lines = placed.spliced;
+        const bridgeByLayer = new Map();
+        placed.mp.forEach((p, k) => {
+          const sp = spans[k], recSpan = p.parts ? {...sp, parts: p.parts} : sp;
+          st.vias.push({...C.makeViaRecord(p.pos, v, recSpan, nets[k]), end: p.end});
+          for (const lk of p.links || []) {
+            if (!bridgeByLayer.has(lk.layer)) bridgeByLayer.set(lk.layer, []);
+            bridgeByLayer.get(lk.layer).push({k, net: nets[k], pts: lk.points, width: lk.width, layer: lk.layer});
+          }
+        });
+        for (const [lay, lines] of bridgeByLayer) st.legs.push({layer: lay, starts: [], spine: [], frozen: true, tails: null, hop: st.hop, lines});
+        const nextStarts = placed.mp.map((p, k) => ({at: p.end.slice(), r: nextDiaOf(k) / 2}));
+        const nl = newLeg(next, nextStarts, nextCfg);
+        nl.neck = L.neck; nl.fixedOrder = true; nl.fixedU = C.baseCorner(st.corner) === "any" ? u : octant(...u);
+        st.legs.push(nl); st.last = null; ctxCache.clear(); prevCache = null;
+        st.clicks.push({kind: "layer", layer: next, pattern: st.pattern, via: {...v}});
         if (st.cursor) st.last = compute(st.cursor);
-        return {ok: true, layer: next, vias: placed.t.starts.length, pattern: st.pattern, message: PATTERN_NAMES[st.pattern] + " · " + placed.t.starts.length + " vias · " + next};
+        const placedViaCount = placed.mp.reduce((s, p) => s + (p.parts?.length || 1), 0);
+        return {ok: true, layer: next, vias: placedViaCount, pattern: st.pattern, message: PATTERN_NAMES[st.pattern] + " · " + placedViaCount + " vias · " + next};
       },
       addVia() { return {ok: false, message: "Change layer (L or + / −) to drop a via array under the bus."}; },
       // Ctrl+click: connect the ribbon to the destination pads nearest p, spreading to them; swaps pins to remove crossings.
@@ -1014,8 +1403,11 @@ globalThis.WaffleBusRoute = (() => {
           const memByLane = nets.map((_, k) => k).sort((a, b) => lanes[a] - lanes[b]);
           const want = new Array(nets.length);
           memByLane.forEach((k, s) => { want[k] = dest[padsByAcross[s]]; });
-          const plans = opt.swap === false || loads().length > 1 ? null : swapPlans(dest, want.map(d => d.pad));
-          if (!plans) return {ok: false, crossing: true, message: "The destination pins are in a different order; the bus would cross. Reorder the bus (Alt+/) at its start, or allow pin swaps (Swap group) on " + (dest[0].ref || "the part") + "."};
+          const multiLoad = loads().length > 1;
+          const plans = opt.swap === false || multiLoad ? null : swapPlans(dest, want.map(d => d.pad));
+          if (!plans) return {ok: false, crossing: true, message: multiLoad
+            ? "The destination pins on " + (dest[0].ref || "this load") + " are in a different order; intermediate fly-by loads do not swap pins because later loads share the nets. Reorder the bus (Alt+/) at its start."
+            : "The destination pins are in a different order; the bus would cross. Reorder the bus (Alt+/) at its start, or allow pin swaps (Swap group) on " + (dest[0].ref || "the part") + "."};
           swaps = plans;
           want2pads = want.map(d => ({part: d.part, pad: d.pad}));
           starts = want.map(d => ({at: d.at, r: d.r}));
@@ -1031,7 +1423,7 @@ globalThis.WaffleBusRoute = (() => {
           if (side(sp[sp.length - 1]) < need) {
             let i = sp.length - 2;
             while (i >= 0 && side(sp[i]) < need) i--;
-            if (i < 1 && !(i === 0 && sp.length > 1 && side(sp[1]) >= need)) { st.undo.pop(); return {ok: false, message: "The bus is too close to the destination to fan into it; Backspace and finish from further away."}; }
+            if (i < 0) { st.undo.pop(); return {ok: false, message: "The bus is too close to the destination to fan into it; Backspace and finish from further away."}; }
             const a = sp[i], b = sp[i + 1], t = (side(a) - need) / (side(a) - side(b));
             L.spine = C.simplify([...sp.slice(0, i + 1), [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]]);
             if (L.spine.length < 2) { const u0 = L.u; L.spine = [sp[0], [sp[0][0] + u0[0] * 1e-3, sp[0][1] + u0[1] * 1e-3]]; }
@@ -1040,7 +1432,7 @@ globalThis.WaffleBusRoute = (() => {
         if (swaps.length) swapWorld(want2pads);
         const r = compute(T, true);
         const reachedT = r.spine.length > 1 && dist(r.spine[r.spine.length - 1], T) < 1e-6 && r.status !== "blocked" && r.status !== "violation";
-        if (!reachedT) { restore(st.undo.pop()); unswapWorld(); return {ok: false, message: r.status === "ok" ? "The bus is too close to the destination to fan into it; Backspace and finish from further away." : "The bus can't reach the destination from here (" + r.status + "). Route closer first."}; }
+        if (!reachedT) { restore(st.undo.pop()); restoreScene(); unswapWorld(); return {ok: false, message: r.status === "ok" ? "The bus is too close to the destination to fan into it; Backspace and finish from further away." : "The bus can't reach the destination from here (" + r.status + "). Route closer first."}; }
         const spine = C.simplify([...r.spine, g.L]);
         const lines = memberLines(r.L, spine, r.cfg).map(m => ({...m, pts: C.simplify([...m.pts, ...g.paths[m.k].slice().reverse().slice(1)])}));
         const finalRes = {...r, spine, lines};
@@ -1052,7 +1444,7 @@ globalThis.WaffleBusRoute = (() => {
         st.swaps = st.swaps.concat(swaps); st.last = finalRes;
         const partId = dest[0].part, ref = dest[0].ref;
         if (partId) st.visited.push(partId);
-        st.clicks.push({kind: "visit", to: [p[0], p[1]]});
+        st.clicks.push({kind: "visit", to: [p[0], p[1]], ...(partId ? {partId} : {})});
         st.arrivals.push({ref: ref || null, lengths: readout(null).map(x => x.length)});
         // Fly-by: more loads to visit, so the ribbon carries on from these pads (the trace passes through each load's
         // pad, so its stub is zero) on the same layer, with the same lanes.
@@ -1064,12 +1456,14 @@ globalThis.WaffleBusRoute = (() => {
           st.legs.push(nl);
           const nx = padsOn(more[0]);
           st.dests = nx ? nx.map(e => ({at: e.at})) : null;
-          st.last = null; ctxCache.clear();
+          st.last = null; ctxCache.clear(); prevCache = null;
           if (st.cursor) st.last = compute(st.cursor);
+          result(st.last);
           const nextRef = board.items.find(i => i.id === more[0])?.ref;
           return {ok: true, anchored: true, done: false, reached: true, visited: ref, next: nextRef, swaps: [], message: "Fly-by: " + (ref || "load") + " reached (stub 0 mm); on to " + (nextRef || "the next load") + "."};
         }
         st.dests = starts.map(q => ({at: q.at})); st.done = true;
+        result(st.last);
         return {ok: true, anchored: true, done: true, reached: true, visited: ref, swaps: swaps.map(x => x.label)};
       },
       cycleCorner(step = 1) { st.corner = C.CORNERS[(C.CORNERS.indexOf(st.corner) + C.CORNERS.length + step) % C.CORNERS.length]; st.last = null; ctxCache.clear(); return st.corner; },
@@ -1080,8 +1474,12 @@ globalThis.WaffleBusRoute = (() => {
       setWidth(w) { if (finite(w) && w > 0 && !leg().frozen && st.legs.length === 1) { st.width = w; st.last = null; } return st.width; },
       setVia(vv) { if (vv && finite(vv.diameter) && vv.diameter > 0) st.via = {diameter: vv.diameter, drill: finite(vv.drill) ? vv.drill : vv.diameter / 2}; return {...st.via}; },
       setArcRadius(r) { st.arcRadius = finite(r) && r > 0 ? r : null; st.last = null; return st.arcRadius; },
-      presets() { return R.presets(board, nets[0], leg().layer, {rules:o.rules,project:o.project,nets}); },
-      nextVia(step = 1) { const list = api.presets().vias; if (!list.length) return {...st.via}; let i = list.findIndex(x => Math.abs(x.diameter - st.via.diameter) < 1e-9); i = (i + step + list.length) % list.length; return api.setVia(list[i]); },
+      presets() { return R.presets(board, nets[0], leg().layer, {defs, rules: o.rules, project: o.project, nets}); },
+      nextWidth(step = 1) {
+        const L = leg(), cur = st.width ?? (L.cfg ? Math.max(...L.cfg.widths) : rules.width(nets[0], L.layer).preferred);
+        return api.setWidth(C.cycleWidthPreset(api.presets().widths, cur, step));
+      },
+      nextVia(step = 1) { const list = api.presets().vias; if (!list.length) return {...st.via}; return api.setVia(C.cycleViaPreset(list, st.via, step)); },
       // Bus keys (editor action bus-key): N neck, V via pattern, / reverse order.
       key(k) {
         if (k === "neck") return {neck: api.toggleNeck(), message: leg().neck ? "Bus necked down to the minimum width and gap" : "Bus spread back to the preferred width and gap"};
@@ -1099,29 +1497,20 @@ globalThis.WaffleBusRoute = (() => {
           const pts = C.simplify(part.pts).map(q => [r6(q[0]), r6(q[1])]);
           if (pts.length >= 2 && plen(pts) > 1e-6) { const t = {id: idOf(), kind: "track", points: pts, width: part.width, layer: m.layer, net: m.net}; add.push(t); (hops[L.hop || 0] ||= []).push(t.id); }
         }
-        for (const v of st.vias) for (const part of v.parts || [v]) {
-          const via = {id: idOf(), kind: "via", x: r6(v.x), y: r6(v.y), diameter: v.diameter, drill: v.drill, layer: "Multi", net: v.net};
-          if (part.fromLayer) { via.fromLayer = part.fromLayer; via.toLayer = part.toLayer; }
-          if (part.extra) Object.assign(via, part.extra);
-          add.push(via);
-        }
-        const modify = [];
-        for (const [ow, g] of st.base) {
-          const rec = W.owners[ow];
-          if (g.kind === "track") modify.push({id: rec.id, points: g.points.map(q => [r6(q[0]), r6(q[1])])});
-          else modify.push({id: rec.id, x: r6(g.x), y: r6(g.y)});
-        }
-        W.scene.reset();
+        for (const v of st.vias) add.push(...C.viaItems(v, idOf, v.net));
+        const modify = add.length ? C.sceneModifications(W, st.base) : [];
+        if (!opt?.keepScene) W.scene.reset();
         unswapWorld();
         const rows = readout(null);
         const longest = Math.max(...rows.map(x => x.length));
+        const totalViaCount = st.vias.reduce((s, v) => s + (v.parts?.length || 1), 0);
         const plan = {add, remove: [], modify, length: longest, swaps: st.swaps.slice(), nets: nets.slice(), done: st.done, hops: hops.filter(Boolean), loads: st.visited.map(id => inventory.byId.get(id)?.ref).filter(Boolean),
-          message: add.length ? "Bus placed: " + nets.length + " nets" + (st.vias.length ? ", " + st.vias.length + " vias" : "") + (st.swaps.length ? ", " + st.swaps.length + " pin swaps" : "") + (st.done ? "" : " (unfinished)") + ". Route › Tune Bus Group matches the lengths." : ""};
+          message: add.length ? "Bus placed: " + nets.length + " nets" + (totalViaCount ? ", " + totalViaCount + " vias" : "") + (st.swaps.length ? ", " + st.swaps.length + " pin swaps" : "") + (st.done ? "" : " (unfinished)") + ". Route › Tune Bus Group matches the lengths." : ""};
         // The editor applies pin swaps (pin-swap.js, with back-annotation) in the same undo step, before the copper.
         if (st.swaps.length) plan.beforeApply = (project, doc, defs2) => { const PS = globalThis.WafflePinSwap; if (PS?.applyPlans) PS.applyPlans(project, doc, defs2, st.swaps); else applySwapsToBoard(doc, st.swaps); };
         return plan;
       },
-      cancel() { unswapWorld(); W.scene.reset(); st.last = null; st.legs.length = 1; Object.assign(st.legs[0], {frozen: false, spine: [], lines: null, tails: null}); st.vias.length = 0; st.base = new Map(); st.undo.length = 0; st.done = false; st.swaps = []; },
+      cancel() { unswapWorld(); W.scene.reset(); st.last = null; st.legs.length = 1; Object.assign(st.legs[0], {frozen: false, spine: [], lines: null, tails: null}); st.vias.length = 0; st.base = new Map(); st.undo.length = 0; st.done = false; st.swaps = []; prevCache = null; },
       world: W
     };
     if (o.cursor) api.move(o.cursor);
@@ -1146,12 +1535,13 @@ globalThis.WaffleBusRoute = (() => {
   // amplitude in its own band, and they converge again. Members still short afterwards go to the length tuning
   // engine (length-tuning.js autoTune). Returns a plan in the router's format (modify: [{id, points}]).
   function trackLength(board, net) { return board.items.filter(i => i.kind === "track" && i.net === net && i.points?.length > 1).reduce((s, t) => s + plen(t.points), 0); }
-  function measureNets(board, defs, nets) {
+  function measureNets(board, defs, nets, o = {}) {
     const L = globalThis.WaffleLength;
+    const opts = {...(o?.project ? {project: o.project} : {}), ...(o?.rules ? {rules: o.rules} : {})};
     return nets.map(n => {
       // matchLength: the whole xSignal path through series parts (high-speed suite); netLength on older builds.
       const f = L?.matchLength || L?.netLength;
-      if (f) { const r = f(board, defs, n, {}); return {net: n, length: r6(r.length || 0), delay: r.delay, unrouted: !!r.unrouted}; }
+      if (f) { const r = f(board, defs, n, opts); return {net: n, length: r6(r.length || 0), delay: r.delay, unrouted: !!r.unrouted}; }
       return {net: n, length: r6(trackLength(board, n)), unrouted: false};
     });
   }
@@ -1214,10 +1604,13 @@ globalThis.WaffleBusRoute = (() => {
     const A = new Array(U).fill(0), Nk = new Array(U).fill(0);
     // Pair skew: a few short bumps on the shorter member of a pair (hsU on the upper member toward +n, hsD on the lower
     // toward -n), ahead of the pair's coupled meander; the band grows by them.
+    const maxSkew = finite(o.maxSkew) ? o.maxSkew : finite(o.pairTolerance) ? o.pairTolerance : null;
+    const skewTrigger = maxSkew != null ? Math.min((o.tolerance ?? 0.254) / 4, maxSkew) : (o.tolerance ?? 0.254) / 4;
+    const skewStop = maxSkew != null ? Math.min((o.tolerance ?? 0.254) / 4, maxSkew / 2) : (o.tolerance ?? 0.254) / 4;
     const hsU = new Array(U).fill(0), hsD = new Array(U).fill(0), Ns = units.map(x => {
       if (x.ks.length !== 2) return 0;
       const sk = Math.abs(lenOf(x.ks[1]) - lenOf(x.ks[0]));
-      return sk > (o.tolerance ?? 0.254) / 4 ? Math.max(1, Math.round(sk / (2 * Math.max(x.w, 0.15)))) : 0;
+      return sk > skewTrigger ? Math.max(1, Math.round(sk / (2 * Math.max(x.w, 0.15)))) : 0;
     });
     const pitchS = x => 2 * (x.w + gapOf(x.ks[0], x.ks[x.ks.length - 1])), reserve = i => Ns[i] ? Ns[i] * pitchS(units[i]) + 0.2 : 0;
     const pitchOf = x => 2 * (x.ks.length === 2 ? 2 * x.d + x.w + gapOf(x.ks[0], x.ks[1]) : x.w + Math.max(x.w, gapOf(x.ks[0], x.ks[0])));
@@ -1310,7 +1703,7 @@ globalThis.WaffleBusRoute = (() => {
       const T = Math.max(o.target ?? 0, ...units.map(x => x.ks.reduce((a, k) => a + lens[k], 0) / x.ks.length));
       result = {lines, lens, bumps: units.flatMap((x, i) => x.ks.map(() => Nk[i])), A: units.flatMap((x, i) => x.ks.map(() => A[i])), s0, s1, order};
       const err = units.map(x => T - x.ks.reduce((a, k) => a + lens[k], 0) / x.ks.length);
-      if (err.every(e => Math.abs(e) <= (o.tolerance ?? 0.254) / 8) && units.every(x => x.ks.length < 2 || Math.abs(lens[x.ks[0]] - lens[x.ks[1]]) <= (o.tolerance ?? 0.254) / 4)) break;
+      if (err.every(e => Math.abs(e) <= (o.tolerance ?? 0.254) / 8) && units.every(x => x.ks.length < 2 || Math.abs(lens[x.ks[0]] - lens[x.ks[1]]) <= skewStop)) break;
       // A unit without bumps that falls short (the others' bands displaced the longest member past it) gets bumps too.
       units.forEach((x, i) => { if (!Nk[i] && err[i] > (o.tolerance ?? 0.254) / 4) Nk[i] = Math.max(1, Math.min(Nmax[i], Math.max(...Nk))); });
       units.forEach((x, i) => { if (Nk[i]) A[i] = Math.max(0, Math.min(o.maxAmplitude ?? 3, A[i] + err[i] / (2 * Nk[i]))); });
@@ -1325,23 +1718,25 @@ globalThis.WaffleBusRoute = (() => {
   function tuneGroup(board, defs, nets, o = {}) {
     const t0 = now(), R = RT(), C = R.core, Lm = globalThis.WaffleLength;
     const grp = groupTarget(board, defs, nets, o);
-    const before = measureNets(board, defs, nets);
+    const before = measureNets(board, defs, nets, {project: o.project, rules: o.rules});
     const longest = Math.max(...before.map(x => x.length));
     const rules = C.rulesFor(board, o.rules, o.project, defs);
     // Tuning zones, up to five rounds per scope: each round takes the best clean zone (smallest remaining spread) on the
     // bus as it now is, so a run too short for the whole correction is helped by the next one. Long runs are tried first,
     // then shorter ones (2 mm, then 1.2 mm) when no long run is left. A fly-by is tuned hop by hop (o.hops: the track ids
     // of each hop), so every load sees its members arrive matched.
-    const byMod = new Map(), zonesUsed = [], pairs = pairsOf(board, nets), notes = [];
-    let work = board;
+    const byMod = new Map(), zonesUsed = [], pairs = pairsOf(board, nets, {project: o.project, rules: o.rules}), notes = [];
+    let work = board, workProject = o.project;
     const hopSets = Array.isArray(o.hops) && o.hops.length > 1 ? o.hops.map(ids => new Set(ids)) : null;
     const scopes = hopSets ? hopSets.map((set, h) => ({h, keep: t => set.has(t.id), measure: b => nets.map(n => ({net: n, length: b.items.filter(t => t.kind === "track" && t.net === n && set.has(t.id)).reduce((a, t) => a + plen(t.points), 0)}))}))
-      : [{h: null, keep: null, measure: b => measureNets(b, defs, nets)}];
+      : [{h: null, keep: null, measure: (b, proj) => measureNets(b, defs, nets, {project: proj ?? o.project, rules: o.rules})}];
     const hopReport = [];
     for (const sc of scopes) {
       for (let round = 0; round < 5; round++) {
-        const cur = sc.measure(work), top = Math.max(sc.h == null ? grp.target ?? 0 : o.hopTargets?.[sc.h] ?? 0, ...cur.map(x => x.length));
+        const cur = sc.measure(work, workProject), top = Math.max(sc.h == null ? grp.target ?? 0 : o.hopTargets?.[sc.h] ?? 0, ...cur.map(x => x.length));
         if (!cur.some(x => top - x.length > grp.tolerance / 2)) break;
+        const W = R.world(work, defs, {project: workProject, rules: o.rules});
+        const workById = new Map(work.items.map(i => [i.id, i]));
         let best = null, longestRun = 0;
         for (const minLen of [4, 2, 1.2]) {
           const zs = zones(work, nets, minLen, sc.keep).slice(0, 6);
@@ -1349,7 +1744,8 @@ globalThis.WaffleBusRoute = (() => {
           const tries = zs.flatMap(z => [3, 1, 0].flatMap(apref => ["low", "high", "centre"].map(a => [z, a, apref])));
           for (const [z, anchor, apref] of tries) {
             if (now() - t0 > (o.budgetMs ?? 4000)) break;
-            const g = zoneGeometry(z, cur, rules, nets, {tolerance: grp.tolerance, target: sc.h == null ? grp.target : o.hopTargets?.[sc.h], anchor, apref, pairs});
+            const g = zoneGeometry(z, cur, rules, nets, {tolerance: grp.tolerance, target: sc.h == null ? grp.target : o.hopTargets?.[sc.h],
+              pairTolerance: grp.withinPair ? grp.pairTolerance : o.pairTolerance, maxSkew: o.maxSkew, anchor, apref, pairs});
             if (!g) continue;
             const spread = Math.max(...g.lens) - Math.min(...g.lens);
             if (best && spread >= best.spread - 1e-6) continue;
@@ -1358,21 +1754,41 @@ globalThis.WaffleBusRoute = (() => {
               const mid = forward ? g.lines[sg.k] : g.lines[sg.k].slice().reverse();
               return {id: t.id, points: C.simplify([...t.points.slice(0, sg.i), ...mid, ...t.points.slice(sg.i)]).map(q => [r6(q[0]), r6(q[1])])};
             });
-            // Exact clearance of every rebuilt member against the board with the rebuilt bus.
-            const copy = {...work, items: work.items.map(i => i.kind === "track" ? {...i} : i)}, byId = new Map(copy.items.map(i => [i.id, i]));
-            for (const m of mods) byId.get(m.id).points = m.points;
-            const W = R.world(copy, defs);
-            if (!mods.every(m => R.check(W, rules, byId.get(m.id)).ok)) continue;
-            best = {spread, mods, copy, zone: {layer: z.layer, hop: sc.h, from: r6(g.s0), to: r6(g.s1), bumps: g.bumps, amplitudes: g.A.map(r6)}};
+            // Exact clearance of every rebuilt member against the board with the rebuilt bus (reusing W.scene).
+            let ok = true;
+            try {
+              W.scene.reset();
+              const checkLines = [];
+              for (const m of mods) {
+                const t = workById.get(m.id), ow = W.ownerById.get(m.id);
+                if (!t || ow == null) { ok = false; break; }
+                W.scene.set(ow, {kind: "track", points: m.points, width: t.width, layer: t.layer, net: W.owners[ow].net});
+                checkLines.push({points: m.points, width: t.width, layer: t.layer, net: t.net, selfOwner: ow});
+              }
+              if (ok) for (const cl of checkLines) if (!R.check(W, rules, cl).ok) { ok = false; break; }
+            } finally {
+              W.scene.reset();
+            }
+            if (!ok) continue;
+            best = {spread, mods, zone: {layer: z.layer, hop: sc.h, from: r6(g.s0), to: r6(g.s1), bumps: g.bumps, amplitudes: g.A.map(r6)}};
             if (spread <= grp.tolerance / 4) break;
           }
           if (best) break;
         }
         if (!best) { notes.push((sc.h != null ? "hop " + (sc.h + 1) + ": " : "") + (longestRun ? "no clean tuning zone (longest parallel run " + longestRun.toFixed(1) + " mm)" : "no straight parallel run of 1.2 mm or more")); break; }
+        const sh = C.shadowBoard(work, work.items.map(i => i.kind === "track" ? {...i} : i), workProject);
+        const byId = new Map(sh.board.items.map(i => [i.id, i]));
+        for (const m of best.mods) byId.get(m.id).points = m.points;
         for (const m of best.mods) byMod.set(m.id, m);
-        zonesUsed.push(best.zone); work = best.copy;
+        zonesUsed.push(best.zone); work = sh.board; workProject = sh.project;
       }
-      if (sc.h != null) { const m = sc.measure(work), top = Math.max(...m.map(x => x.length)); hopReport.push({hop: sc.h + 1, lengths: m.map(x => r6(x.length)), spread: r6(top - Math.min(...m.map(x => x.length)))}); }
+      if (sc.h != null) {
+        const m = sc.measure(work, workProject);
+        const exp = finite(o.hopTargets?.[sc.h]) ? o.hopTargets[sc.h] : null;
+        const spread = Math.max(...m.map(x => x.length)) - Math.min(...m.map(x => x.length));
+        const maxErr = exp != null ? Math.max(...m.map(x => Math.abs(x.length - exp))) : spread;
+        hopReport.push({hop: sc.h + 1, ...(exp != null ? {target: r6(exp)} : {}), lengths: m.map(x => r6(x.length)), spread: r6(spread), maxError: r6(maxErr), ok: maxErr <= grp.tolerance + 1e-6});
+      }
     }
     let modify = [...byMod.values()];
     const zoneUsed = zonesUsed[0] ? {...zonesUsed[0], zones: zonesUsed} : null;
@@ -1380,27 +1796,30 @@ globalThis.WaffleBusRoute = (() => {
     let fixed = [], failed = [];
     const shadowItems = board.items.map(i => i.kind === "track" ? {...i} : i), sById = new Map(shadowItems.map(i => [i.id, i]));
     for (const m of modify) sById.get(m.id).points = m.points;
-    const shadow0 = {...board, items: shadowItems};
-    const mid = measureNets(shadow0, defs, nets);
+    const sh0 = C.shadowBoard(board, shadowItems, o.project);
+    const shadow0 = sh0.board;
+    const mid = measureNets(shadow0, defs, nets, {project: sh0.project, rules: o.rules});
     const target = grp.target != null ? Math.max(grp.target, ...mid.map(x => x.length)) : Math.max(...mid.map(x => x.length));
     if (!hopSets && Lm?.autoTune && mid.some(x => target - x.length > grp.tolerance / 2)) {
       const name = "__bus__" + nets.length;
       const store = board.lengthTuning && typeof board.lengthTuning === "object" ? board.lengthTuning : {version: 1, groups: [], targets: {}};
-      const shadow = {...shadow0, lengthTuning: {...store, groups: [...(store.groups || []).filter(g => g.name !== name), {name, members: nets.slice(), tolerance: grp.tolerance, target}], targets: {...(store.targets || {}), ["group:" + name]: target}}};
-      const r = Lm.autoTune(shadow, defs, {keys: ["group:" + name], tolerance: Math.min(grp.tolerance / 4, 0.02), style: o.style, gap: o.gap});
+      const lt = {...store, groups: [...(store.groups || []).filter(g => g.name !== name), {name, members: nets.slice(), tolerance: grp.tolerance, target}], targets: {...(store.targets || {}), ["group:" + name]: target}};
+      const sh1 = C.shadowBoard(shadow0, shadow0.items, sh0.project, {lengthTuning: lt});
+      const r = Lm.autoTune(sh1.board, defs, {keys: ["group:" + name], tolerance: Math.min(grp.tolerance / 4, 0.02), style: o.style, gap: o.gap, project: sh1.project, rules: o.rules});
       fixed = r.fixed; failed = r.failed;
       const byMod = new Map(modify.map(m => [m.id, m]));
       for (const m of r.plan.modify) byMod.set(m.id, {id: m.id, points: m.set.points.map(q => [r6(q[0]), r6(q[1])])});
       modify = [...byMod.values()];
     }
-    const copy = {...board, items: board.items.map(i => i.kind === "track" ? {...i} : i)}, byId = new Map(copy.items.map(i => [i.id, i]));
+    const afterItems = board.items.map(i => i.kind === "track" ? {...i} : i), byId = new Map(afterItems.map(i => [i.id, i]));
     for (const m of modify) { const t = byId.get(m.id); if (t) t.points = m.points; }
-    const after = measureNets(copy, defs, nets);
+    const shAfter = C.shadowBoard(board, afterItems, o.project);
+    const after = measureNets(shAfter.board, defs, nets, {project: shAfter.project, rules: o.rules});
     const tgt = grp.target != null ? Math.max(grp.target, ...after.map(x => x.length)) : Math.max(...after.map(x => x.length));
-    const within = hopSets ? hopReport.every(h => h.spread <= grp.tolerance + 1e-6) : after.every(x => !x.unrouted && Math.abs(x.length - tgt) <= grp.tolerance + 1e-6);
+    const within = hopSets ? hopReport.every(h => h.ok) : after.every(x => !x.unrouted && Math.abs(x.length - tgt) <= grp.tolerance + 1e-6);
     // A plain-language report: how many are in tolerance, who is short by how much, and why.
     const shortOnes = hopSets ? [] : after.filter(x => tgt - x.length > grp.tolerance + 1e-6).map(x => x.net + " " + (tgt - x.length).toFixed(2) + " mm short");
-    const inTol = hopSets ? hopReport.filter(h => h.spread <= grp.tolerance + 1e-6).length : after.length - shortOnes.length;
+    const inTol = hopSets ? hopReport.filter(h => h.ok).length : after.length - shortOnes.length;
     const report = hopSets ? inTol + " of " + hopReport.length + " hops matched within ±" + grp.tolerance + " mm" + (notes.length ? " · " + notes.join("; ") : "")
       : inTol + " of " + after.length + " within ±" + grp.tolerance + " mm of " + tgt.toFixed(3) + " mm" + (shortOnes.length ? " · " + shortOnes.join(", ") : "") + (notes.length && shortOnes.length ? " · " + notes.join("; ") + ": lengthen a straight run or give the bus room" : "");
     return {ok: within, target: r6(tgt), tolerance: grp.tolerance, group: grp.name, before, after, hops: hopSets ? hopReport : null, zone: zoneUsed, report, plan: {add: [], remove: [], modify}, fixed, failed, ms: Math.round(now() - t0)};
@@ -1415,55 +1834,117 @@ globalThis.WaffleBusRoute = (() => {
     let members = o.members;
     if (!members) {
       const near = o.from || wps[0] || fail("Give from (a point near the bus start) or waypoints.");
-      members = membersNear(board, defs, nets, near);
+      members = membersNear(board, defs, nets, near, {layer: o.layer, project: o.project});
       if (members.length !== nets.length) fail("Some nets have no copper to start from: " + nets.filter(n => !members.some(m => m.net === n)).join(", ") + ".");
     }
+    if (o.viaPattern != null && !PATTERNS.includes(o.viaPattern)) fail("Unknown via pattern " + o.viaPattern + " (use inline or staggered).");
     const s = begin(board, defs, {...o, members});
-    const changes = new Map((o.layers || []).map(c => [c.after, c])), visits = new Map((o.visits || []).map(v => [v.after, v]));
+    if (o.neck) s.toggleNeck();
     const log = [];
-    for (let i = 0; i < wps.length; i++) {
-      const r = s.move(wps[i]);
-      if (r.status === "violation") fail("The bus is blocked at its start: a member would violate clearance.");
-      s.click();
-      log.push({waypoint: i, status: r.status, end: r.end.map(r6)});
-      const c = changes.get(i);
-      if (c) {
-        if (c.pattern) while (s.state.pattern !== c.pattern) s.cycleViaPattern(1);
-        const v = s.switchLayer(c.layer);
-        if (!v.ok) fail("Layer change after waypoint " + (i + 1) + ": " + v.message);
-        log.push({waypoint: i, layer: c.layer, vias: v.vias, pattern: v.pattern});
-      }
-      if (o.neckAt?.includes?.(i)) s.toggleNeck();
-      // Fly-by: reach a load here (Ctrl+click) and carry on from its pads.
-      const vi = visits.get(i);
-      if (vi) { const r2 = s.complete(vi.to, {swap: false}); if (!r2.ok) fail("Load after waypoint " + (i + 1) + ": " + r2.message); log.push({waypoint: i, visited: r2.visited || null, next: r2.next || null}); }
-    }
     let finished = null;
-    if (o.finish) {
-      const to = Array.isArray(o.finish) ? o.finish : o.finish.to || o.to;
-      finished = s.complete(to, {swap: o.swap !== false});
-      if (!finished.ok) fail(finished.message);
+    const doLayer = (c, wpIdx) => {
+      if (c.pattern != null) {
+        if (!PATTERNS.includes(c.pattern)) fail("Unknown via pattern " + c.pattern + " (use inline or staggered).");
+        s.setPattern(c.pattern);
+      }
+      const v = s.switchLayer(c.layer, c.via);
+      if (!v.ok) fail("Layer change" + (wpIdx >= 0 ? " after waypoint " + (wpIdx + 1) : "") + ": " + v.message);
+      log.push({waypoint: wpIdx, layer: c.layer, vias: v.vias, pattern: v.pattern});
+    };
+    if (Array.isArray(o.events)) {
+      let wpIdx = -1;
+      for (const ev of o.events) {
+        if (ev.kind === "click") {
+          wpIdx++;
+          const r = s.move(ev.at);
+          if (r.status === "violation") fail("The bus is blocked at its start: a member would violate clearance.");
+          const ck = s.click();
+          if (!ck.anchored) fail("Waypoint " + (wpIdx + 1) + " could not anchor (" + r.status + ").");
+          log.push({waypoint: wpIdx, status: r.status, end: r.end.map(r6)});
+        } else if (ev.kind === "layer") {
+          doLayer(ev, wpIdx);
+        } else if (ev.kind === "neck") {
+          s.toggleNeck();
+          log.push({waypoint: wpIdx, neck: s.state.neck});
+        } else if (ev.kind === "visit") {
+          const isFinal = !!ev.finish;
+          const r2 = s.complete(ev.to, {swap: isFinal ? o.swap !== false : false});
+          if (!r2.ok) fail(isFinal ? r2.message : "Load" + (wpIdx >= 0 ? " after waypoint " + (wpIdx + 1) : "") + ": " + r2.message);
+          if (isFinal) finished = r2;
+          log.push({waypoint: wpIdx, visited: r2.visited || null, next: r2.next || null});
+        }
+      }
+    } else {
+      const changes = new Map(), visits = new Map();
+      for (const c of o.layers || []) { const a = changes.get(c.after) || []; a.push(c); changes.set(c.after, a); }
+      for (const v of o.visits || []) { const a = visits.get(v.after) || []; a.push(v); visits.set(v.after, a); }
+      if (o.neckAt?.includes?.(-1) && !o.neck) s.toggleNeck();
+      for (let i = 0; i < wps.length; i++) {
+        const r = s.move(wps[i]);
+        if (r.status === "violation") fail("The bus is blocked at its start: a member would violate clearance.");
+        const ck = s.click();
+        if (!ck.anchored) fail("Waypoint " + (i + 1) + " could not anchor (" + r.status + ").");
+        log.push({waypoint: i, status: r.status, end: r.end.map(r6)});
+        for (const c of changes.get(i) || []) doLayer(c, i);
+        if (o.neckAt?.includes?.(i)) s.toggleNeck();
+        // Fly-by: reach a load here (Ctrl+click) and carry on from its pads.
+        for (const vi of visits.get(i) || []) {
+          const r2 = s.complete(vi.to, {swap: false});
+          if (!r2.ok) fail("Load after waypoint " + (i + 1) + ": " + r2.message);
+          log.push({waypoint: i, visited: r2.visited || null, next: r2.next || null});
+        }
+      }
+      if (o.finish) {
+        const to = Array.isArray(o.finish) ? o.finish : o.finish.to || o.to;
+        finished = s.complete(to, {swap: o.swap !== false});
+        if (!finished.ok) fail(finished.message);
+      }
     }
     const last = s.readout();
     const plan = s.commit({makeId: o.makeId});
     let tune = null;
     if (o.tune) {
-      const copy = JSON.parse(JSON.stringify(board));
+      const sh = RT().core.shadowBoard(board, JSON.parse(JSON.stringify(board.items)), o.project);
+      const copy = sh.board;
       if (plan.swaps?.length) applySwapsToBoard(copy, plan.swaps);
       RT().apply(copy, plan);
       globalThis.WaffleLength?.invalidate?.(copy);
-      tune = tuneGroup(copy, defs, plan.nets, {...o, hops: plan.hops});
+      tune = tuneGroup(copy, defs, plan.nets, {...o, project: sh.project, hops: plan.hops});
       const byId = new Map(plan.add.map(i => [i.id, i]));
       for (const m of tune.plan.modify) { const t = byId.get(m.id); if (t) t.points = m.points; else plan.modify.push(m); }
     }
     const members2 = (tune ? tune.after : last).map(x => ({net: x.net, length: x.length, delta: x.delta ?? null, band: x.band ?? null}));
     return {ok: !!(finished?.ok ?? true) && (!tune || tune.ok), plan: {add: plan.add, remove: plan.remove, modify: plan.modify}, swaps: plan.swaps, nets: plan.nets, done: plan.done, hops: plan.hops, loads: plan.loads,
-      members: members2, steps: log, tune: tune && {ok: tune.ok, target: tune.target, tolerance: tune.tolerance, before: tune.before, after: tune.after, hops: tune.hops, report: tune.report, failed: tune.failed},
+      members: members2, steps: log, tune: tune && {ok: tune.ok, target: tune.target, tolerance: tune.tolerance, group: tune.group, before: tune.before, after: tune.after, hops: tune.hops, report: tune.report, failed: tune.failed},
       vias: plan.add.filter(i => i.kind === "via").length, tracks: plan.add.filter(i => i.kind === "track").length, ms: Math.round(now() - t0)};
   }
 
   // ---------------------------------------------------------------- editor
-  let host = null, lastNets = null, tunePreview = null, offRenderer = null, hintShown = false;
+  let host = null, lastNets = null, tunePreview = null, tuneBanner = null, tuneDoc = null, offTuneKey = null, offRenderer = null, hintShown = false;
+  function uiBtn(text, onClick, opts = {}) {
+    if (globalThis.WaffleUI?.nativeButton) {
+      return globalThis.WaffleUI.nativeButton(text, onClick, opts.cls, opts.title, {
+        variant: opts.variant, size: opts.size, disabled: opts.disabled
+      });
+    }
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = opts.cls ? "ui-button " + opts.cls : "ui-button";
+    if (opts.variant) b.dataset.variant = opts.variant;
+    if (opts.size) b.dataset.size = opts.size;
+    if (text != null) b.textContent = text;
+    if (opts.title) b.title = opts.title;
+    if (opts.disabled) b.disabled = true;
+    if (onClick) b.onclick = onClick;
+    return b;
+  }
+  function clearTunePreview() {
+    if (tuneBanner) { tuneBanner.remove(); tuneBanner = null; }
+    if (offTuneKey && typeof window !== "undefined") { window.removeEventListener("keydown", offTuneKey, true); offTuneKey = null; }
+    const had = !!tunePreview;
+    tunePreview = null; tuneDoc = null;
+    if (had) host?.redraw?.();
+  }
   const HINT_KEY = "atrium.busRoute.hint";
   function busShortcut(action) {
     const K = globalThis.WaffleKeymap, id = "bus:" + action;
@@ -1484,7 +1965,7 @@ globalThis.WaffleBusRoute = (() => {
       if (key) box.append(" · ", hint(key), label);
     }
     box.append(" · Ctrl+click reaches the next load or finishes · ", hint("Escape"), " ends.");
-    const x = document.createElement("button"); x.type = "button"; x.className = "ui-button"; x.dataset.size = "sm"; x.textContent = "Got it"; x.onclick = e => { e.stopPropagation(); box.remove(); };
+    const x = uiBtn("Got it", e => { e.stopPropagation(); box.remove(); }, {size: "sm"});
     box.append(x); anchor.after(box);
     setTimeout(() => box.remove(), 20000);
   }
@@ -1534,18 +2015,24 @@ globalThis.WaffleBusRoute = (() => {
       // The head in CSS pixels from the current world transform, then a panel above and right of it, kept on the canvas.
       const m = ctx.getTransform(), dpr = env.dpr || 1, sx = (m.a * head[0] + m.c * head[1] + m.e) / dpr, sy = (m.b * head[0] + m.d * head[1] + m.f) / dpr;
       ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const lineH = 14, w = 214, h = 18 + lineH * rows.length, cw = ctx.canvas.width / dpr, ch = ctx.canvas.height / dpr;
+      const header = (r.bus.group ? r.bus.group + " · " : "") + "±" + r.bus.tolerance.toFixed(3) + (r.bus.target != null ? " → " + r.bus.target.toFixed(2) : "") + (r.bus.loads?.length ? " · hop " + r.bus.hop + (r.bus.next ? " → " + r.bus.next : "") : "");
+      ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+      const headerW = ctx.measureText ? Math.ceil(ctx.measureText(header).width) + 12 : 214;
+      const lineH = 14, w = Math.max(214, headerW), h = 18 + lineH * rows.length, cw = ctx.canvas.width / dpr, ch = ctx.canvas.height / dpr;
       let x = sx + 28, y = sy - h - 28;
       if (x + w > cw - 4) x = sx - w - 28;
-      if (y < 4) y = Math.min(ch - h - 4, sy + 28);
+      x = Math.max(4, Math.min(x, Math.max(4, cw - w - 4)));
+      if (y < 4) y = sy + 28;
+      y = Math.max(4, Math.min(y, Math.max(4, ch - h - 4)));
       ctx.globalAlpha = .92; ctx.fillStyle = T.panel; ctx.fillRect(x, y, w, h);
-      ctx.globalAlpha = 1; ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace"; ctx.textBaseline = "top"; ctx.textAlign = "left";
-      ctx.fillStyle = T.ink; ctx.fillText((r.bus.group ? r.bus.group + " · " : "") + "±" + r.bus.tolerance.toFixed(3) + (r.bus.target != null ? " → " + r.bus.target.toFixed(2) : "") + (r.bus.loads?.length ? " · hop " + r.bus.hop + (r.bus.next ? " → " + r.bus.next : "") : ""), x + 6, y + 3);
+      ctx.globalAlpha = 1; ctx.textBaseline = "top"; ctx.textAlign = "left";
+      ctx.fillStyle = T.ink; ctx.fillText(header, x + 6, y + 3);
       rows.forEach((m, i) => {
         const yy = y + 16 + i * lineH;
         swatch(ctx, m.band, x + 6, yy, T);
         ctx.fillStyle = T.ink;
-        ctx.fillText((m.net.length > 9 ? m.net.slice(0, 9) : m.net).padEnd(9) + " " + m.length.toFixed(2).padStart(7) + " " + (m.delta >= 0 ? "+" : "") + m.delta.toFixed(2).padStart(5) + " " + (m.delay / 1).toFixed(0).padStart(4) + "ps", x + 16, yy);
+        const deltaStr = ((m.delta >= 0 ? "+" : "") + m.delta.toFixed(2)).padStart(6);
+        ctx.fillText((m.net.length > 9 ? m.net.slice(0, 9) : m.net).padEnd(9) + " " + m.length.toFixed(2).padStart(7) + " " + deltaStr + " " + (m.delay / 1).toFixed(0).padStart(4) + "ps", x + 16, yy);
       });
       ctx.restore();
     };
@@ -1553,6 +2040,7 @@ globalThis.WaffleBusRoute = (() => {
   function ensureRenderer() {
     if (offRenderer || !host?.addRenderer) return;
     offRenderer = host.addRenderer((d, info) => {
+      if (info?.active && tunePreview && tuneDoc && d !== tuneDoc) clearTunePreview();
       // Each frame: keep the Properties panel's Bus section in step with the live session (cheap when unchanged).
       if (info?.active && (current || panelShown)) { try { panelSync(); } catch { /* the panel is optional */ } }
       return info?.active && d?.kind === "pcb" && (tunePreview || host.liveRoute?.()?.preview?.bus) ? {overlay: overlay()} : null;
@@ -1564,6 +2052,7 @@ globalThis.WaffleBusRoute = (() => {
   let current = null;
   const copperActive = () => { const l = host.activeLayer?.(); return !globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0 ? l : undefined; };
   function startSession(d, members, o = {}) {
+    clearTunePreview();
     const defs = host.defs();
     const s = begin(d, defs, {members, layer: copperActive() || o.layer || members.find(m => m.layer)?.layer, project: host.project(), revision: host.revision?.(), ...o.opts});
     lastNets = members.map(m => m.net);
@@ -1644,21 +2133,22 @@ globalThis.WaffleBusRoute = (() => {
     withKey(neck, "Neck down", neckKey);
     const pat = document.createElement("select");
     for (const pp of PATTERNS) { const op = document.createElement("option"); op.value = pp; op.textContent = PATTERN_NAMES[pp]; op.selected = pp === b.pattern; pat.append(op); }
-    pat.onchange = () => { s.setPattern(pat.value); host.info(PATTERN_NAMES[pat.value] + " for the next layer change"); };
+    pat.onchange = () => { s.setPattern(pat.value); s.refresh(); host.redraw?.(); panelSync(true); host.info(PATTERN_NAMES[pat.value] + " for the next layer change"); };
     withKey(field("Via array", pat), "Via array", busShortcut("via-pattern"));
     if (b.flyBy) C.appendPropertyRow(sec, "Fly-by", "hop " + b.hop + (b.next ? " → " + b.next : " (last)") + " · stub 0 mm");
     const ol = document.createElement("ol"); ol.className = "bus-route-order ui-dialog-body";
-    const order = b.order.slice(), can = s.canReorder();
+    const order = b.order.slice(), can = s.canReorder(), ordPairs = pairsOf(host.doc?.(), order, {project: host.project?.()});
     order.forEach((n, i) => {
       const li = document.createElement("li"); li.append(document.createTextNode(n));
       for (const [txt, d] of [["↑", -1], ["↓", 1]]) {
-        const bt = document.createElement("button"); bt.type = "button"; bt.textContent = txt; bt.disabled = !can || !order[i + d];
-        bt.onclick = () => { const o2 = order.slice(); [o2[i], o2[i + d]] = [o2[i + d], o2[i]]; s.setOrder(o2); s.refresh(); host.redraw?.(); panelSync(true); };
+        const nextOrder = moveInOrder(order, i, d, ordPairs);
+        const bt = uiBtn(txt, () => { if (!nextOrder) return; s.setOrder(nextOrder); s.refresh(); host.redraw?.(); panelSync(true); },
+          {size: "sm", title: d < 0 ? "Move up" : "Move down", disabled: !can || !nextOrder});
         li.append(bt);
       }
       ol.append(li);
     });
-    const rev = document.createElement("button"); rev.type = "button"; rev.textContent = "Reverse order"; rev.disabled = !can; rev.onclick = () => busKey("reverse");
+    const rev = uiBtn("Reverse order", () => busKey("reverse"), {size: "sm", disabled: !can});
     const reverseKey = busShortcut("reverse");
     if (reverseKey) {
       const badge = WaffleShortcut.render(reverseKey, {variant:"inline"}); badge.setAttribute("aria-hidden", "true");
@@ -1676,36 +2166,73 @@ globalThis.WaffleBusRoute = (() => {
     const list = routes.get(d) || []; routes.set(d, list);
     list.push({...rec, ids: plan.add.map(i => i.id), hops: plan.hops, name: rec.nets.length + " nets (" + rec.nets[0] + "…)", sig: null});
   }
+  function updateRecord(d, rec, add, hops) {
+    if (!rec) return null;
+    rec.ids = (add || []).map(i => i.id);
+    if (hops !== undefined) rec.hops = hops;
+    rec.sig = null;
+    return rec;
+  }
   function recordOf(d, id) { return (routes.get(d) || []).find(r => r.ids.includes(id)) || null; }
   function owns(id) { const d = host?.doc?.(); return !!(d && id && recordOf(d, id)); }
-  function padNow(m, ends) {
+  function padNow(d, defs, m) {
     if (!m.part) return m.at;
-    const e = ends?.find(x => x.part === m.part && String(x.pad) === String(m.pad));
+    const part = d.items.find(i => i.id === m.part);
+    if (part) {
+      const def = defs?.get ? defs.get(part.def) : defs?.[part.def];
+      const pad = (def?.footprint?.pads || []).find(p => String(p.number) === String(m.pad) && !p.holeOnly);
+      if (pad) return WafflePCBAppearance.padCenter(pad, part);
+    }
+    const e = endpoints(d, defs, m.net).find(x => x.part === m.part && String(x.pad) === String(m.pad));
     return e ? e.at : m.at;
   }
-  // Where the bus's pads are now: its start pads and every pad of its nets on the loads it reached.
-  function padSig(rec, ends) {
-    const parts = new Set([...rec.members.map(m => m.part), ...rec.loadParts || []].filter(Boolean)), out = [];
-    for (const m of rec.members) {
-      const lane = ends.get(m.net) || [];
-      out.push(padNow(m, lane).map(v => v.toFixed(3)).join(","));
-      for (const e of lane) if (e.part && parts.has(e.part) && e.part !== m.part) out.push(e.at.map(v => v.toFixed(3)).join(","));
+  function partCenter(d, defs, partId, nets) {
+    if (!partId) return null;
+    const part = d.items.find(i => i.id === partId);
+    if (!part) return null;
+    const def = defs?.get ? defs.get(part.def) : defs?.[part.def];
+    const pads = def?.footprint?.pads || [], pinNets = part.pinNets || {}, netSet = new Set(nets), seen = new Set(), pts = [];
+    for (const pad of pads) {
+      if (pad.holeOnly) continue;
+      const n = pinNets[String(pad.number)];
+      if (!n || !netSet.has(n) || seen.has(n)) continue;
+      seen.add(n);
+      pts.push(WafflePCBAppearance.padCenter(pad, part));
     }
+    if (pts.length) return [pts.reduce((s, q) => s + q[0], 0) / pts.length, pts.reduce((s, q) => s + q[1], 0) / pts.length];
+    return finite(part.x) && finite(part.y) ? [part.x, part.y] : null;
+  }
+  // Fast signature of the bus's tracked parts (transform + pinNets for the bus nets) and fixed non-part starts.
+  function padSig(d, rec, partMap) {
+    const parts = [...new Set([...rec.members.map(m => m.part), ...(rec.loadParts || [])].filter(Boolean))].sort();
+    const netSet = new Set(rec.nets), out = [];
+    const getPart = id => partMap ? partMap.get(id) : d.items.find(i => i.kind === "part" && i.id === id);
+    for (const id of parts) {
+      const p = getPart(id);
+      if (!p) { out.push(id + ":missing"); continue; }
+      const pins = Object.entries(p.pinNets || {}).filter(([, n]) => netSet.has(n)).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(([k, n]) => k + "=" + n).join(",");
+      out.push(id + ":" + (p.x ?? 0).toFixed(3) + "," + (p.y ?? 0).toFixed(3) + "," + (p.angle || 0) + "," + (p.mirror ? 1 : 0) + "," + (p.layer || "") + ":" + pins);
+    }
+    for (const m of rec.members) if (!m.part) out.push(m.net + ":" + m.at.map(v => v.toFixed(3)).join(","));
     return out.join(";");
   }
-  function reroutePlan(d, defs, rec) {
-    const members = rec.members.map(m => ({...m, at: padNow(m, m.part ? endpoints(d, defs, m.net) : null)}));
-    const wps = [], layers = [], visits = [], neckAt = [];
-    let finish = null;
-    const visitSteps = rec.clicks.filter(c => c.kind === "visit");
-    for (const c of rec.clicks) {
-      if (c.kind === "click") wps.push(c.at);
-      else if (c.kind === "layer") layers.push({after: wps.length - 1, layer: c.layer, pattern: c.pattern});
-      else if (c.kind === "neck") neckAt.push(wps.length - 1);
-      else if (c.kind === "visit") { if (c === visitSteps[visitSteps.length - 1] && rec.finished) finish = {to: c.to}; else visits.push({after: wps.length - 1, to: c.to}); }
-    }
-    const without = {...d, items: d.items.filter(i => !rec.ids.includes(i.id))};
-    const r = route(without, defs, {members, layer: rec.layer, mode: rec.mode, corner: rec.corner, width: rec.width ?? undefined, gap: rec.gap ?? undefined, waypoints: wps, layers, visits, neckAt, finish, swap: false, project: host?.project?.()});
+  function reroutePlan(d, defs, rec, opts = {}) {
+    const members = rec.members.map(m => ({...m, at: padNow(d, defs, m)}));
+    const sh = RT().core.shadowBoard(d, d.items.filter(i => !rec.ids.includes(i.id)), opts?.project ?? host?.project?.());
+    const without = sh.board;
+    const visitSteps = (rec.clicks || []).filter(c => c.kind === "visit"), lastVisit = visitSteps[visitSteps.length - 1];
+    const events = (rec.clicks || []).map(c => {
+      if (c.kind === "visit") {
+        const to = partCenter(without, defs, c.partId, rec.nets) || c.to;
+        return {kind: "visit", to, finish: c === lastVisit && !!rec.finished};
+      }
+      return {...c};
+    });
+    const r = route(without, defs, {members, layer: rec.layer, mode: rec.mode, corner: rec.corner,
+      ...(typeof rec.bend === "boolean" ? {bend: rec.bend} : {}), ...(finite(rec.arcRadius) ? {arcRadius: rec.arcRadius} : {}),
+      width: rec.width ?? undefined, gap: rec.gap ?? undefined, ...(rec.via ? {viaStyle: rec.via} : {}),
+      ...(rec.viaPattern ? {viaPattern: rec.viaPattern} : {}), ...(rec.order ? {order: rec.order} : {}),
+      neck: !!rec.neck, events, swap: false, project: sh.project});
     return {r, remove: rec.ids.filter(id => d.items.some(i => i.id === id))};
   }
   function reroute(id) {
@@ -1716,8 +2243,8 @@ globalThis.WaffleBusRoute = (() => {
     try { out = reroutePlan(d, host.defs(), rec); } catch (e) { host.info("Re-route bus: " + e.message + " The bus is unchanged."); return; }
     const plan = {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify};
     host.edit(() => RT().apply(d, plan)); RT().invalidate?.(d);
-    rec.ids = plan.add.map(i => i.id); rec.hops = out.r.hops;
-    rec.sig = padSig(rec, laneInventory(d, host.defs(), rec.nets, {project: host.project?.()}).ends);
+    updateRecord(d, rec, plan.add, out.r.hops);
+    rec.sig = padSig(d, rec);
     host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + (out.r.done ? "." : " (unfinished, as before).") + " Tune Bus Group matches the lengths again.");
   }
   // After an edit, a bus whose pads moved offers Re-route Bus in the status bar (and on its tracks' right-click menu).
@@ -1726,23 +2253,36 @@ globalThis.WaffleBusRoute = (() => {
     const d = host?.doc?.(), list = d && routes.get(d);
     if (!list?.length || typeof document === "undefined") return;
     const project = host.project?.();
-    const byId = globalThis.WaffleUndoStore?.documentItems?.(d, project)?.byId ?? new Set(d.items.map(i => i.id));
-    // An undone route can be restored with Redo. Keep its record and check it on later edits.
-    const present = list.filter(rec => rec.ids.some(id => byId.has(id)));
-    if (!present.length) return;
-    const nets = [...new Set(present.flatMap(rec => rec.nets))];
-    const {ends} = laneInventory(d, host.defs?.(), nets, {project});
-    for (const rec of present) {
-      const sig = padSig(rec, ends);
+    const undoById = globalThis.WaffleUndoStore?.documentItems?.(d, project)?.byId;
+    let liveIds = null, partMap = null;
+    if (undoById) {
+      partMap = {get: id => { const it = undoById.get(id); return it?.kind === "part" ? it : undefined; }};
+    } else {
+      const wantIds = new Set(), wantParts = new Set();
+      for (const rec of list) {
+        for (const id of rec.ids) wantIds.add(id);
+        for (const m of rec.members) if (m.part) wantParts.add(m.part);
+        for (const id of rec.loadParts || []) if (id) wantParts.add(id);
+      }
+      liveIds = new Set(); partMap = new Map();
+      for (const it of d.items) {
+        if (wantIds.has(it.id)) liveIds.add(it.id);
+        if (it.kind === "part" && wantParts.has(it.id)) partMap.set(it.id, it);
+      }
+    }
+    for (const rec of list) {
+      if (!rec.ids.some(id => undoById ? undoById.has(id) : liveIds.has(id))) continue;
+      const sig = padSig(d, rec, partMap);
       // The first look after the commit (whose pin swaps change pad nets) sets the reference.
       if (rec.sig == null) { rec.sig = sig; continue; }
-      if (sig === rec.sig || offered === sig) continue;
-      offered = sig;
+      const offerKey = rec.name + "|" + sig;
+      if (sig === rec.sig || offered === offerKey) continue;
+      offered = offerKey;
       const anchor = document.getElementById("status"); if (!anchor) return;
       const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
-      const b = (t, fn, cls) => { const x = document.createElement("button"); x.type = "button"; x.textContent = t; x.className = "ui-button"; x.dataset.size = "sm"; if (cls) { x.classList.add(cls); x.dataset.variant = "primary"; } x.onclick = e => { e.stopPropagation(); box.remove(); fn(); }; return x; };
-      box.append(document.createTextNode("Parts of bus " + rec.name + " moved. "), b("Re-route bus", () => reroute(rec.ids[0]), "is-primary"), b("Keep", () => { rec.sig = sig; }));
-      anchor.after(box); setTimeout(() => box.remove(), 30000);
+      const b = (t, fn, variant) => uiBtn(t, e => { e.stopPropagation(); box.remove(); fn(); }, {size: "sm", variant});
+      box.append(document.createTextNode("Parts of bus " + rec.name + " moved. "), b("Re-route bus", () => { offered = ""; reroute(rec.ids[0]); }, "primary"), b("Keep", () => { rec.sig = sig; offered = ""; watchMoves(); }));
+      anchor.after(box); setTimeout(() => { box.remove(); if (offered === offerKey) offered = ""; }, 30000);
       return;
     }
   }
@@ -1782,18 +2322,19 @@ globalThis.WaffleBusRoute = (() => {
       const dlg = document.createElement("dialog"); dlg.className = "ui-dialog work-dialog bus-route-dialog"; dlg.setAttribute("aria-label", "Interactive bus routing");
       const h = document.createElement("h2"); h.textContent = "Interactive Bus Routing"; h.className = "ui-dialog-title";
       const sel = document.createElement("select"); sel.className = "ui-field"; sel.setAttribute("aria-label", "Group");
-      for (const g of list) { const op = document.createElement("option"); op.value = g.kind + ":" + g.name; op.textContent = g.name + " (" + g.nets.length + " nets, " + (g.kind === "class" ? "net class" : "length group") + ")"; sel.append(op); }
+      for (const g of list) { const op = document.createElement("option"); op.value = g.kind + ":" + g.name; op.textContent = g.name + " (" + g.nets.length + " nets, " + (g.kind === "class" ? "net class" : g.kind === "xsignal" ? "xSignal class" : "length group") + ")"; sel.append(op); }
       const q = document.createElement("input"); q.type = "text"; q.className = "ui-field"; q.placeholder = "Or a query, e.g. InNetClass('DDR_BYTE0')"; q.setAttribute("aria-label", "Query");
       const ol = document.createElement("ol"); ol.className = "bus-route-order ui-dialog-body";
       const msg = document.createElement("p"); msg.className = "bus-route-msg";
       let nets = [];
       const render = () => {
+        const ordPairs = pairsOf(d, nets, {project: host.project()});
         ol.replaceChildren(...nets.map((n, i) => {
           const li = document.createElement("li"); li.textContent = n;
-          const up = document.createElement("button"); up.type = "button"; up.className = "ui-button"; up.dataset.size = "sm"; up.textContent = "↑"; up.title = "Move up"; up.disabled = i === 0;
-          up.onclick = () => { [nets[i - 1], nets[i]] = [nets[i], nets[i - 1]]; render(); };
-          const dn = document.createElement("button"); dn.type = "button"; dn.className = "ui-button"; dn.dataset.size = "sm"; dn.textContent = "↓"; dn.title = "Move down"; dn.disabled = i === nets.length - 1;
-          dn.onclick = () => { [nets[i + 1], nets[i]] = [nets[i], nets[i + 1]]; render(); };
+          const upOrder = moveInOrder(nets, i, -1, ordPairs);
+          const up = uiBtn("↑", () => { if (!upOrder) return; nets = upOrder; render(); }, {size: "sm", title: "Move up", disabled: !upOrder});
+          const dnOrder = moveInOrder(nets, i, 1, ordPairs);
+          const dn = uiBtn("↓", () => { if (!dnOrder) return; nets = dnOrder; render(); }, {size: "sm", title: "Move down", disabled: !dnOrder});
           li.append(up, dn); return li;
         }));
       };
@@ -1811,11 +2352,9 @@ globalThis.WaffleBusRoute = (() => {
       ol.addEventListener("click", () => { manual = true; });
       sel.onchange = refresh; q.oninput = refresh;
       const row = document.createElement("div"); row.className = "dialog-actions work-actions ui-dialog-actions";
-      const go = document.createElement("button"); go.type = "button"; go.className = "ui-button"; go.dataset.variant = "primary"; go.textContent = "Start";
-      const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "ui-button"; cancel.textContent = "Cancel";
       const done = v => { dlg.close(); dlg.remove(); resolve(v); };
-      go.onclick = () => nets.length >= 2 ? done({nets: nets.slice(), order: manual ? nets.slice() : null}) : (msg.textContent = "Choose two or more nets.");
-      cancel.onclick = () => done(null);
+      const go = uiBtn("Start", () => nets.length >= 2 ? done({nets: nets.slice(), order: manual ? nets.slice() : null}) : (msg.textContent = "Choose two or more nets."), {variant: "primary"});
+      const cancel = uiBtn("Cancel", () => done(null));
       dlg.addEventListener("cancel", e => { e.preventDefault(); done(null); });
       row.append(cancel, go);
       dlg.append(h, sel, q, ol, msg, row);
@@ -1849,19 +2388,26 @@ globalThis.WaffleBusRoute = (() => {
     let r;
     const rec = (routes.get(d) || []).slice().reverse().find(x => x.nets.length === nets.length && x.nets.every(n => nets.includes(n)));
     const hops = rec?.hops?.length > 1 ? rec.hops.map(h => h.filter(id => d.items.some(i => i.id === id))) : null;
-    try { r = tuneGroup(d, host.defs(), nets, hops ? {hops} : {}); } catch (e) { host.info(e.message); return; }
+    try { r = tuneGroup(d, host.defs(), nets, {project: host.project(), ...(hops ? {hops} : {})}); } catch (e) { host.info(e.message); return; }
     if (!r.plan.modify.length) { host.info(r.ok ? "Every member is already within ±" + r.tolerance + " mm" + (r.hops ? " on every hop." : " of " + r.target.toFixed(3) + " mm.") : "Nothing to tune: " + r.report + "."); return; }
+    clearTunePreview();
     const byId = new Map(d.items.map(i => [i.id, i]));
     tunePreview = {tracks: r.plan.modify.map(m => ({points: m.points, width: byId.get(m.id)?.width || 0.15}))};
+    tuneDoc = d;
     ensureRenderer(); host.redraw?.();
     const summary = "Tune bus: " + r.report;
-    const accept = () => { tunePreview = null; host.edit(() => RT().apply(d, r.plan)); RT().invalidate?.(d); host.info(summary + ". Accepted."); };
-    const discard = () => { tunePreview = null; host.redraw?.(); host.info("Tuning discarded."); };
+    const accept = () => { clearTunePreview(); host.edit(() => RT().apply(d, r.plan)); RT().invalidate?.(d); host.info(summary + ". Accepted."); };
+    const discard = () => { clearTunePreview(); host.info("Tuning discarded."); };
     if (typeof document === "undefined" || !document.getElementById("status")) { accept(); return; }
     const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
-    const b = (t, fn, cls) => { const x = document.createElement("button"); x.type = "button"; x.textContent = t; x.className = "ui-button"; x.dataset.size = "sm"; if (cls) { x.classList.add(cls); x.dataset.variant = "primary"; } x.onclick = e => { e.stopPropagation(); box.remove(); fn(); }; return x; };
-    box.append(document.createTextNode(summary + ". "), b("Accept", accept, "is-primary"), b("Discard", discard));
+    const b = (t, fn, variant) => uiBtn(t, e => { e.stopPropagation(); fn(); }, {size: "sm", variant});
+    box.append(document.createTextNode(summary + ". "), b("Accept", accept, "primary"), b("Discard", discard));
+    tuneBanner = box;
     document.getElementById("status").after(box);
+    if (typeof window !== "undefined") {
+      offTuneKey = e => { if (e.key === "Escape") { e.preventDefault?.(); e.stopPropagation?.(); discard(); } };
+      window.addEventListener("keydown", offTuneKey, true);
+    }
     host.info(summary + " (preview).");
   }
   function attach(h) {
@@ -1873,7 +2419,8 @@ globalThis.WaffleBusRoute = (() => {
     for (const [action, , , param] of KEYS) h.registerAction(action, () => busKey(param));
     const reAction = "bus-reroute";
     h.registerAction(reAction, () => reroute((h.selection?.() || [])[0]));
-    h.on?.("change", () => { try { watchMoves(); } catch { /* never block an edit */ } });
+    h.on?.("change", () => { if (tunePreview) clearTunePreview(); try { watchMoves(); } catch { /* never block an edit */ } });
+    h.on?.("doc", () => { if (tunePreview) clearTunePreview(); });
     globalThis.WaffleKeymap?.onChange(() => { if (panelShown) panelSync(true); });
   }
   // Keys inside a bus session (editor action bus-key), and the menu commands if lazy.js has not stubbed them.
@@ -1890,6 +2437,6 @@ globalThis.WaffleBusRoute = (() => {
   }
   registerKeys();
   globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({begin, route, tuneGroup, owns, recordOf, reroutePlan, zones, zoneGeometry, applySwaps: applySwapsToBoard, groups, busNets, endpoints, membersNear, membersFromSelection, gather, offsetPath, pairsOf, octant, restart, interactive,
+  return Object.freeze({begin, route, tuneGroup, owns, recordOf, updateRecord, reroutePlan, zones, zoneGeometry, applySwaps: applySwapsToBoard, groups, busNets, endpoints, membersNear, membersFromSelection, gather, offsetPath, pairsOf, moveInOrder, octant, restart, interactive,
     PATTERNS: PATTERNS.slice(), PATTERN_NAMES, attach});
 })();

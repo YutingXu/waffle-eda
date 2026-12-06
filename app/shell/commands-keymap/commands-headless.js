@@ -191,10 +191,20 @@ globalThis.WaffleCommandsHeadless = (() => {
       const count = a.count ?? 1, dx = a.dx ?? doc.grid * 4, dy = a.dy ?? 0, added = [];
       const clip = E.capture(doc, defs, ids, false);
       if (!clip?.items?.length) fail("Nothing to duplicate.");
+      for (const item of clip.items) {
+        if (item.kind !== "part") continue;
+        const def = defs.get(item.def);
+        const primary = def?.mirrorOf ? defs.get(def.mirrorOf) || def : def;
+        const placeable = !primary || (globalThis.WaffleLibraryStore?.isPlaceable ? WaffleLibraryStore.isPlaceable(primary) : String(primary?.state || "").trim().toLowerCase() !== "obsolete");
+        if (!placeable) {
+          fail(globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
+        }
+      }
       for (let n = 1; n <= count; n++) {
         const plan = E.prepare(p, doc, clip, defsOf(p));
         plan.commit([clip.origin[0] + dx * n, clip.origin[1] + dy * n]);
-        for (const i of plan.items) added.push(i.kind === "part" ? {id: i.id, ref: i.ref} : {id: i.id});
+        const shown = plan.items.filter(i => !A()?.isImplicitWire?.(i));
+        for (const i of shown.length ? shown : plan.items) added.push(i.kind === "part" ? {id: i.id, ref: i.ref} : {id: i.id});
       }
       return {document_id: doc.id, added: added.length, items: added.slice(0, 500)};
     }},
@@ -288,7 +298,13 @@ globalThis.WaffleCommandsHeadless = (() => {
         if (i.kind === "part") {
           if (!numOk(i.x) || !numOk(i.y) || typeof i.ref !== "string" || typeof i.value !== "string")
             fail("part item[" + idx + "]: requires x, y, string ref, and string value.");
-          if (!p.library.some(d => d.id === i.def)) fail("Part " + (i.ref || i.id) + " needs a library def_id (list_library).");
+          const def = p.library.find(d => d.id === i.def);
+          if (!def) fail("Part " + (i.ref || i.id) + " needs a library def_id (list_library).");
+          const primary = def.mirrorOf ? p.library.find(d => d.id === def.mirrorOf) || def : def;
+          const placeable = globalThis.WaffleLibraryStore?.isPlaceable ? WaffleLibraryStore.isPlaceable(primary) : String(primary?.state || "").trim().toLowerCase() !== "obsolete";
+          if (!placeable) {
+            fail(globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
+          }
         }
         const allowed = Object.hasOwn(kindKeys, i.kind) ? kindKeys[i.kind] : null;
         if (allowed) {
@@ -307,7 +323,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     sync_sheet_entries: {run(p, a) {
       const S = need("WaffleSchObjects", "packages/schematic-authoring/sch-objects.js"), doc = docOf(p, a, "schematic");
       const s = doc.items.find(i => i.id === a.id && i.kind === "sheetsymbol") || fail("Choose a sheet symbol ID.");
-      const child = p.documents.find(d => d.id === s.sheet) || fail("The child sheet of " + (s.name || s.id) + " is missing.");
+      const child = A().childSheet(p, doc, s) || fail("The child sheet of " + (s.name || s.id) + " is missing.");
       if (typeof S.syncEntries !== "function") fail("Sheet entry sync is not available in this build.");
       return {document_id: doc.id, ...S.syncEntries(s, child, doc, defsOf(p))};
     }},
@@ -445,7 +461,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (p.documents.length <= 1) fail("Cannot delete the last remaining document in the project.");
       for (const other of p.documents) {
         if (other === doc) continue;
-        if (other.items.some(i => i.kind === "sheetsymbol" && i.sheet === doc.id))
+        if (other.kind === "schematic" && other.items.some(i => i.kind === "sheetsymbol" && A().childSheet(p, other, i)?.id === doc.id))
           fail("Cannot delete " + doc.name + ": referenced by a sheet symbol on " + other.name + ".");
         if ((other.kind === "panel" && other.panel?.board === doc.id) ||
             (other.kind === "drawing" && other.drawing?.board === doc.id))
@@ -538,15 +554,18 @@ globalThis.WaffleCommandsHeadless = (() => {
     diffpair_gloss: {run(p, a) {
       const D = need("WaffleDiffPair", "packages/pcb-routing/diffpair.js"), R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb");
       const plan = D.gloss(doc, defsOf(p), {ids: targets(doc, a), transition: a.transition || "mitered", project: p});
-      if (plan.modify.length || plan.add.length) R.apply(doc, plan);
+      if (plan.modify.length || plan.add.length) { R.apply(doc, plan); R.invalidate(doc); }
       return {document_id: doc.id, modified: plan.modify.length, added: plan.add.length};
     }},
     diffpair_retrace: {run(p, a) {
       const D = need("WaffleDiffPair", "packages/pcb-routing/diffpair.js"), R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb");
       if (a.gap_mode === "custom" && !(a.gap > 0)) fail("Give a gap for gap_mode custom.");
-      const plan = D.retrace(doc, defsOf(p), {ids: targets(doc, a), gapMode: a.gap_mode || "preferred", gap: a.gap, transition: a.transition || "mitered", project: p});
+      const o = {ids: targets(doc, a, {required: !a.pair}), gapMode: a.gap_mode || "preferred", gap: a.gap, transition: a.transition || "mitered", project: p};
+      if (a.width > 0) o.width = a.width;
+      if (a.pair) o.pair = a.pair;
+      const plan = D.retrace(doc, defsOf(p), o);
       if (!plan.ok) fail("Retrace refused: " + (plan.failed?.[0]?.reason || "clearance") + ".");
-      if (plan.modify.length || plan.add.length) R.apply(doc, plan);
+      if (plan.modify.length || plan.add.length) { R.apply(doc, plan); R.invalidate(doc); }
       return {document_id: doc.id, runs: plan.runs, gap: round(plan.gap), modified: plan.modify.length, added: plan.add.length};
     }},
     route_gloss: {run(p, a) {
@@ -560,6 +579,24 @@ globalThis.WaffleCommandsHeadless = (() => {
       const plan = R.retrace(doc, defsOf(p), {ids: ids.filter(id => !paired.has(id)), mode: a.mode || "walkaround", width: a.width, pushVias: a.push_vias !== false, project: p});
       if (plan.modify.length) R.apply(doc, plan);
       return {document_id: doc.id, retraced: plan.modify.length - plan.pushed.length, pushed: plan.pushed, failed: plan.failed, refused: plan.refused, pair_tracks: [...paired]};
+    }},
+    slide_track: {run(p, a) {
+      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, {...a, id: a.track}, "pcb");
+      if (!doc.items.some(i => i.id === a.track && i.kind === "track")) fail("Document " + doc.name + " has no track " + a.track + ".");
+      const xy = v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite), t = doc.items.find(i => i.id === a.track);
+      if (a.segment != null ? !Number.isInteger(a.segment) : !xy(a.at)) fail("Give the segment index (an integer) or a point on the track (at: [x, y] mm).");
+      if (a.offset != null ? !Number.isFinite(a.offset) : !xy(a.to)) fail("Give the offset along the segment's normal (mm) or a target point (to: [x, y] mm).");
+      if (a.mode != null && !R.modes.includes(a.mode)) fail("Unknown mode " + a.mode + ": use " + R.modes.join(", ") + ".");
+      if (a.segment == null) {
+        const far = Math.min(...t.points.slice(1).map((q, i) => A().nearSegment(a.at, t.points[i], q)));
+        if (!(far <= (t.width || 0) / 2 + .5)) fail("The point " + JSON.stringify(a.at) + " is not on track " + a.track + ".");
+      }
+      const s = R.slideSession(doc, defsOf(p), {id: a.track, seg: a.segment, at: a.at, mode: a.mode || "walkaround", pushVias: a.push_vias !== false, project: p});
+      if (s.refused) fail(s.refused);
+      const plan = s.commit(a.to ? {point: a.to} : a.offset);
+      if (plan.modify.length || plan.remove.length) R.apply(doc, plan);
+      return {document_id: doc.id, track: a.track, segment: s.state.seg, offset: round(plan.offset), requested: round(plan.wanted), stopped_short: plan.held, reason: plan.blocker,
+        status: plan.status, moved: plan.moved, pushed: plan.pushed, removed: plan.remove};
     }},
     route_tabs: {run(p, a) {
       const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb");

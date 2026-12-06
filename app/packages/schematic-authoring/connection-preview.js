@@ -161,10 +161,12 @@ globalThis.WaffleConnectionPreview = (() => {
     const pane=host.panes().find(p=>host.docById(p.docId)?.kind==="schematic");
     const t=targets.find(t=>t.doc.id===pane?.docId) || targets[0];
     if (!pane || pane.active) {
-      const ok=jump(t); if (ok) host.setHighlight(net); return ok;
+      const ok=jump(t);
+      if (ok) host.setHighlight(net, G.WaffleCrossProbe?.compiledHighlightScope?.(host.project(), host.defs(), net) ?? null);
+      return ok;
     }
-    const ok=G.WaffleCrossProbe?.go({docId:t.doc.id,ids:[t.item.id],net,box:C.grow(T.bounds(t),3),label:describe(t),kind:"net"},keyboard) ?? false;
-    if (ok) {pendingProbe=t; flashTarget(t);}
+    const ok=G.WaffleCrossProbe?.go({docId:t.doc.id,ids:[t.item.id],net,box:C.grow(T.bounds(t),3),label:describe(t),kind:"net",...(t.instance ? {instanceId:t.instance.id} : {})},keyboard) ?? false;
+    if (ok) {if (t.instance) activateInstance(t.doc.id, t.instance.id); pendingProbe=t; flashTarget(t);}
     return ok;
   }
   function stopList(view) {view?.abort?.abort(); view?.observer?.disconnect();}

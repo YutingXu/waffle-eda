@@ -389,7 +389,7 @@ async function main() {
   await L.need("WaffleMotionDiagnostics");
   assert.equal(appended.filter(file => file === "packages/editor-tools/motion-service.js").length, 1);
   // Both these features are requested after the variants sheet, which remains last in the cascade.
-  Object.assign(defines, {"packages/pcb-editing/board-shape.js":"WaffleBoardShapeAuthoring", "packages/pcb-editing/board-shape-editing.js":"WaffleBoardShapeEditing",
+  Object.assign(defines, {"shell/ui/kit.js":"WaffleUIKit", "packages/pcb-editing/board-shape.js":"WaffleBoardShapeAuthoring", "packages/pcb-editing/board-shape-editing.js":"WaffleBoardShapeEditing",
     "packages/pcb-editing/board-shape-ui.js":"WaffleBoardShapeUI", "shell/problems-diagnostics/messages.js":"WaffleMessages"});
   failedStyle = "packages/pcb-editing/board-shape.css";
   const [shape, messages] = await Promise.all([L.need("WaffleBoardShapeUI"), L.need("WaffleMessages")]);

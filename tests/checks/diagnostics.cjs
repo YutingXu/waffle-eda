@@ -252,8 +252,8 @@ function performanceRecorder(D) {
     const ordinary = D.startPerformance(null), renderer = D.performance;
     assert.equal(renderer.rendererStages, false);
     const stageSamples = [["retained-pan-overlay", 11], ["retained-pan-draw", 4], ["retained-zoom-draw", 9],
-      ["full-scope", 0], ["full-coverage", 21], ["full-coverage-upload", 5], ["full-coverage-readback", 13],
-      ["full-overlay", 10], ["full-draw", 7], ["stationary-dispatch", 3]];
+      ["full-scope", 0],
+      ["full-overlay", 10], ["full-airwires", 21], ["full-draw", 7], ["stationary-dispatch", 3]];
     for (const [name, elapsed] of stageSamples) assert.equal(renderer.renderStage(name, elapsed), false);
     renderer.begin("pcb", "draw").end("visible");
     const publicBefore = D.performanceSnapshot({shareable:true});

@@ -255,6 +255,7 @@ class Smoke(unittest.TestCase):
             ("diffpair_retrace", {"document_id": P, "ids": T[:1]}, "plan", False),
             ("route_gloss", {"document_id": P, "ids": T[:1]}, "plan", True),
             ("route_retrace", {"document_id": P, "ids": T[:1], "mode": "push"}, "plan", True),
+            ("slide_track", {"document_id": P, "track": T[0], "segment": 0, "offset": 0.1}, "plan", True),
             ("route_tabs", {"document_id": P, "ids": T[:1]}, "plan", False),
             ("rooms_fit", {"document_id": P}, "plan", True),
             ("rooms_lock", {"document_id": P, "locked": True}, "plan", True),
@@ -285,6 +286,23 @@ class Smoke(unittest.TestCase):
             ("via_stubs", {}, None, True), ("drc", {"rules": ["width"]}, "read", True), ("erc", {"limit": 5}, "plan", True),
             ("via_stubs", {}, "read", True), ("delete", {"designators": ["R2"], "document_id": S}, "proposal", True),
         ]
+
+    def test_replicate_layout_turns_channel_rooms(self):
+        # The sample's schematic repeated twice: sync adds the second channel and both rooms, and the copy to CH2 takes the
+        # turn given for it (or none, as CH2's outline matches no turn of CH1's).
+        design = read_design(self.path)
+        sheet = next(d for d in design["documents"] if d["kind"] == "schematic")
+        design["documents"].insert(0, {"id": "mc-top", "kind": "schematic", "name": "Channels", "grid": 1.27, "outline": [], "notes": [], "items": [
+            {"id": "mc-sym", "kind": "sheetsymbol", "x": 0, "y": 0, "w": 20, "h": 15, "name": "Repeat(CH,1,2)", "sheet": sheet["id"], "entries": []}]})
+        self.path = self.dir / "channels" / "Channels.waffle"
+        write_design(self.path, design)
+        base = {"document_id": self.pcb, "sync": True, "reference": "CH1"}
+        for given, want in (({"CH2": {"rotation": 90}}, [90, False, "given"]), ({"CH2": {"rotation": 180, "mirror": True}}, [180, True, "given"]), (None, [0, False, "none"])):
+            r = self.cli("replicate_layout", dict(base, transforms=given) if given else base)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            room = json.loads(r.stdout)["rooms"][0]
+            self.assertEqual([room["room"], room["rotation"], room["mirror"], room["turn"], room["skipped"]], ["CH2", *want, None])
+            self.assertGreater(room["placed"], 0)
 
     def test_every_command_runs_through_the_cli(self):
         cases = self.cases()
@@ -460,6 +478,16 @@ class Smoke(unittest.TestCase):
         schema = listing["commands"][0]["schema"]
         self.assertFalse(schema["additionalProperties"])
         self.assertIn("teardrops", listing["commands"][0]["actions"])
+
+    def test_altium_library_export_headless(self):
+        for scope, exts in [("schlib", [".schlib"]), ("pcblib", [".pcblib"]), ("libraries", [".schlib", ".pcblib"])]:
+            r = self.cli("export_design", {"translator": "altium", "options": {"scope": scope}, "output_dir": "altium-" + scope})
+            self.assertEqual(r.returncode, 0, f"scope={scope}: {r.stderr}")
+            out = json.loads(r.stdout)
+            names = [Path(f["path"]).suffix.lower() for f in out.get("files", [])]
+            self.assertEqual(sorted(names), sorted(exts), f"scope={scope}: {out}")
+            for f in out.get("files", []):
+                self.assertEqual((self.dir / f["path"]).read_bytes()[:8], b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", f["path"])
 
 
 if __name__ == "__main__":

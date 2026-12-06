@@ -9,20 +9,46 @@
 // Headless API (pure):
 //   WafflePCBList.rows(doc, defs, {kinds, ids})                → [{id, kind, item, cells}]
 //   WafflePCBList.apply(doc, defs, ids, field, text, {unit})    → {changed, skipped, errors}  (mutates; call inside edit())
-//   WafflePCBList.editable(field, item)                         → bool
+//   WafflePCBList.editable(field, item, doc?)                   → bool
 globalThis.WafflePCBList = (() => {
   const C = globalThis.WaffleNavCommon;
   const A = () => globalThis.Waffle;
   // One List panel for both editors (Altium's SCH List and PCB List): the same grid, editing and
   // bulk-set; the object kinds and the board-only columns (pcb:true) follow the document.
   const KINDS = {part:"Component", track:"Track", via:"Via", pad:"Pad", label:"Text", polygon:"Polygon", graphic:"Graphic"};
-  const SCH_KINDS = {part:"Component", wire:"Wire", bus:"Bus", netlabel:"Net Label", power:"Power Port", port:"Port", offsheet:"Off Sheet Connector",
-    junction:"Junction", text:"Text", sheetsymbol:"Sheet Symbol"};
+  const SCH_KINDS = {part:"Component", wire:"Wire", bus:"Bus", busentry:"Bus Entry", netlabel:"Net Label", power:"Power Port", port:"Port",
+    offsheet:"Off Sheet Connector", junction:"Junction", label:"Text", textframe:"Text Frame", note:"Note", noerc:"No ERC", sheetsymbol:"Sheet Symbol",
+    graphic:"Graphic", image:"Image", imageMarkup:"Image Annotation"};
   const kindsOf = doc => doc?.kind === "schematic" ? SCH_KINDS : KINDS;
-  const NAMED = new Set(["label", "netlabel", "power", "port", "offsheet", "text"]), PLACED = ["netlabel", "power", "port", "offsheet", "text", "junction", "sheetsymbol"];
+  const itemKind = (doc, i) => {
+    const k = i?.kind;
+    if (doc?.kind !== "schematic") return k;
+    if (k === "textframe") return A()?.isNoteTextFrame?.(i) ? "note" : "textframe";
+    if (k === "text") return "label";
+    return k;
+  };
+  const kindLabel = i => {
+    const k = itemKind({kind:"schematic"}, i);
+    return KINDS[i?.kind] || SCH_KINDS[k] || i?.kind;
+  };
+  const isRichTextFrame = i => !!A()?.isRichTextFrame?.(i);
+  const NAMED = new Set(["label", "netlabel", "power", "port", "offsheet", "text", "textframe", "note"]);
+  const PLACED = ["netlabel", "power", "port", "offsheet", "text", "textframe", "note", "busentry", "noerc", "junction", "sheetsymbol", "image"];
+  const PCB_ROTATABLE = ["part", "pad", "label"];
+  const ROTATABLE = ["part", "pad", "label", "port", "offsheet", "busentry", "image"];
+  const canRotate = (i, doc) => {
+    if (!i) return false;
+    if (doc?.kind === "pcb") return PCB_ROTATABLE.includes(i.kind);
+    if (i.kind === "part" || i.kind === "label") return true;
+    if (i.kind === "pad") return doc?.kind !== "schematic";
+    if (i.kind === "power") return false;
+    return globalThis.WaffleSchObjects?.rotatable
+      ? WaffleSchObjects.rotatable(i)
+      : (i.kind === "image" && !!i.asset) || ["port", "offsheet", "busentry"].includes(i.kind);
+  };
   // Field, header, which kinds have it, which kinds may edit it.
   const FIELDS = [
-    {key:"kind", label:"Object", read:i => KINDS[i.kind] || SCH_KINDS[i.kind] || i.kind},
+    {key:"kind", label:"Object", read:kindLabel},
     {key:"name", label:"Designator / Text", read:i => i.kind === "part" ? i.ref : i.kind === "pad" ? i.number ?? "" : i.kind === "sheetsymbol" ? i.name ?? "" : NAMED.has(i.kind) ? i.text ?? "" : "",
       edit:["part", ...NAMED, "sheetsymbol"]},
     {key:"value", label:"Comment", read:i => i.kind === "part" ? i.value ?? "" : "", edit:["part"]},
@@ -33,46 +59,65 @@ globalThis.WafflePCBList = (() => {
     {key:"width", label:"Width", pcb:true, length:true, read:i => i.kind === "track" || i.kind === "graphic" || i.kind === "polygon" ? i.width : null, edit:["track", "graphic"], min:.001},
     {key:"size", label:"Size", pcb:true, length:true, read:i => i.kind === "via" ? i.diameter : i.kind === "pad" ? i.w : i.kind === "label" ? i.size : null, edit:["via", "pad", "label"], min:.001},
     {key:"drill", label:"Hole", pcb:true, length:true, read:i => i.kind === "via" || i.kind === "pad" ? i.drill ?? null : null, edit:["via", "pad"], min:0},
-    {key:"rotation", label:"Rotation", read:i => ["part", "pad", "label", "port", "offsheet"].includes(i.kind) ? i.angle || 0 : null, edit:["part", "pad", "label", "port", "offsheet"]},
+    {key:"rotation", label:"Rotation", read:(i, doc) => canRotate(i, doc) ? i.angle || 0 : null, edit:ROTATABLE},
     {key:"length", label:"Length", pcb:true, length:true, read:i => i.points && i.kind === "track" ? A().pathLength(i) : null}
   ];
   const FIELD = Object.fromEntries(FIELDS.map(f => [f.key, f]));
-  const editable = (field, item) => !!FIELD[field]?.edit?.includes(item.kind);
+  const editable = (field, item, doc) => {
+    const f = FIELD[field];
+    if (!item || !f?.edit?.includes(item.kind) || (f.pcb && doc?.kind === "schematic")) return false;
+    if (field === "net" && item.kind === "polygon" && item.cutout) return false;
+    if (field === "name" && isRichTextFrame(item)) return false;
+    if (field === "rotation") return canRotate(item, doc);
+    return true;
+  };
 
   function rows(doc, defs, {kinds = null, ids = null} = {}) {
     const want = ids ? new Set(ids) : null, ks = kinds ? new Set(kinds) : null, out = [];
     for (const i of doc.items) {
       if (want && !want.has(i.id)) continue;
-      if (ks && !ks.has(i.kind)) continue;
-      if (!kindsOf(doc)[i.kind]) continue;
+      const k = itemKind(doc, i);
+      if (ks && !ks.has(k)) continue;
+      if (!kindsOf(doc)[k] || A().isImplicitWire?.(i)) continue;
       const cells = {};
-      for (const f of FIELDS) cells[f.key] = f.read(i);
-      out.push({id:i.id, kind:i.kind, item:i, cells});
+      for (const f of FIELDS) cells[f.key] = f.read(i, doc);
+      out.push({id:i.id, kind:k, item:i, cells});
     }
     return out;
   }
   // Apply one field to many objects. Text is parsed in the display unit (suffixes win).
   function apply(doc, defs, ids, field, text, {unit = "mm", layers = null, touched = null} = {}) {
     const f = FIELD[field], U = A().units, want = new Set(ids), res = {changed:0, skipped:0, errors:[]};
-    if (!f?.edit) {res.errors.push("“" + (f?.label || field) + "” cannot be edited."); return res;}
+    if (!f?.edit || (f.pcb && doc?.kind === "schematic")) {res.errors.push("“" + (f?.label || field) + "” cannot be edited."); return res;}
     const raw = String(text ?? "").trim();
     let num = null;
     if (f.length) {
       num = U.parse(raw, unit);
       if (!Number.isFinite(num) || Math.abs(num) > 1e7 || (f.min != null && num < f.min)) {res.errors.push("Enter a length such as 0.25mm or 10mil" + (f.min ? " (at least " + U.format(f.min, unit) + ")" : "") + "."); return res;}
     }
-    if (field === "rotation") {num = Number(raw.replace(/°$/, "")); if (!Number.isFinite(num)) {res.errors.push("Enter an angle in degrees."); return res;} num = ((num % 360) + 360) % 360;}
+    if (field === "rotation") {
+      num = Number(raw.replace(/°$/, ""));
+      if (!Number.isFinite(num)) {res.errors.push("Enter an angle in degrees."); return res;}
+      num = ((num % 360) + 360) % 360;
+      if (doc?.kind === "schematic") {
+        const snapped = Math.round(num / 90) * 90;
+        if (Math.abs(num - snapped) > 1e-6) {res.errors.push("Schematic rotation must be a multiple of 90°."); return res;}
+        num = snapped % 360;
+      }
+    }
     if (field === "layer" && layers && !layers.includes(raw)) {res.errors.push("Unknown layer “" + raw + "”. Use one of: " + layers.join(", ") + "."); return res;}
     if ((field === "name") && !raw) {res.errors.push("Enter a designator or text."); return res;}
     const refs = field === "name" ? new Set(doc.items.filter(i => i.kind === "part" && !want.has(i.id)).map(i => i.ref)) : null;
     for (const i of doc.items) {
       if (!want.has(i.id)) continue;
-      if (!f.edit.includes(i.kind)) {res.skipped++; continue;}
+      if (!editable(field, i, doc)) {res.skipped++; continue;}
       const def = defs?.get?.(i.def);
       let moved;
       switch (field) {
         case "name":
-          if (i.kind === "part") {if (refs.has(raw) || want.size > 1) {res.skipped++; continue;} i.ref = raw;} else if (i.kind === "sheetsymbol") i.name = raw; else i.text = raw;
+          if (i.kind === "part") {if (refs.has(raw) || want.size > 1) {res.skipped++; continue;} i.ref = raw;}
+          else if (i.kind === "sheetsymbol") i.name = raw;
+          else {if (i.role === "frame" && raw.length > 300) {res.skipped++; continue;} i.text = raw; if (i.kind === "netlabel" && i.autoName) delete i.autoName;}
           break;
         case "value": i.value = raw; break;
         case "net": i.net = raw; break;
@@ -80,7 +125,14 @@ globalThis.WafflePCBList = (() => {
         case "width": i.width = num; break;
         case "drill":
           if (i.kind === "via" && num >= i.diameter) {res.skipped++; continue;}
-          if (i.kind === "pad" && num >= Math.min(i.w, i.h) && num > 0) {res.skipped++; continue;}
+          if (i.kind === "pad") {
+            if (num >= Math.min(i.w, i.h) && num > 0) {res.skipped++; continue;}
+            const next = A().padDimensions(i, "drill", num);
+            for (const k of ["drill", "layer", "slotLength", "slotAngle", "holeOnly", "plated"]) {
+              if (Object.hasOwn(next, k)) i[k] = next[k]; else delete i[k];
+            }
+            break;
+          }
           i.drill = num; break;
         case "size":
           if (i.kind === "via") {if (num <= (i.drill || 0)) {res.skipped++; continue;} i.diameter = num;}
@@ -109,7 +161,7 @@ globalThis.WafflePCBList = (() => {
   // ------------------------------------------------------------------ UI
   let host = null, panel = null, ui = null, list = [], picked = new Set(), activeR = 0, activeC = 1, editor = null, timer = 0;
   const state = {scope:"selection", kind:""};
-  const columns = () => FIELDS.filter(f => (!f.pcb || host?.doc?.().kind === "pcb") && (!state.kind || f.key === "kind" || FIELDS_FOR(state.kind).includes(f.key)));
+  const columns = (kind = state.kind) => FIELDS.filter(f => (!f.pcb || host?.doc?.().kind === "pcb") && (!kind || f.key === "kind" || FIELDS_FOR(kind).includes(f.key)));
   const listTitle = () => host?.doc?.().kind === "schematic" ? "SCH List" : "PCB List";
   const FIELDS_FOR = k => FIELDS.filter(f => f.key === "kind" || f.read({kind:k, points:k === "track" || k === "graphic" || k === "polygon" ? [[0, 0], [1, 0]] : null, x:0, y:0, w:1, h:1, diameter:1, drill:0, size:1, width:1, angle:0, ref:"", text:"", value:"", number:"", net:"", layer:"Top"}) != null || f.edit?.includes(k)).map(f => f.key);
   function compute() {
@@ -170,7 +222,7 @@ globalThis.WafflePCBList = (() => {
     const tr = C.el("tr"), cols = columns();
     cols.forEach(f => {const th = C.el("th", f.label + (f.length ? " (" + host.units() + ")" : "")); th.scope = "col"; if (f.edit) th.classList.add("pl-editable"); tr.append(th);});
     ui.thead.replaceChildren(tr);
-    const fields = cols.filter(f => f.edit && list.some(r => editable(f.key, r.item)));
+    const fields = cols.filter(f => f.edit && list.some(r => editable(f.key, r.item, host?.doc?.())));
     const prev = ui.field.value;
     ui.field.replaceChildren(...fields.map(f => new Option(f.label, f.key)));
     if (fields.some(f => f.key === prev)) ui.field.value = prev;
@@ -183,7 +235,7 @@ globalThis.WafflePCBList = (() => {
       const td = C.el("td", fmt(f, r.cells[f.key]));
       td.dataset.c = String(c);
       if (f.length || f.key === "rotation") td.className = "num";
-      if (f.edit && editable(f.key, r.item)) td.classList.add("pl-can-edit");
+      if (f.edit && editable(f.key, r.item, host?.doc?.())) td.classList.add("pl-can-edit");
       if (i === activeR && c === activeC) {td.classList.add("active"); td.id = "pl-active-cell";}
       tr.append(td);
     });
@@ -197,7 +249,8 @@ globalThis.WafflePCBList = (() => {
       ui.kindFor = dk;
       const kinds = kindsOf(host.doc()), sheet = dk === "schematic";
       if (state.kind && !kinds[state.kind]) state.kind = "";
-      ui.kind.replaceChildren(new Option("All kinds", ""), ...Object.entries(kinds).map(([k, label]) => new Option(label + (/s$/.test(label) ? "es" : "s"), k)));
+      const plural = label => label === "No ERC" ? label : /[^aeiou]y$/i.test(label) ? label.slice(0, -1) + "ies" : /s$/.test(label) ? label + "es" : label + "s";
+      ui.kind.replaceChildren(new Option("All kinds", ""), ...Object.entries(kinds).map(([k, label]) => new Option(plural(label), k)));
       ui.kind.value = state.kind;
       ui.title.textContent = listTitle(); panel.setAttribute("aria-label", listTitle());
       ui.scroller.setAttribute("aria-label", sheet ? "Sheet objects" : "Board objects");
@@ -243,7 +296,7 @@ globalThis.WafflePCBList = (() => {
   const targetsFor = row => picked.has(row.id) && picked.size > 1 ? [...picked] : [row.id];
   function beginEdit(r, c, initial) {
     const row = list[r], f = columns()[c];
-    if (!row || !f || !editable(f.key, row.item)) {host.info(f ? "“" + f.label + "” is read-only for " + (FIELD.kind.read(row || {}) || "this object") + "." : ""); return;}
+    if (!row || !f || !editable(f.key, row.item, host?.doc?.())) {host.info(f ? "“" + f.label + "” is read-only for " + (FIELD.kind.read(row || {}) || "this object") + "." : ""); return;}
     activeR = r; activeC = c; ui.grid.refresh();
     const td = ui.tbody.querySelector('tr[data-r="' + r + '"] td[data-c="' + c + '"]');
     if (!td) return;
@@ -269,8 +322,8 @@ globalThis.WafflePCBList = (() => {
   }
   function layerChoices(item) {
     const copper = globalThis.WaffleCanvas?.routingLayers?.(host.doc(), host.defs()) || ["Top", "Bottom"];
-    if (item.kind === "track" || item.kind === "polygon") return copper;
-    if (item.kind === "pad") return [...copper, "Multi"];
+    if (item.kind === "track" || (item.kind === "polygon" && !item.cutout)) return copper;
+    if (item.kind === "pad" || (item.kind === "polygon" && item.cutout)) return [...copper, "Multi"];
     return [...new Set([...copper, "Silk", "Bottom silk", "Mechanical", item.layer].filter(Boolean))];
   }
   function set(ids, field, text) {
@@ -333,5 +386,5 @@ globalThis.WafflePCBList = (() => {
   }
   C?.ready(attach);
 
-  return {rows, apply, editable, FIELDS, KINDS, SCH_KINDS, open, toggle, isOpen:() => !!panel && !panel.hidden, attach};
+  return {rows, apply, editable, FIELDS, FIELDS_FOR, columns, KINDS, SCH_KINDS, open, toggle, isOpen:() => !!panel && !panel.hidden, attach};
 })();

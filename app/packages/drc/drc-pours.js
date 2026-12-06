@@ -370,7 +370,10 @@ globalThis.WaffleDRCPours = (() => {
       // order), so its result is the board's at its journal position o.seq even when the board changes
       // while it runs (a refill landing during the run): the next run continues from there.
       const order0 = doc.items.slice();
-      let index = null;
+      // The previous run's positions still hold when every changed item is where it was: an added,
+      // removed or moved row is not, and then the positions are read again (once, when a tie needs them).
+      let index = same && st.order?.size === order0.length &&
+        [...ids].every(id => {const k = st.order.get(id); return k != null && order0[k].id === id && o.changes.items?.get(id)?.id === id;}) ? st.order : null;
       const itemIndex = id => (index ??= new Map(order0.map((item, k) => [item.id, k]))).get(id) ?? -1;
       const scanOrder = (a, b) => a.cx - b.cx || a.cy - b.cy || (a.rec.id === b.rec.id ? 0 : itemIndex(a.rec.id) - itemIndex(b.rec.id)) || a.rec.seq - b.rec.seq;
       // One region against feature records in the region's scan order (steps(): cells by x then y,
@@ -483,7 +486,7 @@ globalThis.WaffleDRCPours = (() => {
       // is opened and only looked at does not hold every copper object and the grid over them (about
       // 130 MiB on a 70,000-item board). The next run is then a full one that keeps them, so the index
       // exists from the first edit on and every later edit is re-checked incrementally.
-      st = st ? {doc, defs, key: o.key, seq: o.seq ?? null, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, ...next} :
+      st = st ? {doc, defs, key: o.key, seq: o.seq ?? null, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, order: index, ...next} :
         {cold: true, seq: o.seq ?? null};
       return done(checked, mode);
     }

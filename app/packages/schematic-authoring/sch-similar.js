@@ -92,6 +92,7 @@ globalThis.WaffleSchSimilar = (() => {
     const scope = o.within ? new Set(o.within) : null, ok = o.selectable || (() => true), out = [];
     const match = A().similarProperties(reference,criteria), pass = vals => match(key=>vals.get(key));
     for (const d of sheets) for (const i of d.items) {
+      if (A().isImplicitWire?.(i)) continue;
       if (scope && !(d === doc && scope.has(i.id))) continue;
       if (pin) {
         if (i.kind !== "part" || !ok(i)) continue;

@@ -50,7 +50,7 @@ async function run(browser, appURL, archive) {
     window.widgetSheetPaints=new Set();
     const fillText=CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText=function(text,...args) {
-      if (text==="☐ Verify source" || text==="0 complete") window.widgetSheetPaints.add(globalThis.WaffleNavHost?.currentId()+"/"+text);
+      if (text==="Verify source" || text==="0 complete") window.widgetSheetPaints.add(globalThis.WaffleNavHost?.currentId()+"/"+text);
       return fillText.call(this,text,...args);
     };
   });
@@ -96,7 +96,7 @@ async function run(browser, appURL, archive) {
     await page.locator('#documents [data-doc="checklist-sheet"]').click();
     await page.waitForFunction(() => {
       const host=WaffleNavHost, doc=host.doc();
-      return window.widgetSheetPaints.has("checklist-sheet/☐ Verify source") && doc.id === "checklist-sheet" && globalThis.WaffleSheetWidgetRuntime?.preparedView(host.project(),doc,doc.items[0],host.revision())?.rows[0]?.cells[0]?.text === "Verify source";
+      return window.widgetSheetPaints.has("checklist-sheet/Verify source") && doc.id === "checklist-sheet" && globalThis.WaffleSheetWidgetRuntime?.preparedView(host.project(),doc,doc.items[0],host.revision())?.rows[0]?.cells[0]?.text === "Verify source";
     });
     const checklistMs = Date.now() - first;
     assert.deepEqual((await scripts(page)).filter(s => heavy.has(s)), ["sheet-widgets.js","sheet-widget-runtime.js"]);

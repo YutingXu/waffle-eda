@@ -360,6 +360,486 @@ test("move cost: p95 of a ribbon move with push active stays inside a frame budg
   assert.ok(p95 <= 16, "p95 " + p95 + " ms");
 });
 
+test("H1: cross-leg and self-via collisions are detected in firstHit and switchLayer", () => {
+  const {board, defs, BYTE} = makeAtriumDDRBoard({obstacles: false});
+  const sub = BYTE.slice(0, 4);
+  const s = B.begin(board, defs, {nets: sub, near: [18, 25], layer: "Top", mode: "stop"});
+  s.move([28, 24.6]); s.click();
+  assert.equal(s.switchLayer("Bottom").ok, true);
+  s.move([34, 24.6]); s.click();
+  assert.equal(s.switchLayer("Top").ok, true);
+  // Route south, then turn back west right across leg 0 and the first via array on Top: stop mode must cut back before hitting them.
+  s.move([36, 29]); s.click();
+  s.move([24, 29]); s.click();
+  const r = s.move([24, 20]);
+  assert.equal(r.status, "blocked", "turning back through leg 0 on Top is blocked");
+  s.click();
+  const plan = s.commit();
+  const tracks = plan.add.filter(i => i.kind === "track"), vias = plan.add.filter(i => i.kind === "via");
+  assertClear(tracks, 0.1);
+  for (const t of tracks) for (const v of vias) {
+    if (t.net === v.net) continue;
+    assert.ok(padGap(t, v.x, v.y, v.diameter / 2) >= 0.1 - 1e-6, t.net + " clears self-via " + v.net);
+  }
+  // switchLayer back onto Top right on top of existing vias must not overlap existing vias.
+  const s2 = B.begin(board, defs, {nets: sub, near: [18, 25], layer: "Top", mode: "walkaround"});
+  s2.move([24, 24.6]); s2.click();
+  assert.equal(s2.switchLayer("Bottom").ok, true);
+  s2.move([26, 24.6]); s2.click();
+  const backUp = s2.switchLayer("Top");
+  if (backUp.ok) {
+    const p2 = s2.commit(), v2 = p2.add.filter(i => i.kind === "via");
+    for (let i = 0; i < v2.length; i++) for (let j = i + 1; j < v2.length; j++) {
+      const d = Math.hypot(v2[i].x - v2[j].x, v2[i].y - v2[j].y);
+      const minD = v2[i].net === v2[j].net ? Math.max(v2[i].diameter, v2[j].diameter) : (v2[i].diameter + v2[j].diameter) / 2 + 0.1;
+      assert.ok(d >= minD - 1e-6, "stacked switchLayer vias keep clearance: " + d + " vs " + minD);
+    }
+  }
+});
+
+test("H2: fanout starts trace sourceParts (no false fly-by) and intermediate fly-by explains pin-swap refusal", () => {
+  const {board, defs, BYTE, ADDR} = makeAtriumDDRBoard({obstacles: false});
+  // Add short fanout tracks + vias out of U1 pads and start the bus from those fanout vias.
+  const u1Pads = B.membersNear(board, defs, BYTE, [18, 25]);
+  const fanIds = [];
+  u1Pads.forEach((m, k) => {
+    const end = [m.at[0] + 1.2, m.at[1]];
+    board.items.push({id: "ft" + k, kind: "track", net: m.net, layer: "Top", width: 0.1, points: [m.at.slice(), end]});
+    board.items.push({id: "fv" + k, kind: "via", net: m.net, layer: "Multi", x: end[0], y: end[1], diameter: 0.45, drill: 0.25});
+    fanIds.push("fv" + k);
+  });
+  // Also add an unselected track on DQ0 at the same endpoint to verify membersFromSelection filters by ids.
+  board.items.push({id: "unselected", kind: "track", net: BYTE[0], layer: "Top", width: 0.9, points: [[u1Pads[0].at[0] + 1.2, u1Pads[0].at[1]], [u1Pads[0].at[0] + 2.0, u1Pads[0].at[1]]]});
+  const selMembers = B.membersFromSelection(board, fanIds, [22, 25]);
+  assert.equal(selMembers.length, 11);
+  assert.ok(selMembers.every(m => m.kind === "via" && Math.abs(m.r - 0.225) < 1e-9), "membersFromSelection filters by ids");
+  const s = B.begin(board, defs, {members: selMembers, layer: "Top"});
+  const r = s.move([26, 24.6]);
+  assert.equal(r.bus.flyBy, false, "point-to-point fanout bus is not misclassified as fly-by");
+  s.click(); s.move([40, 24.6]); s.click();
+  const c = s.complete([43, 25]);
+  assert.equal(c.ok, true, c.message);
+  assert.equal(c.done, true, "finishes at U2 instead of routing back to U1");
+  assert.equal(c.swaps.length, 4, "pin swaps allowed at U2");
+
+  // Multi-load fly-by: swapped pins on intermediate load U2 gives fly-by specific refusal message.
+  const b2 = makeAtriumDDRBoard({obstacles: false});
+  const u2 = b2.board.items.find(i => i.id === "U2");
+  const pEntries = Object.entries(u2.pinNets).filter(([, n]) => ADDR.includes(n));
+  const tmp = u2.pinNets[pEntries[0][0]]; u2.pinNets[pEntries[0][0]] = u2.pinNets[pEntries[1][0]]; u2.pinNets[pEntries[1][0]] = tmp;
+  const sf = B.begin(b2.board, b2.defs, {nets: ADDR, near: [15, 19], layer: "Bottom"});
+  sf.move([15, 12]); assert.equal(sf.click().anchored, true); sf.move([40, 12]); assert.equal(sf.click().anchored, true);
+  const refuse = sf.complete([45, 20]);
+  assert.equal(refuse.ok, false);
+  assert.match(refuse.message, /intermediate fly-by/i);
+});
+
+test("H3: switchLayer in any/arc modes, next-layer clearances, allowsLayer enforcement and HDI microvias", () => {
+  const {board, defs, BYTE} = makeAtriumDDRBoard({obstacles: false});
+  const sub = BYTE.slice(0, 4);
+  // 1. Any-angle ribbon + switchLayer: no diagonal jump, DRC 0.
+  const sa = B.begin(board, defs, {nets: sub, near: [18, 25], layer: "Top", corner: "any"});
+  sa.move([28, 21]); sa.click();
+  const va = sa.switchLayer("Bottom");
+  assert.equal(va.ok, true, va.message);
+  sa.move([35, 18]); sa.click();
+  const pa = sa.commit();
+  assertClear(pa.add.filter(i => i.kind === "track"), 0.1);
+  assert.deepEqual(drc(applyAll(clone(board), pa), defs, []).filter(x => !["matchedLengths", "unrouted"].includes(x.type)), []);
+
+  // 2. allowsLayer enforced in begin() and switchLayer().
+  const bDeny = clone(board);
+  const rl = bDeny.rules.list.find(r => r.type === "routingLayers");
+  if (rl) rl.excluded = ["Bottom"];
+  else bDeny.rules.list.unshift({id: "rl1", type: "routingLayers", name: "NoBottom", enabled: true, priority: 0, scope: WaffleDesignQueryRecord.selector("all"), excluded: ["Bottom"]});
+  assert.throws(() => B.begin(bDeny, defs, {nets: sub, near: [18, 25], layer: "Bottom"}), /not allowed for routing/i);
+  const sd = B.begin(bDeny, defs, {nets: sub, near: [18, 25], layer: "Top"});
+  sd.move([24, 24.6]);
+  const swDeny = sd.switchLayer("Bottom");
+  assert.equal(swDeny.ok, false);
+  assert.match(swDeny.message, /not allowed for routing/i);
+  assert.equal(sd.state.anchors, 0, "denied layer change does not anchor");
+
+  // 3. Wider clearance on next layer (Bottom = 0.25 vs Top = 0.1) respected by via array.
+  const bClr = clone(board);
+  bClr.rules.list.unshift({id: "botclr", type: "clearance", name: "BotClr", enabled: true, priority: 0, scope: WaffleDesignQueryRecord.selector("layer", "Bottom"), gap: 0.25});
+  const sc = B.begin(bClr, defs, {nets: sub, near: [18, 25], layer: "Top"});
+  sc.move([24, 24.6]); sc.click();
+  const vc = sc.switchLayer("Bottom");
+  assert.equal(vc.ok, true, vc.message);
+  sc.move([34, 24.6]); sc.click();
+  const pc = sc.commit(), viasC = pc.add.filter(i => i.kind === "via");
+  for (let i = 0; i < viasC.length; i++) for (let j = i + 1; j < viasC.length; j++) {
+    const d = Math.hypot(viasC[i].x - viasC[j].x, viasC[i].y - viasC[j].y);
+    assert.ok(d >= 0.45 + 0.25 - 1e-6, "via pitch respects Bottom clearance 0.25: " + d);
+  }
+
+  // 4. HDI microvia span: refused when part.extra violates viaStyle rules, succeeds and emits all stacked microvia parts when legal.
+  require(require("../support/app-source-paths.cjs").appFile("viastack.js"));
+  const bHdi = clone(board);
+  bHdi.stackup = WaffleStackup.build(["Signal", "Signal", "Signal", "Signal", "Signal", "Signal"]);
+  bHdi.hdi = {top: 2, bottom: 2, skip: false, microvia: {diameter: 0.25, drill: 0.1, ipc4761: "VII"}};
+  const shBad = B.begin(bHdi, defs, {nets: sub, near: [18, 25], layer: "Top"});
+  shBad.move([24, 24.6]); shBad.click();
+  assert.equal(shBad.switchLayer("Inner 1").ok, false, "microvia part.extra refused under broad 0.4 mm viaStyle rule");
+  Object.assign(bHdi.rules.list.find(r => r.type === "viaStyle"), {diameterMin: 0.2, holeMin: 0.08});
+  const ann = bHdi.rules.list.find(r => r.type === "annularRing"); if (ann) ann.min = 0.05;
+  const sh = B.begin(bHdi, defs, {nets: sub, near: [18, 25], layer: "Top"});
+  sh.move([24, 24.6]); sh.click();
+  const vh = sh.switchLayer("Inner 1");
+  assert.equal(vh.ok, true, vh.message);
+  const ph = sh.commit(), hvias = ph.add.filter(i => i.kind === "via");
+  assert.equal(hvias.length, 4);
+  assert.ok(hvias.every(v => v.microvia === true && Math.abs(v.diameter - 0.25) < 1e-9 && v.fromLayer === "Top" && v.toLayer === "Inner 1"));
+  const sh2 = B.begin(bHdi, defs, {nets: sub, near: [18, 25], layer: "Top"});
+  sh2.move([24, 24.6]); sh2.click();
+  const vh2 = sh2.switchLayer("Inner 2");
+  assert.equal(vh2.ok, true, vh2.message);
+  const ph2 = sh2.commit(), hvias2 = ph2.add.filter(i => i.kind === "via");
+  assert.equal(hvias2.length, 8, "stacked chain emits 2 microvia parts per net");
+  assert.equal(hvias2.filter(v => v.microvia === true && v.fromLayer === "Top" && v.toLayer === "Inner 1").length, 4);
+  assert.equal(hvias2.filter(v => v.microvia === true && v.fromLayer === "Inner 1" && v.toLayer === "Inner 2").length, 4);
+});
+
+test("H4: collinear stop cut-back and 45arc multi-click preserve anchored copper and head split", () => {
+  const {board, defs, BYTE} = makeAtriumDDRBoard();
+  const sub = BYTE.slice(0, 4);
+  // 1. Collinear east click -> east move past H1 in stop mode: must stop before H1, never walk through it.
+  const s = B.begin(board, defs, {nets: sub, near: [18, 25], layer: "Top", mode: "stop"});
+  s.move([23, 24.6]); s.click();
+  const r = s.move([39, 24.6]);
+  assert.equal(r.status, "blocked", "collinear move past H1 cuts back cleanly");
+  for (const t of r.preview) assert.ok(padGap(t, 33, 24.6, 1.2) >= 0.1 - 1e-6, "cut-back clears H1");
+
+  // 2. 45arc multi-click: anchored arc is preserved intact when next head hits H1 in stop mode.
+  const s2 = B.begin(board, defs, {nets: sub, near: [18, 25], layer: "Top", corner: "45arc", mode: "stop"});
+  s2.move([22, 24.6]); s2.click();
+  s2.move([26, 20.6]); s2.click();
+  const beforeCommit = s2.commit().add.filter(i => i.kind === "track").map(t => plen(t.points));
+  const s3 = B.begin(board, defs, {nets: sub, near: [18, 25], layer: "Top", corner: "45arc", mode: "stop"});
+  s3.move([22, 24.6]); s3.click();
+  s3.move([26, 20.6]); s3.click();
+  const r3 = s3.move([36, 24.6]); // turns back down toward H1
+  assert.ok(r3.status === "blocked" || r3.status === "ok");
+  for (const t of r3.preview) assert.ok(padGap(t, 33, 24.6, 1.2) >= 0.1 - 1e-6, "45arc cut-back clears H1");
+  const anchoredPreview = r3.preview.filter(p => !p.head);
+  assert.equal(anchoredPreview.length, 4, "all 4 anchored members preserved");
+  anchoredPreview.forEach((p, k) => assert.ok(plen(p.points) >= beforeCommit[k] - 0.5, "anchored arc not truncated"));
+});
+
+test("H5: tuneGroup, route({tune:true}) and hopTargets preserve project rules and check explicit hop targets", () => {
+  const {board, defs, BYTE, ADDR} = makeAtriumDDRBoard();
+  const project = {documents: [board], library: [...defs.values()]};
+  const set = board.rules; delete board.rules; WaffleRules.store(board, project, set);
+  const r = B.route(board, defs, {nets: BYTE, from: [18, 25], layer: "Top", waypoints: [[26, 24.6], [40, 24.6]], finish: {to: [43, 25]}, tune: true, project});
+  assert.equal(r.ok, true, JSON.stringify(r.tune));
+  assert.equal(r.tune.ok, true);
+  assert.equal(r.tune.group, "MatchedLengths_Byte0");
+
+  // Explicit unreachable hopTargets on fly-by must report ok: false (not ok: true from zero spread).
+  const fb = makeAtriumDDRBoard();
+  const routed = B.route(fb.board, fb.defs, {nets: ADDR, from: [15, 19], layer: "Top", waypoints: [[15, 16], [15, 12], [40, 12], [45, 31], [58, 31]],
+    layers: [{after: 0, layer: "Bottom"}], visits: [{after: 2, to: [45, 20]}], finish: {to: [60, 20]}});
+  const b2 = applyAll(clone(fb.board), routed.plan);
+  const miss = B.tuneGroup(b2, fb.defs, ADDR, {hops: routed.hops, hopTargets: [200, 200]});
+  assert.equal(miss.ok, false, "unmet explicit hopTargets must fail ok");
+  assert.equal(miss.hops[0].ok, false);
+});
+
+test("M1-M9 & L fixes: updateRecord, toggleNeck before click, switchLayer rollback, 2-pt cutback, fly-by live preview, route guards, record/reroute, reverse/setOrder, moveInOrder, pairsOf, bus.gap, acute mitre", () => {
+  const {board, defs, BYTE, ADDR} = makeAtriumDDRBoard();
+  const sub = BYTE.slice(0, 4);
+
+  // M1: updateRecord & reroutePlan with project-only rules.
+  const bProj = clone(board), proj = {documents: [bProj], library: [...defs.values()]};
+  { const set = bProj.rules; delete bProj.rules; WaffleRules.store(bProj, proj, set); }
+  const s1 = B.begin(bProj, defs, {nets: BYTE, near: [18, 25], layer: "Top", project: proj});
+  s1.move([26, 24.6]); s1.click(); s1.move([40, 24.6]); s1.click();
+  assert.equal(s1.complete([43, 25]).done, true);
+  const rec1 = s1.record(), p1 = s1.commit();
+  rec1.ids = p1.add.map(i => i.id); rec1.sig = "old";
+  B.updateRecord(bProj, rec1, [{id: "x1"}, {id: "x2"}], [["x1"]]);
+  assert.deepEqual(rec1.ids, ["x1", "x2"]); assert.deepEqual(rec1.hops, [["x1"]]); assert.equal(rec1.sig, null);
+  rec1.ids = p1.add.map(i => i.id);
+  applyAll(bProj, p1);
+  bProj.items.find(i => i.id === "U2").x += 0.5; R.invalidate(bProj);
+  const rr1 = B.reroutePlan(bProj, defs, rec1, {project: proj});
+  assert.equal(rr1.r.done, true);
+
+  // M2: toggleNeck before first click toggles leg 0 without anchoring.
+  const s2 = B.begin(board, defs, {nets: sub, near: [18, 25], layer: "Top"});
+  s2.move([24, 24.6]);
+  assert.equal(s2.toggleNeck(), true);
+  assert.equal(s2.state.anchors, 0, "toggleNeck before first click does not anchor");
+  assert.equal(s2.state.neck, true);
+  assert.equal(s2.move([24, 24.6]).bus.neck, true);
+
+  // M3: failed switchLayer rolls back pre-click anchor and clicks log.
+  const bBlk = clone(board);
+  // Put a big keepout/pad directly ahead where no via array can fit.
+  for (let x = 22; x <= 42; x += 1.5) for (let y = 18; y <= 32; y += 1.5) bBlk.items.push({id: "blk_" + x + "_" + y, kind: "pad", x, y, w: 1.2, h: 1.2, shape: "round", drill: 0.4, layer: "Multi", net: "GND"});
+  const s3 = B.begin(bBlk, defs, {nets: sub, near: [18, 25], layer: "Top"});
+  s3.move([21, 24.6]);
+  const failSw = s3.switchLayer("Bottom");
+  assert.equal(failSw.ok, false);
+  assert.equal(s3.state.anchors, 0, "failed switchLayer does not leave an anchor");
+  assert.equal(s3.record().clicks.length, 0, "failed switchLayer leaves clicks empty");
+
+  // M4: complete() cuts back an overshot 2-point spine cleanly.
+  const bClean = makeAtriumDDRBoard({obstacles: false});
+  const s4 = B.begin(bClean.board, bClean.defs, {nets: BYTE, near: [18, 25], layer: "Top"});
+  s4.move([42.5, 24.6]); s4.click(); // single click past U2's approach line -> 2-point spine
+  const c4 = s4.complete([43, 25]);
+  assert.equal(c4.ok, true, c4.message);
+  assert.equal(c4.done, true);
+
+  // M5: complete() on intermediate fly-by load refreshes live preview object immediately.
+  const s5 = B.begin(bClean.board, bClean.defs, {nets: ADDR, near: [15, 19], layer: "Bottom"});
+  const live = s5.move([15, 12]); s5.click(); s5.move([40, 12]); s5.click();
+  const hop1 = s5.complete([45, 20]);
+  assert.equal(hop1.ok, true); assert.equal(hop1.done, false);
+  assert.equal(live.bus.hop, 2, "live preview hop updated immediately");
+  assert.deepEqual(live.bus.loads, ["U2"]);
+  assert.equal(live.bus.next, "U3");
+
+  // M6: route() rejects invalid via pattern without looping.
+  assert.throws(() => B.route(bClean.board, bClean.defs, {nets: sub, from: [18, 25], layer: "Top", waypoints: [[24, 24.6]], layers: [{after: 0, layer: "Bottom", pattern: "bogus"}]}), /via pattern/i);
+
+  // M7: record() saves order, neck, bend, via, visit.partId; reroutePlan replays interleaved events and resolves moved load via partId.
+  const s7 = B.begin(bClean.board, bClean.defs, {nets: sub, near: [18, 25], layer: "Top"});
+  s7.toggleNeck(); // initial neck
+  s7.toggleBend();
+  s7.move([24, 24.6]); s7.click();
+  assert.equal(s7.switchLayer("Bottom").ok, true);
+  s7.toggleNeck(); // un-neck after layer change
+  s7.move([34, 24.6]); s7.click();
+  assert.equal(s7.switchLayer("Top").ok, true);
+  s7.move([40, 24.6]); s7.click();
+  assert.equal(s7.complete([43, 25]).done, true);
+  const rec7 = s7.record(), p7 = s7.commit();
+  assert.equal(rec7.neck, true);
+  assert.equal(rec7.bend, true);
+  assert.ok(Array.isArray(rec7.order) && rec7.order.length === 4);
+  assert.equal(rec7.clicks.find(c => c.kind === "visit").partId, "U2");
+  const b7 = applyAll(clone(bClean.board), p7);
+  rec7.ids = p7.add.map(i => i.id);
+  b7.items.find(i => i.id === "U2").x += 2.0; R.invalidate(b7);
+  const rr7 = B.reroutePlan(b7, bClean.defs, rec7);
+  assert.equal(rr7.r.done, true, "reroutePlan resolves moved U2 via partId and replays neck/layer events");
+
+  // M8: reverse() works before first move, consecutively, and after setWidth/setGap/toggleNeck; setOrder refused after freeze.
+  const s8 = B.begin(bClean.board, bClean.defs, {nets: sub, near: [18, 25], layer: "Top"});
+  assert.equal(s8.reverse(), true, "reverse before first move");
+  assert.equal(s8.reverse(), true, "consecutive reverse when st.last is null");
+  s8.setWidth(0.12);
+  assert.equal(s8.reverse(), true, "reverse after setWidth");
+  assert.equal(s8.reverse(), true, "reverse back to non-crossing order");
+  s8.move([24, 24.6]); assert.equal(s8.click().anchored, true);
+  assert.equal(s8.setOrder(sub), false, "setOrder refused after first anchor");
+
+  // M9: moveInOrder keeps diff pairs adjacent.
+  const dp = B.pairsOf(board, ["DQ0", "DQS0_P", "DQS0_N", "DQ1"]);
+  assert.deepEqual(B.moveInOrder(["DQ0", "DQS0_P", "DQS0_N", "DQ1"], 0, 1, dp), ["DQS0_P", "DQS0_N", "DQ0", "DQ1"]);
+  assert.deepEqual(B.moveInOrder(["DQ0", "DQS0_P", "DQS0_N", "DQ1"], 2, -1, dp), ["DQS0_P", "DQS0_N", "DQ0", "DQ1"]);
+  assert.equal(B.moveInOrder(["DQS0_P", "DQS0_N", "DQ0"], 1, -1, dp), null);
+
+  // L: pairsOf _T/_C (case-insensitive) & _p/_n.
+  const tp = B.pairsOf({items: []}, ["CLK_T", "CLK_C", "ck_t", "ck_c", "sig_p", "sig_n"]);
+  assert.equal(tp.get("CLK_T")?.negative, "CLK_C");
+  assert.equal(tp.get("ck_t")?.negative, "ck_c");
+  assert.equal(tp.get("sig_p")?.negative, "sig_n");
+
+  // L: bus.gap / bus.pitch skips internal diff-pair gap when order[0..1] is a pair.
+  const sp = B.begin(bClean.board, bClean.defs, {nets: ["DQS0_P", "DQS0_N", "DQ0"], near: [18, 25], layer: "Top", order: ["DQS0_P", "DQS0_N", "DQ0"]});
+  const rp = sp.move([26, 24.6]);
+  assert.ok(Math.abs(rp.bus.gap - 0.1) < 2e-4, "bus.gap uses inter-member gap 0.1 not pair gap 0.12: " + rp.bus.gap);
+
+  // L: offsetPath acute hairpin guard prevents spikes.
+  const sharp = B.offsetPath([[0, 0], [10, 0], [0, 0.2]], -1);
+  assert.ok(sharp.pts.every(p => p[0] <= 12 && Math.abs(p[1]) <= 5), "acute hairpin bevelled without spike: " + JSON.stringify(sharp.pts));
+
+  // L: zoneGeometry respects tighter maxSkew than tolerance / 4.
+  const zBoard = {kind: "pcb", items: [
+    {id: "t0", kind: "track", net: "DQS0_P", layer: "Top", width: 0.1, points: [[0, 0], [20, 0]]},
+    {id: "t1", kind: "track", net: "DQS0_N", layer: "Top", width: 0.1, points: [[0, 0.22], [20, 0.22]]}
+  ], rules: bClean.board.rules};
+  const z = B.zones(zBoard, ["DQS0_P", "DQS0_N"], 4)[0];
+  const zg = B.zoneGeometry(z, [{net: "DQS0_P", length: 20}, {net: "DQS0_N", length: 20.04}], R.core.rulesFor(zBoard), ["DQS0_P", "DQS0_N"],
+    {tolerance: 0.254, maxSkew: 0.02, pairs: B.pairsOf(zBoard, ["DQS0_P", "DQS0_N"])});
+  assert.ok(Math.abs(zg.lens[0] - zg.lens[1]) <= 0.02 + 1e-6, "zoneGeometry tightens skew to maxSkew 0.02: " + Math.abs(zg.lens[0] - zg.lens[1]));
+});
+
+test("Wave 2B: pairsOf rejects STOP/STON & CAP/CAN, typed via-via clearance, switchLayer rollback, keepScene, blind-via source trace, 45arc perf", () => {
+  // 1. pairsOf: rejects false positives (STOP/STON, CAP/CAN, EN/EP) while pairing CLK_T/CLK_C, DQS0_T/DQS0_C, DQS0_P/DQS0_N.
+  const fp = B.pairsOf({items: []}, ["STOP", "STON", "CAP", "CAN", "EN", "EP", "CLK_T", "CLK_C", "DQS0_T", "DQS0_C", "DQS0_P", "DQS0_N"]);
+  assert.equal(fp.has("STOP"), false, "STOP must not pair with STON");
+  assert.equal(fp.has("STON"), false);
+  assert.equal(fp.has("CAP"), false, "CAP must not pair with CAN");
+  assert.equal(fp.has("CAN"), false);
+  assert.equal(fp.has("EN"), false, "EN must not pair with EP");
+  assert.equal(fp.has("EP"), false);
+  assert.equal(fp.get("CLK_T")?.negative, "CLK_C");
+  assert.equal(fp.get("DQS0_T")?.negative, "DQS0_C");
+  assert.equal(fp.get("DQS0_P")?.negative, "DQS0_N");
+
+  // 2. Typed rules.physical via-to-via clearance (0.35 mm vs 0.1 mm track clearance) enforced in switchLayer.
+  const {board, defs, BYTE} = makeAtriumDDRBoard({obstacles: false});
+  const sub = BYTE.slice(0, 4);
+  const bTyped = clone(board);
+  const clrRule = bTyped.rules.list.find(r => r.type === "clearance");
+  clrRule.objects = {"via-via": 0.35};
+  for (const pattern of ["inline", "staggered"]) {
+    const s = B.begin(bTyped, defs, {nets: sub, near: [18, 25], layer: "Top", viaPattern: pattern});
+    s.move([24, 24.6]); s.click();
+    const sw = s.switchLayer("Bottom");
+    assert.equal(sw.ok, true, pattern + ": " + sw.message);
+    s.move([34, 24.6]); s.click();
+    const p = s.commit(), vias = p.add.filter(i => i.kind === "via");
+    assert.equal(vias.length, 4);
+    for (let i = 0; i < vias.length; i++) for (let j = i + 1; j < vias.length; j++) {
+      const d = Math.hypot(vias[i].x - vias[j].x, vias[i].y - vias[j].y);
+      assert.ok(d >= 0.45 + 0.35 - 1e-6, pattern + " typed via-via clearance 0.35 respected: " + d);
+    }
+    const after = applyAll(clone(bTyped), p);
+    const bad = drc(after, defs, []).filter(x => !["matchedLengths", "unrouted"].includes(x.type));
+    assert.deepEqual(bad.map(x => x.type + " " + x.message), [], pattern + " typed via-via DRC 0");
+  }
+
+  // 3. switchLayer rollback recomputes st.last cleanly in sync with W.scene after push preview.
+  const ddrObs = makeAtriumDDRBoard();
+  const bRoll = clone(ddrObs.board);
+  // Put blocking pads on Bottom so Top push preview succeeds on GPIO7, while switchLayer("Bottom") fails and rolls back.
+  for (let x = 28; x <= 42; x += 1.2) for (let y = 18; y <= 32; y += 1.2)
+    bRoll.items.push({id: "rb_" + x + "_" + y, kind: "pad", x, y, w: 1.1, h: 1.1, shape: "round", drill: 0, layer: "Bottom", net: "GND"});
+  const sRoll = B.begin(bRoll, ddrObs.defs, {nets: BYTE, near: [18, 25], layer: "Top", mode: "push"});
+  sRoll.move([21.5, 24.6]); sRoll.click();
+  const pushedBefore = sRoll.move([29, 24.6]);
+  assert.equal(pushedBefore.status, "pushed");
+  const swFail = sRoll.switchLayer("Bottom");
+  assert.equal(swFail.ok, false, "blocked via array fails and rolls back");
+  assert.equal(sRoll.state.anchors, 1, "rollback restores anchor count");
+  assert.ok(sRoll.world.scene.mods.size > 0, "rollback recomputed st.last in sync with W.scene push");
+  assert.equal(sRoll.click().anchored, true, "click after rollback anchors cleanly using refreshed st.last");
+  // commit({keepScene: true}) preserves W.scene.mods; commit() without keepScene resets it.
+  const pKeep = sRoll.commit({keepScene: true});
+  assert.ok(pKeep.add.length > 0 && pKeep.modify.length > 0);
+  assert.ok(sRoll.world.scene.mods.size > 0, "commit({keepScene: true}) preserves W.scene");
+  sRoll.commit();
+  assert.equal(sRoll.world.scene.mods.size, 0, "commit() resets W.scene");
+
+  // 4. Empty commit emits no modify entries even if st.base is empty, and double-toggle neck does not invent preWidths.
+  const sNeck = B.begin(board, defs, {nets: sub, near: [18, 25], layer: "Top"});
+  assert.deepEqual(sNeck.commit().modify, []);
+  sNeck.move([24, 24.6]); sNeck.click();
+  assert.equal(sNeck.switchLayer("Bottom").ok, true);
+  assert.equal(sNeck.toggleNeck(), true);
+  assert.equal(sNeck.toggleNeck(), false); // double toggle while previous leg was NOT necked
+  const rNeck = sNeck.move([34, 24.6]);
+  const botHeads = rNeck.preview.filter(p => p.layer === "Bottom" && !p.head);
+  assert.ok(botHeads.every(p => Math.abs(p.width - 0.1) < 1e-9), "double-toggle neck on non-necked prev leg keeps preferred width");
+
+  // 5. traceConnectedSourceParts respects non-overlapping blind vias (Top..Inner 1 vs Inner 2..Bottom at same XY).
+  const bBlind = clone(board);
+  bBlind.stackup = WaffleStackup.build(["Signal", "Signal", "Signal", "Signal"]);
+  const u1Pads = B.membersNear(bBlind, defs, sub, [18, 25]);
+  const u2Pads = B.membersNear(bBlind, defs, sub, [43, 25]);
+  const startMembers = [];
+  sub.forEach((net, k) => {
+    const vx = 25, vy = 22 + k * 0.8;
+    // Top..Inner 1 blind via connected to U1 on Top
+    bBlind.items.push({id: "bt_u1_" + k, kind: "track", net, layer: "Top", width: 0.1, points: [u1Pads[k].at.slice(), [vx, vy]]});
+    bBlind.items.push({id: "bv_top_" + k, kind: "via", net, layer: "Multi", fromLayer: "Top", toLayer: "Inner 1", x: vx, y: vy, diameter: 0.4, drill: 0.2});
+    // Inner 2..Bottom blind via at the EXACT same (vx, vy), connected to U2 on Bottom (no copper overlap with Top..Inner 1!)
+    bBlind.items.push({id: "bt_u2_" + k, kind: "track", net, layer: "Bottom", width: 0.1, points: [u2Pads[k].at.slice(), [vx, vy]]});
+    bBlind.items.push({id: "bv_bot_" + k, kind: "via", net, layer: "Multi", fromLayer: "Inner 2", toLayer: "Bottom", x: vx, y: vy, diameter: 0.4, drill: 0.2});
+    startMembers.push({net, at: [vx, vy], layer: null, r: 0.2, kind: "via"});
+  });
+  // Starting on Top: only U1 is traced as source (U2 remains the destination load, not excluded as a source!).
+  const sBlind = B.begin(bBlind, defs, {members: startMembers, layer: "Top"});
+  const rBlind = sBlind.move([30, 23]);
+  assert.equal(rBlind.bus.next, "U2", "Top blind-via start traces U1 only and keeps U2 as next load");
+
+  // 6. Performance smoke check on blocked 45arc multi-leg move (cached prevSegs/layerVias + unfilleted bisection).
+  const sPerf = B.begin(ddrObs.board, ddrObs.defs, {nets: BYTE, near: [18, 25], layer: "Top", corner: "45arc", mode: "stop"});
+  sPerf.move([21, 24.6]); sPerf.click();
+  assert.equal(sPerf.switchLayer("Bottom").ok, true);
+  sPerf.move([26, 20.6]); sPerf.click();
+  assert.equal(sPerf.switchLayer("Top").ok, true);
+  sPerf.move([28, 20.6]); sPerf.click();
+  const perfMs = [];
+  for (let i = 0; i < 15; i++) {
+    const t0 = performance.now();
+    const r = sPerf.move([35.0 + i * 0.05, 24.6]);
+    perfMs.push(performance.now() - t0);
+    assert.equal(r.status, "blocked");
+  }
+  perfMs.sort((a, b) => a - b);
+  const p95 = perfMs[Math.floor(perfMs.length * 0.95)];
+  assert.ok(p95 <= 16, "45arc blocked multi-leg move p95 " + p95.toFixed(2) + " ms <= 16 ms");
+});
+
+test("staggered HDI bus routing: resolves staggered microvias, Inner 1 bridge tracks, preview, and full DRC", () => {
+  for (const m of ["viastack", "hdi"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const p = Waffle.project("BusHDI", []);
+  const board = p.documents.find(d => d.kind === "pcb");
+  board.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  const stack = WaffleStackup.preset("8");
+  let dk = 0;
+  for (const l of stack.layers) if (l.type === "Dielectric") { dk++; if (dk <= 2 || dk >= 6) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  board.stackup = {version: 1, layers: stack.layers, drillPairs: []};
+  WaffleHDI.apply(board, new Map(), {config: {top: 2, bottom: 2, stacking: "staggered", microvia: {diameter: .25, drill: .1, ipc4761: "VII"}}}, p);
+  const nets = ["D0", "D1", "D2"];
+  nets.forEach((net, i) => {
+    board.items.push(
+      {id: "s" + i, kind: "pad", x: 5, y: 14 + i * 0.8, w: .4, h: .4, shape: "round", layer: "Top", net},
+      {id: "e" + i, kind: "pad", x: 25, y: 14 + i * 0.8, w: .4, h: .4, shape: "round", layer: "Inner 2", net}
+    );
+  });
+  for (const viaPattern of ["inline", "staggered"]) {
+    const s = B.begin(board, new Map(), {nets, near: [5, 14.8], layer: "Top", viaPattern, project: p});
+    s.move([12, 14.8]); s.click();
+    const sw = s.switchLayer("Inner 2");
+    assert.ok(sw.ok, viaPattern + ": " + sw.message);
+    const preview = s.move([20, 14.8]);
+    assert.equal(preview.vias.length, 6, viaPattern + " preview expands all staggered parts");
+    assert.ok(preview.preview.some(t => t.layer === "Inner 1"), viaPattern + " preview includes Inner 1 bridge tracks");
+    s.click();
+    const done = s.complete([25, 14.8]);
+    assert.ok(done.ok, viaPattern + " complete: " + done.message);
+    const plan = s.commit();
+    const vias = plan.add.filter(i => i.kind === "via");
+    const bridges = plan.add.filter(i => i.kind === "track" && i.layer === "Inner 1");
+    assert.equal(vias.length, 6);
+    assert.equal(bridges.length, 3);
+    assert.ok(vias.every(v => v.microvia && v.diameter === .25 && v.drill === .1));
+    for (const net of nets) {
+      const nv = vias.filter(v => v.net === net);
+      assert.equal(nv.length, 2);
+      assert.ok(Math.hypot(nv[1].x - nv[0].x, nv[1].y - nv[0].y) >= 0.354 - 1e-6);
+      const nb = bridges.find(b => b.net === net);
+      assert.ok(nb && Math.hypot(nb.points[0][0] - nv[0].x, nb.points[0][1] - nv[0].y) < 1e-6 && Math.hypot(nb.points[1][0] - nv[1].x, nb.points[1][1] - nv[1].y) < 1e-6);
+    }
+    const after = {...board, items: [...board.items, ...plan.add]};
+    const res = WaffleRules.drc(after, new Map(), WaffleRules.effective(after, p), {project: p, types: ["layerPairs", "hdiVias", "holeToHole", "clearance", "viaStyle", "annularRing"]});
+    assert.deepEqual(res.violations, [], viaPattern + " DRC: " + JSON.stringify(res.violations));
+    const conn = WaffleConnectivity.inspect(after, new Map());
+    assert.equal(conn.airwires.length, 0); assert.equal(conn.shorts.length, 0);
+  }
+
+  // Tight clearance (0.10 mm) where vd + clearance (0.35) < drill + holeToHole (0.354): inline via array still includes holeToHole in pitch.
+  {
+    const set = Waffle.clone(WaffleRules.effective(board, p));
+    const clr = set.list.find(r => r.type === "clearance");
+    if (clr) clr.gap = 0.1;
+    WaffleRules.store(board, p, set);
+    const s = B.begin(board, new Map(), {nets, near: [5, 14.8], layer: "Top", viaPattern: "inline", project: p});
+    s.move([12, 14.8]); s.click();
+    const sw = s.switchLayer("Inner 2");
+    assert.ok(sw.ok, "inline bus honors holeToHole pitch when vd + clr < drill + h2h: " + sw.message);
+    assert.equal(sw.vias, 6, "switchLayer reports expanded microvia count");
+  }
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("ok - " + c.name); }

@@ -176,7 +176,7 @@ test("fanout v2 on an HDI board: via-in-pad microvias, stacked within the limit,
     assert.equal(F.planV2(b.d,b.defs,options).report.microvias,0, "the original broad rules exclude the specified laser drill");
     WaffleHDI.addRules(b.d,project,b.defs);
     const f = F.planV2(b.d, b.defs, options);
-    const sized = WaffleRules.drc({...b.d,items:[...b.d.items,...f.add]},b.defs,WaffleRules.stored(b.d,project),{project,types:["viaStyle","annularRing","holeSize"]});
+    const sized = WaffleRules.drc({...b.d,items:[...b.d.items,...f.add]},b.defs,WaffleRules.stored(b.d,project),{project,types:["viaStyle","annularRing","holeSize","holeToHole"]});
     const added = new Set(f.add.map(i=>i.id));
     assert.deepEqual(sized.violations.filter(v=>added.has(v.id)),[]);
     const rep = f.report;
@@ -213,6 +213,58 @@ test("fanout v2 thermal vias in a QFN exposed pad", () => {
   assert.ok(f.report.thermal > 0, "exposed GND pad gets a thermal via array");
   const r = applyCheck(b.d, b.defs, f);
   assert.deepEqual(r.violations, []); assert.equal(r.shorts, 0);
+});
+test("holeToHole.allowStackedMicrovias === false forces staggered fanout and blocks stacked hdiVias in autorouter v2", () => {
+  const b = B.synthetic["bga256-6L"]();
+  b.d.items.push({id: "in4", kind: "track", layer: "Inner 4", width: 0.1, points: [[1, 1], [1.5, 1]], net: ""});
+  const st6 = WaffleStackup.preset("6");
+  let dk6 = 0;
+  for (const l of st6.layers) if (l.type === "Dielectric") { dk6++; if (dk6 <= 2 || dk6 >= 4) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  b.d.stackup = {version: 1, layers: st6.layers, drillPairs: []};
+  b.d.hdi = {version: 1, top: 2, bottom: 2, microvia: {diameter: 0.25, drill: 0.1}};
+  const u = b.d.items.find(i => i.ref === "U1");
+  const project = {documents: [b.d], library: [...b.defs.values()]};
+  WaffleHDI.addRules(b.d, project, b.defs);
+  const set = WaffleRules.stored(b.d, project);
+  const hh = set.list.find(r => r.type === "holeToHole");
+  if (hh) hh.allowStackedMicrovias = false;
+  else set.list.push({id: "hh_nostack", type: "holeToHole", enabled: true, scope: WaffleDesignQueryRecord.selector("all"), gap: 0.254, allowStackedMicrovias: false});
+  WaffleRules.store(b.d, project, set);
+
+  const f = F.planV2(b.d, b.defs, {components: [u.id], layers: ["Top", "Inner 2", "Inner 3", "Bottom"], project});
+  assert.ok(f.report.microvias > 0 && f.report.staggered > 0 && !f.report.stacks, "allowStackedMicrovias:false staggers instead of stacking");
+  const afterFan = {...b.d, items: [...b.d.items, ...f.add]};
+  const fanDrc = WaffleRules.drc(afterFan, b.defs, WaffleRules.stored(b.d, project), {project, types: ["holeToHole", "hdiVias", "clearance"]});
+  const added = new Set(f.add.map(i => i.id));
+  assert.deepEqual(fanDrc.violations.filter(v => added.has(v.id) || added.has(v.otherId)), [], JSON.stringify(fanDrc.violations));
+  const microIds = new Set(f.add.filter(i => i.microvia).map(i => i.id));
+  const microDrc = WaffleRules.drc(afterFan, b.defs, WaffleRules.stored(b.d, project), {project, types: ["viaStyle", "annularRing", "holeSize"]});
+  assert.deepEqual(microDrc.violations.filter(v => microIds.has(v.id)), [], JSON.stringify(microDrc.violations));
+
+  // Autorouter v2 hdiVias post-pass must not stack microvias when allowStackedMicrovias === false.
+  const pb = Waffle.project("AR2HDI", WaffleParts.catalogue), db = pb.documents.find(d => d.kind === "pcb");
+  db.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const st = WaffleStackup.preset("8");
+  let dk = 0;
+  for (const l of st.layers) if (l.type === "Dielectric") { dk++; if (dk <= 2 || dk >= 6) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  db.stackup = {version: 1, layers: st.layers, drillPairs: []};
+  WaffleHDI.apply(db, new Map(), {config: {top: 2, bottom: 2, microvia: {diameter: 0.25, drill: 0.1, ipc4761: "VII"}}}, pb);
+  const s2 = WaffleRules.stored(db, pb);
+  const hh2 = s2.list.find(r => r.type === "holeToHole");
+  if (hh2) hh2.allowStackedMicrovias = false;
+  else s2.list.push({id: "hh2", type: "holeToHole", enabled: true, scope: WaffleDesignQueryRecord.selector("all"), gap: 0.254, allowStackedMicrovias: false});
+  WaffleRules.store(db, pb, s2);
+  db.items.push(
+    {id: "a1", kind: "pad", x: 5, y: 10, w: .5, h: .5, shape: "round", layer: "Top", net: "SIG"},
+    {id: "a2", kind: "pad", x: 20, y: 10, w: .5, h: .5, shape: "round", layer: "Inner 2", net: "SIG"},
+    {id: "w1", kind: "track", points: [[12, 1], [12, 19]], width: .3, layer: "Top", net: "GND"}
+  );
+  const plan = V2.routeBoard(db, new Map(), {project: pb, layers: ["Top", "Inner 2"], fanout: false, viaDiameter: 0.6, viaDrill: 0.3});
+  const arVias = plan.add.filter(i => i.kind === "via");
+  assert.ok(arVias.length > 0 && arVias.every(v => !v.microvia), "allowStackedMicrovias:false keeps through via rather than stacking microvias");
+  const afterAr = {...db, items: [...db.items, ...plan.add]};
+  const arDrc = WaffleRules.drc(afterAr, new Map(), WaffleRules.stored(db, pb), {project: pb, types: ["holeToHole", "hdiVias"]});
+  assert.deepEqual(arDrc.violations, [], JSON.stringify(arDrc.violations));
 });
 
 let failed = 0;

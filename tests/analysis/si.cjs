@@ -124,6 +124,235 @@ const defs = new Map();
   // Top → Inner 2 sharing Inner 1? (Top refs Inner 1; a Top-to-Top via has no layer change.)
 }
 
+// ---- 3b. return-path stitching across negative Plane layers -------------------------------
+{
+  const sig = [track("t1", "SIG", "Top", .2, [[5, 5], [20, 5]]), via("v1", "SIG", 20, 5), track("t2", "SIG", "Bottom", .2, [[20, 5], [35, 5]])];
+  const farPad = (id, net) => ({id, kind: "pad", layer: "Top", net, x: 55, y: 35, w: .8, h: .8, shape: "round"});
+  const planeBoard = (layers, items) => ({kind: "pcb", id: "pb", name: "Planes", outline: [[0, 0], [60, 0], [60, 40], [0, 40]],
+    stackup: {version: 1, layers}, items});
+
+  // Two negative Plane layers assigned to GND via layer name (when GND exists on the board).
+  const gndPlanes = S.build(["Signal", "Plane", "Plane", "Signal"], [, "GND", "GND"]).layers;
+  let n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, [...sig, farPad("gp", "GND")]), defs, {}), "SIG");
+  assert.equal(n.returns.length, 1);
+  assert.equal(n.returns[0].kind, "missing-via", "two GND negative planes without stitching via fail");
+  assert.equal(n.returns[0].status, "fail");
+  assert.deepEqual(n.returns[0].refsFrom, [{layer: "Inner 1", net: "GND"}]);
+  assert.deepEqual(n.returns[0].refsTo, [{layer: "Inner 2", net: "GND"}]);
+  n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, [...sig, via("gv", "GND", 20.8, 5)]), defs, {}), "SIG");
+  assert.equal(n.returns[0].kind, "via", "GND stitching via joins two negative GND planes");
+  assert.equal(n.returns[0].status, "ok");
+  close(n.returns[0].distance, .8, 1e-6);
+  n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, [...sig, via("gv", "GND", 22, 5)]), defs, {returnRadius: 1}), "SIG");
+  assert.equal(n.returns[0].kind, "missing-via", "via outside returnRadius is not accepted");
+
+  // Plane labels only resolve to nets that actually exist on the board (never invent floating nets).
+  {
+    const mk = (label, nets) => planeBoard(S.build(["Signal", "Plane", "Plane", "Signal"], [, label, label]).layers,
+      [...sig, ...nets.map((net, i) => farPad("fp" + i, net))]);
+    for (const [label, nets] of [
+      ["3V3 Plane", ["+3V3"]],
+      ["-5V Plane", ["5V"]],
+      ["Ground Plane", ["GND"]],
+      ["DGND Plane", ["GND"]],
+      ["VCC/GND Plane", ["VCC", "GND"]],
+      ["GND", []]
+    ]) {
+      const b = mk(label, nets);
+      assert.equal(S.planeNet(b, defs, "Inner 1"), S.UNASSIGNED_PLANE, label + " with {" + nets.join(",") + "} stays unassigned");
+      const r = SI.analyzeNet(SI.context(b, defs, {}), "SIG").returns[0];
+      assert.equal(r.kind, "unassigned-plane", label + " emits unassigned-plane");
+      assert.equal(r.status, "warn");
+    }
+    const exact = mk("+3V3 Plane", ["+3V3"]);
+    assert.equal(S.planeNet(exact, defs, "Inner 1"), "+3V3", "stripped label matching board net resolves");
+    const negRail = mk("-5V Plane", ["-5V", "5V"]);
+    assert.equal(S.planeNet(negRail, defs, "Inner 1"), "-5V", "negative rail preserves leading minus sign");
+    const prefixNeg = mk("Plane -5V", ["-5V", "5V"]);
+    assert.equal(S.planeNet(prefixNeg, defs, "Inner 1"), "-5V", "Plane prefix preserves negative rail sign");
+  }
+
+  // Negative Plane layers assigned via parenthesized/Plane-suffixed names matching board nets.
+  const parenPlanes = S.build(["Signal", "Plane", "Plane", "Signal"], [, "Internal Layer L2 (GND)", "GND Plane"]).layers;
+  n = SI.analyzeNet(SI.context(planeBoard(parenPlanes, [...sig, via("gv", "GND", 20.5, 5)]), defs, {}), "SIG");
+  assert.equal(n.returns[0].kind, "via"); assert.equal(n.returns[0].status, "ok");
+
+  // Mixed positive pour (Signal layer) + negative Plane layer on GND.
+  const mixedStack = S.build(["Signal", "Signal", "Plane", "Signal"], [, "Mid1", "GND"]).layers;
+  const mixedItems = [poly("g1", "GND", "Inner 1", 0, 0, 60, 40), ...sig];
+  n = SI.analyzeNet(SI.context(planeBoard(mixedStack, mixedItems), defs, {}), "SIG");
+  assert.equal(n.returns[0].kind, "missing-via", "positive pour + negative plane still require stitching via");
+  n = SI.analyzeNet(SI.context(planeBoard(mixedStack, [...mixedItems, via("gv", "GND", 20.8, 5)]), defs, {}), "SIG");
+  assert.equal(n.returns[0].kind, "via", "GND stitching via joins positive pour and negative plane");
+  assert.equal(n.returns[0].status, "ok");
+
+  // Negative plane on a non-reference net (VCC) is skipped for GND stitching and flagged as net-change.
+  const gndVcc = S.build(["Signal", "Plane", "Plane", "Signal"], [, "GND", "VCC"]).layers;
+  n = SI.analyzeNet(SI.context(planeBoard(gndVcc, [...sig, farPad("vp", "VCC"), via("gv", "GND", 20.5, 5)]), defs, {}), "SIG");
+  assert.equal(n.returns[0].kind, "net-change", "GND via does not stitch GND plane to VCC negative plane");
+  assert.equal(n.returns[0].status, "fail");
+  const cap = {id: "c1", kind: "part", ref: "C9", def: "x", x: 22, y: 5, angle: 0, pinNets: {1: "GND", 2: "VCC"}};
+  n = SI.analyzeNet(SI.context(planeBoard(gndVcc, [...sig, cap]), defs, {}), "SIG");
+  assert.equal(n.returns[0].kind, "capacitor"); assert.equal(n.returns[0].by, "C9");
+
+  // Two VCC negative planes skip a GND via (non-reference net) and report missing-via.
+  const vccPlanes = S.build(["Signal", "Plane", "Plane", "Signal"], [, "VCC", "VCC"]).layers;
+  n = SI.analyzeNet(SI.context(planeBoard(vccPlanes, [...sig, farPad("vp", "VCC"), via("gv", "GND", 20.5, 5)]), defs, {}), "SIG");
+  assert.equal(n.returns[0].kind, "missing-via", "non-reference GND via does not stitch VCC negative planes");
+
+  // Unassigned Plane layers (no net, generic names) emit unassigned-plane warning (not missing-via or net-change).
+  n = SI.analyzeNet(SI.context(board([...sig, via("gv", "GND", 20.5, 5)]), defs, {}), "SIG");
+  assert.equal(n.returns[0].kind, "unassigned-plane", "unassigned Plane layers emit unassigned-plane");
+  assert.equal(n.returns[0].status, "warn");
+  assert.equal(SI.planeNet(board([]), defs, "Inner 1"), S.UNASSIGNED_PLANE);
+
+  // doc.layerNames (with generic layer names) and space/underscore/hyphen Plane labels.
+  {
+    const bLayerNames = planeBoard(S.build(["Signal", "Plane", "Plane", "Signal"]).layers, [...sig, via("gv", "GND", 20.5, 5)]);
+    bLayerNames.layerNames = {"Inner 1": "GND Plane", "Inner 2": "GND_Plane"};
+    const rNames = SI.analyzeNet(SI.context(bLayerNames, defs, {}), "SIG").returns[0];
+    assert.equal(rNames.kind, "via");
+    assert.deepEqual(rNames.refsFrom, [{layer: "Inner 1", net: "GND"}]);
+    assert.deepEqual(rNames.refsTo, [{layer: "Inner 2", net: "GND"}]);
+
+    const hyphenBoard = planeBoard(S.build(["Signal", "Plane", "Plane", "Signal"], [, "VCC-Plane", "VCC_Plane"]).layers,
+      [...sig, via("vv", "VCC", 20.5, 5)]);
+    assert.equal(SI.analyzeNet(SI.context(hyphenBoard, defs, {}), "SIG").returns[0].kind, "via");
+
+    // Custom non-supply net via "REF_Plane" / "REF-Plane" when net exists on board.
+    const customNameBoard = planeBoard(S.build(["Signal", "Plane", "Plane", "Signal"], [, "SIGREF_Plane", "SIGREF-Plane"]).layers,
+      [...sig, via("sv", "SIGREF", 20.5, 5)]);
+    assert.equal(SI.analyzeNet(SI.context(customNameBoard, defs, {}), "SIG").returns[0].kind, "via");
+  }
+
+  // Split negative planes (GND on left, VCC on right of Inner 1) produce split-crossing under a Top track.
+  {
+    const splitNeg = planeBoard(S.build(["Signal", "Plane", "Plane", "Signal"]).layers, [
+      {...poly("sp1", "GND", "Inner 1", 0, 0, 20, 40), powerPlane: {sourceLayer: "PLANE1"}},
+      {...poly("sp2", "VCC", "Inner 1", 20.5, 0, 60, 40), powerPlane: {sourceLayer: "PLANE1"}},
+      {...poly("sp3", "GND", "Inner 2", 0, 0, 60, 40), powerPlane: {sourceLayer: "PLANE2"}},
+      track("t1", "SIG", "Top", .2, [[5, 5], [35, 5]])
+    ]);
+    const sn = SI.analyzeNet(SI.context(splitNeg, defs, {}), "SIG");
+    const sc = sn.events.find(e => e.kind === "split-crossing");
+    assert.ok(sc, "split negative plane produces split-crossing");
+    assert.equal(sc.from, "GND"); assert.equal(sc.to, "VCC");
+  }
+
+  // pours-only fallback on Plane layers when WafflePCBPours is not loaded (no polygon items).
+  {
+    const poursOnlyDoc = planeBoard(S.build(["Signal", "Plane", "Plane", "Signal"]).layers, [...sig, via("gv", "GND", 20.5, 5)]);
+    poursOnlyDoc.pcbDrawing = {pours: [
+      {layer: "Inner 1", net: "GND", count: 0, data: "", bounds: [0, 0, 60, 40]},
+      {layer: "Inner 2", net: "GND", count: 0, data: "", bounds: [0, 0, 60, 40]}
+    ]};
+    const savedPours = globalThis.WafflePCBPours;
+    delete globalThis.WafflePCBPours;
+    try {
+      const pn = SI.analyzeNet(SI.context(poursOnlyDoc, defs, {}), "SIG");
+      assert.equal(pn.returns[0].kind, "via", "pours-only fallback resolves plane net without WafflePCBPours");
+      assert.equal(pn.returns[0].status, "ok");
+    } finally { globalThis.WafflePCBPours = savedPours; }
+  }
+
+  // A single shelved or keepout polygon on a GND Plane layer does not remove the whole plane.
+  {
+    const shelvedDoc = planeBoard(gndPlanes, [
+      farPad("gp", "GND"),
+      {...poly("sh1", "GND", "Inner 1", 0, 0, 10, 10), shelved: true},
+      ...sig
+    ]);
+    const sn = SI.analyzeNet(SI.context(shelvedDoc, defs, {}), "SIG");
+    assert.equal(sn.events.some(e => e.kind === "no-reference"), false, "shelved polygon on GND Plane does not drop whole plane");
+    assert.equal(sn.returns[0].kind, "missing-via", "GND Plane still resolves despite shelved polygon");
+
+    const keepoutDoc = planeBoard(gndPlanes, [
+      farPad("gp", "GND"),
+      {...poly("ko1", "", "Inner 1", 0, 0, 10, 10), keepout: true},
+      ...sig
+    ]);
+    const kn = SI.analyzeNet(SI.context(keepoutDoc, defs, {}), "SIG");
+    assert.equal(kn.events.some(e => e.kind === "no-reference"), false, "keepout polygon on GND Plane does not drop whole plane");
+    assert.equal(kn.returns[0].kind, "missing-via", "GND Plane still resolves despite keepout polygon");
+
+    // Net-less polygon (logo) or filled graphic on a GND Plane layer does not drop the whole plane.
+    const logoDoc = planeBoard(gndPlanes, [
+      farPad("gp", "GND"),
+      poly("logo", "", "Inner 1", 2, 2, 6, 6),
+      {id: "gfx", kind: "graphic", layer: "Inner 1", fill: true, closed: true, points: [[40, 20], [45, 20], [45, 25], [40, 25]]},
+      ...sig
+    ]);
+    const ln = SI.analyzeNet(SI.context(logoDoc, defs, {}), "SIG");
+    assert.equal(ln.events.some(e => e.kind === "no-reference"), false, "net-less logo/graphic does not drop GND Plane");
+    assert.equal(ln.returns[0].kind, "missing-via", "GND Plane still resolves despite net-less artwork");
+  }
+
+  // Poured negative powerPlane regions with antipads around the signal via.
+  const pp1 = {...poly("pp1", "GND", "Inner 1", 0, 0, 60, 40), powerPlane: {sourceLayer: "PLANE1"}};
+  const pp2 = {...poly("pp2", "GND", "Inner 2", 0, 0, 60, 40), powerPlane: {sourceLayer: "PLANE2"}};
+  if (globalThis.WafflePCBPours) {
+    const ring = pts => { const b = new Uint8Array(4 + pts.length * 16), dv = new DataView(b.buffer); dv.setUint32(0, pts.length, true); pts.forEach((p, i) => { dv.setFloat64(4 + 16 * i, p[0] / .00000254, true); dv.setFloat64(12 + 16 * i, -p[1] / .00000254, true); }); return b; };
+    const cat = (...a) => { const o = new Uint8Array(a.reduce((s, x) => s + x.length, 0)); let k = 0; for (const x of a) { o.set(x, k); k += x.length; } return o; };
+    const b64 = u => { let s = ""; for (const c of u) s += String.fromCharCode(c); return btoa(s); };
+    const antipadData = b64(cat(ring([[0, 0], [60, 0], [60, 40], [0, 40]]), ring([[19.5, 4.5], [20.5, 4.5], [20.5, 5.5], [19.5, 5.5]])));
+    const pouredDoc = planeBoard(gndPlanes, [pp1, pp2, ...sig, via("gv", "GND", 20.8, 5)]);
+    pouredDoc.pcbDrawing = {pours: [
+      {layer: "Inner 1", net: "GND", polygon: "pp1", count: 2, data: antipadData, bounds: [0, 0, 60, 40]},
+      {layer: "Inner 2", net: "GND", polygon: "pp2", count: 2, data: antipadData, bounds: [0, 0, 60, 40]}
+    ]};
+    n = SI.analyzeNet(SI.context(pouredDoc, defs, {}), "SIG");
+    assert.equal(n.returns[0].kind, "via", "poured negative planes with antipads still stitch via GND");
+    assert.equal(n.returns[0].status, "ok");
+    // Even if WafflePCBPours is not loaded, poured powerPlane items keep their net.
+    const savedPours = globalThis.WafflePCBPours;
+    delete globalThis.WafflePCBPours;
+    try {
+      n = SI.analyzeNet(SI.context(pouredDoc, defs, {}), "SIG");
+      assert.equal(n.returns[0].kind, "via", "powerPlane polygons keep their net without WafflePCBPours");
+      assert.equal(n.returns[0].status, "ok");
+    } finally { globalThis.WafflePCBPours = savedPours; }
+  }
+
+  // Custom non-supply net name on negative Plane layers + non-reference plane between GND planes.
+  const customPlanes = S.build(["Signal", "Plane", "Plane", "Plane", "Signal"], [, "REF_RET", "VCC", "REF_RET"]).layers;
+  n = SI.analyzeNet(SI.context(planeBoard(customPlanes, [...sig, via("rf", "REF_RET", 50, 30), via("vv", "VCC", 20.4, 5)]), defs, {}), "SIG");
+  assert.equal(n.returns[0].kind, "missing-via", "non-reference VCC via does not stitch REF_RET planes");
+  assert.deepEqual(n.returns[0].refsFrom, [{layer: "Inner 1", net: "REF_RET"}]);
+  assert.deepEqual(n.returns[0].refsTo, [{layer: "Inner 3", net: "REF_RET"}]);
+  n = SI.analyzeNet(SI.context(planeBoard(customPlanes, [...sig, via("rv", "REF_RET", 20.6, 5)]), defs, {}), "SIG");
+  assert.equal(n.returns[0].kind, "via", "custom net REF_RET stitches across negative planes");
+  assert.equal(n.returns[0].status, "ok");
+
+  // Cutout on an unpoured negative Plane layer creates a void under a track (including overlapping & out-of-outline cutouts).
+  const cutoutDoc = planeBoard(gndPlanes, [
+    farPad("gp", "GND"),
+    {id: "cut1", kind: "polygon", cutout: true, layer: "Inner 1", points: [[10, 4], [12, 4], [12, 6], [10, 6]]},
+    {id: "cut2", kind: "polygon", cutout: true, layer: "Inner 1", points: [[11, 4], [13, 4], [13, 6], [11, 6]]},
+    {id: "cutOut", kind: "polygon", cutout: true, layer: "Inner 1", points: [[58, 10], [65, 10], [65, 14], [58, 14]]},
+    track("t1", "SIG", "Top", .2, [[5, 5], [20, 5]])
+  ]);
+  const cIdx = SI.copperIndex(cutoutDoc, defs, "Inner 1", "Plane");
+  assert.equal(cIdx.at(11.5, 5), -1, "overlapping cutouts stay void (not inverted to solid copper)");
+  assert.equal(cIdx.at(62, 12), -1, "out-of-outline cutout stays void (not phantom copper)");
+  n = SI.analyzeNet(SI.context(cutoutDoc, defs, {}), "SIG");
+  const cutVoid = n.events.find(e => e.kind === "void" && e.ref === "Inner 1");
+  assert.ok(cutVoid, "cutout on unpoured negative Plane layer produces a void");
+  close(cutVoid.length, 3, 1e-6);
+
+  // Incremental sub-doc (missing Plane cutouts or far-away split polygons) preserves Plane geometry via boardNetsDoc.
+  const subNoCutout = {...cutoutDoc, items: [track("t1", "SIG", "Top", .2, [[5, 5], [20, 5]])]};
+  const subCutRes = SI.analyzeNet(SI.context(subNoCutout, defs, {boardNetsDoc: cutoutDoc}), "SIG");
+  const subCutVoid = subCutRes.events.find(e => e.kind === "void" && e.ref === "Inner 1");
+  assert.ok(subCutVoid, "boardNetsDoc preserves Plane cutout in incremental sub-doc");
+  close(subCutVoid.length, 3, 1e-6);
+
+  const farSplitFull = board([poly("p3v3", "3V3", "Inner 1", 0, 0, 10, 10), track("t1", "SIG", "Top", .2, [[40, 20], [55, 20]])]);
+  farSplitFull.stackup = {version: 1, layers: S.build(["Signal", "Plane", "Plane", "Signal"], [, "GND", "GND"]).layers};
+  const farSplitSub = {...farSplitFull, items: [track("t1", "SIG", "Top", .2, [[40, 20], [55, 20]])]};
+  const farSplitRes = SI.analyzeNet(SI.context(farSplitSub, defs, {boardNetsDoc: farSplitFull}), "SIG");
+  assert.ok(farSplitRes.events.some(e => e.kind === "void"), "far-away split polygon prevents false solid-plane assumption in sub-doc");
+}
+
 // ---- 4. crosstalk against the formula -----------------------------------------------------
 {
   const doc = board([poly("g1", "GND", "Inner 1", 0, 0, 60, 40), poly("g2", "GND", "Inner 2", 0, 0, 60, 40),

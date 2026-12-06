@@ -94,6 +94,14 @@ function altiumBinaryPin(payload) {
   p += 13;
   f.NAME = str();
   f.DESIGNATOR = str();
+  if (p < bytes.length) {
+    const swPin = str();
+    if (swPin) f.SWAPIDPIN = swPin;
+  }
+  if (p < bytes.length) {
+    const swPart = str();
+    if (swPart) f.SWAPIDPART = swPart;
+  }
   return f;
 }
 

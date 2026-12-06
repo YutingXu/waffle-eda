@@ -150,6 +150,38 @@ for (const [description, step, expected] of preparation) {
 console.log("GPU preparation yields to input and waits once for the final folder Save");
 
 {
+  // A page that never offers an idle interval (an animation that keeps drawing in WebKit, a saturated
+  // headless browser): the wait for one is bounded, and a camera gesture or a drag still defers it.
+  const jobs = new Map(), canvas = {isConnected: true, parentNode: {}}, view = {canvas, cache: {doc: board}, repaint() { paints++; }};
+  let next = 0, clock = 1000, contexts = 0, paints = 0, dragging = null;
+  const local = vm.createContext({
+    Waffle, WaffleGeometryCurves, WafflePCBAppearance,
+    performance: {now: () => clock},
+    WaffleCanvasGPUPref: {decision: () => ({use: true})},
+    WafflePower: {visible: () => true, onChange() {}},
+    WaffleIdle: {idle(run) { jobs.set(++next, run); return next; }, cancel(id) { jobs.delete(id); }},
+    WaffleNavHost: {folderProject: () => null, panes: () => [{canvas, docId: board.id}], on: () => () => {}, drag: () => dragging},
+    WebGL2RenderingContext() {},
+    document: {createElement() { return {style: {}, setAttribute() {}, getContext() { contexts++; return null; }}; }},
+  });
+  vm.runInContext(gpuCode, local);
+  const render = gesture => assert.equal(local.WaffleCanvasGPU.render(view, board, new Map(), {reuseBase: true}, gesture), false);
+  const overdue = () => { assert.equal(jobs.size, 1); const [id, run] = jobs.entries().next().value; jobs.delete(id); run({didTimeout: true}); };
+  const expect = (label, queued, made) => assert.deepEqual([jobs.size, contexts, paints], [queued, made, made], label);
+  render(); overdue(); clock += 2000; overdue(); clock += 3900; overdue();
+  expect("overdue callbacks wait for idle time inside the bound", 1, 0);
+  clock += 200; render(true); overdue();
+  expect("past the bound a camera gesture still defers preparation", 1, 0);
+  clock += 299; overdue();
+  expect("the gesture has only just ended", 1, 0);
+  clock += 2; dragging = {}; overdue(); dragging = null;
+  expect("a drag defers it too", 1, 0);
+  overdue();
+  expect("then the next overdue callback prepares the renderer", 0, 1);
+  console.log("GPU preparation does not wait for idle time without end");
+}
+
+{
   // This is an editor's committed geometry read. Deliberately give its ink a
   // different width and endpoint from the authored renderer input.
   const track = {id: "t", kind: "track", layer: "Top", width: .9, points: [[0,0],[1,0]]};
@@ -569,6 +601,44 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
     assert.equal(mesh.bytes,vertices.byteLength+indices.byteLength);
   }
 
+  // The area shaders have no flat varying: in WKWebView each vertex array drawn with one held about a megabyte
+  // of GPU memory (1.3 GB with the AFC v4 board's 800 pour regions, enough for WebKit to end the web process).
+  {
+    const from=gpuCode.indexOf("    wind: ["), to=gpuCode.indexOf("    area: [",from);
+    assert.ok(from>0&&to>from);
+    const shaders=gpuCode.slice(from,to).split("\n").filter(line=>!line.trim().startsWith("//")).join("\n");
+    assert.ok(/\bout float v_s\b/.test(shaders)&&!/\bflat\b/.test(shaders),"the winding and edge shaders use no flat varying");
+  }
+
+  // The area pass (areaFill) draws each ring's edges with the side the even-odd fill lies on. A ring may be an
+  // outline, a hole, an island in a hole or an island outside the first ring, and may run either way.
+  {
+    const box=(x,y,w,h)=>[x,y,x+w,y,x+w,y+h,x,y+h], back=r=>{const o=[];for(let i=r.length-2;i>=0;i-=2)o.push(r[i],r[i+1]);return o;};
+    const calls=[], gl2={...gl,FLOAT:5126,vertexAttribDivisor(){},vertexAttribPointer(...a){calls.push(a);}};
+    const rings=[box(0,0,20,20),box(2,2,10,10),back(box(14,2,4,4)),box(4,4,3,3),back(box(30,0,5,5)),[1,1,2,2,3,3],[0,0,NaN,1,2,2]];
+    const sidesOf=list=>{
+      calls.length=0;
+      const mesh=context.WaffleCanvasGPU.fanOf(gl2,list,true), out=[];
+      let base=0;
+      for(const r of list){const n=r.length/2, side=vertices[3*base+2];
+        for(let j=0;j<n;j++)assert.equal(vertices[3*(base+j)+2],side,"one side for a ring");
+        assert.equal(vertices[3*(base+n)+2],0,"none for its closing vertex");
+        assert.deepEqual([vertices[3*(base+n)],vertices[3*(base+n)+1]],[vertices[3*base],vertices[3*base+1]],"each ring is closed");
+        out.push(side);base+=n+1;}
+      assert.equal(mesh.edges,base-1,"one instance for each pair of consecutive vertices");
+      assert.equal(mesh.cover,base,"the cover quad follows the closing vertices");
+      assert.equal(vertices.length,(base+4)*3);
+      // Every attribute is a float at a stride of twelve bytes, in the one vertex buffer.
+      assert.ok(calls.length>=5&&calls.every(a=>a[2]===gl2.FLOAT&&a[4]===12),"float attributes at a four-byte multiple");
+      assert.deepEqual(calls.slice(-3).map(a=>[a[0],a[1],a[5]]),[[0,2,0],[1,2,12],[2,1,8]],"edge instances read vertex j, vertex j + 1 and vertex j's side");
+      return out;
+    };
+    // An outline that turns positively has the fill on its left, and so does a hole that turns the other way.
+    assert.deepEqual(sidesOf(rings),[1,-1,1,1,-1,0,0]);
+    assert.deepEqual(sidesOf(rings.map(back)),[-1,1,-1,-1,1,0,0],"reversed rings have the fill on the other side");
+    assert.equal(context.WaffleCanvasGPU.fanOf(gl,rings).edges,0,"a fan for the stencil keeps no edges");
+  }
+
   // In the invert stencil, paired interior edges disappear. The remaining
   // directed edges must trace each authored ring, including holes and islands.
   function checkBoundary(rings) {
@@ -611,148 +681,6 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
     context.WaffleCanvasGPU.fanOf(gl,[broken]);
     assert.ok(!Number.isFinite(vertices[0]));
     for (let i=0;i<indices.length;i+=3) assert.equal(indices[i],0);
-  }
-}
-
-// Reuse unchanged coverage regions and keep the old snapshot for in-place edits.
-{
-  const W=47,H=31, reads=[], region={data:"body",count:2,layer:"Top",net:"GND",bounds:[8,9,15,13]};
-  const rings=[[8,9,15,9,15,13,8,13],[9,10,9.1,10,9.1,10.1]];
-  let inkChecks=0, paints=0, failing=false;
-  const context=vm.createContext({
-    navigator:{userAgent:"AppleWebKit"},
-    WafflePCBAppearance:{...WafflePCBAppearance,ink(...args){inkChecks++;return WafflePCBAppearance.ink(...args);}},
-    // The pour engine's API the coverage reads: rings, their boxes ([x0, y0, x1, y1] per ring), the
-    // data's size and the key caches compare (the data text here, so an in-place edit is seen).
-    WafflePCBPours:{contours:()=>rings,ringBoxes:()=>rings.flatMap(r=>{const x=r.filter((_,i)=>i%2===0),y=r.filter((_,i)=>i%2===1);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)];}),
-      dataLength:r=>typeof r.data==="string"?r.data.length:0,dataKey:r=>r.data}
-  });
-  vm.runInContext(gpuCode.replace(sceneExport,"{pourCoverage, render, damage, stats,"),context);
-  const ctx={setTransform(){},clearRect(){},getImageData(...rect){reads.push(rect);return {};}};
-  const canvas={width:W,height:H,getContext:()=>ctx};
-  const gl={RGBA:2,createTexture:()=>({}),bindTexture(){},deleteTexture(){},texStorage2D(){},texParameteri(){},pixelStorei(){},texSubImage2D(){}};
-  const st={gl,canvas,alphaTextures:false,parked:new Map(),stats:{pourBytes:0,coverageUpload:0}};
-  const I={canvas,ctx,worldToScreen:point=>point,boardTransform(){},drawBoard(){paints++;if(failing)throw Error("coverage painter failed");}};
-  const list=[region], doc={pcbDrawing:{pours:list}}, defs=new Map(), c={pourSig:[]};
-  const opts={layer:"Top"}, view={o2:opts,viewport:[0,0,W,H]};
-  const cover=x=>context.WaffleCanvasGPU.pourCoverage(I,st,doc,defs,opts,[x,0,1,false,W,H,1],view,list,c).get("Top");
-  const prior=cover(0).regions[0];
-  assert.equal(cover(1).regions[0],prior,"moving the camera reuses the same geometry record");
-  assert.equal(inkChecks,0,"RGBA fallback does not inspect mask colours");
-  assert.deepEqual(reads,[[6,7,11,8],[6,7,11,8]],"the two camera keys retain a nonzero cropped readback");
-  region.net="CHANGED";c.pourSig=[];
-  const edited=cover(1).regions[0];
-  assert.notEqual(edited,prior,"an in-place edit produces a new coverage record");
-  assert.equal(prior.net,"GND");
-  assert.equal(edited.net,"CHANGED");
-  assert.equal(edited.bounds,prior.bounds,"a net change does not traverse the contour again");
-  assert.equal(paints,3,"an in-place net change still paints the dirty texture");
-  region.data="changed contours at the same camera";c.pourSig=[];
-  failing=true;
-  assert.throws(()=>cover(1),/coverage painter failed/);
-  const beforeRetry=paints;
-  failing=false;
-  cover(1);
-  assert.equal(paints,beforeRetry+1,"retry must paint the same camera after the provisional region failed to upload");
-}
-
-// Retrying coverage after a failed camera move must remove ink at the old pose.
-{
-  const W=47,H=31, deleted=new Set(), backing=new Uint8Array(W*H);
-  const region={data:"coverage",count:2,layer:"Top",bounds:[8,9,15,13]};
-  const rings=[[8,9,15,9,15,13,8,13],[9,10,9.1,10,9.1,10.1]];
-  const list=[region], doc={pcbDrawing:{pours:list}}, defs=new Map(), c={pourSig:[]};
-  const opts={layer:"Top"}, view={o2:opts,viewport:[0,0,W,H]};
-  // The pour engine's API the coverage reads (as in the block above): rings, their boxes and the data's size.
-  const context=vm.createContext({navigator:{userAgent:"AppleWebKit"},WafflePCBAppearance,
-    WafflePCBPours:{contours:()=>rings,ringBoxes:()=>rings.flatMap(r=>{const x=r.filter((_,i)=>i%2===0),y=r.filter((_,i)=>i%2===1);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)];}),
-      dataLength:r=>typeof r.data==="string"?r.data.length:0,dataKey:r=>r.data}});
-  vm.runInContext(gpuCode.replace(sceneExport,"{pourCoverage, render, damage, stats,"),context);
-  let selectedTexture, shift=0, uploadFails=false, onPaint, paints=0;
-  const ctx={setTransform(){},clearRect(x,y,w,h){
-    for(let row=y;row<y+h;row++)backing.fill(0,row*W+x,row*W+x+w);
-  },getImageData(x,y,w,h){
-    const data=new Uint8Array(w*h);
-    for(let row=0;row<h;row++)data.set(backing.subarray((row+y)*W+x,(row+y)*W+x+w),row*w);
-    return data;
-  }};
-  const canvas={width:W,height:H,getContext:()=>ctx};
-  const gl={RGBA:2,createTexture:()=>({pixels:new Uint8Array(W*H)}),
-    bindTexture(target,tex){selectedTexture=tex;},texStorage2D(){},texParameteri(){},pixelStorei(){},
-    deleteTexture(tex){deleted.add(tex);},
-    texSubImage2D(target,level,x,bottom,w,h,format,type,data){
-      const y=H-bottom-h;
-      for(let row=0;row<h;row++){
-        selectedTexture.pixels.set(data.subarray(row*w,(row+1)*w),(row+y)*W+x);
-        if(uploadFails)throw Error("coverage upload failed after a partial write");
-      }
-    }};
-  const st={gl,canvas,alphaTextures:false,parked:new Map(),stats:{pourBytes:0,coverageUpload:0}};
-  const I={canvas,ctx,worldToScreen:([x,y])=>[x-shift,y],boardTransform(){},
-    drawBoard(){
-      paints++;
-      for(let y=9;y<13;y++)backing.fill(255,y*W+8-shift,y*W+15-shift);
-      onPaint?.();
-    }};
-  const cover=x=>{
-    shift=x;
-    return context.WaffleCanvasGPU.pourCoverage(I,st,doc,defs,opts,[x,0,1,false,W,H,1],view,list,c).get("Top");
-  };
-  const expected=x=>{
-    const pixels=new Uint8Array(W*H);
-    for(let y=9;y<13;y++)pixels.fill(255,y*W+8-x,y*W+15-x);
-    return pixels;
-  };
-  const old=cover(0).tex;
-  assert.deepEqual(old.pixels,expected(0));
-  uploadFails=true;
-  assert.throws(()=>cover(-20),/coverage upload failed/);
-  uploadFails=false;
-  const moved=cover(-20).tex;
-  assert.deepEqual(moved.pixels,expected(-20),"a failed camera move cannot leave old ink outside the new upload");
-  assert.ok(deleted.has(old));
-  assert.notEqual(moved,old);
-
-  // A reentrant successful paint takes ownership of the same layer before the
-  // older paint throws. Its already-valid texture must survive that old catch.
-  let successor;
-  onPaint=()=>{
-    onPaint=null;
-    successor=cover(-10);
-    throw Error("stale paint lost to a newer successful render");
-  };
-  assert.throws(()=>cover(-5),/stale paint lost/);
-  const winner=successor.tex;
-  assert.ok(!deleted.has(winner),"the older failure must not discard a newer successful mask");
-  assert.deepEqual(winner.pixels,expected(-10));
-  const before=paints;
-  assert.equal(cover(-10),successor);
-  assert.equal(paints,before,"the successful reentrant coverage remains a cache hit");
-}
-
-
-// Only a complete, single-colour coverage mask takes the direct WebKitGTK transfer.
-{
-  const W=47,H=31, gtk={platform:"Linux aarch64",userAgent:"AppleWebKit/605.1 Safari/605.1"};
-  for (const [navigator, direct] of [[gtk,true],[{...gtk,platform:"MacIntel"},false],
-    [{...gtk,userAgent:"Android AppleWebKit/605.1"},false],[{userAgent:gtk.userAgent},false]]) {
-    const context=vm.createContext({WafflePCBAppearance,WaffleCanvas:{webKitGTK:WaffleCanvas.webKitGTK},navigator});
-    vm.runInContext(gpuCode.replace(sceneExport,"{uploadCanvas, render, damage, stats,"),context);
-    const area=[], transfers=[], stores=new Map(), data={};
-    const canvas={width:W,height:H,getContext:()=>({getImageData(...rect){area.push(rect);return data;}})};
-    const gl={ALPHA:1,RGBA:2,UNPACK_ALIGNMENT:3,UNPACK_FLIP_Y_WEBGL:4,bindTexture(){},
-      pixelStorei(key,value){stores.set(key,value);},texSubImage2D(...args){transfers.push(args);}};
-    const upload=(...args)=>context.WaffleCanvasGPU.uploadCanvas(gl,{},canvas,...args);
-    upload(0,0,W,H,gl.ALPHA);
-    assert.equal(transfers.at(-1).at(-1),direct?canvas:data,"full mask texture source");
-    upload(2,4,7,9,gl.ALPHA);
-    assert.equal(transfers.at(-1).at(-1),data,"read just the changed mask area");
-    assert.deepEqual(transfers.at(-1).slice(2,6),[2,H-4-9,7,9],"bottom-origin upload of the same rectangle");
-    upload(0,0,W,H,gl.RGBA);
-    assert.equal(transfers.at(-1).at(-1),data,"colour bands preserve their RGBA readback");
-    assert.deepEqual(area,direct?[[2,4,7,9],[0,0,W,H]]:[[0,0,W,H],[2,4,7,9],[0,0,W,H]]);
-    assert.equal(stores.get(gl.UNPACK_ALIGNMENT),4);
-    assert.equal(stores.get(gl.UNPACK_FLIP_Y_WEBGL),false);
   }
 }
 
@@ -1086,8 +1014,8 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
 }
 
 for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
-  // Run production settleSlices on a virtual display clock with deterministic costs for its two steps
-  // (scope, then pour coverage), so the scheduling test needs no WebGL driver.
+  // Run production settleSlices on a virtual display clock with a deterministic cost for its step (the
+  // view's scope), so the scheduling test needs no WebGL driver.
   const period = 1000 / hz, tasks = new Map(), perFrame = new Map(), order = [], worked = [];
   let running, displayDelay=0, messageDelay=.25, channels=0, staleMessage, clockReads=0;
   const scratch = [], drawn = [], shownOverlays = [];
@@ -1164,15 +1092,15 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     draw(_I, _st, _doc, _defs, _opts, cam) { drawn.push(cam.slice(0,3)); },
     scope(I, ...args) {
       if (I.scopeWitness) return I.scopeWitness(I, ...args);
+      if (I.fail) throw new Error("scope failed");
       work(I, I.scopeWork ?? .75); I.onScope?.(); return {viewport:[0,0,4,4],o2:{}};
     },
-    pourCoverage(I) { if (I.fail) throw new Error("coverage failed"); work(I, .75); I.onCoverage?.(); },
     copyCanvas(c, prior) { return Object.assign(prior || {}, {width:c.width,height:c.height,ink:c.ink}); }
   };
   if (!posted) delete fixture.MessageChannel;
   const sliceVM = vm.createContext(fixture);
   vm.runInContext(gpuCode.replace("  return Object.freeze(" + sceneExport,
-    "  const realScope = scope; ({scope, pourCoverage, copyCanvas, draw} = globalThis);\n" +
+    "  const realScope = scope; ({scope, copyCanvas, draw} = globalThis);\n" +
     "  const settleAfterMove = afterMove; place = memory = () => true; update = afterMove = queueDriverMemoryProbe = () => {};\n" +
     "  return Object.freeze({render, damage, stats, views, settleSlices, wideLayers, scheduleWide, wideFits, freeWide, releaseCanvas, covers, settleAfterMove, realScope,"), sliceVM);
   const slices = sliceVM.WaffleCanvasGPU;
@@ -1201,16 +1129,16 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   wide.start(); exact.start();
   assert.equal(tasks.size, 1, "views subscribe to one display clock");
   drain();
-  // The view's own job takes two steps (its scope, then pour coverage); a wide job only its scope.
+  // Either job takes one step, its scope.
   sliceVM.WaffleDiagnostics.performance.rendererStages = false;
   sliceVM.WaffleDiagnostics.performance.rendererStageEpoch = 0;
   sliceVM.WaffleDiagnostics.performance.renderStage = () => assert.fail("ordinary operation must skip detailed stage recording");
   const foreground=worked.filter(task=>task.exact);
   const deliveries=stageRows.filter(([name])=>name==="stationary-dispatch").map(([,ms])=>ms);
   assert.deepEqual(deliveries,posted?foreground.map(()=>.25):[],"record exactly one wait for each accepted posted step");
-  assert.deepEqual([order.filter(name=>name==="exact").length,order.filter(name=>name==="wide").length],[2,1]);
+  assert.deepEqual([order.filter(name=>name==="exact").length,order.filter(name=>name==="wide").length],[1,1]);
   const e = slices.resourceCounters(exact.I), w = slices.resourceCounters(wide.I);
-  assert.deepEqual([e.slicing, e.settleWorkMs, e.wideWorkMs], [false, 1.5, 0]);
+  assert.deepEqual([e.slicing, e.settleWorkMs, e.wideWorkMs], [false, .75, 0]);
   assert.deepEqual([w.slicing, w.wideWorkMs, w.settleWorkMs], [false, .75, 0]);
   if (!posted) {
     assert.ok(foreground.every(job=>job.fromDisplay),"when message tasks are unavailable, exact work starts on a display sample");
@@ -1220,11 +1148,11 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   console.log(`GPU settle steps at ${hz} Hz, exact ${exact.completed.toFixed(2)} ms, wide ${wide.completed.toFixed(2)} ms`);
   assert.ok(foreground.every(task=>task.exact===1&&!task.wide),"every exact step yields before returning to another pane or job");
   assert.ok(worked.filter(job=>job.wide).every(job=>job.fromDisplay),"only a display sample can start wide work");
-  assert.deepEqual(order.slice(0, 2), ["exact","exact"], "exact-camera work gets priority");
+  assert.equal(order[0], "exact", "exact-camera work gets priority");
   assert.ok(exact.completed < 17, "a foreground message task never inherits nested timer delays");
 
   // A new camera abandons the job and asks for a repaint.
-  exact.start(); runNext();
+  exact.start();
   exact.cam[0]++; drain();
   assert.equal(exact.I.repaints, 1);
   assert.equal(slices.resourceCounters(exact.I).slicing, false);
@@ -1246,8 +1174,10 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
 
   // A running step can cancel the last queued view, enqueue a new one, and cancel itself.
   const active = viewForSlices("cancelling"), pending = viewForSlices("superseded", true), fresh = viewForSlices("fresh");
-  active.I.onScope = () => { slices.pause(pending.I); fresh.start(); slices.pause(active.I); };
-  pending.start(); active.start(); runNext(); runNext();
+  let reentered = false;
+  active.I.onScope = () => { reentered = true; slices.pause(pending.I); fresh.start(); slices.pause(active.I); };
+  pending.start(); active.start();
+  while (!reentered) runNext();
   assert.equal(tasks.size, 1, "only one successor can be armed during the current refresh");
   drain();
   assert.equal(active.completed, undefined);
@@ -1262,15 +1192,8 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   order.length=0;
   const left=viewForSlices("left"), right=viewForSlices("right");
   left.start();right.start();drain();
-  assert.deepEqual(order,["left","right","left","right"],"exact panes take turns between their steps");
+  assert.deepEqual(order,["left","right"],"each exact pane takes its step");
   assert.ok(left.completed > 0 && right.completed > 0);
-
-  const interrupted=viewForSlices("interrupted");
-  interrupted.I.onScope=()=>task(()=>interrupted.cam[0]++,time+.1,"input");
-  interrupted.start();drain();
-  assert.equal(interrupted.completed,undefined,"new input runs before the coverage step, which is never published");
-  assert.equal(interrupted.I.repaints,1);
-  assert.equal(tasks.size,0);
 
   const abandoned=viewForSlices("old channel"), current=viewForSlices("new channel");
   abandoned.start();
@@ -1322,7 +1245,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     delayed.start(); runNext();
     assert.equal(waits(),1);
     assert.equal(waitStage().runP95,11,"wait ends at handler entry, before scope work");
-    delayed.cam[0]++;
+    delayed.start(); delayed.cam[0]++;
     runNext();
     assert.equal(waits(),1,"a changed camera invalidates the pending measurement");
 
@@ -1341,88 +1264,23 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     assert.equal(channels,0);
   }
   {
-    // Pour coverage paints on the view's own canvas. Keep the real overlay transfers: each row has its own value.
-    const made = [];
-    const canvasForRows = (w,h) => {
-      let rows = new Uint8Array(h);
-      const canvas = {
-        isConnected:true,
-        ownerDocument:{createElement(){const scratch=canvasForRows(300,150);made.push(scratch);return scratch;}},
-        get width(){return w;},set width(n){w=n;rows.fill(0);},
-        get height(){return h;},set height(n){h=n;rows=new Uint8Array(h);},
-        get rows(){return rows;},
-        getContext(){return ctx;}
-      };
-      const ctx = {canvas,save(){},restore(){},setTransform(){},beginPath(){},rect(){},clip(){},
-        drawImage(source,...args){
-          const [sy,height,dy] = args.length===2 ? [0,source.height,0] : [args[1],args[3],args[5]];
-          rows.set(source.rows.subarray(sy,sy+height),dy);
-        }};
-      return canvas;
+    // A step may fail after queuing a successor. No newer paint runs inline: the successor owns the only
+    // future task.
+    const failing = viewForSlices("failing"); let successor;
+    failing.I.onScope = () => {
+      failing.I.onScope = null; failing.start(); successor = failing.st.settleJob;
+      throw Error("the old step failed after another job was queued");
     };
-    const ctx = vm.createContext({...fixture,
-      WafflePower:{visible:()=>!hidden},
-      WaffleCanvas:{resizeBacking(c,w,h){if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;}},
-      pourCoverage(I){I.onCoverage?.();}
-    });
-    delete ctx.copyCanvas;
-    vm.runInContext(gpuCode.replace("  return Object.freeze("+sceneExport,
-      "  ({scope, pourCoverage} = globalThis); memory = queueDriverMemoryProbe = () => true;\n" +
-      "  return Object.freeze({render, damage, stats, views, settleSlices, restorePixels,"),ctx);
-    const api = ctx.WaffleCanvasGPU, canvas = canvasForRows(200,240), camera = [0,0,1,false,200,240,1];
-    const overlay = Uint8Array.from(canvas.rows,(_,i)=>i%19 ? 0 : 207);
-    let done = 0, repaints = 0;
-    const st = {canvas:{width:240,height:300},shown:true,scene:{rev:1,layers:new Map()},parked:new Map(),
-      gl:{deleteTexture(){}},commandEpoch:0,exact:{},stats:{acc:{board:0},settleWorkMs:0,pourBytes:0}};
-    const I = {name:"coverage",canvas,ctx:canvas.getContext(),cache:{doc:board},cam:()=>camera,
-      withCamera(x,y,s,fn){fn();},repaint(){repaints++;}};
-    I.sync = () => I.cache;
-    api.views.set(I,st);
-    const start = () => api.settleSlices(I,st,board,new Map(),{},[],"settleJob",camera,canvas,(V,foreground)=>{
-      assert.ok(foreground);
-      assert.deepEqual(foreground.rows,overlay,"the coverage step hands back the full live overlay");
-      api.restorePixels(I.ctx,foreground);
-      done++;
-    });
-    const identical = () => assert.deepEqual(canvas.rows,overlay,"all live overlay rows are restored");
-    const released = c => assert.deepEqual([c.width,c.height],[1,1],"the abandoned backing is discarded");
-    canvas.rows.set(overlay);
-
-    I.onCoverage=()=>{canvas.rows.fill(93);api.pause(I);};
-    start();drain();
-    released(made.at(-1));
-    assert.equal(done,0,"cancelled coverage never publishes");
-    identical();
-
-    I.onCoverage=()=>canvas.rows.fill(93);
-    start();drain();
-    released(made.at(-1));
-    assert.equal(done,1,"ordinary coverage publishes and releases the overlay snapshot");
-    identical();
-
-    // The coverage step may fail after queuing a successor. No newer paint runs inline: the successor owns the
-    // only future task.
-    let successor;
-    const beginRepaints=repaints;
-    I.onCoverage=()=>{
-      I.ctx.canvas.rows.fill(213);
-      I.onCoverage=null;
-      start();
-      successor=st.settleJob;
-      throw Error("old coverage failed after another job was queued");
-    };
-    start();
-    while(!successor)runNext();
-    identical();
-    assert.equal(st.settleJob,successor,"failure in the old job must not cancel a queued successor");
-    assert.equal(tasks.size,1);
-    assert.equal(done,1,"the stale job cannot publish");
-    assert.equal(repaints,beginRepaints,"an older renderer failure must not schedule another paint");
+    failing.start();
+    while (!successor) runNext();
+    assert.equal(failing.st.settleJob, successor, "failure in the old job must not cancel a queued successor");
+    assert.equal(tasks.size, 1);
+    assert.equal(failing.completed, undefined, "the stale job cannot publish");
+    assert.equal(failing.I.repaints || 0, 0, "an older renderer failure must not schedule another paint");
     drain();
-    assert.equal(done,2,"the pending successor owns publication");
-    identical();
+    assert.ok(failing.completed > 0, "the pending successor owns publication");
   }
-  console.log("The settle job's coverage step restores the live overlay and releases its copy on cancel, failure and publication");
+  console.log("A failed settle step leaves its queued successor to publish");
   // Drive the LOD publisher through the editor's draw/settle route. The prior
   // generic redraw scheduled a stationary frame during a retained camera move.
   const appFile = name => path.join(__dirname,"../../app",name);
@@ -1463,8 +1321,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     const host = hostForInterrupt({pane,clock:run => task(()=>{ paints++; run(); },time+period,"display")});
     view.onRepaint(host.repaint);
     job.I.repaint = view.internals().repaint;
-    job.start(); runNext();
-    assert.ok(job.st.settleJob?.V,"the scope step ran before the next input");
+    job.start();
     if(kind==="queued movement" || kind==="changed revision")host.cameraFrame(pane,false,false);
     if(kind==="unowned motion")view.moving();
     job.cam[0]++;
@@ -1529,11 +1386,10 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
       slices.settleAfterMove(I,st,board,defs,{},[],true,false);
       assert.ok(st.settleJob,"the next paint prepares the final camera");
       slices.finishMove?.(I); // A delayed duplicate arrives while the job is pending.
-      runNext();
-      assert.ok(st.settleJob?.V);
+      assert.ok(st.settleJob);
       const repaintsBefore=I.repaints;
       cam[0]++;
-      runNext(); drain();
+      drain();
       assert.equal(st.settleJob,null,"interruption abandons the job");
       assert.equal(I.repaints,repaintsBefore+1,"and asks for the frame of the new camera");
     } else {
@@ -1661,7 +1517,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   assert.equal(st.wide, ready);
   assert.equal(ready.overlay.ink,"selected");
   assert.equal(st.stats.wideWorkMs, wideWork);
-  assert.equal(exactPane.st.stats.settleWorkMs, 1.5, "real exact-camera work completes in Efficiency");
+  assert.equal(exactPane.st.stats.settleWorkMs, .75, "real exact-camera work completes in Efficiency");
 
   // A pane can disconnect before the next renderer entry can release the view.
   setEfficiency(false); schedule();
@@ -1754,16 +1610,13 @@ function renderStageAttribution() {
     scrollOverlay: () => { elapsed += 3; return !failedStrip; },
     draw: work(5), moveOverlay: work(17), afterMove: work(23),
     scope(I) { elapsed += 7; return I.stageViewport || viewport; },
-    // Keep the real coverage and upload routines. Charge geometry discovery and
-    // backing allocation separately from the layer paint and synchronous submission.
-    smallHoleEdges: work(3), texture: work(1, {}), coveragePixels: work(2, [0,0,200,80]),
     overlay: work(19), scheduleWide: work(0)
   };
   const stubbed = () => Object.keys(leaf).reduce((code, name) => {
     const declaration = new RegExp("(function " + name + "\\([^\\n]*\\) \\{)");
     assert.match(code, declaration, "the production render leaf exists");
     return code.replace(declaration, "$1 return G.stageLeaves." + name + "(...arguments);");
-  }, gpuCode).replace(sceneExport, "{render, damage, stats, views, pourCoverage, scene, L,");
+  }, gpuCode).replace(sceneExport, "{render, damage, stats, views, scene, L,");
   const diagnostics = ["performance-diagnostics.js", "diagnostics.js"].map(file =>
     fs.readFileSync(path.join(__dirname, "../../app/shell/problems-diagnostics", file), "utf8")).join("\n");
   function rendererContext(userAgent) {
@@ -1776,45 +1629,33 @@ function renderStageAttribution() {
     vm.runInContext(stubbed(), context);
     return context;
   }
-  const webKit = rendererContext("AppleWebKit"), chromium = rendererContext("AppleWebKit Chrome/144");
+  const webKit = rendererContext("AppleWebKit");
   const list = ["Top","Bottom"].map(layer => ({layer,bounds:[-2,-2,2,2]}));
   const doc = {...board,pcbDrawing:{pours:list}}, cache = {doc,rev:1,pourSig:"fixture"};
   const defs = new Map(), frame = {pours:list};
-  function capture(kind, mode, {rejectStrip = false, cacheHit = false, direct = false, wires = true, speculative = false} = {}) {
-    const {WaffleDiagnostics:D, WaffleCanvasGPU:renderer} = direct ? chromium : webKit;
+  function capture(kind, mode, {rejectStrip = false, wires = true, speculative = false} = {}) {
+    const {WaffleDiagnostics:D, WaffleCanvasGPU:renderer} = webKit;
     const opts = {reuseBase:true, showUnrouted:wires};
-    const readback = {};
     sameScaleCopy = kind === "copy";
     failedStrip = rejectStrip || sameScaleCopy;
     const scale = kind === "zoom" ? .8 : 1, prior = {scope: 1000};
     const I = {
       canvas:{width:200,height:80,isConnected:true,getContext:()=>I.ctx}, cache,
       cam:() => [1,0,scale,false,200,80,1], sync:() => cache,
-      ctx:{save:work(0),setTransform:work(0),clearRect:work(0),restore:work(0),drawImage:work(0),getImageData:work(5, readback)},
-      boardTransform:work(0), paintTop:work(17), airwireConnectivity:work(13, {airwires:[]}),
-      drawBoard(g, items, _doc, _defs, _scale, options, regions) {
-        if (regions) {
-          elapsed += regions[0].layer === "Top" ? 3 : 7;
-          st.stats.acc.board += 29;
-        }
-      }
+      ctx:{save:work(0),setTransform:work(0),clearRect:work(0),restore:work(0),drawImage:work(0)},
+      boardTransform:work(0), paintTop:work(17), airwireConnectivity:work(13, {airwires:[]})
     };
     const st = {
       strict:true, powerPreference:"low-power", shown:true, overlayWorld:{width:200,height:80}, overlayKey:"fixture",
-      canvas:{width:200,height:80}, parked:new Map(), alphaTextures:true,
+      canvas:{width:200,height:80}, parked:new Map(),
       exact:{doc,rev:1,cx:0,cy:0,scale:1,flipped:false,width:200,height:80,dpr:1,pourList:list},
       gl:{
-        ALPHA:1, RGBA:2, bindTexture:work(0), pixelStorei:work(0),
-        texSubImage2D(...args) {
-          elapsed += 6;
-          assert.equal(args.at(-1), direct ? I.canvas : readback, "the original texture source is submitted");
-        },
         isContextLost:() => false,
         getExtension() { driverReads++; return null; },
         getParameter() { driverReads++; return null; },
         getError() { driverReads++; return 0; }
       },
-      stats:{acc:{n:0,gesture:0,update:0,gl:0,overlay:0,board:0}, last:prior,pourBytes:0,coverageUpload:0}
+      stats:{acc:{n:0,gesture:0,update:0,gl:0,overlay:0,board:0}, last:prior,pourBytes:0}
     };
     renderer.views.set(I, st);
     const cancelled = [];
@@ -1824,20 +1665,16 @@ function renderStageAttribution() {
       st.widePrep = {cancel:() => cancelled.push("prep")};
     }
     const completeWide = st.wide;
-    if (cacheHit) assert.equal(renderer.render(I, doc, defs, opts, false, frame), true);
     const lease = mode && D.startPerformance({rendererStages:mode === "detailed"});
     const readsBefore = clockReads, driverBefore = driverReads;
-    if (kind === "slice") {
-      st.settleJob = {};
-      assert.equal(renderer.pourCoverage(I, st, doc, defs, opts, I.cam(), viewport, list, cache).size, 2);
-    } else assert.equal(renderer.render(I, doc, defs, opts, kind !== "full", frame), true);
+    assert.equal(renderer.render(I, doc, defs, opts, kind !== "full", frame), true);
     if (speculative) {
       assert.deepEqual(cancelled, ["timer","prep"], kind + " cancels unfinished wide work before another refresh");
       assert.equal(st.wide, completeWide, "camera motion preserves the completed wide artwork");
     }
     const afterRender = clockReads;
     assert.equal(driverReads, driverBefore);
-    assert.equal(st.stats.acc.gesture, kind === "full" || kind === "slice" || rejectStrip ? 0 : 1);
+    assert.equal(st.stats.acc.gesture, kind === "full" || rejectStrip ? 0 : 1);
     if (st.stats.acc.gesture) assert.equal(st.stats.last, prior, "legacy last remains the last full draw");
     renderer.views.delete(I);
     lease?.stop();
@@ -1850,15 +1687,12 @@ function renderStageAttribution() {
     return {reads:afterRender-readsBefore, driverReads:driverReads-driverBefore, legacy:JSON.stringify(st.stats),
       stages:Object.fromEntries(Array.from(snap.rows, row => [row.operation,row.runP95]))};
   }
-  const full = {"full-scope":7,"full-coverage":44,
-    "full-coverage-paint":10,"full-coverage-upload":22,"full-coverage-readback":10,
-    "full-airwires":13,"full-draw":5,"full-overlay":19};
+  const full = {"full-scope":7,"full-airwires":13,"full-draw":5,"full-overlay":19};
   for (const [kind, legacyClocks, detailedClocks, stages] of [
     ["pan", 3, 5, {"retained-pan-overlay":3,"retained-pan-draw":5}],
     ["zoom", 3, 6, {"retained-zoom-draw":5,"retained-zoom-overlay":17}],
     ["copy", 4, 7, {"retained-copy-draw":5,"retained-copy-overlay":17}],
-    ["full", 6, 19, full],
-    ["slice", 0, 0, {}]
+    ["full", 5, 8, full]
   ]) {
     const off = capture(kind, null), ordinary = capture(kind, "ordinary"), detailed = capture(kind, "detailed");
     assert.deepEqual(detailed.stages, stages, kind + " stage timing");
@@ -1870,19 +1704,10 @@ function renderStageAttribution() {
   const fallback = capture("pan", "detailed", {rejectStrip:true});
   for (const kind of ["pan", "zoom", "copy"]) capture(kind, null, {speculative:true});
   assert.deepEqual(fallback.stages, full, "abandoned strips do not create a retained frame sample");
-  const cached = capture("full", "detailed", {cacheHit:true});
-  assert.deepEqual(cached.stages, {...full,"full-coverage":0,"full-coverage-paint":0,"full-coverage-upload":0,"full-coverage-readback":0});
-  assert.equal(cached.reads, 9, "a cached coverage pass uses no additional timing");
-  const direct = capture("full", "detailed", {direct:true});
-  // Both paths test whether the layer reaches the viewport. Direct upload skips the two readbacks.
-  assert.deepEqual(direct.stages, {...full,"full-coverage":full["full-coverage"]-full["full-coverage-readback"],
-    "full-coverage-upload":12,"full-coverage-readback":0});
-  assert.equal(direct.reads, 15, "direct texture submission adds no readback clock reads");
   const noWires = capture("full", "detailed", {wires:false});
   assert.deepEqual(noWires.stages, {...full,"full-airwires":0});
-  assert.equal(noWires.reads, 18, "a hidden connection layer skips its lookup clock");
-  assert.equal(capture("full", "ordinary", {direct:true}).reads, 6);
-  console.log("GPU stages separate scope, coverage paint, upload and readback, airwires, draw and overlay");
+  assert.equal(noWires.reads, 7, "a hidden connection layer skips its lookup clock");
+  console.log("GPU stages separate scope, airwires, draw and overlay");
 }
 renderStageAttribution();
 
@@ -1897,9 +1722,9 @@ renderStageAttribution();
     // Exercise the full repaint when neither the prior nor wider raster can be used.
     place:() => true, update() {}, memory:() => true, wideNowFits:() => false,
     scope:() => ({top:true, active:"Silk", o2:opts, viewport:[-10,-10,10,10]}),
-    pourCoverage:() => null, scheduleWide() {}, queueDriverMemoryProbe() {},
+    scheduleWide() {}, queueDriverMemoryProbe() {},
     copyCanvas:() => ({width:200,height:80}),
-    draw(I, st, doc, defs, options, cam, c, pours, coverage, wires, moving = wires === undefined) {
+    draw(I, st, doc, defs, options, cam, c, pours, wires, moving = wires === undefined) {
       assert.equal(options.netColors,opts.netColors);
       assert.equal(options.highlight,opts.highlight);
       assert.equal(wires,result,"the painter gets the already-resolved graph");

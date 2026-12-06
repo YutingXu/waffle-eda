@@ -156,7 +156,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
     const sources = new Map();
     for (const def of defs) { const k = "add:" + def.id; sources.set(k, def); option(part, def.name, k); }
     for (const def of group.library().defs) { const k = "remove:" + def.id; sources.set(k, def); option(part, "Remove " + def.name, k); }
-    const STAGES = {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated"};
+    const STAGES = {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
     for (const state of Core.states) option(stage, STAGES[state] || state, state);
     const status = note(""), base = note("");
     function picked() {

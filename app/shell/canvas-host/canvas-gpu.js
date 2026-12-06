@@ -9,13 +9,13 @@
 //     copper (with live pour tile patches), tracks, free pads and vias (pad and via stacks, blind and buried
 //     ring colours), custom pads, footprint pads and line art, pad captions, lettering (text objects,
 //     footprint text, designator and value labels), keepouts, cutout guides, dimensions, filled graphics and
-//     moving connection lines, all from retained geometry. The 2D engine paints only pour coverage for
-//     clearance holes under a pixel wide, which is uploaded as a texture. Settled connection lines,
-//     selection controls, Board Planning and tool previews use the transparent top canvas.
+//     moving connection lines, all from retained geometry. Settled connection lines, selection controls,
+//     Board Planning and tool previews use the transparent top canvas.
 //   Geometry. Layer buffers retain track capsules, pad/via lands and drills, footprint shapes and
 //     filled triangles. The camera uses uniforms. Zoomed frames skip groups of off-screen instances.
-//     Pours use the same display rings and viewport priorities as 2D, with stencil holes, live tile
-//     patches and the repour reveal.
+//     Pours use the same display rings and viewport priorities as 2D and take the exact area each
+//     covers of a pixel, as Canvas does (areaFill). Live tile patches and the repour reveal fill through
+//     the stencil.
 //   Edits. The view reconciles the undo journal or its snapshots, then coalesces changes before paint.
 //     Objects overwrite their original slots. Inserting geometry before existing objects or growing a
 //     primitive reorders its affected buffer. Selection updates instance state.
@@ -33,6 +33,8 @@ globalThis.WaffleCanvasGPU = (() => {
   // name breaks one thing on purpose, so the pixel test can show it catches that kind of regression.
   const fault = n => G.__waffleGpuFault === n;
   let force = null, failed = false, failReason = "", mode = "journal", nextScene = 0;
+  // Preparation without an idle interval: how long to wait for one, and how recent a gesture frame defers it.
+  const START_WAIT_MS = 6000, START_GESTURE_MS = 300;
   const views = new Map(), preparing = new Map(), camSurfaces = new Set(), glCamCaches = new WeakMap();
   let camOverlayProvider = null;
   let appearanceVersion = 0;
@@ -60,12 +62,10 @@ globalThis.WaffleCanvasGPU = (() => {
     return !!st?.idle && st.shown && st.exact?.doc === doc && I.canvas.isConnected &&
       !st.lost && !st.restoring && !st.off && !st.over && !failed && visible();
   }
-  // An idle job (settleSlices) gives back its copy of the overlay.
   function cancelSlices(st, name) {
     const job = st[name];
     if (!job) return;
     st[name] = null; job.cancel?.();
-    if (!job.painting) releaseCanvas(job, "copy");
   }
   // The preference changed (canvas-gpu-pref.js calls this): hide every view the GPU no longer draws.
   function refresh(preferenceChanged = false) {
@@ -118,6 +118,9 @@ globalThis.WaffleCanvasGPU = (() => {
     return v;
   }
 
+  // The point inside each pixel (window pixels from its lower-left corner) that the pour area pass refers to. It
+  // is off every simple fraction, so an edge of round coordinates does not pass exactly through it.
+  const AREA_REF = [.3183, .2718];
   // ------------------------------------------------------------------ shaders
   const HEAD = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
   // u_cam = (cx, cy, device px per mm, x sign), u_res = device size: world to clip space.
@@ -348,6 +351,73 @@ void main(){
     fan: [HEAD + CLIP + `
 layout(location=0) in vec2 a_p; void main(){gl_Position=clip(a_p);}`, HEAD + `
 uniform vec4 u_rgba; out vec4 o; void main(){o=u_rgba;}`],
+    // Exact area coverage of pours (areaFill), added up in a float texture. A pixel's covered fraction is the
+    // winding at one reference point r inside it (red) plus a term for every contour edge that passes through
+    // the pixel (green): the signed area that crossing the edge adds on the way from r along its column and
+    // then along the row.
+    // wind: the fan triangles of each ring add or subtract one where they cover r. u_shift (clip units) moves
+    // the geometry so that the pixel's sample reads r. a_s is the side of the ring the fill lies on (ringSides),
+    // so the sum is 1 inside the even-odd fill and 0 outside it whichever way a ring runs.
+    // Neither shader has a flat varying: in WKWebView each vertex array drawn with one took about a megabyte of
+    // GPU memory, 1.3 GB on a board with 800 pour regions. What a triangle or an edge quad shares is given to
+    // every vertex alike, or varies linearly.
+    wind: [HEAD + CLIP + `
+layout(location=0) in vec2 a_p; layout(location=1) in float a_s; uniform vec2 u_shift; out float v_s;
+void main(){gl_Position=clip(a_p);gl_Position.xy+=u_shift;v_s=-a_s*u_cam.w;}`, HEAD + `
+in float v_s; out vec4 o; void main(){o=vec4(gl_FrontFacing?sign(v_s):-sign(v_s),0.,0.,0.);}`],
+    // edge: the term of one edge (a to b in window pixels, the region's interior on its left when v_s is 1). The
+    // fragment gets both endpoints measured from its own centre: these vary linearly over the quad, and stay
+    // small beside a pixel where the window position of a far endpoint would have lost precision. An
+    // edge that misses the pixel adds nothing, so only edge pixels are shaded. The rasteriser places an edge
+    // within its sub-pixel step, so where an edge passes r closer than that (u_near) the winding in red may be
+    // off by one: such a pixel is marked with 1/64 in red, which is exact beside the small whole number.
+    edge: [HEAD + CLIP + `
+layout(location=0) in vec2 i_a; layout(location=1) in vec2 i_b; layout(location=2) in float i_s;
+uniform float u_near;
+out vec2 v_a, v_b; out float v_s, v_near;
+vec2 win(vec2 w){vec2 d=vec2(u_cam.w*(w.x-u_cam.x),w.y-u_cam.y)*u_cam.z+u_res*.5;return vec2(d.x,u_res.y-d.y);}
+void main(){
+  vec2 A=win(i_a), B=win(i_b), d=B-A; float len=length(d);
+  vec2 t=len>0.?d/len:vec2(1.,0.), n=vec2(-t.y,t.x);
+  // Every pixel the edge passes through has its centre within 0.71 px of it.
+  vec2 off=t*((gl_VertexID&1)==1?len+1.5:-1.5)+n*((gl_VertexID&2)==2?1.5:-1.5), p=A+off;
+  // A ring's direction is stored for the board's axes: the window flips y, and x on a flipped board.
+  v_a=-off; v_b=d-off; v_s=-i_s*u_cam.w;
+  // Far endpoints lose position in single precision.
+  v_near=u_near+3e-7*max(max(abs(A.x),abs(A.y)),max(abs(B.x),abs(B.y)));
+  gl_Position=i_s==0.?vec4(2.,2.,2.,1.):vec4(p/u_res*2.-1.,0.,1.);
+}`, HEAD + `
+in vec2 v_a, v_b; in float v_s, v_near; out vec4 o;
+const vec2 R=vec2(${AREA_REF[0]},${AREA_REF[1]});
+// The row term of one piece of the edge that stays on one side of r's column.
+float piece(vec2 p,vec2 q){float m=.5*(p.x+q.x);return -(q.y-p.y)*(m>R.x?1.-m:-m);}
+void main(){
+  // From the pixel's lower-left corner: its centre is half a pixel in.
+  vec2 a=v_a+.5, b=v_b+.5, d=b-a;
+  // The part of the edge inside this pixel.
+  float t0=0., t1=1.;
+  if(abs(d.x)<1e-12){if(a.x<0.||a.x>1.)t1=-1.;}else{float u=-a.x/d.x,w=(1.-a.x)/d.x;t0=max(t0,min(u,w));t1=min(t1,max(u,w));}
+  if(abs(d.y)<1e-12){if(a.y<0.||a.y>1.)t1=-1.;}else{float u=-a.y/d.y,w=(1.-a.y)/d.y;t0=max(t0,min(u,w));t1=min(t1,max(u,w));}
+  float e=0.;
+  if(t1>t0){
+    vec2 q0=a+t0*d, q1=a+t1*d;
+    if((q0.x-R.x)*(q1.x-R.x)<0.){vec2 qm=vec2(R.x,q0.y+(R.x-q0.x)/(q1.x-q0.x)*(q1.y-q0.y));e=piece(q0,qm)+piece(qm,q1);}
+    else e=piece(q0,q1);
+  }
+  // The column term: the edge crosses r's column above or below r.
+  if((a.x<=R.x)!=(b.x<=R.x)){float y=a.y+(R.x-a.x)/d.x*d.y;if(y>0.&&y<1.)e+=sign(d.x)*(y>R.y?1.-y:-y);}
+  vec2 ar=R-a; float l2=dot(d,d), t=l2>0.?clamp(dot(ar,d)/l2,0.,1.):0.;
+  o=vec4(length(ar-t*d)<v_near?.015625:0.,sign(v_s)*e,0.,0.);
+}`],
+    // area: the sum in the pours' ink. Regions that overlap add up to more than 1 and are covered once. In a
+    // marked pixel the sum may be a whole number off, and a covered fraction lies between 0 and 1.
+    area: [HEAD + `void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}`, HEAD + `
+uniform sampler2D u_tex; uniform vec4 u_rgba; out vec4 o;
+void main(){
+  vec2 t=texelFetch(u_tex,ivec2(gl_FragCoord.xy),0).rg; float q=t.r+.0078125, w=floor(q), e=w+t.g;
+  if(q-w>.01&&(e<-.004||e>1.004))e=fract(e);
+  e=clamp(e,0.,1.); if(e<=0.)discard; o=u_rgba*e;
+}`],
     // A texture over the whole target: the union texture composited with an alpha.
     // u_xf = (k, tx, ty): the texture as drawn for an earlier camera, moved to this one (device px, top-left).
     // u_wrap: the texels addressed modulo the texture's size.
@@ -909,7 +979,7 @@ void main(){
     };
     let dep = false;
     if (i.kind === "part") {
-      const def = PCB.readDefinition(S.defs,i.def,S.cache.doc), fp = def?.footprint;
+      const def = PCB.readDefinition(S.defs,i.def,S.cache.doc,i), fp = def?.footprint;
       if (!fp) return out;
       const {angle:a,at:tf,mirror} = PCB.footprintPlacement(i);
       for (const group of PCB.footprintLayers(i, fp)) {
@@ -991,21 +1061,25 @@ void main(){
       }
     } else if (i.points?.length) {
       const layer = boardLayer(i), l = L(S, layer), net = netOf(S, i.net), w = PCB.boardStrokeWidth(i), track = i.kind === "track";
-      const curves = G.WaffleGeometryCurves;
-      const sourceArc = track && !i.fill && i.arc && G.Waffle.pathArc(i);
-      const edge = sourceArc && curves.arcEdge(sourceArc);
-      let points = edge ? null : i.points;
-      const stroke = (b, width, kind, n) => {
-        const arc = edge && arcInstance(edge, width, kind);
-        if (arc) put(b, arc, n);
-        else {
-          points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
-          segs(b, points, points === i.points && (i.kind === "polygon" || i.closed), width, 1, kind, n, id);
-        }
-      };
-      if (i.fill) fill(l.tri, fillRing(i), false, 0, net, id);
-      if (w !== null) stroke(l.seg, w * (fault("trackWidth") && track ? .9 : 1), +track, net);
-      for (const opening of PCB.traceOpenings(i, layer)) stroke(L(S, opening.layer).seg, opening.width, 0, 0);
+      if (i.cutout) {
+        if (i.points.length > 1) dashes(l, i.points, true, i.width || 0, 4, 3, true, net, id);
+      } else {
+        const curves = G.WaffleGeometryCurves;
+        const sourceArc = track && !i.fill && i.arc && G.Waffle.pathArc(i);
+        const edge = sourceArc && curves.arcEdge(sourceArc);
+        let points = edge ? null : i.points;
+        const stroke = (b, width, kind, n) => {
+          const arc = edge && arcInstance(edge, width, kind);
+          if (arc) put(b, arc, n);
+          else {
+            points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
+            segs(b, points, points === i.points && (i.kind === "polygon" || i.closed), width, 1, kind, n, id);
+          }
+        };
+        if (i.fill) fill(l.tri, fillRing(i), false, 0, net, id);
+        if (w !== null) stroke(l.seg, w * (fault("trackWidth") && track ? .9 : 1), +track, net);
+        for (const opening of PCB.traceOpenings(i, layer)) stroke(L(S, opening.layer).seg, opening.width, 0, 0);
+      }
     } else if (i.kind === "via" || i.kind === "pad") {
       if (fault("smallVias") && i.kind === "via" && (i.diameter || 0) < .7) return out;
       if (stacked(i)) dep = true;
@@ -1296,22 +1370,92 @@ void main(){
   // Each ring contributes n - 2 triangles to the even-odd stencil. Interior
   // diagonals cancel in pairs. Joining nearby vertices first on long contours
   // avoids repeatedly shading the area between distant edges and one anchor.
-  function fanOf(gl, rings) {
+  // For each ring, on which side of its direction the even-odd interior of all the rings lies: 1 on the left
+  // (of a to b: -dy, dx), -1 on the right, 0 for a ring with no area or a coordinate that is not a number. A
+  // ring may be an outline, a hole, or an island in a hole or outside the first ring, and may run either way,
+  // so its side is read from the fill itself: a point just off the middle of its longest edge is tested
+  // against every ring. Edges are indexed by horizontal bands, as many as keep the index near two entries an
+  // edge, so a test reads about the edges a horizontal line crosses and a region with thousands of holes takes
+  // about as long as reading its vertices.
+  function ringSides(rings) {
+    const sides = new Int8Array(rings.length);
+    let y0 = Infinity, y1 = -Infinity, total = 0, rise = 0;
+    const ok = rings.map(r => {
+      const n = r.length;
+      if (n < 6) return false;
+      for (let j = 0; j < n; j++) if (!Number.isFinite(r[j])) return false;
+      for (let j = 1; j < n; j += 2) { const y = r[j]; if (y < y0) y0 = y; if (y > y1) y1 = y; rise += Math.abs(r[(j + 2) % n] - y); }
+      total += n >> 1;
+      return true;
+    });
+    if (!total || !(y1 > y0)) return sides;
+    // An edge lies in every band it crosses: with this many bands the edges cross about as many bands again.
+    const B = Math.max(1, Math.min(1 << 20, Math.ceil(total * (y1 - y0) / rise))), step = (y1 - y0) / B;
+    const band = y => Math.max(0, Math.min(B - 1, Math.floor((y - y0) / step)));
+    const first = new Int32Array(B + 1);
+    const each = visit => rings.forEach((r, i) => {
+      if (!ok[i]) return;
+      for (let n = r.length, j = 0; j < n; j += 2) {
+        const k = (j + 2) % n, ya = r[j + 1], yb = r[k + 1];
+        if (ya === yb) continue;
+        for (let b = band(Math.min(ya, yb)), e = band(Math.max(ya, yb)); b <= e; b++) visit(b, i, j);
+      }
+    });
+    each(b => { first[b + 1]++; });
+    for (let b = 0; b < B; b++) first[b + 1] += first[b];
+    const ring = new Int32Array(first[B]), at = new Int32Array(first[B]), fill = first.slice(0, B);
+    each((b, i, j) => { const o = fill[b]++; ring[o] = i; at[o] = j; });
+    const inside = (x, y) => {
+      if (!(y >= y0 && y <= y1)) return false;
+      let odd = false;
+      for (let b = band(y), o = first[b]; o < first[b + 1]; o++) {
+        const r = rings[ring[o]], j = at[o], k = (j + 2) % r.length, ax = r[j], ay = r[j + 1], bx = r[k], by = r[k + 1];
+        if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) odd = !odd;
+      }
+      return odd;
+    };
+    rings.forEach((r, i) => {
+      if (!ok[i]) return;
+      let best = 0, bj = -1;
+      for (let n = r.length, j = 0; j < n; j += 2) {
+        const k = (j + 2) % n, d = (r[k] - r[j]) ** 2 + (r[k + 1] - r[j + 1]) ** 2;
+        if (d > best) { best = d; bj = j; }
+      }
+      if (bj < 0) return;
+      // A tenth of a micrometre: under any copper width or clearance, over the coordinates' rounding.
+      const k = (bj + 2) % r.length, len = Math.sqrt(best), e = 1e-4 / len;
+      const dx = r[k] - r[bj], dy = r[k + 1] - r[bj + 1], mx = (r[bj] + r[k]) / 2, my = (r[bj + 1] + r[k + 1]) / 2;
+      const left = inside(mx - dy * e, my + dx * e), right = inside(mx + dy * e, my - dx * e);
+      sides[i] = left === right ? 0 : left ? 1 : -1;
+    });
+    return sides;
+  }
+  // edges: also keep each ring's closing vertex and its side (ringSides), so the same vertices draw as edge
+  // instances (areaFill).
+  function fanOf(gl, rings, edges = false) {
     let verts = 0, tris = 0;
-    for (const r of rings) { const n = r.length >> 1; verts += n; if (n >= 3) tris += n - 2; }
-    const v = new Float32Array((verts + 4) * 2);
+    for (const r of rings) { const n = r.length >> 1; verts += n + (edges ? 1 : 0); if (n >= 3) tris += n - 2; }
+    // A vertex is x, y and, with edges, its ring's side as a third float: one buffer for a region, every
+    // attribute a float at a stride of twelve bytes.
+    const S = edges ? 3 : 2, v = new Float32Array((verts + 4) * S);
     // In WebGL2 the all-ones index restarts a primitive, so 65534 is the last usable short index.
     const ix = verts <= 65535 ? new Uint16Array(tris * 3) : new Uint32Array(tris * 3);
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-    let base = 0, k = 0;
+    const sides = edges ? ringSides(rings) : null;
+    let base = 0, k = 0, ring = 0;
     for (const r of rings) {
-      const n = r.length >> 1; v.set(r, base * 2);
+      const n = r.length >> 1;
       let finite = true;
-      for (let j = base * 2; j < (base + n) * 2; j += 2) {
-        const x = v[j], y = v[j + 1];
+      for (let j = 0; j < n; j++) {
+        // Read back what the buffer holds: a number can be finite as a double and not as a float.
+        const o = (base + j) * S; v[o] = r[j * 2]; v[o + 1] = r[j * 2 + 1];
+        const x = v[o], y = v[o + 1];
+        if (edges) v[(base + j) * S + 2] = sides[ring];
         if (!Number.isFinite(x) || !Number.isFinite(y)) { finite = false; continue; }
         left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y);
       }
+      // The closing vertex has no side: the edge from it to the next ring's first vertex draws nothing.
+      if (edges) { v[(base + n) * S] = v[base * S]; v[(base + n) * S + 1] = v[base * S + 1]; }
 
       if (n < 32 || !finite) {
         for (let j = 1; j + 1 < n; j++) { ix[k++] = base; ix[k++] = base + j; ix[k++] = base + j + 1; }
@@ -1325,21 +1469,36 @@ void main(){
           }
         }
       }
-      base += n;
+      base += n + (edges ? 1 : 0); ring++;
     }
     // Strictly enclose the indexed vertices, including at Float32 rounding and raster sample boundaries.
     const margin = Math.max(.25, Math.abs(left) * 1e-6, Math.abs(top) * 1e-6, Math.abs(right) * 1e-6, Math.abs(bottom) * 1e-6);
-    v.set([left-margin, top-margin, right+margin, top-margin, left-margin, bottom+margin, right+margin, bottom+margin], verts * 2);
+    [[left - margin, top - margin], [right + margin, top - margin], [left - margin, bottom + margin], [right + margin, bottom + margin]]
+      .forEach(([x, y], c) => { v[(verts + c) * S] = x; v[(verts + c) * S + 1] = y; });
     const vao = gl.createVertexArray(), vb = gl.createBuffer(), ib = gl.createBuffer();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, S * 4, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW);
+    let evao = null;
+    if (edges) {
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 12, 8);
+      // Instance j is the edge from vertex j to vertex j + 1 of the same buffer, with vertex j's side.
+      evao = gl.createVertexArray(); gl.bindVertexArray(evao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+      for (const [loc, size, offset] of [[0, 2, 0], [1, 2, 12], [2, 1, 8]]) {
+        gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 12, offset); gl.vertexAttribDivisor(loc, 1);
+      }
+    }
     gl.bindVertexArray(null);
-    return {vao, vb, ib, count: k, cover: verts, indexType: ix.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT,
-      bytes: v.byteLength + ix.byteLength};
+    return {vao, vb, ib, evao, edges: edges ? Math.max(0, verts - 1) : 0, count: k, cover: verts,
+      indexType: ix.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT, bytes: v.byteLength + ix.byteLength};
   }
-  const freeFan = (gl, f) => { if (f) { gl.deleteVertexArray(f.vao); gl.deleteBuffer(f.vb); gl.deleteBuffer(f.ib); } };
+  const freeFan = (gl, f) => {
+    if (!f) return;
+    gl.deleteVertexArray(f.vao); gl.deleteBuffer(f.vb); gl.deleteBuffer(f.ib);
+    if (f.evao) gl.deleteVertexArray(f.evao);
+  };
   function freePourFan(st, fan) {
     if (!fan) return;
     freeFan(st.gl, fan);
@@ -1404,7 +1563,7 @@ void main(){
     }
     const t = now();
     let rings; try { rings = region.patch ? patchRings(region.patch) : lod ? lod.rings : G.WafflePCBPours.contours(region); } catch { rings = null; }
-    const f = rings?.length ? fanOf(st.gl, rings) : null;
+    const f = rings?.length ? fanOf(st.gl, rings, !region.patch && !!st.areaNear) : null;
     st.pours.set(region, {fan: f, level: L, data: dataKey(region), count: region.count, patch: region.patch});
     if (f) {
       st.stats.pourBytes += f.bytes; st.stats.pourMs += now() - t;
@@ -1421,298 +1580,9 @@ void main(){
   }
   // What a cached fan or bound of a region was made from (the pour engine's key for its data, no text).
   const dataKey = r => G.WafflePCBPours.dataKey?.(r) ?? r.data;
-  const holeEdges = new WeakMap();
-  function smallHoleEdges(region, scale) {
-    if (!(region.count > 1 && G.WafflePCBPours.dataLength(region))) return false;
-    let e = holeEdges.get(region);
-    if (!e || e.data !== dataKey(region) || e.count !== region.count) {
-      const rings = G.WafflePCBPours.contours(region);
-      let shortest = Infinity;
-      for (let n = 1; n < Math.min(rings.length, 9); n++) {
-        const xy = rings[n], step = 2 * Math.max(1, Math.floor(xy.length / 32));
-        for (let j = 0; j < xy.length; j += step) {
-          const k = (j + 2) % xy.length, d = Math.hypot(xy[j] - xy[k], xy[j+1] - xy[k+1]);
-          if (d > 1e-6) shortest = Math.min(shortest, d);
-        }
-      }
-      holeEdges.set(region, e = {data: dataKey(region), count: region.count, shortest});
-    }
-    return e.shortest * scale < 1;
-  }
-  function freeCoverage(st) {
-    if (!st.coverage) return;
-    for (const band of st.coverage.layers.values()) if (band.tex) st.gl.deleteTexture(band.tex);
-    st.coverage = null;
-  }
-  function texture(gl, w, h, alpha=false) {
-    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-    if (alpha) gl.texImage2D(gl.TEXTURE_2D, 0, gl.ALPHA, w, h, 0, gl.ALPHA, gl.UNSIGNED_BYTE, null);
-    else gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    return tex;
-  }
-  // In WKWebView a small damaged area uploaded directly from the canvas measured about as slow
-  // as a full layer. Read only the changed rectangle there. WebKitGTK also benefits from cropping,
-  // and uploads a full single-channel mask faster directly from the canvas. Chromium uses its
-  // canvas-source upload path throughout.
+  // WKWebView restores a band of a canvas faster than the whole of it (restorePixels).
   const ua = G.navigator?.userAgent || "";
   const READBACK = /AppleWebKit/.test(ua) && !/Chrome\/|Chromium\//.test(ua);
-  // canvas.js loads first and defines the WebKitGTK test that also picks its caption font.
-  const webKitGTK = !!G.WaffleCanvas?.webKitGTK?.(G.navigator);
-  function uploadCanvas(gl, tex, canvas, sx, sy, sw, sh, format=gl.RGBA, timing) {
-    const w = canvas.width, h = canvas.height, bottom = h-sy-sh, partial = sw !== w || sh !== h;
-    gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    const directMask = webKitGTK && !partial && format === gl.ALPHA;
-    const g = READBACK && !directMask ? canvas.getContext?.("2d") : null;
-    if (g) {
-      if (format === gl.ALPHA) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      const readbackStart = timing ? now() : 0;
-      const source = g.getImageData(sx, sy, sw, sh);
-      if (timing) timing.readback += now() - readbackStart;
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, sx, bottom, sw, sh, format, gl.UNSIGNED_BYTE, source);
-      if (format === gl.ALPHA) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      return true;
-    }
-    if (partial) {
-      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, w); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, sx); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, bottom);
-    }
-    if (format === gl.ALPHA) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, sx, bottom, sw, sh, format, gl.UNSIGNED_BYTE, canvas);
-    if (format === gl.ALPHA) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-    if (partial) {
-      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
-    }
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    return true;
-  }
-  function damagePixels(I, box, dpr, margin, w, h) {
-    const p = I.worldToScreen([box[0],box[1]]), q = I.worldToScreen([box[2],box[3]]);
-    const x = Math.max(0, Math.floor(Math.min(p[0],q[0])*dpr - margin));
-    const y = Math.max(0, Math.floor(Math.min(p[1],q[1])*dpr - margin));
-    return [x, y, Math.min(w, Math.ceil(Math.max(p[0],q[0])*dpr + margin))-x,
-      Math.min(h, Math.ceil(Math.max(p[1],q[1])*dpr + margin))-y];
-  }
-  // Where a layer's coverage changed: the boxes the pour engine finds around the changed copper
-  // (WafflePCBPours.viewDamage), else the bounds of every region that changed.
-  function coverageDamage(before, after, view, group, k) {
-    const P = G.WafflePCBPours, boxes = view && P.viewDamage ? P.viewDamage(view, P.view(group), k) : null;
-    if (boxes) { let box = null; for (const b of boxes) box = mergeBounds(box, b); return box; }
-    let box = null;
-    for (let n=0; n<Math.max(before.length,after.length); n++) {
-      const a = before[n], b = after[n];
-      if (a === b || a && b && a.data === b.data && a.count === b.count && a.net === b.net &&
-          (a.bounds === b.bounds || a.bounds && b.bounds && a.bounds.every((v,i) => v === b.bounds[i]))) continue;
-      // Unknown extents require a full repaint. Null means there was no damage.
-      if ((a && !a.bounds) || (b && !b.bounds)) return undefined;
-      box = mergeBounds(box, mergeBounds(a?.bounds, b?.bounds));
-    }
-    return box;
-  }
-  const coverageRegions = new WeakMap();
-  function coverageRegion(r) {
-    const prior = coverageRegions.get(r), data = dataKey(r);
-    const sameGeometry = prior && prior.data === data && prior.count === r.count;
-    if (sameGeometry && prior.net === r.net) return prior;
-    let bounds = sameGeometry ? prior.bounds : null;
-    if (!sameGeometry) {
-      // Stored bounds describe the outer ring. An imported even-odd path
-      // can have other contours outside it. Bound the actual fill once (the pour engine's ring boxes).
-      const b = [Infinity, Infinity, -Infinity, -Infinity];
-      try {
-        const q = G.WafflePCBPours.ringBoxes(r);
-        for (let i = 0; i < q.length; i += 4) {
-          b[0] = Math.min(b[0], q[i]); b[1] = Math.min(b[1], q[i+1]);
-          b[2] = Math.max(b[2], q[i+2]); b[3] = Math.max(b[3], q[i+3]);
-        }
-      } catch { b.fill(NaN); }
-      if (b.every(Number.isFinite)) bounds = b;
-    }
-    // Bands keep these records for comparisons across edits, including in-place changes.
-    const entry = {data, count: r.count, net: r.net, bounds};
-    coverageRegions.set(r, entry);
-    return entry;
-  }
-  function coveragePixels(I, group, dpr, w, h, firstOnly) {
-    let pixels = null;
-    for (const {bounds} of group) {
-      if (!bounds) return [0, 0, w, h];
-      // Clip each region before joining it. The padded artwork viewport can
-      // admit disjoint pours whose combined bounds cross an empty viewport.
-      const rect = damagePixels(I, bounds, dpr, 2, w, h);
-      if (!(rect[2] > 0 && rect[3] > 0)) continue;
-      rect[2] += rect[0]; rect[3] += rect[1];
-      // A full-canvas upload only needs to know whether any copper reaches the view.
-      if (firstOnly) return rect;
-      if (!pixels) pixels = rect;
-      else {
-        pixels[0] = Math.min(pixels[0],rect[0]); pixels[1] = Math.min(pixels[1],rect[1]);
-        pixels[2] = Math.max(pixels[2],rect[2]); pixels[3] = Math.max(pixels[3],rect[3]);
-      }
-      if (pixels[0] === 0 && pixels[1] === 0 && pixels[2] === w && pixels[3] === h) break;
-    }
-    return pixels;
-  }
-  // Keep the layer claimed by coverage without submitting a texture or stencil fans.
-  const emptyCoverageBand = Object.freeze({tex:null});
-  function trimOffscreenCoverage(I, st, doc, used, cap) {
-    if (used <= cap) return used;
-    const cover = st.coverage, regions = doc.pcbDrawing?.pours;
-    if (!cover || !Array.isArray(regions)) return used;
-    const {layers,w,h} = cover, dormant = new Set();
-    for (const [layer, band] of layers) if (band.tex && band.offscreen) dormant.add(layer);
-    if (!dormant.size) return used;
-    const dpr = I.cam()[6];
-    // The camera can have returned before coverage has reactivated a band.
-    for (const region of regions) {
-      const layer = region?.layer;
-      if (dormant.has(layer) && (!region.bounds || coveragePixels(I,[coverageRegion(region)],dpr,w,h,true))) {
-        dormant.delete(layer);
-        if (!dormant.size) return used;
-      }
-    }
-    for (const layer of dormant) {
-      const band = layers.get(layer);
-      st.gl.deleteTexture(band.tex);
-      layers.set(layer,emptyCoverageBand);
-      used -= w*h*(band.ink ? 1 : 4);
-      if (used <= cap) break;
-    }
-    return used;
-  }
-  function coverageFits(I, st, doc, bytes) {
-    const cap = capBytes();
-    return trimOffscreenCoverage(I,st,doc,bytesOf(st) + backingBytes(st) + bytes,cap) <= cap;
-  }
-  function pourLodKey(scale, dpr) {
-    const lod = G.WafflePCBPours.lod, k = scale*dpr;
-    // The unrotated Canvas painter uses the transform determinant for device scale.
-    return lod?.keyAt?.(Math.sqrt(k*k)) ?? lod?.version;
-  }
-  // Stencil coverage can quantize narrow clearance curves. Exact camera paints, including moving
-  // fallbacks, use the same coverage as the 2D path for subpixel hole edges. Retained frames and
-  // live tiles can use the fans; ordinary edits reuse these coverage textures.
-  function pourCoverage(I, st, doc, defs, opts, cam, V, list, c, timing) {
-    if (!list) {
-      if (st.coverage && (st.coverage.doc !== doc || !doc.pcbDrawing?.pours?.length)) freeCoverage(st);
-      return null;
-    }
-    if (list !== doc.pcbDrawing?.pours || opts.transientGeometry || G.WafflePourAnim?.active?.(doc)) return null;
-    const [,,scale,,,,dpr] = cam, gl = st.gl, w = I.canvas.width, h = I.canvas.height;
-    const paintKey = [appearanceVersion, ...cam, w, h, opts.highlight, opts.layer, opts.layerMode, pourLodKey(scale,dpr)].join("|");
-    const key = JSON.stringify([paintKey,[...(opts.hidden || [])]]);
-    // Visibility chooses the layer and its regions; surviving masks still use the same paint.
-    // An external layer-paint hook can depend on those view options.
-    const bandKey = V.o2.clipLayer || V.o2.recordLayer ? key : paintKey;
-    let cover = st.coverage;
-    if (cover?.list === list && cover.sig === c.pourSig && cover.key === key) return cover.layers;
-    if (cover && (w !== cover.w || h !== cover.h)) { freeCoverage(st); cover = null; }
-    if (!cover) cover = st.coverage = {layers: new Map(), w, h};
-    const active = new Set(), candidates = new Map(), view = V.viewport;
-    for (const r of list) {
-      const b = r?.bounds;
-      if (!b || !PCB.visible(r.layer, r, opts) ||
-          b[2] < view[0] || b[0] > view[2] || b[3] < view[1] || b[1] > view[3]) continue;
-      let group = candidates.get(r.layer); if (!group) candidates.set(r.layer, group = []);
-      group.push(r);
-      if (!active.has(r.layer) && smallHoleEdges(r,scale*dpr)) active.add(r.layer);
-    }
-    for (const [layer, band] of cover.layers) if (!active.has(layer)) {
-      if (band.tex) gl.deleteTexture(band.tex);
-      cover.layers.delete(layer);
-    }
-    for (const layer of active) {
-      const group = candidates.get(layer);
-      const inkFor = r => PCB.ink(layer,r,opts,!!opts.highlight && opts.highlight === r.net);
-      let ink = st.alphaTextures === false ? null : inkFor(group[0]);
-      for (let n = 1; ink && n < group.length; n++) if (inkFor(group[n]) !== ink) ink = null;
-      let band = cover.layers.get(layer);
-      if (band?.tex && !!band.ink !== !!ink) { gl.deleteTexture(band.tex); cover.layers.delete(layer); band = null; }
-      const needsTexture = !band?.tex;
-      const next = group.map(coverageRegion);
-      const sameView = !needsTexture && band.key === bandKey, dirty = sameView ? coverageDamage(band.regions,next,band.view,group,Math.abs(scale*dpr)) : null;
-      if (band?.ink) band.ink = ink;
-      if (sameView && dirty === null) { band.offscreen = false; continue; }
-      const pixels = coveragePixels(I,next,dpr,w,h,!READBACK);
-      if (!pixels) {
-        // Keep the last painted camera and geometry. Reversing this pan can
-        // show the same texture without clearing, painting or uploading it.
-        if (needsTexture) cover.layers.set(layer,emptyCoverageBand);
-        else band.offscreen = true;
-        continue;
-      }
-      if (needsTexture) {
-        if (band) cover.layers.delete(layer);
-        if (!coverageFits(I,st,doc,w*h*(ink?1:4))) continue;
-        band = {tex: texture(gl,w,h,!!ink), ink};
-        if (ink && st.alphaTextures == null) {
-          const error = gl.getError();
-          if (error === gl.OUT_OF_MEMORY) {
-            gl.deleteTexture(band.tex);
-            st.driverOutOfMemory = true;
-            return null;
-          }
-          st.alphaTextures = error === gl.NO_ERROR;
-          if (!st.alphaTextures) {
-            gl.deleteTexture(band.tex);
-            if (!coverageFits(I,st,doc,w*h*4)) continue;
-            band = {tex:texture(gl,w,h),ink:null};
-          }
-        }
-        cover.layers.set(layer,band); st.checkMemory = true;
-      }
-      band.offscreen = false;
-      // The band's regions, key and engine view (pcb-pours.js view) change together, once the paint is uploaded.
-      const priorRegions = band.regions, nextView = G.WafflePCBPours.view?.(group);
-      let nextPixels;
-      let sx=0, sy=0, sw=w, sh=h, visibleRegions=group;
-      if (dirty) {
-        [sx,sy,sw,sh] = damagePixels(I,dirty,dpr,2,w,h);
-        if (sw<=0 || sh<=0) { band.regions = next; band.view = nextView; continue; }
-        const pad = 3/(scale*dpr);
-        visibleRegions = group.filter((r,i) => {
-          const b = next[i].bounds;
-          return !b || b[0]<=dirty[2]+pad && b[2]>=dirty[0]-pad && b[1]<=dirty[3]+pad && b[3]>=dirty[1]-pad;
-        });
-      }
-      if (READBACK) {
-        const both = mergeBounds(band.pixels, pixels);
-        nextPixels = sameView ? both : pixels;
-        if (!sameView) {
-          // Clear the previous camera's ink in the retained texture as well.
-          sx = both[0]; sy = both[1]; sw = both[2] - sx; sh = both[3] - sy;
-        }
-      }
-      const paintStart = timing ? now() : 0, g = I.ctx;
-      try {
-        g.setTransform(1,0,0,1,0,0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
-        // The sliced settle path also snapshots this canvas between draws.
-        if (READBACK && !st.settleJob) g.clearRect(sx,sy,sw,sh); else g.clearRect(0,0,w,h);
-        I.boardTransform();
-        I.drawBoard(g, [], doc, defs, scale, V.o2, visibleRegions, view, null);
-        const uploadStart = timing ? now() : 0;
-        uploadCanvas(gl,band.tex,I.canvas,sx,sy,sw,sh,band.ink?gl.ALPHA:gl.RGBA,timing);
-        if (timing) {
-          timing.paint += uploadStart - paintStart;
-          timing.upload += now() - uploadStart;
-        }
-      } catch (e) {
-        // A failed paint cannot validate this upload, or invalidate a newer one.
-        if (st.coverage === cover && cover.layers.get(layer) === band && band.regions === priorRegions) {
-          gl.deleteTexture(band.tex);
-          cover.layers.delete(layer);
-          cover.key = null;
-        }
-        throw e;
-      }
-      band.key = bandKey; band.regions = next; band.view = nextView;
-      if (READBACK) band.pixels = nextPixels;
-      st.stats.coverageUpload += sw*sh*(band.ink?1:4);
-    }
-    cover.key = key; cover.list = list; cover.sig = c.pourSig; cover.doc = doc;
-    return cover.layers;
-  }
   function outline(st, doc, c) {
     const S = st.scene;
     if (S.outline && S.docSig === c.docSig) return S.outline;
@@ -1831,8 +1701,9 @@ void main(){
     st.prog = {};
     for (const [key, source] of Object.entries(SRC)) st.prog[key] = program(gl, source);
     st.empty = gl.createVertexArray(); st.grid = null;
+    st.area = null; st.areaNear = areaSupport(gl);
     st.scene = null; st.parked = new Map(); st.pours = new Map(); st.pourAlternates = new Map(); st.pourList = null;
-    st.union = null; st.rects = null; st.wide = null; st.coverage = null; st.alphaTextures = null;
+    st.union = null; st.rects = null; st.wide = null;
     st.tint = {key: "", byNet: null, tex: null, map: null};
     st.glyphs = null;
     st.camFbos = null;
@@ -1841,6 +1712,25 @@ void main(){
     st.uiKey = null; st.backingValid = false; st.checkMemory = true; st.over = st.memoryRetry = null;
     st.driverOutOfMemory = false; st.driverMemoryPending = false; st.driverMemoryProbe = null; st.driverMemoryEpoch = 0; st.commandEpoch = 0;
     st.stats.setupMs = now() - t; st.stats.pourBytes = 0; st.stats.pourCacheBytes = 0;
+  }
+  // Whether pours can take their exact area coverage (areaFill): a half-float texture that can be drawn to
+  // and blended. Returns how near the reference point an edge may be placed differently by the rasteriser, in
+  // pixels (one sub-pixel step and rounding), or 0 where the texture is not available.
+  function areaSupport(gl) {
+    if (G.__waffleGpuNoArea) return 0; // tests: the stencil fill of a context without the texture
+    try {
+      if (!gl.getExtension("EXT_color_buffer_float") && !gl.getExtension("EXT_color_buffer_half_float")) return 0;
+      const A = areaTarget(gl, 1, 1), ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteTexture(A.tex); gl.deleteFramebuffer(A.fb);
+      return ok ? 2 ** -Math.max(4, Math.min(8, gl.getParameter(gl.SUBPIXEL_BITS) || 4)) + 1 / 256 : 0;
+    } catch { return 0; }
+  }
+  function areaTarget(gl, w, h) {
+    const tex = gl.createTexture(), fb = gl.createFramebuffer();
+    gl.bindTexture(gl.TEXTURE_2D, tex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RG16F, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    return {tex, fb, w, h};
   }
   // A WebGL2 canvas of its own under the view's 2D canvas, or null.
   function glCanvas(doc, powerPreference, strict, alpha = false) {
@@ -1955,8 +1845,7 @@ void main(){
   const bufferBytes = b => b.glCap * (b.stride + 2) * 4;
   function bytesOf(st) {
     let n = st.stats.pourBytes + (st.grid?.bytes || 0) + (st.rects?.bytes || 0) + (st.tint?.bytes || 0) + (st.glyphs?.bytes || 0) +
-      (st.union ? st.union.w * st.union.h * 4 : 0);
-    if (st.coverage) for (const band of st.coverage.layers.values()) if (band.tex) n += st.coverage.w * st.coverage.h * (band.ink ? 1 : 4);
+      (st.union ? st.union.w * st.union.h * 4 : 0) + (st.area ? st.area.w * st.area.h * 4 : 0);
     for (const b of Object.values(st.ui || {})) n += bufferBytes(b);
     for (const S of [st.scene, ...st.parked.values()]) if (S) {
       for (const b of bufs(S)) n += bufferBytes(b);
@@ -1965,14 +1854,16 @@ void main(){
     n += (st.camFbos?.bytes || 0) + (glCamCaches.get(st.gl)?.bytes || 0);
     return n;
   }
-  function freeUnion(st) {
-    if (!st.union) return;
-    st.gl.deleteTexture(st.union.tex); st.gl.deleteFramebuffer(st.union.fb);
-    st.union = null;
+  // The view-sized textures drawn to off screen: the union of translucent segments and the pours' area sum.
+  function freeTarget(st, key) {
+    if (!st[key]) return;
+    st.gl.deleteTexture(st[key].tex); st.gl.deleteFramebuffer(st[key].fb);
+    st[key] = null;
   }
+  function freeUnion(st) { freeTarget(st, "union"); freeTarget(st, "area"); }
   function freeViewport(st) {
     cancelSettle(st); freeWide(st);
-    freeCoverage(st); freeUnion(st);
+    freeUnion(st);
     freeCamFbos(st.gl, st.camFbos); st.camFbos = null;
     for (const key of ["overlayCopy", "overlayWorld", "wideCanvas"]) releaseCanvas(st,key);
     st.exact = st.overlayV = st.ovAt = null; st.wideNowOff = false;
@@ -2042,11 +1933,9 @@ void main(){
       // A full paint replaces rasters of the previous size.
       const {width:w, height:h} = I.canvas;
       const obsolete = r => r && (r.w !== w || r.h !== h);
-      if (obsolete(st.coverage)) freeCoverage(st);
-      if (obsolete(st.union)) freeUnion(st);
+      if (obsolete(st.union) || obsolete(st.area)) freeUnion(st);
       n = bytesOf(st) + backing;
     }
-    n = trimOffscreenCoverage(I,st,doc,n,cap);
     if (n > cap && st.stats.pourCacheBytes) {
       trimPourAlternates(st, Math.max(0, st.stats.pourCacheBytes - (n - cap)));
       n = bytesOf(st) + backing;
@@ -2193,7 +2082,7 @@ void main(){
     st.stats.layerPourPassBuilds = (st.stats.layerPourPassBuilds || 0) + 1;
     return plan.pourPasses;
   }
-  function draw(I, st, doc, defs, opts, cam, c, list, coverage, wireResult, moving = wireResult === undefined) {
+  function draw(I, st, doc, defs, opts, cam, c, list, wireResult, moving = wireResult === undefined) {
     const [cx, cy, scale, flipped, width, height, dpr] = cam, gl = st.gl, S = st.scene, P = st.prog, sys = PCB.system;
     const kinds = PCB.opacity, layerAlpha = PCB.layerAlpha || (() => 1);
     // The view's device size: the backing can be larger while a pane resizes (place).
@@ -2389,7 +2278,7 @@ void main(){
       if (!b.n) return;
       let U = st.union;
       if (!U || U.w !== W || U.h !== H) {
-        if (U) freeUnion(st);
+        freeTarget(st, "union");
         const tex = gl.createTexture(), fb = gl.createFramebuffer();
         gl.bindTexture(gl.TEXTURE_2D, tex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, W, H);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -2489,6 +2378,31 @@ void main(){
       }
       clipRects(pt, false);
     };
+    // Pours in one ink with their exact area coverage (SRC.wind): added up in a texture of the view's size, then
+    // composited once. Canvas covers a pixel by the area a path takes of it, and four samples cannot show a
+    // gap or a hole narrower than a pixel.
+    const areaFill = (fans, color, alpha) => {
+      finishFans();
+      let A = st.area;
+      if (!A || A.w !== W || A.h !== H) {
+        freeTarget(st, "area");
+        st.area = A = areaTarget(gl, W, H); st.checkMemory = true;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, A.fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      let u = use(P.wind);
+      gl.uniform2f(u.u_shift, (1 - 2 * AREA_REF[0]) / W, (1 - 2 * AREA_REF[1]) / H);
+      for (const f of fans) if (f.count) { gl.bindVertexArray(f.vao); gl.drawElements(gl.TRIANGLES, f.count, f.indexType, 0); }
+      u = use(P.edge);
+      gl.uniform1f(u.u_near, st.areaNear);
+      if (!fault("pourEdges")) for (const f of fans) { gl.bindVertexArray(f.evao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.edges); }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      u = use(P.area);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, A.tex);
+      gl.uniform4f(u.u_rgba, color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha);
+      gl.bindVertexArray(st.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
     // Layer passes in canvas.js's order (PCB.order, bottom layers above top ones on a flipped board).
     const active = opts.layer || "Top", lm = opts.layerMode;
     const plan = layerPlan(st, opts, flipped);
@@ -2498,16 +2412,6 @@ void main(){
       const k2 = passes.findIndex(p => p.layer === "Bottom");
       if (k2 >= 0) passes.push(...passes.splice(k2, 1));
     }
-    // A layer's pour coverage texture (pourCoverage), painted for this camera: a mask in the pours' ink, or colour.
-    const coveragePass = band => {
-      if (!band.tex || band.offscreen) return;
-      const u = use(P.copy);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, band.tex); gl.uniform1f(u.u_alpha, 1); gl.uniform1f(u.u_straight, 1);
-      if (band.ink) { const v = rgb(band.ink); gl.uniform4f(u.u_maskInk,v[0],v[1],v[2],1); }
-      else gl.uniform4f(u.u_maskInk,0,0,0,0);
-      gl.uniform3f(u.u_xf, 1, 0, 0); gl.uniform1f(u.u_wrap, 0); gl.uniform2f(u.u_tsize, W, H);
-      gl.bindVertexArray(st.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    };
     // Draw each selected track's edit handles after its segments. Later artwork on the
     // same layer covers the handles, just as in drawItem on the 2D canvas.
     const handleAt = new Map();
@@ -2532,17 +2436,24 @@ void main(){
       const rs = pours.get(key);
       if (fault("offset")) { ox = layer === "Top" ? 1 / k : 0; cur = null; }
       const base = layerAlpha(layer), ink = PCB.ink(layer, l?.rep || null, opts, false);
-      if (coverage?.has(layer)) coveragePass(coverage.get(layer));
-      else for (const r of rs || []) {
-        const v = rgb(PCB.ink(r.layer, r, opts, !!opts.highlight && opts.highlight === r.net));
+      // Regions at rest take their area coverage, one pass for each ink. A region with a live patch, in a Repour
+      // All reveal or on a context without the float texture is filled through the stencil.
+      const exact = new Map();
+      for (const r of rs || []) {
+        const ink = PCB.ink(r.layer, r, opts, !!opts.highlight && opts.highlight === r.net), v = rgb(ink);
         // A Repour All reveal (pour-anim.js): the region's alpha, and its sweep as scissor columns.
         const A = G.WafflePourAnim?.gpu?.(r, cam, W);
         if (A === false) continue;
+        if (!A && st.areaNear && !r.patch && !(r.polygon != null && patches.has(r.polygon))) {
+          const f = pourFan(st, r, k);
+          if (f?.evao) { let a = exact.get(ink); if (!a) exact.set(ink, a = {v, fans: []}); a.fans.push(f); continue; }
+        }
         if (A) { gl.enable(gl.SCISSOR_TEST); gl.scissor(A.x0, 0, A.x1 - A.x0, H); }
         pourFill(r, v, base * kinds.pour * (A ? A.alpha : 1));
         if (A) gl.disable(gl.SCISSOR_TEST);
       }
       finishFans();
+      for (const a of exact.values()) areaFill(a.fans, a.v, base * kinds.pour);
       const chosen = handleAt.get(layer);
       if (!l) { handles(chosen, base); return; }
       // Net colours only where the 2D view shows them: not on dimmed layers.
@@ -2648,7 +2559,7 @@ void main(){
     }
   }
 
-  // A frame's view for the 2D top layer and pour coverage: the viewport, whether the active layer is painted
+  // A frame's view for the 2D top layer: the viewport, whether the active layer is painted
   // above everything, and the options for a flipped board. It also settles the order of layers that tie in
   // PCB.order, which canvas.js paints in the order it meets them in view.
   function scope(I, st, doc, defs, opts, cam, list, retainQuery = true) {
@@ -2807,16 +2718,13 @@ void main(){
   }
   // What a new camera needs besides the retained geometry, in idle steps, so the frame that ends a zoom does
   // not block input: that frame draws from what it has, and the exact frame follows once this is done. The
-  // steps are the view's scope and then, for the view's own job, its pour coverage, which is painted on the
-  // view's canvas (the overlay there is put back). A camera, revision or visibility change abandons it.
+  // one step is the view's scope. A camera, revision or visibility change abandons it.
   // target: the view's canvas, or the wide copy's; cam: the camera to prepare for (I.withCamera).
   function settleSlices(I, st, doc, defs, opts, list, name, cam, target, done) {
-    const own = target === I.canvas, prior = st[name], W = I.canvas.width, H = I.canvas.height;
-    const copy = own && !prior?.painting ? prior?.copy : null;
-    if (copy) prior.copy = null;
+    const own = target === I.canvas, W = I.canvas.width, H = I.canvas.height;
     cancelSlices(st, name);
     const rev = st.scene?.rev, at = I.cam().join();
-    const job = st[name] = {at, V: null, step, estimate: 1, cancel: null, copy};
+    const job = st[name] = {at, V: null, step, estimate: 1, cancel: null};
     const queue = () => queueSlice(job, own);
     function step(dispatch) {
       job.cancel = null;
@@ -2829,20 +2737,11 @@ void main(){
         if (own && views.get(I) === st && st.shown) repaint(I,current);
         return;
       }
-      const t0 = now(), keep = I.ctx, phase = job.phase = (job.phase || 0) + 1, coverage = own && phase > 1;
-      if (coverage) st.commandEpoch++;
-      let foreground;
-      if (own) job.painting = true;
+      const t0 = now(), keep = I.ctx;
       try {
-        // Coverage paints on the visible canvas: keep the overlay it shows.
-        if (coverage && st.exact) foreground = job.copy = copyCanvas(target, job.copy);
         I.ctx = target.getContext("2d");
-        I.withCamera(cam[0], cam[1], cam[2], () => {
-          const c2 = I.cam();
-          // The visible exact draw can reuse this viewport. Wide prep has its own camera.
-          if (!coverage) job.V = scope(I, st, doc, defs, opts, c2, list, own);
-          else pourCoverage(I, st, doc, defs, opts, c2, job.V, list, I.sync(doc, defs));
-        });
+        // The visible exact draw can reuse this viewport. Wide prep has its own camera.
+        I.withCamera(cam[0], cam[1], cam[2], () => { job.V = scope(I, st, doc, defs, opts, I.cam(), list, own); });
       } catch (e) {
         // A reentrant paint can replace this job before validation fails.
         if (st[name] === job) {
@@ -2851,16 +2750,7 @@ void main(){
         }
         return;
       }
-      finally {
-        I.ctx = keep;
-        if (own) {
-          try { if (foreground && (st[name] !== job || st.driverOutOfMemory)) restorePixels(keep, foreground); }
-          finally {
-            job.painting = false;
-            if (st[name] !== job || st.driverOutOfMemory) releaseCanvas(job, "copy");
-          }
-        }
-      }
+      finally { I.ctx = keep; }
       if (st[name] !== job) return;
       if (st.driverOutOfMemory) { cancelSlices(st, name); memory(I, st, doc); repaint(I); return; }
       const ms = now() - t0;
@@ -2869,10 +2759,8 @@ void main(){
       st.stats.slices = (st.stats.slices || 0) + 1; st.stats.sliceMs = Math.max(st.stats.sliceMs || 0, ms);
       st.stats[own ? "settleWorkMs" : "wideWorkMs"] += ms;
       job.estimate = SLICE_MS;
-      if (own && !coverage) { queue(); return; }
       st[name] = null;
-      try { done(job.V, foreground); }
-      finally { releaseCanvas(job, "copy"); }
+      done(job.V);
       if (!memory(I, st, doc)) repaint(I);
       else queueDriverMemoryProbe(I, st, doc);
     }
@@ -3030,18 +2918,14 @@ void main(){
     if (st.idle) clearTimeout(st.idle);
     st.idle = 0;
     const cam = I.cam();
-    settleSlices(I, st, doc, defs, opts, list, "settleJob", cam, I.canvas, (V, foreground) => {
+    settleSlices(I, st, doc, defs, opts, list, "settleJob", cam, I.canvas, V => {
       // The overlay is this camera's from here: the next gesture starts from it, not the previous exact frame's.
       if (st.exact) {
-        const keep = foreground || copyCanvas(I.canvas);
+        const keep = copyCanvas(I.canvas);
         try { overlayWorld(I, st, doc, defs, opts, cam, V); }
-        finally {
-          restorePixels(I.ctx, keep);
-          if (!foreground) keep.width = keep.height = 1;
-        }
+        finally { restorePixels(I.ctx, keep); keep.width = keep.height = 1; }
         st.exact = {...st.exact, cx: cam[0], cy: cam[1], scale: cam[2], width: cam[4], height: cam[5]}; st.ovAt = null; releaseOverlayCopy(st);
       }
-      // The exact frame: its coverage is current now.
       repaint(I);
     });
   }
@@ -3101,11 +2985,10 @@ void main(){
       return false;
     }
   }
-  // Whether the view's memory leaves room for a wide copy's canvas. memory() trims dormant coverage and pour
-  // alternates before a wide copy.
+  // Whether the view's memory leaves room for a wide copy's canvas. memory() trims pour alternates before a
+  // wide copy.
   function wideNowFits(I, st, doc) {
-    const cap = capBytes();
-    return trimOffscreenCoverage(I, st, doc, bytesOf(st) + backingBytes(st) - (st.stats.pourCacheBytes || 0), cap) <= cap;
+    return bytesOf(st) + backingBytes(st) - (st.stats.pourCacheBytes || 0) <= capBytes();
   }
   // After an exact frame, once the view has been still for 250 ms (never during a drag or gesture).
   function scheduleWide(I, st, doc, defs, opts, list) {
@@ -3131,7 +3014,7 @@ void main(){
       w.forOverlay === wideKey(st);
   }
   // True while the overlays above a GPU frame are drawn (on the 2D canvas the GPU path also uses as
-  // scratch for its text and coverage uploads): drc-markers.js then draws its markers directly.
+  // scratch): drc-markers.js then draws its markers directly.
   let overlays = false;
 
   function releaseCanvas(st, key) {
@@ -3183,6 +3066,7 @@ void main(){
     for (const V of preparing.keys()) if (V !== I && !V.canvas?.isConnected) cancelPreparation(V);
     const queued = preparing.get(I);
     if (queued && queued.doc !== doc) cancelPreparation(I);
+    else if (queued?.wait && gesture) queued.wait.moved = now();
     // The 2D renderer keeps drawing until GPU preparation can use a quiet interval.
     // Exact renders (noReuse: tests, benchmarks) build at once.
     if (!views.has(I) && !opts.noReuse) {
@@ -3193,9 +3077,11 @@ void main(){
           const panes = host?.panes?.();
           return !panes || panes.some(p => p.canvas === I.canvas && p.docId === (I.cache?.panel?.root.id ?? doc.id));
         };
+        // since: when this preparation was first asked for. moved: the last camera gesture frame since.
+        const wait = {since: now(), moved: -Infinity};
         const queue = () => {
           const id = idle ? idle.idle(prepare) : setTimeout(prepare, 0);
-          preparing.set(I, {doc, cancel: idle ? () => idle.cancel(id) : () => clearTimeout(id)});
+          preparing.set(I, {doc, wait, cancel: idle ? () => idle.cancel(id) : () => clearTimeout(id)});
         };
         const prepare = deadline => {
           preparing.delete(I);
@@ -3211,11 +3097,17 @@ void main(){
             });
             const checkPane = () => { if (!isCurrent()) cancelPreparation(I); };
             const offPane = ["document", "panes", "replace"].map(event => host.on?.(event, checkPane));
-            preparing.set(I, {doc, cancel() { offSave(); for (const off of offPane) off?.(); }});
+            preparing.set(I, {doc, wait, cancel() { offSave(); for (const off of offPane) off?.(); }});
             return;
           }
-          // A deadline can expire during input. Wait for a real idle interval.
-          if (deadline?.didTimeout) { queue(); return; }
+          // A deadline can expire during input. Wait for a real idle interval, but not without end: a page
+          // that never offers one (an animation that keeps drawing frames in WebKit, whose idle stand-in
+          // counts every frame as busy, or a saturated headless browser) would stay on the 2D renderer.
+          // After START_WAIT_MS the first expired deadline outside a camera gesture or a drag prepares.
+          if (deadline?.didTimeout) {
+            const t = now();
+            if (t - wait.since < START_WAIT_MS || t - wait.moved < START_GESTURE_MS || host?.drag?.()) { queue(); return; }
+          }
           try { const s = state(I, choice); if (s) update(s, I.sync(doc, defs), opts.layer || "Top", !!opts.transientGeometry, opts.netNames !== false); } catch {}
           repaint(I);
         };
@@ -3232,7 +3124,6 @@ void main(){
       const t0 = now(), cam = I.cam(), [, , , , width, height] = cam;
       if (!width || !height) return false;
       st.commandEpoch++;
-      st.stats.coverageUpload = 0;
       const c = I.sync(doc, defs), active = opts.layer || "Top";
       const cap = capBytes(), w = I.canvas.width, h = I.canvas.height, backing = w * h * 4, transient = !!opts.transientGeometry;
       if (!retryMemory(st, c, cap, w, h, t0, transient)) return false;
@@ -3343,8 +3234,6 @@ void main(){
       if (E && E.pourList !== list) cancelSlices(st, "widePrep");
       releaseOverlayCopy(st);
       const t1 = now(), V = scope(I, st, doc, defs, opts, cam, list), ta = now();
-      const coverageTiming = stages ? {paint:0, upload:0, readback:0} : null;
-      const coverage = pourCoverage(I, st, doc, defs, opts, cam, V, list, c, coverageTiming), tc = now();
       if (!memory(I, st, doc)) return false;
       const showWires = opts.showUnrouted && !opts.transientGeometry;
       const wireStart = stages && showWires ? now() : 0;
@@ -3354,7 +3243,7 @@ void main(){
       const wirePreview = !!result?.airwires?.length && gesture === true && !settling && !finishingWires && !opts.noReuse;
       const exactWires = wirePreview ? null : result?.airwires, hasWires = !!exactWires?.length;
       const drawStart = stages ? now() : 0;
-      draw(I, st, doc, defs, opts, cam, c, list, coverage, result, wirePreview);
+      draw(I, st, doc, defs, opts, cam, c, list, result, wirePreview);
       const drawEnd = stages ? now() : 0;
       if (!memory(I, st, doc)) return false;
       const t2 = now();
@@ -3366,14 +3255,10 @@ void main(){
       if (wirePreview) afterMove(I, st, doc, defs, opts, list, false, gesture);
       else scheduleWide(I, st, doc, defs, opts, list);
       const t3 = now(), a = st.stats.acc;
-      st.stats.last = {update: t1 - t0, gl: t2 - t1, overlay: t3 - t2, scope: ta - t1, coverage: tc - ta};
+      st.stats.last = {update: t1 - t0, gl: t2 - t1, overlay: t3 - t2, scope: ta - t1};
       a.n++; a.update += t1 - t0; a.gl += t2 - t1; a.overlay += t3 - t2;
       if (stages) {
         stages.renderStage("full-scope", ta - t1);
-        stages.renderStage("full-coverage", tc - ta);
-        stages.renderStage("full-coverage-paint", coverageTiming.paint);
-        stages.renderStage("full-coverage-upload", coverageTiming.upload);
-        stages.renderStage("full-coverage-readback", coverageTiming.readback);
         stages.renderStage("full-airwires", showWires ? drawStart - wireStart : 0);
         stages.renderStage("full-draw", drawEnd - drawStart);
         stages.renderStage("full-overlay", t3 - t2);
@@ -3436,13 +3321,13 @@ void main(){
     const exactCamera = !!exact && !exact.wirePreview && exact.doc === I.cache?.doc && exact.rev === I.cache?.rev &&
       exact.cx === cx && exact.cy === cy && exact.scale === scale && exact.flipped === flipped &&
       exact.width === width && exact.height === height && exact.dpr === dpr;
-    const {pourUploads, pourUploadBytes, pourBytes, pourCacheBytes, pourCacheHits, coverageUpload, wideBuilds,
+    const {pourUploads, pourUploadBytes, pourBytes, pourCacheBytes, pourCacheHits, wideBuilds,
       gridBufferAllocations, driverFenceSubmissions, driverMemoryChecks, driverMemoryCheckMs, settleWorkMs, wideWorkMs} = s;
     return {renderState:diagnosticRenderState(st), exactCamera, slicing:!!st.settleJob || !!st.widePrep,
       frames:(st.frameOffset ?? 0) + s.acc.n, retainedFrames:(st.retainedFrameOffset ?? 0) + s.acc.gesture,
       gestureScale:s.gestureScale ?? null, gridBufferAllocations, driverFenceSubmissions,
       pourUploads, pourUploadBytes, pourBytes, pourCacheBytes, pourCacheHits, driverMemoryChecks, driverMemoryCheckMs,
-      settleWorkMs, wideWorkMs, coverageUpload:coverageUpload || 0, wideBuilds:wideBuilds || 0};
+      settleWorkMs, wideWorkMs, wideBuilds:wideBuilds || 0};
   }
   // Shareable diagnostics read application state only. No driver, DOM readback, or render work.
   function diagnosticState(I) {

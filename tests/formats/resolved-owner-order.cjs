@@ -149,6 +149,46 @@ try {
   assert.ok(afterUnlink.owner(boardKey).features.some(f => f.key.role === "pour"),
     "a meander-only edit keeps unread pour copper current");
   snapshotsAgree(afterUnlink);
+  // The imported-copper flag is read with the board's copper. Setting or clearing it (the first
+  // Repour All of an imported board clears it) changes the board owner alone: every other owner
+  // keeps its resolved geometry. outer still counts the record for its other readers.
+  const kept = afterUnlink.owner(key(right.id));
+  for (const [label, change] of [["setting", () => { board.pcbDrawing.sourceFill = true; }], ["clearing", () => { delete board.pcbDrawing.sourceFill; }]]) {
+    since = read().revision; at = versions();
+    const flagged = edit(change), delta = flagged.changes(since);
+    assert.equal(versions().sourceFill - at.sourceFill, 1, label + " the imported-copper flag is counted apart");
+    assert.equal(versions().outer - at.outer, 1, "outer still counts the record");
+    assert.equal(versions().pours, at.pours);
+    assert.equal(delta.kind, "incremental");
+    assert.deepEqual(delta.owners, [boardKey], label + " the imported-copper flag changes the board owner alone");
+    assert.equal(flagged.owner(key(right.id)), kept);
+    snapshotsAgree(flagged);
+  }
+  assert.ok(read().owner(boardKey).features.some(f => f.key.role === "pour"), "the copper is current again once the flag is cleared");
+  // Another pcbDrawing field stays an ordinary board change.
+  since = read().revision; at = versions();
+  const annotated = edit(() => { board.pcbDrawing.annotations = {note: 1}; });
+  assert.equal(versions().sourceFill, at.sourceFill);
+  assert.ok(annotated.changes(since).owners.length > 1, "an ordinary board field still changes every owner");
+  // The board's copy of a poured region shares the region's compact copper. Resolving the board
+  // again compares and copies the region without joining its copper into base64 text (tens of
+  // megabytes on a large board, on every edit).
+  {
+    const P = WafflePCBPours, region = board.pcbDrawing.pours[0], own = Object.getOwnPropertyDescriptor(region, "data");
+    assert.ok(P.copperOf(region) && own.get, "the pour engine holds this region's copper as runs");
+    const text = region.data;
+    let reads = 0;
+    Object.defineProperty(region, "data", {...own, get() { reads++; return own.get.call(this); }});
+    const poured = view => view.owner(boardKey).features.some(f => f.key.role === "pour");
+    assert.ok(poured(edit(() => { board.pcbDrawing.annotations = {note: 2}; })));
+    const again = edit(() => { board.pcbDrawing.annotations = {note: 3}; });
+    assert.ok(poured(again));
+    assert.equal(reads, 0, "a new revision of the board does not read a region's copper as text");
+    Object.defineProperty(region, "data", own);
+    assert.equal(region.data, text);
+    // The copper drawn from the shared copy is the copper a snapshot decodes from the text.
+    snapshotsAgree(again);
+  }
   console.log("PASS authored geometry order, identity and preview overlays through append, insertion, tuning and history");
 } finally {
   U.reset();

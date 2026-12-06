@@ -781,6 +781,17 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var isWorkspacePeer: Bool { workspaceGroup.map { $0.writer !== self } ?? false }
     private var workspaceWindow: String?
     private var workspaceTab: String?
+    private struct PendingToolWindow {
+        let panelId: String
+        let title: String?
+        let bounds: CGRect?
+        let minSize: CGSize?
+        let theme: String?
+        let targetName: String?
+        let expiresAt: Date
+    }
+    private var pendingToolWindow: PendingToolWindow?
+    private var toolWindows: [String: ToolWindowPanelController] = [:]
     private static var editors: [Desktop] = []
     private static weak var documentFitMenuItem: NSMenuItem?
     private static var frontEditor: Desktop? {
@@ -1107,6 +1118,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private func makeWebView(recoveringSession: String? = nil, dataStore: WKWebsiteDataStore? = nil) -> WKWebView {
         let config = WKWebViewConfiguration()
         if let dataStore = dataStore { config.websiteDataStore = dataStore }
+        // A tool tears off with window.open after the host has answered "authorize", so the call no
+        // longer runs inside the click. This is the macOS default; stated because the tear-off
+        // depends on it. createWebViewWith admits only the one about:blank window whose slot is armed.
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
         Desktop.unpinFrameRate(config.preferences)
         config.userContentController.add(self, name: "atriumHost")
         func inject(_ source: String) {
@@ -1344,6 +1359,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        closeAllToolWindows()
         (web as? EditorWebView)?.inputLog.stop()
         revealTimer?.invalidate()
         revealTimer = nil
@@ -1411,6 +1428,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     @objc private func closeWindow(_ sender: NSMenuItem) {
+        if let key = NSApp.keyWindow as? NSPanel,
+           key.styleMask.contains(.closable),
+           Self.editors.contains(where: { $0.toolWindows.values.contains(where: { $0.panel === key }) }) {
+            key.performClose(sender)
+            return
+        }
         if let editor = Self.frontEditor, editor !== self { editor.closeWindow(sender); return }
         if webKeyboardEquivalent(sender, unhandled: { [weak self] in self?.window.performClose(sender) }) { return }
         window.performClose(sender)
@@ -1675,7 +1698,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        if web === webView { (webView as? EditorWebView)?.inputLog.stop() }
+        if web === webView {
+            closeAllToolWindows()
+            (webView as? EditorWebView)?.inputLog.stop()
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -1703,6 +1729,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard web === webView, webProcessAvailable else { return }
+        closeAllToolWindows()
         (webView as? EditorWebView)?.inputLog.stop()
         let pendingDetachedLaunch = isWorkspacePeer && revealTimer != nil
         if !pendingDetachedLaunch { revealWindow() }
@@ -1945,6 +1972,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                peer !== self && peer.workspaceGroup === group && peer.window.isVisible &&
                    peer.window.alphaValue > 0 && peer.web?.isHidden == false
            }) {
+            closeAllToolWindows()
             sender.orderOut(nil)
             return false
         }
@@ -3258,6 +3286,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         switch action {
         case "butterDropTake": takeTypedDrop(id,request)
         case "workspaceWindow": performWorkspaceAction(id,request,byteCount:data.count)
+        case "toolWindow": performToolWindowAction(id, request)
         case "inputDiagnostics":
             let operation = request["operation"] as? String ?? "read"
             guard let report = (web as? EditorWebView)?.inputLog.inspect(operation) else {
@@ -3734,6 +3763,474 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.beginSheetModal(for: window) { response in completionHandler(response == .OK ? panel.urls : nil) }
+    }
+
+    // ---- OS tear-off tool windows ---------------------------------------------------------------
+
+    private static func isValidToolPanelId(_ value: String) -> Bool {
+        guard (1...64).contains(value.utf8.count) else { return false }
+        return value.utf8.allSatisfy { byte in
+            (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) || byte == 45 || byte == 95
+        }
+    }
+
+    private static func finiteDouble(_ value: Any?) -> Double? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let d = number.doubleValue
+        return d.isFinite ? d : nil
+    }
+
+    private static func pickFiniteDouble(_ map: [String: Any], _ primary: String, _ alt: String) -> Double? {
+        if map.keys.contains(primary) { return finiteDouble(map[primary]) }
+        return finiteDouble(map[alt])
+    }
+
+    private func performToolWindowAction(_ id: Int, _ request: [String: Any]) {
+        guard let operation = request["operation"] as? String,
+              ["authorize", "update", "focus", "close"].contains(operation),
+              let panelId = request["panelId"] as? String,
+              Self.isValidToolPanelId(panelId) else {
+            reply(id, error: "Invalid tool window request.")
+            return
+        }
+
+        var title: String?
+        if let rawTitle = request["title"], !(rawTitle is NSNull) {
+            guard let text = rawTitle as? String else { reply(id, error: "Invalid tool window title."); return }
+            title = String(text.prefix(160))
+        }
+
+        var bounds: CGRect?
+        if let rawBounds = request["bounds"], !(rawBounds is NSNull) {
+            guard let map = rawBounds as? [String: Any],
+                  let x = Self.pickFiniteDouble(map, "x", "left"),
+                  let y = Self.pickFiniteDouble(map, "y", "top"),
+                  let w = Self.pickFiniteDouble(map, "w", "width"),
+                  let h = Self.pickFiniteDouble(map, "h", "height"),
+                  w > 0, h > 0, (-100000...100000).contains(x), (-100000...100000).contains(y),
+                  w <= 32768, h <= 32768 else {
+                reply(id, error: "Invalid tool window bounds.")
+                return
+            }
+            bounds = CGRect(x: x, y: y, width: w, height: h)
+        }
+
+        var minSize: CGSize?
+        if let rawMin = request["minSize"], !(rawMin is NSNull) {
+            guard let map = rawMin as? [String: Any],
+                  let w = Self.pickFiniteDouble(map, "w", "width"),
+                  let h = Self.pickFiniteDouble(map, "h", "height"),
+                  w > 0, h > 0, w <= 32768, h <= 32768 else {
+                reply(id, error: "Invalid tool window minimum size.")
+                return
+            }
+            minSize = CGSize(width: w, height: h)
+        }
+
+        var theme: String?
+        if let rawTheme = request["theme"], !(rawTheme is NSNull) {
+            guard let t = rawTheme as? String, t == "dark" || t == "light" else {
+                reply(id, error: "Invalid tool window theme.")
+                return
+            }
+            theme = t
+        }
+
+        var targetName: String?
+        if let rawTarget = request["targetName"], !(rawTarget is NSNull) {
+            guard let tn = rawTarget as? String, tn.count <= 128 else {
+                reply(id, error: "Invalid tool window target name.")
+                return
+            }
+            targetName = tn.isEmpty ? nil : tn
+        }
+
+        switch operation {
+        case "authorize":
+            pendingToolWindow = PendingToolWindow(
+                panelId: panelId,
+                title: title,
+                bounds: bounds,
+                minSize: minSize,
+                theme: theme,
+                targetName: targetName,
+                expiresAt: Date().addingTimeInterval(2.0)
+            )
+            reply(id, true)
+        case "update":
+            guard let panel = toolWindows[panelId] else { reply(id, false); return }
+            panel.apply(title: title, bounds: bounds, minSize: minSize, theme: theme)
+            reply(id, true)
+        case "focus":
+            guard let panel = toolWindows[panelId] else { reply(id, false); return }
+            panel.focus()
+            reply(id, true)
+        case "close":
+            // The page abandons a window it armed (the tool closed, window.open was refused): the
+            // slot must not stay live for the next window.open to take.
+            if pendingToolWindow?.panelId == panelId { pendingToolWindow = nil }
+            guard let panel = toolWindows.removeValue(forKey: panelId) else { reply(id, false); return }
+            panel.closeProgrammatically()
+            reply(id, true)
+        default:
+            reply(id, error: "Unknown tool window operation.")
+        }
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard webView === self.web,
+              webProcessAvailable,
+              navigationAction.sourceFrame.isMainFrame,
+              navigationAction.sourceFrame.request.url?.standardizedFileURL == page else {
+            return nil
+        }
+        let targetUrl = navigationAction.request.url
+        guard targetUrl == nil || targetUrl?.absoluteString == "about:blank" || targetUrl?.absoluteString.isEmpty == true else {
+            return nil
+        }
+        guard let pending = pendingToolWindow else { return nil }
+        if pending.expiresAt < Date() {
+            pendingToolWindow = nil
+            return nil
+        }
+        pendingToolWindow = nil
+
+        // Keep the configuration's shared WKProcessPool / same-realm context,
+        // but detach userContentController so bridge.js and launchSettleScript are never injected.
+        configuration.userContentController = WKUserContentController()
+
+        if let existing = toolWindows.removeValue(forKey: pending.panelId) {
+            existing.closeProgrammatically()
+        }
+
+        let controller = ToolWindowPanelController(
+            owner: self,
+            ownerWindow: window,
+            panelId: pending.panelId,
+            title: pending.title,
+            bounds: pending.bounds,
+            minSize: pending.minSize,
+            theme: pending.theme,
+            configuration: configuration
+        )
+        toolWindows[pending.panelId] = controller
+        controller.show()
+        return controller.webView
+    }
+
+    fileprivate func emitToolWindowMoveEvent(panelId: String, kind: String, panelFrame: NSRect) {
+        guard initialPageReady, webProcessAvailable,
+              let ownerWin = window, ownerWin.isVisible, !ownerWin.isMiniaturized,
+              let ownerWeb = web else { return }
+        let mouseScreen = NSEvent.mouseLocation
+        let winPoint = ownerWin.convertPoint(fromScreen: mouseScreen)
+        let viewPoint = ownerWeb.convert(winPoint, from: nil)
+        let clientX = Double(viewPoint.x)
+        let clientY = Double(ownerWeb.isFlipped ? viewPoint.y : (ownerWeb.bounds.height - viewPoint.y))
+        let cssBounds = ToolWindowPanelController.cssBounds(fromAppKit: panelFrame)
+        sendToolWindowEvent([
+            "kind": kind,
+            "panelId": panelId,
+            "clientX": clientX,
+            "clientY": clientY,
+            "bounds": cssBounds,
+        ])
+    }
+
+    fileprivate func toolWindowDidClose(panelId: String, controller: ToolWindowPanelController, emitClosed: Bool) {
+        if toolWindows[panelId] === controller {
+            toolWindows.removeValue(forKey: panelId)
+        }
+        if emitClosed {
+            sendToolWindowEvent(["kind": "closed", "panelId": panelId])
+        }
+    }
+
+    private func sendToolWindowEvent(_ event: [String: Any]) {
+        guard initialPageReady, webProcessAvailable, let view = web else { return }
+        view.callAsyncJavaScript(
+            "window.__waffleToolWindowEvent?.(ev)",
+            arguments: ["ev": event],
+            in: nil,
+            in: .page,
+            completionHandler: nil
+        )
+    }
+
+    private func closeAllToolWindows() {
+        pendingToolWindow = nil
+        guard !toolWindows.isEmpty else { return }
+        let controllers = Array(toolWindows.values)
+        toolWindows.removeAll()
+        for controller in controllers {
+            controller.closeProgrammatically()
+        }
+    }
+}
+
+private final class ToolWebView: WKWebView {
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        menu.removeAllItems()
+        super.willOpenMenu(menu, with: event)
+    }
+
+    override func quickLook(with event: NSEvent) {}
+}
+
+private final class ToolWindowPanelController: NSObject, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate {
+    private weak var owner: Desktop?
+    private weak var ownerWindow: NSWindow?
+    let panelId: String
+    let panel: NSPanel
+    let webView: ToolWebView
+    private var minCssSize: CGSize
+    private var suppressMoveEvents = false
+    private var suppressClosedEvent = false
+    private var isDraggingPanel = false
+    private var isResizingPanel = false
+    private var mouseUpMonitor: Any?
+    private var dragEndTimer: Timer?
+
+    init(owner: Desktop, ownerWindow: NSWindow?, panelId: String, title: String?, bounds: CGRect?, minSize: CGSize?, theme: String?,
+         configuration: WKWebViewConfiguration) {
+        self.owner = owner
+        self.ownerWindow = ownerWindow
+        self.panelId = panelId
+        self.minCssSize = CGSize(width: max(120, minSize?.width ?? 300), height: max(100, minSize?.height ?? 240))
+
+        let initialFrame = Self.resolveAppKitFrame(
+            cssBounds: bounds,
+            minSize: self.minCssSize,
+            ownerWindow: self.ownerWindow
+        )
+        let styleMask: NSWindow.StyleMask = [.titled, .closable, .resizable, .utilityWindow]
+        let initialContentRect = NSPanel.contentRect(forFrameRect: initialFrame, styleMask: styleMask)
+        let panel = NSPanel(
+            contentRect: initialContentRect,
+            styleMask: styleMask,
+            backing: .buffered,
+            defer: false
+        )
+        panel.setFrame(initialFrame, display: false)
+        panel.hidesOnDeactivate = false
+        panel.isFloatingPanel = false
+        panel.isReleasedWhenClosed = false
+        panel.title = title ?? panelId
+        panel.contentMinSize = NSSize(width: self.minCssSize.width, height: self.minCssSize.height)
+        Self.applyTheme(theme, to: panel)
+
+        let webView = ToolWebView(frame: .zero, configuration: configuration)
+        webView.allowsMagnification = false
+        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsLinkPreview = false
+        webView.setValue(false, forKey: "drawsBackground")
+        webView.underPageBackgroundColor = Desktop.appBackground
+
+        self.panel = panel
+        self.webView = webView
+        super.init()
+
+        panel.delegate = self
+        panel.contentView = webView
+        webView.uiDelegate = self
+        webView.navigationDelegate = self
+    }
+
+    deinit {
+        stopDragMonitors()
+    }
+
+    static func primaryScreenTopY() -> CGFloat {
+        NSScreen.screens.first?.frame.maxY ?? NSScreen.main?.frame.maxY ?? 900
+    }
+
+    static func cssBounds(fromAppKit frame: NSRect) -> [String: Double] {
+        let topY = primaryScreenTopY()
+        return [
+            "x": Double(frame.minX),
+            "y": Double(topY - frame.maxY),
+            "w": Double(frame.width),
+            "h": Double(frame.height),
+        ]
+    }
+
+    static func resolveAppKitFrame(cssBounds: CGRect?, minSize: CGSize, ownerWindow: NSWindow?) -> NSRect {
+        let topY = primaryScreenTopY()
+        let candidate: NSRect
+        if let rect = cssBounds {
+            let w = max(rect.width, minSize.width)
+            let h = max(rect.height, minSize.height)
+            let appKitY = topY - rect.origin.y - h
+            candidate = NSRect(x: rect.origin.x, y: appKitY, width: w, height: h)
+        } else {
+            let w = max(560, minSize.width)
+            let h = max(460, minSize.height)
+            let base = ownerWindow?.frame ?? (NSScreen.main?.visibleFrame ?? NSRect(x: 100, y: 100, width: 1200, height: 800))
+            candidate = NSRect(
+                x: base.midX - w / 2,
+                y: base.midY - h / 2,
+                width: w,
+                height: h
+            )
+        }
+
+        var targetScreen: NSScreen?
+        var bestArea: CGFloat = 0
+        for screen in NSScreen.screens {
+            let inter = screen.visibleFrame.intersection(candidate)
+            if !inter.isNull && !inter.isEmpty {
+                let area = inter.width * inter.height
+                if area > bestArea {
+                    bestArea = area
+                    targetScreen = screen
+                }
+            }
+        }
+        let visible = (targetScreen ?? ownerWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        let clampedW = min(max(candidate.width, min(minSize.width, visible.width)), visible.width)
+        let clampedH = min(max(candidate.height, min(minSize.height, visible.height)), visible.height)
+        let clampedX = min(max(candidate.minX, visible.minX), visible.maxX - clampedW)
+        let clampedY = min(max(candidate.minY, visible.minY), visible.maxY - clampedH)
+        return NSRect(x: clampedX, y: clampedY, width: clampedW, height: clampedH)
+    }
+
+    private static func applyTheme(_ theme: String?, to panel: NSPanel) {
+        if theme == "dark" {
+            panel.appearance = NSAppearance(named: .darkAqua)
+        } else if theme == "light" {
+            panel.appearance = NSAppearance(named: .aqua)
+        }
+    }
+
+    func show() {
+        suppressMoveEvents = true
+        panel.makeKeyAndOrderFront(nil)
+        suppressMoveEvents = false
+    }
+
+    func focus() {
+        suppressMoveEvents = true
+        panel.makeKeyAndOrderFront(nil)
+        suppressMoveEvents = false
+    }
+
+    func apply(title: String?, bounds: CGRect?, minSize: CGSize?, theme: String?) {
+        if let title = title {
+            panel.title = title
+        }
+        if let theme = theme {
+            Self.applyTheme(theme, to: panel)
+        }
+        if let minSize = minSize {
+            minCssSize = CGSize(width: max(120, minSize.width), height: max(100, minSize.height))
+            panel.contentMinSize = NSSize(width: minCssSize.width, height: minCssSize.height)
+        }
+        if let bounds = bounds {
+            let frame = Self.resolveAppKitFrame(cssBounds: bounds, minSize: minCssSize, ownerWindow: ownerWindow)
+            suppressMoveEvents = true
+            panel.setFrame(frame, display: true)
+            suppressMoveEvents = false
+        }
+    }
+
+    func closeProgrammatically() {
+        suppressClosedEvent = true
+        stopDragMonitors()
+        isDraggingPanel = false
+        panel.close()
+    }
+
+    private func stopDragMonitors() {
+        if let monitor = mouseUpMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseUpMonitor = nil
+        }
+        dragEndTimer?.invalidate()
+        dragEndTimer = nil
+    }
+
+    private func beginDragTracking() {
+        isDraggingPanel = true
+        if mouseUpMonitor == nil {
+            mouseUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+                self?.finishDragIfNeeded()
+                return event
+            }
+        }
+        if dragEndTimer == nil {
+            let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+                if (NSEvent.pressedMouseButtons & 1) == 0 {
+                    self?.finishDragIfNeeded()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            dragEndTimer = timer
+        }
+    }
+
+    private func finishDragIfNeeded() {
+        stopDragMonitors()
+        guard isDraggingPanel else { return }
+        isDraggingPanel = false
+        owner?.emitToolWindowMoveEvent(panelId: panelId, kind: "dropped", panelFrame: panel.frame)
+    }
+
+    // A resize from the left or bottom edge changes the frame origin, so AppKit also reports it as
+    // a move while the button is down. That is not a drag: it must not dock the tool on release.
+    func windowWillStartLiveResize(_ notification: Notification) {
+        isResizingPanel = true
+        stopDragMonitors()
+        isDraggingPanel = false
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        isResizingPanel = false
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard !suppressMoveEvents, !isResizingPanel, !panel.inLiveResize,
+              let ownerWin = ownerWindow, ownerWin.isVisible, !ownerWin.isMiniaturized else { return }
+        if (NSEvent.pressedMouseButtons & 1) != 0 {
+            beginDragTracking()
+            owner?.emitToolWindowMoveEvent(panelId: panelId, kind: "moved", panelFrame: panel.frame)
+        } else if isDraggingPanel {
+            finishDragIfNeeded()
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        stopDragMonitors()
+        isDraggingPanel = false
+        panel.delegate = nil
+        panel.contentView = nil
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        owner?.toolWindowDidClose(panelId: panelId, controller: self, emitClosed: !suppressClosedEvent)
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        stopDragMonitors()
+        isDraggingPanel = false
+        panel.close()
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let frame = navigationAction.targetFrame, frame.isMainFrame,
+              let url = navigationAction.request.url, url.absoluteString == "about:blank" else {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        return nil
     }
 }
 

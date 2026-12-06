@@ -7,6 +7,8 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 globalThis.WafflePCBPours=(()=>{
   const unit=.00000254,none=0xffff,decoder=new TextDecoder("windows-1252");
   const yes=s=>/^(true|1)$/i.test(s||"");
+  // The footprint a part places (its own choice among the definition's footprints, Waffle.resolveFootprint).
+  const partFootprint=(def,item)=>globalThis.Waffle?.resolveFootprint?Waffle.resolveFootprint(def,item):def?.footprint;
   const encode=bytes=>globalThis.WaffleBase64.encode(bytes);
   const decode=text=>globalThis.WaffleBase64.decode(text);
   function walk(bytes,count,visit){
@@ -160,7 +162,7 @@ globalThis.WafflePCBPours=(()=>{
   // Fingerprint the content affecting stored artwork. Component identity enters
   // only when rules or smart connections read it. Sorted object keys keep a
   // saved/reopened Git-friendly project identical to its in-memory version.
-  const geometryFields=["kind","x","y","angle","points","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761","slotLength","slotAngle","holeOnly","roundrectRadiusRatio"];
+  const geometryFields=["kind","x","y","angle","points","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","footprintName","closed","fill","size","text","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761","slotLength","slotAngle","holeOnly","roundrectRadiusRatio"];
   const zoneFields=["outline","priority","pourIndex","clearance","pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle","connectOverrides","reliefConductorWidth","reliefEntries","reliefAngle","reliefAirGap","minPrimLength","arcApproximation","islandAreaThreshold","boardClearance","cutout","shelved","fillMode","hatchPitch","hatchWidth","hatchAngle","powerPlane"];
   // signatureSteps yields every `chunk` items (live pours hash in idle slices); signature drains it.
   // memo (a board mirror whose edits replace item objects, never change them): an object the caller
@@ -269,7 +271,7 @@ globalThis.WafflePCBPours=(()=>{
       if(i.keepout){text("keepout");value(i.keepout);}
       for(const k of ["arc","fillRect","sourcePour","planeVoid"])if(i[k]!=null){text(k);value(i[k]);}
       if(scoped)value([i.name,i.ref,i.number]);
-      if(i.kind==="part"&&variable){const def=defs.get(i.def);value([i.ref,i.value,def?.name,def?.value,def?.footprintName,def?.footprint?.name]);}
+      if(i.kind==="part"&&variable){const def=defs.get(i.def);value([i.ref,i.value,def?.name,def?.value,def?.footprintName,partFootprint(def,i)?.name]);}
     };
     const footprintText=g=>{value(g?.pads||[]);value(g?.shapes||[]);};
     if(memo&&(memo.scoped!==scoped||memo.variable!==variable||memo.defs!==defs||!memo.items)){
@@ -291,7 +293,7 @@ globalThis.WafflePCBPours=(()=>{
       if(i.kind==="netlabel" || i.kind==="label" && !/^(?:Top|Bottom|Multi|Inner \d+)$/.test(i.layer))continue;
       if(memo)kept(memo.items,i,itemText);else itemText(i);
       if(i.kind==="part"){
-        const g=defs.get(i.def)?.footprint;
+        const g=partFootprint(defs.get(i.def),i);
         if(!used.has(g)){used.set(g,used.size);if(memo)kept(memo.footprints,g,footprintText);else footprintText(g);}
         text("def"+used.get(g));
       }
