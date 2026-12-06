@@ -101,6 +101,9 @@ function run(extra, steps, seed, label) {
     // whose resolved geometry changed is named, with its old and new extents and layers.
     const quiet = G.readEditor(project, doc, filmValues);
     const now = G.read({kind: "snapshot", project, root: doc, revision: quiet.revision}, filmValues), owned = byOwner(now);
+    // As the GPU scene does, it reads some tracks once: their rows keep only their extents.
+    for (const [key, e] of owned) if (e.owner.kind === "item" && /^x?t/.test(e.owner.id) && r() < .3)
+      assert.equal(JSON.stringify(quiet.owner(e.owner, true)?.features), JSON.stringify(e.parts.filter(p => p.ink)), label + ", " + name + ": a track read once");
     if (damage.since) {
       const delta = quiet.changes(damage.since);
       if (delta.kind === "incremental") {
@@ -134,6 +137,11 @@ function run(extra, steps, seed, label) {
   console.log("ok - " + label + ": " + doc.items.length + " objects, " + n + " views equal a fresh snapshot, " + incremental + " brought up to date from the journal, " + copper + " with current copper, " + firsts + " kept first objects checked, " + damaged + " changes of objects no one resolved");
   assert.ok(firsts > 10, label + ": the first objects of the layers of their own were kept and checked");
   assert.ok(damaged > steps / 4, label + ": the changes of objects no one had resolved were checked (" + damaged + ")");
+  // What the rows keep: the live objects, read through copies; tracks read once keep only an extent.
+  const kept = G.keptRows(project, doc);
+  assert.ok(kept.track.shared > kept.track.rows / 2, label + ": most rows read the live objects");
+  // The rows of the editor's main view (features read at every step) keep results; the second view's tracks read once keep extents.
+  if (extra) assert.ok(kept.track.extents > 0, label + ": tracks read once keep their extents");
   // The views read the live objects and keep what they resolved: none of it may freeze an object.
   const frozen = (v, depth = 0) => v !== null && typeof v === "object" && (Object.isFrozen(v) || depth < 8 && Object.values(v).some(x => frozen(x, depth + 1)));
   assert.ok(!doc.items.some(i => frozen(i)), label + ": no part of a live object is frozen");

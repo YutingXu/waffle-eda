@@ -1041,7 +1041,8 @@ void main(){
       }
       return out;
     } else if (i.kind === "track" && geometry) {
-      const owner = geometry.owner(sourceOwner(S.cache,i.id));
+      // The instances are uploaded and kept on the GPU: the resolved features are not kept (once).
+      const owner = geometry.owner(sourceOwner(S.cache,i.id), true);
       let path, samples;
       for (const {key, ink, net} of owner?.features || []) {
         if (ink.kind !== "stroke") continue;

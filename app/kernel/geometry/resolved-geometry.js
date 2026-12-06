@@ -163,7 +163,9 @@ globalThis.WaffleResolvedGeometry = (() => {
     return drilling;
   }
 
-  function resolved(row, artworkOnly = false) {
+  // keep false: the caller reads the owner's geometry once (the GPU scene uploads it and never reads
+  // it again); the row keeps its extent and layers (extentOf), which its changes need, not its features.
+  function resolved(row, artworkOnly = false, keep = true) {
     if (row.result) return artworkOnly ? row.result.value.features : row.result;
     const {owner, geometry} = row, item = itemOf(row), {project, doc, defs, defaults, layers, transform, landRules} = geometry;
     const features = [], nominalLands = [], diagnostics = [];
@@ -227,8 +229,18 @@ globalThis.WaffleResolvedGeometry = (() => {
       bounds: boxes.every(Number.isFinite) ? Object.freeze(boxes) : null, layers: [...affected],
       // A board row without copper (stale until the refill) hands the inks before it on to the next row.
       pourInks: pourInks && !pourInks.size && priorInks ? priorInks : pourInks};
-    if (keeps(row)) row.result = result;
+    if (keeps(row)) { if (keep) row.result = result; else row.extent = extentOf(result); }
     return result;
+  }
+  // A row's extent and the layers it reaches, from its kept result or its kept extent, else resolved.
+  const extent = row => row.result || row.extent || resolved(row);
+  // Layer lists are few and shared by many rows: one frozen copy of each.
+  const layerLists = new Map();
+  function extentOf({bounds, layers}) {
+    const key = layers.join("\u0001");
+    let list = layerLists.get(key);
+    if (!list) { if (layerLists.size > 4096) layerLists.clear(); layerLists.set(key, list = Object.freeze(layers.slice())); }
+    return {bounds, layers: list};
   }
 
   function defaultsOf(values = {}) {
@@ -378,7 +390,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   function rowFor(geometry, item, hold = "copy") {
     const {documentId, instancePath} = geometry;
     const owner = item ? {documentId, instancePath, kind: "item", id: item.id} : {documentId, instancePath, kind: "board"};
-    return {owner: Object.freeze(owner), item: item && hold === "copy" ? clone(item) : item, geometry, result: null, shared: !!item && hold === "share"};
+    return {owner: Object.freeze(owner), item: item && hold === "copy" ? clone(item) : item, geometry, result: null, extent: null, shared: !!item && hold === "share"};
   }
   const itemOf = row => row.shared ? clone(row.item) : row.item;
   // A shared row's result is not kept while a drag moves live objects outside the journal: it may
@@ -680,7 +692,7 @@ globalThis.WaffleResolvedGeometry = (() => {
           } else {
             const row = rowFor(group.geometry, item, "share");
             indexItem(group, row);
-            if (samePolygonGeometry(before.item, row.item)) row.result = before.result;
+            if (samePolygonGeometry(before.item, row.item)) { row.result = before.result; row.extent = before.extent; }
             else remember(changed, before, row);
           }
         } else if (reorder && item) {
@@ -808,7 +820,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     const owners = new Map(), layers = new Set(), bounds = new Map();
     const noteBounds = box => { if (box) bounds.set(box.join(","), box); };
     for (const row of rows) {
-      const result = resolved(row);
+      const result = extent(row);
       owners.set(ownerKey(row.owner), row.owner);
       for (const layer of result.layers) layers.add(layer);
       noteBounds(result.bounds);
@@ -856,7 +868,8 @@ globalThis.WaffleResolvedGeometry = (() => {
     });
     function* features({layer, bounds} = {}) {
       for (const row of rows()) {
-        if (!mayBeOnLayer(row, layer) || bounds && row.result?.bounds && !intersects(row.result.bounds, bounds)) continue;
+        const known = (row.result || row.extent)?.bounds;
+        if (!mayBeOnLayer(row, layer) || bounds && known && !intersects(known, bounds)) continue;
         const result = resolved(row);
         for (const feature of result.value.features)
           if ((!layer || feature.key.layer === layer) && (!bounds || intersects(feature.bounds, bounds))) yield feature;
@@ -883,7 +896,8 @@ globalThis.WaffleResolvedGeometry = (() => {
         if (!delta) deltas.set(since, delta = changes(since));
         return delta;
       },
-      owner(key) { assertCurrent(); const row = lookup(key); return row ? resolved(row).value : undefined; },
+      // once: the caller reads this owner's geometry once and keeps what it needs (resolved(): keep).
+      owner(key, once = false) { assertCurrent(); const row = lookup(key); return row ? resolved(row, false, !once).value : undefined; },
       diagnostics() { assertCurrent(); return iterable(function* () { for (const row of rows()) yield* resolved(row).diagnostics; }); },
       features(filter) { assertCurrent(); return iterable(() => features(filter)); },
       bores(filter) { assertCurrent(); return iterable(() => bores(filter)); },
@@ -1158,7 +1172,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       if (!state) throw TypeError("Unknown resolved geometry view");
       state.assertCurrent();
       const row = state.lookup(owner);
-      return row ? resolved(row).bounds : null;
+      return row ? extent(row).bounds : null;
     }
   });
 
@@ -1191,7 +1205,17 @@ globalThis.WaffleResolvedGeometry = (() => {
       if (group.firsts) return {seq: group.firsts.seq, rows: [...group.firsts.first].map(([name, f]) => [name, f.item.id, f.at])};
     return null;
   }
-  return Object.freeze({read, preview, readEditor, prepareEditor, keptFirsts,
+  // For tests: what the rows of an editor-bound board keep, by object kind: {kind: {rows, results, extents, shared}}.
+  function keptRows(project, root) {
+    const out = {};
+    for (const binding of bindings.get(project)?.get(root)?.values() || []) for (const group of binding.groups?.values() || [])
+      for (const row of group.rows.values()) {
+        const k = out[row.item.kind] ??= {rows: 0, results: 0, extents: 0, shared: 0};
+        k.rows++; if (row.result) k.results++; if (row.extent) k.extents++; if (row.shared) k.shared++;
+      }
+    return out;
+  }
+  return Object.freeze({read, preview, readEditor, prepareEditor, keptFirsts, keptRows,
     flatten: (edges, toleranceMm) => curves().flatten(edges, toleranceMm),
     strokeOutline: (stroke, toleranceMm) => curves().strokeOutline(stroke, toleranceMm)
   });
