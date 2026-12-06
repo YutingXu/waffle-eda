@@ -456,7 +456,7 @@ globalThis.WafflePrefs = (() => {
     try {
       const L = globalThis.WaffleLazy; if (!globalThis.WaffleStarterLibrary) await L.need("WaffleStarterLibrary");
       const h = host(); let n = 0;
-      h.edit(() => { n = WaffleStarterLibrary.addTo(h.project()); });
+      h.edit(() => { n = WaffleStarterLibrary.addTo(h.project()); }, undefined, [{library: true}]);
       status(n ? n + " starter parts added to the project library." : "This project already has the starter library.");
     } catch (e) { status(e.message, true); }
   }

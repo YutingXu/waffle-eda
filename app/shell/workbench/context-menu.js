@@ -74,9 +74,9 @@ globalThis.WaffleContextMenu = (() => {
     // Signals (signals.js, signals-panel.js): the net's signal, or declaring one; a name-matched pair is offered, never applied.
     ["Show Signal", "signals-panel", {kind:"pcb", when:ctx => !!signalOf(ctx), label:ctx => t("ctx.signal_show", {name:signalOf(ctx).name}), run:ctx => signalsPanel(ctx, P => P.show(ctx.host, signalOf(ctx).name))}],
     ["Declare Signal from Net", "signals-panel", {kind:"pcb", when:ctx => net(ctx) && !!globalThis.WaffleSignals && !signalOf(ctx) && !pairOffer(ctx), label:ctx => t("ctx.signal_declare", {net:ctx.net}),
-      run:ctx => signalsPanel(ctx, P => edit(ctx, () => P.actions.newSignal(ctx.host.project(), ctx.doc, {nets:[ctx.net]})))}],
+      run:ctx => signalsPanel(ctx, P => edit(ctx, () => P.actions.newSignal(ctx.host.project(), ctx.doc, {nets:[ctx.net]}), SIGNALS))}],
     ["Declare Differential Pair", "signals-panel", {kind:"pcb", when:ctx => !signalOf(ctx) && !!pairOffer(ctx), label:ctx => { const g = pairOffer(ctx); return t("ctx.pair_declare", {name:g.name, positive:g.positive, negative:g.negative}); },
-      run:ctx => { const g = pairOffer(ctx); signalsPanel(ctx, P => edit(ctx, () => P.actions.accept(ctx.host.project(), ctx.doc, {suggestion:g}))); }}],
+      run:ctx => { const g = pairOffer(ctx); signalsPanel(ctx, P => edit(ctx, () => P.actions.accept(ctx.host.project(), ctx.doc, {suggestion:g}), SIGNALS)); }}],
   ];
   const TYPES = {
     part: [
@@ -272,7 +272,9 @@ globalThis.WaffleContextMenu = (() => {
     if (!P) { ctx.host.act("signals-panel"); return; }
     fn(P);
   }
-  function edit(ctx, fn) { let msg = ""; try { ctx.host.edit(() => { msg = fn(); }); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
+  // touched: what fn changes, for the undo journal. A Signals action writes the Signals store (project.signals).
+  const SIGNALS = [{fields:["signals"]}];
+  function edit(ctx, fn, touched) { let msg = ""; try { ctx.host.edit(() => { msg = fn(); }, undefined, touched); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
   // Rules and Constraints Editor (rules.js) opened on the rules that apply to the object under the pointer.
   async function rulesForThis(ctx) {
     const L = globalThis.WaffleLazy, i = ctx.item;
@@ -859,7 +861,7 @@ globalThis.WaffleContextMenu = (() => {
     const copper = new Set(["track", "arc", "via"]), gone = d.items.filter(i => copper.has(i.kind) && i.net === n && !i.locked);
     if (!gone.length) {host.info(t("ctx.net_no_copper", {net:n})); return;}
     const ids = new Set(gone.map(i => i.id));
-    host.edit(() => {d.items = d.items.filter(i => !ids.has(i.id));});
+    host.edit(() => {d.items = d.items.filter(i => !ids.has(i.id));}, undefined, gone);
     host.select([]); host.info(gone.length === 1 ? t("ctx.net_deleted_one", {net:n}) : t("ctx.net_deleted", {count:gone.length, net:n}));
   }
   async function drcFix(host) {

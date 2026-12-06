@@ -125,7 +125,7 @@ module.exports = async function projectConnections(browser) {
       const initial = await documentState();
       const plan = () => page.evaluate(() => {
         const h = WaffleNavHost;
-        window.conversionDecision = WaffleProjectConnections.convert(h,{from:"flat",to:"hierarchical",
+        window.conversionDecision = WaffleProjectConnections.convert(h,{from:"flat",to:"hierarchical",touched:[{doc:h.project().documents[0],items:[]}],
           apply() {h.project().documents[0].items.push(WaffleSchObjects.make("port",[2,0],{text:"TEST"}));}});
       });
       await plan(); assert.deepEqual(await documentState(),initial);
