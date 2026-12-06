@@ -60,7 +60,7 @@ globalThis.WaffleQueryFieldUI=(()=>{
         if(!edit && !host?.edit)throw Error("Open an editable project to declare this unit.");
         const write=()=>F.declare(owner,field,unit);
         // The unit is stored with the parameter's owner: the project, a library definition or a placed object.
-        const at=field.owner,touched=at?.scope==="project"?[{fields:["parameters"]}]:at?.scope==="library"?[{library:true}]:
+        const at=field.owner,touched=at?.scope==="project"?[{fields:["parameters"]}]:at?.scope==="library"?[{library:[at.definitionId]}]:
           [{doc:owner.documents?.find(d=>d.id===at?.documentId),items:[at?.itemId]}];
         const accepted=edit?edit(write,"Declare parameter unit",touched):host.edit(write,"Declare parameter unit",touched);
         if(accepted===false)throw Error("This parameter is read-only.");

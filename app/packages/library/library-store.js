@@ -329,14 +329,15 @@ globalThis.WaffleLibraryStore = (() => {
     }
     return n;
   }
+  // Every library definition's inline models -> project.blobs. defs: the definitions changed.
   function hoistAll(project) {
     let models = 0, bytes = 0;
-    const before = new Set(Object.keys(blobTable(project) || {}));
+    const before = new Set(Object.keys(blobTable(project) || {})), defs = [];
     for (const def of project.library || []) for (const [owner, key] of slots(def)) if (typeof owner[key].stepText === "string") bytes += owner[key].stepText.length;
-    for (const def of project.library || []) models += hoist(project, def);
+    for (const def of project.library || []) { const n = hoist(project, def); if (n) { models += n; defs.push(def); } }
     const added = Object.keys(blobTable(project) || {}).filter(k => !before.has(k));
     for (const k of added) bytes -= project.blobs[k].stepText.length;
-    return {models, blobs: added.length, saved: Math.max(0, bytes)};
+    return {models, blobs: added.length, saved: Math.max(0, bytes), defs};
   }
   function inlineModels(project, def, portable = false) {
     for (const [owner, key] of slots(def)) {

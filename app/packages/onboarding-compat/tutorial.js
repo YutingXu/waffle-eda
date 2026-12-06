@@ -226,9 +226,13 @@ globalThis.WaffleTutorial = (() => {
 
   // What a skipped step writes, for the undo journal. The authoring calls and engines a step runs do not
   // report their changes and the tutorial design is a handful of objects, so a step declares the whole of
-  // the document it works on: the sheet (with the library, for a part new to it) or the board.
+  // the document it works on: the sheet (with the definitions of its parts, for a part new to the library)
+  // or the board.
   const wholeDoc = d => ({doc: d, items: d.items, fields: true});
-  const sheet = f => () => [wholeDoc(f.sch), {library: true}], board = f => () => [wholeDoc(f.pcb)];
+  const sheet = f => () => [wholeDoc(f.sch), {library: [...new Set(f.sch.items.filter(i => i.kind === "part").map(i => i.def))]}], board = f => () => [wholeDoc(f.pcb)];
+  // Annotate and Update PCB work across the project: every document and the project's fields, with the
+  // library definitions the step added (library()).
+  const everything = (host, library) => () => host.touchedAll(library());
   const tutorialPart = (project, template) => project.library.find(def => def.catalogueId === template)?.id || template;
 
   // ------------------------------------------------------------------ steps
@@ -251,14 +255,15 @@ globalThis.WaffleTutorial = (() => {
         const want = [[f.res, otherPin(f, f.res), "VCC"], [f.conn, "1", "VCC"], [f.led, cathode(f), "GND"], [f.conn, "2", "GND"]].filter(([part, pin, net]) => !has(part, pin, net));
         c.editSch(p => { for (const [part, pin, net] of want) c.author().addPowerPort(p, {sheet: f.sch.id, net, at: {designator: part.ref, pin}}); }, sheet(f)); }},
     {id: "annotate", kind: "schematic", action: "annotate", done: (f, c) => f.annotated && (c.ran.annotate || c.seen.annotate || c.entry.annotated === false),
-      skip: async c => { const AN = await c.need("WaffleAnnotate"); c.edit(p => { const plan = AN.plan(p, {}); if (plan.changes.length) AN.apply(p, plan, {boards: "*"}); }); c.ran.annotate = true; }},
+      skip: async c => { const AN = await c.need("WaffleAnnotate"); c.edit(p => { const plan = AN.plan(p, {}); if (plan.changes.length) AN.apply(p, plan, {boards: "*"}); }, everything(c.host, () => [])); c.ran.annotate = true; }},
     {id: "erc", kind: "schematic", action: "compile", done: (f, c) => c.ran.erc?.errors === 0,
       wait: (f, c) => c.ran.erc?.errors ? t("step.erc.errors", {count: c.ran.erc.errors}) : null,
       skip: async c => { const E = await c.need("WaffleERC"); const r = await E.runAsync(c.host.project());
         c.ran.erc = {errors: (r.counts?.Error || 0) + (r.counts?.Fatal || 0), at: Date.now()}; c.show("compile"); }},
     {id: "eco", kind: "schematic", action: "eco", done: f => f.synced,
       skip: async (c, f) => { const E = await c.need("WaffleECO");
-        c.edit(p => { const plan = E.plan(p, {board: f.pcb.id, scope: "*", direction: "pcb"}); const r = E.execute(p, plan, null); if (r.failed) throw Error(r.error || r.failed + " changes failed"); });
+        let r = null;
+        c.edit(p => { const plan = E.plan(p, {board: f.pcb.id, scope: "*", direction: "pcb"}); r = E.execute(p, plan, null); if (r.failed) throw Error(r.error || r.failed + " changes failed"); }, everything(c.host, () => r.library ?? true));
         c.view(f.pcb.id, "fit-document"); }},
     {id: "shape", kind: "pcb", action: "board-wizard", done: f => !!f.outline,
       skip: (c, f) => { c.edit(p => c.author().setBoardOutline(p, {board: f.pcb.id, rect: [0, 0, 30, 20]}), board(f)); c.view(f.pcb.id, "fit-document"); }},

@@ -43,9 +43,13 @@
 //   T = WaffleEditSummary.tally({keys, outside})   a count of keys over a document's objects that
 //     the summaries keep up to date (see tally below): the layers, classes or nets a board uses,
 //     without reading the board after each edit.
+//   X = WaffleEditSummary.index({keys, outside})   the objects under each key, kept the same way
+//     (see index below): the objects that carry a link, without reading the list for them.
+//   X = WaffleEditSummary.index({keys, outside})   the objects under each key, kept the same way
+//     (see index below): the objects that carry a link, without reading the list for them.
 globalThis.WaffleEditSummary = (() => {
   const G = globalThis, A = () => G.Waffle;
-  const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0, tallies: 0};
+  const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0, tallies: 0, indexes: 0};
   const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
   const finite = b => !!b && b.length === 4 && b.every(Number.isFinite);
@@ -429,9 +433,79 @@ globalThis.WaffleEditSummary = (() => {
     }
     return {read, forget: doc => states.delete(doc)};
   }
+  // ---------------------------------------------------------------- indexes
+  // The objects of a document under each key they carry (a link, a group), kept up to date from the
+  // summaries as a tally is: for a reader that asks "which objects carry this key" and would
+  // otherwise read the whole list to answer.
+  //   const X = WaffleEditSummary.index({keys(item, doc, defs, add), outside(o)})
+  //   X.read(doc, env) -> {get(key) -> the objects under the key, in the order of the document's list; kept}
+  //     kept     false when the journal could not be read or two objects share an id: the index
+  //              comes from reading the list, and the next read reads it again
+  function index(spec) {
+    const states = new WeakMap(), outside = spec.outside || (o => o.any || o.pours), none = Object.freeze([]);
+    const keysOf = (item, doc, defs) => { let out = none; spec.keys(item, doc, defs, k => { if (out === none) out = [k]; else if (!out.includes(k)) out.push(k); }); return out; };
+    // An object that arrives under a key joins the end of its list. A list of several is put back
+    // in the document's order when it is next read: one pass over the document, for that key alone.
+    function get(st, doc, key) {
+      const list = st.lists.get(key);
+      if (!list) return none;
+      if (!st.loose.has(key)) return list;
+      const want = new Set(list), out = [];
+      for (const item of doc.items) if (want.has(item)) out.push(item);
+      st.lists.set(key, out); st.loose.delete(key);
+      return out;
+    }
+    // Only the objects that carry a key are held: byId finds the one an edit names, keys what it stands under.
+    function follow(st, S, doc, defs) {
+      for (const [id, o] of S.objects) {
+        const old = o.was ? st.byId.get(o.was.id) : undefined, now = o.now ? o.live : null;
+        const before = old ? st.keys.get(old) : none, after = now ? keysOf(now, doc, defs) : none;
+        if (old === now && before.length === after.length && before.every((k, n) => k === after[n])) continue;
+        // Two objects under one id cannot be told apart by it: the list is read again.
+        if (old && now && old !== now && doc.items.includes(old)) return false;
+        if (old) {
+          for (const k of before) {
+            const list = st.lists.get(k), at = list ? list.indexOf(old) : -1;
+            if (at >= 0 && list.length > 1) list.splice(at, 1);
+            else if (at >= 0) { st.lists.delete(k); st.loose.delete(k); }
+          }
+          st.byId.delete(o.was.id); st.keys.delete(old);
+        }
+        if (now && after.length) {
+          if (st.byId.has(id)) return false;
+          for (const k of after) { const list = st.lists.get(k); if (list) { list.push(now); st.loose.add(k); } else st.lists.set(k, [now]); }
+          st.byId.set(id, now); st.keys.set(now, after);
+        }
+      }
+      return true;
+    }
+    function read(doc, env = {}) {
+      const store = env.store || G.WaffleUndoStore, defs = env.defs ?? null, project = store ? projectOf(store, env) : null;
+      let st = states.get(doc);
+      if (st && (st.store !== store || st.project !== project)) st = null;
+      if (st) {
+        const S = of(doc, st.cursor, env);
+        if (S && S.outside && !outside(S.outside) && follow(st, S, doc, defs)) { st.cursor = S.cursor; return st; }
+      }
+      stats.indexes++;
+      const at = store ? cursor(doc, env) : null, lists = new Map(), byId = new Map(), keys = new Map(), seen = new Set();
+      let twins = false;
+      for (const item of doc.items || []) {
+        if (seen.has(item.id)) twins = true; else seen.add(item.id);
+        const own = keysOf(item, doc, defs);
+        if (!own.length) continue;
+        byId.set(item.id, item); keys.set(item, own);
+        for (const k of own) { const list = lists.get(k); if (list) list.push(item); else lists.set(k, [item]); }
+      }
+      const next = {lists, byId, keys, loose: new Set(), cursor: at, store, project, kept: !!at?.stamp && !twins, get: key => get(next, doc, key)};
+      if (next.kept) states.set(doc, next); else states.delete(doc);
+      return next;
+    }
+    return {read, forget: doc => states.delete(doc)};
+  }
   function reset(doc) {
     if (doc) { memo.delete(doc); tables.delete(doc); compiledAt.delete(doc); coppers.delete(doc); }
     for (const k of Object.keys(stats)) stats[k] = 0;
   }
-  return Object.freeze({of, cursor, facts, netsOf, layersOf, box: boxOf, tally, stats: () => ({...stats}), reset});
+  return Object.freeze({of, cursor, facts, netsOf, layersOf, box: boxOf, tally, index, stats: () => ({...stats}), reset});
 })();

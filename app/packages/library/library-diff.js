@@ -180,7 +180,8 @@ globalThis.WaffleLibraryDiff = (() => {
     next.id = A().id(); delete next.rev;
     next.libraryRef = Lib.libraryRefFor(lib, src);
     Lib.replaceDef(project, next, {touched});
-    const mirrored = bottom && pci.counterpart(project, next, null, {inner: pci.innerCount(bottom.doc, new Map(project.library.map(x => [x.id, x])))});
+    const mirrors = [], mirrored = bottom && pci.counterpart(project, next, null, {inner: pci.innerCount(bottom.doc, new Map(project.library.map(x => [x.id, x]))), library: mirrors});
+    if (mirrors.length) touched?.push({library: mirrors});
     for (const u of selected) { u.item.def = u.mirrored ? mirrored.id : next.id; touched?.push({doc: u.doc, items: [u.item]}); }
     return {...Lib.updateParts(project, next, {oldDef: def, touched}), def: next.id, split: true};
   }

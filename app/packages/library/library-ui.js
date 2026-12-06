@@ -1509,8 +1509,8 @@ globalThis.WaffleLibraryDockUI = (() => {
 
     // touched: what fn changes, for the undo journal (nothing said: the whole project is compared).
     function run(fn, message, touched) { try { P.ctx.edit(fn, undefined, touched); if (message) P.ctx.info?.(message); render(); } catch (e) { P.ctx.info?.(e.message); } }
-    // A definition added, copied or removed: the library, and the project fields that follow it (families, a hoisted 3D model).
-    const LIBRARY = [{fields: true}, {library: true}];
+    // A definition added, copied or removed: those definitions, and the project fields that follow them (families, a hoisted 3D model).
+    const LIBRARY = defs => () => [{fields: true}, {library: defs()}];
     function setLifecycle(def, next) {
       const S = globalThis.WaffleLibraryStore;
       try {
@@ -1518,7 +1518,7 @@ globalThis.WaffleLibraryDockUI = (() => {
         if (!live) return false;
         const check = S?.canTransition ? S.canTransition(live, next, {project: project()}) : {ok: true, state: next, warnings: []};
         if (!check.ok) { P.ctx.info?.(check.errors[0]); return false; }
-        P.ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(live, next); else live.state = next; }, undefined, [{library: true}]);
+        P.ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(live, next); else live.state = next; }, undefined, [{library: [live]}]);
         const label = (S?.LIFECYCLE_LABELS?.[next]) || next;
         P.ctx.info?.(live.name + " marked " + label + (check.warnings?.length ? " (" + check.warnings[0] + ")" : ""));
         render();
@@ -1542,9 +1542,10 @@ globalThis.WaffleLibraryDockUI = (() => {
       const def = currentDefinition(id);
       if (def) (kind === "pcb" || (!kind && !def.symbol && def.footprint) ? api.openFootprintEditor : api.openSymbolEditor)(P.ctx, def);
     }
-    function duplicate(def) { run(() => { P.selected = api.duplicate(project(), def).id; }, "Duplicated " + def.name, LIBRARY); }
+    function duplicate(def) { let copy; run(() => { copy = api.duplicate(project(), def); P.selected = copy.id; }, "Duplicated " + def.name, LIBRARY(() => [copy])); }
     function remove(def) {
-      try { run(() => api.remove(project(), def.id), def.name + " deleted", LIBRARY); P.selected = null; }
+      let gone = [];
+      try { run(() => { gone = api.remove(project(), def.id); }, def.name + " deleted", LIBRARY(() => gone)); P.selected = null; }
       catch (e) { P.ctx.info?.(e.message); }
     }
     const listCommands = {edit: editSelected, duplicate, remove};
@@ -1560,7 +1561,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       const p = project(), linked = p.library.find(d => api.linksEntry(lib, d.libraryRef, def.id));
       if (linked) return linked;
       let exact;
-      run(() => { exact = api.addFromLibrary(lib, def, p); }, def.name + " added to the project from " + lib.name, LIBRARY);
+      run(() => { exact = api.addFromLibrary(lib, def, p); }, def.name + " added to the project from " + lib.name, LIBRARY(() => [exact]));
       return exact;
     }
     function placeFromSource(lib, def, kind) {

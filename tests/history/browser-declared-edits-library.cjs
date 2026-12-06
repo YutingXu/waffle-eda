@@ -327,7 +327,7 @@ async function dockDialogs(page) {
     await top().getByRole("button", {name: /^Add 1 component/}).click();
   });
   // A 3D model embedded in a definition is stored once, in the project.
-  await page.evaluate(() => { const h = WaffleNavHost, def = h.project().library.find(d => d.id === "std-r"); h.edit(() => { def.footprint.model3d = {file: "r.step", stepText: "ISO-10303-21; body"}; }, "Model", [{library: true}]); });
+  await page.evaluate(() => { const h = WaffleNavHost, def = h.project().library.find(d => d.id === "std-r"); h.edit(() => { def.footprint.model3d = {file: "r.step", stepText: "ISO-10303-21; body"}; }, "Model", [{library: [def]}]); });
   await step(page, "store 3D models once", async () => {
     await command(/^Check library/);
     await top().getByRole("button", {name: "Store 3D models once"}).click();
@@ -344,6 +344,7 @@ async function quickPlace(page) {
     const after = await declared.state(page);
     assert.notEqual(after.json, before.json, label + ": changed the project");
     assert.ok(after.scoped > before.scoped && after.full === before.full && after.missed === before.missed, label + ": was recorded from its declaration");
+    assert.equal(after.library, before.library, label + ": did not compare the whole library");
     assert.equal(after.steps, before.steps, label + ": no undo step");
     assert.deepEqual(page.declaredErrors, [], label + ": no page error");
   };

@@ -87,7 +87,8 @@ globalThis.WafflePlaceholderUI = (() => {
     const apply = change => {
       const touched = GP().touching(host.project(), part);
       let narrow = false;
-      try { ctx.edit(() => { const r = GP().edit(host.project(), part, change); if (r.refused) throw Error(r.message); narrow = !r.regenerated; }, "Edit placeholder", () => touched(narrow)); }
+      let library;
+      try { ctx.edit(() => { const r = GP().edit(host.project(), part, change); if (r.refused) throw Error(r.message); narrow = !r.regenerated; library = r.library; }, "Edit placeholder", () => touched(narrow, library)); }
       catch (e) { ctx.info?.(e.message); }
     };
     if (F) {
@@ -111,7 +112,8 @@ globalThis.WafflePlaceholderUI = (() => {
     const actions = el("div", null, "gp-actions");
     actions.append(WaffleNavCommon.actionButton("Revert to Placeholder", () => {
       const touched = GP().touching(host.project(), part);
-      try { ctx.edit(() => PH().revert(host.project(), part), "Revert " + part.ref + " to placeholder", () => touched(false)); } catch (e) { ctx.info?.(e.message); }
+      let r;
+      try { ctx.edit(() => { r = PH().revert(host.project(), part); }, "Revert " + part.ref + " to placeholder", () => touched(false, r.library)); } catch (e) { ctx.info?.(e.message); }
     }));
     box.append(actions); section.append(box);
   }
@@ -193,12 +195,13 @@ globalThis.WafflePlaceholderUI = (() => {
       const touched = GP().touching(project(), part);
       try {
         host.edit(() => {
-          let id = chosen.def_id;
-          if (chosen.lib) id = L().addFromLibrary(chosen.lib, chosen.def, project()).id;
+          let id = chosen.def_id, added = null;
+          if (chosen.lib) { added = L().addFromLibrary(chosen.lib, chosen.def, project()); id = added.id; }
           r = PH().resolve(project(), part, id, {mapping: manual});
           if (r.refused) throw Error(r.message);
+          if (added) r.library.push(added);
         // A component taken from a library source brings its families and its 3D model, stored once in the project.
-        }, "Resolve " + part.ref + " to " + chosen.name, () => [...touched(false), {fields: ["blobs", "componentFamilies"]}]);
+        }, "Resolve " + part.ref + " to " + chosen.name, () => [...touched(false, r.library), {fields: ["blobs", "componentFamilies"]}]);
       } catch (e) { status.textContent = e.message; return; }
       d.close();
       host.info?.(part.ref + " resolved to " + chosen.name + " · " + r.mapped + " pins mapped" + (r.labelled ? " · " + r.labelled + " net label pair(s) kept connections" : ""));

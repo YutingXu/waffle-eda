@@ -741,8 +741,9 @@ globalThis.WaffleECO = (() => {
   // What Never Sync, Sync Again and Forget Sync History write, as the undo journal's hint: the board's sync record.
   const syncHint=board=>[{doc:board,items:[],fields:["sync"]}];
   // Executing a change order rewrites parts, copper nets, rooms and sync records across the board and the
-  // sheets, the library and the project's signals, rules and variants: every document is declared whole.
-  const executeHint=project=>[...project.documents.map(doc=>({doc,items:doc.items,fields:true})),{library:true},{fields:true}];
+  // sheets, the library and the project's signals, rules and variants: every document is declared whole, with
+  // the library definitions the run added or regenerated (r.library; the library as a whole without a result).
+  const executeHint=(project,r)=>[...project.documents.map(doc=>({doc,items:doc.items,fields:true})),{library:r?.library??true},{fields:true}];
   function syncAgain(board,rule){const k=ruleKey(rule);putSync(board,{ignore:ignoresOf(board).filter(r=>ruleKey(r)!==k)});}
   function forgetBase(board){if(board.sync)putSync(board,{base:null,locations:null});}
   // The side each component difference came from, against the last agreed state.
@@ -819,7 +820,8 @@ globalThis.WaffleECO = (() => {
     const sch=new Map(),parts=new Map();
     for(const d of project.documents)if(d.kind==="schematic")for(const i of d.items)if(i.kind==="part")sch.set(i.id,i);
     for(const i of board.items)if(i.kind==="part")parts.set(i.id,i);
-    return {project,board,sch,parts,lib:new Map(project.library.map(d=>[d.id,d])),removed:new Set(),index:null};
+    // library: the definitions the run adds or regenerates, for the undo journal.
+    return {project,board,sch,parts,lib:new Map(project.library.map(d=>[d.id,d])),removed:new Set(),index:null,library:[]};
   }
   function boardPart(env,id){return (!env.removed.has(id)&&env.parts.get(id))||fail("The footprint is no longer on the board.");}
   function schParts(env,ids){
@@ -899,7 +901,7 @@ globalThis.WaffleECO = (() => {
       // A bottom-side part takes the mirrored definition of the new footprint (pcb-edit.js).
       if(bp.layer==="Bottom"){
         const E2=globalThis.WafflePCBEdit;
-        if(E2?.counterpart){d=E2.counterpart(env.project,d,null,{inner:E2.innerCount?.(env.board,env.lib)});env.lib.set(d.id,d);note="Mirrored for the bottom side";}
+        if(E2?.counterpart){d=E2.counterpart(env.project,d,null,{inner:E2.innerCount?.(env.board,env.lib),library:env.library});env.lib.set(d.id,d);note="Mirrored for the bottom side";}
         else note="Placed with the top-side footprint; flip it twice to mirror it.";
       }
       bp.def=d.id;
@@ -988,7 +990,7 @@ globalThis.WaffleECO = (() => {
         expect(base?.symbol&&fp,"The component or footprint is no longer in the library.");
         d={...JSON.parse(JSON.stringify(base)),id:c.def,name:c.name,footprint:JSON.parse(JSON.stringify(fp)),footprintName:fp.name};
         delete d.footprints;delete d.activeFootprint;
-        delete d.mirrorOf;delete d.mirrorSig;env.project.library.push(d);env.lib.set(d.id,d);
+        delete d.mirrorOf;delete d.mirrorSig;env.project.library.push(d);env.lib.set(d.id,d);env.library.push(d);
       }
       expect(d.symbol,"The new definition has no symbol.");
       for(const p of g){
@@ -1042,7 +1044,10 @@ globalThis.WaffleECO = (() => {
     const rows=ecoPlan.changes.map(c=>({id:c.id,group:c.group,action:c.action,object:c.object,document:c.document,...status.get(c.id)}));
     let applied=0,failed=0,skipped=0,held=0;
     for(const r of rows){if(r.state==="done")applied++;else if(r.state==="failed")failed++;else{skipped++;if(r.held)held++;}}
-    return {applied,failed,skipped,held,selected:chosen.size,rows};
+    const out={applied,failed,skipped,held,selected:chosen.size,rows};
+    // The definitions the run added or regenerated (the undo journal's hint), kept out of the report's fields.
+    Object.defineProperty(out,"library",{value:env.library,enumerable:false});
+    return out;
   }
   // A copy for the dry run that shares everything the changes never write: board items and
   // schematic parts are shallow copies (handlers replace pinNets, parameters and rules instead
@@ -1539,7 +1544,7 @@ globalThis.WaffleECO = (() => {
         try{
           ctx.edit(()=>{const had=new Set((proj().documents.find(d=>d.id===p.board)?.items||[]).map(i=>i.id));r=execute(proj(),p);
             const bd=proj().documents.find(d=>d.id===p.board),AR=globalThis.WaffleArrange;
-            if(arrangeBox.checked&&!arrangeLabel.hidden&&AR&&bd?.outline?.length>=3){const ids=bd.items.filter(i=>i.kind==="part"&&!had.has(i.id)).map(i=>i.id);if(ids.length)try{arranged=AR.arrange(bd,null,{project:proj(),ids,region:"board"});}catch{}}},undefined,()=>executeHint(proj()));
+            if(arrangeBox.checked&&!arrangeLabel.hidden&&AR&&bd?.outline?.length>=3){const ids=bd.items.filter(i=>i.kind==="part"&&!had.has(i.id)).map(i=>i.id);if(ids.length)try{arranged=AR.arrange(bd,null,{project:proj(),ids,region:"board"});}catch{}}},undefined,()=>executeHint(proj(),r));
         }finally{executing=false;}
         result=r;checked=r;executed=true;confirmArmed=false;stale=false;clearPreview();render();renderDiff();
         if(sctx){

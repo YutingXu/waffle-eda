@@ -84,6 +84,8 @@
       if (!datasheetHostListener) {
         datasheetHostListener = true;
         host.on?.("change", placeRow);
+        // Properties took another part without rebuilding its sections (editor.js showForm).
+        host.on?.("properties", placeRow);
       }
     });
   }

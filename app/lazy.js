@@ -752,13 +752,16 @@ globalThis.WaffleLazy = (() => {
     const wanted = list(names), measure = options?.measure !== false;
     // Dependencies are requested first; async=false keeps their execution order.
     return Promise.all(closure(wanted).map(n => {
+      // A name with no module of its own may be defined by another module of the same request
+      // (WaffleProjectRules comes with WaffleRules): it is looked for once those have loaded.
+      if (!MODULES[n] && wanted.length > 1) return null;
       if (n !== "WaffleEngine") return load(n,measure);
       return load(n,measure).then(e => e.loadBrowser?.()).catch(error => {
         if (wanted.length === 1 || globalThis.ATRIUM_ENGINE === "wasm") throw error;
         engineMissing = true; // Board commands can still run their JS kernels if the bridge itself is missing.
       });
     })).then(() => {
-      const out = wanted.map(n => { if (globalThis[n] == null && !(n === "WaffleEngine" && engineMissing)) throw Error(n + " did not load."); return globalThis[n]; });
+      const out = wanted.map(n => { if (globalThis[n] == null && !(n === "WaffleEngine" && engineMissing)) throw Error(n + (MODULES[n] ? " did not load." : " is not available in this build.")); return globalThis[n]; });
       return Array.isArray(names) ? out : out[0];
     });
   }

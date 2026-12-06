@@ -114,7 +114,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     });
   }
   // The declaration of an edit that rewrites one owner: a document with all its objects and fields, or a library entry.
-  const whole = owner => owner?.items ? [{doc:owner, items:owner.items, fields:true}] : [{library:true}];
+  const whole = owner => owner?.items ? [{doc:owner, items:owner.items, fields:true}] : [{library:owner ? [owner] : true}];
   function updateInPlace(old, replacement) {
     // Preserve object identities used by Undo and the renderer when the file is reloaded.
     if (old.items && replacement.items) {
@@ -232,7 +232,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (old) updateInPlace(old, result.owner); else list.splice(at,0,owner);
       };
       if (!batch && ctx.project() === project) U.reconcile(project, mutate, {doc: old && result.kind !== "library" ? old : null,
-        library: result.kind === "library", structureChanged: !old && result.kind !== "library"});
+        library: result.kind === "library" && [owner], structureChanged: !old && result.kind !== "library"});
       else mutate();
       return owner;
     }
@@ -251,8 +251,8 @@ globalThis.WaffleFolderProjectUI = (() => {
       }
       session = await globalThis.WaffleFolderProject.open(folder,{host:H,install,prepareOwner,signal,
         restoreDraft:options => restoreDraft(ctx,options),
-        installDefinitions(project,apply) {
-          if (ctx.project() === project) U.reconcile(project,apply,{library:true}); else apply();
+        installDefinitions(project,apply,ids) {
+          if (ctx.project() === project) U.reconcile(project,apply,{library:ids ?? true}); else apply();
         },
         ignoredStores:async () => (await WaffleLazy.need("WaffleImportSidecars")).ignoreText,
         prepareSidecars:async options => (await WaffleLazy.need("WaffleProjectArchiveUI")).sidecarPlan({host:ctx.host(),...options})});

@@ -502,11 +502,11 @@ globalThis.WaffleNetlist = (() => {
     if (!summary) throw Error("Select a KiCad, Protel or CSV netlist.");
     const entry = r.provenance.files[0], docs = new Set(entry.documents), lib = new Set(entry.library);
     // New library entries and new documents: what is there already is not touched.
-    const added = r.model.documents.filter(doc => docs.has(doc.id));
+    const added = r.model.documents.filter(doc => docs.has(doc.id)), defs = r.model.library.filter(def => lib.has(def.id));
     host.edit(() => {
-      p.library.push(...r.model.library.filter(def => lib.has(def.id)));
+      p.library.push(...defs);
       p.documents.push(...added);
-    }, undefined, [{library: true}, ...added.map(doc => ({doc, items: [], fields: true}))]);
+    }, undefined, [{library: defs}, ...added.map(doc => ({doc, items: [], fields: true}))]);
     host.info("Imported " + summary.components + " components and " + summary.nets + " nets into sheet " + summary.sheet_name +
       (summary.issues.length ? " · " + summary.issues[0] : "") + ". Review the change order to add them to the board.");
     host.selectDocument?.(summary.board_id);

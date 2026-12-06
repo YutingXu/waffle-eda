@@ -36,6 +36,21 @@ module.exports = async function propertiesKeep(browser) {
         walk(panel);
         return out.join("|");
       };
+      // What the panel holds besides what it says: which sections are collapsed and which disclosures open (and
+      // under which object's key), the tooltips, the choices of every select, the placeholders, where each
+      // numeric entry is stored, and the part the datasheet row is for.
+      globalThis.__state = () => {
+        const out = [], mine = n => !n.closest(".blame-line,[data-blame],.intel-links");
+        for (const n of panel.querySelectorAll(".inspect-section")) out.push("section " + (n.querySelector("h3")?.textContent.trim() ?? "") + (n.classList.contains("collapsed") ? " collapsed" : ""));
+        for (const n of panel.querySelectorAll("details:not(.intel-links)")) out.push("fold " + n.dataset.disclosureKey + (n.open ? " open" : ""));
+        // (A title the tooltip module has not taken up yet reads differently from one it has.)
+        for (const n of panel.querySelectorAll("[data-tooltip],[title]")) if (mine(n) && !n.closest("[data-butter-datasheet]")) out.push("tip " + (n.hasAttribute("title") ? "(title) " + n.getAttribute("title") : n.dataset.tooltip) + (n.getAttribute("aria-label") ? " named " + n.getAttribute("aria-label") : ""));
+        for (const n of panel.querySelectorAll("input")) { const w = n.waffleNumeric; if (w && mine(n)) out.push("stored " + n.getAttribute("aria-label") + " " + JSON.stringify([w.unit, w.storageUnit, w.target, w.declaration && [w.declaration.kind, w.declaration.item?.id, w.declaration.definition?.id, w.declaration.field], w.min, w.max, w.period, w.optional, w.integer, w.textValue])); }
+        for (const n of panel.querySelectorAll("select")) if (mine(n)) out.push("choices " + n.getAttribute("aria-label") + " " + [...n.options].map(o => o.value + "=" + o.text).join(","));
+        for (const n of panel.querySelectorAll("[placeholder]")) if (mine(n)) out.push("placeholder " + n.placeholder);
+        for (const n of panel.querySelectorAll("[data-butter-datasheet]")) out.push("datasheet " + n.dataset.butterDatasheet);
+        return out.join("|");
+      };
       globalThis.__frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
       // Rows that other modules add arrive a little after a build: read once the panel has stopped changing.
       globalThis.__quiet = async () => { let last = null; for (let k = 0; k < 60; k++) { await __frames(); const now = __read(); if (now === last) return now; last = now; } return last; };
@@ -45,15 +60,19 @@ module.exports = async function propertiesKeep(browser) {
         h.edit(fn, "Test edit", touched);
         h.flushChrome(); // Properties is drawn when the task ends, or on request
         const kept = panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)") === first, same = panel.querySelector(".pcb-edit-filter-section") === filter;
-        const shown = await __quiet();
+        const shown = await __quiet(), state = __state();
         h.inspect(); // built again, whatever stands
-        return {kept, filter: same, shown, afresh: await __quiet()};
+        return {kept, filter: same, shown, state, afresh: await __quiet(), stateAfresh: __state()};
       };
     });
     const run = (fn, arg) => page.evaluate(fn, arg);
     // Where two readings part, for the message of a failed comparison.
-    const same = (r, label) => { if (r.shown === r.afresh) return; const a = r.shown.split("|"), b = r.afresh.split("|"), k = a.findIndex((x, i) => x !== b[i]);
-      assert.fail(label + ": kept reads “" + a.slice(Math.max(0, k - 1), k + 2).join(" | ") + "”, built afresh reads “" + b.slice(Math.max(0, k - 1), k + 2).join(" | ") + "”"); };
+    const parted = (kept, afresh) => { const a = kept.split("|"), b = afresh.split("|"), k = a.findIndex((x, i) => x !== b[i]), at = k < 0 ? a.length : k;
+      return "kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, built afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"; };
+    const same = (r, label) => {
+      if (r.shown !== r.afresh) assert.fail(label + ": reads " + parted(r.shown, r.afresh));
+      if (r.state !== r.stateAfresh) assert.fail(label + ": holds " + parted(r.state, r.stateAfresh));
+    };
 
     // (The first edit after a project opens is the journal's first record: the definitions are indexed anew
     // with it, once, and whatever the panel shows is built again.)
@@ -163,6 +182,8 @@ module.exports = async function propertiesKeep(browser) {
         // A track that is an arc: its centre, radius and angles have fields of their own.
         const arc = {kind: "arc", c: [10, 10], r: 1, start: 0, end: 90, ccw: true};
         items.push(track("ft5", Waffle.arcProjection(arc, 5), nets[0], .2, "Top", {arc}));
+        const arc2 = {kind: "arc", c: [14, 10], r: 2, start: 90, end: 180, ccw: false};
+        items.push(track("ft7", Waffle.arcProjection(arc2, 5), nets[1], .3, "Bottom", {arc: arc2}));
         // A track on the keep-out layer is a keep-out: it has restrictions, and no net.
         items.push(track("ft6", [[4, 13], [6, 13]], "", .2, "Keepout"));
         h.edit(() => { d.items.push(...items); }, "Add", items);
@@ -171,14 +192,16 @@ module.exports = async function propertiesKeep(browser) {
         // One change of selection: was a section built for it (or was what the panel shows kept in place or put
         // back), and does the panel read as one built afresh?
         const ever = new WeakSet(panel.children);
-        const count = records => { let n = 0; for (const r of records) for (const x of r.addedNodes) if (x.nodeType === 1 && !ever.has(x)) { ever.add(x); if (x.matches(".inspect-section:not(.pcb-edit-filter-section)")) n++; } return n; };
+        // (A part's web links and its placement role are sections of their own that a kept form adds for the part that has them.)
+        const count = records => { let n = 0; for (const r of records) for (const x of r.addedNodes) if (x.nodeType === 1 && !ever.has(x)) { ever.add(x);
+          if (x.matches(".inspect-section:not(.pcb-edit-filter-section):not(.spc-section)") && x.querySelector("h3")?.textContent.trim() !== "Web links") n++; } return n; };
         const watch = new MutationObserver(count); watch.observe(panel, {childList: true});
         const built = () => count(watch.takeRecords());
         globalThis.__to = async ids => {
           built(); h.select(ids); h.flushChrome();
-          const kept = !built(), shown = await __quiet(), told = document.getElementById("canvas-selection-summary")?.textContent;
+          const kept = !built(), shown = await __quiet(), state = __state(), told = document.getElementById("canvas-selection-summary")?.textContent;
           h.inspect();
-          return {kept, shown, afresh: await __quiet(), told, toldAfresh: document.getElementById("canvas-selection-summary")?.textContent};
+          return {kept, shown, state, afresh: await __quiet(), stateAfresh: __state(), told, toldAfresh: document.getElementById("canvas-selection-summary")?.textContent};
         };
         globalThis.__mark = mark;
         return {nets: nets.slice(0, 2), inner: !!inner, arc: !!Waffle.pathArc(items.find(i => i.id === "ft5"))};
@@ -231,6 +254,20 @@ module.exports = async function propertiesKeep(browser) {
       await to(["ft3"], true, "a track with a mask opening: the form stays");
       if (made.inner) { await to(["ft4"], false, "a track on an inner layer has no mask openings: a form of its own"); await to(["ft1"], true, "and the outer tracks' form is put back after it"); }
       await to(["ft5"], false, "an arc has fields of its own: a form of its own"); await to(["ft3"], true, "and the straight tracks' form is put back after it");
+      r = await to(["ft7"], true, "another curved track, of another net, width and side: the curved tracks' form is put back");
+      assert.ok(r.shown.includes("<SELECT Direction=cw>") && r.shown.includes("=" + made.nets[1] + ">"), "and shows its curve and its net");
+      r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), by = id => d.items.find(i => i.id === id), panel = document.getElementById("inspector"), U = Waffle.units, unit = U.normal(h.project().units);
+        // (The form is built for the first curve and taken over by the second.)
+        h.select(["ft5"]); h.flushChrome(); h.inspect(); await __quiet(); const form = __mark(); h.select(["ft7"]); h.flushChrome(); const taken = __mark() === form;
+        const before = JSON.stringify(by("ft5")), radius = [...panel.querySelectorAll("input")].find(i => i.getAttribute("aria-label") === "Radius (" + unit + ")");
+        radius.value = String(U.value(3, unit)); radius.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet();
+        const out = {taken, radius: by("ft7").arc.r, untouched: JSON.stringify(by("ft5")) === before};
+        h.act("undo"); h.flushChrome(); await __quiet(); out.back = by("ft7").arc.r;
+        return out;
+      });
+      assert.deepEqual(r, {taken: true, radius: 3, untouched: true, back: 2}, "the radius field of a kept form changes the curved track it shows");
+      await to(["ft1"], true, "and the straight tracks' form is put back");
       await to(["ft6"], false, "a keep-out drawn as a track: a form of its own"); await to(["ft1"], true, "and the tracks' form is put back after it");
       r = await run(async () => {
         const h = WaffleNavHost, d = h.doc(), by = id => d.items.find(i => i.id === id), panel = document.getElementById("inspector");
@@ -282,7 +319,7 @@ module.exports = async function propertiesKeep(browser) {
       assert.equal(r.kept, false, "after an object was added the overview is built again"); same(r, "and counts it");
       // Seeded random walk over the objects, the empty selection and edits between: always as one built afresh.
       r = await run(async () => {
-        const h = WaffleNavHost, d = h.doc(), pool = ["fv1", "fv2", "fv3", "fv4", "fv5", "ft1", "ft2", "ft3", "ft4", "ft5", "ft6"].filter(id => d.items.some(i => i.id === id));
+        const h = WaffleNavHost, d = h.doc(), pool = ["fv1", "fv2", "fv3", "fv4", "fv5", "ft1", "ft2", "ft3", "ft4", "ft5", "ft6", "ft7"].filter(id => d.items.some(i => i.id === id));
         let seed = 20261205; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
         const bad = []; let kept = 0, steps = 0;
         for (let k = 0; k < 140 && bad.length < 3; k++) {
@@ -291,7 +328,7 @@ module.exports = async function propertiesKeep(browser) {
           else if (what === 1) { h.edit(() => { o.net = o.net ? "" : "WALK"; }, "Net", [o]); h.flushChrome(); }
           else if (what === 2) { h.edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock", [o]); h.flushChrome(); }
           const r = await __to(what === 3 ? [] : [id]); steps++; if (r.kept) kept++;
-          if (r.shown !== r.afresh) { const a = r.shown.split("|"), b = r.afresh.split("|"), at = a.findIndex((x, i) => x !== b[i]); bad.push(k + " " + id + ": kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
+          for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " " + id + ": kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
           if (r.told !== r.toldAfresh) bad.push(k + " " + id + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
         }
         return {bad, kept, steps};
@@ -299,6 +336,445 @@ module.exports = async function propertiesKeep(browser) {
       assert.deepEqual(r.bad, [], "a random walk over the selection reads as built afresh at every step");
       assert.ok(r.kept > r.steps / 3, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
       await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f[vt]\d$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
+    }
+
+    // Parts. A part's form serves the next part: every row is given that part's value, a row whose make-up
+    // differs is made again in its place, and the placement role follows. A part with rows of its own (no
+    // footprint in the library, so no side) has a form of its own.
+    {
+      const to = async (ids, kept, label) => { const r = await run(ids => __to(ids), ids); if (kept != null) assert.equal(r.kept, kept, label); same(r, label + ": as one built afresh");
+        assert.equal(r.told, r.toldAfresh, label + ": the canvas description names the selection"); return r; };
+      // With datasheets on, a part's panel has a datasheet row for the part it shows (editor-command-host.js).
+      await run(() => WafflePrefs.set("butter.datasheets", true));
+      await page.waitForFunction(() => WaffleKeymap.command("butter.datasheets.reader"));
+      const made = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), p = h.project(), parts = d.items.filter(i => i.kind === "part" && !i.unionId && !i.groupId);
+        await WaffleLazy.need(["WaffleSupportPlace", "WaffleSchObjectInspector"].filter(n => WaffleLazy.modules().includes(n)));
+        const by = letter => parts.find(i => i.ref?.startsWith(letter)), R = by("R"), C = by("C"), U = by("U");
+        const clone = (of, id, ref, x, more = {}) => { const c = {...structuredClone(of), id, ref, x: of.x + x, y: of.y + 6, ...more}; for (const k in c) if (c[k] === undefined) delete c[k]; return c; };
+        // A library component with two footprints to choose from, and one with none.
+        const lib = h.defs().get(R.def), two = {...structuredClone(lib), id: "form-two", name: "Two footprints", footprints: [{...structuredClone(lib.footprint), name: "FORM_ALT"}]};
+        const none = {...structuredClone(lib), id: "form-none", name: "No footprint"}; delete none.footprint; delete none.footprints;
+        // And one marked deprecated: its parts' panel carries a notice after the library rows.
+        const old = {...structuredClone(lib), id: "form-old", name: "Old resistor", state: "deprecated"};
+        const items = [
+          clone(R, "fp1", "R90", 0, {link: undefined}),                                      // no symbol on the sheet
+          clone(C, "fp2", "C90", 2, {link: undefined, locked: true, height: .8, parameters: {MPN: "FORM-1", Datasheet: "https://example.com/form.pdf"}}),
+          clone(U, "fp3", "U90", 4, {layer: "Bottom", angle: 180}),
+          clone(R, "fp4", "R91", 6, {showRef: false, showValue: false, value: "4.7 kΩ"}),
+          clone(R, "fp5", "R92", 8, {def: "form-two", link: undefined}),
+          clone(R, "fp6", "R93", 10, {def: "form-none", link: undefined}),
+          clone(C, "fp7", "X94", 12, {link: undefined, parameters: {A: "1", B: "2", HelpURL: "https://example.com/help"}}),
+          clone(R, "fp8", "R95", 14, {link: undefined}), clone(R, "fp9", "R96", 16, {link: undefined}),
+          clone(R, "fpg", "R97", 18, {link: undefined, resolvedFrom: "generic-resistor"}),         // a placeholder resolved to a real part
+          clone(R, "fpo", "R98", 20, {def: "form-old", link: undefined})];
+        delete items[2].angle; // a part that carries no angle shows 0
+        h.edit(() => { p.library.push(two, none, old); d.items.push(...items); }, "Add parts", [{doc: d, items}, {library: true}]);
+        h.select([]); h.flushChrome(); await __quiet();
+        // Selected once before the comparisons: the modules a first part asks for are in the next build.
+        for (const id of ["fp1", "fpg"]) { h.select([id]); h.flushChrome(); await __quiet(); }
+        h.select([]); h.flushChrome(); await __quiet();
+        return {R: R.id, C: C.id, U: U.id, linked: !!R.link, defs: [h.defs().has("form-two"), h.defs().has("form-none"), h.defs().has("form-old")]};
+      });
+      assert.deepEqual(made.defs, [true, true, true], "the test's library components are in use");
+      assert.equal(made.linked, true, "the demo board's parts have symbols on the sheet");
+      const field = name => `[...document.querySelectorAll("#inspector input, #inspector select")].find(i => i.getAttribute("aria-label") === ${JSON.stringify(name)})`;
+      await to(["fp1"], null, "a part without a symbol");
+      let r = await to([made.R], true, "a part with a symbol on the sheet: the form stays");
+      assert.ok(r.shown.includes("<INPUT Designator=R1>") || /<INPUT Designator=R\d+>/.test(r.shown), "and shows its designator");
+      r = await run(() => !!document.querySelector("#inspector > .inspect-section:not(.pcb-edit-filter-section) > .inspect-section-heading > button"));
+      assert.equal(r, true, "with the way to its symbol beside the title");
+      r = await to(["fp1"], true, "back to the part without one: the form stays");
+      assert.ok(r.state.includes("datasheet fp1:"), "and its datasheet row is for it: " + r.state.match(/datasheet [^|]*/)?.[0]);
+      // Without the Links section, a kept form that takes the next part in place changes nothing in the panel's
+      // own list of children: the datasheet row still follows the part shown.
+      await run(() => WafflePrefs.set("butter.links", false));
+      await page.waitForFunction(() => !document.querySelector("#inspector > .intel-links"));
+      r = await to([made.R], true, "without the Links section, a part with a symbol: the form stays");
+      assert.ok(r.state.includes("datasheet " + made.R + ":"), "and its datasheet row is for it: " + r.state.match(/datasheet [^|]*/)?.[0]);
+      r = await to(["fp1"], true, "without the Links section, back to the part without one");
+      assert.ok(r.state.includes("datasheet fp1:"), "and its datasheet row is for it: " + r.state.match(/datasheet [^|]*/)?.[0]);
+      await run(() => WafflePrefs.set("butter.links", true));
+      await page.waitForFunction(() => !!document.querySelector("#inspector > .intel-links"));
+      // A part whose library component is deprecated has a notice; the next part of a current one has none.
+      r = await to(["fpo"], true, "a part whose library component is deprecated: the form stays");
+      assert.ok(r.shown.includes("Deprecated component") && r.shown.includes("<SELECT Lifecycle state=deprecated>"), "and it carries the notice and its state");
+      r = await to(["fp1"], true, "back to a current component: the form stays");
+      assert.ok(!r.shown.includes("Deprecated component") && !r.shown.includes("<SELECT Lifecycle state=deprecated>"), "and the notice and the state are gone");
+      await to(["fpo"], true, "and the deprecated one again");
+      r = await run(() => !!document.querySelector("#inspector > .inspect-section:not(.pcb-edit-filter-section) > .inspect-section-heading"));
+      assert.equal(r, false, "and the way to a symbol is gone");
+      // The placement role of each part, in a form taken over from another part: the role it has, the pin it
+      // serves by name, and the role chosen by hand. While the role is automatic the pin cannot be chosen, and
+      // the select holds that one pin; a role that takes a pin offers them all.
+      r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), panel = document.getElementById("inspector"), out = [];
+        const role = () => panel.querySelector('select[aria-label="Placement role"]'), pin = () => panel.querySelector('select[aria-label="Target pin"]');
+        for (const p of d.items.filter(i => i.kind === "part" && i.link)) {
+          h.select(["fp1"]); h.flushChrome(); h.inspect(); await __quiet(); const form = __mark(); h.select([p.id]); h.flushChrome(); await __quiet();
+          out.push({ref: p.ref, taken: __mark() === form, said: panel.querySelector(".spc-explain")?.textContent ?? null, role: role()?.value ?? null, by: d.sync?.support?.[p.id]?.kind ?? "", auto: role()?.options[0].text ?? null,
+            pin: pin()?.isConnected ? pin().selectedOptions[0]?.text ?? "" : null, pins: pin()?.isConnected ? pin().options.length : 0, locked: pin()?.disabled ?? null});
+        }
+        // A role that takes a pin, chosen in a form taken over from another part: every pin is on offer, and the choice is the part's.
+        const served = d.items.find(i => i.kind === "part" && i.link && !d.sync?.support?.[i.id] && /pin/.test((h.select([i.id]), h.flushChrome(), panel.querySelector(".spc-explain")?.textContent || "")));
+        h.select(["fp1"]); h.flushChrome(); h.inspect(); await __quiet(); h.select([served.id]); h.flushChrome(); await __quiet();
+        const shown = pin().value; role().value = "pullup"; role().dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome();
+        const chosen = structuredClone(d.sync?.support?.[served.id] ?? null), others = Object.keys(d.sync?.support || {}).filter(k => k !== served.id && k.startsWith("fp"));
+        await __quiet(); const after = {enabled: !pin().disabled, pins: pin().options.length, same: pin().value === shown};
+        h.act("undo"); h.flushChrome(); await __quiet();
+        return {out, chosen, wanted: {kind: "pullup", ref: shown.split("\u0000")[0], pin: shown.split("\u0000")[1]}, others, after};
+      });
+      for (const p of r.out) {
+        assert.equal(p.taken, true, p.ref + ": the form built for another part shows it");
+        if (p.role === null) continue; // (a part without a role section)
+        assert.equal(p.role, p.by, p.ref + ": the role select shows the role chosen by hand, or automatic");
+        if (p.said && /pin \S+/.test(p.said) && p.pin !== null) assert.ok(p.said.includes(p.pin.split(" · ")[0]), p.ref + ": the pin select names the pin the part serves: " + p.pin + " in " + p.said);
+        if (p.pin !== null && !p.by) assert.deepEqual([p.locked, p.pins], [true, 1], p.ref + ": an automatic role holds its one pin");
+        if (p.said && p.by !== "none" && !/No support role/.test(p.said)) assert.ok(/^Automatic \(/.test(p.auto), p.ref + ": the automatic choice names the role found: " + p.auto);
+      }
+      assert.ok(r.out.some(p => p.by === "none") && r.out.some(p => p.pin && /pin/.test(p.said || "")), "the parts shown include a role turned off by hand and a role with a pin");
+      assert.deepEqual(r.chosen, r.wanted, "a role chosen in a taken-over form is stored for the part shown, with the pin shown");
+      assert.deepEqual(r.others, [], "and for no other part");
+      assert.ok(r.after.enabled && r.after.pins >= 1 && r.after.same, "the pin can then be chosen among all the pins on offer: " + JSON.stringify(r.after));
+      r = await to(["fp2"], true, "a locked capacitor with a height, parameters and a web link: the form stays");
+      assert.ok(r.shown.includes("Web links") && r.shown.includes("Parameters (2)") && r.shown.includes("<INPUT Locked=true>"), "and shows them: " + r.shown.match(/Parameters \(\d+\)/)?.[0]);
+      r = await to([made.U], true, "an IC: the form stays");
+      assert.ok(!r.shown.includes("Web links"), "and the web links are gone");
+      r = await to(["fp3"], true, "a part on the bottom side that carries no angle: the form stays");
+      assert.ok(r.shown.includes("<INPUT Rotation (°)=0>") && r.shown.includes("[false]|Top|[true]|Bottom"), "and shows the side and no rotation");
+      r = await to(["fp4"], true, "a part whose designator and comment are hidden: the form stays");
+      assert.ok(r.shown.includes("<INPUT Show designator=false>") && r.shown.includes("<INPUT Show comment=false>"), "and shows the switches off");
+      r = await to(["fp5"], true, "a part with a choice of footprints: the form stays");
+      assert.ok(r.shown.includes("<SELECT Footprint="), "and offers the choice");
+      r = await to([made.C], true, "a part with one footprint after it: the form stays");
+      assert.ok(!r.shown.includes("<SELECT Footprint="), "and names the footprint");
+      await to(["fp7"], true, "a part with a help link and a designator of another letter: the form stays");
+      await to(["fp6"], false, "a part whose library component has no footprint has no side: a form of its own");
+      await to([made.R], true, "and the other parts' form is put back after it");
+      await to(["fpg"], false, "a part resolved from a placeholder has rows of its own: it is built");
+      await to([made.C], true, "and the other parts' form is put back after it");
+      // The form of a via waits while a part is shown, and the part's while the via is.
+      await run(async () => { const h = WaffleNavHost, d = h.doc(), v = {id: "fpv", kind: "via", x: 3, y: 16, net: "", layer: "Multi", diameter: .6, drill: .3}; h.edit(() => { d.items.push(v); }, "Add", [v]); h.flushChrome(); await __quiet(); });
+      await to(["fpv"], null, "a via"); await to(["fp1"], true, "a part after a via: its form is put back"); await to(["fpv"], true, "the via after the part: its form is put back");
+      await to([made.C], true, "and the part's form serves another part after that");
+
+      // Every kind of field of a kept form acts on the part shown now and on no other; undo brings it back.
+      // Each field is used on a form built for another part and just taken over (an edit may build the form
+      // again, so each starts anew).
+      r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), by = id => d.items.find(i => i.id === id), panel = document.getElementById("inspector"), U = Waffle.units, unit = U.normal(h.project().units);
+        const input = name => [...panel.querySelectorAll("input, select")].find(i => i.getAttribute("aria-label") === name);
+        const out = {taken: []};
+        // (The form is built for the first part, so that nothing in it was made for the second.)
+        const over = async (a, b) => { h.select([a]); h.flushChrome(); h.inspect(); await __quiet(); const form = __mark(); h.select([b]); h.flushChrome(); out.taken.push(__mark() === form); };
+        const type = async (name, text) => { const i = input(name); i.value = text; i.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet(); };
+        const press = async node => { node.click(); h.flushChrome(); await __quiet(); };
+        const undo = async () => { h.act("undo"); h.flushChrome(); await __quiet(); };
+        const other = JSON.stringify(by("fp8")), was = JSON.stringify(by("fp9")), x = by("fp9").x, back = [];
+        const use = async (key, act, read) => { await over("fp8", "fp9"); await act(); out[key] = read(); await undo(); back.push(JSON.stringify(by("fp9")) === was && JSON.stringify(by("fp8")) === other); };
+        await use("ref", () => type("Designator", "R196"), () => [by("fp9").ref, by("fp8").ref]);                                    // text
+        await use("value", () => type("Comment", "22 kΩ"), () => [by("fp9").value, by("fp8").value === JSON.parse(other).value]);    // text read in a unit
+        await use("x", () => type("X (" + unit + ")", String(U.value(x + 1.5, unit))), () => [Math.abs(by("fp9").x - (x + 1.5)) < 1e-6, JSON.stringify(by("fp8")) === other]);   // length
+        await use("angle", () => type("Rotation (°)", "90"), () => [by("fp9").angle, by("fp8").angle ?? 0]);                         // number
+        await use("locked", () => press(input("Locked")), () => [by("fp9").locked === true, !!by("fp8").locked]);                    // switch
+        await use("showRef", () => press(input("Show designator")), () => [by("fp9").showRef, by("fp8").showRef ?? null]);           // switch of the part inspector
+        await use("height", () => type("3D height (" + unit + ")", String(U.value(1.5, unit))), () => [by("fp9").height, by("fp8").height ?? null]);   // length of the part inspector
+        await use("side", () => press([...panel.querySelectorAll('[aria-label="Side"] button')].find(b => b.value === "Bottom")), () => [by("fp9").layer, by("fp8").layer ?? null]);   // segmented control
+        // A part on the bottom, shown by a form built for one on top: the other segment brings it to the top.
+        await over("fp8", "fp3"); await press([...panel.querySelectorAll('[aria-label="Side"] button')].find(b => b.value === "Top")); out.sideBack = [by("fp3").layer ?? "Top", by("fp8").layer ?? null]; await undo();
+        // The placement role (a select of the role module).
+        await over("fp8", "fp9"); { const role = input("Placement role"); role.value = "none"; role.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet(); }
+        out.role = JSON.stringify([d.sync?.support?.fp9 ?? null, d.sync?.support?.fp8 ?? null]); await undo();
+        // The library component's lifecycle (a select): the component of the part shown now.
+        await over("fp8", "fp5"); { const life = input("Lifecycle state"); life.value = "review"; life.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet(); }
+        out.life = [h.defs().get("form-two").state, h.defs().get(by("fp8").def).state ?? null]; await undo();
+        // The choice of footprint (a select made for the part shown now).
+        await over("fp8", "fp5"); await type("Footprint", "FORM_ALT");
+        out.footprint = [by("fp5").footprintName, by("fp8").footprintName ?? null]; await undo();
+        // The way to the symbol (a button) leads to the symbol of the part shown now.
+        // (Without the cross-probe, which shows both documents side by side, the button opens the sheet and selects the symbol.)
+        const R = d.items.find(i => i.kind === "part" && i.link && i.ref?.startsWith("R")), C = d.items.find(i => i.kind === "part" && i.link && i.ref?.startsWith("C"));
+        try { await WaffleLazy.need("WaffleCrossProbe"); } catch {}
+        const probe = globalThis.WaffleCrossProbe; globalThis.WaffleCrossProbe = {...probe, probeSelection: () => false};
+        await over(R.id, C.id);
+        panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section) > .inspect-section-heading > button").click();
+        for (let k = 0; k < 40 && h.doc() === d; k++) await __frames();
+        const there = h.doc().items.find(i => i.id === h.selection()[0]);
+        out.probe = h.doc() !== d && there?.kind === "part" && String(there.link).split("@")[0] === String(C.link).split("@")[0];
+        globalThis.WaffleCrossProbe = probe;
+        h.selectDocument(d.id); h.select([]); h.flushChrome(); await __quiet();
+        // The button of the role section opens the placement of the part shown now.
+        await over("fp8", "fp9");
+        const place = [...panel.querySelectorAll(".spc-section button")].find(b => b.textContent.includes("Place next to its pin"));
+        if (place) { place.click(); await __quiet(); out.placed = h.selection().join(); WaffleSupportPlace.close?.(); await __quiet(); }
+        out.back = back.every(Boolean);
+        h.select([]); h.flushChrome(); await __quiet();
+        return out;
+      });
+      const placed = r.placed; delete r.placed;
+      assert.deepEqual(r, {taken: Array(14).fill(true), ref: ["R196", "R95"], value: ["22 kΩ", true], x: [true, true], angle: [90, 0], locked: [true, false], showRef: [false, null], height: [1.5, null], side: ["Bottom", null], sideBack: ["Top", null],
+        role: JSON.stringify([{kind: "none"}, null]), life: ["review", null], footprint: ["FORM_ALT", null], probe: true, back: true}, "the fields of a kept part form change the part it shows, and no other");
+      if (placed !== undefined) assert.equal(placed, "fp9", "the role's button places the part shown now");
+
+      // A section titled by the part is collapsed or open as the section of that title was left; a disclosure
+      // is open for the part whose disclosure was left open.
+      r = await run(async () => {
+        const h = WaffleNavHost, panel = document.getElementById("inspector"), section = () => panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)");
+        h.select(["fp8"]); h.flushChrome(); await __quiet(); h.select(["fp9"]); h.flushChrome(); await __quiet();
+        section().querySelector(".section-toggle").click(); await __quiet();
+        const out = {collapsed: section().classList.contains("collapsed")};
+        const a = await __to(["fp8"]); out.other = a.kept && a.state === a.stateAfresh && !section().classList.contains("collapsed");
+        const b = await __to(["fp9"]); out.again = b.state === b.stateAfresh && section().classList.contains("collapsed");
+        section().querySelector(".section-toggle").click(); await __quiet();
+        // The Parameters of one part are opened: for another part they are closed, for this one open again.
+        // (The form is built for the first part and taken over by the second: its disclosures were made for the first.)
+        h.select(["fp8"]); h.flushChrome(); h.inspect(); await __quiet(); const form = section(); h.select(["fp2"]); h.flushChrome(); out.taken = section() === form; await __quiet();
+        const fold = () => [...panel.querySelectorAll("details")].find(x => x.querySelector("summary")?.textContent.startsWith("Parameters"));
+        fold().open = true; fold().dispatchEvent(new Event("toggle")); await __quiet();
+        out.grid = fold().querySelectorAll(".sch-param-name").length;
+        const c = await __to(["fp8"]); out.closed = c.shown === c.afresh && c.state === c.stateAfresh && !fold().open;
+        const e = await __to(["fp9"]); out.served = e.kept && e.shown === e.afresh;
+        const f = await __to(["fp2"]); out.opened = f.shown === f.afresh && f.state === f.stateAfresh && fold().open && fold().querySelectorAll(".sch-param-name").length === 2;
+        fold().open = false; fold().dispatchEvent(new Event("toggle")); await __quiet(); h.select([]); h.flushChrome(); await __quiet();
+        return out;
+      });
+      assert.deepEqual(r, {collapsed: true, other: true, again: true, taken: true, grid: 2, closed: true, served: true, opened: true}, "collapsed sections and open disclosures follow the part shown");
+
+      // The symbol of a part changes on the sheet while the form waits: it is not put back.
+      r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), p = h.project(), R = d.items.find(i => i.kind === "part" && i.link && i.ref?.startsWith("R"));
+        const sheet = p.documents.find(x => x.kind === "schematic" && x.items.some(i => i.link && String(i.link).split("@")[0] === String(R.link).split("@")[0]));
+        const symbol = sheet.items.find(i => i.link && String(i.link).split("@")[0] === String(R.link).split("@")[0]);
+        h.select(["fp8"]); h.flushChrome(); await __quiet(); h.select([]); h.flushChrome(); await __quiet();
+        h.edit(() => { symbol.parameters = {...(symbol.parameters || {}), Datasheet: "https://example.com/symbol.pdf"}; }, "Symbol", [{doc: sheet, items: [symbol]}]); h.flushChrome(); await __quiet();
+        const a = await __to([R.id]);
+        // The link of the symbol goes away: the part has no symbol any more.
+        h.select([]); h.flushChrome(); h.edit(() => { symbol.keptLink = symbol.link; delete symbol.link; }, "Unlink", [{doc: sheet, items: [symbol]}]); h.flushChrome(); await __quiet();
+        const b = await __to([R.id]), heading = !!document.querySelector("#inspector > .inspect-section:not(.pcb-edit-filter-section) > .inspect-section-heading");
+        h.select([]); h.act("undo"); h.act("undo"); h.flushChrome(); await __quiet();
+        const c = await __to([R.id]);
+        return {a: a.shown === a.afresh && a.state === a.stateAfresh, links: a.shown.includes("Web links"), b: b.shown === b.afresh && b.state === b.stateAfresh, heading, c: c.shown === c.afresh && !c.shown.includes("Web links") && !!document.querySelector("#inspector > .inspect-section:not(.pcb-edit-filter-section) > .inspect-section-heading")};
+      });
+      assert.deepEqual(r, {a: true, links: true, b: true, heading: false, c: true}, "a change of the part's symbol on the sheet shows in the part's panel");
+
+      // Seeded random walk over parts, vias and nothing, with edits between (moves, turns, renames, values,
+      // locks, sides, switches, parameters, an edit of another part that changes a shown role): as built afresh.
+      r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), parts = d.items.filter(i => i.kind === "part" && !i.unionId && !i.groupId).map(i => i.id), pool = [...parts, "fpv"];
+        let seed = 20261206; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+        const bad = [], roles = new Set(); let kept = 0, steps = 0;
+        for (let k = 0; k < 220 && bad.length < 3; k++) {
+          const what = rnd(16), id = pool[rnd(pool.length)], o = d.items.find(i => i.id === id), part = o.kind === "part";
+          const edit = (fn, label) => { h.edit(fn, label, [o]); h.flushChrome(); };
+          if (what === 0) edit(() => { o.x += .25; o.y -= .125; }, "Move");
+          else if (what === 1 && part) edit(() => { o.angle = ((o.angle || 0) + 90) % 360; }, "Turn");
+          else if (what === 2 && part) edit(() => { o.ref = /^W/.test(o.ref) ? o.ref.slice(1) : "W" + o.ref; }, "Rename");
+          else if (what === 3 && part) edit(() => { o.value = o.value === "1 kΩ" ? "100 nF" : "1 kΩ"; }, "Value");
+          else if (what === 4) edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
+          else if (what === 5 && part) edit(() => { if (o.layer === "Bottom") delete o.layer; else o.layer = "Bottom"; }, "Side");
+          else if (what === 6 && part) edit(() => { if (o.showRef === false) delete o.showRef; else o.showRef = false; }, "Hide");
+          else if (what === 7 && part) edit(() => { if (o.parameters?.Walk) { const {Walk, ...rest} = o.parameters; if (Object.keys(rest).length) o.parameters = rest; else delete o.parameters; } else o.parameters = {...o.parameters, Walk: "https://example.com/" + id}; }, "Parameter");
+          else if (what === 8 && part) edit(() => { if (o.height) delete o.height; else o.height = 1.25; }, "Height");
+          else if (what === 9 && part) { h.select([id]); h.act("rotate"); h.flushChrome(); }
+          const r = await __to(what === 10 ? [] : [pool[rnd(pool.length)]]); steps++; if (r.kept) kept++;
+          if (r.kept && r.shown.includes("Placement role")) roles.add(r.shown.match(/Placement role\|[^|]*\|[^|]*/)[0]);
+          for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " (" + what + " on " + id + "): kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
+          if (r.told !== r.toldAfresh) bad.push(k + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
+        }
+        return {bad, kept, steps, roles: [...roles]};
+      });
+      assert.deepEqual(r.bad, [], "a random walk over parts reads as built afresh at every step");
+      assert.ok(r.kept > r.steps / 2, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
+      assert.ok(r.roles.length > 3, "kept forms showed several placement roles, as they stood then: " + r.roles.join(" / "));
+      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^fp[\dvg]$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
+    }
+
+    // Graphics, polygons and texts. A drawn graphic's form serves the next: its layer, net and width are
+    // shown, and the rows it has or lacks (a net on copper, a width for a stroke, the reshape hint) come and
+    // go. A keep-out, a curve and a dimension have forms of their own; so have a pour and a cutout; a text's
+    // controls are made again in their place.
+    {
+      const to = async (ids, kept, label) => { const r = await run(ids => __to(ids), ids); if (kept != null) assert.equal(r.kept, kept, label); same(r, label + ": as one built afresh");
+        assert.equal(r.told, r.toldAfresh, label + ": the canvas description names the selection"); return r; };
+      const made = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), nets = [...new Set(d.items.map(i => i.net).filter(Boolean))];
+        await WaffleLazy.need(["WafflePCBText", "WafflePCBTextInspector", "WafflePCBDraw"].filter(n => WaffleLazy.modules().includes(n)));
+        const g = (id, layer, pts, more) => ({id, kind: "graphic", layer, width: .15, points: pts, ...more});
+        const square = (x, y) => [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]];
+        const arc = (x, y) => { const a = {kind: "arc", c: [x, y], r: 1, start: 0, end: 90, ccw: true}; return {arc: a, points: Waffle.arcProjection(a, 5)}; };
+        const items = [
+          g("fg1", "Silk", [[2, 20], [4, 20]]), g("fg2", "Top", [[2, 21], [4, 21]], {net: nets[0]}),
+          g("fg3", "Top", square(6, 20), {fill: true, closed: true, net: nets[1]}), g("fg4", "Bottom", square(8, 20), {fill: true, closed: true}),
+          g("fg5", "Mechanical", [[2, 22], [4, 22]], {width: .3}), g("fg6", "Silk", [], arc(11, 20)), g("fg7", "Top", [], {...arc(14, 20), net: nets[0]}),
+          g("fg8", "Keepout", [[2, 23], [4, 23]]), g("fg9", "Top", square(10, 23), {fill: true, closed: true, keepout: true, keepoutRestrictions: 3}), g("fg10", "Keepout", [[2, 24], [5, 24]], {width: .4}),
+          g("fg11", "Silk", square(12, 23), {closed: true}), g("fg12", "Fixture notes", [[2, 25], [4, 25]]), g("fg13", "Bottom silk", [[2, 26], [4, 26]], {locked: true}),
+          g("fg14", "Silk", Waffle.arcProjection({kind: "arc", c: [17, 20], r: 1, start: 0, end: 90, ccw: true}, 5), {arc: true}),   // a curve of an older file: chords marked as an arc
+          g("fg15", "Bottom", [[2, 27], [5, 27]], {keepout: true, keepoutRestrictions: 5}),                                         // a keep-out on one copper layer, for tracks and pours only
+          {id: "fq1", kind: "polygon", layer: "Top", net: nets[0], closed: true, points: square(20, 20), name: "Pour A"}, {id: "fq2", kind: "polygon", layer: "Bottom", net: nets[1], closed: true, points: square(22, 20), locked: true},
+          {id: "fq3", kind: "polygon", layer: "Top", cutout: true, closed: true, points: square(20, 22), name: "Cut A"}, {id: "fq4", kind: "polygon", layer: "Multi", cutout: true, closed: true, points: square(22, 22)},
+          {id: "fq5", kind: "polygon", layer: "Fixture notes", cutout: true, closed: true, points: square(24, 22)},
+          {id: "fx1", kind: "label", layer: "Silk", x: 26, y: 20, text: "One", size: 1, width: .15}, {id: "fx2", kind: "label", layer: "Bottom silk", x: 26, y: 22, text: "Two\nlines", size: 1.5, width: .2, mirrored: true, angle: 90},
+          {id: "fx3", kind: "label", layer: "Silk", x: 26, y: 24, text: "Type", size: 1.2, font: "truetype", bold: true}, {id: "fx4", kind: "label", layer: "Silk", x: 26, y: 26, text: "Framed", size: 1, width: .15, frame: true, locked: true}];
+        items.push({id: "fpd1", kind: "pad", x: 30, y: 20, w: 1, h: 1.2, shape: "rect", layer: "Top", net: nets[0], number: "1"}, {id: "fpd2", kind: "pad", x: 32, y: 20, w: 1.6, h: 1.6, shape: "round", layer: "Multi", drill: .8, net: nets[1], number: "2"});
+        const dim = WafflePCBDraw.dimensionItem?.("linear", [[2, 28], [8, 28]], {offset: -2}); if (dim) { dim.id = "fgd"; items.push(dim); }
+        h.edit(() => { d.items.push(...items); }, "Add drawn objects", items);
+        h.select([]); h.flushChrome(); await __quiet();
+        for (const id of ["fg1", "fx1", "fq1"]) { h.select([id]); h.flushChrome(); await __quiet(); }
+        h.select([]); h.flushChrome(); await __quiet();
+        return {nets: nets.slice(0, 2), dim: !!dim, arc: !!Waffle.pathArc(items.find(i => i.id === "fg6")), keepout: items.filter(i => WafflePCBAppearance.isKeepout(i)).map(i => i.id).join()};
+      });
+      assert.equal(made.arc, true, "the test's curve is a curve"); assert.equal(made.keepout, "fg8,fg9,fg10,fg15", "the test's keep-outs are keep-outs");
+      await to(["fg1"], null, "a line on the silkscreen");
+      let r = await to(["fg2"], true, "a line on copper with a net: the form stays");
+      assert.ok(r.shown.includes("<INPUT Net=" + made.nets[0] + ">") && r.shown.includes("<SELECT Layer=Top>"), "and shows its layer and its net");
+      r = await to(["fg3"], true, "a filled region on copper: the form stays");
+      assert.ok(!r.shown.includes("<INPUT Width") && r.shown.includes("Drag vertex handles"), "without a width, with the reshape hint");
+      await to(["fg4"], true, "a filled region on the other side, without a net: the form stays");
+      r = await to(["fg5"], true, "a line on a mechanical layer: the form stays");
+      assert.ok(!r.shown.includes("<INPUT Net=") && !r.shown.includes("Drag vertex handles"), "without a net and without the hint");
+      await to(["fg11"], true, "a closed outline on the silkscreen: the form stays");
+      await to(["fg12"], true, "a line on a layer the board does not list: the form stays");
+      await to(["fg13"], true, "a locked line: the form stays");
+      await to(["fg3"], true, "and back to the filled region");
+      await to(["fg6"], false, "a curve has fields of its own: a form of its own");
+      r = await to(["fg7"], true, "a curve on copper: the curves' form stays");
+      assert.ok(r.shown.includes("<INPUT Net=" + made.nets[0] + ">"), "and shows its net");
+      await to(["fg1"], true, "the lines' form is put back after the curves");
+      r = await to(["fg14"], false, "chords marked as a curve in an older file have the curve's fields: a form of their own");
+      assert.ok(r.shown.includes("Radius"), "with the radius fitted to them");
+      await to(["fg5"], true, "and the lines' form is put back after it");
+      await to(["fg8"], false, "a keep-out line: a form of its own");
+      r = await to(["fg10"], true, "another keep-out line: the form stays");
+      r = await to(["fg15"], true, "a keep-out line on one copper layer, for tracks and pours only: the form stays");
+      assert.ok(r.shown.includes("<SELECT Keep-out layer=Bottom>"), "and shows its layer");
+      r = await run(() => [...document.querySelectorAll("#inspector [data-keepout-restriction]")].map(i => i.dataset.keepoutRestriction + "=" + i.checked).join());
+      assert.ok(/=true/.test(r) && /=false/.test(r), "and what it keeps out: " + r);
+      await to(["fg9"], false, "a filled keep-out on one layer: a form of its own");
+      await to(["fg8"], true, "and the keep-out lines' form is put back");
+      if (made.dim) { await to(["fgd"], false, "a dimension is built"); await to(["fg2"], true, "and the lines' form is put back after it"); }
+      await to(["fq1"], null, "a pour");
+      await to(["fq2"], true, "another pour: the form stays");
+      await to(["fq3"], false, "a cutout has a name and a layer: a form of its own");
+      r = await to(["fq4"], true, "a cutout through all layers: the form stays");
+      assert.ok(r.shown.includes("<SELECT Layer=Multi>"), "and shows its layer");
+      await to(["fq5"], false, "a cutout on a layer the choice does not offer is built");
+      await to(["fq1"], true, "the pours' form is put back");
+      await to(["fx1"], null, "a text");
+      r = await to(["fx2"], true, "a text of two lines, mirrored and turned: the form stays");
+      assert.ok(r.shown.includes("Line spacing"), "and has the controls of a text of several lines");
+      await to(["fx3"], true, "a TrueType text: the form stays"); await to(["fx4"], true, "a framed, locked text: the form stays"); await to(["fx1"], true, "and back to the first");
+      // A pad's rows follow its shape, its hole and its layer: its panel is built for each pad.
+      await to(["fpd1"], false, "a surface pad is built"); await to(["fpd2"], false, "a drilled pad is built"); await to(["fpd1"], false, "and the first again");
+
+      // The fields of a kept form act on the object shown now and on no other. Each is used on a form built
+      // for another object and just taken over.
+      r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), by = id => d.items.find(i => i.id === id), panel = document.getElementById("inspector"), U = Waffle.units, unit = U.normal(h.project().units);
+        const input = name => [...panel.querySelectorAll("input, select, textarea")].find(i => i.getAttribute("aria-label") === name);
+        const out = {taken: []}, back = [];
+        const over = async (a, b) => { h.select([a]); h.flushChrome(); h.inspect(); await __quiet(); const form = __mark(); h.select([b]); h.flushChrome(); out.taken.push(__mark() === form); };
+        const type = async (name, text) => { const i = input(name); i.value = text; i.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet(); };
+        const press = async node => { node.click(); h.flushChrome(); await __quiet(); };
+        const use = async (key, a, b, act, read) => { const first = JSON.stringify(by(a)), was = JSON.stringify(by(b)); await over(a, b); await act(); out[key] = read(); h.act("undo"); h.flushChrome(); await __quiet();
+          back.push(JSON.stringify(by(b)) === was && JSON.stringify(by(a)) === first); };
+        await use("layer", "fg1", "fg2", () => type("Layer", "Bottom"), () => [by("fg2").layer, by("fg1").layer]);                                  // select
+        await use("net", "fg3", "fg2", () => type("Net", "DRAWN"), () => [by("fg2").net, by("fg3").net === JSON.parse(JSON.stringify(by("fg3"))).net]);   // text
+        await use("width", "fg1", "fg5", () => type("Width (" + unit + ")", String(U.value(.5, unit))), () => [by("fg5").width, by("fg1").width]); // length
+        await use("lock", "fg1", "fg2", () => press(input("Locked")), () => [by("fg2").locked === true, !!by("fg1").locked]);                       // switch
+        // An entry that is no length goes back to the width of the graphic shown now.
+        await over("fg1", "fg5"); await type("Width (" + unit + ")", "no length"); out.rejected = input("Width (" + unit + ")").value === String(U.value(by("fg5").width, unit));
+        await use("radius", "fg6", "fg7", () => type("Radius (" + unit + ")", String(U.value(2, unit))), () => [by("fg7").arc.r, by("fg6").arc.r]); // length of a curve
+        await use("keepLayer", "fg8", "fg10", () => type("Keep-out layer", "Top"), () => [by("fg10").layer, by("fg8").layer]);                      // select of a keep-out
+        await use("keeps", "fg8", "fg10", () => press(panel.querySelector('[data-keepout-restriction="via"]')), () => [WafflePCBAppearance.keepoutMask ? WafflePCBAppearance.keepoutMask(by("fg10")) !== WafflePCBAppearance.keepoutMask(by("fg8")) : JSON.stringify(by("fg10")) !== JSON.stringify(by("fg8"))]);   // checkbox
+        await use("name", "fq3", "fq4", () => type("Name", "Cut B"), () => [by("fq4").name, by("fq3").name]);                                       // text of a cutout
+        await use("cutLayer", "fq3", "fq4", () => type("Layer", "Bottom"), () => [by("fq4").layer, by("fq3").layer]);                               // select of a cutout
+        await use("pourLock", "fq1", "fq2", () => press(input("Locked")), () => [!!by("fq2").locked, !!by("fq1").locked]);                          // switch of a pour
+        await use("text", "fx1", "fx3", () => type("Text", "Typed"), () => [by("fx3").text, by("fx1").text]);                                       // text area
+        await use("height", "fx1", "fx3", () => type("Text height (" + unit + ")", String(U.value(2, unit))), () => [by("fx3").size, by("fx1").size]);   // length of the text module
+        await use("textX", "fx1", "fx3", () => type("X (" + unit + ")", String(U.value(30, unit))), () => [by("fx3").x, by("fx1").x]);              // the editor's own field
+        out.back = back.every(Boolean);
+        h.select([]); h.flushChrome(); await __quiet();
+        return out;
+      });
+      assert.deepEqual(r, {taken: Array(14).fill(true), layer: ["Bottom", "Silk"], net: ["DRAWN", true], width: [.5, .15], lock: [true, false], rejected: true, radius: [2, 1], keepLayer: ["Top", "Keepout"], keeps: [true],
+        name: ["Cut B", "Cut A"], cutLayer: ["Bottom", "Top"], pourLock: [false, false], text: ["Typed", "One"], height: [2, 1], textX: [30, 26], back: true}, "the fields of kept forms change the drawn object they show, and no other");
+
+      // The names offered under a net field are the board's, filled when the field takes the focus.
+      r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), panel = document.getElementById("inspector"), list = () => [...(document.getElementById("pcbdraw-nets")?.options || [])].map(o => o.value);
+        const want = () => { const s = new Set(); for (const i of d.items) { if (i.net) s.add(i.net); if (i.pinNets) for (const n of Object.values(i.pinNets)) if (n) s.add(n); } return [...s].sort((a, b) => a.localeCompare(b, "en", {numeric: true})); };
+        const focus = async id => { h.select([id]); h.flushChrome(); await __quiet(); const i = [...panel.querySelectorAll("input")].find(i => i.getAttribute("aria-label") === "Net"); i.dispatchEvent(new FocusEvent("focus")); return JSON.stringify(list()) === JSON.stringify(want()); };
+        const out = {first: await focus("fg2")};
+        const v = d.items.find(i => i.kind === "via"); h.edit(() => { v.net = "OFFERED"; }, "Net", [v]); h.flushChrome();
+        out.added = await focus("fg3") && list().includes("OFFERED");
+        h.act("undo"); h.flushChrome();
+        out.gone = await focus("fg2") && !list().includes("OFFERED");
+        h.select([]); h.flushChrome(); await __quiet();
+        return out;
+      });
+      assert.deepEqual(r, {first: true, added: true, gone: true}, "a net field offers the board's nets as they are when it takes the focus");
+
+      // Seeded random walk over the drawn objects, a part, a via and nothing, with edits between.
+      r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), pool = d.items.filter(i => /^f[gqx]\w+$/.test(i.id)).map(i => i.id).concat(d.items.filter(i => i.kind === "part" || i.kind === "via").slice(0, 3).map(i => i.id));
+        let seed = 20261207; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+        const bad = []; let kept = 0, steps = 0;
+        for (let k = 0; k < 260 && bad.length < 3; k++) {
+          const what = rnd(14), id = pool[rnd(pool.length)], o = d.items.find(i => i.id === id), drawn = o.kind === "graphic" && !o.dimension;
+          const edit = (fn, label) => { h.edit(fn, label, [o]); h.flushChrome(); };
+          if (what === 0 && drawn && !WafflePCBAppearance.isKeepout(o)) edit(() => { o.layer = ["Top", "Bottom", "Silk", "Mechanical", "Bottom silk"][rnd(5)]; if (!/^(Top|Bottom)$/.test(o.layer)) delete o.net; }, "Layer");
+          else if (what === 1 && drawn && /^(Top|Bottom)$/.test(o.layer)) edit(() => { if (o.net) delete o.net; else o.net = "WALK"; }, "Net");
+          else if (what === 2 && drawn) edit(() => { o.width = o.width === .15 ? .25 : .15; }, "Width");
+          else if (what === 3) edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
+          else if (what === 4 && o.points && !o.arc && !o.dimension) edit(() => { o.points = o.points.map(p => [p[0] + .05, p[1]]); }, "Move");
+          else if (what === 5 && o.kind === "label") edit(() => { o.text = o.text.includes("\n") ? "Single" : o.text + "\nmore"; }, "Text");
+          else if (what === 6 && o.kind === "label") edit(() => { if (o.font) delete o.font; else o.font = "truetype"; }, "Font");
+          else if (what === 7 && o.kind === "polygon" && o.cutout) edit(() => { o.name = o.name ? "" : "Named"; if (!o.name) delete o.name; }, "Name");
+          else if (what === 8 && drawn && o.points.length > 2 && !WafflePCBAppearance.isKeepout(o)) edit(() => { if (o.fill) delete o.fill; else o.fill = true; }, "Fill");
+          const r = await __to(what === 9 ? [] : [pool[rnd(pool.length)]]); steps++; if (r.kept) kept++;
+          for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " (" + what + " on " + id + "): kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
+          if (r.told !== r.toldAfresh) bad.push(k + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
+        }
+        return {bad, kept, steps};
+      });
+      assert.deepEqual(r.bad, [], "a random walk over drawn objects reads as built afresh at every step");
+      assert.ok(r.kept > r.steps / 2, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
+      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f([gqx]|pd)\w+$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
+    }
+
+    // A board of thousands of objects (the journal keeps a long list differently, and the kept answers follow
+    // it through its index): a walk over vias, parts and graphics among them, with edits between.
+    {
+      const r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), parts = d.items.filter(i => i.kind === "part"), added = [];
+        for (let k = 0; k < 2400; k++) added.push({id: "big-v" + k, kind: "via", x: 60 + k % 60, y: 60 + Math.floor(k / 60), net: k % 3 ? "BIG" + k % 7 : "", layer: "Multi", diameter: .6, drill: .3});
+        for (let k = 0; k < 600; k++) { const p = {...structuredClone(parts[k % parts.length]), id: "big-p" + k, ref: "B" + k, x: 60 + (k % 30) * 4, y: 120 + Math.floor(k / 30) * 4}; if (k % 4 === 0) delete p.link; if (k % 5 === 0) p.locked = true; added.push(p); }
+        for (let k = 0; k < 600; k++) added.push({id: "big-g" + k, kind: "graphic", layer: ["Top", "Bottom", "Silk", "Mechanical"][k % 4], width: .15,
+          points: k % 3 ? [[60 + k * .2, 220], [60.1 + k * .2, 221]] : [[60 + k * .2, 222], [60.1 + k * .2, 222], [60.1 + k * .2, 223]], ...(k % 3 ? {} : {fill: true, closed: true}), ...(k % 4 < 2 && k % 5 ? {net: "BIG" + k % 7} : {})});
+        h.select([]); h.flushChrome();
+        h.edit(() => { d.items.push(...added); }, "Add many", added); h.flushChrome(); await __quiet();
+        let seed = 20261208; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+        const bad = []; let kept = 0, steps = 0;
+        for (let k = 0; k < 90 && bad.length < 3; k++) {
+          const what = rnd(10), o = added[rnd(added.length)], next = added[rnd(added.length)];
+          const edit = (fn, label) => { h.edit(fn, label, [o]); h.flushChrome(); };
+          if (what === 0) edit(() => { if (o.points) o.points = o.points.map(p => [p[0] + .05, p[1]]); else { o.x += .25; o.y += .25; } }, "Move");
+          else if (what === 1 && o.kind !== "part") edit(() => { if (o.net) delete o.net; else o.net = "BIGWALK"; if (o.kind === "via") o.net ||= ""; }, "Net");
+          else if (what === 2) edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
+          else if (what === 3 && o.kind === "part") edit(() => { o.ref = o.ref + "x"; o.value = "1 kΩ"; }, "Rename");
+          else if (what === 4 && o.kind === "graphic") edit(() => { o.layer = ["Top", "Bottom", "Silk"][rnd(3)]; if (o.layer === "Silk") delete o.net; }, "Layer");
+          else if (what === 5) { const gone = added.splice(rnd(added.length), 1)[0]; if (gone !== next) { h.edit(() => { d.items.splice(d.items.indexOf(gone), 1); }, "Remove", [gone]); h.flushChrome(); } else added.push(gone); }
+          const r = await __to(what === 6 ? [] : [next.id]); steps++; if (r.kept) kept++;
+          for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " (" + what + ", then " + next.id + "): kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
+          if (r.told !== r.toldAfresh) bad.push(k + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
+        }
+        h.select([]); h.flushChrome();
+        h.edit(() => { const gone = new Set(added); d.items = d.items.filter(i => !gone.has(i)); }, "Remove many", added); await __quiet();
+        return {bad, kept, steps, objects: added.length, missed: WaffleUndoStore.stats?.().missed ?? 0};
+      });
+      assert.deepEqual(r.bad, [], "a random walk on a board of thousands reads as built afresh at every step");
+      assert.ok(r.kept > r.steps / 2, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
+      assert.equal(r.missed, 0, "the journal missed nothing");
     }
 
     // The filter section: one node while it would be built the same, a new one when a filter changes.

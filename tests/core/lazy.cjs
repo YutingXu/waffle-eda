@@ -198,11 +198,13 @@ async function main() {
       }
       if (motionProviders.has(node.src)) require(path.join(app, node.src));
       else if (node.src && defines[node.src]) globalThis[defines[node.src]] = {from: node.src};
+      for (const n of alsoDefines[node.src] || []) globalThis[n] = {from: node.src};
       (node.onload || (() => {}))();
     }, 0);
   }
   const motionProviders = new Set(["shell/ui/surface-motion.js", "shell/workbench/editor-motion.js", "shell/commands-keymap/command-broker.js",
     "shell/commands-keymap/command-catalog.js", "packages/editor-tools/motion-service.js"]);
+  const alsoDefines = {};
   const defines = {"shared/encoding-crypto/zip.js": "WaffleZip", "shared/encoding-crypto/base64.js": "WaffleBase64", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser", "packages/pcb-routing/router.js": "WaffleRouter", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "kernel/geometry/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
     "packages/connectivity/connectivity.js": "WaffleConnectivity",
     "shared/parsers/altium-records.js": "WaffleAltiumRecords", "packages/drc/altium-rules.js": "WaffleAltiumRules", "kernel/records/design-query-record.js":"WaffleDesignQueryRecord", "packages/pcb-placement/designator-place.js": "WaffleDesignators",
@@ -311,6 +313,12 @@ async function main() {
   assert.equal(globalThis.WaffleMaskOpenings?.from, "kernel/geometry/mask-openings.js");
   assert.ok(L.files().indexOf("packages/pcb-placement/designator-place.js") < L.files().indexOf("packages/pcb-editing/pcb-draw.js"), "board rendering loads authored designators first");
   await assert.rejects(L.need("WaffleNope"), /not available/);
+  // A name another module of the same request defines (WaffleProjectRules comes with WaffleRules) is
+  // looked for once that module has loaded, whatever the order of the names.
+  L.register("WaffleBundle", {scripts: ["bundle.js"]}); defines["bundle.js"] = "WaffleBundle"; alsoDefines["bundle.js"] = ["WaffleBundleRecords"];
+  const [records, bundle] = await L.need(["WaffleBundleRecords", "WaffleBundle"]);
+  assert.equal(records.from, "bundle.js"); assert.equal(bundle.from, "bundle.js");
+  await assert.rejects(L.need(["WaffleBundle", "WaffleNope"]), /WaffleNope is not available in this build/);
   assert.equal(loadCounts().failed,1,"a successful retry preserves the earlier failure");
   session.stop();
   assert.equal(D.performance,null);
