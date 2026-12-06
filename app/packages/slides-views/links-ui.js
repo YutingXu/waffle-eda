@@ -64,9 +64,21 @@ globalThis.WaffleLinksUI = (() => {
         if (!id(project.id)) return done(K.empty({text:"Save the project to give its objects link addresses."}));
         if (subject && !id(subject)) return done(K.empty({text:"This object has no saved identity yet. It gets one when the project is saved."}));
         if (subject) {
-          const actions = [K.button("Copy link", {variant:"quiet", size:"sm", run:() => apply("copy-link", {objectId:subject}).catch(error => h.info(error.message))}),
-            K.iconButton("plus", "Add link from this object…", {run:() => addLink(subject)})];
-          done(await outgoing(project, subject, actions), await incoming(project, subject));
+          // An object that no link starts from or points at reads the same as the last such object: what was
+          // made for that one is shown, and its actions act on this one.
+          const records = outgoingRecords(project, subject), page = records.length ? null : await backlinks(project, subject);
+          const plain = page && !page.total && page.complete ? JSON.stringify([!!G.WaffleHost?.gitQuery, includeGit, page.git?.status ?? null]) : null;
+          if (plain && unlinked?.key === plain && unlinked.project === project && !unlinked.nodes.some(n => n.isConnected)) {
+            if (token !== version || !details.isConnected) return;
+            unlinked.of.subject = subject; G.WaffleTooltip?.standing?.(unlinked.nodes);
+            return done(...unlinked.nodes);
+          }
+          const of = {subject};
+          const actions = [K.button("Copy link", {variant:"quiet", size:"sm", run:() => apply("copy-link", {objectId:of.subject}).catch(error => h.info(error.message))}),
+            K.iconButton("plus", "Add link from this object…", {run:() => addLink(of.subject)})];
+          const nodes = [await outgoing(project, subject, actions, records), await incoming(project, subject, page)];
+          if (plain) unlinked = {key:plain, project, nodes, of};
+          done(...nodes);
         } else done(await projectLinks(project));
       } catch (error) {
         populated = false;
@@ -104,16 +116,18 @@ globalThis.WaffleLinksUI = (() => {
     if (!broken) { row.tabIndex = 0; row.addEventListener("click", event => { if (!event.target.closest("button")) openAddress(record.target); }); }
     return row;
   }
-  async function outgoing(project, subject, actions) {
-    const records = Object.values(project.links ?? {}).filter(r => r.source?.objectId === subject);
+  const outgoingRecords = (project, subject) => Object.values(project.links ?? {}).filter(r => r.source?.objectId === subject);
+  const backlinks = (project, subject) => read("backlinks", {url:G.WaffleLinks.format({projectId:project.id, objectId:subject}), offset:0, limit:shown, ...(includeGit ? {includeGit:true} : {})});
+  // The sections last made for an object without links, kept to show the next such object.
+  let unlinked = null;
+  async function outgoing(project, subject, actions, records = outgoingRecords(project, subject)) {
     const rows = [];
     for (const r of records) rows.push(await linkRow(r));
     return K.section("Links from here", {quiet:true, level:4, actions:[K.count(records.length), ...actions]},
       rows.length ? K.list(rows, {role:"list"}) : K.empty({text:"No stored links start here."}));
   }
-  async function incoming(project, subject) {
-    const url = G.WaffleLinks.format({projectId:project.id, objectId:subject});
-    const page = await read("backlinks", {url, offset:0, limit:shown, ...(includeGit ? {includeGit:true} : {})});
+  async function incoming(project, subject, known) {
+    const page = known ?? await backlinks(project, subject);
     const groups = new Map();
     for (const edge of page.rows) {
       const kind = kindName(edge.source.kind);
