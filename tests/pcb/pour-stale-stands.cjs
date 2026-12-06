@@ -163,4 +163,17 @@ run(0, quick ? 100 : 300, 15, "copper the engine poured, with the live refill's 
   assert.equal(S.kept(), "source");
   U.reset();
 }
-console.log("PASS the stale pour state stands over edits of the board's objects");
+// The live refill adopts copper that came with the board when a report finds it current (runLegacy:
+// adopt): the board then keeps its own copper and signs it as the engine's. A stale verdict that
+// stands only spares the refill that adoption where there is nothing to adopt.
+(async () => {
+  const S = setup(0, 3);
+  assert.equal(S.fresh(), "source");
+  assert.ok(S.doc.pcbDrawing.sourceFill && !S.doc.pcbDrawing.pourSignatures, "the board's copper is the source file's");
+  P.live.setMode("live");
+  await P.live.run(S.doc);
+  assert.ok(!S.doc.pcbDrawing.sourceFill && S.doc.pcbDrawing.pourSignatures, "the live refill adopted the copper");
+  assert.equal(S.fresh(), "source");
+  P.live.setMode("manual"); U.reset();
+  console.log("PASS the stale pour state stands over edits of the board's objects");
+})().catch(e => { console.error(e); process.exit(1); });
