@@ -50,6 +50,7 @@ for test_path in $test_paths; do
     browser-dialog-geometry|browser-dialog-safe-area|browser-titlebar-safe-area|browser-surface-motion|browser-workbench-spatial|browser-dock-beta|browser-ui-gallery|browser-ui-snapshots) reason="requires Node and real Chromium layout, focus and animations" ;;
     browser-gpu-pour-lod) reason="runs in the GPU CI step with Node, Playwright and hardware WebGL2" ;;
     browser-pour-damage) reason="requires Node, Playwright and Chromium (runs in the Chromium CI step)" ;;
+    browser-declared-edits-*) reason="requires Node, Playwright and Chromium (the declared-edits browser group)" ;;
     native-palette-extension-detail) reason="requires Node to build and drive the macOS AppKit/WKWebView harness" ;;
     collab-transport) reason="requires Web Crypto for authenticated encryption and signatures (the Node job runs it)" ;;
     collab-pair) reason="requires Web Crypto and compression streams (the Node job runs it)" ;;

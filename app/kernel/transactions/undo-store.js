@@ -36,6 +36,7 @@
 //                       field of the project but its documents and library (an edit of settings that
 //                       does not say which)
 //   {library: true}     library entries changed
+//   {library: [def, …]} these definitions (objects, or ids) changed in place, were added or removed
 // sync() then visits what the edit declared and nothing else, so recording it costs what it changed
 // and not what the project holds. On the way to the declared parts it still sees, at no cost per
 // object, a list that was replaced or changed length, a container that was replaced, a key that came
@@ -146,7 +147,12 @@ globalThis.WaffleUndoStore = (() => {
     let said = false;
     for (const h of Array.isArray(hint) ? hint : [hint]) {
       if (!h) continue;
-      if (h.library) scope.library = said = true;
+      // {library: true}: the library as a whole; {library: [definition or id, …]}: those definitions,
+      // changed in place, added or removed.
+      if (Array.isArray(h.library)) {
+        if (scope.library !== true) { if (!scope.library) scope.library = new Set(); for (const x of h.library) if (isObj(x) || typeof x === "string") scope.library.add(x); }
+        said = true;
+      } else if (h.library) scope.library = said = true;
       if (h.fields) said = true;
       if (h.fields) {
         const owner = h.doc ?? null;
@@ -675,6 +681,7 @@ globalThis.WaffleUndoStore = (() => {
   function visitA(n, out) {
     const v = n.ref;
     if (only && n.doc && n.path === "items") return scoped(n, out);
+    if (only && !only.rest && !n.doc && n.path === "library" && only.library instanceof Set) return scoped(n, out, only.library);
     n.moved = false;
     let same = v.length === n.refs.length;
     if (same) for (let i = 0; i < v.length; i++) if (v[i] !== n.refs[i]) { same = false; break; }
@@ -716,8 +723,9 @@ globalThis.WaffleUndoStore = (() => {
   // A declared sync of a document's items: the content of the items the edit names, in list order.
   // The list's structure is compared only when it was replaced, changed length, or does not hold
   // a named item where the shadow has it (an item the edit added, removed or put in place of another).
-  function scoped(n, out) {
-    const s = only.docs.get(n.doc.ref) || NONE, v = n.ref;
+  // named: the elements named (the library's definitions); by default the items the edit names in n's document.
+  function scoped(n, out, named) {
+    const s = named || only.docs.get(n.doc.ref) || NONE, v = n.ref, cells = n.doc ? only.tableCells.get(n.doc.ref) : null;
     let moved = n.moved || v.length !== n.refs.length;
     n.moved = false;
     if (only.rest) {
@@ -735,7 +743,7 @@ globalThis.WaffleUndoStore = (() => {
       if (index >= 0) at.add(index);
     }
     for (const i of [...at].sort((a,b) => a-b)) {
-      const e=R[i],before=V[i],record=captureCell(n,e,before,only.tableCells.get(n.doc.ref)?.get(e.id));
+      const e=R[i],before=V[i],record=cells?captureCell(n,e,before,cells.get(e.id)):null;
       const after=record?valuesOf(record).after:element(n,e,before);
       if(after!==before){
         out.push(record??captureElementEdit(n,e,before,after,tableCellHint(e)));

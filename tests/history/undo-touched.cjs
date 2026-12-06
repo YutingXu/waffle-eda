@@ -53,6 +53,16 @@ function randomEdit(E, docs) {
   if (k === 11) return E.derive(() => { it.derived = rnd(9); });   // a derived change in place (unhinted, no step)
   if (k === 12) { const j = rnd(items.length), old = items[j]; return E.edit(() => { items[j] = {...old, id: "r" + seed}; }, {doc: d, items: [old]}); }   // one element in place of another: the one that left is named
   // Structure the edit names: an item removed, one removed and two appended (as a reroute does), one put in the middle.
+  // Definitions the edit names: one changed in place, one added, one removed, one replaced under its id (both named), two changed.
+  if (k === 13) {
+    const L = p.library, j = rnd(L.length), def = L[j], c = rnd(5);
+    if (c === 0) return E.edit(() => { def.note = "lib" + rnd(99); }, {library: [def]});
+    if (c === 1) { const n = {...L[rnd(L.length)], id: "def" + seed + "." + rnd(1e6)}; return E.edit(() => { L.push(n); }, {library: [n]}); }
+    if (c === 2 && L.length > 3) return E.edit(() => { L.splice(j, 1); }, {library: [def]});
+    if (c === 3) { const n = {...def, note: "replaced" + rnd(9)}; return E.edit(() => { L[j] = n; }, {library: [def, n]}); }
+    const other = L[rnd(L.length)];
+    return E.edit(() => { def.note = "a" + rnd(9); other.value = "v" + rnd(9); it.x = (it.x || 0) + 1; }, [{library: [def.id, other]}, {doc: d, items: [it]}]);
+  }
   if (k === 14) { const j = rnd(items.length), x = items[j]; return E.edit(() => { items.splice(j, 1); }, {doc: d, items: [x]}); }
   if (k === 15) { const j = rnd(items.length), x = items[j], a = fresh(), b = fresh(); return E.edit(() => { items.splice(j, 1); items.push(a, b); it.x = (it.x || 0) + 1; }, {doc: d, items: [x, a, b, it]}); }
   if (k === 16) { const a = fresh(); return E.edit(() => { items.splice(rnd(items.length), 0, a); }, {doc: d, items: [a]}); }
@@ -215,6 +225,23 @@ test("what an edit changes outside its items is recorded when it is declared, an
   const fresh = {id: "fresh", kind: "via", x: 8, y: 8};
   undone(() => E.edit(() => { d.items.pop(); d.items.push(fresh); }, {doc: d, items: [fresh]}));
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
+});
+
+test("a library of 3,000 definitions: a record that names one definition costs that definition", () => {
+  const p = Waffle.project("Board", WaffleParts.catalogue), base = p.library[0];
+  for (let i = 0; i < 3000; i++) p.library.push({...JSON.parse(JSON.stringify(base)), id: "big" + i, note: "x".repeat(400)});
+  const E = editor(p), time = (fn, hint) => { const t = clock(); E.edit(fn, hint); return clock() - t; };
+  globalThis.ATRIUM_UNDO_VERIFY = false;
+  try {
+    const L = p.library, med = a => a.sort((x, y) => x - y)[a.length >> 1], one = [], all = [];
+    for (let r = 0; r < 9; r++) {
+      const def = L[1 + r * 300];
+      one.push(time(() => { def.note = "one" + r; }, {library: [def]}));
+      all.push(time(() => { def.note = "all" + r; }, {library: true}));
+    }
+    console.log("3k library: record naming one definition " + med(one).toFixed(3) + " ms, the whole library " + med(all).toFixed(3) + " ms");
+    assert.ok(med(one) * 20 < med(all), "naming one definition is not a pass over the library");
+  } finally { globalThis.ATRIUM_UNDO_VERIFY = "throw"; }
 });
 
 test("the hash kept from edit to edit follows order and plain containers", () => {
