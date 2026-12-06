@@ -1114,7 +1114,9 @@ void main(){
     }
     S.recs.delete(id);
   }
-  function add(S, i, previous, geometry) { const r = emit(S, i, previous, geometry); if (r.length) { S.recs.set(i.id, r); for (const x of r) S.fresh.push(x); } return r; }
+  // The record kept per object is an exact-size copy: the list emit() grew by pushing has room for
+  // many more ranges than the one or two most objects take.
+  function add(S, i, previous, geometry) { const r = emit(S, i, previous, geometry); if (r.length) { S.recs.set(i.id, r.slice()); for (const x of r) S.fresh.push(x); } return r; }
   function replace(S, i, insertedBefore, geometry) {
     const previous = S.recs.get(i.id); kill(S, i.id);
     const next = add(S, i, previous, geometry);
@@ -1140,7 +1142,7 @@ void main(){
         if (i === last) range[2]++;
         else {
           const recs = S.recs.get(i.id).filter(r => r[0] !== b);
-          recs.push(range = [b, s, 1]); S.recs.set(i.id, recs); last = i;
+          recs.push(range = [b, s, 1]); S.recs.set(i.id, recs.slice()); last = i;
         }
       }
     }
