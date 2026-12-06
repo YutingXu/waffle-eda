@@ -259,17 +259,30 @@ globalThis.WaffleDRCFixes = (() => {
       (item.kind === "polygon" || item.kind === "graphic" && item.fill) && nets[0] ? nets : NONE;
     // What an end can touch of an object lies in its copper box.
     const reachBox = b => b && [b[0] - 1e-5, b[1] - 1e-5, b[2] + 1e-5, b[3] + 1e-5];
+    // Three grids, of cells of 2, 16 and 128 mm: an object goes into the finest in which it covers at
+    // most 64 cells (tracks and pads in the first, pours and wide parts in the others), and the very
+    // few larger still (st.big) are visited by every query.
+    const LEVELS = [CELL, CELL * 8, CELL * 64];
+    function cells(map, size, id, b, on) {
+      const x0 = Math.floor(b[0] / size), x1 = Math.floor(b[2] / size), y0 = Math.floor(b[1] / size), y1 = Math.floor(b[3] / size);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) return false;
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = ck(x, y); let c = map.get(k); if (on) { if (!c) map.set(k, c = new Set()); c.add(id); } else if (c) { c.delete(id); if (!c.size) map.delete(k); } }
+      return true;
+    }
     function grid(id, b, on) {
       if (!b) return;
-      const x0 = Math.floor(b[0] / CELL), x1 = Math.floor(b[2] / CELL), y0 = Math.floor(b[1] / CELL), y1 = Math.floor(b[3] / CELL);
-      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) { if (on) st.big.add(id); else st.big.delete(id); return; }
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = ck(x, y); let c = st.grid.get(k); if (on) { if (!c) st.grid.set(k, c = new Set()); c.add(id); } else if (c) { c.delete(id); if (!c.size) st.grid.delete(k); } }
+      for (let k = 0; k < LEVELS.length; k++) if (cells(st.grids[k], LEVELS[k], id, b, on)) return;
+      if (on) st.big.add(id); else st.big.delete(id);
     }
     function near(b, fn) {
       const seen = new Set();
       for (const id of st.big) { seen.add(id); fn(id); }
-      for (let x = Math.floor(b[0] / CELL); x <= Math.floor(b[2] / CELL); x++) for (let y = Math.floor(b[1] / CELL); y <= Math.floor(b[3] / CELL); y++)
-        for (const id of st.grid.get(ck(x, y)) || []) if (!seen.has(id)) { seen.add(id); fn(id); }
+      for (let k = LEVELS.length - 1; k >= 0; k--) {
+        const map = st.grids[k], size = LEVELS[k];
+        if (!map.size) continue;
+        for (let x = Math.floor(b[0] / size); x <= Math.floor(b[2] / size); x++) for (let y = Math.floor(b[1] / size); y <= Math.floor(b[3] / size); y++)
+          for (const id of map.get(ck(x, y)) || []) if (!seen.has(id)) { seen.add(id); fn(id); }
+      }
     }
     const overlaps = (a, b) => !!a && !!b && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
     // The copper objects of the board: id → {item, box}, each under its nets (st.members) and in the grid.
@@ -307,7 +320,7 @@ globalThis.WaffleDRCFixes = (() => {
       const ob = obsoletePartOf(doc, defs, part); if (ob) { st.byObsolete.set(id, ob); add(ob); }
     }
     function full(doc, defs, cursor) {
-      st = {cursor, defs, items: new Map(), members: new Map(), grid: new Map(), big: new Set(), maxW: 0,
+      st = {cursor, defs, items: new Map(), members: new Map(), grids: LEVELS.map(() => new Map()), big: new Set(), maxW: 0,
         byTrack: new Map(), byPart: new Map(), byObsolete: new Map(), out: [], at: new Map(), copper: WaffleLandContours.copperLookup(doc, defs)};
       const S = globalThis.WaffleEditSummary, court = courter(doc), seen = new Set();
       // Of two objects under one id the first counts.
@@ -327,16 +340,19 @@ globalThis.WaffleDRCFixes = (() => {
       for (const v of st.byObsolete.values()) add(v);
     }
     const isTrack = i => i?.kind === "track" && i.points?.length > 1;
-    // The tracks of net n whose antenna status an edit with these boxes can change: those with an end in a box.
-    function tracksNear(n, boxes, out) {
-      const g = st.maxW + 1e-5;
-      for (const b0 of boxes) {
+    // The tracks whose antenna status an edit can change: of each net, those with an end in a box of
+    // an edited object under that net. local: net → {boxes, tracks}; each box is asked of the grid
+    // once, for all the nets it was noted under.
+    function tracksNear(local) {
+      const g = st.maxW + 1e-5, byBox = new Map();
+      for (const [n, l] of local) for (const b of l.boxes) { let ns = byBox.get(b); if (!ns) byBox.set(b, ns = new Set()); ns.add(n); }
+      for (const [b0, ns] of byBox) {
         const b = [b0[0] - g, b0[1] - g, b0[2] + g, b0[3] + g];
         near(b, id => {
           const i = st.items.get(id)?.item;
-          if (!isTrack(i) || (i.net || "") !== n) return;
+          if (!isTrack(i) || !ns.has(i.net || "")) return;
           const p = i.points, a = p[0], z = p.at(-1);
-          if (a[0] >= b[0] && a[0] <= b[2] && a[1] >= b[1] && a[1] <= b[3] || z[0] >= b[0] && z[0] <= b[2] && z[1] >= b[1] && z[1] <= b[3]) out.add(id);
+          if (a[0] >= b[0] && a[0] <= b[2] && a[1] >= b[1] && a[1] <= b[3] || z[0] >= b[0] && z[0] <= b[2] && z[1] >= b[1] && z[1] <= b[3]) local.get(i.net || "").tracks.add(id);
         });
       }
     }
@@ -390,7 +406,9 @@ globalThis.WaffleDRCFixes = (() => {
           for (const id of st.members.get(n) || []) if (isTrack(st.items.get(id)?.item)) tracks.add(id);
           recheck(doc, defs, n, tracks, label);
         }
-        for (const [n, l] of local) { if (whole.has(n)) continue; tracksNear(n, l.boxes, l.tracks); recheck(doc, defs, n, l.tracks, label); }
+        for (const n of whole) local.delete(n);
+        tracksNear(local);
+        for (const [n, l] of local) recheck(doc, defs, n, l.tracks, label);
         if (parts.size) {
           const court = courter(doc);
           for (const id of parts) checkPart(doc, defs, id, S.items.get(id), court);
