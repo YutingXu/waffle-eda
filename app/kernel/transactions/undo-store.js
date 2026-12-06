@@ -109,34 +109,78 @@ globalThis.WaffleUndoStore = (() => {
   const fromShallow = v => { const o = {}; for (let i = 0; i < v.sh.length; i += 2) setField(o, v.sh[i], v.sh[i + 1]); return o; };
   const held = v => v && v.sh ? 64 + v.data : size(v);
   // The coppers a record holds (its before and after values, or the elements it removes and inserts).
-  const recordCoppers = new WeakMap();
+  const recordCoppers = new WeakMap(), NO_COPPER = Object.freeze([]);
   function coppersOf(r) {
     let l = recordCoppers.get(r);
     if (l) return l;
     l = [];
     if (r.t === "e") { const {before, after} = valuesOf(r); for (const v of [before, after]) { const c = copperIn(v); if (c) l.push(c); } }
     else if (r.t === "s") for (const ops of [r.removed, r.inserted]) for (const op of ops) { const c = copperIn(op[2]); if (c) l.push(c); }
+    if (!l.length) l = NO_COPPER;
     recordCoppers.set(r, l);
     return l;
   }
+  // Adds (d = 1) or takes out (d = -1) the runs of a record's coppers in an account {refs, bytes}: each
+  // run counted while any record in the account holds it.
+  function countCopper(a, r, d, E) {
+    for (const c of coppersOf(r)) E.copperRunSizes(c, (run, n) => {
+      const k = (a.refs.get(run) || 0) + d;
+      if (k > 0) a.refs.set(run, k); else a.refs.delete(run);
+      if (d > 0 && k === 1) a.bytes += n; else if (d < 0 && k === 0) a.bytes -= n;
+    });
+  }
+  // The log's account, kept as records come and go: an edit adds its own records (counted here, on the
+  // next read), and records cut from the log's end (undo) or dropped from its start (trim) are taken out
+  // where they leave. It is counted afresh only for a new log or one extended at its start (lift).
+  //   to: the absolute position up to which the log's records are counted
+  let logCopper = null;
+  function logHeld(E) {
+    let a = logCopper;
+    if (!a || a.log !== log) a = logCopper = {log, to: base, refs: new Map(), bytes: 0};
+    for (let i = Math.max(0, a.to - base); i < log.length; i++) countCopper(a, log[i], 1, E);
+    a.to = base + log.length;
+    return a;
+  }
+  // Records leaving the log from absolute position `from` on (its end when cut, its start when dropped):
+  // out of its account if they were counted.
+  function logReleases(from, recs, cut) {
+    const a = logCopper, E = P();
+    if (!a || a.log !== log) return;
+    if (!E?.copperRunSizes) { logCopper = null; return; }
+    for (let i = 0; i < recs.length && from + i < a.to; i++) countCopper(a, recs[i], -1, E);
+    if (cut) a.to = Math.min(a.to, from);
+  }
   // The copper the retained records hold: {bytes, drop(recs)}, bytes the size of the distinct runs of
-  // every record of the log, the Redo states and the alternate branches; drop(recs) takes records that
-  // are no longer retained out (each run counted while any record left holds it).
+  // every record of the log, the Redo states and the alternate branches; drop(recs) takes records of the
+  // Redo states or branches that are no longer retained out (the log's own leave through logReleases).
+  // The log's part is kept (logHeld); the Redo states and branches, usually none, are counted here.
   function copperHeld() {
-    const E = P(), refs = new Map();
-    let bytes = 0;
+    const E = P();
+    if (!E?.copperRunSizes) return {bytes: 0, drop() {}};
+    const kept = logHeld(E), more = new Map();   // run -> [count, size] for the Redo states and branches
     const each = (recs, d) => {
-      if (!E?.copperRunSizes) return;
       for (const r of recs || []) for (const c of coppersOf(r)) E.copperRunSizes(c, (run, n) => {
-        const k = (refs.get(run) || 0) + d;
-        if (k > 0) refs.set(run, k); else refs.delete(run);
-        if (d > 0 && k === 1) bytes += n; else if (d < 0 && k === 0) bytes -= n;
+        const e = more.get(run), k = (e ? e[0] : 0) + d;
+        if (k > 0) more.set(run, [k, n]); else more.delete(run);
       });
     };
-    each(log, 1);
     if (F) for (const f of F) each(f.recs, 1);
     for (const br of branches) each(branchRecs(br), 1);
-    return {get bytes() { return bytes; }, drop: recs => each(recs, -1)};
+    // A run held both by the log and by a Redo state or branch counts once.
+    const bytes = () => {
+      let b = kept.bytes;
+      for (const [run, e] of more) if (!kept.refs.has(run)) b += e[1];
+      return b;
+    };
+    return {get bytes() { return bytes(); }, drop: recs => each(recs, -1)};
+  }
+  // The same bytes counted from every retained record, with nothing kept (a test compares the two).
+  function copperCounted() {
+    const E = P(), a = {refs: new Map(), bytes: 0};
+    if (!E?.copperRunSizes) return 0;
+    const all = [...log, ...(F || []).flatMap(f => f.recs || []), ...branches.flatMap(branchRecs)];
+    for (const r of all) countCopper(a, r, 1, E);
+    return a.bytes;
   }
   const branchRecs = br => [...(br.ancestry || []), ...br.trees.flatMap(t => t.recs || [])];
   const budget = () => Math.max(4, +(G.WafflePref?.get?.("history.undoBudgetMB", 64)) || 64) * 1048576;
@@ -1859,7 +1903,8 @@ globalThis.WaffleUndoStore = (() => {
   }
   // Cut the log back to an absolute position, reverting what follows; returns the records cut.
   function cutTo(pos) {
-    const recs = log.splice(Math.max(0, pos - base));
+    const at = Math.max(0, pos - base), recs = log.splice(at);
+    logReleases(base + at, recs, true);
     // A journal position can be reused after Undo. Move any branch whose shared
     // history was cut onto the remaining prefix, saving its removed ancestry.
     for (const branch of branches) if (branch.anchor > pos) {
@@ -1954,12 +1999,13 @@ globalThis.WaffleUndoStore = (() => {
     while (over() && history.length > 1) { history.shift(); dropBefore(history[0].pos, copper); }
     dropBefore(history.length ? history[0].pos : end(), copper);
   }
-  // copper (optional): a copperHeld() account the dropped records leave.
+  // copper (optional): a copperHeld() account the dropped branches leave (the log's own records leave
+  // its account here).
   function dropBefore(pos, copper) {
     if (!(pos > base)) return;
     const k = Math.min(log.length, pos - base);
     for (let i = 0; i < k; i++) logBytes -= weigh(log[i]);
-    copper?.drop(log.slice(0, k));
+    logReleases(base, log.slice(0, k));
     log.splice(0, k); base += k;
     for (let i = branches.length - 1; i >= 0; i--) if (branches[i].anchor < base) copper?.drop(branchRecs(branches.splice(i, 1)[0]));
   }
@@ -2089,7 +2135,7 @@ globalThis.WaffleUndoStore = (() => {
     for (const r of log) if (r.t === "r") { first = r.before; break; }
     const nodes = old.map(s => build(JSON.parse(s.project), "o", 0, "", null, first));
     const recs = nodes.map((nd, i) => ({t: "r", before: nd, after: nodes[i + 1] || first}));
-    base -= recs.length; log.unshift(...recs); for (const r of recs) logBytes += weigh(r);
+    base -= recs.length; log.unshift(...recs); logCopper = null; for (const r of recs) logBytes += weigh(r);
     let k = 0;
     for (let i = 0; i < history.length; i++) if (history[i].project != null) {
       const s = history[i];
@@ -2396,6 +2442,8 @@ globalThis.WaffleUndoStore = (() => {
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
+    // The copper the retained records hold, in bytes. fresh: counted again from every record (a test compares the two).
+    copperBytes: fresh => fresh ? copperCounted() : copperHeld().bytes,
     // fresh: worked out again from the stored values, with nothing kept from before (a test compares the two).
     hash: fresh => { sync(); if (fresh && root) forget(root); return root ? nodeHash(root) : null; }, prime: () => prime(null),
     // The content hash of a board and what surrounds it, as recorded: the document (its items in

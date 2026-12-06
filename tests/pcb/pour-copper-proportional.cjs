@@ -349,6 +349,51 @@ await test("the Undo budget counts copper held by redo and alternate branches", 
     assert.equal(U.stats().branches, 0, "the alternate branch holding the island is dropped over the budget: " + JSON.stringify(U.stats()));
   } finally { globalThis.WafflePref = pref; U.reset(); }
 });
+// (i2) The copper account the store keeps for its log (an edit adds its own records' runs, an Undo or a
+// trim takes the leaving records' out) equals a count from every retained record, over seeded random
+// edits, Undo, Redo, alternate branches and budget trims, with islands that share runs between records.
+await test("the kept Undo copper account equals a count from every retained record", async () => {
+  if (!engine) return;
+  const pref = globalThis.WafflePref;
+  let budget = 64;
+  globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? budget : d, set() {}, on() {}};
+  try {
+    for (const seed of [3, 17, 29]) {
+      const r = rng(seed), p = A.project("Account"), d = {id: "account-board", kind: "pcb", items: [], outline: [[0, 0], [100, 0], [100, 100], [0, 100]], pcbDrawing: {pours: [], annotations: {}}};
+      p.documents = [d];
+      const ed = editor(p), doc = () => ed.project.documents[0];
+      // A pool of islands, one large enough that a 4 MB budget trims; every record of an island shares its runs.
+      const pool = Array.from({length: 6}, (_, j) => {
+        const n = j === 5 ? 1500 : 20 + j * 30;
+        const rings = Array.from({length: n}, (_, k) => Array.from({length: 250}, (_, m) => { const t = 2 * Math.PI * m / 250; return [k % 40 * 2.4 + 1 + j * .1 + Math.cos(t), Math.floor(k / 40) * 2.4 + 1 + Math.sin(t)]; }));
+        return C.regionLike(null, rings, j % 2 ? "Top" : "Bottom", "N" + j, {polygon: "pool" + j, links: []});
+      });
+      for (let step = 0; step < 120; step++) {
+        const x = r();
+        if (x < .1) budget = budget === 64 ? 4 : 64;
+        if (x < .35) ed.edit(() => { doc().pcbDrawing.pours.push(pick(r, pool)); });
+        else if (x < .5 && doc().pcbDrawing.pours.length) ed.edit(() => { doc().pcbDrawing.pours.splice(Math.floor(r() * doc().pcbDrawing.pours.length), 1); });
+        else if (x < .6 && doc().pcbDrawing.pours.length) ed.edit(() => { const l = doc().pcbDrawing.pours; l[Math.floor(r() * l.length)] = pick(r, pool); });
+        else if (x < .65) ed.edit(() => { doc().items.push({id: fresh("t"), kind: "track", layer: "Top", net: "A", width: .2, points: [[1, 1], [2, 2]]}); }, {doc: doc(), items: []});
+        else if (x < .72) {
+          // A failed edit: recorded, then rolled back to the mark before it.
+          const m = U.mark(ed.project);
+          doc().pcbDrawing.pours.push(pick(r, pool)); U.touch(ed.project); U.sync(ed.project);
+          if (r() < .5) U.copperBytes();   // the failed edit's records counted before they go
+          U.rollback(m);
+          // A change made after it and recorded before anything reads the account.
+          if (r() < .5) { ed.derive(() => { doc().pcbDrawing.pours.push(pick(r, pool)); }); U.sync(ed.project); }
+        }
+        else if (x < .86) ed.go(-1 - Math.floor(r() * 3));
+        else ed.go(1 + Math.floor(r() * 2));
+        U.sync(ed.project);
+        // Not read after every step: records an edit added are then still uncounted when an Undo cuts them.
+        if (r() < .4 || step === 119) assert.equal(U.copperBytes(), U.copperBytes(true), "seed " + seed + " step " + step + ": the kept account equals a fresh count " + JSON.stringify(U.stats()));
+      }
+      assert.ok(U.copperBytes(true) > 0, "the sequence leaves copper held");
+    }
+  } finally { globalThis.WafflePref = pref; U.reset(); }
+});
 // (j) A region the editor holds as text (opened from a file) is the source of the runs the live worker
 // names without sending (runLookup). Rebuilding a version that moved one hole reads each reused run
 // from the text alone: the work grows with the region, not with the region times its runs. Two sizes,
