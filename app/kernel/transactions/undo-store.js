@@ -1102,9 +1102,12 @@ globalThis.WaffleUndoStore = (() => {
     for (const [k, v] of n.kids) if (!kids.has(k)) kids.set(k, v);
     n.kids = kids; unkey(n);
   }
-  // Element positions: a scan for a few lookups, a map once a list is looked up repeatedly.
+  // Element positions: a scan for a few lookups, a map once a list is looked up repeatedly. A long list of
+  // objects is looked up in the places the shadow keeps for it (place()), not scanned: an undo of one edit
+  // then costs that edit. (An element the places do not find is looked for by a scan.)
   let index = new Map();
   function indexOf(n, ref) {
+    if (n.t === "a" && n.refs.length >= 512 && isObj(ref)) { const i = place(n, ref); return i >= 0 ? i : n.refs.indexOf(ref); }
     let m = index.get(n);
     if (!(m instanceof Map)) {
       const c = (m || 0) + 1;
@@ -1537,7 +1540,7 @@ globalThis.WaffleUndoStore = (() => {
       if (ordered) {
         for (const id of delta.change.ids) if (entry.byId.has(id)) updateProjection(entry, id, delta.change.items.get(id));
         for (const item of delta.append) updateProjection(entry, item.id, item);
-      } else {
+      } else if (!entry || !placedItemChanges(entry, doc)) {
         entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null, named: new Map(), labels: new Map(), defs: new Map(), uses: new Map()};
         for (const item of doc.items) updateProjection(entry, item.id, item);
         itemProjections.set(doc, entry);
@@ -1546,6 +1549,40 @@ globalThis.WaffleUndoStore = (() => {
     entry.version = version; entry.source = doc.items;
     entry.components ??= [...entry.parts.values()];
     return entry;
+  }
+  // Objects put back in the middle of the list or moved in it (an undone delete, a reorder): the projection
+  // takes each changed object where it is. The list's order is kept among the parts (components) and among
+  // the objects that bear one label (named), where it breaks a tie: those the change reached are put in it
+  // again by their places in the shadow. Anything the shadow cannot place is read with the whole list (false).
+  function placedItemChanges(entry, doc) {
+    if (editing) return false;
+    const change = recordedChanges(doc, entry.version.seq);
+    if (!change.ids) return false;
+    for (const id of change.ids) updateProjection(entry, id, change.items.get(id));
+    let parts = false, n;
+    const node = () => { if (n === undefined) { const docs = root?.kids.get("documents"), k = docs?.t === "l" ? docs.refs.indexOf(doc) : -1; n = k >= 0 ? docs.vals[k]?.kids?.get("items") : null; if (n?.t !== "a") n = null; } return n; };
+    // Objects in the list's order, or null.
+    const inOrder = list => {
+      if (!node()) return null;
+      const placed = [];
+      for (const item of list) { const i = place(n, item); if (i < 0 || doc.items[i] !== item) return null; placed.push([i, item]); }
+      return placed.sort((a, b) => a[0] - b[0]).map(x => x[1]);
+    };
+    for (const item of change.items.values()) {
+      if (item.kind === "part") parts = true;
+      for (const k of entry.labels.get(item.id) || []) {
+        const ids = entry.named.get(k);
+        if (!ids || ids.size < 2) continue;
+        const sorted = inOrder([...ids].map(id => entry.byId.get(id)));
+        if (!sorted) return false;
+        entry.named.set(k, new Set(sorted.map(i => i.id)));
+      }
+    }
+    if (!parts) return true;
+    const sorted = inOrder(entry.parts.values());
+    if (!sorted) return false;
+    entry.parts = new Map(sorted.map(part => [part.id, part])); entry.components = null;
+    return true;
   }
   function updateProjection(entry, id, item) {
     const before = entry.kinds.get(id), after = item?.kind;
