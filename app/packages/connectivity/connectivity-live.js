@@ -688,10 +688,10 @@ globalThis.WaffleConnectivityLive = (() => {
     const holes=globalThis.WaffleBoardShape?.holes?.(doc),cutouts=holes?.length?holes:null;
     const chunk=cutouts?CUTOUT_CHUNK:CHUNK;
     let c=cache.get(doc);
-    if(c&&(c.preparing||c.cutouts!==cutouts))c=null;
+    if(c&&c.cutouts!==cutouts)c=null;
     if(!c){
       if(isView(doc))return null;
-      c={items:new Map(),grid:new Map(),big:new Set(),odd:new Set(),edges:new Set(),cell:0,air:new Map(),stamp:0,byDef:new Map(),cutouts};cache.set(doc,c);
+      c={items:new Map(),grid:new Map(),big:new Set(),odd:new Set(),edges:new Set(),cell:0,air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),cutouts};cache.set(doc,c);
       if(Weak&&doc.id!=null)boards.set(doc.id,new Weak(doc));
     }
     const drop=()=>cache.delete(doc);
@@ -727,13 +727,13 @@ globalThis.WaffleConnectivityLive = (() => {
     if(changed&&c.docItems===doc.items){
       const sides=journal.recordedSides?.(doc,c.seq);
       if(sides?.sides&&sides.seq===delta.seq){
-        const here=[],gone=[];let n=c.itemCount;
+        const here=[],gone=[];let n=c.items.size;
         for(const e of sides.sides){
           if(e.present){here.push(e.item);if(!c.items.has(e.item))n++;}
           else if(c.items.has(e.item)){gone.push(e.item);n--;}
         }
         if(n===doc.items.length){touched=here;went=gone;}
-      }else if(delta.items.size===changed.size&&c.itemCount===doc.items.length){
+      }else if(delta.items.size===changed.size&&c.items.size===doc.items.length){
         const here=[...delta.items.values()];
         if(here.every(i=>c.items.has(i)))touched=here;
       }
@@ -746,10 +746,39 @@ globalThis.WaffleConnectivityLive = (() => {
     // pours, nor to anything else outside the objects, the last pass's reading of them stands.
     const pourVersion=docv?.pours??null;
     const linked=pourVersion!=null&&stands&&c.pourVersion===pourVersion?c.linked:!!doc.pcbDrawing?.pours?.some(r=>r.links?.length>1);
-    // A part's entities depend on its definition too: each definition's copper print gets a small number.
+    // A part's entities depend on its definition too: each definition's copper print gets a small number
+    // (kept with the definition while the library's version stands: a pass that starts again reads it once).
     const B=builder(doc,defs,!!cutouts),defPrints=new Map(),order=[],added=[],removed=[],pairs=[],seen=local?null:new Set();
-    const defPrint=id=>{let v=defPrints.get(id);if(v===undefined){const d=defs.get(id);v=d?printNumber(d):0;if(d){prints.push([id,v]);idOf.set(d,id);}defPrints.set(id,v);}return v;};
-    const idOf=c.idOf||=new WeakMap();
+    const idOf=c.idOf||=new WeakMap(),numbers=c.numbers||=new WeakMap(),libv=docv?.library;
+    const defPrint=id=>{
+      let v=defPrints.get(id);
+      if(v===undefined){
+        const d=defs.get(id),k=d&&numbers.get(d);
+        v=!d?0:k&&libv!=null&&k[0]===libv?k[1]:printNumber(d);
+        if(d){prints.push([id,v]);idOf.set(d,id);if(libv!=null)numbers.set(d,[libv,v]);}
+        defPrints.set(id,v);
+      }
+      return v;
+    };
+    // A whole pass that starts where another stopped (a first pass that edits keep cutting short) takes
+    // the records it finds as they stand, but for the objects the journal names since c.scanSeq (the
+    // journal's position when the oldest of them was read; null while some may be older than any).
+    const v1=c.scanDocv,unread=!local&&c.scanSeq!=null&&c.scanJournal===journal&&c.scanDefs===defs&&docv&&v1&&docv.floor===v1.floor&&docv.outer===v1.outer&&docv.library===v1.library&&docv.project===v1.project&&docv.parameters===v1.parameters?
+      journal.recordedChanges?.(doc,c.scanSeq)?.ids??null:null;
+    const skip=local?changed:unread,startSeq=delta?.seq??null;
+    if(!local&&!unread){c.scanSeq=c.items.size||startSeq==null?null:startSeq;c.scanJournal=journal;c.scanDefs=defs;c.scanDocv=docv;}
+    // (a record that goes: its features leave the graph, at once and whole)
+    const lose=(i,r)=>{
+      if(r.defId!==undefined)c.byDef.get(r.defId)?.delete(i);
+      // (a feature not placed yet is in neither the grid nor the graph)
+      for(const f of r.feats){if(f.placed){unlink(c,f);unplace(c,f);}c.odd.delete(f);f.placed=false;}
+      c.pend.delete(r);
+      if(c.items.get(i)===r)c.items.delete(i);
+    };
+    const take=(i,r)=>{
+      c.items.set(i,r);c.pend.add(r);
+      if(r.defId!==undefined){let l=c.byDef.get(r.defId);if(!l)c.byDef.set(r.defId,l=new Set());l.add(i);}
+    };
     let scanned=0;
     for(const i of local?touched:doc.items){
       if(scanned&&scanned%chunk===0){yield;if(!current())return;}
@@ -758,21 +787,25 @@ globalThis.WaffleConnectivityLive = (() => {
       seen?.add(i);
       const def=i?.kind==="part"?defPrint(i.def):0;
       let r=c.items.get(i);
-      if(r&&r.def===def&&r.defId===i.def&&changed&&!changed.has(i.id)&&!libraryParts?.has(i)){order.push(r);continue;}
+      if(r&&r.def===def&&r.defId===i.def&&skip&&!skip.has(i.id)&&!libraryParts?.has(i)){order.push(r);continue;}
       const print=printOf(i);
       if(!r||r.print!==print||r.def!==def||r.defId!==i.def){
         const old=r;
-        if(old)removed.push([i,old]);
         B.entities=[];B.features=[];B.excluded=0;B.unassigned=0;B.item(i);
         r={print,def,defId:i?.kind==="part"?i.def:undefined,ents:B.entities,feats:B.features,excluded:B.excluded,unassigned:B.unassigned};
         // (fs: an entity's own features, for the walk over its contacts)
         r.feats.forEach((f,k)=>{f.ord=k;(f.e.fs||=[]).push(f);});
-        added.push([i,r]);
-        if(old)pairs.push([old,r]);
+        // A whole pass changes the graph as it reads; one that is cut short keeps what it read.
+        if(local){if(old)removed.push([i,old]);added.push([i,r]);if(old)pairs.push([old,r]);}
+        else{if(old)lose(i,old);take(i,r);added.push([i,r]);}
       }
       if(!local)order.push(r);
     }
-    if(seen)for(const [i,r] of c.items)if(!seen.has(i))removed.push([i,r]);
+    if(seen){
+      for(const [i,r] of c.items)if(!seen.has(i))removed.push([i,r]);
+      for(const [i,r] of removed)lose(i,r);
+      c.scanSeq=startSeq;c.scanJournal=journal;c.scanDefs=defs;c.scanDocv=docv;
+    }
     if(went)for(const i of went)removed.push([i,c.items.get(i)]);
     // What the last pass kept (kept islands above) serves this one when the journal named the edit,
     // no pour joins copper, and no net tie is or was on the board.
@@ -783,44 +816,36 @@ globalThis.WaffleConnectivityLive = (() => {
     const plan=kept&&inPlace&&pairs.length?replacementPlan(pairs):null;
     const entities=[];let excluded=0,unassigned=0,featureCount=0;
     const gather=r=>{for(const e of r.ents){e.n=entities.length;entities.push(e);}excluded+=r.excluded;unassigned+=r.unassigned;featureCount+=r.feats.length;};
-    // Once contacts start changing, a superseding inspection needs a fresh
-    // graph until all replacements have been linked. Extraction above only
-    // reads the retained graph and can be abandoned without discarding it.
-    c.preparing=true;
-    if(removed.length||added.length||!kept){c.kept=null;c.last=null;}
-    let candidates=0,prepared=false;
-    try{
-      let n=0;
-      for(const [i,r] of removed){
-        if(r.defId!==undefined)c.byDef.get(r.defId)?.delete(i);
-        for(const f of r.feats){
-          unlink(c,f);unplace(c,f);c.odd.delete(f);f.placed=false;
-          if(++n%CHUNK===0){yield;if(!current())return;}
-        }
-        c.items.delete(i);
-      }
-      for(const [i,r] of added){c.items.set(i,r);if(r.defId!==undefined){let l=c.byDef.get(r.defId);if(!l)c.byDef.set(r.defId,l=new Set());l.add(i);}}
-      if(!local){
-        for(let k=0;k<order.length;k++){
-          if(k&&k%CHUNK===0){yield;if(!current())return;}
-          const r=order[k];r.index=k;gather(r);
-        }
-        if(ties?.prepare(doc,defs,entities))return null;
-      }
-      if(!c.cell){
-        let area=0,count=0;
-        for(const [,r] of added)for(const f of r.feats)if(f.box.every(Number.isFinite)){area+=(f.box[2]-f.box[0])*(f.box[3]-f.box[1]);count++;}
-        c.cell=Math.min(50,Math.max(.25,2*Math.sqrt(area/Math.max(1,count))||1));
-      }
-      n=0;
-      for(const [,r] of added)for(const f of r.feats){
+    // The graph changes in steps that leave it whole: a record leaves with all its contacts, and a
+    // record that comes waits in c.pend until each of its features is placed. A pass cut short leaves
+    // the rest to the next, which places what waits before it reads the graph.
+    if(removed.length||added.length||!kept||c.pend.size){c.kept=null;c.last=null;}
+    let candidates=0,n=0;
+    if(local){
+      // (in one go: an object never stands without its record)
+      for(const [i,r] of removed)lose(i,r);
+      for(const [i,r] of added)take(i,r);
+    }
+    if(!c.cell){
+      let area=0,count=0;
+      for(const r of c.pend)for(const f of r.feats)if(f.box.every(Number.isFinite)){area+=(f.box[2]-f.box[0])*(f.box[3]-f.box[1]);count++;}
+      c.cell=Math.min(50,Math.max(.25,2*Math.sqrt(area/Math.max(1,count))||1));
+    }
+    n=0;
+    for(const r of c.pend){
+      for(const f of r.feats){
+        if(f.placed||c.odd.has(f))continue;
         candidates+=connect(c,f,++c.stamp,local?c.items.values():order);
         if(++n%chunk===0){yield;if(!current())return;}
       }
-      prepared=true;
-    }finally{
-      c.preparing=false;
-      if(!prepared&&current())drop();
+      c.pend.delete(r);
+    }
+    if(!local){
+      for(let k=0;k<order.length;k++){
+        if(k&&k%CHUNK===0){yield;if(!current())return;}
+        const r=order[k];r.index=k;gather(r);
+      }
+      if(ties?.prepare(doc,defs,entities))return null;
     }
     // The contact graph is consistent. Assemble exact islands and airwires in
     // cancellable slices before allowing the edit's live pour tiles to start.
@@ -828,7 +853,8 @@ globalThis.WaffleConnectivityLive = (() => {
     if(!current())return;
     function publish(result,keeping=null){
       c.kept=keeping;c.last=keeping?result:null;c.ties=ties;c.linked=linked;c.pourVersion=pourVersion;
-      c.journal=journal;c.seq=delta?.seq;c.outer=outer;c.defs=defs;c.docItems=doc.items;c.itemCount=doc.items.length;c.docv=docv;
+      c.journal=journal;c.seq=delta?.seq;c.outer=outer;c.defs=defs;c.docItems=doc.items;c.docv=docv;
+      c.scanSeq=delta?.seq??null;c.scanJournal=journal;c.scanDefs=defs;c.scanDocv=docv;
       c.printOf||=new Map();for(const [id,v] of prints)c.printOf.set(id,v);
       return result;
     }

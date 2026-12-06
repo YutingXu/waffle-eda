@@ -4,7 +4,8 @@
 // renamed, objects replaced, layers changed, groups, shorts made and cleared, undo and redo), on a
 // small board and on one of thousands of objects. After every step the kept answer must equal the
 // full inspection of a copy of the board, an answer already given must not have changed, and most
-// steps must have been answered from what was kept (one slice).
+// steps must have been answered from what was kept (one slice). Some passes are cut short by the next
+// edit first, at any slice.
 // Run: node tests/checks/connectivity-kept.cjs [--quick]
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
@@ -24,7 +25,7 @@ function run(size, steps, seed, label) {
   const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id)));
   const defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library}, history = [], future = [], spare = [];
   U.reset(); U.mark(project);
-  let uid = 0, last = null, lastBytes = "", kept = 0, passes = 0, shorts = 0, cold = 0;
+  let uid = 0, last = null, lastBytes = "", kept = 0, passes = 0, shorts = 0, cold = 0, cut = 0;
   const kinds = k => d.items.filter(i => i.kind === k), w = size * 2.3, h = size * 1.72;
   const via = (x, y, net) => ({id: "nv" + (++uid), kind: "via", x, y, net, diameter: .6, drill: .3, layer: "Multi"});
   const shift = (t, dx, dy) => { t.points = t.points.map(p => [p[0] + dx, p[1] + dy]); };
@@ -88,14 +89,52 @@ function run(size, steps, seed, label) {
     if (told !== "jump") U.checkpoint(history, future, before, name);
     // Half of the edits that can name their objects do; the others leave the journal to compare.
     if (Array.isArray(told) && r() < .5) U.record(project, {doc: d, items: told}); else U.record(project);
+    // A pass cut short by the next edit (the canvas starts again): what it changed stays consistent.
+    if (r() < .3) { const work = L.stages(d, defs, U); for (let k = Math.floor(r() * (size < 20 ? 6 : 60)); k > 0; k--) if (work.next().done) break; work.return(); cut++; }
     check(name + " (step " + n + ")");
   }
-  console.log("ok - " + label + ": " + d.items.length + " objects, " + passes + " passes equal the full inspection, " + kept + " from the kept islands, " + shorts + " with a short");
+  console.log("ok - " + label + ": " + d.items.length + " objects, " + passes + " passes equal the full inspection, " + kept + " from the kept islands, " + shorts + " with a short, " + cut + " cut short before");
   assert.ok(kept > passes * .5, label + ": most passes are answered from the kept islands (" + kept + " of " + passes + ")");
   assert.ok(shorts > 0 && shorts < passes, label + ": some steps short two nets, most do not");
   U.reset();
 }
+// The first pass of a board of thousands, cut short by an edit again and again (after 1, 2, 3, …
+// slices, up to one less than a pass takes), as edits that arrive faster than it runs cut it: each pass
+// goes on from where the last stopped (the objects it read, the contacts it found), so the pass that
+// finishes tests a few pairs of features where a pass from nothing tests them all, and equals the full
+// inspection.
+function firstPass(size, seed) {
+  const r = rng(seed), {d, defs: catalogue} = makeWaffleBenchmarkBoard(size);
+  const NETS = 9, netAt = y => "N" + (Math.floor(y / 1.72 / 2) % NETS);
+  for (const i of d.items) { const net = netAt(i.y ?? i.points[0][1]); if (i.kind === "part") i.pinNets = {"1": net, "2": net}; else i.net = net; }
+  const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id)));
+  const defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library};
+  U.reset(); U.mark(project);
+  const count = (doc, cache) => { const w = L.stages(doc, defs, U, cache); let n = 0, s = w.next(); while (!s.done) { n++; s = w.next(); } return [n, s.value]; };
+  const [whole, fresh] = count(A.clone(d), new WeakMap()), vias = d.items.filter(i => i.kind === "via");
+  let s = null, last = 0, cuts = 0;
+  for (let cut = 1; cut < whole && !s; cut++) {
+    const work = L.stages(d, defs, U);
+    for (let k = 0; k < cut && !s; k++) { const step = work.next(); last = k + 1; if (step.done) s = step; }
+    if (s) break;
+    work.return(); cuts++;
+    const v = vias[Math.floor(r() * vias.length)]; v.x += (r() - .5) * .02;
+    // (a via that comes stands apart from the board's copper: a short would make the last pass a longer one)
+    if (r() < .3) { const t = {id: "cut" + cut, kind: "via", x: -5 - cut, y: -5, net: "N1", diameter: .6, drill: .3, layer: "Multi"}; d.items.push(t); U.record(project, {doc: d, items: [v, t]}); }
+    else U.record(project, {doc: d, items: [v]});
+  }
+  if (!s) { const work = L.stages(d, defs, U); s = work.next(); last = 1; while (!s.done) { s = work.next(); last++; } }
+  const copy = A.clone(d); copy.id += "-copy";
+  assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, new Map(library.map(x => [x.id, A.clone(x)])))), "the first pass that finishes equals the full inspection");
+  // (stats.candidates: the pairs of features this pass tested for contact)
+  assert.ok(s.value.stats.candidates * 10 < fresh.stats.candidates, "the pass that finishes goes on from the passes cut short: it tested " + s.value.stats.candidates + " pairs, a pass from nothing " + fresh.stats.candidates);
+  assert.ok(cuts >= 3, "the first pass was cut short (" + cuts + " times)");
+  console.log("ok - first pass of " + d.items.length + " objects cut short " + cuts + " times: the last tested " + s.value.stats.candidates + " pairs in " + last + " slices, one from nothing " + fresh.stats.candidates + " in " + whole);
+  U.reset();
+}
+firstPass(64, 5);
+firstPass(120, 6);
 run(12, quick ? 250 : 900, 11, "small board");
 run(12, quick ? 250 : 900, 4242, "small board, another seed");
-run(64, quick ? 60 : 260, 7, "board of thousands");
+run(64, quick ? 150 : 260, 7, "board of thousands");
 console.log("PASS kept islands: every pass equals the full inspection");
