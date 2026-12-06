@@ -123,8 +123,10 @@ try {
   const signature = () => P.polygonSignatures(d,lookup,{project:p});
   const before = signature(), digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
   assert.deepEqual(Object.keys(before),["zone-8",...zones.slice(0,-1).map(z => z.id)],"equal priorities retain authored order");
-  assert.equal(digest(before),"acafde8c295871e54a2d048b15b39b18a0c109a9c049ac39416c45196830cb6b",
+  // Version 4 is read only to verify copper saved with it; it keeps its wire format and order.
+  assert.equal(digest(P.polygonSignatures(d,lookup,{project:p,signatureVersion:4})),"acafde8c295871e54a2d048b15b39b18a0c109a9c049ac39416c45196830cb6b",
     "version 4 signatures retain their saved wire format and order");
+  assert.ok(Object.values(before).every(v => v.startsWith("5:")),"new signatures are version 5");
   assert.deepEqual(signature(),before);
   const drain = iterator => {
     let step = iterator.next();

@@ -5041,8 +5041,11 @@ globalThis.WafflePolygonPour=(()=>{
     const frame={S,ox,oy};
     let arcCount=0;
     for(const isl of solved.islands){
-      const links=[],seen=new Set();
-      for(const k of isl.links){const l=job.links[k];if(!l)continue;let key=linkText.get(l);if(key===undefined)linkText.set(l,key=JSON.stringify(l));if(!seen.has(key)){seen.add(key);links.push(l);}}
+      // An island's links in the order of their text, not of the board's items: the copper is then the
+      // same whatever order the items come in (signatures sum the rows, SIGNATURE_VERSION 5).
+      const links=[],seen=new Set(),keys=[];
+      for(const k of isl.links){const l=job.links[k];if(!l)continue;let key=linkText.get(l);if(key===undefined)linkText.set(l,key=JSON.stringify(l));if(!seen.has(key)){seen.add(key);links.push(l);keys.push(key);}}
+      if(links.length>1){const order=keys.map((_,q)=>q).sort((x,y)=>keys[x]<keys[y]?-1:keys[x]>keys[y]?1:0),was=links.slice();for(let q=0;q<order.length;q++)links[q]=was[order[q]];}
       const rs=[{ring:isl.ring,tags:isl.tags},...isl.holes.map(h=>({ring:h.ring,tags:h.tags}))];
       // An island the area patch left as it was (the same object, areaKeep and areaCanonicalIslands)
       // in the same frame was finished before (areaFinished): its true arcs are the ones found then
@@ -6149,7 +6152,7 @@ globalThis.WafflePolygonPour=(()=>{
     const margin=Math.max(1,(reach.override??s.clearance??reach.gap)*2+reliefReach(s,reach)+s.boardClearance+s.arcApproximation+1);
     return [pb[0]-margin,pb[1]-margin,pb[2]+margin,pb[3]+margin];
   }
-  const SIGNATURE_VERSION=4,regionHashes=new WeakMap();
+  const SIGNATURE_VERSION=5,regionHashes=new WeakMap();
   // Per-item signature cache (object -> its hash words, box and layer), checked against a content
   // print of every geometry field (arrays and objects by content hash), so a hit always equals a
   // fresh hash, also after an in-place change. Undo's new objects simply miss.
@@ -6255,15 +6258,38 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return w;
   }
-  // Fingerprints of board inputs at the precision of a saved project (version 4; packed copper edges keep
-  // their exact doubles). Stamps of another version are stale: pre-release pour history is not kept.
+  // Fingerprints of board inputs at the precision of a saved project (version 5, sums over each pour's
+  // rows: sumBasisSteps; packed copper edges keep their exact doubles). Copper saved with version 4 is
+  // verified once in that version (version4Steps); stamps of any other version are stale.
   // polygonSignatureSteps yields every `chunk` items and after each polygon (live pours run it in
   // idle slices); polygonSignatures drains it, so both give the same signatures.
   function polygonSignatures(doc,defs,options={}){const g=polygonSignatureSteps(doc,defs,options);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* polygonSignatureSteps(doc,defs,options={},chunk=Infinity){
     const basis=yield* polygonBasisSteps(doc,defs,options,chunk);
     options.keepBasis?.(basis);
-    return yield* regionSignatureSteps(basis,options.sourceInputs?null:doc.pcbDrawing?.pours||[],chunk);
+    const out=yield* regionSignatureSteps(basis,options.sourceInputs?null:doc.pcbDrawing?.pours||[],chunk);
+    if(!options.sourceInputs)yield* version4Steps(doc,defs,options,out,chunk);
+    return out;
+  }
+  // ---- Copper saved with version 4 (each pour's rows hashed in their order). The first pass that signs
+  // such a board signs it once more with version 4: a pour whose version 4 signature still holds is
+  // current, and takes the version 5 signature of that same moment, kept against the stored map
+  // (storedSignatures); any other pour of it reads stale. The next refill writes version 5.
+  const fromVersion4=new WeakMap();
+  function storedSignatures(d){
+    if(!d?.pourSignatures)return {};
+    if(d.pourSignatureVersion===SIGNATURE_VERSION)return d.pourSignatures;
+    if(d.pourSignatureVersion===4)return fromVersion4.get(d.pourSignatures)||{};
+    return {};
+  }
+  const readableVersion=d=>!d?.pourSignatures||d.pourSignatureVersion===SIGNATURE_VERSION||d.pourSignatureVersion===4;
+  function* version4Steps(doc,defs,options,now,chunk=Infinity){
+    const d=doc.pcbDrawing;
+    if(options.signatureVersion===4||d?.pourSignatureVersion!==4||!d.pourSignatures||fromVersion4.has(d.pourSignatures))return;
+    const old=yield* polygonSignatureSteps(doc,defs,{...options,signatureVersion:4,area:undefined,keepBasis:undefined,keepItemHashes:undefined},chunk);
+    const out={};
+    for(const [id,sig] of Object.entries(d.pourSignatures))if(old[id]===sig&&now[id]!=null)out[id]=now[id];
+    fromVersion4.set(d.pourSignatures,out);
   }
   // A board mirror's per-item signature entries, by its board (live-pour-worker.js): every pass over
   // that board reads them, whoever asks (the refill, or a rule check reading the copper's state). A
@@ -6365,7 +6391,9 @@ globalThis.WafflePolygonPour=(()=>{
   function* polygonBasisSteps(doc,defs,options={},chunk=Infinity){
     const list=polygons(doc),basis=[];if(!list.length)return basis;
     options=heldRules(doc,options);
-    const version=SIGNATURE_VERSION,projectPrecision=true;
+    // version 5 sums each pour's rows (SIGNATURE_VERSION); version 4, the hash of its rows in order,
+    // is read only to verify copper saved with it (options.signatureVersion 4, nothing kept).
+    const version=options.signatureVersion===4?4:SIGNATURE_VERSION,projectPrecision=true;
     // Source artwork verification and publication can share their per-item inputs.
     const reuse=options.itemHashes&&options.itemHashes.source===doc.items&&options.itemHashes.length===doc.items.length?options.itemHashes:null;
     const mirrored=options.mirrorSignatures??mirrorBoards.get(doc)??null;
@@ -6386,7 +6414,14 @@ globalThis.WafflePolygonPour=(()=>{
       if((k>=0)!==(row.kind!=="netlabel"&&!(row.kind==="polygon"&&!row.cutout))){held=null;break;}
       if(k>=0){marked.push(k);rowsNow.push(row);}
     }
-    if(held)for(let q=0;q<marked.length;q++)held.items[marked[q]]=rowsNow[q];
+    // What the changed rows were in the table (version 5 takes them out of the sums it keeps): the row,
+    // its box, its two words and its layer.
+    const oldRows=held&&version===5?marked.map(k=>held.items[k]):null,oldVals=oldRows?new Float64Array(6*marked.length):null,oldLayers=oldRows?new Array(marked.length):null;
+    if(oldRows)for(let q=0;q<marked.length;q++){const k=marked[q];for(let c=0;c<4;c++)oldVals[6*q+c]=held.boxes[4*k+c];oldVals[6*q+4]=held.words[2*k];oldVals[6*q+5]=held.words[2*k+1];oldLayers[q]=held.layerOf[k];}
+    // gen: a stamp of the table's rows, moved each time a pass writes them (a pass may stop before it
+    // signs; sums kept against an earlier stamp are not taken apart by difference).
+    const genBefore=held?held.gen||0:0;
+    if(held){held.gen=genBefore+1;for(let q=0;q<marked.length;q++)held.items[marked[q]]=rowsNow[q];}
     const items=reuse?reuse.items:held?held.items:(doc.items||[]).filter(i=>i.kind!=="netlabel"&&!(i.kind==="polygon"&&!i.cutout));
     // The words of each footprint: read in this pass, but for the ones the editor's kept signing
     // hands over (keptSigning: footprints of the project's own library, whose every change the
@@ -6447,7 +6482,7 @@ globalThis.WafflePolygonPour=(()=>{
       // at: each row's place in the table by its place in doc.items (-1: not a row of the table).
       const at=new Int32Array(doc.items.length).fill(-1);
       for(let k=0,j=0;k<items.length;k++){while(doc.items[j]!==items[k])j++;at[j]=k;}
-      mine.basis.set(SIGNED_ROWS,{order:mine.order,count:doc.items.length,items,boxes,words,layerOf,pages,pageSize,at,changedAt:new Uint8Array(items.length),marks:[]});
+      mine.basis.set(SIGNED_ROWS,{order:mine.order,count:doc.items.length,items,boxes,words,layerOf,pages,pageSize,at,changedAt:new Uint8Array(items.length),marks:[],gen:0});
     }else if(held){held.pages=pages;held.pageSize=pageSize;}
     const rules=pourRules(doc,options);
     const base=fastHasher(projectPrecision);base.value(doc.outline||null);{const ch=globalThis.WaffleBoardShape?.holes?.(doc);if(ch?.length)base.value(ch);}base.value(rules);
@@ -6471,7 +6506,7 @@ globalThis.WafflePolygonPour=(()=>{
     //  - otherwise each nearby row that did not change keeps the connect decisions and the scoped
     //    clearance gaps it gave, and only the changed rows are read through the rules again.
     // Automatic connect styles read the rest of a net, so those polygons are always read in full.
-    const kept=options.area?.basis||null,changedIds=kept&&!unreported&&options.area.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
+    const kept=version===4?null:options.area?.basis||null,changedIds=kept&&!unreported&&options.area.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
     const changedRow=changedIds?.size?row=>changedIds.has(row.id):null,tally=options.area?.stats||null;
     let changedAt=null;
     if(changedRow&&held){
@@ -6492,6 +6527,9 @@ globalThis.WafflePolygonPour=(()=>{
       if(changedAt&&held)for(const k of marked)dirty.push([boxes[4*k],boxes[4*k+1],boxes[4*k+2],boxes[4*k+3]]);
       else if(changedAt)for(let k=0;k<items.length;k++)if(changedAt[k])dirty.push([boxes[4*k],boxes[4*k+1],boxes[4*k+2],boxes[4*k+3]]);
     }
+    /** @type {any} */(basis).version=version;
+    if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,queryClearance,changedFallback,
+      connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
     for(const p of list){
       const s=settings(p),h=fastHasher(projectPrecision),area=signatureArea(s,reach);
       const targets=!!(projectPrecision&&variableConnections(s,connectRules));
@@ -6570,6 +6608,137 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return basis;
   }
+  // ---- Version 5: a pour's signature is its head (version, board inputs, its settings) and three sums
+  // over rows, so a refill pays for the rows that changed, not every row near the pour:
+  //   A  the rows in its signature area on its layer: each row's two content words mixed to 53 bits;
+  //   D  (connect rules or automatic styles) each such pad, via or part's connect decisions;
+  //   G  (scoped clearance) the clearance gaps each such row is given.
+  // A sum is the number of its rows and two exact integer sums (each row's 53 bits split at 2^26),
+  // the same whichever order the rows come in (the copper is too: finish orders each island's links).
+  // A board mirror keeps each pour's sums (options.area.basis, by polygon): with its row table kept,
+  // a pass takes the changed rows' old terms out and puts their new ones in; otherwise it sums the
+  // rows again and reads through the rules only the rows whose terms it does not hold (D and G are
+  // kept by row). A pour whose signature area no changed row reaches keeps its words.
+  const SUM_SPLIT=67108864;
+  function rowTerm(w0,w1){
+    let a=Math.imul(w0^0x9e3779b9,0x85ebca6b);a^=a>>>13;a=Math.imul(a^w1,0xc2b2ae35);a^=a>>>16;
+    let b=Math.imul(w1^0x7f4a7c15,0xcc9e2d51);b=b<<15|b>>>17;b=Math.imul(b^w0,0x1b873593);b^=b>>>15;b=Math.imul(b^a,0x85ebca6b);b^=b>>>13;
+    return (a>>>0)*2097152+((b>>>0)>>>11);
+  }
+  // The term of the words h.record gave for one row's values.
+  function wordsTerm(M){
+    let a=0x811c9dc5^M.length,b=0x9e3779b9;
+    for(let i=0;i<M.length;i++){const x=M[i];a=Math.imul(a^x,16777619);b=Math.imul((b<<5|b>>>27)^x,0x9e3779b1);}
+    return rowTerm(a,b);
+  }
+  const sumOf=()=>({n:0,lo:0,hi:0});
+  function sumAdd(S,x,sign){const lo=x%SUM_SPLIT;S.n+=sign;S.lo+=sign*lo;S.hi+=sign*((x-lo)/SUM_SPLIT);}
+  function sumMix(h,tag,S){h.mix(tag);h.mix(S.n|0);h.mix(S.lo>>>0);h.mix(Math.floor(S.lo/4294967296)|0);h.mix(S.hi>>>0);h.mix(Math.floor(S.hi/4294967296)|0);}
+  // Terms of rows by their values: compute(rows, emit) emits (row, value) for some of `rows`; each row's
+  // values, in the order emitted, give its term (rows that emit nothing have none).
+  function* rowTerms(h,rows,compute){
+    const words=new Map();
+    if(rows.length)yield* compute(rows,(row,value)=>{let w=words.get(row);if(!w)words.set(row,w=[]);h.record(value,w);});
+    const out=new Map();for(const [row,w] of words)out.set(row,wordsTerm(w));
+    return out;
+  }
+  // A kept map of row terms brought to `rows`: rows it holds and `dirty` does not name keep their term,
+  // the others are read (compute). Returns {terms, S}.
+  function* keptTerms(h,rows,dirty,old,compute){
+    const terms=new Map(),S=sumOf(),need=[];
+    for(const row of rows){const x=old&&!(dirty&&dirty(row))?old.get(row):undefined;if(x===undefined)need.push(row);else{terms.set(row,x);sumAdd(S,x,1);}}
+    if(need.length)for(const [row,x] of yield* rowTerms(h,need,compute)){terms.set(row,x);sumAdd(S,x,1);}
+    return {terms,S};
+  }
+  function* sumBasisSteps(c){
+    const {doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,queryClearance,changedFallback,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table}=c;
+    let connect=c.connect;
+    const inArea=(x0,y0,x1,y1,area)=>!(x0>area[2]||x1<area[0]||y0>area[3]||y1<area[1]);
+    const targetKind=row=>row.kind==="part"||row.kind==="pad"||row.kind==="via";
+    for(const p of list){
+      const s=settings(p),area=signatureArea(s,reach);
+      const targets=!!variableConnections(s,connectRules),nearby=!!(queryClearance&&s.clearance==null);
+      const h=fastHasher(true);
+      h.mix(5);h.mix(common[0]);h.mix(common[1]);
+      if(changedFallback&&s.clearance==null&&!finite(options.clearance)&&!options.clearanceFor)h.value("native clearance fallback");
+      const {id,...rest}=s;h.value(rest);
+      const head=h.words(),auto=autoConnections(s);
+      const rec=kept&&!auto?kept.get(p.id):null,same=!!rec&&rec.v===5&&rec.h0===head[0]&&rec.h1===head[1]&&!!changedIds&&!changedIds.has(p.id);
+      let regionGap;
+      if(nearby){connect||=connectContext(doc,defs,options);regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});}
+      // No changed row reaches the pour: its words stand.
+      if(same&&dirty&&dirty.every(b=>missesSignatureArea(b,0,area))){
+        // (its sums hold for the table as this pass left it: no row of its area changed)
+        rec.table=table;rec.gen=table?table.gen:0;
+        basis.push({p,net:s.net,area,words:rec.words,regionGap});
+        if(tally)tally.stood++;
+        if(chunk!==Infinity)yield;
+        continue;
+      }
+      const decide=connect=>function*(rows,emit){connectTargets(doc,defs,s,o=>{
+        const d=connect.decide(o);emit(o.parent||o.pad,d.key);emit(o.parent||o.pad,d.style);
+        if(d.style==="relief")emit(o.parent||o.pad,[d.spokeWidth,d.entries,d.angle,d.airGap]);
+      },rows);};
+      const gapsOf=function*(rows,emit){let row=null;yield* prepareSteps(doc,defs,p,{...options,connect,items:rows,noGlobals:true,arcs:false,
+        slices:chunk!==Infinity,stats:{},traceClearance:gap=>emit(row,gap),traceItem:i=>{row=i;}});};
+      if(targets||nearby)connect||=connectContext(doc,defs,options);
+      let A,D=null,G=null,Dt=null,Gt=null,R=null;
+      if(same&&held&&oldRows&&rec.table===held&&rec.gen===genBefore){
+        // The kept table: the changed rows' old terms out, their new terms in. The new terms are read
+        // first; the kept sums are then written in one step (a pass stopped while reading writes none).
+        const dNew=[],gNew=[];
+        for(let q=0;q<marked.length;q++){
+          const k=marked[q];
+          if(!missesSignatureArea(boxes,4*k,area)&&(!layerOf[k]||layerOf[k]===p.layer)){
+            if(targets&&rec.Dt&&targetKind(items[k]))dNew.push(items[k]);
+            if(nearby&&rec.Gt)gNew.push(items[k]);
+          }
+        }
+        const dTerms=dNew.length?yield* rowTerms(h,dNew,decide(connect)):null,gTerms=gNew.length?yield* rowTerms(h,gNew,gapsOf):null;
+        R=rec;A=R.A;D=targets?R.D:null;G=nearby?R.G:null;Dt=targets?R.Dt:null;Gt=nearby?R.Gt:null;
+        for(let q=0;q<marked.length;q++){
+          const k=marked[q],o=6*q,was=oldRows[q];
+          if(inArea(oldVals[o],oldVals[o+1],oldVals[o+2],oldVals[o+3],area)&&(!oldLayers[q]||oldLayers[q]===p.layer)){
+            sumAdd(A,rowTerm(oldVals[o+4],oldVals[o+5]),-1);
+            if(Dt){const x=Dt.get(was);if(x!==undefined){sumAdd(D,x,-1);Dt.delete(was);}}
+            if(Gt){const x=Gt.get(was);if(x!==undefined){sumAdd(G,x,-1);Gt.delete(was);}}
+          }
+          if(!missesSignatureArea(boxes,4*k,area)&&(!layerOf[k]||layerOf[k]===p.layer))sumAdd(A,rowTerm(words[2*k],words[2*k+1]),1);
+        }
+        if(dTerms)for(const [row,x] of dTerms){const y=Dt.get(row);if(y!==undefined)sumAdd(D,y,-1);Dt.set(row,x);sumAdd(D,x,1);}
+        if(gTerms)for(const [row,x] of gTerms){const y=Gt.get(row);if(y!==undefined)sumAdd(G,y,-1);Gt.set(row,x);sumAdd(G,x,1);}
+        if(tally)tally.summed=(tally.summed||0)+1;
+      }else{
+        // Every row of the area again; what the rules gave a row that did not change is kept.
+        A=sumOf();const T=[],N=[];
+        for(let start=0,page=0;start<items.length;start+=pageSize,page+=4){
+          if(pages&&missesSignatureArea(pages,page,area))continue;
+          const end=Math.min(start+pageSize,items.length);
+          for(let k=start;k<end;k++){
+            if(missesSignatureArea(boxes,4*k,area)||(layerOf[k]&&layerOf[k]!==p.layer))continue;
+            sumAdd(A,rowTerm(words[2*k],words[2*k+1]),1);
+            if(targets&&targetKind(items[k]))T.push(items[k]);
+            if(nearby)N.push(items[k]);
+          }
+          if(chunk!==Infinity&&start%chunk<pageSize)yield;
+        }
+        const reuse=rec&&rec.v===5&&rec.h0===head[0]&&rec.h1===head[1]&&!(changedIds&&changedIds.has(p.id))?rec:null;
+        if(targets){const r=yield* keptTerms(h,T,changedRow,reuse?.Dt,decide(connect));Dt=r.terms;D=r.S;}
+        if(nearby){const r=yield* keptTerms(h,N,changedRow,reuse?.Gt,gapsOf);Gt=r.terms;G=r.S;}
+        if(tally)tally.signed++;
+      }
+      const f=fastHasher(true,head);
+      sumMix(f,0x41,A);
+      if(D)sumMix(f,0x44,D);
+      if(G){f.value("scoped-clearance");sumMix(f,0x47,G);}
+      const signed=f.words();
+      if(R){R.words=signed;R.gen=table?table.gen:0;}
+      else if(kept&&!auto)kept.set(p.id,{v:5,h0:head[0],h1:head[1],A,D,G,Dt,Gt,words:signed,table,gen:table?table.gen:0});
+      basis.push({p,net:s.net,area,words:signed,regionGap});
+      if(chunk!==Infinity)yield;
+    }
+    return basis;
+  }
   function* regionSignatureSteps(basis,regions,chunk=Infinity){
     const byPolygon=new Map(),earlier=new Map(),out={};
     if(regions)for(const r of regions)if(r.polygon!=null){let rows=byPolygon.get(r.polygon);if(!rows)byPolygon.set(r.polygon,rows=[]);rows.push(r);}
@@ -6586,7 +6755,7 @@ globalThis.WafflePolygonPour=(()=>{
           const w=regionWords(r,area,areaKey);h.mix(w[0]);h.mix(w[1]);
         }
       }
-      out[p.id]=SIGNATURE_VERSION+":"+h.hex();
+      out[p.id]=(basis.version||SIGNATURE_VERSION)+":"+h.hex();
       if(!regions||byPolygon.has(p.id)){
         if(layer)layer.push(p);else earlier.set(p.layer,[p]);
       }
@@ -7533,10 +7702,11 @@ globalThis.WafflePolygonPour=(()=>{
   function* currentSteps(doc,defs,options,keepBasis){
     const d=doc?.pcbDrawing;
     if(!d||d.sourceFill||!(d.pours||[]).every(r=>r.polygon!=null))return false;
-    if(d.pourSignatures&&d.pourSignatureVersion!==SIGNATURE_VERSION)return false;
+    if(!readableVersion(d))return false;
     const basis=yield* polygonBasisSteps(doc,defs,options,SLICE_CHUNK);
     keepBasis?.(basis);
     const sigs=yield* regionSignatureSteps(basis,d.pours||[],SLICE_CHUNK);
+    yield* version4Steps(doc,defs,options,sigs,SLICE_CHUNK);
     return !staleFromSignatures(doc,sigs).length;
   }
   // Verify stored artwork and fingerprint physical inputs while the worker
@@ -7793,7 +7963,7 @@ globalThis.WafflePolygonPour=(()=>{
     // An evaluated pour can have zero islands. Keep its signature through save and undo so a
     // subsequent edit can bring the copper back. A never-poured or shelved polygon has no signature.
     result.signatures=plan?plan.signatures:polygonSignatures(doc,defs,publication.itemHashes?{...options,itemHashes:publication.itemHashes}:options);
-    const old=drawing.pourSignatureVersion===SIGNATURE_VERSION?drawing.pourSignatures||{}:{},next={};
+    const old=storedSignatures(drawing),next={};
     for(const [id,signature] of Object.entries(result.signatures)){
       const value=repoured.has(id)?signature:old[id];
       if(value!=null)next[id]=value;
@@ -7899,7 +8069,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   function storedInputs(doc, now) {
     const drawing = doc.pcbDrawing;
-    const stored = drawing?.pourSignatureVersion === SIGNATURE_VERSION ? drawing.pourSignatures || {} : {};
+    const stored = storedSignatures(drawing);
     const candidates = (doc.items || []).filter(p => p.kind === "polygon" && typeof p.copperBasis?.contours === "string" &&
       p.copperBasis.inputs === now[p.id]);
     if (!candidates.length) return stored;
@@ -7926,7 +8096,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   function staleFromSignatures(doc,now){
     const d=doc.pcbDrawing,stored=storedInputs(doc,now);
-    if(d?.pourSignatures&&d.pourSignatureVersion!==SIGNATURE_VERSION)return Object.keys(now);
+    if(!readableVersion(d))return Object.keys(now);
     const owners=globalThis.WafflePourMarker.read(d),unverified=owners?.length?new Set(owners):null;
     return Object.keys(now).filter(id=>stored[id]!==now[id]||unverified?.has(id));
   }
@@ -8402,7 +8572,7 @@ globalThis.WafflePolygonPour=(()=>{
       return true;
     }
     // Stored islands of polygons that have no signature yet (the importer gives them links:[]).
-    const signed=d.pourSignatureVersion===SIGNATURE_VERSION?d.pourSignatures||{}:{};
+    const signed=storedSignatures(d);
     const regions=(d.pours||[]).filter(r=>r.polygon!=null&&signed[r.polygon]==null),ids=new Set(regions.map(r=>r.polygon));
     for(const i of doc.items)if(i.sourcePour!=null&&signed[i.sourcePour]==null)ids.add(i.sourcePour);
     if(regions.length)try{linkStored(doc,defs,regions);}catch(e){
@@ -8413,7 +8583,7 @@ globalThis.WafflePolygonPour=(()=>{
     delete d.sourceHatchSignature;
     if(d.pours?.length&&needsScopeTrace(pourRules(doc,options)))doc.sourcePourSignature=publication?.sig||WafflePCBPours.signature(doc,defs,copperProject(doc,options),false,options.rules);
     if(!ids.size)return false;
-    const sigs=polygonSignatures(doc,defs,options),old=d.pourSignatureVersion===SIGNATURE_VERSION?d.pourSignatures||{}:{},next={...old};
+    const sigs=polygonSignatures(doc,defs,options),old=storedSignatures(d),next={...old};
     for(const id of ids)if(sigs[id]!=null)next[id]=sigs[id];
     d.pourSignatures=next;d.pourSignatureVersion=SIGNATURE_VERSION;
     return true;
@@ -8641,6 +8811,7 @@ globalThis.WafflePolygonPour=(()=>{
     const eligible=id=>evaluated.has(id)||!keep.has(id);
     const basis=yield* pauses(polygonBasisSteps(doc,defs,options,SLICE_CHUNK));
     let sigs=yield* pauses(regionSignatureSteps(basis,drawing?.pours||[],SLICE_CHUNK));
+    yield* pauses(version4Steps(doc,defs,options,sigs,SLICE_CHUNK));
     let all=staleFromSignatures(doc,sigs);
     const ids=runnableStale(doc,defs,options,all,sigs,failed,eligible);
     if(!ids.length)return {ids,all,next:[]};
@@ -8755,7 +8926,7 @@ globalThis.WafflePolygonPour=(()=>{
         (cached.runnable||!Object.keys(failed).length))return cached.ids;
     const d=doc.pcbDrawing,options={project:H?.project?.()};
     let all,sigs,basis;
-    if(!d?.sourceFill&&(d?.pourSignatureVersion===SIGNATURE_VERSION||!d?.pourSignatures)){
+    if(!d?.sourceFill&&readableVersion(d)){
       // What stale() computes, in steps.
       sigs=yield* polygonSignatureSteps(doc,defs,{...options,keepBasis:b=>{basis=b;}},chunk);
       all=staleFromSignatures(doc,sigs);

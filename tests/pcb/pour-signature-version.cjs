@@ -1,0 +1,109 @@
+"use strict";
+// Pour signatures are version 5 (polygon-pour.js sumBasisSteps): each pour's head and sums over the
+// rows near it, the same whatever order the board's items come in. Copper saved with version 4 (each
+// pour's rows hashed in their order) is read as it was: a pour whose version 4 signature still holds
+// is current, and takes the version 5 signature of that moment (polygon-pour.js version4Steps), so
+// opening an old board refills nothing; an edit afterwards stales the pours it reaches; a refill
+// writes version 5.
+//   order      shuffling the items changes no signature and no stored byte of a full repour
+//   version 4  a board saved with version 4 opens current; an edit stales its pour; a refill
+//              writes version 5; a pour whose saved signature no longer holds reads stale
+const assert = require("node:assert/strict");
+for (const name of ["model", "spatial", "pcb-appearance", "pcb-pours", "rules", "board-shape", "polygon-pour"])
+  require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+const P = WafflePolygonPour;
+const box = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+const via = (id, x, y, net) => ({kind: "via", id, layer: "Multi", x, y, net, diameter: .9, drill: .4});
+const clone = value => JSON.parse(JSON.stringify(value));
+let passed = 0;
+const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
+
+function board() {
+  const doc = Waffle.sheet("pcb", "Signatures");
+  doc.outline = box(0, 0, 60, 40);
+  doc.items = [
+    P.make(box(1, 1, 59, 39), {id: "ground", net: "GND", pourIndex: 0, removeDeadCopper: false}),
+    P.make(box(30, 5, 55, 30), {id: "supply", net: "VCC", pourIndex: 1, removeDeadCopper: false}),
+    P.make(box(2, 2, 20, 20), {id: "bottom", net: "GND", layer: "Bottom", pourIndex: 2, removeDeadCopper: false}),
+    {id: "track", kind: "track", layer: "Top", net: "SIG", width: .25, points: [[5, 5], [25, 5], [26, 8]]}
+  ];
+  for (let k = 0; k < 24; k++) doc.items.push(via("via-" + k, 4 + (k % 8) * 6.5, 6 + Math.floor(k / 8) * 9.5, k % 3 ? "SIG" : "GND"));
+  P.apply(doc, null, {reuse: false});
+  return doc;
+}
+
+test("order: shuffled items sign and pour as before", () => {
+  const doc = board(), before = P.polygonSignatures(doc, null), copper = JSON.stringify(doc.pcbDrawing.pours);
+  const pours = doc.items.filter(i => i.kind === "polygon"), rest = doc.items.filter(i => i.kind !== "polygon").reverse();
+  doc.items = [...rest.slice(0, 7), ...pours, ...rest.slice(7)];
+  assert.deepEqual(P.polygonSignatures(doc, null), before, "the same signatures");
+  assert.deepEqual(P.stale(doc, null), [], "nothing reads stale");
+  assert.equal(JSON.stringify(P.repourAll(doc, null, {reuse: false}).regions), copper, "a full repour stores the same bytes");
+});
+
+test("version 4: an old board opens current, an edit stales its pour, a refill writes version 5", () => {
+  const doc = board();
+  // The board as version 4 saved it: its signatures in that version.
+  const v4 = P.polygonSignatures(doc, null, {signatureVersion: 4});
+  assert.ok(Object.values(v4).every(v => v.startsWith("4:")));
+  const saved = clone(doc);
+  saved.pcbDrawing.pourSignatures = v4; saved.pcbDrawing.pourSignatureVersion = 4;
+  // (each pour's copper basis names the signature its copper was made from, in that version too)
+  for (const p of saved.items) if (p.kind === "polygon" && p.copperBasis) p.copperBasis.inputs = v4[p.id];
+  assert.deepEqual(P.stale(saved, null), [], "every pour of the old board is current");
+  // A via near the supply pour moves: that pour and the ground pour under it read stale, the
+  // bottom pour (another layer, a via reaches it too) as well; a far track change reaches only Top.
+  const moved = saved.items.find(i => i.id === "via-7");
+  moved.x += 1.3;
+  const staleNow = P.stale(saved, null);
+  assert.ok(staleNow.includes("supply") && staleNow.includes("ground"), "the edited pours read stale: " + staleNow);
+  moved.x -= 1.3;
+  assert.deepEqual(P.stale(saved, null), [], "and current again when the via is back");
+  // A pour whose saved version 4 signature no longer holds reads stale.
+  const wrong = clone(saved);
+  wrong.pcbDrawing.pourSignatures = {...v4, bottom: "4:0000000000000000"};
+  assert.deepEqual(P.stale(wrong, null), ["bottom"]);
+  // A refill writes version 5, keeping the signatures of the pours it did not refill.
+  moved.x += 1.3;
+  P.apply(saved, null, {reuse: false, only: ["supply"]});
+  assert.equal(saved.pcbDrawing.pourSignatureVersion, 5);
+  assert.ok(Object.values(saved.pcbDrawing.pourSignatures).every(v => v.startsWith("5:")), "every stored signature is version 5");
+  assert.equal(saved.pcbDrawing.pourSignatures.bottom, P.polygonSignatures(saved, null).bottom, "the bottom pour kept its signature, now in version 5");
+  assert.ok(!P.stale(saved, null).includes("supply"), "the refilled pour is current");
+});
+
+// A board mirror (live-pour-worker.js) replaces each row it edits and lists the changed rows with their
+// boxes before and after; it keeps each pour's sums and its table of rows between passes.
+test("mirror: kept sums equal a fresh signing, by difference, also after a pass that stopped", () => {
+  const doc = board(), I = P._internal, mirror = new Map(), stats = {stood: 0, signed: 0};
+  const index = () => new Map(doc.items.map((i, k) => [i.id, k]));
+  let at = index();
+  const area = {basis: new Map(), order: 1, position: id => at.get(id), narrowed: true, changedItems: new Set(), rowBoxes: true, dirtyBoxes: [], stats};
+  const sign = (chunk = Infinity) => P.polygonSignatureSteps(doc, null, {area, mirrorSignatures: mirror}, chunk);
+  const drain = g => { let r = g.next(); while (!r.done) r = g.next(); return r.value; };
+  const fresh = () => P.polygonSignatures(doc, null);
+  assert.deepEqual(drain(sign()), fresh(), "first pass");
+  // One edit: the row replaced in place, listed with its boxes then and now.
+  const edit = (id, dx, dy) => {
+    const k = at.get(id), was = doc.items[k], now = {...was, x: was.x + dx, y: was.y + dy};
+    doc.items[k] = now;
+    area.changedItems = new Set([id]);
+    area.dirtyBoxes = [I.itemBox(was, null), I.itemBox(now, null)];
+  };
+  const moves = [["via-3", .7, .2], ["via-12", -1.1, .4], ["via-3", -.7, -.2], ["via-20", 2.5, 1.5], ["via-12", 1.1, -.4]];
+  moves.forEach(([id, dx, dy], n) => {
+    edit(id, dx, dy);
+    const before = stats.signed;
+    assert.deepEqual(drain(sign()), fresh(), "kept sums after move " + n);
+    if (n) assert.equal(stats.signed, before, "no pour signed whole again after move " + n + ": " + JSON.stringify(stats));
+  });
+  assert.ok(stats.summed > 0, "pours were signed by difference: " + JSON.stringify(stats));
+  // A pass stops right after it wrote the table (the next check takes the same change again).
+  edit("via-5", 1.9, -.6);
+  sign(1).next();
+  assert.deepEqual(drain(sign()), fresh(), "after a pass that stopped");
+  edit("via-5", -1.9, .6);
+  assert.deepEqual(drain(sign()), fresh(), "and the edit after it");
+});
+
+console.log(passed + " pour-signature-version tests passed");
