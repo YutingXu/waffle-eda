@@ -4,7 +4,7 @@
 // edit that clears the insight; the checks join the one check registry as schematic.hint.* / layout.hint.*.
 // Run: node tests/checks/insights-intent.cjs   (or scripts/test-jsc.sh insights-intent)
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "erc", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index", "insights", "insights-sch", "insights-intent", "checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "erc", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index", "undo-store", "insights", "insights-sch", "insights-intent", "checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, I = WaffleInsights, X = WaffleNetIntentIndex;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -39,9 +39,11 @@ function pair(check, bad, goods) {
   goods.forEach((g, i) => { const n = run(g, check); assert.equal(n.length, 0, check + ": false positive #" + i + ": " + n.map(x => x.message).join(" | ")); });
   return found;
 }
-const fix = (D, x) => { x.fix.apply(D.sch, D.p, D.defs); };
+// Applies a fix the way the editor does (insights-ui.js): one undo step recorded from the list the fix
+// fills, checked by the journal's strict verification, then undone and redone (support/declared-edit.cjs).
+const {declared} = require("../support/declared-edit.cjs");
+const fix = (D, x) => { declared(D.p, touched => x.fix.apply(D.sch, D.p, D.defs, touched), {label: x.fix.label}); };
 
-// ---------------------------------------------------------------- pairSwap
 test("pairSwap: USB_DP on J1 pin D− and USB_DM on D+; quiet when wired right, for PCIe at an IC, A/B, numbered pins, one crossed pin", () => {
   const bad = design([{def: "conn", ref: "J1", nets: ["USB_DM", "USB_DP", "VBUS", "GND"]}]);
   const [x] = pair("pairSwap", bad, [

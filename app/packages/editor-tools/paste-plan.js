@@ -98,5 +98,9 @@ globalThis.WafflePastePlan = (() => {
       return (selectable.length?selectable:items).map(i=>i.id);
     }};
   }
-  return Object.freeze({prepare});
+  // What committing a plan changes, for the undo journal: the pasted objects (ids: what commit returned),
+  // definitions new to the library, the STEP blobs that come with them and the rule book (a pasted
+  // calculation's checks).
+  const touched=(doc,ids)=>[{doc,items:ids||[]},{library:true},{fields:["blobs","rules"]}];
+  return Object.freeze({prepare,touched});
 })();

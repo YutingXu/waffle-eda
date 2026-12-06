@@ -626,6 +626,17 @@ globalThis.WaffleGenericParts = (() => {
     }
     return out;
   }
+  // What an edit of one component declares to the undo journal. Call it before the edit, while the
+  // component's gates and board copies can still be found; the function it returns gives the hints
+  // after the edit. narrow: only those parts changed (their value and parameters). Otherwise the
+  // component moved to another definition: wires and labels of the documents that hold it follow
+  // its pins, so each of those documents is named whole, and the library.
+  function touching(project, part) {
+    const docs = new Map();
+    for (const [d, i] of family(project, part)) { if (!docs.has(d)) docs.set(d, []); docs.get(d).push(i); }
+    return narrow => narrow ? [...docs].map(([doc, items]) => ({doc, items}))
+      : [...[...docs.keys()].map(doc => ({doc, items: doc.items})), {library: true}];
+  }
   // Pins of the old definition that would disappear and have something connected.
   function losses(project, part, next) {
     const old = project.library.find(d => d.id === part.def);
@@ -806,7 +817,8 @@ globalThis.WaffleGenericParts = (() => {
     return report;
   }
   // Regenerate a definition from its parameters (discards hand edits); parts keep their pins.
-  function regenerate(project, defId) {
+  // touched (optional): a list that receives what the call changed, as the undo journal's hints.
+  function regenerate(project, defId, touched) {
     const def = project.library.find(d => d.id === defId);
     if (!isGeneric(def)) fail("That definition is not a generic part.");
     newerGuard(def);
@@ -816,7 +828,8 @@ globalThis.WaffleGenericParts = (() => {
     next.generic.digest = digestOf(next);
     const k = project.library.indexOf(def);
     project.library[k] = next;
-    if (L()?.updateParts) L().updateParts(project, next, {oldDef: def});
+    touched?.push({library: true});
+    if (L()?.updateParts) L().updateParts(project, next, {oldDef: def, touched});
     return next;
   }
   // Every generic definition: whether it matches its parameters ("current"), was edited by hand
@@ -986,7 +999,7 @@ globalThis.WaffleGenericParts = (() => {
   const bomKey = (part, def) => isGeneric(def) ? JSON.stringify([part.value, ...fieldsOf(def).map(([k]) => part.parameters?.[k] ?? "")]) : null;
 
   const api = {VERSION, FAMILIES, PACKAGES, ORDER, SERIES, UNIT, parseValue, formatValue, rkm, series, seriesFor, nearest, hint,
-    normalise, make, ensure, prune, isGeneric, customised, digestOf, idOf, place, edit, retarget, losses, family, regenerate, check, detach,
+    normalise, make, ensure, prune, isGeneric, customised, digestOf, idOf, place, edit, retarget, losses, family, touching, regenerate, check, detach,
     candidates, bind, unbind, defaults, fieldsOf, valueText, applyValues, describe, headless, bomKey, registerFamily, canonical, hash, fnv,
     dress, thtLand, silkAround, smd, tht, silk, box, SILK_W};
   return api;

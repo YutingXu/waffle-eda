@@ -161,6 +161,7 @@ globalThis.WaffleWireEdit = (() => {
     }
     return closest;
   }
+  // A plan's apply returns the objects it changed or added.
   function place(doc,mode,p,tolerance,query){
     const no=message=>({changed:false,message});
     if(doc.kind!=="schematic" || !["junction","split-wire"].includes(mode))return no("Choose a schematic wire.");
@@ -179,7 +180,7 @@ globalThis.WaffleWireEdit = (() => {
     const junction=candidates.find(i=>i.kind==="junction" && same([i.x,i.y],at));
     if(mode==="junction"){
       if(junction)return no("A junction already exists here.");
-      return {changed:true,message:"Junction placed",apply(){doc.items.push({id:A.id(),kind:"junction",x:at[0],y:at[1]});}};
+      return {changed:true,message:"Junction placed",apply(){const made={id:A.id(),kind:"junction",x:at[0],y:at[1]};doc.items.push(made);return [made];}};
     }
     if(!target.inside)return no("Choose a point between the wire ends.");
     if(!junction){
@@ -203,6 +204,7 @@ globalThis.WaffleWireEdit = (() => {
       delete other.schSource;delete other.sourceRecord;
       wire.points=left;
       doc.items.splice(doc.items.indexOf(wire)+1,0,other);
+      return [wire,other];
     }};
   }
   return {begin,place,endpointAt};

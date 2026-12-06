@@ -36,6 +36,7 @@
 //                       field of the project but its documents and library (an edit of settings that
 //                       does not say which)
 //   {library: true}     library entries changed
+//   {library: [def, …]} these definitions (objects, or ids) changed in place, were added or removed
 // sync() then visits what the edit declared and nothing else, so recording it costs what it changed
 // and not what the project holds. On the way to the declared parts it still sees, at no cost per
 // object, a list that was replaced or changed length, a container that was replaced, a key that came
@@ -146,7 +147,12 @@ globalThis.WaffleUndoStore = (() => {
     let said = false;
     for (const h of Array.isArray(hint) ? hint : [hint]) {
       if (!h) continue;
-      if (h.library) scope.library = said = true;
+      // {library: true}: the library as a whole; {library: [definition or id, …]}: those definitions,
+      // changed in place, added or removed.
+      if (Array.isArray(h.library)) {
+        if (scope.library !== true) { if (!scope.library) scope.library = new Set(); for (const x of h.library) if (isObj(x) || typeof x === "string") scope.library.add(x); }
+        said = true;
+      } else if (h.library) scope.library = said = true;
       if (h.fields) said = true;
       if (h.fields) {
         const owner = h.doc ?? null;
@@ -633,7 +639,7 @@ globalThis.WaffleUndoStore = (() => {
       if (s && typeof kid === "object" && kid.t === s) {
         let fresh = false;
         if (kid.ref !== x) {
-          if (s === "o") { setKid(n, k, build(x, s, n.depth + 1, childPath(n, k), n.doc, kid), out, kid); continue; }
+          if (s === "o") { gone(n, k, kid, out); setKid(n, k, build(x, s, n.depth + 1, childPath(n, k), n.doc, kid), out, kid); continue; }
           kid.ref = x; kid.moved = fresh = true;   // a new array object: compared element by element below
         }
         if (only) {
@@ -644,6 +650,7 @@ globalThis.WaffleUndoStore = (() => {
         visit(kid, out);
         continue;
       }
+      if (typeof kid === "object") gone(n, k, kid, out);
       if (s) { added += setKid(n, k, build(x, s, s === "o" ? n.depth + 1 : n.depth, childPath(n, k), n.doc, null), out, kid); continue; }
       if (only && x !== null && typeof x === "object" && kid !== undefined && !named(n, k)) continue;
       const j = js(x);
@@ -651,8 +658,15 @@ globalThis.WaffleUndoStore = (() => {
     }
     if (seen + added !== n.kids.size) {
       const live = new Set(Object.keys(o).filter(k => !skip(o[k])));
-      for (const k of [...n.kids.keys()]) if (!live.has(k)) setKid(n, k, undefined, out, n.kids.get(k));
+      for (const k of [...n.kids.keys()]) if (!live.has(k)) { const was = n.kids.get(k); if (typeof was === "object") gone(n, k, was, out); setKid(n, k, undefined, out, was); }
     }
+  }
+  // A container (or list) that leaves its place: undo puts the same object back, so what the edit did
+  // to it before letting it go is recorded first (in the scope the edit declared; all of it when the
+  // edit named the key), and undo then reverts that too.
+  function gone(n, k, kid, out) {
+    if (only && named(n, k)) { const keep = only; only = null; try { visit(kid, out); } finally { only = keep; } }
+    else visit(kid, out);
   }
   // A container key set, replaced or deleted. When a key appears or goes, both key orders are
   // kept (the shadow's order mirrors the live object's) so undo and redo restore it exactly.
@@ -667,6 +681,7 @@ globalThis.WaffleUndoStore = (() => {
   function visitA(n, out) {
     const v = n.ref;
     if (only && n.doc && n.path === "items") return scoped(n, out);
+    if (only && !only.rest && !n.doc && n.path === "library" && only.library instanceof Set) return scoped(n, out, only.library);
     n.moved = false;
     let same = v.length === n.refs.length;
     if (same) for (let i = 0; i < v.length; i++) if (v[i] !== n.refs[i]) { same = false; break; }
@@ -708,8 +723,9 @@ globalThis.WaffleUndoStore = (() => {
   // A declared sync of a document's items: the content of the items the edit names, in list order.
   // The list's structure is compared only when it was replaced, changed length, or does not hold
   // a named item where the shadow has it (an item the edit added, removed or put in place of another).
-  function scoped(n, out) {
-    const s = only.docs.get(n.doc.ref) || NONE, v = n.ref;
+  // named: the elements named (the library's definitions); by default the items the edit names in n's document.
+  function scoped(n, out, named) {
+    const s = named || only.docs.get(n.doc.ref) || NONE, v = n.ref, cells = n.doc ? only.tableCells.get(n.doc.ref) : null;
     let moved = n.moved || v.length !== n.refs.length;
     n.moved = false;
     if (only.rest) {
@@ -727,7 +743,7 @@ globalThis.WaffleUndoStore = (() => {
       if (index >= 0) at.add(index);
     }
     for (const i of [...at].sort((a,b) => a-b)) {
-      const e=R[i],before=V[i],record=captureCell(n,e,before,only.tableCells.get(n.doc.ref)?.get(e.id));
+      const e=R[i],before=V[i],record=cells?captureCell(n,e,before,cells.get(e.id)):null;
       const after=record?valuesOf(record).after:element(n,e,before);
       if(after!==before){
         out.push(record??captureElementEdit(n,e,before,after,tableCellHint(e)));
@@ -784,8 +800,8 @@ globalThis.WaffleUndoStore = (() => {
   // put in the middle, a reorder, an item that left without being named): structure() then compares
   // the whole list.
   function declaredStructure(n, named, v = n.ref) {
-    const R = n.refs, N = R.length, M = v.length, at = [];
-    for (const h of named) { const i = place(n, h); if (i >= 0) at.push(i); }
+    const R = n.refs, N = R.length, M = v.length, at = [], fresh = [];
+    for (const h of named) { const i = place(n, h); if (i >= 0) at.push(i); else if (isObj(h)) fresh.push(h); }
     at.sort((a, b) => a - b);
     const removed = [], inserted = [];
     let last = -1;
@@ -804,6 +820,13 @@ globalThis.WaffleUndoStore = (() => {
     for (let j = kept; j < M; j++) {
       if (isObj(v[j]) && place(n, v[j]) >= 0) return null;
       inserted.push([j, v[j], null]);
+    }
+    // A named object the shadow does not hold is one the edit added. One that is not among those found
+    // at the end took the place of an object the edit did not name: the list is compared in full.
+    if (fresh.length) {
+      const tail = new Set();
+      for (const op of inserted) tail.add(op[1]);
+      for (const h of fresh) if (!tail.has(h)) return null;
     }
     return {removed, inserted};
   }
@@ -855,6 +878,9 @@ globalThis.WaffleUndoStore = (() => {
   }
   // Records elements that left and came (removed by old index, inserted by new index, both ascending).
   function splice(n, out, removed, inserted) {
+    // Containers that leave a list (documents) are put back as the same objects by undo: their own
+    // changes are recorded first, as for a container that leaves a key (gone).
+    if (n.t === "l") for (const op of removed) if (typeof op[2] === "object") visit(op[2], out);
     for (const op of inserted) {
       op[2] = element(n, op[1]); shadowBytes += size(op[2]);
       const state = isWire(n, op[1]) && captureWire(op[1]);

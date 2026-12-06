@@ -466,7 +466,8 @@ globalThis.WaffleSupportPlace = (() => {
   // ------------------------------------------------------------------ apply
   function apply(project, board, proposal, o = {}) {
     const only = o.ids ? new Set(o.ids) : null, byId = new Map(board.items.map(i => [i.id, i])), E = globalThis.WafflePCBEdit;
-    let n = 0, vias = 0;
+    let n = 0, vias = 0, flipped = 0;
+    const touched = [];
     for (const m of proposal.moves) {
       if (only && !only.has(m.id)) continue;
       const it = byId.get(m.id);
@@ -475,13 +476,17 @@ globalThis.WaffleSupportPlace = (() => {
       if (m.to.layer !== side) {
         if (!E?.applyFlip) continue;
         E.applyFlip(board, project, {parts: [{id: it.id, def: it.def, to: {side: m.to.layer, angle: m.to.angle, x: m.to.x, y: m.to.y}}]});
+        flipped++;
       } else { it.x = m.to.x; it.y = m.to.y; it.angle = m.to.angle; }
-      n++;
-      if (o.vias && m.via) { board.items.push({id: A().id(), kind: "via", x: m.via.at[0], y: m.via.at[1], diameter: m.via.diameter, drill: m.via.drill, layer: "Multi", net: m.via.net}); vias++; }
+      n++; touched.push(it);
+      if (o.vias && m.via) { const via = {id: A().id(), kind: "via", x: m.via.at[0], y: m.via.at[1], diameter: m.via.diameter, drill: m.via.drill, layer: "Multi", net: m.via.net}; board.items.push(via); touched.push(via); vias++; }
     }
-    return {moved: n, vias};
+    // touched: the parts moved and the vias added; flipped: how many changed side (a flip may add a mirrored footprint to the library).
+    return {moved: n, vias, touched, flipped};
   }
   // Store a manual association (or "none", or null to go back to automatic).
+  // What a stored association or preference changes, for the undo journal: the board's sync record.
+  const SYNC = board => [{doc: board, items: [], fields: ["sync"]}];
   function setOverride(board, partId, value) {
     const sync = board.sync && typeof board.sync === "object" ? board.sync : (board.sync = {});
     const s = {...(sync.support || {})};
@@ -607,7 +612,7 @@ globalThis.WaffleSupportPlace = (() => {
     };
     const P = prop.prefs;
     const refresh = patch => {
-      try { H.edit(() => setPrefs(board, patch)); } catch (e) { H.info(e.message); }
+      try { H.edit(() => setPrefs(board, patch), undefined, SYNC(board)); } catch (e) { H.info(e.message); }
       const keep = session; open(set); if (!session && keep) H.info("Nothing left to place with these settings.");
     };
     if (set !== "terminations") opts.append(select("Side", P.side, [["same", "Same side as the IC"], ["opposite", "Opposite side, behind the pin"]], v => refresh({side: v})));
@@ -645,7 +650,7 @@ globalThis.WaffleSupportPlace = (() => {
     ok.onclick = () => {
       const s = session; if (!s) return;
       let r = null;
-      try { H.edit(() => { r = apply(H.project(), s.board, s.proposal, {ids: [...s.on], vias: s.vias}); }); } catch (e) { H.info(e.message); return; }
+      try { H.edit(() => { r = apply(H.project(), s.board, s.proposal, {ids: [...s.on], vias: s.vias}); }, undefined, () => [{doc: s.board, items: r?.touched || [], library: !!r?.flipped}]); } catch (e) { H.info(e.message); return; }
       closeCard();
       H.info(r.moved + " part" + (r.moved === 1 ? "" : "s") + " placed next to their pins" + (r.vias ? ", " + r.vias + " ground via" + (r.vias === 1 ? "" : "s") + " added" : "") + ". Undo reverts all of them.");
     };
@@ -735,7 +740,7 @@ globalThis.WaffleSupportPlace = (() => {
       const k = kindSel.value, [ref, pin] = (pinSel.value || "").split("\u0000");
       const v = !k ? null : k === "none" || k === "connector" ? {kind: k} : ref ? {kind: k, ref, pin} : null;
       if (k && k !== "none" && k !== "connector" && !ref) { H.info("Choose the pin this part serves."); return; }
-      H.edit(() => setOverride(board, item.id, v));
+      H.edit(() => setOverride(board, item.id, v), undefined, SYNC(board));
     };
     kindSel.onchange = () => { pinSel.disabled = !cands.length || !kindSel.value || kindSel.value === "none" || kindSel.value === "connector"; if (!kindSel.value || kindSel.value === "none" || kindSel.value === "connector" || pinSel.value) save(); };
     pinSel.onchange = save;

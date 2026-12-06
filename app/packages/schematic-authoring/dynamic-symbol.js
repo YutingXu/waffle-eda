@@ -185,22 +185,29 @@ globalThis.WaffleDynamicSymbol = (() => {
   function setRows(project, defId, rows) { const def = defOf(project, defId); def.dynamic.rows = rows === 2 ? 2 : 1; return rebuild(def); }
   // Another part (gate) of the same connector on any sheet: same designator and link, the next unit.
   // Pins wired to it are numbered on from the other parts.
-  function addPart(project, defId, doc, p) {
+  // touched (optional): a list that receives what the call changed, as the undo journal's hints.
+  function addPart(project, defId, doc, p, touched) {
     if (doc?.kind !== "schematic") fail("Dynamic connector parts go on a schematic sheet.");
     const def = defOf(project, defId), dyn = def.dynamic, have = Math.max(1, dyn.parts | 0 || 1);
     if (have >= 26) fail("A dynamic connector has at most 26 parts.");
     const first = project.documents.flatMap(d => d.items).find(i => i.kind === "part" && i.def === def.id) || fail("Place the connector first.");
     if (have === 1) for (const pin of dyn.pins) pin.part = 1;
     dyn.parts = have + 1;
-    for (const d of project.documents) for (const i of d.items) if (i.kind === "part" && i.def === def.id && !(i.unit || i.part)) i.unit = 1;
+    for (const d of project.documents) {
+      const ungated = d.items.filter(i => i.kind === "part" && i.def === def.id && !(i.unit || i.part));
+      for (const i of ungated) i.unit = 1;
+      if (ungated.length) touched?.push({doc: d, items: ungated});
+    }
     rebuild(def);
     const part = A().instantiate(project, def, [A().snap(p?.[0] ?? 0, G), A().snap(p?.[1] ?? 0, G)], 0, first);
     part.unit = dyn.parts;
     doc.items.push(part);
+    touched?.push({doc, items: [part]}, {library: true});
     return part;
   }
   // A normal library symbol from a dynamic one, through the symbol editor's model (same pin
   // positions, so wires stay connected). Returns the frozen definition.
+  // o.touched (optional): a list that receives what the call changed, as the undo journal's hints.
   function freeze(project, defId, o = {}) {
     const def = defOf(project, defId), L = globalThis.WaffleLibrary;
     if (!def.dynamic.pins.length) fail("Wire at least one pin before freezing the connector.");
@@ -210,8 +217,8 @@ globalThis.WaffleDynamicSymbol = (() => {
     frozen.name = o.name || (def.name === "Dynamic Connector" ? "Connector " + def.dynamic.pins.length + " pins" : def.name);
     frozen.description = "Connector, " + def.dynamic.pins.length + " pins";
     frozen.symbol.shapes = frozen.symbol.shapes.filter(s => !(s.kind === "text" && s.text === "dynamic"));
-    if (L?.replaceDef) L.replaceDef(project, frozen);
-    else project.library[project.library.indexOf(def)] = frozen;
+    if (L?.replaceDef) L.replaceDef(project, frozen, {touched: o.touched});
+    else { project.library[project.library.indexOf(def)] = frozen; o.touched?.push({library: true}); }
     return frozen;
   }
 
@@ -254,6 +261,8 @@ globalThis.WaffleDynamicSymbol = (() => {
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "packages/pcb-editing/component-classes.css"; document.head.append(l);
   }
   let H = null;
+  // What a pin rename, renumbering or row change writes, for the undo journal: the connector's definition.
+  const LIBRARY = [{library: true}];
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, click, cls) { const b = el("button", text, cls); b.type = "button"; b.onclick = click; return b; }
   function selectedDynamic(host) {
@@ -289,10 +298,10 @@ globalThis.WaffleDynamicSymbol = (() => {
       for (const p of pins) {
         const row = el("div", null, "ds-row"), name = el("input");
         name.value = p.auto ? "" : p.name; name.placeholder = p.name; name.setAttribute("aria-label", "Name of pin " + p.number);
-        name.onchange = safe(() => { host.edit(() => rename(host.project(), cur.id, p.number, name.value)); paint(); });
+        name.onchange = safe(() => { host.edit(() => rename(host.project(), cur.id, p.number, name.value), undefined, LIBRARY); paint(); });
         row.append(el("span", p.number, "ds-number"), name, el("small", p.orientation, "ds-side"),
-          button("↑", safe(() => { host.edit(() => move(host.project(), cur.id, p.number, -1)); paint(); }), "ds-move"),
-          button("↓", safe(() => { host.edit(() => move(host.project(), cur.id, p.number, 1)); paint(); }), "ds-move"));
+          button("↑", safe(() => { host.edit(() => move(host.project(), cur.id, p.number, -1), undefined, LIBRARY); paint(); }), "ds-move"),
+          button("↓", safe(() => { host.edit(() => move(host.project(), cur.id, p.number, 1), undefined, LIBRARY); paint(); }), "ds-move"));
         row.querySelectorAll(".ds-move").forEach((b, i) => b.setAttribute("aria-label", (i ? "Move down " : "Move up ") + "pin " + p.number));
         table.append(row);
       }
@@ -301,12 +310,13 @@ globalThis.WaffleDynamicSymbol = (() => {
     }
     const head = el("p", null, "ds-head");
     const rowsLabel = el("label", null, "ds-rows"), rows = el("input"); rows.type = "checkbox";
-    rows.onchange = safe(() => { host.edit(() => setRows(host.project(), part.def, rows.checked ? 2 : 1)); paint(); });
+    rows.onchange = safe(() => { host.edit(() => setRows(host.project(), part.def, rows.checked ? 2 : 1), undefined, LIBRARY); paint(); });
     rowsLabel.append(rows, document.createTextNode(" Two-row header footprint"));
     const foot = el("div", null, "work-actions");
     const freezeBtn = button("Freeze as library symbol", safe(() => {
       let frozen = null;
-      host.edit(() => { frozen = freeze(host.project(), part.def); });
+      const touched = [];
+      host.edit(() => { frozen = freeze(host.project(), part.def, {touched}); }, undefined, () => touched);
       d.close();
       host.info(frozen.name + " is now a normal library symbol.");
       const L = globalThis.WaffleLibrary;

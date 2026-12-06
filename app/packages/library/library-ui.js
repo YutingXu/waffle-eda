@@ -937,15 +937,18 @@ globalThis.WaffleLibraryDockUI = (() => {
     else if (action === "library-duplicate") h.duplicate(def);
     else if (action === "library-delete") h.remove(def);
   }
-  /** Update placed parts of project `def`: older linked copies follow only when ticked (api.chooseCopies). `run(fn)`
-   *  applies the edit as the dock or the tab does; the report names retargets, rewires, stubs, cleared pin nets and
-   *  pins left unconnected. */
+  /** Update placed parts of project `def`: older linked copies follow only when ticked (api.chooseCopies).
+   *  `run(fn, message, touched)` applies the edit as the dock or the tab does; the report names retargets, rewires,
+   *  stubs, cleared pin nets and pins left unconnected. The edit declares what updateParts reports it changed. */
+  // The declaration of an edit that found nothing to change.
+  const NOTHING = [{fields: []}];
   function updatePlaced(ctx, api, def, project, run) {
+    const touched = [];
     const go = ids => run(() => {
-      const r = api.updateParts(project(), def, {sources: ids});
+      const r = api.updateParts(project(), def, {sources: ids, touched});
       ctx.info?.("Updated " + r.parts + " part(s): " + r.retargeted + " retargeted, " + r.rewired + " wire end(s) followed moved pins, " + (r.stubs ? r.stubs + " stub(s) kept connections, " : "") +
         r.dropped + " stale pin net(s) cleared" + (r.disconnected.length ? " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "") : "") + ".");
-    });
+    }, undefined, () => touched.length ? touched : NOTHING);
     const older = api.similar(project(), def);
     if (!older.length) go([]); else api.chooseCopies(def, older, go);
   }
@@ -1439,20 +1442,8 @@ globalThis.WaffleLibraryDockUI = (() => {
             const live = project().library.find(d => d.id === def.id);
             if (live) api.addAlternateFootprintDialog?.(P.ctx, live, () => render());
           },
-          setActiveFootprint: name => run(() => {
-            const live = project().library.find(d => d.id === def.id);
-            if (!live) return;
-            const next = JSON.parse(JSON.stringify(live));
-            globalThis.WaffleLibraryStore.setActiveFootprint(next, name);
-            api.replaceDef(project(), next);
-          }, def.name + " default footprint set to " + name),
-          removeFootprint: name => run(() => {
-            const live = project().library.find(d => d.id === def.id);
-            if (!live) return;
-            const next = JSON.parse(JSON.stringify(live));
-            globalThis.WaffleLibraryStore.removeFootprint(next, name);
-            api.replaceDef(project(), next);
-          }, "Removed footprint " + name + " from " + def.name),
+          setActiveFootprint: name => replace(def.id, next => globalThis.WaffleLibraryStore.setActiveFootprint(next, name), def.name + " default footprint set to " + name),
+          removeFootprint: name => replace(def.id, next => globalThis.WaffleLibraryStore.removeFootprint(next, name), "Removed footprint " + name + " from " + def.name),
           attachPackage: globalThis.WaffleLibraryFamiliesUI ? variant => {
             const live = project().library.find(d => d.id === def.id);
             if (live) WaffleLibraryFamiliesUI.attach(P.ctx, live, {variant, done: id => { P.selected = id; render(); }});
@@ -1504,6 +1495,17 @@ globalThis.WaffleLibraryDockUI = (() => {
     }
 
     function reviewUpdates(entries) { return review(P.ctx, api, entries, {current: guard(null), libs, done: () => render()}); }
+    // Stores a changed copy of a definition; the edit declares what replaceDef reports it changed.
+    function replace(id, change, message) {
+      const touched = [];
+      run(() => {
+        const live = project().library.find(d => d.id === id);
+        if (!live) return;
+        const next = JSON.parse(JSON.stringify(live));
+        change(next);
+        api.replaceDef(project(), next, {touched});
+      }, message, () => touched.length ? touched : NOTHING);
+    }
 
     // touched: what fn changes, for the undo journal (nothing said: the whole project is compared).
     function run(fn, message, touched) { try { P.ctx.edit(fn, undefined, touched); if (message) P.ctx.info?.(message); render(); } catch (e) { P.ctx.info?.(e.message); } }
@@ -1516,7 +1518,7 @@ globalThis.WaffleLibraryDockUI = (() => {
         if (!live) return false;
         const check = S?.canTransition ? S.canTransition(live, next, {project: project()}) : {ok: true, state: next, warnings: []};
         if (!check.ok) { P.ctx.info?.(check.errors[0]); return false; }
-        P.ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(live, next); else live.state = next; });
+        P.ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(live, next); else live.state = next; }, undefined, [{library: true}]);
         const label = (S?.LIFECYCLE_LABELS?.[next]) || next;
         P.ctx.info?.(live.name + " marked " + label + (check.warnings?.length ? " (" + check.warnings[0] + ")" : ""));
         render();

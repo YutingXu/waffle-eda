@@ -1298,7 +1298,7 @@
       if(pcb()&&!d.outline.length){/* newfix F17: the wizard once, typed coordinates as the alternative */if(!parts)s.append(inspectorButton("Define Board Shape…","board-wizard"));s.append(inspectorButton("Enter Coordinates…",()=>outlineDialog(d)));}
       const parentSheet=!pcb()&&globalThis.WaffleHierarchy?.parentOf(project,d.id);if(parentSheet)s.append(inspectorButton("Up to "+parentSheet.doc.name+" · "+parentSheet.symbol.name,"sch-hierarchy-up"));
     }
-    if(!item&&pcb()&&globalThis.WaffleBoardShape&&d.outline.length)disclosure(panel,"Board Shape",s=>{s.classList.add("bsh-section");WaffleBoardShape.properties(s,{doc:d,project,edit:fn=>edit(fn,undefined,[]),info,pickPoint},{compact:true});});
+    if(!item&&pcb()&&globalThis.WaffleBoardShape&&d.outline.length)disclosure(panel,"Board Shape",s=>{s.classList.add("bsh-section");WaffleBoardShape.properties(s,{doc:d,project,edit:(fn,label,touched)=>edit(fn,undefined,touched),info,pickPoint},{compact:true});});
     if(pcb())documentControls(panel,"Layers",(ui,s)=>ui.layers(s,{d,defs,view,hidden,availableCopper,btn,el,toggle(k,prune){
       if(hidden.has(k))hidden.delete(k);else hidden.add(k);
       if(prune){pruneSelection();syncTools();}inspect();draw();
@@ -1309,7 +1309,7 @@
       if(conflicts.length){const s=section(panel,"Connectivity");s.append(el("p",conflicts.length+" connected net"+(conflicts.length===1?" has":"s have")+" conflicting labels.","side-note"));}
     }
     if(!item){
-      documentControls(panel,"Document settings",(ui,s)=>ui.settings(s,{d,project,pcb:pcb(),field,edit:fn=>edit(fn,undefined,[]),unitLabel,btn:inspectorButton,el,outlineDialog}));
+      documentControls(panel,"Document settings",(ui,s)=>ui.settings(s,{d,project,pcb:pcb(),field,edit:(fn,touched)=>edit(fn,undefined,touched),unitLabel,btn:inspectorButton,el,outlineDialog}));
       documentControls(panel,"Nets",(ui,s)=>ui.netList(s,{d,pcb:pcb(),nets,highlight,setHighlight,field,row}));
     }
   }
@@ -1412,7 +1412,7 @@
     if(libraryTarget==="schematic")prepareSchPlacement()?.catch(()=>{});
     $("new-library-component").onclick=()=>newComponent()||(globalThis.WaffleLibraryEditor||!globalThis.WaffleLazy?Promise.resolve(globalThis.WaffleLibraryEditor):WaffleLazy.need("WaffleLibraryEditor")).then(E=>E.open({
       library:project.library,target:libraryTarget,commit:(def,place)=>{
-        edit(()=>project.library.push(def));query.value=def.name;renderLibrary();info(def.name+" added to the project library");
+        edit(()=>project.library.push(def),undefined,[{library:true}]);query.value=def.name;renderLibrary();info(def.name+" added to the project library");
         return ()=>{
           if(place){dialog.close();if(swapFootprint)placeLinked(def);else beginPlace(def);}
           else query.focus();
@@ -1457,7 +1457,7 @@
     }finally{t.cancel();}
   },units:()=>globalThis.WafflePref?.get("general.units",project.units)||project.units,fab:newFab,show:showProject,info}]);}
   function outlineDialog(d){
-    const show=ui=>{if(d===doc())ui.perimeter(d,{project,apply(points){if(d!==doc())return;edit(()=>{d.outline=points;delete d.boardShape;});fit();}});};
+    const show=ui=>{if(d===doc())ui.perimeter(d,{project,apply(points){if(d!==doc())return;edit(()=>{d.outline=points;delete d.boardShape;},undefined,[{doc:d,items:[],fields:["outline","boardShape"]}]);fit();}});};
     if(globalThis.WaffleBoardShapeUI)show(WaffleBoardShapeUI);
     else globalThis.WaffleLazy?.need("WaffleBoardShapeUI").then(show,e=>info(e.message));
   }
@@ -1690,14 +1690,15 @@
     }
     if(tool==="paste"&&paste){
       const placed=paste;
-      if(!edit(()=>{const ids=placed.commit(p);resetTools();assignSelection(ids);},undefined,[]))return;
+      let ids;
+      if(!edit(()=>{ids=placed.commit(p);resetTools();assignSelection(ids);},undefined,()=>globalThis.WafflePastePlan?.touched(doc(),ids)))return;
       const again=placed.again?.(),count=placed.items.filter(i=>!A.isImplicitWire?.(i)).length||placed.items.length;
       if(again){paste=again;pointer=p;tool="paste";syncTools();draw();info("Stamped "+count+(count===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
       info(count+" placed");return;
     }
     if(tool==="split-wire"||tool==="junction"){
       const plan=WaffleWireEdit.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds));
-      if(plan.changed)edit(()=>plan.apply());info(plan.message);return;
+      let made;if(plan.changed)edit(()=>{made=plan.apply();},undefined,()=>made);info(plan.message);return;
     }
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
     if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}checkpoint(undefined,undefined,undefined,!!opts?.amend);const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=!pcb()&&!focusedPart&&globalThis.WaffleSchPlace;if(repeat)WaffleSchPlace.decorate(part,pending,project,doc());else if(!pcb()&&!focusedPart&&(A.unitCount(pending)||1)>1)part.unit=1;
@@ -1778,7 +1779,7 @@
     if(lengthSession){
       updateTuning(pointer||p);const s=lengthSession,plan=s.commit(),pr=s.properties();lengthSession=null;lengthPointer=null;
       for(const k of ["style","amplitude","gap","miter","sides","rounding"])if(pr[k]!=null&&!(pr.phase&&k==="style"))lengthPrefs[k]=pr[k];
-      if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length))edit(()=>WaffleLength.applyPlan(doc(),plan),"Length tuning",[{doc:doc(),items:planItems(plan),fields:["lengthTuning"]}]);
+      if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length)){const byId=documentItems(doc())?.byId;edit(()=>WaffleLength.applyPlan(doc(),plan,{byId}),"Length tuning",[{doc:doc(),items:planItems(plan),fields:["lengthTuning"]}]);}
       info("Click another track to tune, or Escape to finish.");draw();return;
     }
     const at=pointer||p,item=trackHit(at);
@@ -1988,6 +1989,11 @@
       units:unit(),documentKind:()=>doc().kind,placeDef:(def,k)=>{placeDefinition(def,k,true);},
       place:items=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]}),fit,pickPoint};
   }
+  // What via fences need from the editor, for their commands and for a selected fence's Properties.
+  function fenceCtx(){
+    return {project,doc:doc(),defs,edit,info,pickPoint,revision:()=>revision,units:unit(),selection:()=>[...selectedIds],
+      preview:p=>{fencePreview=p;draw();},select:ids=>{assignSelection(ids);inspect();syncTools();draw();}};
+  }
   function boardCommand(action,name,run){
     const feature=globalThis[name];
     if(!feature){
@@ -2143,8 +2149,7 @@
     case "polygon-pour":case "repour":
       boardCommand(a,"WafflePolygonPour",(p,ctx)=>p.command(a,ctx,active(),isCopperLayer(layer)?layer:firstCopper()||"Top"));break;
     case "via-fence":case "fence-selected":case "fence-edge":case "fence-area":case "fence-return":case "fence-regenerate":case "fence-remove":
-      boardCommand(a,"WaffleViaFence",(f,ctx)=>f.command(a,{...ctx,revision:()=>revision,units:unit(),
-        selection:()=>[...selectedIds],preview:p=>{fencePreview=p;draw();}}));break;
+      boardCommand(a,"WaffleViaFence",(f,ctx)=>f.command(a,{...ctx,...fenceCtx()}));break;
     case "about":globalThis.WaffleAbout?.about();break;case "licenses":globalThis.WaffleAbout?.licenses();break;
     case "add-schematic":addDocument("schematic");break;case "add-pcb":addDocument("pcb");break;
     case "rename-document":fileDialog("renameDocument",[navHost]);break;
@@ -2515,7 +2520,8 @@
     const items=d.resize?d.resize.affected||[d.item]:d.segment?[d.item,...(d.segment.followers||[]).map(f=>f.wire)]:[...d.translation.affected];
     return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow],library:!!(d.flipLibrary||r?.mirrors?.length)};
   }
-  function planItems(plan){const ids=new Set([...(plan?.modify||[]).map(m=>m.id),...(plan?.remove||[])]);return ids.size?doc().items.filter(i=>ids.has(i.id)):[];}
+  // The objects a plan changes or removes, by id (a hint takes ids); what it adds is found at the end of the list.
+  function planItems(plan){return [...new Set([...(plan?.modify||[]).map(m=>m.id),...(plan?.remove||[])])];}
   function sameCopperLayer(term,trackLayer){
     if(term.via){
       if(!term.via.fromLayer&&!term.via.toLayer)return true;
@@ -3142,7 +3148,7 @@
     },
     flushChrome,selectDocument:id=>selectDocument(id),showInOther,/* split-follow */openSplit:(o,id,f)=>openSplit(o||"right",id,{focus:false,...f}),
     // Start page and Preferences (prefs.js): the untouched starter project, and the PCB toggles Preferences owns.
-    isStarter:()=>starter,setPref(k,v){if(k==="pcb.trackWidth"){if(!routeWidthSet&&v>0)routeWidth=+v;return true;}v=!!v;if(k==="schematic.hopOvers"){const d=doc();if(d?.kind==="schematic"&&!!d.hopOvers!==v)edit(()=>{if(v)d.hopOvers=true;else delete d.hopOvers;});return true;}if(k==="pcb.rerouteOnDrag")dragPrefs.enabled=v;else if(k==="pcb.smartGuides")smartGuides=v;else if(k==="pcb.designatorsFollow")designatorFollow=v;else if(k==="pcb.showRatsnest"){if(showUnrouted!==v){showUnrouted=v;inspect();draw();navEmit("unrouted");}}else if(k==="pcb.hud"){if(pcbEdit?.state&&!!pcbEdit.state.hud!==v)pcbEdit.act("hud");}else return false;syncTools();return true;},
+    isStarter:()=>starter,setPref(k,v){if(k==="pcb.trackWidth"){if(!routeWidthSet&&v>0)routeWidth=+v;return true;}v=!!v;if(k==="schematic.hopOvers"){const d=doc();if(d?.kind==="schematic"&&!!d.hopOvers!==v)edit(()=>{if(v)d.hopOvers=true;else delete d.hopOvers;},undefined,[{doc:d,items:[],fields:["hopOvers"]}]);return true;}if(k==="pcb.rerouteOnDrag")dragPrefs.enabled=v;else if(k==="pcb.smartGuides")smartGuides=v;else if(k==="pcb.designatorsFollow")designatorFollow=v;else if(k==="pcb.showRatsnest"){if(showUnrouted!==v){showUnrouted=v;inspect();draw();navEmit("unrouted");}}else if(k==="pcb.hud"){if(pcbEdit?.state&&!!pcbEdit.state.hud!==v)pcbEdit.act("hud");}else return false;syncTools();return true;},
     highlight:()=>highlight,highlightMembers:schematicHighlight,highlightSelected:()=>!!highlight&&highlightSelectionVersion===selectionVersion,setHighlight,clearHighlight:()=>clearHighlight(),
     // altium-keys.js: point picks, hit tests in world coordinates and the live router's presets.
     pickPoint:(t,o)=>pickPoint(t,o),hitAt:p=>view.hit(doc(),defs,p,lineOpts()),enclosed:b=>view.enclosed(doc(),defs,b,lineOpts()).filter(i=>selectable(i)),
@@ -3177,6 +3183,10 @@
     // Derived data (live pours): change the document without an undo checkpoint and without
     // clearing redo; history keeps the copper that matched each snapshot. A clean project stays clean.
     derive(fn,{source,touched,persistDerived}={}){const was=dirty;fn();change({source,touched,persistDerived});if(!was)dirtyState(false);},
+    // The declaration of an edit that rewrites the project as a whole (an import merged in, a revision
+    // or a draft restored): every document with all its objects and fields, the library and the
+    // project's fields. Pass the function itself, so that it names the documents the edit leaves.
+    touchedAll:()=>[...project.documents.map(d=>({doc:d,items:d.items,fields:true})),{library:true},{fields:true}],
     stageEdit:editPipeline?.stage,holdEditFrom:editPipeline?.holdFrom,
     on(t,f){if(!navListeners.has(t))navListeners.set(t,new Set());navListeners.get(t).add(f);return ()=>navListeners.get(t).delete(f);},
     routeSelectedNet(net){

@@ -249,10 +249,12 @@ globalThis.WaffleAltiumTools = (() => {
     if (!moves.length && !grid) {info(locked.size ? "Locked objects were kept in place." : "Nothing to move."); return 0;}
     const v = host.view(), wires = d.kind === "schematic" && v?.connectedWires ? part => v.connectedWires(d, defs, part) : undefined;
     let n = moves.length;
+    // The plan reports the objects it moved and the wires that followed them.
+    const touched = new Set();
     host.edit(() => {
-      G.applyPlan(d, defs, {moves}, wires);
-      if (grid) {const g = G.alignToGrid(d, defs, host.selection().filter(id => !locked.has(id))); G.applyPlan(d, defs, g, wires); n = new Set([...moves.map(m => m.id), ...g.moves.map(m => m.id)]).size;}
-    });
+      G.applyPlan(d, defs, {moves}, wires, touched);
+      if (grid) {const g = G.alignToGrid(d, defs, host.selection().filter(id => !locked.has(id))); G.applyPlan(d, defs, g, wires, touched); n = new Set([...moves.map(m => m.id), ...g.moves.map(m => m.id)]).size;}
+    }, undefined, () => [{doc:d, items:[...touched]}]);
     info((label ? label + ": " : "") + plural(n, "object") + " moved" + (locked.size ? " (" + locked.size + " locked kept)" : "") + ".");
     return n;
   }

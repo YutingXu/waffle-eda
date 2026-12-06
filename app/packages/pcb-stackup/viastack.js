@@ -921,6 +921,8 @@ globalThis.WaffleViaStack = (() => {
     return out;
   }
   const find = (doc, id, project) => id ? templates(doc, project).find(t => t.id === id) || null : null;
+  // What an edit of the board's via templates changes, for the undo journal.
+  const TEMPLATES = doc => [{doc, items:[], fields:["viaTemplates"]}];
   function addTemplate(doc, raw) {const t = cleanTemplate({...raw, id:raw.id && !find(doc, raw.id) ? raw.id : undefined}); library(doc, true).list.push(t); return t;}
   function updateTemplate(doc, id, patch) {
     const lib = library(doc, true), i = lib.list.findIndex(t => t.id === id);
@@ -1454,7 +1456,7 @@ globalThis.WaffleViaStack = (() => {
       button("Save as template…", () => {
         const name = prompt?.("Template name", "Via " + round(state.diameter) + "/" + round(state.drill));
         if (!name) return;
-        try {let t; ctx.edit(() => {t = addTemplate(doc, fromVia(state, {name}));}); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
+        try {let t; ctx.edit(() => {t = addTemplate(doc, fromVia(state, {name}));}, undefined, TEMPLATES(doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
         catch (e) {ctx.info?.(e.message);}
       }, "", "Store this construction as a board via template"),
       button("Templates…", () => {d.close(); templatesDialog(ctx);}, "", "Open the via template library"));
@@ -1468,7 +1470,7 @@ globalThis.WaffleViaStack = (() => {
             for (const k of [...FIELDS, "template"]) {if (k === "diameter" || k === "drill") {v[k] = state[k]; continue;} if (state[k] === undefined) delete v[k]; else v[k] = copy(state[k]);}
             if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));
           }
-        });
+        }, undefined, [{doc, items:vias}]);
         ctx.info?.("Via stack applied to " + vias.length + " via" + (vias.length === 1 ? "" : "s"));
         d.close();
       } catch (e) {ctx.info?.(e.message);}
@@ -1722,11 +1724,11 @@ globalThis.WaffleViaStack = (() => {
     function commit() {
       if (!dirty) return;
       const next = cleanLibrary(lib);
-      ctx.edit(() => {doc.viaTemplates = next;});
+      ctx.edit(() => {doc.viaTemplates = next;}, undefined, TEMPLATES(doc));
       dirty = false;
     }
     applyBtn = button("Apply to " + sel.length + " selected via" + (sel.length === 1 ? "" : "s"), () => {
-      try {const tt = all().find(x => x.id === current); if (!tt) return; commit(); ctx.edit(() => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
+      try {const tt = all().find(x => x.id === current); if (!tt) return; commit(); ctx.edit(() => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}, undefined, [{doc, items:sel}]); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
       catch (e) {ctx.info?.(e.message);}
     });
     syncApply();

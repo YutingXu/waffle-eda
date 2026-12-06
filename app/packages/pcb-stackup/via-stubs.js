@@ -209,7 +209,7 @@ globalThis.WaffleViaStubs = (() => {
     tools.append(limitLabel, filter, button("Back-drill all flagged", () => {
       const flagged = rep.rows.filter(r => r.status === "over" && r.recommend);
       if (!flagged.length) { summary.textContent = "No via needs back-drilling."; return; }
-      ctx.edit(() => { for (const r of flagged) { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, r.recommend); } });
+      ctx.edit(() => { for (const r of flagged) { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, r.recommend); } }, undefined, [{doc: ctx.doc, items: flagged.map(r => r.id)}]);
       paint(); summary.textContent += " · " + flagged.length + " back-drill" + (flagged.length === 1 ? "" : "s") + " added.";
     }, "", "Set a back-drill from the longer stub side to the last used layer on every flagged via"));
     const wrap = el("div", null, "vstub-table-wrap ui-dialog-body"), table = el("table", null, "ui-table vstub-table"), tbody = el("tbody");
@@ -233,7 +233,7 @@ globalThis.WaffleViaStubs = (() => {
         const bd = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": "Back-drill via " + (n + 1) + " on " + r.net});
         bd.checked = !!r.backdrill; bd.disabled = !r.backdrill && !r.recommend;
         bd.onchange = () => {
-          ctx.edit(() => { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, bd.checked ? r.recommend || {from: "bottom", toLayer: r.used.at(-1)} : null); });
+          ctx.edit(() => { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, bd.checked ? r.recommend || {from: "bottom", toLayer: r.used.at(-1)} : null); }, undefined, [{doc: ctx.doc, items: [r.id]}]);
           paint();
         };
         const cell = el("td"); cell.append(bd);

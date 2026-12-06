@@ -726,15 +726,25 @@ globalThis.WaffleECO = (() => {
   const ignoresOf=b=>Array.isArray(b?.sync?.ignore)?b.sync.ignore.filter(r=>r&&typeof r.action==="string"):[];
   const ruleKey=r=>[r.action,up(r.object),r.pin??"",r.key??""].join("\u0000");
   const ruleOf=c=>({action:c.action,object:String(c.component??c.object??""),...(c.pin!=null?{pin:String(c.pin)}:{}),...(c.key!=null?{key:String(c.key)}:{})});
-  function syncOf(board){if(!board.sync||typeof board.sync!=="object"||Array.isArray(board.sync))board.sync={};return board.sync;}
-  function tidySync(board){const s=board.sync;if(s&&typeof s==="object"){for(const k of Object.keys(s))if(s[k]==null||Array.isArray(s[k])&&!s[k].length||typeof s[k]==="object"&&!Array.isArray(s[k])&&!Object.keys(s[k]).length)delete s[k];if(!Object.keys(s).length)delete board.sync;}}
+  // Writes keys of the board's sync record (null, an empty list or an empty map removes a key; the record
+  // goes with its last key). The record is replaced, never changed in place: undo puts the old one back as it was.
+  function putSync(board,patch){
+    const old=board.sync&&typeof board.sync==="object"&&!Array.isArray(board.sync)?board.sync:{},next={...old,...patch};
+    for(const k of Object.keys(next))if(next[k]==null||Array.isArray(next[k])&&!next[k].length||typeof next[k]==="object"&&!Array.isArray(next[k])&&!Object.keys(next[k]).length)delete next[k];
+    if(Object.keys(next).length)board.sync=next;else delete board.sync;
+  }
   function neverSync(board,c){
     const rule={...ruleOf(c),label:describe(c)},list=ignoresOf(board);
     if(list.some(r=>ruleKey(r)===ruleKey(rule)))return false;
-    syncOf(board).ignore=[...list,rule];return true;
+    putSync(board,{ignore:[...list,rule]});return true;
   }
-  function syncAgain(board,rule){const k=ruleKey(rule);syncOf(board).ignore=ignoresOf(board).filter(r=>ruleKey(r)!==k);tidySync(board);}
-  function forgetBase(board){if(board.sync){delete board.sync.base;delete board.sync.locations;tidySync(board);}}
+  // What Never Sync, Sync Again and Forget Sync History write, as the undo journal's hint: the board's sync record.
+  const syncHint=board=>[{doc:board,items:[],fields:["sync"]}];
+  // Executing a change order rewrites parts, copper nets, rooms and sync records across the board and the
+  // sheets, the library and the project's signals, rules and variants: every document is declared whole.
+  const executeHint=project=>[...project.documents.map(doc=>({doc,items:doc.items,fields:true})),{library:true},{fields:true}];
+  function syncAgain(board,rule){const k=ruleKey(rule);putSync(board,{ignore:ignoresOf(board).filter(r=>ruleKey(r)!==k)});}
+  function forgetBase(board){if(board.sync)putSync(board,{base:null,locations:null});}
   // The side each component difference came from, against the last agreed state.
   function reconcile(cx,changes,direction){
     const base=baseOf(cx.board);if(!base)return;
@@ -766,7 +776,7 @@ globalThis.WaffleECO = (() => {
       for(let i=0;i<3;i++)if(i===1?s[i]===d[i]:up(s[i])===up(d[i]))next[i]=d[i];
       if(next.some(v=>v!=null))base[bp.id]=next;
     }
-    syncOf(cx.board).base=base;cx.board.sync.locations=locations;tidySync(cx.board);
+    putSync(cx.board,{base,locations});
   }
   function *planSteps(project,opts={}){
     const scope=opts.scope??"*",direction=opts.direction==="sch"?"sch":"pcb";
@@ -1082,7 +1092,7 @@ globalThis.WaffleECO = (() => {
       const ids=cl.ids.filter(id=>done.has(id)).map(id=>byId.get(id)?.partId).filter(id=>id&&live.has(id));
       if(ids.length)kept.push({name:cl.name||cl.sheetName||"Sheet",sheet:cl.sheet,ids});
     }
-    if(kept.length)syncOf(board).clusters=kept;else if(board.sync){delete board.sync.clusters;tidySync(board);}
+    if(kept.length||board.sync)putSync(board,{clusters:kept});
   }
   // Routed copper (tracks, arcs, vias) that touches a footprint's pads.
   function padCopper(board,defs,part){
@@ -1529,7 +1539,7 @@ globalThis.WaffleECO = (() => {
         try{
           ctx.edit(()=>{const had=new Set((proj().documents.find(d=>d.id===p.board)?.items||[]).map(i=>i.id));r=execute(proj(),p);
             const bd=proj().documents.find(d=>d.id===p.board),AR=globalThis.WaffleArrange;
-            if(arrangeBox.checked&&!arrangeLabel.hidden&&AR&&bd?.outline?.length>=3){const ids=bd.items.filter(i=>i.kind==="part"&&!had.has(i.id)).map(i=>i.id);if(ids.length)try{arranged=AR.arrange(bd,null,{project:proj(),ids,region:"board"});}catch{}}});
+            if(arrangeBox.checked&&!arrangeLabel.hidden&&AR&&bd?.outline?.length>=3){const ids=bd.items.filter(i=>i.kind==="part"&&!had.has(i.id)).map(i=>i.id);if(ids.length)try{arranged=AR.arrange(bd,null,{project:proj(),ids,region:"board"});}catch{}}},undefined,()=>executeHint(proj()));
         }finally{executing=false;}
         result=r;checked=r;executed=true;confirmArmed=false;stale=false;clearPreview();render();renderDiff();
         if(sctx){
@@ -1637,7 +1647,7 @@ globalThis.WaffleECO = (() => {
     }
     function neverButton(c){
       const never=button(c.ignored?"Sync Again":"Never Sync",e=>{e.stopPropagation();
-        const was=!!c.ignored;ctx.edit(()=>{if(was)syncAgain(board(),ruleOf(c));else neverSync(board(),c);});
+        const was=!!c.ignored;ctx.edit(()=>{if(was)syncAgain(board(),ruleOf(c));else neverSync(board(),c);},undefined,syncHint(board()));
         compare();say(was?"“"+describe(c)+"” is back in the list.":"“"+describe(c)+"” will not be synced. Sync Settings lists it and can bring it back.");},
         c.ignored?"Bring this change back into updates":"Leave this difference alone in every future update (listed in Sync Settings)","eco-never","quiet");
       never.disabled=executed;
@@ -1670,7 +1680,7 @@ globalThis.WaffleECO = (() => {
       const s1=sec("Never sync","Changes you chose to keep different on the schematic and the board. They are left out of every update until you sync them again.");
       if(!rules.length)s1.append(node("p","No rules. Use “Never sync” on a change to add one.","eco-set-empty"));
       else{const ul=node("ul",null,"eco-rules");for(const r of rules){const li=node("li");li.append(node("span",r.label||(r.object+" · "+(ACTION_LABEL[r.action]||r.action))),
-        button("Sync Again",()=>{ctx.edit(()=>syncAgain(board(),r));compare();say("“"+(r.label||r.object)+"” is synced again.");},"Remove this rule",null,"secondary"));ul.append(li);}s1.append(ul);}
+        button("Sync Again",()=>{ctx.edit(()=>syncAgain(board(),r),undefined,syncHint(board()));compare();say("“"+(r.label||r.object)+"” is synced again.");},"Remove this rule",null,"secondary"));ul.append(li);}s1.append(ul);}
       const s2=sec("New parts","How footprints arrive on the board the first time.");
       const [rl,rb]=check("Create a room per sheet",roomsBox.checked);rb.disabled=!roomsAvailable;rb.onchange=()=>{roomsBox.checked=rb.checked;setPref("rooms",rb.checked);compare();};
       const [al,ab]=check("Arrange new parts inside the board",arrangeBox.checked);ab.onchange=()=>{arrangeBox.checked=ab.checked;setPref("arrange",ab.checked);};
@@ -1679,7 +1689,7 @@ globalThis.WaffleECO = (() => {
       s2.append(rl,al,hintWrap);
       const base=baseOf(b),n=base?Object.keys(base).length:0;
       const s3=sec("Sync history",n?"Waffle remembers the last values both sides agreed on for "+n+" part"+(n===1?"":"s")+". It uses them to tell schematic edits from board edits and to spot conflicts.":"Nothing yet. After the first Execute, Waffle remembers the values both sides agreed on, to tell schematic edits from board edits.");
-      if(n){const sw=node("div",null,"eco-set-actions");sw.append(button("Forget Sync History",()=>{ctx.edit(()=>forgetBase(board()));compare();say("Sync history cleared. Differences now follow the update direction.");},"Differences no longer show which side changed",null,"secondary"));s3.append(sw);}
+      if(n){const sw=node("div",null,"eco-set-actions");sw.append(button("Forget Sync History",()=>{ctx.edit(()=>forgetBase(board()),undefined,syncHint(board()));compare();say("Sync history cleared. Differences now follow the update direction.");},"Differences no longer show which side changed",null,"secondary"));s3.append(sw);}
       page.append(button("Back to Changes",()=>{settings=false;render();},null,"eco-back","secondary"));
     }
     function chooseMatch(source,target,action){

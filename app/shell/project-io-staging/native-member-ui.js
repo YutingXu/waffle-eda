@@ -135,8 +135,9 @@ globalThis.WaffleNativeMemberUI = (() => {
       const L = await WaffleLazy.need("WaffleLibrary");
       const def = current();
       if (host.fileSession() !== session || !def) return;
-      const context = {currentProject:host.project,info:host.info,edit:fn => {
-        if (host.fileSession() !== session || !host.edit(fn,"Edit component",null,{documents:[def.id]}))
+      // The component editors save into the library; one that changes more says so (touched).
+      const context = {currentProject:host.project,info:host.info,edit:(fn,_label,touched) => {
+        if (host.fileSession() !== session || !host.edit(fn,"Edit component",touched ?? [{library:true}],{documents:[def.id]}))
           throw Error("This Waffle component is read-only.");
         host.saveProject();
       }};
@@ -217,7 +218,8 @@ globalThis.WaffleNativeMemberUI = (() => {
     const discard = stage && stage();
     let added = false;
     try {
-      added = !!host.edit(() => (library ? project.library : project.documents).push(owner),library ? "Add component copy" : "Add document copy");
+      added = !!host.edit(() => (library ? project.library : project.documents).push(owner),library ? "Add component copy" : "Add document copy",
+        library ? [{library:true}] : [{doc:owner,items:[],fields:true}]);
       if (!added) return false;
     } finally { if (!added && discard) discard(); }
     if (!library) await host.selectDocument(owner.id);

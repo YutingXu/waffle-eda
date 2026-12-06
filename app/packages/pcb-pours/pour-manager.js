@@ -298,7 +298,7 @@ globalThis.WafflePourManager = (() => {
       if (!doc) return;
       if (!P.polygons(doc).length) fail("This board has no poured polygons (shelved and cutout polygons do not pour).");
       const only = ids ? affected(doc, ids) : undefined;
-      const r = await P.repour(doc, host.defs(), {project: host.project(), only}, fn => host.edit(fn), say);
+      const r = await P.repour(doc, host.defs(), {project: host.project(), only}, fn => host.edit(fn, undefined, () => P.repourHint(doc, only)), say);
       if (!r) return;
       say(t("pours.said.repoured", {n: Object.keys(r?.stats?.polygons || {}).length, ms: Date.now() - t0}) + (r.failed?.length ? " " + r.failed.length + " failed." : ""));
     } catch (e) { say(e.message, true); } finally { busy = false; paint(); }

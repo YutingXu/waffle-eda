@@ -849,7 +849,7 @@ globalThis.WaffleNumericFields = (() => {
             if(r.entry && spec.target && !spec.stage && !transaction.captured) {
               const at=locate(owner,spec.target);
               if(at && hasValue(readValue(at),r.value,spec) && host?.revision?.()===rev && host?.edit) {
-                host.edit(()=>remember(owner,spec.target,r.entry),"Set live expression");
+                host.edit(()=>remember(owner,spec.target,r.entry),"Set live expression",[{fields:["numericExpressions"]}]);
               } else {
                 if(originalType==="number")input.type="text";input.value=text;
                 return reject("The edited field did not accept this value.");

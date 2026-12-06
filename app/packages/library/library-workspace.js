@@ -630,20 +630,8 @@ globalThis.WaffleLibraryView = (() => {
             const live = project().library.find(d => d.id === def.id);
             if (live) api.addAlternateFootprintDialog?.(ctx, live, () => render());
           },
-          setActiveFootprint: name => runEdit(() => {
-            const live = project().library.find(d => d.id === def.id);
-            if (!live) return;
-            const next = JSON.parse(JSON.stringify(live));
-            G.WaffleLibraryStore.setActiveFootprint(next, name);
-            api.replaceDef(project(), next);
-          }, def.name + " default footprint set to " + name),
-          removeFootprint: name => runEdit(() => {
-            const live = project().library.find(d => d.id === def.id);
-            if (!live) return;
-            const next = JSON.parse(JSON.stringify(live));
-            G.WaffleLibraryStore.removeFootprint(next, name);
-            api.replaceDef(project(), next);
-          }, "Removed footprint " + name + " from " + def.name),
+          setActiveFootprint: name => replace(def.id, next => G.WaffleLibraryStore.setActiveFootprint(next, name), def.name + " default footprint set to " + name),
+          removeFootprint: name => replace(def.id, next => G.WaffleLibraryStore.removeFootprint(next, name), "Removed footprint " + name + " from " + def.name),
           attachPackage: G.WaffleLibraryFamiliesUI ? variant => {
             const live = project().library.find(d => d.id === def.id);
             if (live) WaffleLibraryFamiliesUI.attach(ctx, live, {variant, done: id => { S.selected = id; render(); }});
@@ -660,6 +648,17 @@ globalThis.WaffleLibraryView = (() => {
       });
     }
 
+    // Stores a changed copy of a definition; the edit declares what replaceDef reports it changed.
+    function replace(id, change, message) {
+      const touched = [];
+      runEdit(() => {
+        const live = project().library.find(d => d.id === id);
+        if (!live) return;
+        const next = JSON.parse(JSON.stringify(live));
+        change(next);
+        api.replaceDef(project(), next, {touched});
+      }, message, () => touched.length ? touched : [{fields: []}]);
+    }
     // touched: what fn changes, for the undo journal (nothing said: the whole project is compared).
     function runEdit(fn, msg, touched) { try { ctx.edit(fn, undefined, touched); if (msg) ctx.info?.(msg); render(); } catch (e) { ctx.info?.(e.message); } }
     // A definition added, copied or removed: the library, and the project fields that follow it (families, a hoisted 3D model).
@@ -671,7 +670,7 @@ globalThis.WaffleLibraryView = (() => {
         if (!live) return false;
         const check = ST?.canTransition ? ST.canTransition(live, next, {project: project()}) : {ok: true, state: next, warnings: []};
         if (!check.ok) { ctx.info?.(check.errors[0]); return false; }
-        ctx.edit(() => { if (ST?.setLifecycle) ST.setLifecycle(live, next); else live.state = next; });
+        ctx.edit(() => { if (ST?.setLifecycle) ST.setLifecycle(live, next); else live.state = next; }, undefined, [{library: true}]);
         const label = (ST?.LIFECYCLE_LABELS?.[next]) || next;
         ctx.info?.(live.name + " marked " + label + (check.warnings?.length ? " (" + check.warnings[0] + ")" : ""));
         render();

@@ -167,21 +167,22 @@ globalThis.WaffleLibraryDiff = (() => {
   // ------------------------------------------------------------------ apply
   // Update every placed part (refs null) or only the given designators. A partial update adds the
   // library copy as a new definition for those designators and keeps the project copy for the rest.
-  function applyUpdate(project, def, lib, src, refs = null) {
+  // touched (optional): a list that receives what the call changed, as the undo journal's hints.
+  function applyUpdate(project, def, lib, src, refs = null, touched = null) {
     L().checkUpdate(project, def, src, refs);
     const Lib = L(), users = Lib.usage(project, def.id);
     const all = !refs || users.every(u => !u.variant && refs.includes(u.item.ref));
-    if (all) return {...Lib.updateFromLibrary(project, def, lib, src), def: def.id};
+    if (all) return {...Lib.updateFromLibrary(project, def, lib, src, {touched}), def: def.id};
     const pick = new Set(refs), selected = users.filter(u => !u.variant && pick.has(u.item.ref));
     const bottom = selected.find(u => u.mirrored), pci = globalThis.WafflePCBEdit;
     if (bottom && !pci?.counterpart) throw Error("The bottom-side footprint could not be prepared.");
     const next = JSON.parse(JSON.stringify(src));
     next.id = A().id(); delete next.rev;
     next.libraryRef = Lib.libraryRefFor(lib, src);
-    Lib.replaceDef(project, next);
+    Lib.replaceDef(project, next, {touched});
     const mirrored = bottom && pci.counterpart(project, next, null, {inner: pci.innerCount(bottom.doc, new Map(project.library.map(x => [x.id, x])))});
-    for (const u of selected) u.item.def = u.mirrored ? mirrored.id : next.id;
-    return {...Lib.updateParts(project, next, {oldDef: def}), def: next.id, split: true};
+    for (const u of selected) { u.item.def = u.mirrored ? mirrored.id : next.id; touched?.push({doc: u.doc, items: [u.item]}); }
+    return {...Lib.updateParts(project, next, {oldDef: def, touched}), def: next.id, split: true};
   }
   const revs = (def, src) => "rev " + (def.libraryRef?.rev || 1) + " → rev " + (src.rev || 1);
 
@@ -264,16 +265,17 @@ globalThis.WaffleLibraryDiff = (() => {
           const refs = refsOf(e);
           if (!refs || refs.length) Lib.checkUpdate(owner, e.def, e.src, refs);
         }
+        const touched = [];
         ctx.edit(() => {
           for (const e of chosen) {
             const live = project().library.find(x => x.id === e.def.id);
             if (!live) continue;
             const refs = refsOf(e);
             if (refs && !refs.length) continue;
-            const r = applyUpdate(project(), live, e.lib, e.src, refs);
+            const r = applyUpdate(project(), live, e.lib, e.src, refs, touched);
             done++; lost += r.disconnected?.length || 0; joined += r.joinedNets?.length || 0;
           }
-        }, label);
+        }, label, () => touched.length ? touched : [{fields: []}]);
       } catch (err) { ctx.info?.(err.message); return; }
       d.close();
       ctx.info?.(done ? label + (lost ? " · ⚠ " + lost + " pin(s) now unconnected" : "") + (joined ? " · ⚠ " + joined + " net merge(s)" : "") : "Nothing was updated.");

@@ -115,7 +115,7 @@ globalThis.WaffleRelated = (() => {
     addActions.append(button("Add", () => {
       try {
         const e = {kind: kind.value, ...(lib.value ? {def: lib.value} : {}), mpn: mpn.value, manufacturer: mfr.value, note: note.value, ...(kind.value === "associated" ? {qty: Math.max(1, Math.round(+qty.value || 1))} : {})};
-        host.edit(() => add(p, current, e));
+        host.edit(() => add(p, current, e), undefined, [{library: true}]);
         mpn.value = mfr.value = note.value = ""; lib.value = ""; paint(); say("Added.");
       } catch (err) { say(err.message); }
     }, "primary"));
@@ -133,7 +133,7 @@ globalThis.WaffleRelated = (() => {
         for (const e of mine) {
           const r = el("div", null, "rel-row");
           r.append(el("span", e.label + (e.qty > 1 ? " × " + e.qty : "") + (e.missing ? " (not in the library)" : "")), el("span", e.note || "", "rel-note"),
-            button("Remove", () => { try { host.edit(() => remove(p, current, e.index)); paint(); say("Removed."); } catch (err) { say(err.message); } }, "", "Remove this related component"));
+            button("Remove", () => { try { host.edit(() => remove(p, current, e.index), undefined, [{library: true}]); paint(); say("Removed."); } catch (err) { say(err.message); } }, "", "Remove this related component"));
           rows.append(r);
         }
       }

@@ -128,7 +128,7 @@ globalThis.WaffleDocTabs = (() => {
     const back = ids.filter(known), none = ids.filter(id => !known(id));
     if (back.length) host.edit(() => {
       for (const id of back) { const d = host.docById(id); if (!d) continue; const s = JSON.parse(base.get(id)); for (const k of Object.keys(d)) delete d[k]; Object.assign(d, s); }
-    }, "Don’t Save");
+    }, "Don’t Save", () => back.map(id => host.docById(id)).filter(Boolean).map(d => ({doc: d, items: d.items, fields: true})));
     return none;
   }
 

@@ -1,7 +1,11 @@
 "use strict";
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/bom/bom-optimiser.js");
+require("../../app/shared/encoding-crypto/uuid-v7.js");require("../../app/kernel/transactions/undo-store.js");
 const A=Waffle,B=WaffleBOM,O=WaffleBOMOptimiser;
+// Apply and Assign run as the editor records them: from the parts they hand back, with the undo journal's
+// strict verification, then undo and redo (support/declared-edit.cjs).
+const {declared}=require("../support/declared-edit.cjs");
 
 // ------------------------------------------------------------ value parsing
 const v=t=>{const p=O.parseText(t);return p.value==null?null:O.formatValue(p.value,p.kind||"R");};
@@ -79,13 +83,21 @@ assert.ok(check("e-series").items.some(i=>/4.8 kΩ/.test(i.text)));
 // Apply as one step; ratings and params are copied; stale analyses refuse.
 const all=an.proposals.filter(x=>x.applicable).map(x=>x.id);
 const sum=O.after(an,all);assert.ok(sum.lineItemsAfter<an.summary.lineItems);
-const r=O.apply(proj,an,all);assert.ok(r.changed>0);
+const r=declared(proj,t=>O.apply(proj,an,all,t),{label:"apply optimiser proposals"});assert.ok(r.changed>0);
 const r5=sch.items.find(i=>i.ref==="R5");
 assert.equal(r5.parameters.Tolerance,"1%");assert.equal(r5.parameters["Manufacturer Part Number"],"RC0603FR-0710KL");assert.equal(r5.value,"10 kΩ");
 assert.equal(brd.items.find(i=>i.ref==="R5").value,"10 kΩ","board copy follows");
 assert.equal(sch.items.find(i=>i.ref==="C6").value,"100 nF X7R 50 V");
 assert.throws(()=>O.apply(proj,an,all));
 const an2=O.analyse(proj);
+{
+  // Supplier part numbers for one line, from a costing that chose an offer.
+  const line=an2.lines[0],costing={rows:[{key:line.key,refs:line.refs,chosen:{supplier:"LCSC",sku:"C25804",basic:true,mpn:""},flags:[],queried:true}]};
+  const plan=O.assignments(proj,an2,costing);
+  assert.ok(plan.changes.length>0,"the offer gives part numbers to assign");
+  const done=declared(proj,t=>O.assign(proj,plan,t),{label:"assign supplier part numbers"});
+  assert.ok(done.changed>0&&done.lines===1);
+}
 assert.ok(an2.summary.lineItems<an.summary.lineItems);
 assert.ok(!an2.proposals.some(x=>x.applicable&&x.kind==="C"),"capacitors consolidated");
 A.validate(proj);

@@ -307,5 +307,9 @@ globalThis.WaffleWaivers = (() => {
     return out;
   }
 
-  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, holdsFor, canWaive, signature, diff, validBoard, validProject, noWorse});
+  // What waive(), remove() and keep() write, as the undo journal's hints: each board's waivers, the project's
+  // and the dismissed insights. No object's content. doc: the one board a board-side call is scoped to.
+  const touched = (project, doc) => [...(doc ? [] : [{fields: ["waivers", "insights"]}]), ...boards(project, doc).map(d => ({doc: d, items: [], fields: ["drcWaivers"]}))];
+
+  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, holdsFor, canWaive, signature, diff, validBoard, validProject, noWorse, touched});
 })();
