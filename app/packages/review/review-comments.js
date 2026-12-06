@@ -864,6 +864,7 @@ globalThis.WaffleReviewComments = (() => {
     host.addRenderer(d => render(d));
     host.on("change", () => { if (panel && !panel.hidden) { clearTimeout(changeTimer); changeTimer = setTimeout(paint, 120); } });
     host.on("document", () => { if (panel && !panel.hidden) paint(); });
+    host.on("replace", () => { if (panel && !panel.hidden) paint(); });
     document.addEventListener("pointerdown", onPointer, true);
     document.addEventListener("pointermove", onHover, {capture: true, passive: true});
     globalThis.WaffleNavCommon?.setChecked("comments-show", visible);
