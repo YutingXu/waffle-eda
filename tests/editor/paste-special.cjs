@@ -94,4 +94,17 @@ const parts = doc => doc.items.filter(i => i.kind === "part").map(i => i.ref);
   // Moving a markup by itself leaves it where its image puts it.
   A.moveItem(box, 5, 5); assert.ok(!("x" in box));
 }
+// An array of calculation blocks: the rule book's checks are written with every copy in the document.
+{
+  const {p, sch} = setup(), calc = {id: A.id(), kind: "textframe", x: 0, y: 0, w: 10, h: 5, text: "", calculation: {primaryAssertionId: "a1", assertions: [{id: "a1"}]}};
+  sch.items.push(calc);
+  const clip = ES.capture(sch, defsFor(p), new Set([calc.id])), seen = [];
+  const was = [globalThis.WaffleCalculations, globalThis.WaffleCalculationRecords];
+  globalThis.WaffleCalculations = {syncRules: project => seen.push(project.documents[0].items.filter(i => i.calculation).length)};
+  globalThis.WaffleCalculationRecords = {copyBindings() {}, projectToken: () => "here"};
+  try { PS.build(p, sch, clip, defsFor(p), {count: 3, dx: 20, dy: 0}).commit([0, 30]); }
+  finally { [globalThis.WaffleCalculations, globalThis.WaffleCalculationRecords] = was; }
+  assert.equal(seen.at(-1), 4, "the last sync sees the original and the three copies");
+}
+
 console.log("PASS paste-special: designator modes, labels, arrays, keep-net-names and image markups");

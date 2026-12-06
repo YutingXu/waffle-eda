@@ -56,6 +56,8 @@ globalThis.WafflePasteSpecial = (() => {
     return {items, defs:planDefs, bounds:A.docBounds({...doc, outline:[], items}, planDefs), copies:count, commit(at) {
       first.commit(at);
       for (const sub of copies.slice(1)) for (const item of sub.items) {A.moveItem(item, at[0], at[1]); doc.items.push(item);}
+      // The first copy's commit wrote the rule book's checks for its calculations; those of the other copies are written once they are in.
+      if (copies.length > 1 && items.some(i => i.calculation?.primaryAssertionId || i.calculation?.assertions?.length)) globalThis.WaffleCalculations?.syncRules(project);
       const selectable = items.filter(i => !A.isImplicitWire?.(i));
       return (selectable.length ? selectable : items).map(i => i.id);
     }};
