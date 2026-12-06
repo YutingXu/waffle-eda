@@ -359,3 +359,34 @@ function board() {
     assert.ok(!(Math.abs(q[0] - t.x) < t.w / 2 && Math.abs(q[1] - t.y) < t.h / 2), "silk off the retention tabs");
   console.log("PASS polarity marks on every polarised generic package; library health clean for every generic package and connector");
 }
+
+// ------------------------------------------------------------ the parts of a definition from the undo journal
+// A generic part's edit reads its component (gates and board copies) and the definitions it can prune
+// from the undo journal's item projections when the journal holds the project (WaffleUndoStore.partsOf),
+// as the project stood when the edit began; the result is the one a pass over every document gives.
+{
+  require(require("../support/app-source-paths.cjs").appFile("undo-store"));
+  const U = WaffleUndoStore;
+  for (const extra of [0, 1200]) {
+    const p = A.project("Journal", []), sch = p.documents[0], brd = p.documents.find(d => d.kind === "pcb") || (p.documents.push({...A.sheet("pcb", "Board"), id: "brd"}), p.documents.at(-1));
+    const {part} = GP.place(p, sch, [0, 0], {family: "resistor", value: "1k"});
+    const {part: other} = GP.place(p, sch, [20, 0], {family: "resistor", value: "1k"});
+    part.link = other.link = undefined;
+    brd.items.push({...JSON.parse(JSON.stringify(part)), id: "copy", link: "L1", layer: "Top", x: 5, y: 5}); part.link = "L1";
+    for (let k = 0; k < extra; k++) brd.items.push({id: "v" + k, kind: "via", x: k, y: 0, diameter: .6, drill: .3, layer: "Multi"});
+    const clone = JSON.parse(JSON.stringify(p)), at = q => q.documents[0].items.find(i => i.id === part.id);
+    const scanned = GP.edit(clone, at(clone), {package: "0805", value: "4k7"});
+    U.reset(); U.mark(p);
+    const history = [], future = [], m = U.mark(p);
+    let report;
+    U.duringEdit(() => { report = GP.edit(p, part, {package: "0805", value: "4k7"}); });
+    U.checkpoint(history, future, m); U.record(p);
+    assert.ok(U.partsOf(p, [part.def]), "the journal answered");
+    assert.equal(JSON.stringify(p), JSON.stringify(clone), "the same project as a pass over every document gives (" + extra + ")");
+    assert.deepEqual(report.library.map(d => d.id), scanned.library.map(d => d.id));
+    assert.equal(brd.items.find(i => i.id === "copy").value, "4.7 kΩ", "the board copy follows");
+    assert.equal(other.value, "1 kΩ", "another part of the old definition keeps its own");
+    U.reset();
+  }
+  console.log("PASS a generic part's edit reads its component from the undo journal");
+}
