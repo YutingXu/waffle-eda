@@ -30,7 +30,7 @@ module.exports = async function propertiesKeep(browser) {
           if (node.nodeType === 3) { const t = node.textContent.trim(); if (t) out.push(t); return; }
           if (node.nodeType !== 1 || node.matches("[data-butter-datasheet],.blame-line,[data-blame],.intel-links")) return;
           if (node.matches("input,select,textarea")) { out.push("<" + node.tagName + " " + (node.getAttribute("aria-label") || "") + "=" + (node.type === "checkbox" ? node.checked : node.value) + (node.disabled ? " disabled" : "") + ">"); return; }
-          if (node.matches("button")) out.push("[" + (node.getAttribute("aria-pressed") ?? "") + "]");
+          if (node.matches("button")) out.push("[" + (node.getAttribute("aria-pressed") ?? node.getAttribute("aria-checked") ?? "") + "]");
           for (const child of node.childNodes) walk(child);
         };
         walk(panel);
@@ -97,6 +97,10 @@ module.exports = async function propertiesKeep(browser) {
       if (label !== "track") {
         r = await run(([chosen]) => { const o = WaffleNavHost.doc().items.find(i => i.id === chosen); return __after(() => { o.x += 1.25; o.y -= .375; if (o.kind === "part") o.angle = ((o.angle || 0) + 90) % 360; }, [o]); }, [chosen]);
         assert.equal(r.kept, true, label + ": the selected object moved, the panel stayed");
+        // The last edit's place (View › Jump to last alert) is where the object it was made on now stands.
+        const placed = await run(([chosen]) => { const h = WaffleNavHost, o = h.doc().items.find(i => i.id === chosen); h.edit(() => { o.x += .25; }, "Nudge", [o]);
+          const t = globalThis.WaffleCamera?.alertTarget?.(), want = WaffleNavCommon.itemBox(h.doc(), h.defs(), o); h.act("undo"); h.flushChrome(); return {kind: t?.kind ?? null, same: JSON.stringify(t?.box) === JSON.stringify(want)}; }, [chosen]);
+        assert.deepEqual(placed, {kind: "edit", same: true}, label + ": the last edit's place is the object's box");
         same(r, label + ": moved, as afresh");
         const shown = await run(([chosen]) => { const o = WaffleNavHost.doc().items.find(i => i.id === chosen), f = k => [...document.querySelectorAll("#inspector input")].find(i => i._shows === k)?.value;
           return {x: f("x"), y: f("y"), want: [o.x, o.y].map(v => String(Waffle.units.value(v, Waffle.units.normal(WaffleNavHost.project().units))))}; }, [chosen]);
@@ -137,6 +141,7 @@ module.exports = async function propertiesKeep(browser) {
       let r = await run(([other]) => { const o = WaffleNavHost.doc().items.find(i => i.id === other); return __after(() => { o.points = o.points.map(p => [p[0] + .01, p[1]]); }, [o]); }, [other]);
       assert.equal(r.kept, true, "two selected, another object moved");
       same(r, "as one built afresh");
+      assert.ok(r.shown.includes("2 objects selected|Via|2|") && r.shown.includes("|Vias · 2|"), "and the panel counts both: " + r.shown.slice(r.shown.indexOf("objects selected") - 4, r.shown.indexOf("objects selected") + 160));
       r = await run(([b]) => { const o = WaffleNavHost.doc().items.find(i => i.id === b); return __after(() => { o.x += .5; }, [o]); }, [b]);
       assert.equal(r.kept, false, "two selected, one of them moved: built again");
       same(r, "as one built afresh");
