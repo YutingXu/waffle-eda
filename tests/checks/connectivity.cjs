@@ -177,7 +177,7 @@ if(process.argv.includes("--fixtures")){
 }
 {
   // Shorts without airwires (DRC without the un-routed check): the same shorts, the same order; a grid of
-  // stacked, crossing and overlapping copper on many nets (the broad phase visits pairs in sweep order).
+  // stacked, crossing and overlapping copper on many nets.
   const items=[];let k=0;
   for(let x=0;x<14;x++)for(let y=0;y<14;y++){
     const net="N"+((x*7+y*3)%9),at=[x*1.3,y*1.1];

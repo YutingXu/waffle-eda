@@ -1,8 +1,8 @@
 "use strict";
 // The islands the incremental connectivity keeps between edits (connectivity-live.js, kept islands):
 // seeded random edits run through the real undo journal (moves, new and removed objects, nets
-// renamed, objects replaced, layers changed, groups, shorts made and cleared, undo and redo), on a
-// small board and on one of thousands of objects. After every step the kept answer must equal the
+// renamed, objects replaced, layers changed, groups, shorts made and cleared, net ties placed, moved,
+// re-netted and removed, undo and redo), on a small board and on one of thousands of objects. After every step the kept answer must equal the
 // full inspection of a copy of the board, an answer already given must not have changed, and most
 // steps must have been answered from what was kept (one slice). Some passes are cut short by the next
 // edit first, at any slice.
@@ -15,7 +15,7 @@ const A = Waffle, U = WaffleUndoStore, C = WaffleConnectivity, L = WaffleConnect
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const fields = r => [r.nets, r.airwires, r.shorts, r.excluded, r.unassigned, r.stats.objects, r.stats.features, r.sourceNotes];
 
-function run(size, steps, seed, label) {
+function run(size, steps, seed, label, ties = false) {
   const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
   const {d, defs: catalogue} = makeWaffleBenchmarkBoard(size);
   // Copper of one row band carries one net, so contacts along a row short nothing; bands that share a
@@ -23,9 +23,13 @@ function run(size, steps, seed, label) {
   const NETS = 9, netAt = y => "N" + (Math.floor(y / 1.72 / 2) % NETS);
   for (const i of d.items) { const net = netAt(i.y ?? i.points[0][1]); if (i.kind === "part") i.pinNets = {"1": net, "2": r() < .2 ? "" : net}; else i.net = r() < .04 ? "" : net; }
   const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id)));
+  // Net ties (net-ties.js): parts whose copper joins two nets on purpose, some on the board's copper.
+  if (ties) library.push(A.clone(WaffleNetTies.make({id: "tie", gap: .9})));
+  const tie = n => { const x = r() * size * 2.3, y = r() * size * 1.72; return {id: "tie" + n, kind: "part", def: "tie", ref: "NT" + n, x, y, angle: pick([0, 90]), pinNets: {"1": netAt(y), "2": pick(["N" + Math.floor(r() * NETS), netAt(y), ""])}}; };
+  if (ties) for (let n = 0; n < Math.max(3, size / 2); n++) d.items.push(tie("s" + n));
   const defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library}, history = [], future = [], spare = [];
   U.reset(); U.mark(project);
-  let uid = 0, last = null, lastBytes = "", kept = 0, passes = 0, shorts = 0, cold = 0, cut = 0;
+  let uid = 0, last = null, lastBytes = "", kept = 0, passes = 0, shorts = 0, cold = 0, cut = 0, tied = 0, withTies = 0;
   const kinds = k => d.items.filter(i => i.kind === k), w = size * 2.3, h = size * 1.72;
   const via = (x, y, net) => ({id: "nv" + (++uid), kind: "via", x, y, net, diameter: .6, drill: .3, layer: "Multi"});
   const shift = (t, dx, dy) => { t.points = t.points.map(p => [p[0] + dx, p[1] + dy]); };
@@ -63,6 +67,11 @@ function run(size, steps, seed, label) {
     // One object of each short leaves the board.
     ["clear the shorts", () => { const ids = new Set(last.shorts.map(x => x.toId)), list = d.items.filter(i => ids.has(i.id)); if (!list.length) return undefined; d.items = d.items.filter(i => !ids.has(i.id)); return null; }],
     ["clear a short", () => { const x = last.shorts[0], i = x && d.items.find(i => i.id === x.toId); if (!i) return undefined; d.items.splice(d.items.indexOf(i), 1); return [i]; }],
+    ...ties ? [
+      ["a tie comes", () => { const t = tie(++uid); d.items.push(t); return [t]; }],
+      ["a tie moves", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; t.x += (r() - .5) * 2; return [t]; }],
+      ["a tie's nets change", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; t.pinNets = {...t.pinNets, "2": pick(["N" + Math.floor(r() * NETS), t.pinNets["1"], ""])}; return [t]; }],
+      ["a tie goes", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; d.items.splice(d.items.indexOf(t), 1); return [t]; }]] : [],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
@@ -79,6 +88,14 @@ function run(size, steps, seed, label) {
     last = result; if (size < 20) lastBytes = JSON.stringify(fields(result));
     passes++; if (slices === 1) kept++;
     if (result.shorts.length) shorts++;
+    if (result.ties?.length) tied++;
+    if (d.items.some(i => i.def === "tie")) withTies++;
+    // The answer does not depend on the order of the board's list (nor so on the order contacts are found in).
+    if (size < 20 || cold % 25 === 0) {
+      const shuffled = A.clone(d); shuffled.id += "-shuffled";
+      for (let k = shuffled.items.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [shuffled.items[k], shuffled.items[j]] = [shuffled.items[j], shuffled.items[k]]; }
+      assert.deepEqual(fields(C.inspectFull(shuffled, new Map(library.map(x => [x.id, A.clone(x)])))), fields(result), label + ", " + name + ": the answer of the board's objects in another order");
+    }
     return slices;
   }
   check("first");
@@ -95,8 +112,9 @@ function run(size, steps, seed, label) {
     if (r() < .3) { const work = L.stages(d, defs, U); for (let k = Math.floor(r() * (size < 20 ? 6 : 60)); k > 0; k--) if (work.next().done) break; work.return(); cut++; }
     check(name + " (step " + n + ")");
   }
-  console.log("ok - " + label + ": " + d.items.length + " objects, " + passes + " passes equal the full inspection, " + kept + " from the kept islands, " + shorts + " with a short, " + cut + " cut short before");
-  assert.ok(kept > passes * .5, label + ": most passes are answered from the kept islands (" + kept + " of " + passes + ")");
+  console.log("ok - " + label + ": " + d.items.length + " objects, " + passes + " passes equal the full inspection, " + kept + " from the kept islands, " + shorts + " with a short, " + tied + " with a net tie that joins two nets, " + cut + " cut short before");
+  assert.ok(kept > passes * (ties ? .3 : .5), label + ": most passes are answered from the kept islands (" + kept + " of " + passes + ")");
+  if (ties) assert.ok(withTies > passes * .5 && tied > passes * .2, label + ": the board has net ties (" + withTies + " passes), most joining two nets (" + tied + ")");
   assert.ok(shorts > 0 && shorts < passes, label + ": some steps short two nets, most do not");
   U.reset();
 }
@@ -147,4 +165,6 @@ firstPass(120, 6);
 run(12, quick ? 250 : 900, 11, "small board");
 run(12, quick ? 250 : 900, 4242, "small board, another seed");
 run(64, quick ? 150 : 260, 7, "board of thousands");
+run(12, quick ? 250 : 700, 77, "small board with net ties", true);
+run(64, quick ? 150 : 260, 78, "board of thousands with net ties", true);
 console.log("PASS kept islands: every pass equals the full inspection");

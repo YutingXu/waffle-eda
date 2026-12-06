@@ -189,6 +189,12 @@ globalThis.WaffleNetTies = (() => {
     }
     function resolve(union) {
       if (!contacts.length) return {shorts: [], allowed: []};
+      // The contacts in the order of their entities (by key, then by place in the board's list), the
+      // lesser of each pair first: the clusters, their witnesses and the shorts do not depend on the
+      // order the contacts were found in.
+      const before = (a, b) => entities[a].key < entities[b].key ? -1 : entities[a].key > entities[b].key ? 1 : a - b;
+      for (const pair of contacts) if (before(pair[0], pair[1]) > 0) pair.reverse();
+      contacts.sort((p, q) => before(p[0], q[0]) || before(p[1], q[1]));
       // Named nets of each ordinary copper root, before any tie-specific joins.
       const netsOf = new Map();
       entities.forEach((e, n) => {

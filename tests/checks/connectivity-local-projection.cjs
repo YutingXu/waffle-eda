@@ -48,19 +48,19 @@ for(let k=0;k<6;k++){
 }
 edit("BOM-only edit",()=>{part.value="22k";},true);
 assert.equal(last.stats.candidates,0);
-edit("new contact and short",()=>{mover.x=8;mover.y=4;},false);
+edit("new contact and short",()=>{mover.x=8;mover.y=4;},true);
 assert.ok(last.shorts.length);
-edit("old short requires ordered witness pass",()=>{part.y+=.1;},false);
-edit("remove the short",()=>{mover.x=20;mover.y=0;},false);
-// With no short on the board the islands are kept: an edit that changes contacts finds the touched islands again.
+// A short is kept with its island: an edit beside it, and the edit that clears it, find the touched islands again.
+edit("an edit beside a short",()=>{part.y+=.1;},true);
+edit("remove the short",()=>{mover.x=20;mover.y=0;},true);
 edit("hit a different existing island",()=>{mover.x=other.x;mover.y=other.y;},true);
 edit("same neighbouring via",()=>{mover.x+=.01;},true);
-edit("change the net but keep the neighbouring via",()=>{mover.net="B";},false);
+edit("change the net but keep the neighbouring via",()=>{mover.net="B";},true);
 assert.ok(last.shorts.length);
 for(const direction of [-1,-1,1,1]){
   assert.ok(U.jump(history,future,U.mark(project),direction));U.record(project);check("undo or redo");
 }
-edit("clear short again",()=>{mover.net="A";},false);
+edit("clear short again",()=>{mover.net="A";},true);
 edit("shape becomes masked from electrical layers",()=>{neighbour.layer="Mechanical";},true);
 edit("restore shape",()=>{neighbour.layer="Top";},true);
 edit("replace item with the same identifier",()=>{d.items[d.items.indexOf(spare)]={...spare,points:[[60,10],[61,10]]};},true);

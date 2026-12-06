@@ -94,8 +94,10 @@ const defs = new Map([[tie.id, tie]]);
       const work = Live.stages(doc, defs, U);
       let state = work.next();
       while (!state.done) state = work.next();
-      assert.deepEqual(near, full, name + " editor and cold connectivity agree");
-      assert.deepEqual(state.value, full, name + " staged and cold connectivity agree");
+      // (the incremental pass counts the pairs it tested and the contacts it keeps, not the full pass's)
+      const answer = r => ({...r, stats: {objects: r.stats.objects, features: r.stats.features}});
+      assert.deepEqual(answer(near), answer(full), name + " editor and cold connectivity agree");
+      assert.deepEqual(answer(state.value), answer(full), name + " staged and cold connectivity agree");
       const report = WaffleDRC.batch(doc, defs, rules, {connections: () => near});
       const cold = WaffleDRC.batch(doc, defs, rules);
       assert.deepEqual(report.violations, cold.violations, name + " editor and cold DRC agree");

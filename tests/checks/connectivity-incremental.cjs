@@ -58,8 +58,8 @@ const rnd = k => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed 
   assert.ok(shorts > 0, "the edits made shorts (their witnesses are compared too)");
   console.log("dense " + d.items.length + " objects: 160 edits equal the full pass; incremental mean " + (incMs / 160).toFixed(1) + " ms, worst " + worst.toFixed(1) + " ms, up to " + shorts + " shorts");
 }
-// A long island forces several sorted runs of contact edges. Direct and indirect
-// short witnesses must still match the sweep's ordering after every yield.
+// A long shorted island, read in many slices. Direct and indirect short witnesses (the least contact
+// of two nets, else the least entities of two nets) equal the full pass's after every yield.
 for (const direct of [true,false]) {
   const d=Waffle.sheet("pcb","Shorted island"), defs=new Map();
   for(let k=0;k<4201;k++){
@@ -71,7 +71,7 @@ for (const direct of [true,false]) {
   assert.equal(full.shorts[0].direct,direct,"exercise the intended witness path");
   let next=work.next(), slices=0;
   while(!next.done){slices++;next=work.next();}
-  assert.ok(slices>12,"the large connection projection yields throughout the sweep");
+  assert.ok(slices>12,"the large connection projection yields throughout");
   assert.equal(pick(next.value),pick(full),"sliced short witness and connection lines equal the full pass");
 }
 // Retained islands with fewer than two terminals cannot join any nodes. An
