@@ -142,7 +142,7 @@ const boxText = b => b ? b.map(v => Math.round(v * 1e6) / 1e6).join(",") : "none
 const shown = x => JSON.stringify([x.key, x.check, x.severity, x.title, x.message, x.why, x.objects, x.at, x.net, x.netPair, x.line, x.land, x.box, x.layer, x.value, x.subject, x.fix?.label, x.dismissalKeys]);
 const insightsState = st => ({nets: byKey(st.byNet), grid: byKey(st.grid), big: sorted(st.big).join(","),
   boxes: sorted([...st.boxes].map(([id, b]) => id + " " + boxText(b))).join("\n"), live: sorted(st.live.keys()).join(",")});
-const extrasState = st => ({members: byKey(st.members), grids: st.grids.map(byKey), big: sorted(st.big).join(","),
+const extrasState = st => ({members: byKey(st.members), grids: sorted([...st.grids].map(([n, g]) => n + ": " + g.cells.map(byKey).join(" | ") + " | " + sorted(g.big).join(","))).join("\n"),
   items: sorted([...st.items].map(([id, e]) => id + " " + boxText(e.box))).join("\n")});
 const netlist = X => ({parts: sorted(X.parts.keys()).join(","), pins: sorted([...X.pinsOf].map(([net, l]) => net + " = " + sorted(l.map(e => e.id + "/" + e.pin)).join(","))).join("\n")});
 const QUERIES = ["IsTrack", "IsVia", "IsPad", "IsComponent", "InNet('N1')", "InNet('GND') And OnLayer('Top')", "Width > 0.25mm", "net", "net where name = \"N3\"", "pad where net.name = \"N2\"",
