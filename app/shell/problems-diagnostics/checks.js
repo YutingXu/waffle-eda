@@ -317,6 +317,7 @@ globalThis.WaffleChecks = (() => {
     if (old && old.raw === list && old.adapt === adapt && JSON.stringify(old.meta) === JSON.stringify(meta)) return false;
     const component = performanceComponent(source);
     const span = component && G.WaffleDiagnostics?.performance?.begin(component, "publish");
+    if (!old) keysAdded++;
     layers.set(k, {scope, source, raw: list, adapt, meta, list: null, at: Date.now()});
     if (source !== "insights") shadow.read = false;
     revision++; notify();
@@ -325,16 +326,26 @@ globalThis.WaffleChecks = (() => {
   }
   // After an edit: layers of documents that are gone, and DFM results of a board that changed since its
   // DFM run (DFM is not re-run live; Check Design or Tools › DFM Check run it again).
+  // (Nothing to look at while the document list is the one last looked at (by the journal), no layer came under a new
+  // key, and no layer is a DFM run's: a layer published again under its key is of the same document.)
+  let prunedAt = null, keysAdded = 0;
   function pruneLayers() {
     const p = scheduler.host?.()?.project?.();
     if (!p) return;
-    const ids = new Set((p.documents || []).map(d => d.id));
+    const docs = p.documents || [], U = G.WaffleUndoStore;
+    // (The journal's count of changes outside the objects moves with any change of the document list.)
+    const outer = U?.outer && U.root?.() === p && !U.unrecorded?.() ? U.outer() : NaN;
+    if (prunedAt && prunedAt.docs === docs && prunedAt.outer === outer && prunedAt.keys === keysAdded && !prunedAt.dfm) return;
+    const ids = new Set(docs.map(d => d.id));
     let n = 0;
     for (const [k, l] of [...layers]) {
       if (l.scope !== "project" && !ids.has(l.scope)) { layers.delete(k); n++; continue; }
       if (l.source === "dfm" && l.meta?.version != null) { const d = p.documents.find(x => x.id === l.scope); if (docVersion(d, p) !== l.meta.version) { layers.delete(k); n++; } }
     }
     if (n) { shadow.read = false; revision++; notify(); }
+    let dfm = false;
+    for (const l of layers.values()) if (l.source === "dfm" && l.meta?.version != null) { dfm = true; break; }
+    prunedAt = {docs, outer, keys: keysAdded, dfm};
   }
   function docVersion(d, p) { const v = d && G.WaffleUndoStore?.documentVersions?.(d, p); return v ? v.floor + "/" + v.items + "/" + v.outer : null; }
   function clear(scope, source) {
@@ -456,10 +467,16 @@ globalThis.WaffleChecks = (() => {
     const drc = meta(doc, "drc");
     return !!drc && !drc.pending;
   }
+  // What the waivers and dismissals are read from: the journal's count of changes outside the
+  // objects where it holds this project and nothing is unrecorded (an edit of objects leaves it), else their text.
+  function waiverStamp(project, d, muted) {
+    const U = G.WaffleUndoStore;
+    if (U?.outer && U.root?.() === project && !U.unrecorded?.()) return "o" + U.outer();
+    return JSON.stringify([project?.waivers, d, muted, (project?.documents || []).map(doc => doc.drcWaivers).filter(list => list?.length)]);
+  }
   function problemReport(project) {
     const W = G.WaffleWaivers, d = project?.insights?.dismissed, muted = project?.insights?.muted;
-    const boardWaivers = (project?.documents || []).map(doc => doc.drcWaivers).filter(list => list?.length);
-    const stamp = W ? JSON.stringify([project?.waivers, d, muted, boardWaivers]) : "";
+    const stamp = W ? waiverStamp(project, d, muted) : "";
     if (lastProblems?.revision === revision && lastProblems.project === project && lastProblems.stamp === stamp) return lastProblems;
     const scopes = [...findingsByDocument().values()];
     let active, waived;
@@ -467,7 +484,7 @@ globalThis.WaffleChecks = (() => {
       get active() {return active ??= scopes.flatMap(entry => entry.findings);},
       get waived() {return waived ??= violations({source:"drc-waived"});},
       stale:[], total:0, bad:false};
-    if (W && project && (project.waivers?.list?.length || Object.keys(d || {}).length || Object.keys(muted || {}).length || boardWaivers.length)) {
+    if (W && project && (project.waivers?.list?.length || Object.keys(d || {}).length || Object.keys(muted || {}).length || (project.documents || []).some(doc => doc.drcWaivers?.length))) {
       const findings = report.active, priorWaived = report.waived;
       const m = W.match(project, findings.concat(priorWaived), {complete:coveredBy});
       const hidden = new Set(m.waived.map(match => match.violation));

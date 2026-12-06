@@ -108,12 +108,24 @@ globalThis.WaffleInsightsUI = (() => {
       })]);
     }
     const U = G.WaffleUndoStore, p = host.project(), out = [], docs = [d];
-    if (d.kind === "schematic" || E().enabledChecks(d.kind).some(c => c.schematicInputs)) {
+    if (d.kind === "schematic" || readsSheets(d.kind)) {
       for (const sheet of p?.documents || []) if (sheet !== d && sheet.kind === "schematic") docs.push(sheet);
     }
     for (const x of docs) { const v = U?.documentVersions?.(x, p); if (!v) return null; out.push(x.id + ":" + v.floor + "/" + v.items + "/" + v.outer + "/" + v.pours); }
     const v0 = U?.documentVersions?.(d, p);
     return out.join(",") + "|" + v0.project + "|" + v0.library;
+  }
+  // Whether an enabled check of a kind reads the sheets: kept while the registered checks and the
+  // insights' preferences stand (each check's on/off is a preference, read per check).
+  let sheetReaders = null, prefsWatched = false;
+  function readsSheets(kind) {
+    const P = G.WafflePrefs, n = E().checks().length;
+    if (!prefsWatched && P?.on) { prefsWatched = true; P.on("insights.", () => { sheetReaders = null; }); }
+    if (!prefsWatched) return E().enabledChecks(kind).some(c => c.schematicInputs);
+    if (sheetReaders?.n !== n) sheetReaders = {n, kinds: new Map()};
+    let v = sheetReaders.kinds.get(kind);
+    if (v === undefined) sheetReaders.kinds.set(kind, v = E().enabledChecks(kind).some(c => c.schematicInputs));
+    return v;
   }
   const stamps = new Map();
   const owes = d => !!engine?.state(d.id)?.owed?.size;

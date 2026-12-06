@@ -211,6 +211,24 @@ test("the status and Problems share an incremental report across documents, sour
   assert.deepEqual(keys(next.active), keys(full.filter(v => !waived.has(v))));
   assert.deepEqual(keys(next.waived), keys([...waived]));
   assert.equal(next.total, next.active.length + next.stale.length);
+  // With the journal holding the project, an edit of objects leaves the waivers unread; a waiver
+  // made or taken back (recorded, by Undo, or not yet recorded) is seen at once.
+  const U = WaffleUndoStore, history = [], future = [];
+  U.reset(); U.touch(p); U.sync(p);
+  const held = K.problemReport(p), reportOf = () => K.problemReport(p);
+  first.items[0].x += 1; U.record(p, {doc: first, items: [first.items[0]]});
+  assert.strictEqual(reportOf(), held, "an edit of objects keeps the report");
+  const before = U.mark(p);
+  // (As the editor makes it: inside an edit, which tells the journal.)
+  W.waive(p, held.active.find(v => v.doc === other.id), {holds: "always"}); U.touch(p);
+  assert.equal(reportOf().total, held.total - 1, "a waiver not yet recorded is seen");
+  U.checkpoint(history, future, before); U.sync(p);
+  assert.equal(reportOf().total, held.total - 1, "and once recorded");
+  assert.ok(U.jump(history, future, U.mark(p), -1));
+  assert.equal(reportOf().total, held.total, "Undo takes it back");
+  assert.ok(U.jump(history, future, U.mark(p), 1));
+  assert.equal(reportOf().total, held.total - 1, "Redo puts it back");
+  U.reset();
   K.clear();
 });
 
@@ -483,6 +501,35 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
   } finally {
     globalThis.performance = realPerformance;
     K.scheduler.reset(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.WafflePower;
+  }
+});
+
+test("after an edit the findings of a document that left go, and the layers are not looked at while nothing they hang on changed", () => {
+  const a = {kind: "pcb", id: "pa", name: "A", items: []}, b = {kind: "pcb", id: "pb", name: "B", items: []};
+  const project = {value: {format: "atrium", name: "Prune", library: [], documents: [a, b]}}, panes = {value: [a]};
+  const setTimer = globalThis.setTimeout, clearTimer = globalThis.clearTimeout;
+  const finding = (scope, id) => K.publish(scope, "drc", [{type: "annularRing", ruleName: "Ring", id, at: [1, 1], actual: .05, required: .1, limit: "min", title: "Via"}], f => K.fromDRC(f, scope));
+  const on = scope => K.violations({}).filter(v => v.doc === scope).length;
+  try {
+    U.reset(); K.scheduler.reset(); K.clear(); timers.clear(); jobs.clear(); listeners.clear();
+    const host = harness(project, panes);
+    K.scheduler.attach(host);
+    U.touch(project.value); U.sync(project.value);
+    finding("pa", "v1"); finding("pb", "v2");
+    emit("change");
+    assert.deepEqual([on("pa"), on("pb")], [1, 1]);
+    // A finding published for a document the project does not hold goes at the next edit.
+    finding("pz", "v3"); assert.equal(on("pz"), 1);
+    emit("change"); assert.equal(on("pz"), 0);
+    // A document taken out of the project, recorded, and one taken out before the journal recorded it.
+    project.value.documents.splice(1, 1); U.record(project.value);
+    emit("change"); assert.deepEqual([on("pa"), on("pb")], [1, 0]);
+    const c = {kind: "pcb", id: "pc", name: "C", items: []};
+    project.value.documents.push(c); U.record(project.value); finding("pc", "v4"); emit("change");
+    project.value.documents.splice(1, 1); U.touch(project.value);
+    emit("change"); assert.equal(on("pc"), 0, "an unrecorded change of the document list is looked at");
+  } finally {
+    K.scheduler.reset(); K.clear(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.WafflePower;
   }
 });
 
