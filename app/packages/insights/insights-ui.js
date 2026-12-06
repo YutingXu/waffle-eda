@@ -108,12 +108,24 @@ globalThis.WaffleInsightsUI = (() => {
       })]);
     }
     const U = G.WaffleUndoStore, p = host.project(), out = [], docs = [d];
-    if (d.kind === "schematic" || E().enabledChecks(d.kind).some(c => c.schematicInputs)) {
+    if (d.kind === "schematic" || readsSheets(d.kind)) {
       for (const sheet of p?.documents || []) if (sheet !== d && sheet.kind === "schematic") docs.push(sheet);
     }
     for (const x of docs) { const v = U?.documentVersions?.(x, p); if (!v) return null; out.push(x.id + ":" + v.floor + "/" + v.items + "/" + v.outer + "/" + v.pours); }
     const v0 = U?.documentVersions?.(d, p);
     return out.join(",") + "|" + v0.project + "|" + v0.library;
+  }
+  // Whether an enabled check of a kind reads the sheets: kept while the registered checks and the
+  // insights' preferences stand (each check's on/off is a preference, read per check).
+  let sheetReaders = null, prefsWatched = false;
+  function readsSheets(kind) {
+    const P = G.WafflePrefs, n = E().checks().length;
+    if (!prefsWatched && P?.on) { prefsWatched = true; P.on("insights.", () => { sheetReaders = null; }); }
+    if (!prefsWatched) return E().enabledChecks(kind).some(c => c.schematicInputs);
+    if (sheetReaders?.n !== n) sheetReaders = {n, kinds: new Map()};
+    let v = sheetReaders.kinds.get(kind);
+    if (v === undefined) sheetReaders.kinds.set(kind, v = E().enabledChecks(kind).some(c => c.schematicInputs));
+    return v;
   }
   const stamps = new Map();
   const owes = d => !!engine?.state(d.id)?.owed?.size;
@@ -242,7 +254,8 @@ globalThis.WaffleInsightsUI = (() => {
   // The insights to show for a document: the engine's, without dismissed ones (re-read when the store changes).
   function current(d) {
     if (!d || !engine) return [];
-    const p = host.project(), s = p?.insights, K = G.WaffleChecks, sig = (s && typeof s === "object" ? Object.keys(s.dismissed || {}).join() + "|" + Object.keys(s.muted || {}).join() : "") + "|" + (K?.revision?.() ?? "");
+    // (What shadows a hint, not the store's revision: the list stands over a publication that changes no shadow, this panel's own included.)
+    const p = host.project(), s = p?.insights, K = G.WaffleChecks, sig = (s && typeof s === "object" ? Object.keys(s.dismissed || {}).join() + "|" + Object.keys(s.muted || {}).join() : "") + "|" + (K?.shadowVersion?.() ?? K?.revision?.() ?? "");
     const c = shown.get(d.id);
     if (c && c.sig === sig && c.project === p) return c.list;
     // A hint the rule or the fab already reports for the same object is left out (one check per question).

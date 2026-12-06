@@ -1123,7 +1123,8 @@ void main(){
   // A move or property change with the same slots writes those instances back in place.
   function reorder(S) {
     if (!S.reorder.size) return;
-    const order = new Map(S.cache.all.map((item, index) => [item, index]));
+    // (The cache's ranks grow along its list where it keeps them: canvas.js ranksOf.)
+    const ranks = S.cache.ranks, order = ranks || new Map(S.cache.all.map((item, index) => [item, index]));
     for (const b of S.reorder) {
       const slots = [];
       for (let s = 0; s < b.n; s++) if (b.own[s]) slots.push(s);
@@ -1149,7 +1150,7 @@ void main(){
   function fillOrder(S, l) {
     const tri = l.tri, seg = l.seg, key = [S.rev, tri.n, seg.n, tri.dead, seg.dead].join("|");
     if (l.fillOrder?.key === key) return l.fillOrder.runs;
-    if (S.itemOrder?.rev !== S.rev) S.itemOrder = {rev: S.rev, of: new Map(S.cache.all.map((item, n) => [item, n]))};
+    if (S.itemOrder?.rev !== S.rev) S.itemOrder = {rev: S.rev, of: S.cache.ranks || new Map(S.cache.all.map((item, n) => [item, n]))};
     const of = S.itemOrder.of, runs = [];
     let s = 0, owner = null, rank = 0;
     for (let v = 0; v < tri.n;) {
@@ -1290,8 +1291,12 @@ void main(){
         }
       }
       S.rev = c.rev; S.cache = c; S.lib = c.lib; S.defs = c.defs; S.byId = c.byId; S.viewItems = null;
+      // An object put in place of another under its id takes over its slots (replace), as an edit in place does.
+      let again = null;
       for (const {id, item} of contiguous ? p ? p.removed.values() : delta.removed : []) {
-        kill(S, id); S.prints?.delete(item);
+        again ??= new Set(Array.from(changed = Array.from(changed), i => i.id));
+        if (!again.has(id)) kill(S, id);
+        S.prints?.delete(item);
         S.textItems.delete(item);
         n++;
       }
@@ -1307,7 +1312,8 @@ void main(){
       }
       for (const i of changed) {
         if (twoD(i)) S.textItems.add(i); else S.textItems.delete(i);
-        if (c.boxes.has(i)) replace(S, i, !delta?.appendOnly, effective); n++;
+        if (c.boxes.has(i)) replace(S, i, !delta?.appendOnly, effective); else if (again?.has(i.id)) kill(S, i.id);
+        n++;
       }
     }
     // Pad and via stacks show the active layer's land. The first scene can
@@ -1598,7 +1604,8 @@ void main(){
     return S.outline;
   }
   function airwires(S, result, tint) {
-    if (S.airRes === result && S.airTint === tint.key) return;
+    // The same wires as the last result's (a list that stands while no wire changed) are in the buffer already.
+    if (S.airRes?.airwires === result?.airwires && S.airTint === tint.key) { S.airRes = result; return; }
     S.airRes = result; S.airTint = tint.key; S.airGroups = null;
     const b = S.air; clear(b); b.glCap = 0;
     const wires = result?.airwires || [], colours = tint.byNet;
@@ -2559,6 +2566,37 @@ void main(){
     }
   }
 
+  // Layers that tie in PCB.order paint in the order the objects in view are met (scope). An edit
+  // of objects leaves that order in two cases. Every layer the objects paint, before and after, is
+  // a layer of the scene with a rank of its own: such an object is not one a tied layer is first
+  // met at, and it brings or takes no layer. Or an object changed where it stands in the list (a
+  // part moved or turned), paints the same layers as before, and is in view as before: it is met
+  // at the same place with the same layers. The change summary (edit-summary.js) names the
+  // objects; anything else that changed, an object that came or went on a tied layer, or an edit
+  // the journal cannot name, asks the order again.
+  function orderStands(I, S, doc, defs, c) {
+    const E = G.WaffleEditSummary, at = S.orderAt;
+    if (!E || !at || at.doc !== doc || at.defs !== defs || at.size !== S.layers.size || at.lod !== c.lod || !I.paintLayers || G.WaffleUndoStore?.unrecorded?.()) return false;
+    const B = c.bounds, v = at.viewport, whole = !!(B && v[0] <= B[0] && v[1] <= B[1] && v[2] >= B[2] && v[3] >= B[3]);
+    if (whole !== at.whole) return false;
+    const sum = E.of(doc, at.cursor, {defs});
+    if (!sum?.outside || sum.outside.any || sum.outside.pours) return false;
+    const alone = side => !side || I.paintLayers(doc, defs, side.item).every(layer => at.alone.has(layer));
+    // Met by the painter: every object with a box when the view holds the whole board, else those whose box reaches the view.
+    const met = box => !!box && box.every(Number.isFinite) && (whole || box[0] <= v[2] && box[2] >= v[0] && box[1] <= v[3] && box[3] >= v[1]);
+    // Whether no object the journal names was taken out of the list and put back (it may stand elsewhere in it): asked once.
+    let stayed;
+    const inPlace = () => stayed ??= !!G.WaffleUndoStore?.orderedItemChanges?.(doc, sum.from, id => !!sum.objects.get(id)?.was);
+    for (const o of sum.objects.values()) {
+      if (alone(o.was) && alone(o.now)) continue;
+      if (!o.was || !o.now || !o.live || !I.itemBox || !inPlace()) return false;
+      const before = I.paintLayers(doc, defs, o.was.item), after = I.paintLayers(doc, defs, o.live);
+      if (before.length !== after.length || before.some((layer, i) => layer !== after[i])) return false;
+      if (met(I.itemBox(doc, defs, o.was.item)) !== met(I.itemBox(doc, defs, o.live))) return false;
+    }
+    at.cursor = sum.cursor;
+    return true;
+  }
   // A frame's view for the 2D top layer: the viewport, whether the active layer is painted
   // above everything, and the options for a flipped board. It also settles the order of layers that tie in
   // PCB.order, which canvas.js paints in the order it meets them in view.
@@ -2573,8 +2611,11 @@ void main(){
     const plan = layerPlan(st, opts, flipped);
     // Single-layer mode shows only the active layer and spanning Multi copper, whose ranks differ.
     const tied = opts.layerMode !== "single" && I.paintOrder && plan.tied;
-    const key = tied ? [c.rev, ...cam, active, opts.layerMode, ...(opts.hidden || []), opts.highlight || "", opts.selected,
-      ...(opts.selectedIds || []), ...(goneIds(opts) || [])].join("|") : null;
+    const viewKey = tied ? [...cam, active, opts.layerMode, ...(opts.hidden || []), opts.highlight || "", opts.selected,
+      ...(opts.selectedIds || []), ...(goneIds(opts) || [])].join("|") : null, key = tied ? c.rev + "|" + viewKey : null;
+    // The same view after an edit that cannot change the order (orderStands): the order is not asked again.
+    if (tied && key !== S.orderKey && S.order && S.orderView === viewKey && S.orderPours === list && !opts.transientGeometry &&
+        orderStands(I, S, doc, defs, c)) S.orderKey = key;
     const orderChanged = tied && (key !== S.orderKey || S.orderPours !== list);
     if (orderChanged) {
       let pourLayers = null;
@@ -2603,11 +2644,24 @@ void main(){
         const names = [...new Set([...exact, ...[...S.layers.values()].map(l => l.layer)])].sort((a, b) => plan.rank(a) - plan.rank(b));
         if (S.order?.size !== names.length || names.some((layer, i) => S.order.get(layer) !== i))
           S.order = new Map(names.map((l, i) => [l, i]));
-        S.orderKey = key; S.orderPourSignature = contribution;
+        S.orderKey = key; S.orderPourSignature = contribution; S.orderView = viewKey;
+        // The scene's layers whose rank no other layer of the order shares (orderStands).
+        const E = G.WaffleEditSummary, cursor = !opts.transientGeometry && E ? E.cursor(doc, {defs}) : null;
+        if (!cursor?.stamp) S.orderAt = null;
+        else {
+          const alone = new Set(), scene = new Set();
+          for (const l of S.layers.values()) scene.add(l.layer);
+          names.forEach((layer, i) => {
+            const r = plan.rank(layer);
+            if (scene.has(layer) && (!i || plan.rank(names[i - 1]) !== r) && (i + 1 === names.length || plan.rank(names[i + 1]) !== r)) alone.add(layer);
+          });
+          S.orderAt = {doc, defs, cursor, size: S.layers.size, alone, viewport, lod: c.lod,
+            whole: !!(B && viewport[0] <= B[0] && viewport[1] <= B[1] && viewport[2] >= B[2] && viewport[3] >= B[3])};
+        }
       }
       S.orderPours = list;
     } else if (!tied) {
-      S.order = null; S.orderKey = null; S.orderPours = null;
+      S.order = null; S.orderKey = null; S.orderPours = null; S.orderAt = null;
     }
     return {viewport, top, active, o2};
   }

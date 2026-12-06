@@ -1,0 +1,96 @@
+"use strict";
+// The canvas's cache of a board after objects come and go (canvas.js sync and apply). Objects the
+// journal names as new at the end of the list, and objects it names as gone, change the list of
+// drawn objects and the spatial index in place; anything else compares the list as before. Seeded
+// random edits run through the real undo journal (moves, objects that come at the end and in the
+// middle, objects that go, an object replaced under its id, an object that comes while two others
+// change places in the list, undo and redo), on
+// a small board and on one of thousands of objects; after every step the kept cache must equal the
+// cache of a view that never saw the board before: the drawn objects in order, their boxes, and
+// what a query of any region returns, in order (the bounds may keep the extent of what left).
+// Run: node tests/canvas/canvas-cache-kept.cjs [--quick]
+const assert = require("node:assert/strict");
+const {appFile} = require("../support/app-source-paths.cjs");
+for (const m of ["model", "parts", "spatial", "pcb-appearance", "undo-store", "canvas", "pcb-net-labels"]) require(appFile(m + ".js"));
+require("../pcb/dense-board.js");
+const U = WaffleUndoStore, quick = process.argv.includes("--quick");
+function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const ctx = new Proxy({}, {get: (target, key) => target[key] ?? (() => {})});
+const view = () => { const v = WaffleCanvas.create({isConnected: true, getContext: () => ctx, getBoundingClientRect: () => ({width: 400, height: 300})}); v.onRepaint(() => {}); return v.internals(); };
+
+function run(size, steps, seed, label) {
+  const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
+  const {d: doc, defs} = makeWaffleBenchmarkBoard(size), project = {documents: [doc], library: [...defs.values()]};
+  const w = size * 2.3, h = size * 1.72, spare = [];
+  U.reset(); U.touch(project); U.sync(project);
+  const history = [], future = [];
+  let uid = 0, n = 0, tail = 0, inside = 0;
+  const via = () => ({id: "nv" + (++uid), kind: "via", x: r() * w, y: r() * h, diameter: .6, drill: .3, layer: "Multi"});
+  const ops = [
+    ["move", () => { const i = pick(doc.items); if (i.points) i.points = i.points.map(q => [q[0] + .3, q[1]]); else i.x += .3; return [i]; }],
+    ["one comes at the end", () => { const v = via(); doc.items.push(v); return [v]; }],
+    ["three come at the end", () => { const l = [via(), via(), {id: "nt" + (++uid), kind: "track", layer: "Top", width: .2, points: [[r() * w, r() * h], [r() * w, r() * h]]}]; doc.items.push(...l); return l; }],
+    ["one with nothing to draw comes at the end", () => { const t = {id: "ne" + (++uid), kind: "track", layer: "Top", width: .2, points: []}; doc.items.push(t); return [t]; }],
+    ["one comes in the middle", () => { if (r() < .5) return undefined; const v = via(); doc.items.splice(Math.floor(r() * doc.items.length), 0, v); return [v]; }],
+    ["one goes", () => { if (doc.items.length < 12) return undefined; const i = pick(doc.items); doc.items.splice(doc.items.indexOf(i), 1); spare.push(i); return [i]; }],
+    ["one goes and one comes", () => { if (doc.items.length < 12) return undefined; const i = pick(doc.items), v = via(); doc.items.splice(doc.items.indexOf(i), 1); doc.items.push(v); return [i, v]; }],
+    ["one comes back at the end", () => { const i = spare.pop(); if (!i || doc.items.some(x => x.id === i.id)) return undefined; doc.items.push(i); return [i]; }],
+    ["one is replaced under its id", () => { if (r() < .5) return undefined; const k = Math.floor(r() * doc.items.length), was = doc.items[k]; if (was.kind === "part") return undefined; const now = {...was}; if (now.points) now.points = now.points.map(q => [q[0], q[1] + .2]); else now.y += .2; doc.items[k] = now; return [was, now]; }],
+    ["one comes at the end while another moves in the list", () => { if (r() < .6) return undefined; const v = via(), k = Math.floor(r() * (doc.items.length - 1)); [doc.items[k], doc.items[k + 1]] = [doc.items[k + 1], doc.items[k]]; doc.items.push(v); return null; }],
+    // Order alone: nothing of the objects changes.
+    ["two change places in the list", () => { const k = Math.floor(r() * (doc.items.length - 1)), a = doc.items[k], b = doc.items[k + 1]; doc.items[k] = b; doc.items[k + 1] = a; return [a, b]; }],
+    ["one moves elsewhere in the list", () => { const k = Math.floor(r() * doc.items.length), i = doc.items[k]; doc.items.splice(k, 1); doc.items.splice(Math.floor(r() * doc.items.length), 0, i); return [i]; }],
+    ["one comes back in the middle", () => { const i = spare.pop(); if (!i || doc.items.some(x => x.id === i.id)) return undefined; doc.items.splice(Math.floor(r() * doc.items.length), 0, i); return [i]; }],
+    ["three come in the middle", () => { const l = [via(), via(), via()]; for (const v of l) doc.items.splice(Math.floor(r() * doc.items.length), 0, v); return l; }],
+    ["one goes while another comes in the middle", () => { if (doc.items.length < 12) return undefined; const i = pick(doc.items), v = via(); doc.items.splice(doc.items.indexOf(i), 1); doc.items.splice(Math.floor(r() * doc.items.length), 0, v); spare.push(i); return [i, v]; }],
+    // Gains or loses what it draws, in place, while another comes at the end.
+    ["one loses its drawing while another comes at the end", () => { const t = doc.items.find(i => i.kind === "track" && i.points.length); if (!t) return undefined; t.points = r() < .5 ? [] : t.points; const v = via(); doc.items.push(v); return [t, v]; }],
+    ["one gains its drawing while another comes in the middle", () => { const t = doc.items.find(i => i.kind === "track" && !i.points.length); if (!t) return undefined; t.points = [[r() * w, r() * h], [r() * w, r() * h]]; const v = via(); doc.items.splice(Math.floor(r() * doc.items.length), 0, v); return [t, v]; }],
+    ["one loses its drawing while another comes in the middle", () => { const t = doc.items.find(i => i.kind === "track" && i.points.length > 1); if (!t) return undefined; t.points = []; const v = via(); doc.items.splice(Math.floor(r() * doc.items.length), 0, v); return [t, v]; }],
+    ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
+    ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
+    ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
+  const kept = view();
+  const read = (I, boxes) => {
+    const c = I.sync(doc, defs), ids = c.all.map(i => i.id);
+    return {ids, length: c.length, bounds: c.bounds, boxes: c.all.map(i => c.boxes.get(i)), queries: boxes.map(b => I.query(doc, defs, b).map(i => i.id))};
+  };
+  function check(name) {
+    // Regions of every size, the whole board among them.
+    const boxes = [[-1e3, -1e3, 1e3, 1e3]];
+    for (let k = 0; k < 6; k++) { const x = r() * w, y = r() * h, e = pick([.5, 3, 12, 40]); boxes.push([x, y, x + e, y + e]); }
+    const before = kept.sync(doc, defs).all, mine = read(kept, boxes), theirs = read(view(), boxes);
+    // The bounds only grow between rebuilds (an object that left, or moved inwards, leaves them as
+    // they were): the kept ones hold a new view's.
+    const a = mine.bounds, b = theirs.bounds;
+    assert.ok(!b || a && a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3], label + ", " + name + ": the kept bounds hold a new view's");
+    mine.bounds = theirs.bounds = null;
+    assert.deepEqual(mine, theirs, label + ", " + name + ": the kept cache is a new view's");
+    assert.deepEqual(mine.ids, doc.items.filter(i => mine.ids.includes(i.id)).map(i => i.id), label + ", " + name + ": the drawn objects are in the order of the list");
+    n++;
+    return before;
+  }
+  let list = check("first");
+  for (let k = 0; k < steps; k++) {
+    const [name, apply] = pick(ops), before = U.mark(project), told = apply();
+    if (told === undefined) continue;
+    if (told !== "jump") U.checkpoint(history, future, before, name);
+    if (Array.isArray(told) && r() < .6) U.record(project, {doc, items: told}); else U.record(project);
+    WaffleCanvas.edited(false);   // as the editor says after every edit
+    // Now and then the spatial index is made again from the list as it is (as when a view first asks a region).
+    if (k % 7 === 3) kept.sync(doc, defs).index = null;
+    const now = check(name + " (step " + k + ")");
+    // The same list object, changed in place: the objects came at its end or went, and nothing else was read.
+    if (now === list && /comes at the end|comes back|^one goes/.test(name)) tail++;
+    if (now === list && /in the middle|places in the list|elsewhere in the list|replaced/.test(name)) inside++;
+    list = now;
+  }
+  console.log("ok - " + label + ": " + doc.items.length + " objects, " + n + " caches equal a new view's, " + tail + " brought up to date at the end, " + inside + " with objects put inside the list");
+  assert.ok(tail > 5, label + ": objects that came at the end or went were taken in place (" + tail + ")");
+  assert.ok(inside > 5, label + ": objects that came inside the list or moved in it were put in their places (" + inside + ")");
+  U.reset();
+}
+run(6, quick ? 150 : 700, 3, "small board");
+run(6, quick ? 150 : 700, 21, "small board, another seed");
+run(60, quick ? 40 : 160, 5, "board of thousands");
+console.log("PASS the canvas cache equals a new view's after objects come and go");

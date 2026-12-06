@@ -95,7 +95,20 @@ edit(() => { board.items = board.items.filter(item => item !== gone); }, [gone])
 assert.equal(compare().byId.has(gone.id),false);
 assert.equal(visits,0,"a filter that takes items out reads as their removal");
 step(-1); assert.equal(compare().byId.get(gone.id),gone);
-assert.equal(visits,board.items.length,"putting one back in the middle uses the full projection");
+assert.equal(visits,0,"an object that is not a part put back in the middle is followed by its id");
+// A track put in place of another under its id, and two tracks that change places: by id too.
+const replaced = {...tracks[9], width: .3};
+edit(() => { board.items[board.items.indexOf(tracks[9])] = replaced; }, [tracks[9], replaced]);
+assert.equal(compare().byId.get(replaced.id),replaced);
+edit(() => { const k = board.items.indexOf(tracks[20]); [board.items[k], board.items[k + 1]] = [board.items[k + 1], board.items[k]]; }, [tracks[20], tracks[21]]);
+compare(); step(-1); compare(); step(-1); compare(); step(1); step(1); compare();
+assert.equal(visits,0,"a replaced object and a change of places are followed by id");
+// A part put back in the middle of the list (Undo of its removal) is projected afresh: the parts keep the list's order.
+edit(() => { board.items.splice(board.items.indexOf(parts[2]), 1); }, [parts[2]]);
+compare(); step(-1);
+assert.ok(compare().components.includes(parts[2]));
+assert.equal(visits,board.items.length,"a part put back in the middle uses the full projection");
+visits = 0;
 visits = 0;
 edit(() => { board.items = [...board.items.slice(1), board.items[0]]; }, []);
 compare();

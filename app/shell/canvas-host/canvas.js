@@ -707,6 +707,10 @@ globalThis.WaffleCanvas = (() => {
   }
   // Layers tied in PCB.order paint in the order met. Local paints share the full viewport's order.
   const boardOrder={force:null,last:null};
+  // More objects than this leaving at once rebuild the list of drawn objects in one pass.
+  const TAIL_MAX=32;
+  // Objects of the list passed over (nothing to draw) on the way to a neighbour with a rank (placeAt).
+  const WALK_MAX=64;
   function collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod,orderOnly=false){
     const names=orderOnly?new Set():null, layers=orderOnly?null:new Map(), selectedParts=orderOnly?null:[];
     function bucket(layer){
@@ -1163,7 +1167,7 @@ globalThis.WaffleCanvas = (() => {
     let ctx=canvas.getContext("2d");
     let scale=8, referenceScale=8, cx=0, cy=0, width=0,height=0,dpr=1;
     // This view's internals for canvas-fast.js (lazy).
-    const I={netLabels:()=>netLabels,canvas,paint,sync,worldToScreen,drawItem,frame:()=>last,openingOverview:()=>!!openingOverview,armIdle:()=>armIdle(),repaint:cameraChanged=>repaint?.(cameraChanged && !!gesture),surfacesLost(){finishGesture();shown=null;},size:null,drawBoard,paintTop,query,canBatch,paintLayers,paintOrder,pourState,pourFrame,airwireConnectivity,cam:()=>[cx,cy,scale,flipped,width,height,dpr],
+    const I={netLabels:()=>netLabels,canvas,paint,sync,worldToScreen,drawItem,frame:()=>last,openingOverview:()=>!!openingOverview,armIdle:()=>armIdle(),repaint:cameraChanged=>repaint?.(cameraChanged && !!gesture),surfacesLost(){finishGesture();shown=null;},size:null,drawBoard,paintTop,query,canBatch,paintLayers,itemBox:(doc,defs,i)=>objectBox(i,doc,defs),paintOrder,pourState,pourFrame,airwireConnectivity,cam:()=>[cx,cy,scale,flipped,width,height,dpr],
       // Runs f with the camera at (x, y, s), then restores it (canvas-gpu.js prepares a wider gesture layer).
       withCamera(x,y,s,f){const a=cx,b=cy,k=scale;cx=x;cy=y;scale=s;try{return f();}finally{cx=a;cy=b;scale=k;}},
       // Exposed pan strips in the caller's units, [x0, y0, x1, y1]. The full-width strip owns the corner.
@@ -1237,8 +1241,58 @@ globalThis.WaffleCanvas = (() => {
     }
     // A whole-design view needs bounds only. A partial view or a hit builds the grid on demand.
     function spatial(c){
-      if(!c.index && globalThis.WaffleSpatial)c.index=WaffleSpatial.create(c.doc.items,i=>c.boxes.get(i),c.doc.kind==="pcb"?4:10);
+      if(!c.index && globalThis.WaffleSpatial){
+        if(c.ranks){c.index=WaffleSpatial.create([],i=>c.boxes.get(i),c.doc.kind==="pcb"?4:10);for(const i of c.all)c.index.insert(i,c.ranks.get(i));}
+        else c.index=WaffleSpatial.create(c.doc.items,i=>c.boxes.get(i),c.doc.kind==="pcb"?4:10);
+      }
       return c.index;
+    }
+    // Ranks: a number per drawn object that grows along c.all, the order the spatial index sorts by.
+    // Kept only once an object comes inside the list (until then an object's rank is its place in the
+    // list when the index was made, or the next free one at the end): read from c.all once, then an
+    // object put between two others takes a rank between theirs.
+    function ranksOf(c){
+      if(c.ranks)return c.ranks;
+      const R=c.ranks=new Map();
+      for(let k=0;k<c.all.length;k++)R.set(c.all[k],k);
+      c.rank=c.all.length;
+      c.index?.reorder(c.all);
+      if(c.preparation)c.preparation={next:0,index:null};
+      return R;
+    }
+    // Where an object of this rank stands in c.all (or would): the first place with a greater rank.
+    function rankPlace(c,r){
+      const all=c.all,R=c.ranks;let lo=0,hi=all.length;
+      while(lo<hi){const m=lo+hi>>1;if(R.get(all[m])<r)lo=m+1;else hi=m;}
+      return lo;
+    }
+    function leaveRanks(c,item){
+      const r=c.ranks.get(item);if(r===undefined)return;
+      const k=rankPlace(c,r);
+      if(c.all[k]===item)c.all.splice(k,1);
+      c.ranks.delete(item);
+    }
+    // Puts an object that stands at place `at` of the document's list into c.all between the drawn
+    // objects around it, with a rank between theirs. false: too many objects without a rank around it.
+    function placeAt(c,item,at){
+      const items=c.doc.items,R=c.ranks;
+      let lo,hi,k=at-1,n=0;
+      while(k>=0 && (lo=R.get(items[k]))===undefined){k--;if(++n>WALK_MAX)return false;}
+      k=at+1;
+      while(k<items.length && (hi=R.get(items[k]))===undefined){k++;if(++n>WALK_MAX)return false;}
+      let r;
+      if(lo===undefined && hi===undefined)r=c.rank;
+      else if(lo===undefined)r=hi-1;
+      else if(hi===undefined)r=Math.max(lo+1,c.rank);
+      else{
+        r=lo+(hi-lo)/2;
+        // No number left between the two: the ranks are read again from c.all (rare).
+        if(!(r>lo && r<hi)){c.ranks=null;ranksOf(c);return placeAt(c,item,at);}
+      }
+      if(r>=c.rank)c.rank=Math.floor(r)+1;
+      c.all.splice(rankPlace(c,r),0,item);R.set(item,r);
+      c.index?.insert(item,r);
+      return true;
     }
     function cancelPreparation(){
       if(!preparing)return;
@@ -1259,7 +1313,7 @@ globalThis.WaffleCanvas = (() => {
         while(pending.next<c.items.length){
           const at=pending.next++,i=c.items[at];
           if(!c.prints.has(i))c.prints.set(i,snapshot(i));
-          pending.index.insert(i,at);
+          pending.index.insert(i,c.ranks?c.ranks.get(i):at);
           if(pending.next%32===0 && (clock()-start>=4 || (deadline.timeRemaining?.()??0)<1))break;
         }
         if(pending.next===c.items.length){c.index=pending.index;c.preparation=null;}
@@ -1281,22 +1335,43 @@ globalThis.WaffleCanvas = (() => {
     }
     // complete: the changed list is exact without the undo journal's ids (a full scan compared every item
     // with its print, or the editor named the items it changed in place); structural changes need known ids.
-    function apply(changed,poursChanged=false,known=false,removed=[],complete=known,exact=false){
+    // tidy: the journal named every object that came or went, and no object it named moved in the list
+    // without changing (sync). Objects that came are then either at the end of the list, where every
+    // other object keeps its place and nothing else is read (tail), or the list is compared as before.
+    // placed: WaffleUndoStore.placedItems since the cache's position, or null: every object that came
+    // into the list or moved within it, with its place. Such objects go into the list of drawn objects
+    // between their neighbours (placeAt), and nothing else of the list is read.
+    function apply(changed,poursChanged=false,known=false,removed=[],complete=known,exact=false,tidy=false,placed=null){
       const c=cache,priorBounds=c.bounds;let box=null,shrinking=false,sizeDelta=0;
-      const added=changed.filter(i=>c.byId.get(i.id)!==i),structural=!!(added.length || removed.length);
+      const added=changed.filter(i=>c.byId.get(i.id)!==i),moved=placed?changed.filter(i=>placed.has(i)&&c.byId.get(i.id)===i):[];
+      // (Without places, an object the journal names that did not change may have moved in the list: it is compared.)
+      const structural=!!(added.length || removed.length || moved.length || known && !tidy && !placed);
+      const flipped=[];
       if(!exact && c.preparation && (changed.length || removed.length))c.incrementalGeometry=true;
-      let appendOnly=true;
+      let appendOnly=true,tail=false,inPlace=false;
       if(structural){
         if(!known){setCache();return;}
-        const gone=new Set(removed.map(r=>r.item)),fresh=new Set(added),before=c.all.filter(i=>!gone.has(i));
-        let pos=0,sawNew=false;
-        for(const i of c.doc.items){
-          if(fresh.has(i)){sawNew=true;continue;}
-          if(!c.boxes.has(i))continue;
-          if(before[pos++]!==i){setCache();return;}
-          if(sawNew)appendOnly=false;
+        const items=c.doc.items,fresh=new Set(added);
+        if(tidy && !moved.length && removed.length<=TAIL_MAX && c.length-removed.length+added.length===items.length){
+          tail=true;
+          for(let k=items.length-added.length;k<items.length;k++)if(!fresh.has(items[k])){tail=false;break;}
         }
-        if(pos!==before.length){setCache();return;}
+        // Every object that came is one the journal placed: they are put where they stand.
+        if(!tail && placed && removed.length<=TAIL_MAX && c.length-removed.length+added.length===items.length && added.every(i=>placed.has(i))){
+          inPlace=true;const R=ranksOf(c);
+          for(const i of placed.keys())if(R.has(i)){c.index?.remove(i);c.preparation?.index?.remove(i);}
+        }
+        if(!tail && !inPlace){
+          const gone=new Set(removed.map(r=>r.item)),before=c.all.filter(i=>!gone.has(i));
+          let pos=0,sawNew=false;
+          for(const i of items){
+            if(fresh.has(i)){sawNew=true;continue;}
+            if(!c.boxes.has(i))continue;
+            if(before[pos++]!==i){setCache();return;}
+            if(sawNew)appendOnly=false;
+          }
+          if(pos!==before.length){setCache();return;}
+        }
         for(const {id,item} of removed){
           const old=c.boxes.get(item);if(old)box=box?union(box,old):old.slice();
           c.index?.remove(item);if(c.lod)batches.remove(c.lod,item);
@@ -1316,7 +1391,7 @@ globalThis.WaffleCanvas = (() => {
         const b=objectBox(i,c.doc,c.defs);
         rememberProjectText(c.parameterLabels,c.doc,i,c.defs);
         const valid=b&&b.every(Number.isFinite);
-        if(!structural && !!old!==!!valid){setCache();return;}
+        if(!!old!==!!valid){if(!structural){setCache();return;}if(!added.includes(i))flipped.push(i);}
         if(exact && old?.some((v,n)=>v===priorBounds[n] && v!==b[n]))shrinking=true;
         if(old)box=box?union(box,old):old.slice();
         if(valid){c.boxes.set(i,b);c.bounds=c.bounds?union(c.bounds,b):b.slice();box=box?union(box,b):b.slice();}
@@ -1338,7 +1413,38 @@ globalThis.WaffleCanvas = (() => {
         }
         if(c.bounds && !samePrint(priorBounds,c.bounds))c.lod=null;
       }
-      if(structural){c.length=c.doc.items.length;c.all=c.doc.items.filter(i=>c.boxes.has(i));c.index?.reorder(c.doc.items);
+      if(structural){
+        // An object that stayed where it was and gained or lost its drawing: the list is made again.
+        if(tail && flipped.length)tail=false;
+        if(tail){
+          // The list of drawn objects loses what went and gains what came, at its end. In the index an
+          // object's rank only orders it among the others: what went leaves a gap, what came ranks last.
+          if(c.ranks)for(const {item} of removed)leaveRanks(c,item);
+          else for(const {item} of removed){const k=c.all.indexOf(item);if(k>=0)c.all.splice(k,1);}
+          let rank=Math.max(c.rank||0,c.length);
+          for(let k=c.doc.items.length-added.length;k<c.doc.items.length;k++){
+            const i=c.doc.items[k];
+            if(c.boxes.has(i)){c.all.push(i);c.index?.insert(i,rank);c.ranks?.set(i,rank);}
+            rank++;
+          }
+          c.rank=rank;
+        }else if(inPlace){
+          // What went and what moved leave the list; what came and what moved take their places in
+          // the order of the document's list, each between the drawn objects around it.
+          for(const {item} of removed)leaveRanks(c,item);
+          for(const i of placed.keys())leaveRanks(c,i);
+          // An object that stayed where it was and gained or lost its drawing.
+          for(const i of flipped)if(!placed.has(i)){
+            if(c.boxes.has(i)){setCache();return;}
+            leaveRanks(c,i);c.index?.remove(i);
+          }
+          const end=c.doc.items.length-placed.size;
+          for(const [i,at] of placed){
+            if(at<end)appendOnly=false;
+            if(c.boxes.has(i) && !placeAt(c,i,at)){setCache();return;}
+          }
+        }else{c.all=c.doc.items.filter(i=>c.boxes.has(i));c.index?.reorder(c.doc.items);c.ranks=null;}
+        c.length=c.doc.items.length;
         if(c.preparation)c.preparation={next:0,index:null};}
       if(SCH?.isInfinite(c.doc) && (changed.length || removed.length)){
         if(structural || !c.extents)c.extents=extentTree(c.boxes);
@@ -1376,7 +1482,7 @@ globalThis.WaffleCanvas = (() => {
       }else if(!cache || cache.doc!==doc || cache.items!==doc.items || cache.lib!==lib || cache.libraryVersion!==version ||
         cache.pendingGeometry!==pendingGeometry || ink)rebuild(doc,defs,lib);
       else if(cache.length!==doc.items.length || cache.defs!==defs || cache.epoch!==editEpoch){
-        const changes=store?.recordedChanges?.(doc,cache.seq),outer=store?.outer?.();
+        const since=cache.seq,changes=store?.recordedChanges?.(doc,since),outer=store?.outer?.();
         const projectOnly=committed && prior && project===cache.parameterProject && committed.parameters!==prior.parameters &&
           committed.items===prior.items && committed.outer===prior.outer && committed.pours===prior.pours &&
           changes?.ids?.size===0 && cache.length===doc.items.length;
@@ -1397,14 +1503,19 @@ globalThis.WaffleCanvas = (() => {
           const changed=[],removed=[];
           if(known)for(const id of changes.ids){const prior=cache.byId.get(id);if(prior && prior!==changes.items.get(id))removed.push({id,item:prior});}
           const all=cache.all, allHaveBounds=all.length===doc.items.length;
-          let at=0,reordered=false;
+          // tidy: every object the journal names changed, came or went. One it names that reads as it
+          // did may have moved in the list (apply then compares the list).
+          // placed: where the objects that came into the list or moved within it stand now (an object
+          // that only moved is among the changed ones then: it changed its place).
+          let at=0,reordered=false,tidy=known;
+          const placed=known && store.placedItems?.(doc,since) || null;
           for(const i of known?changes.items.values():doc.items){
             if(!known && (allHaveBounds || cache.boxes.has(i)) && all[at++]!==i){reordered=true;break;}
-            if(!unchanged(i,cache.prints.get(i)))changed.push(i);
+            if(!unchanged(i,cache.prints.get(i)) || placed?.has(i))changed.push(i);else tidy=false;
           }
           if(reordered)rebuild(doc,defs,lib,exactFallback);
           else{
-            if(changed.length || removed.length || poursChanged)apply(changed,poursChanged,known,removed,known || cache.length===doc.items.length,exactFallback);
+            if(changed.length || removed.length || poursChanged || known && !tidy && !placed)apply(changed,poursChanged,known,removed,known || cache.length===doc.items.length,exactFallback,tidy,placed);
             if(!cache)rebuild(doc,defs,lib,exactFallback);
           }
         }
@@ -1465,7 +1576,11 @@ globalThis.WaffleCanvas = (() => {
       };
     }
     const clock=()=>globalThis.performance?.now?.()??0;
-    function saveConnectivity(doc,rev,result,cost){connectivity={doc,rev,result,index:null,cost};}
+    // The same list of airwires as the last answer's (connectivity-live.js keeps it while no wire changed) keeps its index.
+    function saveConnectivity(doc,rev,result,cost){
+      const same=connectivity?.doc===doc&&connectivity.result?.airwires===result?.airwires;
+      connectivity={doc,rev,result,index:same?connectivity.index:null,cost};
+    }
     const showingAirwires=()=>last?.[0].kind==="pcb"&&last[2].showUnrouted&&!last[2].transientGeometry;
     function cancelAirwires(){
       const job=deferred?.job;deferred=null;job?.cancel();

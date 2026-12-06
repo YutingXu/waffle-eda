@@ -1,0 +1,98 @@
+"use strict";
+// The islands the incremental connectivity keeps between edits (connectivity-live.js, kept islands):
+// seeded random edits run through the real undo journal (moves, new and removed objects, nets
+// renamed, objects replaced, layers changed, groups, shorts made and cleared, undo and redo), on a
+// small board and on one of thousands of objects. After every step the kept answer must equal the
+// full inspection of a copy of the board, an answer already given must not have changed, and most
+// steps must have been answered from what was kept (one slice).
+// Run: node tests/checks/connectivity-kept.cjs [--quick]
+const assert = require("node:assert/strict");
+const {appFile} = require("../support/app-source-paths.cjs");
+for (const f of ["model", "parts", "board-shape", "net-ties", "undo-store", "engine-core", "connectivity", "connectivity-live"]) require(appFile(f + ".js"));
+require("../pcb/dense-board.js");
+const A = Waffle, U = WaffleUndoStore, C = WaffleConnectivity, L = WaffleConnectivityLive, quick = process.argv.includes("--quick");
+function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const fields = r => [r.nets, r.airwires, r.shorts, r.excluded, r.unassigned, r.stats.objects, r.stats.features, r.sourceNotes];
+
+function run(size, steps, seed, label) {
+  const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
+  const {d, defs: catalogue} = makeWaffleBenchmarkBoard(size);
+  // Copper of one row band carries one net, so contacts along a row short nothing; bands that share a
+  // net are islands of it, with airwires between them.
+  const NETS = 9, netAt = y => "N" + (Math.floor(y / 1.72 / 2) % NETS);
+  for (const i of d.items) { const net = netAt(i.y ?? i.points[0][1]); if (i.kind === "part") i.pinNets = {"1": net, "2": r() < .2 ? "" : net}; else i.net = r() < .04 ? "" : net; }
+  const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id)));
+  const defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library}, history = [], future = [], spare = [];
+  U.reset(); U.mark(project);
+  let uid = 0, last = null, lastBytes = "", kept = 0, passes = 0, shorts = 0, cold = 0;
+  const kinds = k => d.items.filter(i => i.kind === k), w = size * 2.3, h = size * 1.72;
+  const via = (x, y, net) => ({id: "nv" + (++uid), kind: "via", x, y, net, diameter: .6, drill: .3, layer: "Multi"});
+  const shift = (t, dx, dy) => { t.points = t.points.map(p => [p[0] + dx, p[1] + dy]); };
+  // [name, change, declared?]: a declared change names its objects to the journal.
+  const ops = [
+    ["nudge a via", () => { const v = pick(kinds("via")); v.x += (r() - .5) * .2; return [v]; }],
+    ["move a via along its row", () => { const v = pick(kinds("via")); v.x = r() * w; return [v]; }],
+    ["move a via anywhere", () => { if (r() < .8) return undefined; const v = pick(kinds("via")); v.x = r() * w; v.y = r() * h; return [v]; }],
+    ["put a via on its net again", () => { const v = pick(kinds("via")); v.net = netAt(v.y); return [v]; }],
+    ["nudge a track", () => { const t = pick(kinds("track")); shift(t, (r() - .5) * .3, 0); return [t]; }],
+    ["move a track end", () => { const t = pick(kinds("track")); t.points[t.points.length - 1] = [t.points.at(-1)[0] + (r() - .5), t.points.at(-1)[1]]; return [t]; }],
+    ["move a track to another row of its net", () => { const t = pick(kinds("track")); shift(t, 0, (r() < .5 ? 1 : -1) * 1.72 * 2 * NETS); return [t]; }],
+    ["move a part", () => { const p = pick(kinds("part")); p.x += (r() - .5) * 2; if (r() < .3) p.angle = pick([0, 90, 180, 270]); return [p]; }],
+    ["part nets", () => { const p = pick(kinds("part")); const net = netAt(p.y); p.pinNets = {"1": net, "2": r() < .1 ? "N" + Math.floor(r() * NETS) : pick([net, net, ""])}; return [p]; }],
+    ["part value", () => { const p = pick(kinds("part")); p.value = "v" + (++uid); return [p]; }],
+    ["a via comes", () => { const y = r() * h, v = via(r() * w, y, r() < .9 ? netAt(y) : pick(["", "", "N" + Math.floor(r() * NETS)])); d.items.push(v); return [v]; }],
+    ["a via comes in the middle of the list", () => { const y = r() * h, v = via(r() * w, y, netAt(y)); d.items.splice(Math.floor(r() * d.items.length), 0, v); return [v]; }],
+    ["a track comes between two vias of a row", () => { const a = pick(kinds("via")), row = kinds("via").filter(v => v !== a && Math.abs(v.y - a.y) < .1); if (!row.length) return undefined; const b = pick(row); const t = {id: "nt" + (++uid), kind: "track", layer: "Top", width: .2, net: a.net, points: [[a.x, a.y], [b.x, b.y]]}; d.items.push(t); return [t]; }],
+    ["an object goes", () => { if (d.items.length < 40) return undefined; const i = pick(d.items); d.items.splice(d.items.indexOf(i), 1); spare.push(i); return [i]; }],
+    // (An undo may have put it back already: the board holds no object twice.)
+    ["an object comes back", () => { const i = spare.pop(); if (!i || d.items.some(x => x.id === i.id)) return undefined; d.items.push(i); return [i]; }],
+    ["rename a net of a track", () => { const t = pick(kinds("track")); t.net = r() < .1 ? pick(["N" + Math.floor(r() * NETS), "X" + Math.floor(r() * 3)]) : pick(["", netAt(t.points[0][1])]); return [t]; }],
+    ["replace an object under its id", () => { const k = Math.floor(r() * d.items.length), was = d.items[k]; if (was.kind === "part") return undefined; const now = {...A.clone(was)}; if (now.kind === "track") shift(now, .1, 0); else now.x += .1; d.items[k] = now; return [was, now]; }],
+    ["a track leaves copper, or returns", () => { const t = pick(kinds("track")); t.layer = t.layer === "Mechanical 2" ? "Top" : r() < .5 ? "Mechanical 2" : pick(["Top", "Bottom"]); return [t]; }],
+    ["a pad grows", () => { const p = pick(kinds("pad")); p.w = .6 + r(); return [p]; }],
+    ["a group moves", () => { const first = Math.floor(r() * (d.items.length - 12)), list = d.items.slice(first, first + 12); for (const i of list) { if (i.kind === "track") shift(i, .07, 0); else i.x += .07; } return list; }],
+    ["a group too large to keep moves", () => { if (r() < .8 || d.items.length < 400) return undefined; const list = d.items.slice(0, 300); for (const i of list) { if (i.kind === "track") shift(i, .01, 0); else i.x += .01; } return list; }],
+    ["the order of the list", () => { if (r() < .7) return undefined; const k = Math.floor(r() * (d.items.length - 1)); [d.items[k], d.items[k + 1]] = [d.items[k + 1], d.items[k]]; return null; }],
+    ["a library pad", () => { if (r() < .8) return undefined; const def = pick(library); def.footprint.pads[0].w = .7 + r() * .6; return null; }],
+    // One object of each short leaves the board.
+    ["clear the shorts", () => { const ids = new Set(last.shorts.map(x => x.toId)), list = d.items.filter(i => ids.has(i.id)); if (!list.length) return undefined; d.items = d.items.filter(i => !ids.has(i.id)); return null; }],
+    ["clear a short", () => { const x = last.shorts[0], i = x && d.items.find(i => i.id === x.toId); if (!i) return undefined; d.items.splice(d.items.indexOf(i), 1); return [i]; }],
+    ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
+    ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
+    ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
+  function check(name) {
+    const work = L.stages(d, defs, U);
+    let s = work.next(), slices = 0;
+    while (!s.done) { slices++; s = work.next(); }
+    const result = s.value, copy = A.clone(d), fresh = new Map(library.map(x => [x.id, A.clone(x)]));
+    copy.id += "-copy";
+    assert.deepEqual(fields(result), fields(C.inspectFull(copy, fresh)), label + ", " + name + ": the kept answer is the full inspection's");
+    // The contacts are counted by a pass that keeps nothing (every touching pair, as the kept graph holds them).
+    if (size < 20 || ++cold % 25 === 0) assert.equal(result.stats.contacts, L.inspect(copy, fresh).stats.contacts, label + ", " + name + ": contacts");
+    if (last && size < 20) assert.equal(JSON.stringify(fields(last)), lastBytes, label + ", " + name + ": an answer already given stands");
+    last = result; if (size < 20) lastBytes = JSON.stringify(fields(result));
+    passes++; if (slices === 1) kept++;
+    if (result.shorts.length) shorts++;
+    return slices;
+  }
+  check("first");
+  // The random board starts with no short.
+  for (let n = 0; last.shorts.length && n < 50; n++) { const ids = new Set(last.shorts.map(x => x.toId)); d.items = d.items.filter(i => !ids.has(i.id)); U.record(project); check("clearing"); }
+  assert.equal(last.shorts.length, 0, label + ": the board starts with no short");
+  for (let n = 0; n < steps; n++) {
+    const [name, apply] = pick(ops), before = U.mark(project), told = apply();
+    if (told === undefined) continue;
+    if (told !== "jump") U.checkpoint(history, future, before, name);
+    // Half of the edits that can name their objects do; the others leave the journal to compare.
+    if (Array.isArray(told) && r() < .5) U.record(project, {doc: d, items: told}); else U.record(project);
+    check(name + " (step " + n + ")");
+  }
+  console.log("ok - " + label + ": " + d.items.length + " objects, " + passes + " passes equal the full inspection, " + kept + " from the kept islands, " + shorts + " with a short");
+  assert.ok(kept > passes * .5, label + ": most passes are answered from the kept islands (" + kept + " of " + passes + ")");
+  assert.ok(shorts > 0 && shorts < passes, label + ": some steps short two nets, most do not");
+  U.reset();
+}
+run(12, quick ? 250 : 900, 11, "small board");
+run(12, quick ? 250 : 900, 4242, "small board, another seed");
+run(64, quick ? 60 : 260, 7, "board of thousands");
+console.log("PASS kept islands: every pass equals the full inspection");

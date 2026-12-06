@@ -63,7 +63,7 @@ assert.equal(grouped.slices,1,"several nets keep their existing islands");
 assert.equal(jump(-1,"undo a group move").slices,1);
 assert.equal(jump(1,"redo a group move").slices,1);
 const newNeighbour = edit("swap a neighbour while preserving contact count",() => movePair(2));
-assert.ok(newNeighbour.slices>1,"different neighbours rebuild the islands");
+assert.equal(newNeighbour.slices,1,"different neighbours: the islands they touch are found again in the same slice");
 assert.equal(last.stats.contacts,moved.stats.contacts,"old and new neighbourhoods have the same number of contacts");
 edit("split a contact between two moved items",() => { movePair(1); mover.y = .1; });
 edit("move and assign a different net at the contact",() => { movePair(0); mover.net = "B"; });
@@ -77,7 +77,7 @@ for (const direction of [-1,-1,-1,-1,1,1,1,1]) {
   jump(direction,direction < 0 ? "undo" : "redo");
 }
 const reordered = edit("reorder the existing array while changing an item",() => { d.items.reverse(); spare.x -= .05; });
-assert.ok(reordered.slices>1,"changed item order rebuilds the islands");
+assert.equal(reordered.slices,1,"with no short on the board, the order of the items changes no island");
 commit("start projecting a group",() => { track.points[0][1] += .1; spare.x += .05; });
 const abandoned = L.stages(d,defs,U);
 assert.equal(abandoned.next().done,false);
@@ -85,15 +85,26 @@ edit("supersede the staged group",() => { track.points[0][1] -= .04; spare.x -= 
 abandoned.return();
 edit("move a group after reconciliation",() => { track.points[0][1] -= .01; spare.x -= .1; });
 
-// A large group yields before changing the graph and while verifying its new neighbours.
+// A group yields once its contacts are in the graph: a pass superseded there publishes nothing.
 const large = Array.from({length:40},(_,i) => via("group-" + i,i*2,30,"D"));
-edit("add contacts for a sliced group",() => { d.items.push(...large); });
-for (const steps of [1,3]) {
-  commit("move the sliced group",() => { for (const item of large) item.y += .05; });
+assert.equal(edit("add a group",() => { d.items.push(...large); }).slices,1,"objects that come are named by the journal");
+{
+  commit("move the group",() => { for (const item of large) item.y += .05; });
   const older = L.stages(d,defs,U);
-  for (let i=0;i<steps;i++) assert.equal(older.next().done,false);
-  edit("supersede slice " + steps,() => { for (const item of large) item.y += .05; });
+  assert.equal(older.next().done,false);
+  edit("supersede the group",() => { for (const item of large) item.y += .05; });
   assert.deepEqual(older.next(),{value:undefined,done:true},"the superseded slice publishes no result");
 }
+// A group too large for the kept islands is assembled with the whole board, in slices.
+const huge = Array.from({length:300},(_,i) => via("huge-" + i,i*2,40,"E"));
+assert.ok(edit("add a group beyond the kept scope",() => { d.items.push(...huge); }).slices>1);
+for (const steps of [1,2]) {
+  commit("move the sliced group",() => { for (const item of huge) item.y += .05; });
+  const older = L.stages(d,defs,U);
+  for (let i=0;i<steps;i++) assert.equal(older.next().done,false);
+  edit("supersede slice " + steps,() => { for (const item of huge) item.y += .05; });
+  assert.deepEqual(older.next(),{value:undefined,done:true},"the superseded slice publishes no result");
+}
+assert.equal(edit("one of them moves",() => { huge[7].y += .05; }).slices,1,"the islands are kept again after the whole assembly");
 U.reset();
 console.log("PASS grouped airwires: exact anchors and contact changes, removals, replacement, undo, redo and supersession");

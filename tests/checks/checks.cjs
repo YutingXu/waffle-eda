@@ -211,6 +211,24 @@ test("the status and Problems share an incremental report across documents, sour
   assert.deepEqual(keys(next.active), keys(full.filter(v => !waived.has(v))));
   assert.deepEqual(keys(next.waived), keys([...waived]));
   assert.equal(next.total, next.active.length + next.stale.length);
+  // With the journal holding the project, an edit of objects leaves the waivers unread; a waiver
+  // made or taken back (recorded, by Undo, or not yet recorded) is seen at once.
+  const U = WaffleUndoStore, history = [], future = [];
+  U.reset(); U.touch(p); U.sync(p);
+  const held = K.problemReport(p), reportOf = () => K.problemReport(p);
+  first.items[0].x += 1; U.record(p, {doc: first, items: [first.items[0]]});
+  assert.strictEqual(reportOf(), held, "an edit of objects keeps the report");
+  const before = U.mark(p);
+  // (As the editor makes it: inside an edit, which tells the journal.)
+  W.waive(p, held.active.find(v => v.doc === other.id), {holds: "always"}); U.touch(p);
+  assert.equal(reportOf().total, held.total - 1, "a waiver not yet recorded is seen");
+  U.checkpoint(history, future, before); U.sync(p);
+  assert.equal(reportOf().total, held.total - 1, "and once recorded");
+  assert.ok(U.jump(history, future, U.mark(p), -1));
+  assert.equal(reportOf().total, held.total, "Undo takes it back");
+  assert.ok(U.jump(history, future, U.mark(p), 1));
+  assert.equal(reportOf().total, held.total - 1, "Redo puts it back");
+  U.reset();
   K.clear();
 });
 
@@ -486,6 +504,35 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
   }
 });
 
+test("after an edit the findings of a document that left go, and the layers are not looked at while nothing they hang on changed", () => {
+  const a = {kind: "pcb", id: "pa", name: "A", items: []}, b = {kind: "pcb", id: "pb", name: "B", items: []};
+  const project = {value: {format: "atrium", name: "Prune", library: [], documents: [a, b]}}, panes = {value: [a]};
+  const setTimer = globalThis.setTimeout, clearTimer = globalThis.clearTimeout;
+  const finding = (scope, id) => K.publish(scope, "drc", [{type: "annularRing", ruleName: "Ring", id, at: [1, 1], actual: .05, required: .1, limit: "min", title: "Via"}], f => K.fromDRC(f, scope));
+  const on = scope => K.violations({}).filter(v => v.doc === scope).length;
+  try {
+    U.reset(); K.scheduler.reset(); K.clear(); timers.clear(); jobs.clear(); listeners.clear();
+    const host = harness(project, panes);
+    K.scheduler.attach(host);
+    U.touch(project.value); U.sync(project.value);
+    finding("pa", "v1"); finding("pb", "v2");
+    emit("change");
+    assert.deepEqual([on("pa"), on("pb")], [1, 1]);
+    // A finding published for a document the project does not hold goes at the next edit.
+    finding("pz", "v3"); assert.equal(on("pz"), 1);
+    emit("change"); assert.equal(on("pz"), 0);
+    // A document taken out of the project, recorded, and one taken out before the journal recorded it.
+    project.value.documents.splice(1, 1); U.record(project.value);
+    emit("change"); assert.deepEqual([on("pa"), on("pb")], [1, 0]);
+    const c = {kind: "pcb", id: "pc", name: "C", items: []};
+    project.value.documents.push(c); U.record(project.value); finding("pc", "v4"); emit("change");
+    project.value.documents.splice(1, 1); U.touch(project.value);
+    emit("change"); assert.equal(on("pc"), 0, "an unrecorded change of the document list is looked at");
+  } finally {
+    K.scheduler.reset(); K.clear(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.WafflePower;
+  }
+});
+
 test("Efficiency mode: the delayed heavy pass continues across slices, runs only when owed, and leaves no timer", () => {
   const board = {kind: "pcb", id: "b", name: "Board", items: []};
   const project = {value: {format: "atrium", name: "Heavy", library: [], documents: [board]}}, panes = {value: [board]};
@@ -583,6 +630,66 @@ test("a dispatching client starts in a microtask after the edit, unless it gives
     if (realMicrotask) globalThis.queueMicrotask = realMicrotask; else delete globalThis.queueMicrotask;
     K.scheduler.reset(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.WafflePower;
   }
+});
+
+// What shadows a hint is kept until a layer other than the insights' is published or cleared, and
+// shadowVersion() tells a reader of hints when to read again. Seeded random publications and
+// clears of rule, fab, waived and insight layers, with few findings and with thousands: after
+// every step each hint's answer must equal one worked out afresh from every finding, and the
+// version must have changed exactly when some hint's answer could (the set of shadows changed).
+test("shadows of hints are kept between publications and equal a fresh reading", () => {
+  const rng = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  for (const [objects, steps, seed] of [[12, 400, 5], [4000, 60, 9]]) {
+    K.clear();
+    const r = rng(seed), pick = list => list[Math.floor(r() * list.length)], id = () => "v" + Math.floor(r() * objects);
+    const rule = () => r() < .5 ? {type: "annularRing", ruleId: "r", ruleName: "Ring", id: id(), at: [0, 0], actual: .05, required: .1, limit: "min", title: "Via"} :
+      {type: "holeToHole", ruleId: "h", ruleName: "Holes", id: id(), otherId: id(), at: [1, 1], actual: .2, required: .3, limit: "min", title: "Via ↔ Via"};
+    const fab = () => r() < .5 ? {check: "ring", level: "error", title: "Annular ring", text: "ring", id: id(), at: [0, 0], actual: .05, required: .13} :
+      {check: "silkPad", level: "warning", title: "Silk", text: "silk", id: id(), at: [0, 0]};
+    const hint = () => ({check: pick(["ringMin", "silk", "edgeCopper"]), kind: "pcb", severity: "tip", message: "hint", objects: [id()], at: [0, 0], doc: "b", key: "k" + Math.floor(r() * 1e6)});
+    const many = make => Array.from({length: Math.floor(r() * objects / 3)}, make);
+    const probes = Array.from({length: 60}, () => K.fromInsight(hint()));
+    // The rule of shadowed(), read from every finding: the checks that share a question, by the id they merge into.
+    const INTO = {"layout.fab.ring": "layout.annularRing", "layout.hint.ringMin": "layout.annularRing", "layout.fab.holeToHole": "layout.holeToHole", "layout.fab.silkPad": "layout.silkToMask",
+      "layout.hint.silk": "layout.silkToMask", "layout.hint.edgeCopper": "layout.boardOutlineClearance", "layout.hint.acuteAngle": "layout.fab.acid"};
+    const merged = check => INTO[check] || check, shared = new Set(Object.values(INTO));
+    const ringKey = (check, x) => JSON.stringify([check, x.doc, x.objects.map(o => o.id).sort().join(","), x.subject?.padIndex, x.subject?.ring]);
+    const freshSet = () => {
+      const set = new Set();
+      for (const x of K.violations({})) {
+        const check = merged(x.check);
+        if (x.source === "insights" || !shared.has(check)) continue;
+        if (check === "layout.annularRing") set.add(ringKey(check, x)); else for (const o of x.objects) set.add(check + "|" + o.id);
+      }
+      return set;
+    };
+    let shadows = freshSet();
+    const fresh = () => [...(shadows = freshSet())].sort().join("\n");
+    let version = K.shadowVersion(), before = fresh(), moved = 0, stood = 0;
+    for (let n = 0; n < steps; n++) {
+      const step = pick(["rule", "rule", "fab", "waived", "hints", "hints", "hints", "same rule", "clear rule", "clear fab", "other board"]);
+      if (step === "rule") K.publish("b", "drc", many(rule), v => K.fromDRC(v, "b"));
+      else if (step === "fab") K.publish("b", "dfm", many(fab), i => K.fromDFM(i, "b", "preset"));
+      else if (step === "waived") K.publish("b", "drc-waived", many(rule), v => K.fromDRC(v, "b"));
+      else if (step === "hints") K.publish("b", "insights", many(hint), K.fromInsight);
+      // The same findings in a new list, as a check that ran again and found nothing new.
+      else if (step === "same rule") { const was = K.violations({source: "drc", doc: "b"}).map(v => v.raw); K.publish("b", "drc", was.slice(), v => K.fromDRC(v, "b")); }
+      else if (step === "clear rule") K.clear("b", "drc");
+      else if (step === "clear fab") K.clear("b", "dfm");
+      else K.publish("c", "drc", many(rule), v => K.fromDRC(v, "c"));
+      const now = fresh(), next = K.shadowVersion();
+      assert.equal(next !== version, now !== before, step + " (step " + n + "): the version changes exactly when the shadows do");
+      if (next !== version) moved++; else stood++;
+      for (const v of probes) {
+        const m = merged(v.check);
+        const want = m === "layout.annularRing" ? shadows.has(ringKey(m, v)) : v.objects.some(o => shadows.has(m + "|" + o.id));
+        assert.equal(K.shadowed(v), want, step + " (step " + n + "): a hint on " + v.objects[0].id + " of " + v.check);
+      }
+      version = next; before = now;
+    }
+    assert.ok(moved > 5 && stood > steps / 4, "the shadows changed at some steps (" + moved + ") and stood at others (" + stood + ")");
+  }
+  K.clear();
 });
 
 console.log(passed + " checks tests passed");

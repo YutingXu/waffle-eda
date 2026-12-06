@@ -52,7 +52,8 @@ edit("new contact and short",()=>{mover.x=8;mover.y=4;},false);
 assert.ok(last.shorts.length);
 edit("old short requires ordered witness pass",()=>{part.y+=.1;},false);
 edit("remove the short",()=>{mover.x=20;mover.y=0;},false);
-edit("hit a different existing island",()=>{mover.x=other.x;mover.y=other.y;},false);
+// With no short on the board the islands are kept: an edit that changes contacts finds the touched islands again.
+edit("hit a different existing island",()=>{mover.x=other.x;mover.y=other.y;},true);
 edit("same neighbouring via",()=>{mover.x+=.01;},true);
 edit("change the net but keep the neighbouring via",()=>{mover.net="B";},false);
 assert.ok(last.shorts.length);
@@ -60,10 +61,12 @@ for(const direction of [-1,-1,1,1]){
   assert.ok(U.jump(history,future,U.mark(project),direction));U.record(project);check("undo or redo");
 }
 edit("clear short again",()=>{mover.net="A";},false);
-edit("shape becomes masked from electrical layers",()=>{neighbour.layer="Mechanical";},false);
-edit("restore shape",()=>{neighbour.layer="Top";},false);
-edit("replace item with the same identifier",()=>{d.items[d.items.indexOf(spare)]={...spare,points:[[60,10],[61,10]]};},false);
-edit("reorder actual item slots",()=>{d.items.reverse();},false);
+edit("shape becomes masked from electrical layers",()=>{neighbour.layer="Mechanical";},true);
+edit("restore shape",()=>{neighbour.layer="Top";},true);
+edit("replace item with the same identifier",()=>{d.items[d.items.indexOf(spare)]={...spare,points:[[60,10],[61,10]]};},true);
+edit("reorder actual item slots",()=>{d.items.reverse();},true);
+edit("an object comes",()=>{d.items.push(via("late",12.2,0,"A"));},true);
+edit("and goes",()=>{d.items.splice(d.items.findIndex(i=>i.id==="late"),1);},true);
 edit("change a library pad in place",()=>{resistor.footprint.pads[0].x+=.33;},false);
 
 // Monotone undo ids cover both aborted and superseding projections. An
@@ -81,7 +84,7 @@ state="source";edit("fresh copper reinstates the links",()=>{part.x+=.1;},false)
 edit("duplicate region endpoints use the full projection",()=>{d.pcbDrawing.pours[0].links=[[other.id,0],[other.id,0]];},false);
 edit("single endpoint stops making any joins",()=>{d.pcbDrawing.pours[0].links=[[other.id,0]];},false);
 edit("one-endpoint region",()=>{part.y+=.1;},true);
-edit("a new pair of endpoints broadens the scope",()=>{d.pcbDrawing.pours[0].links.push([part.id,"pad0"]);},false);
+edit("a new pair of endpoints broadens the scope",()=>{d.pcbDrawing.pours[0].links=[...d.pcbDrawing.pours[0].links,[part.id,"pad0"]];},false);
 edit("no remaining links",()=>{d.pcbDrawing.pours=[];},false);
 edit("project replacement or expired cursor",()=>{project.documents.push(A.sheet("schematic","S"));},false);
 // quick(): the edit frame's pass. Finished within its budget, it equals the full inspection;

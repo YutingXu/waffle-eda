@@ -53,6 +53,9 @@ function setup(seed, list = B.narrow()) {
     // (An undo may already have put it back.)
     ["return track", () => { const t = parked.pop(); if (!t || doc.items.includes(t) || doc.items.some(i => i.id === t.id)) return undefined; t.width = pick(r, [.15, .25]); doc.items.splice(Math.floor(r() * doc.items.length), 0, t); }],
     ["rename id", () => { const t = pick(r, kinds("track")); t.id = id("t"); }],
+    // Another object put in place of one, under its id (as a paste over, or an import, does).
+    ["replace via", () => { const v = pick(r, kinds("via")); doc.items[doc.items.indexOf(v)] = {...v, x: r() * 60}; }],
+    ["replace part", () => { const p = pick(r, kinds("part")); if (!p) return undefined; doc.items[doc.items.indexOf(p)] = {...p, y: r() * 40}; }],
     ["many", () => { for (let k = 0; k < 12; k++) { const t = pick(r, kinds("track")); t.net = pick(r, NETS); const v = pick(r, kinds("via")); v.x = r() * 60; } }],
     ["outline", () => { doc.outline = [[0, 0], [60 + r(), 0], [60, 40], [0, 40]]; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
@@ -96,7 +99,7 @@ function same(label, S, a, b) {
 const main = async () => {
 await test("each object as it was comes from the journal, for a reader at every step and for readers behind", () => {
   const seeds = quick ? 3 : 12, steps = quick ? 120 : 400, told = new Map();
-  let edits = 0, removed = 0, added = 0, renamed = 0, shared = 0;
+  let edits = 0, removed = 0, added = 0, renamed = 0, shared = 0, replaced = 0;
   for (let seed = 1; seed <= seeds; seed++) {
     const T = setup(seed), {doc, env} = T;
     // Three readers: every step, every third, and at random.
@@ -118,14 +121,19 @@ await test("each object as it was comes from the journal, for a reader at every 
         for (const [id, item] of S.items) assert.equal(item, ch.items.get(id));
         // Readers at one position share one summary.
         if (E.of(doc, reader.cursor, env) === S) shared++;
-        for (const o of S.objects.values()) { edits++; if (!o.now) removed++; if (!o.was) added++; }
+        for (const [id, o] of S.objects) {
+          edits++; if (!o.now) removed++; if (!o.was) added++;
+          // The object on the board under the id, and the one that left it for another.
+          assert.equal(o.live, o.now ? doc.items.find(i => i.id === id) : null, label + ": " + id + " is the object on the board");
+          if (o.left) { assert.ok(o.was && o.now && o.left !== o.live && !doc.items.includes(o.left), label + ": " + id + " left for another"); replaced++; }
+        }
         if ([...S.objects.values()].some(o => !o.was) && [...S.objects.values()].some(o => !o.now) && name === "rename id") renamed++;
         reader.cursor = S.cursor; reader.snap = now;
       }
     }
   }
-  for (const k of ["undo", "redo", "park track", "return track", "rename id", "many", "add arc", "remove part", "unconnect pin"]) assert.ok(told.get(k) > 0, k + " ran");
-  assert.ok(edits > 500 && removed > 20 && added > 20 && renamed > 0 && shared > 100, JSON.stringify({edits, removed, added, renamed, shared}));
+  for (const k of ["undo", "redo", "park track", "return track", "rename id", "replace via", "replace part", "many", "add arc", "remove part", "unconnect pin"]) assert.ok(told.get(k) > 0, k + " ran");
+  assert.ok(edits > 500 && removed > 20 && added > 20 && renamed > 0 && shared > 100 && replaced > 20, JSON.stringify({edits, removed, added, renamed, shared, replaced}));
   console.log("  " + edits + " edited objects checked (" + added + " added, " + removed + " removed)");
 });
 
@@ -239,6 +247,10 @@ await test("on a list of thousands, an object added, edited and removed is still
   step("edit after an insertion", () => { mid.net = "N3"; doc.items[1500].x += 1; doc.items[5].x += 1; });
   assert.equal(step("remove", () => { doc.items.splice(doc.items.indexOf(added), 1); doc.items.splice(3, 1); }).objects.get("added").now, null);
   step("edit after a removal", () => { doc.items[900].x += 1; mid.x += 1; });
+  {
+    const old = doc.items[1200], put = {...old, x: old.x + 2}, o = step("replace under the id", () => { doc.items[1200] = put; }).objects.get(old.id);
+    assert.ok(o.was && o.now && o.live === put && o.left === old, "one entry for the id: the object that left and the one that came");
+  }
   step("replace the list", () => { doc.items = doc.items.filter(i => i !== mid); doc.items[40].x += 1; });
 });
 

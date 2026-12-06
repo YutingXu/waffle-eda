@@ -274,6 +274,9 @@ globalThis.WaffleChecksCross = (() => {
     try { b = G.WaffleNavCommon?.itemBox?.(d, h.defs?.(), it); } catch { b = null; }
     return b ? [b[2], b[1]] : [it.x, it.y];
   }
+  // A document's parts by designator, read when a problem first asks for one: with no problem to
+  // show, which is the usual case after an edit, the document's items are not read at all.
+  const partsByRef = d => { let map = null; return () => map ??= new Map(partsOf(d).map(i => [up(i.ref), i])); };
   // Badges to draw on document d: {at, count, text, problems, severity}.
   function projected(h, d) {
     const C = K(), p = h.project?.();
@@ -293,7 +296,7 @@ globalThis.WaffleChecksCross = (() => {
       if ((C.SEV_RANK[v.severity] ?? 9) < (C.SEV_RANK[b.severity] ?? 9)) b.severity = v.severity;
     };
     if (d.kind === "schematic") {
-      const graph = C.live?.().result?.graphs?.find(g => g.doc === d), byRef = new Map(partsOf(d).map(i => [up(i.ref), i]));
+      const graph = C.live?.().result?.graphs?.find(g => g.doc === d), byRef = partsByRef(d);
       for (const v of C.violations({domain: "layout"})) {
         if (v.severity === "hint" || v.source === "drc-waived") continue;
         const board = p.documents.find(x => x.id === v.doc);
@@ -303,7 +306,7 @@ globalThis.WaffleChecksCross = (() => {
         for (const o of v.objects) {
           const it = itemsById(board).get(o.id);
           if (it?.kind !== "part") continue;
-          const s = byRef.get(up(it.ref));
+          const s = byRef().get(up(it.ref));
           if (s) { add("part:" + s.id, () => corner(h, d, s), v, it.ref); placed = true; }
         }
         if (placed || !graph) continue;
@@ -316,7 +319,7 @@ globalThis.WaffleChecksCross = (() => {
         }
       }
     } else if (d.kind === "pcb") {
-      const byRef = new Map(partsOf(d).map(i => [up(i.ref), i]));
+      const byRef = partsByRef(d);
       const sheets = new Map(p.documents.filter(x => x.kind === "schematic").map(x => [x.id, x]));
       for (const v of C.violations({domain: "schematic"})) {
         // Uncompiled hints stay on their source document. ERC can also report board-owned findings.
@@ -325,7 +328,7 @@ globalThis.WaffleChecksCross = (() => {
           const sheet = sheets.get(o.doc ?? v.doc);
           const it = sheet && itemsById(sheet).get(o.id);
           if (it?.kind !== "part") continue;
-          const bp = byRef.get(up(it.ref));
+          const bp = byRef().get(up(it.ref));
           if (bp) add("part:" + bp.id, () => corner(h, d, bp), v, it.ref);
         }
       }

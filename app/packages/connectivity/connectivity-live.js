@@ -7,11 +7,14 @@
 // excluded, unassigned): shorts name the contact the sweep would have found first, so they are
 // rebuilt in sweep order (Kruskal over the contact edges of shorted islands). stats.candidates is
 // the pairs tested in this pass. Board cutout changes invalidate the copper cache.
+// The islands themselves are kept too (kept below) while the board has no short, no net tie and no
+// pour that joins copper: an edit the journal names then costs the islands its objects touch and
+// the airwires of their nets, and every other net keeps its answer.
 globalThis.WaffleConnectivityLive = (() => {
   // An older connectivity.js (no kit) keeps its full pass.
   if(!globalThis.WaffleConnectivity?.kit)return Object.freeze({inspect:()=>null});
   const {EPS,cmp,compareKey,sets,contact,builder,airwireEdges,joinIslandLinks}=WaffleConnectivity.kit,terminals=WaffleConnectivity.kit.terminals||(g=>g);
-  const caches=new WeakMap(),BIG=24,CHUNK=2048,CUTOUT_CHUNK=64,REPLACEMENT_CHUNK=32,AIR_LIMIT=512,NEXT_TASK=Symbol();
+  const caches=new WeakMap(),BIG=24,CHUNK=2048,CUTOUT_CHUNK=64,SCOPE_MAX=256,NEXT_TASK=Symbol();
   // An item's print: its JSON, less the part fields no copper depends on (the builder never reads
   // them), so a BOM edit of a comment, parameter or DNP flag keeps the part's features and contacts.
   const NON_COPPER=new Set(["value","parameters","dnp"]);
@@ -98,40 +101,30 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     return true;
   }
-  function* replacementPlan(removed,added,air,current){
-    // The local scan replaces existing records in matching item order.
-    const before=new Map(),prior=new Map(),swaps=new Map(),names=new Set();
-    let members=0;
-    for(let k=0;k<removed.length;k++){
-      if(k&&k%REPLACEMENT_CHUNK===0){yield;if(!current())return null;}
-      const [,old]=removed[k],[,next]=added[k];
-      if(old.ents.length!==next.ents.length||old.feats.length!==next.feats.length||
-        old.excluded!==next.excluded||old.unassigned!==next.unassigned)return null;
+  // The objects of a pass that were changed in place, each with its record before and after:
+  // the neighbours of what goes are read before the contact graph changes. null when an object is
+  // too large for the comparison (the islands it touches are then found again).
+  function replacementPlan(pairs){
+    const before=new Map(),prior=new Map();
+    for(const [old,next] of pairs){
+      if(old.ents.length!==next.ents.length||old.feats.length!==next.feats.length)return null;
       for(let j=0;j<old.ents.length;j++){
         const a=old.ents[j],b=next.ents[j];
-        if(a.key!==b.key||a.kind!==b.kind||a.net!==b.net)return null;
-        // Reject oversized airwire work before recording neighbours for the group.
-        if(a.net&&!names.has(a.net)){
-          const islands=air.get(a.net)?.islands;
-          if(!islands||islands.length>AIR_LIMIT)return null;
-          for(const island of islands)if((members+=island.length)>AIR_LIMIT)return null;
-          names.add(a.net);
-        }
-        prior.set(b,a);swaps.set(a,b);b.n=a.n;
+        if(a.key!==b.key||a.kind!==b.kind||a.net!==b.net||a.pin!==b.pin||!a.twin!==!b.twin)return null;
+        prior.set(b,a);
       }
       if(!neighbours(old,before))return null;
       next.index=old.index;
     }
-    return {before,prior,swaps,names};
+    return {before,prior};
   }
   // Unchanged neighbours preserve every island. Match all replacement entities
   // together so contacts between two moved items compare against their old endpoints.
-  function* sameNeighbours(added,{before,prior},current){
+  function sameNeighbours(pairs,{before,prior}){
     const after=new Map();
-    for(let k=0;k<added.length;k++){
-      if(k&&k%REPLACEMENT_CHUNK===0){yield;if(!current())return false;}
+    for(const [,next] of pairs){
       after.clear();
-      if(!neighbours(added[k][1],after))return false;
+      if(!neighbours(next,after))return false;
       for(const [b,now] of after){
         const was=before.get(prior.get(b));
         if(was.size!==now.size)return false;
@@ -140,23 +133,130 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     return true;
   }
-  function updateAir(c,last,plan,candidates){
-    let nets=last.nets,airwires=last.airwires;
-    if(plan?.names.size){
-      const {swaps}=plan,names=[...plan.names];
-      const groups=names.map(name=>c.air.get(name).islands.map(members=>members.map(e=>swaps.get(e)||e)));
-      const batch=globalThis.WaffleEngine?.airwires?.(groups,names);
-      const air=new Map(c.air);
-      for(const [k,name] of names.entries())air.set(name,{islands:groups[k],links:batch?batch[k]:airwireEdges(groups[k],name)});
-      nets=[];airwires=[];
-      for(const net of last.nets){
-        const links=air.get(net.name).links;
-        nets.push(links.length===net.missing?net:{...net,missing:links.length});
-        for(const link of links)airwires.push(link);
-      }
-      c.air=air;
+  // ---- kept islands
+  // What a pass keeps of its answer, for the next one to bring up to date (kept.update):
+  //   entity.g            its island {ents: Set of entities, net: the one net its named entities
+  //                       carry, "" when none does}
+  //   kept.nets           name -> {name, groups: Map island -> {ents: Set of the net's entities on
+  //                       it, pads}, pads, tracks, vias (the counts of the result's row), pins
+  //                       (entities that are lands of an unplated hole), links (its airwires), row}
+  //   kept.excluded, .unassigned, .objects, .features   the result's totals
+  // It holds while no island carries two nets: a short's witness depends on the order of the whole
+  // board (the sweep), so a board with one is assembled whole.
+  const tally=(N,e,d)=>{if(e.kind==="pad"){if(!e.twin)N.pads+=d;}else if(e.kind==="track")N.tracks+=d;else if(e.kind==="via")N.vias+=d;if(e.pin)N.pins+=d;};
+  const netOf=(kept,name)=>{let N=kept.nets.get(name);if(!N)kept.nets.set(name,N={name,groups:new Map(),pads:0,tracks:0,vias:0,pins:0,links:null,islands:0,row:null});return N;};
+  function group(N,g){
+    const ents=new Set();let pads=0;
+    for(const e of g.ents)if(e.net){ents.add(e);if(e.kind==="pad")pads++;}
+    N.groups.set(g,{ents,pads});
+  }
+  // From a whole assembly: roots (root -> entities) holds every island, none with two nets; rows
+  // are the result's nets, in name order.
+  function keep(roots,totals,air,rows){
+    const kept={nets:new Map(),names:rows.map(row=>row.name),...totals};
+    for(const members of roots.values()){
+      const g={ents:new Set(members),net:""};
+      for(const e of members){e.g=g;if(e.net){g.net=e.net;tally(netOf(kept,e.net),e,1);}}
+      if(g.net)group(kept.nets.get(g.net),g);
     }
-    return {...last,nets,airwires,stats:{...last.stats,candidates,contacts:c.edges.size}};
+    for(const row of rows){const N=kept.nets.get(row.name),a=air.get(row.name);N.links=a.links;N.islands=a.islands.length;N.row=row;}
+    return kept;
+  }
+  const sameWires=(a,b)=>a.length===b.length&&JSON.stringify(a)===JSON.stringify(b);
+  // The airwires of the nets in `dirty` again, each from its islands as they are now. A net with
+  // nothing left on the board leaves. Returns whether any wire changed.
+  function rewire(kept,dirty,air){
+    const todo=[],gone=[];
+    for(const N of dirty)(N.groups.size?todo:gone).push(N);
+    const groups=todo.map(N=>{
+      const g=[...N.groups.values()].map(x=>[...x.ents]);
+      return N.pins?terminals(g):g;
+    });
+    const batch=todo.length?globalThis.WaffleEngine?.airwires?.(groups,todo.map(N=>N.name)):null;
+    let wires=false;
+    todo.forEach((N,k)=>{
+      const links=batch?batch[k]:airwireEdges(groups[k],N.name);
+      // The same wires keep their list: a reader that holds the last answer's sees no change.
+      if(!N.links||!sameWires(N.links,links)){N.links=links;wires=true;}
+      N.islands=groups[k].length;
+      air.set(N.name,{islands:groups[k],links:N.links});
+    });
+    for(const N of gone){kept.nets.delete(N.name);air.delete(N.name);if(N.links?.length)wires=true;}
+    return wires;
+  }
+  // The result of a pass from what is kept. last: the result before it, whose rows and lists stand
+  // where nothing changed (a published result is never changed in place).
+  function resultOf(kept,last,dirty,wires,stats){
+    let nets=last.nets,airwires=last.airwires,named=false;
+    for(const N of dirty)if(!N.row||kept.nets.get(N.name)!==N)named=true;
+    if(named){
+      // A net came or went: the names in order again.
+      kept.names=[...kept.nets.keys()].sort(cmp);
+      for(const N of dirty)if(kept.nets.get(N.name)===N)N.row={name:N.name,pads:N.pads,tracks:N.tracks,vias:N.vias,islands:N.islands,missing:N.links.length,shorted:false};
+      nets=kept.names.map(name=>kept.nets.get(name).row);
+    }else for(const N of dirty){
+      const was=N.row;
+      if(was.pads===N.pads&&was.tracks===N.tracks&&was.vias===N.vias&&was.islands===N.islands&&was.missing===N.links.length)continue;
+      if(nets===last.nets)nets=nets.slice();
+      // (names are in the order of cmp: the row's place by halving)
+      let lo=0,hi=kept.names.length-1;
+      while(lo<hi){const mid=lo+hi>>1;if(cmp(kept.names[mid],N.name)<0)lo=mid+1;else hi=mid;}
+      nets[lo]=N.row={name:N.name,pads:N.pads,tracks:N.tracks,vias:N.vias,islands:N.islands,missing:N.links.length,shorted:false};
+    }
+    if(wires){airwires=[];for(const name of kept.names)for(const l of kept.nets.get(name).links)airwires.push(l);}
+    return {...last,nets,airwires,excluded:kept.excluded,unassigned:kept.unassigned,stats};
+  }
+  // Brings what is kept to the board after an edit of some objects. The contact graph already holds
+  // the edit; gone and come are the entities it took away and brought.
+  //   swap    each entity that went has one in its place with the same neighbours (replacementPlan):
+  //           the islands stand, and a net is wired again only where the entity places an airwire
+  //   else    the islands that held what went, and those that touch what came, are found again from
+  //           their own contacts; the nets on them are wired again
+  // null when an island now carries two nets (the pass assembles the whole board).
+  function update(kept,gone,come,swap){
+    const dirty=new Set();
+    if(swap){
+      for(const [b,a] of swap){
+        const g=a.g;b.g=g;g.ents.delete(a);g.ents.add(b);
+        if(!b.net)continue;
+        const N=kept.nets.get(b.net),G=N.groups.get(g);
+        G.ents.delete(a);G.ents.add(b);
+        // Its anchors place airwires when it is a pad, when its island has no pad of the net, and
+        // on a net whose lands are joined into terminals first.
+        if((b.kind==="pad"||!G.pads||N.pins)&&JSON.stringify(a.anchors)!==JSON.stringify(b.anchors))dirty.add(N);
+      }
+      return dirty;
+    }
+    const hit=new Set(),out=new Set(gone),token={};
+    for(const e of gone)hit.add(e.g);
+    for(const e of come)for(const f of e.fs||[])if(f.links)for(const l of f.links){const g=(l.a===f?l.b:l.a).e.g;if(g)hit.add(g);}
+    const members=[];
+    for(const g of hit)for(const e of g.ents)if(!out.has(e)){e.m=token;members.push(e);}
+    for(const e of come){e.m=token;members.push(e);}
+    const islands=[];
+    for(const first of members){
+      if(first.v===token)continue;
+      const g={ents:new Set(),net:""},stack=[first];first.v=token;
+      while(stack.length){
+        const e=stack.pop();g.ents.add(e);
+        if(e.net){if(!g.net)g.net=e.net;else if(g.net!==e.net)return null;}
+        for(const f of e.fs||[])if(f.links)for(const l of f.links){
+          const o=(l.a===f?l.b:l.a).e;
+          if(o.v===token)continue;
+          if(o.m!==token)return null;   // a contact that leaves the islands in hand: not kept right
+          o.v=token;stack.push(o);
+        }
+      }
+      islands.push(g);
+    }
+    for(const g of hit)if(g.net){const N=kept.nets.get(g.net);N.groups.delete(g);dirty.add(N);}
+    for(const e of gone)if(e.net)tally(kept.nets.get(e.net),e,-1);
+    for(const e of come)if(e.net)tally(netOf(kept,e.net),e,1);
+    for(const g of islands){
+      for(const e of g.ents)e.g=g;
+      if(g.net){const N=kept.nets.get(g.net);group(N,g);dirty.add(N);}
+    }
+    return dirty;
   }
   function* inspectStages(doc,defs,journal,cache=caches,options){
     const holes=globalThis.WaffleBoardShape?.holes?.(doc),cutouts=holes?.length?holes:null;
@@ -175,15 +275,32 @@ globalThis.WaffleConnectivityLive = (() => {
     // Plain design or preview callers continue to check the items' actual content.
     const delta=journal?.recordedChanges?.(doc,c.seq)??journal?.changed(doc,c.seq),outer=journal?.outer();
     const changed=c.journal===journal&&c.outer===outer&&c.defs===defs?delta?.ids:null;
-    const touched=changed&&delta.items.size===changed.size&&c.docItems===doc.items&&c.itemCount===doc.items.length?
-      [...delta.items.values()]:null;
-    const local=touched&&touched.every(i=>c.items.has(i));
-    const previous=c.projection, ties=globalThis.WaffleNetTies;
-    const plain=delta?.seq!=null&&outer!=null&&!doc.pcbDrawing?.sourceFill&&!doc.pcbDrawing?.pours?.some(r=>r.links?.length>1);
-    const reuse=plain&&local&&previous&&c.ties===ties&&touched.every(i=>
-      doc.items[c.items.get(i).index]===i&&(!ties||ties.isTiePart&&!ties.isTiePart(i,defs)));
+    // The objects the journal names: those that are on the board now (touched: changed in place, or
+    // new) and those that left it (went). Their number must account for the length of the list.
+    let touched=null,went=null;
+    if(changed&&c.docItems===doc.items){
+      const sides=journal.recordedSides?.(doc,c.seq);
+      if(sides?.sides&&sides.seq===delta.seq){
+        const here=[],gone=[];let n=c.itemCount;
+        for(const e of sides.sides){
+          if(e.present){here.push(e.item);if(!c.items.has(e.item))n++;}
+          else if(c.items.has(e.item)){gone.push(e.item);n--;}
+        }
+        if(n===doc.items.length){touched=here;went=gone;}
+      }else if(delta.items.size===changed.size&&c.itemCount===doc.items.length){
+        const here=[...delta.items.values()];
+        if(here.every(i=>c.items.has(i)))touched=here;
+      }
+    }
+    const local=!!touched;
+    const ties=globalThis.WaffleNetTies;
+    // Pours that join copper change the islands of every net they reach when their state changes
+    // (contactRegions): such a board is assembled whole. While the journal counts no change to the
+    // pours, nor to anything else outside the objects, the last pass's reading of them stands.
+    const pourVersion=journal?.documentVersions?.(doc,undefined,true)?.pours??null;
+    const linked=pourVersion!=null&&c.journal===journal&&c.outer===outer&&c.pourVersion===pourVersion?c.linked:!!doc.pcbDrawing?.pours?.some(r=>r.links?.length>1);
     // A part's entities depend on its definition too: each definition's JSON gets a small number.
-    const B=builder(doc,defs,!!cutouts),defPrints=new Map(),order=[],added=[],removed=[],seen=local?null:new Set();
+    const B=builder(doc,defs,!!cutouts),defPrints=new Map(),order=[],added=[],removed=[],pairs=[],seen=local?null:new Set();
     const defPrint=id=>{let v=defPrints.get(id);if(v===undefined){const d=defs.get(id),j=d?JSON.stringify(d):"";v=c.defIds.get(j);if(v===undefined){if(c.defIds.size>4096)c.defIds.clear();c.defIds.set(j,v=c.defIds.size+1);}defPrints.set(id,v);}return v;};
     let scanned=0;
     for(const i of local?touched:doc.items){
@@ -196,23 +313,33 @@ globalThis.WaffleConnectivityLive = (() => {
       if(r&&r.def===def&&changed&&!changed.has(i.id)){order.push(r);continue;}
       const print=printOf(i);
       if(!r||r.print!==print||r.def!==def){
-        if(r)removed.push([i,r]);
+        const old=r;
+        if(old)removed.push([i,old]);
         B.entities=[];B.features=[];B.excluded=0;B.unassigned=0;B.item(i);
         r={print,def,ents:B.entities,feats:B.features,excluded:B.excluded,unassigned:B.unassigned};
-        r.feats.forEach((f,k)=>{f.ord=k;});
+        // (fs: an entity's own features, for the walk over its contacts)
+        r.feats.forEach((f,k)=>{f.ord=k;(f.e.fs||=[]).push(f);});
         added.push([i,r]);
+        if(old)pairs.push([old,r]);
       }
       if(!local)order.push(r);
     }
     if(seen)for(const [i,r] of c.items)if(!seen.has(i))removed.push([i,r]);
-    const plan=reuse&&removed.length?yield* replacementPlan(removed,added,c.air,current):null;
-    if(!current())return;
+    if(went)for(const i of went)removed.push([i,c.items.get(i)]);
+    // What the last pass kept (kept islands above) serves this one when the journal named the edit,
+    // no pour joins copper, and no net tie is or was on the board.
+    const last=c.last,kept=local&&last&&c.kept&&delta.seq!=null&&outer!=null&&!linked&&c.ties===ties&&removed.length+added.length<=SCOPE_MAX&&
+      (!ties||!!ties.isTiePart&&!touched.some(i=>ties.isTiePart(i,defs)))?c.kept:null;
+    // Every changed object replaced in place: its neighbours before the graph changes.
+    const inPlace=pairs.length===removed.length&&pairs.length===added.length;
+    const plan=kept&&inPlace&&pairs.length?replacementPlan(pairs):null;
     const entities=[];let excluded=0,unassigned=0,featureCount=0;
     const gather=r=>{for(const e of r.ents){e.n=entities.length;entities.push(e);}excluded+=r.excluded;unassigned+=r.unassigned;featureCount+=r.feats.length;};
     // Once contacts start changing, a superseding inspection needs a fresh
     // graph until all replacements have been linked. Extraction above only
     // reads the retained graph and can be abandoned without discarding it.
-    c.preparing=true;c.projection=null;
+    c.preparing=true;
+    if(removed.length||added.length||!kept){c.kept=null;c.last=null;}
     let candidates=0,prepared=false;
     try{
       let n=0;
@@ -250,15 +377,23 @@ globalThis.WaffleConnectivityLive = (() => {
     // cancellable slices before allowing the edit's live pour tiles to start.
     yield;
     if(!current())return;
-    function publish(result){
-      c.projection=plain&&!result.shorts.length?result:null;c.ties=ties;
+    function publish(result,keeping=null){
+      c.kept=keeping;c.last=keeping?result:null;c.ties=ties;c.linked=linked;c.pourVersion=pourVersion;
       c.journal=journal;c.seq=delta?.seq;c.outer=outer;c.defs=defs;c.docItems=doc.items;c.itemCount=doc.items.length;
       return result;
     }
-    if(reuse){
-      const matching=!removed.length||plan&&(yield* sameNeighbours(added,plan,current));
-      if(!current())return;
-      if(matching)return publish(updateAir(c,previous,plan,candidates));
+    if(kept){
+      const gone=[],come=[];
+      for(const [,r] of removed)for(const e of r.ents)gone.push(e);
+      for(const [,r] of added)for(const e of r.ents)come.push(e);
+      const swap=plan&&sameNeighbours(pairs,plan)?plan.prior:null;
+      const dirty=gone.length||come.length?update(kept,gone,come,swap):new Set();
+      if(dirty){
+        for(const [,r] of removed){kept.excluded-=r.excluded;kept.unassigned-=r.unassigned;kept.objects-=r.ents.length;kept.features-=r.feats.length;}
+        for(const [,r] of added){kept.excluded+=r.excluded;kept.unassigned+=r.unassigned;kept.objects+=r.ents.length;kept.features+=r.feats.length;}
+        const wires=rewire(kept,dirty,c.air);
+        return publish(resultOf(kept,last,dirty,wires,{...last.stats,objects:kept.objects,features:kept.features,candidates,contacts:c.edges.size}),kept);
+      }
     }
     if(local){
       for(let n=0;n<doc.items.length;n++){
@@ -375,7 +510,9 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     c.air=air;
     const sourceNotes=(doc.notes||[]).filter(note=>/polygon|pour|plane|region|pad.stack/i.test(note));
-    return publish({nets,airwires,shorts,excluded,unassigned,stats:{objects:entities.length,features:featureCount,candidates,contacts:c.edges.size},sourceNotes});
+    // (No net tie is on the board here: with one, the pass above left for the full inspection.)
+    const keeping=delta?.seq!=null&&outer!=null&&!linked&&!shorts.length?keep(roots,{excluded,unassigned,objects:entities.length,features:featureCount},air,nets):null;
+    return publish({nets,airwires,shorts,excluded,unassigned,stats:{objects:entities.length,features:featureCount,candidates,contacts:c.edges.size},sourceNotes},keeping);
   }
   function inspect(doc,defs,journal,options){const work=inspectStages(doc,defs,journal,undefined,options);let r=work.next();while(!r.done)r=work.next();return r.value;}
   function* stages(doc,defs,journal,cache){

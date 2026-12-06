@@ -55,14 +55,18 @@ globalThis.WaffleGeometryMaterial = (() => {
       seen.add(name);
     }
     for (const name of ["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"]) add(name);
-    for (const item of doc.items || []) {
-      if (item.kind !== "part") { add(PCB.boardLayer(item)); continue; }
-      const footprint = PCB.readDefinition(defs, item.def, doc, item)?.footprint;
-      for (const pad of footprint?.pads || []) add(PCB.padLayer(item, pad));
-      for (const shape of footprint?.shapes || []) add(PCB.shapeLayer(item, shape));
-      for (const label of PCB.sourceLabels(doc, item) || []) add(label.layer);
-    }
+    for (const item of doc.items || []) itemLayers(doc, defs, item, add);
     return result;
+  }
+  // The layer names one object draws on, as layers() meets them (add may be given a name more than
+  // once, and names layers() leaves out: Multi, copper, the fixed ones).
+  function itemLayers(doc, defs, item, add) {
+    const PCB = pcb();
+    if (item.kind !== "part") { add(PCB.boardLayer(item)); return; }
+    const footprint = PCB.readDefinition(defs, item.def, doc, item)?.footprint;
+    for (const pad of footprint?.pads || []) add(PCB.padLayer(item, pad));
+    for (const shape of footprint?.shapes || []) add(PCB.shapeLayer(item, shape));
+    for (const label of PCB.sourceLabels(doc, item) || []) add(label.layer);
   }
   const copperLayers = rows => rows.filter(row => row.kind === "copper").map(row => row.name);
   const overlapsZ = (span, z) => span && z && (z[0] === z[1]
@@ -254,6 +258,6 @@ globalThis.WaffleGeometryMaterial = (() => {
       ? clip(area, index || cutterIndex(bores), Number.isFinite(z) ? [z, z] : layer.z) : area;
   }
 
-  return Object.freeze({datum, layers, copperLayers, collect, spanOf, visitPad, featureArea, layerArea,
+  return Object.freeze({datum, layers, itemLayers, defsOf, copperLayers, collect, spanOf, visitPad, featureArea, layerArea,
     datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, filmPieces: feature => filmArea(feature, true)});
 })();

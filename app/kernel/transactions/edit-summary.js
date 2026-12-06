@@ -12,8 +12,9 @@
 //     null     the journal cannot say (a gap, too many items, an unrecorded edit): redo everything
 //   S.from, S.to      journal positions
 //   S.cursor          pass it back next time
-//   S.objects         Map<id, {was, now}>: each edited object as it was at from and as it is at to
-//                     (null: not on the document then). A side is
+//   S.objects         Map<id, {was, now, live, left}>: each edited object as it was at from and as
+//                     it is at to (null: not on the document then); live is the object on the board,
+//                     left the object that left it when another came under the same id. A side is
 //                       {id, item, kind, nets, ref, layers, box(which)}
 //                     item    the object: the live one while the journal still stands at S.to,
 //                             else its recorded value (was: always its recorded value)
@@ -261,20 +262,21 @@ globalThis.WaffleEditSummary = (() => {
     const prior = stamp && list.find(e => e.store === store && e.project === project && e.defs === defs && e.to === since && e.stamp === stamp.text)?.summary.objects;
     // A summary of this range that another reader asked for, with other definitions or from its own cursor.
     const twin = stamp && list.find(e => e.store === store && e.project === project && e.from === since && e.to === to && e.stamp === stamp.text)?.summary.objects;
-    const objects = new Map();
+    const objects = new Map(), gone = new Map();
     for (const e of read.sides) {
       const live = e.item, wasId = e.was === undefined ? null : idIn(e.was, live.id), nowId = e.present ? live.id : null;
       let same = null;
       if (prior && wasId != null) { const o = prior.get(wasId); if (o && o.live === live && o.now) { same = o.now; stats.carried++; } }
       const was = wasId == null ? null : new Side(wasId, e.was, null, side, same, twin?.get(wasId)?.was);
       const now = nowId == null ? null : new Side(nowId, e.now, live, side, null, twin?.get(nowId)?.now);
-      // Two objects under one id cannot be told apart by it. One that left the document and one
-      // that arrived under its id (a replaced object) are that id as it was and as it is.
+      // Two objects under one id cannot be told apart by it, but for an object replaced under its
+      // id: one that left and another that came. They are one entry, as the id was and as it is,
+      // and `left` is the live object that left (for a reader that keeps objects by identity).
       const put = (id, was, now) => {
         const o = objects.get(id);
-        if (!o) { objects.set(id, {was, now, live: now ? live : null}); return true; }
-        if (was && !now && !o.was) { o.was = was; return true; }
-        if (now && !was && !o.now) { o.now = now; o.live = live; return true; }
+        if (!o) { objects.set(id, {was, now, live: now ? live : null}); if (!e.present) gone.set(id, live); return true; }
+        if (o.was && !o.now && !was && now) { o.now = now; o.live = live; o.left = gone.get(id); return true; }
+        if (!o.was && o.now && was && !now) { o.was = was; if (!e.present) o.left = live; return true; }
         return false;
       };
       // An object whose id changed left under one id and arrived under the other.
