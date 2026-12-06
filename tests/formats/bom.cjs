@@ -337,4 +337,18 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
   // 20 ms here for 4,000 parts; the bound only catches an order-of-magnitude regression.
   assert.ok(tc+tb<150,"collect + build of 4,000 parts took "+(tc+tb).toFixed(0)+" ms");
 }
+// What the BOM's edits declare to the undo journal: a cell edit names the parts it wrote (the list
+// applyChanges fills), a saved or deleted view names project.bomViews. Each runs as the editor records it,
+// with the journal's strict verification, then undo and redo (support/declared-edit.cjs).
+{
+  require("../../app/shared/encoding-crypto/uuid-v7.js");require("../../app/kernel/transactions/undo-store.js");
+  const {declared}=require("../support/declared-edit.cjs"),VIEWS=[{fields:["bomViews"]}];
+  const q=WaffleParts.example(),r1=()=>B.collect(q).parts.find(e=>e.ref==="R1");
+  assert.ok(declared(q,t=>B.applyChanges(q,B.planEdit([r1()],"comment","10k 1%"),t),{label:"edit a BOM cell"})>0);
+  declared(q,t=>B.applyChanges(q,B.planEdit([r1()],"mpn","CRCW060310K0FKEA"),t),{label:"set a part number"});
+  assert.throws(()=>declared(q,()=>B.applyChanges(q,B.planEdit([r1()],"description","Pull-up")),{hint:VIEWS,label:"an incomplete declaration"}),/did not report/,"the parts a cell edit writes must be declared");
+  declared(q,()=>B.saveView(q,{name:"Purchasing",columns:["designator","comment"]}),{hint:VIEWS,label:"save a BOM view"});
+  declared(q,()=>B.saveView(q,{name:"Purchasing",columns:["designator"]}),{hint:VIEWS,label:"save over a BOM view"});
+  declared(q,()=>B.deleteView(q,"Purchasing"),{hint:VIEWS,label:"delete a BOM view"});
+}
 console.log("bom tests passed");

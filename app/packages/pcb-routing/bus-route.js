@@ -1634,7 +1634,12 @@ globalThis.WaffleBusRoute = (() => {
         // derive: part of the route's undo step (one undo restores board and schematic together), and only once the
         // editor has applied the swaps (a refused edit leaves the board as it was).
         const swapped = [...byPart].some(([id, pn]) => { const part = d.items.find(i => i.id === id); return part && Object.keys(pn).every(k => part.pinNets?.[k] === pn[k]); });
-        if (swapped && PS?.backAnnotate && P.documents.some(x => x.kind === "schematic")) try { (host.derive || host.edit)(() => PS.backAnnotate(P, d)); } catch { /* the board keeps the swap */ }
+        if (swapped && PS?.backAnnotate && P.documents.some(x => x.kind === "schematic")) try {
+          // Back-annotation says what it wrote (the list it fills): the board's sync record and the sheets.
+          const touched = [];
+          if (host.derive) host.derive(() => PS.backAnnotate(P, d, null, touched), {touched});
+          else host.edit(() => PS.backAnnotate(P, d, null, touched), undefined, () => touched);
+        } catch { /* the board keeps the swap */ }
         if (plan.message) host.info(plan.message);
       }, 0);
       return plan;
@@ -1761,7 +1766,7 @@ globalThis.WaffleBusRoute = (() => {
     let out;
     try { out = reroutePlan(d, host.defs(), rec); } catch (e) { host.info("Re-route bus: " + e.message + " The bus is unchanged."); return; }
     const plan = {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify};
-    host.edit(() => RT().apply(d, plan), undefined, [{doc: d, items: [...(plan.modify || []).map(m => m.id), ...(plan.remove || [])].filter(id => typeof id === "string")}]); RT().invalidate?.(d);
+    const touched = []; host.edit(() => RT().apply(d, plan, touched), undefined, () => RT().planHint(d, plan, touched)); RT().invalidate?.(d);
     rec.ids = plan.add.map(i => i.id); rec.hops = out.r.hops;
     rec.sig = padSig(rec, laneInventory(d, host.defs(), rec.nets, {project: host.project?.()}).ends);
     host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + (out.r.done ? "." : " (unfinished, as before).") + " Tune Bus Group matches the lengths again.");
@@ -1901,7 +1906,7 @@ globalThis.WaffleBusRoute = (() => {
     tunePreview = {tracks: r.plan.modify.map(m => ({points: m.points, width: byId.get(m.id)?.width || 0.15}))};
     ensureRenderer(); host.redraw?.();
     const summary = "Tune bus: " + r.report;
-    const accept = () => { tunePreview = null; host.edit(() => RT().apply(d, r.plan)); RT().invalidate?.(d); host.info(summary + ". Accepted."); };
+    const accept = () => { tunePreview = null; const touched = []; host.edit(() => RT().apply(d, r.plan, touched), undefined, () => RT().planHint(d, r.plan, touched)); RT().invalidate?.(d); host.info(summary + ". Accepted."); };
     const discard = () => { tunePreview = null; host.redraw?.(); host.info("Tuning discarded."); };
     if (typeof document === "undefined" || !document.getElementById("status")) { accept(); return; }
     const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");

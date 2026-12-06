@@ -668,7 +668,8 @@ globalThis.WaffleRouteFeel = (() => {
     const P = globalThis.WaffleSignalsPanel;
     if (!P?.actions?.accept) { h.info?.("Signals are unavailable in this build."); return; }
     let msg = "";
-    try { h.edit(() => { msg = P.actions.accept(h.project(), h.doc(), {suggestion: p}); }); } catch (e) { h.info?.(e.message); return; }
+    // Declaring the pair writes the Signals store and nothing else.
+    try { h.edit(() => { msg = P.actions.accept(h.project(), h.doc(), {suggestion: p}); }, undefined, [{fields: ["signals"]}]); } catch (e) { h.info?.(e.message); return; }
     declaredPairs.add(p.positive + "\u0001" + p.negative);
     const el = doc()?.getElementById?.("route-pair-offer"); if (el) el.hidden = true;
     if (msg) h.info?.(msg);
@@ -877,9 +878,8 @@ globalThis.WaffleRouteFeel = (() => {
 
   // Applies a plan as one undo step. False when the editor refused the edit (a read-only revision, a
   // locked document): its guard has said why, so the caller reports nothing.
-  // The plan names what it changes and removes; what it adds joins the end of the list.
-  const planned = (doc, plan) => [{doc, items: [...(plan?.modify || []).map(m => m.id), ...(plan?.remove || [])].filter(id => typeof id === "string")}];
-  const applied = (host, doc, plan) => host.edit(() => WaffleRouter.apply(doc, plan), undefined, planned(doc, plan)) !== false;
+  // The plan names what it changes, removes and adds (WaffleRouter.planHint).
+  const applied = (host, doc, plan) => { const touched = []; return host.edit(() => WaffleRouter.apply(doc, plan, touched), undefined, () => WaffleRouter.planHint(doc, plan, touched)) !== false; };
 
   // Post-route commands share the same first-use gate as the interactive router.
   function trackOptions(host) {

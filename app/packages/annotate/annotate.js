@@ -258,9 +258,14 @@ globalThis.WaffleAnnotate=(()=>{
    * Checks the plan is still current and returns execute(), the mutation to run
    * inside one ctx.edit so schematic and board changes undo together.
    * boards: "*" (all), a board id, an array of ids, or null/false for none.
+   * execute(touched): touched (optional) is a list that receives what the call changed, as the undo
+   * journal's hints: the parts renumbered or locked and the notes whose mentions follow them, by document;
+   * the review records; and, when channel designators on a board followed, that board as a whole.
    */
   function prepare(project,result,options={}){
-    const docOfItem=new Map(), oldRefDocs=new Map();
+    const docOfItem=new Map(), oldRefDocs=new Map(), owner=new Map(), changed=new Map();
+    let reviewChanged=false;
+    const mark=item=>{const d=owner.get(item);if(!d)return;let s=changed.get(d);if(!s)changed.set(d,s=new Set());s.add(item);};
     const recordDocRef=(docId,ref)=>{
       if(!ref)return;
       const k=String(ref).toLowerCase();
@@ -268,7 +273,7 @@ globalThis.WaffleAnnotate=(()=>{
       oldRefDocs.get(k).add(docId);
     };
     const items=new Map();
-    for(const d of project.documents)if(d.kind==="schematic")for(const i of d.items)if(i.kind==="part"){items.set(i.id,i);docOfItem.set(i.id,d.id);recordDocRef(d.id,i.ref);}
+    for(const d of project.documents)if(d.kind==="schematic")for(const i of d.items)if(i.kind==="part"){items.set(i.id,i);owner.set(i,d);docOfItem.set(i.id,d.id);recordDocRef(d.id,i.ref);}
     for(const c of result.changes){
       const i=items.get(c.id);
       if(!i||i.ref!==c.current)throw Error("The schematic changed since these designators were proposed. Update the change list and try again.");
@@ -280,7 +285,7 @@ globalThis.WaffleAnnotate=(()=>{
     }
     const board=options.boards?backAnnotation(project,result.changes,options.boards):{rows:[],issues:[]};
     const boardParts=new Map();
-    for(const d of project.documents)if(d.kind==="pcb")for(const i of d.items)if(i.kind==="part"){boardParts.set(i.id,i);docOfItem.set(i.id,d.id);recordDocRef(d.id,i.ref);}
+    for(const d of project.documents)if(d.kind==="pcb")for(const i of d.items)if(i.kind==="part"){boardParts.set(i.id,i);owner.set(i,d);docOfItem.set(i.id,d.id);recordDocRef(d.id,i.ref);}
     const rewriteMentions=()=>{
       const byDoc=new Map(), globalMap=new Map(), changedDocsByOld=new Map();
       const recordRename=(docId,oldRef,newRef)=>{
@@ -333,13 +338,13 @@ globalThis.WaffleAnnotate=(()=>{
         if(!rec||typeof rec.text!=="string")continue;
         const docId=rec.doc ?? (rec.type==="reply"?recs[rec.thread]?.doc:null);
         const next=rewrite(rec.text,docId);
-        if(next!==rec.text)rec.text=next;
+        if(next!==rec.text){rec.text=next;reviewChanged=true;}
       }
       for(const d of project.documents)for(const it of d.items||[]){
         if(it?.widget?.type==="todo"){
           for(const row of it.widget.state?.rows||[]){
             const next=rewrite(row?.text,d.id);
-            if(next!==row.text)row.text=next;
+            if(next!==row.text){row.text=next;owner.set(it,d);mark(it);}
           }
         }
         if(it?.richText?.blocks){
@@ -354,16 +359,26 @@ globalThis.WaffleAnnotate=(()=>{
           if(touched||(typeof it.text==="string"&&it.text.includes("@"))){
             if(globalThis.WaffleNotebook?.bodyText)it.text=globalThis.WaffleNotebook.bodyText(it.richText,null,null,{},true).text;
             else if(typeof it.text==="string")it.text=rewrite(it.text,d.id);
+            owner.set(it,d);mark(it);
           }
         }
       }
     };
-    const execute=()=>{
-      for(const c of result.changes){const it=items.get(c.id);it.ref=c.proposed;if(c.unitChanged){it.unit=c.unit;delete it.part;}if(c.link)it.link=c.link;}
-      for(const [i,lock] of lockChanges){if(lock)i.designatorLocked=true;else delete i.designatorLocked;}
-      for(const r of board.rows)boardParts.get(r.targetId).ref=r.after;
-      if(options.boards)globalThis.WaffleMultichannel?.renameChannels(project,options.boards);
+    const execute=touched=>{
+      for(const c of result.changes){const it=items.get(c.id);it.ref=c.proposed;if(c.unitChanged){it.unit=c.unit;delete it.part;}if(c.link)it.link=c.link;mark(it);}
+      for(const [i,lock] of lockChanges){if(lock)i.designatorLocked=true;else delete i.designatorLocked;mark(i);}
+      for(const r of board.rows){const part=boardParts.get(r.targetId);part.ref=r.after;mark(part);}
+      const channels=options.boards?globalThis.WaffleMultichannel?.renameChannels(project,options.boards):0;
       rewriteMentions();
+      if(touched){
+        for(const d of project.documents){
+          // Channel designators that followed rename footprints, rooms and copper nets across the board.
+          const whole=channels&&d.kind==="pcb"&&(options.boards==="*"||options.boards===true||options.boards===d.id||Array.isArray(options.boards)&&options.boards.includes(d.id));
+          if(whole)touched.push({doc:d,items:d.items,fields:true});
+          else if(changed.has(d))touched.push({doc:d,items:[...changed.get(d)]});
+        }
+        if(reviewChanged)touched.push({fields:["review"]});
+      }
       return {schematic:result.changes.length,board:board.rows.length,locks:lockChanges.length};
     };
     return {schematic:result.changes,board:board.rows,locks:lockChanges.length,issues:board.issues,execute};
@@ -563,7 +578,7 @@ globalThis.WaffleAnnotate=(()=>{
       if(stale()){status.textContent="The project changed outside this dialog. Close and reopen Annotate.";accept.disabled=true;return;}
       try{
         const fresh=prepare(project,result,{locks:state.locks,boards:state.boardsOn&&boards.length?state.board:null});
-        let counts=null;ctx.edit(()=>{counts=fresh.execute();});known=ctx.revision?.();
+        let counts=null;const touched=[];ctx.edit(()=>{counts=fresh.execute(touched);},undefined,()=>touched);known=ctx.revision?.();
         const parts=[counts.schematic+" schematic designator"+(counts.schematic===1?"":"s")];
         if(counts.board)parts.push(counts.board+" board designator"+(counts.board===1?"":"s"));
         if(counts.locks)parts.push(counts.locks+" lock"+(counts.locks===1?"":"s"));
@@ -619,7 +634,8 @@ globalThis.WaffleAnnotate=(()=>{
     const fresh=prepare(project,result,{boards:spec.boards});
     const touchedDocs=[...new Set([...fresh.schematic.map(c=>c.sheet),...fresh.board.map(r=>r.board)].filter(Boolean))];
     let counts=null;
-    if(ctx.edit(()=>{counts=fresh.execute();},spec.label,null,{documents:touchedDocs})===false){
+    const touched=[];
+    if(ctx.edit(()=>{counts=fresh.execute(touched);},spec.label,()=>touched,{documents:touchedDocs})===false){
       return {schematic:0,board:0,locks:0,issues:[],aborted:true};
     }
     if(!counts)return {schematic:0,board:0,locks:0,issues:[]};

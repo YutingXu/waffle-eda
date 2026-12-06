@@ -108,17 +108,23 @@ globalThis.WaffleInsightsIntent = (() => {
   const supply = r => r.role === "rail" || r.role === "ground";
   const here = (F, name, doc) => (F.names.get(name)?.items || []).filter(i => i.doc === doc.id && i.kind !== "wire" && i.at);
   // Renames a net name everywhere in the project (labels, ports, power ports, wire names); returns the ids.
-  function renameAll(project, doc, from, to) {
+  // touched (optional): a list that receives the renamed objects, by sheet, as the undo journal's hints.
+  function renameAll(project, doc, from, to, touched) {
     const changed = [];
-    for (const d of project?.documents || [doc]) for (const it of d.items || []) {
-      if ((it.kind === "netlabel" || it.kind === "power" || it.kind === "port" || it.kind === "offsheet") && it.text === from) { it.text = to; changed.push(it.id); }
-      else if (it.kind === "wire" && it.net === from) { it.net = to; changed.push(it.id); }
+    for (const d of project?.documents || [doc]) {
+      const items = [];
+      for (const it of d.items || []) {
+        if ((it.kind === "netlabel" || it.kind === "power" || it.kind === "port" || it.kind === "offsheet") && it.text === from) { it.text = to; items.push(it); }
+        else if (it.kind === "wire" && it.net === from) { it.net = to; items.push(it); }
+      }
+      for (const it of items) changed.push(it.id);
+      if (items.length) touched?.push({doc: d, items});
     }
     if (!changed.length) throw Error(from + " is no longer in the design; check it again.");
     return changed;
   }
   const renameFix = (from, to, label) => ({label, command:{type:"rename", from, to},
-    apply: (doc, project) => renameAll(project, doc, from, to)});
+    apply: (doc, project, _defs, touched) => renameAll(project, doc, from, to, touched)});
 
   // ---------------------------------------------------------------- pairs
   const INVERTS = /^(?:PCIE\d?|SATA|SGMII|MIPI|CSI|DSI)$/;

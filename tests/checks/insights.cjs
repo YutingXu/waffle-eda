@@ -55,7 +55,10 @@ const ringRules = list => ruleSet([], {list: list.map(([name, min, source], i) =
   min, priority: i + 1, scope: WaffleDesignQueryRecord.create(source)
 }))});
 const poured = doc => { for (const i of doc.items) if (i.kind === "polygon" && !i.keepout) i.removeDeadCopper = false; PP.apply(doc, defs); return doc; };
-const fixed = (doc, x) => { x.fix.apply(doc, project(doc), defs); };
+// Applies a fix the way the editor does (insights-ui.js): one undo step recorded from the list the fix
+// fills, checked by the journal's strict verification, then undone and redone (support/declared-edit.cjs).
+const {declared} = require("../support/declared-edit.cjs");
+const fixed = (doc, x, p = project(doc), lib = defs) => declared(p, touched => x.fix.apply(doc, p, lib, touched), {label: x.fix.label});
 
 // ---------------------------------------------------------------- PCB
 test("neck: a pour narrowing to 0.3 mm between two wide areas; none in a solid pour, parallel bridges or a peninsula", () => {
@@ -110,7 +113,7 @@ test("returnPlane: a high-speed track over a split, a void, and a layer change w
   assert.ok(miss && miss.fix, "the missing via has a fix");
   const doc = lc, before = doc.items.length;
   const r = I.analyze(project(doc), doc, defs, {checks: ["returnPlane"]}).insights.find(x => x.key === miss.key);
-  r.fix.apply(doc, project(doc), defs);
+  fixed(doc, r);
   assert.equal(doc.items.length, before + 1, "one via added");
   assert.equal(run(doc, "returnPlane").filter(x => /stitching via/.test(x.message)).length, 0, "the fix clears it");
   // A via of the reference net 1.5 mm away already counts (within 2 mm).
@@ -232,7 +235,7 @@ test("widthCurrent and thermalCurrent: IPC-2152 against the net's current, with 
   const bad = board([track("VBUS", "Top", [[5, 5], [30, 5]], .2)], {rules});
   const [w] = pair("widthCurrent", bad, board([track("VBUS", "Top", [[5, 5], [30, 5]], 3)], {rules}));
   assert.equal(w.severity, "advice");
-  I.analyze(project(bad), bad, defs, {checks: ["widthCurrent"]}).insights[0].fix.apply(bad);
+  fixed(bad, I.analyze(project(bad), bad, defs, {checks: ["widthCurrent"]}).insights[0]);
   assert.ok(bad.items[0].width > 1, "widened " + bad.items[0].width);
   assert.equal(run(bad, "widthCurrent").length, 0, "fix clears it (with margin)");
   assert.equal(run(board([track("SIG", "Top", [[5, 5], [30, 5]], .1)], {rules}), "widthCurrent").length, 0, "nets without a current are not judged");
@@ -242,7 +245,7 @@ test("widthCurrent and thermalCurrent: IPC-2152 against the net's current, with 
   const t = pair("thermalCurrent", mk(hot, "relief"), mk(hot, "direct"));
   assert.match(t[0].message, /8 A/);
   const d = mk(hot, "relief"), x = I.analyze(project(d), d, defs, {checks: ["thermalCurrent"]}).insights[0];
-  x.fix.apply(d);
+  fixed(d, x);
   assert.equal(run(d, "thermalCurrent").length, 0, "direct-connect override clears it");
   assert.equal(run(mk(ruleSet([], {netCurrents: {VBUS: .1}}), "relief"), "thermalCurrent").length, 0, "small currents are fine");
 });
@@ -257,13 +260,13 @@ test("viaInPad, ringMin and edgeCopper, with fixes", () => {
     const m = WaffleInsightsUI._markAt(vipFound, .2), off = (vipFound.land + .2) * Math.SQRT1_2;
     assert.ok(Math.abs(m[0] - vipFound.at[0] - off) < 1e-9 && Math.abs(vipFound.at[1] - m[1] - off) < 1e-9 && Math.hypot(m[0] - vipFound.at[0], m[1] - vipFound.at[1]) > vipFound.land);
   }
-  vipFound.fix.apply(vip);
+  fixed(vip, vipFound);
   assert.equal(run(vip, "viaInPad").length, 0);
   assert.equal(run(board([part("U1", "qfn", 20, 20, {"1": "GND"}), via("GND", 30, 30)]), "viaInPad").length, 0, "a via beside the pad is fine");
   const rr = ruleSet([rule("annularRing", "AR", {min: .1})]);
   const ring = board([via("A", 10, 10, {diameter: .5, drill: .3})], {rules: rr});
   pair("ringMin", ring, board([via("A", 10, 10, {diameter: .6, drill: .3})], {rules: rr}));
-  I.analyze(project(ring), ring, defs, {checks: ["ringMin"]}).insights[0].fix.apply(ring);
+  fixed(ring, I.analyze(project(ring), ring, defs, {checks: ["ringMin"]}).insights[0]);
   assert.equal(run(ring, "ringMin").length, 0);
   assert.equal(run(board([via("A", 10, 10, {diameter: .45, drill: .3})], {rules: rr}), "ringMin").length, 0, "below the minimum is DRC's");
   const slotNear = board([{id: "sp1", kind: "pad", number: "1", x: 10, y: 10, w: 2.04, h: 1.6, drill: .8, slotLength: 1.8, shape: "oval", layer: "Multi", net: "A"}], {rules: rr});
@@ -468,6 +471,13 @@ test("ringMin uses the drill geometry and updates when a distant scope anchor mo
   assert.deepEqual(restored, [], "resolving the ambiguous reference restores the strict rule away from the deletion");
 });
 
+test("deadCopper: a poured island that touches nothing of its net, with its fix", () => {
+  const doc = poured(board([poly("GND", "Bottom", rect(2, 2, 20, 20))]));
+  const [x] = run(doc, "deadCopper");
+  assert.ok(x?.fix, "found, with a fix");
+  fixed(doc, x);
+  assert.equal(doc.items[0].removeDeadCopper, true, "the pour removes dead copper from now on");
+});
 test("decap: the nearest decoupling capacitor 20 mm from a power pin; 2 mm is fine", () => {
   const mk = x => board([part("U1", "ic8", 10, 10, {"1": "3V3", "2": "GND", "3": "SIG"}), part("C1", "c0402", x, 10, {"1": "3V3", "2": "GND"})]);
   const [d] = pair("decap", mk(30), mk(12));
@@ -595,7 +605,7 @@ test("schematic: net-name typos (and the rename fix), never digits or P/N suffix
   for (const [a, b] of [["D0", "D1"], ["USB_DP", "USB_DM"], ["CANH", "CANL"], ["AGND", "DGND"], ["GND", "GNDA"], ["SDA", "SCL"], ["TX", "RX"], ["LED1", "LED2"]]) assert.equal(S2.typoKind(a, b), null, a + " / " + b);
   const bad = mcuSheet({typo: "GDN"}), x = spair("netTypo", bad, mcuSheet())[0];
   assert.match(x.message, /GDN.*GND/);
-  x.fix.apply(bad, sprj(bad));
+  fixed(bad, x, sprj(bad), schDefs);
   assert.equal(srun(bad, "netTypo").length, 0, "renamed");
 });
 test("schematic: decoupling, I²C pull-ups, floating inputs, single-pin nets and wire ends near pins", () => {
@@ -607,7 +617,7 @@ test("schematic: decoupling, I²C pull-ups, floating inputs, single-pin nets and
   // EN wire stopping 0.3 mm short of the pin at (45, 52.54).
   const gap = mcuSheet({en: false}); gap.items.push(wire([[44.7, 52.54], [30, 52.54]]), label("VCC", 30, 52.54));
   const [n] = spair("wireNearPin", gap, mcuSheet());
-  n.fix.apply(gap);
+  fixed(gap, n, sprj(gap), schDefs);
   assert.equal(srun(gap, "wireNearPin").length, 0, "snapped onto the pin");
   assert.equal(srun(gap, "floatingInput").length, 0, "and now connected");
   // Across sheets: SDA pulled up on another sheet counts.

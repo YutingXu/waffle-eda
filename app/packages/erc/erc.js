@@ -1214,7 +1214,8 @@ globalThis.WaffleERC = (() => {
         if (before !== after) save(project, work);
         if (calcChanged) P.edit(project, b => P.setCalculationOptions(b, calcRules, authored, calcDefaults, baseDefaults));
       };
-      if (before !== after || calcChanged) ctx.edit ? ctx.edit(run) : run();
+      // The options are rules of the project book: storing them writes what a rule edit writes.
+      if (before !== after || calcChanged) ctx.edit ? ctx.edit(run, undefined, P.touched(project)) : run();
       d.close();
       if (then) compile(ctx);
     }

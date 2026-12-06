@@ -1792,6 +1792,9 @@ globalThis.WaffleAutorouter = (() => {
       ms: s.ms, passes: s.passes, iterations: s.iterations, grid: s.grid, expansions: s.expansions, notes: prep.notes,
       pairs: (s.pairs || []).filter(q=>!invalid.has(q.p) && !invalid.has(q.n)).map(q => ({positive: prep.netNames[q.p], negative: prep.netNames[q.n], coupled: q.coupled, length: q.length, pitch: q.pitch}))}};
   }
+  // What applying an edit plan changes, for the edit that applies it (the undo journal's hint): the objects
+  // it changes and removes, by id, and the objects it adds.
+  const planHint = (doc, plan) => [{doc, items: [...(plan.modify || []).map(m => m.id), ...(plan.remove || []), ...(plan.add || [])]}];
   // Apply an edit plan to a board document in place.
   function apply(doc, editPlan) {
     if (editPlan.remove?.length) { const gone = new Set(editPlan.remove); doc.items = doc.items.filter(i => !gone.has(i.id)); }
@@ -2184,7 +2187,7 @@ globalThis.WaffleAutorouter = (() => {
       if (!proposal) return;
       const {out, revision} = proposal;
       if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed since this proposal was computed. Route again.", "ar-warn"); endReview(); return; }
-      ctx.edit(() => V2().applyPlan(ctx.doc, out));
+      ctx.edit(() => V2().applyPlan(ctx.doc, out), undefined, planHint(ctx.doc, out));
       ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + " connections (engine v2).");
       message("Accepted: " + out.add.length + " objects added" + (out.remove.length ? ", " + out.remove.length + " removed" : "") + ". Undo reverts it in one step.");
       endReview();
@@ -2292,7 +2295,7 @@ globalThis.WaffleAutorouter = (() => {
         const out = plan(prep, result, {remove,original:doc});
         if (fan) { out.add.unshift(...fan.add); out.report.fanout = fan.report; }
         if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed while routing. The result was discarded; route again.", "ar-warn"); return; }
-        if (out.add.length || out.remove.length) ctx.edit(() => apply(ctx.doc, out));
+        if (out.add.length || out.remove.length) ctx.edit(() => apply(ctx.doc, out), undefined, planHint(ctx.doc, out));
         showReport(out.report, Date.now() - t0);
         ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + " connections.");
       }).catch(e => {

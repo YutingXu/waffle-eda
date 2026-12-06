@@ -792,7 +792,8 @@ globalThis.WaffleConstraints = (() => {
         const doc = board(), set = clone(R().effective(doc, project()));
         const what = fn(set, getModel());
         R().validate(R().normalize(clone(set)));
-        (host?.edit || ctx.edit)(() => { R().store(board(), project(), set); });
+        // A constraint is a rule: storing it writes what a rule edit writes.
+        (host?.edit || ctx.edit)(() => { R().store(board(), project(), set); }, undefined, globalThis.WaffleProjectRules.touched(project()));
         say(Array.isArray(what) ? what.join("; ") : what || label);
         return true;
       } catch (e) { say(e.message, true); return false; }

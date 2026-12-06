@@ -531,7 +531,8 @@ globalThis.WaffleFabProfiles = (() => {
       const go = button("Apply profile", () => {
         try {
           const res = applyProfile(doc, p, {mode:mode.value, project:ctx.project, templates:tpl.checked});
-          ctx.edit(() => install(doc, res, ctx.project));
+          // The rules (what a rule edit writes) and fields of the board: its via templates and the profile's limits.
+          ctx.edit(() => install(doc, res, ctx.project), undefined, [...(globalThis.WaffleProjectRules?.touched?.(ctx.project) || []), {doc, items: [], fields: true}]);
           ctx.info?.(p.name + " applied · " + res.added.length + " rule types" + (res.templates.length ? " · " + res.templates.length + " via templates" : "") + " · values approximate");
           head.lastChild.textContent = (doc.name || "Board") + " · current: " + p.name;
           paint();

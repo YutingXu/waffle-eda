@@ -207,3 +207,22 @@ if(integrated){
   assert.ok(names({variant:"Pro"}).includes("U1"));
   assert.ok(names({include:()=>true}).includes("J2"),"a caller's include hook wins");
 }
+
+// ------------------------------------------------------------ what each mutator declares to the undo journal
+// The Variant Management dialog records each edit from a declaration: the project's variant records, and
+// for the base design's fitted flags the parts setParts hands back. Each runs here as the editor records it,
+// with the journal's strict verification, then undo and redo (support/declared-edit.cjs).
+{
+  require("../../app/shared/encoding-crypto/uuid-v7.js");require("../../app/kernel/transactions/undo-store.js");
+  const {declared}=require("../support/declared-edit.cjs"),FIELDS=[{fields:["variants","activeVariant"]}];
+  const q=A.clone(base),[qs]=q.documents,qkey=ref=>V.keyOf(qs.items.find(i=>i.kind==="part"&&i.ref===ref));
+  const v=declared(q,()=>V.create(q,{name:"Lite"}),{hint:FIELDS,label:"create a variant"});
+  declared(q,t=>V.setParts(q,v.id,[qkey("U1")],{fitted:false},t),{label:"not fitted in a variant"});
+  declared(q,t=>V.setParts(q,v.id,[qkey("R2")],{alternate:{value:"4.7 kΩ"}},t),{label:"alternate in a variant"});
+  declared(q,t=>V.setParts(q,v.id,[qkey("C1")],{params:{Tolerance:"5%"}},t),{label:"parameters in a variant"});
+  declared(q,t=>V.setParts(q,null,[qkey("J2")],{fitted:false},t),{label:"not fitted in the base design"});
+  assert.throws(()=>declared(q,()=>V.setParts(q,null,[qkey("J1")],{fitted:false}),{hint:FIELDS,label:"an incomplete declaration"}),/did not report/,"the base design's parts must be declared");
+  declared(q,()=>V.setActive(q,v.id),{hint:FIELDS,label:"make a variant active"});
+  declared(q,()=>V.rename(q,v.id,{name:"Lite edition"}),{hint:FIELDS,label:"rename a variant"});
+  declared(q,()=>V.remove(q,v.id),{hint:FIELDS,label:"remove a variant"});
+}
