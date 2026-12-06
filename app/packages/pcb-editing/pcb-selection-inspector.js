@@ -132,18 +132,19 @@ globalThis.WafflePCBSelectionInspector = (() => {
         input.placeholder="Rule";input.title=title;
       };
       expansion("maskExpansion","Mask expand","Blank follows the solder mask rule. A signed length grows or shrinks the opening on each edge.");
-      let pasted=null,plated=null;
+      let plated=null;
       if(smd&&outer){
-        pasted=WaffleNavCommon.appendSwitchRow(s,"Paste",!item.noPaste,on=>edit(()=>{const item=pad();if(on)delete item.noPaste;else item.noPaste=true;}));
+        WaffleNavCommon.appendSwitchRow(s,"Paste",!item.noPaste,on=>edit(()=>{const item=pad();if(on)delete item.noPaste;else item.noPaste=true;}));
         if(!item.noPaste)expansion("pasteExpansion","Paste expand","Blank follows the paste mask rule. A signed length grows or shrinks the stencil opening on each edge.");
       }
       if(!smd)plated=WaffleNavCommon.appendSwitchRow(s,"Plated",item.plated!==false,on=>edit(()=>{const item=pad();if(on)delete item.plated;else item.plated=false;}));
       // After the pad's size and hole (the board drawing adds those when the fields land in the section).
       const rows=[];for(let n=first?first.nextSibling:s.firstChild;n;n=n.nextSibling)rows.push(n);
       queueMicrotask(()=>{const host=rows[0]?.parentElement;if(host)host.append(...rows);});
+      // (Pads of the same rows have the same paste: the switch stands.)
       return {
         serves:next=>!(next.drill>0)===smd&&(next.layer==="Top"||next.layer==="Bottom")===outer&&(smd&&outer&&!next.noPaste)===paste,
-        show(next){if(pasted)pasted.checked=!next.noPaste;if(plated)plated.checked=next.plated!==false;}
+        show(next){if(plated)plated.checked=next.plated!==false;}
       };
     }
     // The via's whole construction in place, as Altium's via Properties: template, span, lands, drill,
