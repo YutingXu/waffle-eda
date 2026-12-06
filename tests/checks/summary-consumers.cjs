@@ -95,6 +95,9 @@ function operations(B) {
     ["move track", (ed, r) => { const t = pick(r, of("track")), dx = (r() - .5) * 8, dy = (r() - .5) * 6; ed.edit(() => { t.points = t.points.map(q => [q[0] + dx, q[1] + dy]); }, on(t)); return true; }],
     ["bend track", (ed, r) => { const t = pick(r, of("track")); ed.edit(() => { t.points[1] = [t.points[1][0] + (r() - .5) * 3, t.points[1][1] + (r() - .5) * 3]; }, on(t)); return true; }],
     ["track net", (ed, r) => { const t = pick(r, of("track")); ed.edit(() => { t.net = pick(r, NETS); }, on(t)); return true; }],
+    // The board-wide polygon: an object too large for the fine grids, reshaped and moved to another net.
+    ["reshape polygon", (ed, r) => { const g = of("polygon")[0]; if (!g) return false; const x = 1 + r() * W / 3, y = 1 + r() * H / 3; ed.edit(() => { g.points = [[x, y], [W - 1, 1], [W - 1, H - 1], [1, H - 1]]; if (r() < .3) g.net = pick(r, ["GND", "N2"]); }, on(g)); return true; }],
+    ["move polygon", (ed, r) => { const g = of("polygon")[0]; if (!g) return false; const x = 1 + r() * (W - 22), y = 1 + r() * (H - 17); ed.edit(() => { g.points = [[x, y], [x + 20, y], [x + 20, y + 15], [x, y + 15]]; }, on(g)); return true; }],
     // A net only this track is on: it appears with the edit and is gone with the next one.
     ["track on a net of its own", (ed, r) => { const t = pick(r, of("track")); ed.edit(() => { t.net = "ONLY" + (++n); }, on(t)); return true; }],
     ["part pin on a net of its own", (ed, r) => { const p = pick(r, of("part")); ed.edit(() => { p.pinNets = {...p.pinNets, "2": "PIN" + (++n)}; }, on(p)); return true; }],

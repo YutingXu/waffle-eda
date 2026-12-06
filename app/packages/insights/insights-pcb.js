@@ -410,6 +410,15 @@ globalThis.WaffleInsightsPCB = (() => {
   // differently (a Plane layer without copper counts as solid), and every net is checked.
   // null: every net.
   function returnAlsoNets(ctx, change) {
+    const boxes = referenceBoxes(ctx, change, true), nets = new Set();
+    if (!boxes) return null;
+    if (boxes.length) for (const i of ctx.itemsIn(boxes)) if ((i.kind === "track" || i.kind === "via") && i.net) nets.add(i.net);
+    return nets;
+  }
+  // Where a change alters the reference copper of the tracks over it (the second and third points
+  // above), and, with stitching, where it alters the stitching of their layer changes (the first);
+  // null where a whole layer reads differently.
+  function referenceBoxes(ctx, change, stitching) {
     const s = ctx.settings, grow = ctx.grow, near = Math.max(s.viaDistance ?? 2, 0), far = Math.max(s.capDistance ?? 5, 0), boxes = [];
     const refill = change.copper, stored = ctx.doc.pcbDrawing?.pours || [];
     if (refill) {
@@ -435,9 +444,9 @@ globalThis.WaffleInsightsPCB = (() => {
       const roles = [roleOf(e.was), roleOf(e.now)];
       for (const x of [e.was, e.now]) {
         const role = roles[x === e.was ? 0 : 1], box = x?.box("extent");
-        if (role?.cap) { const [px, py] = role.cap; boxes.push([px - far, py - far, px + far, py + far]); }
+        if (role?.cap) { if (stitching) { const [px, py] = role.cap; boxes.push([px - far, py - far, px + far, py + far]); } }
         else if (!box) continue;
-        else if (role === "hole") boxes.push(grow(box, near));
+        else if (role === "hole") { if (stitching) boxes.push(grow(box, near)); }
         else if (typeof role === "string" && role.startsWith("cutout:") || (drawn(role) && (x.kind !== "polygon" || !(x === e.was ? pouredWas : pouredNow).has(e.id)))) boxes.push(box);
       }
       const a = drawn(roles[0]), b = drawn(roles[1]);
@@ -451,9 +460,7 @@ globalThis.WaffleInsightsPCB = (() => {
       for (const i of ctx.doc.items) { const role = returnRole(i, ctx.defs, ctx.doc); if (typeof role === "string" && role.endsWith(":" + layer)) count++; }
       if (!count !== !(count - n)) return null;
     }
-    const nets = new Set();
-    if (boxes.length) for (const i of ctx.itemsIn(boxes)) if ((i.kind === "track" || i.kind === "via") && i.net) nets.add(i.net);
-    return nets;
+    return boxes;
   }
   function* returnCheck(ctx, scope) {
     const s = ctx.settings, out = [], nets = [];
@@ -738,9 +745,14 @@ globalThis.WaffleInsightsPCB = (() => {
   // A pair's findings stand under one of its nets each (uncoupled length under the positive net,
   // skew under the negative one), and both are found again whenever either net is asked about. So
   // an edit of one net concerns the other as well: the pair's earlier findings then go with it.
+  // Where the pair's tracks run is split at the edges of the reference copper under them, and an
+  // uncoupled run is marked where its pieces lie: a change of that copper (drawn, or a refill)
+  // concerns the pairs routed over it, as it does the return path.
   function pairAlsoNets(ctx, change) {
-    const touched = new Set(), nets = new Set();
+    const touched = new Set(), nets = new Set(), boxes = referenceBoxes(ctx, change, false);
+    if (!boxes) return null;
     for (const e of change.edits) for (const x of [e.was, e.now]) if (x) for (const n of x.nets) if (n) touched.add(n);
+    if (boxes.length) for (const i of ctx.itemsIn(boxes)) if (i.kind === "track" && i.net) touched.add(i.net);
     if (touched.size) for (const p of ctx.pairs) if (touched.has(p.positive) || touched.has(p.negative)) { if (p.positive) nets.add(p.positive); if (p.negative) nets.add(p.negative); }
     return nets;
   }
@@ -987,7 +999,7 @@ globalThis.WaffleInsightsPCB = (() => {
     R({id: "viaInPad", kind: "pcb", severity: "advice", title: t("insights.vip.title"), why: t("insights.vip.why"), prefHelp: () => t("insights.vip.pref_help"), learnMore: t("insights.vip.learn"), scope: "area", reach: 3, run: vipCheck});
     R({id: "decap", kind: "pcb", severity: "tip", title: t("insights.decap.title"), why: t("insights.decap.why"), prefHelp: () => t("insights.decap.pref_help"), learnMore: t("insights.decap.learn"), scope: "doc", dirtyKinds: ["part", "pad"],
       defaults: {distance: {low: 10, normal: 5, high: 3}}, settings: [{key: "distance", label: "Capacitor farther than", unit: "mm", min: .5, max: 50, step: .5}], run: decapCheck});
-    R({id: "diffPair", kind: "pcb", severity: "tip", title: t("insights.pair.title"), why: t("insights.pair.why"), prefHelp: () => t("insights.pair.pref_help"), learnMore: t("insights.pair.learn"), scope: "net", heavy: true, needs: ["WaffleSI"], alsoNets: pairAlsoNets,
+    R({id: "diffPair", kind: "pcb", severity: "tip", title: t("insights.pair.title"), why: t("insights.pair.why"), prefHelp: () => t("insights.pair.pref_help"), learnMore: t("insights.pair.learn"), scope: "net", heavy: true, needs: ["WaffleSI"], alsoNets: pairAlsoNets, copper: true,
       defaults: {near: .8, uncoupled: {low: 10, normal: 5, high: 2.5}, skew: {low: 2.5, normal: 1, high: .5}},
       settings: [{key: "uncoupled", label: "Uncoupled longer than (no rule)", unit: "mm", min: .1, max: 100, step: .5}, {key: "skew", label: "Length skew above", unit: "mm", min: .01, max: 50, step: .05}], run: pairCheck});
     R({id: "crosstalk", kind: "pcb", severity: "tip", title: t("insights.xtalk.title"), why: t("insights.xtalk.why"), prefHelp: () => t("insights.xtalk.pref_help"), learnMore: t("insights.xtalk.learn"), scope: "net", heavy: true, needs: ["WaffleSI"], alsoNets: xtalkAlsoNets,
