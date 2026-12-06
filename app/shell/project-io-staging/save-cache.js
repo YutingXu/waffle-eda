@@ -412,7 +412,9 @@ globalThis.WaffleSaveCache = (() => {
     // is not the last one made) makes the draft whole, as job() and chunks() make it.
     //   draft(p, prev, o) -> {step(ms) -> done, result() -> draft}   (prev: the previous draft written)
     const DRAFT_ITEMS = 2000;
-    let last = null;   // {draft, project, docs, versions: Map doc -> versions, at: Map item -> chunk, probes: Map probe -> [chunk], nodes}
+    // The last draft made of each project: {draft, docs, versions: Map doc -> versions, at: Map item ->
+    // chunk, probes: Map probe -> [chunk], nodes}, kept weakly (a closed project is not held by it).
+    let lasts = new WeakMap();
     const probeOf = c => (c.segs.length > 1 && c.ents[1]) || c.ents[0] || c.segs[0];
     const sameSegs = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
     // Cuts segments [from, n) into chunks as chunks() does: close(first, end, size) for each chunk.
@@ -459,17 +461,18 @@ globalThis.WaffleSaveCache = (() => {
       let twice = false;
       if (layout) { const once = new Set(); for (let i = 0; i < layout.defs.length && !twice; i += 3) { if (once.has(layout.defs[i])) twice = true; once.add(layout.defs[i]); }
         for (let i = 0; i < layout.nodes.length && !twice; i += 3) if (layout.owners[i / 3]) { if (once.has(layout.nodes[i])) twice = true; once.add(layout.nodes[i]); } }
-      last = layout?.versions && p?.documents && !twice ? {draft: d, project: p, docs: p.documents.slice(), versions: layout.versions, family: layout.family, at, probes: probesOf(list), nodes: layout.nodes.length / 3, library: p.library} : null;
+      if (layout?.versions && p?.documents && !twice) lasts.set(p, {draft: d, docs: p.documents.slice(), versions: layout.versions, family: layout.family, at, probes: probesOf(list), nodes: layout.nodes.length / 3, library: p.library});
+      else if (p && typeof p === "object") lasts.delete(p);
       return d;
     }
     // What else than items a draft holds, as the journal counts it: a gap, the document's own fields
     // and poured regions, the project's fields and parameters, the library (componentFamilies is
     // compared apart, familyVersion). Items alone are patched.
     const VERSION_KEYS = ["floor", "outer", "pours", "meanders", "sourceFill", "project", "parameters"];
-    // The draft after the edits since `last`, or null when it is to be made whole.
+    // The draft after the edits since the last one made of p, or null when it is to be made whole.
     function patched(p, prev, o) {
-      const L = last, U = journal();
-      if (!L || !U || o.documentVersions || prev !== L.draft || L.project !== p || !Array.isArray(p?.documents) || p.documents.length !== L.docs.length) return null;
+      const L = p && typeof p === "object" ? lasts.get(p) : null, U = journal();
+      if (!L || !U || o.documentVersions || prev !== L.draft || !Array.isArray(p?.documents) || p.documents.length !== L.docs.length) return null;
       const versions = new Map(), work = [], family = U.familyVersion?.() ?? null;
       if (family !== L.family || L.library !== p.library) return null;
       // Definitions changed in place, as the journal names them: each is laid out again alone.
@@ -617,10 +620,11 @@ globalThis.WaffleSaveCache = (() => {
     function draft(p, prev, o = {}) {
       const t0 = perf();
       let d = null;
-      try { d = patched(p, prev, o); } catch (e) { last = null; throw e; }
+      const forget = () => { if (p && typeof p === "object") lasts.delete(p); };
+      try { d = patched(p, prev, o); } catch (e) { forget(); throw e; }
       stats.patched = d ? 1 : 0;
       if (d) { stats.ms = perf() - t0; stats.passes++; return {step: () => true, result: () => d, get ms() { return stats.ms; }}; }
-      last = null;
+      forget();
       const j = job(p, o);
       let done = null;
       // (the chunks are cut in a step of their own, after the step that ends the pass)
@@ -673,7 +677,7 @@ globalThis.WaffleSaveCache = (() => {
         for (const e of byText.values()) cacheChars += e.c.length + e.t.length;
         return {...stats,byText:byText.size,cacheChars};
       },
-      reset() { ids=new WeakMap(); byText=new Map(); certified=new WeakMap(); largeEntries.clear(); held=0; last=null; }};
+      reset() { ids=new WeakMap(); byText=new Map(); certified=new WeakMap(); largeEntries.clear(); held=0; lasts=new WeakMap(); }};
   }
   const api = create();
   return Object.freeze({...api, create, constants: {FRONTIER, MAX_D}});
