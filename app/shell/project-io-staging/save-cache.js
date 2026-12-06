@@ -455,7 +455,11 @@ globalThis.WaffleSaveCache = (() => {
         list.push(c); total += size;
       }, true);
       const d = {list, total, prevRuns: prev?.runs || null};
-      last = layout?.versions && p?.documents ? {draft: d, project: p, docs: p.documents.slice(), versions: layout.versions, family: layout.family, at, probes: probesOf(list), nodes: layout.nodes.length / 3, library: p.library} : null;
+      // (a definition or an object in the library or a list twice is drafted whole from then on)
+      let twice = false;
+      if (layout) { const once = new Set(); for (let i = 0; i < layout.defs.length && !twice; i += 3) { if (once.has(layout.defs[i])) twice = true; once.add(layout.defs[i]); }
+        for (let i = 0; i < layout.nodes.length && !twice; i += 3) if (layout.owners[i / 3]) { if (once.has(layout.nodes[i])) twice = true; once.add(layout.nodes[i]); } }
+      last = layout?.versions && p?.documents && !twice ? {draft: d, project: p, docs: p.documents.slice(), versions: layout.versions, family: layout.family, at, probes: probesOf(list), nodes: layout.nodes.length / 3, library: p.library} : null;
       return d;
     }
     // What else than items a draft holds, as the journal counts it: a gap, the document's own fields
@@ -541,6 +545,8 @@ globalThis.WaffleSaveCache = (() => {
         }
         // Items that came, in the order of the list: after the item before them, else before the first.
         for (const [item, i] of placed) {
+          // (an object that is in a list twice is drafted whole)
+          if (L.at.has(item) || where.has(item)) return null;
           const n = node(item, FRONTIER);
           if (i > 0) {
             const f = find(d.items[i - 1]); if (!f) return null;
