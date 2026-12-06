@@ -75,6 +75,18 @@ globalThis.WaffleMCADPanel = (() => {
   }
   // An edit of the board's MCAD exchange record (doc.mcad) and nothing else, for the undo journal.
   const record = d => [{doc: d, items: [], fields: ["mcad"]}];
+  // What accepting proposals changes, from the results MC().accept returns: the exchange record, the
+  // object each result names, the board's shape for an outline and the library when a component changed side.
+  function accepted(d, results) {
+    const items = [], fields = ["mcad"];
+    let library = false;
+    for (const r of results) {
+      for (const k of ["moved", "added", "changed", "removed"]) if (r?.[k]) items.push(r[k]);
+      if (r?.outline) fields.push("outline", "boardShape");
+      if (r?.flipped) library = true;
+    }
+    return [{doc: d, items, fields, library}];
+  }
   async function exportBaseline() {
     const p = host.project(), d = board(), date = nowISO();
     const previous = MC().peek(d)?.baseline;
@@ -203,8 +215,9 @@ globalThis.WaffleMCADPanel = (() => {
     const p = host.project(), d = board(), x = MC().find(d, id);
     if (!x || x.status !== "pending") return;
     try {
-      // Rejecting writes the exchange record alone; accepting changes the board, and does not say where.
-      host.edit(() => ok ? MC().accept(p, d, id) : MC().reject(p, d, id, comment), (ok ? "Accept" : "Reject") + " MCAD change: " + x.label, ok ? undefined : record(d));
+      // Rejecting writes the exchange record alone; accepting also changes what its result names.
+      let r = null;
+      host.edit(() => { r = ok ? MC().accept(p, d, id) : MC().reject(p, d, id, comment); }, (ok ? "Accept" : "Reject") + " MCAD change: " + x.label, () => ok ? accepted(d, [r]) : record(d));
       if (ok && x.kind === "place") { const part = d.items.find(i => i.id === x.key); if (part) motion()?.settle?.(d, [part]); }
       if (clear) runClearance();
     } catch (e) { say(e.message); }
@@ -213,9 +226,9 @@ globalThis.WaffleMCADPanel = (() => {
   function decideAll(ok) {
     const p = host.project(), d = board(), list = MC().pending(d);
     if (!list.length) return;
-    const errors = [];
-    host.edit(() => { for (const x of list) { try { if (ok) MC().accept(p, d, x.id); else MC().reject(p, d, x.id); } catch (e) { errors.push(x.label + ": " + e.message); } } },
-      (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"), ok ? undefined : record(d));
+    const errors = [], results = [];
+    host.edit(() => { for (const x of list) { try { if (ok) results.push(MC().accept(p, d, x.id)); else MC().reject(p, d, x.id); } catch (e) { errors.push(x.label + ": " + e.message); } } },
+      (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"), () => ok ? accepted(d, results) : record(d));
     say((ok ? "Accepted " : "Rejected ") + plural(list.length - errors.length, "MCAD change") + (errors.length ? " · " + errors[0] : "") + ". File › Export › IDX Response… sends the answer.");
     if (clear) runClearance();
     schedule();

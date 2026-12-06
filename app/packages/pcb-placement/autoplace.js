@@ -1050,8 +1050,7 @@ globalThis.WaffleAutoplace = (() => {
       if (!ids.length) { msg.textContent = "Choose at least one footprint."; return; }
       const moves = alt.moves.filter(m => ids.includes(m.id)), gone = stale(doc, moves);
       if (gone.length) { msg.textContent = "The board changed since this proposal was computed. Compute again."; return; }
-      const moved = new Set(moves.map(m => m.id));
-      h.edit(() => applyMoves(doc, defs, moves), undefined, doc.items.filter(i => moved.has(i.id)));
+      h.edit(() => applyMoves(doc, defs, moves), undefined, [{doc, items: moves.map(m => m.id)}]);
       dlg.close();
       h.info?.("Auto place · " + moves.length + " footprint" + (moves.length === 1 ? "" : "s") + " moved");
     });
@@ -1093,7 +1092,8 @@ globalThis.WaffleAutoplace = (() => {
       const pick = checks.filter(([c]) => c.checked && !c.disabled).map(([, n]) => n);
       if (!pick.length) { msg.textContent = "Choose at least one pour."; return; }
       let made = null;
-      try { h.edit(() => { made = PL.apply(doc, defs, planned, {select: pick}); }); }
+      // The undo journal is told the pours made and the board's poured copper.
+      try { h.edit(() => { made = PL.apply(doc, defs, planned, {select: pick}); }, undefined, () => [{doc, items: made?.polygons || [], fields: ["pcbDrawing", "sourcePourSignature"]}]); }
       catch (e) { msg.textContent = e.message; return; }
       dlg.close();
       h.info?.("Power planes · " + (made?.polygons.length || 0) + " pour" + ((made?.polygons.length || 0) === 1 ? "" : "s") + " created");

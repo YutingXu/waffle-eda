@@ -364,14 +364,15 @@ globalThis.WaffleMCAD = (() => {
       case "place": {
         const part = item(p.key);
         if (!part) throw Error("The component " + (p.ref || p.key) + " is no longer on the board.");
-        const a = p.after, side = part.layer === "Bottom" ? "Bottom" : "Top";
-        if (a.side !== side) {
+        const a = p.after, side = part.layer === "Bottom" ? "Bottom" : "Top", flipped = a.side !== side;
+        if (flipped) {
           const PE = G.WafflePCBEdit;
           if (!PE?.applyFlip) throw Error("Flipping a component needs the PCB editing module.");
           PE.applyFlip(doc, project, {parts: [{id: part.id, def: part.def, to: {side: a.side, angle: a.angle, x: a.x, y: a.y}}]});
         }
         part.x = a.x; part.y = a.y; part.angle = a.angle;
-        return {moved: part.id};
+        // flipped: the component changed side, which may add a mirrored footprint to the library.
+        return flipped ? {moved: part.id, flipped} : {moved: part.id};
       }
       case "outline": setOutline(doc, p.after); return {outline: true};
       case "hole-add": {

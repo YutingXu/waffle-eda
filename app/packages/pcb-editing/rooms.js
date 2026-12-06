@@ -39,6 +39,8 @@ globalThis.WaffleRooms = (() => {
     return rooms;
   }
   const list = doc => Array.isArray(doc?.rooms) ? doc.rooms : [];
+  // What a room command changes, for the undo journal: the board's rooms.
+  const roomsHint = doc => [{doc, items:[], fields:["rooms"]}];
   const rectPoints = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
   function bbox(points) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -371,7 +373,8 @@ globalThis.WaffleRooms = (() => {
     const doc = H.doc(), room = list(doc).find(r => r.id === d.room);
     if (!room || !d.moved) {H.info("Room not moved."); H.redraw(); return;}
     const plan = movePlan(doc, room, d.delta[0], d.delta[1]);
-    H.edit(() => applyMove(doc, plan, H.defs()));
+    // The room, the objects that move with it and the pours refilled after them.
+    H.edit(() => applyMove(doc, plan, H.defs()), undefined, [{doc, items:[...plan.parts, ...plan.copper], fields:["rooms", "pcbDrawing", "sourcePourSignature"]}]);
     H.info("Moved room " + room.name + " with " + plan.parts.length + " component" + (plan.parts.length === 1 ? "" : "s") + " and " + plan.copper.length + " copper object" + (plan.copper.length === 1 ? "" : "s") +
       (plan.skipped.length ? " · locked, left in place: " + plan.skipped.join(", ") : "") + ".");
   }
@@ -418,12 +421,12 @@ globalThis.WaffleRooms = (() => {
       const sel = new Set(H.selection()), picked = rooms.filter(r => members(doc, r).some(p => sel.has(p.id))).map(r => r.id);
       const plan = fitPlan(doc, H.defs(), globalThis.WaffleMultichannel?.settings?.(H.project()).margin ?? 1, picked.length ? picked : null);
       if (!plan.length) {H.info("No unlocked room has components to fit."); return;}
-      H.edit(() => applyFit(doc, plan)); H.info("Fitted " + plan.length + " room" + (plan.length === 1 ? "" : "s") + " to their components."); return;
+      H.edit(() => applyFit(doc, plan), undefined, roomsHint(doc)); H.info("Fitted " + plan.length + " room" + (plan.length === 1 ? "" : "s") + " to their components."); return;
     }
     if (a === "rooms-lock") {
       const sel = new Set(H.selection()), picked = rooms.filter(r => members(doc, r).some(p => sel.has(p.id)));
       const target = picked.length ? picked : rooms, lock = !target.every(r => r.locked);
-      H.edit(() => {for (const r of target) {if (lock) r.locked = true; else delete r.locked;}});
+      H.edit(() => {for (const r of target) {if (lock) r.locked = true; else delete r.locked;}}, undefined, roomsHint(doc));
       H.info((lock ? "Locked " : "Unlocked ") + target.length + " room" + (target.length === 1 ? "" : "s") + "."); return;
     }
     if (a === "room-delete") return deleteCommand(doc);
@@ -440,7 +443,7 @@ globalThis.WaffleRooms = (() => {
     const doc = H.doc(), kept = target.filter(r => r.locked), ids = target.filter(r => !r.locked).map(r => r.id);
     if (!ids.length) {H.info((kept.length === 1 ? "Room " + kept[0].name + " is" : "These rooms are") + " locked: unlock with Design › Rooms › Lock / Unlock Rooms first."); return;}
     let gone = [];
-    H.edit(() => {gone = remove(doc, ids);});
+    H.edit(() => {gone = remove(doc, ids);}, undefined, roomsHint(doc));
     if (!gone.length) return;
     H.info("Deleted room" + (gone.length === 1 ? " " + gone[0].name : "s " + gone.map(r => r.name).join(", ")) + (kept.length ? " · locked, kept: " + kept.map(r => r.name).join(", ") : "") +
       (gone.some(r => r.channel) ? " · Update Board from Channels adds channel rooms back" : "") + ".");

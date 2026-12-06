@@ -919,7 +919,7 @@ globalThis.WafflePCBEdit = (() => {
         }
         case "union-create": case "union-break": case "union-add": {
           const plan = unionPlan(d, ctx.selection(), a.slice(6), ctx.primary());
-          if (plan.set.length) { ctx.edit(() => applyUnion(ctx.doc(), plan)); if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
+          if (plan.set.length) { ctx.edit(() => applyUnion(ctx.doc(), plan), undefined, plan.set.map(([id]) => id)); if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
           ctx.info(plan.message); return true;
         }
         case "find-similar": if (ctx.pcb()) openPropertiesDialog(ui => ui.findSimilarDialog()); else if (d?.kind === "schematic") schSimilar(); return true;

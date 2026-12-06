@@ -265,8 +265,7 @@ globalThis.WaffleArrange = (() => {
     const run = (o, where, list = ids) => {
       let r = null;
       // Both packing and its optional refinement move only the chosen board footprints.
-      const selected = new Set(list);
-      try { ctx.edit(() => { r = arrange(doc, D, {...o, ids: list, project: ctx.project}); }, undefined, doc.items.filter(i => selected.has(i.id))); }
+      try { ctx.edit(() => { r = arrange(doc, D, {...o, ids: list, project: ctx.project}); }, undefined, [{doc, items: list}]); }
       catch (e) { ctx.info(e.message); return null; }
       ctx.info(summary(r, where));
       if (r.moves.length) ctx.select?.(r.moves.map(m => m.id));
