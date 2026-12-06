@@ -29,7 +29,9 @@
 //   S.outside         what changed outside the items since the cursor: {library, project, parameters,
 //                     pours, documents (another document), documentFields (another document's own
 //                     fields, not only its objects), keys: Set of the document's own fields (rules,
-//                     stackup, rooms, outline …), any}; null when not known
+//                     stackup, rooms, outline …), definitions: Set of the ids of the definitions
+//                     the library changes added, removed or changed (null: the journal cannot name
+//                     them), any}; null when not known
 //   S.scope(types)    the rule scope table's answer (WaffleRules.kit.membership) for these rule types
 //                     over the range: {all, why, rules, nets, components, ids, boxes}. It needs a
 //                     whole cursor, and is asked while the journal still stands at S.to
@@ -204,12 +206,24 @@ globalThis.WaffleEditSummary = (() => {
     const seq = seqOf(store, doc);
     return seq == null ? null : {seq, stamp: stampOf(store, doc, projectOf(store, env))};
   }
-  function outsideOf(before, now) {
+  function outsideOf(before, now, store) {
     if (!before || !now) return null;
     const keys = new Set();
     if (before.keys && now.keys) for (const k of Object.keys(now.keys)) if (now.keys[k] !== before.keys[k]) keys.add(k);
+    let definitions;
     const out = {library: before.library !== now.library, project: before.project !== now.project, parameters: before.parameters !== now.parameters,
-      pours: before.pours !== now.pours, documents: before.others !== now.others, documentFields: before.otherFields !== now.otherFields, keys};
+      pours: before.pours !== now.pours, documents: before.others !== now.others, documentFields: before.otherFields !== now.otherFields, keys,
+      // The ids of the definitions the library changes added, removed or changed (an empty set when the
+      // library did not change), or null when the journal cannot name them.
+      get definitions() {
+        if (definitions === undefined) {
+          let ids = null;
+          if (!out.library) ids = new Set();
+          else try { ids = store?.libraryChanges?.(before.library, now.library) ?? null; } catch { ids = null; }
+          definitions = ids;
+        }
+        return definitions;
+      }};
     // "*": a field changed that this thread's journal cannot name (a worker's mirror counts them together).
     if (!keys.size && before.outer !== now.outer) keys.add("*");
     out.any = out.library || out.project || out.parameters || out.documents || keys.size > 0;
@@ -287,7 +301,7 @@ globalThis.WaffleEditSummary = (() => {
     const each = fn => { for (const o of objects.values()) for (const x of [o.was, o.now]) if (x) fn(x); };
     const summary = {
       from: since, to, cursor: {seq: to, stamp}, objects,
-      outside: outsideOf(before, stamp),
+      outside: outsideOf(before, stamp, store),
       get ids() { return ids ??= new Set(objects.keys()); },
       get items() { if (!items) { items = new Map(); for (const [id, o] of objects) if (o.live) items.set(id, o.live); } return items; },
       get nets() { if (!nets) { nets = new Set(); each(x => { for (const n of x.nets) nets.add(n); }); } return nets; },

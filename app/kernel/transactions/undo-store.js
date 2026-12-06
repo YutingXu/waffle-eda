@@ -1140,10 +1140,44 @@ globalThis.WaffleUndoStore = (() => {
   let familyVersion = 0;
   const POUR_KEYS = new Set(["pours", "pourSignatures", "pourSignatureVersion", "importedPourSignature", "sourceHatchSignature"]); // pcbDrawing keys a repour writes (canvas.js too)
   const jend = () => jbase + jlog.length;
+  // The definitions each library record changed, one entry per library version: dlog[k] holds the ids
+  // of the definitions (added, removed or changed in place) of the record that made version dbase + k + 1.
+  // A gap starts it again: what changed the library there cannot be named (libraryChanges).
+  let dlog = [], dbase = 0;
   function gap(libraryChanged = true) {
     sheetCaches = new WeakMap(); jbase = jend() + 1; jlog = []; floor = jbase;
     outer++; sheetTreeVersion++; parameterVersion++;
-    if (libraryChanged) libraryVersion++;
+    if (libraryChanged) { libraryVersion++; dlog = []; dbase = libraryVersion; }
+  }
+  // The ids a library record names: each definition by its object, and by a recorded value of it that
+  // carries another id (a definition whose id changed).
+  function definitionIds(r) {
+    const ids = [];
+    const add = (ref, values) => {
+      const id = ref?.id;
+      if (id != null) ids.push(id);
+      for (const v of values) {
+        if (typeof v !== "string" || id != null && v.includes('"id":' + JSON.stringify(id))) continue;
+        let other;
+        try { other = JSON.parse(v)?.id; } catch { other = undefined; }
+        if (other != null) ids.push(other);
+      }
+    };
+    if (r.t === "e") { const {before, after} = valuesOf(r); add(r.ref, [before, after]); }
+    else for (const op of [...r.removed, ...r.inserted]) add(op[1], [op[2]]);
+    return ids;
+  }
+  function logDefinitions(r) {
+    dlog.push(definitionIds(r));
+    if (dlog.length > 8192) { const k = dlog.length >> 1; dlog = dlog.slice(k); dbase += k; }
+  }
+  // The ids of the definitions changed between two library versions (documentVersions().library of two
+  // positions): a Set, or null when the log does not reach back that far.
+  function libraryChanges(from, to = libraryVersion) {
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < dbase || to > libraryVersion || from > to) return null;
+    const out = new Set();
+    for (let k = from - dbase; k < to - dbase; k++) for (const id of dlog[k]) out.add(id);
+    return out;
   }
   const partValue = v => typeof v === "string" && v.includes('"kind":"part"');
   function sheetTreeValue(value) {
@@ -1212,7 +1246,7 @@ globalThis.WaffleUndoStore = (() => {
         if (!pour && r.t === "k" && n.path === "pcbDrawing" && r.key === "sourceFill") bumpDocument(d, "sourceFill");
       }
       else if (n.path === "library") {
-        libraryVersion++;
+        libraryVersion++; logDefinitions(r);
         // In-place changes retain the definition identity; replacing/adding/removing definitions
         // is also observable through the current library index. Undo and redo pass here too.
         if (r.t === "e") definitionVersions.set(r.ref, definitionVersion(r.ref) + 1);
@@ -2187,7 +2221,7 @@ globalThis.WaffleUndoStore = (() => {
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
     // fresh: worked out again from the stored values, with nothing kept from before (a test compares the two).
     hash: fresh => { sync(); if (fresh && root) forget(root); return root ? nodeHash(root) : null; }, prime: () => prime(null),
-    unrecorded: () => dirty || !!scope, outer: () => outer, libraryVersion: () => libraryVersion, reconciledVersion: () => diskEpoch, reconcile,
+    unrecorded: () => dirty || !!scope, outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion: () => jend() + "/" + outer + "/" + familyVersion,
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
