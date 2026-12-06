@@ -9,7 +9,7 @@
 //   - online DRC reads the journal from its own cursor (engine.update, as drc-view.js check() does) and
 //     must equal a full check of the same types (WaffleRules.drc), every field (shorts as in
 //     drc-certs-online.cjs: per sub-board);
-//   - the pour-clearance session reads the journal from its own cursor (as the pour-drc client does)
+//   - the pour-clearance session reads the journal's change summary from its own cursor (as the pour-drc client does)
 //     and must equal WaffleDRCPours.verify(): the same violations, every field, in the same order.
 // Reports how each kind of edit reached the engines. SEEDS=n adds seeds; --quick runs fewer steps.
 // Run: node tests/checks/drc-copper-incremental.cjs [--quick]
@@ -129,9 +129,10 @@ function run(label, project, {seed, steps}) {
       assert.fail(label + " seed " + seed + " step " + step + " (" + kind + ", online " + res.mode + (res.why ? " " + res.why : "") + "): online DRC differs from a full check\n  missing " +
         (want.filter(x => !h.has(x)).slice(0, 2).join("\n          ") || "-") + "\n  extra   " + (have.filter(x => !w.has(x)).slice(0, 2).join("\n          ") || "-"));
     }
+    // (changed() records an edit the journal has not read yet, as the check scheduler does before a run.)
     const pch = U.changed(doc, S.since());
     t = clock();
-    const it = S.steps(doc, defs, rules, {project: ed.project, changes: pch.ids ? pch : null, seq: pch.seq, key: versionKey(v)});
+    const it = S.steps(doc, defs, rules, {project: ed.project, journal: U, seq: pch.seq, key: versionKey(v)});
     let pr = it.next(); while (!pr.done) pr = it.next();
     note("pours", kind, pr.value.mode, clock() - t);
     const ref = DP.verify(doc, defs, rules, {project: ed.project});
@@ -152,7 +153,7 @@ function run(label, project, {seed, steps}) {
     let running = null;
     if (r() < .25) {
       const d0 = docOf(ed), pch = U.changed(d0, S.since()), v0 = U.documentVersions(d0, ed.project, true);
-      running = S.steps(d0, defsOf(ed.project), rules, {project: ed.project, changes: pch.ids ? pch : null, seq: pch.seq, key: versionKey(v0)});
+      running = S.steps(d0, defsOf(ed.project), rules, {project: ed.project, journal: U, seq: pch.seq, key: versionKey(v0)});
       running.next();
     }
     let kind, guard = 0;

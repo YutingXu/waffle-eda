@@ -856,7 +856,17 @@ globalThis.WaffleRules = (() => {
     //   the object's own fields, kind, layer and pin    nothing: they change only when it does
     // A rule whose scope has a leaf that fits none of these is forced: it cannot be followed.
     // Each rule also gives, per side, a cover: a tree that names the objects the side may hold.
+    // The same reading for the same types, while these compiled rules stand (a scope about nets reads
+    // the nets on the board, so its reading is made each time).
+    const membersRead=new Map();
     function members(types){
+      const key=[...types].join(","),held=membersRead.get(key);
+      if(held)return held;
+      const m=membersOf(types);
+      if(!m.netNames)membersRead.set(key,m);
+      return m;
+    }
+    function membersOf(types){
       const rows=[],seen=new Set();
       const add=t=>{if(seen.has(t))return;seen.add(t);for(const r of byType[t]||[])rows.push(r);};
       for(const t of types)add(t);

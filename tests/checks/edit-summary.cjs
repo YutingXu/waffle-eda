@@ -4,8 +4,9 @@
 // checked against what it replaces:
 //   - each object as it was, read from the journal, equals what a snapshot of the board before the
 //     step says of it, for a reader that follows every step and for readers several steps behind;
-//   - its nets and boxes agree with each consumer's own derivation, restated here with its source
-//     (equal, equal once "" is dropped, or contained: a larger box only widens a re-check);
+//   - its nets and boxes agree with each consumer's own reading of an object where one is left,
+//     restated here with its source (equal, equal once "" is dropped, or contained: a larger box
+//     only widens a re-check);
 //   - the rule scope answer equals a table the test keeps itself, also for a reader that lags;
 //   - a worker's mirror of the board gives the same summary as the editor.
 // Run: node tests/checks/edit-summary.cjs [--quick]
@@ -241,6 +242,43 @@ await test("on a list of thousands, an object added, edited and removed is still
   step("replace the list", () => { doc.items = doc.items.filter(i => i !== mid); doc.items[40].x += 1; });
 });
 
+await test("a part's lands are those of the footprint it is placed with", () => {
+  const lands = at => [{number: "1", x: -at, y: 0, w: .6, h: .6, shape: "rect"}, {number: "2", x: at, y: 0, w: .6, h: .6, shape: "rect"}];
+  const def = {id: "two-fp", name: "Two", prefix: "U", footprint: {name: "narrow", shapes: [], pads: lands(1)}, footprints: [{name: "narrow", shapes: [], pads: lands(1)}, {name: "wide", shapes: [], pads: lands(6)}]};
+  const doc = A.sheet("pcb", "Board"), own = new Map([[def.id, def]]);
+  const part = {id: "u1", kind: "part", def: "two-fp", ref: "U1", x: 20, y: 10, angle: 0, pinNets: {"1": "A", "2": "B"}};
+  doc.items = [part];
+  const narrow = E.box("copper", part, doc, own);
+  assert.ok(narrow[0] > 18 && narrow[2] < 22, "the definition's first footprint: " + JSON.stringify(narrow));
+  part.footprintName = "wide";
+  const wide = E.box("copper", part, doc, own), extent = E.box("extent", part, doc, own);
+  assert.ok(wide[0] < 14.5 && wide[2] > 25.5, "the lands of the footprint named by the part: " + JSON.stringify(wide));
+  assert.ok(inside(wide, extent));
+  assert.deepEqual(E.facts(part, doc, own).box("copper"), wide);
+});
+
+await test("summaries of one range read an object once between them, each with its own definitions", () => {
+  const T = setup(44), {doc, project} = T, part = doc.items.find(i => i.kind === "part"), track = doc.items.find(i => i.kind === "track");
+  const c = E.cursor(doc, {project, defs});
+  part.x += 1; track.width = .37;
+  U.touch(project, {doc, items: [part, track]}); U.sync(project);
+  // The same definition with larger lands, as a reader with definitions of its own holds it.
+  const other = new Map(defs), std = defs.get(part.def);
+  other.set(part.def, {...std, footprint: {...std.footprint, pads: std.footprint.pads.map(p => ({...p, w: p.w + 4, h: p.h + 4}))}});
+  const before = E.stats();
+  const S = E.of(doc, c, {project, defs}), R = E.of(doc, c, {project, defs: other}), bare = E.of(doc, c.seq, {project, defs});
+  assert.ok(S !== R && S !== bare && R !== bare);
+  for (const X of [S, R, bare]) for (const o of X.objects.values()) { void o.was.nets; void o.was.kind; void o.now.nets; o.was.box("extent"); o.now.box("extent"); }
+  assert.equal(E.stats().parses - before.parses, 2, "each object as it was is parsed once for the three");
+  const o = S.objects.get(part.id), q = R.objects.get(part.id), b = bare.objects.get(part.id);
+  assert.equal(q.was.item, o.was.item); assert.equal(b.was.item, o.was.item);
+  assert.deepEqual(b.was.box("copper"), o.was.box("copper"), "the same definitions: the same box");
+  assert.ok(!inside(q.was.box("copper"), o.was.box("copper")) && inside(o.was.box("copper"), q.was.box("copper")), "other definitions: a box of their own");
+  assert.deepEqual(q.now.box("copper"), E.box("copper", part, doc, other));
+  assert.deepEqual(o.now.box("copper"), E.box("copper", part, doc, defs));
+  assert.equal(bare.outside, null); assert.ok(S.outside && R.outside);
+});
+
 await test("the journal says when it cannot tell", () => {
   const T = setup(42), {doc, project, env} = T, c = E.cursor(doc, env);
   const track = doc.items.find(i => i.kind === "track");
@@ -250,6 +288,26 @@ await test("the journal says when it cannot tell", () => {
   doc.items.filter(i => i.kind === "via").slice(0, 6).forEach((via, k) => { via.x = k; U.touch(project); U.sync(project); });
   assert.equal(E.of(doc, c, {...env, limit: 3}), null, "more items than the reader allows");
   assert.equal(E.of(doc, c, env).objects.size > 3, true);
+  // An object replaced by a new one under its id is that id as it was and as it is.
+  {
+    const old = doc.items.find(i => i.kind === "via"), at = doc.items.indexOf(old), fresh = {...old, x: old.x + 3}, c1 = E.of(doc, c, env).cursor;
+    doc.items[at] = fresh;
+    U.touch(project, {doc, items: [old, fresh]}); U.sync(project);
+    const o = E.of(doc, c1, env)?.objects.get(old.id);
+    assert.ok(o?.was && o.now, "a replaced object has both sides");
+    assert.equal(o.was.item.x, old.x); assert.equal(o.now.item, fresh); assert.equal(o.live, fresh);
+    assert.equal(E.of(doc, c1, env).items.get(old.id), fresh);
+    // The same where the new object was on the board first, under an id of its own.
+    const gone = doc.items.find(i => i.kind === "via" && i !== fresh), late = {...gone, id: "late-arrival", x: gone.x + 7}, c2 = E.of(doc, c, env).cursor, goneId = gone.id, goneX = gone.x;
+    const record = (...items) => { U.touch(project, {doc, items}); U.sync(project); };
+    doc.items.push(late); record(late);
+    doc.items.splice(doc.items.indexOf(gone), 1); record(gone);
+    late.id = goneId; record(late);
+    const S = E.of(doc, c2, env), e = S?.objects.get(goneId);
+    assert.ok(e?.was && e.now, "an object that took the id of one that left");
+    assert.equal(e.was.item.x, goneX); assert.equal(e.now.item, late); assert.equal(S.items.get(goneId), late);
+    assert.equal(S.objects.has("late-arrival"), false, "the id it arrived under is not on either side");
+  }
   // Two objects under one id.
   const twin = doc.items.find(i => i.kind === "via"), other = doc.items.find(i => i.kind === "via" && i !== twin), c2 = E.of(doc, c, env).cursor;
   other.id = twin.id; other.x = 55; twin.x = 54;
@@ -270,7 +328,7 @@ await test("what changed outside the items is named", () => {
   U.touch(project); U.sync(project);
   let c = E.cursor(doc, env);
   const after = change => { change(); U.touch(project); U.sync(project); const S = E.of(doc, c, env); assert.ok(S); c = S.cursor; return {...S.outside, keys: sorted(S.outside.keys), size: S.objects.size}; };
-  const quiet = {library: false, project: false, parameters: false, pours: false, documents: false, keys: [], any: false, size: 0};
+  const quiet = {library: false, project: false, parameters: false, pours: false, documents: false, documentFields: false, keys: [], any: false, size: 0};
   assert.deepEqual(after(() => {}), quiet);
   assert.deepEqual(after(() => { doc.items.find(i => i.kind === "track").width = .33; }), {...quiet, size: 1});
   assert.deepEqual(after(() => { doc.rules = {...doc.rules, netClasses: {...doc.rules.netClasses, Power: ["N0"]}}; }), {...quiet, keys: ["rules"], any: true});
@@ -279,8 +337,8 @@ await test("what changed outside the items is named", () => {
   assert.deepEqual(after(() => { doc.outline = [[0, 0], [61, 0], [61, 40], [0, 40]]; doc.stackup = {layers: [{key: "Top"}, {key: "Bottom"}]}; }), {...quiet, keys: ["outline", "stackup"], any: true});
   assert.deepEqual(after(() => { project.parameters = {...project.parameters, Extra: {id: "p-x", value: "1"}}; }), {...quiet, parameters: true, any: true});
   assert.deepEqual(after(() => { project.library[0].name += " "; }), {...quiet, library: true, any: true});
-  assert.deepEqual(after(() => { sheet.items[0].points = [[0, 0], [2, 0]]; }), {...quiet, documents: true, any: true});
-  assert.deepEqual(after(() => { sheet.name = "Renamed"; }), {...quiet, documents: true, any: true}, "a field of another document");
+  assert.deepEqual(after(() => { sheet.items[0].points = [[0, 0], [2, 0]]; }), {...quiet, documents: true, any: true}, "an object of another document");
+  assert.deepEqual(after(() => { sheet.name = "Renamed"; }), {...quiet, documents: true, documentFields: true, any: true}, "a field of another document");
   // A position reads the journal's count for the other documents, not the documents: a folder project
   // holds them unread, and reading one would load it.
   {
@@ -297,36 +355,50 @@ await test("what changed outside the items is named", () => {
   }
   assert.deepEqual(after(() => { doc.pcbDrawing = {pours: []}; }), {...quiet, keys: ["pcbDrawing"], any: true});
   assert.deepEqual(after(() => { doc.pcbDrawing.pours = [{id: "r1", polygon: "x", layer: "Top", net: "N0", data: "0"}]; }), {...quiet, pours: true}, "a refill alone is not an outside change");
+  // A refill after a summary of the same range was made: the next summary of that range says so,
+  // and its cursor is past it.
+  {
+    const quietly = E.of(doc, c, env);
+    assert.equal(quietly.outside.pours, false); assert.equal(quietly.objects.size, 0);
+    doc.pcbDrawing.pours = [{id: "r2", polygon: "x", layer: "Top", net: "N0", data: "1"}]; U.touch(project); U.sync(project);
+    const refilled = E.of(doc, c, env);
+    assert.notEqual(refilled, quietly); assert.equal(refilled.outside.pours, true); assert.equal(refilled.outside.any, false);
+    assert.equal(E.of(doc, c, env), refilled, "asked again, the same summary");
+    assert.equal(E.of(doc, refilled.cursor, env).outside.pours, false, "a reader past the refill");
+    c = refilled.cursor;
+  }
   // A bare journal position cannot say.
   assert.equal(E.of(doc, c.seq, env).outside, null);
 });
 
-// ------------------------------------------------------------------ each consumer's own derivation
+// ------------------------------------------------------------------ each consumer's own reading
+// Design Insights and the DRC fix extras take an object's nets from the summary (netsOf), so no
+// reading of nets of their own is left to agree with. What their checks read of an object's shape
+// is still their own, and must lie in the box the summary finds the object by.
 const copperOf = doc => WaffleLandContours.copperLookup(doc, defs);
 const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
 const own = {
-  // Design Insights: insights.js netsOf, itemBox (the navigation module is loaded, as in the editor).
-  insightsNets: i => i?.kind === "part" ? [...new Set(Object.values(i.pinNets || {}).filter(Boolean))] : i?.net ? [i.net] : [],
+  // Design Insights: insights.js itemBox, a check's reading of an object's outline (the navigation
+  // module is loaded, as in the editor).
   insightsBox(doc, i, copper) {
     let box = null;
     try { const b = WaffleNavCommon?.itemBox?.(doc, defs, i); if (b && b.every(Number.isFinite)) box = b; } catch { /* fall back */ }
     if (!box && Array.isArray(i.points) && i.points.length) { for (const p of i.points) box = union(box, [p[0], p[1], p[0], p[1]]); const d = (+i.width || 0) / 2; box = [box[0] - d, box[1] - d, box[2] + d, box[3] + d]; }
     if (!box && i.kind === "part") { try { for (const p of A.pins(i, defs.get(i.def), doc.kind)) { const r = Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2 || .3; box = union(box, [p.at[0] - r, p.at[1] - r, p.at[0] + r, p.at[1] + r]); } } catch { box = null; } }
     if (doc.kind === "pcb" && (i.kind === "part" || i.kind === "pad")) {
-      const C = WaffleLandContours, part = i.kind === "part" ? i : null, pads = i.kind === "pad" ? [i] : WafflePCBAppearance.readDefinition(defs, i.def, doc)?.footprint?.pads || [];
+      const C = WaffleLandContours, part = i.kind === "part" ? i : null, pads = i.kind === "pad" ? [i] : WafflePCBAppearance.readDefinition(defs, i.def, doc, i)?.footprint?.pads || [];
       for (const p of pads) if (p.padStack || p.poly) for (const q of C.placedCopper(p, part, copper)) box = union(box, C.contactBox(q));
     }
     if (box || !Number.isFinite(i.x)) return box;
     const r = i.kind === "part" ? 2 : Math.max(+i.diameter || 0, +i.w || 0, +i.h || 0) / 2 || .5;
     return [i.x - r, i.y - r, i.x + r, i.y + r];
   },
-  // DRC fix extras: drc-fixes.js extras() netsOf, boxOf (without its 1e-5 margin) and contactsOf.
-  fixNets: i => i.kind === "part" ? [...new Set(Object.values(i.pinNets || {}).map(n => n ?? ""))] :
-    i.kind === "track" || i.kind === "via" || i.kind === "pad" ? [i.net || ""] : (i.kind === "polygon" || i.kind === "graphic" && i.fill) && i.net ? [i.net] : [],
+  // DRC fix extras: what a dangling track end can touch of an object (drc-fixes.js danglingEnds: a
+  // track's stroke, the lands of contactsOf, an area's outline).
   fixBox(doc, i, copper) {
     let b = null;
     const C = WaffleLandContours, PCB = WafflePCBAppearance, add = (x0, y0, x1, y1) => { b = union(b, [x0, y0, x1, y1]); };
-    const contacts = i.kind === "pad" || i.kind === "via" ? C.placedCopper(i, null, copper) : i.kind === "part" ? (PCB.readDefinition(defs, i.def, doc)?.footprint?.pads || []).flatMap(p => C.placedCopper(p, i, copper)) : [];
+    const contacts = i.kind === "pad" || i.kind === "via" ? C.placedCopper(i, null, copper) : i.kind === "part" ? (PCB.readDefinition(defs, i.def, doc, i)?.footprint?.pads || []).flatMap(p => C.placedCopper(p, i, copper)) : [];
     if (i.kind === "track" && i.points?.length) { const w = (i.width || 0) / 2; for (const q of i.points) add(q[0] - w, q[1] - w, q[0] + w, q[1] + w); }
     else if (i.kind === "via" || i.kind === "pad" || i.kind === "part") for (const p of contacts) add(...C.contactBox(p));
     else if (i.points?.length) for (const q of i.points) add(q[0], q[1], q[0], q[1]);
@@ -354,17 +426,13 @@ await test("one definition of an object's nets and boxes covers each consumer's 
         count.objects++;
         // Nets. "" is kept: the DRC fix extras need it for copper without a net, the scope table for
         // an object asked about without one.
-        assert.deepEqual(sorted(new Set(own.insightsNets(i))), named, label + ": Design Insights' nets are the named ones");
         assert.deepEqual(sorted(new Set(own.queryNets(i))), named, label + ": the query index's nets are the named ones");
         assert.deepEqual(sorted(new Set(own.scopeNets(i))), named, label + ": the scope table's nets are the named ones");
         if (i.kind === "part") assert.deepEqual(sorted(new Set(own.signalNets(i))), named, label + ": signals' nets are the named ones");
-        const fix = sorted(own.fixNets(i));
-        if (["part", "track", "via", "pad"].includes(i.kind)) assert.deepEqual(fix, sorted(f.nets), label + ": the DRC fix extras' nets, \"\" included");
-        else assert.deepEqual(fix, named, label + ": the DRC fix extras' nets of other copper are the named ones");
         assert.equal(f.nets.length, new Set(f.nets).size);
         // Boxes: a consumer's own box lies inside the one it would read.
         const copperBox = f.box("copper"), extent = f.box("extent"), fb = own.fixBox(doc, i, copper), ib = own.insightsBox(doc, i, copper);
-        assert.ok(inside(fb, copperBox), label + ": the DRC fix extras' box " + JSON.stringify(fb) + " lies in the copper box " + JSON.stringify(copperBox));
+        assert.ok(inside(fb, copperBox), label + ": what a track end can touch " + JSON.stringify(fb) + " lies in the copper box " + JSON.stringify(copperBox));
         assert.ok(inside(ib, extent), label + ": Design Insights' box " + JSON.stringify(ib) + " lies in the extent " + JSON.stringify(extent));
         assert.ok(inside(copperBox, extent), label + ": the copper box lies in the extent");
         if (fb) { count.fixBoxes++; if (inside(copperBox, fb)) count.fixEqual++; }
@@ -381,7 +449,7 @@ await test("one definition of an object's nets and boxes covers each consumer's 
     }
   }
   assert.ok(count.objects > 1000 && count.arcs > 10);
-  console.log("  " + count.objects + " objects: copper box equals the DRC fix extras' on " + count.fixEqual + " of " + count.fixBoxes + ", extent equals Design Insights' on " + count.insightsEqual + " of " + count.insightsBoxes +
+  console.log("  " + count.objects + " objects: copper box equals what a track end can touch on " + count.fixEqual + " of " + count.fixBoxes + ", extent equals Design Insights' on " + count.insightsEqual + " of " + count.insightsBoxes +
     (pour ? ", extent lies in the pour engine's box on " + count.pourInside + " of " + count.pourBoxes : ""));
 });
 
