@@ -18,6 +18,16 @@
 // new step starts while a change is still unrecorded; it costs no more than one stringify of
 // the project and is never on the path of an edit that follows idle time.
 //
+// Undo and redo replay records the store wrote: each puts back the value the shadow holds, so the
+// live project equals the shadow afterwards with nothing left to compare. Two cases are checked as
+// they are replayed, at the cost of what they put back: an element put back into its list is
+// patched to its recorded value when it changed after it left (play), and a container put back by
+// identity (a document, an object field of one, the project) is compared with its node, because
+// code that still held it may have changed it while it was out; such a change is recorded after
+// the undo (strays). Whatever the editor changes after an undo (it keeps the display units) it
+// declares like any other change. With verification on (below), the first sync after an undo or
+// redo is a full comparison that must find nothing.
+//
 // States. history holds the states before each step: {pos} = the log position of that state.
 // Undo reverts the log back to a state's position (record by record, in place) and moves those
 // records to the redo entry ({recs}); redo re-applies them. Derived changes made without a step
@@ -48,7 +58,8 @@
 // holds outside its items. A touch without a hint makes the next sync a full comparison of the whole
 // project, item content included. With globalThis.ATRIUM_UNDO_VERIFY (or the preference
 // history.verifyHints) every declared sync is followed by a full one; what it finds is recorded and
-// reported (stats().missed; "throw" throws), which is how the suites check the declarations.
+// reported (stats().missed; "throw" throws), which is how the suites check the declarations. An undo
+// or redo is then followed by a full comparison too (stats().restored), which must find nothing.
 //
 // Content hashes. Every array element of the shadow has a hash, computed lazily when its value
 // changes; a list's hash is a sum over its elements that follows the order (listHash); containers
@@ -133,7 +144,7 @@ globalThis.WaffleUndoStore = (() => {
   let root = null;            // the shadow of the live project
   let log = [], base = 0;     // records; base is the absolute position of log[0]
   let logBytes = 0, shadowBytes = 0;
-  let dirty = false, settled = false, later = false, pending = null, timer = 0, seq = 0, gen = 0;
+  let dirty = false, settled = false, owed = false, pending = null, timer = 0, seq = 0, gen = 0;
   let liveAct = null, action = null, liveFrom = -1, H = null, F = null, motionSince = null, motionEnd = 0, liveState = null;
   const branches = [];
   const end = () => base + log.length;
@@ -141,7 +152,7 @@ globalThis.WaffleUndoStore = (() => {
   // null for the project, Set<path>>}); only: the scope of the sync in progress. vs: verification counters.
   let scope = null, only = null, editing = 0;
   // library: declared syncs that compared every definition; defs: definitions a declared sync compared.
-  const vs = {scoped: 0, full: 0, structure: 0, told: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0, library: 0, defs: 0};
+  const vs = {scoped: 0, full: 0, structure: 0, told: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0, library: 0, defs: 0, restored: 0, strays: 0};
   const strict = () => G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? G.WafflePref?.get?.("history.verifyHints", false);
   function addScope(hint) {
     scope ??= {docs: new Map(), library: false, tableCells:new Map(), fields: new Map(), rest: false};
@@ -897,10 +908,10 @@ globalThis.WaffleUndoStore = (() => {
   // project: the live project (the editor's), when it may differ from the shadow's.
   function sync(project) {
     if (project) pending = project;
-    if (!dirty && !scope && root && root.ref === (pending || root.ref)) return;
-    const p = pending || root?.ref, sc = dirty ? null : scope;
-    const clean = p && p === cleanFolder && !dirty && !scope && !later && !quiet;
-    dirty = false; later = false; scope = null; G.clearTimeout?.(timer); timer = 0;
+    if (!dirty && !scope && !owed && root && root.ref === (pending || root.ref)) return;
+    const p = pending || root?.ref, sc = dirty ? null : scope, check = owed && !dirty;
+    const clean = p && p === cleanFolder && !dirty && !scope && !quiet;
+    dirty = false; owed = false; scope = null; G.clearTimeout?.(timer); timer = 0;
     if (!p) return;
     if (!root) {
       cleanFolder = null;
@@ -918,25 +929,30 @@ globalThis.WaffleUndoStore = (() => {
       const next = build(p, "o", 0, "", null, root);
       out.push({t: "r", before: root, after: next});
       root = next; shadowBytes = next.bytes; warmLater();
-    } else if (!sc) { vs.full++; visitO(root, out); }
+    } else if (!sc && !check) { vs.full++; visitO(root, out); }
     else {
-      vs.scoped++;
-      only = sc;
-      try { visitO(root, out); } finally { only = null; }
-      // Verification: a full comparison after the hinted one; anything it finds was not reported.
-      if (strict()) {
-        const extra = [];
-        visitO(root, extra);
-        if (extra.length) {
-          vs.missed += extra.length;
-          const where = extra.slice(0, 4).map(r => (r.node?.doc?.ref?.name ?? "") + ":" + (r.node?.path ?? "") + (r.t === "k" ? "." + r.key : r.ref?.id ? "#" + r.ref.id : "")).join(", ");
-          out.push(...extra);
-          if (strict() === "throw") { commit(out); throw Error("undo: an edit changed " + extra.length + " object(s) it did not report: " + where); }
-          G.console?.warn?.("undo: an edit changed objects it did not report: " + where);
-        }
+      if (sc) {
+        vs.scoped++;
+        only = sc;
+        try { visitO(root, out); } finally { only = null; }
       }
+      // Verification: a full comparison after the hinted one, and after an undo or redo (the replay left
+      // the live project as the shadow holds it); anything it finds was not reported.
+      if (check) vs.restored++;
+      if (check || strict()) unreported(out, sc ? "an edit changed objects it did not report" : "after an undo or redo, the project held a change no record made");
     }
     commit(out);
+  }
+  // A full comparison that must find nothing: what it finds is recorded and reported.
+  function unreported(out, what) {
+    const extra = [];
+    visitO(root, extra);
+    if (!extra.length) return;
+    vs.missed += extra.length;
+    const where = extra.slice(0, 4).map(r => (r.node?.doc?.ref?.name ?? "") + ":" + (r.node?.path ?? "") + (r.t === "k" ? "." + r.key : r.ref?.id ? "#" + r.ref.id : "")).join(", ");
+    out.push(...extra);
+    if (strict() === "throw") { commit(out); throw Error("undo: " + what + " (" + extra.length + "): " + where); }
+    G.console?.warn?.("undo: " + what + ": " + where);
   }
   let rejecting=0;
   function authored(out, dir, restored = false) {
@@ -985,17 +1001,19 @@ globalThis.WaffleUndoStore = (() => {
     return r.w = w;
   }
   // The editor changed something: record it when idle (or before the next step starts).
-  // The change() that follows an undo or redo finds the shadow exact already: a later idle pass
-  // checks it, so repeated undo never waits for a sync.
   // hint (optional): {doc, items, library?} or a list of them, what the change touched (see the top).
+  // restored: the change() that follows an undo or redo. The replay left the shadow exact, so it has
+  // nothing to record but what its hint names (the editor's own changes after the restore); with
+  // verification on, the next sync compares the whole project and must find nothing.
   function touch(project, hint, restored = false) {
     if (project) pending = project;
-    if (settled && restored) later = true;
+    if (settled && restored) { if (hint) hinted(hint); if (strict()) owed = true; }
     else hinted(hint);
     settled = false;
     gen++;
     if (timer || typeof setTimeout !== "function") return;
-    const run = () => { timer = 0; if (later) { later = false; dirty = true; } if (dirty || scope) sync(); };
+    if (!dirty && !scope && !owed) return;
+    const run = () => { timer = 0; if (dirty || scope || owed) sync(); };
     // When idle (idle.js: requestIdleCallback, or in WebKit after input and frames have stopped), at most 400 ms later.
     const I = G.WaffleIdle;
     if (!I) { timer = setTimeout(run, 30); return; }
@@ -1178,7 +1196,7 @@ globalThis.WaffleUndoStore = (() => {
   // Scope non-item dependencies without scanning a project. A prior sequence below
   // floor must rebuild; null means this live project has no complete committed read yet.
   function canReadVersions(project, committedItems) {
-    return !!root && root.ref === project && !editing && !dirty && !scope && (!later || committedItems) && !quiet;
+    return !!root && root.ref === project && !editing && !dirty && !scope && !quiet;
   }
   function documentVersions(doc, project = root?.ref, committedItems = false) {
     return canReadVersions(project, committedItems) && project.documents?.includes(doc) ? versionsOf(doc) : null;
@@ -1193,7 +1211,7 @@ globalThis.WaffleUndoStore = (() => {
   // Verified native owners may be readable before the first Undo baseline. The
   // cold cursor changes on disk adoption without serializing untouched documents.
   function verifiedDocumentVersion(doc) {
-    if (!root && !editing && !dirty && !scope && !later && !quiet && cleanFolder &&
+    if (!root && !editing && !dirty && !scope && !quiet && cleanFolder &&
         (!pending || pending === cleanFolder) && cleanFolder.documents?.includes(doc)) return floor;
     return null;
   }
@@ -1322,7 +1340,7 @@ globalThis.WaffleUndoStore = (() => {
     return cursor;
   }
   function itemEdits(project, since, settle = false) {
-    if (editing || quiet || later) return null;
+    if (editing || quiet) return null;
     if (settle) sync(project);
     if (dirty || scope || !root || root.ref !== project) return null;
     const cursor = cursorAt(end());
@@ -1388,7 +1406,7 @@ globalThis.WaffleUndoStore = (() => {
   // Qualify journaled edits without recording the project. A comparator sees the
   // saved value before each update and the current item. Any splice is uncertain.
   function onlyRecordedItemUpdates(doc, since, matches) {
-    if (dirty || scope || later || quiet || !root || since == null || since < floor || since > jend()) return false;
+    if (dirty || scope || quiet || !root || since == null || since < floor || since > jend()) return false;
     let found = false;
     for (let k = since - jbase; k < jlog.length; k++) {
       const [d, item, was, present] = jlog[k];
@@ -1509,7 +1527,8 @@ globalThis.WaffleUndoStore = (() => {
     const n = r.node;
     if (n.path === "stackup" || n.path.startsWith("stackup.") || r.t === "k" && n.path === "" && r.key === "stackup") G.WaffleStackup?.touch?.(n.doc.ref);
   }
-  function run(recs, dir) {
+  // held: false when nothing outside the store held what the records put back (a project built from text).
+  function run(recs, dir, held = true) {
     index = new Map();
     if (dir > 0) for (const r of recs) { play(r, 1); stackEdit(r); }
     else for (let i = recs.length - 1; i >= 0; i--) { play(recs[i], -1); stackEdit(recs[i]); }
@@ -1517,6 +1536,42 @@ globalThis.WaffleUndoStore = (() => {
     for(const r of recs)if(r.t==="e"){const {before,after}=valuesOf(r);shadowBytes+=dir*(size(after)-size(before));}
     else if(r.t==="r")shadowBytes=root.bytes;
     authored(recs, dir, true);
+    if (held) putBack(recs, dir);
+  }
+  // Containers the replay put back by identity (a key's object, a document, the project): code that
+  // held one while it was out may have changed it. Each one still in place is compared with its node,
+  // at the cost of what was put back, and a difference is kept for strays() to record after the
+  // restore, as a change made after it.
+  let strays = [];
+  function putBack(recs, dir) {
+    let nodes = null;
+    for (const r of recs) {
+      if (r.t === "k") { const to = dir > 0 ? r.after : r.before; if (to?.t) (nodes ??= new Set()).add(to); }
+      else if (r.t === "s" && r.node.t === "l") { for (const op of dir > 0 ? r.inserted : r.removed) if (op[2]?.t) (nodes ??= new Set()).add(op[2]); }
+      else if (r.t === "r") (nodes ??= new Set()).add(dir > 0 ? r.after : r.before);
+    }
+    if (!nodes) return;
+    for (const n of nodes) if (inPlace(n)) visit(n, strays);
+  }
+  // Whether a node is part of the shadow: reached from the root by its document and path.
+  function inPlace(n) {
+    if (n === root) return true;
+    let at = root;
+    if (n.doc) {
+      const docs = root.kids.get("documents"), i = docs?.t === "l" ? docs.refs.indexOf(n.doc.ref) : -1;
+      if (i < 0 || docs.vals[i] !== n.doc) return false;
+      at = n.doc;
+    }
+    if (at === n) return true;
+    for (const k of n.path.split(".")) { at = at?.t === "o" ? at.kids.get(k) : undefined; if (at === n) return true; }
+    return false;
+  }
+  // Records what putBack() found, after the restore.
+  function settleStrays() {
+    if (!strays.length) return;
+    vs.strays += strays.length;
+    const out = strays; strays = [];
+    commit(out);
   }
   function invert(r) {
     if(r.t==="e"){
@@ -1547,7 +1602,7 @@ globalThis.WaffleUndoStore = (() => {
     return recs;
   }
   // A loop, not log.push(...recs): a long redo can carry more records than a call takes arguments.
-  function append(recs) { run(recs, 1); for (const r of recs) { logBytes += weigh(r); log.push(r); } }
+  function append(recs, held) { run(recs, 1, held); for (const r of recs) { logBytes += weigh(r); log.push(r); } }
 
   // A disk or hydration update becomes part of the shadow without adding an undo step.
   // Keep the existing owner nodes so journal records for other documents still replay.
@@ -1560,7 +1615,7 @@ globalThis.WaffleUndoStore = (() => {
     const documentsOnly = structureChanged && !doc && !library;
     // Until an edit or history reader needs a baseline, a disk load is already the live state.
     // The first edit or history reader can capture that state after this owner is installed.
-    if (!root && !dirty && !scope && !later && !H && !F && (!pending || pending === project)) {
+    if (!root && !dirty && !scope && !H && !F && (!pending || pending === project)) {
       pending = project;
       duringEdit(fn);
       gap(!documentsOnly);
@@ -1685,7 +1740,7 @@ globalThis.WaffleUndoStore = (() => {
         top = from; future.push(s); s.pos = undefined;
       }
       liveFrom = end(); liveAct = target.act; target.pos = undefined;
-      done(history); checkHash(target); return target;
+      checkHash(target); settleStrays(); done(history); return target;
     }
     const k = Math.min(n, future.length);
     if (!k) return null;
@@ -1706,7 +1761,7 @@ globalThis.WaffleUndoStore = (() => {
     append(all);
     motionEnd = jend();
     liveFrom = end(); liveAct = t.act;
-    done(history); checkHash(t); return t;
+    checkHash(t); settleStrays(); done(history); return t;
   }
   function nextBelow(moved, s, target) { const i = moved.indexOf(s); return moved[i + 1]?.pos ?? target.pos; }
   function done(history) { trim(history); settled = true; emit(); }
@@ -1722,7 +1777,7 @@ globalThis.WaffleUndoStore = (() => {
     motionSince = jend();
     append(path.back.map(invert).concat(path.forward));
     motionEnd = jend();
-    done(history);
+    settleStrays(); done(history);
     return {current: tip.current, selected: tip.selected, ids: tip.ids, act: liveAct};
   }
   // Back to a mark, discarding everything since (a failed edit, a cancelled drag, a read-only revert).
@@ -1735,10 +1790,11 @@ globalThis.WaffleUndoStore = (() => {
     motionSince = null;
     if (state.project != null) {
       if (!root) return JSON.parse(state.project);
-      append([{t: "r", before: root, after: build(JSON.parse(state.project), "o", 0, "", null, root)}]);
+      append([{t: "r", before: root, after: build(JSON.parse(state.project), "o", 0, "", null, root)}], false);
       return root.ref;
     }
     if (state.pos >= base && state.pos <= end()) cutTo(state.pos);
+    settleStrays();
     return root.ref;
   }
   // A refused local transaction was never authored. Roll it back without
@@ -2043,6 +2099,6 @@ globalThis.WaffleUndoStore = (() => {
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
-    reset(verifiedProject = null) { root = null; log = []; base = 0; logBytes = shadowBytes = 0; dirty = settled = later = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; G.clearTimeout?.(timer); timer = 0; branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
+    reset(verifiedProject = null) { root = null; log = []; base = 0; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; G.clearTimeout?.(timer); timer = 0; branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
     limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})});
 })();

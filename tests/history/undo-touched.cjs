@@ -32,7 +32,9 @@ function editor(project) {
   return {history, future, get project() { return project; },
     edit(fn, hint) { const before = mark(); fn(); U.checkpoint(history, future, before, "e"); U.record(project, hint); },
     derive(fn) { fn(); U.touch(project); U.sync(); },
-    go(n) { const here = mark(), t = U.jump(history, future, here, n); if (!t) return null; project = U.root(); U.touch(project); return t; }};
+    // As the editor restores: a touch that says it follows the restore. The sync then compares the whole
+    // project with the shadow the replay left, which must find nothing.
+    go(n) { const here = mark(), t = U.jump(history, future, here, n); if (!t) return null; project = U.root(); U.touch(project, undefined, true); U.sync(); return t; }};
 }
 
 // One random edit of the library and the definitions it names: one changed in place, one added, one

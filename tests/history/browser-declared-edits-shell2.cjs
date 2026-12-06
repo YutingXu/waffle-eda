@@ -161,6 +161,30 @@ async function historyRestore(page) {
     doc("sheet").items.find(i => i.id === "R3").value = "22k";`));
 }
 
+// The display units stay as they are across undo and redo: the editor puts them back after the restore
+// and declares it, so the check that follows every undo and redo finds nothing it was not told.
+async function units(page) {
+  await show(page, "board");
+  await idle(page);
+  const s0 = await state(page), units = json => JSON.parse(json).units, viaX = json => JSON.parse(json).documents.find(d => d.id === "board").items.find(i => i.id === "viaA1").x;
+  await page.evaluate(() => { const h = WaffleNavHost, via = h.doc().items.find(i => i.id === "viaA1"); h.edit(() => { via.x += 1; }, "Move", [via]); h.act("toggle-units"); });
+  const s1 = await state(page);
+  assert.equal(units(s1.json), "mil", "units: switched");
+  await page.evaluate(() => WaffleNavHost.act("undo")); await idle(page);
+  const s2 = await state(page);
+  assert.equal(viaX(s2.json), viaX(s0.json), "units: the move is undone");
+  assert.equal(units(s2.json), "mil", "units: kept across undo");
+  assert.equal(s2.missed, s1.missed, "units: the editor declared the units it kept");
+  assert.ok(s2.restored > s1.restored, "units: the undo was verified");
+  await page.evaluate(() => WaffleNavHost.act("redo")); await idle(page);
+  const s3 = await state(page);
+  assert.equal(s3.json, s1.json, "units: redo");
+  assert.equal(s3.missed, s1.missed);
+  await page.evaluate(() => WaffleNavHost.act("toggle-units")); await idle(page);
+  assert.equal(units((await state(page)).json), undefined);
+  assert.deepEqual(page.declaredErrors, [], "units: no page error");
+}
+
 // The guided tutorial's "Skip this step" does each step for the user in a fresh practice project.
 async function tutorial(browser) {
   const page = await open(browser);
@@ -210,6 +234,7 @@ async function test(browser) {
     await proposals(page);
     await historyRestore(page);
     await clipboardCommands(page);
+    await units(page);
     await revisions(page);
   } finally { await page.close(); }
 }
