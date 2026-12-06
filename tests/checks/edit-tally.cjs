@@ -54,6 +54,7 @@ function setup(seed) {
     ["take a part's designator away, or give it back", () => { const p = pick(r, kinds("part")); p.ref = p.ref ? "" : refs.get(p) || "Q" + (++uid); }],
     ["part parameter class", () => { const p = pick(r, kinds("part")); p.parameters = {...p.parameters, "Component Class": pick(r, ["Analog", "Power", "Analog, Fast"])}; }],
     ["outline", () => { doc.outline = [[0, 0], [60 + r(), 0], [60, 40], [0, 40]]; }],
+    ["replace an object under its id", () => { const k = Math.floor(r() * doc.items.length), was = doc.items[k]; doc.items[k] = was.kind === "part" ? {...was, x: was.x + 1} : {...was, layer: pick(r, ["Top", "Bottom", "Inner 1", "Mechanical 3", was.layer])}; }],
     ["refill", () => { doc.pcbDrawing = {...doc.pcbDrawing, pours: [{polygon: "p", net: "GND", layer: "Top", bounds: [0, 0, 1, 1], count: Math.floor(r() * 9), data: "x"}]}; }],
     ["library footprint layer", () => { const def = project.library.find(d => d.footprint?.pads?.length); if (!def) return undefined; def.footprint.pads[0].layer = pick(r, ["Top", "Bottom", "Multi", "Inner 6", "Top Paste"]); }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],

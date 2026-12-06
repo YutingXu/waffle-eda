@@ -3,7 +3,7 @@
 // polygon-pour.js): on a board that came with its copper, a report that said "stale" stands over
 // edits of the board's objects, and no report signs the board again until the objects are those of
 // a board a report found not stale, or anything outside the objects changes. Seeded random edits run through the real undo journal (moves, new and removed
-// objects, pour edits, rule edits, undo and redo, objects put back by hand), on a small board and
+// objects, objects replaced under their ids, pour edits, rule edits, undo and redo, objects put back by hand), on a small board and
 // on one of thousands of objects; after every step the state must equal the one a report made
 // afresh gives. The two cases the kept state cannot see are shown at the end.
 // Run: node tests/pcb/pour-stale-stands.cjs [--quick]
@@ -45,6 +45,8 @@ function setup(extra, seed, imported = true) {
     ["a label off the copper", () => { let l = doc.items.find(i => i.kind === "label"); if (!l) { l = {id: "lab", kind: "label", layer: "Top Silk", x: 30, y: 5, text: "A"}; doc.items.push(l); } else l.x += .1; return [l]; }],
     ["a via comes", () => { const v = {id: "nv" + (++uid), kind: "via", x: 30 + r() * 8, y: 2 + r() * 16, diameter: .5, drill: .25, layer: "Multi", net: "S1"}; doc.items.push(v); return [v]; }],
     ["a via goes", () => { const l = kinds("via").filter(v => String(v.id).startsWith("nv")); if (!l.length) return undefined; const v = pick(l); doc.items.splice(doc.items.indexOf(v), 1); return [v]; }],
+    // Another object put in its place under its id (both are named, as the journal asks).
+    ["a via is replaced under its id", () => { const v = pick(kinds("via")), now = {...v, x: v.x + (r() - .5) * .4}; doc.items[doc.items.indexOf(v)] = now; return [v, now]; }],
     // By hand, not by undo: the object is given the place it had.
     ["a via is put back where it was", () => { const m = moved.pop(); if (!m || !doc.items.includes(m[0])) return undefined; m[0].x = m[1]; m[0].y = m[2]; return [m[0]]; }],
     ["a pour's outline", () => { if (r() < .7) return undefined; const p = pick(kinds("polygon")); p.points = p.points.map((q, k) => k === 2 ? [q[0], q[1] + (r() < .5 ? .1 : -.1)] : q); return [p]; }],
