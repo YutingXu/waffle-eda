@@ -29,11 +29,11 @@ globalThis.WafflePCBSelectionInspector = (() => {
       const placed = ctx.pcb() && item.kind === "part" && ctx.defs().get(item.def)?.footprint, at = placed ? group("Placement") : section;
       if (placed) {
         const go = () => {
-          const doc = ctx.doc(); let changed = [];
+          const doc = ctx.doc(); let changed = [], library = [];
           ctx.edit(() => {
-            const parts = applyFlip(doc, ctx.project(), flipPlan(doc, ctx.defs(), [item.id], {about:"each"}), ctx.defs());
-            changed = parts.concat(ctx.afterFlip?.(parts.map(p => p.id)) || []);
-          }, undefined, () => [{doc, items:changed, library:true}]);
+            const plan = flipPlan(doc, ctx.defs(), [item.id], {about:"each"}), parts = applyFlip(doc, ctx.project(), plan, ctx.defs());
+            changed = parts.concat(ctx.afterFlip?.(parts.map(p => p.id)) || []); library = plan.library;
+          }, undefined, () => [{doc, items:changed, library}]);
         };
         // Side: a segmented control (docs/ui-library.md › Segmented controls). Changing side moves a placed
         // part: locked parts ask first, as drag and nudge do, and the pressed segment stays until the flip.
@@ -194,11 +194,11 @@ globalThis.WafflePCBSelectionInspector = (() => {
       }
       const s = globalThis.WaffleNavHost.ui.section(panel, (allKeepout ? "Keep-outs" : kindLabel(info.kind)) + " · " + info.items.length);
       const apply = (key, value, values) => {
-        const touched = new Set(info.items);
+        const touched = new Set(info.items), library = [];
         const macros = info.kind === "track" && !allKeepout && key === "width" && globalThis.WaffleMacros;
         const before = macros ? new Map(info.items.map(item => [item.id, item.width])) : null;
-        const accepted = ctx.edit(() => applyField(d, ctx.project(), ids, key, value, ctx.defs(), {values, touched}), undefined,
-          () => [{doc:d, items:touched, library:key === "side"}]);
+        const accepted = ctx.edit(() => applyField(d, ctx.project(), ids, key, value, ctx.defs(), {values, touched, library}), undefined,
+          () => [{doc:d, items:touched, library}]);
         if (macros && accepted !== false) {
           const unlocked = info.items.filter(item => !item.locked);
           const groups = new Map();
