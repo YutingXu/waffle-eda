@@ -743,7 +743,9 @@ globalThis.WaffleDRCOnline = (() => {
       const plane = planeKeeper(doc, defs);
       // A batch keeps fewer findings per rule (batchOptions.limit, 2,000 by default) and says how many each
       // rule found (batchOptions.summary): a type cut short there is checked whole at the next pass.
-      state = {rulesSig, rulesObj:rules, lib:defs, compiled, reader, issues:compiled.measurementIssues.size, ...deps,
+      // (The compile may be one another check already ran, with its own measurement issues: the seed
+      // counts none, and the next pass reads them from its own run.)
+      state = {rulesSig, rulesObj:rules, lib:defs, compiled, reader, issues:0, ...deps,
         ...index, violations:local, at, revision:geometry?.revision, floor, certs:null, print:outerPrint(doc,project), plane, planeSig:plane.text(), order:boardOrder(doc),
         capped:overCap(batchOptions?.summary, doc, Math.min(LIMIT, batchOptions?.limit ?? 2000)), pairs:pairTracks(doc, compiled)};
       keepScan();

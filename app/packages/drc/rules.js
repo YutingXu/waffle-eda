@@ -1070,7 +1070,7 @@ globalThis.WaffleRules = (() => {
   // a net's length (recheckBoardItems lists what the scopes read). A rule set the caller passes is compiled
   // each time, and so are the stored ones while the journal cannot be read or a drag is moving objects it
   // has not recorded.
-  const compiledAt=new WeakMap();
+  const compiledAt=new WeakMap(),FROZEN_READS=/^(geometry|item|reference|measurement|definition|derived):/;
   const signalsOf=(board,project)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project)||null;}catch{return null;}};
   const classesOf=(board,project)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project)||null;}catch{return null;}};
   const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
@@ -1078,6 +1078,15 @@ globalThis.WaffleRules = (() => {
     if(!S?.outside||S.outside.any)return false;
     const R=old.compiled,read=R.recheckBoardItems;
     if(read.length&&S.objects.size)return false;
+    // A scope that reads geometry, another object or a measurement took them as they stood when compiled.
+    if(S.objects.size&&[...(R.dependencies||[])].some(k=>FROZEN_READS.test(k)))return false;
+    // A part that came, went, or changed its designator, definition or pins rebinds what names it
+    // (component classes, signals, a designator two parts shared).
+    for(const x of S.objects.values()){
+      const was=x.was?.kind==="part"?x.was.item:null,now=x.now?.kind==="part"?x.now.item:null;
+      if(!was&&!now)continue;
+      if(!was||!now||was.ref!==now.ref||was.def!==now.def||JSON.stringify(was.pinNets||null)!==JSON.stringify(now.pinNets||null))return false;
+    }
     if(signalsOf(board,project)!==(R.signals||null))return false;
     if(read.usesParts){
       if(classesOf(board,project)!==old.classes)return false;
