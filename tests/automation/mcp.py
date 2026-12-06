@@ -2236,12 +2236,12 @@ class HeadlessToolTests(HeadlessFixture):
         expected = json.loads((root / "app" / "translators.json").read_text(encoding="utf-8"))
         catalog = self.tool("list_translators")
         self.assertEqual([(x["id"], x["import"], x["export"]) for x in catalog["translators"]],
-                         [(x["id"], x["import"], x["export"]) for x in expected if x["id"] != "odb"])
+                         [(x["id"], x["import"], x["export"]) for x in expected])
         exports = self.tool("list_translators", {"direction": "export"})["translators"]
-        self.assertNotIn("odb", {x["id"] for x in exports})
-        disabled = self.request("tools/call", {"name": "export_design", "arguments": {"translator": "odb"}})["result"]
-        self.assertTrue(disabled["isError"])
-        self.assertEqual(disabled["structuredContent"]["error"]["code"], "butter_disabled")
+        self.assertIn("odb", {x["id"] for x in exports})
+        odb_out = self.tool("export_design", {"translator": "odb", "output_dir": "odb-default"})
+        self.assertEqual((odb_out["report"]["translator"], odb_out["report"]["direction"]), ("odb", "export"))
+        self.assertTrue(any(f["path"].endswith(".tgz") for f in odb_out["files"]))
 
         source = self.dir / "demo.kicad_pcb"
         source.write_bytes((root / "tests" / "fixtures" / "import" / source.name).read_bytes())

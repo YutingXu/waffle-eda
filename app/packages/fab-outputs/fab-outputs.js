@@ -2080,7 +2080,7 @@ globalThis.WaffleFabOutputs = (() => {
     s.value = current; return s;
   }
   function row(text, control, hint) {
-    const l = el("label", null, "work-row fab-row"); l.append(el("span", text), control);
+    const l = el(control?.tagName === "BUTTON" ? "div" : "label", null, "work-row fab-row"); l.append(el("span", text), control);
     if (hint) l.append(el("small", hint));
     return l;
   }
