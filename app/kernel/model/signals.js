@@ -277,12 +277,37 @@ globalThis.WaffleSignals = (() => {
   function versionKey(board, project, o) {
     const U = G.WaffleUndoStore;
     let v = null;
-    try { v = project && U?.documentVersions ? U.documentVersions(board, project) : null; } catch { v = null; }
+    // As the journal's records stand: Undo and Redo move them at once.
+    try { v = project && U?.documentVersions ? U.documentVersions(board, project, true) : null; } catch { v = null; }
     return v ? {seq: v.seq, floor: v.floor, library: v.library, key: "u:" + v.items + ":" + v.library} :
       {seq: null, key: o.revision != null ? "r:" + o.revision : null};
   }
   // What a part contributes to the index; a change of any of it is a netlist change for spanning.
-  const partSig = part => part.pinNets === undefined ? "" : JSON.stringify([part.ref || "", part.pinNets || null, part.parameters?.SeriesPins ?? part.parameters?.["Series Pins"] ?? null, part.def || ""]);
+  const seriesParam = part => part.parameters?.SeriesPins ?? part.parameters?.["Series Pins"] ?? null;
+  const partSig = part => part.pinNets === undefined ? "" : JSON.stringify([part.ref || "", part.pinNets || null, seriesParam(part), part.def || ""]);
+  // Whether two values of a part contribute the same (their partSig is equal), read without the
+  // text where designator, definition, SeriesPins and every pin's net are plain strings.
+  function sameContribution(a, b) {
+    const pa = a.pinNets, pb = b.pinNets;
+    if (pa === undefined || pb === undefined) return pa === pb;
+    const ra = a.ref || "", rb = b.ref || "", da = a.def || "", db = b.def || "", sa = seriesParam(a), sb = seriesParam(b);
+    if (pa && pb && typeof pa === "object" && typeof pb === "object" && !Array.isArray(pa) && !Array.isArray(pb) &&
+        typeof ra === "string" && typeof rb === "string" && typeof da === "string" && typeof db === "string" &&
+        (sa === null || typeof sa === "string") && (sb === null || typeof sb === "string")) {
+      if (ra !== rb || da !== db || sa !== sb) return false;
+      const ka = Object.keys(pa), kb = Object.keys(pb);
+      if (ka.length === kb.length) {
+        let plain = true, same = true;
+        for (let k = 0; k < ka.length && plain; k++) {
+          const x = pa[ka[k]], y = pb[kb[k]];
+          if (typeof x !== "string" || typeof y !== "string") plain = false;
+          else if (ka[k] !== kb[k] || x !== y) same = false;
+        }
+        if (plain) return same;
+      }
+    }
+    return partSig(a) === partSig(b);
+  }
   function addPart(I, part) {
     if (part?.kind !== "part" || !part.id) return;
     I.parts.set(part.id, part);
@@ -292,9 +317,10 @@ globalThis.WaffleSignals = (() => {
   }
   // Same contribution by identity (no JSON): the part, its pinNets and parameters objects, designator, definition.
   const sameRefs = (I, p) => { const x = I.idOf.get(p.id); return !!x && x[0] === p && x[1] === p.pinNets && x[2] === p.parameters && x[3] === p.ref && x[4] === p.def; };
-  function removePart(I, id) {
+  // nets: the nets the part stood under, where the caller has them (the journal's value of the part as it was).
+  function removePart(I, id, nets = I.netsOf.get(id)) {
     if (!I.parts.has(id)) return;
-    for (const net of new Set(I.netsOf.get(id) || [])) { const l = I.pinsOf.get(net); if (!l) continue; const k = l.filter(e => e.id !== id); if (k.length) I.pinsOf.set(net, k); else I.pinsOf.delete(net); }
+    for (const net of new Set(nets || [])) { const l = net && I.pinsOf.get(net); if (!l) continue; const k = l.filter(e => e.id !== id); if (k.length) I.pinsOf.set(net, k); else I.pinsOf.delete(net); }
     I.parts.delete(id); I.netsOf.delete(id); I.sigOf.delete(id); I.idOf.delete(id);
   }
   // Re-index one part when what it contributes changed; true when it did (a move does not count).
@@ -305,36 +331,73 @@ globalThis.WaffleSignals = (() => {
     removePart(I, id); if (sig !== null) addPart(I, now);
     return true;
   }
+  // The same from the journal: the object as it was (a side of WaffleEditSummary) against the live one.
+  // An object that is no part on either side is not read at all.
+  function patchEdit(I, id, was, now) {
+    const part = now?.kind === "part" && now.id ? now : null;
+    if (!I.parts.has(id) && !part) return false;
+    const old = I.parts.has(id) && was?.kind === "part" ? was : null;
+    if (old && part && sameContribution(old.item, part)) { I.parts.set(id, part); I.idOf.set(id, [part, part.pinNets, part.parameters, part.ref, part.def]); return false; }
+    removePart(I, id, old ? old.nets : undefined); if (part) addPart(I, part);
+    return true;
+  }
+  // Every part compared with what the index holds of it; true when one differed.
+  function patchAll(I, board) {
+    let changed = false;
+    const seen = new Set();
+    for (const p of board.items || []) if (p?.kind === "part" && p.id) { seen.add(p.id); if (!sameRefs(I, p) && patchPart(I, p.id, p)) changed = true; }
+    if (seen.size !== I.parts.size) for (const id of [...I.parts.keys()]) if (!seen.has(id)) { removePart(I, id); changed = true; }
+    return changed;
+  }
+  // Where the journal stands for this board, as WaffleEditSummary reads it; null without one.
+  function journalCursor(board, project, seq) {
+    const E = G.WaffleEditSummary, U = G.WaffleUndoStore;
+    if (!E || !U?.recordedSides || seq == null) return null;
+    let c = null;
+    try { c = E.cursor(board, {store: U, project}); } catch { c = null; }
+    return c?.seq === seq ? c : null;
+  }
   function index(board, project, o = {}) {
     const vk = versionKey(board, project, o), prev = indexes.get(board);
     // With a journal position the journal says what changed, a replaced item list included (a delete
     // filters the list): the list's identity is compared only where there is no journal to ask.
     const journal = vk.seq != null;
     if (prev && vk.key && prev.key === vk.key && (journal || prev.items === board.items)) { prev.items = board.items; prev.journal = journal; return prev; }
-    // Journal patch (the editor): only the parts the edits touched, and only when their pins' nets,
-    // designator, definition or SeriesPins changed.
-    if (prev && journal && prev.seq != null && prev.seq >= vk.floor) {
-      let ch = null;
-      try { ch = G.WaffleUndoStore.changed(board, prev.seq); } catch { ch = null; }
-      if (ch?.ids) {
-        let changed = false;
-        for (const id of ch.ids) if (patchPart(prev, id, ch.items.get(id))) changed = true;
-        prev.key = vk.key; prev.seq = ch.seq ?? vk.seq; prev.items = board.items; prev.journal = true; if (changed) prev.gen++;
-        return prev;
+    if (prev && (journal || prev.items === board.items)) {
+      // Journal patch (the editor): only the parts the edits touched, and only when their pins' nets,
+      // designator, definition or SeriesPins changed. What the edits touched, and each part as it
+      // was, come from the journal's summary since the index's own cursor.
+      if (vk.seq != null && prev.seq != null && prev.seq >= vk.floor) {
+        let S = null;
+        try { S = prev.cursor ? G.WaffleEditSummary?.of(board, prev.cursor, {store: G.WaffleUndoStore, project, settle: true}) ?? null : null; } catch { S = null; }
+        if (S) {
+          let changed = false;
+          for (const [id, edit] of S.objects) if (patchEdit(prev, id, edit.was, S.items.get(id))) changed = true;
+          prev.key = vk.key; prev.seq = S.to; prev.cursor = S.cursor; prev.items = board.items; prev.journal = true; if (changed) prev.gen++;
+          return prev;
+        }
+        // The index was last brought up to date beside the journal (an edit not recorded yet): it is
+        // compared whole once, and follows the journal again from here.
+        if (prev.loose) {
+          const cursor = journalCursor(board, project, vk.seq);
+          if (cursor) {
+            if (patchAll(prev, board)) prev.gen++;
+            prev.key = vk.key; prev.seq = vk.seq; prev.cursor = cursor; prev.loose = false; prev.items = board.items; prev.journal = true;
+            return prev;
+          }
+        }
       }
     }
     if (prev && prev.items === board.items) {
       // Without a journal (MCP, workers, tests): compare each part's contribution; patch the ones that differ.
       if (vk.seq == null && !vk.key) {
-        let changed = false;
-        const seen = new Set();
-        for (const p of board.items || []) if (p?.kind === "part" && p.id) { seen.add(p.id); if (!sameRefs(prev, p) && patchPart(prev, p.id, p)) changed = true; }
-        if (seen.size !== prev.parts.size) for (const id of [...prev.parts.keys()]) if (!seen.has(id)) { removePart(prev, id); changed = true; }
-        if (changed) prev.gen++;
+        if (patchAll(prev, board)) prev.gen++;
+        // The journal's summary since the cursor no longer describes what the index holds.
+        if (prev.cursor) { prev.cursor = null; prev.loose = true; }
         return prev;
       }
     }
-    const I = {items: board.items, journal, key: vk.key, seq: vk.seq, gen: (prev?.gen || 0) + 1, parts: new Map(), pinsOf: new Map(), netsOf: new Map(), sigOf: new Map(), idOf: new Map()};
+    const I = {items: board.items, journal, key: vk.key, seq: vk.seq, cursor: journalCursor(board, project, vk.seq), loose: false, gen: (prev?.gen || 0) + 1, parts: new Map(), pinsOf: new Map(), netsOf: new Map(), sigOf: new Map(), idOf: new Map()};
     for (const p of board.items || []) addPart(I, p);
     indexes.set(board, I);
     return I;
@@ -1035,6 +1098,8 @@ globalThis.WaffleSignals = (() => {
   }
 
   return Object.freeze({VERSION, KINDS, validate, attach, projectOf, series, seriesPairs, seriesAcross, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
-    edit, applyClasses, xsView, renameNet, hash, exportName, supply, directives});
+    edit, applyClasses, xsView, renameNet, hash, exportName, supply, directives,
+    // The netlist index of a board ({parts, pinsOf, gen}), as model() reads it.
+    index});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleSignals;

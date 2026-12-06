@@ -34,7 +34,10 @@ const drain = it => { let r = it.next(); while (!r.done) r = it.next(); return r
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const cap = {id: "c0402", name: "C", prefix: "C", footprint: {shapes: [], pads: [{number: "1", x: -.5, y: 0, w: .5, h: .6, shape: "rect"}, {number: "2", x: .5, y: 0, w: .5, h: .6, shape: "rect"}]}};
 const tht = {id: "tht", name: "Header", prefix: "J", footprint: {shapes: [], pads: [{number: "1", x: 0, y: 0, w: 1.7, h: 1.7, drill: 1, shape: "round"}, {number: "2", x: 2.54, y: 0, w: 1.7, h: 1.7, drill: 1, shape: "round"}]}};
-const library = [cap, tht], defs = new Map(library.map(d => [d.id, d]));
+// A connector placed with one of two footprints: surface pads, or (footprintName "holes") plated holes.
+const smdPads = {name: "smd", shapes: [], pads: [{number: "1", x: 0, y: 0, w: 1, h: 1.7, shape: "rect"}, {number: "2", x: 2.54, y: 0, w: 1, h: 1.7, shape: "rect"}]};
+const alt = {id: "alt", name: "Connector", prefix: "J", footprint: smdPads, footprints: [smdPads, {...tht.footprint, name: "holes"}]};
+const library = [cap, tht, alt], defs = new Map(library.map(d => [d.id, d]));
 const X = k => 8 + k * 13;
 let uid = 0;
 const fresh = p => p + "-x" + (++uid);
@@ -69,14 +72,9 @@ function editor(project) {
 }
 function client(ed, docOf, efficient = false) {
   const e = I.engine();
-  let since;
   return {
     pass(o = {}) {
-      const doc = docOf(), ch = U.changed(doc, since);
-      const hint = since != null ? {from: since, to: ch.seq, ids: ch.ids, items: ch.items} : {from: null, to: ch.seq, ids: null, items: null};
-      const r = drain(e.update(ed.project, doc, defs, hint, {prefs: false, outer: U.outer(), skipHeavy: efficient && !o.heavy}));
-      since = ch.seq;
-      return r;
+      return drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, skipHeavy: efficient && !o.heavy}));
     }, engine: e};
 }
 const full = (ed, doc) => I.analyze(ed.project, doc, defs, {}).insights;
@@ -170,6 +168,31 @@ test("a plated hole and a stitching capacitor count while they are in reach and 
   res = s.c.pass();
   assert.equal(asked(res), 2, "moving a resistor concerns its own two nets only");
   same("resistor moved", res, s.ed, doc);
+});
+
+test("a part's plated holes are those of the footprint it is placed with", () => {
+  const s = session(), doc = s.doc;
+  const j2 = {id: "j2", kind: "part", def: "alt", footprintName: "holes", ref: "J2", value: "J2", x: X(1) + 1.5, y: 20, angle: 0, pinNets: {"1": "GND", "2": "AUX"}};
+  s.ed.edit(() => { doc.items.push(j2); });
+  let res = s.c.pass();
+  assert.equal(about(res, "CLK1", /stitching via/).length, 0, "the connector's GND hole stitches CLK1");
+  same("connector placed", res, s.ed, doc);
+  s.ed.edit(() => { j2.y += 8; }, s.touched([j2]));
+  res = s.c.pass();
+  assert.equal(res.mode, "incremental");
+  assert.equal(about(res, "CLK1", /stitching via/).length, 1, "the connector moved away");
+  same("connector moved", res, s.ed, doc);
+  s.ed.edit(() => { j2.y -= 8; }, s.touched([j2]));
+  same("connector moved back", s.c.pass(), s.ed, doc);
+  // Placed with its surface pads it stitches nothing, and moving it concerns its own nets only.
+  s.ed.edit(() => { delete j2.footprintName; }, s.touched([j2]));
+  res = s.c.pass();
+  assert.equal(about(res, "CLK1", /stitching via/).length, 1, "surface pads stitch nothing");
+  same("surface pads", res, s.ed, doc);
+  s.ed.edit(() => { j2.y += .5; }, s.touched([j2]));
+  res = s.c.pass();
+  assert.equal(asked(res), 2, "moving it concerns its own two nets only");
+  same("surface pads moved", res, s.ed, doc);
 });
 
 // ---------------------------------------------------------------- copper

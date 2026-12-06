@@ -91,6 +91,8 @@ MODULES = {
     "pcb-appearance": _app("packages/pcb-editing/pcb-appearance"),
     "geometry": _app("shared/geometry-graphics/geometry"),
     "land-contours": _app("kernel/geometry/land-contours", "pcb-appearance", "geometry-curves"),
+    # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
+    "edit-summary": _app("kernel/transactions/edit-summary"),
     "geometry-material": _app("kernel/geometry/geometry-material", "geometry-curves", "polygon-pour", "stackup", "viastack", "spatial"),
     "resolved-geometry": _app("kernel/geometry/resolved-geometry", "geometry-material", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
     "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves"),
@@ -282,7 +284,7 @@ MODULES = {
     "creepage": _app("packages/drc/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
     "drc": _app("packages/drc/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
-    "drc-fixes": _app("packages/drc/drc-fixes", "rules"),
+    "drc-fixes": _app("packages/drc/drc-fixes", "rules", "edit-summary"),
     "waivers": _app("kernel/records/waivers", "model", optional=True),
     "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", optional=True),
     "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
@@ -298,7 +300,7 @@ MODULES = {
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
     "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-presets-jlcpcb", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
     # Design Insights (list_insights): the engine and its board and schematic checks; si/return-path/ipc2152 when present.
-    "insights-core": _app("packages/insights/insights", "geometry", "model", "land-contours", optional=True),
+    "insights-core": _app("packages/insights/insights", "geometry", "model", "land-contours", "edit-summary", optional=True),
     "insights": _app("packages/insights/insights-sch", "insights-core", "insights-pcb", "sch-objects", "erc", optional=True),
     # Net intent index (suggestions, conventions, completion) and the insights that read it (docs/design/net-intent.md P1/P2),
     # registered after the schematic checks, as the editor loads them.

@@ -188,8 +188,8 @@ test("an index kept from edit to edit lists the objects under each key as one re
       same(state, doc, "large list, step " + k);
       assert.ok(state.kept, "large list, step " + k + ": kept");
     }
-    // (An object replaced under its id is two objects under one id to the summary: it cannot say, and the list is read.)
-    assert.equal(E.stats().indexes, counted + 20, "3,000 objects were read again only for the 20 replaced objects");
+    // An object replaced under its id is followed like any other change: the list is never read again.
+    assert.equal(E.stats().indexes, counted, "3,000 objects were not read again");
     // Two objects under one id: the journal cannot tell them apart, so the list is read, and read again.
     doc.items.push({...doc.items[5], x: 99}); record();
     const twins = X.read(doc, env);

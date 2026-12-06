@@ -856,7 +856,17 @@ globalThis.WaffleRules = (() => {
     //   the object's own fields, kind, layer and pin    nothing: they change only when it does
     // A rule whose scope has a leaf that fits none of these is forced: it cannot be followed.
     // Each rule also gives, per side, a cover: a tree that names the objects the side may hold.
+    // The same reading for the same types, while these compiled rules stand (a scope about nets reads
+    // the nets on the board, so its reading is made each time).
+    const membersRead=new Map();
     function members(types){
+      const key=[...types].join(","),held=membersRead.get(key);
+      if(held)return held;
+      const m=membersOf(types);
+      if(!m.netNames)membersRead.set(key,m);
+      return m;
+    }
+    function membersOf(types){
       const rows=[],seen=new Set();
       const add=t=>{if(seen.has(t))return;seen.add(t);for(const r of byType[t]||[])rows.push(r);};
       for(const t of types)add(t);
@@ -1060,7 +1070,7 @@ globalThis.WaffleRules = (() => {
   // a net's length (recheckBoardItems lists what the scopes read). A rule set the caller passes is compiled
   // each time, and so are the stored ones while the journal cannot be read or a drag is moving objects it
   // has not recorded.
-  const compiledAt=new WeakMap();
+  const compiledAt=new WeakMap(),FROZEN_READS=/^(geometry|item|reference|measurement|definition|derived):/;
   const signalsOf=(board,project)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project)||null;}catch{return null;}};
   const classesOf=(board,project)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project)||null;}catch{return null;}};
   const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
@@ -1068,6 +1078,15 @@ globalThis.WaffleRules = (() => {
     if(!S?.outside||S.outside.any)return false;
     const R=old.compiled,read=R.recheckBoardItems;
     if(read.length&&S.objects.size)return false;
+    // A scope that reads geometry, another object or a measurement took them as they stood when compiled.
+    if(S.objects.size&&[...(R.dependencies||[])].some(k=>FROZEN_READS.test(k)))return false;
+    // A part that came, went, or changed its designator, definition or pins rebinds what names it
+    // (component classes, signals, a designator two parts shared).
+    for(const x of S.objects.values()){
+      const was=x.was?.kind==="part"?x.was.item:null,now=x.now?.kind==="part"?x.now.item:null;
+      if(!was&&!now)continue;
+      if(!was||!now||was.ref!==now.ref||was.def!==now.def||JSON.stringify(was.pinNets||null)!==JSON.stringify(now.pinNets||null))return false;
+    }
     if(signalsOf(board,project)!==(R.signals||null))return false;
     if(read.usesParts){
       if(classesOf(board,project)!==old.classes)return false;
@@ -1088,14 +1107,16 @@ globalThis.WaffleRules = (() => {
     try{at=E.cursor(board,{project:options.project});}catch{at=null;}
     if(!at?.stamp)return fresh();
     const old=compiledAt.get(board);
-    if(old&&old.defs===options.defs&&old.project===options.project){
+    // (A compile made with the query compiler is not one made without it.)
+    const query=!!globalThis.WaffleDesignQuery;
+    if(old&&old.defs===options.defs&&old.project===options.project&&old.query===query){
       if(old.seq===at.seq&&old.stamp===at.stamp.text)return old.compiled;
       let S=null;
       try{S=E.of(board,old.cursor,{project:options.project});}catch{S=null;}
       if(compileStands(old,S,board,options.project)){old.seq=at.seq;old.stamp=at.stamp.text;old.cursor=S.cursor;return old.compiled;}
     }
     const compiled=fresh();
-    compiledAt.set(board,{seq:at.seq,stamp:at.stamp.text,cursor:at,defs:options.defs,project:options.project,compiled,
+    compiledAt.set(board,{seq:at.seq,stamp:at.stamp.text,cursor:at,defs:options.defs,project:options.project,query,compiled,
       classes:compiled.recheckBoardItems.usesParts?classesOf(board,options.project):null});
     return compiled;
   }

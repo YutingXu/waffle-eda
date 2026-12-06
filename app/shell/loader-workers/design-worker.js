@@ -201,6 +201,8 @@
   function loadCompiler() {
     load("packages/query/design-query-worker-modules.js");
     load(...G.WaffleDesignQueryWorkerModules.map(([,file])=>file.replace(/^(?:\.\.\/)+/,"")));
+    // What a delta changed, for the readers of this mirror's journal (the query index, signals).
+    load("kernel/transactions/edit-summary.js");
   }
   function loadRules() {
     loadModel();loadCompiler();
@@ -257,7 +259,7 @@
       else if (operation==="schematic-insights") {
         load("shell/prefs-theme-i18n/i18n-core.js","shared/geometry-graphics/geometry.js","packages/pcb-editing/pcb-appearance.js","kernel/geometry/land-contours.js","kernel/model/signals.js",
           "packages/insights/net-intent.js","packages/insights/net-intent-index.js","packages/erc/erc.js","packages/library/placeholder-parts.js",
-          "packages/insights/insights.js","packages/insights/insights-sch.js","packages/insights/insights-intent.js");
+          "kernel/transactions/edit-summary.js","packages/insights/insights.js","packages/insights/insights-sch.js","packages/insights/insights-intent.js");
       }
       else if (operation==="schematic-live") {
         load("packages/schematic-authoring/schematic-wire.js");

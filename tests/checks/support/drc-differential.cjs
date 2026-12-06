@@ -2,7 +2,9 @@
 // Differential: a persistent DRC worker mirror (journal deltas, incremental rules) against a fresh
 // worker's full check after each edit. Run by drc-worker-mirror.cjs; by hand:
 //   node tests/checks/support/drc-differential.cjs [repo] [seed] [steps]
-// Env: BOARD=bench (dense board), SCOPED=1 (component-scoped rules), EXTRA=1 (schematic, in-place rule,
+// Env: BOARD=bench (dense board), SCOPED=1 (component-scoped rules), SCOPES=1 (with BOARD=bench: rules scoped by a net
+// name, a net class, a room and a distance from a part, and edits that move those scopes' answers: the part moved or renamed,
+// parts renamed in and out of a designator scope, a net put in or out of a class, the room reshaped), EXTRA=1 (schematic, in-place rule,
 // outline and undone-delete edits, and checks superseded by the next edit), UNDODEL=1 / SCH=1 (scripted
 // list-order and other-document edits), STRICT=1 (a scripted step must not reset the mirror),
 // ORDER=1 (pour findings in the same order), NOPC=1 (leave out Polygon Connect), STACK=1, DBG=1, WHY=1,
@@ -19,7 +21,8 @@ new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))
 for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "undo-store.js", "live-pour-client.js", "diagnostics.js"])
   require(appFileFrom(app, file));
 require(resolve(app, "drc-worker-source.js"));
-{const before = WaffleDRCWorkerSource; WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("pours:copper?.violations,", "pours:copper?.violations,pourMode:copper?.mode,"); if (before === WaffleDRCWorkerSource) throw Error("patch failed");
+// The reply also says how the pour check ran, and whether the fix extras kept their indexes ("kept") or built them anew.
+{const before = WaffleDRCWorkerSource; WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("pours:copper?.violations,", "pours:copper?.violations,pourMode:copper?.mode,extrasMode:state.extrasSeen === extras.state() ? 'kept' : (state.extrasSeen = extras.state(), 'built'),"); if (before === WaffleDRCWorkerSource) throw Error("patch failed");
  if (process.env.WHY) WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("const copper = same ? P().copperChange?.(st.pours, all) : null;", "const copper = same ? P().copperChange?.(st.pours, all) : null; if (!same && st && !st.cold) console.log('POURFULL', JSON.stringify({doc:st.doc===doc,key:o.key!=null&&st.key===o.key,rules:st.rulesSig===rulesSig,poly:st.polySig===polySig,reach:st.reach===reach,planes:st.planes===planeIds.size>0,ids:ids instanceof Set,local:local(C)})); if (same && !copper) console.log('NOCHANGE');");}
 if (process.env.STACK) WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("error:String(error?.message || error)", "error:String(error?.stack || error)");
 const sent = [];
@@ -68,21 +71,42 @@ for (let i = 0; i < 6; i++) doc.items.push(newVia());
 doc.items.push(P.make(rect(1, 1, 39, 29), {id: "top", net: "GND", layer: "Top"}));
 doc.items.push(P.make(rect(3, 2, 20, 24), {id: "second", net: "SIG", layer: "Top", pourIndex: 1}));
 doc.items.push(P.make(rect(1, 1, 39, 29), {id: "bottom", net: "GND", layer: "Bottom"}));
+// SCOPES: the part a distance scope is measured from, and a room.
+const ANCHOR = doc.items.find(i => i.kind === "part" && i.ref && i.id !== "nt");
+if (process.env.SCOPES) {
+  if (!ANCHOR) throw Error("SCOPES needs BOARD=bench (a board with parts)");
+  doc.rooms = [{id: "room-east", name: "East", points: rect(20, 0, 40, 30), layer: "Top"}];
+}
 const MODE = process.env.MODE || "";
 WaffleSignals.attach(p);
 const PR = WaffleProjectRules;
 const editRules = fn => {const b = structuredClone(PR.book(p)); fn(b); p.rules = b;};
+// A Matched Lengths rule made from a Clearance rule. With SCOPES the rules are also stored through
+// WaffleRules.store, which accepts only a rule's own settings.
+const matched = base => process.env.SCOPES ? {comment: "", enabled: true, scope: structuredClone(base.scope), withinPair: false, pairTolerance: .1} : structuredClone(base);
 editRules(b => {b.list.find(r => r.type === "clearance").gap = .3;
   if (process.env.SCOPED) {
     const Q = WaffleDesignQueryRecord, base = b.list.find(r => r.type === "clearance");
     const ref = (doc.items.find(i => i.kind === "part" && i.ref) || {}).ref || "R1";
     b.list.push({...structuredClone(base), id: "cl-comp", name: "CompClearance", priority: 0, scope: Q.selector("component", ref), scope2: Q.selector("all"), gap: .45});
     b.list.push({...structuredClone(base), id: "cl-class", name: "ClassClearance", priority: 0, scope: Q.selector("componentclass", "All Components"), scope2: Q.selector("all"), gap: .35});
-    b.list.push({...structuredClone(base), id: "ml-class", name: "MLClass", type: "matchedLengths", priority: 0, scope: Q.selector("componentclass", "All Components"), tolerance: .5});
+    b.list.push({...matched(base), id: "ml-class", name: "MLClass", type: "matchedLengths", priority: 0, scope: Q.selector("componentclass", "All Components"), tolerance: .5});
     for (const r of b.list) if (r.priority === 0) r.priority = 1; base.priority = Math.max(...b.list.map(r => r.priority || 1)) + 1;
+  }
+  if (process.env.SCOPES) {
+    const base = b.list.find(r => r.type === "clearance" && !r.id.startsWith("cl-")), rec = source => ({languageVersion: 1, source});
+    const all = rec("object"), scoped = (id, source, gap) => ({...structuredClone(base), id, name: id, priority: 1, scope: rec(source), scope2: all, gap});
+    b.list.push(scoped("cl-net", 'object where net.name = "A"', .36), scoped("cl-room", 'object in room "East"', .33),
+      scoped("cl-near", "object near origin of " + ANCHOR.ref + " within 3 mm", .42), scoped("cl-named", 'pad where component.designator = "RNAMED"', .38),
+      scoped("cl-power", 'object in class "Power"', .37));
+    base.priority = Math.max(...b.list.map(r => r.priority || 1)) + 1;
   }
 });
 const current = () => R.stored(doc, p) || R.defaults();
+// SCOPES: a net class, kept in the project's signal model.
+const powerNets = () => (R.netClasses(doc, p).Power || []).slice();
+const setPower = nets => R.store(doc, p, {...current(), netClasses: {...R.netClasses(doc, p), Power: nets}, diffPairs: R.diffPairs(doc, p)});
+if (process.env.SCOPES) setPower(["B"]);
 const pourRules = () => R.migrate(R.defaults());
 P.apply(doc, defs, {project: p, reuse: false});
 const H = [], F = [];
@@ -144,6 +168,7 @@ function compare(label, inc, full) {
       const m = await run(persistent, "batch");
       assert.ok(m.seeded && !m.partial, "a Manual DRC seeds the engine and carries every finding");
     };
+    const extras = globalThis.extrasModes = {};
     const checked = async label => {
       sent.length = 0;
       const r = await run(persistent), wire = sent.includes("reset") ? "snapshot" : "delta";
@@ -153,6 +178,7 @@ function compare(label, inc, full) {
       compare(label, r, full);
       console.log(label, r.mode, wire, "pour:" + (r.pourMode || "-"));
       if (process.env.STRICT && wire !== "delta") throw Error(label + ": the mirror was reset");
+      if (wire === "delta") extras[r.extrasMode] = (extras[r.extrasMode] || 0) + 1;
       await manual();
       return r;
     };
@@ -187,7 +213,14 @@ function compare(label, inc, full) {
       const it = items[Math.floor(rnd() * items.length)];
       let what;
       const extra = process.env.EXTRA ? rnd() : 1, sch = p.documents.find(d => d.kind !== "pcb");
-      if (extra < .04 && sch) {what = "schematic"; edit(() => sch.items.push({id: "note" + uid++, kind: "label", x: rnd() * 10, y: rnd() * 10, text: "n"}));}
+      const scopes = process.env.SCOPES ? rnd() : 1, parts = scopes < 1 ? doc.items.filter(i => i.kind === "part" && i !== ANCHOR && i.id !== "nt") : [];
+      // Edits that move a scope's answer for objects no edit names.
+      if (scopes < .10 && doc.items.includes(ANCHOR)) {what = "anchor move"; edit(() => {ANCHOR.x = 3 + rnd() * 30; ANCHOR.y = 3 + rnd() * 22;});}
+      else if (scopes < .15 && doc.items.includes(ANCHOR)) {what = "anchor rename"; const name = ANCHOR.ref; edit(() => {ANCHOR.ref = ANCHOR.ref.endsWith("_") ? ANCHOR.ref.slice(0, -1) : ANCHOR.ref + "_";}); void name;}
+      else if (scopes < .22 && parts.length) {what = "designator"; const part = parts[Math.floor(rnd() * parts.length)]; edit(() => {if (part.ref === "RNAMED") part.ref = "R" + part.id; else if (!doc.items.some(i => i.ref === "RNAMED")) part.ref = "RNAMED";});}
+      else if (scopes < .32) {what = "class member"; const net = NETS[1 + Math.floor(rnd() * 4)]; edit(() => {const now = powerNets(); setPower(now.includes(net) ? now.filter(n => n !== net) : [...now, net]);});}
+      else if (scopes < .37) {what = "room"; edit(() => {const x = rnd() * 20; doc.rooms = [{...doc.rooms[0], points: rect(x, 0, x + 20, 30)}];});}
+      else if (extra < .04 && sch) {what = "schematic"; edit(() => sch.items.push({id: "note" + uid++, kind: "label", x: rnd() * 10, y: rnd() * 10, text: "n"}));}
       else if (extra < .08) {what = "rule in place"; edit(() => {PR.book(p).list.find(r => r.type === "clearance").gap = [.2, .3, .5][Math.floor(rnd() * 3)];});}
       else if (extra < .10) {what = "outline"; edit(() => {doc.outline = rect(0, 0, 40 - rnd(), 30);});}
       else if (extra < .18) {
@@ -214,7 +247,7 @@ function compare(label, inc, full) {
       else if (q < .70) {what = "reorder pours"; edit(() => {const a = (doc.pcbDrawing?.pours || []).slice(); if (!a.length) return; for (let i = a.length - 1; i > 0; i--) {const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]];} doc.pcbDrawing.pours = a;});}
       else if (q < .74) {what = "drop region"; edit(() => {const a = (doc.pcbDrawing?.pours || []).slice(); if (!a.length) return; a.splice(Math.floor(rnd() * a.length), 1); doc.pcbDrawing.pours = a;});}
       else if (q < .80) {what = "rule gap"; edit(() => editRules(r => {r.list.find(x => x.type === "clearance").gap = [.2, .3, .5, .8][Math.floor(rnd() * 4)];}));}
-      else if (q < .84) {what = "matched rule"; edit(() => editRules(r => {const i = r.list.findIndex(x => x.id === "ml"); if (i >= 0) r.list.splice(i, 1); else r.list.push({...structuredClone(r.list.find(x => x.type === "clearance")), id: "ml", name: "ML", type: "matchedLengths", enabled: true, priority: 1, tolerance: .5});}));}
+      else if (q < .84) {what = "matched rule"; edit(() => editRules(r => {const i = r.list.findIndex(x => x.id === "ml"); if (i >= 0) r.list.splice(i, 1); else r.list.push({...matched(r.list.find(x => x.type === "clearance")), id: "ml", name: "ML", type: "matchedLengths", enabled: true, priority: 1, tolerance: .5});}));}
       else if (q < .88) {what = "polygon clearance"; edit(() => {const poly = doc.items.find(i => i.id === "second"); poly.clearance = [.1, .2, .4][Math.floor(rnd() * 3)];});}
       else if (q < .93 && H.length) {what = "undo"; assert.ok(U.jump(H, F, U.mark(p), -1));}
       else if (F.length) {what = "redo"; assert.ok(U.jump(H, F, U.mark(p), 1));}
@@ -224,6 +257,7 @@ function compare(label, inc, full) {
       const inc = await run(persistent);
       const wire = sent.includes("reset") ? "snapshot" : "delta";
       const pm = "pour:" + (inc.pourMode || "-") + "/" + wire;
+      if (wire === "delta" && inc.mode === "incremental") extras[inc.extrasMode] = (extras[inc.extrasMode] || 0) + 1;
       modes[what.split(" ")[0] + ":" + inc.mode + ":" + pm] = (modes[what.split(" ")[0] + ":" + inc.mode + ":" + pm] || 0) + 1;
       const fresh = WaffleLivePourClient.create(port);
       let full;
@@ -231,8 +265,11 @@ function compare(label, inc, full) {
       compare("step " + n + " (" + what + ", mode " + inc.mode + ")\n  history: " + log.slice(-6).join(", "), inc, full);
       await manual();
     }
+    // An edit of the board's objects reaches the fix extras as the rows the mirror replaced: they keep their indexes.
+    // (A Manual DRC between two checks leaves the extras behind the mirror, and they start over.)
+    if (!editor && !process.env.UNDODEL && !process.env.SCH) assert.ok(extras.kept > 0 && extras.kept >= (extras.built || 0), "the fix extras kept their indexes across object edits: " + JSON.stringify(extras));
     if (editor) assert.ok(editor.partial > 0 && editor.kept > 0, "online replies left out the findings the editor held: " + JSON.stringify({partial: editor.partial, kept: editor.kept}));
-    console.log("ok seed " + SEED + " " + JSON.stringify(Object.entries(modes).sort(), null, 0) + " pours=" + (doc.pcbDrawing.pours || []).length +
+    console.log("ok seed " + SEED + " " + JSON.stringify(Object.entries(modes).sort(), null, 0) + " extras=" + JSON.stringify(extras) + " pours=" + (doc.pcbDrawing.pours || []).length +
       (editor ? " partial replies=" + editor.partial + " kept findings=" + editor.kept : ""));
   } catch (e) {
     console.log("FAIL seed " + SEED + ": " + e.message + "\n  history: " + (globalThis.historyLog || []).slice(-8).join(", ") + "\n" + e.stack);

@@ -95,18 +95,17 @@ const previous=project;
 edit(()=>{project=A.clone(project);project.documents.find(d=>d.id===s.id).items.find(i=>i.id===label.id).text="REPLACED";});
 check("replacement with reused ids");assert.equal(A.sheetEntry(project,previous.documents[0],defs),null);
 go(-1);check("undo replacement");go(1);check("redo replacement");
-const engine=I.engine(), current=sheet(ids[2]), checkOpts={prefs:false,checks:["singlePin","netTypo"],outer:U.outer(),sheetChanged:()=>false};
-const first=U.recordedChanges(current), initial=engine.update(project,current,defs,{from:null,to:first.seq,ids:null},checkOpts);
+const engine=I.engine(), current=sheet(ids[2]), checkOpts={prefs:false,checks:["singlePin","netTypo"],sheetChanged:()=>false}, journal={store:U,settle:false};
+const first=U.recordedChanges(current), initial=engine.update(project,current,defs,journal,checkOpts);
 while (!initial.next().done) {}
 const old=engine.state(current.id), onSheet=current.items.find(i=>i.kind==="netlabel");
 edit(()=>{onSheet.text="INTERRUPTED";},{doc:current,items:[onSheet]});
-const delta=U.recordedChanges(current,first.seq), hint={...delta,from:first.seq,to:delta.seq};
-const interrupted=engine.update(project,current,defs,hint,checkOpts);
+const interrupted=engine.update(project,current,defs,journal,checkOpts);
 let chunk;
 do {chunk=interrupted.next();} while(!chunk.done&&chunk.value.phase!=="check");
 assert.ok(!chunk.done);interrupted.return();
 assert.equal(engine.state(current.id),old);assert.equal(old.at,first.seq);
-const done=engine.update(project,current,defs,hint,checkOpts);while(!done.next().done) {}
+const done=engine.update(project,current,defs,journal,checkOpts);while(!done.next().done) {}
 const freshProject=A.clone(project);
 const fresh=I.analyze(freshProject,freshProject.documents.find(d=>d.id===current.id),definitions(freshProject),checkOpts).insights;
 assert.deepEqual(engine.list(current.id).map(i=>i.key),fresh.map(i=>i.key));
