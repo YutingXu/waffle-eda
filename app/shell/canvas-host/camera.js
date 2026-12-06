@@ -414,14 +414,22 @@ globalThis.WaffleCamera = (() => {
     const sel = new Set(H.selection?.() || []);
     return sel.size ? d.items.filter(i => sel.has(i.id)) : [];
   }
+  // The place of the last edit is worked out when it is asked for: the objects it was made on, as they were
+  // left by it (every later edit notes itself), else where the pointer was.
   function noteEdit() {
     const H = host(); if (!H?.doc) return;
-    const d = H.doc(), C = globalThis.WaffleNavCommon;
-    let box = null;
-    if (C?.itemBox) for (const i of selectedOf(H, d)) { const b = C.itemBox(d, H.defs(), i); if (b) box = box ? C.union(box, b) : b; }
-    const p = H.pointer?.();
-    if (!box && p) box = [p[0], p[1], p[0], p[1]];
-    if (box) lastEdit = {doc: d.id, box, time: Date.now()};
+    const d = H.doc(), items = selectedOf(H, d), at = H.pointer?.(), p = at && [at[0], at[1]], defs = H.defs();
+    if (!items.length && !p) return;
+    let box;
+    const edit = {doc: d.id, time: Date.now(), get box() {
+      if (box !== undefined) return box;
+      const C = globalThis.WaffleNavCommon;
+      box = null;
+      if (C?.itemBox) for (const i of items) { const b = C.itemBox(d, defs, i); if (b) box = box ? C.union(box, b) : b; }
+      if (!box && p) box = [p[0], p[1], p[0], p[1]];
+      return box;
+    }};
+    lastEdit = edit;
   }
   function alertTarget() {
     const H = host(), list = globalThis.WaffleMessages?.messages?.() || [];
@@ -431,7 +439,7 @@ globalThis.WaffleCamera = (() => {
       const t = m.time?.getTime?.() || 0;
       if (!best || t >= best.time) best = {message: m, time: t};
     }
-    if (lastEdit && (!best || lastEdit.time > best.time)) return {kind: "edit", doc: lastEdit.doc, box: lastEdit.box};
+    if (lastEdit?.box && (!best || lastEdit.time > best.time)) return {kind: "edit", doc: lastEdit.doc, box: lastEdit.box};
     if (!best) return null;
     const m = best.message, project = H?.project?.();
     const owner = m.documentId || project?.documents?.find(d => d.items?.some?.(i => i.id === m.objectId))?.id || H?.currentId?.();
