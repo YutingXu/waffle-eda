@@ -77,6 +77,8 @@ function run(size, steps, seed, label) {
     if (told !== "jump") U.checkpoint(history, future, before, name);
     if (Array.isArray(told) && r() < .6) U.record(project, {doc, items: told}); else U.record(project);
     WaffleCanvas.edited(false);   // as the editor says after every edit
+    // Now and then the spatial index is made again from the list as it is (as when a view first asks a region).
+    if (k % 7 === 3) kept.sync(doc, defs).index = null;
     const now = check(name + " (step " + k + ")");
     // The same list object, changed in place: the objects came at its end or went, and nothing else was read.
     if (now === list && /comes at the end|comes back|^one goes/.test(name)) tail++;

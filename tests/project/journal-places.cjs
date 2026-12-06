@@ -34,6 +34,7 @@ function run(size, steps, seed, label) {
     ["one goes", () => { if (board.items.length < 8) return undefined; const i = pick(board.items); board.items.splice(board.items.indexOf(i), 1); spare.push(i); return [i]; }],
     ["one comes back inside", () => { const i = spare.pop(); if (!i || board.items.some(x => x.id === i.id)) return undefined; board.items.splice(at(), 0, i); return [i]; }],
     ["one moves in the list", () => { const i = pick(board.items); board.items.splice(board.items.indexOf(i), 1); board.items.splice(at(), 0, i); return [i]; }],
+    ["a part moves to the end of the list", () => { const p = board.items.find(i => i.kind === "part"); if (!p) return undefined; board.items.splice(board.items.indexOf(p), 1); board.items.push(p); return [p]; }],
     ["two change places", () => { const k = Math.floor(r() * (board.items.length - 1)), a = board.items[k], b = board.items[k + 1]; board.items[k] = b; board.items[k + 1] = a; return [a, b]; }],
     ["one is put in place of another under its id", () => { const k = Math.floor(r() * board.items.length), was = board.items[k], now = {...was, x: 7, name: r() < .3 ? "Feed" : was.name}; board.items[k] = now; return [was, now]; }],
     ["a part's designator", () => { const p = board.items.find(i => i.kind === "part"); if (!p) return undefined; p.ref = "R" + Math.floor(r() * 9); return [p]; }],
