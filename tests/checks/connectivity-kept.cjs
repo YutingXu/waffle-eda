@@ -160,6 +160,25 @@ function firstPass(size, seed) {
   console.log("ok - first pass of " + d.items.length + " objects cut short " + cuts + " times: the last tested " + s.value.stats.candidates + " pairs in " + last + " slices, one from nothing " + fresh.stats.candidates + " in " + whole);
   U.reset();
 }
+// Two vias under one id on a track of another net: the short names the least by key, then by label and
+// place (they compare equal by key). A move that keeps their contacts can change which is least, so
+// an island with two entities of one key is found again rather than keeping the entity in its place.
+function sameKeys() {
+  const d = A.sheet("pcb", "Same keys"), defs = new Map(), project = {documents: [d], library: []};
+  const via = x => ({id: "twin", kind: "via", x, y: 0, net: "A", diameter: .6, drill: .3, layer: "Multi"});
+  const a = via(1), b = via(2);
+  d.items.push({id: "t", kind: "track", layer: "Top", width: .3, net: "B", points: [[0, 0], [5, 0]]}, a, b);
+  U.reset(); U.mark(project);
+  const check = label => { const w = L.stages(d, defs, U); let s = w.next(); while (!s.done) s = w.next(); const copy = A.clone(d); copy.id += "-copy"; assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, new Map())), label); return s.value; };
+  assert.deepEqual(check("first").shorts[0].to, [1, 0]);
+  a.x = 3; U.record(project, {doc: d, items: [a]});
+  assert.deepEqual(check("the least of the two moves past the other").shorts[0].to, [2, 0]);
+  b.x = 4; U.record(project, {doc: d, items: [b]});
+  assert.deepEqual(check("and the other past it").shorts[0].to, [3, 0]);
+  U.reset();
+  console.log("ok - two entities of one key on a shorted island");
+}
+sameKeys();
 firstPass(64, 5);
 firstPass(120, 6);
 run(12, quick ? 250 : 900, 11, "small board");

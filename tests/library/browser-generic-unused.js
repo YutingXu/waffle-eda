@@ -21,8 +21,9 @@ module.exports = async function genericUnused(browser) {
     for (let k = 0; k < 64; k++) { const [family, pkg, value] = kinds[k % kinds.length]; GP.place(p, s, [(k % 8) * 12, 40 + Math.floor(k / 8) * 10], {family, package: pkg, value}); }
     // (more than 512 objects on the sheet: the journal keeps the places of a long list otherwise than of a short one)
     for (let k = 0; k < 560; k++) s.items.push({id: "fill" + k, kind: "part", ref: "RF" + k, def: "std-r", value: "1k", x: 300 + (k % 20) * 12, y: Math.floor(k / 20) * 10, angle: 0, pinNets: {}});
-    // A generic definition edited by hand, with one part: it stays when the part goes.
+    // A generic definition edited by hand, with two parts: it stays when they go.
     const own = GP.place(p, s, [-30, 40], {family: "capacitor", package: "0402", value: "10p"}).def;
+    GP.place(p, s, [-30, 50], {family: "capacitor", package: "0402", value: "22p"});
     own.footprint.pads[0].w += .1;
     h.selectDocument("sheet"); h.setTool("select"); h.redraw();
   }});
@@ -37,12 +38,13 @@ module.exports = async function genericUnused(browser) {
       const differ = (a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return " (differs at " + i + ": …" + a.slice(Math.max(0, i - 80), i + 80) + "… / …" + b.slice(Math.max(0, i - 80), i + 80) + "…)"; };
       const parts = () => s().items.filter(i => i.kind === "part");
       const generic = () => parts().filter(i => GD.isGeneric(p.library.find(d => d.id === i.def)));
-      const opened = p.library.find(d => d.generic?.family === "fuse").id;
+      const opened = p.library.find(d => d.generic?.family === "fuse").id, own = p.library.find(d => GD.customised(d));
       // The library's generic definitions: those some part uses, those edited by hand, and the one the project was opened with.
       function check(label) {
         const used = new Set(p.documents.flatMap(d => d.items.filter(i => i.kind === "part").map(i => i.def)));
         const want = p.library.filter(d => GD.isGeneric(d) && (used.has(d.id) || GD.customised(d) || d.id === opened)).map(d => d.id);
         const have = p.library.filter(d => GD.isGeneric(d)).map(d => d.id);
+        if (!p.library.includes(own) || !have.includes(opened)) throw Error(label + ": the definition edited by hand, and the one the project was opened with, stay (" + p.library.includes(own) + " " + have.includes(opened) + " " + GD.customised(own) + ")");
         if (have.join() !== want.join()) throw Error(label + ": the library holds " + have.filter(id => !want.includes(id)).join(", ") + " that no part uses");
         for (const i of p.documents.flatMap(d => d.items)) if (i.kind === "part" && !p.library.some(d => d.id === i.def)) throw Error(label + ": part " + i.ref + " lost its definition " + i.def);
       }
@@ -59,11 +61,13 @@ module.exports = async function genericUnused(browser) {
         ["change a package", () => { const i = pick(generic()); if (!i) return false; const def = p.library.find(d => d.id === i.def), pkgs = {resistor: ["0402", "0603", "0805", "1206"], capacitor: ["0402", "0603", "0805", "1206"], inductor: ["0805", "1210"]}[def.generic.family];
           if (!pkgs) return false; const touch = GP.touching(p, i); let report;
           h.edit(() => { report = GP.edit(p, i, {package: pick(pkgs), force: true}); }, "Package", () => touch(false, report?.library || true)); }],
-        ["put a part on another definition", () => { const i = pick(generic()), to = pick(p.library.filter(d => GD.isGeneric(d) && d.id !== i?.def)); if (!i || !to) return false;
+        ["put a part on another definition", () => { const i = pick(generic()), to = pick(p.library.filter(d => GD.isGeneric(d) && d.id !== i?.def && d.id !== opened)); if (!i || !to) return false;
           h.edit(() => { i.def = to.id; }, "Swap", [{doc: s(), items: [i]}]); }],
-        ["replace a part under its id", () => { const i = pick(generic()), to = pick(p.library.filter(d => GD.isGeneric(d))); if (!i || !to) return false; const now = {...JSON.parse(JSON.stringify(i)), def: to.id};
+        ["replace a part under its id", () => { const i = pick(generic()), to = pick(p.library.filter(d => GD.isGeneric(d) && d.id !== opened)); if (!i || !to) return false; const now = {...JSON.parse(JSON.stringify(i)), def: to.id};
           h.edit(() => { const l = s().items; l[l.indexOf(i)] = now; }, "Replace", [{doc: s(), items: [i, now]}]); }],
         // (not past the steps the project was opened with)
+        // (an edit that does not say what it changed: the definitions that had parts before it are read)
+        ["delete a part, nothing declared", () => { const i = pick(generic()); if (!i) return false; h.edit(() => { const l = s().items; l.splice(l.indexOf(i), 1); }, "Delete"); }],
         ["undo", () => { if (h.undoSteps().history.length <= opening) return false; h.act("undo"); }],
         ["redo", () => { if (!h.undoSteps().future?.length) return false; h.act("redo"); }]];
       check("as opened");
@@ -71,10 +75,12 @@ module.exports = async function genericUnused(browser) {
       const log = [], counts = {};
       let removed = 0, steps = 0;
       for (let n = 0; n < 220; n++) {
-        const [label, run] = pick(ops), before = bytes(), defsBefore = p.library.filter(d => GD.isGeneric(d)).length, depth = h.undoSteps().history.length;
+        const [label, run] = pick(ops), before = bytes(), defsBefore = p.library.filter(d => GD.isGeneric(d)).length, depth = h.undoSteps().history.length, read = U.stats();
         if (run() === false) continue;
         steps++; counts[label] = (counts[label] || 0) + 1; log.push(label);
-        const after = bytes();
+        const after = bytes(), now = U.stats();
+        // A declared edit, with the definitions it removed, is recorded without reading the whole library.
+        if (!/undo|redo|nothing declared|package/.test(label) && now.library !== read.library) throw Error(label + " (step " + n + "): the journal compared the whole library");
         check(label + " (step " + n + ")");
         if (label === "undo" || label === "redo") continue;
         if (after === before) continue;
@@ -88,11 +94,14 @@ module.exports = async function genericUnused(browser) {
           check(label + " redone");
         }
       }
+      // The parts of the definition edited by hand that are left go (the Delete command): it stays.
+      const mine = s().items.filter(i => i.def === own.id);
+      if (mine.length) { h.select(mine.map(i => i.id)); h.act("delete"); bytes(); check("the parts of a definition edited by hand deleted"); }
       return {steps, removed, counts, stats: U.stats()};
     });
     assert.ok(out.steps > 150, "the random edits ran: " + out.steps);
     assert.ok(out.removed > 10, "edits left generic definitions unused and removed them: " + out.removed);
-    for (const k of ["delete a part (Delete)", "cut a part", "put a part on another definition", "replace a part under its id", "undo", "redo"]) assert.ok(out.counts[k] > 0, "ran " + k);
+    for (const k of ["delete a part (Delete)", "delete a part, nothing declared", "cut a part", "put a part on another definition", "replace a part under its id", "undo", "redo"]) assert.ok(out.counts[k] > 0, "ran " + k);
     assert.equal(out.stats.missed, 0, "every edit declared what it changed (strict verification)");
     assert.deepEqual(errors, [], "no page error");
     console.log("ok - generic definitions: " + out.steps + " steps, " + out.removed + " definitions removed by the edits that left them unused; " + JSON.stringify(out.counts));

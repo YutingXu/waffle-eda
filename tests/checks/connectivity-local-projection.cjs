@@ -50,6 +50,10 @@ edit("BOM-only edit",()=>{part.value="22k";},true);
 assert.equal(last.stats.candidates,0);
 edit("new contact and short",()=>{mover.x=8;mover.y=4;},true);
 assert.ok(last.shorts.length);
+// The via that makes the short moves and keeps its contacts: the short names it where it is now.
+const ends=JSON.stringify([last.shorts[0].from,last.shorts[0].to]);
+edit("the via that makes the short moves a little",()=>{mover.x+=.01;},true);
+assert.notEqual(JSON.stringify([last.shorts[0].from,last.shorts[0].to]),ends);
 // A short is kept with its island: an edit beside it, and the edit that clears it, find the touched islands again.
 edit("an edit beside a short",()=>{part.y+=.1;},true);
 edit("remove the short",()=>{mover.x=20;mover.y=0;},true);
