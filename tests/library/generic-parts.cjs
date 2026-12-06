@@ -194,6 +194,22 @@ function board() {
   assert.equal(q.library.length, 1, "0603 definition pruned");
   assert.throws(() => GP.edit(q, rr, {value: "banana"}), /Can't read the value/);
   GP.edit(q, rr, {value: "2k2"}); assert.equal(rr.value, "2.2 kΩ");
+  // A package change prunes the definition the part left, in place, and only that one: a generic
+  // definition no part used before the edit is not the edit's to remove. The list stays the same
+  // object when nothing goes.
+  const {part: other} = GP.place(q, q.documents[0], [10, 0], {family: "capacitor", value: "100n"});
+  const spare = q.library.find(d => d.id === other.def), list = q.library, left = rr.def;
+  q.documents[0].items.splice(q.documents[0].items.indexOf(other), 1);
+  const report = GP.edit(q, rr, {package: "0805"});
+  assert.equal(q.library, list, "the library is edited in place");
+  assert.ok(!q.library.some(d => d.id === left), "the definition the part left is pruned");
+  assert.ok(q.library.includes(spare), "an unused definition the edit did not touch stays");
+  assert.deepEqual(report.library.map(d => d.id), [rr.def, left], "the report names the definition added and the one pruned");
+  assert.equal(GP.prune(q, undefined, [], [rr.def]), 0, "nothing to prune: a definition still placed");
+  assert.equal(q.library, list);
+  const gone = [];
+  assert.equal(GP.prune(q, undefined, gone), 1, "without a list of definitions every unused one goes");
+  assert.deepEqual(gone, [spare]);
 }
 
 // ------------------------------------------------------------ 6. dynamic connector pins, parts across sheets, finalise

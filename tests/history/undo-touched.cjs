@@ -327,6 +327,57 @@ for (const size of [0, 1500]) test("reconcile naming the definitions it installs
   assert.deepEqual(named.outcomes, whole.outcomes, "the same records as with the whole library");
 });
 
+// The parts placed with given definitions, from the item projections (partsOf), against a pass over every
+// document, after random declared edits, undos, redos and jumps on a sheet and a board of thousands of
+// objects and on small ones. Inside an edit (nothing recorded yet) the answer is the project as the edit
+// began, the parts the edit moved away from the definitions it names in `left` included.
+for (const size of [12, 3000]) test("parts by definition: the projections answer as a pass over the documents does (" + size + " objects)", () => {
+  seed = 77 + size;
+  const defs = Array.from({length: 9}, (_, i) => "def" + i);
+  const make = (k, d) => k % 3 ? {id: d + "-" + k, kind: "part", def: defs[k % defs.length], ref: "R" + k, x: k, y: 0} : {id: d + "-" + k, kind: "via", x: k, y: 1};
+  const p = {name: "Parts", library: defs.map(id => ({id, name: id})), documents: [
+    {id: "s", kind: "schematic", name: "Sheet", items: Array.from({length: size}, (_, k) => make(k, "s"))},
+    {id: "b", kind: "pcb", name: "Board", items: Array.from({length: size}, (_, k) => make(k, "b"))}]};
+  const E = editor(p);
+  const scan = ids => { const want = new Set(ids), out = []; for (const d of p.documents) for (const i of d.items) if (i.kind === "part" && want.has(i.def)) out.push(d.id + ":" + i.id); return out; };
+  const read = (ids, left) => { const r = U.partsOf(p, ids, left); assert.ok(r, "the journal answers"); return r.map(([d, i]) => d.id + ":" + i.id); };
+  const pick = () => { const n = 1 + rnd(3), out = new Set(); while (out.size < n) out.add(defs[rnd(defs.length)]); return [...out]; };
+  let nid = 0;
+  for (let s = 0; s < 220; s++) {
+    const d = p.documents[rnd(2)], items = d.items, it = items[rnd(items.length)], c = rnd(9);
+    if (c < 3 && it?.kind === "part") E.edit(() => { it.def = defs[rnd(defs.length)]; }, {doc: d, items: [it]});
+    else if (c === 3) { const n = make(1 + 3 * rnd(100), d.id + "n" + (++nid)); E.edit(() => { items.splice(rnd(items.length + 1), 0, n); }, {doc: d, items: [n]}); }
+    else if (c === 4 && it && items.length > 4) E.edit(() => { items.splice(items.indexOf(it), 1); }, {doc: d, items: [it]});
+    else if (c === 5 && it) { const n = {...it, def: defs[rnd(defs.length)], kind: rnd(2) ? "part" : "via"}; E.edit(() => { items[items.indexOf(it)] = n; }, {doc: d, items: [it, n]}); }
+    else if (c === 6 && it?.kind === "via") E.edit(() => { it.kind = "part"; it.def = defs[rnd(defs.length)]; }, {doc: d, items: [it]});
+    else if (c === 7 && E.history.length) E.go(-1 - rnd(Math.min(3, E.history.length)));
+    else if (c === 8 && E.future.length) E.go(1 + rnd(Math.min(2, E.future.length)));
+    const ids = pick();
+    assert.deepEqual(read(ids), scan(ids), "step " + s + ": parts of " + ids);
+    // Inside an edit: parts moved from one definition to another, then asked for with the one they left.
+    if (s % 11 === 0) {
+      const from = defs[rnd(defs.length)], to = defs[rnd(defs.length)], hint = [];
+      E.edit(() => {
+        for (const doc of p.documents) {
+          const moved = [];
+          for (const i of doc.items) if (i.kind === "part" && i.def === from && rnd(2)) { i.def = to; moved.push(i); }
+          // and one part of each taken out
+          for (const def of [from, to]) { const k = doc.items.findIndex(i => i.kind === "part" && i.def === def); if (k >= 0) moved.push(...doc.items.splice(k, 1)); }
+          hint.push({doc, items: moved});
+        }
+        assert.deepEqual(read([to], [from]), scan([to]), "step " + s + ": inside the edit, parts moved to " + to);
+        assert.deepEqual(read([from], [from]), scan([from]), "step " + s + ": inside the edit, parts left with " + from);
+      }, hint);
+    }
+  }
+  // Not answered while a change is not recorded.
+  p.documents[0].items[0].def = "def1"; U.touch(p);
+  assert.equal(U.partsOf(p, ["def1"]), null);
+  U.sync();
+  assert.deepEqual(read(["def1"]), scan(["def1"]));
+  assert.equal(U.stats().missed, 0);
+});
+
 test("the hash kept from edit to edit follows order and plain containers", () => {
   const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
   d.items.push({id: "a", kind: "via", x: 1, y: 1}, {id: "b", kind: "via", x: 2, y: 2}, {id: "c", kind: "via", x: 3, y: 3});

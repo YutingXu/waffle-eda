@@ -1442,7 +1442,8 @@ globalThis.WaffleUndoStore = (() => {
     }
     return {change, append};
   }
-  // One demand-driven item projection for consumers of identities, counts and component membership.
+  // One demand-driven item projection for consumers of identities, counts and component membership:
+  // {byId, kinds, counts, parts, components, uses: definition id -> Map(part id -> part)}.
   const itemProjections = new WeakMap();
   function documentItems(doc, project, version = documentVersions(doc, project, true)) {
     if (!version) return null;
@@ -1457,7 +1458,7 @@ globalThis.WaffleUndoStore = (() => {
         for (const id of delta.change.ids) if (entry.byId.has(id)) updateProjection(entry, id, delta.change.items.get(id));
         for (const item of delta.append) updateProjection(entry, item.id, item);
       } else {
-        entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null};
+        entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null, defs: new Map(), uses: new Map()};
         for (const item of doc.items) updateProjection(entry, item.id, item);
         itemProjections.set(doc, entry);
       }
@@ -1476,6 +1477,45 @@ globalThis.WaffleUndoStore = (() => {
     else { entry.byId.delete(id); entry.kinds.delete(id); }
     if (after === "part") { entry.parts.set(id, item); entry.components = null; }
     else if (entry.parts.delete(id)) entry.components = null;
+    // The parts of each definition, by the definition each part was last seen with.
+    const was = entry.defs.get(id), def = after === "part" ? item.def : undefined;
+    if (was !== undefined && (was !== def || entry.uses.get(was)?.get(id) !== item)) {
+      const m = entry.uses.get(was);
+      if (m) { m.delete(id); if (!m.size) entry.uses.delete(was); }
+    }
+    if (def === undefined) { entry.defs.delete(id); return; }
+    entry.defs.set(id, def);
+    let m = entry.uses.get(def);
+    if (!m) entry.uses.set(def, m = new Map());
+    m.set(id, item);
+  }
+  // The parts placed with any of the definitions `ids`: [[document, part], …] in document order, or null
+  // when the journal cannot say (a change not yet recorded, another project). It reads the item
+  // projections, so it costs the items changed since they were last read and the parts it returns.
+  // Inside an edit it answers as the project stood when the edit began, the edit's own changes not yet
+  // recorded: a part is returned when its definition then was one of ids or of `left` (the definitions
+  // the edit may have moved parts away from) and is one of ids now.
+  function partsOf(project, ids, left) {
+    if (!root || root.ref !== project || dirty || scope || quiet || !Array.isArray(project.documents)) return null;
+    const want = ids instanceof Set ? ids : new Set(ids), from = left ? new Set([...want, ...left]) : want, out = [];
+    for (const doc of project.documents) {
+      if (!doc || !Array.isArray(doc.items)) continue;
+      const e = documentItems(doc, project, versionsOf(doc));
+      if (!e) return null;
+      let found = null;
+      for (const id of from) {
+        const m = e.uses.get(id);
+        if (m) for (const item of m.values()) if (item.kind === "part" && want.has(item.def)) (found ??= new Set()).add(item);
+      }
+      if (!found) continue;
+      // In list order, as a pass over the document would give them: the places the shadow keeps (place()).
+      const docs = root.kids.get("documents"), k = docs?.t === "l" ? docs.refs.indexOf(doc) : -1, n = k >= 0 ? docs.vals[k]?.kids?.get("items") : null;
+      const at = item => { const i = n?.t === "a" ? place(n, item) : -1; return i >= 0 && doc.items[i] === item ? i : doc.items.indexOf(item); };
+      // A part the edit took out of its document is not there any more.
+      const list = [...found].map(item => [at(item), item]).filter(x => x[0] >= 0).sort((a, b) => a[0] - b[0]);
+      for (const x of list) out.push([doc, x[1]]);
+    }
+    return out;
   }
   // A collapsed board overview can survive an unchanged revision or a geometry-only track edit.
   function trackOverview(doc, project, previous, inputs, reuse) {
@@ -2087,7 +2127,7 @@ globalThis.WaffleUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),

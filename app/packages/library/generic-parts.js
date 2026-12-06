@@ -549,17 +549,43 @@ globalThis.WaffleGenericParts = (() => {
     added?.push(def);
     return def;
   }
-  // Generic definitions no part uses any more (after an edit retargeted the last one).
+  // The parts placed with any of the definitions `ids`, [[document, part], …] in document order. The undo
+  // journal's item projections answer it when they can (WaffleUndoStore.partsOf); inside an edit, `left`
+  // names the definitions the edit has moved parts away from so far. Otherwise every document is read.
+  function partsUsing(project, ids, left) {
+    const U = globalThis.WaffleUndoStore, known = U?.partsOf?.(project, ids, left);
+    if (known) return known;
+    const want = new Set(ids), out = [];
+    for (const d of project.documents || []) for (const i of d.items || []) if (i.kind === "part" && want.has(i.def)) out.push([d, i]);
+    return out;
+  }
+  // Generic definitions no part uses any more (after an edit retargeted the last one), taken out of the
+  // library in place (the list is left as it is when none is).
   // gone (optional): a list that receives the definitions removed.
-  function prune(project, keep = new Set(), gone) {
-    const used = new Set();
-    for (const d of project.documents) for (const i of d.items || []) if (i.kind === "part") used.add(i.def);
-    if (Array.isArray(project.componentFamilies)) for (const family of project.componentFamilies) {
-      if (Array.isArray(family?.members)) for (const member of family.members) used.add(member?.defId);
+  // from (optional): the definitions the edit moved parts away from, the only ones that can have lost their
+  // last part; without it every generic definition is checked against every placed part.
+  function prune(project, keep = new Set(), gone, from) {
+    let unused;
+    if (from) {
+      unused = new Set();
+      for (const id of from) {
+        const d = project.library.find(x => x.id === id);
+        if (isGeneric(d) && !keep.has(id) && !customised(d) && !partsUsing(project, [id], from).length) unused.add(id);
+      }
+    } else {
+      const used = new Set();
+      for (const d of project.documents) for (const i of d.items || []) if (i.kind === "part") used.add(i.def);
+      unused = new Set(project.library.filter(d => isGeneric(d) && !used.has(d.id) && !keep.has(d.id) && !customised(d)).map(d => d.id));
     }
-    const before = project.library.length;
-    project.library = project.library.filter(d => !isGeneric(d) || used.has(d.id) || keep.has(d.id) || customised(d) || (gone?.push(d), false));
-    return before - project.library.length;
+    if (unused.size && Array.isArray(project.componentFamilies)) for (const family of project.componentFamilies) {
+      if (Array.isArray(family?.members)) for (const member of family.members) unused.delete(member?.defId);
+    }
+    if (!unused.size) return 0;
+    const L = project.library, before = L.length, removed = [];
+    for (let k = L.length - 1; k >= 0; k--) if (unused.has(L[k]?.id) && isGeneric(L[k])) removed.push(...L.splice(k, 1));
+    // In library order, as a filter would have listed them.
+    for (let k = removed.length - 1; k >= 0; k--) gone?.push(removed[k]);
+    return before - L.length;
   }
 
   // ------------------------------------------------------------------ per-part values
@@ -621,10 +647,10 @@ globalThis.WaffleGenericParts = (() => {
     return {def, part};
   }
   // Parts that are one component with `part`: itself, its gates (same designator) and its board copies (same link).
-  function family(project, part) {
+  // left (optional, inside an edit): the definitions the edit has moved the component away from so far.
+  function family(project, part, left) {
     const out = [];
-    for (const d of project.documents) for (const i of d.items || []) {
-      if (i.kind !== "part" || i.def !== part.def) continue;
+    for (const [d, i] of partsUsing(project, [part.def], left)) {
       if (i === part || (part.link && i.link === part.link) || (part.ref && !String(part.ref).includes("?") && i.ref === part.ref && d.kind === "schematic")) out.push([d, i]);
     }
     return out;
@@ -817,8 +843,8 @@ globalThis.WaffleGenericParts = (() => {
       for (const k of Object.keys(now)) if (params[k] == null || params[k] === was[k]) params[k] = now[k];
     }
     if (obj(change.parameters)) for (const [k, v] of Object.entries(change.parameters)) if (fieldsOf(target).some(f => f[0] === k)) params[k] = v == null ? "" : String(v);
-    for (const [d, i] of family(project, part)) { void d; applyValues(i, target, value ?? (i.value === def.value ? target.value : i.value), params); }
-    if (report.regenerated) report.pruned = prune(project, undefined, report.library);
+    for (const [d, i] of family(project, part, [def.id])) { void d; applyValues(i, target, value ?? (i.value === def.value ? target.value : i.value), params); }
+    if (report.regenerated) report.pruned = prune(project, undefined, report.library, [def.id]);
     report.value = part.value;
     return report;
   }
@@ -859,7 +885,7 @@ globalThis.WaffleGenericParts = (() => {
     copy.name = def.name + " (" + part.ref + ")";
     project.library.push(copy);
     for (const [, i] of family(project, part)) i.def = copy.id;
-    prune(project);
+    prune(project, undefined, undefined, [def.id]);
     return copy;
   }
 
@@ -1006,7 +1032,7 @@ globalThis.WaffleGenericParts = (() => {
   const bomKey = (part, def) => isGeneric(def) ? JSON.stringify([part.value, ...fieldsOf(def).map(([k]) => part.parameters?.[k] ?? "")]) : null;
 
   const api = {VERSION, FAMILIES, PACKAGES, ORDER, SERIES, UNIT, parseValue, formatValue, rkm, series, seriesFor, nearest, hint,
-    normalise, make, ensure, prune, isGeneric, customised, digestOf, idOf, place, edit, retarget, losses, family, touching, regenerate, check, detach,
+    normalise, make, ensure, prune, partsUsing, isGeneric, customised, digestOf, idOf, place, edit, retarget, losses, family, touching, regenerate, check, detach,
     candidates, bind, unbind, defaults, fieldsOf, valueText, applyValues, describe, headless, bomKey, registerFamily, canonical, hash, fnv,
     dress, thtLand, silkAround, smd, tht, silk, box, SILK_W};
   return api;
