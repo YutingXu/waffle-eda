@@ -1083,10 +1083,11 @@ globalThis.WaffleUndoStore = (() => {
     }
     return "";
   }
-  function jot(doc, ref, was, present, next) {
+  function jot(doc, ref, was, present, next, at) {
     if (isObj(ref)) {
-      // [document, item, its value before (undefined: absent), present after, its value after]
-      jlog.push([doc,ref,was?.table?{table:true,id:was.id}:was,present,next?.table?{table:true,id:next.id}:next]);
+      // [document, item, its value before (undefined: absent), present after, its value after,
+      //  for an item that left or came: its place in the list as it left or came (placedItems)]
+      jlog.push([doc,ref,was?.table?{table:true,id:was.id}:was,present,next?.table?{table:true,id:next.id}:next,at]);
       // A part on another sheet or board can determine whether its linked body is fitted.
       if (ref.kind === "part" || partValue(was) || partValue(next)) assemblyVersion++;
       if (doc.kind === "schematic" && sheetTreeValue(was) !== sheetTreeValue(next)) sheetTreeVersion++;
@@ -1151,9 +1152,11 @@ globalThis.WaffleUndoStore = (() => {
       const {before,after}=valuesOf(r);
       return jot(d,r.ref,dir>0?before:after,true,dir>0?after:before);
     }
+    // Last place first, then the places they come to in order: each entry's place is then the place in
+    // the list as it stands after the entries before it.
     const [rem, ins] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed];
-    for (const op of rem) jot(d, op[1], op[2], false, undefined);
-    for (const op of ins) jot(d, op[1], undefined, true, op[2]);
+    for (let k = rem.length - 1; k >= 0; k--) jot(d, rem[k][1], rem[k][2], false, undefined, rem[k][0]);
+    for (const op of ins) jot(d, op[1], undefined, true, op[2], op[0]);
   }
   function duringEdit(fn) { editing++; try { return fn(); } finally { editing--; } }
   function versionsOf(doc) {
@@ -1413,6 +1416,29 @@ globalThis.WaffleUndoStore = (() => {
     }
     return {change, append};
   }
+  // Where the items of `doc` that came into its list since journal position `since` (added, put back,
+  // moved within it, or put in place of another) stand in it now: Map item -> index, in the order of
+  // the list; items that left and did not come back are not in it. Replays the journal's places,
+  // a cost of what changed; null when the journal cannot say, or for more than `limit` items.
+  function placedItems(doc, since, limit = 256) {
+    if (dirty || scope || quiet || !root || since == null || since < floor || since > jend()) return null;
+    const placed = new Map();
+    for (let k = since - jbase; k < jlog.length; k++) {
+      const [d, ref, was, present, , at] = jlog[k];
+      if (d !== doc || at === undefined) continue;
+      if (!present) {
+        if (placed.get(ref) === at) placed.delete(ref);
+        for (const [item, i] of placed) if (i > at) placed.set(item, i - 1);
+      } else if (was === undefined) {
+        for (const [item, i] of placed) if (i >= at) placed.set(item, i + 1);
+        placed.set(ref, at);
+        if (placed.size > limit) return null;
+      }
+    }
+    // (Each is where the journal says: a check of what the replay found, at no cost per object of the list.)
+    for (const [item, i] of placed) if (doc.items[i] !== item) return null;
+    return new Map([...placed].sort((a, b) => a[1] - b[1]));
+  }
   // One demand-driven item projection for consumers of identities, counts and component membership.
   const itemProjections = new WeakMap();
   function documentItems(doc, project, version = documentVersions(doc, project, true)) {
@@ -1422,12 +1448,21 @@ globalThis.WaffleUndoStore = (() => {
     if (!entry || entry.project !== project || entry.version.floor !== version.floor || entry.version.seq > version.seq)
       entry = null;
     if (entry?.version.items !== version.items) {
-      const delta = entry && orderedItemChanges(doc, entry.version.seq, id => entry.byId.has(id));
-      const ordered = delta && [...delta.change.items.values()].every(item =>
-        item.kind !== "part" || !entry.byId.has(item.id) || entry.parts.has(item.id));
+      // Only the parts are kept in the order of the list (components): every other answer is by id,
+      // and follows any change, wherever in the list it came. A part that came or moved anywhere but
+      // at the end of the list, or an object that became a part, is projected afresh.
+      const since = entry?.version.seq, change = entry && !editing && recordedChanges(doc, since);
+      const placed = change?.ids && placedItems(doc, since);
+      let ordered = !!placed, end = doc.items.length;
       if (ordered) {
-        for (const id of delta.change.ids) if (entry.byId.has(id)) updateProjection(entry, id, delta.change.items.get(id));
-        for (const item of delta.append) updateProjection(entry, item.id, item);
+        while (end > 0 && placed.has(doc.items[end - 1])) end--;
+        for (const [item, at] of placed) if (item.kind === "part" && at < end) { ordered = false; break; }
+        if (ordered) for (const item of change.items.values()) if (item.kind === "part" && entry.byId.has(item.id) && !entry.parts.has(item.id)) { ordered = false; break; }
+      }
+      if (ordered) {
+        for (const id of change.ids) updateProjection(entry, id, change.items.get(id));
+        // Parts at the end of the list, in its order.
+        for (let k = end; k < doc.items.length; k++) { const item = doc.items[k]; if (item.kind === "part" && entry.parts.delete(item.id)) updateProjection(entry, item.id, item); }
       } else {
         entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null, named: new Map(), labels: new Map()};
         for (const item of doc.items) updateProjection(entry, item.id, item);
@@ -2015,7 +2050,7 @@ globalThis.WaffleUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
