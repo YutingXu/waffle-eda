@@ -210,11 +210,14 @@ globalThis.WaffleConnectivity = (() => {
       let joins=0;
       for(const e of [...best.values()].sort((a,b)=>a.d-b.d||cmp(keyOf(a),keyOf(b)))){
         if(!group.join(e.a.index,e.b.index))continue;
-        joins++;out.push({net,from:e.a.at,to:e.b.at,fromId:e.a.id,toId:e.b.id,fromLabel:e.a.label,toLabel:e.b.label,distance:Math.sqrt(e.d)});
+        joins++;out.push(e);
       }
       if(!joins)break;
     }
-    return out;
+    // The wires in the order of their weight (length, then the key of their ends): the order is the
+    // tree's own, not the rounds', so a pass that keeps the tree (connectivity-live.js) gives it too.
+    out.sort((a,b)=>a.d-b.d||cmp(keyOf(a),keyOf(b)));
+    return out.map(e=>({net,from:e.a.at,to:e.b.at,fromId:e.a.id,toId:e.b.id,fromLabel:e.a.label,toLabel:e.b.label,distance:Math.sqrt(e.d)}));
   }
   // Sweep over flat typed arrays: boxes along the sweep axis (lo, hi), across it (lo2, hi2)
   // and the copper layer span of each feature.

@@ -63,7 +63,7 @@ if (board.pcbDrawing?.sourceFill) WafflePolygonPour.adopt(board, altiumDefs);
 const got = {dense: summary(dense, denseDefs), altium: summary(board, altiumDefs)};
 // The DRC digests use the editor's layer names and the glyph diagnostics from
 // this standalone module set. Connectivity retains the original corpus digests.
-const EXPECTED = {dense: {violations: 5417, total: 31220, drc: "46eb90a05ac92e1d", connectivity: "dc4c5e8d3aeaef82"},
+const EXPECTED = {dense: {violations: 5417, total: 31220, drc: "b98b93ec87f7d345", connectivity: "1384527fed19373e"},
   altium: {violations: 54, total: 54, drc: "b827946604301473", connectivity: "78066be112fa0ae6"}};
 if (process.argv.includes("--print") || !EXPECTED) { console.log(JSON.stringify(got)); }
 else assert.deepEqual(got, EXPECTED);
