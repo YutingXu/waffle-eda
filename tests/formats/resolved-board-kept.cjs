@@ -47,6 +47,14 @@ function run(extra, steps, seed, label) {
     ["a graphic goes", () => { const l = kinds("graphic"); if (!l.length) return undefined; const g = pick(l); doc.items.splice(doc.items.indexOf(g), 1); return [g]; }],
     ["a via comes", () => { const v = {id: "nv" + (++uid), kind: "via", x: 30 + r() * 8, y: 2 + r() * 16, diameter: .5, drill: .25, layer: "Multi", net: "S1"}; doc.items.push(v); return [v]; }],
     ["a via comes in the middle of the list", () => { const v = {id: "nv" + (++uid), kind: "via", x: 30 + r() * 8, y: 2 + r() * 16, diameter: .5, drill: .25, layer: "Multi", net: "S2"}; doc.items.splice(Math.floor(r() * doc.items.length), 0, v); return [v]; }],
+    // The order of the board's layers of their own is the order their first objects are met in.
+    ["a graphic comes first on a layer of its own", () => { const g = {id: "ng" + (++uid), kind: "graphic", layer: pick(["Mechanical 3", "Mechanical 9"]), width: .1, points: [[30, 3], [31, 3]]}; doc.items.splice(Math.floor(r() * 3), 0, g); return [g]; }],
+    ["the first object on a layer of its own goes", () => { const l = kinds("graphic").filter(g => /^Mechanical/.test(g.layer)); if (!l.length) return undefined; const g = l[0]; doc.items.splice(doc.items.indexOf(g), 1); return [g]; }],
+    ["the first object on a layer of its own changes layer", () => { const l = kinds("graphic").filter(g => /^Mechanical/.test(g.layer)); if (!l.length) return undefined; l[0].layer = pick(["Mechanical 3", "Mechanical 9", "Top"]); return [l[0]]; }],
+    ["objects come at the start of the list", () => { const l = [0, 1, 2].map(() => ({id: "nv" + (++uid), kind: "via", x: 30 + r() * 8, y: 2 + r() * 16, diameter: .5, drill: .25, layer: "Multi", net: "S1"})); doc.items.unshift(...l); return l; }],
+    ["a graphic comes just before or after the first on its layer", () => { const l = kinds("graphic").filter(g => /^Mechanical/.test(g.layer)); if (!l.length) return undefined; const g = {id: "ng" + (++uid), kind: "graphic", layer: l[0].layer, width: .1, points: [[30, 4], [31, 4]]}; doc.items.splice(doc.items.indexOf(l[0]) + (r() < .5 ? 0 : 1), 0, g); return [g]; }],
+    ["the first object on a layer of its own moves later in the list", () => { const l = kinds("graphic").filter(g => /^Mechanical/.test(g.layer)); if (!l.length) return undefined; doc.items.splice(doc.items.indexOf(l[0]), 1); doc.items.push(l[0]); return [l[0]]; }],
+    ["a track moves to a layer of its own", () => { const t = pick(kinds("track")); t.layer = pick(["Mechanical 3", "Mechanical 9", "Top"]); return [t]; }],
     ["two objects change places in the list", () => { const k = Math.floor(r() * (doc.items.length - 1)), a = doc.items[k], b = doc.items[k + 1]; doc.items[k] = b; doc.items[k + 1] = a; return [a, b]; }],
     ["an object moves elsewhere in the list", () => { const k = Math.floor(r() * doc.items.length), i = doc.items[k]; doc.items.splice(k, 1); doc.items.splice(Math.floor(r() * doc.items.length), 0, i); return [i]; }],
     ["a via goes", () => { const l = kinds("via").filter(v => String(v.id).startsWith("nv")); if (!l.length) return undefined; const v = pick(l); doc.items.splice(doc.items.indexOf(v), 1); return [v]; }],
@@ -58,7 +66,7 @@ function run(extra, steps, seed, label) {
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
-  let n = 0, incremental = 0, copper = 0, since = null;
+  let n = 0, incremental = 0, copper = 0, since = null, firsts = 0;
   const check = name => {
     const view = G.readEditor(project, doc);
     assert.ok(view, label + ", " + name + ": the editor's view is read");
@@ -67,6 +75,15 @@ function run(extra, steps, seed, label) {
     assert.deepEqual(mine, theirs, label + ", " + name + ": the features are a fresh snapshot's");
     assert.deepEqual([...view.bores()], [...fresh.bores()], label + ", " + name + ": the bores");
     assert.deepEqual(view.layers, fresh.layers, label + ", " + name + ": the layers");
+    // The first object met on each layer of its own, kept from edit to edit, where it stood when last brought up to date.
+    const kept = G.keptFirsts(project, doc);
+    if (kept && kept.seq === U.recordedChanges(doc, null).seq) {
+      const M = WaffleGeometryMaterial, PCB = WafflePCBAppearance, first = new Map();
+      const own = name => !!name && name !== "Multi" && PCB.index(name) < 0 && !["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"].includes(name);
+      doc.items.forEach((item, k) => M.itemLayers(doc, defs, item, name => { if (own(name) && !first.has(name)) first.set(name, [name, item.id, k]); }));
+      assert.deepEqual(kept.rows.sort(), [...first.values()].sort(), label + ", " + name + ": the first object on each layer of its own");
+      firsts++;
+    }
     if (since && view.changes(since).kind === "incremental") incremental++;
     if (mine.some(f => f.key.role === "pour")) copper++;
     since = view.revision; n++;
@@ -79,7 +96,8 @@ function run(extra, steps, seed, label) {
     if (Array.isArray(told) && r() < .6) U.record(project, {doc, items: told}); else U.record(project);
     check(name + " (step " + k + ")");
   }
-  console.log("ok - " + label + ": " + doc.items.length + " objects, " + n + " views equal a fresh snapshot, " + incremental + " brought up to date from the journal, " + copper + " with current copper");
+  console.log("ok - " + label + ": " + doc.items.length + " objects, " + n + " views equal a fresh snapshot, " + incremental + " brought up to date from the journal, " + copper + " with current copper, " + firsts + " kept first objects checked");
+  assert.ok(firsts > 10, label + ": the first objects of the layers of their own were kept and checked");
   assert.ok(incremental > n * .5, label + ": most views were brought up to date, not rebuilt");
   assert.ok(copper > 0 && copper < n, label + ": the copper was current at some steps and not at others");
   U.reset();

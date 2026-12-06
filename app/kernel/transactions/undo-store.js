@@ -1420,7 +1420,9 @@ globalThis.WaffleUndoStore = (() => {
   // moved within it, or put in place of another) stand in it now: Map item -> index, in the order of
   // the list; items that left and did not come back are not in it. Replays the journal's places,
   // a cost of what changed; null when the journal cannot say, or for more than `limit` items.
-  function placedItems(doc, since, limit = 256) {
+  // tracked (optional): Map item -> its place at `since`, brought to its place now in the same pass;
+  // an item that left the list leaves the map.
+  function placedItems(doc, since, limit = 256, tracked = null) {
     if (dirty || scope || quiet || !root || since == null || since < floor || since > jend()) return null;
     const placed = new Map();
     for (let k = since - jbase; k < jlog.length; k++) {
@@ -1429,14 +1431,17 @@ globalThis.WaffleUndoStore = (() => {
       if (!present) {
         if (placed.get(ref) === at) placed.delete(ref);
         for (const [item, i] of placed) if (i > at) placed.set(item, i - 1);
+        if (tracked) { if (tracked.get(ref) === at) tracked.delete(ref); for (const [item, i] of tracked) if (i > at) tracked.set(item, i - 1); }
       } else if (was === undefined) {
         for (const [item, i] of placed) if (i >= at) placed.set(item, i + 1);
+        if (tracked) for (const [item, i] of tracked) if (i >= at) tracked.set(item, i + 1);
         placed.set(ref, at);
         if (placed.size > limit) return null;
       }
     }
     // (Each is where the journal says: a check of what the replay found, at no cost per object of the list.)
     for (const [item, i] of placed) if (doc.items[i] !== item) return null;
+    if (tracked) for (const [item, i] of tracked) if (doc.items[i] !== item) return null;
     return new Map([...placed].sort((a, b) => a[1] - b[1]));
   }
   // One demand-driven item projection for consumers of identities, counts and component membership.

@@ -516,6 +516,50 @@ globalThis.WaffleResolvedGeometry = (() => {
     const layer = PCB.boardLayer(b);
     return none(layer) || !a && appended.includes(b) && group.geometry.layers.some(row => row.name === layer);
   }
+  // Where the board's layers of their own come from: the object first met on each (material.layers
+  // lists them in that order), and its place in the list, kept from edit to edit (group.firsts, read
+  // from the list once). The layers stand over an edit when no object that came, went or moved was
+  // the first met on one of its layers, none becomes the first (it stands after the first), and none
+  // brings a layer the board does not have. The places follow the list through the journal
+  // (WaffleUndoStore.placedItems).
+  function firstsStand(group, doc, delta, since, seq) {
+    const U = G.WaffleUndoStore, M = material(), PCB = module("WafflePCBAppearance"), defs = group.geometry.defs ?? M.defsOf(group.input?.project);
+    if (!U?.placedItems || !M.itemLayers || seq == null) return false;
+    const own = name => !!name && name !== "Multi" && PCB.index(name) < 0 && !FIXED_LAYERS.has(name);
+    const layersOf = item => { const out = new Set(); if (item) M.itemLayers(doc, defs, item, name => { if (own(name)) out.add(name); }); return out; };
+    let F = group.firsts;
+    const tracked = F?.doc === doc ? new Map([...F.first.values()].map(f => [f.item, f.at])) : null;
+    const placed = tracked && U.placedItems(doc, F.seq, Infinity, tracked), now = tracked && U.placedItems(doc, since, Infinity);
+    if (!placed || !now || [...F.first.values()].some(f => !tracked.has(f.item))) {
+      // Read from the list as it is now: it describes this edit's outcome, not its start.
+      const first = new Map();
+      for (let k = 0; k < doc.items.length; k++) for (const name of layersOf(doc.items[k])) if (!first.has(name)) first.set(name, {item: doc.items[k], at: k});
+      group.firsts = {doc, seq, first};
+      return false;
+    }
+    for (const f of F.first.values()) f.at = tracked.get(f.item);
+    F.seq = seq;
+    // (Once the layers may have changed, the first objects are read again when next asked.)
+    const drop = () => { group.firsts = null; return false; };
+    const firstOn = new Map([...F.first.values()].map(f => [f.item, f]));
+    // Each object the journal names, as it was (its recorded value) and as it is.
+    const read = U.recordedSides?.(doc, since);
+    if (!read?.sides || read.seq !== seq) return drop();
+    for (const e of read.sides) {
+      const ref = e.item, was = typeof e.was === "string" ? JSON.parse(e.was) : e.was === undefined ? null : ref;
+      const la = layersOf(was), lb = e.present ? layersOf(ref) : new Set(), at = e.present ? now.get(ref) : undefined;
+      for (const name of lb) {
+        const f = F.first.get(name);
+        // A layer the board does not have, or the object first on it moved in the list.
+        if (!f || f.item === ref && (at !== undefined || !la.has(name))) return drop();
+        // An object that stayed in place gains a layer, or one is placed before the first.
+        if (f.item !== ref && (at === undefined ? !la.has(name) : at < f.at)) return drop();
+      }
+      // The first object on a layer leaves it.
+      if (firstOn.has(ref)) for (const name of la) if (F.first.get(name)?.item === ref && !lb.has(name)) return drop();
+    }
+    return true;
+  }
   function advance(binding, next, plan, definitionChanges) {
     const U = G.WaffleUndoStore, previous = binding.stamp;
     if (!previous) { cold(binding, plan); return null; }
@@ -546,10 +590,11 @@ globalThis.WaffleResolvedGeometry = (() => {
       }
       // (An object that moved in the list may now be met first on its layers: one that adds a layer moved.)
       const placed = delta?.reorder ? U.placedItems?.(doc, old?.seq) : null;
-      const mayChangeLayers = delta && [...delta.change.ids].some(id => {
+      const objectsMay = delta && ([...delta.change.ids].some(id => {
         const a = rows.get(id)?.item, b = delta.change.items.get(id);
         return ["kind", "layer", "fromLayer", "toLayer", "def"].some(key => a?.[key] !== b?.[key]) && !sameLayers(group, a, b, delta.append);
-      }) || delta?.reorder && (!placed || [...placed.keys()].some(item => !sameLayers(group, item, null, []))) || copperVersion(v) !== copperVersion(old) || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
+      }) || delta.reorder && (!placed || [...placed.keys()].some(item => !sameLayers(group, item, null, []))));
+      const mayChangeLayers = objectsMay && !firstsStand(group, doc, delta, old?.seq, v?.seq) || copperVersion(v) !== copperVersion(old) || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
       if (mayChangeLayers && JSON.stringify(material().layers(input.doc, binding.project)) !== JSON.stringify(group.geometry.layers)) {
         const old = binding.groups;
         cold(binding, plan);
@@ -1097,7 +1142,13 @@ globalThis.WaffleResolvedGeometry = (() => {
     return readEditor(project, root, defaults);
   }
 
-  return Object.freeze({read, preview, readEditor, prepareEditor,
+  // For tests: the kept first object of each layer of its own on an editor-bound board, [layer, id, place].
+  function keptFirsts(project, root) {
+    for (const binding of bindings.get(project)?.get(root)?.values() || []) for (const group of binding.groups?.values() || [])
+      if (group.firsts) return {seq: group.firsts.seq, rows: [...group.firsts.first].map(([name, f]) => [name, f.item.id, f.at])};
+    return null;
+  }
+  return Object.freeze({read, preview, readEditor, prepareEditor, keptFirsts,
     flatten: (edges, toleranceMm) => curves().flatten(edges, toleranceMm),
     strokeOutline: (stroke, toleranceMm) => curves().strokeOutline(stroke, toleranceMm)
   });
