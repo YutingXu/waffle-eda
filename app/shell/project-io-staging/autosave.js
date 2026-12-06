@@ -91,7 +91,40 @@ globalThis.WaffleAutosave = (() => {
     const SESSION = now().toString(36) + Math.random().toString(36).slice(2, 7);
     const openingFileAtLaunch = !!G.__waffleOpeningProject;
     const restart = G.__waffleRendererRestart || null;
-    let writing = null, writingKeys = new Set(), chunked = null, urgentFollowup = null, host = null, timer = 0, firstChange = 0, slot = null, anchor = null, head = null, saving = null, again = false, warned = "";
+    function createSessionState() {
+      return {
+        slot: null, anchor: null, head: null, chunked: null, hadPending: false, pendingSeq: 0, writeSeq: 0, disposed: false,
+        dispose() {
+          if (this.disposed) return;
+          this.disposed = true;
+          const oldSlot = this.slot;
+          this.slot = this.anchor = this.head = this.chunked = null;
+          this.hadPending = false;
+          if (oldSlot) {
+            const v = readIndex();
+            if (v.last?.slot === oldSlot) {
+              if (state !== this && state.slot) v.last = {slot: state.slot, ts: now(), dirty: !!host?.isDirty?.()};
+              else delete v.last;
+              writeIndex(v);
+            }
+          }
+        }
+      };
+    }
+    let state = createSessionState();
+    let writing = null, writingKeys = new Set(), urgentFollowup = null, urgentFollowupState = null, host = null, timer = 0, firstChange = 0, saving = null, again = false, warned = "";
+    let pendingIdle = null, idleSeq = 0;
+    let writeQueue = Promise.resolve();
+    const enqueueWrite = fn => {
+      const next = writeQueue.then(fn, fn);
+      writeQueue = next.then(() => {}, () => {});
+      return next;
+    };
+    function clearScheduled(resetAgain = true) {
+      clearTimeout(timer); timer = 0; firstChange = 0; due = 0; armed = 0;
+      pendingIdle = null; idleSeq++;
+      if (resetAgain) again = false;
+    }
     let detachedCount = 0, saves = 0;
     let recentCache = [], backend = idbFactory ? "indexeddb" : ls ? "localStorage" : "none";
     const stats = {saves: 0, serializeMs: 0, writeMs: 0, mainThreadMs: 0, maxMainThreadMs: 0, bytes: 0, written: 0, at: 0, error: ""};
@@ -168,7 +201,8 @@ globalThis.WaffleAutosave = (() => {
     const partKeys = m => Array.isArray(m.keys) ? m.keys : Array.from({length: m.parts || 0}, (_, i) => m.data + "#" + i);
     async function removeIds(ids) {
       if (!ids.length) return;
-      if (chunked && ids.includes(chunked.id)) chunked = null; // its chunks may be swept
+      if (state.chunked && ids.includes(state.chunked.id)) state.chunked = null; // its chunks may be swept
+      for (const s of host?.sessions?.() || []) if (s.autosave?.chunked && ids.includes(s.autosave.chunked.id)) s.autosave.chunked = null;
       const lsIds = new Set(lsMetas().filter(m => ids.includes(m.id)).map(m => m.id));
       if (lsIds.size) { const v = readIndex(); for (const id of lsIds) { const m = v.ls[id]; try { ls.removeItem(LSDATA + m.slot); } catch { /* gone */ } delete v.ls[id]; } writeIndex(v); }
       if (backend !== "indexeddb") return;
@@ -202,13 +236,13 @@ globalThis.WaffleAutosave = (() => {
       const slots = [...bySlot.entries()].sort((a, b) => Math.max(...b[1].map(m => m.ts)) - Math.max(...a[1].map(m => m.ts)));
       const drop = [];
       slots.forEach(([s, list], i) => {
-        if (i >= MAX_SLOTS && s !== slot) { drop.push(...list.map(m => m.id)); return; }
+        if (i >= MAX_SLOTS && !openSlots().has(s)) { drop.push(...list.map(m => m.id)); return; }
         const keep = new Set(retain(list, t).map(m => m.id));
         for (const m of list) if (!keep.has(m.id)) drop.push(m.id);
       });
       await removeIds(drop);
       await sweep();
-      if (backend === "indexeddb" && slots.length > MAX_SLOTS) await tx(["slots"], "readwrite", st => { for (const [s] of slots.slice(MAX_SLOTS)) if (s !== slot) st.objectStore("slots").delete(s); });
+      if (backend === "indexeddb" && slots.length > MAX_SLOTS) await tx(["slots"], "readwrite", st => { const keep = openSlots(); for (const [s] of slots.slice(MAX_SLOTS)) if (!keep.has(s)) st.objectStore("slots").delete(s); });
       return drop.length;
     }
     // Free space after a quota error: other projects keep only their newest snapshot, this one two.
@@ -216,7 +250,8 @@ globalThis.WaffleAutosave = (() => {
       const all = await allMetas(), bySlot = new Map();
       for (const m of all) { if (!bySlot.has(m.slot)) bySlot.set(m.slot, []); bySlot.get(m.slot).push(m); }
       const drop = [];
-      for (const [s, list] of bySlot) drop.push(...list.sort((a, b) => b.ts - a.ts).slice(s === slot ? 2 : 1).map(m => m.id));
+      const open = openSlots();
+      for (const [s, list] of bySlot) drop.push(...list.sort((a, b) => b.ts - a.ts).slice(open.has(s) ? 2 : 1).map(m => m.id));
       await removeIds(drop);
       await sweep();
       return drop.length;
@@ -231,12 +266,21 @@ globalThis.WaffleAutosave = (() => {
     }
 
     // ---- saving -------------------------------------------------------------------------------
-    function slotFor(p) {
-      if (slot && p.documents.some(d => d.id === anchor)) return slot;
+    function openSlotsExcluding(skipState) {
+      const set = new Set();
+      if (state !== skipState && state.slot) set.add(state.slot);
+      for (const s of host?.sessions?.() || []) {
+        if (s.autosave && s.autosave !== skipState && s.autosave.slot) set.add(s.autosave.slot);
+      }
+      return set;
+    }
+    function slotFor(p, st = state) {
+      if (st.slot && p.documents.some(d => d.id === st.anchor)) return st.slot;
       const first = p.documents[0]?.id || null;
-      if (slot && !anchor && first) { anchor = first; return slot; }
-      anchor = first; head = null;
-      return slot = "doc:" + (anchor || p.name || "project");
+      if (st.slot && !st.anchor && first) { st.anchor = first; return st.slot; }
+      st.anchor = first; st.head = null;
+      const base = "doc:" + (st.anchor || p.name || "project");
+      return st.slot = openSlotsExcluding(st).has(base) ? "copy:" + SESSION + "-" + (++detachedCount) : base;
     }
     const quota = e => /quota/i.test(String(e?.name) + " " + String(e?.message)) || e?.code === 22;
     function warn(kind, text) {
@@ -269,7 +313,7 @@ globalThis.WaffleAutosave = (() => {
     // The same in slices with the incremental serialiser: {state, chunks, fresh, text()} where
     // fresh lists the chunks no stored snapshot has yet (only those are written).
     async function produceChunks(S, p, urgent, cost, s, documentVersions) {
-      const owner = host.project?.(), rev = host.revision?.(), prev = chunked && chunked.slot === s ? chunked.value : null;
+      const owner = host.project?.(), rev = host.revision?.(), prev = state.chunked && state.chunked.slot === s ? state.chunked.value : null;
       let t0 = perf();
       // A draft (save-cache.js draft()) rewrites the chunks the edits since the previous one reach.
       const j = S.draft ? S.draft(p, prev, {journal:true, documentVersions}) : S.job(p, {journal:true, documentVersions});
@@ -336,17 +380,23 @@ globalThis.WaffleAutosave = (() => {
       if (host.importSession?.()) return G.WaffleForeignDrafts?.flush(host);
       if (host.isStarter?.()) return null;
       if (saving) {
-        if (!urgent) { again = true; return saving; }
+        if (!urgent) { again = true; state.pendingSeq++; return saving; }
         // Close, Save As and other urgent callers need the checkpoint for the newly requested
         // state. A previously accepted write can still belong to the preceding file.
-        if (!urgentFollowup) {
-          const flush = () => { urgentFollowup = null; return save(reason, true, extra); };
-          urgentFollowup = saving.then(flush, flush);
+        if (!urgentFollowup || urgentFollowupState !== state) {
+          const wantedState = state, base = urgentFollowup || saving;
+          urgentFollowupState = wantedState;
+          const flush = () => {
+            if (urgentFollowupState === wantedState) { urgentFollowup = null; urgentFollowupState = null; }
+            return state === wantedState ? save(reason, true, extra) : null;
+          };
+          urgentFollowup = base.then(flush, flush);
         }
         return urgentFollowup;
       }
-      clearTimeout(timer); timer = 0; firstChange = 0;
-      const startProject = host.project();
+      clearScheduled(false);
+      const startProject = host.project(), startState = state;
+      const startPendingSeq = startState.pendingSeq, startWriteSeq = ++startState.writeSeq;
       let timing = G.WaffleDiagnostics?.performance?.begin("autosave","save"), outcome = "failed";
       const run = (async () => {
         const cost = {serialize: 0, write: 0, slice: 0, written: 0};
@@ -358,23 +408,23 @@ globalThis.WaffleAutosave = (() => {
           if (automatic && !pref("general.autosave", true)) { outcome = "cancelled"; return null; }
           const adopted = host.folderProject?.();
           if (adopted || host.importSession?.()) {
-            if (host.project() !== startProject) host.markAutosavePending?.(startProject);
+            if (host.project() !== startProject) { startState.hadPending = true; startState.pendingSeq++; }
             timing?.end("cancelled"); timing = null;
             return adopted ? adopted.flushDrafts() : G.WaffleForeignDrafts?.flush(host);
           }
           if (host.project() !== startProject) {
-            host.markAutosavePending?.(startProject);
+            startState.hadPending = true; startState.pendingSeq++;
             outcome = "cancelled";
             return null;
           }
-          p = host.project(); s = slotFor(p);
+          p = host.project(); s = slotFor(p, startState);
           generation = G.WaffleHost?.projectGeneration;
           revision = host.revision?.() ?? null; dirty = !!host.isDirty?.(); name = String(p.name || "Untitled");
           try {
             imported = G.WaffleImportReports?.needsProjection();
             const data = imported ? await G.WaffleImportReports.snapshot(p) : p;
             if (host.project() !== startProject) {
-              host.markAutosavePending?.(startProject);
+              startState.hadPending = true; startState.pendingSeq++;
               outcome = "cancelled";
               return null;
             }
@@ -384,30 +434,22 @@ globalThis.WaffleAutosave = (() => {
           catch (e) { warn("serialize", "Autosave couldn't serialise the project: " + e.message); return null; }
         }
         const keyed = !Array.isArray(parts), size = keyed ? parts.size : parts.reduce((n, x) => n + x.length, 0), ts = now();
-        const reuse = head && head.slot === s && head.reason === "auto" && reason === "auto" && ts - head.created < HEAD_MS;
+        const reuse = startState.head && startState.head.slot === s && startState.head.reason === "auto" && reason === "auto" && ts - startState.head.created < HEAD_MS;
         const active = () => !host.folderProject?.() && host.project() === p && G.WaffleHost?.projectGeneration === generation;
-        const kind = p.documents.length === 1 ? p.documents[0].kind : "project";
-        const meta = {id: reuse ? head.id : s + "@" + ts + "-" + SESSION + "-" + ++saves, slot: s, ts, name, size, dirty,
-          reason, revision, session: SESSION, kind, docs: p.documents.length, items: p.documents.reduce((n, d) => n + (d.items?.length || 0), 0), ...extra};
-        const slotRec = {slot: s, name: meta.name, updated: ts, size, dirty: meta.dirty, latest: meta.id,kind};
+        const {meta, slotRec} = snapshotMeta(p, s, {id: reuse ? startState.head.id : null, ts, size, dirty, reason, revision, name, extra});
         // The session names its project before the write, so a crash during it still finds the slot.
         const stillActive = active();
-        const currentSlot = stillActive ? s : (!host.folderProject?.() && !host.importSession?.() && !host.isStarter?.() ? slot : null);
+        const currentSlot = stillActive ? s : (!host.folderProject?.() && !host.importSession?.() && !host.isStarter?.() ? state.slot : null);
         const v = touch({slot: currentSlot});
         if (currentSlot) v.last = {slot: currentSlot, ts, dirty: stillActive ? meta.dirty : !!host.isDirty?.()};
         if (wasDismissed(v, meta.id)) { v.dismissedSnapshots = dismissals(v).filter(id => id !== meta.id); delete v.dismissed; }
         writeIndex(v);
         timing?.ready();
-        try { await write(meta, parts, slotRec, urgent, cost); if (keyed) chunked = active() ? {slot: s, id: meta.id, value: parts.chunks} : null; }
-        catch (e) {
-          chunked = null;
-          if (e?.large) { warn("large", "This project (" + fmtSize(size) + ") is too large for browser recovery storage. Save it to a file."); return null; }
-          if (!quota(e) || extra?.keep) { warn("error", "Autosave failed: " + (e?.message || e) + ". Save the project to a file."); return null; }
-          try { await emergencyPrune(); await write(meta, parts, slotRec, true, cost); }
-          catch { warn("quota", "Recovery storage is full, so autosave is paused. Save the project to a file, or delete old snapshots in File › Recover…"); return null; }
-        }
+        const wrote = await writeWithRetry(meta, parts, slotRec, urgent, cost, {size, keep: !!extra?.keep, st: startState, keyed, active});
+        if (!wrote) return null;
         timing?.end("completed"); timing = null;
-        if (active()) head = reuse ? {...head, ts} : {id: meta.id, slot: s, reason, created: ts, ts};
+        if (active() && startState.writeSeq === startWriteSeq) startState.head = reuse ? {...startState.head, ts} : {id: meta.id, slot: s, reason, created: ts, ts};
+        if (startState.pendingSeq === startPendingSeq && !again) startState.hadPending = false;
         Object.assign(stats, {saves: stats.saves + 1, serializeMs: cost.serialize, writeMs: cost.write, mainThreadMs: cost.serialize + cost.write, longestSliceMs: cost.slice,
           parts: keyed ? parts.keys.length : parts.length, urgent, bytes: size, written: cost.written, fresh: keyed ? parts.fresh.length : parts.length, at: ts, error: ""});
         stats.maxMainThreadMs = Math.max(stats.maxMainThreadMs, stats.mainThreadMs);
@@ -423,9 +465,10 @@ globalThis.WaffleAutosave = (() => {
     }
     function schedule() {
       if (host?.importSession?.()) { G.WaffleForeignDrafts?.schedule(host); return; }
-      const p = host?.project?.(), before = slot;
-      if (p?.documents && slotFor(p) !== before) touch({slot});
+      const p = host?.project?.(), before = state.slot;
+      if (p?.documents && slotFor(p) !== before) touch({slot: state.slot});
       if (pref("general.autosave", true) === false) return;
+      state.pendingSeq++;
       const t = now();
       firstChange ||= t;
       // Efficiency mode (power.js) doubles the debounce: fewer snapshots in a burst of edits, MAX_WAIT unchanged.
@@ -433,15 +476,23 @@ globalThis.WaffleAutosave = (() => {
       due = Math.min(t + quiet, firstChange + MAX_WAIT);
       // An edit moves the time the snapshot is due, not the timer: one already set waits on when it wakes.
       if (!timer) arm(due - t);
+      else if (due <= t) { clearTimeout(timer); arm(0); }
     }
     let due = 0, armed = 0;
     function arm(ms) { armed = due; timer = setTimeout(wake, Math.max(0, ms)); }
     function wake() {
       if (due > armed) { arm(due - now()); return; }
-      timer = 0; idle(() => save("auto"));
+      timer = 0;
+      const seq = ++idleSeq, ownerState = state;
+      pendingIdle = ownerState;
+      idle(() => {
+        if (seq !== idleSeq) return;
+        pendingIdle = null;
+        save("auto");
+      });
     }
     const flush = (reason = host?.isDirty?.() ? "exit" : "saved") => save(reason, true);
-    function closed() { clearTimeout(timer); timer = 0; const v = touch({slot: null}); delete v.last; writeIndex(v); } // Close Project
+    function closed() { clearScheduled(true); state.slot = state.anchor = state.head = state.chunked = null; state.hadPending = false; const v = touch({slot: null}); delete v.last; writeIndex(v); } // Close Project
 
     // ---- restoring ------------------------------------------------------------------------------
     async function projectFrom(json) {
@@ -453,51 +504,76 @@ globalThis.WaffleAutosave = (() => {
       if (L) await L.need(L.validatorsFor(p));
       try { return G.Waffle?.validate ? G.Waffle.validate(p) : p; } catch { throw invalid(); }
     }
-    function openSlots() {
-      const set = new Set();
-      if (slot) set.add(slot);
-      for (const s of host?.autosaveSlots?.() || []) if (s) set.add(s);
-      return set;
+    const openSlots = (excludeActive = false) => openSlotsExcluding(excludeActive ? state : null);
+    function snapshotMeta(p, s, {id = null, ts, size, dirty: isDirty, reason, revision: rev, name = String(p.name || "Untitled"), extra = null}) {
+      const kind = p.documents.length === 1 ? p.documents[0].kind : "project";
+      const meta = {id: id || s + "@" + ts + "-" + SESSION + "-" + ++saves, slot: s, ts, name, size, dirty: !!isDirty,
+        reason, revision: rev, session: SESSION, kind, docs: p.documents.length,
+        items: p.documents.reduce((n, d) => n + (d.items?.length || 0), 0), ...extra};
+      return {meta, slotRec: {slot: s, name: meta.name, updated: ts, size, dirty: meta.dirty, latest: meta.id, kind}};
     }
-    async function flushParked(p, saved, {dirty: isDirty = true, revision: rev = null, reason = "exit"} = {}) {
-      if (!p?.documents) return null;
-      const s = saved?.slot || ("doc:" + p.documents[0].id);
-      if (saved) { saved.slot = s; saved.hadPending = false; }
+    function writeWithRetry(meta, parts, slotRec, urgent, cost, {size, keep = false, st = null, keyed = false, active = null} = {}) {
+      return enqueueWrite(async () => {
+        if (st?.disposed) return false;
+        try {
+          await write(meta, parts, slotRec, urgent, cost);
+          if (keyed && st) st.chunked = (!active || active()) ? {slot: meta.slot, id: meta.id, value: parts.chunks} : null;
+          return true;
+        } catch (e) {
+          if (st) st.chunked = null;
+          if (e?.large) { warn("large", "This project (" + fmtSize(size) + ") is too large for browser recovery storage. Save it to a file."); return false; }
+          if (!quota(e) || keep) { warn("error", "Autosave failed: " + (e?.message || e) + ". Save the project to a file."); return false; }
+          try { await emergencyPrune(); await write(meta, parts, slotRec, true, cost); return true; }
+          catch { warn("quota", "Recovery storage is full, so autosave is paused. Save the project to a file, or delete old snapshots in File › Recover…"); return false; }
+        }
+      });
+    }
+    async function flushSession(p, st, {dirty: isDirty = true, revision: rev = null, reason = "exit"} = {}) {
+      if (!p?.documents?.length || st?.disposed) return null;
+      const s = st ? slotFor(p, st) : ("doc:" + (p.documents[0]?.id || p.name || "project"));
+      const pendingSeq = st?.pendingSeq || 0;
+      const writeSeq = st ? ++st.writeSeq : 0;
       const ts = now(), cost = {serialize: 0, write: 0, slice: 0, written: 0};
       const parts = await produce(p, true, cost);
+      if (st?.disposed) return null;
       const size = parts.reduce((n, x) => n + x.length, 0);
-      const kind = p.documents.length === 1 ? p.documents[0].kind : "project";
-      const meta = {id: s + "@" + ts + "-" + SESSION + "-" + ++saves, slot: s, ts, name: String(p.name || "Untitled"),
-        size, dirty: !!isDirty, reason, revision: rev, session: SESSION, kind, docs: p.documents.length,
-        items: p.documents.reduce((n, d) => n + (d.items?.length || 0), 0)};
-      const slotRec = {slot: s, name: meta.name, updated: ts, size, dirty: meta.dirty, latest: meta.id, kind};
-      await write(meta, parts, slotRec, true, cost);
-      if (saved) saved.head = {id: meta.id, slot: s, reason, created: ts, ts};
+      const {meta, slotRec} = snapshotMeta(p, s, {ts, size, dirty: isDirty, reason, revision: rev});
+      const wrote = await writeWithRetry(meta, parts, slotRec, true, cost, {size, st});
+      if (st?.disposed) return null;
+      if (!wrote) { if (st) { st.hadPending = true; st.pendingSeq++; } return null; }
+      if (st) {
+        if (st.writeSeq === writeSeq) st.head = {id: meta.id, slot: s, reason, created: ts, ts};
+        if (st.pendingSeq === pendingSeq) st.hadPending = false;
+      }
       await refreshRecent().catch(() => {});
       return meta;
     }
-    function park() {
-      const hadPending = !!timer || !!again;
-      clearTimeout(timer); timer = 0; firstChange = 0; again = false; chunked = null;
-      const p = host?.project?.();
-      const saved = {slot, anchor, head, hadPending};
-      if (hadPending && p?.documents && !host.folderProject?.() && !host.importSession?.() && !host.isStarter?.() && pref("general.autosave", true) !== false) {
-        if (!saved.slot) saved.slot = slotFor(p);
-        flushParked(p, saved, {dirty: !!host.isDirty?.(), revision: host.revision?.() ?? null, reason: "auto"}).catch(() => { saved.hadPending = true; });
+    function pauseSession(curState = state) {
+      const hadPending = !!timer || !!again || pendingIdle === curState;
+      clearScheduled(true);
+      if (curState) {
+        curState.chunked = null;
+        if (hadPending) { curState.hadPending = true; curState.pendingSeq++; }
       }
-      slot = anchor = head = null;
-      return saved;
+      const p = host?.project?.();
+      if (hadPending && curState && p?.documents?.length && !host.folderProject?.() && !host.importSession?.() && !host.isStarter?.() && pref("general.autosave", true) !== false) {
+        if (!curState.slot) curState.slot = slotFor(p, curState);
+        flushSession(p, curState, {dirty: !!host.isDirty?.(), revision: host.revision?.() ?? null, reason: "auto"}).catch(() => { curState.hadPending = true; curState.pendingSeq++; });
+      }
+      return curState;
     }
-    function resume(saved) {
-      clearTimeout(timer); timer = 0; firstChange = 0; again = false; chunked = null;
-      slot = saved?.slot ?? null; anchor = saved?.anchor ?? null; head = saved?.head ?? null;
-      const v = touch({slot});
-      if (slot) v.last = {slot, ts: now(), dirty: !!host?.isDirty?.()};
+    function useSession(nextState) {
+      clearScheduled(true);
+      state = nextState || createSessionState();
+      state.chunked = null;
+      const v = touch({slot: state.slot});
+      if (state.slot) v.last = {slot: state.slot, ts: now(), dirty: !!host?.isDirty?.()};
       else if (v.last && !openSlots().has(v.last.slot)) delete v.last;
       writeIndex(v);
-      if (saved?.hadPending && host?.isDirty?.()) schedule();
+      if (state.hadPending && host?.isDirty?.()) schedule();
+      return state;
     }
-    function detach(p) { again = false; slot = "copy:" + SESSION + "-" + (++detachedCount); anchor = p.documents[0]?.id || null; head = null; }
+    function detach(p) { again = false; state.slot = "copy:" + SESSION + "-" + (++detachedCount); state.anchor = p.documents[0]?.id || null; state.head = null; }
     async function restore(id, {copy = false, force = false, atLaunch = false, add = false, current} = {}) {
       const timing = G.WaffleDiagnostics?.performance?.begin("project","load");
       let outcome = "failed";
@@ -506,8 +582,7 @@ globalThis.WaffleAutosave = (() => {
         if (copy) p.name = String(p.name || "Untitled") + " (recovered)";
         const open = add && host?.openProject ? host.openProject : host?.replaceProject;
         if (!open) throw Error("This editor build can't restore projects.");
-        const parkedSlots = new Set(host?.parkedAutosaveSlots?.() || []);
-        const slotTaken = !copy && (add ? openSlots().has(meta.slot) : parkedSlots.has(meta.slot));
+        const slotTaken = !copy && (add ? openSlots(false).has(meta.slot) : openSlots(true).has(meta.slot));
         if (atLaunch && (G.__waffleOpeningProject || host.isStarter?.() === false) ||
             !await open(p, {copy: copy || slotTaken, force, dirty: copy || meta.dirty, current})) {
           outcome = "cancelled";
@@ -515,8 +590,8 @@ globalThis.WaffleAutosave = (() => {
         }
         timing?.ready();
         if (copy || slotTaken) detach(p);
-        else { slot = meta.slot; anchor = p.documents.some(d => "doc:" + d.id === meta.slot) ? meta.slot.slice(4) : p.documents[0]?.id || null; }
-        const v = touch({slot}); v.last = {slot, ts: now(), dirty: copy || meta.dirty}; writeIndex(v);
+        else { state.slot = meta.slot; state.anchor = p.documents.some(d => "doc:" + d.id === meta.slot) ? meta.slot.slice(4) : p.documents[0]?.id || null; }
+        const v = touch({slot: state.slot}); v.last = {slot: state.slot, ts: now(), dirty: copy || meta.dirty}; writeIndex(v);
         host.info?.((copy ? "Opened a copy of " : "Restored ") + meta.name + " from " + fmtTime(meta.ts, now()) + " (" + fmtSize(meta.size) + ")");
         outcome = "completed";
         return true;
@@ -526,7 +601,7 @@ globalThis.WaffleAutosave = (() => {
       } finally { timing?.end(outcome); }
     }
     async function openRecent(s) {
-      const existing = host?.projectIdForAutosaveSlot?.(s);
+      const existing = (host?.sessions?.() || []).find(x => x.autosave?.slot === s)?.id;
       if (existing) return !!await host.activateProject?.(existing);
       const rec = recentCache.find(r => r.slot === s) || (await refreshRecent()).find(r => r.slot === s);
       const list = (await allMetas()).filter(m => m.slot === s).sort((a, b) => b.ts - a.ts);
@@ -649,12 +724,12 @@ globalThis.WaffleAutosave = (() => {
       // instead of a localStorage write every BEAT ms for the life of the window (energy.md).
       const lockLive = typeof locks?.request === "function" && typeof locks?.query === "function";
       if (!lockLive && typeof G.setInterval === "function") G.setInterval(() => touch({}), BEAT)?.unref?.();
-      G.addEventListener?.("pagehide", () => { const v = touch({clean: true}); if (slot) v.last = {slot, ts: now(), dirty: !!host.isDirty?.()}; writeIndex(v); });
+      G.addEventListener?.("pagehide", () => { const v = touch({clean: true}); if (state.slot) v.last = {slot: state.slot, ts: now(), dirty: !!host.isDirty?.()}; writeIndex(v); });
       G.addEventListener?.("pageshow", e => { if (e.persisted) touch({clean: false}); });
       G.document?.addEventListener?.("visibilitychange", () => {
         if (G.document.visibilityState !== "hidden") return;
         if (lockLive) touch({});
-        if (timer || host.importSession?.()) save("hidden", true).catch(e=>host.info?.(e.message));
+        if (timer || pendingIdle || host.importSession?.()) save("hidden", true).catch(e=>host.info?.(e.message));
         host.flushParkedProjects?.("hidden");
       });
       h.registerAction?.("recover", () => { openBrowser(); });
@@ -666,12 +741,12 @@ globalThis.WaffleAutosave = (() => {
       later(() => boot().catch(e => host.info?.("Recovery storage: " + e.message)));
     }
     const self = {
-      retain, decide, decideRestart, plan, fmtSize, fmtTime, schedule, flush, flushParked, closed, save, park, resume, detach, attach, boot, launchHome, restore, openRecent, openRecovery, openBrowser, dismiss,
+      retain, decide, decideRestart, plan, fmtSize, fmtTime, schedule, flush, flushSession, createSessionState, pauseSession, useSession, closed, save, detach, attach, boot, launchHome, restore, openRecent, openRecovery, openBrowser, dismiss,
       // Stable API: one snapshot's metadata and project text, whatever the storage layout (chunks
       // shared between snapshots, numbered parts, or localStorage). Rejects when it is gone.
       read: id => readData(id).then(({meta, json}) => ({meta, text: json})),
       foreignHeads, list: allMetas, remove: removeIds, recent: () => { const open = openSlots(); return recentCache.filter(r => !open.has(r.slot)); }, refreshRecent, stats: () => ({...stats, backend, pending: !!timer}),
-      slot: () => slot, session: SESSION, backend: () => backend, describe: m => [fmtTime(m.ts, now()), fmtSize(m.size), (m.items || 0).toLocaleString() + " objects",
+      slot: () => state.slot, session: SESSION, backend: () => backend, describe: m => [fmtTime(m.ts, now()), fmtSize(m.size), (m.items || 0).toLocaleString() + " objects",
         REASONS[m.reason] || m.label || m.reason, m.dirty ? "unsaved changes" : "saved"].join(" · "), fmtTimeNow: ts => fmtTime(ts, now())};
     return self;
   }

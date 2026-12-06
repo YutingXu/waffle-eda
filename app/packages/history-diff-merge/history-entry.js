@@ -120,7 +120,7 @@ globalThis.WaffleHistoryEntry = (() => {
     let lastBinding = bound();
     const onProject = event => {
       const context = bound();
-      if (!event && sameBinding(context, lastBinding)) { paintStatus(); return; }
+      if (!event && sameBinding(context, lastBinding)) { sync(); paintStatus(); return; }
       lastBinding = context;
       logCache = null;
       if (event?.detail?.fromSave) {

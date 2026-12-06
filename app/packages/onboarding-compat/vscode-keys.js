@@ -41,21 +41,17 @@ globalThis.WaffleVSKeys = (() => {
   const tabOf = id => doc.querySelector('#document-tabs [data-tab="' + CSS.escape(id) + '"]');
 
   // ------------------------------------------------------------------ document history
-  const projectTabs = new WeakMap();
-  let mru = [], closed = [], trackedProject = null;
-  function syncProjectTabs() {
-    const p = host?.project?.();
-    if (!p || p === trackedProject) return;
-    if (trackedProject) projectTabs.set(trackedProject, {mru, closed});
-    const saved = projectTabs.get(p) || {mru: [], closed: []};
-    trackedProject = p; mru = saved.mru; closed = saved.closed;
+  const fallbackTabs = {mru: [], closed: []};
+  function tabsState() {
+    const ts = host?.activeSession?.()?.tabState;
+    return ts ? (ts.vsk ??= {mru: [], closed: []}) : fallbackTabs;
   }
   function noteDocument() {
-    syncProjectTabs();
+    const st = tabsState();
     const id = host?.currentId?.(); if (!id) return;
     const ids = new Set(docs().map(d => d.id));
-    mru = [id, ...mru.filter(x => x !== id && ids.has(x))];
-    closed = closed.filter(x => ids.has(x) && x !== id);
+    st.mru = [id, ...st.mru.filter(x => x !== id && ids.has(x))];
+    st.closed = st.closed.filter(x => ids.has(x) && x !== id);
     const tab = tabOf(id); if (tab?.hidden) tab.hidden = false;
   }
   // A native folder may contain hydrated owners with no open tab.
@@ -66,7 +62,7 @@ globalThis.WaffleVSKeys = (() => {
   }
   // Open documents, most recent first, then the rest in tab order.
   function order() {
-    const open = openTabs().map(d => d.id);
+    const open = openTabs().map(d => d.id), mru = tabsState().mru;
     return [...mru.filter(id => open.includes(id)), ...open.filter(id => !mru.includes(id))];
   }
 
@@ -124,7 +120,8 @@ globalThis.WaffleVSKeys = (() => {
     const apply = () => { for (const id of ids) { const tab = tabOf(id); if (tab) tab.hidden = true; } };
     const motion = globalThis.WaffleSpatialMotion;
     if (motion) motion.tabLayout(doc.getElementById("document-tabs"),apply); else apply();
-    closed = [...ids.slice().reverse(), ...closed.filter(x => !ids.includes(x))].slice(0, 20);
+    const st = tabsState();
+    st.closed = [...ids.slice().reverse(), ...st.closed.filter(x => !ids.includes(x))].slice(0, 20);
   }
   function show(id) {
     const tab = tabOf(id), motion = globalThis.WaffleSpatialMotion;
@@ -132,11 +129,12 @@ globalThis.WaffleVSKeys = (() => {
       const apply = () => { tab.hidden = false; };
       if (motion) motion.tabLayout(tab.parentElement,apply); else apply();
     }
-    closed = closed.filter(x => x !== id);
+    const st = tabsState();
+    st.closed = st.closed.filter(x => x !== id);
   }
   function reopenDocument() {
     const ids = new Set(docs().map(d => d.id));
-    const id = closed.find(x => ids.has(x));
+    const id = tabsState().closed.find(x => ids.has(x));
     if (!id) { info(t("No closed document to reopen.")); return; }
     show(id);
     host.selectDocument(id);
@@ -322,18 +320,19 @@ globalThis.WaffleVSKeys = (() => {
     for (const id of ["shortcuts", "cheatsheet"]) on(id, () => cheatsheet({previous: doc.activeElement}));
     for (let n = 1; n <= 9; n++) on("doc-tab-" + n, () => docTab(n));
     h.on?.("document", noteDocument);
+    const syncHiddenTabs = () => {
+      const cur = host.currentId?.(), hidden = new Set(tabsState().closed);
+      for (const tab of doc.querySelectorAll("#document-tabs [data-tab]")) {
+        const id = tab.dataset.tab;
+        tab.hidden = id !== cur && hidden.has(id);
+      }
+    };
     h.on?.("replace", () => {
       finish(false);
-      syncProjectTabs(); noteDocument();
-      const target = trackedProject;
-      queueMicrotask(() => {
-        if (host?.project?.() !== target) return;
-        const cur = host.currentId?.(), hidden = new Set(closed);
-        for (const tab of doc.querySelectorAll("#document-tabs [data-tab]")) {
-          const id = tab.dataset.tab;
-          tab.hidden = id !== cur && hidden.has(id);
-        }
-      });
+      noteDocument();
+      syncHiddenTabs();
+      const target = host?.project?.();
+      queueMicrotask(() => { if (host?.project?.() === target) syncHiddenTabs(); });
     });
     noteDocument();
     addEventListener("keydown", e => { track(e); noteKey(e); peekDown(e); }, true);

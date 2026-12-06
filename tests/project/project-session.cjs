@@ -24,9 +24,11 @@ const done = (async () => {
   ctx.globalThis = ctx;
   loadScript(ctx, "app/shell/workbench/project-session.js");
   loadScript(ctx, "app/shell/project-io-staging/leave-project.js");
+  loadScript(ctx, "app/kernel/transactions/undo-store.js");
 
   const PS = ctx.WaffleProjectSession;
   const Leave = ctx.WaffleLeaveProject;
+  const Undo = ctx.WaffleUndoStore;
 
   // 1. ProjectScope: LIFO disposal, AbortSignal, idempotence, error isolation, late add.
   {
@@ -183,7 +185,64 @@ const done = (async () => {
     assert.equal(await Leave.confirmSave(), null);
   }
 
-  console.log("PASS project-session: ProjectScope, ProjectCacheStore, ProjectSession dispose, and inactive WaffleLeaveProject");
+  // 5. WaffleUndoStore per-session instances: isolated undo stacks, non-colliding epochs, O(1) use() swap.
+  {
+    const u1 = Undo.create(), u2 = Undo.create();
+    const p1 = {name: "P1", library: [], documents: [{id: "d1", kind: "schematic", items: [{id: "i1", x: 0}]}]};
+    const p2 = {name: "P2", library: [], documents: [{id: "d1", kind: "schematic", items: [{id: "i1", x: 10}]}]};
+    const h1 = [], f1 = [], h2 = [], f2 = [];
+
+    Undo.use(u1);
+    const m1 = Undo.mark(p1, {current: "d1"});
+    p1.documents[0].items[0].x = 5;
+    Undo.checkpoint(h1, f1, m1, "Move P1");
+    Undo.record(p1);
+    const lv1 = Undo.libraryVersion();
+
+    Undo.use(u2);
+    const m2 = Undo.mark(p2, {current: "d1"});
+    p2.documents[0].items[0].x = 25;
+    Undo.checkpoint(h2, f2, m2, "Move P2");
+    Undo.record(p2);
+    const lv2 = Undo.libraryVersion();
+    assert.notEqual(lv1, lv2, "independent undo instances have non-colliding version epochs");
+
+    // Switch back to u1 and undo ONLY p1 (also verify verifiedProject does not wipe populated root).
+    Undo.use(u1, p1);
+    assert.equal(Undo.libraryVersion(), lv1, "warm switch back does not bump libraryVersion");
+    Undo.jump(h1, f1, Undo.mark(p1, {current: "d1"}), -1);
+    assert.equal(p1.documents[0].items[0].x, 0, "u1 undo restored p1 cleanly");
+    assert.equal(p2.documents[0].items[0].x, 25, "p2 remained untouched");
+
+    // Clean folder instance (root === null, cleanFolder === pClean) stays warm across use() round-trips.
+    const uClean = Undo.create(), pClean = {name: "Clean", library: [], documents: [{id: "c1", kind: "pcb", items: []}]};
+    Undo.use(uClean, pClean);
+    const cleanOuter = Undo.outer();
+    Undo.use(u2);
+    Undo.use(uClean, pClean);
+    assert.equal(Undo.outer(), cleanOuter, "clean native folder instance stays warm without gap() on switch back");
+
+    // Switch back to u2 and undo ONLY p2.
+    Undo.use(u2);
+    Undo.jump(h2, f2, Undo.mark(p2, {current: "d1"}), -1);
+    assert.equal(p2.documents[0].items[0].x, 10, "u2 undo restored p2 cleanly");
+
+    // Disposing the active instance rotates currentInstance(); use(disposed) recovers with a live instance.
+    u2.dispose();
+    assert.equal(u2.isDisposed(), true);
+    assert.notEqual(Undo.currentInstance(), u2);
+    assert.equal(Undo.currentInstance().isDisposed(), false);
+    const recovered = Undo.use(u2);
+    assert.notEqual(recovered, u2);
+    assert.equal(recovered.isDisposed(), false);
+
+    u1.dispose();
+    uClean.dispose();
+    assert.equal(u1.root(), null);
+    assert.equal(u2.root(), null);
+  }
+
+  console.log("PASS project-session: ProjectScope, ProjectCacheStore, ProjectSession dispose, inactive WaffleLeaveProject, and per-session UndoStore");
 })();
 globalThis.__testDone = done;
 done.catch(err => { console.error(err); if (typeof process !== "undefined") process.exitCode = 1; });

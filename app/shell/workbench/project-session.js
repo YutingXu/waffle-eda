@@ -101,8 +101,6 @@ globalThis.WaffleProjectSession = (() => {
       future: o.future || [],
       undo: o.undo || null,
       autosave: o.autosave || null,
-      undoState: null,
-      autosaveState: null,
       split: null,
       tabState: o.tabState || {split: null},
       scope: createScope(),
@@ -157,8 +155,6 @@ globalThis.WaffleProjectSession = (() => {
         this.autosave?.dispose?.();
         this.undo = null;
         this.autosave = null;
-        this.undoState = null;
-        this.autosaveState = null;
         this.split = null;
         this.defs = null;
         this.defsKey = null;
