@@ -712,7 +712,7 @@ globalThis.WaffleSupportPlace = (() => {
     if (!c || c.project !== project) return false;
     if (!E || !c.cursor) return !c.cursor && c.rev === H.revision?.();
     const S = E.of(board, c.cursor, {project, defs: H.defs?.()}), o = S?.outside;
-    if (!o || o.project || o.parameters || o.documents || o.keys.size || o.library && !definitionsStand(o.definitions)) return false;
+    if (!o || o.project || o.parameters || o.documents || o.keys.size || o.library && !definitionsStand(o.definitionsBefore)) return false;
     for (const x of S.objects.values()) {
       if (x.was?.kind !== "part" && x.now?.kind !== "part") continue;
       if (!x.was || !x.now || !placedOnly(x.was.item, x.now.item)) return false;

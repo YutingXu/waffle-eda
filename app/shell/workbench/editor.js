@@ -517,8 +517,9 @@
         if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo")store.record(project,touched);
         else{
           store?.touch?.(project,touched,source==="undo");
-          // A folder records each change at once, the editor's own after an undo (the units it keeps) too.
-          if(source==="undo"&&touched&&folder())store?.sync?.(project);
+          // The editor's own change after an undo (the units it keeps) is recorded at once, as it declares it: left
+          // for later, the journal could not be read until then and every reader of it would read the board.
+          if(source==="undo"&&touched)store?.sync?.(project);
         }
       }finally{folderDerived=false;}
     }
@@ -526,7 +527,7 @@
     if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
     dirtyState(folder()?folder().dirty:true);refreshDefs(false,source!=="pours");pcbEdit?.recorded?.();
     if(!folder())globalThis.WaffleAutosave?.schedule();
-    refreshEdited(!source);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source});
+    refreshEdited(!source||source==="undo");editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
   }
@@ -991,7 +992,7 @@
     const facts=overview&&overviewFacts(d),shown=inspectorStamp,aside=!shown&&overviewAside||null;
     // An overview set aside while a selection was shown is put back when it would be built the same.
     inspectorStamp=facts&&globalThis.WaffleUndoStore?.trackOverview?.(d,project,aside?aside.stamp:shown,
-      [defs,unit(),globalThis.WaffleBoardShape,globalThis.WaffleComponentClasses,globalThis.WaffleRooms,
+      [unit(),globalThis.WaffleBoardShape,globalThis.WaffleComponentClasses,globalThis.WaffleRooms,
         pcbEdit,JSON.stringify(globalThis.WafflePCBEdit?.filters?.pcb),...facts],
       // The Links section joins the built panel on its own and reads no board geometry: open, it holds nothing back.
       aside?true:reuseOverview&&!panel.querySelector("details[open]:not(.intel-links)"));
@@ -1404,8 +1405,9 @@
     if(structure)renderExplorer();
     renderComponents();inspect(reuseOverview);syncTools();if(structure)syncSplit();draw();}
   // After a recorded edit the change summary (edit-summary.js) says what it changed. An edit that changed
-  // only objects of the open document leaves the tabs, the explorer, the menus and the split as they are;
-  // the parts list, Properties and the tool controls each redo only what they show of the change.
+  // only objects of the open document, the library or both leaves the tabs, the explorer, the menus and the
+  // split as they are (none of them shows the library); the parts list, Properties and the tool controls each
+  // redo only what they show of the change.
   let chromeAt=null,summaryAsked=false;
   function editedObjectsOnly(){
     const E=globalThis.WaffleEditSummary,d=doc(),was=chromeAt;
@@ -1413,7 +1415,8 @@
     const env={project,defs},S=was&&was.doc===d&&was.project===project?E.of(d,was.cursor,env):null;
     const cursor=S?S.cursor:E.cursor(d,env);
     chromeAt=cursor?.stamp?{doc:d,project,cursor}:null;
-    return !!S?.outside&&!S.outside.any;
+    const o=S?.outside;
+    return !!o&&!o.project&&!o.parameters&&!o.documents&&!o.keys.size;
   }
   function refreshEdited(reuseOverview){
     if(!editedObjectsOnly()){refresh(reuseOverview);return;}

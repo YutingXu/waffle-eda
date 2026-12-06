@@ -116,17 +116,42 @@ globalThis.WaffleComponentClasses = (() => {
   // changed part as it was and as it is, and the board is not read. The names stand while each changed
   // part brings the same names. The members stand while it also bears the same designator and, on a board
   // with rooms, is bound to the same room (the same part, link and channel).
+  // A library change stands while every definition it changed that a part reads names the same classes
+  // as when it was read (K.read: the classes each definition a part reads named then).
   const kept = new WeakMap();
   let summaryAsked = false;
-  function moved(S, K) {
+  const named = def => paramClasses(def?.parameters).join("\n");
+  // The definitions a part reads, noted with the classes they name.
+  function reads(p, K) {
+    if (p?.kind !== "part") return;
+    if (!K.read.has(p.def)) K.read.set(p.def, named(K.defs.get(p.def)));
+    const sp = K.schPart.get(linkKey(p.link));
+    if (sp && !K.read.has(sp.def)) K.read.set(sp.def, named(K.defs.get(sp.def)));
+  }
+  // The definitions a library change named, as they are now (the library is read once for them).
+  function followLibrary(ids, K, project) {
+    if (!ids) return false;
+    if (!ids.size) return true;
+    const now = new Map();
+    for (const d of project?.library || []) if (ids.has(d?.id)) now.set(d.id, d);
+    for (const id of ids) {
+      const def = now.get(id);
+      if (def) K.defs.set(id, def); else K.defs.delete(id);
+      if (K.read.has(id) && K.read.get(id) !== named(def)) return false;
+    }
+    return true;
+  }
+  function moved(S, K, project) {
     const o = S.outside;
-    if (o.library || o.project || o.parameters || o.documents) return "names";
+    if (o.project || o.parameters || o.documents) return "names";
     for (const k of o.keys) if (k !== "pcbDrawing" && k !== "lengthTuning") return "names";
+    if (o.library && !followLibrary(o.definitions, K, project)) return "names";
     let members = false;
     for (const x of S.objects.values()) {
       if (x.was?.kind !== "part" && x.now?.kind !== "part") continue;
       const a = x.was?.item, b = x.now?.item;
       if (brings(a, K) !== brings(b, K)) return "names";
+      reads(b, K);
       // A room's class is the parts bound to the room: by channel (the part's own, or its link's), by a
       // list of parts, or by another class (rooms.js members). Where a part lies does not come into it.
       if ((a?.ref || "") !== (b?.ref || "") || K.rooms && (!a || !b || a.id !== b.id || (a.link || "") !== (b.link || "") || (a.channel || "") !== (b.channel || ""))) members = true;
@@ -141,11 +166,13 @@ globalThis.WaffleComponentClasses = (() => {
     }
     const env = {project}, was = kept.get(doc);
     if (was && was.project === project) {
-      const S = E.of(doc, was.cursor, env), what = S?.outside ? moved(S, was.sources) : "names";
+      const S = E.of(doc, was.cursor, env), what = S?.outside ? moved(S, was.sources, project) : "names";
       if (what !== "names") { was.cursor = S.cursor; if (what) was.map = null; return was; }
     }
     const at = E.cursor(doc, env), from = sources(project), m = build(doc, project, {sources: from});
     from.rooms = !!globalThis.WaffleRooms?.list?.(doc)?.length;
+    from.read = new Map();
+    for (const p of parts(doc)) reads(p, from);
     const next = {cursor: at, project, map: m, names: [...m.keys()], sources: from};
     if (at?.stamp) kept.set(doc, next); else kept.delete(doc);
     return next;

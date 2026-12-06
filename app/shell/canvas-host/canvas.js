@@ -51,9 +51,10 @@ globalThis.WaffleCanvas = (() => {
     for(const name of names)add(name);
   }
   let copperTally=null,footprintCopper=new WeakMap(),footprintCopperAt,summaryAsked=false;
-  // A change outside the items that can change what a part's footprint names: the library, and the
-  // layer stack (a mirrored footprint is read against the board's inner layers, pcb-appearance.js).
-  const changesFootprints=o=>o.library||o.keys.has("stackup")||o.keys.has("*");
+  // A change outside the items that can change what a part's footprint names: the layer stack (a mirrored
+  // footprint is read against the board's inner layers, pcb-appearance.js). A library change is followed by
+  // the parts of the definitions it changed (definitions below).
+  const changesFootprints=o=>o.keys.has("stackup")||o.keys.has("*");
   const copperLists=new WeakMap();
   // env ({project}): the document is the editor's own. Its layers are then kept from edit to edit by
   // the change summary (edit-summary.js) and the board is not read again after each one.
@@ -63,7 +64,7 @@ globalThis.WaffleCanvas = (() => {
     if(E){
       const library=globalThis.WaffleUndoStore?.libraryVersion?.();
       if(library!==footprintCopperAt){footprintCopper=new WeakMap();footprintCopperAt=library;}
-      copperTally??=E.tally({keys:(item,d,f,count)=>copperNames(item,d,f,count,footprintCopper),outside:changesFootprints});
+      copperTally??=E.tally({keys:(item,d,f,count)=>copperNames(item,d,f,count,footprintCopper),outside:changesFootprints,definitions:true});
       state=copperTally.read(doc,{defs,project:env.project});
       // The same list for as long as the board uses the same layers: a reader sees by it that nothing moved.
       // (A changed layer stack starts the tally again, changesFootprints.)

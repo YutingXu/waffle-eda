@@ -30,10 +30,11 @@
 //   S.outside         what changed outside the items since the cursor: {library, project, parameters,
 //                     pours, documents (another document), documentFields (another document's own
 //                     fields, not only its objects), keys: Set of the document's own fields (rules,
-//                     stackup, rooms, outline …), any, definitions: the library definitions changed in
-//                     place, each with its JSON text at the cursor (a Map, empty when the library did
-//                     not change; null when the journal cannot name them: a definition came or went,
-//                     a gap)}; null when not known
+//                     stackup, rooms, outline …), definitions: Set of the ids of the definitions
+//                     the library changes added, removed or changed (null: the journal cannot name
+//                     them), definitionsBefore: the definitions changed in place, each with its JSON
+//                     text at the cursor (a Map, empty when the library did not change; null when the
+//                     journal cannot name them: a definition came or went, a gap), any}; null when not known
 //   S.scope(types)    the rule scope table's answer (WaffleRules.kit.membership) for these rule types
 //                     over the range: {all, why, rules, nets, components, ids, boxes}. It needs a
 //                     whole cursor, and is asked while the journal still stands at S.to
@@ -212,12 +213,24 @@ globalThis.WaffleEditSummary = (() => {
     if (!before || !now) return null;
     const keys = new Set();
     if (before.keys && now.keys) for (const k of Object.keys(now.keys)) if (now.keys[k] !== before.keys[k]) keys.add(k);
+    let definitions;
     const out = {library: before.library !== now.library, project: before.project !== now.project, parameters: before.parameters !== now.parameters,
-      pours: before.pours !== now.pours, documents: before.others !== now.others, documentFields: before.otherFields !== now.otherFields, keys};
+      pours: before.pours !== now.pours, documents: before.others !== now.others, documentFields: before.otherFields !== now.otherFields, keys,
+      // The ids of the definitions the library changes added, removed or changed (an empty set when the
+      // library did not change), or null when the journal cannot name them.
+      get definitions() {
+        if (definitions === undefined) {
+          let ids = null;
+          if (!out.library) ids = new Set();
+          else try { ids = store?.libraryChanges?.(before.library, now.library) ?? null; } catch { ids = null; }
+          definitions = ids;
+        }
+        return definitions;
+      }};
     // "*": a field changed that this thread's journal cannot name (a worker's mirror counts them together).
     if (!keys.size && before.outer !== now.outer) keys.add("*");
     out.any = out.library || out.project || out.parameters || out.documents || keys.size > 0;
-    out.definitions = !out.library ? NO_DEFINITIONS : store?.definitionsChanged?.(before.library) ?? null;
+    out.definitionsBefore = !out.library ? NO_DEFINITIONS : store?.definitionsChanged?.(before.library) ?? null;
     return out;
   }
   const NO_DEFINITIONS = Object.freeze(new Map());
@@ -460,10 +473,16 @@ globalThis.WaffleEditSummary = (() => {
   // A count of keys over a document's objects, kept up to date from the summaries: for a reader
   // that asks "which layers (classes, nets …) does this board use" after every edit, and would
   // otherwise read the whole board to answer.
-  //   const T = WaffleEditSummary.tally({keys(item, doc, defs, add), outside(o)})
+  //   const T = WaffleEditSummary.tally({keys(item, doc, defs, add), outside(o), definitions})
   //     keys     calls add(key) for each key an object counts under
   //     outside  given S.outside, says whether a change outside the items changes any object's
   //              keys (default: any change does, a refill included)
+  //     definitions  true: a part's keys read its definition (and the one a mirrored footprint is
+  //              read from, mirrorOf). A library change the journal names (S.outside.definitions)
+  //              is then followed by counting the parts of those definitions again, not the board;
+  //              outside(o) is asked about the rest of S.outside. Each part's keys are kept for it.
+  //     members  true: the ids of the objects under each key are kept too (T.read(...).members, Map<key,
+  //              Set<id>>); not with definitions
   //   T.read(doc, env) -> {counts: Map<key, count>, version, kept}
   //     version  changes when a key enters or leaves the tally
   //     kept     false when the journal could not be read: the counts come from reading the
@@ -471,7 +490,69 @@ globalThis.WaffleEditSummary = (() => {
   const join = (members, k, id) => { let s = members.get(k); if (!s) members.set(k, s = new Set()); s.add(id); };
   const leave = (members, k, id) => { const s = members.get(k); if (s && s.delete(id) && !s.size) members.delete(k); };
   function tally(spec) {
-    const states = new WeakMap(), outside = spec.outside || (o => o.any || o.pours);
+    const states = new WeakMap(), outside = spec.outside || (o => o.any || o.pours), byDefinition = !!spec.definitions;
+    // A part's keys, kept for it (by id) with what it read them from: the definitions it reads (mirrors,
+    // by the definition they mirror) are noted on the way.
+    function keep(st, item, doc, defs, keys) {
+      st.parts.set(item.id, keys);
+      const from = defs?.get?.(item.def)?.mirrorOf;
+      if (from != null) { let m = st.mirrors.get(from); if (!m) st.mirrors.set(from, m = new Set()); m.add(item.def); }
+    }
+    const listed = (item, doc, defs) => { const out = []; spec.keys(item, doc, defs, k => { out.push(k); }); return out; };
+    // The parts of the definitions a library change named, counted again: false when the journal cannot say which.
+    function followLibrary(st, S, doc, defs, store, project, inc, dec) {
+      const changed = S.outside.definitions;
+      if (!changed) return false;
+      if (!changed.size) return true;
+      let uses;
+      try { uses = store?.documentItems?.(doc, project)?.uses; } catch { uses = null; }
+      if (!uses) return false;
+      const ids = new Set(changed);
+      for (const id of changed) for (const m of st.mirrors.get(id) || []) ids.add(m);
+      for (const id of ids) for (const part of uses.get(id)?.values() || []) {
+        const was = st.parts.get(part.id);
+        if (!was) return false;
+        const now = listed(part, doc, defs);
+        for (const k of now) inc(k);
+        for (const k of was) dec(k);
+        keep(st, part, doc, defs, now);
+      }
+      return true;
+    }
+    function follow(st, S, doc, defs, store, project) {
+      let moved = false;
+      const counts = st.counts;
+      const dec = k => { const n = counts.get(k) - 1; if (n > 0) counts.set(k, n); else { counts.delete(k); moved = true; } };
+      const inc = k => { const n = counts.get(k); if (n) counts.set(k, n + 1); else { counts.set(k, 1); moved = true; } };
+      // What the objects count under now, then what they counted under: a key that only moves
+      // from one object to another never leaves the tally on the way. A part counted under what it
+      // read then is taken out with the keys it was counted under, not read again.
+      if (!byDefinition) {
+        for (const o of S.objects.values()) if (o.now) spec.keys(o.now.item, doc, defs, inc);
+        for (const o of S.objects.values()) if (o.was) spec.keys(o.was.item, doc, defs, dec);
+        if (st.members) {
+          for (const o of S.objects.values()) if (o.was) spec.keys(o.was.item, doc, defs, k => leave(st.members, k, o.was.id));
+          for (const o of S.objects.values()) if (o.now) spec.keys(o.now.item, doc, defs, k => join(st.members, k, o.now.id));
+        }
+      } else {
+        // (The parts kept are those on the board at the cursor: an id kept was a part's then.)
+        const gone = [];
+        for (const o of S.objects.values()) if (o.was) {
+          const was = st.parts.get(o.was.id);
+          if (was) { gone.push(was); st.parts.delete(o.was.id); }
+          else if (o.was.kind === "part") return null;
+          else gone.push(listed(o.was.item, doc, defs));
+        }
+        for (const o of S.objects.values()) if (o.now) {
+          const item = o.now.item, now = listed(item, doc, defs);
+          for (const k of now) inc(k);
+          if (item.kind === "part") { if (st.parts.has(item.id)) return null; keep(st, item, doc, defs, now); }
+        }
+        for (const list of gone) for (const k of list) dec(k);
+        if (S.outside.library && !followLibrary(st, S, doc, defs, store, project, inc, dec)) return null;
+      }
+      return moved;
+    }
     function read(doc, env = {}) {
       const store = env.store || G.WaffleUndoStore, defs = env.defs ?? null, project = store ? projectOf(store, env) : null;
       // (Another map of the same library gives the same keys: a library change is in S.outside.)
@@ -480,29 +561,28 @@ globalThis.WaffleEditSummary = (() => {
       if (st) {
         const S = of(doc, st.cursor, env);
         if (S && S.outside && !outside(S.outside)) {
-          let moved = false;
-          const counts = st.counts;
-          const dec = k => { const n = counts.get(k) - 1; if (n > 0) counts.set(k, n); else { counts.delete(k); moved = true; } };
-          const inc = k => { const n = counts.get(k); if (n) counts.set(k, n + 1); else { counts.set(k, 1); moved = true; } };
-          // What the objects count under now, then what they counted under: a key that only moves
-          // from one object to another never leaves the tally on the way.
-          for (const o of S.objects.values()) if (o.now) spec.keys(o.now.item, doc, defs, inc);
-          for (const o of S.objects.values()) if (o.was) spec.keys(o.was.item, doc, defs, dec);
-          if (st.members) {
-            for (const o of S.objects.values()) if (o.was) spec.keys(o.was.item, doc, defs, k => leave(st.members, k, o.was.id));
-            for (const o of S.objects.values()) if (o.now) spec.keys(o.now.item, doc, defs, k => join(st.members, k, o.now.id));
+          const moved = follow(st, S, doc, defs, store, project);
+          if (moved !== null) {
+            if (moved) st.version++;
+            st.cursor = S.cursor;
+            return st;
           }
-          if (moved) st.version++;
-          st.cursor = S.cursor;
-          return st;
         }
       }
       stats.tallies++;
-      const at = store ? cursor(doc, env) : null, counts = new Map(), members = spec.members ? new Map() : null;
+      const at = store ? cursor(doc, env) : null, counts = new Map(), members = spec.members && !byDefinition ? new Map() : null;
       let id;
       const add = members ? k => { counts.set(k, (counts.get(k) || 0) + 1); join(members, k, id); } : k => counts.set(k, (counts.get(k) || 0) + 1);
-      for (const item of doc.items || []) { id = item.id; spec.keys(item, doc, defs, add); }
-      const next = {counts, members, version: (states.get(doc)?.version || 0) + 1, cursor: at, store, project, kept: !!at?.stamp};
+      const next = {counts, members, version: (states.get(doc)?.version || 0) + 1, cursor: at, store, project, kept: !!at?.stamp, parts: byDefinition ? new Map() : null, mirrors: new Map()};
+      for (const item of doc.items || []) {
+        id = item.id;
+        if (!byDefinition || item.kind !== "part") { spec.keys(item, doc, defs, add); continue; }
+        const keys = listed(item, doc, defs);
+        for (const k of keys) add(k);
+        // Two parts under one id cannot be told apart by it: the board is counted again next time.
+        if (next.parts.has(item.id)) next.kept = false;
+        keep(next, item, doc, defs, keys);
+      }
       if (next.kept) states.set(doc, next); else states.delete(doc);
       return next;
     }

@@ -339,8 +339,8 @@ await test("what changed outside the items is named", () => {
   project.documents.push(sheet);
   U.touch(project); U.sync(project);
   let c = E.cursor(doc, env);
-  const after = change => { change(); U.touch(project); U.sync(project); const S = E.of(doc, c, env); assert.ok(S); c = S.cursor; return {...S.outside, keys: sorted(S.outside.keys), definitions: S.outside.definitions && [...S.outside.definitions.keys()].map(d => d.id), size: S.objects.size}; };
-  const quiet = {library: false, project: false, parameters: false, pours: false, documents: false, documentFields: false, keys: [], any: false, definitions: [], size: 0};
+  const after = change => { change(); U.touch(project); U.sync(project); const S = E.of(doc, c, env); assert.ok(S); c = S.cursor; const {definitionsBefore, ...o} = S.outside; return {...o, keys: sorted(S.outside.keys), definitions: S.outside.definitions && sorted(S.outside.definitions), size: S.objects.size}; };
+  const quiet = {library: false, project: false, parameters: false, pours: false, documents: false, documentFields: false, keys: [], definitions: [], any: false, size: 0};
   assert.deepEqual(after(() => {}), quiet);
   assert.deepEqual(after(() => { doc.items.find(i => i.kind === "track").width = .33; }), {...quiet, size: 1});
   assert.deepEqual(after(() => { doc.rules = {...doc.rules, netClasses: {...doc.rules.netClasses, Power: ["N0"]}}; }), {...quiet, keys: ["rules"], any: true});
@@ -348,11 +348,33 @@ await test("what changed outside the items is named", () => {
   assert.deepEqual(after(() => { doc.rooms = [{...doc.rooms[0], name: "B"}]; }), {...quiet, keys: ["rooms"], any: true});
   assert.deepEqual(after(() => { doc.outline = [[0, 0], [61, 0], [61, 40], [0, 40]]; doc.stackup = {layers: [{key: "Top"}, {key: "Bottom"}]}; }), {...quiet, keys: ["outline", "stackup"], any: true});
   assert.deepEqual(after(() => { project.parameters = {...project.parameters, Extra: {id: "p-x", value: "1"}}; }), {...quiet, parameters: true, any: true});
-  // A definition changed in place is named; one that comes or goes is not (definitions: null).
-  assert.deepEqual(after(() => { project.library[0].name += " "; }), {...quiet, library: true, any: true, definitions: [project.library[0].id]});
-  assert.deepEqual(after(() => { project.library[0].name += " "; project.library[1].name += " "; }), {...quiet, library: true, any: true, definitions: [project.library[0].id, project.library[1].id]});
-  assert.deepEqual(after(() => { project.library.push({...A.clone(project.library[0]), id: "copy"}); }), {...quiet, library: true, any: true, definitions: null});
-  assert.deepEqual(after(() => { project.library[0].name += " "; }), {...quiet, library: true, any: true, definitions: [project.library[0].id]}, "after a definition came, the next change is named again");
+  // The display units are a change of the project, not a gap in the journal (which would leave no summary).
+  assert.deepEqual(after(() => { project.units = "mil"; }), {...quiet, project: true, any: true}, "the units");
+  assert.deepEqual(after(() => { delete project.units; }), {...quiet, project: true, any: true}, "the units back");
+  // The definitions a library change changed are named, from the journal's records of the library.
+  assert.deepEqual(after(() => { project.library[0].name += " "; }), {...quiet, library: true, definitions: [project.library[0].id], any: true});
+  {
+    const [a, b] = project.library, added = {...JSON.parse(JSON.stringify(b)), id: "added-def"};
+    assert.deepEqual(after(() => { b.name += " "; project.library.push(added); }), {...quiet, library: true, definitions: sorted([b.id, "added-def"]), any: true}, "changed and added");
+    const old = a.id;
+    assert.deepEqual(after(() => { a.id = "renamed-def"; project.library.splice(project.library.indexOf(added), 1); }), {...quiet, library: true, definitions: sorted([old, "renamed-def", "added-def"]), any: true}, "an id changed, one removed");
+    // A reader several library changes behind is given every definition changed since.
+    const behind = c;
+    after(() => { a.id = old; }); after(() => { b.name = b.name.trim(); });
+    const S = E.of(doc, behind, env);
+    assert.deepEqual(sorted(S.outside.definitions), sorted([old, "renamed-def", b.id]));
+    // A key of the project set: the journal has a gap there, and cannot name what changed the library.
+    project.memo = "x"; U.touch(project); U.sync(project); project.library[1].name += "!"; U.touch(project); U.sync(project);
+    assert.equal(E.of(doc, behind, env), null, "across a gap there is no summary");
+    c = E.cursor(doc, env);
+    assert.deepEqual(after(() => { b.name += "?"; }), {...quiet, library: true, definitions: [b.id], any: true}, "after the gap");
+  }
+  // The definitions changed in place are also given as they were (definitionsBefore); one that comes or goes is not named there (null).
+  const before = change => { change(); U.touch(project); U.sync(project); const S = E.of(doc, c, env); assert.ok(S); c = S.cursor; const m = S.outside.definitionsBefore; return m && [...m.keys()].map(d => d.id); };
+  assert.deepEqual(before(() => { project.library[0].name += " "; }), [project.library[0].id]);
+  assert.deepEqual(before(() => { project.library[0].name += " "; project.library[1].name += " "; }), [project.library[0].id, project.library[1].id]);
+  assert.equal(before(() => { project.library.push({...A.clone(project.library[0]), id: "copy"}); }), null);
+  assert.deepEqual(before(() => { project.library[0].name += " "; }), [project.library[0].id], "after a definition came, the next change is named again");
   project.library.pop(); U.touch(project); U.sync(project); c = E.cursor(doc, env);
   assert.deepEqual(after(() => { sheet.items[0].points = [[0, 0], [2, 0]]; }), {...quiet, documents: true, any: true}, "an object of another document");
   assert.deepEqual(after(() => { sheet.name = "Renamed"; }), {...quiet, documents: true, documentFields: true, any: true}, "a field of another document");

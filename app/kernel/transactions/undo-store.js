@@ -1119,9 +1119,12 @@ globalThis.WaffleUndoStore = (() => {
     for (const [k, v] of n.kids) if (!kids.has(k)) kids.set(k, v);
     n.kids = kids; unkey(n);
   }
-  // Element positions: a scan for a few lookups, a map once a list is looked up repeatedly.
+  // Element positions: a scan for a few lookups, a map once a list is looked up repeatedly. A long list of
+  // objects is looked up in the places the shadow keeps for it (place()), not scanned: an undo of one edit
+  // then costs that edit. (An element the places do not find is looked for by a scan.)
   let index = new Map();
   function indexOf(n, ref) {
+    if (n.t === "a" && n.refs.length >= 512 && isObj(ref)) { const i = place(n, ref); return i >= 0 ? i : n.refs.indexOf(ref); }
     let m = index.get(n);
     if (!(m instanceof Map)) {
       const c = (m || 0) + 1;
@@ -1163,10 +1166,14 @@ globalThis.WaffleUndoStore = (() => {
   let familyVersion = 0;
   const POUR_KEYS = new Set(["pours", "pourSignatures", "pourSignatureVersion", "importedPourSignature", "sourceHatchSignature"]); // pcbDrawing keys a repour writes (canvas.js too)
   const jend = () => jbase + jlog.length;
+  // The definitions each library record changed, one entry per library version: dlog[k] holds the ids
+  // of the definitions (added, removed or changed in place) of the record that made version dbase + k + 1.
+  // A gap starts it again: what changed the library there cannot be named (libraryChanges).
+  let dlog = [], dbase = 0;
   function gap(libraryChanged = true) {
     sheetCaches = new WeakMap(); jbase = jend() + 1; jlog = []; floor = jbase;
     outer++; sheetTreeVersion++; parameterVersion++;
-    if (libraryChanged) { libraryVersion++; libraryLog = []; libraryBase = libraryVersion; }
+    if (libraryChanged) { libraryVersion++; libraryLog = []; libraryBase = libraryVersion; dlog = []; dbase = libraryVersion; }
   }
   // The definitions changed in place since library version `since`: a Map definition -> its JSON text
   // at `since` (empty when the library did not change), or null when the journal cannot name them.
@@ -1176,6 +1183,36 @@ globalThis.WaffleUndoStore = (() => {
     let lo = 0, hi = libraryLog.length;
     while (lo < hi) { const mid = lo + hi >> 1; if (libraryLog[mid][0] <= since) lo = mid + 1; else hi = mid; }
     for (let k = lo; k < libraryLog.length; k++) if (!out.has(libraryLog[k][1])) out.set(libraryLog[k][1], libraryLog[k][2]);
+    return out;
+  }
+  // The ids a library record names: each definition by its object, and by a recorded value of it that
+  // carries another id (a definition whose id changed).
+  function definitionIds(r) {
+    const ids = [];
+    const add = (ref, values) => {
+      const id = ref?.id;
+      if (id != null) ids.push(id);
+      for (const v of values) {
+        if (typeof v !== "string" || id != null && v.includes('"id":' + JSON.stringify(id))) continue;
+        let other;
+        try { other = JSON.parse(v)?.id; } catch { other = undefined; }
+        if (other != null) ids.push(other);
+      }
+    };
+    if (r.t === "e") { const {before, after} = valuesOf(r); add(r.ref, [before, after]); }
+    else for (const op of [...r.removed, ...r.inserted]) add(op[1], [op[2]]);
+    return ids;
+  }
+  function logDefinitions(r) {
+    dlog.push(definitionIds(r));
+    if (dlog.length > 8192) { const k = dlog.length >> 1; dlog = dlog.slice(k); dbase += k; }
+  }
+  // The ids of the definitions changed between two library versions (documentVersions().library of two
+  // positions): a Set, or null when the log does not reach back that far.
+  function libraryChanges(from, to = libraryVersion) {
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < dbase || to > libraryVersion || from > to) return null;
+    const out = new Set();
+    for (let k = from - dbase; k < to - dbase; k++) for (const id of dlog[k]) out.add(id);
     return out;
   }
   const partValue = v => typeof v === "string" && v.includes('"kind":"part"');
@@ -1235,6 +1272,9 @@ globalThis.WaffleUndoStore = (() => {
         r.t === "k" && r.node.path === "" && r.key === "parameters")) {
       outer++;parameterVersion++;return;
     }
+    // The display units say how lengths are shown, and change no object, definition or rule: a change of
+    // the project (the editor puts them back after every undo that would change them), not a gap.
+    if (r.t === "k" && r.node.path === "" && r.key === "units") { outer++; projectVersion++; return; }
     if (r.t === "r" || r.t === "s" && r.node.t === "l" || r.t === "k" && (!r.node.doc || r.node.doc === r.node && r.key === "items")) return gap();
     const n = r.node, d = n.doc?.ref;
     if (!d || n.path !== "items" || r.t === "k") {
@@ -1246,7 +1286,7 @@ globalThis.WaffleUndoStore = (() => {
         if (!pour && r.t === "k" && n.path === "pcbDrawing" && r.key === "sourceFill") bumpDocument(d, "sourceFill");
       }
       else if (n.path === "library") {
-        libraryVersion++;
+        libraryVersion++; logDefinitions(r);
         // In-place changes retain the definition identity; replacing/adding/removing definitions
         // is also observable through the current library index. Undo and redo pass here too.
         if (r.t === "e") {
@@ -1576,12 +1616,25 @@ globalThis.WaffleUndoStore = (() => {
         while (end > 0 && placed.has(doc.items[end - 1])) end--;
         for (const [item, at] of placed) if (item.kind === "part" && at < end) { ordered = false; break; }
         if (ordered) for (const item of change.items.values()) if (item.kind === "part" && entry.byId.has(item.id) && !entry.parts.has(item.id)) { ordered = false; break; }
+        // An object under a label another bears: the objects under it are kept in the list's order (placedItemChanges).
+        if (ordered) {
+          const seen = new Set();
+          for (const item of change.items.values()) {
+            for (const k of new Set([item.ref, item.name])) {
+              if (typeof k !== "string" || !k) continue;
+              const ids = entry.named.get(k);
+              if (seen.has(k) || ids && (ids.size > 1 || ids.size === 1 && !ids.has(item.id))) { ordered = false; break; }
+              seen.add(k);
+            }
+            if (!ordered) break;
+          }
+        }
       }
       if (ordered) {
         for (const id of change.ids) updateProjection(entry, id, change.items.get(id));
         // Parts at the end of the list, in its order.
         for (let k = end; k < doc.items.length; k++) { const item = doc.items[k]; if (item.kind === "part" && entry.parts.delete(item.id)) updateProjection(entry, item.id, item); }
-      } else {
+      } else if (!entry || !placedItemChanges(entry, doc)) {
         entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null, named: new Map(), labels: new Map(), defs: new Map(), uses: new Map()};
         for (const item of doc.items) updateProjection(entry, item.id, item);
         itemProjections.set(doc, entry);
@@ -1590,6 +1643,40 @@ globalThis.WaffleUndoStore = (() => {
     entry.version = version; entry.source = doc.items;
     entry.components ??= [...entry.parts.values()];
     return entry;
+  }
+  // Objects put back in the middle of the list or moved in it (an undone delete, a reorder): the projection
+  // takes each changed object where it is. The list's order is kept among the parts (components) and among
+  // the objects that bear one label (named), where it breaks a tie: those the change reached are put in it
+  // again by their places in the shadow. Anything the shadow cannot place is read with the whole list (false).
+  function placedItemChanges(entry, doc) {
+    if (editing) return false;
+    const change = recordedChanges(doc, entry.version.seq);
+    if (!change.ids) return false;
+    for (const id of change.ids) updateProjection(entry, id, change.items.get(id));
+    let parts = false, n;
+    const node = () => { if (n === undefined) { const docs = root?.kids.get("documents"), k = docs?.t === "l" ? docs.refs.indexOf(doc) : -1; n = k >= 0 ? docs.vals[k]?.kids?.get("items") : null; if (n?.t !== "a") n = null; } return n; };
+    // Objects in the list's order, or null.
+    const inOrder = list => {
+      if (!node()) return null;
+      const placed = [];
+      for (const item of list) { const i = place(n, item); if (i < 0 || doc.items[i] !== item) return null; placed.push([i, item]); }
+      return placed.sort((a, b) => a[0] - b[0]).map(x => x[1]);
+    };
+    for (const item of change.items.values()) {
+      if (item.kind === "part") parts = true;
+      for (const k of entry.labels.get(item.id) || []) {
+        const ids = entry.named.get(k);
+        if (!ids || ids.size < 2) continue;
+        const sorted = inOrder([...ids].map(id => entry.byId.get(id)));
+        if (!sorted) return false;
+        entry.named.set(k, new Set(sorted.map(i => i.id)));
+      }
+    }
+    if (!parts) return true;
+    const sorted = inOrder(entry.parts.values());
+    if (!sorted) return false;
+    entry.parts = new Map(sorted.map(part => [part.id, part])); entry.components = null;
+    return true;
   }
   function updateProjection(entry, id, item) {
     const before = entry.kinds.get(id), after = item?.kind;
@@ -1648,10 +1735,12 @@ globalThis.WaffleUndoStore = (() => {
     return out;
   }
   // A collapsed board overview survives every revision that leaves what it shows as it is. What it shows of
-  // the items (their counts, the class names) is among the caller's inputs: no edit is classified here.
+  // the items (their counts, the class names) is among the caller's inputs: no edit is classified here. It
+  // shows nothing of the library but what the items take from it (the class names), so a library change
+  // that leaves those as they were leaves it as it is.
   function trackOverview(doc, project, previous, inputs, reuse) {
     const v = documentVersions(doc, project); if (!v) return null;
-    const key = [doc, project, v.floor, v.outer, v.library, v.project, v.parameters, ...inputs];
+    const key = [doc, project, v.floor, v.outer, v.project, v.parameters, ...inputs];
     const keep = !!reuse && previous?.key?.length === key.length && key.every((value, i) => previous.key[i] === value);
     return {key, seq: v.seq, keep};
   }
@@ -2289,7 +2378,7 @@ globalThis.WaffleUndoStore = (() => {
       }
       return h;
     },
-    unrecorded: () => dirty || !!scope, outer: () => outer, libraryVersion: () => libraryVersion, reconciledVersion: () => diskEpoch, reconcile,
+    unrecorded: () => dirty || !!scope, outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion: () => jend() + "/" + outer + "/" + familyVersion,
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
