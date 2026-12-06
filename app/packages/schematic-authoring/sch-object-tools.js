@@ -116,8 +116,8 @@ globalThis.WaffleSchObjectTools = (() => {
       case "sch-sync-entries": {
         const s = c.selected?.(), child = s?.kind === "sheetsymbol" && A.childSheet(project, doc, s);
         if (!child) {c.info("Select a sheet symbol whose child sheet exists."); return;}
-        // The symbol grows and the wires on its entries follow: any object of this sheet, and nothing outside it.
-        let r; c.edit(() => {r = syncEntries(s, child, doc, c.defs?.());}, undefined, () => [{doc, items: doc.items}]);
+        // The symbol grows and the wires on its entries follow.
+        let r; const touched = []; c.edit(() => {r = syncEntries(s, child, doc, c.defs?.(), touched);}, undefined, () => [{doc, items: touched}]);
         if (!r) return;
         c.info((r.added.length ? "Added " + r.added.join(", ") + ". " : "Entries match the child's ports. ") + (r.unmatched.length ? "No port for " + r.unmatched.join(", ") + "." : ""));
         return;

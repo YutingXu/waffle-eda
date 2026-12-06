@@ -331,17 +331,20 @@ globalThis.WaffleSwap = (() => {
 
   // ------------------------------------------------------------ apply
   // Performs a plan on a project ({documents, library}). null in a `set` removes the field.
-  function apply(project,plan){
+  // touched (optional): a list that receives what the call changed, as the undo journal's hints.
+  function apply(project,plan,touched){
     if(!plan?.ok)return project;
-    for(const d of plan.addDefs||[])if(!project.library.some(x=>x.id===d.id))project.library.push(JSON.parse(JSON.stringify(d)));
-    const docs=new Map(project.documents.map(d=>[d.id,d])),find=(docId,id)=>{
-      const d=docs.get(docId);const hit=d?.items.find(i=>i.id===id);if(hit)return hit;
-      for(const x of project.documents){const i=x.items.find(i=>i.id===id);if(i)return i;}return null;};
+    for(const d of plan.addDefs||[])if(!project.library.some(x=>x.id===d.id)){project.library.push(JSON.parse(JSON.stringify(d)));touched?.push({library:true});}
+    const docs=new Map(project.documents.map(d=>[d.id,d])),owners=new Map(),found=(d,item)=>{if(!owners.has(d))owners.set(d,new Set());owners.get(d).add(item);return item;};
+    const find=(docId,id)=>{
+      const d=docs.get(docId);const hit=d?.items.find(i=>i.id===id);if(hit)return found(d,hit);
+      for(const x of project.documents){const i=x.items.find(i=>i.id===id);if(i)return found(x,i);}return null;};
     for(const op of plan.ops){
       const item=find(op.doc,op.id);if(!item)continue;
       for(const [k,v] of Object.entries(op.set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}
     }
     for(const w of plan.wires||[]){const item=find(w.doc,w.id);if(item)item.points=w.points.map(p=>p.slice());}
+    if(touched)for(const [doc,items] of owners)touched.push({doc,items:[...items]});
     return project;
   }
 
@@ -354,7 +357,7 @@ globalThis.WaffleSwap = (() => {
   function run(action,ctx){
     const project=ctx.project(),doc=ctx.doc(),defs=ctx.defs(),sel=ctx.selection();
     const parts=doc.items.filter(i=>i.kind==="part"&&sel.includes(i.id));
-    const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}ctx.edit(()=>apply(project,plan));ctx.info(plan.message);return true;};
+    const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[];ctx.edit(()=>apply(project,plan,touched),undefined,()=>touched);ctx.info(plan.message);return true;};
     if(action==="swap-components"||action==="swap-components-origin")
       return commit(planSwap(doc,defs,sel,{...prefs,anchor:action==="swap-components-origin"?"origin":prefs.anchor}));
     if(!parts.length){ctx.info("Select a component first.");return false;}

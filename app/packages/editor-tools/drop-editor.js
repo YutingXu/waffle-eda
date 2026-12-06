@@ -80,7 +80,8 @@ globalThis.WaffleDropEditor = (() => {
       instance = A.instantiate(project,def,point.map(value=>A.snap(value,doc.grid)));
       if (doc.kind === "schematic" && (A.unitCount(def) || 1) > 1) instance.unit = 1;
       doc.items.push(instance);
-    },"Place library component",undefined,{documents:[doc.id],items:[]});
+    // The placed part and, for a component taken from a library source, its definition and what comes with it.
+    },"Place library component",()=>library?[{doc,items:[instance]},{library:true},{fields:["blobs","componentFamilies"]}]:[{doc,items:[instance]}],{documents:[doc.id],items:[]});
     if (accepted && host.doc()===doc && doc.items.includes(instance)) host.select([instance.id]);
     return !!accepted;
   }
@@ -140,7 +141,7 @@ globalThis.WaffleDropEditor = (() => {
     const next = data.model(def.footprint.model3d,input.name,new TextDecoder().decode(read.bytes));
     const step = await L.need("WaffleSTEPImport");
     if (mesh) step.remember(next.stepText,mesh);
-    return editPlan(()=>host.edit(()=>{def.footprint.model3d = next;},"Attach STEP model"));
+    return editPlan(()=>host.edit(()=>{def.footprint.model3d = next;},"Attach STEP model",[{library:true}]));
   }
 
   async function prepareLibrary(host,doc,point,file,signal,check,load) {

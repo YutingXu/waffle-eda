@@ -70,7 +70,7 @@ globalThis.WafflePartInspector = (() => {
   function extend(section, part, def, ctx) {
     const ui = ctx.ui || globalThis.WaffleNavHost?.ui;
     if (!section || part?.kind !== "part" || !ui) return;
-    const row = ui.row, edit = fn => ctx.edit(() => fn(part)), pcb = !!ctx.pcb, group = ctx.group || (() => section);
+    const row = ui.row, edit = fn => ctx.edit(() => fn(part), undefined, [part]), pcb = !!ctx.pcb, group = ctx.group || (() => section);
     // Immediately applied settings are switches. On a board they sit under "Show on board"; the names stay.
     const shown = group("Show on board"), grouped = shown !== section && shown !== group();
     WaffleNavCommon.appendSwitchRow(grouped ? shown : section, grouped ? "Designator" : "Show designator", part.showRef !== false,

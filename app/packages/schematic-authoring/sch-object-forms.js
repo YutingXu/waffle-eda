@@ -59,7 +59,7 @@ globalThis.WaffleSchObjectForms = (() => {
     let child = A.childSheet(project, doc, {sheet:r.sheet});
     if (r.sheet === "*new" || !child) {
       child = A.sheet("schematic", r.newName || "Sheet");
-      c.edit(() => c.project().documents.push(child));
+      c.edit(() => c.project().documents.push(child), undefined, [{doc:child, items:[], fields:true}]);
     }
     begin("sheetsymbol", {name:r.name || "U_" + child.name, sheet:child.id}, "Click to place the sheet symbol for " + child.name + ".");
   }
@@ -77,7 +77,8 @@ globalThis.WaffleSchObjectForms = (() => {
     ], {note:free.length ? "Child ports without an entry: " + free.map(q => q.name).join(", ") : "Name the entry after a port on " + (child?.name || "the child sheet") + "."});
     if (!r?.name) return;
     if (symbol.entries.some(e => e.side === where.side && Math.abs(e.offset - where.offset) < 1e-6)) {ctx.info("An entry already sits there."); return;}
-    ctx.edit(() => {symbol.entries.push({id:A.id(), name:r.name, side:where.side, offset:where.offset, io:IO.includes(r.io) ? r.io : "unspecified"}); fitSymbol(symbol, {doc, defs:ctx.defs?.()});});
+    const touched = [];
+    ctx.edit(() => {symbol.entries.push({id:A.id(), name:r.name, side:where.side, offset:where.offset, io:IO.includes(r.io) ? r.io : "unspecified"}); fitSymbol(symbol, {doc, defs:ctx.defs?.(), touched});}, undefined, () => [{doc, items:touched}]);
     ctx.info("Entry " + r.name + " added to " + symbol.name + ".");
   }
   return {ask, sheetSymbol, sheetEntry};

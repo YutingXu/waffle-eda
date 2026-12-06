@@ -1,7 +1,7 @@
 "use strict";
 
 globalThis.WaffleSheetInspector = (() => {
-  // Inspector controls for a native sheet's template. `apply(fn)` is the editor's
+  // Inspector controls for a native sheet's template. `apply(fn, touched)` is the editor's
   // undoable edit; every change goes through it. Blank fields fall back to defaults.
   const PARAMETERS={
     standard:[["Title","Title"],["DocumentNumber","Number"],["Revision","Revision"],["DrawnBy","Drawn by"],["CompanyName","Company"]],
@@ -14,7 +14,8 @@ globalThis.WaffleSheetInspector = (() => {
     const node=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
     const source=doc.schDrawing||doc.schRestored?.sheet;
     const current=sheetOf(doc);
-    const change=fn=>apply(()=>{if(!plain(doc.sheet))doc.sheet={};fn(doc.sheet);});
+    // Every control writes the sheet's template, which is what the edit declares to the undo journal.
+    const change=fn=>apply(()=>{if(!plain(doc.sheet))doc.sheet={};fn(doc.sheet);},[{doc,items:[],fields:["sheet"]}]);
     function row(label,input){const l=node("label",null,"ui-prop-row");input.classList.add("ui-field");l.append(node("span",label),input);input.setAttribute("aria-label",label);container.append(l);return input;}
     function choice(label,options,value,update){
       const s=node("select");

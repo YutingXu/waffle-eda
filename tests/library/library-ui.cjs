@@ -40,7 +40,7 @@ async function run() {
   // Visual update review: a library copy whose pad moved.
   const q = H.project(), def = q.library.find(d => d.id === live.def);
   const lib = {id: "lab-ui", name: "Lab", defs: [{...JSON.parse(JSON.stringify(def)), id: "lab-opa", rev: 2, value: "OPA2333A"}]};
-  const ctx = {currentProject: () => H.project(), edit: (fn, label) => H.edit(fn, label), info() {}};
+  const ctx = {currentProject: () => H.project(), edit: (fn, label, touched) => H.edit(fn, label, touched), info() {}};
   WaffleLibraryDiff.review(ctx, [{def, lib, src: lib.defs[0]}]); await tick();
   const rev = open("Update OPA2333 from Lab");
   assert.ok(rev.querySelector("svg.ld-svg"), "the overlay is drawn");

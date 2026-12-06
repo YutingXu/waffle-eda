@@ -494,7 +494,7 @@ globalThis.WaffleSchPlace = (() => {
     const sel = new Set(h.selection?.() || []), parts = doc.items.filter(i => i.kind === "part" && sel.has(i.id));
     const ids = parts.length ? parts.map(i => i.id) : null;
     let added = [];
-    if (unusedPins(doc, h.defs(), ids).length) h.edit(() => {added = noErcUnused(doc, h.defs(), ids);});
+    if (unusedPins(doc, h.defs(), ids).length) h.edit(() => {added = noErcUnused(doc, h.defs(), ids);}, undefined, () => [{doc, items:added}]);
     const where = parts.length ? (parts.length === 1 ? parts[0].ref || "the selected part" : parts.length + " selected parts") : doc.name;
     h.info(added.length ? "Placed " + added.length + " No ERC marker" + (added.length === 1 ? "" : "s") + " on unused pins of " + where + ". Undo removes them." : "No unused pins on " + where + ".");
     h.redraw?.();

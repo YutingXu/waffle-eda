@@ -759,8 +759,9 @@ globalThis.WaffleSchObjects = (() => {
   // Grows the symbol to hold its entries; snug (placement, Fit to entries) sizes it to them exactly,
   // on the grid, no smaller than 4 x 3 grid units. A symbol without entries keeps its size.
   // o.doc, o.defs: the symbol's sheet, whose wires follow the entries.
+  // o.touched (optional, with o.doc): a list that receives the symbol and the wires that followed it.
   function fitSymbol(s, o = {}) {
-    if (o.doc) {const w = entryWires(o.doc, o.defs, s); fitSymbol(s, {snug:o.snug}); w.apply(); w.finish(); return s;}
+    if (o.doc) {const w = entryWires(o.doc, o.defs, s); fitSymbol(s, {snug:o.snug}); w.apply(); w.finish(); o.touched?.push(s, ...w.affected); return s;}
     const side = k => s.entries.filter(e => k.includes(e.side));
     const rows = Math.max(0, ...side(["left", "right"]).map(e => e.offset)), cols = Math.max(0, ...side(["top", "bottom"]).map(e => e.offset));
     const wide = k => Math.max(0, ...side([k]).map(e => textWidth(e.name, SIZE * .85) + 4));
@@ -771,7 +772,8 @@ globalThis.WaffleSchObjects = (() => {
   }
   // Altium "Synchronize Sheet Entries and Ports": add entries for new child ports; report
   // entries that no longer match a port. Returns {added, unmatched}.
-  function syncEntries(symbol, child, parent, defs = new Map()) {
+  // touched (optional): a list that receives the symbol and the wires that followed its entries.
+  function syncEntries(symbol, child, parent, defs = new Map(), touched) {
     const wires = entryWires(parent, defs, symbol);
     const ports = portsOf(child), names = new Set(ports.map(p => p.name));
     const added = layoutEntries(ports, symbol.entries);
@@ -779,6 +781,7 @@ globalThis.WaffleSchObjects = (() => {
     for (const e of symbol.entries) {const p = ports.find(q => q.name === entryPort(e.name)); if (p && e.io !== p.io && p.io !== "unspecified") e.io = p.io;}
     fitSymbol(symbol);
     wires.apply(); wires.finish();
+    touched?.push(symbol, ...wires.affected);
     return {added:added.map(e => e.name), unmatched:symbol.entries.filter(e => !names.has(entryPort(e.name))).map(e => e.name)};
   }
 
