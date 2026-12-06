@@ -573,7 +573,10 @@ globalThis.WaffleInsights = (() => {
       factsOf.set(M, f);
       return f;
     }
-    const signalModel = (project, doc) => { try { return G.WaffleSignals?.model ? G.WaffleSignals.model(project, doc) : null; } catch { return null; } };
+    // The signals model with the generation of the netlist index it was built from; the generation
+    // moves only when a part's contribution to the netlist does, and the model is read only then.
+    const signalsOf = (project, doc) => { try { const SG = G.WaffleSignals; return SG?.model && SG.index ? {gen: SG.index(doc, project).gen, M: SG.model(project, doc)} : null; } catch { return null; } };
+    const signalsGen = (project, doc) => { try { return G.WaffleSignals.index(doc, project).gen; } catch { return null; } };
     function* update(project, doc, defs, journal = null, opts = {}) {
       const t0 = paced = now(), kind = doc.kind;
       if (!KINDS.includes(kind)) return {insights: [], mode: "none", ms: 0};
@@ -608,14 +611,11 @@ globalThis.WaffleInsights = (() => {
             updates.push([id, o.was, wasBox, o.now ? {nets: o.now.nets, box: note(o.now, o.now.box(BOX)), item: S.items.get(id)} : null]);
           }
           // Only a part's pins, designator or definition change the signals model.
-          if (kinds.has("part") && st.signals) {
-            const M = signalModel(project, doc);
-            if (M !== st.signals) {
-              const a = signalFacts(st.signals), b = M ? signalFacts(M) : new Map();
-              for (const [n, k] of a) if (b.get(n) !== k) nets.add(n);
-              for (const n of b.keys()) if (!a.has(n)) nets.add(n);
-            }
-            signals = M;
+          if (kinds.has("part") && st.signals && signalsGen(project, doc) !== st.signals.gen) {
+            signals = signalsOf(project, doc);
+            const a = signalFacts(st.signals.M), b = signals ? signalFacts(signals.M) : new Map();
+            for (const [n, k] of a) if (b.get(n) !== k) nets.add(n);
+            for (const n of b.keys()) if (!a.has(n)) nets.add(n);
           }
         }
       }
@@ -708,7 +708,7 @@ globalThis.WaffleInsights = (() => {
       st.listing = relist(full ? null : st.listing, st.cache, full ? null : changes);
       if (!full) { commit(st, updates, v.count); st.at = cursor.seq; st.cursor = cursor; }
       st.notes = ctx.notes; st.inputStamps = inputStamps; st.pours = pours;
-      st.signals = full ? (kind === "pcb" ? signalModel(project, doc) : null) : signals;
+      st.signals = full ? (kind === "pcb" ? signalsOf(project, doc) : null) : signals;
       docs.set(doc.id, st);
       return {insights: list(doc.id), mode: full ? "full" : "incremental", why, ms: now() - t0, at: st.at, ran, dirty: dirty?.size ?? doc.items.length, notes: ctx.notes, owed: [...st.owed]};
     }
