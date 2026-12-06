@@ -139,6 +139,68 @@ test("a tally kept from edit to edit equals one counted afresh, for a reader at 
   console.log("  " + kept + " steps, the key set changed in " + moved + "; the cautious tally counted again " + rebuilt + " times");
 });
 
+test("an index kept from edit to edit lists the objects under each key as one read afresh, in the list's order", () => {
+  // The objects under their link, their net and their kind: one key, several, or none for an object.
+  const keys = (i, d, f, add) => { if (i.link) add("link:" + String(i.link).split("@")[0]); if (i.kind !== "part" && i.kind !== "track") add("net:" + (i.net || "")); if (i.kind === "via") add("net:" + (i.net || "")); };
+  const fresh = doc => { const m = new Map(); for (const i of doc.items) keys(i, doc, defs, k => { const l = m.get(k) || []; if (!m.has(k)) m.set(k, l); if (!l.includes(i)) l.push(i); }); return m; };
+  const same = (state, doc, label) => { const want = fresh(doc);
+    for (const [k, list] of want) { const got = state.get(k); assert.equal(got.length, list.length, label + ": " + k + " count"); list.forEach((i, n) => assert.equal(got[n], i, label + ": " + k + " #" + n)); }
+    for (const k of state.lists.keys()) assert.ok(want.has(k), label + ": no list under " + k);
+    assert.equal(state.get("net:never").length, 0); };
+  let kept = 0, read = 0;
+  for (let seed = 61; seed <= (quick ? 63 : 70); seed++) {
+    const T = setup(seed), {doc, env} = T;
+    const every = E.index({keys, outside: () => false}), behind = E.index({keys, outside: () => false}), cautious = E.index({keys});
+    every.read(doc, env); behind.read(doc, env); cautious.read(doc, env);
+    for (let k = 1; k <= (quick ? 120 : 300); k++) {
+      const {name} = T.step(), label = "seed " + seed + " step " + k + " (" + name + ")";
+      const before = E.stats().indexes, state = every.read(doc, env);
+      same(state, doc, label);
+      assert.ok(state.kept, label + ": kept");
+      assert.equal(E.stats().indexes, before, label + ": the list was not read again"); kept++;
+      if (k % 3 === 0) same(behind.read(doc, env), doc, label + ": a reader three steps behind");
+      const c0 = E.stats().indexes; same(cautious.read(doc, env), doc, label + ": the cautious index"); read += E.stats().indexes - c0;
+    }
+    doc.items[0].net = "LOOSE"; U.touch(T.project);
+    const loose = every.read(doc, env);
+    assert.equal(loose.kept, false); same(loose, doc, "an edit not recorded yet");
+    U.sync(T.project);
+    assert.ok(every.read(doc, env).kept);
+  }
+  // A list of thousands: objects arrive in the middle, leave, are replaced under their id, change their id and their key.
+  {
+    const project = Waffle.project("Large"), doc = project.documents.find(d => d.kind === "pcb") || project.documents[0];
+    doc.kind = "pcb"; doc.items = Array.from({length: 3000}, (_, k) => ({id: "v" + k, kind: "via", x: k % 60, y: Math.floor(k / 60), net: "N" + k % 9, layer: "Multi", ...(k % 7 ? {} : {link: "L" + k % 5})}));
+    U.reset(); U.touch(project); U.sync(project);
+    const env = {defs, project}, X = E.index({keys, outside: () => false}), record = () => { U.touch(project); U.sync(project); };
+    X.read(doc, env);
+    const counted = E.stats().indexes, r = rng(77);
+    for (let k = 0; k < 120; k++) {
+      const n = k % 6, at = Math.floor(r() * doc.items.length), v = doc.items[at];
+      if (n === 0) doc.items.splice(at, 0, {id: "a" + k, kind: "via", x: 1, y: 1, net: "N" + k % 9, layer: "Multi", link: "L" + k % 5});
+      else if (n === 1) v.net = "M" + k % 4;
+      else if (n === 2) doc.items.splice(at, 1);
+      else if (n === 3) doc.items[at] = {...v, link: "L" + k % 3};
+      else if (n === 4) v.id = "renamed" + k;
+      else { if (v.link) delete v.link; else v.link = "L" + k % 5 + "@CH" + k; }
+      record();
+      const state = X.read(doc, env);
+      same(state, doc, "large list, step " + k);
+      assert.ok(state.kept, "large list, step " + k + ": kept");
+    }
+    // (An object replaced under its id is two objects under one id to the summary: it cannot say, and the list is read.)
+    assert.equal(E.stats().indexes, counted + 20, "3,000 objects were read again only for the 20 replaced objects");
+    // Two objects under one id: the journal cannot tell them apart, so the list is read, and read again.
+    doc.items.push({...doc.items[5], x: 99}); record();
+    const twins = X.read(doc, env);
+    same(twins, doc, "twins"); assert.equal(twins.kept, false, "twins are not kept");
+    doc.items.pop(); record();
+    same(X.read(doc, env), doc, "twins gone"); assert.ok(X.read(doc, env).kept);
+  }
+  assert.ok(kept > 300 && read > 10, JSON.stringify({kept, read}));
+  console.log("  " + kept + " steps; the cautious index read the list again " + read + " times");
+});
+
 test("routing layers, other layers and class names are kept from edit to edit and equal a fresh reading", () => {
   const C = WaffleCanvas, LB = WafflePCBLayerBar, rooms = WaffleRooms.list;
   let roomReads = 0;

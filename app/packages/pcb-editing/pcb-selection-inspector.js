@@ -26,7 +26,9 @@ globalThis.WafflePCBSelectionInspector = (() => {
     // group(key) (editor.js): the named Properties group a row belongs to; without it every row stays in the object's section.
     function inspectItem(section, item, group = /** @param {string} _key */ _key => section) {
       const ui = globalThis.WaffleNavHost.ui;
-      const placed = ctx.pcb() && item.kind === "part" && ctx.defs().get(item.def)?.footprint, at = placed ? group("Placement") : section;
+      const footprint = i => !!(ctx.pcb() && i.kind === "part" && ctx.defs().get(i.def)?.footprint);
+      const placed = footprint(item), at = placed ? group("Placement") : section;
+      let side = isBottom(item) ? "Bottom" : "Top", sides = null;
       if (placed) {
         const go = () => {
           const doc = ctx.doc(); let changed = [];
@@ -37,7 +39,8 @@ globalThis.WafflePCBSelectionInspector = (() => {
         };
         // Side: a segmented control (docs/ui-library.md › Segmented controls). Changing side moves a placed
         // part: locked parts ask first, as drag and nudge do, and the pressed segment stays until the flip.
-        const row = el("div", null, "ui-prop-row"), sides = el("div", null, "ui-segmented"), side = isBottom(item) ? "Bottom" : "Top";
+        const row = el("div", null, "ui-prop-row");
+        sides = el("div", null, "ui-segmented");
         sides.setAttribute("role", "group"); sides.setAttribute("aria-label", "Side");
         for (const v of ["Top", "Bottom"]) {
           const b = el("button", v, "ui-segment"); b.type = "button"; b.value = v; b.setAttribute("aria-pressed", String(v === side));
@@ -46,10 +49,18 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }
         row.append(el("span", "Side"), sides); at.append(row);
       }
-      // (A via's or a track's form serves the next one, Properties in editor.js: the switch then acts on that object.)
+      // The form serves the next object of its kind (Properties in editor.js, showForm): the switch and the side
+      // then show that object and act on it. A part without a footprint has no side: a form of its own. A
+      // graphic, a polygon and a text bring only the switch, keep-out or not; a keep-out drawn as a track has
+      // rows that a track has not, and a pad has rows of its own below: those are built for each object.
       const own = [item], lock = item.kind !== "track" || isKeepout(item) ? lockToggle(at, own) : null;
-      if (item.kind === "via" || item.kind === "track" && !isKeepout(item)) ui.rebinds?.({free: "*", can: next => !isKeepout(next) && !unionOf(next),
-        to(next) { own[0] = next; if (lock) { lock.checked = isLocked(next); lock.indeterminate = false; } }});
+      const drawn = item.kind === "graphic" || item.kind === "polygon" || item.kind === "label";
+      if (drawn || item.kind === "via" || item.kind === "part" || item.kind === "track" && !isKeepout(item)) ui.rebinds?.({free: "*", can: next => (drawn || !isKeepout(next)) && !unionOf(next) && footprint(next) === placed,
+        to(next) {
+          item = own[0] = next;
+          if (lock) { lock.checked = isLocked(next); lock.indeterminate = false; }
+          if (sides) { side = isBottom(next) ? "Bottom" : "Top"; for (const b of sides.children) b.setAttribute("aria-pressed", String(b.value === side)); }
+        }});
       if (unionOf(item)) {
         const u = unionOf(item);
         ui.row(section, "Union", ctx.doc().items.filter(i => unionOf(i) === u).length + " objects");
@@ -80,8 +91,9 @@ globalThis.WafflePCBSelectionInspector = (() => {
         const lock=lockToggle(s, own);
         // The form serves another track whose net, width, layer, path, lock and mask openings differ (Properties
         // in editor.js, showForm): the fields that show one of those are given its value. The mask openings are
-        // offered on the outer layers only, so a track of the other sort is built its own form.
-        rebinds?.({free:["net","width","layer","points","locked","maskExpansion","pasteExpansion"],can:next=>outer(next)===masked&&[...onLayer.options].some(o=>o.value===(next.layer||"Top")),
+        // offered on the outer layers only, so a track of the other sort is built its own form. (A curved
+        // track's curve is the drawing module's to show; nothing here reads it.)
+        rebinds?.({free:["net","width","layer","points","arc","locked","maskExpansion","pasteExpansion"],can:next=>outer(next)===masked&&[...onLayer.options].some(o=>o.value===(next.layer||"Top")),
           to(next){item=own[0]=next;selVer=ctx.selectionVersion?.();onLayer._show(next.layer||"Top");lock.checked=isLocked(next);lock.indeterminate=false;}});
         if(masked){
           const mask=group("Mask expansion");

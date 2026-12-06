@@ -1827,10 +1827,21 @@ globalThis.WafflePCBDraw = (() => {
 
   // ---------- properties (Tab mid-placement, and the Properties panel while a tool runs)
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function netNames() {
-    const set = new Set();
-    for (const i of H.doc().items) { if (i.net) set.add(i.net); if (i.pinNets) for (const n of Object.values(i.pinNets)) if (n) set.add(n); }
-    return [...set].sort((a, b) => a.localeCompare(b, "en", {numeric: true}));
+  // The board's net names, offered under a net field as it is typed in. The list is filled when such a field
+  // takes the focus, and again only when a name came or went: the names are a tally the change summary keeps
+  // from edit to edit (edit-summary.js), so that building a field reads no board.
+  let netTally = null;
+  const netsOf = (i, d, f, add) => { if (i.net) add(i.net); if (i.pinNets) for (const n of Object.values(i.pinNets)) if (n) add(n); };
+  const byName = (a, b) => a.localeCompare(b, "en", {numeric: true});
+  function offerNets(dl) {
+    const E = globalThis.WaffleEditSummary, d = H.doc();
+    if (!E?.tally) { const set = new Set(); for (const i of d.items) netsOf(i, d, null, n => set.add(n)); dl.replaceChildren(...[...set].sort(byName).map(n => new Option(n, n))); return; }
+    netTally ||= E.tally({keys: netsOf, outside: () => false});
+    const T = netTally.read(d, {project: H.project?.(), defs: H.defs?.()});
+    // (The list remembers the tally it was filled from weakly: it outlives the project.)
+    if (T.kept && dl._filled?.deref() === T && dl._version === T.version) return;
+    dl.replaceChildren(...[...T.counts.keys()].sort(byName).map(n => new Option(n, n)));
+    dl._filled = new WeakRef(T); dl._version = T.version;
   }
   // One field row. f: {label, value, set, type:"length"|"number"|"text"|"select"|"check"|"net", values:[[v,label]]}
   // In Properties a row is a property row: a check is a switch and a unit sits inside its field. The tool's
@@ -1876,12 +1887,19 @@ globalThis.WafflePCBDraw = (() => {
       if (f.type === "length") { inp.inputMode = "decimal";inp.dataset.unit=u; inp.value = f.value == null ? "" : String(U.value(f.value, u)); inp.title = "Value in " + u + ". Suffixes such as mil, mm or in are accepted."; }
       else inp.value = f.value ?? "";
       if (f.type === "number" || f.type === "percent") {inp.inputMode="decimal";inp.dataset.numericUnit=f.type==="percent"?"%":f.unit || "";}
-      if (f.type === "net") { const id = "pcbdraw-nets"; let dl = document.getElementById(id); if (!dl) { dl = el("datalist"); dl.id = id; document.body.append(dl); } dl.replaceChildren(...netNames().map(n => new Option(n, n))); inp.setAttribute("list", id); }
+      if (f.type === "net") { const id = "pcbdraw-nets"; let dl = document.getElementById(id); if (!dl) { dl = el("datalist"); dl.id = id; document.body.append(dl); } inp.setAttribute("list", id); inp.addEventListener("focus", () => offerNets(dl)); }
     }
     const label = f.type === "length" ? f.label + " (" + u + ")" : f.label;
     inp.classList.add(check ? (prop ? "ui-switch" : "ui-checkbox") : "ui-field");
     inp.setAttribute("aria-label", label);
     if(f.numeric)globalThis.WaffleLazy?.numericField?.(inp,{...f.numeric,unit:f.type==="length"?u:f.numeric.unit});
+    // The field shows another value: that of the next object a kept Properties form serves (inspectItem).
+    inp._put = v => {
+      f.value = v;
+      if (check) inp.checked = !!v;
+      else if (f.type === "length") inp.value = v == null ? "" : String(U.value(v, u));
+      else inp.value = v ?? "";
+    };
     inp.onchange = () => {
       let v = f.type === "check" ? inp.checked : inp.value;
       if (f.type === "length") { v = U.parse(inp.value, u); if (!Number.isFinite(v) || v < (f.min ?? 0)) { H.info("Enter a length such as 0.25mm or 10mil."); inp.value = f.value == null ? "" : String(U.value(f.value, u)); return; } }
@@ -2068,13 +2086,16 @@ globalThis.WafflePCBDraw = (() => {
         numeric:{...A().padNumericSpec("angle"),target:address("angle")}});
       return;
     }
+    // A form built for one object serves the next of its kind (Properties in editor.js, showForm). Each make-up
+    // below says which objects it can take, and shows the next one in the fields it built (rebinds).
+    const rebinds = H.ui?.rebinds || (() => {});
     if (item.kind === "polygon") {
       if (item.cutout) {
-        add({label: "Name", value: item.name || "", set: v => edit(() => { if (v) item.name = v; else delete item.name; }), type: "text"});
-        const layers = copperLayers();
+        const layers = copperLayers(), known = l => !l || l === "Multi" || layers.includes(l);
+        const name = add({label: "Name", value: item.name || "", set: v => edit(() => { if (v) item.name = v; else delete item.name; }), type: "text"});
         const opts = [...layerChoices(layers), ["Multi", "All copper layers"]];
         if (item.layer && item.layer !== "Multi" && !layers.includes(item.layer)) opts.unshift([item.layer, layerName(item.layer)]);
-        add({label: "Layer", value: item.layer || "Top", type: "select", values: opts, set: v => {
+        const layer = add({label: "Layer", value: item.layer || "Top", type: "select", values: opts, set: v => {
           if (v === item.layer) return;
           const d = H.doc(), PP = globalThis.WafflePolygonPour;
           try {
@@ -2092,38 +2113,54 @@ globalThis.WafflePCBDraw = (() => {
           } catch (e) { H.info(e.message); }
         }});
         sec.append(el("p", "Drag vertex handles to reshape, midpoints to add a vertex, edges to move them.", "pcbdraw-hint"));
+        // Another cutout on a layer the choice offers: its name and its layer are shown.
+        if (known(item.layer)) rebinds({free: "*", can: next => !!next.cutout && known(next.layer), to(next) { item = next; name._put(next.name || ""); layer._put(next.layer || "Top"); }});
         return;
       }
       sec.append(el("p", "Drag vertex handles to reshape, midpoints to add a vertex, edges to move them. Double-click for pour properties.", "pcbdraw-hint"));
+      // A pour brings only the hint: so does the next.
+      rebinds({free: "*", can: next => !next.cutout, to() {}});
       return;
     }
     // Display the former editor's fitted properties for legacy paths. Only an
     // explicit change to an arc property replaces their stored chords with a curve.
-    const arc = item.arc === true ? nativeArc(arcFit(item.points)) : A().pathArc(item);
+    const arcOf = i => i.arc === true ? nativeArc(arcFit(i.points)) : A().pathArc(i);
+    let arc = arcOf(item), curve = null;
     if (arc) {
       const regen = changes => edit(() => {
         const current = A().pathArc(item) || arc;
         item.arc = {...current, ...changes(current)};
         item.points = A().arcProjection(item.arc, 5);
       });
-      add({label:"Center X", value:arc.c[0], set:v=>regen(g=>({c:[v,g.c[1]]})), type:"length"});
-      add({label:"Center Y", value:arc.c[1], set:v=>regen(g=>({c:[g.c[0],v]})), type:"length"});
-      add({label:"Radius", value:arc.r, set:v=>regen(()=>({r:v})), type:"length", min:.001});
-      add({label:"Start angle (°)", value:mod(arc.start,360), set:v=>regen(()=>({start:v})), type:"number",unit:"deg"});
-      add({label:"End angle (°)", value:mod(arc.end,360), set:v=>regen(()=>({end:v})), type:"number",unit:"deg"});
-      add({label:"Direction", value:arc.ccw?"ccw":"cw", set:v=>regen(()=>({ccw:v==="ccw"})), type:"select", values:[["ccw","Counter-clockwise"],["cw","Clockwise"]]});
+      curve = [add({label:"Center X", value:arc.c[0], set:v=>regen(g=>({c:[v,g.c[1]]})), type:"length"}),
+        add({label:"Center Y", value:arc.c[1], set:v=>regen(g=>({c:[g.c[0],v]})), type:"length"}),
+        add({label:"Radius", value:arc.r, set:v=>regen(()=>({r:v})), type:"length", min:.001}),
+        add({label:"Start angle (°)", value:mod(arc.start,360), set:v=>regen(()=>({start:v})), type:"number",unit:"deg"}),
+        add({label:"End angle (°)", value:mod(arc.end,360), set:v=>regen(()=>({end:v})), type:"number",unit:"deg"}),
+        add({label:"Direction", value:arc.ccw?"ccw":"cw", set:v=>regen(()=>({ccw:v==="ccw"})), type:"select", values:[["ccw","Counter-clockwise"],["cw","Clockwise"]]})];
     }
+    // The curve of the next object, in the fields of this one's.
+    const curved = next => { arc = arcOf(next); if (curve) [arc.c[0], arc.c[1], arc.r, mod(arc.start, 360), mod(arc.end, 360), arc.ccw ? "ccw" : "cw"].forEach((v, k) => curve[k]._put(v)); };
     if (isKeepout(item)) {
-      const layerVal = isCopper(item.layer) ? item.layer : KEEPOUT;
-      add({label: "Keep-out layer", value: layerVal, set: v => edit(() => { item.layer = v; if (v === KEEPOUT) delete item.keepout; else item.keepout = true; delete item.net; }), type: "select", values: [[KEEPOUT, "All layers"], ...layerChoices(copperLayers())]});
-      if (!item.fill) add({label: "Width", value: item.width || 0, set: v => edit(() => item.width = v), type: "length"});
-      renderKeepoutRestrictions(sec, [item], (key, on) => edit(() => toggleKeepoutBit([item], key, on)), {doc: sec.ownerDocument});
-      if (editable(item)) sec.append(el("p", "Drag vertex handles on the canvas to reshape.", "pcbdraw-hint"));
+      const layerOf = i => isCopper(i.layer) ? i.layer : KEEPOUT, filled = !!item.fill, shaped = editable(item);
+      const layer = add({label: "Keep-out layer", value: layerOf(item), set: v => edit(() => { item.layer = v; if (v === KEEPOUT) delete item.keepout; else item.keepout = true; delete item.net; }), type: "select", values: [[KEEPOUT, "All layers"], ...layerChoices(copperLayers())]});
+      const width = filled ? null : add({label: "Width", value: item.width || 0, set: v => edit(() => item.width = v), type: "length"});
+      const own = [item], blocks = renderKeepoutRestrictions(sec, own, (key, on) => edit(() => toggleKeepoutBit([item], key, on)), {doc: sec.ownerDocument});
+      if (shaped) sec.append(el("p", "Drag vertex handles on the canvas to reshape.", "pcbdraw-hint"));
+      // Another keep-out graphic of the same make-up (a stroke or a fill, a curve or none, reshaped by handles
+      // or not): its layer, its width and what it keeps out are shown.
+      if (item.kind === "graphic") rebinds({free: "*", can: next => isKeepout(next) && !!next.fill === filled && editable(next) === shaped && !!arcOf(next) === !!arc,
+        to(next) {
+          item = own[0] = next; curved(next);
+          layer._put(layerOf(next)); width?._put(next.width || 0);
+          for (const key in blocks.inputs) { blocks.inputs[key].checked = A().keepoutBlocks(next, key); blocks.inputs[key].indeterminate = false; }
+        }});
       return;
     }
-    // Nothing here is this object's. The form then serves another object that brings nothing here either
-    // (Properties in editor.js, showForm).
-    if (item.kind !== "graphic" && !arc) H.ui?.rebinds?.({free: "*", can: next => !(next.arc === true || A().pathArc(next)) && !isKeepout(next), to() {}});
+    // Nothing here is this object's. The form then serves another object that brings nothing here either.
+    if (item.kind !== "graphic" && !arc) rebinds({free: "*", can: next => !arcOf(next) && !isKeepout(next), to() {}});
+    // A curved track: the next one's curve is shown in the fields of this one's.
+    else if (item.kind !== "graphic") rebinds({free: "*", can: next => !!arcOf(next) && !isKeepout(next), to(next) { item = next; curved(next); }});
     if (item.kind !== "graphic") return;
     if (item.dimension) {
       const dim = item.dimension, g = dimensionGeometry(item, {units: displayUnits()});
@@ -2139,10 +2176,33 @@ globalThis.WafflePCBDraw = (() => {
       if (dim.refs || dim.circle) WaffleNavCommon.appendPropertyRow(sec, "Associative", "follows its objects");
       return;
     }
-    add({label: "Layer", value: item.layer, set: v => edit(() => { item.layer = v; if (!isCopper(v)) delete item.net; }), type: "select", values: layerChoices([...new Set([item.layer, ...allDrawLayers().filter(l => l !== KEEPOUT)])])});
-    if (isCopper(item.layer)) add({label: "Net", value: item.net || "", set: v => edit(() => { if (v) item.net = v; else delete item.net; }), type: "net"});
-    if (!item.fill) add({label: "Width", value: item.width || 0, set: v => edit(() => item.width = v), type: "length"});
-    if (editable(item)) sec.append(el("p", "Drag vertex handles on the canvas to reshape.", "pcbdraw-hint"));
+    // A drawn graphic: its layer, its net on copper, its width when it is a stroke, and the hint when handles
+    // reshape it. The layers on offer begin with the graphic's own; the rest keep their order.
+    const offered = () => allDrawLayers().filter(l => l !== KEEPOUT);
+    const layer = add({label: "Layer", value: item.layer, set: v => edit(() => { item.layer = v; if (!isCopper(v)) delete item.net; }), type: "select", values: layerChoices([...new Set([item.layer, ...offered()])])});
+    const netRow = () => add({label: "Net", value: item.net || "", set: v => edit(() => { if (v) item.net = v; else delete item.net; }), type: "net"});
+    const widthRow = () => add({label: "Width", value: item.width || 0, set: v => edit(() => item.width = v), type: "length"});
+    let net = isCopper(item.layer) ? netRow() : null, width = item.fill ? null : widthRow();
+    let hint = editable(item) ? sec.appendChild(el("p", "Drag vertex handles on the canvas to reshape.", "pcbdraw-hint")) : null;
+    // Another drawn graphic: the fields that stand are given its values, a row it has and this one lacked is
+    // made in its place, and a row it lacks is taken out. A dimension, a keep-out and a curve have forms of their own.
+    const rowOf = input => input.closest(".ui-prop-row"), make = (build, after) => { const input = build(); after.after(rowOf(input)); return input; };
+    rebinds({free: "*", can: next => !next.dimension && !isKeepout(next) && !!arcOf(next) === !!arc,
+      to(next) {
+        const was = item.layer;
+        item = next; curved(next);
+        if (next.layer !== was) {
+          // The layer shown first goes back to its place among the others, and the graphic's own comes first.
+          const order = offered(), first = layer.options[0], at = order.indexOf(first.value), find = v => [...layer.options].find(o => o.value === v);
+          if (at < 0) first.remove(); else layer.insertBefore(first, at + 1 < order.length ? find(order[at + 1]) : null);
+          layer.prepend(find(next.layer) || new Option(layerName(next.layer), next.layer));
+        }
+        layer._put(next.layer);
+        const row = rowOf(layer);
+        if (isCopper(next.layer)) { if (net) net._put(next.net || ""); else net = make(netRow, row); } else if (net) { rowOf(net).remove(); net = null; }
+        if (!next.fill) { if (width) width._put(next.width || 0); else width = make(widthRow, net ? rowOf(net) : row); } else if (width) { rowOf(width).remove(); width = null; }
+        if (editable(next)) { if (!hint) (width ? rowOf(width) : net ? rowOf(net) : row).after(hint = el("p", "Drag vertex handles on the canvas to reshape.", "pcbdraw-hint")); } else if (hint) { hint.remove(); hint = null; }
+      }});
   }
 
   // ---------- actions

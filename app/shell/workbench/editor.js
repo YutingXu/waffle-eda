@@ -822,12 +822,19 @@
   function disclosure(parent,title,build) {
     const details=el("details",null,"inspector-disclosure"),summary=el("summary",title,"ui-disclosure-marker"),body=el("div",null,"inspector-disclosure-body");summary.dataset.t=title;
     const collapse=el("div",null,"ui-collapse"),content=el("div",null,"ui-collapse-content");content.append(body);collapse.append(content);
-    const key=doc().id+"/"+(selected||"document")+"/"+title;let populated=false;
-    details.dataset.disclosureKey=key;
+    // Whether a disclosure is open is remembered for each object: the key names the document, the object and
+    // the title. The element carries the document and the title; the object is the one shown now.
+    let key=doc().id+"/"+(selected||"document")+"/"+title,populated=false;
+    details.dataset.disclosureKey=doc().id+"/"+title;details._key=()=>key;
     function populate(){if(!populated){build(body);populated=details._built=true;}}
     details.append(summary,collapse);details.open=expanded.has(key);if(details.open)populate();
     details.ontoggle=()=>{if(!details.isConnected)return;if(details.open){expanded.add(key);populate();}else expanded.delete(key);};
-    parent.append(details);
+    // A form shown for another object (showForm): the disclosure is that object's, under the title it has
+    // for it, and open when the user left that object's open.
+    details._retitle=text=>{if(text!==title){title=text;summary.textContent=text;summary.dataset.t=text;details.dataset.disclosureKey=doc().id+"/"+title;}};
+    details._rekey=()=>{key=doc().id+"/"+(selected||"document")+"/"+title;if(expanded.has(key)&&!details.open){details.open=true;populate();}};
+    formBuilding?.folds.push(details);
+    parent.append(details);return details;
   }
   function section(parent,title){const s=el("section",null,"inspect-section");s.append(el("h3",title));parent.append(s);return s;}
   // The options of a list of values, made once for each list and copied for each field that offers it.
@@ -850,11 +857,14 @@
     else {inp.type=opt.number?"number":"text";if(opt.number)inp.step=String(opt.step||"any");if(opt.min!=null)inp.min=String(opt.min);}
     inp.value=value??"";inp.setAttribute("aria-label",label);
     // A field that shows one property of the object says which, and can be given its new value (showPlaced, showForm).
-    inp._show=v=>{value=opt.length?v==null?"":String(U.value(v,unit())):v;inp.value=value??"";};if(opt.key)inp._shows=opt.key;
+    // (opt.or: what the field shows of an object that does not carry the property.)
+    inp._show=v=>{v??=opt.or;value=opt.length?v==null?"":String(U.value(v,unit())):v;inp.value=value??"";};if(opt.key)inp._shows=opt.key;
     if(opt.length || opt.number || opt.numericUnit) {
       // The entry is wired to the object selected now. A form shown for another object is wired again (showForm).
+      // A unit that follows the object (opt.numericUnit as a function) is asked for then: without one the entry is plain text.
       const wire=()=>{
-        const item=active(),d=doc(),u=opt.length?unit():opt.numericUnit || "";
+        const item=active(),d=doc(),u=opt.length?unit():(typeof opt.numericUnit==="function"?opt.numericUnit():opt.numericUnit) || "";
+        if(!opt.length&&!opt.number&&!u){delete inp.waffleNumeric;return;}
         const target=opt.key && item ? {scope:"item",documentId:d.id,itemId:item.id,path:[opt.key]} : undefined;
         globalThis.WaffleLazy?.numericField?.(inp,{unit:u,storageUnit:opt.length?"mm":u,nanometres:!!opt.length,
           declaration:opt.valueUnit ? {kind:"part",item,definition:defs.get(item.def),field:"value",documentId:d.id}:undefined,
@@ -976,7 +986,7 @@
       // The Links section joins the built panel on its own and reads no board geometry: open, it holds nothing back.
       aside?true:reuseOverview&&!panel.querySelector("details[open]:not(.intel-links)"));
     if(inspectorStamp?.keep){
-      if(aside){setAside(panel,null);overviewAside=null;panel.replaceChildren(...aside.nodes);selectionBuilt=null;}
+      if(aside){setAside(panel,null);overviewAside=null;globalThis.WaffleTooltip?.standing?.(aside.nodes);panel.replaceChildren(...aside.nodes);selectionBuilt=null;}
       return;
     }
     if(!overview&&reuseOverview===true&&selectionStands(panel,d))return;
@@ -985,7 +995,7 @@
     // (A form built again for the object it shows is not kept beside the new one.)
     if(formShown&&!overview&&selectedIds.size===1&&formShown.built.items[0]===selectedItems()[0])forget(formShown);
     setAside(panel,shown);if(overview)overviewAside=null;
-    const form=formBuilding=overview?null:{binders:[],ok:true};
+    const form=formBuilding=overview?null:{binders:[],folds:[],ok:true};
     try{inspectBody(panel);}finally{formBuilding=null;}
     selectionBuilt=overview?null:selectionStamp(d);
     if(form?.ok&&form.binders.length&&selectionBuilt&&selectionBuilt.items.length===1){
@@ -1003,7 +1013,7 @@
   // values; the rest of the form stands, because every other property is the same. A few forms are kept for
   // each kind of object (vias of two sizes, tracks on outer and on inner layers), and the board's overview
   // beside them: the panel shows one and the others wait, set aside.
-  const forms=new Map(),FORMS=6;let formShown=null,formBuilding=null,overviewAside=null;
+  const forms=new Map(),FORMS=16;let formShown=null,formBuilding=null,overviewAside=null;
   // The Links section and the history line join a built panel on their own and follow the selection: they
   // are not the form's, and are made again for each selection.
   const own=n=>!n.classList?.contains("intel-links")&&!n.classList?.contains("blame-line");
@@ -1074,10 +1084,13 @@
       for(let i=SELECTION_OWN;stands&&i<inputs.length;i++)stands=inputs[i]===built.inputs[i];
       const S=stands?E.of(d,built.cursor,{project,defs}):null;
       if(!S?.outside||S.outside.any||S.outside.pours||S.objects.has(was.id)||!(there?atRest(null,panel):form.nodes&&atRest(form.nodes))){forget(form);continue;}
-      for(const b of form.binders)b.to(next,changed);
-      if(!there){setAside(panel,overviewStamp);panel.replaceChildren(...form.nodes);form.nodes=null;formShown=form;}
+      // The form is in the panel before its parts take the object: a part may add a row beside what stands there.
+      // (Nothing touched the form while it waited: its tooltips stand, tooltip.js.)
+      if(!there){setAside(panel,overviewStamp);globalThis.WaffleTooltip?.standing?.(form.nodes);panel.replaceChildren(...form.nodes);form.nodes=null;formShown=form;}
       else panel.querySelector(":scope > .intel-links")?.remove();
+      for(const b of form.binders)b.to(next,changed);
       for(const tag of ["input","select"])for(const i of panel.getElementsByTagName(tag)){if(i._shows&&changed.includes(i._shows))i._show(next[i._shows]);i._rewire?.();}
+      for(const fold of form.folds)fold._rekey();
       if(list[0]!==form){list.splice(list.indexOf(form),1);list.unshift(form);}
       built.items=[next];built.cursor=S.cursor;built.inputs=inputs;selectionBuilt=built;
       gitBlameLine();navEmit("properties");
@@ -1094,7 +1107,8 @@
     JSON.stringify(globalThis.WafflePCBEdit?.filters?.pcb),globalThis.WaffleComponentClasses?.filterValue?.(),globalThis.WaffleComponentClasses?.names?.(doc(),project).join("\n"),
     // The modules that build parts of the panel: one that arrives later adds its rows at the next build.
     pcbEdit,globalThis.WafflePCBSelectionInspector,globalThis.WaffleViaStack,globalThis.WafflePartInspector,globalThis.WaffleSupportPlace,globalThis.WafflePCBDraw,
-    globalThis.WafflePCBText,globalThis.WaffleSchObjects,globalThis.WaffleLength,globalThis.WaffleViaFence,globalThis.WaffleDocumentInspector,globalThis.WaffleRules,globalThis.WaffleStackup];
+    globalThis.WafflePCBText,globalThis.WaffleSchObjects,globalThis.WaffleLength,globalThis.WaffleViaFence,globalThis.WaffleDocumentInspector,globalThis.WaffleRules,globalThis.WaffleStackup,
+    globalThis.WaffleSchObjectInspector,globalThis.WaffleMultichannel,globalThis.WaffleLibraryStore,globalThis.WaffleGenericPartsUI,globalThis.WafflePCBTextInspector];
   function selectionStamp(d){
     const E=globalThis.WaffleEditSummary;
     if(!E||!pcb()||tool!=="select"||!selectedIds.size||globalThis.WafflePCBDraw?.session)return null;
@@ -1165,6 +1179,23 @@
       !parts&&project.documents.some(x=>x.kind==="schematic"&&x.items.some(i=>i.kind==="part")),
       globalThis.WaffleComponentClasses?.names?.(d,project).join("\n")??""];
   }
+  // The objects of the other kind of document that carry a part's link: its symbols on the sheets, its
+  // footprints on the boards. A link names a channel after "@"; the objects of that very channel come first,
+  // else every object of the link. They are found through an index of each document's links that the change
+  // summary keeps from edit to edit (WaffleEditSummary.index): selecting a part reads no list.
+  let linkIndex=null;
+  function linkedObjects(d,item){
+    if(!item.link)return [];
+    const M=globalThis.WaffleMultichannel,E=globalThis.WaffleEditSummary,base=l=>M?.baseLink?M.baseLink(l):String(l||"").split("@")[0],want=base(item.link);
+    if(E?.index&&(!linkIndex||linkIndex.M!==M))linkIndex={M,index:E.index({keys:(i,x,f,add)=>{if(i.link)add(base(i.link));},outside:()=>false})};
+    const channel=item.link.includes("@"),exact=[],all=[];
+    for(const x of project.documents){
+      if(x.kind===d.kind)continue;
+      const list=E?.index?linkIndex.index.read(x,{project,defs}).get(want):x.items.filter(y=>y.link&&base(y.link)===want);
+      for(const y of list){if(channel&&y.link===item.link)exact.push([x,y]);if(want)all.push([x,y]);}
+    }
+    return exact.length?exact:all;
+  }
   // The selected objects, found by the journal's index of the document's items (the list is read only
   // when the index does not have them all, as before an added object is recorded).
   function selectedItems(){
@@ -1183,11 +1214,11 @@
   function inspectBody(panel){
     // A lazy extension or selection refresh can rebuild the panel before the browser's toggle event.
     for(const details of panel.querySelectorAll("details[data-disclosure-key]")){
-      const key=details.dataset.disclosureKey;
+      const key=details._key();
       if(details.open)expanded.add(key);else expanded.delete(key);
       details.ontoggle=null;
     }
-    panel.replaceChildren();let item=active();const d=doc();if(d.kind==="panel"){globalThis.WafflePanel?.inspect(panel,navHost);return;}if(d.kind==="drawing"&&globalThis.WaffleDrawing){WaffleDrawing.inspect(panel,navHost);return;}pcbEdit?.filterBar(panel);if(pcb()&&globalThis.WafflePCBDraw?.inspectTool(panel))return;
+    panel.replaceChildren();let item=active(),last=null;const d=doc();if(d.kind==="panel"){globalThis.WafflePanel?.inspect(panel,navHost);return;}if(d.kind==="drawing"&&globalThis.WaffleDrawing){WaffleDrawing.inspect(panel,navHost);return;}pcbEdit?.filterBar(panel);if(pcb()&&globalThis.WafflePCBDraw?.inspectTool(panel))return;
     if(fieldSel&&d.kind==="schematic"&&SF()?.inspect(panel,{doc,defs:()=>defs,edit:(fn,touched)=>edit(fn,undefined,touched),field,section,row,select:id=>{choose(id);inspect();syncTools();draw();}},fieldSel))return;
     if(d.kind==="schematic" && selectedIds.size===1 && globalThis.WaffleReviewNotes?.inspect(panel,item,navHost))return;
     const availableCopper=()=>currentLayers();
@@ -1212,45 +1243,64 @@
       if(routing())field(s,unitLabel("Width"),routeWidth,v=>{routeWidth=v;routeWidthSet=true;routeSession?.setWidth?.(v);routePointer=null;draw();},{length:true,min:.001});
       field(s,"Net",routeNet,v=>{routeNet=v;},{allowEmpty:true});}
     if(item){
-      // A via's or a track's form serves the next one (showForm): this part of it reads the object's kind and
-      // where it is, and takes the next object as its own. The parts built elsewhere say the same for themselves.
-      const formed=pcb()&&(item.kind==="via"||item.kind==="track")&&!item.calculation,placed="x" in item,arc=!!A.pathArc(item);
+      // A form built for one object serves the next of its kind (showForm). This part of it reads the object's
+      // kind and where it is, and takes the next object as its own; a part's rows are given the next part's
+      // values (whatNext), and a row whose make-up differs is made again in its place. The parts built
+      // elsewhere say the same for themselves (bound): one that says nothing ends the form's keeping.
+      const titleOf=i=>i.kind==="part"?i.ref:globalThis.WaffleSchObjects?.isFrame(i)?"Frame":i.calculation?"Calculation":propLabel[i.kind]||"Object";
+      const board=pcb()&&item.kind==="part",title=titleOf(item);
+      const formed=pcb()&&(item.kind==="via"||item.kind==="track"||item.kind==="graphic"||item.kind==="polygon"||item.kind==="label"||board)&&!item.calculation,placed="x" in item,arc=!!A.pathArc(item),whatNext=[];
+      let def=defs.get(item.def);
       if(formBuilding){
-        if(formed)formBuilding.binders.push({free:"*",can:next=>!next.calculation&&("x" in next)===placed&&!!A.pathArc(next)===arc,to:next=>{item=next;}});
+        if(formed)formBuilding.binders.push({free:"*",can:next=>!next.calculation&&("x" in next)===placed&&!!A.pathArc(next)===arc&&(board?!!defs.get(next.def):titleOf(next)===title),
+          to:next=>{item=next;def=defs.get(item.def);for(const show of whatNext)show();}});
         else formBuilding.ok=false;
       }
       const bound=fn=>{const f=formBuilding;if(!f){fn();return;}const n=f.binders.length;fn();if(f.binders.length===n)f.ok=false;};
-      const def=defs.get(item.def),editItem=(fn,label,touched)=>edit(fn,label,touched??[item]),board=pcb()&&item.kind==="part";const s=section(panel,item.kind==="part"?item.ref:globalThis.WaffleSchObjects?.isFrame(item)?"Frame":item.calculation?"Calculation":propLabel[item.kind]||"Object");
+      const editItem=(fn,label,touched)=>edit(fn,label,touched??[item]);const s=section(panel,title);
       // group(key): a named section in a fixed order, whoever asks first; another key is s. A module that
       // loads after shell.js has made the section collapsible gets its body, so its rows collapse too.
+      // (A group follows the nearest group before it that stands beside the object's section: one that its
+      // owner moved into a section is not a place for the next.)
       const order=board?["Placement","Show on board","3D body","Parameters","Web links"]:item.kind==="part"?["Web links"]:pcb()&&item.kind==="track"?["Mask expansion"]:[],at={};
-      const group=(key,node)=>{if(!order.includes(key))return s;const g=at[key]||=((order.slice(0,order.indexOf(key)).reverse().map(k=>at[k]).find(Boolean)||s).after(node||=section(document.createDocumentFragment(),key)),node);
+      const group=(key,node)=>{if(!order.includes(key))return s;const g=at[key]||=((order.slice(0,order.indexOf(key)).reverse().map(k=>at[k]).find(n=>n&&n.parentNode===s.parentNode)||s).after(node||=section(document.createDocumentFragment(),key)),node);
         return g.querySelector(":scope > .ui-collapse > .ui-collapse-content")||g;};
       let linkedParts=null;
       if(item.kind==="part"){
         if(pcb()&&!globalThis.WaffleSupportPlace)globalThis.WaffleLazy?.need?.("WaffleSupportPlace").catch(()=>{});
-        const activeFp=board?A.resolveFootprint(def,item):null,fps=A.footprintsOf(def);
-        const lib=board?["Footprint",activeFp?.name||def.name]:["Symbol",def.name];
-        if(!board)row(s,...lib);
-        field(s,"Designator",item.ref,v=>{if(doc().items.some(i=>i!==item&&i.kind==="part"&&i.ref===v)){info("This designator is already in use.");inspect();return;}editItem(()=>{item.ref=v;});});
+        if(!board)row(s,"Symbol",def.name);
+        field(s,"Designator",item.ref,v=>{if(doc().items.some(i=>i!==item&&i.kind==="part"&&i.ref===v)){info("This designator is already in use.");inspect();return;}editItem(()=>{item.ref=v;});},{key:"ref"});
+        // (The unit a comment is read in follows the part: its family, else the letter its designator begins with.)
         field(s,"Comment",item.value,v=>editItem(()=>{item.value=v;}),{allowEmpty:true,key:"value",valueUnit:true,
-          numericUnit:({R:"Ω",C:"F",L:"H"})[String(defs.get(item.def)?.prefix || item.ref || "").charAt(0).toUpperCase()]});
+          numericUnit:()=>({R:"Ω",C:"F",L:"H"})[String(defs.get(item.def)?.prefix || item.ref || "").charAt(0).toUpperCase()]});
         if(board){
-          if(fps.length>1){
-            const fpSel=field(s,"Footprint",activeFp?.name||fps[0].name,v=>{
-              if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Change footprint")){inspect();return;}
-              editItem(()=>{
-                const isDef=def.footprint&&String(def.footprint.name||"").trim().toUpperCase()===String(v).trim().toUpperCase();
-                if(isDef)delete item.footprintName;else item.footprintName=v;
-                if(item.pinNets){const next=A.resolveFootprint(def,item);const keep=new Set((next?.pads||[]).map(p=>String(p.number)));item.pinNets=Object.fromEntries(Object.entries(item.pinNets).filter(([k])=>keep.has(k)));}
-              });
-            },{values:fps.map(f=>f.name)});
-            fpSel.dataset.partFootprint="1";
-          }else row(s,...lib);
+          // The footprints the part can take: a choice of several, or the name of the one.
+          const footprint=parent=>{
+            const activeFp=A.resolveFootprint(def,item),fps=A.footprintsOf(def);
+            if(fps.length>1){
+              const fpSel=field(parent,"Footprint",activeFp?.name||fps[0].name,v=>{
+                if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Change footprint")){inspect();return;}
+                editItem(()=>{
+                  const isDef=def.footprint&&String(def.footprint.name||"").trim().toUpperCase()===String(v).trim().toUpperCase();
+                  if(isDef)delete item.footprintName;else item.footprintName=v;
+                  if(item.pinNets){const next=A.resolveFootprint(def,item);const keep=new Set((next?.pads||[]).map(p=>String(p.number)));item.pinNets=Object.fromEntries(Object.entries(item.pinNets).filter(([k])=>keep.has(k)));}
+                });
+              },{values:fps.map(f=>f.name)});
+              fpSel.dataset.partFootprint="1";
+            }else row(parent,"Footprint",activeFp?.name||def.name);
+            return parent.lastChild;
+          };
+          let shown=footprint(s),of=def,named=item.footprintName,choice=A.footprintsOf(def).length>1;
+          whatNext.push(()=>{
+            if(def===of&&item.footprintName===named)return;
+            const several=A.footprintsOf(def).length>1;
+            // (The name of the one footprint is written into the row that stands; a choice is made again.)
+            if(!several&&!choice)WaffleNavCommon.setPropertyRow(shown,A.resolveFootprint(def,item)?.name||def.name);
+            else {const made=footprint(document.createDocumentFragment());shown.replaceWith(made);shown=made;}
+            of=def;named=item.footprintName;choice=several;
+          });
         }
-        const otherDocs=project.documents.filter(x=>x.kind!==d.kind),base=l=>globalThis.WaffleMultichannel?.baseLink?WaffleMultichannel.baseLink(l):String(l||"").split("@")[0],wantLink=base(item.link);
-        const exact=item.link&&item.link.includes("@")?otherDocs.flatMap(x=>x.items.filter(y=>y.link===item.link).map(y=>[x,y])):[];
-        const matches=exact.length?exact:otherDocs.flatMap(x=>x.items.filter(y=>wantLink&&base(y.link)===wantLink).map(y=>[x,y]));
+        let matches=linkedObjects(d,item);
         linkedParts=matches.map(([,y])=>y).filter(y=>y.kind==="part");
         const go=async()=>{
           const owner=doc(), version=selectionVersion;
@@ -1259,25 +1309,45 @@
           if(doc()!==owner||selectionVersion!==version||probe?.probeSelection())return;
           const [od,oi]=matches[0];selectDocument(od.id);choose(oi.id,true);
         };
-        if(matches.length&&board){const h=el("div",null,"inspect-section-heading"),b=navButton("",go,"ui-icon-button","Show in schematic");b.append(icon("schematic"));h.append(s.firstChild,b);s.prepend(h);}
+        if(board){
+          // The section's title is the part's designator; beside it, the way to its symbol when it has one.
+          const head=s.firstChild,name=head.firstChild||head.appendChild(document.createTextNode(""));let heading=null;
+          const probe=()=>{
+            if(!!matches.length===!!heading)return;
+            if(heading){heading.replaceWith(head);heading=null;return;}
+            heading=el("div",null,"inspect-section-heading");const b=navButton("",go,"ui-icon-button","Show in schematic");b.append(icon("schematic"));
+            head.replaceWith(heading);heading.append(head,b);
+          };
+          probe();
+          whatNext.push(()=>{
+            name.data=String(item.ref??"");
+            matches=linkedObjects(d,item);linkedParts=matches.map(([,y])=>y).filter(y=>y.kind==="part");probe();
+          });
+        }
         else if(matches.length)s.append(inspectorButton("Show on board",go));
         else if(!pcb()){s.append(inspectorButton("Place footprint on board",()=>{focusedPart=item;if(def.footprint)placeLinked(def);else {swapFootprint=item;showLibrary("pcb");}}));}
       }
-      if(globalThis.WaffleSchObjects){if(item.kind==="part")WaffleSchObjects.partParameters(panel,item,def,{...schCtx(editItem),linked:linkedParts,place:node=>group("Web links",node)});else if(!pcb()&&WaffleSchObjects.KINDS.has(item.kind))WaffleSchObjects.inspector(s,item,schCtx(editItem));}
-      if(item.kind==="label"&&pcb()&&globalThis.WafflePCBText)WafflePCBText.inspector(s,item,fn=>editItem(()=>fn(item)),unit(),{info});
-      else if(item.kind==="label"||item.kind==="netlabel")field(s,"Text",item.text,v=>editItem(()=>{item.text=v;if(item.autoName)delete item.autoName;}));
+      if(globalThis.WaffleSchObjects){
+        if(item.kind==="part")bound(()=>WaffleSchObjects.partParameters(panel,item,def,{...schCtx(editItem),linked:()=>linkedParts,place:node=>group("Web links",node),displace:()=>{delete at["Web links"];}}));
+        else if(!pcb()&&WaffleSchObjects.KINDS.has(item.kind))WaffleSchObjects.inspector(s,item,schCtx(editItem));
+      }else if(board&&formBuilding)formBuilding.ok=false;
+      if(item.kind==="label"&&pcb()&&globalThis.WafflePCBText)bound(()=>WafflePCBText.inspector(s,item,fn=>editItem(()=>fn(item)),unit(),{info}));
+      else if(item.kind==="label"||item.kind==="netlabel"){if(formBuilding)formBuilding.ok=false;field(s,"Text",item.text,v=>editItem(()=>{item.text=v;if(item.autoName)delete item.autoName;}));}
       if(!pcb())globalThis.WaffleSchObjects?.directives?.(s,item,schCtx(editItem));
       if("x" in item){
         const p=group("Placement");
         for(const k of ["x","y"])field(p,unitLabel(k.toUpperCase()),item[k],v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Move")){inspect();return;}item.kind==="part"?editTransform(item,{[k]:v}):globalThis.WaffleSchObjects?.isFrame(item)?nudgeSelection(k==="x"?v-item.x:0,k==="y"?v-item.y:0):editItem(()=>{item[k]=v;});},{length:true,key:k});
-        if(item.kind==="part")field(p,"Rotation (°)",item.angle||0,v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Rotate")){inspect();return;}editTransform(item,{angle:v%360});},{number:true,numericUnit:"deg",key:"angle",period:360});
+        if(item.kind==="part")field(p,"Rotation (°)",item.angle||0,v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Rotate")){inspect();return;}editTransform(item,{angle:v%360});},{number:true,numericUnit:"deg",key:"angle",or:0,period:360});
       }
       bound(()=>{if(pcb())globalThis.WafflePCBDraw?.inspectItem(s,item);});
       bound(()=>pcbEdit?.inspectItem(s,item,group));
       if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength){const meanderId=WaffleLength.meanderOfSelection(d,[item.id]);if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});}
       if(item.kind==="part"){
-        const extend=(inspector,target)=>inspector.extend(target,item,def,{pcb:pcb(),unit:unit(),edit:editItem,info,group});
-        if(globalThis.WafflePartInspector)extend(WafflePartInspector,s);else globalThis.WaffleLazy?.appendOnLoad("WafflePartInspector",s,extend,info);
+        const extend=(inspector,target)=>inspector.extend(target,item,def,{pcb:pcb(),unit:unit(),edit:editItem,info,group,definition:i=>defs.get(i.def)});
+        if(globalThis.WafflePartInspector)bound(()=>extend(WafflePartInspector,s));
+        else {if(formBuilding)formBuilding.ok=false;globalThis.WaffleLazy?.appendOnLoad("WafflePartInspector",s,extend,info);}
+        // What the part serves (its placement role) goes after everything else the panel shows.
+        if(board)last=()=>bound(()=>globalThis.WaffleSupportPlace?.inspect?.(panel,item));
       }
       if(item.kind==="wire"&&nets().byWire.has(item.id))row(s,"Connected net",nets().byWire.get(item.id));
       if(item.points && ["wire","track"].includes(item.kind) && !A.pathArc(item)){
@@ -1311,6 +1381,7 @@
       documentControls(panel,"Document settings",(ui,s)=>ui.settings(s,{d,project,pcb:pcb(),field,edit:(fn,touched)=>edit(fn,undefined,touched),unitLabel,btn:inspectorButton,el,outlineDialog}));
       documentControls(panel,"Nets",(ui,s)=>ui.netList(s,{d,pcb:pcb(),nets,highlight,setHighlight,field,row}));
     }
+    last?.();
   }
   function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents;globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,doc().grid,unit());syncUnits();
     const projectName=$("project-name"),kind=$("doc-kind"),kindLabel=overview();
