@@ -438,7 +438,7 @@ globalThis.WaffleDRCView = (() => {
         const result = api.batch(d,defs,rules,{...options,connections:() => owner.connections(),onPours:rows => {pours=rows;}});
         globalThis.WaffleDRCFixes?.augment?.(result,d,defs,options);
         const local = state.engine.seed(d, defs, rules, result.violations, entry?.seq,
-          boardOuter(v, entry && U.outer?.()), v?.library, v?.pours, project, {...options,seedOnline:enabled}, owner.boardGeometry?.(d), v?.floor);
+          boardOuter(v, entry && U.outer?.()), v?.library, v?.pours, project, {...options,seedOnline:enabled,journal:v ? U : null,summary:result.rules}, owner.boardGeometry?.(d), v?.floor);
         return publishResult({result,pours,list:extraChecks(d,local),seeded:state.engine.seeded()});
       } catch (error) {return finish(error);}
       function publishResult(checked) {
@@ -566,12 +566,11 @@ globalThis.WaffleDRCView = (() => {
         return needsPourCheck(d) && stateFor(d).poursAt !== stamp(d);
       },
       start(d) {
-        // One session per board (drc-pours.js session()): from the undo journal's changed items since
+        // One session per board (drc-pours.js session()): from the undo journal's change summary since
         // its last completed run, it re-checks what the edit and the refill changed.
         const revision = stamp(d), project = host.project(), first = stateFor(d), U = globalThis.WaffleUndoStore, v = boardVersion(d);
         const session = WaffleDRCPours.session ? (first.poursSession ??= WaffleDRCPours.session()) : null;
-        const from = session?.since(), changes = session && v && U?.changed?.(d,from);
-        const it = WaffleDRCOnline.pourSteps(session,d,host.defs(),rulesOf(d,project),project,v,from,changes);
+        const it = WaffleDRCOnline.pourSteps(session,d,host.defs(),rulesOf(d,project),project,v,v ? U : null);
         return (function* () {
           let r = it.next();
           while (!r.done) {yield; r = it.next();}
@@ -682,7 +681,8 @@ globalThis.WaffleDRCView = (() => {
     // (DRC Waivers… and Problems list it for review).
     const pruned = false;
     let r;
-    // The items changed since the last check, from the undo store's journal (else every object is re-signed).
+    // The journal position of this check. The engine reads the edits since its last pass from the journal
+    // itself (shared.journal, through the change summary); the items named here go to the extra checks.
     const U = globalThis.WaffleUndoStore, from = engine.at();
     const ch = deadline && U?.recordedChanges ? U.recordedChanges(d, from, 8192) : U?.changed?.(d, from, 8192);
     const version = boardVersion(d);
@@ -771,10 +771,9 @@ globalThis.WaffleDRCView = (() => {
     const reuse = !pruned && !hint?.ids.size && outer != null && x?.outer === outer && x.F === F &&
       (r.mode === "copper" || r.mode === "none" && x.list === r.violations);
     let list;
-    if (reuse) {
-      if (hint) state.extras?.advance?.(hint.from, hint.to);
-      list = x.list === r.violations ? x.out : r.violations.concat(x.out.filter(v => nativeExtras.includes(v.type)));
-    } else list = extraChecks(d, r.violations, hint);
+    // The extras read the journal from where their last update ended, so a pass that leaves them out needs no word to them.
+    if (reuse) list = x.list === r.violations ? x.out : r.violations.concat(x.out.filter(v => nativeExtras.includes(v.type)));
+    else list = extraChecks(d, r.violations, U && {store:U, project:host.project(), settle:false});
     state.extra = outer != null ? {list:r.violations, outer, F, out:list} : null;
     state.version = version; state.waivers = globalThis.WaffleDRCWaivers;
     state.polygons = globalThis.WafflePolygonPour; state.paths = globalThis.WaffleReturnPath;
@@ -890,12 +889,13 @@ globalThis.WaffleDRCView = (() => {
     host.invalidate();
   }
   // Net antennae and missing courtyards (drc-fixes.js) are re-checked with every online pass.
-  function extraChecks(d, list, hint) {
+  // journal: the undo journal the extras read what changed from; without one everything is checked again.
+  function extraChecks(d, list, journal) {
     const F = extrasFor(d);
     if (!F?.online) return list;
     const state = stateFor(d);
     if (F.extras && state.extrasF !== F) {state.extrasF = F; state.extras = F.extras();}
-    return F.online(d, host.defs(), list, state.extras, hint).filter(v=>R().checkSelected(d,v.type,onlineMode));
+    return F.online(d, host.defs(), list, state.extras, journal).filter(v=>R().checkSelected(d,v.type,onlineMode));
   }
   function netWideOf(d) {return batchCurrent(d) ? unwaived(d, (last.result.violations || []).filter(x => NET_WIDE.has(x.type))) : [];}
   function setEnabled(on) {

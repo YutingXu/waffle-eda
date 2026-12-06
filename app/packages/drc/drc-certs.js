@@ -278,6 +278,16 @@ globalThis.WaffleDRCCerts = (() => {
       stats.arithmetic += arithmetic;
       return {ms: performance.now() - t, arithmetic, narrow};
     }
+    // The same rules, compiled for the board as it is now: a scope that follows other objects (an
+    // anchor, a class of parts, a signal) is read through them from here on. update() resolves the
+    // rule of every pair of the items it is given, so an unedited item a scope let in or out is
+    // handed to it with the edited ones. false when these are not the rules the store holds.
+    function bind(compiled) {
+      const next = compiled.byType.clearance;
+      if (next.length !== CR.length || next.some((r, k) => r.id !== CR[k].id)) return false;
+      R = compiled; CR = next; set = compiled.set; ruleIndex = new Map(CR.map((r, k) => [r, k]));
+      return true;
+    }
     // Find the current board order of the items in the violating pairs.
     function positions(ids) {
       const pos = new Map();
@@ -396,7 +406,7 @@ globalThis.WaffleDRCCerts = (() => {
       for (const l of featPairs) adj += l.length;
       return {pairs: PA.n, live, features: feats.length, packedBytes: live * 15 + adj * 4 + feats.length * 4, bytes: PA.bytes + PB.bytes + PL.bytes + PG.bytes + PR.bytes + PF.bytes};
     }
-    return {update, setRules, violations, violationsFor, relabel, memory, stats, build, reach, slack, version: VERSION, size: () => feats.length, pairs: () => PA.n};
+    return {update, bind, setRules, violations, violationsFor, relabel, memory, stats, build, reach, slack, version: VERSION, size: () => feats.length, pairs: () => PA.n};
   }
   return {create, building, supports, isPair, displacement, VERSION};
 })();

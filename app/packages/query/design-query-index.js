@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleEditSummary && typeof require === "function") require("../../kernel/transactions/edit-summary.js");
 // Per-document query projections. An accepted journal cursor belongs to the exact installed projection.
 globalThis.WaffleDesignQueryIndex = (() => {
   const G = globalThis, byProject = new WeakMap(), receipts = new WeakMap();
@@ -73,7 +74,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
     const children=mode==="object" || mode==="pin" || mode==="pad";
     return {mode,prefix:idOf({docId,instanceId}),rows:new Map(),postings:new Map(),owners:children ? new Map() : null,
       keys:new Map(),sorted:new Map(),sortedAll:null,
-      netMembers:new Map(),netsByOwner:new Map()};
+      netMembers:new Map()};
   }
   const exactKeys=new Set(["kind","designator","component.designator","net.name","name","layer","pin.number"]);
   const schematicNetField=key=>["net","net.name","hasnet"].includes(key.toLowerCase());
@@ -110,17 +111,16 @@ globalThis.WaffleDesignQueryIndex = (() => {
     }
     cache.owners?.delete(owner);
   }
-  function itemRows(cache,view,doc,item,ctx) {
+  // names: in net mode, the nets the owner joins are added to it.
+  function itemRows(cache,view,doc,item,ctx,names) {
     const {mode}=view,owner=item.id;
     const projection = G.WaffleDesignQueryContext;
     if (mode === "net") {
       if(ctx.authority?.canReadItem && !ctx.authority.canReadItem(owner,doc.id))return;
-      const names=[];
       for(const name of projection.projectOwner(doc,item,ctx,{nets:true})) {
-        names.push(name);
+        names?.add(name);
         addKey(cache.netMembers,name,owner);
       }
-      if(names.length)cache.netsByOwner.set(owner,names);
       return;
     }
     const kind=projection.placedKind(doc,item), childKind=doc.kind === "pcb" ? "pad" : "pin";
@@ -227,7 +227,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
     if(denied)return denied;
     if(o.budget && now()>o.budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
     const view=partition(project,doc,plan.kind,o.instanceId,o.authority),store=o.store || G.WaffleUndoStore;
-    const seq=store?.documentVersions?.(doc,project)?.seq;
+    const seq=store?.documentVersions?.(doc,project,true)?.seq;
     const prior=view.job;
     if(prior && prior.seq===seq && prior.revision===o.revision && prior.items===doc.items && prior.count===doc.items?.length &&
         prior.occurrence===ctx.occurrence) {
@@ -241,40 +241,51 @@ globalThis.WaffleDesignQueryIndex = (() => {
     try{return await job.promise;}finally{if(view.job===job)view.job=null;}
   }
   async function buildIndex(project,doc,ctx,plan,o,view,store) {
-    const version=store?.documentVersions?.(doc,project), seq=version?.seq;
+    // The journal's position and versions as its records stand, which Undo and Redo move at once
+    // (the store checks the project against them when idle, and records what it finds).
+    const version=store?.documentVersions?.(doc,project,true), seq=version?.seq;
     const derivedNets = ctx.derivedNets && view.mode==="net";
+    // What every row of a projection is read with: the list, the library, the document's own fields,
+    // parameters and the hierarchy instance. A change of one builds the projection whole. An edit of
+    // objects, parts included, changes the rows of those objects and the nets they stand under, which
+    // the journal's summary names below.
     const signature=[doc.items,doc.items?.length,project.library,store?.libraryVersion?.(),doc.kind,version?.outer,version?.parameters,
-      version?.assembly,ctx.occurrence,derivedNets ? store?.hierarchyVersion?.(project) ?? o.revision : undefined];
+      ctx.occurrence,derivedNets ? store?.hierarchyVersion?.(project) ?? o.revision : undefined];
     const sameSchema = view.signature && signature[0]===view.signature[0] && signature[2]===view.signature[2] &&
       signature[3]===view.signature[3] && signature[4]===view.signature[4] && signature.slice(5).every((v,i)=>v===view.signature[5+i]);
     if (view.cache && sameSchema && signature[1]===view.signature[1] &&
         (seq != null ? seq===view.seq : o.revision!=null && o.revision===view.revision)) return view.index;
     const serial=++view.serial;
-    const delta=!derivedNets && view.cache && sameSchema && seq!=null && store.recordedChanges?.(doc,view.seq);
-    const useDelta=!!(delta?.ids && delta.items);
+    // What the journal's edits since this projection changed: one summary (WaffleEditSummary), shared
+    // with the journal's other readers. It also holds each edited object as it was.
+    const E=G.WaffleEditSummary, journal=E && seq!=null ? {store,project,defs:ctx.defs} : null;
+    const S=journal && !derivedNets && view.cache && sameSchema && view.cursor ? E.of(doc,view.cursor,journal) : null;
+    const useDelta=!!S && S.to===seq;
+    const cursor=useDelta ? S.cursor : journal ? E.cursor(doc,journal) : null;
     let cache=useDelta ? view.cache : createCache(view,doc.id);
     let end=now()+6;
     const before=new Set(),changedNets=new Set();
     if (useDelta) {
-      for (const id of delta.ids) {
+      const projection=G.WaffleDesignQueryContext;
+      for (const [id,edit] of S.objects) {
         if(view.mode==="net") {
-          for(const name of cache.netsByOwner.get(id) || []) {
+          // The owner leaves the nets it stood under: those of the object as it was.
+          if(!edit.was || ctx.authority?.canReadItem && !ctx.authority.canReadItem(id,doc.id))continue;
+          for(const name of projection.projectOwner(doc,edit.was.item,ctx,{nets:true})) {
             changedNets.add(name);
-            const members=cache.netMembers.get(name);members.delete(id);
-            if(!members.size)cache.netMembers.delete(name);
+            const members=cache.netMembers.get(name);
+            if(members?.delete(id) && !members.size)cache.netMembers.delete(name);
           }
-          cache.netsByOwner.delete(id);
           continue;
         }
         for (const key of ownedRows(cache,id))if(cache.rows.has(key))before.add(key);
         remove(cache,id);
       }
     }
-    const items=useDelta ? delta.items.values() : doc.items || [];
+    const items=useDelta ? S.items.values() : doc.items || [];
     let scanned=0;
     for (const item of items) {
-      itemRows(cache,view,doc,item,ctx);
-      if(useDelta && view.mode==="net")for(const name of cache.netsByOwner.get(item.id) || [])changedNets.add(name);
+      itemRows(cache,view,doc,item,ctx,useDelta ? changedNets : null);
       // Incremental edits are committed atomically before yielding.
       if (!useDelta && (++scanned & 127)===0 && (o.signal?.aborted || now()>=end)) {
         const bad=current(o);
@@ -297,20 +308,20 @@ globalThis.WaffleDesignQueryIndex = (() => {
       }
     }
     const currentRevision=()=>doc.items===signature[0] && doc.items?.length===signature[1] &&
-      (seq==null || store.documentVersions(doc,project)?.seq===seq) && signature[3]===store?.libraryVersion?.();
+      (seq==null || store.documentVersions(doc,project,true)?.seq===seq) && signature[3]===store?.libraryVersion?.();
     const bad=current(o) || (!currentRevision() ? issue("stale","The design changed during indexing.") : null);
     if (bad || view.serial!==serial) {
       if(useDelta)view.cache=null;
       return bad || issue("stale","The projection changed.");
     }
     const after=new Set(before);
-    if (useDelta) for(const id of delta.ids)for(const key of ownedRows(cache,id))if(cache.rows.has(key))after.add(key);
+    if (useDelta) for(const id of S.ids)for(const key of ownedRows(cache,id))if(cache.rows.has(key))after.add(key);
     if(!useDelta || after.size) {
       cache.sorted.clear();
       cache.sortedAll=null;
     }
     const previous=view.version;
-    Object.assign(view,{cache,signature,seq,revision:o.revision,version:serial});
+    Object.assign(view,{cache,signature,seq,cursor:cursor?.seq===seq ? cursor : null,revision:o.revision,version:serial});
     view.index=createIndex(cache,ctx,serial,useDelta ? after : null,previous,view,()=>serial===view.serial && currentRevision());
     return view.index;
   }

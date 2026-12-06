@@ -8,7 +8,7 @@
 // Run: node tests/checks/creepage.cjs   (or scripts/test-jsc.sh creepage)
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "pcb-appearance", "sch-objects", "hierarchy", "erc", "net-intent", "altium-rules", "query", "signals", "rules", "project-rules", "pcb-pours",
-  "stackup", "board-shape", "viastack", "polygon-pour", "net-intent-index", "insights", "insights-sch", "insights-pcb", "insights-intent", "checks", "drc-pours", "creepage", "messages"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "stackup", "board-shape", "viastack", "polygon-pour", "net-intent-index", "undo-store", "insights", "insights-sch", "insights-pcb", "insights-intent", "checks", "drc-pours", "creepage", "messages"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, K = WaffleCreepage, I = WaffleInsights, R = WaffleRules, PR = WaffleProjectRules, T = K.tables;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 let passed = 0;
@@ -309,40 +309,48 @@ test("voltage evidence refreshes distant PCB findings after a regulator edit, pr
   const items = [track("BIAS", [[55, 37], [70, 37]]), track("GND", [[55, 38.3], [70, 38.3]])];
   const D = project(items, {parts: [{def: "reg", ref: "U1", nets: ["SUPPLY", "BIAS", "GND"]}]});
   const e = I.engine(), opts = {checks: ["edgeCopper", "creepage"], prefs: false};
-  const run = (from, to, items = []) => {
-    const hint = {from, to, ids: new Set(items.map(i => i.id)), items: new Map(items.map(i => [i.id, i]))};
-    const pass = e.update(D.p, D.pcb, DEFS, hint, opts); let r = pass.next();
+  // The engine reads the undo journal, where the edit of the sheet's part is recorded.
+  const U = WaffleUndoStore;
+  const run = (doc, ...items) => {
+    if (doc) U.record(D.p, {doc, items});
+    const pass = e.update(D.p, D.pcb, DEFS, {store: U}, opts); let r = pass.next();
     while (!r.done) r = pass.next();
     return r.value;
   };
   const crc = rows => rows.filter(x => x.check === "creepage").map(x => [x.key, x.message, x.objects, x.netPair]);
-  const original = run(null, 1);
-  assert.equal(crc(original.insights).length, 1);
-  const supply = D.sch.items.find(i => i.kind === "part");
-  supply.parameters = {Vout: "12 V"};
-  const edited = run(1, 2);
-  assert.equal(edited.mode, "incremental");
-  assert.equal(crc(edited.insights).length, 0);
-  assert.deepEqual(edited.ran.map(x => x.id), ["creepage"], "only the check dependent on changed voltage needs a full scan");
-  assert.deepEqual(crc(edited.insights), crc(hints(D)));
-  supply.parameters = {Vout: "48 V"};
-  assert.deepEqual(crc(run(2, 3).insights), crc(hints(D)));
-  assert.equal(run(3, 4).mode, "none", "the same evidence keeps the shortcut");
+  U.reset(); U.mark(D.p); U.prime();
+  try {
+    const original = run();
+    assert.equal(crc(original.insights).length, 1);
+    const supply = D.sch.items.find(i => i.kind === "part");
+    supply.parameters = {Vout: "12 V"};
+    const edited = run(D.sch, supply);
+    assert.equal(edited.mode, "incremental");
+    assert.equal(crc(edited.insights).length, 0);
+    assert.deepEqual(edited.ran.map(x => x.id), ["creepage"], "only the check dependent on changed voltage needs a full scan");
+    assert.deepEqual(crc(edited.insights), crc(hints(D)));
+    supply.parameters = {Vout: "48 V"};
+    assert.deepEqual(crc(run(D.sch, supply).insights), crc(hints(D)));
+    assert.equal(run().mode, "none", "the same evidence keeps the shortcut");
+  } finally { U.reset(); }
 });
 
 test("incremental: an edit near the high-voltage net re-checks only its pairs, and matches a full pass", () => {
   const items = [track("+400V", [[30, 30], [50, 30]])];
   for (let r = 0; r < 40; r++) for (let c = 0; c < 20; c++) items.push(track(c % 2 ? "GND" : "+12V", [[2 + c * 3.8, 2 + r * 1.4], [4 + c * 3.8, 2 + r * 1.4]], {width: .2}));
-  const D = project(items), e = I.engine(), it = (hint) => { const g = e.update(D.p, D.pcb, DEFS, hint, {checks: ["creepage"], prefs: false}); let r = g.next(); while (!r.done) r = g.next(); return r.value; };
+  // Each edit is recorded in the undo journal (a replaced object names the old and the new one), which the engine reads.
+  const U = WaffleUndoStore;
+  const D = project(items), e = I.engine(), it = (...edited) => { if (edited.length) U.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: U}, {checks: ["creepage"], prefs: false}); let r = g.next(); while (!r.done) r = g.next(); return r.value; };
   K.resetStats();
-  const t0 = now(), first = it({from: null, to: 1, ids: null, items: null}), full = K.stats().last, tFull = now() - t0;
+  U.reset(); U.mark(D.p); U.prime();
+  const t0 = now(), first = it(), full = K.stats().last, tFull = now() - t0;
   assert.equal(first.mode, "full");
   // Move a ground track next to the 400 V track.
   const g = D.pcb.items.find(i => i.net === "GND" && Math.abs(i.points[0][1] - 30.2) < .8 && i.points[0][0] > 30 && i.points[0][0] < 48);
   assert.ok(g, "a ground track near the 400 V net");
   const moved = {...g, points: g.points.map(p => [p[0], 30.9])};
   D.pcb.items[D.pcb.items.indexOf(g)] = moved;
-  const t1 = now(), inc = it({from: 1, to: 2, ids: new Set([g.id]), items: new Map([[g.id, moved]])}), part = K.stats().last, tInc = now() - t1;
+  const t1 = now(), inc = it(g, moved), part = K.stats().last, tInc = now() - t1;
   assert.equal(inc.mode, "incremental");
   console.log("creepage: full pass " + full.pairs + " pairs, " + full.features + " features, " + tFull.toFixed(1) + " ms; the edit " + part.pairs + " pairs, " + part.features + " features, " + tInc.toFixed(1) + " ms");
   assert.ok(part.pairs < full.pairs / 3, "the edit re-checks a few pairs (" + part.pairs + " of " + full.pairs + ")");
@@ -352,7 +360,8 @@ test("incremental: an edit near the high-voltage net re-checks only its pairs, a
   // An edit far from any high-voltage net extracts nothing.
   const far = D.pcb.items.find(i => i.net === "+12V" && i.points[0][1] < 4 && i.points[0][0] < 6), farMoved = {...far, points: far.points.map(p => [p[0] + .1, p[1]])};
   D.pcb.items[D.pcb.items.indexOf(far)] = farMoved;
-  it({from: 2, to: 3, ids: new Set([far.id]), items: new Map([[far.id, farMoved]])});
+  it(far, farMoved);
+  U.reset();
   assert.equal(K.stats().last.pairs, 0, "nothing near a high-voltage net");
   assert.equal(K.stats().last.features, 0, "and nothing measured");
   // The online DRC window grows by the rule's reach.
@@ -366,11 +375,14 @@ test("cost: a 20k-object board, full hint pass and one edit near the 400 V nets"
     items.push(track(net, [[c * 1.2, r * .9], [c * 1.2 + .8, r * .9]], {width: .15}));
   }
   for (let r = 10; r < 100; r += 20) items.push(track("+400V", [[0, r * .9 + .45], [239, r * .9 + .45]], {width: .5}));
-  const D = project(items), e = I.engine(), run = hint => { const g = e.update(D.p, D.pcb, DEFS, hint, {checks: ["creepage"], prefs: false}); let x = g.next(); while (!x.done) x = g.next(); return x.value; };
-  const t0 = now(), full = run({from: null, to: 1, ids: null, items: null}), tFull = now() - t0, fullStats = K.stats().last;
+  const U = WaffleUndoStore;
+  const D = project(items), e = I.engine(), run = (...edited) => { if (edited.length) U.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: U}, {checks: ["creepage"], prefs: false}); let x = g.next(); while (!x.done) x = g.next(); return x.value; };
+  U.reset(); U.mark(D.p); U.prime();
+  const t0 = now(), full = run(), tFull = now() - t0, fullStats = K.stats().last;
   const g = D.pcb.items.find(i => i.net === "GND" && Math.abs(i.points[0][1] - 9) < .01), moved = {...g, points: g.points.map(p => [p[0] + .3, p[1]])};
   D.pcb.items[D.pcb.items.indexOf(g)] = moved;
-  const t1 = now(), inc = run({from: 1, to: 2, ids: new Set([g.id]), items: new Map([[g.id, moved]])}), tInc = now() - t1, incStats = K.stats().last;
+  const t1 = now(), inc = run(g, moved), tInc = now() - t1, incStats = K.stats().last;
+  U.reset();
   console.log("creepage cost: " + items.length + " objects; full hint pass " + tFull.toFixed(1) + " ms (" + fullStats.pairs + " pairs, " + full.insights.length + " hints); one edit " + tInc.toFixed(1) + " ms (" + incStats.pairs + " pairs, " + incStats.features + " features)");
   assert.equal(inc.mode, "incremental");
   assert.ok(incStats.pairs * 20 < fullStats.pairs, "the edit re-checks a small share of the pairs");

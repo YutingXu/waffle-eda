@@ -117,30 +117,32 @@ async function indexing() {
   const tracks=[{id:"t1",kind:"track",net:"vCc",layer:"Top",width:.2},{id:"t2",kind:"track",layer:"Bottom",width:.1},
     {id:"n",kind:"note",color:"black"}];
   const doc={id:"x",kind:"pcb",items:tracks},pr={id:"px",library:[],documents:[doc]};
-  let seq=1,changed=[],gap=false;
-  const store={documentVersions:()=>({seq,outer:0,parameters:0,assembly:0}),recordedChanges:()=>gap ? {ids:null} :
-    {ids:new Set(changed.map(r=>r.id)),items:new Map(changed.map(r=>[r.id,r]))}};
+  // A journal as the undo store keeps it: one step per edit, each edited row with its value before.
+  let seq=1,sides=null;
+  const edit=(row,change,gap=false)=>{const was=JSON.stringify(row);change(row);sides=gap ? null : [{item:row,was,now:undefined,present:true}];seq++;};
+  const store={documentVersions:()=>({seq,floor:0,outer:0,pours:0,project:0,library:0,parameters:0,assembly:0,others:""}),
+    recordedChanges:()=>({seq,ids:null,items:null}),recordedSides:(d,since)=>({seq,sides:since===seq-1 ? sides : null})};
   const ctx=Q.context(pr,doc,{store}),p=ok("track where width < 0.3 mm",ctx).plan;
   async function run(plan,opts={}) {
     const index=await WaffleDesignQueryIndex.documentIndex(pr,doc,ctx,plan,{project:pr,revision:seq,store});
     return plan.run(index,{...opts,revision:seq});
   }
   assert.deepEqual((await run(p)).rows.map(r=>r.id),["t1","t2"]);
-  tracks[0].width=.5;changed=[tracks[0]];seq++;
-  const edit=await run(p);
-  assert.equal(edit.checked,1);assert.equal(edit.count,tracks.filter(p.matches).length);
-  tracks[2].color="red";changed=[tracks[2]];seq++;
+  edit(tracks[0],t=>{t.width=.5;});
+  const edited=await run(p);
+  assert.equal(edited.checked,1);assert.equal(edited.count,tracks.filter(p.matches).length);
+  edit(tracks[2],t=>{t.color="red";});
   assert.equal((await run(p)).checked,0);
-  tracks[0].width=.2;gap=true;seq++;
+  edit(tracks[0],t=>{t.width=.2;},true);
   const rebuild=await run(p);
   assert.equal(rebuild.count,2);assert.equal(rebuild.checked,2);
   assert.equal((await run(ok("track where width < 0.15 mm",ctx).plan)).checked,1);
   const nets=ok('net where name = "vCc"',ctx).plan;
   assert.equal((await run(nets)).count,1);
-  tracks[0].net="RENAMED";changed=[tracks[0]];gap=false;seq++;
+  edit(tracks[0],t=>{t.net="RENAMED";});
   const renamed=await run(nets);
   assert.equal(renamed.count,0);assert.equal(renamed.checked,1);
-  tracks[0].net="vCc";seq++;
+  edit(tracks[0],t=>{t.net="vCc";});
   assert.equal((await run(nets)).count,1);
   const result=await run(ok('track where net.name = "VCC"',ctx).plan,{suggestions:true});
   assert.equal(result.suggestions[0].value,"vCc");

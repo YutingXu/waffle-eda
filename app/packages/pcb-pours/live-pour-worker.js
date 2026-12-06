@@ -6,6 +6,69 @@
   let project, board, defs, positions, area, pending, lastRow, previousCopper, mirrorSignatures, busy = false, running = 0, ready = false, engineTried = false;
   // DRC: the journal position where the board edits not yet read by the online engine begin.
   let changesFrom = null;
+  // Fix extras: each row changed since then as it was there (undefined: not on the board then).
+  let was = new Map();
+  // DRC: the mirror's own journal, as WaffleEditSummary reads one (undo-store.js recordedSides,
+  // recordedChanges, documentVersions): every replaced, removed or added row in the order the edits
+  // came, each with the row it replaced. A mirror row is never edited in place, so the replaced row
+  // is its own value as it was. Each DRC reader (the online engine, the pour checker) keeps its own
+  // position in it. The versions of everything outside the items are the editor's, sent with a check.
+  const history = [], KEEP = 8192;
+  let position = 0, floor = 0, versions = null;
+  const mirrored = doc => !!doc && doc === project?.documents[board];
+  // The first step after a position (steps are in order).
+  function stepAfter(since) {
+    let low = 0, high = history.length;
+    while (low < high) { const mid = low + high >> 1; if (history[mid].at > since) high = mid; else low = mid + 1; }
+    return low;
+  }
+  const journal = {
+    recordedChanges(doc, since, limit = 2000) {
+      if (!mirrored(doc)) return {seq:null, ids:null, items:null};
+      if (since == null || since < floor || since > position) return {seq:position, ids:null, items:null};
+      const ids = new Set(), items = new Map(), at = index(doc.items);
+      for (let k = stepAfter(since); k < history.length; k++) {
+        ids.add(history[k].id);
+        if (ids.size > limit) return {seq:position, ids:null, items:null};
+      }
+      for (const id of ids) { const k = at.get(id); if (k != null) items.set(id, doc.items[k]); }
+      return {seq:position, ids, items};
+    },
+    recordedSides(doc, since, limit = 2000) {
+      if (!mirrored(doc)) return {seq:null, sides:null};
+      if (since == null || since < floor || since > position) return {seq:position, sides:null};
+      const first = new Map(), at = index(doc.items), sides = [];
+      for (let k = stepAfter(since); k < history.length; k++) {
+        const step = history[k];
+        if (first.has(step.id)) continue;
+        if (first.size >= limit) return {seq:position, sides:null};
+        first.set(step.id, step.was);
+      }
+      for (const [id, was] of first) {
+        const k = at.get(id), item = k == null ? null : doc.items[k];
+        if (was !== undefined || item) sides.push({item:item ?? was, was, now:undefined, present:!!item});
+      }
+      return {seq:position, sides};
+    },
+    // As the undo store's: the rows added at the end of the list since a position, when every other row
+    // kept its place (rows replaced in place or removed); null when one was put in the middle or taken
+    // out and put back.
+    orderedItemChanges(doc, since, hasOld) {
+      if (!mirrored(doc) || since == null || since < floor || since > position) return null;
+      const at = index(doc.items), added = new Set();
+      for (let k = stepAfter(since); k < history.length; k++) {
+        const {id, was} = history[k];
+        if (was !== undefined || !at.has(id)) continue;
+        if (hasOld(id)) return null;
+        added.add(id);
+      }
+      const append = [], list = doc.items;
+      for (let k = list.length - added.size; k < list.length; k++) { if (!list[k] || !added.delete(list[k].id)) return null; append.push(list[k]); }
+      return {append};
+    },
+    // Stored length-tuning meanders are records no rule reads (drc-view.js outerOf).
+    documentVersions: doc => mirrored(doc) && versions ? {...versions, seq:position, outer:versions.outer - (versions.meanders || 0)} : null
+  };
   function load() {
     if (ready || G.WaffleDRCWorker) return;
     importScripts("../../translator-worker-modules.js");
@@ -16,7 +79,9 @@
     project = {...message.fields, documents:[], library:[]};
     board = message.board; defs = new Map(); positions = null; pending = previousCopper = null; mirrorSignatures = null;
     area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set()};
-    changesFrom = null;
+    changesFrom = null; was = new Map();
+    // A new mirror: no earlier position can be read from it.
+    history.length = 0; floor = ++position; versions = null;
   }
   function bounds(row) {
     if (!row || !area.changedItems) return;
@@ -29,6 +94,13 @@
     if (!area.changedItems) return;
     if (old) area.changedItems.add(old.id);
     if (row) area.changedItems.add(row.id);
+    const id = (old || row).id;
+    if (!was.has(id)) was.set(id, old || undefined);
+    if (G.WaffleDRCWorker) {
+      history.push({at:++position, id:(old ?? row).id, was:old ?? undefined});
+      // A reader at the last dropped step's position still has every later step.
+      if (history.length > 2 * KEEP) floor = history.splice(0, KEEP).at(-1).at;
+    }
     if (!G.WaffleDRCWorker && area.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
   }
   function index(items) {
@@ -207,6 +279,7 @@
         } else if (m.type === "drc") {
           const doc = project.documents[board], ids = area.changedItems;
           previousCopper = null;
+          versions = m.version ?? null;
           if (m.incremental) changesFrom ??= m.from;
           // A cancelled check is skipped. Its edits stay in the mirror for the next check.
           if (cancelled.delete(m.id)) continue;
@@ -220,10 +293,10 @@
           }
           running = m.id;
           G.postMessage({type:"started", id:m.id});
-          const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items},() => cancelled.has(m.id));
+          const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items,was,reader:journal},() => cancelled.has(m.id));
           running = 0;
           // Online and batch checks advance the engine to this revision.
-          if (m.operation === "online" || m.operation === "batch") {ids.clear(); changesFrom = null;}
+          if (m.operation === "online" || m.operation === "batch") {ids.clear(); was.clear(); changesFrom = null;}
           if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result});
         } else if (m.type === "refill") {
           running = m.id;

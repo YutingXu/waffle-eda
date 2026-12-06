@@ -13,7 +13,7 @@
 const assert = require("node:assert/strict");
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
-  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "insights", "insights-pcb", "insights-sch"]) require(P.appFile(m + ".js"));
+  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch"]) require(P.appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const {publicPiDP} = require("../support/public-pidp.cjs");
 const {nativeCAD} = require("../support/native-cad.cjs");
@@ -47,11 +47,9 @@ function client(ed, doc, efficient = false) {
   let since;
   return {
     pass(o = {}) {
-      const ch = U.changed(doc, since);
-      const hint = since != null ? {from: since, to: ch.seq, ids: ch.ids, items: ch.items} : {from: null, to: ch.seq, ids: null, items: null};
-      const t = clock(), r = drain(e.update(ed.project, doc, new Map(ed.project.library.map(d => [d.id, d])), hint,
-        {prefs: false, outer: U.outer(), skipHeavy: efficient && !o.heavy, sheetChanged: s => { const c = U.changed(s, since); return since == null || c.ids == null || c.ids.size > 0; }}));
-      since = ch.seq;
+      const t = clock(), r = drain(e.update(ed.project, doc, new Map(ed.project.library.map(d => [d.id, d])), {store: U},
+        {prefs: false, skipHeavy: efficient && !o.heavy, sheetChanged: s => { const c = U.changed(s, since); return since == null || c.ids == null || c.ids.size > 0; }}));
+      since = r.at;
       return {...r, wall: clock() - t};
     }, engine: e};
 }

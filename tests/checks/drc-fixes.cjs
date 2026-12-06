@@ -71,8 +71,7 @@ test("dangling contacts follow the placed land through preview, commit and Undo"
   const expected=[["absent-via-land",-1],["antenna",1]];
   const keys=rows=>rows.filter(x=>x.type==="netAntennae").map(x=>[x.id,x.end]).sort();
   const e=F.extras();
-  let from=null;
-  const report=()=>{const hint=U.changed(d,from);const out=e.update(d,lib,{...hint,from,to:hint.seq,outer:U.outer()});from=hint.seq;return keys(out);};
+  const report=()=>keys(e.update(d,lib,{store:U,project:p}));
   try {
     U.mark(p); U.prime();
     assert.deepEqual(keys(checks()),expected,"placed contour and blind span");
