@@ -483,7 +483,11 @@
       folderDerived=!!folder()&&source==="pours"&&!persistDerived;
       try{
         if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo")store.record(project,touched);
-        else store?.touch?.(project,touched,source==="undo");
+        else{
+          store?.touch?.(project,touched,source==="undo");
+          // A folder records each change at once, the editor's own after an undo (the units it keeps) too.
+          if(source==="undo"&&touched&&folder())store?.sync?.(project);
+        }
       }finally{folderDerived=false;}
     }
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
