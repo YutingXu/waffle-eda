@@ -735,6 +735,15 @@ globalThis.WaffleInsightsPCB = (() => {
     for (const i of ctx.netItemsOf(net)) if (i.kind === "track") for (let k = 1; k < i.points.length; k++) { const d = ctx.segDist(at, i.points[k - 1], i.points[k]).d; if (!best || d < best.d) best = {d, id: i.id}; }
     return best?.id || null;
   };
+  // A pair's findings stand under one of its nets each (uncoupled length under the positive net,
+  // skew under the negative one), and both are found again whenever either net is asked about. So
+  // an edit of one net concerns the other as well: the pair's earlier findings then go with it.
+  function pairAlsoNets(ctx, change) {
+    const touched = new Set(), nets = new Set();
+    for (const e of change.edits) for (const x of [e.was, e.now]) if (x) for (const n of x.nets) if (n) touched.add(n);
+    if (touched.size) for (const p of ctx.pairs) if (touched.has(p.positive) || touched.has(p.negative)) { if (p.positive) nets.add(p.positive); if (p.negative) nets.add(p.negative); }
+    return nets;
+  }
   function* pairCheck(ctx, scope) {
     const s = ctx.settings, out = [];
     for (const p of ctx.pairs) {
@@ -978,7 +987,7 @@ globalThis.WaffleInsightsPCB = (() => {
     R({id: "viaInPad", kind: "pcb", severity: "advice", title: t("insights.vip.title"), why: t("insights.vip.why"), prefHelp: () => t("insights.vip.pref_help"), learnMore: t("insights.vip.learn"), scope: "area", reach: 3, run: vipCheck});
     R({id: "decap", kind: "pcb", severity: "tip", title: t("insights.decap.title"), why: t("insights.decap.why"), prefHelp: () => t("insights.decap.pref_help"), learnMore: t("insights.decap.learn"), scope: "doc", dirtyKinds: ["part", "pad"],
       defaults: {distance: {low: 10, normal: 5, high: 3}}, settings: [{key: "distance", label: "Capacitor farther than", unit: "mm", min: .5, max: 50, step: .5}], run: decapCheck});
-    R({id: "diffPair", kind: "pcb", severity: "tip", title: t("insights.pair.title"), why: t("insights.pair.why"), prefHelp: () => t("insights.pair.pref_help"), learnMore: t("insights.pair.learn"), scope: "net", heavy: true, needs: ["WaffleSI"],
+    R({id: "diffPair", kind: "pcb", severity: "tip", title: t("insights.pair.title"), why: t("insights.pair.why"), prefHelp: () => t("insights.pair.pref_help"), learnMore: t("insights.pair.learn"), scope: "net", heavy: true, needs: ["WaffleSI"], alsoNets: pairAlsoNets,
       defaults: {near: .8, uncoupled: {low: 10, normal: 5, high: 2.5}, skew: {low: 2.5, normal: 1, high: .5}},
       settings: [{key: "uncoupled", label: "Uncoupled longer than (no rule)", unit: "mm", min: .1, max: 100, step: .5}, {key: "skew", label: "Length skew above", unit: "mm", min: .01, max: 50, step: .05}], run: pairCheck});
     R({id: "crosstalk", kind: "pcb", severity: "tip", title: t("insights.xtalk.title"), why: t("insights.xtalk.why"), prefHelp: () => t("insights.xtalk.pref_help"), learnMore: t("insights.xtalk.learn"), scope: "net", heavy: true, needs: ["WaffleSI"], alsoNets: xtalkAlsoNets,

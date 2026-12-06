@@ -584,6 +584,42 @@ test("silk, diffPair and crosstalk", () => {
   assert.equal(c.length, 1, "one insight per pair of nets");
 });
 
+test("diffPair: an edit of either net of a pair finds the pair's findings again", () => {
+  // A pair's findings stand under one of its nets and name one of its tracks: the skew under the
+  // negative net, naming the first track of the positive one. An edit of another positive track
+  // changes the skew, and must take the earlier skew finding with it.
+  const gnd = [poly("GND", "Inner 1", rect(0, 0, 60, 40)), poly("GND", "Inner 2", rect(0, 0, 60, 40))];
+  const pr = ruleSet([], {diffPairs: [{name: "USB", positive: "USB_P", negative: "USB_N"}]});
+  const p1 = track("USB_P", "Top", [[5, 10], [20, 10]], .2), p2 = track("USB_P", "Top", [[20, 10], [40, 10]], .2);
+  const n1 = track("USB_N", "Top", [[5, 10.35], [20, 10.35]], .2), n2 = track("USB_N", "Top", [[20, 10.35], [40, 10.35]], .2);
+  const doc = board([...gnd, p1, p2, n1, n2], {rules: pr}), p = project(doc), e = I.engine(), checks = ["diffPair"];
+  const drain = it => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+  const shown = x => JSON.stringify([x.key, x.message, x.net, x.objects, x.at, x.value]);
+  const pass = what => { const r = drain(e.update(p, doc, defs, {store: U}, {prefs: false, checks})), full = I.analyze(p, doc, defs, {checks}).insights;
+    assert.deepEqual(r.insights.map(shown), full.map(shown), what); return r; };
+  const of = (r, re) => r.insights.filter(x => re.test(x.message));
+  U.reset(); U.mark(p); U.prime();
+  try {
+    assert.equal(pass("open").insights.length, 0, "a well-coupled pair");
+    p2.points = [[20, 10], [40, 10], [40, 4]]; U.record(p, {doc, items: [p2]});
+    let r = pass("a tail on the positive net");
+    assert.equal(r.mode, "incremental"); assert.equal(of(r, /skew|longer|length/i).length, 1, JSON.stringify(r.insights.map(x => x.message)));
+    p2.points = [[20, 10], [40, 10], [40, 2]]; U.record(p, {doc, items: [p2]});
+    r = pass("a longer tail on the positive net");
+    assert.equal(r.mode, "incremental"); assert.equal(r.insights.length, 1, "one finding of the pair's skew: " + JSON.stringify(r.insights.map(x => x.message)));
+    p2.points = [[20, 10], [40, 10]]; U.record(p, {doc, items: [p2]});
+    assert.equal(pass("the tail removed").insights.length, 0);
+    // The uncoupled length stands under the positive net and names a negative track near the gap.
+    n1.points = [[5, 10.35], [15, 10.35], [15, 10.75], [20, 10.75]]; n2.points = [[20, 10.75], [20.2, 10.75], [20.2, 10.35], [40, 10.35]]; U.record(p, {doc, items: [n1, n2]});
+    r = pass("a detour of the negative net");
+    assert.equal(r.mode, "incremental");
+    n2.points = [[20, 10.75], [20.6, 10.75], [20.6, 10.35], [40, 10.35]]; U.record(p, {doc, items: [n2]});
+    pass("the detour made longer by its second track");
+    n1.points = [[5, 10.35], [20, 10.35]]; n2.points = [[20, 10.35], [40, 10.35]]; U.record(p, {doc, items: [n1, n2]});
+    assert.equal(pass("the pair coupled again").insights.length, 0);
+  } finally { U.reset(); }
+});
+
 // ---------------------------------------------------------------- schematic
 const sym = (id, prefix, pins) => ({id, name: id, prefix, symbol: {shapes: [], pins: pins.map(([n, name, x, y, e]) => ({number: String(n), name, x, y, ...(e != null ? {electrical: e} : {})}))}});
 const schLib = [sym("mcu", "U", [[1, "VCC", -5, 0, 7], [2, "GND", 5, 0, 7], [3, "EN", -5, 2.54, 0], [4, "SDA", 5, 2.54, 1], [5, "SCL", 5, 5.08, 1]]),

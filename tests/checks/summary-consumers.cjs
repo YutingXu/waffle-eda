@@ -401,9 +401,7 @@ async function oneReading() {
 }
 
 (async () => {
-  // diffPair is left out: it reports a pair under one of its nets, and an edit of the other net alone
-  // keeps the pair's earlier finding beside the new one, so it differs from a full pass by itself.
-  const pcb = I.checks("pcb").filter(c => c.id !== "diffPair");
+  const pcb = I.checks("pcb");
   const steps = quick ? 40 : 120, light = pcb.filter(c => !c.heavy).map(c => c.id), every = pcb.map(c => c.id);
   await test("small board: every reader equals a fresh one after each random edit", async () => {
     for (const seed of quick ? [1] : [1, 2, 3]) { const t = await run("small board", 140, {seed, steps, checks: every}); assert.ok(t.insights.incremental > steps / 3 && t.extras.incremental > steps / 2, "most edits are read from the journal"); }
