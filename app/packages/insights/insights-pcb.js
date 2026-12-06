@@ -42,6 +42,7 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.return.straddle": "{net} straddles a split between two nets on {ref}.",
     "insights.return.via": "{net} changes layer {from} → {to} with no {ref} stitching via within {distance} mm.",
     "insights.return.cap": "{net} changes layer {from} → {to}; its reference changes net ({nets}) with no stitching capacitor within {distance} mm.",
+    "insights.return.unassigned": "{net} changes layer {from} → {to} across an unassigned reference plane on {layers}; assign a board net to each plane layer to verify return-path stitching.",
     "insights.return.why": "A fast signal's return current flows in the reference plane right under the track. A gap or split forces it around: the loop area grows, the impedance jumps, and the signal radiates and couples into its neighbours. At a layer change the return current changes planes too; a stitching via (same net) or a capacitor (different nets) next to the signal via gives it a short path.",
     "insights.return.pref_help": "Flag gaps in the signal return path.",
     "insights.return.learn": "Checked for high-speed nets: differential pairs, nets with an impedance profile or a high-speed net class, and names such as CLK, USB, DDR, HDMI, PCIe, ETH or MIPI (Preferences › Design Insights can include every signal net). The analysis is the board's own copper (Tools › Signal Integrity). Nets covered by a Return Path design rule are left to DRC.",
@@ -394,7 +395,7 @@ globalThis.WaffleInsightsPCB = (() => {
       return pads.some(p => p.drill > 0 && p.plated !== false && i.pinNets?.[p.number]) ? "hole" : null;
     }
     if (!Array.isArray(i.points) || i.points.length < 3) return null;
-    if (i.kind === "polygon") return i.cutout || i.shelved || i.keepout ? null : "polygon:" + i.layer;
+    if (i.kind === "polygon") return i.shelved || i.keepout ? null : (i.cutout ? "cutout:" : "polygon:") + i.layer;
     return (i.kind === "track" || i.kind === "graphic") && i.fill && i.closed !== false && !i.keepout ? "fill:" + i.layer : null;
   }
   // The nets, beyond those of the edited objects, whose return path a change can alter:
@@ -426,7 +427,8 @@ globalThis.WaffleInsightsPCB = (() => {
       const polygon = ctx.byId.get(id), box = polygon && ctx.boxOf(polygon);
       if (box) boxes.push(box);
     }
-    const drawn = x => { const role = x?.kept?.returnPlane; return typeof role === "string" && role.includes(":") ? role : null; };
+    const drawn = x => { const role = x?.kept?.returnPlane; return typeof role === "string" && (role.startsWith("polygon:") || role.startsWith("fill:")) ? role : null; };
+    const isCutoutRole = x => { const role = x?.kept?.returnPlane; return typeof role === "string" && role.startsWith("cutout:"); };
     const added = new Map(); // layer → drawn copper objects it gained (lost: negative)
     for (const e of change.edits) {
       for (const x of [e.was, e.now]) {
@@ -434,7 +436,7 @@ globalThis.WaffleInsightsPCB = (() => {
         if (role?.cap) { const [px, py] = role.cap; boxes.push([px - far, py - far, px + far, py + far]); }
         else if (!x?.box) continue;
         else if (role === "hole") boxes.push(grow(x.box, near));
-        else if (drawn(x) && (x.kind !== "polygon" || !(x === e.was ? pouredWas : pouredNow).has(e.id))) boxes.push(x.box);
+        else if (isCutoutRole(x) || (drawn(x) && (x.kind !== "polygon" || !(x === e.was ? pouredWas : pouredNow).has(e.id)))) boxes.push(x.box);
       }
       const a = drawn(e.was), b = drawn(e.now);
       if (a === b) continue;
@@ -487,19 +489,23 @@ globalThis.WaffleInsightsPCB = (() => {
         out.push({objects: [e.id], at: e.at, line: e.a && e.b && (e.a[0] !== e.b[0] || e.a[1] !== e.b[1]) ? [e.a, e.b] : null, net, layer: e.layer, value: length || null,
           severity: kind === "partial" ? "tip" : "advice", message, sig: [kind, e.ref, e.from || "", e.to || "", kind === "void" || kind === "partial" ? Math.round(length) : ""].join("|")});
       }
+      const isRef = n => G.WaffleStackup ? G.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0 && n !== "(plane)");
       for (const x of r.returns || []) {
-        if (x.status === "ok" || (x.kind !== "missing-via" && x.kind !== "net-change")) continue;
-        const refs = [...new Set([...(x.refsFrom || []), ...(x.refsTo || [])].map(q => q.net).filter(Boolean))];
+        if (x.status === "ok" || (x.kind !== "missing-via" && x.kind !== "net-change" && x.kind !== "unassigned-plane")) continue;
+        const allRefs = [...(x.refsFrom || []), ...(x.refsTo || [])];
+        const refs = [...new Set(allRefs.map(q => q.net).filter(isRef))];
         let fix = null;
         if (x.kind === "missing-via" && RP?.suggest) {
           let sug = null;
           try { sug = RP.suggest(ctx._si, x, {distance: s.viaDistance, outline: ctx.doc.outline}); } catch { sug = null; }
-          if (sug) fix = {label: t("insights.return.fix_via", {net: sug.net}), preview: {kind: "via", at: sug.at, diameter: sug.diameter},
+          if (sug && isRef(sug.net)) fix = {label: t("insights.return.fix_via", {net: sug.net}), preview: {kind: "via", at: sug.at, diameter: sug.diameter},
             apply(doc) { const v = RP.apply(doc, sug, {drill: G.WafflePref?.get?.("pcb.viaDrill", .3) ?? .3}); return [v.id]; }};
         }
+        const unassignedLayers = [...new Set(allRefs.filter(q => !isRef(q.net)).map(q => layerName(q.layer)))];
         const message = x.kind === "missing-via" ? t("insights.return.via", {net, from: layerName(x.from), to: layerName(x.to), ref: refs[0] || "reference", distance: N(s.viaDistance)})
+          : x.kind === "unassigned-plane" ? t("insights.return.unassigned", {net, from: layerName(x.from), to: layerName(x.to), layers: unassignedLayers.join(" / ") || "plane"})
           : t("insights.return.cap", {net, from: layerName(x.from), to: layerName(x.to), nets: refs.join(" / "), distance: N(s.capDistance)});
-        out.push({objects: [x.via], at: x.at, net, severity: "advice", message, fix, sig: [x.kind, x.from, x.to, refs.join("/")].join("|")});
+        out.push({objects: [x.via], at: x.at, net, severity: "advice", message, fix, sig: [x.kind, x.from, x.to, (x.kind === "unassigned-plane" ? unassignedLayers : refs).join("/")].join("|")});
       }
     }
     return out;

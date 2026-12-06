@@ -76,24 +76,35 @@ globalThis.WafflePaletteActions = (() => {
     if (!item) return;
     host.setTool("select"); host.select([item.id]); host.canvas().focus(); return item;
   }
+  const primaryDef = (def, defs) => def?.mirrorOf && defs?.get ? defs.get(def.mirrorOf) || def : def;
+  const isPlaceableDef = (def, defs) => {
+    const p = primaryDef(def, defs);
+    return globalThis.WaffleLibraryStore?.isPlaceable ? WaffleLibraryStore.isPlaceable(p) : String(p?.state || "").trim().toLowerCase() !== "obsolete";
+  };
+  const obsoleteMessage = (def, defs) => {
+    const p = primaryDef(def, defs);
+    return globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(p) : (p?.name || p?.id || "This component") + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
+  };
   async function placeLibrary(def, request, value) {
     const ctx = request.context, {host} = ctx, source = request.library;
+    if (!isPlaceableDef(def, host.defs?.())) throw Error(obsoleteMessage(def, host.defs?.()));
     const [library, placement] = await Promise.all([source ? need("WaffleLibrary") : null,
       ctx.kind === "schematic" ? need("WaffleSchPlace") : null]);
     // The library panel's source-aware copy operation preserves attribution and family membership.
-    const doc = owner(ctx), project = host.project();
+    const doc = owner(ctx), project = host.project(), defs = host.defs?.();
     if (!["schematic", "pcb"].includes(doc.kind) || !model().geometries(def, doc.kind)) throw Error("This part has no geometry for the active editor.");
-    const saved = source ? project.library.find(d => library.sameLibrary(source, d.libraryRef) && d.libraryRef.id === def.id) : host.defs().get(def.id);
+    const saved = source ? project.library.find(d => library.sameLibrary(source, d.libraryRef) && d.libraryRef.id === def.id) : defs?.get(def.id);
+    if (saved && !isPlaceableDef(saved, defs)) throw Error(obsoleteMessage(saved, defs));
     const at = anchor(ctx);
     return add(ctx, "Place " + (def.name || "component"), () => {
       if (saved) def = saved;
       else if (source) def = library.addFromLibrary(source, def, project);
       else {def = model().clone(def); project.library.push(def);}
       const part = model().instantiate(project, def, at);
-      if (placement) {
-        placement.beginPart(def); placement.decorate(part, def, project);
-      }
       if (value != null) part.value = value;
+      if (placement) {
+        placement.beginPart(def); placement.decorate(part, def, project, doc);
+      }
       if (request.part?.parameters) part.parameters = model().clone(request.part.parameters);
       return part;
     }, !saved);
@@ -102,7 +113,7 @@ globalThis.WafflePaletteActions = (() => {
     "sch-port":"junction", "sch-netlabel":"label", "sch-power":"junction", "sch-offsheet":"schematic", "sch-sheetsymbol":"schematic",
     "sch-text":"dtext", "sch-note":"sticky", "sch-frame":"frame", "sch-wire":"route", resistor:"chip",
     "notes-sticky":"sticky", "notes-callout":"callout", "notes-reviewChecklist":"checklist", "notes-sketch":"sketch",
-    "pcb-track":"route", "pcb-via":"via", "pcb-text":"dtext", "pcb-polygon":"layers", "pcb-keepout-region":"layers",
+    "pcb-track":"route", "pcb-via":"via", "pcb-text":"dtext", "pcb-polygon":"polygon", "pcb-pour-cutout":"polygon", "pcb-keepout-region":"layers",
     "pcb-dim-linear":"ddim", "pcb-tune":"measure", "pcb-class":"layers",
     "drawing-sheet":"drawing", "drawing-board":"dview", "drawing-assembly":"board",
     "drawing-bom":"dtable", "drawing-text":"dtext", "drawing-line":"dline", "panel-rows":"grid", "panel-cols":"grid"
@@ -278,9 +289,12 @@ globalThis.WafflePaletteActions = (() => {
       return add(c, "Place Board Text", () => ({kind:"label", id:model().id(), x:p[0], y:p[1], layer:"Silk", size:1, text:nonempty(v?.text, "Text")}));
     }, {options:[named("text", "Text", "Text")]}));
     for (const [id, title, detail] of [
-      ["pcb-polygon", "Polygon Pour", "Start the copper boundary"], ["pcb-keepout-region", "Keepout Region", "Start the keepout boundary"],
+      ["pcb-polygon", "Polygon Pour", "Start the copper boundary"], ["pcb-pour-cutout", "Polygon Pour Cutout", "Start the copper cutout boundary"], ["pcb-keepout-region", "Keepout Region", "Start the keepout boundary"],
       ["pcb-dim-linear", "Linear Dimension", "Place the first dimension point"]
-    ]) out.push(row(id, title, detail, "board " + id.replace(/-/g, " "), async ({context:c}) => {const D = await need("WafflePCBDraw"); owner(c); D.startAt(id, c.point, c.net);}));
+    ]) out.push(row(id, title, detail, "board " + id.replace(/-/g, " "), async ({context:c}) => {
+      const [D] = await Promise.all([need("WafflePCBDraw"), id === "pcb-pour-cutout" ? need("WafflePolygonPour") : null]);
+      owner(c); D.startAt(id, c.point, c.net);
+    }));
     // These commands use the track or net captured when the palette opened.
     out.push(row("pcb-tune", "Tune Track Length", ctx.net || "Interactive length tuning", "track delay length tuning routing", r => arm(r, "length-tune", ctx.track), {kind:"command", boost}));
     out.push(row("pcb-class", "Edit Net Class", ctx.net || "Signals and tags", "net class tag membership rules", async ({context:c}) => {
@@ -388,9 +402,10 @@ globalThis.WafflePaletteActions = (() => {
     const rec = t.type === "library" ? index?.get(entry.key) : null;
     const def = item ? defs.get(item.def) : rec?.def || defs.get(t.id) || G.WaffleCatalogue?.get?.(t.id, {project});
     if (!def) return [];
-    if ((ctx.kind === "pcb" || ctx.kind === "schematic") && (projected(ctx, def) || projected(ctx, def.stub || {})))
+    if ((ctx.kind === "pcb" || ctx.kind === "schematic") && isPlaceableDef(def, defs) && (projected(ctx, def) || projected(ctx, def.stub || {})))
       include("place", ctx.kind === "pcb" ? "Place Footprint" : "Place Component", async () => {
         const loaded = def.stub && rec?.library ? await (await need("WaffleLibrarySources")).load(rec.library, def.id) : def;
+        if (!isPlaceableDef(loaded, h.defs?.())) throw Error(obsoleteMessage(loaded, h.defs?.()));
         return placeLibrary(loaded, {...request, library:rec?.library, part:item}, item?.value);
       });
     const P = model().partParameters, parameters = P.parameters(item, def);

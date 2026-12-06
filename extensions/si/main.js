@@ -184,9 +184,18 @@ exports.activate = function (api, context) {
       frontier = next;
     }
     const sim = await models();
+    const defs = await api.defs.list({fields: ["id", "name", "ibisModel", "models"]}).catch(() => []);
     const ids = new Set(recs.flatMap(r => (r.parts || []).map(p => p.id)));
-    for (const [pid, a] of Object.entries(sim.assign || {})) if (ids.has(pid) && a?.model) { try { await ibisFor(a.model); } catch (e) { parsed.set(a.model, null); st.notice = {level: "warn", text: "IBIS file " + (a.name || a.model) + ": " + e.message}; } }
-    const p = EN.plan({nets: recs, library: k => parsed.get(k) || null, assign: sim.assign || {}, driver: o.driver || undefined});
+    const libKeys = new Set();
+    for (const [pid, a] of Object.entries(sim.assign || {})) if (ids.has(pid) && a?.model) libKeys.add(a.model);
+    const defById = new Map(defs.map(d => [d.id, d]));
+    for (const r of recs) for (const part of r.parts || []) {
+      const ib = EN.defIbisModel(defById.get(part.def));
+      if (ib?.file && sim.models.some(m => m.key === ib.file || m.name === ib.file)) libKeys.add(sim.models.find(m => m.key === ib.file || m.name === ib.file).key);
+    }
+    for (const key of libKeys) { try { await ibisFor(key); } catch (e) { parsed.set(key, null); st.notice = {level: "warn", text: "IBIS file " + key + ": " + e.message}; } }
+    const byName = new Map(sim.models.map(m => [m.name, m.key]));
+    const p = EN.plan({nets: recs, defs, library: k => parsed.get(k) || parsed.get(byName.get(k)) || null, assign: sim.assign || {}, driver: o.driver || undefined});
     return {p, recs, sim};
   }
   function simOptions(o) {

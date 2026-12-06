@@ -42,7 +42,7 @@ globalThis.WaffleSchAuthor = (() => {
     return d;
   }
   const defsOf = p => new Map(p.library.map(d => [d.id, d]));
-  const unitOf = i => (Number.isInteger(i.unit) && i.unit > 0 ? i.unit : 0) || (Number.isInteger(i.part) && i.part > 0 ? i.part : 0) || 1;
+  const unitOf = i => A.unitOf(i) || 1;
   const snapPt = (doc, x, y, snap) => snap === false ? [x, y] : [A.snap(x, doc.grid), A.snap(y, doc.grid)];
   const angleOf = r => {
     const a = ((Math.round(Number(r || 0)) % 360) + 360) % 360;
@@ -56,19 +56,21 @@ globalThis.WaffleSchAuthor = (() => {
   // ------------------------------------------------------------------ schematic
   function placePart(p, a) {
     const doc = documentOf(p, a.sheet, "schematic"), def = resolveDef(p, a.def);
+    const primary = def.mirrorOf ? p.library.find(d => d.id === def.mirrorOf) || def : def;
+    const obsolete = globalThis.WaffleLibraryStore?.isPlaceable ? !WaffleLibraryStore.isPlaceable(primary) : String(primary?.state || "").trim().toLowerCase() === "obsolete";
+    if (obsolete) fail(globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
     if (!def.symbol) fail(def.name + " has no schematic symbol.");
     if (!num(a.x) || !num(a.y)) fail("Give the position as x and y in mm.");
     const parts = p.documents.flatMap(d => d.kind === "schematic" ? d.items.filter(i => i.kind === "part") : []);
-    const gates = def.symbol.parts > 1 ? def.symbol.parts : 1;
+    const gates = A.unitCount(def) || 1;
     let ref = a.designator != null ? String(a.designator).trim() : "", unit = a.unit ?? null;
     if (ref && /\s/.test(ref)) fail("A designator cannot contain spaces.");
     // "U1B" for a multi-gate part is gate B of U1, as the sheet shows it (Waffle.gateLabel).
-    const gateRef = gates > 1 && /^(.*\d)([A-Za-z])$/.exec(ref);
-    if (gateRef) {
-      const u = gateRef[2].toUpperCase().charCodeAt(0) - 64;
-      if (u > gates) fail(def.name + " has " + gates + " gates; " + ref + " names gate " + gateRef[2].toUpperCase() + ".");
-      if (unit != null && unit !== u) fail(ref + " names gate " + u + ", but unit is " + unit + ".");
-      ref = gateRef[1]; unit = u;
+    const parsed = A.parseGateRef(ref, gates);
+    if (parsed.explicit) {
+      if (parsed.outOfRange) fail(def.name + " has " + gates + " gates; " + ref + " names gate " + parsed.letter + ".");
+      if (unit != null && unit !== parsed.unit) fail(ref + " names gate " + parsed.unit + ", but unit is " + unit + ".");
+      ref = parsed.ref; unit = parsed.unit;
     }
     let package_ = null;
     if (ref && !ref.includes("?")) {
@@ -81,8 +83,17 @@ globalThis.WaffleSchAuthor = (() => {
         if (used.has(unit)) fail("Gate " + unit + " of " + ref + " is already placed.");
         package_ = same[0];
       }
-    } else ref = A.nextRef(p, def.prefix || "U");
+    } else {
+      const prefix = A.designatorPrefix(ref, def);
+      const fit = gates > 1 && unit != null ? A.packageTracker(p).findFit({def: def.id, unit, autoUnit: false}, {
+        preferSheet: doc.id,
+        match: pkg => pkg.sheets.has(doc.id) && A.designatorPrefix(pkg.ref, def).toUpperCase() === prefix.toUpperCase()
+      }) : null;
+      if (fit) { ref = fit.pkg.ref; unit = fit.unit; package_ = fit.pkg.part; }
+      else ref = A.nextRef(p, prefix);
+    }
     if (unit != null && (!Number.isInteger(unit) || unit < 1 || unit > gates)) fail(def.name + " has " + gates + " gate" + (gates === 1 ? "" : "s") + ".");
+    if (gates > 1 && unit == null) unit = 1;
     const at = snapPt(doc, a.x, a.y, a.snap);
     const item = A.instantiate(p, def, at, angleOf(a.rotation));
     item.ref = ref;

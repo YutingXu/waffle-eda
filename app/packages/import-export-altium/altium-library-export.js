@@ -138,7 +138,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
 
   function extractDefs(input, field) {
     const raw = Array.isArray(input) ? input : (input?.library || []);
-    return raw.filter(d => d && !d.mirrorOf && d[field]);
+    return raw.filter(d => d && !d.mirrorOf && (field === "footprint" ? (d.footprint || d.footprints?.length) : d[field]));
   }
 
   // Canonical footprint deduplication shared by exportPcbLib and exportSchLib so
@@ -242,43 +242,64 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     const usedPatterns = new Set();
     const entries = [];
     const defToPattern = new Map();
+    const allFor = def => {
+      const list = [];
+      const seen = new Set();
+      const pushFp = (fp, primary) => {
+        if (!fp || typeof fp !== "object") return;
+        const key = clean(fp.name || "").trim().toLowerCase();
+        if (key && seen.has(key)) return;
+        if (key) seen.add(key);
+        list.push({fp, primary});
+      };
+      if (def.footprint) pushFp(def.footprint, true);
+      if (Array.isArray(def.footprints)) for (const alt of def.footprints) pushFp(alt, !def.footprint && !list.length);
+      return list;
+    };
     for (const [idx, def] of defs.entries()) {
-      const fp = def.footprint;
       const extra = boardExtras.get(def.id);
-      const bodies = fp.bodies3d?.length ? fp.bodies3d : extra?.bodies3d || [];
-      const bodyModels = bodies.length ? new Map([...(extra?.bodyModels?.entries() || []), ...(fp.bodyModels || []).map(a => [a.id, a])]) : null;
-      const m3 = def.model3d || fp.model3d || extra?.model3d || null;
-      const height = Number(fp.height) || Number(def.height) || Number(extra?.height) || 0;
-      const base = clean(fp.name || def.name || "Footprint_" + (idx + 1)).trim() || "Footprint_" + (idx + 1);
-      const baseKey = base.toLowerCase();
-      const m3Digest = m3 ? (
-        m3.sha256 || m3.model?.sha256 ||
-        (typeof m3.stepText === "string" ? uniqueId(m3.stepText) + ":" + m3.stepText.length : "") ||
-        (typeof m3.zlib === "string" ? uniqueId(m3.zlib) + ":" + m3.zlib.length : "") ||
-        (typeof m3.model?.zlib === "string" ? uniqueId(m3.model.zlib) + ":" + m3.model.zlib.length : "")
-      ) : "";
-      const sig = JSON.stringify([
-        canonSet(fp.pads),
-        canonSet(fp.shapes, canonicalShape),
-        canonSet(bodies, b => canonicalBody(b, bodyModels)),
-        m3 ? [m3Digest, m3.file || "", stripInstanceNoise(m3.offset || null), stripInstanceNoise(m3.rotation || null), m3.flip || ""] : "",
-        round4(height)
-      ]);
-      const group = byBase.get(baseKey);
-      const hit = group?.find(x => x.sig === sig);
       const mapKey = def.id || def;
-      if (hit) {
-        defToPattern.set(mapKey, hit.pattern);
-        continue;
+      for (const [fi, {fp, primary}] of allFor(def).entries()) {
+        const useExtra = primary ? extra : null;
+        const bodies = fp.bodies3d?.length ? fp.bodies3d : useExtra?.bodies3d || [];
+        const bodyModels = bodies.length ? new Map([...(useExtra?.bodyModels?.entries() || []), ...(fp.bodyModels || []).map(a => [a.id, a])]) : null;
+        const m3 = (primary ? def.model3d : null) || fp.model3d || useExtra?.model3d || null;
+        const height = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(useExtra?.height) || 0;
+        const base = clean(fp.name || (primary ? def.name : "") || "Footprint_" + (idx + 1) + (fi ? "_" + (fi + 1) : "")).trim() || "Footprint_" + (idx + 1);
+        const baseKey = base.toLowerCase();
+        const m3Digest = m3 ? (
+          m3.sha256 || m3.model?.sha256 ||
+          (typeof m3.stepText === "string" ? uniqueId(m3.stepText) + ":" + m3.stepText.length : "") ||
+          (typeof m3.zlib === "string" ? uniqueId(m3.zlib) + ":" + m3.zlib.length : "") ||
+          (typeof m3.model?.zlib === "string" ? uniqueId(m3.model.zlib) + ":" + m3.model.zlib.length : "")
+        ) : "";
+        const sig = JSON.stringify([
+          canonSet(fp.pads),
+          canonSet(fp.shapes, canonicalShape),
+          canonSet(bodies, b => canonicalBody(b, bodyModels)),
+          m3 ? [m3Digest, m3.file || "", stripInstanceNoise(m3.offset || null), stripInstanceNoise(m3.rotation || null), m3.flip || ""] : "",
+          round4(height)
+        ]);
+        const group = byBase.get(baseKey);
+        const hit = group?.find(x => x.sig === sig);
+        const altKey = (typeof mapKey === "string" ? mapKey : "") + "\u0000" + baseKey;
+        if (hit) {
+          if (primary) defToPattern.set(mapKey, hit.pattern);
+          defToPattern.set(fp, hit.pattern);
+          if (typeof mapKey === "string") defToPattern.set(altKey, hit.pattern);
+          continue;
+        }
+        let pattern = base, n = 1;
+        while (usedPatterns.has(pattern.toLowerCase())) pattern = base + "_" + (++n);
+        if (pattern !== base) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
+        usedPatterns.add(pattern.toLowerCase());
+        const rec = {def, fp, pattern, sig, extra: useExtra, primary};
+        entries.push(rec);
+        if (primary) defToPattern.set(mapKey, pattern);
+        defToPattern.set(fp, pattern);
+        if (typeof mapKey === "string") defToPattern.set(altKey, pattern);
+        if (group) group.push(rec); else byBase.set(baseKey, [rec]);
       }
-      let pattern = base, n = 1;
-      while (usedPatterns.has(pattern.toLowerCase())) pattern = base + "_" + (++n);
-      if (pattern !== base) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
-      usedPatterns.add(pattern.toLowerCase());
-      const rec = {def, fp, pattern, sig, extra};
-      entries.push(rec);
-      defToPattern.set(mapKey, pattern);
-      if (group) group.push(rec); else byBase.set(baseKey, [rec]);
     }
     return {entries, defToPattern};
   }
@@ -331,7 +352,10 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     let totalWeight = 0;
 
     namedDefs.forEach(({def, ref}, idx) => {
-      const sym = def.symbol, partCount = (sym.parts > 1 ? sym.parts : 1) + 1, hasAlt = !!sym.alternate;
+      const sym = def.symbol, partCount = (sym.parts > 1 ? sym.parts : 1) + 1;
+      const modeCount = Math.max(Array.isArray(sym.displayModes) ? sym.displayModes.length : 0, sym.alternate ? 2 : 1);
+      const hasAlt = modeCount > 1, allModes = Array.from({length: modeCount}, (_, i) => i);
+      const modeOf = x => Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : (x?.alt === true ? 1 : x?.alt === false ? 0 : null);
       const key = keys[idx];
       headerFields.push(["LIBREF" + idx, ref]);
       if (def.description) headerFields.push(["COMPDESCR" + idx, clean(def.description)]);
@@ -348,7 +372,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       pushText([
         ["RECORD", 1], ["LIBREFERENCE", ref],
         ...(def.description ? [["COMPONENTDESCRIPTION", clean(def.description)]] : []),
-        ["PARTCOUNT", partCount], ["DISPLAYMODECOUNT", hasAlt ? 2 : 1],
+        ["PARTCOUNT", partCount], ["DISPLAYMODECOUNT", modeCount],
         ["OWNERPARTID", -1], ["CURRENTPARTID", 1], ["SHOWHIDDENFIELDS", "F"], ["SHOWHIDDENPINS", "F"],
         ...(kindCode ? [["COMPONENTKIND", kindCode]] : []),
         ["AREACOLOR", 11599871], ["COLOR", 128], ["PARTIDLOCKED", "F"], ["DESIGNITEMID", ref]
@@ -414,15 +438,18 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       for (const [pinIdx, pin] of (sym.pins || []).entries()) {
         onFeature?.("Pin", "kept", (def.id || ref) + "/Pin[" + pinIdx + "] " + (pin.number || pin.id || ""));
         const pinPart = sym.parts > 1 ? (pin.part > 0 ? pin.part : 0) : 1;
-        const modes = hasAlt && pin.alt == null ? [0, 1] : [hasAlt && pin.alt ? 1 : 0];
+        const pMode = modeOf(pin);
+        const modes = hasAlt && pMode == null ? allModes : [hasAlt && pMode != null ? pMode : 0];
         const hot = [pin.x, pin.y];
         const electrical = AR.pinElectricalCode(pin.electrical);
         const swap = pin.swapGroup ?? pin.pinGroup;
         const swapId = swap == null ? "" : clean(swap).trim();
         const swapIdPin = swapId && swapId !== "0" ? swapId : "";
+        const swapIdPart = AR.formatSwapIdPart(pin.partSwapGroup, pin.partSwapSeq);
+        const swapIdPartBin = AR.formatSwapIdPart(pin.partSwapGroup, pin.partSwapSeq, "|");
         const nameStr = clean(pin.name || ""), desigStr = clean(pin.number || "");
-        const asciiSimple = Array.from(nameStr + desigStr + swapIdPin).every(ch => AR.isCp1252Char(ch.codePointAt(0))) &&
-          nameStr.length <= 255 && desigStr.length <= 255 && swapIdPin.length <= 255;
+        const asciiSimple = Array.from(nameStr + desigStr + swapIdPin + swapIdPartBin).every(ch => AR.isCp1252Char(ch.codePointAt(0))) &&
+          nameStr.length <= 255 && desigStr.length <= 255 && swapIdPin.length <= 255 && swapIdPartBin.length <= 255;
 
         for (const pinMode of modes) {
           let body = hot, len = 0;
@@ -432,7 +459,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
               if (usedLeads.has(pinMode + ":" + k)) continue;
               const sh = shapes[k];
               const shPart = sym.parts > 1 ? (sh.part > 0 ? sh.part : 0) : 1;
-              const shMatchesMode = !hasAlt || sh.alt == null || (sh.alt ? 1 : 0) === pinMode;
+              const shMode = modeOf(sh);
+              const shMatchesMode = !hasAlt || shMode == null || shMode === pinMode;
               if (shPart !== pinPart || !shMatchesMode) continue;
               const match0 = Atr.same(sh.points[0], hot), match1 = Atr.same(sh.points[1], hot);
               if (!match0 && !match1) continue;
@@ -461,14 +489,14 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           if (isExactInt && asciiSimple) {
             frames.push(binaryFrame(binaryPinPayload({
               ownerPartId: pinPart, displayMode: pinMode, electrical, conglomerate: flags,
-              lengthDxp: rlDxp, xDxp: rxDxp, yDxp: ryDxp, color: 0, name: nameStr, designator: desigStr, swapIdPin
+              lengthDxp: rlDxp, xDxp: rxDxp, yDxp: ryDxp, color: 0, name: nameStr, designator: desigStr, swapIdPin, swapIdPart: swapIdPartBin
             }), 1));
           } else {
             // Fractional 10-mil positions, out-of-int16 coords or non-Win1252 text use text RECORD=2 with _FRAC/%UTF8%.
             pushText([
               ["RECORD", 2], ["OWNERINDEX", 0], ["ISNOTACCESIBLE", "T"], ["OWNERPARTID", pinPart], ["OWNERPARTDISPLAYMODE", pinMode],
               ["ELECTRICAL", electrical], ["PINCONGLOMERATE", flags], ...dxp("PINLENGTH", len), ...at("LOCATION", body),
-              ["NAME", nameStr], ["DESIGNATOR", desigStr], ...(swapIdPin ? [["SWAPIDPIN", swapIdPin]] : [])
+              ["NAME", nameStr], ["DESIGNATOR", desigStr], ...(swapIdPin ? [["SWAPIDPIN", swapIdPin]] : []), ...(swapIdPart ? [["SWAPIDPART", swapIdPart]] : [])
             ]);
           }
           counts.pins++;
@@ -477,11 +505,11 @@ globalThis.WaffleAltiumLibraryExport = (() => {
 
       shapes.forEach((s, k) => {
         const shPart = sym.parts > 1 ? (s.part > 0 ? s.part : 0) : 1;
-        if (hasAlt && s.alt == null) {
-          if (!usedLeads.has("0:" + k)) shapeRec(shPart, 0, s);
-          if (!usedLeads.has("1:" + k)) shapeRec(shPart, 1, s);
+        const shMode = modeOf(s);
+        if (hasAlt && shMode == null) {
+          for (const m of allModes) if (!usedLeads.has(m + ":" + k)) shapeRec(shPart, m, s);
         } else {
-          const mode = hasAlt && s.alt ? 1 : 0;
+          const mode = hasAlt && shMode != null ? shMode : 0;
           if (!usedLeads.has(mode + ":" + k)) shapeRec(shPart, mode, s);
         }
       });
@@ -502,17 +530,30 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       }
 
       // Footprint / SPICE / IBIS model links (RECORD=44 container + RECORD=45/46/47/48 entries).
-      const fpNames = [];
-      const addFp = n => { const s = clean(n || "").trim(); if (s && !fpNames.includes(s)) fpNames.push(s); };
+      const fpEntries = [], fpSeen = new Set();
+      const addFp = (n, pinMap = null) => {
+        const s = clean(n || "").trim();
+        if (!s || fpSeen.has(s.toLowerCase())) return;
+        fpSeen.add(s.toLowerCase());
+        fpEntries.push({name: s, pinMap});
+      };
       const mappedFp = patternMap?.has(def.id || def) ? patternMap.get(def.id || def) : null;
       const origFpBase = clean(def.footprint?.name || def.name || "").trim();
-      if (mappedFp) addFp(mappedFp);
-      else if (def.footprint?.name) addFp(def.footprint.name);
-      if (def.footprintName && (!mappedFp || clean(def.footprintName).trim().toLowerCase() !== origFpBase.toLowerCase())) addFp(def.footprintName);
-      for (const alt of def.footprints || []) addFp(alt?.name);
+      if (mappedFp) addFp(mappedFp, def.footprint?.pinMap || def.pinMap || null);
+      else if (def.footprint?.name) addFp(def.footprint.name, def.footprint.pinMap || def.pinMap || null);
+      if (def.footprintName && (!mappedFp || clean(def.footprintName).trim().toLowerCase() !== origFpBase.toLowerCase())) addFp(def.footprintName, def.pinMap || null);
+      for (const alt of def.footprints || []) {
+        if (!alt?.name) continue;
+        const altBase = clean(alt.name).trim();
+        const mappedAlt = patternMap?.get(alt) || (typeof def.id === "string" ? patternMap?.get(def.id + "\u0000" + altBase.toLowerCase()) : null) || altBase;
+        addFp(mappedAlt, alt.pinMap || null);
+      }
+      for (const fm of def.footprintModels || []) {
+        if (fm?.name) addFp(fm.name, fm.pinMap || null);
+      }
       const extraModels = Array.isArray(def.models) ? def.models.filter(m => m && typeof m === "object") : [];
       const hasSim = extraModels.length > 0 || !!(def.spiceModel || def.ibisModel);
-      if (fpNames.length || hasSim) {
+      if (fpEntries.length || hasSim) {
         const listIdx = pushText([["RECORD", 44], ["OWNERINDEX", 0], ["OWNERPARTID", -1]]);
         const writePinMaps = (implIdx, mapObj) => {
           const entriesMap = mapObj && typeof mapObj === "object" ? Object.entries(mapObj).filter(([k, v]) => k && Array.isArray(v) && v.length) : [];
@@ -531,17 +572,19 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           if (!entriesParam.length) return;
           const paramListIdx = pushText([["RECORD", 48], ["OWNERINDEX", implIdx], ["OWNERPARTID", -1]]);
           for (const [pk, pv] of entriesParam) {
-            pushText([["RECORD", 41], ["OWNERINDEX", paramListIdx], ["OWNERPARTID", -1], ["NAME", clean(pk)], ["TEXT", clean(pv)]]);
+            const encoded = AR.encodeParamText ? AR.encodeParamText(pv) : pv;
+            pushText([["RECORD", 41], ["OWNERINDEX", paramListIdx], ["OWNERPARTID", -1], ["NAME", clean(pk)], ["TEXT", clean(encoded)]]);
           }
         };
-        fpNames.forEach((fpName, fi) => {
+        fpEntries.forEach(({name: fpName, pinMap}, fi) => {
           const implIdx = pushText([
             ["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1],
             ["DESCRIPTION", fpName], ["MODELNAME", fpName], ["MODELTYPE", "PCBLIB"],
             ["DATAFILECOUNT", 1], ["MODELDATAFILEENTITY0", fpName], ["MODELDATAFILEKIND0", "PCBLib"],
             ...(fi === 0 ? [["ISCURRENT", "T"]] : [])
           ]);
-          if (fi === 0 && def.pinMap) writePinMaps(implIdx, def.pinMap);
+          const pm = pinMap || (fi === 0 ? def.pinMap : null);
+          if (pm) writePinMaps(implIdx, pm);
         });
         for (const m of extraModels) {
           const dfs = Array.isArray(m.dataFiles) ? m.dataFiles : [];
@@ -556,12 +599,24 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           writeModelParams(implIdx, m.parameters);
         }
         if (!extraModels.some(m => /^sim$/i.test(m.type || "")) && def.spiceModel) {
-          const sp = typeof def.spiceModel === "string" ? def.spiceModel : (def.spiceModel.name || def.spiceModel.subckt || "SPICE");
-          pushText([["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1], ["MODELNAME", clean(sp)], ["MODELTYPE", "SIM"], ["ISCURRENT", "T"]]);
+          const spObj = typeof def.spiceModel === "object" ? def.spiceModel : {name: String(def.spiceModel)};
+          const sp = spObj.name || spObj.subckt || "SPICE";
+          const spFiles = spObj.file ? [["DATAFILECOUNT", 1], ["MODELDATAFILEENTITY0", clean(spObj.file)], ["MODELDATAFILEKIND0", spObj.kind === "subckt" ? "CKT" : "MDL"]] : [];
+          const implIdx = pushText([["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1], ["MODELNAME", clean(sp)], ["MODELTYPE", "SIM"], ...spFiles, ["ISCURRENT", "T"]]);
+          if (spObj.pinMap && typeof spObj.pinMap === "object") writePinMaps(implIdx, Object.fromEntries(Object.entries(spObj.pinMap).map(([k, v]) => [k, Array.isArray(v) ? v : [String(v)]])));
+          const spParams = {};
+          for (const k of ["kind", "subckt", "file", "modelText"]) if (spObj[k]) spParams[k] = spObj[k];
+          writeModelParams(implIdx, spParams);
         }
         if (!extraModels.some(m => /^si$/i.test(m.type || "")) && def.ibisModel) {
-          const ib = typeof def.ibisModel === "string" ? def.ibisModel : (def.ibisModel.model || def.ibisModel.file || "IBIS");
-          pushText([["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1], ["MODELNAME", clean(ib)], ["MODELTYPE", "SI"]]);
+          const ibObj = typeof def.ibisModel === "object" ? def.ibisModel : {file: String(def.ibisModel)};
+          const ib = ibObj.model || ibObj.component || ibObj.file || "IBIS";
+          const ibFiles = ibObj.file ? [["DATAFILECOUNT", 1], ["MODELDATAFILEENTITY0", clean(ibObj.file)], ["MODELDATAFILEKIND0", "IBIS"]] : [];
+          const implIdx = pushText([["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1], ["MODELNAME", clean(ib)], ["MODELTYPE", "SI"], ...ibFiles, ["ISCURRENT", "T"]]);
+          if (ibObj.pinMap && typeof ibObj.pinMap === "object") writePinMaps(implIdx, Object.fromEntries(Object.entries(ibObj.pinMap).map(([k, v]) => [k, Array.isArray(v) ? v : [String(v)]])));
+          const ibParams = {};
+          for (const k of ["file", "component", "model", "text"]) if (ibObj[k]) ibParams[k] = ibObj[k];
+          writeModelParams(implIdx, ibParams);
         }
       }
 
@@ -851,7 +906,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
 
     const fpStreams = [], tocLines = [];
-    entries.forEach(({def, fp, pattern, extra}, idx) => {
+    entries.forEach(({def, fp, pattern, extra, primary}, idx) => {
       const key = keys[idx], primitives = [], wideStrings = [];
       const addWide = s => {
         const wIdx = wideStrings.length;
@@ -1078,7 +1133,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           emitBody(b, embedded, (def.id || pattern) + "/3D body[" + bi + "] " + (b.identifier || b.modelId || ""));
         }
       } else {
-        const m3 = def.model3d || fp.model3d || extra?.model3d;
+        const m3 = (primary ? def.model3d : null) || fp.model3d || extra?.model3d;
         const resolved = m3 ? AR.resolveStepModel(m3, project) : null;
         const m3Ref = m3 ? (def.id || pattern) + "/3D body " + (m3.file || "") : "";
         if (m3 && resolved?.key && !resolved.corrupt) {
@@ -1086,7 +1141,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           const x0 = box[0], y0 = box[1], x1 = box[2] > box[0] ? box[2] : box[0] + 1, y1 = box[3] > box[1] ? box[3] : box[1] + 1;
           const off = Array.isArray(m3.offset) ? m3.offset : [0, 0, 0];
           const rot3 = Array.isArray(m3.rotation) ? m3.rotation : [0, 0, 0];
-          const height = Number(m3.height) || Number(fp.height) || Number(def.height) || Number(extra?.height) || 1;
+          const height = Number(m3.height) || Number(fp.height) || (primary ? Number(def.height) : 0) || Number(extra?.height) || 1;
           const embedded = registerEmbeddedStep(resolved.key, {
             file: m3.file || pattern + ".step"
           }, () => {
@@ -1108,7 +1163,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         }
       }
 
-      const heightVal = Number(fp.height) || Number(def.height) || Number(extra?.height) || 0;
+      const heightVal = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(extra?.height) || 0;
       const paramStr = record([
         ["PATTERN", pattern],
         ...(heightVal > 0 ? [["HEIGHT", mil(heightVal)]] : []),

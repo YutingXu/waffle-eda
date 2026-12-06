@@ -178,7 +178,7 @@ globalThis.WaffleHeadless = (() => {
   const board = (p, id) => documentFor(p, id, "pcb");
   function mutable() {
     if (!S.base) fail("Load the saved project first.");
-    if (!S.work) S.work = JSON.parse(JSON.stringify(S.base));
+    if (!S.work) { S.work = JSON.parse(JSON.stringify(S.base)); globalThis.WaffleSignals?.attach?.(S.work); }
     return S.work;
   }
   function touched() { S.version++; S.cache.clear(); S.fab = null; S.checkedButter = null; }
@@ -647,7 +647,7 @@ globalThis.WaffleHeadless = (() => {
   // The length engine (WaffleLength.netLengths, through WaffleRules.netLengths): the numbers Length DRC and
   // the Length Manager show. match: the xSignal path through series parts, as matched-length DRC measures.
   function lengths(p, doc, a, match) {
-    return WaffleRules.netLengths(doc, defsOf(p), {viaHeights: a.via_heights !== false, match});
+    return WaffleRules.netLengths(doc, defsOf(p), {viaHeights: a.via_heights !== false, match, project: p});
   }
   function netLengths(a) {
     const p = project(), doc = board(p, a.document_id), m = lengths(p, doc, a), q = (a.query || "").toLowerCase();
@@ -968,7 +968,7 @@ globalThis.WaffleHeadless = (() => {
     for (const [k, v] of [["documents", "documents"], ["layer_sets", "layerSets"], ["paper", "paper"], ["orientation", "orientation"], ["scale", "scale"],
       ["infinite_layout", "infiniteLayout"], ["infinite_scale", "infiniteScale"],
       ["margin", "margin"], ["color", "color"], ["white_background", "whiteBackground"], ["links", "links"], ["bookmarks", "bookmarks"],
-      ["footer", "footer"], ["parameters", "parameters"], ["viewer_layers","viewerLayers"], ["properties","properties"],
+      ["footer", "footer"], ["not_fitted", "notFitted"], ["parameters", "parameters"], ["viewer_layers","viewerLayers"], ["properties","properties"],
       ["searchable","searchable"], ["attachments","attachments"]]) if (a[k] !== undefined) o[v] = a[k];
     const r = PR.build(p, o), bytes = r.bytes();
     let body = "";
@@ -1331,6 +1331,7 @@ globalThis.WaffleHeadless = (() => {
   // WaffleLibrary (library-panel.js) and WaffleFootprintWizard do the work; these ops
   // only adapt arguments and results. Editing ops change the working copy.
   const defSummary = d => ({def_id: d.id, name: d.name, prefix: d.prefix || "", value: d.value || "", footprint: d.footprint?.name || null,
+    state: globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(d) : (d.state || "draft"),
     pins: d.symbol?.pins?.length || 0, pads: (d.footprint?.pads || []).filter(p => !p.thermalVia).length, gates: d.symbol?.parts || 1});
   const issueRows = list => list.map(x => ({level: x.level, code: x.code, message: x.message}));
   function libraryCreateFootprint(a) {
@@ -1341,21 +1342,21 @@ globalThis.WaffleHeadless = (() => {
       for (const {row, spec} of rows) {
         const {family, preset, density, name, ...dims} = spec;
         try {
-          const r = L.createFootprint(p, {family, ...(preset ? {preset} : {}), density: density || "B", dims: {...(a.round_off != null ? {roundOff: a.round_off} : {}), ...dims}, ...(name ? {footprint_name: name} : {}), add_symbol: a.add_symbol !== false});
+          const r = L.createFootprint(p, {_mcp: true, family, ...(preset ? {preset} : {}), density: density || "B", dims: {...(a.round_off != null ? {roundOff: a.round_off} : {}), ...dims}, ...(name ? {footprint_name: name} : {}), add_symbol: a.add_symbol !== false});
           out.push({row, ok: true, def_id: r.def.id, name: r.def.footprint.name, pads: r.def.footprint.pads.filter(x => !x.thermalVia).length, errors: r.issues.filter(x => x.level === "error").length});
         } catch (e) { out.push({row, ok: false, error: e.message}); }
       }
       if (out.some(r => r.ok)) touched();
       return {batch: out, added: out.filter(r => r.ok).length, failed: out.filter(r => !r.ok).length};
     }
-    const p = mutable(), r = L.createFootprint(p, a), fp = r.def.footprint, i = fp.ipc || {};
+    const p = mutable(), r = L.createFootprint(p, {...a, _mcp: true}), fp = r.def.footprint, i = fp.ipc || {};
     touched();
     return {...defSummary(r.def), ipc_name: i.name || null, family: i.family || null, density: i.density || null, round_off: i.roundOff ?? null, Z: i.Z ?? null, G: i.G ?? null, X: i.X ?? null,
       land: i.padLength != null ? {length: i.padLength, width: i.X, centre: i.padCentre} : null, courtyard: fp.courtyard || null, height: fp.height ?? null,
       flagged: i.flagged || [], added: r.report.added, parts_updated: r.report.parts, issues: issueRows(r.issues), warnings: r.report.warnings};
   }
   function libraryCreateSymbol(a) {
-    const L = need("WaffleLibrary", "packages/library/library-panel.js"), p = mutable(), r = L.createSymbol(p, a);
+    const L = need("WaffleLibrary", "packages/library/library-panel.js"), p = mutable(), r = L.createSymbol(p, {...a, _mcp: true});
     touched();
     return {...defSummary(r.def), footprint_name: r.def.footprintName || r.def.footprint?.name || null,
       added: r.report.added, parts_updated: r.report.parts, wires_followed: r.report.rewired, warnings: r.report.warnings,

@@ -40,8 +40,8 @@ globalThis.WaffleWaivers = (() => {
   const newId = () => G.Waffle.id();
   // What DRC reads of a board object (drc-waivers.js FIELDS), and what ERC reads of a schematic one
   // (not its position: a moved symbol keeps its waiver).
-  const PCB_FIELDS = ["kind", "x", "y", "angle", "points", "width", "diameter", "drill", "w", "h", "shape", "layer", "fromLayer", "toLayer", "net", "pinNets", "def",
-    "side", "mirror", "closed", "fill", "keepout", "plated", "stackMode", "padStack", "template", "backdrill", "text", "size"];
+  const PCB_FIELDS = ["kind", "x", "y", "angle", "points", "width", "diameter", "drill", "slotLength", "slotAngle", "holeOnly", "w", "h", "shape", "layer", "fromLayer", "toLayer", "net", "pinNets", "def",
+    "side", "mirror", "closed", "fill", "keepout", "keepoutRestrictions", "plated", "stackMode", "padStack", "template", "backdrill", "text", "size"];
   const SCH_FIELDS = ["kind", "def", "ref", "unit", "part", "text", "net", "pinNets", "noConnect", "hidden"];
   function hash(s) {
     let h1 = 2166136261, h2 = 5381;

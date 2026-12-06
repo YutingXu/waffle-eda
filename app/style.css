@@ -230,10 +230,12 @@ h1,h2,h3,h4,p {margin:0}
   --project-title-gutter:calc((var(--project-action-size) - var(--chrome-row-height)) / 2);
   padding-block-start:var(--project-title-gutter)
 }
+.project-entry + .project-entry {margin-block-start:var(--s-4);padding-block-start:calc(var(--project-title-gutter) + var(--s-4));border-block-start:1px solid var(--divider)}
 .project-actions {
   position:absolute;inset-block-start:0;inset-inline-end:calc(var(--s-6) + var(--s-4));
   block-size:var(--project-action-size);display:flex;align-items:center;gap:var(--s-2)
 }
+.project-entry + .project-entry > .project-actions {inset-block-start:var(--s-4)}
 .project-actions > .ui-icon-button {--ui-control-height:var(--project-action-size)}
 @media (any-pointer:coarse) {
   .project-entry {--project-action-size:var(--ctl-h-touch)}
@@ -246,6 +248,9 @@ h1,h2,h3,h4,p {margin:0}
 }
 .project-tree > summary {font-weight:var(--fw-semibold)}
 .project-tree > summary .tree-icon {color:var(--accent-text)}
+.project-entry[data-active=false] > .project-tree > summary {font-weight:var(--fw-medium);color:var(--muted)}
+.project-entry[data-active=false] > .project-tree > summary .tree-icon {color:var(--muted)}
+.project-entry .project-dirty-dot {grid-column:4}
 .tree-folder > summary .tree-icon {color:var(--icon-folder)}
 .doc-row[data-kind=pcb] .tree-icon {color:var(--icon-pcb)}
 .project-tree .tree-chevron,.doc-row .tree-chevron {width:var(--s-12);height:var(--s-12);color:var(--muted);transition:transform calc(var(--motion-base) * var(--motion-move)) var(--ease-decelerate)}
@@ -258,10 +263,10 @@ h1,h2,h3,h4,p {margin:0}
 .doc-row .collab-badges {grid-column:5}
 .nav-rows {--ui-list-display:flex;display:flex;flex-direction:column;gap:0}
 .nav-rows button:where(:not(.doc-row)) {display:flex;align-items:center;gap:6px;width:100%;min-height:calc(22px + var(--d-row));text-align:left;color:var(--chrome-ink);font-size:var(--fs-12)}
-#documents > .doc-row {width:calc(100% - 2 * var(--s-6));row-gap:var(--s-6)}
-#documents > .nav-row:not(.doc-row) {padding-inline:var(--s-12)}
+:is(#documents,.project-documents) > .doc-row {width:calc(100% - 2 * var(--s-6));row-gap:var(--s-6)}
+:is(#documents,.project-documents) > .nav-row:not(.doc-row) {padding-inline:var(--s-12)}
 /* The row a context menu is open on: a ring (Finder), distinct from the selection fill and kept until the menu closes. */
-:is(#documents > .doc-row,.project-tree summary,#document-tabs [data-tab],.pane-tabs [data-tab])[data-context-target] {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
+:is(#documents > .doc-row,.project-documents > .doc-row,.project-tree summary,#document-tabs [data-tab],.pane-tabs [data-tab])[data-context-target] {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 .part-row > .ui-row-subtitle {font-size:inherit}
 .tree-exit-layer {position:fixed;overflow:hidden;pointer-events:none;z-index:var(--z-sticky)}
 .tree-exit-layer .doc-row,.ui-spatial-ghost.doc-row {position:absolute;margin-block:0}
@@ -390,7 +395,7 @@ body > .statusbar {order:2}
 #inspector dl {display:grid;grid-template-columns:minmax(0, 40%) minmax(0, 1fr);gap:6px 12px;align-items:baseline;margin:6px 0}
 #inspector dt,#inspector small {color:var(--muted)}
 #inspector dd {min-width:0;margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-#inspector label:where(:not(.ui-prop-row,.ui-switch-row)) {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);min-height:calc(26px + var(--d-row));margin:1px 0;font-size:var(--fs-12);color:var(--muted)}
+#inspector label:where(:not(.ui-prop-row,.ui-switch-row,.ui-checkbox-row)) {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);min-height:calc(26px + var(--d-row));margin:1px 0;font-size:var(--fs-12);color:var(--muted)}
 #inspector :is(input:not([type="checkbox"]),select,textarea):where(:not(.ui-prop-row *)) {display:block;min-inline-size:0;inline-size:58%}
 #inspector input[type="number"],#inspector input[data-unit] {font-variant-numeric:tabular-nums}
 #inspector input[type="checkbox"] {accent-color:var(--accent)}

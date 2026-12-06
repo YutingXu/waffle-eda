@@ -1994,7 +1994,7 @@ void main(){
     canvas.addEventListener("webglcontextlost", onLost); canvas.addEventListener("webglcontextrestored", onRestored);
 
     // ---- commands (keys routed by the editor while this pane shows 3D)
-    const BLOCKED = /^(route|route-diffpair|via|label|junction|split-wire|length-tune|length-tune-pair|length-tune-skew|polygon-pour|paste|place-at-pointer|select-at-pointer|cursor-step|layer-mode|layer-controls|view-config|grid|grid-next|grid-picker|grid-custom|tool-properties|pan|library|nudge|duplicate)$/;
+    const BLOCKED = /^(route|route-diffpair|via|label|junction|split-wire|length-tune|length-tune-pair|length-tune-skew|polygon-pour|pcb-pour-cutout|polygon-slice|polygon-combine|polygon-subtract|board-cutout-rect|board-cutout-poly|paste|place-at-pointer|select-at-pointer|cursor-step|layer-mode|layer-controls|view-config|grid|grid-next|grid-picker|grid-custom|tool-properties|pan|library|nudge|duplicate)$/;
     function runEditCommand(a, param) {
       if (editCtrl) return editCtrl.command(a, param);
       if (globalThis.WaffleView3DEdit) return attachEdit(globalThis.WaffleView3DEdit)?.command(a, param) || false;

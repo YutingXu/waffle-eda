@@ -28,6 +28,58 @@ globalThis.WaffleNavCommon = (() => {
     const l = el("label", null, "ui-switch-row"), box = elWithAttributes("input", null, "ui-switch", {type: "checkbox", role: "switch", "aria-label": name});
     box.checked = checked; box.onchange = () => update(box.checked, box); l.append(box); appendPropertyRow(parent, label, null, l); return box;
   }
+  function renderKeepoutRestrictions(parent, itemsOrRead, onToggle, opts = {}) {
+    const d = opts.doc || parent.ownerDocument || document;
+    const mk = (tag, text, cls) => elementIn(d, tag, text, cls);
+    const row = mk("div", null, "ui-prop-row" + (opts.rowClass ? " " + opts.rowClass : ""));
+    row.dataset.stacked = "";
+    const caption = mk("span", "Restrictions");
+    caption.title = "Restrictions";
+    const list = mk("div", null, "ui-checkbox-list");
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-label", "Keep-out restrictions");
+    const bits = A().keepoutBits;
+    const entries = globalThis.WafflePCBAppearance?.KEEPOUT_RESTRICTIONS || [
+      ["track", "Tracks"], ["via", "Vias"], ["copper", "Copper pours"], ["smdPad", "SMD pads"], ["throughPad", "Through-hole pads"]
+    ];
+    const read = key => {
+      if (Array.isArray(itemsOrRead)) {
+        const all = itemsOrRead.every(it => A().keepoutBlocks(it, key));
+        const any = itemsOrRead.some(it => A().keepoutBlocks(it, key));
+        return {checked: all, indeterminate: any && !all};
+      }
+      if (typeof itemsOrRead === "function") {
+        const v = itemsOrRead(key);
+        return v === "mixed" ? {checked: false, indeterminate: true} : {checked: !!v, indeterminate: false};
+      }
+      const m = Number.isInteger(itemsOrRead) ? itemsOrRead : 31;
+      return {checked: !!(m & bits[key]), indeterminate: false};
+    };
+    const inputs = {};
+    for (const [key, label] of entries) {
+      const state = read(key);
+      const lab = mk("label", null, "ui-checkbox-row");
+      const inp = mk("input", null, "ui-checkbox");
+      inp.type = "checkbox";
+      inp.checked = state.checked;
+      inp.indeterminate = state.indeterminate;
+      inp.dataset.keepoutRestriction = key;
+      inp.onchange = () => {
+        const scope = parent.closest?.("#inspector, .pcbdraw-props, .fe-props, dialog") || parent.parentNode || d;
+        const wasFocused = d.activeElement === inp;
+        onToggle(key, inp.checked, inp);
+        if (wasFocused && !inp.isConnected) {
+          scope.querySelector?.(`[data-keepout-restriction="${key}"]`)?.focus?.({preventScroll: true});
+        }
+      };
+      lab.append(inp, mk("span", label));
+      list.append(lab);
+      inputs[key] = inp;
+    }
+    row.append(caption, list);
+    parent.append(row);
+    return {row, list, inputs};
+  }
   const measure = (input, unit) => { const m = el("span", null, "ui-field-measure"); m.append(input, el("span", unit, "ui-field-unit")); return m; };
   // The icon bank in index.html owns the geometry. The enclosing control owns the label.
   function icon(name) {
@@ -307,7 +359,7 @@ globalThis.WaffleNavCommon = (() => {
     try { return globalThis.localStorage?.getItem("atrium-cross-select") === "1"; }
     catch { return false; }
   }
-  return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, appendSwitchRow, measure, icon, button, actionButton, actionMenu, shortcutTitle, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+  return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, ready, hostReady, menuItem, menuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};

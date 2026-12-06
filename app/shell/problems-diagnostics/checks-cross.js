@@ -140,18 +140,19 @@ globalThis.WaffleChecksCross = (() => {
     const schByRef = new Map();
     for (const s of sheets) for (const i of partsOf(s)) if (!schByRef.has(up(i.ref))) schByRef.set(up(i.ref), {i, s});
     for (const b of p.documents.filter(d => d.kind === "pcb")) for (const part of partsOf(b)) {
-      const fd = defs.get(part.def), sc = schByRef.get(up(part.ref)), sd = defs.get(sc?.i.def);
-      if (!fd?.footprint || !sd?.symbol || G.WaffleSchObjects?.notElectrical?.(sc.i, sd)) continue;
-      const k = sd.id + "|" + fd.id;
+      const fd = defs.get(part.def), fp = G.Waffle?.resolveFootprint ? G.Waffle.resolveFootprint(fd, part) : fd?.footprint;
+      const sc = schByRef.get(up(part.ref)), sd = defs.get(sc?.i.def);
+      if (!fp || !sd?.symbol || G.WaffleSchObjects?.notElectrical?.(sc.i, sd)) continue;
+      const k = sd.id + "|" + fd.id + "|" + (part.footprintName || "");
       if (seen.has(k)) continue;
       seen.add(k);
-      const pins = new Set((sd.symbol.pins || []).map(q => String(q.number ?? "")).filter(Boolean)), pads = new Set((fd.footprint.pads || []).filter(q => !q.thermalVia).map(q => String(q.number ?? "")).filter(Boolean));
+      const pins = new Set((sd.symbol.pins || []).map(q => String(q.number ?? "")).filter(Boolean)), pads = new Set((fp.pads || []).filter(q => !q.thermalVia).map(q => String(q.number ?? "")).filter(Boolean));
       const noPad = [...pins].filter(n => !pads.has(n)), noPin = [...pads].filter(n => !pins.has(n));
       if (!noPad.length && !noPin.length) continue;
       const nat = (x, y) => x.localeCompare(y, undefined, {numeric: true}), list = a => a.sort(nat).slice(0, 8).join(", ") + (a.length > 8 ? " and " + (a.length - 8) + " more" : "");
       out.push({check: "cross.footprintPins", severity: "warning", doc: sc.s.id, domain: "schematic", objects: [{doc: sc.s.id, id: sc.i.id}, {doc: b.id, id: part.id}],
         at: [{doc: sc.s.id, point: [sc.i.x, sc.i.y]}, {doc: b.id, point: [part.x, part.y]}], sig: noPad.join(",") + "|" + noPin.join(","), subject: {component: part.ref},
-        text: part.ref + " (" + (sd.name || sd.id) + " on " + (fd.footprint.name || fd.name || fd.id) + "): " + [noPad.length ? "symbol pin" + (noPad.length === 1 ? " " : "s ") + list(noPad) + " " + (noPad.length === 1 ? "has" : "have") + " no footprint pad" : "",
+        text: part.ref + " (" + (sd.name || sd.id) + " on " + (fp.name || fd.name || fd.id) + "): " + [noPad.length ? "symbol pin" + (noPad.length === 1 ? " " : "s ") + list(noPad) + " " + (noPad.length === 1 ? "has" : "have") + " no footprint pad" : "",
           noPin.length ? "pad" + (noPin.length === 1 ? " " : "s ") + list(noPin) + " " + (noPin.length === 1 ? "has" : "have") + " no symbol pin" : ""].filter(Boolean).join("; ")});
     }
   }

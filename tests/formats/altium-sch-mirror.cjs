@@ -136,13 +136,13 @@ for (const [ref] of SPECS) assert.equal(partOf(ref).def, partOf("U1").def, ref +
     }
   }
 }
-// 5. A real sheet: the SS8050 transistors Q1 (ORIENTATION 3) and Q2 (ORIENTATION 1, ISMIRRORED=T) of
-// the ESP32-C3 Haptic Motor Controller (github.com/HDwayne/esp32c3-haptic-motor-controller at b4e8dbe,
-// ESP32-C3_V1.SchDoc records 327-379, CERN-OHL-P-2.0, Dwayne Herzberg), with the wires that end on their
-// pins, verbatim apart from dropped cosmetic fields. Q2 is Q1 flipped top to bottom: turn by
+// 5. Real sheets proving Altium's turn-then-mirror order for both odd mirrored orientations:
+// (a) ORIENTATION 1, ISMIRRORED=T: the SS8050 transistors Q1 (ORIENTATION 3) and Q2 (ORIENTATION 1,
+// ISMIRRORED=T) of the ESP32-C3 Haptic Motor Controller (github.com/HDwayne/esp32c3-haptic-motor-controller
+// at b4e8dbe, ESP32-C3_V1.SchDoc records 327-379, CERN-OHL-P-2.0, Dwayne Herzberg), with the wires that
+// end on their pins, verbatim apart from dropped cosmetic fields. Q2 is Q1 flipped top to bottom: turn by
 // ORIENTATION, then mirror left to right. Mirroring first would turn Q2 upside down instead, with its
-// collector and emitter off their wires. Q3 is the same part at ORIENTATION 3 mirrored, built by
-// that rule from Q1 (no permissively licensed sheet in reach has one), with wires on its pin ends.
+// collector and emitter off their wires.
 {
   const comp = (i, x, y, extra) => "|RECORD=1|LIBREFERENCE=SS8050-G|PARTCOUNT=2|OWNERPARTID=-1|LOCATION.X=" + x + "|LOCATION.Y=" + y + extra + "|CURRENTPARTID=1";
   const pin = (i, conglomerate, x, y, name, number) => "|RECORD=2|OWNERINDEX=" + i + "|OWNERPARTID=1|ELECTRICAL=4|PINCONGLOMERATE=" + conglomerate +
@@ -162,27 +162,117 @@ for (const [ref] of SPECS) assert.equal(partOf(ref).def, partOf("U1").def, ref +
   i = add(comp(0, 180, 650, "|ISMIRRORED=T|ORIENTATION=1"));
   add(pin(i, 51, 180, 670, "B", 1)); add(pin(i, 48, 190, 680, "C", 3)); add(pin(i, 50, 170, 680, "E", 2));
   for (const l of Q2) add(line(i, l.slice(0, 2), l.slice(2))); add(des(i, 160, 690, "Q2"));
-  // Q3: Q1's records reflected left to right about its location, moved to (400, 740).
-  const q3 = ([x, y]) => [400 - (x - 180), y];
-  i = add(comp(0, 400, 740, "|ISMIRRORED=T|ORIENTATION=3"));
-  add(pin(i, 49, ...q3([180, 720]), "B", 1)); add(pin(i, 50, ...q3([190, 710]), "C", 3)); add(pin(i, 48, ...q3([170, 710]), "E", 2));
-  for (const l of Q1) add(line(i, q3(l.slice(0, 2)), q3(l.slice(2)))); add(des(i, 420, 700, "Q3"));
   const wires = [[[160, 650], [180, 650]], [[160, 740], [180, 740]], [[210, 710], [260, 710]], [[210, 680], [260, 680]], [[150, 680], [90, 680], [90, 740]],
-    [[110, 650], [110, 710], [150, 710]], [[400, 740], [400, 760]], [[370, 710], [350, 710]], [[430, 710], [450, 710]]];
+    [[110, 650], [110, 710], [150, 710]]];
   for (const w of wires) add(wire(w));
   const sheetRead = WaffleSCH.read("Haptic.SchDoc", null, rows.join("\r\n")), items = sheetRead.documents[0].items, lib = new Map(sheetRead.library.map(d => [d.id, d]));
   const q = ref => items.find(it => it.kind === "part" && it.ref === ref);
-  assert.deepEqual(["Q1", "Q2", "Q3"].map(ref => [!!q(ref).mirror, q(ref).angle]), [[false, 90], [true, 90], [true, 270]]);
+  assert.deepEqual(["Q1", "Q2"].map(ref => [!!q(ref).mirror, q(ref).angle]), [[false, 90], [true, 90]]);
   assert.equal(q("Q2").def, q("Q1").def, "Q2 is Q1's symbol turned and then mirrored");
-  assert.equal(q("Q3").def, q("Q1").def, "so is Q3");
   const ends = wires.flatMap(w => [w[0], w.at(-1)]).map(([x, y]) => sheet(x, y));
-  for (const ref of ["Q1", "Q2", "Q3"]) for (const p of lib.get(q(ref).def).symbol.pins) {
+  for (const ref of ["Q1", "Q2"]) for (const p of lib.get(q(ref).def).symbol.pins) {
     const at = A.world([p.x, p.y], q(ref));
     assert.ok(ends.some(e => nearP(e, at)), ref + "." + p.number + " ends on a wire the designer drew: " + at);
   }
   // In the other order (mirror, then turn: angle 270) Q2's collector and emitter leave their wires.
   const wrongOrder = {...q("Q2"), angle:270}, pins = lib.get(q("Q2").def).symbol.pins;
   assert.deepEqual(pins.filter(p => ends.some(e => nearP(e, A.world([p.x, p.y], wrongOrder)))).map(p => p.number), ["1"]);
+}
+// (b) ORIENTATION 3, ISMIRRORED=T: the 6-channel ESD suppressor D6 (TPD6E05U06) of the Antmicro
+// UltraScale+ Processing Module (github.com/antmicro/ultrascale-plus-processing-module at 8e71dc71,
+// PCB/Interfaces.SchDoc records 718-743, wires 751-757 and junction 1660, Apache-2.0, Antmicro),
+// verbatim apart from dropped cosmetic fields. D0 is the same symbol's unrotated, unmirrored master
+// from Libraries/US-Plus-CPM.SCHLIB (TPD6E05U06/Data records 0-17, same UNIQUEID=HAHJIOSF) placed at
+// (100, 820). Undoing ORIENTATION 3 then mirror recovers the exact SchLib symbol and lands all 8 of
+// D6's pins on the designer's wires (7 on wire endpoints, pin 10 at the junction on wire 751); under
+// the reverse order (mirror, then turn: angle 90), none of the 8 pins touch any wire.
+{
+  const poly = (i, pts) => "|RECORD=6|OWNERINDEX=" + i + "|OWNERPARTID=1|LINEWIDTH=1|LOCATIONCOUNT=" + pts.length +
+    pts.map((p, k) => "|X" + (k + 1) + "=" + p[0] + "|Y" + (k + 1) + "=" + p[1]).join("");
+  const wire = pts => "|RECORD=27|LINEWIDTH=1|LOCATIONCOUNT=" + pts.length +
+    pts.map((p, k) => "|X" + (k + 1) + "=" + p[0] + "|Y" + (k + 1) + "=" + p[1]).join("");
+  const rows = ["|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4", "|RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Arial"];
+  const add = r => rows.push(r) - 2;
+  // D6 verbatim from PCB/Interfaces.SchDoc (records 718-743): ORIENTATION=3, ISMIRRORED=T at (360, 820).
+  let i = add("|RECORD=1|LIBREFERENCE=TPD6E05U06|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|LOCATION.X=360|LOCATION.Y=820|ISMIRRORED=T|ORIENTATION=3|CURRENTPARTID=1");
+  add("|RECORD=14|OWNERINDEX=" + i + "|OWNERPARTID=1|LOCATION.X=330|LOCATION.Y=780|CORNER.X=420|CORNER.Y=820|ISSOLID=T");
+  for (const [x, name, num] of [[340, "CH1", 14], [350, "CH2", 13], [360, "CH3", 12], [370, "CH4", 11], [400, "GND", 5], [380, "CH5", 9], [390, "CH6", 8], [410, "GND", 10]]) {
+    add("|RECORD=2|OWNERINDEX=" + i + "|OWNERPARTID=1|ELECTRICAL=4|PINCONGLOMERATE=57|PINLENGTH=20|LOCATION.X=" + x + "|LOCATION.Y=820|NAME=" + name + "|DESIGNATOR=" + num);
+  }
+  add(poly(i, [[351, 789], [373, 789]]));
+  add(poly(i, [[366, 785], [360, 789], [366, 793], [366, 785]]));
+  add(poly(i, [[360, 792], [360, 786], [361, 786]]));
+  add("|RECORD=34|OWNERINDEX=" + i + "|OWNERPARTID=-1|LOCATION.X=330|LOCATION.Y=760|TEXT=D6|NAME=Designator|ISMIRRORED=T");
+  // D0: unrotated, unmirrored master from Libraries/US-Plus-CPM.SCHLIB (TPD6E05U06/Data) placed at (100, 820).
+  i = add("|RECORD=1|LIBREFERENCE=TPD6E05U06|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|LOCATION.X=100|LOCATION.Y=820|CURRENTPARTID=1");
+  add("|RECORD=14|OWNERINDEX=" + i + "|OWNERPARTID=1|LOCATION.X=100|LOCATION.Y=760|CORNER.X=140|CORNER.Y=850|ISSOLID=T");
+  for (const [dy, name, num] of [[20, "CH1", 14], [10, "CH2", 13], [0, "CH3", 12], [-10, "CH4", 11], [-40, "GND", 5], [-20, "CH5", 9], [-30, "CH6", 8], [-50, "GND", 10]]) {
+    add("|RECORD=2|OWNERINDEX=" + i + "|OWNERPARTID=1|ELECTRICAL=4|PINCONGLOMERATE=58|PINLENGTH=20|LOCATION.X=100|LOCATION.Y=" + (820 + dy) + "|NAME=" + name + "|DESIGNATOR=" + num);
+  }
+  add(poly(i, [[131, 829], [131, 807]]));
+  add(poly(i, [[135, 814], [131, 820], [127, 814], [135, 814]]));
+  add(poly(i, [[128, 820], [134, 820], [134, 819]]));
+  add("|RECORD=34|OWNERINDEX=" + i + "|OWNERPARTID=-1|LOCATION.X=100|LOCATION.Y=850|TEXT=D0|NAME=Designator");
+  // Wires 751-757 and junction 1660 from PCB/Interfaces.SchDoc.
+  const wires = [
+    [[440, 830], [440, 840], [400, 840]],
+    [[340, 840], [340, 960]],
+    [[350, 950], [350, 840]],
+    [[360, 940], [360, 840]],
+    [[370, 920], [370, 840]],
+    [[380, 900], [380, 840]],
+    [[390, 890], [390, 840]]
+  ];
+  for (const w of wires) add(wire(w));
+  add("|RECORD=29|OWNERPARTID=-1|LOCATION.X=410|LOCATION.Y=840");
+
+  const realText = rows.join("\r\n");
+  const sheetRead = WaffleSCH.read("Interfaces.SchDoc", null, realText), sheetDoc = sheetRead.documents[0];
+  const part = ref => sheetDoc.items.find(it => it.kind === "part" && it.ref === ref);
+  const d6 = part("D6"), d0 = part("D0");
+  assert.deepEqual([[!!d0.mirror, d0.angle], [!!d6.mirror, d6.angle]], [[false, 0], [true, 270]]);
+  assert.equal(sheetRead.library.length, 1, "real ORIENTATION 3 mirrored D6 shares one library definition with its SchLib master");
+  assert.equal(d6.def, d0.def, "D6 is TPD6E05U06 turned by ORIENTATION 3 and then mirrored");
+
+  const onSeg = (p, a, b, tol = 1e-5) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy;
+    if (len2 < tol * tol) return nearP(p, a, tol);
+    const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2;
+    return t >= -tol && t <= 1 + tol && nearP(p, [a[0] + t * dx, a[1] + t * dy], tol);
+  };
+  const segs = wires.flatMap(w => w.slice(1).map((q, k) => [sheet(...w[k]), sheet(...q)]));
+  const ends = wires.flatMap(w => [w[0], w.at(-1)]).map(([x, y]) => sheet(x, y));
+  const onAnyWire = p => segs.some(([a, b]) => onSeg(p, a, b));
+  const pins = sheetRead.library[0].symbol.pins;
+  assert.equal(pins.length, 8);
+  for (const p of pins) {
+    const at = A.world([p.x, p.y], d6);
+    assert.ok(onAnyWire(at), "D6." + p.number + " lands on a wire the designer drew: " + at);
+    if (p.number !== "10") assert.ok(ends.some(e => nearP(e, at)), "D6." + p.number + " ends on a wire endpoint: " + at);
+    else assert.ok(nearP(at, sheet(410, 840)), "D6.10 lands on the junction at (410, 840): " + at);
+  }
+  // In the reverse order (mirror, then turn: angle 90), none of D6's 8 pins touch any wire.
+  const wrongOrder = {...d6, angle:90};
+  assert.deepEqual(pins.filter(p => onAnyWire(A.world([p.x, p.y], wrongOrder))).map(p => p.number), []);
+
+  // Independent oracle agrees on all 16 pins (D6 + D0).
+  const project = A.project("Interfaces"); project.documents = sheetRead.documents; project.library = sheetRead.library;
+  const want = S.readAltiumSch([{name:"Interfaces.SchDoc", bytes:new TextEncoder().encode(realText)}]);
+  const cmp = S.compareSchematics(want, S.readWaffleSch(project), {checkSwapGroup:false, tolMm:1e-4});
+  assert.equal(cmp.pins.compared, 16);
+  assert.deepEqual([cmp.pins.missing, cmp.pins.wrongPos, cmp.components.missing, cmp.components.duplicate], [[], [], [], []]);
+
+  // Altium export round-trips D6 cleanly with mirror: true, angle: 270 and every pin in place.
+  const out = WaffleAltiumExport.exportSchematic(project, sheetDoc);
+  const back = WaffleSCH.read("InterfacesBack.SchDoc", null, out.content);
+  const b6 = back.documents[0].items.find(it => it.kind === "part" && it.ref === "D6");
+  const bDef = back.library.find(d => d.id === b6.def);
+  assert.equal(!!b6.mirror, true, "D6 writes and reads back its mirror");
+  assert.equal(b6.angle, 270, "D6 writes and reads back its angle");
+  for (const p of pins) {
+    const aW = A.world([p.x, p.y], d6), bp = bDef.symbol.pins.find(q => q.number === p.number), bW = A.world([bp.x, bp.y], b6);
+    assert.ok(nearP([bW[0] - b6.x, bW[1] - b6.y], [aW[0] - d6.x, aW[1] - d6.y], 1e-4), "D6." + p.number + " round-trips cleanly");
+  }
 }
 
 // 6. Canonicalization across rotations and mirrors for:

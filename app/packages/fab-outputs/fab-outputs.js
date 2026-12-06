@@ -341,7 +341,7 @@ globalThis.WaffleFabOutputs = (() => {
     const seen = new Set();
     for (const i of doc.items) {
       mark(i);
-      if (i.kind === "part" && !seen.has(i.def)) { seen.add(i.def); const fp = PCB.readDefinition(defs,i.def,doc)?.footprint; fp?.pads?.forEach(mark); fp?.shapes?.forEach(mark); }
+      if (i.kind === "part") { const k = i.def + "|" + (i.footprintName || ""); if (!seen.has(k)) { seen.add(k); const fp = PCB.readDefinition(defs,i.def,doc,i)?.footprint; fp?.pads?.forEach(mark); fp?.shapes?.forEach(mark); } }
     }
     const pours = cu.state === "pending" ? "pending" : cu.regions.length ? "current" : "none";
     if (pours === "current") for (const r of cu.regions) mark(r);
@@ -629,7 +629,7 @@ globalThis.WaffleFabOutputs = (() => {
       if (trace) { owner = i; member = null; }
       if (i.sourcePour != null && replacedTracks.has(i.sourcePour)) continue;
       if (i.kind === "part") {
-        const def = PCB.readDefinition(defs,i.def,doc), fp = def?.footprint;
+        const def = PCB.readDefinition(defs,i.def,doc,i), fp = def?.footprint;
         if (!fp) { note("Components without a footprint were omitted."); continue; }
         const side = i.layer === "Bottom" ? "Bottom" : "Top";
         for (const s of fp.shapes || []) { if (trace) member = s; authoredGraphic(PCB.shapeLayer(i, s), s, i, .15); }

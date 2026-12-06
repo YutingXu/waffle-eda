@@ -30,7 +30,7 @@ S = lambda n=256, **k: dict({"type": "string", "maxLength": n}, **k)  # noqa: E7
 KINDS = re.compile(r"\.(kicad_sym|kicad_mod|schlib|pcblib|intlib|lbr|atrlib)$", re.I)
 SKIP_DIR = re.compile(r"^(\.|node_modules$|__pycache__$|.*\.3dshapes$)")
 LIMITS = {"files": 200000, "batch": 48 << 20, "file": 64 << 20, "intlib": 128 << 20, "import": 256 << 20}
-INDEX_VERSION = 3  # app/packages/library/library-sources.js
+INDEX_VERSION = 4  # app/packages/library/library-sources.js
 
 
 def _file_limit(path):

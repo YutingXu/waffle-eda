@@ -259,7 +259,7 @@ globalThis.WaffleRouteSuggest = (() => {
   function biasFor(doc, defs, net, from, project) {
     const Hb = HB(); if (!Hb?.enabled()) return {};
     const p = Hb.load(project); if (p.routes < 3) return {};
-    const rules = globalThis.WaffleRouter.core.rulesFor(doc, {}, project);
+    const rules = globalThis.WaffleRouter.core.rulesFor(doc, {}, project, defs);
     const layers = E().routingLayers(doc, defs, rules, net), at = exitAxisAt(doc, defs, from);
     return Hb.bias(p, Hb.classOf(doc, net, project), layers, {exitAxis: at?.axis || null, fanCentre: at?.centre || null});
   }
@@ -272,7 +272,7 @@ globalThis.WaffleRouteSuggest = (() => {
       return {min: t.target - tol, max: t.target + tol, offset: cur, final: remaining <= 1, label: t.xSignal ? "xSignal " + (t.xSignal.name || t.xSignal) : null};
     } catch { return null; }
   }
-  function pairFor(doc, net, q, project) {
+  function pairFor(doc, defs, net, q, project) {
     try {
       const pairs = globalThis.WaffleRules?.diffPairs?.(doc, {project}) || [];
       const dp = pairs.find(p => p.positive === net || p.negative === net); if (!dp) return null;
@@ -280,7 +280,7 @@ globalThis.WaffleRouteSuggest = (() => {
       const near = (pt) => { let best = null, bd = Infinity; for (const w of airwires().list) if (w.net === partner) for (const e of [w.from, w.to]) { const d = dist(e, pt); if (d < bd) { bd = d; best = {w, e}; } } return best; };
       const a = near(q.from); if (!a || dist(a.e, q.from) > 3) return null;
       const b = a.w.from === a.e ? a.w.to : a.w.from;
-      const r = globalThis.WaffleRouter.core.rulesFor(doc, {}, project).diffPair(dp.positive, dp.negative, dp.name, q.fromLayer || "Top", q.from);
+      const r = globalThis.WaffleRouter.core.rulesFor(doc, {}, project, defs).diffPair(dp.positive, dp.negative, dp.name, q.fromLayer || "Top", q.from);
       return {partner, from2: a.e, to2: b, gap: r.gap, width: r.width, maxUncoupled: r.maxUncoupled};
     } catch { return null; }
   }
@@ -293,7 +293,7 @@ globalThis.WaffleRouteSuggest = (() => {
     // A live route's shoved copper is where the router has it.
     if (q.session) {
       try {
-        const s = H.routeSessionNow?.(), plan = s?.commit?.({gloss: false, removeLoops: false, makeId: () => "rs-live"});
+        const s = H.routeSessionNow?.(), plan = s?.commit?.({gloss: false, removeLoops: false, keepScene: true, makeId: () => "rs-live"});
         if (plan?.modify?.length) { const m = new Map(plan.modify.map(x => [x.id, x])); items = items.map(it => m.has(it.id) ? {...it, ...m.get(it.id)} : it); }
         if (plan?.add?.length) items = items.concat(plan.add.filter(i => i.kind === "via"));
       } catch { /* keep the board as is */ }
@@ -304,7 +304,7 @@ globalThis.WaffleRouteSuggest = (() => {
     // The worker reads a board copy outside the project: it carries the board's rules (project-rules.js).
     const rules = globalThis.WaffleRules?.stored?.(doc, project); if (rules) meta.rules = rules;
     const ids = new Set(); for (const it of items) if (it.kind === "part") ids.add(it.def);
-    const pair = pairFor(doc, q.net, q, project);
+    const pair = pairFor(doc, defs, q.net, q, project);
     const query = {net: q.net, from: q.from, to: q.to, fromLayer: q.fromLayer, fromFree: !!q.fromFree, bias: biasFor(doc, defs, q.net, q.from, project), length: pair ? null : lengthBand(doc, defs, q.net, project), pair,
       budgetMs: 90, alternatives: true, shove: !q.session, margin: margin - 2};
     return {meta, defs, ids, query, project};
@@ -384,7 +384,8 @@ globalThis.WaffleRouteSuggest = (() => {
         g.globalAlpha = .9; g.strokeStyle = col; g.lineWidth = 1.2 * px; g.setLineDash([5 * px, 4 * px]);
         g.beginPath(); l.points.forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); g.setLineDash([]);
       }
-      for (const v of alt.vias) {
+      const pv = globalThis.WaffleRouter?.core?.previewVias ? globalThis.WaffleRouter.core.previewVias(alt.vias) : alt.vias;
+      for (const v of pv) {
         g.globalAlpha = .4; g.fillStyle = env.copper ? env.copper("Multi") : "#c0c0c0";
         g.beginPath(); g.arc(v.x, v.y, v.diameter / 2, 0, Math.PI * 2); g.fill();
         g.globalAlpha = .9; g.strokeStyle = ink; g.lineWidth = 1.2 * px; g.beginPath(); g.arc(v.x, v.y, v.drill / 2, 0, Math.PI * 2); g.stroke();
@@ -436,16 +437,60 @@ globalThis.WaffleRouteSuggest = (() => {
   // ------------------------------------------------------------------ keys
   const visible = () => !!(enabled() && current() && S.query && routeTool());
   const tabAccepts = () => visible() && pref(PREFS.tab, "ghost") !== "altium";
+  function validatePush(doc, defs, part, net, pairPartner, project, revision) {
+    const R = globalThis.WaffleRouter, C = R?.core, Eg = E();
+    if (!R || !C || !Eg) return {ok: false, reason: "router unavailable"};
+    const modMap = new Map();
+    for (const m of part.modify || []) modMap.set(m.id, m);
+    const byId = new Map((doc.items || []).map(it => [it.id, it]));
+    for (const id of modMap.keys()) {
+      const orig = byId.get(id);
+      if (!orig || orig.locked) return {ok: false, reason: "a shoved item changed or is locked"};
+    }
+    const rules = C.rulesFor(doc, {}, project, defs);
+    const W = R.world(doc, defs, {revision: revision ?? host()?.revision?.(), project, rules});
+    W.scene.reset();
+    try {
+      for (const m of part.modify || []) {
+        const ow = W.ownerById.get(m.id);
+        if (ow == null) return {ok: false, reason: "a shoved item changed or is locked"};
+        const orig = byId.get(m.id), it = {...orig, ...m}, rec = W.owners[ow];
+        if (it.kind === "track" && Array.isArray(it.points) && it.points.length > 1) {
+          W.scene.set(ow, {kind: "track", points: it.points, width: it.width, layer: it.layer, net: rec.net});
+        } else if (it.kind === "via") {
+          const span = globalThis.WafflePCBAppearance?.copperSpan?.(it) || [0, 127];
+          W.scene.set(ow, {kind: "via", x: it.x, y: it.y, diameter: finite(it.diameter) ? it.diameter : 0.6, lo: span[0], hi: span[1], net: rec.net});
+        }
+      }
+      const baseCheck = Eg.validate(doc, defs, {...part, net, pairPartner}, {world: W, rules, net, project});
+      if (!baseCheck.ok) return baseCheck;
+      for (const m of part.modify || []) {
+        const orig = byId.get(m.id), it = {...orig, ...m}, own = W.ownerById.get(m.id);
+        if (it.kind === "track" && Array.isArray(it.points) && it.points.length > 1) {
+          const res = R.check(W, rules, {net: it.net || "", layer: it.layer, width: it.width, points: it.points, selfOwner: own});
+          if (!res.ok || !it.points.every(p => C.insideOutline(W, p[0], p[1]))) return {ok: false, reason: "a shoved track would violate a clearance"};
+        } else if (it.kind === "via") {
+          const nid = W.netIds.has(it.net) ? W.netIds.get(it.net) : it.net ? 1e9 : C.NONET;
+          if (!C.viaParts(it).every(pt => C.viaClear(W, rules, nid, it.net || "", [it.x, it.y], pt.diameter / 2, pt.lo, pt.hi, false, own ?? -2)))
+            return {ok: false, reason: "a shoved via would violate a clearance"};
+        }
+      }
+      return {ok: true};
+    } finally {
+      W.scene.reset();
+    }
+  }
   function accept(mode = "all") {
     const H = host(), alt0 = current(); if (!alt0 || !H) return false;
     const doc = H.doc(), defs = H.defs(), q0 = S.query, result = S.result, net = q0.net, Eg = E();
+    if (mode === "word" && alt0.modify?.length) { H.info?.("Push suggestions apply as a whole — press Tab to accept."); return true; }
     let part = alt0, rest = null, atVia = false;
     if (mode === "word") { const st = Eg.steps(alt0); if (st.length > 1) { ({head: part, rest} = Eg.prefix(alt0, 0)); atVia = !!st[0].via; } }
     // Re-check on the full board before it becomes copper (the worker saw a window).
-    if (!part.modify?.length) {
-      const v = Eg.validate(doc, defs, {...part, net, pairPartner: S.query.pair?.partner}, {revision: H.revision?.(), net, project: H.project?.()});
-      if (!v.ok) { H.info?.("Suggestion is out of date (" + v.reason + ") — recomputing."); S.key = ""; probe(S.lastPointer); return true; }
-    }
+    const v = part.modify?.length
+      ? validatePush(doc, defs, part, net, S.query.pair?.partner, H.project?.(), H.revision?.())
+      : Eg.validate(doc, defs, {...part, net, pairPartner: S.query.pair?.partner}, {revision: H.revision?.(), net, project: H.project?.()});
+    if (!v.ok) { H.info?.("Suggestion is out of date (" + v.reason + ") — recomputing."); S.key = ""; probe(S.lastPointer); return true; }
     const plan = Eg.toPlan(part, {net, makeId: () => globalThis.Waffle.id()});
     // A live route ends here: its anchored copper and the suggestion become one undo step.
     let pre = null;
@@ -477,7 +522,7 @@ globalThis.WaffleRouteSuggest = (() => {
     const keys = [stepKey && K.display(stepKey) + " for the next segment", finishKey && K.display(finishKey) + " for the rest"].filter(Boolean);
     H.info?.((rest ? "Accepted up to the " + (atVia ? "via" : "bend") + (keys.length ? " (" + keys.join(", ") + ")" : "") : "Suggestion accepted") + " · " + (H.len ? H.len(accLen) : accLen.toFixed(2) + " mm"));
     if (rest && rest.legs.some(l => l.points.length > 1)) {
-      rest.length = rest.legs.reduce((a, l) => a + E().pathLength(l.points), 0); rest.viaCount = rest.vias.length;
+      rest.length = rest.legs.reduce((a, l) => a + E().pathLength(l.points), 0); rest.viaCount = rest.vias.reduce((n, v) => n + (v.parts?.length || 1), 0);
       S.result = {...result, alternatives: [rest]}; S.index = 0; S.pinned = true; S.key = "p|" + q0.key;
       S.query = {...q0, ...boardStamp(), session: false};
     } else {
@@ -605,7 +650,7 @@ globalThis.WaffleRouteSuggest = (() => {
     const project = o.project || null, Hb = HB();
     let bias = q.bias;
     if (!bias && Hb && o.habits !== false && (o.profile || Hb.enabled())) {
-      const rules = globalThis.WaffleRouter.core.rulesFor(doc, {}, project), layers = E().routingLayers(doc, defs, rules, q.net);
+      const rules = globalThis.WaffleRouter.core.rulesFor(doc, {}, project, defs), layers = E().routingLayers(doc, defs, rules, q.net);
       const prof = o.profile || Hb.load(project);
       bias = prof.routes >= 3 ? Hb.bias(prof, Hb.classOf(doc, q.net, project), layers) : {};
     }

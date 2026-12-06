@@ -133,15 +133,20 @@ globalThis.WaffleSchPatch = (() => {
       record.coordinate("X"+(k+1),tickOf(p[0]));record.coordinate("Y"+(k+1),tickOf(-p[1]));
     }
   }
-  function appendWiring(streams,header,records,context,changes){
-    const additions=context.additions||[],appended=new Map();
-    if(!additions.length)return appended;
+  function appendWiring(streams,header,records,context,changes,appended,oldToNew=null){
+    const additions=(context.additions||[]).filter(i=>i.kind!=="part");
+    if(!additions.length)return;
     if(header.raw("HEADER")!=="Protel for Windows - Schematic Capture Binary File Version 5.0" ||
         header.raw("Weight")===undefined || header.integer("Weight")!==records.length || records[0]?.raw("RECORD")!=="31" ||
         records.some(r=>r.flags) || [...streams.keys()].some(path=>!["fileheader","storage","additional"].includes(path)) ||
         (streams.get("additional")?.length && split(streams.get("additional")).records.length))
       throw Error("This sheet layout cannot append new or unlinked wires or junctions. Use a Waffle or KiCad export.");
-    const styleByRecord=new Map(context.beforeDoc.items.filter(i=>i.schSource).map(i=>[i.schSource.record,i.schPaint]));
+    const styleByRecord=new Map();
+    for(const i of context.beforeDoc.items){
+      if(!i.schSource)continue;
+      const mapped=oldToNew?oldToNew.get(i.schSource.record):i.schSource.record;
+      if(mapped!==undefined)styleByRecord.set(mapped,i.schPaint);
+    }
     const templates={wire:[],junction:[]},uids=new Set();
     if(header.raw("UniqueID"))uids.add(header.raw("UniqueID").toUpperCase());
     let highestIndex=-1;
@@ -188,12 +193,397 @@ globalThis.WaffleSchPatch = (() => {
       changes.push({record,object:label,field:"Added "+item.kind,before:"—",after:w?item.points:[item.x,item.y]});
     }
     header.set("Weight",String(records.length));
-    return appended;
+  }
+  function hexToBgr(hex,fallback){
+    const m=/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex||"");
+    return m?(parseInt(m[1],16)|(parseInt(m[2],16)<<8)|(parseInt(m[3],16)<<16)):fallback;
+  }
+  function lineWidthCode(w){
+    if(!Number.isFinite(w)||w<=0)return 1;
+    const pens=[.10,.254,.508,.762];
+    let best=1,diff=Infinity;
+    pens.forEach((p,i)=>{const d=Math.abs(p-w);if(d<diff){diff=d;best=i;}});
+    return best;
+  }
+  function deleteParts(streams,header,records,children,context,changes){
+    const removedParts=(context.removals||[]).filter(i=>i.kind==="part");
+    const renamed=new Map();
+    if(!removedParts.length)return {records,renamed,oldToNew:null,removedCount:0};
+    if(records.some(r=>r.flags))throw Error("Deleting a component requires all records to use the supported text layout.");
+    const additional=streams.get("additional");
+    if(additional?.length && split(additional).records.length)throw Error("This sheet has additional object records. Component deletion cannot remap their owner indices.");
+    const deleted=new Set();
+    for(const item of removedParts){
+      const src=item?.schSource;
+      if(!src||src.role!=="part"||!Number.isInteger(src.record)||records[src.record]?.raw("RECORD")!=="1")
+        throw Error("A removed schematic component has no matching source RECORD=1.");
+      const pending=[src.record],visited=new Set();
+      for(let c=0;c<pending.length;c++){
+        const n=pending[c];
+        if(visited.has(n))throw Error("Cyclic component ownership in source schematic.");
+        visited.add(n);deleted.add(n);
+        for(const child of children.get(n)||[])pending.push(child);
+      }
+      const label=globalThis.WafflePCBPatch?.describeItem?.(item)||item.ref||"Component";
+      changes.push({record:src.record,object:label,field:"Removed part",before:item.ref||item.id,after:"—"});
+    }
+    const oldToNew=new Map(),kept=[];
+    for(let i=0;i<records.length;i++){
+      if(deleted.has(i))continue;
+      oldToNew.set(i,kept.length);
+      kept.push(records[i]);
+    }
+    for(const r of kept){
+      const rawOwner=r.raw("OWNERINDEX");
+      if(rawOwner===undefined)continue;
+      const oldOwner=Number(rawOwner);
+      if(oldOwner<0)continue;
+      const newOwner=oldToNew.get(oldOwner);
+      if(newOwner===undefined)throw Error("A surviving schematic record references a deleted owner.");
+      if(newOwner!==oldOwner)r.set("OwnerIndex",String(newOwner));
+    }
+    for(const item of context.beforeDoc?.items||[]){
+      const src=item?.schSource;
+      if(!src||!Number.isInteger(src.record)||deleted.has(src.record))continue;
+      const ni=oldToNew.get(src.record);
+      if(ni!==undefined&&ni!==src.record)renamed.set(JSON.stringify([src.record,src.role]),JSON.stringify([ni,src.role]));
+    }
+    if(header.raw("Weight")!==undefined)header.set("Weight",String(kept.length));
+    return {records:kept,renamed,oldToNew,removedCount:deleted.size};
+  }
+  function appendParts(streams,header,records,context,changes,appended){
+    const addedParts=(context.additions||[]).filter(i=>i.kind==="part");
+    if(!addedParts.length)return;
+    if(header.raw("HEADER")!=="Protel for Windows - Schematic Capture Binary File Version 5.0" ||
+        records[0]?.raw("RECORD")!=="31" || records.some(r=>r.flags) ||
+        (streams.get("additional")?.length && split(streams.get("additional")).records.length))
+      throw Error("This sheet layout cannot append new schematic components. Use a Waffle or KiCad export.");
+    if(header.raw("Weight")!==undefined && header.integer("Weight")!==records.length)
+      throw Error("Schematic FileHeader Weight does not match its record count.");
+    const uids=new Set(),usedRefs=new Set();
+    if(header.raw("UniqueID"))uids.add(header.raw("UniqueID").toUpperCase());
+    let highestIndex=-1;
+    for(const r of records){
+      const uid=r.raw("UniqueID");if(uid)uids.add(uid.toUpperCase());
+      if((r.raw("OwnerIndex")===undefined||r.raw("OwnerIndex")==="-1")&&r.raw("IndexInSheet")!==undefined)
+        highestIndex=Math.max(highestIndex,r.integer("IndexInSheet"));
+      if(r.raw("RECORD")==="34"){
+        const ref=r.text("Text").trim().toUpperCase();
+        if(ref&&!ref.endsWith("?"))usedRefs.add(ref);
+      }
+    }
+    function uniqueID(seed){
+      for(let n=0;;n++){
+        let text;
+        if(globalThis.WaffleSourceFile?.sha256){
+          const digest=WaffleSourceFile.sha256(encoder.encode("Waffle/SchDoc/Part/"+seed+"/"+n));
+          text="";for(let i=0;i<16;i+=2)text+=String.fromCharCode(65+parseInt(digest.slice(i,i+2),16)%26);
+        }else{
+          text=R.uniqueId("Waffle/SchDoc/Part/"+seed+"/"+n);
+        }
+        if(!uids.has(text)){uids.add(text);return text;}
+      }
+    }
+    const pushRec=fields=>{
+      const block=R.textBlock(R.record(fields));
+      const idx=records.length;
+      records.push(new Record(block.subarray(4),0));
+      return idx;
+    };
+    const at=(stem,p)=>[...R.dxp(stem+".X",p[0]),...R.dxp(stem+".Y",-p[1])];
+    const pts=list=>[["LocationCount",list.length],...list.flatMap((p,i)=>[...R.dxp("X"+(i+1),p[0]),...R.dxp("Y"+(i+1),-p[1])])];
+    const deg=v=>Math.round(R.mod(v,360)*1000)/1000;
+    const linkName=k=>String(k).replace(/^componentlink(\d+)(url|description)$/i,(_,n,f)=>"ComponentLink"+n+(f.length===3?"URL":"Description")).replace(/^helpurl$/i,"HelpURL");
+    const sheetFonts=context.afterDoc?.schDrawing?.font||context.beforeDoc?.schDrawing?.font||[];
+    const fontIdFor=paint=>{
+      if(!paint?.family&&!paint?.size)return 1;
+      const idx=sheetFonts.findIndex(f=>f&&f.family===paint.family&&Math.abs((f.size||0)-(paint.size||0))<1e-3&&!!f.bold===!!paint.bold&&!!f.italic===!!paint.italic&&!!f.underline===!!paint.underline);
+      return idx>=0?idx+1:1;
+    };
+    const justCode=(paint,swapMirror=false)=>{
+      let align=paint?.align||"left";
+      if(swapMirror)align=align==="left"?"right":align==="right"?"left":align;
+      const col=align==="center"?1:align==="right"?2:0;
+      const row=paint?.baseline==="middle"?1:paint?.baseline==="top"?2:0;
+      return row*3+col;
+    };
+    const textOrient=(paint,partAngle)=>{
+      const total=R.mod((paint?.angle||0)+(partAngle||0),360);
+      return ((4-Math.round(total/90)%4)%4);
+    };
+
+    for(const item of addedParts){
+      const label=globalThis.WafflePCBPatch?.describeItem?.(item)||item.ref||"Component";
+      const def=context.afterDefs?.get(item.def),sym=def?.symbol;
+      if(!sym)throw Error(label+" has no schematic symbol geometry.");
+      const angle=R.mod(item.angle||0,360),q=Math.round(angle/90)%4;
+      if(Math.abs(angle-q*90)>1e-6)throw Error(label+" · non-cardinal rotation ("+angle+"°) cannot be written to Altium SchDoc.");
+      const refUpper=String(item.ref||"").trim().toUpperCase();
+      if(refUpper&&!refUpper.endsWith("?")&&usedRefs.has(refUpper))throw Error("The added schematic designator already exists: "+refUpper);
+      if(refUpper&&!refUpper.endsWith("?"))usedRefs.add(refUpper);
+      const mirror=!!item.mirror;
+      const placed={...item,angle:q*90,mirror},world=p=>Waffle.world(p,placed);
+      const gate=sym.parts>1?(item.unit||item.part||1):1;
+      const modes=Waffle.displayModesOf?Waffle.displayModesOf(sym):(sym.alternate?["Normal","De Morgan"]:["Normal"]);
+      const activeMode=Waffle.partDisplayMode?Waffle.partDisplayMode(item):(Number.isInteger(item.displayMode)&&item.displayMode>=0?item.displayMode:(item.alt?1:0));
+      const modeCount=Math.max(modes.length,activeMode+1,1);
+      const hasAlt=modeCount>1,allModes=Array.from({length:modeCount},(_,m)=>m);
+      const modeOf=x=>Waffle.itemDisplayMode?Waffle.itemDisplayMode(x):(Number.isInteger(x?.displayMode)&&x.displayMode>=0?x.displayMode:(x?.alt===true?1:x?.alt===false?0:null));
+      const partCount=(sym.parts>1?sym.parts:1)+1;
+      const kindCode=R.COMPONENT_KIND_TO_CODE[def.componentKind]||(sym.netTie?3:0);
+      const orient=mirror?q:(4-q)%4;
+      const ownerIdx=pushRec([
+        ["RECORD",1],["LibReference",def.name||"Symbol"],
+        ...(def.description?[["ComponentDescription",def.description]]:[]),
+        ["PartCount",partCount],["DisplayModeCount",modeCount],
+        ...(activeMode>0?[["DisplayMode",activeMode]]:[]),
+        ["IndexInSheet",++highestIndex],["OwnerPartId",-1],
+        ...at("Location",[item.x,item.y]),["CurrentPartId",gate],["Orientation",orient],
+        ...(mirror?[["IsMirrored","T"]]:[]),
+        ...(kindCode?[["ComponentKind",kindCode]]:[]),
+        ["LibraryPath","*"],["SourceLibraryName","*"],["SheetPartFileName","*"],["TargetFileName","*"],
+        ["UniqueID",uniqueID(item.id+"/comp")],["AreaColor",11599871],["Color",128],["PartIDLocked","F"],
+        ["DesignItemId",def.name||"Symbol"]
+      ]);
+      const owned=(owner,part,mode,fields)=>pushRec([...fields.slice(0,1),["OwnerIndex",owner],["IsNotAccesible","T"],["OwnerPartId",part],...(mode?[["OwnerPartDisplayMode",mode]]:[]),...fields.slice(1)]);
+
+      // Detect 2-point pin leads and emit RECORD=2 pins across display modes for the active gate
+      const inGate=x=>!(sym.parts>1)||!(x.part>0)||x.part===gate;
+      const gatePins=(sym.pins||[]).filter(inGate);
+      const shapes=(sym.shapes||[]).filter(inGate),used=new Set();
+      const leads=shapes.map((s,k)=>s.kind==="path"&&!s.arc&&!s.closed&&!s.fill&&s.points?.length===2&&!Waffle.same(s.points[0],s.points[1])?k:-1).filter(k=>k>=0);
+      let pinSeq=0;
+      for(const pin of gatePins){
+        const hot=[pin.x,pin.y];
+        const pMode=modeOf(pin);
+        const pinModes=hasAlt&&pMode==null?allModes:[hasAlt&&pMode!=null?pMode:0];
+        const swap=pin.swapGroup??pin.pinGroup,swapId=swap==null?"":String(swap).trim();
+        const swapPart=R.formatSwapIdPart?R.formatSwapIdPart(pin.partSwapGroup,pin.partSwapSeq):"";
+        for(const pinMode of pinModes){
+          const cands=leads.filter(k=>{
+            if(used.has(pinMode+":"+k))return false;
+            const shMode=modeOf(shapes[k]);
+            if(hasAlt&&shMode!=null&&shMode!==pinMode)return false;
+            return shapes[k].points.some(p=>Waffle.same(p,hot));
+          });
+          let body=hot,len=0;
+          if(!pin.hidden&&cands.length>=1){
+            const best=cands.find(k=>{
+              const o=Waffle.same(shapes[k].points[0],hot)?shapes[k].points[1]:shapes[k].points[0];
+              return Math.abs(o[0]-hot[0])<1e-6||Math.abs(o[1]-hot[1])<1e-6;
+            });
+            if(best!==undefined){
+              const s=shapes[best],o=Waffle.same(s.points[0],hot)?s.points[1]:s.points[0];
+              used.add(pinMode+":"+best);body=o;len=Math.hypot(hot[0]-o[0],hot[1]-o[1]);
+            }
+          }
+          const wb=world(body),wh=world(hot),d=[wh[0]-wb[0],wh[1]-wb[1]];
+          const rot=len?(Math.abs(d[0])>=Math.abs(d[1])?(d[0]>0?0:2):(d[1]<0?1:3)):0;
+          const flags=rot|(pin.hidden?4:0)|(pin.showName===false?0:8)|(pin.showDesignator===false?0:16);
+          pushRec([
+            ["RECORD",2],["OwnerIndex",ownerIdx],["OwnerPartId",gate],["OwnerPartDisplayMode",pinMode],
+            ["FormalType",1],["Electrical",R.pinElectricalCode(pin.electrical)],["PinConglomerate",flags],
+            ...R.dxp("PinLength",len),...at("Location",wb),
+            ["Name",pin.name||""],["Designator",pin.number||""],
+            ...(swapId&&swapId!=="0"?[["SwapIdPin",swapId]]:[]),
+            ...(swapPart?[["SwapIdPart",swapPart]]:[]),
+            ["UniqueID",uniqueID(item.id+"/pin/"+(pinSeq++))]
+          ]);
+        }
+      }
+
+      // Emit owned symbol graphics
+      let shSeq=0;
+      const emitShape=(s,mode)=>{
+        const ink=hexToBgr(s.schPaint?.ink,128),fillCol=hexToBgr(s.schPaint?.fill,11599871),lw=lineWidthCode(s.schPaint?.width);
+        const uid=["UniqueID",uniqueID(item.id+"/sh/"+(shSeq++))];
+        if(s.kind==="path"){
+          const C=globalThis.WaffleSchCurves,arc=Waffle.pathArc(s),bezier=!arc&&C?.bezier?.(s);
+          if(bezier){owned(ownerIdx,gate,mode,[["RECORD",5],["LineWidth",lw],["Color",ink],...pts(bezier.map(world)),uid]);return;}
+          const symArc=!arc&&C?.arc?.(s),el=!arc&&!symArc&&C?.ellipse?.(s);
+          if(arc||symArc||el){
+            let c,a,b,sweep;
+            if(arc){const t=Waffle.rad(arc.start);c=arc.c;a=[arc.r*Math.cos(t),-arc.r*Math.sin(t)];b=[-arc.r*Math.sin(t),-arc.r*Math.cos(t)];sweep=Waffle.arcSweep(arc);}
+            else if(symArc){const t=Waffle.rad(symArc.start);c=[symArc.x,symArc.y];a=[symArc.r*Math.cos(t),symArc.r*Math.sin(t)];b=[-symArc.r*Math.sin(t),symArc.r*Math.cos(t)];sweep=symArc.end-symArc.start;}
+            else({c,a,b,sweep}=el);
+            const vec=(c0,d0)=>{const p=world([c0[0]+d0[0],c0[1]+d0[1]]),q=world(c0);return [p[0]-q[0],p[1]-q[1]];};
+            [a,b]=[vec(c,a),vec(c,b)];c=world(c);
+            const scale=Math.max(Math.hypot(...a),Math.hypot(...b));
+            if(scale>0&&Math.abs(a[0]*a[1]+b[0]*b[1])<=scale*(scale*1e-5+4e-6)){
+              const rx=Math.hypot(a[0],b[0]),ry=Math.hypot(a[1],b[1]);
+              const ang=t=>{const r=Waffle.rad(t),x=a[0]*Math.cos(r)+b[0]*Math.sin(r),y=a[1]*Math.cos(r)+b[1]*Math.sin(r);return Math.atan2(-y/ry,x/rx)*180/Math.PI;};
+              const ccw=(a[0]*b[1]-a[1]*b[0])*sweep<0,full=Math.abs(sweep)>=360-1e-9;
+              const [from,to]=full?[0,360]:ccw?[deg(ang(0)),deg(ang(sweep))]:[deg(ang(sweep)),deg(ang(0))];
+              const round=Math.abs(rx-ry)<=1e-6*scale+2e-6;
+              if(full&&(s.closed||s.fill)){
+                owned(ownerIdx,gate,mode,[["RECORD",8],...at("Location",c),...R.dxp("Radius",rx),...R.dxp("SecondaryRadius",ry),["LineWidth",lw],["Color",ink],["AreaColor",fillCol],["IsSolid",R.T(!!s.fill)],uid]);
+              }else{
+                owned(ownerIdx,gate,mode,[["RECORD",round?12:11],...at("Location",c),...R.dxp("Radius",rx),...(round?[]:R.dxp("SecondaryRadius",ry)),["LineWidth",lw],["StartAngle",from],["EndAngle",to],["Color",ink],uid]);
+              }
+              return;
+            }
+          }
+          if(s.points?.length>=2){
+            let ps=s.points.map(world);
+            if((s.closed||s.fill)&&ps.length>=3){
+              if(Waffle.same(ps[0],ps.at(-1)))ps=ps.slice(0,-1);
+              owned(ownerIdx,gate,mode,[["RECORD",7],["LineWidth",lw],["Color",ink],["AreaColor",fillCol],["IsSolid",R.T(!!s.fill)],...pts(ps),uid]);
+            }else if(ps.length===2){
+              owned(ownerIdx,gate,mode,[["RECORD",13],["LineWidth",lw],["Color",ink],...at("Location",ps[0]),...at("Corner",ps[1]),uid]);
+            }else{
+              owned(ownerIdx,gate,mode,[["RECORD",6],["LineWidth",lw],["Color",ink],...pts(ps),uid]);
+            }
+          }
+        }else if(s.kind==="circle"){
+          owned(ownerIdx,gate,mode,[["RECORD",8],...at("Location",world([s.x,s.y])),...R.dxp("Radius",s.r),...R.dxp("SecondaryRadius",s.r),["LineWidth",lw],["Color",ink],["AreaColor",fillCol],["IsSolid",R.T(!!s.fill)],uid]);
+        }else if(s.kind==="text"&&s.text&&!s.schPaint?.pinNameFallback){
+          const tp=s.schPaint;
+          const j=justCode(tp,mirror),o=textOrient(tp,q*90);
+          owned(ownerIdx,gate,mode,[["RECORD",4],...at("Location",world([s.x,s.y])),["Color",hexToBgr(tp?.ink,8388608)],["FontID",fontIdFor(tp)],...(j?[["Justification",j]]:[]),...(o?[["Orientation",o]]:[]),["Text",s.text],uid]);
+        }
+      };
+      shapes.forEach((s,k)=>{
+        const shMode=modeOf(s);
+        const shModes=hasAlt&&shMode==null?allModes:[hasAlt&&shMode!=null?shMode:0];
+        for(const m of shModes)if(!used.has(m+":"+k))emitShape(s,m);
+      });
+
+      // Emit RECORD=34 Designator, RECORD=41 Comment & Parameters
+      const refPos=item.refAt?world(item.refAt):[item.x,item.y-5];
+      const refPaint=item.schPaint?.ref;
+      const refJ=justCode(refPaint),refO=textOrient(refPaint,q*90);
+      pushRec([
+        ["RECORD",34],["OwnerIndex",ownerIdx],["IndexInSheet",-1],["OwnerPartId",-1],
+        ...at("Location",refPos),["Color",hexToBgr(refPaint?.ink,8388608)],["FontID",fontIdFor(refPaint)],
+        ...(refJ?[["Justification",refJ]]:[]),...(refO?[["Orientation",refO]]:[]),
+        ["Text",item.ref||""],["Name","Designator"],["ReadOnlyState",1],
+        ...(item.showRef===false?[["IsHidden","T"]]:[]),
+        ["UniqueID",uniqueID(item.id+"/desig")]
+      ]);
+      const valPos=item.valueAt?world(item.valueAt):[item.x,item.y+5];
+      const valPaint=item.schPaint?.value;
+      const valJ=justCode(valPaint),valO=textOrient(valPaint,q*90);
+      pushRec([
+        ["RECORD",41],["OwnerIndex",ownerIdx],["IndexInSheet",-1],["OwnerPartId",-1],
+        ...at("Location",valPos),["Color",hexToBgr(valPaint?.ink,8388608)],["FontID",fontIdFor(valPaint)],
+        ...(valJ?[["Justification",valJ]]:[]),...(valO?[["Orientation",valO]]:[]),
+        ["Text",item.value||""],["Name","Comment"],
+        ...(item.showValue===false?[["IsHidden","T"]]:[]),
+        ["UniqueID",uniqueID(item.id+"/comment")]
+      ]);
+      const params={...(def.parameters||{}),...(item.parameters||{})};
+      let paramSeq=0;
+      for(const [k,v] of Object.entries(params)){
+        if(/^(comment|value|designator)$/i.test(k)||v==null||v==="")continue;
+        const pPaint=item.schPaint?.parameters?.[k];
+        const pAt=pPaint?.at?world(pPaint.at):[item.x,item.y];
+        const pJ=justCode(pPaint),pO=textOrient(pPaint,q*90);
+        pushRec([
+          ["RECORD",41],["OwnerIndex",ownerIdx],["IndexInSheet",-1],["OwnerPartId",-1],
+          ...at("Location",pAt),["Color",hexToBgr(pPaint?.ink,8388608)],["FontID",fontIdFor(pPaint)],
+          ...(pJ?[["Justification",pJ]]:[]),...(pO?[["Orientation",pO]]:[]),
+          ["IsHidden",item.paramShow?.[k]?"F":"T"],...(pPaint?.caption?[["ShowName","T"]]:[]),
+          ["Text",String(v)],["Name",linkName(k)],["UniqueID",uniqueID(item.id+"/param/"+(paramSeq++))]
+        ]);
+      }
+
+      // Emit RECORD=44/45/46/47/48 implementation (footprint / models)
+      const wantFp=String(item.footprintName||"").trim();
+      const resolvedFp=Waffle.resolveFootprint?Waffle.resolveFootprint(def,item):def.footprint;
+      const matchedFp=wantFp&&resolvedFp&&String(resolvedFp.name||"").trim().toLowerCase()===wantFp.toLowerCase()?resolvedFp:null;
+      const activeFpName=wantFp?(matchedFp?.name?.trim()||wantFp):String(def.footprintName||resolvedFp?.name||"").trim();
+      const fpEntries=[],fpSeen=new Set();
+      const addFp=(n,pinMap=null,desc=null)=>{
+        const s=String(n||"").trim();
+        if(!s||fpSeen.has(s.toLowerCase()))return;
+        fpSeen.add(s.toLowerCase());
+        fpEntries.push({name:s,pinMap,description:desc});
+      };
+      if(activeFpName){
+        const activeModel=(def.footprintModels||[]).find(fm=>String(fm?.name||"").trim().toLowerCase()===activeFpName.toLowerCase());
+        const activePinMap=(matchedFp?.pinMap)||(resolvedFp&&String(resolvedFp.name||"").trim().toLowerCase()===activeFpName.toLowerCase()?resolvedFp.pinMap:null)||activeModel?.pinMap||def.pinMap||null;
+        addFp(activeFpName,activePinMap,activeModel?.description||null);
+      }
+      if(def.footprint?.name)addFp(def.footprint.name,def.footprint.pinMap||def.pinMap||null);
+      if(def.footprintName)addFp(def.footprintName,def.pinMap||null);
+      for(const alt of def.footprints||[])if(alt?.name)addFp(alt.name,alt.pinMap||null);
+      for(const fm of def.footprintModels||[])if(fm?.name)addFp(fm.name,fm.pinMap||null,fm.description||null);
+      const extraModels=Array.isArray(def.models)?def.models.filter(m=>m&&typeof m==="object"):[];
+      const hasSim=extraModels.length>0||!!(def.spiceModel||def.ibisModel);
+      if(fpEntries.length||hasSim){
+        const listIdx=pushRec([["RECORD",44],["OwnerIndex",ownerIdx],["OwnerPartId",-1]]);
+        const writePinMaps=(implIdx,mapObj)=>{
+          const entries=mapObj&&typeof mapObj==="object"?Object.entries(mapObj).filter(([k,v])=>k&&Array.isArray(v)&&v.length):[];
+          if(!entries.length)return;
+          const mapListIdx=pushRec([["RECORD",46],["OwnerIndex",implIdx],["OwnerPartId",-1]]);
+          for(const [schPin,pads] of entries){
+            pushRec([["RECORD",47],["OwnerIndex",mapListIdx],["OwnerPartId",-1],["DESINTF",schPin],["DESIMPCOUNT",pads.length],...pads.map((pd,pi)=>["DESIMP"+pi,pd])]);
+          }
+        };
+        const writeModelParams=(implIdx,paramObj)=>{
+          const mParams=paramObj&&typeof paramObj==="object"?Object.entries(paramObj).filter(([k,v])=>k&&v!=null&&v!==""):[];
+          if(!mParams.length)return;
+          const plIdx=pushRec([["RECORD",48],["OwnerIndex",implIdx],["OwnerPartId",-1]]);
+          for(const [pk,pv] of mParams){
+            const encoded=R.encodeParamText?R.encodeParamText(pv):String(pv);
+            pushRec([["RECORD",41],["OwnerIndex",plIdx],["OwnerPartId",-1],["Name",pk],["Text",String(encoded)]]);
+          }
+        };
+        fpEntries.forEach((fpEntry,fi)=>{
+          const implIdx=pushRec([
+            ["RECORD",45],["OwnerIndex",listIdx],["OwnerPartId",-1],
+            ["Description",fpEntry.description||fpEntry.name],["ModelName",fpEntry.name],["ModelType","PCBLIB"],
+            ["DataFileCount",1],["ModelDataFileEntity0",fpEntry.name],["ModelDataFileKind0","PCBLib"],
+            ...(fi===0?[["IsCurrent","T"]]:[])
+          ]);
+          const pm=fpEntry.pinMap||(fi===0?def.pinMap:null);
+          if(pm)writePinMaps(implIdx,pm);
+        });
+        for(const m of extraModels){
+          const dfs=Array.isArray(m.dataFiles)?m.dataFiles:[];
+          const implIdx=pushRec([
+            ["RECORD",45],["OwnerIndex",listIdx],["OwnerPartId",-1],
+            ...(m.description?[["Description",m.description]]:[]),
+            ["ModelName",m.name||""],["ModelType",String(m.type||"SIM").toUpperCase()],
+            ...(dfs.length?[["DataFileCount",dfs.length],...dfs.flatMap((df,di)=>[["ModelDataFileEntity"+di,df.entity||""],["ModelDataFileKind"+di,df.kind||""]])]:[]),
+            ...(m.current?[["IsCurrent","T"]]:[])
+          ]);
+          writePinMaps(implIdx,m.pinMap);
+          writeModelParams(implIdx,m.parameters);
+        }
+        if(!extraModels.some(m=>/^sim$/i.test(m.type||""))&&def.spiceModel){
+          const spObj=typeof def.spiceModel==="object"?def.spiceModel:{name:String(def.spiceModel)};
+          const sp=spObj.name||spObj.subckt||"SPICE";
+          const spFiles=spObj.file?[["DataFileCount",1],["ModelDataFileEntity0",spObj.file],["ModelDataFileKind0",spObj.kind==="subckt"?"CKT":"MDL"]]:[];
+          const implIdx=pushRec([["RECORD",45],["OwnerIndex",listIdx],["OwnerPartId",-1],["ModelName",sp],["ModelType","SIM"],...spFiles,["IsCurrent","T"]]);
+          if(spObj.pinMap&&typeof spObj.pinMap==="object")writePinMaps(implIdx,Object.fromEntries(Object.entries(spObj.pinMap).map(([k,v])=>[k,Array.isArray(v)?v:[String(v)]])));
+          const spParams={};
+          for(const k of ["kind","subckt","file","modelText"])if(spObj[k])spParams[k]=spObj[k];
+          writeModelParams(implIdx,spParams);
+        }
+        if(!extraModels.some(m=>/^si$/i.test(m.type||""))&&def.ibisModel){
+          const ibObj=typeof def.ibisModel==="object"?def.ibisModel:{file:String(def.ibisModel)};
+          const ib=ibObj.model||ibObj.component||ibObj.file||"IBIS";
+          const ibFiles=ibObj.file?[["DataFileCount",1],["ModelDataFileEntity0",ibObj.file],["ModelDataFileKind0","IBIS"]]:[];
+          const implIdx=pushRec([["RECORD",45],["OwnerIndex",listIdx],["OwnerPartId",-1],["ModelName",ib],["ModelType","SI"],...ibFiles,["IsCurrent","T"]]);
+          if(ibObj.pinMap&&typeof ibObj.pinMap==="object")writePinMaps(implIdx,Object.fromEntries(Object.entries(ibObj.pinMap).map(([k,v])=>[k,Array.isArray(v)?v:[String(v)]])));
+          const ibParams={};
+          for(const k of ["file","component","model","text"])if(ibObj[k])ibParams[k]=ibObj[k];
+          writeModelParams(implIdx,ibParams);
+        }
+      }
+
+      if(appended.has(item.id))throw Error("Two new schematic objects share an identity.");
+      appended.set(item.id,{record:ownerIdx,role:"part"});
+      changes.push({record:ownerIdx,object:label,field:"Added part",before:"—",after:[item.x,item.y]});
+    }
+    if(header.raw("Weight")!==undefined)header.set("Weight",String(records.length));
   }
   const ignored=new Set(["id","def","link","schSource"]);
   function plan(streams,edits,context={}){
     const source=streams.get("fileheader");if(!source)throw Error("Missing SchDoc FileHeader stream.");
-    const {header,records}=split(source),children=new Map(),changes=[],renamed=new Map();
+    const {header,records:initialRecords}=split(source),children=new Map(),changes=[],renamedDesig=new Map();
+    let records=initialRecords;
     for(let i=0;i<records.length;i++){
       const owner=records[i].raw("OWNERINDEX");
       if(owner===undefined)continue;
@@ -206,24 +596,98 @@ globalThis.WaffleSchPatch = (() => {
       if(found.length>1)throw Error("Multiple source parameter records match this component. Edit them in Altium.");
       return found[0];
     }
-    function moveOwned(index,dx,dy){
-      if(records.some(r=>r.flags))throw Error("Component movement requires all pin and child records to use the supported text layout.");
+    function transformOwned(index,before,after){
+      if(records.some(r=>r.flags))throw Error("Component transformation requires all pin and child records to use the supported text layout.");
       const additional=streams.get("additional");
-      if(additional?.length && split(additional).records.length)throw Error("This sheet has additional object records. Component translation cannot account for their positions.");
+      if(additional?.length && split(additional).records.length)throw Error("This sheet has additional object records. Component transformation cannot account for their positions.");
+      const a0=R.mod(before.angle||0,360),a1=R.mod(after.angle||0,360);
+      const qAfter=Math.round(a1/90)%4;
+      if(Math.abs(a1-qAfter*90)>1e-6)throw Error((before.ref||"Component")+" · non-cardinal rotation ("+a1+"°) cannot be written to Altium SchDoc.");
+      const m0=!!before.mirror,m1=!!after.mirror,flip=m0!==m1;
+      const waffleTurn=flip?(a1+a0):(a1-a0);
+      const qCCW=((-Math.round(waffleTurn/90))%4+4)%4;
+      const deltaOrient=Math.round((a1-a0)/90);
+      const afterOrient=m1?qAfter:(4-qAfter)%4;
+      const ox=tickOf(before.x),oy=tickOf(-before.y),nx=tickOf(after.x),ny=tickOf(-after.y);
+      const dx=nx-ox,dy=ny-oy;
+      const pt=(x,y)=>{
+        if(!qCCW&&!flip)return [x+dx,y+dy];
+        let u=x-ox,v=y-oy;
+        if(flip)u=-u;
+        for(let k=0;k<qCCW;k++)[u,v]=[-v,u];
+        return [nx+u,ny+v];
+      };
       const pending=[index],visited=new Set();
       for(let cursor=0;cursor<pending.length;cursor++){
         const n=pending[cursor],r=records[n],type=Number(r.raw("RECORD"));
         if(visited.has(n))throw Error("Cyclic component ownership in source schematic.");visited.add(n);
         for(const child of children.get(n)||[])pending.push(child);
-        function shift(x,y){
-          if(r.raw(x)===undefined&&r.raw(y)===undefined&&r.raw(x+"_Frac")===undefined&&r.raw(y+"_Frac")===undefined)throw Error("A component child has no explicit coordinate pair for translation.");
-          if(dx)r.coordinate(x,r.ticks(x)+dx);if(dy)r.coordinate(y,r.ticks(y)+dy);
+        // Implementation model parameters (RECORD=41 owned by RECORD=48) carry no coordinates.
+        const rawOwner=r.raw("OWNERINDEX");
+        if(type===41&&rawOwner!==undefined&&Number(rawOwner)>=0&&records[Number(rawOwner)]?.raw("RECORD")==="48")continue;
+        function movePair(x,y){
+          if(r.raw(x)===undefined&&r.raw(y)===undefined&&r.raw(x+"_Frac")===undefined&&r.raw(y+"_Frac")===undefined)throw Error("A component child has no explicit coordinate pair for transformation.");
+          const [tx,ty]=pt(r.ticks(x),r.ticks(y));
+          r.coordinate(x,tx);r.coordinate(y,ty);
         }
-        if([1,2,4,8,11,12,17,25,29,34,41].includes(type))shift("Location.X","Location.Y");
-        else if([10,13,14].includes(type)){shift("Location.X","Location.Y");shift("Corner.X","Corner.Y");}
-        else if([6,7,27].includes(type)){
+        if(type===1){
+          movePair("Location.X","Location.Y");
+          if(qCCW||flip||deltaOrient){
+            if(afterOrient!==0||r.raw("Orientation")!==undefined)r.set("Orientation",String(afterOrient));
+            if(m1)r.set("IsMirrored","T");
+            else if(r.raw("IsMirrored")!==undefined)r.set("IsMirrored","F");
+          }
+        }else if(type===2){
+          movePair("Location.X","Location.Y");
+          if(qCCW||flip){
+            const flags=r.integer("PinConglomerate"),oldRot=flags&3;
+            const nextRot=((flip?(oldRot%2===0?(oldRot+2)%4:oldRot):oldRot)+qCCW)%4;
+            r.set("PinConglomerate",String((flags&~3)|nextRot));
+          }
+        }else if([4,17,25,34,41].includes(type)){
+          movePair("Location.X","Location.Y");
+          if(deltaOrient){
+            const oldO=r.integer("Orientation"),newO=((oldO-deltaOrient)%4+4)%4;
+            if(newO!==oldO)r.set("Orientation",String(newO));
+          }
+          if([4,17,25].includes(type)&&flip){
+            const oldJ=r.integer("Justification"),row=Math.floor(oldJ/3),col=oldJ%3;
+            const newJ=row*3+(2-col);
+            if(newJ!==oldJ)r.set("Justification",String(newJ));
+          }
+        }else if([8,11,12].includes(type)){
+          movePair("Location.X","Location.Y");
+          if((type===8||type===11)&&(qCCW&1)&&(r.raw("SecondaryRadius")!==undefined||r.raw("SecondaryRadius_Frac")!==undefined)){
+            const rx=r.ticks("Radius"),ry=r.ticks("SecondaryRadius");
+            r.coordinate("Radius",ry);r.coordinate("SecondaryRadius",rx);
+          }
+          if((type===11||type===12)&&(qCCW||flip)){
+            const start=Number(r.raw("StartAngle")||0),end=Number(r.raw("EndAngle")||360);
+            const rawSpan=((end-start)%360+360)%360;
+            if(rawSpan>1e-9&&Math.abs(rawSpan-360)>1e-9){
+              const norm=a=>{const v=Math.round(((a%360)+360)%360*1e6)/1e6;return v===360?0:v;};
+              const ns=flip?norm(180-end+90*qCCW):norm(start+90*qCCW);
+              const ne=flip?norm(180-start+90*qCCW):norm(end+90*qCCW);
+              r.set("StartAngle",String(ns));r.set("EndAngle",String(ne));
+            }
+          }
+        }else if(type===29){
+          movePair("Location.X","Location.Y");
+        }else if([10,14].includes(type)){
+          const [x1,y1]=pt(r.ticks("Location.X"),r.ticks("Location.Y"));
+          const [x2,y2]=pt(r.ticks("Corner.X"),r.ticks("Corner.Y"));
+          if(qCCW||flip){
+            r.coordinate("Location.X",Math.min(x1,x2));r.coordinate("Location.Y",Math.min(y1,y2));
+            r.coordinate("Corner.X",Math.max(x1,x2));r.coordinate("Corner.Y",Math.max(y1,y2));
+          }else{
+            r.coordinate("Location.X",x1);r.coordinate("Location.Y",y1);
+            r.coordinate("Corner.X",x2);r.coordinate("Corner.Y",y2);
+          }
+        }else if(type===13){
+          movePair("Location.X","Location.Y");movePair("Corner.X","Corner.Y");
+        }else if([5,6,7,27].includes(type)){
           const count=r.integer("LocationCount");if(count<1||count>r.fields.length)throw Error("Invalid component primitive vertex count.");
-          for(let k=1;k<=count;k++)shift("X"+k,"Y"+k);
+          for(let k=1;k<=count;k++)movePair("X"+k,"Y"+k);
         }else if(![44,45,46,47,48].includes(type))throw Error("Component owns unsupported schematic record "+type+". Its placement cannot be transferred.");
       }
     }
@@ -236,11 +700,11 @@ globalThis.WaffleSchPatch = (() => {
       const part=kind==="part"&&role==="part"&&type===1, wire=kind==="wire"&&role==="wire"&&type===27;
       const point=(role==="junction"&&type===29) || (role==="label"&&type===4) || (role==="netlabel"&&[17,25].includes(type));
       const port=role==="portLabel"&&type===18;
-      const allow=part?["ref","value","x","y"]:wire?["points"]:point?(kind==="junction"?["x","y"]:["x","y","text"]):port?["text"]:[];
+      const allow=part?["ref","value","x","y","angle","mirror"]:wire?["points"]:point?(kind==="junction"?["x","y"]:["x","y","text"]):port?["text"]:[];
       const bad=fields.find(k=>!allow.includes(k));
       const label=globalThis.WafflePCBPatch?.describeItem?.(before)||(before.ref||kind);
       if(bad)throw Error(label+" · "+bad+" cannot be transferred to this Altium schematic record. Undo this edit, or export as KiCad / Save as Waffle Project.");
-      if(part&&(fields.includes("x")||fields.includes("y")))moveOwned(index,tickOf(after.x)-tickOf(before.x),tickOf(-after.y)-tickOf(-before.y));
+      if(part&&(fields.includes("x")||fields.includes("y")||fields.includes("angle")||fields.includes("mirror")))transformOwned(index,before,after);
       for(const field of fields){
         let target=index;
         if(field==="ref"||field==="value"){
@@ -252,7 +716,7 @@ globalThis.WaffleSchPatch = (() => {
           if(target===undefined)throw Error("No writable source "+field+" record exists for "+before.ref+".");
           const old=records[target].text("Text");
           if(old.startsWith("=")||old!==before[field])throw Error(before.ref+" uses a computed or inherited "+field+". Its source expression must be edited in Altium.");
-          if(field==="ref")renamed.set(target,after.ref);
+          if(field==="ref")renamedDesig.set(target,after.ref);
           records[target].setText("Text",after[field]);
         }else if(field==="text")record.setText(port&&record.text("Name").trim()?"Name":"Text",after.text);
         else if(point&&(field==="x"||field==="y")){
@@ -270,22 +734,26 @@ globalThis.WaffleSchPatch = (() => {
         changes.push({record:target,object:globalThis.WafflePCBPatch?.describeItem?.(after)||label,field,before:before[field],after:after[field]});
       }
     }
-    if(renamed.size){
+    if(renamedDesig.size){
       const used=new Map();
       for(let n=0;n<records.length;n++){
         if(records[n].raw("RECORD")!=="34")continue;
-        const name=String(renamed.get(n)??records[n].text("Text")).trim().toUpperCase();
-        if(used.has(name)&&(renamed.has(n)||renamed.has(used.get(name))))throw Error("The edited schematic designator already exists: "+name);
+        const name=String(renamedDesig.get(n)??records[n].text("Text")).trim().toUpperCase();
+        if(used.has(name)&&(renamedDesig.has(n)||renamedDesig.has(used.get(name))))throw Error("The edited schematic designator already exists: "+name);
         used.set(name,n);
       }
     }
-    const originalLength=records.length,appended=appendWiring(streams,header,records,context,changes);
-    const frames=[header,...records],parts=frames.map(r=>r.output()),touched=appended.size?["FileHeader header"]:[];
+    const del=deleteParts(streams,header,records,children,context,changes);
+    records=del.records;
+    const preAppendLength=records.length,appended=new Map();
+    appendWiring(streams,header,records,context,changes,appended,del.oldToNew);
+    appendParts(streams,header,records,context,changes,appended);
+    const frames=[header,...records],parts=frames.map(r=>r.output()),touched=(appended.size||del.removedCount)?["FileHeader header"]:[];
     for(let i=0;i<records.length;i++){
       const record=records[i],bytes=parts[i+1];
-      if(i>=originalLength||record.dirty&&(bytes.length!==record.bytes.length||bytes.some((value,n)=>value!==record.bytes[n])))touched.push(i);
+      if(i>=preAppendLength||record.dirty&&(bytes.length!==record.bytes.length||bytes.some((value,n)=>value!==record.bytes[n])))touched.push(i);
     }
-    return {appended,records:touched,replacements:touched.length?new Map([["fileheader",join(frames,parts)]]):new Map(),changes};
+    return {appended,renamed:del.renamed,records:touched,replacements:touched.length?new Map([["fileheader",join(frames,parts)]]):new Map(),changes};
   }
   return {plan};
 })();

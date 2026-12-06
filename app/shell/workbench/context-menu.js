@@ -134,14 +134,19 @@ globalThis.WaffleContextMenu = (() => {
       ...EDIT, ...TAIL
     ],
     pour: [
-      ["Repour", "repour-selected", {kind:"pcb", label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour This Pour"), run:repourThis}],
+      ["Repour", "repour-selected", {kind:"pcb", when:ctx => !ctx.item?.cutout, label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour This Pour"), run:repourThis}],
       ["Repour All", "repour", {kind:"pcb"}],
       ["Edit Outline", "board-edit-vertices", {kind:"pcb", label:() => "Edit Outline", run:editOutline}],
-      ["Pour Properties…", "polygon-pour", {kind:"pcb", run:pourProperties}],
+      ["Pour Properties…", "polygon-pour", {kind:"pcb", when:ctx => !ctx.item?.cutout, run:pourProperties}],
+      SEP,
+      ["Slice Polygon Pour", "polygon-slice", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
+      ["Combine Selected Polygons", "polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canCombinePours, run:runPourOp}],
+      ["Subtract Polygons from Selected", "polygon-subtract", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canSubtractPours, run:runPourOp}],
       SEP,
       ["Polygon Pour Manager", "pour-manager", {kind:"pcb"}],
       ["Live Pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}],
-      ...NET, FILTER,
+      ...NET.map(([label, action, opts]) => [label, action, {...opts, when:ctx => !ctx.item?.cutout && (!opts?.when || opts.when(ctx))}]),
+      FILTER,
       ...EDIT, ...TAIL
     ],
     frame: [
@@ -183,7 +188,7 @@ globalThis.WaffleContextMenu = (() => {
         ["Port", "sch-port", {kind:"schematic"}], ["Junction", "junction", {kind:"schematic"}], ["Dynamic Connector", "dynamic-connector", {kind:"schematic"}],
         ["Text String…", "sch-text", {kind:"schematic"}],
         ["Track", "route", {kind:"pcb"}], ["Differential Pair", "route-diffpair", {kind:"pcb"}], ["Via", "via", {kind:"pcb"}],
-        ["Polygon Pour", "polygon-pour", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear Dimension", "pcb-dim-linear", {kind:"pcb"}]]),
+        ["Polygon Pour", "polygon-pour", {kind:"pcb"}], ["Polygon Pour Cutout", "pcb-pour-cutout", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear Dimension", "pcb-dim-linear", {kind:"pcb"}]]),
       sub("View", [
         WaffleKeymap.documentFitEntry(), ["Fit All Objects", "fit-objects"], SEP,
         ["Board Planning Mode", "view-planning", {kind:"pcb"}], ["2D Layout Mode", "view-2d", {kind:"pcb"}], ["3D Layout Mode", "view-3d", {kind:"pcb"}],
@@ -194,7 +199,7 @@ globalThis.WaffleContextMenu = (() => {
       SEP,
       ["Select All", "select-all"], ["Filter Panel", "query-panel", {check:checked, when:hasAction}], ["Navigator", "navigator-panel", {check:checked, when:hasAction}],
       ["Update PCB Document…", "eco", {kind:"schematic"}], ["Annotate Schematics…", "annotate", {kind:"schematic"}],
-      ["Run Design Rule Check", "drc", {kind:"pcb"}], ["Board Shape…", "board-dimensions", {kind:"pcb"}],
+      ["Run Design Rule Check", "drc", {kind:"pcb"}], ["Board Shape…", "board-dimensions", {kind:"pcb"}], ["Board Cutouts…", "board-cutouts", {kind:"pcb"}],
       ["Compare With…", "diff-compare-with"],
       ...TAIL
     ]
@@ -217,6 +222,28 @@ globalThis.WaffleContextMenu = (() => {
     const P = globalThis.WafflePolygonPour, h = ctx.host;
     if (!P?.open) {h.act("polygon-pour"); return;}
     P.open({doc:h.doc(), defs:h.defs(), unit:h.units(), edit:h.edit, info:h.info, layer:ctx.item.layer || h.activeLayer?.() || "Top", options:{project:h.project()}, polygon:ctx.item});
+  }
+  function selectedPours(ctx) {
+    const byId = new Map((ctx.doc?.items || []).map(i => [i.id, i]));
+    return (ctx.sel || []).map(id => byId.get(id)).filter(i => i?.kind === "polygon" && !i.cutout);
+  }
+  function canCombinePours(ctx) {
+    const list = selectedPours(ctx);
+    return list.length >= 2 && list.every(p => p.layer === list[0].layer);
+  }
+  function canSubtractPours(ctx) {
+    return selectedPours(ctx).length >= 1 || (ctx.item?.kind === "polygon" && !ctx.item?.cutout);
+  }
+  function runPourOp(ctx, action) {
+    const doc = ctx.doc, targetId = ctx.item?.id || null;
+    const go = () => {
+      if (ctx.host.doc() !== doc) return;
+      globalThis.WafflePCBDraw?.setContextTarget?.(targetId);
+      ctx.host.act(action);
+    };
+    const L = globalThis.WaffleLazy, mods = L?.forAction?.(action, ctx.kind);
+    if (mods && !L.has(mods)) L.need(mods).then(go, err => ctx.host.info(err.message));
+    else go();
   }
   // The signal the net under the pointer belongs to, and a name-matched pair it could declare (signals.js).
   function signalOf(ctx) {
@@ -334,7 +361,7 @@ globalThis.WaffleContextMenu = (() => {
     const R = globalThis.WaffleRules;
     if (ctx.type === "marker") {const v = ctx.marker; return t("ctx.head_drc", {rule:v.ruleName || R?.types?.[v.type]?.title || v.type});}
     if (ctx.type === "canvas") return tx(ctx.kind === "pcb" ? "Board" : "Sheet");
-    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:"Polygon Pour", region:"Region", room:"Room", wire:i?.kind === "netlabel" ? "Net Label" : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
+    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon Pour Cutout" : "Polygon Pour", region:"Region", room:"Room", wire:i?.kind === "netlabel" ? "Net Label" : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
     return tx(names[ctx.type] || "Object") + (ctx.type === "frame" ? " " + i.text : i?.ref ? " " + i.ref : i?.name ? " " + i.name : "") + (ctx.net ? " · " + ctx.net : "");
   }
 
@@ -347,7 +374,7 @@ globalThis.WaffleContextMenu = (() => {
       const [label, action, o = {}] = e;
       if (o.kind && o.kind !== ctx.kind) continue;
       if (o.when && ctx.item !== undefined && !o.when(ctx, action)) continue;
-      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, enabled:!o.enabled || ctx.item === undefined || o.enabled(ctx),
+      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, keepInactive:!!o.keepInactive, enabled:!o.enabled || ctx.item === undefined || o.enabled(ctx),
         checked:o.check && ctx.item !== undefined ? !!o.check(ctx, action) : null});
     }
     return trim(out);
@@ -464,9 +491,17 @@ globalThis.WaffleContextMenu = (() => {
       NC().shortcutBadge(b, e.action && K?.hintKey(e.action, kind));
       b.onclick = () => {
         close();
-        const run = () => {
-          if (ctx.project && ctx.host.project() !== ctx.project) return;
-          try {e.run ? e.run(ctx, e.action) : ctx.host.act(e.action);} catch (err) {ctx.host.info(err.message);}
+        const run = async () => {
+          try {
+            if (ctx.project) {
+              const open = ctx.host.projects ? ctx.host.projects().some(p => p.project === ctx.project) : ctx.host.project() === ctx.project;
+              if (!open) return;
+              if (ctx.host.project() !== ctx.project && !e.keepInactive) {
+                if (!ctx.projectId || !await ctx.host.activateProject?.(ctx.projectId) || ctx.host.project() !== ctx.project) return;
+              }
+            }
+            await (e.run ? e.run(ctx, e.action) : ctx.host.act(e.action));
+          } catch (err) { ctx.host.info(err.message); }
         };
         const L = globalThis.WaffleLazy, modules = ctx.project && !e.run && L?.forAction(e.action, kind);
         if (modules && !L.has(modules)) L.need(modules).then(run, err => ctx.host.info(err.message));
@@ -532,17 +567,25 @@ globalThis.WaffleContextMenu = (() => {
   }
   function explorer(host, target, x, y, opts = {}) {
     const project = opts.project ?? host.project();
-    if (!target.isConnected || host.project() !== project) return;
+    const projectId = opts.projectId ?? (host.project() === project ? host.activeProjectId?.() : host.projects?.().find(p => p.project === project)?.id);
+    const active = host.project() === project;
+    const isOpen = active || !!host.projects?.().some(p => p.project === project);
+    if (!target.isConnected || !isOpen) return;
     const id = target.dataset.doc || target.dataset.tab;
-    const doc = id && host.docById(id), H = globalThis.WaffleHost, starter = !!host.isStarter?.();
-    const grant = host.folderProject?.()?.grant;
-    const onDocument = action => () => { host.selectDocument(id); host.act(action); };
+    const entry = projectId ? host.projects?.().find(p => p.id === projectId) : null;
+    const doc = id && (active ? host.docById(id) : project.documents.find(d => d.id === id) || entry?.refs?.documents?.find(d => d.id === id));
+    const H = globalThis.WaffleHost, starter = active && (host.projects?.()?.length || 1) <= 1 && !!host.isStarter?.();
+    const grant = active ? host.folderProject?.()?.grant : host.projectEntryInfo?.(projectId)?.folderProject?.grant;
+    const onDocument = action => async () => {
+      await host.selectDocument(id);
+      if (host.project() === project && host.currentId() === id) host.act(action);
+    };
     const compare = fn => () => globalThis.WaffleLazy.need("WaffleDiffView").then(fn, e => host.info(e.message));
-    const reveal = revealable(host) ? [["Reveal in Finder", "reveal-project"]] : [];
+    const reveal = revealable(host, projectId) ? [["Reveal in Finder", "reveal-project"]] : [];
     const save = [["Save Project", "save"], ["Save Project As…", "save-as"]];
     // A document tab (the document strip or a split pane's strip, split-tabs.js): Altium's Close commands
     // first (doc-tabs.js, lazy), counted in the strip the tab is in.
-    const strip = doc && target.dataset.tab ? target.closest?.(".pane-tabs, #document-tabs") : null;
+    const strip = active && doc && target.dataset.tab ? target.closest?.(".pane-tabs, #document-tabs") : null;
     const tabs = strip ? [...strip.querySelectorAll("[data-tab]")].filter(n => !n.hidden).map(n => n.dataset.tab) : [], at = tabs.indexOf(id);
     const pane = strip?.classList.contains("pane-tabs") ? +strip.dataset.pane : null, kinds = tabs.map(x => host.docById(x)?.kind);
     const close = cmd => () => globalThis.WaffleLazy.need("WaffleDocTabs").then(T => T.run(host, cmd, {id, pane}), e => host.info(e.message));
@@ -558,82 +601,172 @@ globalThis.WaffleContextMenu = (() => {
       ["Close Saved Documents", "close-saved", {run:close("saved")}],
       SEP, ...detach(id, strip)] : [];
     const actions = doc ? [...closing,
-      ["Open Document", "select", {run:() => host.selectDocument(id)}],
+      ["Open Document", "select", active ? {run:() => host.selectDocument(id)} : {keepInactive:true, run:() => host.activateProject?.(projectId, {docId:id})}],
       ["Rename Document…", "rename-document", {run:onDocument("rename-document")}],
       SEP, ...save, ...reveal,
       SEP,
       ["Compare With…", "diff-compare", {run:compare(v => v.open({doc:id}))}],
-      ...(grant && grant === H?.folderGitGrant && H.gitHead
+      ...(grant && (H?.ownsFolderGrant ? H.ownsFolderGrant(grant) : grant === H?.folderGitGrant) && H?.gitHead
         ? [["Compare With HEAD", "diff-compare", {run:compare(v => v.quick({type:"head"}, {type:"working"}, id))}]] : []),
       ...(doc.kind === "pcb" ? [["Run Design Rule Check", "drc", {run:onDocument("drc")}]]
         : doc.kind === "schematic" ? [["Validate Project (ERC)", "compile", {run:onDocument("compile")}]] : [])
     ] : [
+      ...(!active ? [["Switch to Project", "activate-project", {keepInactive:true, run:() => host.activateProject?.(projectId)}], SEP] : []),
       ["Validate Project", "compile"],
       SEP,
       sub("Add New to Project", [["Schematic Sheet…", "add-schematic"], ["PCB Layout…", "add-pcb"], ["Drawing…", "add-drawing"]]),
       ["Add Existing to Project…", "add-existing"],
       SEP, ...save, ...reveal,
-      SEP, ...projectControl(starter),
+      SEP, ...projectControl(starter, active ? null : projectId),
       SEP,
       ["Compare Revisions…", "diff-compare"],
       SEP,
       ["Project Options…", "erc"]
     ];
-    const ctx = {host, project, doc:doc || host.doc(), item:null};
+    const ctx = {host, project, projectId, doc:doc || (active ? host.doc() : project.documents[0]), item:null};
     const menu = popup(ctx, resolve(actions, ctx), doc?.name || (starter ? "Untitled" : project.name), x, y,
       opts.returnFocus === undefined ? target : opts.returnFocus, false, false, !!opts.pointer, target);
     if (target.matches?.("[data-doc], [data-tab], summary")) {marked = target; target.setAttribute("data-context-target", "");}
     return menu;
   }
   // The File menu's project commands (same actions, so the same shortcuts and handlers).
-  function projectControl(starter) {
-    return [["New Project…", "new"], ["Open Project…", "open"], SEP, ["Close Project", "close-project", {enabled:() => !starter}]];
+  function projectControl(starter, inactiveId = null) {
+    return [
+      ["New Project…", "new", {keepInactive:true}],
+      ["Open Project…", "open", {keepInactive:true}],
+      SEP,
+      inactiveId
+        ? ["Close Project", "close-project", {keepInactive:true, enabled:() => !starter, run:ctx => closeProject(ctx.host, inactiveId)}]
+        : ["Close Project", "close-project", {enabled:() => !starter}]
+    ];
   }
-  function projectActions(host, trigger, project) {
-    if (host.project() !== project || !trigger.isConnected || !trigger.getClientRects().length) return;
+  function projectActions(host, trigger, project, projectId = null) {
+    const active = host.project() === project;
+    const isOpen = active || !!host.projects?.().some(p => p.project === project);
+    if (!isOpen || !trigger.isConnected || !trigger.getClientRects().length) return;
     if (root && back === trigger) {close(); return;}
-    const ctx = {host, project, doc:host.doc(), item:null};
+    const pid = projectId ?? (active ? host.activeProjectId?.() : host.projects?.().find(p => p.project === project)?.id);
+    const starter = active && (host.projects?.()?.length || 1) <= 1 && !!host.isStarter?.();
+    const ctx = {host, project, projectId:pid, doc:active ? host.doc() : project.documents[0], item:null};
     const add = trigger.dataset.projectMenu === "add";
     const actions = add ? [
       ["Add New Schematic…", "add-schematic"], ["Add New PCB…", "add-pcb"], ["Add New Drawing…", "add-drawing"],
       SEP, ["Add Existing to Project…", "add-existing"],
-      SEP, ...projectControl(!!host.isStarter?.()),
+      SEP, ...projectControl(starter, active ? null : pid),
     ] : [
+      ...(!active ? [["Switch to Project", "activate-project", {keepInactive:true, run:() => host.activateProject?.(pid)}], SEP] : []),
       ["Validate Project", "compile"], ["Project Options…", "erc"],
-      ...(importable(host) ? [["Import Report", "import-report"]] : []),
-      ...(revealable(host) ? [["Reveal in Finder", "reveal-project"]] : []),
+      ...(importable(host, project, pid) ? [["Import Report", "import-report"]] : []),
+      ...(revealable(host, pid) ? [["Reveal in Finder", "reveal-project"]] : []),
     ];
     const list = resolve(actions, ctx);
     if (!add) {
       const label = globalThis.WaffleProjectTree?.connectionLabel(project) ?? t("project.connection_scope", {value:"Global"});
-      list.unshift({label, action:"project-connection-scope", enabled:true, run:() => globalThis.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"])
-        .then(() => host.project() === project && globalThis.WaffleProjectConnections.open(host)).catch(error => host.info(error.message))}, SEP);
+      const item = {label, action:"project-connection-scope", enabled:true, run:() => globalThis.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"])
+        .then(() => host.project() === project && globalThis.WaffleProjectConnections.open(host)).catch(error => host.info(error.message))};
+      const at = !active ? 2 : 0;
+      list.splice(at, 0, item, SEP);
     }
     const box = trigger.getBoundingClientRect();
     popup(ctx, list, trigger.getAttribute("aria-label"), box.left, box.bottom, trigger, true);
     hang(trigger);
   }
   // An imported design keeps its import report here and in Reports, not in Properties.
-  function importable(host) {
-    const R = globalThis.WaffleImportReports, project = host.project?.();
+  function importable(host, target = null, projectId = null) {
+    const R = globalThis.WaffleImportReports, project = target || host.project?.();
+    if (target && target !== host.project?.()) {
+      const info = host.projectEntryInfo?.(projectId ?? target);
+      if (R?.availableForSession) return R.availableForSession(info?.fileSession, project, info?.folderProject);
+      return !!(project?.importNotes?.length || project?.documents?.some(d => d.sourceName || d.sourceRules?.length || d.notes?.length) || info?.folderProject?.hasImportIndexes?.());
+    }
     return R ? R.available() : !!(project?.importNotes?.length || project?.documents?.some(d => d.sourceName || d.sourceRules?.length || d.notes?.length));
   }
-  function revealable(host) {
-    const H = globalThis.WaffleHost, grant = host.folderProject?.()?.grant;
-    return !!(H?.canRevealProject && H.revealProject && grant && grant === H.folderGitGrant);
+  function revealable(host, projectId = null) {
+    const H = globalThis.WaffleHost;
+    const grant = projectId && projectId !== host.activeProjectId?.()
+      ? host.projectEntryInfo?.(projectId)?.folderProject?.grant : host.folderProject?.()?.grant;
+    const owns = H?.ownsFolderGrant ? H.ownsFolderGrant(grant) : grant === H?.folderGitGrant;
+    return !!(H?.canRevealProject && H.revealProject && grant && owns);
   }
 
   // ------------------------------------------------------------------ project actions
   // Close Project: one leave-project transaction (shell/project-io-staging/leave-project.js, reason "close"). Editor tabs, notes and
-  // notebook editors ask first, then a foreign import's review, then this dialog (Save, Don’t Save, Cancel); the
-  // window then returns to the empty starter and Home. Answers only record: a Discard deletes the import's recovery
-  // copy at the commit, so a later Cancel keeps it. The closed project is no longer reopened at the next launch.
-  async function closeProject(host) {
-    if (host.isStarter?.()) return true;
+  // notebook editors ask first, then a foreign import's review, then this dialog (Save, Don’t Save, Cancel); when
+  // other projects are open in the window, closing switches to an adjacent open project; closing the last project
+  // returns to the empty starter and Home. Answers only record: a Discard deletes the import's recovery copy at
+  // the commit, so a later Cancel keeps it. The closed project is no longer reopened at the next launch.
+  async function closeProject(host, targetId = null) {
+    const list = host.projects?.() || [];
+    if (list.length <= 1 && host.isStarter?.()) return true;
+    const entry = targetId != null ? host.projectEntryInfo?.(targetId) : host.projectEntryInfo?.();
+    if (targetId != null && !entry) return false;
+    let returnToId = null;
+    if (entry && !entry.active) {
+      if (!entry.dirty && !entry.imported) {
+        lastCtx = null;
+        if (!host.closeProjectEntry?.(entry.id)) return false;
+        host.info?.("Closed " + entry.name);
+        return true;
+      }
+      if (!entry.imported) {
+        const S = globalThis.WaffleShell, p = document.createElement("p");
+        p.textContent = "Your changes to “" + entry.name + "” are lost if you close it without saving.";
+        const choice = S?.dialog ? await S.dialog({title:"Save changes to “" + entry.name + "” before closing?", body:[p], className:"close-project-dialog",
+          actions:[{label:"Cancel"}, {label:"Don’t Save"}, {label:"Save", primary:true}]}).done : (globalThis.confirm?.("Close " + entry.name + " without saving?") ? "Don’t Save" : null);
+        if (!choice || choice === "Cancel") return false;
+        if (choice === "Don’t Save") {
+          lastCtx = null;
+          if (!host.closeProjectEntry?.(entry.id)) return false;
+          host.info?.("Closed " + entry.name);
+          return true;
+        }
+        returnToId = host.activeProjectId?.();
+        if (!await host.activateProject?.(entry.id) || host.activeProjectId?.() !== entry.id) return false;
+        const save = await host.saveProject?.();
+        if (!host.projectEntryInfo?.(entry.id)) return true;
+        if (save === false || host.activeProjectId?.() !== entry.id || host.isDirty()) {
+          if (returnToId && host.projects?.().some(p => p.id === returnToId)) await host.activateProject?.(returnToId);
+          return false;
+        }
+        lastCtx = null;
+        if ((host.projects?.()?.length || 1) > 1) {
+          if (!host.closeProjectEntry?.(entry.id)) return false;
+          host.info?.("Closed " + entry.name);
+          if (returnToId && host.activeProjectId?.() !== returnToId && host.projects?.().some(p => p.id === returnToId))
+            await host.activateProject?.(returnToId);
+          return true;
+        }
+        const empty = globalThis.Waffle.project("Untitled", globalThis.WaffleParts?.catalogue || []);
+        if (!await host.replaceProject(empty, {copy:true, starter:true, force:true, closeProject:true})) return false;
+        globalThis.WaffleAutosave?.closed?.();
+        host.info?.("Closed " + entry.name);
+        host.act("start-page");
+        return true;
+      }
+      returnToId = host.activeProjectId?.();
+      if (!await host.activateProject?.(entry.id) || host.activeProjectId?.() !== entry.id) return false;
+    }
     const name = host.project().name || "Untitled";
     const t = globalThis.WaffleLeaveProject.begin(host, {reason:"close", prompt});
     try {
-      if (!await t.ask()) return false;
+      if (!await t.ask()) {
+        if (returnToId && host.projects?.().some(p => p.id === returnToId)) await host.activateProject?.(returnToId);
+        return false;
+      }
+      if ((host.projects?.()?.length || 1) > 1) {
+        if (!await t.ready() || !t.current()) {
+          if (returnToId && host.projects?.().some(p => p.id === returnToId)) await host.activateProject?.(returnToId);
+          return false;
+        }
+        lastCtx = null;
+        if (!host.closeProjectEntry?.(host.activeProjectId?.())) return false;
+        t.commit();
+        host.info?.("Closed " + name);
+        if (returnToId && host.activeProjectId?.() !== returnToId && host.projects?.().some(p => p.id === returnToId))
+          await host.activateProject?.(returnToId);
+        return true;
+      }
+      lastCtx = null;
       const empty = globalThis.Waffle.project("Untitled", globalThis.WaffleParts?.catalogue || []);
       if (!t.current() || !await host.replaceProject(empty, {copy:true, starter:true, leave:t, current:t.current, closeProject:true})) return false;
       globalThis.WaffleAutosave?.closed?.();
@@ -884,6 +1017,7 @@ globalThis.WaffleContextMenu = (() => {
     host.registerAction("add-existing", () => addExisting(host));
     host.registerAction("reveal-project", () => revealProject(host));
     host.on?.("document", () => {lastCtx = null;});
+    host.on?.("replace", () => {lastCtx = null;});
     host.on?.("selection", () => {if (lastCtx && !root) lastCtx = null;});
   }
   // The browser's editing menu also contains page navigation or inspection commands.

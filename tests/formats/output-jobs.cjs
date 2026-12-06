@@ -300,10 +300,31 @@ globalThis.__testDone = (async () => {
   assert.ok(ms < 5000, "dense job took " + ms + " ms");
   // The real PDF path: print.js through the editor's renderer, synchronous and headless.
   for (const m of ["sch-appearance", "canvas", "path-record", "pdf", "print"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const pdfFields = new Map(J.KINDS.pdf.fields.map(f => [f[0], f]));
+  for (const [key, label] of [["viewerLayers", "Viewer layers"], ["properties", "Part property notes"], ["searchable", "Searchable text"]]) {
+    const f = pdfFields.get(key);
+    assert.ok(f, "KINDS.pdf.fields includes " + key);
+    assert.equal(f[1], label);
+    assert.equal(f[2], "bool");
+    assert.equal(f[3], true);
+  }
   const pdf = J.run(project(), {name: "P", folder: "", outputs: [{kind: "pdf", options: {paper: "A3", name: "{project}-{rev}"}}]}, {date});
   assert.equal(pdf.report.outputs[0].status === "ok" || pdf.report.outputs[0].status === "warning", true, JSON.stringify(pdf.report.outputs[0]));
   assert.equal(pdf.files[0].name, "PDF/Sensor interface-1.pdf");
   assert.equal(text(pdf.files[0].data.subarray(0, 8)), "%PDF-1.4");
+  const rawPdf = d => new TextDecoder("latin1").decode(d);
+  const smartOn = J.run(project(), {name: "SmartOn", folder: "", outputs: [{kind: "pdf", options: {compress: false, attachments: false}}]}, {date});
+  assert.equal(smartOn.report.outputs[0].status, "ok");
+  const smartOnText = rawPdf(smartOn.files[0].data);
+  assert.ok(smartOnText.includes("/OCProperties"), "default pdf output job emits viewer layers");
+  assert.ok(smartOnText.includes("/Subtype /Text"), "default pdf output job emits part property notes");
+  assert.match(smartOnText, /3 Tr/, "default pdf output job emits searchable text");
+  const smartOff = J.run(project(), {name: "SmartOff", folder: "", outputs: [{kind: "pdf", options: {compress: false, attachments: false, viewerLayers: false, properties: false, searchable: false}}]}, {date});
+  assert.equal(smartOff.report.outputs[0].status, "ok");
+  const smartOffText = rawPdf(smartOff.files[0].data);
+  assert.ok(!smartOffText.includes("/OCProperties"), "viewerLayers: false suppresses /OCProperties in pdf output job");
+  assert.ok(!smartOffText.includes("/Subtype /Text"), "properties: false suppresses /Subtype /Text in pdf output job");
+  assert.ok(!/3 Tr/.test(smartOffText), "searchable: false suppresses 3 Tr in pdf output job");
   const pagesProject = project(), sheet = pagesProject.documents.find(d=>d.kind==="schematic");
   sheet.sheet={infinite:true};
   sheet.items=["First","Second"].map((text,k)=>({id:"frame"+k,kind:"textframe",role:"frame",text,x:-350+450*k,y:0,w:100,h:70}));

@@ -91,9 +91,10 @@
         if (data.operation === "translate-import") value = WaffleTranslators.import(files, {...data.options, progress});
         else { modules(["import-formats"]); value = WaffleImportFormats.readSet(files, {progress}); }
       } else if (data.operation === "translate-export") {
-        const isAltiumLib = data.translator === "altium" && ["schlib", "pcblib", "libraries"].includes(data.options?.scope);
-        if (data.options?.pageMode === "frames" && ["kicad","altium"].includes(data.translator) && !isAltiumLib) modules(["frame-conversion"]);
-        if (data.translator === "kicad" || (data.translator === "altium" && !isAltiumLib)) {
+        const isLibExport = (data.translator === "altium" && ["schlib", "pcblib", "libraries"].includes(data.options?.scope)) ||
+          (data.translator === "kicad" && ["kicad-sym", "kicad-mod", "symlib", "modlib", "libraries"].includes(data.options?.scope));
+        if (data.options?.pageMode === "frames" && ["kicad","altium"].includes(data.translator) && !isLibExport) modules(["frame-conversion"]);
+        if (["kicad", "altium"].includes(data.translator) && !isLibExport) {
           modules(["notebook-output"]);
           modules(globalThis.WaffleNotebookOutput.foreign(data.model, data.options));
         }

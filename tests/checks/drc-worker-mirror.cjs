@@ -139,9 +139,18 @@ async function client() {
     reply(workers[1]); await p;
     keep = false;
     assert.ok(fire(30000)); assert.equal(workers[1].terminated, 1, "an idle worker nobody keeps is retired");
-    // A worker that cannot start is reported as unavailable, for the editor-thread path.
-    const none = WaffleLivePourClient.create(() => null);
-    await assert.rejects(none.check(doc, new Map(), project, {}, () => true, {operation:"online"}), e => e.unavailable === true);
+    // A worker that cannot start is reported as unavailable, and the same client's next check starts one.
+    let blocked = true;
+    const before = workers.length, later = WaffleLivePourClient.create(() => blocked ? null : factory());
+    const retry = () => later.check(doc, new Map(), project, {}, () => true, {operation:"online"});
+    await assert.rejects(retry(), e => e.unavailable === true);
+    await assert.rejects(retry(), e => e.unavailable === true);
+    assert.equal(workers.length, before);
+    blocked = false;
+    p = retry(); await flush();
+    assert.equal(workers.length, before + 1, "the next check starts the worker");
+    assert.ok(workers.at(-1).posted.some(m => m.type === "reset"), "a worker started on retry receives the whole board");
+    reply(workers.at(-1)); await p;
     // Enclosure cache key is only committed after {type:"drc"} is actually posted to the worker:
     // if still() turns false before post(), the next request must still send full tris (not cached:true).
     const journal = {
@@ -176,7 +185,7 @@ async function client() {
     assert.equal(drcCached.enclosure?.cached, true, "subsequent request reuses cached enclosure after successful post");
     reply(wEnc); await pCached;
     cEnc.close();
-    console.log("client: superseded and cancelled checks keep the worker, kept worker survives idle, hung worker times out, unavailable worker reported, enclosure encKey commits only on post");
+    console.log("client: superseded and cancelled checks keep the worker, kept worker survives idle, hung worker times out, unavailable worker reported and retried, enclosure encKey commits only on post");
   } finally {G.setTimeout = realSet; G.clearTimeout = realClear;}
 }
 
@@ -186,6 +195,8 @@ function differential() {
   const runs = [
     [{UNDODEL:"1", STRICT:"1"}, "1"], [{SCH:"1", STRICT:"1"}, "1"], [{SCH:"1", STRICT:"1", SCOPED:"1"}, "2"],
     [{EXTRA:"1", ORDER:"1"}, "1", "40"], [{EXTRA:"1", SCOPED:"1"}, "101", "30"],
+    // As the editor: partial replies filled from held findings, and a Manual DRC after every third step.
+    [{MANUAL:"1", EXTRA:"1", ORDER:"1"}, "3", "40"], [{MANUAL:"1", UNDODEL:"1", STRICT:"1"}, "1"], [{MANUAL:"1", BOARD:"bench", EXTRA:"1", ORDER:"1"}, "7", "30"],
   ];
   for (const [env, seed, steps = "30"] of runs) {
     const label = JSON.stringify(env) + " seed " + seed;

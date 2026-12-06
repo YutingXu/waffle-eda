@@ -168,5 +168,134 @@ const placed = project.documents[1].items[3];
 assert.equal(X.pinNet(project.documents[1], preview, placed, "preview"), "REPLACEMENT");
 preview.get("gate").symbol.pins[0].x = 20;
 assert.equal(X.pinNet(project.documents[1], preview, placed, "preview"), "", "a preview library is outside the editor journal");
+
+// Ports, power ports and off-sheet connectors resolve to their net across netOf, targetAt, resolve, mirror and highlightHit.
+{
+  const S = WaffleSchObjects;
+  const sch = {id:"sch-net", kind:"schematic", name:"NetSources", items:[
+    S.make("port", [0, 0], {text:"PORT_SIG", io:"input"}),
+    S.make("power", [10, 0], {text:"VCC_3V3", style:"bar"}),
+    S.make("offsheet", [20, 0], {text:"OFF_CLK", io:"output"}),
+    S.make("port", [30, 0], {text:"D[0..7]", io:"bidirectional"}),
+    {id:"p-empty", kind:"power", x:40, y:0, text:""},
+  ]};
+  sch.items[0].id = "p-port";
+  sch.items[1].id = "p-power";
+  sch.items[2].id = "p-off";
+  sch.items[3].id = "p-bus";
+  const pcb = {id:"pcb-net", kind:"pcb", name:"BoardNet", items:[
+    {id:"t-port", kind:"track", net:"PORT_SIG", layer:"Top", width:.2, points:[[0,0],[5,0]]},
+    {id:"v-power", kind:"via", net:"VCC_3V3", x:2, y:2, diameter:.6, drill:.3, layer:"Multi"},
+    {id:"p-off-pad", kind:"pad", net:"OFF_CLK", x:4, y:4, w:1, h:1, layer:"Top"},
+  ]};
+  const netProj = {documents:[sch, pcb], library:[]};
+  const ndefs = new Map();
+  for (const [id, expected] of [["p-port", "PORT_SIG"], ["p-power", "VCC_3V3"], ["p-off", "OFF_CLK"]]) {
+    const item = sch.items.find(i => i.id === id);
+    assert.equal(X.netOf(sch, ndefs, item), expected);
+    assert.deepEqual(X.targetAt(sch, ndefs, item, null), {kind:"net", net:expected, docId:sch.id});
+    assert.deepEqual(X.targetForSelection(sch, ndefs, [id]), {kind:"net", net:expected, docId:sch.id});
+    const res = X.resolve(netProj, ndefs, sch.id, X.targetAt(sch, ndefs, item, null));
+    assert.equal(res.docId, pcb.id);
+    assert.equal(res.net, expected);
+    assert.equal(res.ids.length, 1);
+  }
+  assert.deepEqual(X.mirror(netProj, ndefs, sch.id, ["p-port", "p-power", "p-off"], pcb.id).sort(),
+    ["p-off-pad", "t-port", "v-power"]);
+  assert.equal(X.netOf(sch, ndefs, sch.items[3]), "", "bus port is not treated as a scalar net");
+  assert.equal(X.netOf(sch, ndefs, sch.items[4]), "", "unnamed power port has no net");
+  let litNet = "", infoMsg = "";
+  const prevHost = {
+    project:() => netProj, doc:() => sch, defs:() => ndefs, drag:() => null, revision:() => 0, highlight:() => litNet,
+    setHighlight:n => {litNet = n;}, clearHighlight:() => {const had = !!litNet; litNet = ""; return had;},
+    info:m => {infoMsg = m;}, on() {}, registerAction() {}, addRenderer() {}
+  };
+  X.attach(prevHost);
+  assert.equal(X.highlightHit({doc:sch, item:sch.items[1]}), true);
+  assert.equal(litNet, "VCC_3V3");
+  assert.match(infoMsg, /VCC_3V3/);
+  X.attach(host);
+}
+
+// Multi-channel part cross-probe and cross-select without hierarchy/multichannel loaded, plus underscore/number edge cases.
+{
+  const symDef = {id:"res", name:"R", symbol:{pins:[{number:"1", x:-2, y:0}, {number:"2", x:2, y:0}], shapes:[]},
+    footprint:{pads:[{number:"1", x:-1, y:0, w:1, h:1}, {number:"2", x:1, y:0, w:1, h:1}], shapes:[]}};
+  const sch = {id:"mc-sch", kind:"schematic", name:"Channel", items:[
+    {id:"sr1", kind:"part", def:"res", ref:"R1", link:"link-r1", x:0, y:0},
+    {id:"sr2", kind:"part", def:"res", ref:"R2", x:10, y:0},
+    {id:"supwr", kind:"part", def:"res", ref:"U_PWR1", x:20, y:0},
+    {id:"sr1u", kind:"part", def:"res", ref:"R_1", x:30, y:0},
+    {id:"sr12", kind:"part", def:"res", ref:"R1_2", x:40, y:0},
+    {id:"such1", kind:"part", def:"res", ref:"U_CH1", x:50, y:0},
+    {id:"w1", kind:"wire", points:[[-2,0],[-6,0]]},
+    {id:"nl1", kind:"netlabel", text:"VIN", x:-6, y:0},
+  ]};
+  const pcb = {id:"mc-pcb", kind:"pcb", name:"Board", items:[
+    {id:"pr1-c1", kind:"part", def:"res", ref:"R1_CH1", link:"link-r1@inst1", x:0, y:0, pinNets:{"1":"VIN_CH1"}},
+    {id:"pr1-c2", kind:"part", def:"res", ref:"R1_CH2", link:"link-r1@inst2", x:10, y:0, pinNets:{"1":"VIN_CH2"}},
+    {id:"pr2-c1", kind:"part", def:"res", ref:"R2_CH1", x:20, y:0},
+    {id:"pr2-c2", kind:"part", def:"res", ref:"R2_CH2", x:30, y:0},
+    {id:"pupwr-c1", kind:"part", def:"res", ref:"U_PWR1_CH1", x:40, y:0},
+    {id:"pupwr2", kind:"part", def:"res", ref:"U_PWR2", x:50, y:0},
+    {id:"pr2u", kind:"part", def:"res", ref:"R_2", x:60, y:0},
+    {id:"pr1base", kind:"part", def:"res", ref:"R1_ONLY", x:70, y:0},
+    {id:"psuch2", kind:"part", def:"res", ref:"U_CH2", x:80, y:0},
+  ]};
+  const mcProj = {documents:[sch, pcb], library:[symDef]};
+  const mdefs = mapDefs(mcProj.library);
+
+  // Linked channel parts: both directions + cross-select mirror.
+  assert.deepEqual(X.resolve(mcProj, mdefs, sch.id, X.targetAt(sch, mdefs, sch.items[0], null)).ids, ["pr1-c1"]);
+  assert.deepEqual(X.resolve(mcProj, mdefs, pcb.id, X.targetAt(pcb, mdefs, pcb.items[1], null)).ids, ["sr1"]);
+  assert.deepEqual(X.mirror(mcProj, mdefs, sch.id, ["sr1"], pcb.id).sort(), ["pr1-c1", "pr1-c2"]);
+  assert.deepEqual(X.mirror(mcProj, mdefs, pcb.id, ["pr1-c2"], sch.id), ["sr1"]);
+  // Pin cross-probe from PCB channel part back to schematic.
+  const pinHit = X.resolve(mcProj, mdefs, pcb.id, X.targetAt(pcb, mdefs, pcb.items[1], [9, 0]));
+  assert.deepEqual(pinHit.ids, ["sr1"]);
+  assert.equal(pinHit.label, "R1-1");
+  assert.equal(pinHit.net, "VIN");
+
+  // Unlinked channel parts: both directions + cross-select mirror.
+  assert.deepEqual(X.resolve(mcProj, mdefs, sch.id, X.targetAt(sch, mdefs, sch.items[1], null)).ids, ["pr2-c1"]);
+  assert.deepEqual(X.resolve(mcProj, mdefs, pcb.id, X.targetAt(pcb, mdefs, pcb.items[3], null)).ids, ["sr2"]);
+  assert.deepEqual(X.mirror(mcProj, mdefs, sch.id, ["sr2"], pcb.id).sort(), ["pr2-c1", "pr2-c2"]);
+  assert.deepEqual(X.mirror(mcProj, mdefs, pcb.id, ["pr2-c2"], sch.id), ["sr2"]);
+
+  // Regular parts with underscores/numbers in ref: U_PWR1 matches U_PWR1_CH1, NOT U_PWR2; R_1 does NOT match R_2; U_CH1 does NOT match U_CH2.
+  assert.deepEqual(X.resolve(mcProj, mdefs, sch.id, X.targetAt(sch, mdefs, sch.items[2], null)).ids, ["pupwr-c1"]);
+  assert.deepEqual(X.resolve(mcProj, mdefs, pcb.id, X.targetAt(pcb, mdefs, pcb.items[4], null)).ids, ["supwr"]);
+  assert.equal(X.resolve(mcProj, mdefs, sch.id, X.targetAt(sch, mdefs, sch.items[3], null)), null);
+  assert.equal(X.resolve(mcProj, mdefs, sch.id, X.targetAt(sch, mdefs, sch.items[4], null)), null);
+  assert.equal(X.resolve(mcProj, mdefs, sch.id, X.targetAt(sch, mdefs, sch.items[5], null)), null);
+  assert.deepEqual(X.mirror(mcProj, mdefs, sch.id, ["sr1u", "sr12", "such1"], pcb.id), []);
+
+  // Room-named channel suffix (e.g. AMP_L) works when channel room is present, while plain rooms without channel do not strip.
+  pcb.rooms = [{id:"rm1", name:"AMP_L", channel:"c1", points:[[0,0],[1,0],[1,1]]}, {id:"rm2", name:"ONLY", sheet:"other", points:[[0,0],[1,0],[1,1]]}];
+  pcb.items.push({id:"pr-amp", kind:"part", def:"res", ref:"R2_AMP_L", x:90, y:0});
+  assert.deepEqual(X.resolve(mcProj, mdefs, pcb.id, X.targetAt(pcb, mdefs, pcb.items.at(-1), null)).ids, ["sr2"]);
+  assert.equal(X.resolve(mcProj, mdefs, pcb.id, X.targetAt(pcb, mdefs, pcb.items[7], null)), null, "plain non-channel room name is not treated as a channel suffix");
+
+  // Mismatched non-empty links still fall back to ref matching; exact @instanceId match in mirror stops after byExactLink.
+  sch.items.push({id:"sr-conf", kind:"part", def:"res", ref:"R99", link:"link-a", x:60, y:0});
+  pcb.items.push({id:"pr-conf", kind:"part", def:"res", ref:"R99", link:"link-b", x:100, y:0});
+  assert.deepEqual(X.resolve(mcProj, mdefs, sch.id, X.targetAt(sch, mdefs, sch.items.at(-1), null)).ids, ["pr-conf"]);
+  assert.deepEqual(X.resolve(mcProj, mdefs, pcb.id, X.targetAt(pcb, mdefs, pcb.items.at(-1), null)).ids, ["sr-conf"]);
+  assert.deepEqual(X.mirror(mcProj, mdefs, pcb.id, ["pr1-c2"], pcb.id), []); // same doc is no-op
+  const otherBoard = {id:"mc-pcb-2", kind:"pcb", name:"Board2", items:[
+    {id:"p2-c1", kind:"part", def:"res", ref:"R1_CH1", link:"link-r1@inst1", x:0, y:0},
+    {id:"p2-c2", kind:"part", def:"res", ref:"R1_CH2", link:"link-r1@inst2", x:10, y:0},
+  ]};
+  assert.deepEqual(X.mirror({documents:[pcb, otherBoard], library:[symDef]}, mdefs, pcb.id, ["pr1-c2"], otherBoard.id), ["p2-c2"]);
+
+  // Bus labels are excluded from scalar netObjects while i.net fallback still resolves.
+  sch.items.push(
+    {id:"bus-lbl", kind:"netlabel", text:"D[0..7]", x:70, y:0},
+    {id:"net-fallback", kind:"netlabel", text:"", net:"ALT_NET", x:80, y:0}
+  );
+  assert.deepEqual(X.netObjects(sch, mdefs, "D[0..7]").ids, []);
+  assert.deepEqual(X.netObjects(sch, mdefs, "ALT_NET").ids, ["net-fallback"]);
+}
+
 A.connectivity = full; U.reset();
 console.log("PASS schematic navigation: per-sheet graph and mask reuse, fresh solve parity, undo/redo, library pins and journal gaps");

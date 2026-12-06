@@ -4,7 +4,7 @@ Route a whole memory byte lane (DQ0–7, the DQS pair and DM) or an address/comm
 
 **Route › Interactive Bus Routing** (Altium key **P M**). The older Interactive Multi-Routing command (`route-multi`) now opens the same tool.
 
-![A DDR4 byte lane following the cursor out of the controller's ball field](images/bus-routing-ribbon-follows.png)
+![An LPDDR4 byte lane (11 nets: DQ0–7, DM0 and the DQS0 pair) following the cursor out of U1 on the i.MX8M Mini SoM, with the live length/timing HUD and Bus panel](images/bus-routing-ribbon-follows.png)
 
 ## Pick the bus
 
@@ -12,7 +12,7 @@ Route a whole memory byte lane (DQ0–7, the DQS pair and DM) or an address/comm
 - **From a group.** With nothing selected, a picker opens. It lists net classes, matched-length groups (including timing and xSignal groups) and the xSignal classes made by Design › xSignals Wizard…. You can also type a query such as `InNetClass('DDR_BYTE0')` or `InxSignalClass('BYTE0')`. Then click near the source end, for example the controller's pads or the end of the fanout. Each net starts from its copper nearest that click.
 - **Order.** The members are ordered across the direction of travel from the pin geometry, so nothing crosses at the source. A differential pair always stays adjacent. The picker shows the order, and ↑/↓ override it. While the ribbon is still at its start, **Alt+/** reverses it.
 
-![The bus picker with the member order](images/bus-routing-picker.png)
+![The bus picker open on the i.MX8M Mini SoM with the 11-net LPDDR4_BYTE0_B class and member order](images/bus-routing-picker.png)
 
 ## Route it
 
@@ -27,11 +27,11 @@ Route a whole memory byte lane (DQ0–7, the DQS pair and DM) or an address/comm
 | N | **Neck down** to the minimum width and gap from the rules (through a pin field), then **spread back out**. The transition keeps the narrow width until the members are at the wide pitch. |
 | Backspace | Removes the last ribbon segment, including its shoves and vias. |
 | Ctrl+click | **Reach a load, or finish.** The ribbon fans into the next load's pads (see Fly-by below), with no crossings. If that load is the last one, the bus is finished. If the pins are in a different order, swap-equivalent pins are swapped (symbol pin Swap group, for example DDR DQ bits within a byte), shown in the status bar and back-annotated with pin-swap.js. If the pins cannot be swapped, the tool says so and nothing changes. |
-| N, B, / | These keys work while the bus is live. The same settings are in the Properties panel: a **Bus** section shows the member width and gap (editable before the first click), neck-down, the via array pattern, and the member order with ↑/↓ and Reverse. |
+| N, B, Alt+/ | These keys work while the bus is live. The same settings are in the Properties panel: a **Bus** section shows the member width and gap (editable before the first click), neck-down, the via array pattern, and the member order with ↑/↓ and Reverse. |
 | Esc / right-click | Ends the bus. Anchored segments, shoves, vias and swaps are kept as **one undo step**. The floating head is dropped. |
 
-![Group push: another net's track shoved out of the ribbon's way](images/bus-routing-push-shoved.png)
-![A staggered via array to Bottom, then under the mounting pad](images/bus-routing-bottom-under-H1.png)
+![Group push on GargantuRAM: a neighbouring RAM_CLK track shoved smoothly out of the 5-net SDRAM address ribbon's way](images/bus-routing-push-shoved.png)
+![An 11-via staggered via array transitioning LPDDR4_BYTE0_B from Top to Bottom on the 8-layer i.MX8M Mini SoM](images/bus-routing-via-array.png)
 
 ## Fly-by (address, command and clock)
 
@@ -43,10 +43,10 @@ An address/command or clock group is one ribbon that visits every load in turn.
 - **Readout.** The panel shows the hop and the next load. After the last load the bus is finished.
 - **Pin swaps** are never made at a load before the last, because the other loads share the nets.
 
-![The address group on its second hop, from U2 on to U3, with the Bus section in Properties](images/bus-routing-flyby-hop2.png)
-![The fly-by done: U1 → U2 → U3 on Bottom](images/bus-routing-flyby-done.png)
+![The SDRAM address bus on GargantuRAM on its second fly-by hop, from RAM_0 on to RAM_1 (0 mm stub), with the Bus section in Properties](images/bus-routing-flyby-hop2.png)
+![The 3-hop SDRAM fly-by finished on GargantuRAM: Lassye3 → RAM_0 → RAM_1 → RAM_2](images/bus-routing-flyby-done.png)
 
-**Tune Bus Group on a fly-by** tunes **hop by hop**, so the members arrive matched at every load, not just at the end. Each hop gets its own tuning zones. A per-hop target from the rule (`hopTargets` over MCP) is used where one is set.
+**Tune Bus Group on a fly-by** tunes **hop by hop**, so the members arrive matched at every load, not just at the end. Each hop gets its own tuning zones. A per-hop target from the rule (`hop_targets` over MCP) is used where one is set.
 
 ## Live length and timing
 
@@ -77,11 +77,11 @@ Every bus routed in the session is remembered with its clicks, layer changes, ne
 
 When parts move, the status bar offers **Re-route bus**. The command is also on a bus track's right-click menu and is "Re-route bus" in the command palette. It routes the bus again from its pads' new positions with the same clicks, as one undo step. If the old clicks no longer work, it says why and leaves the bus as it was. A re-routed bus has lost its tuning, so run Tune Bus Group again.
 
-![U2 moved: the status bar offers Re-route bus](images/bus-routing-moved-offer.png)
-![Both buses re-routed and re-tuned (the fly-by hop by hop), DRC 0](images/bus-routing-retuned.png)
+![RAM_2 moved 1.5 mm right on GargantuRAM: the status bar offers Re-route bus](images/bus-routing-moved-offer.png)
+![The SDRAM fly-by bus re-routed to RAM_2's new position and re-tuned hop by hop](images/bus-routing-retuned.png)
 
-![Tune preview](images/bus-routing-tune-preview.png)
-![Tuned: all 11 members within ±0.254 mm, DRC 0](images/bus-routing-tuned.png)
+![Tune Bus Group preview on GargantuRAM: all 3 fly-by hops matched within ±0.254 mm, with Accept and Discard in the status bar](images/bus-routing-tune-preview.png)
+![Accepted hop-by-hop tuning on GargantuRAM: trombone tuning zones on every hop of the SDRAM fly-by bus](images/bus-routing-tuned.png)
 
 ## MCP
 
@@ -93,3 +93,10 @@ When parts move, the status bar offers **Re-route bus**. The command is also on 
 - **Re-route Bus memory.** Re-route Bus remembers buses for the session only; after reopening the file, route the bus again.
 - **Ball fields.** The ribbon starts at pads reachable from outside the field, or at fanout ends (vias, track ends). Break out a deep BGA first, for example with the autorouter's fanout.
 - **Tuning zones.** A zone needs a straight parallel run of at least 1.2 mm. Accordions in corners are not used. Very short buses fall back to the length engine alone, which may leave members short; the status line says who is short, by how much, and why.
+
+## Board credits
+
+Screenshots in this guide use open-hardware designs:
+
+- **i.MX8M Mini SoM** — Arman Arvand, [ArmanArvand/iMX8M_mini_Ref_Hardware_AAR](https://github.com/ArmanArvand/iMX8M_mini_Ref_Hardware_AAR) (MIT License)
+- **GargantuRAM** — Ternary Computer System, [Ternary-Computer-System/GargantuRAM](https://github.com/Ternary-Computer-System/GargantuRAM) (CERN-OHL-P-2.0)

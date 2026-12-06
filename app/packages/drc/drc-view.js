@@ -145,8 +145,26 @@ globalThis.WaffleDRCView = (() => {
       byNumber.set(numbers[k], kept);
       return kept;
     }));
-    identities.set(d, {worker:checked.worker, byNumber});
+    identities.set(d, {worker:checked.worker, mark:checked.mark, byNumber});
     return out;
+  }
+  // An online reply leaves out the findings of the reply the request named (have), which the editor
+  // still holds by number: put them back, so every reader sees whole lists. Null when they are not
+  // the ones held (the caller then asks for every finding).
+  function whole(d, checked, have) {
+    if (!checked.partial) return checked;
+    const held = identities.get(d);
+    if (!held || have == null || held.mark !== have || held.worker !== checked.worker) return null;
+    let complete = true;
+    const fill = (fresh, numbers) => {
+      if (!fresh || !numbers) return fresh;
+      let k = 0;
+      const list = Array.from(numbers, n => held.byNumber.get(n) ?? fresh[k++]);
+      if (k !== fresh.length || list.includes(undefined)) complete = false;
+      return list;
+    };
+    const violations = fill(checked.violations, checked.serials), pours = fill(checked.pours, checked.pourSerials);
+    return complete ? {...checked, violations, pours, partial:false} : null;
   }
   function clearPublished(id) {
     for (const source of ["drc", "drc-waived", "drc-net"]) globalThis.WaffleChecks?.clear?.(id, source);
@@ -185,9 +203,10 @@ globalThis.WaffleDRCView = (() => {
     const s = JSON.parse(globalThis.localStorage?.getItem("atrium-online-drc") || "null");
     if (s) {enabled = s.enabled !== false; if (s.budget > 0) budget = s.budget;}
   } catch {}
-  // A page whose board worker cannot start checks on the editor thread, as headless callers do.
-  let workerless = false;
-  const hosted = () => typeof window !== "undefined" && !!window.document && !workerless;
+  // A page checks in its board worker and nowhere else: when the worker cannot start, the check is
+  // reported as unavailable and the next request tries to start it again. Headless callers (the CLI,
+  // MCP, Node) have no page and use the engine in their own thread.
+  const hosted = () => typeof window !== "undefined" && !!window.document;
   // Each board's worker mirror outlives check jobs and check-state resets. It stays warm while
   // Online DRC is on and the board is visible; otherwise its idle timer retires it.
   let sessions = new Map();
@@ -207,12 +226,6 @@ globalThis.WaffleDRCView = (() => {
   // applies the edits queued behind it, so its mirror stays current.
   function stopJob(d, state = checks.get(d)) {
     if (state?.job) {state.job = null; sessions.get(d)?.worker?.cancel();}
-  }
-  function useEditorThread() {
-    if (workerless) return;
-    workerless = true;
-    closeSessions(); checks = new WeakMap();
-    pourClient();
   }
   // Both commands use this board's journal-backed mirror. A newer command cancels the
   // older request; a late reply cannot publish to a replacement board.
@@ -240,8 +253,10 @@ globalThis.WaffleDRCView = (() => {
         }
       }
       const encPayload = liveEnc?.tris?.length ? {name:liveEnc.name, digest:liveEnc.digest || "", offset:liveEnc.offset || [0, 0, 0], rz:liveEnc.rz || 0, tris:liveEnc.tris, bbox:liveEnc.bbox, gap:d.mcad?.enclosure?.gap} : null;
-      return WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,...(encPayload ? {enclosure:encPayload} : null),...options},session);
+      const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
+        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,have,...(encPayload ? {enclosure:encPayload} : null),...options},session);
+      const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
+      return whole(d, checked, have) ?? ask();
     };
     return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
   }
@@ -276,10 +291,14 @@ globalThis.WaffleDRCView = (() => {
   }
   const boardVersion = d => globalThis.WaffleUndoStore?.documentVersions?.(d, host.project(), true) ??
     globalThis.WaffleUndoStore?.verifiedDocumentVersions?.(d, host.project());
-  const boardOuter = (v, fallback) => v ? [v.floor, v.outer, v.project, v.parameters, v.library].join("/") : fallback;
+  // The journal's outer count moves with every change outside a board's items. Where the journal also
+  // counts the records that only changed stored length-tuning meanders (meanders), those are left out:
+  // only the tuning tool reads meander records, no rule does, so they do not repeat a whole-board pass.
+  const outerOf = v => v.outer - (v.meanders || 0);
+  const boardOuter = (v, fallback) => v ? [v.floor, outerOf(v), v.project, v.parameters, v.library].join("/") : fallback;
   function stamp(d) {
     const v = boardVersion(d);
-    return v ? [v.floor, v.items, v.outer, v.project, v.parameters, v.library, v.pours].join("/") : host?.revision?.() ?? 0;
+    return v ? [v.floor, v.items, outerOf(v), v.project, v.parameters, v.library, v.pours].join("/") : host?.revision?.() ?? 0;
   }
   const current = d => !!d && checks.get(d)?.readyAt === stamp(d);
   const holdsBatch = (state, key) => !!state?.heldBatch && state.readyAt === key;
@@ -353,7 +372,7 @@ globalThis.WaffleDRCView = (() => {
     if (hosted()) return s.onlineAt !== key && !(manual?.doc === d && manual.stays()) && !(s.job?.operation === "online" && s.job.key === key);
     const a = s.version, b = boardVersion(d);
     // A batch that omitted an online check leaves the engine unseeded at the same document version.
-    return s.engine.at() == null || !a || !b || a.seq < b.floor || a.seq > b.seq || a.items !== b.items || a.outer !== b.outer ||
+    return s.engine.at() == null || !a || !b || a.seq < b.floor || a.seq > b.seq || a.items !== b.items || outerOf(a) !== outerOf(b) ||
       a.project !== b.project || a.parameters !== b.parameters || a.library !== b.library || a.pours !== b.pours || s.engine.pending() ||
       s.extra?.F !== extrasFor(d) || s.waivers !== globalThis.WaffleDRCWaivers ||
       s.polygons !== globalThis.WafflePolygonPour || s.paths !== globalThis.WaffleReturnPath;
@@ -410,7 +429,7 @@ globalThis.WaffleDRCView = (() => {
     const L = globalThis.WaffleLazy;
     const later = (wait, resume) => Promise.resolve(wait).then(() => active() ? resume() : finish(), finish);
     const options = {checkMode:ctx.checkMode, project};
-    // The editor-thread engine needs the rule modules the worker carries.
+    // The headless engine needs the rule modules the worker carries.
     const editorModules = () => ["WaffleViaStubs","WaffleDRCFixes"].filter(n => !globalThis[n] && L?.modules?.().includes(n));
     function complete() {
       if (!active()) return finish();
@@ -421,12 +440,8 @@ globalThis.WaffleDRCView = (() => {
       const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
       if (hosted()) {
         request.cancel = () => stopJob(d, state);
-        return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult, e => {
-          if (!e.unavailable) return finish(e.cancelled ? null : e);
-          useEditorThread();
-          const modules = editorModules();
-          return modules.length ? later(L.need(modules), complete) : complete();
-        });
+        return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult,
+          e => finish(e.cancelled ? null : e));
       }
       const rules = rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api.prepare(rules, d);
       if (prepared) return later(prepared, complete);
@@ -549,7 +564,7 @@ globalThis.WaffleDRCView = (() => {
   }
   // Poured copper against the Clearance rules (drc-pours.js), lazily in idle slices after a refill or
   // a rule change, in short steps (drc-pours.js). Outputs verify it again before they are made.
-  // The board worker checks it with the online rules; the editor thread checks it on its own.
+  // The board worker checks it with the online rules; a headless caller checks it on its own.
   function pourClient() {
     S()?.client?.({id:"pour-drc", key:d => "pour-drc:" + d.id, phase:() => "idle", unrecorded:"sync",
       delay:() => globalThis.WafflePower?.efficient?.() ? 2000 : 300,
@@ -597,7 +612,7 @@ globalThis.WaffleDRCView = (() => {
   }
   function certsStamp(d) {
     const v = boardVersion(d);
-    return v ? [v.floor, v.items, v.outer, v.project, v.library].join("/") : null;
+    return v ? [v.floor, v.items, outerOf(v), v.project, v.library].join("/") : null;
   }
   let poursLoad = null;
   // Diagnostics are owned by the online check. The marker renderer can remain cold, even if the
@@ -665,8 +680,7 @@ globalThis.WaffleDRCView = (() => {
         if (checked.wantsStore) S()?.plan?.("drc-certs");
         return checked;
       }, e => {
-        if (e.unavailable) {useEditorThread(); schedule();}
-        else if (!e.cancelled) reportFailure(e);
+        if (!e.cancelled) reportFailure(e);
         else if (checks.get(d) === state && enabled && !homeOpen() && visibleBoards().includes(d) && needsCheck(d)) schedule();
         return null;
       });
@@ -839,8 +853,7 @@ globalThis.WaffleDRCView = (() => {
         const findings = on ? (await workerCheck(d,"extra",{extra:type},still)).findings : [];
         if (still()) apply(d,findings);
       }).catch(error => {
-        if (error.unavailable) {useEditorThread(); apply(d); schedule();}
-        else if (!error.cancelled && still()) unavailable(d,error);
+        if (!error.cancelled && still()) unavailable(d,error);
       });
     }
     host.invalidate?.();

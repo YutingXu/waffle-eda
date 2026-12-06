@@ -78,7 +78,7 @@ globalThis.WaffleLivePourClient = (() => {
       if (worker) return;
       let opened;
       try {opened = createWorker();} catch { /* reported below */ }
-      // The caller can use its editor-thread path instead.
+      // Nothing is kept, so the caller's next request tries to start the worker again.
       if (!opened) throw Object.assign(Error("The board worker could not start."), {unavailable:true});
       worker = opened; generation = ++workers;
       const crashed = event => {

@@ -120,7 +120,7 @@ globalThis.WaffleNumericFields = (() => {
     return locals;
   }
   const lower=value=>String(value ?? "").toLowerCase();
-  const padFields=new Set(["w","h","drill"]);
+  const padFields=new Set(["w","h","drill","slotLength","slotAngle"]);
   function namedField(at,target) {
     if(target.path[0]==="parameters")return at.field==="value" ? at.object.name ?? target.path.at(-2) : at.field;
     return at.field;
@@ -244,10 +244,11 @@ globalThis.WaffleNumericFields = (() => {
     }
     const result = convert(raw,spec,span);
     if (!result.ok) return result;
-    const destination=spec.target?.path?.length===1 && spec.target.path[0]==="drill" && locate(project,spec.target);
+    const destination=spec.target?.path?.length===1 && ["drill","slotLength","slotAngle"].includes(spec.target.path[0]) && locate(project,spec.target);
     if(destination?.owner?.kind==="pad") {
-      result.value=G.Waffle.padDimensions(destination.owner,"drill",result.value).drill ?? 0;
-      result.display=G.WaffleCalculationCore.format(G.WaffleCalculationCore.quantity(result.value,"mm"),spec.unit);
+      const field=spec.target.path[0], next=G.Waffle.padDimensions(destination.owner,field,result.value);
+      result.value=next[field] ?? 0;
+      result.display=G.WaffleCalculationCore.format(G.WaffleCalculationCore.quantity(result.value,field==="slotAngle"?"deg":"mm"),spec.unit);
     }
     // A literal part marking is authored text on schematics, BOMs and native exports.
     if(spec.textValue && !live && out.quantityLiteral)result.marking=source.trim();
@@ -288,7 +289,7 @@ globalThis.WaffleNumericFields = (() => {
   function watchKeys(t) {return t ? design().fieldWatches(t) : [];}
   function entryWatches(entry,watches) {
     const targets=watches || dependenciesOf(entry);
-    return entry.target.path.length===1 && entry.target.path[0]==="drill" ? [...targets,{scope:"numeric-field",address:entry.target}] : targets;
+    return entry.target.path.length===1 && ["drill","slotLength"].includes(entry.target.path[0]) ? [...targets,{scope:"numeric-field",address:entry.target}] : targets;
   }
   function journalWatches(rows) {
     const keys=new Set();
@@ -361,7 +362,7 @@ globalThis.WaffleNumericFields = (() => {
     const {owner,object,doc,field}=at, A=G.Waffle;
     if (owner!==object || !A) return null;
     if(owner.kind==="pad" && padFields.has(field))
-      return [{original:owner,next:A.padDimensions(owner,field,value),fields:[...new Set([field,"drill","layer"])]}];
+      return [{original:owner,next:A.padDimensions(owner,field,value),fields:[...new Set([field,"drill","layer","slotLength","slotAngle","holeOnly","plated"])]}];
     if (!["x","y","angle"].includes(field)) return null;
     if (owner.kind==="part") {
       if (doc.kind!=="schematic") return [{original:owner,next:{...owner,[field]:value},fields:[field]}];

@@ -380,8 +380,12 @@ globalThis.WafflePalette = (() => {
   // their newest snapshot.
   function fileEntries() {
     const H = globalThis.WaffleHost, files = (typeof H?.recentFiles === "function" && H.recentFiles()) || [];
-    const out = files.slice(0, 20).map(f => ({key:"file:" + (f.path || f), kind:"file", label:String(f.name || f.path || f).split(/[\\/]/).pop(), detail:"Recent file · " + (f.path || f),
-      run:() => Promise.resolve(H?.openRecent?.(f,{activate:true})).then(list => { if (list?.length) host?.openFiles?.(list); }).catch(e => host?.info?.(e.message))}));
+    const openProjects = (host?.projects?.() || []).filter(p => !p.active && !p.starter).map(p => ({
+      key:"project:" + p.id, kind:"file", label:p.name, detail:"Open project in this window" + (p.dirty ? " · unsaved changes" : ""),
+      run:() => host?.activateProject?.(p.id)
+    }));
+    const out = [...openProjects, ...files.slice(0, 20).map(f => ({key:"file:" + (f.path || f), kind:"file", label:String(f.name || f.path || f).split(/[\\/]/).pop(), detail:"Recent file · " + (f.path || f),
+      run:() => Promise.resolve(H?.openRecent?.(f,{activate:true})).then(list => { if (list?.length) host?.openFiles?.(list); }).catch(e => host?.info?.(e.message))}))];
     const seen = new Set(files.map(f => f.path || f)), S = globalThis.WaffleAutosave;
     for (const r of (S?.recent?.() || []).slice(0, 20)) {
       if (r.path && seen.has(r.path)) continue;
@@ -592,6 +596,7 @@ globalThis.WafflePalette = (() => {
   }
   // Explicit diagnostic/headless drain. Interactive searches always read the current postings.
   function readyIndex() {
+    if (!IX) startIndex();
     if (!IX) return false;
     if (indexing) indexing.finish();
     if (indexedAt !== indexChanges) {
@@ -740,28 +745,41 @@ globalThis.WafflePalette = (() => {
       else if (d?.kind === "schematic") e.badge = t("palette.badge_schematic");
       else if (d?.kind === "drawing") e.badge = t("palette.badge_drawing");
     }
+    const primaryDef = def => def?.mirrorOf && host?.defs?.() ? host.defs().get(def.mirrorOf) || def : def;
+    const isPlaceableDef = def => {
+      const p = primaryDef(def);
+      return globalThis.WaffleLibraryStore?.isPlaceable ? WaffleLibraryStore.isPlaceable(p) : String(p?.state || "").trim().toLowerCase() !== "obsolete";
+    };
+    const obsoleteMsg = def => {
+      const p = primaryDef(def);
+      return globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(p) : (p?.name || p?.id || "This component") + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
+    };
     if (rec.kind === "library") {
       if (rec.family) e.family = rec.family;
+      if (rec.def && !isPlaceableDef(rec.def)) { e.badge = "Obsolete"; e.badgeTone = "danger"; }
       e.preview = async req => {
         const def = await definition(rec);
         if (req.signal?.aborted || !def) return null;
         const rows = [];
+        const placeable = isPlaceableDef(def);
         if (def.footprint?.name) rows.push({label:t("palette.meta_package"), value:def.footprint.name});
         const pinCount = def.symbol?.pins?.length || def.footprint?.pads?.length || 0;
         if (pinCount) rows.push({label:t(req.context.kind === "pcb" ? "palette.meta_pads" : "palette.meta_pins"), value:String(pinCount)});
         if (rec.library?.name) rows.push({label:t("palette.meta_library"), value:rec.library.name});
+        if (!placeable) rows.push({label:"Lifecycle", value:"Obsolete (cannot be placed)"});
         return {
           kind:req.context.kind === "pcb" ? "footprint" : "symbol",
           def,
-          badge:t(req.context.kind === "pcb" ? "palette.badge_footprint" : "palette.badge_symbol"),
-          badgeTone:"accent",
+          badge:placeable ? t(req.context.kind === "pcb" ? "palette.badge_footprint" : "palette.badge_symbol") : "Obsolete",
+          badgeTone:placeable ? "accent" : "danger",
           rows,
-          actions:[{label:t("palette.place"), primary:true, run:() => runEntry(e)}]
+          actions:placeable ? [{label:t("palette.place"), primary:true, run:() => runEntry(e)}] : []
         };
       };
       e.run = async req => {
         const def = await definition(rec);
         if (!def || req.signal?.aborted || req.context.docId !== host.currentId()) return;
+        if (!isPlaceableDef(def)) { host.info(obsoleteMsg(def)); return; }
         return globalThis.WafflePaletteActions?.placeLibrary ? WafflePaletteActions.placeLibrary(def,{...req,library:rec.library}) : placeLibrary(def.id);
       };
     } else {
@@ -874,7 +892,7 @@ globalThis.WafflePalette = (() => {
     const rows = [], seen = new Map();
     for (const h of hits) {
       let e = entryOf(h.rec);
-      const duplicate = h.rec.kind === "port" ? h.rec.ln + "\u0001" + h.rec.docId : e.kind === "command" ? "command:" + e.label + "\u0001" + e.detail : null;
+      const duplicate = h.rec.kind === "port" ? (h.rec.kw || "") + "\u0001" + h.rec.ln + "\u0001" + h.rec.docId : e.kind === "command" ? "command:" + e.label + "\u0001" + e.detail : null;
       if (duplicate && seen.has(duplicate)) {seen.get(duplicate).n++; continue;}
       let s = h.score;
       if (e.key === inlineKey) {
@@ -1543,7 +1561,13 @@ globalThis.WafflePalette = (() => {
   }
   function attach(h) {
     host = h; legacyDirty = true;
-    host.on("document",() => {commandCache = null; legacyDirty = true; indexChanges++; stopIndex(); if (dialog?.open) close(false);});
+    const resetIndex = detail => {
+      commandCache = null; legacyDirty = true; indexChanges++; stopIndex();
+      if (dialog?.open) close(false);
+      if (detail && !detail.sameProject) { IX = null; indexedAt = -1; indexStats = null; }
+    };
+    host.on("document", () => resetIndex());
+    host.on("replace", detail => resetIndex(detail || {switched: true}));
     host.on("change",detail => {
       if (detail?.source === "pours") return;
       indexChanges++; legacyDirty = true; stopIndex(); requestIndex();
@@ -1559,6 +1583,7 @@ globalThis.WafflePalette = (() => {
     actions, scope:setScope, present:(model,callbacks) => dialog?.open && view?.present?.(model,callbacks),context:() => session,
     entries:mode => sources(mode || "", ""), recent:() => recent.slice(), remember, attach,
     searchAll(q,mode="") {
+      if (!IX) startIndex();
       if (!IX || !host) return null;
       if (!session && legacyDirty) {IX.setGroup("commands",commandEntries()); IX.setGroup("files",fileEntries()); IX.setGroup("settings",settingEntries()); legacyDirty = false;}
       return ranked(mode,q,session);

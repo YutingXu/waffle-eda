@@ -9,7 +9,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     "import_save.folder.saved_snapshot": "Saved a project snapshot. Newer changes remain open.",
     "import_save.folder.saved": "Saved Waffle project {name}"
   });
-  const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
+  const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
   const clone = value => JSON.parse(JSON.stringify(value));
   const label = error => error?.message || String(error);
   const explorers = new WeakMap();
@@ -211,8 +211,29 @@ globalThis.WaffleFolderProjectUI = (() => {
   // host adopts the folder and once more before the editor does, committed with the adoption. fromSave: a Save
   // reopening its own project from the folder it just wrote, the same project ("save-reopen"), so nobody is asked.
   async function open(folder, ctx, options = {}) {
-    const reason = options.fromSave ? "save-reopen" : "switch";
-    const leave = ctx.leave?.({reason}) || globalThis.WaffleLeaveProject.begin(ctx.host(),{reason});
+    const H = folder.host || globalThis.WaffleHost;
+    if (options.fromSave && H === globalThis.WaffleHost && ctx.hasOtherNativeFolder?.()) {
+      const closedOther = await ctx.closeOtherNativeFolderForSave?.();
+      if (!closedOther) {
+        await H.folderClose?.({grant:folder.grant});
+        ctx.info("Saved a copy to disk. Close the other disk project before opening this folder in this window.");
+        return false;
+      }
+    }
+    const replacesNative = !options.fromSave && H === globalThis.WaffleHost && !!ctx.hasNativeFolder?.();
+    if (replacesNative) {
+      const nativeId = ctx.nativeFolderProjectId?.();
+      if (nativeId && nativeId !== ctx.host().activeProjectId?.()) {
+        if (!await ctx.host().activateProject?.(nativeId)) {
+          await H.folderClose?.({grant:folder.grant});
+          return false;
+        }
+      }
+    }
+    const adding = !options.fromSave && !replacesNative && !ctx.host().isStarter?.();
+    const reason = options.fromSave ? "save-reopen" : adding ? "activate" : "switch";
+    const leaveOpts = adding ? {reason, settled:true} : {reason};
+    const leave = ctx.leave?.(leaveOpts) || globalThis.WaffleLeaveProject.begin(ctx.host(),leaveOpts);
     try { return await opening(folder, ctx, leave, options); } finally { leave.cancel(); }
   }
   async function opening(folder, ctx, leave, {signal, current, fromSave = false, expectedProjectId} = {}) {
@@ -272,6 +293,10 @@ globalThis.WaffleFolderProjectUI = (() => {
       }
       // The native adopt moves the host to the new folder and cannot be undone, so the leave's last prompt is
       // above it; only a programmatic stop is checked across its round trip.
+      if (!leave.current() || current && !current()) {
+        outcome = "cancelled";
+        throw Error(t("import_save.folder.changed_before_open"));
+      }
       if (await H.folderAdopt({grant:folder.grant,fromSave}) === false) throw Error("The folder could not be opened.");
       if (!leave.current() || current && !current()) {
         outcome = "cancelled";
@@ -281,12 +306,15 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (ctx.session() !== session || project !== session.project || ctx.derived()) return;
         const changes = ownerChanges(records, dir, project);
         const sheetStructure = changes.some(change => change.kind === "schematic" && (change.owner || change.deleted));
-        const atomic = sheetStructure || atomicWork.has(session) || /^(eco|update-from-schematic)/.test(action || "") ||
+        const atomic = sheetStructure || atomicWork.has(session) || /^(eco|update-from-schematic|annotate)/.test(action || "") ||
           bindingChangesOwner(records, changes);
         if (changes.length) session.record(changes,{atomic,restored});
       });
       subscribed = session.on((event, detail) => {
-        if (ctx.session() !== session) return;
+        if (ctx.session() !== session) {
+          if (event === "dirty" || event === "saved") ctx.syncEntryDirty?.(session);
+          return;
+        }
         if (event === "dirty" || event === "saved") ctx.dirty(session.dirty);
         if (event === "saving") ctx.saving?.(session.pendingWrites > 0);
         if (event === "write-start" || event === "write-stop") ctx.pending(event === "write-start");
@@ -323,7 +351,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (!restoredSplit) { restoredSplit = true; restoreSplit(session,ctx.host()); }
         checkRecovery();
       };
-      ctx.adopt(session, () => { off(); subscribed(); session.close().catch(() => {}); }, {fromSave});
+      ctx.adopt(session, () => { off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
       leave.commit();
       timing?.ready();
       // A folder opened by Finder can be occluded from its first frame. WebKit suppresses rAF
@@ -431,7 +459,10 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
     confirm(detail.message, "Document changed on disk", [
       {label:"Keep My Changes", value:"keep"}, {label:"Use Disk Version", value:"disk"}, {label:"Merge", value:"merge", primary:true}
-    ]).then(choice => choice && session.resolveConflict(detail.id, choice)).then(() => ctx.dirty(session.dirty), e => ctx.info(label(e)));
+    ]).then(choice => choice && ctx.session() === session && session.resolveConflict(detail.id, choice)).then(() => {
+      if (ctx.session() === session) ctx.dirty(session.dirty);
+      else ctx.syncEntryDirty?.(session);
+    }, e => ctx.info(label(e)));
   }
   function reviewJournal(folder,ctx) {
     const {grant} = folder;

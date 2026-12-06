@@ -2257,6 +2257,27 @@ globalThis.WafflePCB = (() => {
               warning="Region used its stored tessellation: "+error.message;report(warning);
             }
             if(kind==="board cutout"){addBoardCutout(doc,g);boards++;evidence?.("Region",ref,warning?"approximated":"kept",null,warning);continue;}
+            if(p["WAFFLE.CUSTOMPAD"] && p["WAFFLE.CUSTOMPADINDEX"]!=null && owner!==noOwner){
+              const ownerPart=parts.get(owner),targetPad=ownerPart?.def?.footprint?.pads?.[Number(p["WAFFLE.CUSTOMPADINDEX"])];
+              if(targetPad && g.rings?.[0]?.length>=3){
+                if(!targetPad.poly){
+                  const pts=g.rings[0].map(q=>local(q,ownerPart.item));
+                  const localPoly=pts.map(q=>A.rotate([q[0]-targetPad.x,q[1]-targetPad.y],-(targetPad.angle||0)));
+                  targetPad.shape="custom";targetPad.poly=localPoly;
+                  delete targetPad.plotLand;delete targetPad.holeOnly;
+                  const cw=p["WAFFLE.CUSTOMPADW"]!=null?mm(p["WAFFLE.CUSTOMPADW"]):null;
+                  const ch=p["WAFFLE.CUSTOMPADH"]!=null?mm(p["WAFFLE.CUSTOMPADH"]):null;
+                  if(cw>0 && ch>0){targetPad.w=cw;targetPad.h=ch;}
+                  else{
+                    const xs=localPoly.map(q=>q[0]),ys=localPoly.map(q=>q[1]);
+                    targetPad.w=Math.max(1e-4,Math.max(...xs)-Math.min(...xs));
+                    targetPad.h=Math.max(1e-4,Math.max(...ys)-Math.min(...ys));
+                  }
+                }
+                evidence?.("Region",ref,warning?"approximated":"kept",targetPad,warning);
+                continue;
+              }
+            }
             const obj=regionItem(kind,r.layer,g,p);
             const target=put({obj,owner,net,locked:r.locked,union:unionIndex(p)},null,ref);evidence?.(overlay?"Silkscreen polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
             if(kind==="polygon cutout")cutouts++;

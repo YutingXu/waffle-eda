@@ -844,7 +844,7 @@ globalThis.WaffleSchObjects = (() => {
   // (live on the board, signals.js), and a hyperlinked text's URL.
   // Texts that take a URL (Cmd/Ctrl+click opens it, sch-object-inspector.js): a plain text, or a text frame
   // without rich content (rich text takes its clicks for editing).
-  const linkable = i => i?.kind === "label" || i?.kind === "textframe" && !i.richText && !i.math && !i.widget && !i.calculation && i.role !== "frame";
+  const linkable = i => i?.kind === "label" || i?.kind === "textframe" && !A.isRichTextFrame(i) && i.role !== "frame";
   function directives(s, item, c) {
     if (!DIRECTIVE_KINDS.has(item.kind) && !item.url && !linkable(item)) return;
     addControls(s, (ui, target) => ui.directives?.(target, item, c, toolHost), c.info);

@@ -52,7 +52,7 @@ globalThis.WaffleSyncStatus = (() => {
     for (const i of board.items) {
       if (i.kind !== "part") { if (typeof i.net === "string" && i.net) copper.add(i.net); continue; }
       hasParts = true;
-      h = hash(JSON.stringify([i.id, i.ref, i.value, i.def, i.link, !!i.locked, i.channel, i.altiumSourceId,
+      h = hash(JSON.stringify([i.id, i.ref, i.value, i.def, i.footprintName || "", i.link, !!i.locked, i.channel, i.altiumSourceId,
         i.kicadSourceId, !!i.schSource, !!i.sourceRecord, i.pinNets, i.parameters]), h);
     }
     const c = {print: h, copper: JSON.stringify([...copper].sort()), hasParts, version, items: board.items, length: board.items.length};
@@ -89,14 +89,14 @@ globalThis.WaffleSyncStatus = (() => {
   function pinMarks(ids, defs, marks) {
     return [...ids].map(id => {
       if (!marks.has(id)) {
-        const symbol = defs.get(id)?.symbol;
-        marks.set(id, symbol ? JSON.stringify([symbol.parts, symbol.alternate, (symbol.pins || symbol.pads)?.map(A().terminalGeometry)]) : "");
+        const def = defs.get(id), symbol = def?.symbol;
+        marks.set(id, symbol ? JSON.stringify([A().unitCount(def) || 1, symbol.alternate, symbol.displayModes, (symbol.pins || symbol.pads)?.map(A().terminalGeometry)]) : "");
       }
       return marks.get(id);
     });
   }
   // Until the journal records a definition edit, a multi-gate view may hold an old pin list.
-  const freshSymbol = def => def?.symbol?.parts > 1 || def?.symbol?.alternate ? {...def, symbol: {...def.symbol}} : def;
+  const freshSymbol = def => def?.symbol && ((A().unitCount(def) || 1) > 1 || def.symbol.alternate || def.symbol.displayModes?.length > 1) ? {...def, symbol: {...def.symbol}} : def;
   // Yields after each sheet it had to read, so refresh() can spread a first pass over idle slices.
   function* sheetsSteps(project, defs, tracked) {
     const marks = new Map();
@@ -339,7 +339,7 @@ globalThis.WaffleSyncStatus = (() => {
 
   // ------------------------------------------------------------------ part groups on the board
   function partBox(item, def) {
-    const g = def?.footprint; if (!g) return null;
+    const g = A().resolveFootprint(def, item); if (!g) return null;
     const pts = A().symbolPoints(g).map(p => A().world(p, item));
     return A().bounds(pts.length ? pts : [[item.x, item.y]]);
   }

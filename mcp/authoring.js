@@ -24,7 +24,7 @@ globalThis.WaffleAuthorV2 = (() => {
   }
   function pool(p) {
     const members = p.componentFamilies && globalThis.WaffleComponentFamilies?.memberships(p);
-    const have = new Set(p.library.map(d => d.id)), out = p.library.map(d => ({d, source: "project", family: members?.get(d.id)}));
+    const have = new Set(p.library.map(d => d.id)), out = p.library.filter(d => !d.mirrorOf).map(d => ({d, source: "project", family: members?.get(d.id)}));
     for (const d of starter()) if (!have.has(d.id)) { have.add(d.id); out.push({d, source: "starter"}); }
     for (const d of globalThis.WaffleParts?.catalogue || []) if (!have.has(d.id)) { have.add(d.id); out.push({d, source: "builtin"}); }
     return out;
@@ -63,26 +63,32 @@ globalThis.WaffleAuthorV2 = (() => {
     if (m.pins != null && pinCount(d) !== m.pins) return -1;
     return s;
   }
+  const primaryDef = (p, d) => d?.mirrorOf && p?.library ? (p.library.find(x => x.id === d.mirrorOf) || d) : d;
+  const lifecycleOf = (d, p) => {
+    const primary = primaryDef(p, d);
+    return globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(primary) : (typeof primary?.state === "string" && primary.state.trim() ? primary.state.trim().toLowerCase() : "draft");
+  };
+  const isPlaceable = (d, p) => lifecycleOf(d, p) !== "obsolete";
   function search(p, a) {
     const q = words(a.query), m = a.match || {}, sources = new Set(a.sources || ["project", "starter", "builtin"]);
     const hits = [];
     for (const e of pool(p)) {
       if (!sources.has(e.source)) continue;
-      if (a.placeable !== false && !e.d.symbol) continue;
+      if (a.placeable !== false && (!e.d.symbol || !isPlaceable(e.d, p))) continue;
       const s = score(e, q, m);
       if (s >= 0) hits.push({...e, score: s});
     }
     hits.sort((x, y) => y.score - x.score || RANK[y.source] - RANK[x.source] || String(x.d.name).localeCompare(String(y.d.name)) || String(x.d.id).localeCompare(String(y.d.id)));
     return hits;
   }
-  const row = h => ({def_id: h.d.id, source: h.source, score: h.score, placeable: !!h.d.symbol, has_footprint: !!h.d.footprint, pins: pinCount(h.d),
+  const row = (h, p) => ({def_id: h.d.id, source: h.source, score: h.score, state: lifecycleOf(h.d, p), placeable: !!h.d.symbol && isPlaceable(h.d, p), has_footprint: !!h.d.footprint, pins: pinCount(h.d),
     pads: (h.d.footprint?.pads || []).filter(x => !x.thermalVia).length, gates: h.d.symbol?.parts || 1,
     untrusted_design_text: {name: h.d.name || "", value: h.d.value || "", prefix: h.d.prefix || "", category: h.d.category || "", footprint: fpName(h.d),
       ...(h.family ? {family: h.family.name, part: h.family.part} : {}),
       part_numbers: partNumbers(h.d), description: String(h.d.description || "").slice(0, 300)}});
   function findParts(a, ctx) {
-    const hits = search(ctx.project(), {...a, placeable: a.placeable_only !== false});
-    return {...ctx.page(hits.map(row), a),
+    const proj = ctx.project(), hits = search(proj, {...a, placeable: a.placeable_only !== false});
+    return {...ctx.page(hits.map(h => row(h, proj)), a),
       note: "Starter and built-in parts are generic and carry no manufacturer or supplier part number. Waffle never invents part numbers; set them from your own sourcing."};
   }
   // A definition ID in the project library for `def` (ID or name) or the best match of query/match.
@@ -91,16 +97,22 @@ globalThis.WaffleAuthorV2 = (() => {
       fail("Choose an exact definition ID for the chip and package: " + matches.slice(0, 8).map(e => e.d.id + " (" + fpName(e.d) + ")").join(", ") + ".");
     }
   }
-  function resolve(p, a) {
+  function resolve(p, a, forPlacement = false) {
     if (a.def != null) {
       const key = up(a.def), all = pool(p);
       let hit = all.find(e => e.d.id === a.def);
+      if (!hit) {
+        const mir = p.library.find(d => d.id === a.def);
+        if (mir) hit = {d: primaryDef(p, mir), source: "project"};
+      }
       if (!hit) {
         const named = all.filter(e => up(e.d.name) === key);
         requireExactFamilyMatch(named.filter(e => e.source === "project"));
         hit = named[0];
       }
       if (!hit) return {id: a.def, source: null, alternatives: []};   // sch-author.js reports the miss (and the shared library)
+      const primary = primaryDef(p, hit.d);
+      if (forPlacement && !isPlaceable(primary, p)) fail(globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
       if (hit.source !== "project") p.library.push(A.clone(hit.d));
       return {id: hit.d.id, source: hit.source, alternatives: []};
     }
@@ -128,7 +140,7 @@ globalThis.WaffleAuthorV2 = (() => {
       untrusted_design_text: {name: def?.name || "", value: def?.value || "", footprint: fpName(def)}};
   }
   function placePart(a, ctx) {
-    const p = ctx.mutable(), {query, match, ...rest} = a, r = resolve(p, a);
+    const p = ctx.mutable(), {query, match, ...rest} = a, r = resolve(p, a, true);
     const out = ctx.author.place_part({...rest, def: r.id});
     return {...out, matched: {def_id: r.id, source: r.source, ...(query || match ? {alternatives: r.alternatives, tied: !!r.tied} : {})}};
   }
@@ -226,8 +238,10 @@ globalThis.WaffleAuthorV2 = (() => {
     const B = globalThis.WaffleBusRoute || fail("Bus routing is not available in this build (bus-route.js).");
     const p = ctx.mutable(), doc = ctx.board(p, a.document_id), defs = ctx.defsOf(p);
     const r = B.route(doc, defs, {nets: a.nets, netClass: a.net_class, query: a.query, from: a.from, waypoints: a.waypoints || [], layer: a.layer,
-      layers: (a.layer_changes || []).map(c => ({after: c.after, layer: c.layer, pattern: c.pattern})), mode: a.conflict, corner: a.corner, width: a.width, gap: a.gap,
-      viaPattern: a.via_pattern, order: a.order, visits: (a.visits || []).map(v => ({after: v.after, to: v.to})), finish: a.to ? {to: a.to} : null, swap: a.swap_pins !== false, tune: !!a.tune, project: p, budgetMs: a.time_limit_ms});
+      layers: (a.layer_changes || []).map(c => ({after: c.after, layer: c.layer, pattern: c.pattern})), mode: a.conflict, corner: a.corner,
+      arcRadius: a.arc_radius, width: a.width, gap: a.gap, viaPattern: a.via_pattern, order: a.order, neckAt: a.neck_at,
+      visits: (a.visits || []).map(v => ({after: v.after, to: v.to})), finish: a.to ? {to: a.to} : null, swap: a.swap_pins !== false,
+      tune: !!a.tune, target: a.target, tolerance: a.tolerance, hopTargets: a.hop_targets, project: p, budgetMs: a.time_limit_ms});
     if (a.require_finish && !r.done) fail("The bus did not reach its destination pads; nothing was changed (require_finish).");
     if (r.swaps?.length) { const PS = globalThis.WafflePinSwap; if (PS?.applyPlans && p.documents.some(d => d.kind === "schematic")) PS.applyPlans(p, doc, defs, r.swaps); else B.applySwaps(doc, r.swaps); }
     const counts = ctx.applyPlan(doc, r.plan);

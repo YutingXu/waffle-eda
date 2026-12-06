@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleNetIntent && typeof require === "function") require("../insights/net-intent.js");
 // Return Path rule: reference plane continuity under high-speed tracks, as DRC violations that
 // are navigable on the board, each with a suggested fix. The analysis is si.js (WaffleSI):
 // copper on the reference layers under the centre line and both edges of every track piece, and
@@ -21,15 +22,14 @@ globalThis.WaffleReturnPath = (() => {
   const EPS = 1e-6;
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
-  const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
+  const POWER = {test: n => !!globalThis.WaffleNetIntent?.isSupply(String(n ?? ""))};
+  const isRef = n => globalThis.WaffleStackup ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0 && n !== "(plane)");
   const segDist = globalThis.WaffleGeometry.pointSegmentDistance;
   // A stitching via site near `at`: free of other nets' tracks and holes by `clear`.
   function suggest(ctx, row, o = {}) {
     const via = ctx.vias.find(v => v.id === row.via), r = via?.r ?? .3, size = o.viaDiameter ?? .6, clear = o.clearance ?? .2;
     const ring = Math.max(r + size / 2 + clear, Math.min(o.distance ?? 1, r + size + clear) * .9);
-    const ref = (row.refsFrom || []).find(a => (row.refsTo || []).some(b => b.net === a.net))?.net;
+    const ref = (row.refsFrom || []).find(a => isRef(a.net) && (row.refsTo || []).some(b => b.net === a.net))?.net;
     if (!ref) return null;
     for (let k = 0; k < 16; k++) {
       const ang = (k % 8) * Math.PI / 4 + (k >= 8 ? Math.PI / 8 : 0), d = k >= 8 ? ring * 1.25 : ring;
@@ -51,7 +51,7 @@ globalThis.WaffleReturnPath = (() => {
     doc.items.push(v);
     return v;
   }
-  function drc(doc, defs, {rules, flag, notes, project}) {
+  function drc(doc, defs, {rules, flag, notes, project, boardNetsDoc}) {
     const SI = globalThis.WaffleSI;
     if (!SI) { notes.push("Return path checks need the signal integrity module (si.js)."); return; }
     const nets = new Set();
@@ -62,7 +62,7 @@ globalThis.WaffleReturnPath = (() => {
     for (const [r, list] of byRule) {
       let rep, ctx;
       try {
-        ctx = SI.context(doc, defs, {project, returnRadius: r.distance, capRadius: r.capDistance, minVoid: r.minVoid});
+        ctx = SI.context(doc, defs, {project, boardNetsDoc, returnRadius: r.distance, capRadius: r.capDistance, minVoid: r.minVoid});
         rep = SI.analyze(doc, defs, {context: ctx, nets: list.sort()});
       } catch (e) { notes.push("Return path: " + e.message); continue; }
       const seen = new Set();
@@ -79,10 +79,14 @@ globalThis.WaffleReturnPath = (() => {
       if (r.layerChange !== false) for (const x of rep.returns) {
         if (x.status === "ok") continue;
         const sug = x.kind === "missing-via" ? suggest(ctx, x, {distance: r.distance}) : null;
+        const allRefs = [...(x.refsFrom || []), ...(x.refsTo || [])];
+        const netNames = [...new Set(allRefs.map(q => q.net).filter(isRef))];
+        const unassignedLayers = [...new Set(allRefs.filter(q => !isRef(q.net)).map(q => q.layer))];
         const detail = x.kind === "missing-via" ? "Layer change " + x.from + " → " + x.to + (x.chain ? " (" + x.chain.kind + " vias)" : "") + ": no stitching via or via chain within " + r.distance + " mm. Fix: " + (sug ? "add a " + sug.net + " via at (" + sug.at.join(", ") + ")." : "add a via of the reference net next to the signal via (Tools › Stitching › Return Path Vias).")
-          : x.kind === "net-change" ? "Reference changes net at " + x.from + " → " + x.to + " with no stitching capacitor within " + r.capDistance + " mm. Fix: place a capacitor between " + [...new Set([...(x.refsFrom || []), ...(x.refsTo || [])].map(q => q.net))].join(" and ") + " next to the via."
+          : x.kind === "net-change" ? "Reference changes net at " + x.from + " → " + x.to + " with no stitching capacitor within " + r.capDistance + " mm. Fix: place a capacitor between " + (netNames.join(" and ") || "the reference planes") + " next to the via."
+          : x.kind === "unassigned-plane" ? "Layer change " + x.from + " → " + x.to + ": reference plane " + (unassignedLayers.join(" and ") || "layer") + " has no assigned net. Fix: name the plane layer after a board net in the Layer Stack Manager or pour a plane polygon so return-path stitching can be verified."
           : "No reference plane on one side of the layer change " + x.from + " → " + x.to + ".";
-        flag(r, {id: x.via, title: "Net " + x.net + " via " + x.from + " → " + x.to, what: "Return path", detail, at: x.at, kind: x.kind, ...(sug ? {fix: sug} : {}), ...(x.distance != null ? {actual: x.distance} : {})});
+        flag(r, {id: x.via, title: "Net " + x.net + " via " + x.from + " → " + x.to, what: "Return path", detail, at: x.at, kind: x.kind, ...(x.status === "warn" ? {severity: "warning"} : {}), ...(sug ? {fix: sug} : {}), ...(x.distance != null ? {actual: x.distance} : {})});
       }
     }
   }
