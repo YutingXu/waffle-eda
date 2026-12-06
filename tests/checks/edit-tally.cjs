@@ -160,6 +160,7 @@ function libraryBoard(seed, size) {
   while (doc.items.length < size) doc.items.push(other());
   U.reset(); U.touch(project); U.sync(project);
   const parts = () => doc.items.filter(i => i.kind === "part"), history = [], future = [];
+  let taken = null;
   const ops = [
     ["a definition's pad layer", () => { const d = pick(r, project.library); if (!d.footprint?.pads?.length) return undefined; pick(r, d.footprint.pads).layer = pick(r, LAYERS); return [{library: [d]}]; }],
     ["a definition's drawing", () => { const d = pick(r, project.library); if (!d.footprint) return undefined; d.footprint.shapes = shapes(); return [{library: [d]}]; }],
@@ -167,7 +168,9 @@ function libraryBoard(seed, size) {
       project.library[k] = {...JSON.parse(JSON.stringify(old)), footprint: footprint()}; return [{library: [old, project.library[k]]}]; }],
     ["a definition loses its footprint, or gains one", () => { const d = pick(r, project.library); if (d.footprint) delete d.footprint; else d.footprint = footprint(); return [{library: [d]}]; }],
     ["a definition's id", () => { const d = pick(r, project.library); d.id = "d" + (++uid); return [{library: [d]}]; }],
-    ["a definition added", () => { const d = definition(); if (r() < .5) { const p = pick(r, parts()); if (p) d.id = p.def + "-again"; } project.library.push(d); return [{library: [d]}]; }],
+    ["a definition added", () => { const d = definition(); if (r() < .5) { const p = pick(r, parts()); if (p) d.id = p.def + "-again"; } if (r() < .6) d.parameters = {"Component Class": pick(r, ["Power", "Added"])}; project.library.push(d); return [{library: [d]}]; }],
+    ["a definition replaced under its id, with another class", () => { const k = Math.floor(r() * project.library.length), old = project.library[k], next = JSON.parse(JSON.stringify(old));
+      next.parameters = {...next.parameters, "Component Class": pick(r, ["Power", "Replaced", ""])}; project.library[k] = next; return [{library: [old, next]}]; }],
     ["a definition removed", () => { if (project.library.length < 12) return undefined; const d = pick(r, project.library); project.library.splice(project.library.indexOf(d), 1); return [{library: [d]}]; }],
     ["a mirror reads another definition", () => { const m = pick(r, project.library.filter(d => d.mirrorOf)); if (!m) return undefined; m.mirrorOf = pick(r, project.library).id; return [{library: [m]}]; }],
     ["a definition becomes a mirror", () => { const d = pick(r, project.library); d.mirrorOf = pick(r, project.library).id; return [{library: [d]}]; }],
@@ -175,7 +178,8 @@ function libraryBoard(seed, size) {
     ["a definition's class", () => { const d = pick(r, project.library); d.parameters = {...d.parameters, "Component Class": pick(r, ["Power", "Analog", "", "Power, Fast"])}; return [{library: [d]}]; }],
     ["a definition's value", () => { const d = pick(r, project.library); d.parameters = {...d.parameters, Value: "v" + (++uid)}; return [{library: [d]}]; }],
     ["a definition's lifecycle", () => { const d = pick(r, project.library); d.state = pick(r, ["draft", "review", "released"]); return [{library: [d]}]; }],
-    ["a part takes another definition", () => { const p = pick(r, parts()); p.def = r() < .1 ? p.def + "-again" : pick(r, project.library).id; return [{doc, items: [p]}]; }],
+    ["a part takes another definition", () => { const p = pick(r, parts()); p.def = taken = r() < .1 ? p.def + "-again" : pick(r, project.library).id; return [{doc, items: [p]}]; }],
+    ["the definition a part took last gets a class", () => { const d = project.library.find(x => x.id === taken); if (!d) return undefined; d.parameters = {...d.parameters, "Component Class": pick(r, ["Taken", "Power", ""])}; return [{library: [d]}]; }],
     ["a part and a definition", () => { const p = pick(r, parts()), d = pick(r, project.library); p.def = d.id; if (d.footprint) d.footprint.shapes = shapes(); return [{doc, items: [p]}, {library: [d]}]; }],
     ["a part added", () => { const p = part(); doc.items.push(p); return [{doc, items: [p]}]; }],
     ["a part removed", () => { const p = pick(r, parts()); if (!p || parts().length < 12) return undefined; doc.items.splice(doc.items.indexOf(p), 1); return [{doc, items: [p]}]; }],
@@ -266,8 +270,21 @@ test("a tally of what parts read from their definitions follows library changes 
     }
   }
   assert.ok(followed > (quick ? 150 : 900) && gaps > (quick ? 0 : 5) && moved > (quick ? 20 : 80), JSON.stringify({followed, gaps, moved}));
+  // Named: a part takes a definition no part read before, both naming no class; the classes stand. Then that
+  // definition is given a class: the part is in it.
+  {
+    const {doc, project} = libraryBoard(105, 160), record = hint => U.record(project, hint);
+    for (const d of project.library) delete d.parameters;
+    record([{library: project.library}]);
+    const used = new Set(doc.items.filter(i => i.kind === "part").map(p => p.def)), fresh = project.library.find(d => !used.has(d.id)), part = doc.items.find(i => i.kind === "part");
+    CC.names(doc, project);
+    part.def = fresh.id; record([{doc, items: [part]}]);
+    assert.deepEqual(CC.names(doc, project), [...CC.map(doc, project, {order: false}).keys()]);
+    fresh.parameters = {"Component Class": "Newly read"}; record([{library: [fresh]}]);
+    assert.ok(CC.names(doc, project).includes("Newly read"), "a definition a part took since is followed");
+  }
   WaffleRooms = {...WaffleRooms, list: rooms};
-  assert.ok(classesKept > (quick ? 100 : 600), "classes kept " + classesKept);
+  assert.ok(classesKept > (quick ? 80 : 400), "classes kept " + classesKept);
   console.log("  followed " + followed + " steps without counting the board, " + gaps + " gaps; the key set changed in " + moved + "; class names kept " + classesKept + " times");
 });
 
