@@ -292,8 +292,11 @@ globalThis.WaffleDRCOnline = (() => {
       if (index) {index.remove(item.id); index.insert(item.id, 0);}
     }
   }
-  // limit: the findings a check keeps per rule (rules.js drc's limit).
-  function online({budget = 30, maxDirty = 400, limit: LIMIT = 5000} = {}) {
+  // limit: the findings a check keeps per rule (rules.js drc's limit). By default every one: a check of
+  // the objects near an edit then gives what a full check gives without checking a type on the whole
+  // board, as it must for a rule that found more than the limit (a full check keeps the first ones it
+  // visits, which a check near an edit cannot tell).
+  function online({budget = 30, maxDirty = 400, limit: LIMIT = Infinity} = {}) {
     let state = null, partMs = 8;
     const types = (doc = state?.doc) => (R().checkedTypes || Object.keys(R().types)).filter(t => !(R()?.NET_WIDE || NET_WIDE).has(t) && R().checkSelected(doc,t,onlineMode));
     const ownerBounds = (geometry, doc, id) => WaffleGeometryReceipts.ownerBounds(geometry,
@@ -405,7 +408,7 @@ globalThis.WaffleDRCOnline = (() => {
       S?.scope(types(doc), {rules, compiled});
       return {reader, compiled};
     }
-    // A full check stops counting a rule's findings at this many, in the order it visits the board. A
+    // With a limit, a full check keeps a rule's first findings in the order it visits the board. A
     // re-check of the objects near an edit cannot tell which those are, so a rule past the limit has
     // its whole type checked on the whole board again (capped: those types).
     // overCap: the checked types with a rule that found more than cap (a summary: rules.js drc().rules).
@@ -754,7 +757,7 @@ globalThis.WaffleDRCOnline = (() => {
     // Builds the store in steps (an iterator; each next() one step of drc-certs.js building()). It is
     // dropped when the board, its rules or the engine's state changed meanwhile (stamp(): the board's
     // journal version), and kept only when it gives exactly the copper Clearance results the engine
-    // holds (a full check's; more than 5,000 results per rule are capped there, and are not kept).
+    // holds (a full check's; with a limit, a rule's results past it are not kept there, and the store is not kept).
     function* buildStore(stamp) {
       const st = state, sig = st?.rulesSig, v0 = stamp?.();
       if (!wantsStore()) return null;
