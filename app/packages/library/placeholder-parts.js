@@ -384,7 +384,7 @@ globalThis.WafflePlaceholders = (() => {
     const g = ph.generic, from = {family: g.family, params: clone(g.params), package: g.package || "", digest: g.digest, def: ph.id, map: m.map};
     const {report, members: list} = swap(project, part, ph, def, m.map);
     for (const [, i] of list) i.resolvedFrom = clone(from);
-    GP().prune(project, undefined, report.library);
+    GP().prune(project, undefined, report.library, [ph.id]);
     return {designator: part.ref, def_id: def.id, mapped: Object.keys(m.map).length, unused: m.unused, inferred: m.inferred, missing: m.missing, ...report};
   }
   function revert(project, part) {

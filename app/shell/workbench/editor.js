@@ -515,7 +515,11 @@
       folderDerived=!!folder()&&source==="pours"&&!persistDerived;
       try{
         if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo")store.record(project,touched);
-        else if(!folder()||source!=="undo")store?.touch?.(project,touched,source==="undo");
+        else{
+          store?.touch?.(project,touched,source==="undo");
+          // A folder records each change at once, the editor's own after an undo (the units it keeps) too.
+          if(source==="undo"&&touched&&folder())store?.sync?.(project);
+        }
       }finally{folderDerived=false;}
     }
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
@@ -557,6 +561,8 @@
     const units0=project.units,here=snapshot(),saved=!UNDO?(target.push(here),source.pop()):tree?UNDO.adopt(history,future,here,tree):UNDO.jump(history,future,here,n),switching=current!==saved?.current;if(!saved)return;
     if(switching)rememberDocumentView();
     const restored=UNDO?UNDO.root():JSON.parse(saved.project);
+    // The display units stay as they were: a change the restore did not make, declared as such.
+    const unitsKept=restored.units!==units0;
     if(units0)restored.units=units0;else delete restored.units;
     const newSession=saved.fileSession!==fileSession;
     if(newSession){globalThis.WaffleHost?.clearProjectPath?.();setFileSession(saved.fileSession);}
@@ -566,7 +572,7 @@
     project=restored;current=saved.current;folder()?.focus(current);
     assignSelection(saved.ids||[saved.selected].filter(Boolean),saved.selected);resetTools();
     const needsFit=switching && !restoreDocumentView(false);
-    change({source:"undo"});
+    change({source:"undo",touched:unitsKept?{fields:["units"]}:undefined});
     if(newSession){if(fileSession.imported)globalThis.WaffleEditorFiles?.bindSource(fileSession.imported);importSessionChanged();}
     if(needsFit)fit();globalThis.WaffleMotion?.undone?.(doc(),UNDO?.motion);
     info(tree?"Switched to the other branch":Math.abs(n)>1&&UNDO?(n>0?"Redone ":"Undone ")+Math.abs(n)+" steps":redo?"Redone":"Undone");

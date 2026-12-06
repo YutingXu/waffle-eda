@@ -194,6 +194,22 @@ function board() {
   assert.equal(q.library.length, 1, "0603 definition pruned");
   assert.throws(() => GP.edit(q, rr, {value: "banana"}), /Can't read the value/);
   GP.edit(q, rr, {value: "2k2"}); assert.equal(rr.value, "2.2 kΩ");
+  // A package change prunes the definition the part left, in place, and only that one: a generic
+  // definition no part used before the edit is not the edit's to remove. The list stays the same
+  // object when nothing goes.
+  const {part: other} = GP.place(q, q.documents[0], [10, 0], {family: "capacitor", value: "100n"});
+  const spare = q.library.find(d => d.id === other.def), list = q.library, left = rr.def;
+  q.documents[0].items.splice(q.documents[0].items.indexOf(other), 1);
+  const report = GP.edit(q, rr, {package: "0805"});
+  assert.equal(q.library, list, "the library is edited in place");
+  assert.ok(!q.library.some(d => d.id === left), "the definition the part left is pruned");
+  assert.ok(q.library.includes(spare), "an unused definition the edit did not touch stays");
+  assert.deepEqual(report.library.map(d => d.id), [rr.def, left], "the report names the definition added and the one pruned");
+  assert.equal(GP.prune(q, undefined, [], [rr.def]), 0, "nothing to prune: a definition still placed");
+  assert.equal(q.library, list);
+  const gone = [];
+  assert.equal(GP.prune(q, undefined, gone), 1, "without a list of definitions every unused one goes");
+  assert.deepEqual(gone, [spare]);
 }
 
 // ------------------------------------------------------------ 6. dynamic connector pins, parts across sheets, finalise
@@ -342,4 +358,35 @@ function board() {
   for (const s of smd.shapes.filter(s => s.style === "silk" && s.kind === "path")) for (const q of s.points) for (const t of tabs)
     assert.ok(!(Math.abs(q[0] - t.x) < t.w / 2 && Math.abs(q[1] - t.y) < t.h / 2), "silk off the retention tabs");
   console.log("PASS polarity marks on every polarised generic package; library health clean for every generic package and connector");
+}
+
+// ------------------------------------------------------------ the parts of a definition from the undo journal
+// A generic part's edit reads its component (gates and board copies) and the definitions it can prune
+// from the undo journal's item projections when the journal holds the project (WaffleUndoStore.partsOf),
+// as the project stood when the edit began; the result is the one a pass over every document gives.
+{
+  require(require("../support/app-source-paths.cjs").appFile("undo-store"));
+  const U = WaffleUndoStore;
+  for (const extra of [0, 1200]) {
+    const p = A.project("Journal", []), sch = p.documents[0], brd = p.documents.find(d => d.kind === "pcb") || (p.documents.push({...A.sheet("pcb", "Board"), id: "brd"}), p.documents.at(-1));
+    const {part} = GP.place(p, sch, [0, 0], {family: "resistor", value: "1k"});
+    const {part: other} = GP.place(p, sch, [20, 0], {family: "resistor", value: "1k"});
+    part.link = other.link = undefined;
+    brd.items.push({...JSON.parse(JSON.stringify(part)), id: "copy", link: "L1", layer: "Top", x: 5, y: 5}); part.link = "L1";
+    for (let k = 0; k < extra; k++) brd.items.push({id: "v" + k, kind: "via", x: k, y: 0, diameter: .6, drill: .3, layer: "Multi"});
+    const clone = JSON.parse(JSON.stringify(p)), at = q => q.documents[0].items.find(i => i.id === part.id);
+    const scanned = GP.edit(clone, at(clone), {package: "0805", value: "4k7"});
+    U.reset(); U.mark(p);
+    const history = [], future = [], m = U.mark(p);
+    let report;
+    U.duringEdit(() => { report = GP.edit(p, part, {package: "0805", value: "4k7"}); });
+    U.checkpoint(history, future, m); U.record(p);
+    assert.ok(U.partsOf(p, [part.def]), "the journal answered");
+    assert.equal(JSON.stringify(p), JSON.stringify(clone), "the same project as a pass over every document gives (" + extra + ")");
+    assert.deepEqual(report.library.map(d => d.id), scanned.library.map(d => d.id));
+    assert.equal(brd.items.find(i => i.id === "copy").value, "4.7 kΩ", "the board copy follows");
+    assert.equal(other.value, "1 kΩ", "another part of the old definition keeps its own");
+    U.reset();
+  }
+  console.log("PASS a generic part's edit reads its component from the undo journal");
 }
