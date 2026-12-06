@@ -558,6 +558,22 @@ globalThis.WaffleInsights = (() => {
     // journal: {store, settle} — the journal the engine reads from its own cursor (store: WaffleUndoStore
     // or a worker's mirror; settle: false leaves an edit that is not recorded yet alone, as a reader
     // that must not serialise the project does). Without one (headless) every pass is a full one.
+    // What the signals model says of each net it names (its signal, leg, pair stage and tags), once
+    // per model. A part edit can span a signal through the part to nets the edit did not touch (a
+    // series resistor joins a pair's next stage), which makes them high speed or brings them under
+    // a rule: those nets are concerned as well.
+    const factsOf = new WeakMap();
+    function signalFacts(M) {
+      let f = factsOf.get(M);
+      if (f) return f;
+      f = new Map();
+      const add = n => { if (f.has(n)) return; const s = M.signalOf(n); f.set(n, JSON.stringify([s && [s.id, s.polarity, s.leg, s.stage], M.tagNames(n).sort()])); };
+      for (const n of M.byNet.keys()) add(n);
+      for (const list of Object.values(M.legacy().netClasses || {})) for (const n of list) add(n);
+      factsOf.set(M, f);
+      return f;
+    }
+    const signalModel = (project, doc) => { try { return G.WaffleSignals?.model ? G.WaffleSignals.model(project, doc) : null; } catch { return null; } };
     function* update(project, doc, defs, journal = null, opts = {}) {
       const t0 = paced = now(), kind = doc.kind;
       if (!KINDS.includes(kind)) return {insights: [], mode: "none", ms: 0};
@@ -573,7 +589,7 @@ globalThis.WaffleInsights = (() => {
       const known = !!(st && st.project === project && S && outside && !outsideMoved(outside, opts) && st.optsSig === optsSig && st.live);
       // Why a run starts from scratch (reported with the result; tests and the perf probe read it).
       let why = known ? null : !st ? "first" : !S || !outside ? "journal" : outsideMoved(outside, opts) ? "outside items" : "options";
-      let full = !known, dirty = null, nets = null, boxes = null, kinds = null;
+      let full = !known, dirty = null, nets = null, boxes = null, kinds = null, signals = st?.signals ?? null;
       const updates = [], edits = []; // applied to the indexes only when the run finishes, so an abandoned run leaves no trace
       // Poured copper as this pass sees it, and what a refill changed since the last pass. The journal
       // counts every replacement of the regions; where it counted none, they are not read.
@@ -590,6 +606,16 @@ globalThis.WaffleInsights = (() => {
             edits.push({id, was: o.was, now: o.now});
             const wasBox = o.was ? note(o.was, st.boxes.get(id)) : null;
             updates.push([id, o.was, wasBox, o.now ? {nets: o.now.nets, box: note(o.now, o.now.box(BOX)), item: S.items.get(id)} : null]);
+          }
+          // Only a part's pins, designator or definition change the signals model.
+          if (kinds.has("part") && st.signals) {
+            const M = signalModel(project, doc);
+            if (M !== st.signals) {
+              const a = signalFacts(st.signals), b = M ? signalFacts(M) : new Map();
+              for (const [n, k] of a) if (b.get(n) !== k) nets.add(n);
+              for (const n of b.keys()) if (!a.has(n)) nets.add(n);
+            }
+            signals = M;
           }
         }
       }
@@ -682,6 +708,7 @@ globalThis.WaffleInsights = (() => {
       st.listing = relist(full ? null : st.listing, st.cache, full ? null : changes);
       if (!full) { commit(st, updates, v.count); st.at = cursor.seq; st.cursor = cursor; }
       st.notes = ctx.notes; st.inputStamps = inputStamps; st.pours = pours;
+      st.signals = full ? (kind === "pcb" ? signalModel(project, doc) : null) : signals;
       docs.set(doc.id, st);
       return {insights: list(doc.id), mode: full ? "full" : "incremental", why, ms: now() - t0, at: st.at, ran, dirty: dirty?.size ?? doc.items.length, notes: ctx.notes, owed: [...st.owed]};
     }

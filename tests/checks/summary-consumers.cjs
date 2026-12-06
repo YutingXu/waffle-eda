@@ -213,6 +213,26 @@ async function run(label, count, {seed, steps, checks, script}) {
 // ------------------------------------------------------------------ single cases
 // Nets and designators that only one object carries: each appears with one edit and is gone with the
 // next, by a change of the object, its removal, its replacement or Undo.
+// Series parts that carry the CLK pair on to a next stage: the stage's nets become a pair (and high
+// speed) without being edited themselves, and stop being one when a part leaves the chain.
+const seriesStage = (B, ed) => {
+  const {doc} = B, rs = doc.items.filter(i => i.kind === "part" && i.def === "std-r"), [p, q] = rs, on = (...items) => ({doc, items});
+  const tracks = doc.items.filter(i => i.kind === "track").slice(0, 4);
+  const staged = (pos, neg) => () => { const pairs = WaffleRules.diffPairs(doc, {project: ed.project}); assert.equal(pairs.some(x => x.positive === pos && x.negative === neg), true, "a pair stage " + pos + "/" + neg + ": " + JSON.stringify(pairs)); };
+  // Other parts on the pair's nets leave them first, so that each leg's next stage is one net; the
+  // next stage's nets are routed (tracks on two nets of their own).
+  const others = doc.items.filter(i => i.kind === "part" && i !== p && i !== q && Object.values(i.pinNets || {}).some(n => /^CLK_/.test(n)));
+  return [
+    ["the pair's nets left to two resistors", () => ed.edit(() => { for (const o of others) o.pinNets = Object.fromEntries(Object.entries(o.pinNets).map(([k, n]) => [k, /^CLK_/.test(n) ? "" : n])); }, on(...others))],
+    ["tracks on the next stage's nets", () => ed.edit(() => { tracks.forEach((t, k) => { t.net = ["STG_P", "STG_N", "STG_N", "STG_M"][k]; }); }, on(...tracks))],
+    ["positive leg through a resistor", () => ed.edit(() => { p.pinNets = {"1": "CLK_P", "2": "STG_P"}; }, on(p))],
+    ["negative leg through another", () => { ed.edit(() => { q.pinNets = {"1": "CLK_N", "2": "STG_N"}; }, on(q)); staged("STG_P", "STG_N")(); }],
+    ["the stage moved to another net", () => { ed.edit(() => { q.pinNets = {"1": "CLK_N", "2": "STG_M"}; }, on(q)); staged("STG_P", "STG_M")(); }],
+    ["undo", () => ed.go(-1)], ["redo", () => ed.go(1)],
+    ["moved", () => ed.edit(() => { p.x += 1; }, on(p))],
+    ["the positive leg leaves the chain", () => ed.edit(() => { p.pinNets = {"1": "N0", "2": "N1"}; }, on(p))],
+    ["undo", () => ed.go(-1)]];
+};
 const comeAndGo = (B, ed) => {
   const {doc, make} = B, of = k => doc.items.filter(i => i.kind === k), on = (...items) => ({doc, items});
   const t = of("track")[3], v = of("via")[2], p = of("part")[1], q = of("part")[4], d = of("pad")[0];
@@ -412,6 +432,9 @@ async function oneReading() {
   });
   await test("nets that only one object carries come and go with it", async () => {
     await run("nets of their own", 140, {seed: 21, checks: light, script: comeAndGo});
+  });
+  await test("a part that carries a pair to a next stage concerns the stage's nets", async () => {
+    for (const seed of [31, 32]) await run("series stage", 140, {seed, checks: every, script: seriesStage});
   });
   await test("signals: a move is no change, and an unrecorded edit is taken up", signalCases);
   await test("an edit that lands while Design Insights walks the board", editDuringWalk);
