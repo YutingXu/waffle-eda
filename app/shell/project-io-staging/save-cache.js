@@ -135,9 +135,10 @@ globalThis.WaffleSaveCache = (() => {
       if (!m.has(d)) m.set(d, new ArcsText(copper, d));
       return m.get(d);
     }
-    function layout(root) {
-      const segs = [], nodes = [], owners = [];
-      const itemsOf = new Map();
+    // part: {value, depth}: that value alone, from a segment of its own to the end of its last.
+    function layout(root, part = null) {
+      const segs = [], nodes = [], owners = [], defs = [];
+      const itemsOf = new Map(), library = Array.isArray(root?.library) ? root.library : null;
       if (Array.isArray(root?.documents)) for (const d of root.documents) if (d && Array.isArray(d.items)) itemsOf.set(d.items, d);
       let s = "", owner = null;
       // A region the pour engine holds as runs: each field its copper holds (WafflePCBPours.heldFields,
@@ -159,10 +160,15 @@ globalThis.WaffleSaveCache = (() => {
           s += "[\n" + inner;
           // The elements of a document's items list carry that document (journal certification).
           const was = owner; owner = depth + 1 === FRONTIER ? itemsOf.get(v) || null : null;
+          // Each definition of the library starts a segment and ends one (defs: [definition, first, end]),
+          // so that a draft can lay it out again alone.
+          const own = depth === 1 && v === library;
           for (let i = 0; i < v.length; i++) {
             if (i) s += ",\n" + inner;
             const x = v[i];
-            if (skip(x)) s += "null"; else walk(x, depth + 1, expanded && largeRegion(x));
+            if (skip(x)) s += "null";
+            else if (own && x && typeof x === "object") { segs.push(s); s = ""; const first = segs.length; walk(x, depth + 1); segs.push(s); s = ""; defs.push(x, first, segs.length); }
+            else walk(x, depth + 1, expanded && largeRegion(x));
           }
           owner = was;
           s += "\n" + pad(2 * depth) + "]";
@@ -197,15 +203,16 @@ globalThis.WaffleSaveCache = (() => {
         }
         s += first ? "{}" : "\n" + pad(2 * depth) + "}";
       }
+      if (part) { walk(part.value, part.depth); segs.push(s); return {segs, nodes, owners, defs}; }
       walk(root, 0);
       segs.push(s + "\n");
-      return {segs, nodes, owners};
+      return {segs, nodes, owners, defs};
     }
     // Sliced pass: step(ms) works for about ms and returns true when done.
     // o.journal: certify unchanged documents through the undo journal (autosave). Explicit saves and
     // serialize() read every item.
     function job(p, o = {}) {
-      const t0 = perf(), {segs, nodes, owners} = layout(p), ents = new Array(segs.length), liveLarge = new Set();
+      const t0 = perf(), {segs, nodes, owners, defs} = layout(p), ents = new Array(segs.length), liveLarge = new Set();
       let i = 0, spent = perf() - t0, done = null;
       stats.made = stats.reused = 0; stats.certified = 0;
       // Versions now, per document; a document whose versions are unchanged since the last pass
@@ -256,7 +263,7 @@ globalThis.WaffleSaveCache = (() => {
           const held = new Map();
           for (const [d, v0] of at0) { if (v0 && sameVersion(versions(d), v0)) { certified.set(d, v0); held.set(d, v0); } else certified.delete(d); }
           // (for draft(): which segment is which item of which document, and the versions it holds)
-          Object.defineProperty(done, "layout", {value: {nodes, owners, versions: o.documentVersions || family0 !== (U?.familyVersion?.() ?? null) ? null : held, family: family0}});
+          Object.defineProperty(done, "layout", {value: {nodes, owners, defs, versions: o.documentVersions || family0 !== (U?.familyVersion?.() ?? null) ? null : held, family: family0}});
           Object.assign(stats, {passes: stats.passes + 1, nodes: nodes.length / 3, ms: spent});
           return true;
         },
@@ -391,14 +398,15 @@ globalThis.WaffleSaveCache = (() => {
     // ---- drafts (autosave) -----------------------------------------------------------------
     // A draft is a state cut into its recovery chunks, the chunks() boundaries and keys, each chunk
     // holding its own segments: {list: [chunk], total, prevRuns, runs}, a chunk {segs, ents, items
-    // (the document item each node segment is, else undefined), bytes, size, key}. The draft after
-    // edits the undo journal names, of the items of the documents only, rewrites the chunks that
-    // hold those items: their segments are patched (a node for an item that changed, a node and its
-    // separator for one that came or went), and they are cut again from the first of them until a
-    // boundary falls where one fell before, so every other chunk is the previous draft's, key and
-    // all. Anything else (a field, the library, the pours, a list that empties or fills, an edit the
-    // journal cannot name, a previous draft that is not the last one made) makes the draft whole,
-    // as job() and chunks() make it.
+    // (the document item each node segment is, or the library definition each segment of its text
+    // is, else undefined), bytes, size, key}. The draft after edits the undo journal names, of the
+    // items of the documents and the definitions of the library changed in place only, rewrites the
+    // chunks that hold them: their segments are patched (a node for an item that changed, a node and
+    // its separator for one that came or went, a definition laid out again alone), and they are cut
+    // again from the first of them until a boundary falls where one fell before, so every other chunk
+    // is the previous draft's, key and all. Anything else (a field, a definition that comes or goes,
+    // the pours, a list that empties or fills, an edit the journal cannot name, a previous draft that
+    // is not the last one made) makes the draft whole, as job() and chunks() make it.
     //   draft(p, prev, o) -> {step(ms) -> done, result() -> draft}   (prev: the previous draft written)
     const DRAFT_ITEMS = 2000;
     let last = null;   // {draft, project, docs, versions: Map doc -> versions, at: Map item -> chunk, probes: Map probe -> [chunk], nodes}
@@ -433,39 +441,44 @@ globalThis.WaffleSaveCache = (() => {
     function draftOf(st, prev, p) {
       const {segs, ents, bytes} = st, layout = st.layout, items = new Array(segs.length), at = new Map();
       if (layout) for (let i = 0; i < layout.nodes.length; i += 3) if (layout.owners[i / 3]) items[layout.nodes[i + 2]] = layout.nodes[i];
+      // (each segment of a definition carries it; the chunk of its first is where it is found)
+      if (layout) for (let i = 0; i < layout.defs.length; i += 3) for (let j = layout.defs[i + 1]; j < layout.defs[i + 2]; j++) items[j] = layout.defs[i];
       const prevProbes = prev?.list && prev.list[0]?.segs ? probesOf(prev.list) : null, list = [];
       let total = 0;
       cutRange(segs, ents, bytes, 0, segs.length, (a, b, size) => {
         const c = {segs: segs.slice(a, b), ents: ents.slice(a, b), items: items.slice(a, b), bytes: bytes.slice(a, b), size, key: null};
         keyFrom(c, prevProbes);
-        for (const v of c.items) if (v) at.set(v, c);
+        for (const v of c.items) if (v && !at.has(v)) at.set(v, c);
         list.push(c); total += size;
       }, true);
       const d = {list, total, prevRuns: prev?.runs || null};
-      last = layout?.versions && p?.documents ? {draft: d, project: p, docs: p.documents.slice(), versions: layout.versions, family: layout.family, at, probes: probesOf(list), nodes: layout.nodes.length / 3} : null;
+      last = layout?.versions && p?.documents ? {draft: d, project: p, docs: p.documents.slice(), versions: layout.versions, family: layout.family, at, probes: probesOf(list), nodes: layout.nodes.length / 3, library: p.library} : null;
       return d;
     }
     // What else than items a draft holds, as the journal counts it: a gap, the document's own fields
     // and poured regions, the project's fields and parameters, the library (componentFamilies is
     // compared apart, familyVersion). Items alone are patched.
-    const VERSION_KEYS = ["floor", "outer", "pours", "meanders", "sourceFill", "project", "parameters", "library"];
+    const VERSION_KEYS = ["floor", "outer", "pours", "meanders", "sourceFill", "project", "parameters"];
     // The draft after the edits since `last`, or null when it is to be made whole.
     function patched(p, prev, o) {
       const L = last, U = journal();
       if (!L || !U || o.documentVersions || prev !== L.draft || L.project !== p || !Array.isArray(p?.documents) || p.documents.length !== L.docs.length) return null;
       const versions = new Map(), work = [], family = U.familyVersion?.() ?? null;
-      if (family !== L.family) return null;
+      if (family !== L.family || L.library !== p.library) return null;
+      // Definitions changed in place, as the journal names them: each is laid out again alone.
+      let named = null;
       for (let k = 0; k < p.documents.length; k++) {
         const d = p.documents[k], v0 = L.versions.get(d), v = d === L.docs[k] && v0 ? U.documentVersions(d, p) : null;
         if (!v) return null;
         for (const key of VERSION_KEYS) if (v[key] !== v0[key]) return null;
+        if (v.library !== v0.library && !named) { named = U.definitionsChanged?.(v0.library); if (!named) return null; }
         versions.set(d, v);
         if (v.items === v0.items) continue;
         const sides = U.recordedSides?.(d, v0.seq, DRAFT_ITEMS), placed = sides?.sides && U.placedItems?.(d, v0.seq, DRAFT_ITEMS);
         if (!sides?.sides || !placed || sides.seq !== v.seq) return null;
         work.push([d, sides.sides, placed]);
       }
-      if (!work.length) { L.versions = versions; return L.draft; }
+      if (!work.length && !named?.size) { L.versions = versions; return L.draft; }
       // The chunks the edits reach, and one on each side (a node's separator can be in either).
       const index = new Map(L.draft.list.map((c, k) => [c, k])), reach = new Set();
       const touch = c => { const k = index.get(c); if (k === undefined) return false; reach.add(k); return true; };
@@ -481,6 +494,11 @@ globalThis.WaffleSaveCache = (() => {
           const c = k >= 0 && k < d.items.length ? L.at.get(d.items[k]) : null;
           if (!c || !touch(c)) return null;
         }
+      }
+      // (a definition's segments can run over several chunks)
+      if (named) for (const def of named.keys()) {
+        const c = L.at.get(def); if (!c || !touch(c)) return null;
+        for (let k = index.get(c); k + 1 < L.draft.list.length && L.draft.list[k].items[L.draft.list[k].items.length - 1] === def; k++) reach.add(k + 1);
       }
       const runs = [];
       for (const k of [...reach].sort((a, b) => a - b)) {
@@ -532,6 +550,19 @@ globalThis.WaffleSaveCache = (() => {
           nodes++;
         }
       }
+      if (named) for (const def of named.keys()) {
+        const f = find(def); if (!f) return null;
+        const [g, j] = f;
+        let end = j; while (end < g.items.length && g.items[end] === def) end++;
+        const out = layout(null, {value: def, depth: 2});
+        if (out.defs.length) return null;
+        const ents = new Array(out.segs.length), items = new Array(out.segs.length).fill(def), bytes = new Array(out.segs.length);
+        for (let i = 0; i < out.nodes.length; i += 3) { const e = node(out.nodes[i], out.nodes[i + 1]), at = out.nodes[i + 2]; out.segs[at] = e.t; ents[at] = e; }
+        for (let i = 0; i < out.segs.length; i++) { const x = out.segs[i]; if (typeof x !== "string") return null; bytes[i] = ents[i] ? ents[i].b : utf8(x); }
+        nodes += out.nodes.length / 3;
+        for (let i = j; i < end; i++) if (g.ents[i]) nodes--;
+        g.segs.splice(j, end - j, ...out.segs); g.ents.splice(j, end - j, ...ents); g.items.splice(j, end - j, ...items); g.bytes.splice(j, end - j, ...bytes);
+      }
       // Cut each region again, going on into the chunks after it until a chunk closes where the
       // region ends (a boundary of the previous draft: every chunk after it stands).
       const list = L.draft.list, out = [], made = [], gone = [];
@@ -560,8 +591,9 @@ globalThis.WaffleSaveCache = (() => {
       }
       for (let k = next; k < list.length; k++) out.push(list[k]);
       for (const c of gone) { const k = probeOf(c), l = L.probes.get(k); if (l) { const at = l.indexOf(c); if (at >= 0) l.splice(at, 1); if (!l.length) L.probes.delete(k); } }
+      const placed = new Set();
       for (const c of made) {
-        for (const v of c.items) if (v) L.at.set(v, c);
+        for (const v of c.items) if (v && !placed.has(v)) { placed.add(v); L.at.set(v, c); }
         const k = probeOf(c), l = L.probes.get(k); if (l) l.push(c); else L.probes.set(k, [c]);
       }
       const d = {list: out, total, prevRuns: prev.runs || null};
