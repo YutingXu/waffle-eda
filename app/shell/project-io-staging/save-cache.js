@@ -22,7 +22,9 @@
 // edit on a 25k-object board becomes a patch of a few hundred bytes.
 //
 //   WaffleSaveCache.state(p)            -> state (urgent, one go)
-//   WaffleSaveCache.job(p, {journal})   -> {step(ms) -> done, result()} (sliced, for autosave)
+//   WaffleSaveCache.job(p, {journal})   -> {step(ms) -> done, result()} (sliced)
+//   WaffleSaveCache.draft(p, prev, {journal}) -> {step(ms) -> done, result()} (a recovery draft cut
+//                                        into chunks, made from the previous one: drafts below)
 //   WaffleSaveCache.text(state)         -> canonical text;  serialize(p) -> text
 //   WaffleSaveCache.diff(a, b)          -> {size, length, hunks: [[at, del, text]], bytes}
 //   WaffleSaveCache.create()            -> an independent instance (tests)
@@ -208,7 +210,7 @@ globalThis.WaffleSaveCache = (() => {
       stats.made = stats.reused = 0; stats.certified = 0;
       // Versions now, per document; a document whose versions are unchanged since the last pass
       // that read it is certified, and is certified again at the end only if they still hold.
-      const U = o.journal ? journal() : null, at0 = new Map();
+      const U = o.journal ? journal() : null, at0 = new Map(), family0 = U?.familyVersion?.() ?? null;
       const versions = o.documentVersions || (U && (d => U.documentVersions(d, p)));
       if (versions && Array.isArray(p?.documents)) for (const d of p.documents) at0.set(d, versions(d));
       // trusted: per document, true (no item changed since the pass that certified it), a Set of the
@@ -251,7 +253,10 @@ globalThis.WaffleSaveCache = (() => {
           spent += perf() - t;
           prune(ents, nodes.length / 3, liveLarge);
           // Every item of each document was read (or certified) in this pass at these versions.
-          for (const [d, v0] of at0) { if (v0 && sameVersion(versions(d), v0)) certified.set(d, v0); else certified.delete(d); }
+          const held = new Map();
+          for (const [d, v0] of at0) { if (v0 && sameVersion(versions(d), v0)) { certified.set(d, v0); held.set(d, v0); } else certified.delete(d); }
+          // (for draft(): which segment is which item of which document, and the versions it holds)
+          Object.defineProperty(done, "layout", {value: {nodes, owners, versions: o.documentVersions || family0 !== (U?.familyVersion?.() ?? null) ? null : held, family: family0}});
           Object.assign(stats, {passes: stats.passes + 1, nodes: nodes.length / 3, ms: spent});
           return true;
         },
@@ -378,9 +383,210 @@ globalThis.WaffleSaveCache = (() => {
       if (first < st.segs.length || !out.length) close(st.segs.length);
       return {state: st, list: out, prevRuns: prev?.runs || null};
     }
-    const chunkText = (st, c) => c.end === c.first + 1 ? String(st.segs[c.first]) : st.segs.slice(c.first, c.end).join("");
+    // (a chunk of a draft holds its own segments, c.segs)
+    const chunkText = (st, c) => c.segs ? (c.segs.length === 1 ? String(c.segs[0]) : c.segs.join("")) : c.end === c.first + 1 ? String(st.segs[c.first]) : st.segs.slice(c.first, c.end).join("");
     // A chunk that is one region's copper (a segment the pour engine holds as runs): that copper, else null.
-    const chunkCopper = (st, c) => c.end === c.first + 1 && typeof st.segs[c.first] !== "string" ? st.segs[c.first] : null;
+    const chunkCopper = (st, c) => c.segs ? (c.segs.length === 1 && typeof c.segs[0] !== "string" ? c.segs[0] : null) : c.end === c.first + 1 && typeof st.segs[c.first] !== "string" ? st.segs[c.first] : null;
+
+    // ---- drafts (autosave) -----------------------------------------------------------------
+    // A draft is a state cut into its recovery chunks, the chunks() boundaries and keys, each chunk
+    // holding its own segments: {list: [chunk], total, prevRuns, runs}, a chunk {segs, ents, items
+    // (the document item each node segment is, else undefined), bytes, size, key}. The draft after
+    // edits the undo journal names, of the items of the documents only, rewrites the chunks that
+    // hold those items: their segments are patched (a node for an item that changed, a node and its
+    // separator for one that came or went), and they are cut again from the first of them until a
+    // boundary falls where one fell before, so every other chunk is the previous draft's, key and
+    // all. Anything else (a field, the library, the pours, a list that empties or fills, an edit the
+    // journal cannot name, a previous draft that is not the last one made) makes the draft whole,
+    // as job() and chunks() make it.
+    //   draft(p, prev, o) -> {step(ms) -> done, result() -> draft}   (prev: the previous draft written)
+    const DRAFT_ITEMS = 2000;
+    let last = null;   // {draft, project, docs, versions: Map doc -> versions, at: Map item -> chunk, probes: Map probe -> [chunk], nodes}
+    const probeOf = c => (c.segs.length > 1 && c.ents[1]) || c.ents[0] || c.segs[0];
+    const sameSegs = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+    // Cuts segments [from, n) into chunks as chunks() does: close(first, end, size) for each chunk.
+    // At the end of the state (last) the rest is a chunk; else it is left open. Returns where the
+    // open rest starts (n when the last chunk closed at n).
+    function cutRange(segs, ents, bytes, from, n, close, last, {mask = 63, maxBytes = 262144} = {}) {
+      let first = from, size = 0;
+      const end = e => { close(first, e, size); first = e; size = 0; };
+      for (let i = from; i < n; i++) {
+        const own = bytes[i] >= maxBytes || typeof segs[i] !== "string";
+        if (own && i > first) end(i);
+        size += bytes[i];
+        const e = ents[i];
+        if ((e && (e.h & mask) === 0) || size >= maxBytes || own) end(i + 1);
+      }
+      if (last && (first < n || n === 0)) end(n);
+      return first;
+    }
+    // A new chunk takes the key of a chunk of prev with its very segments (chunks()).
+    function keyFrom(c, probes) {
+      const alike = probes?.get(probeOf(c));
+      if (alike) for (const old of alike) if (old.key && sameSegs(old.segs, c.segs)) { c.key = old.key; return; }
+    }
+    function probesOf(list) {
+      const m = new Map();
+      for (const c of list) { const k = probeOf(c), l = m.get(k); if (l) l.push(c); else m.set(k, [c]); }
+      return m;
+    }
+    function draftOf(st, prev, p) {
+      const {segs, ents, bytes} = st, layout = st.layout, items = new Array(segs.length), at = new Map();
+      if (layout) for (let i = 0; i < layout.nodes.length; i += 3) if (layout.owners[i / 3]) items[layout.nodes[i + 2]] = layout.nodes[i];
+      const prevProbes = prev?.list && prev.list[0]?.segs ? probesOf(prev.list) : null, list = [];
+      let total = 0;
+      cutRange(segs, ents, bytes, 0, segs.length, (a, b, size) => {
+        const c = {segs: segs.slice(a, b), ents: ents.slice(a, b), items: items.slice(a, b), bytes: bytes.slice(a, b), size, key: null};
+        keyFrom(c, prevProbes);
+        for (const v of c.items) if (v) at.set(v, c);
+        list.push(c); total += size;
+      }, true);
+      const d = {list, total, prevRuns: prev?.runs || null};
+      last = layout?.versions && p?.documents ? {draft: d, project: p, docs: p.documents.slice(), versions: layout.versions, family: layout.family, at, probes: probesOf(list), nodes: layout.nodes.length / 3} : null;
+      return d;
+    }
+    // What else than items a draft holds, as the journal counts it: a gap, the document's own fields
+    // and poured regions, the project's fields and parameters, the library (componentFamilies is
+    // compared apart, familyVersion). Items alone are patched.
+    const VERSION_KEYS = ["floor", "outer", "pours", "meanders", "sourceFill", "project", "parameters", "library"];
+    // The draft after the edits since `last`, or null when it is to be made whole.
+    function patched(p, prev, o) {
+      const L = last, U = journal();
+      if (!L || !U || o.documentVersions || prev !== L.draft || L.project !== p || !Array.isArray(p?.documents) || p.documents.length !== L.docs.length) return null;
+      const versions = new Map(), work = [], family = U.familyVersion?.() ?? null;
+      if (family !== L.family) return null;
+      for (let k = 0; k < p.documents.length; k++) {
+        const d = p.documents[k], v0 = L.versions.get(d), v = d === L.docs[k] && v0 ? U.documentVersions(d, p) : null;
+        if (!v) return null;
+        for (const key of VERSION_KEYS) if (v[key] !== v0[key]) return null;
+        versions.set(d, v);
+        if (v.items === v0.items) continue;
+        const sides = U.recordedSides?.(d, v0.seq, DRAFT_ITEMS), placed = sides?.sides && U.placedItems?.(d, v0.seq, DRAFT_ITEMS);
+        if (!sides?.sides || !placed || sides.seq !== v.seq) return null;
+        work.push([d, sides.sides, placed]);
+      }
+      if (!work.length) { L.versions = versions; return L.draft; }
+      // The chunks the edits reach, and one on each side (a node's separator can be in either).
+      const index = new Map(L.draft.list.map((c, k) => [c, k])), reach = new Set();
+      const touch = c => { const k = index.get(c); if (k === undefined) return false; reach.add(k); return true; };
+      for (const [d, sides, placed] of work) {
+        for (const e of sides) {
+          const c = L.at.get(e.item);
+          if (c) touch(c); else if (!(e.was === undefined && e.present)) return null;
+          if (e.was === undefined && e.present && !placed.has(e.item)) return null;
+        }
+        for (const [item, i] of placed) {
+          let k = i - 1; while (k >= 0 && placed.has(d.items[k])) k--;
+          if (k < 0) { k = i + 1; while (k < d.items.length && placed.has(d.items[k])) k++; }
+          const c = k >= 0 && k < d.items.length ? L.at.get(d.items[k]) : null;
+          if (!c || !touch(c)) return null;
+        }
+      }
+      const runs = [];
+      for (const k of [...reach].sort((a, b) => a - b)) {
+        const lo = Math.max(0, k - 1), hi = Math.min(L.draft.list.length - 1, k + 1), r = runs[runs.length - 1];
+        if (r && lo <= r[1] + 1) r[1] = Math.max(r[1], hi); else runs.push([lo, hi]);
+      }
+      // Each run of chunks as one list of segments: the edits are made in it, by identity.
+      const regions = runs.map(([lo, hi]) => {
+        const g = {lo, hi, segs: [], ents: [], items: [], bytes: []};
+        for (let k = lo; k <= hi; k++) { const c = L.draft.list[k]; g.segs.push(...c.segs); g.ents.push(...c.ents); g.items.push(...c.items); g.bytes.push(...c.bytes); }
+        return g;
+      });
+      const regionOf = new Map();
+      for (const g of regions) for (let k = g.lo; k <= g.hi; k++) regionOf.set(L.draft.list[k], g);
+      const where = new Map();   // item -> region, for the items this draft places
+      const find = item => { const c = L.at.get(item), g = where.get(item) || (c && regionOf.get(c)); if (!g) return null; const j = g.items.indexOf(item); return j < 0 ? null : [g, j]; };
+      const SEP = ",\n" + pad(2 * FRONTIER);
+      let nodes = 0;
+      for (const [d, sides, placed] of work) {
+        // Items that went, or that come again elsewhere: their node and a separator leave.
+        for (const e of sides) {
+          if (e.present && !placed.has(e.item)) continue;
+          if (e.was === undefined) continue;
+          const f = find(e.item); if (!f) return null;
+          const [g, j] = f;
+          if (j > 0 && g.segs[j - 1] === SEP && !g.items[j - 1] && !g.ents[j - 1]) cutOut(g, j - 1, 2);
+          else if (j + 1 < g.segs.length && g.segs[j + 1] === SEP && !g.items[j + 1] && !g.ents[j + 1]) cutOut(g, j, 2);
+          else return null;
+          L.at.delete(e.item); where.delete(e.item); nodes--;
+        }
+        // Items that changed where they stand: their node again.
+        for (const e of sides) {
+          if (!e.present || placed.has(e.item)) continue;
+          const f = find(e.item); if (!f) return null;
+          const [g, j] = f, n = node(e.item, FRONTIER);
+          g.segs[j] = n.t; g.ents[j] = n; g.bytes[j] = n.b;
+        }
+        // Items that came, in the order of the list: after the item before them, else before the first.
+        for (const [item, i] of placed) {
+          const n = node(item, FRONTIER);
+          if (i > 0) {
+            const f = find(d.items[i - 1]); if (!f) return null;
+            const [g, j] = f; cutIn(g, j + 1, [SEP, n.t], [undefined, n], [undefined, item], [SEP.length, n.b]); where.set(item, g);
+          } else {
+            let k = 1; while (k < d.items.length && placed.has(d.items[k])) k++;
+            const f = k < d.items.length ? find(d.items[k]) : null; if (!f) return null;
+            const [g, j] = f; cutIn(g, j, [n.t, SEP], [n, undefined], [item, undefined], [n.b, SEP.length]); where.set(item, g);
+          }
+          nodes++;
+        }
+      }
+      // Cut each region again, going on into the chunks after it until a chunk closes where the
+      // region ends (a boundary of the previous draft: every chunk after it stands).
+      const list = L.draft.list, out = [], made = [], gone = [];
+      let next = 0, total = L.draft.total;
+      for (let r = 0; r < regions.length; r++) {
+        const g = regions[r];
+        if (g.done) continue;
+        for (let k = next; k < g.lo; k++) out.push(list[k]);
+        for (let k = g.lo; k <= g.hi; k++) { total -= list[k].size; gone.push(list[k]); }
+        const cuts = [];
+        let from = 0;
+        for (;;) {
+          from = cutRange(g.segs, g.ents, g.bytes, from, g.segs.length, (a, b, size) => cuts.push([a, b, size]), g.hi === list.length - 1);
+          if (from === g.segs.length) break;
+          // The rest did not close at the region's end: the next chunk (or region) joins it.
+          const h = regions[r + 1], k = g.hi + 1;
+          if (h && h.lo === k) { h.done = true; for (let j = h.lo; j <= h.hi; j++) { total -= list[j].size; gone.push(list[j]); } g.hi = h.hi; append(g, h); r++; }
+          else { total -= list[k].size; gone.push(list[k]); g.hi = k; append(g, list[k]); }
+        }
+        for (const [a, b, size] of cuts) {
+          const c = {segs: g.segs.slice(a, b), ents: g.ents.slice(a, b), items: g.items.slice(a, b), bytes: g.bytes.slice(a, b), size, key: null};
+          keyFrom(c, L.probes);
+          out.push(c); made.push(c); total += size;
+        }
+        next = g.hi + 1;
+      }
+      for (let k = next; k < list.length; k++) out.push(list[k]);
+      for (const c of gone) { const k = probeOf(c), l = L.probes.get(k); if (l) { const at = l.indexOf(c); if (at >= 0) l.splice(at, 1); if (!l.length) L.probes.delete(k); } }
+      for (const c of made) {
+        for (const v of c.items) if (v) L.at.set(v, c);
+        const k = probeOf(c), l = L.probes.get(k); if (l) l.push(c); else L.probes.set(k, [c]);
+      }
+      const d = {list: out, total, prevRuns: prev.runs || null};
+      L.draft = d; L.versions = versions; L.nodes += nodes;
+      stats.made = made.length;
+      if (byText.size > L.nodes * 1.25 + 1024) { const live = []; for (const c of out) for (const e of c.ents) if (e) live.push(e); prune(live, L.nodes, new Set(live.filter(e => e.t.length > BIG_KEY))); }
+      return d;
+    }
+    function append(g, c) { g.segs.push(...c.segs); g.ents.push(...c.ents); g.items.push(...c.items); g.bytes.push(...c.bytes); }
+    function cutOut(g, at, n) { g.segs.splice(at, n); g.ents.splice(at, n); g.items.splice(at, n); g.bytes.splice(at, n); }
+    function cutIn(g, at, segs, ents, items, bytes) { g.segs.splice(at, 0, ...segs); g.ents.splice(at, 0, ...ents); g.items.splice(at, 0, ...items); g.bytes.splice(at, 0, ...bytes); }
+    function draft(p, prev, o = {}) {
+      const t0 = perf();
+      let d = null;
+      try { d = patched(p, prev, o); } catch (e) { last = null; throw e; }
+      stats.patched = d ? 1 : 0;
+      if (d) { stats.ms = perf() - t0; stats.passes++; return {step: () => true, result: () => d, get ms() { return stats.ms; }}; }
+      last = null;
+      const j = job(p, o);
+      let done = null;
+      // (the chunks are cut in a step of their own, after the step that ends the pass)
+      let read = false;
+      return {step(ms) { if (done) return true; if (!read) { read = j.step(ms); return false; } done = draftOf(j.result(), prev, p); return true; },
+        result() { while (!this.step()); return done; }, get ms() { return j.ms; }};
+    }
     // The records a recovery snapshot writes (autosave.js) for chunks(): each chunk without a key gets
     // one (newKey()) and is written, {id, text}, except a chunk that is one region's poured copper
     // (chunkCopper), written as its run keys {id, runs: ["r~" + key, ...]}. Each run of copper is a
@@ -418,13 +624,15 @@ globalThis.WaffleSaveCache = (() => {
       });
     }
 
-    return {state, job, text, serialize, diff, chunks, chunkText, chunkCopper, records, texts, utf8, sorted,
+    // (a draft's text: its chunks' segments joined)
+    const draftText = d => d.list.map(c => c.segs.join("")).join("");
+    return {state, job, draft, draftText, text, serialize, diff, chunks, chunkText, chunkCopper, records, texts, utf8, sorted,
       stats: () => {
         let cacheChars = 0;
         for (const e of byText.values()) cacheChars += e.c.length + e.t.length;
         return {...stats,byText:byText.size,cacheChars};
       },
-      reset() { ids=new WeakMap(); byText=new Map(); certified=new WeakMap(); largeEntries.clear(); held=0; }};
+      reset() { ids=new WeakMap(); byText=new Map(); certified=new WeakMap(); largeEntries.clear(); held=0; last=null; }};
   }
   const api = create();
   return Object.freeze({...api, create, constants: {FRONTIER, MAX_D}});
