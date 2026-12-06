@@ -2471,7 +2471,7 @@ globalThis.WaffleExtensions = (() => {
     if (kind && events.includes("onDocumentKind:" + kind)) later(() => activate(e.id, "onDocumentKind:" + kind).catch(() => {}));
   }
   const queued = new Map();
-  let whenAsked = false;
+  let whenAsked = false, whenRead = null;
   function notify(name, payload) {
     if (!registry) return;
     if (name === "documentChanged") syncProject();
@@ -2479,10 +2479,16 @@ globalThis.WaffleExtensions = (() => {
       const kind = host.project().documents.find(d => d.id === host.documentId())?.kind;
       if (kind !== lastKind) { lastKind = kind; for (const id of kindWatchers) { const e = exts.get(id); if (e?.enabled && e.status === "inactive" && (e.manifest.activationEvents || []).includes("onDocumentKind:" + kind)) activate(id, "onDocumentKind:" + kind).catch(() => {}); } }
     }
-    // The `when` clauses are read once for a burst (many edits or selections in one task), when the task ends.
+    // The `when` clauses are read once for a burst (many edits or selections in one task), when the task ends,
+    // and only when what they read (the kind of document, whether anything is selected) or the nodes that
+    // carry them changed since they were last read.
     if (whenNodes && doc && (name === "activeDocumentChanged" || name === "selectionChanged" || name === "documentChanged") && !whenAsked) {
       whenAsked = true;
-      Promise.resolve().then(() => { whenAsked = false; if (whenNodes && doc) syncWhen(); });
+      Promise.resolve().then(() => {
+        whenAsked = false; if (!whenNodes || !doc) return;
+        const ctx = whenContext(), key = whenNodes + " " + ctx.pcb + " " + ctx.schematic + " " + ctx.selection;
+        if (key !== whenRead) { whenRead = key; syncWhen(doc, ctx); }
+      });
     }
     if (!registry.has(name)) return;
     // Coalesce bursts (a drag can change selection many times in one task).
@@ -2495,8 +2501,7 @@ globalThis.WaffleExtensions = (() => {
     });
   }
   // Menu entries with a `when` clause are disabled, Active Bar buttons hidden, when it is false.
-  function syncWhen(scope = doc) {
-    const ctx = whenContext();
+  function syncWhen(scope = doc, ctx = whenContext()) {
     for (const n of scope.querySelectorAll("[data-extension][data-when]")) { const ok = when(n.dataset.when, ctx); if (n.classList.contains("ext-tool")) n.hidden = !ok; else n.disabled = !ok; }
   }
   function defaultPayload(name) {
@@ -2508,7 +2513,7 @@ globalThis.WaffleExtensions = (() => {
 
   // ----------------------------------------------------------------- attach
   function attach(h, opts = {}) {
-    host = h; options = opts || {};
+    host = h; options = opts || {}; whenRead = null;
     registry = WaffleAPI.createRegistry();
     if (globalThis.WaffleExtensionPalette) notebookHost().then(h=>h.connect());
     loadBuiltins();
