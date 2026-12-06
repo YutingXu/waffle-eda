@@ -61,7 +61,7 @@ globalThis.WafflePCBLayerBar = (() => {
       const library = globalThis.WaffleUndoStore?.libraryVersion?.();
       if (library !== footprintOtherAt) { footprintOther = new WeakMap(); footprintOtherAt = library; }
       otherTally ??= E.tally({keys: (item, d, f, add) => otherNames(item, f, add, footprintOther),
-        outside: o => o.library || o.keys.has("*")});
+        outside: o => o.keys.has("*"), definitions: true});
       const state = otherTally.read(doc, {defs, project: host.project?.()});
       if (state.kept && cachedLayers?.state === state && cachedLayers.version === state.version) {
         cachedLayers.items = doc.items; cachedLayers.length = doc.items.length; cachedLayers.defs = defs; cachedLayers.revision = revision;
