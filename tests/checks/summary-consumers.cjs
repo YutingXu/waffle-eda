@@ -33,11 +33,11 @@ const NETS = ["N0", "N1", "N2", "N3", "N4", "N5", "GND", "CLK_P", "CLK_N", ""], 
 
 // ------------------------------------------------------------------ the board
 // Two definitions of its own beside the catalogue's: one with a second footprint a part can be
-// placed with (footprintName), one with plated holes.
+// placed with (footprintName), whose second one has plated holes, and one with plated holes.
 const pad = (number, x, y, extra = {}) => ({number, x, y, w: .6, h: .6, shape: "rect", ...extra});
 const library = () => [...WaffleParts.catalogue,
   {id: "two-fp", name: "Two footprints", prefix: "U", footprint: {name: "narrow", shapes: [], pads: [pad("1", -1, 0), pad("2", 1, 0)]},
-    footprints: [{name: "narrow", shapes: [], pads: [pad("1", -1, 0), pad("2", 1, 0)]}, {name: "wide", shapes: [], pads: [pad("1", -4, 0), pad("2", 4, 0)]}]},
+    footprints: [{name: "narrow", shapes: [], pads: [pad("1", -1, 0), pad("2", 1, 0)]}, {name: "wide", shapes: [], pads: [pad("1", -4, 0, {w: 1.7, h: 1.7, drill: 1, shape: "round"}), pad("2", 4, 0, {w: 1.7, h: 1.7, drill: 1, shape: "round"})]}]},
   {id: "holes", name: "Header", prefix: "J", footprint: {shapes: [], pads: [pad("1", 0, 0, {w: 1.7, h: 1.7, drill: 1, shape: "round"}), pad("2", 2.54, 0, {w: 1.7, h: 1.7, drill: 1, shape: "round"})]}}];
 function board(r, count) {
   const doc = A.sheet("pcb", "Board"), W = Math.max(40, Math.sqrt(count) * 5), H = W * .7;

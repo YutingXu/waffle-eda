@@ -620,6 +620,22 @@ test("diffPair: an edit of either net of a pair finds the pair's findings again"
   } finally { U.reset(); }
 });
 
+test("a part's lands are those of the footprint it is placed with", () => {
+  const sq = (number, x) => ({number, x, y: 0, w: .8, h: .8, shape: "rect"});
+  const narrow = {name: "narrow", shapes: [], pads: [sq("1", -1), sq("2", 1)]}, wide = {name: "wide", shapes: [], pads: [sq("1", -4), sq("2", 4)]};
+  const two = {id: "two-fp", name: "Two footprints", prefix: "U", footprint: narrow, footprints: [narrow, wide]};
+  const own = new Map([...defs, [two.id, two]]);
+  const silkAt = x => ({id: id("s"), kind: "graphic", layer: "Silk", width: .15, points: [[20 + x, 18], [20 + x, 22]]});
+  const found = (footprintName, x) => {
+    const u = part("U1", "two-fp", 20, 20, {"1": "A", "2": "B"}, footprintName ? {footprintName} : {}), doc = board([u, silkAt(x)]);
+    return I.analyze(project(doc), doc, own, {checks: ["silk"]}).insights.filter(i => i.check === "silk").length;
+  };
+  assert.equal(found(null, -1), 1, "silk over a land of the footprint it has");
+  assert.equal(found(null, -4), 0, "no land of its own there");
+  assert.equal(found("wide", -4), 1, "silk over a land of its second footprint");
+  assert.equal(found("wide", -1), 0, "the first footprint's land is not placed");
+});
+
 // ---------------------------------------------------------------- schematic
 const sym = (id, prefix, pins) => ({id, name: id, prefix, symbol: {shapes: [], pins: pins.map(([n, name, x, y, e]) => ({number: String(n), name, x, y, ...(e != null ? {electrical: e} : {})}))}});
 const schLib = [sym("mcu", "U", [[1, "VCC", -5, 0, 7], [2, "GND", 5, 0, 7], [3, "EN", -5, 2.54, 0], [4, "SDA", 5, 2.54, 1], [5, "SCL", 5, 5.08, 1]]),

@@ -206,10 +206,11 @@ globalThis.WaffleInsights = (() => {
 
   // ---------------------------------------------------------------- context (lazy board facts)
   const lazyProp = (o, name, f) => Object.defineProperty(o, name, {configurable: true, enumerable: false, get() { const v = f(); Object.defineProperty(o, name, {value: v}); return v; }});
+  // A part's lands are those of the footprint it is placed with (one of several, by its footprintName).
   function pcbPads(doc, defs, i) {
     if (i.kind === "pad") return [i];
     if (i.kind !== "part") return [];
-    return WafflePCBAppearance.readDefinition(defs, i.def, doc)?.footprint?.pads || [];
+    return WafflePCBAppearance.readDefinition(defs, i.def, doc, i)?.footprint?.pads || [];
   }
   // What one object draws, measured as the navigation views do, with the lands of its shaped pads:
   // a check whose verdict reads an object's own outline uses it (a silk label's box against a pad).

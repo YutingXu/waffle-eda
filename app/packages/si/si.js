@@ -389,7 +389,8 @@ globalThis.WaffleSI = (() => {
         vias.push(v); push(viasByNet, v.net, v); hole(v);
       } else if (i.kind === "pad" && i.drill > 0 && i.plated !== false && Number.isFinite(i.x)) hole({id: i.id, net: i.net || "", at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0) / 2, span: [0, keys.length - 1]});
       else if (i.kind === "part") {
-        const fp = defs?.get?.(i.def)?.footprint;
+        // The lands of the footprint the part is placed with (one of several, by its footprintName).
+        const fp = (globalThis.WafflePCBAppearance?.readDefinition?.(defs, i.def, doc, i) ?? defs?.get?.(i.def))?.footprint;
         if (/^C\d/i.test(i.ref || "") && i.pinNets) caps.push({id: i.id, ref: i.ref, at: [i.x, i.y], nets: new Set(Object.values(i.pinNets).filter(Boolean))});
         if (fp && A?.world) for (const p of fp.pads || []) if (p.drill > 0 && p.plated !== false) {
           const net = own(i.pinNets, p.number) ? i.pinNets[p.number] : "";

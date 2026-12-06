@@ -386,12 +386,12 @@ globalThis.WaffleInsightsPCB = (() => {
   // What the return path of other nets reads of an object (as si.js takes them up): a via or a
   // plated hole stitches planes ("hole"), a capacitor joins two of them ({cap: its origin}), a
   // polygon or a filled shape is reference copper as drawn ("polygon:<layer>", "fill:<layer>").
-  function returnRole(i, defs) {
+  function returnRole(i, defs, doc) {
     if (i.kind === "via") return "hole";
     if (i.kind === "pad") return i.drill > 0 && i.plated !== false ? "hole" : null;
     if (i.kind === "part") {
       if (/^C\d/i.test(i.ref || "") && i.pinNets && Number.isFinite(i.x) && Number.isFinite(i.y)) return {cap: [i.x, i.y]};
-      const pads = defs?.get?.(i.def)?.footprint?.pads || [];
+      const pads = (G.WafflePCBAppearance?.readDefinition?.(defs, i.def, doc, i) ?? defs?.get?.(i.def))?.footprint?.pads || [];
       return pads.some(p => p.drill > 0 && p.plated !== false && i.pinNets?.[p.number]) ? "hole" : null;
     }
     if (!Array.isArray(i.points) || i.points.length < 3) return null;
@@ -428,7 +428,7 @@ globalThis.WaffleInsightsPCB = (() => {
       if (box) boxes.push(box);
     }
     // What each side of an edit is to the return path: of the object as it was (the journal's value of it) and as it is.
-    const roleOf = x => x ? returnRole(x.item, ctx.defs) : null;
+    const roleOf = x => x ? returnRole(x.item, ctx.defs, ctx.doc) : null;
     const drawn = role => typeof role === "string" && (role.startsWith("polygon:") || role.startsWith("fill:")) ? role : null;
     const added = new Map(); // layer → drawn copper objects it gained (lost: negative)
     for (const e of change.edits) {
@@ -448,7 +448,7 @@ globalThis.WaffleInsightsPCB = (() => {
     for (const [layer, n] of added) {
       if (stored.some(r => r.layer === layer)) continue; // the layer has poured copper either way
       let count = 0;
-      for (const i of ctx.doc.items) { const role = returnRole(i, ctx.defs); if (typeof role === "string" && role.endsWith(":" + layer)) count++; }
+      for (const i of ctx.doc.items) { const role = returnRole(i, ctx.defs, ctx.doc); if (typeof role === "string" && role.endsWith(":" + layer)) count++; }
       if (!count !== !(count - n)) return null;
     }
     const nets = new Set();
