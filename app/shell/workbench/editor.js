@@ -1226,12 +1226,13 @@
     if(d.kind==="schematic" && selectedIds.size===1 && globalThis.WaffleReviewNotes?.inspect(panel,item,navHost))return;
     const availableCopper=()=>currentLayers();
     if(selectedIds.size>1){
-      const s=section(panel,selectedIds.size+" objects selected"),counts=new Map();
-      for(const obj of d.items)if(selectedIds.has(obj.id)){const k=globalThis.WaffleSchObjects?.isFrame(obj)?"frame":obj.kind;counts.set(k,(counts.get(k)||0)+1);}
+      // (The selected objects are found through the journal's index, in the order they were selected.)
+      const s=section(panel,selectedIds.size+" objects selected"),counts=new Map(),items=selectedItems();
+      for(const obj of items){const k=globalThis.WaffleSchObjects?.isFrame(obj)?"frame":obj.kind;counts.set(k,(counts.get(k)||0)+1);}
       for(const [kind,n] of counts)row(s,propLabel[kind]||kind,String(n));
       // A whole via fence is selected (clicking one fence via selects its group): fence properties.
-      const fenceId=pcb()&&globalThis.WaffleViaFence?WaffleViaFence.fenceOfSelection(d,selectedIds):null;
-      const meanderId=!fenceId&&pcb()&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength?WaffleLength.meanderOfSelection(d,selectedIds):null;
+      const fenceId=pcb()&&globalThis.WaffleViaFence?WaffleViaFence.fenceOfSelection(d,selectedIds,items):null;
+      const meanderId=!fenceId&&pcb()&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength?WaffleLength.meanderOfSelection(d,selectedIds,items):null;
       if(fenceId)WaffleViaFence.inspector(panel,{...fenceCtx(),fenceId});
       else if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
       else pcbEdit?.inspectMulti(panel,s);
@@ -3087,7 +3088,7 @@
   matchMedia("(max-width:620px)").addEventListener?.("change",e=>{
     document.body.classList.toggle("hide-left",e.matches);document.body.classList.toggle("hide-right",e.matches);syncTools();draw();});
   const pcbEditContext={doc,defs:()=>defs,project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
-    selection:()=>selectedIds,primary:()=>selected,selectionVersion:()=>selectionVersion,
+    selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
     edit,field,info,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
     layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag,hit:p=>view.hit(doc(),defs,p,lineOpts()),

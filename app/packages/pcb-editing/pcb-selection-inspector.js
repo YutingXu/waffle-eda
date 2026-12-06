@@ -224,7 +224,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       globalThis.WaffleNavHost.ui.rebinds?.({free:["x","y","net","locked"],to(next){item=next;const v=verdict();if(v.reads!==shown.reads)say(v);shown=v;}});
     }
     function inspectMulti(panel, section) {
-      const d = ctx.doc(), ids = ctx.selection(), info = sharedFields(d, ids), selVer = ctx.selectionVersion?.();
+      const d = ctx.doc(), ids = ctx.selection(), info = sharedFields(d, ids, ctx.selectedItems?.()), selVer = ctx.selectionVersion?.();
       const allKeepout = ctx.pcb() && info.items.length > 1 && info.items.every(isKeepout);
       if (info.kinds.size > 1 && !allKeepout) {
         // Kind chips: narrow the selection to one kind, as Altium's selection filter chips.

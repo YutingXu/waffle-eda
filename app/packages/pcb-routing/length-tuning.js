@@ -1507,12 +1507,13 @@ globalThis.WaffleLength = (() => {
   function meandersOfTrack(board, trackId) {
     return meanders(board).filter(d => d.source?.trackId === trackId || d.source?.partnerTrackId === trackId || d.source?.itemIds?.includes(trackId));
   }
-  function meanderOfSelection(board, ids) {
+  // (A caller that holds the selected items gives them, and the board's list is not read.)
+  function meanderOfSelection(board, ids, items) {
     const list = ids instanceof Set ? ids : new Set(Array.isArray(ids) ? ids : []);
     if (!list.size) return null;
     let id = null;
-    for (const item of board?.items || []) {
-      if (!list.has(item.id)) continue;
+    for (const item of items || board?.items || []) {
+      if (!items && !list.has(item.id)) continue;
       const m = meanderOfItem(board, item);
       if (!m || (id && m !== id)) return null;
       id = m;
