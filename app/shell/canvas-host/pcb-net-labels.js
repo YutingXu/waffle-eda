@@ -56,67 +56,48 @@ globalThis.WafflePCBNetLabels = (() => {
   const trackSize = (width, scale) => width * scale * TRACK_FONT;
   // Each view provides its own scene cache. Parked/rebuilt scenes never share bounds.
   const trackWidths=new WeakMap(), SPARSE_TRACKS=32, TRACK_REFS=64*SPARSE_TRACKS;
+  // After an edit the memo follows the objects the scene's delta names, at their cost: a track that stays
+  // in a width group of its layer grows the group's box (a box that holds more than its tracks costs a
+  // query at most; labels come from the tracks themselves), a track that leaves a small group is taken out
+  // of its list, and a layer's widest track only grows. A track that joins a small group, a new width or
+  // a delta the scene cannot name rebuilds the memo.
   function widthChange(scene, cached) {
     const change=scene.delta;
-    return change && change.from===cached.rev && change.to===scene.rev && change.itemsKnown && !change.removed.length ? change : null;
+    return change && change.from===cached.rev && change.to===scene.rev && change.itemsKnown ? change : null;
   }
-  function singleTrack(change) {
-    const item=change?.changed.length===1 && change.changed[0];
-    return item?.kind==="track" && item.net && typeof item.width==="number" && item.width>0 ? item : null;
-  }
-  function extendDense(box, previous, next) {
-    // A peer still owns an edge if the edited item's old box was inside it.
-    // A possible owner moving inward requires rebuilding the exact aggregate.
-    if (previous[0]===box[0] && next[0]>previous[0] ||
-        previous[1]===box[1] && next[1]>previous[1] ||
-        previous[2]===box[2] && next[2]<previous[2] ||
-        previous[3]===box[3] && next[3]<previous[3]) return false;
-    box[0]=Math.min(box[0],next[0]); box[1]=Math.min(box[1],next[1]);
-    box[2]=Math.max(box[2],next[2]); box[3]=Math.max(box[3],next[3]);
-    return true;
-  }
-  function refreshTrackWidths(scene, cached, change, item) {
-    if(cached.denseGroups && change.changed.some(item=>item.kind!=="track"))releaseDenseGroups(cached);
-    const last=cached.witness;
-    if (last) {
-      if (item===last.item && item.layer===last.layer && item.width===last.width) {
-        const next=scene.boxes.get(item);
-        if (next && extendDense(last.group.box,last.box,next)) {
-          last.box=next.slice();
-          return true;
-        }
-      }
-      cached.witness=null;
+  const labelled=(item,layer)=>item.kind==="track"&&item.layer===layer&&!!item.net&&item.width>0;
+  function refreshTrackWidths(scene, memo, change) {
+    if(memo.denseGroups)releaseDenseGroups(memo);
+    const members=memo.members;
+    for (const {item} of change.removed) {
+      const was=members.get(item);
+      if (was) { was.group.tracks.splice(was.group.tracks.indexOf(item),1); members.delete(item); }
     }
-    let touched;
     for (const item of change.changed) {
-      if (item.kind!=="track") continue;
-      const group=cached.by.get(item.layer)?.bounds?.find(([width])=>width===item.width)?.[1];
-      // The same object in the same sparse group keeps its layer, width and paint order.
-      if (!item.net || !group?.tracks || group.tracks.length>SPARSE_TRACKS || !group.tracks.includes(item) || !scene.boxes.get(item)) return false;
-      (touched ??= new Set()).add(group);
-    }
-    if (touched) for (const group of touched) {
-      const box=[Infinity,Infinity,-Infinity,-Infinity];
-      for (const item of group.tracks) {
-        const bounds=scene.boxes.get(item);
-        if (!bounds) continue;
-        box[0]=Math.min(box[0],bounds[0]); box[1]=Math.min(box[1],bounds[1]);
-        box[2]=Math.max(box[2],bounds[2]); box[3]=Math.max(box[3],bounds[3]);
-      }
-      group.box=box;
+      const was=members.get(item);
+      if (was && (!labelled(item,was.layer) || item.width!==was.width)) { was.group.tracks.splice(was.group.tracks.indexOf(item),1); members.delete(item); }
+      // (A small group lists its tracks in document order: one that moved in the list is placed again.)
+      else if (was && change.structural) return false;
+      const result=item.kind==="track"&&memo.by.get(item.layer);
+      if (!result || !labelled(item,item.layer)) continue;
+      if (item.width>result.max) result.max=item.width;
+      if (!result.bounds) continue;
+      const box=scene.boxes.get(item), entry=result.bounds.find(([width])=>width===item.width);
+      if (!box || !entry) return false;
+      const group=entry[1];
+      if (group.tracks && !members.has(item)) return false;
+      const b=group.box;
+      b[0]=Math.min(b[0],box[0]); b[1]=Math.min(b[1],box[1]);
+      b[2]=Math.max(b[2],box[2]); b[3]=Math.max(b[3],box[3]);
     }
     return true;
   }
   function netTrackWidths(c,layer){
-    let e=trackWidths.get(c), seed;
+    let e=trackWidths.get(c);
     if(!e||e.rev!==c.rev){
-      const change=e&&widthChange(c,e), item=singleTrack(change);
-      if(change&&refreshTrackWidths(c,e,change,item))e.rev=c.rev;
-      else{
-        if (item?.layer===layer) seed=item;
-        e={rev:c.rev,by:new Map(),witness:null,triedDense:e?.triedDense}; trackWidths.set(c,e);
-      }
+      const change=e&&widthChange(c,e);
+      if(change&&refreshTrackWidths(c,e,change))e.rev=c.rev;
+      else{e={rev:c.rev,by:new Map(),members:new Map(),triedDense:e?.triedDense}; trackWidths.set(c,e);}
     }
     const cached=e.by.get(layer);
     if(cached)return cached;
@@ -141,10 +122,8 @@ globalThis.WafflePCBNetLabels = (() => {
     }
     const result={max,bounds:bounds&&[...bounds]};
     e.by.set(layer,result);
-    if (seed) {
-      const group=bounds?.get(seed.width), box=c.boxes.get(seed);
-      if (group && !group.tracks && box) e.witness={item:seed,layer,width:seed.width,group,box:box.slice()};
-    }
+    // Which small group lists each track, so that an edit finds the list a track leaves.
+    if(bounds)for(const [width,group] of bounds)if(group.tracks)for(const t of group.tracks)e.members.set(t,{group,layer,width});
     return result;
   }
   // The ordinary width memo only remembers small groups. A retained draw

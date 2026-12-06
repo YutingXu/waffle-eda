@@ -1456,8 +1456,9 @@ globalThis.WaffleCanvas = (() => {
           (priorBounds?.[2]!==c.bounds?.[2] || priorBounds?.[3]!==c.bounds?.[3]))known=false;
       }
       // itemsKnown: changed and removed are every item that changed (box covers them), even when the
-      // pours changed too; known also says the pours did not change.
-      c.delta={from:c.rev,to:++revs,changed,removed,appendOnly,box,poursChanged,known:known&&!poursChanged,itemsKnown:known||complete&&!structural,sizeDelta};c.rev=c.delta.to;
+      // pours changed too; known also says the pours did not change. structural: objects came, went or
+      // moved in the list.
+      c.delta={from:c.rev,to:++revs,changed,removed,appendOnly,box,poursChanged,known:known&&!poursChanged,itemsKnown:known||complete&&!structural,sizeDelta,structural};c.rev=c.delta.to;
       globalThis.WaffleCanvasFast?.damage?.(I,c.doc,c.delta);
       globalThis.WaffleCanvasGPU?.damage?.(I,c,c.delta);
     }
