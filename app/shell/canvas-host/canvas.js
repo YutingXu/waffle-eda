@@ -1062,42 +1062,54 @@ globalThis.WaffleCanvas = (() => {
     }
     return rev;
   }
-  // Content snapshots: an item's own data flattened into an array. An edit that keeps the item
-  // array but changes items in place is found by walking each item against its snapshot.
-  const ARR={},OBJ={},END={};
-  function flatten(v,out,depth){
-    if(typeof v!=="object" || v===null || depth>12){out.push(v);return out;}
-    if(Array.isArray(v)){
-      out.push(ARR,v.length);
-      for(let n=0;n<v.length;n++){const x=v[n];if(typeof x==="object" && x!==null)flatten(x,out,depth+1);else out.push(x);}
-      return out;
-    }
-    out.push(OBJ);
-    for(const k in v){const x=v[k];out.push(k);if(typeof x==="object" && x!==null)flatten(x,out,depth+1);else out.push(x);}
-    out.push(END);
-    return out;
-  }
-  let walk=null,at=0;
   const same=(x,v)=>x===v || (x!==x && v!==v);
-  function matches(v,depth){
-    if(typeof v!=="object" || v===null || depth>12)return same(walk[at++],v);
-    if(Array.isArray(v)){
-      if(walk[at++]!==ARR || walk[at++]!==v.length)return false;
-      for(let n=0;n<v.length;n++){const x=v[n];if(typeof x==="object" && x!==null){if(!matches(x,depth+1))return false;}else if(!same(walk[at++],x))return false;}
-      return true;
-    }
-    if(walk[at++]!==OBJ)return false;
-    for(const k in v){
-      if(walk[at++]!==k)return false;
-      const x=v[k];
-      if(typeof x==="object" && x!==null){if(!matches(x,depth+1))return false;}else if(!same(walk[at++],x))return false;
-    }
-    return walk[at++]===END;
-  }
-  const snapshot=i=>flatten(i,[],0);
-  function unchanged(i,s){if(!s)return false;walk=s;at=0;const ok=matches(i,0) && at===s.length;walk=null;return ok;}
-  // Document-level data (outline, rules, drawing tables) as one 32-bit hash.
   const f64=new Float64Array(1),u32=new Uint32Array(f64.buffer),FNV=16777619;
+  // Content prints: one number per item. An edit that keeps the item array but changes items in place
+  // is found by printing each item again and comparing. A print is a 32-bit hash of the item's own
+  // data (each key and value in order, arrays with their lengths, to depth 12; an object deeper than
+  // that by identity) times PRINT_SIZE, plus the number of values hashed (a size hint for the GPU
+  // memory retry). The hash mixes each 32-bit word with MurmurHash3's block step, so a change of any
+  // bit (a sign, a high bit of a coordinate) reaches every bit of the result.
+  const PRINT_SIZE=1048576;
+  let ph=0,pn=0;
+  function mixPrint(x){
+    x=Math.imul(x,0xcc9e2d51);x=(x<<15)|(x>>>17);x=Math.imul(x,0x1b873593);
+    ph^=x;ph=(ph<<13)|(ph>>>19);ph=(Math.imul(ph,5)+0xe6546b64)|0;
+  }
+  function printValue(v,depth){
+    pn++;
+    switch(typeof v){
+      case "number":f64[0]=v;if(v!==v)mixPrint(1);else{mixPrint(2);mixPrint(u32[0]);mixPrint(u32[1]);}return;
+      case "string":{mixPrint(3^v.length<<3);let n=0;for(;n+1<v.length;n+=2)mixPrint(v.charCodeAt(n)|v.charCodeAt(n+1)<<16);if(n<v.length)mixPrint(v.charCodeAt(n));return;}
+      case "boolean":mixPrint(v?4:5);return;
+      case "undefined":mixPrint(6);return;
+      case "object":if(v===null){mixPrint(7);return;}if(depth<=12)break;
+      // falls through: an object deeper than depth 12 (or a function, symbol or bigint) by identity
+      default:mixPrint(8);mixPrint(typeof v==="bigint"?Number(BigInt.asIntN(32,v)):printIdentity(v));return;
+    }
+    if(Array.isArray(v)){
+      pn++;mixPrint(9);mixPrint(v.length);
+      for(let n=0;n<v.length;n++)printValue(v[n],depth+1);
+      return;
+    }
+    mixPrint(10);
+    for(const k in v){printValue(k,depth+1);printValue(v[k],depth+1);}
+    pn++;mixPrint(11);
+  }
+  const printIds=new WeakMap();let nextPrintId=0;
+  function printIdentity(v){
+    if(typeof v==="symbol")return 12;
+    let n=printIds.get(v);if(n===undefined){n=++nextPrintId;printIds.set(v,n);}
+    return n;
+  }
+  function snapshot(i){
+    ph=0x811c9dc5;pn=0;printValue(i,0);
+    let h=ph^pn;h=Math.imul(h^h>>>16,0x85ebca6b);h=Math.imul(h^h>>>13,0xc2b2ae35);h^=h>>>16;
+    return (h>>>0)*PRINT_SIZE+Math.min(pn,PRINT_SIZE-1);
+  }
+  const printSize=p=>p===undefined?0:p%PRINT_SIZE;
+  function unchanged(i,s){return s!==undefined && snapshot(i)===s;}
+  // Document-level data (outline, rules, drawing tables) as one 32-bit hash.
   function hashInto(h,v,depth){
     if(typeof v==="number"){f64[0]=v;return Math.imul(Math.imul(h^u32[0],FNV)^u32[1],FNV);}
     if(typeof v==="string"){h=Math.imul(h^v.length,FNV);for(let n=0;n<v.length;n++)h=Math.imul(h^v.charCodeAt(n),FNV);return h;}
@@ -1376,7 +1388,7 @@ globalThis.WaffleCanvas = (() => {
         for(const {id,item} of removed){
           const old=c.boxes.get(item);if(old)box=box?union(box,old):old.slice();
           c.index?.remove(item);if(c.lod)batches.remove(c.lod,item);
-          sizeDelta-=c.prints.get(item)?.length||0;
+          sizeDelta-=printSize(c.prints.get(item));
           c.boxes.delete(item);c.prints.delete(item);c.byId.delete(id);c.parameterLabels.delete(item);c.viaMarks.delete(item);
         }
       }
@@ -1386,7 +1398,7 @@ globalThis.WaffleCanvas = (() => {
       for(const i of changed){
         const old=c.boxes.get(i);
         const print=snapshot(i),before=c.prints.get(i);
-        if(before || c.byId.get(i.id)!==i)sizeDelta+=print.length-(before?.length||0);
+        if(before!==undefined || c.byId.get(i.id)!==i)sizeDelta+=printSize(print)-printSize(before);
         c.byId.set(i.id,i);c.prints.set(i,print);
         if(mayHaveViaMark(i))c.viaMarks.add(i);else c.viaMarks.delete(i);
         const b=objectBox(i,c.doc,c.defs);
@@ -2617,7 +2629,7 @@ globalThis.WaffleCanvas = (() => {
   }
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
   const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
-  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,edited(libraryPossible=true){
+  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,contentPrint:snapshot,edited(libraryPossible=true){
     editEpoch++;
     if(libraryPossible && globalThis.WaffleUndoStore?.unrecorded?.())pendingGeometry++;
   }};
