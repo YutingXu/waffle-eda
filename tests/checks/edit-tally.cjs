@@ -533,6 +533,12 @@ test("a collapsed overview is kept for as long as what it shows of the board sta
   assert.equal(next().keep, true);
   part.parameters = {...part.parameters, "Component Class": "Overview only"}; record(); assert.equal(next().keep, false, "a class name appears");
   assert.equal(next().keep, true);
+  // A definition changed: the overview shows nothing of the library but the class names its parts take from it.
+  const def = project.library.find(d => d.id === part.def), state = def.state, parameters = def.parameters;
+  def.state = "review"; U.record(project, [{library: [def]}]); assert.equal(next().keep, true, "a definition's lifecycle");
+  def.parameters = {...parameters, "Component Class": "From the library"}; U.record(project, [{library: [def]}]); assert.equal(next().keep, false, "a definition gives its parts a class");
+  def.state = state; def.parameters = parameters; U.record(project, [{library: [def]}]); assert.equal(next().keep, false, "and takes it away");
+  assert.equal(next().keep, true);
   doc.outline = [[0, 0], [61, 0], [61, 41], [0, 41]]; record(); assert.equal(next().keep, false, "the outline");
   assert.equal(next().keep, true);
   assert.equal(next(false).keep, false, "a caller that does not ask to keep it");

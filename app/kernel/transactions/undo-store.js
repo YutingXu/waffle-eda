@@ -1238,6 +1238,9 @@ globalThis.WaffleUndoStore = (() => {
         r.t === "k" && r.node.path === "" && r.key === "parameters")) {
       outer++;parameterVersion++;return;
     }
+    // The display units say how lengths are shown, and change no object, definition or rule: a change of
+    // the project (the editor puts them back after every undo that would change them), not a gap.
+    if (r.t === "k" && r.node.path === "" && r.key === "units") { outer++; projectVersion++; return; }
     if (r.t === "r" || r.t === "s" && r.node.t === "l" || r.t === "k" && (!r.node.doc || r.node.doc === r.node && r.key === "items")) return gap();
     const n = r.node, d = n.doc?.ref;
     if (!d || n.path !== "items" || r.t === "k") {
@@ -1641,10 +1644,12 @@ globalThis.WaffleUndoStore = (() => {
     return out;
   }
   // A collapsed board overview survives every revision that leaves what it shows as it is. What it shows of
-  // the items (their counts, the class names) is among the caller's inputs: no edit is classified here.
+  // the items (their counts, the class names) is among the caller's inputs: no edit is classified here. It
+  // shows nothing of the library but what the items take from it (the class names), so a library change
+  // that leaves those as they were leaves it as it is.
   function trackOverview(doc, project, previous, inputs, reuse) {
     const v = documentVersions(doc, project); if (!v) return null;
-    const key = [doc, project, v.floor, v.outer, v.library, v.project, v.parameters, ...inputs];
+    const key = [doc, project, v.floor, v.outer, v.project, v.parameters, ...inputs];
     const keep = !!reuse && previous?.key?.length === key.length && key.every((value, i) => previous.key[i] === value);
     return {key, seq: v.seq, keep};
   }

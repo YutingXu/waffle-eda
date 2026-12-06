@@ -336,6 +336,9 @@ await test("what changed outside the items is named", () => {
   assert.deepEqual(after(() => { doc.rooms = [{...doc.rooms[0], name: "B"}]; }), {...quiet, keys: ["rooms"], any: true});
   assert.deepEqual(after(() => { doc.outline = [[0, 0], [61, 0], [61, 40], [0, 40]]; doc.stackup = {layers: [{key: "Top"}, {key: "Bottom"}]}; }), {...quiet, keys: ["outline", "stackup"], any: true});
   assert.deepEqual(after(() => { project.parameters = {...project.parameters, Extra: {id: "p-x", value: "1"}}; }), {...quiet, parameters: true, any: true});
+  // The display units are a change of the project, not a gap in the journal (which would leave no summary).
+  assert.deepEqual(after(() => { project.units = "mil"; }), {...quiet, project: true, any: true}, "the units");
+  assert.deepEqual(after(() => { delete project.units; }), {...quiet, project: true, any: true}, "the units back");
   // The definitions a library change changed are named, from the journal's records of the library.
   assert.deepEqual(after(() => { project.library[0].name += " "; }), {...quiet, library: true, definitions: [project.library[0].id], any: true});
   {

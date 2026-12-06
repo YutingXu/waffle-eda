@@ -792,6 +792,59 @@ module.exports = async function propertiesKeep(browser) {
       if (r.hasSetter) { assert.equal(r.rebuilt, true, "and a new one when a filter changes"); assert.notEqual(r.before, r.after, "showing the change"); }
     }
 
+    // The board's overview and the selection filter across library changes, and their undo and redo: they show
+    // nothing of the library but the class names the parts take from it.
+    {
+      const r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), panel = document.getElementById("inspector"), out = [], W = WaffleWorkbench, E = WaffleEditSummary;
+        h.select([]); await __quiet(); h.inspect(); await __quiet();
+        const part = d.items.find(i => i.kind === "part"), def = h.project().library.find(x => x.id === part.def);
+        // The tabs, the explorer and the menus show nothing of the library: they are not visited.
+        let visited = 0;
+        const sync = W.sync, explorer = W.syncExplorer;
+        W.sync = (...a) => { visited++; return sync(...a); }; W.syncExplorer = (...a) => { visited++; return explorer(...a); };
+        const after = async (label, fn) => {
+          const first = panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)"), filter = panel.querySelector(".pcb-edit-filter-section");
+          const v0 = visited, t0 = E.stats().tallies;
+          fn(); h.flushChrome();
+          const kept = panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)") === first, same = panel.querySelector(".pcb-edit-filter-section") === filter;
+          const chrome = visited - v0, counted = E.stats().tallies - t0;
+          const shown = await __quiet(), state = __state();
+          h.inspect();
+          out.push({label, kept, filter: same, chrome, counted, shown, state, afresh: await __quiet(), stateAfresh: __state()});
+        };
+        const parameters = def.parameters;
+        await after("a definition's lifecycle", () => h.edit(() => { def.state = def.state === "review" ? "draft" : "review"; }, "Lifecycle", [{library: [def]}]));
+        await after("undo the lifecycle", () => h.act("undo"));
+        await after("redo the lifecycle", () => h.act("redo"));
+        await after("a definition gives its parts a class", () => h.edit(() => { def.parameters = {...parameters, "Component Class": "Library class"}; }, "Class", [{library: [def]}]));
+        await after("undo the class", () => h.act("undo"));
+        await after("redo the class", () => h.act("redo"));
+        await after("undo the class again", () => h.act("undo"));
+        // An undo that keeps the display units (a change it declares): recorded at once, no tally reads the board.
+        const via = d.items.find(i => i.kind === "via");
+        h.act("toggle-units"); h.edit(() => { via.x += .01; }, "Move", [via]); h.act("toggle-units"); await __quiet(); h.inspect(); await __quiet();
+        await after("undo that keeps the units", () => h.act("undo"));
+        await after("redo that keeps the units", () => h.act("redo"));
+        W.sync = sync; W.syncExplorer = explorer;
+        return out.map(x => ({...x, names: (x.shown + x.state).includes("Library class")}));
+      });
+      const want = {"a definition's lifecycle": [true, true], "undo the lifecycle": [true, true], "redo the lifecycle": [true, true],
+        "a definition gives its parts a class": [false, false], "undo the class": [false, false], "redo the class": [false, false], "undo the class again": [false, false],
+        // (The units are a field of the project: the chrome is visited for them.)
+        "undo that keeps the units": null, "redo that keeps the units": null};
+      for (const x of r) {
+        if (want[x.label]) {
+          assert.deepEqual([x.kept, x.filter], want[x.label], x.label + ": the overview and the filter kept, or built again");
+          assert.equal(x.chrome, 0, x.label + ": the tabs, explorer and menus were not visited");
+        }
+        assert.equal(x.counted, 0, x.label + ": no tally read the board");
+        same(x, x.label + ": as one built afresh");
+      }
+      assert.equal(r.find(x => x.label === "redo the class").names, true, "the class a definition gives is in the filter");
+      assert.equal(r.find(x => x.label === "undo the class").names, false);
+    }
+
     // Delete: one object leaves by its place (the list is the same list); two objects under one id both leave.
     {
       const r = await run(async () => {
