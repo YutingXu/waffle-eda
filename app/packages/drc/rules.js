@@ -1107,14 +1107,16 @@ globalThis.WaffleRules = (() => {
     try{at=E.cursor(board,{project:options.project});}catch{at=null;}
     if(!at?.stamp)return fresh();
     const old=compiledAt.get(board);
-    if(old&&old.defs===options.defs&&old.project===options.project){
+    // (A compile made with the query compiler is not one made without it.)
+    const query=!!globalThis.WaffleDesignQuery;
+    if(old&&old.defs===options.defs&&old.project===options.project&&old.query===query){
       if(old.seq===at.seq&&old.stamp===at.stamp.text)return old.compiled;
       let S=null;
       try{S=E.of(board,old.cursor,{project:options.project});}catch{S=null;}
       if(compileStands(old,S,board,options.project)){old.seq=at.seq;old.stamp=at.stamp.text;old.cursor=S.cursor;return old.compiled;}
     }
     const compiled=fresh();
-    compiledAt.set(board,{seq:at.seq,stamp:at.stamp.text,cursor:at,defs:options.defs,project:options.project,compiled,
+    compiledAt.set(board,{seq:at.seq,stamp:at.stamp.text,cursor:at,defs:options.defs,project:options.project,query,compiled,
       classes:compiled.recheckBoardItems.usesParts?classesOf(board,options.project):null});
     return compiled;
   }
