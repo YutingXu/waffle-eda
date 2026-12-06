@@ -7,7 +7,13 @@ globalThis.WaffleLivePourClient = (() => {
   // interrupted. A full Manual DRC of the largest boards takes seconds, so only a hung worker
   // reaches these limits. The certificate store is idle work and may take longer.
   const DRC_TIMEOUT_MS = {online:90000, extra:90000, batch:180000, report:180000, certificates:300000};
-  const moved = () => Object.assign(Error("The board changed."), {cancelled:true});
+  // A request the board's edit overtook. It is expected, many times a second while editing, and nothing
+  // reads where it was made: it carries no stack trace.
+  const moved = () => {
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 0;
+    try { return Object.assign(Error("The board changed."), {cancelled:true}); } finally { Error.stackTraceLimit = limit; }
+  };
   let workers = 0; // numbers every worker a client starts on this page
   const defer = () => new Promise(resolve => {
     if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(resolve, {timeout:50});

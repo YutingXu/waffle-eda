@@ -318,9 +318,10 @@ globalThis.WafflePCBEdit = (() => {
     out.push(["locked", "Locked", "bool"]);
     return out;
   }
-  /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). */
-  function sharedFields(doc, ids) {
-    const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map(), byKind = new Map();
+  /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). A caller that
+   *  holds the selected objects gives them (given), in the order they were selected, and the list is not read. */
+  function sharedFields(doc, ids, given) {
+    const s = ids instanceof Set ? ids : new Set(ids), items = given || doc.items.filter(i => s.has(i.id)), kinds = new Map(), byKind = new Map();
     for (const i of items) {
       const k = bucketKind(doc, i);
       kinds.set(k, (kinds.get(k) || 0) + 1);
@@ -905,7 +906,8 @@ globalThis.WafflePCBEdit = (() => {
       const docKind = ctx.pcb() ? "pcb" : "schematic", kinds = docKind === "pcb" ? KINDS : SCH_KINDS, f = filters[docKind];
       const CC = docKind === "pcb" ? globalThis.WaffleComponentClasses : null;
       const key = JSON.stringify([docKind, f, CC ? [CC.filterValue?.(), CC.names?.(ctx.doc(), ctx.project())] : null, globalThis.WaffleI18n?.locale?.() ?? null]);
-      if (filterBuilt?.key === key && filterBuilt.ctx === ctx.doc()) { panel.append(filterBuilt.section); return; }
+      // (Put back as it was, its tooltips stand: tooltip.js does not read it again.)
+      if (filterBuilt?.key === key && filterBuilt.ctx === ctx.doc()) { globalThis.WaffleTooltip?.standing?.([filterBuilt.section]); panel.append(filterBuilt.section); return; }
       const changed = () => {
         ctx.pruneSelection?.();
         ctx.inspect();

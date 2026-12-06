@@ -1015,9 +1015,10 @@
   // still leave what it built right (free), a test of its own (can), and how it takes the object (to). A part
   // that says nothing is built again for every object. The fields that show one property are given the new
   // values; the rest of the form stands, because every other property is the same. A few forms are kept for
-  // each kind of object (vias of two sizes, tracks on outer and on inner layers), and the board's overview
-  // beside them: the panel shows one and the others wait, set aside.
-  const forms=new Map(),FORMS=16;let formShown=null,formBuilding=null,overviewAside=null;
+  // each kind of object (vias of two sizes, tracks on outer and on inner layers; a large board can have a
+  // score of via constructions), and the board's overview beside them: the panel shows one and the others
+  // wait, set aside.
+  const forms=new Map(),FORMS=32;let formShown=null,formBuilding=null,overviewAside=null;
   // The Links section and the history line join a built panel on their own and follow the selection: they
   // are not the form's, and are made again for each selection.
   const own=n=>!n.classList?.contains("intel-links")&&!n.classList?.contains("blame-line");
@@ -1075,11 +1076,12 @@
       // The form shown, asked for its own object again, is the caller's to decide: after a change of
       // selection alone it stands, otherwise it is built again.
       if(was===next&&there&&!same)continue;
-      // Can this form serve the object? Each part of it is asked.
-      const changed=changedKeys(was,next);let serves=true;
+      // Can this form serve the object? Each part of it is asked. (Which properties differ is worked out
+      // only for a part that names the ones it may take.)
+      let changed=null;let serves=true;
       for(const b of form.binders){
         const free=typeof b.free==="function"?b.free():b.free;
-        if(free!=="*"&&changed.some(k=>!free.includes(k))||b.can&&!b.can(next,changed)){serves=false;break;}
+        if(free!=="*"&&(changed??=changedKeys(was,next)).some(k=>!free.includes(k))||b.can&&!b.can(next)){serves=false;break;}
       }
       if(!serves)continue;
       // Does it still stand? What it reads besides the object is as it was, and nothing in it is in use.
@@ -1092,8 +1094,9 @@
       // (Nothing touched the form while it waited: its tooltips stand, tooltip.js.)
       if(!there){setAside(panel,overviewStamp);globalThis.WaffleTooltip?.standing?.(form.nodes);panel.replaceChildren(...form.nodes);form.nodes=null;formShown=form;}
       else panel.querySelector(":scope > .intel-links")?.remove();
-      for(const b of form.binders)b.to(next,changed);
-      for(const tag of ["input","select"])for(const i of panel.getElementsByTagName(tag)){if(i._shows&&changed.includes(i._shows))i._show(next[i._shows]);i._rewire?.();}
+      for(const b of form.binders)b.to(next);
+      // (A field shows a plain value: one that differs is given the new value.)
+      for(const tag of ["input","select"])for(const i of panel.getElementsByTagName(tag)){const k=i._shows;if(k&&next[k]!==was[k])i._show(next[k]);i._rewire?.();}
       for(const fold of form.folds)fold._rekey();
       if(list[0]!==form){list.splice(list.indexOf(form),1);list.unshift(form);}
       built.items=[next];built.cursor=S.cursor;built.inputs=inputs;selectionBuilt=built;
@@ -1227,12 +1230,13 @@
     if(d.kind==="schematic" && selectedIds.size===1 && globalThis.WaffleReviewNotes?.inspect(panel,item,navHost))return;
     const availableCopper=()=>currentLayers();
     if(selectedIds.size>1){
-      const s=section(panel,selectedIds.size+" objects selected"),counts=new Map();
-      for(const obj of d.items)if(selectedIds.has(obj.id)){const k=globalThis.WaffleSchObjects?.isFrame(obj)?"frame":obj.kind;counts.set(k,(counts.get(k)||0)+1);}
+      // (The selected objects are found through the journal's index, in the order they were selected.)
+      const s=section(panel,selectedIds.size+" objects selected"),counts=new Map(),items=selectedItems();
+      for(const obj of items){const k=globalThis.WaffleSchObjects?.isFrame(obj)?"frame":obj.kind;counts.set(k,(counts.get(k)||0)+1);}
       for(const [kind,n] of counts)row(s,propLabel[kind]||kind,String(n));
       // A whole via fence is selected (clicking one fence via selects its group): fence properties.
-      const fenceId=pcb()&&globalThis.WaffleViaFence?WaffleViaFence.fenceOfSelection(d,selectedIds):null;
-      const meanderId=!fenceId&&pcb()&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength?WaffleLength.meanderOfSelection(d,selectedIds):null;
+      const fenceId=pcb()&&globalThis.WaffleViaFence?WaffleViaFence.fenceOfSelection(d,selectedIds,items):null;
+      const meanderId=!fenceId&&pcb()&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength?WaffleLength.meanderOfSelection(d,selectedIds,items):null;
       if(fenceId)WaffleViaFence.inspector(panel,{...fenceCtx(),fenceId});
       else if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
       else pcbEdit?.inspectMulti(panel,s);
@@ -1253,7 +1257,7 @@
       // elsewhere say the same for themselves (bound): one that says nothing ends the form's keeping.
       const titleOf=i=>i.kind==="part"?i.ref:globalThis.WaffleSchObjects?.isFrame(i)?"Frame":i.calculation?"Calculation":propLabel[i.kind]||"Object";
       const board=pcb()&&item.kind==="part",title=titleOf(item);
-      const formed=pcb()&&(item.kind==="via"||item.kind==="track"||item.kind==="graphic"||item.kind==="polygon"||item.kind==="label"||board)&&!item.calculation,placed="x" in item,arc=!!A.pathArc(item),whatNext=[];
+      const formed=pcb()&&(item.kind==="via"||item.kind==="track"||item.kind==="graphic"||item.kind==="polygon"||item.kind==="label"||item.kind==="pad"||board)&&!item.calculation,placed="x" in item,arc=!!A.pathArc(item),whatNext=[];
       let def=defs.get(item.def);
       if(formBuilding){
         if(formed)formBuilding.binders.push({free:"*",can:next=>!next.calculation&&("x" in next)===placed&&!!A.pathArc(next)===arc&&(board?!!defs.get(next.def):titleOf(next)===title),
@@ -3089,7 +3093,7 @@
   matchMedia("(max-width:620px)").addEventListener?.("change",e=>{
     document.body.classList.toggle("hide-left",e.matches);document.body.classList.toggle("hide-right",e.matches);syncTools();draw();});
   const pcbEditContext={doc,defs:()=>defs,project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
-    selection:()=>selectedIds,primary:()=>selected,selectionVersion:()=>selectionVersion,
+    selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
     edit,field,info,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
     layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag,hit:p=>view.hit(doc(),defs,p,lineOpts()),

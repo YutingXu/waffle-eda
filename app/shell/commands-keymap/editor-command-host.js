@@ -62,9 +62,12 @@
           (l.label === "Datasheet" || l.target?.kind === "datasheet"));
         const ref = link ? (p?.datasheets || []).find(r => r.id === link.target?.objectId) : null;
         const page = link ? Number(/page=(\d+)/.exec(link.target?.fragment || "")?.[1] || 1) : 1;
-        const sig = [item.id, ref?.id || "", page].join(":");
+        const sheet = (ref?.id || "") + ":" + page, sig = item.id + ":" + sheet;
         const cur = target.querySelector(":scope > [data-butter-datasheet]");
         if (cur?.dataset.butterDatasheet === sig) return;
+        // The row shows the datasheet and its page, and nothing of the part: for another part with the same
+        // one it stands, and says which part it is for.
+        if (cur?._sheet === sheet) { cur.dataset.butterDatasheet = sig; return; }
         insp.querySelector("[data-butter-datasheet]")?.remove();
         const label = ref ? (ref.title || "Datasheet") + (page > 1 ? " · p. " + page : "") : "Assign…";
         const tip = ref ? "Open " + (ref.title || "datasheet") + " in Datasheet Reader" : "Open Datasheet Reader to link a datasheet";
@@ -74,7 +77,7 @@
         btn.dataset.tooltip = tip;
         const row = G.WaffleNavCommon.appendPropertyRow(target, "Datasheet", null, btn);
         row.dataset.clip = "";
-        row.dataset.butterDatasheet = sig;
+        row.dataset.butterDatasheet = sig; row._sheet = sheet;
       };
       if (inspector) {
         datasheetInspectorObserver = new MutationObserver(placeRow);

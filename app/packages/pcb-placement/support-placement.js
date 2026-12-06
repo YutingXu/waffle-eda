@@ -765,31 +765,44 @@ globalThis.WaffleSupportPlace = (() => {
       place = H.ui.button("Place next to its pin", () => { H.select([item.id], item.id); open("support"); });
       s.append(explained, roleRow);
     }
+    // What the section shows of a part is worked out once for the roles it stands on (kept with them, c.view).
+    function viewOf(c) {
+      let v = c.view?.get(item.id);
+      if (v !== undefined) return v;
+      const r = c.by.get(item.id), part = c.a.model?.byId.get(item.id);
+      if (!part || !(r || part.pads.length === 2 || part.type === "crystal" || part.type === "connector")) v = null;
+      else {
+        const o = board.sync?.support?.[item.id];
+        // Role and target pin. Candidates: pins of ICs on this part's nets, kept with the roles for the parts on the same nets.
+        const nets = []; for (const p of part.pads) if (p.net && !isGround(p.net) && !nets.includes(p.net)) nets.push(p.net);
+        const key = nets.join("\u0001") + (part.type === "ic" || part.type === "crystal" ? "\u0002" + item.id : "");
+        let pins = (c.pins ||= new Map()).get(key);
+        if (!pins) {
+          pins = {cands: [], options: []};
+          for (const n of nets) for (const e of c.a.model.nets.get(n) || []) if (e.part !== part && (e.part.type === "ic" || e.part.type === "crystal")) pins.cands.push(e);
+          for (const e of pins.cands) pins.options.push([e.part.ref + " pin " + e.pad.number + (e.pad.name && e.pad.name !== e.pad.number ? " " + e.pad.name : "") + " · " + e.pad.net, e.part.ref + "\u0000" + e.pad.number]);
+          c.pins.set(key, pins);
+        }
+        v = {r, o, pins, text: r ? explain(r) : o?.kind === "none" ? "No placement role (turned off by hand)." : "No support role detected.",
+          auto: "Automatic" + (r && !o ? " (" + LABEL[r.kind] + ")" : ""),
+          cur: o?.ref ? o.ref + "\u0000" + o.pin : r?.target ? r.target.ref + "\u0000" + r.target.pin : ""};
+      }
+      (c.view ||= new Map()).set(item.id, v);
+      return v;
+    }
     function show() {
-      const c = roleOf(board, item.id), r = c.by.get(item.id), part = c.a.model?.byId.get(item.id);
-      if (!part || !(r || part.pads.length === 2 || part.type === "crystal" || part.type === "connector")) { s?.remove(); return; }
-      const o = board.sync?.support?.[item.id];
+      const v = viewOf(roleOf(board, item.id));
+      if (!v) { s?.remove(); return; }
+      const {r, o, text, auto, cur} = v;
       if (!s) build();
       if (s.parentNode !== panel) { if (anchor?.parentNode === panel) anchor.after(s); else panel.append(s); }
-      const text = r ? explain(r) : o?.kind === "none" ? "No placement role (turned off by hand)." : "No support role detected.";
       if (explained.textContent !== text) explained.textContent = text;
       if (r?.reason) { if (reason.textContent !== r.reason) reason.textContent = r.reason; if (!reason.parentNode) explained.after(reason); }
       else if (reason.parentNode) reason.remove();
-      // Role and target pin. Candidates: pins of ICs on this part's nets, kept with the roles for the parts on the same nets.
-      const nets = []; for (const p of part.pads) if (p.net && !isGround(p.net) && !nets.includes(p.net)) nets.push(p.net);
-      const key = nets.join("\u0001") + (part.type === "ic" || part.type === "crystal" ? "\u0002" + item.id : "");
-      pins = (c.pins ||= new Map()).get(key);
-      if (!pins) {
-        pins = {cands: [], options: []};
-        for (const n of nets) for (const e of c.a.model.nets.get(n) || []) if (e.part !== part && (e.part.type === "ic" || e.part.type === "crystal")) pins.cands.push(e);
-        for (const e of pins.cands) pins.options.push([e.part.ref + " pin " + e.pad.number + (e.pad.name && e.pad.name !== e.pad.number ? " " + e.pad.name : "") + " · " + e.pad.net, e.part.ref + "\u0000" + e.pad.number]);
-        c.pins.set(key, pins);
-      }
+      pins = v.pins;
       cands = pins.cands;
-      const auto = "Automatic" + (r && !o ? " (" + LABEL[r.kind] + ")" : "");
       if (kindSel.options[0].text !== auto) kindSel.options[0].text = auto;
       kindSel.value = o?.kind || "";
-      const cur = o?.ref ? o.ref + "\u0000" + o.pin : r?.target ? r.target.ref + "\u0000" + r.target.pin : "";
       pinSel.disabled = idle();
       offer(cur, !cur);
       if (cands.length) { if (!pinRow.parentNode) roleRow.after(pinRow); } else if (pinRow.parentNode) pinRow.remove();

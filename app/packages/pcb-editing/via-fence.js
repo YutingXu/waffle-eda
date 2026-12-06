@@ -977,11 +977,12 @@ globalThis.WaffleViaFence = (() => {
     return fences(board).map(f => ({id:f.id, kind:f.kind, name:f.name || KIND_NAMES[f.kind], net:f.net, vias:counts.get(f.id) || 0, planned:f.count ?? null,
       stale:signature(board, defs, f, o.project) !== f.sig}));
   }
-  // The fence id when every selected item belongs to one fence (else null).
-  function fenceOfSelection(board, ids) {
+  // The fence id when every selected item belongs to one fence (else null). A caller that holds the selected
+  // items gives them (items), and the board's list is not read.
+  function fenceOfSelection(board, ids, items) {
     let id = null;
-    for (const i of board.items || []) {
-      if (!ids.has?.(i.id) && !(Array.isArray(ids) && ids.includes(i.id))) continue;
+    for (const i of items || board.items || []) {
+      if (!items && !ids.has?.(i.id) && !(Array.isArray(ids) && ids.includes(i.id))) continue;
       const f = fenceOfItem(i); if (!f || (id && f !== id)) return null; id = f;
     }
     return id;
