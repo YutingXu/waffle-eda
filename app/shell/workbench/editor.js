@@ -1677,6 +1677,11 @@
       units:unit(),documentKind:()=>doc().kind,placeDef:(def,k)=>{placeDefinition(def,k,true);},
       place:items=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]}),fit,pickPoint};
   }
+  // What via fences need from the editor, for their commands and for a selected fence's Properties.
+  function fenceCtx(){
+    return {project,doc:doc(),defs,edit,info,pickPoint,revision:()=>revision,units:unit(),selection:()=>[...selectedIds],
+      preview:p=>{fencePreview=p;draw();},select:ids=>{assignSelection(ids);inspect();syncTools();draw();}};
+  }
   function boardCommand(action,name,run){
     const feature=globalThis[name];
     if(!feature){
@@ -1828,8 +1833,7 @@
     case "polygon-pour":case "repour":
       boardCommand(a,"WafflePolygonPour",(p,ctx)=>p.command(a,ctx,active(),isCopperLayer(layer)?layer:firstCopper()||"Top"));break;
     case "via-fence":case "fence-selected":case "fence-edge":case "fence-area":case "fence-return":case "fence-regenerate":case "fence-remove":
-      boardCommand(a,"WaffleViaFence",(f,ctx)=>f.command(a,{...ctx,revision:()=>revision,units:unit(),
-        selection:()=>[...selectedIds],preview:p=>{fencePreview=p;draw();}}));break;
+      boardCommand(a,"WaffleViaFence",(f,ctx)=>f.command(a,{...ctx,...fenceCtx()}));break;
     case "about":globalThis.WaffleAbout?.about();break;case "licenses":globalThis.WaffleAbout?.licenses();break;
     case "add-schematic":addDocument("schematic");break;case "add-pcb":addDocument("pcb");break;
     case "rename-document":fileDialog("renameDocument",[navHost]);break;
