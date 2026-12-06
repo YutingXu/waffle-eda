@@ -771,10 +771,9 @@ globalThis.WaffleDRCView = (() => {
     const reuse = !pruned && !hint?.ids.size && outer != null && x?.outer === outer && x.F === F &&
       (r.mode === "copper" || r.mode === "none" && x.list === r.violations);
     let list;
-    if (reuse) {
-      if (hint) state.extras?.advance?.(hint.from, hint.to);
-      list = x.list === r.violations ? x.out : r.violations.concat(x.out.filter(v => nativeExtras.includes(v.type)));
-    } else list = extraChecks(d, r.violations, hint);
+    // The extras read the journal from where their last update ended, so a pass that leaves them out needs no word to them.
+    if (reuse) list = x.list === r.violations ? x.out : r.violations.concat(x.out.filter(v => nativeExtras.includes(v.type)));
+    else list = extraChecks(d, r.violations, U && {store:U, project:host.project(), settle:false});
     state.extra = outer != null ? {list:r.violations, outer, F, out:list} : null;
     state.version = version; state.waivers = globalThis.WaffleDRCWaivers;
     state.polygons = globalThis.WafflePolygonPour; state.paths = globalThis.WaffleReturnPath;
@@ -890,12 +889,13 @@ globalThis.WaffleDRCView = (() => {
     host.invalidate();
   }
   // Net antennae and missing courtyards (drc-fixes.js) are re-checked with every online pass.
-  function extraChecks(d, list, hint) {
+  // journal: the undo journal the extras read what changed from; without one everything is checked again.
+  function extraChecks(d, list, journal) {
     const F = extrasFor(d);
     if (!F?.online) return list;
     const state = stateFor(d);
     if (F.extras && state.extrasF !== F) {state.extrasF = F; state.extras = F.extras();}
-    return F.online(d, host.defs(), list, state.extras, hint).filter(v=>R().checkSelected(d,v.type,onlineMode));
+    return F.online(d, host.defs(), list, state.extras, journal).filter(v=>R().checkSelected(d,v.type,onlineMode));
   }
   function netWideOf(d) {return batchCurrent(d) ? unwaived(d, (last.result.violations || []).filter(x => NET_WIDE.has(x.type))) : [];}
   function setEnabled(on) {

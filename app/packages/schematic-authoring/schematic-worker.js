@@ -41,6 +41,8 @@ globalThis.WaffleSchematicWorker = (() => {
     if (doc?.kind !== "schematic") throw Error("The schematic is no longer loaded.");
     const I = G.WaffleI18n;
     if (args.locale !== I.locale()) {
+      // Insights are worded in the language they were found in.
+      state.insights?.reset();
       if (args.catalogue) I.add(args.locale, args.catalogue);
       await I.setLocale(args.locale);
       checkCancelled(signal);
@@ -48,12 +50,9 @@ globalThis.WaffleSchematicWorker = (() => {
       G.WaffleInsightsIntent.install();
     }
     const engine = state.insights ??= G.WaffleInsights.engine(), since = engine.state(doc.id)?.at;
-    const changed = store.recordedChanges(doc, since);
-    const version = store.documentVersions(doc, project);
-    const boards = project.documents.filter(d => d.kind === "pcb").map(d => [d.id, store.documentVersions(d, project)?.items]);
-    const outer = JSON.stringify([version.outer, version.project, version.library, boards, args.locale]);
-    const result = await drain(engine.update(project, doc, state.defs, {...changed, from:since, to:changed.seq}, {
-      ...args.options, prefs:false, outer,
+    // documents: a sheet's checks read the board, so its objects count as well.
+    const result = await drain(engine.update(project, doc, state.defs, {store, settle:false}, {
+      ...args.options, prefs:false, documents:true,
       sheetChanged: d => {
         const change = store.recordedChanges(d, since);
         return !change.ids || change.ids.size > 0;

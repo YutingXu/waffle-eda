@@ -7,6 +7,32 @@ globalThis.WaffleDRCWorker = (() => {
   let numbered = 0;
   const serials = list => list && Float64Array.from(list, v => numbers.get(v) ?? (numbers.set(v, ++numbered), numbered));
   const pause = () => new Promise(resolve => setTimeout(resolve, 0));
+  // The board mirror as the journal WaffleEditSummary reads (as the design worker's store is): its
+  // positions are the editor's, and the rows the mirror replaced since the last check are the objects
+  // as they were then. Everything outside the objects is the one key the editor sends with a check.
+  function mirrorJournal() {
+    let project = null, doc = null, from = null, seq = null, version = null, sides = null;
+    return {
+      at(p, d, request, changes) {
+        const v = request.version;
+        project = p; doc = d; from = request.from; seq = v?.seq ?? null; sides = null;
+        version = v ? {floor:v.floor, outer:request.outer, pours:v.pours, project:0, parameters:0, library:v.library, others:""} : null;
+        if (from == null || !changes?.ids || !changes.was) return this;
+        sides = [];
+        for (const id of changes.ids) {
+          // A changed row the mirror did not see change cannot be described.
+          if (!changes.was.has(id)) {sides = null; break;}
+          const item = changes.items.get(id), was = changes.was.get(id);
+          if (was !== undefined || item) sides.push({item:item ?? was, was, now:undefined, present:!!item});
+        }
+        return this;
+      },
+      root: () => project,
+      recordedChanges: () => ({seq}),
+      recordedSides: (d, since) => ({seq, sides:d === doc && since === from ? sides : null}),
+      documentVersions: d => d === doc ? version : null
+    };
+  }
   // Every reply that carries findings is marked. The editor names the marked reply whose findings it
   // still holds (request.have); an online reply then leaves those out, since the editor fills them in
   // from its own copies by number. Any other request gets every finding.
@@ -30,7 +56,7 @@ globalThis.WaffleDRCWorker = (() => {
     // Project fields and other documents can be replaced between checks.
     WaffleSignals.attach(project);
     let state = boards.get(doc);
-    if (!state) boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget}), extras:WaffleDRCFixes.extras()});
+    if (!state) boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget}), extras:WaffleDRCFixes.extras(), journal:mirrorJournal()});
     const {engine, extras} = state, options = {project,checkMode,ordered:true};
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
     const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
@@ -51,7 +77,8 @@ globalThis.WaffleDRCWorker = (() => {
     if (operation === "online") {
       const result = engine.update(doc,defs,rules,hint);
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?
-        WaffleDRCFixes.online(doc,defs,result.violations,extras,hint).filter(v => online(v.type)) : result.violations;
+        WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:state.journal.at(project,doc,request,changes),project,settle:false})
+          .filter(v => online(v.type)) : result.violations;
       let copper;
       if (request.checkPours && online("clearance")) {
         const session = state.copper ??= WaffleDRCPours.session();

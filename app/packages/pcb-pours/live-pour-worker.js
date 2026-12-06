@@ -4,8 +4,9 @@
 (() => {
   const G = globalThis, queue = [], cancelled = new Set();
   let project, board, defs, positions, area, pending, lastRow, previousCopper, mirrorSignatures, busy = false, running = 0, ready = false, engineTried = false;
-  // DRC: the journal position where the board edits not yet read by the online engine begin.
-  let changesFrom = null;
+  // DRC: the journal position where the board edits not yet read by the online engine begin, and
+  // each row changed since then as it was there (undefined: not on the board then).
+  let changesFrom = null, was = new Map();
   function load() {
     if (ready || G.WaffleDRCWorker) return;
     importScripts("../../translator-worker-modules.js");
@@ -16,7 +17,7 @@
     project = {...message.fields, documents:[], library:[]};
     board = message.board; defs = new Map(); positions = null; pending = previousCopper = null; mirrorSignatures = null;
     area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set()};
-    changesFrom = null;
+    changesFrom = null; was = new Map();
   }
   function bounds(row) {
     if (!row || !area.changedItems) return;
@@ -29,6 +30,8 @@
     if (!area.changedItems) return;
     if (old) area.changedItems.add(old.id);
     if (row) area.changedItems.add(row.id);
+    const id = (old || row).id;
+    if (!was.has(id)) was.set(id, old || undefined);
     if (!G.WaffleDRCWorker && area.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
   }
   function index(items) {
@@ -220,10 +223,10 @@
           }
           running = m.id;
           G.postMessage({type:"started", id:m.id});
-          const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items},() => cancelled.has(m.id));
+          const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items,was},() => cancelled.has(m.id));
           running = 0;
           // Online and batch checks advance the engine to this revision.
-          if (m.operation === "online" || m.operation === "batch") {ids.clear(); changesFrom = null;}
+          if (m.operation === "online" || m.operation === "batch") {ids.clear(); was.clear(); changesFrom = null;}
           if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result});
         } else if (m.type === "refill") {
           running = m.id;

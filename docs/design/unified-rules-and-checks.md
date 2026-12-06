@@ -572,6 +572,35 @@ about 95 starts a second at 99 % of one core, and the same on a 10k-item schemat
 holds the incremental engine to a from-scratch pass after random edits from every source (local edits, Undo,
 Redo, a collaboration peer's `derive`, paste, delete, rule edits), in both modes.
 
+**What an edit changed: one summary.** Design Insights, the DRC fix extras, the query index and the
+signals netlist index do not keep their own reading of an object's nets and box to compare with after an
+edit. Each reads the journal from the cursor where its last update ended, as one
+`WaffleEditSummary.of(doc, cursor, journal)` (`app/kernel/transactions/edit-summary.js`): every edited
+object as it was (read from the journal) and as it is, each side with its kind, nets (`""` for copper without
+a net) and boxes (`"copper"`, `"extent"`), and what changed outside the objects (`outside`: library, project
+fields, parameters, other documents, a refill that replaced poured regions). An object is read once for all
+readers of the same range. `null` means the journal cannot say, and the reader starts over.
+
+- *Design Insights* takes an object out of its net index and its grid by the summary's nets and extent box as
+  it was, and puts it back as it is. A check that needs an object as it was reads `was.item` (the return path's
+  stitching role of a via, a capacitor or drawn copper). Rules, the layer stack and a refill come from
+  `outside`. The engine keeps, per object, only the live object and its box (area checks need the boxes of
+  objects nobody edited), and keeps the sorted list of findings and the document's order from pass to pass.
+  Its 400-object, quarter-of-the-board limit for an incremental pass stays: that is its own judgement of cost.
+- *The DRC fix extras* keep the net members and the grid of copper boxes; an edited object leaves by the box
+  it was indexed with and joins by its copper box as it is. The list of findings is kept and changed in place.
+- *The query index* moves an edited owner out of the nets its object as it was stood under and replaces its
+  rows. A part edit costs that part; the library, the document's own fields, parameters and a journal that
+  cannot say build a projection whole.
+- *Signals* compares each edited part as it was with the live one. Without a journal (MCP, tests) it compares
+  every part, as before.
+
+`tests/checks/summary-consumers.cjs` holds all four to a fresh build after seeded random edits (moves,
+deletes, adds, net, layer and pin changes, part re-definitions and footprints, a replaced object, a renamed
+id, rules, layer names, the outline, the library, parameters, another document, Undo and Redo, a journal that
+starts over) on a small board and on one of thousands of objects. `tests/maintenance/single-owner.py` (row
+`ES04`) fails when one of them grows its own copy again.
+
 **Edits on a board with poured copper.** Every small edit inside a pour is followed by a live refill, and
 the refill used to make three readers start over on the whole board: the pour clearance check
 (`drc-pours.js`) re-measured every poured region against every copper object (about 0.5 s of CPU per edit on

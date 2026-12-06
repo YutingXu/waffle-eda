@@ -7,6 +7,8 @@
 //   S = WaffleEditSummary.of(doc, cursor, {store, defs, project})
 //     cursor   S.cursor of the consumer's last pass (or WaffleEditSummary.cursor(doc, env) for a
 //              first one); a bare journal position works too, but then S.outside is not known
+//     defs     the definitions an object's boxes are read with; a consumer that reads no boxes
+//              leaves them out
 //     null     the journal cannot say (a gap, too many items, an unrecorded edit): redo everything
 //   S.from, S.to      journal positions
 //   S.cursor          pass it back next time
@@ -25,8 +27,9 @@
 //   S.nets, S.components   every net and designator on either side
 //   S.boxes(which)    the old and the new boxes
 //   S.outside         what changed outside the items since the cursor: {library, project, parameters,
-//                     pours, documents, keys: Set of the document's own fields (rules, stackup,
-//                     rooms, outline …), any}; null when not known
+//                     pours, documents (another document), documentFields (another document's own
+//                     fields, not only its objects), keys: Set of the document's own fields (rules,
+//                     stackup, rooms, outline …), any}; null when not known
 //   S.scope(types)    the rule scope table's answer (WaffleRules.kit.membership) for these rule types
 //                     over the range: {all, why, rules, nets, components, ids, boxes}. It needs a
 //                     whole cursor, and is asked while the journal still stands at S.to
@@ -79,8 +82,9 @@ globalThis.WaffleEditSummary = (() => {
     }
     return grow(b, m);
   }
+  // A part's lands are those of the footprint it is placed with (one of several, by its footprintName).
   const padsOf = (item, doc, defs) => item.kind === "part" ?
-    (G.WafflePCBAppearance?.readDefinition?.(defs, item.def, doc) ?? defs?.get?.(item.def))?.footprint?.pads || [] : [item];
+    (G.WafflePCBAppearance?.readDefinition?.(defs, item.def, doc, item) ?? defs?.get?.(item.def))?.footprint?.pads || [] : [item];
   // Its lands, each with its search radius (land-contours.js), and its strokes.
   function copperBox(item, doc, defs, copper) {
     if (doc.kind === "pcb" && (item.kind === "via" || item.kind === "pad" || item.kind === "part")) {
@@ -122,26 +126,31 @@ globalThis.WaffleEditSummary = (() => {
   //          env.current(), and its recorded value after that
   //   same   this object at this position as an earlier summary knew it: the facts that one
   //          worked out are taken over, so an object edited step after step is read once
+  //   twin   the same side in a summary of the same range that another reader asked for (with
+  //          other definitions, or from a cursor of its own): the object is read through it, so
+  //          the two read it once between them. Boxes too, where the definitions are the same.
   class Side {
-    constructor(id, rec, live, env, same) {
+    constructor(id, rec, live, env, same, twin) {
       this.id = id;
-      this._rec = rec; this._live = live; this._env = env; this._item = undefined;
+      this._rec = rec; this._live = live; this._env = env; this._item = undefined; this._twin = twin || null;
       this._kind = same?._kind; this._ref = same?._ref; this._nets = same?._nets; this._layers = same?._layers;
       this._boxes = same?._boxes ? new Map(same._boxes) : null;
       stats.sides++;
     }
-    get item() { return this._item ??= this._live && (this._rec === undefined || this._env.current()) ? this._live : recorded(this._rec); }
-    get kind() { return this._kind ??= this.item.kind; }
+    get item() { return this._item ??= this._twin ? this._twin.item : this._live && (this._rec === undefined || this._env.current()) ? this._live : recorded(this._rec); }
+    get kind() { return this._kind ??= this._twin ? this._twin.kind : this.item.kind; }
     // A part's designator; false inside stands for an object that has none.
     get ref() { if (this._ref === undefined) { const i = this.item; this._ref = i.kind === "part" ? i.ref || "" : false; } return this._ref === false ? undefined : this._ref; }
-    get nets() { return this._nets ??= netsOf(this.item); }
-    get layers() { return this._layers === undefined ? this._layers = layersOf(this.item) : this._layers; }
+    get nets() { return this._nets ??= this._twin ? this._twin.nets : netsOf(this.item); }
+    get layers() { return this._layers === undefined ? this._layers = this._twin ? this._twin.layers : layersOf(this.item) : this._layers; }
     box(which = "copper") {
+      if (this._twin && this._twin._env.defs === this._env.defs && !this._boxes?.has(which)) return this._twin.box(which);
       const boxes = this._boxes ??= new Map();
       let b = boxes.get(which);
       if (b === undefined && !boxes.has(which)) {
         const e = this._env;
-        if (which === "extent") { stats.boxes++; b = extentBox(this.item, e.doc, e.defs, e.copper(), this.box("copper")); }
+        // As box("extent", …) of a live object: lands that cannot be read are left out.
+        if (which === "extent") { stats.boxes++; let lands; try { lands = this.box("copper"); } catch { lands = null; } b = extentBox(this.item, e.doc, e.defs, e.copper(), lands); }
         else b = boxOf(which, this.item, e.doc, e.defs, e.copper());
         boxes.set(which, b);
       }
@@ -163,17 +172,19 @@ globalThis.WaffleEditSummary = (() => {
     // What the other documents hold: the journal counts their changes together (a folder project keeps
     // the other documents unread, and a position must not read them). A journal that does not (a worker's
     // mirror) is asked for each.
-    let others = v.others ?? "";
+    // otherFields: the same without their objects ("items,fields" from the editor's journal).
+    let others = v.others ?? "", otherFields = v.others === undefined ? "" : v.others.slice(v.others.indexOf(",") + 1);
     if (v.others === undefined) for (const d of project?.documents || []) {
       if (d === doc) continue;
       let o;
       try { o = store.documentVersions(d, project, true); } catch { o = null; }
       if (!o) return null;
       others += "|" + o.floor + "," + o.items + "," + o.outer;
+      otherFields += "|" + o.floor + "," + o.outer;
     }
     let keys = null;
     try { keys = store.documentKeyVersions?.(doc, project, true) ?? null; } catch { keys = null; }
-    return {floor: v.floor, outer: v.outer, pours: v.pours, project: v.project, parameters: v.parameters, library: v.library, others, keys,
+    return {floor: v.floor, outer: v.outer, pours: v.pours, project: v.project, parameters: v.parameters, library: v.library, others, otherFields, keys,
       text: [v.floor, v.outer, v.project, v.parameters, v.library, (project?.documents || []).length, others].join("/")};
   }
   const seqOf = (store, doc) => { try { return store.recordedChanges?.(doc, null)?.seq ?? null; } catch { return null; } };
@@ -190,7 +201,7 @@ globalThis.WaffleEditSummary = (() => {
     const keys = new Set();
     if (before.keys && now.keys) for (const k of Object.keys(now.keys)) if (now.keys[k] !== before.keys[k]) keys.add(k);
     const out = {library: before.library !== now.library, project: before.project !== now.project, parameters: before.parameters !== now.parameters,
-      pours: before.pours !== now.pours, documents: before.others !== now.others, keys};
+      pours: before.pours !== now.pours, documents: before.others !== now.others, documentFields: before.otherFields !== now.otherFields, keys};
     // "*": a field changed that this thread's journal cannot name (a worker's mirror counts them together).
     if (!keys.size && before.outer !== now.outer) keys.add("*");
     out.any = out.library || out.project || out.parameters || out.documents || keys.size > 0;
@@ -224,7 +235,11 @@ globalThis.WaffleEditSummary = (() => {
     const before = typeof from === "number" ? null : from.stamp;
     let list = memo.get(doc);
     if (!list) memo.set(doc, list = []);
-    const hit = list.find(e => e.store === store && e.project === project && e.defs === defs && e.from === since && e.to === to && e.stamp === stamp?.text && e.before === before?.text);
+    // A reader that gives no definitions reads no boxes, and shares a summary made with any.
+    const any = env.defs === undefined;
+    // (A refill moves neither the position nor a stamp's text, only its count of poured regions.)
+    const hit = list.find(e => e.store === store && e.project === project && (any || e.defs === defs) && e.from === since && e.to === to && e.stamp === stamp?.text && e.before === before?.text &&
+      e.pours === stamp?.pours && e.poursBefore === before?.pours);
     if (hit) { stats.shared++; return hit.summary; }
     const read = store.recordedSides(doc, since, env.limit ?? 8192);
     if (!read?.sides || read.seq !== to) return null;
@@ -236,15 +251,24 @@ globalThis.WaffleEditSummary = (() => {
     // A summary that ended where this one starts, with nothing outside the items changed since
     // (the counters of a stamp only grow): its objects as they are now are these as they were.
     const prior = stamp && list.find(e => e.store === store && e.project === project && e.defs === defs && e.to === since && e.stamp === stamp.text)?.summary.objects;
+    // A summary of this range that another reader asked for, with other definitions or from its own cursor.
+    const twin = stamp && list.find(e => e.store === store && e.project === project && e.from === since && e.to === to && e.stamp === stamp.text)?.summary.objects;
     const objects = new Map();
     for (const e of read.sides) {
       const live = e.item, wasId = e.was === undefined ? null : idIn(e.was, live.id), nowId = e.present ? live.id : null;
       let same = null;
       if (prior && wasId != null) { const o = prior.get(wasId); if (o && o.live === live && o.now) { same = o.now; stats.carried++; } }
-      const was = wasId == null ? null : new Side(wasId, e.was, null, side, same);
-      const now = nowId == null ? null : new Side(nowId, e.now, live, side, null);
-      // Two objects under one id cannot be told apart by it.
-      const put = (id, was, now) => !objects.has(id) && !!objects.set(id, {was, now, live: now ? live : null});
+      const was = wasId == null ? null : new Side(wasId, e.was, null, side, same, twin?.get(wasId)?.was);
+      const now = nowId == null ? null : new Side(nowId, e.now, live, side, null, twin?.get(nowId)?.now);
+      // Two objects under one id cannot be told apart by it. One that left the document and one
+      // that arrived under its id (a replaced object) are that id as it was and as it is.
+      const put = (id, was, now) => {
+        const o = objects.get(id);
+        if (!o) { objects.set(id, {was, now, live: now ? live : null}); return true; }
+        if (was && !now && !o.was) { o.was = was; return true; }
+        if (now && !was && !o.now) { o.now = now; o.live = live; return true; }
+        return false;
+      };
       // An object whose id changed left under one id and arrived under the other.
       if (was && now && wasId !== nowId) { if (!put(wasId, was, null) || !put(nowId, null, now)) return null; }
       else if (!put(wasId ?? nowId, was, now)) return null;
@@ -281,7 +305,7 @@ globalThis.WaffleEditSummary = (() => {
         return touched.get(key);
       }
     };
-    list.unshift({store, project, defs, from: since, to, stamp: stamp?.text, before: before?.text, summary});
+    list.unshift({store, project, defs, from: since, to, stamp: stamp?.text, before: before?.text, pours: stamp?.pours, poursBefore: before?.pours, summary});
     if (list.length > KEEP) list.length = KEEP;
     return summary;
   }

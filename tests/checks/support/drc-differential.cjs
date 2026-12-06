@@ -19,7 +19,8 @@ new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))
 for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "undo-store.js", "live-pour-client.js", "diagnostics.js"])
   require(appFileFrom(app, file));
 require(resolve(app, "drc-worker-source.js"));
-{const before = WaffleDRCWorkerSource; WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("pours:copper?.violations,", "pours:copper?.violations,pourMode:copper?.mode,"); if (before === WaffleDRCWorkerSource) throw Error("patch failed");
+// The reply also says how the pour check ran, and whether the fix extras kept their indexes ("kept") or built them anew.
+{const before = WaffleDRCWorkerSource; WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("pours:copper?.violations,", "pours:copper?.violations,pourMode:copper?.mode,extrasMode:state.extrasSeen === extras.state() ? 'kept' : (state.extrasSeen = extras.state(), 'built'),"); if (before === WaffleDRCWorkerSource) throw Error("patch failed");
  if (process.env.WHY) WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("const copper = same ? P().copperChange?.(st.pours, all) : null;", "const copper = same ? P().copperChange?.(st.pours, all) : null; if (!same && st && !st.cold) console.log('POURFULL', JSON.stringify({doc:st.doc===doc,key:o.key!=null&&st.key===o.key,rules:st.rulesSig===rulesSig,poly:st.polySig===polySig,reach:st.reach===reach,planes:st.planes===planeIds.size>0,ids:ids instanceof Set,local:local(C)})); if (same && !copper) console.log('NOCHANGE');");}
 if (process.env.STACK) WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("error:String(error?.message || error)", "error:String(error?.stack || error)");
 const sent = [];
@@ -144,6 +145,7 @@ function compare(label, inc, full) {
       const m = await run(persistent, "batch");
       assert.ok(m.seeded && !m.partial, "a Manual DRC seeds the engine and carries every finding");
     };
+    const extras = globalThis.extrasModes = {};
     const checked = async label => {
       sent.length = 0;
       const r = await run(persistent), wire = sent.includes("reset") ? "snapshot" : "delta";
@@ -153,6 +155,7 @@ function compare(label, inc, full) {
       compare(label, r, full);
       console.log(label, r.mode, wire, "pour:" + (r.pourMode || "-"));
       if (process.env.STRICT && wire !== "delta") throw Error(label + ": the mirror was reset");
+      if (wire === "delta") extras[r.extrasMode] = (extras[r.extrasMode] || 0) + 1;
       await manual();
       return r;
     };
@@ -224,6 +227,7 @@ function compare(label, inc, full) {
       const inc = await run(persistent);
       const wire = sent.includes("reset") ? "snapshot" : "delta";
       const pm = "pour:" + (inc.pourMode || "-") + "/" + wire;
+      if (wire === "delta" && inc.mode === "incremental") extras[inc.extrasMode] = (extras[inc.extrasMode] || 0) + 1;
       modes[what.split(" ")[0] + ":" + inc.mode + ":" + pm] = (modes[what.split(" ")[0] + ":" + inc.mode + ":" + pm] || 0) + 1;
       const fresh = WaffleLivePourClient.create(port);
       let full;
@@ -231,8 +235,11 @@ function compare(label, inc, full) {
       compare("step " + n + " (" + what + ", mode " + inc.mode + ")\n  history: " + log.slice(-6).join(", "), inc, full);
       await manual();
     }
+    // An edit of the board's objects reaches the fix extras as the rows the mirror replaced: they keep their indexes.
+    // (A Manual DRC between two checks leaves the extras behind the mirror, and they start over.)
+    if (!editor && !process.env.UNDODEL && !process.env.SCH) assert.ok(extras.kept > 0 && extras.kept >= (extras.built || 0), "the fix extras kept their indexes across object edits: " + JSON.stringify(extras));
     if (editor) assert.ok(editor.partial > 0 && editor.kept > 0, "online replies left out the findings the editor held: " + JSON.stringify({partial: editor.partial, kept: editor.kept}));
-    console.log("ok seed " + SEED + " " + JSON.stringify(Object.entries(modes).sort(), null, 0) + " pours=" + (doc.pcbDrawing.pours || []).length +
+    console.log("ok seed " + SEED + " " + JSON.stringify(Object.entries(modes).sort(), null, 0) + " extras=" + JSON.stringify(extras) + " pours=" + (doc.pcbDrawing.pours || []).length +
       (editor ? " partial replies=" + editor.partial + " kept findings=" + editor.kept : ""));
   } catch (e) {
     console.log("FAIL seed " + SEED + ": " + e.message + "\n  history: " + (globalThis.historyLog || []).slice(-8).join(", ") + "\n" + e.stack);
