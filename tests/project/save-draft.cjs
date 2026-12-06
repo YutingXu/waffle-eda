@@ -7,8 +7,9 @@
 // some left to the journal to find), on a small
 // board and on boards of thousands of objects, with several edits between two drafts at times.
 // After every draft the two must cut the same chunks, keep the same keys, and write the same
-// records, byte for byte; the draft's text is the canonical text; and a draft after declared edits
-// of items or definitions only is made from the previous draft.
+// records, byte for byte; the draft's text is the canonical text; a draft after declared edits
+// of items or definitions only is made from the previous draft; and a written draft keeps no item's
+// text (it is laid out again from the compact text, which is the journal's own string).
 // Run: node tests/project/save-draft.cjs [--quick]   (or scripts/test-jsc.sh save-draft)
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "eco", "save-cache", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
@@ -69,6 +70,8 @@ function run(size, steps, seed, label, options) {
     });
     assert.deepEqual(ra.fresh.map(x => [x.id.slice(1), x.text]), rb.fresh.map(x => [x.id.slice(1), x.text]), where + ": the same records are written");
     assert.equal(ra.written, rb.written, where + ": the same bytes are written");
+    // A written draft keeps no document item's text: its entry gives it again when a chunk is rewritten.
+    for (const c of da.list) for (let i = 0; i < c.segs.length; i++) if (c.ents[i] && !c.ents[i].t) assert.equal(c.segs[i], null, where + ": a written draft keeps no item text");
     drafts++; written += ra.written;
     if (A.stats().patched) patched++;
     // After declared edits of items or definitions only, since a draft that was written, the draft is made from it.
@@ -92,6 +95,11 @@ function run(size, steps, seed, label, options) {
     draft(name + " (step " + k + ")");
   }
   assert.ok(itemDrafts > drafts * .1, label + ": drafts after edits of items only are tested (" + itemDrafts + " of " + drafts + ")");
+  // The cache keeps canonical texts for nodes that are not document items only (the library's), and an
+  // item's compact text is the journal's string for it.
+  const kept = A.stats();
+  assert.ok(kept.texts <= p.library.length * 4 + 8, label + ": the cache keeps no item's canonical text (" + kept.texts + " kept)");
+  assert.ok(kept.shared > 0, label + ": items' texts are the journal's");
   console.log("ok - " + label + ": " + d.items.length + " objects, " + drafts + " drafts equal drafts made whole, " + patched + " made from the previous one (" + itemDrafts + " after declared edits of items or definitions only), " + written + " bytes written");
   U.reset();
 }

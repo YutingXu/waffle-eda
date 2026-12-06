@@ -634,9 +634,12 @@ globalThis.WaffleUndoStore = (() => {
     if (n.sh && plain(e)) return shallowOf(e);
     const state=n.doc && n.path==="items" && tableState(e);
     if(state)return captureTable(e,state,was);
-    const j = js(e);
-    if (j === was && isWire(n, e) && wireShadow.has(e)) captureWire(e);
-    return j === was ? was : j;
+    let j = js(e);
+    if (j === was) { if (isWire(n, e) && wireShadow.has(e)) captureWire(e); return was; }
+    // The recovery draft's cache may already hold this item's text (it read the board first): the shadow
+    // keeps that string instead of an equal copy.
+    if (n.doc && n.path === "items") { const s = G.WaffleSaveCache?.textOf?.(e); if (s === j) j = s; }
+    return j;
   }
 
   // ---- sync: live project -> records ------------------------------------------------------------------

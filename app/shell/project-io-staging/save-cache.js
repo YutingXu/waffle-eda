@@ -15,6 +15,12 @@
 //     patches the project in place, so unchanged nodes keep their identity; the second index,
 //     keyed by the compact text, covers paths that replace objects (a reload, the editor's
 //     whole-project snapshot fallback).
+//   * An entry keeps its compact text only, and a document item's is the undo journal's own string
+//     for the item where the journal holds the same text (elementText, or the value an edit
+//     recorded): the cache adds no copy of it. The canonical text is laid out again from the compact
+//     text when a chunk that holds it is written (the journal restores an item from that same text,
+//     so the two agree; another node's is checked to agree when its entry is made, else kept), and
+//     a recovery draft keeps no node text once its chunks are written.
 //
 // A state is {segs, bytes, total, ents}: segs.join("") is the canonical text, bytes[i] is the
 // UTF-8 length of segs[i] and total their sum. diff(a, b) turns two states into byte-range hunks
@@ -26,6 +32,7 @@
 //   WaffleSaveCache.draft(p, prev, {journal}) -> {step(ms) -> done, result()} (a recovery draft cut
 //                                        into chunks, made from the previous one: drafts below)
 //   WaffleSaveCache.text(state)         -> canonical text;  serialize(p) -> text
+//   WaffleSaveCache.textOf(object)      -> the compact JSON text held for an object read, else undefined
 //   WaffleSaveCache.diff(a, b)          -> {size, length, hunks: [[at, del, text]], bytes}
 //   WaffleSaveCache.create()            -> an independent instance (tests)
 globalThis.WaffleSaveCache = (() => {
@@ -88,7 +95,7 @@ globalThis.WaffleSaveCache = (() => {
     const journal = () => G.WaffleUndoStore?.documentVersions ? G.WaffleUndoStore : null;
     const sameVersion = (a, b) => !!a && !!b && a.floor === b.floor && a.items === b.items;
     const largeEntries = new Set();
-    const stats = {passes: 0, nodes: 0, made: 0, reused: 0, ms: 0};
+    const stats = {passes: 0, nodes: 0, made: 0, reused: 0, shared: 0, ms: 0};
     const perf = () => G.performance?.now?.() ?? Date.now();
 
     // ---- serialisation -------------------------------------------------------------------
@@ -100,28 +107,52 @@ globalThis.WaffleSaveCache = (() => {
       for (let i = 0; i < c.length; i++) { const x = c.charCodeAt(i); a = Math.imul(a ^ x, 0x01000193); b = Math.imul(b ^ x, 0x5bd1e995); }
       return "\u0000" + c.length + ":" + (a >>> 0).toString(36) + "." + (b >>> 0).toString(36);
     }
-    function make(v, c, depth, raw = c) {
+    // An entry keeps no canonical text when its compact text is whole and gives it back: a document
+    // item's always does (item: the journal restores an item from that text), another node's is
+    // checked once, here.
+    // madeText: the canonical text of the entry node() made last (null when it took a cached one).
+    let madeText = null;
+    function make(v, c, depth, raw = c, item = false) {
       const t = layoutValue(sorted(v), depth);
       const id = v && typeof v.id === "string" ? v.id : null;
-      const e = {c, t, b: utf8(t), d: depth, h: hash(id ?? (raw.length > 64 ? raw.slice(0, 32) + raw.slice(-32) : raw))};
+      const lean = c === raw && (item || layoutValue(sorted(JSON.parse(raw)), depth) === t);
+      const e = {c, t: lean ? null : t, b: utf8(t), d: depth, h: hash(id ?? (raw.length > 64 ? raw.slice(0, 32) + raw.slice(-32) : raw))};
       const previous = byText.get(c);
-      if (previous) held -= c.length + previous.t.length;
-      byText.set(c, e); held += c.length + t.length;
-      if (t.length > BIG_KEY) largeEntries.add(e);
-      stats.made++;
+      if (previous) held -= c.length + (previous.t?.length ?? 0);
+      byText.set(c, e); held += c.length + (e.t?.length ?? 0);
+      if (e.t && e.t.length > BIG_KEY) largeEntries.add(e);
+      stats.made++; madeText = t;
       return e;
     }
-    function node(v, depth) {
-      const raw = JSON.stringify(v), c = keyOf(raw);
+    // known: the journal's text for v, if any: when it is v's text, the entry keeps that string.
+    function node(v, depth, known, item = false) {
+      let raw = JSON.stringify(v);
+      madeText = null;
+      if (known !== undefined && known === raw) { raw = known; stats.shared++; }
+      const c = keyOf(raw);
       let e = ids.get(v);
       if (e && e.c === c && e.d === depth) { stats.reused++; return e; }
       e = byText.get(c);
-      if (!e || e.d !== depth) e = make(v, c, depth, raw); else stats.reused++;
+      if (!e || e.d !== depth) e = make(v, c, depth, raw, item); else stats.reused++;
       // A long node (poured copper) is found by its digest: the identity index would keep its text
       // (megabytes) alive for as long as an old copy of the object is (undo, motion), and saves it
       // nothing, since the digest is computed first either way. The content index is pruned.
-      if (c === raw && e.t.length <= BIG_KEY) ids.set(v, e);
+      if (c === raw && (e.t === null || e.t.length <= BIG_KEY)) ids.set(v, e);
       return e;
+    }
+    // An entry's canonical text: kept, or laid out again from its compact text.
+    // s: the text a segment holds for it, when it holds one.
+    const layoutOf = (e, s) => s ?? e.t ?? layoutValue(sorted(JSON.parse(e.c)), e.d);
+    // The text of segment i of a list of segments (a node whose text is not held is laid out again).
+    const segText = (segs, ents, i) => segs[i] ?? (ents[i] ? layoutOf(ents[i]) : segs[i]);
+    const joinSegs = (segs, ents) => segs.map((x, i) => x ?? segText(segs, ents, i)).join("");
+    // Whether segment i of one list has the very text of segment j of another, laying a node's text out
+    // only when two different entries of one size are compared.
+    function sameSeg(A, EA, i, B, EB, j) {
+      const a = A[i], b = B[j], ea = EA[i], eb = EB[j];
+      if (ea && eb) return ea === eb || ea.b === eb.b && layoutOf(ea, a) === layoutOf(eb, b);
+      if (!ea && !eb) return a === b;
+      return (ea ? layoutOf(ea, a) : a) === (eb ? layoutOf(eb, b) : b);
     }
     // Lays out containers above FRONTIER; frontier nodes become placeholders (filled by fill()).
     // The arcs of a region whose copper holds them (WafflePCBPours.copperArcs): a segment whose text is
@@ -214,9 +245,11 @@ globalThis.WaffleSaveCache = (() => {
     // Sliced pass: step(ms) works for about ms and returns true when done.
     // o.journal: certify unchanged documents through the undo journal (autosave). Explicit saves and
     // serialize() read every item.
+    // o.texts === false (a draft): a node segment whose entry keeps no text is left null (ents[i] says
+    // what it is), and only the text of a node made in this pass is held, until its chunk is written.
     function job(p, o = {}) {
-      const t0 = perf(), {segs, nodes, owners, defs} = layout(p), ents = new Array(segs.length), liveLarge = new Set();
-      let i = 0, spent = perf() - t0, done = null;
+      const t0 = perf(), {segs, nodes, owners, defs} = layout(p), ents = new Array(segs.length), liveLarge = new Set(), texts = o.texts !== false, J = journal();
+      let i = 0, spent = perf() - t0, done = null, owner = null, at = 0;
       stats.made = stats.reused = 0; stats.certified = 0;
       // Versions now, per document; a document whose versions are unchanged since the last pass
       // that read it is certified, and is certified again at the end only if they still hold.
@@ -249,10 +282,15 @@ globalThis.WaffleSaveCache = (() => {
           if (done) return true;
           const t = perf(), still = new Map();
           while (i < nodes.length) {
-            const v = nodes[i], depth = nodes[i + 1], c = ids.get(v);
-            const e = c && c.d === depth && certifiedNow(owners[i / 3], v, still) ? (stats.reused++, stats.certified++, c) : node(v, depth), at = nodes[i + 2];
-            segs[at] = e.t; ents[at] = e;
-            if (e.t.length > BIG_KEY) liveLarge.add(e);
+            const v = nodes[i], depth = nodes[i + 1], c = ids.get(v), d = owners[i / 3];
+            // (where the item is in its document's list, for the journal's text of it)
+            if (d !== owner) { owner = d; at = 0; } else at++;
+            let e;
+            if (c && c.d === depth && certifiedNow(d, v, still)) { stats.reused++; stats.certified++; e = c; madeText = null; }
+            else e = node(v, depth, d ? J?.elementText?.(d, v, at) : undefined, !!d);
+            const seg = nodes[i + 2];
+            segs[seg] = e.t ?? madeText ?? (texts ? layoutOf(e) : null); ents[seg] = e;
+            if (e.t && e.t.length > BIG_KEY) liveLarge.add(e);
             i += 3;
             if ((i & 63) === 0 && perf() - t >= ms) { spent += perf() - t; return false; }
           }
@@ -285,17 +323,17 @@ globalThis.WaffleSaveCache = (() => {
         largeEntries.delete(e);
       }
       let size = 0;
-      if (byText.size <= live * 1.25 + 1024) { for (const e of ents) if (e) size += e.c.length + e.t.length; if (held <= size * 1.25 + 1048576) return; }
+      if (byText.size <= live * 1.25 + 1024) { for (const e of ents) if (e) size += e.c.length + (e.t?.length ?? 0); if (held <= size * 1.25 + 1048576) return; }
       const keep = new Map();
       held = 0; largeEntries.clear();
       for (const e of ents) if (e && !keep.has(e.c)) {
-        keep.set(e.c, e); held += e.c.length + e.t.length;
-        if (e.t.length > BIG_KEY) largeEntries.add(e);
+        keep.set(e.c, e); held += e.c.length + (e.t?.length ?? 0);
+        if (e.t && e.t.length > BIG_KEY) largeEntries.add(e);
       }
       byText = keep;
     }
     const state = p => job(p).result();
-    const text = st => st.segs.join("");
+    const text = st => joinSegs(st.segs, st.ents);
     const serialize = p => text(state(p));
 
     // ---- diff ------------------------------------------------------------------------------
@@ -374,7 +412,7 @@ globalThis.WaffleSaveCache = (() => {
         if (alike) for (const old of alike) {
           if (old.end - old.first !== end - first) continue;
           let same = true;
-          for (let i = 0; i < end - first; i++) if (prev.state.segs[old.first + i] !== st.segs[first + i]) { same = false; break; }
+          for (let i = 0; i < end - first; i++) if (!sameSeg(prev.state.segs, prev.state.ents, old.first + i, st.segs, st.ents, first + i)) { same = false; break; }
           if (same) { c.key = old.key; break; }
         }
         out.push(c);
@@ -384,7 +422,7 @@ globalThis.WaffleSaveCache = (() => {
         // A single large payload gets its own key. Changing adjacent metadata needn't join or
         // rewrite a megabyte string in recovery storage. So does a region's copper held as runs
         // (records() writes it as its runs), whatever its size.
-        const own = st.bytes[i] >= maxBytes || typeof st.segs[i] !== "string";
+        const own = st.bytes[i] >= maxBytes || !st.ents[i] && typeof st.segs[i] !== "string";
         if (own && i > first) close(i);
         size += st.bytes[i];
         const e = st.ents[i];
@@ -394,9 +432,9 @@ globalThis.WaffleSaveCache = (() => {
       return {state: st, list: out, prevRuns: prev?.runs || null};
     }
     // (a chunk of a draft holds its own segments, c.segs)
-    const chunkText = (st, c) => c.segs ? (c.segs.length === 1 ? String(c.segs[0]) : c.segs.join("")) : c.end === c.first + 1 ? String(st.segs[c.first]) : st.segs.slice(c.first, c.end).join("");
+    const chunkText = (st, c) => c.segs ? (c.segs.length === 1 ? String(segText(c.segs, c.ents, 0)) : joinSegs(c.segs, c.ents)) : c.end === c.first + 1 ? String(segText(st.segs, st.ents, c.first)) : joinSegs(st.segs.slice(c.first, c.end), st.ents.slice(c.first, c.end));
     // A chunk that is one region's copper (a segment the pour engine holds as runs): that copper, else null.
-    const chunkCopper = (st, c) => c.segs ? (c.segs.length === 1 && typeof c.segs[0] !== "string" ? c.segs[0] : null) : c.end === c.first + 1 && typeof st.segs[c.first] !== "string" ? st.segs[c.first] : null;
+    const chunkCopper = (st, c) => c.segs ? (c.segs.length === 1 && !c.ents[0] && typeof c.segs[0] !== "string" ? c.segs[0] : null) : c.end === c.first + 1 && !st.ents[c.first] && typeof st.segs[c.first] !== "string" ? st.segs[c.first] : null;
 
     // ---- drafts (autosave) -----------------------------------------------------------------
     // A draft is a state cut into its recovery chunks, the chunks() boundaries and keys, each chunk
@@ -416,7 +454,7 @@ globalThis.WaffleSaveCache = (() => {
     // chunk, probes: Map probe -> [chunk], nodes}, kept weakly (a closed project is not held by it).
     let lasts = new WeakMap();
     const probeOf = c => (c.segs.length > 1 && c.ents[1]) || c.ents[0] || c.segs[0];
-    const sameSegs = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+    const sameSegs = (x, y) => { if (x.segs.length !== y.segs.length) return false; for (let i = 0; i < x.segs.length; i++) if (!sameSeg(x.segs, x.ents, i, y.segs, y.ents, i)) return false; return true; };
     // Cuts segments [from, n) into chunks as chunks() does: close(first, end, size) for each chunk.
     // At the end of the state (last) the rest is a chunk; else it is left open. Returns where the
     // open rest starts (n when the last chunk closed at n).
@@ -424,7 +462,7 @@ globalThis.WaffleSaveCache = (() => {
       let first = from, size = 0;
       const end = e => { close(first, e, size); first = e; size = 0; };
       for (let i = from; i < n; i++) {
-        const own = bytes[i] >= maxBytes || typeof segs[i] !== "string";
+        const own = bytes[i] >= maxBytes || !ents[i] && typeof segs[i] !== "string";
         if (own && i > first) end(i);
         size += bytes[i];
         const e = ents[i];
@@ -436,7 +474,7 @@ globalThis.WaffleSaveCache = (() => {
     // A new chunk takes the key of a chunk of prev with its very segments (chunks()).
     function keyFrom(c, probes) {
       const alike = probes?.get(probeOf(c));
-      if (alike) for (const old of alike) if (old.key && sameSegs(old.segs, c.segs)) { c.key = old.key; return; }
+      if (alike) for (const old of alike) if (old.key && sameSegs(old, c)) { c.key = old.key; return; }
     }
     function probesOf(list) {
       const m = new Map();
@@ -528,6 +566,7 @@ globalThis.WaffleSaveCache = (() => {
       const SEP = ",\n" + pad(2 * FRONTIER);
       let nodes = 0;
       for (const [d, sides, placed] of work) {
+        const nowOf = new Map(sides.map(e => [e.item, e.now]));
         // Items that went, or that come again elsewhere: their node and a separator leave.
         for (const e of sides) {
           if (e.present && !placed.has(e.item)) continue;
@@ -543,21 +582,21 @@ globalThis.WaffleSaveCache = (() => {
         for (const e of sides) {
           if (!e.present || placed.has(e.item)) continue;
           const f = find(e.item); if (!f) return null;
-          const [g, j] = f, n = node(e.item, FRONTIER);
-          g.segs[j] = n.t; g.ents[j] = n; g.bytes[j] = n.b;
+          const [g, j] = f, n = node(e.item, FRONTIER, e.now, true);
+          g.segs[j] = n.t ?? madeText; g.ents[j] = n; g.bytes[j] = n.b;
         }
         // Items that came, in the order of the list: after the item before them, else before the first.
         for (const [item, i] of placed) {
           // (an object that is in a list twice is drafted whole)
           if (L.at.has(item) || where.has(item)) return null;
-          const n = node(item, FRONTIER);
+          const n = node(item, FRONTIER, nowOf.get(item), true), t = n.t ?? madeText;
           if (i > 0) {
             const f = find(d.items[i - 1]); if (!f) return null;
-            const [g, j] = f; cutIn(g, j + 1, [SEP, n.t], [undefined, n], [undefined, item], [SEP.length, n.b]); where.set(item, g);
+            const [g, j] = f; cutIn(g, j + 1, [SEP, t], [undefined, n], [undefined, item], [SEP.length, n.b]); where.set(item, g);
           } else {
             let k = 1; while (k < d.items.length && placed.has(d.items[k])) k++;
             const f = k < d.items.length ? find(d.items[k]) : null; if (!f) return null;
-            const [g, j] = f; cutIn(g, j, [n.t, SEP], [n, undefined], [item, undefined], [n.b, SEP.length]); where.set(item, g);
+            const [g, j] = f; cutIn(g, j, [t, SEP], [n, undefined], [item, undefined], [n.b, SEP.length]); where.set(item, g);
           }
           nodes++;
         }
@@ -569,7 +608,7 @@ globalThis.WaffleSaveCache = (() => {
         const out = layout(null, {value: def, depth: 2});
         if (out.defs.length) return null;
         const ents = new Array(out.segs.length), items = new Array(out.segs.length).fill(def), bytes = new Array(out.segs.length);
-        for (let i = 0; i < out.nodes.length; i += 3) { const e = node(out.nodes[i], out.nodes[i + 1]), at = out.nodes[i + 2]; out.segs[at] = e.t; ents[at] = e; }
+        for (let i = 0; i < out.nodes.length; i += 3) { const e = node(out.nodes[i], out.nodes[i + 1]), at = out.nodes[i + 2]; out.segs[at] = e.t ?? madeText ?? layoutOf(e); ents[at] = e; }
         for (let i = 0; i < out.segs.length; i++) { const x = out.segs[i]; if (typeof x !== "string") return null; bytes[i] = ents[i] ? ents[i].b : utf8(x); }
         nodes += out.nodes.length / 3;
         for (let i = j; i < end; i++) if (g.ents[i]) nodes--;
@@ -611,7 +650,7 @@ globalThis.WaffleSaveCache = (() => {
       const d = {list: out, total, prevRuns: prev.runs || null};
       L.draft = d; L.versions = versions; L.nodes += nodes;
       stats.made = made.length;
-      if (byText.size > L.nodes * 1.25 + 1024) { const live = []; for (const c of out) for (const e of c.ents) if (e) live.push(e); prune(live, L.nodes, new Set(live.filter(e => e.t.length > BIG_KEY))); }
+      if (byText.size > L.nodes * 1.25 + 1024) { const live = []; for (const c of out) for (const e of c.ents) if (e) live.push(e); prune(live, L.nodes, new Set(live.filter(e => e.t && e.t.length > BIG_KEY))); }
       return d;
     }
     function append(g, c) { g.segs.push(...c.segs); g.ents.push(...c.ents); g.items.push(...c.items); g.bytes.push(...c.bytes); }
@@ -625,7 +664,7 @@ globalThis.WaffleSaveCache = (() => {
       stats.patched = d ? 1 : 0;
       if (d) { stats.ms = perf() - t0; stats.passes++; return {step: () => true, result: () => d, get ms() { return stats.ms; }}; }
       forget();
-      const j = job(p, o);
+      const j = job(p, {...o, texts: false});
       let done = null;
       // (the chunks are cut in a step of their own, after the step that ends the pass)
       let read = false;
@@ -647,9 +686,12 @@ globalThis.WaffleSaveCache = (() => {
           runs.add(ids[i]);
           if (!stored.has(ids[i])) { stored.add(ids[i]); fresh.push({id: ids[i], run: C.runRecord(run)}); }
         });
-        if (c.key) continue;
-        c.key = newKey();
-        fresh.push(arcs ? {id: c.key, arcs: ids, d: seg.d} : copper ? {id: c.key, runs: ids} : {id: c.key, text: chunkText(st, c)});
+        if (!c.key) {
+          c.key = newKey();
+          fresh.push(arcs ? {id: c.key, arcs: ids, d: seg.d} : copper ? {id: c.key, runs: ids} : {id: c.key, text: chunkText(st, c)});
+        }
+        // A draft's chunk, written or found written, keeps no text its entries can give again.
+        if (c.segs && !c.lean) { c.lean = true; for (let i = 0; i < c.segs.length; i++) if (c.ents[i] && !c.ents[i].t) c.segs[i] = null; }
       }
       list.runs = [...runs];
       let written = 0;
@@ -670,12 +712,16 @@ globalThis.WaffleSaveCache = (() => {
     }
 
     // (a draft's text: its chunks' segments joined)
-    const draftText = d => d.list.map(c => c.segs.join("")).join("");
-    return {state, job, draft, draftText, text, serialize, diff, chunks, chunkText, chunkCopper, records, texts, utf8, sorted,
+    const draftText = d => d.list.map(c => joinSegs(c.segs, c.ents)).join("");
+    // The compact JSON text the cache holds for an object it read (the undo journal keeps this string
+    // instead of an equal copy when its own text of the object is the same), else undefined.
+    const textOf = v => ids.get(v)?.c;
+    return {state, job, draft, draftText, text, serialize, diff, chunks, chunkText, chunkCopper, records, texts, textOf, utf8, sorted,
       stats: () => {
-        let cacheChars = 0;
-        for (const e of byText.values()) cacheChars += e.c.length + e.t.length;
-        return {...stats,byText:byText.size,cacheChars};
+        // texts: the canonical texts the entries keep (a document item's is laid out when written).
+        let cacheChars = 0, texts = 0;
+        for (const e of byText.values()) { cacheChars += e.c.length + (e.t?.length ?? 0); if (e.t) texts++; }
+        return {...stats,byText:byText.size,cacheChars,texts};
       },
       reset() { ids=new WeakMap(); byText=new Map(); certified=new WeakMap(); largeEntries.clear(); held=0; lasts=new WeakMap(); }};
   }
