@@ -354,8 +354,19 @@ globalThis.WaffleUndoStore = (() => {
     warm = false;
     if (warming || typeof setTimeout !== "function") return;
     // Only while there is a shadow left to hash (a reset or an unloaded project stops it).
-    const I = G.WaffleIdle, step = d => { warming = 0; if (root && !warm && !prime(d)) warmLater(); };
+    const I = G.WaffleIdle, step = d => { warming = 0; warmIdle = false; if (root && !warm && !prime(d)) warmLater(); };
+    warmIdle = !!I;
     warming = I ? I.idle(step, {timeout: 4000}) : setTimeout(() => step({timeRemaining: () => 8}), 50);
+  }
+  let warmIdle = false, touchIdle = 0;
+  function cancelTimers() {
+    G.clearTimeout?.(timer); timer = 0;
+    if (touchIdle) { G.WaffleIdle?.cancel?.(touchIdle); touchIdle = 0; }
+    if (warming) {
+      if (warmIdle) G.WaffleIdle?.cancel?.(warming);
+      else G.clearTimeout?.(warming);
+      warming = 0; warmIdle = false;
+    }
   }
   function checkHash(state) {
     if (!warm || state?.hash == null || !root || state.diskEpoch !== diskEpoch) return;
@@ -1075,11 +1086,11 @@ globalThis.WaffleUndoStore = (() => {
     gen++;
     if (timer || typeof setTimeout !== "function") return;
     if (!dirty && !scope && !owed) return;
-    const run = () => { timer = 0; if (dirty || scope || owed) sync(); };
+    const run = () => { G.clearTimeout?.(timer); timer = 0; if (touchIdle) { G.WaffleIdle?.cancel?.(touchIdle); touchIdle = 0; } if (dirty || scope || owed) sync(); };
     // When idle (idle.js: requestIdleCallback, or in WebKit after input and frames have stopped), at most 400 ms later.
     const I = G.WaffleIdle;
     if (!I) { timer = setTimeout(run, 30); return; }
-    const id = I.idle(run, {timeout: 400}); timer = setTimeout(() => { I.cancel(id); run(); }, 400);
+    touchIdle = I.idle(run, {timeout: 400}); timer = setTimeout(() => { if (touchIdle) { I.cancel(touchIdle); touchIdle = 0; } run(); }, 400);
   }
   // A visible PCB commit uses its exact journal for the next paint.
   function record(project, hint) {
@@ -2345,9 +2356,42 @@ globalThis.WaffleUndoStore = (() => {
     return changes(m, {live: true}).every(c => !c.replaced && !c.docAdded && !c.docRemoved && !c.keys?.length
       && !c.added?.length && !c.removed?.length && (c.modified || []).every(same));
   }
+  function park(p) {
+    if (p && (root?.ref === p || pending === p)) sync(p);
+    cancelTimers(); owed = false;
+    const saved = {
+      root, log, base, logBytes, shadowBytes, dirty, settled, pending,
+      branches: branches.slice(), liveAct, liveFrom, H, F, liveState,
+      scope, warm, index, cleanFolder
+    };
+    root = null; log = []; base = 0; logBytes = shadowBytes = 0;
+    dirty = settled = false; scope = only = null; warm = false;
+    pending = null; branches.length = 0; liveAct = null; liveFrom = -1;
+    H = F = null; motionSince = null; liveState = null; cleanFolder = null;
+    index = new Map(); gap();
+    return saved;
+  }
+  function resume(saved, verifiedProject = null) {
+    cancelTimers(); owed = false;
+    if (!saved) {
+      root = null; log = []; base = 0; logBytes = shadowBytes = 0;
+      dirty = settled = false; scope = only = null; warm = false;
+      for (const k in vs) vs[k] = 0; pending = null; branches.length = 0;
+      liveAct = null; liveFrom = -1; H = F = null; motionSince = null;
+      liveState = null; cleanFolder = verifiedProject; index = new Map(); gap(); emit();
+      return;
+    }
+    ({root, log, base, logBytes, shadowBytes, dirty, settled, pending,
+      liveAct, liveFrom, H, F, liveState, scope, warm, index, cleanFolder} = saved);
+    branches.length = 0; branches.push(...saved.branches);
+    only = null; motionSince = null;
+    gap();
+    if (root && !warm) warmLater();
+    emit();
+  }
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
-  return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, encode, decode, tableCellEdit,tableItemSnapshot,
+  return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, park, resume, encode, decode, tableCellEdit,tableItemSnapshot,
     root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
@@ -2384,6 +2428,6 @@ globalThis.WaffleUndoStore = (() => {
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
-    reset(verifiedProject = null) { root = null; log = []; base = 0; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; G.clearTimeout?.(timer); timer = 0; branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
+    reset(verifiedProject = null) { root = null; log = []; base = 0; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
     limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})});
 })();

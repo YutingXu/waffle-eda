@@ -102,4 +102,43 @@ const startsOf = b => b.items.filter(i => /^s\d$/.test(i.id)).map(p => ({at: [p.
   assert.throws(() => M.plan(b, defs, {starts: st, to: [30, 10], layer: "Silk"}), /copper layer/);
 }
 
+// 5. M10: trunk() failure does not leak half-mutated ends[] into sequential fallback, and project/rules are passed to R.world().
+{
+  const b = board(false);
+  // Place obstacles right near the top end of the trunk fan-in so trunk's R.check fails partway and falls back to sequential.
+  b.items.push(pad("o1", 29.8, 12.6, "GND", 1.0));
+  const r = M.plan(b, defs, {starts: startsOf(b), to: [30, 11.5], layer: "Top", width: 0.2});
+  assert.equal(r.strategy, "sequential", "fell back to sequential");
+  // Every member's target end must remain on the clean evenly-spaced fan at x=30 (never corrupted by failed trunk).
+  for (const m of r.members) assert.ok(Math.abs(m.to[0] - 30) < 1e-6, "sequential fallback end X preserved: " + JSON.stringify(m.to));
+  const ys = r.members.map(m => m.to[1]).sort((a, b) => a - b);
+  for (let i = 1; i < ys.length; i++) assert.ok(Math.abs(ys[i] - ys[i - 1] - 0.401) < 1e-3, "sequential fallback end pitch preserved: " + ys);
+
+  // Rules override passed via o.rules is respected by R.world() and clearance check.
+  const b2 = board(true);
+  const r2 = M.plan(b2, defs, {starts: startsOf(b2), to: [30, 11.5], layer: "Top", width: 0.2, rules: {clearance: 0.28}});
+  assert.equal(r2.ok, true);
+  assert.ok(Math.abs(r2.gap - 0.28) < 1e-9);
+  const blk = b2.items.find(i => i.id === "block");
+  for (const t of r2.plan.add.filter(i => i.kind === "track")) assert.ok(padGap(t, blk) >= 0.28 - 1e-6, "custom rules clearance respected: " + padGap(t, blk));
+}
+
+// 6. Wave 2B: shadowBoard preserves project-stored rules and sibling document ownership in WaffleSignals.
+{
+  for (const m of ["net-intent", "signals", "project-rules", "rules"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const b = board(true);
+  const sheet = {id: "sch", kind: "schematic", name: "Sheet", items: []};
+  const project = {documents: [b, sheet], library: []};
+  const set = WaffleRules.defaults();
+  set.defaults.clearance = 0.3;
+  delete b.rules;
+  WaffleRules.store(b, project, set);
+  WaffleSignals.attach(project);
+  const r = M.plan(b, defs, {starts: startsOf(b), to: [30, 11.5], layer: "Top", width: 0.2, project});
+  assert.equal(r.ok, true, JSON.stringify(r.members));
+  assert.ok(Math.abs(r.gap - 0.3) < 1e-9, "project-stored clearance rule preserved: " + r.gap);
+  assert.equal(WaffleSignals.projectOf(sheet), project, "sibling schematic ownership preserved");
+  assert.equal(WaffleSignals.projectOf(b), project, "original board ownership preserved");
+}
+
 console.log("SHIM-OK multi-route");

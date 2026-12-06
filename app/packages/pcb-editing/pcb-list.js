@@ -380,6 +380,7 @@ globalThis.WafflePCBList = (() => {
     host.registerAction("pcb-list", () => toggle());
     host.on("change", schedule);
     host.on("document", schedule);
+    host.on("replace", schedule);
     host.on("selection", () => {if (state.scope === "selection") schedule();});
     if (typeof document === "undefined") return;
     C.menuItem("panels", "pcb-list", "List", {after:"nets-panel", checkable:true});
