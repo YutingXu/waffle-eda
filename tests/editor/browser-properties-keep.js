@@ -344,6 +344,9 @@ module.exports = async function propertiesKeep(browser) {
     {
       const to = async (ids, kept, label) => { const r = await run(ids => __to(ids), ids); if (kept != null) assert.equal(r.kept, kept, label); same(r, label + ": as one built afresh");
         assert.equal(r.told, r.toldAfresh, label + ": the canvas description names the selection"); return r; };
+      // With datasheets on, a part's panel has a datasheet row for the part it shows (editor-command-host.js).
+      await run(() => WafflePrefs.set("butter.datasheets", true));
+      await page.waitForFunction(() => WaffleKeymap.command("butter.datasheets.reader"));
       const made = await run(async () => {
         const h = WaffleNavHost, d = h.doc(), p = h.project(), parts = d.items.filter(i => i.kind === "part" && !i.unionId && !i.groupId);
         await WaffleLazy.need(["WaffleSupportPlace", "WaffleSchObjectInspector"].filter(n => WaffleLazy.modules().includes(n)));
@@ -352,6 +355,8 @@ module.exports = async function propertiesKeep(browser) {
         // A library component with two footprints to choose from, and one with none.
         const lib = h.defs().get(R.def), two = {...structuredClone(lib), id: "form-two", name: "Two footprints", footprints: [{...structuredClone(lib.footprint), name: "FORM_ALT"}]};
         const none = {...structuredClone(lib), id: "form-none", name: "No footprint"}; delete none.footprint; delete none.footprints;
+        // And one marked deprecated: its parts' panel carries a notice after the library rows.
+        const old = {...structuredClone(lib), id: "form-old", name: "Old resistor", state: "deprecated"};
         const items = [
           clone(R, "fp1", "R90", 0, {link: undefined}),                                      // no symbol on the sheet
           clone(C, "fp2", "C90", 2, {link: undefined, locked: true, height: .8, parameters: {MPN: "FORM-1", Datasheet: "https://example.com/form.pdf"}}),
@@ -361,16 +366,17 @@ module.exports = async function propertiesKeep(browser) {
           clone(R, "fp6", "R93", 10, {def: "form-none", link: undefined}),
           clone(C, "fp7", "X94", 12, {link: undefined, parameters: {A: "1", B: "2", HelpURL: "https://example.com/help"}}),
           clone(R, "fp8", "R95", 14, {link: undefined}), clone(R, "fp9", "R96", 16, {link: undefined}),
-          clone(R, "fpg", "R97", 18, {link: undefined, resolvedFrom: "generic-resistor"})];        // a placeholder resolved to a real part
+          clone(R, "fpg", "R97", 18, {link: undefined, resolvedFrom: "generic-resistor"}),         // a placeholder resolved to a real part
+          clone(R, "fpo", "R98", 20, {def: "form-old", link: undefined})];
         delete items[2].angle; // a part that carries no angle shows 0
-        h.edit(() => { p.library.push(two, none); d.items.push(...items); }, "Add parts", [{doc: d, items}, {library: true}]);
+        h.edit(() => { p.library.push(two, none, old); d.items.push(...items); }, "Add parts", [{doc: d, items}, {library: true}]);
         h.select([]); h.flushChrome(); await __quiet();
         // Selected once before the comparisons: the modules a first part asks for are in the next build.
         for (const id of ["fp1", "fpg"]) { h.select([id]); h.flushChrome(); await __quiet(); }
         h.select([]); h.flushChrome(); await __quiet();
-        return {R: R.id, C: C.id, U: U.id, linked: !!R.link, defs: [h.defs().has("form-two"), h.defs().has("form-none")]};
+        return {R: R.id, C: C.id, U: U.id, linked: !!R.link, defs: [h.defs().has("form-two"), h.defs().has("form-none"), h.defs().has("form-old")]};
       });
-      assert.deepEqual(made.defs, [true, true], "the test's library components are in use");
+      assert.deepEqual(made.defs, [true, true, true], "the test's library components are in use");
       assert.equal(made.linked, true, "the demo board's parts have symbols on the sheet");
       const field = name => `[...document.querySelectorAll("#inspector input, #inspector select")].find(i => i.getAttribute("aria-label") === ${JSON.stringify(name)})`;
       await to(["fp1"], null, "a part without a symbol");
@@ -378,7 +384,24 @@ module.exports = async function propertiesKeep(browser) {
       assert.ok(r.shown.includes("<INPUT Designator=R1>") || /<INPUT Designator=R\d+>/.test(r.shown), "and shows its designator");
       r = await run(() => !!document.querySelector("#inspector > .inspect-section:not(.pcb-edit-filter-section) > .inspect-section-heading > button"));
       assert.equal(r, true, "with the way to its symbol beside the title");
-      await to(["fp1"], true, "back to the part without one: the form stays");
+      r = await to(["fp1"], true, "back to the part without one: the form stays");
+      assert.ok(r.state.includes("datasheet fp1:"), "and its datasheet row is for it: " + r.state.match(/datasheet [^|]*/)?.[0]);
+      // Without the Links section, a kept form that takes the next part in place changes nothing in the panel's
+      // own list of children: the datasheet row still follows the part shown.
+      await run(() => WafflePrefs.set("butter.links", false));
+      await page.waitForFunction(() => !document.querySelector("#inspector > .intel-links"));
+      r = await to([made.R], true, "without the Links section, a part with a symbol: the form stays");
+      assert.ok(r.state.includes("datasheet " + made.R + ":"), "and its datasheet row is for it: " + r.state.match(/datasheet [^|]*/)?.[0]);
+      r = await to(["fp1"], true, "without the Links section, back to the part without one");
+      assert.ok(r.state.includes("datasheet fp1:"), "and its datasheet row is for it: " + r.state.match(/datasheet [^|]*/)?.[0]);
+      await run(() => WafflePrefs.set("butter.links", true));
+      await page.waitForFunction(() => !!document.querySelector("#inspector > .intel-links"));
+      // A part whose library component is deprecated has a notice; the next part of a current one has none.
+      r = await to(["fpo"], true, "a part whose library component is deprecated: the form stays");
+      assert.ok(r.shown.includes("Deprecated component") && r.shown.includes("<SELECT Lifecycle state=deprecated>"), "and it carries the notice and its state");
+      r = await to(["fp1"], true, "back to a current component: the form stays");
+      assert.ok(!r.shown.includes("Deprecated component") && !r.shown.includes("<SELECT Lifecycle state=deprecated>"), "and the notice and the state are gone");
+      await to(["fpo"], true, "and the deprecated one again");
       r = await run(() => !!document.querySelector("#inspector > .inspect-section:not(.pcb-edit-filter-section) > .inspect-section-heading"));
       assert.equal(r, false, "and the way to a symbol is gone");
       // The placement role of each part, in a form taken over from another part: the role it has, the pin it

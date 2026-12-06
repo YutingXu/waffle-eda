@@ -290,14 +290,16 @@ async function canvasContextMenu(page) {
       await nextPaint();
       await nextPaint();
       const h = WaffleNavHost, v = h.view(), panel = document.getElementById("inspector");
-      // (The selection filter section is one node across builds; the section after it is built each time.)
+      // (The selection filter section is one node across builds; the section after it is built each time, or
+      // is a form kept for the last part and refilled: then the part it shows tells that it follows.)
       const built = () => panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)"), render = v.render, content = built();
+      const shows = () => panel.querySelector('input[aria-label="Designator"]')?.value ?? null;
       let draws = 0;
       v.render = (...args) => {draws++; return render.apply(v, args);};
       window.menuFirstFrame = new Promise(resolve => {
         document.addEventListener("contextmenu", async () => {
           await nextPaint();
-          const first = {draws, selection:h.selection(), rebuilt:content !== built()};
+          const first = {draws, selection:h.selection(), rebuilt:content !== built(), shows:shows()};
           await nextPaint();
           v.render = render;
           resolve({...first, finalDraws:draws});
@@ -317,7 +319,7 @@ async function canvasContextMenu(page) {
     return [Math.max(4, Math.min(x, innerWidth - node.offsetWidth - 4)), Math.max(4 + caption, Math.min(y, innerHeight - node.offsetHeight - 4))];
   }, at);
   try {
-    assert.deepEqual(await show(first.at), {draws:0, selection:[first.id], rebuilt:false, finalDraws:0});
+    assert.deepEqual(await show(first.at), {draws:0, selection:[first.id], rebuilt:false, shows:first.ref, finalDraws:0});
     await menu.filter({hasText:first.ref}).waitFor();
     assert.deepEqual(await placed(), await fitted([first.at[0] - 2, first.at[1] - 2]), "a right-click canvas menu starts 2 px up and left of the pointer");
     await page.keyboard.press("ArrowDown");
@@ -326,8 +328,8 @@ async function canvasContextMenu(page) {
     await menu.waitFor({state:"hidden"});
     assert.equal(await page.evaluate(() => document.activeElement === WaffleNavHost.canvas()), true);
 
-    const changed = await show(second.at);
-    assert.deepEqual(changed, {draws:0, selection:[second.id], rebuilt:true, finalDraws:1});
+    const {rebuilt, ...changed} = await show(second.at);
+    assert.deepEqual(changed, {draws:0, selection:[second.id], shows:second.ref, finalDraws:1});
     const lock = menu.locator("[data-menu-action=lock]");
     await lock.click();
     await page.waitForFunction(id => WaffleNavHost.doc().items.find(i => i.id === id)?.locked, second.id);
@@ -346,7 +348,7 @@ async function canvasContextMenu(page) {
     await page.waitForFunction(id => !WaffleNavHost.doc().items.find(i => i.id === id)?.locked, second.id);
     await menu.waitFor({state:"hidden"});
 
-    assert.deepEqual(await show(empty), {draws:0, selection:[second.id], rebuilt:false, finalDraws:0});
+    assert.deepEqual(await show(empty), {draws:0, selection:[second.id], rebuilt:false, shows:second.ref, finalDraws:0});
     await page.keyboard.press("Escape");
     await menu.waitFor({state:"hidden"});
 
@@ -379,7 +381,8 @@ async function canvasContextMenu(page) {
     const selection = await page.evaluate(() => WaffleNavHost.selection());
     await page.keyboard.down("Control");
     try {
-      assert.deepEqual(await show(empty), {draws:0, selection, rebuilt:false, finalDraws:0});
+      const {shows, ...kept} = await show(empty);
+      assert.deepEqual(kept, {draws:0, selection, rebuilt:false, finalDraws:0});
       assert.deepEqual(await camera(), initial, "Ctrl+secondary click opens the same menu at the same zoom");
       await page.keyboard.press("Escape");
       await menu.waitFor({state:"hidden"});
