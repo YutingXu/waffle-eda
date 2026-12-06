@@ -68,16 +68,17 @@ globalThis.WaffleLinksUI = (() => {
           // made for that one is shown, and its actions act on this one.
           const records = outgoingRecords(project, subject), page = records.length ? null : await backlinks(project, subject);
           const plain = page && !page.total && page.complete ? JSON.stringify([!!G.WaffleHost?.gitQuery, includeGit, page.git?.status ?? null]) : null;
-          if (plain && unlinked?.key === plain && unlinked.project === project && !unlinked.nodes.some(n => n.isConnected)) {
+          if (plain && unlinked?.key === plain && unlinked.project.deref() === project && !unlinked.nodes.some(n => n.isConnected)) {
             if (token !== version || !details.isConnected) return;
             unlinked.of.subject = subject; G.WaffleTooltip?.standing?.(unlinked.nodes);
             return done(...unlinked.nodes);
           }
-          const of = {subject};
-          const actions = [K.button("Copy link", {variant:"quiet", size:"sm", run:() => apply("copy-link", {objectId:of.subject}).catch(error => h.info(error.message))}),
-            K.iconButton("plus", "Add link from this object…", {run:() => addLink(of.subject)})];
-          const nodes = [await outgoing(project, subject, actions, records), await incoming(project, subject, page)];
-          if (plain) unlinked = {key:plain, project, nodes, of};
+          const of = {subject}, nodes = [await outgoing(project, subject, objectActions(of), records), await incoming(project, subject, page)];
+          if (plain) {
+            // (Another project lets them go: the panel they last stood in, which they still hold, is of this one.)
+            if (!forgets) { forgets = true; h.on?.("replace", forgetUnlinked); }
+            unlinked = {key:plain, project:new WeakRef(project), nodes, of};
+          }
           done(...nodes);
         } else done(await projectLinks(project));
       } catch (error) {
@@ -118,8 +119,14 @@ globalThis.WaffleLinksUI = (() => {
   }
   const outgoingRecords = (project, subject) => Object.values(project.links ?? {}).filter(r => r.source?.objectId === subject);
   const backlinks = (project, subject) => read("backlinks", {url:G.WaffleLinks.format({projectId:project.id, objectId:subject}), offset:0, limit:shown, ...(includeGit ? {includeGit:true} : {})});
-  // The sections last made for an object without links, kept to show the next such object.
-  let unlinked = null;
+  // What can be done from the object of.subject. (Made out here, the actions hold nothing of the panel that
+  // asked for them: kept for the next object, they keep no closed project.)
+  const objectActions = of => [K.button("Copy link", {variant:"quiet", size:"sm", run:() => apply("copy-link", {objectId:of.subject}).catch(error => host().info(error.message))}),
+    K.iconButton("plus", "Add link from this object…", {run:() => addLink(of.subject)})];
+  // The sections last made for an object without links, kept to show the next such object (of the project
+  // they were made in, held weakly: a closed project is not kept for them).
+  let unlinked = null, forgets = false;
+  const forgetUnlinked = () => { unlinked = null; };
   async function outgoing(project, subject, actions, records = outgoingRecords(project, subject)) {
     const rows = [];
     for (const r of records) rows.push(await linkRow(r));

@@ -415,21 +415,22 @@ globalThis.WaffleCamera = (() => {
     return sel.size ? d.items.filter(i => sel.has(i.id)) : [];
   }
   // The place of the last edit is worked out when it is asked for: the objects it was made on, as they were
-  // left by it (every later edit notes itself), else where the pointer was.
+  // left by it (every later edit notes itself), else where the pointer was. They are held weakly: a closed
+  // project is not kept for it.
   function noteEdit() {
     const H = host(); if (!H?.doc) return;
-    const d = H.doc(), items = selectedOf(H, d), at = H.pointer?.(), p = at && [at[0], at[1]], defs = H.defs();
+    const d = H.doc(), items = selectedOf(H, d), at = H.pointer?.(), p = at && [at[0], at[1]];
     if (!items.length && !p) return;
+    const doc = new WeakRef(d), defs = new WeakRef(H.defs()), held = items.map(i => new WeakRef(i));
     let box;
-    const edit = {doc: d.id, time: Date.now(), get box() {
+    lastEdit = {doc: d.id, time: Date.now(), get box() {
       if (box !== undefined) return box;
-      const C = globalThis.WaffleNavCommon;
+      const C = globalThis.WaffleNavCommon, board = doc.deref(), lib = defs.deref();
       box = null;
-      if (C?.itemBox) for (const i of items) { const b = C.itemBox(d, defs, i); if (b) box = box ? C.union(box, b) : b; }
+      if (C?.itemBox && board) for (const ref of held) { const i = ref.deref(), b = i && C.itemBox(board, lib, i); if (b) box = box ? C.union(box, b) : b; }
       if (!box && p) box = [p[0], p[1], p[0], p[1]];
       return box;
     }};
-    lastEdit = edit;
   }
   function alertTarget() {
     const H = host(), list = globalThis.WaffleMessages?.messages?.() || [];
