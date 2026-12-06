@@ -1,5 +1,7 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleDrawingFab && typeof require === "function") require("./drawing-fab.js");
+if (!globalThis.WaffleDrawingTemplates && typeof require === "function") require("./drawing-templates.js");
 // Drawings (Project › Add New Drawing…): fabrication and assembly drawings kept live against
 // the board, in the manner of a draftsman document. A drawing is a project document of kind
 // "drawing" that holds sheets with placed views. Views store only references and placement;
@@ -43,12 +45,13 @@ globalThis.WaffleDrawing = (() => {
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const clamp = (v, lo, hi, d) => fin(+v) && v !== null && v !== "" ? Math.min(hi, Math.max(lo, +v)) : d;
   const newId = () => globalThis.Waffle?.id?.() || "d" + Math.random().toString(36).slice(2, 11);
-  const VIEW_TYPES = Object.freeze(["board", "assembly", "isometric", "drill-table", "layer-stack", "bom", "notes", "revisions", "section", "detail"]);
+  const VIEW_TYPES = Object.freeze(["board", "assembly", "isometric", "drill-table", "layer-stack", "stackup-legend", "impedance-table", "bom", "notes", "revisions", "section", "detail"]);
   const VIEW_LABELS = Object.freeze({board: "Board fabrication view", assembly: "Assembly view", isometric: "3D isometric view", "drill-table": "Drill table",
-    "layer-stack": "Layer stack table", bom: "Bill of materials", notes: "Notes", revisions: "Revision table", section: "Section view", detail: "Detail view"});
-  const TABLE_TYPES = Object.freeze(["drill-table", "layer-stack", "bom", "notes", "revisions"]);
-  const OPTION_KEYS = {board: ["drillSymbols", "caption", "breaks"], assembly: ["designators", "values", "pads", "caption", "breaks"], isometric: ["caption"], "layer-stack": ["overlay"], bom: ["rows"], notes: ["width"],
-    section: ["zscale", "caption"], detail: ["caption"]};
+    "layer-stack": "Layer stack table", "stackup-legend": "Graphical stackup legend", "impedance-table": "Impedance table", bom: "Bill of materials", notes: "Notes", revisions: "Revision table", section: "Section view", detail: "Detail view"});
+  const TABLE_TYPES = Object.freeze(["drill-table", "layer-stack", "stackup-legend", "impedance-table", "bom", "notes", "revisions"]);
+  const OPTION_KEYS = {board: ["drillSymbols", "caption", "breaks"], assembly: ["designators", "values", "pads", "caption", "breaks"], isometric: ["caption"],
+    "drill-table": ["layerPairs", "compact"], "layer-stack": ["overlay"], "stackup-legend": ["overlay", "spans", "mil"], "impedance-table": [],
+    bom: ["rows"], notes: ["width"], section: ["zscale", "caption"], detail: ["caption"]};
   const WEIGHTS = ["thin", "medium", "thick", "heavy"], STYLES = ["solid", "dashed", "chain", "dotted"];
   const ANCHOR_KINDS = new Set(["corner", "vertex", "cutout", "hole", "part", "arc", "point"]);
   const DEFAULT_NOTES = ["Board material and thickness: see the layer stack table.", "Dimensions are in millimetres. Hole sizes are finished sizes.",
@@ -85,7 +88,7 @@ globalThis.WaffleDrawing = (() => {
   const clone = v => v === undefined ? v : JSON.parse(JSON.stringify(v));
   const setKey = (o, k, v) => Object.defineProperty(o, k, {value: v, enumerable: true, writable: true, configurable: true});
   const KNOWN = Object.fromEntries(Object.entries({
-    top: ["version", "board", "parameters", "sheets", "views", "notes", "dimensions", "callouts", "revisions", "texts", "lines"],
+    top: ["version", "board", "parameters", "titleBlock", "sheets", "views", "notes", "dimensions", "callouts", "revisions", "texts", "lines"],
     sheet: ["id", "name", "size", "orientation", "titleBlock"],
     view: ["id", "sheet", "type", "x", "y", "scale", "side", "board", "title", "parent", "label", "a", "b", "center", "radius", "options"],
     option: Object.values(OPTION_KEYS).flat(), note: ["id", "text"],
@@ -117,6 +120,14 @@ globalThis.WaffleDrawing = (() => {
     out.board = text(d.board, 256);
     out.parameters = {};
     if (plain(d.parameters)) for (const [k, v] of Object.entries(d.parameters).slice(0, 32)) if (/^[A-Za-z_][\w]{0,63}$/.test(k) && str(v) && v.trim()) out.parameters[k] = v.slice(0, 256);
+    if (plain(d.titleBlock)) {
+      if (globalThis.WaffleDrawingTemplates?.normalizeTitleBlock) {
+        const tb = globalThis.WaffleDrawingTemplates.normalizeTitleBlock(d.titleBlock);
+        if (tb) out.titleBlock = tb;
+      } else {
+        out.titleBlock = clone(d.titleBlock);
+      }
+    }
     const ids = new Set(), uid = v => { let id = str(v) && v && v.length <= 64 && !ids.has(v) ? v : newId(); while (ids.has(id)) id = newId(); ids.add(id); return id; };
     const list = (v, n) => Array.isArray(v) ? v.slice(0, n).filter(plain) : [];
     out.sheets = list(d.sheets, 50).map((s, i) => keep({id: uid(s.id), name: text(s.name, 80).trim() || "Sheet " + (i + 1), size: V()?.SIZES?.[s.size] ? s.size : "A3",
@@ -208,6 +219,7 @@ globalThis.WaffleDrawing = (() => {
     if (raw.version != null && raw.version !== VERSION) fail("This drawing was saved by a newer version of Waffle.");
     for (const k of collections) if (raw[k] != null && !Array.isArray(raw[k])) fail("This file is not a supported Waffle project.");
     if (raw.parameters != null && !plain(raw.parameters)) fail("This file is not a supported Waffle project.");
+    if (raw.titleBlock != null && !plain(raw.titleBlock)) fail("This file is not a supported Waffle project.");
     normalize(raw);
     return true;
   }
@@ -305,21 +317,56 @@ globalThis.WaffleDrawing = (() => {
   // Starting layout: a fabrication sheet (board view with overall and hole dimensions, drill
   // and layer stack tables, notes, revisions) and an assembly sheet (top and bottom assembly,
   // 3D view, BOM). Every position stays editable.
-  function populate(project, doc, preset, date) {
+  function populate(project, doc, preset, date, opts = {}) {
     const D = doc.drawing, board = boardOf(project, D, null), e = extentsOf(project, board), bw = e[2] - e[0], bh = e[3] - e[1];
     const ctx = contextFor(project, doc, {date});
     const S = s => V().sheetSize(s), fit = V().fitScale;
     const boxOf = v => { try { return V().box(v, ctx); } catch { return [v.x, v.y, v.x + 60, v.y + 30]; } };
     const sheets = [];
-    const want = preset === "fabrication" ? ["fab"] : preset === "assembly" ? ["asm"] : ["fab", "asm"];
-    D.sheets = want.map((k, i) => ({id: newId(), name: k === "fab" ? "Fabrication" : "Assembly", size: D.sheets[i]?.size || D.sheets[0]?.size || "A3", orientation: "landscape", titleBlock: true}));
-    if (!D.notes.length) D.notes = DEFAULT_NOTES.map(t => ({id: newId(), text: t}));
+    const want = preset === "fabrication" || preset === "fabrication-full" ? [preset] : preset === "assembly" ? ["asm"] : ["fab", "asm"];
+    let targets;
+    if (opts.sheet) {
+      const sh = typeof opts.sheet === "object" ? opts.sheet : sheetRef(D, opts.sheet);
+      if (opts.size) sh.size = opts.size;
+      if (opts.orientation) sh.orientation = opts.orientation;
+      targets = [{sh, sheetIndex: Math.max(0, D.sheets.indexOf(sh)), k: want[0]}];
+      for (let j = 1; j < want.length; j++) {
+        const extra = {id: newId(), name: want[j] === "asm" ? "Assembly" : "Fabrication", size: sh.size || "A3", orientation: sh.orientation || "landscape", titleBlock: true};
+        D.sheets.push(extra);
+        targets.push({sh: extra, sheetIndex: D.sheets.length - 1, k: want[j]});
+      }
+    } else {
+      const baseSize = opts.size || D.sheets[0]?.size || "A3";
+      const baseOrientation = opts.orientation || D.sheets[0]?.orientation || "landscape";
+      D.sheets = want.map((k, i) => ({id: newId(), name: k === "asm" ? "Assembly" : "Fabrication", size: opts.size || D.sheets[i]?.size || baseSize, orientation: opts.orientation || D.sheets[i]?.orientation || baseOrientation, titleBlock: true}));
+      targets = want.map((k, i) => ({sh: D.sheets[i], sheetIndex: i, k}));
+    }
+    if (!D.notes.length) D.notes = (preset === "fabrication-full" && globalThis.WaffleDrawingTemplates?.FAB_NOTES ? globalThis.WaffleDrawingTemplates.FAB_NOTES : DEFAULT_NOTES).map(t => ({id: newId(), text: t}));
     if (!D.revisions.length) D.revisions = [{id: newId(), rev: "A", date: (date instanceof Date ? date : new Date()).toISOString().slice(0, 10), description: "Initial release", by: ""}];
-    for (const [i, k] of want.entries()) {
-      const sh = D.sheets[i], z = S(sh), m = z.margin, aw = z.w - 2 * m, ah = z.h - 2 * m;
+    const fitRight = (v, maxX) => {
+      const b = boxOf(v), w = b[2] - b[0], avail = maxX - v.x;
+      if (w > avail && avail > 20 && v.scale > .25) {
+        v.scale = r4(Math.max(.25, Math.floor((v.scale * avail / w) * 20) / 20));
+      }
+      return boxOf(v);
+    };
+    const titleBlockSize = (sh, sheetIndex) => {
+      if (sh.titleBlock === false) return {w: V().TB.w, h: 0};
+      const DT = globalThis.WaffleDrawingTemplates;
+      if (DT?.resolveTitleBlock && D.titleBlock) {
+        try {
+          const res = DT.resolveTitleBlock(ctx, sheetIndex, V().titleFields(ctx, sheetIndex));
+          return {w: res.w || V().TB.w, h: res.h || V().TB.h};
+        } catch { /* fallback */ }
+      }
+      return {w: V().TB.w, h: V().TB.h};
+    };
+    for (const {sh, sheetIndex, k} of targets) {
+      const z = S(sh), m = z.margin, aw = z.w - 2 * m, ah = z.h - 2 * m;
       sheets.push(sh);
-      if (k === "fab") {
-        const scale = fit(bw, bh, aw * .56, ah * .55);
+      if (k === "fab" || k === "fabrication" || k === "fabrication-full") {
+        const fabFull = k === "fabrication-full";
+        const scale = fit(bw, bh, aw * (fabFull ? .48 : .56), ah * .55);
         const view = {id: newId(), sheet: sh.id, type: "board", x: m + 22, y: m + 24, scale, options: {}};
         D.views.push(view);
         D.dimensions.push({id: newId(), sheet: sh.id, view: view.id, type: "linear", a: {k: "corner", c: "tl"}, b: {k: "corner", c: "tr"}, axis: "x", offset: -9},
@@ -330,16 +377,31 @@ globalThis.WaffleDrawing = (() => {
           if (big) D.dimensions.push({id: newId(), sheet: sh.id, view: view.id, type: "radial", kind: "diameter", angle: 45, offset: 7,
             a: big.ref != null ? {k: "hole", ref: big.ref, pin: String(big.pin), at: big.at} : {k: "hole", at: big.at, ...(big.id ? {id: big.id} : {}), ...(big.net ? {net: big.net} : {}), d: big.d}});
         } catch { /* no geometry yet */ }
-        const vb = boxOf(view), right = vb[2] + 18;
-        const drill = {id: newId(), sheet: sh.id, type: "drill-table", x: right, y: m + 12, scale: 1, options: {}};
+        const vb = boxOf(view), right = vb[2] + 18, maxX = z.w - m;
+        const drill = {id: newId(), sheet: sh.id, type: "drill-table", x: right, y: m + 12, scale: 1, options: fabFull ? {layerPairs: true} : {}};
+        const db = fitRight(drill, maxX);
         D.views.push(drill);
-        const db = boxOf(drill);
-        D.views.push({id: newId(), sheet: sh.id, type: "layer-stack", x: right, y: db[3] + 8, scale: 1, options: {}});
-        const notes = {id: newId(), sheet: sh.id, type: "notes", x: m + 8, y: vb[3] + 12, scale: 1, options: {width: Math.min(150, aw * .45)}};
-        D.views.push(notes);
-        const rev = {id: newId(), sheet: sh.id, type: "revisions", x: z.w - m - V().TB.w, y: 0, scale: 1, options: {}};
-        rev.y = z.h - m - V().TB.h - 6 - (boxOf(rev)[3] - boxOf(rev)[1]);
-        D.views.push(rev);
+        if (fabFull) {
+          const leg = {id: newId(), sheet: sh.id, type: "stackup-legend", x: right, y: db[3] + 8, scale: .85, options: {spans: true}};
+          const lb = fitRight(leg, maxX);
+          D.views.push(leg);
+          const imp = {id: newId(), sheet: sh.id, type: "impedance-table", x: right, y: lb[3] + 8, scale: .85, options: {}};
+          fitRight(imp, maxX);
+          D.views.push(imp);
+        } else {
+          const ls = {id: newId(), sheet: sh.id, type: "layer-stack", x: right, y: db[3] + 8, scale: 1, options: {}};
+          fitRight(ls, maxX);
+          D.views.push(ls);
+        }
+        const tbDim = titleBlockSize(sh, sheetIndex);
+        const rev = {id: newId(), sheet: sh.id, type: "revisions", x: Math.max(m, z.w - m - tbDim.w), y: 0, scale: 1, options: {}};
+        const rb = fitRight(rev, maxX);
+        rev.y = z.h - m - tbDim.h - 6 - (rb[3] - rb[1]);
+        const notesBaseW = Math.min(150, aw * .45);
+        const availLeft = rev.x - (m + 8) - 6;
+        const notesW = availLeft >= 40 ? Math.min(notesBaseW, availLeft) : Math.max(40, Math.min(notesBaseW, aw - 16));
+        const notes = {id: newId(), sheet: sh.id, type: "notes", x: m + 8, y: vb[3] + 12, scale: 1, options: {width: notesW}};
+        D.views.push(notes, rev);
         // A callout from the last note to the board's upper-right corner.
         const note = D.notes.at(-1);
         D.callouts.push({id: newId(), sheet: sh.id, note: note.id, view: view.id, at: {k: "corner", c: "tr"}, x: r4(vb[2] + 8), y: r4(view.y - 4)});
@@ -363,16 +425,86 @@ globalThis.WaffleDrawing = (() => {
     }
     return sheets;
   }
-  function create(project, o = {}) {
-    const board = o.board ? boardsOf(project).find(d => d.id === o.board || d.name === o.board) || fail("The project has no PCB layout " + o.board + ".") : boardsOf(project)[0] || null;
-    const size = V()?.SIZES?.[o.size] ? o.size : "A3";
-    const D = normalize({board: board?.id || "", sheets: [{name: "Sheet 1", size, orientation: o.orientation === "portrait" ? "portrait" : "landscape"}], parameters: o.parameters});
-    const doc = {id: newId(), kind: "drawing", name: uniqueName(project, text(o.name, 120).trim() || "Drawing"), grid: 1, items: [], outline: [], notes: [], drawing: D};
-    if (board && o.preset !== "empty") {
-      populate(project, doc, o.preset || "full", o.date);
-      D.sheets.forEach(s => { s.size = size; });
+  function applyTemplateToDrawing(project, doc, tplRaw, o = {}) {
+    const DT = globalThis.WaffleDrawingTemplates;
+    if (!DT) fail("Drawing templates module is not loaded.");
+    const tpl = DT.getTemplate(project, tplRaw) || fail("Unknown drawing template " + tplRaw + ".");
+    const D = doc.drawing;
+    const sheet = o.sheet != null ? sheetRef(D, o.sheet) : D.sheets[0];
+    const targetSize = (o.size && V()?.SIZES?.[o.size]) ? o.size : (V()?.SIZES?.[tpl.size] ? tpl.size : (sheet?.size || "A3"));
+    const targetOrientation = (o.orientation === "portrait" || o.orientation === "landscape")
+      ? o.orientation
+      : (tpl.orientation === "portrait" ? "portrait" : "landscape");
+    if (sheet) {
+      sheet.size = targetSize;
+      sheet.orientation = targetOrientation;
+      sheet.titleBlock = true;
+    }
+    if (tpl.titleBlock) {
+      const tb = DT.normalizeTitleBlock(tpl.titleBlock);
+      if (tb) D.titleBlock = tb; else delete D.titleBlock;
+    } else {
+      delete D.titleBlock;
+    }
+    if (plain(tpl.parameters)) D.parameters = {...D.parameters, ...tpl.parameters};
+    if (Array.isArray(tpl.notes) && tpl.notes.length && (o.replaceNotes || !D.notes.length)) {
+      D.notes = tpl.notes.map(t => ({id: newId(), text: String(t)}));
+    }
+    const targetId = sheet?.id || D.sheets[0].id;
+    if (o.replaceViews) {
+      const gone = new Set(D.views.filter(v => v.sheet === targetId).map(v => v.id));
+      D.views = D.views.filter(v => v.sheet !== targetId);
+      D.dimensions = D.dimensions.filter(m => !gone.has(m.view));
+      D.callouts = D.callouts.filter(c => !gone.has(c.view));
+    }
+    const sheetEmpty = !D.views.some(v => v.sheet === targetId);
+    if (o.populate !== false) {
+      if (tpl.views?.length && (o.replaceViews || sheetEmpty)) {
+        for (const tv of tpl.views) {
+          if (!VIEW_TYPES.includes(tv.type)) continue;
+          D.views.push({
+            id: newId(), sheet: targetId, type: tv.type, x: tv.x, y: tv.y, scale: tv.scale,
+            ...(tv.side ? {side: tv.side} : {}), ...(tv.title ? {title: tv.title} : {}),
+            options: options(tv.type, tv.options)
+          });
+        }
+      } else if (tpl.preset && tpl.preset !== "empty" && boardOf(project, D, null) && (o.replaceViews || sheetEmpty)) {
+        const useSheet = sheet && (o.replaceViews || o.sheet != null || D.sheets.length > 1);
+        populate(project, doc, tpl.preset, o.date, useSheet
+          ? {sheet, size: targetSize, orientation: targetOrientation}
+          : {size: targetSize, orientation: targetOrientation});
+      }
     }
     doc.drawing = normalize(D);
+    syncSheet(doc);
+    return tpl;
+  }
+  function create(project, o = {}) {
+    const board = o.board ? boardsOf(project).find(d => d.id === o.board || d.name === o.board) || fail("The project has no PCB layout " + o.board + ".") : boardsOf(project)[0] || null;
+    const DT = globalThis.WaffleDrawingTemplates;
+    const tpl = o.template && DT ? DT.getTemplate(project, o.template) : null;
+    const size = V()?.SIZES?.[o.size] ? o.size : (tpl && V()?.SIZES?.[tpl.size] ? tpl.size : "A3");
+    const orientation = o.orientation === "portrait" || o.orientation === "landscape"
+      ? o.orientation
+      : (tpl?.orientation === "portrait" ? "portrait" : "landscape");
+    const D = normalize({
+      board: board?.id || "",
+      sheets: [{name: "Sheet 1", size, orientation}],
+      parameters: {...(tpl?.parameters || {}), ...(o.parameters || {})},
+      ...(tpl?.titleBlock ? {titleBlock: tpl.titleBlock} : {})
+    });
+    const doc = {id: newId(), kind: "drawing", name: uniqueName(project, text(o.name, 120).trim() || "Drawing"), grid: 1, items: [], outline: [], notes: [], drawing: D};
+    if (tpl) {
+      applyTemplateToDrawing(project, doc, tpl, {
+        date: o.date,
+        replaceNotes: true,
+        ...(o.size && V()?.SIZES?.[o.size] ? {size: o.size} : {}),
+        ...(o.orientation === "portrait" || o.orientation === "landscape" ? {orientation: o.orientation} : {})
+      });
+    } else if (board && o.preset !== "empty") {
+      populate(project, doc, o.preset || "full", o.date, {size, orientation});
+    }
+    doc.drawing = normalize(doc.drawing);
     syncSheet(doc);
     return doc;
   }
@@ -449,6 +581,19 @@ globalThis.WaffleDrawing = (() => {
           if (!plain(op.parameters)) fail("parameters must be an object of strings.");
           for (const [k, v] of Object.entries(op.parameters)) { if (!str(v) || !v.trim()) delete D.parameters[k]; else D.parameters[k] = v; }
           done({parameters: Object.keys(D.parameters).length}); break;
+        }
+        case "set_title_block": {
+          const DT = globalThis.WaffleDrawingTemplates;
+          if (op.titleBlock == null) { delete D.titleBlock; done({style: "waffle", customFields: 0}); break; }
+          if (!plain(op.titleBlock)) fail("titleBlock must be an object.");
+          const tb = DT?.normalizeTitleBlock ? DT.normalizeTitleBlock(op.titleBlock) : null;
+          if (tb) D.titleBlock = tb; else delete D.titleBlock;
+          done({style: tb?.style || "waffle", customFields: tb?.customFields?.length || 0}); break;
+        }
+        case "apply_template": {
+          const tpl = applyTemplateToDrawing(project, doc, op.template, {sheet: op.sheet, replaceViews: !!op.replaceViews, replaceNotes: !!op.replaceNotes, date: op.date});
+          D = doc.drawing;
+          done({template: tpl.id, name: tpl.name}); break;
         }
         case "add_sheet": {
           if (D.sheets.length >= 50) fail("A drawing holds at most 50 sheets.");
@@ -722,7 +867,80 @@ globalThis.WaffleDrawing = (() => {
       }};
   }
   const exportPDF = (project, o) => build(project, o).bytes();
-  const fileName = (name) => String(name || "Drawing").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() + ".pdf";
+  const safeStem = (name, fallback = "Drawing") =>
+    String(name || fallback).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || fallback;
+  const fileName = (name) => safeStem(name, "Drawing") + ".pdf";
+  // Vector SVG export: renders each drawing sheet through WafflePDF.recorder + WafflePDF.svg
+  // (the same vector pipeline used by PDF export and print.js).
+  function svgPages(project, ref, o = {}) {
+    const P = PDF() || fail("SVG export needs pdf.js.");
+    if (!P.recorder || !P.svg) fail("SVG export needs print.js.");
+    const doc = drawingOf(project, ref), D = normalize(drawingData(doc));
+    const r = pages(project, {...doc, drawing: D}, o);
+    return {notes: r.notes, list: r.list.map((p, i) => {
+      const s = D.sheets[i], z = V().sheetSize(s);
+      const svg = '<?xml version="1.0" encoding="UTF-8"?>\n' + P.svg(p.w, p.h, p.list, {width: z.w, height: z.h, unit: "mm"});
+      return {sheet: s.id, name: s.name, title: p.title, size: z.size, w: z.w, h: z.h, svg};
+    })};
+  }
+  function exportSVG(project, ref, o = {}) {
+    const res = svgPages(project, ref, o);
+    if (o.all) return res.list;
+    const idx = fin(o.sheetIndex) ? Math.max(0, Math.min(res.list.length - 1, o.sheetIndex)) : 0;
+    return res.list[idx]?.svg || "";
+  }
+  function svgZipEntries(project, ref, o = {}) {
+    const items = Array.isArray(o.sheets) ? o.sheets
+      : (() => {
+        const docs = Array.isArray(ref) ? ref.map(r => drawingOf(project, r)) : [drawingOf(project, ref)];
+        const out = [];
+        for (const doc of docs) for (const sh of svgPages(project, doc, o).list) out.push({doc, sh});
+        return out;
+      })();
+    const multiDoc = o.multiDoc ?? (new Set(items.map(x => x.doc?.id).filter(Boolean)).size > 1);
+    const defaultPrefix = safeStem(o.baseName || items[0]?.doc?.name, "Drawing");
+    const used = new Set();
+    return items.map((item, i) => {
+      const sh = item.sh || item;
+      const doc = item.doc;
+      const prefix = multiDoc ? safeStem(doc?.name, "Drawing") : defaultPrefix;
+      const slug = String(sh.name || "Sheet").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "") || ("Sheet-" + (i + 1));
+      const stem = prefix + "-" + (i + 1) + "-" + slug;
+      let entryName = stem + ".svg";
+      let k = 2;
+      while (used.has(entryName)) {
+        entryName = stem + "-" + k + ".svg";
+        k++;
+      }
+      used.add(entryName);
+      return {name: entryName, data: sh.svg};
+    });
+  }
+  async function downloadSVG(host) {
+    const d = liveDoc();
+    if (!d) { host?.info?.("Open a drawing first: Project › Add New Drawing…"); return; }
+    const exporter = host?.exportFile || globalThis.WaffleIO?.exportFile;
+    if (!exporter) { host?.info?.("File export is unavailable."); return; }
+    const date = new Date();
+    try {
+      const sheets = svgPages(host.project(), d, {date}).list;
+      const safe = safeStem(d.name, "Drawing");
+      if (sheets.length === 1) {
+        const name = safe + ".svg";
+        const saved = await exporter(name, sheets[0].svg);
+        if (saved !== false) host?.info?.("Exported " + name + ".");
+        return;
+      }
+      const Z = globalThis.WaffleZip || await globalThis.WaffleLazy?.need?.("WaffleZip");
+      if (!Z?.create) { host?.info?.("ZIP packaging is unavailable for multi-sheet SVG export."); return; }
+      const entries = svgZipEntries(host.project(), d, {sheets: sheets.map(sh => ({doc: d, sh})), baseName: safe, multiDoc: false});
+      const zipName = safe + "-svg.zip";
+      const saved = await exporter(zipName, Z.create(entries, {date}));
+      if (saved !== false) host?.info?.("Exported " + sheets.length + " drawing sheets to " + zipName + ".");
+    } catch (e) {
+      host?.info?.("SVG export failed: " + (e.message || e));
+    }
+  }
 
   // ================================================================== editor UI
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
@@ -1264,18 +1482,30 @@ globalThis.WaffleDrawing = (() => {
     return d;
   }
   function addDrawing(host) {
-    const p = host.project(), boards = boardsOf(p);
+    const p = host.project(), boards = boardsOf(p), DT = globalThis.WaffleDrawingTemplates;
+    const tpls = DT?.listTemplates ? DT.listTemplates(p) : [];
     modal("Add New Drawing", form => {
       const name = el("input"); name.value = uniqueName(p, "Drawing"); name.required = true;
       const board = selectOf(boards.length ? boards.map(b => [b.id, b.name]) : [["", "No board yet"]], boards[0]?.id || "", "Board");
-      const preset = selectOf([["full", "Fabrication and assembly sheets"], ["fabrication", "Fabrication sheet"], ["assembly", "Assembly sheet"], ["empty", "Empty sheet"]], boards.length ? "full" : "empty", "Contents");
+      const presetOpts = [
+        ["full", "Fabrication and assembly sheets"],
+        ["fabrication-full", "Fabrication drawing (drill, stackup legend, impedance)"],
+        ["fabrication", "Fabrication sheet (compact)"],
+        ["assembly", "Assembly sheet"],
+        ["empty", "Empty sheet"],
+        ...tpls.map(t => ["tpl:" + t.id, "Template: " + t.name])
+      ];
+      const preset = selectOf(presetOpts, boards.length ? "full" : "empty", "Contents");
       const size = selectOf(Object.keys(V().SIZES).map(k => [k, k]), "A3", "Sheet size");
       form.append(labelled("Name", name), labelled("Board", board), labelled("Contents", preset), labelled("Sheet size", size),
         el("p", "Views, tables and dimensions read the board live: board edits flow into the drawing.", "drawing-hint"));
       return () => ({name: name.value, board: board.value || undefined, preset: preset.value, size: size.value});
     }, o => {
       if (host.project() !== p) return;
-      const doc = create(p, {...o, date: new Date()});
+      const createOpts = o.preset?.startsWith("tpl:")
+        ? {name: o.name, board: o.board, template: o.preset.slice(4), size: o.size, date: new Date()}
+        : {...o, date: new Date()};
+      const doc = create(p, createOpts);
       host.edit(() => { p.documents.push(doc); });
       host.selectDocument(doc.id);
       fitTo(doc);
@@ -1393,6 +1623,8 @@ globalThis.WaffleDrawing = (() => {
       button("Break", () => startTool("drawing-break")), button("Linear", () => startTool("drawing-dim-linear")), button("Radial", () => startTool("drawing-dim-radial")),
       button("Ordinate", () => startTool("drawing-dim-ordinate")), button("Callout", () => startTool("drawing-callout")), button("Table…", () => addView(host, null, true)),
       button("Text", () => startTool("drawing-text")), button("Line", () => startTool("drawing-line")),
+      button("Templates…", () => globalThis.WaffleDrawingTitleBlockUI?.openTemplatesDialog?.(host)),
+      button("Export SVG", () => downloadSVG(host)),
       button("Export PDF…", () => host.act ? host.act("export-pdf") : null));
     s1.append(add);
     const s2 = section("Sheets");
@@ -1435,6 +1667,7 @@ globalThis.WaffleDrawing = (() => {
     }));
     // Title block values (drawing parameters win over project parameters).
     const s5 = section("Title Block");
+    s5.append(button("Edit Title Block…", () => globalThis.WaffleDrawingTitleBlockUI?.openTitleBlockEditor?.(host)));
     for (const [k, label] of [["Title", "Title"], ["DocumentNumber", "Drawing number"], ["DrawnBy", "Drawn by"], ["CheckedBy", "Checked by"], ["ApprovedBy", "Approved by"], ["CompanyName", "Company"]]) {
       const i = el("input"); i.value = D.parameters[k] || ""; i.placeholder = "From the project"; i.setAttribute("aria-label", label);
       i.onchange = () => run([{op: "set_parameters", parameters: {[k]: i.value}}]);
@@ -1499,7 +1732,9 @@ globalThis.WaffleDrawing = (() => {
       s.append(button("Add Break…", () => { state.sel = {kind: "view", id: v.id}; startTool("drawing-break"); if (state.pending) { state.pending.view = v.id; state.pending.sheet = v.sheet; } }));
     }
     const checks = {board: [["drillSymbols", "Drill symbols", true], ["caption", "Caption", true]], assembly: [["designators", "Designators", true], ["values", "Values", false], ["pads", "Pads", true], ["caption", "Caption", true]],
-      isometric: [["caption", "Caption", true]], "layer-stack": [["overlay", "Overlay layers", false]], section: [["caption", "Caption", true]], detail: [["caption", "Caption", true]]}[v.type] || [];
+      isometric: [["caption", "Caption", true]], "drill-table": [["layerPairs", "Show layer pairs", false]], "layer-stack": [["overlay", "Overlay layers", false]],
+      "stackup-legend": [["spans", "Via / backdrill spans", true], ["mil", "Show mil", false], ["overlay", "Overlay layers", false]],
+      section: [["caption", "Caption", true]], detail: [["caption", "Caption", true]]}[v.type] || [];
     for (const [k, label, def] of checks) {
       const c = el("input"); c.type = "checkbox"; c.checked = v.options?.[k] ?? def; c.setAttribute("aria-label", label);
       c.onchange = () => run([{op: "set_view", id: v.id, options: {[k]: c.checked}}]);
@@ -1577,11 +1812,17 @@ globalThis.WaffleDrawing = (() => {
     N?.menuItem?.("place", "drawing-text", "Text", {scope: "drawing", after: "drawing-table"});
     N?.menuItem?.("place", "drawing-line", "Line", {scope: "drawing", after: "drawing-text"});
     N?.menuItem?.("place", "drawing-sheet", "Drawing Sheet", {scope: "drawing", after: "drawing-line"});
+    N?.menuItem?.("place", "drawing-title-block", "Edit Title Block…", {scope: "drawing", after: "drawing-sheet"});
+    N?.menuItem?.("place", "drawing-templates", "Sheet Templates…", {scope: "drawing", after: "drawing-title-block"});
+    N?.menuItem?.("file", "drawing-export-svg", "Drawing SVG…", {after: "export-pdf", scope: "drawing"});
     N?.ready?.(host => {
       H = host;
       host.registerAction("add-drawing", () => addDrawing(host));
       host.registerAction("drawing-view", () => addView(host));
       host.registerAction("drawing-table", () => addView(host, null, true));
+      host.registerAction("drawing-title-block", () => globalThis.WaffleDrawingTitleBlockUI?.openTitleBlockEditor?.(host));
+      host.registerAction("drawing-templates", () => globalThis.WaffleDrawingTitleBlockUI?.openTemplatesDialog?.(host));
+      host.registerAction("drawing-export-svg", () => downloadSVG(host));
       for (const a of Object.keys(TOOLS)) host.registerAction(a, () => startTool(a));
       host.registerAction("drawing-sheet", () => { if (!liveDoc()) { host.info("Open a drawing first: Project › Add New Drawing…"); return; } run([{op: "add_sheet"}], "Sheet added."); });
       host.addRenderer?.((d, info) => d?.kind === "drawing" && info?.active ? {overlay: (c, env) => paintScreen(c, d, env)} : null);
@@ -1620,7 +1861,7 @@ globalThis.WaffleDrawing = (() => {
   }
   if (hasDOM()) install();
 
-  return Object.freeze({VERSION, VIEW_TYPES, VIEW_LABELS, normalize, validate, create, populate, apply, summary, pages, build, exportPDF, fileName, contextFor, inputAt, paintPresentation,
+  return Object.freeze({VERSION, VIEW_TYPES, VIEW_LABELS, normalize, validate, create, populate, apply, summary, pages, build, exportPDF, svgPages, exportSVG, svgZipEntries, fileName, contextFor, inputAt, paintPresentation,
     drawingOf, inspect, fitBox, sheetOrigins, locate, retainSelection, selectIds, selection:() => state.sel ? [state.sel.id] : [], placeAt(kind, op, point) {
       const doc = liveDoc(), at = doc && locate(doc.drawing, point);
       if (!at) { H?.info("Choose a point on a drawing sheet."); return; }
@@ -1631,5 +1872,7 @@ globalThis.WaffleDrawing = (() => {
       } else {
         return place(kind, [{...op, sheet: at.sheet.id, x: at.p[0], y: at.p[1]}]);
       }
-    }, parseAnchor, syncSheet, tile, TABLE_TYPES, toolGroups: GROUPS, open: host => addDrawing(host || H)});
+    }, parseAnchor, syncSheet, tile, TABLE_TYPES, toolGroups: GROUPS, open: host => addDrawing(host || H),
+    openTitleBlockEditor: host => globalThis.WaffleDrawingTitleBlockUI?.openTitleBlockEditor?.(host || H),
+    openTemplatesDialog: host => globalThis.WaffleDrawingTitleBlockUI?.openTemplatesDialog?.(host || H)});
 })();

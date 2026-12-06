@@ -635,8 +635,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       }
       return models.get(asset);
     }
-    function importedBodies(records, i, base, source = doc, sourceId = doc.id, footprint) {
+    function importedBodies(records, i, base, source = doc, sourceId = doc.id, footprint, fallbackSource = null, fallbackSourceId = null) {
       const bodyAssets = assetsOf(source);
+      const fallbackAssets = fallbackSource ? assetsOf(fallbackSource) : null;
       const owner = i || {x: 0, y: 0, angle: 0, layer: "Top"};
       const ownerAngle = -(owner.angle || 0) * D2R, ownerBottom = owner.layer === "Bottom", ownerMirror = owner.mirror === true;
       // A mirrored part (pcb-appearance.js) reflects its extruded bodies about local Y. A rigid placement cannot mirror a solid.
@@ -653,7 +654,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const dir = a => [Math.cos(a), Math.sin(a), 0];
         const color = b.color == null ? COLORS.dark : [b.color & 255, b.color >>> 8 & 255, b.color >>> 16 & 255].map(v => v / 255);
         const common = {...base, side, opacity: b.opacity, ownerPlacement, bodyName: b.identifier || b.sourceRecord, bodyRecord: b.sourceRecord, color, bodyId: b.modelId};
-        const envelope = o.bodyEnvelopes && b.type === "step" && bodyAssets.has(b.modelId);
+        const envelope = o.bodyEnvelopes && b.type === "step" && (bodyAssets.has(b.modelId) || !!fallbackAssets?.has(b.modelId));
         if (b.type === "extruded" || envelope) {
           const rings = (b.rings || []).map(r => polyLoop(r.map(p => [p[0], -sign * p[1]])));
           if (b.contour?.length && rings.length) {
@@ -668,9 +669,15 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           continue;
         }
         if (b.type !== "step" || o.models === false) continue;
-        const linked = bodyAssets.get(b.modelId);
-        const target = linked?.assetId ? bodyAssets.get(linked.assetId) : linked;
-        const a = canonicalAsset(target, sourceId);
+        let assetOwnerId = sourceId;
+        let linked = bodyAssets.get(b.modelId);
+        let target = linked?.assetId ? bodyAssets.get(linked.assetId) : linked;
+        if (!target && fallbackAssets) {
+          linked = fallbackAssets.get(b.modelId);
+          target = linked?.assetId ? fallbackAssets.get(linked.assetId) : linked;
+          if (target) assetOwnerId = fallbackSourceId;
+        }
+        const a = canonicalAsset(target, assetOwnerId);
         if (!a) { note("Unresolved STEP body " + (target?.file || b.modelId) + " was omitted."); continue; }
         const angle = theta + sign * b.angle * D2R, at = globalThis.Waffle.world([b.at[0], sign * b.at[1]], owner);
         const pl = placement([at[0], -at[1], originZ], [0, 0, bottom ? -1 : 1], dir(angle));
@@ -700,16 +707,20 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const base = {id: i.id, ref: String(i.ref || def.prefix || "U?"), name: String(fp.name || def.name || ""), value: String(i.value ?? def.value ?? ""), def: def.id, side};
         if (i.bodies3d?.length || fp.bodies3d?.length) {
           const own = !!i.bodies3d?.length;
-          importedBodies(own ? i.bodies3d : fp.bodies3d, i, base, own ? doc : fp, own ? doc.id : def.id, fp);
+          importedBodies(own ? i.bodies3d : fp.bodies3d, i, base, own ? doc : fp, own ? doc.id : def.id, fp, own ? fp : null, own ? def.id : null);
           continue;
         }
-        const m3 = i.model3d || def.model3d || fp.model3d;
+        const defM3 = def.model3d || fp.model3d;
+        const ownPayload = !!(i.model3d && (i.model3d.stepText || i.model3d.sha256 || i.model3d.model ||
+          (i.model3d.file && (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(i.model3d.file) || (!defM3?.model && !defM3?.stepText && !defM3?.sha256)))));
+        const m3 = i.model3d && defM3 && !ownPayload ? {...defM3, ...i.model3d} : (i.model3d || defM3);
         let text = null, asset = null, decoded = null;
         if (m3 && o.models !== false) {
           // Inline, or stored once in project.blobs (format 1.4) and referenced by its SHA-256.
           text = typeof m3.stepText === "string" ? m3.stepText : typeof project.blobs?.[m3.sha256]?.stepText === "string" ? project.blobs[m3.sha256].stepText : null;
           if (!text && m3.model) {
-            asset = canonicalAsset(m3, i.model3d ? doc.id : def.id);
+            const sameDefModel = !!(i.model3d?.model && defM3?.model && i.model3d.model.sha256 === defM3.model.sha256 && i.model3d.model.byteLength === defM3.model.byteLength);
+            asset = canonicalAsset(m3, i.model3d?.model && !sameDefModel ? doc.id : def.id);
             // A saved native model with non-UTF-8 bytes is hydrated as zlib.
             if (asset && !o.deferBodyModels) {
               decoded = readBodyAsset(asset, e => "A component model could not be read (" + e.message + "); a generated body was used.");

@@ -7,6 +7,11 @@ globalThis.WaffleEditorKeys = (() => {
   const isForm=el=>!!(el?.isContentEditable||el?.closest?.("input,textarea,select,[contenteditable=true],[contenteditable=plaintext-only],[role=textbox]"));
   const ownsHistory=el=>el?.hasAttribute?.("data-editor-history")===true&&!isForm(el);
   const modalHistory=({command:{action}})=>action==="undo"||action==="redo"||PRINT.has(action);
+  const DOC_VIEW_GLOBAL=new Set(["open","new","save","save-all","save-as","quick-open","command-palette","print","export-pdf",
+    "focus-part-next","focus-part-prev","focus-pane-next","focus-pane-prev","focus-pane-other","close-document","reopen-document",
+    "doc-next","doc-prev","toggle-left","toggle-right","focus-projects","focus-extensions","extensions","toggle-console","scripting-console",
+    "messages","zen-mode","keyboard-shortcuts","shortcuts","history","theme-picker","split-toggle","split-counterpart","split-close","cheatsheet"]);
+  const docViewAccept=({command:{id,action}})=>DOC_VIEW_GLOBAL.has(id)||DOC_VIEW_GLOBAL.has(action);
   // Dispatch runs through WaffleKeymap's compiled table: one Map lookup per key, then the
   // first binding whose context passes. A live sequence prefix wins over a single key.
   function create(run,hint,passThrough=null){
@@ -52,7 +57,11 @@ globalThis.WaffleEditorKeys = (() => {
         if(formBinding(e,s,KM.table(),k))return true;
         return !s.modal&&(e.metaKey||!KM.mac&&e.ctrlKey)&&!e.altKey&&/^[a-z]$/i.test(e.key)&&!/[acvxyz]/i.test(e.key);
       }
-      const m=KM.eventMask(e,k),canvas=!!(s.canvas||e.target?.tagName==="BODY");
+      const m=KM.eventMask(e,k),canvas=!!(!s.docView&&(s.canvas||e.target?.tagName==="BODY"));
+      if(s.docView){
+        const n=KM.table().root.get(k*16+m);
+        return !!n&&KM.live(n,s,false,docViewAccept);
+      }
       if(k===SPACE&&!canvas&&e.target?.closest?.("button,summary,[role=button]"))return false;
       // Let native controls keep their focus and activation keys unless the map owns them.
       const tab=e.key==="Tab"&&!(m&MODS)&&!s.canProperties&&!s.tuning&&!s.dragging&&!s.sticky;
@@ -70,8 +79,8 @@ globalThis.WaffleEditorKeys = (() => {
     }
     function handle(e,s){
       if(e.defaultPrevented || e.isComposing || e.key==="Process" || !e.key)return false;
-      const t=KM.table(),k=KM.eventKey(e),accept=s.modal&&ownsHistory(e.target)?modalHistory:undefined;
-      if(!accept&&(s.modal||isForm(e.target))){
+      const t=KM.table(),k=KM.eventKey(e),histModal=s.modal&&ownsHistory(e.target);
+      if(!histModal&&(s.modal||isForm(e.target))){
         clear();
         // Save commits the active inspector field. Text editing retains native undo/clipboard handling.
         // Print also runs over dialogs and fields: it prints the dialog's report (editor.js printTarget).
@@ -85,7 +94,8 @@ globalThis.WaffleEditorKeys = (() => {
         return false;
       }
       if(k===MODIFIER)return false;
-      const m=k>=0?KM.eventMask(e,k):0,canvas=!!(s.canvas || e.target?.tagName==="BODY");
+      const accept=histModal?modalHistory:s.docView?docViewAccept:undefined;
+      const m=k>=0?KM.eventMask(e,k):0,canvas=!!(!s.docView&&(s.canvas || e.target?.tagName==="BODY"));
       if(owner!==s.documentId)clear();
       else if(prefix&&ownerTable!==t){
         // Optional commands may register between two strokes. Keep an active prefix when

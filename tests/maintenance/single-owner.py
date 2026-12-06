@@ -143,7 +143,7 @@ ADAPTER_SCOPES = {
 
 
 ADAPTERS = {
-    "M2STEP": {**adapter_sites("WaffleGeometry.inFlatRing(", r"\bfunction\s+(?:inPoly|segDist|boxXform)\b|\bconst x(?:form|dir)\s*=|const P = a => \[c\[0\] \+ r \* Math\.cos", "app/packages/mcad-dxf/step-export.js"), **adapter_sites("WaffleGeometry.affine3D", r"\bfunction boxXform\b|\bconst x(?:form|dir)\s*=|\bget boxXform\b|for \(let c = 0; c < 8;", "app/packages/view3d/view3d.js app/packages/view3d/collision-3d.js"), **adapter_sites("C.hull(b)", r"\bconst hull = \[\]|hull\.push\(M\[0\]", "app/packages/mcad-dxf/mcad-step.js")},
+    "M2STEP": {**adapter_sites("WaffleGeometry.inFlatRing(", r"\bfunction\s+(?:inPoly|segDist|boxXform)\b|\bconst x(?:form|dir)\s*=|const P = a => \[c\[0\] \+ r \* Math\.cos", "app/packages/mcad-dxf/step-export.js"), **adapter_sites("WaffleGeometry.affine3D", r"\bfunction boxXform\b|\bconst x(?:form|dir)\s*=|\bget boxXform\b|for \(let c = 0; c < 8;", "app/packages/view3d/view3d.js app/packages/view3d/collision-3d.js"), **adapter_sites("C.enclosureCheck(", r"\bconst hull = \[\]|hull\.push\(M\[0\]", "app/packages/mcad-dxf/mcad-step.js")},
     "M2Panel": adapter_sites("WaffleGeometry.segmentDistance(", r"\bfunction\s+(?:polyArea|inPoly|cross|b64)\b|const\s+(?:segDist|segSeg|POUR_UNIT)\s*=", "app/packages/panelize/panel.js"),
     "M2IPC": adapter_sites('shapeLoop(outer, "Polygon")', r'xy\(outer\[0\]\.a\)|outer\.map\(edge\s*=>', "app/packages/fab-outputs/ipc2581.js"),
     "M2Bounds": {**adapter_sites("C.edgeBounds(", r"\bfunction edgeBounds\b|\bconst mapArea\b", "app/kernel/geometry/resolved-geometry.js"), **adapter_sites("placeArea(ink.aperture", r"\bfunction (?:edgeBounds|placedArea|inside)\b|let winding = 0;", "app/kernel/geometry/geometry-material.js")},

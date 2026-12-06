@@ -89,10 +89,13 @@ ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
                   "polygon-pour", "drc", "drc-pours", "length", "api", "scripting")
-FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "readme"]
+FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
 FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
-               "drill_origin": "drillOrigin", "pnp_units": "pnpUnits", "pnp_style": "pnpStyle", "assembly_top": "assemblyTop",
+               "drill_origin": "drillOrigin", "pnp_units": "pnpUnits", "pnp_style": "pnpStyle",
+               "pnp_centroid": "pnpCentroid", "pnp_pad_filter": "pnpPadFilter", "pnp_assembler": "pnpAssembler",
+               "pnp_bottom_convention": "pnpBottomConvention", "pnp_rotation_overrides": "pnpRotationOverrides", "pnp_provenance": "pnpProvenance",
+               "assembly_top": "assemblyTop",
                "assembly_bottom": "assemblyBottom", "drill_drawing": "drillDrawing", "drill_report": "drillReport"}
 PROJECT_FORMATS = {"folder": "2.0"}
 TRANSLATOR_ID = {"type": "string", "minLength": 1, "maxLength": 64, "description": "Translator ID from list_translators."}
@@ -499,17 +502,26 @@ class Automation:
         tool("propose_rule_change", "Add, update or remove design rules, net classes or differential pairs. Lengths are in mm. The result is validated by the rules engine.",
              dict(document_id=DOC, target={"enum": ["board"], "description": "The board's rules in the project rule book (the only target)."},
                   changes={"type": "array", "items": RULE_CHANGE, "minItems": 1, "maxItems": 100}, **edit), ["changes"], "edit")
-        tool("generate_fabrication", "Generate Gerber RS-274X, Excellon drill, pick-and-place and assembly drawings into a directory or one ZIP file. Returns paths, sizes and hashes. "
+        tool("generate_fabrication", "Generate Gerber RS-274X, Excellon drill, IPC-D-356A bare-board test netlist, pick-and-place and assembly drawings into a directory or one ZIP file. Returns paths, sizes and hashes. "
              "Files are named like File › Fabrication Outputs: the project name slugified (\"My-sensor.GTL\"), plus the board name when the project has several boards; file_stem overrides it.",
              {"document_id": DOC, "output_dir": OUTPUT, "zip": BOOL, "date": DATE,
               "include": {"type": "array", "items": {"enum": FAB_KINDS}, "minItems": 1, "uniqueItems": True},
-              "units": {"enum": ["mm", "in"]}, "format": {"enum": ["4:6", "3:6", "2:6", "4:4", "4:3", "2:5", "2:4"]}, "origin": {"enum": ["auto", "user", "outline", "absolute"]}, "pnp_style": {"enum": ["altium", "jlc"]},
+              "units": {"enum": ["mm", "in"]}, "format": {"enum": ["4:6", "3:6", "2:6", "4:4", "4:3", "2:5", "2:4"]}, "origin": {"enum": ["auto", "user", "outline", "absolute"]}, "pnp_style": {"enum": ["altium", "jlc", "macrofab", "eurocircuits"]},
               "layers": {"type": "object", "additionalProperties": BOOL, "maxProperties": 64, "description": "Plot flags by Gerber extension, e.g. {\"GKO\": true, \"GTP\": false}."},
               "profile_width": {"type": "number", "exclusiveMinimum": 0, "description": "Gerber board profile stroke width in millimetres, even for inch plots. Defaults to 0.1 mm."},
               "mask_expansion": {"type": "number", "minimum": -2, "maximum": 2}, "paste_expansion": {"type": "number", "minimum": -2, "maximum": 2},
               "tent_vias": BOOL, "drill_units": {"enum": ["mm", "in"]}, "drill_format": {"enum": ["decimal", "3:3", "4:3", "2:4", "2:5"]},
               "drill_origin": {"enum": ["shared", "auto", "user", "outline", "absolute"], "description": "Excellon datum. Defaults to shared, which follows origin."},
-              "pnp": BOOL, "pnp_units": {"enum": ["mm", "mil"]}, "assembly_top": BOOL, "assembly_bottom": BOOL, "readme": BOOL,
+              "pnp": BOOL, "pnp_units": {"enum": ["mm", "mil"]},
+              "pnp_centroid": {"enum": ["pad-bbox", "pad-mean", "pad-area", "origin"]},
+              "pnp_pad_filter": {"enum": ["electrical", "smd", "all"]},
+              "pnp_assembler": {"enum": ["none", "jlcpcb", "pcbway", "macrofab", "eurocircuits", "ipc-7351", "custom"]},
+              "pnp_bottom_convention": {"enum": ["top-view", "bottom-view-mirror", "bottom-view-x", "top-view-add180"]},
+              "pnp_rotation_overrides": {"type": ["string", "array"], "maxLength": 2000, "maxItems": 256,
+                                         "items": {"type": ["string", "object"], "maxLength": 200, "maxProperties": 8},
+                                         "description": "Rotation override rules as a comma/semicolon string (e.g. \"U1:+90, SOT-23*:+180\") or array of rule objects."},
+              "pnp_provenance": BOOL,
+              "assembly_top": BOOL, "assembly_bottom": BOOL, "ipc356": BOOL, "readme": BOOL,
               "drill_drawing": BOOL, "drill_report": BOOL,
               "file_stem": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Start of every file name (default: the project name slugified)."},
               "variant": VARIANT}, (), "output")
@@ -593,13 +605,16 @@ class Automation:
                             {"type": "array", "items": NUMBER, "minItems": 2, "maxItems": 2, "description": "A board point [x, y] in mm; snaps to the nearest feature within 0.5 mm."},
                             {"type": "object", "maxProperties": 8}]}
         drawing_op = {"type": "object", "additionalProperties": False, "required": ["op"], "properties": {
-            "op": {"enum": ["rename", "set_board", "set_parameters", "add_sheet", "set_sheet", "add_view", "set_view", "add_dimension", "set_dimension",
+            "op": {"enum": ["rename", "set_board", "set_parameters", "set_title_block", "apply_template", "add_sheet", "set_sheet", "add_view", "set_view", "add_dimension", "set_dimension",
                             "add_note", "set_note", "add_callout", "add_revision", "remove", "add_break", "add_text", "set_text", "add_line", "set_line"]},
             "id": {"type": ["string", "integer"], "maxLength": 64}, "name": {"type": "string", "maxLength": 120}, "board": {"type": "string", "maxLength": 256},
             "parameters": {"type": "object", "maxProperties": 32, "additionalProperties": {"type": "string", "maxLength": 256}},
+            "titleBlock": {"anyOf": [{"type": "null"}, {"type": "object", "maxProperties": 8}]},
+            "template": {"anyOf": [{"type": "string", "maxLength": 120}, {"type": "object", "maxProperties": 16}]},
+            "replaceViews": BOOL, "replaceNotes": BOOL,
             "sheet": {"type": ["string", "integer"], "maxLength": 80}, "size": {"enum": ["A4", "A3", "A2", "A1", "A0", "ANSI A", "ANSI B", "ANSI C", "ANSI D", "ANSI E"]},
             "orientation": {"enum": ["landscape", "portrait"]}, "title_block": BOOL,
-            "type": {"enum": ["board", "assembly", "isometric", "drill-table", "layer-stack", "bom", "notes", "revisions", "section", "detail", "linear", "radial", "ordinate"]},
+            "type": {"enum": ["board", "assembly", "isometric", "drill-table", "layer-stack", "stackup-legend", "impedance-table", "bom", "notes", "revisions", "section", "detail", "linear", "radial", "ordinate"]},
             "parent": {"type": "string", "maxLength": 64, "description": "section/detail: the board or assembly view it is taken from."},
             "center": anchor, "radius": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000, "description": "detail: circle radius in board mm."},
             "label": {"type": "string", "maxLength": 3, "description": "section/detail letter (default: the next free one)."},
@@ -621,16 +636,20 @@ class Automation:
              dict(drawing_id={"type": "string", "maxLength": 256, "description": "Drawing document ID or name (default: the first drawing)."},
                   create={"type": "object", "additionalProperties": False, "properties": {
                       "name": {"type": "string", "maxLength": 120}, "board": {"type": "string", "maxLength": 256},
-                      "preset": {"enum": ["full", "fabrication", "assembly", "empty"]}, "size": drawing_op["properties"]["size"],
+                      "preset": {"enum": ["full", "fabrication", "fabrication-full", "assembly", "empty"]},
+                      "template": drawing_op["properties"]["template"],
+                      "size": drawing_op["properties"]["size"],
                       "orientation": {"enum": ["landscape", "portrait"]}, "parameters": drawing_op["properties"]["parameters"]}},
                   ops={"type": "array", "items": drawing_op, "maxItems": 200}, date=DATE,
                   mode=dict(plan_mode, description="plan (default) reports the drawing without writing anything. " + mode["description"]),
                   source_sha256=SHA), (), "edit")
-        tool("export_drawing", "Export drawing documents as one vector PDF: each sheet at its own size (1:1) with the frame, title block (project parameters "
-             "substituted), views, tables, dimensions and callouts; text is real Unicode text in an embedded font subset. paper tiles larger sheets over "
-             "that paper at 1:1 with overlap marks.",
+        tool("export_drawing", "Export drawing documents as one vector PDF (default) or vector SVG (single sheet .svg or multi-sheet .zip): each sheet at its own size (1:1) with the frame, title block (project parameters "
+             "and live tokens substituted), views, tables, dimensions and callouts; PDF text is real Unicode text in an embedded font subset. paper tiles larger sheets over "
+             "that paper at 1:1 with overlap marks (PDF only).",
              dict(drawings={"type": "array", "items": {"type": "string", "maxLength": 256}, "maxItems": 100, "uniqueItems": True,
                             "description": "Drawing IDs or names (default: every drawing)."},
+                  format={"enum": ["pdf", "svg"], "description": "Output format: pdf (default) or svg."},
+                  sheet={"type": ["string", "integer"], "maxLength": 80, "description": "Optional sheet ID, name, or 1-based index for SVG export (default: all sheets)."},
                   paper={"enum": ["A4", "A3", "A2", "Letter", "Tabloid"]}, color={"enum": ["color", "mono"]},
                   variant=VARIANT, output_dir=OUTPUT, date=DATE), (), "output")
         tool("replicate_layout", "Copy Room Formats for a multichannel design: apply a reference room's component placement and routing "
@@ -917,7 +936,7 @@ class Automation:
              {"limit": {"type": "integer", "minimum": 1, "maximum": 200}}, (), "read")
         tool("run_output_job", "Run an output job set: one saved in the project (project.outputJobs), a preset (JLCPCB order, PCBWay order, Generic fab + assembly, "
              "Documentation only, Everything; the older Full release and Review pack still run) or an inline definition. Outputs: Gerber/drill, pick and place, assembly drawings, BOM (saved views), STEP/glb, KiCad, "
-             "IPC-2581 rev B, PDF, DRC/ERC reports that fail above a threshold, and a README with SHA-256 checksums, in one folder or ZIP. "
+             "IPC-2581 rev C, PDF, DRC/ERC reports that fail above a threshold, and a README with SHA-256 checksums, in one folder or ZIP. "
              "Returns ok (false when a check failed), per-output status, files, sizes and hashes. list shows the job sets, presets and output kinds.",
              {"job": {"type": "string", "maxLength": 80, "description": "Job set name, saved or preset."},
               "definition": {"type": "object", "maxProperties": 16, "description": "Inline job set {name, folder, zip, zipName, revision, outputs: [{kind, enabled, folder, options}]}."},
@@ -1952,7 +1971,7 @@ class Automation:
     @contextmanager
     def translated_output(self, translator, options, limit="export", companion=None):
         if translator == "odb" and "odb" not in self.butter_enabled:
-            raise ToolError("Enable the ODB++ feature with --enable-butter odb.", "butter_disabled")
+            raise ToolError("ODB++ output is disabled for this workspace.", "butter_disabled")
         options = {**options, "odbEnabled": "odb" in self.butter_enabled}
         notebook_modules = ()
         translator_ids = None
@@ -2420,7 +2439,8 @@ class Automation:
     def tool_export_drawing(self, a):
         head, body = self.js("export_drawing", {k: v for k, v in a.items() if k != "output_dir"}, modules=("drawing",))
         folder = self.output_dir(a, "drawings")
-        return dict(self.save_file(folder, head["name"], self.payload(head, body)), pages=head["pages"], fonts_embedded=head["fonts_embedded"],
+        return dict(self.save_file(folder, head["name"], self.payload(head, body)), format=head.get("format", "pdf"),
+                    pages=head["pages"], fonts_embedded=head.get("fonts_embedded", False),
                     variant=head.get("variant"), notes=head["notes"], output_dir=str(folder), file_revision=self.server.digest)
 
     def tool_edit_drawing(self, a):

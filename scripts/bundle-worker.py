@@ -18,6 +18,13 @@ OMIT = {"engine-core.js", "shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-
 FRAMEWORK = ("translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js")
 ADAPTERS = ("packages/translator-worker/translator-provenance.js", "packages/translator-worker/translator-adapters.js", "packages/translator-worker/translator-exports.js", "packages/translator-worker/translator-manufacturing.js")
 NATIVE_OPEN = (".waffle", ".wpcb", ".wsch", ".wlib", ".wdraw", ".wpanel")
+CAM_OPEN = (
+    ".gbr", ".gtl", ".gbl", ".gts", ".gbs", ".gto", ".gbo", ".gtp", ".gbp", ".gko",
+    ".gm1", ".gm2", ".gm3", ".gm4", ".gm5", ".gm6", ".gm7", ".gm8", ".gm9", ".gml",
+    ".gd1", ".gd2", ".gp1", ".gp2",
+    ".g1", ".g2", ".g3", ".g4", ".g5", ".g6", ".g7", ".g8", ".g9",
+    ".drl", ".xln", ".ncd",
+)
 FOLDER_WORKER = (
     "shared/encoding-crypto/base64.js", "shared/encoding-crypto/sha256.js", "kernel/format2/source-file.js", "shared/encoding-crypto/uuid-v7.js", "kernel/geometry/pour-marker.js", "kernel/format2/format-2-codec.js", "kernel/format2/format-2-upgrades.js", "kernel/format2/format-2-units.js", "kernel/format2/format-2-values.js", "kernel/records/link-record.js", "kernel/format2/format-2-model.js",
     "kernel/format2/folder-project-engine.js", "kernel/format2/format-2-closure.js", "packages/translator-worker/import-sidecars.js", "kernel/format2/format-2-models.js", "kernel/records/design-query-record.js", "kernel/records/datasheet-record.js",
@@ -100,7 +107,7 @@ def build():
     # The file chooser requires an accept filter synchronously inside a user click, before
     # any lazy scripts can run. Keep its HTML attribute a checked projection of the registry.
     html = (APP / "index.html").read_text(encoding="utf-8")
-    accepted = dict.fromkeys([*NATIVE_OPEN, *(ext for row in table if row["import"] for ext in row["extensions"]), ".stackup", ".rul"])
+    accepted = dict.fromkeys([*NATIVE_OPEN, *(ext for row in table if row["import"] for ext in row["extensions"]), ".stackup", ".rul", *CAM_OPEN])
     accepted[".zip"] = None  # A project archive uses its verified extraction flow.
     accepts = ",".join(accepted)
     html, changes = re.subn(r'(<input\b(?=[^>]*\bid="file-input")[^>]*?\baccept=")[^"]*(")', r'\g<1>' + accepts + r'\2', html)

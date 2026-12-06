@@ -240,8 +240,21 @@ globalThis.WaffleDRCView = (() => {
         ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])].filter(name => !globalThis[name]);
       if (modules.length) await WaffleLazy.need(modules);
       const version = boardVersion(d), session = sessionFor(d);
+      const liveEnc = (operation === "batch" || operation === "report") && !d.mcad?.enclosure?.text ? globalThis.WaffleMCADStep?.current?.(d) : null;
+      if (liveEnc?.raw?.length && d.mcad?.enclosure) {
+        const stored = d.mcad.enclosure;
+        if (!stored.digest || !liveEnc.digest || stored.digest === liveEnc.digest) {
+          const off = Array.isArray(stored.offset) ? stored.offset.map(v => +v || 0) : [0, 0, 0];
+          const rz = Number.isFinite(+stored.rz) ? +stored.rz : 0;
+          const lOff = liveEnc.offset || [0, 0, 0], lRz = liveEnc.rz || 0;
+          if (lOff[0] !== off[0] || lOff[1] !== off[1] || lOff[2] !== off[2] || lRz !== rz) {
+            globalThis.WaffleMCADStep.place(liveEnc, {offset: off, rz});
+          }
+        }
+      }
+      const encPayload = liveEnc?.tris?.length ? {name:liveEnc.name, digest:liveEnc.digest || "", offset:liveEnc.offset || [0, 0, 0], rz:liveEnc.rz || 0, tris:liveEnc.tris, bbox:liveEnc.bbox, gap:d.mcad?.enclosure?.gap} : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,have,...options},session);
+        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,have,...(encPayload ? {enclosure:encPayload} : null),...options},session);
       const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
       return whole(d, checked, have) ?? ask();
     };
@@ -430,7 +443,7 @@ globalThis.WaffleDRCView = (() => {
         return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult,
           e => finish(e.cancelled ? null : e));
       }
-      const rules = rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api.prepare(rules);
+      const rules = rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api.prepare(rules, d);
       if (prepared) return later(prepared, complete);
       const entry = U?.changed?.(d), defs = owner.defs();
       try {

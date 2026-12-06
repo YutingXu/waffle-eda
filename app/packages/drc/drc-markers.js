@@ -34,7 +34,7 @@ globalThis.WaffleDRCMarkers = (() => {
   // error | warning | waived. Waived rows come from drc-view.js with a `waived` waiver attached.
   const severity = v => v?.waived ? "waived" : v?.warning || v?.type === "unrouted" ? "warning" : "error";
   const RANK = {error: 3, warning: 2, waived: 1};
-  const PAIRED = new Set(["clearance", "short", "holeToHole", "silkToSilk", "silkToMask", "boardOutlineClearance", "dfaSpacing", "returnPathVia", "diffPairsRouting"]);
+  const PAIRED = new Set(["clearance", "short", "holeToHole", "silkToSilk", "silkToMask", "boardOutlineClearance", "dfaSpacing", "returnPathVia", "diffPairsRouting", "componentClearance"]);
   // Findings about a footprint in the library rather than about its place on the board (Missing
   // Courtyard): every placement of the footprint would carry the same marker, so they stay in Messages
   // and draw on the board only while one is chosen there (focused).

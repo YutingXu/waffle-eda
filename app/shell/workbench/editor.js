@@ -1827,7 +1827,7 @@
     if(openBusy||webPicker)return;
     const source=$("file-input"), input=extensions?document.createElement("input"):source;
     if(extensions){input.type="file";input.multiple=true;input.accept=extensions.join(",");input.onchange=()=>importFiles(input.files);}
-    if(globalThis.WaffleHost)WaffleHost.open(extensions||source.getAttribute("accept").split(",")).then(files=>importFiles(files)).catch(error=>info(error.message));
+    if(globalThis.WaffleHost)WaffleHost.open(extensions).then(files=>importFiles(files)).catch(error=>info(error.message));
     // The browser API rejects KiCad's underscore suffixes in a type filter. The
     // normal intake still validates selected formats after this multi-file chooser.
     else if(!extensions&&location.protocol!=="file:"&&globalThis.isSecureContext&&typeof showOpenFilePicker==="function")
@@ -2790,8 +2790,19 @@
   }
   function view3dCtx(){
     const p=activePane,paneDoc=()=>p===activePane?doc():panes.includes(p)?docById(p.docId):null;
-    return {doc:doc(),defs,project,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,
+    return {doc:doc(),defs,defsOf:()=>defs,project,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,units:unit,
       alive:()=>panes.includes(p),holdIdle:editPipeline?.holdIdle,view2d:()=>p.view?.camera(),folder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:WaffleIO.exportFile,
+      edit:(fn,label,touched)=>{if(p!==activePane&&panes.includes(p))activatePane(p);return edit(fn,label,touched);},
+      afterFlip:ids=>followDesignators(ids),
+      guardLocked:(ids,label)=>{
+        const d=paneDoc();if(!d)return false;
+        const set=ids instanceof Set?ids:new Set(ids||[]);
+        const locked=(d.items||[]).filter(i=>set.has(i.id)&&i.locked===true);
+        if(!locked.length)return true;
+        if(p===activePane){installPCBEdit();if(pcbEdit)return pcbEdit.guardLocked(ids,label);}
+        info(locked.length===1?(locked[0].ref||"Component")+" is locked — unlock in Inspector":locked.length+" objects are locked — unlock in Inspector");
+        return false;
+      },
       selection:()=>{const d=paneDoc();return !d?[]:p===activePane?[...selectedIds]:linkedIds(d,doc(),selectedIds);},
       select:ids=>{if(p!==activePane&&panes.includes(p))activatePane(p);const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();}};
   }
@@ -2926,10 +2937,12 @@
   document.addEventListener("pointerdown",clearShortcuts,true);
   document.addEventListener("focusin",clearShortcuts);
   function keyState(e){
+    const docView=!!(e.target?.closest?.(".doc-view:not([hidden])")
+      || (document.body.classList.contains("document-view-active") && (e.target===document.body||e.target===document.documentElement||e.target===canvas)));
     return {kind:doc().kind,documentId:current,
-      modal:!!(document.querySelector("dialog:modal, details.work-menu[open]")||e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end")),canvas:e.target===canvas,
+      modal:!!(document.querySelector("dialog:modal, details.work-menu[open]")||e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end")),docView,canvas:!docView&&e.target===canvas,
       interactive:!["select","pan"].includes(tool),tool,selected:selectedIds.size>0,selectionCount:selectedIds.size,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),busRouting:!!routeSession?.bus,
-      get rotatable(){return !!pending || drag?.kind==="text"&&!!drag.t.key || !!fieldSel&&!drag || movingObject?.item.kind==="part" || tool==="sch-place" || tool==="select"&&!drag&&selectedIds.size===1&&(active()?.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(active()));},
+      get rotatable(){return !!pending || drag?.kind==="text"&&!!drag.t.key || !!fieldSel&&!drag || movingObject?.item.kind==="part" || tool==="sch-place" || tool==="select"&&!drag&&(in3D(activePane)?selectedIds.size>0&&[...selectedIds].some(id=>doc().items.find(i=>i.id===id)?.kind==="part"):selectedIds.size===1&&(active()?.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(active())));},
       canProperties:pcb() && (routing() || tool==="via") || !pcb() && (tool==="place"&&!!pending || tool==="sch-place" || tool==="label"),dragging:drag?.kind==="move"&&!!drag.before,sticky:!!drag?.sticky};
   }
   // Save the first real key strokes until the selected profile can resolve them.

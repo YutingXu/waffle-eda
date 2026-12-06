@@ -294,9 +294,10 @@ module.exports = async function gerberTools(browser) {
       return [[r.left + p1[0], r.top + p1[1]], [r.left + p2[0], r.top + p2[1]]];
     });
     await page.mouse.click(mPts[0][0], mPts[0][1]);
+    await page.mouse.move(mPts[1][0], mPts[1][1]);
     await page.mouse.click(mPts[1][0], mPts[1][1]);
     const measureText = await page.locator(".gv-measure-readout").textContent();
-    assert.match(measureText, /Dist \d+\.\d+ mm/, "measure HUD prints distance readout");
+    assert.match(measureText, /Dist 5\.0\d\d mm/, "measure HUD prints locked 5.000 mm distance readout");
 
     // Close Viewer tab
     await page.evaluate(() => WaffleGerberViewer.close());

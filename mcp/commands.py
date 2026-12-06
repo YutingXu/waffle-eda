@@ -382,9 +382,11 @@ COVERAGE = {
     "add-drawing": (T, "edit_drawing"), "drawing-view": (T, "edit_drawing"), "drawing-dim-linear": (T, "edit_drawing"),
     "drawing-dim-radial": (T, "edit_drawing"), "drawing-dim-ordinate": (T, "edit_drawing"), "drawing-callout": (T, "edit_drawing"),
     "drawing-sheet": (T, "edit_drawing"),
-    # drawing follow-ups: section/detail views and break lines (add_view, add_break), tables (add_view), sheet text and lines
+    # drawing follow-ups: section/detail views and break lines (add_view, add_break), tables (add_view), sheet text and lines, title blocks, templates, SVG export
     "drawing-section": (T, "edit_drawing"), "drawing-detail": (T, "edit_drawing"), "drawing-break": (T, "edit_drawing"),
     "drawing-table": (T, "edit_drawing"), "drawing-text": (T, "edit_drawing"), "drawing-line": (T, "edit_drawing"),
+    "drawing-title-block": (T, "edit_drawing"), "drawing-templates": (T, "edit_drawing"),
+    "drawing-export-svg": (T, "export_drawing"),
     "fab": (T, "generate_fabrication"), "fab-outputs": (T, "generate_fabrication"), "output-jobs": (T, "run_output_job"), "step": (T, "export_step"),
     "print": (T, "export_pdf"), "export-pdf": (T, "export_pdf"), "export": (T, "export_kicad"), "export-altium": (T, "export_altium"), "export-schlib": (T, "export_design"), "export-pcblib": (T, "export_design"), "export-kicad-sym": (T, "export_design"), "export-kicad-mod": (T, "export_design"),
     "preferences": I(PREF), "preferences-page": I(PREF), "customise-active-bar": I(PREF),
@@ -526,6 +528,7 @@ COVERAGE = {
     "spacing-v-more": (T, "move_component"), "spacing-v-less": (T, "move_component"), "autoroute-room": (T, "autoroute"),
     "move-corner-mode": I(CURSOR), "move-properties": I(CURSOR),
     "focus-pane-next": I(VIEW), "focus-pane-prev": I(VIEW), "focus-pane-other": I(VIEW),
+    "next-project": I(VIEW), "prev-project": I(VIEW),
     # Workspace layouts and docking (app/shell/workbench/dock.js): window chrome only; layouts are user preferences.
     "focus-part-next": I(VIEW), "focus-part-prev": I(VIEW), "move-panel": I(VIEW), "zen-mode": I(VIEW), "layout-save": I(VIEW),
     "layout-manage": I(VIEW), "layout-default": I(VIEW), "layout-schematic": I(VIEW), "layout-pcb": I(VIEW), "layout-review": I(VIEW),
@@ -576,7 +579,7 @@ COVERAGE.update({**{"generic-" + f: (T, "place_generic_part") for f in "resistor
                  "generic-placeholder": (T, "place_generic_part"), "placeholder-resolve": (T, "edit_generic_part")})  # placeholders (app/packages/library/placeholder-parts.js)
 COVERAGE.update(__import__("mcad").COVERAGE)  # ECAD-MCAD: File › Import / Export, the MCAD panel (mcad.py)
 COVERAGE.update({"netlist-view": (T, "read_netlist"), "import-netlist": (T, "import_netlist"), "export-netlist-kicad": (T, "export_netlist"), "export-netlist-protel": (T, "export_netlist"),
-                 "export-netlist-csv": (T, "export_netlist"), "route-multi": (T, "route_bus")})
+                 "export-netlist-csv": (T, "export_netlist"), "export-ipc356": (T, "generate_fabrication"), "route-multi": (T, "route_bus")})
 # Interactive Bus Routing (app/packages/pcb-routing/bus-route.js; mcp/authoring.py route_bus).
 COVERAGE.update({"route-bus": (T, "route_bus"), "bus-tune-group": (C, "length_tune"),
                  "bus-key": I("keys inside a live bus-routing session (neck, via pattern, reverse); route_bus takes order, via_pattern and layer_changes."),

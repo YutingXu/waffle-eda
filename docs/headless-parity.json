@@ -2537,6 +2537,22 @@
    "target": "edit_drawing"
   },
   {
+   "action": "drawing-export-svg",
+   "commands": [],
+   "labels": [
+    "Drawing SVG\u2026"
+   ],
+   "menus": [
+    "file"
+   ],
+   "sources": [
+    "packages/drawings/drawing.js menuItem",
+    "packages/drawings/drawing.js registerAction"
+   ],
+   "status": "tool",
+   "target": "export_drawing"
+  },
+  {
    "action": "drawing-line",
    "commands": [],
    "labels": [
@@ -2604,6 +2620,22 @@
    "target": "edit_drawing"
   },
   {
+   "action": "drawing-templates",
+   "commands": [],
+   "labels": [
+    "Sheet Templates\u2026"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/drawings/drawing.js menuItem",
+    "packages/drawings/drawing.js registerAction"
+   ],
+   "status": "tool",
+   "target": "edit_drawing"
+  },
+  {
    "action": "drawing-text",
    "commands": [],
    "labels": [
@@ -2616,6 +2648,22 @@
    "sources": [
     "index.html",
     "packages/drawings/drawing.js menuItem"
+   ],
+   "status": "tool",
+   "target": "edit_drawing"
+  },
+  {
+   "action": "drawing-title-block",
+   "commands": [],
+   "labels": [
+    "Edit Title Block\u2026"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/drawings/drawing.js menuItem",
+    "packages/drawings/drawing.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -3114,6 +3162,22 @@
    ],
    "status": "tool",
    "target": "export_idx"
+  },
+  {
+   "action": "export-ipc356",
+   "commands": [],
+   "labels": [
+    "IPC-D-356 Test Netlist\u2026"
+   ],
+   "menus": [
+    "file"
+   ],
+   "sources": [
+    "index.html",
+    "packages/fab-outputs/ipc356.js registerAction"
+   ],
+   "status": "tool",
+   "target": "generate_fabrication"
   },
   {
    "action": "export-kicad-mod",
@@ -5907,6 +5971,21 @@
    "status": "interactive"
   },
   {
+   "action": "next-project",
+   "commands": [
+    "next-project"
+   ],
+   "labels": [
+    "Next project"
+   ],
+   "menus": [],
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "sources": [
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "nudge",
    "commands": [
     "nudge-left",
@@ -6744,6 +6823,21 @@
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
     "shell/workbench/editor.js executeKey"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "prev-project",
+   "commands": [
+    "prev-project"
+   ],
+   "labels": [
+    "Previous project"
+   ],
+   "menus": [],
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "sources": [
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -11044,10 +11138,10 @@
  ],
  "summary": {
   "command": 128,
-  "headless": 299,
-  "interactive": 325,
+  "headless": 303,
+  "interactive": 327,
   "missing": 0,
-  "tool": 171,
-  "total": 624
+  "tool": 175,
+  "total": 630
  }
 }

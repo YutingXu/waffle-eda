@@ -213,22 +213,29 @@ globalThis.__testDone = (async () => {
     let called = false;
     const legacy = fake(async () => { called = true; return {status: "skipped", files: []}; });
     const cache = R.createCache(), opts = {date, worker: legacy, cache, force: true};
-    const preview = (odbEnabled = false) => R.generate(p, odb, {...opts, odbEnabled});
+    const preview = odbEnabled => R.generate(p, odb, odbEnabled === undefined ? opts : {...opts, odbEnabled});
     function disabled(run, report = run.report) {
       assert.equal(report.outputs[0].status, "skipped");
-      assert.match(report.outputs[0].message, /disabled in Experimental features/);
+      assert.match(report.outputs[0].message, /ODB\+\+ output is disabled/);
       assert.equal(run.stats.cached, 0);
       assert.equal(output(run, /\.tgz$/), undefined);
     }
-    let labs = false;
+    let labs;
     const prefs = globalThis.WafflePrefs;
     globalThis.WafflePrefs = {get:key => key === "butter.odb" ? labs : prefs?.get(key)};
     try {
+      // ODB++ is enabled by default with no special preference or option.
+      const defaultOn = await preview();
+      assert.equal(defaultOn.report.outputs[0].status, "ok");
+      assert.equal(sha(defaultOn, /\.tgz$/), sha(J.run(p, odb, {date}), /\.tgz$/));
+      // Explicit preference opt-out or odbEnabled:false still skips cleanly.
+      labs = false;
       disabled(await preview());
       const enabled = await preview(true);
       assert.equal(enabled.report.outputs[0].status, "ok");
-      assert.equal(sha(enabled, /\.tgz$/), sha(J.run(p, odb, {date, odbEnabled: true}), /\.tgz$/));
-      disabled(await preview());
+      assert.equal(enabled.stats.cached, 1);
+      assert.equal(sha(enabled, /\.tgz$/), sha(defaultOn, /\.tgz$/));
+      disabled(await preview(false));
       labs = true;
       const labsEnabled = await preview();
       assert.equal(labsEnabled.stats.cached, 1);
@@ -236,9 +243,10 @@ globalThis.__testDone = (async () => {
       labs = false;
       const releasedOff = await R.release(p, odb, opts);
       disabled(releasedOff, releasedOff.packages[0].report);
-      const releasedOn = await R.release(p, odb, {...opts, odbEnabled: true});
+      labs = undefined;
+      const releasedOn = await R.release(p, odb, opts);
       assert.equal(releasedOn.stats.cached, 1);
-      assert.equal(sha(releasedOn, /\.tgz$/), sha(R.releaseSync(p, odb, {...opts, odbEnabled: true}), /\.tgz$/));
+      assert.equal(sha(releasedOn, /\.tgz$/), sha(R.releaseSync(p, odb, opts), /\.tgz$/));
       assert.equal(called, false, "the file worker has no ODB++ writer");
     } finally { globalThis.WafflePrefs = prefs; }
 

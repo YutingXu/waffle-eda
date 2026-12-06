@@ -150,18 +150,22 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     const {provenance, documentId, panelId, fileName, include, profileOnly, variant, strictLayers, ...settings} = options;
     const fileStem = settings.fileStem || F.defaultStem(project, doc);
     const writers = scope?.preparation;
-    const catalogue = writers?.catalogue(fm) ?? F.gerberLayers(fm), plan = F.plan(fm,{...settings,date,fileStem},catalogue,writers);
     const requested = include == null ? null : new Set(include);
+    const planSettings = requested?.has("ipc356") && settings.ipc356 !== false
+      ? {...settings, ipc356: true} : settings;
+    const catalogue = writers?.catalogue(fm) ?? F.gerberLayers(fm), plan = F.plan(fm,{...planSettings,date,fileStem},catalogue,writers);
     const selected = plan.files.filter(f => (!fileName || f.name === fileName) &&
       (id !== "gerber" || f.kind === "gerber" || f.kind === "drillmap") &&
       (id !== "excellon" || f.kind === "drill") && (!requested || requested.has(f.kind)) &&
       (!profileOnly || f.layer?.key === "outline"));
     if (fileName && !selected.length) throw Error("The requested output is absent from the current fabrication plan.");
-    const files = [], descriptors = [];
+    const files = [], descriptors = [], extraWarnings = [];
+    const baseWarnings = new Set(F.warnings(fm));
     for (const f of selected) {
       const key = f.layer?.key || f.kind;
       plan.options.plottedFeature = (feature, kept) => out.plot(feature, kept, key);
       const r = F.generate(fm, plan, f, writers);
+      if (r.warnings?.length) extraWarnings.push(...r.warnings);
       files.push({name:f.name, text:r.content});
       descriptors.push({name:f.name, kind:f.kind, title:f.title, stats:r.stats, ...(r.tools ? {tools:r.tools} : {})});
       if (f.kind === "drill") for (const hit of f.group.hits) out.plot(hit, true, f.name);
@@ -173,6 +177,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
           ref(doc.name, part.item.id + (part.instance == null ? "" : "/instance/" + part.instance)), omitted ? "This assembly variant marks the component as unfitted." : undefined);
       }
       if (f.kind === "drillmap" || f.kind === "drillreport") sink.add(f.kind === "drillmap" ? "Drill drawing" : "Drill report", "kept", ref(doc.name, doc.id + "/drill table"));
+      if (f.kind === "ipc356") sink.add("IPC-D-356A test netlist", "kept", ref(doc.name, f.name));
     }
     out.flush();
     const {plottedFeature, layers, fileStem:stem, ...settled} = plan.options;
@@ -185,9 +190,11 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     for (const issue of fm.layerIssues || []) if (issue.action === "omitted") {
       sink.add("Off-stack object", "dropped", ref(doc.name, doc.id + "/layers/" + issue.layer), "The board stack omits this copper layer.", issue.count);
     }
+    const uniqueExtra = [...new Set(extraWarnings)].filter(w => !baseWarnings.has(w));
+    notes(sink, uniqueExtra);
     sink.note("Film counts refer to native objects on each selected layer. Gerber and drill output carry manufacturing geometry and do not store editable design rules.");
     return {files, details:{document_id:doc.id, board:doc.name, variant:variantName(project), stem, packageName:F.baseName(stem) + "-Fabrication.zip",
-      files:descriptors, warnings:F.warnings(fm), layers:layerInfo, options:{...settled, date:date.toISOString()}}};
+      files:descriptors, warnings:[...baseWarnings, ...uniqueExtra], layers:layerInfo, options:{...settled, date:date.toISOString()}}};
   }
   function ipc(model, opt, sink, prepared) {
     const date = dateOf(opt.date);
@@ -202,6 +209,18 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       assumed ? "The writer used the design extents." : undefined);
     notes(sink, [...result.warnings, ...check.warnings, ...check.notes]);
     return {files:[{name:result.name, text:result.content}], details:{stats:result.stats, warnings:result.warnings, revision:result.revision, check}};
+  }
+  function ipc356(model, opt, sink, prepared) {
+    const date = dateOf(opt.date);
+    const {F, fm, doc, project, out} = prepare(model, {...opt, date}, sink, prepared);
+    const o = {...opt, date, model:fm, plottedFeature:(f, kept, layer) => out.plot(f, kept, layer)};
+    const result = G.WaffleIPC356.build(project, doc, o), check = G.WaffleIPC356.check(result.content);
+    if (!check.ok) throw Error("The IPC-D-356A format check failed. " + check.errors.slice(0, 3).join(" "));
+    out.flush();
+    const baseWarnings = new Set(F.warnings(fm));
+    const uniqueNotes = [...new Set([...result.warnings, ...check.warnings])].filter(w => !baseWarnings.has(w));
+    notes(sink, uniqueNotes);
+    return {files:[{name:result.name, text:result.content}], details:{stats:result.stats, warnings:[...new Set([...result.warnings, ...check.warnings])], format:result.format, units:result.units, check}};
   }
   function odb(model, opt, sink, prepared) {
     const board = opt.panelId == null ? boardModel(model,opt,prepared) : null;
@@ -410,6 +429,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
   const app = {};
   for (const id of ["gerber","excellon","fabrication"]) app[id] = {export:(m,o,f,p) => fabrication(id,m,o,f,p)};
   app.ipc2581 = {export:ipc};
+  app.ipc356 = {export:ipc356};
   app.odb = {export:odb};
   app.dxf = {import:dxfImport, export:dxfExport};
   app.step = {import:stepImport, export:(m,o,f) => stepExport("step",m,o,f)};
