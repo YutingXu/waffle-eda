@@ -13,6 +13,7 @@
 //   e  an element of an array changed in place          {node, ref, before, after}
 //   s  elements removed / inserted (identity diff)      {node, removed, inserted: [[index, ref, val]]}
 //   k  a container key set, changed or deleted          {node, key, before, after, kb, ka}
+//      (before === after: the keys put in another order, kb before and ka after)
 //   r  the project object itself was replaced (Open)    {before, after}
 // sync() runs when the editor is idle after a change (touch()), and synchronously only when a
 // new step starts while a change is still unrecorded; it costs no more than one stringify of
@@ -647,9 +648,11 @@ globalThis.WaffleUndoStore = (() => {
     const o = n.ref;
     if (only && !only.rest && n.doc === n && !only.docs.has(o)) return;   // a document the edit does not name
     let seen = 0, added = 0;
+    const order = [];
     for (const k of Object.keys(o)) {
       const x = o[k];
       if (skip(x)) continue;
+      order.push(k);
       const kid = n.kids.get(k), s = shape(x, n.depth, k);
       if (kid !== undefined) seen++;
       if (s && typeof kid === "object" && kid.t === s) {
@@ -676,6 +679,21 @@ globalThis.WaffleUndoStore = (() => {
       const live = new Set(Object.keys(o).filter(k => !skip(o[k])));
       for (const k of [...n.kids.keys()]) if (!live.has(k)) { const was = n.kids.get(k); if (typeof was === "object") gone(n, k, was, out); setKid(n, k, undefined, out, was); }
     }
+    keyOrder(n, order, out);
+  }
+  // The container's keys in another order with none coming or going (an edit that took keys out and put
+  // them back): recorded as a key record that changes no value (before and after the same) with both
+  // orders, so undo and redo put the keys back in order. It costs the container's keys, which the visit
+  // reads anyway, and not what the container holds.
+  function keyOrder(n, order, out) {
+    if (order.length !== n.kids.size) return;
+    let i = 0, at = -1;
+    for (const k of n.kids.keys()) { if (k !== order[i]) { at = i; break; } i++; }
+    if (at < 0) return;
+    const kb = [...n.kids.keys()], key = order[at], val = n.kids.get(key), kids = new Map();
+    for (const k of order) kids.set(k, n.kids.get(k));
+    n.kids = kids; unkey(n);
+    out.push({t: "k", node: n, key, before: val, after: val, kb, ka: order});
   }
   // A container (or list) that leaves its place: undo puts the same object back, so what the edit did
   // to it before letting it go is recorded first (in the scope the edit declared; all of it when the
@@ -1018,7 +1036,7 @@ globalThis.WaffleUndoStore = (() => {
       const stretch = wireEdits.get(r);
       if (stretch) w += stretchSize(stretch[0]) + stretchSize(stretch[1]);
     }
-    else if (r.t === "k") w += size(r.before) + size(r.after);
+    else if (r.t === "k") w += r.before === r.after ? 16 * (r.kb.length + r.ka.length) : size(r.before) + size(r.after);
     else if (r.t === "s") {
       // A refill splices the new version of an island in for the old: its fields count here, its copper
       // with every other record's (copperHeld).
@@ -1580,7 +1598,9 @@ globalThis.WaffleUndoStore = (() => {
     }
     if (r.t === "k") {
       const n = r.node, o = n.ref, to = dir > 0 ? r.after : r.before;
-      if (to === undefined) { delete o[r.key]; n.kids.delete(r.key); }
+      // A record of the key order alone (keyOrder) leaves the value as it is.
+      if (r.before === r.after) { /* the order below */ }
+      else if (to === undefined) { delete o[r.key]; n.kids.delete(r.key); }
       else if (typeof to === "string") { o[r.key] = JSON.parse(to); n.kids.set(r.key, to); }
       else { o[r.key] = to.ref; n.kids.set(r.key, to); }
       unkey(n);
@@ -1613,7 +1633,8 @@ globalThis.WaffleUndoStore = (() => {
   function putBack(recs, dir) {
     let nodes = null;
     for (const r of recs) {
-      if (r.t === "k") { const to = dir > 0 ? r.after : r.before; if (to?.t) (nodes ??= new Set()).add(to); }
+      // (A record of the key order alone puts nothing back.)
+      if (r.t === "k") { const to = dir > 0 ? r.after : r.before; if (to?.t && r.before !== r.after) (nodes ??= new Set()).add(to); }
       else if (r.t === "s" && r.node.t === "l") { for (const op of dir > 0 ? r.inserted : r.removed) if (op[2]?.t) (nodes ??= new Set()).add(op[2]); }
       else if (r.t === "r") (nodes ??= new Set()).add(dir > 0 ? r.after : r.before);
     }

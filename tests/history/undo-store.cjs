@@ -166,6 +166,55 @@ globalThis.ATRIUM_UNDO_VERIFY = "throw";
   assert.ok(U.stats().restored > 40, "every restore was compared: " + U.stats().restored);
   assert.equal(U.stats().missed, 0);
 }
+// ---- key order: keys taken out and put back in another order --------------------------------------
+// An edit that deletes a container's keys and adds them again (a design replaced by a stored one keeps
+// its project object) changes their order with no key coming or going. Undo and redo put the order back
+// with the values, whether the edit is compared in full or declared, and the record costs the keys and
+// not what they hold. Verification on: after each restore the project is what the shadow holds.
+globalThis.ATRIUM_UNDO_VERIFY = "throw";
+for (const declared of [false, true]) {
+  let seed = declared ? 5 : 3;
+  const rnd = k => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % k; };
+  const e = editor(board(declared ? 3000 : 40)), p = e.project, d = B(p), states = [json(p)];
+  U.mark(p);
+  const reorder = (o, change) => {
+    const keys = Object.keys(o).filter(k => o[k] !== undefined && typeof o[k] !== "function"), vals = {};
+    for (const k of keys) { vals[k] = o[k]; delete o[k]; }
+    for (let i = keys.length - 1; i > 0; i--) { const j = rnd(i + 1); [keys[i], keys[j]] = [keys[j], keys[i]]; }
+    for (const k of keys) o[k] = vals[k];
+    if (change) change(o);
+  };
+  for (let s = 0; s < 30; s++) {
+    const c = rnd(4), before = U.stats(), shadow = U.stats().bytes;
+    const edit = (fn, hint) => { const m = U.mark(p, {current: "b1"}); fn(); U.checkpoint(e.history, e.future, m); if (declared) U.record(p, hint); else { U.touch(p); U.sync(); } };
+    if (c === 0) edit(() => reorder(p), [{fields: ["name"]}]);
+    else if (c === 1) edit(() => reorder(p, o => { o.name = "Rev " + s; }), [{fields: ["name"]}]);
+    else if (c === 2) edit(() => reorder(d, o => { o.grid = .1 * (1 + rnd(5)); }), [{doc: d, items: [], fields: ["grid"]}]);
+    else edit(() => reorder(d.pcbDrawing), [{doc: d, items: [], fields: ["pcbDrawing"]}]);
+    assert.ok(U.stats().bytes - shadow < 4096, "step " + s + ": a key order costs its keys: " + (U.stats().bytes - shadow));
+    if (declared) assert.equal(U.stats().full, before.full, "step " + s + ": declared");
+    states.length = e.history.length + 1; states[e.history.length] = json(p);
+  }
+  const n = e.history.length;
+  while (e.go(-1)) assert.equal(json(p), states[e.history.length], "undo to step " + e.history.length + " restores the key order");
+  while (e.go(1)) assert.equal(json(p), states[e.history.length], "redo to step " + e.history.length);
+  for (let j = 0; j < 10; j++) { const to = rnd(n + 1); if (to - e.history.length) e.go(to - e.history.length); assert.equal(json(p), states[to], "jump to step " + to); }
+  assert.equal(U.stats().missed, 0);
+  assert.equal(U.stats().mismatch, 0);
+  // Undoing a key order serialises nothing (the containers it reorders are not compared again).
+  if (declared) {
+    globalThis.ATRIUM_UNDO_VERIFY = undefined;
+    const m = U.mark(p, {current: "b1"});
+    reorder(p); U.checkpoint(e.history, e.future, m); U.record(p, [{fields: ["name"]}]);
+    const stringify = JSON.stringify, parse = JSON.parse;
+    let calls = 0;
+    JSON.stringify = (...a) => { calls++; return stringify(...a); }; JSON.parse = (...a) => { calls++; return parse(...a); };
+    try { U.jump(e.history, e.future, U.mark(p, {current: "b1"}), -1); } finally { JSON.stringify = stringify; JSON.parse = parse; }
+    assert.ok(calls < 8, "undo of a key order: " + calls + " values read");
+    globalThis.ATRIUM_UNDO_VERIFY = "throw";
+  }
+}
+globalThis.ATRIUM_UNDO_VERIFY = undefined;
 // ---- identity: undo patches in place ---------------------------------------------------------------
 {
   const e = editor(board());

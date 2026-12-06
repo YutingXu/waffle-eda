@@ -11,26 +11,6 @@ const step = (page, label, ...rest) => { if (process.env.DECLARED_EDITS_TRACE) c
 const act = (page, name) => page.evaluate(name => WaffleNavHost.act(name), name);
 const show = (page, id) => page.evaluate(id => { const h = WaffleNavHost; h.selectDocument(id); h.setTool("select"); h.select([]); h.view().fit(h.doc(), h.defs()); h.redraw(); h.flushChrome?.(); }, id);
 
-// step() for an edit that takes the project's own keys out and puts them back (a design replaced by a
-// stored one): undo and redo restore every value, and may leave the project's keys in another order.
-const content = json => { const p = JSON.parse(json); return JSON.stringify(Object.fromEntries(Object.keys(p).sort().map(k => [k, p[k]]))); };
-async function replaced(page, label, run) {
-  await idle(page);
-  const before = await state(page);
-  await run(page);
-  const after = await state(page);
-  assert.notEqual(content(after.json), content(before.json), label + ": changed the project");
-  assert.equal(after.missed, before.missed, label + ": declared everything it changed");
-  assert.ok(after.scoped > before.scoped, label + ": was recorded from its declaration");
-  assert.equal(after.full, before.full, label + ": did not compare the whole project");
-  assert.equal(after.steps - before.steps, 1, label + ": one undo step");
-  await page.evaluate(() => WaffleNavHost.act("undo")); await idle(page);
-  assert.equal(content((await state(page)).json), content(before.json), label + ": undo restores the project");
-  await page.evaluate(() => WaffleNavHost.act("redo")); await idle(page);
-  assert.equal(content((await state(page)).json), content(after.json), label + ": redo restores the edit");
-  assert.deepEqual(page.declaredErrors, [], label + ": no page error");
-}
-
 async function jobSets(page) {
   await show(page, "board");
   await act(page, "output-jobs");
@@ -94,10 +74,12 @@ async function revisions(page) {
   });
   if (await dialog.getByRole("button", {name: "← Back"}).count()) await dialog.getByRole("button", {name: "← Back"}).click();
   await step(page, "mark a revision obsolete", () => dialog.getByRole("button", {name: /^Mark Rev A obsolete/}).click());
-  await replaced(page, "start the next revision from a released one", async () => {
+  // The design replaced by a stored one (the library as a whole with it): the project's keys are taken out
+  // and put back, and undo and redo put them back in their order too.
+  await step(page, "start the next revision from a released one", async () => {
     await dialog.getByRole("button", {name: "Start the next revision from Rev A"}).click();
     await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "B");
-  });
+  }, {library: true});
   await page.keyboard.press("Escape");
 }
 
