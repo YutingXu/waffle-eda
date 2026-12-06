@@ -25,7 +25,7 @@ function run(size, steps, seed, label, options) {
   for (let k = 0; k < 40; k++) sheet.items.push({id: "s" + k, kind: "label", text: "A" + k, x: k, y: 0});
   p.documents.push(sheet);
   U.reset(); U.touch(p); U.sync(p);
-  const A = SC.create(), B = SC.create(), history = [], future = [];
+  const A = SC.create(options?.chunks), B = SC.create(options?.chunks), history = [], future = [];
   let uid = 0, drafts = 0, patched = 0, written = 0, prevA = null, prevB = null, keysA = 0, keysB = 0, items = true, itemDrafts = 0;
   const list = () => r() < .2 ? sheet.items : d.items, docOf = items => items === d.items ? d : sheet;
   const fresh = items => { const v = items === d.items ? {id: "n" + (++uid), kind: "via", x: r() * 9, y: r() * 9, diameter: .6, drill: .3, layer: "Multi"} : {id: "n" + (++uid), kind: "label", text: "é𝄞" + uid, x: uid, y: 1}; return v; };
@@ -98,5 +98,8 @@ function run(size, steps, seed, label, options) {
 run(3, quick ? 200 : 600, 3, "small board");
 run(5, quick ? 200 : 500, 11, "small board, drafts not written", {unwritten: true});
 run(70, quick ? 60 : 200, 9, "board of thousands");
+// Small chunks that a hash seldom ends: most end at their size, and a chunk cut again often ends
+// elsewhere than it did, so the cut goes on into the chunks after it.
+run(30, quick ? 120 : 400, 13, "board of hundreds, chunks of 3000 bytes", {chunks: {chunkMask: 0x3ff, chunkBytes: 3000}});
 run(120, quick ? 30 : 100, 5, "board of tens of thousands", {unwritten: true});
 console.log("PASS recovery drafts: every draft made from the previous one writes what a draft made whole writes");

@@ -73,6 +73,9 @@ globalThis.WaffleSaveCache = (() => {
 
   function create(env = {}) {
     const G = globalThis;
+    // The chunks' boundaries: after a node whose hash has these bits clear, or at this many bytes
+    // (env.chunkMask, env.chunkBytes: other sizes, for tests).
+    const MASK = env.chunkMask ?? 63, MAX_BYTES = env.chunkBytes ?? 262144;
     let ids = new WeakMap(), byText = new Map(), held = 0;
     // Journal-certified documents (WaffleUndoStore.documentVersions): the item versions of each
     // document when a whole pass last read it. While the undo journal reports the same versions,
@@ -360,7 +363,7 @@ globalThis.WaffleSaveCache = (() => {
     // Content-defined chunks of a state for recovery storage: boundaries after nodes whose hash
     // has its low bits clear, so an insertion moves one boundary at most. Each chunk is
     // {segs: [first, end), key}; a chunk whose segments are the same as in `prev` keeps its key.
-    function chunks(st, prev, {mask = 63, maxBytes = 262144} = {}) {
+    function chunks(st, prev, {mask = MASK, maxBytes = MAX_BYTES} = {}) {
       const out = [], before = new Map(), probe = (x, c) => (c.first + 1 < c.end && x.ents[c.first + 1]) || x.ents[c.first] || x.segs[c.first];
       // Equal nodes share one entry, so several chunks can start alike (a board's net classes, a
       // library's pads): each is kept, and a new chunk takes the key of the one with its very segments.
@@ -415,7 +418,7 @@ globalThis.WaffleSaveCache = (() => {
     // Cuts segments [from, n) into chunks as chunks() does: close(first, end, size) for each chunk.
     // At the end of the state (last) the rest is a chunk; else it is left open. Returns where the
     // open rest starts (n when the last chunk closed at n).
-    function cutRange(segs, ents, bytes, from, n, close, last, {mask = 63, maxBytes = 262144} = {}) {
+    function cutRange(segs, ents, bytes, from, n, close, last, {mask = MASK, maxBytes = MAX_BYTES} = {}) {
       let first = from, size = 0;
       const end = e => { close(first, e, size); first = e; size = 0; };
       for (let i = from; i < n; i++) {

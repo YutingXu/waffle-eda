@@ -53,6 +53,8 @@ function run(size, steps, seed, label) {
     ["a pad grows", () => { const p = pick(kinds("pad")); p.w = .6 + r(); return [p]; }],
     ["a group moves", () => { const first = Math.floor(r() * (d.items.length - 12)), list = d.items.slice(first, first + 12); for (const i of list) { if (i.kind === "track") shift(i, .07, 0); else i.x += .07; } return list; }],
     ["a group too large to keep moves", () => { if (r() < .8 || d.items.length < 400) return undefined; const list = d.items.slice(0, 300); for (const i of list) { if (i.kind === "track") shift(i, .01, 0); else i.x += .01; } return list; }],
+    // (a field of the board with an object: the pass is a whole one, and the object's record is not trusted)
+    ["a field of the board and an object", () => { if (r() < .6) return undefined; d.note = "n" + (++uid); const v = pick(kinds("via")); v.x += (r() - .5) * .2; return null; }],
     ["the order of the list", () => { if (r() < .7) return undefined; const k = Math.floor(r() * (d.items.length - 1)); [d.items[k], d.items[k + 1]] = [d.items[k + 1], d.items[k]]; return null; }],
     ["a library pad", () => { if (r() < .8) return undefined; const def = pick(library); def.footprint.pads[0].w = .7 + r() * .6; return null; }],
     // (the journal names a definition changed in place: only its parts are read again, none when the change is not of copper)
@@ -108,6 +110,14 @@ function firstPass(size, seed) {
   const NETS = 9, netAt = y => "N" + (Math.floor(y / 1.72 / 2) % NETS);
   for (const i of d.items) { const net = netAt(i.y ?? i.points[0][1]); if (i.kind === "part") i.pinNets = {"1": net, "2": net}; else i.net = net; }
   const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id)));
+  // Parts of forty pads in a touching row, apart from the board's copper: a pass cut short in the
+  // contacts of their features stops inside a record, and a contact lost splits a part's island.
+  const big = A.clone(library[0]), pad = big.footprint.pads[0], step = Math.min(pad.w || 1, pad.h || 1) * .6;
+  big.id = "forty"; big.footprint.pads = Array.from({length: 40}, (_, k) => ({...A.clone(pad), number: String(k + 1), x: k * step, y: 0}));
+  library.push(big);
+  const all = Object.fromEntries(big.footprint.pads.map(p => [p.number, "N1"]));
+  // (first in the list, enough of them that the pass's slices of contacts end inside them)
+  for (let k = 0; k < 60; k++) d.items.unshift({id: "forty" + k, kind: "part", def: "forty", ref: "U" + (900 + k), x: 0, y: -30 - 4 * k, angle: 0, pinNets: {...all}});
   const defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library};
   U.reset(); U.mark(project);
   const count = (doc, cache) => { const w = L.stages(doc, defs, U, cache); let n = 0, s = w.next(); while (!s.done) { n++; s = w.next(); } return [n, s.value]; };
