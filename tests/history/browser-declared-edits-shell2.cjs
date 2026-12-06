@@ -159,6 +159,10 @@ async function historyRestore(page) {
   await step(page, "restore: a library entry with an object", () => restore(page, `
     p.library.find(d => d.id === "std-c").value = "10 nF";
     doc("sheet").items.find(i => i.id === "R3").value = "22k";`));
+  // An earlier order: declared as a reorder of the objects it moves, not compared as a whole project.
+  const swap = (list, a, b) => `{ const l = ${list}, i = l.findIndex(x => x.id === "${a}"), j = l.findIndex(x => x.id === "${b}"); [l[i], l[j]] = [l[j], l[i]]; }`;
+  await step(page, "restore: objects put back in another order", () => restore(page, swap(`doc("board").items`, "br", "br2")));
+  await step(page, "restore: definitions put back in another order", () => restore(page, swap("p.library", "std-r", "std-c")));
 }
 
 // The display units stay as they are across undo and redo: the editor puts them back after the restore

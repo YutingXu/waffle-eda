@@ -47,6 +47,8 @@
 //                       does not say which)
 //   {library: true}     library entries changed
 //   {library: [def, …]} these definitions (objects, or ids) changed in place, were added or removed
+//   order: true         with {doc, items} or {library: [def, …]}: the list's order changed among the
+//                       objects named (each now holds a place one of the others held), as well
 // sync() then visits what the edit declared and nothing else, so recording it costs what it changed
 // and not what the project holds. On the way to the declared parts it still sees, at no cost per
 // object, a list that was replaced or changed length, a container that was replaced, a key that came
@@ -155,7 +157,7 @@ globalThis.WaffleUndoStore = (() => {
   const vs = {scoped: 0, full: 0, structure: 0, told: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0, library: 0, defs: 0, restored: 0, strays: 0};
   const strict = () => G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? G.WafflePref?.get?.("history.verifyHints", false);
   function addScope(hint) {
-    scope ??= {docs: new Map(), library: false, tableCells:new Map(), fields: new Map(), rest: false};
+    scope ??= {docs: new Map(), library: false, tableCells:new Map(), fields: new Map(), rest: false, orders: null, libraryOrder: false};
     let said = false;
     for (const h of Array.isArray(hint) ? hint : [hint]) {
       if (!h) continue;
@@ -163,6 +165,7 @@ globalThis.WaffleUndoStore = (() => {
       // changed in place, added or removed.
       if (Array.isArray(h.library)) {
         if (scope.library !== true) { if (!scope.library) scope.library = new Set(); for (const x of h.library) if (isObj(x) || typeof x === "string") scope.library.add(x); }
+        if (h.order) scope.libraryOrder = true;
         said = true;
       } else if (h.library) scope.library = said = true;
       if (h.fields) said = true;
@@ -175,6 +178,7 @@ globalThis.WaffleUndoStore = (() => {
       if (!h.doc) continue;
       let s = scope.docs.get(h.doc);
       if (!s) scope.docs.set(h.doc, s = new Set());
+      if (h.order) (scope.orders ??= new Set()).add(h.doc);
       let proofs=scope.tableCells.get(h.doc);
       if(!proofs)scope.tableCells.set(h.doc,proofs=new Map());
       for(const i of h.items||[])if(isObj(i)||typeof i==="string"){
@@ -738,6 +742,7 @@ globalThis.WaffleUndoStore = (() => {
   // named: the elements named (the library's definitions); by default the items the edit names in n's document.
   function scoped(n, out, named) {
     const s = named || only.docs.get(n.doc.ref) || NONE, v = n.ref, cells = n.doc ? only.tableCells.get(n.doc.ref) : null;
+    const ordered = named ? only.libraryOrder : !!only.orders?.has(n.doc.ref);
     let moved = n.moved || v.length !== n.refs.length;
     n.moved = false;
     if (only.rest) {
@@ -746,7 +751,7 @@ globalThis.WaffleUndoStore = (() => {
       if (moved) structure(n, out);
     } else {
       if (!moved) for (const h of s) { const i = place(n, h); if (i < 0 || v[i] !== n.refs[i]) { moved = true; break; } }
-      if (moved) { vs.structure++; structure(n, out, s); }
+      if (moved) { vs.structure++; structure(n, out, s, ordered); }
     }
     if (!s.size) return;
     const R = n.refs, V = n.vals, at = new Set();
@@ -843,9 +848,29 @@ globalThis.WaffleUndoStore = (() => {
     }
     return {removed, inserted};
   }
-  function structure(n, out, named) {
+  // A declared reorder: the named objects hold the places they held among them, in another order, and the
+  // list's length is the same. The places that changed are recorded as left and taken again (one record
+  // of the positions that changed). null when the list does not bear that out.
+  function declaredOrder(n, named) {
+    const R = n.refs, v = n.ref;
+    if (v.length !== R.length) return null;
+    const at = [], held = new Set();
+    for (const h of named) { const i = place(n, h); if (i >= 0 && !held.has(R[i])) { at.push(i); held.add(R[i]); } }
+    at.sort((a, b) => a - b);
+    const removed = [], inserted = [], seen = new Set();
+    for (const i of at) {
+      const e = v[i];
+      // An object the edit did not name took the place of one it named, or one came twice.
+      if (!held.has(e) || seen.has(e)) return null;
+      seen.add(e);
+      if (e !== R[i]) { removed.push([i, R[i], n.vals[i]]); inserted.push([i, e, null]); }
+    }
+    return {removed, inserted};
+  }
+  // ordered: the edit said the named objects were put in another order (order: true).
+  function structure(n, out, named, ordered) {
     const R = n.refs, v = n.ref, N = R.length, M = v.length;
-    const told = named && declaredStructure(n, named);
+    const told = named && (declaredStructure(n, named) || ordered && declaredOrder(n, named));
     if (told) { vs.told++; if (told.removed.length || told.inserted.length) splice(n, out, told.removed, told.inserted); return; }
     let p = 0, s = 0;
     while (p < N && p < M && v[p] === R[p]) p++;
@@ -893,6 +918,8 @@ globalThis.WaffleUndoStore = (() => {
   const visit = (n, out) => n.t === "o" ? visitO(n, out) : visitA(n, out);
   // Removes then inserts (removed by old index, inserted by new index, both ascending).
   function edit(arr, removed, inserted, pick) {
+    // Elements taken out and others put in the same places (a reorder): set in place, not spliced.
+    if (removed.length === inserted.length && removed.every((op, i) => op[0] === inserted[i][0])) { for (const op of inserted) arr[op[0]] = op[pick]; return; }
     if (removed.length + inserted.length <= SPLICE_MAX) {
       for (let r = removed.length - 1; r >= 0; r--) arr.splice(removed[r][0], 1);
       for (const op of inserted) arr.splice(op[0], 0, op[pick]);
@@ -1676,7 +1703,7 @@ globalThis.WaffleUndoStore = (() => {
         if (!Array.isArray(library)) visitA(list, out);
         else {
           const keep = only;
-          only = {docs: new Map(), library: new Set(library), tableCells: new Map(), fields: new Map(), rest: false};
+          only = {docs: new Map(), library: new Set(library), tableCells: new Map(), fields: new Map(), rest: false, orders: null, libraryOrder: false};
           try { visitA(list, out); } finally { only = keep; }
         }
       }

@@ -378,6 +378,53 @@ for (const size of [12, 3000]) test("parts by definition: the projections answer
   assert.equal(U.stats().missed, 0);
 });
 
+// A declared reorder ({doc, items, order: true}, {library: [...], order: true}): the named objects are put in
+// the places they held among them, in another order. Recorded from the declaration (no comparison of the
+// list, let alone the project), verified in full after each record, and undo, redo and jumps reproduce
+// every state's bytes; on lists of thousands and small ones. A reorder that moved an object it did not
+// name is caught.
+for (const size of [12, 3000]) test("a declared reorder is recorded from what it names (" + size + " objects)", () => {
+  seed = 501 + size;
+  const p = {name: "Order", library: Array.from({length: size}, (_, k) => ({id: "d" + k, name: "D" + k})),
+    documents: [{id: "b", kind: "pcb", name: "Board", items: Array.from({length: size}, (_, k) => ({id: "i" + k, kind: "via", x: k, y: 0}))}]};
+  const E = editor(p), d = p.documents[0], states = [json(p)];
+  // Permutes k places of the list: returns the objects that moved.
+  const shuffle = (list, k) => {
+    const at = new Set(); while (at.size < Math.min(k, list.length)) at.add(rnd(list.length));
+    const places = [...at].sort((a, b) => a - b), objs = places.map(i => list[i]);
+    for (let i = objs.length - 1; i > 0; i--) { const j = rnd(i + 1); [objs[i], objs[j]] = [objs[j], objs[i]]; }
+    const moved = [];
+    places.forEach((i, j) => { if (list[i] !== objs[j]) moved.push(objs[j]); list[i] = objs[j]; });
+    return moved;
+  };
+  for (let s = 0; s < 60; s++) {
+    const before = U.stats(), c = rnd(4);
+    if (c === 0) { const moved = []; E.edit(() => moved.push(...shuffle(d.items, 2 + rnd(6))), [{doc: d, items: moved, order: true}]); }
+    else if (c === 1) { const moved = []; E.edit(() => moved.push(...shuffle(p.library, 2 + rnd(6))), [{library: moved, order: true}]); }
+    else if (c === 2) { const it = d.items[rnd(d.items.length)], moved = [it]; E.edit(() => { moved.push(...shuffle(d.items, 3)); it.x += 1; }, [{doc: d, items: moved, order: true}]); }
+    else { const n = {id: "n" + s, kind: "via", x: -s, y: 1}, moved = [n]; E.edit(() => { moved.push(...shuffle(d.items, 3)); d.items.splice(rnd(d.items.length), 0, n); }, [{doc: d, items: moved, order: true}]); }
+    const after = U.stats();
+    assert.equal(after.full - before.full, 0, "step " + s + ": recorded from its declaration");
+    assert.equal(after.missed - before.missed, 0, "step " + s + ": nothing it did not name");
+    if (c < 3) assert.equal(after.told - before.told, after.structure - before.structure, "step " + s + ": the reorder is read from what it names");
+    states.length = E.history.length + 1; states[E.history.length] = json(p);
+  }
+  const n = E.history.length;
+  while (E.go(-1)) assert.equal(json(p), states[E.history.length], "undo to step " + E.history.length);
+  while (E.go(1)) assert.equal(json(p), states[E.history.length], "redo to step " + E.history.length);
+  for (let j = 0; j < 12; j++) { const to = rnd(n + 1); if (to - E.history.length) E.go(to - E.history.length); assert.equal(json(p), states[to], "jump to step " + to); }
+  // A reorder that also moved objects it did not name (two of them swapped elsewhere in the list).
+  const [a, b, c, e] = [d.items[1], d.items[3], d.items[5], d.items[7]];
+  assert.throws(() => E.edit(() => { d.items[1] = b; d.items[3] = a; d.items[5] = e; d.items[7] = c; }, [{doc: d, items: [a, b], order: true}]), /did not report/);
+  // One that put an object it did not name in a named one's place is compared as a list, and recorded.
+  const [f, g, k] = [d.items[2], d.items[4], d.items[6]], was = U.stats();
+  E.edit(() => { d.items[2] = g; d.items[4] = k; d.items[6] = f; }, [{doc: d, items: [f, g], order: true}]);
+  assert.equal(U.stats().missed, was.missed);
+  assert.deepEqual([d.items[2], d.items[4], d.items[6]], [g, k, f]);
+  E.go(-1); assert.deepEqual([d.items[2], d.items[4], d.items[6]], [f, g, k]);
+  assert.equal(U.stats().mismatch, 0);
+});
+
 test("the hash kept from edit to edit follows order and plain containers", () => {
   const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
   d.items.push({id: "a", kind: "via", x: 1, y: 1}, {id: "b", kind: "via", x: 2, y: 2}, {id: "c", kind: "via", x: 3, y: 3});
