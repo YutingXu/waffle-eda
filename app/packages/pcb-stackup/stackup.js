@@ -643,24 +643,29 @@ globalThis.WaffleStackup = (() => {
   }
   // Apply a successful plan inside the caller's undoable edit.
   // touched (optional): a list that receives what the call changed, as the undo journal's hints: the
-  // stack, the objects and poured copper whose layer was renamed and, when a footprint's was, the library.
+  // stack, the objects and poured copper whose layer was renamed and the definitions whose footprint was.
   function apply(doc, defs, result, touched) {
     guard(doc);
     if (!result?.ok) throw Error(result?.problems?.[0] || "The layer stack change is not valid.");
     const map = new Map([...result.map].filter(([a, b]) => a !== b));
-    let moved = 0, library = false;
+    let moved = 0;
+    const library = [];
     const items = [];
     const remap = o => {let hit = false; for (const f of FIELDS) if (map.has(o[f])) {o[f] = map.get(o[f]); moved++; hit = true;} return hit;};
     if (map.size) {
       for (const item of doc.items) if (remap(item)) items.push(item);
-      for (const def of footprints(doc, defs)) for (const o of [...(def.footprint.pads || []), ...(def.footprint.shapes || [])]) if (remap(o)) library = true;
+      for (const def of footprints(doc, defs)) {
+        let hit = false;
+        for (const o of [...(def.footprint.pads || []), ...(def.footprint.shapes || [])]) if (remap(o)) hit = true;
+        if (hit) library.push(def);
+      }
       for (const r of doc.pcbDrawing?.pours || []) remap(r);
     }
     const stack = JSON.parse(JSON.stringify(result.stackup));
     delete stack.derived;
     doc.stackup = stack;
     touch(doc);
-    if (touched) { touched.push({doc, items, fields:["stackup", "pcbDrawing"]}); if (library) touched.push({library:true}); }
+    if (touched) { touched.push({doc, items, fields:["stackup", "pcbDrawing"]}); if (library.length) touched.push({library}); }
     return moved;
   }
 

@@ -623,6 +623,7 @@ globalThis.WaffleLibrary = (() => {
     project.library.push(copy);
     return copy;
   }
+  // Removes the definition and its mirrored copies; returns the definitions removed.
   function remove(project, id) {
     const used = usage(project, id);
     const placed = used.filter(u => !u.variant), variants = used.filter(u => u.variant);
@@ -630,9 +631,10 @@ globalThis.WaffleLibrary = (() => {
     if (variants.length) throw Error("Variant " + [...new Set(variants.map(u => u.variant))].slice(0, 3).join(", ") + " fits this component as an alternate (" + [...new Set(variants.map(u => u.item.ref))].slice(0, 6).join(", ") + "). Change the variant first.");
     const i = project.library.findIndex(d => d.id === id);
     if (i < 0) throw Error("That component is not in the library.");
-    project.library.splice(i, 1);
-    for (let k = project.library.length - 1; k >= 0; k--) if (project.library[k].mirrorOf === id) project.library.splice(k, 1);
+    const removed = project.library.splice(i, 1);
+    for (let k = project.library.length - 1; k >= 0; k--) if (project.library[k].mirrorOf === id) removed.push(...project.library.splice(k, 1));
     globalThis.WaffleComponentFamilies?.forget(project, id);
+    return removed;
   }
   // Wire endpoints that sat on a moved pin follow it via Waffle.schematicAttachments (preserving
   // T-junctions, sheet entries, power ports, net labels, junctions and other parts' pins via stubs).
@@ -783,16 +785,21 @@ globalThis.WaffleLibrary = (() => {
       }
     }
     // Mirrored bottom-side copies regenerate from the edited footprint.
-    if (!o.schematicPreview && globalThis.WafflePCBEdit?.counterpart && project.library.some(x => x.mirrorOf === def.id)) { WafflePCBEdit.counterpart(project, def); o.touched?.push({library: true}); }
+    if (!o.schematicPreview && globalThis.WafflePCBEdit?.counterpart && project.library.some(x => x.mirrorOf === def.id)) {
+      const library = [];
+      WafflePCBEdit.counterpart(project, def, null, {library});
+      o.touched?.push({library});
+    }
     for (const id of sources) if (id !== def.id && !usage(project, id).length && o.removeSources) {
       const k = project.library.findIndex(x => x.id === id);
-      if (k >= 0) {project.library.splice(k, 1); globalThis.WaffleComponentFamilies?.forget(project, id); o.touched?.push({library: true}, {fields: ["componentFamilies"]});}
+      if (k >= 0) {const [gone] = project.library.splice(k, 1); globalThis.WaffleComponentFamilies?.forget(project, id); o.touched?.push({library: [gone]}, {fields: ["componentFamilies"]});}
     }
     return report;
   }
   // Store an edited def (new or replacing the one with the same id) and update its parts.
   // o.touched (optional): a list that receives what the call changed, as the undo journal's hints: the
-  // library, the 3D models stored once (project.blobs) and what updateParts reports.
+  // definition (the one it replaced as well), the 3D models stored once (project.blobs) and what
+  // updateParts reports.
   function replaceDef(project, def, o = {}) {
     globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
     const check = validateDef(def, {footprintWarnings: false});
@@ -801,7 +808,7 @@ globalThis.WaffleLibrary = (() => {
     const oldDef = k >= 0 ? project.library[k] : null;
     if (k >= 0) project.library[k] = def; else project.library.push(def);
     const hoisted = globalThis.WaffleLibraryStore?.hoist(project, def); // an embedded STEP model is stored once (project.blobs)
-    o.touched?.push({library: true});
+    o.touched?.push({library: oldDef ? [oldDef, def] : [def]});
     if (hoisted) o.touched?.push({fields: ["blobs"]});
     const report = oldDef ? updateParts(project, def, {oldDef, sources: o.sources, touched: o.touched}) : {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: []};
     return {...report, added: !oldDef, warnings: check.warnings};
@@ -1829,7 +1836,7 @@ globalThis.WaffleLibrary = (() => {
     if (r.issues.length) box.append(t); else box.append(ui.el("p", "No issues found.", "fe-note"));
     const foot = ui.el("div", null, "lib-actions");
     if (!lib && r.issues.some(x => x.code === "inline-3d" || x.code === "unused-3d") && S.hoistAll) foot.append(ui.button("Store 3D models once", () => {
-      let out; try { ctx.edit(() => { out = S.hoistAll(project); out.pruned = S.pruneBlobs(project); }, "Store 3D models once", [{library: true}, {fields: ["blobs"]}]); } catch (e) { ctx.info?.(e.message); return; }
+      let out; try { ctx.edit(() => { out = S.hoistAll(project); out.pruned = S.pruneBlobs(project); }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]); } catch (e) { ctx.info?.(e.message); return; }
       d.close(); ctx.info?.(out.models + " 3D model(s) now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
     }));
     foot.append(ui.button("Close", () => d.close(), null, "primary"));
@@ -1977,7 +1984,7 @@ globalThis.WaffleLibrary = (() => {
           ctx.edit(() => {
             saveToLibrary(lib, def, owner, portable);
             lib.modified = true; storeSources(all); saved = true;
-          }, undefined, [{library: true}]);   // the project's copy records the library entry it now follows
+          }, undefined, [{library: [def]}]);   // the project's copy records the library entry it now follows
           return saved ? lib : null;
         });
         if (!lib) return;

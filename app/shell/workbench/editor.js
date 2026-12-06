@@ -917,11 +917,11 @@
       globalThis.WaffleNumericFields?.capture(project);
       const docs=scope?targets.map(docById).filter(Boolean):[doc()];
       for(const d of docs){
-        const r=pcbEdit?.settle?.(d),n=globalThis.WaffleDynamicSymbol?.settle?.(project,d);
+        const r=pcbEdit?.settle?.(d),changedDefs=[];globalThis.WaffleDynamicSymbol?.settle?.(project,d,changedDefs);
         if(scope&&r?.teardrops?.length&&live?.guardObjects?.(r.teardrops))throw blocked;
         if(touched){
-          const s=settled(r,n);
-          if(settle!==null)settle=s&&{library:!!(s.library||settle?.library)};
+          const s=settled(r,changedDefs);
+          if(settle!==null)settle=s&&{library:settle?[...settle.library,...s.library]:s.library};
         }
       }
     };
@@ -931,22 +931,25 @@
     change({touched:hintOf(touched,d0,settle)});
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
   }
-  function settled(r,n){return pcbEdit&&!r?null:{library:!!(r?.mirrors?.length||n)};}
-  // What an edit declares, for the undo journal (undo-store.js). An empty list says only that no
-  // item's content changed; the journal then compares everything else.
+  // What the settling after an edit changed in the library (mirrored footprints, dynamic connectors' pins), or
+  // null when the board's settle failed.
+  function settled(r,defs){return pcbEdit&&!r?null:{library:[...(r?.library||[]),...defs]};}
+  // What an edit declares, for the undo journal (undo-store.js), with the definitions settling changed. An
+  // empty list says only that no item's content changed; the journal then compares everything else.
   function hintOf(t,d,s){
     if(typeof t==="function")t=t();
     if(!t||!s)return;
-    const scopes=Array.isArray(t)&&t.some(h=>h&&!h.kind&&(h.doc?.items||h.library===true||h.fields));
-    if(scopes)return s.library?[...t,{library:true}]:t;
-    return {doc:d,items:t,library:s.library};
+    const library=s.library.length?s.library:false;
+    const scopes=Array.isArray(t)&&t.some(h=>h&&!h.kind&&(h.doc?.items||h.library===true||Array.isArray(h.library)||h.fields));
+    if(scopes)return library?[...t,{library}]:t;
+    return {doc:d,items:t,library};
   }
   // A part transform reports its attached wires as well as the part; following designators may move neighbours.
   function editTransform(item,props,follow=false,ghost=false){
     const d=doc();let moved=[],library=false;
     edit(()=>{moved=A.transformPart(d,item,defs.get(item.def),props,undefined,{defs,query:b=>view.query(d,defs,b),avoidPinShorts:true});
       if(follow)moved.push(...followDesignators([item.id]));
-      if(ghost)library=!!pcbEdit?.commitGhost(item);
+      if(ghost)library=pcbEdit?.commitGhost(item)||false;
     },undefined,()=>[{doc:d,items:moved,library}]);
   }
   // git-blame: under Properties, who last changed the selected object (blame.js, lazy; desktop with a Git project only).
@@ -1482,7 +1485,7 @@
     if(libraryTarget==="schematic")prepareSchPlacement()?.catch(()=>{});
     $("new-library-component").onclick=()=>newComponent()||(globalThis.WaffleLibraryEditor||!globalThis.WaffleLazy?Promise.resolve(globalThis.WaffleLibraryEditor):WaffleLazy.need("WaffleLibraryEditor")).then(E=>E.open({
       library:project.library,target:libraryTarget,commit:(def,place)=>{
-        edit(()=>project.library.push(def),undefined,[{library:true}]);query.value=def.name;renderLibrary();info(def.name+" added to the project library");
+        edit(()=>project.library.push(def),undefined,[{library:[def]}]);query.value=def.name;renderLibrary();info(def.name+" added to the project library");
         return ()=>{
           if(place){dialog.close();if(swapFootprint)placeLinked(def);else beginPlace(def);}
           else query.focus();
@@ -1761,7 +1764,7 @@
     if(tool==="paste"&&paste){
       const placed=paste;
       let ids;
-      if(!edit(()=>{ids=placed.commit(p);resetTools();assignSelection(ids);},undefined,()=>globalThis.WafflePastePlan?.touched(doc(),ids)))return;
+      if(!edit(()=>{ids=placed.commit(p);resetTools();assignSelection(ids);},undefined,()=>globalThis.WafflePastePlan?.touched(doc(),ids,placed)))return;
       const again=placed.again?.(),count=placed.items.filter(i=>!A.isImplicitWire?.(i)).length||placed.items.length;
       if(again){paste=again;pointer=p;tool="paste";syncTools();draw();info("Stamped "+count+(count===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
       info(count+" placed");return;
@@ -1773,7 +1776,7 @@
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
     if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}checkpoint(undefined,undefined,undefined,!!opts?.amend);const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=!pcb()&&!focusedPart&&globalThis.WaffleSchPlace;if(repeat)WaffleSchPlace.decorate(part,pending,project,doc());else if(!pcb()&&!focusedPart&&(A.unitCount(pending)||1)>1)part.unit=1;
       if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
-      doc().items.push(part);pcbEdit?.commitGhost(part);const placed={doc:doc(),items:[part],library:true};if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=WaffleSchPlace.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
+      doc().items.push(part);const placed={doc:doc(),items:[part],library:pcbEdit?.commitGhost(part)||false};if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=WaffleSchPlace.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
     else if(useRouter())routerClick(p);
     else if(tool==="route"){const n=netAt(p);if(chain.length){if(pcb()&&n.net&&routeNet&&routeNet!==n.net){info("This terminal belongs to "+n.net+".");return;}if(!routeNet&&pcb())routeNet=n.net;
@@ -2588,7 +2591,7 @@
   function dragHint(routed,follow,r,d=drag){
     if(pcbEdit&&!r||!d?.resize&&!d?.segment&&!d?.translation)return;
     const items=d.resize?d.resize.affected||[d.item]:d.segment?[d.item,...(d.segment.followers||[]).map(f=>f.wire)]:[...d.translation.affected];
-    return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow],library:!!(d.flipLibrary||r?.mirrors?.length)};
+    return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow],library:[...(d.flipLibrary||[]),...(r?.library||[])]};
   }
   // The objects a plan changes or removes, by id (a hint takes ids); what it adds is found at the end of the list.
   function planItems(plan){return [...new Set([...(plan?.modify||[]).map(m=>m.id),...(plan?.remove||[])])];}
@@ -3254,8 +3257,9 @@
     derive(fn,{source,touched,persistDerived}={}){const was=dirty;fn();change({source,touched,persistDerived});if(!was)dirtyState(false);},
     // The declaration of an edit that rewrites the project as a whole (an import merged in, a revision
     // or a draft restored): every document with all its objects and fields, the library and the
-    // project's fields. Pass the function itself, so that it names the documents the edit leaves.
-    touchedAll:()=>[...project.documents.map(d=>({doc:d,items:d.items,fields:true})),{library:true},{fields:true}],
+    // project's fields. Pass the function itself, so that it names the documents the edit leaves. library: the
+    // library as a whole (true, the default), the definitions the edit changed (a list), or none (false).
+    touchedAll:(library=true)=>[...project.documents.map(d=>({doc:d,items:d.items,fields:true})),{library},{fields:true}],
     stageEdit:editPipeline?.stage,holdEditFrom:editPipeline?.holdFrom,
     on(t,f){if(!navListeners.has(t))navListeners.set(t,new Set());navListeners.get(t).add(f);return ()=>navListeners.get(t).delete(f);},
     routeSelectedNet(net){

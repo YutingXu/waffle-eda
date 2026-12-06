@@ -604,7 +604,7 @@ globalThis.WaffleDRCFixes = (() => {
   // Applies a fix to the live document (and library); call inside one editor edit.
   // What a fix changes, for the edit that applies it (the undo journal's hint): the object it names, by id
   // (a clipped line keeps its id and gains pieces after it), or the footprint it edits in the library.
-  const touchedBy = (doc, fix) => [{doc, items: fix.items || [], ...(fix.lib ? {library: true} : {})}];
+  const touchedBy = (doc, fix) => [{doc, items: fix.items || [], ...(fix.lib ? {library: [fix.lib]} : {})}];
   function apply(doc, project, fix) {
     const lib = new Map();
     if (fix.lib) { const def = project.library.find(x => x.id === fix.lib); if (def) lib.set(fix.lib, def); }

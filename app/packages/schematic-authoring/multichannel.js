@@ -545,12 +545,13 @@ globalThis.WaffleMultichannel = (() => {
   }
   // touched (optional): a list that receives what the call changed, as the undo journal's hints: the
   // objects it moved, removed and added, the board's fields (rooms, poured regions, label rows) and the
-  // library, where a flip makes or refreshes mirrored definitions.
+  // library definitions a flip made or refreshed (mirrored footprints).
   function applyReplicate(project, plan, defs = new Map(project.library.map(d => [d.id, d])), touched) {
     const board = project.documents.find(d => d.id === plan.board), byId = new Map(board.items.map(i => [i.id, i]));
     // Every side change is a flip (replicatePlan): it makes or refreshes mirrored definitions in this edit and mirrors
     // the part's text and label rows. pre runs where the part stands; side runs at its new place.
-    const flip = steps => steps.length && PE().applyFlip(board, project, {parts:steps}, defs);
+    const library = [];
+    const flip = steps => { if (!steps.length) return; const p = {parts:steps}; PE().applyFlip(board, project, p, defs); library.push(...p.library || []); };
     const moves = plan.moves.map(m => [m, byId.get(m.id)]).filter(([, i]) => i);
     flip(moves.filter(([m]) => m.pre).map(([m, i]) => ({id:i.id, to:{side:m.pre, angle:(-(i.angle || 0) % 360 + 360) % 360, x:i.x, y:i.y}})));
     const items = moves.map(([, i]) => i);
@@ -567,7 +568,7 @@ globalThis.WaffleMultichannel = (() => {
     for (const s of plan.shapes) {const r = rooms.get(s.id); if (r) r.points = s.points.map(p => [...p]);}
     const polys = plan.add.filter(i => i.kind === "polygon").map(i => i.id);
     if (polys.length) R().repour(board, defs, polys);
-    touched?.push({doc:board, items, fields:true}, {library:true});
+    touched?.push({doc:board, items, fields:true}, {library});
     return plan.moves.length + plan.add.length + plan.remove.length;
   }
   function replicateSummary(plan) {

@@ -467,7 +467,7 @@ globalThis.WaffleSupportPlace = (() => {
   function apply(project, board, proposal, o = {}) {
     const only = o.ids ? new Set(o.ids) : null, byId = new Map(board.items.map(i => [i.id, i])), E = globalThis.WafflePCBEdit;
     let n = 0, vias = 0, flipped = 0;
-    const touched = [];
+    const touched = [], library = [];
     for (const m of proposal.moves) {
       if (only && !only.has(m.id)) continue;
       const it = byId.get(m.id);
@@ -475,14 +475,17 @@ globalThis.WaffleSupportPlace = (() => {
       const side = it.layer === "Bottom" ? "Bottom" : "Top";
       if (m.to.layer !== side) {
         if (!E?.applyFlip) continue;
-        E.applyFlip(board, project, {parts: [{id: it.id, def: it.def, to: {side: m.to.layer, angle: m.to.angle, x: m.to.x, y: m.to.y}}]});
+        const plan = {parts: [{id: it.id, def: it.def, to: {side: m.to.layer, angle: m.to.angle, x: m.to.x, y: m.to.y}}]};
+        E.applyFlip(board, project, plan);
+        library.push(...plan.library || []);
         flipped++;
       } else { it.x = m.to.x; it.y = m.to.y; it.angle = m.to.angle; }
       n++; touched.push(it);
       if (o.vias && m.via) { const via = {id: A().id(), kind: "via", x: m.via.at[0], y: m.via.at[1], diameter: m.via.diameter, drill: m.via.drill, layer: "Multi", net: m.via.net}; board.items.push(via); touched.push(via); vias++; }
     }
-    // touched: the parts moved and the vias added; flipped: how many changed side (a flip may add a mirrored footprint to the library).
-    return {moved: n, vias, touched, flipped};
+    // touched: the parts moved and the vias added; flipped: how many changed side; library: the mirrored
+    // definitions those flips made or regenerated.
+    return {moved: n, vias, touched, flipped, library};
   }
   // Store a manual association (or "none", or null to go back to automatic).
   // What a stored association or preference changes, for the undo journal: the board's sync record.
@@ -650,7 +653,7 @@ globalThis.WaffleSupportPlace = (() => {
     ok.onclick = () => {
       const s = session; if (!s) return;
       let r = null;
-      try { H.edit(() => { r = apply(H.project(), s.board, s.proposal, {ids: [...s.on], vias: s.vias}); }, undefined, () => [{doc: s.board, items: r?.touched || [], library: !!r?.flipped}]); } catch (e) { H.info(e.message); return; }
+      try { H.edit(() => { r = apply(H.project(), s.board, s.proposal, {ids: [...s.on], vias: s.vias}); }, undefined, () => [{doc: s.board, items: r?.touched || [], library: r?.library || []}]); } catch (e) { H.info(e.message); return; }
       closeCard();
       H.info(r.moved + " part" + (r.moved === 1 ? "" : "s") + " placed next to their pins" + (r.vias ? ", " + r.vias + " ground via" + (r.vias === 1 ? "" : "s") + " added" : "") + ". Undo reverts all of them.");
     };

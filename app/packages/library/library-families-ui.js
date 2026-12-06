@@ -134,11 +134,15 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
         const asset = assetPicker.selected();
         if (!valid || !asset) return;
         if (projectOf(ctx) !== owner) throw Error("Open the component in the current project.");
-        let exact;
+        let exact, replaced = null;
         ctx.edit(() => {
-          exact = variant ? F.addPackage(owner, def.id, asset.id, {name: name.value.trim(), mpn: mpn.value.trim()})
-            : F.bindFootprint(owner, selectFootprint ? def.id : asset.id, selectFootprint ? asset.id : def.id);
-        }, action, [{fields: true}, {library: true}]);   // the families, a hoisted 3D model (project.blobs) and the library
+          if (variant) exact = F.addPackage(owner, def.id, asset.id, {name: name.value.trim(), mpn: mpn.value.trim()});
+          else {
+            const symbolId = selectFootprint ? def.id : asset.id;
+            replaced = owner.library.find(d => d.id === symbolId);
+            exact = F.bindFootprint(owner, symbolId, selectFootprint ? asset.id : def.id);
+          }
+        }, action, () => [{fields: true}, {library: [replaced, exact].filter(Boolean)}]);   // the families, a hoisted 3D model (project.blobs) and the definition added, or replaced (old and new)
         if (!exact) return;
         dlg.close(); done?.(exact.id);
       } catch (e) { status.textContent = e.message; }

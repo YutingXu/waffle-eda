@@ -67,7 +67,9 @@ globalThis.WafflePCBEdit = (() => {
    * The definition a part uses on the other side; created in `project.library` when new.
    * A stale mirror (its original changed) is regenerated in place under the same id, so
    * every part using it follows; o.refreshed collects those. o.inner: the board's inner
-   * copper layer count (used only by footprints with inner-layer copper).
+   * copper layer count (used only by footprints with inner-layer copper). o.library collects
+   * every definition the call changed, for the undo journal: one added, one restamped, and
+   * both the old and the new object of one regenerated.
    */
   function counterpart(project, def, created, o = {}) {
     const lib = project.library;
@@ -82,20 +84,21 @@ globalThis.WafflePCBEdit = (() => {
     if (Array.isArray(def.footprints)) fresh.footprints = def.footprints.map(fp => mirrorFootprint(fp, inner));
     if (m) {
       // A signature from an older build with the same content: just restamp it.
-      if (sameMirror(m, fresh)) { m.mirrorSig = sig; return m; }
-      lib[lib.indexOf(m)] = fresh; o.refreshed?.push(fresh);
-    } else { lib.push(fresh); created?.push(fresh); }
+      if (sameMirror(m, fresh)) { m.mirrorSig = sig; o.library?.push(m); return m; }
+      lib[lib.indexOf(m)] = fresh; o.refreshed?.push(fresh); o.library?.push(m, fresh);
+    } else { lib.push(fresh); created?.push(fresh); o.library?.push(fresh); }
     return fresh;
   }
   /**
    * Regenerate every mirrored definition whose original changed since it was made.
-   * Returns the regenerated definitions; parts using them keep the same def id.
+   * Returns the regenerated definitions; parts using them keep the same def id. o.library
+   * collects every definition changed (see counterpart).
    */
   function refreshMirrors(project, o = {}) {
     const lib = project?.library || [], refreshed = [];
     for (const m of lib.filter(d => d.mirrorOf)) {
       const orig = lib.find(d => d.id === m.mirrorOf && !d.mirrorOf);
-      if (orig) counterpart(project, orig, null, {inner: (usesInner(orig.footprint) || (Array.isArray(orig.footprints) && orig.footprints.some(usesInner))) ? o.inner ?? sigInner(m.mirrorSig) ?? 0 : 0, refreshed});
+      if (orig) counterpart(project, orig, null, {inner: (usesInner(orig.footprint) || (Array.isArray(orig.footprints) && orig.footprints.some(usesInner))) ? o.inner ?? sigInner(m.mirrorSig) ?? 0 : 0, refreshed, library: o.library});
     }
     return refreshed;
   }
@@ -128,17 +131,18 @@ globalThis.WafflePCBEdit = (() => {
   /**
    * Apply a flip plan in place (call inside the editor's edit()). Returns the parts changed.
    * plan.refreshed lists stale mirrored definitions regenerated on the way (other parts on
-   * those definitions change with them: report it).
+   * those definitions change with them: report it); plan.library every library definition the
+   * flip changed (added, restamped, or regenerated: old and new), for the undo journal.
    */
   function applyFlip(doc, project, plan, defs) {
-    const lookup = defs || new Map(project.library.map(d => [d.id, d])), done = [], refreshed = [], inner = innerCount(doc, lookup);
+    const lookup = defs || new Map(project.library.map(d => [d.id, d])), done = [], refreshed = [], library = [], inner = innerCount(doc, lookup);
     for (const step of plan.parts) {
       const part = doc.items.find(i => i.id === step.id);
       let def = part && (lookup.get(part.def) || project.library.find(d => d.id === part.def));
       if (!def?.footprint) continue;
       // Use the library's current object (lookup may hold one replaced by a refresh).
       def = project.library.find(d => d.id === def.id) || def;
-      const other = counterpart(project, def, null, {inner, refreshed});
+      const other = counterpart(project, def, null, {inner, refreshed, library});
       lookup.set?.(other.id, other);
       part.def = other.id; part.angle = step.to.angle; part.x = step.to.x; part.y = step.to.y;
       // Top is the default side: leave `layer` unset there, so flipping twice is exact.
@@ -151,7 +155,7 @@ globalThis.WafflePCBEdit = (() => {
       done.push(part);
     }
     for (const d of refreshed) lookup.set?.(d.id, d);
-    plan.refreshed = refreshed;
+    plan.refreshed = refreshed; plan.library = library;
     return done;
   }
   /** One-call helper: flip `ids` in `doc` (headless API). */
@@ -378,7 +382,8 @@ globalThis.WafflePCBEdit = (() => {
   }
   /**
    * Set `key` to `value` on every selected object of the shared kind (call inside edit()).
-   * o.values: per-object values (from ruleCheck) that replace `value`.
+   * o.values: per-object values (from ruleCheck) that replace `value`. o.library: a list that
+   * receives the library definitions a side change made or regenerated (mirrored footprints).
    */
   function applyField(doc, project, ids, key, value, defs, o = {}) {
     const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id));
@@ -387,7 +392,9 @@ globalThis.WafflePCBEdit = (() => {
     const base = value;
     if (key === "side") {
       const flipIds = items.filter(i => i.kind === "part" && (isBottom(i) ? "Bottom" : "Top") !== value).map(i => i.id);
-      return applyFlip(doc, project, flipPlan(doc, defs, flipIds, {about: "each"}), defs).length;
+      const plan = flipPlan(doc, defs, flipIds, {about: "each"}), flipped = applyFlip(doc, project, plan, defs).length;
+      o.library?.push(...plan.library);
+      return flipped;
     }
     for (const i of items) {
       value = o.values?.has(i.id) ? o.values.get(i.id) : base;
@@ -565,13 +572,14 @@ globalThis.WafflePCBEdit = (() => {
    * pad or via was deleted, moved, flipped or changed net or layer). A removed teardrop that
    * remembers its settings (teardropStyle) is made again for the same track and anchor, with
    * the same id, when WaffleTeardrops is loaded (WaffleTeardrops.rebuild). DRC reports locked
-   * stale teardrops. Returns {mirrors:[defs], teardrops:[ids removed or rebuilt], rebuilt:[ids]}.
+   * stale teardrops. Returns {mirrors:[defs], teardrops:[ids removed or rebuilt], rebuilt:[ids],
+   * library:[every library definition changed, old and new]}.
    */
   function settle(doc, project, defs) {
-    const out = {mirrors: [], teardrops: [], rebuilt: []};
+    const out = {mirrors: [], teardrops: [], rebuilt: [], library: []};
     if (!project?.library) return out;
     const pcb = doc?.kind === "pcb";
-    out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs)} : {});
+    out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs), library: out.library} : {library: out.library});
     if (pcb && globalThis.WaffleRules?.staleTeardrops) {
       const lookup = out.mirrors.length || !defs ? new Map(project.library.map(d => [d.id, d])) : defs;
       const gone = new Set(WaffleRules.staleTeardrops(doc, lookup).filter(t => !t.locked).map(t => t.id)), drops = [];
@@ -750,7 +758,7 @@ globalThis.WafflePCBEdit = (() => {
         // Mid-drag: change the model now; the drag commits it as one undo step.
         const parts = applyFlip(d, ctx.project(), plan, ctx.defs()), dr = ctx.drag();
         if (dr) {
-          dr.flipLibrary = true;
+          (dr.flipLibrary ??= []).push(...plan.library);   // the mirrored definitions the flip made or regenerated
           dr.mirrorItems ??= new Set();
           for (const part of parts) dr.mirrorItems.add(part);
         }
@@ -767,12 +775,12 @@ globalThis.WafflePCBEdit = (() => {
       if (!guardLocked(plan.parts.map(p => p.id))) return;
       run();
       function run() {
-        let refreshed = [], changed = [];
+        let refreshed = [], changed = [], library = [];
         ctx.edit(() => {
           const p = flipPlan(d, ctx.defs(), ids), parts = applyFlip(d, ctx.project(), p, ctx.defs());
-          refreshed = p.refreshed || [];
+          refreshed = p.refreshed || []; library = p.library || [];
           changed = parts.concat(ctx.afterFlip?.(parts.map(part => part.id)) || []);
-        }, undefined, () => [{doc:d, items:changed, library:true}]);
+        }, undefined, () => [{doc:d, items:changed, library}]);
         ctx.info(plan.parts.length + (plan.parts.length === 1 ? " component" : " components") + " flipped to the " + plan.parts[0].to.side.toLowerCase() + " side." + (refreshed.length ? " " + settleText({mirrors: refreshed, teardrops: []}) + "." : ""));
       }
     }
@@ -786,11 +794,13 @@ globalThis.WafflePCBEdit = (() => {
       ghost.def = m.id; ghost.layer = isBottom(ghost) ? "Top" : "Bottom"; ghost.angle = norm(-(ghost.angle || 0));
       return ghostDefs.map;
     }
-    // After a placed or moved part commits (inside the same undo step).
+    // After a placed or moved part commits (inside the same undo step). Returns the library definitions
+    // the flip changed (a mirrored definition made or regenerated), or false when the part was not flipped.
     function commitGhost(part) {
       if (!ghostFlip || part?.kind !== "part") return false;
-      applyFlip(ctx.doc(), ctx.project(), flipPlan(ctx.doc(), ctx.defs(), [part.id], {about: "each"}), ctx.defs());
-      ghostFlip = false; return true;
+      const plan = flipPlan(ctx.doc(), ctx.defs(), [part.id], {about: "each"});
+      applyFlip(ctx.doc(), ctx.project(), plan, ctx.defs());
+      ghostFlip = false; return plan.library;
     }
     const reset = () => { ghostFlip = false; snapMark = null; paintOverlay(); };
 
@@ -879,7 +889,8 @@ globalThis.WafflePCBEdit = (() => {
       const stale = lib.filter(m => m.mirrorOf).some(m => { const o = lib.find(d => d.id === m.mirrorOf && !d.mirrorOf); return o && signature(o, sigInner(m.mirrorSig) ?? 0) !== m.mirrorSig; });
       if (!stale) return;
       let r = [];
-      ctx.edit(() => { const d = ctx.doc(); r = refreshMirrors(project, d?.kind === "pcb" ? {inner: innerCount(d, ctx.defs())} : {}); }, undefined, [{library:true}]);
+      const library = [];
+      ctx.edit(() => { const d = ctx.doc(); r = refreshMirrors(project, d?.kind === "pcb" ? {inner: innerCount(d, ctx.defs()), library} : {library}); }, undefined, () => [{library}]);
       if (r.length) ctx.info(settleText({mirrors: r, teardrops: []}) + ".");
     }
 

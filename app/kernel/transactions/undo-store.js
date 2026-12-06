@@ -140,7 +140,8 @@ globalThis.WaffleUndoStore = (() => {
   // scope: what pending hints say changed ({docs: Map<doc, Set<item>>, library, fields: Map<doc or
   // null for the project, Set<path>>}); only: the scope of the sync in progress. vs: verification counters.
   let scope = null, only = null, editing = 0;
-  const vs = {scoped: 0, full: 0, structure: 0, told: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0};
+  // library: declared syncs that compared every definition; defs: definitions a declared sync compared.
+  const vs = {scoped: 0, full: 0, structure: 0, told: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0, library: 0, defs: 0};
   const strict = () => G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? G.WafflePref?.get?.("history.verifyHints", false);
   function addScope(hint) {
     scope ??= {docs: new Map(), library: false, tableCells:new Map(), fields: new Map(), rest: false};
@@ -688,7 +689,7 @@ globalThis.WaffleUndoStore = (() => {
     if (!same) structure(n, out);
     const R = n.refs, V = n.vals;
     if (n.t === "l") { for (let i = 0; i < R.length; i++) if (typeof V[i] === "object") visitO(V[i], out); else contentAt(n, i, out); return; }
-    if (only && !n.doc && n.path === "library" && !only.library) return;
+    if (only && !n.doc && n.path === "library") { if (!only.library) return; vs.library++; vs.defs += R.length; }
     for (let i = 0; i < R.length; i++) {
       const e = R[i];
       if (e === null || typeof e !== "object") continue;
@@ -742,6 +743,7 @@ globalThis.WaffleUndoStore = (() => {
       const index = place(n, changed);
       if (index >= 0) at.add(index);
     }
+    if (named) vs.defs += at.size;
     for (const i of [...at].sort((a,b) => a-b)) {
       const e=R[i],before=V[i],record=cells?captureCell(n,e,before,cells.get(e.id)):null;
       const after=record?valuesOf(record).after:element(n,e,before);
@@ -1558,7 +1560,7 @@ globalThis.WaffleUndoStore = (() => {
   /**
    * @param {Project} project
    * @param {() => void} fn
-   * @param {{doc?: WaffleDocument, library?: boolean, structureChanged?: boolean}} [options]
+   * @param {{doc?: WaffleDocument, library?: boolean | Array<object | string>, structureChanged?: boolean}} [options]
    */
   function reconcile(project, fn, {doc, library = false, structureChanged = false} = {}) {
     const documentsOnly = structureChanged && !doc && !library;
@@ -1575,9 +1577,20 @@ globalThis.WaffleUndoStore = (() => {
     fn();
     if (root?.ref !== project) return;
     const out = [];
+    // library: true compares every definition; a list of definitions (or ids) compares those, and the
+    // list's structure where it changed.
     if (library) {
       const list = root.kids.get("library");
-      if (list?.t === "a") { list.ref = project.library; visitA(list, out); }
+      if (list?.t === "a") {
+        if (list.ref !== project.library) list.moved = true;
+        list.ref = project.library;
+        if (!Array.isArray(library)) visitA(list, out);
+        else {
+          const keep = only;
+          only = {docs: new Map(), library: new Set(library), tableCells: new Map(), fields: new Map(), rest: false};
+          try { visitA(list, out); } finally { only = keep; }
+        }
+      }
     }
     const documents = root.kids.get("documents");
     if (structureChanged && documents?.t === "l") {
