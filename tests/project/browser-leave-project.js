@@ -161,10 +161,11 @@ module.exports = async function leaveProject(browser) {
       return {starter: WaffleNavHost.isStarter(), session: WaffleNavHost.importSession()?.id, kept: heads.includes(id)};
     }, recovery.id);
     assert.deepEqual(cancelled, {starter: false, session: recovery.id, kept: true}, "Discard then a cancel keeps the project and its recovery copy");
-    // Discard with nothing else holding the close: the copy goes once the project has left.
+    // Discard with nothing else holding the close: the copy goes once the project has left,
+    // and the window returns to the remaining open project ("Sensor interface").
     await page.evaluate(() => { WaffleDocViews.close("probe-late"); globalThis.__closing = WaffleNavHost.act("close-project"); });
     await page.locator("dialog.foreign-import-close [data-choice=discard]").click();
-    await page.waitForFunction(() => WaffleNavHost.isStarter());
+    await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface" && !WaffleNavHost.importSession());
     await page.waitForFunction(async id => !(await WaffleFolderDrafts.storage.list("foreign-import-v1")).some(r => r.writer === id), recovery.id);
     assert.deepEqual(page.errors, []);
     await page.close();
@@ -184,8 +185,8 @@ module.exports = async function leaveProject(browser) {
       globalThis.__closing = h.act("close-project");
     });
     await page.locator("dialog.foreign-import-close [data-choice=discard]").click();
-    await page.waitForFunction(() => WaffleNavHost.isStarter() || document.querySelector("dialog.foreign-import-close[open]"));
-    assert.equal(await page.evaluate(() => WaffleNavHost.isStarter()), true, "a repour does not ask the import's review again");
+    await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface" || document.querySelector("dialog.foreign-import-close[open]"));
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().name === "Sensor interface" && !WaffleNavHost.importSession()), true, "a repour does not ask the import's review again");
     assert.deepEqual(page.errors, []);
     await page.close();
 
@@ -203,8 +204,9 @@ module.exports = async function leaveProject(browser) {
     });
     assert.deepEqual(forced, {replaced: false, project: "Sensor interface", kept: true}, "a forced replace stops on an edit made while it loads");
 
-    // New Project leaves only once its fab preset has loaded: a tab edited meanwhile is asked again, and its Cancel
-    // keeps the project and the tab.
+    // New Project opens alongside the current project (no save prompt), and still switches away only
+    // once its fab preset has loaded: a tab edited meanwhile is asked again, and its Cancel keeps
+    // the current project and the tab.
     await page.evaluate(async () => {
       await WaffleLazy.need(["WaffleDocViews", "WaffleStartPage"]);
       const tab = globalThis.__fabTab = {draft: "first", discarded: null};
@@ -221,12 +223,10 @@ module.exports = async function leaveProject(browser) {
     });
     const name = page.getByRole("dialog", {name: "New project", exact: true});
     await name.getByRole("button", {name: "Apply", exact: true}).click();
-    const save = page.locator("dialog[open]").filter({hasText: "Don’t Save"});
-    await save.getByRole("button", {name: "Don’t Save", exact: true}).click();
     await page.waitForFunction(() => __asked.length >= 2 || WaffleNavHost.project().name !== "Sensor interface");
     await page.waitForTimeout(100);
     const fab = await page.evaluate(() => ({asked: __asked.length, project: WaffleNavHost.project().name, tab: WaffleDocViews.isOpen?.("probe-fab") ?? !!document.querySelector("[data-doc-view=probe-fab]")}));
-    assert.deepEqual(fab, {asked: 2, project: "Sensor interface", tab: true}, "an edit during the fab load is asked again before New Project leaves");
+    assert.deepEqual(fab, {asked: 2, project: "Sensor interface", tab: true}, "an edit during the fab load is asked again before New Project switches away");
     assert.deepEqual(page.errors, []);
     console.log("PASS leave project: ordered prompts, cancel at each step, edits during load, force asks the work holders, recovery copy kept on cancel");
   } finally { await page.close(); }

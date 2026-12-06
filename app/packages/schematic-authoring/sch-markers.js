@@ -156,6 +156,7 @@ globalThis.WaffleSchMarkers = (() => {
     host = h;
     h.addRenderer?.(d => render(d));
     h.on?.("document", () => { hover = focused = null; setLine(null); });
+    h.on?.("replace", () => { cache.clear(); hover = hoverBadge = focused = null; setLine(null); });
     if (typeof document === "undefined") return;
     G.addEventListener?.("atrium-theme", () => { ink = null; host?.invalidate?.(); });
     document.addEventListener("pointermove", e => {

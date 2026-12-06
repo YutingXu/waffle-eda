@@ -269,7 +269,7 @@ globalThis.WaffleStartPage = (() => {
     try {
       const project = await T.build(id, {name, prefs: P()?.changed?.() || {}, starter: P() ? P().get("library.starterInNewProjects") : true});
       const fab = id === "blank" || T.list().some(t => t.id === id && t.paper) ? await withFab(project) : null;
-      const ok = h.replaceProject ? await h.replaceProject(project, {copy: true}) : await adopt(project, name);
+      const ok = h.openProject ? await h.openProject(project, {copy: true}) : h.replaceProject ? await h.replaceProject(project, {copy: true}) : await adopt(project, name);
       if (ok === false) { status("Kept the current project."); return; }
       showSchematic(project);
       close();
@@ -307,7 +307,7 @@ globalThis.WaffleStartPage = (() => {
     if (!h) { status("The editor isn't ready yet.", true); return; }
     try {
       const p = WaffleParts.example();
-      const ok = h.replaceProject ? await h.replaceProject(p, {copy: true, dirty: false}) : await adopt(p, p.name);
+      const ok = h.openProject ? await h.openProject(p, {copy: true, dirty: false}) : h.replaceProject ? await h.replaceProject(p, {copy: true, dirty: false}) : await adopt(p, p.name);
       if (ok === false) { status("Kept the current project."); return; }
       close(); h.info?.("Opened the Sensor interface demo");
     } catch (e) { status(e.message, true); }

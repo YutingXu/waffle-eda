@@ -746,7 +746,7 @@
    "sources": [
     "index.html",
     "packages/pcb-routing/bus-route.js registerAction",
-    "packages/pcb-routing/bus-route.js"
+    "lazy.js"
    ],
    "status": "command",
    "target": "length_tune"

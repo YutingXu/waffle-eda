@@ -519,13 +519,8 @@ print(json.dumps(str(installed)))
       }
     });
     async function openSelection(selection) {
-      let opened;
-      const opening = H.openFiles(selection).then(result => {opened=result; return result;});
-      const replaceButton = () => [...document.querySelectorAll("dialog[open] button")].find(b=>b.textContent==="Replace project");
-      await until(replaceButton,"editor confirms replacement");
-      replaceButton().onclick();
-      await until(()=>opened!==undefined,"normal source import finishes");
-      assert.equal(await opening,true,document.getElementById("status").textContent);
+      const opened = await H.openFiles(selection);
+      assert.equal(opened,true,document.getElementById("status").textContent);
     }
     const folder = path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
     const originals = new Map(fs.readdirSync(folder).filter(name => /\.(PrjPcb|PcbDoc|SchDoc)$/i.test(name))

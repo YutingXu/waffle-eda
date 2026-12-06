@@ -730,6 +730,7 @@ globalThis.WaffleSupportPlace = (() => {
     install.done = true;
     host.addRenderer(d => session && d?.id === session.board.id ? {overlay} : null);
     host.on("document", () => { if (session && host.currentId?.() !== session.board.id) closeCard(); });
+    host.on("replace", () => { cache = null; closeCard(); });
     const panel = document.getElementById("inspector");
     if (panel && typeof MutationObserver === "function") {
       inspectObs = new MutationObserver(() => { try { decorate(); } catch (e) { globalThis.console?.error?.(e); } });
