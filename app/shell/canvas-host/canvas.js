@@ -1200,7 +1200,9 @@ globalThis.WaffleCanvas = (() => {
       get ctx(){return ctx},set ctx(v){ctx=v},get cache(){return cache},set cache(v){setCache(v)},
       get connectivity(){return connectivity},set connectivity(v){connectivity=v},get pourCache(){return pourCache},set pourCache(v){pourCache=v},
       get lodUsed(){return lodUsed},set lodUsed(v){lodUsed=v},get orderUsed(){return orderUsed},set orderUsed(v){orderUsed=v},
-      set lodForce(v){lodForce=v},set orderForce(v){boardOrder.force=v&&new Map(v.map((l,i)=>[l,i]))},get exactNext(){return exactNext},drawAirwires,artworkViewport};
+      set lodForce(v){lodForce=v},set orderForce(v){boardOrder.force=v&&new Map(v.map((l,i)=>[l,i]))},get exactNext(){return exactNext},drawAirwires,artworkViewport,
+      // The batches' paths are dropped while the GPU draws the board (renderFrame); tests drop them here.
+      releaseBatches(){if(cache?.lod)batches.release(cache.lod);}};
     let cache=null, connectivity=null, pourCache=null, revs=0, repaint=null, deferred=null, preparing=null, openingOverview=null;
     // A renderer may park the previous scene. The label supplement belongs
     // to the active scene and should shed its extra references before parking.
@@ -2234,6 +2236,7 @@ globalThis.WaffleCanvas = (() => {
       // WebGL2 board renderer (canvas-gpu.js; Preferences › Display › Renderer): it draws the frame when it is in use.
       if(globalThis.WaffleCanvasGPU?.render(I,doc,defs,rotation?null:opts,g,frame)){
         if(shown){finishGesture();globalThis.WaffleCanvasFast?.releasePixels(I);shown=null;exactNext=false;}
+        if(cache?.lod)batches.release(cache.lod);
         finishDraw(span);
         prepareGeometry();
         return;
