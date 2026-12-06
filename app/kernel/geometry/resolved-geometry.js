@@ -398,10 +398,19 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
   function* orderedRows(groups) {
     for (const group of groups.values()) {
+      if (group.unordered) ordered(group);
       yield* group.rows.values();
       // Board-derived regions follow explicit authored paths.
       yield group.board;
     }
+  }
+  // The rows in the order of the document's list: rows of objects the list holds, in its order, then
+  // any others (an object that left after the rows were last brought up to date).
+  function ordered(group) {
+    const rows = new Map();
+    for (const item of group.doc.items) { const row = group.rows.get(item.id); if (row && !rows.has(item.id)) rows.set(item.id, row); }
+    for (const [id, row] of group.rows) if (!rows.has(id)) rows.set(id, row);
+    group.rows = rows; group.unordered = false;
   }
   function lookupOwner(binding, key) {
     let group;
@@ -535,10 +544,12 @@ globalThis.WaffleResolvedGeometry = (() => {
         cold(binding, plan);
         return null;
       }
+      // (An object that moved in the list may now be met first on its layers: one that adds a layer moved.)
+      const placed = delta?.reorder ? U.placedItems?.(doc, old?.seq) : null;
       const mayChangeLayers = delta && [...delta.change.ids].some(id => {
         const a = rows.get(id)?.item, b = delta.change.items.get(id);
         return ["kind", "layer", "fromLayer", "toLayer", "def"].some(key => a?.[key] !== b?.[key]) && !sameLayers(group, a, b, delta.append);
-      }) || copperVersion(v) !== copperVersion(old) || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
+      }) || delta?.reorder && (!placed || [...placed.keys()].some(item => !sameLayers(group, item, null, []))) || copperVersion(v) !== copperVersion(old) || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
       if (mayChangeLayers && JSON.stringify(material().layers(input.doc, binding.project)) !== JSON.stringify(group.geometry.layers)) {
         const old = binding.groups;
         cold(binding, plan);
@@ -595,11 +606,10 @@ globalThis.WaffleResolvedGeometry = (() => {
         indexItem(group, row);
         remember(changed, undefined, row);
       }
-      if (reorder) {
-        // A genuine Undo can reinsert a deleted item in the middle. The journal
-        // still owns membership. Only the order index needs to follow the document.
-        group.rows = new Map(group.doc.items.map(item => [item.id, group.rows.get(item.id)]));
-      }
+      // A genuine Undo can reinsert a deleted item in the middle. The journal still owns membership;
+      // only the order of the rows follows the document's list, and it is read when the rows are
+      // walked in order (orderedRows), not after every edit.
+      if (reorder) group.unordered = true;
     }
     return changed;
   }
