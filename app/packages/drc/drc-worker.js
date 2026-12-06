@@ -73,7 +73,7 @@ globalThis.WaffleDRCWorker = (() => {
     const findings = WaffleDRCFixes.checks(doc,defs,selected);
     WaffleDRCFixes.augment(result,doc,defs,options,findings);
     const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,
-      {...options,seedOnline:request.seedOnline,reader:changes.reader},undefined,hint.floor);
+      {...options,seedOnline:request.seedOnline,reader:changes.reader,summary:result.rules},undefined,hint.floor);
     const list = local.filter(v => !Object.hasOwn(WaffleDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
     return marked(state,request,{result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
       [["list","serials"],["pours","pourSerials"]],false);

@@ -48,6 +48,22 @@
       }
       return {seq:position, sides};
     },
+    // As the undo store's: the rows added at the end of the list since a position, when every other row
+    // kept its place (rows replaced in place or removed); null when one was put in the middle or taken
+    // out and put back.
+    orderedItemChanges(doc, since, hasOld) {
+      if (!mirrored(doc) || since == null || since < floor || since > position) return null;
+      const at = index(doc.items), added = new Set();
+      for (let k = stepAfter(since); k < history.length; k++) {
+        const {id, was} = history[k];
+        if (was !== undefined || !at.has(id)) continue;
+        if (hasOld(id)) return null;
+        added.add(id);
+      }
+      const append = [], list = doc.items;
+      for (let k = list.length - added.size; k < list.length; k++) { if (!list[k] || !added.delete(list[k].id)) return null; append.push(list[k]); }
+      return {append};
+    },
     // Stored length-tuning meanders are records no rule reads (drc-view.js outerOf).
     documentVersions: doc => mirrored(doc) && versions ? {...versions, seq:position, outer:versions.outer - (versions.meanders || 0)} : null
   };

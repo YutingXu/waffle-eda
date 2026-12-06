@@ -438,7 +438,7 @@ globalThis.WaffleDRCView = (() => {
         const result = api.batch(d,defs,rules,{...options,connections:() => owner.connections(),onPours:rows => {pours=rows;}});
         globalThis.WaffleDRCFixes?.augment?.(result,d,defs,options);
         const local = state.engine.seed(d, defs, rules, result.violations, entry?.seq,
-          boardOuter(v, entry && U.outer?.()), v?.library, v?.pours, project, {...options,seedOnline:enabled,journal:v ? U : null}, owner.boardGeometry?.(d), v?.floor);
+          boardOuter(v, entry && U.outer?.()), v?.library, v?.pours, project, {...options,seedOnline:enabled,journal:v ? U : null,summary:result.rules}, owner.boardGeometry?.(d), v?.floor);
         return publishResult({result,pours,list:extraChecks(d,local),seeded:state.engine.seeded()});
       } catch (error) {return finish(error);}
       function publishResult(checked) {

@@ -16,7 +16,7 @@ async function queue() {
   const G = globalThis, posted = [], calls = [], gates = new Map(), reads = [];
   // A reader of the mirror's journal, as the online engine is one: it reads the rows replaced since
   // its last pass (WaffleEditSummary reads the same three answers).
-  let position = null;
+  let position = null, known = new Set();
   const saved = {postMessage:G.postMessage, onmessage:G.onmessage, WaffleDRCWorker:G.WaffleDRCWorker};
   G.postMessage = m => posted.push(m);
   G.WaffleDRCWorker = {async check(project, doc, defs, request, changes, stopped) {
@@ -24,8 +24,10 @@ async function queue() {
     const journal = changes.reader, seq = journal.recordedChanges(doc, null).seq, sides = position == null ? null : journal.recordedSides(doc, position).sides;
     reads.push({id:request.id, moved:position != null && seq > position, versions:journal.documentVersions(doc),
       sides:sides && sides.map(e => [e.item.id, e.was ? e.was.width : null, e.present ? e.item.width : null]).sort(),
-      ids:sides && [...journal.recordedChanges(doc, position).ids].sort(), other:journal.recordedSides({}, 0).seq});
-    if (request.operation === "online") position = seq;
+      ids:sides && [...journal.recordedChanges(doc, position).ids].sort(), other:journal.recordedSides({}, 0).seq,
+      // The rows added at the end since the reader's pass, when every other row kept its place.
+      ordered:position == null ? undefined : journal.orderedItemChanges(doc, position, id => known.has(id))?.append.map(x => x.id) ?? null});
+    if (request.operation === "online") {position = seq; known = new Set(doc.items.map(x => x.id));}
     if (request.hold) await new Promise(r => gates.set(request.id, r));
     return {stopped:stopped()};
   }, forget() {}};
@@ -71,16 +73,19 @@ async function queue() {
     assert.equal(read(1).sides, null, "a first reader has no position yet");
     assert.deepEqual(read(3).sides, [["b", 1, 2], ["c", 1, 2]], "the rows replaced since the reader's pass, as they were and as they are");
     assert.deepEqual(read(3).ids, ["b", "c"]);
+    assert.deepEqual(read(3).ordered, [], "rows replaced in place keep the order");
     assert.deepEqual([read(4).moved, read(4).sides], [true, [["a", 2, 3]]]);
     assert.deepEqual([read(5).moved, read(5).sides], [false, []], "a check cancelled while it ran read its edit: the next has nothing to read");
     assert.deepEqual(read(7).sides, [["b", 2, 3], ["c", 2, 3]], "a certificate build does not move the reader");
     assert.deepEqual(read(8).sides, [["a", 3, 4], ["c", 3, 4]], "rows removed and reinserted: as they were before the removal");
+    assert.equal(read(8).ordered, null, "rows taken out and put back: the order is not known to have held");
     assert.deepEqual({...read(8).versions, seq:0}, {...version, outer:5}, "the editor's versions, stored length-tuning records left out");
     assert.equal(read(8).other, null, "another document is not in this journal");
     // A removed row is absent now; an added one was absent before.
     send({type:"remove", keys:["b"]}); send({type:"append", rows:[row("d", 5)]}); send({type:"replace", rows:[row("c", 6)]}); send({type:"replace", rows:[row("c", 7)]});
     drc(9, 17, {version:{...version, outer:8}}); await flush();
     assert.deepEqual(read(9).sides, [["b", 3, null], ["c", 4, 7], ["d", null, 5]]);
+    assert.deepEqual(read(9).ordered, ["d"], "a row removed, one added at the end");
     assert.equal(read(9).versions.outer, 6);
     assert.equal(posted.filter(m => m.error).length, 0);
     // A new mirror starts the journal afresh: an earlier position cannot be read from it.
