@@ -8,6 +8,8 @@
 // step(page, label, run) performs one action and checks that it
 //   - changed the project,
 //   - was recorded from its declaration (a declared record, and no comparison of the whole project),
+//   - did not compare every library definition (unless the step says {library: true}: an edit that
+//     rewrites the library as a whole),
 //   - undoes to the bytes before it and redoes to the bytes after it.
 // run is a function of the page (Playwright calls, or page.evaluate of an in-page action).
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
@@ -57,14 +59,14 @@ const state = page => page.evaluate(() => {
   const U = WaffleUndoStore, h = WaffleNavHost;
   U.sync(h.project());
   const s = U.stats();
-  return {json: JSON.stringify(h.project()), scoped: s.scoped, full: s.full, missed: s.missed, steps: h.undoSteps().history.length};
+  return {json: JSON.stringify(h.project()), scoped: s.scoped, full: s.full, missed: s.missed, library: s.library, defs: s.defs, steps: h.undoSteps().history.length};
 });
 
 // An undo or redo leaves a whole-project check for the next idle time; it runs here instead, so that it
 // does not land inside the next action and count as that action's comparison.
 const idle = page => page.evaluate(() => { const U = WaffleUndoStore, p = WaffleNavHost.project(); U.sync(p); U.touch(p); U.sync(p); });
 
-async function step(page, label, run, {steps = 1, full = 0} = {}) {
+async function step(page, label, run, {steps = 1, full = 0, library = false} = {}) {
   await idle(page);
   const before = await state(page);
   await run(page);
@@ -73,6 +75,7 @@ async function step(page, label, run, {steps = 1, full = 0} = {}) {
   assert.equal(after.missed, before.missed, label + ": declared everything it changed");
   assert.ok(after.scoped > before.scoped, label + ": was recorded from its declaration");
   assert.equal(after.full - before.full, full, label + ": did not compare the whole project");
+  if (!library) assert.equal(after.library - before.library, 0, label + ": did not compare the whole library");
   if (steps != null) assert.equal(after.steps - before.steps, steps, label + ": undo steps");
   for (let i = after.steps - before.steps; i > 0; i--) await page.evaluate(() => WaffleNavHost.act("undo"));
   await idle(page);
