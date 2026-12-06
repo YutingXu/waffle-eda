@@ -125,11 +125,12 @@ globalThis.WaffleRouteHabits = (() => {
     }
     // Pad exits and neck-downs at each end of the route.
     if (defs && o.pads !== false) {
+      const mainW = Math.max(...tracks.map(tr => tr.width || 0));
       for (const t of tracks) for (const [end, next] of [[t.points[0], t.points[1]], [t.points[t.points.length - 1], t.points[t.points.length - 2]]]) {
         const pad = padAt(board, defs, end); if (!pad) continue;
         const ux = next[0] - end[0], uy = next[1] - end[1], L = Math.hypot(ux, uy); if (L < 1e-6) continue;
         if (!pad.square) { const along = Math.abs((ux * pad.long[0] + uy * pad.long[1]) / L); if (along > 0.9) p.exit.long++; else if (along < 0.45) p.exit.short++; }
-        if (Math.min(pad.w, pad.h) < t.width * 1.2) { c.neck.seen++; if (t.width < Math.min(pad.w, pad.h) - 1e-6) c.neck.necked++; }
+        if (Math.min(pad.w, pad.h) < mainW * 1.2) { c.neck.seen++; if (t.width < mainW - 1e-6) c.neck.necked++; }
       }
       for (const v of vias) {
         const near = board.items.filter(i => i.kind === "part" && Math.hypot(i.x - v.x, i.y - v.y) < 15).sort((a, b) => Math.hypot(a.x - v.x, a.y - v.y) - Math.hypot(b.x - v.x, b.y - v.y))[0];
@@ -242,7 +243,11 @@ globalThis.WaffleRouteHabits = (() => {
     return out;
   }
   const exportText = p => JSON.stringify(p, null, 2);
-  function importText(text) { const p = clean(JSON.parse(text)); if (p.format !== FORMAT) throw Error("This is not a Waffle routing habits file."); return p; }
+  function importText(text) {
+    const raw = JSON.parse(text);
+    if (!raw || typeof raw !== "object" || raw.format !== FORMAT) throw Error("This is not a Waffle routing habits file.");
+    return clean(raw);
+  }
 
   // Preferences › Route Suggestions (self-registered, as camera.js does, so prefs.js stays small):
   // the switches, the Tab policy, and the learned profile with Reset, Export and Import.
@@ -303,7 +308,12 @@ globalThis.WaffleRouteHabits = (() => {
     const note = d.createElement("p"); note.className = "prf-note";
     note.textContent = "Stored only in this browser's local storage (" + (scope() === "project" ? "for this project" : "for you, across projects") + "). Never sent anywhere and never saved in the project file unless you export it. Rules always win: habits only choose among routes that pass every design rule.";
     box.append(list, bar, note); container.append(box);
-    onChange(fill);
+    let stop = () => {};
+    const onUpdate = () => { if (!box.isConnected) { stop(); return; } fill(); };
+    stop = onChange(onUpdate);
+    const dlg = container.closest?.("dialog");
+    if (dlg) dlg.addEventListener("close", stop, {once: true});
+    return stop;
   }
   function registerPage() {
     const P = globalThis.WafflePrefs; if (!P?.registerPage || !globalThis.document) return null;

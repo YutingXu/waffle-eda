@@ -51,6 +51,21 @@ globalThis.WaffleRouter = (() => {
     }
     return [...names].sort((a, b) => layerIndex(a) - layerIndex(b));
   }
+  // Copper layers eligible for routing: excludes Plane layers when Signal layers exist and
+  // enforces rules.allowsLayer for every net in `nets`.
+  function routingLayers(board, defs, rules, nets, at) {
+    let list = copperLayers(board, defs);
+    try {
+      const st = globalThis.WaffleStackup?.get?.(board, defs);
+      const planes = new Set((st?.layers || []).filter(l => l.type === "Plane" && l.key).map(l => l.key));
+      if (planes.size && list.some(l => !planes.has(l))) list = list.filter(l => !planes.has(l));
+    } catch { /* no stack-up module */ }
+    if (rules?.allowsLayer) {
+      const netList = Array.isArray(nets) ? (nets.length ? nets : [""]) : [nets || ""];
+      list = list.filter(layer => netList.every(net => rules.allowsLayer(net, layer, at) !== false));
+    }
+    return list;
+  }
   // The smallest drill pair spanning both layers, or a through via.
   function viaSpan(board, from, to, opt) {
     // hdi-route: with an HDI build-up (doc.hdi) viastack.js picks the span or a stacked/staggered chain (parts) and microvia fields (extra).
@@ -94,23 +109,146 @@ globalThis.WaffleRouter = (() => {
     return interval[0] >= 0 ? interval : [span.lo, span.hi];
   }
 
-  function viaFitsSpan(rules, net, style, at, span) {
-    return (span.parts || [span]).every(part => {
-      const v = part.extra ? {...style,...part.extra} : style;
-      const p = finite(part.x) && finite(part.y) ? [part.x, part.y] : at;
-      return rules.via(net,v,p,partInterval(part, span)).legal;
+  // Expands a via span or session via record into normalized per-segment parts (preserving staggered x/y when set).
+  function viaParts(spanOrVia, style) {
+    const src = spanOrVia || {};
+    const baseInt = copperInterval(src.fromLayer, src.toLayer);
+    const baseLo = finite(src.lo) ? src.lo : baseInt[0] >= 0 ? baseInt[0] : 0;
+    const baseHi = finite(src.hi) ? src.hi : baseInt[0] >= 0 ? baseInt[1] : 127;
+    const baseDia = finite(style?.diameter) ? style.diameter : finite(src.diameter) ? src.diameter : 0.6;
+    const baseDrill = finite(style?.drill) ? style.drill : finite(src.drill) ? src.drill : baseDia / 2;
+    const baseV = {...(style && typeof style === "object" ? style : {}), diameter:baseDia, drill:baseDrill};
+    const raw = Array.isArray(src.parts) && src.parts.length ? src.parts : [src];
+    return raw.map(part => {
+      const p = part || {};
+      const iv = copperInterval(p.fromLayer, p.toLayer);
+      const a = finite(p.lo) ? p.lo : iv[0] >= 0 ? iv[0] : baseLo;
+      const b = finite(p.hi) ? p.hi : iv[0] >= 0 ? iv[1] : baseHi;
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      const extra = p.extra && typeof p.extra === "object" ? p.extra : undefined;
+      const diameter = finite(extra?.diameter) ? extra.diameter : (p !== src && finite(p.diameter)) ? p.diameter : baseDia;
+      const drill = finite(extra?.drill) ? extra.drill : (p !== src && finite(p.drill)) ? p.drill : baseDrill;
+      const v = extra ? {...baseV, ...extra, diameter, drill} : {...baseV, diameter, drill};
+      const fromLayer = p.fromLayer ?? (src.parts?.length ? undefined : src.fromLayer);
+      const toLayer = p.toLayer ?? (src.parts?.length ? undefined : src.toLayer);
+      const x = finite(p.x) ? p.x : finite(src.x) ? src.x : undefined;
+      const y = finite(p.y) ? p.y : finite(src.y) ? src.y : undefined;
+      return {lo, hi, diameter, drill, fromLayer, toLayer, extra, v, ...(x !== undefined && y !== undefined ? {x, y} : {})};
     });
   }
-
+  function viaFitsSpan(rules, net, style, at, span) {
+    return viaParts(span, style).every(part => {
+      const p = finite(part.x) && finite(part.y) ? [part.x, part.y] : at;
+      return rules.via(net, part.v, p, [part.lo, part.hi]).legal;
+    });
+  }
+  function viaSpanClear(W, rules, netId, net, q, style, span, ignore) {
+    return viaParts(span, style).every(part => {
+      const p = finite(part.x) && finite(part.y) ? [part.x, part.y] : q;
+      return viaClear(W, rules, netId, net, p, part.diameter / 2, part.lo, part.hi, ignore);
+    });
+  }
+  // Span-aware clearance between two via parts on their overlapping layers.
+  function viaPairClearance(board, defs, rules, netA, netB, ptA, ptB, at) {
+    const loA = finite(ptA?.lo) ? ptA.lo : 0, hiA = finite(ptA?.hi) ? ptA.hi : 127;
+    const loB = finite(ptB?.lo) ? ptB.lo : 0, hiB = finite(ptB?.hi) ? ptB.hi : 127;
+    const ovLo = Math.max(loA, loB), ovHi = Math.min(hiA, hiB);
+    if (ovLo > ovHi) return 0;
+    if (rules?.physical) {
+      const dA = finite(ptA?.diameter) ? ptA.diameter : 0.6, dB = finite(ptB?.diameter) ? ptB.diameter : 0.6;
+      const pA = at || (finite(ptA?.x) && finite(ptA?.y) ? [ptA.x, ptA.y] : [0, 0]);
+      const pB = finite(ptB?.x) && finite(ptB?.y) ? [ptB.x, ptB.y] : pA;
+      const sA = {kind:"via", ck:"via", net:netA || "", layer:"Multi", span:[ovLo, ovHi], diameter:dA, at:pA, box:[pA[0] - dA / 2, pA[1] - dA / 2, pA[0] + dA / 2, pA[1] + dA / 2]};
+      const sB = {kind:"via", ck:"via", net:netB || "", layer:"Multi", span:[ovLo, ovHi], diameter:dB, at:pB, box:[pB[0] - dB / 2, pB[1] - dB / 2, pB[0] + dB / 2, pB[1] + dB / 2]};
+      const g = rules.physical(sA, sB);
+      if (finite(g)) return g;
+    }
+    const layers = copperLayers(board, defs).filter(lay => { const li = layerIndex(lay); return li >= ovLo && li <= ovHi; });
+    if (!layers.length) layers.push(layerName(ovLo));
+    let clr = 0;
+    for (const lay of layers) {
+      const v = rules.clearance(netA || "", netB || "", lay, at);
+      if (finite(v) && v > clr) clr = v;
+    }
+    return clr;
+  }
+  // Span-aware clearance against session vias already placed in this route.
+  function viaClearsOwnVias(board, defs, rules, net, at, style, span, ownVias) {
+    if (!ownVias?.length) return true;
+    const partsA = viaParts(span, style);
+    for (const ev of ownVias) {
+      if (!ev) continue;
+      const evNet = ev.net !== undefined ? ev.net : net;
+      const sameNet = evNet === net;
+      const partsB = viaParts(ev);
+      for (const ptA of partsA) {
+        const pA = finite(ptA.x) && finite(ptA.y) ? [ptA.x, ptA.y] : at;
+        for (const ptB of partsB) {
+          const ovLo = Math.max(ptA.lo, ptB.lo), ovHi = Math.min(ptA.hi, ptB.hi);
+          if (ovLo > ovHi) continue;
+          const pB = finite(ptB.x) && finite(ptB.y) ? [ptB.x, ptB.y] : [ev.x, ev.y];
+          const d = dist(pA, pB);
+          const minD = sameNet ? Math.max(ptA.diameter, ptB.diameter)
+            : ptA.diameter / 2 + ptB.diameter / 2 + viaPairClearance(board, defs, rules, net, evNet, ptA, {...ptB, x:pB[0], y:pB[1]}, pA);
+          if (d < minD - TOL) return false;
+        }
+      }
+    }
+    return true;
+  }
+  // Normalized session via record preserving per-part base diameters, staggered positions and cloned HDI metadata.
+  function makeViaRecord(at, style, span, net) {
+    const x = Array.isArray(at) ? at[0] : at.x, y = Array.isArray(at) ? at[1] : at.y;
+    const sp = span || {lo:0, hi:127};
+    const parts = viaParts(sp, style);
+    const diameter = Math.max(...parts.map(p => p.diameter));
+    const drill = Math.max(...parts.map(p => p.drill));
+    const lo = Math.min(...parts.map(p => p.lo)), hi = Math.max(...parts.map(p => p.hi));
+    const rec = {x, y, diameter, drill, lo, hi};
+    if (net !== undefined) rec.net = net;
+    if (sp.fromLayer) { rec.fromLayer = sp.fromLayer; rec.toLayer = sp.toLayer; }
+    if (Array.isArray(sp.parts) && sp.parts.length) {
+      rec.parts = parts.map(p => ({
+        lo:p.lo, hi:p.hi, diameter:p.diameter, drill:p.drill,
+        ...(finite(p.x) && finite(p.y) ? {x:p.x, y:p.y} : {}),
+        ...(p.fromLayer ? {fromLayer:p.fromLayer, toLayer:p.toLayer} : {}),
+        ...(p.extra ? {extra:{...p.extra}} : {})
+      }));
+    } else if (sp.extra && typeof sp.extra === "object") {
+      rec.extra = {...sp.extra};
+    }
+    return rec;
+  }
   // Board vias for one routed via record: one per part (hdi-route), with microvia fields and staggered positions when set.
   function viaItems(v, idOf, net) {
-    return (v.parts || [v]).map(p => {
+    const viaNet = net !== undefined ? net : (v.net ?? "");
+    return viaParts(v).map(p => {
       const x = round6(finite(p.x) ? p.x : v.x), y = round6(finite(p.y) ? p.y : v.y);
-      const via = {id:idOf(), kind:"via", x, y, diameter:v.diameter, drill:v.drill, layer:"Multi", net};
+      const via = {id:idOf(), kind:"via", x, y, diameter:p.diameter, drill:p.drill, layer:"Multi", net:viaNet};
       if (p.fromLayer) { via.fromLayer = p.fromLayer; via.toLayer = p.toLayer; }
-      if (p.extra) Object.assign(via, p.extra);
+      if (p.extra) Object.assign(via, p.extra, {diameter:p.diameter, drill:p.drill});
       return via;
     });
+  }
+  // Shallow board+project shadow copy that preserves stored rules and signal ownership without
+  // clobbering sibling documents' owners in WaffleSignals.
+  function shadowBoard(board, items, project = null, extra = null) {
+    const S = globalThis.WaffleSignals, p0 = project || S?.projectOf?.(board) || null;
+    const copy = {...board, ...(extra || {}), ...(items !== undefined ? {items} : {})};
+    if (copy.rules == null && globalThis.WaffleRules?.stored) {
+      const storedRules = globalThis.WaffleRules.stored(board, p0);
+      if (storedRules != null) copy.rules = storedRules;
+    }
+    if (!p0) return {board:copy, project:null};
+    let matched = false;
+    const docs = (p0.documents || []).map(d => {
+      if (d === board || (board?.id != null && d?.id === board.id)) { matched = true; return copy; }
+      return d;
+    });
+    if (!matched) docs.push(copy);
+    const shadowProject = {...p0, documents:docs};
+    if (S?.bindOwner) S.bindOwner(copy, shadowProject);
+    return {board:copy, project:shadowProject};
   }
 
   // ---------------------------------------------------------------- rules
@@ -127,8 +265,18 @@ globalThis.WaffleRouter = (() => {
     }
     return undefined;
   }
+  const isResolvedRules = r => !!(r && typeof r === "object" && typeof r.clearance === "function" && typeof r.width === "function" && typeof r.via === "function" && typeof r.allowsLayer === "function");
+  const diffPairOpts = o => {
+    if (!o) return undefined;
+    const out = {};
+    if (o.project !== undefined && o.project !== null) out.project = o.project;
+    const r = o.rules;
+    if (r && typeof r === "object" && (Array.isArray(r.list) || Array.isArray(r.diffPairs) || r.version >= 2)) out.rules = r;
+    return Object.keys(out).length ? out : undefined;
+  };
   const ruleCache = new WeakMap();
   function rulesFor(board, user = {}, project = null, defs) {
+    if (isResolvedRules(user)) return user;
     if (!user || typeof user !== "object") user = {};
     const custom = Object.keys(user).length > 0, versions = globalThis.WaffleUndoStore?.documentVersions?.(board), stored = (globalThis.WaffleRules?.stored ? WaffleRules.stored(board, project) : board?.rules) || null;
     const stackSig = globalThis.WaffleStackup?.signature ? WaffleStackup.signature(board) : "";
@@ -210,11 +358,10 @@ globalThis.WaffleRouter = (() => {
     }
     function diffPair(p, n, pairName, layer, at) {
       const r = ask(["diffPairsRouting", "diffPair", "differentialPair"], {net:p, net2:n, pairName, layer, at});
-      const w = width(p, layer, at).preferred;
+      const ww = width(p, layer, at), w = ww.preferred;
       let gap = pick(r, ["gapPreferred", "gap", "preferredGap"]) ?? pick(r, ["gapMin"]), wid = pick(r, ["widthPreferred", "width", "preferredWidth"]) ?? pick(r, ["widthMin"]);
       if (finite(user.gap)) gap = user.gap;
       if (finite(user.width)) wid = user.width;
-      const ww = width(p, layer, at);
       const g = gap ?? Math.max(clearance(p, n, layer), 0.15), wd = wid ?? w;
       // Minimums (the auto-shrink floor) come from the Diff Pairs Routing rule; with an impedance profile, auto-shrink
       // stops at the profile's warn window (stackup.js warnMinWidth / warnMinGap), inside the tolerance DRC flags.
@@ -223,10 +370,12 @@ globalThis.WaffleRouter = (() => {
       if (r && typeof r === "object" && r.impedanceProfile && layer) {
         try { const v = globalThis.WaffleStackup?.profileValues?.(board, r.impedanceProfile, layer); if (v?.warnMinWidth > 0) wFloor = v.warnMinWidth; if (v?.warnMinGap > 0) gFloor = v.warnMinGap; } catch { /* no stack-up */ }
       }
+      const ownNeck = r && typeof r === "object" ? pick(r, ["neckLength", "neckMaxLength"]) : undefined;
+      const neck = R?.neckLength ? R.neckLength(board, r && typeof r === "object" ? {...r, neckLength:ownNeck} : null) : finite(ownNeck) && ownNeck > 0 ? ownNeck : 2.5;
       return {gap:g, width:wd,
         minGap:finite(user.gap) ? Math.min(g, rMinG ?? g) : Math.min(g, Math.max(rMinG ?? g, gFloor)), maxGap:pick(r, ["gapMax", "maxGap"]) ?? gap ?? Infinity,
         minWidth:finite(user.width) ? Math.min(wd, rMinW ?? wd) : Math.min(wd, Math.max(rMinW ?? wd, ww.min, wFloor)), maxWidth:pick(r, ["widthMax", "maxWidth"]) ?? Math.max(ww.max, wd),
-        maxUncoupled:pick(r, ["maxUncoupled", "maxUncoupledLength", "maxUncoupledLen"]) ?? Infinity};
+        maxUncoupled:pick(r, ["maxUncoupled", "maxUncoupledLength", "maxUncoupledLen"]) ?? Infinity, neck, neckLength:neck};
     }
     function corners(net) {
       const r = ask(["routingCorners", "corners", "cornerStyle"], {net});
@@ -254,13 +403,15 @@ globalThis.WaffleRouter = (() => {
       return any ? m : undefined;
     }
     const physical = !finite(user.clearance) && typeof user.clearance !== "function" && q?.typedClearance && q.clearanceReady !== false ? q.clearanceBetween : null;
-    const api = {physical, spatial:!!(physical && q.spatialClearance), holes:!!(physical && q.holeClearance), clearance, width, allowsLayer, via, diffPair, corners, edgeClearance, maxClearance, ask};
+    const dpOpts = diffPairOpts({project, rules:user});
+    const api = {physical, spatial:!!(physical && q.spatialClearance), holes:!!(physical && q.holeClearance), dpOpts, clearance, width, allowsLayer, via, diffPair, corners, edgeClearance, maxClearance, ask};
     if (!custom && versions && board && q && q.clearanceReady !== false) ruleCache.set(board, {rules:stored, stackSig, project, defs, versions, api});
     return api;
   }
 
   // ---------------------------------------------------------------- geometry
-  const {inRingAt, orientAt: orient, pointSegmentDistanceSquared: pt2, segmentDistanceSquared: segSeg2} = globalThis.WaffleGeometry;
+  const G = globalThis.WaffleGeometry || {};
+  const {inRingAt, orientAt: orient, pointSegmentDistanceSquared: pt2, segmentDistanceSquared: segSeg2} = G;
   function inConvex(pv, o, m, x, y) {
     let pos = false, neg = false;
     for (let i = 0; i < m; i++) {
@@ -272,9 +423,9 @@ globalThis.WaffleRouter = (() => {
     return true;
   }
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-  function pathLength(pts) { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; }
+  const pathLength = G.polylineLength || (pts => { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; });
   // Drops repeated and collinear vertices (including back-tracking spikes).
-  function simplify(pts) {
+  const simplify = G.simplifyPolyline || (pts => {
     const out = [];
     for (const p of pts) {
       if (out.length && Math.abs(p[0] - out[out.length - 1][0]) < 1e-9 && Math.abs(p[1] - out[out.length - 1][1]) < 1e-9) continue;
@@ -288,6 +439,167 @@ globalThis.WaffleRouter = (() => {
     }
     if (out.length === 1 && pts.length > 1) out.push(pts[pts.length - 1]);
     return out;
+  });
+  const isArcTrack = i => !!globalThis.Waffle?.pathArc?.(i);
+  function snapDirection(dx, dy, base = "45") {
+    const b = baseCorner(base);
+    const a = Math.atan2(dy, dx), step = b === "90" ? Math.PI / 2 : b === "any" ? 0 : Math.PI / 4;
+    const q = step ? Math.round(a / step) * step : a;
+    const c = Math.cos(q), s = Math.sin(q);
+    return [Math.abs(c) < 1e-12 ? 0 : c, Math.abs(s) < 1e-12 ? 0 : s];
+  }
+  // Unified parallel polyline offset (positive d is to the left of travel: [-uy, ux]).
+  function offsetPolyline(pts, dOrArray, opts = {}) {
+    const mode = opts.mode || "bisector";
+    const isArr = Array.isArray(dOrArray);
+    if (mode === "miter") {
+      const withSource = !!opts.withSource;
+      const wrap = (p, s) => withSource ? {pts:p, src:s} : p;
+      if (!pts || pts.length < 2) return wrap((pts || []).map(p => [p[0], p[1]]), (pts || []).map((_, i) => i));
+      if (!isArr && Math.abs(dOrArray) < 1e-12) return wrap(pts.map(p => [p[0], p[1]]), pts.map((_, i) => i));
+      const segs = [];
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i], l = dist(a, b);
+        if (l < 1e-12) continue;
+        const di = isArr ? dOrArray[i - 1] : dOrArray;
+        const u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l], nn = [-u[1], u[0]];
+        segs.push({a:[a[0] + nn[0] * di, a[1] + nn[1] * di], b:[b[0] + nn[0] * di, b[1] + nn[1] * di], u, d:di, p1:b, i0:i - 1, i1:i});
+      }
+      if (!segs.length) return wrap([pts[0].slice()], [0]);
+      const meet = (s, t) => {
+        const den = s.u[0] * t.u[1] - s.u[1] * t.u[0];
+        if (Math.abs(den) < 1e-12) return null;
+        const wx = t.a[0] - s.a[0], wy = t.a[1] - s.a[1], k = (wx * t.u[1] - wy * t.u[0]) / den;
+        return [s.a[0] + s.u[0] * k, s.a[1] + s.u[1] * k];
+      };
+      const maxPasses = opts.foldReversed ? 4 * segs.length + 4 : 1;
+      for (let guard = 0; guard < maxPasses; guard++) {
+        const V = [segs[0].a];
+        for (let i = 1; i < segs.length; i++) {
+          const m = meet(segs[i - 1], segs[i]);
+          V.push(m || [(segs[i - 1].b[0] + segs[i].a[0]) / 2, (segs[i - 1].b[1] + segs[i].a[1]) / 2]);
+        }
+        V.push(segs[segs.length - 1].b);
+        let bad = -1;
+        if (opts.foldReversed) {
+          for (let i = 0; i < segs.length; i++) {
+            const vx = V[i + 1][0] - V[i][0], vy = V[i + 1][1] - V[i][1];
+            if (vx * segs[i].u[0] + vy * segs[i].u[1] < -1e-9) { bad = i; break; }
+          }
+        }
+        if (bad < 0 || segs.length <= 1) {
+          const outPts = [V[0]], outSrc = [segs[0].i0];
+          const bevel = opts.bevelLimit > 0 ? opts.bevelLimit : 0;
+          const radial = opts.radialClamp > 0 ? opts.radialClamp : 0;
+          for (let i = 1; i < segs.length; i++) {
+            const s = segs[i - 1], t = segs[i];
+            let m = V[i];
+            if (bevel) {
+              const dot = s.u[0] * t.u[0] + s.u[1] * t.u[1];
+              const ext = (m[0] - s.b[0]) * s.u[0] + (m[1] - s.b[1]) * s.u[1];
+              const maxMitre = bevel * Math.max(Math.abs(s.d), Math.abs(t.d));
+              if (dot < -0.5 && ext > maxMitre) { outPts.push(s.b, t.a); outSrc.push(t.i0, t.i0); continue; }
+            }
+            if (radial) {
+              const maxOff = Math.max(Math.abs(s.d), Math.abs(t.d)), limit = radial * maxOff;
+              if (maxOff > 0) {
+                const dx = m[0] - s.p1[0], dy = m[1] - s.p1[1], ml = Math.hypot(dx, dy);
+                if (ml > limit) m = [s.p1[0] + dx * limit / ml, s.p1[1] + dy * limit / ml];
+              }
+            }
+            outPts.push(m); outSrc.push(t.i0);
+          }
+          outPts.push(V[V.length - 1]); outSrc.push(segs[segs.length - 1].i1);
+          return wrap(outPts, outSrc);
+        }
+        segs.splice(bad, 1);
+      }
+      return wrap(segs.length ? [segs[0].a, segs[segs.length - 1].b] : [pts[0].slice()], [0, pts.length - 1]);
+    }
+    // mode: "bisector"
+    const minCos = finite(opts.minCos) ? opts.minCos : 0.2;
+    const reject = !!opts.rejectReversed;
+    const fpts = [], fds = isArr ? [] : null;
+    for (let i = 0; i < (pts?.length || 0); i++) {
+      if (fpts.length && dist(pts[i], fpts[fpts.length - 1]) <= 1e-12) continue;
+      fpts.push(pts[i]);
+      if (fds) fds.push(dOrArray[i]);
+    }
+    if (fpts.length < 2) return reject ? null : fpts.map(p => [p[0], p[1]]);
+    const out = [];
+    for (let i = 0; i < fpts.length; i++) {
+      const a = fpts[Math.max(0, i - 1)], b = fpts[i], c = fpts[Math.min(fpts.length - 1, i + 1)];
+      let n1 = null, n2 = null;
+      if (i > 0) { const l = dist(a, b); n1 = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; }
+      if (i < fpts.length - 1) { const l = dist(b, c); n2 = [-(c[1] - b[1]) / l, (c[0] - b[0]) / l]; }
+      if (!n1) n1 = n2; if (!n2) n2 = n1;
+      let mx = n1[0] + n2[0], my = n1[1] + n2[1]; const ml = Math.hypot(mx, my);
+      if (ml < 1e-9) { if (reject) return null; mx = n1[0]; my = n1[1]; } else { mx /= ml; my /= ml; }
+      const di = fds ? fds[i] : dOrArray;
+      const k = di / Math.max(minCos, mx * n1[0] + my * n1[1]);
+      out.push([b[0] + mx * k, b[1] + my * k]);
+    }
+    if (reject) {
+      for (let i = 1; i < out.length; i++) {
+        const u0 = fpts[i][0] - fpts[i - 1][0], u1 = fpts[i][1] - fpts[i - 1][1];
+        const v0 = out[i][0] - out[i - 1][0], v1 = out[i][1] - out[i - 1][1];
+        if (u0 * v0 + u1 * v1 <= 1e-9) return null;
+      }
+    }
+    return out;
+  }
+  function junctionClear(W, point, li, ignoreItems, tol = 1e-6) {
+    const ignore = ignoreItems instanceof Set ? ignoreItems : new Set(ignoreItems || []);
+    const m = candidates(W, point[0], point[1], point[0], point[1], Math.max(1e-4, tol), li, li), qb = W.qb;
+    for (let i = 0; i < m; i++) {
+      const f = qb[i], o = W.own[f];
+      if (o < 0) continue;
+      const rec = W.owners[o];
+      if (!rec || ignore.has(rec.item) || (rec.id != null && ignore.has(rec.id))) continue;
+      if (fdist(W, f, point[0], point[1], point[0], point[1]) <= tol) return false;
+    }
+    return true;
+  }
+  function sceneOverlays(W) {
+    const pushed = [], hidden = [];
+    for (const [o, g] of W.scene.mods) {
+      const rec = W.owners[o];
+      if (!rec) continue;
+      hidden.push(rec.id);
+      if (g.kind === "track") pushed.push({id:rec.id, kind:"track", points:g.points, width:g.width, layer:g.layer, net:W.netName(g.net)});
+      else pushed.push({id:rec.id, kind:"via", x:g.x, y:g.y, diameter:g.diameter, drill:rec.item?.drill, net:W.netName(g.net)});
+    }
+    return {pushed, hidden};
+  }
+  function sceneModifications(W, mods) {
+    const modify = [];
+    if (!mods) return modify;
+    for (const [o, g] of mods) {
+      const rec = W.owners[o];
+      if (!rec) continue;
+      if (g.kind === "track") modify.push({id:rec.id, points:g.points.map(p => [round6(p[0]), round6(p[1])])});
+      else modify.push({id:rec.id, x:round6(g.x), y:round6(g.y)});
+    }
+    return modify;
+  }
+  function cycleWidthPreset(list, current, step = 1) {
+    if (!Array.isArray(list) || !list.length) return current;
+    let i;
+    if (step < 0) {
+      i = -1;
+      for (let k = list.length - 1; k >= 0; k--) if (list[k] < current - 1e-9) { i = k; break; }
+      if (i < 0) i = list.length - 1;
+    } else {
+      i = list.findIndex(w => w > current + 1e-9);
+      if (i < 0) i = 0;
+    }
+    return list[i];
+  }
+  function cycleViaPreset(list, current, step = 1) {
+    if (!Array.isArray(list) || !list.length) return current ? {...current} : null;
+    const i = current ? list.findIndex(v => Math.abs(v.diameter - current.diameter) < 1e-9 && Math.abs(v.drill - current.drill) < 1e-9) : -1;
+    if (i < 0) return step < 0 ? list[list.length - 1] : list[0];
+    return list[((i + step) % list.length + list.length) % list.length];
   }
   // Cuts out self-intersection loops; the result follows the original geometry. Each pass cuts the
   // loop of the first segment that crosses a later one, at the last segment it crosses. Candidate
@@ -807,7 +1119,7 @@ globalThis.WaffleRouter = (() => {
 
   // Candidate features along a swept segment on layers lo..hi. Fills W.qb; returns the count.
   /** @param {"track"|"via"} [target] Routed object tested against object-specific keepout restrictions. */
-  function candidates(W, ax, ay, bx, by, rad, lo, hi, target = "track") {
+  function candidates(W, ax, ay, bx, by, rad, lo, hi, target = "track", ignoreTransient = false) {
     if (++W.stampV >= 0xfffffff0) { W.stamp.fill(0); W.stampV = 1; }
     const sv = W.stampV, G = W.grid, start = G.start, refs = G.refs, stamp = W.stamp, dead = W.dead, L = W.lo, H = W.hi;
     let qb = W.qb, m = 0;
@@ -838,6 +1150,7 @@ globalThis.WaffleRouter = (() => {
       const xa = Math.min(ax, bx) - rad, xb = Math.max(ax, bx) + rad, ya = Math.min(ay, by) - rad, yb = Math.max(ay, by) + rad;
       for (let f = W.nPersist; f < W.n; f++) {
         if (dead[f] || L[f] > hi || H[f] < lo) continue;
+        if (ignoreTransient && W.own[f] < 0) continue;
         if (W.x0[f] > xb || W.x1[f] < xa || W.y0[f] > yb || W.y1[f] < ya) continue;
         if (m >= qb.length) { const q = new Int32Array(qb.length * 2); q.set(qb); W.qb = qb = q; }
         qb[m++] = f;
@@ -926,7 +1239,7 @@ globalThis.WaffleRouter = (() => {
   // A context fixes the routed copper: layer, half width, net(s) and clearances.
   function makeContext(W, rules, o) {
     const ctx = {W, rules, layer:o.layer, li:layerIndex(o.layer), hw:o.hw, net:o.net, net2:o.net2 ?? -99, netName:o.netName || "", net2Name:o.net2Name,
-      dirs:o.dirs || 8, base:o.base || "45", exempt:new Set(), endExempt:new Set(), hulls:new Map(), deadline:Infinity, checks:0, corridor:o.corridor || null};
+      dirs:o.dirs || 8, base:o.base || "45", ignoreTransient:!!o.ignoreTransient, exempt:new Set(), endExempt:new Set(), hulls:new Map(), deadline:Infinity, checks:0, corridor:o.corridor || null};
     const N = W.netNames.length, clr = new Float64Array(N + NET0);
     const pair = (other, layer) => {
       let v = rules.clearance(ctx.netName, other, layer);
@@ -989,12 +1302,14 @@ globalThis.WaffleRouter = (() => {
   };
   // First colliding feature on segment a-b (exact), or -1. Exempt features are skipped unless `all`.
   function segmentHit(ctx, ax, ay, bx, by, all) {
-    const W = ctx.W, m = candidates(W, ax, ay, bx, by, ctx.reach, ctx.li, ctx.li), qb = W.qb;
+    const W = ctx.W, skipTrans = !!ctx.ignoreTransient, m = candidates(W, ax, ay, bx, by, ctx.reach, ctx.li, ctx.li, "track", skipTrans), qb = W.qb;
     ctx.checks++; querySegment(ctx, ax, ay, bx, by);
     let best = -1, bestT = Infinity;
     const xa = Math.min(ax, bx), xb = Math.max(ax, bx), ya = Math.min(ay, by), yb = Math.max(ay, by);
     for (let i = 0; i < m; i++) {
-      const f = qb[i], req = required(ctx, f);
+      const f = qb[i];
+      if (skipTrans && W.own[f] < 0) continue;
+      const req = required(ctx, f);
       if (req < 0) continue;
       if (W.x0[f] - req > xb || W.x1[f] + req < xa || W.y0[f] - req > yb || W.y1[f] + req < ya) continue;
       if (!all && (ctx.exempt.size || ctx.endExempt.size) && (ctx.exempt.has(f) || ctx.endExempt.has(f))) continue;
@@ -1265,10 +1580,10 @@ globalThis.WaffleRouter = (() => {
     const optBudget = Math.min(opt.budget || 80, 32);
     const seen = opt.side ? new Set() : null;
     for (const [policy, reverse, bnd] of tries) {
+      if (best && now() > ctx.deadline) break;
       if (best && best.ok && now() - t0 > spare) break;
       let r;
       if (reverse) {
-        if (!best || !best.ok) break;
         const saved = new Set(ctx.exempt), savedEnd = new Set(ctx.endExempt);
         // Swap the roles of the start and end exemptions for the reversed walk.
         ctx.exempt = savedEnd; ctx.endExempt = saved;
@@ -1332,7 +1647,7 @@ globalThis.WaffleRouter = (() => {
     // Obstacles: capsules of the pusher lines, inflated by the shoved copper's clearance + half width.
     const segs = [];
     for (const L of lines) {
-      const inf = L.hw + clrOf(L.net, net) + hw;
+      const inf = L.hw + Math.max(clrOf(L.net, net), L.net2 >= 0 ? clrOf(L.net2, net) : 0) + hw;
       const p = L.pts;
       if (p.length === 1) segs.push([p[0][0], p[0][1], p[0][0], p[0][1], inf]);
       for (let i = 1; i < p.length; i++) segs.push([p[i - 1][0], p[i - 1][1], p[i][0], p[i][1], inf]);
@@ -1406,6 +1721,7 @@ globalThis.WaffleRouter = (() => {
         for (let j = 0; j < m; j++) {
           const f = qb[j], o = W.own[f], n = W.net[f];
           if (o === self || n >= 0 && n === net || o === WALL) continue;
+          if (n === HOLE && o >= 0 && W.owners[o] && W.owners[o].net >= 0 && W.owners[o].net === net) continue;
           if (o >= 0) { const rec = W.owners[o]; if (rec.movable && !sc.mods.has(o) && !locked?.has(rec.id)) continue; }
           if (fdist(W, f, a[0], a[1], b[0], b[1]) < hw + clrOf(net, n) - TOL) return false;
         }
@@ -1417,17 +1733,20 @@ globalThis.WaffleRouter = (() => {
     return shortcut(pts, isOctilinear(pts, 1e-6) ? "45" : "any", 60, deadline, clear, (2 * hw + maxClr) * (2 * hw + maxClr) * 0.5);
   }
   // Differential pairs on the world's board, by net id (WaffleDiffPair, when loaded): net -> partner.
-  function pairsOf(W) {
-    if (W.pairs !== undefined) return W.pairs;
+  function pairsOf(W, o) {
+    const dpO = diffPairOpts(o);
+    const kp = dpO?.project ?? null, kr = dpO?.rules ?? null;
+    if (W.pairs !== undefined && W.pairsKey?.project === kp && W.pairsKey?.rules === kr) return W.pairs;
     let m = null;
     try {
-      for (const p of globalThis.WaffleDiffPair?.pairs?.(W.board || {items:[]}) || []) {
+      for (const p of globalThis.WaffleDiffPair?.pairs?.(W.board || {items:[]}, dpO) || []) {
         const a = W.netIds.get(p.positive), b = W.netIds.get(p.negative);
         if (a === undefined || b === undefined) continue;
         m ||= new Map();
         m.set(a, {partner:b, P:p.positive, N:p.negative, name:p.name}); m.set(b, {partner:a, P:p.positive, N:p.negative, name:p.name});
       }
     } catch { m = null; }
+    W.pairsKey = {project:kp, rules:kr};
     return W.pairs = m;
   }
   // Ids among `ids` of tracks on a differential pair's nets (WaffleDiffPair, when loaded), which the
@@ -1441,20 +1760,23 @@ globalThis.WaffleRouter = (() => {
   // Shoves other-net tracks and vias out of the way of `heads`. Mutates the scene.
   function shove(_unused, ctx, heads, budget) {
     const W = ctx.W, sc = W.scene, rules = ctx.rules, deadline = Math.min(ctx.deadline, now() + budget.ms);
-    const pairCache = new Map();
-    const clrOf = (a, b) => {
+    const ctxLayer = ctx.layer, ctxLayerMap = new Map(), pairCache = new Map([[ctxLayer, ctxLayerMap]]);
+    const clrOf = (a, b, layer = ctxLayer) => {
       if (a === b && a >= 0) return 0;
-      const k = (a + NET0) * 1048576 + (b + NET0); let v = pairCache.get(k);
+      let layerMap = layer === ctxLayer ? ctxLayerMap : pairCache.get(layer);
+      if (!layerMap) pairCache.set(layer, layerMap = new Map());
+      const k = a < 1048576 && b < 1048576 ? (a + NET0) * 1048576 + (b + NET0) : a + "," + b;
+      let v = layerMap.get(k);
       if (v === undefined) {
         if (a === OUTLINE || b === OUTLINE) v = rules.edgeClearance(W.netName(a === OUTLINE ? b : a));
         else if (a === KEEPOUT || b === KEEPOUT) v = 0;
         else {
-          v = rules.clearance(W.netName(a), W.netName(b), ctx.layer);
+          v = rules.clearance(W.netName(a), W.netName(b), layer);
           // The two traces of a differential pair keep at least their gap when shoved apart or together.
-          const q = a >= 0 && b >= 0 ? pairsOf(W)?.get(a) : null;
-          if (q && q.partner === b) { try { const g = rules.diffPair(q.P, q.N, q.name, ctx.layer).gap; if (g > v) v = g; } catch { /* clearance only */ } }
+          const q = a >= 0 && b >= 0 ? pairsOf(W, rules.dpOpts)?.get(a) : null;
+          if (q && q.partner === b) { try { const g = rules.diffPair(q.P, q.N, q.name, layer).gap; if (g > v) v = g; } catch { /* clearance only */ } }
         }
-        pairCache.set(k, v);
+        layerMap.set(k, v);
       }
       return v;
     };
@@ -1506,6 +1828,7 @@ globalThis.WaffleRouter = (() => {
       if (W.ostamp.length < W.owners.length) W.ostamp = new Uint32Array(W.owners.length * 2);
       const hitOwners = [];
       const reach = P.hw + ctx.maxClr + 0.5;
+      const pSingle = P.lo === P.hi, pLayer = pSingle ? layerName(P.lo) : null;
       for (let i = P.pts.length === 1 ? 0 : 1; i < P.pts.length; i++) {
         const a = P.pts[i === 0 ? 0 : i - 1], b = P.pts[i];
         const m = candidates(W, a[0], a[1], b[0], b[1], reach, P.lo, P.hi, P.pts.length === 1 ? "via" : "track"), qb = W.qb;
@@ -1513,8 +1836,10 @@ globalThis.WaffleRouter = (() => {
           const f = qb[j], o = W.own[f], n = W.net[f];
           if (o === P.owner) continue;
           if (n >= 0 && (n === P.net || n === P.net2)) continue;
+          if (n === HOLE && o >= 0 && W.owners[o] && W.owners[o].net >= 0 && (W.owners[o].net === P.net || W.owners[o].net === P.net2)) continue;
           if (o >= 0 && W.ostamp[o] === W.ostampV) continue;
-          const req = o === WALL ? WALL_REQ : P.hw + clrOf(P.net, n);
+          const hitLayer = pSingle ? pLayer : layerName(Math.max(P.lo, W.lo[f]));
+          const req = o === WALL ? WALL_REQ : P.hw + Math.max(clrOf(P.net, n, hitLayer), P.net2 >= 0 ? clrOf(P.net2, n, hitLayer) : 0, o < 0 && P.owner >= 0 && ctx.net2 >= 0 && n === ctx.net ? clrOf(P.net, ctx.net2, hitLayer) : 0);
           if (fdist(W, f, a[0], a[1], b[0], b[1]) >= req - TOL) continue;
           // Corridor walls stop the route's centreline but not the copper it shoves.
           if (o === WALL) { if (P.owner < 0) return fail("corridor", -1); continue; }
@@ -1546,7 +1871,9 @@ globalThis.WaffleRouter = (() => {
         const g = sc.geometry(o);
         if (rec.kind === "via") {
           // The shove proposal accounts for the largest land; the scene keeps individual copper rows.
-          let x = g.x, y = g.y; const r = g.shoveRadius ?? g.diameter / 2, need = P.hw + clrOf(P.net, rec.net) + r;
+          let x = g.x, y = g.y; const r = g.shoveRadius ?? g.diameter / 2;
+          const vLayer = pSingle ? pLayer : layerName(Math.max(P.lo, g.lo));
+          const need = P.hw + Math.max(clrOf(P.net, rec.net, vLayer), P.net2 >= 0 ? clrOf(P.net2, rec.net, vLayer) : 0) + r;
           let moved = false;
           for (let it = 0; it < 8; it++) {
             let worst = 0, qx = 0, qy = 0, sx = 0, sy = 0;
@@ -1566,6 +1893,7 @@ globalThis.WaffleRouter = (() => {
             x = qx + ux / ul * (need + PAD); y = qy + uy / ul * (need + PAD); moved = true;
           }
           if (!moved) continue;
+          if (!insideOutline(W, x, y)) return fail("immovable", o);
           const ng = {...g, x, y};
           // Drag the tracks that end on the via.
           const drags = [];
@@ -1583,7 +1911,7 @@ globalThis.WaffleRouter = (() => {
           enqueue({pts:[[x, y]], hw:r, net:rec.net, net2:-99, lo:g.lo, hi:g.hi, owner:o, g:ng});
           for (const t of drags) {
             const trec = W.owners[t];
-            if (!trec.movable) return fail("immovable", t);
+            if (!trec.movable || budget.locked?.has(trec.id)) return fail("immovable", t);
             const tg = sc.geometry(t);
             let p = tg.points.map(q => [q[0], q[1]]);
             const atStart = Math.hypot(p[0][0] - g.x, p[0][1] - g.y) < 1e-4;
@@ -1604,14 +1932,16 @@ globalThis.WaffleRouter = (() => {
         // copper may not wrap around a pusher's fixed ends: the route's start (its tip is free) or
         // either end of a shoved track (KiCad's shove direction check). The result is tidied (no
         // sawtooth from hull corners).
-        const lines = P.owner < 0 ? heads : [P, ...heads];
-        const prov = segmentProvider(lines, g.width / 2, rec.net, clrOf, ctx.dirs === 4 ? 4 : 8, deadline);
+        const li = layerIndex(g.layer);
+        const layerHeads = heads.filter(h => h.lo <= li && h.hi >= li);
+        const lines = P.owner < 0 ? layerHeads : [P, ...layerHeads];
+        const layerClr = (a, b) => clrOf(a, b, g.layer);
+        const prov = segmentProvider(lines, g.width / 2, rec.net, layerClr, ctx.dirs === 4 ? 4 : 8, deadline);
         const pins = [];
         for (const L of lines) if (L.pts.length > 1) { pins.push(L.pts[0]); if (L.owner >= 0) pins.push(L.pts[L.pts.length - 1]); }
         const r = shoveLine(prov, g.points, pins);
         if (!r.ok) return fail(r.timeout ? "budget" : "stuck", o);
-        const li = layerIndex(g.layer);
-        const pts = tidyShoved(W, sc, r.path, g.width / 2, rec.net, li, o, prov, clrOf, ctx.maxClr, deadline, budget.locked);
+        const pts = tidyShoved(W, sc, r.path, g.width / 2, rec.net, li, o, prov, layerClr, ctx.maxClr, deadline, budget.locked);
         const ng = {...g, points:pts};
         noteOrig(o, g);
         sc.set(o, ng);
@@ -1623,11 +1953,11 @@ globalThis.WaffleRouter = (() => {
     // actual displaced objects against scoped rules before exposing a legal preview.
     if (rules.physical) {
       for (const h of [...heads,...[...sc.mods].map(([owner,g]) => g.kind === "track"
-        ? {pts:g.points,hw:g.width/2,net:g.net,lo:layerIndex(g.layer),owner}
-        : {pts:[[g.x,g.y]],hw:g.shoveRadius??g.diameter/2,net:g.net,lo:g.lo,hi:g.hi,owner})]) {
-        const netName = W.netName(h.net);
-        const ok = h.pts.length === 1 ? viaClear(W,rules,h.net,netName,h.pts[0],h.hw,h.lo,h.hi,false)
-          : check(W,rules,{net:netName,layer:layerName(h.lo),width:h.hw*2,points:h.pts}).ok;
+        ? {pts:g.points,hw:g.width/2,net:g.net,net2:-99,lo:layerIndex(g.layer),owner}
+        : {pts:[[g.x,g.y]],hw:g.shoveRadius??g.diameter/2,net:g.net,net2:-99,lo:g.lo,hi:g.hi,owner})]) {
+        const netName = W.netName(h.net), selfOwner = h.owner ?? -1;
+        const ok = h.pts.length === 1 ? viaClear(W,rules,h.net,netName,h.pts[0],h.hw,h.lo,h.hi,false,selfOwner)
+          : check(W,rules,{net:netName,net2:h.net2 >= 0 ? W.netName(h.net2) : undefined,layer:layerName(h.lo),width:h.hw*2,points:h.pts,selfOwner}).ok;
         if (!ok) return fail("clearance",h.owner);
       }
     }
@@ -1657,7 +1987,8 @@ globalThis.WaffleRouter = (() => {
   }
   function worldFor(board, defs, o = {}) {
     if (o.world) return o.world;
-    const journal = globalThis.WaffleUndoStore, host = globalThis.WaffleNavHost, holes = !!rulesFor(board, o.rules, o.project, defs).holes;
+    const journal = globalThis.WaffleUndoStore, host = globalThis.WaffleNavHost;
+    const holes = o.holes !== undefined ? !!o.holes : !!(isResolvedRules(o.rules) ? o.rules.holes : rulesFor(board, o.rules, o.project, defs).holes);
     if (host?.doc?.() === board && host.drag?.()?.before) return buildWorld(board, defs, holes);
     const v = journal?.documentVersions?.(board, o.project || undefined, true), c = worlds.get(board);
     if (c && c.defs === defs && c.W.holes === holes && c.items === board.items) {
@@ -1764,7 +2095,7 @@ globalThis.WaffleRouter = (() => {
   }
   function begin(board, defs, o = {}) {
     if (!board || board.kind && board.kind !== "pcb") throw Error("Open a PCB layout to route.");
-    const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
+    const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     W.scene.reset();
     const net = o.net || "";
     let layer = o.layer || "Top";
@@ -1828,9 +2159,12 @@ globalThis.WaffleRouter = (() => {
     function anchoredLines(layerI) {
       const lines = [];
       for (const l of st.legs) if (layerIndex(l.layer) === layerI && l.points.length > 1) lines.push({pts:l.points, hw:l.width / 2, net:netId, net2:-99, lo:layerI, hi:layerI});
-      for (const v of st.vias) for (const p of v.parts || [v]) {
-        const [lo, hi] = p.fromLayer && p.toLayer ? partInterval(p, v) : [v.lo, v.hi];
-        if (lo <= layerI && hi >= layerI) lines.push({pts:[[finite(p.x) ? p.x : v.x, finite(p.y) ? p.y : v.y]], hw:(p.extra?.diameter ?? v.diameter) / 2, net:netId, net2:-99, lo, hi});
+      for (const v of st.vias) {
+        for (const part of viaParts(v)) {
+          if (part.lo <= layerI && part.hi >= layerI) {
+            lines.push({pts:[[finite(part.x) ? part.x : v.x, finite(part.y) ? part.y : v.y]], hw:part.diameter / 2, net:netId, net2:-99, lo:part.lo, hi:part.hi});
+          }
+        }
       }
       return lines;
     }
@@ -1986,16 +2320,23 @@ globalThis.WaffleRouter = (() => {
         }
       }
       // Corner arcs, vetoed per corner where they would cut into a clearance.
+      let filleted = false;
       if (hasArc(st.corner) && path.length > 2 && st.mode !== "ignore") {
         const R = st.arcRadius || Math.max(0.25, 2.5 * st.width);
-        path = fillet(path, R, pts => pathClear(c, pts));
-      } else if (hasArc(st.corner) && path.length > 2) path = fillet(path, st.arcRadius || Math.max(0.25, 2.5 * st.width), null);
+        const fp = fillet(path, R, pts => pathClear(c, pts));
+        if (fp.length > path.length) filleted = true;
+        path = fp;
+      } else if (hasArc(st.corner) && path.length > 2) {
+        const fp = fillet(path, st.arcRadius || Math.max(0.25, 2.5 * st.width), null);
+        if (fp.length > path.length) filleted = true;
+        path = fp;
+      }
       const neck = !startNeck?.full && st.mode !== "ignore" && st.mode !== "stop" ? neckDown(c, path, p) : null;
       if (neck) status = "ok";
       const end = neck ? p : path[path.length - 1];
       const startOwners = new Set(), sAt = sameNetAt(W, netId, c.li, startNeck ? startNeck.path[0] : path[0], null); if (sAt) startOwners.add(sAt.owner);
       const reached = (path.length > 1 || neck || startNeck) && Math.hypot(end[0] - p[0], end[1] - p[1]) < 1e-6 ? sameNetAt(W, netId, c.li, end, startOwners) : null;
-      const r = {path, status, pushed, fallback, reached, neck, startNeck, ms:0, checks:c.checks, ...trail ? {follow:true} : {}};
+      const r = {path, status, pushed, fallback, reached, neck, startNeck, hasArc:filleted, ms:0, checks:c.checks, ...trail ? {follow:true} : {}};
       r.ms = now() - t0;
       return r;
     }
@@ -2010,12 +2351,7 @@ globalThis.WaffleRouter = (() => {
       if (r && r.startNeck) preview.push({points:r.startNeck.path, width:r.startNeck.width, layer:leg.layer, net, head:true, neck:true});
       if (head.length > 1) preview.push({points:head, width:st.width, layer:leg.layer, net, head:true});
       if (r && r.neck) preview.push({points:r.neck.path, width:r.neck.width, layer:leg.layer, net, head:true, neck:true});
-      const pushedItems = [], hidden = [];
-      for (const [o, g] of W.scene.mods) {
-        const rec = W.owners[o]; hidden.push(rec.id);
-        if (g.kind === "track") pushedItems.push({id:rec.id, kind:"track", points:g.points, width:g.width, layer:g.layer, net:W.netName(g.net)});
-        else pushedItems.push({id:rec.id, kind:"via", x:g.x, y:g.y, diameter:g.diameter, drill:rec.item.drill, net:W.netName(g.net)});
-      }
+      const {pushed:pushedItems, hidden} = sceneOverlays(W);
       let length = 0; for (const l of st.legs) length += pathLength(l.points);
       const startNeckLength = r && r.startNeck ? pathLength(r.startNeck.path) : 0;
       const headLength = pathLength(head), neckLength = r && r.neck ? pathLength(r.neck.path) : 0;
@@ -2054,7 +2390,7 @@ globalThis.WaffleRouter = (() => {
         const sneck = r.startNeck && trackPoints(r.startNeck.path).length > 1 ? r.startNeck : null;
         if (trackPoints(r.path).length < 2 && !neck && !sneck) return {anchored:false, done:false};
         const leg = st.legs[st.legs.length - 1];
-        st.undo.push({legs:st.legs.length, points:leg.points.length, anchors:(leg.anchors || []).length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend});
+        st.undo.push({legs:st.legs.length, points:leg.points.slice(), anchors:(leg.anchors || []).slice(), vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend, hasArc:!!leg.hasArc, followed:!!leg.followed});
         if (sneck) {
           if (leg.points.length === 1) {
             leg.width = sneck.width;
@@ -2072,6 +2408,7 @@ globalThis.WaffleRouter = (() => {
           }
           const cur = st.legs[st.legs.length - 1]; cur.width = st.width;
           cur.points = simplify([...cur.points, ...r.path.slice(1)]);
+          if (r.hasArc) cur.hasArc = true;
           // A followed head keeps its corners through weak gloss: they count as anchors.
           (cur.anchors ||= [cur.points[0]]).push(...r.follow ? r.path.slice(1, -1) : [], r.path[r.path.length - 1]);
           if (r.follow) cur.followed = true;
@@ -2102,8 +2439,10 @@ globalThis.WaffleRouter = (() => {
         if (!u) return false;
         const layerChanged = st.legs.at(-1).layer !== u.layer;
         st.legs.length = u.legs; const leg = st.legs[st.legs.length - 1];
-        leg.points.length = u.points; if (leg.anchors && u.anchors != null) leg.anchors.length = u.anchors;
-        leg.width = u.width; leg.layer = u.layer;
+        leg.points = Array.isArray(u.points) ? u.points.slice() : leg.points.slice(0, u.points);
+        if (Array.isArray(u.anchors)) leg.anchors = u.anchors.slice();
+        else if (leg.anchors && u.anchors != null) leg.anchors.length = u.anchors;
+        leg.width = u.width; leg.layer = u.layer; leg.hasArc = !!u.hasArc; leg.followed = !!u.followed;
         if (u.bend !== undefined) st.bend = u.bend;
         st.bendLockedAt = null;
         if (layerChanged && !st.widthOverride) st.width = u.width;
@@ -2145,7 +2484,7 @@ globalThis.WaffleRouter = (() => {
         let pos = at, cut = null, placed = placeSpan(W, rules, netId, net, v, at, span, dirFor(pts, at), placeOpts);
         let legalSize = placed.legalSize, deniedLayer = placed.deniedLayer, deniedLinkLayer = ("deniedLinkLayer" in placed ? placed.deniedLinkLayer : null), tooClose = placed.tooClose;
         if (!placed.ok && pts.length > 1) {
-          let remain = Math.min(pathLength(pts), 20), seg = pts.length - 1, t = 1, step = Math.max(0.025, v.diameter / 8);
+          let remain = Math.min(pathLength(pts), 20), seg = pts.length - 1, t = 1, step = Math.max(0.025, spanDia(span, v.diameter) / 8);
           for (let walked = step; walked <= remain && !placed.ok; walked += step) {
             let d = step;
             while (seg > 0 && d > 0) {
@@ -2185,10 +2524,11 @@ globalThis.WaffleRouter = (() => {
           restoreState(saved);
           return {ok:false, message:st.vias.length ? "Too close to another via of this route." : "Too close to another via."};
         }
+        const prevPoints = leg.points.slice(), prevAnchors = (leg.anchors || []).slice();
         if (cut) leg.points = cut;
         const moved = dist(at, pos);
-        st.undo.push({legs:st.legs.length, points:leg.points.length, anchors:(leg.anchors || []).length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend});
-        st.vias.push({x:placed.pos[0], y:placed.pos[1], end, originLayer:leg.layer, diameter:v.diameter, drill:v.drill, lo:span.lo, hi:span.hi, fromLayer:span.fromLayer, toLayer:span.toLayer, ...(placed.parts ? {parts:placed.parts} : span.parts ? {parts:span.parts} : {}), ...span.extra ? {extra:span.extra} : {}});
+        st.undo.push({legs:st.legs.length, points:prevPoints, anchors:prevAnchors, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend, hasArc:!!leg.hasArc, followed:!!leg.followed});
+        st.vias.push({x:placed.pos[0], y:placed.pos[1], end, originLayer:leg.layer, diameter:v.diameter, drill:v.drill, lo:span.lo, hi:span.hi, net, fromLayer:span.fromLayer, toLayer:span.toLayer, ...(placed.parts ? {parts:placed.parts} : span.parts ? {parts:span.parts} : {}), ...span.extra ? {extra:span.extra} : {}});
         for (const lk of placed.links) st.legs.push({layer:lk.layer, width:lk.width, points:lk.points, anchors:lk.points.slice(), fixed:true});
         if (!st.widthOverride) st.width = rules.width(net, next, end).preferred;
         st.legs.push({layer:next, width:st.width, points:[[end[0], end[1]]], anchors:[[end[0], end[1]]]});
@@ -2204,11 +2544,14 @@ globalThis.WaffleRouter = (() => {
         const saved = saveState();
         if (st.last && st.last.path.length > 1) api.click();
         restoreScene(); // Via clearance only uses shoves retained by an accepted anchor.
-        const leg = st.legs[st.legs.length - 1], at = legEnd(), v = style && finite(style.diameter) ? style : st.via;
-        if (!viaClear(W, rules, netId, net, at, v.diameter / 2, 0, 127, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:"No room for a via here."}; }
-        if (viaTooClose(st.vias, [{x:at[0], y:at[1]}], v.diameter)) { restoreState(saved); return {ok:false, message:"There is already a via here."}; }
-        st.undo.push({legs:st.legs.length, points:leg.points.length, anchors:(leg.anchors || []).length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend});
-        st.vias.push({x:at[0], y:at[1], diameter:v.diameter, drill:v.drill, lo:0, hi:127});
+        const leg = st.legs[st.legs.length - 1], at = legEnd(), addSpan = {lo:0, hi:127};
+        const requested = style && finite(style.diameter) ? style : st.viaOverride ? st.via : undefined;
+        const vr = rules.via(net, requested, at, [0, 127]), v = {diameter:vr.diameter, drill:vr.drill};
+        if (!viaFitsSpan(rules, net, vr, at, addSpan)) { restoreState(saved); return {ok:false, message:"The via diameter and drill do not meet this span's design rules."}; }
+        if (!viaSpanClear(W, rules, netId, net, at, v, addSpan, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:"No room for a via here."}; }
+        if (!viaClearsOwnVias(board, defs, rules, net, at, v, addSpan, st.vias) || viaTooClose(st.vias, [{x:at[0], y:at[1]}], v.diameter)) { restoreState(saved); return {ok:false, message:"There is already a via here."}; }
+        st.undo.push({legs:st.legs.length, points:leg.points.slice(), anchors:(leg.anchors || []).slice(), vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend, hasArc:!!leg.hasArc, followed:!!leg.followed});
+        st.vias.push(makeViaRecord(at, v, addSpan, net));
         st.last = null;
         return {ok:true, via:{x:at[0], y:at[1], diameter:v.diameter, drill:v.drill}};
       },
@@ -2253,10 +2596,10 @@ globalThis.WaffleRouter = (() => {
       setWidth(w) { if (finite(w) && w > 0) { st.width = w; st.widthOverride = true; st.last = null; } return st.width; },
       setVia(v) { if (v && finite(v.diameter) && v.diameter > 0) { st.via = {diameter:v.diameter, drill:finite(v.drill) ? v.drill : v.diameter / 2}; st.viaOverride = true; } return {...st.via}; },
       setArcRadius(r) { st.arcRadius = finite(r) && r > 0 ? r : null; st.last = null; return st.arcRadius; },
-      presets() { return presets(board, net, st.legs[st.legs.length - 1].layer, {rules:o.rules,project:o.project}); },
+      presets() { return presets(board, net, st.legs[st.legs.length - 1].layer, {rules:o.rules, project:o.project, defs}); },
       // Cycles Shift+W width presets; returns the new width.
-      nextWidth(step = 1) { const list = api.presets().widths; let i = list.findIndex(w => w > st.width + 1e-9); if (step < 0) i = list.length - 1 - [...list].reverse().findIndex(w => w < st.width - 1e-9); if (i < 0 || i >= list.length) i = step > 0 ? 0 : list.length - 1; return api.setWidth(list[i]); },
-      nextVia(step = 1) { const list = api.presets().vias; if (!list.length) return {...st.via}; let i = list.findIndex(v => Math.abs(v.diameter - st.via.diameter) < 1e-9 && Math.abs(v.drill - st.via.drill) < 1e-9); i = (i + step + list.length) % list.length; return api.setVia(list[i]); },
+      nextWidth(step = 1) { return api.setWidth(cycleWidthPreset(api.presets().widths, st.width, step)); },
+      nextVia(step = 1) { const list = api.presets().vias; if (!list.length) return {...st.via}; return api.setVia(cycleViaPreset(list, st.via, step)); },
       // Returns {add, remove, modify}. Pass {head:true} to include the unanchored head.
       commit(opt = {}) {
         if (opt.head && st.last && st.last.path.length > 1) api.click();
@@ -2267,7 +2610,7 @@ globalThis.WaffleRouter = (() => {
           const effort = effort0 === "strong" && l.followed ? "weak" : effort0;
           let pts = simplify(l.points);
           if (pts.length < 2) continue;
-          if (!l.fixed && effort !== "off" && !hasArc(st.corner)) {
+          if (!l.fixed && effort !== "off" && !hasArc(st.corner) && !l.hasArc) {
             const gctx = makeContext(W, rules, {layer:l.layer, hw:l.width / 2, net:netId, netName:net, base:baseCorner(st.corner), dirs:8});
             gctx.deadline = now() + 20;
             restoreScene(l.layer);
@@ -2300,9 +2643,9 @@ globalThis.WaffleRouter = (() => {
           if (points.length > 1) add.push({id:idOf(), kind:"track", points, width:l.width, layer:l.layer, net});
         }
         for (const v of st.vias) add.push(...viaItems(v, idOf, net));
-        const modify = add.length ? shovedModify(W, st.base) : [];
+        const modify = add.length ? sceneModifications(W, st.base) : [];
         const remove = opt.removeLoops === false ? [] : loops(W, netId, add.filter(i => i.kind === "track"), new Set(modify.map(m => m.id)), st.vias);
-        W.scene.reset();
+        if (!opt.keepScene) W.scene.reset();
         let length = 0; for (const t of add) if (t.points) length += pathLength(t.points);
         return {add, remove, modify, length};
       },
@@ -2346,7 +2689,7 @@ globalThis.WaffleRouter = (() => {
     for (let i = 1; i < pts.length; i++) if (Math.abs(pts[i][0] - pts[i - 1][0]) > 1e-6 && Math.abs(pts[i][1] - pts[i - 1][1]) > 1e-6) return false;
     return true;
   }
-  function viaClear(W, rules, netId, net, q, r, lo, hi, ignore) {
+  function viaClear(W, rules, netId, net, q, r, lo, hi, ignore, selfOwner = -2) {
     if (ignore) return true;
     if (!insideOutline(W, q[0], q[1])) return false;
     const edge = rules.edgeClearance(net), max = rules.maxClearance?.() ?? Math.max(0,...W.netNames.map(n=>rules.clearance(net,n,layerName(lo))));
@@ -2354,6 +2697,7 @@ globalThis.WaffleRouter = (() => {
     const via = {kind:"via", ck:"via", net, layer:"Multi", span:[lo,hi], diameter:2*r, at:q, box:[q[0]-r,q[1]-r,q[0]+r,q[1]+r]};
     const list = Array.from(qb.subarray(0, m));
     for (const f of list) {
+      if (W.own[f] === selfOwner) continue;
       const n = W.net[f]; if (n >= 0 && n === netId) continue;
       let c;
       if (n === OUTLINE) c = edge;
@@ -2617,18 +2961,28 @@ globalThis.WaffleRouter = (() => {
     }));
     const onLine = (p, li) => added.some(t => layerIndex(t.layer) === li && t.points.some((q, i) => i && pt2(p[0], p[1], t.points[i - 1][0], t.points[i - 1][1], q[0], q[1]) < 1e-10));
     const onRoute = (p, li) => onLine(p, li) || routeVias.some(v => v.lo <= li && li <= v.hi && Math.hypot(p[0] - v.x, p[1] - v.y) <= v.r + 1e-6);
+    const touchesRoute = (f, li) => added.some(t => layerIndex(t.layer) === li && t.points.some((q, i) => i && fdist(W, f, t.points[i - 1][0], t.points[i - 1][1], q[0], q[1]) <= (t.width || 0) / 2 + 1e-4));
     const near = (p, r, lo, hi) => touching(W, p, r, lo, hi, netId);
     const free = o => { const rec = W.owners[o]; return !rec.parent && !rec.item.locked && !skip.has(rec.id); };
     const endsOf = o => { const p = W.owners[o].item.points; return [p[0], p[p.length - 1]]; };
     // Another same-net pad, via or track touching a track's interior (away from both ends).
     const branched = o => {
-      const p = W.owners[o].item.points, li = layerIndex(W.owners[o].item.layer);
+      const rec = W.owners[o], p = rec.item.points, li = layerIndex(rec.item.layer), hw = (rec.item.width || 0) / 2;
       for (let k = 1; k < p.length; k++) {
-        const m = candidates(W, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1], 1e-4, li, li), list = Array.from(W.qb.subarray(0, m));
+        const m = candidates(W, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1], hw + 1e-4, li, li), list = Array.from(W.qb.subarray(0, m));
         for (const f of list) {
           const o2 = W.own[f];
-          if (o2 < 0 || o2 === o || W.net[f] !== netId || fdist(W, f, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1]) > 1e-4) continue;
-          if (fdist(W, f, p[0][0], p[0][1], p[0][0], p[0][1]) > 1e-4 && fdist(W, f, p[p.length - 1][0], p[p.length - 1][1], p[p.length - 1][0], p[p.length - 1][1]) > 1e-4) return true;
+          if (o2 < 0 || o2 === o || W.net[f] !== netId) continue;
+          const rec2 = W.owners[o2];
+          if (!rec2 || (rec2.kind !== "pad" && rec2.kind !== "via" && rec2.kind !== "track")) continue;
+          if (fdist(W, f, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1]) > hw + 1e-4) continue;
+          if (fdist(W, f, p[0][0], p[0][1], p[0][0], p[0][1]) <= hw + 1e-4 || fdist(W, f, p[p.length - 1][0], p[p.length - 1][1], p[p.length - 1][0], p[p.length - 1][1]) <= hw + 1e-4) continue;
+          if (rec2.kind === "track") {
+            const tp = rec2.item.points, tli2 = layerIndex(rec2.item.layer);
+            if (tp?.length >= 2 && onLine(tp[0], tli2) && onLine(tp[tp.length - 1], tli2)) continue;
+            return true;
+          }
+          if (!touchesRoute(f, li)) return true;
         }
       }
       return false;
@@ -2751,7 +3105,7 @@ globalThis.WaffleRouter = (() => {
   // Point-to-point route on one layer (or several with vias). Walkaround first,
   // then a grid A* fallback; both validated with exact clearance checks.
   function route(board, defs, o = {}) {
-    const t0 = now(), W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
+    const t0 = now(), rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     const layers = o.layers && o.layers.length ? o.layers : [o.layer || "Top"];
     const net = o.net || "";
     const method = o.method || "auto";
@@ -2836,6 +3190,104 @@ globalThis.WaffleRouter = (() => {
     return {push, pop};
   }
 
+  // Rasterizes only copper layers actually spanned by at least one (a, b) via span, stamping
+  // directly into a shared mask (when all spans match) or per-layer masks (for HDI / blind vias).
+  function rasterViaLayers(W, rules, opts) {
+    const layers = opts.layers || [], L = layers.length;
+    const x0 = opts.box ? opts.box[0] : opts.x0, y0 = opts.box ? opts.box[1] : opts.y0;
+    const x1 = opts.box ? opts.box[2] : opts.x1, y1 = opts.box ? opts.box[3] : opts.y1;
+    const pitch = opts.pitch, nx = opts.nx ?? (Math.ceil((x1 - x0) / pitch) + 1), ny = opts.ny ?? (Math.ceil((y1 - y0) / pitch) + 1), N = nx * ny;
+    const slack = opts.slack ?? pitch * Math.SQRT1_2;
+    const net = opts.net || "", netId = opts.netId ?? (W.netIds.has(net) ? W.netIds.get(net) : net ? 1e9 : NONET);
+    const via = opts.via || rules.via(net, opts.viaStyle);
+    const base = baseCorner(opts.corner || "45"), margin = opts.margin || 0;
+    const invert = !!opts.invert, blockedVal = invert ? 0 : 1;
+    const net2Opts = opts.net2Name != null ? {net2:opts.net2 ?? (W.netIds.get(opts.net2Name) ?? -99), net2Name:opts.net2Name} : {};
+    const allCopper = [...new Set([...copperLayers(W.board, W.defs), ...layers])].map(name => ({name, li:layerIndex(name)})).filter(x => x.li >= 0);
+    const routedSet = new Set(layers);
+    const spans = new Map(), layerEntries = new Map();
+    let singleSpanKey = null, allSameSpan = true;
+    for (let a = 0; a < L; a++) for (let b = a + 1; b < L; b++) {
+      if (opts.legalTransition && !opts.legalTransition[a][b] && !opts.legalTransition[b][a]) continue;
+      const sp = viaSpan(W.board, layers[a], layers[b], opts.hints);
+      const parts = viaParts(sp, via);
+      const spKey = parts.map(p => p.lo + ":" + p.hi + ":" + p.diameter).join("|");
+      if (singleSpanKey === null) singleSpanKey = spKey;
+      else if (singleSpanKey !== spKey) allSameSpan = false;
+      const touched = [];
+      for (const pt of parts) {
+        const r = pt.diameter / 2 + margin;
+        for (const cl of allCopper) {
+          if (cl.li < pt.lo || cl.li > pt.hi) continue;
+          if (opts.extraOnly && routedSet.has(cl.name)) continue;
+          const lk = cl.li + ":" + Math.round(r * 1e6);
+          if (!layerEntries.has(lk)) layerEntries.set(lk, {li:cl.li, name:cl.name, r, mask:null});
+          if (!touched.includes(lk)) touched.push(lk);
+        }
+      }
+      spans.set(a * 128 + b, {sp, parts, keys:touched});
+      spans.set(b * 128 + a, {sp, parts, keys:touched});
+    }
+    const stampInto = (c, li, mask) => {
+      const m = candidates(W, (x0 + x1) / 2, y0, (x0 + x1) / 2, y1, (x1 - x0) / 2 + c.reach, li, li, "via");
+      const list = Array.from(W.qb.subarray(0, m));
+      for (const f of list) {
+        const req = required(c, f); if (req < 0) continue;
+        const lim = req + slack;
+        const cx0 = Math.max(0, Math.floor((W.x0[f] - lim - x0) / pitch)), cx1 = Math.min(nx - 1, Math.ceil((W.x1[f] + lim - x0) / pitch));
+        const cy0 = Math.max(0, Math.floor((W.y0[f] - lim - y0) / pitch)), cy1 = Math.min(ny - 1, Math.ceil((W.y1[f] + lim - y0) / pitch));
+        for (let y = cy0; y <= cy1; y++) {
+          const py = y0 + y * pitch, row = y * nx;
+          for (let x = cx0; x <= cx1; x++) {
+            const k = row + x;
+            if (mask[k] === blockedVal) continue;
+            if (fdist(W, f, x0 + x * pitch, py, x0 + x * pitch, py) < lim) mask[k] = blockedVal;
+          }
+        }
+      }
+    };
+    const useShared = !opts.perLayer && !opts.extraOnly && allSameSpan;
+    const shared = useShared ? new Uint8Array(N).fill(invert ? 1 : 0) : null;
+    const extra = [];
+    for (const entry of layerEntries.values()) {
+      const mask = shared || new Uint8Array(N).fill(invert ? 1 : 0);
+      const vc = makeContext(W, rules, {layer:entry.name, hw:entry.r, net:netId, netName:net, base, dirs:8, ...net2Opts});
+      if (vc.subject) {
+        vc.subject.kind = "via"; vc.subject.ck = "via"; vc.subject.diameter = entry.r * 2;
+        if (vc.partner) { vc.partner.kind = "via"; vc.partner.ck = "via"; vc.partner.diameter = entry.r * 2; }
+      }
+      stampInto(vc, entry.li, mask);
+      entry.mask = mask;
+      if (!routedSet.has(entry.name)) extra.push({li:entry.li, layer:entry.name, r:entry.r, mask, ...(invert ? {free:mask} : {})});
+    }
+    if (opts.noViaAt?.length) {
+      const rad = finite(opts.noViaRadius) ? opts.noViaRadius : via.diameter + (rules.clearance(net, "", layers[0]) || 0.2);
+      const masksToBlock = shared ? [shared] : [...layerEntries.values()].map(e => e.mask);
+      for (const p of opts.noViaAt) {
+        const cx0 = Math.max(0, Math.floor((p[0] - rad - x0) / pitch)), cx1 = Math.min(nx - 1, Math.ceil((p[0] + rad - x0) / pitch));
+        const cy0 = Math.max(0, Math.floor((p[1] - rad - y0) / pitch)), cy1 = Math.min(ny - 1, Math.ceil((p[1] + rad - y0) / pitch));
+        for (let y = cy0; y <= cy1; y++) {
+          const py = y0 + y * pitch, row = y * nx;
+          for (let x = cx0; x <= cx1; x++) {
+            if (Math.hypot(x0 + x * pitch - p[0], py - p[1]) < rad) {
+              for (const m of masksToBlock) m[row + x] = blockedVal;
+            }
+          }
+        }
+      }
+    }
+    const spanMasks = new Map();
+    for (const [k, info] of spans) spanMasks.set(k, shared ? [shared] : info.keys.map(lk => layerEntries.get(lk).mask));
+    const isBlocked = (a, b, cell) => {
+      if (shared) return shared[cell] === blockedVal;
+      const list = spanMasks.get(a * 128 + b);
+      if (!list) return false;
+      for (let i = 0; i < list.length; i++) if (list[i][cell] === blockedVal) return true;
+      return false;
+    };
+    return {shared, masks:layerEntries, extra, spans, isBlocked, spannedCount:layerEntries.size};
+  }
+
   function gridRoute(W, rules, o) {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "build");
     // A corridor: cells outside it are blocked (searchGrid) and its edges are walls on every searched
@@ -2882,7 +3334,7 @@ globalThis.WaffleRouter = (() => {
     }
     for (let l = 0; l < L; l++) raster(ctxs[l], layerIndex(layers[l]), 0, blocked, l * N);
     for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) if (!insideOutline(W, x0 + x * pitch, y0 + y * pitch) || !inCorridor(o.corridor, x0 + x * pitch, y0 + y * pitch)) for (let l = 0; l < L; l++) blocked[l * N + y * nx + x] = 1;
-    let viaBlocked = null;
+    let viaGrid = null;
     const hints = hdiRuleHints(rules, net, W.defs, o);
     const legalTransition = Array.from({length:L}, () => new Uint8Array(L));
     let anyViaLegal = false, gridViaDia = via.diameter;
@@ -2897,21 +3349,11 @@ globalThis.WaffleRouter = (() => {
       }
     }
     if (L > 1 && anyViaLegal) {
-      viaBlocked = new Uint8Array(N);
-      for (let l = 0; l < L; l++) {
-        const tmp = new Uint8Array(N);
-        raster(ctxs[l], layerIndex(layers[l]), Math.max(0, gridViaDia / 2 - hw), tmp, 0);
-        for (let i = 0; i < N; i++) if (tmp[i]) viaBlocked[i] = 1;
-      }
-      // No vias in the terminal pads unless asked for.
-      if (!o.viaInPad) {
-        const rad = gridViaDia + Math.max(...ctxs.map(c => c.clr[NONET + NET0]));
-        for (const p of [o.from, o.to]) {
-          const cx0 = Math.max(0, Math.floor((p[0] - rad - x0) / pitch)), cx1 = Math.min(nx - 1, Math.ceil((p[0] + rad - x0) / pitch));
-          const cy0 = Math.max(0, Math.floor((p[1] - rad - y0) / pitch)), cy1 = Math.min(ny - 1, Math.ceil((p[1] + rad - y0) / pitch));
-          for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) if (Math.hypot(x0 + x * pitch - p[0], y0 + y * pitch - p[1]) < rad) viaBlocked[y * nx + x] = 1;
-        }
-      }
+      viaGrid = rasterViaLayers(W, rules, {
+        layers, x0, y0, x1, y1, nx, ny, pitch, slack, net, netId, via, corner:o.corner, hints, legalTransition,
+        noViaAt:o.viaInPad ? null : [o.from, o.to],
+        noViaRadius:gridViaDia + Math.max(...ctxs.map(c => c.clr[NONET + NET0]))
+      });
     }
     const cellOf = p => Math.max(0, Math.min(ny - 1, Math.round((p[1] - y0) / pitch))) * nx + Math.max(0, Math.min(nx - 1, Math.round((p[0] - x0) / pitch)));
     const sCell = cellOf(from), gCell = cellOf(to);
@@ -2950,8 +3392,9 @@ globalThis.WaffleRouter = (() => {
         const cost = g[st] + pitch * (d % 2 ? Math.SQRT2 : 1) + (pdir >= 0 && pdir !== d ? turn : 0);
         if (cost < g[ns]) { g[ns] = cost; parent[ns] = st; push(cost + h(nc), ns); }
       }
-      if (anyViaLegal && viaBlocked && !viaBlocked[cell]) for (let k = 0; k < L; k++) {
+      if (anyViaLegal && viaGrid && (!viaGrid.shared || !viaGrid.shared[cell])) for (let k = 0; k < L; k++) {
         if (k === l || !legalTransition[l][k]) continue; const ns = k * N + cell; if (blocked[ns] || closed[ns]) continue;
+        if (!viaGrid.shared && viaGrid.isBlocked(l, k, cell)) continue;
         const cost = g[st] + viaCost;
         if (cost < g[ns]) { g[ns] = cost; parent[ns] = st; push(cost + h(cell), ns); }
       }
@@ -2979,7 +3422,7 @@ globalThis.WaffleRouter = (() => {
           const dirHint = nextP && dist(nextP, q) > 1e-6 ? [nextP[0] - q[0], nextP[1] - q[1]] : prevP ? [q[0] - prevP[0], q[1] - prevP[1]] : [1, 0];
           const placed = placeSpan(W, rules, netId, net, via, q, sp, dirHint, {ignore:false, width, widthOverride:finite(o.width), existingVias:vias, corner:o.corner || "45", nextLayer:layers[l]});
           if (!placed.ok) return {ok:false, status:placed.legalSize ? "No room for via placement." : "No legal via dimensions at this layer change."};
-          vias.push({x:placed.pos[0], y:placed.pos[1], diameter:via.diameter, drill:via.drill, ...sp.fromLayer ? {fromLayer:sp.fromLayer, toLayer:sp.toLayer} : {}, ...(placed.parts ? {parts:placed.parts} : sp.parts ? {parts:sp.parts} : {}), ...sp.extra ? {extra:sp.extra} : {}});
+          vias.push({x:placed.pos[0], y:placed.pos[1], diameter:via.diameter, drill:via.drill, lo:sp.lo, hi:sp.hi, net, ...sp.fromLayer ? {fromLayer:sp.fromLayer, toLayer:sp.toLayer} : {}, ...(placed.parts ? {parts:placed.parts} : sp.parts ? {parts:sp.parts} : {}), ...sp.extra ? {extra:sp.extra} : {}});
           for (const lk of placed.links) legs.push(lk);
           cur = {l, points:[placed.end], ...(sp.staggered && dist(placed.end, q) > 1e-6 ? {staggerFrom:q, staggerDist:dist(placed.end, q)} : {})}; legs.push(cur);
         }
@@ -2994,23 +3437,30 @@ globalThis.WaffleRouter = (() => {
       }
       cur.points.push(p);
     }
-    // Exact terminals replace the snapped cell centres.
+    // Exact terminals replace the snapped cell centres (try alternate bend / straight if needed).
     const base = baseCorner(o.corner || "45");
+    const pickConnector = (c, a, b) => {
+      for (const cand of [connector(a, b, base, false), connector(a, b, base, true), [a, b]]) {
+        if (!pathHit(c, cand, true)) return cand;
+      }
+      return connector(a, b, base, false);
+    };
     const mainLegs = legs.filter(l => !l.fixed);
     const first = mainLegs[0], last = mainLegs[mainLegs.length - 1];
-    if (first.points.length === 1 && mainLegs.length === 1) first.points = connector([from[0], from[1]], [to[0], to[1]], base, false);
+    if (first.points.length === 1 && mainLegs.length === 1) first.points = pickConnector(ctxs[first.l], [from[0], from[1]], [to[0], to[1]]);
     else {
-      first.points = [...connector([from[0], from[1]], first.points[1] || first.points[0], base, false), ...first.points.slice(2)];
+      first.points = [...pickConnector(ctxs[first.l], [from[0], from[1]], first.points[1] || first.points[0]), ...first.points.slice(2)];
       const n = last.points.length;
-      last.points = n > 1 ? [...last.points.slice(0, n - 1), ...connector(last.points[n - 2], [to[0], to[1]], base, false).slice(1)] : connector(last.points[0], [to[0], to[1]], base, false);
+      last.points = n > 1 ? [...last.points.slice(0, n - 1), ...pickConnector(ctxs[last.l], last.points[n - 2], [to[0], to[1]]).slice(1)] : pickConnector(ctxs[last.l], last.points[0], [to[0], to[1]]);
     }
     const out = [];
     for (const leg of legs) {
       if (simplify(leg.points).length < 2) continue;
       if (leg.fixed) { out.push({layer:leg.layer, points:simplify(leg.points), width:leg.width, fixed:true}); continue; }
       const c = ctxs[leg.l]; c.deadline = now() + 30;
-      let pts = simplify(leg.points);
-      pts = optimize(c, pts, base, 400);
+      const raw = simplify(leg.points);
+      let pts = optimize(c, raw, base, 400);
+      if (pathHit(c, pts, true)) pts = raw;
       out.push({layer:layers[leg.l], points:pts});
     }
     // Validate exactly: only the route's first exit from `from` and final entry to `to` may graze terminal pads.
@@ -3018,8 +3468,7 @@ globalThis.WaffleRouter = (() => {
     for (const leg of out) {
       const idx = layers.indexOf(leg.layer);
       const c = idx >= 0 ? ctxs[idx] : makeContext(W, rules, {layer:leg.layer, hw:(leg.width ?? width) / 2, net:netId, netName:net, base, dirs:8});
-      const hit = pathHit(c, leg.points, true);
-      if (hit && !((leg === firstOut && hit.seg === 0) || (leg === lastOut && hit.seg === leg.points.length - 2))) return {ok:false, status:"violation", legs:out};
+      if (pathHit(c, leg.points, true)) return {ok:false, status:"violation", legs:out};
     }
     for (const leg of out) delete leg.fixed;
     return {ok:true, legs:out, vias, width, expanded, pitch};
@@ -3030,44 +3479,51 @@ globalThis.WaffleRouter = (() => {
   // wiggles where the clearance allows. effort "weak" (Preferences › Routing › Gloss on
   // finish) only tidies jogs, as a weak gloss does on commit. Returns an edit plan.
   function gloss(board, defs, o = {}) {
-    const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
+    const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     W.scene.reset();
     const ids = o.ids ? new Set(o.ids) : null;
-    const tracks = board.items.filter(i => i.kind === "track" && Array.isArray(i.points) && i.points.length >= 2 && !i.locked && (!ids || ids.has(i.id)) && (!o.net || i.net === o.net) && (!o.layer || i.layer === o.layer));
+    const tracks = board.items.filter(i => i.kind === "track" && Array.isArray(i.points) && i.points.length >= 2 && !i.locked && !isArcTrack(i) && (!ids || ids.has(i.id)) && (!o.net || i.net === o.net) && (!o.layer || i.layer === o.layer));
     const modify = [], remove = new Set();
     const key = p => Math.round(p[0] * 1e5) + "," + Math.round(p[1] * 1e5);
     // Merge pairs of tracks that meet end to end where nothing else connects.
-    const work = new Map(tracks.map(t => [t.id, {t, points:t.points.map(p => [p[0], p[1]])}]));
+    const work = new Map(tracks.map(t => [t.id, {t, points:t.points.map(p => [p[0], p[1]]), ids:[t.id]}]));
     if (o.merge !== false) {
       const ends = new Map();
       const all = board.items.filter(i => i.kind === "track" && i.points?.length >= 2);
       for (const t of all) for (const p of [t.points[0], t.points[t.points.length - 1]]) { const k = t.layer + "|" + key(p); if (!ends.has(k)) ends.set(k, []); ends.get(k).push(t); }
       for (const [k, list] of ends) {
         if (list.length !== 2) continue;
-        const [a, b] = list; if (a === b || a.net !== b.net || Math.abs(a.width - b.width) > 1e-9 || !work.has(a.id) || !work.has(b.id) || remove.has(a.id) || remove.has(b.id)) continue;
+        const [a, b] = list; if (a === b || a.net !== b.net || Math.abs(a.width - b.width) > 1e-9 || isArcTrack(a) || isArcTrack(b) || !work.has(a.id) || !work.has(b.id) || remove.has(a.id) || remove.has(b.id)) continue;
         const p = k.slice(k.indexOf("|") + 1).split(",").map(n => n / 1e5), li = layerIndex(a.layer);
         // A pad, via or other copper at the junction keeps the pieces separate.
-        const m = candidates(W, p[0], p[1], p[0], p[1], 1e-4, li, li), qb = W.qb; let other = false;
-        for (let i = 0; i < m; i++) { const rec = W.owners[W.own[qb[i]]]; if (rec && rec.item !== a && rec.item !== b && fdist(W, qb[i], p[0], p[1], p[0], p[1]) <= 1e-6) { other = true; break; } }
-        if (other) continue;
+        if (!junctionClear(W, p, li, [a, b])) continue;
         const wa = work.get(a.id), wb = work.get(b.id);
         let pa = wa.points, pb = wb.points;
         if (key(pa[0]) === key(p)) pa = pa.slice().reverse();
         if (key(pb[pb.length - 1]) === key(p)) pb = pb.slice().reverse();
         wa.points = [...pa, ...pb.slice(1)];
+        wa.ids.push(...wb.ids);
         work.delete(b.id); remove.add(b.id);
         // Later merges at b's far end now refer to a.
         for (const l2 of ends.values()) for (let i = 0; i < l2.length; i++) if (l2[i] === b) l2[i] = a;
       }
     }
-    for (const {t, points} of work.values()) {
+    for (const {t, points, ids: mergedIds} of work.values()) {
       let pts = simplify(points);
       if (o.shortcut !== false && pts.length > 2) {
         const nid = W.netIds.has(t.net) ? W.netIds.get(t.net) : t.net ? 1e9 : NONET;
+        if (nid === NONET) {
+          W.scene.reset();
+          for (const mid of mergedIds) {
+            const own = W.ownerById.get(mid);
+            if (own != null) W.scene.set(own, {kind:"track", points:[pts[0]], width:0, layer:t.layer, net:NONET});
+          }
+        }
         const c = makeContext(W, rules, {layer:t.layer, hw:t.width / 2, net:nid, netName:t.net || "", dirs:8});
         c.deadline = now() + (o.budgetMs || 20);
         const style = o.corner ? baseCorner(o.corner) : isOctilinear(pts, 0.01) ? (isOrthogonal(pts) ? "90" : "45") : "any";
         pts = o.effort === "weak" ? optimize(c, pts, style, 120, false, (2 * t.width + c.maxClr) ** 2 * 2) : optimize(c, pts, style, 300);
+        if (nid === NONET) W.scene.reset();
       }
       const changed = pts.length !== t.points.length || pts.some((p, i) => Math.abs(p[0] - t.points[i][0]) > 1e-9 || Math.abs(p[1] - t.points[i][1]) > 1e-9);
       if (changed) modify.push({id:t.id, points:pts.map(p => [round6(p[0]), round6(p[1])])});
@@ -3108,7 +3564,7 @@ globalThis.WaffleRouter = (() => {
   // vias) stay put, as do its ends. Returns an edit plan: the retraced tracks (with width), then the
   // shoved copper (ids also in `pushed`); `failed` lists the tracks left as they were.
   function retrace(board, defs, o = {}) {
-    const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs), sc = W.scene;
+    const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes}), sc = W.scene;
     const ids = new Set(o.ids || []), failed = [], refused = [], done = new Map(), base = new Map();
     const pushing = o.mode === "push" || o.mode === "hug";
     const budget = {ms:finite(o.pushBudgetMs) ? o.pushBudgetMs : 40, shoves:o.maxShoves || 48, locked:new Set(o.locked || []), pushVias:o.pushVias !== false};
@@ -3175,7 +3631,7 @@ globalThis.WaffleRouter = (() => {
       const list = Array.from(W.qb.subarray(0, m));
       querySegment(c,a[0],a[1],b[0],b[1]);
       for (const f of list) {
-        const req = required(c, f); if (req < 0 || W.own[f] < 0) continue;
+        const req = required(c, f); if (req < 0 || W.own[f] < 0 || (line.selfOwner >= 0 && W.own[f] === line.selfOwner)) continue;
         const slackV = fdist(W, f, a[0], a[1], b[0], b[1]) - req;
         if (slackV < worst) { worst = slackV; at = {seg:i - 1, owner:W.owners[W.own[f]]?.id ?? null}; }
       }
@@ -3193,7 +3649,7 @@ globalThis.WaffleRouter = (() => {
   function dragSession(board, defs, partIds, o = {}) {
     if (!board || board.kind && board.kind !== "pcb") throw Error("Open a PCB layout to drag components.");
     if (o && !Array.isArray(partIds) && !(partIds instanceof Set) && typeof partIds === "object" && partIds) { o = partIds; partIds = o.ids || []; }
-    const t0 = now(), W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
+    const t0 = now(), rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     const ids = new Set(partIds || []);
     let enabled = o.enabled !== false, maxConn = finite(o.maxConnections) ? Math.max(0, o.maxConnections | 0) : 16;
     const budget = finite(o.budgetMs) ? Math.max(0.5, o.budgetMs) : 4, reach0 = finite(o.reach) ? o.reach : 2;
@@ -3388,7 +3844,7 @@ globalThis.WaffleRouter = (() => {
           const def = part && defs2.get(part.def), fp = def && (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, part) : def.footprint);
           const pad = fp?.pads?.find(p => String(p.number) === String(c.pad.number));
           if (!pad) continue;
-          const layer = pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top");
+          const layer = globalThis.WafflePCBAppearance?.padLayer ? WafflePCBAppearance.padLayer(part, pad) : (pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top"));
           if (layer !== "Multi" && layer !== c.layer) continue;
           const pts = c.item.points.map(p => [p[0], p[1]]);
           pts[c.reversed ? pts.length - 1 : 0] = globalThis.Waffle.world([pad.x, pad.y], part);
@@ -3401,8 +3857,10 @@ globalThis.WaffleRouter = (() => {
         for (const k of ["move", "setEnabled", "setMaxConnections", "commit", "cancel", "restart"]) api[k] = next[k];
         api.world = next.world;
         Object.defineProperty(api, "state", {get:() => next.state, configurable:true, enumerable:true});
+        Object.defineProperty(api, "alive", {get:() => next.alive, configurable:true, enumerable:true});
         return next.move(delta);
       },
+      get alive() { return alive; },
       world:W
     };
     return api;
@@ -3461,7 +3919,7 @@ globalThis.WaffleRouter = (() => {
     if (k < 0 && Array.isArray(o.at)) for (let i = 1, best = Infinity; i < P0.length; i++) { const d2 = pt2(o.at[0], o.at[1], P0[i - 1][0], P0[i - 1][1], P0[i][0], P0[i][1]); if (d2 < best - 1e-12) { best = d2; k = i - 1; } }
     const refusal = slideRefusal(board, it, k);
     if (refusal) return refusedSlide(refusal, mode);
-    const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs), sc = W.scene;
+    const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes}), sc = W.scene;
     sc.reset();
     const own = W.ownerById.get(it.id);
     if (own == null) return refusedSlide("This track has no copper to slide.", mode);
@@ -3845,7 +4303,7 @@ globalThis.WaffleRouter = (() => {
   // DRC treats them as same-net copper. Each tab is clearance-checked; a pair's inner
   // tabs are staggered and clamped to keep the pair's minimum gap.
   function tabs(board, defs, o = {}) {
-    const t0 = now(), W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
+    const t0 = now(), rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     W.scene.reset(); W.n = W.nPersist;
     const ids = new Set(o.ids || []);
     const tracks = (board.items || []).filter(i => i.kind === "track" && ids.has(i.id) && Array.isArray(i.points) && i.points.length >= 2 && layerIndex(i.layer) >= 0 && i.width > 0);
@@ -3853,10 +4311,11 @@ globalThis.WaffleRouter = (() => {
     const side0 = ["left", "right", "both", "inner", "outer", "alternate"].includes(o.side) ? o.side : "inner";
     const add = [], skipped = [], group = o.group === false ? null : o.groupId || "tabs-" + idOf();
     let uncoupledAdded = 0, count = 0;
+    const dpO = diffPairOpts(o);
     // A pair partner for inner/outer sides: the nearest other-net selected track on the layer.
     const partnerOf = t => {
       let best = null, bd = Infinity;
-      const DP = globalThis.WaffleDiffPair, pr = DP && t.net ? (() => { try { return DP.find(board, t.net); } catch { return null; } })() : null;
+      const DP = globalThis.WaffleDiffPair, pr = DP && t.net ? (() => { try { return DP.find(board, t.net, dpO); } catch { return null; } })() : null;
       const want = pr ? (pr.positive === t.net ? pr.negative : pr.positive) : null;
       for (const u of (board.items || [])) {
         if (u.kind !== "track" || u === t || u.layer !== t.layer || !u.points || u.net === t.net) continue;
@@ -3968,10 +4427,12 @@ globalThis.WaffleRouter = (() => {
     return [{points:pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-9), width:rw}];
   }
 
-  const core = {routeHeap, viaFitsSpan, layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength,
+  const core = {routeHeap, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
+    layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
+    snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,
-    hdiRuleHints, staggerDirs, offsetPoint, placeSpan, viaItems, partInterval, viaTooClose, previewVias, spansClear, holeGapFor, spanDia, spanDrill,
+    hdiRuleHints, staggerDirs, offsetPoint, placeSpan, partInterval, viaTooClose, previewVias, spansClear, holeGapFor, spanDia, spanDrill,
     boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify, loops, touching};
-  return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, slideSession, slideRefusal, tabs,
+  return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, routingLayers, dragSession, slideSession, slideRefusal, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, slideStatusNames:SLIDE_STATUS, core});
 })();
