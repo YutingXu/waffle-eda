@@ -639,6 +639,41 @@ with the canvas repainting only the copperChange boxes.
 | `openSettleCpuMs` (open, including pouring ten polygons) | 2 s | 1.16–1.50 s |
 | `--board nets`: `editTaskMax`, `editSeriesCpuMs` | 50 ms, 0.4 s | 0 ms, 0.15–0.16 s |
 
+**Online DRC and pour DRC read the same summary.** Neither checker decides for itself any more what an
+edit affects. Each reads `WaffleEditSummary.of(doc, cursor, journal)` from its own cursor (the undo store
+on the editor thread, the board worker's mirror journal in `live-pour-worker.js`), re-checks the edited
+objects and the ones the rule scope table names (`S.scope(types)`, `S.touched(types)`), and checks the
+whole board only when the table answers *all* (a reader the table no longer reaches, an edit of a rule
+that holds every object), when a scope cannot be read (a diagnostic, a missing measurement), or when its
+own inputs outside the objects changed. What each keeps from edit to edit, and brings forward from the
+summary instead of reading the board again:
+
+- *Online DRC* (`drc-online.js`) keeps each object's extent and the spatial index over them, the resolver
+  that reads extents (kept while nothing outside the objects changed and no mask or paste rule is scoped),
+  the board's objects by id and their order (a sub-board lists its objects in board order; the journal's
+  `orderedItemChanges` says whether the order held), the negative-plane summary (explicit plane copper and
+  net carriers per Plane layer), and the tracks of each differential pair. Differential Pairs Routing's
+  pair-wide findings (gap, uncoupled length) are made from all tracks of a pair whose tracks changed, not
+  from the objects near the edit. The engine keeps every finding of a rule: with a limit, a full check
+  keeps the first ones it visits, which a check near an edit cannot tell, so a type past a limit (one
+  set with `create({limit})`, or a batch run's 2,000 that seeded the engine) is checked on the whole board.
+- *Pour DRC* (`drc-pours.js` `session()`) keeps the poured regions it read (while the journal says no
+  refill replaced them), the polygons (while no polygon was edited), the net ties (while no part was
+  edited), the board order, and each region's place in the list.
+- *The summary* keeps, per document and journal, an index of the objects by net, designator and extent,
+  which `S.touched` reads instead of a pass over the board, and keeps the compiled rules (and their scope
+  reading, `members()`) for later positions while no edited part changed its designator or pins and no
+  scope reads geometry, another object or a measurement.
+
+`tests/checks/drc-scope-summary.cjs` holds both checkers to a fresh full check after seeded random edits on
+boards with rules of every kind of scope, small ones and one of thousands of objects, including pairs whose
+uncoupled length a far track changes, rules past the limit of findings, and boards with Plane layers; it
+also compares the kept extents, plane summary and board order with a fresh reading after every step.
+Measured in the board worker on AFC v4 (71,760 objects), per moved part, via or track: online DRC with the
+board's own check selection 30–44 ms before, 1.6–2.6 ms after; with every check online 47–60 ms before,
+10–24 ms after (the re-check of the objects near the edit itself), and the pour session 3.2–3.7 ms before,
+0.7–2.4 ms after.
+
 ## 3. Cohesion
 
 ### 3.1 Principles

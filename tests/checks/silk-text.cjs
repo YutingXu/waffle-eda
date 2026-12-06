@@ -238,12 +238,12 @@ const live = WaffleDRCView.online(), resolver = WaffleResolvedGeometry, receipts
 let scans = 0, bounds = 0;
 globalThis.WaffleGeometryReceipts = {...receipts,boardItemBounds(project,doc,defs) {
   scans++;
-  const reference = resolver.read({kind:"snapshot",project,root:doc,
-    revision:{kind:"snapshot",projectId:project.id,rootId:doc.id,generation:"bounds"}});
+  // (The scan is kept from pass to pass: each box is compared with the board as it is when it is read.)
   const read = receipts.boardItemBounds(project,doc,defs);
   return item => {
     bounds++;
-    const box = read(item);
+    const box = read(item), reference = resolver.read({kind:"snapshot",project,root:doc,
+      revision:{kind:"snapshot",projectId:project.id,rootId:doc.id,generation:"bounds" + bounds}});
     assert.deepEqual(box,receipts.ownerBounds(reference,{documentId:doc.id,instancePath:[],kind:"item",id:item.id}));
     return box;
   };
@@ -257,7 +257,7 @@ try {
   assert.deepEqual(hits(incremental), hits(findings(updateBoard, defs)));
   assert.deepEqual(hits(incremental), [["part-owner", "moving-pad"]]);
   assert.equal(live.update(updateBoard,defs,rules).mode,"none");
-  assert.deepEqual([scans,bounds],[2,3],"the edit resolves just the edited owner and an unchanged call resolves nothing");
+  assert.deepEqual([scans,bounds],[1,3],"the edit resolves just the edited owner, with the same scan, and an unchanged call resolves nothing");
 
   delete globalThis.WaffleGeometryReceipts;
   edited.x = 102;

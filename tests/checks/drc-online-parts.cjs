@@ -112,9 +112,11 @@ test("the first edit after opening is incremental when the first check ran befor
   assert.equal(o2.update(d, defs, rules, {from: 0, to: 2, ids: null, items: null, outer: "1/1/0/1", library: 1, pours: 0}).mode, "full");
 });
 
-test("a part move stays incremental when only a net-wide rule's scope reads components", () => {
-  // Matched Lengths runs in batch DRC only. Its InXSignalClass/InComponentClass scope made every component
-  // move or its Undo a whole-board check (hundreds of ms on imported Altium boards).
+test("a part move stays incremental when a rule's scope reads components", () => {
+  // A scope that reads components (InXSignalClass, InComponentClass) made every component move or its
+  // Undo a whole-board check (hundreds of ms on imported Altium boards). The rule scope table says which
+  // objects such a move puts in or out of a scope: none here, for a rule online DRC runs (Clearance)
+  // as for one only batch DRC runs (Matched Lengths).
   const Q = globalThis.WaffleDesignQueryRecord;
   const d = {kind:"pcb", id:"net-wide-scope", name:"Net-wide scope", items:[], outline:[[-10, -10], [20, -10], [20, 10], [-10, 10]]};
   const pad = {kind:"pad", number:"1", layer:"Top", x:0, y:0, w:.5, h:1, shape:"rect"};
@@ -129,7 +131,7 @@ test("a part move stays incremental when only a net-wide rule's scope reads comp
       ...(type === "matchedLengths" ? {tolerance:.5, withinPair:false, pairTolerance:.1} : {scope2:Q.selector("all"), gap:.5})});
     return rules;
   };
-  for (const [type, mode] of [["matchedLengths", "incremental"], ["clearance", "full"]]) {
+  for (const [type, mode] of [["matchedLengths", "incremental"], ["clearance", "incremental"]]) {
     const rules = withScope(type), engine = V.online();
     part.x = 0;
     assert.equal(engine.update(d, defs, rules, {from:0, to:1, outer:0, ids:new Set(), items:new Map()}).mode, "full");
