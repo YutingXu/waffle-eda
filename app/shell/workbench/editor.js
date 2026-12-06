@@ -520,7 +520,7 @@
     }
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
     if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
-    dirtyState(folder()?folder().dirty:true);refreshDefs(false,source!=="pours");
+    dirtyState(folder()?folder().dirty:true);refreshDefs(false,source!=="pours");pcbEdit?.recorded?.();
     if(!folder())globalThis.WaffleAutosave?.schedule();
     refreshEdited(!source);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source});
     if(clearNet)navEmit("highlight");
@@ -914,10 +914,11 @@
     const before=snapshot(),d0=doc(),blocked={};let settle;
     const apply=()=>{
       fn();
+      if(typeof touched==="function")touched=touched();
       globalThis.WaffleNumericFields?.capture(project);
       const docs=scope?targets.map(docById).filter(Boolean):[doc()];
       for(const d of docs){
-        const r=pcbEdit?.settle?.(d),changedDefs=[];globalThis.WaffleDynamicSymbol?.settle?.(project,d,changedDefs);
+        const r=pcbEdit?.settle?.(d,d===d0||scope?touched:undefined),changedDefs=[];globalThis.WaffleDynamicSymbol?.settle?.(project,d,changedDefs);
         if(scope&&r?.teardrops?.length&&live?.guardObjects?.(r.teardrops))throw blocked;
         if(touched){
           const s=settled(r,changedDefs);
@@ -2692,7 +2693,8 @@
           if(d.translation.finish())invalidateViews(doc());
           follow=followDesignators(d.translation.affected.filter(i=>i.kind==="part").map(i=>i.id));
         }
-        const st=pcbEdit?.settle?.(),hint=routed===false?undefined:dragHint(routed,follow,st,d);
+        const named=routed===false?undefined:dragHint(routed,follow,{},d);
+        const st=pcbEdit?.settle?.(undefined,named&&[named]),hint=routed===false?undefined:dragHint(routed,follow,st,d);
         // Dropped back where it started (nothing differs from the mark): no undo step, no unsaved change.
         const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
         // A pointer move names its own step.

@@ -576,15 +576,25 @@ globalThis.WafflePCBEdit = (() => {
    * stale teardrops. Returns {mirrors:[defs], teardrops:[ids removed or rebuilt], rebuilt:[ids],
    * library:[every library definition changed, old and new]}.
    */
-  function settle(doc, project, defs) {
+  const mirrorsAt = new WeakMap();
+  function settle(doc, project, defs, o) {
     const out = {mirrors: [], teardrops: [], rebuilt: [], library: []};
     if (!project?.library) return out;
     const pcb = doc?.kind === "pcb";
-    out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs), library: out.library} : {library: out.library});
+    // A mirrored footprint follows its original in the library and the board's count of inner layers. An
+    // edit that names objects alone changes neither, on a board whose layers come from its stackup
+    // (without one, the count is read from the objects): the mirrors stand as the last settle left them.
+    const named = pcb && o && namedBy(o.touched, doc), M = pcb && mirrorsAt.get(doc);
+    if (!(named && !named.wide && M && M.project === project && M.library === project.library && M.stackup === doc.stackup)) {
+      let fixed = false;
+      if (pcb) try { fixed = !!globalThis.WaffleStackup?.stored?.(doc); } catch {}
+      out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs), library: out.library} : {library: out.library});
+      if (fixed) mirrorsAt.set(doc, {project, library: project.library, stackup: doc.stackup}); else if (pcb) mirrorsAt.delete(doc);
+    }
     if (pcb && globalThis.WaffleRules?.staleTeardrops) {
       const lookup = out.mirrors.length || !defs ? new Map(project.library.map(d => [d.id, d])) : defs;
-      const gone = new Set(WaffleRules.staleTeardrops(doc, lookup).filter(t => !t.locked).map(t => t.id)), drops = [];
-      if (gone.size) { doc.items = doc.items.filter(i => !gone.has(i.id) || (i.teardropStyle && drops.push(i), false)); out.teardrops = [...gone]; }
+      const gone = new Set(staleDrops(doc, project, lookup, o, out.mirrors.length > 0).filter(t => !t.locked).map(t => t.id)), drops = [];
+      if (gone.size) { doc.items = doc.items.filter(i => !gone.has(i.id) || (out.teardrops.push(i.id), i.teardropStyle && drops.push(i), false)); }
       const T = globalThis.WaffleTeardrops;
       let add = [];
       // A rebuild that fails leaves them removed, as before teardrops remembered their settings.
@@ -592,6 +602,65 @@ globalThis.WafflePCBEdit = (() => {
       if (add.length) { doc.items.push(...add); out.rebuilt = add.map(i => i.id); }
     }
     return out;
+  }
+  // ---- which teardrops an edit can have left stale
+  // The teardrops that hang off each object ("=" + the id of teardropTrack and of teardropAnchor's object),
+  // and "*" for every teardrop, kept from edit to edit by the change summary (edit-summary.js). recorded()
+  // brings it to the journal's position after each recorded change. settle() then checks the teardrops an
+  // edit names and those that hang off an object it names, and reads the board only when the edit does not
+  // say what it changed.
+  let dropTally = null, dropsAt = null;
+  const isDrop = i => i?.kind === "graphic" && i.teardrop === true;
+  function dropKeys(item, doc, defs, add) {
+    if (!isDrop(item)) return;
+    add("*");
+    if (item.teardropTrack != null) add("=" + item.teardropTrack);
+    const a = String(item.teardropAnchor ?? ""), k = a.search(/[@:]/), id = k < 0 ? a : a.slice(0, k);
+    if (id) add("=" + id);
+  }
+  function recorded(doc, project, defs) {
+    dropsAt = null;
+    const E = globalThis.WaffleEditSummary, U = globalThis.WaffleUndoStore;
+    if (doc?.kind !== "pcb" || !E?.tally || !U?.declaredItems) return;
+    dropTally ??= E.tally({keys: dropKeys, outside: () => false, members: true});
+    const state = dropTally.read(doc, {project, defs}), byId = state.kept && U.documentItems?.(doc, project)?.byId;
+    if (byId) dropsAt = {doc, project, seq: state.cursor.seq, members: state.members, byId};
+  }
+  // The objects of this document an edit names (the hint of WaffleUndoStore.record), or null when it does not
+  // say. wide: it names the library or a field too, or nothing at all: a pad or the layer stack may have changed.
+  function namedBy(touched, doc) {
+    if (!Array.isArray(touched)) return null;
+    if (!touched.some(h => h && !h.kind && (h.doc?.items || h.library === true || h.fields))) return {items: touched, wide: !touched.length};
+    const items = [];
+    let wide = false;
+    for (const h of touched) {
+      if (!h) continue;
+      if (h.library || h.fields) wide = true;
+      if (h.doc === doc) for (const i of h.items || []) items.push(i);
+    }
+    return {items, wide: wide || !items.length};
+  }
+  function staleDrops(doc, project, lookup, o, wide) {
+    const R = globalThis.WaffleRules, U = globalThis.WaffleUndoStore, B = dropsAt, named = o && namedBy(o.touched, doc);
+    const all = () => R.staleTeardrops(doc, lookup);
+    if (!named || !B || B.doc !== doc || B.project !== project || U.unrecorded?.() || U.recordedChanges?.(doc, null)?.seq !== B.seq) return all();
+    const told = U.declaredItems(doc, named.items);
+    if (!told) return all();
+    const now = new Map(), check = new Set();
+    for (const [item, here, fresh] of told.items) {
+      // An object the index has under another id (the edit gave it a new one): its teardrops name the old one.
+      if (typeof item.id !== "string" || !fresh && B.byId.get(item.id) !== item) return all();
+      if (here) now.set(item.id, item); else if (!now.has(item.id)) now.set(item.id, null);
+    }
+    const byId = {get: id => now.has(id) ? now.get(id) ?? undefined : B.byId.get(id)};
+    if (wide || named.wide) for (const id of B.members.get("*") || []) check.add(id);
+    for (const [id, item] of now) {
+      for (const t of B.members.get("=" + id) || []) check.add(t);
+      if (isDrop(item)) check.add(id);
+    }
+    const drops = [];
+    for (const id of check) { const t = byId.get(id); if (isDrop(t)) drops.push(t); }
+    return drops.length ? R.staleTeardrops(doc, lookup, {drops, byId}) : [];
   }
   const plural = (n, w, p = w + "s") => globalThis.WaffleI18n?.plural?.(n, w, p) ?? n + " " + (n === 1 ? w : p);
   function settleText(r) {
@@ -877,8 +946,9 @@ globalThis.WafflePCBEdit = (() => {
     }
 
     // After every editor edit (editor.js calls this inside the same undo step).
-    function settleNow(doc = ctx.doc()) {
-      let r; try { r = settle(doc, ctx.project(), ctx.defs()); } catch { return null; }
+    // touched: what the edit names, as it will tell the journal (settle then checks only what hangs off it).
+    function settleNow(doc = ctx.doc(), touched) {
+      let r; try { r = settle(doc, ctx.project(), ctx.defs(), {touched}); } catch { return null; }
       const text = settleText(r);
       // Shown after the edit's own message (which follows the edit synchronously).
       if (text) setTimeout(() => { const prev = document.getElementById("status")?.textContent || ""; ctx.info((/[.!?]$/.test(prev) && !prev.includes(text) ? prev + " " : "") + text + "."); }, 0);
@@ -958,13 +1028,13 @@ globalThis.WafflePCBEdit = (() => {
     };
     syncSnapButton();
     installedGuardLocked = guardLocked;
-    return {act, snap, pointerMove, pointerDown, guardLocked, renderDefs, commitGhost, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, beforeOutput, mates,
+    return {act, snap, pointerMove, pointerDown, guardLocked, renderDefs, commitGhost, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
       selectable: i => ctx.pcb() ? allows(i, filters.pcb, "pcb") : allows(i, filters.schematic, "schematic"), sync: syncSnapButton, paint: paintOverlay, state: st, snapPrefs};
   }
   let installedGuardLocked = null;
   const guardLocked = ids => installedGuardLocked ? installedGuardLocked(ids) : true;
 
-  return Object.freeze({mirrorLayer, mirrorFootprint, mirrorPad, mirrorShape, counterpart, refreshMirrors, innerCount, previewDef, flipPlan, applyFlip, flip, settle,
+  return Object.freeze({mirrorLayer, mirrorFootprint, mirrorPad, mirrorShape, counterpart, refreshMirrors, innerCount, previewDef, flipPlan, applyFlip, flip, settle, recorded,
     isLocked, lockedIn, lockPlan, applyLock, guardLocked, unionPlan, applyUnion, isUnion, unionOf, mates,
     KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, ruleCheck,
     similarProps, findSimilar, snapPrefs, setSnap, objectSnap, hudLines, nearestViolation, install});

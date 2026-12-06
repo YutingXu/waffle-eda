@@ -393,6 +393,8 @@ globalThis.WaffleEditSummary = (() => {
   //     version  changes when a key enters or leaves the tally
   //     kept     false when the journal could not be read: the counts come from reading the
   //              board, and the next read reads it again
+  const join = (members, k, id) => { let s = members.get(k); if (!s) members.set(k, s = new Set()); s.add(id); };
+  const leave = (members, k, id) => { const s = members.get(k); if (s && s.delete(id) && !s.size) members.delete(k); };
   function tally(spec) {
     const states = new WeakMap(), outside = spec.outside || (o => o.any || o.pours);
     function read(doc, env = {}) {
@@ -411,16 +413,21 @@ globalThis.WaffleEditSummary = (() => {
           // from one object to another never leaves the tally on the way.
           for (const o of S.objects.values()) if (o.now) spec.keys(o.now.item, doc, defs, inc);
           for (const o of S.objects.values()) if (o.was) spec.keys(o.was.item, doc, defs, dec);
+          if (st.members) {
+            for (const o of S.objects.values()) if (o.was) spec.keys(o.was.item, doc, defs, k => leave(st.members, k, o.was.id));
+            for (const o of S.objects.values()) if (o.now) spec.keys(o.now.item, doc, defs, k => join(st.members, k, o.now.id));
+          }
           if (moved) st.version++;
           st.cursor = S.cursor;
           return st;
         }
       }
       stats.tallies++;
-      const at = store ? cursor(doc, env) : null, counts = new Map();
-      const add = k => counts.set(k, (counts.get(k) || 0) + 1);
-      for (const item of doc.items || []) spec.keys(item, doc, defs, add);
-      const next = {counts, version: (states.get(doc)?.version || 0) + 1, cursor: at, store, project, kept: !!at?.stamp};
+      const at = store ? cursor(doc, env) : null, counts = new Map(), members = spec.members ? new Map() : null;
+      let id;
+      const add = members ? k => { counts.set(k, (counts.get(k) || 0) + 1); join(members, k, id); } : k => counts.set(k, (counts.get(k) || 0) + 1);
+      for (const item of doc.items || []) { id = item.id; spec.keys(item, doc, defs, add); }
+      const next = {counts, members, version: (states.get(doc)?.version || 0) + 1, cursor: at, store, project, kept: !!at?.stamp};
       if (next.kept) states.set(doc, next); else states.delete(doc);
       return next;
     }
