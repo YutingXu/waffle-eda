@@ -959,8 +959,12 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return {n,boxes,ordered};
     }
-    // The groups in batches for `workers` workers, heaviest first to the lightest batch.
-    function batchesOf(task,ordered,workers,n){
+    // The groups in batches for `workers` workers, heaviest first to the lightest batch. With a kept
+    // plan's digests (plannedGroups) each group carries its shapes' digests and its plan group, so
+    // componentBatch hashes no shape again and keeps the group's content key on the plan; apart: the
+    // content keys of the last plan's groups this one took apart (planAgain), where a changed group's
+    // shapes came from.
+    function batchesOf(task,ordered,workers,n,digests=null,apart=null){
       const shapes=task.shapes;
       const binsOut=Array.from({length:Math.min(ordered.length,workers)},()=>({groups:[],shapes:[],weight:0}));
       // All components share one rounding decision. Solve a small interacting
@@ -970,12 +974,22 @@ globalThis.WafflePolygonPour=(()=>{
       const initial=firstGroup?{groups:[],shapes:[],weight:0}:null;
       for(const group of ordered){
         const batch=group===firstGroup?initial:binsOut.reduce((a,b)=>a.weight<=b.weight?a:b);
-        batch.groups.push({start:batch.shapes.length,indices:Uint32Array.from(group.indices),base:group.base});
-        for(const i of group.indices)batch.shapes.push(shapes[i]);
+        const indices=digests&&group.indices instanceof Uint32Array?group.indices:Uint32Array.from(group.indices),entry={start:batch.shapes.length,indices,base:group.base};
+        if(digests){
+          const d=new Float64Array(2*indices.length);
+          for(let k=0;k<indices.length;k++){d[2*k]=digests[2*indices[k]];d[2*k+1]=digests[2*indices[k]+1];}
+          entry.digests=d;entry.plan=group;
+        }
+        batch.groups.push(entry);
+        for(let k=0;k<indices.length;k++)batch.shapes.push(shapes[indices[k]]);
         batch.weight+=group.weight;
       }
       if(initial)binsOut.unshift(initial);
-      return binsOut.filter(b=>b.groups.length).map(b=>({first:b===initial,groups:b.groups,shapes:b.shapes,K:task.K,hasBoard:task.hasBoard,inside:task.inside||0,anchors:[],minArea:0,minSize:0}));
+      return binsOut.filter(b=>b.groups.length).map(b=>{
+        const t={first:b===initial,groups:b.groups,shapes:b.shapes,K:task.K,hasBoard:task.hasBoard,inside:task.inside||0,anchors:[],minArea:0,minSize:0};
+        if(apart)t.apart=apart;
+        return t;
+      });
     }
     // A cell joins any original rings whose boundaries could meet there after rounding.
     // Whole rings travel together. No cell side clips copper or introduces a vertex.
@@ -1075,7 +1089,7 @@ globalThis.WafflePolygonPour=(()=>{
         for(let k=0;k<indices.length;k++){indices[k]=to[o.indices[k]];if(k&&indices[k]<indices[k-1])rising=false;}
         if(!rising)indices.sort();
         for(let k=0;k<indices.length;k++)groupOf[indices[k]]=ordered.length;
-        ordered.push({indices,weight:o.weight,base:o.base,stood:true});
+        ordered.push({indices,weight:o.weight,base:o.base,stood:true,key:rising?o.key:undefined});
       }
       if(again.length){
         const steps=joinCells(shapes,again,boxes,edges);let r=steps.next();while(!r.done)r=steps.next();
@@ -1103,16 +1117,19 @@ globalThis.WafflePolygonPour=(()=>{
         const group=ordered[g],first=shapes[group.indices[0]].ring,x=first[0],y=first[1];
         let read=!group.stood;
         for(let q=0;!read&&q<moved.length;q+=4)read=moved[q]<=x&&moved[q+2]>=x&&moved[q+1]<=y&&moved[q+3]>=y;
-        if(read)group.base=exterior(g,x,y);
+        if(read){group.base=exterior(g,x,y);group.key=undefined;}
       }
+      let apartKeys=[];
+      for(let g=0;g<G&&apartKeys;g++)if(apart[g]){const k=old.groups[g].key;if(k===undefined)apartKeys=null;else apartKeys.push(k);}
       // batchesOf takes the heaviest first; the plan keeps this order, with each shape's group.
       const state=planOf(task,digests,boxes,ordered,groupOf);
-      return {n,boxes,ordered:ordered.slice().sort((p,q)=>q.weight-p.weight),state};
+      return {n,boxes,ordered:ordered.slice().sort((p,q)=>q.weight-p.weight),state,apart:apartKeys};
     }
     function planOf(task,digests,boxes,ordered,groupOf){
       const N=task.shapes.length;
       if(!groupOf){groupOf=new Int32Array(N);ordered.forEach((g,k)=>{for(const i of g.indices)groupOf[i]=k;});}
-      return {K:task.K,hasBoard:task.hasBoard,N,digests,boxes,groupOf,groups:ordered.map(g=>({indices:g.indices instanceof Uint32Array?g.indices:Uint32Array.from(g.indices),weight:g.weight,base:g.base}))};
+      for(const g of ordered)if(!(g.indices instanceof Uint32Array))g.indices=Uint32Array.from(g.indices);
+      return {K:task.K,hasBoard:task.hasBoard,N,digests,boxes,groupOf,groups:ordered};
     }
     // A content cache's groups for this task: from the plan it kept, else joined afresh. The new plan
     // goes to cache.next.
@@ -1443,8 +1460,8 @@ globalThis.WafflePolygonPour=(()=>{
         return {...base,packed:1,nShapes:n,nAnchors:0,head,data:task.data.subarray(starts[g.start],starts[g.start+n])};
       });
       // By content: each group's shape digests and key, and the entry it has.
-      const content=!!cache?.content,digests=content?parts.map(p=>shapeDigests(p.shapes)):null;
-      const keys=content?parts.map((p,i)=>groupKey(digests[i],groups[i].base,K,hasBoard)):null;
+      const content=!!cache?.content,digests=content?parts.map((p,i)=>groups[i].digests||shapeDigests(p.shapes)):null;
+      const keys=content?parts.map((p,i)=>{const g=groups[i],k=g.plan?.key??groupKey(digests[i],g.base,K,hasBoard);if(g.plan)g.plan.key=k;return k;}):null;
       const held=i=>cache.next.get(keys[i])||cache.previous.get(keys[i]);
       // An unchanged group known to need the snap round settles it for all, as its ordinary solve would.
       if(content&&!snap)for(let i=0;i<groups.length&&!snap;i++)if(held(i)?.natural)snap=true;
@@ -1453,7 +1470,8 @@ globalThis.WafflePolygonPour=(()=>{
       const donorOf=i=>{
         if(!donors){
           donors=new Map();
-          for(const e of cache.previous.values())if(e.snapped&&e.keys&&e.snapped.metrics[0]===13)for(let o=0;o<e.keys.length;o+=2)donors.set(e.keys[o],e);
+          const from=task.apart?task.apart.map(k=>cache.previous.get(k)):cache.previous.values();
+          for(const e of from)if(e&&e.snapped&&e.keys&&e.snapped.metrics[0]===13)for(let o=0;o<e.keys.length;o+=2)donors.set(e.keys[o],e);
         }
         const votes=new Map(),d=digests[i];let best=null,most=0;
         for(let o=0;o<d.length;o+=2){const e=donors.get(d[o]);if(!e)continue;const v=(votes.get(e)||0)+1;votes.set(e,v);if(v>most){most=v;best=e;}}
@@ -1552,7 +1570,7 @@ globalThis.WafflePolygonPour=(()=>{
     // by content): {scatter, passes, metrics}, or null when the task does not go by groups.
     function groupedRows(task,cache){
       const g=plannedGroups(task,cache);if(!g)return null;
-      const steps=componentRows(task,batchesOf(task,g.ordered,1,g.n));let r=steps.next();
+      const steps=componentRows(task,batchesOf(task,g.ordered,1,g.n,g.state.digests,g.apart));let r=steps.next();
       while(!r.done)r=steps.next(r.value.map(t=>componentBatch(t,cache)));
       return r.value;
     }
@@ -1657,7 +1675,7 @@ globalThis.WafflePolygonPour=(()=>{
         return r||globalThis.WaffleEngine?.pourSolve?.(task);
       }
       // A content cache keeps the pour's groups between solves (plannedGroups).
-      if(cache?.content&&cache.next){const g=plannedGroups(task,cache);batches=g?batchesOf(task,g.ordered,1,g.n):null;}
+      if(cache?.content&&cache.next){const g=plannedGroups(task,cache);batches=g?batchesOf(task,g.ordered,1,g.n,g.state.digests,g.apart):null;}
       else{
         const plan=partitionSteps(task,1,!!cache);let planned=plan.next();
         while(!planned.done)planned=plan.next();

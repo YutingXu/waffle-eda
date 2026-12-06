@@ -279,11 +279,13 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
   // The exact refill of a board sent whole prepares every shape again, so its cache goes by content
   // (cache.content): copies of the same shapes reuse the solved boundaries, and a changed vertex,
   // tag, class, winding or board flag does not.
+  // Every other solve gets the task packed, as a solve worker does (its shapes are then read in place,
+  // PourCore unpackLazy): both forms give each shape the same digest, so either finds the other's groups.
   const copy = list => list.map(s => ({...s, ring:s.ring.slice(), tags:s.tags ? s.tags.slice() : null}));
-  let kept = new Map();
+  let kept = new Map(), sends = 0;
   function resent(shapes,options={}) {
     const t = {...task,shapes:copy(shapes),...options}, cache = {previous:kept,next:new Map(),content:true};
-    const calls = engine.stats.calls, result = core.solve(t,cache), used = engine.stats.calls-calls;
+    const calls = engine.stats.calls, result = core.solve(sends++ % 2 ? core.pack(t).task : t,cache), used = engine.stats.calls-calls;
     kept = cache.next;
     assert.deepEqual(clean(result),clean(engine.pourSolve(t)));
     return used;
@@ -436,12 +438,41 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
         else obstacles[at] = moved;
       }
       const t = {shapes: copy([outline, ...obstacles]), K, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0}, cache = {previous: kept, next: new Map(), content: true, stats: plan};
-      const got = core.solve(t, cache), want = engine.pourSolve(t);
+      const got = core.solve(step % 2 ? core.pack(t).task : t, cache), want = engine.pourSolve(t);
       kept = cache.next; steps++;
       assert.deepEqual(clean(got).islands, clean(want).islands, "kept groups, step " + step);
     }
     assert.ok(plan.planKept >= steps - 6, "the groups were kept between solves: " + JSON.stringify(plan));
     console.log("engine-pour: over " + steps + " edits of " + obstacles.length + " clustered obstacles the cache kept its groups " + plan.planKept + " times; islands equal fresh solves");
+  }
+  // A kept group keeps the content key it was solved under only while its shapes keep their order
+  // and its exterior winding: shapes that stand but change places in the task (an item moved in the
+  // list) put the group's records in another order. Clusters of three discs, each edge tag its own.
+  {
+    const K = 6, pitch = 600, side = 8, plan = {};
+    let obstacles = [], tag = 0;
+    for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) {
+      const x = 400 + i * pitch, y = 400 + j * pitch;
+      obstacles.push(disc(2, x, y, 120, 10, ++tag), disc(2, x + 150, y + 40, 90, 8, ++tag), disc(2, x - 100, y - 160, 110, 9, ++tag));
+    }
+    const span = 800 + side * pitch;
+    const outline = {cls: 0, sign: 1, tags: null, ring: Int32Array.from([0, 0, span, 0, span, span, 0, span])};
+    const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
+    let kept = new Map();
+    for (let step = 0; step < 12; step++) {
+      if (step) {
+        obstacles = obstacles.slice();
+        const at = obstacles.findIndex(sh => sh.tags[0] % 3 === 1 && r() < .1);
+        // Two discs of one cluster swap places, or one goes to the end of the list.
+        if (step % 2) { const k = obstacles.findIndex(sh => sh.tags[0] === obstacles[at].tags[0] + 2); [obstacles[at], obstacles[k]] = [obstacles[k], obstacles[at]]; }
+        else obstacles.push(obstacles.splice(at, 1)[0]);
+      }
+      const t = {shapes: copy([outline, ...obstacles]), K, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0}, cache = {previous: kept, next: new Map(), content: true, stats: plan};
+      const got = core.solve(step % 3 ? core.pack(t).task : t, cache), want = engine.pourSolve(t);
+      kept = cache.next;
+      assert.deepEqual(clean(got).islands, clean(want).islands, "reordered shapes, step " + step);
+    }
+    assert.ok(plan.planKept >= 10, "the groups were kept between solves: " + JSON.stringify(plan));
   }
   // Stage 2 with island shaping through the cache (PourCore shapedSolve): the copper of a pour among
   // clustered obstacles, less earlier copper, with Remove Necks and with Outlines Only, anchors and
