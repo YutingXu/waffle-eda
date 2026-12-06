@@ -108,7 +108,7 @@ globalThis.WafflePartInspector = (() => {
           try {
             const check = S?.canTransition ? S.canTransition(primary, next, {project: proj}) : {ok: true, warnings: []};
             if (!check.ok) { sel.value = life; ctx.info?.(check.errors[0]); return; }
-            ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(primary, next, {project: proj}); else primary.state = next; }, "Change lifecycle state", [{library: true}]);
+            ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(primary, next, {project: proj}); else primary.state = next; }, "Change lifecycle state", [{library: [primary]}]);
             ctx.info?.((primary.name || primary.id) + " marked " + (lifeLabels[next] || next));
           } catch (e) { sel.value = life; ctx.info?.(e.message); }
         };

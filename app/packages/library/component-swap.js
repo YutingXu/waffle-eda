@@ -334,7 +334,7 @@ globalThis.WaffleSwap = (() => {
   // touched (optional): a list that receives what the call changed, as the undo journal's hints.
   function apply(project,plan,touched){
     if(!plan?.ok)return project;
-    for(const d of plan.addDefs||[])if(!project.library.some(x=>x.id===d.id)){project.library.push(JSON.parse(JSON.stringify(d)));touched?.push({library:true});}
+    for(const d of plan.addDefs||[])if(!project.library.some(x=>x.id===d.id)){const copy=JSON.parse(JSON.stringify(d));project.library.push(copy);touched?.push({library:[copy]});}
     const docs=new Map(project.documents.map(d=>[d.id,d])),owners=new Map(),found=(d,item)=>{if(!owners.has(d))owners.set(d,new Set());owners.get(d).add(item);return item;};
     const find=(docId,id)=>{
       const d=docs.get(docId);const hit=d?.items.find(i=>i.id===id);if(hit)return found(d,hit);

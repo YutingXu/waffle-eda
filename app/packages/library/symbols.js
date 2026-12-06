@@ -50,10 +50,11 @@ globalThis.WaffleSymbols = (() => {
     for(let n=0;n<6;n++)zig.push([-edge+(n+.5)*2*edge/6,n%2?.93:-.93]);
     return [...leads,shape([...zig,[edge,0]])];
   }
+  // Returns {changed, skipped, defs}: defs are the definitions it changed.
   function applyPreferences(project,settings) {
-    if(!settings && !project.symbolPreferences)return {changed:0,skipped:[]};
+    if(!settings && !project.symbolPreferences)return {changed:0,skipped:[],defs:[]};
     const chosen=preferences({symbolPreferences:settings || project.symbolPreferences});
-    const mapped=new Map(chosen.mappings), skipped=new Set();
+    const mapped=new Map(chosen.mappings), skipped=new Set(), defs=[];
     let changed=0;
     for(const def of project.library){
       if(!def.symbol)continue;
@@ -61,7 +62,7 @@ globalThis.WaffleSymbols = (() => {
       if(!style || style==="source"){
         if(def.sourceSymbolShapes){
           def.symbol={...def.symbol,shapes:def.sourceSymbolShapes};
-          delete def.sourceSymbolShapes;changed++;
+          delete def.sourceSymbolShapes;changed++;defs.push(def);
         }
         continue;
       }
@@ -71,10 +72,10 @@ globalThis.WaffleSymbols = (() => {
       if(JSON.stringify(def.symbol.shapes)===JSON.stringify(shapes))continue;
       if(!def.sourceSymbolShapes)def.sourceSymbolShapes=def.symbol.shapes;
       def.symbol={...def.symbol,shapes};
-      changed++;
+      changed++;defs.push(def);
     }
     project.symbolPreferences=chosen;
-    return {changed,skipped:[...skipped]};
+    return {changed,skipped:[...skipped],defs};
   }
   function open(ctx) {
     const {project,edit,info}=ctx, prefs=preferences(project), mapped=new Map(prefs.mappings);
@@ -149,7 +150,7 @@ globalThis.WaffleSymbols = (() => {
     const mkBtn=(text,fn,cls,variant)=>globalThis.WaffleUI?.nativeButton?WaffleUI.nativeButton(text,fn,cls,null,{variant}):Object.assign(node("button",text,cls),{type:"button",onclick:fn});
     const cancel=mkBtn("Cancel",()=>dialog.close()),apply=mkBtn("Apply to project",()=>{
       const settings={...prefs,mappings:[...mapped]};
-      let report;edit(()=>{report=applyPreferences(project,settings);},undefined,[{library:true},{fields:["symbolPreferences"]}]);
+      let report;edit(()=>{report=applyPreferences(project,settings);},undefined,()=>[{library:report.defs},{fields:["symbolPreferences"]}]);
       const msg=report.changed+" symbol definition"+(report.changed===1?"":"s")+" updated.";
       info(msg);if(!report.skipped.length){dialog.close();return;}
       dialog.replaceChildren(heading,node("p",msg),node("p","These symbols kept their library drawings."));
