@@ -11,26 +11,6 @@ const step = (page, label, ...rest) => { if (process.env.DECLARED_EDITS_TRACE) c
 const act = (page, name) => page.evaluate(name => WaffleNavHost.act(name), name);
 const show = (page, id) => page.evaluate(id => { const h = WaffleNavHost; h.selectDocument(id); h.setTool("select"); h.select([]); h.view().fit(h.doc(), h.defs()); h.redraw(); h.flushChrome?.(); }, id);
 
-// step() for an edit that takes the project's own keys out and puts them back (a design replaced by a
-// stored one): undo and redo restore every value, and may leave the project's keys in another order.
-const content = json => { const p = JSON.parse(json); return JSON.stringify(Object.fromEntries(Object.keys(p).sort().map(k => [k, p[k]]))); };
-async function replaced(page, label, run) {
-  await idle(page);
-  const before = await state(page);
-  await run(page);
-  const after = await state(page);
-  assert.notEqual(content(after.json), content(before.json), label + ": changed the project");
-  assert.equal(after.missed, before.missed, label + ": declared everything it changed");
-  assert.ok(after.scoped > before.scoped, label + ": was recorded from its declaration");
-  assert.equal(after.full, before.full, label + ": did not compare the whole project");
-  assert.equal(after.steps - before.steps, 1, label + ": one undo step");
-  await page.evaluate(() => WaffleNavHost.act("undo")); await idle(page);
-  assert.equal(content((await state(page)).json), content(before.json), label + ": undo restores the project");
-  await page.evaluate(() => WaffleNavHost.act("redo")); await idle(page);
-  assert.equal(content((await state(page)).json), content(after.json), label + ": redo restores the edit");
-  assert.deepEqual(page.declaredErrors, [], label + ": no page error");
-}
-
 async function jobSets(page) {
   await show(page, "board");
   await act(page, "output-jobs");
@@ -94,10 +74,12 @@ async function revisions(page) {
   });
   if (await dialog.getByRole("button", {name: "← Back"}).count()) await dialog.getByRole("button", {name: "← Back"}).click();
   await step(page, "mark a revision obsolete", () => dialog.getByRole("button", {name: /^Mark Rev A obsolete/}).click());
-  await replaced(page, "start the next revision from a released one", async () => {
+  // The design replaced by a stored one (the library as a whole with it): the project's keys are taken out
+  // and put back, and undo and redo put them back in their order too.
+  await step(page, "start the next revision from a released one", async () => {
     await dialog.getByRole("button", {name: "Start the next revision from Rev A"}).click();
     await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "B");
-  });
+  }, {library: true});
   await page.keyboard.press("Escape");
 }
 
@@ -159,6 +141,34 @@ async function historyRestore(page) {
   await step(page, "restore: a library entry with an object", () => restore(page, `
     p.library.find(d => d.id === "std-c").value = "10 nF";
     doc("sheet").items.find(i => i.id === "R3").value = "22k";`));
+  // An earlier order: declared as a reorder of the objects it moves, not compared as a whole project.
+  const swap = (list, a, b) => `{ const l = ${list}, i = l.findIndex(x => x.id === "${a}"), j = l.findIndex(x => x.id === "${b}"); [l[i], l[j]] = [l[j], l[i]]; }`;
+  await step(page, "restore: objects put back in another order", () => restore(page, swap(`doc("board").items`, "br", "br2")));
+  await step(page, "restore: definitions put back in another order", () => restore(page, swap("p.library", "std-r", "std-c")));
+}
+
+// The display units stay as they are across undo and redo: the editor puts them back after the restore
+// and declares it, so the check that follows every undo and redo finds nothing it was not told.
+async function units(page) {
+  await show(page, "board");
+  await idle(page);
+  const s0 = await state(page), units = json => JSON.parse(json).units, viaX = json => JSON.parse(json).documents.find(d => d.id === "board").items.find(i => i.id === "viaA1").x;
+  await page.evaluate(() => { const h = WaffleNavHost, via = h.doc().items.find(i => i.id === "viaA1"); h.edit(() => { via.x += 1; }, "Move", [via]); h.act("toggle-units"); });
+  const s1 = await state(page);
+  assert.equal(units(s1.json), "mil", "units: switched");
+  await page.evaluate(() => WaffleNavHost.act("undo")); await idle(page);
+  const s2 = await state(page);
+  assert.equal(viaX(s2.json), viaX(s0.json), "units: the move is undone");
+  assert.equal(units(s2.json), "mil", "units: kept across undo");
+  assert.equal(s2.missed, s1.missed, "units: the editor declared the units it kept");
+  assert.ok(s2.restored > s1.restored, "units: the undo was verified");
+  await page.evaluate(() => WaffleNavHost.act("redo")); await idle(page);
+  const s3 = await state(page);
+  assert.equal(s3.json, s1.json, "units: redo");
+  assert.equal(s3.missed, s1.missed);
+  await page.evaluate(() => WaffleNavHost.act("toggle-units")); await idle(page);
+  assert.equal(units((await state(page)).json), undefined);
+  assert.deepEqual(page.declaredErrors, [], "units: no page error");
 }
 
 // The guided tutorial's "Skip this step" does each step for the user in a fresh practice project.
@@ -210,6 +220,7 @@ async function test(browser) {
     await proposals(page);
     await historyRestore(page);
     await clipboardCommands(page);
+    await units(page);
     await revisions(page);
   } finally { await page.close(); }
 }

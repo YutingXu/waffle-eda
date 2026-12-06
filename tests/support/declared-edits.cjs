@@ -10,7 +10,9 @@
 //   - was recorded from its declaration (a declared record, and no comparison of the whole project),
 //   - did not compare every library definition (unless the step says {library: true}: an edit that
 //     rewrites the library as a whole),
-//   - undoes to the bytes before it and redoes to the bytes after it.
+//   - undoes to the bytes before it and redoes to the bytes after it, and after each undo and redo the
+//     store's full comparison finds the project as the replay left it (nothing the editor changed after
+//     the restore went unreported).
 // run is a function of the page (Playwright calls, or page.evaluate of an in-page action).
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
 
@@ -59,12 +61,13 @@ const state = page => page.evaluate(() => {
   const U = WaffleUndoStore, h = WaffleNavHost;
   U.sync(h.project());
   const s = U.stats();
-  return {json: JSON.stringify(h.project()), scoped: s.scoped, full: s.full, missed: s.missed, library: s.library, defs: s.defs, steps: h.undoSteps().history.length};
+  return {json: JSON.stringify(h.project()), scoped: s.scoped, full: s.full, missed: s.missed, restored: s.restored, library: s.library, defs: s.defs, steps: h.undoSteps().history.length};
 });
 
-// An undo or redo leaves a whole-project check for the next idle time; it runs here instead, so that it
-// does not land inside the next action and count as that action's comparison.
-const idle = page => page.evaluate(() => { const U = WaffleUndoStore, p = WaffleNavHost.project(); U.sync(p); U.touch(p); U.sync(p); });
+// With verification on, an undo or redo leaves a whole-project check for the next sync (it throws when
+// the project differs from what the replay left); it runs here, so that it does not land inside the next
+// action.
+const idle = page => page.evaluate(() => { const U = WaffleUndoStore, p = WaffleNavHost.project(); U.sync(p); });
 
 async function step(page, label, run, {steps = 1, full = 0, library = false} = {}) {
   await idle(page);
@@ -81,10 +84,14 @@ async function step(page, label, run, {steps = 1, full = 0, library = false} = {
   await idle(page);
   const undone = await state(page);
   assert.ok(undone.json === before.json, label + ": undo restores the project" + firstDifference(before.json, undone.json));
+  assert.equal(undone.missed, after.missed, label + ": after undo, nothing changed that the store did not record");
+  assert.ok(undone.restored > after.restored, label + ": the undo was verified");
   for (let i = after.steps - before.steps; i > 0; i--) await page.evaluate(() => WaffleNavHost.act("redo"));
   await idle(page);
   const redone = await state(page);
   assert.ok(redone.json === after.json, label + ": redo restores the edit" + firstDifference(after.json, redone.json));
+  assert.equal(redone.missed, after.missed, label + ": after redo, nothing changed that the store did not record");
+  assert.ok(redone.restored > undone.restored, label + ": the redo was verified");
   assert.deepEqual(page.declaredErrors, [], label + ": no page error");
   return {before, after};
 }

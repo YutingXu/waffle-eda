@@ -387,3 +387,55 @@ const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
 
 console.log("PASS pin-to-pad pairing: matched sibling, authored duplicate and case, blanks, exposed pads");
 }
+
+// Parts by definition from the undo journal's item projections (WaffleUndoStore.partsOf) against a pass
+// over every document: usage and updateParts give the same answers on a project the journal holds as on
+// a copy it does not, after random edits, and inside an edit that moved parts to a new definition before
+// updating them (a partial update from a library, library-diff.js applyUpdate).
+{
+  require(require("../support/app-source-paths.cjs").appFile("undo-store"));
+  const U=WaffleUndoStore;
+  let seed=17;const rnd=n=>{seed=(seed*1103515245+12345)%2147483648;return Math.floor(seed/2147483648*n);};
+  for(const size of [6,1500]){
+    const p=A.project("Parts",WaffleParts.catalogue),[sch,brd]=p.documents,defs=["std-r","std-c","std-led"];
+    for(let k=0;k<size;k++){
+      const def=defs[k%3],ref=(def==="std-c"?"C":def==="std-led"?"D":"R")+k;
+      sch.items.push({id:"s"+k,kind:"part",def,ref,value:"",x:(k%40)*10,y:Math.floor(k/40)*10,angle:0});
+      brd.items.push({id:"b"+k,kind:"part",def,ref,value:"",x:k,y:0,angle:0,layer:"Top",pinNets:{}});
+      if(k%5===0)brd.items.push({id:"v"+k,kind:"via",x:k,y:1,diameter:.6,drill:.3,layer:"Multi"});
+    }
+    U.reset();U.mark(p);
+    const history=[],future=[];
+    const edit=(fn,hint)=>{const m=U.mark(p);fn();U.checkpoint(history,future,m);U.record(p,hint);};
+    const ids=list=>list.map(u=>u.doc.id+":"+u.item.id).join();
+    const copy=()=>JSON.parse(JSON.stringify(p));
+    for(let s=0;s<40;s++){
+      const d=[sch,brd][rnd(2)],it=d.items[rnd(d.items.length)];
+      if(it.kind==="part"&&rnd(2))edit(()=>{it.def=defs[rnd(3)];},{doc:d,items:[it]});
+      else if(rnd(2)){const n={...it,id:"n"+s};edit(()=>{d.items.splice(rnd(d.items.length),0,n);},{doc:d,items:[n]});}
+      else edit(()=>{d.items.splice(d.items.indexOf(it),1);},{doc:d,items:[it]});
+      for(const def of defs){
+        assert.ok(U.partsOf(p,[def]),"the journal answers");
+        assert.equal(ids(L.usage(p,def)),ids(L.usage(copy(),def)),"usage of "+def+" after step "+s);
+      }
+    }
+    // A partial update: inside one edit a new definition is stored, some parts move to it, then they are updated.
+    const old=p.library.find(d=>d.id==="std-r"),next={...JSON.parse(JSON.stringify(old)),id:"std-r-2",value:"22k"};
+    const run=project=>{
+      const before=project.library.find(d=>d.id==="std-r");
+      L.replaceDef(project,JSON.parse(JSON.stringify(next)));
+      const picked=project.documents.flatMap(d=>d.items.filter(i=>i.kind==="part"&&i.def==="std-r"&&/[05]$/.test(i.id)));
+      for(const i of picked)i.def=next.id;
+      const r=L.updateParts(project,project.library.find(d=>d.id===next.id),{oldDef:before});
+      return [r.parts,r.values,picked.length];
+    };
+    const scanned=copy(),expected=run(scanned);
+    let got;
+    edit(()=>{got=U.duringEdit(()=>run(p));});
+    assert.deepEqual(got,expected,"updateParts inside an edit finds the parts the edit moved");
+    assert.ok(got[0]>0,"parts were updated");
+    assert.equal(JSON.stringify(p),JSON.stringify(scanned),"the same project as a pass over every document gives");
+    U.reset();
+  }
+  console.log("PASS parts by definition from the journal: usage after random edits, updateParts inside an edit");
+}

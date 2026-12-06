@@ -32,7 +32,9 @@ function editor(project) {
   return {history, future, get project() { return project; },
     edit(fn, hint) { const before = mark(); fn(); U.checkpoint(history, future, before, "e"); U.record(project, hint); },
     derive(fn) { fn(); U.touch(project); U.sync(); },
-    go(n) { const here = mark(), t = U.jump(history, future, here, n); if (!t) return null; project = U.root(); U.touch(project); return t; }};
+    // As the editor restores: a touch that says it follows the restore. The sync then compares the whole
+    // project with the shadow the replay left, which must find nothing.
+    go(n) { const here = mark(), t = U.jump(history, future, here, n); if (!t) return null; project = U.root(); U.touch(project, undefined, true); U.sync(); return t; }};
 }
 
 // One random edit of the library and the definitions it names: one changed in place, one added, one
@@ -323,6 +325,104 @@ for (const size of [0, 1500]) test("reconcile naming the definitions it installs
   const named = run(true), whole = run(false);
   assert.equal(named.json, whole.json);
   assert.deepEqual(named.outcomes, whole.outcomes, "the same records as with the whole library");
+});
+
+// The parts placed with given definitions, from the item projections (partsOf), against a pass over every
+// document, after random declared edits, undos, redos and jumps on a sheet and a board of thousands of
+// objects and on small ones. Inside an edit (nothing recorded yet) the answer is the project as the edit
+// began, the parts the edit moved away from the definitions it names in `left` included.
+for (const size of [12, 3000]) test("parts by definition: the projections answer as a pass over the documents does (" + size + " objects)", () => {
+  seed = 77 + size;
+  const defs = Array.from({length: 9}, (_, i) => "def" + i);
+  const make = (k, d) => k % 3 ? {id: d + "-" + k, kind: "part", def: defs[k % defs.length], ref: "R" + k, x: k, y: 0} : {id: d + "-" + k, kind: "via", x: k, y: 1};
+  const p = {name: "Parts", library: defs.map(id => ({id, name: id})), documents: [
+    {id: "s", kind: "schematic", name: "Sheet", items: Array.from({length: size}, (_, k) => make(k, "s"))},
+    {id: "b", kind: "pcb", name: "Board", items: Array.from({length: size}, (_, k) => make(k, "b"))}]};
+  const E = editor(p);
+  const scan = ids => { const want = new Set(ids), out = []; for (const d of p.documents) for (const i of d.items) if (i.kind === "part" && want.has(i.def)) out.push(d.id + ":" + i.id); return out; };
+  const read = (ids, left) => { const r = U.partsOf(p, ids, left); assert.ok(r, "the journal answers"); return r.map(([d, i]) => d.id + ":" + i.id); };
+  const pick = () => { const n = 1 + rnd(3), out = new Set(); while (out.size < n) out.add(defs[rnd(defs.length)]); return [...out]; };
+  let nid = 0;
+  for (let s = 0; s < 220; s++) {
+    const d = p.documents[rnd(2)], items = d.items, it = items[rnd(items.length)], c = rnd(9);
+    if (c < 3 && it?.kind === "part") E.edit(() => { it.def = defs[rnd(defs.length)]; }, {doc: d, items: [it]});
+    else if (c === 3) { const n = make(1 + 3 * rnd(100), d.id + "n" + (++nid)); E.edit(() => { items.splice(rnd(items.length + 1), 0, n); }, {doc: d, items: [n]}); }
+    else if (c === 4 && it && items.length > 4) E.edit(() => { items.splice(items.indexOf(it), 1); }, {doc: d, items: [it]});
+    else if (c === 5 && it) { const n = {...it, def: defs[rnd(defs.length)], kind: rnd(2) ? "part" : "via"}; E.edit(() => { items[items.indexOf(it)] = n; }, {doc: d, items: [it, n]}); }
+    else if (c === 6 && it?.kind === "via") E.edit(() => { it.kind = "part"; it.def = defs[rnd(defs.length)]; }, {doc: d, items: [it]});
+    else if (c === 7 && E.history.length) E.go(-1 - rnd(Math.min(3, E.history.length)));
+    else if (c === 8 && E.future.length) E.go(1 + rnd(Math.min(2, E.future.length)));
+    const ids = pick();
+    assert.deepEqual(read(ids), scan(ids), "step " + s + ": parts of " + ids);
+    // Inside an edit: parts moved from one definition to another, then asked for with the one they left.
+    if (s % 11 === 0) {
+      const from = defs[rnd(defs.length)], to = defs[rnd(defs.length)], hint = [];
+      E.edit(() => {
+        for (const doc of p.documents) {
+          const moved = [];
+          for (const i of doc.items) if (i.kind === "part" && i.def === from && rnd(2)) { i.def = to; moved.push(i); }
+          // and one part of each taken out
+          for (const def of [from, to]) { const k = doc.items.findIndex(i => i.kind === "part" && i.def === def); if (k >= 0) moved.push(...doc.items.splice(k, 1)); }
+          hint.push({doc, items: moved});
+        }
+        assert.deepEqual(read([to], [from]), scan([to]), "step " + s + ": inside the edit, parts moved to " + to);
+        assert.deepEqual(read([from], [from]), scan([from]), "step " + s + ": inside the edit, parts left with " + from);
+      }, hint);
+    }
+  }
+  // Not answered while a change is not recorded.
+  p.documents[0].items[0].def = "def1"; U.touch(p);
+  assert.equal(U.partsOf(p, ["def1"]), null);
+  U.sync();
+  assert.deepEqual(read(["def1"]), scan(["def1"]));
+  assert.equal(U.stats().missed, 0);
+});
+
+// A declared reorder ({doc, items, order: true}, {library: [...], order: true}): the named objects are put in
+// the places they held among them, in another order. Recorded from the declaration (no comparison of the
+// list, let alone the project), verified in full after each record, and undo, redo and jumps reproduce
+// every state's bytes; on lists of thousands and small ones. A reorder that moved an object it did not
+// name is caught.
+for (const size of [12, 3000]) test("a declared reorder is recorded from what it names (" + size + " objects)", () => {
+  seed = 501 + size;
+  const p = {name: "Order", library: Array.from({length: size}, (_, k) => ({id: "d" + k, name: "D" + k})),
+    documents: [{id: "b", kind: "pcb", name: "Board", items: Array.from({length: size}, (_, k) => ({id: "i" + k, kind: "via", x: k, y: 0}))}]};
+  const E = editor(p), d = p.documents[0], states = [json(p)];
+  // Permutes k places of the list: returns the objects that moved.
+  const shuffle = (list, k) => {
+    const at = new Set(); while (at.size < Math.min(k, list.length)) at.add(rnd(list.length));
+    const places = [...at].sort((a, b) => a - b), objs = places.map(i => list[i]);
+    for (let i = objs.length - 1; i > 0; i--) { const j = rnd(i + 1); [objs[i], objs[j]] = [objs[j], objs[i]]; }
+    const moved = [];
+    places.forEach((i, j) => { if (list[i] !== objs[j]) moved.push(objs[j]); list[i] = objs[j]; });
+    return moved;
+  };
+  for (let s = 0; s < 60; s++) {
+    const before = U.stats(), c = rnd(4);
+    if (c === 0) { const moved = []; E.edit(() => moved.push(...shuffle(d.items, 2 + rnd(6))), [{doc: d, items: moved, order: true}]); }
+    else if (c === 1) { const moved = []; E.edit(() => moved.push(...shuffle(p.library, 2 + rnd(6))), [{library: moved, order: true}]); }
+    else if (c === 2) { const it = d.items[rnd(d.items.length)], moved = [it]; E.edit(() => { moved.push(...shuffle(d.items, 3)); it.x += 1; }, [{doc: d, items: moved, order: true}]); }
+    else { const n = {id: "n" + s, kind: "via", x: -s, y: 1}, moved = [n]; E.edit(() => { moved.push(...shuffle(d.items, 3)); d.items.splice(rnd(d.items.length), 0, n); }, [{doc: d, items: moved, order: true}]); }
+    const after = U.stats();
+    assert.equal(after.full - before.full, 0, "step " + s + ": recorded from its declaration");
+    assert.equal(after.missed - before.missed, 0, "step " + s + ": nothing it did not name");
+    if (c < 3) assert.equal(after.told - before.told, after.structure - before.structure, "step " + s + ": the reorder is read from what it names");
+    states.length = E.history.length + 1; states[E.history.length] = json(p);
+  }
+  const n = E.history.length;
+  while (E.go(-1)) assert.equal(json(p), states[E.history.length], "undo to step " + E.history.length);
+  while (E.go(1)) assert.equal(json(p), states[E.history.length], "redo to step " + E.history.length);
+  for (let j = 0; j < 12; j++) { const to = rnd(n + 1); if (to - E.history.length) E.go(to - E.history.length); assert.equal(json(p), states[to], "jump to step " + to); }
+  // A reorder that also moved objects it did not name (two of them swapped elsewhere in the list).
+  const [a, b, c, e] = [d.items[1], d.items[3], d.items[5], d.items[7]];
+  assert.throws(() => E.edit(() => { d.items[1] = b; d.items[3] = a; d.items[5] = e; d.items[7] = c; }, [{doc: d, items: [a, b], order: true}]), /did not report/);
+  // One that put an object it did not name in a named one's place is compared as a list, and recorded.
+  const [f, g, k] = [d.items[2], d.items[4], d.items[6]], was = U.stats();
+  E.edit(() => { d.items[2] = g; d.items[4] = k; d.items[6] = f; }, [{doc: d, items: [f, g], order: true}]);
+  assert.equal(U.stats().missed, was.missed);
+  assert.deepEqual([d.items[2], d.items[4], d.items[6]], [g, k, f]);
+  E.go(-1); assert.deepEqual([d.items[2], d.items[4], d.items[6]], [f, g, k]);
+  assert.equal(U.stats().mismatch, 0);
 });
 
 test("the hash kept from edit to edit follows order and plain containers", () => {
