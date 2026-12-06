@@ -42,23 +42,9 @@ globalThis.WaffleGenericParts = (() => {
   const fail = m => { throw Error(m); };
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
 
-  // ------------------------------------------------------------------ hashing (stable ids and digests)
-  function fnv(text, seed = 0x811c9dc5) {
-    let h = seed >>> 0;
-    for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-    return h.toString(16).padStart(8, "0");
-  }
-  const hash = text => fnv(text) + fnv(text, 0x9e3779b9);
-  // JSON with sorted object keys, so equal values always hash alike.
-  function canonical(v) {
-    if (Array.isArray(v)) return "[" + v.map(canonical).join(",") + "]";
-    if (obj(v)) return "{" + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}";
-    return JSON.stringify(v);
-  }
-  function digestOf(def) {
-    const {symbol, schDrawing, footprint} = A().definitionGeometry(def);
-    return hash(canonical({symbol:symbol || null, schDrawing:schDrawing || null, footprint:footprint || null}));
-  }
+  // Hashing, digests and what a generic definition is: generic-definitions.js (loaded with the app).
+  if (!globalThis.WaffleGenericDefinitions && typeof require === "function") require("./generic-definitions.js");
+  const {fnv, hash, canonical, digestOf, isGeneric, customised} = globalThis.WaffleGenericDefinitions;
 
   // ------------------------------------------------------------------ values
   // Engineering notation: 4k7, 4.7k, 4.7 kΩ, 100n, 100nF, 2u2, 2.2µH, 4R7, R10, 0R, 1M, 1meg, 16MHz,
@@ -538,8 +524,6 @@ globalThis.WaffleGenericParts = (() => {
     def.generic.digest = digestOf(def);
     return def;
   }
-  const isGeneric = d => !!d && obj(d.generic) && typeof d.generic.family === "string";
-  const customised = d => isGeneric(d) && d.generic.digest !== digestOf(d);
   // The project's definition for these parameters, added if missing. Returns the def.
   // added (optional): a list that receives the definition when it was added.
   function ensure(project, spec, added) {

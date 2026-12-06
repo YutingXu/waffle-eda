@@ -1734,6 +1734,13 @@ globalThis.WaffleUndoStore = (() => {
     }
     return out;
   }
+  // The item projection of doc (documentItems) as the journal last recorded the document: inside an edit,
+  // as the document was before it (its definitions by object id: defs, its objects: byId). null when the
+  // journal cannot say (a change not yet recorded, another project).
+  function recordedItems(project, doc) {
+    if (!root || root.ref !== project || dirty || scope || quiet || !project.documents?.includes(doc) || !Array.isArray(doc.items)) return null;
+    return documentItems(doc, project, versionsOf(doc));
+  }
   // A collapsed board overview survives every revision that leaves what it shows as it is. What it shows of
   // the items (their counts, the class names) is among the caller's inputs: no edit is classified here. It
   // shows nothing of the library but what the items take from it (the class names), so a library change
@@ -2348,7 +2355,7 @@ globalThis.WaffleUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),

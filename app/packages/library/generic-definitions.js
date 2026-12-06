@@ -1,0 +1,124 @@
+"use strict";
+// Generic definitions (generic-parts.js makes them): what a definition marked def.generic is, whether
+// it was edited by hand, and the rule that a generic definition no placed part uses leaves the library
+// with the edit that took its last part away, in the same undo step (so undo brings both back).
+//
+//   WaffleGenericDefinitions.isGeneric(def) / digestOf(def) / customised(def)
+//   WaffleGenericDefinitions.removable(project, def)       -> a generic definition the rule may remove
+//   WaffleGenericDefinitions.before(project, journal)      -> before an edit (the journal reads the documents)
+//   WaffleGenericDefinitions.settle(project, touched, doc, journal)
+//                                                          -> the definitions an edit left unused, removed
+//
+// A definition edited by hand (customised: its geometry no longer matches generic.digest) is the
+// person's own work and stays when its last part goes, as it stays when a part is regenerated (the
+// generator never regenerates over it); so does a definition a component family names. A project as
+// it is opened keeps every definition: only an edit removes one.
+//
+// Loaded with the app (the editor settles every edit with it); generic-parts.js reads its helpers.
+globalThis.WaffleGenericDefinitions = (() => {
+  const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
+  // ------------------------------------------------------------------ hashing (stable ids and digests)
+  function fnv(text, seed = 0x811c9dc5) {
+    let h = seed >>> 0;
+    for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(16).padStart(8, "0");
+  }
+  const hash = text => fnv(text) + fnv(text, 0x9e3779b9);
+  // JSON with sorted object keys, so equal values always hash alike.
+  function canonical(v) {
+    if (Array.isArray(v)) return "[" + v.map(canonical).join(",") + "]";
+    if (obj(v)) return "{" + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}";
+    return JSON.stringify(v);
+  }
+  function digestOf(def) {
+    const {symbol, schDrawing, footprint} = globalThis.Waffle.definitionGeometry(def);
+    return hash(canonical({symbol: symbol || null, schDrawing: schDrawing || null, footprint: footprint || null}));
+  }
+  const isGeneric = d => !!d && obj(d.generic) && typeof d.generic.family === "string";
+  const customised = d => isGeneric(d) && d.generic.digest !== digestOf(d);
+  const familyMember = (project, id) => Array.isArray(project.componentFamilies) &&
+    project.componentFamilies.some(f => Array.isArray(f?.members) && f.members.some(m => m?.defId === id));
+  const removable = (project, def) => isGeneric(def) && !customised(def) && !familyMember(project, def.id);
+
+  // The parts of the project placed with definition `id`, read whole (when the journal cannot say).
+  function used(project, id) {
+    for (const d of project.documents || []) for (const i of d.items || []) if (i?.kind === "part" && i.def === id) return true;
+    return false;
+  }
+  // The objects an edit's hint names, per document: Map document -> [object or id, …], or null when the
+  // hint names no objects one by one (nothing declared, or a whole document). doc: the edited document.
+  function named(project, touched, doc) {
+    if (touched == null) return null;
+    const list = Array.isArray(touched) ? touched : [touched], out = new Map();
+    const docOf = d => typeof d === "string" ? project.documents?.find(x => x.id === d) : d;
+    const add = (d, items) => { if (!d) return; let l = out.get(d); if (!l) out.set(d, l = []); for (const i of items) l.push(i); };
+    const scopes = list.some(h => h && !h.kind && (h.doc?.items || h.library === true || Array.isArray(h.library) || h.fields));
+    for (const h of list) {
+      if (!h) continue;
+      if (!scopes) { add(doc, [h]); continue; }
+      if (h.kind || typeof h === "string") { add(doc, [h]); continue; }
+      if (!h.items) continue;
+      const d = docOf(h.doc) || doc;
+      if (h.fields === true || d && h.items === d.items) return null;
+      add(d, h.items);
+    }
+    return out;
+  }
+  // Before an edit: the journal's reading of each document brought up to date with what it recorded, so
+  // that inside the edit it answers as the documents were before it (it costs the objects changed since
+  // the last reading).
+  function before(project, journal) {
+    if (!journal?.recordedItems || !Array.isArray(project?.documents)) return;
+    for (const d of project.documents) if (Array.isArray(d?.items)) journal.recordedItems(project, d);
+  }
+  // Inside an edit (the journal still holds the project as it was before it): the generic definitions
+  // the edit took the last part from, removed from the library and returned. touched is the edit's
+  // hint (undo-store.js); the definitions the named objects were placed with before the edit are the
+  // only ones that can have lost their last part, and the journal's parts-by-definition index tells
+  // whether any part still uses one. An edit whose hint does not name its objects one by one takes the
+  // definitions that had parts before it (the same index) and reads every placed part (what such an edit
+  // costs the journal anyway). A definition no part used before the edit stays.
+  function settle(project, touched, doc, journal) {
+    if (!Array.isArray(project?.library) || !Array.isArray(project.documents) || !journal?.recordedItems || !journal.partsOf) return [];
+    const byDoc = named(project, touched, doc);
+    if (byDoc && !byDoc.size) return [];
+    let unused = null;
+    if (byDoc) {
+      const left = new Set(), fresh = new Set();
+      let read = false;
+      for (const [d, items] of byDoc) {
+        const entry = journal.recordedItems(project, d);
+        for (const i of items) {
+          // (a document whose list the journal cannot read as it was, one the edit replaced: the
+          // definitions the named parts hold, and every placed part read)
+          if (!entry) { if (obj(i) && i.kind === "part") left.add(i.def); read = true; continue; }
+          const id = typeof i === "string" ? i : i?.id, was = entry.defs.get(id);
+          if (was !== undefined) left.add(was);
+          // (a part the edit placed or put in place of another: it uses its definition now)
+          if (obj(i) && i.kind === "part" && entry.byId.get(id) !== i) fresh.add(i.def);
+        }
+      }
+      unused = new Set();
+      for (const id of left) {
+        if (fresh.has(id)) continue;
+        const parts = read ? null : journal.partsOf(project, [id], left);
+        if (parts ? !parts.length : !used(project, id)) unused.add(id);
+      }
+    } else {
+      const had = new Set();
+      for (const d of project.documents) {
+        if (!d || !Array.isArray(d.items)) continue;
+        const entry = journal.recordedItems(project, d);
+        if (!entry) return [];
+        for (const id of entry.uses.keys()) had.add(id);
+      }
+      for (const d of project.documents) for (const i of d?.items || []) if (i?.kind === "part") had.delete(i.def);
+      unused = had;
+    }
+    if (!unused.size) return [];
+    const L = project.library, gone = [];
+    for (let k = L.length - 1; k >= 0; k--) if (unused.has(L[k]?.id) && removable(project, L[k])) gone.push(...L.splice(k, 1));
+    return gone.reverse();
+  }
+  return Object.freeze({fnv, hash, canonical, digestOf, isGeneric, customised, removable, before, settle});
+})();

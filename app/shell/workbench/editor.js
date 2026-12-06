@@ -932,7 +932,11 @@
           if(settle!==null)settle=s&&{library:settle?[...settle.library,...s.library]:s.library};
         }
       }
+      // A generic definition the edit took the last part from leaves the library with it (generic-definitions.js).
+      const gone=globalThis.WaffleGenericDefinitions?.settle(project,touched,d0,UNDO);
+      if(gone?.length&&settle!==null)settle={library:[...(settle?.library||[]),...gone]};
     };
+    globalThis.WaffleGenericDefinitions?.before(project,UNDO);
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
     catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;globalThis.WaffleDiagnostics?.failed(error);throw error;}
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
