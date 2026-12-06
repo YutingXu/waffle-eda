@@ -159,6 +159,19 @@ module.exports = async function propertiesKeep(browser) {
       let r = await run(([served]) => { const o = WaffleNavHost.doc().items.find(i => i.id === served); return __after(() => { o.x += .75; o.angle = ((o.angle || 0) + 90) % 360; }, [o]); }, [found.served]);
       assert.equal(r.kept, true, "the served part moved and turned, the panel stayed");
       same(r, "served part moved, as afresh");
+      // The library component of the served part: a change of its lifecycle leaves the roles standing
+      // (the journal names the definition, as it was); a change of its footprint works them out again.
+      const library = edit => run(async ([served, edit]) => {
+        const h = WaffleNavHost, o = h.doc().items.find(i => i.id === served), def = h.project().library.find(x => x.id === o.def), before = WaffleSupportPlace.roleStats().worked;
+        const out = await __after(() => { if (edit === "state") def.state = def.state === "nrnd" ? "active" : "nrnd"; else def.footprint.pads[0].w += .01; }, [{library: [def]}]);
+        return {...out, worked: WaffleSupportPlace.roleStats().worked - before};
+      }, [found.served, edit]);
+      r = await library("state");
+      assert.equal(r.worked, 0, "a lifecycle change of the served part's component leaves the roles standing");
+      same(r, "served part's component lifecycle, as afresh");
+      r = await library("footprint");
+      assert.ok(r.worked > 0, "a footprint change of the served part's component works the roles out again");
+      same(r, "served part's component footprint, as afresh");
       r = await run(([served]) => { const o = WaffleNavHost.doc().items.find(i => i.id === served); return __after(() => { o.ref = o.ref + "9"; }, [o]); }, [found.served]);
       assert.equal(r.kept, false, "the served part was renamed, the panel was built again");
       same(r, "served part renamed, as afresh");

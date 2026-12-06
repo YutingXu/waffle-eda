@@ -1085,6 +1085,12 @@ globalThis.WaffleUndoStore = (() => {
   // copper alone counts them as a copper change, so the first Repour All of an imported board (it
   // clears the flag) costs that reader the copper and not every object.
   let jlog = [], jbase = 0, floor = 0, quiet = false, outer = 0, libraryVersion = 0;
+  // The definitions the library's changes named, in order: [libraryVersion after it, definition, its
+  // JSON text before it] for each definition changed in place, since libraryBase (the version after
+  // the last library change that names none: a gap, a definition that came or went).
+  // definitionsChanged(since) reads it.
+  let libraryLog = [], libraryBase = 0;
+  const LIBRARY_LOG = 4096;
   let cleanFolder = null;
   // parameterVersion: project parameters alone (sheet fields, title blocks, board strings read them; rules,
   // connectivity and geometry do not), so a parameter edit leaves projectVersion and its readers alone.
@@ -1097,7 +1103,17 @@ globalThis.WaffleUndoStore = (() => {
   function gap(libraryChanged = true) {
     sheetCaches = new WeakMap(); jbase = jend() + 1; jlog = []; floor = jbase;
     outer++; sheetTreeVersion++; parameterVersion++;
-    if (libraryChanged) libraryVersion++;
+    if (libraryChanged) { libraryVersion++; libraryLog = []; libraryBase = libraryVersion; }
+  }
+  // The definitions changed in place since library version `since`: a Map definition -> its JSON text
+  // at `since` (empty when the library did not change), or null when the journal cannot name them.
+  function definitionsChanged(since) {
+    if (since == null || since < libraryBase || since > libraryVersion) return null;
+    const out = new Map();
+    let lo = 0, hi = libraryLog.length;
+    while (lo < hi) { const mid = lo + hi >> 1; if (libraryLog[mid][0] <= since) lo = mid + 1; else hi = mid; }
+    for (let k = lo; k < libraryLog.length; k++) if (!out.has(libraryLog[k][1])) out.set(libraryLog[k][1], libraryLog[k][2]);
+    return out;
   }
   const partValue = v => typeof v === "string" && v.includes('"kind":"part"');
   function sheetTreeValue(value) {
@@ -1170,7 +1186,12 @@ globalThis.WaffleUndoStore = (() => {
         libraryVersion++;
         // In-place changes retain the definition identity; replacing/adding/removing definitions
         // is also observable through the current library index. Undo and redo pass here too.
-        if (r.t === "e") definitionVersions.set(r.ref, definitionVersion(r.ref) + 1);
+        if (r.t === "e") {
+          definitionVersions.set(r.ref, definitionVersion(r.ref) + 1);
+          const {before, after} = valuesOf(r), was = dir < 0 ? after : before;
+          libraryLog.push([libraryVersion, r.ref, typeof was === "string" ? was : undefined]);
+          if (libraryLog.length > LIBRARY_LOG) { const cut = libraryLog.length >> 1; libraryBase = libraryLog[cut - 1][0]; libraryLog = libraryLog.slice(cut); }
+        } else { libraryLog = []; libraryBase = libraryVersion; }
       }
       else projectVersion++;
       return;
@@ -2094,7 +2115,7 @@ globalThis.WaffleUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),

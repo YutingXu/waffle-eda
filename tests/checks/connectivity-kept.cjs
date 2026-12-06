@@ -54,6 +54,9 @@ function run(size, steps, seed, label) {
     ["a group too large to keep moves", () => { if (r() < .8 || d.items.length < 400) return undefined; const list = d.items.slice(0, 300); for (const i of list) { if (i.kind === "track") shift(i, .01, 0); else i.x += .01; } return list; }],
     ["the order of the list", () => { if (r() < .7) return undefined; const k = Math.floor(r() * (d.items.length - 1)); [d.items[k], d.items[k + 1]] = [d.items[k + 1], d.items[k]]; return null; }],
     ["a library pad", () => { if (r() < .8) return undefined; const def = pick(library); def.footprint.pads[0].w = .7 + r() * .6; return null; }],
+    // (the journal names a definition changed in place: only its parts are read again, none when the change is not of copper)
+    ["a definition's lifecycle", () => { if (r() < .7) return undefined; const def = pick(library); def.state = pick(["active", "nrnd", "obsolete"]); return null; }],
+    ["a library pad and a lifecycle", () => { if (r() < .8) return undefined; const a = pick(library), b = pick(library); a.footprint.pads[1].h = .5 + r() * .6; b.state = "nrnd"; return null; }],
     // One object of each short leaves the board.
     ["clear the shorts", () => { const ids = new Set(last.shorts.map(x => x.toId)), list = d.items.filter(i => ids.has(i.id)); if (!list.length) return undefined; d.items = d.items.filter(i => !ids.has(i.id)); return null; }],
     ["clear a short", () => { const x = last.shorts[0], i = x && d.items.find(i => i.id === x.toId); if (!i) return undefined; d.items.splice(d.items.indexOf(i), 1); return [i]; }],
