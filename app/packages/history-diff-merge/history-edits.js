@@ -299,18 +299,22 @@ globalThis.WaffleHistoryEdits = (() => {
     } catch (error) { throw Error("Restoring this history step would leave the design invalid. "+error.message); }
 
     // What the restore declares to the undo journal: the objects it changes, adds or removes, by document;
-    // the fields it sets on a document or on the project; the library. A document that comes or goes, and
+    // the fields it sets on a document or on the project; the library definitions it changes, adds or removes
+    // (the library as a whole when it puts them in another order). A document that comes or goes, and
     // the order of the documents, are seen in the project's list of documents. Objects put in another order
     // are not something a declaration can name: that restore is compared in full.
     const itemScopes=new Map(), docFields=new Map(), projectFields=new Set();
-    let precise=true, library=false;
+    let precise=true, library=null;
     for (const op of ops) {
       const [root,d,field,item]=op.path;
       if (root === "documents" && d?.id) {
         docs.add(d.id);
         if (!field) for (const row of op.before?.items || []) ids.add(row.id);
       }
-      if (root === "library") {library=true;continue;}
+      if (root === "library") {
+        if (library !== true) library = typeof d?.id === "string" ? (library || new Set()).add(d.id) : true;
+        continue;
+      }
       if (root !== "documents") {if (typeof root === "string") projectFields.add(root); else precise=false; continue;}
       if (op.path.length === 1 || d?.id && !field) continue;
       if (!d?.id || typeof field !== "string") {precise=false;continue;}
@@ -325,7 +329,7 @@ globalThis.WaffleHistoryEdits = (() => {
     }
     const hint=precise ? () => cells?.hints ?? [...[...itemScopes].filter(([did]) => host.docById(did)).map(([did,keys]) =>
       docFields.has(did) ? {doc:host.docById(did),items:[...keys],fields:[...docFields.get(did)]} : {doc:host.docById(did),items:[...keys]}),
-      ...(library ? [{library:true}] : []),{fields:[...projectFields]}] : undefined;
+      ...(library ? [{library:library === true || [...library]}] : []),{fields:[...projectFields]}] : undefined;
     const changed=host.edit(cells?.apply ?? (()=>apply(p,ops,true)),label,hint,{documents:[...docs],items:[...ids]});
     return {applied:changed === false ? 0 : ops.length,preserved:preserved()};
   }

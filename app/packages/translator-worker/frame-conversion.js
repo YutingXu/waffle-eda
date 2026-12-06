@@ -572,8 +572,9 @@ globalThis.WaffleFrameConversion = (() => {
     const done = await notice.convert(host,{from,to,keep:plans.has(from),switch:plans.has(to),reason:errors.get(to) || errors.get(from),
       apply:chosen => plans.get(chosen).apply(project),
       // The conversion rewrites the sheet, adds the child sheet and rebases references to the moved objects
-      // wherever they are (board parts, notes on any sheet, review, waivers, signals, variants).
-      touched:host.touchedAll});
+      // wherever they are (board parts, notes on any sheet, review, waivers, signals, variants). It reads the
+      // library and does not write it.
+      touched:() => host.touchedAll(false)});
     if (done && host.currentId() === docId) host.select([frameId],frameId);
     return done;
   }
