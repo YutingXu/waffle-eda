@@ -2045,12 +2045,22 @@ globalThis.WafflePCBDraw = (() => {
     if (!H || !item || !isPcb()) return;
     const edit = fn => { try { H.edit(fn, undefined, [item]); } catch (e) { H.info(e.message); } };
     const add = f => field(sec, f);
+    // A form built for one object serves the next of its kind (Properties in editor.js, showForm). Each make-up
+    // below says which objects it can take, and shows the next one in the fields it built (rebinds).
+    const rebinds = H.ui?.rebinds || (() => {});
     if (item.kind === "pad") {
-      add({label: "Designator", value: item.number || "", set: v => edit(() => { if (v) item.number = v; else delete item.number; }), type: "text"});
-      add({label: "Shape", value: item.shape || "round", set: v => edit(() => item.shape = v), type: "select", values: SHAPES.map(x => [x, x])});
-      if (item.shape === "roundrect") add(cornerField(item,r=>edit(()=>{item.roundrectRadiusRatio=r;})));
+      // The form serves another pad of the same make-up (Properties in editor.js, showForm): its rows follow
+      // whether it is a rounded rectangle, has a hole and the hole is a slot. Each field is given that pad's
+      // value (shown), and the numeric entries are stored on it (wired).
+      const shown = [], wired = [];
+      const designator = add({label: "Designator", value: item.number || "", set: v => edit(() => { if (v) item.number = v; else delete item.number; }), type: "text"});
+      const shape = add({label: "Shape", value: item.shape || "round", set: v => edit(() => item.shape = v), type: "select", values: SHAPES.map(x => [x, x])});
+      shown.push(() => { designator._put(item.number || ""); shape._put(item.shape || "round"); });
+      const rounded = item.shape === "roundrect";
+      if (rounded) { const corner = add(cornerField(item,r=>edit(()=>{item.roundrectRadiusRatio=r;}))); shown.push(() => corner._put(cornerField(item).value)); }
       const docId=H.doc().id;
       const address=key=>({scope:"item",documentId:docId,itemId:item.id,path:[key]});
+      const numeric=(input,spec)=>{wired.push(()=>globalThis.WaffleLazy?.numericField?.(input,spec()));};
       const applyDim=(key,v)=>{
         const hadDrill=item.drill>0, hadSlot=item.slotLength>item.drill;
         edit(()=>{
@@ -2063,32 +2073,38 @@ globalThis.WafflePCBDraw = (() => {
       };
       for(const [key,label] of /** @type {const} */ ([["w","X size"],["h","Y size"],["drill","Hole"]])) {
         const spec=A().padNumericSpec(key);
-        add({label,value:item[key] ?? 0,type:"length",min:spec.min,
+        const size=add({label,value:item[key] ?? 0,type:"length",min:spec.min,
           numeric:{...spec,target:address(key),locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,docId)},
           set:v=>applyDim(key,v)});
+        numeric(size,()=>({...spec,target:address(key),locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,docId),unit:displayUnits()}));
+        shown.push(()=>size._put(item[key] ?? 0));
       }
-      if (item.drill > 0) {
-        const isSlot = item.slotLength > item.drill;
+      const drilled = item.drill > 0, isSlot = drilled && item.slotLength > item.drill;
+      if (drilled) {
         add({label: "Hole shape", value: isSlot ? "slot" : "round", type: "segmented", values: [["round", "Round"], ["slot", "Slot"]],
           set: v => applyDim("slotLength", v === "slot" ? defaultSlotLength(item) : 0)});
         if (isSlot) {
           const slSpec = A().padNumericSpec("slotLength"), saSpec = A().padNumericSpec("slotAngle");
-          add({label: "Slot length", value: item.slotLength, type: "length", min: slSpec.min,
+          const length = add({label: "Slot length", value: item.slotLength, type: "length", min: slSpec.min,
             numeric: {...slSpec, target: address("slotLength"), locals: () => globalThis.WaffleNumericFields.geometryLocals(item, docId)},
             set: v => applyDim("slotLength", v)});
-          add({label: "Slot angle (°)", value: item.slotAngle || 0, type: "number", unit: "deg",
+          const angle = add({label: "Slot angle (°)", value: item.slotAngle || 0, type: "number", unit: "deg",
             numeric: {...saSpec, target: address("slotAngle")},
             set: v => applyDim("slotAngle", v)});
+          numeric(length, () => ({...slSpec, target: address("slotLength"), locals: () => globalThis.WaffleNumericFields.geometryLocals(item, docId), unit: displayUnits()}));
+          numeric(angle, () => ({...saSpec, target: address("slotAngle")}));
+          shown.push(() => { length._put(item.slotLength); angle._put(item.slotAngle || 0); });
         }
       }
-      add({label: "Layer", value: item.layer || "Multi", set: v => edit(() => item.layer = v), type: "select", values: layerChoices(["Multi", ...copperLayers()])});
-      add({label: "Rotation (°)", value: item.angle || 0, set: v => edit(() => { item.angle = mod(v, 360); }), type: "number",unit:"deg",
+      const layer = add({label: "Layer", value: item.layer || "Multi", set: v => edit(() => item.layer = v), type: "select", values: layerChoices(["Multi", ...copperLayers()])});
+      const turn = add({label: "Rotation (°)", value: item.angle || 0, set: v => edit(() => { item.angle = mod(v, 360); }), type: "number",unit:"deg",
         numeric:{...A().padNumericSpec("angle"),target:address("angle")}});
+      numeric(turn, () => ({...A().padNumericSpec("angle"), target: address("angle")}));
+      shown.push(() => { layer._put(item.layer || "Multi"); turn._put(item.angle || 0); });
+      rebinds({free: "*", can: next => next.kind === "pad" && (next.shape === "roundrect") === rounded && (next.drill > 0) === drilled && (drilled && next.slotLength > next.drill) === isSlot,
+        to(next) { item = next; for (const show of shown) show(); for (const wire of wired) wire(); }});
       return;
     }
-    // A form built for one object serves the next of its kind (Properties in editor.js, showForm). Each make-up
-    // below says which objects it can take, and shows the next one in the fields it built (rebinds).
-    const rebinds = H.ui?.rebinds || (() => {});
     if (item.kind === "polygon") {
       if (item.cutout) {
         const layers = copperLayers(), known = l => !l || l === "Multi" || layers.includes(l);

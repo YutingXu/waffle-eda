@@ -1254,7 +1254,7 @@
       // elsewhere say the same for themselves (bound): one that says nothing ends the form's keeping.
       const titleOf=i=>i.kind==="part"?i.ref:globalThis.WaffleSchObjects?.isFrame(i)?"Frame":i.calculation?"Calculation":propLabel[i.kind]||"Object";
       const board=pcb()&&item.kind==="part",title=titleOf(item);
-      const formed=pcb()&&(item.kind==="via"||item.kind==="track"||item.kind==="graphic"||item.kind==="polygon"||item.kind==="label"||board)&&!item.calculation,placed="x" in item,arc=!!A.pathArc(item),whatNext=[];
+      const formed=pcb()&&(item.kind==="via"||item.kind==="track"||item.kind==="graphic"||item.kind==="polygon"||item.kind==="label"||item.kind==="pad"||board)&&!item.calculation,placed="x" in item,arc=!!A.pathArc(item),whatNext=[];
       let def=defs.get(item.def);
       if(formBuilding){
         if(formed)formBuilding.binders.push({free:"*",can:next=>!next.calculation&&("x" in next)===placed&&!!A.pathArc(next)===arc&&(board?!!defs.get(next.def):titleOf(next)===title),

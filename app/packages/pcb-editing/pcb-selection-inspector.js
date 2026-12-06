@@ -52,10 +52,10 @@ globalThis.WafflePCBSelectionInspector = (() => {
       // The form serves the next object of its kind (Properties in editor.js, showForm): the switch and the side
       // then show that object and act on it. A part without a footprint has no side: a form of its own. A
       // graphic, a polygon and a text bring only the switch, keep-out or not; a keep-out drawn as a track has
-      // rows that a track has not, and a pad has rows of its own below: those are built for each object.
+      // rows that a track has not: those are built for each object. A pad's rows below say which pads they serve.
       const own = [item], lock = item.kind !== "track" || isKeepout(item) ? lockToggle(at, own) : null;
       const drawn = item.kind === "graphic" || item.kind === "polygon" || item.kind === "label";
-      if (drawn || item.kind === "via" || item.kind === "part" || item.kind === "track" && !isKeepout(item)) ui.rebinds?.({free: "*", can: next => (drawn || !isKeepout(next)) && !unionOf(next) && footprint(next) === placed,
+      if (drawn || item.kind === "via" || item.kind === "part" || item.kind === "pad" || item.kind === "track" && !isKeepout(item)) ui.rebinds?.({free: "*", can: next => (drawn || !isKeepout(next)) && !unionOf(next) && footprint(next) === placed,
         to(next) {
           item = own[0] = next;
           if (lock) { lock.checked = isLocked(next); lock.indeterminate = false; }
@@ -106,7 +106,12 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }
       }
       if(item.kind==="via"||item.kind==="pad")field(s,"Net",item.net||"",v=>edit(()=>item.net=v),{allowEmpty:true,key:"net"});
-      if(item.kind==="pad")padFields(s,item,edit,unitLabel);
+      if(item.kind==="pad"){
+        const shown=padFields(s,()=>item,edit,unitLabel);
+        // The form serves another pad whose openings are made the same (Properties in editor.js, showForm): the
+        // switches show its paste and plating, and the fields act on it.
+        rebinds?.({free:"*",can:next=>shown.serves(next),to(next){item=next;shown.show(next);}});
+      }
       if(item.kind!=="via")return;
       const VS=globalThis.WaffleViaStack;
       // The form serves another via that differs in where it is, its net and its lock (Properties in editor.js, showForm).
@@ -118,22 +123,28 @@ globalThis.WafflePCBSelectionInspector = (() => {
       }
       viaStackSection(s,item,VS);
     }
-    // A pad's mask and paste openings and its plating, in place (blank follows the design rules).
-    function padFields(s,item,edit,unitLabel){
-      const {field}=globalThis.WaffleNavHost.ui,smd=!(item.drill>0),outer=item.layer==="Top"||item.layer==="Bottom",first=s.lastChild;
+    // A pad's mask and paste openings and its plating, in place (blank follows the design rules). pad() is the
+    // pad shown. Returns which pads the rows serve (those with the same rows) and how they show another.
+    function padFields(s,pad,edit,unitLabel){
+      const {field}=globalThis.WaffleNavHost.ui,item=pad(),smd=!(item.drill>0),outer=item.layer==="Top"||item.layer==="Bottom",paste=smd&&outer&&!item.noPaste,first=s.lastChild;
       const expansion=(key,label,title)=>{
-        const input=field(s,unitLabel(label),item[key],v=>edit(()=>{if(v==null)delete item[key];else item[key]=v;}),{length:true,allowEmpty:true,key});
+        const input=field(s,unitLabel(label),item[key],v=>edit(()=>{const item=pad();if(v==null)delete item[key];else item[key]=v;}),{length:true,allowEmpty:true,key});
         input.placeholder="Rule";input.title=title;
       };
       expansion("maskExpansion","Mask expand","Blank follows the solder mask rule. A signed length grows or shrinks the opening on each edge.");
+      let pasted=null,plated=null;
       if(smd&&outer){
-        WaffleNavCommon.appendSwitchRow(s,"Paste",!item.noPaste,on=>edit(()=>{if(on)delete item.noPaste;else item.noPaste=true;}));
+        pasted=WaffleNavCommon.appendSwitchRow(s,"Paste",!item.noPaste,on=>edit(()=>{const item=pad();if(on)delete item.noPaste;else item.noPaste=true;}));
         if(!item.noPaste)expansion("pasteExpansion","Paste expand","Blank follows the paste mask rule. A signed length grows or shrinks the stencil opening on each edge.");
       }
-      if(!smd)WaffleNavCommon.appendSwitchRow(s,"Plated",item.plated!==false,on=>edit(()=>{if(on)delete item.plated;else item.plated=false;}));
+      if(!smd)plated=WaffleNavCommon.appendSwitchRow(s,"Plated",item.plated!==false,on=>edit(()=>{const item=pad();if(on)delete item.plated;else item.plated=false;}));
       // After the pad's size and hole (the board drawing adds those when the fields land in the section).
       const rows=[];for(let n=first?first.nextSibling:s.firstChild;n;n=n.nextSibling)rows.push(n);
       queueMicrotask(()=>{const host=rows[0]?.parentElement;if(host)host.append(...rows);});
+      return {
+        serves:next=>!(next.drill>0)===smd&&(next.layer==="Top"||next.layer==="Bottom")===outer&&(smd&&outer&&!next.noPaste)===paste,
+        show(next){if(pasted)pasted.checked=!next.noPaste;if(plated)plated.checked=next.plated!==false;}
+      };
     }
     // The via's whole construction in place, as Altium's via Properties: template, span, lands, drill,
     // protection and back-drill. Each change is one undo step and detaches the via from its template, as

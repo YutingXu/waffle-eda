@@ -614,8 +614,23 @@ module.exports = async function propertiesKeep(browser) {
           {id: "fq3", kind: "polygon", layer: "Top", cutout: true, closed: true, points: square(20, 22), name: "Cut A"}, {id: "fq4", kind: "polygon", layer: "Multi", cutout: true, closed: true, points: square(22, 22)},
           {id: "fq5", kind: "polygon", layer: "Fixture notes", cutout: true, closed: true, points: square(24, 22)},
           {id: "fx1", kind: "label", layer: "Silk", x: 26, y: 20, text: "One", size: 1, width: .15}, {id: "fx2", kind: "label", layer: "Bottom silk", x: 26, y: 22, text: "Two\nlines", size: 1.5, width: .2, mirrored: true, angle: 90},
-          {id: "fx3", kind: "label", layer: "Silk", x: 26, y: 24, text: "Type", size: 1.2, font: "truetype", bold: true}, {id: "fx4", kind: "label", layer: "Silk", x: 26, y: 26, text: "Framed", size: 1, width: .15, frame: true, locked: true}];
-        items.push({id: "fpd1", kind: "pad", x: 30, y: 20, w: 1, h: 1.2, shape: "rect", layer: "Top", net: nets[0], number: "1"}, {id: "fpd2", kind: "pad", x: 32, y: 20, w: 1.6, h: 1.6, shape: "round", layer: "Multi", drill: .8, net: nets[1], number: "2"});
+          {id: "fx3", kind: "label", layer: "Silk", x: 26, y: 24, text: "Type", size: 1.2, font: "truetype", bold: true}, {id: "fx4", kind: "label", layer: "Silk", x: 26, y: 26, text: "Framed", size: 1, width: .15, frame: true, locked: true},
+          // Texts of the make-up of the first (a stroke font, one line, no frame) that differ in every value it shows.
+          {id: "fx5", kind: "label", layer: "Bottom silk", x: 28, y: 20, text: "Five", size: .5, width: .05, angle: 45, justify: "top-left", mirrored: false, bold: true, italic: true, strokeFont: "sans"},
+          {id: "fx6", kind: "label", layer: "Top", x: 28, y: 22, text: "Six", size: 2, width: .3, justify: "bottom-right", mirrored: true, strokeFont: "kicad", locked: true},
+          // Barcodes of one type and of another; a text on a layer the list does not offer.
+          {id: "fx7", kind: "label", layer: "Silk", x: 28, y: 24, text: "B1", size: 4, font: "barcode", barcode: {type: "code39", module: .2, ratio: 2.5, quiet: 10, text: true}},
+          {id: "fx8", kind: "label", layer: "Bottom silk", x: 28, y: 26, text: "B2", size: 5, font: "barcode", barcode: {type: "code39", module: .3, ratio: 3, quiet: 4}},
+          {id: "fx9", kind: "label", layer: "Fixture notes", x: 28, y: 28, text: "Nine", size: 1, width: .15}];
+        items.push({id: "fpd1", kind: "pad", x: 30, y: 20, w: 1, h: 1.2, shape: "rect", layer: "Top", net: nets[0], number: "1"}, {id: "fpd2", kind: "pad", x: 32, y: 20, w: 1.6, h: 1.6, shape: "round", layer: "Multi", drill: .8, net: nets[1], number: "2"},
+          // Pads of the make-up of the first two that differ in every value they show, and pads of other make-ups:
+          // a slotted hole, a rounded rectangle, a surface pad without paste, one on an inner layer.
+          {id: "fpd3", kind: "pad", x: 30, y: 22, w: 2, h: .6, shape: "oval", layer: "Bottom", net: nets[1], angle: 90, maskExpansion: .05, pasteExpansion: -.02, locked: true},
+          {id: "fpd4", kind: "pad", x: 32, y: 22, w: 2.4, h: 1.6, shape: "oval", layer: "Multi", drill: .8, slotLength: 1.6, slotAngle: 30, net: nets[0], number: "4"},
+          {id: "fpd5", kind: "pad", x: 30, y: 24, w: 1, h: 1, shape: "roundrect", roundrectRadiusRatio: .2, layer: "Top", number: "5"},
+          {id: "fpd6", kind: "pad", x: 32, y: 24, w: 1, h: 1, shape: "rect", layer: "Top", noPaste: true, number: "6"},
+          {id: "fpd7", kind: "pad", x: 34, y: 20, w: 2, h: 2, shape: "rect", layer: "Multi", drill: 1.1, plated: false, number: "7", maskExpansion: .1, angle: 45},
+          {id: "fpd8", kind: "pad", x: 34, y: 24, w: 1.2, h: 1.2, shape: "rect", layer: "Top", drill: 0, net: nets[0], number: "8", locked: true});
         const dim = WafflePCBDraw.dimensionItem?.("linear", [[2, 28], [8, 28]], {offset: -2}); if (dim) { dim.id = "fgd"; items.push(dim); }
         h.edit(() => { d.items.push(...items); }, "Add drawn objects", items);
         h.select([]); h.flushChrome(); await __quiet();
@@ -663,8 +678,15 @@ module.exports = async function propertiesKeep(browser) {
       r = await to(["fx2"], true, "a text of two lines, mirrored and turned: the form stays");
       assert.ok(r.shown.includes("Line spacing"), "and has the controls of a text of several lines");
       await to(["fx3"], true, "a TrueType text: the form stays"); await to(["fx4"], true, "a framed, locked text: the form stays"); await to(["fx1"], true, "and back to the first");
-      // A pad's rows follow its shape, its hole and its layer: its panel is built for each pad.
-      await to(["fpd1"], false, "a surface pad is built"); await to(["fpd2"], false, "a drilled pad is built"); await to(["fpd1"], false, "and the first again");
+      await to(["fx5"], true, "a text of the same make-up, every value other: the form stays"); await to(["fx6"], true, "and another");
+      await to(["fx7"], true, "a barcode"); await to(["fx8"], true, "another barcode of its type"); await to(["fx9"], true, "a text on a layer the list does not offer");
+      await to(["fx1"], true, "and back to the first");
+      // A pad's rows follow its shape, its hole and its layer: a pad of the same rows is shown in the form that stands.
+      await to(["fpd1"], null, "a surface pad"); await to(["fpd3"], true, "another surface pad, every value other: the form stays");
+      await to(["fpd8"], true, "and another, locked, without a hole");
+      await to(["fpd2"], false, "a drilled pad has rows of its own"); await to(["fpd7"], true, "another drilled pad, not plated: the form stays");
+      await to(["fpd4"], false, "a slotted hole has rows of its own"); await to(["fpd5"], false, "a rounded rectangle has its corner: a form of its own");
+      await to(["fpd6"], false, "a surface pad without paste: a form of its own"); await to(["fpd1"], true, "and the surface pads' form is put back");
 
       // The fields of a kept form act on the object shown now and on no other. Each is used on a form built
       // for another object and just taken over.
@@ -692,12 +714,30 @@ module.exports = async function propertiesKeep(browser) {
         await use("text", "fx1", "fx3", () => type("Text", "Typed"), () => [by("fx3").text, by("fx1").text]);                                       // text area
         await use("height", "fx1", "fx3", () => type("Text height (" + unit + ")", String(U.value(2, unit))), () => [by("fx3").size, by("fx1").size]);   // length of the text module
         await use("textX", "fx1", "fx3", () => type("X (" + unit + ")", String(U.value(30, unit))), () => [by("fx3").x, by("fx1").x]);              // the editor's own field
+        await use("textSame", "fx1", "fx5", () => type("Text", "Typed"), () => [by("fx5").text, by("fx1").text]);                                  // a text shown in the controls that stand
+        await use("heightSame", "fx1", "fx5", () => type("Text height (" + unit + ")", String(U.value(2, unit))), () => [by("fx5").size, by("fx1").size]);
+        await use("boldSame", "fx1", "fx5", () => press(input("Bold")), () => [!!by("fx5").bold, !!by("fx1").bold]);
+        await use("justifySame", "fx1", "fx5", () => press(panel.querySelector('[aria-label="Justification"] [aria-label="bottom left"]')), () => [by("fx5").justify, by("fx1").justify ?? null]);
+        await over("fx1", "fx5"); await type("Text height (" + unit + ")", "no length"); out.textRejected = input("Text height (" + unit + ")").value === String(U.value(by("fx5").size, unit));
+        await use("barcode", "fx7", "fx8", () => type("Narrow bar (" + unit + ")", String(U.value(.4, unit))), () => [by("fx8").barcode.module, by("fx7").barcode.module]);
+        await use("padNumber", "fpd1", "fpd3", () => type("Designator", "P3"), () => [by("fpd3").number, by("fpd1").number]);                       // a pad's own fields
+        await use("padSize", "fpd1", "fpd3", () => type("X size (" + unit + ")", String(U.value(3, unit))), () => [by("fpd3").w, by("fpd1").w]);
+        await use("padMask", "fpd1", "fpd3", () => type("Mask expand (" + unit + ")", String(U.value(.2, unit))), () => [by("fpd3").maskExpansion, by("fpd1").maskExpansion ?? null]);
+        await use("padPaste", "fpd1", "fpd3", () => press(input("Paste")), () => [!!by("fpd3").noPaste, !!by("fpd1").noPaste]);
+        await use("padLayer", "fpd1", "fpd3", () => type("Layer", "Top"), () => [by("fpd3").layer, by("fpd1").layer]);
+        await use("padPlated", "fpd2", "fpd7", () => press(input("Plated")), () => [by("fpd7").plated ?? true, by("fpd2").plated ?? true]);
+        await use("padLock", "fpd1", "fpd3", () => press(input("Locked")), () => [!!by("fpd3").locked, !!by("fpd1").locked]);
+        await over("fpd1", "fpd3"); await type("X size (" + unit + ")", "no length"); out.padRejected = input("X size (" + unit + ")").value === String(U.value(by("fpd3").w, unit));
+        out.padWired = [...panel.querySelectorAll("input")].filter(i => i.waffleNumeric?.target).every(i => i.waffleNumeric.target.itemId === "fpd3");
         out.back = back.every(Boolean);
         h.select([]); h.flushChrome(); await __quiet();
         return out;
       });
-      assert.deepEqual(r, {taken: Array(14).fill(true), layer: ["Bottom", "Silk"], net: ["DRAWN", true], width: [.5, .15], lock: [true, false], rejected: true, radius: [2, 1], keepLayer: ["Top", "Keepout"], keeps: [true],
-        name: ["Cut B", "Cut A"], cutLayer: ["Bottom", "Top"], pourLock: [false, false], text: ["Typed", "One"], height: [2, 1], textX: [30, 26], back: true}, "the fields of kept forms change the drawn object they show, and no other");
+      assert.deepEqual(r, {taken: Array(28).fill(true), layer: ["Bottom", "Silk"], net: ["DRAWN", true], width: [.5, .15], lock: [true, false], rejected: true, radius: [2, 1], keepLayer: ["Top", "Keepout"], keeps: [true],
+        name: ["Cut B", "Cut A"], cutLayer: ["Bottom", "Top"], pourLock: [false, false], text: ["Typed", "One"], height: [2, 1], textX: [30, 26],
+        textSame: ["Typed", "One"], heightSame: [2, 1], boldSame: [false, false], justifySame: ["bottom-left", null], textRejected: true, barcode: [.4, .2],
+        padNumber: ["P3", "1"], padSize: [3, 1], padMask: [.2, null], padPaste: [true, false], padLayer: ["Top", "Top"], padPlated: [true, true], padLock: [false, false], padRejected: true, padWired: true,
+        back: true}, "the fields of kept forms change the drawn object they show, and no other");
 
       // The names offered under a net field are the board's, filled when the field takes the focus.
       r = await run(async () => {
@@ -716,7 +756,7 @@ module.exports = async function propertiesKeep(browser) {
 
       // Seeded random walk over the drawn objects, a part, a via and nothing, with edits between.
       r = await run(async () => {
-        const h = WaffleNavHost, d = h.doc(), pool = d.items.filter(i => /^f[gqx]\w+$/.test(i.id)).map(i => i.id).concat(d.items.filter(i => i.kind === "part" || i.kind === "via").slice(0, 3).map(i => i.id));
+        const h = WaffleNavHost, d = h.doc(), pool = d.items.filter(i => /^f([gqx]|pd)\w+$/.test(i.id)).map(i => i.id).concat(d.items.filter(i => i.kind === "part" || i.kind === "via").slice(0, 3).map(i => i.id));
         let seed = 20261207; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
         const bad = []; let kept = 0, steps = 0;
         for (let k = 0; k < 260 && bad.length < 3; k++) {
@@ -731,6 +771,10 @@ module.exports = async function propertiesKeep(browser) {
           else if (what === 6 && o.kind === "label") edit(() => { if (o.font) delete o.font; else o.font = "truetype"; }, "Font");
           else if (what === 7 && o.kind === "polygon" && o.cutout) edit(() => { o.name = o.name ? "" : "Named"; if (!o.name) delete o.name; }, "Name");
           else if (what === 8 && drawn && o.points.length > 2 && !WafflePCBAppearance.isKeepout(o)) edit(() => { if (o.fill) delete o.fill; else o.fill = true; }, "Fill");
+          else if (what === 10 && o.kind === "pad") edit(() => { if (o.drill > 0) { o.drill = 0; o.layer = "Top"; delete o.slotLength; } else { o.drill = .7; o.layer = "Multi"; } }, "Hole");
+          else if (what === 11 && o.kind === "pad") edit(() => { o.shape = ["rect", "round", "roundrect", "oval"][rnd(4)]; o.w = .8 + rnd(5) * .2; o.net = o.net ? "" : "WALK"; }, "Shape");
+          else if (what === 12 && o.kind === "pad") edit(() => { if (o.noPaste) delete o.noPaste; else o.noPaste = true; if (o.plated === false) delete o.plated; else o.plated = false; o.maskExpansion = rnd(3) * .05; }, "Openings");
+          else if (what === 10 && o.kind === "label") edit(() => { o.size = .4 + rnd(4) * .3; o.justify = ["middle-left", "center", "top-right"][rnd(3)]; if (o.inverted) delete o.inverted; else o.inverted = true; }, "Text style");
           const r = await __to(what === 9 ? [] : [pool[rnd(pool.length)]]); steps++; if (r.kept) kept++;
           for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " (" + what + " on " + id + "): kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
           if (r.told !== r.toldAfresh) bad.push(k + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
