@@ -30,8 +30,10 @@
 //   S.scope(types)    the rule scope table's answer (WaffleRules.kit.membership) for these rule types
 //                     over the range: {all, why, rules, nets, components, ids, boxes}. It needs a
 //                     whole cursor, and is asked while the journal still stands at S.to
-//   S.touched(types)  the ids of the objects that answer names beyond the edited ones (null: all)
-//   S.compiled()      WaffleRules.compiled for the board at S.to, compiled once for every consumer
+//   S.touched(types)  the ids of the objects that answer names beyond the edited ones (null: all), in no
+//                     particular order, found in an index of the document kept from summary to summary
+//   S.compiled()      WaffleRules.compiled for the board at S.to, compiled once for every consumer, and
+//                     kept for later positions while it still binds the board
 //
 // Every side is read from the journal (WaffleUndoStore.recordedSides): the value before the first
 // edit of the range and the value after the last. Nothing keeps a copy of the board to compare
@@ -41,7 +43,7 @@
 // A worker's mirror answers the same questions from the rows it replaced (design-worker.js).
 globalThis.WaffleEditSummary = (() => {
   const G = globalThis, A = () => G.Waffle;
-  const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0};
+  const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0, finders: 0, carriedRules: 0};
   const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
   const finite = b => !!b && b.length === 4 && b.every(Number.isFinite);
@@ -268,7 +270,7 @@ globalThis.WaffleEditSummary = (() => {
       // The rules compiled for the board at this position: one compile for every consumer on the thread.
       compiled(o) {
         if (!G.WaffleRules?.compiled || seqOf(store, doc) !== to) return null;
-        try { return compiledFor(doc, project, defs, to, stamp, o?.rules); } catch { return null; }
+        try { return compiledFor(doc, project, defs, to, stamp, o?.rules, store); } catch { return null; }
       },
       scope(types, o) {
         const key = typesKey(types, o);
@@ -277,7 +279,7 @@ globalThis.WaffleEditSummary = (() => {
       },
       touched(types, o) {
         const key = typesKey(types, o);
-        if (!touched.has(key)) touched.set(key, touchedBy(summary, summary.scope(types, o), doc, side));
+        if (!touched.has(key)) touched.set(key, touchedBy(summary, summary.scope(types, o), doc, side, store, project));
         return touched.get(key);
       }
     };
@@ -295,13 +297,37 @@ globalThis.WaffleEditSummary = (() => {
   const tables = new WeakMap(), RING = 32;
   const typesKey = (types, o) => [...types].sort().join(",") + (o?.rules || o?.compiled ? "|given" : "");
   const compiledAt = new WeakMap();
-  function compiledFor(doc, project, defs, to, stamp, rules) {
+  // The rules compiled at an earlier position still bind the board at a later one when nothing outside
+  // the objects changed in between and no edited object is one they read when compiled: a part whose
+  // designator or pins changed, or that came or went (component classes, signals and the classes that
+  // follow them), and nothing at all when a scope reads geometry, another object or a measurement
+  // (an anchor's position, a net's length), which a compile takes as it stands.
+  const FROZEN = /^(geometry|item|reference|measurement|definition|derived):/;
+  const pinsOf = item => JSON.stringify(item.pinNets || null);
+  function rebinds(compiled, between) {
+    for (const k of compiled.dependencies || []) if (FROZEN.test(k)) return true;
+    const D = between();
+    if (!D || !D.outside || D.outside.any) return true;
+    for (const o of D.objects.values()) {
+      const was = o.was?.kind === "part" ? o.was.item : null, now = o.now?.kind === "part" ? o.now.item : null;
+      if (!was && !now) continue;
+      if (!was || !now || was.ref !== now.ref || was.def !== now.def || pinsOf(was) !== pinsOf(now)) return true;
+    }
+    return false;
+  }
+  function compiledFor(doc, project, defs, to, stamp, rules, store) {
     const R = G.WaffleRules, key = to + "/" + (stamp?.text ?? "?");
     const old = compiledAt.get(doc);
     if (old && old.key === key && old.defs === defs && old.project === project && old.rules === rules && stamp) return old.compiled;
+    if (old && stamp && store && old.store === store && old.stamp?.text === stamp.text && old.defs === defs && old.project === project && old.rules === rules && old.to <= to &&
+        !rebinds(old.compiled, () => of(doc, {seq: old.to, stamp: old.stamp}, {store, defs: defs ?? undefined, project}))) {
+      stats.carriedRules++;
+      Object.assign(old, {key, to});
+      return old.compiled;
+    }
     stats.compiles++;
     const compiled = R.compiled(doc, {defs: defs ?? undefined, project: project ?? undefined, ...(rules && {rules})});
-    compiledAt.set(doc, {key, defs, project, rules, compiled});
+    compiledAt.set(doc, {key, to, stamp, store, defs, project, rules, compiled});
     return compiled;
   }
   const everything = why => ({all: true, why, nets: new Set(), components: new Set(), ids: new Set(), boxes: []});
@@ -321,7 +347,7 @@ globalThis.WaffleEditSummary = (() => {
     // Bring the table to this position.
     if (T.seq !== S.to || T.stamp !== (stamp?.text ?? null) || !stamp) {
       let compiled, changes = null;
-      try { compiled = o?.compiled ?? compiledFor(doc, project, defs, S.to, stamp, o?.rules); } catch { compiled = null; }
+      try { compiled = o?.compiled ?? compiledFor(doc, project, defs, S.to, stamp, o?.rules, store); } catch { compiled = null; }
       // Only this board's items changed since the table's last step: the journal names them.
       if (T.seq != null && stamp && T.stamp === stamp.text) {
         let ch = null;
@@ -359,16 +385,33 @@ globalThis.WaffleEditSummary = (() => {
     return out;
   }
   const overlap = (a, b) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
-  // The membership table's own reading of an answer (rules.js touches), with the object's extent.
-  function touchedBy(S, a, doc, side) {
+  // The membership table's own reading of an answer (rules.js touches), with the object's extent:
+  // the objects not edited in the range that carry a named net or designator, are named by id, or
+  // reach a named region (one that cannot be placed counts as inside). They are found in the
+  // document's index (finder), not in document order; without one, by a pass over the objects.
+  function touchedBy(S, a, doc, side, store, project) {
     if (!a || a.all) return null;
     if (!a.nets.size && !a.components.size && !a.ids.size && !a.boxes.length) return [];
+    const F = seqOf(store, doc) === S.to ? finderAt(S, store, doc, project, side) : null;
+    if (!F) return scanFor(S, a, doc, side);
+    const out = new Set(), any = a.nets.has("");
+    for (const id of a.ids) if (F.facts.has(id)) out.add(id);
+    for (const ref of a.components) for (const id of F.byRef.get(ref) || []) out.add(id);
+    if (a.nets.size) {
+      for (const n of a.nets) for (const id of F.byNet.get(n) || []) out.add(id);
+      if (any) { for (const id of F.parts) out.add(id); for (const id of F.keepouts) out.add(id); }
+    }
+    if (a.boxes.length) F.extents().reach(a.boxes, out);
+    const found = [];
+    for (const id of out) if (!S.objects.has(id)) found.push(id);
+    return found;
+  }
+  function scanFor(S, a, doc, side) {
     stats.scans++;
     const out = [], any = a.nets.has("");
     for (const item of doc.items || []) {
       if (S.objects.has(item.id)) continue;
       let hit = a.ids.has(item.id);
-      // A region is asked of everything the object draws; one that cannot be placed counts as inside.
       if (!hit && a.boxes.length) { const b = boxOf("extent", item, doc, side.defs, side.copper()); hit = !b || a.boxes.some(x => overlap(x, b)); }
       if (!hit) hit = item.kind === "part" ? a.components.has(item.ref) || a.nets.size > 0 && (any || Object.values(item.pinNets || {}).some(n => a.nets.has(n))) :
         a.nets.has(item.net || "") || !!item.keepout && any;
@@ -376,8 +419,108 @@ globalThis.WaffleEditSummary = (() => {
     }
     return out;
   }
+  // One document's objects by net (a part by each of its pins' nets; "" for an object without one),
+  // by designator, by id, the parts and the keep-outs, and on demand by extent (a grid of cells,
+  // with the objects that span many cells or cannot be placed kept aside). Kept per document,
+  // journal and definitions on this thread: built with the first answer that names objects, then
+  // brought to each later summary's position by the summary from its own, each object edited in
+  // between filed again as it is now. The extents are read again when the library or one of the
+  // document's own fields changed (they read the footprints and the stack-up).
+  const finders = new WeakMap();
+  function finderAt(S, store, doc, project, side) {
+    let byStore = finders.get(doc);
+    if (!byStore) finders.set(doc, byStore = new WeakMap());
+    let F = byStore.get(store);
+    if (F && (F.project !== project || F.defs !== side.defs)) F = null;
+    if (F && (F.cursor.seq !== S.to || F.cursor.stamp?.text !== S.cursor.stamp?.text)) {
+      const D = F.cursor.stamp ? of(doc, F.cursor, {store, defs: side.defs, project}) : null;
+      if (!D || D.to !== S.to || !D.outside) F = null;
+      else {
+        if (D.outside.library || D.outside.keys.size) F.grid = null;
+        for (const [id, o] of D.objects) if (!F.file(id, o.live)) { F = null; break; }
+        if (F) F.cursor = D.cursor;
+      }
+    }
+    if (!F) {
+      stats.finders++;
+      F = finder(doc, project, side, S.cursor);
+      if (!F) { byStore.delete(store); return null; }
+      byStore.set(store, F);
+    }
+    return F;
+  }
+  function finder(doc, project, side, cursor) {
+    const F = {project, defs: side.defs, cursor, facts: new Map(), byNet: new Map(), byRef: new Map(), parts: new Set(), keepouts: new Set(), grid: null};
+    const add = (m, k, id) => { let l = m.get(k); if (!l) m.set(k, l = new Set()); l.add(id); };
+    const drop = (m, k, id) => { const l = m.get(k); if (l) { l.delete(id); if (!l.size) m.delete(k); } };
+    // File an object as it is now (null: it left), in place of what it was filed as.
+    F.file = (id, item) => {
+      const old = F.facts.get(id);
+      if (old) {
+        for (const n of old.nets) drop(F.byNet, n, id);
+        if (old.ref !== undefined) drop(F.byRef, old.ref, id);
+        F.parts.delete(id); F.keepouts.delete(id); F.facts.delete(id);
+        F.grid?.drop(id);
+      }
+      if (!item) return true;
+      if (item.id !== id) return false;
+      const part = item.kind === "part", nets = part ? [...new Set(Object.values(item.pinNets || {}).filter(n => typeof n === "string" && n))] : [item.net || ""];
+      const ref = part && typeof item.ref === "string" ? item.ref : undefined;
+      F.facts.set(id, {nets, ref});
+      for (const n of nets) add(F.byNet, n, id);
+      if (ref !== undefined) add(F.byRef, ref, id);
+      if (part) F.parts.add(id); else if (item.keepout) F.keepouts.add(id);
+      F.grid?.file(id, item);
+      return true;
+    };
+    for (const item of doc.items || []) { if (F.facts.has(item.id)) return null; F.file(item.id, item); }
+    F.extents = () => F.grid ??= extentGrid(doc, side, F.facts.keys());
+    return F;
+  }
+  // The extent of each object in a grid of square cells. An object that spans more than 64 cells,
+  // or has no extent, is kept aside and asked of every region (one with no extent is inside every one).
+  function extentGrid(doc, side, ids) {
+    const items = new Map((doc.items || []).map(i => [i.id, i])), boxes = new Map();
+    let w = 0, n = 0;
+    for (const id of ids) {
+      let b = null;
+      try { b = boxOf("extent", items.get(id), doc, side.defs, side.copper()); } catch { b = null; }
+      boxes.set(id, b);
+      if (b) { w += Math.max(b[2] - b[0], b[3] - b[1]); n++; }
+    }
+    const cell = Math.max(n ? 4 * w / n : 1, 1e-3), cells = new Map(), wide = new Set();
+    const span = b => [Math.floor(b[0] / cell), Math.floor(b[1] / cell), Math.floor(b[2] / cell), Math.floor(b[3] / cell)];
+    const key = (x, y) => x + "," + y;
+    const put = (id, b) => {
+      boxes.set(id, b);
+      const c = b && span(b);
+      if (!c || (c[2] - c[0] + 1) * (c[3] - c[1] + 1) > 64) { wide.add(id); return; }
+      for (let x = c[0]; x <= c[2]; x++) for (let y = c[1]; y <= c[3]; y++) { const k = key(x, y); let l = cells.get(k); if (!l) cells.set(k, l = new Set()); l.add(id); }
+    };
+    for (const [id, b] of [...boxes]) put(id, b);
+    return {
+      drop(id) {
+        if (!boxes.has(id)) return;
+        const b = boxes.get(id), c = b && span(b);
+        boxes.delete(id);
+        if (wide.delete(id)) return;
+        for (let x = c[0]; x <= c[2]; x++) for (let y = c[1]; y <= c[3]; y++) { const k = key(x, y), l = cells.get(k); if (l) { l.delete(id); if (!l.size) cells.delete(k); } }
+      },
+      file(id, item) { let b = null; try { b = boxOf("extent", item, doc, side.defs, side.copper()); } catch { b = null; } put(id, b); },
+      // The objects whose extent meets one of these regions, added to out.
+      reach(regions, out) {
+        for (const id of wide) { const b = boxes.get(id); if (!b || regions.some(q => overlap(q, b))) out.add(id); }
+        for (const q of regions) {
+          const c = span(q);
+          // A region wider than the grid holds is asked of every object filed in it.
+          if ((c[2] - c[0] + 1) * (c[3] - c[1] + 1) > cells.size) { for (const l of cells.values()) for (const id of l) if (overlap(q, boxes.get(id))) out.add(id); continue; }
+          for (let x = c[0]; x <= c[2]; x++) for (let y = c[1]; y <= c[3]; y++) for (const id of cells.get(key(x, y)) || []) if (overlap(q, boxes.get(id))) out.add(id);
+        }
+      }
+    };
+  }
   function reset(doc) {
-    if (doc) { memo.delete(doc); tables.delete(doc); compiledAt.delete(doc); coppers.delete(doc); }
+    if (doc) { memo.delete(doc); tables.delete(doc); compiledAt.delete(doc); coppers.delete(doc); finders.delete(doc); }
     for (const k of Object.keys(stats)) stats[k] = 0;
   }
   return Object.freeze({of, cursor, facts, netsOf, layersOf, box: boxOf, stats: () => ({...stats}), reset});
