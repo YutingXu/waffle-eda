@@ -677,7 +677,8 @@ globalThis.WaffleSupportPlace = (() => {
   // The roles follow the parts (what each is, its nets, value and link), the schematic, the library and the
   // board's own overrides, and not where a part stands. They are worked out once, and again only after an
   // edit that the change summary (edit-summary.js) shows to have changed one of those: a part that only
-  // moved or turned leaves them standing. Without the summary, any revision works them out again.
+  // moved or turned, or a definition whose lifecycle changed, leaves them standing. Without the
+  // summary, any revision works them out again.
   const PLACED = new Set(["x", "y", "angle"]);
   function placedOnly(a, b) {
     for (const k in a) if (!(k in b)) return false;
@@ -689,14 +690,29 @@ globalThis.WaffleSupportPlace = (() => {
     }
     return true;
   }
+  // A definition's fields the roles never read: its lifecycle and catalogue data. A library edit that
+  // changed only these (the journal names the definitions, with each one as it was) leaves them standing.
+  const NOT_ROLES = new Set(["state", "lifecycle", "verified", "releaseNote", "parameters", "description", "datasheet", "manufacturer", "mpn", "suppliers", "notes"]);
+  const canonical = v => Array.isArray(v) ? "[" + v.map(canonical).join(",") + "]" : v && typeof v === "object" ?
+    "{" + Object.keys(v).filter(k => v[k] !== undefined && typeof v[k] !== "function").sort().map(k => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}" : JSON.stringify(v) ?? "null";
+  const roleFields = d => { const o = {}; for (const k of Object.keys(d || {})) if (!NOT_ROLES.has(k)) o[k] = d[k]; return canonical(o); };
+  function definitionsStand(definitions) {
+    if (!definitions) return false;
+    for (const [def, was] of definitions) {
+      if (typeof was !== "string") return false;
+      let old; try { old = JSON.parse(was); } catch { return false; }
+      if (roleFields(old) !== roleFields(def)) return false;
+    }
+    return true;
+  }
   // Kept under the board they are of, weakly: a closed project is not held by them.
   const rolesOf = new WeakMap();
   function rolesStand(board, project) {
     const E = globalThis.WaffleEditSummary, c = rolesOf.get(board);
     if (!c || c.project !== project) return false;
     if (!E || !c.cursor) return !c.cursor && c.rev === H.revision?.();
-    const S = E.of(board, c.cursor, {project, defs: H.defs?.()});
-    if (!S?.outside || S.outside.any) return false;
+    const S = E.of(board, c.cursor, {project, defs: H.defs?.()}), o = S?.outside;
+    if (!o || o.project || o.parameters || o.documents || o.keys.size || o.library && !definitionsStand(o.definitions)) return false;
     for (const x of S.objects.values()) {
       if (x.was?.kind !== "part" && x.now?.kind !== "part") continue;
       if (!x.was || !x.now || !placedOnly(x.was.item, x.now.item)) return false;
@@ -704,9 +720,11 @@ globalThis.WaffleSupportPlace = (() => {
     c.cursor = S.cursor;
     return true;
   }
+  let worked = 0;
   function roleOf(board, id) {
     const project = H.project();
     if (!rolesStand(board, project)) {
+      worked++;
       let a = null; try { a = associate(project, board, {termination: prefsOf(board).termination}); } catch { a = {roles: [], model: null}; }
       const cursor = globalThis.WaffleEditSummary?.cursor?.(board, {project, defs: H.defs?.()});
       rolesOf.set(board, {rev: H.revision?.(), project, a, by: new Map(a.roles.map(r => [r.id, r])), cursor: cursor?.stamp ? cursor : null});
@@ -831,7 +849,9 @@ globalThis.WaffleSupportPlace = (() => {
   }
   if (hasDOM() && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
   const api = {KINDS, LABEL, SETS, DEFAULTS, associate, propose, apply, explain, setOverride, setPrefs, prefsOf, headless, quantity, showFarads, sizeOf, isGround, isPowerName,
-    open: (h, set) => { if (h && !H) install(h); open(set || "support"); }, close: closeCard, session: () => session, inspect};
+    open: (h, set) => { if (h && !H) install(h); open(set || "support"); }, close: closeCard, session: () => session, inspect,
+    // (how often Properties worked the roles out, for tests)
+    roleStats: () => ({worked})};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   return api;
 })();

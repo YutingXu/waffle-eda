@@ -8,8 +8,8 @@
 // rebuilt in sweep order (Kruskal over the contact edges of shorted islands). stats.candidates is
 // the pairs tested in this pass. Board cutout changes invalidate the copper cache.
 // The islands themselves are kept too (kept below) while the board has no short, no net tie and no
-// pour that joins copper: an edit the journal names then costs the islands its objects touch and
-// the airwires of their nets, and every other net keeps its answer.
+// pour that joins copper: an edit the journal names then costs the islands its objects touch, and
+// each net keeps its airwire tree (kept airwires below), which costs the anchors that changed.
 globalThis.WaffleConnectivityLive = (() => {
   // An older connectivity.js (no kit) keeps its full pass.
   if(!globalThis.WaffleConnectivity?.kit)return Object.freeze({inspect:()=>null});
@@ -22,6 +22,16 @@ globalThis.WaffleConnectivityLive = (() => {
     if(i?.kind!=="part"||!(Object.hasOwn(i,"value")||Object.hasOwn(i,"parameters")||Object.hasOwn(i,"dnp")))return JSON.stringify(i);
     const o={};for(const k of Object.keys(i))if(!NON_COPPER.has(k))o[k]=i[k];
     return JSON.stringify(o);
+  }
+  // A definition's copper print: the fields the builder (resolveFootprint) and the net ties read; its
+  // lifecycle, symbol, parameters and the rest never reach the copper. Each print gets a small number.
+  // (numbers are never given twice: one forgotten with its print is not taken by another print)
+  let printNumbers=new Map(),nextPrint=0;
+  function printNumber(d){
+    const j=JSON.stringify([d.footprint,d.footprints,d.activeFootprint,d.footprintName,d.netTie,d.netTieGroups]);
+    let v=printNumbers.get(j);
+    if(v===undefined){if(printNumbers.size>4096)printNumbers=new Map();printNumbers.set(j,v=++nextPrint);}
+    return v;
   }
   const overlaps=(a,b)=>!(a.box[0]>b.box[2]+EPS||b.box[0]>a.box[2]+EPS||a.box[1]>b.box[3]+EPS||b.box[1]>a.box[3]+EPS)&&!(a.layers[1]<b.layers[0]||b.layers[1]<a.layers[0]);
   function cellsOf(c,box,fn){
@@ -133,6 +143,387 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     return true;
   }
+  // ---- kept airwires
+  // A net's airwires are the minimum spanning tree of its islands, an island pair weighing what its
+  // nearest two anchors weigh (squared length, then the key of the two ends): airwireEdges' tree,
+  // in its order (by weight). wires(name) keeps that tree from one pass to the next:
+  //   points  each anchor of each island (its pads' when it has pads, as airwireEdges takes them), in
+  //           a k-d tree whose leaves take the points that come and give up those that go
+  //   out     per point p and per octant around it, the nearest other points (all of them at that
+  //           distance), and every point closer than a nanometre (near). A pair (p, q) that joins two
+  //           islands in the tree is among them: a point r of the octant of q nearer p than q is
+  //           also nearer q than p is (the octant is 45 degrees wide), so p-r-q weighs less than
+  //           p-q, whichever islands r is on. ins: the points whose out holds this one.
+  //   tree    the wires in a link-cut tree, for the heaviest wire on the path between two islands
+  // An island that goes cuts the tree into pieces: every piece but the largest is walked (the walks
+  // take turns, so the largest is the one left unfinished), and the lightest pairs out of the
+  // walked pieces join the pieces again (the pairs of a wire of the new tree are in the out of both
+  // ends). An island that comes offers the pairs in the out of its points, lightest first: each joins
+  // two parts, or takes the place of the heaviest wire on the path it closes when lighter.
+  const NEAR=1e-12,LEAF=16;
+  // The octant of the direction (dx, dy), 0..7 counterclockwise from +x, each [k*45, (k+1)*45)
+  // degrees; by comparisons only, so the octant of (-dx, -dy) is the opposite one exactly.
+  const octant=(dx,dy)=>dy>=0&&dx>0?(dy<dx?0:1):dx<=0&&dy>0?(-dx<dy?2:3):dy<=0&&dx<0?(-dy<-dx?4:5):(dx<-dy?6:7);
+  const boxDist=(x,y,n)=>{const dx=Math.max(n.x0-x,0,x-n.x1),dy=Math.max(n.y0-y,0,y-n.y1);return dx*dx+dy*dy;};
+  // The octants around (x, y) that meet the box of node n: those of its corners and between them
+  // (a box that does not hold the point is seen under less than half a turn, and a point in it
+  // differs from (x, y) between the corners' differences, rounding being monotonic).
+  function arc(x,y,n){
+    if(x>=n.x0&&x<=n.x1&&y>=n.y0&&y<=n.y1)return 255;
+    const o=octant(n.x0-x,n.y0-y);let lo=0,hi=0;
+    const at=(cx,cy)=>{let r=(octant(cx-x,cy-y)-o+8)&7;if(r>4)r-=8;if(r<lo)lo=r;if(r>hi)hi=r;};
+    at(n.x1,n.y0);at(n.x0,n.y1);at(n.x1,n.y1);
+    if(hi-lo>=5)return 255;
+    let m=0;for(let r=lo;r<=hi;r++)m|=1<<((o+r+8)&7);
+    return m;
+  }
+  const spin=m=>(m>>4|m<<4)&255;
+  // The weight order of two wires {p, q (the end of the lesser key first), d}.
+  const keyOf=e=>e.key??=JSON.stringify([e.p.a.key,e.q.a.key]);
+  const heavier=(e,f)=>e.d>f.d||e.d===f.d&&keyOf(e)>keyOf(f);
+  const weigh=(e,f)=>e.d-f.d||cmp(keyOf(e),keyOf(f));
+  function pairOf(p,q){
+    if(cmp(p.a.key,q.a.key)>0)[p,q]=[q,p];
+    const dx=p.x-q.x,dy=p.y-q.y;
+    return {p,q,d:dx*dx+dy*dy,key:null,node:null,link:null};
+  }
+  // Link-cut tree: a node per island (e null) and per wire (e the wire); mx the heaviest wire of a
+  // splay subtree.
+  const lct=e=>({c0:null,c1:null,p:null,rev:false,e,mx:e});
+  const top=x=>!x.p||x.p.c0!==x&&x.p.c1!==x;
+  function pull(x){
+    let m=x.e;const a=x.c0?.mx,b=x.c1?.mx;
+    if(a&&(!m||heavier(a,m)))m=a;
+    if(b&&(!m||heavier(b,m)))m=b;
+    x.mx=m;
+  }
+  function push(x){if(x.rev){const t=x.c0;x.c0=x.c1;x.c1=t;if(x.c0)x.c0.rev=!x.c0.rev;if(x.c1)x.c1.rev=!x.c1.rev;x.rev=false;}}
+  function rotate(x){
+    const y=x.p,z=y.p,left=y.c0===x;
+    if(!top(y)){if(z.c0===y)z.c0=x;else z.c1=x;}
+    x.p=z;
+    if(left){y.c0=x.c1;if(x.c1)x.c1.p=y;x.c1=y;}else{y.c1=x.c0;if(x.c0)x.c0.p=y;x.c0=y;}
+    y.p=x;pull(y);pull(x);
+  }
+  const route=[];
+  function splay(x){
+    route.length=0;for(let y=x;;y=y.p){route.push(y);if(top(y))break;}
+    for(let k=route.length-1;k>=0;k--)push(route[k]);
+    while(!top(x)){
+      const y=x.p;
+      if(!top(y))rotate((y.c0===x)===(y.p.c0===y)?y:x);
+      rotate(x);
+    }
+  }
+  function access(x){let last=null;for(let y=x;y;y=y.p){splay(y);y.c1=last;pull(y);last=y;}splay(x);}
+  function evert(x){access(x);x.rev=!x.rev;push(x);}
+  function rootOf(x){access(x);for(;;){push(x);if(!x.c0)break;x=x.c0;}splay(x);return x;}
+  function join(x,y){evert(x);x.p=y;}
+  function part(x,y){evert(x);access(y);y.c0=null;x.p=null;pull(y);}
+  function heaviest(x,y){evert(x);access(y);return y.mx;}
+  // A net's points and tree.
+  function wires(name){
+    const W={name,isl:new Map(),at:new Map(),list:[],root:leaf(null,[]),links:[]};
+    return W;
+  }
+  function leaf(parent,pts){
+    const n={parent,x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity,count:pts.length,mr:new Float64Array(8),pts,c0:null,c1:null,axis:0,split:0};
+    pts.forEach((p,k)=>{p.leaf=n;p.slot=k;grow(n,p);});
+    return n;
+  }
+  const grow=(n,p)=>{if(p.x<n.x0)n.x0=p.x;if(p.x>n.x1)n.x1=p.x;if(p.y<n.y0)n.y0=p.y;if(p.y>n.y1)n.y1=p.y;};
+  // A node of the points pts: a leaf, or a split at the median of the wider axis.
+  function build(parent,pts){
+    if(pts.length<=LEAF)return leaf(parent,pts);
+    const n=leaf(parent,[]);n.pts=null;n.count=pts.length;
+    for(const p of pts)grow(n,p);
+    n.axis=n.x1-n.x0>=n.y1-n.y0?0:1;
+    const k=n.axis?"y":"x";pts.sort((a,b)=>a[k]-b[k]);
+    const mid=pts.length>>1;n.split=pts[mid][k];
+    n.c0=build(n,pts.slice(0,mid));n.c1=build(n,pts.slice(mid));
+    return n;
+  }
+  function settle(n){
+    for(;n;n=n.parent){
+      const m=n.mr;m.fill(0);
+      if(n.pts){for(const p of n.pts)for(let o=0;o<8;o++)if(p.rho[o]>m[o])m[o]=p.rho[o];}
+      else for(let o=0;o<8;o++)m[o]=Math.max(n.c0.mr[o],n.c1.mr[o]);
+    }
+  }
+  // p's nearest points in the octants of mask (and its near points when mask is every octant).
+  function scan(W,p,mask){
+    for(let o=0;o<8;o++)if(mask>>o&1){for(const t of p.out[o]||[])t.ins.delete(p);p.out[o]=null;p.rho[o]=Infinity;}
+    if(mask===255){for(const t of p.near||[])if(t.near)t.near=t.near.filter(x=>x!==p);p.near=null;}
+    const best=p.rho,x=p.x,y=p.y;
+    const visit=n=>{
+      if(n.pts){
+        for(const q of n.pts){
+          if(q===p)continue;
+          const dx=q.x-x,dy=q.y-y,d=dx*dx+dy*dy;
+          if(d<NEAR){if(mask===255){(p.near||=[]).push(q);(q.near||=[]).push(p);}continue;}
+          const o=octant(dx,dy);
+          if(!(mask>>o&1)||d>best[o])continue;
+          if(d<best[o]){best[o]=d;p.out[o]=[q];}else p.out[o].push(q);
+        }
+        return;
+      }
+      const a=n.c0,b=n.c1,da=boxDist(x,y,a),db=boxDist(x,y,b);
+      if(da<=db){if(useful(a,da))visit(a);if(useful(b,db))visit(b);}
+      else{if(useful(b,db))visit(b);if(useful(a,da))visit(a);}
+    };
+    const useful=(n,d)=>{
+      if(!n.count)return false;
+      if(d<NEAR&&mask===255)return true;
+      const m=arc(x,y,n)&mask;
+      for(let o=0;o<8;o++)if(m>>o&1&&d<=best[o])return true;
+      return false;
+    };
+    if(W.root.count)visit(W.root);
+    for(let o=0;o<8;o++)if(mask>>o&1)for(const t of p.out[o]||[])t.ins.add(p);
+  }
+  function plant(W,p){
+    let n=W.root;
+    for(;;){n.count++;grow(n,p);if(n.pts)break;n=(n.axis?p.y:p.x)<n.split?n.c0:n.c1;}
+    p.slot=n.pts.length;p.leaf=n;n.pts.push(p);
+    if(n.pts.length>2*LEAF){
+      const pts=n.pts,k=n.x1-n.x0>=n.y1-n.y0?"x":"y";
+      pts.sort((a,b)=>a[k]-b[k]);
+      const mid=pts.length>>1;
+      if(pts[0][k]!==pts[pts.length-1][k]){
+        n.pts=null;n.axis=k==="y"?1:0;n.split=pts[mid][k];
+        // (points equal to the split go right, as plant() sends them)
+        let cut=mid;while(cut>0&&pts[cut-1][k]===n.split)cut--;
+        n.c0=leaf(n,pts.slice(0,cut));n.c1=leaf(n,pts.slice(cut));
+        return [n.c0,n.c1];
+      }
+    }
+    return [n];
+  }
+  function lift(p){
+    const n=p.leaf,last=n.pts.pop();
+    if(last!==p){n.pts[p.slot]=last;last.slot=p.slot;}
+    for(let m=n;m;m=m.parent)m.count--;
+    p.leaf=null;
+  }
+  // Points that come: placed, scanned, and taken into the out of the points they are now nearest.
+  function addPoints(W,pts){
+    const leaves=new Set();
+    for(const p of pts){p.fresh=true;for(const n of plant(W,p))leaves.add(n);}
+    // (a leaf a point split holds old points: its octant reaches count before the pairs are looked for)
+    for(const n of leaves)settle(n);
+    for(const p of pts)scan(W,p,255);
+    for(const s of pts){
+      const x=s.x,y=s.y;
+      const visit=n=>{
+        if(n.pts){
+          for(const p of n.pts){
+            if(p.fresh)continue;
+            const dx=x-p.x,dy=y-p.y,d=dx*dx+dy*dy;
+            if(d<NEAR)continue;   // (near: s's scan joined them both ways)
+            const o=octant(dx,dy);
+            if(d>p.rho[o])continue;
+            if(d<p.rho[o]){for(const t of p.out[o]||[])t.ins.delete(p);p.out[o]=[s];p.rho[o]=d;leaves.add(n);}
+            else p.out[o].push(s);
+            s.ins.add(p);
+          }
+          return;
+        }
+        for(const c of [n.c0,n.c1]){
+          if(!c.count)continue;
+          const d=boxDist(x,y,c);
+          if(d<NEAR){visit(c);continue;}
+          const m=spin(arc(x,y,c));
+          for(let o=0;o<8;o++)if(m>>o&1&&d<=c.mr[o]){visit(c);break;}
+        }
+      };
+      if(W.root.count)visit(W.root);
+    }
+    for(const p of pts)p.fresh=false;
+    for(const n of leaves)settle(n);
+  }
+  // Points that go: lifted out; a point whose octant held one of them looks in that octant again.
+  function dropPoints(W,pts){
+    const leaves=new Set(),again=new Map();
+    for(const p of pts){p.dead=true;leaves.add(p.leaf);lift(p);if(W.at.get(p.a)===p)W.at.delete(p.a);}
+    for(const s of pts){
+      for(const list of s.out)for(const t of list||[])if(!t.dead)t.ins.delete(s);
+      for(const t of s.near||[])if(!t.dead&&t.near)t.near=t.near.filter(x=>x!==s);
+      for(const p of s.ins){
+        if(p.dead)continue;
+        const o=octant(s.x-p.x,s.y-p.y),list=p.out[o];
+        // (the octant is read again as the point read it, in case rounding put s elsewhere)
+        let at=list?list.indexOf(s):-1,k=o;
+        if(at<0)for(k=0;k<8;k++)if(p.out[k]&&(at=p.out[k].indexOf(s))>=0)break;
+        if(at<0)continue;
+        p.out[k].splice(at,1);
+        if(!p.out[k].length)again.set(p,(again.get(p)||0)|1<<k);
+      }
+      s.ins.clear();
+    }
+    for(const [p,mask] of again){scan(W,p,mask);leaves.add(p.leaf);}
+    for(const n of leaves)if(n)settle(n);
+  }
+  function linkOf(e,net){return {net,from:e.p.a.at,to:e.q.a.at,fromId:e.p.a.id,toId:e.q.a.id,fromLabel:e.p.a.label,toLabel:e.q.a.label,distance:Math.sqrt(e.d)};}
+  function listAt(W,e){
+    let lo=0,hi=W.list.length;
+    while(lo<hi){const mid=lo+hi>>1;if(weigh(W.list[mid],e)<0)lo=mid+1;else hi=mid;}
+    return lo;
+  }
+  function wire(W,e){
+    e.u=e.p.V;e.v=e.q.V;e.node=lct(e);
+    join(e.u.node,e.node);join(e.node,e.v.node);
+    e.u.adj.add(e);e.v.adj.add(e);
+    W.list.splice(listAt(W,e),0,e);
+    W.made?.add(e);
+  }
+  function unwire(W,e){
+    part(e.u.node,e.node);part(e.node,e.v.node);
+    e.u.adj.delete(e);e.v.adj.delete(e);
+    const at=listAt(W,e);
+    if(W.list[at]===e)W.list.splice(at,1);else W.list.splice(W.list.indexOf(e),1);
+    if(W.made?.has(e))W.made.delete(e);else W.cut?.push(e);
+  }
+  // A pair offered to the tree: it joins two parts, or replaces the heaviest wire of the path it closes.
+  function offer(W,e){
+    const u=e.p.V,v=e.q.V;
+    if(rootOf(u.node)!==rootOf(v.node)){wire(W,e);return true;}
+    const m=heaviest(u.node,v.node);
+    if(!m||!heavier(m,e))return false;
+    unwire(W,m);wire(W,e);return true;
+  }
+  const finite=a=>Number.isFinite(a.at[0])&&Number.isFinite(a.at[1]);
+  function point(W,a,V){
+    const p={a,x:a.at[0],y:a.at[1],V,leaf:null,slot:0,rho:new Float64Array(8).fill(Infinity),out:new Array(8).fill(null),near:null,ins:new Set(),fresh:false,dead:false};
+    W.at.set(a,p);
+    return p;
+  }
+  function vertex(W,g,anchors){
+    const V={g,pts:[],node:lct(null),adj:new Set(),dead:false,claimed:false};
+    for(const a of anchors)V.pts.push(point(W,a,V));
+    return V;
+  }
+  const pairsOut=(p,sink)=>{for(const list of p.out)if(list)for(const q of list)if(q.V!==p.V)sink(q);if(p.near)for(const q of p.near)if(q.V!==p.V)sink(q);};
+  // The tree from nothing: islands is [[island, anchors], ...]; false when an anchor is not finite.
+  function wiresFrom(name,islands){
+    const W=wires(name),pts=[];
+    for(const [g,anchors] of islands){if(!anchors.every(finite))return false;const V=vertex(W,g,anchors);W.isl.set(g,V);for(const p of V.pts)pts.push(p);}
+    W.root=build(null,pts.slice());
+    for(const p of pts)scan(W,p,255);
+    const leaves=new Set(pts.map(p=>p.leaf));for(const n of leaves)settle(n);
+    const pairs=[];
+    for(const p of pts)pairsOut(p,q=>{if(cmp(p.a.key,q.a.key)<0)pairs.push(pairOf(p,q));});
+    pairs.sort(weigh);
+    const V=[...W.isl.values()];V.forEach((v,k)=>v.k=k);
+    const u=sets(V.length);
+    for(const e of pairs)if(u.join(e.p.V.k,e.q.V.k))wire(W,e);
+    W.links=W.list.map(e=>e.link=linkOf(e,name));
+    return W;
+  }
+  // The islands of `touched` went, changed or came: island -> anchors now, or null when it left.
+  // Returns whether an airwire changed (W.links is then a new list), or null when an anchor is not
+  // finite (W is then left as it was: the net is solved whole).
+  function rewired(W,touched){
+    for(const [,anchors] of touched)if(anchors&&!anchors.every(finite))return null;
+    // An island that changed keeps its vertex, and so its wires: one still here under its name, or
+    // the one that held most of a new island's anchors (an island found again after an edit).
+    const olds=new Set(),plan=[];
+    for(const [g] of touched){const V=W.isl.get(g);if(V){W.isl.delete(g);olds.add(V);}}
+    for(const [g,anchors] of touched){
+      if(!anchors)continue;
+      let V=null;
+      for(const o of olds)if(o.g===g&&!o.claimed){V=o;break;}
+      if(!V){
+        const votes=new Map();
+        for(const a of anchors){const p=W.at.get(a);if(p&&olds.has(p.V)&&!p.V.claimed)votes.set(p.V,(votes.get(p.V)||0)+1);}
+        let most=0;for(const [o,n] of votes)if(n>most){most=n;V=o;}
+      }
+      if(V)V.claimed=true;
+      plan.push([V,g,anchors]);
+    }
+    // (made, cut: the wires this change made and those it cut, to tell whether the airwires changed)
+    const made=W.made=new Set(),cut=W.cut=[],dropped=[],kept=new Map();
+    for(const [V,,anchors] of plan)if(V){const now=new Set(anchors);kept.set(V,now);for(const p of V.pts)if(!now.has(p.a))dropped.push(p);}
+    for(const V of olds)if(!V.claimed){V.dead=true;for(const p of V.pts)dropped.push(p);}
+    if(dropped.length)dropPoints(W,dropped);
+    // The wires of an island that went, and those a point that went held, are cut.
+    const seeds=new Set();
+    for(const V of olds){
+      if(V.claimed)V.pts=V.pts.filter(p=>!p.dead);
+      for(const e of [...V.adj]){
+        if(!V.dead&&!e.p.dead&&!e.q.dead)continue;
+        unwire(W,e);
+        for(const o of [e.u,e.v])if(!o.dead)seeds.add(o);
+      }
+    }
+    if(seeds.size>1)reconnect(W,[...seeds]);
+    const placed=[];
+    for(const [V0,g,anchors] of plan){
+      let V=V0;
+      if(V){
+        V.claimed=false;V.g=g;
+        const have=new Set(V.pts.map(p=>p.a));
+        for(const a of anchors)if(!have.has(a)){const p=point(W,a,V);V.pts.push(p);placed.push(p);}
+      }else{V=vertex(W,g,anchors);for(const p of V.pts)placed.push(p);}
+      W.isl.set(g,V);
+    }
+    if(placed.length)addPoints(W,placed);
+    const offers=[];
+    for(const p of placed)pairsOut(p,q=>offers.push(pairOf(p,q)));
+    offers.sort(weigh);
+    for(const e of offers)offer(W,e);
+    W.made=W.cut=null;
+    if(!made.size&&!cut.length)return false;
+    // Wires made in the place of the same wires (an island that changed but places the same ends,
+    // same weight and key): the airwires stand, and the new wires take the old ones' airwires.
+    if(made.size===cut.length){
+      const now=[...made].sort(weigh);cut.sort(weigh);
+      if(now.every((e,k)=>e.d===cut[k].d&&keyOf(e)===keyOf(cut[k])&&sameLink(linkOf(e,W.name),cut[k].link))){now.forEach((e,k)=>e.link=cut[k].link);return false;}
+    }
+    W.links=W.list.map(e=>e.link||=linkOf(e,W.name));
+    return true;
+  }
+  const sameLink=(a,b)=>a.from[0]===b.from[0]&&a.from[1]===b.from[1]&&a.to[0]===b.to[0]&&a.to[1]===b.to[1]&&a.fromId===b.fromId&&a.toId===b.toId&&a.fromLabel===b.fromLabel&&a.toLabel===b.toLabel&&a.distance===b.distance;
+  // The pieces the seeds are in, walked in turns until one is left unfinished: the finished ones
+  // are joined to each other and to the rest by their lightest pairs out.
+  function reconnect(W,seeds){
+    const stamp={},walks=seeds.map((v,k)=>({queue:[v],head:0,k,done:false,into:k}));
+    seeds.forEach((v,k)=>{v.stamp=stamp;v.walk=k;});
+    const find=k=>{while(walks[k].into!==k)k=walks[k].into=walks[walks[k].into].into;return k;};
+    let open=walks.length;
+    while(open>1){
+      for(const w of walks){
+        if(open<=1)break;
+        if(w.done||w.into!==w.k)continue;
+        if(w.head===w.queue.length){w.done=true;open--;continue;}
+        const v=w.queue[w.head++];
+        for(const e of v.adj){
+          const o=e.u===v?e.v:e.u;
+          if(o.stamp!==stamp){o.stamp=stamp;o.walk=w.k;w.queue.push(o);continue;}
+          const r=find(o.walk);
+          if(r===w.k)continue;
+          // Two walks met: one piece. The other walk's queue goes on in this one.
+          const x=walks[r];x.into=w.k;open--;
+          for(let j=x.head;j<x.queue.length;j++)w.queue.push(x.queue[j]);
+          x.queue.length=x.head;
+        }
+      }
+    }
+    // The piece of each island walked: its finished walk, else -1 (the rest of the net).
+    for(const w of walks)if(w.into===w.k)w.piece=w.done?w.k:-1;
+    const piece=V=>V.stamp===stamp?walks[find(V.walk)].piece:-1;
+    const offers=[];
+    for(const w of walks){
+      if(!w.done||w.into!==w.k)continue;
+      for(const x of walks)if(find(x.k)===w.k)for(const V of x.queue)for(const p of V.pts)pairsOut(p,q=>{if(piece(q.V)!==w.k)offers.push(pairOf(p,q));});
+    }
+    offers.sort(weigh);
+    const u=new Map(),root=k=>{while(u.has(k))k=u.get(k);return k;};
+    for(const e of offers){
+      const a=root(piece(e.p.V)),b=root(piece(e.q.V));
+      if(a===b)continue;
+      u.set(a,b);wire(W,e);
+    }
+  }
   // ---- kept islands
   // What a pass keeps of its answer, for the next one to bring up to date (kept.update):
   //   entity.g            its island {ents: Set of entities, net: the one net its named entities
@@ -165,18 +556,43 @@ globalThis.WaffleConnectivityLive = (() => {
   const sameWires=(a,b)=>a.length===b.length&&JSON.stringify(a)===JSON.stringify(b);
   // The airwires of the nets in `dirty` again, each from its islands as they are now. A net with
   // nothing left on the board leaves. Returns whether any wire changed.
+  // The anchors of an island of a net, as airwireEdges takes them: its pads', else every entity's.
+  function anchorsOf(G){
+    const out=[];
+    for(const e of G.ents)if(!G.pads||e.kind==="pad")for(const a of e.anchors)out.push(a);
+    return out;
+  }
+  const sameLinks=(a,b)=>!!a&&a.length===b.length&&a.every((l,k)=>l===b[k]||sameLink(l,b[k]));
+  // The airwires of the nets in `dirty` again. A net keeps its tree (wires above) and brings it up to
+  // date with the islands that changed (N.touched); a net whose lands are joined into terminals
+  // first, or with an anchor that is not finite, is solved whole. A net with nothing left on the
+  // board leaves. Returns whether any wire changed.
   function rewire(kept,dirty,air){
-    const todo=[],gone=[];
-    for(const N of dirty)(N.groups.size?todo:gone).push(N);
+    const todo=[],gone=[];let wires=false;
+    for(const N of dirty){
+      if(!N.groups.size){gone.push(N);continue;}
+      const touched=N.touched;N.touched=null;
+      if(N.pins){N.wires=null;todo.push(N);continue;}
+      let links=null;
+      if(N.wires&&touched){
+        const change=new Map();
+        for(const g of touched){const G=N.groups.get(g);change.set(g,G?anchorsOf(G):null);}
+        if(rewired(N.wires,change)===null)N.wires=null;else links=N.wires.links;
+      }
+      if(!N.wires){N.wires=wiresFrom(N.name,[...N.groups].map(([g,G])=>[g,anchorsOf(G)]));if(!N.wires){N.wires=null;todo.push(N);continue;}links=N.wires.links;}
+      // The same wires keep their list: a reader that holds the last answer's sees no change.
+      if(links&&links!==N.links&&!sameLinks(N.links,links)){N.links=links;wires=true;}
+      if(N.wires)N.wires.links=N.links;
+      N.islands=N.groups.size;
+      air.set(N.name,{islands:null,links:N.links});
+    }
     const groups=todo.map(N=>{
       const g=[...N.groups.values()].map(x=>[...x.ents]);
       return N.pins?terminals(g):g;
     });
     const batch=todo.length?globalThis.WaffleEngine?.airwires?.(groups,todo.map(N=>N.name)):null;
-    let wires=false;
     todo.forEach((N,k)=>{
       const links=batch?batch[k]:airwireEdges(groups[k],N.name);
-      // The same wires keep their list: a reader that holds the last answer's sees no change.
       if(!N.links||!sameWires(N.links,links)){N.links=links;wires=true;}
       N.islands=groups[k].length;
       air.set(N.name,{islands:groups[k],links:N.links});
@@ -223,7 +639,7 @@ globalThis.WaffleConnectivityLive = (() => {
         G.ents.delete(a);G.ents.add(b);
         // Its anchors place airwires when it is a pad, when its island has no pad of the net, and
         // on a net whose lands are joined into terminals first.
-        if((b.kind==="pad"||!G.pads||N.pins)&&JSON.stringify(a.anchors)!==JSON.stringify(b.anchors))dirty.add(N);
+        if((b.kind==="pad"||!G.pads||N.pins)&&JSON.stringify(a.anchors)!==JSON.stringify(b.anchors)){dirty.add(N);(N.touched||=new Set()).add(g);}
       }
       return dirty;
     }
@@ -249,12 +665,22 @@ globalThis.WaffleConnectivityLive = (() => {
       }
       islands.push(g);
     }
-    for(const g of hit)if(g.net){const N=kept.nets.get(g.net);N.groups.delete(g);dirty.add(N);}
+    // An island found again with the very entities it had stands (its wires too).
+    const stands=new Set();
+    for(let k=0;k<islands.length;k++){
+      const g=islands[k];let was=null;
+      for(const e of g.ents){was=e.g;break;}
+      if(!was||!hit.has(was)||stands.has(was)||was.ents.size!==g.ents.size)continue;
+      let same=true;for(const e of g.ents)if(e.g!==was){same=false;break;}
+      if(same){stands.add(was);islands[k]=null;}
+    }
+    for(const g of hit)if(g.net&&!stands.has(g)){const N=kept.nets.get(g.net);N.groups.delete(g);dirty.add(N);(N.touched||=new Set()).add(g);}
     for(const e of gone)if(e.net)tally(kept.nets.get(e.net),e,-1);
     for(const e of come)if(e.net)tally(netOf(kept,e.net),e,1);
     for(const g of islands){
+      if(!g)continue;
       for(const e of g.ents)e.g=g;
-      if(g.net){const N=kept.nets.get(g.net);group(N,g);dirty.add(N);}
+      if(g.net){const N=kept.nets.get(g.net);group(N,g);dirty.add(N);(N.touched||=new Set()).add(g);}
     }
     return dirty;
   }
@@ -262,10 +688,10 @@ globalThis.WaffleConnectivityLive = (() => {
     const holes=globalThis.WaffleBoardShape?.holes?.(doc),cutouts=holes?.length?holes:null;
     const chunk=cutouts?CUTOUT_CHUNK:CHUNK;
     let c=cache.get(doc);
-    if(c&&(c.preparing||c.cutouts!==cutouts))c=null;
+    if(c&&c.cutouts!==cutouts)c=null;
     if(!c){
       if(isView(doc))return null;
-      c={items:new Map(),grid:new Map(),big:new Set(),odd:new Set(),edges:new Set(),cell:0,air:new Map(),stamp:0,defIds:new Map(),cutouts};cache.set(doc,c);
+      c={items:new Map(),grid:new Map(),big:new Set(),odd:new Set(),edges:new Set(),cell:0,air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),cutouts};cache.set(doc,c);
       if(Weak&&doc.id!=null)boards.set(doc.id,new Weak(doc));
     }
     const drop=()=>cache.delete(doc);
@@ -273,35 +699,86 @@ globalThis.WaffleConnectivityLive = (() => {
     const current=()=>cache.get(doc)===c&&c.work===work;
     // The editor calls this after the edit frame, when it can share the recorded changes.
     // Plain design or preview callers continue to check the items' actual content.
-    const delta=journal?.recordedChanges?.(doc,c.seq)??journal?.changed(doc,c.seq),outer=journal?.outer();
-    const changed=c.journal===journal&&c.outer===outer&&c.defs===defs?delta?.ids:null;
+    const delta=journal?.recordedChanges?.(doc,c.seq)??journal?.changed(doc,c.seq),outer=journal?.outer(),docv=journal?.documentVersions?.(doc,undefined,true)??null;
+    // The last pass's reading of everything but the objects stands while the journal counts no change
+    // outside them, or only changes of library definitions it names (libraryParts: the parts of those
+    // whose copper print changed; a change that is not geometric reaches none).
+    const prints=[];let libraryParts=null;
+    let stands=c.journal===journal&&c.outer===outer&&c.defs===defs;
+    if(!stands&&c.journal===journal&&c.docv&&docv&&c.printOf&&journal.definitionsChanged){
+      const v0=c.docv,named=docv.floor===v0.floor&&docv.outer===v0.outer&&docv.project===v0.project&&docv.parameters===v0.parameters?
+        (docv.library===v0.library?new Map():journal.definitionsChanged(v0.library)):null;
+      if(named){
+        stands=true;libraryParts=new Set();
+        for(const [d] of named){
+          const id=c.idOf.get(d);
+          // (a definition this board did not read, or whose id changed: read whole)
+          if(id===undefined){if(defs.get(d?.id)===d&&!c.byDef.has(d.id))continue;stands=false;break;}
+          if(id!==d.id||defs.get(id)!==d){stands=false;break;}
+          const now=printNumber(d);
+          if(now!==c.printOf.get(id)){prints.push([id,now]);for(const i of c.byDef.get(id)||[])libraryParts.add(i);}
+        }
+      }
+    }
+    const changed=stands?delta?.ids:null;
     // The objects the journal names: those that are on the board now (touched: changed in place, or
     // new) and those that left it (went). Their number must account for the length of the list.
     let touched=null,went=null;
     if(changed&&c.docItems===doc.items){
       const sides=journal.recordedSides?.(doc,c.seq);
       if(sides?.sides&&sides.seq===delta.seq){
-        const here=[],gone=[];let n=c.itemCount;
+        const here=[],gone=[];let n=c.items.size;
         for(const e of sides.sides){
           if(e.present){here.push(e.item);if(!c.items.has(e.item))n++;}
           else if(c.items.has(e.item)){gone.push(e.item);n--;}
         }
         if(n===doc.items.length){touched=here;went=gone;}
-      }else if(delta.items.size===changed.size&&c.itemCount===doc.items.length){
+      }else if(delta.items.size===changed.size&&c.items.size===doc.items.length){
         const here=[...delta.items.values()];
         if(here.every(i=>c.items.has(i)))touched=here;
       }
+      if(touched&&libraryParts?.size){const named=new Set(touched);for(const i of libraryParts)if(!named.has(i)&&c.items.has(i))touched.push(i);}
     }
     const local=!!touched;
     const ties=globalThis.WaffleNetTies;
     // Pours that join copper change the islands of every net they reach when their state changes
     // (contactRegions): such a board is assembled whole. While the journal counts no change to the
     // pours, nor to anything else outside the objects, the last pass's reading of them stands.
-    const pourVersion=journal?.documentVersions?.(doc,undefined,true)?.pours??null;
-    const linked=pourVersion!=null&&c.journal===journal&&c.outer===outer&&c.pourVersion===pourVersion?c.linked:!!doc.pcbDrawing?.pours?.some(r=>r.links?.length>1);
-    // A part's entities depend on its definition too: each definition's JSON gets a small number.
+    const pourVersion=docv?.pours??null;
+    const linked=pourVersion!=null&&stands&&c.pourVersion===pourVersion?c.linked:!!doc.pcbDrawing?.pours?.some(r=>r.links?.length>1);
+    // A part's entities depend on its definition too: each definition's copper print gets a small number
+    // (kept with the definition while the library's version stands: a pass that starts again reads it once).
     const B=builder(doc,defs,!!cutouts),defPrints=new Map(),order=[],added=[],removed=[],pairs=[],seen=local?null:new Set();
-    const defPrint=id=>{let v=defPrints.get(id);if(v===undefined){const d=defs.get(id),j=d?JSON.stringify(d):"";v=c.defIds.get(j);if(v===undefined){if(c.defIds.size>4096)c.defIds.clear();c.defIds.set(j,v=c.defIds.size+1);}defPrints.set(id,v);}return v;};
+    const idOf=c.idOf||=new WeakMap(),numbers=c.numbers||=new WeakMap(),libv=docv?.library;
+    const defPrint=id=>{
+      let v=defPrints.get(id);
+      if(v===undefined){
+        const d=defs.get(id),k=d&&numbers.get(d);
+        v=!d?0:k&&libv!=null&&k[0]===libv?k[1]:printNumber(d);
+        if(d){prints.push([id,v]);idOf.set(d,id);if(libv!=null)numbers.set(d,[libv,v]);}
+        defPrints.set(id,v);
+      }
+      return v;
+    };
+    // A whole pass that starts where another stopped (a first pass that edits keep cutting short) takes
+    // the records it finds as they stand, but for the objects the journal names since c.scanSeq (the
+    // journal's position when the oldest of them was read; null while some may be older than any).
+    const v1=c.scanDocv,unread=!local&&c.scanSeq!=null&&c.scanJournal===journal&&c.scanDefs===defs&&docv&&v1&&docv.floor===v1.floor&&docv.outer===v1.outer&&docv.library===v1.library&&docv.project===v1.project&&docv.parameters===v1.parameters?
+      journal.recordedChanges?.(doc,c.scanSeq)?.ids??null:null;
+    const skip=local?changed:unread,startSeq=delta?.seq??null;
+    if(!local&&!unread){c.scanSeq=c.items.size||startSeq==null?null:startSeq;c.scanJournal=journal;c.scanDefs=defs;c.scanDocv=docv;}
+    // (a record that goes: its features leave the graph, at once and whole)
+    const lose=(i,r)=>{
+      if(r.defId!==undefined)c.byDef.get(r.defId)?.delete(i);
+      // (a feature not placed yet is in neither the grid nor the graph)
+      for(const f of r.feats){if(f.placed){unlink(c,f);unplace(c,f);}c.odd.delete(f);f.placed=false;}
+      c.pend.delete(r);
+      if(c.items.get(i)===r)c.items.delete(i);
+    };
+    const take=(i,r)=>{
+      c.items.set(i,r);c.pend.add(r);
+      if(r.defId!==undefined){let l=c.byDef.get(r.defId);if(!l)c.byDef.set(r.defId,l=new Set());l.add(i);}
+    };
     let scanned=0;
     for(const i of local?touched:doc.items){
       if(scanned&&scanned%chunk===0){yield;if(!current())return;}
@@ -310,21 +787,25 @@ globalThis.WaffleConnectivityLive = (() => {
       seen?.add(i);
       const def=i?.kind==="part"?defPrint(i.def):0;
       let r=c.items.get(i);
-      if(r&&r.def===def&&changed&&!changed.has(i.id)){order.push(r);continue;}
+      if(r&&r.def===def&&r.defId===i.def&&skip&&!skip.has(i.id)&&!libraryParts?.has(i)){order.push(r);continue;}
       const print=printOf(i);
-      if(!r||r.print!==print||r.def!==def){
+      if(!r||r.print!==print||r.def!==def||r.defId!==i.def){
         const old=r;
-        if(old)removed.push([i,old]);
         B.entities=[];B.features=[];B.excluded=0;B.unassigned=0;B.item(i);
-        r={print,def,ents:B.entities,feats:B.features,excluded:B.excluded,unassigned:B.unassigned};
+        r={print,def,defId:i?.kind==="part"?i.def:undefined,ents:B.entities,feats:B.features,excluded:B.excluded,unassigned:B.unassigned};
         // (fs: an entity's own features, for the walk over its contacts)
         r.feats.forEach((f,k)=>{f.ord=k;(f.e.fs||=[]).push(f);});
-        added.push([i,r]);
-        if(old)pairs.push([old,r]);
+        // A whole pass changes the graph as it reads; one that is cut short keeps what it read.
+        if(local){if(old)removed.push([i,old]);added.push([i,r]);if(old)pairs.push([old,r]);}
+        else{if(old)lose(i,old);take(i,r);added.push([i,r]);}
       }
       if(!local)order.push(r);
     }
-    if(seen)for(const [i,r] of c.items)if(!seen.has(i))removed.push([i,r]);
+    if(seen){
+      for(const [i,r] of c.items)if(!seen.has(i))removed.push([i,r]);
+      for(const [i,r] of removed)lose(i,r);
+      c.scanSeq=startSeq;c.scanJournal=journal;c.scanDefs=defs;c.scanDocv=docv;
+    }
     if(went)for(const i of went)removed.push([i,c.items.get(i)]);
     // What the last pass kept (kept islands above) serves this one when the journal named the edit,
     // no pour joins copper, and no net tie is or was on the board.
@@ -335,43 +816,36 @@ globalThis.WaffleConnectivityLive = (() => {
     const plan=kept&&inPlace&&pairs.length?replacementPlan(pairs):null;
     const entities=[];let excluded=0,unassigned=0,featureCount=0;
     const gather=r=>{for(const e of r.ents){e.n=entities.length;entities.push(e);}excluded+=r.excluded;unassigned+=r.unassigned;featureCount+=r.feats.length;};
-    // Once contacts start changing, a superseding inspection needs a fresh
-    // graph until all replacements have been linked. Extraction above only
-    // reads the retained graph and can be abandoned without discarding it.
-    c.preparing=true;
-    if(removed.length||added.length||!kept){c.kept=null;c.last=null;}
-    let candidates=0,prepared=false;
-    try{
-      let n=0;
-      for(const [i,r] of removed){
-        for(const f of r.feats){
-          unlink(c,f);unplace(c,f);c.odd.delete(f);f.placed=false;
-          if(++n%CHUNK===0){yield;if(!current())return;}
-        }
-        c.items.delete(i);
-      }
-      for(const [i,r] of added)c.items.set(i,r);
-      if(!local){
-        for(let k=0;k<order.length;k++){
-          if(k&&k%CHUNK===0){yield;if(!current())return;}
-          const r=order[k];r.index=k;gather(r);
-        }
-        if(ties?.prepare(doc,defs,entities))return null;
-      }
-      if(!c.cell){
-        let area=0,count=0;
-        for(const [,r] of added)for(const f of r.feats)if(f.box.every(Number.isFinite)){area+=(f.box[2]-f.box[0])*(f.box[3]-f.box[1]);count++;}
-        c.cell=Math.min(50,Math.max(.25,2*Math.sqrt(area/Math.max(1,count))||1));
-      }
-      n=0;
-      for(const [,r] of added)for(const f of r.feats){
+    // The graph changes in steps that leave it whole: a record leaves with all its contacts, and a
+    // record that comes waits in c.pend until each of its features is placed. A pass cut short leaves
+    // the rest to the next, which places what waits before it reads the graph.
+    if(removed.length||added.length||!kept||c.pend.size){c.kept=null;c.last=null;}
+    let candidates=0,n=0;
+    if(local){
+      // (in one go: an object never stands without its record)
+      for(const [i,r] of removed)lose(i,r);
+      for(const [i,r] of added)take(i,r);
+    }
+    if(!c.cell){
+      let area=0,count=0;
+      for(const r of c.pend)for(const f of r.feats)if(f.box.every(Number.isFinite)){area+=(f.box[2]-f.box[0])*(f.box[3]-f.box[1]);count++;}
+      c.cell=Math.min(50,Math.max(.25,2*Math.sqrt(area/Math.max(1,count))||1));
+    }
+    n=0;
+    for(const r of c.pend){
+      for(const f of r.feats){
+        if(f.placed||c.odd.has(f))continue;
         candidates+=connect(c,f,++c.stamp,local?c.items.values():order);
         if(++n%chunk===0){yield;if(!current())return;}
       }
-      prepared=true;
-    }finally{
-      c.preparing=false;
-      if(!prepared&&current())drop();
+      c.pend.delete(r);
+    }
+    if(!local){
+      for(let k=0;k<order.length;k++){
+        if(k&&k%CHUNK===0){yield;if(!current())return;}
+        const r=order[k];r.index=k;gather(r);
+      }
+      if(ties?.prepare(doc,defs,entities))return null;
     }
     // The contact graph is consistent. Assemble exact islands and airwires in
     // cancellable slices before allowing the edit's live pour tiles to start.
@@ -379,7 +853,9 @@ globalThis.WaffleConnectivityLive = (() => {
     if(!current())return;
     function publish(result,keeping=null){
       c.kept=keeping;c.last=keeping?result:null;c.ties=ties;c.linked=linked;c.pourVersion=pourVersion;
-      c.journal=journal;c.seq=delta?.seq;c.outer=outer;c.defs=defs;c.docItems=doc.items;c.itemCount=doc.items.length;
+      c.journal=journal;c.seq=delta?.seq;c.outer=outer;c.defs=defs;c.docItems=doc.items;c.docv=docv;
+      c.scanSeq=delta?.seq??null;c.scanJournal=journal;c.scanDefs=defs;c.scanDocv=docv;
+      c.printOf||=new Map();for(const [id,v] of prints)c.printOf.set(id,v);
       return result;
     }
     if(kept){
@@ -586,5 +1062,7 @@ globalThis.WaffleConnectivityLive = (() => {
     job=stage("connectivity",key,()=>run(beginProjection));
     return {current:()=>job.current(),cancel};
   }
-  return Object.freeze({inspect, stages, quick, deferAirwires});
+  // (wires: a net's kept tree, for tests: from([[island, anchors], ...]) and change(W, Map island ->
+  // anchors or null), W.links its airwires)
+  return Object.freeze({inspect, stages, quick, deferAirwires, wires:Object.freeze({from:wiresFrom,change:rewired})});
 })();

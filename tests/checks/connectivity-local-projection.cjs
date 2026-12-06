@@ -67,7 +67,10 @@ edit("replace item with the same identifier",()=>{d.items[d.items.indexOf(spare)
 edit("reorder actual item slots",()=>{d.items.reverse();},true);
 edit("an object comes",()=>{d.items.push(via("late",12.2,0,"A"));},true);
 edit("and goes",()=>{d.items.splice(d.items.findIndex(i=>i.id==="late"),1);},true);
-edit("change a library pad in place",()=>{resistor.footprint.pads[0].x+=.33;},false);
+// A definition changed in place is named by the journal: only the parts placed with it are read again.
+edit("change a library pad in place",()=>{resistor.footprint.pads[0].x+=.33;},true);
+edit("change a definition's lifecycle",()=>{resistor.lifecycle="obsolete";},true);
+edit("change a library pad back",()=>{resistor.footprint.pads[0].x-=.33;},true);
 
 // Monotone undo ids cover both aborted and superseding projections. An
 // abandoned stage may already have updated its physical contact graph.

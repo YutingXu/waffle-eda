@@ -112,11 +112,15 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       if (edges < 0) return refuse();
       const pairs = u32(api.out_u32(0), 2 * edges), lengths = f64(api.out_f64(0), edges), counts = u32(api.out_u32(1), nets.length);
       const out = [];
+      // In the order airwireEdges gives: by length, then by the key of the two ends.
+      const cmp = (x, y) => x < y ? -1 : x > y ? 1 : 0, keyOf = e => JSON.stringify([anchors[pairs[2 * e]].key, anchors[pairs[2 * e + 1]].key]);
       for (let k = 0, e = 0; k < nets.length; k++) {
-        const links = [], net = names[k];
-        for (let end = e + counts[k]; e < end; e++) {
-          const a = anchors[pairs[2 * e]], b = anchors[pairs[2 * e + 1]];
-          links.push({net, from: a.at, to: b.at, fromId: a.id, toId: b.id, fromLabel: a.label, toLabel: b.label, distance: Math.sqrt(lengths[e])});
+        const links = [], net = names[k], order = [];
+        for (let end = e + counts[k]; e < end; e++) order.push(e);
+        order.sort((x, y) => lengths[x] - lengths[y] || cmp(keyOf(x), keyOf(y)));
+        for (const j of order) {
+          const a = anchors[pairs[2 * j]], b = anchors[pairs[2 * j + 1]];
+          links.push({net, from: a.at, to: b.at, fromId: a.id, toId: b.id, fromLabel: a.label, toLabel: b.label, distance: Math.sqrt(lengths[j])});
         }
         out.push(links);
       }

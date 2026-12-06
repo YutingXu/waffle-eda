@@ -269,9 +269,10 @@ globalThis.WaffleAutosave = (() => {
     // The same in slices with the incremental serialiser: {state, chunks, fresh, text()} where
     // fresh lists the chunks no stored snapshot has yet (only those are written).
     async function produceChunks(S, p, urgent, cost, s, documentVersions) {
-      const rev = host.revision?.();
+      const rev = host.revision?.(), prev = chunked && chunked.slot === s ? chunked.value : null;
       let t0 = perf();
-      const j = S.job(p, {journal:true, documentVersions});
+      // A draft (save-cache.js draft()) rewrites the chunks the edits since the previous one reach.
+      const j = S.draft ? S.draft(p, prev, {journal:true, documentVersions}) : S.job(p, {journal:true, documentVersions});
       for (;;) {
         const done = j.step(urgent ? Infinity : SLICE_MS), d = perf() - t0;
         cost.serialize += d; cost.slice = Math.max(cost.slice, d);
@@ -281,10 +282,10 @@ globalThis.WaffleAutosave = (() => {
         t0 = perf();
       }
       t0 = perf();
-      const st = j.result(), list = S.chunks(st, chunked && chunked.slot === s ? chunked.value : null);
+      const st = j.result(), list = S.draft ? st : S.chunks(st, prev);
       const {fresh, runs, written} = S.records(st, list, () => "c~" + now().toString(36) + Math.random().toString(36).slice(2, 10));
       cost.serialize += perf() - t0;
-      return {state: st, chunks: list, fresh, keys: list.list.map(c => c.key), runs, written, size: st.total, text: () => S.text(st)};
+      return {state: st, chunks: list, fresh, keys: list.list.map(c => c.key), runs, written, size: st.total, text: () => S.draft ? S.draftText(st) : S.text(st)};
     }
     async function write(meta, parts, slotRec, urgent, cost) {
       const keyed = !Array.isArray(parts);
