@@ -62,7 +62,7 @@ globalThis.WaffleTooltip = (() => {
     return element.getAttribute("data-tooltip-label") || element.getAttribute("data-tooltip") || "";
   }
   function hasVisibleLabel(element) {
-    const control = element.closest(interactive + ", [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem], [role=option]");
+    const control = element.matches(interactive + ", [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem], [role=option]") ? element : null;
     if (!control) return false;
     const d = docOf(element) || doc, w = winOf(d), css = w.getComputedStyle || getComputedStyle;
     const labels = d.createTreeWalker(control,NodeFilter.SHOW_TEXT);

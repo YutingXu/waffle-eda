@@ -212,6 +212,87 @@ test("never two vias of a route within a via diameter", () => {
   const r = s.addVia(); assert.equal(r.ok, false, "a second via on the first");
 });
 
+test("padLayer does not double-flip Bottom SMD pads, blind vias filter by layer, standalone pads work in start()", () => {
+  const prevHost = globalThis.WaffleNavHost;
+  const defs = new Map([["fp", {id: "fp", footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Bottom"}]}}]]);
+  const b2 = {kind: "pcb", grid: .25, items: [
+    {id: "u1", kind: "part", def: "fp", ref: "U1", x: 2.13, y: 2.13, angle: 0, layer: "Bottom", pinNets: {1: "NET1"}},
+    {id: "bv", kind: "via", x: 8.13, y: 2.13, diameter: .6, drill: .3, fromLayer: "Top", toLayer: "Inner 1", net: "NET1"},
+    {id: "sp", kind: "pad", x: 14, y: 2, w: 2, h: 2, layer: "Top", net: "STANDALONE"}
+  ]};
+  let liveLayer = "Bottom";
+  globalThis.WaffleNavHost = {
+    doc: () => b2, defs: () => defs, revision: () => 2, units: () => "mm",
+    view: () => ({scale: () => 10, query: () => b2.items, hit: () => null}),
+    liveRoute: () => ({net: "NET1", preview: {layer: liveLayer}}),
+    redraw: () => {}
+  };
+  try {
+    // Bottom SMD pad with pad.layer === "Bottom" on a Bottom part must snap on Bottom (not double-flipped to Top).
+    const qBot = F.snap([2.18, 2.18]);
+    assert.ok(nearPt(qBot, [2.13, 2.13]), "snaps to Bottom SMD pad on Bottom: " + JSON.stringify(qBot));
+    // Blind via Top..Inner 1 must NOT snap while routing on Bottom.
+    const qMiss = F.snap([8.18, 2.18]);
+    assert.ok(!nearPt(qMiss, [8.13, 2.13]), "blind Top..Inner 1 via does not snap on Bottom");
+    // Blind via Top..Inner 1 MUST snap while routing on Inner 1.
+    liveLayer = "Inner 1";
+    const qHit = F.snap([8.18, 2.18]);
+    assert.ok(nearPt(qHit, [8.13, 2.13]), "blind Top..Inner 1 via snaps on Inner 1");
+    // Standalone pad off-center start()
+    const st = F.start([14.4, 2.1], {
+      netAt: () => ({hit: false, net: ""}),
+      pointer: [14.4, 2.1],
+      opts: {layer: "Top"},
+      view: {query: () => b2.items, hit: () => null},
+      doc: b2, defs
+    });
+    assert.equal(st.net, "STANDALONE");
+    assert.deepEqual(st.point, [14, 2]);
+  } finally {
+    globalThis.WaffleNavHost = prevHost;
+  }
+});
+
+test("pairDeclared memoises within a revision and updates immediately when revision changes", () => {
+  const prevHost = globalThis.WaffleNavHost, prevDoc = globalThis.document, prevRules = globalThis.WaffleRules;
+  let rev = 1, calls = 0, declared = [];
+  const offerBtn = {id: "route-pair-offer", hidden: true, textContent: "", title: "", setAttribute() {}, after() {}};
+  const d = {kind: "pcb", items: []};
+  globalThis.document = {
+    getElementById: id => id === "route-pair-offer" ? offerBtn : null,
+    documentElement: {getAttribute: () => "off"}
+  };
+  globalThis.WaffleRules = {
+    diffPairs: () => { calls++; return declared; }
+  };
+  globalThis.WaffleNavHost = {
+    doc: () => d, project: () => null, revision: () => rev, defs: () => new Map(),
+    view: () => ({scale: () => 10}), redraw: () => {}
+  };
+  const pv = {pair: {name: "USB", positive: "USB_P", negative: "USB_N", source: "names"}, preview: [], pushed: [], hidden: []};
+  try {
+    for (let i = 0; i < 5; i++) F.frame(pv, true);
+    assert.equal(calls, 1, "diffPairs called once across 5 frames at the same revision");
+    assert.equal(offerBtn.hidden, false, "declare offer shown for undeclared name-matched pair");
+    // Declare the pair and advance revision: cache must immediately refresh and hide the offer.
+    declared = [{name: "USB", positive: "USB_P", negative: "USB_N"}];
+    rev = 2;
+    F.frame(pv, true); F.frame(pv, true);
+    assert.equal(calls, 2, "diffPairs re-evaluated once on new revision");
+    assert.equal(offerBtn.hidden, true, "declare offer hidden once declared");
+    // Undo declaration and advance revision: offer must reappear immediately.
+    declared = [];
+    rev = 3;
+    F.frame(pv, true);
+    assert.equal(calls, 3, "diffPairs re-evaluated after undo revision bump");
+    assert.equal(offerBtn.hidden, false, "declare offer shown again after undo");
+  } finally {
+    globalThis.WaffleNavHost = prevHost;
+    globalThis.document = prevDoc;
+    globalThis.WaffleRules = prevRules;
+  }
+});
+
 test("mid-segment same-net track snap for T-junctions; rotated pad bounds in start(); routeOptions prefs", () => {
   // While routing net SIG on Top, mid-segment of same-net track snaps; endpoints/vias still win near ends.
   const tBoard = {kind: "pcb", grid: .25, items: [

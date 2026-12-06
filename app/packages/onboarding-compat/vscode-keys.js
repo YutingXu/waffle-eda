@@ -41,8 +41,17 @@ globalThis.WaffleVSKeys = (() => {
   const tabOf = id => doc.querySelector('#document-tabs [data-tab="' + CSS.escape(id) + '"]');
 
   // ------------------------------------------------------------------ document history
-  let mru = [], closed = [];
+  const projectTabs = new WeakMap();
+  let mru = [], closed = [], trackedProject = null;
+  function syncProjectTabs() {
+    const p = host?.project?.();
+    if (!p || p === trackedProject) return;
+    if (trackedProject) projectTabs.set(trackedProject, {mru, closed});
+    const saved = projectTabs.get(p) || {mru: [], closed: []};
+    trackedProject = p; mru = saved.mru; closed = saved.closed;
+  }
   function noteDocument() {
+    syncProjectTabs();
     const id = host?.currentId?.(); if (!id) return;
     const ids = new Set(docs().map(d => d.id));
     mru = [id, ...mru.filter(x => x !== id && ids.has(x))];
@@ -137,8 +146,17 @@ globalThis.WaffleVSKeys = (() => {
   function focusProjects() {
     globalThis.WaffleWorkbench?.revealPanel?.("projects");
     const panel = doc.querySelector(".panel-projects");
-    const target = panel?.querySelector('[aria-selected="true"],[aria-current],button,[tabindex="0"],a') || panel;
-    if (target) { if (!target.hasAttribute("tabindex") && !/^(BUTTON|A|INPUT)$/.test(target.tagName)) target.tabIndex = -1; target.focus(); }
+    const isReachable = el => !!(el && !el.closest("[inert], [hidden], details:not([open]) > :not(summary)") && el.getClientRects().length);
+    const candidates = [
+      panel?.querySelector('.project-entry[data-active="true"] [aria-current="true"]'),
+      panel?.querySelector('.project-entry[data-active="true"] [tabindex="0"]'),
+      panel?.querySelector('.project-entry[data-active="true"] > .project-tree > summary'),
+      panel?.querySelector('#projects-tree [tabindex="0"]'),
+      panel?.querySelector('[aria-current="true"]'),
+      panel?.querySelector("summary, button")
+    ];
+    const target = candidates.find(isReachable) || panel;
+    if (target) { if (!target.hasAttribute("tabindex") && !/^(BUTTON|A|INPUT|SUMMARY)$/.test(target.tagName)) target.tabIndex = -1; target.focus(); }
   }
   function rename() {
     const ids = host.selection?.() || [];
@@ -300,7 +318,21 @@ globalThis.WaffleVSKeys = (() => {
     on("rename-object", rename);
     for (const id of ["shortcuts", "cheatsheet"]) on(id, () => cheatsheet({previous: doc.activeElement}));
     for (let n = 1; n <= 9; n++) on("doc-tab-" + n, () => docTab(n));
-    h.on?.("document", noteDocument); noteDocument();
+    h.on?.("document", noteDocument);
+    h.on?.("replace", () => {
+      finish(false);
+      syncProjectTabs(); noteDocument();
+      const target = trackedProject;
+      queueMicrotask(() => {
+        if (host?.project?.() !== target) return;
+        const cur = host.currentId?.(), hidden = new Set(closed);
+        for (const tab of doc.querySelectorAll("#document-tabs [data-tab]")) {
+          const id = tab.dataset.tab;
+          tab.hidden = id !== cur && hidden.has(id);
+        }
+      });
+    });
+    noteDocument();
     addEventListener("keydown", e => { track(e); noteKey(e); peekDown(e); }, true);
     addEventListener("keyup", e => { track(e); peekUp(e); }, true);
     const C = globalThis.WaffleNavCommon;

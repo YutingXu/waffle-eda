@@ -216,7 +216,16 @@ globalThis.WaffleProjectWindowClient = (() => {
       }
       else if (event.type === "closed" && identity?.writer && auxiliaries.has(event.window)) auxiliaries.delete(event.window);
       else if (event.type === "closed" && identity?.writer && record?.current?.windows.some(row => row.id === event.window)) {
-        await serial(() => apply({...record, current:W.plan(record.current, "close-window", {window:event.window})}));
+        await serial(async () => {
+          const next = {...record, current:W.plan(record.current, "close-window", {window:event.window})};
+          if (ownerSession && host().folderProject() === ownerSession) {
+            await apply(next);
+          } else if (ownerSession && !ownerSession.closed) {
+            record = {...next, owner:identity.window};
+            status.loading.delete(event.window);
+            await ownerSession.setView({[localKey]:record}, {strict:true}).catch(error => setStatus({store:{message:error?.message || String(error)}}));
+          }
+        });
       } else if (event.type === "writer-unavailable") {
         viewedEpoch = viewedRevision = undefined;
         setStatus({writer:"unavailable", recovery:{state:"reattaching"}});

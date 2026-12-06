@@ -580,7 +580,7 @@ globalThis.WaffleSignalsPanel = (() => {
     if (host === h) return;
     host = h;
     h.registerAction?.("signals-panel", () => toggle());
-    for (const ev of ["change", "document"]) h.on?.(ev, schedule);
+    for (const ev of ["change", "document", "replace"]) h.on?.(ev, schedule);
   }
   if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(install);
 

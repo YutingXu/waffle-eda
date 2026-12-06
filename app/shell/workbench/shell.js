@@ -162,7 +162,7 @@ globalThis.WaffleShell = (() => {
   function roveItems(group, fromMarkup = false) {
     const tree = group.id === "projects-tree";
     const eligible = fromMarkup ? focusableFromMarkup : tree ? available : visible;
-    return Array.from(group.querySelectorAll(tree ? "summary, #documents > button" : ROVE))
+    return Array.from(group.querySelectorAll(tree ? "summary, :is(#documents,.project-documents) > button" : ROVE))
       .filter(n => (tree || n.closest("[role=toolbar]") === group) && eligible(n));
   }
   function roveSync(group, fromMarkup = false) {
@@ -237,12 +237,9 @@ globalThis.WaffleShell = (() => {
       const body = details.querySelector(":scope > .ui-collapse");
       if (body) body.inert = !details.open || details.classList.contains("ui-detail-closing");
     };
-    const onDetailsClick = event => {
-      const summary = event.target.closest?.(`:is(${animatedDetails}) > summary`);
-      if (!summary || event.defaultPrevented) return;
-      const details = summary.parentElement, body = details.querySelector(":scope > .ui-collapse");
-      if (!body) return;
-      event.preventDefault();
+    const toggleDetails = (details, summary, event) => {
+      const body = details.querySelector(":scope > .ui-collapse");
+      if (!body) { details.open = !details.open; return; }
       const motion = G.WaffleMotionUI;
       if (motion?.disclosure) {
         motion.disclosure(details, summary, body, event);
@@ -252,6 +249,14 @@ globalThis.WaffleShell = (() => {
       details.classList.remove("ui-detail-closing");
       summary.removeAttribute("aria-expanded");
       body.inert = !details.open;
+    };
+    const onDetailsClick = event => {
+      const summary = event.target.closest?.(`:is(${animatedDetails}) > summary`);
+      if (!summary || event.defaultPrevented) return;
+      const details = summary.parentElement, body = details.querySelector(":scope > .ui-collapse");
+      if (!body) return;
+      event.preventDefault();
+      toggleDetails(details, summary, event);
     };
     const onRoveKey = event => {
       const group = event.target.closest?.("[role=toolbar],#projects-tree");
@@ -269,9 +274,9 @@ globalThis.WaffleShell = (() => {
         const open = details?.open && !details.classList.contains("ui-detail-closing");
         const depth = Number(t.dataset.depth || 0);
         if (key === "ArrowRight") {
-          if (details && !open) t.click();
+          if (details && !open) toggleDetails(details, t, event);
           else if (details?.contains(items[at + 1]) || Number(items[at + 1]?.dataset.depth || 0) > depth) dest = items[at + 1];
-        } else if (open) t.click();
+        } else if (open) toggleDetails(details, t, event);
         else if (depth) dest = items.slice(0, at).findLast(row => Number(row.dataset.depth || 0) === depth - 1);
         else {
           const parent = (details ? details.parentElement : t).closest("details");
