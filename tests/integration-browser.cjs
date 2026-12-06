@@ -522,6 +522,8 @@ async function main(){
       {name:"editor-interface", run:editorInterfaceChecks},
     ]},
     {name:"audits", run:auditChecks},
+    // First-party edits recorded from what they declare, under strict journal verification, with undo and redo.
+    {name:"declared-edits", run:async()=>{for(const m of ["board","board2","rules","rules2","schematic","library","shell","shell2"])await require("./history/browser-declared-edits-"+m+".cjs")(browser);}},
     {name:"resolved-geometry", run:()=>require("./e2e/a1-resolved-geometry.cjs").checkResolvedGeometry(browser)},
     {name:"saveback", run:()=>require("./formats/browser-saveback-journey.js")(browser,{screenshotDir:snapshot})},
     {name:"titlebar", run:async()=>{await require("./editor/browser-titlebar-safe-area.cjs")(browser);await require("./editor/browser-titlebar-safe-area.cjs")(browser,{platform:"windows",viewports:[{width:770,height:500}]});await require("./editor/browser-windows-caption.cjs")(browser);await require("./editor/browser-appbar-contrast.js")(browser);await require("./editor/browser-search-keys.js")(browser);await require("./project/browser-split-controls.js")(browser);}},
