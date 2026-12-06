@@ -1015,9 +1015,10 @@
   // still leave what it built right (free), a test of its own (can), and how it takes the object (to). A part
   // that says nothing is built again for every object. The fields that show one property are given the new
   // values; the rest of the form stands, because every other property is the same. A few forms are kept for
-  // each kind of object (vias of two sizes, tracks on outer and on inner layers), and the board's overview
-  // beside them: the panel shows one and the others wait, set aside.
-  const forms=new Map(),FORMS=16;let formShown=null,formBuilding=null,overviewAside=null;
+  // each kind of object (vias of two sizes, tracks on outer and on inner layers; a large board can have a
+  // score of via constructions), and the board's overview beside them: the panel shows one and the others
+  // wait, set aside.
+  const forms=new Map(),FORMS=32;let formShown=null,formBuilding=null,overviewAside=null;
   // The Links section and the history line join a built panel on their own and follow the selection: they
   // are not the form's, and are made again for each selection.
   const own=n=>!n.classList?.contains("intel-links")&&!n.classList?.contains("blame-line");

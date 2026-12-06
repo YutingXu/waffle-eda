@@ -210,14 +210,17 @@ globalThis.WafflePCBSelectionInspector = (() => {
         field(s,unitLabel("Tool ⌀"),bd.diameter??null,v=>change(()=>{item.backdrill={...item.backdrill};if(v==null)delete item.backdrill.diameter;else item.backdrill.diameter=v;}),{length:true,min:.001,allowEmpty:true}).placeholder="Drill + oversize";
       }
       // What the fab will see: rings, aspect ratio and any problem, under the values. The smallest ring allowed
-      // follows the via's net (a rule may name it), so the verdict is kept for each net the form has shown.
-      const verdicts=new Map(),said=[];
+      // follows the via's net (a rule may name it): the verdict is kept for each smallest ring, and which ring a
+      // net has is kept for each net the form has shown (VS.ringRule asks the rules as validate does).
+      const verdicts=new Map(),rings=new Map(),said=[];
       const verdict=()=>{
-        const net=item.net||"";let v=verdicts.get(net);
+        const net=item.net||"";let ring=rings.get(net);
+        if(ring===undefined)rings.set(net,ring=VS.ringRule?VS.ringRule(item,d,{project}):net);
+        let v=verdicts.get(ring);
         if(!v){
           const r=VS.validate(item,d,{defs,project}),bad=r.messages.filter(m=>m.level!=="info");
           v=bad.length?{bad}:{rings:(r.rings.filter(x=>x.ring!=null).map(x=>ctx.len(x.ring)).join(" · ")||"—")+(Number.isFinite(r.aspect)?" · "+r.aspect.toFixed(1)+":1":"")};
-          v.reads=JSON.stringify(v);verdicts.set(net,v);
+          v.reads=JSON.stringify(v);verdicts.set(ring,v);
         }
         return v;
       };

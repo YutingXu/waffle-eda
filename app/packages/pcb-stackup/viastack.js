@@ -277,6 +277,13 @@ globalThis.WaffleViaStack = (() => {
   }
 
   // ---------------------------------------------------------------- validation
+  // The smallest annular ring a rule asks of the via (it may follow the via's net), or null: the only part of
+  // validate that reads the via's net.
+  function ringRule(via, source, opt = {}) {
+    const board = opt.board || (source?.kind === "pcb" ? source : null);
+    if (!globalThis.WaffleRules || !(opt.rules || board)) return null;
+    try {return WaffleRules.query(board || {kind:"pcb", items:[]}, "annularRing", {net:via.net || "", layer:"Multi"}, {rules:opt.rules, project:opt.project})?.min ?? null;} catch {return null;}
+  }
   // validate(via, boardOrStack, {rules?, board?, project?, defs?, profile?, annularRing?, maxAspect?})
   //  -> {ok, messages:[{level:"error"|"warning"|"info", code, text, layer?}], rings, aspect, depth}
   function validate(via, source, opt = {}) {
@@ -289,9 +296,7 @@ globalThis.WaffleViaStack = (() => {
     const missing = [via.fromLayer, via.toLayer].filter(k => k != null && !keys.includes(k));
     for (const k of missing) say("error", "span", "Layer " + k + " is not in the layer stack.");
     let ringMin = finite(opt.annularRing) ? opt.annularRing : null;
-    if (ringMin == null && globalThis.WaffleRules && (opt.rules || board)) {
-      try {ringMin = WaffleRules.query(board || {kind:"pcb", items:[]}, "annularRing", {net:via.net || "", layer:"Multi"}, {rules:opt.rules, project:opt.project})?.min ?? null;} catch {ringMin = null;}
-    }
+    if (ringMin == null) ringMin = ringRule(via, source, opt);
     if (ringMin == null && finite(profile?.annularRing)) ringMin = profile.annularRing;
     const rings = [];
     for (const k of span) {
@@ -1758,7 +1763,7 @@ globalThis.WaffleViaStack = (() => {
   }
 
   return Object.freeze({MODES, SHAPES, IPC, BUILTIN, MICRO_DRILL, copperIndex, spanOf, inSpan, keysOf, modeOf, padOn, diameterOn, minDiameter, extremes,
-    display, sync, setMode, backdrilled, covered, ipcCode, maskOpening, implications, isMicrovia, drillSpans, backdrillStop, physical, measure, validate, check,
+    display, sync, setMode, backdrilled, covered, ipcCode, maskOpening, implications, isMicrovia, drillSpans, backdrillStop, physical, measure, ringRule, validate, check,
     cleanTemplate, applyTemplate, fromVia, cleanLibrary, library, templates, find, addTemplate, updateTemplate, duplicateTemplate, removeTemplate,
     setDefault, defaultFor, place, exportLibrary, importLibrary, describe, hasMark, markGeometry, paintMarks, section, stackEditor, open, templatesDialog,
     hdi:Object.freeze({cleanConfig:cleanHdi, config:hdiConfig, set:setHdi, name:hdiName, stages, laminations, spanStatus, recommendedPairs, applyPairs,
