@@ -633,7 +633,7 @@ globalThis.WaffleUndoStore = (() => {
       if (s && typeof kid === "object" && kid.t === s) {
         let fresh = false;
         if (kid.ref !== x) {
-          if (s === "o") { setKid(n, k, build(x, s, n.depth + 1, childPath(n, k), n.doc, kid), out, kid); continue; }
+          if (s === "o") { gone(n, k, kid, out); setKid(n, k, build(x, s, n.depth + 1, childPath(n, k), n.doc, kid), out, kid); continue; }
           kid.ref = x; kid.moved = fresh = true;   // a new array object: compared element by element below
         }
         if (only) {
@@ -644,6 +644,7 @@ globalThis.WaffleUndoStore = (() => {
         visit(kid, out);
         continue;
       }
+      if (typeof kid === "object") gone(n, k, kid, out);
       if (s) { added += setKid(n, k, build(x, s, s === "o" ? n.depth + 1 : n.depth, childPath(n, k), n.doc, null), out, kid); continue; }
       if (only && x !== null && typeof x === "object" && kid !== undefined && !named(n, k)) continue;
       const j = js(x);
@@ -651,8 +652,15 @@ globalThis.WaffleUndoStore = (() => {
     }
     if (seen + added !== n.kids.size) {
       const live = new Set(Object.keys(o).filter(k => !skip(o[k])));
-      for (const k of [...n.kids.keys()]) if (!live.has(k)) setKid(n, k, undefined, out, n.kids.get(k));
+      for (const k of [...n.kids.keys()]) if (!live.has(k)) { const was = n.kids.get(k); if (typeof was === "object") gone(n, k, was, out); setKid(n, k, undefined, out, was); }
     }
+  }
+  // A container (or list) that leaves its place: undo puts the same object back, so what the edit did
+  // to it before letting it go is recorded first (in the scope the edit declared; all of it when the
+  // edit named the key), and undo then reverts that too.
+  function gone(n, k, kid, out) {
+    if (only && named(n, k)) { const keep = only; only = null; try { visit(kid, out); } finally { only = keep; } }
+    else visit(kid, out);
   }
   // A container key set, replaced or deleted. When a key appears or goes, both key orders are
   // kept (the shadow's order mirrors the live object's) so undo and redo restore it exactly.
@@ -784,8 +792,8 @@ globalThis.WaffleUndoStore = (() => {
   // put in the middle, a reorder, an item that left without being named): structure() then compares
   // the whole list.
   function declaredStructure(n, named) {
-    const R = n.refs, v = n.ref, N = R.length, M = v.length, at = [];
-    for (const h of named) { const i = place(n, h); if (i >= 0) at.push(i); }
+    const R = n.refs, v = n.ref, N = R.length, M = v.length, at = [], fresh = [];
+    for (const h of named) { const i = place(n, h); if (i >= 0) at.push(i); else if (isObj(h)) fresh.push(h); }
     at.sort((a, b) => a - b);
     const removed = [], inserted = [];
     let last = -1;
@@ -804,6 +812,13 @@ globalThis.WaffleUndoStore = (() => {
     for (let j = kept; j < M; j++) {
       if (isObj(v[j]) && place(n, v[j]) >= 0) return null;
       inserted.push([j, v[j], null]);
+    }
+    // A named object the shadow does not hold is one the edit added. One that is not among those found
+    // at the end took the place of an object the edit did not name: the list is compared in full.
+    if (fresh.length) {
+      const tail = new Set();
+      for (const op of inserted) tail.add(op[1]);
+      for (const h of fresh) if (!tail.has(h)) return null;
     }
     return {removed, inserted};
   }
@@ -838,6 +853,9 @@ globalThis.WaffleUndoStore = (() => {
   }
   // Records elements that left and came (removed by old index, inserted by new index, both ascending).
   function splice(n, out, removed, inserted) {
+    // Containers that leave a list (documents) are put back as the same objects by undo: their own
+    // changes are recorded first, as for a container that leaves a key (gone).
+    if (n.t === "l") for (const op of removed) if (typeof op[2] === "object") visit(op[2], out);
     for (const op of inserted) {
       op[2] = element(n, op[1]); shadowBytes += size(op[2]);
       const state = isWire(n, op[1]) && captureWire(op[1]);

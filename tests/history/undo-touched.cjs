@@ -122,6 +122,59 @@ test("an incomplete hint is caught by verification and still recorded", () => {
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
 });
 
+test("a named object put in place of one the edit does not name is still recorded", () => {
+  // A whole document named after the edit ({doc, items: doc.items}) holds the new objects and not the
+  // ones they replaced; so does an edit that names what it added and forgets what it took out.
+  const make = () => { const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb"); for (let i = 0; i < 6; i++) d.items.push({id: "v" + i, kind: "via", x: i, y: 0}); return [p, d]; };
+  const cases = [
+    ["one replaced in place", d => { d.items[2] = {id: "n2", kind: "via", x: 99, y: 0}; }, d => ({doc: d, items: d.items, fields: true})],
+    ["one replaced under its id", d => { d.items[2] = {...d.items[2], x: 99}; }, d => ({doc: d, items: d.items, fields: true})],
+    ["one taken out, one appended", d => { d.items.splice(1, 1); d.items.push({id: "n", kind: "via", x: 7, y: 7}); }, d => ({doc: d, items: d.items, fields: true})],
+    ["one put in the middle for another", d => { d.items.splice(1, 1, {id: "m", kind: "via", x: 5, y: 5}); }, d => ({doc: d, items: [d.items[1]]})],
+    ["every object replaced", d => { d.items = d.items.map(i => ({...i, x: i.x + 1})); }, d => ({doc: d, items: d.items, fields: true})],
+    // Objects that leave without being named (a repour drops the tracks an importer derived from a pour) beside named ones that come.
+    ["two taken out, one named appended", d => { d.items.splice(1, 2); d.items.push({id: "n", kind: "via", x: 7, y: 7}); }, d => ({doc: d, items: [d.items.at(-1)]})],
+    ["one taken out, two named appended", d => { d.items.splice(4, 1); d.items.push({id: "n", kind: "via", x: 7, y: 7}, {id: "o", kind: "via", x: 8, y: 8}); }, d => ({doc: d, items: d.items.slice(-2)})],
+    ["the last taken out, one named appended, one named changed", d => { d.items.pop(); d.items[0].x = 40; d.items.push({id: "n", kind: "via", x: 7, y: 7}); }, d => ({doc: d, items: [d.items[0], d.items.at(-1)]})]];
+  // The declared record alone must get it right (verification off), and the comparison that follows it finds nothing more (on).
+  try {
+    for (const verify of [false, "throw"]) for (const [name, change, hint] of cases) {
+      globalThis.ATRIUM_UNDO_VERIFY = verify;
+      const [p, d] = make(), E = editor(p), before = json(p);
+      E.edit(() => change(d), hint(d));
+      const after = json(p);
+      E.go(-1); assert.equal(json(E.project), before, name + ": undo");
+      E.go(1); assert.equal(json(E.project), after, name + ": redo");
+    }
+  } finally { globalThis.ATRIUM_UNDO_VERIFY = "throw"; }
+});
+
+test("a container changed in place and then removed or replaced in the same edit comes back as it was", () => {
+  // Undo puts the old container object back; what the edit did to it before letting it go must be
+  // undone too. Containers of the project, of a document, and documents in the project's list.
+  const make = () => { const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
+    p.ruleSets = {sets: [{name: "a"}, {name: "b"}], active: "a"}; d.layerSets = {saved: [{name: "x", layers: ["Top"]}]};
+    d.items.push({id: "v", kind: "via", x: 1, y: 1}); return [p, d]; };
+  const cases = [
+    ["a project container emptied, then removed", (p, d) => { p.ruleSets.sets.length = 0; p.ruleSets.active = null; delete p.ruleSets; }, () => [{fields: ["ruleSets"]}]],
+    ["a project container changed, then replaced", (p, d) => { p.ruleSets.sets.pop(); p.ruleSets = {sets: []}; }, () => [{fields: ["ruleSets"]}]],
+    ["a nested container changed, then its owner removed", (p, d) => { p.ruleSets.sets[0].name = "z"; delete p.ruleSets; }, () => [{fields: ["ruleSets"]}]],
+    ["a document's container changed, then removed", (p, d) => { d.layerSets.saved[0].layers.push("Bottom"); delete d.layerSets; }, (p, d) => [{doc: d, items: [], fields: ["layerSets"]}]],
+    ["a document changed, then taken out of the project", (p, d) => { d.name = "Renamed"; d.items[0].x = 5; p.documents.splice(p.documents.indexOf(d), 1); }, () => undefined],
+    ["the same, declared", (p, d) => { d.name = "Renamed"; d.items.at(-1).x = 5; p.documents.splice(p.documents.indexOf(d), 1); }, (p, d) => [{doc: d, items: [d.items.at(-1)], fields: ["name"]}, {fields: ["documents"]}]]];
+  try {
+    for (const verify of [false, "throw"]) for (const [name, change, hint] of cases) {
+      globalThis.ATRIUM_UNDO_VERIFY = verify;
+      const [p, d] = make(), E = editor(p), before = json(p);
+      E.edit(() => change(p, d), hint(p, d));
+      const after = json(p);
+      E.go(-1); assert.equal(json(E.project), before, name + ": undo");
+      E.go(1); assert.equal(json(E.project), after, name + ": redo");
+      E.go(-1); assert.equal(json(E.project), before, name + ": undo again");
+    }
+  } finally { globalThis.ATRIUM_UNDO_VERIFY = "throw"; }
+});
+
 test("what an edit changes outside its items is recorded when it is declared, and only then", () => {
   const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
   d.items.push({id: "a", kind: "via", x: 1, y: 1});
