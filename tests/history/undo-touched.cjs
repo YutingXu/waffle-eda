@@ -35,6 +35,24 @@ function editor(project) {
     go(n) { const here = mark(), t = U.jump(history, future, here, n); if (!t) return null; project = U.root(); U.touch(project); return t; }};
 }
 
+// One random edit of the library and the definitions it names: one changed in place, one added, one
+// removed, one replaced under its id (both named), two changed (one by id) with an object, one put in
+// the middle of the list, two removed from the middle and one appended.
+function libraryEdit(E, d, it) {
+  const L = E.project.library, j = rnd(L.length), def = L[j], c = rnd(7), made = () => ({...L[rnd(L.length)], id: "def" + seed + "." + rnd(1e6)});
+  if (c === 0) return E.edit(() => { def.note = "lib" + rnd(99); }, {library: [def]});
+  if (c === 1) { const n = made(); return E.edit(() => { L.push(n); }, {library: [n]}); }
+  if (c === 2 && L.length > 3) return E.edit(() => { L.splice(j, 1); }, {library: [def]});
+  if (c === 3) { const n = {...def, note: "replaced" + rnd(9)}; return E.edit(() => { L[j] = n; }, {library: [def, n]}); }
+  if (c === 4) { const n = made(); return E.edit(() => { L.splice(j, 0, n); }, {library: [n]}); }
+  if (c === 5 && L.length > 6) {
+    const a = L[rnd(L.length)], b = L[rnd(L.length)], n = made();
+    return E.edit(() => { L.splice(L.indexOf(a), 1); if (L.includes(b)) L.splice(L.indexOf(b), 1); L.push(n); }, {library: [a, b, n]});
+  }
+  const other = L[rnd(L.length)];
+  return E.edit(() => { def.note = "a" + rnd(9); other.value = "v" + rnd(9); if (it) it.x = (it.x || 0) + 1; }, [{library: [def.id, other]}, ...(it ? [{doc: d, items: [it]}] : [])]);
+}
+
 // One random edit: what it does and the hint it reports (undefined: unhinted, a full comparison).
 function randomEdit(E, docs) {
   const p = E.project, d = docs()[rnd(docs().length)], items = d.items, it = items[rnd(items.length)], k = rnd(21);
@@ -54,15 +72,7 @@ function randomEdit(E, docs) {
   if (k === 12) { const j = rnd(items.length), old = items[j]; return E.edit(() => { items[j] = {...old, id: "r" + seed}; }, {doc: d, items: [old]}); }   // one element in place of another: the one that left is named
   // Structure the edit names: an item removed, one removed and two appended (as a reroute does), one put in the middle.
   // Definitions the edit names: one changed in place, one added, one removed, one replaced under its id (both named), two changed.
-  if (k === 13) {
-    const L = p.library, j = rnd(L.length), def = L[j], c = rnd(5);
-    if (c === 0) return E.edit(() => { def.note = "lib" + rnd(99); }, {library: [def]});
-    if (c === 1) { const n = {...L[rnd(L.length)], id: "def" + seed + "." + rnd(1e6)}; return E.edit(() => { L.push(n); }, {library: [n]}); }
-    if (c === 2 && L.length > 3) return E.edit(() => { L.splice(j, 1); }, {library: [def]});
-    if (c === 3) { const n = {...def, note: "replaced" + rnd(9)}; return E.edit(() => { L[j] = n; }, {library: [def, n]}); }
-    const other = L[rnd(L.length)];
-    return E.edit(() => { def.note = "a" + rnd(9); other.value = "v" + rnd(9); it.x = (it.x || 0) + 1; }, [{library: [def.id, other]}, {doc: d, items: [it]}]);
-  }
+  if (k === 13) return libraryEdit(E, d, it);
   if (k === 14) { const j = rnd(items.length), x = items[j]; return E.edit(() => { items.splice(j, 1); }, {doc: d, items: [x]}); }
   if (k === 15) { const j = rnd(items.length), x = items[j], a = fresh(), b = fresh(); return E.edit(() => { items.splice(j, 1); items.push(a, b); it.x = (it.x || 0) + 1; }, {doc: d, items: [x, a, b, it]}); }
   if (k === 16) { const a = fresh(); return E.edit(() => { items.splice(rnd(items.length), 0, a); }, {doc: d, items: [a]}); }
@@ -241,7 +251,78 @@ test("a library of 3,000 definitions: a record that names one definition costs t
     }
     console.log("3k library: record naming one definition " + med(one).toFixed(3) + " ms, the whole library " + med(all).toFixed(3) + " ms");
     assert.ok(med(one) * 20 < med(all), "naming one definition is not a pass over the library");
+    // The store's counters: a record that names one definition compares that one and not the library.
+    const was = U.stats();
+    E.edit(() => { L[7].note = "counted"; }, {library: [L[7]]});
+    let now = U.stats();
+    assert.equal(now.library - was.library, 0, "a named definition: no comparison of the whole library");
+    assert.equal(now.defs - was.defs, 1, "a named definition: one definition compared");
+    E.edit(() => { L[8].note = "counted"; }, {library: true});
+    const whole = U.stats();
+    assert.equal(whole.library - now.library, 1, "the library as a whole: counted");
+    assert.equal(whole.defs - now.defs, L.length, "the library as a whole: every definition compared");
+    now = whole;
+    E.edit(() => { L[9].note = "counted"; }, {library: [L[9].id]});
+    assert.equal(U.stats().library - now.library, 0, "a definition named by id: no comparison of the whole library");
   } finally { globalThis.ATRIUM_UNDO_VERIFY = "throw"; }
+});
+
+// Random library edits, each naming the definitions it changes, on a small library and on one of
+// thousands (lists of 512 and more are indexed differently): every declared record is verified against
+// a full comparison, and undo, redo and jumps reproduce every state's bytes.
+for (const [name, size, steps] of [["small library", 0, 160], ["library of 2,400 definitions", 2400, 160]]) test(name + ": random edits that name definitions reproduce every state's bytes", () => {
+  const p = Waffle.project("Board", WaffleParts.catalogue), base = p.library[0];
+  for (let i = 0; i < size; i++) p.library.push({...JSON.parse(JSON.stringify(base)), id: "many" + i, note: "n" + i});
+  seed = 31 + size;
+  const E = editor(p), d = p.documents.find(x => x.kind === "pcb"), states = [json(p)], was = U.stats();
+  for (let s = 0; s < steps; s++) {
+    libraryEdit(E, d, null);
+    states.length = E.history.length + 1; states[E.history.length] = json(E.project);
+  }
+  const st = U.stats();
+  assert.equal(st.missed - was.missed, 0, name + ": every definition the edits changed was named");
+  assert.equal(st.library - was.library, 0, name + ": no record compared the whole library");
+  assert.ok(st.defs - was.defs < steps * 4, name + ": " + (st.defs - was.defs) + " definitions compared in " + steps + " records");
+  const last = json(E.project), n = E.history.length;
+  while (E.go(-1)) assert.equal(json(E.project), states[E.history.length], name + ": undo to step " + E.history.length);
+  assert.equal(json(E.project), states[0], name + ": undo all the way back gives the original bytes");
+  while (E.go(1)) assert.equal(json(E.project), states[E.history.length], name + ": redo to step " + E.history.length);
+  assert.equal(json(E.project), last, name + ": redo all the way gives the final bytes");
+  for (let j = 0; j < 20; j++) { const to = rnd(n + 1); if (to - E.history.length) E.go(to - E.history.length); assert.equal(json(E.project), states[to], name + ": jump to step " + to); }
+  assert.equal(U.stats().mismatch, 0);
+});
+
+// reconcile (a disk load that installs definitions without an undo step) with the definitions it
+// installs named: what it records is what reconcile with the whole library records, and a full
+// comparison afterwards finds nothing left.
+for (const size of [0, 1500]) test("reconcile naming the definitions it installs, " + (size ? "a library of " + size : "a small library"), () => {
+  const make = () => {
+    const p = Waffle.project("Board", WaffleParts.catalogue), base = p.library[0];
+    for (let i = 0; i < size; i++) p.library.push({...JSON.parse(JSON.stringify(base)), id: "disk" + i});
+    return p;
+  };
+  seed = 77 + size;
+  const plan = [];
+  for (let r = 0; r < 24; r++) plan.push([rnd(4), rnd(1e6), rnd(1e6)]);
+  const run = named => {
+    const p = make(), L = p.library, E = editor(p), outcomes = [];
+    E.edit(() => { L[0].note = "first"; }, {library: [L[0]]});
+    for (const [c, a, b] of plan) {
+      const j = a % L.length, id = "load" + b, def = {...L[b % L.length], id}, ids = [c === 1 || c === 2 ? id : L[j].id];
+      // A stub replaced by its full definition, a definition put in its place in the list, one appended, one updated in place.
+      const fn = c === 0 ? () => { L[j] = {...L[j], full: true}; } : c === 1 ? () => { L.splice(j, 0, def); } :
+        c === 2 ? () => { L.push(def); } : () => { L[j].loaded = b; };
+      const before = U.stats().records;
+      U.reconcile(p, fn, {library: named ? ids : true});
+      outcomes.push(U.stats().records - before);
+      U.touch(p); const checked = U.stats().records; U.sync(p);
+      assert.equal(U.stats().records, checked, "nothing is left for a full comparison after reconcile (" + (named ? "named" : "whole") + ", case " + c + ")");
+    }
+    return {json: json(p.library), outcomes};
+  };
+  const named = run(true), whole = run(false);
+  assert.equal(named.json, whole.json);
+  assert.deepEqual(named.outcomes, whole.outcomes, "the same records as with the whole library");
 });
 
 test("the hash kept from edit to edit follows order and plain containers", () => {
