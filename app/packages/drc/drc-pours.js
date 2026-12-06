@@ -332,15 +332,27 @@ globalThis.WaffleDRCPours = (() => {
       const t0 = Date.now(), K = R()?.kit, out = [], cap = o.limit ?? 2000;
       const done = (checked, mode) => ({violations: out, checked, ms: Date.now() - t0, mode});
       if (!K || !P()?.contours || doc?.kind !== "pcb") { st = null; return done(0, "full"); }
-      const all = (doc.pcbDrawing?.pours || []).slice(), regions = all.filter(r => r && r.net && r.count);
-      const polygons = new Map();
-      for (const item of doc.items) if (item.kind === "polygon" && (regions.length || item.clearance > 0)) polygons.set(item.id, item);
-      if (!regions.length && !polygons.size) { st = null; return done(0, "full"); }
-      if (globalThis.WafflePolygonPour?.queryPending(doc, {project: o.project, rules})) return {violations: out, checked: 0, ms: 0, pending: true};
       // The edits since the last completed run, and a summary at this position: the rules compiled
       // for it are shared with the thread's other consumers, and the scope table is stepped to it.
       const E = G.WaffleEditSummary, env = o.journal && E ? {store: o.journal, defs, project: o.project} : null;
       const S = env && st?.cursor ? E.of(doc, st.cursor, env) : null;
+      // What the summary says the last run's readings of the board still hold for: its poured regions
+      // (the journal counts their replacements; a refill gives the board a new list), its polygons
+      // and its net ties (no polygon, no part edited) and its rules (the same rule set, nothing outside
+      // the objects changed). Without a summary each is read again.
+      const kinds = new Set();
+      if (S) for (const x of S.objects.values()) { if (x.was) kinds.add(x.was.kind); if (x.now) kinds.add(x.now.kind); }
+      const held = !!S?.outside && !!st?.read && st.doc === doc && st.defs === defs;
+      const source = doc.pcbDrawing?.pours || [];
+      const keepPours = held && !S.outside.pours && st.read.source === source && st.read.n === source.length;
+      const all = keepPours ? st.pours : source.slice(), regions = keepPours ? st.read.regions : all.filter(r => r && r.net && r.count);
+      const keepPolygons = held && !kinds.has("polygon");
+      const board = keepPolygons ? st.read.polygons : [];
+      if (!keepPolygons) for (const item of doc.items) if (item.kind === "polygon") board.push(item);
+      const polygons = new Map();
+      for (const item of board) if (regions.length || item.clearance > 0) polygons.set(item.id, item);
+      if (!regions.length && !polygons.size) { st = null; return done(0, "full"); }
+      if (globalThis.WafflePolygonPour?.queryPending(doc, {project: o.project, rules})) return {violations: out, checked: 0, ms: 0, pending: true};
       const cursor = env ? S?.cursor ?? E.cursor(doc, env) : null, here = S ?? (cursor && E.of(doc, cursor, env));
       const C = here?.compiled({rules}) ?? R().compiled(doc, {rules, defs, project: o.project});
       const CR = C.byType.clearance || [];
@@ -366,8 +378,10 @@ globalThis.WaffleDRCPours = (() => {
         if (Number.isFinite(p.clearance)) planeReach = Math.max(planeReach, p.clearance);
       }
       const reach = Math.max(planeReach, ...CR.map(K.clearanceMax)), cell = Math.max(1, reach * 4), gcell = Math.max(.5, reach * 2);
-      const ties = G.WaffleNetTies?.drcTies?.(doc, defs) || null, extractOptions = {planeHoles: true, nettedCopperOnly: true};
-      const rulesSig = JSON.stringify(rules), polySig = JSON.stringify([...polygons.values()]);
+      const keepTies = held && !kinds.has("part") && !S.outside.library;
+      const ties = keepTies ? st.read.ties : G.WaffleNetTies?.drcTies?.(doc, defs) || null, extractOptions = {planeHoles: true, nettedCopperOnly: true};
+      const rulesSig = held && !S.outside.any && st.read.rules === rules ? st.rulesSig : JSON.stringify(rules);
+      const polySig = keepPolygons && st.read.polygons === board && !st.read.regions.length === !regions.length ? st.polySig : JSON.stringify([...polygons.values()]);
       const changes = env ? S && {ids: S.ids, items: S.items} : o.changes, ids = changes?.ids;
       // The objects, beyond the changed ones, that a Clearance rule may now treat differently. The
       // table is asked on every run, so an answer covers the edits since the run before.
@@ -380,7 +394,7 @@ globalThis.WaffleDRCPours = (() => {
       // whenever the journal's outer count moves, with the same definitions).
       const same = !!st && st.doc === doc && o.key != null && st.key === o.key && st.rulesSig === rulesSig &&
         st.polySig === polySig && st.reach === reach && st.planes === planeIds.size > 0 && ids instanceof Set && !st.cold && narrow;
-      const copper = same ? P().copperChange?.(st.pours, all) : null;
+      const copper = same ? all === st.pours ? {changes: [], same: true} : P().copperChange?.(st.pours, all) : null;
       // Why this run is a full one (reported with its result).
       const why = copper ? null : !st ? "first run" : st.cold ? "the run that builds the index" : st.doc !== doc ? "another board" :
         o.key == null || st.key !== o.key ? "board dependencies changed" : st.rulesSig !== rulesSig ? "rules changed" : st.polySig !== polySig ? "polygons changed" :
@@ -388,12 +402,15 @@ globalThis.WaffleDRCPours = (() => {
         scope.all ? "rule scopes: " + scope.why : !narrow ? "a rule scope names a pour" : "poured copper replaced";
       // Everything a run reads is taken when it starts (the regions, the extracted objects, the board
       // order), so its result is the board's at its journal position o.seq even when the board changes
-      // while it runs (a refill landing during the run): the next run continues from there.
-      const order0 = doc.items.slice();
-      // The previous run's positions still hold when every changed item is where it was: an added,
-      // removed or moved row is not, and then the positions are read again (once, when a tie needs them).
-      let index = same && st.order?.size === order0.length &&
-        [...ids].every(id => {const k = st.order.get(id); return k != null && order0[k].id === id && changes.items?.get(id)?.id === id;}) ? st.order : null;
+      // while it runs (a refill landing during the run): the next run continues from there. The board
+      // order is the last run's, brought to this position by the summary (the journal says whether the
+      // other objects kept their places), else read from the board.
+      const kept = G.WaffleDRCOnline?.boardOrder;
+      let order = null;
+      if (same && S && st.order) { order = st.order; order.follow(S.objects, o.journal.orderedItemChanges?.(doc, st.cursor.seq, id => order.has(id)) ?? null); }
+      else if (kept) order = kept(doc);
+      const order0 = order ? null : doc.items.slice();
+      let index = order ? order.ranks() : null;
       const itemIndex = id => (index ??= new Map(order0.map((item, k) => [item.id, k]))).get(id) ?? -1;
       const scanOrder = (a, b) => a.cx - b.cx || a.cy - b.cy || (a.rec.id === b.rec.id ? 0 : itemIndex(a.rec.id) - itemIndex(b.rec.id)) || a.rec.seq - b.rec.seq;
       // One region against feature records in the region's scan order (steps(): cells by x then y,
@@ -427,7 +444,8 @@ globalThis.WaffleDRCPours = (() => {
         if (!prev) entries.set(key, {v, region: r, polygon: r.polygon, cx: e.cx, cy: e.cy, rec: e.rec});
         else if (v.actual < prev.v.actual) prev.v = v;
       };
-      let checked = 0, objects = 0, mode, next;
+      // positions: each region's place in the list, kept with the regions it was read from.
+      let checked = 0, objects = 0, mode, next, positions = null;
       const byItem0 = copper ? null : records(K.extract(doc, defs, extractOptions).copper);
       if (copper) {
         // ---- incremental: the changed items' objects, objects near changed copper, replaced polygons
@@ -460,7 +478,7 @@ globalThis.WaffleDRCPours = (() => {
         }
         // Findings of a polygon whose regions changed in any way are re-checked (a tie between two
         // of its edges or regions is decided by their order).
-        const before = byPolygon(st.pours), after = byPolygon(all), replaced = new Set();
+        const before = all === st.pours ? new Map() : byPolygon(st.pours), after = all === st.pours ? new Map() : byPolygon(all), replaced = new Set();
         for (const key of new Set([...before.keys(), ...after.keys()])) {
           const a = before.get(key) || [], b = after.get(key) || [];
           if (a.length !== b.length || a.some((r, k) => r !== b[k])) replaced.add(key);
@@ -479,7 +497,8 @@ globalThis.WaffleDRCPours = (() => {
         const {byItem, grid} = st;
         for (const [id, list] of removed) { for (const rec of list) gridEdit(grid, rec, cell, false); byItem.delete(id); }
         for (const [id, list] of added) { for (const rec of list) gridEdit(grid, rec, cell, true); byItem.set(id, list); }
-        const position = new Map(regions.map((r, k) => [r, k])), entries = [];
+        const position = keepPours && st.read.position ? st.read.position : new Map(regions.map((r, k) => [r, k])), entries = [];
+        positions = position;
         for (const [key, e] of st.entries) if (!refs.has(e.rec.ref) && position.has(e.region)) entries.push([key, e]);
         entries.push(...fresh);
         entries.sort(([, a], [, b]) => position.get(a.region) - position.get(b.region) || scanOrder(a, b));
@@ -509,7 +528,8 @@ globalThis.WaffleDRCPours = (() => {
       // is opened and only looked at does not hold every copper object and the grid over them (about
       // 130 MiB on a 70,000-item board). The next run is then a full one that keeps them, so the index
       // exists from the first edit on and every later edit is re-checked incrementally.
-      st = st ? {doc, defs, key: o.key, seq: o.seq ?? null, cursor, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, order: index, ...next} :
+      const read = {source, n: source.length, regions, polygons: board, ties, rules, position: positions};
+      st = st ? {doc, defs, key: o.key, seq: o.seq ?? null, cursor, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, order, read, ...next} :
         {cold: true, seq: o.seq ?? null, cursor};
       return {...done(checked, mode), objects, ...(why && mode === "full" && {why})};
     }
