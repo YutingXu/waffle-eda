@@ -702,10 +702,26 @@ globalThis.WaffleChecks = (() => {
         Object.assign(live, {project:null, versions:null, result:null, compiled:new Set(), compiledAt:null, compiledResult:null, cache:null, ms:0});
         return true;
       };
-      // The work after an edit is planned in the frame that shows it, once for every edit since the last frame:
-      // a check request carries them all, and the edit's own task does not wait for it.
-      h.on?.("change", () => { edits++; });
-      h.on?.("change", () => { if (bindProject()) notifyDocument(); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits}); }, {frame: true});
+      // The work after an edit is planned in a task of its own, right after the edit's: the edit's task does not
+      // wait for it, and a check request leaves at once, so its findings usually reach the frame that shows the
+      // edit (painted with it, not in a frame of their own). The edits made after it and before the next frame
+      // are planned once, in that frame: one check request carries them all.
+      let owed = false, sent = false, post = null;
+      const planEdits = () => {
+        if (!owed) return;
+        owed = false; sent = true;
+        if (bindProject()) notifyDocument(); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits});
+      };
+      h.on?.("change", () => {
+        edits++;
+        if (owed) return;
+        owed = true;
+        if (sent) return;
+        // (A port that waits for a message keeps Node running: it lets go of it there.)
+        if (!post && typeof MessageChannel === "function") { post = new MessageChannel(); post.port1.onmessage = planEdits; post.port1.unref?.(); }
+        if (post) post.port2.postMessage(0); else setTimeout(planEdits, 0);
+      });
+      h.on?.("change", () => { planEdits(); sent = false; }, {frame: true});
       h.on?.("document", () => { const replaced = bindProject(); notifyDocument(); planCurrent(!replaced && !replacementPlan); });
       h.on?.("replace", () => {
         if (!bindProject()) return;

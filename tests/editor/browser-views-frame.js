@@ -5,8 +5,8 @@
 // count, the listeners registered with {frame: true}) follow in the next animation frame callback, once for
 // every action since the last frame. flushChrome() brings all of them up to date at once, and so does a
 // control a script clicks. A hidden page, which runs no frames, brings them up to date after its task.
-// Online DRC asks its worker in that frame, once for the edits since the last one, and its findings follow
-// the last edit. Associative dimensions follow their objects in the edit's own task.
+// Online DRC asks its worker in a task right after the edit's, and the edits after it until the next frame
+// in that frame, once for all of them; its findings follow the last edit. Associative dimensions follow their objects in the edit's own task.
 const assert = require("node:assert/strict");
 const {pathToFileURL} = require("node:url");
 const path = require("node:path");
@@ -194,7 +194,7 @@ module.exports = async function viewsFrame(browser) {
         return {sameFrame, framesPassed, asked, found, gone, single, singleAfter, shortsSeen};
       } finally { globalThis.WaffleLivePourClient = real; }
     });
-    assert.ok(drc.sameFrame <= drc.framesPassed, "no check request leaves before a frame, and one at most in each (" + drc.sameFrame + " requests, " + drc.framesPassed + " frames)");
+    assert.ok(drc.sameFrame >= 1 && drc.sameFrame <= drc.framesPassed + 1, "a check request leaves after the first edit, and one at most in each frame after it (" + drc.sameFrame + " requests, " + drc.framesPassed + " frames)");
     assert.ok(drc.found, "the frame's request finds what the last edit made");
     assert.ok(drc.single && drc.singleAfter, "each finding is published once, its short too (" + drc.shortsSeen + " shorts)");
     assert.ok(drc.gone, "and the request after the undo finds it gone");
@@ -246,7 +246,7 @@ module.exports = async function viewsFrame(browser) {
     assert.ok(dims.gone, "undo takes it out again");
 
     assert.deepEqual(errors, []);
-    console.log("PASS views follow an action in its frame, once for all actions since the last; flushChrome brings them at once; online DRC asks once per frame");
+    console.log("PASS views follow an action in its frame, once for all actions since the last; flushChrome brings them at once; online DRC asks at once, then once per frame");
   } finally {
     await context.close();
   }
