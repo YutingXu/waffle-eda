@@ -245,6 +245,28 @@ module.exports = async function viewsFrame(browser) {
     assert.ok(dims.followsAgain, "one an undo puts back follows its via too");
     assert.ok(dims.gone, "undo takes it out again");
 
+    // The board layer on the GPU: an object moved with its connection lines works out the states (selection,
+    // highlight, net colour) of its own slots and of the lines, not of every slot on the board.
+    const gpu = await page.evaluate(async () => {
+      const h = WaffleNavHost, d = h.doc(), G = globalThis.WaffleCanvasGPU, I = h.view().internals();
+      const net = Object.values(d.items.find(i => i.kind === "part" && Object.values(i.pinNets || {}).some(Boolean))?.pinNets || {}).find(Boolean);
+      await __frames();
+      if (!G?.stats?.(I)?.instances || !net) return {skipped: true};
+      const lines = () => JSON.stringify(I.airwireConnectivity?.(d, h.defs())?.airwires?.map(w => [w.from, w.to]) ?? null);
+      // A via on a part's net, away from its copper: a connection line runs to it, and moves with it.
+      const via = {...JSON.parse(JSON.stringify(__vias[0])), id: "views-frame-gpu-via", net, x: __vias[0].x + 7, y: __vias[0].y + 5};
+      h.edit(() => { d.items.push(via); }, "Add", [via]);
+      await __frames();
+      const before = lines(), counted = G.stats(I).stateSlots || 0;
+      h.edit(() => { via.x += 2; }, "Move", [via]);
+      await __frames();
+      const s = G.stats(I), moved = lines() !== before;
+      h.act("undo"); h.act("undo"); await __frames();
+      return {moved, slots: s.stateSlots - counted, instances: s.instances};
+    });
+    assert.ok(gpu.skipped || gpu.moved && gpu.slots > 0 && gpu.slots < gpu.instances / 2,
+      "moving a via works out the states of its own slots and its connection lines alone (" + JSON.stringify(gpu) + ")");
+
     assert.deepEqual(errors, []);
     console.log("PASS views follow an action in its frame, once for all actions since the last; flushChrome brings them at once; online DRC asks at once, then once per frame");
   } finally {
