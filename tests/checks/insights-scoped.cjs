@@ -327,6 +327,31 @@ test("a silk label a moved part comes under is found by a pass over the part's r
   s.ed.go(-1); res = s.check("undo");
   assert.ok(!hit());
 });
+test("the lands of a part read by one pass are read again once the part is moved, turned or replaced", () => {
+  // A via sits on U1's pad 1; a via edit nearby makes a pass place U1's lands (kept for the next
+  // passes); then U1 moves away, turns, comes back and is replaced, each read by a later via edit.
+  const s = session([{id: "u1", kind: "part", def: "soic8", ref: "U1", value: "MCU", x: 20, y: 20, angle: 0, pinNets: {"1": "SDA"}},
+    {id: "v1", kind: "via", net: "SDA", x: 17.3, y: 20 - 1.5 * 1.27, diameter: .3, drill: .15, layer: "Multi"}, {id: "v2", kind: "via", net: "SCL", x: 22, y: 25, diameter: .3, drill: .15, layer: "Multi"},
+    {id: "k1", kind: "graphic", layer: "Silk", width: .15, points: [[12, 19.365], [16, 19.365]]}]);
+  let res = s.check("open");
+  const vip = () => res.insights.filter(x => x.check === "viaInPad").map(x => x.objects.join()), silk = () => res.insights.filter(x => x.check === "silk").map(x => x.objects.join());
+  assert.deepEqual(vip(), ["v1,u1"]);
+  const v2 = s.find("v2"), nudge = where => { s.ed.edit(() => { v2.x += .01; }, s.on(v2)); res = s.check(where); };
+  nudge("a via near the part");
+  let u1 = s.find("u1");
+  s.ed.edit(() => { u1.x = 23; }, s.on(u1)); res = s.check("the part moved away");
+  nudge("a via near the part again");
+  assert.deepEqual(vip(), []);
+  s.ed.edit(() => { u1.x = 20; u1.angle = 90; }, s.on(u1)); res = s.check("the part back, turned");
+  nudge("and again");
+  s.ed.edit(() => { u1.angle = 0; u1.x = 17.3 + 2.7 - 3; }, s.on(u1)); res = s.check("the part under the silk line");
+  nudge("and again");
+  assert.ok(silk().length > 0, "the silk line over a pad is found");
+  const i = s.doc.items.indexOf(u1), u2 = {...JSON.parse(JSON.stringify(u1)), x: 20};
+  s.ed.edit(() => { s.doc.items[i] = u2; }, s.on(u1, u2)); res = s.check("the part replaced");
+  nudge("and again");
+  assert.deepEqual(vip(), ["v1,u1"]);
+});
 test("of two findings of one key, the one listed is the same whichever pass found them", () => {
   // a and b meet at both ends, at the same narrow angle: two junction findings of one key.
   const s = session([tr("a", "SDA", [[10, 10], [30, 10]]), tr("b", "SDA", [[10, 10], [20, 13], [30, 10]]), {id: "v", kind: "via", net: "SCL", x: 50, y: 30, diameter: .6, drill: .3, layer: "Multi"}]);

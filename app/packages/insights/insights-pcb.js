@@ -552,7 +552,10 @@ globalThis.WaffleInsightsPCB = (() => {
     return Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (lu * lv)))) * 180 / Math.PI;
   };
   function* acuteCheck(ctx, scope) {
-    const s = ctx.settings, out = [], limit = s.angle, tracks = tracksIn(ctx, scope?.boxes);
+    // (a pass over some boxes reads the tracks a hair around them once: those in them, and those that
+    // meet an end in them)
+    const boxes = scope?.boxes, near = boxes ? tracksIn(ctx, boxes.map(b => ctx.grow(b, 2e-3))) : null;
+    const s = ctx.settings, out = [], limit = s.angle, tracks = boxes ? near.filter(i => { const b = ctx.boxOf(i); return b && boxes.some(q => ctx.overlaps(b, q)); }) : tracksIn(ctx, null);
     for (const tr of tracks) {
       if (ctx.due()) yield;
       const P = tr.points;
@@ -566,8 +569,8 @@ globalThis.WaffleInsightsPCB = (() => {
       }
     }
     // Junctions: track ends of one net and layer that meet another track (end or middle). A pass over
-    // the board grids every segment; a pass over some boxes reads each end's tracks from the place
-    // index. (The order arms are met in does not matter: two of one direction are a gap of 0°.)
+    // the board grids every segment; a pass over some boxes reads the tracks that meet them once.
+    // (The order arms are met in does not matter: two of one direction are a gap of 0°.)
     const meets = (a, b, q) => Math.min(a[0], b[0]) <= q[2] && Math.max(a[0], b[0]) >= q[0] && Math.min(a[1], b[1]) <= q[3] && Math.max(a[1], b[1]) >= q[1];
     let g = null;
     if (!scope?.boxes) {
@@ -580,7 +583,12 @@ globalThis.WaffleInsightsPCB = (() => {
     const segsAt = (q, tr, fn) => {
       const same = o => o.layer === tr.layer && (o.net || "") === (tr.net || "");
       if (g) { g.query(q, h => { if (same(h.tr)) fn(h.tr, h.k); }); return; }
-      for (const o of tracksIn(ctx, [q])) if (same(o)) for (let k = 1; k < o.points.length; k++) if (meets(o.points[k - 1], o.points[k], q)) fn(o, k);
+      for (const o of near) {
+        if (!same(o)) continue;
+        const b = ctx.boxOf(o);
+        if (b && !ctx.overlaps(b, q)) continue;
+        for (let k = 1; k < o.points.length; k++) if (meets(o.points[k - 1], o.points[k], q)) fn(o, k);
+      }
     };
     const done = new Set();
     for (const tr of tracks) for (const end of [0, tr.points.length - 1]) {

@@ -276,6 +276,19 @@ globalThis.WaffleInsights = (() => {
       for (const p of pads) for (const q of C.placedCopper(p.pad, p.part, copper)) g.insert(C.contactBox(q), {...p, ...q});
       return g;
     };
+    // The placed lands of some parts and pads, as padGridOf grids them: [box, land] for each. A pass
+    // of the engine keeps the latest it read (opts.lands: id → {item, list}, the edited objects taken
+    // out at the start of each pass), so an edit places the lands of the parts around it once.
+    const LAND_KEEP = 256, lands = opts.lands || null;
+    const landsOf = i => {
+      let e = lands?.get(i.id);
+      if (e && e.item === i) { lands.delete(i.id); lands.set(i.id, e); return e.list; }
+      const C = WaffleLandContours, list = [];
+      for (const p of padsOf([i])) for (const q of C.placedCopper(p.pad, p.part, copper)) list.push(C.contactBox(q), {...p, ...q});
+      if (lands) { lands.set(i.id, {item: i, list}); if (lands.size > LAND_KEEP) lands.delete(lands.keys().next().value); }
+      return list;
+    };
+    const landGridOf = items => { const g = grid(2); for (const i of items) { const l = landsOf(i); for (let k = 0; k < l.length; k += 2) g.insert(l[k], l[k + 1]); } return g; };
     lazyProp(ctx, "pads", () => padsOf(doc.items));
     ctx.boxOf = i => opts.boxOf?.(i.id) ?? G.WaffleEditSummary.box("extent", i, doc, defs, copper);
     // An object's place in the document's list, and whether a net is on the board (with the engine's
@@ -293,7 +306,7 @@ globalThis.WaffleInsights = (() => {
     // objects the caller wants; kinds: the kinds it asks about (null: every kind), the others left out.
     ctx.itemsIn = (boxes, keep = null, kinds = null) => !boxes ? (kinds ? doc.items.filter(i => kinds.includes(i.kind)) : doc.items) : opts.itemsIn ? opts.itemsIn(boxes, keep, kinds) :
       doc.items.filter(i => { if (kinds && !kinds.includes(i.kind) || keep && !keep(i)) return false; const b = ctx.boxOf(i); return b && boxes.some(q => overlaps(b, q)); });
-    ctx.padGridIn = boxes => boxes ? padGridOf(padsOf(ctx.itemsIn(boxes, null, LANDS))) : ctx.padGrid;
+    ctx.padGridIn = boxes => boxes ? landGridOf(ctx.itemsIn(boxes, null, LANDS)) : ctx.padGrid;
     lazyProp(ctx, "padGrid", () => padGridOf(ctx.pads));
     lazyProp(ctx, "netItems", () => { const m = new Map(); for (const i of doc.items) for (const n of G.WaffleEditSummary.netsOf(i)) if (n) { if (!m.has(n)) m.set(n, []); m.get(n).push(i); } return m; });
     ctx.netItemsOf = net => opts.netItems ? opts.netItems(net) : ctx.netItems.get(net) || [];
@@ -858,7 +871,10 @@ globalThis.WaffleInsights = (() => {
       // (known), the netlist index has the same generation and no edit brings in a net.
       const gen = kind === "pcb" ? signalsGen(project, doc) : null;
       const ruleFacts = !full && st.ruleFacts?.gen === gen && [...nets].every(n => st.ix.byNet.has(n)) ? st.ruleFacts : {gen};
-      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, ruleFacts, pass: env ? {from: full ? null : passFrom, to: passTo} : null, change: full ? null : change});
+      // The lands kept from earlier passes, but those of the objects this pass changed (all on a full pass).
+      if (full || !st.lands) st.lands = new Map();
+      else for (const id of dirty) st.lands.delete(id);
+      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, ruleFacts, lands: kind === "pcb" ? st.lands : null, pass: env ? {from: full ? null : passFrom, to: passTo} : null, change: full ? null : change});
       if (boxes && boxes.length > 24) boxes = [boxes.reduce((u, b) => union(u, b), null)];
       const hit = list => !!kinds && [...kinds].some(k => list.includes(k));
       // Whether an edit concerns a check at all: a pour check reads the poured regions and the objects of
