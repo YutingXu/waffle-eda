@@ -697,11 +697,11 @@ globalThis.WaffleQuery = (() => {
       // A key's shape now (null: none). A shape that is not finite is not drawn.
       put(key, shape) {
         const was = own.get(key);
-        if (was) {own.delete(key); was.group.shapes.delete(was); was.group.paths = undefined; M.size--; if (was.group.shapes.size < GROUP) open = was.group;}
+        if (was) {own.delete(key); was.g.shapes.delete(was); was.g.paths = undefined; M.size--; if (was.g.shapes.size < GROUP) open = was.g;}
         if (shape?.box?.every(Number.isFinite)) {
           if (!open || open.shapes.size >= GROUP) {open = groups.find(g => g.shapes.size < GROUP) || null; if (!open) groups.push(open = {shapes:new Set(), paths:undefined});}
-          const entry = {shape, group:open};
-          open.shapes.add(entry); open.paths = undefined; own.set(key, entry); M.size++;
+          // (a shape is made for its key alone and names its group)
+          shape.g = open; open.shapes.add(shape); open.paths = undefined; own.set(key, shape); M.size++;
         }
         if (was || shape) M.version++;
       },
@@ -718,7 +718,7 @@ globalThis.WaffleQuery = (() => {
         for (const g of groups) {
           if (g.paths === undefined) {
             const lines = [], boxes = [];
-            for (const e of g.shapes) if (e.shape.line) lines.push(e.shape.line); else boxes.push(e.shape.box);
+            for (const e of g.shapes) if (e.line) lines.push(e.line); else boxes.push(e.box);
             g.paths = g.shapes.size ? paths({lines, boxes}) : null;
           }
           if (g.paths) out.push(g.paths);
@@ -728,13 +728,13 @@ globalThis.WaffleQuery = (() => {
       // The box of every shape, or null.
       box() {
         let b = null;
-        for (const g of groups) for (const e of g.shapes) {const x = e.shape.box; b = b ? [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[2]), Math.max(b[3], x[3])] : x.slice();}
+        for (const g of groups) for (const e of g.shapes) {const x = e.box; b = b ? [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[2]), Math.max(b[3], x[3])] : x.slice();}
         return b;
       },
       // Every shape, for a comparison with shapesOf: {lines, boxes}.
       shapes() {
         const lines = [], boxes = [];
-        for (const g of groups) for (const e of g.shapes) if (e.shape.line) lines.push(e.shape.line); else boxes.push(e.shape.box);
+        for (const g of groups) for (const e of g.shapes) if (e.line) lines.push(e.line); else boxes.push(e.box);
         return {lines, boxes};
       }};
     return M;
