@@ -310,9 +310,17 @@ function tieCases() {
   assert.ok(r.shorts.some(s => s.netTie === "NT1"), "tie cases: NT1's bridge touches copper of B");
   const v = {id: "v", kind: "via", x: -.3, y: 0, net: "C", diameter: .2, drill: .1, layer: "Multi"};
   d.items.push(v); r = edit([v], "a via of another net on a bridge");
-  assert.ok(r.shorts.some(s => s.netTie === "NT1" && s.nets.includes("C")), "tie cases: the via shorts C through NT1");
+  const viaShort = r.shorts.find(s => s.netTie === "NT1" && s.nets.includes("C"));
+  assert.ok(viaShort, "tie cases: the via shorts C through NT1");
+  assert.ok(Math.hypot(viaShort.at[0] + .3, viaShort.at[1]) < 1e-9, "tie cases: the short through NT1 is marked where the via meets the bridge (" + viaShort.at + ")");
   d.items.splice(d.items.indexOf(v), 1); r = edit([v], "the via goes");
   assert.ok(!r.shorts.some(s => s.nets.includes("C")), "tie cases: the short through NT1 goes with the via");
+  // A short whose objects stay but meet elsewhere is marked where they meet now.
+  const sq = {id: "sq", kind: "pad", number: "1", net: "D", x: 20, y: 0, w: 1, h: 1, angle: 0, shape: "rect", layer: "Top", drill: 0}, into = {id: "zz", kind: "track", layer: "Top", width: .2, net: "E", points: [[17, .2], [20, .2]]};
+  d.items.push(sq, into); r = edit([sq, into], "a track into a square pad");
+  into.points = [[17, .2], [20.2, .2]]; r = edit([into], "the track's end moves inside the pad");
+  assert.deepEqual(r.shorts.find(s => s.toId === "zz").at, [20.2, .2], "tie cases: the short is marked at the track's end now");
+  d.items.splice(d.items.indexOf(sq), 1); d.items.splice(d.items.indexOf(into), 1); edit([sq, into], "the pad and the track go");
   t.x = -20; r = edit([t], "NT1 leaves the copper it shares with NT2");
   assert.deepEqual(r.ties.map(a => a.nets), [["B", "C"]], "tie cases: NT2's answer stands");
   t.x = 0; edit([t], "NT1 back");

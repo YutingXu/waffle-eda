@@ -16,7 +16,9 @@
 globalThis.WaffleConnectivityLive = (() => {
   // An older connectivity.js (no kit, or one without the stable order of entities) keeps its full pass.
   if(!globalThis.WaffleConnectivity?.kit?.order)return Object.freeze({inspect:()=>null});
-  const {EPS,cmp,sets,contact,builder,airwireEdges,joinIslandLinks,order,witness,lessPair,ends,shortRow,shortKey}=WaffleConnectivity.kit,terminals=WaffleConnectivity.kit.terminals||(g=>g);
+  const {EPS,cmp,sets,contact,contactAt,builder,airwireEdges,joinIslandLinks,order,witness,lessPair,ends,shortRow,shortKey}=WaffleConnectivity.kit,terminals=WaffleConnectivity.kit.terminals||(g=>g);
+  // (an entity's own features, and where two entities in contact meet: a short's marker)
+  const featuresOf=e=>e.fs||[],meetAt=(a,b)=>contactAt(a,b,featuresOf);
   const caches=new WeakMap(),BIG=24,CHUNK=2048,CUTOUT_CHUNK=64,SCOPE_MAX=256,NEXT_TASK=Symbol();
   // A text's hash: two 32-bit FNV-style lanes in one number below 2^53 (a print keeps a number, not
   // its text).
@@ -599,7 +601,7 @@ globalThis.WaffleConnectivityLive = (() => {
       p.contacts.push(pair);p.ids.add(e.tie.tie);if(o.tie)p.ids.add(o.tie.tie);p.reads.add(rootOf(e));p.reads.add(rootOf(o));
     }
     const out=[];
-    for(const p of parts.values()){const r=WaffleNetTies.resolveContacts(p.contacts,{rootOf,netsOf,order});out.push({ids:p.ids,reads:p.reads,joins:r.joins,shorts:r.shorts,allowed:r.allowed});}
+    for(const p of parts.values()){const r=WaffleNetTies.resolveContacts(p.contacts,{rootOf,netsOf,order,at:meetAt});out.push({ids:p.ids,reads:p.reads,joins:r.joins,shorts:r.shorts,allowed:r.allowed});}
     return out;
   }
   // The islands the joins of a component make one, each of two islands or more.
@@ -722,7 +724,7 @@ globalThis.WaffleConnectivityLive = (() => {
   // The key a short is ordered by in the result's list (connectivity.js shortKey), once per short.
   const shortKeys=new WeakMap();
   const keyOfShort=row=>{let k=shortKeys.get(row);if(k===undefined)shortKeys.set(row,k=shortKey(row));return k;};
-  const sameShort=(a,b)=>a.direct===b.direct&&a.fromId===b.fromId&&a.toId===b.toId&&a.fromLabel===b.fromLabel&&a.toLabel===b.toLabel&&
+  const sameShort=(a,b)=>a.direct===b.direct&&a.at?.[0]===b.at?.[0]&&a.at?.[1]===b.at?.[1]&&a.fromId===b.fromId&&a.toId===b.toId&&a.fromLabel===b.fromLabel&&a.toLabel===b.toLabel&&
     a.from[0]===b.from[0]&&a.from[1]===b.from[1]&&a.to[0]===b.to[0]&&a.to[1]===b.to[1]&&a.nets.length===b.nets.length&&a.nets.every((n,k)=>n===b.nets[k]);
   // The result's list of shorts less the rows that went, with the rows that came in their places.
   function reshort(kept,went,came){
@@ -738,7 +740,7 @@ globalThis.WaffleConnectivityLive = (() => {
     const keys=new Set(),named=[];let dup=false;
     for(const e of g.ents){if(keys.has(e.key))dup=true;else keys.add(e.key);if(!pair&&e.net)named.push(e);}
     const info={names:[...names].sort(cmp),ends:pair||ends(named),direct:!!pair,row:null,dup};
-    info.row=shortRow(info.names,info.ends,info.direct);
+    info.row=shortRow(info.names,info.ends,info.direct,featuresOf);
     return info;
   }
   const sameTieShort=(a,b)=>a.netTie===b.netTie&&sameShort(a,b);
@@ -843,7 +845,7 @@ globalThis.WaffleConnectivityLive = (() => {
         if((b.kind==="pad"||!G.pads||N.pins)&&!sameAnchors(a.anchors,b.anchors))touch(N,groupOf(g));
       }
       for(const g of named){
-        const S=g.short,row=shortRow(S.names,S.ends,S.direct);
+        const S=g.short,row=shortRow(S.names,S.ends,S.direct,featuresOf);
         if(sameShort(row,S.row))continue;
         went.add(S.row);came.push(S.row=row);
       }
@@ -1174,7 +1176,7 @@ globalThis.WaffleConnectivityLive = (() => {
         const names=[...namesSet].sort(cmp);
         names.forEach(name=>shorted.add(name));
         const info={names,ends:pair||ends(named),direct:!!pair};
-        info.row=shortRow(names,info.ends,info.direct);
+        info.row=shortRow(names,info.ends,info.direct,featuresOf);
         shortOf.set(root,info);shorts.push(info.row);
       }
     }

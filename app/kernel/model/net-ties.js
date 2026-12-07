@@ -161,21 +161,22 @@ globalThis.WaffleNetTies = (() => {
     return true;
   }
   const skips = (a, b) => !!(a.tie?.bridge || b.tie?.bridge || a.tie && b.tie && a.tie.tie === b.tie.tie);
-  // prepare(doc, defs, entities, order) -> null without net ties, else a helper:
+  // prepare(doc, defs, entities, order, at) -> null without net ties, else a helper (order and at as
+  // resolveContacts takes them):
   //   skip(a, b)   true when the contact of entities a and b (indices) runs through a tie (its bridge,
   //                or two of its pads); connectivity records it with touch(a, b) instead of joining
   //                the nets.
   //   resolve(union) joins same-net copper across the bridge and returns
   //                {shorts, allowed}: unauthorized shorts through a tie and the
   //                allowed ties [{ref, id, nets}].
-  function prepare(doc, defs, entities, order) {
+  function prepare(doc, defs, entities, order, at) {
     const ties = new Map();
     for (const t of parts(doc, defs)) ties.set(t.item.id, t);
     if (!ties.size) return null;
     entities.forEach(e => { const t = ties.get(e.id), r = t && roleOf(t, e); if (r) e.tie = r; });
-    const contacts = [], at = new Map();
+    const contacts = [], index = new Map();
     const skip = (a, b) => skips(entities[a], entities[b]);
-    const touch = (a, b) => { if (a === b) return; contacts.push([entities[a], entities[b]]); at.set(entities[a], a); at.set(entities[b], b); };
+    const touch = (a, b) => { if (a === b) return; contacts.push([entities[a], entities[b]]); index.set(entities[a], a); index.set(entities[b], b); };
     function resolve(union) {
       // Named nets of each ordinary copper root, before any tie-specific joins.
       let netsOf = null;
@@ -191,9 +192,9 @@ globalThis.WaffleNetTies = (() => {
         }
         return netsOf.get(root);
       };
-      const out = resolveContacts(contacts, {rootOf: e => union.root(at.get(e)), netsOf: named, order});
+      const out = resolveContacts(contacts, {rootOf: e => union.root(index.get(e)), netsOf: named, order, at});
       // The tie can close gaps within one net; its other nets keep independent roots.
-      for (const [a, b] of out.joins) union.join(at.get(a), at.get(b));
+      for (const [a, b] of out.joins) union.join(index.get(a), index.get(b));
       return {shorts: out.shorts, allowed: out.allowed};
     }
     return {skip, touch, resolve, ties};
@@ -229,10 +230,11 @@ globalThis.WaffleNetTies = (() => {
   // {shorts, allowed, joins}: unauthorized shorts through a tie, the allowed ties [{ref, id, nets}]
   // (by ref, id and nets) and the pairs of entities whose islands the ties join (two islands of one
   // net each, the same net). The answer depends on the contacts, not on their order (order(a, b): the
-  // order of two entities of one key).
+  // order of two entities of one key). at(a, b), when given, is where two entities in contact meet: a
+  // short through a tie is marked there (its at).
   // Ties that read no island in common answer each for itself: the answer for the contacts of several
   // such groups of ties is the answers of each group, together.
-  function resolveContacts(contacts, {rootOf, netsOf, order}) {
+  function resolveContacts(contacts, {rootOf, netsOf, order, at}) {
     if (!contacts.length) return {shorts: [], allowed: [], joins: []};
     // The contacts in the order of their entities (by key, then order), the lesser of each pair first:
     // the clusters, their witnesses and the shorts do not depend on the order the contacts were found in.
@@ -278,10 +280,10 @@ globalThis.WaffleNetTies = (() => {
       return true;
     }
     function report(names, [e, f]) {
-      const r = f.tie;
+      const r = f.tie, point = at?.(e, f);
       shorts.push({nets: [...names].sort(), direct: true,
         from: e.anchors[0].at, to: f.anchors[0].at, fromId: e.id, toId: f.id, fromLabel: e.label,
-        toLabel: r.bridge ? (r.ref || "Net tie") + " net tie copper" : f.label, netTie: r.ref || r.tie});
+        toLabel: r.bridge ? (r.ref || "Net tie") + " net tie copper" : f.label, netTie: r.ref || r.tie, ...(point ? {at: point} : {})});
     }
     for (const {id, role, local, external, witness} of clusters.values()) {
       const groups = new Map(), padNets = new Set(), names = new Set(), byNet = new Map();

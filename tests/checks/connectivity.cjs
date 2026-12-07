@@ -202,3 +202,29 @@ if(process.argv.includes("--fixtures")){
   assert.ok(Math.abs(gap.d-.0025)<1e-6,"measured clearance stays 0.0025 mm: "+gap.d);
   console.log("ok - open C-stroke within CHAIN_TOL stays open in connectivity and clearance");
 }
+{
+  // A short through a contact is marked where its two objects meet (at): a point of both when their
+  // cores cross, else between their cores as far from each as its copper reaches; its from and to stay
+  // the objects' first points.
+  const at=(items,label)=>{const s=inspect(items).shorts;assert.equal(s.length,1,label+": one short");return s[0];};
+  const near=(p,q,label)=>assert.ok(Math.hypot(p[0]-q[0],p[1]-q[1])<1e-9,label+": "+JSON.stringify(p)+" is "+JSON.stringify(q));
+  let s=at([track("t","A",[[-3,0],[3,0]]),pad("p","B",0,0)],"a track across a round pad");
+  near(s.at,[0,0],"where the track crosses the pad's centre");near(s.to,[-3,0],"to stays the track's first point");
+  s=at([track("a","A",[[0,0],[1,0]]),track("b","B",[[1.15,0],[2,0]])],"two tracks end to end");
+  near(s.at,[1.075,0],"half way between the ends of two tracks of one width");
+  s=at([track("b","B",[[1.15,0],[2,0]]),via("v","C",2.3,0,"Top","Bottom",.6,.3)],"a via on a track's end");
+  near(s.at,[2.075,0],"a quarter of the way from the track's end, as the track reaches .1 and the via .3");
+  s=at([track("a","A",[[-3,.2],[.2,.2]]),pad("z","B",0,0,1,1,0,"rect")],"a track ending in a square pad");
+  near(s.at,[.2,.2],"the track's end in the pad, the track named first");
+  s=at([pad("p","B",0,0,1,1,0,"rect"),track("t","A",[[-3,.2],[.2,.2]])],"a square pad a track ends in");
+  near(s.at,[.2,.2],"the track's end in the pad, the pad named first");
+  const fill={id:"f",kind:"graphic",layer:"Top",net:"F",fill:true,closed:true,width:0,points:[[0,0],[4,0],[4,1],[1,1],[1,4],[0,4]]};
+  s=at([fill,track("t","T",[[2,.5],[6,.5]])],"a track into a concave fill");
+  near(s.at,[2,.5],"the track's end inside the fill");
+  s=at([fill,track("u","U",[[.5,6],[.5,3]])],"a track into the fill's other arm");
+  near(s.at,[.5,3],"the track's end inside the other arm");
+  // Copper of no net that joins two nets marks each object at its first point.
+  s=at([track("a","A",[[0,0],[1,0]]),track("n","",[[1,0],[2,0]]),track("b","B",[[2,0],[3,0]])],"two nets through copper of no net");
+  assert.ok(!s.direct&&!("at" in s),"a short through copper of no net has no point of contact");
+  console.log("ok - a short is marked where its objects meet");
+}

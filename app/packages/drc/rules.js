@@ -2198,7 +2198,8 @@ globalThis.WaffleRules = (() => {
         if(active("short"))for(const s of conn.shorts){
           let rule=null;
           for(const r of R.byType.short){if(s.nets.some(a=>s.nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
-          if(rule&&!rule.allowed)flag(rule,{id:s.fromId,otherId:s.toId,title:s.fromLabel+" ↔ "+s.toLabel,detail:"Short circuit between nets "+s.nets.join(", "),at:s.from,otherAt:s.to});
+          // (marked where the two objects meet, when they touch: at; else at each object)
+          if(rule&&!rule.allowed)flag(rule,{id:s.fromId,otherId:s.toId,title:s.fromLabel+" ↔ "+s.toLabel,detail:"Short circuit between nets "+s.nets.join(", "),at:s.at||s.from,otherAt:s.at||s.to});
         }
         for(const t of conn.ties||[])notes.push("Net tie "+(t.ref||t.id)+" joins "+t.nets.join(" and ")+" (allowed short).");
         if(active("unrouted"))for(const a of conn.airwires){

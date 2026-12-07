@@ -44,7 +44,14 @@ globalThis.WaffleConnectivity = (() => {
     }
     return [first,second];
   }
-  const shortRow=(names,pair,direct)=>({nets:names,direct,from:pair[0].anchors[0].at,to:pair[1].anchors[0].at,fromId:pair[0].id,toId:pair[1].id,fromLabel:pair[0].label,toLabel:pair[1].label});
+  // A short's row. A short through a contact (direct, given each entity's features: fsOf) is marked
+  // where its two entities meet (at; contactAt below).
+  function shortRow(names,pair,direct,fsOf){
+    const row={nets:names,direct,from:pair[0].anchors[0].at,to:pair[1].anchors[0].at,fromId:pair[0].id,toId:pair[1].id,fromLabel:pair[0].label,toLabel:pair[1].label};
+    const at=direct&&fsOf?contactAt(pair[0],pair[1],fsOf):null;
+    if(at)row.at=at;
+    return row;
+  }
   // The shorts in a stable order: by everything they report.
   const shortKey=s=>JSON.stringify([s.nets,s.fromId,s.toId,s.from,s.to,s.fromLabel,s.toLabel,s.direct,s.netTie??null]);
   function sets(n){
@@ -199,6 +206,89 @@ globalThis.WaffleConnectivity = (() => {
     if(!outerContact(a,b))return false;
     if(inBore(a,b)||inBore(b,a))return false;
     return true;
+  }
+  // ---- where two touching features meet: a short's marker
+  // A convex shape's core as corners (a view's, its core, or an ellipse's centre) and its reach from
+  // the core toward direction d (its radius, or an ellipse's radius along d).
+  function cornersOf(s){
+    if(s.xy){const out=[];for(let i=s.i0;i<s.i1;i+=2)out.push([s.xy[i],s.xy[i+1]]);return out;}
+    return s.ellipse?[s.center]:s.core;
+  }
+  function reach(s,d){
+    if(!s.ellipse)return s.radius||0;
+    const {a,b,c,s:n}=s.ellipse,len=Math.hypot(d[0],d[1]);
+    if(!len)return Math.min(a,b);
+    return 1/Math.hypot((c*d[0]+n*d[1])/len/a,(-n*d[0]+c*d[1])/len/b);
+  }
+  // The closest points of two segments (either may be a point), and their squared distance.
+  function segmentPoints(p1,q1,p2,q2){
+    const d1=sub(q1,p1),d2=sub(q2,p2),r=sub(p1,p2),a=dot(d1,d1),e=dot(d2,d2),f=dot(d2,r),clamp=x=>x<0?0:x>1?1:x;
+    let s=0,t=0;
+    if(a<=1e-24){if(e>1e-24)t=clamp(f/e);}
+    else{
+      const c=dot(d1,r);
+      if(e<=1e-24)s=clamp(-c/a);
+      else{
+        const b=dot(d1,d2),den=a*e-b*b;
+        s=den>0?clamp((b*f-c*e)/den):0;t=(b*s+f)/e;
+        if(t<0){t=0;s=clamp(-c/a);}else if(t>1){t=1;s=clamp((b-c)/a);}
+      }
+    }
+    const x=[p1[0]+d1[0]*s,p1[1]+d1[1]*s],y=[p2[0]+d2[0]*t,p2[1]+d2[1]*t];
+    return [x,y,dist2(x,y)];
+  }
+  function insideConvex(poly,p){
+    let pos=false,neg=false;
+    for(let n=0;n<poly.length;n++){const o=cross(sub(poly[(n+1)%poly.length],poly[n]),sub(p,poly[n]));if(o>0)pos=true;else if(o<0)neg=true;if(pos&&neg)return false;}
+    return true;
+  }
+  // The closest points of two convex cores (corner lists of one point, a segment or a polygon): a
+  // point of both when they meet.
+  function closestCores(P,Q){
+    if(Q.length>=3)for(const p of P)if(insideConvex(Q,p))return [p,p,0];
+    if(P.length>=3)for(const q of Q)if(insideConvex(P,q))return [q,q,0];
+    const edges=L=>L.length<3?[[L[0],L[L.length-1]]]:L.map((p,n)=>[p,L[(n+1)%L.length]]);
+    let best=null;
+    for(const [a,b] of edges(P))for(const [c,d] of edges(Q)){const m=segmentPoints(a,b,c,d);if(!best||m[2]<best[2])best=m;}
+    return best;
+  }
+  // Where two convex shapes that touch meet: a point of both cores when they cross, else the point
+  // between the closest points of their cores that is as far from each as its reach allows (inside both
+  // shapes when they overlap). A region with cutouts meets through its first edge that touches, else
+  // at the point of the other shape found inside it.
+  function meet(p,q){
+    if(p.rim||q.rim){
+      const [region,other]=p.rim?[p,q]:[q,p];
+      for(const edge of region.rim)if(contact(edge,other))return meet(edge,other);
+      return other.rim?[...other.core[0]]:support(other,[1,0]);
+    }
+    const [x,y,d]=closestCores(cornersOf(p),cornersOf(q));
+    if(!(d>0))return [x[0],x[1]];
+    const dir=sub(y,x),ra=reach(p,dir),rb=reach(q,[-dir[0],-dir[1]]),t=ra+rb>0?Math.min(1,ra/(ra+rb)):.5;
+    return [x[0]+dir[0]*t,x[1]+dir[1]*t];
+  }
+  // (views of the pieces of the two features, apart from contact()'s)
+  const meetA=view(),meetB=view(),meetBoxA=new Float64Array(4),meetBoxB=new Float64Array(4);
+  function contactPoint(f,g){
+    const na=pieceCount(f),nb=pieceCount(g);
+    for(let i=0;i<na;i++){
+      const p=pieceAt(f,i,meetA,meetBoxA);
+      for(let j=0;j<nb;j++){
+        const q=pieceAt(g,j,meetB,meetBoxB);
+        if(meetBoxA[0]===meetBoxA[0]&&meetBoxB[0]===meetBoxB[0]&&(meetBoxA[0]>meetBoxB[2]+EPS||meetBoxB[0]>meetBoxA[2]+EPS||meetBoxA[1]>meetBoxB[3]+EPS||meetBoxB[1]>meetBoxA[3]+EPS))continue;
+        if(contact(p,q))return meet(p,q);
+      }
+    }
+    return null;
+  }
+  // Where two entities in contact meet: their first features that touch (each entity's features in the
+  // order the builder makes them; fsOf gives them), at their point of contact. null when none touch.
+  function contactAt(a,b,fsOf){
+    for(const f of fsOf(a))for(const g of fsOf(b)){
+      if(f.box[0]>g.box[2]+EPS||g.box[0]>f.box[2]+EPS||f.box[1]>g.box[3]+EPS||g.box[1]>f.box[3]+EPS||f.layers[1]<g.layers[0]||g.layers[1]<f.layers[0])continue;
+      if(contact(f,g))return contactPoint(f,g);
+    }
+    return null;
   }
   // Convex pieces covering a simple polygon: itself when convex, else ear-clipped
   // triangles; null when the outline is not simple (rules.js has the same helper).
@@ -499,7 +589,10 @@ globalThis.WaffleConnectivity = (() => {
     for(const i of doc.items)B.item(i);
     const {entities,features}=B,excluded=B.excluded,unassigned=B.unassigned;
     // Net ties (net-ties.js): contacts through a tie's own copper are resolved after the contacts.
-    const T=globalThis.WaffleNetTies?.prepare(doc,defs,entities,order)||null;
+    // (each entity's features, for where a short's entities meet: read when the board has a short)
+    let featuresOf=null;
+    const fsOf=e=>{if(!featuresOf){featuresOf=new Map();for(const f of features){const l=featuresOf.get(f.e);if(l)l.push(f);else featuresOf.set(f.e,[f]);}}return featuresOf.get(e)||[];};
+    const T=globalThis.WaffleNetTies?.prepare(doc,defs,entities,order,(a,b)=>contactAt(a,b,fsOf))||null;
     const union=sets(entities.length),stats={objects:entities.length,features:features.length,candidates:0,contacts:0};
     // Contacts join islands; a pair of features already on one island is not tested again unless its
     // entities carry two nets: such a contact witnesses a short. Each entity keeps the least witness it
@@ -547,7 +640,7 @@ globalThis.WaffleConnectivity = (() => {
       const named=group.filter(e=>e.net),names=[...new Set(named.map(e=>e.net))].sort(cmp);
       names.forEach(name=>shorted.add(name));
       const pair=direct.get(root);
-      shorts.push(shortRow(names,pair||ends(named),!!pair));
+      shorts.push(shortRow(names,pair||ends(named),!!pair,fsOf));
     }
     if(tied)for(const s of tied.shorts){shorts.push(s);s.nets.forEach(n=>shorted.add(n));}
     {const key=new Map(shorts.map(s=>[s,shortKey(s)]));shorts.sort((a,b)=>cmp(key.get(a),key.get(b)));}
@@ -566,5 +659,5 @@ globalThis.WaffleConnectivity = (() => {
     return {nets,airwires,shorts,excluded,unassigned,stats,sourceNotes,...(tied?{ties:tied.allowed}:{})};
   }
   const inspect=(doc,defs,journal,o)=>doc.kind==="pcb"&&o?.airwires!==false&&globalThis.WaffleConnectivityLive?.inspect(doc,defs,journal,o)||inspectFull(doc,defs,o);
-  return {inspect,inspectFull,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,order,witness,lessPair,ends,shortRow,shortKey,sets,contact,builder,terminals,airwireEdges,joinIslandLinks}};
+  return {inspect,inspectFull,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,order,witness,lessPair,ends,shortRow,shortKey,sets,contact,contactAt,builder,terminals,airwireEdges,joinIslandLinks}};
 })();
