@@ -41,6 +41,8 @@ function project(items, o = {}) {
   return {p, sch, pcb};
 }
 const hints = (D, o = {}) => I.analyze(D.p, D.pcb, DEFS, {checks: ["creepage"], ...o}).insights.filter(x => x.check === "creepage");
+// A full pass of a fresh copy of the board (no memo of the project, its board or their facts is read).
+const freshHints = D => hints(project(D.pcb.items.map(i => structuredClone(i))));
 const sheetHints = (D, check) => I.analyze(D.p, D.sch, DEFS, {checks: [check]}).insights.filter(x => x.check === check);
 const withRule = (D, props = {}) => {
   PR.edit(D.p, b => { b.list.push({id: "creep-1", type: "creepage", name: "Creepage", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, scope2: {kind: "all"}, ...R.types.creepage.fields.reduce((o, f) => (o[f.key] = f.def, o), {}), ...props}); });
@@ -393,11 +395,38 @@ test("incremental: seeded adds, deletes, moves and pin edits of high-voltage, gr
     else { const p0 = D.pcb.items.find(i => i.id === "pt1"), p1 = {...p0, pinNets: {"1": pick(NETS), "2": pick(NETS)}}; D.pcb.items[D.pcb.items.indexOf(p0)] = p1; edited = [p0, p1]; }
     const res = it(...edited);
     if (res.mode === "incremental") incremental++;
-    const a = res.insights.filter(x => x.check === "creepage").map(x => JSON.stringify([x.key, x.message, x.objects, x.at, x.severity, x.value])), b = hints(D).map(x => JSON.stringify([x.key, x.message, x.objects, x.at, x.severity, x.value]));
+    const a = res.insights.filter(x => x.check === "creepage").map(x => JSON.stringify([x.key, x.message, x.objects, x.at, x.severity, x.value])), b = freshHints(D).map(x => JSON.stringify([x.key, x.message, x.objects, x.at, x.severity, x.value]));
     assert.deepEqual(a, b, "step " + step + " (" + op + ", " + res.mode + "): the incremental result equals a full pass");
   }
   U.reset();
   assert.ok(incremental > 40, "the passes were incremental (" + incremental + ")");
+});
+test("incremental: an inlet's pins moved between nets that keep their names read the mains anew (seeded)", () => {
+  // No net is named or unnamed by these edits: only the pins say which nets are mains.
+  let seed = 11;
+  const r = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const NETS = ["NA", "NB", "NC", "ND", "NE"], pick = l => l[Math.floor(r() * l.length)];
+  // (runs of two segments: equal gaps along them, and between their segments)
+  const items = NETS.flatMap((n, k) => [track(n, [[10, 10 + k * .8], [40, 10 + k * .8]]), track(n, [[10, 30 + k * 2], [40, 30 + k * 2]]), track(n, [[10, 45 + k * .8], [25, 45 + k * .8], [40, 45 + k * .8]])]);
+  items.push({id: "j1", kind: "part", def: "inlet", ref: "J1", value: "", x: 60, y: 40, angle: 0, pinNets: {"1": "NA", "2": "NB", "3": "NC"}});
+  const U = WaffleUndoStore, D = project(items), e = I.engine();
+  const it = (...edited) => { if (edited.length) U.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: U}, {checks: ["creepage"], prefs: false}); let x = g.next(); while (!x.done) x = g.next(); return x.value; };
+  U.reset(); U.mark(D.p); U.prime();
+  it();
+  let incremental = 0, changed = 0, last = null;
+  for (let step = 1; step <= 30; step++) {
+    let edited;
+    if (r() < .7) { const p0 = D.pcb.items.find(i => i.id === "j1"), p1 = {...p0, pinNets: {"1": pick(NETS), "2": pick(NETS), "3": pick(NETS)}}; D.pcb.items[D.pcb.items.indexOf(p0)] = p1; edited = [p0, p1]; }
+    else { const ts = D.pcb.items.filter(i => i.kind === "track"), t = pick(ts), m = {...t, points: t.points.map(q => [q[0] + (r() - .5), q[1]])}; D.pcb.items[D.pcb.items.indexOf(t)] = m; edited = [t, m]; }
+    const res = it(...edited);
+    if (res.mode === "incremental") incremental++;
+    const a = res.insights.filter(x => x.check === "creepage").map(x => JSON.stringify([x.key, x.message, x.objects, x.at, x.severity, x.value])), b = freshHints(D).map(x => JSON.stringify([x.key, x.message, x.objects, x.at, x.severity, x.value]));
+    assert.deepEqual(a, b, "step " + step + " (" + res.mode + "): the incremental result equals a full pass of a fresh copy");
+    if (last && JSON.stringify(b) !== last) changed++;
+    last = JSON.stringify(b);
+  }
+  U.reset();
+  assert.ok(incremental > 20 && changed > 5, "incremental passes (" + incremental + ") whose hints changed with the pins (" + changed + ")");
 });
 test("cost: a 20k-object board, full hint pass and one edit near the 400 V nets", () => {
   const items = [];

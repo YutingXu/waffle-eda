@@ -317,6 +317,18 @@ test("a track of another net at a track's end, or across it, makes no junction w
   assert.deepEqual(res.insights.filter(x => x.check === "acuteAngle").map(x => x.objects), [["a", "b"]]);
   s.ed.go(-1); s.check("undo");
 });
+test("a junction partner whose box lies just outside the region a pass reads is read with it", () => {
+  // Hairline tracks. The pass over a's edit reads its box grown by the check's reach (1 mm): c's end
+  // (19.0002, 10.5) is in it; d starts 0.7 µm from that end, just outside it, and leaves at about 48°.
+  const h = (id, points) => ({...tr(id, "SDA", points), width: 0});
+  const s = session([h("a", [[30, 10], [20, 10]]), h("c", [[15, 10.5], [19.0002, 10.5]]), h("d", [[18.9996, 10.5], [14, 5]])]);
+  let res = s.check("open");
+  const acute = () => res.insights.filter(x => x.check === "acuteAngle" && x.objects.includes("c") && x.objects.includes("d"));
+  assert.ok(acute().length, "c and d meet at an acute angle");
+  const a = s.find("a");
+  for (const y of [10.2, 10.4, 10]) { s.ed.edit(() => { a.points = [[30, y], [20, 10]]; }, s.on(a)); res = s.check("a's far end to " + y); assert.ok(acute().length, "still found with a's far end at " + y); }
+  s.ed.go(-1); s.check("undo");
+});
 test("a silk label a moved part comes under is found by a pass over the part's region", () => {
   const s = session([{id: "u1", kind: "part", def: "soic8", ref: "U1", value: "MCU", x: 10, y: 10, angle: 0, pinNets: {}}, {id: "l1", kind: "label", layer: "Silk", text: "HELLO", x: 30, y: 10, size: 1.2, width: .15}]);
   let res = s.check("open");
