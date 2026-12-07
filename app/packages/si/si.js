@@ -1237,8 +1237,8 @@ globalThis.WaffleSI = (() => {
   //                            a pass ended on are marked again (a pass that stopped before it ended)
   //   K.net(view, net)*        the net's {events, returns, crosstalk, diff}; diff is read from the
   //                            pair's lengths and uncoupled pieces alone (diffPairOf lite)
-  //   view    the board as the caller's pass sees it: itemsIn(boxes, keep, kinds) and netItems(net)
-  //           in the board's order, rank(item) an object's place in it, has(net)
+  //   view    the board as the caller's pass sees it: itemsIn(boxes, keep, kinds, any) and netItems(net)
+  //           in the board's order (any: in any order), rank(item) an object's place in it, has(net)
   //   change  {edits: [{id, was, now}], copper}: each side {item, box(which)} or null, and after a
   //           refill {before, after, boxes} (WaffleInsights' change)
   const SEG = 1, XT = 2, VIA = 4, SUG = 8, BREAK = Object.freeze({coupled: true}), CAPCELL = 8;
@@ -1714,7 +1714,7 @@ globalThis.WaffleSI = (() => {
       const boardNets = {has: n => view.has(n) || pourNets.has(n)};
       function* local(asks, extra, partials = null) {
         const pick = new Set(extra);
-        for (const [boxes, keep, kinds] of asks) for (const i of view.itemsIn(boxes, keep, kinds)) pick.add(i);
+        for (const [boxes, keep, kinds] of asks) for (const i of view.itemsIn(boxes, keep, kinds, true)) pick.add(i);
         const items = [...pick].sort((a, b) => view.rank(a) - view.rank(b));
         K.read += items.length;
         pace.t = now();

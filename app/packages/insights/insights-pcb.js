@@ -400,7 +400,7 @@ globalThis.WaffleInsightsPCB = (() => {
     const s = I().settingsFor(I().check("returnPlane"), ctx.opts);
     return {returnRadius: s.viaDistance ?? 2, capRadius: s.capDistance ?? 5, minVoid: s.minVoid ?? .3};
   }
-  const viewOf = ctx => ({itemsIn: (b, keep, kinds) => ctx.itemsIn(b, keep, kinds), netItems: n => ctx.netItemsOf(n), rank: ctx.rank, has: ctx.netHas});
+  const viewOf = ctx => ({itemsIn: (b, keep, kinds, any) => ctx.itemsIn(b, keep, kinds, any), netItems: n => ctx.netItemsOf(n), rank: ctx.rank, has: ctx.netHas});
   // The stitching via a missing-via row suggests (return-path.js), worked out with the analysis that
   // found the row (it reads only the board and the distance, not the pass).
   function suggester(ctx) {
