@@ -704,23 +704,32 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         if (!fp) { note("Components without a footprint were omitted."); continue; }
         if (typeof o.include === "function" && !o.include(i, def)) continue;
         const side = i.layer === "Bottom" ? "Bottom" : "Top", theta = -(i.angle || 0) * D2R, ref = [Math.cos(theta), Math.sin(theta), 0];
-        const base = {id: i.id, ref: String(i.ref || def.prefix || "U?"), name: String(fp.name || def.name || ""), value: String(i.value ?? def.value ?? ""), def: def.id, side};
-        if (i.bodies3d?.length || fp.bodies3d?.length) {
+        const altDef = globalThis.WaffleVariants?.modelDef?.(project, i, defs, o.variant) || null;
+        const mDef = altDef || def;
+        const altFp = altDef ? (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(altDef, i) : altDef.footprint) : null;
+        const dispItem = globalThis.WaffleVariants?.displayItem ? WaffleVariants.displayItem(project, doc, i, defs, o.variant) : i;
+        const base = {id: i.id, ref: String(i.ref || mDef.prefix || "U?"), name: String(altFp?.name || mDef.name || fp.name || def.name || ""), value: String(dispItem.value ?? mDef.value ?? def.value ?? ""), def: mDef.id, side};
+        if (altFp?.bodies3d?.length) {
+          importedBodies(altFp.bodies3d, i, base, altFp, altDef.id, fp, null, null);
+          continue;
+        }
+        const altM3 = altDef ? (altDef.model3d || altFp?.model3d || null) : null;
+        if (!altM3 && (i.bodies3d?.length || fp.bodies3d?.length)) {
           const own = !!i.bodies3d?.length;
           importedBodies(own ? i.bodies3d : fp.bodies3d, i, base, own ? doc : fp, own ? doc.id : def.id, fp, own ? fp : null, own ? def.id : null);
           continue;
         }
-        const defM3 = def.model3d || fp.model3d;
-        const ownPayload = !!(i.model3d && (i.model3d.stepText || i.model3d.sha256 || i.model3d.model ||
+        const defM3 = altM3 || def.model3d || fp.model3d;
+        const ownPayload = !altM3 && !!(i.model3d && (i.model3d.stepText || i.model3d.sha256 || i.model3d.model ||
           (i.model3d.file && (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(i.model3d.file) || (!defM3?.model && !defM3?.stepText && !defM3?.sha256)))));
-        const m3 = i.model3d && defM3 && !ownPayload ? {...defM3, ...i.model3d} : (i.model3d || defM3);
+        const m3 = altM3 ? altM3 : (i.model3d && defM3 && !ownPayload ? {...defM3, ...i.model3d} : (i.model3d || defM3));
         let text = null, asset = null, decoded = null;
         if (m3 && o.models !== false) {
           // Inline, or stored once in project.blobs (format 1.4) and referenced by its SHA-256.
           text = typeof m3.stepText === "string" ? m3.stepText : typeof project.blobs?.[m3.sha256]?.stepText === "string" ? project.blobs[m3.sha256].stepText : null;
           if (!text && m3.model) {
-            const sameDefModel = !!(i.model3d?.model && defM3?.model && i.model3d.model.sha256 === defM3.model.sha256 && i.model3d.model.byteLength === defM3.model.byteLength);
-            asset = canonicalAsset(m3, i.model3d?.model && !sameDefModel ? doc.id : def.id);
+            const sameDefModel = !altM3 && !!(i.model3d?.model && defM3?.model && i.model3d.model.sha256 === defM3.model.sha256 && i.model3d.model.byteLength === defM3.model.byteLength);
+            asset = canonicalAsset(m3, altM3 ? altDef.id : (i.model3d?.model && !sameDefModel ? doc.id : def.id));
             // A saved native model with non-UTF-8 bytes is hydrated as zlib.
             if (asset && !o.deferBodyModels) {
               decoded = readBodyAsset(asset, e => "A component model could not be read (" + e.message + "); a generated body was used.");
@@ -728,7 +737,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
               else asset = null;
             }
           }
-          if (!text && !asset && m3.file && typeof o.resolveModel === "function") { try { text = o.resolveModel(m3, def, i) || null; } catch { text = null; } }
+          if (!text && !asset && m3.file && typeof o.resolveModel === "function") { try { text = o.resolveModel(m3, mDef, dispItem) || null; } catch { text = null; } }
           if (!text && !asset) note("Some component models could not be loaded; generated bodies were used instead.");
           if (m3.scale != null && [].concat(m3.scale).some(s => Math.abs(+s - 1) > 1e-9)) note("Component model scale is not supported by STEP placement and was ignored.");
         }
@@ -740,17 +749,18 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
             const flip = m3.flip === "y" ? "y" : "x";
             const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1], rd = side === "Top" || flip === "x" ? ref : [-ref[0], -ref[1], 0];
             const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], axis, rd), inner = eulerPlacement(m3.offset, m3.rotation);
-            parts.push({...base, source: "model", color: partColor(i, def), placement: pl, matrix: pl.matrix,
+            parts.push({...base, source: "model", color: partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
               model: {text, data: m, placement: inner, flip, ...(asset && {asset})}, body: null});
             continue;
           }
         }
         if (o.generated === false) continue;
-        const b = bodyLoop(globalThis.Waffle.pcbMirror.placed(i, fp).footprint);
+        const bodyFp = altFp && (altFp.shapes?.length || altFp.pads?.length) ? altFp : fp;
+        const b = bodyLoop(globalThis.Waffle.pcbMirror.placed(i, bodyFp).footprint) || (bodyFp !== fp ? bodyLoop(globalThis.Waffle.pcbMirror.placed(i, fp).footprint) : null);
         if (!b) { note("Components without pads or a body outline were omitted."); continue; }
-        const h = paramHeight(i, def) ?? heightRule?.("componentHeight",{component:i.ref,layer:i.layer||"Top",at:[i.x,i.y]})?.preferred ?? packageHeight(i, def);
+        const h = paramHeight(dispItem, mDef) ?? heightRule?.("componentHeight",{component:i.ref,layer:i.layer||"Top",at:[i.x,i.y]})?.preferred ?? packageHeight(dispItem, mDef);
         const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], [0, 0, 1], ref);
-        parts.push({...base, source: "generated", height: h, color: colorOf(o.componentColor) || partColor(i, def), placement: pl, matrix: pl.matrix,
+        parts.push({...base, source: "generated", height: h, color: colorOf(o.componentColor) || partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
           body: {loops: [b.loop], z0: side === "Top" ? 0 : -h, z1: side === "Top" ? h : 0}, outlineFrom: b.from});
       }
     }

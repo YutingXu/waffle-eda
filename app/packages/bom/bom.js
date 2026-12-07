@@ -247,6 +247,16 @@ globalThis.WaffleBOM = (() => {
     const included = [], excluded = [], dnp = [];
     for (const e of chosen) {
       Object.assign(e, fieldOf(e.params));
+      const PC = globalThis.WafflePartChoices;
+      const choices = PC ? PC.resolve(e.item, e.def, e.params) : [];
+      e.partChoices = choices;
+      const top = PC ? PC.primary(choices) : null;
+      if (top) {
+        if (!e.mpn) e.mpn = top.mpn;
+        if (!e.manufacturer && top.manufacturer) e.manufacturer = top.manufacturer;
+        if (!e.supplier && top.supplier) e.supplier = top.supplier;
+        if (!e.supplierPn && top.supplierPn) e.supplierPn = top.supplierPn;
+      }
       const reason = classify(e);
       if (reason) excluded.push({ref: e.ref, reason, comment: e.comment, id: e.id, docId: e.docId, docName: e.docName, at: e.at});
       else included.push(e);
@@ -305,6 +315,8 @@ globalThis.WaffleBOM = (() => {
     {key: "quantity", label: "Quantity", numeric: true, group: false},
     {key: "manufacturer", label: "Manufacturer", editable: true},
     {key: "mpn", label: "Manufacturer Part Number", editable: true},
+    {key: "partChoices", label: "Part Choices", group: false},
+    {key: "alternates", label: "Alternates", group: false},
     {key: "supplier", label: "Supplier", editable: true},
     {key: "supplierPn", label: "Supplier Part Number", editable: true},
     {key: "stock", label: "Stock", numeric: true, group: false},
@@ -335,6 +347,8 @@ globalThis.WaffleBOM = (() => {
     if (key === "libref") return e.libRef;
     if (key === "designator") return e.ref;
     if (key === "manufacturer" || key === "mpn" || key === "supplierPn") return e[key] || "";
+    if (key === "partChoices") return globalThis.WafflePartChoices ? WafflePartChoices.formatSummary(e.partChoices) : "";
+    if (key === "alternates") return globalThis.WafflePartChoices ? WafflePartChoices.formatAlternates(e.partChoices) : "";
     if (key === "supplier") return e.supplier || solutionFor(e, settings)?.supplier || "";
     if (key === "dnp") return e.dnp ? "DNP" : "";
     if (key === "stock") { const s = solutionFor(e, settings); return s && Number.isFinite(s.stock) ? s.stock : ""; }
@@ -1658,7 +1672,7 @@ globalThis.WaffleBOM = (() => {
     }
     const analysisKey = () => [collected.source, collected.board?.id || "", collected.variant?.id || "",
       typeof ctx.revision === "function" ? "r" + ctx.revision() : O.contentKey(collected)].join("|");
-    const analysisOptions = () => ({collected, source: collected.source, board: collected.board?.id});
+    const analysisOptions = () => ({collected, source: collected.source, board: collected.board?.id, variant: collected.variant?.id || null});
     let hintMs = 0;
     function scheduleHints() {
       cancelHints();
@@ -1996,9 +2010,84 @@ globalThis.WaffleBOM = (() => {
       const left = el("div", null, "bom-sol-parts"); left.append(head, chips);
       const sol = el("div", null, "bom-solutions");
       const mpn = row.values.mpn, maker = row.values.manufacturer;
-      const mp = el("div", null, "bom-sol-mpn");
-      mp.append(el("span", "Manufacturer part", "bom-hint"), el("strong", mpn ? mpn + (maker ? " · " + maker : "") : "None — select the MPN cell and type one"));
-      sol.append(mp);
+      const PC = globalThis.WafflePartChoices;
+      const firstPart = row.parts[0];
+      const liveDef = firstPart?.primaryDef || firstPart?.def || null;
+      const currentChoices = PC ? (firstPart?.partChoices || PC.resolve(firstPart?.item, liveDef, firstPart?.params)) : [];
+      const saveRowChoices = (nextChoices, what) => {
+        if (!PC) return;
+        const defs = new Set(row.parts.map(p => p.primaryDef || p.def).filter(Boolean));
+        const rowPartSet = new Set(row.parts);
+        const d0 = defs.size === 1 ? [...defs][0] : null;
+        const sharedOutside = d0 ? (collected.parts || []).some(p => !rowPartSet.has(p) && (p.primaryDef || p.def) === d0) : false;
+        const useDef = !!d0 && !sharedOutside && !row.parts.some(p => Array.isArray(p.item?.partChoices) && p.item.partChoices.length);
+        const docsById = new Map((live().documents || []).map(d => [d.id, d]));
+        const byDoc = new Map();
+        const touchItem = (docId, item) => {
+          if (!item) return;
+          const doc = docsById.get(docId);
+          if (!doc) return;
+          let list = byDoc.get(doc);
+          if (!list) byDoc.set(doc, list = []);
+          if (!list.includes(item)) list.push(item);
+        };
+        const run = () => {
+          if (useDef) {
+            PC.set(d0, nextChoices, {syncPrimary: true});
+            const top = PC.primary(nextChoices);
+            if (top) {
+              for (const p of row.parts) {
+                for (const inst of p.instances || [p]) {
+                  if (inst.item?.parameters) {
+                    const fk = globalThis.Waffle?.partParameters?.FIELD_KEYS;
+                    let synced = false;
+                    for (const k of Object.keys(inst.item.parameters)) {
+                      const nk = paramKey(k);
+                      if (fk?.mpn?.test(nk)) { inst.item.parameters[k] = top.mpn; synced = true; }
+                      else if (top.manufacturer && fk?.manufacturer?.test(nk)) { inst.item.parameters[k] = top.manufacturer; synced = true; }
+                    }
+                    if (synced) touchItem(inst.docId || p.docId, inst.item);
+                  }
+                }
+              }
+            }
+          } else {
+            for (const p of row.parts) {
+              for (const inst of p.instances || [p]) {
+                if (inst.item) { PC.set(inst.item, nextChoices, {syncPrimary: true}); touchItem(inst.docId || p.docId, inst.item); }
+                if (inst.mate?.item) { PC.set(inst.mate.item, nextChoices, {syncPrimary: true}); touchItem(inst.mate.docId, inst.mate.item); }
+              }
+            }
+          }
+        };
+        const touched = () => [
+          ...(useDef ? [{library: true}] : []),
+          ...[...byDoc.entries()].map(([doc, items]) => ({doc, items}))
+        ];
+        try {
+          if (typeof ctx.edit === "function") ctx.edit(run, "Update part choices: " + what, touched);
+          else run();
+          status.textContent = "Saved part choices (" + what + ").";
+          recollect(row.parts[0]?.id);
+        } catch (err) { status.textContent = err.message || String(err); }
+      };
+      if (PC) {
+        const pcHead = el("div", null, "bom-sol-mpn");
+        pcHead.append(el("span", "Part choices (ranked)", "bom-hint"),
+          el("strong", currentChoices.length ? currentChoices.length + " choice" + (currentChoices.length === 1 ? "" : "s") + (mpn ? " · #1 " + mpn : "") : (mpn ? mpn + (maker ? " · " + maker : "") : "None")));
+        sol.append(pcHead);
+        const pcHost = el("div", null, "bom-pc-host");
+        PC.renderEditor(pcHost, {
+          choices: currentChoices,
+          relatedAlternates: liveDef?.related || [],
+          onSave: saveRowChoices
+        });
+        sol.append(pcHost);
+      } else {
+        const mp = el("div", null, "bom-sol-mpn");
+        mp.append(el("span", "Manufacturer part", "bom-hint"), el("strong", mpn ? mpn + (maker ? " · " + maker : "") : "None — select the MPN cell and type one"));
+        sol.append(mp);
+      }
       const offers = state.offers.get(lineKey(row));
       if (offers?.length) {
         const qty = row.parts.length * Math.max(1, O?.loadSettings().quantity || 1);
@@ -2010,7 +2099,17 @@ globalThis.WaffleBOM = (() => {
             el("span", [r.offer.lifecycle !== "unknown" ? r.offer.lifecycle.toUpperCase() : "", r.offer.basic === true ? "JLC basic" : r.offer.basic === false ? "JLC extended" : ""].filter(Boolean).join(" · "), "bom-hint"));
           const use = small("Use", () => edit([...planEdit(row.parts, "supplier", r.offer.supplier), ...planEdit(row.parts, "supplierPn", r.offer.sku || "")], "the supplier"));
           use.title = "Write supplier and supplier part number to these parts";
-          li.append(use); list.append(li);
+          li.append(use);
+          if (PC && r.offer.mpn) {
+            const addChoice = small("+ Choice", () => {
+              const next = currentChoices.map(({derived, ...c}) => c);
+              next.push({mpn: r.offer.mpn, manufacturer: r.offer.manufacturer || "", supplier: r.offer.supplier, supplierPn: r.offer.sku || "", rank: next.length + 1, status: next.length ? "alternate" : "preferred"});
+              saveRowChoices(next, "add " + r.offer.mpn);
+            });
+            addChoice.title = "Save this supplier offer as a ranked part choice";
+            li.append(addChoice);
+          }
+          list.append(li);
         }
         sol.append(list);
       } else if (O) {

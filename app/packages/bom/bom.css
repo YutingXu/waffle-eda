@@ -148,3 +148,20 @@
 .work-dialog.bom-dialog .bom-link {display:inline;min-height:0;height:auto;padding:0;border:0;border-radius:var(--r-sm);background:transparent;color:var(--focus);font:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--focus) 40%,transparent);text-underline-offset:2px;cursor:default}
 .work-dialog.bom-dialog .bom-link:hover {text-decoration-color:currentColor}
 .bom-notes p.bom-hint {margin:0 0 6px}
+
+/* Persistent ranked part choices (WafflePartChoices.renderEditor) */
+.pc-editor {display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.pc-list {list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.pc-row {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid var(--line)}
+.pc-main {display:flex;flex-direction:column;gap:2px;min-width:0}
+.pc-mpn-line {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.pc-mpn {font-family:var(--mono);font-size:var(--fs-11)}
+.pc-mfr, .pc-sub, .pc-empty {font-size:var(--fs-11);color:var(--muted)}
+.pc-empty {margin:2px 0}
+.pc-actions {display:flex;align-items:center;gap:4px}
+.pc-status-sel {width:96px;height:24px;font-size:var(--fs-11)}
+.pc-add-form {display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.pc-in-mpn {flex:1 1 130px;min-width:110px}
+.pc-in-mfr {flex:1 1 90px;min-width:80px}
+.pc-in-sup {flex:0 1 80px;min-width:70px}
+.pc-in-sku {flex:0 1 90px;min-width:80px}

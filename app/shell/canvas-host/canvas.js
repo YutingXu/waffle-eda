@@ -514,6 +514,8 @@ globalThis.WaffleCanvas = (() => {
   function objectBox(i,doc,defs) {
     if(i.kind==="imageMarkup")return null;
     if(doc.schRestored && SCH)i=SCH.displayItem(doc,i);
+    const varProj=i.kind==="part"&&globalThis.WaffleVariants?textProject(doc):null;
+    if(varProj?.activeVariant)i=WaffleVariants.displayItem(varProj,doc,i,defs);
     const pcb=doc.kind==="pcb";
     const objects=pcb?null:globalThis.WaffleSchObjects;
     if(objects?.KINDS.has(i.kind))return schematicObjectBox(i,objects);
@@ -531,7 +533,9 @@ globalThis.WaffleCanvas = (() => {
       return b&&expand(b,width/2);
     }
     if(i.kind==="part"){
-      const def=doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),geom=partGeom(def,doc.kind,i);
+      let def=doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc);
+      if(varProj?.activeVariant)def=WaffleVariants.displayDef(varProj,doc,i,defs,def);
+      const geom=partGeom(def,doc.kind,i);
       let b=A.bounds(boxCorners(geometryPaintBox(geom,pcb)).map(p=>A.world(p,i)));
       const labels=pcb&&i.mirror?geom?.shapes:variableFootprintText.get(geom);
       for(const s of labels||[]){
@@ -598,6 +602,8 @@ globalThis.WaffleCanvas = (() => {
   function drawItem(ctx,i,doc,defs,scale,opts,substrate) {
     if(opts.hideRegionGuides&&i.cutout)return;
     if(doc.schRestored && SCH)i=SCH.displayItem(doc,i);
+    const varProj=i.kind==="part"&&globalThis.WaffleVariants?(opts.project||textProject(doc)):null;
+    if(varProj?.activeVariant)i=WaffleVariants.displayItem(varProj,doc,i,defs);
     if(i.kind==="imageMarkup")return;
     const selected = chosen(i,opts), pcb=doc.kind === "pcb";
     const scoped=!pcb&&opts.schematicHighlightIds;
@@ -622,8 +628,10 @@ globalThis.WaffleCanvas = (() => {
       return;
     }
     if (i.kind==="part") {
-      drawPart(ctx,i,doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),doc.kind,scale,opts,substrate,false,doc);
-      if (selected) pcb ? boardSelectionBox(ctx,partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)),scale) : schBox(partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)));
+      let def=doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc);
+      if(varProj?.activeVariant)def=WaffleVariants.displayDef(varProj,doc,i,defs,def);
+      drawPart(ctx,i,def,doc.kind,scale,opts,substrate,false,doc);
+      if (selected) pcb ? boardSelectionBox(ctx,partBox(i,partGeom(def,doc.kind,i)),scale) : schBox(partBox(i,partGeom(def,doc.kind,i)));
     } else if (i.keepout===true && pcb && i.points && globalThis.WafflePCBDraw) {
       WafflePCBDraw.drawKeepout(ctx,i,{scale,ink:selected||lit?accent:PCB.ink(boardLayer(i),i,opts,false)});
       return;
@@ -910,6 +918,8 @@ globalThis.WaffleCanvas = (() => {
   let bodyHit=false;
   function hitDistance(i, p, defs, doc, tol, scale, opts) {
     if(doc.schRestored && SCH)i=SCH.displayItem(doc,i);
+    const varProj=i.kind==="part"&&globalThis.WaffleVariants?(opts?.project||textProject(doc)):null;
+    if(varProj?.activeVariant)i=WaffleVariants.displayItem(varProj,doc,i,defs);
     if(doc.kind==="schematic" && globalThis.WaffleMarkup?.kind(i))return WaffleMarkup.hit(i,doc,p,tol,opts);
     if(i.dimension && doc.kind==="pcb" && globalThis.WafflePCBDraw)return WafflePCBDraw.dimensionHit(i,p);
     if(doc.kind!=="pcb"&&globalThis.WaffleSchObjects?.KINDS.has(i.kind))return WaffleSchObjects.hit(i,p,tol);
@@ -950,7 +960,9 @@ globalThis.WaffleCanvas = (() => {
     }
     let b;
     if(i.kind==="part"){
-      const def=getDef(defs,i,doc),g=A.geometries(def,doc.kind,i);
+      let def=getDef(defs,i,doc);
+      if(varProj?.activeVariant)def=WaffleVariants.displayDef(varProj,doc,i,defs,def);
+      const g=A.geometries(def,doc.kind,i);
       const q=A.rotate([p[0]-i.x,p[1]-i.y],-(i.angle || 0));if(i.mirror)q[0]=-q[0];
       const filtered=doc.kind==="pcb"?filteredFootprint(i,g,opts):g;
       const bodyVisible=filtered && (filtered.shapes.length || filtered.pads?.length || filtered.pins?.length);

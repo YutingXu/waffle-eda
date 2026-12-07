@@ -4,13 +4,19 @@
 let S = null, X = null, MD = null;
 const lib = () => { S = S || require("./spice.js"); X = X || require("./export.js"); MD = MD || require("./models.js"); };
 const PANEL = "waffle.spice", MAX_TRACES = 8, PLOT_POINTS = 1200, MAX_ROWS = 400;
-const ANALYSES = [["op", "Operating point"], ["dc", "DC sweep"], ["ac", "AC"], ["tran", "Transient"]];
-const ENGINES = {builtin: "Built-in", ngspice: "ngspice", ltspice: "LTspice"};
+const ANALYSES = [["op", "Operating point"], ["dc", "DC sweep"], ["ac", "AC"], ["tran", "Transient"], ["noise", "Noise"]];
+const ENGINES = {builtin: "Built-in", auto: "Auto", "ngspice-wasm": "ngspice (WASM)", ngspice: "ngspice", ltspice: "LTspice"};
+const MC_MODES = {off: "Off", gaussian: "Gaussian (3σ)", uniform: "Uniform", worstcase: "Worst case"};
 // Integration methods by their stored id (trap, be) and the names the panel shows.
 const METHODS = {trap: "Trapezoidal", be: "Backward Euler"};
 const methodId = v => Object.keys(METHODS).find(k => k === v || METHODS[k] === v) || v;
-const defaults = () => ({analysis: "tran", tran: {tstep: "10u", tstop: "5m", method: "trap"},
-  ac: {sweep: "dec", points: 20, fstart: "10", fstop: "1meg"}, dc: {source: "", start: "0", stop: "5", step: "50m"},
+const engineId = v => Object.keys(ENGINES).find(k => k === v || ENGINES[k] === v || k === String(v).toLowerCase().replace(/\s+/g, "-")) || null;
+const mcModeId = v => Object.keys(MC_MODES).find(k => k === v || MC_MODES[k] === v) || "off";
+const defaults = () => ({analysis: "tran", tran: {tstep: "10u", tstop: "5m", method: "trap", fourFreq: ""},
+  ac: {sweep: "dec", points: 20, fstart: "10", fstop: "1meg"},
+  dc: {source: "", start: "0", stop: "5", step: "50m"},
+  noise: {outPos: "", outNeg: "0", source: "", sweep: "dec", points: 20, fstart: "10", fstop: "1meg"},
+  temp: "27", stepCard: "", measCards: "", mcMode: "off", mcRuns: 20, mcSeed: 1,
   probes: [], engine: "builtin", bench: null, name: "Test bench"});
 
 exports.activate = function (api, context) {
@@ -33,8 +39,14 @@ exports.activate = function (api, context) {
     const into = st[st.analysis];
     if (into) for (const k of Object.keys(into)) if (values[k] != null) into[k] = k === "points" ? Number(values[k]) : k === "method" ? methodId(String(values[k])) : String(values[k]);
     if (values.name != null) st.name = String(values.name).trim().slice(0, 120);
+    if (values.temp != null) st.temp = String(values.temp).trim();
+    if (values.stepCard != null) st.stepCard = String(values.stepCard).trim();
+    if (values.measCards != null) st.measCards = String(values.measCards).trim();
+    if (values.mcMode != null) st.mcMode = mcModeId(String(values.mcMode));
+    if (values.mcRuns != null && Number.isFinite(Number(values.mcRuns))) st.mcRuns = Math.max(1, Math.min(500, Math.round(Number(values.mcRuns))));
+    if (values.mcSeed != null && Number.isFinite(Number(values.mcSeed))) st.mcSeed = Math.round(Number(values.mcSeed));
     if (values.engine != null) {
-      const id = String(values.engine).toLowerCase().replace("-", "");
+      const id = engineId(values.engine) || String(values.engine).toLowerCase().replace("-", "");
       if (!Object.hasOwn(ENGINES, id)) throw Error("Unknown SPICE engine.");
       st.engine = id;
     }
@@ -99,30 +111,87 @@ exports.activate = function (api, context) {
       fitted = {};
       for (const p of schParts) if (p.dnp === true || p.doNotPopulate === true || p.populate === false || p.fitted === false || /^(dnp|dni|dnf)$/i.test(String(p.value || "").trim())) fitted[String(p.ref).toUpperCase()] = false;
     }
-    return {title: info.name, netlist, parts: schParts, defs, fitted, variant, overrides};
+    const simModels = {};
+    try {
+      const simInfo = await api.simulation.get();
+      for (const m of (simInfo.models || []).filter(x => x.kind === "spice")) {
+        const full = await api.simulation.model(m.key);
+        if (full?.text) {
+          simModels[m.key] = full.text;
+          if (m.sha256) simModels[m.sha256] = full.text;
+        }
+      }
+    } catch {}
+    return {title: info.name, netlist, parts: schParts, defs, fitted, variant, overrides, simModels};
   }
   function analysisSpec() {
     lib();
     const a = st.analysis, need = (v, what) => { const n = S.num(v); if (!Number.isFinite(n)) throw Error(what + " \"" + v + "\" is not a number (use SPICE suffixes: 10u, 2.2k, 1meg)."); return n; };
     if (a === "op") return {type: "op"};
-    if (a === "tran") return {type: "tran", tstep: need(st.tran.tstep, "Step"), tstop: need(st.tran.tstop, "Stop time"), method: st.tran.method};
+    if (a === "tran") {
+      const spec = {type: "tran", tstep: need(st.tran.tstep, "Step"), tstop: need(st.tran.tstop, "Stop time"), method: st.tran.method};
+      if (st.tran.fourFreq && String(st.tran.fourFreq).trim()) {
+        const f0 = need(st.tran.fourFreq, "Fourier fundamental");
+        const sigs = (st.probes.length ? st.probes : Object.values(st.design?.out.nodeMap || {}).slice(0, 1)).map(n => "v(" + (st.design?.out.nodeOf ? st.design.out.nodeOf(n) : n) + ")");
+        if (sigs.length) spec.four = {freq: f0, signals: sigs};
+      }
+      return spec;
+    }
     if (a === "ac") return {type: "ac", sweep: st.ac.sweep, points: need(st.ac.points, "Points"), fstart: need(st.ac.fstart, "Start frequency"), fstop: need(st.ac.fstop, "Stop frequency")};
+    if (a === "noise") {
+      if (!st.noise.source) throw Error("Choose an input source for noise analysis.");
+      const outPos = st.noise.outPos || st.probes[0] || Object.values(st.design?.out.nodeMap || {})[0] || "";
+      if (!outPos) throw Error("Choose an output node for noise analysis.");
+      return {type: "noise", outPos: st.design?.out.nodeOf ? st.design.out.nodeOf(outPos) : outPos, outNeg: st.noise.outNeg || "0", source: st.noise.source,
+        sweep: st.noise.sweep, points: need(st.noise.points, "Points"), fstart: need(st.noise.fstart, "Start frequency"), fstop: need(st.noise.fstop, "Stop frequency")};
+    }
     if (!st.dc.source) throw Error("Choose a source to sweep.");
     return {type: "dc", source: st.dc.source, start: need(st.dc.start, "Start"), stop: need(st.dc.stop, "Stop"), step: need(st.dc.step, "Step")};
   }
-  async function netlist(analysis) {
+  function extraDirectives() {
+    const dirs = [];
+    if (st.temp && String(st.temp).trim() && String(st.temp).trim() !== "27") dirs.push(".temp " + String(st.temp).trim());
+    if (st.stepCard && String(st.stepCard).trim()) {
+      const s = String(st.stepCard).trim();
+      dirs.push(/^\.step\b/i.test(s) ? s : ".step " + s);
+    }
+    if (st.measCards && String(st.measCards).trim()) {
+      for (const raw of String(st.measCards).split(/\r?\n|;/)) {
+        const s = raw.trim();
+        if (!s) continue;
+        dirs.push(/^\.meas/i.test(s) ? s : ".meas " + s);
+      }
+    }
+    return dirs;
+  }
+  async function netlist(analysis, extraDirs = []) {
     lib();
     const d = await design();
-    const out = X.exportNetlist({...d, analysis, probes: st.probes});
+    const dirs = [...extraDirectives(), ...(Array.isArray(extraDirs) ? extraDirs : extraDirs ? [extraDirs] : [])];
+    const out = X.exportNetlist({...d, analysis, probes: st.probes, directives: dirs});
     st.input = d;
     st.title = d.title;
     st.design = {variant: d.variant, out, sources: out.elements.map(e => e.line.split(/\s+/)[0]).filter(n => /^[VI]/i.test(n))};
     if (!st.dc.source || !st.design.sources.includes(st.dc.source)) st.dc.source = st.design.sources[0] || "";
+    if (!st.noise.source || !st.design.sources.includes(st.noise.source)) st.noise.source = st.design.sources[0] || "";
+    if (!st.noise.outPos) st.noise.outPos = st.probes[0] || Object.values(out.nodeMap).find(n => !/^NC_|^Net/i.test(n)) || "";
     return out;
   }
 
   // ---------------------------------------------------------------- simulation
-  const solve = (engine, text, an, out) => engine === "builtin" ? S.simulate(text, an, {missing: "skip"}) : require("./external.js").run(api, engine, text, an, out);
+  async function solve(engine, text, an, out, simOpts = {}) {
+    const opts = {missing: "skip", partTolerances: out?.partTolerances, ...simOpts};
+    if (engine === "builtin") return S.simulate(text, an, opts);
+    if (engine === "ngspice-wasm") return require("./ngspice-wasm.js").run(api, text, an, out, opts);
+    if (engine === "auto") {
+      const wasm = require("./ngspice-wasm.js");
+      if (await wasm.available(api)) {
+        try { return await wasm.run(api, text, an, out, opts); } catch {}
+      }
+      return S.simulate(text, an, opts);
+    }
+    return require("./external.js").run(api, engine, text, an, out);
+  }
   async function run() {
     lib();
     clearTimeout(refreshTimer);
@@ -131,9 +200,10 @@ exports.activate = function (api, context) {
     try {
       const an = analysisSpec(), out = await netlist(an);
       if (token !== generation) return {error: "The bench changed during the run."};
-      const res = await solve(engine, out.text, an, out);
+      const mc = st.mcMode !== "off" ? {distribution: st.mcMode, runs: st.mcRuns, seed: st.mcSeed} : null;
+      const res = await solve(engine, out.text, an, out, mc ? {monteCarlo: mc} : {});
       if (token !== generation) return {error: "The bench changed during the run."};
-      st.result = {res, an, engine, deck: out.text, nodeMap: out.nodeMap, nodeOf: out.nodeOf};
+      st.result = {res, an, engine: res.engine || engine, deck: out.text, nodeMap: out.nodeMap, nodeOf: out.nodeOf};
       st.view = initialView(res);
     } catch (e) {
       if (token !== generation) return {error: "The bench changed during the run."};
@@ -205,7 +275,7 @@ exports.activate = function (api, context) {
   }
 
   // ---------------------------------------------------------------- waveform viewer
-  const isLog = res => res.type === "ac";
+  const isLog = res => res.type === "ac" || res.type === "noise";
   const ax = (res, x) => (isLog(res) ? Math.log10(x) : x), unax = (res, u) => (isLog(res) ? 10 ** u : u);
   function initialView(res) {
     if (res.type === "op" || !res.x.length) return null;
@@ -241,7 +311,7 @@ exports.activate = function (api, context) {
     return {x, y};
   }
   function xUnit(res, lo, hi) {
-    if (res.type === "ac") return {k: 1, label: "Frequency (Hz)", u: "Hz"};
+    if (res.type === "ac" || res.type === "noise") return {k: 1, label: "Frequency (Hz)", u: "Hz"};
     const span = Math.max(Math.abs(lo), Math.abs(hi)), base = res.type === "tran" ? "s" : /^i/i.test(res.xName) ? "A" : "V";
     const [k, p] = [[1, ""], [1e3, "m"], [1e6, "µ"], [1e9, "n"], [1e12, "p"]].find(([k]) => span * k >= 1) || [1e12, "p"];
     return {k, label: (res.type === "tran" ? "Time" : res.xName) + " (" + p + base + ")", u: base};
@@ -272,6 +342,33 @@ exports.activate = function (api, context) {
     out.push({type: "text", muted: true, text: [ENGINES[R.engine], res.type === "op" ? null : res.x.length + " points",
       stats.steps != null ? stats.steps + " steps (" + stats.rejected + " rejected)" : null,
       stats.unknowns != null ? stats.unknowns + " unknowns" : null, stats.iterations != null ? stats.iterations + " Newton iterations" : null, stats.ms + " ms"].filter(Boolean).join(" · ")});
+    const extraTables = () => {
+      const extra = [];
+      if (res.measures?.length) {
+        extra.push({type: "heading", text: "Measurements (.meas)"}, {type: "table",
+          columns: [{key: "name", title: "Name"}, {key: "val", title: "Value", align: "right"}, {key: "status", title: ""}],
+          rows: res.measures.map(m => ({name: m.name, val: m.ok ? S.eng(m.value) : (m.error || "failed"), status: m.ok ? "ok" : "error"}))});
+      }
+      if (res.fourier?.length) {
+        for (const f of res.fourier) {
+          extra.push({type: "heading", text: "Fourier (.four) · " + f.signal + " · THD " + (Number.isFinite(f.thd) ? f.thd.toFixed(3) + "%" : "—")});
+          if (f.error) { extra.push({type: "text", text: f.error, level: "warn"}); continue; }
+          extra.push({type: "text", muted: true, text: "Fundamental " + S.eng(f.freq, "Hz") + " · DC " + S.eng(f.dc, "V")});
+          extra.push({type: "table", columns: [{key: "n", title: "Harmonic"}, {key: "f", title: "Freq", align: "right"}, {key: "mag", title: "Mag", align: "right"}, {key: "ph", title: "Phase", align: "right"}, {key: "norm", title: "Norm", align: "right"}],
+            rows: f.harmonics.map(h => ({n: String(h.n), f: S.eng(h.freq, "Hz"), mag: S.eng(h.mag), ph: h.phase.toFixed(1) + "°", norm: (h.normMag * 100).toFixed(2) + "%"}))});
+        }
+      }
+      if (res.monteCarlo) {
+        const mc = res.monteCarlo;
+        extra.push({type: "heading", text: "Monte Carlo · " + mc.runs + " runs (" + mc.distribution + ", seed " + mc.seed + ")"});
+        const mEntries = Object.entries(mc.measures || {});
+        if (mEntries.length) {
+          extra.push({type: "table", columns: [{key: "name", title: "Measure"}, {key: "min", title: "Min", align: "right"}, {key: "mean", title: "Mean", align: "right"}, {key: "std", title: "σ", align: "right"}, {key: "max", title: "Max", align: "right"}],
+            rows: mEntries.map(([k, s]) => ({name: k, min: S.eng(s.min), mean: S.eng(s.mean), std: S.eng(s.std), max: S.eng(s.max)}))});
+        }
+      }
+      return extra;
+    };
     if (res.type === "op") {
       const cur = Object.entries(res.currents).filter(([n]) => /^[VEH]/i.test(n) && !n.includes(".")).slice(0, MAX_ROWS);
       if (cur.length) out.push({type: "heading", text: "Source currents"}, {type: "table", columns: [{key: "n", title: "Source"}, {key: "i", title: "Current (into +)", align: "right"}, {key: "p", title: "Power", align: "right"}],
@@ -280,10 +377,24 @@ exports.activate = function (api, context) {
       if (devs.length) out.push({type: "heading", text: "Semiconductors"}, {type: "table", columns: [{key: "n", title: "Part"}, {key: "m", title: "Model"}, {key: "a", title: "Operating point"}],
         rows: devs.map(([n, d]) => ({n, m: d.model, a: d.type === "D" ? "Id " + S.eng(d.id, "A") + ", Vd " + S.eng(d.vd, "V") : d.type === "Q" ? "Ic " + S.eng(d.ic, "A") + ", Ib " + S.eng(d.ib, "A") + ", Vbe " + S.eng(d.vbe, "V") + ", Vce " + S.eng(d.vce, "V")
           : "Id " + S.eng(d.id, "A") + ", Vgs " + S.eng(d.vgs, "V") + ", Vds " + S.eng(d.vds, "V") + ", " + d.region}))});
+      out.push(...extraTables());
+      return out;
+    }
+    if (res.type === "noise") {
+      const v = st.view;
+      out.push({type: "text", text: "Integrated output noise (" + res.out + "): " + S.eng(res.onoise_total, "Vrms") + " · Input-referred (" + res.source + "): " + S.eng(res.inoise_total, res.inputUnit + "rms")});
+      const nList = [{name: "Output noise", y: res.onoise_spectrum}, {name: "Input-referred", y: res.inoise_spectrum}];
+      out.push(plot(res, "Noise spectral density", "V/√Hz", nList, v), cursorTable(res, nList, v, x => S.eng(x, "V/√Hz")));
+      if (res.contributors?.length) {
+        out.push({type: "heading", text: "Top noise contributors"}, {type: "table",
+          columns: [{key: "name", title: "Device"}, {key: "rms", title: "Integrated RMS", align: "right"}, {key: "share", title: "Share", align: "right"}],
+          rows: res.contributors.slice(0, 20).map(c => ({name: c.name, rms: S.eng(c.rms, "Vrms"), share: (c.share * 100).toFixed(1) + "%"}))});
+      }
+      out.push(...extraTables());
       return out;
     }
     const list = traces(res), v = st.view;
-    if (!list.length) { out.push({type: "text", text: "No probed net is in the simulated circuit. Probe nets that connect to simulated parts.", level: "warn"}); return out; }
+    if (!list.length) { out.push({type: "text", text: "No probed net is in the simulated circuit. Probe nets that connect to simulated parts.", level: "warn"}); out.push(...extraTables()); return out; }
     if (res.type === "ac") {
       const mags = list.map(t => ({name: t.name, y: S.db(t.s)})), phs = list.map(t => ({name: t.name, y: S.phase(t.s)}));
       out.push(plot(res, "Magnitude", "dB", mags, v), plot(res, "Phase", "degrees", phs, v));
@@ -295,6 +406,7 @@ exports.activate = function (api, context) {
       const ys = list.map(t => ({name: t.name, y: t.s.re}));
       out.push(plot(res, res.type === "tran" ? "Transient" : "DC sweep", "V", ys, v), cursorTable(res, ys, v, x => S.eng(x, "V")));
     }
+    out.push(...extraTables());
     const xu = xUnit(res, v.lo, v.hi), f = x => String(Number((x * xu.k).toPrecision(6)));
     out.push({type: "buttons", items: [
       {label: "Zoom in", command: "spice.view", args: ["in"]}, {label: "Zoom out", command: "spice.view", args: ["out"]},
@@ -312,17 +424,33 @@ exports.activate = function (api, context) {
   // ---------------------------------------------------------------- panel
   function form() {
     const t = st.analysis;
-    if (t === "op") return {type: "form", fields: [], submit: {label: "Run operating point", command: "spice.run"}};
+    const common = [
+      {key: "temp", label: "Temp (°C)", type: "string", value: st.temp},
+      {key: "stepCard", label: ".step sweep", type: "string", value: st.stepCard, placeholder: "param R 1k 10k 1k"},
+      {key: "measCards", label: ".meas cards", type: "string", value: st.measCards, placeholder: "max v(out)"},
+      {key: "mcMode", label: "Monte Carlo", type: "enum", options: Object.values(MC_MODES), value: MC_MODES[st.mcMode] || MC_MODES.off},
+      ...(st.mcMode !== "off" ? [{key: "mcRuns", label: "MC runs", type: "number", value: st.mcRuns}, {key: "mcSeed", label: "MC seed", type: "number", value: st.mcSeed}] : [])
+    ];
+    if (t === "op") return {type: "form", fields: [...common], submit: {label: "Run operating point", command: "spice.run"}};
     if (t === "tran") return {type: "form", fields: [
       {key: "tstop", label: "Stop time", type: "string", value: st.tran.tstop}, {key: "tstep", label: "Max step", type: "string", value: st.tran.tstep},
-      {key: "method", label: "Integration", type: "enum", options: Object.values(METHODS), value: METHODS[st.tran.method] || METHODS.trap}], submit: {label: "Run transient", command: "spice.run"}};
+      {key: "method", label: "Integration", type: "enum", options: Object.values(METHODS), value: METHODS[st.tran.method] || METHODS.trap},
+      {key: "fourFreq", label: ".four freq (Hz)", type: "string", value: st.tran.fourFreq || "", placeholder: "optional, e.g. 1k"}, ...common], submit: {label: "Run transient", command: "spice.run"}};
     if (t === "ac") return {type: "form", fields: [
       {key: "sweep", label: "Sweep", type: "enum", options: ["dec", "oct", "lin"], value: st.ac.sweep}, {key: "points", label: "Points (per decade)", type: "number", value: st.ac.points},
-      {key: "fstart", label: "Start (Hz)", type: "string", value: st.ac.fstart}, {key: "fstop", label: "Stop (Hz)", type: "string", value: st.ac.fstop}], submit: {label: "Run AC", command: "spice.run"}};
+      {key: "fstart", label: "Start (Hz)", type: "string", value: st.ac.fstart}, {key: "fstop", label: "Stop (Hz)", type: "string", value: st.ac.fstop}, ...common], submit: {label: "Run AC", command: "spice.run"}};
+    if (t === "noise") {
+      const srcs = st.design?.sources || [];
+      return {type: "form", fields: [
+        {key: "outPos", label: "Output node", type: "string", value: st.noise.outPos},
+        {key: "source", label: "Input source", type: "enum", options: srcs.length ? srcs : [""], value: st.noise.source},
+        {key: "sweep", label: "Sweep", type: "enum", options: ["dec", "oct", "lin"], value: st.noise.sweep}, {key: "points", label: "Points", type: "number", value: st.noise.points},
+        {key: "fstart", label: "Start (Hz)", type: "string", value: st.noise.fstart}, {key: "fstop", label: "Stop (Hz)", type: "string", value: st.noise.fstop}, ...common], submit: {label: "Run noise", command: "spice.run"}};
+    }
     const srcs = st.design?.sources || [];
     return {type: "form", fields: [
       {key: "source", label: "Source", type: "enum", options: srcs.length ? srcs : [""], value: st.dc.source},
-      {key: "start", label: "Start", type: "string", value: st.dc.start}, {key: "stop", label: "Stop", type: "string", value: st.dc.stop}, {key: "step", label: "Step", type: "string", value: st.dc.step}],
+      {key: "start", label: "Start", type: "string", value: st.dc.start}, {key: "stop", label: "Stop", type: "string", value: st.dc.stop}, {key: "step", label: "Step", type: "string", value: st.dc.step}, ...common],
       submit: {label: "Run DC sweep", command: "spice.run"}};
   }
   async function render() {
@@ -476,17 +604,38 @@ exports.activate = function (api, context) {
     if (args.bench && !bench) throw Error("Unknown SPICE bench.");
     const spec = args.analysis || bench?.analyses?.[0] || "op";
     const a = typeof spec === "object" ? {...spec, type: spec.type || spec.kind} : {type: spec};
-    for (const k of ["tstep", "tstop", "tstart", "tmax", "method", "uic", "fstart", "fstop", "sweep", "points", "source", "start", "stop", "step"]) if (args[k] != null) a[k] = args[k];
+    for (const k of ["tstep", "tstop", "tstart", "tmax", "method", "uic", "fstart", "fstop", "sweep", "points", "source", "outPos", "outNeg", "start", "stop", "step", "four"]) if (args[k] != null) a[k] = args[k];
     for (const k of ["tstep", "tstop", "tstart", "tmax", "fstart", "fstop", "start", "stop", "step", "points"]) if (typeof a[k] === "string") a[k] = S.num(a[k]);
+    const extraDirs = Array.isArray(args.directives) ? args.directives.map(s => String(s || "").trim()).filter(Boolean)
+      : typeof args.directives === "string" ? args.directives.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
     let text = args.netlist, nodeOf = n => n, out = null;
-    if (!text) { out = await netlist(a); text = out.text; nodeOf = out.nodeOf; }
+    if (!text) {
+      out = await netlist(a, extraDirs);
+      text = out.text;
+      nodeOf = out.nodeOf;
+    } else if (extraDirs.length) {
+      const block = extraDirs.join("\n");
+      text = /^\s*\.end\b/im.test(text) ? text.replace(/^\s*\.end\b/im, block + "\n.end") : text + "\n" + block;
+    }
     const engine = args.engine || (Object.hasOwn(ENGINES, bench?.engine) ? bench.engine : "builtin");
-    const res = await solve(engine, text, a, out || {});
+    const simOpts = {};
+    if (args.temp != null) simOpts.temp = typeof args.temp === "string" ? S.num(args.temp) : args.temp;
+    if (args.monteCarlo) simOpts.monteCarlo = args.monteCarlo;
+    if (args.four) simOpts.four = args.four;
+    const res = await solve(engine, text, a, out || {}, simOpts);
     return summary({res, an: a, nodeOf, nodeMap: out?.nodeMap || {}}, args.probes || bench?.probes, text);
   });
   function summary(R, probes, text) {
-    const res = R.res, base = {analysis: res.analysis, warnings: res.warnings, stats: res.stats, ...(text ? {netlist: text} : {})};
+    const res = R.res, base = {
+      analysis: res.analysis, warnings: res.warnings, stats: res.stats, temp: res.temp,
+      ...(res.measures ? {measures: res.measures} : {}),
+      ...(res.fourier ? {fourier: res.fourier} : {}),
+      ...(res.monteCarlo ? {monteCarlo: {runs: res.monteCarlo.runs, seed: res.monteCarlo.seed, distribution: res.monteCarlo.distribution, measures: res.monteCarlo.measures}} : {}),
+      ...(res.steps ? {steps: res.steps.map(s => ({label: s.label, params: s.params, temp: s.temp, measures: s.measures}))} : {}),
+      ...(text ? {netlist: text} : {})
+    };
     if (res.type === "op") return {...base, nodes: Object.fromEntries(Object.entries(res.nodes).map(([n, v]) => [R.nodeMap[n] || n, v])), currents: res.currents, devices: res.devices};
+    if (res.type === "noise") return {...base, x: res.x, onoise_spectrum: res.onoise_spectrum, inoise_spectrum: res.inoise_spectrum, onoise_total: res.onoise_total, inoise_total: res.inoise_total, contributors: res.contributors};
     const names = probes || (st.probes.length ? st.probes : null);
     const sigs = {};
     for (const s of res.signals) {
@@ -661,6 +810,14 @@ exports.activate = function (api, context) {
     await refresh(); return reply;
   }));
   api.commands.register("spice.wizardClose", guard(async () => { st.wizard = null; await render(); }));
+  api.commands.register("spice.parseVendor", async (text, options = {}) => {
+    const V = require("./vendor.js");
+    return V.importText(String(text ?? ""), typeof options === "string" ? {file: options} : (options || {}));
+  });
+  api.commands.register("spice.suggestPins", async (pins, ports, commentHints = {}) => {
+    const V = require("./vendor.js");
+    return V.suggestPinMap(pins || [], ports || [], commentHints || {});
+  });
   context.subscriptions.push(api.events.on("panelShown", e => { if (e.id === PANEL) return refresh(); }));
   context.subscriptions.push(api.events.on("activeDocumentChanged", e => { if (painted.size === 32) return drawProbes(e.document); }));
   context.subscriptions.push(api.events.on("documentChanged", () => {

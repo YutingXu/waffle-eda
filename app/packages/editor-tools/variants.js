@@ -249,6 +249,88 @@ globalThis.WaffleVariants = (() => {
     const r = resolve(project, variant);
     return item => r[keyOf(item)]?.fitted !== false;
   }
+  function activeOrApplied(project, variant) {
+    if (!project) return null;
+    if (project.variantApplied !== undefined) {
+      return project.variantApplied ? find(project, project.variantApplied.id) : null;
+    }
+    return current(project, variant);
+  }
+  function lookupDef(project, defs, id) {
+    if (!id) return null;
+    if (defs?.get) return defs.get(id) || null;
+    return (project?.library || []).find(d => d.id === id) || null;
+  }
+  // Stable key for canvas / 2D cache invalidation when active variant or its overrides change.
+  function signature(project, variant) {
+    if (!project || project.variantApplied !== undefined) return "";
+    const v = current(project, variant);
+    if (!v) return "";
+    return v.id + ":" + JSON.stringify(v.parts || {});
+  }
+  // Non-mutating live preview projection for a placed part under the active (or requested) variant:
+  // reflects alternate value, parameters, and (on schematic, never PCB) alternate symbol def.
+  function displayItem(project, doc, item, defsOrVariant, maybeVariant) {
+    if (!item || item.kind !== "part" || !project || project.variantApplied !== undefined) return item;
+    const defs = defsOrVariant && typeof defsOrVariant.get === "function" ? defsOrVariant : null;
+    const variant = defs ? maybeVariant : defsOrVariant;
+    const v = current(project, variant);
+    if (!v) return item;
+    const e = entryOf(v, keyOf(item));
+    if (!e) return item;
+    const fitted = fittedBy(e, true);
+    const alt = fitted ? e.alternate : null;
+    if (!alt && !e.params) return item;
+    const ad = alt?.def ? lookupDef(project, defs, alt.def) : null;
+    const switched = !!(ad && ad.id !== item.def);
+    const baseDef = lookupDef(project, defs, item.def);
+    const nextParams = paramsOf((switched ? ad : baseDef)?.parameters,
+      switched ? null : item.parameters, alt?.params, e.params);
+    let nextValue = item.value;
+    if (switched && alt.value == null) nextValue = String(ad.value ?? ad.name ?? item.value ?? "");
+    if (alt?.value != null) nextValue = alt.value;
+    const view = Object.create(item);
+    view.value = nextValue;
+    view.parameters = nextParams;
+    if (switched && doc?.kind !== "pcb" && ad.symbol) view.def = ad.id;
+    return view;
+  }
+  // Non-mutating alternate symbol definition for schematic canvas preview (PCB always keeps base copper/pads).
+  function displayDef(project, doc, item, defs, fallbackDef, variant) {
+    if (!item || item.kind !== "part" || doc?.kind === "pcb" || !project || project.variantApplied !== undefined) return fallbackDef;
+    const v = current(project, variant);
+    if (!v) return fallbackDef;
+    const e = entryOf(v, keyOf(item));
+    if (!e || e.fitted === false || !e.alternate?.def) return fallbackDef;
+    const ad = lookupDef(project, defs, e.alternate.def);
+    return ad && ad.symbol ? ad : fallbackDef;
+  }
+  // Alternate library definition for 3D / STEP model & height swap (works on both live and applied projects).
+  function modelDef(project, item, defs, variant) {
+    if (!item || item.kind !== "part" || !project) return null;
+    const v = activeOrApplied(project, variant);
+    if (!v) return null;
+    const e = entryOf(v, keyOf(item));
+    if (!e || e.fitted === false || !e.alternate?.def) return null;
+    const ad = lookupDef(project, defs, e.alternate.def);
+    return ad && ad.id !== item.def ? ad : null;
+  }
+  // Stable key for 3D mesh cache invalidation when active variant swaps alternate 3D models or heights.
+  function modelSignature(project, doc, variant) {
+    const v = activeOrApplied(project, variant);
+    if (!v) return "";
+    const parts = [];
+    for (const i of doc?.items || []) {
+      if (i.kind !== "part") continue;
+      const k = keyOf(i), e = entryOf(v, k);
+      if (!e || e.fitted === false) continue;
+      if (e.alternate?.def || e.alternate?.value != null || e.alternate?.params || e.params) {
+        parts.push(k + "=" + (e.alternate?.def || "") + "|" + (e.alternate?.value ?? "") + "|" +
+          JSON.stringify(e.alternate?.params || null) + "|" + JSON.stringify(e.params || null));
+      }
+    }
+    return v.id + ":" + parts.join(";");
+  }
   // Rows that differ between two variants (null for the base design).
   function compare(project, a, b) {
     const ra = resolve(project, a ?? null), rb = resolve(project, b ?? null), out = [];
@@ -1081,6 +1163,7 @@ globalThis.WaffleVariants = (() => {
   }
   globalThis.WaffleNavCommon?.ready?.(install);
 
-  return Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer, compare, rows, keyOf, baseDnp,
+  return Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer,
+    signature, displayItem, displayDef, modelDef, modelSignature, compare, rows, keyOf, baseDnp,
     create, duplicate, rename, remove, setActive, setParts, parseParams, formatParams, notFittedBoxes, paint, open, LIMIT});
 })();

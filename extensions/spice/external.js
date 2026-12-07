@@ -10,8 +10,13 @@ const param = word => numeric(word) || /^\{[A-Za-z_]\w*\}$/.test(word);
 function checkCard(line) {
   const words = line.replace(/[(),]/g, " ").replace(/\s*=\s*/g, "=").trim().split(/\s+/);
   const [name, ...args] = words, card = name.toLowerCase();
-  if (card === ".model") return IDENT.test(args[0]) && /^(d|npn|pnp|nmos|pmos|njf|pjf|sw|csw)$/i.test(args[1]) && args.slice(2).every(assignment);
-  if (card === ".param") return args.length && args.every(assignment);
+  if (card === ".model") return IDENT.test(args[0]) && /^(d|npn|pnp|nmos|pmos|njf|pjf|sw|csw|vswitch|iswitch)$/i.test(args[1]) && args.slice(2).every(assignment);
+  if (card === ".param") return args.length && args.every(w => /^[A-Za-z_]\w*=.+$/.test(w));
+  if (card === ".temp") return args.length && args.every(numeric);
+  if (card === ".step") return args.length >= 3 && !/[$\\;]/.test(line);
+  if (card === ".four") return args.length >= 2 && numeric(args[0]) && !/[$\\;]/.test(line);
+  if (card === ".meas" || card === ".measure") return args.length >= 2 && !/[$\\;]/.test(line);
+  if (card === ".func") return args.length >= 2 && !/[$\\;]/.test(line);
   if (card === ".subckt") return args.length >= 2 && args.every(w => IDENT.test(w) || assignment(w) || /^params:$/i.test(w));
   if (card === ".ends") return args.length <= 1 && args.every(w => IDENT.test(w));
   if (card === ".ic") return /^\.ic(?:\s+v\([\w.+#-]+\)\s*=\s*[\w.+-]+)+$/i.test(line);
@@ -39,8 +44,9 @@ function deckFor(text, analysis, engine) {
   const analysisLine = X.analysisCard(analysis.type === "tran" ? {...analysis, tmax: analysis.tmax || analysis.tstep} : analysis);
   const words = analysisLine.split(/\s+/);
   if (analysis.type === "dc" && (!IDENT.test(analysis.source) || !/^[vi]/i.test(analysis.source)) ||
-      analysis.type === "ac" && !["lin", "oct", "dec"].includes(analysis.sweep || "dec") ||
-      /[\r\n]/.test(analysisLine) || !words.slice(({op: 1, ac: 2, dc: 2, tran: 1})[analysis.type]).every(w => numeric(w) || w === "uic"))
+      (analysis.type === "ac" || analysis.type === "noise") && !["lin", "oct", "dec"].includes(analysis.sweep || "dec") ||
+      analysis.type === "noise" && (!IDENT.test(analysis.source) || !/^[vi]/i.test(analysis.source)) ||
+      /[\r\n]/.test(analysisLine) || !words.slice(({op: 1, ac: 2, dc: 2, tran: 1, noise: 4})[analysis.type]).every(w => numeric(w) || w === "uic"))
     throw Error("Invalid external analysis settings.");
   const cards = [];
   for (const raw of String(text).replace(/\r\n?/g, "\n").split("\n").slice(1)) {
@@ -53,7 +59,7 @@ function deckFor(text, analysis, engine) {
   const deck = ["* Waffle SPICE test bench"];
   for (const line of cards) {
     const name = line.split(/\s+/)[0];
-    if (/^\.(op|dc|tran|ac|probe|save|end)$/i.test(name)) continue;
+    if (/^\.(op|dc|tran|ac|noise|probe|save|end)$/i.test(name)) continue;
     if (!checkCard(line)) throw Error("External benches require self-contained device and model cards. Unsupported card: " + name.slice(0, 80) + ".");
     deck.push(line);
   }

@@ -306,7 +306,7 @@ globalThis.WaffleLazy = (() => {
     WaffleDesignReview: {scripts: ["packages/review/design-review.js"], css: ["packages/fab-outputs/fab-outputs.css", "packages/review/design-review.css"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput", "WaffleConnectivity"]},
     WaffleZip: {scripts: ["shared/encoding-crypto/zip.js"]},
     WaffleFormat2Models: {scripts: ["shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "kernel/format2/format-2-models.js"], deps: ["WaffleBase64", "WaffleZip", "WaffleSourceFile"]},
-    WaffleBOM: {scripts: ["packages/bom/bom.js", "packages/bom/bom-optimiser.js"], css: ["shell/ui/spreadsheet.css", "packages/bom/bom.css", "packages/bom/bom-optimiser.css"], deps: ["WaffleZip", "WaffleVariants", "WaffleMultichannel"]},
+    WaffleBOM: {scripts: ["packages/bom/part-choices.js", "packages/bom/bom.js", "packages/bom/bom-optimiser.js"], css: ["shell/ui/spreadsheet.css", "packages/bom/bom.css", "packages/bom/bom-optimiser.css"], deps: ["WaffleZip", "WaffleVariants", "WaffleMultichannel"]},
     WaffleSTEP: {scripts: ["shared/parsers/sexpr.js", "packages/mcad-dxf/step-export.js"], css: ["packages/fab-outputs/fab-outputs.css"], deps: ["WaffleBase64", "WaffleRigidFlex", "WaffleVariants", "WaffleBoardShapeAuthoring", "WaffleGeometryMaterial", "WaffleSTEPImport"]},
     // STEP component models for the 3D view (step-import.js: bounded reader and tessellator, run in a
     // worker) and 3D component clearance (collision-3d.js: the componentClearance rule, 3D view collisions).
@@ -552,7 +552,8 @@ globalThis.WaffleLazy = (() => {
   register("WaffleSplitTabs", {scripts: ["shell/navigation/split-tabs.js"], deps: ["WaffleSpatialMotion"]}, ["focus-pane-next", "focus-pane-prev", "focus-pane-other"]);
   // Schematic | Board split with Follow (split-follow.js), loaded with a split.
   register("WaffleSplitFollow", {scripts: ["shell/navigation/split-follow.js"], css: ["shell/navigation/split-follow.css"], deps: ["WaffleCamera", "WaffleCrossProbe"]}, ["split-counterpart", "split-follow"]);
-  register("WaffleSimMenu", {scripts: ["packages/spice/sim-menu.js"], css: ["packages/schematic-authoring/altium-tools.css"], deps: ["WaffleExtensions"]}, ["simulate", "simulate-op", "simulate-dc", "simulate-ac", "simulate-tran"]);
+  register("WaffleSimMenu", {scripts: ["packages/spice/sim-menu.js"], css: ["packages/schematic-authoring/altium-tools.css"], deps: ["WaffleExtensions"]}, ["simulate", "simulate-op", "simulate-dc", "simulate-ac", "simulate-tran", "simulate-noise"]);
+  register("WaffleSpiceImportUI", {scripts: ["packages/spice/spice-import-ui.js"], css: ["packages/spice/spice-import-ui.css"], deps: ["WaffleLibraryStore", "WaffleExtensions", "WaffleUIKit"]}, ["import-spice-model"]);
   // Netlists (netlist.js), multi-routing and bus routing (multi-route.js, bus-route.js; Route menu).
   register("WaffleRuleLint", {scripts: ["packages/drc/rule-lint.js"], deps: ["WaffleRules"]});
   register("WaffleNetlistText", {scripts: ["packages/eco-netlist/netlist-text.js"], deps: ["WaffleNetlist", "WaffleSignals", "WaffleERC"]});

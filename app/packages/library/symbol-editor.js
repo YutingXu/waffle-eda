@@ -1093,6 +1093,16 @@ globalThis.WaffleSymbolEditor = (() => {
             const ports = activeSub?.ports || [];
             if (ports.length) m.pinMap = S.autoMapSpicePins(pins, ports);
           }), "lib-mini"),
+          ui.button("Visual mapper…", async () => {
+            const L = globalThis.WaffleLazy;
+            if (!globalThis.WaffleSpiceImportUI && L) await L.need("WaffleSpiceImportUI");
+            const cur = build();
+            globalThis.WaffleSpiceImportUI?.open({
+              project: {library: [cur]}, def: cur,
+              edit: fn => fn(),
+              onSaved: updated => change(() => { simModels.spice = S ? S.readSpiceModel(updated) : clone(updated.spiceModel); })
+            });
+          }, "lib-mini"),
           ui.button("Remove SPICE", () => change(() => { simModels.spice = null; }), "lib-mini")
         );
         spSec.append(spActs);

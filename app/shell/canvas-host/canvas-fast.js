@@ -206,6 +206,8 @@ globalThis.WaffleCanvasFast = (() => {
       globalThis.WafflePourAnim?.version, detail ?? lod?.version, d?.scripts?.length, d?.fonts?.status];
     for (const n of Object.keys(opts).sort()) { if (TOP.has(n) || SEL.has(n)) continue; k.push(n); flatInto(k, opts[n]); }
     k.push("routeHidden"); flatInto(k, opts.routePreview?.hidden || null);
+    const varProj = opts.project || globalThis.WaffleNavHost?.project?.();
+    if (varProj?.activeVariant && globalThis.WaffleVariants?.signature) k.push("variantSig", WaffleVariants.signature(varProj));
     return k;
   }
   function sameKey(a, b, skip) {

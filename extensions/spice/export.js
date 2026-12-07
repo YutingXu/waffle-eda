@@ -22,8 +22,9 @@
 // with their rung and, where Waffle can tell the category, a suggested generic template.
 (function () {
   const S = typeof require === "function" ? require("./spice.js") : globalThis.WaffleSpice;
-  let M = null;
+  let M = null, V = null;
   const models = () => (M = M || (typeof require === "function" ? require("./models.js") : globalThis.WaffleSpiceModels));
+  const vendor = () => (V = V || (typeof require === "function" ? require("./vendor.js") : globalThis.WaffleSpiceVendor));
   const key = k => String(k).toUpperCase().replace(/[^A-Z0-9]/g, "");
   const ALIASES = {model: ["SPICE", "SPICEMODEL", "SIMMODEL", "SIMVALUE"], prefix: ["SPICEPREFIX", "SIMPREFIX", "SIMDEVICE"], pins: ["SPICEPINS", "SIMPINS", "SPICEPINMAP"],
     lib: ["SPICELIB", "SPICEMODELTEXT", "SIMLIB"], exclude: ["SPICEEXCLUDE", "EXCLUDEFROMSIMULATION", "SIMEXCLUDE"], enable: ["SIMENABLE", "SPICEENABLE"],
@@ -129,12 +130,22 @@
     const subckt = String(raw.subckt || "").trim();
     const kind = typeof raw.kind === "string" ? raw.kind.trim().toLowerCase() : "";
     const file = String(raw.file || "").trim();
-    if (!name && !subckt && !modelText.trim() && !file) return null;
-    return {name, kind, subckt, modelText, file, pinMap};
+    const modelRef = String(raw.modelRef || raw.sha256 || "").trim();
+    const pinTies = raw.pinTies && typeof raw.pinTies === "object" ? {...raw.pinTies} : {};
+    const units = raw.units === "whole-part" ? "whole-part" : "per-unit";
+    if (!name && !subckt && !modelText.trim() && !file && !modelRef) return null;
+    return {name, kind, subckt, modelText, file, pinMap, pinTies, modelRef, units};
   }
   function parseLibBlocks(text, libText, userModels, userModelTypes, userSubckts) {
     if (!text || !text.trim()) return;
-    const block = text.replace(/\r\n?/g, "\n");
+    let block = text.replace(/\r\n?/g, "\n");
+    try {
+      const Vn = vendor();
+      if (Vn?.importText) {
+        const rep = Vn.importText(block);
+        if (rep.ok && rep.text) block = rep.text;
+      }
+    } catch {}
     if (!libText.includes(block)) libText.push(block);
     const logical = [];
     for (const line of block.split("\n")) {
@@ -176,6 +187,7 @@
     };
     const userModels = new Set(), userModelTypes = new Map(), userSubckts = new Map();
     const comps = mergeUnits(input.netlist?.components || []);
+    const simModelTexts = input.simModels && typeof input.simModels === "object" ? input.simModels : {};
     // Collect Spice.Lib and library def.spiceModel text first so parts can name models they define.
     const info = comps.map(c => {
       const part = partsById.get(c.id) || partsByRef.get(String(c.ref).toUpperCase()) || {}, def = defs.get(part.def) || {};
@@ -183,7 +195,8 @@
       const params = {...(def.parameters || {}), ...own};
       const get = lookup(params), lib = get("lib"), defSp = defSpiceModel(def);
       if (lib) parseLibBlocks(lib.replace(/\|/g, "\n"), libText, userModels, userModelTypes, userSubckts);
-      if (defSp?.modelText) parseLibBlocks(defSp.modelText, libText, userModels, userModelTypes, userSubckts);
+      const refText = defSp && !defSp.modelText && defSp.modelRef ? simModelTexts[defSp.modelRef] || simModelTexts[defSp.modelRef.replace(/^sha256:/, "")] || "" : "";
+      if (defSp?.modelText || refText) parseLibBlocks(defSp.modelText || refText, libText, userModels, userModelTypes, userSubckts);
       return {c, part, def, defSp, get, params, own: lookup(own), base: lookup(def.parameters || {})};
     });
     const knownModel = m => userModels.has(String(m).toUpperCase()) || Object.prototype.hasOwnProperty.call(MODELS, String(m).toUpperCase());
@@ -235,18 +248,32 @@
         if (isSubckt) {
           const ports = userSubckts.get(subUp) || SUBCKTS[subUp]?.ports;
           if (!ports || !ports.length) { skip("library SPICE model has no .subckt " + (subCand || "(empty)")); return; }
+          const tieEntries = Object.entries(sp.pinTies || {});
+          const tieFor = key => tieEntries.find(([k]) => String(k).toUpperCase() === String(key).toUpperCase());
+          const tiedNodeOf = target => {
+            const t = String(target || "").trim();
+            if (!t) return null;
+            if (/^(0|gnd)$/i.test(t)) return {tiedNet: "0"};
+            const tp = byWord(t.toUpperCase());
+            if (tp) return {tiedNet: node(tp.net)};
+            return null;
+          };
           let nodes = null;
-          if (mapEntries.length) {
+          if (mapEntries.length || tieEntries.length) {
             const portNorms = new Set(ports.map(normal));
             const fromMap = ports.map((port, idx) => {
               const exact = pinForNode([port]);
               if (exact) return exact;
               const pos = String(idx + 1);
-              return !portNorms.has(pos) ? pinForNode([pos]) : null;
+              const byPos = !portNorms.has(pos) ? pinForNode([pos]) : null;
+              if (byPos) return byPos;
+              const tie = tieFor(port) || tieFor(pos);
+              return tie ? tiedNodeOf(tie[1]) : null;
             });
             if (fromMap.every(Boolean)) {
               const seen = new Set();
               for (const p of fromMap) {
+                if (p.tiedNet != null) continue;
                 const k = String(p.number);
                 if (seen.has(k)) { skip("library SPICE pinMap repeats pin " + p.number + "."); return; }
                 seen.add(k);
@@ -268,7 +295,17 @@
           const name = (ref.toUpperCase().startsWith("X") ? "" : "X") + safeName(ref);
           const rung = userSubckts.has(subUp) ? "Vendor" : "Generic";
           const label = userSubckts.has(subUp) ? "subcircuit " + subCand + " (library model)" : subCand + " (library builtin)";
-          elements.push({ref, line: name + " " + nodes.map(p => node(p.net)).join(" ") + " " + subCand, rung});
+          const netOfPin = p => {
+            if (!p) return "0";
+            if (p.tiedNet != null) return p.tiedNet;
+            const tie = tieFor(p.number);
+            if (tie && /^NC_/.test(String(p.net))) {
+              const resolved = tiedNodeOf(tie[1]);
+              if (resolved) return resolved.tiedNet;
+            }
+            return node(p.net);
+          };
+          elements.push({ref, line: name + " " + nodes.map(netOfPin).join(" ") + " " + subCand, rung});
           finish(rung, {model: label, pins: nodes.length + "/" + pins.length, source: "library"});
           return;
         }
@@ -361,8 +398,24 @@
         let order = null;
         const pinSpec = get("pins");
         if (pinSpec) {
-          order = pinSpec.trim().split(/[\s,]+/).map(w => byWord(w.toUpperCase()));
-          if (order.some(p => !p)) { warnings.push(ref + ": Spice.Pins \"" + pinSpec + "\" names a pin the part does not have."); order = null; }
+          const kicadPairs = vendor()?.parseKicadSimPins?.(pinSpec);
+          if (kicadPairs) {
+            // KiCad 7+ Sim.Pins pair format: "1=+ 2=- 3=out" or "1:in 2:out" (numeric model node -> symbol pin or role -> pin).
+            const entries = Object.entries(kicadPairs);
+            const allNumKeys = entries.every(([k]) => /^\d+$/.test(k));
+            const sorted = allNumKeys ? entries.sort((a, b) => Number(a[0]) - Number(b[0])) : entries;
+            order = sorted.map(([, v]) => byWord(String(v).toUpperCase()));
+            if (order.some(p => !p)) {
+              // Also accept symbolPin=modelPort order (e.g. "3=1 2=2 1=3") when values are model port indices.
+              const allNumVals = entries.every(([, v]) => /^\d+$/.test(v));
+              if (allNumVals) {
+                order = entries.sort((a, b) => Number(a[1]) - Number(b[1])).map(([k]) => byWord(String(k).toUpperCase()));
+              }
+            }
+          } else {
+            order = pinSpec.trim().split(/[\s,]+/).map(w => byWord(w.toUpperCase()));
+          }
+          if (!order || order.some(p => !p)) { warnings.push(ref + ": Spice.Pins \"" + pinSpec + "\" names a pin the part does not have."); order = null; }
         }
 
         let text = model ? model.trim() : "";
@@ -465,6 +518,11 @@
     }
     const lines = ["* " + (input.title || "Waffle design") + " (Waffle SPICE netlist)", "* Assembly variant: " + (input.variant || "base design")];
     const cov = summarise(coverage, input.variant);
+    const partTolerances = {};
+    for (const {c, part, def, params} of info) {
+      const tol = toleranceOf(params, c.value ?? part.value);
+      if (tol != null && tol > 0) partTolerances[safeName(String(c.ref || "")).toLowerCase()] = tol;
+    }
     lines.push("* Coverage: " + cov.simulated + " of " + cov.total + " parts simulate · " + models().RUNGS.filter(r => cov.counts[r]).map(r => r + " " + cov.counts[r]).join(" · "));
     for (const e of elements) {
       const ce = e.template && coverage.find(x => x.ref === e.ref);
@@ -479,11 +537,12 @@
     for (const s of subs) lines.push(SUBCKTS[s].text);
     for (const t of tplModels.values()) lines.push(t);
     for (const t of libText) lines.push(t);
+    if (input.directives?.length) for (const dir of input.directives) if (typeof dir === "string" && dir.trim()) lines.push(dir.trim());
     if (input.analysis) lines.push(analysisCard(input.analysis));
     if (input.probes?.length) lines.push(".probe " + input.probes.map(p => "v(" + node(p) + ")").join(" "));
     lines.push(".end");
     if (!elements.length) warnings.push("No part has a simulation model yet.");
-    return {text: lines.join("\n") + "\n", elements, omitted, warnings, nodeMap, nodeOf: net => node(net), coverage: cov};
+    return {text: lines.join("\n") + "\n", elements, omitted, warnings, nodeMap, nodeOf: net => node(net), coverage: cov, partTolerances};
   }
   // Coverage report: one row per placed part with pins, counts per rung (docs/design/spice-models.md §12).
   function summarise(rows, variant) {
@@ -493,16 +552,32 @@
     const defaults = rows.reduce((s, r) => s + (r.rung === "Generic" ? r.defaults || 0 : 0), 0);
     return {variant: variant || null, total: rows.length, simulated, counts, defaults, rows};
   }
+  // Extract a passive part's relative tolerance (e.g. "1%" -> 0.01, "±5%" -> 0.05) from parameters or comment.
+  function toleranceOf(params, value) {
+    for (const [k, v] of Object.entries(params || {})) {
+      if (/^tol(erance)?$/i.test(String(k).trim())) {
+        const m = /±?\s*(\d+(?:\.\d+)?|\.\d+)\s*%/.exec(String(v));
+        if (m) return Number(m[1]) / 100;
+      }
+    }
+    const vm = /(?:^|[\s/,;])±?\s*(\d+(?:\.\d+)?|\.\d+)\s*%(?:$|[\s/,;])/.exec(String(value || ""));
+    return vm ? Number(vm[1]) / 100 : null;
+  }
+
   function analysisCard(a) {
     if (a.type === "op") return ".op";
     if (a.type === "dc") return [".dc", a.source, a.start, a.stop, a.step].join(" ");
     if (a.type === "ac") return [".ac", a.sweep || "dec", a.points, a.fstart, a.fstop].join(" ");
     if (a.type === "tran") return [".tran", a.tstep, a.tstop, ...(a.tstart || a.tmax ? [a.tstart || 0] : []), ...(a.tmax ? [a.tmax] : [])].join(" ") + (a.uic ? " uic" : "");
+    if (a.type === "noise") {
+      const out = a.outNeg && a.outNeg !== "0" ? "v(" + a.outPos + "," + a.outNeg + ")" : "v(" + a.outPos + ")";
+      return [".noise", out, a.source, a.sweep || "dec", a.points, a.fstart, a.fstop].join(" ");
+    }
     throw Error("Unknown analysis " + a.type + ".");
   }
   const SIM_KEYS = new Set(Object.values(ALIASES).flat());
   const isSimParam = k => SIM_KEYS.has(key(k));
-  const api = {exportNetlist, analysisCard, cleanValue, isSimParam, mergeUnits, defSpiceModel, MODELS, MODEL_INFO, SUBCKTS, GROUND};
+  const api = {exportNetlist, analysisCard, cleanValue, toleranceOf, isSimParam, mergeUnits, defSpiceModel, MODELS, MODEL_INFO, SUBCKTS, GROUND};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpiceExport = api;
 })();

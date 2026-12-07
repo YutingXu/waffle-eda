@@ -8,7 +8,7 @@
   "enabledByDefault": true,
   "description": "Run operating point, DC sweep, AC and transient test benches with the built-in solver or your own ngspice or LTspice installation. Probe nets on the schematic, plot waveforms and review model coverage. Save benches and model assignments with the project through reviewed proposals.",
   "main": "main.js",
-  "activationEvents": ["onView:waffle.spice", "onCommand:spice.show", "onCommand:spice.probeSelection", "onCommand:spice.exportNetlist", "onCommand:spice.simulate", "onCommand:spice.coverage", "onCommand:spice.modelWizard"],
+  "activationEvents": ["onView:waffle.spice", "onCommand:spice.show", "onCommand:spice.probeSelection", "onCommand:spice.exportNetlist", "onCommand:spice.simulate", "onCommand:spice.coverage", "onCommand:spice.modelWizard", "onCommand:spice.parseVendor", "onCommand:spice.suggestPins"],
   "permissions": ["read:project", "outputs:write", "ui:panel", "ui:command", "propose:edits", "ui:decorations", "run:external"],
   "worker": "dedicated",
   "timeoutMs": 120000,
@@ -41,11 +41,11 @@
               "additionalProperties": false,
               "required": ["analysis"],
               "properties": {
-                "analysis": {"type": ["string", "object"], "description": "\"op\" | \"dc\" | \"ac\" | \"tran\" or {type, ...} analysis spec."},
+                "analysis": {"type": ["string", "object"], "description": "\"op\" | \"dc\" | \"ac\" | \"tran\" | \"noise\" or {type, ...} analysis spec."},
                 "netlist": {"type": "string", "description": "Optional raw SPICE netlist. Standard SPICE netlists treat line 1 as the title/comment card."},
                 "bench": {"type": "string", "description": "Saved SPICE bench ID when simulating the schematic."},
                 "probes": {"type": "array", "items": {"type": "string"}, "description": "Signal or net names to return."},
-                "engine": {"enum": ["builtin", "ngspice", "ltspice"], "default": "builtin"},
+                "engine": {"enum": ["auto", "builtin", "ngspice-wasm", "ngspice", "ltspice"], "default": "builtin"},
                 "tstep": {"type": ["number", "string"]},
                 "tstop": {"type": ["number", "string"]},
                 "tstart": {"type": ["number", "string"]},
@@ -57,9 +57,15 @@
                 "sweep": {"enum": ["dec", "oct", "lin"]},
                 "points": {"type": ["integer", "string"]},
                 "source": {"type": "string"},
+                "outPos": {"type": "string"},
+                "outNeg": {"type": "string"},
                 "start": {"type": ["number", "string"]},
                 "stop": {"type": ["number", "string"]},
-                "step": {"type": ["number", "string"]}
+                "step": {"type": ["number", "string"]},
+                "temp": {"type": ["number", "string"]},
+                "directives": {"type": "array", "items": {"type": "string"}},
+                "monteCarlo": {"type": "object"},
+                "four": {"type": "object"}
               }
             }
           ]

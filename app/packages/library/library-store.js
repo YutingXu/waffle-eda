@@ -664,8 +664,20 @@ globalThis.WaffleLibraryStore = (() => {
     const name = String(raw.name ?? "").trim() || rawSubckt || (kind === "subckt" ? parsed.firstSubckt?.name : parsed.firstModel?.name) || parsed.firstSubckt?.name || parsed.firstModel?.name || "";
     const subckt = kind === "subckt" ? (rawSubckt || parsed.firstSubckt?.name || name) : rawSubckt;
     const pinMap = cleanPinMap(raw.pinMap);
-    if (!name && !subckt && !modelText.trim() && !file) return null;
-    return {name, kind, subckt, modelText, file, pinMap};
+    const pinTies = cleanPinMap(raw.pinTies);
+    const dialect = typeof raw.dialect === "string" && raw.dialect.trim() ? raw.dialect.trim().toLowerCase() : "";
+    const sha256 = typeof raw.sha256 === "string" && /^[0-9a-f]{64}$/i.test(raw.sha256.trim()) ? raw.sha256.trim().toLowerCase() : "";
+    const modelRef = typeof raw.modelRef === "string" ? raw.modelRef.trim() : "";
+    const units = raw.units === "whole-part" ? "whole-part" : "";
+    if (!name && !subckt && !modelText.trim() && !file && !modelRef) return null;
+    return {
+      name, kind, subckt, modelText, file, pinMap,
+      ...(Object.keys(pinTies).length ? {pinTies} : {}),
+      ...(dialect ? {dialect} : {}),
+      ...(sha256 ? {sha256} : {}),
+      ...(modelRef ? {modelRef} : {}),
+      ...(units ? {units} : {})
+    };
   }
 
   function normalizeIbisModel(raw) {
@@ -699,7 +711,12 @@ globalThis.WaffleLibraryStore = (() => {
       subckt: p.subckt || "",
       modelText: p.modelText || p.text || sim.text || "",
       file,
-      pinMap: sim.pinMap || {}
+      pinMap: sim.pinMap || {},
+      ...(p.pinTies && obj(p.pinTies) ? {pinTies: p.pinTies} : {}),
+      ...(p.dialect ? {dialect: p.dialect} : {}),
+      ...(p.sha256 ? {sha256: p.sha256} : {}),
+      ...(p.modelRef ? {modelRef: p.modelRef} : {}),
+      ...(p.units ? {units: p.units} : {})
     });
   }
 
@@ -732,6 +749,11 @@ globalThis.WaffleLibraryStore = (() => {
     if (sp.subckt) parameters.subckt = sp.subckt;
     if (sp.file) parameters.file = sp.file;
     if (sp.modelText) parameters.modelText = sp.modelText;
+    if (sp.dialect) parameters.dialect = sp.dialect;
+    if (sp.sha256) parameters.sha256 = sp.sha256;
+    if (sp.modelRef) parameters.modelRef = sp.modelRef;
+    if (sp.units) parameters.units = sp.units;
+    if (sp.pinTies && Object.keys(sp.pinTies).length) parameters.pinTies = {...sp.pinTies};
     return {
       type: "SIM",
       name: sp.name || sp.subckt || "SPICE",
@@ -818,7 +840,10 @@ globalThis.WaffleLibraryStore = (() => {
     return SPICE_SYNONYMS.findIndex(g => g.includes(t));
   }
 
-  function autoMapSpicePins(pins, ports) {
+  function autoMapSpicePins(pins, ports, commentHints) {
+    if (commentHints && globalThis.WaffleSpiceVendor?.suggestPinMap) {
+      return globalThis.WaffleSpiceVendor.suggestPinMap(pins, ports, commentHints).pinMap;
+    }
     const uniquePins = [], seenNum = new Set();
     for (const p of pins || []) {
       const num = String(p?.number ?? "").trim();
@@ -905,8 +930,10 @@ globalThis.WaffleLibraryStore = (() => {
       }
       if (ports.length) {
         const mappedNorms = new Set(Object.values(pm).map(normTok));
+        const tiedNorms = new Set(Object.keys(sp.pinTies || {}).map(normTok));
         ports.forEach((port, idx) => {
-          if (!mappedNorms.has(normTok(port)) && !mappedNorms.has(String(idx + 1))) {
+          const pn = normTok(port), pos = String(idx + 1);
+          if (!mappedNorms.has(pn) && !mappedNorms.has(pos) && !tiedNorms.has(pn) && !tiedNorms.has(pos)) {
             unmappedPorts.push(port);
             errors.push("SPICE subcircuit port " + port + " is not mapped to any symbol pin.");
           }

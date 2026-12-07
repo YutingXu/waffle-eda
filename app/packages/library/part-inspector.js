@@ -216,9 +216,63 @@ globalThis.WafflePartInspector = (() => {
         const spKind = typeof sp === "object" && sp.kind ? " (" + sp.kind + ")" : "";
         row(section, "SPICE model", spName + spKind).title = "Library SPICE model binding";
       }
+      if (typeof ctx.edit === "function") {
+        const spAct = el("div", null, "ui-prop-row");
+        const spBtn = el("button", sp ? "Map / replace SPICE…" : "Import SPICE model…", "ui-button");
+        spBtn.type = "button";
+        spBtn.dataset.variant = "quiet";
+        spBtn.dataset.size = "sm";
+        spBtn.onclick = async () => {
+          const L = globalThis.WaffleLazy;
+          if (!globalThis.WaffleSpiceImportUI && L) await L.need("WaffleSpiceImportUI");
+          const proj = typeof ctx.project === "function" ? ctx.project() : globalThis.WaffleNavHost?.project?.();
+          globalThis.WaffleSpiceImportUI?.open({project: proj, def, part, edit: ctx.edit, info: ctx.info});
+        };
+        spAct.append(el("span", sp ? "" : "SPICE model"), spBtn);
+        section.append(spAct);
+      }
       if (ib) {
         const ibName = typeof ib === "string" ? ib : (ib.component || ib.model || ib.file || "IBIS");
         row(section, "IBIS model", ibName).title = "Library IBIS model binding";
+      }
+      // Persistent ranked part choices summary & quick editor on schematic parts.
+      const ownChoices = Array.isArray(part.partChoices) && part.partChoices.length ? part.partChoices : (Array.isArray(def.partChoices) && def.partChoices.length ? def.partChoices : []);
+      if (ownChoices.length) {
+        const top = ownChoices.find(c => c.status !== "do-not-use") || ownChoices[0];
+        row(section, "Part choices", "#" + (top.rank || 1) + " " + top.mpn + (ownChoices.length > 1 ? " (+" + (ownChoices.length - 1) + ")" : "")).title = ownChoices.map((c, idx) => "#" + (c.rank || idx + 1) + " " + c.mpn + (c.manufacturer ? " · " + c.manufacturer : "")).join("\n");
+      }
+      if (typeof ctx.edit === "function") {
+        const pcSlot = el("div", null, "part-choices-inspector");
+        ui.disclosure(pcSlot, "Part choices (" + ownChoices.length + ")", body => {
+          const mount = async () => {
+            const L = globalThis.WaffleLazy;
+            if (!globalThis.WafflePartChoices && L) await L.need("WaffleBOM");
+            const PC = globalThis.WafflePartChoices;
+            if (!PC) return;
+            const choices = PC.resolve(part, def);
+            const hasPartOverride = Array.isArray(part.partChoices) && part.partChoices.length > 0;
+            PC.renderEditor(body, {
+              choices,
+              relatedAlternates: def.related || [],
+              compact: true,
+              onSave: (next, what) => {
+                try {
+                  if (hasPartOverride) {
+                    ctx.edit(() => { PC.set(part, next, {syncPrimary: true}); }, "Update part choices: " + what, [part]);
+                  } else {
+                    ctx.edit(() => { PC.set(def, next, {syncPrimary: true}); }, "Update part choices: " + what, [{library: true}]);
+                  }
+                  ctx.info?.("Updated part choices (" + what + ")");
+                  mount();
+                } catch (err) {
+                  ctx.info?.(err?.message || String(err));
+                }
+              }
+            });
+          };
+          mount();
+        });
+        section.append(pcSlot);
       }
     }
     const fps = globalThis.Waffle?.footprintsOf ? Waffle.footprintsOf(def) : (def?.footprint ? [def.footprint] : []);

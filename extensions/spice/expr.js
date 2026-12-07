@@ -16,9 +16,32 @@
 (function () {
   const LIMITS = {chars: 20000, nodes: 4000, depth: 64};
   const SCALE = {t: 1e12, g: 1e9, meg: 1e6, k: 1e3, mil: 25.4e-6, m: 1e-3, u: 1e-6, n: 1e-9, p: 1e-12, f: 1e-15};
-  const FN1 = new Set(["abs", "sqrt", "exp", "ln", "log", "log10", "sin", "cos", "tan", "atan", "tanh", "sinh", "cosh", "sgn", "sign", "u", "uramp", "floor", "ceil"]);
-  const FN2 = new Set(["min", "max", "pow", "pwr"]);
+  const FN1 = new Set(["abs", "sqrt", "exp", "ln", "log", "log10", "sin", "cos", "tan", "atan", "tanh", "sinh", "cosh", "sgn", "sign", "u", "uramp", "floor", "ceil", "gauss", "flat"]);
+  const FN2 = new Set(["min", "max", "pow", "pwr", "mc", "wc", "unif", "aunif"]);
+  const FN3 = new Set(["limit", "if", "agauss"]);
   const fail = m => { throw Error(m); };
+
+  // Deterministic Mulberry32 PRNG + Box-Muller Gaussian for seeded Monte Carlo runs.
+  function makeRng(seed = 1) {
+    let s = (Number(seed) >>> 0) || 1;
+    let spare = null;
+    const next = () => {
+      s = (s + 0x6D2B79F5) >>> 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const gaussian = () => {
+      if (spare != null) { const v = spare; spare = null; return v; }
+      let u = 0, v = 0;
+      while (u <= 1e-12) u = next();
+      v = next();
+      const m = Math.sqrt(-2 * Math.log(u)), th = 2 * Math.PI * v;
+      spare = m * Math.sin(th);
+      return m * Math.cos(th);
+    };
+    return {next, gaussian};
+  }
 
   function lex(src) {
     const out = [];
@@ -38,8 +61,9 @@
     return out;
   }
 
-  function parse(text) {
+  function parse(text, options = {}) {
     const src = String(text ?? "");
+    const funcs = options?.funcs || null;
     if (src.length > LIMITS.chars) fail("The expression is longer than " + LIMITS.chars + " characters.");
     if (!src.trim()) fail("The expression is empty.");
     const tk = lex(src), vars = [], varKey = new Map();
@@ -111,9 +135,14 @@
         const n = args.length;
         if (FN1.has(name) && n !== 1) fail(name + "() takes one argument.");
         if (FN2.has(name) && n !== 2) fail(name + "() takes two arguments.");
-        if ((name === "limit" || name === "if") && n !== 3) fail(name + "() takes three arguments.");
+        if (FN3.has(name) && n !== 3) fail(name + "() takes three arguments.");
         if (name === "table" && (n < 3 || n % 2 === 0)) fail("table() takes x and then x, y pairs.");
-        if (!FN1.has(name) && !FN2.has(name) && !["limit", "if", "table"].includes(name)) fail("Unknown function " + t.v + "().");
+        if (!FN1.has(name) && !FN2.has(name) && !FN3.has(name) && name !== "table") {
+          const userFn = funcs && funcs[name];
+          if (!userFn) fail("Unknown function " + t.v + "().");
+          if (n !== userFn.args.length) fail(t.v + "() takes " + userFn.args.length + " argument" + (userFn.args.length === 1 ? "" : "s") + ".");
+          return node({k: "ufn", name, args});
+        }
         return node({k: "fn", name, args});
       }
       if (name === "time" || name === "temp") return node({k: "env", name});
@@ -127,8 +156,12 @@
 
   // ------------------------------------------------------------------ evaluation with derivatives
   const E80 = Math.exp(80);
-  function compile(parsed, params = {}) {
+  function compile(parsed, params = {}, options = {}) {
     const n = parsed.vars.length, zero = new Float64Array(n);
+    const funcs = options?.funcs || null;
+    const rng = options?.rng || null;
+    const mcMode = options?.mcMode || "nominal"; // "nominal" | "gaussian" | "uniform" | "worstcase"
+    const wcSign = options?.wcSign || 1;
     const C = v => ({v, d: zero});
     const scale = (a, s) => { if (a.d === zero || s === 0) return zero; const d = new Float64Array(n); for (let k = 0; k < n; k++) d[k] = a.d[k] * s; return d; };
     const comb = (a, sa, b, sb) => { // sa·a.d + sb·b.d
@@ -137,21 +170,25 @@
       const d = new Float64Array(n); for (let k = 0; k < n; k++) d[k] = a.d[k] * sa + b.d[k] * sb; return d;
     };
     const chain = (a, v, dv) => ({v, d: scale(a, dv)});
-    function build(e) {
+    function build(e, locals = null, fnDepth = 0) {
       switch (e.k) {
         case "num": { const r = C(e.v); return () => r; }
         case "var": { const i = e.i; return x => { const d = new Float64Array(n); d[i] = 1; return {v: x[i], d}; }; }
         case "env": { const name = e.name; return (x, env) => C(name === "time" ? env.time || 0 : env.temp ?? 27); }
         case "par": {
+          if (locals && Object.prototype.hasOwnProperty.call(locals, e.name)) {
+            const lf = locals[e.name];
+            return (x, env) => lf(x, env);
+          }
           const v = params[e.name];
           if (v == null || !Number.isFinite(Number(v))) fail("Unknown name " + e.name + " in the expression.");
           const r = C(Number(v)); return () => r;
         }
-        case "neg": { const a = build(e.a); return (x, env) => { const r = a(x, env); return {v: -r.v, d: scale(r, -1)}; }; }
-        case "not": { const a = build(e.a); return (x, env) => C(a(x, env).v ? 0 : 1); }
-        case "if": { const c = build(e.c), a = build(e.a), b = build(e.b); return (x, env) => (c(x, env).v ? a(x, env) : b(x, env)); }
+        case "neg": { const a = build(e.a, locals, fnDepth); return (x, env) => { const r = a(x, env); return {v: -r.v, d: scale(r, -1)}; }; }
+        case "not": { const a = build(e.a, locals, fnDepth); return (x, env) => C(a(x, env).v ? 0 : 1); }
+        case "if": { const c = build(e.c, locals, fnDepth), a = build(e.a, locals, fnDepth), b = build(e.b, locals, fnDepth); return (x, env) => (c(x, env).v ? a(x, env) : b(x, env)); }
         case "bin": {
-          const l = build(e.l), r = build(e.r), op = e.op;
+          const l = build(e.l, locals, fnDepth), r = build(e.r, locals, fnDepth), op = e.op;
           return (x, env) => {
             const a = l(x, env), b = r(x, env);
             switch (op) {
@@ -168,7 +205,17 @@
             return fail("Unknown operator " + op + ".");
           };
         }
-        case "fn": return fn(e.name, e.args.map(build));
+        case "ufn": {
+          if (fnDepth > 16) fail("Function " + e.name + "() recurses too deeply.");
+          const def = funcs && funcs[e.name];
+          if (!def) fail("Unknown function " + e.name + "().");
+          const argFns = e.args.map(a => build(a, locals, fnDepth));
+          const nextLocals = Object.create(null);
+          def.args.forEach((aname, idx) => { nextLocals[aname] = argFns[idx]; });
+          const bodyAst = def.parsed ? def.parsed.ast : parse(def.body, {funcs}).ast;
+          return build(bodyAst, nextLocals, fnDepth + 1);
+        }
+        case "fn": return fn(e.name, e.args.map(a => build(a, locals, fnDepth)));
       }
       return fail("Bad expression node.");
     }
@@ -219,6 +266,39 @@
             return chain(a, py[k - 1] + s * (a.v - px[k - 1]), s);
           };
         }
+        // Stochastic / Monte Carlo & worst-case helpers (evaluated once per compiled expression when rng is supplied).
+        case "gauss": {
+          const sample = rng ? rng.gaussian() : 0;
+          return (x, env) => { const s = f0(x, env).v; return C(sample * s); };
+        }
+        case "flat": {
+          const sample = rng ? (rng.next() * 2 - 1) : 0;
+          return (x, env) => { const a = f0(x, env).v; return C(sample * a); };
+        }
+        case "mc": case "unif": {
+          let frac = 0;
+          if (mcMode === "worstcase") frac = typeof options.nextSign === "function" ? options.nextSign() : wcSign;
+          else if (rng) {
+            if (name === "unif" || mcMode === "uniform") frac = rng.next() * 2 - 1;
+            else frac = Math.max(-1, Math.min(1, rng.gaussian() / 3)); // 3-sigma = tol, truncated
+          }
+          return (x, env) => { const v = f0(x, env).v, tol = f1(x, env).v; return C(v * (1 + frac * tol)); };
+        }
+        case "wc": {
+          const sgn = typeof options.nextSign === "function" ? options.nextSign() : (rng ? (rng.next() < 0.5 ? -1 : 1) : wcSign);
+          return (x, env) => { const v = f0(x, env).v, tol = f1(x, env).v; return C(v * (1 + sgn * tol)); };
+        }
+        case "aunif": {
+          const sample = rng ? (rng.next() * 2 - 1) : 0;
+          return (x, env) => C(f0(x, env).v + sample * f1(x, env).v);
+        }
+        case "agauss": {
+          const sample = rng ? rng.gaussian() : 0;
+          return (x, env) => {
+            const nom = f0(x, env).v, dev = f1(x, env).v, sig = f2(x, env).v || 3;
+            return C(nom + sample * (dev / sig));
+          };
+        }
       }
       return fail("Unknown function " + name + "().");
     }
@@ -226,7 +306,17 @@
     return (x, env = {}) => f(x, env);
   }
 
-  const api = {parse, compile, LIMITS};
+  // Evaluate a constant parameter/card expression (may reference .param, .func, temp, and MC functions).
+  function evalParam(text, params = {}, options = {}) {
+    let src = String(text ?? "").trim();
+    if (/^\{[^]*\}$/.test(src) || /^'[^]*'$/.test(src)) src = src.slice(1, -1).trim();
+    const parsed = parse(src, {funcs: options?.funcs});
+    if (parsed.vars.length) fail("Parameter expression cannot reference circuit V() or I() nodes.");
+    const fn = compile(parsed, params, options);
+    return fn([], {time: 0, temp: options?.temp ?? 27}).v;
+  }
+
+  const api = {parse, compile, evalParam, makeRng, LIMITS};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpiceExpr = api;
 })();
