@@ -1025,6 +1025,55 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return base;
     }
+    // The winding number of ring r round (x, y), off its edges.
+    function windingOf(r,x,y){
+      let w=0;
+      for(let k=0,j=r.length-2;k<r.length;j=k,k+=2){
+        const ax=r[j],ay=r[j+1],bx=r[k],by=r[k+1];
+        if((ay<=y)===(by<=y))continue;
+        const side=(bx-ax)*(y-ay)-(by-ay)*(x-ax);
+        if(ay<=y&&side>0)w++;else if(by<=y&&side<0)w--;
+      }
+      return w;
+    }
+    // The rings `own` does not name that wind round (x, y), ring by ring: [ring, winding]* in ring order
+    // (bins: as exteriorAt's, ascending). Two places with the same list see every other ring alike.
+    function ringsAt(shapes,boxes,bins,x,y,own,memo){
+      const out=[];
+      for(const i of bins){
+        const o=4*i;if(own(i)||boxes[o]>x||boxes[o+1]>y||boxes[o+2]<x||boxes[o+3]<y)continue;
+        const r=shapes[i].ring,G=bandsOf(memo,r);let w=0;
+        if(G){
+          const {start,items,n}=G,q=G.band(y);
+          for(let t=start[q];t<start[q+1];t++){
+            const v=items[t],u=v?v-1:n-1,ax=r[2*u],ay=r[2*u+1],bx=r[2*v],by=r[2*v+1];
+            if((ay<=y)===(by<=y))continue;
+            const side=(bx-ax)*(y-ay)-(by-ay)*(x-ax);
+            if(ay<=y&&side>0)w++;else if(by<=y&&side<0)w--;
+          }
+        }else for(let k=0,j=r.length-2;k<r.length;j=k,k+=2){
+          const ax=r[j],ay=r[j+1],bx=r[k],by=r[k+1];
+          if((ay<=y)===(by<=y))continue;
+          const side=(bx-ax)*(y-ay)-(by-ay)*(x-ax);
+          if(ay<=y&&side>0)w++;else if(by<=y&&side<0)w--;
+        }
+        if(w)out.push(i,w*shapes[i].sign);
+      }
+      return out;
+    }
+    // Whether every ring outside group `number` winds alike round each shape of `list` (shape indices)
+    // and shape `rep` (one vertex each: no such ring meets the group's shapes). cast: columnBins with
+    // a memo.
+    function windsAlike(shapes,boxes,cast,groupOf,number,rep,list){
+      const own=i=>groupOf[i]===number,at=j=>{const r=shapes[j].ring;return ringsAt(shapes,boxes,cast.bins[cast.col(r[0])],r[0],r[1],own,cast.memo);};
+      const ref=at(rep);
+      for(const j of list){
+        if(j===rep)continue;
+        const w=at(j);if(w.length!==ref.length)return false;
+        for(let q=0;q<w.length;q++)if(w[q]!==ref[q])return false;
+      }
+      return true;
+    }
     function columnBins(boxes,N,left,width){
       const bins=Array.from({length:256},()=>[]),col=x=>Math.min(255,Math.max(0,Math.floor((x-left)*256/width)));
       for(let i=0;i<N;i++)for(let j=col(boxes[4*i]);j<=col(boxes[4*i+2]);j++)bins[j].push(i);
@@ -1258,6 +1307,9 @@ globalThis.WafflePolygonPour=(()=>{
         let read=!group.stood;
         for(let q=0;!read&&q<moved.length;q+=4)read=moved[q]<=x&&moved[q+2]>=x&&moved[q+1]<=y&&moved[q+3]>=y;
         if(read){group.base=exterior(g,x,y);group.key=undefined;}
+        // A group joined again may be joined over a wide cell with a ring between its shapes that was
+        // not joined with them (one that stood): every other ring must wind alike round all of them.
+        if(!group.stood&&group.indices.length>1&&!windsAlike(shapes,boxes,cast,groupOf,g,group.indices[0],group.indices))return null;
       }
       let apartKeys=[];
       for(let g=0;g<G&&apartKeys;g++)if(apart[g]){const k=old.groups[g].key;if(k===undefined)apartKeys=null;else apartKeys.push(k);}
@@ -1333,6 +1385,20 @@ globalThis.WafflePolygonPour=(()=>{
           if(U.find(g)!==U.find(G+k))return null;
         }
       }
+      // A shape that came round shapes of a group it did not join (a ring round them, clear of them)
+      // must wind alike round every shape of that group: the group alone, wholly in its box, each shape
+      // with the same winding (checked once the sets are known). Else join afresh.
+      let around=null;
+      for(let k=0;k<C;k++){
+        const j=came[k],c=shapes[j].ring,x0=boxes[4*j],y0=boxes[4*j+1],x1=boxes[4*j+2],y1=boxes[4*j+3];
+        for(let i=0;i<M;i++){
+          if(to[i]<0||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)continue;
+          const g=old.groupOf[i];if(U.find(g)===U.find(G+k))continue;
+          const r=shapes[to[i]].ring,w=windingOf(c,r[0],r[1]);if(!w)continue;
+          if(OB[4*g]<x0||OB[4*g+2]>x1||OB[4*g+1]<y0||OB[4*g+3]>y1)return null;
+          (around||=[]).push(g,j,w);
+        }
+      }
       // The groups now: each set of old groups and shapes that came, joined.
       const sets=new Map();
       for(let g=0;g<G;g++){const r=U.find(g);let e=sets.get(r);if(!e)sets.set(r,e={groups:[],came:[]});e.groups.push(g);}
@@ -1342,6 +1408,11 @@ globalThis.WafflePolygonPour=(()=>{
         const out=[];for(let k=0;k<o.indices.length;k++){const t=to[o.indices[k]];if(t>=0)out.push(t);}
         return out;
       };
+      if(around)for(let q=0;q<around.length;q+=3){
+        const g=around[q],c=shapes[around[q+1]].ring,set=sets.get(U.find(g));
+        if(set.groups.length>1||set.came.length)return null;
+        for(const t of mapped(old.groups[g])){const r=shapes[t].ring;if(windingOf(c,r[0],r[1])!==around[q+2])return null;}
+      }
       const groupOf=new Int32Array(N).fill(-1),ordered=[],changed=[],gb=[];let n=0;
       for(const {groups,came:mine} of sets.values()){
         if(groups.length===1&&!mine.length){
@@ -1356,12 +1427,13 @@ globalThis.WafflePolygonPour=(()=>{
             ordered.push({indices,weight,base:o.base,stood:true,key:undefined,loose:true});gb.push(OB[4*g],OB[4*g+1],OB[4*g+2],OB[4*g+3]);changed.push(g);
           }
         }else{
-          const list=[...mine];let loose=false;const b=[Infinity,Infinity,-Infinity,-Infinity];
-          for(const g of groups){const o=old.groups[g];for(const t of mapped(o))list.push(t);loose||=!!o.loose||!!lost[g];b[0]=Math.min(b[0],OB[4*g]);b[1]=Math.min(b[1],OB[4*g+1]);b[2]=Math.max(b[2],OB[4*g+2]);b[3]=Math.max(b[3],OB[4*g+3]);changed.push(g);}
+          // read: the shapes that came and one shape of each old group, for windsAlike.
+          const list=[...mine],read=[...mine];let loose=false;const b=[Infinity,Infinity,-Infinity,-Infinity];
+          for(const g of groups){const o=old.groups[g],m=mapped(o);if(m.length)read.push(m[0]);for(const t of m)list.push(t);loose||=!!o.loose||!!lost[g];b[0]=Math.min(b[0],OB[4*g]);b[1]=Math.min(b[1],OB[4*g+1]);b[2]=Math.max(b[2],OB[4*g+2]);b[3]=Math.max(b[3],OB[4*g+3]);changed.push(g);}
           for(const j of mine){b[0]=Math.min(b[0],boxes[4*j]);b[1]=Math.min(b[1],boxes[4*j+1]);b[2]=Math.max(b[2],boxes[4*j+2]);b[3]=Math.max(b[3],boxes[4*j+3]);}
           if(!list.length)continue;
           const indices=Uint32Array.from(list).sort();let weight=0;for(const i of indices)weight+=ringWords(shapes[i])/2;
-          ordered.push({indices,weight,base:null,stood:false,key:undefined,loose});gb.push(b[0],b[1],b[2],b[3]);
+          ordered.push({indices,weight,base:null,stood:false,key:undefined,loose,read});gb.push(b[0],b[1],b[2],b[3]);
         }
       }
       for(let g=0;g<ordered.length;g++){const o=ordered[g];n+=o.weight;for(let k=0;k<o.indices.length;k++)groupOf[o.indices[k]]=g;}
@@ -1382,6 +1454,8 @@ globalThis.WafflePolygonPour=(()=>{
         let read=!group.stood;
         for(let q=0;!read&&q<moved.length;q+=4)read=moved[q]<=x&&moved[q+2]>=x&&moved[q+1]<=y&&moved[q+3]>=y;
         if(read){group.base=exterior(g,x,y);group.key=undefined;}
+        // (joined over cells as wide as the shapes that came, with a ring between them that stood)
+        if(group.read){if(group.read.length>1&&!windsAlike(shapes,boxes,cast,groupOf,g,group.indices[0],group.read))return null;delete group.read;}
       }
       let apartKeys=[];
       for(const g of changed){const k=old.groups[g].key;if(k===undefined){apartKeys=null;break;}apartKeys.push(k);}
