@@ -648,6 +648,26 @@ globalThis.WaffleQuery = (() => {
   }
 
   // ------------------------------------------------------------------ geometry for overlays
+  // One object's place in the overlays: a stroke {line: {points, w}, box} (its extent), else {box};
+  // null when it has neither. A box that is not finite is not drawn.
+  function shapeOf(doc, defs, i) {
+    if ((i.kind === "track" || i.kind === "wire" || i.kind === "graphic" && !i.fill || i.kind === "bus") && i.points?.length > 1) {
+      const w = Math.max(i.width || (doc.kind === "pcb" ? .25 : .3), .05);
+      const [x,y,r,b] = A().bounds(i.points);
+      return {line:{points:i.points, w}, box:[x-w/2,y-w/2,r+w/2,b+w/2]};
+    }
+    let b;
+    try { b = A().bounds(A().itemPoints(i, defs.get(i.def), doc.kind)); }
+    catch { /* Objects without direct geometry use their insertion point. */ }
+    b ??= Number.isFinite(i.x) ? [i.x-.5,i.y-.5,i.x+.5,i.y+.5] : null;
+    return b ? {box:b} : null;
+  }
+  // A pin or pad of a part (a sub-object: {at, w, h}) as a box.
+  function subShape(doc, s) {
+    if (!s.at) return null;
+    const r = Math.max(s.w || 0, s.h || 0, doc.kind === "pcb" ? .3 : 1) / 2;
+    return {box:[s.at[0] - r, s.at[1] - r, s.at[0] + r, s.at[1] + r]};
+  }
   function shapesOf(doc, defs, ids, subs, clip, byId) {
     const want = new Set(ids), lines = [], boxes = [];
     let items = want.size ? doc.items : [];
@@ -659,26 +679,98 @@ globalThis.WaffleQuery = (() => {
       (!clip || b[0] <= clip[2] && b[2] >= clip[0] && b[1] <= clip[3] && b[3] >= clip[1]);
     let box = null;
     const grow = b => {box = box ? [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])] : b.slice();};
-    for (const i of items) {
-      if (!want.has(i.id)) continue;
-      if ((i.kind === "track" || i.kind === "wire" || i.kind === "graphic" && !i.fill || i.kind === "bus") && i.points?.length > 1) {
-        const w = Math.max(i.width || (doc.kind === "pcb" ? .25 : .3), .05);
-        const [x,y,r,b] = A().bounds(i.points), extent = [x-w/2,y-w/2,r+w/2,b+w/2];
-        if (visible(extent)) {lines.push({points:i.points,w}); grow(extent);}
-        continue;
-      }
-      let b;
-      try { b = A().bounds(A().itemPoints(i, defs.get(i.def), doc.kind)); }
-      catch { /* Objects without direct geometry use their insertion point. */ }
-      b ??= Number.isFinite(i.x) ? [i.x-.5,i.y-.5,i.x+.5,i.y+.5] : null;
-      if (visible(b)) {boxes.push(b); grow(b);}
-    }
-    for (const s of subs || []) {
-      if (!s.at) continue;
-      const r = Math.max(s.w || 0, s.h || 0, doc.kind === "pcb" ? .3 : 1) / 2, b = [s.at[0] - r, s.at[1] - r, s.at[0] + r, s.at[1] + r];
-      if (visible(b)) {boxes.push(b); grow(b);}
-    }
+    const put = s => {if (!s || !visible(s.box)) return; if (s.line) lines.push(s.line); else boxes.push(s.box); grow(s.box);};
+    for (const i of items) if (want.has(i.id)) put(shapeOf(doc, defs, i));
+    for (const s of subs || []) put(subShape(doc, s));
     return {lines, boxes, box};
+  }
+  // The shapes of an applied set kept by object, for an overlay that follows edits: an edit reshapes
+  // the objects it changed and nothing else. The shapes are kept in groups of GROUP, each with its own
+  // paths, made again only for a group whose shapes changed: what an edit costs is the objects it
+  // changed and the groups they are in, not the set. Keys: an object's id, and a part's pins or pads
+  // under its id in subs (ownerId -> [sub, ...]).
+  const GROUP = 128;
+  function marks() {
+    const own = new Map(), subs = new Map(), groups = [];
+    let open = null;
+    const M = {groups, subs, version:0, size:0,
+      // A key's shape now (null: none). A shape that is not finite is not drawn.
+      put(key, shape) {
+        const was = own.get(key);
+        if (was) {own.delete(key); was.group.shapes.delete(was); was.group.paths = undefined; M.size--; if (was.group.shapes.size < GROUP) open = was.group;}
+        if (shape?.box?.every(Number.isFinite)) {
+          if (!open || open.shapes.size >= GROUP) {open = groups.find(g => g.shapes.size < GROUP) || null; if (!open) groups.push(open = {shapes:new Set(), paths:undefined});}
+          const entry = {shape, group:open};
+          open.shapes.add(entry); open.paths = undefined; own.set(key, entry); M.size++;
+        }
+        if (was || shape) M.version++;
+      },
+      // A part's pins or pads, in place of those it had.
+      sub(doc, id, list) {
+        for (const s of subs.get(id) || []) M.put(s, null);
+        if (list?.length) {subs.set(id, list); for (const s of list) M.put(s, subShape(doc, s));}
+        else subs.delete(id);
+      },
+      // The groups with their paths ({fill, strokes}), each made again only after its shapes changed.
+      drawn() {
+        if (typeof Path2D === "undefined") return [];
+        const out = [];
+        for (const g of groups) {
+          if (g.paths === undefined) {
+            const lines = [], boxes = [];
+            for (const e of g.shapes) if (e.shape.line) lines.push(e.shape.line); else boxes.push(e.shape.box);
+            g.paths = g.shapes.size ? paths({lines, boxes}) : null;
+          }
+          if (g.paths) out.push(g.paths);
+        }
+        return out;
+      },
+      // The box of every shape, or null.
+      box() {
+        let b = null;
+        for (const g of groups) for (const e of g.shapes) {const x = e.shape.box; b = b ? [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[2]), Math.max(b[3], x[3])] : x.slice();}
+        return b;
+      },
+      // Every shape, for a comparison with shapesOf: {lines, boxes}.
+      shapes() {
+        const lines = [], boxes = [];
+        for (const g of groups) for (const e of g.shapes) if (e.shape.line) lines.push(e.shape.line); else boxes.push(e.shape.box);
+        return {lines, boxes};
+      }};
+    return M;
+  }
+  // The objects of a document by id: the journal's projection while it has one (no list is read),
+  // else an index of the list.
+  function itemsById(doc) {
+    const U = globalThis.WaffleUndoStore;
+    const byId = !host?.drag?.()?.before && U?.documentItems?.(doc, host?.project?.())?.byId;
+    if (byId) return byId;
+    const m = new Map();
+    for (const i of doc.items) m.set(i.id, i);
+    return m;
+  }
+  // The kept shapes of an applied set, built afresh: every one of its objects that is on the
+  // document, and its pins and pads.
+  function keepShapes(st, doc, defs, byId = itemsById(doc)) {
+    const m = marks(), subs = st.marks ? st.marks.subs : null;
+    for (const id of st.ids) {const item = byId.get(id); if (item) m.put(id, shapeOf(doc, defs, item));}
+    if (subs) for (const [id, list] of subs) m.sub(doc, id, list);
+    st.marks = m; st.defs = defs;
+    st.cursor = globalThis.WaffleEditSummary?.cursor?.(doc, {project:host?.project?.()}) || null;
+  }
+  // An applied set (without query text) after an edit: the objects of it the edit changed take their
+  // shapes now (the change summary since the set's cursor, edit-summary.js); when the journal cannot
+  // say, or the library changed (a part's outline is its footprint's), it is built afresh.
+  let summaryAsked = false;
+  function follow(st) {
+    const doc = host.docById(st.docId);
+    if (!doc) return;
+    const E = globalThis.WaffleEditSummary, defs = host.defs();
+    if (!E && !summaryAsked) {summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => {});}
+    const S = E && st.cursor && st.defs === defs ? E.of(doc, st.cursor, {project:host.project?.()}) : null;
+    if (!S?.outside || S.outside.library) {keepShapes(st, doc, defs); return;}
+    for (const [id, o] of S.objects) if (st.ids.has(id)) st.marks.put(id, o.live ? shapeOf(doc, defs, o.live) : null);
+    st.cursor = S.cursor;
   }
 
   // ------------------------------------------------------------------ UI state and overlay
@@ -707,8 +799,8 @@ globalThis.WaffleQuery = (() => {
     return {fill, strokes:[...byWidth]};
   }
   function overlay(ctx, info) {
-    const st = applied;
-    if (!st?.paths) return;
+    const st = applied, drawn = st?.marks?.drawn() || [];
+    if (!drawn.length) return;
     const scale = info.scale || 1;
     if (st.modes.mask && ctx.getTransform && typeof document !== "undefined") {
       const cv = ctx.canvas;
@@ -716,15 +808,14 @@ globalThis.WaffleQuery = (() => {
       if (maskCanvas.width !== cv.width || maskCanvas.height !== cv.height) {maskCanvas.width = cv.width; maskCanvas.height = cv.height; maskKey = null;}
       // The mask is rebuilt only when the view, the canvas size or the matches change: frames that
       // redraw the same view (hover, marquee, router preview) reuse it.
-      const t = ctx.getTransform(), key = [cv.width, cv.height, t.a, t.b, t.c, t.d, t.e, t.f, st.paths, st.alpha, st.dim, scale];
+      const t = ctx.getTransform(), key = [cv.width, cv.height, t.a, t.b, t.c, t.d, t.e, t.f, st.marks, st.marks.version, st.alpha, st.dim, scale];
       if (!maskKey || key.some((v, k) => v !== maskKey[k])) {
         const m = maskCanvas.getContext("2d");
         m.setTransform(1, 0, 0, 1, 0, 0); m.globalCompositeOperation = "source-over"; m.clearRect(0, 0, cv.width, cv.height);
         m.globalAlpha = st.alpha || .65; m.fillStyle = st.dim; m.fillRect(0, 0, cv.width, cv.height);
         m.setTransform(t); m.globalAlpha = 1; m.globalCompositeOperation = "destination-out";
-        m.fill(st.paths.fill);
         m.lineCap = "round"; m.lineJoin = "round";
-        for (const [w, p] of st.paths.strokes) {m.lineWidth = w + 2 / scale; m.stroke(p);}
+        for (const g of drawn) {m.fill(g.fill); for (const [w, p] of g.strokes) {m.lineWidth = w + 2 / scale; m.stroke(p);}}
         m.globalCompositeOperation = "source-over";
         maskKey = key;
       }
@@ -732,9 +823,10 @@ globalThis.WaffleQuery = (() => {
     }
     if (st.modes.highlight || !st.modes.mask) {
       ctx.save(); ctx.strokeStyle = st.accent; ctx.lineCap = "round"; ctx.lineJoin = "round";
-      ctx.globalAlpha = .9; ctx.lineWidth = 2 / scale; ctx.stroke(st.paths.fill);
+      ctx.globalAlpha = .9; ctx.lineWidth = 2 / scale;
+      for (const g of drawn) ctx.stroke(g.fill);
       ctx.globalAlpha = .45;
-      for (const [w, p] of st.paths.strokes) {ctx.lineWidth = w + 4 / scale; ctx.stroke(p);}
+      for (const g of drawn) for (const [w, p] of g.strokes) {ctx.lineWidth = w + 4 / scale; ctx.stroke(p);}
       ctx.restore();
     }
   }
@@ -746,28 +838,42 @@ globalThis.WaffleQuery = (() => {
     const light = (0.2126 * (v >> 16 & 255) + 0.7152 * (v >> 8 & 255) + 0.0722 * (v & 255)) > 140;
     return {dim:light ? "#ffffff" : "#000000", alpha:light ? .7 : .62, accent:PCB?.selection || "#4cc9f0"};
   }
-  // Apply a set of matches to the editor (used by the Filter and Navigator panels).
+  // Apply a set of matches to the editor (used by the Filter and Navigator panels). o.owner names who
+  // applied it (amendIds); a set applied without query text follows edits (follow).
   function applyIds(docId, ids, subs = [], m = modes, o = {}) {
     if (!host) return null;
     const doc = host.docById(docId);
     if (!doc) return null;
     if (docId !== host.currentId() && !o.inOther) host.selectDocument(docId);
-    const defs = host.defs();
-    const byId = ids.length === 1 && !host.drag?.()?.before
-      ? globalThis.WaffleUndoStore?.documentItems?.(doc, host.project?.())?.byId : null;
-    const shapes = shapesOf(doc, defs, ids, subs, undefined, byId);
-    const c = colours(doc.kind);
-    applied = (m.mask || m.highlight) && (ids.length || subs.length || o.scope) ? {docId, ids:new Set(ids), subs, modes:{...m}, shapes,
-      paths:ids.length || subs.length ? paths(shapes) : null, text:o.text || "", scope:o.scope && A().clone(o.scope), dim:c.dim, alpha:c.alpha,
-      accent:c.accent, revision:host.revision()} : null;
-    if (m.select && !o.inOther) {
-      const have = byId || (ids.length ? new Set(doc.items.map(i => i.id)) : null);
-      host.select(have ? ids.filter(id => have.has(id)).slice(0, 50000) : []);
-    }
-    if (m.zoom && shapes.box && !o.inOther) host.zoomTo(shapes.box);
+    const defs = host.defs(), byId = ids.length ? itemsById(doc) : null, c = colours(doc.kind), bySub = new Map();
+    for (const s of subs) {const k = s.ownerId ?? s.part?.id ?? s.id; if (!bySub.has(k)) bySub.set(k, []); bySub.get(k).push(s);}
+    const st = {docId, ids:new Set(ids), marks:{subs:bySub}, modes:{...m}, text:o.text || "", scope:o.scope && A().clone(o.scope), dim:c.dim, alpha:c.alpha,
+      accent:c.accent, revision:host.revision(), owner:o.owner || null};
+    keepShapes(st, doc, defs, byId);
+    const box = st.marks.box();
+    applied = (m.mask || m.highlight) && (ids.length || subs.length || o.scope) ? st : null;
+    if (m.select && !o.inOther) host.select(byId ? ids.filter(id => byId.has(id)).slice(0, 50000) : []);
+    if (m.zoom && box && !o.inOther) host.zoomTo(box);
     host.invalidate();
-    return shapes.box;
+    return box;
   }
+  // The set `owner` applied (applyIds o.owner), changed at the objects named: changes is a Map id ->
+  // {in: whether the object is in the set now, subs: its pins or pads now (a part's), when given}. Each
+  // named object takes its shape now; nothing else is read. false when the set applied now is not
+  // that owner's (another was applied since, or none).
+  function amendIds(owner, changes) {
+    const st = applied, doc = st && owner && st.owner === owner && host?.docById(st.docId);
+    if (!doc) return false;
+    const defs = host.defs(), byId = changes.size ? itemsById(doc) : null;
+    for (const [id, c] of changes) {
+      if (c.in) {st.ids.add(id); const item = byId.get(id); st.marks.put(id, item ? shapeOf(doc, defs, item) : null);}
+      else if (st.ids.delete(id)) st.marks.put(id, null);
+      if (c.subs) st.marks.sub(doc, id, c.subs);
+    }
+    host.invalidate();
+    return true;
+  }
+  const subsOf = st => [...st.marks.subs.values()].flat();
   function apply(text, m = modes, o = {}) {
     if (!host) return null;
     const doc = host.doc();
@@ -998,11 +1104,12 @@ globalThis.WaffleQuery = (() => {
     host.registerAction("query-panel", () => toggle());
     host.registerAction("query-clear", () => clear());
     host.addRenderer(d => applied && d.id === applied.docId ? {overlay} : null);
-    // The filter follows edits: re-run it (debounced) so masks match the changed design.
+    // The filter follows edits: re-run it (debounced) so masks match the changed design. A set applied
+    // without query text keeps its objects and follows what the edit changed of them.
     host.on("change", () => {
       stopApply();
       if(ui?.published){ui.published=null;if(!panel?.hidden)validate();}
-      if (!applied?.text) {if (applied) {const doc = host.docById(applied.docId); if (doc) {const have = new Set(doc.items.map(i => i.id)); applied.shapes = shapesOf(doc, host.defs(), [...applied.ids].filter(id => have.has(id)), applied.subs); applied.paths = paths(applied.shapes);}} return;}
+      if (!applied?.text) {if (applied) follow(applied); return;}
       clearTimeout(rerun);
       rerun = setTimeout(() => {
         const previous=applied;
@@ -1025,10 +1132,13 @@ globalThis.WaffleQuery = (() => {
   return Object.freeze({QueryError, tokenize, parse, print, check, valid, glob, layerKey, run, runIndexed, matcher:(text, ctx) => matcher(text, ctx), context, ruleMatcher, fromItem,
     headless, targets, resolved, shapesOf, names:NAMES, limits:{length:MAX_LENGTH, tokens:MAX_TOKENS, depth:MAX_DEPTH, steps:MAX_STEPS},
     // UI
-    toggle, apply, applyIndexed, applyIds, clear, attach, applied:() => applied ? {docId:applied.docId, ids:[...applied.ids], modes:{...applied.modes},
+    toggle, apply, applyIndexed, applyIds, amendIds, owner:() => applied?.owner || null,
+    // (the shapes the applied set draws, for tests: {lines, boxes})
+    appliedShapes:() => applied ? applied.marks.shapes() : null,
+    clear, attach, applied:() => applied ? {docId:applied.docId, ids:[...applied.ids], modes:{...applied.modes},
       text:applied.text, ...(applied.scope && {scope:applied.scope})} : null,
     snapshotMask:() => applied ? {ids:[...applied.ids], modes:{mask:applied.modes.mask, highlight:applied.modes.highlight},
-      subs:applied.subs.map(s => ({id:s.id, at:s.at?.slice(), w:s.w, h:s.h, ownerId:s.ownerId ?? s.part?.id, pin:s.pin, padIndex:s.padIndex}))} : null,
+      subs:subsOf(applied).map(s => ({id:s.id, at:s.at?.slice(), w:s.w, h:s.h, ownerId:s.ownerId ?? s.part?.id, pin:s.pin, padIndex:s.padIndex}))} : null,
     modes:() => ({...modes}), history:() => history.slice(), favourites:() => favourites.slice(), toggleFavourite,
     isOpen:() => !!panel && !panel.hidden,
     // Rules dialog: a "Custom query" scope kind (rules.js scopeEditor hook).

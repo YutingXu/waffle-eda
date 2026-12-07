@@ -1132,7 +1132,8 @@ test("a chosen short lights its copper: the objects of its island that carry its
   assert.ok(L.copperOf(d, defs, U, v).some(e => e.id === "new"));
   // Through the Filter's highlight: no selection, no zoom, no dimming; another choice takes it away.
   let applied = null, cleared = 0;
-  globalThis.WaffleQuery = {applyIds: (doc, ids, subs, m) => { applied = {docId: doc, ids, subs, modes: m}; }, applied: () => applied && {...applied, ids: applied.ids.slice()}, clear: () => { applied = null; cleared++; }};
+  globalThis.WaffleQuery = {applyIds: (doc, ids, subs, m, o) => { applied = {docId: doc, ids, subs, modes: m, owner: o?.owner}; }, owner: () => applied?.owner || null,
+    amendIds: () => false, applied: () => applied && {...applied, ids: applied.ids.slice()}, clear: () => { applied = null; cleared++; }};
   const host = {doc: () => d, defs: () => defs};
   try {
     M.lightShort(host, v);

@@ -1346,17 +1346,43 @@ globalThis.WaffleConnectivityLive = (() => {
   // that carry one of its nets (a DRC finding's: its objects id and otherId, subject.nets, and
   // subject.bridge for copper of no net that joins nets), each as {id: its object's, at: its first
   // anchor, box: its features' bounds}. The island is found from the short's two objects in contact
-  // (a bridge: from its object's copper of no net) through the contact graph, at the cost of the island.
-  // null when the last pass is not of the board as it is now (the caller asks after the next one), or
-  // when the short's objects are not in contact there.
-  function copperOf(doc,defs,journal,v){
+  // (a bridge: from its object's copper of no net) through the contact graph, at the cost of the island;
+  // [] when the short's objects are not in contact there. null when the last pass is not of the board
+  // as it is now (the caller asks after the next one).
+  // last: an earlier answer for the same finding. While the islands it read stand (kept islands above:
+  // the pass kept them, none of them was found again with other entities, and the edits since named
+  // neither of the short's two objects), the answer is only what changed: {edited: Map id -> the
+  // entries of that object now, [] when it has none on the island or left the board, items: Map id ->
+  // the object, for those on the board}, for every object edited since, at the cost of those objects.
+  const COPPER=Symbol("copper");
+  const entryOf=e=>{
+    const b=[Infinity,Infinity,-Infinity,-Infinity];
+    for(const f of e.fs||[]){b[0]=Math.min(b[0],f.box[0]);b[1]=Math.min(b[1],f.box[1]);b[2]=Math.max(b[2],f.box[2]);b[3]=Math.max(b[3],f.box[3]);}
+    return {id:e.id,at:e.anchors[0]?.at,box:b};
+  };
+  function copperOf(doc,defs,journal,v,last){
     const c=caches.get(doc),nets=new Set(v?.subject?.nets||[]);
     if(!c||!nets.size||c.pend.size||c.docItems!==doc.items||c.defs!==defs||c.journal!==journal||c.seq==null)return null;
     const now=journal?.recordedChanges?.(doc,c.seq);
     if(!now||now.seq==null||!now.ids||now.ids.size)return null;
-    const ends=new Set([v.id,v.otherId]),seeds=[];
-    for(const [i,r] of c.items){
-      if(!i||!ends.has(i.id))continue;
+    const was=last?.[COPPER],library=c.docv?.library;
+    const answer=(out,islands)=>{if(islands&&c.kept)Object.defineProperty(out,COPPER,{value:{v,kept:c.kept,islands,library,seq:c.seq}});return out;};
+    if(was&&was.v===v&&was.kept===c.kept&&was.library===library){
+      let stands=true;for(const g of was.islands)if(g.dead){stands=false;break;}
+      const ch=stands?journal.recordedChanges(doc,was.seq):null;
+      if(ch?.ids&&!ch.ids.has(v.id)&&!ch.ids.has(v.otherId)){
+        const edited=new Map();
+        for(const id of ch.ids){
+          const item=ch.items.get(id),r=item&&c.items.get(item),list=[];
+          if(r)for(const e of r.ents)if(was.islands.has(e.g)&&nets.has(e.net))list.push(entryOf(e));
+          edited.set(id,list);
+        }
+        return answer({edited,items:ch.items},was.islands);
+      }
+    }
+    // (the short's objects by id from the journal's projection of the board, else from the records)
+    const ends=new Set([v.id,v.otherId]),seeds=[],byId=journal.documentItems?.(doc,journal.root?.())?.byId;
+    const seedsOf=r=>{
       for(const e of r.ents){
         if(v.subject.bridge){if(!e.net)seeds.push(e);continue;}
         if(!nets.has(e.net))continue;
@@ -1364,19 +1390,18 @@ globalThis.WaffleConnectivityLive = (() => {
         for(const f of e.fs||[])if(f.links)for(const h of f.links){const o=h.e;if(o.net!==e.net&&nets.has(o.net)&&ends.has(o.id)&&!throughTie(e,o))hit=true;}
         if(hit)seeds.push(e);
       }
-    }
-    if(!seeds.length)return null;
-    const seen=new Set(seeds),stack=[...seeds],out=[];
+    };
+    if(byId){for(const id of ends){const i=id!=null&&byId.get(id),r=i&&c.items.get(i);if(r)seedsOf(r);}}
+    else for(const [i,r] of c.items)if(i&&ends.has(i.id))seedsOf(r);
+    if(!seeds.length)return [];
+    const seen=new Set(seeds),stack=[...seeds],out=[],islands=new Set();
     while(stack.length){
       const e=stack.pop();
-      if(nets.has(e.net)){
-        const b=[Infinity,Infinity,-Infinity,-Infinity];
-        for(const f of e.fs||[]){b[0]=Math.min(b[0],f.box[0]);b[1]=Math.min(b[1],f.box[1]);b[2]=Math.max(b[2],f.box[2]);b[3]=Math.max(b[3],f.box[3]);}
-        out.push({id:e.id,at:e.anchors[0]?.at,box:b});
-      }
+      if(e.g)islands.add(e.g);
+      if(nets.has(e.net))out.push(entryOf(e));
       for(const f of e.fs||[])if(f.links)for(const h of f.links){const o=h.e;if(!seen.has(o)&&!throughTie(e,o)){seen.add(o);stack.push(o);}}
     }
-    return out;
+    return answer(out,islands);
   }
   // (wires: a net's kept tree, for tests: from([[island, anchors], ...]) and change(W, Map island ->
   // anchors or null), W.links its airwires)

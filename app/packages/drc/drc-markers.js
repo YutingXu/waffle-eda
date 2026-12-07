@@ -1006,37 +1006,58 @@ globalThis.WaffleDRCMarkers = (() => {
   // selecting, zooming or dimming), pads of a part as their pads. Choosing another finding, or none,
   // takes the light away again unless the Filter was applied since. While the last connectivity pass is
   // not of the board as it is, it asks again after a moment.
+  // The light follows edits: after each, once the connectivity pass has the edit, only the objects it
+  // changed are lit or put out (query.js amendIds), while the island's copper stands; when the island
+  // itself changed, its copper is read again. A short whose objects no longer touch lights nothing.
   let lit = null;
+  const following = new WeakSet();
   function lightShort(host, v) {
     const Q = globalThis.WaffleQuery, doc = host?.doc?.();
     if (lit && (lit.v !== v || lit.doc !== doc)) {
       clearTimeout(lit.timer);
-      const applied = Q?.applied?.();
-      if (lit.applied && applied && !applied.text && applied.docId === lit.doc?.id && applied.ids.length === lit.ids.length && applied.ids.every((id, k) => id === lit.ids[k])) Q.clear(true);
+      if (lit.applied && Q?.owner?.() === lit) Q.clear(true);
       lit = null;
     }
     if (!v || v.type !== "short" || !v.subject?.nets || doc?.kind !== "pcb" || lit) return;
-    const mine = lit = {v, doc, ids:[], applied:false, timer:0, tries:0};
-    const go = () => {
+    if (typeof host.on === "function" && !following.has(host)) {
+      following.add(host);
+      host.on("change", () => {if (lit?.host === host && lit.copper !== false) {clearTimeout(lit.timer); lit.tries = 0; lit.go();}});
+    }
+    const mine = lit = {v, doc, host, copper:null, applied:false, timer:0, tries:0, go:null};
+    const subOf = e => ({id:e.id, at:e.at.slice(), w:e.box[2] - e.box[0], h:e.box[3] - e.box[1], ownerId:e.id});
+    const padded = e => e.at && e.box.every(Number.isFinite);
+    const go = mine.go = () => {
       if (lit !== mine || host.doc() !== doc) return;
-      const live = globalThis.WaffleConnectivityLive, Q = globalThis.WaffleQuery;
-      const copper = live?.copperOf?.(doc, host.defs(), globalThis.WaffleUndoStore, v);
+      const live = globalThis.WaffleConnectivityLive, Q = globalThis.WaffleQuery, U = globalThis.WaffleUndoStore;
+      const copper = live?.copperOf?.(doc, host.defs(), U, v, mine.copper || undefined);
       if (!copper || !Q) {
         if (++mine.tries > 40) return;
         if (!Q && globalThis.WaffleLazy?.modules?.().includes("WaffleQuery")) globalThis.WaffleLazy.need("WaffleQuery").then(go, () => {});
-        else mine.timer = setTimeout(go, 250);
+        else mine.timer = setTimeout(go, Math.min(250, 16 << mine.tries));
         return;
       }
-      const items = itemIndex(doc), ids = new Set(), subs = [];
+      // (the Filter was applied since: the light is not ours to change)
+      if (mine.applied && Q.owner?.() !== mine) {mine.copper = false; return;}
+      if (!Array.isArray(copper)) {
+        const changes = new Map();
+        for (const [id, list] of copper.edited) {
+          const item = copper.items.get(id), part = item?.kind === "part";
+          changes.set(id, {in:!!item && !part && list.length > 0, subs:part ? list.filter(padded).map(subOf) : []});
+        }
+        if (mine.applied && !Q.amendIds(mine, changes)) {mine.copper = false; return;}
+        mine.copper = copper;
+        return;
+      }
+      const ids = new Set(), subs = [], items = U?.documentItems?.(doc, host.project?.())?.byId || itemIndex(doc);
       for (const e of copper) {
         const item = items.get(e.id);
         if (!item) continue;
         if (item.kind !== "part") ids.add(e.id);
-        else if (e.at && e.box.every(Number.isFinite)) subs.push({id:e.id, at:e.at.slice(), w:e.box[2] - e.box[0], h:e.box[3] - e.box[1], ownerId:e.id});
+        else if (padded(e)) subs.push(subOf(e));
       }
-      mine.ids = [...ids];
-      Q.applyIds(doc.id, mine.ids, subs, {select:false, zoom:false, mask:false, highlight:true});
-      mine.applied = true;
+      mine.copper = copper;
+      if (ids.size || subs.length) {Q.applyIds(doc.id, [...ids], subs, {select:false, zoom:false, mask:false, highlight:true}, {owner:mine}); mine.applied = true;}
+      else if (mine.applied) {Q.clear(true); mine.applied = false;}
     };
     go();
   }
