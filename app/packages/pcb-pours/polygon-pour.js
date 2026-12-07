@@ -1960,10 +1960,20 @@ globalThis.WafflePolygonPour=(()=>{
     const span=(along?dx:dy)+(along?(+a.w+ +b.w)/2:(+a.h+ +b.h)/2);
     return span<1.1?"0201":span<1.9?"0402":span<2.75?"0603":span<3.5?"0805":span<4.8?"1206":"large";
   }
+  // The current (A) a net is set to carry, by a compiled rule set: its own (Net Currents), else the largest
+  // of its classes' (Class Currents), else 0.
+  function currentsOf(set){
+    const classes=Object.entries(set?.netClasses||{}),netCurrents=set?.netCurrents||{},classCurrents=set?.classCurrents||{};
+    return net=>{
+      if(own(netCurrents,net))return netCurrents[net];
+      let a=0;for(const [c,members] of classes)if(own(classCurrents,c)&&members.includes(net))a=Math.max(a,classCurrents[c]);
+      return a;
+    };
+  }
   function connectContext(doc,defs,options={}){
     const RU=globalThis.WaffleRules;let set=null,resolve=null,compiled=null;
     try{if(RU?.compiled){compiled=RU.compiled(doc,{rules:pourRules(doc,options),defs,project:options.project});set=compiled.set;resolve=RU.resolver(doc,{compiled});}}catch{set=null;resolve=null;}
-    const classes=Object.entries(set?.netClasses||{}),netCurrents=set?.netCurrents||{},classCurrents=set?.classCurrents||{};
+    const classes=Object.entries(set?.netClasses||{});
     const fpInfo=new Map(),partInfo=new Map(),netPower=new Map(),onNet=new Map(),thick=new Map();
     function footprint(fp,def){
       if(fpInfo.has(fp))return fpInfo.get(fp);
@@ -1999,11 +2009,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(/^(J|P|CN|X|CON|USB|BAT|BT)$/.test(pre)&&e.count>=2)return e.count+" paralleled pins of "+e.part.ref;
       return null;
     }
-    function currentOf(net){
-      if(own(netCurrents,net))return netCurrents[net];
-      let a=0;for(const [c,members] of classes)if(own(classCurrents,c)&&members.includes(net))a=Math.max(a,classCurrents[c]);
-      return a;
-    }
+    const currentOf=currentsOf(set);
     function connectRule(o){try{return resolve?resolve("polygonConnect",o):null;}catch{return null;}}
     function power(net){
       if(netPower.has(net))return netPower.get(net);
@@ -8707,7 +8713,7 @@ globalThis.WafflePolygonPour=(()=>{
     speculation:Object.freeze({mode:specMode,setMode(m){SPEC.mode=m==="off"||m==="always"||m==="auto"?m:null;if(specMode()==="off")specOnChange();return specMode();},
       intent,run:speculate,get running(){return SPEC.run;},get stats(){const p=[...reuseEntries()].filter(e=>e.spec).length;return {...SPEC.stats,intents:{...SPEC.stats.intents},pending:p};},
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
-    connections,thermals,connectContext,ipcWidth,
+    connections,thermals,connectContext,currents:currentsOf,ipcWidth,
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
