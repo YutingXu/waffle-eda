@@ -368,6 +368,8 @@ async function supersededManualOffline(page) {
       const second = WaffleDRCView.run();
       h.edit(() => {h.doc().items.find(i => i.id === "b").points = [[0,5],[10,5]];});
       const out = await second;
+      // (The edit's checks follow it in the frame.)
+      await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
       return {before, out:out ?? null, after:K.violations({scope:"superseded", source:"drc"}).length, status:WaffleDRCView.status()};
     } finally {WaffleDRCView.setEnabled(true);}
   });

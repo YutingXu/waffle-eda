@@ -449,7 +449,8 @@ async function firstUseDialogs(browser){
         const net=page.locator('#inspector [aria-label="Net"]').first();
         await net.fill("TEST_VIA");await net.press("Tab");
         assert.equal(await page.evaluate(id=>WaffleNavHost.doc().items.find(i=>i.id===id).net,via.id),"TEST_VIA");
-        await page.evaluate(()=>WaffleNavHost.act("undo"));assert.equal(await net.inputValue(),via.net);
+        // (Properties follows the undo in its frame; flushChrome() brings it at once.)
+        await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});assert.equal(await net.inputValue(),via.net);
         await page.evaluate(()=>WaffleNavHost.act("find-similar"));
         await page.getByRole("dialog",{name:"Find Similar Objects"}).getByRole("button",{name:"Cancel",exact:true}).click();
       }
