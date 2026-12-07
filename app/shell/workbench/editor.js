@@ -28,7 +28,7 @@
   // What the views owe (flushChrome): asked by a call in the task, drawn in the frame.
   const PAINT_AFTER_VIEWS=-1;
   let viewFrame=0,viewTimer=0,viewsOwed=false,flushing=false,inViewsFrame=false,chromePanel=false,chromeTools=false,chromeReuse=true,componentsAsked=false,followAsked=false;
-  let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false,shownProject=null;
+  let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false;
   let canvasInput=null, inputLoad=null, pendingInput=[];
   const coldContacts=new Map();
   function navEmit(t,detail){if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
@@ -1700,7 +1700,7 @@
     }
     last?.();
   }
-  function refresh(reuseOverview=false,structure=true){shownProject=project;globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents;globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,doc().grid,unit());syncUnits();
+  function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents;globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,doc().grid,unit());syncUnits();
     if(structure)renderExplorer();
     const projectName=$("project-name"),kind=$("doc-kind"),kindLabel=overview();
     if(projectName&&projectName.textContent!==project.name)projectName.textContent=project.name;
@@ -1728,8 +1728,7 @@
   function showEdited(){
     if(!editedAsked)return;
     const reuse=editedReuse;editedAsked=false;editedReuse=true;
-    // (A project another than the one the views last showed, an undo across Open, is shown whole.)
-    if(shownProject!==project||!editedObjectsOnly()){refresh(reuse);return;}
+    if(!editedObjectsOnly()){refresh(reuse);return;}
     componentsAsked=true;chromeLater(reuse);
   }
   // Properties, the tool controls, the parts list and the frame listeners are views of the selection and the

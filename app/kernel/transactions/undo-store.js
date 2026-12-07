@@ -2180,13 +2180,14 @@ globalThis.WaffleUndoStore = (() => {
   // A state from before the store (its project as text) comes only from the editor's lists as the store
   // first sees them, or from a mark taken with no shadow (legacyMade): lists already read whole are not read
   // again for each step.
-  let liftedHistory = null, liftedFuture = null, legacyMade = false;
+  // (The lists read whole are held weakly: a closed project's lists go with it.)
+  let lifted = new WeakSet(), legacyMade = false;
   function lift(history, future) {
-    if (history === liftedHistory && future === liftedFuture && !legacyMade) return;
+    if (!legacyMade && lifted.has(history) && lifted.has(future)) return;
+    if (legacyMade) lifted = new WeakSet();
     legacyMade = false;
     const old = history.filter(s => s.project != null);
-    if (!old.length && !future.some(s => s.project != null)) { liftedHistory = history; liftedFuture = future; return; }
-    liftedHistory = liftedFuture = null;
+    if (!old.length && !future.some(s => s.project != null)) { lifted.add(history); lifted.add(future); return; }
     sync();
     if (!root) return;
     let first = root;
@@ -2575,7 +2576,7 @@ globalThis.WaffleUndoStore = (() => {
       branches: branches.slice(), liveAct, liveFrom, H, F, liveState,
       scope, warm, index, cleanFolder, lastDropped
     };
-    root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = liftedHistory = liftedFuture = null;
+    root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = null; lifted = new WeakSet();
     dirty = settled = false; scope = only = null; warm = false;
     pending = null; branches.length = 0; liveAct = null; liveFrom = -1;
     H = F = null; motionSince = null; liveState = null; cleanFolder = null;
@@ -2585,7 +2586,7 @@ globalThis.WaffleUndoStore = (() => {
   function resume(saved, verifiedProject = null) {
     cancelTimers(); owed = false;
     if (!saved) {
-      root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = liftedHistory = liftedFuture = null;
+      root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = null; lifted = new WeakSet();
       dirty = settled = false; scope = only = null; warm = false;
       for (const k in vs) vs[k] = 0; pending = null; branches.length = 0;
       liveAct = null; liveFrom = -1; H = F = null; motionSince = null;
@@ -2595,7 +2596,7 @@ globalThis.WaffleUndoStore = (() => {
     ({root, log, base, logBytes, shadowBytes, dirty, settled, pending,
       liveAct, liveFrom, H, F, liveState, scope, warm, index, cleanFolder, lastDropped} = saved);
     branches.length = 0; branches.push(...saved.branches);
-    only = null; motionSince = null;
+    only = null; motionSince = null; kept.root = owedHash = null; lifted = new WeakSet();
     gap();
     if (root && !warm) warmLater();
     emit();
@@ -2644,6 +2645,6 @@ globalThis.WaffleUndoStore = (() => {
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
-    reset(verifiedProject = null) { owedHash = kept.root = liftedHistory = liftedFuture = null; framed = false; root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
+    reset(verifiedProject = null) { owedHash = kept.root = null; lifted = new WeakSet(); framed = false; root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
     limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})});
 })();
