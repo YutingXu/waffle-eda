@@ -50,13 +50,17 @@ globalThis.WaffleI18nCore = (() => {
   // ICU subset: {a}, {n, number[, integer|percent]}, {v, unit, mm}, {d, date[, short]}, {d, time},
   // {n, plural|selectordinal, =0 {…} one {…} other {…}} with #, {x, select, a {…} other {…}}.
   function end(s, i) { for (let d = 0, k = i; k < s.length; k++) if (s[k] === "{") d++; else if (s[k] === "}" && !--d) return k; throw Error("unbalanced braces"); }
+  // The text is joined from its pieces once: appending a character at a time leaves a chain of
+  // string pieces that a kept message (a Problems row) holds for as long as it lives.
   function format(s, p, hash) {
-    let out = "";
+    const out = [];
+    let from = 0;
     for (let i = 0; i < s.length; i++) {
-      if (s[i] === "{") { const e = end(s, i); out += arg(s.slice(i + 1, e), p, hash); i = e; }
-      else out += s[i] === "#" && hash !== undefined ? number(hash) : s[i];
+      if (s[i] === "{") { if (i > from) out.push(s.slice(from, i)); const e = end(s, i); out.push(arg(s.slice(i + 1, e), p, hash)); i = e; from = e + 1; }
+      else if (s[i] === "#" && hash !== undefined) { if (i > from) out.push(s.slice(from, i)); out.push(number(hash)); from = i + 1; }
     }
-    return out;
+    if (from < s.length) out.push(s.slice(from));
+    return out.join("");
   }
   function arg(body, p, hash) {
     const parts = body.split(","), v = p[parts[0].trim()], type = parts[1]?.trim(), style = parts.slice(2).join(",").trim();

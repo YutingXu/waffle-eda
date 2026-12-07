@@ -109,34 +109,78 @@ globalThis.WaffleUndoStore = (() => {
   const fromShallow = v => { const o = {}; for (let i = 0; i < v.sh.length; i += 2) setField(o, v.sh[i], v.sh[i + 1]); return o; };
   const held = v => v && v.sh ? 64 + v.data : size(v);
   // The coppers a record holds (its before and after values, or the elements it removes and inserts).
-  const recordCoppers = new WeakMap();
+  const recordCoppers = new WeakMap(), NO_COPPER = Object.freeze([]);
   function coppersOf(r) {
     let l = recordCoppers.get(r);
     if (l) return l;
     l = [];
     if (r.t === "e") { const {before, after} = valuesOf(r); for (const v of [before, after]) { const c = copperIn(v); if (c) l.push(c); } }
     else if (r.t === "s") for (const ops of [r.removed, r.inserted]) for (const op of ops) { const c = copperIn(op[2]); if (c) l.push(c); }
+    if (!l.length) l = NO_COPPER;
     recordCoppers.set(r, l);
     return l;
   }
+  // Adds (d = 1) or takes out (d = -1) the runs of a record's coppers in an account {refs, bytes}: each
+  // run counted while any record in the account holds it.
+  function countCopper(a, r, d, E) {
+    for (const c of coppersOf(r)) E.copperRunSizes(c, (run, n) => {
+      const k = (a.refs.get(run) || 0) + d;
+      if (k > 0) a.refs.set(run, k); else a.refs.delete(run);
+      if (d > 0 && k === 1) a.bytes += n; else if (d < 0 && k === 0) a.bytes -= n;
+    });
+  }
+  // The log's account, kept as records come and go: an edit adds its own records (counted here, on the
+  // next read), and records cut from the log's end (undo) or dropped from its start (trim) are taken out
+  // where they leave. It is counted afresh only for a new log or one extended at its start (lift).
+  //   to: the absolute position up to which the log's records are counted
+  let logCopper = null;
+  function logHeld(E) {
+    let a = logCopper;
+    if (!a || a.log !== log) a = logCopper = {log, to: base, refs: new Map(), bytes: 0};
+    for (let i = Math.max(0, a.to - base); i < log.length; i++) countCopper(a, log[i], 1, E);
+    a.to = base + log.length;
+    return a;
+  }
+  // Records leaving the log from absolute position `from` on (its end when cut, its start when dropped):
+  // out of its account if they were counted.
+  function logReleases(from, recs, cut) {
+    const a = logCopper, E = P();
+    if (!a || a.log !== log) return;
+    if (!E?.copperRunSizes) { logCopper = null; return; }
+    for (let i = 0; i < recs.length && from + i < a.to; i++) countCopper(a, recs[i], -1, E);
+    if (cut) a.to = Math.min(a.to, from);
+  }
   // The copper the retained records hold: {bytes, drop(recs)}, bytes the size of the distinct runs of
-  // every record of the log, the Redo states and the alternate branches; drop(recs) takes records that
-  // are no longer retained out (each run counted while any record left holds it).
+  // every record of the log, the Redo states and the alternate branches; drop(recs) takes records of the
+  // Redo states or branches that are no longer retained out (the log's own leave through logReleases).
+  // The log's part is kept (logHeld); the Redo states and branches, usually none, are counted here.
   function copperHeld() {
-    const E = P(), refs = new Map();
-    let bytes = 0;
+    const E = P();
+    if (!E?.copperRunSizes) return {bytes: 0, drop() {}};
+    const kept = logHeld(E), more = new Map();   // run -> [count, size] for the Redo states and branches
     const each = (recs, d) => {
-      if (!E?.copperRunSizes) return;
       for (const r of recs || []) for (const c of coppersOf(r)) E.copperRunSizes(c, (run, n) => {
-        const k = (refs.get(run) || 0) + d;
-        if (k > 0) refs.set(run, k); else refs.delete(run);
-        if (d > 0 && k === 1) bytes += n; else if (d < 0 && k === 0) bytes -= n;
+        const e = more.get(run), k = (e ? e[0] : 0) + d;
+        if (k > 0) more.set(run, [k, n]); else more.delete(run);
       });
     };
-    each(log, 1);
     if (F) for (const f of F) each(f.recs, 1);
     for (const br of branches) each(branchRecs(br), 1);
-    return {get bytes() { return bytes; }, drop: recs => each(recs, -1)};
+    // A run held both by the log and by a Redo state or branch counts once.
+    const bytes = () => {
+      let b = kept.bytes;
+      for (const [run, e] of more) if (!kept.refs.has(run)) b += e[1];
+      return b;
+    };
+    return {get bytes() { return bytes(); }, drop: recs => each(recs, -1)};
+  }
+  // The same bytes counted from every retained record, with nothing kept (a test compares the two).
+  function copperCounted() {
+    const E = P(), a = {refs: new Map(), bytes: 0};
+    if (!E?.copperRunSizes) return 0;
+    const all = [...log, ...(F || []).flatMap(f => f.recs || []), ...branches.flatMap(branchRecs)];
+    for (const r of all) countCopper(a, r, 1, E);
+    return a.bytes;
   }
   const branchRecs = br => [...(br.ancestry || []), ...br.trees.flatMap(t => t.recs || [])];
   const budget = () => Math.max(4, +(G.WafflePref?.get?.("history.undoBudgetMB", 64)) || 64) * 1048576;
@@ -634,9 +678,12 @@ globalThis.WaffleUndoStore = (() => {
     if (n.sh && plain(e)) return shallowOf(e);
     const state=n.doc && n.path==="items" && tableState(e);
     if(state)return captureTable(e,state,was);
-    const j = js(e);
-    if (j === was && isWire(n, e) && wireShadow.has(e)) captureWire(e);
-    return j === was ? was : j;
+    let j = js(e);
+    if (j === was) { if (isWire(n, e) && wireShadow.has(e)) captureWire(e); return was; }
+    // The recovery draft's cache may already hold this item's text (it read the board first): the shadow
+    // keeps that string instead of an equal copy.
+    if (n.doc && n.path === "items") { const s = G.WaffleSaveCache?.textOf?.(e); if (s === j) j = s; }
+    return j;
   }
 
   // ---- sync: live project -> records ------------------------------------------------------------------
@@ -1866,7 +1913,8 @@ globalThis.WaffleUndoStore = (() => {
   }
   // Cut the log back to an absolute position, reverting what follows; returns the records cut.
   function cutTo(pos) {
-    const recs = log.splice(Math.max(0, pos - base));
+    const at = Math.max(0, pos - base), recs = log.splice(at);
+    logReleases(base + at, recs, true);
     // A journal position can be reused after Undo. Move any branch whose shared
     // history was cut onto the remaining prefix, saving its removed ancestry.
     for (const branch of branches) if (branch.anchor > pos) {
@@ -1961,12 +2009,14 @@ globalThis.WaffleUndoStore = (() => {
     while (over() && history.length > 1) { history.shift(); dropBefore(history[0].pos, copper); }
     dropBefore(history.length ? history[0].pos : end(), copper);
   }
-  // copper (optional): a copperHeld() account the dropped records leave.
+  // copper (optional): a copperHeld() account the dropped branches leave (the log's own records leave
+  // its account here).
   function dropBefore(pos, copper) {
     if (!(pos > base)) return;
     const k = Math.min(log.length, pos - base);
+    if (k > 0) lastDropped = log[k - 1];
     for (let i = 0; i < k; i++) logBytes -= weigh(log[i]);
-    copper?.drop(log.slice(0, k));
+    logReleases(base, log.slice(0, k));
     log.splice(0, k); base += k;
     for (let i = branches.length - 1; i >= 0; i--) if (branches[i].anchor < base) copper?.drop(branchRecs(branches.splice(i, 1)[0]));
   }
@@ -2096,7 +2146,7 @@ globalThis.WaffleUndoStore = (() => {
     for (const r of log) if (r.t === "r") { first = r.before; break; }
     const nodes = old.map(s => build(JSON.parse(s.project), "o", 0, "", null, first));
     const recs = nodes.map((nd, i) => ({t: "r", before: nd, after: nodes[i + 1] || first}));
-    base -= recs.length; log.unshift(...recs); for (const r of recs) logBytes += weigh(r);
+    base -= recs.length; log.unshift(...recs); logCopper = null; for (const r of recs) logBytes += weigh(r);
     let k = 0;
     for (let i = 0; i < history.length; i++) if (history[i].project != null) {
       const s = history[i];
@@ -2228,9 +2278,116 @@ globalThis.WaffleUndoStore = (() => {
     if(s.pos<base || s.pos>end() || (s.pos>base && s.lastRecord!==log[s.pos-base-1])) return null;
     return log.slice(s.pos-base);
   }
-  function readState(s, libraryOnly) {
+  // ---- saved moments -----------------------------------------------------------------------------------
+  // A moment of the journal a reader comes back to later (the document tabs keep the last clean one, to
+  // tell which documents changed since and to put one back as it was). It names the shadow it belongs to
+  // (a serial given to the root node), its log position and the record just before that position; it
+  // holds no text. While the moment is still on a line the journal holds (the log, the redo states after
+  // an undo past it, or an alternate branch), savedPath() is the way from the live state to it: the log's
+  // records after it, undone, then the records of the line that leads to it. null once it is not (the
+  // steps that reach it were dropped, the project was replaced or reset, the shadow was reconciled).
+  let serials = 0, lastDropped;
+  const recordBefore = pos => pos > base ? log[pos - base - 1] : pos === base ? lastDropped : null;
+  function savedMark(project) {
+    sync(project);
+    if (!root) return null;
+    return {serial: root.serial ??= ++serials, pos: end(), last: recordBefore(end()), diskEpoch};
+  }
+  function savedPath(m) {
     sync();
-    const path = pathTo(s);
+    if (!m || !root || root.serial !== m.serial || m.diskEpoch !== diskEpoch) return null;
+    if (m.pos >= base && m.pos <= end() && recordBefore(m.pos) === m.last) return {back: log.slice(m.pos - base).reverse(), forward: []};
+    if (m.last === undefined) return null;
+    // Undone past it: the moment is where its record is on the redo states' records (they continue the
+    // log from where the undo left it) or on an alternate branch's (they continue it from its anchor).
+    const lines = [];
+    if (F?.length && liveFrom >= base) {
+      const recs = [];
+      for (let i = F.length - 1; i >= 0 && F[i].recs; i--) for (const r of F[i].recs) recs.push(r);
+      lines.push([liveFrom, recs]);
+    }
+    for (const br of branches) lines.push([br.anchor, branchRecs(br)]);
+    for (const [from, recs] of lines) {
+      if (from < base || from > end()) continue;
+      const j = m.pos - from - 1;
+      if (j >= 0 && j < recs.length && recs[j] === m.last) return {back: log.slice(from - base).reverse(), forward: recs.slice(0, j + 1)};
+    }
+    return null;
+  }
+  // The ids of the documents whose content differs between a saved moment and the live state, at a cost
+  // of the records between the two: each value the way changes is compared as it is live and as it was
+  // then (a change made and undone by hand compares equal). A list that gained or lost elements, keys put
+  // in another order and a value held as an object count as changed. null: the journal cannot say.
+  function savedChanges(m) {
+    const path = savedPath(m);
+    if (!path) return null;
+    const docs = new Set(), slots = new Map(), spliced = new Set();
+    const note = (n, k, doc, from, to) => {
+      let s = slots.get(n);
+      if (!s) slots.set(n, s = new Map());
+      const x = s.get(k);
+      if (x) x.to = to; else s.set(k, {doc, from, to});
+    };
+    const step = (r, dir) => {
+      const n = r.node;
+      if (r.t === "s") {
+        // A document that came or went: whether it is there, live and then.
+        if (n.t === "l") { for (const op of r.removed) note(n, op[1], op[1]?.id, dir > 0, dir < 0); for (const op of r.inserted) note(n, op[1], op[1]?.id, dir < 0, dir > 0); }
+        else if (n.doc) spliced.add(n);
+        return;
+      }
+      if (!n.doc) return;
+      const {before, after} = valuesOf(r);
+      if (r.t === "k" && before === after) docs.add(n.doc.ref.id);
+      else note(n, r.t === "k" ? r.key : r.ref, n.doc.ref.id, dir < 0 ? after : before, dir < 0 ? before : after);
+    };
+    for (const r of path.back) { if (r.t === "r") return null; step(r, -1); }
+    for (const r of path.forward) { if (r.t === "r") return null; step(r, 1); }
+    for (const [n, s] of slots) if (!spliced.has(n)) for (const x of s.values()) if (x.from !== x.to) docs.add(x.doc);
+    // A list that gained or lost elements on the way (an object replaced under its id, one that came and
+    // went) is compared as a whole: its values as the records leave them, against the shadow's.
+    const same = (a, b) => a === b || isObj(a) && isObj(b) && !a.t && !b.t && valHash(a) === valHash(b);
+    for (const n of spliced) {
+      if (docs.has(n.doc.ref.id)) continue;
+      const refs = n.refs.slice(), vals = n.vals.slice();
+      let at = null;
+      const put = (r, dir) => {
+        if (r.node !== n) return;
+        if (r.t === "s") { const rem = dir < 0 ? r.inserted : r.removed, ins = dir < 0 ? r.removed : r.inserted; edit(refs, rem, ins, 1); edit(vals, rem, ins, 2); at = null; return; }
+        at ||= new Map(refs.map((x, i) => [x, i]));
+        const i = at.get(r.ref), v = valuesOf(r);
+        if (i !== undefined) vals[i] = dir < 0 ? v.before : v.after;
+      };
+      for (const r of path.back) put(r, -1);
+      for (const r of path.forward) put(r, 1);
+      let differs = vals.length !== n.vals.length;
+      for (let i = 0; !differs && i < vals.length; i++) if (!same(vals[i], n.vals[i])) differs = true;
+      if (differs) docs.add(n.doc.ref.id);
+    }
+    return docs;
+  }
+  // The project as it was at a saved moment (readState's reader: unchanged objects are the live ones),
+  // or null when the journal no longer holds the way to it.
+  function savedView(m) {
+    const path = savedPath(m);
+    return path ? readState(null, false, path) : null;
+  }
+  // The JSON text the shadow holds for an item of a document, when it holds one (a reader that stringifies
+  // the same item shares this string instead of keeping an equal copy). at: where the caller expects it in
+  // the list; without it the shadow's position index is asked only when a declared edit already built it.
+  function elementText(doc, item, at) {
+    const L = root?.kids.get("documents");
+    if (L?.t !== "l") return undefined;
+    const d = L.vals[L.refs.indexOf(doc)], n = d?.t === "o" ? d.kids.get("items") : null;
+    if (n?.t !== "a") return undefined;
+    const i = at !== undefined && n.refs[at] === item ? at : n.at ? place(n, item) : -1;
+    const v = i >= 0 ? n.vals[i] : undefined;
+    return typeof v === "string" ? v : undefined;
+  }
+  // way: the path to read (savedPath), else the way to state s.
+  function readState(s, libraryOnly, way) {
+    sync();
+    const path = way || pathTo(s);
     if (!root || !path) return null;
     let head = root;
     const overrides = new Map(), peers = [];
@@ -2369,9 +2526,9 @@ globalThis.WaffleUndoStore = (() => {
     const saved = {
       root, log, base, logBytes, shadowBytes, dirty, settled, pending,
       branches: branches.slice(), liveAct, liveFrom, H, F, liveState,
-      scope, warm, index, cleanFolder
+      scope, warm, index, cleanFolder, lastDropped
     };
-    root = null; log = []; base = 0; logBytes = shadowBytes = 0;
+    root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined;
     dirty = settled = false; scope = only = null; warm = false;
     pending = null; branches.length = 0; liveAct = null; liveFrom = -1;
     H = F = null; motionSince = null; liveState = null; cleanFolder = null;
@@ -2381,7 +2538,7 @@ globalThis.WaffleUndoStore = (() => {
   function resume(saved, verifiedProject = null) {
     cancelTimers(); owed = false;
     if (!saved) {
-      root = null; log = []; base = 0; logBytes = shadowBytes = 0;
+      root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined;
       dirty = settled = false; scope = only = null; warm = false;
       for (const k in vs) vs[k] = 0; pending = null; branches.length = 0;
       liveAct = null; liveFrom = -1; H = F = null; motionSince = null;
@@ -2389,7 +2546,7 @@ globalThis.WaffleUndoStore = (() => {
       return;
     }
     ({root, log, base, logBytes, shadowBytes, dirty, settled, pending,
-      liveAct, liveFrom, H, F, liveState, scope, warm, index, cleanFolder} = saved);
+      liveAct, liveFrom, H, F, liveState, scope, warm, index, cleanFolder, lastDropped} = saved);
     branches.length = 0; branches.push(...saved.branches);
     only = null; motionSince = null;
     gap();
@@ -2399,10 +2556,12 @@ globalThis.WaffleUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, park, resume, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
+    // The copper the retained records hold, in bytes. fresh: counted again from every record (a test compares the two).
+    copperBytes: fresh => fresh ? copperCounted() : copperHeld().bytes,
     // fresh: worked out again from the stored values, with nothing kept from before (a test compares the two).
     hash: fresh => { sync(); if (fresh && root) forget(root); return root ? nodeHash(root) : null; }, prime: () => prime(null),
     // The content hash of a board and what surrounds it, as recorded: the document (its items in
@@ -2435,6 +2594,6 @@ globalThis.WaffleUndoStore = (() => {
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
-    reset(verifiedProject = null) { root = null; log = []; base = 0; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
+    reset(verifiedProject = null) { root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
     limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})});
 })();

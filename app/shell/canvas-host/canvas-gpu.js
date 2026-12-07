@@ -1041,7 +1041,8 @@ void main(){
       }
       return out;
     } else if (i.kind === "track" && geometry) {
-      const owner = geometry.owner(sourceOwner(S.cache,i.id));
+      // The instances are uploaded and kept on the GPU: the resolved features are not kept (once).
+      const owner = geometry.owner(sourceOwner(S.cache,i.id), true);
       let path, samples;
       for (const {key, ink, net} of owner?.features || []) {
         if (ink.kind !== "stroke") continue;
@@ -1113,7 +1114,9 @@ void main(){
     }
     S.recs.delete(id);
   }
-  function add(S, i, previous, geometry) { const r = emit(S, i, previous, geometry); if (r.length) { S.recs.set(i.id, r); for (const x of r) S.fresh.push(x); } return r; }
+  // The record kept per object is an exact-size copy: the list emit() grew by pushing has room for
+  // many more ranges than the one or two most objects take.
+  function add(S, i, previous, geometry) { const r = emit(S, i, previous, geometry); if (r.length) { S.recs.set(i.id, r.slice()); for (const x of r) S.fresh.push(x); } return r; }
   function replace(S, i, insertedBefore, geometry) {
     const previous = S.recs.get(i.id); kill(S, i.id);
     const next = add(S, i, previous, geometry);
@@ -1139,7 +1142,7 @@ void main(){
         if (i === last) range[2]++;
         else {
           const recs = S.recs.get(i.id).filter(r => r[0] !== b);
-          recs.push(range = [b, s, 1]); S.recs.set(i.id, recs); last = i;
+          recs.push(range = [b, s, 1]); S.recs.set(i.id, recs.slice()); last = i;
         }
       }
     }
@@ -2597,6 +2600,41 @@ void main(){
     at.cursor = sum.cursor;
     return true;
   }
+  // The ids a view's options mark as chosen (canvas.js chosen()).
+  function chosenIds(opts) {
+    const ids = new Set(opts.selectedIds || []);
+    if (opts.selected != null) ids.add(opts.selected);
+    return ids;
+  }
+  // Whether the layer order stands for another selection of the same view. An object that came into or
+  // left the selection may be met where it stands instead of with its batch, which moves a layer in the
+  // order only where that layer ties with another and is not met before the object: so every layer such
+  // an object paints either has a rank of its own (orderAt.alone), or was first met (orderMet) by an object
+  // before it in the list the order read (orderList). That list is read up to the latest of those first
+  // meetings, which come early in a board's list; past FIRST_MET objects the order is asked again.
+  const FIRST_MET = 4096;
+  function selectionStands(I, S, doc, defs, c, opts) {
+    const at = S.orderAt, was = S.orderChosen, met = S.orderMet, list = S.orderList;
+    if (!at || at.doc !== doc || at.defs !== defs || !was || !I.paintLayers || !c.byId) return false;
+    const now = chosenIds(opts);
+    if (now.size + was.size > 128) return false;
+    const stands = id => {
+      const item = c.byId.get(id);
+      if (!item) return true;
+      let before = -1;
+      for (const layer of I.paintLayers(doc, defs, item)) {
+        if (at.alone.has(layer)) continue;
+        const k = met?.get(layer);
+        if (k === undefined || !list || k >= Math.min(list.length, FIRST_MET)) return false;
+        if (k > before) before = k;
+      }
+      for (let k = 0; k <= before; k++) if (list[k] === item) return false;
+      return true;
+    };
+    for (const id of now) if (!was.has(id) && !stands(id)) return false;
+    for (const id of was) if (!now.has(id) && !stands(id)) return false;
+    return true;
+  }
   // A frame's view for the 2D top layer: the viewport, whether the active layer is painted
   // above everything, and the options for a flipped board. It also settles the order of layers that tie in
   // PCB.order, which canvas.js paints in the order it meets them in view.
@@ -2611,11 +2649,16 @@ void main(){
     const plan = layerPlan(st, opts, flipped);
     // Single-layer mode shows only the active layer and spanning Multi copper, whose ranks differ.
     const tied = opts.layerMode !== "single" && I.paintOrder && plan.tied;
-    const viewKey = tied ? [...cam, active, opts.layerMode, ...(opts.hidden || []), opts.highlight || "", opts.selected,
-      ...(opts.selectedIds || []), ...(goneIds(opts) || [])].join("|") : null, key = tied ? c.rev + "|" + viewKey : null;
+    const baseKey = tied ? [...cam, active, opts.layerMode, ...(opts.hidden || []), opts.highlight || "", ...(goneIds(opts) || [])].join("|") : null;
+    const viewKey = tied ? baseKey + "|" + [opts.selected, ...(opts.selectedIds || [])].join("|") : null, key = tied ? c.rev + "|" + viewKey : null;
     // The same view after an edit that cannot change the order (orderStands): the order is not asked again.
     if (tied && key !== S.orderKey && S.order && S.orderView === viewKey && S.orderPours === list && !opts.transientGeometry &&
-        orderStands(I, S, doc, defs, c)) S.orderKey = key;
+        orderStands(I, S, doc, defs, c)) { S.orderKey = key; S.orderRev = c.rev; }
+    // The same view and board with another selection: a selected object is painted on its own (not in its
+    // batch), so it may meet a layer first. Where every layer the objects that came into or left the
+    // selection paint has a rank of its own, no tie can change (selectionStands) and the order stands.
+    if (tied && key !== S.orderKey && S.order && S.orderBase === baseKey && S.orderRev === c.rev && S.orderPours === list && !opts.transientGeometry &&
+        selectionStands(I, S, doc, defs, c, opts)) { S.orderKey = key; S.orderView = viewKey; S.orderChosen = chosenIds(opts); }
     const orderChanged = tied && (key !== S.orderKey || S.orderPours !== list);
     if (orderChanged) {
       let pourLayers = null;
@@ -2645,6 +2688,7 @@ void main(){
         if (S.order?.size !== names.length || names.some((layer, i) => S.order.get(layer) !== i))
           S.order = new Map(names.map((l, i) => [l, i]));
         S.orderKey = key; S.orderPourSignature = contribution; S.orderView = viewKey;
+        S.orderBase = baseKey; S.orderRev = c.rev; S.orderChosen = chosenIds(opts); const first = I.firstMet?.(); S.orderMet = first?.met || null; S.orderList = first?.candidates || null;
         // The scene's layers whose rank no other layer of the order shares (orderStands).
         const E = G.WaffleEditSummary, cursor = !opts.transientGeometry && E ? E.cursor(doc, {defs}) : null;
         if (!cursor?.stamp) S.orderAt = null;

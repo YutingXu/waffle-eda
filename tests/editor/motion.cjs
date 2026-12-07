@@ -416,4 +416,22 @@ assert.ok(styles.has("style.css") && styles.has("shell/ui/controls.css"), "scan 
   delete globalThis.WafflePolygonPour;
 }
 
+// ---- a system setting with a change event: read once, then followed by the event ------------------
+{
+  const heard = []; let reads = 0, now = false;
+  const live = {get matches() { reads++; return now; }, addEventListener: (type, f) => { if (type === "change") heard.push(f); }};
+  globalThis.matchMedia = q => (/prefers-reduced-motion/.test(q) ? live : {matches: false});
+  const file = require.resolve("../../app/shell/workbench/editor-motion.js");
+  delete require.cache[file]; require(file);
+  const M2 = globalThis.WaffleMotion;
+  attr = null; input = null;
+  assert.equal(M2.level(), "full"); M2.level(); M2.moves();
+  assert.equal(reads, 1, "the query's match is read once");
+  now = true; for (const f of heard) f({matches: true});
+  assert.equal(M2.level(), "reduced", "the change event brings the new setting");
+  now = false; for (const f of heard) f({matches: false});
+  assert.equal(M2.level(), "full");
+  assert.equal(reads, 1, "and the match is not read again");
+}
+
 console.log("motion: ok");

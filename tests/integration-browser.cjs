@@ -511,6 +511,7 @@ async function importSurfaces(browser){
   await require("./formats/browser-translator-rule-views.js")(browser);
   await require("./editor/browser-menu-downloads.js")(browser);
   await require("./project/browser-project-archive.js")(browser);
+  await require("./editor/browser-doc-tabs-saved.js")(browser);
 }
 
 async function main(){

@@ -712,10 +712,14 @@ globalThis.WaffleCanvas = (() => {
   const TAIL_MAX=32;
   // Objects of the list passed over (nothing to draw) on the way to a neighbour with a rank (placeAt).
   const WALK_MAX=64;
+  // orderOnly: the layers met, by rank; orderMet is then where each is first met (Map layer -> the index in
+  // items; -1 for a pour's, items.length for a batch's).
+  let orderMet=null;
   function collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod,orderOnly=false){
-    const names=orderOnly?new Set():null, layers=orderOnly?null:new Map(), selectedParts=orderOnly?null:[];
+    const names=orderOnly?new Set():null, layers=orderOnly?null:new Map(), selectedParts=orderOnly?null:[], met=orderOnly?new Map():null;
+    let at=-1;
     function bucket(layer){
-      if(names){names.add(layer);return;}
+      if(names){if(!names.has(layer)){names.add(layer);met.set(layer,at);}return;}
       let found=layers.get(layer);
       if(!found){found={layer,items:[],parts:[],labels:[],pours:[]};layers.set(layer,found);}
       return found;
@@ -727,6 +731,7 @@ globalThis.WaffleCanvas = (() => {
       bucket(region.layer)?.pours.push(region);
     }
     for(const i of items){
+      at++;
       if(opts.hide?.has(i))continue; // collab-object-motion.js
       const batched=lod?.info.get(i),skip=batched&&lod.skip?.has(batched.chunk);
       if(i.kind!=="part"){
@@ -747,7 +752,7 @@ globalThis.WaffleCanvas = (() => {
       }
       if(names){
         for(const layer of PCB.partTextLayers(doc,i,def))
-          if(!names.has(layer) && PCB.visible(layer,i,opts))names.add(layer);
+          if(!names.has(layer) && PCB.visible(layer,i,opts))bucket(layer);
       }else for(const row of PCB.partText(doc,i,def)){
         if(!PCB.visible(row.text.layer,i,opts))continue;
         bucket(row.text.layer).labels.push(i,row);
@@ -755,9 +760,10 @@ globalThis.WaffleCanvas = (() => {
       }
       if(selectedParts && shown && chosen(i,opts))selectedParts.push(i);
     }
+    at=items.length;
     if(lod)for(const l of lod.layers)bucket(l);
     // Flipped board: bottom layers paint above top layers.
-    if(names)return [...names].sort((a,b)=>layerRank(a,opts,opts.flipped)-layerRank(b,opts,opts.flipped));
+    if(names){orderMet=met;return [...names].sort((a,b)=>layerRank(a,opts,opts.flipped)-layerRank(b,opts,opts.flipped));}
     const ordered=[...layers.values()].sort((a,b)=>layerRank(a.layer,opts,opts.flipped)-layerRank(b.layer,opts,opts.flipped));
     return {ordered,selectedParts};
   }
@@ -1062,42 +1068,68 @@ globalThis.WaffleCanvas = (() => {
     }
     return rev;
   }
-  // Content snapshots: an item's own data flattened into an array. An edit that keeps the item
-  // array but changes items in place is found by walking each item against its snapshot.
-  const ARR={},OBJ={},END={};
-  function flatten(v,out,depth){
-    if(typeof v!=="object" || v===null || depth>12){out.push(v);return out;}
-    if(Array.isArray(v)){
-      out.push(ARR,v.length);
-      for(let n=0;n<v.length;n++){const x=v[n];if(typeof x==="object" && x!==null)flatten(x,out,depth+1);else out.push(x);}
-      return out;
-    }
-    out.push(OBJ);
-    for(const k in v){const x=v[k];out.push(k);if(typeof x==="object" && x!==null)flatten(x,out,depth+1);else out.push(x);}
-    out.push(END);
-    return out;
-  }
-  let walk=null,at=0;
   const same=(x,v)=>x===v || (x!==x && v!==v);
-  function matches(v,depth){
-    if(typeof v!=="object" || v===null || depth>12)return same(walk[at++],v);
-    if(Array.isArray(v)){
-      if(walk[at++]!==ARR || walk[at++]!==v.length)return false;
-      for(let n=0;n<v.length;n++){const x=v[n];if(typeof x==="object" && x!==null){if(!matches(x,depth+1))return false;}else if(!same(walk[at++],x))return false;}
-      return true;
-    }
-    if(walk[at++]!==OBJ)return false;
-    for(const k in v){
-      if(walk[at++]!==k)return false;
-      const x=v[k];
-      if(typeof x==="object" && x!==null){if(!matches(x,depth+1))return false;}else if(!same(walk[at++],x))return false;
-    }
-    return walk[at++]===END;
-  }
-  const snapshot=i=>flatten(i,[],0);
-  function unchanged(i,s){if(!s)return false;walk=s;at=0;const ok=matches(i,0) && at===s.length;walk=null;return ok;}
-  // Document-level data (outline, rules, drawing tables) as one 32-bit hash.
   const f64=new Float64Array(1),u32=new Uint32Array(f64.buffer),FNV=16777619;
+  // Content prints: one number per item. An edit that keeps the item array but changes items in place
+  // is found by printing each item again and comparing. A print is a 32-bit hash of the item's own
+  // data (each key and value in order, arrays with their lengths, to depth 12; an object deeper than
+  // that by identity) times PRINT_SIZE, plus the number of values hashed (a size hint for the GPU
+  // memory retry). The hash mixes one 32-bit word per value (a number's two halves folded, a string
+  // hashed on its own first) with MurmurHash3's block step, so a change of any bit (a sign, a high bit
+  // of a coordinate) reaches every bit of the result.
+  // The running hash and count live in a typed array: a 32-bit value kept in a variable would be
+  // boxed at every step.
+  const PRINT_SIZE=1048576,PS=new Int32Array(2);
+  function mixPrint(x){
+    x=Math.imul(x,0xcc9e2d51);x=(x<<15)|(x>>>17);x=Math.imul(x,0x1b873593);
+    let h=PS[0]^x;h=(h<<13)|(h>>>19);PS[0]=Math.imul(h,5)+0xe6546b64;
+  }
+  function printValue(v,depth){
+    PS[1]++;
+    switch(typeof v){
+      case "number":if(v!==v)mixPrint(1);else{f64[0]=v;mixPrint(u32[0]^Math.imul(u32[1],0x9e3779b1));}return;
+      case "string":mixPrint(stringPrint(v));return;
+      case "boolean":mixPrint(v?4:5);return;
+      case "undefined":mixPrint(6);return;
+      case "object":if(v===null){mixPrint(7);return;}if(depth<=12)break;
+      // falls through: an object deeper than depth 12 (or a function, symbol or bigint) by identity
+      default:mixPrint(8);mixPrint(typeof v==="bigint"?Number(BigInt.asIntN(32,v)):printIdentity(v));return;
+    }
+    if(Array.isArray(v)){
+      PS[1]++;mixPrint(9);mixPrint(v.length);
+      for(let n=0;n<v.length;n++)printValue(v[n],depth+1);
+      return;
+    }
+    mixPrint(10);
+    for(const k in v){
+      // Keys are few and met again and again: each one's hash is kept.
+      let h=keyPrints.get(k);
+      if(h===undefined){if(keyPrints.size>=4096)keyPrints.clear();keyPrints.set(k,h=stringPrint(k));}
+      PS[1]++;mixPrint(h);printValue(v[k],depth+1);
+    }
+    PS[1]++;mixPrint(11);
+  }
+  // A string's own hash: two characters a step (FNV-1a over 32-bit words), folded once.
+  function stringPrint(v){
+    let h=v.length^0x7f4a7c15,n=0;
+    for(;n+1<v.length;n+=2)h=Math.imul(h^(v.charCodeAt(n)|v.charCodeAt(n+1)<<16),16777619);
+    if(n<v.length)h=Math.imul(h^v.charCodeAt(n),16777619);
+    return h^h>>>15;
+  }
+  const keyPrints=new Map(),printIds=new WeakMap();let nextPrintId=0;
+  function printIdentity(v){
+    if(typeof v==="symbol")return 12;
+    let n=printIds.get(v);if(n===undefined){n=++nextPrintId;printIds.set(v,n);}
+    return n;
+  }
+  function snapshot(i){
+    PS[0]=0x811c9dc5;PS[1]=0;printValue(i,0);
+    const n=PS[1];let h=PS[0]^n;h=Math.imul(h^h>>>16,0x85ebca6b);h=Math.imul(h^h>>>13,0xc2b2ae35);h^=h>>>16;
+    return (h>>>0)*PRINT_SIZE+Math.min(n,PRINT_SIZE-1);
+  }
+  const printSize=p=>p===undefined?0:p%PRINT_SIZE;
+  function unchanged(i,s){return s!==undefined && snapshot(i)===s;}
+  // Document-level data (outline, rules, drawing tables) as one 32-bit hash.
   function hashInto(h,v,depth){
     if(typeof v==="number"){f64[0]=v;return Math.imul(Math.imul(h^u32[0],FNV)^u32[1],FNV);}
     if(typeof v==="string"){h=Math.imul(h^v.length,FNV);for(let n=0;n<v.length;n++)h=Math.imul(h^v.charCodeAt(n),FNV);return h;}
@@ -1168,7 +1200,7 @@ globalThis.WaffleCanvas = (() => {
     let ctx=canvas.getContext("2d");
     let scale=8, referenceScale=8, cx=0, cy=0, width=0,height=0,dpr=1;
     // This view's internals for canvas-fast.js (lazy).
-    const I={netLabels:()=>netLabels,canvas,paint,sync,worldToScreen,drawItem,frame:()=>last,openingOverview:()=>!!openingOverview,armIdle:()=>armIdle(),repaint:cameraChanged=>repaint?.(cameraChanged && !!gesture),surfacesLost(){finishGesture();shown=null;},size:null,drawBoard,paintTop,query,canBatch,paintLayers,itemBox:(doc,defs,i)=>objectBox(i,doc,defs),paintOrder,pourState,pourFrame,airwireConnectivity,cam:()=>[cx,cy,scale,flipped,width,height,dpr],
+    const I={netLabels:()=>netLabels,canvas,paint,sync,worldToScreen,drawItem,frame:()=>last,openingOverview:()=>!!openingOverview,armIdle:()=>armIdle(),repaint:cameraChanged=>repaint?.(cameraChanged && !!gesture),surfacesLost(){finishGesture();shown=null;},size:null,drawBoard,paintTop,query,canBatch,paintLayers,itemBox:(doc,defs,i)=>objectBox(i,doc,defs),paintOrder,firstMet:()=>firstMet,pourState,pourFrame,airwireConnectivity,cam:()=>[cx,cy,scale,flipped,width,height,dpr],
       // Runs f with the camera at (x, y, s), then restores it (canvas-gpu.js prepares a wider gesture layer).
       withCamera(x,y,s,f){const a=cx,b=cy,k=scale;cx=x;cy=y;scale=s;try{return f();}finally{cx=a;cy=b;scale=k;}},
       // Exposed pan strips in the caller's units, [x0, y0, x1, y1]. The full-width strip owns the corner.
@@ -1188,7 +1220,9 @@ globalThis.WaffleCanvas = (() => {
       get ctx(){return ctx},set ctx(v){ctx=v},get cache(){return cache},set cache(v){setCache(v)},
       get connectivity(){return connectivity},set connectivity(v){connectivity=v},get pourCache(){return pourCache},set pourCache(v){pourCache=v},
       get lodUsed(){return lodUsed},set lodUsed(v){lodUsed=v},get orderUsed(){return orderUsed},set orderUsed(v){orderUsed=v},
-      set lodForce(v){lodForce=v},set orderForce(v){boardOrder.force=v&&new Map(v.map((l,i)=>[l,i]))},get exactNext(){return exactNext},drawAirwires,artworkViewport};
+      set lodForce(v){lodForce=v},set orderForce(v){boardOrder.force=v&&new Map(v.map((l,i)=>[l,i]))},get exactNext(){return exactNext},drawAirwires,artworkViewport,
+      // The batches' paths are dropped while the GPU draws the board (renderFrame); tests drop them here.
+      releaseBatches(){if(cache?.lod)batches.release(cache.lod);}};
     let cache=null, connectivity=null, pourCache=null, revs=0, repaint=null, deferred=null, preparing=null, openingOverview=null;
     // A renderer may park the previous scene. The label supplement belongs
     // to the active scene and should shed its extra references before parking.
@@ -1376,7 +1410,7 @@ globalThis.WaffleCanvas = (() => {
         for(const {id,item} of removed){
           const old=c.boxes.get(item);if(old)box=box?union(box,old):old.slice();
           c.index?.remove(item);if(c.lod)batches.remove(c.lod,item);
-          sizeDelta-=c.prints.get(item)?.length||0;
+          sizeDelta-=printSize(c.prints.get(item));
           c.boxes.delete(item);c.prints.delete(item);c.byId.delete(id);c.parameterLabels.delete(item);c.viaMarks.delete(item);
         }
       }
@@ -1386,7 +1420,7 @@ globalThis.WaffleCanvas = (() => {
       for(const i of changed){
         const old=c.boxes.get(i);
         const print=snapshot(i),before=c.prints.get(i);
-        if(before || c.byId.get(i.id)!==i)sizeDelta+=print.length-(before?.length||0);
+        if(before!==undefined || c.byId.get(i.id)!==i)sizeDelta+=printSize(print)-printSize(before);
         c.byId.set(i.id,i);c.prints.set(i,print);
         if(mayHaveViaMark(i))c.viaMarks.add(i);else c.viaMarks.delete(i);
         const b=objectBox(i,c.doc,c.defs);
@@ -1456,8 +1490,9 @@ globalThis.WaffleCanvas = (() => {
           (priorBounds?.[2]!==c.bounds?.[2] || priorBounds?.[3]!==c.bounds?.[3]))known=false;
       }
       // itemsKnown: changed and removed are every item that changed (box covers them), even when the
-      // pours changed too; known also says the pours did not change.
-      c.delta={from:c.rev,to:++revs,changed,removed,appendOnly,box,poursChanged,known:known&&!poursChanged,itemsKnown:known||complete&&!structural,sizeDelta};c.rev=c.delta.to;
+      // pours changed too; known also says the pours did not change. structural: objects came, went or
+      // moved in the list.
+      c.delta={from:c.rev,to:++revs,changed,removed,appendOnly,box,poursChanged,known:known&&!poursChanged,itemsKnown:known||complete&&!structural,sizeDelta,structural};c.rev=c.delta.to;
       globalThis.WaffleCanvasFast?.damage?.(I,c.doc,c.delta);
       globalThis.WaffleCanvasGPU?.damage?.(I,c,c.delta);
     }
@@ -2222,6 +2257,7 @@ globalThis.WaffleCanvas = (() => {
       // WebGL2 board renderer (canvas-gpu.js; Preferences › Display › Renderer): it draws the frame when it is in use.
       if(globalThis.WaffleCanvasGPU?.render(I,doc,defs,rotation?null:opts,g,frame)){
         if(shown){finishGesture();globalThis.WaffleCanvasFast?.releasePixels(I);shown=null;exactNext=false;}
+        if(cache?.lod)batches.release(cache.lod);
         finishDraw(span);
         prepareGeometry();
         return;
@@ -2299,9 +2335,14 @@ globalThis.WaffleCanvas = (() => {
       const lod=lodFor(doc,candidates,opts,viewport);
       return {candidates,lod,options:flipped?{...opts,flipped:true}:opts};
     }
+    // The layers met in view, by rank. firstMet() then says where each was first met: {met, candidates}, met
+    // indexing candidates (the objects read).
+    let firstMet=null;
     function paintOrder(doc,defs,opts,candidates,viewport=artworkViewport(null),pours){
       const plan=boardArtwork(doc,defs,opts,viewport,candidates||query(doc,defs,viewport));
-      return collectBoardLayers(plan.candidates,doc,defs,scale,plan.options,pours===undefined?pourFrame(doc,defs,opts).pours:pours,viewport,plan.lod,true);
+      const names=collectBoardLayers(plan.candidates,doc,defs,scale,plan.options,pours===undefined?pourFrame(doc,defs,opts).pours:pours,viewport,plan.lod,true);
+      firstMet={met:orderMet,candidates:plan.candidates};orderMet=null;
+      return names;
     }
     function paintArtwork(doc,defs,opts,area,pcb,substrate,F,artwork,frame){
       const viewport=artworkViewport(area);
@@ -2617,7 +2658,7 @@ globalThis.WaffleCanvas = (() => {
   }
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
   const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
-  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,edited(libraryPossible=true){
+  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,contentPrint:snapshot,edited(libraryPossible=true){
     editEpoch++;
     if(libraryPossible && globalThis.WaffleUndoStore?.unrecorded?.())pendingGeometry++;
   }};

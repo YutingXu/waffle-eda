@@ -17,6 +17,14 @@ const {board} = require("../support/stitched-ground.cjs");
 const P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, G = WaffleResolvedGeometry, quick = process.argv.includes("--quick");
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
+// Each item owner's resolved features and bores as text, with its layers.
+function byOwner(view) {
+  const out = new Map(), entry = owner => { const key = JSON.stringify(owner); let e = out.get(key); if (!e) out.set(key, e = {owner, parts: [], layers: new Set()}); return e; };
+  for (const feature of view.features()) { const e = entry(feature.key.owner); e.parts.push(feature); e.layers.add(feature.key.layer); }
+  for (const bore of view.bores()) entry(bore.key.owner).parts.push(bore);
+  for (const e of out.values()) e.text = JSON.stringify(e.parts);
+  return out;
+}
 function run(extra, steps, seed, label) {
   const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
   const {project, doc, defs} = board({twoNets: seed % 2 === 0});
@@ -66,7 +74,8 @@ function run(extra, steps, seed, label) {
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
-  let n = 0, incremental = 0, copper = 0, since = null, firsts = 0;
+  let n = 0, incremental = 0, copper = 0, since = null, firsts = 0, damaged = 0;
+  const damage = {since: null, view: null, owned: null}, filmValues = {maskExpansion: .07};
   const check = name => {
     const view = G.readEditor(project, doc);
     assert.ok(view, label + ", " + name + ": the editor's view is read");
@@ -87,6 +96,35 @@ function run(extra, steps, seed, label) {
     if (since && view.changes(since).kind === "incremental") incremental++;
     if (mine.some(f => f.key.role === "pour")) copper++;
     since = view.revision; n++;
+    // A second editor view (other film values) whose rows nothing reads but its changes: a row an
+    // edit replaces was never resolved, so its damage comes from the object as it was. Every object
+    // whose resolved geometry changed is named, with its old and new extents and layers.
+    const quiet = G.readEditor(project, doc, filmValues);
+    const now = G.read({kind: "snapshot", project, root: doc, revision: quiet.revision}, filmValues), owned = byOwner(now);
+    // As the GPU scene does, it reads some tracks once: their rows keep only their extents.
+    for (const [key, e] of owned) if (e.owner.kind === "item" && /^x?t/.test(e.owner.id) && r() < .3)
+      assert.equal(JSON.stringify(quiet.owner(e.owner, true)?.features), JSON.stringify(e.parts.filter(p => p.ink)), label + ", " + name + ": a track read once");
+    if (damage.since) {
+      const delta = quiet.changes(damage.since);
+      if (delta.kind === "incremental") {
+        const owners = new Set(delta.owners.map(o => JSON.stringify(o))), boxes = new Set(delta.bounds.map(b => b.join(","))), layers = new Set(delta.layers);
+        for (const key of new Set([...damage.owned.keys(), ...owned.keys()])) {
+          const was = damage.owned.get(key), is = owned.get(key);
+          if (was?.text === is?.text) continue;
+          const owner = (was || is).owner;
+          if (owner.kind !== "item") continue;
+          assert.ok(owners.has(JSON.stringify(owner)), label + ", " + name + ": the changes name " + owner.id);
+          for (const [view, side] of [[damage.view, was], [now, is]]) {
+            if (!side) continue;
+            const box = WaffleGeometryReceipts.ownerBounds(view, owner);
+            if (box) assert.ok(boxes.has(box.join(",")), label + ", " + name + ": the changes hold the extent of " + owner.id + (side === was ? " as it was" : " as it is"));
+            for (const layer of side.layers) assert.ok(layers.has(layer), label + ", " + name + ": the changes hold layer " + layer + " of " + owner.id);
+          }
+          damaged++;
+        }
+      }
+    }
+    damage.since = quiet.revision; damage.view = now; damage.owned = owned;
   };
   check("first");
   for (let k = 0; k < steps; k++) {
@@ -96,11 +134,43 @@ function run(extra, steps, seed, label) {
     if (Array.isArray(told) && r() < .6) U.record(project, {doc, items: told}); else U.record(project);
     check(name + " (step " + k + ")");
   }
-  console.log("ok - " + label + ": " + doc.items.length + " objects, " + n + " views equal a fresh snapshot, " + incremental + " brought up to date from the journal, " + copper + " with current copper, " + firsts + " kept first objects checked");
+  console.log("ok - " + label + ": " + doc.items.length + " objects, " + n + " views equal a fresh snapshot, " + incremental + " brought up to date from the journal, " + copper + " with current copper, " + firsts + " kept first objects checked, " + damaged + " changes of objects no one resolved");
   assert.ok(firsts > 10, label + ": the first objects of the layers of their own were kept and checked");
+  assert.ok(damaged > steps / 4, label + ": the changes of objects no one had resolved were checked (" + damaged + ")");
+  // What the rows keep: the live objects, read through copies; tracks read once keep only an extent.
+  const kept = G.keptRows(project, doc);
+  assert.ok(kept.track.shared > kept.track.rows / 2, label + ": most rows read the live objects");
+  // The rows of the editor's main view (features read at every step) keep results; the second view's tracks read once keep extents.
+  if (extra) assert.ok(kept.track.extents > 0, label + ": tracks read once keep their extents");
+  // The views read the live objects and keep what they resolved: none of it may freeze an object.
+  const frozen = (v, depth = 0) => v !== null && typeof v === "object" && (Object.isFrozen(v) || depth < 8 && Object.values(v).some(x => frozen(x, depth + 1)));
+  assert.ok(!doc.items.some(i => frozen(i)), label + ": no part of a live object is frozen");
   assert.ok(incremental > n * .5, label + ": most views were brought up to date, not rebuilt");
   assert.ok(copper > 0 && copper < n, label + ": the copper was current at some steps and not at others");
   U.reset();
+}
+// A drag moves live objects outside the journal; one that ends where it started leaves no record.
+// What the editor's view resolves meanwhile is not kept: once the drag is over the view still
+// equals a fresh snapshot.
+{
+  const {project, doc} = board({twoNets: true});
+  P.live.reset(); U.reset(); U.touch(project); U.sync(project);
+  const view = G.readEditor(project, doc), host = globalThis.WaffleNavHost;
+  const moved = doc.items.filter(i => i.kind === "track" || i.kind === "via");
+  let dragging = false;
+  globalThis.WaffleNavHost = {project: () => project, drag: () => dragging ? {before: true} : null};
+  try {
+    dragging = true;
+    for (const i of moved) { if (i.points) i.points = i.points.map(q => [q[0] + 1, q[1]]); else i.x += 1; }
+    assert.ok([...view.features()].length > 0, "the view reads during the drag");
+    for (const i of moved) { if (i.points) i.points = i.points.map(q => [q[0] - 1, q[1]]); else i.x -= 1; }
+    dragging = false;
+    const fresh = G.read({kind: "snapshot", project, root: doc, revision: view.revision});
+    // (The board's own copper report is read once per revision, whenever it is first asked for.)
+    const items = v => [...v.features()].filter(f => f.key.owner.kind === "item");
+    assert.deepEqual(items(view), items(fresh), "after a drag that ends where it started, the objects' features are a fresh snapshot's");
+    assert.deepEqual([...view.bores()], [...fresh.bores()], "and the bores");
+  } finally { globalThis.WaffleNavHost = host; U.reset(); }
 }
 run(0, quick ? 80 : 300, 3, "small board");
 run(0, quick ? 80 : 300, 8, "small board, two nets");

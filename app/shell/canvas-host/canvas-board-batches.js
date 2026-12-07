@@ -180,8 +180,18 @@ globalThis.WaffleCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer
   function lodRebuild(lod,ch){
     ch.layers=new Map();let box=null;
     for(const i of ch.items){const info=lod.info.get(i);box=box?union(box,info.box):info.box.slice();lodEmit(ch,i,info);}
-    ch.box=box;ch.dirty=false;
+    ch.box=box;ch.dirty=false;ch.pathless=false;
     for(const l of ch.layers.keys())lod.layers.add(l);
+  }
+  // The GPU draws the board: the chunks' paths (and their print records) are dropped. A chunk keeps
+  // its layers, entries and extent, so the batched layer order is unchanged; drawLOD makes its paths
+  // again, all at once, the next time it is drawn.
+  function lodRelease(lod){
+    for(const ch of lod.chunks.values()){
+      if(ch.dirty || ch.pathless)continue;
+      for(const L of ch.layers.values())for(const cat in L)for(const e of L[cat].values()){if(e.path)e.path=null;if(e.simple)e.simple=null;}
+      ch.pathless=true;
+    }
   }
   const chunkKey=(lod,box)=>Math.floor((box[0]+box[2])/2/lod.size)+","+Math.floor((box[1]+box[3])/2/lod.size);
   function lodAdd(lod,i,defs,box,doc){
@@ -209,6 +219,7 @@ globalThis.WaffleCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer
   // Draw one layer's batches of the given categories, chunk by chunk.
   function drawLOD(ctx,lod,layer,cats,scale,opts,fade,see){
     for(const cat of cats)for(const ch of lod.chunks){
+      if(ch.pathless)lodRebuild(lod,ch);
       const L=ch.layers.get(layer);
       if(!L || !L[cat].size)continue;
       for(const e of L[cat].values()){
@@ -222,5 +233,5 @@ globalThis.WaffleCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer
     }
     fade(1);
   }
-  return {special:lodSpecial, groups:lodGroups, add:lodAdd, replace:lodReplace, remove:lodRemove, rebuild:lodRebuild, draw:drawLOD};
+  return {special:lodSpecial, groups:lodGroups, add:lodAdd, replace:lodReplace, remove:lodRemove, rebuild:lodRebuild, draw:drawLOD, release:lodRelease};
 }};
