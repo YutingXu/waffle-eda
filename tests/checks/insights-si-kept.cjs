@@ -161,16 +161,24 @@ function ops(B, s) {
   const parked = [];
   const tracks = () => of("track").filter(t => t.points?.length > 1);
   return [
-    // (Offsets off the bus's pitch: two findings of two nets at one place are listed in an order a
-    // pass that keeps findings cannot tell, WaffleInsights' relist.)
-    ["move track", r => { const t = pick(r, tracks()), dx = (r() - .5) * 2, dy = pick(r, [-.25, .25, -1, 1, 3]) + r() * .01; s.ed.edit(() => { t.points = t.points.map(q => [q[0] + dx, q[1] + dy]); }, on(t)); return true; }],
+    // (Offsets on the bus's pitch as well as off it: two findings of two nets at one place are listed
+    // in the same order whichever pass found them.)
+    ["move track", r => { const t = pick(r, tracks()), dx = (r() - .5) * 2, dy = pick(r, [-.25, .25, -1, 1, 3]) + (r() < .5 ? 0 : r() * .01); s.ed.edit(() => { t.points = t.points.map(q => [q[0] + dx, q[1] + dy]); }, on(t)); return true; }],
+    // A track of another net drawn exactly on another one, and a via exactly on another via.
+    ["add track on another", r => { const o = pick(r, tracks()); const t = {...make.track(), layer: o.layer, net: pick(r, NETS.filter(n => n !== o.net)), width: o.width, points: o.points.map(q => q.slice())}; s.ed.edit(() => { doc().items.splice(Math.floor(r() * doc().items.length), 0, t); }, on(t)); return true; }],
+    // A layer change of another fast net on top of a bus's (its two tracks and its via): two nets'
+    // findings at one place.
+    ["add layer change on another", r => { const v = pick(r, of("via").filter(x => /^b\d+v\d+$/.test(x.id))); if (!v) return false; const k = v.id.replace(/v(\d+)$/, "t$1"), net = pick(r, FAST.filter(n => n !== v.net));
+      const parts = [doc().items.find(i => i.id === k + "a"), v, doc().items.find(i => i.id === k + "b")].filter(Boolean).map(o => ({...JSON.parse(JSON.stringify(o)), id: fresh("c"), net}));
+      s.ed.edit(() => { doc().items.push(...parts); }, on(...parts)); return true; }],
+    ["add via on another", r => { const o = pick(r, of("via")); if (!o) return false; const v = {...make.via(), net: pick(r, NETS.filter(n => n !== o.net)), x: o.x, y: o.y}; s.ed.edit(() => { doc().items.push(v); }, on(v)); return true; }],
     ["nudge track end", r => { const t = pick(r, tracks()); s.ed.edit(() => { t.points[0] = [t.points[0][0] + (r() - .5) * .4, t.points[0][1] + (r() - .5) * .4]; }, on(t)); return true; }],
     ["bend track", r => { const t = pick(r, tracks()), k = Math.floor(r() * t.points.length); s.ed.edit(() => { t.points[k] = [t.points[k][0] + (r() - .5) * 3, t.points[k][1] + (r() - .5) * 2]; }, on(t)); return true; }],
     ["track net", r => { const t = pick(r, tracks()); s.ed.edit(() => { t.net = pick(r, NETS); }, on(t)); return true; }],
     ["track width", r => { const t = pick(r, tracks()); s.ed.edit(() => { t.width = pick(r, [.1, .15, .2, .5, 1]); }, on(t)); return true; }],
     ["track layer", r => { const t = pick(r, tracks()); s.ed.edit(() => { t.layer = pick(r, ["Top", "Inner 2", "Bottom"]); }, on(t)); return true; }],
     ["add track", r => { const t = make.track(); s.ed.edit(() => { doc().items.push(t); }, on(t)); return true; }],
-    ["add track beside a bus", r => { const o = pick(r, tracks().filter(t => FAST.includes(t.net))); if (!o) return false; const t = {...make.track(), layer: o.layer, net: pick(r, NETS), points: o.points.map(q => [q[0], q[1] + pick(r, [-.3, .3, .45]) + r() * .01])}; s.ed.edit(() => { doc().items.splice(Math.floor(r() * doc().items.length), 0, t); }, on(t)); return true; }],
+    ["add track beside a bus", r => { const o = pick(r, tracks().filter(t => FAST.includes(t.net))); if (!o) return false; const t = {...make.track(), layer: o.layer, net: pick(r, NETS), points: o.points.map(q => [q[0], q[1] + pick(r, [-.3, .3, .45]) + (r() < .5 ? 0 : r() * .01)])}; s.ed.edit(() => { doc().items.splice(Math.floor(r() * doc().items.length), 0, t); }, on(t)); return true; }],
     ["move via", r => { const v = pick(r, of("via")); s.ed.edit(() => { v.x += (r() - .5) * 3; v.y += (r() - .5) * 3; }, on(v)); return true; }],
     ["move partial via", r => { const v = pick(r, of("via").filter(x => x.fromLayer)); if (!v) return false; s.ed.edit(() => { v.x += pick(r, [-2, -.5, .5, 2, 4]); }, on(v)); return true; }],
     ["via net and span", r => { const v = pick(r, of("via")); s.ed.edit(() => { v.net = pick(r, NETS); if (r() < .3) { v.fromLayer = "Top"; v.toLayer = pick(r, ["Inner 2", "Bottom"]); } else { delete v.fromLayer; delete v.toLayer; } }, on(v)); return true; }],

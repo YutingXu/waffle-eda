@@ -237,7 +237,6 @@ globalThis.WaffleInsightsUI = (() => {
   function finish(d, r, seq) {
     if (seq != null) seqs.set(d.id, seq);
     lastPass = {docId: d.id, ms: r.ms, mode: r.mode, why: r.why, ran: r.ran};
-    shown.delete(d.id);
     host.invalidate?.({overlay:true});
     publishTo(d);
     refreshMessages(d);
@@ -252,23 +251,46 @@ globalThis.WaffleInsightsUI = (() => {
     else if (cardFor?.doc === d.id) followCard(fresh.get(cardFor.key));
   }
   // The insights to show for a document: the engine's, without dismissed ones (re-read when the store changes).
+  // A hint the rule or the fab already reports for the same object is left out (one check per question).
+  // The list is kept: after a pass it changes by the findings the pass took out of and put into the
+  // engine's list (engine.delta), and only those are read.
   function current(d) {
     if (!d || !engine) return [];
     // (What shadows a hint, not the store's revision: the list stands over a publication that changes no shadow, this panel's own included.)
     const p = host.project(), s = p?.insights, K = G.WaffleChecks, sig = (s && typeof s === "object" ? Object.keys(s.dismissed || {}).join() + "|" + Object.keys(s.muted || {}).join() : "") + "|" + (K?.shadowVersion?.() ?? K?.revision?.() ?? "");
-    const c = shown.get(d.id);
-    if (c && c.sig === sig && c.project === p) return c.list;
-    // A hint the rule or the fab already reports for the same object is left out (one check per question).
-    let all = engine.list(d.id);
-    const remote = workerResults.get(d.id)?.insights;
-    if (remote?.length) all = all.length ? all.concat(remote).sort(E().order) : remote;
-    const list = E().visible(p, all).filter(x => !K?.shadowed?.(K.fromInsight(x)));
-    shown.set(d.id, {sig, list, project: p});
+    const c = shown.get(d.id), all = engine.list(d.id), remote = workerResults.get(d.id)?.insights;
+    const same = c && c.sig === sig && c.project === p && c.remote === remote;
+    if (same && c.all === all) return c.list;
+    const st = E().store(p), keep = x => !E().isDismissed(st, x) && !hidden(K, x);
+    let list;
+    const delta = same && !remote?.length ? engine.delta(d.id) : null;
+    if (delta && delta.from === c.all) list = E().follow(c.list, delta, keep);
+    else {
+      const both = remote?.length ? all.length ? all.concat(remote).sort((a, b) => E().order(a, b) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) : remote : all;
+      list = both.filter(keep);
+    }
+    shown.set(d.id, {sig, list, all, remote, project: p});
     return list;
+  }
+  // Whether a stricter finding of the same question reports a hint already. Only the checks whose
+  // question DRC or the fab share are adapted to ask.
+  const sharedQuestion = new Map();
+  function hidden(K, x) {
+    if (!K?.shadowed) return false;
+    let shared = sharedQuestion.get(x.check);
+    if (shared === undefined) { const id = K.checkId?.insights?.(x); sharedQuestion.set(x.check, shared = !id || !K.mergedId || K.mergedId(id) !== id); }
+    return shared && K.shadowed(adapt(x));
+  }
+  // Each finding is adapted for the check store once (a pass keeps the findings it did not replace).
+  const adapted = new WeakMap();
+  function adapt(x) {
+    let v = adapted.get(x);
+    if (v === undefined) { v = G.WaffleChecks.fromInsight(x); adapted.set(x, v); }
+    return v;
   }
 
   // The check store (checks.js): the insights shown for this document (dismissed ones left out).
-  function publishTo(d) { const K = G.WaffleChecks; if (K && d) K.publish(d.id, "insights", current(d), K.fromInsight); }
+  function publishTo(d) { const K = G.WaffleChecks; if (K && d) K.publish(d.id, "insights", current(d), adapt); }
 
   // ---------------------------------------------------------------- drawing
   function inkFor(d) {

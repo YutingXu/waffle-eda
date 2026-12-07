@@ -1,0 +1,314 @@
+"use strict";
+// Design Insights checks that read only what an edit changed (app/packages/insights/insights.js and
+// insights-pcb.js, insights-intent.js), against a from-scratch pass. Seeded random edits made the way
+// the editor makes them (declared and undeclared edits, Undo, Redo, a replaced object, a renamed id,
+// objects exactly on others, refills), on a board of ICs, decoupling capacitors, links across an
+// isolation barrier, poured copper with islands and necks, small and of thousands of objects (the
+// journal indexes lists of 512 and more differently). After every step:
+//   * the engine's findings equal WaffleInsights.analyze, every field and the order;
+//   * a reader that keeps its own list from the engine's (as the editor's Insights panel does,
+//     WaffleInsights.follow with engine.delta) equals that list filtered anew;
+//   * a check that has nothing to read again is not run: the pour checks without a refill or an
+//     edited polygon, the barrier check without an edited part, the decoupling check without an
+//     edited part or pad; the decoupling check reads the nets of the edited objects only.
+// Also: a move leaves the net-intent facts as they were (net-intent-index.js), a value does not; and
+// a listed finding's fix keeps nothing of the pass that found it alive.
+// Run: node tests/checks/insights-scoped.cjs [--quick]
+const assert = require("node:assert/strict");
+const P = require("../support/app-source-paths.cjs");
+for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
+  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "erc", "design-query", "undo-store", "edit-summary", "net-intent-index", "insights", "insights-pcb", "insights-sch", "insights-intent"]) require(P.appFile(m + ".js"));
+const A = Waffle, I = WaffleInsights, U = WaffleUndoStore, S = WaffleStackup, PP = WafflePolygonPour, X = WaffleNetIntentIndex;
+const quick = process.argv.includes("--quick");
+let passed = 0;
+const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
+function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const pick = (r, list) => list[Math.floor(r() * list.length)];
+const drain = it => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+const shown = x => JSON.stringify([x.key, x.check, x.severity, x.title, x.message, x.why, x.objects, x.at, x.net, x.netPair, x.line, x.land, x.box, x.layer, x.value, x.subject, x.fix?.label, x.dismissalKeys]);
+
+// ---------------------------------------------------------------- the board
+const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const pad = (number, x, y, w = .5, h = .6) => ({number: String(number), x, y, w, h, shape: "rect"});
+const soic = {id: "soic8", name: "SOIC-8", prefix: "U", footprint: {shapes: [], pads: [1, 2, 3, 4].map(k => pad(k, -2.7, (k - 2.5) * 1.27)).concat([5, 6, 7, 8].map(k => pad(k, 2.7, (6.5 - k) * 1.27)))}};
+const two = {id: "r0402", name: "0402", prefix: "R", footprint: {shapes: [], pads: [pad(1, -.5, 0), pad(2, .5, 0)]}};
+const library = [soic, two], defs = new Map(library.map(d => [d.id, d]));
+const SUPPLY = ["P3V3", "P1V8", "VDD_ISO"], GROUNDS = ["GND", "GND_ISO", "AGND"], SIGNALS = ["SDA", "SCL", "CLK0", "RESET", "TX", "RX", "EN"];
+const NETS = [...SUPPLY, ...GROUNDS, ...SIGNALS];
+const CHECKS = ["decap", "isolationBridgeBoard", "neck", "deadCopper", "pourFailed", "acuteAngle", "viaInPad", "silk", "stub", "edgeCopper"];
+let uid = 0;
+const fresh = p => p + "-x" + (++uid);
+function makeProject(count, seed) {
+  const r = rng(seed), d = A.sheet("pcb", "Board"), W = Math.max(50, Math.sqrt(count) * 5), H = W * .7;
+  d.outline = rect(0, 0, W, H);
+  d.stackup = {version: 1, layers: S.build(["Signal", "Plane", "Signal", "Signal"]).layers};
+  // Poured copper: ground on Top and Inner 1 around everything, with Remove Dead Copper off (its islands are findings).
+  d.items.push({id: "gt", kind: "polygon", net: "GND", layer: "Top", points: rect(0, 0, W, H), removeDeadCopper: false},
+    {id: "gi", kind: "polygon", net: "GND", layer: "Inner 1", points: rect(0, 0, W / 2, H), removeDeadCopper: false},
+    {id: "gb", kind: "polygon", net: "GND_ISO", layer: "Bottom", points: rect(W * .6, 0, W, H), removeDeadCopper: false});
+  const make = {
+    ic: () => ({id: fresh("u"), kind: "part", def: "soic8", ref: "U" + (++uid), value: "MCU", x: r() * (W - 8) + 4, y: r() * (H - 8) + 4, angle: pick(r, [0, 90]),
+      pinNets: Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map(k => [String(k), k === 4 ? pick(r, GROUNDS) : k === 8 || k === 5 ? pick(r, SUPPLY) : pick(r, NETS)]))}),
+    cap: () => ({id: fresh("c"), kind: "part", def: "r0402", ref: "C" + (++uid), value: "100n", x: r() * (W - 4) + 2, y: r() * (H - 4) + 2, angle: pick(r, [0, 90]), pinNets: {"1": pick(r, SUPPLY), "2": pick(r, GROUNDS)}}),
+    link: () => ({id: fresh("r"), kind: "part", def: "r0402", ref: pick(r, ["R", "FB", "JP"]) + (++uid), value: pick(r, ["0R", "0", "10k", "1k", "0R"]), x: r() * (W - 4) + 2, y: r() * (H - 4) + 2, angle: 0,
+      pinNets: {"1": pick(r, GROUNDS), "2": pick(r, [...GROUNDS, ...SIGNALS])}}),
+    track: () => { const x = r() * (W - 10), y = r() * (H - 4); return {id: fresh("t"), kind: "track", net: pick(r, NETS), layer: pick(r, ["Top", "Inner 1", "Bottom"]), width: pick(r, [.15, .2, .3]), points: [[x, y], [x + 2 + r() * 6, y + (r() - .5) * 3], [x + 3 + r() * 6, y + r() * 4]]}; },
+    via: () => ({id: fresh("v"), kind: "via", net: pick(r, NETS), x: r() * W, y: r() * H, diameter: .6, drill: .3, layer: "Multi"}),
+    silk: () => { const x = r() * (W - 4), y = r() * (H - 2); return {id: fresh("k"), kind: "graphic", layer: "Silk", width: .15, points: [[x, y], [x + 3, y], [x + 3, y + 1]]}; }};
+  const share = {ic: .05, cap: .12, link: .06, track: .5, via: .2, silk: .07};
+  for (const [kind, f] of Object.entries(share)) for (let k = 0; k < Math.max(3, Math.round(count * f)); k++) d.items.push(make[kind]());
+  const p = A.project("Scoped"); p.documents = [d]; p.library = library.slice();
+  return {project: p, make, W, H};
+}
+
+// A small editor over the undo store, as editor.js uses it, and the editor's insights client.
+function editor(project) {
+  U.reset(); U.touch(project); U.sync(project);
+  const history = [], future = [];
+  return {
+    get project() { return project; },
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); },
+    derive(fn, touched) { fn(project); U.touch(project, touched); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; }
+  };
+}
+// The panel's reader: it hides some findings (as dismissed ones are) and keeps its list from pass to pass.
+const hidden = x => x.key.charCodeAt(x.key.length - 1) % 3 === 0;
+function client(ed, docOf) {
+  const e = I.engine();
+  let mine = null;
+  return {e, pass() {
+    const res = drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: CHECKS}));
+    const all = e.list(docOf().id), delta = e.delta(docOf().id), keep = x => !hidden(x);
+    const list = mine && mine.all === all ? mine.list : mine && delta && delta.from === mine.all ? I.follow(mine.list, delta, keep) : all.filter(keep);
+    mine = {all, list, followed: !!(mine && delta && delta.from === mine.all)};
+    return {...res, mine};
+  }};
+}
+function same(where, res, ed, doc) {
+  const a = res.insights.map(shown), b = I.analyze(ed.project, doc, defs, {checks: CHECKS}).insights.map(shown);
+  if (a.join("\n") !== b.join("\n")) {
+    const as = new Set(a), bs = new Set(b);
+    let at = 0;
+    while (a[at] === b[at]) at++;
+    assert.fail(where + " (" + res.mode + (res.why ? " " + res.why : "") + "): incremental differs from a full pass\n  only incremental: " + a.filter(x => !bs.has(x)).slice(0, 3).join("\n    ") +
+      "\n  only full: " + b.filter(x => !as.has(x)).slice(0, 3).join("\n    ") + "\n  first difference at " + at + ":\n    " + a.slice(at, at + 2).join("\n    ") + "\n  full:\n    " + b.slice(at, at + 2).join("\n    "));
+  }
+  const want = res.insights.filter(x => !hidden(x));
+  assert.ok(res.mine.list.length === want.length && res.mine.list.every((x, k) => x === want[k]), where + ": the reader's kept list differs from the list filtered anew");
+  return b.length;
+}
+
+// ---------------------------------------------------------------- edits
+function ops(B, s) {
+  const doc = () => s.doc, of = k => doc().items.filter(i => i.kind === k), on = (...items) => ({doc: doc(), items}), {make} = B;
+  const parts = () => of("part"), tracks = () => of("track").filter(t => t.points?.length > 1);
+  return [
+    ["move part", r => { const p = pick(r, parts()); s.ed.edit(() => { p.x += (r() - .5) * 6; p.y += (r() - .5) * 6; }, on(p)); return true; }],
+    ["move part (no hint)", r => { const p = pick(r, parts()); s.ed.edit(() => { p.x += (r() - .5) * 3; }); return true; }],
+    ["part pin net", r => { const p = pick(r, parts()), k = pick(r, Object.keys(p.pinNets)); s.ed.edit(() => { p.pinNets = {...p.pinNets, [k]: pick(r, NETS)}; }, on(p)); return true; }],
+    ["part value", r => { const p = pick(r, parts().filter(x => x.def === "r0402")); if (!p) return false; s.ed.edit(() => { p.value = pick(r, ["0R", "10k", "100n", "1k"]); }, on(p)); return true; }],
+    ["part designator", r => { const p = pick(r, parts()); s.ed.edit(() => { p.ref = pick(r, ["C", "R", "FB", "U", "IC", "L"]) + (++uid); }, on(p)); return true; }],
+    ["add capacitor", r => { const c = make.cap(); s.ed.edit(() => { doc().items.push(c); }, on(c)); return true; }],
+    ["add link", r => { const c = make.link(); s.ed.edit(() => { doc().items.push(c); }, on(c)); return true; }],
+    // Objects exactly on others: two parts' findings at one place.
+    ["add part on another", r => { const o = pick(r, parts()); const c = {...JSON.parse(JSON.stringify(o)), id: fresh("p"), ref: o.ref.replace(/\d+$/, "") + (++uid), pinNets: {...o.pinNets, "1": pick(r, NETS)}};
+      s.ed.edit(() => { doc().items.splice(Math.floor(r() * doc().items.length), 0, c); }, on(c)); return true; }],
+    ["add track on another", r => { const o = pick(r, tracks()); const t = {...JSON.parse(JSON.stringify(o)), id: fresh("t"), net: pick(r, NETS.filter(n => n !== o.net))}; s.ed.edit(() => { doc().items.push(t); }, on(t)); return true; }],
+    ["move track", r => { const t = pick(r, tracks()), dx = (r() - .5) * 4, dy = (r() - .5) * 4; s.ed.edit(() => { t.points = t.points.map(q => [q[0] + dx, q[1] + dy]); }, on(t)); return true; }],
+    ["bend track", r => { const t = pick(r, tracks()), k = Math.floor(r() * t.points.length); s.ed.edit(() => { t.points[k] = [t.points[k][0] + (r() - .5) * 3, t.points[k][1] + (r() - .5) * 3]; }, on(t)); return true; }],
+    ["add track", r => { const t = make.track(); s.ed.edit(() => { doc().items.push(t); }, on(t)); return true; }],
+    ["move via", r => { const v = pick(r, of("via")); s.ed.edit(() => { v.x += (r() - .5) * 3; v.y += (r() - .5) * 3; }, on(v)); return true; }],
+    ["add silk", r => { const k = make.silk(); s.ed.edit(() => { doc().items.push(k); }, on(k)); return true; }],
+    ["polygon", r => { const g = pick(r, of("polygon")); if (!g) return false; s.ed.edit(() => { g.net = pick(r, GROUNDS); g.removeDeadCopper = r() < .2; }, on(g)); return true; }],
+    ["delete (undeclared)", r => { const o = pick(r, doc().items.filter(i => ["track", "via", "part"].includes(i.kind))); s.ed.edit(() => { doc().items.splice(doc().items.indexOf(o), 1); }); return true; }],
+    ["delete", r => { const o = pick(r, doc().items.filter(i => ["track", "via", "part"].includes(i.kind))); s.ed.edit(() => { doc().items.splice(doc().items.indexOf(o), 1); }, on(o)); return true; }],
+    ["replace part", r => { const o = pick(r, parts()), at = doc().items.indexOf(o), c = JSON.parse(JSON.stringify(o)); c.x += .3; s.ed.edit(() => { doc().items[at] = c; }, on(o, c)); return true; }],
+    ["rename id", r => { const o = pick(r, doc().items.filter(i => ["track", "part"].includes(i.kind))); s.ed.edit(() => { o.id = o.id + "r" + (++uid); }, on(o)); return true; }],
+    ["undo", () => s.ed.go(-1)], ["undo", () => s.ed.go(-1)], ["redo", () => s.ed.go(1)]
+  ];
+}
+function refill(s) {
+  const stale = PP.inspectCopper(s.doc, defs, {project: s.ed.project}).stale.slice();
+  if (stale.length) s.ed.derive(() => PP.apply(s.doc, defs, {project: s.ed.project, only: stale, derived: true}));
+  return stale.length;
+}
+const ranAs = (res, id) => res.ran?.find(x => x.id === id);
+const how = new Map();
+function soak(label, count, seed, steps) {
+  const B = makeProject(count, seed), ed = editor(B.project), docOf = () => ed.project.documents[0], c = client(ed, docOf);
+  const s = {ed, get doc() { return docOf(); }};
+  ed.edit(() => { PP.apply(s.doc, defs, {project: ed.project}); });
+  const r = rng(seed * 7 + 1), list = ops(B, s);
+  list.push(["refill", () => refill(s) > 0]);
+  let res = c.pass(), most = same(label + " open", res, ed, s.doc), followed = 0;
+  for (let step = 1; step <= steps; step++) {
+    let kind, guard = 0;
+    do kind = pick(r, list); while (!kind[1](r) && ++guard < 20);
+    res = c.pass();
+    const where = label + " seed " + seed + " step " + step + " (" + kind[0] + ")";
+    const h = how.get(kind[0]) || {incremental: 0, none: 0, full: 0};
+    how.set(kind[0], h); h[res.mode]++;
+    if (res.mode === "incremental") {
+      // What has nothing to read again is not run.
+      if (/^(move|bend|add) track|^move via|^add silk/.test(kind[0])) for (const id of ["decap", "isolationBridgeBoard", "neck", "deadCopper"]) assert.ok(!ranAs(res, id), where + ": " + id + " ran");
+      if (/part/.test(kind[0]) && !/refill/.test(kind[0])) for (const id of ["neck", "deadCopper"]) assert.ok(!ranAs(res, id), where + ": " + id + " ran");
+      // The decoupling check reads the nets of the edited part (as it was and as it is): two parts at most.
+      const dc = ranAs(res, "decap");
+      if (dc && /^move part$|^part value|^part designator|^add capacitor|^add link/.test(kind[0])) assert.ok(dc.nets <= 16, where + ": the decoupling check read " + dc.nets + " nets");
+    }
+    if (res.mine.followed) followed++;
+    most = Math.max(most, same(where, res, ed, s.doc));
+  }
+  assert.ok(followed > steps / 3, label + ": the reader followed the engine's list on " + followed + " of " + steps + " passes");
+  console.log("  " + label + " seed " + seed + ": " + steps + " steps, up to " + most + " insights, the reader followed " + followed + " passes");
+  return most;
+}
+
+test("a small board: the scoped checks equal a full pass after every random edit", () => {
+  let most = 0;
+  for (const seed of [1, 2, 3]) most = Math.max(most, soak("small", 120, seed, quick ? 25 : 60));
+  assert.ok(most > 10, "the board has findings to compare");
+});
+test("a board of thousands of objects", () => {
+  for (const seed of [4, 5]) soak("large", quick ? 1200 : 2400, seed, quick ? 15 : 35);
+});
+
+// ---------------------------------------------------------------- cases the random edits seldom make
+test("each kind of finding is found on the board: the soak compares them", () => {
+  const B = makeProject(800, 11), ed = editor(B.project), doc = ed.project.documents[0];
+  ed.edit(() => { PP.apply(doc, defs, {project: ed.project}); });
+  const got = new Set(I.analyze(ed.project, doc, defs, {checks: CHECKS}).insights.map(x => x.check));
+  for (const id of ["decap", "isolationBridgeBoard", "deadCopper", "acuteAngle", "silk"]) assert.ok(got.has(id), id + " finds something on the soak's board");
+});
+test("a move leaves the board's net-intent facts as they were; a value, pin net or designator does not", () => {
+  const B = makeProject(300, 12), ed = editor(B.project), doc = ed.project.documents[0], part = doc.items.find(i => i.kind === "part" && i.def === "r0402");
+  const F0 = X.facts(ed.project, defs);
+  ed.edit(() => { part.x += 1; }, {doc, items: [part]});
+  assert.equal(X.facts(ed.project, defs), F0, "a moved part");
+  const t = doc.items.find(i => i.kind === "track");
+  ed.edit(() => { t.points[0][0] += 1; }, {doc, items: [t]});
+  assert.equal(X.facts(ed.project, defs), F0, "a moved track");
+  for (const [what, fn] of [["value", () => { part.value = part.value === "0R" ? "10k" : "0R"; }], ["pin net", () => { part.pinNets = {...part.pinNets, "2": "EN"}; }], ["designator", () => { part.ref = "FB" + (++uid); }],
+    ["net of a track", () => { t.net = t.net === "SDA" ? "SCL" : "SDA"; }]]) {
+    const before = X.facts(ed.project, defs);
+    ed.edit(fn, {doc, items: [what === "net of a track" ? t : part]});
+    assert.notEqual(X.facts(ed.project, defs), before, "a changed " + what);
+  }
+  const before = X.facts(ed.project, defs);
+  ed.go(-1);
+  assert.notEqual(X.facts(ed.project, defs), before, "an undo");
+  // A part replaced by another object under its id, the same in every field: the facts name the new one.
+  const at = doc.items.indexOf(part), copy = JSON.parse(JSON.stringify(part)), was = X.facts(ed.project, defs);
+  ed.edit(() => { doc.items[at] = copy; }, {doc, items: [part, copy]});
+  const F = X.facts(ed.project, defs);
+  assert.notEqual(F, was, "a replaced part");
+  assert.ok(!F.boardTwo.some(x => x.part === part), "the old object is let go");
+});
+test("the barrier check reads the names of nets with the project's naming dictionary", () => {
+  const B = makeProject(300, 13), ed = editor(B.project), docOf = () => ed.project.documents[0], c = client(ed, docOf);
+  same("open", c.pass(), ed, docOf());
+  const part = docOf().items.find(i => i.kind === "part" && i.def === "r0402");
+  ed.edit(() => { part.pinNets = {"1": "ISORET", "2": "GND"}; part.value = "0R"; part.ref = "R" + (++uid); }, {doc: docOf(), items: [part]});
+  let res = c.pass();
+  same("a link to ISORET", res, ed, docOf());
+  assert.ok(!res.insights.some(x => x.check === "isolationBridgeBoard" && x.objects.includes(part.id)), "ISORET is no ground by its name alone");
+  // ISORET becomes an isolated ground by the naming dictionary.
+  ed.edit(p => { p.signals = {version: 1, tags: [], nets: {}, signals: [], conventions: {stems: {rail: [], ground: ["ISORET"], clock: []}}}; }, [{fields: ["signals"]}]);
+  res = c.pass();
+  same("a ground stem", res, ed, docOf());
+  assert.ok(res.insights.some(x => x.check === "isolationBridgeBoard" && x.objects.includes(part.id)), "ISORET reads as an isolated ground");
+  ed.go(-1);
+  same("undo", c.pass(), ed, docOf());
+});
+
+// A board of a few objects for one case, with the soak's client.
+function session(items) {
+  const d = A.sheet("pcb", "Board");
+  d.outline = rect(0, 0, 60, 40);
+  d.stackup = {version: 1, layers: S.build(["Signal", "Plane", "Signal", "Signal"]).layers};
+  d.items.push(...items);
+  const p = A.project("Case"); p.documents = [d]; p.library = library.slice();
+  const ed = editor(p), docOf = () => ed.project.documents[0], c = client(ed, docOf);
+  const s = {ed, get doc() { return docOf(); }, on: (...its) => ({doc: docOf(), items: its}), find: id => docOf().items.find(i => i.id === id)};
+  s.check = where => { const res = c.pass(); same(where, res, ed, docOf()); return res; };
+  return s;
+}
+const tr = (id, net, points, layer = "Top") => ({id, kind: "track", net, layer, width: .2, points});
+test("the barrier check follows an edited part: moved, no longer a bridge, a bridge again, deleted, put back", () => {
+  const s = session([{id: "fb", kind: "part", def: "r0402", ref: "FB1", value: "0R", x: 10, y: 10, angle: 0, pinNets: {"1": "GND_ISO", "2": "GND"}},
+    {id: "r9", kind: "part", def: "r0402", ref: "R9", value: "0R", x: 30, y: 10, angle: 0, pinNets: {"1": "GND_ISO", "2": "GND"}}]);
+  let res = s.check("open");
+  assert.equal(res.insights.filter(x => x.check === "isolationBridgeBoard").length, 2, "both links bridge the barrier");
+  const fb = s.find("fb"), r9 = s.find("r9");
+  s.ed.edit(() => { fb.x = 20; }, s.on(fb)); s.check("moved");
+  s.ed.edit(() => { fb.ref = "C1"; }, s.on(fb)); res = s.check("a capacitor now");
+  assert.ok(!res.insights.some(x => x.objects.includes("fb")), "a capacitor bridges nothing");
+  s.ed.edit(() => { r9.value = "10k"; }, s.on(r9)); s.check("10k");
+  s.ed.go(-1); s.check("undo"); s.ed.go(-1); s.check("undo");
+  s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(r9), 1); }, s.on(r9)); res = s.check("deleted");
+  assert.equal(res.insights.filter(x => x.check === "isolationBridgeBoard").length, 1);
+  s.ed.go(-1); s.check("put back");
+});
+test("an acute junction that a new track changes is found again, though neither of its tracks was edited", () => {
+  // a and b meet at (20, 10) at 60°; c comes between them and makes the narrowest angle there.
+  const s = session([tr("a", "SDA", [[30, 10], [20, 10]]), tr("b", "SDA", [[20, 10], [25, 18.66]])]);
+  let res = s.check("open");
+  assert.deepEqual(res.insights.filter(x => x.check === "acuteAngle").map(x => x.objects), [["a", "b"]]);
+  const c = tr("c", "SDA", [[20, 10], [22, 10.6]]);
+  s.ed.edit(() => { s.doc.items.push(c); }, s.on(c)); res = s.check("a third track at the junction");
+  assert.ok(!res.insights.some(x => x.check === "acuteAngle" && x.objects.join() === "a,b"), "the junction is now between other tracks");
+  s.ed.go(-1); s.check("undo");
+});
+test("of two findings of one key, the one listed is the same whichever pass found them", () => {
+  // a and b meet at both ends, at the same narrow angle: two junction findings of one key.
+  const s = session([tr("a", "SDA", [[10, 10], [30, 10]]), tr("b", "SDA", [[10, 10], [20, 13], [30, 10]]), {id: "v", kind: "via", net: "SCL", x: 50, y: 30, diameter: .6, drill: .3, layer: "Multi"}]);
+  let res = s.check("open");
+  assert.equal(res.insights.filter(x => x.check === "acuteAngle" && x.objects.join() === "a,b").length, 1, "one of the two is listed");
+  const v = s.find("v");
+  // A via comes near each junction in turn (each is found again on its own).
+  for (const at of [[30.5, 10.5], [9.5, 10.5], [50, 30], [30.5, 9.5]]) { s.ed.edit(() => { v.x = at[0]; v.y = at[1]; }, s.on(v)); s.check("via at " + at); }
+});
+test("a new fast net's first tracks are read for stubs in the pass that adds them", () => {
+  const s = session([tr("x", "SDA", [[5, 5], [10, 5]])]);
+  s.check("open");
+  const t1 = tr("t1", "CLK9", [[10, 20], [30, 20]]), t2 = tr("t2", "CLK9", [[20, 20], [20, 26]]);
+  s.ed.edit(() => { s.doc.items.push(t1, t2); }, s.on(t1, t2));
+  const res = s.check("a T on a new net");
+  assert.ok(res.insights.some(x => x.check === "stub" && x.net === "CLK9"), "the branch is a stub");
+  const t3 = s.find("x");
+  s.ed.edit(() => { t3.net = "CLK8"; t3.points = [[10, 30], [30, 30]]; }, s.on(t3)); s.check("a track moved to a new net");
+});
+
+// ---------------------------------------------------------------- memory
+// A finding's fix lives as long as the finding is listed; it must not keep the pass that found it
+// (its context: the whole board's lazy facts) alive.
+const gc = (() => {
+  if (typeof globalThis.gc === "function") return globalThis.gc;
+  try { require("v8").setFlagsFromString("--expose-gc"); return require("vm").runInNewContext("gc"); } catch { return null; }
+})();
+// (A WeakRef's target is held to the end of the job that made it: the check is made in one job and
+// the collector called in the next.)
+async function fixesKeepNoPass() {
+  if (!gc) { console.log("ok - a listed finding's fix keeps nothing of the pass that found it (skipped: no garbage collector to call)"); passed++; return; }
+  const B = makeProject(600, 14), doc = B.project.documents[0];
+  doc.items.push({id: "acute", kind: "track", net: "SDA", layer: "Top", width: .2, points: [[5, 5], [15, 5], [6, 6]]});
+  PP.apply(doc, defs, {project: B.project});
+  let ref = null;
+  I.register({id: "testContextProbe", kind: "pcb", severity: "tip", title: "probe", scope: "doc", run(ctx) { ref = new WeakRef(ctx); void ctx.pads; void ctx.padGrid; return []; }});
+  try {
+    const kept = I.analyze(B.project, doc, defs, {checks: [...CHECKS, "testContextProbe"]}).insights.filter(x => x.fix);
+    assert.ok(new Set(kept.map(x => x.check)).size >= 2, "findings with fixes of several checks are kept");
+    await new Promise(r => setTimeout(r, 0));
+    for (let k = 0; k < 4; k++) gc();
+    assert.equal(ref.deref() === undefined, true, "the pass's context is collected while its findings' fixes are held");
+    assert.ok(kept.every(x => typeof x.fix.apply === "function"));
+  } finally { I.register({id: "testContextProbe", kind: "pcb", severity: "tip", title: "probe", scope: "doc", on: false, run: () => []}); }
+  passed++; console.log("ok - a listed finding's fix keeps nothing of the pass that found it");
+}
+
+fixesKeepNoPass().then(() => {
+  console.log("how each kind of edit reached the engine (incremental / none / full):");
+  for (const [kind, h] of [...how].sort()) console.log("  " + kind.padEnd(24) + " incremental " + String(h.incremental).padStart(3) + "  none " + String(h.none).padStart(2) + "  full " + String(h.full).padStart(2));
+  console.log(passed + " scoped insight tests passed");
+}, e => { console.error(e); process.exitCode = 1; });
