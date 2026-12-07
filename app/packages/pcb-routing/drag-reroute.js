@@ -487,14 +487,19 @@ globalThis.WaffleDragReroute = (() => {
       if (o.revision != null) lengthCache.set(board, {revision:o.revision, map:store});
       if (!L?.targetFor) { const p = globalThis.WaffleLazy?.need?.("WaffleLength"); if (p?.then) p.then(() => { if (alive) idle(lengthJob); }, () => {}); return; }
       let i = 0;
+      // The job measures the board once, under a revision of its own (the board may be mid-drag, so no
+      // revision another reader keeps), and reads the length groups, and evaluates each, once for all its nets.
+      const measure = {revision: {}};
+      let target = null;
       const step = deadline => {
         while (alive && i < nets.length && deadline() > 1) {
           const net = nets[i++];
           try {
-            const t0 = store.has(net) ? null : L.targetFor(board, defs, net);
+            if (!target && !store.has(net)) { let gs = null; try { gs = L.groups?.(board, defs, measure) || null; } catch { gs = null; } target = gs ? {...measure, groups: gs, evaluations: new Map()} : measure; }
+            const t0 = store.has(net) ? null : L.targetFor(board, defs, net, target);
             let v = null;
             if (store.has(net)) v = store.get(net);
-            else if (t0 && finite(t0.target)) { const m = (L.matchLength || L.netLength)(board, defs, net); if (m && finite(m.length)) v = {target:t0.target, tolerance:finite(t0.tolerance) ? t0.tolerance : 0.1, base:m.length}; }
+            else if (t0 && finite(t0.target)) { const m = (L.matchLength || L.netLength)(board, defs, net, measure); if (m && finite(m.length)) v = {target:t0.target, tolerance:finite(t0.tolerance) ? t0.tolerance : 0.1, base:m.length}; }
             store.set(net, v);
             if (v) lengthNets.set(net, v);
           } catch { store.set(net, null); }
