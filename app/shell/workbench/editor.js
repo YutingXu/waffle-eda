@@ -1960,14 +1960,17 @@
   const pastePoint=p=>touchFree()?p:p.map(v=>A.snap(v,doc().grid));
   function selectable(i){return view.selectable(i,doc(),lineOpts(),defs)&&(!pcbEdit||pcbEdit.selectable(i));}
   function pruneSelection(){assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i)).map(i=>i.id),selected,true);}
-  function makeTranslation(frameOnly=false){
-    return WaffleEditSelection.translation(doc(),defs,doc().items.filter(i=>selectedIds.has(i.id)),
+  // (The selected objects by id, not by a pass over the document: a nudge costs what it moves. Inside an edit the
+  // journal's index waits for the edit, so a caller there looks them up before it: nudgeSelection.)
+  function makeTranslation(frameOnly=false,items=selectedItems()){
+    return WaffleEditSelection.translation(doc(),defs,items,
       {frameOnly,query:b=>view.query(doc(),defs,b)});
   }
   function nudgeSelection(dx,dy){
     if(!selectedIds.size)return;
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
-    let moved=[];edit(()=>{const t=makeTranslation();t.apply(dx,dy);t.finish();moved=[...t.affected,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    const items=selectedItems();
+    let moved=[];edit(()=>{const t=makeTranslation(false,items);t.apply(dx,dy);t.finish();moved=[...t.affected,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
   }
   // Re-place the designators of moved or rotated parts (and any they now cover). Call inside edit().
   function followDesignators(ids){
@@ -3429,9 +3432,16 @@
   window.addEventListener("blur",()=>{space=false;clearShortcuts();});
   document.addEventListener("pointerdown",clearShortcuts,true);
   document.addEventListener("focusin",clearShortcuts);
+  // A modal dialog or an open work menu, read from the document's lists of dialogs and menus (the browser keeps
+  // them) rather than by a selector over the whole page on every key.
+  function modalOpen(){
+    for(const d of document.getElementsByTagName("dialog"))if(d.open&&d.matches(":modal"))return true;
+    for(const m of document.getElementsByClassName("work-menu"))if(m.open&&m.localName==="details")return true;
+    return false;
+  }
   function keyState(e){
     return {kind:doc().kind,documentId:current,
-      modal:!!(document.querySelector("dialog:modal, details.work-menu[open]")||e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end")),canvas:e.target===canvas,
+      modal:!!(modalOpen()||e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end")),canvas:e.target===canvas,
       interactive:!["select","pan"].includes(tool),tool,selected:selectedIds.size>0,selectionCount:selectedIds.size,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),busRouting:!!routeSession?.bus,
       get rotatable(){return !!pending || drag?.kind==="text"&&!!drag.t.key || !!fieldSel&&!drag || movingObject?.item.kind==="part" || tool==="sch-place" || tool==="select"&&!drag&&selectedIds.size===1&&(active()?.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(active()));},
       canProperties:pcb() && (routing() || tool==="via") || !pcb() && (tool==="place"&&!!pending || tool==="sch-place" || tool==="label"),dragging:drag?.kind==="move"&&!!drag.before,sticky:!!drag?.sticky};
