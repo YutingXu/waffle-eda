@@ -360,6 +360,20 @@ test("a pair's pieces are split where the partner's segments end, as far as the 
   s.ed.edit(() => { cut.points = rect(36, 9, 38, 11); }, s.on([cut])); s.check("the cutout moved along");
 });
 
+test("Efficiency mode: the heavy pass after skipped ones reads what the edits changed, not the board", () => {
+  const B = makeProject(600, 77), ed = editor(B.project), docOf = () => ed.project.documents[0], e = I.engine();
+  const s = {ed, get doc() { return docOf(); }}, pass = heavy => drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: SI_CHECKS, skipHeavy: !heavy}));
+  pass(true);
+  const K = e.state(s.doc.id).memo.get("si.kept"), r = rng(78), list = ops(B, s).filter(([k]) => /track|via|part|undo|redo/.test(k));
+  for (let step = 1; step <= (quick ? 12 : 36); step++) {
+    let kind, guard = 0;
+    do kind = pick(r, list); while (!kind[1](r) && ++guard < 20);
+    const res = pass(step % 3 === 0);
+    if (step % 3) continue;
+    same("efficient step " + step + " (" + kind[0] + ")", res, ed, s.doc);
+    assert.equal(e.state(s.doc.id).memo.get("si.kept"), K, "step " + step + ": the analysis followed the skipped passes");
+  }
+});
 const steps = quick ? 20 : 60, seeds = n => Array.from({length: (quick ? 1 : n) + +(process.env.SEEDS || 0)}, (_, i) => i + 1);
 test("a small board: the kept analysis equals a fresh one after every random edit", () => {
   let most = 0;

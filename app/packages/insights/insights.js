@@ -11,7 +11,7 @@ if (!globalThis.WaffleEditSummary && typeof require === "function") require("../
 // insights-sch.js, the canvas markers, card, Messages group and Preferences page insights-ui.js.
 //
 // Checks: register({id, kind:"pcb"|"schematic", severity:"tip"|"advice", title, why, learnMore,
-//   scope, heavy?, needs?, dirtyKinds?, reach?, defaults, settings?, run(ctx, scope)}) where run
+//   scope, heavy?, needs?, dirtyKinds?, reach?, follow?, defaults, settings?, run(ctx, scope)}) where run
 //   returns (or, as a generator, yields its way to) [{objects, at, line?, box?, message, why?,
 //   sig, net?, fix?: {label, apply(doc, project, defs, touched)}}]. A fix that pushes onto touched what it
 //   changed ({doc, items}, as the undo journal's hints) has said all of it; one that pushes nothing has
@@ -40,7 +40,9 @@ if (!globalThis.WaffleEditSummary && typeof require === "function") require("../
 //   engine's own walks of the board yield every few milliseconds, and ctx.due() tells a check
 //   when it is time for it to yield.
 //   opts.skipHeavy (Efficiency mode) leaves cached heavy checks alone; the ones an edit concerned
-//   are owed (state(docId).owed, result.owed) and re-run whole by the next pass without it.
+//   are owed (state(docId).owed, result.owed) and re-run whole by the next pass without it. A
+//   check that keeps something of its own between passes is given each skipped pass's change
+//   (follow(ctx, change), as alsoNets is), so it can follow the edits all the same.
 // Headless: analyze(project, doc, defs, opts) → {insights, notes, ms} (full run, synchronous);
 //   headless(args, {project}) is MCP list_insights.
 //
@@ -693,7 +695,13 @@ globalThis.WaffleInsights = (() => {
       const ran = [], changes = new Map(); // check → what the pass changed of its findings (relist)
       try {
         for (const check of active) {
-          if (check.heavy && opts.skipHeavy && st.cache.has(check.id)) { if (dirty?.size || refill && check.copper || changedInputs.has(check.id) || opts.force) st.owed.add(check.id); continue; }
+          if (check.heavy && opts.skipHeavy && st.cache.has(check.id)) {
+            if (dirty?.size || refill && check.copper || changedInputs.has(check.id) || opts.force) st.owed.add(check.id);
+            // What the check keeps beside the engine's indexes still follows the edit (follow), so the
+            // pass that runs it owed reads what the edits changed, not the board.
+            if (!full && (dirty.size || refill) && check.follow) try { check.follow(ctx, change); } catch (e) { ctx.notes.push(check.title + ": " + e.message); }
+            continue;
+          }
           ctx.settings = settingsFor(check, opts);
           const prev = st.cache.get(check.id);
           const areaInput = check.areaInput?.(ctx, dirty, kinds);
