@@ -28,7 +28,7 @@
   // What the views owe (flushChrome): asked by a call in the task, drawn in the frame.
   const PAINT_AFTER_VIEWS=-1;
   let viewFrame=0,viewTimer=0,viewsOwed=false,flushing=false,inViewsFrame=false,chromePanel=false,chromeTools=false,chromeReuse=true,componentsAsked=false,followAsked=false;
-  let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false,undoneAsked=null;
+  let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false;
   let canvasInput=null, inputLoad=null, pendingInput=[];
   const coldContacts=new Map();
   function navEmit(t,detail){if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
@@ -868,8 +868,7 @@
     const needsFit=switching && !restoreDocumentView(false);
     change({source:"undo",touched:unitsKept?{fields:["units"]}:undefined});
     if(newSession){if(fileSession.imported)globalThis.WaffleEditorFiles?.bindSource(fileSession.imported);importSessionChanged();}
-    // The Undo highlight starts in the frame that shows the restore (it reads the records the jump replayed).
-    if(needsFit)fit();undoneAsked=doc();viewsLater();
+    if(needsFit)fit();globalThis.WaffleMotion?.undone?.(doc(),UNDO?.motion);
     info(tree?"Switched to the other branch":Math.abs(n)>1&&UNDO?(n>0?"Redone ":"Undone ")+Math.abs(n)+" steps":redo?"Redone":"Undone");
   }
   function routePath(a,b){
@@ -1764,7 +1763,6 @@
     try{
       followJournal();showEdited();
       if(dirtyAsked)showDirty();
-      if(undoneAsked){const d=undoneAsked;undoneAsked=null;globalThis.WaffleMotion?.undone?.(d,UNDO?.motion);}
       if(componentsAsked)renderComponents();
       if(chromePanel)inspect(chromeReuse);if(chromeTools)syncTools(true);
       if(framed.size){

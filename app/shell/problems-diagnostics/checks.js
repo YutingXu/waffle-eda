@@ -500,7 +500,8 @@ globalThis.WaffleChecks = (() => {
   // ---------------------------------------------------------------- the scheduler
   const scheduler = (() => {
     const clients = new Map();
-    let host = null, project = null, attached = false;
+    // edits: the number of edits seen (each task and timer notes it when it is made).
+    let host = null, project = null, attached = false, edits = 0;
     const visible = () => { try { return G.WafflePower?.visible?.() !== false; } catch { return true; } };
     const U = () => G.WaffleUndoStore;
     const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
@@ -538,10 +539,13 @@ globalThis.WaffleChecks = (() => {
     }
     // Plan a client's work after an edit: drop what is in flight (a newer edit abandons it), then queue
     // each document that is due after the client's debounce.
+    // o.since (an edit's number, edits): a client given work since that edit (a forced pass asked for after it,
+    // before the frame that plans it) keeps that work and is not planned again.
     function plan(id, o = {}) {
       if (!host) return;
       for (const c of id ? [clients.get(id)].filter(Boolean) : [...clients.values()]) {
         if (c.manual) continue; // queued by its owner (queue()), never re-planned or dropped by an edit
+        if (o.since != null && (c.timer?.edit >= o.since || [...c.tasks.values()].some(t => t.edit >= o.since))) continue;
         if (o.navigation && c.keepOnNavigation?.()) continue;
         cancel(c.id);
         if (c.enabled && !c.enabled()) continue;
@@ -555,7 +559,7 @@ globalThis.WaffleChecks = (() => {
           c.timer = null; workChanged(c);
           for (const d of docs) if (!wait || c.due(d, o)) queue(c, d, c.phase?.(d) || "idle", o);
         };
-        if (wait) { c.timer = {id:setTimeout(fire, wait), docs}; workChanged(c); } else fire();
+        if (wait) { c.timer = {id:setTimeout(fire, wait), docs, edit:edits}; workChanged(c); } else fire();
         // Efficiency mode: the heavy pass after a quiet while, for a document still being checked or
         // one the client owes heavy work (c.owes); the timer goes once no document owes any (run()).
         if (c.heavy && efficient()) c.heavyTimer = setTimeout(() => {
@@ -571,7 +575,7 @@ globalThis.WaffleChecks = (() => {
     function queue(c, d, phase, o = {}) {
       const key = c.key(d), prev = c.tasks.get(key), more = o.restart ? {...o, restart: false} : o;
       if (prev?.awaiting && !o.restart) return;
-      const task = prev && prev.it && !prev.done && !o.restart ? prev : {d, it: null, done: false, o: more};
+      const task = prev && prev.it && !prev.done && !o.restart ? prev : {d, it: null, done: false, o: more, edit: edits};
       if (prev && prev !== task) cancelTask(c, key);
       prev?.cancel?.();
       const token = task.token = (task.token || 0) + 1;
@@ -695,7 +699,8 @@ globalThis.WaffleChecks = (() => {
       };
       // The work after an edit is planned in the frame that shows it, once for every edit since the last frame:
       // a check request carries them all, and the edit's own task does not wait for it.
-      h.on?.("change", () => { if (bindProject()) notifyDocument(); pruneLayers(); planCurrent(); }, {frame: true});
+      h.on?.("change", () => { edits++; });
+      h.on?.("change", () => { if (bindProject()) notifyDocument(); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits}); }, {frame: true});
       h.on?.("document", () => { const replaced = bindProject(); notifyDocument(); planCurrent(!replaced && !replacementPlan); });
       h.on?.("replace", () => {
         if (!bindProject()) return;

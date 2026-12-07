@@ -654,8 +654,9 @@ globalThis.WaffleMotion = (() => {
     if (H || !host?.addRenderer) return;
     H = host;
     host.addRenderer((d, info) => fxCount && info?.active && (fx.fade || d?.id === doc$) ? OVERLAY : null);
-    // Each frame starts the effects of the edits made since the last one (an undo among other edits is an edit).
-    host.on?.("change", onChange, {frame: true});
+    // (In the edit's task: a cross-fade copies the canvas before the frame paints the edit, and an undo is
+    // told from other edits.)
+    host.on?.("change", onChange);
     host.on?.("document", () => {
       cancelFade(); end("pulse"); end("gone"); end("settle"); end("halo"); sync(host.doc?.());
     });

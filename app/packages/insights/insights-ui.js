@@ -711,7 +711,8 @@ globalThis.WaffleInsightsUI = (() => {
     h.registerAction("insights-markers", () => setMarkers(!markers));
     h.addRenderer(d => render(d));
     // The scheduler plans the passes (change, document, panes, visibility, Efficiency mode); here only the card.
-    h.on("change", () => { if (!pinned) closeCard(); }, {frame: true});
+    // (In the edit's task: a card opened after the edit stays.)
+    h.on("change", () => { if (!pinned) closeCard(); });
     h.on("replace", () => {
       S()?.cancel?.("insights"); engine.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); closeCard();
     });
