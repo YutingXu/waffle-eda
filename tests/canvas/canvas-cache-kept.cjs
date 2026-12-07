@@ -8,7 +8,8 @@
 // a small board and on one of thousands of objects; after every step the kept cache must equal the
 // cache of a view that never saw the board before: the drawn objects in order, their boxes, and
 // what a query of any region returns, in order (the bounds may keep the extent of what left), and the
-// net names placed on the tracks of a view (pcb-net-labels.js keeps its width groups across edits).
+// net names placed on the tracks of a view (pcb-net-labels.js keeps its width groups across edits), and
+// what it holds of the poured regions (it reads them again only when the journal counts a pour change).
 // Run: node tests/canvas/canvas-cache-kept.cjs [--quick]
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
@@ -31,9 +32,12 @@ function run(size, steps, seed, label) {
     i.width = i.layer === "Bottom" ? .1 + t % 70 * .001 : t < 80 || r() < .02 ? widths[t % widths.length] : .22; t++;
   }
   const w = size * 2.3, h = size * 1.72, spare = [];
+  // Poured regions, which the views read from the journal's count of pour changes while it can say.
+  doc.pcbDrawing = {pours: Array.from({length: 4}, (_, k) => ({id: "pr" + k, layer: "Top", net: "N1", data: "d" + k, count: 1, polygon: "pg" + k, bounds: [0, 0, 1, 1]}))};
+  globalThis.WaffleNavHost = {project: () => project};
   U.reset(); U.touch(project); U.sync(project);
   const history = [], future = [];
-  let uid = 0, n = 0, tail = 0, inside = 0, named = 0;
+  let uid = 0, n = 0, tail = 0, inside = 0, named = 0, poured = 0;
   const via = () => ({id: "nv" + (++uid), kind: "via", x: r() * w, y: r() * h, diameter: .6, drill: .3, layer: "Multi"});
   const ops = [
     ["move", () => { const i = pick(doc.items); if (i.points) i.points = i.points.map(q => [q[0] + .3, q[1]]); else i.x += .3; return [i]; }],
@@ -61,6 +65,10 @@ function run(size, steps, seed, label) {
     ["a track changes layer", () => { const i = pick(doc.items.filter(x => x.kind === "track")); if (!i) return undefined; i.layer = i.layer === "Top" ? "Bottom" : "Top"; return [i]; }],
     ["a track loses or gains its net", () => { const i = pick(doc.items.filter(x => x.kind === "track")); if (!i) return undefined; i.net = i.net ? "" : "N" + uid++ % 11; return [i]; }],
     ["a wide track moves", () => { const i = pick(doc.items.filter(x => x.kind === "track" && x.width > .4)); if (!i) return undefined; i.points = i.points.map(q => [q[0] + (r() - .5) * 6, q[1] + (r() - .5) * 6]); return [i]; }],
+    ["a poured region is made again", () => { const P = doc.pcbDrawing.pours, k = Math.floor(r() * P.length); if (!P.length) return undefined; P[k] = {...P[k], data: "d" + (++uid)}; return "pours"; }],
+    ["a poured region comes", () => { doc.pcbDrawing.pours.push({id: "pr" + (++uid), layer: "Bottom", net: "", data: "d" + uid, count: 2, polygon: "pg", bounds: [1, 1, 2, 2]}); return "pours"; }],
+    ["the pours are poured again", () => { doc.pcbDrawing.pours = doc.pcbDrawing.pours.slice(1).map(x => ({...x})); return "pours"; }],
+    ["the pour signatures change", () => { doc.pcbDrawing.pourSignatures = {sig: ++uid}; return "pours"; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
@@ -77,7 +85,9 @@ function run(size, steps, seed, label) {
   };
   const read = (I, boxes) => {
     const c = I.sync(doc, defs), ids = c.all.map(i => i.id);
-    return {ids, length: c.length, bounds: c.bounds, boxes: c.all.map(i => c.boxes.get(i)), queries: boxes.map(b => I.query(doc, defs, b).map(i => i.id)),
+    // (What the view holds of the pours: every value it reads of them, to compare with a new view's.)
+    const pours = c.pourSig.map(v => v && typeof v === "object" && !Array.isArray(v) && "data" in v ? v.id : Array.isArray(v) ? v.length : v && typeof v === "object" ? "object" : v);
+    return {ids, length: c.length, bounds: c.bounds, pours, boxes: c.all.map(i => c.boxes.get(i)), queries: boxes.map(b => I.query(doc, defs, b).map(i => i.id)),
       names: boxes.slice(1).map(b => ["Top", "Bottom"].map(layer => names(I, c, [b[0], b[1], b[0] + 7, b[1] + 5.25], layer)))};
   };
   function check(name, focus) {
@@ -105,7 +115,10 @@ function run(size, steps, seed, label) {
     const [name, apply] = pick(ops), before = U.mark(project), told = apply();
     if (told === undefined) continue;
     if (told !== "jump") U.checkpoint(history, future, before, name);
-    if (Array.isArray(told) && r() < .6) U.record(project, {doc, items: told}); else U.record(project);
+    if (told === "pours") poured++;
+    if (Array.isArray(told) && r() < .6) U.record(project, {doc, items: told});
+    else if (told === "pours" && r() < .6) U.record(project, {doc, items: [], fields: ["pcbDrawing"]});
+    else U.record(project);
     WaffleCanvas.edited(false);   // as the editor says after every edit
     // Now and then the spatial index is made again from the list as it is (as when a view first asks a region).
     if (k % 7 === 3) kept.sync(doc, defs).index = null;
@@ -119,6 +132,8 @@ function run(size, steps, seed, label) {
   assert.ok(tail > 5, label + ": objects that came at the end or went were taken in place (" + tail + ")");
   assert.ok(inside > 5, label + ": objects that came inside the list or moved in it were put in their places (" + inside + ")");
   assert.ok(named > 20, label + ": the views placed net names to compare (" + named + ")");
+  assert.ok(poured > 4, label + ": pours changed (" + poured + ")");
+  delete globalThis.WaffleNavHost;
   U.reset();
 }
 run(6, quick ? 150 : 700, 3, "small board");

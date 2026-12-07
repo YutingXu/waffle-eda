@@ -1174,6 +1174,13 @@ globalThis.WaffleCanvas = (() => {
     return out;
   }
   const samePrint=(a,b)=>a.length===b.length && a.every((v,n)=>same(v,b[n]));
+  // The journal's count of changes to a board's pours and its other fields, while it holds the board's project
+  // and nothing is unrecorded (a repour is recorded as any change is), else null. The same count with the same
+  // pour list says the pours are as they were, without reading every poured region (pourPrint).
+  function pourVersion(doc){
+    const p=textProject(doc),v=p&&globalThis.WaffleUndoStore?.documentVersions?.(doc,p,true);
+    return v?v.floor+"/"+v.pours+"/"+v.outer:null;
+  }
   const LOD_MIN=1500, LOD_CATS_ITEMS=["t","li","hi"], LOD_CATS_PARTS=["pf","ps","pl","ph"];
   const OPEN_OVERVIEW_MIN=20000, OPEN_OVERVIEW_ITEMS=900;
   const hasPath2D=typeof Path2D==="function";
@@ -1269,7 +1276,7 @@ globalThis.WaffleCanvas = (() => {
       }
       const store=globalThis.WaffleUndoStore;
       const panel=doc.panelView && globalThis.WafflePanel?.projectionOf(doc);
-      setCache({doc,defs,items:doc.items,length:doc.items.length,lib,index:null,boxes,prints,byId,all,bounds,parameterLabels,viaMarks,docSig:docPrint(doc),pourSig:pourPrint(doc),rev:++revs,lod:null,epoch:editEpoch,preparation,
+      setCache({doc,defs,items:doc.items,length:doc.items.length,lib,index:null,boxes,prints,byId,all,bounds,parameterLabels,viaMarks,docSig:docPrint(doc),pourSig:pourPrint(doc),pourVersion:pourVersion(doc),rev:++revs,lod:null,epoch:editEpoch,preparation,
         panel:panel?.records?panel:null,panelRevision:panel?.revision,
         seq:store?.recordedChanges?.(doc,null).seq,outer:store?.outer?.(),libraryVersion:store?.libraryVersion?.(),pendingGeometry,delta:null});
       if(from!=null)globalThis.WaffleCanvasFast?.damage?.(I,doc,{from,to:cache.rev,known:false});
@@ -1535,7 +1542,10 @@ globalThis.WaffleCanvas = (() => {
         else if(!projectOnly){
           // New copper or signatures: a new revision for the caches that read them (pour state,
           // connectivity, the board layer), without re-indexing the items.
-          const ps=pourPrint(doc),poursChanged=!samePrint(ps,cache.pourSig);if(poursChanged)cache.pourSig=ps;
+          const pv=pourVersion(doc),known=pv!=null&&pv===cache.pourVersion&&cache.pourSig[0]===doc.pcbDrawing&&cache.pourSig[7]===doc.pcbDrawing?.pours;
+          let poursChanged=false;
+          if(!known){const ps=pourPrint(doc);poursChanged=!samePrint(ps,cache.pourSig);if(poursChanged)cache.pourSig=ps;}
+          cache.pourVersion=pv;
           const changed=[],removed=[];
           if(known)for(const id of changes.ids){const prior=cache.byId.get(id);if(prior && prior!==changes.items.get(id))removed.push({id,item:prior});}
           const all=cache.all, allHaveBounds=all.length===doc.items.length;
