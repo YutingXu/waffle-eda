@@ -1109,4 +1109,41 @@ test("listed findings draw only while focused, on the cell index and the immedia
   } finally { U.reset(); }
 });
 
+test("a chosen short lights its copper: the objects of its island that carry its nets, through the Filter's highlight", () => {
+  require("../../app/kernel/transactions/undo-store.js");
+  require("../../app/packages/connectivity/connectivity-live.js");
+  const U = globalThis.WaffleUndoStore, L = globalThis.WaffleConnectivityLive;
+  // A fill of GND over a track of S1 (joined to a part's pad), a track of S2, and a track of S1 apart.
+  const fill = {kind: "graphic", id: "fill", net: "GND", layer: "Top", fill: true, closed: true, width: 0, points: [[0, 0], [6, 0], [6, 4], [0, 4]]};
+  const d = board([fill, track("s1", "S1", [[1, 1], [1, 3]]), track("s1b", "S1", [[1, 3], [9, 3]]), part("p1", "R1", 9.5, 3, {"1": "S1", "2": "S9"}),
+    track("s2", "S2", [[4, 1], [4, 2.5]]), track("far", "S1", [[20, 0], [22, 0]]), track("g2", "GND", [[30, 0], [32, 0]])]);
+  const project = {documents: [d], library: [r2]};
+  U.reset(); U.mark(project);
+  const conn = L.inspect(d, defs, U), found = R.shortFindings(d, defs, R.defaults(), conn);
+  const v = found.find(x => x.subject.nets.join() === "GND,S1");
+  assert.deepEqual(found.map(x => x.subject.nets.join()).sort(), ["GND,S1", "GND,S2"]);
+  const copper = L.copperOf(d, defs, U, v);
+  assert.deepEqual([...new Set(copper.map(e => e.id))].sort(), ["fill", "p1", "s1", "s1b"], "the island's GND and S1 copper: not S2, not copper apart");
+  assert.deepEqual(copper.filter(e => e.id === "p1").map(e => e.at), [[9, 3]], "of the part, its pad on S1");
+  // The board changed since the last pass: nothing yet.
+  d.items.push(track("new", "S1", [[2, 1], [2, 2]])); U.record(project, {doc: d, items: [d.items.at(-1)]});
+  assert.equal(L.copperOf(d, defs, U, v), null, "asked again after the next pass");
+  L.inspect(d, defs, U);
+  assert.ok(L.copperOf(d, defs, U, v).some(e => e.id === "new"));
+  // Through the Filter's highlight: no selection, no zoom, no dimming; another choice takes it away.
+  let applied = null, cleared = 0;
+  globalThis.WaffleQuery = {applyIds: (doc, ids, subs, m) => { applied = {docId: doc, ids, subs, modes: m}; }, applied: () => applied && {...applied, ids: applied.ids.slice()}, clear: () => { applied = null; cleared++; }};
+  const host = {doc: () => d, defs: () => defs};
+  try {
+    M.lightShort(host, v);
+    assert.deepEqual(applied.ids.slice().sort(), ["fill", "new", "s1", "s1b"]);
+    assert.deepEqual(applied.subs.map(x => [x.id, x.at]), [["p1", [9, 3]]]);
+    assert.deepEqual(applied.modes, {select: false, zoom: false, mask: false, highlight: true});
+    M.lightShort(host, found.find(x => x.subject.nets.join() === "GND,S2"));
+    assert.equal(cleared, 1); assert.deepEqual(applied.ids.slice().sort(), ["fill", "s2"]);
+    M.lightShort(host, null);
+    assert.equal(applied, null, "no short chosen: no light");
+  } finally { delete globalThis.WaffleQuery; U.reset(); }
+});
+
 console.log(passed + " drc-markers tests passed");
