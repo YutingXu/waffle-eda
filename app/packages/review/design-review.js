@@ -24,7 +24,8 @@ globalThis.WaffleDesignReview = (() => {
     function showText(){show.textContent=ctx.showUnrouted()?"Hide unrouted connections":"Show unrouted connections";show.setAttribute("aria-pressed",String(ctx.showUnrouted()));}
     function locate(id,at){d.close();ctx.locate(id,at);}
     function pair(issue,label){
-      const line=el("div",null,"review-line"),names=el("div");names.append(el("strong",label),el("small",issue.fromLabel+" ↔ "+issue.toLabel));
+      // (a short through copper of no net names that copper alone)
+      const line=el("div",null,"review-line"),names=el("div");names.append(el("strong",label),el("small",issue.bridge?issue.fromLabel+" (no net)":issue.fromLabel+" ↔ "+issue.toLabel));
       const buttons=el("div",null,"pair-actions");buttons.append(button("First",()=>locate(issue.fromId,issue.from)),button("Second",()=>locate(issue.toId,issue.to)));
       buttons.firstChild.setAttribute("aria-label","Locate "+issue.fromLabel);buttons.lastChild.setAttribute("aria-label","Locate "+issue.toLabel);
       line.append(names,buttons);list.append(line);

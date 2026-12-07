@@ -61,14 +61,16 @@ globalThis.WaffleWaivers = (() => {
     const d = typeof doc === "string" ? doc : doc?.id ?? null, ids = [...new Set([v.id, v.otherId].filter(x => str(x) && x))].sort(), check = "layout." + v.type;
     // As checks.js fromDRC: net-wide checks are keyed on their net.
     const net = /^(?:length|matchedLengths|delay|matchedDelays|unrouted)$/.test(v.type) ? v.net || /^Net (\S+)/.exec(v.title || "")?.[1] : null;
-    const pad = v.type === "annularRing" ? v.subject?.padKey : null;
-    const primitive = v.subject?.legendPrimitive, sig = pad ?? (primitive ? "legend:" + primitive : "");
+    const pad = v.type === "annularRing" ? v.subject?.padKey : null, shortNets = v.type === "short" && Array.isArray(v.subject?.nets) ? v.subject.nets : null;
+    const primitive = v.subject?.legendPrimitive, sig = pad ?? (primitive ? "legend:" + primitive : shortNets ? "nets:" + shortNets.join(",") : "");
     const out = {key: net ? keyOf(check, v.ruleName || "", [], "net:" + net) : keyOf(check, v.ruleName || "", ids, sig), check, source: "drc", domain: "layout", doc: d, objects: ids.map(id => ({doc: d, id})), text: String(v.title || ""),
       measure: v.actual != null ? {actual: v.actual, required: v.required ?? null, limit: v.limit || "min", unit: "mm"} : null};
     if (pad) {
       const rule = v.ruleName || "", fallback = v.subject.padFallback;
       Object.defineProperty(out, "keys", {value: [...(fallback ? [keyOf(check, rule, ids, fallback)] : []), keyOf(check, rule, ids)], enumerable: false});
     }
+    // (as checks.js fromDRC: a short's key before shorts were per pair of nets, from its island's ids)
+    if (shortNets) Object.defineProperty(out, "keys", {value: [keyOf(check, v.ruleName || "", v.subject.island || ids)], enumerable: false});
     Object.defineProperty(out, "raw", {value: v, enumerable: false});
     return out;
   }

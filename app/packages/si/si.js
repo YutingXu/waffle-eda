@@ -357,7 +357,8 @@ globalThis.WaffleSI = (() => {
     let regions = null;
     try { const R = globalThis.WaffleRigidFlex?.regionsResolved?.(doc, defs); if (R?.split) regions = R; } catch { regions = null; }
     let q = null, pairs = [];
-    try { q = globalThis.WaffleRules?.resolver?.(doc, {project: options.project}) || null; } catch { q = null; }
+    // (with the board's definitions: the rules compiled for the board once, as every other reader has them)
+    try { q = globalThis.WaffleRules?.resolver?.(doc, {project: options.project, defs}) || null; } catch { q = null; }
     try { pairs = globalThis.WaffleRules?.diffPairs?.(doc, {project: options.project}) || []; } catch { pairs = []; }
     const pairOf = new Map();
     for (const p of pairs) if (p.positive && p.negative) { pairOf.set(p.positive, {name: p.name, role: "P", mate: p.negative}); pairOf.set(p.negative, {name: p.name, role: "N", mate: p.positive}); }

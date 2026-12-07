@@ -176,10 +176,15 @@ globalThis.WaffleChecks = (() => {
     // Net-wide checks (length, delay, unrouted) report on a representative track: their identity is the net.
     const net = x.net || (NET_KEYED.has(x.type) ? /^Net (\S+)/.exec(x.title || "")?.[1] : null);
     const subject = net ? {...x.subject, net} : x.subject, pad = check === ANNULAR_RING ? subject?.padKey : null;
-    const primitive = subject?.legendPrimitive, sig = pad ?? (primitive ? "legend:" + primitive : "");
+    // A short is one pair of nets in contact (or the nets an object of no net joins): its nets are part of
+    // its identity, since one object pair can short several pairs (a part's pads under one copper area).
+    const shortNets = x.type === "short" && Array.isArray(subject?.nets) ? subject.nets : null;
+    const primitive = subject?.legendPrimitive, sig = pad ?? (primitive ? "legend:" + primitive : shortNets ? "nets:" + shortNets.join(",") : "");
     const key = NET_KEYED.has(x.type) && net ? keyOf(check, x.ruleName || "", [], "net:" + net) : keyOf(check, x.ruleName || "", ids, sig);
     // Legacy component-wide ring waivers retain their original scope. New waivers use the pad key.
-    const keys = pad ? padAliases(check, x.ruleName || "", ids, subject) : null;
+    // A waiver of an island's one short (before shorts were reported per pair of nets) still waives each
+    // short of that island: the key that short had, from the ids of its island's least contact.
+    const keys = pad ? padAliases(check, x.ruleName || "", ids, subject) : shortNets ? [keyOf(check, x.ruleName || "", subject.island || ids)] : null;
     return make({key, keys, check, source: "drc", ruleId: x.ruleId, ruleName: x.ruleName, ruleSet: x.ruleSet,
       severity: x.type === "unrouted" || x.warning ? "warning" : "error", domain: "layout", doc: d, objects, at, measure, detail: x.detail,
       subject, text: (x.ruleName || x.typeTitle || title(check)) + ": " + (x.title || ""),

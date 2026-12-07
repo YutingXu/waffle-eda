@@ -1001,6 +1001,67 @@ globalThis.WaffleDRCMarkers = (() => {
     return true;
   }
 
+  // A chosen short lights its copper: every object of its island that carries one of its nets
+  // (connectivity-live.js copperOf), outlined through the Filter's highlight (query.js applyIds, without
+  // selecting, zooming or dimming), pads of a part as their pads. Choosing another finding, or none,
+  // takes the light away again unless the Filter was applied since. While the last connectivity pass is
+  // not of the board as it is, it asks again after a moment.
+  // The light follows edits: after each, once the connectivity pass has the edit, only the objects it
+  // changed are lit or put out (query.js amendIds), while the island's copper stands; when the island
+  // itself changed, its copper is read again. A short whose objects no longer touch lights nothing.
+  let lit = null;
+  const following = new WeakSet();
+  function lightShort(host, v) {
+    const Q = globalThis.WaffleQuery, doc = host?.doc?.();
+    if (lit && (lit.v !== v || lit.doc !== doc)) {
+      clearTimeout(lit.timer);
+      if (lit.applied && Q?.owner?.() === lit) Q.clear(true);
+      lit = null;
+    }
+    if (!v || v.type !== "short" || !v.subject?.nets || doc?.kind !== "pcb" || lit) return;
+    if (typeof host.on === "function" && !following.has(host)) {
+      following.add(host);
+      host.on("change", () => {if (lit?.host === host && lit.copper !== false) {clearTimeout(lit.timer); lit.tries = 0; lit.go();}});
+    }
+    const mine = lit = {v, doc, host, copper:null, applied:false, timer:0, tries:0, go:null};
+    const subOf = e => ({id:e.id, at:e.at.slice(), w:e.box[2] - e.box[0], h:e.box[3] - e.box[1], ownerId:e.id});
+    const padded = e => e.at && e.box.every(Number.isFinite);
+    const go = mine.go = () => {
+      if (lit !== mine || host.doc() !== doc) return;
+      const live = globalThis.WaffleConnectivityLive, Q = globalThis.WaffleQuery, U = globalThis.WaffleUndoStore;
+      const copper = live?.copperOf?.(doc, host.defs(), U, v, mine.copper || undefined);
+      if (!copper || !Q) {
+        if (++mine.tries > 40) return;
+        if (!Q && globalThis.WaffleLazy?.modules?.().includes("WaffleQuery")) globalThis.WaffleLazy.need("WaffleQuery").then(go, () => {});
+        else mine.timer = setTimeout(go, Math.min(250, 16 << mine.tries));
+        return;
+      }
+      // (the Filter was applied since: the light is not ours to change)
+      if (mine.applied && Q.owner?.() !== mine) {mine.copper = false; return;}
+      if (!Array.isArray(copper)) {
+        const changes = new Map();
+        for (const [id, list] of copper.edited) {
+          const item = copper.items.get(id), part = item?.kind === "part";
+          changes.set(id, {in:!!item && !part && list.length > 0, subs:part ? list.filter(padded).map(subOf) : []});
+        }
+        if (mine.applied && !Q.amendIds(mine, changes)) {mine.copper = false; return;}
+        mine.copper = copper;
+        return;
+      }
+      const ids = new Set(), subs = [], items = U?.documentItems?.(doc, host.project?.())?.byId || itemIndex(doc);
+      for (const e of copper) {
+        const item = items.get(e.id);
+        if (!item) continue;
+        if (item.kind !== "part") ids.add(e.id);
+        else if (padded(e)) subs.push(subOf(e));
+      }
+      mine.copper = copper;
+      if (ids.size || subs.length) {Q.applyIds(doc.id, [...ids], subs, {select:false, zoom:false, mask:false, highlight:true}, {owner:mine}); mine.applied = true;}
+      else if (mine.applied) {Q.clear(true); mine.applied = false;}
+    };
+    go();
+  }
+
   // ------------------------------------------------------------------ host
   function setVisible(on, host) {
     visible = !!on; save(); C()?.setChecked("drc-markers", visible); host?.invalidate?.();
@@ -1014,5 +1075,5 @@ globalThis.WaffleDRCMarkers = (() => {
   globalThis.WaffleNavCommon?.ready?.(attach);
 
   return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, visibleList, overlay, renderFor, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick:(...args) => globalThis.WaffleDRCView.pick(...args),
-    hovered, clicked, clickedEmpty, setLine, visible: () => visible, setVisible, attach});
+    hovered, clicked, clickedEmpty, setLine, visible: () => visible, setVisible, lightShort, attach});
 })();
