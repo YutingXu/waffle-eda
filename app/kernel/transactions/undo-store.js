@@ -165,12 +165,10 @@ globalThis.WaffleUndoStore = (() => {
         if (k > 0) more.set(run, [k, n]); else more.delete(run);
       });
     };
-    // (A Redo state's records do not change while it is one: its coppers are listed once, f.coppers.)
-    if (F) for (const f of F) if (f.recs) for (const c of f.coppers ??= coppersIn(f.recs)) E.copperRunSizes(c, (run, n) => {
-      const e = more.get(run), k = (e ? e[0] : 0) + 1;
-      more.set(run, [k, n]);
-    });
-    for (const br of branches) each(branchRecs(br), 1);
+    // (The records of a Redo state or a branch do not change while it is one: its coppers are listed once.)
+    const count = list => { for (const c of list) E.copperRunSizes(c, (run, n) => { const e = more.get(run); more.set(run, [(e ? e[0] : 0) + 1, n]); }); };
+    if (F) for (const f of F) if (f.recs) count(f.coppers ??= coppersIn(f.recs));
+    for (const br of branches) count(br.coppers ??= coppersIn(branchRecs(br)));
     // A run held both by the log and by a Redo state or branch counts once.
     const bytes = () => {
       let b = kept.bytes;
@@ -1961,7 +1959,7 @@ globalThis.WaffleUndoStore = (() => {
     // history was cut onto the remaining prefix, saving its removed ancestry.
     for (const branch of branches) if (branch.anchor > pos) {
       const ancestry = recs.slice(0, branch.anchor - pos);
-      branch.ancestry = ancestry.concat(branch.ancestry);
+      branch.ancestry = ancestry.concat(branch.ancestry); branch.coppers = undefined;
       branch.bytes += recsBytes(ancestry);
       branch.anchor = pos;
       branch.fork.pos = undefined;
@@ -2032,7 +2030,7 @@ globalThis.WaffleUndoStore = (() => {
   // A state before an edit (editor snapshot()). Cheap unless a change is still unrecorded.
   function mark(project, meta = {}) {
     sync(project);
-    if (!root) return {project: JSON.stringify(project), ...meta};
+    if (!root) { legacyMade = true; return {project: JSON.stringify(project), ...meta}; }
     return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, act: liveAct, time: now(), diskEpoch, libraryEpoch:libraryVersion, hash: warm ? rootHash() : null};
   }
   const recsBytes = recs => recs.reduce((a, r) => a + weigh(r), 0);
@@ -2179,9 +2177,16 @@ globalThis.WaffleUndoStore = (() => {
 
   // ---- entries made before this module loaded -----------------------------------------------------
   // [{project: JSON, current, selected, ids}]: the older states become whole-project records.
+  // A state from before the store (its project as text) comes only from the editor's lists as the store
+  // first sees them, or from a mark taken with no shadow (legacyMade): lists already read whole are not read
+  // again for each step.
+  let liftedHistory = null, liftedFuture = null, legacyMade = false;
   function lift(history, future) {
+    if (history === liftedHistory && future === liftedFuture && !legacyMade) return;
+    legacyMade = false;
     const old = history.filter(s => s.project != null);
-    if (!old.length && !future.some(s => s.project != null)) return;
+    if (!old.length && !future.some(s => s.project != null)) { liftedHistory = history; liftedFuture = future; return; }
+    liftedHistory = liftedFuture = null;
     sync();
     if (!root) return;
     let first = root;
@@ -2570,7 +2575,7 @@ globalThis.WaffleUndoStore = (() => {
       branches: branches.slice(), liveAct, liveFrom, H, F, liveState,
       scope, warm, index, cleanFolder, lastDropped
     };
-    root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = null;
+    root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = liftedHistory = liftedFuture = null;
     dirty = settled = false; scope = only = null; warm = false;
     pending = null; branches.length = 0; liveAct = null; liveFrom = -1;
     H = F = null; motionSince = null; liveState = null; cleanFolder = null;
@@ -2580,7 +2585,7 @@ globalThis.WaffleUndoStore = (() => {
   function resume(saved, verifiedProject = null) {
     cancelTimers(); owed = false;
     if (!saved) {
-      root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = null;
+      root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = liftedHistory = liftedFuture = null;
       dirty = settled = false; scope = only = null; warm = false;
       for (const k in vs) vs[k] = 0; pending = null; branches.length = 0;
       liveAct = null; liveFrom = -1; H = F = null; motionSince = null;
@@ -2639,6 +2644,6 @@ globalThis.WaffleUndoStore = (() => {
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
-    reset(verifiedProject = null) { owedHash = kept.root = null; framed = false; root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
+    reset(verifiedProject = null) { owedHash = kept.root = liftedHistory = liftedFuture = null; framed = false; root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
     limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})});
 })();
