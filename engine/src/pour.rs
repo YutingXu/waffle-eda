@@ -1275,30 +1275,74 @@ fn segments_touch(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64,
     (d1 == 0.0 && on(ax, ay, bx, by, cx, cy)) || (d2 == 0.0 && on(ax, ay, bx, by, dx, dy)) || (d3 == 0.0 && on(cx, cy, dx, dy, ax, ay)) || (d4 == 0.0 && on(cx, cy, dx, dy, bx, by))
 }
 
-fn in_island(x: f64, y: f64, isl: &Poly) -> bool {
+/// The holes of an island with many, by box: a uniform grid over the island's box, each cell the
+/// holes whose box meets it (a hole may be listed in several cells). The island tests below ask
+/// it only for the holes whose box can meet a point or an anchor's box, so a test costs what is
+/// near the anchor, not every hole of the island; a hole met twice is tested twice (the tests are
+/// yes-or-no questions, so the answers are those of the loop over every hole).
+struct HoleGrid { x0: f64, y0: f64, cw: f64, ch: f64, nx: usize, ny: usize, start: Vec<u32>, items: Vec<u32> }
+
+impl HoleGrid {
+    /// Islands with fewer holes test them all.
+    const MIN_HOLES: usize = 16;
+    fn new(isl: &Poly) -> Option<Self> {
+        let n = isl.holes.len();
+        let b = isl.bx;
+        if n < Self::MIN_HOLES || !b.iter().all(|v| v.is_finite()) || !(b[2] > b[0] && b[3] > b[1]) { return None; }
+        let side = ((n as f64).sqrt().ceil() as usize).clamp(1, 256);
+        let (nx, ny) = (side, side);
+        let mut g = HoleGrid { x0: b[0], y0: b[1], cw: (b[2] - b[0]) / nx as f64, ch: (b[3] - b[1]) / ny as f64, nx, ny, start: vec![0; nx * ny + 1], items: Vec::new() };
+        for h in &isl.holes { let (c0, r0, c1, r1) = g.span(&h.bx); for r in r0..=r1 { for c in c0..=c1 { g.start[r * nx + c + 1] += 1; } } }
+        for i in 0..nx * ny { g.start[i + 1] += g.start[i]; }
+        let mut at = g.start.clone();
+        g.items = vec![0; g.start[nx * ny] as usize];
+        for (k, h) in isl.holes.iter().enumerate() {
+            let (c0, r0, c1, r1) = g.span(&h.bx);
+            for r in r0..=r1 { for c in c0..=c1 { let cell = r * nx + c; g.items[at[cell] as usize] = k as u32; at[cell] += 1; } }
+        }
+        Some(g)
+    }
+    fn col(&self, x: f64) -> usize { (((x - self.x0) / self.cw).floor().max(0.0) as usize).min(self.nx - 1) }
+    fn row(&self, y: f64) -> usize { (((y - self.y0) / self.ch).floor().max(0.0) as usize).min(self.ny - 1) }
+    fn span(&self, b: &[f64; 4]) -> (usize, usize, usize, usize) { (self.col(b[0]), self.row(b[1]), self.col(b[2]), self.row(b[3])) }
+    /// Whether `f` holds for a hole listed in a cell that `q` meets (`q` finite and within the
+    /// island's box, which the callers' box tests ensure; clamped cells keep it so otherwise).
+    fn any(&self, q: &[f64; 4], mut f: impl FnMut(usize) -> bool) -> bool {
+        let (c0, r0, c1, r1) = self.span(q);
+        for r in r0..=r1 { for c in c0..=c1 {
+            let cell = r * self.nx + c;
+            for &k in &self.items[self.start[cell] as usize..self.start[cell + 1] as usize] { if f(k as usize) { return true; } }
+        } }
+        false
+    }
+}
+
+fn in_island(x: f64, y: f64, isl: &Poly, grid: Option<&HoleGrid>) -> bool {
     let o = isl.index.side(x, y, &isl.ring);
     if o < 0 { return false; }
     if o == 0 { return true; }
+    let inside_hole = |h: &Poly| x >= h.bx[0] && x <= h.bx[2] && y >= h.bx[1] && y <= h.bx[3] && h.index.side(x, y, &h.ring) > 0;
+    if let Some(g) = grid { return !g.any(&[x, y, x, y], |k| inside_hole(&isl.holes[k])); }
     for h in &isl.holes {
-        if x >= h.bx[0] && x <= h.bx[2] && y >= h.bx[1] && y <= h.bx[3] && h.index.side(x, y, &h.ring) > 0 { return false; }
+        if inside_hole(h) { return false; }
     }
     true
 }
 
-fn touches(r: &[f64], b: &[f64; 4], isl: &Poly) -> bool {
+fn touches(r: &[f64], b: &[f64; 4], isl: &Poly, grid: Option<&HoleGrid>) -> bool {
     let ib = &isl.bx;
     if b[0] > ib[2] || b[2] < ib[0] || b[1] > ib[3] || b[3] < ib[1] { return false; }
     let n = r.len() >> 1;
     if n == 0 { return false; }
     // An anchor ring is connected. If it enters copper after its first
     // vertex, it must cross one of the boundaries tested below.
-    if in_island(r[0], r[1], isl) { return true; }
+    if in_island(r[0], r[1], isl, grid) { return true; }
     // isl.ring[0], isl.ring[1] exist: islands have at least three vertices.
     if point_in_ring(isl.ring[0], isl.ring[1], r) >= 0 { return true; }
-    for contour in core::iter::once(isl).chain(&isl.holes) {
+    let meets = |contour: &Poly| {
         let cb = &contour.bx;
-        if b[0] > cb[2] || b[2] < cb[0] || b[1] > cb[3] || b[3] < cb[1] { continue; }
-        if contour.index.any(&contour.ring, b, |x1, y1, x2, y2| {
+        if b[0] > cb[2] || b[2] < cb[0] || b[1] > cb[3] || b[3] < cb[1] { return false; }
+        contour.index.any(&contour.ring, b, |x1, y1, x2, y2| {
             if js_max(x1, x2) < b[0] || js_min(x1, x2) > b[2] || js_max(y1, y2) < b[1] || js_min(y1, y2) > b[3] { return false; }
             let mut j = n - 1;
             for i in 0..n {
@@ -1306,9 +1350,12 @@ fn touches(r: &[f64], b: &[f64; 4], isl: &Poly) -> bool {
                 j = i;
             }
             false
-        }) { return true; }
-    }
-    false
+        })
+    };
+    if meets(isl) { return true; }
+    // A hole whose box meets the anchor's lies in a cell the anchor's box (within the island's) meets.
+    if let Some(g) = grid { return g.any(&[js_max(b[0], ib[0]), js_max(b[1], ib[1]), js_min(b[2], ib[2]), js_min(b[3], ib[3])], |k| meets(&isl.holes[k])); }
+    isl.holes.iter().any(meets)
 }
 
 /// The pour predicate. Classes: 0 polygon, 1 board, 2 obstacle, 3 relief annulus, 4 spoke,
@@ -1676,9 +1723,10 @@ fn finish(task: &Task, c: &[[i32; 6]], mut stats: Stats, blocked: bool) -> Resul
     let (mut near, mut seen) = (Vec::new(), vec![0u32; anchors.len()]);
     for (stamp, isl) in found.iter_mut().enumerate() {
         grid.query(&isl.bx, &mut near, &mut seen, stamp as u32 + 1);
+        let holes = if near.len() > 1 { HoleGrid::new(isl) } else { None };
         for &k in &near {
             let (r, b) = &anchors[k as usize];
-            if touches(r, b, isl) { isl.links.push(k); }
+            if touches(r, b, isl, holes.as_ref()) { isl.links.push(k); }
         }
     }
     let before = found.len();

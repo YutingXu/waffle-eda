@@ -776,17 +776,53 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return inside?1:-1;
     }
+    // A long ring's edges in horizontal bands (CSR: each band the vertices i whose edge from i-1 meets
+    // it), so a ray from a point reads only its band: pointInBands and windingInBands answer as
+    // pointInRing and exteriorAt's scan do. bandsOf(memo, r): r's bands once r is asked twice in memo.
+    const BAND_WORDS=512;
+    function rayBands(r){
+      const n=r.length>>1;let y0=Infinity,y1=-Infinity;
+      for(let i=1;i<r.length;i+=2){const y=r[i];if(y<y0)y0=y;if(y>y1)y1=y;}
+      const B=Math.max(1,Math.min(4096,Math.ceil(Math.sqrt(n)))),h=Math.max(1,(y1-y0+1)/B);
+      const band=y=>Math.min(B-1,Math.max(0,Math.floor((y-y0)/h)));
+      const start=new Int32Array(B+1);
+      for(let i=0,j=n-1;i<n;j=i++){const a=r[2*j+1],b=r[2*i+1];for(let q=band(Math.min(a,b)),e=band(Math.max(a,b));q<=e;q++)start[q+1]++;}
+      for(let q=0;q<B;q++)start[q+1]+=start[q];
+      const items=new Int32Array(start[B]),at=start.slice(0,B);
+      for(let i=0,j=n-1;i<n;j=i++){const a=r[2*j+1],b=r[2*i+1];for(let q=band(Math.min(a,b)),e=band(Math.max(a,b));q<=e;q++)items[at[q]++]=i;}
+      return {start,items,band,n};
+    }
+    function bandsOf(memo,r){
+      if(!memo||r.length<BAND_WORDS)return null;
+      let g=memo.get(r);
+      if(g===undefined){memo.set(r,1);return null;}
+      if(g===1)memo.set(r,g=rayBands(r));
+      return g;
+    }
+    function pointInBands(G,px,py,r){
+      const {start,items,n}=G,q=G.band(py);let inside=false;
+      for(let t=start[q];t<start[q+1];t++){
+        const i=items[t],j=i?i-1:n-1,x1=r[2*j],y1=r[2*j+1],x2=r[2*i],y2=r[2*i+1];
+        const cr=(x2-x1)*(py-y1)-(y2-y1)*(px-x1);
+        if(cr===0&&px>=Math.min(x1,x2)&&px<=Math.max(x1,x2)&&py>=Math.min(y1,y2)&&py<=Math.max(y1,y2))return 0;
+        if((y1>py)!==(y2>py)&&(cr>0)===(y2>y1))inside=!inside;
+      }
+      return inside?1:-1;
+    }
+    // pointInRing through r's bands when memo holds them.
+    const pointIn=(px,py,r,memo)=>{const G=bandsOf(memo,r);return G?pointInBands(G,px,py,r):pointInRing(px,py,r);};
     const contains=(a,b)=>a[0]<=b[0]&&a[1]<=b[1]&&a[2]>=b[2]&&a[3]>=b[3];
     function islands(rings){
       const outers=[],holes=[];
       for(const {ring:r,tags} of rings){const a=area2(r)/2,e={ring:r,tags,area:Math.abs(a),box:boxOf(r)};(a>0?outers:holes).push(e);}
       for(const o of outers)o.holes=[];
+      const memo=new Map();
       for(const h of holes){
         let best=null;
         for(const o of outers){
           if(o.area<=h.area||!contains(o.box,h.box)||(best&&o.area>=best.area))continue;
           let side=0;
-          for(let i=0;i<h.ring.length&&!side;i+=2)side=pointInRing(h.ring[i],h.ring[i+1],o.ring);
+          for(let i=0;i<h.ring.length&&!side;i+=2)side=pointIn(h.ring[i],h.ring[i+1],o.ring,memo);
           if(side>=0)best=o;
         }
         if(best)best.holes.push(h);
@@ -837,6 +873,76 @@ globalThis.WafflePolygonPour=(()=>{
         }
       }
       return false;
+    }
+    // A large island's contours (outer, then holes) as an edge grid: each edge in the cells its box
+    // meets (CSR), with its contour. touchesGrid answers as touches does, visiting only the cells under
+    // the anchor and, for the anchor's first vertex, the cells right of it in its row (pointInRing's ray).
+    function edgeGrid(isl){
+      const cs=[isl,...isl.holes];let n=0;for(const c of cs)n+=c.ring.length>>1;
+      const [x0,y0,x1,y1]=isl.box,side=Math.max(1,Math.min(512,Math.ceil(Math.sqrt(n)/2)));
+      const cw=Math.max(1,(x1-x0)/side),ch=Math.max(1,(y1-y0)/side);
+      const col=x=>Math.min(side-1,Math.max(0,Math.floor((x-x0)/cw))),row=y=>Math.min(side-1,Math.max(0,Math.floor((y-y0)/ch)));
+      const X=new Float64Array(4*n),C=new Int32Array(n),start=new Int32Array(side*side+1);
+      let e=0;
+      for(let c=0;c<cs.length;c++){
+        const r=cs[c].ring,m=r.length>>1;
+        for(let i=0,j=m-1;i<m;j=i++){X[4*e]=r[2*j];X[4*e+1]=r[2*j+1];X[4*e+2]=r[2*i];X[4*e+3]=r[2*i+1];C[e++]=c;}
+      }
+      const cells=(k,f)=>{
+        const a=X[4*k],b=X[4*k+1],c=X[4*k+2],d=X[4*k+3];
+        for(let y=row(Math.min(b,d)),Y=row(Math.max(b,d));y<=Y;y++)for(let x=col(Math.min(a,c)),Z=col(Math.max(a,c));x<=Z;x++)f(y*side+x);
+      };
+      for(let k=0;k<n;k++)cells(k,c=>{start[c+1]++;});
+      for(let c=0;c<side*side;c++)start[c+1]+=start[c];
+      const items=new Int32Array(start[side*side]),at=start.slice(0,side*side);
+      for(let k=0;k<n;k++)cells(k,c=>{items[at[c]++]=k;});
+      const m=cs.length;
+      return {X,C,start,items,side,col,row,seen:new Uint32Array(n),stamp:0,mark:new Uint8Array(m),parity:new Uint8Array(m),on:new Uint8Array(m)};
+    }
+    // inIsland(x,y,isl) through the grid: each contour's pointInRing from the edges the ray meets.
+    function inIslandGrid(x,y,G){
+      const {X,C,start,items,side,mark,parity,on,seen}=G,s=++G.stamp,touched=[],r=G.row(y);
+      for(let c=r*side+G.col(x),end=r*side+side;c<end;c++)for(let q=start[c];q<start[c+1];q++){
+        const k=items[q];if(seen[k]===s)continue;seen[k]=s;
+        const ct=C[k];if(on[ct])continue;
+        const x1=X[4*k],y1=X[4*k+1],x2=X[4*k+2],y2=X[4*k+3],cr=(x2-x1)*(y-y1)-(y2-y1)*(x-x1);
+        const onEdge=cr===0&&x>=Math.min(x1,x2)&&x<=Math.max(x1,x2)&&y>=Math.min(y1,y2)&&y<=Math.max(y1,y2);
+        const cross=!onEdge&&(y1>y)!==(y2>y)&&(cr>0)===(y2>y1);
+        if(!onEdge&&!cross)continue;
+        if(!mark[ct]){mark[ct]=1;touched.push(ct);}
+        if(onEdge)on[ct]=1;else parity[ct]^=1;
+      }
+      let inside;
+      if(on[0])inside=true;
+      else if(!parity[0])inside=false;
+      else{inside=true;for(const ct of touched)if(ct&&!on[ct]&&parity[ct]){inside=false;break;}}
+      for(const ct of touched){mark[ct]=0;parity[ct]=0;on[ct]=0;}
+      return inside;
+    }
+    function touchesGrid(a,isl,G){
+      const b=a.box,ib=isl.box;
+      if(b[0]>ib[2]||b[2]<ib[0]||b[1]>ib[3]||b[3]<ib[1])return false;
+      const r=a.ring,n=r.length>>1;
+      if(!n)return false;
+      if(inIslandGrid(r[0],r[1],G))return true;
+      if(pointInRing(isl.ring[0],isl.ring[1],r)>=0)return true;
+      const {X,start,items,side,seen}=G,s=++G.stamp;
+      for(let y=G.row(b[1]),Y=G.row(b[3]);y<=Y;y++)for(let c=y*side+G.col(b[0]),end=y*side+G.col(b[2]);c<=end;c++)for(let q=start[c];q<start[c+1];q++){
+        const k=items[q];if(seen[k]===s)continue;seen[k]=s;
+        const x1=X[4*k],y1=X[4*k+1],x2=X[4*k+2],y2=X[4*k+3];
+        if(Math.max(x1,x2)<b[0]||Math.min(x1,x2)>b[2]||Math.max(y1,y2)<b[1]||Math.min(y1,y2)>b[3])continue;
+        for(let p=0,l=n-1;p<n;l=p++)if(segmentsTouch(x1,y1,x2,y2,r[2*l],r[2*l+1],r[2*p],r[2*p+1]))return true;
+      }
+      return false;
+    }
+    // touches(a,isl), through an edge grid once a large island has been asked twice. m: the caller's
+    // state for this island ({} at first; it holds the grid while the island's tests last).
+    const GRID_VERTICES=1024;
+    function islandTest(a,isl,m){
+      if(m.grid)return touchesGrid(a,isl,m.grid);
+      if(m.asked===undefined){let n=isl.ring.length>>1;for(const h of isl.holes)n+=h.ring.length>>1;m.asked=n<GRID_VERTICES?-1:0;}
+      if(m.asked>=0&&++m.asked>=2){m.grid=edgeGrid(isl);return touchesGrid(a,isl,m.grid);}
+      return touches(a,isl);
     }
     // The pour predicate. Classes: 0 polygon, 1 board, 2 obstacle, 3 relief
     // annulus, 4 spoke, 5 same-net clearance (a spoke crosses it), 6.. earlier pours.
@@ -895,10 +1001,21 @@ globalThis.WafflePolygonPour=(()=>{
     }
     // The winding of every class at (x, y) from the shapes `own` does not name, added to `base`: a
     // horizontal ray from the point. bins: the shapes whose box reaches each of 256 columns of x.
-    function exteriorAt(shapes,boxes,bins,x,y,own,base){
+    // memo (bandsOf): a long ring asked again reads only the band of y.
+    function exteriorAt(shapes,boxes,bins,x,y,own,base,memo=null){
       for(const i of bins){
         const o=4*i;if(own(i)||boxes[o]>x||boxes[o+1]>y||boxes[o+2]<x||boxes[o+3]<y)continue;
-        const {ring:r,sign,cls}=shapes[i];
+        const {ring:r,sign,cls}=shapes[i],G=bandsOf(memo,r);
+        if(G){
+          const {start,items,n}=G,q=G.band(y);
+          for(let t=start[q];t<start[q+1];t++){
+            const v=items[t],u=v?v-1:n-1,ax=r[2*u],ay=r[2*u+1],bx=r[2*v],by=r[2*v+1];
+            if((ay<=y)===(by<=y))continue;
+            const side=(bx-ax)*(y-ay)-(by-ay)*(x-ax);
+            if(ay<=y&&side>0)base[cls]+=sign;else if(by<=y&&side<0)base[cls]-=sign;
+          }
+          continue;
+        }
         for(let k=0,j=r.length-2;k<r.length;j=k,k+=2){
           const ax=r[j],ay=r[j+1],bx=r[k],by=r[k+1];
           if((ay<=y)===(by<=y))continue;
@@ -948,12 +1065,12 @@ globalThis.WafflePolygonPour=(()=>{
       // A horizontal ray from one original vertex gives that exterior winding for every class.
       const {bins,col}=columnBins(boxes,shapes.length,joined.left,joined.width);
       const ordered=[...groups.values()].sort((a,b)=>b.weight-a.weight);
-      const base=new Int32Array(task.K),windings=new Map();
+      const base=new Int32Array(task.K),windings=new Map(),memo=new Map();
       for(const group of ordered){
         yield;
         base.fill(0);
         const first=shapes[group.indices[0]].ring,x=first[0],y=first[1];
-        exteriorAt(shapes,boxes,bins[col(x)],x,y,i=>owners[i]===group.owner,base);
+        exteriorAt(shapes,boxes,bins[col(x)],x,y,i=>owners[i]===group.owner,base,memo);
         const key=base.join(",");let exterior=windings.get(key);
         if(!exterior){exterior=base.slice();windings.set(key,exterior);}
         group.base=exterior;
@@ -1132,9 +1249,9 @@ globalThis.WafflePolygonPour=(()=>{
         if(!cast){
           let left=Infinity,right=-Infinity;
           for(let j=0;j<N;j++){if(boxes[4*j]<left)left=boxes[4*j];if(boxes[4*j+2]>right)right=boxes[4*j+2];}
-          cast=columnBins(boxes,N,left,right-left+1);
+          cast=columnBins(boxes,N,left,right-left+1);cast.memo=new Map();
         }
-        return exteriorAt(shapes,boxes,cast.bins[cast.col(x)],x,y,i=>groupOf[i]===number,new Int32Array(K));
+        return exteriorAt(shapes,boxes,cast.bins[cast.col(x)],x,y,i=>groupOf[i]===number,new Int32Array(K),cast.memo);
       };
       for(let g=0;g<ordered.length;g++){
         const group=ordered[g],first=shapes[group.indices[0]].ring,x=first[0],y=first[1];
@@ -1256,9 +1373,9 @@ globalThis.WafflePolygonPour=(()=>{
         if(!cast){
           let left=Infinity,right=-Infinity;
           for(let j=0;j<N;j++){if(boxes[4*j]<left)left=boxes[4*j];if(boxes[4*j+2]>right)right=boxes[4*j+2];}
-          cast=columnBins(boxes,N,left,right-left+1);
+          cast=columnBins(boxes,N,left,right-left+1);cast.memo=new Map();
         }
-        return exteriorAt(shapes,boxes,cast.bins[cast.col(x)],x,y,i=>groupOf[i]===number,new Int32Array(K));
+        return exteriorAt(shapes,boxes,cast.bins[cast.col(x)],x,y,i=>groupOf[i]===number,new Int32Array(K),cast.memo);
       };
       for(let g=0;g<ordered.length;g++){
         const group=ordered[g],first=shapes[group.indices[0]].ring,x=first[0],y=first[1];
@@ -2055,7 +2172,7 @@ globalThis.WafflePolygonPour=(()=>{
     function keep(found,task,stats,t0,reuseRings=false){
       const t1=now();
       const anchors=task.anchors.map(ring=>({ring,box:boxOf(ring)}));
-      for(const isl of found){isl.links=[];anchors.forEach((a,k)=>{if(touches(a,isl))isl.links.push(k);});}
+      for(const isl of found){isl.links=[];const m={};anchors.forEach((a,k)=>{if(islandTest(a,isl,m))isl.links.push(k);});}
       const before=found.length;
       if(task.removeDead)found=found.filter(isl=>isl.links.length);
       stats.deadIslands=before-found.length;
@@ -2167,7 +2284,7 @@ globalThis.WafflePolygonPour=(()=>{
       const join=(a,b)=>{a=find(a);b=find(b);if(a!==b)parent[a<b?b:a]=a<b?a:b;};
       return {find,join};
     }
-    return {unionFind,partitionSteps,solvePiece,componentSteps,windowPatch,shapeDigests,findWitnesses,ordinaryWitness,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,spans,convolution,boxSlit,shapeIslands};
+    return {islandTest,pointIn,exteriorAt,unionFind,partitionSteps,solvePiece,componentSteps,windowPatch,shapeDigests,findWitnesses,ordinaryWitness,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,spans,convolution,boxSlit,shapeIslands};
   }
   // ------------------------------------------------------- tiled repour
   // PourTiles keeps each pour as a grid of square tiles in the pour's integer
