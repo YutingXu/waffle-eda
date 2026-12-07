@@ -11,6 +11,8 @@ Both dialogs offer two engines. The choice is remembered.
 
 v1 stays the default until v2 wins every benchmark (`tests/pcb/autorouter-bench.cjs`). Today v2 completes more connections and uses fewer vias, with no clearance errors. It is slower, though: about 1.3–1.5× on small boards and up to 8× on dense, incomplete ones, where it retries.
 
+![Autorouter engine v2 proposal preview on RP2040 Minimal (88 of 88 connections routed) with the report and Compare, Discard and Accept controls](images/autorouter-v2-proposal.png)
+
 ## What v2 does
 
 1. **Safety.** The router never changes locked copper.
@@ -24,6 +26,9 @@ v1 stays the default until v2 wins every benchmark (`tests/pcb/autorouter-bench.
    - **HDI boards** (Design › HDI Via Setup…, stored as `doc.hdi`):
      - Via-in-pad, as filled laser microvias.
      - Rings assigned to inner build-up layers get chains of microvias. They are stacked while the HDI Vias rule's *Max stacked microvias* allows, and staggered by *Min staggered microvia pitch* beyond it (or always, when the build-up is set to staggered).
+
+![Fanout v2 quadrant dog-bone escape on Cynthion's 256-ball Lattice FPGA BGA (IC1), leaving the outer rings open for Top-layer escape](images/autorouter-fanout-v2-bga256.png)
+![Fanout v2 with a 2+N+2 staggered HDI build-up on the same 256-ball BGA (IC1), placing filled laser microvias in-pad](images/autorouter-fanout-v2-bga256-hdi.png)
 3. **Criticality order.** Differential pairs route first, then members of matched-length groups, then the Routing Priority rule, then short connections before long ones.
 4. **Detailed routing.**
    - A fine-grid negotiated-congestion router (PathFinder rip-up and retry).
@@ -52,3 +57,10 @@ jsc tests/jsc-shim.js -- $PWD/tests/autorouter-bench.cjs --run [--engines v1,v2]
 ```
 
 See the [benchmark runner](../tests/pcb/autorouter-bench.cjs) and [generated boards](../tests/pcb/autorouter-bench-boards.js).
+
+## Board credits
+
+Screenshots in this guide use open-hardware designs:
+
+- **RP2040 Minimal** — Tommy Gilligan, [tommy-gilligan/RP2040-minimal-design](https://github.com/tommy-gilligan/RP2040-minimal-design) (BSD-3-Clause)
+- **Cynthion** — Great Scott Gadgets, [greatscottgadgets/cynthion-hardware](https://github.com/greatscottgadgets/cynthion-hardware) (CERN-OHL-P-2.0)

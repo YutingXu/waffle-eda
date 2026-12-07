@@ -26,7 +26,7 @@ globalThis.WaffleProjectWindows = (() => {
     const actions = document.createElement("div"); actions.className = "ui-sticky-actions";
     const title = document.createElement("h2"), detail = document.createElement("p");
     title.textContent = "Open project";
-    detail.textContent = "Open in a new window to keep " + (currentName || "the current project") + " open.";
+    detail.textContent = "Open in this window alongside " + (currentName || "the current project") + ", or open in a new window.";
     dialog.setAttribute("aria-label", title.textContent);
     dialog.append(title, detail, actions);
     function button(label, action) {
@@ -68,7 +68,6 @@ globalThis.WaffleProjectWindows = (() => {
       });
       open.dataset.variant = "primary";
       const here = button("Open here", () => dialog.close("here"));
-      if (dirty) here.title = "Review unsaved changes before replacing this project";
       button("Cancel", () => dialog.close());
       dialog.onclose = () => { stop(); dialog.remove(); resolve(dialog.returnValue || "cancel"); };
       WaffleShell.adoptDialog(dialog, {title, body:detail, actions, sheet:true, initialFocus:open});

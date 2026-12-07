@@ -4,11 +4,35 @@ globalThis.WaffleProjectTree = (() => {
   const key = (...parts) => JSON.stringify(parts);
   const direction = {input:"Input", output:"Output", bidirectional:"Bidirectional", unspecified:"Unspecified"};
   const scopeName = s => s.charAt(0).toUpperCase() + s.slice(1);
-  let panelState;
+  const panelStates = new WeakMap(), containerStates = new WeakMap();
+  function stateFor(container) {
+    let st = containerStates.get(container);
+    if (!st) {
+      st = {explorer: container, documentRows: new Map(), expansion: new Map(), occurrence: new Map(), rowKeys: new WeakMap(),
+        documentIcon: null, explorerState: null, explorerId: undefined, selectFromExplorer: null, currentRow: null, moreDocuments: null, treeExit: null, panelState: null};
+      container.addEventListener("keydown", keydown);
+      containerStates.set(container, st);
+    }
+    return st;
+  }
+  function release(container) {
+    const st = container && containerStates.get(container);
+    if (!st) return;
+    clearTreeExit(st);
+    for (const entry of st.documentRows.values()) { entry.row.onclick = null; entry.data = null; }
+    st.documentRows.clear(); st.expansion.clear(); st.occurrence.clear();
+    st.moreDocuments?.remove?.(); st.moreDocuments = null;
+    st.explorerState = null; st.panelState = null; st.currentRow = null; st.selectFromExplorer = null;
+    container.removeEventListener("keydown", keydown);
+    containerStates.delete(container);
+  }
   function connectionLabel(project) {
-    const H = globalThis.WaffleHierarchy, view = panelState?.project === project ? panelState : null;
+    const H = globalThis.WaffleHierarchy, view = panelStates.get(project) || null;
     const setting = view?.setting ?? H?.scopeSetting(project) ?? "global";
-    const complete = view?.complete ?? (globalThis.WaffleNavHost?.folderProject?.()?.completeFor("schematic-connections") !== false);
+    const folder = globalThis.WaffleNavHost?.project?.() === project
+      ? globalThis.WaffleNavHost?.folderProject?.()
+      : globalThis.WaffleNavHost?.projectEntryInfo?.(project)?.folderProject;
+    const complete = view?.complete ?? (folder?.completeFor("schematic-connections") !== false);
     const effective = view?.effective ?? (setting === "automatic" && complete ? H.effectiveScope(project, setting) : setting);
     const value = setting !== "automatic" ? scopeName(setting) : complete ? "Automatic → " + scopeName(effective) : "Automatic";
     return globalThis.WaffleI18n?.t("project.connection_scope", {value}) || "Connections: " + value;
@@ -21,7 +45,7 @@ globalThis.WaffleProjectTree = (() => {
   // The previous render holds the scope before the checkpoint. Only a local edit of this
   // project can trigger a review; replacing a project, importing, undoing or redoing cannot.
   function reviewScope(project, revision, step) {
-    const H = globalThis.WaffleHierarchy, previous = panelState;
+    const H = globalThis.WaffleHierarchy, previous = panelStates.get(project);
     if (!step || previous?.project !== project || !previous.complete || previous.setting !== "automatic" || H.scopeSetting(project) !== "automatic" ||
         globalThis.WaffleProjectConnections?.deciding()) return false;
     const stamp = globalThis.WaffleUndoStore?.hierarchyVersion?.(project);
@@ -37,15 +61,20 @@ globalThis.WaffleProjectTree = (() => {
     return true;
   }
   function syncPanel(container, icon, project, id, select, revision, refs) {
-    const H = globalThis.WaffleHierarchy, store = globalThis.WaffleUndoStore, previous = panelState;
-    const stamp = store?.hierarchyVersion?.(project) ?? null, changed = structureChanged(project, revision, stamp, previous);
+    const st = stateFor(container), H = globalThis.WaffleHierarchy, store = globalThis.WaffleUndoStore, previous = st.panelState;
+    const stamp = store?.root?.() === project ? store?.hierarchyVersion?.(project) ?? null : null;
+    const changed = structureChanged(project, revision, stamp, previous);
     const setting = H?.scopeSetting(project) || "global";
     const effective = setting !== "automatic" ? setting : changed || previous.setting !== setting ? H.effectiveScope(project, setting) : previous.effective;
-    const complete = setting !== "automatic" || globalThis.WaffleNavHost?.folderProject?.()?.completeFor("schematic-connections") !== false;
+    const folder = globalThis.WaffleNavHost?.project?.() === project
+      ? globalThis.WaffleNavHost?.folderProject?.()
+      : globalThis.WaffleNavHost?.projectEntryInfo?.(project)?.folderProject;
+    const complete = setting !== "automatic" || folder?.completeFor("schematic-connections") !== false;
     const documents = refs?.documents || refs || project.documents, documentsChanged = previous?.project !== project || !Waffle.sameDocumentMetadata(documents, previous?.refs);
-    panelState = {project, revision, stamp, store, setting, effective, complete,
+    st.panelState = {project, revision, stamp, store, setting, effective, complete,
       documents:changed ? Waffle.documentMetadata(project.documents) : previous.documents,
       refs:documentsChanged ? Waffle.documentMetadata(documents) : previous.refs};
+    panelStates.set(project, st.panelState);
     show(container, icon, {project, documents, more:refs?.more, id, select, effective, changed, documentsChanged});
   }
   function model(project, documents = project.documents) {
@@ -109,33 +138,31 @@ globalThis.WaffleProjectTree = (() => {
     visit(roots, 0);
     return out;
   }
-  const documentRows = new Map(), expansion = new Map(), occurrence = new Map();
-  const rowKeys = new WeakMap();
-  let explorer, documentIcon, explorerState, explorerId, selectFromExplorer, currentRow, moreDocuments;
   function show(container, icon, {project, documents = project.documents, more, id, select, effective, changed, documentsChanged}) {
-    if (!explorer) {explorer = container; explorer.addEventListener("keydown", keydown);}
-    documentIcon = icon; selectFromExplorer = select;
-    const previous = explorerState, hierarchical = effective === "hierarchical";
-    if (previous?.project !== project) {expansion.clear(); occurrence.clear();}
+    const st = stateFor(container);
+    st.documentIcon = icon; st.selectFromExplorer = select;
+    const previous = st.explorerState, hierarchical = effective === "hierarchical";
+    if (previous?.project !== project) {st.expansion.clear(); st.occurrence.clear();}
     const channels = globalThis.WaffleMultichannel;
     const rebuild = previous?.project !== project || previous.effective !== effective || documentsChanged ||
       hierarchical && (changed || previous.channels !== channels);
     if (rebuild) {
-      clearTreeExit();
+      clearTreeExit(st);
       const roots = hierarchical ? model(project, documents) : documents.map(doc => ({key:key("doc", doc.id), doc, label:doc.name}));
-      explorerState = {project, effective, channels, roots};
+      st.explorerState = {project, effective, channels, roots};
       const motion = documentsChanged && previous?.project === project && globalThis.WaffleSpatialMotion;
       if (motion) {
-        const viewport = explorer.closest(".panel-body") || explorer;
-        motion.layout(explorer, ':scope > [role="treeitem"]', row => rowKeys.get(row), renderExplorer, {viewport});
-      } else renderExplorer();
+        const viewport = st.explorer.closest(".panel-body") || st.explorer;
+        motion.layout(st.explorer, ':scope > [role="treeitem"]', row => st.rowKeys.get(row), () => renderExplorer(st), {viewport});
+      } else renderExplorer(st);
     }
-    if (moreDocuments !== more) {moreDocuments?.remove(); moreDocuments = more;}
-    if (more && explorer.lastElementChild !== more) explorer.append(more);
-    if (rebuild || explorerId !== id) showCurrent(id);
+    if (st.moreDocuments !== more) {st.moreDocuments?.remove(); st.moreDocuments = more;}
+    if (more && st.explorer.lastElementChild !== more) st.explorer.append(more);
+    if (rebuild || st.explorerId !== id) showCurrent(st, id);
   }
-  function renderExplorer() {
-    const rows = visible(explorerState.roots, expansion);
+  function renderExplorer(st) {
+    const {explorer, documentRows, expansion, rowKeys, documentIcon} = st;
+    const rows = visible(st.explorerState.roots, expansion);
     const focused = document.activeElement, keep = new Set();
     let next = explorer.firstElementChild;
     for (const r of rows) {
@@ -148,7 +175,7 @@ globalThis.WaffleProjectTree = (() => {
         row.append(svg, label);
         rowKeys.set(row, r.key);
         entry = {row, label, use}; documentRows.set(r.key, entry);
-        row.onclick = event => activateRow(entry, event);
+        row.onclick = event => activateRow(st, entry, event);
       }
       const {row, label, use} = entry;
       entry.data = r;
@@ -194,29 +221,31 @@ globalThis.WaffleProjectTree = (() => {
     }
     if (focused && explorer.contains(focused) && document.activeElement !== focused) focused.focus({preventScroll:true});
   }
-  function showCurrent(id) {
-    explorerId = id;
+  function showCurrent(st, id) {
+    st.explorerId = id;
     let first, chosen;
-    for (const row of explorer.children) if (row.dataset.doc === id && !row.hasAttribute("data-port")) {
-      first ||= row;
-      if (row.dataset.instance === occurrence.get(id) && !row.querySelector(".doc-channels")) {chosen = row; break;}
+    if (id != null) {
+      for (const row of st.explorer.children) if (row.dataset.doc === id && !row.hasAttribute("data-port")) {
+        first ||= row;
+        if (row.dataset.instance === st.occurrence.get(id) && !row.querySelector(".doc-channels")) {chosen = row; break;}
+      }
+      chosen ||= first;
     }
-    chosen ||= first;
-    if (currentRow === chosen) return;
-    currentRow?.setAttribute("aria-current", "false");
-    chosen?.setAttribute("aria-current", "true"); currentRow = chosen;
+    if (st.currentRow === chosen) return;
+    st.currentRow?.setAttribute("aria-current", "false");
+    chosen?.setAttribute("aria-current", "true"); st.currentRow = chosen || null;
   }
-  let treeExit = null;
-  function clearTreeExit() {
-    if (!treeExit) return;
-    globalThis.WaffleMotionUI?.cancel(treeExit);
-    treeExit.remove();
-    treeExit = null;
+  function clearTreeExit(st) {
+    if (!st.treeExit) return;
+    globalThis.WaffleMotionUI?.cancel(st.treeExit);
+    st.treeExit.remove();
+    st.treeExit = null;
   }
-  function toggleRow(entry) {
+  function toggleRow(st, entry) {
+    const {explorer, expansion} = st;
     const collapse = entry.data.open, motion = globalThis.WaffleMotionUI;
-    const update = () => { expansion.set(entry.data.key, !collapse); renderExplorer(); showCurrent(explorerId); };
-    clearTreeExit();
+    const update = () => { expansion.set(entry.data.key, !collapse); renderExplorer(st); showCurrent(st, st.explorerId); };
+    clearTreeExit(st);
     if (!motion?.enabled()) { update(); return; }
     const scroll = explorer.closest(".panel-body") || explorer;
     const bounds = scroll.getBoundingClientRect(), before = new Map();
@@ -253,9 +282,9 @@ globalThis.WaffleProjectTree = (() => {
       layer.append(copy);
     }
     if (!layer.childElementCount) return;
-    treeExit = layer;
+    st.treeExit = layer;
     document.body.append(layer);
-    motion.exit(layer,{...animate,to:{opacity:0},done:() => { layer.remove(); if (treeExit === layer) treeExit = null; }});
+    motion.exit(layer,{...animate,to:{opacity:0},done:() => { layer.remove(); if (st.treeExit === layer) st.treeExit = null; }});
   }
   // Key handlers run on the tree before the shell's roving-focus handler (Up/Down, Home/End and parent navigation).
   function keydown(event) {
@@ -268,40 +297,45 @@ globalThis.WaffleProjectTree = (() => {
       event.preventDefault(); event.stopPropagation();
     }
   }
-  function activateRow(entry, event) {
-    const {data:r, row} = entry, host = globalThis.WaffleNavHost;
-    if (event.target.closest("[data-tree-toggle]") || r.channels) {toggleRow(entry); return;}
-    if (r.inst) occurrence.set(r.doc.id, r.inst.id);
+  function activateRow(st, entry, event) {
+    const {data:r, row} = entry, host = globalThis.WaffleNavHost, targetProject = st.explorerState.project;
+    if (event.target.closest("[data-tree-toggle]") || r.channels) {toggleRow(st, entry); return;}
+    if (r.inst) st.occurrence.set(r.doc.id, r.inst.id);
     if (r.item) {
-      const project = host.project();
       const jump = preview => {
-        if (host.project() !== project || !r.doc.items.includes(r.item)) return;
+        if (host.project() !== targetProject || !r.doc.items.includes(r.item)) return;
         preview.jump({doc:r.doc, item:r.item, entry:null, instance:r.inst, name:r.item.text, kind:"port", io:r.io});
       };
-      if (globalThis.WaffleConnectionPreview) jump(globalThis.WaffleConnectionPreview);
-      else if (globalThis.WaffleLazy.modules().includes("WaffleConnectionPreview")) globalThis.WaffleLazy.need("WaffleConnectionPreview").then(jump, e => host.info(e.message));
-      else {host.selectDocument(r.doc.id); host.select([r.item.id]); host.zoomTo([r.item.x - 3, r.item.y - 3, r.item.x + 3, r.item.y + 3]);}
+      const goPort = () => {
+        if (host.project() !== targetProject) return;
+        if (globalThis.WaffleConnectionPreview) jump(globalThis.WaffleConnectionPreview);
+        else if (globalThis.WaffleLazy.modules().includes("WaffleConnectionPreview")) globalThis.WaffleLazy.need("WaffleConnectionPreview").then(jump, e => host.info(e.message));
+        else {host.selectDocument(r.doc.id); host.select([r.item.id]); host.zoomTo([r.item.x - 3, r.item.y - 3, r.item.x + 3, r.item.y + 3]);}
+      };
+      if (host.project() !== targetProject) {
+        const pending = st.selectFromExplorer?.(r.doc.id);
+        if (pending?.then) pending.then(goPort, e => host.info(e.message)); else goPort();
+      } else goPort();
     } else {
-      const project = host.project();
       const activated = () => {
-        if (host.project() !== project || host.currentId() !== r.doc.id) return;
+        if (host.project() !== targetProject || host.currentId() !== r.doc.id) return;
         // Choosing a document opens it, also the one under a view such as the Import Report (doc-views.js).
         globalThis.WaffleDocViews?.showCanvas();
-        showCurrent(r.doc.id);
+        showCurrent(st, r.doc.id);
         if (r.inst) {
           const setInstance = preview => {
-            if (host.project() === project && host.currentId() === r.doc.id && occurrence.get(r.doc.id) === r.inst.id)
+            if (host.project() === targetProject && host.currentId() === r.doc.id && st.occurrence.get(r.doc.id) === r.inst.id)
               preview.activateInstance(r.doc.id, r.inst.id);
           };
           if (globalThis.WaffleConnectionPreview) setInstance(globalThis.WaffleConnectionPreview);
           else if (r.inst.parent && globalThis.WaffleLazy.modules().includes("WaffleConnectionPreview"))
             globalThis.WaffleLazy.need("WaffleConnectionPreview").then(setInstance, e => host.info(e.message));
         }
-        if (row.isConnected && !document.body.classList.contains("hide-left")) row.focus({preventScroll:true});
+        if (row.isConnected && row.getClientRects().length > 0) row.focus({preventScroll:true});
       };
-      const pending = selectFromExplorer?.(r.doc.id);
+      const pending = st.selectFromExplorer?.(r.doc.id);
       if (pending?.then) pending.then(activated, e => host.info(e.message)); else activated();
     }
   }
-  return {model, visible, direction, show, syncPanel, reviewScope, connectionLabel};
+  return {model, visible, direction, show, syncPanel, release, reviewScope, connectionLabel};
 })();

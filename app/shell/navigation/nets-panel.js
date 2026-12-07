@@ -120,7 +120,7 @@ globalThis.WaffleNetsPanel = (() => {
       if (previewing) m.set(previewing.net, previewing.value);
       return {netColors:m};
     });
-    for (const event of ["change", "document", "folder-owner"]) host.on(event, () => globalThis.WaffleNetsTable?.schedule());
+    for (const event of ["change", "document", "replace", "folder-owner"]) host.on(event, () => globalThis.WaffleNetsTable?.schedule());
     host.on("move-end", () => globalThis.WaffleNetsTable?.resume());
     host.on("highlight", () => globalThis.WaffleNetsTable?.highlight());
     if (typeof document === "undefined") return;

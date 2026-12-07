@@ -139,6 +139,10 @@ globalThis.WaffleSignals = (() => {
     for (const d of project?.documents || []) if (d && typeof d === "object") owners.set(d, project);
     return project;
   }
+  function bindOwner(doc, project) {
+    if (doc && typeof doc === "object") owners.set(doc, project);
+    return doc;
+  }
   function projectOf(board) {
     if (!board) return null;
     const p = owners.get(board);
@@ -1097,7 +1101,7 @@ globalThis.WaffleSignals = (() => {
     return n;
   }
 
-  return Object.freeze({VERSION, KINDS, validate, attach, projectOf, series, seriesPairs, seriesAcross, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
+  return Object.freeze({VERSION, KINDS, validate, attach, bindOwner, projectOf, series, seriesPairs, seriesAcross, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
     edit, applyClasses, xsView, renameNet, hash, exportName, supply, directives,
     // The netlist index of a board ({parts, pinsOf, gen}), as model() reads it.
     index});

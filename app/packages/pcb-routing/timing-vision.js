@@ -449,7 +449,7 @@ globalThis.WaffleTiming = (() => {
       const rate = L()?.delayRates?.(d, host.defs(), rev);
       let add = 0, addDelay = 0;
       for (const p of pv) { let len = 0; for (let n = 1; n < p.points.length; n++) len += Math.hypot(p.points[n][0] - p.points[n - 1][0], p.points[n][1] - p.points[n - 1][1]); add += len; addDelay += len * (rate ? rate(net, p.layer, p.width) : m.factor(p.layer || "Top", p.width)); }
-      for (const v of route.preview.vias || []) { const x = m.via(v); add += x.length; addDelay += x.ps; }
+      for (const v of route.preview.vias || []) { if (v.net && v.net !== net) continue; const x = m.via(v); add += x.length; addDelay += x.ps; }
       const length = base.length + add, delay = base.delay + addDelay;
       if (!rec) return {net, kind: "route", value: length, length, delay, rec: null, state: null, preview: pv};
       const value = rec.basis === "delay" ? delay : length;

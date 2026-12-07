@@ -361,7 +361,7 @@ globalThis.WaffleKeymap = (() => {
     ["camera-store-9","Save view 9","View",{short:"Mark view 9"}],["camera-recall-9","Go to saved view 9","View",{short:"Saved view 9"}],["selmem-store-9","Store selection in memory 9","Edit"],["selmem-add-9","Add selection to memory 9","Edit"],["selmem-recall-9","Recall selection memory 9 (twice: fly to it)","Edit"],
     // VS Code-style workbench commands (vscode-keys.js, theme-picker.js, theme-editor.js; lazy).
     ["quick-open","Quick open (documents and recent files)…","View",{short:"Quick open",palette:"files"}],["theme-picker","Color theme…","View",{short:"Color theme"}],
-    ["theme-editor","Customize theme…","View",{short:"Customize theme"}],["doc-next","Next document (quick switcher)","Window"],["doc-prev","Previous document (quick switcher)","Window"],
+    ["theme-editor","Customize theme…","View",{short:"Customize theme"}],["doc-next","Next document (quick switcher)","Window"],["doc-prev","Previous document (quick switcher)","Window"],["next-project","Next project","Window"],["prev-project","Previous project","Window"],
     ["close-document","Close document tab","Window",{inForms:true}],["reopen-document","Reopen closed document tab","Window"],["focus-projects","Focus the Projects panel","Window"],
     ["focus-extensions","Show extensions","Window",{action:"extensions"}],["toggle-console","Toggle the scripting console","Window",{action:"scripting-console"}],
     ["rename-object","Rename designator or net","Edit",{short:"Rename"}],["cheatsheet","Keyboard cheat sheet (overlay)","Help",{short:"Cheat sheet"}],

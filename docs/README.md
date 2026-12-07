@@ -3,6 +3,10 @@
 | Guide | What it covers |
 | --- | --- |
 | [Getting started](getting-started.md) | Install, the start page, and a first board from schematic to Gerbers |
+| [Interactive & differential pair routing](routing.md) | Interactive routing (`P T`), push-and-shove, drag re-route, Route Suggestions, and coupled differential pair routing (`P I`) |
+| [Interactive bus routing](bus-routing.md) | Route byte lanes, fly-by groups and matched buses as one ribbon with via arrays and hop-by-hop tuning |
+| [High-speed design](high-speed.md) | Signals and tags, xSignals, time-domain matching, topology, return paths, crosstalk screening, 2D field solver and length tuning |
+| [Autorouter and fanout](autorouter.md) | BGA/HDI fanout and full-board autorouting (Engine v1 and Engine v2 proposals) |
 | [Release codenames](releases.md) | Release names, highlights and compatibility |
 | [Butter release notes](release-notes.md) | What’s new in Waffle EDA 0.8.0 and installing it on macOS, Windows and Linux |
 | [Preview notes](preview-notes.md) | Installing Waffle EDA 0.7.0 Apricot Preview, keeping a complete 2.0 folder, Experimental features and measured limits |
