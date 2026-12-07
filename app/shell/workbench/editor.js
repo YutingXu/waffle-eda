@@ -1117,9 +1117,10 @@
     globalThis.WaffleWorkbench?.syncExplorer(project,current,selectExplorerDocument,revision,folder()&&FUI().explorerDocuments(folder()),
       explorerProjects(),(id,docId)=>activateProject(id,{docId,fromExplorer:true}));
   }
+  // A selection a click or a key makes shows in Properties and the tool controls in the next frame (chromeLater).
   function choose(id,center=false){single(id);const i=active();if(center&&i){
     const at=view.worldToScreen(i.points?i.points[0]:[i.x,i.y]);if(at[0]<30||at[1]<30||at[0]>canvas.clientWidth-30||at[1]>canvas.clientHeight-30)view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]);}
-    selectComponent();inspect();syncTools();draw();}
+    chromeLater("selection");draw();}
   const expanded=new Set();
   function disclosure(parent,title,build) {
     const details=el("details",null,"inspector-disclosure"),summary=el("summary",title,"ui-disclosure-marker"),body=el("div",null,"inspector-disclosure-body");summary.dataset.t=title;
@@ -1782,11 +1783,15 @@
   function followJournal(){if(followAsked){followAsked=false;pcbEdit?.recorded?.();}}
   // In the frame, after the views: the hash the next action's snapshot stores (undo-store.js prepareMark).
   function prepareMark(){if(markAsked){markAsked=false;UNDO?.prepareMark?.();}}
-  // An input event ends with the views current: the next event of the same gesture (the click after a
-  // pointerdown on a menu) meets the page as the last one left it, and one a script sends (a control's
-  // click()) leaves the views as its caller reads them next. An action that a script calls (the host's
-  // edit, act and select) leaves them to the frame.
-  if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])window.addEventListener(type,flushChrome);
+  // An input event the browser sends leaves the views it asks for to the frame, like an action a script calls
+  // (the host's edit, act and select). It begins with the views current: the next event of the same gesture
+  // (the click after a pointerdown on a menu) meets the page as the last one left it, whether or not a frame
+  // came between. One a script sends (a control's click()) also ends with them current, as its caller reads
+  // them next.
+  if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"]){
+    window.addEventListener(type,()=>{if(viewsOwed)flushChrome();},true);
+    window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed)flushChrome();});
+  }
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
   function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.preferredDocument(project,"pcb",current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
@@ -2849,13 +2854,13 @@
     if(resize&&!e.shiftKey&&!copy&&!frameOnly){drag={kind:"resize",id:e.pointerId,item:hit,start:s,resize,before:null};canvas.style.cursor=gripCursor(resize.grip);info("Drag to size. Escape cancels.");return;}
     if(e.shiftKey){
       const ids=new Set(selectedIds);if(ids.has(hit.id))ids.delete(hit.id);else ids.add(hit.id);
-      assignSelection(ids,hit.id);inspect();syncTools();draw();return;
+      assignSelection(ids,hit.id);chromeLater("selection");draw();return;
     }
     if(!selectedIds.has(hit.id)){
-      if(hit.groupId||hit.unionId){assignSelection((pcbEdit?.mates?pcbEdit.mates(doc(),hit):doc().items.filter(i=>i.groupId===hit.groupId)).filter(i=>selectable(i)).map(i=>i.id),hit.id);inspect();syncTools();draw();}
+      if(hit.groupId||hit.unionId){assignSelection((pcbEdit?.mates?pcbEdit.mates(doc(),hit):doc().items.filter(i=>i.groupId===hit.groupId)).filter(i=>selectable(i)).map(i=>i.id),hit.id);chromeLater("selection");draw();}
       else choose(hit.id);
     }
-    else {selected=hit.id;syncTools();if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
+    else {selected=hit.id;chromeTools=true;viewsLater();if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
     if(copy){drag={kind:"copy",id:e.pointerId,start:s,copy:copy.duplicate(navHost,p)};return;}
     const wire=hit.kind==="wire" && selectedIds.size===1;
     const segment=wire?WaffleWireEdit.begin(doc(),hit,defs,p,b=>view.query(doc(),defs,b),{
