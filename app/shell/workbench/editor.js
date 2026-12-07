@@ -3112,7 +3112,8 @@
     const ended=d?.kind;drag=null;dragPreview=null;guideSession=null;guideResult=null;pcbEdit?.reset();
     if(ended)navEmit("move-end");
     // A completed pan changed only the view; restore the tool cursor it borrowed.
-    if(ended==="pan"&&!cancel)syncToolCursor();else syncTools();
+    // A press that only selected (it moved nothing) leaves the tool controls to the frame, as the press did.
+    if(ended==="pan"&&!cancel)syncToolCursor();else if(ended==="move"&&!d.before&&!cancel){chromeTools=true;viewsLater();}else syncTools();
     draw();
   }
   function endDrag(cancel){

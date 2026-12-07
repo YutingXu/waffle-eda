@@ -231,20 +231,22 @@ globalThis.WafflePCBLayerBar = (() => {
       for (const key of others) addTab(key, false);
       bar.dataset.layers = signature;
     }
+    // Each tab is told only what changed (the tooltip host reads every title set, the same or not).
+    const set = (button, attr, value) => { if (value == null ? button.hasAttribute(attr) : button.getAttribute(attr) !== value) value == null ? button.removeAttribute(attr) : button.setAttribute(attr, value); };
+    const tip = (button, text) => { if (button.title !== text && (button.hasAttribute("title") || button.getAttribute("data-tooltip") !== text)) button.title = text; };
     for (const button of bar.children) {
       const key = button.dataset.layer;
       if (!key) continue;
       const name = nameOf(doc, key);
       if (button.classList.contains("copper")) {
-        button.setAttribute("aria-pressed", String(key === layer));
-        button.removeAttribute("aria-current");
-        button.title = key === layer ? name + " (current layer)" : "Make " + name + " the current layer";
+        set(button, "aria-pressed", String(key === layer));
+        set(button, "aria-current", null);
+        tip(button, key === layer ? name + " (current layer)" : "Make " + name + " the current layer");
       } else {
         const shown = !hidden.has(key), current = key === layer;
-        button.setAttribute("aria-pressed", String(shown));
-        if (current) button.setAttribute("aria-current", "true");
-        else button.removeAttribute("aria-current");
-        button.title = current ? name + " (current layer)" : (shown ? "Make " : "Show and make ") + name + " the current layer";
+        set(button, "aria-pressed", String(shown));
+        set(button, "aria-current", current ? "true" : null);
+        tip(button, current ? name + " (current layer)" : (shown ? "Make " : "Show and make ") + name + " the current layer");
       }
     }
     const parent = bar.closest(".layer-bar");
