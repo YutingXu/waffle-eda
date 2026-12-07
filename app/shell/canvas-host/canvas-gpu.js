@@ -1613,7 +1613,9 @@ void main(){
     // The same wires as the last result's (a list that stands while no wire changed) are in the buffer already.
     if (S.airRes?.airwires === result?.airwires && S.airTint === tint.key) { S.airRes = result; return; }
     S.airRes = result; S.airTint = tint.key; S.airGroups = null;
-    const b = S.air; clear(b); b.glCap = 0;
+    // (The lines go to the GPU buffer they had, by bufferSubData: a new allocation each time they change would
+    // also ask for a driver memory check, a wait on the GPU, after every edit that moves a connection.)
+    const b = S.air; clear(b);
     const wires = result?.airwires || [], colours = tint.byNet;
     const append = w => push(b, [w.from[0], w.from[1], w.to[0], w.to[1], 0, 1, 0, 1], EDGE, netOf(S, w.net));
     if (colours && !fault("wireTintOrder")) {
