@@ -1742,14 +1742,27 @@ globalThis.WaffleCanvas = (() => {
       }
       return connectivity?.doc===doc?connectivity.result:null;
     }
+    // The connection lines as last drawn: their paths for one list of airwires, highlight, net colours and
+    // viewport. A frame that draws the same again strokes those paths without reading the airwires.
+    let wirePaths=null;
+    const sameColors=(a,b)=>{if(a===b||!a?.size&&!b?.size)return true;if(a?.size!==b?.size)return false;for(const [k,v] of a)if(b.get(k)!==v)return false;return true;};
+    function strokeWires(paths,highlight){
+      ctx.save();ctx.lineCap="butt";
+      // Altium's "Connection Lines": thin, solid, one system color; tinted nets a little wider.
+      if(paths.plain){ctx.strokeStyle=PCB.system.connection;ctx.lineWidth=(highlight?1.5:1)/scale;ctx.stroke(paths.plain);}
+      for(const [tint,path] of paths.tinted){ctx.strokeStyle=tint;ctx.lineWidth=(highlight?2:1.5)/scale;ctx.stroke(path);}
+      ctx.restore();
+    }
     function drawAirwires(doc,defs,viewport,highlight,substrate,netColors) {
       const result=airwireConnectivity(doc,defs);
       if(!result?.airwires.length)return;
+      const W=wirePaths;
+      if(W&&W.airwires===result.airwires&&W.highlight===highlight&&W.v[0]===viewport[0]&&W.v[1]===viewport[1]&&W.v[2]===viewport[2]&&W.v[3]===viewport[3]&&sameColors(W.colors,netColors)){strokeWires(W,highlight);return;}
       const box=wire=>[Math.min(wire.from[0],wire.to[0]),Math.min(wire.from[1],wire.to[1]),
         Math.max(wire.from[0],wire.to[0]),Math.max(wire.from[1],wire.to[1])];
       if(!connectivity.index && result.airwires.length>128)globalThis.WaffleCanvasFast?.later(I,connectivity,box);
       const candidates=connectivity.index?connectivity.index.query(viewport):result.airwires;
-      ctx.save();ctx.beginPath();let count=0;const tinted=netColors?.size?new Map():null;
+      const P=globalThis.Path2D,plain=[],tinted=netColors?.size?new Map():null;
       for(const w of candidates){
         if(highlight && w.net!==highlight)continue;
         if(!connectivity.index){
@@ -1757,19 +1770,20 @@ globalThis.WaffleCanvas = (() => {
           if(b[0]>viewport[2]||b[2]<viewport[0]||b[1]>viewport[3]||b[3]<viewport[1])continue;
         }
         const tint=tinted&&netColors.get(w.net);
-        if(tint){if(!tinted.has(tint))tinted.set(tint,[]);tinted.get(tint).push(w);continue;}
-        ctx.moveTo(w.from[0],w.from[1]);ctx.lineTo(w.to[0],w.to[1]);count++;
+        if(tint){if(!tinted.has(tint))tinted.set(tint,[]);tinted.get(tint).push(w);}else plain.push(w);
       }
-      if(count){
-        // Altium's "Connection Lines": thin, solid, one system color.
-        ctx.strokeStyle=PCB.system.connection;
-        ctx.lineWidth=(highlight?1.5:1)/scale;ctx.lineCap="butt";ctx.stroke();
+      // (without Path2D, the lines are drawn as they are read, every time)
+      const pathOf=list=>{const path=P?new P():null,to=path||ctx;if(!P)ctx.beginPath();for(const w of list){to.moveTo(w.from[0],w.from[1]);to.lineTo(w.to[0],w.to[1]);}return path;};
+      if(!P){
+        ctx.save();ctx.lineCap="butt";
+        if(plain.length){pathOf(plain);ctx.strokeStyle=PCB.system.connection;ctx.lineWidth=(highlight?1.5:1)/scale;ctx.stroke();}
+        if(tinted)for(const [tint,list] of tinted){pathOf(list);ctx.strokeStyle=tint;ctx.lineWidth=(highlight?2:1.5)/scale;ctx.stroke();}
+        ctx.restore();
+        return;
       }
-      if(tinted)for(const [tint,list] of tinted){
-        ctx.beginPath();for(const w of list){ctx.moveTo(w.from[0],w.from[1]);ctx.lineTo(w.to[0],w.to[1]);}
-        ctx.strokeStyle=tint;ctx.lineWidth=(highlight?2:1.5)/scale;ctx.lineCap="butt";ctx.stroke();
-      }
-      ctx.restore();
+      wirePaths={airwires:result.airwires,highlight,v:[viewport[0],viewport[1],viewport[2],viewport[3]],colors:netColors?.size?new Map(netColors):null,
+        plain:plain.length?pathOf(plain):null,tinted:tinted?[...tinted].map(([tint,list])=>[tint,pathOf(list)]):[]};
+      strokeWires(wirePaths,highlight);
     }
     function query(doc,defs,box,keep){
       if(!globalThis.WaffleSpatial)return keep?doc.items.filter(keep):doc.items;
