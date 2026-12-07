@@ -23,7 +23,9 @@
 //   document.hopOvers true draws hop-overs at unjoined wire crossings.
 globalThis.WaffleSchObjects = (() => {
   const A = Waffle;
-  const KINDS = new Set(["power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "noerc", "textframe", "image"]);
+  const KINDS = new Set(["power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "noerc", "directive", "textframe", "image"]);
+  const DIRECTIVE_TYPES = ["netClass", "diffPair", "rule", "parameterSet"];
+  const DIRECTIVE_COLORS = {netClass:"#0e7490", diffPair:"#6d28d9", rule:"#b45309", parameterSet:"#334155"};
   const POWER = {circle:0, arrow:1, bar:2, wave:3, gnd:4, signal:5, earth:6};
   const POWER_TITLES = {gnd:"Power ground", signal:"Signal ground", earth:"Earth", bar:"Bar", arrow:"Arrow", circle:"Circle", wave:"Wave"};
   const IO = ["unspecified", "input", "output", "bidirectional"];
@@ -56,6 +58,21 @@ globalThis.WaffleSchObjects = (() => {
   const busMembers = text => isBus(text) ? busParts(text).map(p => p[0]) : [String(text || "")];
   const busWidth = text => isBus(text) ? busParts(text).length : 1;
   const busKind = text => !isBus(text) ? "" : GROUP.test(String(text).trim()) ? "group" : "vector";
+  function busRange(text) {
+    const m = BUS.exec(String(text || "").trim());
+    if (!m) return null;
+    const a = +m[2], b = +m[3];
+    if (Math.abs(b - a) > 1023) return null;
+    return {base:m[1], a, b, lo:Math.min(a, b), hi:Math.max(a, b), width:Math.abs(b - a) + 1};
+  }
+  function busMalformed(text) {
+    const s = String(text || "").trim();
+    if (!s || isBus(s) || repeatEntry(s) || /^\s*repeat\s*\(/i.test(s)) return false;
+    if (/\[[^\]]*\.\.[^\]]*\]/.test(s) || /\[\s*\]|\{\s*\}/.test(s)) return true;
+    const open = (s.match(/\[/g) || []).length, close = (s.match(/\]/g) || []).length;
+    const bOpen = (s.match(/\{/g) || []).length, bClose = (s.match(/\}/g) || []).length;
+    return open !== close || bOpen !== bClose;
+  }
   // Member pairs joined when two differently named buses meet (KiCad's rule): vectors by
   // index (D[0..7] on DATA[0..15]: D3 = DATA3), groups by member name (A{TX RX} on B{TX RX}).
   function busAlias(a, b) {
@@ -116,7 +133,7 @@ globalThis.WaffleSchObjects = (() => {
   // Connection points, used for snapping, wire termination and connectivity nodes.
   function hotspots(i) {
     switch (i.kind) {
-      case "power": case "port": case "offsheet": case "noerc": return [[i.x, i.y]];
+      case "power": case "port": case "offsheet": case "noerc": case "directive": return [[i.x, i.y]];
       case "busentry": return [[i.x, i.y], busEntryEnd(i)];
       case "bus": return i.points.map(p => p.slice());
       case "sheetsymbol": return (i.entries || []).map(e => entryPoint(i, e));
@@ -164,6 +181,31 @@ globalThis.WaffleSchObjects = (() => {
     return {w, h, points:pts, textX:globalLabel ? (w + (Number(left) - Number(right)) * t) / 2 : w / 2};
   }
   const textWidth = (text, size = SIZE) => String(text || "").length * size * .62;
+  function directiveText(i) {
+    if (typeof i.text === "string" && i.text.trim()) return i.text.trim();
+    const parts = [];
+    if (i.netClass) parts.push("Class: " + i.netClass);
+    const pair = i.diffPair || (i.directiveKind === "diffPair" ? i.signal : "");
+    if (i.directiveKind === "diffPair" || i.diffPair || i.polarity === 1 || i.polarity === -1) {
+      const pol = i.polarity === 1 ? " (+)" : i.polarity === -1 ? " (−)" : "";
+      parts.push((pair ? "Diff: " + pair : "Diff Pair") + pol);
+    } else if (i.signal) parts.push("Sig: " + i.signal);
+    if (Array.isArray(i.rules) && i.rules.length) {
+      const r = i.rules[0], tag = r.name || (r.type === "width" ? "Width" + (r.preferred ?? r.min != null ? " " + (r.preferred ?? r.min) + "mm" : "")
+        : r.type === "clearance" ? "Clr" + (r.gap != null ? " " + r.gap + "mm" : "")
+        : r.type === "diffPairsRouting" ? "Diff" + (r.widthPreferred ?? r.widthMin != null ? " " + (r.widthPreferred ?? r.widthMin) + "/" + (r.gapPreferred ?? r.gapMin ?? "") + "mm" : "")
+        : r.type === "length" ? "Len" + (r.max != null ? " ≤" + r.max + "mm" : "")
+        : r.type === "matchedLengths" ? "Match ±" + (r.tolerance ?? 0.254) + "mm"
+        : r.type || "Rule");
+      parts.push(tag + (i.rules.length > 1 ? " +" + (i.rules.length - 1) : ""));
+    }
+    if (!parts.length && Array.isArray(i.tags) && i.tags.length) parts.push(i.tags.join(", "));
+    return parts.join(" · ") || {netClass:"Net Class", diffPair:"Diff Pair", rule:"PCB Rule"}[i.directiveKind] || "Directive";
+  }
+  function directiveShape(i) {
+    const label = directiveText(i), stem = 2.0, h = 2.6, w = Math.max(4.5, textWidth(label, SIZE * .82) + 2.4);
+    return {label, stem, h, w};
+  }
   function box(i) {
     const B = pts => A.bounds(pts);
     switch (i.kind) {
@@ -194,6 +236,10 @@ globalThis.WaffleSchObjects = (() => {
       case "bus": {const b = A.bounds(i.points), r = (i.width || .6) / 2 + .2; return [b[0] - r, b[1] - r, b[2] + r, b[3] + r];}
       case "busentry": {const e = busEntryEnd(i); return [Math.min(i.x, e[0]) - .2, Math.min(i.y, e[1]) - .2, Math.max(i.x, e[0]) + .2, Math.max(i.y, e[1]) + .2];}
       case "noerc": return [i.x - .9, i.y - .9, i.x + .9, i.y + .9];
+      case "directive": {
+        const s = directiveShape(i), f = frame(i), r = s.h / 2;
+        return B([[-.5, -r], [s.stem + s.w, -r], [s.stem + s.w, r], [-.5, r]].map(p => A.world(p, f)));
+      }
       case "image": if (i.asset && globalThis.WaffleNotebookImages) return WaffleNotebookImages.bounds(i);
       // Earlier projects store upright images as inline data.
       case "textframe": return [Math.min(i.x, i.x + i.w), Math.min(i.y, i.y + i.h), Math.max(i.x, i.x + i.w), Math.max(i.y, i.y + i.h)];
@@ -346,7 +392,7 @@ globalThis.WaffleSchObjects = (() => {
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   // lenient: a file from a newer version (model.js): an unknown power style, direction, I/O type, entry
   // side or image type is kept as written; drawing falls back (power style 2, io and side defaults).
-  const DIRECTIVE_KINDS = new Set(["netlabel", "port", "power", "offsheet", "wire"]);
+  const DIRECTIVE_KINDS = new Set(["netlabel", "port", "power", "offsheet", "wire", "directive"]);
   function validateItem(i, invalid, lenient) {
     if ((i.sticky != null || i.callout != null || i.ink != null) && globalThis.WaffleMarkup && !WaffleMarkup.valid(i)) invalid();
     if (i.widget != null && (i.kind !== "textframe" || i.role != null || i.math != null || i.richText != null || i.calculation != null ||
@@ -387,6 +433,17 @@ globalThis.WaffleSchObjects = (() => {
         if (i.width != null && (!num(i.width) || i.width <= 0)) invalid();
         break;
       case "busentry": if (i.size != null && (!num(i.size) || i.size <= 0)) invalid(); break;
+      case "directive":
+        if (i.directiveKind != null && !one(i.directiveKind, DIRECTIVE_TYPES.includes(i.directiveKind))) invalid();
+        if (i.text != null && (!str(i.text) || i.text.length > 256)) invalid();
+        if (i.net != null && (!str(i.net) || i.net.length > 256)) invalid();
+        if (i.color != null && !/^#[0-9a-f]{6}$/i.test(i.color)) invalid();
+        if (i.params != null && (!plain(i.params) || Object.keys(i.params).length > 200 || !Object.values(i.params).every(v => str(v) || num(v)))) invalid();
+        if (i.rules != null) {
+          if (!Array.isArray(i.rules) || i.rules.length > 64) invalid();
+          for (const r of i.rules) if (!plain(r) || !str(r.type) || !r.type.trim() || r.type.length > 64 || (r.name != null && (!str(r.name) || r.name.length > 256))) invalid();
+        }
+        break;
       case "textframe":
         if (i.role !== undefined && !one(i.role, i.role === "frame")) invalid();
         if (isFrame(i) && (!(i.w > 0 && i.h > 0) || !str(i.text) || !i.text.trim() || i.text.length > 300)) invalid();
@@ -527,6 +584,25 @@ globalThis.WaffleSchObjects = (() => {
       case "noerc": {
         const r = .8, c = ink(INK.noerc), w = Math.max(thin, .25);
         stroke(ctx, [[i.x - r, i.y - r], [i.x + r, i.y + r]], false, c, w); stroke(ctx, [[i.x - r, i.y + r], [i.x + r, i.y - r]], false, c, w);
+        break;
+      }
+      case "directive": {
+        const s = directiveShape(i), f = frame(i), base = i.color || DIRECTIVE_COLORS[i.directiveKind] || DIRECTIVE_COLORS.parameterSet;
+        const c = ink(base), w = Math.max(thin, .22), r = s.h / 2, cr = Math.min(.75, r);
+        ctx.save(); ctx.translate(i.x, i.y); ctx.rotate(A.rad(f.angle));
+        // Anchor dot and stem
+        ctx.beginPath(); ctx.arc(0, 0, .42, 0, Math.PI * 2); ctx.fillStyle = c; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(s.stem, 0); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke();
+        // Flag pill
+        const x0 = s.stem, y0 = -r, x1 = s.stem + s.w, y1 = r;
+        ctx.beginPath();
+        ctx.moveTo(x0 + cr, y0); ctx.arcTo(x1, y0, x1, y1, cr); ctx.arcTo(x1, y1, x0, y1, cr);
+        ctx.arcTo(x0, y1, x0, y0, cr); ctx.arcTo(x0, y0, x1, y0, cr); ctx.closePath();
+        ctx.fillStyle = "#f0f9ff"; ctx.fill();
+        ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke();
+        ctx.restore();
+        const mid = A.world([s.stem + s.w / 2, 0], f);
+        text(ctx, s.label, mid[0], mid[1], {align:"center", ink:c, angle:f.angle % 180 ? -90 : 0, size:SIZE * .82}, scale);
         break;
       }
       case "textframe": {
@@ -729,6 +805,21 @@ globalThis.WaffleSchObjects = (() => {
       case "bus": return {...base, points:o.points};
       case "busentry": return {...base, ...xy, angle:o.angle || 0};
       case "noerc": return {...base, ...xy};
+      case "directive": {
+        const dk = DIRECTIVE_TYPES.includes(o.directiveKind) ? o.directiveKind : "parameterSet";
+        const item = {...base, ...xy, directiveKind:dk, ...(o.angle ? {angle:o.angle} : {})};
+        if (o.text) item.text = o.text;
+        if (o.net) item.net = o.net;
+        if (o.netClass) item.netClass = o.netClass;
+        if (o.diffPair) item.diffPair = o.diffPair;
+        if (o.signal) item.signal = o.signal;
+        if (o.polarity === 1 || o.polarity === -1) item.polarity = o.polarity;
+        if (Array.isArray(o.tags) && o.tags.length) item.tags = [...o.tags];
+        if (Array.isArray(o.rules) && o.rules.length) item.rules = JSON.parse(JSON.stringify(o.rules));
+        if (o.params && Object.keys(o.params).length) item.params = {...o.params};
+        if (o.color) item.color = o.color;
+        return item;
+      }
       case "frame": return {...base, ...xy, kind:"textframe", role:"frame", w:o.w, h:o.h, text:o.text || "Frame"};
       case "textframe": return {...base, ...xy, w:o.w, h:o.h, text:o.text || "", ...(o.note ? {note:true} : {})};
       case "image": return {...base, ...xy, w:o.w, h:o.h, src:o.src};
@@ -787,7 +878,9 @@ globalThis.WaffleSchObjects = (() => {
   // tool is "sch-place": click(p), preview(p), rotate(step), finish() and cancel().
   const COMMANDS = {
     "sch-power":"Power port", "sch-port":"Port", "sch-offsheet":"Off sheet connector", "sch-sheet-symbol":"Sheet symbol",
-    "sch-sheet-entry":"Sheet entry", "sch-bus":"Bus", "sch-bus-entry":"Bus entry", "sch-noerc":"Generic No ERC", "sch-text":"Text string",
+    "sch-sheet-entry":"Sheet entry", "sch-bus":"Bus", "sch-bus-entry":"Bus entry", "sch-noerc":"Generic No ERC",
+    "sch-directive-netclass":"Net class directive", "sch-directive-diffpair":"Differential pair directive", "sch-directive-rule":"PCB rule directive",
+    "sch-text":"Text string",
     "sch-frame":"Frame", "sch-textframe":"Text frame", "sch-note":"Note", "sch-line":"Line", "sch-rect":"Rectangle", "sch-arc":"Arc", "sch-polygon":"Polygon",
     "sch-image":"Image", "sch-hierarchy-up":"Up hierarchy", "sch-hierarchy-down":"Down hierarchy", "sch-sync-entries":"Synchronize sheet entries and ports",
     "sch-hop-overs":"Hop-over wire crossings"
@@ -806,7 +899,7 @@ globalThis.WaffleSchObjects = (() => {
   const rotate = step => T()?.rotate(step) ?? false, cancel = () => T()?.cancel(), active = () => !!T()?.active(), floating = () => T()?.floating() ?? null;
   const descend = (symbol, entry, c) => command("sch-hierarchy-down", c, {symbol, entry}).catch(e=>c.info(e.message));
   const toolHost = {el, button, descend, grid:GRID};
-  const rotatable = i => (i?.kind==="image" && !!i.asset) || ["power", "port", "offsheet", "busentry"].includes(i?.kind);
+  const rotatable = i => (i?.kind==="image" && !!i.asset) || ["power", "port", "offsheet", "busentry", "directive"].includes(i?.kind);
   function rotateItem(i, step) {
     if (i.kind === "power") i.direction = ((i.direction || 0) + (step < 0 ? 1 : 3)) % 4;
     else i.angle = ((i.angle || 0) + (step < 0 ? 270 : 90)) % 360;
@@ -831,7 +924,7 @@ globalThis.WaffleSchObjects = (() => {
 
   // ------------------------------------------------------------------ inspector
   const LABELS = {power:"Power port", port:"Port", offsheet:"Off sheet connector", sheetsymbol:"Sheet symbol", bus:"Bus", busentry:"Bus entry",
-    noerc:"No ERC", textframe:"Text frame", image:"Image"};
+    noerc:"No ERC", directive:"Directive", textframe:"Text frame", image:"Image"};
   function addControls(parent, build, info) {
     if (globalThis.WaffleSchObjectInspector) build(globalThis.WaffleSchObjectInspector, parent);
     else globalThis.WaffleLazy?.appendOnLoad("WaffleSchObjectInspector", parent, build, info);
@@ -852,15 +945,24 @@ globalThis.WaffleSchObjects = (() => {
   function partParameters(panel, part, def, c) {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
-  return {floating, linkable, KINDS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, isBus, busMembers, busWidth, busKind, busAlias, busNetworks,
+  return {floating, linkable, KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, isBus, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
     isFrame, frameBounds, frameContents, grips, reflow, resizeAt, entryWires, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
-    hotspots, netSources, portShape, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, hops, hopPath, shownParams, drawParams, make, portsOf, layoutEntries,
+    hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, hops, hopPath, shownParams, drawParams, make, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotate, rotatable, rotateItem, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
 })();
 globalThis.document && addEventListener("DOMContentLoaded", () => {
   const N = globalThis.WaffleNavCommon, id = "sch-noerc-unused";
   N?.menuItem("place", id, "Directives » No ERC on Unused Pins", {after:"sch-noerc", scope:"schematic"});
-  try {globalThis.WaffleKeymap?.registerCommand?.({id, title:"Place No ERC on unused pins (selected parts or sheet)", category:"Place", action:id, when:"schematic", defaultKeys:[]});} catch {}
+  N?.menuItem("place", "sch-directive-netclass", "Directives » Net Class", {after:id, scope:"schematic"});
+  N?.menuItem("place", "sch-directive-diffpair", "Directives » Differential Pair", {after:"sch-directive-netclass", scope:"schematic"});
+  N?.menuItem("place", "sch-directive-rule", "Directives » PCB Rule", {after:"sch-directive-diffpair", scope:"schematic"});
+  try {
+    const K = globalThis.WaffleKeymap;
+    K?.registerCommand?.({id, title:"Place No ERC on unused pins (selected parts or sheet)", category:"Place", action:id, when:"schematic", defaultKeys:[]});
+    K?.registerCommand?.({id:"sch-directive-netclass", title:"Place Net Class directive", category:"Place", action:"sch-directive-netclass", when:"schematic", defaultKeys:[]});
+    K?.registerCommand?.({id:"sch-directive-diffpair", title:"Place Differential Pair directive", category:"Place", action:"sch-directive-diffpair", when:"schematic", defaultKeys:[]});
+    K?.registerCommand?.({id:"sch-directive-rule", title:"Place PCB Rule directive", category:"Place", action:"sch-directive-rule", when:"schematic", defaultKeys:[]});
+  } catch {}
   N?.ready(h => h.registerAction(id, () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
 }, {once:true});

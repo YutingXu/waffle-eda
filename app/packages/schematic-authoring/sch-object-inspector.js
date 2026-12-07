@@ -212,6 +212,65 @@ globalThis.WaffleSchObjectInspector = (() => {
         len("Width", "w"); len("Height", "h");
         if (item.asset) s.append(button("Edit image…", () => WaffleLazy.need("WaffleNotebookImageUI").then(ui => ui.edit(item)).catch(e => c.info(e.message))));
         break;
+      case "directive": {
+        const set = (k, v) => edit(() => {if (v == null || v === "") delete item[k]; else item[k] = v;}, [item]);
+        const unit = c.unit();
+        field(s, "Type", item.directiveKind || "parameterSet", v => set("directiveKind", v), {
+          options:[["netClass","Net class"],["diffPair","Differential pair"],["rule","PCB rule"],["parameterSet","Parameter set"]]
+        });
+        field(s, "Label", item.text || "", v => set("text", v.trim()));
+        field(s, "Rotation (°)", String(((item.angle || 0) % 360 + 360) % 360), v => edit(() => {if (+v) item.angle = +v; else delete item.angle;}, [item]), {options:["0","90","180","270"].map(a => [a, a + "°"])});
+        field(s, "Net class", item.netClass || "", v => set("netClass", v.trim()));
+        field(s, "Differential pair", item.diffPair || "", v => set("diffPair", v.trim()));
+        field(s, "Signal", item.signal || "", v => set("signal", v.trim()));
+        field(s, "Polarity", item.polarity === 1 ? "1" : item.polarity === -1 ? "-1" : "", v => set("polarity", v ? +v : null), {options:[["","Auto"],["1","+ (positive)"],["-1","− (negative)"]]});
+        field(s, "Tags", (item.tags || []).join(", "), v => {const t = [...new Set(String(v).split(",").map(x => x.trim()).filter(Boolean))]; set("tags", t.length ? t : null);});
+        field(s, "Target net", item.net || "", v => set("net", v.trim()));
+        // Structured PCB rules on this directive (flow to PCB via Update PCB / ECO).
+        const RULE_SPECS = {
+          width: {title:"Width", def:() => ({type:"width", min:0.25, preferred:0.5, max:1}), fields:[["min","Min width"],["preferred","Preferred"],["max","Max width"]]},
+          clearance: {title:"Clearance", def:() => ({type:"clearance", gap:0.25}), fields:[["gap","Min clearance"]]},
+          diffPairsRouting: {title:"Diff pair routing", def:() => ({type:"diffPairsRouting", widthMin:0.12, widthPreferred:0.15, widthMax:0.25, gapMin:0.12, gapPreferred:0.15, gapMax:0.25}), fields:[["widthMin","Min width"],["widthPreferred","Pref width"],["gapMin","Min gap"],["gapPreferred","Pref gap"],["maxUncoupled","Max uncoupled"]]},
+          viaStyle: {title:"Via style", def:() => ({type:"viaStyle", diameterMin:0.5, diameterPreferred:0.6, holeMin:0.25, holePreferred:0.3}), fields:[["diameterMin","Min dia"],["diameterPreferred","Pref dia"],["holeMin","Min hole"],["holePreferred","Pref hole"]]},
+          length: {title:"Length", def:() => ({type:"length", min:0, max:50}), fields:[["min","Min length"],["max","Max length"]]},
+          matchedLengths: {title:"Matched lengths", def:() => ({type:"matchedLengths", tolerance:0.254}), fields:[["tolerance","Tolerance"],["pairTolerance","Intra-pair"]]}
+        };
+        s.append(el("h4", "PCB rules (via ECO)", "sch-subhead"));
+        const rules = Array.isArray(item.rules) ? item.rules : [];
+        rules.forEach((rule, idx) => {
+          const spec = RULE_SPECS[rule.type] || {title:rule.type, fields:[]};
+          const head = el("div", null, "ui-row");
+          head.append(el("span", (rule.name || spec.title), "ui-row-title"), button("×", () => edit(() => {
+            item.rules = item.rules.filter((_, k) => k !== idx);
+            if (!item.rules.length) delete item.rules;
+          }, [item]), "sch-entry-remove"));
+          s.append(head);
+          field(s, "Rule name", rule.name || "", v => edit(() => {if (v.trim()) rule.name = v.trim(); else delete rule.name;}, [item]));
+          for (const [key, label] of spec.fields) {
+            const cur = rule[key] != null && Number.isFinite(rule[key]) ? A.units.value(rule[key], unit) : "";
+            field(s, label + " (" + unit + ")", cur, v => {
+              const raw = String(v ?? "").trim();
+              if (!raw) { edit(() => {delete rule[key];}, [item]); return; }
+              const n = A.units.parse(raw, unit);
+              if (!(n >= 0)) { c.info("Enter a valid length such as 0.25mm or 10mil."); return; }
+              edit(() => {rule[key] = n;}, [item]);
+            });
+          }
+        });
+        const addSel = el("select", null, "ui-field");
+        addSel.setAttribute("aria-label", "Add PCB rule");
+        addSel.add(new Option("Add PCB rule…", ""));
+        for (const [k, spec] of Object.entries(RULE_SPECS)) addSel.add(new Option(spec.title, k));
+        addSel.onchange = () => {
+          const k = addSel.value; addSel.value = "";
+          if (!k || !RULE_SPECS[k]) return;
+          edit(() => {item.rules = [...(item.rules || []), RULE_SPECS[k].def()];}, [item]);
+        };
+        const addRow = el("label", null, "ui-prop-row");
+        addRow.append(el("span", "Add rule"), addSel);
+        s.append(addRow);
+        break;
+      }
     }
   }
   // A part's Links (sheet and board), then on the sheet its Parameters grid: name, value,
@@ -290,7 +349,7 @@ globalThis.WaffleSchObjectInspector = (() => {
       field(s, "URL", item.url, v => c.edit(() => {if (v.trim()) item.url = v.trim(); else delete item.url;}));
       if (webURL(item.url)) s.append(linkRow(el, {title: "Open link", url: webURL(item.url)}));
     }
-    if (item.kind === "label" || item.kind === "textframe") return;
+    if (item.kind === "label" || item.kind === "textframe" || item.kind === "directive") return;
     // The editor's Text field of a net label, above these fields (once a lazily built fragment is in place).
     if (item.kind === "netlabel") Promise.resolve().then(() => complete(s.querySelector?.('input[aria-label="Text"]') || s.ownerDocument?.getElementById?.("inspector")?.querySelector?.('input[aria-label="Text"]'), "netlabel", c));
     if (item.kind === "netlabel" && Waffle.isOffsheet(item)) ioField(s, item, c, field);

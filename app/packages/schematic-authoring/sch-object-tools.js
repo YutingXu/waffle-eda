@@ -65,6 +65,15 @@ globalThis.WaffleSchObjectTools = (() => {
       case "sch-bus": begin("bus", {}, "Click to start the bus. Click adds a corner; double-click, Escape or right-click finishes."); return;
       case "sch-bus-entry": begin("busentry", {}, "Click to place a bus entry."); return;
       case "sch-noerc": begin("noerc", {}, "Click a pin or wire end to place a No ERC marker."); return;
+      case "sch-directive-netclass":
+        begin("directive", {directiveKind:"netClass", netClass:"Power"}, "Click a wire, pin, bus or blanket to place a Net Class directive. Tab edits;");
+        return;
+      case "sch-directive-diffpair":
+        begin("directive", {directiveKind:"diffPair", diffPair:""}, "Click a wire, pin or blanket to place a Differential Pair directive. Tab edits;");
+        return;
+      case "sch-directive-rule":
+        begin("directive", {directiveKind:"rule", rules:[{type:"width", min:0.25, preferred:0.5, max:1}]}, "Click a wire, pin, bus or blanket to place a PCB Rule directive. Tab edits;");
+        return;
       case "sch-text": {
         const r = await ask("Place text", [{key:"text", label:"Text", value:"Text"}]);
         if (r?.text) begin("text", {text:r.text}); return;
@@ -157,6 +166,7 @@ globalThis.WaffleSchObjectTools = (() => {
       case "sheetsymbol": return {...make("sheetsymbol", p, o), id:"preview"};
       case "busentry": {const f = fitEntry(p, s.angle); return make("busentry", f.at, {angle:f.angle});}
       case "noerc": return make("noerc", p);
+      case "directive": return make("directive", p, {...o, angle:s.angle});
       case "text": return {id:"preview", kind:"label", x:p[0], y:p[1], text:o.text, angle:s.angle};
       case "bus": return P.length ? make("bus", p, {points:[...P, ...A.pathBetween(P.at(-1), p).slice(1)]}) : null;
       case "line": case "polygon": return P.length ? {id:"preview", kind:"graphic", points:[...P, p], ...(s.mode === "polygon" ? {closed:true} : {})} : null;
@@ -201,6 +211,12 @@ globalThis.WaffleSchObjectTools = (() => {
       case "port": case "offsheet": push(make(s.mode, p, {...o, angle:s.angle})); globalThis.WaffleSchPlace?.placed(s.mode, o); ctx.info(o.text + " next. Tab edits; Escape or right-click ends."); break;
       case "busentry": {const f = fitEntry(p, s.angle); push(make("busentry", f.at, {angle:f.angle})); break;}
       case "noerc": push(make("noerc", p)); break;
+      case "directive": {
+        const item = make("directive", p, {...o, angle:s.angle});
+        ctx.edit(() => ctx.doc().items.push(item), "Place directive", [item]);
+        ctx.info(S.directiveText(item) + " placed. Tab edits; Escape or right-click ends.");
+        break;
+      }
       case "text": push({id:A.id(), kind:"label", x:p[0], y:p[1], text:o.text, ...(s.angle ? {angle:s.angle} : {})}); break;
       case "sheetsymbol": {
         const child = A.childSheet(ctx.project(), doc, {sheet:o.sheet});

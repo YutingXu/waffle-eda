@@ -150,7 +150,7 @@ interface PcbDrawing {
 // ------------------------------------------------------------------ items
 
 type ItemKind = "part" | "wire" | "track" | "graphic" | "label" | "netlabel" | "junction" | "via" | "pad" | "polygon"
-  | "power" | "port" | "offsheet" | "sheetsymbol" | "bus" | "busentry" | "noerc" | "textframe" | "image" | "imageMarkup";
+  | "power" | "port" | "offsheet" | "sheetsymbol" | "bus" | "busentry" | "noerc" | "directive" | "textframe" | "image" | "imageMarkup";
 /** Kinds stored as a vertex list (`points`); every other kind is placed at `x`, `y`. */
 type PathItemKind = "wire" | "track" | "graphic" | "polygon" | "bus";
 type DocumentKind = "schematic" | "pcb" | "panel" | "drawing";
@@ -318,7 +318,22 @@ interface SheetSymbolItem extends ItemCommon {
   repeat?: {from: number; to: number};
 }
 interface BusEntryItem extends ItemCommon { kind: "busentry"; x: number; y: number; size?: number; }
-interface NoErcItem extends ItemCommon { kind: "noerc"; x: number; y: number; }
+interface NoErcItem extends ItemCommon { kind: "noerc"; x: number; y: number; checks?: string[]; symbol?: string; color?: string; }
+interface DirectiveItem extends ItemCommon {
+  kind: "directive";
+  x: number; y: number;
+  directiveKind?: "netClass" | "diffPair" | "rule" | "parameterSet";
+  text?: string;
+  net?: string;
+  netClass?: string;
+  diffPair?: string;
+  signal?: string;
+  polarity?: 1 | -1;
+  tags?: string[];
+  rules?: Array<{type: string; name?: string; [key: string]: unknown}>;
+  params?: Record<string, string | number>;
+  color?: string;
+}
 interface NoteFieldBinding {
   scope: "item" | "signal" | "sheet" | "project"; field: string; docId?: string; itemId?: string;
   signalId?: string; instanceId?: string; parameterId?: string; detached?: boolean;
@@ -372,7 +387,7 @@ interface ImageMarkupItem extends ItemCommon {
 
 type Item = PartItem | WireItem | BusItem | TrackItem | GraphicItem | PolygonItem | LabelItem | NetLabelItem
   | JunctionItem | ViaItem | PadItem | PowerItem | PortItem | OffSheetItem | SheetSymbolItem | BusEntryItem
-  | NoErcItem | TextFrameItem | ImageItem | ImageMarkupItem;
+  | NoErcItem | DirectiveItem | TextFrameItem | ImageItem | ImageMarkupItem;
 /** The item interface for one kind: ItemOf<"via"> is ViaItem. */
 type ItemOf<K extends ItemKind> = Extract<Item, {kind: K}>;
 

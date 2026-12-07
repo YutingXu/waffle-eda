@@ -209,7 +209,7 @@ globalThis.WaffleSchPlace = (() => {
   const norm = a => ((Math.round(a) % 360) + 360) % 360;
   function mirrorable(i, kind) {
     if (kind !== "schematic") return false;
-    return i.kind === "part" || !!i.points || ["netlabel", "label", "junction", "power", "port", "offsheet", "busentry", "noerc", "sheetsymbol", "textframe", "image"].includes(i.kind);
+    return i.kind === "part" || !!i.points || ["netlabel", "label", "junction", "power", "port", "offsheet", "busentry", "noerc", "directive", "sheetsymbol", "textframe", "image"].includes(i.kind);
   }
   function refPoint(i) {return i.points ? i.points[0] : [i.x, i.y];}
   function pivotOf(doc, defs, items) {
@@ -333,7 +333,7 @@ globalThis.WaffleSchPlace = (() => {
             const d = i.direction || 0;
             if (fx && (d === 0 || d === 2)) i.direction = 2 - d;
             if (!fx && (d === 1 || d === 3)) i.direction = 4 - d;
-          } else if (i.kind === "port" || i.kind === "offsheet") i.angle = fx ? norm(180 - (i.angle || 0)) : norm(-(i.angle || 0));
+          } else if (i.kind === "port" || i.kind === "offsheet" || i.kind === "directive") i.angle = fx ? norm(180 - (i.angle || 0)) : norm(-(i.angle || 0));
           else if (i.kind === "busentry") i.angle = fx ? norm(270 - (i.angle || 0)) : norm(90 - (i.angle || 0));
         }
       }
@@ -448,7 +448,7 @@ globalThis.WaffleSchPlace = (() => {
       if (fx && (d === 0 || d === 2)) s.direction = 2 - d; else if (!fx && (d === 1 || d === 3)) s.direction = 4 - d; else s.direction = d;
       return true;
     }
-    if (s.mode === "port" || s.mode === "offsheet") {s.angle = fx ? norm(180 - (s.angle || 0)) : norm(-(s.angle || 0)); return true;}
+    if (s.mode === "port" || s.mode === "offsheet" || s.mode === "directive") {s.angle = fx ? norm(180 - (s.angle || 0)) : norm(-(s.angle || 0)); return true;}
     if (s.mode === "busentry") {s.angle = fx ? norm(270 - (s.angle || 0)) : norm(90 - (s.angle || 0)); return true;}
     return false;
   }
@@ -574,6 +574,31 @@ globalThis.WaffleSchPlace = (() => {
         break;
       }
       case "text": title = "Text string"; text("Text", floating.opts.text, v => {if (v) floating.opts.text = v;}); break;
+      case "directive": {
+        const dk = floating.opts.directiveKind || "parameterSet";
+        title = {netClass:"Net class directive", diffPair:"Differential pair directive", rule:"PCB rule directive"}[dk] || "Directive";
+        select("Directive", dk, [["netClass","Net class"],["diffPair","Differential pair"],["rule","PCB rule"],["parameterSet","Parameter set"]], v => {floating.opts.directiveKind = v;});
+        text("Label", floating.opts.text || "", v => {if (v.trim()) floating.opts.text = v.trim(); else delete floating.opts.text;}, "Auto");
+        if (dk === "netClass" || dk === "parameterSet") {
+          text("Net class", floating.opts.netClass || "", v => {if (v.trim()) floating.opts.netClass = v.trim(); else delete floating.opts.netClass;}, "e.g. Power");
+        }
+        if (dk === "diffPair" || dk === "parameterSet") {
+          text("Diff pair", floating.opts.diffPair || "", v => {if (v.trim()) floating.opts.diffPair = v.trim(); else delete floating.opts.diffPair;}, "Auto from net");
+          select("Polarity", floating.opts.polarity === 1 ? "1" : floating.opts.polarity === -1 ? "-1" : "", [["","Auto"],["1","+ (positive)"],["-1","− (negative)"]], v => {if (v) floating.opts.polarity = +v; else delete floating.opts.polarity;});
+        }
+        if (dk === "rule" || dk === "parameterSet") {
+          const r0 = (floating.opts.rules ||= [{type:"width", min:0.25, preferred:0.5, max:1}])[0];
+          select("Rule type", r0.type || "width", [["width","Track width"],["clearance","Clearance"],["diffPairsRouting","Diff pair routing"],["viaStyle","Via style"],["length","Length"],["matchedLengths","Matched lengths"]], v => {
+            floating.opts.rules = [v === "clearance" ? {type:"clearance", gap:0.25}
+              : v === "diffPairsRouting" ? {type:"diffPairsRouting", widthMin:0.12, widthPreferred:0.15, widthMax:0.25, gapMin:0.12, gapPreferred:0.15, gapMax:0.25}
+              : v === "viaStyle" ? {type:"viaStyle", diameterMin:0.5, diameterPreferred:0.6, holeMin:0.25, holePreferred:0.3}
+              : v === "length" ? {type:"length", min:0, max:50}
+              : v === "matchedLengths" ? {type:"matchedLengths", tolerance:0.254}
+              : {type:"width", min:0.25, preferred:0.5, max:1}];
+          });
+        }
+        break;
+      }
       default: return false;
     }
     // Net names complete as they are typed, in the project's style: Tab takes the faint suggestion (naming.js).

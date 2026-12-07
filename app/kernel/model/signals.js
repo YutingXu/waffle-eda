@@ -309,7 +309,43 @@ globalThis.WaffleSignals = (() => {
     removePart(I, id); if (sig !== null) addPart(I, now);
     return true;
   }
+  // Schematic netlist index when no PCB exists (Constraint Manager & rules from a schematic).
+  const schIndexes = new WeakMap();
+  function schematicIndex(project, o = {}) {
+    const defs = o.defs || defsOf(project, null) || new Map();
+    const sheets = (project?.documents || []).filter(d => d?.kind === "schematic");
+    const sig = sheets.map(s => s.id + ":" + (s.items?.length || 0)).join(",") + "|" + (G.WaffleUndoStore?.outer?.() ?? "");
+    const prev = project && schIndexes.get(project);
+    let hier = null;
+    try { hier = (G.WaffleHierarchy?.compileCached ?? G.WaffleHierarchy?.compile)?.(project, {defs, publish: false}) || null; } catch { hier = null; }
+    if (prev && prev.sig === sig && prev.hier === hier && prev.defs === defs) return prev;
+    const I = {items: null, key: sig, seq: null, gen: (prev?.gen || 0) + 1, sig, hier, defs, parts: new Map(), pinsOf: new Map(), netsOf: new Map(), sigOf: new Map(), idOf: new Map()};
+    const byPart = new Map();
+    const recordPin = (part, pinNum, net) => {
+      if (!part?.id || !net) return;
+      let rec = byPart.get(part.id);
+      if (!rec) byPart.set(part.id, rec = {id: part.id, kind: "part", ref: part.ref, def: part.def, parameters: part.parameters, pinNets: {}});
+      rec.pinNets[String(pinNum)] = net;
+    };
+    if (hier) {
+      for (const n of hier.nets || []) for (const x of n.pins || []) recordPin(x.part, x.pin.number, n.name);
+    } else if (G.Waffle?.connectivity) {
+      for (const s of sheets) {
+        let g = null; try { g = G.Waffle.connectivity(s, defs); } catch { g = null; }
+        if (!g) continue;
+        const partById = new Map((s.items || []).filter(i => i.kind === "part").map(i => [i.id, i]));
+        for (const [k, net] of g.byPin || []) {
+          const slash = k.indexOf("/"), part = partById.get(k.slice(0, slash));
+          if (part) recordPin(part, k.slice(slash + 1), net);
+        }
+      }
+    }
+    for (const part of byPart.values()) addPart(I, part);
+    if (project) schIndexes.set(project, I);
+    return I;
+  }
   function index(board, project, o = {}) {
+    if (!board) return schematicIndex(project, o);
     const vk = versionKey(board, project, o), prev = indexes.get(board);
     if (prev && vk.key && prev.key === vk.key && prev.items === board.items) return prev;
     if (prev && prev.items === board.items) {
@@ -425,13 +461,14 @@ globalThis.WaffleSignals = (() => {
   // One board's class keys as store records ({signals, tags, nets}); exact (toLegacy inverts it).
   function boardFromLegacy(board, project, keys = legacyOf(board)) {
     const L = canonicalLegacy(keys), refs = refIndex(board), used = new Set(), signals = [], tags = new Map(), nets = {};
+    const bid = board?.id || "__project__";
     const tagOf = (name, as) => { let t = tags.get(name); if (!t) tags.set(name, t = {name, as: {net: null, pair: null, xsignal: null}}); Object.assign(t.as, as); return t; };
     // Net classes: net-level tags.
     for (const [c, members] of Object.entries(L.netClasses)) { tagOf(c, {net: c}); for (const n of members) (nets[n] ||= []).push(c); }
     // Pairs: diff signals, one stage, no spanning.
     const pairSig = new Map();
     for (const p of L.diffPairs) {
-      const s = {id: sid(board.id, "pair", p.name), name: uniqueName(p.name, used), kind: "diff", legs: [{polarity: 1, nets: [p.positive]}, {polarity: -1, nets: [p.negative]}], span: false};
+      const s = {id: sid(bid, "pair", p.name), name: uniqueName(p.name, used), kind: "diff", legs: [{polarity: 1, nets: [p.positive]}, {polarity: -1, nets: [p.negative]}], span: false};
       if (s.name !== p.name) s.stages = [p.name];
       signals.push(s); pairSig.set(p.name, s);
     }
@@ -449,14 +486,14 @@ globalThis.WaffleSignals = (() => {
     const pathTag = new Map(); for (const [c, members] of Object.entries(L.xSignalClasses)) for (const m of members) { if (!pathTag.has(m)) pathTag.set(m, []); pathTag.get(m).push(c); }
     // xSignal classes share a tag with a same-name class: path-level tags never widen the net or pair view.
     for (const c of Object.keys(L.xSignalClasses)) tagOf(c, {xsignal: c});
-    const partByRef = new Map(); for (const p of board.items || []) if (p.kind === "part" && p.ref && !partByRef.has(p.ref)) partByRef.set(p.ref, p);
+    const partByRef = new Map(); for (const p of board?.items || []) if (p.kind === "part" && p.ref && !partByRef.has(p.ref)) partByRef.set(p.ref, p);
     for (const x of L.xSignals) {
       const ends = [x.from, x.to].map(e => partByRef.get(e.ref)?.pinNets?.[e.pin]).filter(Boolean);
       const xn = x.nets?.length ? x.nets : [...new Set(ends)];
       let s = xn.map(n => seedSig.get(n)).find(Boolean);
       if (!s) {
         const base = xn[0] || x.name;
-        s = {id: sid(board.id, "xs", base), name: uniqueName(base, used), kind: "single", legs: [{nets: xn.length ? [...xn] : [x.name]}], span: false};
+        s = {id: sid(bid, "xs", base), name: uniqueName(base, used), kind: "single", legs: [{nets: xn.length ? [...xn] : [x.name]}], span: false};
         signals.push(s); for (const n of s.legs[0].nets) seedSig.set(n, s);
       }
       const p = {name: x.name, from: endOf(x.from, refs), to: endOf(x.to, refs)};
@@ -534,13 +571,14 @@ globalThis.WaffleSignals = (() => {
     // A record lifted from class keys: its tags come from the class passes, and paths another signal hosts stay there.
     const freshRecord = rec => { const r = clone(rec); delete r.tags; if (r.paths) { r.paths = r.paths.filter(p => !out.signals.some(s => s.paths?.some(q => q.name === p.name))); if (!r.paths.length) delete r.paths; } return r; };
     // A tag another board's net records still use keeps its net role there.
-    const usedElsewhere = (t, board) => Object.values(out.nets || {}).some(v => [].concat(v).some(r => r.boards && !r.boards.includes(board.id) && r.tags.some(x => lower(x) === lower(t.name))));
+    const usedElsewhere = (t, board) => !!board && Object.values(out.nets || {}).some(v => [].concat(v).some(r => r.boards && !r.boards.includes(board.id) && r.tags.some(x => lower(x) === lower(t.name))));
     const dropTagIfUnused = t => { const used = out.signals.some(s => (s.tags || []).includes(t.name) || (s.paths || []).some(p => (p.tags || []).includes(t.name))) || Object.values(out.nets || {}).some(v => [].concat(v).some(r => r.tags.includes(t.name)));
       if (!used && (!t.as || Object.values(t.as).every(v => v === null))) out.tags.splice(out.tags.indexOf(t), 1); };
     for (const {board, c, rulesChanged, xsChanged} of dirty) {
       const was = canonicalLegacy(toLegacyFrom(project, out, board, true)), fresh = boardFromLegacy(board, project, c);
-      const boards = boardsOf(project), scoped = rec => boards.length > 1 ? {...rec, boards: [board.id]} : rec;
-      const multiBoard = boards.length > 1 ? board : null;
+      const boards = boardsOf(project), multiBoard = board && boards.length > 1 ? board : null;
+      const scoped = rec => multiBoard ? {...rec, boards: [board.id]} : rec;
+      const bid = board?.id || "__project__";
       if (rulesChanged) {
         // ---- pairs, by name. Stages of spanned signals are found in the model (derived names NAME.k).
         const oldModel = build(project, board, withDirectives(project, out, board), index(board, project), null, true);
@@ -555,14 +593,14 @@ globalThis.WaffleSignals = (() => {
             const parts = (m?.legs || []).flatMap(l => (l.parts || []).filter(q => q.depth === st.stage - 1).map(q => q.id));
             sig.exclude = [...new Set([...(sig.exclude || []), ...parts])];
             if (sig.stages) sig.stages = sig.stages.slice(0, st.stage);
-            if (rec) out.signals.push(scoped({...freshRecord(rec), id: sid(board.id, "pair", name, "r")}));
+            if (rec) out.signals.push(scoped({...freshRecord(rec), id: sid(bid, "pair", name, "r")}));
           } else if (sig) {
             if (rec) { sig.legs = clone(rec.legs); continue; }
             // Deleted: a signal that hosts xSignal paths stays, single-ended on the same nets; else it goes.
             if (sig.paths?.length && !multiBoard) { sig.kind = "single"; sig.legs = [{nets: [...new Set(sig.legs.flatMap(l => l.nets))]}]; delete sig.stages; }
             else dropFor(out, sig, board, boards);
           } else if (rec) {
-            const same = out.signals.find(x => x.kind === "diff" && x.boards && !x.boards.includes(board.id) && JSON.stringify(x.legs) === JSON.stringify(rec.legs) && lower(x.stages?.[0] ?? x.name) === lower(name));
+            const same = board && out.signals.find(x => x.kind === "diff" && x.boards && !x.boards.includes(board.id) && JSON.stringify(x.legs) === JSON.stringify(rec.legs) && lower(x.stages?.[0] ?? x.name) === lower(name));
             if (same) { same.boards.push(board.id); if (same.boards.length === boards.length) delete same.boards; continue; }
             const r = freshRecord(rec);
             if (out.signals.some(x => lower(x.name) === lower(r.name))) r.name = uniqueName(r.name, new Set(out.signals.map(x => lower(x.name))));
@@ -626,7 +664,7 @@ globalThis.WaffleSignals = (() => {
   }
   // Removes a record from one board: deleted on a single board, else narrowed to the other boards.
   function dropFor(store, rec, board, boards) {
-    if (boards.length > 1) { rec.boards = (rec.boards || boards.map(b => b.id)).filter(id => id !== board.id); if (rec.boards.length) return; }
+    if (board && boards.length > 1) { rec.boards = (rec.boards || boards.map(b => b.id)).filter(id => id !== board.id); if (rec.boards.length) return; }
     store.signals.splice(store.signals.indexOf(rec), 1);
   }
   function addNetTag(store, net, tag, board) {
@@ -648,19 +686,101 @@ globalThis.WaffleSignals = (() => {
   // the directive removes the intent; it reaches the board at once, as one undoable schematic edit.
   // docs/design/unified-rules-and-checks.md §1.5: impedance, rules, params and waive pass through for the
   // rule sources. -> {records:[{sheet, item, net, signal?, polarity?, diffPair?, tags, netTags, ...}], issues}
-  const DIRECTIVE_KINDS = new Set(["netlabel", "port", "power", "offsheet", "wire", "directive"]);
+  const DIRECTIVE_KINDS = new Set(["netlabel", "port", "power", "offsheet", "wire", "directive", "blanket"]);
   const listOf = v => Array.isArray(v) ? v.filter(x => typeof x === "string").map(x => x.trim()).filter(Boolean) : typeof v === "string" ? v.split(",").map(x => x.trim()).filter(Boolean) : [];
-  const hasDirective = i => i && DIRECTIVE_KINDS.has(i.kind) && (i.netClass != null || i.diffPair != null || i.signal != null || i.polarity != null || i.tags != null || i.impedance != null || i.rules != null || i.params != null || i.waive != null);
+  const hasDirective = i => i && DIRECTIVE_KINDS.has(i.kind) && (i.kind === "directive" || i.netClass != null || i.diffPair != null || i.signal != null || i.polarity != null || i.tags != null || i.impedance != null || i.rules != null || i.params != null || i.waive != null);
   const directiveCache = new WeakMap();
   const EMPTY_DIRECTIVES = Object.freeze({records: Object.freeze([]), issues: Object.freeze([]), stamp: null});
   const directiveResults = new WeakMap();
+  function pointInPoly(pt, pts) {
+    let inside = false;
+    for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
+      const xi = pts[a][0], yi = pts[a][1], xj = pts[b][0], yj = pts[b][1];
+      if (((yi > pt[1]) !== (yj > pt[1])) && (pt[0] < (xj - xi) * (pt[1] - yi) / ((yj - yi) || 1e-12) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+  function blanketOnBorder(b, pt, tol = 0.25) {
+    const A = G.Waffle, SO = G.WaffleSchObjects;
+    if (SO?.blanketPerimeter) {
+      const pts = SO.blanketPerimeter(b);
+      if (Array.isArray(pts) && pts.length >= 2 && A?.nearSegment) {
+        for (let k = 0; k < pts.length; k++) if (A.nearSegment(pt, pts[k], pts[(k + 1) % pts.length]) <= tol) return true;
+        return false;
+      }
+    }
+    if (Array.isArray(b.points) && b.points.length >= 3) {
+      if (A?.nearSegment) {
+        for (let k = 0; k < b.points.length; k++) if (A.nearSegment(pt, b.points[k], b.points[(k + 1) % b.points.length]) <= tol) return true;
+      }
+      return false;
+    }
+    if (Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.w) && Number.isFinite(b.h)) {
+      const x0 = Math.min(b.x, b.x + b.w), x1 = Math.max(b.x, b.x + b.w), y0 = Math.min(b.y, b.y + b.h), y1 = Math.max(b.y, b.y + b.h);
+      const nearH = (pt[0] >= x0 - tol && pt[0] <= x1 + tol) && (Math.abs(pt[1] - y0) <= tol || Math.abs(pt[1] - y1) <= tol);
+      const nearV = (pt[1] >= y0 - tol && pt[1] <= y1 + tol) && (Math.abs(pt[0] - x0) <= tol || Math.abs(pt[0] - x1) <= tol);
+      return nearH || nearV;
+    }
+    return false;
+  }
+  function blanketContains(b, pt, tol = 0.25) {
+    const SO = G.WaffleSchObjects;
+    if (SO?.blanketContains) {
+      if (SO.blanketContains(b, pt)) return true;
+      return blanketOnBorder(b, pt, tol);
+    }
+    if (blanketOnBorder(b, pt, tol)) return true;
+    if (Array.isArray(b.points) && b.points.length >= 3) return pointInPoly(pt, b.points);
+    if (Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.w) && Number.isFinite(b.h)) {
+      const x0 = Math.min(b.x, b.x + b.w), x1 = Math.max(b.x, b.x + b.w), y0 = Math.min(b.y, b.y + b.h), y1 = Math.max(b.y, b.y + b.h);
+      return pt[0] >= x0 - tol && pt[0] <= x1 + tol && pt[1] >= y0 - tol && pt[1] <= y1 + tol;
+    }
+    return false;
+  }
+  function blanketNetsOf(sheet, defs, blanket, g, masked) {
+    const SO = G.WaffleSchObjects, A = G.Waffle;
+    if (SO?.blanketNets) {
+      try { const res = SO.blanketNets(sheet, defs, blanket, g); if (Array.isArray(res)) return [...new Set(res.filter(validName))]; } catch {}
+    }
+    const out = new Set();
+    const add = n => { if (validName(n)) out.add(n); };
+    for (const item of sheet.items || []) {
+      if (masked?.has(item.id)) continue;
+      if (item.kind === "wire" && Array.isArray(item.points)) {
+        if (item.points.some(p => blanketContains(blanket, p, 1e-4))) add(g?.byWire?.get(item.id) || "");
+      } else if (["netlabel", "port", "power", "offsheet"].includes(item.kind)) {
+        if (blanketContains(blanket, [item.x, item.y], 1e-4)) {
+          if (SO?.isBus?.(item.text)) for (const m of SO.busMembers(item.text)) add(m);
+          else add(String(item.text || "").trim());
+        }
+      } else if (item.kind === "part" && A?.pins) {
+        const def = defs?.get?.(item.def);
+        if (!def) continue;
+        for (const pin of A.pins(item, def, "schematic")) {
+          if (blanketContains(blanket, pin.at, 1e-4)) add(g?.byPin?.get(item.id + "/" + pin.number) || "");
+        }
+      }
+    }
+    return [...out].sort(natural);
+  }
+  function inferDiffLeg(net) {
+    const NI = G.WaffleNetIntent;
+    if (NI?.polarity) {
+      try {
+        const p = NI.polarity(net);
+        if (p?.stem) return {name: String(p.stem).replace(/^.*\//, "") || net, polarity: p.known === false ? null : p.polarity};
+      } catch {}
+    }
+    const m = /^(.+?)[_\-.]?([PN+-])$/i.exec(net);
+    return m ? {name: m[1], polarity: /[P+]/i.test(m[2]) ? 1 : -1} : null;
+  }
   function directives(project, o = {}) {
     const records = [], issues = [];
     if (!project?.documents) return EMPTY_DIRECTIVES;
     let defs = null, hier;
-    const hierarchy = G.WaffleHierarchy;
-    // A wire's name can come from another sheet. Share the hierarchy's
-    // certified electrical graph only when a directive needs its wire map.
+    const hierarchy = G.WaffleHierarchy, A = G.Waffle, SO = G.WaffleSchObjects;
+    // A wire's or placed directive's net can come from another sheet. Share the hierarchy's
+    // certified electrical graph only when a directive needs its connectivity map.
     function wireGraph(version) {
       if (hier !== undefined) return hier;
       defs = defsOf(project, version) || new Map();
@@ -672,31 +792,140 @@ globalThis.WaffleSignals = (() => {
       if (sheet?.kind !== "schematic" || !Array.isArray(sheet.items)) continue;
       const vk = versionKey(sheet, project, o), hit = directiveCache.get(sheet);
       if (hit && vk.key && hit.key === vk.key && hit.items === sheet.items && hit.name === sheet.name &&
-          (!hit.wire || hit.graph && hit.graph === wireGraph(vk.library))) {
+          (!hit.needsGraph || hit.graph && hit.graph === wireGraph(vk.library))) {
         records.push(...hit.records); issues.push(...hit.issues); continue;
       }
       const mine = [], bad = [], items = sheet.items.filter(hasDirective);
-      const wire = items.some(item => item.kind === "wire"), graph = wire ? wireGraph(vk.library) : null;
-      let byWire = null;
-      for (const i of items) {
-        let net = "";
-        if (i.kind === "wire") {
-          if (!byWire) {
-            let g = graph?.byDoc?.get(sheet.id) || null;
-            if (!g) try { g = G.Waffle?.connectivity?.(sheet, defs) || null; } catch { g = null; }
-            byWire = g?.byWire || new Map();
+      const needsGraph = items.some(item => item.kind === "wire" || item.kind === "directive" || item.kind === "blanket");
+      const graph = needsGraph ? wireGraph(vk.library) : null;
+      if (needsGraph && !defs) defs = defsOf(project, vk.library) || new Map();
+      const masked = SO?.maskedIds ? SO.maskedIds(sheet, defs || new Map()) : null;
+      let sheetGraph = null, busNets = null;
+      const getSheetGraph = () => {
+        if (sheetGraph !== null) return sheetGraph;
+        let g = graph?.byDoc?.get(sheet.id) || null;
+        if (!g) try { g = A?.connectivity?.(sheet, defs || new Map()) || null; } catch { g = null; }
+        return sheetGraph = g || {byWire: new Map(), byPin: new Map(), nets: []};
+      };
+      const blankets = sheet.items.filter(x => x.kind === "blanket" && !masked?.has(x.id));
+      const resolvePlaced = item => {
+        const pt = [item.x, item.y], g = getSheetGraph(), tol = 1e-3;
+        // 1. Blanket perimeter edge (Altium-style attachment to a blanket's border)
+        for (const b of blankets) {
+          if (blanketOnBorder(b, pt)) {
+            const nets = blanketNetsOf(sheet, defs || new Map(), b, g, masked);
+            return {nets, targetKind: "blanket"};
           }
-          net = byWire.get(i.id) || "";
-        } else net = String((i.kind === "directive" ? i.net : i.text) ?? "").trim();
-        if (!validName(net)) { bad.push({kind: "directive", sheet: sheet.id, item: i.id, text: sheet.name + ": a signal or tag directive is not on a named net."}); continue; }
-        const r = {sheet: sheet.id, sheetName: sheet.name, item: i.id, net, tags: listOf(i.tags), netTags: listOf(i.netClass)};
-        const sig = typeof i.signal === "string" && i.signal.trim() ? i.signal.trim() : null, dp = typeof i.diffPair === "string" && i.diffPair.trim() ? i.diffPair.trim() : null;
-        if (sig) r.signal = sig; if (dp) r.diffPair = dp;
-        if (i.polarity === 1 || i.polarity === -1) r.polarity = i.polarity;
-        for (const k of ["impedance", "rules", "params", "waive"]) if (i[k] != null) r[k] = clone(i[k]);
-        mine.push(r);
+        }
+        // 2. Bus segment
+        if (A?.nearSegment && SO?.busNetworks) {
+          busNets ??= SO.busNetworks(sheet);
+          for (const bn of busNets) {
+            if (bn.buses.some(b => b.points.some((q, k) => k > 0 && A.nearSegment(pt, b.points[k - 1], q) < tol))) {
+              const members = [...new Set(bn.names.flatMap(n => SO.busMembers(n.name)).filter(validName))].sort(natural);
+              return {nets: members, targetKind: "bus"};
+            }
+          }
+        }
+        // 3. Wire segment
+        if (A?.nearSegment) {
+          for (const w of sheet.items) {
+            if (w.kind !== "wire" || masked?.has(w.id) || !Array.isArray(w.points)) continue;
+            if (w.points.some((q, k) => k > 0 && A.nearSegment(pt, w.points[k - 1], q) < tol)) {
+              const n = g.byWire?.get(w.id) || "";
+              if (validName(n)) return {nets: [n], targetKind: "net"};
+            }
+          }
+        }
+        // 4. Net label / port / power / offsheet at hotspot
+        for (const o of sheet.items) {
+          if (!["netlabel", "port", "power", "offsheet"].includes(o.kind) || masked?.has(o.id)) continue;
+          if (A?.same ? A.same(pt, [o.x, o.y]) : Math.hypot(pt[0] - o.x, pt[1] - o.y) < tol) {
+            const txt = String(o.text ?? "").trim();
+            if (SO?.isBus?.(txt)) return {nets: [...new Set(SO.busMembers(txt).filter(validName))].sort(natural), targetKind: "bus"};
+            if (validName(txt)) return {nets: [txt], targetKind: "net"};
+          }
+        }
+        // 5. Part pin at hotspot
+        if (A?.pins) {
+          for (const part of sheet.items) {
+            if (part.kind !== "part" || masked?.has(part.id)) continue;
+            const def = defs?.get?.(part.def); if (!def) continue;
+            for (const pin of A.pins(part, def, "schematic")) {
+              if (A.same ? A.same(pt, pin.at) : Math.hypot(pt[0] - pin.at[0], pt[1] - pin.at[1]) < tol) {
+                const n = g.byPin?.get(part.id + "/" + pin.number) || "";
+                if (validName(n)) return {nets: [n], targetKind: "net"};
+              }
+            }
+          }
+        }
+        // 6. Sheet entry at hotspot
+        if (SO?.entryPoint) {
+          for (const sym of sheet.items) {
+            if (sym.kind !== "sheetsymbol" || masked?.has(sym.id)) continue;
+            for (const e of sym.entries || []) {
+              const ep = SO.entryPoint(sym, e);
+              if (A?.same ? A.same(pt, ep) : Math.hypot(pt[0] - ep[0], pt[1] - ep[1]) < tol) {
+                const wire = sheet.items.find(w => w.kind === "wire" && !masked?.has(w.id) && w.points?.some((q, k) => k > 0 && A.nearSegment(ep, w.points[k - 1], q) < tol));
+                const n = (wire && g.byWire?.get(wire.id)) || String(e.name || "").trim();
+                if (SO.isBus?.(n)) return {nets: [...new Set(SO.busMembers(n).filter(validName))].sort(natural), targetKind: "bus"};
+                if (validName(n)) return {nets: [n], targetKind: "net"};
+              }
+            }
+          }
+        }
+        // 7. Blanket interior fallback (only when not placed on a specific object inside the blanket)
+        for (const b of blankets) {
+          if (blanketContains(b, pt)) {
+            const nets = blanketNetsOf(sheet, defs || new Map(), b, g, masked);
+            return {nets, targetKind: "blanket"};
+          }
+        }
+        // 8. Explicit net fallback on the directive item
+        const explicit = String(item.net ?? "").trim();
+        return validName(explicit) ? {nets: [explicit], targetKind: "net"} : {nets: [], targetKind: "net"};
+      };
+      for (const i of items) {
+        if (masked?.has(i.id)) continue;
+        let nets = [], targetKind = "net";
+        const placed = i.kind === "directive";
+        if (i.kind === "directive") {
+          const res = resolvePlaced(i);
+          nets = res.nets; targetKind = res.targetKind;
+        } else if (i.kind === "blanket") {
+          nets = blanketNetsOf(sheet, defs || new Map(), i, getSheetGraph(), masked);
+          targetKind = "blanket";
+        } else if (i.kind === "wire") {
+          const n = getSheetGraph().byWire?.get(i.id) || "";
+          if (validName(n)) nets = [n];
+        } else {
+          const n = String(i.text ?? "").trim();
+          if (validName(n)) nets = [n];
+        }
+        if (!nets.length) { bad.push({kind: "directive", sheet: sheet.id, item: i.id, text: sheet.name + ": a signal or tag directive is not on a named net."}); continue; }
+        const rawSig = typeof i.signal === "string" && i.signal.trim() ? i.signal.trim() : null;
+        const rawDp = typeof i.diffPair === "string" && i.diffPair.trim() ? i.diffPair.trim() : null;
+        const autoDiff = placed && i.directiveKind === "diffPair" && !rawSig && !rawDp;
+        for (const net of nets) {
+          const r = {sheet: sheet.id, sheetName: sheet.name, item: i.id, net, tags: listOf(i.tags), netTags: listOf(i.netClass)};
+          if (placed) { r.placed = true; r.directiveKind = i.directiveKind || "parameterSet"; r.targetKind = targetKind; if (nets.length > 1) r.targetNets = nets; }
+          if (rawSig) r.signal = rawSig;
+          if (rawDp) r.diffPair = rawDp;
+          if (i.polarity === 1 || i.polarity === -1) r.polarity = i.polarity;
+          if (autoDiff) {
+            const leg = inferDiffLeg(net);
+            if (leg) {
+              r.diffPair = leg.name;
+              if (r.polarity == null && (leg.polarity === 1 || leg.polarity === -1)) r.polarity = leg.polarity;
+            } else {
+              bad.push({kind: "directive", sheet: sheet.id, item: i.id, text: sheet.name + ": differential pair directive on " + net + " needs a pair name or _P/_N suffix."});
+            }
+          }
+          for (const k of ["impedance", "rules", "params", "waive"]) if (i[k] != null) r[k] = clone(i[k]);
+          mine.push(r);
+        }
       }
-      directiveCache.set(sheet, {key: vk.key, items: sheet.items, name: sheet.name, wire, graph, records: mine, issues: bad});
+      directiveCache.set(sheet, {key: vk.key, items: sheet.items, name: sheet.name, needsGraph, graph, records: mine, issues: bad});
       records.push(...mine); issues.push(...bad);
     }
     if (!records.length && !issues.length) return EMPTY_DIRECTIVES;
@@ -710,15 +939,20 @@ globalThis.WaffleSignals = (() => {
   }
   // Derived declarations from the directives, merged into a store copy for the model (never written).
   // Stored signals win over a directive of the same name (the directive is reported).
+  // When a PCB exists (`board != null`), placed `kind: "directive"` items flow to the PCB explicitly
+  // through the ECO (eco.js) rather than mutating the board live; without a PCB (`board == null`,
+  // schematic-only Constraint Manager), all directives are visible immediately.
   const derivedStores = new WeakMap();
   function withDirectives(project, store, board, dirs = directives(project), base) {
     const {records, issues} = dirs;
-    if (!records.length && !issues.length) return store;
+    const activeRecords = board ? records.filter(r => !r.placed) : records;
+    if (!activeRecords.length && !issues.length) return store;
     base ??= JSON.stringify(store);
+    const mode = board ? "pcb" : "sch";
     const memo = derivedStores.get(store);
-    if (memo && memo.dirs === dirs.stamp && memo.base === base) return memo.out;
-    const out = derive(store, records, issues);
-    derivedStores.set(store, {dirs: dirs.stamp, base, out});
+    if (memo && memo.dirs === dirs.stamp && memo.base === base && memo.mode === mode) return memo.out;
+    const out = derive(store, activeRecords, issues);
+    derivedStores.set(store, {dirs: dirs.stamp, base, mode, out});
     return out;
   }
   function derive(store, records, issues) {
@@ -776,21 +1010,23 @@ globalThis.WaffleSignals = (() => {
   //     stages(), pairOf(net), paths(), legacy() -> canonical legacy keys, netClasses(), diffPairs(), ...}
   // A board outside any known project models alone, through one stable wrapper (so the memos hold).
   const solos = new WeakMap(), soloOf = board => { let p = solos.get(board); if (!p) solos.set(board, p = {documents: [board]}); return p; };
+  const projectModels = new WeakMap();
   function model(project, board, o = {}) {
-    if (!board) fail("Choose a board.");
+    if (!board && !project) fail("Choose a board or project.");
     project ||= projectOf(board);
-    if (project) owners.set(board, project);
+    if (board && project) owners.set(board, project);
     // Replay can keep the store reference. Compare its content when the committed project inputs advance.
-    const native = project && effective(project), base = native || fromLegacy(project || soloOf(board));
-    const undo = G.WaffleUndoStore, recorded = project && undo?.documentVersions?.(board, project);
+    const native = project && effective(project), base = native || (board ? fromLegacy(project || soloOf(board)) : {version: VERSION, signals: [], tags: [], nets: {}});
+    const undo = G.WaffleUndoStore, recorded = board && project && undo?.documentVersions?.(board, project);
     const input = native ? storeInput(base, undo, recorded ? undo.outer() : null) : base;
     const libraryVersion = recorded ? recorded.library : null;
     const dirs = directives(project), I = index(board, project, o), defs = o.defs || defsOf(project, libraryVersion);
-    const per = models.get(board);
+    const cache = board ? models : projectModels, cacheKey = board || project;
+    const per = cache.get(cacheKey);
     if (per && per.base === base && per.input === input && per.dirs === dirs.stamp && per.gen === I.gen &&
         per.I === I && per.defs === defs && per.libraryVersion === libraryVersion) return per.M;
-    const M = build(project, board, withDirectives(project, base, board, dirs, input), I, defs, !!project?.signals);
-    models.set(board, {base, input, dirs: dirs.stamp, gen: I.gen, I, defs, libraryVersion, M});
+    const M = build(project, board || null, withDirectives(project, base, board || null, dirs, input), I, defs, !!project?.signals);
+    cache.set(cacheKey, {base, input, dirs: dirs.stamp, gen: I.gen, I, defs, libraryVersion, M});
     return M;
   }
   function build(project, board, store, I, defs, adopted) {
@@ -926,8 +1162,10 @@ globalThis.WaffleSignals = (() => {
   const envs = new WeakMap();
   function scopeEnv(board, project, o = {}) {
     project ||= projectOf(board);
-    if (!board || !plain(project?.signals) && !directives(project).records.length) return null;
-    const M = model(project, board, o), hit = envs.get(M);
+    const dirs = directives(project);
+    const hasLiveDirs = board ? dirs.records.some(r => !r.placed) : dirs.records.length > 0;
+    if ((!board && !project) || !plain(project?.signals) && !hasLiveDirs) return null;
+    const M = model(project, board || null, o), hit = envs.get(M);
     if (hit) return hit;
     const L = M.legacy(), lowerSet = a => new Set(a.map(lower));
     const classes = new Map(Object.entries(L.netClasses).map(([k, v]) => [k, new Set(v)]));
@@ -993,7 +1231,8 @@ globalThis.WaffleSignals = (() => {
     if (sameKeys(c, cur)) return false;
     // Without a store the keys are lifted exactly (as every board's own keys are); with one, folded in.
     const rulesChanged = hash(rulesPart(c)) !== hash(rulesPart(cur)), xsChanged = hash(xsPart(c)) !== hash(xsPart(cur));
-    const store = plain(project.signals) ? reconcile(project, base, [{board, c, rulesChanged, xsChanged}]) : clone(fromLegacyOf(project, {[board.id]: c}));
+    const store = plain(project.signals) ? reconcile(project, base, [{board, c, rulesChanged, xsChanged}]) :
+      board ? clone(fromLegacyOf(project, {[board.id]: c})) : clone({version: VERSION, ...boardFromLegacy(null, project, c)});
     const storedIds = new Set((project.signals?.signals || []).map(signal => signal.id));
     materializeSignals(store, id => !storedIds.has(id));
     store.version = VERSION;

@@ -1208,8 +1208,8 @@ globalThis.Waffle = (() => {
       return !!collapsed.size;
     }};
   }
-  // Power ports, ports, off sheet connectors and net labels alone on a part's pin turn with it.
-  const tagKinds = new Set(["power", "port", "offsheet", "netlabel"]);
+  // Power ports, ports, off sheet connectors, net labels and directives alone on a part's pin turn with it.
+  const tagKinds = new Set(["power", "port", "offsheet", "netlabel", "directive"]);
   function pinTags(doc, defs, item, selected = new Set([item.id]), query) {
     const ε = wireContactTolerance, out = [];
     for (const {at} of pins(item, defs.get(item.def), "schematic")) {
@@ -1334,7 +1334,7 @@ globalThis.Waffle = (() => {
     return Math.abs(sum)>1e-9;
   }
   const allowedItems=new Set(["part","wire","track","graphic","label","netlabel","junction","via","pad","polygon",
-    "power","port","offsheet","sheetsymbol","bus","busentry","noerc","textframe","image","imageMarkup"]);
+    "power","port","offsheet","sheetsymbol","bus","busentry","noerc","directive","textframe","image","imageMarkup"]);
   const pcbTextJustifications=new Set(["top-left","middle-left","bottom-left","top-center","center","bottom-center","top-right","middle-right","bottom-right"]);
   const xy = v => typeof v==="number" && Number.isFinite(v) && Math.abs(v)<1e8;
   const point = p => Array.isArray(p)&&p.length===2&&p.every(xy);

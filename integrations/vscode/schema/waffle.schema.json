@@ -1357,6 +1357,7 @@
                   "sheetsymbol",
                   "busentry",
                   "noerc",
+                  "directive",
                   "textframe",
                   "image"
                 ]
@@ -1744,6 +1745,7 @@
             "bus",
             "busentry",
             "noerc",
+            "directive",
             "textframe",
             "image",
             "imageMarkup"
