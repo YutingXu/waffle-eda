@@ -1631,7 +1631,7 @@ globalThis.WaffleSI = (() => {
       let ctx = null;
       const piecesOf = function* (s, h) { let p = pieces.get(s); if (!p) { p = yield* withLayers(ctx, () => analyzeSegment(ctx, s, h)); pieces.set(s, p); } if (due()) { yield; pace.t = now(); } return p; };
       const at = (c, n) => { const m = new Map(); for (const s of c.byNet.get(n) || []) m.set(s.id + "\u0001" + s.k, s); return m; };
-      const count = t => segsOfTrack(t).length;
+      const segCount = t => segsOfTrack(t).length;
       if (pieceSegs.size || feed.size || theirSegs.size || mine.xt.size || mine.via.size) {
         // A segment's pieces read the copper (kept by layer), the holes of its own net and, on a pair,
         // the partner's segments around it; its crosstalk, the segments around it; a via's rows, the
@@ -1658,13 +1658,13 @@ globalThis.WaffleSI = (() => {
         ctx = yield* local(asks, extra, new Map([[net, partials.length]]));
         const segOf = at(ctx, net), holes = ctx.holesByNet.get(net) || [];
         // Each reworked segment: its pieces, events and runs.
-        for (const [t, ss] of pieceSegs) for (const x of ss) { const s = segOf.get(t.id + "\u0001" + x.k); if (s) putPieces(N, ctx, net, s, count(t), yield* piecesOf(s, holes), !!pair); }
+        for (const [t, ss] of pieceSegs) for (const x of ss) { const s = segOf.get(t.id + "\u0001" + x.k); if (s) putPieces(N, ctx, net, s, segCount(t), yield* piecesOf(s, holes), !!pair); }
         // Each changed track's crosstalk, read from its neighbours.
-        for (const t of mine.xt) for (const x of segsOfTrack(t)) { const s = segOf.get(t.id + "\u0001" + x.k); if (!s) continue; if (due()) { yield; pace.t = now(); } putXt(N, net, s, count(t), contributions(ctx, s, net, mate)); }
+        for (const t of mine.xt) for (const x of segsOfTrack(t)) { const s = segOf.get(t.id + "\u0001" + x.k); if (!s) continue; if (due()) { yield; pace.t = now(); } putXt(N, net, s, segCount(t), contributions(ctx, s, net, mate)); }
         if (theirSegs.size) {
           const of = at(ctx, mate), mh = ctx.holesByNet.get(mate) || [];
           for (const [t, ss] of theirSegs) {
-            for (const x of ss) { const s = of.get(t.id + "\u0001" + x.k); if (s) putPieces(M, ctx, mate, s, count(t), yield* piecesOf(s, mh), true); }
+            for (const x of ss) { const s = of.get(t.id + "\u0001" + x.k); if (s) putPieces(M, ctx, mate, s, segCount(t), yield* piecesOf(s, mh), true); }
             const b = (M.stale?.get(t.id) || 0) & ~SEG;
             if (b) M.stale.set(t.id, b); else M.stale?.delete(t.id);
             M.segs?.delete(t.id);

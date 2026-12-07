@@ -228,6 +228,10 @@ test("stub: a branch off a high-speed net mid-route; a daisy chain through the p
   pair("stub", board([u("U1", 5, 5), u("U2", 40, 5), u("U3", 20, 15), track("CLK", "Top", [[5, 5], [40, 5]]), track("CLK", "Top", [[20, 5], [20, 15]])]),
     board([u("U1", 5, 5), u("U2", 40, 5), u("U3", 20, 15), track("CLK", "Top", [[5, 5], [20, 15]]), track("CLK", "Top", [[20, 15], [40, 5]])]));
   assert.equal(run(board([u("U1", 5, 5), u("U2", 40, 5), track("LED", "Top", [[5, 5], [40, 5]]), track("LED", "Top", [[20, 5], [20, 15]])]), "stub").length, 0, "slow nets may branch");
+  // A branch that leaves the route at a pad of the net goes through the pad; at a pad of another net it is a branch.
+  const at = net => board([u("U1", 5, 5), u("U2", 40, 5), part("U3", "ic8", 20, 5, {"1": net}), track("CLK", "Top", [[5, 5], [40, 5]]), track("CLK", "Top", [[20, 5], [20, 15]])]);
+  assert.equal(run(at("CLK"), "stub").length, 0, "a pad of the net is a stop");
+  assert.equal(run(at("LED"), "stub").length, 1, "a pad of another net is no stop");
 });
 
 test("widthCurrent and thermalCurrent: IPC-2152 against the net's current, with fixes", () => {
