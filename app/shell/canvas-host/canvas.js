@@ -1225,7 +1225,7 @@ globalThis.WaffleCanvas = (() => {
       layerRank:(l,opts)=>layerRank(l,opts,flipped),
       boardTransform(){const o=worldToScreen([0,0]),k=scale*dpr,f=flipped?-k:k,c=rotation?.cos??1,s=rotation?.sin??0;ctx.setTransform(f*c,f*s,-k*s,k*c,o[0]*dpr,o[1]*dpr);ctx.lineJoin="round";ctx.lineCap="round";},
       get ctx(){return ctx},set ctx(v){ctx=v},get cache(){return cache},set cache(v){setCache(v)},
-      get connectivity(){return connectivity},set connectivity(v){connectivity=v},get pourCache(){return pourCache},set pourCache(v){pourCache=v},
+      get connectivity(){return connectivity},set connectivity(v){connectivity=v},saveConnectivity:(...a)=>saveConnectivity(...a),get pourCache(){return pourCache},set pourCache(v){pourCache=v},
       get lodUsed(){return lodUsed},set lodUsed(v){lodUsed=v},get orderUsed(){return orderUsed},set orderUsed(v){orderUsed=v},
       set lodForce(v){lodForce=v},set orderForce(v){boardOrder.force=v&&new Map(v.map((l,i)=>[l,i]))},get exactNext(){return exactNext},drawAirwires,artworkViewport,
       // The batches' paths are dropped while the GPU draws the board (renderFrame); tests drop them here.
@@ -1623,9 +1623,19 @@ globalThis.WaffleCanvas = (() => {
     }
     const clock=()=>globalThis.performance?.now?.()??0;
     // The same list of airwires as the last answer's (connectivity-live.js keeps it while no wire changed) keeps its index.
+    // A new list that keeps most of the last one's wires (connectivity-live.js keeps the wires of the nets an edit
+    // did not touch) takes the last index, with the wires that went taken out and those that came put in, each
+    // at its place in the new list; one that keeps few has its index made again in idle time (canvas-fast.js).
     function saveConnectivity(doc,rev,result,cost){
-      const same=connectivity?.doc===doc&&connectivity.result?.airwires===result?.airwires;
-      connectivity={doc,rev,result,index:same?connectivity.index:null,cost};
+      const was=connectivity,same=was?.doc===doc&&was.result?.airwires===result?.airwires;
+      let index=same?was.index:null;
+      const now=result?.airwires;
+      if(!same&&was?.doc===doc&&was.index&&Array.isArray(was.result?.airwires)&&Array.isArray(now)){
+        const gone=new Set(was.result.airwires);let came=0;
+        for(const w of now)if(!gone.delete(w))came++;
+        if(came+gone.size<=Math.max(64,now.length/4)){index=was.index;was.index=null;for(const w of gone)index.remove(w);index.reorder(now);}
+      }
+      connectivity={doc,rev,result,index,cost};
     }
     const showingAirwires=()=>last?.[0].kind==="pcb"&&last[2].showUnrouted&&!last[2].transientGeometry;
     function cancelAirwires(){
