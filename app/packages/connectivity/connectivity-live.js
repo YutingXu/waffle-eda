@@ -1,8 +1,9 @@
 "use strict";
 // WaffleConnectivityLive (lazy, prefetched at idle): incremental connectivity.js inspect().
-// Per document: each item's entities and features (kept while the item's JSON, less non-copper part fields, and its footprint's
-// definition are unchanged), the contact graph between features (a grid finds the neighbours of
-// changed features only), and each net's airwires
+// Per document: each item's entities and features (kept while the hash of the item's JSON, less
+// non-copper part fields, and its footprint's definition are unchanged), the contact graph between
+// features (a grid finds the neighbours of changed features only; each feature lists those it
+// touches), and each net's airwires
 // while its islands are the same entities. The result equals inspectFull's (nets, shorts, airwires,
 // net ties, excluded, unassigned): a short names the least contact of two nets on its island
 // (connectivity.js order), which the contacts of the island give whatever order they were found in.
@@ -16,42 +17,48 @@ globalThis.WaffleConnectivityLive = (() => {
   if(!globalThis.WaffleConnectivity?.kit?.order)return Object.freeze({inspect:()=>null});
   const {EPS,cmp,sets,contact,builder,airwireEdges,joinIslandLinks,order,witness,lessPair,ends,shortRow,shortKey}=WaffleConnectivity.kit,terminals=WaffleConnectivity.kit.terminals||(g=>g);
   const caches=new WeakMap(),BIG=24,CHUNK=2048,CUTOUT_CHUNK=64,SCOPE_MAX=256,NEXT_TASK=Symbol();
-  // An item's print: its JSON, less the part fields no copper depends on (the builder never reads
-  // them), so a BOM edit of a comment, parameter or DNP flag keeps the part's features and contacts.
+  // A text's hash: two 32-bit FNV-style lanes in one number below 2^53 (a print keeps a number, not
+  // its text).
+  function hashText(s){
+    let a=0x811c9dc5,b=0x9747b28c;
+    for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,0x5bd1e995);b^=b>>>15;}
+    return (a>>>0)*2097152+((b^s.length)&2097151);
+  }
+  // An item's print: the hash of its JSON, less the part fields no copper depends on (the builder never
+  // reads them), so a BOM edit of a comment, parameter or DNP flag keeps the part's features and contacts.
   const NON_COPPER=new Set(["value","parameters","dnp"]);
   function printOf(i){
-    if(i?.kind!=="part"||!(Object.hasOwn(i,"value")||Object.hasOwn(i,"parameters")||Object.hasOwn(i,"dnp")))return JSON.stringify(i);
+    if(i?.kind!=="part"||!(Object.hasOwn(i,"value")||Object.hasOwn(i,"parameters")||Object.hasOwn(i,"dnp")))return hashText(JSON.stringify(i)??"");
     const o={};for(const k of Object.keys(i))if(!NON_COPPER.has(k))o[k]=i[k];
-    return JSON.stringify(o);
+    return hashText(JSON.stringify(o));
   }
-  // A definition's copper print: the fields the builder (resolveFootprint) and the net ties read; its
-  // lifecycle, symbol, parameters and the rest never reach the copper. Each print gets a small number.
-  // (numbers are never given twice: one forgotten with its print is not taken by another print)
-  let printNumbers=new Map(),nextPrint=0;
-  function printNumber(d){
-    const j=JSON.stringify([d.footprint,d.footprints,d.activeFootprint,d.footprintName,d.netTie,d.netTieGroups]);
-    let v=printNumbers.get(j);
-    if(v===undefined){if(printNumbers.size>4096)printNumbers=new Map();printNumbers.set(j,v=++nextPrint);}
-    return v;
-  }
+  // A definition's copper print: the hash of the fields the builder (resolveFootprint) and the net ties
+  // read; its lifecycle, symbol, parameters and the rest never reach the copper. (1 + the hash: 0 is no
+  // definition.)
+  const printNumber=d=>1+hashText(JSON.stringify([d.footprint,d.footprints,d.activeFootprint,d.footprintName,d.netTie,d.netTieGroups]));
   const overlaps=(a,b)=>!(a.box[0]>b.box[2]+EPS||b.box[0]>a.box[2]+EPS||a.box[1]>b.box[3]+EPS||b.box[1]>a.box[3]+EPS)&&!(a.layers[1]<b.layers[0]||b.layers[1]<a.layers[0]);
   function cellsOf(c,box,fn){
     const x0=Math.floor((box[0]-EPS)/c.cell),x1=Math.floor((box[2]+EPS)/c.cell),y0=Math.floor((box[1]-EPS)/c.cell),y1=Math.floor((box[3]+EPS)/c.cell);
-    for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)fn(x*1048576+y);
+    // (a cell's key is a small integer: cells 32768 apart share a list, whose features overlaps() tells apart)
+    for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)fn((x&32767)<<15|(y&32767));
   }
   const spanCells=(c,box)=>Math.max((box[2]-box[0])/c.cell,(box[3]-box[1])/c.cell);
   function place(c,f){
     if(!f.box.every(Number.isFinite))return;
     if(spanCells(c,f.box)>BIG){c.big.add(f);return;}
-    cellsOf(c,f.box,k=>{let l=c.grid.get(k);if(!l)c.grid.set(k,l=[]);l.push(f);});
+    cellsOf(c,f.box,k=>{const l=c.grid.get(k);if(l)l.push(f);else c.grid.set(k,[f]);});
   }
   function unplace(c,f){
     if(c.big.delete(f)||!f.box.every(Number.isFinite))return;
     cellsOf(c,f.box,k=>{const l=c.grid.get(k);if(!l)return;const i=l.indexOf(f);if(i>=0){l[i]=l[l.length-1];l.pop();}if(!l.length)c.grid.delete(k);});
   }
-  function link(c,a,b){const e={a,b};c.edges.add(e);(a.links||=[]).push(e);(b.links||=[]).push(e);}
+  // A list with one more element: a short list is copied at its new length (an array grown by push keeps
+  // room for sixteen more, which most of these lists never take).
+  const plus=(l,x)=>!l?[x]:l.length<16?l.concat([x]):(l.push(x),l);
+  // A contact: each feature lists the other (c.contacts counts them).
+  function link(c,a,b){a.links=plus(a.links,b);b.links=plus(b.links,a);c.contacts++;}
   function unlink(c,f){
-    for(const e of f.links||[]){c.edges.delete(e);const o=e.a===f?e.b:e.a;if(o.links){const i=o.links.indexOf(e);if(i>=0){o.links[i]=o.links[o.links.length-1];o.links.pop();}}}
+    for(const o of f.links||[]){c.contacts--;if(o.links){const i=o.links.indexOf(f);if(i>=0){o.links[i]=o.links[o.links.length-1];o.links.pop();}}}
     f.links=null;
   }
   // A feature's contacts with what is already placed; then it is placed itself.
@@ -108,7 +115,7 @@ globalThis.WaffleConnectivityLive = (() => {
     for(const f of record.feats){
       const links=f.links||[];
       if((contacts+=links.length)>256)return false;
-      for(const edge of links)out.get(f.e).add((f===edge.a?edge.b:edge.a).e);
+      for(const g of links)out.get(f.e).add(g.e);
     }
     return true;
   }
@@ -483,6 +490,7 @@ globalThis.WaffleConnectivityLive = (() => {
     W.links=W.list.map(e=>e.link||=linkOf(e,W.name));
     return true;
   }
+  const sameAnchors=(a,b)=>a.length===b.length&&a.every((p,k)=>{const q=b[k];return p.at[0]===q.at[0]&&p.at[1]===q.at[1]&&p.id===q.id&&p.label===q.label&&p.key===q.key;});
   const sameLink=(a,b)=>a.from[0]===b.from[0]&&a.from[1]===b.from[1]&&a.to[0]===b.to[0]&&a.to[1]===b.to[1]&&a.fromId===b.fromId&&a.toId===b.toId&&a.fromLabel===b.fromLabel&&a.toLabel===b.toLabel&&a.distance===b.distance;
   // The pieces the seeds are in, walked in turns until one is left unfinished: the finished ones
   // are joined to each other and to the rest by their lightest pairs out.
@@ -687,7 +695,7 @@ globalThis.WaffleConnectivityLive = (() => {
         G.ents.delete(a);G.ents.add(b);
         // Its anchors place airwires when it is a pad, when its island has no pad of the net, and
         // on a net whose lands are joined into terminals first.
-        if((b.kind==="pad"||!G.pads||N.pins)&&JSON.stringify(a.anchors)!==JSON.stringify(b.anchors)){dirty.add(N);(N.touched||=new Set()).add(g);}
+        if((b.kind==="pad"||!G.pads||N.pins)&&!sameAnchors(a.anchors,b.anchors)){dirty.add(N);(N.touched||=new Set()).add(g);}
       }
       for(const g of named){
         const S=g.short,row=shortRow(S.names,S.ends,S.direct);
@@ -699,7 +707,7 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     const hit=new Set(),out=new Set(gone),token={};
     for(const e of gone)hit.add(e.g);
-    for(const e of come)for(const f of e.fs||[])if(f.links)for(const l of f.links){const g=(l.a===f?l.b:l.a).e.g;if(g)hit.add(g);}
+    for(const e of come)for(const f of e.fs||[])if(f.links)for(const h of f.links){const g=h.e.g;if(g)hit.add(g);}
     for(const g of hit)if(g.tied)return null;
     const members=[];
     for(const g of hit)for(const e of g.ents)if(!out.has(e)){e.m=token;members.push(e);}
@@ -712,8 +720,8 @@ globalThis.WaffleConnectivityLive = (() => {
       while(stack.length){
         const e=stack.pop();g.ents.add(e);
         if(e.net){if(!g.net)g.net=e.net;else if(g.net!==e.net)(names||=new Set([g.net])).add(e.net);}
-        for(const f of e.fs||[])if(f.links)for(const l of f.links){
-          const o=(l.a===f?l.b:l.a).e;
+        for(const f of e.fs||[])if(f.links)for(const h of f.links){
+          const o=h.e;
           // (a contact of two nets: the island's witness is the least of them)
           if(e.net&&o.net&&e.net!==o.net){const p=witness(e,o);if(!pair||lessPair(p,pair))pair=p;}
           if(o.v===token)continue;
@@ -760,7 +768,7 @@ globalThis.WaffleConnectivityLive = (() => {
     if(c&&c.cutouts!==cutouts)c=null;
     if(!c){
       if(isView(doc))return null;
-      c={items:new Map(),grid:new Map(),big:new Set(),odd:new Set(),edges:new Set(),cell:0,air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),cutouts};cache.set(doc,c);
+      c={items:new Map(),grid:new Map(),big:new Set(),odd:new Set(),contacts:0,cell:0,air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),cutouts};cache.set(doc,c);
       if(Weak&&doc.id!=null)boards.set(doc.id,new Weak(doc));
     }
     const drop=()=>cache.delete(doc);
@@ -860,10 +868,11 @@ globalThis.WaffleConnectivityLive = (() => {
       const print=printOf(i);
       if(!r||r.print!==print||r.def!==def||r.defId!==i.def){
         const old=r;
-        B.entities=[];B.features=[];B.excluded=0;B.unassigned=0;B.item(i);
-        r={print,def,defId:i?.kind==="part"?i.def:undefined,ents:B.entities,feats:B.features,excluded:B.excluded,unassigned:B.unassigned};
+        B.entities.length=0;B.features.length=0;B.excluded=0;B.unassigned=0;B.item(i);
+        // (the lists at their length: the builder's grow by push)
+        r={print,def,defId:i?.kind==="part"?i.def:undefined,ents:B.entities.slice(),feats:B.features.slice(),excluded:B.excluded,unassigned:B.unassigned};
         // (fs: an entity's own features, for the walk over its contacts)
-        r.feats.forEach((f,k)=>{f.ord=k;(f.e.fs||=[]).push(f);});
+        r.feats.forEach((f,k)=>{f.ord=k;f.e.fs=plus(f.e.fs,f);});
         // A whole pass changes the graph as it reads; one that is cut short keeps what it read.
         if(local){if(old)removed.push([i,old]);added.push([i,r]);if(old)pairs.push([old,r]);}
         else{if(old)lose(i,old);take(i,r);added.push([i,r]);}
@@ -936,7 +945,7 @@ globalThis.WaffleConnectivityLive = (() => {
         for(const [,r] of removed){kept.excluded-=r.excluded;kept.unassigned-=r.unassigned;kept.objects-=r.ents.length;kept.features-=r.feats.length;}
         for(const [,r] of added){kept.excluded+=r.excluded;kept.unassigned+=r.unassigned;kept.objects+=r.ents.length;kept.features+=r.feats.length;}
         const wires=rewire(kept,dirty,c.air);
-        return publish(resultOf(kept,last,dirty,wires,{...last.stats,objects:kept.objects,features:kept.features,candidates,contacts:c.edges.size}),kept);
+        return publish(resultOf(kept,last,dirty,wires,{...last.stats,objects:kept.objects,features:kept.features,candidates,contacts:c.contacts}),kept);
       }
     }
     if(local){
@@ -950,10 +959,11 @@ globalThis.WaffleConnectivityLive = (() => {
     // the tie to resolve), then pours that are current join their copper, then the ties.
     const T=ties?.prepare(doc,defs,entities)||null,tieEnds=T?[]:null;
     const union=sets(entities.length);
+    // (each contact is met from both its features)
     let nEdges=0;
-    for(const e of c.edges){
-      const x=e.a.e.n,y=e.b.e.n;
-      if(T&&T.skip(x,y)){T.touch(x,y);tieEnds.push(e.a.e,e.b.e);}
+    for(const r of order)for(const f of r.feats)if(f.links)for(const h of f.links){
+      const x=f.e.n,y=h.e.n;
+      if(T&&T.skip(x,y)){T.touch(x,y);tieEnds.push(f.e,h.e);}
       else union.join(x,y);
       if((++nEdges&2047)===0){yield;if(!current())return;}
     }
@@ -984,9 +994,9 @@ globalThis.WaffleConnectivityLive = (() => {
     if(shortedRoots.size){
       // A short's witness: the least contact of two nets on its island (every contact is in the graph).
       const direct=new Map();let n=0;
-      for(const e of c.edges){
+      for(const r of order)for(const f of r.feats)if(f.links)for(const h of f.links){
         if(++n%CHUNK===0){yield;if(!current())return;}
-        const x=e.a.e,y=e.b.e;
+        const x=f.e,y=h.e;
         if(!x.net||!y.net||x.net===y.net||T&&T.skip(x.n,y.n))continue;
         const root=union.root(x.n),pair=witness(x,y),previous=direct.get(root);
         if(!previous||lessPair(pair,previous))direct.set(root,pair);
@@ -1035,7 +1045,7 @@ globalThis.WaffleConnectivityLive = (() => {
     c.air=air;
     const sourceNotes=(doc.notes||[]).filter(note=>/polygon|pour|plane|region|pad.stack/i.test(note));
     const keeping=delta?.seq!=null&&outer!=null&&!linked?keep(roots,shortOf,shorts,{excluded,unassigned,objects:entities.length,features:featureCount},air,nets,tied,tieEnds,T):null;
-    return publish({nets,airwires,shorts,excluded,unassigned,stats:{objects:entities.length,features:featureCount,candidates,contacts:c.edges.size},sourceNotes,...(tied?{ties:tied.allowed}:{})},keeping);
+    return publish({nets,airwires,shorts,excluded,unassigned,stats:{objects:entities.length,features:featureCount,candidates,contacts:c.contacts},sourceNotes,...(tied?{ties:tied.allowed}:{})},keeping);
   }
   function inspect(doc,defs,journal,options){const work=inspectStages(doc,defs,journal,undefined,options);let r=work.next();while(!r.done)r=work.next();return r.value;}
   function* stages(doc,defs,journal,cache){

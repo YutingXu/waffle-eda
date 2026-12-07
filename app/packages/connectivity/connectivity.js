@@ -10,6 +10,15 @@ globalThis.WaffleConnectivity = (() => {
   const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
   const dist2=(a,b)=>(a[0]-b[0])**2+(a[1]-b[1])**2;
   const compareKey=(a,b)=>cmp(a.key,b.key);
+  // A point of an entity an airwire may end at. Its id and label are its entity's, and its key (the
+  // entity's key and its place among the entity's anchors) is made when it is first read: most
+  // anchors never end an airwire.
+  class Anchor{
+    constructor(e,at,n){this.e=e;this.at=at;this.n=n;this.text=undefined;}
+    get id(){return this.e.id;}
+    get label(){return this.e.label;}
+    get key(){return this.text??=this.e.key+"/"+this.n;}
+  }
   // Entities in a stable order: by key, then by place among the entities of their object (k), then by
   // label and first anchor. Entities that compare equal report the same in a short (its ids, labels
   // and points), so a short does not depend on the order the board lists or a pass visits them.
@@ -55,8 +64,43 @@ globalThis.WaffleConnectivity = (() => {
     if(layer==="Multi")return i.kind==="pad"&&i.drill>0&&i.plated!==false?PCB.copperSpan(null):null;
     const n=PCB.index(layer);return n<0?null:[n,n];
   }
+  // A filled region's convex pieces, packed in one array: [count, start of each piece and the end of
+  // the last (indices into the array), then each piece's corners as x, y]. A piece is read through a
+  // view {xy, i0, i1, radius} (corners xy[i0..i1), two numbers each), which support(), farthest() and
+  // inBore() take as they take a core of points.
+  function packPieces(pieces){
+    let corners=0;for(const p of pieces)corners+=p.length;
+    const count=pieces.length,xy=new Float64Array(2+count+2*corners);
+    xy[0]=count;let o=2+count;
+    for(let k=0;k<count;k++){xy[1+k]=o;for(const q of pieces[k]){xy[o++]=q[0];xy[o++]=q[1];}}
+    xy[1+count]=o;
+    return xy;
+  }
+  const view=()=>({xy:null,i0:0,i1:0,radius:0});
+  const pieceView=(flat,k,radius,v)=>{v.xy=flat;v.i0=flat[1+k];v.i1=flat[2+k];v.radius=radius;return v;};
+  // A view's box, as boxOf gives a core's: its extreme corners less or plus the radius.
+  function viewBox(v,out){
+    const xy=v.xy,r=v.radius;let x0=xy[v.i0],y0=xy[v.i0+1],x1=x0,y1=y0,ok=Number.isFinite(x0)&&Number.isFinite(y0);
+    for(let i=v.i0+2;ok&&i<v.i1;i+=2){const x=xy[i],y=xy[i+1];if(!Number.isFinite(x)||!Number.isFinite(y)){ok=false;break;}if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+    if(ok){out[0]=x0+r*-1;out[1]=y0+r*-1;out[2]=x1+r;out[3]=y1+r;}
+    else{out[0]=support(v,[-1,0])[0];out[1]=support(v,[0,-1])[1];out[2]=support(v,[1,0])[0];out[3]=support(v,[0,1])[1];}
+    return out;
+  }
+  // One array per copper span, shared by every entity on it (nothing changes a span in place).
+  const spans=new Map();
+  function shared(span){
+    if(!span||!Number.isInteger(span[0])||!Number.isInteger(span[1])||span.length!==2)return span;
+    const k=span[0]*65536+span[1];let s=spans.get(k);
+    if(!s){if(spans.size>4096)spans.clear();spans.set(k,s=[span[0],span[1]]);}
+    return s;
+  }
   function support(shape,d) {
     const len=Math.hypot(...d)||1;
+    if(shape.xy){
+      const xy=shape.xy;let best=shape.i0,score=xy[best]*d[0]+xy[best+1]*d[1];
+      for(let i=best+2;i<shape.i1;i+=2){const next=xy[i]*d[0]+xy[i+1]*d[1];if(next>score){best=i;score=next;}}
+      return [xy[best]+shape.radius*d[0]/len,xy[best+1]+shape.radius*d[1]/len];
+    }
     if(shape.ellipse){
       const {a,b,c,s}=shape.ellipse,dx=c*d[0]+s*d[1],dy=-s*d[0]+c*d[1],den=Math.hypot(a*dx,b*dy)||1;
       const x=a*a*dx/den,y=b*b*dy/den;
@@ -95,6 +139,10 @@ globalThis.WaffleConnectivity = (() => {
   // Exact maximum radial extent for a rotated ellipse relative to a hole.
   // In the reflected first quadrant the stationary condition is monotonic.
   function farthest(shape,center){
+    if(shape.xy){
+      let maximum=0;const xy=shape.xy;for(let i=shape.i0;i<shape.i1;i+=2)maximum=Math.max(maximum,(xy[i]-center[0])**2+(xy[i+1]-center[1])**2);
+      return Math.sqrt(maximum)+shape.radius;
+    }
     if(!shape.ellipse){
       let maximum=0;for(const p of shape.core)maximum=Math.max(maximum,dist2(p,center));
       return Math.sqrt(maximum)+shape.radius;
@@ -111,6 +159,7 @@ globalThis.WaffleConnectivity = (() => {
     const limit=owner.hole-EPS;
     if(!owner.slot)return farthest(shape,owner.center)<limit;
     const [a,b]=owner.slot;
+    if(shape.xy){for(let i=shape.i0;i<shape.i1;i+=2)if(!(A.nearSegment([shape.xy[i],shape.xy[i+1]],a,b)+shape.radius<limit))return false;return true;}
     if(!shape.ellipse)return shape.core.every(p=>A.nearSegment(p,a,b)+shape.radius<limit);
     const {a:rx,b:ry,c,s}=shape.ellipse;
     const tolerance=Math.max(EPS,Math.max(rx,ry)*1e-7);
@@ -119,11 +168,25 @@ globalThis.WaffleConnectivity = (() => {
     // The capsule is convex. Reserve the curve projection error at its boundary.
     return boundary.every(p=>A.nearSegment(p,a,b)<limit-tolerance);
   }
+  // (views of the pieces of the two sides, and their boxes: contact() never meets pieces below pieces)
+  const sideA=view(),sideB=view(),boxA=new Float64Array(4),boxB=new Float64Array(4);
+  const pieceCount=s=>s.flat?s.flat[0]:s.pieces?s.pieces.length:1;
+  function pieceAt(s,k,v,out){
+    if(s.flat){pieceView(s.flat,k,s.radius,v);viewBox(v,out);return v;}
+    const p=s.pieces?s.pieces[k]:s;
+    if(p.box){out[0]=p.box[0];out[1]=p.box[1];out[2]=p.box[2];out[3]=p.box[3];}else out[0]=NaN;
+    return p;
+  }
   function contact(a,b){
-    if(a.pieces||b.pieces){
-      for(const p of a.pieces||[a])for(const q of b.pieces||[b]){
-        if(p.box&&q.box&&(p.box[0]>q.box[2]+EPS||q.box[0]>p.box[2]+EPS||p.box[1]>q.box[3]+EPS||q.box[1]>p.box[3]+EPS))continue;
-        if(contact(p,q))return true;
+    if(a.pieces||b.pieces||a.flat||b.flat){
+      const na=pieceCount(a),nb=pieceCount(b);
+      for(let i=0;i<na;i++){
+        const p=pieceAt(a,i,sideA,boxA);
+        for(let j=0;j<nb;j++){
+          const q=pieceAt(b,j,sideB,boxB);
+          if(boxA[0]===boxA[0]&&boxB[0]===boxB[0]&&(boxA[0]>boxB[2]+EPS||boxB[0]>boxA[2]+EPS||boxA[1]>boxB[3]+EPS||boxB[1]>boxA[3]+EPS))continue;
+          if(contact(p,q))return true;
+        }
       }
       return false;
     }
@@ -314,7 +377,7 @@ globalThis.WaffleConnectivity = (() => {
         b.excluded=Math.min(b.excluded,excluded+1);b.unassigned=Math.min(b.unassigned,unassigned+1);
         return;
       }
-      const layers=copperSpan(i,parent,declared);
+      const layers=shared(copperSpan(i,parent,declared));
       if(!layers){if(!drillOnly(i))b.excluded++;return;}
       const id=parent?.id||i.id,key=JSON.stringify([id,slot]);
       const net=parent&&i.kind==="pad"&&Object.hasOwn(parent.pinNets||{},i.number)?parent.pinNets[i.number]:i.net||"";
@@ -329,7 +392,7 @@ globalThis.WaffleConnectivity = (() => {
           shapes.push({core:line,radius:r,rim,cutouts:holes});
         }else{
           const pieces=fillPieces(line);
-          if(pieces)shapes.push({pieces:pieces.map(core=>({core,radius:r}))});
+          if(pieces)shapes.push({flat:packPieces(pieces),radius:r});
           else for(let j=0;j<line.length;j++)shapes.push({core:[line[j],line[(j+1)%line.length]],radius:Math.max(r,.0005)});
         }
         points.push(line[0]);
@@ -347,12 +410,13 @@ globalThis.WaffleConnectivity = (() => {
           if(plane>=0&&(plane<layers[0]||plane>layers[1]))continue;
           const geom=padGeometry(i,parent,key);
           if(!geom||cut&&WaffleBoardShape.inCutout(doc,geom.center))continue;
-          shapes.push({...geom,layerSpan:plane<0?layers:[plane,plane]});
+          shapes.push({...geom,layerSpan:plane<0?layers:shared([plane,plane])});
           if(!points.length)points.push(geom.center);
         }
         if(!shapes.length){if(!drillOnly(i))b.excluded++;return;}
       }
-      const entity={key,id,label,net,kind:i.kind,anchors:points.map((at,n)=>({at:[...at],id,label,key:key+"/"+n}))};
+      const entity={key,id,label,net,kind:i.kind,anchors:null};
+      entity.anchors=points.map((at,n)=>new Anchor(entity,[at[0],at[1]],n));
       entities.push(entity);
       if(!net)b.unassigned++;
       // A shape's box: support() in the four axis directions. For finite core points that is the extreme
@@ -368,7 +432,11 @@ globalThis.WaffleConnectivity = (() => {
       };
       for(const shape of shapes){
         // A filled region is one feature (one sweep entry) holding its convex pieces.
-        if(shape.pieces){
+        if(shape.flat){
+          const box=[Infinity,Infinity,-Infinity,-Infinity],v=view(),b4=new Float64Array(4);
+          for(let k=0;k<shape.flat[0];k++){viewBox(pieceView(shape.flat,k,shape.radius,v),b4);box[0]=Math.min(box[0],b4[0]);box[1]=Math.min(box[1],b4[1]);box[2]=Math.max(box[2],b4[2]);box[3]=Math.max(box[3],b4[3]);}
+          features.push({flat:shape.flat,radius:shape.radius,box,layers,node,e:entity});
+        }else if(shape.pieces){
           for(const q of shape.pieces)q.box=boxOf(q);
           const box=shape.pieces.reduce((b,q)=>[Math.min(b[0],q.box[0]),Math.min(b[1],q.box[1]),Math.max(b[2],q.box[2]),Math.max(b[3],q.box[3])],[Infinity,Infinity,-Infinity,-Infinity]);
           features.push({pieces:shape.pieces,box,layers:shape.layerSpan??layers,node,e:entity});

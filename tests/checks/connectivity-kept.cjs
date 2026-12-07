@@ -178,6 +178,42 @@ function sameKeys() {
   U.reset();
   console.log("ok - two entities of one key on a shorted island");
 }
+// What a pass keeps is compact: an object's print is a number, not its text; a filled region's convex
+// pieces are packed in one array of numbers; a contact is the two features listing each other, with no
+// object of its own; an anchor makes its key text when it is first read. In Node, the heap the kept
+// board holds stays under a bound per feature (the texts and objects above held about a third more).
+function compact() {
+  const {d, defs: catalogue} = makeWaffleBenchmarkBoard(64);
+  for (let k = 0; k < 40; k++) { const x = (k % 8) * 18, y = Math.floor(k / 8) * 20; d.items.push({id: "fill" + k, kind: "graphic", layer: "Top", net: "F" + (k % 3), fill: true, closed: true, width: 0, points: [[x, y], [x + 6, y], [x + 6, y + 1], [x + 1, y + 1], [x + 1, y + 6], [x + 6, y + 6], [x + 6, y + 7], [x, y + 7]]}); }
+  const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id))), defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library};
+  U.reset(); U.mark(project);
+  const cache = new WeakMap(), pass = () => { const w = L.stages(d, defs, U, cache); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
+  let gc = null;
+  try { require("v8").setFlagsFromString("--expose-gc"); gc = require("vm").runInNewContext("gc"); } catch {}
+  const heap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
+  pass(); cache.delete(d);
+  const before = gc && heap(), result = pass(), held = gc && heap() - before;
+  const copy = A.clone(d); copy.id += "-copy";
+  assert.deepEqual(fields(result), fields(C.inspectFull(copy, new Map(library.map(x => [x.id, A.clone(x)])))), "compact: the answer is the full inspection's");
+  const c = cache.get(d);
+  let regions = 0, links = 0, anchors = 0, texts = 0;
+  for (const [i, r] of c.items) {
+    assert.equal(typeof r.print, "number", "compact: the print of " + i.id + " is a number");
+    for (const f of r.feats) {
+      assert.ok(!f.pieces || f.e.kind === "pad", "compact: a region's pieces are packed");
+      if (f.flat) { regions++; assert.ok(f.flat instanceof Float64Array && f.flat[0] >= 2, "compact: a concave region is several packed pieces"); }
+      for (const g of f.links || []) { links++; assert.ok(g.e && g.box && g.links.includes(f), "compact: a contact is two features listing each other"); }
+    }
+    for (const e of r.ents) for (const a of e.anchors) { anchors++; assert.ok(!Object.hasOwn(a, "key"), "compact: an anchor's key is made when read"); if (a.text !== undefined) texts++; }
+  }
+  assert.equal(regions, 40, "compact: every fill is one feature of packed pieces");
+  assert.equal(links, 2 * result.stats.contacts, "compact: each contact is listed by both its features");
+  assert.ok(texts < anchors / 2, "compact: most anchors never made their key text (" + texts + " of " + anchors + ")");
+  if (gc) assert.ok(held / result.stats.features < 1400, "compact: the kept board holds " + Math.round(held / result.stats.features) + " bytes per feature (at most 1400)");
+  U.reset();
+  console.log("ok - compact kept board: " + result.stats.features + " features" + (gc ? ", " + Math.round(held / result.stats.features) + " bytes each" : ""));
+}
+compact();
 sameKeys();
 firstPass(64, 5);
 firstPass(120, 6);
