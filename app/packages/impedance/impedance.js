@@ -265,17 +265,85 @@ globalThis.WaffleImpedance = (() => {
   // w/h <= 10). Valid while the copper is several skin depths thick.
   // Roughness (optional, rms in mm): Hammerstad & Jensen's factor
   // 1 + (2/pi) atan(1.4 (rough / skin depth)^2), at most 2.
+  // Surface resistance and conductor roughness models (Hammerstad-Jensen, Groisse, Huray).
+  // `rough` may be a scalar rms roughness in mm (legacy) or an object
+  // {model:"hammerstad"|"groisse"|"huray", rq (um), radius|hurayRadius (um), N|hurayN, Ahex|hurayAhex, sr, ratio}.
   function surfaceR(fGHz, sigma) {return Math.sqrt(PI * fGHz * 1e9 * MU0 / sigma);}
-  function roughFactor(rough, fGHz, sigma) {
-    if (!(rough > 0)) return 1;
-    const delta = 1e3 / Math.sqrt(PI * fGHz * 1e9 * MU0 * sigma); // mm
-    return 1 + 2 / PI * Math.atan(1.4 * sq(rough / delta));
+  function skinDepthUm(fGHz, sigma) {return 1e6 / Math.sqrt(PI * fGHz * 1e9 * MU0 * sigma);}
+  function roughnessFactor(rough, fGHz, sigma = SIGMA_CU) {
+    if (!rough || !(fGHz > 0)) return 1;
+    if (typeof rough === "number") {
+      if (!(rough > 0)) return 1;
+      const delta = skinDepthUm(fGHz, sigma) / 1e3; // mm
+      return 1 + 2 / PI * Math.atan(1.4 * sq(rough / delta));
+    }
+    const model = String(rough.model || "hammerstad").toLowerCase();
+    const d = skinDepthUm(fGHz, sigma);
+    if (model === "groisse") {
+      const rq = +rough.rq || 0;
+      return rq > 0 ? 1 + Math.exp(-Math.pow(d / (2 * rq), 1.6)) : 1;
+    }
+    if (model === "huray") {
+      const ratio = rough.ratio > 0 ? +rough.ratio : 1;
+      const a = +(rough.radius ?? rough.hurayRadius) || 0;
+      if (!(a > 0)) return ratio;
+      const N = +(rough.N ?? rough.hurayN) || 14;
+      const Ahex = +(rough.Ahex ?? rough.hurayAhex) || 9.4;
+      const srf = rough.sr > 0 ? +rough.sr : N * 4 * PI * a * a / Ahex;
+      return ratio + 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
+    }
+    const rq = +rough.rq || 0;
+    return rq > 0 ? 1 + 2 / PI * Math.atan(1.4 * sq(rq / d)) : 1;
+  }
+  function roughFactor(rough, fGHz, sigma) {return roughnessFactor(rough, fGHz, sigma);}
+  // Frequency-dependent dielectric evaluation: causal Djordjevic-Sarkar Debye
+  // relaxation (2001) or log-frequency tabular interpolation of layer.dkTable.
+  function djordjevicSarkarAt(er, tanD, fRef, fGHz, f1 = 1e3, f2 = 1e12) {
+    if (!(er > 1) || !(fGHz > 0)) return {er:er >= 1 ? er : 1, tanD:tanD >= 0 ? tanD : 0};
+    const fr = (fRef > 0 ? fRef : 1) * 1e9, f = fGHz * 1e9;
+    const lnRe = x => 0.5 * Math.log((f2 * f2 + x * x) / (f1 * f1 + x * x));
+    const lnIm = x => Math.atan(x / f2) - Math.atan(x / f1);
+    const k = tanD > 0 ? -er * tanD / lnIm(fr) : 0;
+    const einf = er - k * lnRe(fr);
+    const re = einf + k * lnRe(f), im = -k * lnIm(f);
+    return {er:re > 1 ? re : 1, tanD:re > 0 ? Math.max(0, im / re) : 0};
+  }
+  function tableDielectricAt(points, fGHz, fallbackEr, fallbackDf) {
+    const pts = points.filter(p => p && p.fGHz > 0 && p.dk >= 1).sort((a, b) => a.fGHz - b.fGHz);
+    if (!pts.length) return {er:fallbackEr, tanD:fallbackDf};
+    if (fGHz <= pts[0].fGHz) return {er:pts[0].dk, tanD:pts[0].df >= 0 ? pts[0].df : fallbackDf};
+    const last = pts[pts.length - 1];
+    if (fGHz >= last.fGHz) return {er:last.dk, tanD:last.df >= 0 ? last.df : fallbackDf};
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (fGHz >= a.fGHz && fGHz <= b.fGHz) {
+        const u = (Math.log(fGHz) - Math.log(a.fGHz)) / (Math.log(b.fGHz) - Math.log(a.fGHz));
+        const dfa = a.df >= 0 ? a.df : fallbackDf, dfb = b.df >= 0 ? b.df : fallbackDf;
+        return {er:a.dk + (b.dk - a.dk) * u, tanD:dfa + (dfb - dfa) * u};
+      }
+    }
+    return {er:fallbackEr, tanD:fallbackDf};
+  }
+  function dielectricAt(layer, fGHz, opts = {}) {
+    const baseEr = layer?.dk > 0 ? +layer.dk : (layer?.er > 0 ? +layer.er : DEFAULT_DK[layer?.type] || 4.2);
+    const baseDf = layer?.df >= 0 ? +layer.df : (layer?.tanD >= 0 ? +layer.tanD : 0.02);
+    if (!(fGHz > 0)) return {er:baseEr, tanD:baseDf};
+    const mode = opts.dispersion === true ? "djordjevic-sarkar" : (opts.dispersion || layer?.dispersion || "static");
+    if (mode === "table" && Array.isArray(layer?.dkTable) && layer.dkTable.length) {
+      return tableDielectricAt(layer.dkTable, fGHz, baseEr, baseDf);
+    }
+    if (mode === "djordjevic-sarkar") {
+      const fRef = layer?.dkFreq > 0 ? +layer.dkFreq : (opts.fRef > 0 ? +opts.fRef : 1);
+      return djordjevicSarkarAt(baseEr, baseDf, fRef, fGHz);
+    }
+    return {er:baseEr, tanD:baseDf};
   }
   // zAir(n): air-filled impedance of the mode with every surface receded by n mm.
-  function conductorLoss(z, zAir, scale, fGHz, sigma, rough) {
+  function conductorLoss(z, zAir, scale, fGHz, sigma, rough, finishFactor = 1) {
     const n = 1e-4 * scale, dz = (zAir(n) - zAir(0)) / n; // ohm per mm
     const R = surfaceR(fGHz, sigma) / ETA0 * dz * 1e3; // ohm per m
-    return 8.686 * R / (2 * z) / 1000 * roughFactor(rough, fGHz, sigma); // dB/mm
+    const kf = finishFactor > 0 ? finishFactor : 1;
+    return 8.686 * R / (2 * z) / 1000 * roughnessFactor(rough, fGHz, sigma) * kf; // dB/mm
   }
   function lossDielectric(ee, er, fGHz, tanD) {
     const k0 = 2 * PI * fGHz * 1e9 / (C0 * 1e6);
@@ -349,31 +417,44 @@ globalThis.WaffleImpedance = (() => {
   }
   function solve(g) {
     const out = {ok:false, warnings:[]};
-    const t = g.t > 0 ? +g.t : 0, er = +g.er, f = g.freq > 0 ? +g.freq : 1, tanD = g.tanD >= 0 ? +g.tanD : 0.02, sigma = g.sigma > 0 ? +g.sigma : SIGMA_CU;
+    const t = g.t > 0 ? +g.t : 0, f = g.freq > 0 ? +g.freq : 1, sigma = g.sigma > 0 ? +g.sigma : SIGMA_CU;
+    let er = +g.er, tanD = g.tanD >= 0 ? +g.tanD : 0.02;
+    let cover = g.cover;
+    if (g.dispersion && g.dispersion !== "static" && f > 0 && !g._dispersed) {
+      const d = dielectricAt({er, tanD, dkFreq:g.fRef, dkTable:g.dkTable, dispersion:g.dispersion}, f, {dispersion:g.dispersion, fRef:g.fRef});
+      er = d.er; tanD = d.tanD;
+      if (cover && cover.t > 0 && cover.er >= 1) {
+        const dc = dielectricAt({er:cover.er, tanD:cover.tanD, dkFreq:cover.fRef ?? g.fRef, dkTable:cover.dkTable, dispersion:cover.dispersion || g.dispersion}, f, {dispersion:g.dispersion, fRef:cover.fRef ?? g.fRef});
+        cover = {...cover, er:dc.er, tanD:dc.tanD};
+      }
+    }
+    const gEval = (er !== +g.er || cover !== g.cover) ? {...g, er, tanD, cover} : g;
     let w = +g.w;
     if (!(w > 0) || !(er >= 1)) {out.error = "Width and Dk are required."; return out;}
     if (g.etch > 0) w = Math.max(w * 0.05, w - t / g.etch);
-    const m = modes(g, w, out.warnings);
+    const m = modes(gEval, w, out.warnings);
     if (m.error) {out.error = m.error; return out;}
     const {single, even, odd, model, diff} = m, strip = g.structure === "stripline";
     const main = diff ? odd : single;
     // Air-filled impedance of the main mode with the copper receded by n.
     const tc = Math.max(t, 1e-3);
     const zAir = n => {
-      const r = strip ? {...g, er:1, t:Math.max(tc - 2 * n, 1e-6), h1:+g.h1 + 2 * n, h2:+g.h2 + 2 * n}
-        : {...g, er:1, cover:null, t:Math.max(tc - 2 * n, 1e-6), h:+g.h + 2 * n};
+      const r = strip ? {...gEval, er:1, t:Math.max(tc - 2 * n, 1e-6), h1:+g.h1 + 2 * n, h2:+g.h2 + 2 * n}
+        : {...gEval, er:1, cover:null, t:Math.max(tc - 2 * n, 1e-6), h:+g.h + 2 * n};
       if (r.s > 0) r.s = +g.s + 2 * n;
       if (r.g > 0) r.g = +g.g + 2 * n;
       const q = modes(r, w - 2 * n, null);
       return q.error ? NaN : (diff ? q.odd.z : q.single.z);
     };
-    const conductor = conductorLoss(main.z, zAir, Math.min(w, tc), f, sigma, g.rough);
+    const roughSpec = g.roughness || (g.rough > 0 ? g.rough : null);
+    const finishFactor = g.finishLossFactor > 0 ? g.finishLossFactor : 1;
+    const conductor = conductorLoss(main.z, zAir, Math.min(w, tc), f, sigma, roughSpec, finishFactor);
     const dielectric = strip ? 8.686 * (2 * PI * f * 1e9 / (C0 * 1e6) * Math.sqrt(er)) * tanD / 2 / 1000 : lossDielectric(main.ee, er, f, tanD);
     if (!strip) out.eeffDispersed = dispersion(main.ee, er, w / g.h, +g.h, f);
     Object.assign(out, {ok:true, model, z0:single.z, zodd:odd.z, zeven:even.z, zdiff:2 * odd.z, zcommon:even.z / 2,
       z:diff ? 2 * odd.z : single.z, eeff:main.ee, eeffOdd:odd.ee, eeffEven:even.ee,
       delay:PS_PER_MM * Math.sqrt(main.ee), delayEven:PS_PER_MM * Math.sqrt(even.ee),
-      loss:{freq:f, conductor, dielectric, total:conductor + dielectric}});
+      loss:{freq:f, conductor, dielectric, total:conductor + dielectric, roughnessFactor:roughnessFactor(roughSpec, f, sigma)}});
     if (!finite(out.z) || out.z <= 0) {out.ok = false; out.error = "The geometry is outside the model range.";}
     if (out.ok && !(conductor >= 0)) out.loss.conductor = out.loss.total = NaN;
     return out;
@@ -413,25 +494,57 @@ globalThis.WaffleImpedance = (() => {
   const sum = a => a.reduce((s, v) => s + v, 0);
   const dkOf = l => l.dk > 0 ? l.dk : DEFAULT_DK[l.type] || 4.2;
   // Weighted Dk and Df of the insulating layers between two stack indexes.
-  function span(layers, from, to) {
-    let h = 0, e = 0, d = 0;
+  function span(layers, from, to, opts) {
+    let h = 0, e = 0, d = 0, fRefSum = 0, hasDisp = false;
+    const fGHz = opts?.fGHz > 0 ? +opts.fGHz : 0;
     for (let i = from; i < to; i++) {
       const l = layers[i];
       if (!l || isCopper(l) || l.type === "Overlay" || l.type === "Surface Finish" || l.type === "Stiffener" || !(l.thickness > 0)) continue;
-      h += l.thickness; e += l.thickness * dkOf(l); d += l.thickness * (l.df >= 0 ? l.df : 0.02);
+      const evalMode = opts?.dispersion || l.dispersion;
+      const prop = fGHz > 0 && evalMode && evalMode !== "static"
+        ? dielectricAt(l, fGHz, {dispersion:evalMode, fRef:opts?.fRef})
+        : {er:dkOf(l), tanD:l.df >= 0 ? l.df : 0.02};
+      if (fGHz > 0 && evalMode && evalMode !== "static") hasDisp = true;
+      h += l.thickness; e += l.thickness * prop.er; d += l.thickness * prop.tanD;
+      fRefSum += l.thickness * (l.dkFreq > 0 ? l.dkFreq : 1);
     }
-    return {h, er:h > 0 ? e / h : 4.2, df:h > 0 ? d / h : 0.02};
+    return {h, er:h > 0 ? e / h : 4.2, df:h > 0 ? d / h : 0.02, fRef:h > 0 ? fRefSum / h : 1, dispersed:hasDisp};
   }
   // Copper z between two copper indexes includes the copper in between.
-  function gapBetween(layers, a, b) {
-    const ins = span(layers, a + 1, b);
+  function gapBetween(layers, a, b, opts) {
+    const ins = span(layers, a + 1, b, opts);
     let cu = 0;
     for (let i = a + 1; i < b; i++) if (isCopper(layers[i])) cu += layers[i].thickness;
     return {...ins, h:ins.h + cu};
   }
+  function copperRoughnessOf(sig) {
+    if (!sig) return null;
+    if (sig.roughness && typeof sig.roughness === "object") return {...sig.roughness};
+    if (sig.foil && globalThis.WaffleStackupMaterials?.roughnessFromFoil) {
+      return globalThis.WaffleStackupMaterials.roughnessFromFoil(sig.foil);
+    }
+    return null;
+  }
+  function outerFinishFactor(layers, side, fGHz) {
+    const cuIdx = layers.map((l, i) => isCopper(l) ? i : -1).filter(i => i >= 0);
+    if (!cuIdx.length) return 1;
+    const outer = side === "Top" ? layers.slice(0, cuIdx[0]) : layers.slice(cuIdx.at(-1) + 1);
+    const fin = outer.find(l => l && l.type === "Surface Finish");
+    if (!fin) return 1;
+    let factor = fin.rfLossFactor > 0 ? +fin.rfLossFactor : 0;
+    if (!factor && globalThis.WaffleStackupMaterials?.find) {
+      const cat = globalThis.WaffleStackupMaterials.find(fin.materialId || fin.material, "finish");
+      if (cat?.rfLossFactor > 0) factor = cat.rfLossFactor;
+    }
+    if (!(factor > 1)) return 1;
+    // Nickel-barrier RF loss (ENIG/ENEPIG/HardGold) ramps in above ~1 GHz where skin depth enters Ni.
+    const f = fGHz > 0 ? fGHz : 1;
+    return 1 + (factor - 1) * Math.min(1, f / 5);
+  }
   // Geometry for the copper layer `key` in a layer list. refs = [above, below]
   // copper keys (null for none); by default the neighbouring copper layers.
-  function geometry(layers, key, refs) {
+  // opts = {fGHz?, dispersion?, fRef?} optionally evaluates per-layer Dk(f)/Df(f).
+  function geometry(layers, key, refs, opts) {
     const cuIdx = layers.map((l, i) => isCopper(l) ? i : -1).filter(i => i >= 0);
     const n = cuIdx.findIndex(i => layers[i].key === key);
     if (n < 0) return null;
@@ -442,16 +555,25 @@ globalThis.WaffleImpedance = (() => {
     if (up >= at) up = -1;
     if (down >= 0 && down <= at) down = -1;
     const t = sig.thickness;
-    const base = {key, t, refTop:up >= 0 ? layers[up].key : null, refBottom:down >= 0 ? layers[down].key : null, names:[up >= 0 ? layers[up].name : null, down >= 0 ? layers[down].name : null]};
+    const rough = copperRoughnessOf(sig);
+    const finishFactor = (n === 0 || n === cuIdx.length - 1) ? outerFinishFactor(layers, n === 0 ? "Top" : "Bottom", opts?.fGHz) : 1;
+    const base = {key, t, refTop:up >= 0 ? layers[up].key : null, refBottom:down >= 0 ? layers[down].key : null,
+      names:[up >= 0 ? layers[up].name : null, down >= 0 ? layers[down].name : null],
+      ...(rough ? {roughness:rough} : null),
+      ...(finishFactor > 1 ? {finishLossFactor:finishFactor} : null),
+      ...(opts?.fGHz > 0 ? {freq:+opts.fGHz} : null)};
     if (up >= 0 && down >= 0) {
-      const a = gapBetween(layers, up, at), b = gapBetween(layers, at, down);
+      const a = gapBetween(layers, up, at, opts), b = gapBetween(layers, at, down, opts);
       const er = (a.h * a.er + b.h * b.er) / (a.h + b.h), df = (a.h * a.df + b.h * b.df) / (a.h + b.h);
-      return {...base, structure:"stripline", h1:a.h, h2:b.h, er, tanD:df, er1:a.er, er2:b.er, tanD1:a.df, tanD2:b.df};
+      return {...base, structure:"stripline", h1:a.h, h2:b.h, er, tanD:df, er1:a.er, er2:b.er, tanD1:a.df, tanD2:b.df,
+        fRef1:a.fRef, fRef2:b.fRef, ...(a.dispersed || b.dispersed ? {_dispersed:true} : null)};
     }
     if (up < 0 && down < 0) return {...base, structure:"none"};
-    const below = down >= 0, sub = below ? gapBetween(layers, at, down) : gapBetween(layers, up, at);
-    const cov = below ? span(layers, 0, at) : span(layers, at + 1, layers.length);
-    return {...base, structure:"microstrip", h:sub.h, er:sub.er, tanD:sub.df, cover:cov.h > 0 ? {t:cov.h, er:cov.er, tanD:cov.df} : null, facing:below ? "up" : "down"};
+    const below = down >= 0, sub = below ? gapBetween(layers, at, down, opts) : gapBetween(layers, up, at, opts);
+    const cov = below ? span(layers, 0, at, opts) : span(layers, at + 1, layers.length, opts);
+    return {...base, structure:"microstrip", h:sub.h, er:sub.er, tanD:sub.df, fRef:sub.fRef,
+      cover:cov.h > 0 ? {t:cov.h, er:cov.er, tanD:cov.df, fRef:cov.fRef} : null, facing:below ? "up" : "down",
+      ...(sub.dispersed || cov.dispersed ? {_dispersed:true} : null)};
   }
 
   // The one εeff and delay (ps/mm) fallback, for a layer whose stack-up cannot be solved (no stack,
@@ -464,6 +586,6 @@ globalThis.WaffleImpedance = (() => {
     return {ee, delay:PS_PER_MM * Math.sqrt(ee)};
   }
 
-  return Object.freeze({solve, synthesize, geometry, delayFallback, dispersion, kRatio, ETA0, PS_PER_MM,
+  return Object.freeze({solve, synthesize, geometry, delayFallback, dispersion, dielectricAt, roughnessFactor, kRatio, ETA0, PS_PER_MM,
     models:Object.freeze({microstrip, coupledMicro, kjModes, cpwg, stripCohn, stripWheeler, coupledStripAir, coupledBase, coupledRange})});
 })();

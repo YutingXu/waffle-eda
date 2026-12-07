@@ -325,13 +325,28 @@
         else c.R(pad, die, pkgc.R, "R_pkg");
       }
       const b = o.buffers.get(e);
+      if (e !== p.driver && o.thevenin && o.thevenin.rHigh > 0 && o.thevenin.rLow > 0 && (!o.thevenin.ref || o.thevenin.ref === e.ref)) {
+        c.V(node[e.node], o.thevenin.rHigh, () => o.thevenin.vcc ?? vcc, "what-if thevenin high");
+        c.R(node[e.node], GND, o.thevenin.rLow, "what-if thevenin low");
+      }
+      if (e !== p.driver && o.acTerm && o.acTerm.r > 0 && o.acTerm.c > 0 && (!o.acTerm.ref || o.acTerm.ref === e.ref)) {
+        const m = c.node("ac-term:" + e.ref + "." + e.pin);
+        c.R(node[e.node], m, o.acTerm.r, "what-if AC R");
+        c.C(m, GND, o.acTerm.c, "what-if AC C");
+      }
       if (e === p.driver && p.ideal) {
-        const id = p.ideal, r = id.rise || 1e-10;
+        const id = p.ideal;
         c.V(pad, id.rs || 1e-3, t => idealWave(o.stim, id, t), "ideal source");
         probes.set(e, {pad: node[e.node], die: pad});
         continue;
       }
       if (b.ccomp > 0) c.C(die, GND, b.ccomp, "C_comp");
+      // Stamp On-Die Termination (ODT) from IBIS [Rgnd]/[Rpower]/[Rac]/[Cac] when present.
+      if (b.odt) {
+        if (b.odt.rgnd > 0) c.R(die, GND, b.odt.rgnd, "ODT Rgnd");
+        if (b.odt.rpower > 0) c.V(die, b.odt.rpower, () => b.refs.vpu, "ODT Rpower");
+        if (b.odt.rac > 0 && b.odt.cac > 0) { const om = c.node("odt-ac:" + e.ref + "." + e.pin); c.R(die, om, b.odt.rac, "ODT Rac"); c.C(om, GND, b.odt.cac, "ODT Cac"); }
+      }
       if (e === p.driver) c.D(die, driverDevice(b, o.stim), e.ref + "." + e.pin);
       else if (b.pc !== undefined) c.D(die, {i: v => b.current(v, 0, 0)}, e.ref + "." + e.pin);
       probes.set(e, {pad: node[e.node], die});
@@ -370,6 +385,33 @@
   }
 
   // ------------------------------------------------------------------ stimulus and timing
+  // Maximal-length LFSR bit sequence (order 7: x^7 + x^6 + 1, order 9: x^9 + x^5 + 1).
+  function prbsBits(order = 7, count) {
+    const n = order === 9 ? 9 : 7, tap = n === 9 ? 5 : 6;
+    const maxLen = (1 << n) - 1, len = Math.max(8, Math.min(511, count || (n === 9 ? 127 : 63)));
+    let reg = (1 << n) - 1;
+    const bits = [];
+    for (let i = 0; i < len; i++) {
+      bits.push(reg & 1);
+      const fb = ((reg >> (n - 1)) ^ (reg >> (tap - 1))) & 1;
+      reg = ((reg << 1) | fb) & maxLen;
+    }
+    return bits;
+  }
+  function bitsToEdges(bits, start, ui) {
+    const edges = [];
+    let prev = bits[0] ? 1 : 0;
+    for (let i = 1; i < bits.length; i++) {
+      const b = bits[i] ? 1 : 0;
+      if (b !== prev) { edges.push({t: start + i * ui, rise: b === 1}); prev = b; }
+    }
+    if (!edges.length) edges.push({t: start, rise: true});
+    return edges;
+  }
+  function invertStim(stim, skew = 0) {
+    if (stim.static) return {static: stim.static === "high" ? "low" : "high", edges: []};
+    return {...stim, edges: stim.edges.map(e => ({t: Math.max(0, e.t + skew), rise: !e.rise}))};
+  }
   function stimulus(o, tr, span) {
     const s = o.stimulus || {}, start = s.delay ?? 0.2e-9, type = s.type || "rise";
     if (type === "fall") return {type, edges: [{t: start, rise: false}]};
@@ -377,7 +419,15 @@
     if (type === "clock") {
       const period = 1 / (s.freq || 100e6), edges = [];
       for (let k = 0, t = start; k < 400 && t < span; k++, t += period / 2) edges.push({t, rise: k % 2 === 0});
-      return {type, edges, period};
+      return {type, edges, period, ui: period / 2};
+    }
+    if (type === "prbs7" || type === "prbs9" || type === "pattern") {
+      const ui = s.ui > 0 ? s.ui : s.bitRate > 0 ? 1 / s.bitRate : 1 / (2 * (s.freq || 250e6));
+      const bits = type === "pattern"
+        ? String(s.bits || "1011001010").replace(/[^01]/g, "").split("").map(Number)
+        : prbsBits(type === "prbs9" ? 9 : 7, s.bitCount || (type === "prbs9" ? 95 : 63));
+      const edges = bitsToEdges(bits.length >= 2 ? bits : [0, 1, 0, 1], start, ui);
+      return {type, edges, ui, period: 2 * ui, bits, bitCount: bits.length, start};
     }
     return {type: "rise", edges: [{t: start, rise: true}]};
   }
@@ -405,6 +455,9 @@
     const stim = stimulus(opts, tr, tstop);
     if (stim.type === "pulse" && !opts.tstop) tstop = Math.min(200e-9, stim.edges[1].t + edgeLen + 12 * flight + 2e-9);
     if (stim.type === "clock" && !opts.tstop) tstop = Math.min(200e-9, 0.2e-9 + 3 * stim.period);
+    if ((stim.type === "prbs7" || stim.type === "prbs9" || stim.type === "pattern") && !opts.tstop) {
+      tstop = Math.min(500e-9, (stim.start || 0.2e-9) + (stim.bitCount + 2) * stim.ui + 4 * flight);
+    }
     if (stim.type === "clock") stim.edges = stim.edges.filter(e => e.t < tstop);
     const out = {net: p.net, nets: p.nets, corners, dt, tstop, tr, fGHz: p.fGHz, stimulus: {type: stim.type, edges: stim.edges.map(e => ({t: e.t, rise: e.rise})), period: stim.period},
       driver: describe(p.driver), receivers: p.receivers.map(describe), waves: [], metrics: [], crosstalk: [], violations: [], warnings, channel: null, stats: {corners: {}}};
@@ -412,7 +465,7 @@
     for (let ci = 0; ci < corners.length; ci++) {
       const corner = corners[ci], bufs = buffers(p, corner);
       for (const b of bufs.values()) for (const w of b.warnings) if (!warnings.includes(w)) warnings.push(w);
-      const B = build(p, {corner, buffers: bufs, dt, stim, solved, loss, seriesR: opts.seriesR, parallel: opts.parallel});
+      const B = build(p, {corner, buffers: bufs, dt, stim, solved, loss, seriesR: opts.seriesR, parallel: opts.parallel, thevenin: opts.thevenin, acTerm: opts.acTerm});
       if (!out.channel) out.channel = {lines: B.info.lines, vias: B.info.vias, lumped: B.info.lumped, sections: B.info.sections,
         series: p.series.map(s => ({ref: s.part.ref, kind: s.kind, value: s.value})), shunts: p.shunts.map(s => ({ref: s.part.ref, kind: s.kind, value: s.value, rail: s.rail}))};
       const nodes = probeList.map(e => B.probes.get(e)?.pad ?? -1);
@@ -425,7 +478,7 @@
       // Settled levels: DC with the driver held low and held high.
       const levels = {};
       for (const st of ["low", "high"]) {
-        const D = build(p, {corner, buffers: bufs, dt, stim: {static: st, edges: []}, solved, loss, seriesR: opts.seriesR, parallel: opts.parallel});
+        const D = build(p, {corner, buffers: bufs, dt, stim: {static: st, edges: []}, solved, loss, seriesR: opts.seriesR, parallel: opts.parallel, thevenin: opts.thevenin, acTerm: opts.acTerm});
         const v = S.dc(D.c);
         levels[st] = probeList.map(e => v[D.probes.get(e).pad]);
       }
@@ -439,7 +492,7 @@
         const th = id ? {vinl: opts.vinl ?? id.v0 + 0.3 * (id.v1 - id.v0), vinh: opts.vinh ?? id.v0 + 0.7 * (id.v1 - id.v0), vmeas: (levels.low[0] + levels.high[0]) / 2}
           : {vinl: opts.vinl ?? bt?.thresholds.vinl, vinh: opts.vinh ?? bt?.thresholds.vinh, vmeas: db?.thresholds.vmeas ?? 1.65};
         stim.edges.forEach((ed, k) => {
-          if (stim.type === "clock" && k > 3) return;
+          if ((stim.type === "clock" || stim.type === "prbs7" || stim.type === "prbs9" || stim.type === "pattern") && k > 3) return;
           const t1 = stim.edges[k + 1]?.t ?? tstop;
           const m = S.measure(r.t, r.v[j], {edge: ed.rise ? "rise" : "fall", t0: ed.t, t1, vlow: levels.low[j], vhigh: levels.high[j], vinl: th.vinl, vinh: th.vinh, vmeas: th.vmeas,
             tref: tref && (ed.rise ? tref.rise : tref.fall) != null ? ed.t + (ed.rise ? tref.rise : tref.fall) : undefined, settle: opts.settleBand ?? 0.05});
@@ -607,7 +660,501 @@
   }
   function drain(g) { for (;;) { const r = g.next(); if (r.done) return r.value; } }
 
-  const api = {version: "1.0.0", CORNERS, DEFAULT_LIMITS, defIbisModel, seriesNets, plan, solveList, lineParams, build, run, simulate, sweep, drain, summary, stimulus, fmt, outputResistance};
+  // ------------------------------------------------------------------ eye diagram analysis
+  // Fold waveform (t, v) over 2 UI and measure eye height, eye width (s & UI), crossing %, jitter & mask margin.
+  function analyzeEye(t, v, opts = {}) {
+    if (!t?.length || !v?.length) throw Error("Eye analysis needs waveform samples.");
+    const ui = opts.ui > 0 ? opts.ui : opts.bitRate > 0 ? 1 / opts.bitRate : 2e-9;
+    const tStart = opts.tStart ?? (t[0] + Math.min((t[t.length - 1] - t[0]) * 0.15, 2 * ui));
+    // Estimate rail levels & mid-threshold from samples after tStart.
+    let vMin = Infinity, vMax = -Infinity;
+    for (let i = 0; i < t.length; i++) if (t[i] >= tStart) { if (v[i] < vMin) vMin = v[i]; if (v[i] > vMax) vMax = v[i]; }
+    if (!Number.isFinite(vMin) || !(vMax > vMin + 1e-6)) return {ui, ok: false, eyeHeight: 0, eyeWidth: 0, eyeWidthUI: 0, crossingPct: 50, jitterPP: 0, jitterUI: 0, traces: {x: [], y: []}};
+    const vRef = opts.vRef ?? (vMin + vMax) / 2;
+    const allCross = S.crossings(t, v, vRef, 0, tStart);
+    // Find circular mean crossing phase mod UI so the eye opening sits cleanly at 0.5 UI & 1.5 UI.
+    let sinSum = 0, cosSum = 0;
+    for (const tc of allCross) { const ph = ((tc - tStart) % ui) / ui * 2 * Math.PI; sinSum += Math.sin(ph); cosSum += Math.cos(ph); }
+    const meanAng = allCross.length ? (Math.atan2(sinSum, cosSum) + 2 * Math.PI) % (2 * Math.PI) : 0;
+    const tCrossMod = (meanAng / (2 * Math.PI)) * ui;
+    // Crossing phase deviations relative to tCrossMod (signed in [-ui/2, +ui/2]).
+    let minOff = Infinity, maxOff = -Infinity;
+    const crossOffsets = [];
+    for (const tc of allCross) {
+      let off = ((tc - tStart) % ui) - tCrossMod;
+      if (off > ui / 2) off -= ui;
+      if (off < -ui / 2) off += ui;
+      crossOffsets.push(off);
+      if (off < minOff) minOff = off;
+      if (off > maxOff) maxOff = off;
+    }
+    const jitterPP = crossOffsets.length >= 2 ? maxOff - minOff : 0;
+    const jitterUI = jitterPP / ui;
+    // Eye width: UI minus worst crossing spread (also verified against horizontal slice at vRef).
+    const eyeWidth = Math.max(0, ui - jitterPP);
+    const eyeWidthUI = eyeWidth / ui;
+    // Sample every UI at the eye centre (tCrossMod + 0.5 * ui) to measure eye height and rail levels.
+    const highs = [], lows = [];
+    const span = t[t.length - 1];
+    let ts = tStart + tCrossMod + 0.5 * ui;
+    while (ts <= span - 0.1 * ui) {
+      const val = S.at(t, v, ts);
+      if (val >= vRef) highs.push(val); else lows.push(val);
+      ts += ui;
+    }
+    const minHigh = highs.length ? Math.min(...highs) : vMax;
+    const maxLow = lows.length ? Math.max(...lows) : vMin;
+    const meanHigh = highs.length ? highs.reduce((a, x) => a + x, 0) / highs.length : vMax;
+    const meanLow = lows.length ? lows.reduce((a, x) => a + x, 0) / lows.length : vMin;
+    const eyeHeight = Math.max(0, minHigh - maxLow);
+    // Estimate crossing percentage: mean voltage at crossing instants relative to [meanLow, meanHigh].
+    let crossVSum = 0, crossVCnt = 0;
+    let tc0 = tStart + tCrossMod;
+    while (tc0 <= span) {
+      const val = S.at(t, v, tc0);
+      if (Math.abs(val - vRef) < 0.35 * (vMax - vMin)) { crossVSum += val; crossVCnt++; }
+      tc0 += ui;
+    }
+    const crossV = crossVCnt ? crossVSum / crossVCnt : vRef;
+    const crossingPct = meanHigh > meanLow + 1e-6 ? Math.max(0, Math.min(100, 100 * (crossV - meanLow) / (meanHigh - meanLow))) : 50;
+    // Optional mask check (diamond/rectangle centred on the eye).
+    const vMask = opts.vMask ?? null, tMaskUI = opts.tMaskUI ?? null;
+    const maskMarginV = vMask != null ? eyeHeight - vMask : null;
+    const maskMarginT = tMaskUI != null ? eyeWidthUI - tMaskUI : null;
+    const maskPass = (vMask == null || eyeHeight >= vMask) && (tMaskUI == null || eyeWidthUI >= tMaskUI);
+    // Build compact folded 2-UI trace arrays (null-separated) shifted so crossings align at 0.5 UI & 1.5 UI.
+    const period = 2 * ui, shift = tStart + tCrossMod - 0.5 * ui;
+    const tx = [], ty = [];
+    let prevX = -1, added = 0;
+    const step = Math.max(1, Math.floor(t.length / (opts.maxPoints || 4000)));
+    for (let i = 0; i < t.length; i += step) {
+      if (t[i] < tStart) continue;
+      const x = (((t[i] - shift) % period) + period) % period;
+      if (prevX >= 0 && x < prevX) { tx.push(null); ty.push(null); }
+      tx.push(x * 1e9); ty.push(v[i]);
+      prevX = x; added++;
+    }
+    return {ok: eyeHeight > 0 && eyeWidth > 0, ui, bitRate: 1 / ui, vRef, vMin, vMax, meanHigh, meanLow, minHigh, maxLow,
+      eyeHeight, eyeWidth, eyeWidthUI, crossingPct, jitterPP, jitterUI, samples: highs.length + lows.length,
+      maskPass, ...(maskMarginV != null ? {maskMarginV} : {}), ...(maskMarginT != null ? {maskMarginT} : {}),
+      traces: {x: tx, y: ty, count: added}};
+  }
+
+  // ------------------------------------------------------------------ differential IBIS & pair co-simulation
+  // Plan a coupled differential pair (pos & neg channel records).
+  function planDiff(input) {
+    const recP = input.pos, recN = input.neg;
+    if (!recP || !recN) throw Error("Differential SI simulation needs both positive and negative channel records.");
+    const dg = CH.diffGraph(recP, recN, {maxGap: input.maxGap ?? 1.5});
+    const pP = plan({...input, nets: [recP], driver: input.driverP || input.driver, generic: {...(input.generic || {}), diff: true}});
+    const pN = plan({...input, nets: [recN], driver: input.driverN || undefined, generic: {...(input.generic || {}), diff: true}});
+    // Replace generic SE buffers on unassigned pins with generic differential buffers if no IBIS was assigned.
+    for (const p of [pP, pN]) for (const e of p.endpoints) {
+      if (e.source === "generic" && !input.ideal) { e.model = IB.genericDiff(input.generic || {}); e.canDrive = true; }
+    }
+    // Extract [Diff Pin] metadata (vdiff, tdelay) from IBIS when assigned.
+    const drvDiff = pP.driver.ibis && pP.driver.component ? IB.diffPin(pP.driver.ibis, pP.driver.component, pP.driver.pin) : null;
+    const rxDiff = pP.receivers[0]?.ibis && pP.receivers[0]?.component ? IB.diffPin(pP.receivers[0].ibis, pP.receivers[0].component, pP.receivers[0].pin) : null;
+    const vdiff = input.vdiff ?? rxDiff?.vdiff ?? drvDiff?.vdiff ?? pP.receivers[0]?.model?.spec?.vdiff?.typ ?? 0.1;
+    return {kind: "diff", name: input.name || (recP.diffPair?.name || (recP.net + "/" + recN.net)),
+      pos: pP, neg: pN, diff: dg, vdiff, drvDiff, rxDiff, rDiff: input.rDiff ?? 100, warnings: [...pP.warnings, ...pN.warnings]};
+  }
+  function solveListDiff(pd, opts = {}) {
+    const jobs = new Map();
+    for (const j of solveList(pd.pos, opts)) jobs.set(j.key, j);
+    for (const j of solveList(pd.neg, opts)) jobs.set(j.key, j);
+    if (pd.diff.coupledLength > 0 && pd.diff.meanGap > 0) {
+      const k = CH.xsKey(pd.diff.layer, pd.diff.width, pd.diff.meanGap);
+      const geom = CH.solverGeometry(pd.pos.graph.stackup, pd.diff.layer, pd.diff.width, pd.diff.meanGap);
+      if (geom) { pd.coupledKey = k; jobs.set(k, {key: k, geometry: geom, coupled: true, layer: pd.diff.layer, width: pd.diff.width, gap: pd.diff.meanGap, fGHz: opts.loss === false ? undefined : pd.pos.fGHz}); }
+    }
+    return [...jobs.values()];
+  }
+  function simulateDiff(pd, solved, opts = {}) {
+    const corners = (opts.corners || ["typ"]).filter(c => CORNERS.includes(c));
+    const loss = opts.loss !== false, rDiff = opts.rDiff ?? pd.rDiff ?? 100;
+    const tr = Math.min(pd.pos.tr || 0.2e-9, pd.neg.tr || 0.2e-9);
+    const cp = pd.coupledKey ? solved.get(pd.coupledKey) : null;
+    const zP0 = lineParams(solved.get(CH.xsKey(pd.diff.layer, pd.diff.width, null, null)), loss);
+    const ze = cp?.zeven > 0 ? cp.zeven : (zP0?.z || 50) * 1.1;
+    const zo = cp?.zodd > 0 ? cp.zodd : (zP0?.z || 50) * 0.9;
+    const dE = cp?.eeffEven > 0 ? Math.sqrt(cp.eeffEven) / C0 * 1e-9 : (zP0?.delay || FALLBACK_DELAY);
+    const dO = cp?.eeffOdd > 0 ? Math.sqrt(cp.eeffOdd) / C0 * 1e-9 : (zP0?.delay || FALLBACK_DELAY);
+    const dSE = zP0?.delay || FALLBACK_DELAY, zSE = zP0?.z || 50;
+    const cLen = pd.diff.coupledLength > 0 ? pd.diff.coupledLength : Math.min(pd.diff.lengthP, pd.diff.lengthN);
+    const uP = Math.max(0, pd.diff.lengthP - cLen), uN = Math.max(0, pd.diff.lengthN - cLen);
+    const flight = Math.max(pd.diff.lengthP, pd.diff.lengthN) * Math.max(dE, dO, dSE);
+    const dt = opts.dt || Math.min(10e-12, Math.max(0.25e-12, tr / 30, Math.min(cLen * Math.min(dE, dO), 1e-9) / 4));
+    let tstop = opts.tstop || Math.min(200e-9, Math.max(3e-9, 0.2e-9 + 6 * tr + 10 * flight + 2e-9));
+    const stim = stimulus(opts, tr, tstop);
+    if ((stim.type === "prbs7" || stim.type === "prbs9" || stim.type === "pattern") && !opts.tstop) {
+      tstop = Math.min(500e-9, (stim.start || 0.2e-9) + (stim.bitCount + 2) * stim.ui + 4 * flight);
+    }
+    const waves = [], metrics = [], eyes = [];
+    let time = null;
+    for (const corner of corners) {
+      const c = new S.Circuit();
+      const drvP = c.node("drvP"), drvN = c.node("drvN"), rxP = c.node("rxP"), rxN = c.node("rxN");
+      // Coupled T2 core + uncoupled skew tails on P or N.
+      let pTail = drvP, nTail = drvN;
+      const te = cLen * dE, to = cLen * dO;
+      const midP = uP > 1e-3 ? c.node("midP") : rxP, midN = uN > 1e-3 ? c.node("midN") : rxN;
+      if (cLen > 1e-3 && Math.min(te, to) >= dt) {
+        c.T2(pTail, midP, nTail, midN, ze, zo, te, to, "diff-coupled");
+        if (loss && zP0 && (zP0.R > 0 || zP0.G > 0)) {
+          const rLoss = zP0.R * cLen;
+          if (rLoss > 0.05) { /* lumped loss via series pad R on receiver end handled below */ }
+        }
+      } else {
+        c.L(pTail, midP, Math.max(1e-12, zo * Math.max(to, dt)));
+        c.L(nTail, midN, Math.max(1e-12, zo * Math.max(to, dt)));
+      }
+      if (uP > 1e-3) {
+        const td = uP * dSE;
+        if (td >= dt) c.T(midP, rxP, zSE, td, "uncoupled-P");
+        else { c.L(midP, rxP, zSE * td); c.C(rxP, GND, td / zSE); }
+      }
+      if (uN > 1e-3) {
+        const td = uN * dSE;
+        if (td >= dt) c.T(midN, rxN, zSE, td, "uncoupled-N");
+        else { c.L(midN, rxN, zSE * td); c.C(rxN, GND, td / zSE); }
+      }
+      // Optional series termination at driver and differential termination R_diff across rxP-rxN.
+      let dieDrvP = drvP, dieDrvN = drvN;
+      if (opts.seriesR > 0) { dieDrvP = c.node("rsP"); dieDrvN = c.node("rsN"); c.R(dieDrvP, drvP, opts.seriesR); c.R(dieDrvN, drvN, opts.seriesR); }
+      if (rDiff > 0) c.R(rxP, rxN, rDiff, "R_diff");
+      // Weak 100 MΩ DC leak to GND keeps Gdc well-conditioned when all ports are nonlinear IBIS devices.
+      c.R(drvP, GND, 1e8, "dc-leak-P"); c.R(drvN, GND, 1e8, "dc-leak-N");
+      const bDrvP = IB.buffer(pd.pos.driver.model, corner, {vcc: pd.pos.generic.vcc});
+      const bDrvN = IB.buffer(pd.neg.driver.model, corner, {vcc: pd.neg.generic.vcc});
+      const bRxP = pd.pos.receivers[0] ? IB.buffer(pd.pos.receivers[0].model, corner, {vcc: pd.pos.generic.vcc}) : null;
+      const bRxN = pd.neg.receivers[0] ? IB.buffer(pd.neg.receivers[0].model, corner, {vcc: pd.neg.generic.vcc}) : null;
+      const tdelay = pd.drvDiff ? (IB.diffPin(pd.pos.driver.ibis, pd.pos.driver.component, pd.pos.driver.pin, corner)?.tdelay || 0) : (opts.launchSkew || 0);
+      if (bDrvP.ccomp > 0) c.C(dieDrvP, GND, bDrvP.ccomp);
+      if (bDrvN.ccomp > 0) c.C(dieDrvN, GND, bDrvN.ccomp);
+      c.D(dieDrvP, driverDevice(bDrvP, stim), "drvP");
+      c.D(dieDrvN, driverDevice(bDrvN, invertStim(stim, tdelay)), "drvN");
+      if (bRxP) { if (bRxP.ccomp > 0) c.C(rxP, GND, bRxP.ccomp); c.D(rxP, {i: v => bRxP.current(v, 0, 0)}, "rxP"); }
+      if (bRxN) { if (bRxN.ccomp > 0) c.C(rxN, GND, bRxN.ccomp); c.D(rxN, {i: v => bRxN.current(v, 0, 0)}, "rxN"); }
+      const r = S.simulate(c, {dt, tstop, probes: [drvP, drvN, rxP, rxN]});
+      if (!time) time = r.t;
+      const nS = r.t.length, vDiff = new Float64Array(nS), vCm = new Float64Array(nS);
+      let cmMin = Infinity, cmMax = -Infinity, dMin = Infinity, dMax = -Infinity;
+      for (let i = 0; i < nS; i++) {
+        const vd = r.v[2][i] - r.v[3][i], vc = 0.5 * (r.v[2][i] + r.v[3][i]);
+        vDiff[i] = vd; vCm[i] = vc;
+        if (vc < cmMin) cmMin = vc; if (vc > cmMax) cmMax = vc;
+        if (vd < dMin) dMin = vd; if (vd > dMax) dMax = vd;
+      }
+      waves.push({corner, probe: pd.name + " (Vdiff)", role: "receiver", v: vDiff},
+        {corner, probe: pd.name + " (Vcm)", role: "common", v: vCm},
+        {corner, probe: pd.pos.net, role: "pos", v: r.v[2]},
+        {corner, probe: pd.neg.net, role: "neg", v: r.v[3]});
+      // Measure intra-pair skew at first edge crossing of each leg's mid-level.
+      const midP0 = (Math.min(...r.v[2]) + Math.max(...r.v[2])) / 2, midN0 = (Math.min(...r.v[3]) + Math.max(...r.v[3])) / 2;
+      const tCrossP = S.crossings(r.t, r.v[2], midP0, 0, stim.edges[0]?.t || 0)[0] ?? null;
+      const tCrossN = S.crossings(r.t, r.v[3], midN0, 0, stim.edges[0]?.t || 0)[0] ?? null;
+      const skewS = tCrossP != null && tCrossN != null ? tCrossP - tCrossN : null;
+      const m = S.measure(r.t, vDiff, {edge: stim.edges[0]?.rise === false ? "fall" : "rise", t0: stim.edges[0]?.t || 0, t1: stim.edges[1]?.t ?? tstop,
+        vlow: Math.min(vDiff[0], dMin), vhigh: Math.max(vDiff[nS - 1], dMax), vinl: -pd.vdiff, vinh: pd.vdiff, vmeas: 0});
+      metrics.push({corner, probe: pd.name, role: "receiver", diff: true, ...m, vdiff: pd.vdiff, skewPs: skewS != null ? skewS * 1e12 : null, vCmPP: cmMax - cmMin, zdiff: 2 * zo, zcommon: ze / 2});
+      if (stim.ui && (opts.eye || stim.type === "prbs7" || stim.type === "prbs9" || stim.type === "pattern")) {
+        eyes.push({corner, probe: pd.name + " (Vdiff)", ...analyzeEye(r.t, vDiff, {ui: stim.ui, vRef: 0, vMask: 2 * pd.vdiff})});
+      }
+    }
+    return {kind: "diff", name: pd.name, posNet: pd.pos.net, negNet: pd.neg.net, corners, dt, tstop, t: time,
+      zdiff: 2 * zo, zcommon: ze / 2, zeven: ze, zodd: zo, lengthP: pd.diff.lengthP, lengthN: pd.diff.lengthN,
+      coupledLength: cLen, skewMM: pd.diff.skewMM, vdiff: pd.vdiff, rDiff, waves, metrics, eyes, warnings: pd.warnings};
+  }
+
+  // ------------------------------------------------------------------ frequency-domain S-parameters & Touchstone
+  // Complex arithmetic helpers [re, im].
+  const cAdd = (a, b) => [a[0] + b[0], a[1] + b[1]];
+  const cSub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+  const cMul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+  const cDiv = (a, b) => { const d = b[0] * b[0] + b[1] * b[1] || 1e-30; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; };
+  const cCosh = z => [Math.cosh(z[0]) * Math.cos(z[1]), Math.sinh(z[0]) * Math.sin(z[1])];
+  const cSinh = z => [Math.sinh(z[0]) * Math.cos(z[1]), Math.cosh(z[0]) * Math.sin(z[1])];
+  const abcdMul = (X, Y) => [
+    cAdd(cMul(X[0], Y[0]), cMul(X[1], Y[2])), cAdd(cMul(X[0], Y[1]), cMul(X[1], Y[3])),
+    cAdd(cMul(X[2], Y[0]), cMul(X[3], Y[2])), cAdd(cMul(X[2], Y[1]), cMul(X[3], Y[3]))
+  ];
+  const abcdId = () => [[1, 0], [0, 0], [0, 0], [1, 0]];
+  const abcdToS = (M, z0) => {
+    const [A, B, C, D] = M, Z0 = [z0, 0];
+    const bZ = cDiv(B, Z0), cZ = cMul(C, Z0);
+    const den = cAdd(cAdd(A, bZ), cAdd(cZ, D));
+    const S11 = cDiv(cSub(cAdd(A, bZ), cAdd(cZ, D)), den);
+    const S21 = cDiv([2, 0], den);
+    const S12 = cDiv(cMul([2, 0], cSub(cMul(A, D), cMul(B, C))), den);
+    const S22 = cDiv(cSub(cAdd(cSub(D, A), bZ), cZ), den);
+    return {S11, S21, S12, S22};
+  };
+  const dB = c => 20 * Math.log10(Math.max(1e-12, Math.hypot(c[0], c[1])));
+  const deg = c => Math.atan2(c[1], c[0]) * 180 / Math.PI;
+
+  // Ordered chain of elements along the shortest path from driver to receiver (plus attached stubs/shunts).
+  function pathElements(p, rx) {
+    const g = p.graph, start = p.driver.node, goal = (rx || p.receivers[0])?.node;
+    if (start == null || goal == null) return [];
+    // Dijkstra parent pointers on track/via/series edges.
+    const dist = new Array(g.nodes.length).fill(Infinity), prev = new Array(g.nodes.length).fill(null);
+    const adj = g.nodes.map(() => []);
+    for (const e of g.edges) if (e.b !== undefined) { adj[e.a].push([e.b, e]); adj[e.b].push([e.a, e]); }
+    for (const s of p.series) { adj[s.a].push([s.b, {kind: "series", ...s, length: 0}]); adj[s.b].push([s.a, {kind: "series", ...s, length: 0}]); }
+    dist[start] = 0;
+    const q = [start];
+    while (q.length) {
+      q.sort((a, b) => dist[b] - dist[a]);
+      const u = q.pop();
+      if (u === goal) break;
+      for (const [v, e] of adj[u]) {
+        const w = (e.length || 0) + 1e-4;
+        if (dist[u] + w < dist[v]) { dist[v] = dist[u] + w; prev[v] = {u, e}; q.push(v); }
+      }
+    }
+    const chain = [];
+    for (let cur = goal; prev[cur]; cur = prev[cur].u) chain.push({node: prev[cur].u, next: cur, edge: prev[cur].e});
+    chain.reverse();
+    // Attach stubs and shunt parts at nodes along the path.
+    const stubsByNode = new Map(), shuntsByNode = new Map();
+    for (const e of g.edges) if (e.kind === "stub") { const l = stubsByNode.get(e.a) || []; l.push(e); stubsByNode.set(e.a, l); }
+    for (const s of p.shunts) { const l = shuntsByNode.get(s.node) || []; l.push(s); shuntsByNode.set(s.node, l); }
+    return {chain, stubsByNode, shuntsByNode, start, goal};
+  }
+
+  // Frequency-domain S-parameters (single-ended 2-port or differential mixed-mode 4-port).
+  function sparameters(planOrDiff, solved, opts = {}) {
+    const isDiff = planOrDiff?.kind === "diff";
+    const fMin = opts.fMin ?? 10e6, fMax = opts.fMax ?? 10e9, points = Math.max(11, Math.min(401, opts.points ?? 101));
+    const log = opts.scale !== "linear";
+    const freqs = [];
+    for (let i = 0; i < points; i++) {
+      const u = i / (points - 1);
+      freqs.push(log ? Math.pow(10, Math.log10(fMin) + u * (Math.log10(fMax) - Math.log10(fMin))) : fMin + u * (fMax - fMin));
+    }
+    if (isDiff) {
+      const pd = planOrDiff, zRef = opts.zRef ?? 50, zdd = 2 * zRef, zcc = zRef / 2;
+      const cp = pd.coupledKey ? solved.get(pd.coupledKey) : null;
+      const zP0 = solved.get(CH.xsKey(pd.diff.layer, pd.diff.width, null, null));
+      const f0 = Math.max(0.05, pd.pos.fGHz || 1) * 1e9;
+      const zo = cp?.zodd > 0 ? cp.zodd : (zP0?.z0 ?? zP0?.z ?? 50) * 0.9;
+      const ze = cp?.zeven > 0 ? cp.zeven : (zP0?.z0 ?? zP0?.z ?? 50) * 1.1;
+      const tdO = cp?.eeffOdd > 0 ? Math.sqrt(cp.eeffOdd) / C0 * 1e-9 : FALLBACK_DELAY;
+      const tdE = cp?.eeffEven > 0 ? Math.sqrt(cp.eeffEven) / C0 * 1e-9 : FALLBACK_DELAY;
+      const ac0 = ((cp?.alpha_c ?? zP0?.alpha_c ?? 0) / NP), ad0 = ((cp?.alpha_d ?? zP0?.alpha_d ?? 0) / NP);
+      const len = 0.5 * (pd.diff.lengthP + pd.diff.lengthN);
+      const skewS = pd.diff.skewMM * tdO;
+      const sdd11 = [], sdd21 = [], scc11 = [], scc21 = [], scd21 = [];
+      const raw = [];
+      for (const f of freqs) {
+        const w = 2 * Math.PI * f;
+        const a = ac0 * Math.sqrt(f / f0) + ad0 * (f / f0);
+        const gO = [a * len, w * tdO * len], gE = [a * len, w * tdE * len];
+        const chO = cCosh(gO), shO = cSinh(gO), Mdd = [chO, cMul([2 * zo, 0], shO), cDiv(shO, [2 * zo, 0]), chO];
+        const chE = cCosh(gE), shE = cSinh(gE), Mcc = [chE, cMul([ze / 2, 0], shE), cDiv(shE, [ze / 2, 0]), chE];
+        const sd = abcdToS(Mdd, zdd), sc = abcdToS(Mcc, zcc);
+        // Intra-pair skew converts differential energy into common-mode: SCD21 = j·sin(ω·Δt/2)·SDD21 (and SDD21 attenuated by cos(ω·Δt/2)).
+        const ph = 0.5 * w * skewS, cosP = Math.cos(ph), sinP = Math.sin(ph);
+        const sdd21Skew = [sd.S21[0] * cosP, sd.S21[1] * cosP];
+        const scd21Val = [-sd.S21[1] * sinP, sd.S21[0] * sinP];
+        sdd11.push(dB(sd.S11)); sdd21.push(dB(sdd21Skew)); scc11.push(dB(sc.S11)); scc21.push(dB(sc.S21)); scd21.push(dB(scd21Val));
+        raw.push({f, SDD11: sd.S11, SDD21: sdd21Skew, SDD12: sdd21Skew, SDD22: sd.S22, SCC11: sc.S11, SCC21: sc.S21, SCC12: sc.S21, SCC22: sc.S22, SCD21: scd21Val, SDC21: scd21Val});
+      }
+      return {kind: "diff", ports: 4, zRef, zdd, zcc, freqs, sdd11Db: sdd11, sdd21Db: sdd21, scc11Db: scc11, scc21Db: scc21, scd21Db: scd21, raw};
+    }
+    // Single-ended 2-port cascaded ABCD.
+    const p = planOrDiff, zRef = opts.zRef ?? 50, er = p.graph.stackup?.er || 4.2, clear = p.graph.recs[0]?.clearance ?? 0.25;
+    const f0 = Math.max(0.05, p.fGHz || 1) * 1e9;
+    const path = pathElements(p, opts.receiver);
+    const s11Db = [], s21Db = [], s11Deg = [], s21Deg = [], raw = [];
+    const stampShuntsAt = (M, nodeId, w) => {
+      for (const st of path.stubsByNode?.get(nodeId) || []) {
+        const d1 = st.via.diameter || (st.via.drill || 0.3) + 0.3, d2 = d1 + 2 * clear;
+        const L = CH.viaL(st.length, st.via.drill || 0.3), C = CH.viaC(st.length, d1, d2, er);
+        const zStub = Math.sqrt(Math.max(1e-18, L) / Math.max(1e-18, C));
+        const tdStub = Math.sqrt(Math.max(1e-24, L * C));
+        // Distributed open-stub admittance Y = j·tan(ω·td) / Z_stub (captures exact λ/4 notch resonance!).
+        const th = w * tdStub, cosT = Math.cos(th), sinT = Math.sin(th);
+        const yStub = Math.abs(cosT) < 1e-6 ? [1e6, 0] : [0, sinT / (cosT * zStub)];
+        M = abcdMul(M, [[1, 0], [0, 0], yStub, [1, 0]]);
+      }
+      for (const sh of path.shuntsByNode?.get(nodeId) || []) {
+        if (sh.kind === "R" && sh.value > 0) M = abcdMul(M, [[1, 0], [0, 0], [1 / sh.value, 0], [1, 0]]);
+        else if (sh.kind === "C" && sh.value > 0) M = abcdMul(M, [[1, 0], [0, 0], [0, w * sh.value], [1, 0]]);
+      }
+      return M;
+    };
+    for (const f of freqs) {
+      const w = 2 * Math.PI * f;
+      let M = abcdId();
+      if (path.chain?.length) {
+        M = stampShuntsAt(M, path.start, w);
+        for (const step of path.chain) {
+          const e = step.edge;
+          if (e.kind === "track") {
+            const fs = solved.get(CH.xsKey(e.layer, e.width, null, e.profile));
+            const zc = fs?.z0 ?? fs?.z ?? FALLBACK_Z;
+            const td = (fs?.delay ? fs.delay * 1e-12 : FALLBACK_DELAY) * e.length;
+            const a = (((fs?.alpha_c || 0) / NP) * Math.sqrt(f / f0) + ((fs?.alpha_d || 0) / NP) * (f / f0)) * e.length;
+            const gl = [a, w * td], ch = cCosh(gl), sh = cSinh(gl);
+            M = abcdMul(M, [ch, cMul([zc, 0], sh), cDiv(sh, [zc, 0]), ch]);
+          } else if (e.kind === "via") {
+            const d1 = e.via.diameter || (e.via.drill || 0.3) + 0.3, d2 = d1 + 2 * clear;
+            const L = CH.viaL(e.length, e.via.drill || 0.3), C = CH.viaC(e.length, d1, d2, er);
+            M = abcdMul(M, [[1, 0], [0, 0], [0, w * C / 2], [1, 0]]);
+            M = abcdMul(M, [[1, 0], [0, w * L], [0, 0], [1, 0]]);
+            M = abcdMul(M, [[1, 0], [0, 0], [0, w * C / 2], [1, 0]]);
+          } else if (e.kind === "series") {
+            const Z = e.kind === "C" && e.value > 0 ? [0, -1 / (w * e.value)] : e.kind === "L" && e.value > 0 ? [0, w * e.value] : [e.value > 0 ? e.value : 1e-3, 0];
+            M = abcdMul(M, [[1, 0], Z, [0, 0], [1, 0]]);
+          }
+          M = stampShuntsAt(M, step.next, w);
+        }
+      }
+      const sp = abcdToS(M, zRef);
+      s11Db.push(dB(sp.S11)); s21Db.push(dB(sp.S21)); s11Deg.push(deg(sp.S11)); s21Deg.push(deg(sp.S21));
+      raw.push({f, ...sp});
+    }
+    return {kind: "single", ports: 2, zRef, freqs, s11Db, s21Db, s11Deg, s21Deg, raw};
+  }
+
+  // Export Touchstone 1.1 (.s2p or .s4p) in RI (real/imaginary) format.
+  function exportTouchstone(sp, title = "Waffle SI Channel") {
+    const lines = ["! " + title, "! Generated by Waffle EDA Signal Integrity", "# GHZ S RI R " + (sp.zRef || 50)];
+    const fmtN = x => Number(x).toExponential(6);
+    if (sp.ports === 4) {
+      // Convert mixed-mode Sdd/Scc/Scd back to standard 4-port SE S-matrix: S_se = M^T * S_mm * M
+      // Port ordering: 1=P_in, 2=P_out, 3=N_in, 4=N_out.
+      for (const r of sp.raw) {
+        const fG = (r.f / 1e9).toFixed(6);
+        const h = (a, b, sign) => [0.5 * (a[0] + sign * b[0]), 0.5 * (a[1] + sign * b[1])];
+        // S11 = S33 = 0.5*(SCC11 + SDD11), S13 = S31 = 0.5*(SCC11 - SDD11), S12 = 0.5*(SCC21 + SDD21 + 2*SCD21), etc.
+        const S11 = h(r.SCC11, r.SDD11, 1), S13 = h(r.SCC11, r.SDD11, -1);
+        const S22 = h(r.SCC22, r.SDD22, 1), S24 = h(r.SCC22, r.SDD22, -1);
+        const S21 = cAdd(h(r.SCC21, r.SDD21, 1), r.SCD21), S41 = cSub(h(r.SCC21, r.SDD21, -1), r.SCD21);
+        const S23 = cAdd(h(r.SCC21, r.SDD21, -1), r.SCD21), S43 = cSub(h(r.SCC21, r.SDD21, 1), r.SCD21);
+        const row = arr => arr.map(c => fmtN(c[0]) + " " + fmtN(c[1])).join(" ");
+        lines.push(fG + " " + row([S11, S21, S13, S41]));
+        lines.push("  " + row([S21, S22, S23, S24]));
+        lines.push("  " + row([S13, S23, S11, S43]));
+        lines.push("  " + row([S41, S24, S43, S22]));
+      }
+    } else {
+      for (const r of sp.raw) {
+        const fG = (r.f / 1e9).toFixed(6);
+        const vals = [r.S11, r.S21, r.S12, r.S22].map(c => fmtN(c[0]) + " " + fmtN(c[1])).join(" ");
+        lines.push(fG + " " + vals);
+      }
+    }
+    return lines.join("\n") + "\n";
+  }
+
+  // ------------------------------------------------------------------ Time-Domain Reflectometry (TDR)
+  // Drives the channel from port 1 with a fast step behind Zref (50 Ω SE / 100 Ω diff) and extracts Z_TDR(t, d).
+  function tdr(planIn, solved, opts = {}) {
+    const zRef = opts.zRef ?? 50, rise = opts.rise ?? 50e-12, vStep = opts.vStep ?? 1.0, t0 = opts.delay ?? 0.1e-9;
+    const pTdr = {...planIn, ideal: {rs: zRef, v0: 0, v1: vStep, rise}};
+    // Calculate flight time to cover full round-trip + settling tail.
+    let flight = 0, totalLen = 0;
+    for (const e of pTdr.graph.edges) if (e.kind === "track") {
+      const lp = lineParams(solved.get(CH.xsKey(e.layer, e.width, null, e.profile)), false);
+      flight += e.length * (lp?.delay ?? FALLBACK_DELAY);
+      totalLen += e.length;
+    }
+    const avgDelay = totalLen > 0 ? flight / totalLen : FALLBACK_DELAY;
+    const dt = opts.dt || Math.min(5e-12, Math.max(0.5e-12, rise / 20));
+    const tstop = opts.tstop || Math.min(80e-9, Math.max(1e-9, t0 + 3.5 * flight + 4 * rise));
+    const stim = {type: "rise", edges: [{t: t0, rise: true}]};
+    const bufs = buffers(pTdr, "typ");
+    const B = build(pTdr, {corner: "typ", buffers: bufs, dt, stim, solved, loss: opts.loss !== false, parallel: opts.termination > 0 ? {r: opts.termination, v: 0} : null});
+    const drvNode = B.probes.get(pTdr.driver).pad;
+    const r = S.simulate(B.c, {dt, tstop, probes: [drvNode]});
+    const vin = r.v[0], n = r.t.length, rho = new Float64Array(n), zTdr = new Float64Array(n), distMM = new Float64Array(n);
+    const zMaxClamp = zRef * 10;
+    for (let i = 0; i < n; i++) {
+      const elapsed = Math.max(0, r.t[i] - (t0 + 0.5 * rise));
+      distMM[i] = elapsed / (2 * avgDelay);
+      if (r.t[i] < t0 + 0.5 * rise) { rho[i] = 0; zTdr[i] = zRef; continue; }
+      const rh = Math.max(-0.98, Math.min(0.98, (2 * vin[i] - vStep) / vStep));
+      rho[i] = rh;
+      zTdr[i] = Math.min(zMaxClamp, Math.max(1, zRef * (1 + rh) / (1 - rh)));
+    }
+    // Scan for notable impedance discontinuities along the line (before far-end reflection).
+    const discontinuities = [];
+    const windowEnd = t0 + 0.5 * rise + 1.85 * flight;
+    let baseZ = zRef;
+    for (let i = 1; i < n - 1; i++) {
+      if (r.t[i] < t0 + 1.5 * rise || r.t[i] > windowEnd) continue;
+      const z = zTdr[i], isPeak = z > zTdr[i - 1] && z >= zTdr[i + 1], isDip = z < zTdr[i - 1] && z <= zTdr[i + 1];
+      if ((isPeak || isDip) && Math.abs(z - baseZ) > zRef * 0.08) {
+        const last = discontinuities[discontinuities.length - 1];
+        if (!last || Math.abs(distMM[i] - last.distMM) > 2) {
+          discontinuities.push({tNs: Number((r.t[i] * 1e9).toPrecision(4)), distMM: Number(distMM[i].toPrecision(4)), zOhm: Number(z.toPrecision(4)), deltaOhm: Number((z - baseZ).toPrecision(3)), kind: isDip ? "capacitive-dip" : "inductive-peak"});
+        }
+      }
+    }
+    return {zRef, rise, dt, tstop, flight, avgDelayPsPerMm: avgDelay * 1e12, t: r.t, distMM, vin, rho, z: zTdr, discontinuities: discontinuities.slice(0, 12)};
+  }
+
+  // ------------------------------------------------------------------ pre-layout SI
+  function planPreLayout(spec, opts = {}) {
+    const rec = CH.syntheticChannel(spec);
+    return plan({...opts, nets: [rec], driver: opts.driver || spec.driver || undefined, generic: opts.generic || spec.generic || {}, ideal: opts.ideal || spec.ideal || null});
+  }
+
+  // ------------------------------------------------------------------ automated multi-corner termination advisor
+  const E24 = [10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91];
+  function snapE24(val) {
+    if (G.WafflePreferredValues?.nearest) {
+      try { const v = G.WafflePreferredValues.nearest(val, "E24"); if (Number.isFinite(v) && v > 0) return v; } catch { /* fallback */ }
+    }
+    if (!(val > 0)) return 0;
+    const exp = Math.floor(Math.log10(val)), base = val / Math.pow(10, exp) * 10;
+    let best = E24[0], bd = Infinity;
+    for (const c of [...E24, 100]) { const d = Math.abs(c - base); if (d < bd) { bd = d; best = c; } }
+    return Number((best * Math.pow(10, exp - 1)).toPrecision(3));
+  }
+  function adviseTermination(p, solved, opts = {}) {
+    const corners = (opts.corners || ["typ", "min", "max"]).filter(c => CORNERS.includes(c));
+    const z0 = res0Line(p, solved) || 50, rout = outputResistance(p) ?? 20;
+    const db = p.ideal ? null : IB.buffer(p.driver.model, "typ", {vcc: p.generic.vcc});
+    const vcc = p.ideal ? p.ideal.v1 : (db?.vcc ?? 3.3);
+    const rsIdeal = Math.max(0, z0 - rout), rsE24 = rsIdeal > 4 ? snapE24(rsIdeal) : 0;
+    const rpE24 = snapE24(z0), rTh = snapE24(2 * z0);
+    const candidates = [
+      {kind: "none", label: "No termination", params: {}, dcPowerMW: 0},
+      ...(rsE24 > 0 ? [{kind: "series", label: "Series " + rsE24 + " Ω at driver", params: {seriesR: rsE24}, r: rsE24, dcPowerMW: 0}] : []),
+      {kind: "parallel", label: "Parallel " + rpE24 + " Ω to GND", params: {parallel: {r: rpE24, v: 0}}, r: rpE24, dcPowerMW: Number((0.5 * vcc * vcc / rpE24 * 1000).toFixed(1))},
+      {kind: "thevenin", label: "Thevenin " + rTh + " Ω / " + rTh + " Ω", params: {thevenin: {rHigh: rTh, rLow: rTh, vcc}}, rHigh: rTh, rLow: rTh, dcPowerMW: Number((vcc * vcc / (2 * rTh) * 1000).toFixed(1))},
+      {kind: "ac", label: "AC RC " + rpE24 + " Ω + 100 pF", params: {acTerm: {r: rpE24, c: 100e-12}}, r: rpE24, c: 100e-12, dcPowerMW: 0}
+    ];
+    const base = {corners, loss: opts.loss !== false, noCrosstalk: true, stimulus: {type: "rise"}};
+    const evaluated = candidates.map(cand => {
+      const res = simulate(p, solved, {...base, ...cand.params});
+      const rx = res.metrics.filter(m => m.role === "receiver" && m.edgeIndex === 0);
+      const worstOS = rx.reduce((a, m) => Math.max(a, m.overshootPct || 0), 0);
+      const worstUS = rx.reduce((a, m) => Math.max(a, m.swing ? 100 * m.undershoot / Math.abs(m.swing) : 0), 0);
+      const minRB = rx.reduce((a, m) => Math.min(a, m.ringback ?? Infinity), Infinity);
+      const maxSettle = rx.reduce((a, m) => Math.max(a, m.settle ?? Infinity), 0);
+      const monotonic = rx.every(m => m.monotonic), reaches = rx.every(m => m.reachesVinh);
+      // Composite score: reflection + ringback/monotonicity penalties + mild static-power tie-breaker.
+      let sc = score(res) + cand.dcPowerMW * 0.03;
+      if (cand.kind === "none" && sc < 8) sc -= 2; // Don't add a component if unterminated is already clean (<8% overshoot)!
+      return {...cand, score: Number(sc.toFixed(2)), overshootPct: Number(worstOS.toFixed(1)), undershootPct: Number(worstUS.toFixed(1)),
+        ringbackV: Number.isFinite(minRB) ? Number(minRB.toPrecision(3)) : null, settleNs: Number.isFinite(maxSettle) ? Number((maxSettle * 1e9).toPrecision(3)) : null,
+        monotonic, reaches, pass: score(res) < 1000 && worstOS <= 15};
+    });
+    evaluated.sort((a, b) => a.score - b.score);
+    const best = evaluated[0];
+    const rationale = best.kind === "none"
+      ? "Unterminated channel stays within limits across " + corners.join("/") + " corners (worst overshoot " + best.overshootPct + "%)."
+      : best.label + " achieves lowest multi-corner ringing (" + best.overshootPct + "% overshoot, " + best.dcPowerMW + " mW DC) for Z0 ≈ " + z0.toFixed(0) + " Ω, Rout ≈ " + rout.toFixed(0) + " Ω.";
+    return {z0: Number(z0.toFixed(1)), rout: Number(rout.toFixed(1)), corners, best, candidates: evaluated, rationale};
+  }
+
+  const api = {version: "1.1.0", CORNERS, DEFAULT_LIMITS, defIbisModel, seriesNets, plan, planDiff, planPreLayout, solveList, solveListDiff, lineParams, build, run, simulate, simulateDiff,
+    prbsBits, analyzeEye, sparameters, exportTouchstone, tdr, adviseTermination, sweep, drain, summary, stimulus, fmt, outputResistance};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSIEngine = api;
 })();

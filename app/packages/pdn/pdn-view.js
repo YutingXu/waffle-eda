@@ -10,7 +10,7 @@ globalThis.WafflePDNView = (() => {
   let H = null, isOpen = false, ui = null, setup = null, cur = 0, docId = null, job = null;
   // Results per net-setup id: {report, supply, ret, docId, revision, stamp}
   const results = new Map();
-  const view = {show: "voltage", which: "supply", layer: "active"};
+  const view = {show: "voltage", which: "supply", layer: "active", vectors: true};
   const images = new Map();   // cache: key -> canvas
   let stamp = 0;
 
@@ -86,12 +86,13 @@ globalThis.WafflePDNView = (() => {
         const msgs = button("Send to Messages", () => toMessages(true), "ui-button", "List the PDN findings in the Messages panel");
         footStart.append(msgs, status);
         const actions = el("div", null, "work-actions ui-split-foot-end");
-        const run = button("Analyse", () => analyse(), "ui-button", "Solve the power net and its return net");
+        const runAll = button("Analyse All", () => analyseSystem(), "ui-button", "Solve all enabled rails together with upstream stages and shared ground");
+        const run = button("Analyse", () => analyse(), "ui-button", "Solve the power net, series parts, return net and AC impedance");
         run.dataset.variant = "primary";
-        actions.append(run);
+        actions.append(runAll, run);
         globalThis.WaffleUI?.orderActions?.(actions);
 
-        ui = {tDoc, tWin, strip, headBadge, headMeta, status, setupBox, resultBox, run, msgs, readout: null, canvas: null};
+        ui = {tDoc, tWin, strip, headBadge, headMeta, status, setupBox, resultBox, run, runAll, msgs, readout: null, canvas: null};
         paintSetup(); paintResults();
         (tWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => paintMap());
         if (results.get(netSetup()?.id)) say("Showing last result for " + netSetup().net + ".");
@@ -199,9 +200,30 @@ globalThis.WafflePDNView = (() => {
     option(retSel, "", "None (supply only)", !N.returnNet);
     for (const n of nets) if (n !== N.net) option(retSel, n, n, n === N.returnNet);
     retSel.onchange = () => { N.returnNet = retSel.value; updateHeadSummary(); };
+    const upSel = el("select", null, "ui-field", {"aria-label": "Upstream rail"});
+    option(upSel, "", "None (root supply)", !N.upstream?.net);
+    for (const r of S.nets) if (r.net && r.net !== N.net) option(upSel, r.net, r.net + " (" + r.voltage + " V)", N.upstream?.net === r.net);
+    upSel.onchange = () => {
+      if (!upSel.value) { delete N.upstream; }
+      else N.upstream = {net: upSel.value, ref: N.source.ref || "", topology: N.upstream?.topology || "buck", efficiency: N.upstream?.efficiency ?? .88, iq: N.upstream?.iq ?? 0};
+      paintSetup();
+    };
     const row1 = el("div", null, "pdn-two"); row1.append(propRow("Power net", netSel), propRow("Voltage", volt, "V"));
     const row2 = el("div", null, "pdn-two"); row2.append(propRow("Source", srcSel), propRow("Pins", srcPins));
-    secSrc.append(row1, row2, propRow("Return net", retSel));
+    const row3 = el("div", null, "pdn-two"); row3.append(propRow("Return net", retSel), propRow("Upstream", upSel));
+    secSrc.append(row1, row2, row3);
+    if (N.upstream?.net) {
+      const topoSel = el("select", null, "ui-field", {"aria-label": "Regulator stage topology"});
+      option(topoSel, "buck", "DC-DC", N.upstream.topology !== "ldo");
+      option(topoSel, "ldo", "LDO", N.upstream.topology === "ldo");
+      topoSel.onchange = () => { N.upstream.topology = topoSel.value; paintSetup(); };
+      const effIn = numInput(Math.round((N.upstream.efficiency ?? .88) * 100), v => { N.upstream.efficiency = Math.max(.05, Math.min(1, (v ?? 88) / 100)); }, {min: "5", max: "100", label: "Stage efficiency (%)"});
+      const rowUp = el("div", null, "pdn-two");
+      rowUp.append(propRow("Stage", topoSel), N.upstream.topology === "ldo"
+        ? propRow("Iq", numInput((N.upstream.iq || 0) * 1000, v => { N.upstream.iq = Math.max(0, (v ?? 0) / 1000); }, {min: "0", label: "Quiescent current (mA)"}), "mA")
+        : propRow("Efficiency", effIn, "%"));
+      secSrc.append(rowUp);
+    }
     box.append(secSrc);
 
     // Section 2: Loads
@@ -266,12 +288,14 @@ globalThis.WafflePDNView = (() => {
       propRow("Max density", numInput(N.maxDensity, v => { N.maxDensity = v ?? 100; paintSetup(); }, {min: "0", label: "Maximum current density (A/mm²)"}), "A/mm²"),
       propRow("Via limit", numInput(N.viaCurrent, v => { N.viaCurrent = v; }, {min: "0", label: "Via current limit (A)", placeholder: "IPC-2221"}), "A"),
       propRow("Via rise", numInput(S.viaRise, v => { S.viaRise = v ?? 10; }, {min: "1", unit: "Δ°C", label: "Via temperature rise (°C)"}), "°C"),
+      propRow("AC ripple", numInput(N.ac?.ripplePct ?? P().AC_DEFAULTS.ripplePct, v => { N.ac = {...(N.ac || {}), ripplePct: v ?? 5}; }, {min: "0.1", label: "Allowed AC ripple (%)"}), "%"),
+      propRow("Transient", numInput(N.ac?.maxTransientA ?? null, v => { N.ac = {...(N.ac || {}), maxTransientA: v}; }, {min: "0.001", label: "AC transient step (A)", placeholder: "50% I"}), "A"),
       propRow("Copper temp", numInput(S.temperature, v => { S.temperature = v ?? 25; paintSetup(); }, {label: "Copper temperature (°C)"}), "°C"),
       propRow("Via plating", numInput(r4(S.plating * 1000), v => { S.plating = (v ?? 25) / 1000; }, {min: "1", label: "Via barrel plating (µm)"}), "µm"),
       propRow("Grid pitch", numInput(S.pitch, v => { S.pitch = v; }, {min: "0", label: "Grid pitch (mm)", placeholder: "auto"}), "mm"),
       propRow("Cell cap", numInput(S.maxCells / 1e6, v => { S.maxCells = Math.round((v ?? 4) * 1e6); }, {min: "0.01", label: "Grid cell cap (millions)"}), "M")
     );
-    more.append(lim, el("p", "DC 2D sheet model: R□ = ρ(T)/t from the layer stack. Narrow tracks are 1D resistors; vias are barrel resistors.", "pdn-note"));
+    more.append(lim, el("p", "DC 2D sheet model (with series parts, shared ground and current vectors) plus AC Z(f) target impedance across VRM, decaps and inter-plane capacitance.", "pdn-note"));
     secLim.append(more);
     box.append(secLim);
   }
@@ -354,9 +378,10 @@ globalThis.WafflePDNView = (() => {
     const shownNet = view.which === "return" && N?.returnNet ? N.returnNet : N?.net;
     if (res && view.show !== "off") {
       const which = view.which === "return" && res.ret ? res.ret : res.supply;
-      const key = layerKey(), li = Math.max(0, which.layers.findIndex(l => l.key === key));
-      const scale = scaleFor(res);
-      if (which.layers[li]) {
+      const key = layerKey(), scale = scaleFor(res);
+      const lis = which.layers.map((l, idx) => l.key === key ? idx : -1).filter(idx => idx >= 0);
+      if (!lis.length && which.layers.length) lis.push(0);
+      for (const li of lis) {
         const c = image(res, which, li, scale), gr = which.layers[li].grid;
         if (c) { g.imageSmoothingEnabled = false; g.drawImage(c, gr.x0, gr.y0, gr.nx * gr.h, gr.ny * gr.h); }
         const ch = which.chain;
@@ -370,6 +395,7 @@ globalThis.WafflePDNView = (() => {
           g.beginPath(); g.moveTo(ch.geo[4 * k], ch.geo[4 * k + 1]); g.lineTo(ch.geo[4 * k + 2], ch.geo[4 * k + 3]); g.stroke();
         }
       }
+      if (view.vectors) drawVectors(g, which, key, px, 120);
       for (const v of res.report.vias) if (v.status === "fail" && v.net === shownNet) {
         g.strokeStyle = "#ff5cf0"; g.lineWidth = 2 * px; g.beginPath(); g.arc(v.at[0], v.at[1], 5 * px, 0, Math.PI * 2); g.stroke();
       }
@@ -450,8 +476,9 @@ globalThis.WafflePDNView = (() => {
       if (rj && my === stamp) { job = P().run(rj, {onProgress: progress("return")}); try { ret = await job.promise; } catch (e) { if (my !== stamp) return; supply.meta.notes.push("Return net " + N.returnNet + " not analysed: " + e.message); } }
       job = null;
       if (my !== stamp) return;
-      const report = P().report(doc, N, S, supply, ret);
-      results.set(N.id, {report, supply, ret, docId: doc.id, revision: H.revision(), stamp: my, ms: now() - t0, sjPads: sj.pads, rjPads: rj?.pads || null});
+      const ac = (() => { try { return P().analyzeAC(doc, defs, N, S); } catch { return null; } })();
+      const report = P().report(doc, N, S, supply, ret, {ac});
+      results.set(N.id, {report, supply, ret, ac, docId: doc.id, revision: H.revision(), stamp: my, ms: now() - t0, sjPads: sj.pads, rjPads: rj?.pads || null});
       images.clear();
       const v = report.violations.length, st = supply.stats;
       say(N.net + " solved in " + Math.round(now() - t0) + " ms · " + st.unknowns.toLocaleString() + " unknowns · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v ? "warn" : "ok");
@@ -461,7 +488,32 @@ globalThis.WafflePDNView = (() => {
     } catch (e) {
       job = null;
       if (my === stamp && e.message !== "Cancelled.") say(e.message, "error");
-    } finally { if (ui) ui.run.disabled = false; }
+    } finally { if (ui) { ui.run.disabled = false; if (ui.runAll) ui.runAll.disabled = false; } }
+  }
+  async function analyseSystem() {
+    const doc = board();
+    if (!doc || !setup) return;
+    if (job) { job.cancel(); job = null; }
+    save();
+    const S = P().normalize(setup), defs = H.defs(), t0 = now(), my = ++stamp;
+    if (ui) { ui.run.disabled = true; if (ui.runAll) ui.runAll.disabled = true; }
+    say("Solving multi-stage PDN across " + S.nets.filter(n => n.enabled).length + " rails…");
+    try {
+      const sys = P().analyzeSystem(doc, defs, S, {includeAC: true, autoUpstream: true});
+      if (my !== stamp) return;
+      for (const rr of sys.rails) {
+        results.set(rr.id, {report: rr.report, supply: rr.supply, ret: rr.ret, ac: rr.ac, docId: doc.id, revision: H.revision(), stamp: my, ms: now() - t0, sjPads: rr.sjPads, rjPads: rr.rjPads, system: sys});
+      }
+      images.clear();
+      const v = sys.violations.length;
+      const gndNote = sys.sharedGrounds.some(g => g.shared) ? " · shared GND solved" : "";
+      say(sys.rails.length + " rail" + (sys.rails.length === 1 ? "" : "s") + " solved in " + Math.round(now() - t0) + " ms" + gndNote + " · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v ? "warn" : "ok");
+      toMessages(false);
+      updateHeadSummary();
+      paintResults(); H.invalidate();
+    } catch (e) {
+      if (my === stamp) say(e.message, "error");
+    } finally { if (ui) { ui.run.disabled = false; if (ui.runAll) ui.runAll.disabled = false; } }
   }
   function toMessages(showPanel) {
     const M = globalThis.WaffleMessages;
@@ -508,9 +560,14 @@ globalThis.WafflePDNView = (() => {
       } else view.which = "supply";
       const layerSel = el("select", null, "ui-compact-field", {"aria-label": "Layer shown"});
       option(layerSel, "active", "Active", view.layer === "active");
-      for (const l of res.supply.layers) option(layerSel, l.key, l.key, view.layer === l.key);
+      const seenLayers = new Set();
+      for (const l of res.supply.layers) { if (!seenLayers.has(l.key)) { seenLayers.add(l.key); option(layerSel, l.key, l.key, view.layer === l.key); } }
       layerSel.onchange = () => { view.layer = layerSel.value; paintResults(); H.invalidate(); };
       ctl.append(layerSel);
+      const vecBtn = button("Vectors", () => { view.vectors = !view.vectors; paintResults(); H.invalidate(); }, "ui-button", "Show current-density flow vectors");
+      vecBtn.dataset.size = "sm"; vecBtn.setAttribute("aria-pressed", String(!!view.vectors));
+      if (view.vectors) vecBtn.dataset.variant = "soft"; else vecBtn.dataset.variant = "quiet";
+      ctl.append(vecBtn);
       show = el("div", null, "pdn-seg ui-segmented", {role: "radiogroup", "aria-label": "Heat map"});
       for (const [k, t] of [["voltage", "Voltage"], ["density", "Current"], ["off", "Off"]]) {
         const b = button(t, () => { view.show = k; paintResults(); H.invalidate(); }, "pdn-seg-b ui-segment");
@@ -571,8 +628,8 @@ globalThis.WafflePDNView = (() => {
 
     const tabs = el("div", null, "pdn-tabs ui-tabs pdn-res-tabs", {role: "tablist", "aria-label": "Analysis results", "data-strip": ""});
     const body = el("div", null, "pdn-res-body");
-    const T = [["loads", "Loads (" + R.loads.length + ")"], ["density", "Density"], ["vias", "Vias (" + R.vias.length + ")"], ["model", "Model"]];
-    view.tab = view.tab || "loads";
+    const T = [["loads", "Loads (" + R.loads.length + ")"], ...(R.series?.length ? [["series", "Series (" + R.series.length + ")"]] : []), ["density", "Density"], ["vias", "Vias (" + R.vias.length + ")"], ...(res.ac ? [["ac", "AC Z(f)"]] : []), ["model", "Model"]];
+    if (!T.some(x => x[0] === view.tab)) view.tab = "loads";
     for (const [k, t] of T) {
       const b = button(t, () => { view.tab = k; paintResults(); }, "pdn-tab ui-tab");
       b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(view.tab === k));
@@ -603,13 +660,16 @@ globalThis.WafflePDNView = (() => {
       cells: [dd.net, dd.layer, fmtJ(dd.jMax), dd.at ? dd.at[0].toFixed(2) + ", " + dd.at[1].toFixed(2) : "—", st(dd.status)]}))));
     if (view.tab === "vias") body.append(table(["Net", "Via at", "Current", "Limit", "Status"], R.vias.slice(0, 500).map(v => ({status: v.status, at: v.at, id: v.id,
       cells: [v.net, v.at[0].toFixed(2) + ", " + v.at[1].toFixed(2), fmtA(v.current), fmtA(v.limit), st(v.status)]}))));
+    if (view.tab === "series") body.append(table(["Part", "Between", "R", "Current", "Drop", "Power", "Status"], (R.series || []).map(s => ({status: s.status, at: s.at, ref: s.ref,
+      cells: [s.ref, s.netA + " → " + s.netB, (s.r * 1000).toFixed(1) + " mΩ", fmtA(s.current), fmtmV(s.drop), (s.power * 1000).toFixed(2) + " mW", st(s.status)]}))));
+    if (view.tab === "ac" && res.ac) body.append(renderACPanel(res.ac));
     if (view.tab === "model") {
       const s = R.stats.supply, list = el("ul", null, "ui-tool-notes");
       list.append(el("li", "Grid " + R.pitch + " mm, " + s.cells.toLocaleString() + " cells → " + s.nodes.toLocaleString() + " nodes (quadtree), " + s.iterations + " CG iterations (MIC(0)), residual " + s.residual.toExponential(1) + ", " + Math.round(res.ms) + " ms."));
-      list.append(el("li", "Power: " + (R.power.supply * 1000).toFixed(1) + " mW in " + R.net + (R.power.ret != null ? ", " + (R.power.ret * 1000).toFixed(1) + " mW in " + R.returnNet : "") + "."));
+      list.append(el("li", "Power: " + (R.power.supply * 1000).toFixed(1) + " mW in " + R.net + (R.power.series ? ", " + (R.power.series * 1000).toFixed(1) + " mW in series parts" : "") + (R.power.ret != null ? ", " + (R.power.ret * 1000).toFixed(1) + " mW in " + R.returnNet + (R.sharedGround ? " (shared)" : "") : "") + "."));
       list.append(el("li", "Via limit: " + (R.limits.viaCurrent != null ? R.limits.viaCurrent + " A" : R.limits.viaRule) + "."));
       for (const n of R.notes) list.append(el("li", n));
-      list.append(el("li", "Accuracy: a DC 2D sheet model (uniform current through the copper thickness, one temperature, no self-heating)."));
+      list.append(el("li", "Model: 2D sheet DC PDN with series parts, shared-ground superposition, current vectors and AC Z(f) target impedance."));
       body.append(list);
     }
     paintMap();
@@ -674,13 +734,85 @@ globalThis.WafflePDNView = (() => {
     const doc = board(), N = netSetup(), res = N && results.get(N.id);
     return doc && res && res.docId === doc.id ? res : null;
   }
+  // Draw current-density flow vectors on a solved layer (canvas overlay & preview map).
+  function drawVectors(g, which, key, px, maxArrows = 200) {
+    const vecs = P().sampleVectors(which, key, {maxArrows});
+    if (!vecs.length) return;
+    let jMax = 0;
+    for (const v of vecs) if (v.j > jMax) jMax = v.j;
+    if (!(jMax > 1e-9)) return;
+    g.save();
+    g.strokeStyle = "rgba(255,255,255,0.88)";
+    g.fillStyle = "rgba(255,255,255,0.88)";
+    g.lineWidth = Math.max(1.1 * px, 0.04);
+    g.lineCap = "round";
+    for (const v of vecs) {
+      const scaleLen = (5 + 10 * Math.sqrt(Math.min(1, v.j / jMax))) * px;
+      const ux = Math.cos(v.angle), uy = Math.sin(v.angle);
+      const x0 = v.x - ux * scaleLen * .45, y0 = v.y - uy * scaleLen * .45;
+      const x1 = v.x + ux * scaleLen * .55, y1 = v.y + uy * scaleLen * .55;
+      const head = Math.max(2.6 * px, scaleLen * .34);
+      g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+      g.beginPath();
+      g.moveTo(x1, y1);
+      g.lineTo(x1 - ux * head - uy * head * .55, y1 - uy * head + ux * head * .55);
+      g.lineTo(x1 - ux * head + uy * head * .55, y1 - uy * head - ux * head * .55);
+      g.closePath(); g.fill();
+    }
+    g.restore();
+  }
+  // AC target impedance Bode plot & decoupling table.
+  function renderACPanel(ac) {
+    const wrap = el("div", null, "pdn-ac-wrap");
+    const fmtF = f => f >= 1e9 ? (f / 1e9).toFixed(2) + " GHz" : f >= 1e6 ? (f / 1e6).toFixed(2) + " MHz" : f >= 1e3 ? (f / 1e3).toFixed(1) + " kHz" : Math.round(f) + " Hz";
+    const fmtZ = z => z < 1 ? (z * 1000).toFixed(1) + " mΩ" : z.toFixed(3) + " Ω";
+    const summary = el("p", "Target " + fmtZ(ac.zTarget) + " (" + ac.ripplePct + "% / " + fmtA(ac.iTransient) + ") · " + ac.decaps.length + " decap" + (ac.decaps.length === 1 ? "" : "s") +
+      (ac.plane.cF > 0 ? " · Plane C " + (ac.plane.cF * 1e9).toFixed(2) + " nF" : "") +
+      (ac.worst ? " · Peak " + fmtZ(ac.worst.zOhm) + " @ " + fmtF(ac.worst.freqHz) + (ac.pass ? " (OK)" : " (over target)") : ""), "pdn-note");
+    wrap.append(summary);
+    // Log-log SVG Bode plot of |Z(f)| vs Z_target.
+    const NS = "http://www.w3.org/2000/svg", svg = activeDoc().createElementNS(NS, "svg");
+    const W = 420, Hh = 152, pl = 46, pr = 12, pt = 10, pb = 22, pw = W - pl - pr, ph = Hh - pt - pb;
+    svg.setAttribute("viewBox", `0 0 ${W} ${Hh}`); svg.setAttribute("class", "pdn-ac-plot");
+    const logF0 = Math.log10(ac.fMin), logF1 = Math.log10(ac.fMax);
+    const zVals = ac.zMag.filter(v => v > 0);
+    const minZ = Math.min(ac.zTarget * .2, ...zVals, 1e-4), maxZ = Math.max(ac.zTarget * 5, ...zVals, 1);
+    const logZ0 = Math.floor(Math.log10(minZ)), logZ1 = Math.ceil(Math.log10(maxZ));
+    const sx = f => pl + (Math.log10(Math.max(ac.fMin, f)) - logF0) / Math.max(.1, logF1 - logF0) * pw;
+    const sy = z => pt + (1 - (Math.log10(Math.max(1e-6, z)) - logZ0) / Math.max(.5, logZ1 - logZ0)) * ph;
+    const add = (tag, attrs, text) => { const n = activeDoc().createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v)); if (text != null) n.textContent = text; svg.append(n); return n; };
+    for (let e = Math.ceil(logF0); e <= Math.floor(logF1); e++) {
+      const x = sx(Math.pow(10, e));
+      add("line", {x1: x, y1: pt, x2: x, y2: pt + ph, stroke: "currentColor", "stroke-opacity": ".12"});
+      add("text", {x, y: Hh - 6, "text-anchor": "middle", "font-size": "9", fill: "currentColor", opacity: ".65"}, fmtF(Math.pow(10, e)).replace(/\.0 /, " "));
+    }
+    for (let e = logZ0; e <= logZ1; e++) {
+      const y = sy(Math.pow(10, e));
+      add("line", {x1: pl, y1: y, x2: pl + pw, y2: y, stroke: "currentColor", "stroke-opacity": ".12"});
+      add("text", {x: pl - 4, y: y + 3, "text-anchor": "end", "font-size": "9", fill: "currentColor", opacity: ".65"}, fmtZ(Math.pow(10, e)).replace(/\.0 /, " "));
+    }
+    const yt = sy(ac.zTarget);
+    add("line", {x1: pl, y1: yt, x2: pl + pw, y2: yt, stroke: "#f59e0b", "stroke-width": "1.2", "stroke-dasharray": "4 3"});
+    let d = "";
+    ac.freqs.forEach((f, i) => { if (ac.zMag[i] > 0) d += (d ? " L" : "M") + sx(f).toFixed(1) + "," + sy(ac.zMag[i]).toFixed(1); });
+    if (d) add("path", {d, fill: "none", stroke: "#38bdf8", "stroke-width": "1.6"});
+    for (const pk of ac.peaks.slice(0, 4)) if (pk.overTarget) add("circle", {cx: sx(pk.freqHz).toFixed(1), cy: sy(pk.zOhm).toFixed(1), r: "3", fill: "#ef4444"});
+    wrap.append(svg);
+    if (ac.decaps.length) {
+      wrap.append(table(["Decap", "Value", "Net", "ESR", "ESL+Mount", "f_res"], ac.decaps.map(c => ({ref: c.ref, status: "ok",
+        cells: [c.ref, c.value || (c.c * 1e6).toFixed(2) + " µF", c.net, (c.esr * 1000).toFixed(1) + " mΩ", (c.lTotal * 1e9).toFixed(2) + " nH", fmtF(c.fResHz)]}))));
+    }
+    return wrap;
+  }
+
   function draw(g, info) {
     const res = current();
     if (!res || view.show === "off") return;
-    const which = view.which === "return" && res.ret ? res.ret : res.supply, key = layerKey(), li = which.layers.findIndex(l => l.key === key);
+    const which = view.which === "return" && res.ret ? res.ret : res.supply, key = layerKey();
+    const lis = which.layers.map((l, idx) => l.key === key ? idx : -1).filter(idx => idx >= 0);
     const scale = scaleFor(res), px = 1 / (info.scale || 1);
     g.save();
-    if (li >= 0) {
+    for (const li of lis) {
       const c = image(res, which, li, scale), gr = which.layers[li].grid;
       if (c) { g.imageSmoothingEnabled = false; g.globalAlpha = 1; g.drawImage(c, gr.x0, gr.y0, gr.nx * gr.h, gr.ny * gr.h); }
       // Narrow tracks (1D elements) and pads on layers without a grid.
@@ -705,12 +837,13 @@ globalThis.WafflePDNView = (() => {
         g.beginPath(); for (let i = 0; i < p.ring.length; i += 2) (i ? g.lineTo : g.moveTo).call(g, p.ring[i], p.ring[i + 1]); g.closePath(); g.fill();
       });
     }
+    if (view.vectors) drawVectors(g, which, key, px, 220);
     // Vias over their limit get a ring.
     for (const v of res.report.vias) if (v.status === "fail" && (view.which === "supply" ? v.net === res.report.net : v.net === res.report.returnNet)) {
       g.strokeStyle = "#ff5cf0"; g.lineWidth = 2 * px; g.beginPath(); g.arc(v.at[0], v.at[1], 6 * px, 0, Math.PI * 2); g.stroke();
     }
     g.restore();
-    hover(g, info, res, which, li, scale);
+    hover(g, info, res, which, lis[0] ?? -1, scale);
   }
   const widths = new WeakMap();
   function trackWidth(which, k) {

@@ -232,8 +232,17 @@ globalThis.Waffle = (() => {
       const name = boardLayer(item);
       if (name != null) out.layer = layer(name);
       if (item.kind === "via") {
-        if (item.backdrill) out.backdrill = {...item.backdrill, from:item.backdrill.from === "top" ? "bottom" : "top",
-          toLayer:layer(item.backdrill.toLayer)};
+        if (item.backdrill) {
+          const bd = item.backdrill;
+          if (bd.top || bd.bottom) {
+            const next = {};
+            if (bd.top) next.bottom = {...bd.top, toLayer:layer(bd.top.toLayer)};
+            if (bd.bottom) next.top = {...bd.bottom, toLayer:layer(bd.bottom.toLayer)};
+            out.backdrill = next;
+          } else {
+            out.backdrill = {...bd, from:bd.from === "top" ? "bottom" : "top", toLayer:layer(bd.toLayer)};
+          }
+        }
         if (item.tent) out.tent = {top:item.tent.bottom, bottom:item.tent.top};
         if (item.ipcSides === "top" || item.ipcSides === "bottom") out.ipcSides = item.ipcSides === "top" ? "bottom" : "top";
       }
@@ -1747,6 +1756,13 @@ globalThis.Waffle = (() => {
       if(d.sourceLockVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceLockVersion);}
       if(d.sourceUnionVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceUnionVersion);}
       if(d.sourceMeanderVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceMeanderVersion);}
+      if(d.lengthTuning!=null){
+        if(d.kind!=="pcb"||!obj(d.lengthTuning))invalid();
+        if(d.lengthTuning.meanders!=null){
+          if(!Array.isArray(d.lengthTuning.meanders))invalid();
+          for(const m of d.lengthTuning.meanders)if(!obj(m)||typeof m.id!=="string"||!m.id||!obj(m.source))invalid();
+        }
+      }
       if(d.kind==="pcb")yield* bodyGeometry(d);
       else if(d.bodyModelVersion!=null||d.bodyModels!=null||d.bodies3d!=null)invalid();
       }

@@ -2232,6 +2232,7 @@ globalThis.WaffleCanvas = (() => {
       if(pcb)paintNetLabels(doc,defs,opts,artwork,frame);
       if(pcb&&opts.routePreview)drawRoutePreview(opts.routePreview,opts.pointer);
       if(opts.lengthTuning&&globalThis.WaffleLength)WaffleLength.draw(ctx,opts.lengthTuning,{scale,dpr,worldToScreen,copper});
+      else if(pcb&&opts.selected?.size&&doc.lengthTuning?.meanders?.length&&globalThis.WaffleLength?.drawSelected)WaffleLength.drawSelected(ctx,doc,opts.selected,{scale,dpr,worldToScreen,copper});
       // Via fencing preview (WaffleViaFence): fence paths, vias to place and skipped spots in red.
       if(pcb&&opts.viaFence&&globalThis.WaffleViaFence)WaffleViaFence.draw(ctx,opts.viaFence,{scale,dpr,worldToScreen,copper});
       if(opts.guides&&globalThis.WaffleGuides)WaffleGuides.draw(ctx,opts.guides,{scale,dpr,worldToScreen});

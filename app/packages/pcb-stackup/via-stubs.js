@@ -105,33 +105,43 @@ globalThis.WaffleViaStubs = (() => {
     const top = P.copper.get(a), bottom = P.copper.get(b);
     const z0 = top ? top.z : 0, z1 = bottom ? bottom.z + bottom.t : P.total;
     const row = {id: v.id, net: v.net || "", at, span, used, drill: v.drill || 0, depth: round(z1 - z0), stubTop: 0, stubBottom: 0, stub: 0,
-      backdrill: null, residual: 0, status: "ok", recommend: null, max: maxFor?.(v, span) ?? null};
+      backdrill: null, backdrills: [], residual: 0, status: "ok", recommend: null, max: maxFor?.(v, span) ?? null};
     if (!used.length) { row.status = "unused"; row.stub = row.residual = row.depth; return row; }
     const u0 = P.copper.get(used[0]), u1 = P.copper.get(used.at(-1));
     row.stubTop = round(Math.max(0, (u0 ? u0.z : z0) - z0));
     row.stubBottom = round(Math.max(0, z1 - (u1 ? u1.z + u1.t : z1)));
     row.stub = Math.max(row.stubTop, row.stubBottom);
     let top2 = row.stubTop, bottom2 = row.stubBottom;
-    const bd = v.backdrill;
-    if (bd && COPPER.test(bd.toLayer || "") && (bd.from === "top" || bd.from === "bottom")) {
+    const VS = globalThis.WaffleViaStack;
+    const bds = VS?.backdrillsOf ? VS.backdrillsOf(v) : (v.backdrill && COPPER.test(v.backdrill.toLayer || "") ? [{side: v.backdrill.from === "bottom" ? "bottom" : "top", toLayer: v.backdrill.toLayer, stubMax: v.backdrill.stubMax}] : []);
+    for (const bd of bds) {
+      if (!COPPER.test(bd.toLayer || "")) continue;
       const stop = P.copper.get(bd.toLayer), stubMax = finite(bd.stubMax) ? bd.stubMax : .2;
-      row.backdrill = {side: bd.from, stopLayer: bd.toLayer, stubMax};
+      row.backdrills.push({side: bd.side, stopLayer: bd.toLayer, stubMax});
       if (stop) {
-        const severs = bd.from === "bottom" ? used.some(k => index(k) > index(bd.toLayer)) : used.some(k => index(k) < index(bd.toLayer));
+        const severs = bd.side === "bottom" ? used.some(k => index(k) > index(bd.toLayer)) : used.some(k => index(k) < index(bd.toLayer));
         if (severs) row.status = "severed";
-        if (bd.from === "bottom") { const end = Math.min(z1, stop.z + stop.t + stubMax); bottom2 = round(Math.max(0, end - (u1 ? u1.z + u1.t : z1))); }
+        if (bd.side === "bottom") { const end = Math.min(z1, stop.z + stop.t + stubMax); bottom2 = round(Math.max(0, end - (u1 ? u1.z + u1.t : z1))); }
         else { const end = Math.max(z0, stop.z - stubMax); top2 = round(Math.max(0, (u0 ? u0.z : z0) - end)); }
       }
     }
+    row.backdrill = row.backdrills[0] || null;
+    row.residualTop = top2; row.residualBottom = bottom2;
     row.residual = Math.max(top2, bottom2);
     const max = row.max ?? defaultMax ?? DEFAULT_MAX;
     if (row.status !== "severed") {
       if (row.residual > max + EPS) {
         row.status = "over";
-        // One back-drill per via: from the side with the longer stub, stopping at the used layer.
-        row.recommend = bottom2 >= top2 ? {from: "bottom", toLayer: used.at(-1)} : {from: "top", toLayer: used[0]};
-        if (Math.min(top2, bottom2) > max + EPS) row.note = "Both ends exceed the limit; one back-drill removes only one stub.";
-      } else if (row.backdrill) row.status = "backdrilled";
+        const needTop = top2 > max + EPS && a === keys[0] && index(used[0]) > index(a);
+        const needBot = bottom2 > max + EPS && b === keys.at(-1) && index(used.at(-1)) < index(b);
+        if (needTop && needBot) {
+          row.recommend = {from: "both", top: {toLayer: used[0]}, bottom: {toLayer: used.at(-1)}};
+        } else if (needBot || (!needTop && bottom2 >= top2)) {
+          row.recommend = {from: "bottom", toLayer: used.at(-1)};
+        } else {
+          row.recommend = {from: "top", toLayer: used[0]};
+        }
+      } else if (row.backdrills.length) row.status = "backdrilled";
     }
     return row;
   }
@@ -169,17 +179,29 @@ globalThis.WaffleViaStubs = (() => {
       const r = first("viaStub", ruleSubject(via, row.span));
       if (!r || row.status === "unused") continue;
       if (row.status === "severed") {
-        flag(r, {id: row.id, title: "Via " + row.net + " (" + row.span.join("–") + ")", what: "Back-drill", detail: "Back-drill to " + row.backdrill.stopLayer + " cuts a layer the via connects to (" + row.used.join(", ") + ")", at: row.at});
+        const stops = row.backdrills.map(b => b.side + "→" + b.stopLayer).join(", ");
+        flag(r, {id: row.id, title: "Via " + row.net + " (" + row.span.join("–") + ")", what: "Back-drill", detail: "Back-drill to " + stops + " cuts a layer the via connects to (" + row.used.join(", ") + ")", at: row.at});
         continue;
       }
-      if (row.residual > r.max + EPS) flag(r, {id: row.id, title: "Via " + row.net + " (" + row.span.join("–") + ", used " + row.used.join(", ") + ")" + (row.backdrill ? " back-drilled from " + row.backdrill.side : ""),
+      if (row.residual > r.max + EPS) flag(r, {id: row.id, title: "Via " + row.net + " (" + row.span.join("–") + ", used " + row.used.join(", ") + ")" + (row.backdrills.length ? " back-drilled from " + row.backdrills.map(b => b.side).join(" & ") : ""),
         what: "Via stub", actual: row.residual, required: r.max, limit: "max", at: row.at});
     }
   }
-  // Set (or clear, with null) the back-drill of a via to a recommendation.
+  // Set (or clear, with null) the back-drill of a via to a single or dual recommendation.
   function setBackdrill(via, recommend, stubMax = .2) {
     if (!recommend) { delete via.backdrill; return via; }
-    via.backdrill = {from: recommend.from, toLayer: recommend.toLayer, stubMax};
+    const VS = globalThis.WaffleViaStack;
+    if (recommend.from === "both" || (recommend.top && recommend.bottom)) {
+      if (VS?.setBackdrillSide) {
+        VS.setBackdrillSide(via, "top", {toLayer: recommend.top.toLayer, stubMax: recommend.top.stubMax ?? stubMax});
+        VS.setBackdrillSide(via, "bottom", {toLayer: recommend.bottom.toLayer, stubMax: recommend.bottom.stubMax ?? stubMax});
+      } else {
+        via.backdrill = {top: {toLayer: recommend.top.toLayer, stubMax}, bottom: {toLayer: recommend.bottom.toLayer, stubMax}};
+      }
+      return via;
+    }
+    if (VS?.setBackdrillSide) VS.setBackdrillSide(via, recommend.from, {toLayer: recommend.toLayer, stubMax});
+    else via.backdrill = {from: recommend.from, toLayer: recommend.toLayer, stubMax};
     return via;
   }
 
@@ -237,8 +259,11 @@ globalThis.WaffleViaStubs = (() => {
           paint();
         };
         const cell = el("td"); cell.append(bd);
-        if (r.backdrill) cell.append(el("span", " " + r.backdrill.side + " → " + r.backdrill.stopLayer));
-        else if (r.recommend) cell.append(el("span", " " + r.recommend.from + " → " + r.recommend.toLayer, "vstub-hint"));
+        if (r.backdrills?.length) cell.append(el("span", " " + r.backdrills.map(b => b.side + " → " + b.stopLayer).join(", ")));
+        else if (r.recommend) {
+          const recTxt = r.recommend.from === "both" ? "top → " + r.recommend.top.toLayer + ", bottom → " + r.recommend.bottom.toLayer : r.recommend.from + " → " + r.recommend.toLayer;
+          cell.append(el("span", " " + recTxt, "vstub-hint"));
+        }
         const locate = button("Locate", () => { try { ctx.locate ? ctx.locate(r.id, r.at) : ctx.select?.(r.id); } catch (e) { summary.textContent = e.message; } });
         locate.setAttribute("aria-label", "Locate via " + (n + 1) + " on " + r.net);
         const act = el("td"); act.append(locate);

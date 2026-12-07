@@ -60,7 +60,7 @@ globalThis.WaffleWaivers = (() => {
     if (!v.type) return null;
     const d = typeof doc === "string" ? doc : doc?.id ?? null, ids = [...new Set([v.id, v.otherId].filter(x => str(x) && x))].sort(), check = "layout." + v.type;
     // As checks.js fromDRC: net-wide checks are keyed on their net.
-    const net = /^(?:length|matchedLengths|delay|matchedDelays|unrouted)$/.test(v.type) ? v.net || /^Net (\S+)/.exec(v.title || "")?.[1] : null;
+    const net = /^(?:length|matchedLengths|delay|matchedDelays|relativeDelay|unrouted)$/.test(v.type) ? v.net || /^Net (\S+)/.exec(v.title || "")?.[1] : null;
     const pad = v.type === "annularRing" ? v.subject?.padKey : null;
     const primitive = v.subject?.legendPrimitive, clearance = v.subject?.clearanceKey;
     const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : "");

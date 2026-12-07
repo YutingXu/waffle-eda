@@ -235,6 +235,10 @@ globalThis.WaffleRules = (() => {
       fields:[{key:"min",label:"Min delay (ps)",kind:"ps",def:0},{key:"max",label:"Max delay (ps)",kind:"ps",def:null,optional:true}],ranges:[["min","max"]]},
     matchedDelays:{category:"High Speed",title:"Matched Delays",altium:"MatchedDelays",help:"Nets in scope must arrive within the tolerance (ps) of the slowest net in the group; pairs within the pair tolerance of each other (phase). Allegro Relative Propagation Delay.",
       fields:[{key:"tolerance",label:"Tolerance (ps)",kind:"ps",def:5},{key:"withinPair",label:"Check pairs within the pair (phase skew)",kind:"bool",def:false},{key:"pairTolerance",label:"Intra-pair tolerance (ps)",kind:"ps",def:1}]},
+    relativeDelay:{category:"High Speed",title:"Relative Delay",altium:"RelativeDelay",two:true,help:"Propagation delay of signals in the first scope relative to a reference class in the second scope (delay - refDelay in [minOffset, maxOffset] ps). Use for DDR address/command or data lanes relative to clock.",
+      fields:[{key:"minOffset",label:"Min offset (ps)",kind:"ps",signed:true,def:-25},{key:"maxOffset",label:"Max offset (ps)",kind:"ps",signed:true,def:25},
+        C("reference","Reference delay",[["max","Slowest in reference class"],["min","Fastest in reference class"],["mean","Average of reference class"]],"max")],
+      ranges:[["minOffset","maxOffset"]]},
     // hs-rules: Parallel Segment (parallel-segment.js) and Return Path (return-path.js).
     parallelSegment:{category:"High Speed",title:"Parallel Segment",altium:"ParallelSegment",two:true,help:"Crosstalk screening: track segments of different nets (first and second scope) that run parallel closer than the parallel gap may do so for at most the parallel limit. Same layer, or broadside on adjacent copper layers. Per segment pair, or summed per net pair. Not a simulation: Tools › Signal Integrity estimates the coupled noise.",
       fields:[L("gap","Parallel gap",.25),L("limit","Parallel limit",5),C("layers","Layer checking",[["same","Same layer"],["adjacent","Adjacent layers"],["both","Same and adjacent layers"]],"same"),B("accumulate","Sum per net pair",false)]},
@@ -269,7 +273,7 @@ globalThis.WaffleRules = (() => {
   // Rule types the design rule check enforces. The others are stored for routing, fanout and fabrication tools.
   const CHECKED=new Set(ORDER.filter(t=>!["routingTopology","routingPriority","routingCorners","fanoutControl","solderMask","pasteMask","supplyNets"].includes(t)));
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
-  const NET_WIDE=new Set(["unrouted","modifiedPolygon","length","matchedLengths","delay","matchedDelays","componentClearance"]);
+  const NET_WIDE=new Set(["unrouted","modifiedPolygon","length","matchedLengths","delay","matchedDelays","relativeDelay","componentClearance"]);
   // Checks that only run in batch DRC (not online while editing).
   const BATCH_ONLY=new Set([...NET_WIDE,"routingTopology","roomDefinition"]);
   // Built-in board checks governed by doc.ruleCheckSelection alongside authored rule types.
@@ -296,7 +300,7 @@ globalThis.WaffleRules = (() => {
   // Rule types without rules here start empty, as in Altium.
   function standard(type){
     if(type==="fanoutControl")return FANOUT_DEFAULTS.map(([name,pkg,style,direction,via],i)=>make(type,name,{id:type+"-"+(i+1),priority:i+1,package:pkg,style,direction,viaPlacement:via}));
-    if(type==="fabricationTestpoint"||type==="componentHeight"||type==="modifiedPolygon"||type==="supplyNets"||type==="parallelSegment"||type==="returnPath"||type==="length"||type==="matchedLengths"||type==="delay"||type==="matchedDelays"||type==="returnPathVia"||type==="boardOutlineClearance"||type==="viaStub"||type==="layerPairs"||type==="hdiVias"||type==="dfaSpacing"||type==="zClearance"||type==="componentClearance"||type==="currentCapacity"||type==="creepage")return [];
+    if(type==="fabricationTestpoint"||type==="componentHeight"||type==="modifiedPolygon"||type==="supplyNets"||type==="parallelSegment"||type==="returnPath"||type==="length"||type==="matchedLengths"||type==="delay"||type==="matchedDelays"||type==="relativeDelay"||type==="returnPathVia"||type==="boardOutlineClearance"||type==="viaStub"||type==="layerPairs"||type==="hdiVias"||type==="dfaSpacing"||type==="zClearance"||type==="componentClearance"||type==="currentCapacity"||type==="creepage")return [];
     return [make(type,null,{id:type+"-1"})];
   }
 
@@ -327,7 +331,7 @@ globalThis.WaffleRules = (() => {
     }
   }
   function checkField(f,v,where,type){
-    if(f.kind==="ps"){if(v===null||v===undefined){if(f.optional)return;fail(where+" requires a value.");}if(typeof v!=="number"||!Number.isFinite(v)||v<0||v>1e6)fail(where+" must be a delay from 0 to 1000000 ps.");return;}
+    if(f.kind==="ps"){if(v===null||v===undefined){if(f.optional)return;fail(where+" requires a value.");}if(typeof v!=="number"||!Number.isFinite(v)||(f.signed?Math.abs(v)>1e6:(v<0||v>1e6)))fail(where+(f.signed?" must be a delay from -1000000 to 1000000 ps.":" must be a delay from 0 to 1000000 ps."));return;}
     if(f.kind==="volts"){if(!Number.isFinite(v))fail(where+" requires a finite voltage.");return;}
     if(f.kind==="amps"){if(typeof v!=="number"||!Number.isFinite(v)||v<0||v>1000)fail(where+" must be a current from 0 to 1000 A.");return;}
     if(f.kind==="length")return checkLength(f,v,where);
@@ -616,7 +620,7 @@ globalThis.WaffleRules = (() => {
     return mine===strip(S.legacyOf(doc,proj))||mine===strip(env.model.legacy())?env:null;
   }
   const netSubject = net => ({kind:"net",name:net,net});
-  const NET_TIMING_RULES = new Set(["length","delay","matchedLengths","matchedDelays"]);
+  const NET_TIMING_RULES = new Set(["length","delay","matchedLengths","matchedDelays","relativeDelay"]);
   const allScope = s => !s || s.kind === "all" || globalThis.WaffleDesignQueryRecord?.isAll(s) === true;
   // A board run or a sheet run owns one context. Both sides, coverage and every
   // candidate reuse its compiled closures; a Working Copy never shares its class
@@ -1056,7 +1060,7 @@ globalThis.WaffleRules = (() => {
   // The optional modules that check a rule type: without one, drc() notes "… need the … module".
   // An editor-thread caller loads the ones its rules use (WaffleDRC.prepare); the worker has them all.
   const RULE_MODULES={viaStub:"WaffleViaStubs",dfaSpacing:"WaffleDFA",length:"WaffleLength",matchedLengths:"WaffleLength",
-    delay:"WaffleTiming",matchedDelays:"WaffleTiming",componentClearance:"WaffleCollision3D",routingTopology:"WaffleTopology",
+    delay:"WaffleTiming",matchedDelays:"WaffleTiming",relativeDelay:"WaffleTiming",componentClearance:"WaffleCollision3D",routingTopology:"WaffleTopology",
     parallelSegment:"WaffleParallelSegment",returnPath:"WaffleReturnPath",currentCapacity:"WaffleIPC2152",returnPathVia:"WaffleViaFence",
     zClearance:"WaffleZClearance",flexRouting:"WaffleFlexDRC",flexBuild:"WaffleFlexDRC",width:"WaffleImpedanceChecks",diffPairsRouting:"WaffleImpedanceChecks"};
   function modulesFor(rules,doc){
@@ -2185,7 +2189,7 @@ globalThis.WaffleRules = (() => {
     // All matched paths in this pass use the same per-net copper and pad graphs.
     const xsActive=Object.entries(xsBy).some(([type,rules])=>(!only||only.has(type))&&rules.length);
     const L=globalThis.WaffleLength;
-    const timing=xsActive||active("matchedLengths")||active("delay")||active("matchedDelays");
+    const timing=xsActive||active("matchedLengths")||active("delay")||active("matchedDelays")||active("relativeDelay");
     const routingIndex=timing&&L ? L.routingIndex(doc,defs,{project:options.project}) : undefined;
     if(active("length")||active("matchedLengths")){
       const lengths=globalThis.WaffleLength?.netLengths?netLengths(doc,defs,{viaHeights:options.viaHeights}):null;
@@ -2208,8 +2212,8 @@ globalThis.WaffleRules = (() => {
             flag(r,{id:e?.id,title:"Differential pair "+p.name+" ("+p.positive+" / "+p.negative+")",what:"Intra-pair skew",actual:skew,required:r.pairTolerance,limit:"max",at:e?.first});}}
       }
     }
-    // Propagation Delay and Matched Delays (timing-vision.js): delays from the layer stack.
-    if(active("delay")||active("matchedDelays")){const T=globalThis.WaffleTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex,project:options.project});else notes.push("Delay checks need the timing module (timing-vision.js).");}
+    // Propagation Delay, Matched Delays and Relative Delay (timing-vision.js): delays from the layer stack.
+    if(active("delay")||active("matchedDelays")||active("relativeDelay")){const T=globalThis.WaffleTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex,project:options.project});else notes.push("Delay checks need the timing module (timing-vision.js).");}
     if(xsActive){const X=globalThis.WaffleXSignals;if(X)X.drc(doc,defs,{routingIndex,project:options.project,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
     // hs-rules: routing topology (topology.js), parallel segments (parallel-segment.js), return path (return-path.js).
     if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.WaffleTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else notes.push("Routing topology checks need the topology module (topology.js).");}
@@ -3356,9 +3360,9 @@ globalThis.WaffleRules = (() => {
       if(!t.fields.length){fs.append(el("p","This rule has no values. Every net in scope is checked.","rules-help"));return fs;}
       for(const f of t.fields){
         if(f.kind==="length")grid.append(field(f.label,lengthInput(r,f,()=>r,f.key,f.label),f.info?"Used by routing tools. Not checked.":null));
-        else if(f.kind==="ps"){const n=el("input");n.type="number";n.min="0";n.step="0.1";n.value=r[f.key]==null?"":String(r[f.key]);n.placeholder=f.optional?"none":"";n.setAttribute("aria-label",f.label);
-          numberField(n,r,[f.key],{unit:"ps",min:0,max:1e6,optional:!!f.optional});
-          n.onchange=()=>{const t=n.value.trim();if(!t&&f.optional){r[f.key]=null;feedback.textContent="";return;}const v=Number(t);if(!Number.isFinite(v)||v<0||v>1e6){n.value=r[f.key]==null?"":String(r[f.key]);return report(Error(f.label+" must be a delay from 0 to 1000000 ps."));}r[f.key]=v;feedback.textContent="";};
+        else if(f.kind==="ps"){const n=el("input");n.type="number";if(!f.signed)n.min="0";n.step="0.1";n.value=r[f.key]==null?"":String(r[f.key]);n.placeholder=f.optional?"none":"";n.setAttribute("aria-label",f.label);
+          numberField(n,r,[f.key],{unit:"ps",min:f.signed?-1e6:0,max:1e6,optional:!!f.optional});
+          n.onchange=()=>{const t=n.value.trim();if(!t&&f.optional){r[f.key]=null;feedback.textContent="";return;}const v=Number(t);if(!Number.isFinite(v)||(f.signed?Math.abs(v)>1e6:(v<0||v>1e6))){n.value=r[f.key]==null?"":String(r[f.key]);return report(Error(f.label+(f.signed?" must be a delay from -1000000 to 1000000 ps.":" must be a delay from 0 to 1000000 ps.")));}r[f.key]=v;feedback.textContent="";};
           grid.append(field(f.label,n));}
         else if(f.kind==="volts"){const n=el("input");n.type="number";n.step="any";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label);
           numberField(n,r,[f.key],{unit:"V"});

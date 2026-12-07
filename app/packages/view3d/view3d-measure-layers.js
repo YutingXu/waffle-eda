@@ -906,33 +906,41 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     return {from, to, zBot, zTop, kind, connectedLayers};
   }
 
-  function resolveBackdrill(via, span, elevations) {
-    const bd = via?.backdrill;
-    if (!bd || typeof bd !== "object" || !isCopperKey(bd.toLayer)) return null;
-    const stop = elevations.copper.get(bd.toLayer);
-    if (!stop) return null;
-    const side = bd.from === "bottom" ? "bottom" : "top";
-    const stubMax = Number.isFinite(bd.stubMax) ? Math.max(0, bd.stubMax) : 0.2;
-    const drill = Number.isFinite(bd.diameter) && bd.diameter > 0 ? bd.diameter : round((via.drill || 0) + 0.2);
+  function resolveBackdrills(via, span, elevations) {
     const VS = globalThis.WaffleViaStack;
-    const limitRaw = VS?.backdrillStop
-      ? VS.backdrillStop({side, stubMax}, [stop.z0, stop.z1])
-      : (side === "top" ? stop.z1 + stubMax : stop.z0 - stubMax);
-    const limit = Math.max(span.zBot, Math.min(span.zTop, limitRaw));
-    if (side === "top") {
-      if (!(span.zTop - limit > 1e-5)) return null;
-      return {
-        side, stopLayer: bd.toLayer, stubMax, drill,
-        boreZ0: round(limit), boreZ1: round(span.zTop),
-        platedZ0: round(span.zBot), platedZ1: round(limit)
-      };
+    const entries = VS?.backdrillsOf ? VS.backdrillsOf(via) : (() => {
+      const bd = via?.backdrill;
+      if (!bd || typeof bd !== "object") return [];
+      const list = [];
+      if (bd.top && isCopperKey(bd.top.toLayer)) list.push({side: "top", ...bd.top});
+      if (bd.bottom && isCopperKey(bd.bottom.toLayer)) list.push({side: "bottom", ...bd.bottom});
+      if (!list.length && isCopperKey(bd.toLayer)) list.push({side: bd.from === "bottom" ? "bottom" : "top", ...bd});
+      return list;
+    })();
+    const out = [];
+    for (const bd of entries) {
+      if (!isCopperKey(bd.toLayer)) continue;
+      const stop = elevations.copper.get(bd.toLayer);
+      if (!stop) continue;
+      const side = bd.side === "bottom" ? "bottom" : "top";
+      const stubMax = Number.isFinite(bd.stubMax) ? Math.max(0, bd.stubMax) : 0.2;
+      const drill = Number.isFinite(bd.diameter) && bd.diameter > 0 ? bd.diameter : round((via.drill || 0) + 0.2);
+      const limitRaw = VS?.backdrillStop
+        ? VS.backdrillStop({side, stubMax}, [stop.z0, stop.z1])
+        : (side === "top" ? stop.z1 + stubMax : stop.z0 - stubMax);
+      const limit = Math.max(span.zBot, Math.min(span.zTop, limitRaw));
+      if (side === "top") {
+        if (!(span.zTop - limit > 1e-5)) continue;
+        out.push({side, stopLayer: bd.toLayer, stubMax, drill, boreZ0: round(limit), boreZ1: round(span.zTop), platedZ0: round(span.zBot), platedZ1: round(limit)});
+      } else {
+        if (!(limit - span.zBot > 1e-5)) continue;
+        out.push({side, stopLayer: bd.toLayer, stubMax, drill, boreZ0: round(span.zBot), boreZ1: round(limit), platedZ0: round(limit), platedZ1: round(span.zTop)});
+      }
     }
-    if (!(limit - span.zBot > 1e-5)) return null;
-    return {
-      side, stopLayer: bd.toLayer, stubMax, drill,
-      boreZ0: round(span.zBot), boreZ1: round(limit),
-      platedZ0: round(limit), platedZ1: round(span.zTop)
-    };
+    return out;
+  }
+  function resolveBackdrill(via, span, elevations) {
+    return resolveBackdrills(via, span, elevations)[0] || null;
   }
 
   // Resolve split rigid-flex regions with their 3D [z0, z1] elevations matching WaffleSTEP.
@@ -1041,11 +1049,14 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const d = item.drill;
         if (!(d > 0)) continue;
         const span = resolveViaSpan(item, elevations);
-        const bd = resolveBackdrill(item, span, elevations);
+        const bds = resolveBackdrills(item, span, elevations);
         const reg = flexRegions?.regionAt([item.x, item.y]) || null;
-        const rawZ0 = bd ? bd.platedZ0 : round(span.zBot);
-        const rawZ1 = bd ? bd.platedZ1 : round(span.zTop);
-        const [z0, z1] = clampZToRegion(rawZ0, rawZ1, reg, span.kind === "via" && !bd);
+        let rawZ0 = round(span.zBot), rawZ1 = round(span.zTop);
+        for (const bd of bds) {
+          if (bd.side === "top") rawZ1 = Math.min(rawZ1, bd.platedZ1);
+          else rawZ0 = Math.max(rawZ0, bd.platedZ0);
+        }
+        const [z0, z1] = clampZToRegion(rawZ0, rawZ1, reg, span.kind === "via" && !bds.length);
         const {rInner, rOuter, rHole} = radiiFor(d);
         if (z1 > z0 + 1e-6) {
           barrels.push({
@@ -1058,19 +1069,19 @@ globalThis.WaffleView3DMeasureLayers = (() => {
             endpoints: null, slotLength: 0,
             fromLayer: span.from, toLayer: span.to,
             z0, z1, rInner, rOuter, rHole,
-            backdrilled: !!bd,
+            backdrilled: bds.length > 0,
             connectedLayers: span.connectedLayers,
             padW: item.diameter || 0, padH: item.diameter || 0
           });
         }
-        if (bd) {
+        for (const bd of bds) {
           const [bz0, bz1] = clampZToRegion(bd.boreZ0, bd.boreZ1, reg, false);
           if (bz1 > bz0 + 1e-5) {
             const br = bd.drill / 2;
             const bOuter = round(Math.max(br * 0.5, br - 0.002));
             const bInner = round(Math.max(bOuter * 0.5, Math.min(bOuter - 0.002, Math.max(br * 0.85, br - 0.01))));
             backdrills.push({
-              id: (item.id || "via") + ":backdrill",
+              id: (item.id || "via") + (bds.length > 1 ? ":backdrill:" + bd.side : ":backdrill"),
               viaId: item.id || null,
               x: item.x, y: -item.y,
               drill: bd.drill,

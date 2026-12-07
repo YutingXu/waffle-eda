@@ -42,6 +42,8 @@
 .pdn-res-body .ui-tool-table-wrap {margin:0;border:0;border-radius:0}
 .pdn-res-body .ui-tool-table {inline-size:100%}
 .pdn-res-body .ui-tool-notes {margin:0;padding:var(--s-8) var(--s-12) var(--s-8) var(--s-24);font-size:var(--fs-11);color:var(--muted);line-height:var(--lh-loose)}
+.pdn-ac-wrap {display:flex;flex-direction:column;gap:var(--s-6);padding:var(--s-8)}
+.pdn-ac-plot {display:block;inline-size:100%;block-size:152px;color:var(--text)}
 .pdn-readout {margin:0;font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums}
 .pdn-status {font-size:var(--fs-11);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pdn-status[data-kind=error] {color:var(--error)}

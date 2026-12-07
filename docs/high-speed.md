@@ -81,10 +81,43 @@ its delay includes that part.
 
 Matched Delays and Propagation Delay rules work in picoseconds. The delay of each layer comes
 from the stack-up: the effective permittivity of microstrip or stripline, from the impedance
-models. Each via adds its barrel and pad terms, and imported package pin delays are added too.
+models (including frequency-dependent Dk/Df, glass weave resin content, copper foil roughness and
+surface finish loss). Each via adds its per-via-type delay (microvia, blind, buried or through,
+accounting for exact transition Z-span and un-backdrilled vs backdrilled stub capacitance, with
+optional per-type, layer-pair or via-template delay overrides in `timing.viaDelays`). Imported
+package pin delays are added too.
+
+**Relative Delay** rules constrain signed arrival-time offsets (min/max ps) between two signal
+classes or xSignal classes (for example `ADDR_CMD` relative to `CLK`), referencing the max, min or
+mean delay of the reference group. The xSignals Wizard emits Relative Delay rules on delay-based
+DDR presets.
+
 The members of a differential pair are timed in odd mode, with the pair's gap (or impedance profile)
-from its Differential Pairs Routing rule, so a gap change re-times the pair.
-Pairs can be held to a phase tolerance (ps).
+from its Differential Pairs Routing rule, so a gap change re-times the pair. Pairs can be held to a
+phase tolerance (ps).
+
+## Editable length-tuning objects
+
+Placed meanders are persistent design objects (`lengthTuning.meanders`) that stay editable after
+commit:
+
+- **On-canvas grips.** Selecting any track of a placed meander draws its tuning envelope and three
+  drag handles: start/end window grips (`ew-resize`) and an amplitude/side grip (`ns-resize`).
+- **Properties & context menu.** Edit Pattern, Sides, Amplitude, Gap, Miter, Rounding or Target
+  directly in Properties, or choose **Retune Meander**, **Regenerate Meander** or **Remove Meander**
+  from Properties, the track context menu, or the Length Manager's Placed Meanders list.
+
+## Stackup material library and dual-side backdrilling
+
+- **Material library (`WaffleStackupMaterials`).** Pick laminates (FR-4, IS410, FR408HR, Megtron 6/7,
+  RO4350B, RO4003C, Polyimide, etc.), glass styles (106–7628 with resin-content Dk/Df adjustment),
+  copper foils (STD, RTF, VLP, HVLP, RA with Hammerstad/Groisse/Huray roughness), solder masks (with
+  Df) and surface finishes (ENIG, HASL, Immersion Silver/Tin, OSP) in the Layer Stack Manager. Both
+  closed-form and 2D field solvers evaluate Djordjevic-Sarkar or tabular Dk(f)/Df(f) dispersion and
+  per-layer roughness.
+- **Dual-side backdrilling.** Vias and via templates support independent top and bottom backdrills
+  with a board-level **Backdrill Pairs** table in the Layer Stack Manager's Via Types tab, feeding
+  through to DRC, Via Stubs, Gerber/Excellon, IPC-2581, ODB++, IPC-356, Altium export and 3D view.
 
 ### Neck-down and auto-shrink
 
@@ -118,6 +151,12 @@ The Return Path rule checks the reference plane under every track in its scope. 
 - Layer changes where the reference changes. When the reference stays on the same net, a
   stitching via must lie within the distance. When it changes net, a stitching capacitor must
   lie within the capacitor distance.
+
+**Live return-path feedback while routing.** Toggle **View › Return Path While Routing** (or
+**Preferences › Routing › Live return-path feedback**) to highlight reference voids (with live Z0
+discontinuity estimates), plane-split crossings and missing layer-change return vias directly on
+the in-progress route preview, with a one-click status-bar action to place a suggested companion
+stitching via.
 
 Each violation says how to fix it. For a missing stitching via, it proposes a free site for a
 via of the reference net.

@@ -206,7 +206,7 @@ globalThis.WaffleThermalView = (() => {
       if (x < minX) minX = x; if (x > maxX) maxX = x;
       if (y < minY) minY = y; if (y > maxY) maxY = y;
     };
-    const outline = doc?.board?.outline;
+    const outline = Array.isArray(doc?.outline) ? doc.outline : doc?.board?.outline;
     if (Array.isArray(outline)) for (const p of outline) if (Array.isArray(p)) grow(p[0], p[1]); else if (p) grow(p.x, p.y);
     if (!fin(minX) && Array.isArray(doc?.items)) {
       for (const it of doc.items) {
@@ -248,7 +248,7 @@ globalThis.WaffleThermalView = (() => {
     const tx = x => ox + x * sc, ty = y => oy + y * sc;
 
     // Board outline substrate
-    const outline = Array.isArray(doc.board?.outline) && doc.board.outline.length >= 3 ? doc.board.outline : null;
+    const outline = Array.isArray(doc.outline) && doc.outline.length >= 3 ? doc.outline : (Array.isArray(doc.board?.outline) && doc.board.outline.length >= 3 ? doc.board.outline : null);
     g.beginPath();
     if (outline) {
       outline.forEach((p, i) => {
@@ -266,7 +266,7 @@ globalThis.WaffleThermalView = (() => {
     // Copper pours, tracks (it.points polylines), vias and parts
     const items = Array.isArray(doc.items) ? doc.items : [];
     for (const it of items) {
-      if (it.kind === "pour" && Array.isArray(it.points) && it.points.length >= 3) {
+      if ((it.kind === "polygon" || it.kind === "pour") && !it.cutout && !it.shelved && !it.keepout && Array.isArray(it.points) && it.points.length >= 3) {
         g.beginPath();
         it.points.forEach((p, i) => { if (i === 0) g.moveTo(tx(p[0]), ty(p[1])); else g.lineTo(tx(p[0]), ty(p[1])); });
         g.closePath();
@@ -503,7 +503,7 @@ globalThis.WaffleThermalView = (() => {
     const srcSec = el("div", null, "ui-workspace-sec");
     const srcHd = el("div", null, "ui-workspace-sec-hd"); srcHd.append(el("span", "Heat Sources"), el("span", totalPower + " W", "ui-badge"));
     const inc = el("div", null, "thm-checks");
-    inc.append(check("Component power", S.includeParts, v => { S.includeParts = v; }), check("PDN I²R losses", S.includePDN, v => { S.includePDN = v; }));
+    inc.append(check("Component power", S.includeParts, v => { S.includeParts = v; }), check("PDN I²R losses", S.includePDN, v => { S.includePDN = v; }), check("Coupled electro-thermal (ρ(T))", S.coupled, v => { S.coupled = v; }));
     srcSec.append(srcHd, inc);
 
     // Component powers disclosure
@@ -636,8 +636,8 @@ globalThis.WaffleThermalView = (() => {
     const stats = el("div", null, "ui-stat-grid thm-stats");
     const rs = R?.report?.summary;
     stats.append(
-      statCell("Peak temp", rs ? rs.maxTemperature + " °C" : "—", rs ? (rs.maxTemperature >= WARN_C ? "danger" : "success") : ""),
-      statCell("Max rise", rs ? "+" + rs.maxRise + " °C" : "—"),
+      statCell("Peak board", rs ? rs.maxTemperature + " °C" : "—", rs ? (rs.maxTemperature >= WARN_C ? "danger" : "success") : ""),
+      statCell("Peak Tj", rs?.maxJunction != null ? rs.maxJunction + " °C" : (rs ? "+" + rs.maxRise + " °C" : "—"), rs?.overJunctionLimit ? "danger" : (rs?.maxJunction != null ? "success" : "")),
       statCell("Total power", (rs ? rs.power : totalPower) + " W"));
     right.append(stats);
 
@@ -673,13 +673,16 @@ globalThis.WaffleThermalView = (() => {
       const rep = R.report, s = rep.summary;
       if (view.sub === "hotspots") rBody.append(table(["Where", "Layer", "Rise", "Temp"], rep.hotspots.map(h => ({id: h.id, at: h.at, status: h.temperature >= WARN_C ? "fail" : "",
         cells: [(h.ref ? h.ref + " · " : "") + h.at[0].toFixed(1) + ", " + h.at[1].toFixed(1), h.layer, "+" + h.rise.toFixed(1) + " °C", h.temperature.toFixed(1) + " °C"]}))));
-      if (view.sub === "parts") rBody.append(table(["Part", "Power", "Board temp", "From"], rep.parts.map(p => ({id: p.id, at: p.at, status: p.temperature >= WARN_C ? "fail" : "",
-        cells: [p.ref, p.power + " W", p.temperature == null ? "—" : p.temperature.toFixed(1) + " °C", p.source]})), "No powered parts."));
+      if (view.sub === "parts") rBody.append(table(["Part", "Power", "Board", "Tj", "Max Tj", "Margin", "θJB"], rep.parts.map(p => ({id: p.id, at: p.at, status: p.status === "fail" ? "fail" : p.temperature >= WARN_C ? "fail" : "",
+        cells: [p.ref, p.power + " W", p.temperature == null ? "—" : p.temperature.toFixed(1) + " °C", p.tj == null ? "—" : p.tj.toFixed(1) + " °C", p.tjMax != null ? p.tjMax + " °C" : "—", p.margin == null ? "—" : (p.margin >= 0 ? "+" : "") + p.margin.toFixed(1) + " °C", p.thetaJB != null ? p.thetaJB + " °C/W" : "—"]})), "No powered parts."));
       if (view.sub === "model") {
         const notes = el("ul", null, "ui-tool-notes");
         notes.append(el("li", "Grid " + s.pitch + " mm, " + s.nodes.toLocaleString() + " nodes, " + s.iterations + " CG iterations (MIC(0)), " + Math.round(R.ms) + " ms; energy balance " + (s.balance * 100).toFixed(3) + " %."));
+        if (rep.coupled) {
+          const c = rep.coupled;
+          notes.append(el("li", "Coupled electro-thermal: " + c.iterations + " iteration" + (c.iterations === 1 ? "" : "s") + (c.runaway ? " — thermal runaway detected" : c.converged ? " (converged, max ΔT " + c.maxDeltaT + " °C)" : " (max ΔT " + c.maxDeltaT + " °C)") + "."));
+        }
         for (const a of rep.assumptions) notes.append(el("li", a));
-        notes.append(el("li", "Not modelled: component bodies and their own cooling, air heating and flow direction, enclosures, transients, lead conduction in plated holes. Expect ±30 % on the rise."));
         for (const n of rep.notes) notes.append(el("li", n));
         rBody.append(notes);
       }
@@ -705,6 +708,19 @@ globalThis.WaffleThermalView = (() => {
     const S = TH().normalize(setup), defs = H.defs(), t0 = now(), my = ++stamp;
     if (ui.run) ui.run.disabled = true;
     try {
+      if (S.coupled) {
+        say("Running coupled electro-thermal iteration (PDN ρ(T) ↔ Thermal)…");
+        const out = TH().analyzeCoupled(doc, defs, S, {project: H.project()});
+        if (my !== stamp) return;
+        state.map = {docId: doc.id, revision: H.revision(), job: out.job, res: out.result, report: out.report, stamp: my, ms: now() - t0};
+        images.clear();
+        const c = out.coupled, rs = out.report.summary;
+        say("Coupled solved in " + c.iterations + " iter (" + Math.round(now() - t0) + " ms) · peak " + rs.maxTemperature + " °C" + (rs.maxJunction != null ? " · Tj " + rs.maxJunction + " °C" : "") + (c.runaway ? " · RUNAWAY" : ""), c.runaway || rs.overJunctionLimit || rs.maxTemperature >= WARN_C ? "warn" : "ok");
+        mapMessages(false);
+        fadeIn();
+        paint(); H.invalidate();
+        return;
+      }
       // PDN I²R: reuse fresh PDN Analyzer results for this board, else solve the saved setups.
       let pdn = [];
       if (S.includePDN && globalThis.WafflePDN) {
@@ -754,6 +770,10 @@ globalThis.WaffleThermalView = (() => {
     const name = H.project().documents.find(x => x.id === R.docId)?.name || "", s = R.report.summary;
     const list = R.report.hotspots.map(h => ({class: h.temperature >= WARN_C ? "Warning" : "Info", source: "Thermal", document: name, documentId: R.docId, objectId: h.id || null, point: h.at,
       text: "Hotspot (estimate) " + (h.ref ? "near " + h.ref + " " : "") + "on " + h.layer + ": +" + h.rise.toFixed(1) + " °C, " + h.temperature.toFixed(1) + " °C at " + s.ambient + " °C ambient"}));
+    for (const p of R.report.parts || []) if (p.status === "fail" && p.tj != null) {
+      list.push({class: "Warning", source: "Thermal", document: name, documentId: R.docId, objectId: p.id || null, point: p.at,
+        text: "Junction temp " + p.ref + ": Tj " + p.tj.toFixed(1) + " °C exceeds max " + p.tjMax + " °C (board " + (p.temperature?.toFixed(1) ?? "—") + " °C, θJB " + p.thetaJB + " °C/W)"});
+    }
     list.push({class: "Info", source: "Thermal", document: name, documentId: R.docId, text: "Temperature rise map (estimate): peak +" + s.maxRise + " °C, " + s.power + " W, " + s.pitch + " mm grid."});
     if (show) M.show(H.messageContext?.(), {title: "Thermal", group: "Thermal", messages: list, focus: true}); else M.set("Thermal", list);
   }

@@ -893,7 +893,7 @@
     const ghost=tool==="label"&&!pcb()&&pointer&&globalThis.WaffleSchPlace?WaffleSchPlace.labelGhost(snapAt(pointer)):tool==="sch-place"&&pointer?globalThis.WaffleSchObjects?.preview(snapAt(pointer)):movingObject&&pointer?moveProjection(snapAt(pointer)):pending&&pointer?{kind:"part",id:"preview",def:pending.id,ref:focusedPart?.ref||(pending.prefix||"U")+"?",value:pending.value||"",x:snapAt(pointer)[0],y:snapAt(pointer)[1],angle:ghostAngle,...(!pcb()&&!focusedPart&&globalThis.WaffleSchPlace?WaffleSchPlace.ghostPart(pending,project,doc()):{})}:null;
     const measureTo=measureEnd||(tool==="measure"&&measureStart&&pointer?snapAt(pointer):null);
     const measure=measureStart&&measureTo?{a:measureStart,b:measureTo,text:measureText(measureStart,measureTo)}:null;
-    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=pcbEdit&&ghost?pcbEdit.renderDefs(defs,ghost):defs,opts={...lineOpts(),measure,block:blockOverlay()||(routeCorridor&&pcb()?corridorNow():null),marquee:drag?.kind==="box"&&drag.moved?boxOf(drag.origin,pointer||drag.origin):pickFrom&&pointer?boxOf(pickFrom,pointer):null,paste:drag?.copy?.plan||paste,pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,lengthTuning:lengthSession?.overlay?.(),viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
+    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=pcbEdit&&ghost?pcbEdit.renderDefs(defs,ghost):defs,opts={...lineOpts(),measure,block:blockOverlay()||(routeCorridor&&pcb()?corridorNow():null),marquee:drag?.kind==="box"&&drag.moved?boxOf(drag.origin,pointer||drag.origin):pickFrom&&pointer?boxOf(pickFrom,pointer):null,paste:drag?.copy?.plan||paste,pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,lengthTuning:lengthSession?.overlay?.()||(drag?.kind==="meander-resize"?drag.session.overlay():null),viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
     const started=trace?performance.now():0;
     const reused=view.render(d,drawDefs,opts,activePane.size);pointerOnly=false;
     if(renderedPane?.size?.width&&renderedPane.size.height)trace.draw(renderedPane.canvas,started,performance.now());
@@ -1211,7 +1211,7 @@
       const fenceId=pcb()&&globalThis.WaffleViaFence?WaffleViaFence.fenceOfSelection(d,selectedIds):null;
       const meanderId=!fenceId&&pcb()&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength?WaffleLength.meanderOfSelection(d,selectedIds):null;
       if(fenceId)WaffleViaFence.inspector(panel,{...fenceCtx(),fenceId});
-      else if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
+      else if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),ui:{section,row,field,button},startRetune:startMeanderRetune,select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
       else pcbEdit?.inspectMulti(panel,s);
       return;
     }
@@ -1278,7 +1278,7 @@
       }
       if(pcb())globalThis.WafflePCBDraw?.inspectItem(s,item);
       pcbEdit?.inspectItem(s,item,group);
-      if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength){const meanderId=WaffleLength.meanderOfSelection(d,[item.id]);if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});}
+      if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength){const meanderId=WaffleLength.meanderOfSelection(d,[item.id]);if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),ui:{section,row,field,button},startRetune:startMeanderRetune,select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});}
       if(item.kind==="part"){
         const extend=(inspector,target)=>inspector.extend(target,item,def,{pcb:pcb(),unit:unit(),edit:editItem,info,group});
         if(globalThis.WafflePartInspector)extend(WafflePartInspector,s);else globalThis.WaffleLazy?.appendOnLoad("WafflePartInspector",s,extend,info);
@@ -1512,7 +1512,7 @@
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
     for(const w of A.implicitPinWires(d,defs,targets,{selected:ids,query:b=>view.query(d,defs,b)}))ids.add(w.id);
     const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
-    edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,[]);
+    edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(pcb())globalThis.WaffleLength?.cleanupMeanders?.(doc(),ids);if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,[]);
   }
   function storeSelection(copy,cut){
     if(!copy)return;
@@ -1760,11 +1760,19 @@
   function trackHit(p){return view.hit(doc(),defs,p,{...lineOpts(),kinds:["track"]});}
   // Interactive length tuning (Route menu, T R / T I): the first click picks a track
   // segment, moving previews the meander, the second click commits as one undo step.
+  function startMeanderRetune(meanderId,kind){
+    if(!pcb()||!globalThis.WaffleLength)return;
+    try{
+      tool=kind==="pair"?"length-tune-pair":kind==="skew"?"length-tune-skew":"length-tune";
+      lengthSession=WaffleLength.begin(doc(),defs,{meanderId,pair:kind==="pair"||kind==="skew",skew:kind==="skew",revision,project,...lengthPrefs});
+      lengthPointer=null;syncTools();draw();info("Move cursor to retune meander; click to commit, Tab for properties, Escape to cancel.");
+    }catch(e){lengthSession=null;info(e.message);}
+  }
   function lengthClick(p){
     if(lengthSession){
       updateTuning(pointer||p);const s=lengthSession,plan=s.commit(),pr=s.properties();lengthSession=null;lengthPointer=null;
       for(const k of ["style","amplitude","gap","miter","sides","rounding"])if(pr[k]!=null&&!(pr.phase&&k==="style"))lengthPrefs[k]=pr[k];
-      if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length))edit(()=>WaffleLength.applyPlan(doc(),plan),"Length tuning",planItems(plan));
+      if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length||plan.meanders?.set?.length||plan.meanders?.remove?.length))edit(()=>WaffleLength.applyPlan(doc(),plan),"Length tuning",planItems(plan));
       info("Click another track to tune, or Escape to finish.");draw();return;
     }
     const at=pointer||p,item=trackHit(at);
@@ -2130,6 +2138,18 @@
       if(!globalThis.WaffleLength){if(lazyRetry(a,"WaffleLength",()=>dispatchAction(a)))break;info("This feature is unavailable in this build.");break;}
       if(!pcb()){const board=A.preferredDocument(project,"pcb",current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
       setTool(a);info(a==="length-tune-phase"?"Click a track of a differential pair: bumps keep it in phase up to the cursor. 1/2 distance, 3/4 tolerance, [/] rounding, Tab properties.":"Click a track to tune its length. 1/2 amplitude, 3/4 gap, ,/. miter, [/] sawtooth rounding, Tab properties.");break;
+    case "meander-retune":case "meander-regenerate":case "meander-remove":{
+      if(!pcb()||!globalThis.WaffleLength)break;
+      const d=doc(),mid=WaffleLength.meanderOfSelection(d,selectedIds)||WaffleLength.meanderOfItem(d,active());
+      if(!mid){info("Select a placed meander first.");break;}
+      const def=WaffleLength.meanderById(d,mid);
+      if(a==="meander-retune"){startMeanderRetune(mid,def?.kind);break;}
+      const plan=a==="meander-remove"?WaffleLength.removeMeanderPlan(d,[mid]):WaffleLength.retune(d,defs,[mid],{project});
+      if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length||plan.meanders?.set?.length||plan.meanders?.remove?.length)){
+        edit(()=>WaffleLength.applyPlan(d,plan),a==="meander-remove"?"Remove meander":"Regenerate meander",planItems(plan));
+        info(a==="meander-remove"?"Meander removed":"Meander regenerated");
+      }else if(plan?.failed?.length)info(plan.failed[0].reason||"Could not regenerate meander");
+      inspect();draw();break;}
     case "layer-controls":if(!pcb()){info("Layer controls are for board layouts.");break;}executeKey(a);break;
     case "view-config":case "view-2d":case "view-3d":case "view-planning":case "grid-picker":case "grid-custom":case "grid-next":/* integ-grid */executeKey(a);break;
     case "polygon-pour":case "repour":
@@ -2333,6 +2353,12 @@
     // Schematic: clicking any grip of the selected resizable card resizes it even on the grip's outer half.
     const gripResize=!pcb()&&!e.shiftKey&&!copy&&selectedWire&&!(e.ctrlKey||e.metaKey)&&globalThis.WaffleSchObjects?.resizeAt?.(selectedWire,p,7/view.scale(),doc(),defs);
     if(gripResize){drag={kind:"resize",id:e.pointerId,item:selectedWire,start:s,resize:gripResize,before:null};canvas.style.cursor=gripCursor(gripResize.grip);info("Drag to size. Escape cancels.");return;}
+    // PCB: clicking a grip handle on a selected parametric meander resizes its span or amplitude.
+    const meanderGrip=pcb()&&!e.shiftKey&&!copy&&!(e.ctrlKey||e.metaKey)&&selectedIds.size>0&&doc().lengthTuning?.meanders?.length&&globalThis.WaffleLength?.resizeAt?.(doc(),selectedIds,p,7/view.scale());
+    if(meanderGrip){
+      const sess=WaffleLength.beginResize(doc(),defs,meanderGrip.meanderId,meanderGrip.handle,{project,revision});
+      if(sess){drag={kind:"meander-resize",id:e.pointerId,start:s,session:sess,moved:false};canvas.style.cursor=meanderGrip.handle==="amplitude"?"ns-resize":"ew-resize";info("Drag handle to resize meander. Escape cancels.");return;}
+    }
     const onGrip=WaffleWireEdit.endpointAt(selectedWire,p,gripRadius)!==null;
     // Altium: a press on a part's Designator, Comment or visible parameter takes that text, not the part
     // (unless the part is one of several selected objects, which then move together).
@@ -2430,6 +2456,12 @@
     /* chords-corner */if(drag?.corner&&drag.kind==="move"&&globalThis.WaffleAltiumTools)p=WaffleAltiumTools.constrain(drag.corner,drag.origin,p);
     if(drag?.kind==="box" && Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)drag.moved=true;
     if(drag?.kind==="copy"&&(drag.copy.plan||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3))drag.copy.move(p);
+    if(drag?.kind==="meander-resize"&&(drag.moved||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
+      drag.moved=true;
+      const r=drag.session.move(p);
+      if(r?.gauge?.text)info(r.gauge.text);
+      drawPointer();return;
+    }
     if(drag?.kind==="resize"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
       if(!drag.before)drag.before=snapshot();
       const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
@@ -2578,6 +2610,15 @@
     return null;
   }
   function finalizeDrag(d,cancel){
+    if(d?.kind==="meander-resize"){
+      drag=null;canvas.style.cursor="";
+      if(d.moved&&!cancel){
+        const plan=d.session.commit();
+        if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length||plan.meanders?.set?.length||plan.meanders?.remove?.length))
+          edit(()=>WaffleLength.applyPlan(doc(),plan),"Resize meander",planItems(plan));
+      }else d.session.cancel();
+      inspect();draw();return;
+    }
     if(d?.copy&&!cancel)d.copy.commit();
     if(d?.kind==="text"){
       const hint={doc:doc(),items:[d.item]};drag=null;
@@ -3118,7 +3159,7 @@
     },
     palettePoint:()=>pointer||(activePane.palettePoint?.doc===doc()?activePane.palettePoint.xy:null),
     // DRC markers and Timing Vision: layer visibility, the selection filter and the live route or tuning session.
-    hiddenLayers:()=>hidden,selectable:i=>selectable(i),liveRoute:()=>routeSession?{preview:routePreview,net:routeSession.state?.net??null}:null,
+    hiddenLayers:()=>hidden,selectable:i=>selectable(i),liveRoute:()=>routeSession?{preview:routePreview,net:routeSession.state?.net??null,pair:routeSession.state?.pair??null}:null,
     liveTune:()=>lengthSession?{net:lengthSession.net,mode:lengthSession.mode,overlay:lengthSession.overlay?.()||null}:null,
     exportFile:(name,text)=>WaffleIO.exportFile(name,text),
     canvas:()=>canvas,view:()=>view,panes:()=>panes.filter(p=>p.view).map(paneInfo),paneCoverage,

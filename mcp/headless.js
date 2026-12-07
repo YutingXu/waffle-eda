@@ -1756,31 +1756,85 @@ globalThis.WaffleHeadless = (() => {
   // Signal Integrity extension (extensions/si), headless: the same engine and the same read-only
   // simulation.* API reads the extension uses, with the field solver run synchronously. Read-only.
   OPS.si_simulate = a => {
-    const E = need("WaffleSIEngine", "extensions/si/engine.js"), IB = need("WaffleIBIS", "extensions/si/ibis.js"), FS = need("WaffleFieldSolver", "packages/impedance/field-solver.js");
-    const p = project(), doc = board(p, a.document_id);
-    if (typeof a.net !== "string" || !a.net) fail("si_simulate needs a net.");
+    const E = need("WaffleSIEngine", "extensions/si/engine.js"), IB = need("WaffleIBIS", "extensions/si/ibis.js"), CH = need("WaffleSIChannel", "extensions/si/channel.js"), FS = need("WaffleFieldSolver", "packages/impedance/field-solver.js");
+    const p = project(), doc = board(p, a.document_id), defs = defsOf(p);
     const api = need("WaffleAPI", "kernel/runtime/atrium-api.js").headless(p, {documentId: doc.id, extension: {id: "mcp.si", permissions: {"read:project": true}}});
     const call = (m, args) => { const v = api.call(m, args, false); if (v && typeof v.then === "function") fail(m + " needs a module this build did not load."); return v; };
+    const sim = call("simulation.get", []), cache = new Map();
+    const library = key => { if (!cache.has(key)) { const m = call("simulation.model", [key]); cache.set(key, m ? IB.parse(m.text, {name: m.name}) : null); } return cache.get(key); };
+    const freq = Number(a.frequency_mhz) > 0 ? Number(a.frequency_mhz) * 1e6 : 100e6;
+    const bitRate = Number(a.bit_rate_gbps) > 0 ? Number(a.bit_rate_gbps) * 1e9 : undefined;
+    const mode = a.mode || "transient";
+    const corners = Array.isArray(a.corners) && a.corners.length ? a.corners : ["typ", "min", "max"];
     const crosstalk = a.crosstalk !== false, gap = Math.min(5, Math.max(0.05, Number(a.gap_mm) || 0.5));
+    const solveJobs = jobs => {
+      const solved = new Map();
+      for (const j of jobs) {
+        const r = FS.solve(j.geometry, {quality: j.quality || "normal", fGHz: j.fGHz});
+        solved.set(j.key, {ok: r.ok !== false, error: r.error || null, z0: r.z0 ?? r.z, z: r.z, zodd: r.zodd, zeven: r.zeven, eeff: r.eeff, eeffOdd: r.eeffOdd, eeffEven: r.eeffEven, delay: r.delay, alpha_c: r.alpha_c, alpha_d: r.alpha_d});
+      }
+      return solved;
+    };
+    // Pre-layout parametric topology mode (no routed tracks required).
+    if (mode === "prelayout" || a.topology) {
+      const first = a.net ? call("simulation.channel", [a.net, {doc: doc.id}]) : null;
+      const spec = {...(first || {}), ...(typeof a.topology === "object" ? a.topology : {topology: a.topology || "point-to-point"}),
+        ...(a.layer ? {layer: a.layer} : {}), ...(a.width_mm ? {width: a.width_mm} : {}), ...(a.length_mm ? {lengthMM: a.length_mm} : {})};
+      const plan = E.planPreLayout(spec, {defs, library, assign: sim.assign || {}, driver: a.driver || undefined});
+      const opts = {corners, loss: a.loss !== false, crosstalk: null, stimulus: {type: a.stimulus || "rise", freq, bitRate}};
+      const solved = solveJobs(E.solveList(plan, opts));
+      const res = E.simulate(plan, solved, opts), out = E.summary(res, {waves: !!a.waves});
+      out.pre_layout = true;
+      if (a.advise_termination) out.termination_advice = E.adviseTermination(plan, solved, {corners, loss: opts.loss});
+      out.units = {time: "s", voltage: "V", length: "mm", z: "ohm"};
+      return out;
+    }
+    if (typeof a.net !== "string" || !a.net) fail("si_simulate needs a net.");
     const first = call("simulation.channel", [a.net, {doc: doc.id, neighbours: crosstalk ? gap + 0.3 : 0}]), recs = [first];
     for (let hop = 0, frontier = [first]; hop < 2 && recs.length < 4; hop++) {
       const next = [];
       for (const r of frontier) for (const n of E.seriesNets(r, recs.map(x => x.net))) if (recs.length < 4) { const c = call("simulation.channel", [n, {doc: doc.id}]); recs.push(c); next.push(c); }
       frontier = next;
     }
-    const sim = call("simulation.get", []), cache = new Map();
-    const library = key => { if (!cache.has(key)) { const m = call("simulation.model", [key]); cache.set(key, m ? IB.parse(m.text, {name: m.name}) : null); } return cache.get(key); };
-    const plan = E.plan({nets: recs, library, assign: sim.assign || {}, driver: a.driver || undefined});
-    const freq = Number(a.frequency_mhz) > 0 ? Number(a.frequency_mhz) * 1e6 : 100e6;
-    const opts = {corners: Array.isArray(a.corners) && a.corners.length ? a.corners : ["typ", "min", "max"], loss: a.loss !== false, crosstalk: crosstalk ? {maxGap: gap, maxVictims: 4} : null,
-      stimulus: {type: a.stimulus || "rise", freq}};
-    const solved = new Map();
-    for (const j of E.solveList(plan, opts)) {
-      const r = FS.solve(j.geometry, {quality: j.quality || "normal", fGHz: j.fGHz});
-      solved.set(j.key, {ok: r.ok !== false, error: r.error || null, z0: r.z0 ?? r.z, z: r.z, zodd: r.zodd, zeven: r.zeven, eeff: r.eeff, eeffOdd: r.eeffOdd, eeffEven: r.eeffEven, delay: r.delay, alpha_c: r.alpha_c, alpha_d: r.alpha_d});
+    const planRecs = !first.tracks?.length && first.pads?.length >= 2 ? [CH.syntheticChannel(first)] : recs;
+    const plan = E.plan({nets: planRecs, defs, library, assign: sim.assign || {}, driver: a.driver || undefined});
+    const stimType = mode === "eye" && !a.stimulus ? "prbs7" : (a.stimulus || "rise");
+    const opts = {corners, loss: a.loss !== false, crosstalk: crosstalk ? {maxGap: gap, maxVictims: 4} : null,
+      stimulus: {type: stimType, freq, bitRate, bits: a.bits, bitCount: a.bit_count}};
+    // Differential pair mode when mate_net is supplied (or auto-discovered when mode === "diff").
+    const mateNet = a.mate_net || (mode === "diff" ? first.diffPair?.mate : null);
+    if (mateNet) {
+      const mateRec = call("simulation.channel", [mateNet, {doc: doc.id}]);
+      const pd = E.planDiff({pos: planRecs[0], neg: mateRec, defs, library, assign: sim.assign || {}, driverP: a.driver || undefined, rDiff: a.r_diff});
+      const solved = solveJobs(E.solveListDiff(pd, opts));
+      const dr = E.simulateDiff(pd, solved, {...opts, eye: mode === "eye" || !!a.eye});
+      const out = {kind: "diff", name: dr.name, pos_net: dr.posNet, neg_net: dr.negNet, zdiff: dr.zdiff, zcommon: dr.zcommon,
+        coupled_length_mm: dr.coupledLength, skew_mm: dr.skewMM, vdiff: dr.vdiff, r_diff: dr.rDiff, metrics: dr.metrics, eyes: dr.eyes, warnings: dr.warnings};
+      if (mode === "sparam" || a.sparam) {
+        const sp = E.sparameters(pd, solved, {fMin: (a.f_min_mhz || 10) * 1e6, fMax: (a.f_max_ghz || 10) * 1e9, points: a.f_points || 101});
+        out.sparam = {ports: sp.ports, z_ref: sp.zRef, freqs: sp.freqs, sdd11_db: sp.sdd11Db, sdd21_db: sp.sdd21Db, scc21_db: sp.scc21Db, scd21_db: sp.scd21Db, ...(a.touchstone ? {touchstone: E.exportTouchstone(sp, dr.name)} : {})};
+      }
+      out.units = {time: "s", voltage: "V", length: "mm", z: "ohm", frequency: "Hz"};
+      return out;
+    }
+    const solved = solveJobs(E.solveList(plan, opts));
+    if (mode === "tdr") {
+      const td = E.tdr(plan, solved, {zRef: a.z_ref || 50, rise: (a.rise_ps || 50) * 1e-12, loss: opts.loss});
+      return {net: a.net, mode: "tdr", z_ref: td.zRef, rise_s: td.rise, flight_s: td.flight, discontinuities: td.discontinuities,
+        ...(a.waves ? {t: Array.from(td.t), dist_mm: Array.from(td.distMM), z_ohm: Array.from(td.z)} : {}), units: {time: "s", length: "mm", z: "ohm"}};
+    }
+    if (mode === "sparam") {
+      const sp = E.sparameters(plan, solved, {zRef: a.z_ref || 50, fMin: (a.f_min_mhz || 10) * 1e6, fMax: (a.f_max_ghz || 10) * 1e9, points: a.f_points || 101});
+      return {net: a.net, mode: "sparam", ports: sp.ports, z_ref: sp.zRef, freqs: sp.freqs, s11_db: sp.s11Db, s21_db: sp.s21Db,
+        ...(a.touchstone ? {touchstone: E.exportTouchstone(sp, a.net)} : {}), units: {frequency: "Hz", magnitude: "dB", z: "ohm"}};
     }
     const res = E.simulate(plan, solved, opts), out = E.summary(res, {waves: !!a.waves});
+    if (mode === "eye" || a.eye || stimType === "prbs7" || stimType === "prbs9") {
+      const rxW = res.waves.find(w => w.role === "receiver" && w.corner === res.corners[0]) || res.waves[0];
+      if (rxW && res.stimulus.period) out.eye = E.analyzeEye(res.t, rxW.v, {ui: res.stimulus.period / 2});
+    }
     if (a.sweep === "series" || a.sweep === "parallel") out.sweep = E.drain(E.sweep(plan, solved, {kind: a.sweep, sim: {...opts, stimulus: {type: "rise"}}}));
+    if (a.advise_termination) out.termination_advice = E.adviseTermination(plan, solved, {corners, loss: opts.loss});
     out.units = {time: "s", voltage: "V", length: "mm", z: "ohm"};
     return out;
   };

@@ -7093,6 +7093,33 @@
    "target": "pour_polygons"
   },
   {
+   "action": "return-path-live",
+   "commands": [],
+   "labels": [
+    "Return Path While Routing"
+   ],
+   "menus": [
+    "view"
+   ],
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Return-path voids, splits and layer changes are reported by si_analysis and run_drc.",
+   "sources": [
+    "packages/si/return-path.js menuItem",
+    "packages/si/return-path.js registerAction"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "return-path-stitch",
+   "commands": [],
+   "labels": [],
+   "menus": [],
+   "reason": "interactive one-click companion stitching via while routing; headless return vias are placed with via_fence (return) or add_items.",
+   "sources": [
+    "packages/si/return-path.js registerAction"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "reveal-project",
    "commands": [],
    "labels": [],
@@ -11139,9 +11166,9 @@
  "summary": {
   "command": 128,
   "headless": 303,
-  "interactive": 327,
+  "interactive": 329,
   "missing": 0,
   "tool": 175,
-  "total": 630
+  "total": 632
  }
 }

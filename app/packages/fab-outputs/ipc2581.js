@@ -598,7 +598,10 @@ globalThis.WaffleIPC2581 = (() => {
         const parts = [];
         if (Number.isFinite(l.dk)) parts.push(tag("Dielectric", {type: "DIELECTRIC_CONSTANT"}, tag("Property", {value: trim(l.dk, 4)})));
         if (Number.isFinite(l.df)) parts.push(tag("Dielectric", {type: "LOSS_TANGENT"}, tag("Property", {value: trim(l.df, 5)})));
+        if (l.glassStyle) parts.push(tag("Dielectric", {type: "GLASS_STYLE"}, tag("Property", {text: l.glassStyle})));
+        if (Number.isFinite(l.resinPct)) parts.push(tag("Dielectric", {type: "RESIN_CONTENT"}, tag("Property", {value: trim(l.resinPct, 2)})));
         if (l.material) parts.push(tag("General", {type: "MATERIAL"}, tag("Property", {text: l.material})));
+        if (l.roughness && Number.isFinite(l.roughness.rq)) parts.push(tag("General", {type: "OTHER"}, tag("Property", {text: "COPPER_ROUGHNESS_" + (l.roughness.model || "hammerstad").toUpperCase() + "_RQ_UM=" + trim(l.roughness.rq, 3)})));
         if (!parts.length) continue;
         const key = row.layer + "|" + parts.join("");
         if (!specRef.has(key)) {

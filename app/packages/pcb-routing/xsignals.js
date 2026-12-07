@@ -236,8 +236,14 @@ globalThis.WaffleXSignals = (() => {
       if (ps) rules.push({type: "matchedDelays", name: g.name + "_Match", scope, tolerance: tol, withinPair: pairIn, pairTolerance: preset.pair});
       else rules.push({type: "matchedLengths", name: g.name + "_Match", scope, tolerance: +(tol * 0.15).toFixed(3), withinPair: pairIn, pairTolerance: 0.127});
     }
-    // Fly-by / daisy chain for the address bus when there are several loads.
+    // Relative delay rules between signal classes (e.g. ADDR_CMD vs CLK on DDR presets).
+    const clk = clsList.find(g => g.kind === "clock");
     const acc = clsList.find(g => g.kind === "acc");
+    if (ps && clk && acc) {
+      rules.push({type: "relativeDelay", name: acc.name + "_vs_" + clk.name, scope: classScope(acc.name), scope2: classScope(clk.name),
+        minOffset: -preset.acc, maxOffset: preset.acc, reference: "max"});
+    }
+    // Fly-by / daisy chain for the address bus when there are several loads.
     if (acc && preset.topology && to.length > 1) rules.push({type: "routingTopology", name: acc.name + "_Topology", scope: classScope(acc.name),
       topology: preset.topology, maxStub: preset.stub});
     const topologies = acc && to.length > 1 ? {[acc.name]: {source: from, order: [...to]}} : {};
@@ -321,7 +327,7 @@ globalThis.WaffleXSignals = (() => {
   // belongs to the first (highest-priority) rule of a type that scopes it, as nets do.
   function drc(doc, defs, {R, active, flag, notes, routingIndex, project}) {
     const E = L();
-    const types = ["length", "delay", "matchedLengths", "matchedDelays"].filter(t => active(t) && (R.byType[t] || []).some(isXsRule));
+    const types = ["length", "delay", "matchedLengths", "matchedDelays", "relativeDelay"].filter(t => active(t) && (R.byType[t] || []).some(isXsRule));
     if (!types.length) return;
     if (!E?.xSignalLength || !E?.evaluateGroup) { notes.push("xSignal rules need the length engine (length-tuning.js)."); return; }
     routingIndex ??= E.routingIndex(doc, defs);
@@ -357,6 +363,33 @@ globalThis.WaffleXSignals = (() => {
       }
       const unrouted = ev.members.filter(m => m.status === "unrouted").length;
       if (unrouted) notes.push(g.name + ": " + unrouted + " xSignal" + (unrouted === 1 ? " is" : "s are") + " not routed end to end yet.");
+    }
+    if (types.includes("relativeDelay")) {
+      const xsAll = view(doc, project).xSignals;
+      const fmtOff = v => (v >= 0 ? "+" : "") + v.toFixed(1) + " ps";
+      for (const r of (R.byType.relativeDelay || []).filter(isXsRule)) {
+        const refDelays = [];
+        for (const x of xsAll) {
+          const nets = netsOf(doc, x, parts);
+          if (!r.m2({kind:"signal", name:x.name, net:nets[0] || "", xSignal:x.name})) continue;
+          const m = run(x); if (!m.unrouted) refDelays.push(m.delay);
+        }
+        if (!refDelays.length) continue;
+        const refDelay = r.reference === "min" ? Math.min(...refDelays) : r.reference === "mean" ? refDelays.reduce((a, b) => a + b, 0) / refDelays.length : Math.max(...refDelays);
+        for (const x of xsAll) {
+          const nets = netsOf(doc, x, parts);
+          if (!r.m1({kind:"signal", name:x.name, net:nets[0] || "", xSignal:x.name})) continue;
+          const m = run(x); if (m.unrouted) continue;
+          const delta = m.delay - refDelay;
+          const low = delta + 1e-6 < r.minOffset, high = delta - 1e-6 > r.maxOffset;
+          if (!low && !high) continue;
+          const at = firstAt(doc, m.nets);
+          flag(r, {id: at?.id ?? null, title: "xSignal " + x.name + " relative to reference (" + refDelay.toFixed(1) + " ps)", what: "Relative delay",
+            detail: "Delay " + m.delay.toFixed(1) + " ps (" + fmtOff(delta) + " vs ref " + refDelay.toFixed(1) + " ps, allowed " + fmtOff(r.minOffset) + " to " + fmtOff(r.maxOffset) + ")",
+            unit: "ps", delay: {actual: delta, required: low ? r.minOffset : r.maxOffset, target: refDelay, limit: low ? "min" : "max"},
+            at: at?.at ?? null, xSignal: x.name});
+        }
+      }
     }
   }
   // First track of the nets, for a marker position.
@@ -646,7 +679,7 @@ globalThis.WaffleXSignals = (() => {
         }
         if (current.rules.length && rulesBox.checked) {
           const ul = el("ul", null, "xs-rules");
-          for (const r of current.rules) ul.append(el("li", r.name + ": " + (r.type === "matchedDelays" ? "Matched Delays ±" + r.tolerance + " ps" + (r.withinPair ? ", pairs ±" + r.pairTolerance + " ps" : "") : r.type === "matchedLengths" ? "Matched Lengths ±" + r.tolerance + " mm" : "Routing Topology " + r.topology + ", max stub " + r.maxStub + " mm")));
+          for (const r of current.rules) ul.append(el("li", r.name + ": " + (r.type === "matchedDelays" ? "Matched Delays ±" + r.tolerance + " ps" + (r.withinPair ? ", pairs ±" + r.pairTolerance + " ps" : "") : r.type === "relativeDelay" ? "Relative Delay " + r.minOffset + " to " + r.maxOffset + " ps" : r.type === "matchedLengths" ? "Matched Lengths ±" + r.tolerance + " mm" : "Routing Topology " + r.topology + ", max stub " + r.maxStub + " mm")));
           rulesSummary.append(el("p", "Rules to create", "xs-rules-title"), ul);
           rulesSummary.hidden = false;
         }

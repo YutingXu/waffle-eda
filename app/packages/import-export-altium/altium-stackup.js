@@ -27,7 +27,7 @@ globalThis.WaffleAltiumStackup = (() => {
     Overlay: 0, "Surface Finish": 0.0001, Coverlay: 0.0125, Adhesive: 0.025, Stiffener: 0.2
   };
   const DK_TYPES = new Set(["Dielectric", "Solder Mask", "Coverlay", "Adhesive", "Stiffener"]);
-  const DF_TYPES = new Set(["Dielectric", "Coverlay", "Adhesive"]);
+  const DF_TYPES = new Set(["Dielectric", "Solder Mask", "Coverlay", "Adhesive"]);
 
   function decodeInput(input) {
     if (typeof input === "string") return input.replace(/^\uFEFF/, "");
@@ -179,6 +179,28 @@ globalThis.WaffleAltiumStackup = (() => {
     if (DF_TYPES.has(type)) {
       const df = parseNumber(raw.$LSM$LOSSTANGENT);
       if (df != null && df >= 0 && df <= 1) out.df = df;
+      const freqRaw = raw.$LSM$FREQUENCY ?? raw.$LSM$DKFREQUENCY;
+      if (freqRaw != null && freqRaw !== "") {
+        const fm = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(ghz|mhz|khz|hz)?\s*$/i.exec(String(freqRaw));
+        if (fm) {
+          const mul = fm[2] ? ({ghz:1, mhz:1e-3, khz:1e-6, hz:1e-9}[fm[2].toLowerCase()] || 1) : 1;
+          const fg = Number(fm[1]) * mul;
+          if (Number.isFinite(fg) && fg > 0 && fg <= 1000) out.dkFreq = round(fg, 4);
+        }
+      }
+    }
+    if (type === "Dielectric") {
+      const glass = (raw.$LSM$GLASSSTYLE ?? raw.$LSM$CONSTRUCTION ?? "").trim();
+      if (glass) out.glassStyle = glass.slice(0, 32);
+      const rc = parseNumber(raw.$LSM$RESINCONTENT, /%$/);
+      if (rc != null && rc >= 10 && rc <= 95) out.resinPct = round(rc, 2);
+    }
+    if (isCopperType(type)) {
+      const rqMm = parseLengthMm(raw.$LSM$ROUGHNESS ?? raw.$LSM$ROUGHNESSFACTOR ?? raw.COPPERROUGHNESS);
+      const modelRaw = String(raw.$LSM$ROUGHNESSMODEL || "").toLowerCase();
+      const model = /huray/.test(modelRaw) ? "huray" : /groisse/.test(modelRaw) ? "groisse" : "hammerstad";
+      if (rqMm != null && rqMm > 0) out.roughness = {model, rq:round(rqMm * 1000, 4)};
+      else if (/huray|groisse/.test(modelRaw)) out.roughness = {model, rq:1};
     }
     return out;
   }

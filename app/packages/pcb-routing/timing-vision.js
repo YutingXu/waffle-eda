@@ -36,12 +36,34 @@ globalThis.WaffleTiming = (() => {
   function stackSig(board) {
     let s = "";
     try { s = S()?.signature?.(board) ?? ""; } catch { s = ""; }
-    return s + "|" + (board?.thickness ?? "") + "|" + (board?.timing ? JSON.stringify(board.timing) : "");
+    const tpl = board?.viaTemplates?.list?.map(t => t.id + ":" + (t.delay ?? "")).join(",") || "";
+    return s + "|" + (board?.thickness ?? "") + "|" + (board?.timing ? JSON.stringify(board.timing) : "") + "|" + tpl;
   }
-  // Per-board settings (board.timing): {z0, antipad, viaModel: "lumped" | "barrel"}.
+  // Per-board settings (board.timing): {z0, antipad, viaModel: "lumped" | "barrel", viaDelays?: {microvia?, blind?, buried?, through?, pairs?, templates?}}.
   function settings(board) {
     const t = board?.timing || {};
-    return {z0: num(t.z0) && t.z0 > 0 ? t.z0 : Z0, antipad: num(t.antipad) && t.antipad >= 0 ? t.antipad : ANTIPAD, lumped: t.viaModel !== "barrel"};
+    const vd = t.viaDelays && typeof t.viaDelays === "object" ? t.viaDelays : null;
+    return {
+      z0: num(t.z0) && t.z0 > 0 ? t.z0 : Z0,
+      antipad: num(t.antipad) && t.antipad >= 0 ? t.antipad : ANTIPAD,
+      lumped: t.viaModel !== "barrel",
+      viaDelays: vd
+    };
+  }
+  function classifyVia(v, keys) {
+    const VS = globalThis.WaffleViaStack;
+    if (VS?.isMicrovia && VS?.spanKind && VS?.spanOf) {
+      if (VS.isMicrovia(v, keys)) return "microvia";
+      const [a, b] = VS.spanOf(v);
+      return VS.spanKind(a, b, keys);
+    }
+    const a = v?.fromLayer || "Top", b = v?.toLayer || "Bottom";
+    if (v?.microvia === true) return "microvia";
+    const top = keys[0] || "Top", bot = keys.at(-1) || "Bottom";
+    if (a === top && b === bot || a === bot && b === top) return "through";
+    const i = keys.indexOf(a), j = keys.indexOf(b);
+    if (i >= 0 && j >= 0 && Math.abs(j - i) === 1 && v?.drill > 0 && v.drill <= 0.15 + EPS && (a === top || b === top || a === bot || b === bot)) return "microvia";
+    return a === top || b === top || a === bot || b === bot ? "blind" : "buried";
   }
   function model(board, defs, index) {
     // An implicit stack can gain an inner layer without changing the board's item count.
@@ -92,31 +114,85 @@ globalThis.WaffleTiming = (() => {
       return f;
     }
     const opts = settings(board);
+    const keys = [...z.keys()];
+    const tplDelays = new Map();
+    for (const t of board?.viaTemplates?.list || []) if (t?.id && num(t.delay) && t.delay >= 0) tplDelays.set(t.id, t.delay);
     const barrelFactor = Math.sqrt(erBetween(0, total)) / C0;
     // Lumped via term: Z0·C/2 with C (pF) = 1.41·εr·T·D1/(D2−D1), T and D in inches.
-    function lumped(len, er, pad) {
+    // Microvias have minimal capture pads & no through-plane antipad stack (scaled 0.35x);
+    // blind/buried vias use their actual span; through vias with un-backdrilled stubs
+    // add mild open-stub capacitive loading when the signal exits mid-stack.
+    function lumped(len, er, pad, kind = "through") {
       if (!opts.lumped || !(len > 0)) return 0;
-      const d1 = pad > 0 ? pad : 0.6, d2 = d1 + 2 * opts.antipad;
+      const d1 = pad > 0 ? pad : (kind === "microvia" ? 0.25 : 0.6);
+      const d2 = d1 + 2 * opts.antipad;
       if (!(d2 > d1)) return 0;
-      const c = 1.41 * er * (len / IN) * (d1 / IN) / ((d2 - d1) / IN);
+      const scale = kind === "microvia" ? 0.35 : 1;
+      const c = scale * 1.41 * er * (len / IN) * (d1 / IN) / ((d2 - d1) / IN);
       return opts.z0 * c / 2;
+    }
+    // Effective remaining open stub beyond (from..to) for an un-backdrilled / partially backdrilled via.
+    function stubDelay(v, fromKey, toKey, kind) {
+      if (!opts.lumped || kind === "microvia" || !v) return 0;
+      const VS = globalThis.WaffleViaStack;
+      const [sA, sB] = VS?.spanOf ? VS.spanOf(v) : [v.fromLayer || keys[0] || "Top", v.toLayer || keys.at(-1) || "Bottom"];
+      let zTop = zOf(sA), zBot = zOf(sB);
+      if (zTop > zBot) [zTop, zBot] = [zBot, zTop];
+      if (VS?.backdrillsOf) {
+        for (const bd of VS.backdrillsOf(v)) {
+          const zStop = zOf(bd.toLayer), sm = num(bd.stubMax) ? bd.stubMax : 0.2;
+          if (bd.side === "top") zTop = Math.max(zTop, Math.max(0, zStop - sm));
+          else zBot = Math.min(zBot, Math.min(total, zStop + sm));
+        }
+      }
+      const za = zOf(fromKey), zb = zOf(toKey), lo = Math.min(za, zb), hi = Math.max(za, zb);
+      const stubLen = Math.max(0, lo - zTop) + Math.max(0, zBot - hi);
+      if (!(stubLen > 1e-4)) return 0;
+      // Short open stub acts as a shunt capacitor C_stub ≈ stubLen * sqrt(er) / (C0 * Z0_via); delay ≈ 0.35 * stub_td.
+      const erStub = erBetween(zTop, zBot);
+      return 0.35 * stubLen * Math.sqrt(erStub) / C0;
+    }
+    function overrideDelay(v, kind, fromKey, toKey) {
+      if (v?.template && tplDelays.has(v.template)) return {ps: tplDelays.get(v.template), source: "template"};
+      const vd = opts.viaDelays;
+      if (!vd) return null;
+      if (v?.template && vd.templates && num(vd.templates[v.template]) && vd.templates[v.template] >= 0) return {ps: vd.templates[v.template], source: "override"};
+      if (vd.pairs) {
+        const k1 = fromKey + "|" + toKey, k2 = toKey + "|" + fromKey;
+        const pv = num(vd.pairs[k1]) ? vd.pairs[k1] : num(vd.pairs[k2]) ? vd.pairs[k2] : null;
+        if (pv != null && pv >= 0) return {ps: pv, source: "override"};
+      }
+      if (num(vd[kind]) && vd[kind] >= 0) return {ps: vd[kind], source: "override"};
+      return null;
     }
     // Delay of one via (ps) from `from` to `to` copper layer (the full barrel by default).
     function via(v, from, to) {
-      const a = zOf(from || v?.fromLayer || "Top"), b = zOf(to || v?.toLayer || "Bottom"), len = Math.abs(b - a), er = erBetween(a, b);
-      return {length: len, barrel: len * Math.sqrt(er) / C0, lumped: lumped(len, er, v?.diameter), get ps() { return this.barrel + this.lumped; }, er};
+      const fromKey = layerKey(from || v?.fromLayer || keys[0] || "Top");
+      const toKey = layerKey(to || v?.toLayer || keys.at(-1) || "Bottom");
+      const kind = classifyVia(v || {fromLayer: fromKey, toLayer: toKey}, keys);
+      const a = zOf(fromKey), b = zOf(toKey), len = Math.abs(b - a), er = erBetween(a, b);
+      const ov = overrideDelay(v, kind, fromKey, toKey);
+      if (ov) return {type: kind, length: len, barrel: ov.ps, lumped: 0, stub: 0, ps: ov.ps, er, source: ov.source};
+      const VS = globalThis.WaffleViaStack;
+      const padDia = (VS?.diameterOn && v ? Math.max(VS.diameterOn(v, fromKey), VS.diameterOn(v, toKey)) : 0) || v?.diameter || 0;
+      const barrel = len * Math.sqrt(er) / C0;
+      const lump = lumped(len, er, padDia, kind);
+      const stub = stubDelay(v, fromKey, toKey, kind);
+      return {type: kind, length: len, barrel, lumped: lump, stub, get ps() { return this.barrel + this.lumped + this.stub; }, er, source: "model"};
     }
-    const typical = via({diameter: 0.6}, "Top", "Bottom");
-    m = {sig, factor, via, zOf, erBetween, thickness: total, barrelFactor, viaPs: typical.lumped, typicalVia: typical.barrel + typical.lumped,
+    const typical = via({diameter: 0.6, fromLayer: keys[0] || "Top", toLayer: keys.at(-1) || "Bottom"}, keys[0] || "Top", keys.at(-1) || "Bottom");
+    m = {sig, factor, via, viaType: v => classifyVia(v, keys), zOf, erBetween, thickness: total, barrelFactor, viaPs: typical.lumped, typicalVia: typical.ps,
       source: layers ? "stackup" : "default", settings: opts};
     models.set(board, m);
     return m;
   }
-  // length-tuning.js stackInfo hook: via barrels use the stack's dielectric, plus the lumped term per via.
+  // length-tuning.js stackInfo hook: per-via delay by via type & exact transition span.
   function wrapStack(board, defs, base, index) {
     try {
       const m = model(board, defs, index);
-      return {...base, viaFactor: m.barrelFactor, viaPs: m.viaPs, sig: base.sig + "|t" + m.sig.length + ":" + m.barrelFactor.toFixed(6) + ":" + m.viaPs.toFixed(4)};
+      return {...base, viaFactor: m.barrelFactor, viaPs: m.viaPs,
+        viaDelay: (v, from, to) => m.via(v, from, to).ps, viaModel: m,
+        sig: base.sig + "|t" + m.sig.length + ":" + m.sig + ":" + m.barrelFactor.toFixed(6) + ":" + m.viaPs.toFixed(4)};
     } catch { return base; }
   }
 
@@ -236,6 +312,39 @@ globalThis.WaffleTiming = (() => {
       tolerance: tol * mm, pairTolerance: ptol * mm, target: lengthTargets.length ? Math.max(...lengthTargets) : ev.target, members, fails,
       delaySpread: routed.length ? longest - routed.reduce((a, m) => Math.min(a, m.delay || 0), Infinity) : 0};
   }
+  function aggregateRefDelay(delays, mode) {
+    if (!delays.length) return null;
+    if (mode === "min") return Math.min(...delays);
+    if (mode === "mean") return delays.reduce((a, b) => a + b, 0) / delays.length;
+    return Math.max(...delays);
+  }
+  function relativeTargetsFor(board, defs, o = {}) {
+    const out = new Map();
+    const R = Rl();
+    if (!R?.compiled) return out;
+    let compiled;
+    try { compiled = R.compiled(board, {defs, project: o.project}); } catch { return out; }
+    const rules = (compiled.byType?.relativeDelay || []).filter(r => !R.isXsScope?.(r));
+    if (!rules.length) return out;
+    const nets = boardNets(board), pairOf = n => compiled.pairOfNet?.get(n)?.name;
+    const timing = new Map(), t = n => { if (!timing.has(n)) timing.set(n, netTiming(board, defs, n, o)); return timing.get(n); };
+    for (const r of rules) {
+      const refDelays = [];
+      for (const n of nets) {
+        if (!r.m2({kind: "net", name: n, net: n, pair: pairOf(n)})) continue;
+        const x = t(n); if (x.length > EPS) refDelays.push(x.delay);
+      }
+      const refDelay = aggregateRefDelay(refDelays, r.reference);
+      if (refDelay == null) continue;
+      const lo = refDelay + (num(r.minOffset) ? r.minOffset : 0), hi = refDelay + (num(r.maxOffset) ? r.maxOffset : 0);
+      const mid = (lo + hi) / 2, tol = Math.max(0, (hi - lo) / 2);
+      for (const n of nets) {
+        if (out.has(n) || !r.m1({kind: "net", name: n, net: n, pair: pairOf(n)})) continue;
+        out.set(n, {rule: r, refDelay, min: lo, max: hi, target: mid, tolerance: tol});
+      }
+    }
+    return out;
+  }
   // length-tuning.js begin() hook: a delay target for the interactive tuner. Returns {target, tolerance} in mm or null.
   function sessionTarget(board, defs, s) {
     const o = s.o || {}, net = s.net;
@@ -251,6 +360,10 @@ globalThis.WaffleTiming = (() => {
             ps = g.targetDelay; tolPs ??= s.mode === "skew" ? g.pairDelayTolerance : g.delayTolerance; break;
           }
         } catch { /* no groups */ }
+      }
+      if (ps == null) {
+        const rel = relativeTargetsFor(board, defs, o).get(net);
+        if (rel) { ps = rel.target; tolPs ??= rel.tolerance; }
       }
       if (ps == null) {
         const r = query(board, "delay", {net}, o.project);
@@ -319,6 +432,11 @@ globalThis.WaffleTiming = (() => {
           tolerance: hi < Infinity ? (hi - lo) / 2 : 0, state: t.delay < lo - EPS ? "short" : t.delay > hi + EPS ? "long" : "ok", source: dr.ruleName || "Propagation delay"});
       }
     }
+    for (const [net, rel] of relativeTargetsFor(board, defs, o)) {
+      const t = netTiming(board, defs, net, o);
+      put(net, {net, basis: "delay", unit: "ps", value: t.delay, length: t.length, delay: t.delay, min: rel.min, max: rel.max, target: rel.target,
+        tolerance: rel.tolerance, state: t.delay < rel.min - EPS ? "short" : t.delay > rel.max + EPS ? "long" : "ok", source: rel.rule.name || "Relative delay"});
+    }
     if (key != null) statusCache.set(board, {key, project: proj, map});
     return map;
   }
@@ -366,6 +484,29 @@ globalThis.WaffleTiming = (() => {
             const a = t(p.positive), b = t(p.negative), skew = Math.abs(a.delay - b.delay);
             if (a.length > EPS && b.length > EPS && skew > r.pairTolerance + EPS) flag(r, {id: a.id || b.id, title: "Differential pair " + p.name + " (" + p.positive + " / " + p.negative + ")",
               what: "Phase skew", detail: "Intra-pair skew " + skew.toFixed(2) + " ps > " + fmt(r.pairTolerance), delay: {actual: skew, required: r.pairTolerance, limit: "max"}, unit: "ps", at: a.at || b.at});
+          }
+        }
+      }
+    }
+    if (active("relativeDelay")) {
+      const fmtOff = v => (v >= 0 ? "+" : "") + v.toFixed(1) + " ps";
+      for (const r of R.byType.relativeDelay || []) {
+        const refNets = nets.filter(n => r.m2({kind: "net", name: n, net: n, pair: pairOf(n)}));
+        const refRouted = refNets.map(t).filter(x => x.length > EPS);
+        const refDelay = aggregateRefDelay(refRouted.map(x => x.delay), r.reference);
+        if (refDelay == null) continue;
+        const lo = refDelay + r.minOffset, hi = refDelay + r.maxOffset;
+        for (const n of nets) {
+          if (!r.m1({kind: "net", name: n, net: n, pair: pairOf(n)})) continue;
+          const x = t(n);
+          if (!(x.length > EPS)) continue;
+          const delta = x.delay - refDelay;
+          const low = delta + EPS < r.minOffset, high = delta - EPS > r.maxOffset;
+          if (low || high) {
+            flag(r, {id: x.id, title: "Net " + n + " relative to reference (" + fmt(refDelay) + ")", what: "Relative delay",
+              detail: "Delay " + fmt(x.delay) + " (" + fmtOff(delta) + " vs ref " + fmt(refDelay) + ", allowed " + fmtOff(r.minOffset) + " to " + fmtOff(r.maxOffset) + ")",
+              delay: {actual: delta, required: low ? r.minOffset : r.maxOffset, target: refDelay, min: lo, max: hi, limit: low ? "min" : "max"},
+              unit: "ps", at: x.at});
           }
         }
       }

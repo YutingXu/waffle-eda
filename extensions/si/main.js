@@ -11,8 +11,9 @@ const STYLE = {typ: "", min: "dash", max: "faint"};
 
 exports.activate = function (api, context) {
   const st = {
-    net: "", driver: "", corners: ["typ", "min", "max"], stimulus: "rise", freq: "100M", loss: true, crosstalk: true, gap: 0.5, eye: false, probe: "all",
-    seriesSweep: null, parallelSweep: null, result: null, error: null, view: null, running: false, cancelled: false, progress: null, plan: null, info: null, notice: null
+    net: "", mateNet: "", driver: "", corners: ["typ", "min", "max"], stimulus: "rise", freq: "100M", loss: true, crosstalk: true, gap: 0.5, eye: false, probe: "all",
+    seriesSweep: null, parallelSweep: null, advice: null, tdr: null, sparam: null, eyeMetrics: null, diffResult: null, preLayout: false,
+    result: null, error: null, view: null, running: false, cancelled: false, progress: null, plan: null, diffPlan: null, info: null, notice: null
   };
   const parsed = new Map(); // project model key -> parsed IBIS
   let fieldCache = null;
@@ -195,8 +196,22 @@ exports.activate = function (api, context) {
     }
     for (const key of libKeys) { try { await ibisFor(key); } catch (e) { parsed.set(key, null); st.notice = {level: "warn", text: "IBIS file " + key + ": " + e.message}; } }
     const byName = new Map(sim.models.map(m => [m.name, m.key]));
-    const p = EN.plan({nets: recs, defs, library: k => parsed.get(k) || parsed.get(byName.get(k)) || null, assign: sim.assign || {}, driver: o.driver || undefined});
-    return {p, recs, sim};
+    const library = k => parsed.get(k) || parsed.get(byName.get(k)) || null;
+    // Pre-layout fallback: if the net has pads but no routed tracks yet, synthesize a ratsnest channel.
+    const preLayout = !first.tracks?.length && first.pads?.length >= 2;
+    const planNets = preLayout ? [CH.syntheticChannel(first)] : recs;
+    const p = EN.plan({nets: planNets, defs, library, assign: sim.assign || {}, driver: o.driver || undefined});
+    let diffPlan = null;
+    const mateName = o.mateNet || first.diffPair?.mate || "";
+    if (mateName && mateName !== net) {
+      try {
+        const mateRec = await api.simulation.channel(mateName, {neighbours: 0});
+        const pRec = preLayout ? planNets[0] : first;
+        const nRec = !mateRec.tracks?.length && mateRec.pads?.length >= 2 ? CH.syntheticChannel(mateRec) : mateRec;
+        if (nRec.tracks?.length) diffPlan = EN.planDiff({pos: pRec, neg: nRec, defs, library, assign: sim.assign || {}, driverP: o.driver || undefined});
+      } catch { diffPlan = null; }
+    }
+    return {p, recs, sim, preLayout, diffPlan};
   }
   function simOptions(o) {
     lib();
@@ -207,8 +222,8 @@ exports.activate = function (api, context) {
   // The whole flow; yields to the event loop between chunks so si.cancel can stop it.
   async function simulateNet(o) {
     const t0 = Date.now();
-    const {p} = await prepare(o);
-    const opts = simOptions(o), jobs = EN.solveList(p, opts);
+    const {p, preLayout, diffPlan} = await prepare(o);
+    const opts = simOptions(o), jobs = diffPlan ? EN.solveListDiff(diffPlan, opts) : EN.solveList(p, opts);
     const fs = await solveAll(jobs);
     const g = EN.run(p, fs.solved, opts);
     let r, last = Date.now();
@@ -223,7 +238,14 @@ exports.activate = function (api, context) {
     }
     r.stats.fieldSolves = jobs.length; r.stats.freshSolves = fs.fresh; r.stats.totalMs = Date.now() - t0;
     r.solved = fs.solved;
-    return {r, p, solved: fs.solved, opts};
+    r.preLayout = preLayout;
+    let eyeMetrics = null;
+    if ((opts.stimulus.type === "prbs7" || opts.stimulus.type === "prbs9" || opts.stimulus.type === "clock") && r.stimulus.period) {
+      const rxW = r.waves.find(w => w.role === "receiver" && w.corner === r.corners[0]) || r.waves[0];
+      if (rxW) eyeMetrics = EN.analyzeEye(r.t, rxW.v, {ui: r.stimulus.period / 2});
+    }
+    const diffResult = diffPlan ? EN.simulateDiff(diffPlan, fs.solved, {...opts, eye: st.eye || opts.stimulus.type === "prbs7" || opts.stimulus.type === "prbs9"}) : null;
+    return {r, p, solved: fs.solved, opts, preLayout, diffPlan, diffResult, eyeMetrics};
   }
   async function run(values) {
     if (values && typeof values === "object") applyForm(values);
@@ -232,8 +254,10 @@ exports.activate = function (api, context) {
     st.running = true; st.cancelled = false; st.error = null; st.progress = {stage: "extracting", progress: 0};
     await render();
     try {
-      const out = await simulateNet({net: st.net, driver: st.driver, corners: st.corners, stimulus: st.stimulus, freq: st.freq, loss: st.loss, crosstalk: st.crosstalk, gap: st.gap});
-      st.result = out.r; st.plan = out.p; st.solved = out.solved; st.opts = out.opts; st.seriesSweep = null; st.parallelSweep = null;
+      const out = await simulateNet({net: st.net, mateNet: st.mateNet, driver: st.driver, corners: st.corners, stimulus: st.stimulus, freq: st.freq, loss: st.loss, crosstalk: st.crosstalk, gap: st.gap});
+      st.result = out.r; st.plan = out.p; st.solved = out.solved; st.opts = out.opts; st.preLayout = out.preLayout;
+      st.diffPlan = out.diffPlan; st.diffResult = out.diffResult; st.eyeMetrics = out.eyeMetrics;
+      st.seriesSweep = null; st.parallelSweep = null; st.advice = null; st.tdr = null; st.sparam = null;
       st.view = fullView(); st.driver = st.driver || out.r.driver.ref + "." + out.r.driver.pin;
       await sendMessages(true);
     } catch (e) { st.error = e.cancelled ? "Cancelled." : e.message; if (!e.cancelled) st.result = null; }
@@ -243,8 +267,9 @@ exports.activate = function (api, context) {
   }
   function applyForm(v) {
     if (typeof v.net === "string" && v.net.trim() && v.net.trim() !== st.net) { st.net = v.net.trim(); st.driver = ""; }
+    if (typeof v.mateNet === "string") st.mateNet = v.mateNet.trim();
     if (typeof v.driver === "string") st.driver = /^auto/i.test(v.driver) ? "" : v.driver.split(" ")[0];
-    if (typeof v.stimulus === "string" && ["rise", "fall", "pulse", "clock"].includes(v.stimulus)) st.stimulus = v.stimulus;
+    if (typeof v.stimulus === "string" && ["rise", "fall", "pulse", "clock", "prbs7", "prbs9"].includes(v.stimulus)) st.stimulus = v.stimulus;
     if (typeof v.freq === "string" && v.freq.trim()) st.freq = v.freq.trim();
     const cs = ["typ", "min", "max"].filter(c => v[c] === true || (v[c] === undefined && st.corners.includes(c)));
     if (cs.length) st.corners = cs;
@@ -369,9 +394,10 @@ exports.activate = function (api, context) {
     const drivers = st.plan && st.plan.net === st.net ? st.plan.endpoints.filter(e => !e.special && e.canDrive).map(e => e.ref + "." + e.pin + " (" + (e.source === "ibis" ? e.model.name : "generic") + ")") : [];
     view.push({type: "form", fields: [
       {key: "net", label: "Net", type: "string", value: st.net, placeholder: "select a track, or type a net"},
+      {key: "mateNet", label: "Diff partner (optional)", type: "string", value: st.mateNet, placeholder: "auto for diff pairs"},
       {key: "driver", label: "Driver", type: drivers.length ? "enum" : "string", options: ["auto", ...drivers], value: drivers.find(d => d.startsWith(st.driver + " ")) || (drivers.length ? "auto" : st.driver)},
-      {key: "stimulus", label: "Stimulus", type: "enum", options: ["rise", "fall", "pulse", "clock"], value: st.stimulus},
-      {key: "freq", label: "Clock frequency", type: "string", value: st.freq},
+      {key: "stimulus", label: "Stimulus", type: "enum", options: ["rise", "fall", "pulse", "clock", "prbs7", "prbs9"], value: st.stimulus},
+      {key: "freq", label: "Clock / Bit rate", type: "string", value: st.freq},
       {key: "typ", label: "Typical", type: "boolean", value: st.corners.includes("typ")},
       {key: "min", label: "Min (slow, weak)", type: "boolean", value: st.corners.includes("min")},
       {key: "max", label: "Max (fast, strong)", type: "boolean", value: st.corners.includes("max")},
@@ -408,7 +434,34 @@ exports.activate = function (api, context) {
           fl: (m.tVinl == null ? "—" : fmt(m.tVinl, "s")) + " / " + (m.tVinh == null ? "—" : fmt(m.tVinh, "s")), mono: m.monotonic ? "yes" : "no", locate: m.partId}))});
       if (r.violations.length) view.push({type: "list", items: r.violations.slice(0, 40).map(v => ({label: (v.class === "Error" ? "✖ " : "⚠ ") + v.text, ...(v.partId ? {locate: v.partId} : {})}))});
       else view.push({type: "text", level: "info", text: "No violations at " + r.corners.join(", ") + "."});
-      view.push({type: "buttons", items: [{label: "Send to Messages", command: "si.toMessages"}, {label: "Export CSV…", command: "si.exportCsv"}, {label: "Export PNG…", command: "si.exportPng"}]});
+      view.push({type: "buttons", items: [{label: "Send to Messages", command: "si.toMessages"}, {label: "TDR profile", command: "si.tdr"}, {label: "S-parameters", command: "si.sparam"}, {label: "Export CSV…", command: "si.exportCsv"}, {label: "Export PNG…", command: "si.exportPng"}]});
+      if (st.eyeMetrics?.ok) {
+        const em = st.eyeMetrics;
+        view.push({type: "heading", text: "Eye diagram metrics (" + fmt(em.bitRate, "bps") + ")"},
+          {type: "text", level: em.maskPass ? "info" : "warn", text: "Eye height " + fmt(em.eyeHeight, "V") + " · Eye width " + fmt(em.eyeWidth, "s") + " (" + (em.eyeWidthUI * 100).toFixed(1) + " % UI) · Crossing " + em.crossingPct.toFixed(1) + " % · P-P Jitter " + fmt(em.jitterPP, "s")});
+      }
+      if (st.diffResult) {
+        const dr = st.diffResult, dm = dr.metrics[0];
+        view.push({type: "heading", text: "Differential pair · " + dr.name},
+          {type: "text", level: "info", text: "Zdiff " + dr.zdiff.toFixed(1) + " Ω · Zcm " + dr.zcommon.toFixed(1) + " Ω · Coupled " + dr.coupledLength.toFixed(1) + " mm · Skew " + (dm?.skewPs != null ? dm.skewPs.toFixed(1) + " ps" : "—") + " · Vcm p-p " + fmt(dm?.vCmPP, "V") + " · Rdiff " + dr.rDiff + " Ω"});
+      }
+      if (st.tdr) {
+        const td = st.tdr, d = SV.decimate(td.distMM, [td.z], 600, 0, Math.max(10, td.distMM[td.distMM.length - 1] * 0.8));
+        view.push({type: "heading", text: "TDR impedance profile (rise " + fmt(td.rise, "s") + ", Zref " + td.zRef + " Ω)"},
+          {type: "plot", size: "medium", title: "TDR · " + r.net, xLabel: "Distance (mm)", yLabel: "Z (Ω)", xRange: [0, d.t[d.t.length - 1] || 50],
+            series: [{name: "Z_TDR", x: d.t, y: d.ys[0], color: 0}], hlines: [{y: td.zRef, label: td.zRef + " Ω"}]});
+        if (td.discontinuities.length) view.push({type: "table", columns: [{key: "d", title: "Distance", align: "right"}, {key: "t", title: "Time", align: "right"}, {key: "z", title: "Z_TDR", align: "right"}, {key: "k", title: "Kind"}],
+          rows: td.discontinuities.map(x => ({d: x.distMM + " mm", t: x.tNs + " ns", z: x.zOhm + " Ω", k: x.kind}))});
+      }
+      if (st.sparam) {
+        const sp = st.sparam, fx = sp.freqs.map(f => f / 1e9);
+        const series = sp.kind === "diff"
+          ? [{name: "SDD21 (IL)", x: fx, y: sp.sdd21Db, color: 0}, {name: "SDD11 (RL)", x: fx, y: sp.sdd11Db, color: 1}, {name: "SCD21 (Mode Conv)", x: fx, y: sp.scd21Db, color: 2}]
+          : [{name: "S21 (IL)", x: fx, y: sp.s21Db, color: 0}, {name: "S11 (RL)", x: fx, y: sp.s11Db, color: 1}];
+        view.push({type: "heading", text: (sp.kind === "diff" ? "Mixed-mode S-parameters" : "S-parameters") + " (" + sp.zRef + " Ω)"},
+          {type: "plot", size: "medium", title: "S-parameters · " + r.net, xLabel: "Frequency (GHz)", yLabel: "dB", xLog: true, series, hlines: [{y: -3, label: "-3 dB"}, {y: -15, label: "-15 dB"}]},
+          {type: "buttons", items: [{label: "Export Touchstone (." + (sp.ports === 4 ? "s4p" : "s2p") + ")…", command: "si.exportTouchstone"}]});
+      }
       if (r.crosstalk.length || st.crosstalk) {
         view.push({type: "heading", text: "Crosstalk (" + (r.crosstalk[0]?.corner || "fast corner") + ", victims terminated in their Z0)"});
         if (r.crosstalk.length) view.push({type: "table", columns: [{key: "v", title: "Victim"}, {key: "l", title: "Layer"}, {key: "len", title: "Coupled", align: "right"}, {key: "g", title: "Gap", align: "right"},
@@ -417,8 +470,13 @@ exports.activate = function (api, context) {
             n: fmt(x.next, "V") + " · " + pct(x.nextPct), f: fmt(x.fext, "V") + " · " + pct(x.fextPct), kb: (100 * x.kb).toFixed(2) + " %"}))});
         else view.push({type: "text", muted: true, text: "No neighbour runs parallel within " + st.gap + " mm (at least 1 mm long)."});
       }
-      view.push({type: "heading", text: "Termination what-ifs"});
-      view.push({type: "buttons", items: [{label: "Sweep series R at the driver", command: "si.sweep", args: ["series"]}, {label: "Sweep parallel R to GND at the receivers", command: "si.sweep", args: ["parallel"]}]});
+      view.push({type: "heading", text: "Termination advisor & sweeps"});
+      view.push({type: "buttons", items: [{label: "Advise termination (all corners)", command: "si.advise"}, {label: "Sweep series R at the driver", command: "si.sweep", args: ["series"]}, {label: "Sweep parallel R to GND at the receivers", command: "si.sweep", args: ["parallel"]}]});
+      if (st.advice) {
+        view.push({type: "text", level: "info", text: st.advice.rationale});
+        view.push({type: "table", columns: [{key: "t", title: "Topology"}, {key: "os", title: "Overshoot", align: "right"}, {key: "rb", title: "Ringback", align: "right"}, {key: "st", title: "Settle", align: "right"}, {key: "pw", title: "DC Power", align: "right"}, {key: "ok", title: "Status"}],
+          rows: st.advice.candidates.map(c => ({t: c.label, os: c.overshootPct + " %", rb: c.ringbackV != null ? fmt(c.ringbackV, "V") : "—", st: c.settleNs != null ? c.settleNs + " ns" : "—", pw: c.dcPowerMW + " mW", ok: c === st.advice.best ? "recommended" : c.pass ? "pass" : "fail"}))});
+      }
       for (const sw of [st.seriesSweep, st.parallelSweep]) if (sw) {
         const name = sw.kind === "series" ? "Series R" : "Parallel R";
         view.push({type: "text", level: "info", text: name + ": best " + (sw.best === 0 ? "none" : sw.best + " Ω") + (sw.kind === "series" && sw.theory != null ? " · rule of thumb Z0 − Rout = " + sw.theory.toFixed(1) + " Ω" : "") + " (typ corner, lowest worst overshoot/undershoot that still crosses the thresholds without ringback)."});
@@ -490,6 +548,28 @@ exports.activate = function (api, context) {
       if (k === "probe") { const opts = ["all", "receivers", ...new Set((st.result?.waves || []).map(w => w.probe))]; st.probe = opts[(opts.indexOf(st.probe) + 1) % opts.length] || "all"; }
       save(); await render(); return true; })),
     api.commands.register("si.sweep", guarded(kind => sweep(kind === "parallel" ? "parallel" : "series"))),
+    api.commands.register("si.advise", guarded(async () => {
+      if (!st.plan || !st.solved) throw Error("Simulate a net first.");
+      st.advice = EN.adviseTermination(st.plan, st.solved, {corners: st.corners, loss: st.loss});
+      await render(); return st.advice;
+    })),
+    api.commands.register("si.tdr", guarded(async () => {
+      if (!st.plan || !st.solved) throw Error("Simulate a net first.");
+      st.tdr = EN.tdr(st.plan, st.solved, {loss: st.loss});
+      await render(); return st.tdr;
+    })),
+    api.commands.register("si.sparam", guarded(async () => {
+      if (!st.plan || !st.solved) throw Error("Simulate a net first.");
+      st.sparam = EN.sparameters(st.diffPlan || st.plan, st.solved, {});
+      await render(); return st.sparam;
+    })),
+    api.commands.register("si.exportTouchstone", guarded(async () => {
+      if (!st.sparam) throw Error("Run S-parameters first.");
+      const ext = st.sparam.ports === 4 ? ".s4p" : ".s2p";
+      const txt = EN.exportTouchstone(st.sparam, st.result?.net || "Waffle SI");
+      await api.files.export((st.result?.net || "channel").replace(/[^\w.-]/g, "_") + ext, txt);
+      return {bytes: txt.length, format: ext};
+    })),
     api.commands.register("si.toMessages", guarded(() => sendMessages(false))),
     api.commands.register("si.exportCsv", guarded(exportCsv)),
     api.commands.register("si.exportPng", guarded(exportPng)),

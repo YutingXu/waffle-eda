@@ -1663,7 +1663,13 @@ globalThis.WafflePolygonPour=(()=>{
     const nominal=p.drill>0?L.place(p,parent):null;
     let land=source;
     if(!land){
-      const drill=via?globalThis.WaffleViaStack?.drillSpans(p).find(d=>d.role==="backdrill")?.drill:p.drill;
+      const VS=globalThis.WaffleViaStack;
+      const bdOp=via&&VS?VS.drillSpans(p).find(d=>{
+        if(d.role!=="backdrill")return false;
+        const idx=VS.copperIndex(layer),a=VS.copperIndex(d.from),b=VS.copperIndex(d.to);
+        return idx>=Math.min(a,b)&&idx<=Math.max(a,b);
+      }):null;
+      const drill=via?bdOp?.drill:p.drill;
       if(!(drill>0))return null;
       land={...L.profile("circle",drill,drill,p.angle),x:p.x,y:p.y,drill};
     }

@@ -87,7 +87,7 @@ globalThis.WaffleChecks = (() => {
   // never as online markers (drc-view.js NET_WIDE).
   const DRC_TYPES = ("clearance zClearance creepage short currentCapacity unrouted:net modifiedPolygon:net componentHeight width routingTopology routingPriority routingLayers routingCorners viaStyle " +
     "fanoutControl diffPairsRouting solderMask pasteMask supplyNets fabricationTestpoint polygonConnect annularRing holeSize holeToHole layerPairs hdiVias boardOutlineClearance " +
-    "silkToMask silkToSilk length:net matchedLengths:net returnPathVia delay:net matchedDelays:net parallelSegment returnPath viaStub dfaSpacing " +
+    "silkToMask silkToSilk length:net matchedLengths:net returnPathVia delay:net matchedDelays:net relativeDelay:net parallelSegment returnPath viaStub dfaSpacing " +
     "componentClearance:net flexLayers flexVias bendKeepout bendCrossing bendRadius flexCopper stiffener flexRouting flexBuild").split(" ");
   for (const s of DRC_TYPES) {
     const [type, inc] = s.split(":");
@@ -159,7 +159,7 @@ globalThis.WaffleChecks = (() => {
     return v;
   }
   // DRC {type, ruleId, ruleName, id, otherId, actual, required, limit, at, otherAt, title, warning?, waived?}.
-  const NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "unrouted"]);
+  const NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted"]);
   const ANNULAR_RING = "layout.annularRing";
   function padAliases(check, rule, ids, subject) {
     return [...(subject.padFallback ? [keyOf(check, rule, ids, subject.padFallback)] : []), keyOf(check, rule, ids)];
@@ -440,7 +440,7 @@ globalThis.WaffleChecks = (() => {
     if (check.startsWith("cross.")) return layers.has("project|cross");
     if (check.startsWith("schematic.")) return layers.has("project|erc");
     if (check.startsWith("layout.fab.")) return layers.has(doc + "|dfm");
-    if (/^layout\.(?:unrouted|length|matchedLengths|delay|matchedDelays|componentClearance)$/.test(check)) return !!meta(doc, "drc-net")?.batch;
+    if (/^layout\.(?:unrouted|length|matchedLengths|delay|matchedDelays|relativeDelay|componentClearance)$/.test(check)) return !!meta(doc, "drc-net")?.batch;
     const drc = meta(doc, "drc");
     return !!drc && !drc.pending;
   }

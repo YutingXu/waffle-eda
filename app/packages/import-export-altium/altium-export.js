@@ -758,14 +758,31 @@ globalThis.WaffleAltiumExport = (() => {
     } else {
       for (const dp of stack?.drillPairs || []) recordDrillPair(dp?.from, dp?.to);
     }
+    for (const bp of stack?.backdrillPairs || []) {
+      const from = bp.side === "bottom" ? "Bottom" : "Top";
+      const to = copperLayerOf(bp.toLayer);
+      if (to) {
+        const bk = from + "\0" + to;
+        if (!backdrillPairMap.has(bk)) backdrillPairMap.set(bk, {from, to, stubMax: bp.stubMax, diameter: bp.diameter});
+      }
+    }
+    const viaBackdrills = v => {
+      const bd = v.backdrill;
+      if (!bd || typeof bd !== "object") return [];
+      const list = [];
+      if (bd.top?.toLayer) list.push({from: "top", ...bd.top});
+      if (bd.bottom?.toLayer) list.push({from: "bottom", ...bd.bottom});
+      if (!list.length && bd.toLayer) list.push({from: bd.from === "bottom" ? "bottom" : "top", ...bd});
+      return list;
+    };
     const collectViaPairs = v => {
       recordDrillPair(v.fromLayer || "Top", v.toLayer || "Bottom");
-      if (v.backdrill?.toLayer) {
-        const from = v.backdrill.from === "bottom" ? "Bottom" : "Top";
-        const to = copperLayerOf(v.backdrill.toLayer);
+      for (const bd of viaBackdrills(v)) {
+        const from = bd.from === "bottom" ? "Bottom" : "Top";
+        const to = copperLayerOf(bd.toLayer);
         if (to) {
           const bk = from + "\0" + to;
-          if (!backdrillPairMap.has(bk)) backdrillPairMap.set(bk, {from, to, stubMax: v.backdrill.stubMax, diameter: v.backdrill.diameter});
+          if (!backdrillPairMap.has(bk)) backdrillPairMap.set(bk, {from, to, stubMax: bd.stubMax, diameter: bd.diameter});
         }
       }
     };
@@ -1147,12 +1164,24 @@ globalThis.WaffleAltiumExport = (() => {
       }
       if (o.viaInPad) extra.push(["VIAINPAD", "TRUE"]);
       if (o.microvia) extra.push(["MICROVIA", "TRUE"]);
-      if (o.backdrill && typeof o.backdrill === "object" && o.backdrill.toLayer) {
-        const bdTo = copperLayerOf(o.backdrill.toLayer) || layerOf(o.backdrill.toLayer);
+      const bds = viaBackdrills(o);
+      if (bds.length === 1) {
+        const b = bds[0], bdTo = copperLayerOf(b.toLayer) || layerOf(b.toLayer);
         if (bdTo) {
-          extra.push(["BACKDRILL", "TRUE"], ["BACKDRILLFROM", o.backdrill.from === "bottom" ? "Bottom" : "Top"], ["BACKDRILLTOLAYER", bdTo]);
-          if (Number.isFinite(o.backdrill.diameter) && o.backdrill.diameter > 0) extra.push(["BACKDRILLDIAMETER", mil(o.backdrill.diameter)]);
-          if (Number.isFinite(o.backdrill.stubMax) && o.backdrill.stubMax >= 0) extra.push(["BACKDRILLSTUBMAX", mil(o.backdrill.stubMax)]);
+          extra.push(["BACKDRILL", "TRUE"], ["BACKDRILLFROM", b.from === "bottom" ? "Bottom" : "Top"], ["BACKDRILLTOLAYER", bdTo]);
+          if (Number.isFinite(b.diameter) && b.diameter > 0) extra.push(["BACKDRILLDIAMETER", mil(b.diameter)]);
+          if (Number.isFinite(b.stubMax) && b.stubMax >= 0) extra.push(["BACKDRILLSTUBMAX", mil(b.stubMax)]);
+        }
+      } else if (bds.length === 2) {
+        extra.push(["BACKDRILL", "TRUE"], ["BACKDRILLFROM", "Both"]);
+        for (const b of bds) {
+          const tag = b.from === "bottom" ? "BOTTOM" : "TOP";
+          const bdTo = copperLayerOf(b.toLayer) || layerOf(b.toLayer);
+          if (bdTo) {
+            extra.push(["BACKDRILL" + tag + "TOLAYER", bdTo]);
+            if (Number.isFinite(b.diameter) && b.diameter > 0) extra.push(["BACKDRILL" + tag + "DIAMETER", mil(b.diameter)]);
+            if (Number.isFinite(b.stubMax) && b.stubMax >= 0) extra.push(["BACKDRILL" + tag + "STUBMAX", mil(b.stubMax)]);
+          }
         }
       }
       push([["RECORD", "Via"], ["LAYER", "MULTILAYER"], ...ownerField(owner), ...netField(net), ...XY("X", "Y", p), ["DIAMETER", mil(o.diameter)],

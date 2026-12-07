@@ -94,15 +94,17 @@ globalThis.WaffleGeometryMaterial = (() => {
       tented: {top: VS.covered(pad, "top") ?? !!defaults?.tentTop, bottom: VS.covered(pad, "bottom") ?? !!defaults?.tentBottom}} : null;
     bore(member, {operation: "primary", plated, cutter, from, to, z, treatment},
       {at, endpoints: core.length > 1 ? core : undefined, via, laser: !!operations[0]?.laser, pad, parent});
-    const back = operations.find(op => op.role === "backdrill");
-    if (!back) return;
-    const stop = copper.get(back.stopLayer), backMember = [...member, "backdrill"];
-    const limit = stop && VS.backdrillStop(back, stop);
-    const backZ = !z || limit == null ? null : back.side === "top" ? [limit, z[1]] : [z[0], limit];
-    const physical = backZ?.[0] < backZ?.[1] ? backZ.map(round) : null;
-    if (!physical) diagnose(backMember, "unknown-backdrill-depth");
-    bore(backMember, {operation: "backdrill", plated: false, cutter: {kind: "round", at, diameter: back.drill},
-      from: back.from, to: back.to, z: physical, primary: member}, {at, via, side: back.side, stop: back.stopLayer, stub: back.stubMax, pad, parent});
+    const backs = operations.filter(op => op.role === "backdrill");
+    if (!backs.length) return;
+    for (const back of backs) {
+      const stop = copper.get(back.stopLayer), backMember = backs.length === 1 ? [...member, "backdrill"] : [...member, "backdrill", back.side];
+      const limit = stop && VS.backdrillStop(back, stop);
+      const backZ = !z || limit == null ? null : back.side === "top" ? [limit, z[1]] : [z[0], limit];
+      const physical = backZ?.[0] < backZ?.[1] ? backZ.map(round) : null;
+      if (!physical) diagnose(backMember, "unknown-backdrill-depth");
+      bore(backMember, {operation: "backdrill", plated: false, cutter: {kind: "round", at, diameter: back.drill},
+        from: back.from, to: back.to, z: physical, primary: member}, {at, via, side: back.side, stop: back.stopLayer, stub: back.stubMax, pad, parent});
+    }
   }
 
   function collect({doc, defs, item, layers: occupied, copper, defaults, bore, diagnose}) {

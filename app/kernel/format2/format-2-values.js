@@ -17,7 +17,9 @@ globalThis.WaffleFormat2Values = (() => {
   ]);
   const clockwise = new Set(["angle", "hatchAngle", "cornerAngle", "slotAngle"]);
   const scalar = new Set([
-    "opacity", "roundrectRadiusRatio", "islandAreaThreshold", "dk", "df", "tempRise", "infiniteScale",
+    "opacity", "roundrectRadiusRatio", "islandAreaThreshold", "dk", "df", "dkFreq", "resinPct",
+    "rq", "rz", "topRq", "bottomRq", "hurayRadius", "hurayN", "hurayAhex", "sr", "rfLossFactor",
+    "conductivity", "freq", "fGHz", "tempRise", "infiniteScale",
   ]);
   const geometryOwners = new Set([
     "value", "sheet", "clip", "crop", "ink", "regionShape", "pathArc", "arc", "body", "bodies3d",

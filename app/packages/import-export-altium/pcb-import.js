@@ -1440,15 +1440,24 @@ globalThis.WafflePCB = (() => {
       }
       if(yes(p.VIAINPAD))obj.viaInPad=true;
       if(yes(p.MICROVIA))obj.microvia=true;
-      if(yes(p.BACKDRILL) && p.BACKDRILLTOLAYER){
-        const toLayer=layer(p.BACKDRILLTOLAYER);
-        if(toLayer){
-          obj.backdrill={
-            from:/^bottom$/i.test(p.BACKDRILLFROM||"")?"bottom":"top",
-            toLayer,
-            stubMax:p.BACKDRILLSTUBMAX!=null?mm(p.BACKDRILLSTUBMAX):0,
-            ...(p.BACKDRILLDIAMETER!=null&&p.BACKDRILLDIAMETER!==""?{diameter:mm(p.BACKDRILLDIAMETER)}:{})
+      if(yes(p.BACKDRILL)){
+        const topTo = p.BACKDRILLTOPTOLAYER ? layer(p.BACKDRILLTOPTOLAYER) : null;
+        const botTo = p.BACKDRILLBOTTOMTOLAYER ? layer(p.BACKDRILLBOTTOMTOLAYER) : null;
+        if (topTo && botTo) {
+          obj.backdrill = {
+            top: {toLayer: topTo, stubMax: p.BACKDRILLTOPSTUBMAX != null ? mm(p.BACKDRILLTOPSTUBMAX) : 0, ...(p.BACKDRILLTOPDIAMETER != null && p.BACKDRILLTOPDIAMETER !== "" ? {diameter: mm(p.BACKDRILLTOPDIAMETER)} : {})},
+            bottom: {toLayer: botTo, stubMax: p.BACKDRILLBOTTOMSTUBMAX != null ? mm(p.BACKDRILLBOTTOMSTUBMAX) : 0, ...(p.BACKDRILLBOTTOMDIAMETER != null && p.BACKDRILLBOTTOMDIAMETER !== "" ? {diameter: mm(p.BACKDRILLBOTTOMDIAMETER)} : {})}
           };
+        } else if (p.BACKDRILLTOLAYER) {
+          const toLayer=layer(p.BACKDRILLTOLAYER);
+          if(toLayer){
+            obj.backdrill={
+              from:/^bottom$/i.test(p.BACKDRILLFROM||"")?"bottom":"top",
+              toLayer,
+              stubMax:p.BACKDRILLSTUBMAX!=null?mm(p.BACKDRILLSTUBMAX):0,
+              ...(p.BACKDRILLDIAMETER!=null&&p.BACKDRILLDIAMETER!==""?{diameter:mm(p.BACKDRILLDIAMETER)}:{})
+            };
+          }
         }
       }
     } else if(type==="dimension"){

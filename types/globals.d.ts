@@ -996,6 +996,7 @@ declare var WaffleSpatial: WaffleGen<"WaffleSpatial">; // app/spatial.js
 declare var WaffleSplitFollow: WaffleGen<"WaffleSplitFollow">; // app/split-follow.js
 declare var WaffleSplitTabs: WaffleGen<"WaffleSplitTabs">; // app/split-tabs.js
 declare var WaffleStackup: WaffleGen<"WaffleStackup">; // app/stackup.js
+declare var WaffleStackupMaterials: WaffleGen<"WaffleStackupMaterials">; // app/packages/pcb-stackup/stackup-materials.js
 declare var WaffleStarterLibrary: WaffleGen<"WaffleStarterLibrary">; // app/starter-library.js
 declare var WaffleStartPage: WaffleGen<"WaffleStartPage">; // app/start-page.js
 declare var WaffleSTEP: WaffleGen<"WaffleSTEP">; // app/step-export.js

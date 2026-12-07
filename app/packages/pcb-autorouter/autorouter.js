@@ -1472,7 +1472,8 @@ globalThis.WaffleAutorouter = (() => {
         if (i.backdrill) {
           for (const op of VS.drillSpans(i, doc, defs)) {
             if (op.role !== "backdrill" || !(op.drill > 0)) continue;
-            const layers = copper().filter(k => VS.backdrilled(i, k));
+            const lo = VS.copperIndex(op.from), hi = VS.copperIndex(op.to);
+            const layers = copper().filter(k => {const idx = VS.copperIndex(k); return idx >= Math.min(lo, hi) && idx <= Math.max(lo, hi);});
             if (layers.length) fn({shape: {k: 0, c, r: op.drill / 2}, layers, net: "", kind: "hole", id, item: i, ...(parent && {parent, slot})});
           }
         }

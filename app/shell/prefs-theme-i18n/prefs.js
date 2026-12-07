@@ -36,7 +36,7 @@ globalThis.WafflePrefs = (() => {
     "pcb.livePours": "live", "pcb.livePourDrag": "live",
     "routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,
     "routing.cornerStyle": "last", "routing.conflictMode": "last", "routing.glossEffort": "weak", "routing.pushVias": true,
-    "routing.neckDown": true, "routing.jitterTolerance": 100,
+    "routing.neckDown": true, "routing.jitterTolerance": 100, "routing.liveReturnPath": true,
     "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
     "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false
   });
@@ -199,7 +199,7 @@ globalThis.WafflePrefs = (() => {
     "pcb.trackWidth": ["packages/pcb-routing/router.js", "shell/workbench/editor.js"], "pcb.viaDiameter": ["packages/pcb-routing/router.js"], "pcb.viaDrill": ["packages/pcb-routing/router.js"], "pcb.importRules": ["packages/translator-worker/import-rules.js"],
     "pcb.livePours": ["packages/pcb-pours/polygon-pour.js"], "pcb.livePourDrag": ["packages/pcb-pours/polygon-pour.js"],
     "routing.spaceCyclesCorner": ["packages/pcb-routing/route-feel.js"], "routing.padEntry": ["packages/pcb-routing/route-feel.js"], "routing.snapLabels": ["packages/pcb-routing/route-feel.js"], "routing.cornerGlyph": ["packages/pcb-routing/route-feel.js"],
-    "routing.cornerStyle": ["packages/pcb-routing/route-feel.js"], "routing.conflictMode": ["packages/pcb-routing/route-feel.js"], "routing.glossEffort": ["packages/pcb-routing/route-feel.js"], "routing.pushVias": ["packages/pcb-routing/route-feel.js"], "routing.neckDown": ["packages/pcb-routing/route-feel.js"], "routing.jitterTolerance": ["packages/pcb-routing/route-feel.js"],
+    "routing.cornerStyle": ["packages/pcb-routing/route-feel.js"], "routing.conflictMode": ["packages/pcb-routing/route-feel.js"], "routing.glossEffort": ["packages/pcb-routing/route-feel.js"], "routing.pushVias": ["packages/pcb-routing/route-feel.js"], "routing.neckDown": ["packages/pcb-routing/route-feel.js"], "routing.jitterTolerance": ["packages/pcb-routing/route-feel.js"], "routing.liveReturnPath": ["packages/pcb-routing/route-feel.js", "packages/si/return-path.js"],
     "routing.dragReroute": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteCap": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteDepth": ["packages/pcb-routing/drag-reroute.js"],
     "checks.courtyard": ["packages/drc/rules.js"], "library.starterInNewProjects": ["shell/workbench/start-page.js"], "general.layoutByKind": ["shell/workbench/dock.js"], "keyboard.peekCheatsheet": ["packages/onboarding-compat/vscode-keys.js"]
   });

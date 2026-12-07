@@ -38,7 +38,8 @@ import the part vendors' IBIS files and assign them:
 | Control | What it does |
 |---|---|
 | Net, Driver | The net, and the driving pin (`auto` takes the first IBIS output or I/O pin) |
-| Stimulus | `rise`, `fall`, `pulse` (both edges), or `clock` at the given frequency |
+| Stimulus | `rise`, `fall`, `pulse` (both edges), `clock`, `prbs7`, or `prbs9` at the given frequency / bit rate |
+| Diff partner | Optional partner net for coupled differential co-simulation (auto-populated for declared differential pairs) |
 | Typical / Min / Max | The IBIS corners to run: min is slow and weak, max is fast and strong |
 | Lossy lines | Conductor and dielectric loss from the field solver at the edge's knee frequency 0.35/tr |
 | Crosstalk, Neighbour distance | Other nets' tracks running parallel within this edge-to-edge gap become victims |
@@ -78,13 +79,28 @@ import the part vendors' IBIS files and assign them:
 - it reports the near-end (NEXT) and far-end (FEXT) peaks;
 - the closed-form backward coefficient Kb is shown for comparison.
 
-**Termination what-ifs** run on the typ corner:
+**Termination advisor & sweeps:**
 
-- **Series R:** sweeps a series resistor at the driver from 0 to 100 Ω.
-- **Parallel R:** sweeps a termination to GND at the receivers from 330 to 39 Ω.
-- **Best value:** the one with the lowest worst overshoot or undershoot that still crosses the
-  thresholds without ringback. The series rule of thumb, first-segment Z0 less the driver's output
-  resistance, is shown too.
+- **Advise termination (all corners):** evaluates None, Series (`Z0 − Rout`, E24-snapped), Parallel,
+  Thevenin (`2 Z0 / 2 Z0`) and AC RC (`Z0 + 100 pF`) across `typ`/`min`/`max` corners, ranking by
+  reflection margin, ringback, monotonicity and DC power.
+- **Series R / Parallel R sweeps:** sweep a single topology on the typ corner.
+
+**Differential IBIS, Eye Diagrams, S-Parameters, TDR and Pre-Layout SI:**
+
+- **Differential IBIS (`[Diff Pin]`, `[Receiver Thresholds]`, ODT):** parses differential pin pairs,
+  `vdiff`, launch skew `tdelay`, receiver thresholds and on-die termination (`Rgnd`/`Rpower`/`Rac`/`Cac`),
+  co-simulating coupled `T2` runs + uncoupled skew tails to report `Vdiff`, `Vcm`, intra-pair skew
+  and differential eye openings.
+- **Eye diagrams (`prbs7` / `prbs9` / `pattern`):** folds 2-UI eyes and measures eye height, eye
+  width (s and % UI), crossing %, peak-to-peak jitter and mask margin.
+- **S-parameters & Touchstone export:** cascades frequency-domain ABCD matrices with skin-effect and
+  dielectric loss plus open-stub resonances for 2-port SE (`S11`/`S21`) and 4-port mixed-mode
+  differential (`SDD11`/`SDD21`/`SCC21`/`SCD21`), exporting `.s2p` / `.s4p` Touchstone files.
+- **TDR:** drives a fast step behind `Zref` (50 Ω / 100 Ω) to plot `Z_TDR` vs round-trip distance
+  and flag capacitive/inductive discontinuities.
+- **Pre-layout SI:** synthesizes unrouted ratsnest channels or parametric topologies (`point-to-point`,
+  `daisy-chain`, `fly-by`, `t-branch`, `starburst`) before routing.
 
 ## What is modelled
 

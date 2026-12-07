@@ -42,10 +42,12 @@ globalThis.WaffleCalculatorContext = (() => {
     const sub = board.stackup?.regions?.length && S.stackAt(board,[item.x,item.y],defs);
     const stack = sub ? S.substacks(board,defs).find(s => s.id === sub) : S.get(board,defs);
     if (!stack) return null;
-    const measure = V.measure(item,stack,defs), removed = measure.backdrill, [first,last] = V.spanOf(item);
+    const measure = V.measure(item,stack,defs), [first,last] = V.spanOf(item);
     if (!measure.physical.copper.has(first) || !measure.physical.copper.has(last) || first === last) return null;
-    const from = removed?.side === "top" ? removed.stopLayer : first, to = removed?.side === "bottom" ? removed.stopLayer : last;
-    const depth = measure.depth - (removed?.depth || 0);
+    const bds = measure.backdrills || (measure.backdrill ? [measure.backdrill] : []);
+    const topBd = bds.find(b => b.side === "top"), botBd = bds.find(b => b.side === "bottom");
+    const from = topBd ? topBd.stopLayer : first, to = botBd ? botBd.stopLayer : last;
+    const depth = measure.effectiveBarrel != null ? measure.effectiveBarrel : measure.depth - bds.reduce((s, b) => s + (b.depth || 0), 0);
     if (!positive(depth)) return null;
     const fields = {drill:item.drill, from, to, length:round(depth)};
     const rule = ruleResolver(view,["currentCapacity"])?.("currentCapacity",{net:item.net || "",layer:from});
