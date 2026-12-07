@@ -131,15 +131,26 @@ globalThis.WaffleNetIntentIndex = (() => {
     return {kind: "schematic", doc: sheet, names, pins, twoPin, aliases};
   }
   // A board, by object: each object's contribution (nets, pins with names, a two-pin part) is kept so an
-  // edit patches only the objects it changed.
+  // edit patches only the objects it changed, and an edit that leaves an object's contribution as it was
+  // (a move) changes nothing. A part's print is a hash of what the facts and the analyses of them read
+  // of it (its designator, definition, pins, value and parameters; not where it is); another object
+  // contributes its net only.
   function contribution(item, defs, doc) {
     if (item.kind === "part") {
       const def = defs.get(item.def), names = pinNameMap(def), pins = [], nets = new Set();
       for (const [num, net] of Object.entries(item.pinNets || {})) if (net) { nets.add(net); pins.push({part: item, ref: String(item.ref || ""), number: num, name: names?.get(num) ?? "", net, doc}); }
-      return {nets: [...nets], pins, two: pins.length === 2 ? {part: item, def, ref: String(item.ref || ""), nets: [pins[0].net, pins[1].net], pins, doc} : null};
+      return {item, print: printOf(JSON.stringify([item.ref, item.def, item.pinNets, item.value, item.parameters, item.description, item.partType, item.type])),
+        nets: [...nets], pins, two: pins.length === 2 ? {part: item, def, ref: String(item.ref || ""), nets: [pins[0].net, pins[1].net], pins, doc} : null};
     }
     return item.net ? {nets: [item.net], pins: [], two: null} : null;
   }
+  // Two 32-bit lanes of a text (FNV-1a and djb2) as one number.
+  function printOf(s) {
+    let h1 = 2166136261, h2 = 5381;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2, 33) ^ c; }
+    return (h1 >>> 0) * 2097152 + ((h2 >>> 0) & 2097151);
+  }
+  const unchanged = (a, b) => a.item ? a.item === b.item && a.print === b.print : !b.item && a.nets[0] === b.nets[0];
   function boardApply(f, id, c, sign) {
     if (!c) return;
     for (const n of c.nets) {
@@ -163,7 +174,7 @@ globalThis.WaffleNetIntentIndex = (() => {
     for (const id of ids) {
       const previous = f.by.get(id);
       const live = items.get(id), c = live && contribution(live, f.defs, f.doc.id);
-      if (!previous && !c) continue;
+      if (!previous && !c || previous && c && unchanged(previous, c)) continue;
       changed = true;
       boardApply(f, id, previous, -1); f.by.delete(id);
       if (c) { f.by.set(id, c); boardApply(f, id, c, 1); }
@@ -933,7 +944,9 @@ globalThis.WaffleNetIntentIndex = (() => {
     return null;
   }
 
-  return Object.freeze({facts, conventions, storedConventions, classify, suggest, offers, complete, accept, acceptAll, decline, restore, setConventions, conventionEdits,
+  // A board part's entry in facts().boardTwo when it has two pins with nets, else null.
+  const twoPinOf = (part, defs, docId) => part?.kind === "part" ? contribution(part, defs, docId).two : null;
+  return Object.freeze({facts, conventions, storedConventions, classify, twoPinOf, suggest, offers, complete, accept, acceptAll, decline, restore, setConventions, conventionEdits,
     exportConventions, planImport, importConventions, createFrom, planCreate, checkedCreate, localTerminals, regulatorVoltages, regulatorMatchesName, closeVoltage,
     portableConventions, groupProposal, useGroupConventions,
     acceptInto, declineInto, renderRail, railStyleOf, renderLow, lowStyleOf, hash, headless, stats: () => ({...stats}), resetStats: () => { stats = {sheets: 0, boards: 0, patched: 0, reused: 0, buckets: 0}; }});
