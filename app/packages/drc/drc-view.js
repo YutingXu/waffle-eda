@@ -90,7 +90,8 @@ globalThis.WaffleDRCView = (() => {
   // Markers for a board: active violations, plus its waived ones (drawn as quiet dashed markers).
   function show(d, list, batch = false) {
     const state = stateFor(d), key = stamp(d), held = holdsBatch(state, key);
-    state.published = list;
+    // (an online list carries the board's shorts as last found: the findings a reader holds after an edit)
+    state.published = !batch && boardShorts(d) ? list.filter(v => v.type !== "short").concat(state.shorts || EMPTY) : list;
     state.publishedAt = key;
     if (!batch && state.poursAt !== key && needsPourCheck(d)) {
       if (!held) pending(d);
@@ -459,13 +460,13 @@ globalThis.WaffleDRCView = (() => {
           request.retries = (request.retries || 0) + 1;
           return request.retries > 2 ? finish() : complete();
         }
-        const [list, pours] = adopt(d, checked, [[checked.list, checked.serials], [checked.pours, checked.pourSerials]]);
+        let [list, pours] = adopt(d, checked, [[checked.list, checked.serials], [checked.pours, checked.pourSerials]]);
         manual = null;
         last = {doc:d, result, stamp:versionAtStart, options};
         state.pours = pours;
         state.poursAt = R().checkSelected(d,"clearance",options) ? stamp(d) : null;
         // (the batch check's shorts are the whole board's: the markers show them until the next edit)
-        if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short"); state.shortsAt = versionAtStart;}
+        if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short"); state.shortsAt = versionAtStart; list = list.filter(v => v.type !== "short").concat(state.shorts);}
         state.onlineAt = seeded ? versionAtStart : null;
         state.wantsStore = wantsStore;
         state.version = v; state.waivers = globalThis.WaffleDRCWaivers;
