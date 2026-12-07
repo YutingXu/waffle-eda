@@ -623,7 +623,8 @@
   function toggleUnits(){
     const next=unit()==="mil"?"mm":"mil";
     if(next==="mil")project.units="mil";else delete project.units;
-    change({touched:{fields:["units"]}});if(pointer)showCoords(pointer);
+    // (Every readout changes its unit: they are brought up to date with the status line that names the new one.)
+    change({touched:{fields:["units"]}});flushChrome();if(pointer)showCoords(pointer);
     info("Units "+(next==="mil"?"mils":"millimetres")+" · "+gridText());
   }
   const gridText=()=>"Snap grid "+len(doc().grid);
