@@ -1,13 +1,14 @@
 "use strict";
-// Waffle.takeItems (model.js) takes objects off a document's list by the places the undo journal keeps
-// (WaffleUndoStore.placeOf): a few that the journal places are spliced out of the list itself, else one
-// pass makes a new list. Seeded random edits on lists of 40 and of 3000 objects (the journal indexes lists
-// of 512 and more differently): objects added at the end and in the middle, moved, replaced, given an id
-// another bears, and taken off by takeItems, each edit recorded with the hint naming what it changed and
-// verification on (the journal compares the whole project after each record and throws on a wrong
+// Waffle.takeItems (model.js) takes objects off a document's list and keeps the list the same array: by
+// the places the undo journal keeps (WaffleUndoStore.placeOf) when it places them all, else by one pass.
+// Seeded random edits on lists of 40 and of 3000 objects (the journal indexes lists of 512 and more
+// differently): objects added at the end and in the middle, moved, replaced, given an id another bears,
+// and taken off by takeItems (a few, spliced out, and many, closed up), at times after an object the
+// journal has not recorded was put in the middle; each edit recorded with the hint naming what it changed
+// and verification on (the journal compares the whole project after each record and throws on a wrong
 // declaration). After each removal the list must hold what a filter of the list before it holds, in the
-// same order, and the objects returned must be those the filter left out, in list order; the list must
-// be the same array whenever the journal places every object, and undo and redo must restore each state.
+// same order, and the objects returned must be those the filter left out, in list order; placeOf must
+// answer an object's index or -1; undo and redo must restore each state.
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/transactions/undo-store.js");
@@ -55,10 +56,8 @@ for (const [n, rounds, seed0] of [[40, 300, 11], [3000, 300, 7]]) {
       assert.deepEqual(doc.items.map(i => i.id), expect.map(i => i.id), "the list without them, in order");
       assert.ok(doc.items.every((i, k) => i === expect[k]), "the same objects");
       assert.deepEqual(out, gone, "the objects taken, in list order");
-      if (doc.items === list) spliced++; else filtered++;
-      // Objects the journal places (under ids no two objects have borne, none missing, a few) leave the
-      // list the same array.
-      if (!first && ![...ids].some(id => everTwin.has(id)) && ids.size <= 64 && gone.length === ids.size) assert.equal(doc.items, list, "spliced out of the same array");
+      assert.equal(doc.items, list, "the list stays the same array");
+      if (gone.length > 16) filtered++; else spliced++;
     }
     // placeOf answers the journal's places, or -1.
     for (let k = 0; k < 3 && doc.items.length; k++) {
@@ -70,5 +69,5 @@ for (const [n, rounds, seed0] of [[40, 300, 11], [3000, 300, 7]]) {
   for (let k = 1; k < states.length; k++) { U.jump(history, future, U.mark(U.root()), 1); assert.equal(json(U.root()), states[k], "redo to " + k); }
   assert.equal(U.stats().missed, 0);
 }
-assert.ok(spliced > 50 && filtered > 10, "both ways were taken: " + spliced + " spliced, " + filtered + " filtered");
-console.log("take-items: ok (" + spliced + " spliced, " + filtered + " filtered)");
+assert.ok(spliced > 50 && filtered > 10, "a few and many were taken: " + spliced + " and " + filtered);
+console.log("take-items: ok (" + spliced + " takes of a few, " + filtered + " of many)");
