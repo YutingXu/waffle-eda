@@ -225,7 +225,14 @@ module.exports = async function viewsFrame(browser) {
           await new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
         }
         const sameFrame = asked, framesPassed = frames; counting = false;
+        // The board is painted again once the publication brings the new findings (their markers).
+        let shownAt = null;
+        const paints = [], offPaint = h.on("frame", () => paints.push(performance.now()));
+        const offChecks = WaffleChecks.on(() => { if (shownAt == null && findings() > 0) shownAt = performance.now(); });
         const found = await settle(() => D.violations(d.id).length > base && findings() > 0);
+        await __frames();
+        offPaint(); offChecks();
+        const repainted = shownAt != null && paints.some(t => t > shownAt);
         // Each finding once, a short among them once for its pair, however often the list is published again.
         const once = () => { const l = D.violations(d.id), shorts = l.filter(v => v.type === "short").map(v => JSON.stringify([v.id, v.otherId, v.nets ?? v.net])); return new Set(l).size === l.length && new Set(shorts).size === shorts.length; };
         const single = once(), shortsSeen = D.violations(d.id).filter(v => v.type === "short").length;
@@ -234,11 +241,12 @@ module.exports = async function viewsFrame(browser) {
         const singleAfter = once();
         h.act("undo"); h.act("undo"); h.act("undo");
         const gone = await settle(() => findings() === 0);
-        return {sameFrame, framesPassed, asked, found, gone, single, singleAfter, shortsSeen};
+        return {sameFrame, framesPassed, asked, found, gone, single, singleAfter, shortsSeen, repainted};
       } finally { globalThis.WaffleLivePourClient = real; }
     });
     assert.ok(drc.sameFrame >= 1 && drc.sameFrame <= drc.framesPassed + 1, "a check request leaves after the first edit, and one at most in each frame after it (" + drc.sameFrame + " requests, " + drc.framesPassed + " frames)");
     assert.ok(drc.found, "the frame's request finds what the last edit made");
+    assert.ok(drc.repainted, "and the board is painted again with its markers");
     assert.ok(drc.single && drc.singleAfter, "each finding is published once, its short too (" + drc.shortsSeen + " shorts)");
     assert.ok(drc.gone, "and the request after the undo finds it gone");
 
