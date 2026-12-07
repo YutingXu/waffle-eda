@@ -1339,7 +1339,43 @@ globalThis.WaffleConnectivityLive = (() => {
     job=stage("connectivity",key,()=>run(beginProjection));
     return {current:()=>job.current(),cancel};
   }
+  // The copper of a short, as the last pass of this board read it: the entities of the short's island
+  // that carry one of its nets (a DRC finding's: its objects id and otherId, subject.nets, and
+  // subject.bridge for copper of no net that joins nets), each as {id: its object's, at: its first
+  // anchor, box: its features' bounds}. The island is found from the short's two objects in contact
+  // (a bridge: from its object's copper of no net) through the contact graph, at the cost of the island.
+  // null when the last pass is not of the board as it is now (the caller asks after the next one), or
+  // when the short's objects are not in contact there.
+  function copperOf(doc,defs,journal,v){
+    const c=caches.get(doc),nets=new Set(v?.subject?.nets||[]);
+    if(!c||!nets.size||c.pend.size||c.docItems!==doc.items||c.defs!==defs||c.journal!==journal||c.seq==null)return null;
+    const now=journal?.recordedChanges?.(doc,c.seq);
+    if(!now||now.seq==null||!now.ids||now.ids.size)return null;
+    const ends=new Set([v.id,v.otherId]),seeds=[];
+    for(const [i,r] of c.items){
+      if(!i||!ends.has(i.id))continue;
+      for(const e of r.ents){
+        if(v.subject.bridge){if(!e.net)seeds.push(e);continue;}
+        if(!nets.has(e.net))continue;
+        let hit=false;
+        for(const f of e.fs||[])if(f.links)for(const h of f.links){const o=h.e;if(o.net!==e.net&&nets.has(o.net)&&ends.has(o.id)&&!throughTie(e,o))hit=true;}
+        if(hit)seeds.push(e);
+      }
+    }
+    if(!seeds.length)return null;
+    const seen=new Set(seeds),stack=[...seeds],out=[];
+    while(stack.length){
+      const e=stack.pop();
+      if(nets.has(e.net)){
+        const b=[Infinity,Infinity,-Infinity,-Infinity];
+        for(const f of e.fs||[]){b[0]=Math.min(b[0],f.box[0]);b[1]=Math.min(b[1],f.box[1]);b[2]=Math.max(b[2],f.box[2]);b[3]=Math.max(b[3],f.box[3]);}
+        out.push({id:e.id,at:e.anchors[0]?.at,box:b});
+      }
+      for(const f of e.fs||[])if(f.links)for(const h of f.links){const o=h.e;if(!seen.has(o)&&!throughTie(e,o)){seen.add(o);stack.push(o);}}
+    }
+    return out;
+  }
   // (wires: a net's kept tree, for tests: from([[island, anchors], ...]) and change(W, Map island ->
   // anchors or null), W.links its airwires)
-  return Object.freeze({inspect, stages, quick, deferAirwires, wires:Object.freeze({from:wiresFrom,change:rewired})});
+  return Object.freeze({inspect, stages, quick, deferAirwires, copperOf, wires:Object.freeze({from:wiresFrom,change:rewired})});
 })();

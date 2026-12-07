@@ -1029,7 +1029,7 @@ globalThis.WaffleDRCView = (() => {
       const p = paneOf(e.target), v = p && markerAt(p, e.clientX, e.clientY);
       if (!v || host.tool() !== "select") {if (host.tool() === "select") M()?.clickedEmpty?.(host); return;}
       if (p.active === false && !host.activatePane?.(p)) return;
-      focused = v; host.invalidate();
+      focused = v; M()?.lightShort?.(host, v); host.invalidate();
       if (M()?.clicked?.(host, v)) {e.preventDefault(); e.stopPropagation();}
     }, true);
   }
@@ -1047,5 +1047,5 @@ globalThis.WaffleDRCView = (() => {
       return shown.get(docId) || (d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY);
     },
     waived:docId => findCurrent(docId) ? waivedShown.get(docId) || EMPTY : EMPTY, focused:() => focused,
-    focus(v) {focused = v || null; host?.invalidate();}, markerAt, groupAt, status, NET_WIDE, attach};
+    focus(v) {focused = v || null; globalThis.WaffleDRCMarkers?.lightShort?.(host, focused); host?.invalidate();}, markerAt, groupAt, status, NET_WIDE, attach};
 })();
