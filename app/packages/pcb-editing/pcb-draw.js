@@ -370,12 +370,28 @@ globalThis.WafflePCBDraw = (() => {
   // then kept from edit to edit by the change summary (edit-summary.js), and a board without one is
   // not read after each edit to find that out.
   const associative = i => !!(i.dimension && (i.dimension.refs || i.dimension.circle));
-  let dimensionTally = null;
+  // dimensionless: the boards the tally last found without an associative dimension (with their project).
+  let dimensionTally = null, dimensionsBehind = null;
+  const dimensionless = new WeakMap();
+  // Whether an edit's declaration (the journal hint, editor.js hintOf) lists the objects it changed and no
+  // dimension among them: such an edit cannot give the board an associative dimension.
+  function namesNoDimension(touched) {
+    if (!touched || typeof touched !== "object") return false;
+    for (const h of Array.isArray(touched) ? touched : [touched]) {
+      if (!h || typeof h !== "object") return false;
+      if (h.kind) { if (h.dimension) return false; continue; }
+      if (h.fields === true && h.doc) return false;
+      if (h.items) for (const i of h.items) if (!i || typeof i !== "object" || i.dimension) return false;
+    }
+    return true;
+  }
   function syncDimensions(doc, env) {
     const E = env && globalThis.WaffleEditSummary;
     if (E) {
       dimensionTally ??= E.tally({keys: (item, d, f, add) => { if (associative(item)) add("associative"); }, outside: () => false});
-      if (!dimensionTally.read(doc, env).counts.has("associative")) return 0;
+      const none = !dimensionTally.read(doc, env).counts.has("associative");
+      if (none) dimensionless.set(doc, env.project); else dimensionless.delete(doc);
+      if (none) return 0;
     }
     const dims = doc.items.filter(associative);
     if (!dims.length) return 0;
@@ -2362,9 +2378,25 @@ globalThis.WafflePCBDraw = (() => {
     if (installed) return api;
     installed = true;
     host.addRenderer(render);
-    host.on("change", () => {
-      try { const d = H.doc(); if (d.kind === "pcb" && syncDimensions(d, {project: H.project()})) { H.view()?.invalidate?.(d); } } catch {}
+    // The associative dimensions follow their objects in the edit's task (they are part of the document). A
+    // board the tally last found without one keeps none through an edit that declares its objects and names
+    // no dimension among them: the tally then catches up in the frame (dimensionsBehind). An undo or redo
+    // restores a state in which the dimensions stood on their objects already: it is followed in the frame
+    // too. (Its declaration names only what the editor changed after the restore.)
+    host.on("change", detail => {
+      try {
+        const d = H.doc();
+        if (d.kind !== "pcb") return;
+        if (detail?.source === "undo" || dimensionless.get(d) === H.project() && namesNoDimension(detail?.touched)) { dimensionsBehind = d; return; }
+        dimensionsBehind = null;
+        if (syncDimensions(d, {project: H.project()})) H.view()?.invalidate?.(d);
+      } catch {}
     });
+    host.on("change", () => {
+      const d = dimensionsBehind;
+      dimensionsBehind = null;
+      try { if (d && H.doc() === d && syncDimensions(d, {project: H.project()})) H.view()?.invalidate?.(d); } catch {}
+    }, {frame: true});
     host.on("selection", () => { hover = null; });
     host.on("layer", () => { prefs.line.layer = null; prefs.copper.layer = null; prefs.cutout.layer = null; });
     host.on("document", () => { session = null; vdrag = null; result = null; hover = null; });

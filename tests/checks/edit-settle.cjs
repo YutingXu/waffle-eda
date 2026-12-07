@@ -145,6 +145,38 @@ test("settle after an edit that names its objects leaves the board as a settle t
   console.log("  settles: " + JSON.stringify(seen) + ", teardrops removed or made again: " + removed.n);
 });
 
+test("a board without teardrops: settle reads nothing for an edit that names none, and finds those an edit adds", () => {
+  let quiet = 0, named = 0;
+  for (let seed = 71; seed <= (quick ? 72 : 76); seed++) {
+    const {r, project, doc} = make(seed), history = [], future = [];
+    const templates = doc.items.filter(T.isTeardrop).map(t => JSON.parse(JSON.stringify(t)));
+    doc.items = doc.items.filter(i => !T.isTeardrop(i));
+    U.reset(); U.touch(project); U.sync(project);
+    PE.recorded(doc, project, defsOf(project));
+    let uid = 0;
+    for (let k = 1; k <= (quick ? 40 : 100); k++) {
+      const live = doc.items.filter(T.isTeardrop), n = r(), label = "seed " + seed + " step " + k;
+      if (n < .1 && history.length) { assert.ok(U.jump(history, future, U.mark(project), -1), label); U.record(project); PE.recorded(doc, project, defsOf(project)); continue; }
+      let apply, ids;
+      if (n < .25) { const t = {...pick(r, templates), id: "drop" + seed + "-" + (++uid)}; apply = d => { d.items.push(JSON.parse(JSON.stringify(t))); }; ids = [t.id]; }
+      else if (n < .5 && live.length) { const t = pick(r, live), track = doc.items.find(i => i.id === t.teardropTrack); if (!track) continue; apply = d => { const o = d.items.find(x => x.id === track.id); o.points = o.points.map(q => [q[0] + 3, q[1]]); }; ids = [track.id]; }
+      else { const v = pick(r, doc.items.filter(i => i.kind === "via" || i.kind === "track")); apply = d => { const o = d.items.find(x => x.id === v.id); if (o.points) o.points = o.points.map(q => [q[0], q[1] + .5]); else o.y += .5; }; ids = [v.id]; }
+      const copy = JSON.parse(JSON.stringify(project)), copyDoc = boardOf(copy);
+      apply(copyDoc, copy);
+      const want = PE.settle(copyDoc, copy, defsOf(copy)), before = U.mark(project), defs = defsOf(project);
+      let got, how, items;
+      U.duringEdit(() => { apply(doc, project); items = ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean); [got, how] = watch(() => PE.settle(doc, project, defs, {touched: items})); });
+      assert.deepEqual(got.teardrops, want.teardrops, label + ": the teardrops removed or made again");
+      assert.equal(JSON.stringify(doc.items), JSON.stringify(copyDoc.items), label + ": the board");
+      assert.notEqual(how, "all", label + ": the board was not read for its teardrops");
+      if (!live.length && !items.some(T.isTeardrop)) { assert.equal(how, "none", label + ": a board without teardrops has none to check"); quiet++; } else named++;
+      U.checkpoint(history, future, before, "step"); U.record(project, {doc, items}); PE.recorded(doc, project, defs);
+    }
+  }
+  assert.ok(quick || quiet > 50 && named > 50, JSON.stringify({quiet, named}));
+  console.log("  without teardrops: " + quiet + " settles read nothing, " + named + " read the named teardrops");
+});
+
 test("the index of teardrops by the object they hang off equals one read from the board, at every step", () => {
   const keys = (i, d, f, add) => { if (T.isTeardrop(i)) { add("*"); add("=" + i.teardropTrack); add("=" + String(i.teardropAnchor).split(/[@:]/)[0]); } };
   const fresh = doc => { const m = new Map(); for (const i of doc.items) keys(i, doc, null, k => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(i.id); }); return m; };

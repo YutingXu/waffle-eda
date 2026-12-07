@@ -644,6 +644,8 @@ globalThis.WafflePCBEdit = (() => {
     const R = globalThis.WaffleRules, U = globalThis.WaffleUndoStore, B = dropsAt, named = o && namedBy(o.touched, doc);
     const all = () => R.staleTeardrops(doc, lookup);
     if (!named || !B || B.doc !== doc || B.project !== project || U.unrecorded?.() || U.recordedChanges?.(doc, null)?.seq !== B.seq) return all();
+    // A board that had no teardrop has none to go stale but one the edit names.
+    if (!B.members.size && named.items.every(i => i !== null && typeof i === "object" && !isDrop(i))) return [];
     const told = U.declaredItems(doc, named.items);
     if (!told) return all();
     const now = new Map(), check = new Set();
