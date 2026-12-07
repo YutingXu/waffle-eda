@@ -1803,5 +1803,23 @@ globalThis.Waffle = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName};
+  // Takes the objects with these ids (a Set) out of a document's list, and returns them in list order. The
+  // list stays the same array (the undo journal and the views then follow the removal as a change of those
+  // objects, not of the whole list). When the journal places each object (WaffleUndoStore.placeOf), a few
+  // are spliced out and more are closed up from the first of them on; otherwise one pass over the list
+  // closes it up without every object under those ids.
+  function takeItems(doc, ids) {
+    if (!ids.size) return [];
+    const U = globalThis.WaffleUndoStore, list = doc.items, at = [];
+    if (U?.placeOf) for (const id of ids) { const i = U.placeOf(doc, id); if (i < 0) { at.length = 0; break; } at.push(i); }
+    if (at.length) at.sort((a, b) => a - b);
+    else for (let i = 0; i < list.length; i++) if (ids.has(list[i]?.id)) at.push(i);
+    const out = at.map(i => list[i]);
+    if (at.length <= 16) { for (let k = at.length - 1; k >= 0; k--) list.splice(at[k], 1); return out; }
+    let w = at[0], next = 0;
+    for (let r = at[0]; r < list.length; r++) { if (next < at.length && at[next] === r) { next++; continue; } list[w++] = list[r]; }
+    list.length = w;
+    return out;
+  }
+  return {takeItems,gate,gateLabel,parseGateRef,unitOf,unitCount,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName};
 })();

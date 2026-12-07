@@ -1841,14 +1841,15 @@ void main(){
       if (st.gl.drawingBufferWidth !== g.width || st.gl.drawingBufferHeight !== g.height) return false;
       st.backingValid = true;
     }
-    const key = g.width + "x" + g.height + "/" + W + "x" + H + "/" + width + "x" + height + "/" + c.offsetLeft + "," + c.offsetTop;
+    const left = I.placedLeft ?? c.offsetLeft, top = I.placedTop ?? c.offsetTop;
+    const key = g.width + "x" + g.height + "/" + W + "x" + H + "/" + width + "x" + height + "/" + left + "," + top;
     if (st.place !== key) {
       // The top layer's pixels (moveOverlay, scrollOverlay) were for the old size.
       if (st.place.split("/")[1] !== W + "x" + H) { releaseOverlayCopy(st); st.ovAt = null; }
       st.place = key;
       // In the 2D canvas's own CSS pixels per device pixel: the view's part lies exactly under it, the rest is clipped.
       const kx = width / W, ky = height / H, right = (g.width - W) * kx, above = (g.height - H) * ky;
-      g.style.left = c.offsetLeft + "px"; g.style.top = c.offsetTop - above + "px"; g.style.width = g.width * kx + "px"; g.style.height = g.height * ky + "px";
+      g.style.left = left + "px"; g.style.top = top - above + "px"; g.style.width = g.width * kx + "px"; g.style.height = g.height * ky + "px";
       g.style.clipPath = right || above ? "inset(" + above + "px " + right + "px 0 0)" : "";
     }
     if (!st.shown) { g.style.display = "block"; I.canvas.style.position = "relative"; st.shown = true; }

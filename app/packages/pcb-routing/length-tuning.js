@@ -2383,11 +2383,15 @@ globalThis.WaffleLength = (() => {
   }
 
   // ------------------------------------------------------------------ groups, targets, evaluation
+  // o.groups: the groups, read once for several nets; o.evaluations (a Map): each group's evaluation, kept
+  // for the next net of the same group.
   function targetFor(board, defs, net, o = {}) {
     const out = {target: null, tolerance: null, pairTolerance: null};
     for (const g of o.groups || groups(board, defs, o)) {
       if (!g.members.some(m => m.nets.includes(net))) continue;
-      const ev = evaluateGroup(board, defs, g, o), m = ev.members.find(x => x.nets.includes(net));
+      let ev = o.evaluations?.get(g);
+      if (!ev) { ev = evaluateGroup(board, defs, g, o); o.evaluations?.set(g, ev); }
+      const m = ev.members.find(x => x.nets.includes(net));
       out.target = ev.target; out.tolerance = ev.tolerance ?? g.tolerance; out.pairTolerance = ev.pairTolerance ?? g.pairTolerance;
       // An xSignal member: the net's own target is the path target less the rest of the path.
       if (m && m.kind === "xsignal" && !m.unrouted) { const own = netLength(board, defs, net, o).length; out.target = (m.lengthTarget ?? ev.target) - (m.length - own); out.xSignal = m.name; out.offset = m.length - own; }

@@ -94,6 +94,7 @@
     for(const e of entries||[]){
       const p=panes.find(q=>q.canvas===e.target);if(!p)continue;
       const w=e.contentRect.width,h=e.contentRect.height;
+      p.view?.placed?.(p.canvas.offsetLeft,p.canvas.offsetTop);
       if(p.size?.width===w&&p.size.height===h)continue; // this frame's paint already measured and drew it
       paneResized(p,e.contentRect);
       if(homeFit&&p===panes[0]&&e.contentRect.width&&e.contentRect.height){
@@ -917,19 +918,24 @@
   function schedule(){if(frame||!viewportVisible)return;if(viewFrame||inViewsFrame){frame=PAINT_AFTER_VIEWS;return;}frame=requestAnimationFrame(()=>paintFrame());}
   // A layout change made since the last frame (a document switch shows the layer bar, a panel opens) is
   // measured before painting, so the pane draws once, at its new size, rather than once stale and again
-  // from paneObserver.
+  // from paneObserver. The frame measures before the views write (viewsFrame, paintFrame): the page is then
+  // laid out for what the task changed, and what the views change (Properties) is laid out once, after the
+  // frame's callbacks, not forced here. A pane the views resize is redrawn by paneObserver in the same frame.
   function measurePanes(){
     for(const p of panes){
       const c=p.canvas;if(!p.view||!c?.isConnected)continue;
       const r=c.getBoundingClientRect(),w=r.width,h=r.height;
+      p.view.placed?.(c.offsetLeft,c.offsetTop);
       if(p.size?.width===w&&p.size.height===h)continue;
       paneResized(p,r);
     }
   }
-  function paintFrame(launch=false){
-    frame=0;if(viewsOwed)flushChrome();if((!viewportVisible&&!launch)||homeFit)return;
+  function paintFrame(launch=false,measured=false){
+    frame=0;
+    if(!measured&&(viewportVisible||launch)&&!homeFit)measurePanes();
+    if(viewsOwed)flushChrome();if((!viewportVisible&&!launch)||homeFit)return;
     const trace=globalThis.__waffleFrameTrace;
-    measurePanes();fitRevealed();globalThis.Waffle3D?.refresh?.();
+    fitRevealed();globalThis.Waffle3D?.refresh?.();
     if(activeDirty&&!activePane.covered){
       activeDirty=false;
       if(!in3D(activePane))renderActive(trace);
@@ -1740,8 +1746,9 @@
   // many edits or selections between two frames draw the views once. A hidden page, which runs no frames,
   // brings them up to date when its task is over.
   // The views have a frame callback of their own, asked for before the canvas asks for its own: the work they
-  // start (Properties' observers, a check request) then runs before the canvas measures and paints, and the page
-  // is laid out once. (A frame the canvas asked for earlier brings the views up to date first: paintFrame.)
+  // start (Properties' observers, a check request) then runs before the canvas paints, and the page is laid out
+  // once, after the frame's callbacks: the panes are measured before the views write. (A frame the canvas asked
+  // for earlier brings the views up to date first: paintFrame.)
   function viewsLater(){
     if(flushing)return;
     viewsOwed=true;
@@ -1749,11 +1756,16 @@
     if(document.visibilityState==="hidden")viewTimer=setTimeout(flushChrome,0);else viewFrame=requestAnimationFrame(viewsFrame);
   }
   // The views' frame callback. A paint asked for meanwhile follows the work the views started (Properties'
-  // observers, a check request) in the same frame, as a microtask queued after theirs.
+  // observers, a check request) in the same frame, as a microtask queued after theirs. It does not measure the
+  // panes again when they were measured before the views wrote: a pane the views resize is redrawn by
+  // paneObserver.
   function viewsFrame(){
-    viewFrame=0;inViewsFrame=true;
+    viewFrame=0;
+    const paints=frame===PAINT_AFTER_VIEWS&&viewportVisible&&!homeFit;
+    if(paints)measurePanes();
+    inViewsFrame=true;
     try{flushChrome();}finally{inViewsFrame=false;}
-    if(frame===PAINT_AFTER_VIEWS)queueMicrotask(()=>{if(frame===PAINT_AFTER_VIEWS)paintFrame();});
+    if(frame===PAINT_AFTER_VIEWS)queueMicrotask(()=>{if(frame===PAINT_AFTER_VIEWS)paintFrame(false,paints);});
   }
   function chromeLater(reuseOverview){
     // (An edit and a change of selection in one task: the panel is asked as for the selection.)
@@ -1969,6 +1981,14 @@
     const items=selectedItems();
     let moved=[];edit(()=>{const t=makeTranslation(false,items);t.apply(dx,dy);t.finish();moved=[...t.affected,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
   }
+  // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
+  // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
+  // cannot place them all.
+  function guideSources(){
+    const d=doc(),items=selectedItems(),at=new Map();
+    for(const i of items){const k=UNDO?.placeOf?.(d,i)??-1;if(k<0)return {};at.set(i,k);}
+    return {moving:items.sort((a,b)=>at.get(a)-at.get(b)),query:b=>view.query(d,defs,b)};
+  }
   // Re-place the designators of moved or rotated parts (and any they now cover). Call inside edit().
   function followDesignators(ids){
     if(!designatorFollow||!pcb()||!ids.length||!globalThis.WaffleDesignators)return [];
@@ -1991,22 +2011,14 @@
     // The edit names what it removes (the wires that only joined a removed part's pins go with it), and
     // the rule book when a calculation's checks go with it.
     const touched=removedAssertions?[{doc:d,items:gone},{fields:["rules"]}]:gone;
-    // (Asked before the edit: the journal's index is withheld while one is under way.)
-    const byPlace=gone.length<=32&&documentItems(d)?.byId.size===d.items.length;
-    edit(()=>{removeItems(doc(),gone,ids,byPlace);if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,touched);
-  }
-  // Takes objects off a document's list: a few by their place, many by one pass over the list. The pass
-  // is also taken while two objects share an id (the journal's index then has fewer ids than the list has
-  // objects), as it removes both.
-  function removeItems(d,targets,ids,byPlace){
-    if(byPlace){
-      for(const item of targets){const at=d.items.indexOf(item);if(at>=0)d.items.splice(at,1);}
-    }else d.items=d.items.filter(i=>!ids.has(i.id));
+    // (Takes them off the list by the places the journal keeps; many, or two objects under one id, by one
+    // pass over the list, which removes both.)
+    edit(()=>{A.takeItems(doc(),ids);if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,touched);
   }
   function storeSelection(copy,cut){
     if(!copy)return;
     const explicit=copy.items.filter(item=>!A.isImplicitWire?.(item)||selectedIds.has(item.id));
-    if(cut && (copy.doc!==current || doc().items.filter(i=>selectedIds.has(i.id)).length!==explicit.length || explicit.some(item=>!selectedIds.has(item.id))))
+    if(cut && (copy.doc!==current || selectedItems().length!==explicit.length || explicit.some(item=>!selectedIds.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
     clipboard=copy;if(cut)deleteSelection();syncTools();
     info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));return copy;
@@ -2972,7 +2984,7 @@
           attachReroute(drag,true);
           // The router is still loading: the track waits where it is (the drop waits too) and slides once it arrives.
           if(!drag.reroute&&!globalThis.WaffleRouter?.slideSession&&slideDrag(drag)){if(!drag.reroutePending){slideUnloaded();return;}drag.slide=true;info("Loading…");}
-          guideSession=smartGuides&&globalThis.WaffleGuides?WaffleGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight]))}):null;
+          guideSession=smartGuides&&globalThis.WaffleGuides?WaffleGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight])),...guideSources()}):null;
         }
       }
       if(drag.segment){
@@ -3120,7 +3132,8 @@
     const ended=d?.kind;drag=null;dragPreview=null;guideSession=null;guideResult=null;pcbEdit?.reset();
     if(ended)navEmit("move-end");
     // A completed pan changed only the view; restore the tool cursor it borrowed.
-    if(ended==="pan"&&!cancel)syncToolCursor();else syncTools();
+    // A press that only selected (it moved nothing) leaves the tool controls to the frame, as the press did.
+    if(ended==="pan"&&!cancel)syncToolCursor();else if(ended==="move"&&!d.before&&!cancel){chromeTools=true;viewsLater();}else syncTools();
     draw();
   }
   function endDrag(cancel){
@@ -3429,11 +3442,23 @@
   window.addEventListener("blur",()=>{space=false;clearShortcuts();});
   document.addEventListener("pointerdown",clearShortcuts,true);
   document.addEventListener("focusin",clearShortcuts);
-  // A modal dialog or an open work menu, read from the document's lists of dialogs and menus (the browser keeps
-  // them) rather than by a selector over the whole page on every key.
+  // A modal dialog or an open work menu. The dialogs and menus that are open are followed by their open
+  // attribute (a dialog is shown modally only in the page; the menus are the page's own), so a key asks
+  // them and not the page, whose lists the browser walks again after any change to it.
+  let openWatch=null;const opened=new Set();
+  function noteOpen(n){if((n.localName==="dialog"||n.localName==="details"&&n.classList.contains("work-menu"))&&n.open)opened.add(n);else opened.delete(n);}
   function modalOpen(){
-    for(const d of document.getElementsByTagName("dialog"))if(d.open&&d.matches(":modal"))return true;
-    for(const m of document.getElementsByClassName("work-menu"))if(m.open&&m.localName==="details")return true;
+    if(!openWatch){
+      for(const d of document.getElementsByTagName("dialog"))noteOpen(d);
+      for(const m of document.getElementsByClassName("work-menu"))noteOpen(m);
+      openWatch=new MutationObserver(records=>{for(const r of records)noteOpen(r.target);});
+      openWatch.observe(document,{subtree:true,attributes:true,attributeFilter:["open"]});
+    }
+    for(const r of openWatch.takeRecords())noteOpen(r.target);
+    for(const n of opened){
+      if(!n.isConnected||!n.open){opened.delete(n);continue;}
+      if(n.localName==="details"||n.matches(":modal"))return true;
+    }
     return false;
   }
   function keyState(e){
@@ -3529,7 +3554,9 @@
   window.addEventListener("pagehide",()=>{if(dirty)persist();flushParkedProjects("exit");});
   matchMedia("(max-width:620px)").addEventListener?.("change",e=>{
     document.body.classList.toggle("hide-left",e.matches);document.body.classList.toggle("hide-right",e.matches);syncTools();draw();});
-  const pcbEditContext={doc,defs:()=>defs,project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
+  const pcbEditContext={doc,defs:()=>defs,
+    // selectable with the view's options read once, for a pass over many objects (an object snap).
+    selector:()=>{const d=doc(),o=lineOpts();return i=>view.selectable(i,d,o,defs)&&(!pcbEdit||pcbEdit.selectable(i));},project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
     selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
     edit,field,info,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),

@@ -1174,6 +1174,13 @@ globalThis.WaffleCanvas = (() => {
     return out;
   }
   const samePrint=(a,b)=>a.length===b.length && a.every((v,n)=>same(v,b[n]));
+  // The journal's count of changes to a board's pours and its other fields, while it holds the board's project
+  // and nothing is unrecorded (a repour is recorded as any change is), else null. The same count with the same
+  // pour list says the pours are as they were, without reading every poured region (pourPrint).
+  function pourVersion(doc){
+    const p=textProject(doc),v=p&&globalThis.WaffleUndoStore?.documentVersions?.(doc,p,true);
+    return v?v.floor+"/"+v.pours+"/"+v.outer:null;
+  }
   const LOD_MIN=1500, LOD_CATS_ITEMS=["t","li","hi"], LOD_CATS_PARTS=["pf","ps","pl","ph"];
   const OPEN_OVERVIEW_MIN=20000, OPEN_OVERVIEW_ITEMS=900;
   const hasPath2D=typeof Path2D==="function";
@@ -1218,7 +1225,7 @@ globalThis.WaffleCanvas = (() => {
       layerRank:(l,opts)=>layerRank(l,opts,flipped),
       boardTransform(){const o=worldToScreen([0,0]),k=scale*dpr,f=flipped?-k:k,c=rotation?.cos??1,s=rotation?.sin??0;ctx.setTransform(f*c,f*s,-k*s,k*c,o[0]*dpr,o[1]*dpr);ctx.lineJoin="round";ctx.lineCap="round";},
       get ctx(){return ctx},set ctx(v){ctx=v},get cache(){return cache},set cache(v){setCache(v)},
-      get connectivity(){return connectivity},set connectivity(v){connectivity=v},get pourCache(){return pourCache},set pourCache(v){pourCache=v},
+      get connectivity(){return connectivity},set connectivity(v){connectivity=v},saveConnectivity:(...a)=>saveConnectivity(...a),get pourCache(){return pourCache},set pourCache(v){pourCache=v},
       get lodUsed(){return lodUsed},set lodUsed(v){lodUsed=v},get orderUsed(){return orderUsed},set orderUsed(v){orderUsed=v},
       set lodForce(v){lodForce=v},set orderForce(v){boardOrder.force=v&&new Map(v.map((l,i)=>[l,i]))},get exactNext(){return exactNext},drawAirwires,artworkViewport,
       // The batches' paths are dropped while the GPU draws the board (renderFrame); tests drop them here.
@@ -1269,7 +1276,7 @@ globalThis.WaffleCanvas = (() => {
       }
       const store=globalThis.WaffleUndoStore;
       const panel=doc.panelView && globalThis.WafflePanel?.projectionOf(doc);
-      setCache({doc,defs,items:doc.items,length:doc.items.length,lib,index:null,boxes,prints,byId,all,bounds,parameterLabels,viaMarks,docSig:docPrint(doc),pourSig:pourPrint(doc),rev:++revs,lod:null,epoch:editEpoch,preparation,
+      setCache({doc,defs,items:doc.items,length:doc.items.length,lib,index:null,boxes,prints,byId,all,bounds,parameterLabels,viaMarks,docSig:docPrint(doc),pourSig:pourPrint(doc),pourVersion:pourVersion(doc),rev:++revs,lod:null,epoch:editEpoch,preparation,
         panel:panel?.records?panel:null,panelRevision:panel?.revision,
         seq:store?.recordedChanges?.(doc,null).seq,outer:store?.outer?.(),libraryVersion:store?.libraryVersion?.(),pendingGeometry,delta:null});
       if(from!=null)globalThis.WaffleCanvasFast?.damage?.(I,doc,{from,to:cache.rev,known:false});
@@ -1535,7 +1542,10 @@ globalThis.WaffleCanvas = (() => {
         else if(!projectOnly){
           // New copper or signatures: a new revision for the caches that read them (pour state,
           // connectivity, the board layer), without re-indexing the items.
-          const ps=pourPrint(doc),poursChanged=!samePrint(ps,cache.pourSig);if(poursChanged)cache.pourSig=ps;
+          const pv=pourVersion(doc),poursKnown=pv!=null&&pv===cache.pourVersion&&cache.pourSig[0]===doc.pcbDrawing&&cache.pourSig[7]===doc.pcbDrawing?.pours;
+          let poursChanged=false;
+          if(!poursKnown){const ps=pourPrint(doc);poursChanged=!samePrint(ps,cache.pourSig);if(poursChanged)cache.pourSig=ps;}
+          cache.pourVersion=pv;
           const changed=[],removed=[];
           if(known)for(const id of changes.ids){const prior=cache.byId.get(id);if(prior && prior!==changes.items.get(id))removed.push({id,item:prior});}
           const all=cache.all, allHaveBounds=all.length===doc.items.length;
@@ -1613,9 +1623,19 @@ globalThis.WaffleCanvas = (() => {
     }
     const clock=()=>globalThis.performance?.now?.()??0;
     // The same list of airwires as the last answer's (connectivity-live.js keeps it while no wire changed) keeps its index.
+    // A new list that keeps most of the last one's wires (connectivity-live.js keeps the wires of the nets an edit
+    // did not touch) takes the last index, with the wires that went taken out and those that came put in, each
+    // at its place in the new list; one that keeps few has its index made again in idle time (canvas-fast.js).
     function saveConnectivity(doc,rev,result,cost){
-      const same=connectivity?.doc===doc&&connectivity.result?.airwires===result?.airwires;
-      connectivity={doc,rev,result,index:same?connectivity.index:null,cost};
+      const was=connectivity,same=was?.doc===doc&&was.result?.airwires===result?.airwires;
+      let index=same?was.index:null;
+      const now=result?.airwires;
+      if(!same&&was?.doc===doc&&was.index&&Array.isArray(was.result?.airwires)&&Array.isArray(now)){
+        const gone=new Set(was.result.airwires);let came=0;
+        for(const w of now)if(!gone.delete(w))came++;
+        if(came+gone.size<=Math.max(64,now.length/4)){index=was.index;was.index=null;for(const w of gone)index.remove(w);index.reorder(now);}
+      }
+      connectivity={doc,rev,result,index,cost};
     }
     const showingAirwires=()=>last?.[0].kind==="pcb"&&last[2].showUnrouted&&!last[2].transientGeometry;
     function cancelAirwires(){
@@ -2513,12 +2533,10 @@ globalThis.WaffleCanvas = (() => {
       // side's bodies. It is kept apart because primitives rank by paint order, where current copper sits
       // below silk, so no single priority could place it.
       const current=opts.layer||"Top",side=layerSide(current,flipped);
-      let best=null,bestPriority=-1,bestDistance=Infinity,anyStrong=false;const ranked=scalar?null:[];
-      let aside=null,asideDistance=Infinity;const asides=scalar?null:[];
-      for(let n=nearby.length-1;n>=0;n--){
-        const i=nearby[n];
-        if(kinds&&!kinds.has(i.kind)||opts.skip?.has(i.id))continue; // skip: ids already offered (touch cycling)
-        if(opts.contactOnly&&!canContact(i,null,opts))continue;
+      // One object judged: its distance and rank where it is hit (distance > tol: not hit), whether it is
+      // a part of the other side (other) and whether it is a hit on the current layer or Multi (strong).
+      const J={distance:Infinity,priority:-1,other:false,strong:false};
+      function judge(i){
         let distance=Infinity,priority=-1,hitLayer=null,ownLayer=null,other=false;
         if(doc.kind==="pcb"){
           if(boardVisible(i,opts)){
@@ -2537,19 +2555,62 @@ globalThis.WaffleCanvas = (() => {
             if(d<=tol && !other && (rank>priority || rank===priority && d<distance)){distance=d;priority=rank;hitLayer=opening.layer;}
           }
         }else{
-          if(!visible(i,opts.hidden))continue;
+          if(!visible(i,opts.hidden)){J.distance=Infinity;return J;}
           distance=hitDistance(i,p,defs,doc,tol,scale,opts);
           const entry=i.kind==="sheetsymbol"&&globalThis.WaffleSchObjects?.entryAt(i,p,tol);
           priority=entry?5:drawingOrder(i);
         }
+        J.distance=distance;J.priority=priority;J.other=other;
+        // A track hit through its mask or paste opening is still a hit on its own copper layer.
+        J.strong=doc.kind==="pcb"&&(i.kind==="part"?priority>0:ownLayer===current||ownLayer==="Multi"||hitLayer===current||hitLayer==="Multi");
+        return J;
+      }
+      const wanted=i=>!(kinds&&!kinds.has(i.kind)||opts.skip?.has(i.id))&&!(opts.contactOnly&&!canContact(i,null,opts)); // skip: ids already offered (touch cycling)
+      // The best single hit on a board, judging the fewest objects: each object's best possible rank (its
+      // layer's, or its openings') and least possible distance (to its box, less a pixel) are known before
+      // it is judged, so the objects are judged best first and those that cannot beat the best found are
+      // not judged. Equal rank and distance go to the object later in the list, as in the walk below. A part
+      // of the other side is given only when no hit is on the current layer or Multi: when there is none and
+      // a part or, with such a part found, any object was not judged, the walk below decides.
+      if(scalar && doc.kind==="pcb" && nearby.length>1 && cache?.doc===doc){
+        const boxes=cache.boxes,px=1/scale,rows=[];
+        for(let n=0;n<nearby.length;n++){
+          const i=nearby[n];
+          if(!wanted(i))continue;
+          const part=i.kind==="part";
+          let upper=part?partPriority:boardVisible(i,opts)?layerRank(boardLayer(i),opts,flipped)/101:-Infinity;
+          const openings=part||opts.contactOnly?[]:PCB.traceOpenings(i,boardLayer(i));
+          for(const opening of openings)if(boardVisible(opening,opts))upper=Math.max(upper,layerRank(opening.layer,opts,flipped)/101);
+          if(upper===-Infinity)continue;
+          const b=!i.dimension&&!openings.length&&(part||i.points||i.kind==="via"||i.kind==="pad")?boxes.get(i):null;
+          // (Inside its box an object's distance can be as low as less half its width.)
+          const away=b?Math.hypot(Math.max(b[0]-p[0],p[0]-b[2],0),Math.max(b[1]-p[1],p[1]-b[3],0)):0,low=away>0?away-px:-Infinity;
+          rows.push({i,n,upper,low});
+        }
+        rows.sort((a,b)=>b.upper-a.upper||a.low-b.low);
+        let best=null,bestPriority=-1,bestDistance=Infinity,bestAt=-1,anyStrong=false,aside=null,asideDistance=Infinity,asideAt=-1,passed=false,passedPart=false;
+        for(const r of rows){
+          if(r.upper<bestPriority||r.upper===bestPriority&&r.low>bestDistance){passed=true;passedPart||=r.i.kind==="part";continue;}
+          const j=judge(r.i);
+          if(j.distance>tol)continue;
+          if(j.other){if(j.distance<asideDistance||j.distance===asideDistance&&r.n>asideAt){aside=r.i;asideDistance=j.distance;asideAt=r.n;}continue;}
+          anyStrong||=j.strong;
+          if(j.priority>bestPriority||j.priority===bestPriority&&(j.distance<bestDistance||j.distance===bestDistance&&r.n>bestAt)){best=r.i;bestPriority=j.priority;bestDistance=j.distance;bestAt=r.n;}
+        }
+        if(anyStrong||!(aside&&passed||passedPart))return aside&&!anyStrong?aside:best;
+      }
+      let best=null,bestPriority=-1,bestDistance=Infinity,anyStrong=false;const ranked=scalar?null:[];
+      let aside=null,asideDistance=Infinity;const asides=scalar?null:[];
+      for(let n=nearby.length-1;n>=0;n--){
+        const i=nearby[n];
+        if(!wanted(i))continue;
+        const {distance,priority,other,strong}=judge(i);
         if(distance>tol)continue;
         if(other){
           if(scalar){if(distance<asideDistance){aside=i;asideDistance=distance;}}
           else asides.push({item:i,distance});
           continue;
         }
-        // A track hit through its mask or paste opening is still a hit on its own copper layer.
-        const strong=doc.kind==="pcb"&&(i.kind==="part"?priority>0:[ownLayer,hitLayer].some(l=>l===current||l==="Multi"));
         anyStrong||=strong;
         if(scalar){
           if(priority>bestPriority||priority===bestPriority&&distance<bestDistance){best=i;bestPriority=priority;bestDistance=distance;}
@@ -2647,6 +2708,9 @@ globalThis.WaffleCanvas = (() => {
     }
     return {camera,restoreCamera,rotate,selectable,enclosed,pourState,saveWritePending,render,fit,drawingBounds,internals:()=>I,onRepaint,pausePaint,dispose,
       resized(rect){const r=rect||canvas.getBoundingClientRect();width=r.width;height=r.height;if(I.size)I.size={w:width,h:height};}, // a dock resized the canvas: map with the new size now, keeping the centre
+      // Where the canvas lies in its stage, as its host measured it with the page laid out. The GPU board layer
+      // is placed there without reading the layout in the paint. (A view no host measures reads it there.)
+      placed(left,top){I.placedLeft=left;I.placedTop=top;},
       moving(wheelEnd=false){gesture=wheelEnd?"wheel-end":true;},
       finishMoving(framePending){
         // Keep the last queued pose and leave unrelated queued artwork paints alone.

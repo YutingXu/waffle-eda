@@ -297,7 +297,9 @@ globalThis.WaffleChecksCross = (() => {
     };
     if (d.kind === "schematic") {
       const graph = C.live?.().result?.graphs?.find(g => g.doc === d), byRef = partsByRef(d);
-      for (const v of C.violations({domain: "layout"})) {
+      // (Layout findings are published under a board or the project: the sheets' own layers are not read.)
+      const scopes = new Set(["project", ...p.documents.filter(x => x.kind === "pcb").map(x => x.id)]);
+      for (const v of C.violations({domain: "layout", scopes})) {
         if (v.severity === "hint" || v.source === "drc-waived") continue;
         const board = p.documents.find(x => x.id === v.doc);
         if (!board || board.kind !== "pcb") continue;
@@ -321,7 +323,8 @@ globalThis.WaffleChecksCross = (() => {
     } else if (d.kind === "pcb") {
       const byRef = partsByRef(d);
       const sheets = new Map(p.documents.filter(x => x.kind === "schematic").map(x => [x.id, x]));
-      for (const v of C.violations({domain: "schematic"})) {
+      // (Schematic findings are published under a sheet or the project: the boards' own layers are not read.)
+      for (const v of C.violations({domain: "schematic", scopes: new Set(["project", ...sheets.keys()])})) {
         // Uncompiled hints stay on their source document. ERC can also report board-owned findings.
         if (v.source === "cross" || v.severity === "hint" || !sheets.has(v.doc)) continue;
         for (const o of v.objects) {

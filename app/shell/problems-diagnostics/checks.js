@@ -24,7 +24,7 @@
 // Store: engines publish what they found per document (or "project") and source; the Problems view,
 // F8, the status bar and MCP `check` read one list. Conversion to the shape above is lazy and cached
 // per published list, so an online DRC pass costs nothing extra here.
-//   publish(scope, source, raw, adapt, meta)   violations(filter) summary(filter) on(fn) clear(scope?)
+//   publish(scope, source, raw, adapt, meta, change?)   violations(filter) summary(filter) on(fn) clear(scope?)
 //
 // Scheduler (§2.3): one for every live check, replacing the online-DRC and Design Insights runners.
 // An edit commit (the editor's "change"), a document or pane change, visibility and Efficiency mode
@@ -317,13 +317,21 @@ globalThis.WaffleChecks = (() => {
     if (typeof queueMicrotask === "function") queueMicrotask(fire); else Promise.resolve().then(fire);
   }
   // raw: the engine's own list; adapt(raw item) → violation (lazy, cached until the next publish).
-  function publish(scope, source, raw, adapt, meta = {}) {
+  // change: what the list changed from the one this layer last published ({from, gone, added}: from, that
+  // list; gone, the items it took out (others are passed over); added, those it put in, the items it had
+  // among them passed over too). A report then counts what the publication changed (regroup), not the
+  // whole list.
+  function publish(scope, source, raw, adapt, meta = {}, change = null) {
     const k = scope + "|" + source, old = layers.get(k), list = Array.isArray(raw) ? raw : [];
     if (old && old.raw === list && old.adapt === adapt && JSON.stringify(old.meta) === JSON.stringify(meta)) return false;
     const component = performanceComponent(source);
     const span = component && G.WaffleDiagnostics?.performance?.begin(component, "publish");
     if (!old) keysAdded++;
-    layers.set(k, {scope, source, raw: list, adapt, meta, list: null, at: Date.now()});
+    const next = {scope, source, raw: list, adapt, meta, list: null, at: Date.now()};
+    // (A chain of changes not yet counted is cut after a few: a report then reads the list whole.)
+    if (change && old && old.raw === change.from && old.adapt === adapt && (old.depth || 0) < 8)
+      Object.assign(next, {prev: old, gone: change.gone || [], added: change.added || [], depth: (old.depth || 0) + 1});
+    layers.set(k, next);
     if (source !== "insights") shadow.read = false;
     revision++; notify();
     span?.end("completed");
@@ -360,11 +368,11 @@ globalThis.WaffleChecks = (() => {
     return n;
   }
   function listOf(l) {
-    if (!l.list) { const out = []; for (const x of l.raw) { let v = null; try { v = l.adapt(x); } catch { v = null; } if (v) out.push(v); } l.list = out; }
+    if (!l.list) { const out = [], raws = []; for (const x of l.raw) { let v = null; try { v = l.adapt(x); } catch { v = null; } if (v) { out.push(v); raws.push(x); } } l.list = out; l.raws = raws; }
     return l.list;
   }
   const SEV_RANK = {fatal: 0, error: 1, warning: 2, hint: 3};
-  // filter: {doc?, docs?, scope?, source?, sources?, domain?, severity? (one or a list), check?, checks?}
+  // filter: {doc?, docs?, scope?, scopes? (a Set), source?, sources?, domain?, severity? (one or a list), check?, checks?}
   function match(v, f) {
     if (f.domain && v.domain !== f.domain) return false;
     if (f.severity && ![].concat(f.severity).includes(v.severity)) return false;
@@ -381,6 +389,7 @@ globalThis.WaffleChecks = (() => {
     const pre = f.merge ? {...f, check: undefined, checks: undefined} : f;
     for (const l of layers.values()) {
       if (f.scope != null && l.scope !== f.scope) continue;
+      if (f.scopes && !f.scopes.has(l.scope)) continue;
       if (l.source === "drc-waived" && !f.waived && f.source !== "drc-waived") continue;
       if (f.source && l.source !== f.source) continue;
       if (f.sources && !f.sources.includes(l.source)) continue;
@@ -434,34 +443,112 @@ globalThis.WaffleChecks = (() => {
   function severityCounts(list, stale = []) {
     return {total:list.length + stale.length, bad:list.some(v => v.severity === "fatal" || v.severity === "error")};
   }
+  // A layer's findings by document (their doc), read from its whole list: [violations, their raw items].
+  function byDocument(layer) {
+    if (!layer.byDocument) {
+      const list = listOf(layer), raws = layer.raws, by = layer.byDocument = new Map();
+      for (let k = 0; k < list.length; k++) {
+        const v = list[k];
+        let row = by.get(v.doc);
+        if (!row) by.set(v.doc, row = [[], []]);
+        row[0].push(v); row[1].push(raws[k]);
+      }
+    }
+    return layer.byDocument;
+  }
+  function adapted(layer, x) { try { return layer.adapt(x) || null; } catch { return null; } }
+  // The documents a layer has findings of, or had (a document it has none of now counts none): those of the
+  // layer before it and of what came, for a layer published as a change of the one before.
+  function docsOf(layer) {
+    if (layer.docs) return layer.docs;
+    if (layer.prev && !layer.byDocument) {
+      const docs = new Set(docsOf(layer.prev));
+      for (const x of layer.added) { const v = adapted(layer, x); if (v) docs.add(v.doc); }
+      return layer.docs = docs;
+    }
+    return layer.docs = new Set(byDocument(layer).keys());
+  }
   function findingsByDocument() {
     if (projected.revision === revision) return projected.docs;
     const inputs = new Map();
     for (const layer of layers.values()) {
       if (layer.source === "drc-waived") continue;
-      if (!layer.byDocument) {
-        layer.byDocument = new Map();
-        for (const violation of listOf(layer)) {
-          if (!layer.byDocument.has(violation.doc)) layer.byDocument.set(violation.doc, []);
-          layer.byDocument.get(violation.doc).push(violation);
-        }
-      }
-      for (const [doc, findings] of layer.byDocument) {
+      for (const doc of docsOf(layer)) {
         if (!inputs.has(doc)) inputs.set(doc, []);
-        inputs.get(doc).push(findings);
+        inputs.get(doc).push(layer);
       }
     }
     const docs = new Map();
-    for (const [doc, groups] of inputs) {
+    for (const [doc, held] of inputs) {
       const previous = projected.docs.get(doc);
-      if (previous?.groups.length === groups.length && groups.every((group, i) => group === previous.groups[i])) docs.set(doc, previous);
-      else {
-        const findings = merge(groups.flat());
-        docs.set(doc, {groups, findings, ...severityCounts(findings)});
-      }
+      if (previous?.held.length === held.length && held.every((layer, i) => layer === previous.held[i])) docs.set(doc, previous);
+      else docs.set(doc, regroup(previous, doc, held));
     }
+    // Every layer is counted now: what came before it is let go.
+    for (const layer of layers.values()) if (layer.prev) { layer.prev = layer.gone = layer.added = null; layer.depth = 0; }
     projected = {revision, docs};
     return docs;
+  }
+  // A document's report, kept from one publication to the next: its count and whether any finding is an error
+  // follow the layers that came, went or changed, at the cost of what changed. The report holds what it
+  // counted of each layer (counted: the layer, and its findings of the document by raw item); a layer
+  // published as a change of the one counted under its key, or of a chain of changes from it (publish),
+  // takes away what went and adds what came; any other is read whole. A finding that merges with others
+  // (MERGES) is counted under its group key: once, or once per member when one engine reports it twice
+  // (pick). The merged list itself is made when it is read, as merge() makes it.
+  const badRank = v => v.severity === "fatal" || v.severity === "error";
+  const layerKey = l => l.scope + "|" + l.source;
+  function regroup(previous, doc, held) {
+    const e = previous?.keys ? previous : {keys: new Map(), plain: 0, plainBad: 0, keyed: 0, keyedBad: 0, counted: new Map()};
+    const touched = new Set();
+    const one = (v, sign) => {
+      const m = mergedId(v.check);
+      if (!MERGES[m]) { e.plain += sign; if (badRank(v)) e.plainBad += sign; return; }
+      let k = mergeGroups.get(v);
+      if (k === undefined) mergeGroups.set(v, k = mergeGroup(v, m));
+      let g = e.keys.get(k);
+      if (!g) e.keys.set(k, g = {members: new Set(), count: 0, bad: false});
+      if (sign > 0) g.members.add(v); else g.members.delete(v);
+      touched.add(k);
+    };
+    const drop = key => { const c = e.counted.get(key); if (!c) return; for (const v of c.found.values()) one(v, -1); e.counted.delete(key); };
+    const keys = new Set();
+    for (const layer of held) {
+      const key = layerKey(layer), c = e.counted.get(key);
+      keys.add(key);
+      if (c?.layer === layer) continue;
+      // The changes from the layer counted to this one, oldest first.
+      const steps = [];
+      for (let l = layer; c && l && l !== c.layer; l = l.prev) steps.push(l.prev ? l : null);
+      if (c && steps.length && !steps.includes(null) && steps.at(-1).prev === c.layer) {
+        for (let k = steps.length - 1; k >= 0; k--) {
+          const l = steps[k];
+          for (const x of l.gone) { const v = c.found.get(x); if (v) { one(v, -1); c.found.delete(x); } }
+          for (const x of l.added) if (!c.found.has(x)) { const v = adapted(l, x); if (v && v.doc === doc) { c.found.set(x, v); one(v, 1); } }
+        }
+        c.layer = layer;
+        continue;
+      }
+      drop(key);
+      const row = byDocument(layer).get(doc), found = new Map();
+      if (row) for (let k = 0; k < row[0].length; k++) if (!found.has(row[1][k])) { found.set(row[1][k], row[0][k]); one(row[0][k], 1); }
+      e.counted.set(key, {layer, found});
+    }
+    for (const key of [...e.counted.keys()]) if (!keys.has(key)) drop(key);
+    for (const k of touched) {
+      const g = e.keys.get(k);
+      e.keyed -= g.count; if (g.bad) e.keyedBad--;
+      if (!g.members.size) { e.keys.delete(k); continue; }
+      const sources = new Set();
+      let twice = false, bad = false;
+      for (const v of g.members) { if (sources.has(v.source)) twice = true; sources.add(v.source); bad ||= badRank(v); }
+      g.count = twice ? g.members.size : 1; g.bad = bad;
+      e.keyed += g.count; if (bad) e.keyedBad++;
+    }
+    let findings = null;
+    return {held, keys: e.keys, counted: e.counted, plain: e.plain, plainBad: e.plainBad, keyed: e.keyed, keyedBad: e.keyedBad,
+      get findings() { return findings ??= merge(held.flatMap(layer => byDocument(layer).get(doc)?.[0] || [])); },
+      total: e.plain + e.keyed, bad: e.plainBad > 0 || e.keyedBad > 0};
   }
   function coveredBy(doc, rule) {
     const check = rule.check || "";

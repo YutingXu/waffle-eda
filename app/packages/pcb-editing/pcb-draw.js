@@ -1431,7 +1431,8 @@ globalThis.WafflePCBDraw = (() => {
   function selectedEditable() {
     if (!H || H.tool() !== "select" || !isPcb()) return null;
     const ids = H.selection(); if (ids.length !== 1) return null;
-    const it = H.doc().items.find(i => i.id === ids[0]);
+    // (By the journal's index of the board's objects; the list is read while it has none.)
+    const d = H.doc(), it = globalThis.WaffleUndoStore?.documentItems?.(d, H.project?.())?.byId.get(ids[0]) ?? d.items.find(i => i.id === ids[0]);
     return editable(it) && !it.locked ? it : null;
   }
   // Handles shown at this zoom: vertices at least 6 px apart, midpoints on edges of 16 px or more.
@@ -1657,6 +1658,8 @@ globalThis.WafflePCBDraw = (() => {
   function onKey(e) {
     if (!H || !isPcb()) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // Without a drawing under way only Escape, Delete and Backspace mean anything here (key, selectKey).
+    if (!session && e.key !== "Escape" && e.key !== "Delete" && e.key !== "Backspace") return;
     const t = e.target, tag = t?.tagName;
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || t?.isContentEditable || document.querySelector("dialog[open]:not(.doc-view dialog)")) return;
     // A document view (an editor tab) covers the canvas inside its stage: its keys are its own.

@@ -262,16 +262,20 @@ globalThis.WaffleInsightsUI = (() => {
     const same = c && c.sig === sig && c.project === p && c.remote === remote;
     if (same && c.all === all) return c.list;
     const st = E().store(p), keep = x => !E().isDismissed(st, x) && !hidden(K, x);
-    let list;
+    let list, change = null;
     const delta = same && !remote?.length ? engine.delta(d.id) : null;
-    if (delta && delta.from === c.all) list = E().follow(c.list, delta, keep);
-    else {
+    if (delta && delta.from === c.all) {
+      const put = delta.added.filter(keep);
+      list = E().follow(c.list, {gone: delta.gone, added: put, cmp: delta.cmp}, kept);
+      change = {from: c.list, gone: delta.gone, added: put};
+    } else {
       const both = remote?.length ? all.length ? all.concat(remote).sort((a, b) => E().order(a, b) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) : remote : all;
       list = both.filter(keep);
     }
-    shown.set(d.id, {sig, list, all, remote, project: p});
+    shown.set(d.id, {sig, list, all, remote, project: p, change});
     return list;
   }
+  const kept = () => true;
   // Whether a stricter finding of the same question reports a hint already. Only the checks whose
   // question DRC or the fab share are adapted to ask.
   const sharedQuestion = new Map();
@@ -289,8 +293,14 @@ globalThis.WaffleInsightsUI = (() => {
     return v;
   }
 
-  // The check store (checks.js): the insights shown for this document (dismissed ones left out).
-  function publishTo(d) { const K = G.WaffleChecks; if (K && d) K.publish(d.id, "insights", current(d), adapt); }
+  // The check store (checks.js): the insights shown for this document (dismissed ones left out), with how
+  // the list changed from the one it was made from when it followed a pass (the store counts only that).
+  function publishTo(d) {
+    const K = G.WaffleChecks;
+    if (!K || !d) return;
+    const list = current(d), c = shown.get(d.id);
+    K.publish(d.id, "insights", list, adapt, undefined, c?.list === list ? c.change : null);
+  }
 
   // ---------------------------------------------------------------- drawing
   function inkFor(d) {

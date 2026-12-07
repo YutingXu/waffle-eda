@@ -536,7 +536,14 @@ globalThis.WafflePCBEdit = (() => {
       else if (i.kind === "part" && k.pads) {
         const fp = defs.get(i.def)?.footprint; if (!fp) continue;
         if (Math.abs(i.x - x) > r + 60 || Math.abs(i.y - y) > r + 60) continue;
-        for (const pad of fp.pads || []) if (!o.padVisible || o.padVisible(i, pad)) consider(Aw([pad.x, pad.y], i), "pad", i.id);
+        // The point in the part's own frame (placing is a rotation, after a mirror): a pad farther than the
+        // radius along either axis there is farther in the board too, and is not placed.
+        const a = (i.angle || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), dx = x - i.x, dy = y - i.y;
+        const lx = (dx * c + dy * s) * (i.mirror ? -1 : 1), ly = dy * c - dx * s, reach = r * (1 + 1e-9) + 1e-9;
+        for (const pad of fp.pads || []) {
+          if (Math.abs(pad.x - lx) > reach || Math.abs(pad.y - ly) > reach) continue;
+          if (!o.padVisible || o.padVisible(i, pad)) consider(Aw([pad.x, pad.y], i), "pad", i.id);
+        }
       }
     }
     if (k.outline && Array.isArray(doc.outline)) for (const q of doc.outline) consider(q, "outline", null);
@@ -706,19 +713,28 @@ globalThis.WafflePCBEdit = (() => {
       }
       return overlay;
     }
+    // What the overlay shows is cleared where it was drawn (the snap mark's square and the HUD's box), not over
+    // the whole canvas; with nothing drawn and nothing to draw, it is left as it is.
+    let drawn = [];
     function paintOverlay() {
       if (!hud && !snapMark && !overlayCanvas) return;
+      if (!hud && !snapMark && !drawn.length) return;
       const g = ensureOverlay(); if (!g) return;
       const c = ctx.canvas(), w = c.clientWidth, h = c.clientHeight, dpr = Math.max(1, Math.min(4, globalThis.devicePixelRatio || 1));
-      if (overlayCanvas.width !== Math.round(w * dpr) || overlayCanvas.height !== Math.round(h * dpr)) { overlayCanvas.width = Math.round(w * dpr); overlayCanvas.height = Math.round(h * dpr); overlayCanvas.style.width = w + "px"; overlayCanvas.style.height = h + "px"; }
-      overlayCanvas.style.left = c.offsetLeft + "px"; overlayCanvas.style.top = c.offsetTop + "px";
-      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+      if (overlayCanvas.width !== Math.round(w * dpr) || overlayCanvas.height !== Math.round(h * dpr)) { overlayCanvas.width = Math.round(w * dpr); overlayCanvas.height = Math.round(h * dpr); overlayCanvas.style.width = w + "px"; overlayCanvas.style.height = h + "px"; drawn = []; }
+      const left = c.offsetLeft + "px", top = c.offsetTop + "px";
+      if (overlayCanvas.style.left !== left) overlayCanvas.style.left = left;
+      if (overlayCanvas.style.top !== top) overlayCanvas.style.top = top;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      for (const r of drawn) g.clearRect(r[0], r[1], r[2], r[3]);
+      drawn = [];
       const view = ctx.view();
       if (snapMark) {
         const [x, y] = view.worldToScreen(snapMark.point);
         g.strokeStyle = "#ffd400"; g.lineWidth = 1.5; g.beginPath();
         if (snapMark.kind === "track" || snapMark.kind === "outline") g.rect(x - 5, y - 5, 10, 10); else g.arc(x, y, 6, 0, Math.PI * 2);
         g.moveTo(x - 9, y); g.lineTo(x + 9, y); g.moveTo(x, y - 9); g.lineTo(x, y + 9); g.stroke();
+        drawn.push([Math.floor(x) - 12, Math.floor(y) - 12, 25, 25]);
       }
       if (hud && lastPointer && ctx.pcb()) {
         const p = lastPointer, hit = ctx.hit(p), tol = 8 / view.scale();
@@ -730,6 +746,7 @@ globalThis.WafflePCBEdit = (() => {
           bw += 12; const bh = lines.length * 15 + 8;
           let bx = sx + 18, by = sy + 18; if (bx + bw > w) bx = sx - 18 - bw; if (by + bh > h) by = sy - 18 - bh;
           g.fillStyle = "rgba(20,24,28,.72)"; g.fillRect(bx, by, bw, bh);
+          drawn.push([Math.floor(bx) - 2, Math.floor(by) - 2, Math.ceil(bw) + 4, Math.ceil(bh) + 4]);
           lines.forEach((l, n) => { g.fillStyle = l.startsWith("⚠") ? "#ff8c7a" : n === 0 && origin ? "#9fe6ff" : "#e8eef0"; g.fillText(l, bx + 6, by + 5 + n * 15); });
         }
       }
@@ -738,14 +755,16 @@ globalThis.WafflePCBEdit = (() => {
     const violations = () => globalThis.WaffleDRCView?.published?.(ctx.doc().id) || [];
 
     // ---------- snapping (editor snapAt hook)
+    const snapKind = i => i.kind === "via" || i.kind === "pad" || i.kind === "track" || i.kind === "part";
     function snap(p, o = {}) {
       snapMark = null;
       if (!ctx.pcb() || !snapPrefs.objects || modHeld && !o.force) return null;
       const view = ctx.view(), d = ctx.doc(), defs = ctx.defs(), hidden = ctx.hiddenLayers?.();
-      // Only what the user can see and select attracts the cursor.
-      const visible = i => (!ctx.selectable || ctx.selectable(i)) && (!hidden || i.kind === "part" || !i.layer || i.layer === "Multi" || !hidden.has(i.layer));
+      // Only what the user can see and select attracts the cursor; only vias, pads, tracks and parts are asked for.
+      const selectable = ctx.selector ? ctx.selector() : ctx.selectable;
+      const visible = i => (!selectable || selectable(i)) && (!hidden || i.kind === "part" || !i.layer || i.layer === "Multi" || !hidden.has(i.layer));
       const padVisible = hidden?.size ? (part, pad) => { const l = pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top"); return l === "Multi" || !hidden.has(l); } : null;
-      const hit = objectSnap(d, defs, p, {radius: snapPrefs.radius / view.scale(), exclude: o.exclude, query: b => view.query(d, defs, b), visible, padVisible});
+      const hit = objectSnap(d, defs, p, {radius: snapPrefs.radius / view.scale(), exclude: o.exclude, query: b => view.query(d, defs, b, snapKind), visible, padVisible});
       snapMark = hit; return hit ? hit.point : null;
     }
 

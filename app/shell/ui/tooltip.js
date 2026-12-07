@@ -29,7 +29,7 @@ globalThis.WaffleTooltip = (() => {
     if (!element?.hasAttribute || element.localName === "title") return;
     if (element.hasAttribute("title")) {
       const title = element.getAttribute("title");
-      if (title) element.setAttribute("data-tooltip", title);
+      if (title) { if (element.getAttribute("data-tooltip") !== title) element.setAttribute("data-tooltip", title); }
       else element.removeAttribute("data-tooltip");
       element.removeAttribute("title");
     }

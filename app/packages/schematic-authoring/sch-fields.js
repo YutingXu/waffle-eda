@@ -170,12 +170,13 @@ globalThis.WaffleSchFields = (() => {
   // A component's own silkscreen label on a board: its placed designator (part.designator), an
   // imported Altium Designator / Comment (WafflePCBAppearance.sourceLabels) or the plain reference
   // (part.refAt). Altium lets these be dragged without the component. -> {item, label:{kind, index}}
+  const isPart = i => i.kind === "part";
   function boardLabelAt(view, doc, defs, p, opts) {
     const PCB = globalThis.WafflePCBAppearance, scale = view.scale(), tol = 2 / scale;
-    const nearby = view.query(doc, defs, [p[0] - tol, p[1] - tol, p[0] + tol, p[1] + tol]);
+    const nearby = view.query(doc, defs, [p[0] - tol, p[1] - tol, p[0] + tol, p[1] + tol], isPart);
     for (let n = nearby.length - 1; n >= 0; n--) {
       const i = nearby[n];
-      if (i.kind !== "part" || i.locked || opts.selectable && !opts.selectable(i)) continue;
+      if (i.locked || opts.selectable && !opts.selectable(i)) continue;
       const rows = Array.from(PCB.partText(doc,i,PCB.readDefinition(defs,i.def,doc,i)));
       const hit = row => PCB.visible(row.text.layer,i,opts) &&
         (row.kind!=="annotation" || row.text.size*scale>3.3) && C().partTextDistance(row,doc,p)<=tol;

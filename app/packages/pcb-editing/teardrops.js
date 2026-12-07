@@ -335,7 +335,7 @@ globalThis.WaffleTeardrops = (() => {
   const touchedBy = (doc, p) => [{doc, items: [...(p.remove || []), ...(p.add || [])]}];
   function apply(doc, p) {
     const gone = new Set(p.remove || []);
-    if (gone.size) doc.items = doc.items.filter(i => !gone.has(i.id));
+    A().takeItems(doc, gone);
     for (const i of p.add || []) doc.items.push(i);
     return {added: (p.add || []).length, removed: gone.size};
   }
