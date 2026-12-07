@@ -1780,17 +1780,20 @@ globalThis.WaffleSI = (() => {
       N.result = {events, returns, crosstalk: crosstalkOf(base, net, contrib), diff};
       return N.result;
     };
-    // A net's segments in walking order (walk), as its tracks give them: [track, segment place,
-    // forward] for each, with the first segment's layer. Kept with the net (X.walk) while it has the
+    // A net's segments in walking order (walk), as its tracks give them: the track of each (items)
+    // and its place and direction (at: place * 2 + forward), with the net's length (summed in the
+    // tracks' order) and the first segment's layer. Kept with the net (X.walk) while it has the
     // same tracks, in the same order, and none of them changed (X.gv).
     function walkOf(X, tracks) {
       const W = X.walk;
       if (W && W.gv === X.gv && W.tracks.length === tracks.length && W.tracks.every((t, k) => t === tracks[k])) return W;
       const segs = [];
       for (const t of tracks) segmentsOf(t, order, 0, segs);
-      const steps = [];
-      for (const w of walk(segs)) steps.push(w.s.item, w.s.k, w.fwd);
-      return X.walk = {gv: X.gv, tracks: tracks.slice(), segs: segs.map(x => [x.item, x.k, x.len]), steps, layer: segs[0]?.layer ?? null};
+      const w = walk(segs), items = new Array(w.length), at = new Int32Array(w.length);
+      for (let k = 0; k < w.length; k++) { items[k] = w[k].s.item; at[k] = w[k].s.k * 2 + (w[k].fwd ? 1 : 0); }
+      let len = 0;
+      for (const x of segs) len += x.len;
+      return X.walk = {gv: X.gv, tracks: tracks.slice(), items, at, len, layer: segs[0]?.layer ?? null};
     }
     // A pair's lengths and uncoupled runs (diffPairOf lite) from what each segment of its two nets
     // gave (its uncoupled pieces, X.tracks unc), along the nets' walks. Kept with the positive net
@@ -1804,9 +1807,9 @@ globalThis.WaffleSI = (() => {
       let uncP = 0, uncN = 0;
       for (const [X, W, role] of [[P, wp, "P"], [M, wn, "N"]]) {
         let cur = null;
-        const st = W.steps;
-        for (let k = 0; k < st.length; k += 3) {
-          const u = X.tracks?.get(st[k].id)?.unc?.[st[k + 1]] || [BREAK], fwd = st[k + 2], layer = st[k].layer || "Top";
+        const its = W.items, at = W.at;
+        for (let k = 0; k < its.length; k++) {
+          const u = X.tracks?.get(its[k].id)?.unc?.[at[k] >> 1] || [BREAK], fwd = (at[k] & 1) === 1, layer = its[k].layer || "Top";
           for (let j = 0; j < u.length; j++) {
             const x = u[fwd ? j : u.length - 1 - j];
             if (x.coupled === false) {
@@ -1817,9 +1820,7 @@ globalThis.WaffleSI = (() => {
           }
         }
       }
-      let lp = 0, ln = 0;
-      for (const x of wp.segs) lp += x[2];
-      for (const x of wn.segs) ln += x[2];
+      const lp = wp.len, ln = wn.len;
       const maxUnc = T.maxUncoupled, diff = {name: p.name, positive: p.positive, negative: p.negative, lengthP: r4(lp), lengthN: r4(ln), skew: r4(Math.abs(lp - ln)),
         uncoupledP: r4(uncP), uncoupledN: r4(uncN), uncoupled: r4(Math.max(uncP, uncN)), maxUncoupled: maxUnc, runs,
         status: maxUnc != null && Math.max(uncP, uncN) > maxUnc + 1e-6 ? "fail" : "ok"};
