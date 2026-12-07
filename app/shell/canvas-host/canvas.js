@@ -2513,12 +2513,10 @@ globalThis.WaffleCanvas = (() => {
       // side's bodies. It is kept apart because primitives rank by paint order, where current copper sits
       // below silk, so no single priority could place it.
       const current=opts.layer||"Top",side=layerSide(current,flipped);
-      let best=null,bestPriority=-1,bestDistance=Infinity,anyStrong=false;const ranked=scalar?null:[];
-      let aside=null,asideDistance=Infinity;const asides=scalar?null:[];
-      for(let n=nearby.length-1;n>=0;n--){
-        const i=nearby[n];
-        if(kinds&&!kinds.has(i.kind)||opts.skip?.has(i.id))continue; // skip: ids already offered (touch cycling)
-        if(opts.contactOnly&&!canContact(i,null,opts))continue;
+      // One object judged: its distance and rank where it is hit (distance > tol: not hit), whether it is
+      // a part of the other side (other) and whether it is a hit on the current layer or Multi (strong).
+      const J={distance:Infinity,priority:-1,other:false,strong:false};
+      function judge(i){
         let distance=Infinity,priority=-1,hitLayer=null,ownLayer=null,other=false;
         if(doc.kind==="pcb"){
           if(boardVisible(i,opts)){
@@ -2537,19 +2535,62 @@ globalThis.WaffleCanvas = (() => {
             if(d<=tol && !other && (rank>priority || rank===priority && d<distance)){distance=d;priority=rank;hitLayer=opening.layer;}
           }
         }else{
-          if(!visible(i,opts.hidden))continue;
+          if(!visible(i,opts.hidden)){J.distance=Infinity;return J;}
           distance=hitDistance(i,p,defs,doc,tol,scale,opts);
           const entry=i.kind==="sheetsymbol"&&globalThis.WaffleSchObjects?.entryAt(i,p,tol);
           priority=entry?5:drawingOrder(i);
         }
+        J.distance=distance;J.priority=priority;J.other=other;
+        // A track hit through its mask or paste opening is still a hit on its own copper layer.
+        J.strong=doc.kind==="pcb"&&(i.kind==="part"?priority>0:ownLayer===current||ownLayer==="Multi"||hitLayer===current||hitLayer==="Multi");
+        return J;
+      }
+      const wanted=i=>!(kinds&&!kinds.has(i.kind)||opts.skip?.has(i.id))&&!(opts.contactOnly&&!canContact(i,null,opts)); // skip: ids already offered (touch cycling)
+      // The best single hit on a board, judging the fewest objects: each object's best possible rank (its
+      // layer's, or its openings') and least possible distance (to its box, less a pixel) are known before
+      // it is judged, so the objects are judged best first and those that cannot beat the best found are
+      // not judged. Equal rank and distance go to the object later in the list, as in the walk below. A part
+      // of the other side is given only when no hit is on the current layer or Multi: when there is none and
+      // a part or, with such a part found, any object was not judged, the walk below decides.
+      if(scalar && doc.kind==="pcb" && nearby.length>1 && cache?.doc===doc){
+        const boxes=cache.boxes,px=1/scale,rows=[];
+        for(let n=0;n<nearby.length;n++){
+          const i=nearby[n];
+          if(!wanted(i))continue;
+          const part=i.kind==="part";
+          let upper=part?partPriority:boardVisible(i,opts)?layerRank(boardLayer(i),opts,flipped)/101:-Infinity;
+          const openings=part||opts.contactOnly?[]:PCB.traceOpenings(i,boardLayer(i));
+          for(const opening of openings)if(boardVisible(opening,opts))upper=Math.max(upper,layerRank(opening.layer,opts,flipped)/101);
+          if(upper===-Infinity)continue;
+          const b=!i.dimension&&!openings.length&&(part||i.points||i.kind==="via"||i.kind==="pad")?boxes.get(i):null;
+          // (Inside its box an object's distance can be as low as less half its width.)
+          const away=b?Math.hypot(Math.max(b[0]-p[0],p[0]-b[2],0),Math.max(b[1]-p[1],p[1]-b[3],0)):0,low=away>0?away-px:-Infinity;
+          rows.push({i,n,upper,low});
+        }
+        rows.sort((a,b)=>b.upper-a.upper||a.low-b.low);
+        let best=null,bestPriority=-1,bestDistance=Infinity,bestAt=-1,anyStrong=false,aside=null,asideDistance=Infinity,asideAt=-1,passed=false,passedPart=false;
+        for(const r of rows){
+          if(r.upper<bestPriority||r.upper===bestPriority&&r.low>bestDistance){passed=true;passedPart||=r.i.kind==="part";continue;}
+          const j=judge(r.i);
+          if(j.distance>tol)continue;
+          if(j.other){if(j.distance<asideDistance||j.distance===asideDistance&&r.n>asideAt){aside=r.i;asideDistance=j.distance;asideAt=r.n;}continue;}
+          anyStrong||=j.strong;
+          if(j.priority>bestPriority||j.priority===bestPriority&&(j.distance<bestDistance||j.distance===bestDistance&&r.n>bestAt)){best=r.i;bestPriority=j.priority;bestDistance=j.distance;bestAt=r.n;}
+        }
+        if(anyStrong||!(aside&&passed||passedPart))return aside&&!anyStrong?aside:best;
+      }
+      let best=null,bestPriority=-1,bestDistance=Infinity,anyStrong=false;const ranked=scalar?null:[];
+      let aside=null,asideDistance=Infinity;const asides=scalar?null:[];
+      for(let n=nearby.length-1;n>=0;n--){
+        const i=nearby[n];
+        if(!wanted(i))continue;
+        const {distance,priority,other,strong}=judge(i);
         if(distance>tol)continue;
         if(other){
           if(scalar){if(distance<asideDistance){aside=i;asideDistance=distance;}}
           else asides.push({item:i,distance});
           continue;
         }
-        // A track hit through its mask or paste opening is still a hit on its own copper layer.
-        const strong=doc.kind==="pcb"&&(i.kind==="part"?priority>0:[ownLayer,hitLayer].some(l=>l===current||l==="Multi"));
         anyStrong||=strong;
         if(scalar){
           if(priority>bestPriority||priority===bestPriority&&distance<bestDistance){best=i;bestPriority=priority;bestDistance=distance;}
