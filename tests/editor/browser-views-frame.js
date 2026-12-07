@@ -220,12 +220,22 @@ module.exports = async function viewsFrame(browser) {
       moveA();
       const follows = Math.abs(dim.points[0][0] - a.x) < 1e-6;
       await __frame();
-      h.act("undo"); h.act("undo");
+      // Taken out, then put back by an undo: the frame after the undo finds it, and it follows the via again.
+      h.edit(() => { d.items.splice(d.items.indexOf(dim), 1); }, "Delete", [dim]);
+      await __frame();
+      h.act("undo");
+      await __frame();
+      const back = d.items.find(i => i.id === dim.id);
+      moveA();
+      const followsAgain = !!back && Math.abs(back.points[0][0] - a.x) < 1e-6;
+      await __frame();
+      h.act("undo"); h.act("undo"); h.act("undo");
       await __frame();
       moveA();
-      return {follows, gone: !d.items.includes(dim)};
+      return {follows, followsAgain, gone: !d.items.some(i => i.id === dim.id)};
     });
     assert.ok(dims.follows, "a dimension added to a board without one follows its via in the next edit's task");
+    assert.ok(dims.followsAgain, "one an undo puts back follows its via too");
     assert.ok(dims.gone, "undo takes it out again");
 
     assert.deepEqual(errors, []);
