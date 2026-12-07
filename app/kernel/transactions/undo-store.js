@@ -63,6 +63,10 @@
 // history.verifyHints) every declared sync is followed by a full one; what it finds is recorded and
 // reported (stats().missed; "throw" throws), which is how the suites check the declarations. An undo
 // or redo is then followed by a full comparison too (stats().restored), which must find nothing.
+// recordLater(project, hint) is record() for an edit that names objects and nothing else: the hint is
+// noted at once, and the sync is made by the next call of this API (or settleLater(), which the
+// editor calls in its frame), so a reader always finds the edit recorded and the edit's own task
+// does not visit the project.
 //
 // Content hashes. Every array element of the shadow has a hash, computed lazily when its value
 // changes; a list's hash is a sum over its elements that follows the order (listHash); containers
@@ -2618,7 +2622,7 @@ globalThis.WaffleUndoStore = (() => {
   }
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
-  return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, park, resume, encode, decode, tableCellEdit,tableItemSnapshot,
+  const api = {mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, park, resume, encode, decode, tableCellEdit,tableItemSnapshot,
     root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
@@ -2654,12 +2658,42 @@ globalThis.WaffleUndoStore = (() => {
       }
       return h;
     },
-    unrecorded: () => dirty || !!scope, outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile,
+    unrecorded: () => dirty || !!scope && !later, outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion: () => jend() + "/" + outer + "/" + familyVersion,
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
     reset(verifiedProject = null) { owedHash = kept.root = trimOwed = null; lifted = new WeakSet(); framed = false; root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
-    limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})});
+    limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})};
+  // A declared edit of objects alone, recorded when the journal is next read (recordLater). The editor's frame
+  // reads it (settleLater), and so does every call of this API before that: whoever reads the journal finds the
+  // edit recorded, as if record() had been called. Only the counts such an edit cannot move (outer, the library's
+  // version, the root) and whether anything is unrecorded are answered without it.
+  let later = false;
+  function settleLater() { if (later) { later = false; sync(); } }
+  // (A table cell edit is read from the table's own record of it when the edit is recorded: at once.)
+  function cellProofs(sc) {
+    for (const m of sc.tableCells.values()) for (const v of m.values()) if (v) return true;
+    return false;
+  }
+  const settles = new Set(["unrecorded", "root", "outer", "libraryVersion"]);
+  for (const k of Object.keys(api)) {
+    const f = api[k];
+    if (typeof f !== "function" || settles.has(k)) continue;
+    // (Five arguments are the most any of these takes; a fixed list passes them without a copy.)
+    api[k] = (a, b, c, d, e) => { if (later) settleLater(); return f(a, b, c, d, e); };
+  }
+  // record(project, hint), left for later: a hint that names objects of documents and nothing else (no field,
+  // no library) is noted at once and recorded by the next read. Anything else, a project the journal does not
+  // hold, or verification on, is recorded at once.
+  api.recordLater = (project, hint) => {
+    if (later) settleLater();
+    if (!root || root.ref !== project || dirty || strict()) { record(project, hint); return; }
+    settled = false; pending = project; hinted(hint);
+    if (dirty || !scope || scope.rest || scope.library || scope.fields.size || cellProofs(scope)) { sync(); return; }
+    later = true;
+  };
+  api.settleLater = settleLater;
+  return Object.freeze(api);
 })();

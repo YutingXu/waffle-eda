@@ -90,6 +90,57 @@ assert.deepEqual(restoreCheck(true), {atOnce: 0, after: 1, said: 1}, "with frame
   U.prepareMark();
   assert.equal(U.stats().mismatch, 0, "a restore followed by an edit before the frame is not reported");
 }
+// recordLater: the same random edits, undos and redos recorded at once and left for later, read back between them
+// in random ways (a version, the recorded changes, a mark, an undo, the frame's settleLater, or nothing until the
+// next edit): every reading is the same, and so are the hashes and the project at the end.
+// (Each run with a store of its own: the journal's counts go on across a reset.)
+const STORE = require.resolve(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
+function lazily(n, seed, later) {
+  const kept = globalThis.WaffleUndoStore;
+  delete require.cache[STORE]; require(STORE);
+  const U = globalThis.WaffleUndoStore;
+  globalThis.WaffleUndoStore = kept;
+  let p = project(n);
+  const r = rng(seed), history = [], future = [], board = () => p.documents[0], seen = [];
+  U.record(p); U.prime();
+  const pick = () => board().items[Math.floor(r() * board().items.length)];
+  let made = 0;
+  for (let step = 0; step < 220; step++) {
+    const x = r();
+    if (x < .1 && history.length) { if (U.jump(history, future, U.mark(p, {current: "b"}), -1)) { p = U.root(); U.touch(p, undefined, true); } }
+    else if (x < .18 && future.length) { if (U.jump(history, future, U.mark(p, {current: "b"}), 1)) { p = U.root(); U.touch(p, undefined, true); } }
+    else {
+      const before = U.mark(p, {current: "b"}), y = r();
+      let told;
+      if (y < .4) { const i = pick(); if (i.kind === "via") i.x += 1; else i.points = i.points.map(q => [q[0] + 1, q[1]]); told = [{doc: board(), items: [i]}]; }
+      else if (y < .6) { const i = {id: "z" + made++, kind: "via", x: r() * 9, y: 1, diameter: .6, drill: .3, net: ""}; board().items.push(i); told = [i]; }
+      else if (y < .75) { const [i] = board().items.splice(Math.floor(r() * board().items.length), 1); told = [{doc: board(), items: [i]}]; }
+      else if (y < .8) { board().name = "Board " + made++; told = [{doc: board(), items: [], fields: ["name"]}]; }
+      else if (y < .85) { p.library.push({id: "e" + made++, name: "L"}); told = [{library: true}]; }
+      else { const a = pick(), b = pick(); a.net = b.net = "M" + made++; told = [{doc: board(), items: [a, b]}]; }
+      U.checkpoint(history, future, before);
+      const hint = told.some(h => h.kind) ? [{doc: board(), items: told}] : told;
+      if (later) U.recordLater(p, hint); else U.record(p, hint);
+      // Nothing is left unrecorded for a reader, whichever way the edit was recorded.
+      seen.push(U.unrecorded());
+    }
+    const z = r();
+    if (z < .25) seen.push(JSON.stringify(U.documentVersions(board(), p)));
+    else if (z < .45) seen.push(U.recordedChanges(board(), null)?.seq ?? null);
+    else if (z < .55) { U.settleLater?.(); seen.push(U.stats().records); }
+    else if (z < .65) seen.push(U.mark(p, {current: "b"}).hash);
+    // (The counts read without settling: an edit left for later cannot have moved them.)
+    else if (z < .8) seen.push(U.outer() + "/" + U.libraryVersion() + "/" + (U.root() === p));
+  }
+  U.sync(p);
+  return {seen, hash: U.hash(true), project: JSON.stringify(p), records: U.stats().records};
+}
+for (const [n, seed] of [[300, 5], [3000, 9]]) {
+  const now = lazily(n, seed, false), later = lazily(n, seed, true);
+  assert.deepEqual(later.seen, now.seen, n + " objects, seed " + seed + ": every reading of an edit left for later is that of one recorded at once");
+  assert.deepEqual([later.hash, later.records, later.project], [now.hash, now.records, now.project], n + " objects, seed " + seed + ": the same journal and project");
+}
+
 // The step limit: an edit's step is trimmed to it at once without frames, and in the frame after it (or before the
 // next step or restore) with them; an undo before that frame restores the same state either way.
 function steps(framed) {
@@ -106,4 +157,4 @@ function steps(framed) {
 }
 assert.deepEqual(steps(false), {pending: 500, x: 504, undone: 499, settled: 499}, "without frames each step is trimmed at once");
 assert.deepEqual(steps(true), {pending: 501, x: 504, undone: 499, settled: 499}, "with frames the step is trimmed in the frame after it, or before an undo that comes first");
-console.log("PASS undo marks: " + checked + " kept hashes equal fresh ones; restores checked at once or in the frame; steps trimmed at once or in the frame");
+console.log("PASS undo marks: " + checked + " kept hashes equal fresh ones; restores checked at once or in the frame; steps trimmed at once or in the frame; edits recorded later read as recorded at once");

@@ -807,7 +807,9 @@
       const store=(UNDO||=globalThis.WaffleUndoStore);
       folderDerived=!!folder()&&source==="pours"&&!persistDerived;
       try{
-        if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo")store.record(project,touched);
+        // A declared edit is recorded when the journal is next read (recordLater): by the frame (followJournal),
+        // the next action, or whatever reads it first.
+        if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo"){if(touched&&store.recordLater)store.recordLater(project,touched);else store.record(project,touched);}
         else{
           store?.touch?.(project,touched,source==="undo");
           // The editor's own change after an undo (the units it keeps) is recorded at once, as it declares it: left
@@ -1777,9 +1779,10 @@
     // What a view asked for while the views were drawn is drawn in the next frame.
     if(editedAsked||dirtyAsked||componentsAsked||chromePanel||chromeTools||framed.size)viewsLater();
   }
-  // What the board's own settling keeps from edit to edit (pcb-edit.js recorded()) is brought to the journal's
-  // position in the frame, or before the next edit when that comes first (snapshot()).
-  function followJournal(){if(followAsked){followAsked=false;pcbEdit?.recorded?.();}}
+  // The journal records the last declared edit, and what the board's own settling keeps from edit to edit
+  // (pcb-edit.js recorded()) is brought to its position, in the frame, or before the next edit when that comes
+  // first (snapshot()).
+  function followJournal(){UNDO?.settleLater?.();if(followAsked){followAsked=false;pcbEdit?.recorded?.();}}
   // In the frame, after the views: the hash the next action's snapshot stores (undo-store.js prepareMark).
   function prepareMark(){if(markAsked){markAsked=false;UNDO?.prepareMark?.();}}
   // The recovery snapshot an edit makes due is asked for in the frame after it (or before its project is parked):
