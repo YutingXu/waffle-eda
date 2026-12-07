@@ -196,7 +196,7 @@ globalThis.WaffleConnectivityLive = (() => {
   function pairOf(p,q){
     if(cmp(p.a.key,q.a.key)>0)[p,q]=[q,p];
     const dx=p.x-q.x,dy=p.y-q.y;
-    return {p,q,d:dx*dx+dy*dy,key:null,node:null,link:null};
+    return {p,q,d:dx*dx+dy*dy,key:null,node:null,link:null,u:null,v:null};
   }
   // Link-cut tree: a node per island (e null) and per wire (e the wire); mx the heaviest wire of a
   // splay subtree.
@@ -234,11 +234,11 @@ globalThis.WaffleConnectivityLive = (() => {
   function heaviest(x,y){evert(x);access(y);return y.mx;}
   // A net's points and tree.
   function wires(name){
-    const W={name,isl:new Map(),at:new Map(),list:[],root:leaf(null,[]),links:[]};
+    const W={name,isl:new Map(),at:new Map(),list:[],root:leaf(null,[]),links:[],made:null,cut:null};
     return W;
   }
   function leaf(parent,pts){
-    const n={parent,x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity,count:pts.length,mr:[0,0,0,0,0,0,0,0],pts,c0:null,c1:null,axis:0,split:0};
+    const n={parent,x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity,count:pts.length,mr:new Float64Array(8),pts,c0:null,c1:null,axis:0,split:0};
     pts.forEach((p,k)=>{p.leaf=n;p.slot=k;grow(n,p);});
     return n;
   }
@@ -409,7 +409,7 @@ globalThis.WaffleConnectivityLive = (() => {
     return p;
   }
   function vertex(W,g,anchors){
-    const V={g,pts:[],node:lct(null),adj:new Set(),dead:false,claimed:false};
+    const V={g,pts:[],node:lct(null),adj:new Set(),dead:false,claimed:false,k:0,stamp:null,walk:0};
     for(const a of anchors)V.pts.push(point(W,a,V));
     return V;
   }
@@ -421,6 +421,8 @@ globalThis.WaffleConnectivityLive = (() => {
     W.root=build(null,pts.slice());
     for(const p of pts)scan(W,p,255);
     const leaves=new Set(pts.map(p=>p.leaf));for(const n of leaves)settle(n);
+    // (one island: no wires; most nets, whose empty lists would leave the code below two shapes of list)
+    if(W.isl.size<2){W.links=[];return W;}
     const pairs=[];
     for(const p of pts)pairsOut(p,q=>{if(cmp(p.a.key,q.a.key)<0)pairs.push(pairOf(p,q));});
     pairs.sort(weigh);
