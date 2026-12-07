@@ -372,7 +372,7 @@ globalThis.WaffleChecks = (() => {
     return l.list;
   }
   const SEV_RANK = {fatal: 0, error: 1, warning: 2, hint: 3};
-  // filter: {doc?, docs?, scope?, source?, sources?, domain?, severity? (one or a list), check?, checks?}
+  // filter: {doc?, docs?, scope?, scopes? (a Set), source?, sources?, domain?, severity? (one or a list), check?, checks?}
   function match(v, f) {
     if (f.domain && v.domain !== f.domain) return false;
     if (f.severity && ![].concat(f.severity).includes(v.severity)) return false;
@@ -389,6 +389,7 @@ globalThis.WaffleChecks = (() => {
     const pre = f.merge ? {...f, check: undefined, checks: undefined} : f;
     for (const l of layers.values()) {
       if (f.scope != null && l.scope !== f.scope) continue;
+      if (f.scopes && !f.scopes.has(l.scope)) continue;
       if (l.source === "drc-waived" && !f.waived && f.source !== "drc-waived") continue;
       if (f.source && l.source !== f.source) continue;
       if (f.sources && !f.sources.includes(l.source)) continue;
