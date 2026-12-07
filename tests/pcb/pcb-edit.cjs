@@ -173,6 +173,26 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   assert.equal(ps.kind, "pad"); close(ps.point[0], pad[0], "pad centre");
   assert.deepEqual(E.objectSnap(d, defs, [.03, .02], {radius: .1, query, kinds: {outline: true}}).point, [0, 0]);
   assert.equal(E.objectSnap(d, defs, [1.1, 1.0], {radius: .01, query}), null);
+  // Pads of parts at any angle, mirrored or not: the pads a snap skips in the part's own frame are never
+  // the nearest, so the answer is the one that places every pad on the board.
+  {
+    let seed = 3;
+    const rnd = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    const parts = d.items.filter(i => i.kind === "part").slice(0, 60).map(q => ({...q, angle: [0, 90, 33.7, 181, 270.5][Math.floor(rnd() * 5)], mirror: rnd() < .4}));
+    const all = q => parts, kinds = {pads: true}, found = [0, 0];
+    for (let k = 0; k < 3000; k++) {
+      const q = parts[Math.floor(rnd() * parts.length)], at = [q.x + (rnd() - .5) * 4, q.y + (rnd() - .5) * 4], radius = [.05, .3, 1, 2.5][k % 4];
+      let best = null, d2 = radius * radius;
+      for (const i of parts) for (const pad of defs.get(i.def).footprint.pads) {
+        const w = A.world([pad.x, pad.y], i), e = (w[0] - at[0]) ** 2 + (w[1] - at[1]) ** 2;
+        if (e < d2) { d2 = e; best = {point: w, kind: "pad", id: i.id}; }
+      }
+      const got = E.objectSnap(d, defs, at, {radius, query: all, kinds});
+      assert.deepEqual(got, best, "a pad snap at " + at + " within " + radius);
+      found[best ? 1 : 0]++;
+    }
+    assert.ok(found[0] > 100 && found[1] > 100, "snaps with and without a pad: " + found);
+  }
   let t0 = now(), n = 4000;
   for (let k = 0; k < n; k++) E.objectSnap(d, defs, [(k * 7.3) % 360, (k * 3.1) % 270], {radius: .35, query});
   const snapUs = (now() - t0) / n * 1000;

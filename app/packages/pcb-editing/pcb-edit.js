@@ -536,7 +536,14 @@ globalThis.WafflePCBEdit = (() => {
       else if (i.kind === "part" && k.pads) {
         const fp = defs.get(i.def)?.footprint; if (!fp) continue;
         if (Math.abs(i.x - x) > r + 60 || Math.abs(i.y - y) > r + 60) continue;
-        for (const pad of fp.pads || []) if (!o.padVisible || o.padVisible(i, pad)) consider(Aw([pad.x, pad.y], i), "pad", i.id);
+        // The point in the part's own frame (placing is a rotation, after a mirror): a pad farther than the
+        // radius along either axis there is farther in the board too, and is not placed.
+        const a = (i.angle || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), dx = x - i.x, dy = y - i.y;
+        const lx = (dx * c + dy * s) * (i.mirror ? -1 : 1), ly = dy * c - dx * s, reach = r * (1 + 1e-9) + 1e-9;
+        for (const pad of fp.pads || []) {
+          if (Math.abs(pad.x - lx) > reach || Math.abs(pad.y - ly) > reach) continue;
+          if (!o.padVisible || o.padVisible(i, pad)) consider(Aw([pad.x, pad.y], i), "pad", i.id);
+        }
       }
     }
     if (k.outline && Array.isArray(doc.outline)) for (const q of doc.outline) consider(q, "outline", null);
