@@ -1789,14 +1789,11 @@
   // it is due seconds later, and the edit's own task does not set it.
   function scheduleAutosave(){if(autosaveAsked){autosaveAsked=false;if(!folder())globalThis.WaffleAutosave?.schedule();}}
   // An input event the browser sends leaves the views it asks for to the frame, like an action a script calls
-  // (the host's edit, act and select). It begins with the views current: the next event of the same gesture
-  // (the click after a pointerdown on a menu) meets the page as the last one left it, whether or not a frame
-  // came between. One a script sends (a control's click()) also ends with them current, as its caller reads
-  // them next.
-  if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"]){
-    window.addEventListener(type,()=>{if(viewsOwed)flushChrome();},true);
+  // (the host's edit, act and select): a person meets the page only after it. Code that reads a view to act (a
+  // menu built from what a panel shows) draws the views first (flushChrome). An event a script sends (a
+  // control's click()) ends with them current, as its caller reads them next.
+  if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])
     window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed)flushChrome();});
-  }
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
   function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.preferredDocument(project,"pcb",current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
