@@ -7468,13 +7468,39 @@ globalThis.WafflePolygonPour=(()=>{
     const out=new Map();for(const [row,w] of words)out.set(row,wordsTerm(w));
     return out;
   }
-  // A kept map of row terms brought to `rows`: rows it holds and `dirty` does not name keep their term,
-  // the others are read (compute). Returns {terms, S}.
+  // A pour's kept row terms (its connect decisions D, its scoped gaps G): {rows, terms, extra}, the rows
+  // of its area that were read, in the order read, and each one's term, NO_TERM where the row gave
+  // nothing (a pad of another net, a row the rules give no gap). Kept, such a row is not read through
+  // the rules again: those are most of the rows near a pour on a large board. Two plain arrays, about
+  // 12 bytes a row (a Map of row to term took about 45 with its heap number, without the empty rows).
+  // extra: terms the rules gave rows not in the list read (a Map, made only if there are any); they
+  // are summed in the pass that read them, as before.
+  const NO_TERM=-1;
+  // keptTerms: such a list brought to `rows`: a row `old` holds and `dirty` does not name keeps its
+  // term (found in its place while the two lists agree, else by a map made for this pass), the others
+  // are read (compute). Returns {terms, S}.
   function* keptTerms(h,rows,dirty,old,compute){
-    const terms=new Map(),S=sumOf(),need=[];
-    for(const row of rows){const x=old&&!(dirty&&dirty(row))?old.get(row):undefined;if(x===undefined)need.push(row);else{terms.set(row,x);sumAdd(S,x,1);}}
-    if(need.length)for(const [row,x] of yield* rowTerms(h,need,compute)){terms.set(row,x);sumAdd(S,x,1);}
-    return {terms,S};
+    const n=rows.length,terms=[],S=sumOf(),need=[],at=[];
+    let index=null;
+    for(let j=0;j<n;j++){
+      const row=rows[j];let x;
+      if(old&&!(dirty&&dirty(row))){
+        if(old.rows[j]===row)x=old.terms[j];
+        else{
+          if(!index){index=new Map();for(let i=0;i<old.rows.length;i++)index.set(old.rows[i],i);}
+          const i=index.get(row);if(i!==undefined)x=old.terms[i];
+        }
+      }
+      if(x===undefined){need.push(row);at.push(j);terms.push(NO_TERM);}
+      else{terms.push(x);if(x!==NO_TERM)sumAdd(S,x,1);}
+    }
+    let extra=null;
+    if(need.length){
+      const got=yield* rowTerms(h,need,compute);
+      for(let q=0;q<need.length;q++){const x=got.get(need[q]);if(x!==undefined){terms[at[q]]=x;got.delete(need[q]);sumAdd(S,x,1);}}
+      for(const [row,x] of got){(extra||=new Map()).set(row,x);sumAdd(S,x,1);}
+    }
+    return {terms:{rows,terms,extra},S};
   }
   function* sumBasisSteps(c){
     const {doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,queryClearance,changedFallback,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table}=c;
@@ -7522,17 +7548,32 @@ globalThis.WafflePolygonPour=(()=>{
         }
         const dTerms=dNew.length?yield* rowTerms(h,dNew,decide(connect)):null,gTerms=gNew.length?yield* rowTerms(h,gNew,gapsOf):null;
         R=rec;A=R.A;D=targets?R.D:null;G=nearby?R.G:null;Dt=targets?R.Dt:null;Gt=nearby?R.Gt:null;
+        // A changed row's old term out of a kept list and its new one in: in its old place, else at the
+        // end (the next pass that reads the area finds it by a map), or the place taken out. A term for
+        // a row not in the list goes in extra, replacing what that held for it.
+        const swap=(L,S,was,row,got)=>{
+          const j=was?L.rows.indexOf(was):-1;
+          if(j>=0&&L.terms[j]!==NO_TERM)sumAdd(S,L.terms[j],-1);
+          else if(j<0&&was&&L.extra?.has(was)){sumAdd(S,L.extra.get(was),-1);L.extra.delete(was);}
+          if(!row){if(j>=0){L.rows.splice(j,1);L.terms.splice(j,1);}return;}
+          const x=got?.get(row)??NO_TERM;
+          if(x!==NO_TERM){got.delete(row);sumAdd(S,x,1);}
+          if(j>=0){L.rows[j]=row;L.terms[j]=x;}else{L.rows.push(row);L.terms.push(x);}
+        };
+        const others=(L,S,got)=>{
+          if(got)for(const [row,x] of got){const e=L.extra||=new Map(),y=e.get(row);if(y!==undefined)sumAdd(S,y,-1);e.set(row,x);sumAdd(S,x,1);}
+        };
         for(let q=0;q<marked.length;q++){
-          const k=marked[q],o=6*q,was=oldRows[q];
-          if(inArea(oldVals[o],oldVals[o+1],oldVals[o+2],oldVals[o+3],area)&&(!oldLayers[q]||oldLayers[q]===p.layer)){
-            sumAdd(A,rowTerm(oldVals[o+4],oldVals[o+5]),-1);
-            if(Dt){const x=Dt.get(was);if(x!==undefined){sumAdd(D,x,-1);Dt.delete(was);}}
-            if(Gt){const x=Gt.get(was);if(x!==undefined){sumAdd(G,x,-1);Gt.delete(was);}}
-          }
-          if(!missesSignatureArea(boxes,4*k,area)&&(!layerOf[k]||layerOf[k]===p.layer))sumAdd(A,rowTerm(words[2*k],words[2*k+1]),1);
+          const k=marked[q],o=6*q,was=oldRows[q],row=items[k];
+          const wasIn=inArea(oldVals[o],oldVals[o+1],oldVals[o+2],oldVals[o+3],area)&&(!oldLayers[q]||oldLayers[q]===p.layer);
+          const nowIn=!missesSignatureArea(boxes,4*k,area)&&(!layerOf[k]||layerOf[k]===p.layer);
+          if(wasIn)sumAdd(A,rowTerm(oldVals[o+4],oldVals[o+5]),-1);
+          if(nowIn)sumAdd(A,rowTerm(words[2*k],words[2*k+1]),1);
+          if(Dt)swap(Dt,D,wasIn?was:null,nowIn&&targetKind(row)?row:null,dTerms);
+          if(Gt)swap(Gt,G,wasIn?was:null,nowIn?row:null,gTerms);
         }
-        if(dTerms)for(const [row,x] of dTerms){const y=Dt.get(row);if(y!==undefined)sumAdd(D,y,-1);Dt.set(row,x);sumAdd(D,x,1);}
-        if(gTerms)for(const [row,x] of gTerms){const y=Gt.get(row);if(y!==undefined)sumAdd(G,y,-1);Gt.set(row,x);sumAdd(G,x,1);}
+        if(Dt)others(Dt,D,dTerms);
+        if(Gt)others(Gt,G,gTerms);
         if(tally)tally.summed=(tally.summed||0)+1;
       }else{
         // Every row of the area again; what the rules gave a row that did not change is kept.
