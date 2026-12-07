@@ -1961,6 +1961,31 @@ globalThis.WaffleRules = (() => {
   }
 
   // ---------------------------------------------------------------- design rule check
+  // The Short-Circuit findings of a connectivity result's shorts, for the rules R holds: flag(rule,
+  // finding) takes each. A short is one pair of nets in contact, or the nets an object of no net joins
+  // (bridge): marked where its two objects meet when they touch (at), else at each object. Its nets
+  // (subject.nets) are part of its key; island, the ids its island's one short had in earlier versions.
+  function shortFlags(R,conn,flag){
+    for(const s of conn.shorts){
+      let rule=null;
+      for(const r of R.byType.short){if(s.nets.some(a=>s.nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
+      if(rule&&!rule.allowed)flag(rule,{id:s.fromId,otherId:s.toId,title:s.bridge?s.fromLabel+" (no net)":s.fromLabel+" ↔ "+s.toLabel,
+        detail:"Short circuit between nets "+s.nets.join(", ")+(s.bridge?" through copper of no net":""),at:s.at||s.from,otherAt:s.at||s.to,
+        subject:{nets:s.nets,...(s.island?{island:s.island}:null),...(s.bridge?{bridge:true}:null)}});
+    }
+  }
+  // WaffleRules.shortFindings(board, defs, rules?, connections, {project, compiled, limit}): the
+  // Short-Circuit findings drc() makes from a connectivity result (WaffleConnectivity.inspect), without
+  // reading the board's geometry: online DRC takes the whole board's shorts from the editor's connectivity.
+  function shortFindings(doc,defs,rules,conn,options={}){
+    const compiled=options.compiled??compiledRules(doc,{rules:rules??undefined,defs,project:options.project}),set=compiled.set;
+    const cap=options.limit??2000,tallies=new Map(),out=[];
+    shortFlags(compiled,conn,(r,v)=>{
+      let t=tallies.get(r.id);if(!t)tallies.set(r.id,t={count:0});
+      if(++t.count<=cap)out.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v});
+    });
+    return out;
+  }
   // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
   // types: rule types to run (default all). limit: violations kept per rule.
   // connections: a WaffleConnectivity.inspect result, or a function returning one.
@@ -2195,12 +2220,7 @@ globalThis.WaffleRules = (() => {
       catch(e){notes.push("Connectivity was unavailable: "+e.message);}
       if(!conn)notes.push("Short-circuit and un-routed net checks need the board connectivity module.");
       else{
-        if(active("short"))for(const s of conn.shorts){
-          let rule=null;
-          for(const r of R.byType.short){if(s.nets.some(a=>s.nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
-          // (marked where the two objects meet, when they touch: at; else at each object)
-          if(rule&&!rule.allowed)flag(rule,{id:s.fromId,otherId:s.toId,title:s.fromLabel+" ↔ "+s.toLabel,detail:"Short circuit between nets "+s.nets.join(", "),at:s.at||s.from,otherAt:s.at||s.to});
-        }
+        if(active("short"))shortFlags(R,conn,flag);
         for(const t of conn.ties||[])notes.push("Net tie "+(t.ref||t.id)+" joins "+t.nets.join(" and ")+" (allowed short).");
         if(active("unrouted"))for(const a of conn.airwires){
           const r=R.first("unrouted",netSubject(a.net));
@@ -4304,7 +4324,7 @@ globalThis.WaffleRules = (() => {
   }
   const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
-    create,migrate,normalize,effective,drc,netLengths,staleTeardrops,fillPieces,
+    create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
     compiled:compiledRules,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,BATCH_ONLY,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
