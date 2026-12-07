@@ -16,6 +16,7 @@ load("app/kernel/records/project-rules.js");
 load("app/kernel/model/signals.js");
 load("app/packages/schematic-authoring/sch-harness.js");
 load("app/packages/schematic-authoring/sch-objects.js");
+load("app/packages/schematic-authoring/sch-place.js");
 load("app/packages/schematic-authoring/sch-appearance.js");
 load("app/kernel/model/hierarchy.js");
 load("app/packages/schematic-authoring/multichannel.js");
@@ -320,6 +321,16 @@ function makeGateWithHiddenPowerDef(id = "def-ic") {
   for (const kind of ["compilemask", "blanket", "directive", "harnessconnector", "signalharness"]) {
     assert.ok(rows.some(r => r.item.kind === kind), "WafflePCBList.rows includes " + kind);
   }
+
+  // Rect compilemask, rect blanket, and directive are all mirrorable via WaffleSchPlace.mirrorItems.
+  const SP = globalThis.WaffleSchPlace;
+  const cm = sch.items.find(x => x.kind === "compilemask");
+  const bl = sch.items.find(x => x.kind === "blanket");
+  const dir = sch.items.find(x => x.kind === "directive");
+  assert.equal(SP.mirrorItems(sch, new Map(), [cm.id, bl.id, dir.id], "x", [20, 0]), 3, "mirrorItems mirrors rect compilemask, rect blanket, and directive");
+  assert.equal(cm.x, 30, "rect compilemask mirrored about x=20 moves [0..10] -> [30..40]");
+  assert.equal(bl.x, 10, "rect blanket mirrored about x=20 moves [20..30] -> [10..20]");
+  assert.equal(dir.x, 5, "directive mirrored about x=20 moves 35 -> 5");
 }
 
 console.log("PASS section6-integration: all 6 cross-subgroup seams verified");

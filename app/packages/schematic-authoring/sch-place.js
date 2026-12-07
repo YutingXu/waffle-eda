@@ -214,7 +214,7 @@ globalThis.WaffleSchPlace = (() => {
   const norm = a => ((Math.round(a) % 360) + 360) % 360;
   function mirrorable(i, kind) {
     if (kind !== "schematic") return false;
-    return i.kind === "part" || !!i.points || ["netlabel", "label", "junction", "power", "port", "offsheet", "busentry", "noerc", "directive", "sheetsymbol", "textframe", "image"].includes(i.kind);
+    return i.kind === "part" || !!i.points || ["netlabel", "label", "junction", "power", "port", "offsheet", "busentry", "noerc", "directive", "sheetsymbol", "textframe", "image", "compilemask", "blanket"].includes(i.kind);
   }
   function refPoint(i) {return i.points ? i.points[0] : [i.x, i.y];}
   function pivotOf(doc, defs, items) {
