@@ -455,13 +455,49 @@ globalThis.WaffleChecks = (() => {
     for (const [doc, groups] of inputs) {
       const previous = projected.docs.get(doc);
       if (previous?.groups.length === groups.length && groups.every((group, i) => group === previous.groups[i])) docs.set(doc, previous);
-      else {
-        const findings = merge(groups.flat());
-        docs.set(doc, {groups, findings, ...severityCounts(findings)});
-      }
+      else docs.set(doc, regroup(previous, groups));
     }
     projected = {revision, docs};
     return docs;
+  }
+  // A document's report, kept from one publication to the next: its count and whether any finding is an error
+  // follow the groups (each layer's findings of the document) that came or went, at the cost of those groups.
+  // A finding that merges with others (MERGES) is counted under its group key: once, or once per member when
+  // one engine reports it twice (pick). The merged list itself is made when it is read, as merge() makes it.
+  const badRank = v => v.severity === "fatal" || v.severity === "error";
+  function regroup(previous, groups) {
+    const e = previous?.keys ? {keys: previous.keys, plain: previous.plain, plainBad: previous.plainBad, keyed: previous.keyed, keyedBad: previous.keyedBad, held: previous.held}
+      : {keys: new Map(), plain: 0, plainBad: 0, keyed: 0, keyedBad: 0, held: new Set()};
+    const now = new Set(groups), touched = new Set();
+    const each = (group, sign) => {
+      for (const v of group) {
+        const m = mergedId(v.check);
+        if (!MERGES[m]) { e.plain += sign; if (badRank(v)) e.plainBad += sign; continue; }
+        let k = mergeGroups.get(v);
+        if (k === undefined) mergeGroups.set(v, k = mergeGroup(v, m));
+        let g = e.keys.get(k);
+        if (!g) e.keys.set(k, g = {members: new Set(), count: 0, bad: false});
+        if (sign > 0) g.members.add(v); else g.members.delete(v);
+        touched.add(k);
+      }
+    };
+    for (const group of e.held) if (!now.has(group)) each(group, -1);
+    for (const group of now) if (!e.held.has(group)) each(group, 1);
+    for (const k of touched) {
+      const g = e.keys.get(k);
+      e.keyed -= g.count; if (g.bad) e.keyedBad--;
+      if (!g.members.size) { e.keys.delete(k); continue; }
+      const sources = new Set();
+      let twice = false, bad = false;
+      for (const v of g.members) { if (sources.has(v.source)) twice = true; sources.add(v.source); bad ||= badRank(v); }
+      g.count = twice ? g.members.size : 1; g.bad = bad;
+      e.keyed += g.count; if (bad) e.keyedBad++;
+    }
+    e.held = now;
+    let findings = null;
+    return {groups, keys: e.keys, plain: e.plain, plainBad: e.plainBad, keyed: e.keyed, keyedBad: e.keyedBad, held: e.held,
+      get findings() { return findings ??= merge(groups.flat()); },
+      total: e.plain + e.keyed, bad: e.plainBad > 0 || e.keyedBad > 0};
   }
   function coveredBy(doc, rule) {
     const check = rule.check || "";
