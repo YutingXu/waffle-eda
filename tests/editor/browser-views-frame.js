@@ -202,14 +202,35 @@ module.exports = async function viewsFrame(browser) {
       return {x: b.left + x, y: b.top + y, id: v.id, views: document.getElementById("inspector").textContent};
     });
     await page.mouse.move(target.x, target.y); await page.evaluate(() => __frames());
+    // The frame measures the panes before the views write, and paints without reading the layout: no read of a
+    // pane canvas's box comes after Properties changed and before the page was laid out again (it would lay
+    // the page out in the frame's callbacks, then again after them).
+    await page.evaluate(() => {
+      const late = [], keys = ["offsetLeft", "offsetTop", "offsetWidth", "offsetHeight"];
+      let written = false, on = true;
+      const mo = new MutationObserver(() => { written = true; });
+      mo.observe(document.getElementById("inspector"), {subtree: true, childList: true, attributes: true, characterData: true});
+      const note = what => { if (mo.takeRecords().length) written = true; if (written) late.push(what); };
+      const canvases = WaffleNavHost.panes().map(p => p.canvas);
+      for (const c of canvases) {
+        c.getBoundingClientRect = function () { note("getBoundingClientRect"); return Element.prototype.getBoundingClientRect.call(this); };
+        for (const k of keys) { const d = Object.getOwnPropertyDescriptor(HTMLElement.prototype, k); Object.defineProperty(c, k, {configurable: true, get() { note(k); return d.get.call(this); }}); }
+      }
+      // (A task a frame callback queues runs once that frame has laid the page out.)
+      const laidOut = () => { if (on) requestAnimationFrame(() => setTimeout(() => { written = false; laidOut(); }, 0)); };
+      laidOut();
+      globalThis.__layoutReads = {late, stop() { on = false; mo.disconnect(); for (const c of canvases) { delete c.getBoundingClientRect; for (const k of keys) delete c[k]; } }};
+    });
     await page.mouse.down();
     const down = await page.evaluate(() => ({views: __downViews, selected: WaffleNavHost.selection()}));
     await page.evaluate(() => __frames());
     await page.mouse.up();
     const clickedViews = await page.evaluate(() => document.getElementById("inspector").textContent);
+    const lateReads = await page.evaluate(async () => { await __frames(); __layoutReads.stop(); return __layoutReads.late; });
     assert.ok(down.selected.length === 1, "a click selects what is under it in its pointerdown (" + JSON.stringify(down.selected) + ")");
     assert.equal(down.views, target.views, "and leaves Properties to the frame");
     assert.notEqual(clickedViews, target.views, "which shows it");
+    assert.deepEqual(lateReads, [], "the click's frames read no pane's box after Properties changed and before the page was laid out");
     await page.evaluate(async () => { WaffleNavHost.select([]); WaffleNavHost.flushChrome(); await __frames(); });
 
     // Online DRC: one request for the edits made between two frames, and its findings follow the last edit.

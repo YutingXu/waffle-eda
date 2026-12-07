@@ -94,6 +94,7 @@
     for(const e of entries||[]){
       const p=panes.find(q=>q.canvas===e.target);if(!p)continue;
       const w=e.contentRect.width,h=e.contentRect.height;
+      p.view?.placed?.(p.canvas.offsetLeft,p.canvas.offsetTop);
       if(p.size?.width===w&&p.size.height===h)continue; // this frame's paint already measured and drew it
       paneResized(p,e.contentRect);
       if(homeFit&&p===panes[0]&&e.contentRect.width&&e.contentRect.height){
@@ -917,19 +918,24 @@
   function schedule(){if(frame||!viewportVisible)return;if(viewFrame||inViewsFrame){frame=PAINT_AFTER_VIEWS;return;}frame=requestAnimationFrame(()=>paintFrame());}
   // A layout change made since the last frame (a document switch shows the layer bar, a panel opens) is
   // measured before painting, so the pane draws once, at its new size, rather than once stale and again
-  // from paneObserver.
+  // from paneObserver. The frame measures before the views write (viewsFrame, paintFrame): the page is then
+  // laid out for what the task changed, and what the views change (Properties) is laid out once, after the
+  // frame's callbacks, not forced here. A pane the views resize is redrawn by paneObserver in the same frame.
   function measurePanes(){
     for(const p of panes){
       const c=p.canvas;if(!p.view||!c?.isConnected)continue;
       const r=c.getBoundingClientRect(),w=r.width,h=r.height;
+      p.view.placed?.(c.offsetLeft,c.offsetTop);
       if(p.size?.width===w&&p.size.height===h)continue;
       paneResized(p,r);
     }
   }
-  function paintFrame(launch=false){
-    frame=0;if(viewsOwed)flushChrome();if((!viewportVisible&&!launch)||homeFit)return;
+  function paintFrame(launch=false,measured=false){
+    frame=0;
+    if(!measured&&(viewportVisible||launch)&&!homeFit)measurePanes();
+    if(viewsOwed)flushChrome();if((!viewportVisible&&!launch)||homeFit)return;
     const trace=globalThis.__waffleFrameTrace;
-    measurePanes();fitRevealed();globalThis.Waffle3D?.refresh?.();
+    fitRevealed();globalThis.Waffle3D?.refresh?.();
     if(activeDirty&&!activePane.covered){
       activeDirty=false;
       if(!in3D(activePane))renderActive(trace);
@@ -1740,8 +1746,9 @@
   // many edits or selections between two frames draw the views once. A hidden page, which runs no frames,
   // brings them up to date when its task is over.
   // The views have a frame callback of their own, asked for before the canvas asks for its own: the work they
-  // start (Properties' observers, a check request) then runs before the canvas measures and paints, and the page
-  // is laid out once. (A frame the canvas asked for earlier brings the views up to date first: paintFrame.)
+  // start (Properties' observers, a check request) then runs before the canvas paints, and the page is laid out
+  // once, after the frame's callbacks: the panes are measured before the views write. (A frame the canvas asked
+  // for earlier brings the views up to date first: paintFrame.)
   function viewsLater(){
     if(flushing)return;
     viewsOwed=true;
@@ -1749,11 +1756,16 @@
     if(document.visibilityState==="hidden")viewTimer=setTimeout(flushChrome,0);else viewFrame=requestAnimationFrame(viewsFrame);
   }
   // The views' frame callback. A paint asked for meanwhile follows the work the views started (Properties'
-  // observers, a check request) in the same frame, as a microtask queued after theirs.
+  // observers, a check request) in the same frame, as a microtask queued after theirs. It does not measure the
+  // panes again when they were measured before the views wrote: a pane the views resize is redrawn by
+  // paneObserver.
   function viewsFrame(){
-    viewFrame=0;inViewsFrame=true;
+    viewFrame=0;
+    const paints=frame===PAINT_AFTER_VIEWS&&viewportVisible&&!homeFit;
+    if(paints)measurePanes();
+    inViewsFrame=true;
     try{flushChrome();}finally{inViewsFrame=false;}
-    if(frame===PAINT_AFTER_VIEWS)queueMicrotask(()=>{if(frame===PAINT_AFTER_VIEWS)paintFrame();});
+    if(frame===PAINT_AFTER_VIEWS)queueMicrotask(()=>{if(frame===PAINT_AFTER_VIEWS)paintFrame(false,paints);});
   }
   function chromeLater(reuseOverview){
     // (An edit and a change of selection in one task: the panel is asked as for the selection.)

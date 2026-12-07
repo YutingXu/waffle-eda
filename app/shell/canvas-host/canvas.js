@@ -2708,6 +2708,9 @@ globalThis.WaffleCanvas = (() => {
     }
     return {camera,restoreCamera,rotate,selectable,enclosed,pourState,saveWritePending,render,fit,drawingBounds,internals:()=>I,onRepaint,pausePaint,dispose,
       resized(rect){const r=rect||canvas.getBoundingClientRect();width=r.width;height=r.height;if(I.size)I.size={w:width,h:height};}, // a dock resized the canvas: map with the new size now, keeping the centre
+      // Where the canvas lies in its stage, as its host measured it with the page laid out. The GPU board layer
+      // is placed there without reading the layout in the paint. (A view no host measures reads it there.)
+      placed(left,top){I.placedLeft=left;I.placedTop=top;},
       moving(wheelEnd=false){gesture=wheelEnd?"wheel-end":true;},
       finishMoving(framePending){
         // Keep the last queued pose and leave unrelated queued artwork paints alone.
