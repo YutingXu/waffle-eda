@@ -45,15 +45,84 @@ globalThis.WaffleConnectivity = (() => {
     return [first,second];
   }
   // A short's row. A short through a contact (direct, given each entity's features: fsOf) is marked
-  // where its two entities meet (at; contactAt below).
-  function shortRow(names,pair,direct,fsOf){
+  // where its two entities meet (at; contactAt below). island: the ids of its island's least contact of
+  // two nets (else its ends), when they are not its own: the ids one short of the whole island named
+  // when an island reported one short, by which a waiver of that short still finds the island's shorts.
+  function shortRow(names,pair,direct,fsOf,island){
     const row={nets:names,direct,from:pair[0].anchors[0].at,to:pair[1].anchors[0].at,fromId:pair[0].id,toId:pair[1].id,fromLabel:pair[0].label,toLabel:pair[1].label};
     const at=direct&&fsOf?contactAt(pair[0],pair[1],fsOf):null;
     if(at)row.at=at;
+    if(island&&island!==pair&&(island[0].id!==pair[0].id||island[1].id!==pair[1].id))row.island=[island[0].id,island[1].id];
+    return row;
+  }
+  // A run of copper of no net that joins nets no contact of theirs joins: one short naming its least
+  // object (bridge), marked at that object.
+  function bridgeRow(names,e,island){
+    const at=e.anchors[0].at,row={nets:names,direct:false,bridge:true,from:at,to:at,fromId:e.id,toId:e.id,fromLabel:e.label,toLabel:e.label};
+    if(island)row.island=[island[0].id,island[1].id];
     return row;
   }
   // The shorts in a stable order: by everything they report.
-  const shortKey=s=>JSON.stringify([s.nets,s.fromId,s.toId,s.from,s.to,s.fromLabel,s.toLabel,s.direct,s.netTie??null]);
+  const shortKey=s=>JSON.stringify([s.nets,s.fromId,s.toId,s.from,s.to,s.fromLabel,s.toLabel,s.direct,s.netTie??null,s.bridge?1:0,s.island??null]);
+  // ---- an island's shorts
+  // An island of two nets or more reports one short per pair of its nets that touch, at their least
+  // contact (witness order: the same whatever order the contacts were found in), and one per run of
+  // copper of no net (its objects in contact) that joins nets that neither contacts nor a lesser run
+  // join, naming its least object. An island of n nets of which p pairs touch reports p shorts and at
+  // most n - 1 runs, however many objects each contact or run has.
+  //   names     the island's nets, sorted
+  //   pairs     pair key (pairKey) -> the least contact of those two nets
+  //   netless() the island's runs of copper of no net that touch two nets or more: [{e: the run's least
+  //             entity (order), nets: Set}] (read only when some of the island's nets touch no other)
+  //   named()   the island's entities of a net (read only when no two of its nets touch)
+  // Returns the island's state: {names, pairs: key -> {pair, row}, bridges: [{e, nets, row}], loose: a
+  // short of the nets nothing above joins (copper of no net the island's contacts do not show: none
+  // expected), island: the pair of entities the island's legacy short named, rows: every row}.
+  const pairKey=(a,b)=>a<b?a+"\u0000"+b:b+"\u0000"+a;
+  function shortState(names,pairs,netless,named,fsOf){
+    let least=null;
+    for(const pair of pairs.values())if(!least||lessPair(pair,least))least=pair;
+    const island=least||ends(named());
+    const S={names,pairs:new Map(),bridges:[],loose:null,island,rows:[]};
+    for(const [k,pair] of pairs){const row=shortRow(pair[0].net<pair[1].net?[pair[0].net,pair[1].net]:[pair[1].net,pair[0].net],pair,true,fsOf,island);S.pairs.set(k,{pair,row});S.rows.push(row);}
+    // The nets the contacts join: one group each; runs of copper of no net join groups.
+    if(pairs.size<names.length-1||names.length>2){
+      const at=new Map(names.map((n,k)=>[n,k])),u=sets(names.length);let groups=names.length;
+      for(const pair of pairs.values())if(u.join(at.get(pair[0].net),at.get(pair[1].net)))groups--;
+      if(groups>1){
+        // The runs in order, each that joins groups no contact nor lesser run joined: at most one fewer
+        // than the island's nets, however many runs touch them.
+        const runs=netless().map(c=>({e:c.e,nets:[...c.nets].sort(cmp)})).sort((a,b)=>order(a.e,b.e));
+        for(const c of runs){
+          if(groups===1)break;
+          let joins=false;for(const n of c.nets)if(u.join(at.get(c.nets[0]),at.get(n))){groups--;joins=true;}
+          if(!joins)continue;
+          const row=bridgeRow(c.nets,c.e,island);S.bridges.push({e:c.e,nets:c.nets,row});S.rows.push(row);
+        }
+        if(groups>1){const pair=ends(named());S.loose={pair,row:shortRow(names,pair,false,null,island)};S.rows.push(S.loose.row);}
+      }
+    }
+    return S;
+  }
+  // The rows of an island's state again, with its entities as they are now (each named one replaced in
+  // place: an entity with the same contacts), or null when no row names one of `swapped`
+  // (Map old entity -> new).
+  function restate(S,swapped,fsOf){
+    const now=e=>swapped.get(e)||e,hit=p=>swapped.has(p[0])||swapped.has(p[1]);
+    let named=hit(S.island);
+    for(const s of S.pairs.values())if(hit(s.pair)){named=true;break;}
+    for(const b of S.bridges)if(swapped.has(b.e))named=true;
+    if(S.loose&&hit(S.loose.pair))named=true;
+    if(!named)return null;
+    const island=S.island.map(now),out={...S,pairs:new Map(),bridges:[],loose:null,island,rows:[]};
+    for(const [k,s] of S.pairs){const pair=s.pair.map(now);out.pairs.set(k,{pair,row:shortRow(s.row.nets,pair,true,fsOf,island)});}
+    for(const b of S.bridges){const e=now(b.e);out.bridges.push({e,nets:b.nets,row:bridgeRow(b.nets,e,island)});}
+    if(S.loose){const pair=S.loose.pair.map(now);out.loose={pair,row:shortRow(S.names,pair,false,null,island)};}
+    for(const s of out.pairs.values())out.rows.push(s.row);
+    for(const b of out.bridges)out.rows.push(b.row);
+    if(out.loose)out.rows.push(out.loose.row);
+    return out;
+  }
   function sets(n){
     const parent=Array.from({length:n},(_,i)=>i),sizes=parent.map(()=>1);
     function root(i){while(i!==parent[i]){parent[i]=parent[parent[i]];i=parent[i];}return i;}
@@ -570,6 +639,32 @@ globalThis.WaffleConnectivity = (() => {
     }
     return b;
   }
+  // An island's runs of copper of no net (its entities of no net, joined by their contacts) that touch
+  // two nets or more, each with its least entity and the nets it touches (shortState's netless): every
+  // pair of the island's features with an end of no net is tested, but a contact that tells nothing new
+  // (two ends already of one run, a net the end is known to touch). skip(a, b): a contact through a net
+  // tie's copper, which joins nothing.
+  function netlessRuns(group,fsOf,skip){
+    const index=new Map(),features=[];
+    for(const e of group){if(!e.net)index.set(e,index.size);for(const f of fsOf(e))features.push(f);}
+    if(!index.size)return [];
+    const runs=sets(index.size),touches=new Map();
+    visitCandidates(features,(a,b)=>{
+      const x=a.e,y=b.e;
+      if(x===y||x.net&&y.net||skip&&skip(a,b))return;
+      if(!x.net&&!y.net){const i=index.get(x),j=index.get(y);if(runs.root(i)!==runs.root(j)&&contact(a,b))runs.join(i,j);return;}
+      const [own,other]=x.net?[y,x]:[x,y],t=touches.get(own);
+      if(t?.has(other.net)||!contact(a,b))return;
+      if(t)t.add(other.net);else touches.set(own,new Set([other.net]));
+    });
+    const by=new Map();
+    for(const [e,i] of index){
+      const r=runs.root(i);let c=by.get(r);
+      if(!c)by.set(r,c={e,nets:new Set()});else if(order(e,c.e)<0)c.e=e;
+      const t=touches.get(e);if(t)for(const n of t)c.nets.add(n);
+    }
+    return [...by.values()].filter(c=>c.nets.size>1);
+  }
   // Stored pour islands share this union. Full and incremental connectivity both call it after contactRegions.
   function joinIslandLinks(union,entities,copper){
     if(!copper?.length)return;
@@ -596,9 +691,10 @@ globalThis.WaffleConnectivity = (() => {
     const T=globalThis.WaffleNetTies?.prepare(doc,defs,entities,order,(a,b)=>contactAt(a,b,fsOf))||null;
     const union=sets(entities.length),stats={objects:entities.length,features:features.length,candidates:0,contacts:0};
     // Contacts join islands; a pair of features already on one island is not tested again unless its
-    // entities carry two nets: such a contact witnesses a short. Each entity keeps the least witness it
-    // is the lesser end of (best): what is kept is bounded by the entities however many pairs touch,
-    // and a pair on one island that cannot be less than its end's best is not tested.
+    // entities carry two nets: such a contact witnesses a short. Each entity keeps, per other net, the
+    // least witness it is the lesser end of (best: entity -> net -> pair): what is kept is bounded by
+    // the pairs of an entity and a net in contact, and a pair on one island that cannot be less than its
+    // end's best for that net is not tested.
     const best=new Map();
     visitCandidates(features,(a,b)=>{
       const x=a.node,y=b.node;
@@ -608,13 +704,16 @@ globalThis.WaffleConnectivity = (() => {
       if(union.root(x)===union.root(y)){
         if(!cross)return;
         pair=witness(first,second);end=pair[0]===first?x:y;
-        const was=best.get(end);
+        const was=best.get(end)?.get(pair[1].net);
         if(was&&order(was[1],pair[1])<=0)return;
       }else if(cross){pair=witness(first,second);end=pair[0]===first?x:y;}
       stats.candidates++;
       if(!contact(a,b))return;
       if(union.join(x,y))stats.contacts++;
-      if(pair){const was=best.get(end);if(!was||order(pair[1],was[1])<0)best.set(end,pair);}
+      if(pair){
+        let m=best.get(end);if(!m)best.set(end,m=new Map());
+        const was=m.get(pair[1].net);if(!was||order(pair[1],was[1])<0)m.set(pair[1].net,pair);
+      }
     });
     // The stored current islands join the same-net copper they touch.
     const copper=globalThis.WafflePolygonPour?.contactRegions?.(doc,defs,o);
@@ -630,18 +729,20 @@ globalThis.WaffleConnectivity = (() => {
       const groups=byNet.get(e.net);if(!groups.has(r))groups.set(r,[]);groups.get(r).push(e);
     }
     const shorts=[],shorted=new Set(),direct=new Map();
-    for(const [x,pair] of best){
-      const root=union.root(x),previous=direct.get(root);
-      if(!previous||lessPair(pair,previous))direct.set(root,pair);
+    // (each island's least contact of each pair of its nets)
+    for(const [x,m] of best){
+      const root=union.root(x);let pairs=direct.get(root);if(!pairs)direct.set(root,pairs=new Map());
+      for(const pair of m.values()){const k=pairKey(pair[0].net,pair[1].net),previous=pairs.get(k);if(!previous||lessPair(pair,previous))pairs.set(k,pair);}
     }
+    const skip=T?(a,b)=>T.skip(a.node,b.node):null;
     for(const [root,group] of roots){
       // Most islands hold one net: tell without sorting.
       let one=null,many=false;for(const e of group)if(e.net){if(one===null)one=e.net;else if(e.net!==one){many=true;break;}}
       if(!many)continue;
-      const named=group.filter(e=>e.net),names=[...new Set(named.map(e=>e.net))].sort(cmp);
+      const names=[...new Set(group.filter(e=>e.net).map(e=>e.net))].sort(cmp);
       names.forEach(name=>shorted.add(name));
-      const pair=direct.get(root);
-      shorts.push(shortRow(names,pair||ends(named),!!pair,fsOf));
+      const S=shortState(names,direct.get(root)||new Map(),()=>netlessRuns(group,fsOf,skip),()=>group.filter(e=>e.net),fsOf);
+      for(const row of S.rows)shorts.push(row);
     }
     if(tied)for(const s of tied.shorts){shorts.push(s);s.nets.forEach(n=>shorted.add(n));}
     {const key=new Map(shorts.map(s=>[s,shortKey(s)]));shorts.sort((a,b)=>cmp(key.get(a),key.get(b)));}
@@ -660,5 +761,5 @@ globalThis.WaffleConnectivity = (() => {
     return {nets,airwires,shorts,excluded,unassigned,stats,sourceNotes,...(tied?{ties:tied.allowed}:{})};
   }
   const inspect=(doc,defs,journal,o)=>doc.kind==="pcb"&&o?.airwires!==false&&globalThis.WaffleConnectivityLive?.inspect(doc,defs,journal,o)||inspectFull(doc,defs,o);
-  return {inspect,inspectFull,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,order,witness,lessPair,ends,shortRow,shortKey,sets,contact,contactAt,builder,terminals,airwireEdges,joinIslandLinks}};
+  return {inspect,inspectFull,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,order,witness,lessPair,ends,shortRow,bridgeRow,shortKey,pairKey,shortState,restate,sets,contact,contactAt,builder,terminals,airwireEdges,joinIslandLinks}};
 })();
