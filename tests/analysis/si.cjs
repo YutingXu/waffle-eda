@@ -453,4 +453,17 @@ const defs = new Map();
   console.log("si perf: context " + tCtx.toFixed(1) + " ms, first net " + tFirst.toFixed(1) + " ms, next net " + tNet.toFixed(2) + " ms, board " + tAll.toFixed(0) + " ms (" + rep.stats.segments + " segments)");
   assert.ok(tNet < 50, "a net on demand under 50 ms: " + tNet);
 }
+// ---- the context reads the board's rules as every other reader does ---------------------------
+// The rule set compiled for a board is kept for its definitions (rules.js compiled): a context that
+// asked without them compiled the rules again, and the next reader with them again, after every edit.
+{
+  for (const m of ["undo-store", "edit-summary"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const doc = board([poly("g1", "GND", "Inner 1", 0, 0, 60, 40), track("t1", "SIG", "Top", .2, [[5, 5], [25, 5]])]), p = projectOf(doc), own = new Map();
+  const U = WaffleUndoStore;
+  U.reset(); U.touch(p); U.sync(p);
+  const compiled = R.compiled(doc, {defs: own, project: p});
+  SI.analyzeNet(SI.context(doc, own, {project: p}), "SIG");
+  assert.equal(R.compiled(doc, {defs: own, project: p}), compiled, "the context compiled the rules once more");
+  U.reset();
+}
 console.log("si ok");
