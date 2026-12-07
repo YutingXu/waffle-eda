@@ -210,6 +210,11 @@ function compact() {
   assert.equal(links, 2 * result.stats.contacts, "compact: each contact is listed by both its features");
   assert.ok(texts < anchors / 2, "compact: most anchors never made their key text (" + texts + " of " + anchors + ")");
   if (gc) assert.ok(held / result.stats.features < 1400, "compact: the kept board holds " + Math.round(held / result.stats.features) + " bytes per feature (at most 1400)");
+  // A concave fill with a stroke reaches half its width past its outline, through every packed piece.
+  const reach = A.sheet("pcb", "Reach");
+  reach.items.push({id: "fill", kind: "graphic", layer: "Top", net: "F", fill: true, closed: true, width: .4, points: [[0, 0], [6, 0], [6, 1], [1, 1], [1, 6], [0, 6]]},
+    {id: "near", kind: "track", layer: "Top", net: "T", width: .2, points: [[2, 1.25], [5, 1.25]]}, {id: "apart", kind: "track", layer: "Top", net: "U", width: .2, points: [[1.35, 2], [1.35, 5]]});
+  for (const answer of [C.inspectFull(reach, new Map()), L.inspect(reach, new Map())]) assert.deepEqual(answer.shorts.map(x => [x.fromId, x.toId]), [["fill", "near"]], "compact: a fill's stroke reaches a track by its half width, not one beyond it");
   U.reset();
   console.log("ok - compact kept board: " + result.stats.features + " features" + (gc ? ", " + Math.round(held / result.stats.features) + " bytes each" : ""));
 }
@@ -274,7 +279,64 @@ function tieGroups(cells, steps, seed, label) {
   assert.ok(kept > passes * .7, label + ": most passes are answered from what was kept (" + kept + " of " + passes + ")");
   assert.ok(withTops > passes * .5 && keptWithTops > withTops * .7, label + ": ties join islands, and those boards are kept (" + keptWithTops + " of " + withTops + ")");
 }
+// Edits a tie's answer turns on, each answered from what was kept and equal to the full inspection:
+// copper that touches only a tie's bridge comes and goes; a tie leaves the copper it shared with another
+// tie (whose answer stands); a definition stops and starts being a net tie, its parts read again in place;
+// the net-ties module is away for a pass and back.
+function tieCases() {
+  const d = A.sheet("pcb", "Tie cases"), def = A.clone(WaffleNetTies.make({id: "tie", gap: .9})), defs = new Map([[def.id, def]]), project = {documents: [d], library: [def]};
+  const t = {id: "t", kind: "part", def: "tie", ref: "NT1", x: 0, y: 0, angle: 0, pinNets: {"1": "A", "2": "A"}}, u = {id: "u", kind: "part", def: "tie", ref: "NT2", x: 8, y: 0, angle: 0, pinNets: {"1": "B", "2": "C"}};
+  d.items.push(t, u, {id: "x", kind: "track", layer: "Top", width: .2, net: "", points: [[0, 0], [0, 3], [7.25, 3], [7.25, 0]]},
+    {id: "a1", kind: "track", layer: "Top", width: .2, net: "A", points: [[-3, 0], [-.75, 0]]}, {id: "a2", kind: "track", layer: "Top", width: .2, net: "A", points: [[.75, 0], [.75, -3]]});
+  U.reset(); U.mark(project);
+  const cache = new WeakMap(), check = (label, kept = true) => {
+    const work = L.stages(d, defs, U, cache); let s = work.next(), slices = 0;
+    while (!s.done) { slices++; s = work.next(); }
+    const copy = A.clone(d); copy.id += "-copy";
+    assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, new Map([...defs].map(([k, x]) => [k, A.clone(x)])))), "tie cases, " + label + ": the kept answer is the full inspection's");
+    if (kept) assert.equal(slices, 1, "tie cases, " + label + ": answered from what was kept");
+    const c = cache.get(d);
+    if (c.kept) {
+      let n = 0, m = 0;
+      for (const r of c.items.values()) for (const e of r.ents) if (e.tie) n++;
+      for (const list of c.kept.ties.parts.values()) m += list.size;
+      assert.equal(m, n, "tie cases, " + label + ": the kept ties list the tie entities on the board");
+    }
+    return s.value;
+  };
+  const edit = (items, label, kept) => { if (items) U.record(project, {doc: d, items}); else U.record(project); return check(label, kept); };
+  let r = check("first", false);
+  assert.deepEqual(r.ties.map(a => a.nets), [["B", "C"]], "tie cases: NT2 ties B and C");
+  assert.ok(r.shorts.some(s => s.netTie === "NT1"), "tie cases: NT1's bridge touches copper of B");
+  const v = {id: "v", kind: "via", x: -.3, y: 0, net: "C", diameter: .2, drill: .1, layer: "Multi"};
+  d.items.push(v); r = edit([v], "a via of another net on a bridge");
+  assert.ok(r.shorts.some(s => s.netTie === "NT1" && s.nets.includes("C")), "tie cases: the via shorts C through NT1");
+  d.items.splice(d.items.indexOf(v), 1); r = edit([v], "the via goes");
+  assert.ok(!r.shorts.some(s => s.nets.includes("C")), "tie cases: the short through NT1 goes with the via");
+  t.x = -20; r = edit([t], "NT1 leaves the copper it shares with NT2");
+  assert.deepEqual(r.ties.map(a => a.nets), [["B", "C"]], "tie cases: NT2's answer stands");
+  t.x = 0; edit([t], "NT1 back");
+  def.footprint.netTie = false; edit(null, "the definition is no net tie");
+  def.footprint.netTie = true; edit(null, "the definition is a net tie again");
+  const module = globalThis.WaffleNetTies;
+  delete globalThis.WaffleNetTies; u.x += .01; edit([u], "without the net-ties module", false);
+  globalThis.WaffleNetTies = module; u.x -= .01; edit([u], "the module back", false);
+  t.x += .01; edit([t], "a tie nudged");
+  // A tie whose bridge touches nothing until two vias of two nets come onto it.
+  const lone = A.clone(WaffleNetTies.make({id: "lone"}));
+  lone.footprint.shapes[0].points = lone.footprint.shapes[0].points.map(([x, y]) => [x, y + 2]);
+  project.library.push(lone); defs.set(lone.id, lone);
+  const w = {id: "w", kind: "part", def: "lone", ref: "NT3", x: 30, y: 0, angle: 0, pinNets: {"1": "D", "2": "D"}};
+  d.items.push(w); edit(null, "a tie whose bridge touches nothing", false);
+  const c1 = {id: "c1", kind: "via", x: 30, y: 2, net: "C", diameter: .2, drill: .1, layer: "Multi"}, c2 = {id: "c2", kind: "via", x: 30.3, y: 2, net: "E", diameter: .2, drill: .1, layer: "Multi"};
+  d.items.push(c1); edit([c1], "a via onto the bridge");
+  d.items.push(c2); r = edit([c2], "a via of another net onto the bridge");
+  assert.ok(r.shorts.some(s => s.netTie === "NT3" && s.nets.join() === "C,E"), "tie cases: two nets meet on NT3's bridge");
+  U.reset();
+  console.log("ok - tie cases: copper on a bridge, ties apart, a definition re-read, the module away and back, a bridge apart");
+}
 compact();
+tieCases();
 tieGroups(6, quick ? 200 : 600, 31, "a row of ties");
 tieGroups(300, quick ? 120 : 300, 32, "hundreds of ties");
 sameKeys();
