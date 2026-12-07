@@ -1213,6 +1213,9 @@
     if(targets.some(id=>globalThis.WaffleCollabLock?.guard(id)))return false;
     const live=globalThis.WaffleCollabLive;
     if(scope&&live?.guardObjects?.(scope.items))return false;
+    // The review of an Automatic connection scope after the edit compares with what the Projects panel last drew:
+    // an action still owed to it (a script's undo just before) is drawn first.
+    if(viewsOwed&&globalThis.WaffleHierarchy?.scopeSetting?.(project)==="automatic")flushChrome();
     const before=snapshot(),d0=doc(),blocked={};let settle;
     const apply=()=>{
       fn();
@@ -1782,7 +1785,8 @@
   function prepareMark(){if(markAsked){markAsked=false;UNDO?.prepareMark?.();}}
   // An input event ends with the views current: the next event of the same gesture (the click after a
   // pointerdown on a menu) meets the page as the last one left it, and one a script sends (a control's
-  // click()) leaves the views as its caller reads them next.
+  // click()) leaves the views as its caller reads them next. An action that a script calls (the host's
+  // edit, act and select) leaves them to the frame.
   if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])window.addEventListener(type,flushChrome);
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
