@@ -183,6 +183,17 @@ module.exports = async function viewsFrame(browser) {
     assert.equal(keyed.atEnd.views, keyViews, "and leaves Properties to the frame");
     assert.notEqual(keyAfter, keyViews, "which shows the move");
     await page.evaluate(() => WaffleNavHost.act("undo"));
+    // With a work menu open, a key the canvas gets is not a shortcut (editor.js keyState: modal): the via stays.
+    const menuOpen = await page.evaluate(async () => {
+      const h = WaffleNavHost, v = __vias[6], m = document.querySelector("details.work-menu");
+      h.select([v.id]); h.flushChrome(); m.open = true; h.canvas().focus(); await __frames();
+      return {x: v.x, open: m.open, focus: document.activeElement === h.canvas()};
+    });
+    await page.keyboard.down("ControlOrMeta"); await page.keyboard.down("ArrowRight");
+    await page.keyboard.up("ArrowRight"); await page.keyboard.up("ControlOrMeta");
+    const menuKey = await page.evaluate(async () => { const m = document.querySelector("details.work-menu"), x = __vias[6].x, open = m.open; m.open = false; await __frames(); return {x, open}; });
+    assert.ok(menuOpen.open && menuOpen.focus && menuKey.open, "a work menu stands open while the canvas has the focus (" + JSON.stringify([menuOpen, menuKey]) + ")");
+    assert.equal(menuKey.x, menuOpen.x, "a key with a work menu open does not nudge");
     const target = await page.evaluate(async () => {
       const h = WaffleNavHost, v = __vias[7], c = h.canvas(), b = c.getBoundingClientRect(), [x, y] = h.view().worldToScreen([v.x, v.y]);
       h.select([]); h.flushChrome(); await __frames();
