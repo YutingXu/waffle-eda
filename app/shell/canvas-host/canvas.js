@@ -712,10 +712,14 @@ globalThis.WaffleCanvas = (() => {
   const TAIL_MAX=32;
   // Objects of the list passed over (nothing to draw) on the way to a neighbour with a rank (placeAt).
   const WALK_MAX=64;
+  // orderOnly: the layers met, by rank; orderMet is then where each is first met (Map layer -> the index in
+  // items; -1 for a pour's, items.length for a batch's).
+  let orderMet=null;
   function collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod,orderOnly=false){
-    const names=orderOnly?new Set():null, layers=orderOnly?null:new Map(), selectedParts=orderOnly?null:[];
+    const names=orderOnly?new Set():null, layers=orderOnly?null:new Map(), selectedParts=orderOnly?null:[], met=orderOnly?new Map():null;
+    let at=-1;
     function bucket(layer){
-      if(names){names.add(layer);return;}
+      if(names){if(!names.has(layer)){names.add(layer);met.set(layer,at);}return;}
       let found=layers.get(layer);
       if(!found){found={layer,items:[],parts:[],labels:[],pours:[]};layers.set(layer,found);}
       return found;
@@ -727,6 +731,7 @@ globalThis.WaffleCanvas = (() => {
       bucket(region.layer)?.pours.push(region);
     }
     for(const i of items){
+      at++;
       if(opts.hide?.has(i))continue; // collab-object-motion.js
       const batched=lod?.info.get(i),skip=batched&&lod.skip?.has(batched.chunk);
       if(i.kind!=="part"){
@@ -747,7 +752,7 @@ globalThis.WaffleCanvas = (() => {
       }
       if(names){
         for(const layer of PCB.partTextLayers(doc,i,def))
-          if(!names.has(layer) && PCB.visible(layer,i,opts))names.add(layer);
+          if(!names.has(layer) && PCB.visible(layer,i,opts))bucket(layer);
       }else for(const row of PCB.partText(doc,i,def)){
         if(!PCB.visible(row.text.layer,i,opts))continue;
         bucket(row.text.layer).labels.push(i,row);
@@ -755,9 +760,10 @@ globalThis.WaffleCanvas = (() => {
       }
       if(selectedParts && shown && chosen(i,opts))selectedParts.push(i);
     }
+    at=items.length;
     if(lod)for(const l of lod.layers)bucket(l);
     // Flipped board: bottom layers paint above top layers.
-    if(names)return [...names].sort((a,b)=>layerRank(a,opts,opts.flipped)-layerRank(b,opts,opts.flipped));
+    if(names){orderMet=met;return [...names].sort((a,b)=>layerRank(a,opts,opts.flipped)-layerRank(b,opts,opts.flipped));}
     const ordered=[...layers.values()].sort((a,b)=>layerRank(a.layer,opts,opts.flipped)-layerRank(b.layer,opts,opts.flipped));
     return {ordered,selectedParts};
   }
@@ -1194,7 +1200,7 @@ globalThis.WaffleCanvas = (() => {
     let ctx=canvas.getContext("2d");
     let scale=8, referenceScale=8, cx=0, cy=0, width=0,height=0,dpr=1;
     // This view's internals for canvas-fast.js (lazy).
-    const I={netLabels:()=>netLabels,canvas,paint,sync,worldToScreen,drawItem,frame:()=>last,openingOverview:()=>!!openingOverview,armIdle:()=>armIdle(),repaint:cameraChanged=>repaint?.(cameraChanged && !!gesture),surfacesLost(){finishGesture();shown=null;},size:null,drawBoard,paintTop,query,canBatch,paintLayers,itemBox:(doc,defs,i)=>objectBox(i,doc,defs),paintOrder,pourState,pourFrame,airwireConnectivity,cam:()=>[cx,cy,scale,flipped,width,height,dpr],
+    const I={netLabels:()=>netLabels,canvas,paint,sync,worldToScreen,drawItem,frame:()=>last,openingOverview:()=>!!openingOverview,armIdle:()=>armIdle(),repaint:cameraChanged=>repaint?.(cameraChanged && !!gesture),surfacesLost(){finishGesture();shown=null;},size:null,drawBoard,paintTop,query,canBatch,paintLayers,itemBox:(doc,defs,i)=>objectBox(i,doc,defs),paintOrder,firstMet:()=>firstMet,pourState,pourFrame,airwireConnectivity,cam:()=>[cx,cy,scale,flipped,width,height,dpr],
       // Runs f with the camera at (x, y, s), then restores it (canvas-gpu.js prepares a wider gesture layer).
       withCamera(x,y,s,f){const a=cx,b=cy,k=scale;cx=x;cy=y;scale=s;try{return f();}finally{cx=a;cy=b;scale=k;}},
       // Exposed pan strips in the caller's units, [x0, y0, x1, y1]. The full-width strip owns the corner.
@@ -1484,8 +1490,9 @@ globalThis.WaffleCanvas = (() => {
           (priorBounds?.[2]!==c.bounds?.[2] || priorBounds?.[3]!==c.bounds?.[3]))known=false;
       }
       // itemsKnown: changed and removed are every item that changed (box covers them), even when the
-      // pours changed too; known also says the pours did not change.
-      c.delta={from:c.rev,to:++revs,changed,removed,appendOnly,box,poursChanged,known:known&&!poursChanged,itemsKnown:known||complete&&!structural,sizeDelta};c.rev=c.delta.to;
+      // pours changed too; known also says the pours did not change. structural: objects came, went or
+      // moved in the list.
+      c.delta={from:c.rev,to:++revs,changed,removed,appendOnly,box,poursChanged,known:known&&!poursChanged,itemsKnown:known||complete&&!structural,sizeDelta,structural};c.rev=c.delta.to;
       globalThis.WaffleCanvasFast?.damage?.(I,c.doc,c.delta);
       globalThis.WaffleCanvasGPU?.damage?.(I,c,c.delta);
     }
@@ -2328,9 +2335,14 @@ globalThis.WaffleCanvas = (() => {
       const lod=lodFor(doc,candidates,opts,viewport);
       return {candidates,lod,options:flipped?{...opts,flipped:true}:opts};
     }
+    // The layers met in view, by rank. firstMet() then says where each was first met: {met, candidates}, met
+    // indexing candidates (the objects read).
+    let firstMet=null;
     function paintOrder(doc,defs,opts,candidates,viewport=artworkViewport(null),pours){
       const plan=boardArtwork(doc,defs,opts,viewport,candidates||query(doc,defs,viewport));
-      return collectBoardLayers(plan.candidates,doc,defs,scale,plan.options,pours===undefined?pourFrame(doc,defs,opts).pours:pours,viewport,plan.lod,true);
+      const names=collectBoardLayers(plan.candidates,doc,defs,scale,plan.options,pours===undefined?pourFrame(doc,defs,opts).pours:pours,viewport,plan.lod,true);
+      firstMet={met:orderMet,candidates:plan.candidates};orderMet=null;
+      return names;
     }
     function paintArtwork(doc,defs,opts,area,pcb,substrate,F,artwork,frame){
       const viewport=artworkViewport(area);

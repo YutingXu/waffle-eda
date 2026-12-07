@@ -405,6 +405,18 @@ require("../../app/shell/canvas-host/canvas-board-batches.js");
       assert.equal(I.lodUsed,batched,name+" uses the expected draw path");
     }
     check("tied custom layers",{},["Source plane",first.layer,second.layer,...retained,...copper]);
+    {
+      // Where the order's pass first met each layer (canvas-gpu.js keeps the order over a new selection
+      // by it): a pour's before every object, else at the first object of the list read that paints it.
+      I.paintOrder(board,layout,opts);
+      const {met,candidates}=I.firstMet(), at=i=>candidates.indexOf(i);
+      assert.ok(candidates.includes(first) && candidates.includes(part));
+      assert.equal(met.get("Source plane"),-1,"a pour's layer is met before the objects");
+      assert.equal(met.get(first.layer),at(first),"a layer met by two objects is met at the first");
+      assert.equal(met.get(second.layer),at(second));
+      for(const layer of [...retained,"Inner 2"])assert.equal(met.get(layer),at(part),layer+" is met at the part");
+      for(const layer of ["Top","Top mask","Top paste"])assert.equal(met.get(layer),at(track),layer+" is met at the track");
+    }
     const world=Waffle.world;
     let labelTransforms=0;
     Waffle.world=(point,frame)=>{

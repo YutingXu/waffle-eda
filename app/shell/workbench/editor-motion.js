@@ -40,10 +40,18 @@ globalThis.WaffleMotion = (() => {
   const now = () => (pausedAt ?? realNow()) - pausedTime;
 
   // ---------------------------------------------------------------- levels
-  let reduceQuery;
+  // The system setting is read once and then followed by its change event (null: no event to follow,
+  // the query is read each time). Reading a query's match asks the browser every time, on every edit.
+  let reduceQuery, reduced = null;
   function osReduced() {
-    try { if (reduceQuery === undefined) reduceQuery = G.matchMedia?.("(prefers-reduced-motion: reduce)") || null; } catch { reduceQuery = null; }
-    return reduceQuery?.matches === true;
+    if (reduceQuery === undefined) {
+      try { reduceQuery = G.matchMedia?.("(prefers-reduced-motion: reduce)") || null; } catch { reduceQuery = null; }
+      if (typeof reduceQuery?.addEventListener === "function") {
+        reduced = reduceQuery.matches === true;
+        reduceQuery.addEventListener("change", e => { reduced = e.matches === true; });
+      }
+    }
+    return reduced ?? reduceQuery?.matches === true;
   }
   const effectiveLevel = (requested, input, efficient, reduced) =>
     requested === "off" || input === "keyboard" || efficient ? "off" : requested === "reduce" || reduced ? "reduced" : "full";

@@ -364,16 +364,23 @@ assert.equal(texts.find(t => t.text === "VBUS").ink, "#000000", "dark text on th
   const scene=I.cache, all=scene.all, iterate=all[Symbol.iterator];
   let scans=0;
   all[Symbol.iterator]=function(){scans++;return iterate.call(this);};
+  // An edit of a track in a group too large to list costs the track: the group's box grows to hold it
+  // (a box larger than its tracks costs at most a query, and the labels equal a fresh build's).
   function denseEdit(change,expected,label) {
     change(); view.invalidate(doc,[edited]);
     const before=scans;
     const result=N.trackCandidates(scene,"Top",30,I.artworkViewport(),true);
     assert.equal(scans-before,expected,label);
+    const labels=paint();
+    try {
+      globalThis.WafflePCBNetLabels=freshQuery;
+      assert.deepEqual(labels,paint(),label+": the labels of a fresh build");
+    } finally { globalThis.WafflePCBNetLabels=N; }
     return result;
   }
   const moveTo=y=>()=>{edited.points=[[-38,y],[38,y]];};
   try {
-    denseEdit(moveTo(.2),1,"first dense edit seeds from a full scan");
+    denseEdit(moveTo(.2),0,"a dense edit does not scan the scene");
     const first=paint().labels.find(l=>l.id===edited.id);
     assert.ok(first);
     denseEdit(moveTo(.3),0,"repeating an interior dense edit skips the scan");
@@ -383,13 +390,13 @@ assert.equal(texts.find(t => t.text === "VBUS").ink, "#000000", "dark text on th
     cam({cx:0,cy:50,flipped:false,rotation:0,scale:30});
     assert.equal(denseEdit(moveTo(50),0,"moving a dense extremum outward extends its bounds").maxWidth,.5);
     assert.ok(paint().labels.some(l=>l.id===edited.id),"extended bounds reveal the label");
-    assert.equal(denseEdit(moveTo(.2),1,"moving a dense extremum inward rescans its peers").maxWidth,0);
+    denseEdit(moveTo(.2),0,"moving a dense extremum inward keeps the larger bounds");
     assert.deepEqual(paint().labels,[]);
     cam({cx:0,cy:0,flipped:false,rotation:0,scale:30});
-    denseEdit(()=>{edited.width=.7;},1,"changing width abandons the dense witness");
+    denseEdit(()=>{edited.width=.7;},1,"a new width rebuilds the memo");
     assert.ok(paint().labels.some(l=>l.id===edited.id && l.size>first.size));
-    denseEdit(()=>{edited.width=.5;},1,"returning to the dense width seeds again");
-    denseEdit(()=>{edited.layer="Bottom";},1,"changing layer abandons the dense witness");
+    denseEdit(()=>{edited.width=.5;},1,"joining a group small enough to list (32 tracks without it) rebuilds the memo");
+    denseEdit(()=>{edited.layer="Bottom";},0,"leaving the layer of a dense group skips the scan");
     assert.ok(!paint().labels.some(l=>l.id===edited.id));
   } finally {
     delete all[Symbol.iterator];
