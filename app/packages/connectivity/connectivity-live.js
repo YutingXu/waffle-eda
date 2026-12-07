@@ -238,7 +238,7 @@ globalThis.WaffleConnectivityLive = (() => {
     return W;
   }
   function leaf(parent,pts){
-    const n={parent,x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity,count:pts.length,mr:new Float64Array(8),pts,c0:null,c1:null,axis:0,split:0};
+    const n={parent,x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity,count:pts.length,mr:[0,0,0,0,0,0,0,0],pts,c0:null,c1:null,axis:0,split:0};
     pts.forEach((p,k)=>{p.leaf=n;p.slot=k;grow(n,p);});
     return n;
   }
@@ -263,7 +263,7 @@ globalThis.WaffleConnectivityLive = (() => {
   }
   // p's nearest points in the octants of mask (and its near points when mask is every octant).
   function scan(W,p,mask){
-    for(let o=0;o<8;o++)if(mask>>o&1){for(const t of p.out[o]||[])t.ins.delete(p);p.out[o]=null;p.rho[o]=Infinity;}
+    for(let o=0;o<8;o++)if(mask>>o&1){for(const t of p.out[o]||[])t.ins?.delete(p);p.out[o]=null;p.rho[o]=Infinity;}
     if(mask===255){for(const t of p.near||[])if(t.near)t.near=t.near.filter(x=>x!==p);p.near=null;}
     const best=p.rho,x=p.x,y=p.y;
     const visit=n=>{
@@ -290,7 +290,7 @@ globalThis.WaffleConnectivityLive = (() => {
       return false;
     };
     if(W.root.count)visit(W.root);
-    for(let o=0;o<8;o++)if(mask>>o&1)for(const t of p.out[o]||[])t.ins.add(p);
+    for(let o=0;o<8;o++)if(mask>>o&1)for(const t of p.out[o]||[])(t.ins||=new Set()).add(p);
   }
   function plant(W,p){
     let n=W.root;
@@ -333,9 +333,9 @@ globalThis.WaffleConnectivityLive = (() => {
             if(d<NEAR)continue;   // (near: s's scan joined them both ways)
             const o=octant(dx,dy);
             if(d>p.rho[o])continue;
-            if(d<p.rho[o]){for(const t of p.out[o]||[])t.ins.delete(p);p.out[o]=[s];p.rho[o]=d;leaves.add(n);}
+            if(d<p.rho[o]){for(const t of p.out[o]||[])t.ins?.delete(p);p.out[o]=[s];p.rho[o]=d;leaves.add(n);}
             else p.out[o].push(s);
-            s.ins.add(p);
+            (s.ins||=new Set()).add(p);
           }
           return;
         }
@@ -357,9 +357,9 @@ globalThis.WaffleConnectivityLive = (() => {
     const leaves=new Set(),again=new Map();
     for(const p of pts){p.dead=true;leaves.add(p.leaf);lift(p);if(W.at.get(p.a)===p)W.at.delete(p.a);}
     for(const s of pts){
-      for(const list of s.out)for(const t of list||[])if(!t.dead)t.ins.delete(s);
+      for(const list of s.out)for(const t of list||[])if(!t.dead)t.ins?.delete(s);
       for(const t of s.near||[])if(!t.dead&&t.near)t.near=t.near.filter(x=>x!==s);
-      for(const p of s.ins){
+      for(const p of s.ins||[]){
         if(p.dead)continue;
         const o=octant(s.x-p.x,s.y-p.y),list=p.out[o];
         // (the octant is read again as the point read it, in case rounding put s elsewhere)
@@ -369,7 +369,7 @@ globalThis.WaffleConnectivityLive = (() => {
         p.out[k].splice(at,1);
         if(!p.out[k].length)again.set(p,(again.get(p)||0)|1<<k);
       }
-      s.ins.clear();
+      s.ins=null;
     }
     for(const [p,mask] of again){scan(W,p,mask);leaves.add(p.leaf);}
     for(const n of leaves)if(n)settle(n);
@@ -404,7 +404,7 @@ globalThis.WaffleConnectivityLive = (() => {
   }
   const finite=a=>Number.isFinite(a.at[0])&&Number.isFinite(a.at[1]);
   function point(W,a,V){
-    const p={a,x:a.at[0],y:a.at[1],V,leaf:null,slot:0,rho:new Float64Array(8).fill(Infinity),out:new Array(8).fill(null),near:null,ins:new Set(),fresh:false,dead:false};
+    const p={a,x:a.at[0],y:a.at[1],V,leaf:null,slot:0,rho:[Infinity,Infinity,Infinity,Infinity,Infinity,Infinity,Infinity,Infinity],out:[null,null,null,null,null,null,null,null],near:null,ins:null,fresh:false,dead:false};
     W.at.set(a,p);
     return p;
   }
@@ -1214,6 +1214,18 @@ globalThis.WaffleConnectivityLive = (() => {
     c.air=air;
     const sourceNotes=(doc.notes||[]).filter(note=>/polygon|pour|plane|region|pad.stack/i.test(note));
     const keeping=delta?.seq!=null&&outer!=null&&!linked?keep(roots,shortOf,shorts,{excluded,unassigned,objects:entities.length,features:featureCount},air,nets,tied):null;
+    // Each net's airwire tree (kept airwires above), made with the islands: the first edit of a net then
+    // costs what it changed, not the tree of the whole net (a net whose lands are joined into terminals
+    // first is solved whole each time).
+    if(keeping){
+      let made=0;
+      for(const N of keeping.nets.values()){
+        if(N.pins)continue;
+        const W=wiresFrom(N.name,[...N.groups].map(([g,G])=>[g,anchorsOf(G)]));
+        if(W){W.links=N.links;N.wires=W;}
+        if((made+=N.groups.size)>CHUNK){made=0;yield;if(!current())return;}
+      }
+    }
     return publish({nets,airwires,shorts,excluded,unassigned,stats:{objects:entities.length,features:featureCount,candidates,contacts:c.contacts},sourceNotes,...(tied?{ties:tied.allowed}:{})},keeping);
   }
   function inspect(doc,defs,journal,options){const work=inspectStages(doc,defs,journal,undefined,options);let r=work.next();while(!r.done)r=work.next();return r.value;}
