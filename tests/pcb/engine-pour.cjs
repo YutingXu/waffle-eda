@@ -557,6 +557,54 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
   console.log("engine-pour: " + witnesses + " snap witnesses stand in " + trials + " trials; over " + edits + " edits the component cache counted " + JSON.stringify(solvesWindowed));
 }
 
+// Island shaping overlays the copper of stage 1, one ring an island, and an edit changes an island's
+// ring only near the edit: a long ring changed in one stretch continues its old form (PourCore
+// ringEdit), so only its changed edges are a window, and a long ring that meets a window enters the
+// window's solve as its edges near it, closed outside the reach (clipMember). Rows equal full solves.
+{
+  let seed = 0xBEEF;
+  const r = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const disc = (cls, cx, cy, rad, n, tag) => { const ring = new Int32Array(2 * n); for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n; ring[2 * i] = Math.round(cx + rad * Math.cos(a)); ring[2 * i + 1] = Math.round(cy + rad * Math.sin(a)); } return {cls, sign: 1, ring, tags: new Int32Array(n).fill(tag)}; };
+  const boxes = list => { const b = new Int32Array(4 * list.length); list.forEach((sh, k) => { const q = core.boxOf(sh.ring); b.set([q[0], q[1], q[2], q[3]], 4 * k); }); return b; };
+  const long = list => { const m = new Map(); list.forEach((sh, i) => { if (sh.ring.length >= 2048) m.set(i, {cls: sh.cls, sign: sh.sign, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}); }); return m; };
+  let patched = 0, declined = 0, edits = 0, clipped = 0, why = {};
+  for (let c = 0; c < 40; c++) {
+    const K = 6, size = 20000, n = 1100 + Math.floor(r() * 900), cx = size / 2, cy = size / 2;
+    // A long wavy ring (an island of stage 1) with arc tags on some stretches, and obstacles on its edge.
+    const big = new Int32Array(2 * n), tags = new Int32Array(n).fill(-1);
+    for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n, rad = 7000 + 900 * Math.sin(7 * a) + 300 * Math.sin(31 * a + c); big[2 * i] = Math.round(cx + rad * Math.cos(a)); big[2 * i + 1] = Math.round(cy + rad * Math.sin(a)); if ((i >> 5) % 3 === 0) tags[i] = i >> 5; }
+    // (every third ring clockwise: its detours round a window take whole turns the other way)
+    if (c % 3 === 0) { for (let i = 0, j = n - 1; i < j; i++, j--) { for (const q of [0, 1]) { const x = big[2 * i + q]; big[2 * i + q] = big[2 * j + q]; big[2 * j + q] = x; } } }
+    let shapes = [{cls: 0, sign: 1, ring: big, tags}];
+    // (a second long ring, a hole of the island, crossing nothing: it is a member where a window meets it)
+    if (c % 2) shapes.push({cls: 0, sign: 1, ring: disc(0, cx, cy, 2500 + r() * 1500, 1100, -1).ring.reverse().map((v, i, a) => a[i ^ 1]), tags: null});
+    const fixed = shapes.length;
+    for (let k = 0; k < 160; k++) { const v = Math.floor(r() * n); shapes.push(disc(2, big[2 * v] + (r() - .5) * 400, big[2 * v + 1] + (r() - .5) * 400, 40 + r() * 260, 8 + Math.floor(r() * 16), Math.floor(r() * 30))); }
+    const exterior = new Int32Array(K), whole = list => engine.pourSolve({shapes: list, K, hasBoard: false, anchors: [], minArea: 0, minSize: 0}, 2, exterior);
+    let old = whole(shapes);
+    if (!old || old.metrics[0] !== 13) continue;
+    for (let step = 0; step < 6; step++) {
+      const next = shapes.slice(), ring = next[0].ring.slice(), t = next[0].tags.slice(), m = ring.length >> 1;
+      // The island's ring moves a few vertices in one place (away from its first vertex).
+      const at = 8 + Math.floor(r() * (m - 24)), span = 1 + Math.floor(r() * 5), dx = Math.round((r() - .5) * 160), dy = Math.round((r() - .5) * 160);
+      for (let v = at; v < at + span; v++) { ring[2 * v] += dx; ring[2 * v + 1] += dy; }
+      // (sometimes only an edge's tag changes nearby: an arc taken off one edge)
+      if (r() < .3) t[at + span + 2] = t[at + span + 2] === 99 ? -1 : 99;
+      next[0] = {...next[0], ring, tags: t};
+      if (r() < .4) { const k = fixed + Math.floor(r() * (next.length - fixed)), sh = next[k]; next[k] = {...sh, ring: sh.ring.map((v, i) => v + (i % 2 ? 17 : -23))}; }
+      const want = whole(next);
+      if (!want || want.metrics[0] !== 13) break;
+      const donor = {snapped: old, keys: core.shapeDigests(shapes), boxes: boxes(shapes), long: long(shapes)};
+      const got = core.windowPatch(donor, next, core.shapeDigests(next), boxes(next), exterior, K, false);
+      if (!got) declined++;
+      else { patched++; edits += got.window.edits; clipped += got.window.clipped; assert.deepEqual(Array.from(got.edges), Array.from(want.edges), "edited ring rows, case " + c + " step " + step); }
+      shapes = next; old = want;
+    }
+  }
+  assert.ok(patched > 120 && edits >= patched && clipped >= patched && declined < patched / 4, `edited long rings: ${patched} patched (${edits} edits, ${clipped} clipped members), ${declined} declined`);
+  console.log(`engine-pour: ${patched} windows over edited long rings equal full solves row for row (${clipped} clipped members, ${declined} declined)`);
+}
+
 // ---------------------------------------------------------------- 2. boards
 function area(doc) {
   let total = 0;

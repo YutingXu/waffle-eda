@@ -1566,12 +1566,116 @@ globalThis.WafflePolygonPour=(()=>{
     // donor: {snapped: {edges, metrics}, keys (shapeDigests), boxes (four numbers a shape)} of the
     // component before the change; shapes, keys, boxes: the component now; exterior: its exterior
     // winding (the donor's). Returns {edges, metrics, window: {shapes, windows}} or null.
+    // ---- Long rings in windows. A component of island shaping (stage 2) holds the copper of stage 1 as
+    // shapes, one ring an island, and an edit changes an island's ring only near the edit. EDIT_LONG:
+    // the vertices from which a ring is followed by its edits (and kept, copied, on its group's cache
+    // entry, longRings) and enters a window solve as the edges near the window (clipMember).
+    const EDIT_LONG=1024,CLIP_FRAME=2,TAU=2*Math.PI;
+    function longRings(shapes){
+      let out=null;
+      for(let i=0;i<shapes.length;i++){
+        const s=shapes[i];if(s.ring.length<2*EDIT_LONG)continue;
+        (out||=new Map()).set(i,{cls:s.cls,sign:s.sign,ring:s.ring.slice(),tags:s.tags?s.tags.slice():null});
+      }
+      return out;
+    }
+    // How ring b (tags tb) is ring a (ta) changed in one stretch: the box of the edges either has outside
+    // the longest run of vertices both have in turn (with the same tag on each edge between them), or
+    // null. A row is ordered by the index of its edge, so the run must start as far from vertex 0 in both
+    // rings, or not pass it in either: the rows on it then keep their order.
+    function ringEdit(a,ta,b,tb){
+      const n0=a.length>>1,n1=b.length>>1;
+      if(n0<EDIT_LONG||n1<EDIT_LONG||!ta!==!tb)return null;
+      const key=(r,v)=>(r[2*v]+16777216)*67108864+(r[2*v+1]+16777216),at=new Map();
+      for(let v=n0-1;v>=0;v--)at.set(key(a,v),v);
+      const same=(u,v)=>a[2*u]===b[2*v]&&a[2*u+1]===b[2*v+1];
+      const edge=(u,v)=>!ta||ta[u]===tb[v];
+      let best=null;
+      for(const probe of [0,n1>>2,n1>>1,(3*n1)>>2]){
+        const j=at.get(key(b,probe));if(j===undefined)continue;
+        let f=1;while(f<n1&&f<n0&&same((j+f)%n0,(probe+f)%n1)&&edge((j+f-1)%n0,(probe+f-1)%n1))f++;
+        let g=0;while(g+f<n1&&g+f<n0&&same((j-g-1+n0)%n0,(probe-g-1+n1)%n1)&&edge((j-g-1+n0)%n0,(probe-g-1+n1)%n1))g++;
+        const L=f+g;
+        if(!best||L>best.L)best={L,s0:(j-g+n0)%n0,s1:(probe-g+n1)%n1};
+        if(2*L>=n1)break;
+      }
+      if(!best||2*best.L<Math.min(n0,n1)||best.L>=Math.min(n0,n1))return null;
+      const {L,s0,s1}=best;
+      // (the run's edges are s..s+L-2; where one passes vertex 0, the other must at the same place)
+      const w0=s0+L-2>=n0?n0-s0:-1,w1=s1+L-2>=n1?n1-s1:-1;
+      if(w0!==w1)return null;
+      // The changed edges: from the run's last vertex round to its first, in each ring.
+      const box=[Infinity,Infinity,-Infinity,-Infinity];
+      const grow=(r,s,n)=>{for(let k=L-1;k<=n;k++){const v=(s+k)%n,x=r[2*v],y=r[2*v+1];if(x<box[0])box[0]=x;if(y<box[1])box[1]=y;if(x>box[2])box[2]=x;if(y>box[3])box[3]=y;}};
+      grow(a,s0,n0);grow(b,s1,n1);
+      return box;
+    }
+    // A long member of a window solve whose reach box is B, as its edges near the window: each run of
+    // consecutive edges of `list` (word offsets of edge starts, increasing; those meeting B) closed to
+    // the next by a detour outside B: out to a frame F around B, along F, and in to the next run, going
+    // round B as the ring's own path between the runs does (angles about B's centre: the two paths
+    // differ by whole turns). Inside B every point keeps the ring's winding and every edge there is one
+    // of the ring's (window rows are matched to input edges by place, winEdges), so the window's rows
+    // are those of the whole ring. null: use the whole ring.
+    function clipMember(shape,list,B){
+      const ring=shape.ring,tags=shape.tags,N=ring.length,m=list.length;
+      if(!m||4*m>N)return null;
+      const F=[B[0]-CLIP_FRAME,B[1]-CLIP_FRAME,B[2]+CLIP_FRAME,B[3]+CLIP_FRAME],cx=(B[0]+B[2])/2,cy=(B[1]+B[3])/2;
+      const ang=(x1,y1,x2,y2)=>{const ax=x1-cx,ay=y1-cy,bx=x2-cx,by=y2-cy;return Math.atan2(ax*by-ay*bx,ax*bx+ay*by);};
+      // Runs of consecutive edges: [first edge start, last edge end] as word offsets.
+      const runs=[];
+      for(let q=0;q<m;q++){const e=list[q];if(runs.length&&runs[runs.length-1][1]===e)runs[runs.length-1][1]=e+2===N?0:e+2;else runs.push([e,e+2===N?0:e+2]);}
+      if(runs.length>1&&runs[runs.length-1][1]===runs[0][0]){runs[0][0]=runs[runs.length-1][0];runs.pop();}
+      // A point outside B moved to F without entering B: its nearest point of F, or (between B and F)
+      // straight out from the side of B it is beyond.
+      const out=(x,y)=>{
+        if(x<F[0]||x>F[2]||y<F[1]||y>F[3])return [Math.min(F[2],Math.max(F[0],x)),Math.min(F[3],Math.max(F[1],y))];
+        if(x<B[0])return [F[0],y];if(x>B[2])return [F[2],y];if(y<B[1])return [x,F[1]];if(y>B[3])return [x,F[3]];
+        return null;
+      };
+      // F's boundary counterclockwise from its lower left corner: a point's distance along it.
+      const W=F[2]-F[0],H=F[3]-F[1],per=2*(W+H),corners=[[F[0],F[1]],[F[2],F[1]],[F[2],F[3]],[F[0],F[3]]],cornerAt=[0,W,W+H,2*W+H];
+      const along=(x,y)=>y===F[1]?x-F[0]:x===F[2]?W+y-F[1]:y===F[3]?W+H+F[2]-x:2*W+2*H-(y-F[1]);
+      const P=[],T=tags?[]:null;
+      const put=(x,y,t)=>{const k=P.length;if(k&&P[k-2]===x&&P[k-1]===y){if(T)T[T.length-1]=t;return;}P.push(x,y);if(T)T.push(t);};
+      for(let r=0;r<runs.length;r++){
+        const [s,e]=runs[r],[s2]=runs[(r+1)%runs.length];
+        // The run's edges, each vertex with the tag of the edge after it (the last one's edge is the detour).
+        for(let v=s;v!==e;v=v+2===N?0:v+2)put(ring[v],ring[v+1],tags?tags[v>>1]:0);
+        const ex=ring[e],ey=ring[e+1],sx=ring[s2],sy=ring[s2+1];
+        put(ex,ey,-1);
+        // The ring's own path from the run's end to the next run's start, as an angle.
+        let want=0;for(let v=e;v!==s2;){const w=v+2===N?0:v+2;want+=ang(ring[v],ring[v+1],ring[w],ring[w+1]);v=w;}
+        const p=out(ex,ey),q=out(sx,sy);if(!p||!q)return null;
+        // Out to F, counterclockwise along F to q, then whole turns to match the angle, and in.
+        const path=[p];
+        const a0=along(p[0],p[1]),a1=along(q[0],q[1]);
+        for(let c=0;c<4;c++){const d=(cornerAt[c]-a0+per)%per,dq=(a1-a0+per)%per;if(d>0&&d<dq)path.push(corners[c]);}
+        path.sort((u,w)=>((along(u[0],u[1])-a0+per)%per)-((along(w[0],w[1])-a0+per)%per));
+        path.push(q);
+        let got=ang(ex,ey,p[0],p[1]);for(let k=1;k<path.length;k++)got+=ang(path[k-1][0],path[k-1][1],path[k][0],path[k][1]);got+=ang(q[0],q[1],sx,sy);
+        const turns=Math.round((want-got)/TAU);
+        if(Math.abs(want-got-turns*TAU)>1e-6)return null;
+        for(const [x,y] of path.slice(0,-1))put(x,y,-1);
+        // Whole turns at q: counterclockwise round F's corners from q (or clockwise), back to q.
+        if(turns){
+          const order=[0,1,2,3].sort((u,w)=>((cornerAt[u]-a1+per)%per||per)-((cornerAt[w]-a1+per)%per||per));
+          const seq=turns>0?order:order.slice().reverse();
+          for(let t=0;t<Math.abs(turns);t++){put(q[0],q[1],-1);for(const c of seq)put(corners[c][0],corners[c][1],-1);}
+        }
+        put(q[0],q[1],-1);
+      }
+      // (the last detour ends at the first run's start, where the ring began)
+      if(P.length>=4&&P[0]===P[P.length-2]&&P[1]===P[P.length-1]){P.length-=2;if(T)T.length-=1;}
+      if(P.length<6)return null;
+      return {cls:shape.cls,sign:shape.sign,ring:Int32Array.from(P),tags:T?Int32Array.from(T):null};
+    }
     // Why the last windowPatch declined, for the caller's counts.
     let windowWhy=null;
     // donor.witnesses (findWitnesses): with `proof`, null unless one stands clear of every window.
     function windowPatch(donor,shapes,keys,boxes,exterior,K,hasBoard,proof=false,inside=0){
       const decline=why=>{windowWhy=why;return null;};
-      const R=donor.snapped.edges,nOld=donor.keys.length>>1,nNew=shapes.length,rows=R.length/6;
+      const R=rowsOf(donor.snapped),nOld=donor.keys.length>>1,nNew=shapes.length,rows=R.length/6;
       // 1. The shapes both have, in order.
       const where=new Map();
       for(let o=0;o<nOld;o++){const k=donor.keys[2*o],l=where.get(k);if(l===undefined)where.set(k,o);else if(typeof l==="number")where.set(k,[l,o]);else l.push(o);}
@@ -1586,7 +1690,21 @@ globalThis.WafflePolygonPour=(()=>{
         if(o<last)return decline("order");
         last=o;toOld[i]=o;toNew[o]=i;
       }
-      let windows=[];
+      // 1b. A long ring changed in one stretch continues the old one (ringEdit, donor.long: the group's
+      // long rings as they were): it is matched, and only the box of its changed edges is a window.
+      const edits=[];
+      if(donor.long&&changedCount){
+        for(let i=0;i<nNew;i++){
+          const s=shapes[i];if(toOld[i]>=0||s.ring.length<2*EDIT_LONG)continue;
+          for(const [o,old] of donor.long){
+            if(toNew[o]>=0||old.cls!==s.cls||old.sign!==s.sign)continue;
+            const box=ringEdit(old.ring,old.tags,s.ring,s.tags);
+            if(box){toOld[i]=o;toNew[o]=i;edits.push(box);break;}
+          }
+        }
+        if(edits.length){let at=-1;for(let i=0;i<nNew;i++){const o=toOld[i];if(o<0)continue;if(o<at)return decline("order");at=o;}}
+      }
+      let windows=edits.map(b=>winGrow(b,WIN_CORE+WIN_GUARD));
       for(let o=0;o<nOld;o++)if(toNew[o]<0){changedCount++;windows.push(winGrow([donor.boxes[4*o],donor.boxes[4*o+1],donor.boxes[4*o+2],donor.boxes[4*o+3]],WIN_CORE+WIN_GUARD));}
       if(changedCount>WIN_CHANGED)return decline("many changes");
       for(let i=0;i<nNew;i++)if(toOld[i]<0)windows.push(winGrow([boxes[4*i],boxes[4*i+1],boxes[4*i+2],boxes[4*i+3]],WIN_CORE+WIN_GUARD));
@@ -1617,22 +1735,26 @@ globalThis.WafflePolygonPour=(()=>{
       // A changed shape's row outside the windows cannot be: its box is inside one.
       for(let p=0;p<rows;p++)if(hit[p]<0&&toNew[R[6*p]]<0)return decline("row outside");
       // 3. Each window's shapes, solved with the winding of the others at the window.
-      const fresh=new Map(),pair=new Int32Array(2);let included=0,weight=0,total=0; // fresh: new shape -> rows [x1,y1,x2,y2,tag,edge,t] flat
+      const fresh=new Map(),pair=new Int32Array(2);let included=0,weight=0,total=0,clipped=0; // fresh: new shape -> rows [x1,y1,x2,y2,tag,edge,t] flat
       for(let i=0;i<nNew;i++)total+=shapes[i].ring.length;
       const push=(i,x1,y1,x2,y2,tag,e,t)=>{let l=fresh.get(i);if(!l)fresh.set(i,l=[]);l.push(x1,y1,x2,y2,tag,e,t);};
       for(let k=0;k<windows.length;k++){
-        const W=windows[k],reach=winGrow(W,WIN_REACH),members=[],lists=[],ext=Int32Array.from(exterior),memberOf=new Map();
+        const W=windows[k],reach=winGrow(W,WIN_REACH),members=[],lists=[],subs=[],ext=Int32Array.from(exterior),memberOf=new Map();
         for(let i=0;i<nNew;i++){
           if(boxes[4*i]>reach[2]||boxes[4*i+2]<reach[0]||boxes[4*i+1]>reach[3]||boxes[4*i+3]<reach[1])continue;
           const s=shapes[i],r=s.ring,list=[];
           for(let a=0;a<r.length;a+=2){const b=a+2===r.length?0:a+2;if(winSegment(r[a],r[a+1],r[b],r[b+1],reach))list.push(a);}
-          if(list.length){memberOf.set(i,members.length);members.push(i);lists.push(list);weight+=r.length;}
+          if(list.length){
+            // (a long ring enters as its edges near the window, clipMember)
+            const c=r.length>=2*EDIT_LONG?clipMember(s,list,reach):null;if(c)clipped++;
+            memberOf.set(i,members.length);members.push(i);lists.push(list);subs.push(c||s);weight+=(c||s).ring.length;
+          }
           else if(winHolds(W[0],W[1],[boxes[4*i],boxes[4*i+1],boxes[4*i+2],boxes[4*i+3]]))ext[s.cls]+=winWinding(r,W[0],W[1])*s.sign;
         }
         if(weight>total*WIN_SHARE)return decline("wide");
         included+=members.length;
         if(!members.length)continue;
-        const sub=globalThis.WaffleEngine?.pourSolve({K,hasBoard,inside,minArea:0,minSize:0,shapes:members.map(i=>shapes[i]),anchors:[]},2,ext);
+        const sub=globalThis.WaffleEngine?.pourSolve({K,hasBoard,inside,minArea:0,minSize:0,shapes:subs,anchors:[]},2,ext);
         if(!sub||sub.metrics[0]!==13)return decline(sub?"second round":"window solve");
         // The old rows that leave this window, by new shape and input edge.
         const crossing=new Map(),used=new Set();
@@ -1711,8 +1833,67 @@ globalThis.WafflePolygonPour=(()=>{
         }
         for(;next<kept.length;next++){const p=kept[next];out[at]=i;for(let c=1;c<6;c++)out[at+c]=R[6*p+c];at+=6;}
       }
-      return {edges:out,metrics:donor.snapped.metrics,witnesses:Int32Array.from(standing),window:{shapes:included,windows:windows.length}};
+      return {edges:out,metrics:donor.snapped.metrics,witnesses:Int32Array.from(standing),window:{shapes:included,windows:windows.length,edits:edits.length,clipped}};
     }
+    // ---- Kept component records, packed (keptRows). A cache entry holds its group's records from
+    // one solve to the next, and most of a pour's are of small groups that only ever go back out
+    // whole. Records run along their input edges, so a record mostly starts where the one before it
+    // ended (or ends where it started) and keeps its tag. Each record [shape, x1, y1, x2, y2, tag]
+    // is a head word, (shape - the last record's shape) << 4 | free end short 8 | same tag 4 | how
+    // it starts (0 at the last end, 1 ending at the last start, 2 a short step from the last end,
+    // 3 at a point in two words), then the start's words, the other end (one word, a step of two
+    // 16-bit halves from the known end, or two), and the tag unless it is the same. A result whose
+    // shapes do not rise, or that packs to little, stays as it came.
+    let packScratch=new Int32Array(0);
+    const short16=(dx,dy)=>dx>=-32768&&dx<32768&&dy>=-32768&&dy<32768;
+    function keptRows(r){
+      const E=r.edges,n=E.length;
+      if(n<60)return r;
+      if(packScratch.length<n)packScratch=new Int32Array(n);
+      const P=packScratch;
+      let w=0,ps=0,px1=0,py1=0,px2=0,py2=0,pt=0;
+      for(let q=0;q<n;q+=6){
+        const s=E[q],x1=E[q+1],y1=E[q+2],x2=E[q+3],y2=E[q+4],t=E[q+5],ds=s-ps;
+        if(ds<0||ds>=1<<27)return r;
+        const h=w++;let mode,bx,by,fx,fy;
+        if(x1===px2&&y1===py2){mode=0;bx=x1;by=y1;fx=x2;fy=y2;}
+        else if(x2===px1&&y2===py1){mode=1;bx=x2;by=y2;fx=x1;fy=y1;}
+        else{
+          bx=x1;by=y1;fx=x2;fy=y2;
+          const dx=x1-px2,dy=y1-py2;
+          if(short16(dx,dy)){mode=2;P[w++]=dx&0xffff|dy<<16;}else{mode=3;P[w++]=x1;P[w++]=y1;}
+        }
+        const ex=fx-bx,ey=fy-by,sh=short16(ex,ey);
+        if(sh)P[w++]=ex&0xffff|ey<<16;else{P[w++]=fx;P[w++]=fy;}
+        if(t!==pt)P[w++]=t;
+        P[h]=ds<<4|(sh?8:0)|(t===pt?4:0)|mode;
+        ps=s;px1=x1;py1=y1;px2=x2;py2=y2;pt=t;
+      }
+      if(w>.8*n)return r;
+      return {packed:P.slice(0,w),words:n,metrics:r.metrics};
+    }
+    // The records of a kept result into out from `at` (each shape through `indices` when given);
+    // returns the end.
+    function unpackRows(packed,out,at,indices){
+      const m=packed.length;let w=0,ps=0,px1=0,py1=0,px2=0,py2=0,pt=0;
+      while(w<m){
+        const h=packed[w++],mode=h&3;let x1,y1,x2,y2;
+        const s=ps+(h>>>4);
+        if(mode===0){x1=px2;y1=py2;}
+        else if(mode===1){x2=px1;y2=py1;}
+        else if(mode===2){const d=packed[w++];x1=px2+(d<<16>>16);y1=py2+(d>>16);}
+        else{x1=packed[w++];y1=packed[w++];}
+        const bx=mode===1?x2:x1,by=mode===1?y2:y1;let fx,fy;
+        if(h&8){const d=packed[w++];fx=bx+(d<<16>>16);fy=by+(d>>16);}else{fx=packed[w++];fy=packed[w++];}
+        if(mode===1){x1=fx;y1=fy;}else{x2=fx;y2=fy;}
+        const t=h&4?pt:packed[w++];
+        out[at]=indices?indices[s]:s;out[at+1]=x1;out[at+2]=y1;out[at+3]=x2;out[at+4]=y2;out[at+5]=t;at+=6;
+        ps=s;px1=x1;py1=y1;px2=x2;py2=y2;pt=t;
+      }
+      return at;
+    }
+    const keptWords=r=>r.edges?r.edges.length:r.words;
+    const rowsOf=r=>r.edges||(()=>{const out=new Int32Array(r.words);unpackRows(r.packed,out,0,null);return out;})();
     // A batch first tests the ordinary split. Once any group witnesses a
     // crossing, all groups must use the same snap round, including earlier ones.
     function componentBatch(task,cache){
@@ -1774,11 +1955,11 @@ globalThis.WafflePolygonPour=(()=>{
           if(donor&&(snap||donor.witnesses?.length))try{patched=windowPatch(donor,shapes,digests[i],entry.boxes,exterior,K,hasBoard,!snap,inside);}catch{patched=null;}
           if(donor&&cache.stats){const k=patched?"windowed":snap||donor.witnesses?.length?"declined: "+(windowWhy||"error"):"windowUnproven";cache.stats[k]=(cache.stats[k]||0)+1;}
           if(patched){
-            entry.snapped=patched;entry.witnesses=patched.witnesses;
+            result=entry.snapped=keptRows(patched);entry.witnesses=patched.witnesses;
             if(!snap)entry.natural=true;
-            result=patched;
           }else{
             result=solve();if(!result)return null;
+            result=keptRows(result);
             // A forced snap cannot establish whether the ordinary split worked.
             if(!snap){
               entry.ordinary=result;
@@ -1792,13 +1973,16 @@ globalThis.WafflePolygonPour=(()=>{
               }
             }
             if(snap||result.metrics[0]===13)entry.snapped=result;
+            // An ordinary result the snap round replaced waits only for that round to end: solved again then.
+            if(snap&&entry.ordinary&&entry.ordinary!==result)entry.ordinary=null;
           }
         }
+        if(content&&shapes&&shapes.length>=WIN_MIN&&entry.long===undefined)entry.long=longRings(shapes);
         cache.next.set(key,entry);
         return result;
       };
       for(let i=0;i<groups.length;i++){
-        const result=run(i,snap);if(!result||(words+=result.edges.length)>cap)return null;
+        const result=run(i,snap);if(!result||(words+=keptWords(result))>cap)return null;
         snap ||= result.metrics[0]===13;results.push(result);
       }
       const metrics=new Uint32Array(5);
@@ -1807,7 +1991,7 @@ globalThis.WafflePolygonPour=(()=>{
         let r=results[i];
         if(snap&&r.metrics[0]<13){r=run(i,true);if(!r)return null;}
         metrics[0]=Math.max(metrics[0],r.metrics[0]);for(let k=1;k<5;k++)metrics[k]+=r.metrics[k];
-        results[i]=r;length+=r.edges.length;
+        results[i]=r;length+=keptWords(r);
       }
       // Keep a few small groups known to need the snap round: when the one that showed it changes,
       // the next solve still starts in that round (their ordinary solves are cheap).
@@ -1821,12 +2005,15 @@ globalThis.WafflePolygonPour=(()=>{
         for(let q=0;q<small.length&&q<WIN_TRIES&&known<WIN_KNOWN;q++){
           const i=small[q],e=cache.next.get(keys[i]),r=globalThis.WaffleEngine?.pourSolve(parts[i],1,groups[i].base);
           if(!r)continue;
-          e.ordinary=r;e.natural=r.metrics[0]===13;if(e.natural)known++;
+          // (only whether it needs the round: the round is on, so its snapped result serves)
+          e.natural=r.metrics[0]===13;if(e.natural)known++;
         }
       }
       const out=new Int32Array(length);let at=0;
       for(let i=0;i<results.length;i++){
-        const {edges}=results[i],{indices}=groups[i];out.set(edges,at);
+        const {edges,packed}=results[i],{indices}=groups[i];
+        if(packed){at=unpackRows(packed,out,at,indices);continue;}
+        out.set(edges,at);
         for(let j=0;j<edges.length;j+=6)out[at+j]=indices[edges[j]];
         at+=edges.length;
       }
@@ -2284,7 +2471,7 @@ globalThis.WafflePolygonPour=(()=>{
       const join=(a,b)=>{a=find(a);b=find(b);if(a!==b)parent[a<b?b:a]=a<b?a:b;};
       return {find,join};
     }
-    return {islandTest,pointIn,exteriorAt,unionFind,partitionSteps,solvePiece,componentSteps,windowPatch,shapeDigests,findWitnesses,ordinaryWitness,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,spans,convolution,boxSlit,shapeIslands};
+    return {islandTest,pointIn,exteriorAt,ringEdit,clipMember,keptRows,unpackRows,unionFind,partitionSteps,solvePiece,componentSteps,windowPatch,shapeDigests,findWitnesses,ordinaryWitness,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,spans,convolution,boxSlit,shapeIslands};
   }
   // ------------------------------------------------------- tiled repour
   // PourTiles keeps each pour as a grid of square tiles in the pour's integer
