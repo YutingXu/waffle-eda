@@ -1198,21 +1198,21 @@ globalThis.WafflePolygonPour=(()=>{
     // task is but for them; every other shape is the one the plan has in its place.
     // loose: groups may be kept loose (planLoose), where a changed group is solved in windows (a cache
     // with witnesses: stage 1); elsewhere it is solved whole, and a group that only grows costs more.
-    function planAgain(task,old,digests,changed=null,loose=false){
+    function planAgain(task,old,digests,changed=null,loose=false,longOf=null){
       const shapes=task.shapes,N=shapes.length,M=old.N,od=old.digests,K=task.K;
       if(old.K!==K||old.hasBoard!==task.hasBoard||N<2)return null;
       const eq=(j,i)=>digests[2*j]===od[2*i]&&digests[2*j+1]===od[2*i+1];
-      if(changed&&N===M)return planFollowing(task,old,digests,changed,eq,loose);
-      return planMatched(task,old,digests,eq,loose);
+      if(changed&&N===M)return planFollowing(task,old,digests,changed,eq,loose,longOf);
+      return planMatched(task,old,digests,eq,loose,longOf);
     }
-    function planFollowing(task,old,digests,changed,eq,loose){
+    function planFollowing(task,old,digests,changed,eq,loose,longOf){
       const N=task.shapes.length,from=new Int32Array(N),to=new Int32Array(N);
       for(let j=0;j<N;j++){from[j]=j;to[j]=j;}
       let unmatched=0;
       for(let q=0;q<changed.length;q++){const j=changed[q];if(from[j]>=0&&!eq(j,j)){from[j]=-1;to[j]=-1;unmatched++;}}
-      return planFrom(task,old,digests,from,to,unmatched,0,0,loose);
+      return planFrom(task,old,digests,from,to,unmatched,0,0,loose,longOf);
     }
-    function planMatched(task,old,digests,eq,loose){
+    function planMatched(task,old,digests,eq,loose,longOf){
       const shapes=task.shapes,N=shapes.length,M=old.N,od=old.digests;
       let a=0;while(a<N&&a<M&&eq(a,a))a++;
       let b=0;while(b<N-a&&b<M-a&&eq(N-1-b,M-1-b))b++;
@@ -1238,12 +1238,16 @@ globalThis.WafflePolygonPour=(()=>{
         }
         unmatched-=got;
       }
-      return planFrom(task,old,digests,from,to,unmatched,a,b,loose);
+      return planFrom(task,old,digests,from,to,unmatched,a,b,loose,longOf);
     }
     // The groups from the shapes matched to the plan's (from, to: -1 for a shape that came or went).
-    function planFrom(task,old,digests,from,to,unmatched,a,b,loose=false){
+    function planFrom(task,old,digests,from,to,unmatched,a,b,loose=false,longOf=null){
       const shapes=task.shapes,N=shapes.length,M=old.N,K=task.K;
+      // A long ring changed in one stretch is the ring it was (planEdited).
+      const edits=longOf&&!loose?ringEdits(shapes,old,from,to,a,b,longOf):null;
+      if(edits)unmatched-=edits.length;
       if(unmatched>Math.max(64,N>>3))return null;
+      if(edits)return planEdited(task,old,digests,from,to,a,b,edits);
       if(loose){const g=planLoose(task,old,digests,from,to,unmatched);if(g)return g;}
       const G=old.groups.length,apart=new Uint8Array(G),ob=old.boxes,boxes=new Int32Array(4*N),came=[],moved=[];
       for(let i=a;i<M-b;i++)if(to[i]<0){apart[old.groupOf[i]]=1;moved.push(ob[4*i],ob[4*i+1],ob[4*i+2],ob[4*i+3]);}
@@ -1316,6 +1320,143 @@ globalThis.WafflePolygonPour=(()=>{
       // batchesOf takes the heaviest first; the plan keeps this order, with each shape's group.
       const state=planOf(task,digests,boxes,ordered,groupOf);
       return {n,boxes,ordered:ordered.slice().sort((p,q)=>q.weight-p.weight),state,apart:apartKeys};
+    }
+    // ---- Long rings an edit changed in one stretch (stage 2's copper: an island's ring changes only
+    // near the edit). A long ring that came is paired with one that went whose copy the plan's group
+    // kept (longOf: its cache entry's long rings) when ringEdit finds them the same but for a stretch;
+    // the pair is then matched (from, to). Returns [{j, i, box (the stretch's, in both rings)}] or null.
+    function ringEdits(shapes,old,from,to,a,b,longOf){
+      const went=[];let out=null;
+      for(let i=a;i<old.N-b;i++)if(to[i]<0)went.push(i);
+      if(!went.length)return null;
+      for(let j=a;j<shapes.length-b;j++){
+        const s=shapes[j];if(from[j]>=0||s.ring.length<2*EDIT_LONG)continue;
+        for(let q=0;q<went.length;q++){
+          const i=went[q];if(i<0)continue;
+          const o=longOf(i);if(!o||o.cls!==s.cls||o.sign!==s.sign)continue;
+          const box=ringEdit(o.ring,o.tags,s.ring,s.tags);if(!box)continue;
+          from[j]=i;to[i]=j;went[q]=-1;(out||=[]).push({j,i,box});break;
+        }
+      }
+      return out;
+    }
+    // The groups when long rings changed in a stretch each (ringEdits). planFrom would take apart every
+    // group within REACH of such a ring's box, which is most of the pour; here the ring's group is kept
+    // (with the ring as it is now, less any shape that went) and only the change is joined again:
+    //  - a group with a ring within REACH of a stretch, or of a shape that came, is taken apart (unless
+    //    kept); its shapes and those that came are joined among themselves (joinCells);
+    //  - a set of them with a shape within REACH of a stretch, or a shape that came within REACH of a
+    //    kept group's ring, joins that kept group; the others are groups of their own;
+    //  - every other group stands, as in planFrom.
+    // A stretch winds only inside its box, and nothing that stands comes within REACH of one, so the
+    // winding of the others is constant over a standing group as before, and over a kept group (its
+    // rings are those it had, which no change came near, and the sets that joined it). The exterior
+    // winding is cast again for a kept group and a new one, and each shape of a set is checked ring by
+    // ring against its group's first (windsAlike: a set may be joined over a wide cell): any ring that
+    // winds otherwise sends the plan to be joined afresh, as do two kept groups the change brings
+    // together. null: join afresh.
+    function planEdited(task,old,digests,from,to,a,b,edits){
+      const shapes=task.shapes,N=shapes.length,M=old.N,K=task.K,G=old.groups.length,ob=old.boxes;
+      // kept[g]: the number of an old group with an edited ring (-1: none); stretches[k]: its boxes.
+      const kept=new Int32Array(G).fill(-1),keptGroups=[],stretches=[];
+      for(const e of edits){const g=old.groupOf[e.i];if(kept[g]<0){kept[g]=keptGroups.length;keptGroups.push(g);stretches.push([]);}stretches[kept[g]].push(e.box);}
+      const edited=new Uint8Array(N);for(const e of edits)edited[e.j]=1;
+      const apart=new Uint8Array(G),boxes=new Int32Array(4*N),came=[],moved=[];
+      for(let i=a;i<M-b;i++)if(to[i]<0){const g=old.groupOf[i];if(kept[g]<0)apart[g]=1;moved.push(ob[4*i],ob[4*i+1],ob[4*i+2],ob[4*i+3]);}
+      for(let j=0;j<N;j++){
+        const i=from[j];
+        if(i>=0&&!edited[j]){boxes[4*j]=ob[4*i];boxes[4*j+1]=ob[4*i+1];boxes[4*j+2]=ob[4*i+2];boxes[4*j+3]=ob[4*i+3];continue;}
+        const {ring,cls,sign,tags}=shapes[j];
+        if(!(ring instanceof Int32Array)||ring.length<6||ring.length%2||!Number.isInteger(cls)||cls<0||cls>=K||
+          (sign!==1&&sign!==-1)||(tags!=null&&(!(tags instanceof Int32Array)||tags.length!==ring.length/2)))return null;
+        const q=boxOf(ring);
+        if(Math.max(-q[0],-q[1],q[2],q[3])>2**24)return null;
+        boxes[4*j]=q[0];boxes[4*j+1]=q[1];boxes[4*j+2]=q[2];boxes[4*j+3]=q[3];
+        if(i<0){came.push(j);moved.push(q[0],q[1],q[2],q[3]);}
+      }
+      for(const e of edits)moved.push(e.box[0],e.box[1],e.box[2],e.box[3]);
+      if((came.length+edits.length)*M>2e7)return null;
+      // into[j]: the kept group a shape joins (-1: none).
+      const into=new Int32Array(N).fill(-1);
+      const reachFrom=(x0,y0,x1,y1,k,j)=>{
+        for(let i=0;i<M;i++){
+          const t=to[i];if(t<0||boxes[4*t]>x1||boxes[4*t+2]<x0||boxes[4*t+1]>y1||boxes[4*t+3]<y0)continue;
+          const g=old.groupOf[i],h=kept[g];
+          if(h>=0){
+            // a shape that came within REACH of a kept group's ring joins it (a stretch: its own group)
+            if(h===k||(k<0&&into[j]===h)||!ringMeetsBox(shapes[t].ring,x0,y0,x1,y1))continue;
+            if(k>=0||into[j]>=0)return false;
+            into[j]=h;continue;
+          }
+          if((apart[g]&&k<0)||!ringMeetsBox(shapes[t].ring,x0,y0,x1,y1))continue;
+          apart[g]=1;
+          if(k>=0){if(into[t]>=0&&into[t]!==k)return false;into[t]=k;}
+        }
+        return true;
+      };
+      for(const j of came)if(!reachFrom(boxes[4*j]-REACH,boxes[4*j+1]-REACH,boxes[4*j+2]+REACH,boxes[4*j+3]+REACH,-1,j))return null;
+      for(let k=0;k<keptGroups.length;k++)for(const B of stretches[k])if(!reachFrom(B[0]-REACH,B[1]-REACH,B[2]+REACH,B[3]+REACH,k,-1))return null;
+      const again=[];let n=0,edges=0;
+      for(let j=0;j<N;j++){
+        const i=from[j],w=ringWords(shapes[j])/2;n+=w;
+        if(i<0||(kept[old.groupOf[i]]<0&&apart[old.groupOf[i]])){again.push(j);edges+=w;}
+      }
+      if(again.length>N>>1)return null;
+      const groupOf=new Int32Array(N).fill(-1),ordered=[];
+      for(let g=0;g<G;g++){
+        if(apart[g]||kept[g]>=0)continue;
+        const o=old.groups[g],indices=new Uint32Array(o.indices.length);
+        let rising=true;
+        for(let k=0;k<indices.length;k++){indices[k]=to[o.indices[k]];if(k&&indices[k]<indices[k-1])rising=false;}
+        if(!rising)indices.sort();
+        for(let k=0;k<indices.length;k++)groupOf[indices[k]]=ordered.length;
+        ordered.push({indices,weight:o.weight,base:o.base,stood:true,key:rising?o.key:undefined});
+      }
+      // Kept groups, then the sets of the shapes joined again; joined: the shapes whose winding is read.
+      const lists=[],joined=[];
+      for(const g of keptGroups){const list=[];for(const i of old.groups[g].indices)if(to[i]>=0)list.push(to[i]);lists.push(list);joined.push([]);}
+      if(again.length){
+        const steps=joinCells(shapes,again,boxes,edges);let r=steps.next();while(!r.done)r=steps.next();
+        if(!r.value)return null;
+        const sets=new Map(),owner=r.value.owner;
+        for(let q=0;q<again.length;q++){
+          const j=again[q];let s=sets.get(owner[q]);if(!s)sets.set(owner[q],s={list:[],to:-1});
+          s.list.push(j);
+          if(into[j]>=0){if(s.to>=0&&s.to!==into[j])return null;s.to=into[j];}
+        }
+        for(const s of sets.values()){
+          if(s.to>=0){for(const j of s.list){lists[s.to].push(j);joined[s.to].push(j);}}
+          else{lists.push(s.list);joined.push(s.list);}
+        }
+      }
+      const first=ordered.length;
+      for(let q=0;q<lists.length;q++){
+        const list=lists[q];if(!list.length)continue;
+        const indices=Uint32Array.from(list).sort();let weight=0;
+        for(let k=0;k<indices.length;k++){weight+=ringWords(shapes[indices[k]])/2;groupOf[indices[k]]=ordered.length;}
+        ordered.push({indices,weight,base:null,stood:false,key:undefined,read:joined[q]});
+      }
+      if(ordered.length<2)return null;
+      let left=Infinity,right=-Infinity;
+      for(let j=0;j<N;j++){if(boxes[4*j]<left)left=boxes[4*j];if(boxes[4*j+2]>right)right=boxes[4*j+2];}
+      const cast=columnBins(boxes,N,left,right-left+1);cast.memo=new Map();
+      const exterior=(number,j)=>{const r=shapes[j].ring,x=r[0],y=r[1];return exteriorAt(shapes,boxes,cast.bins[cast.col(x)],x,y,i=>groupOf[i]===number,new Int32Array(K),cast.memo);};
+      for(let g=0;g<ordered.length;g++){
+        const group=ordered[g],x=shapes[group.indices[0]].ring[0],y=shapes[group.indices[0]].ring[1];
+        if(g<first){
+          let read=false;
+          for(let q=0;!read&&q<moved.length;q+=4)read=moved[q]<=x&&moved[q+2]>=x&&moved[q+1]<=y&&moved[q+3]>=y;
+          if(read){group.base=exterior(g,group.indices[0]);group.key=undefined;}
+          continue;
+        }
+        group.base=exterior(g,group.indices[0]);
+        if(group.read.length&&!windsAlike(shapes,boxes,cast,groupOf,g,group.indices[0],group.read))return null;
+        delete group.read;
+      }
+      let apartKeys=[];
+      for(let g=0;g<G&&apartKeys;g++)if(apart[g]||kept[g]>=0){const k=old.groups[g].key;if(k===undefined)apartKeys=null;else apartKeys.push(k);}
+      const state=planOf(task,digests,boxes,ordered,groupOf);
+      return {n,boxes,ordered:ordered.slice().sort((p,q)=>q.weight-p.weight),state,apart:apartKeys,edited:edits.length};
     }
     // groupBoxes (planLoose): each group's box, four numbers a group in `ordered`'s order; without it
     // each is the box of the group's shapes.
@@ -1476,9 +1617,17 @@ globalThis.WafflePolygonPour=(()=>{
         if(cache.stats)cache.stats.planFollowed=(cache.stats.planFollowed||0)+1;
       }else digests=shapeDigests(task.shapes);
       let g=null;
-      if(old){try{g=planAgain(task,old,digests,changed,cache.witness!==false);}catch{g=null;}}
+      // A long ring of the last task, as its group's cache entry keeps it (longRings), or null.
+      const longOf=i=>{
+        const grp=old.groups[old.groupOf[i]],L=grp.key===undefined?null:cache.previous.get(grp.key)?.long;if(!L)return null;
+        const x=grp.indices;let lo=0,hi=x.length-1;
+        while(lo<=hi){const m=(lo+hi)>>1;if(x[m]<i)lo=m+1;else if(x[m]>i)hi=m-1;else return L.get(m)||null;}
+        return null;
+      };
+      if(old){try{g=planAgain(task,old,digests,changed,cache.witness!==false,longOf);}catch{g=null;}}
       if(cache.stats)cache.stats[g?"planKept":"planJoined"]=(cache.stats[g?"planKept":"planJoined"]||0)+1;
       if(g?.loose&&cache.stats)cache.stats.planLoose=(cache.stats.planLoose||0)+1;
+      if(g?.edited&&cache.stats)cache.stats.planEdited=(cache.stats.planEdited||0)+g.edited;
       if(!g){
         const steps=partitionGroups(task,true);let r=steps.next();while(!r.done)r=steps.next();
         g=r.value;if(!g)return null;
