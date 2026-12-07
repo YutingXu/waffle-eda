@@ -13,7 +13,7 @@ for (const f of ["model", "parts", "board-shape", "net-ties", "undo-store", "eng
 require("../pcb/dense-board.js");
 const A = Waffle, U = WaffleUndoStore, C = WaffleConnectivity, L = WaffleConnectivityLive, quick = process.argv.includes("--quick");
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const fields = r => [r.nets, r.airwires, r.shorts, r.excluded, r.unassigned, r.stats.objects, r.stats.features, r.sourceNotes];
+const fields = r => [r.nets, r.airwires, r.shorts, r.excluded, r.unassigned, r.stats.objects, r.stats.features, r.sourceNotes, r.ties ?? null];
 
 function run(size, steps, seed, label, ties = false) {
   const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
@@ -213,7 +213,70 @@ function compact() {
   U.reset();
   console.log("ok - compact kept board: " + result.stats.features + " features" + (gc ? ", " + Math.round(held / result.stats.features) + " bytes each" : ""));
 }
+// Net ties that join islands of one net (a tie whose two pads carry one net, each pad on its own
+// island of copper), ties of two nets, netless copper between ties and copper of other nets on a tie's
+// bridge, under seeded random edits through the journal (copper of the islands moved in and out of
+// touch, ties moved, re-netted, added and removed, undo and redo), on a row of a few ties and on one of
+// hundreds: every pass equals the full inspection, an edit of an island a tie reads is answered from
+// what was kept (one slice), and the ties' groups of islands (tops) are kept between edits.
+function tieGroups(cells, steps, seed, label) {
+  const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
+  const d = A.sheet("pcb", "Tie groups"), def = A.clone(WaffleNetTies.make({id: "tie", gap: .9})), library = [def], defs = new Map([[def.id, def]]), project = {documents: [d], library};
+  const NETS = ["A", "B", "C"];
+  let uid = 0;
+  const track = (net, x0, y, x1) => ({id: "t" + (++uid), kind: "track", layer: "Top", width: .2, net, points: [[x0, y], [x1, y]]});
+  for (let k = 0; k < cells; k++) {
+    const x = (k % 20) * 8, y = Math.floor(k / 20) * 4, net = NETS[k % 3], other = r() < .7 ? net : pick(NETS);
+    d.items.push({id: "tie" + k, kind: "part", def: "tie", ref: "NT" + k, x, y, angle: 0, pinNets: {"1": net, "2": other}});
+    d.items.push(track(net, x - 3, y, x - .75), track(other, x + .75, y, x + 3));
+    if (r() < .3) d.items.push(track("", x + 3, y, x + 5.25));
+  }
+  U.reset(); U.mark(project);
+  const history = [], future = [], cache = new WeakMap(), w = 20 * 8;
+  let passes = 0, kept = 0, withTops = 0, keptWithTops = 0;
+  const tops = () => { let n = 0; for (const N of cache.get(d)?.kept?.nets.values() || []) for (const key of N.groups.keys()) if (key.isl) n++; return n; };
+  const check = name => {
+    const work = L.stages(d, defs, U, cache); let s = work.next(), slices = 0;
+    while (!s.done) { slices++; s = work.next(); }
+    const copy = A.clone(d); copy.id += "-copy";
+    assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, new Map([[def.id, A.clone(def)]]))), label + ", " + name + ": the kept answer is the full inspection's");
+    passes++; if (slices === 1) kept++;
+    const t = tops(); if (t) { withTops++; if (slices === 1) keptWithTops++; }
+    // (and the board's objects in another order give the same answer)
+    if (passes % 10 === 0) {
+      const shuffled = A.clone(d); shuffled.id += "-shuffled";
+      for (let k = shuffled.items.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [shuffled.items[k], shuffled.items[j]] = [shuffled.items[j], shuffled.items[k]]; }
+      assert.deepEqual(fields(C.inspectFull(shuffled, new Map([[def.id, A.clone(def)]]))), fields(s.value), label + ", " + name + ": the answer of the board's objects in another order");
+    }
+  };
+  const parts = () => d.items.filter(i => i.kind === "part"), tracks = () => d.items.filter(i => i.kind === "track");
+  const ops = [
+    ["nudge a track", () => { const t = pick(tracks()); const dx = (r() - .5) * .3; t.points = t.points.map(p => [p[0] + dx, p[1]]); return [t]; }],
+    ["pull a track off its pad, or back", () => { const t = pick(tracks()); t.points = t.points.map(p => [p[0] + (r() < .5 ? -1 : 1) * .9, p[1]]); return [t]; }],
+    ["move a tie", () => { const t = pick(parts()); if (!t) return undefined; t.x += (r() - .5) * 1.2; return [t]; }],
+    ["re-net a tie's pad", () => { const t = pick(parts()); if (!t) return undefined; t.pinNets = {...t.pinNets, [pick(["1", "2"])]: pick([...NETS, ""])}; return [t]; }],
+    ["re-net a track", () => { const t = pick(tracks()); t.net = pick([...NETS, ""]); return [t]; }],
+    ["a via on a bridge", () => { const t = pick(parts()); if (!t) return undefined; const v = {id: "v" + (++uid), kind: "via", x: t.x + (r() - .5) * .4, y: t.y, net: pick([...NETS, ""]), diameter: .3, drill: .15, layer: "Multi"}; d.items.push(v); return [v]; }],
+    ["a tie comes", () => { const x = r() * w, y = Math.floor(r() * Math.ceil(cells / 20)) * 4, net = pick(NETS); const t = {id: "tie" + (++uid), kind: "part", def: "tie", ref: "NT" + uid, x, y, angle: 0, pinNets: {"1": net, "2": net}}; d.items.push(t); return [t]; }],
+    ["an object goes", () => { if (d.items.length < 4) return undefined; const i = pick(d.items); d.items.splice(d.items.indexOf(i), 1); return [i]; }],
+    ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
+    ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
+  check("first");
+  for (let n = 0; n < steps; n++) {
+    const [name, apply] = pick(ops), before = U.mark(project), told = apply();
+    if (told === undefined) continue;
+    if (told !== "jump") U.checkpoint(history, future, before, name);
+    if (Array.isArray(told) && r() < .7) U.record(project, {doc: d, items: told}); else U.record(project);
+    check(name + " (step " + n + ")");
+  }
+  U.reset();
+  console.log("ok - " + label + ": " + passes + " passes equal the full inspection, " + kept + " from what was kept; " + withTops + " with islands a tie joins, " + keptWithTops + " of them kept");
+  assert.ok(kept > passes * .7, label + ": most passes are answered from what was kept (" + kept + " of " + passes + ")");
+  assert.ok(withTops > passes * .5 && keptWithTops > withTops * .7, label + ": ties join islands, and those boards are kept (" + keptWithTops + " of " + withTops + ")");
+}
 compact();
+tieGroups(6, quick ? 200 : 600, 31, "a row of ties");
+tieGroups(300, quick ? 120 : 300, 32, "hundreds of ties");
 sameKeys();
 firstPass(64, 5);
 firstPass(120, 6);

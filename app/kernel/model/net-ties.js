@@ -132,195 +132,230 @@ globalThis.WaffleNetTies = (() => {
   }
 
   // ---------------------------------------------------------------- connectivity hook
-  // prepare(doc, defs, entities) -> null without net ties, else a helper:
-  //   skip(a, b)   true when the contact of entities a and b runs through a tie
-  //                (its bridge, or two of its pads); connectivity records it with
-  //                touch(a, b) instead of joining the nets.
+  // An entity of a tie part (connectivity.js builder: key [part id, slot]) carries its role in e.tie:
+  //   {tie: the part's id, ref: its designator, bridge: true for the tie's own copper shapes, group:
+  //   the index of the pad's group in netTieGroups for its pads}; pads in no group carry none.
+  // A contact runs through a tie (skips(a, b)) when an end is a tie's bridge or both ends are of one
+  // tie: connectivity records it (touch) instead of joining the two islands.
+  function tieOf(item, defs) {
+    if (!isTiePart(item, defs)) return null;
+    const def = defOf(defs, item);
+    return {item, def, groups: groups(def, "pcb")};
+  }
+  function roleOf(t, e) {
+    let slot = "";
+    try { slot = String(JSON.parse(e.key)[1] ?? ""); } catch { slot = ""; }
+    const m = /^(pad|shape)(\d+)$/.exec(slot);
+    if (!m) return null;
+    if (m[1] === "shape") return {tie: t.item.id, ref: t.item.ref || "", bridge: true, group: -1};
+    const pad = t.def.footprint.pads?.[Number(m[2])], num = pad ? String(pad.number) : "";
+    const group = t.groups.findIndex(list => list.includes(num));
+    return group >= 0 ? {tie: t.item.id, ref: t.item.ref || "", bridge: false, group} : null;
+  }
+  // The roles of the entities of one object (an incremental pass reads its objects one at a time):
+  // true when it is a tie part.
+  function assign(item, defs, entities) {
+    const t = tieOf(item, defs);
+    if (!t) return false;
+    for (const e of entities) { const r = e.id === item.id ? roleOf(t, e) : null; if (r) e.tie = r; }
+    return true;
+  }
+  const skips = (a, b) => !!(a.tie?.bridge || b.tie?.bridge || a.tie && b.tie && a.tie.tie === b.tie.tie);
+  // prepare(doc, defs, entities, order) -> null without net ties, else a helper:
+  //   skip(a, b)   true when the contact of entities a and b (indices) runs through a tie (its bridge,
+  //                or two of its pads); connectivity records it with touch(a, b) instead of joining
+  //                the nets.
   //   resolve(union) joins same-net copper across the bridge and returns
   //                {shorts, allowed}: unauthorized shorts through a tie and the
   //                allowed ties [{ref, id, nets}].
-  function prepare(doc, defs, entities) {
+  function prepare(doc, defs, entities, order) {
     const ties = new Map();
     for (const t of parts(doc, defs)) ties.set(t.item.id, t);
     if (!ties.size) return null;
-    const role = new Array(entities.length).fill(null);
-    entities.forEach((e, n) => {
-      const t = ties.get(e.id);
-      if (!t) return;
-      let slot = "";
-      try { slot = String(JSON.parse(e.key)[1] ?? ""); } catch { slot = ""; }
-      const m = /^(pad|shape)(\d+)$/.exec(slot);
-      if (!m) return;
-      if (m[1] === "shape") { role[n] = {tie: t.item.id, bridge: true}; return; }
-      const pad = t.def.footprint.pads?.[Number(m[2])], num = pad ? String(pad.number) : "";
-      const group = t.groups.findIndex(list => list.includes(num));
-      if (group >= 0) role[n] = {tie: t.item.id, bridge: false, group};
-    });
-    const contacts = [];
-    const skip = (a, b) => {
-      const ra = role[a], rb = role[b];
-      return !!(ra?.bridge || rb?.bridge || ra && rb && ra.tie === rb.tie);
-    };
-    const touch = (a, b) => { if (a !== b) contacts.push([a, b]); };
-    // Sparse disjoint sets for contacts, with path compression and union by size.
-    function islands() {
-      const parent = new Map(), size = new Map();
-      function root(n) {
-        let r = n;
-        while (parent.has(r)) r = parent.get(r);
-        while (n !== r) {
-          const next = parent.get(n);
-          parent.set(n, r);
-          n = next;
-        }
-        return r;
-      }
-      function join(a, b) {
-        a = root(a); b = root(b);
-        if (a === b) return false;
-        const sa = size.get(a) || 1, sb = size.get(b) || 1;
-        if (sa < sb) [a, b] = [b, a];
-        parent.set(b, a);
-        size.set(a, sa + sb);
-        size.delete(b);
-        return true;
-      }
-      return {root, join};
-    }
+    entities.forEach(e => { const t = ties.get(e.id), r = t && roleOf(t, e); if (r) e.tie = r; });
+    const contacts = [], at = new Map();
+    const skip = (a, b) => skips(entities[a], entities[b]);
+    const touch = (a, b) => { if (a === b) return; contacts.push([entities[a], entities[b]]); at.set(entities[a], a); at.set(entities[b], b); };
     function resolve(union) {
-      if (!contacts.length) return {shorts: [], allowed: []};
-      // The contacts in the order of their entities (by key, then by place in the board's list), the
-      // lesser of each pair first: the clusters, their witnesses and the shorts do not depend on the
-      // order the contacts were found in.
-      const before = (a, b) => entities[a].key < entities[b].key ? -1 : entities[a].key > entities[b].key ? 1 : a - b;
-      for (const pair of contacts) if (before(pair[0], pair[1]) > 0) pair.reverse();
-      contacts.sort((p, q) => before(p[0], q[0]) || before(p[1], q[1]));
       // Named nets of each ordinary copper root, before any tie-specific joins.
-      const netsOf = new Map();
-      entities.forEach((e, n) => {
-        if (!e.net) return;
-        const r = union.root(n);
-        if (!netsOf.has(r)) netsOf.set(r, new Set());
-        netsOf.get(r).add(e.net);
-      });
-      // Find each island formed by a single tie's copper before inspecting outside contacts.
-      const localLinks = islands(), clusters = new Map();
-      for (const [a, b] of contacts) {
-        if (role[a] && role[a].tie === role[b]?.tie) localLinks.join(a, b);
-      }
-      function cluster(n, witness) {
-        const id = localLinks.root(n);
-        if (!clusters.has(id)) clusters.set(id, {id, tie: role[n].tie, local: new Set(), external: new Map(), witness});
-        const island = clusters.get(id);
-        island.local.add(n);
-        return island;
-      }
-      const outsideLinks = islands(), unassigned = new Map(), connections = [];
-      function connect(a, b, witness) {
-        if (outsideLinks.join(a, b)) connections.push({a, b, witness});
-      }
-      function connectUnassigned(id, root, witness) {
-        if (!unassigned.has(root)) unassigned.set(root, id);
-        else connect(id, unassigned.get(root), witness);
-      }
-      for (const [a, b] of contacts) {
-        const ra = role[a], rb = role[b];
-        if (ra && ra.tie === rb?.tie) {
-          cluster(a, [a, b]).local.add(b);
-        } else if (ra?.bridge && rb?.bridge) {
-          const witness = [a, b];
-          connect(cluster(a, witness).id, cluster(b, witness).id, witness);
-        } else {
-          const [other, bridge] = ra?.bridge ? [b, a] : [a, b];
-          cluster(bridge, [other, bridge]).external.set(other, bridge);
+      let netsOf = null;
+      const named = root => {
+        if (!netsOf) {
+          netsOf = new Map();
+          entities.forEach((e, n) => {
+            if (!e.net) return;
+            const r = union.root(n);
+            if (!netsOf.has(r)) netsOf.set(r, new Set());
+            netsOf.get(r).add(e.net);
+          });
         }
-      }
-      const shorts = [], allowed = [], joins = [], classified = new Map();
-      function coveredBy(names, group) {
-        if (group.size < names.size) return false;
-        for (const net of names) if (!group.has(net)) return false;
-        return true;
-      }
-      function report(names, [a, b]) {
-        const e = entities[a], f = entities[b], t = ties.get(role[b].tie);
-        shorts.push({nets: [...names].sort(), direct: true,
-          from: e.anchors[0].at, to: f.anchors[0].at, fromId: e.id, toId: f.id, fromLabel: e.label,
-          toLabel: role[b].bridge ? (t.item.ref || "Net tie") + " net tie copper" : f.label, netTie: t.item.ref || t.item.id});
-      }
-      for (const {id, tie, local, external, witness} of clusters.values()) {
-        const t = ties.get(tie), groups = new Map(), padNets = new Set(), names = new Set(), byNet = new Map();
-        // Keep the ordinary copper roots intact while classifying every island.
-        function record(n, found) {
-          for (const net of found) names.add(net);
-          if (found.size !== 1) return;
-          const net = found.values().next().value;
-          if (byNet.has(net)) joins.push([byNet.get(net), n]);
-          else byNet.set(net, n);
-        }
-        for (const n of local) {
-          const net = entities[n].net, r = role[n], root = union.root(n), rootNets = netsOf.get(root);
-          if (net && !r.bridge) {
-            if (!groups.has(r.group)) groups.set(r.group, new Set());
-            groups.get(r.group).add(net);
-            padNets.add(net);
-          }
-          // A named pad represents its assignment; a nameless pad can still conduct
-          // from ordinary copper without authorizing that ordinary copper's net.
-          if (rootNets && (!net || rootNets.size === 1)) record(n, rootNets);
-          else if (net) names.add(net);
-          else if (!r.bridge) connectUnassigned(id, root, witness);
-        }
-        let unsupported = null;
-        const visited = new Set();
-        for (const [other, bridge] of external) {
-          const root = union.root(other);
-          if (visited.has(root)) continue;
-          visited.add(root);
-          const found = netsOf.get(root);
-          if (found) {
-            record(other, found);
-            if (!unsupported && !coveredBy(found, padNets)) unsupported = [other, bridge];
-          } else connectUnassigned(id, root, [other, bridge]);
-        }
-        for (const represented of groups.values()) {
-          if (represented.size >= 2) allowed.push({ref: t.item.ref || "", id: t.item.id, nets: [...represented].sort()});
-        }
-        const localShort = names.size >= 2 && ![...groups.values()].some(group => coveredBy(names, group));
-        classified.set(id, {names, groups, byNet, localShort});
-        if (localShort) report(names, unsupported || witness);
-      }
-      // Ordinary copper with no named nets can carry contact between local islands.
-      // Assigned ordinary roots stop these connections so a shared return does not
-      // merge the allowed groups of otherwise independent net ties.
-      const connected = new Map();
-      for (const {a, b, witness} of connections) {
-        const root = outsideLinks.root(a);
-        if (!connected.has(root)) connected.set(root, {ids: new Set(), witness});
-        const {ids} = connected.get(root);
-        ids.add(a); ids.add(b);
-      }
-      for (const {ids, witness} of connected.values()) {
-        const members = [...ids].map(id => classified.get(id)), names = new Set();
-        for (const member of members) for (const net of member.names) names.add(net);
-        if (names.size === 1) {
-          const net = names.values().next().value;
-          const nodes = members.map(m => m.byNet.get(net)).filter(n => n !== undefined);
-          for (let k = 1; k < nodes.length; k++) joins.push([nodes[0], nodes[k]]);
-        }
-        if (names.size < 2) continue;
-        // An authorization must be complete on one local island. Do not assemble
-        // a declared pad group out of pad contacts connected by outside copper.
-        if (members.some(m => [...m.groups.values()].some(group => coveredBy(names, group)))) continue;
-        if (members.some(m => m.localShort && coveredBy(names, m.names))) continue;
-        report(names, witness);
-      }
+        return netsOf.get(root);
+      };
+      const out = resolveContacts(contacts, {rootOf: e => union.root(at.get(e)), netsOf: named, order});
       // The tie can close gaps within one net; its other nets keep independent roots.
-      for (const [a, b] of joins) union.join(a, b);
-      allowed.sort((a, b) => a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
-      return {shorts, allowed};
+      for (const [a, b] of out.joins) union.join(at.get(a), at.get(b));
+      return {shorts: out.shorts, allowed: out.allowed};
     }
     return {skip, touch, resolve, ties};
   }
+  // Sparse disjoint sets for contacts, with path compression and union by size.
+  function islands() {
+    const parent = new Map(), size = new Map();
+    function root(n) {
+      let r = n;
+      while (parent.has(r)) r = parent.get(r);
+      while (n !== r) {
+        const next = parent.get(n);
+        parent.set(n, r);
+        n = next;
+      }
+      return r;
+    }
+    function join(a, b) {
+      a = root(a); b = root(b);
+      if (a === b) return false;
+      const sa = size.get(a) || 1, sb = size.get(b) || 1;
+      if (sa < sb) [a, b] = [b, a];
+      parent.set(b, a);
+      size.set(a, sa + sb);
+      size.delete(b);
+      return true;
+    }
+    return {root, join};
+  }
+  // The ties' answer from the contacts through their copper ([a, b] pairs of entities carrying their
+  // roles), given each entity's ordinary copper island (rootOf: any value naming the island) and the
+  // named nets of an island (netsOf: a Set, or undefined for an island of no named net). Returns
+  // {shorts, allowed, joins}: unauthorized shorts through a tie, the allowed ties [{ref, id, nets}]
+  // (by ref, id and nets) and the pairs of entities whose islands the ties join (two islands of one
+  // net each, the same net). The answer depends on the contacts, not on their order (order(a, b): the
+  // order of two entities of one key).
+  // Ties that read no island in common answer each for itself: the answer for the contacts of several
+  // such groups of ties is the answers of each group, together.
+  function resolveContacts(contacts, {rootOf, netsOf, order}) {
+    if (!contacts.length) return {shorts: [], allowed: [], joins: []};
+    // The contacts in the order of their entities (by key, then order), the lesser of each pair first:
+    // the clusters, their witnesses and the shorts do not depend on the order the contacts were found in.
+    const before = (a, b) => a === b ? 0 : a.key < b.key ? -1 : a.key > b.key ? 1 : order ? order(a, b) : 0;
+    const list = contacts.map(([a, b]) => before(a, b) > 0 ? [b, a] : [a, b]);
+    list.sort((p, q) => before(p[0], q[0]) || before(p[1], q[1]));
+    // Find each island formed by a single tie's copper before inspecting outside contacts.
+    const localLinks = islands(), clusters = new Map();
+    for (const [a, b] of list) {
+      if (a.tie && a.tie.tie === b.tie?.tie) localLinks.join(a, b);
+    }
+    function cluster(n, witness) {
+      const id = localLinks.root(n);
+      if (!clusters.has(id)) clusters.set(id, {id, role: n.tie, local: new Set(), external: new Map(), witness});
+      const island = clusters.get(id);
+      island.local.add(n);
+      return island;
+    }
+    const outsideLinks = islands(), unassigned = new Map(), connections = [];
+    function connect(a, b, witness) {
+      if (outsideLinks.join(a, b)) connections.push({a, b, witness});
+    }
+    function connectUnassigned(id, root, witness) {
+      if (!unassigned.has(root)) unassigned.set(root, id);
+      else connect(id, unassigned.get(root), witness);
+    }
+    for (const [a, b] of list) {
+      const ra = a.tie, rb = b.tie;
+      if (ra && ra.tie === rb?.tie) {
+        cluster(a, [a, b]).local.add(b);
+      } else if (ra?.bridge && rb?.bridge) {
+        const witness = [a, b];
+        connect(cluster(a, witness).id, cluster(b, witness).id, witness);
+      } else {
+        const [other, bridge] = ra?.bridge ? [b, a] : [a, b];
+        cluster(bridge, [other, bridge]).external.set(other, bridge);
+      }
+    }
+    const shorts = [], allowed = [], joins = [], classified = new Map();
+    function coveredBy(names, group) {
+      if (group.size < names.size) return false;
+      for (const net of names) if (!group.has(net)) return false;
+      return true;
+    }
+    function report(names, [e, f]) {
+      const r = f.tie;
+      shorts.push({nets: [...names].sort(), direct: true,
+        from: e.anchors[0].at, to: f.anchors[0].at, fromId: e.id, toId: f.id, fromLabel: e.label,
+        toLabel: r.bridge ? (r.ref || "Net tie") + " net tie copper" : f.label, netTie: r.ref || r.tie});
+    }
+    for (const {id, role, local, external, witness} of clusters.values()) {
+      const groups = new Map(), padNets = new Set(), names = new Set(), byNet = new Map();
+      // Keep the ordinary copper roots intact while classifying every island.
+      function record(n, found) {
+        for (const net of found) names.add(net);
+        if (found.size !== 1) return;
+        const net = found.values().next().value;
+        if (byNet.has(net)) joins.push([byNet.get(net), n]);
+        else byNet.set(net, n);
+      }
+      for (const n of local) {
+        const net = n.net, r = n.tie, root = rootOf(n), rootNets = netsOf(root);
+        if (net && !r.bridge) {
+          if (!groups.has(r.group)) groups.set(r.group, new Set());
+          groups.get(r.group).add(net);
+          padNets.add(net);
+        }
+        // A named pad represents its assignment; a nameless pad can still conduct
+        // from ordinary copper without authorizing that ordinary copper's net.
+        if (rootNets && (!net || rootNets.size === 1)) record(n, rootNets);
+        else if (net) names.add(net);
+        else if (!r.bridge) connectUnassigned(id, root, witness);
+      }
+      let unsupported = null;
+      const visited = new Set();
+      for (const [other, bridge] of external) {
+        const root = rootOf(other);
+        if (visited.has(root)) continue;
+        visited.add(root);
+        const found = netsOf(root);
+        if (found) {
+          record(other, found);
+          if (!unsupported && !coveredBy(found, padNets)) unsupported = [other, bridge];
+        } else connectUnassigned(id, root, [other, bridge]);
+      }
+      for (const represented of groups.values()) {
+        if (represented.size >= 2) allowed.push({ref: role.ref, id: role.tie, nets: [...represented].sort()});
+      }
+      const localShort = names.size >= 2 && ![...groups.values()].some(group => coveredBy(names, group));
+      classified.set(id, {names, groups, byNet, localShort});
+      if (localShort) report(names, unsupported || witness);
+    }
+    // Ordinary copper with no named nets can carry contact between local islands.
+    // Assigned ordinary roots stop these connections so a shared return does not
+    // merge the allowed groups of otherwise independent net ties.
+    const connected = new Map();
+    for (const {a, b, witness} of connections) {
+      const root = outsideLinks.root(a);
+      if (!connected.has(root)) connected.set(root, {ids: new Set(), witness});
+      const {ids} = connected.get(root);
+      ids.add(a); ids.add(b);
+    }
+    for (const {ids, witness} of connected.values()) {
+      const members = [...ids].map(id => classified.get(id)), names = new Set();
+      for (const member of members) for (const net of member.names) names.add(net);
+      if (names.size === 1) {
+        const net = names.values().next().value;
+        const nodes = members.map(m => m.byNet.get(net)).filter(n => n !== undefined);
+        for (let k = 1; k < nodes.length; k++) joins.push([nodes[0], nodes[k]]);
+      }
+      if (names.size < 2) continue;
+      // An authorization must be complete on one local island. Do not assemble
+      // a declared pad group out of pad contacts connected by outside copper.
+      if (members.some(m => [...m.groups.values()].some(group => coveredBy(names, group)))) continue;
+      if (members.some(m => m.localShort && coveredBy(names, m.names))) continue;
+      report(names, witness);
+    }
+    allowed.sort(allowedOrder);
+    return {shorts, allowed, joins};
+  }
+  // Allowed ties by ref, then id and nets: entries that compare equal are the same.
+  const allowedText = a => a.id + "\u0000" + a.nets.join("\u0000");
+  const allowedOrder = (a, b) => a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : allowedText(a) < allowedText(b) ? -1 : allowedText(a) > allowedText(b) ? 1 : 0;
 
   // ---------------------------------------------------------------- ERC hook
   // erc({project, defs, graphs, report}): for each schematic net-tie part, a
@@ -360,5 +395,5 @@ globalThis.WaffleNetTies = (() => {
     }
   }
 
-  return Object.freeze({isTieDef, tieFootprint, tieSymbol, groups, check, mark, make, starter, isTiePart, partIds, parts, drcTies, bridgeNet, prepare, erc});
+  return Object.freeze({isTieDef, tieFootprint, tieSymbol, groups, check, mark, make, starter, isTiePart, partIds, parts, drcTies, bridgeNet, prepare, assign, skips, resolveContacts, allowedOrder, erc});
 })();

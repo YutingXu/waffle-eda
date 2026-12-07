@@ -499,7 +499,7 @@ globalThis.WaffleConnectivity = (() => {
     for(const i of doc.items)B.item(i);
     const {entities,features}=B,excluded=B.excluded,unassigned=B.unassigned;
     // Net ties (net-ties.js): contacts through a tie's own copper are resolved after the contacts.
-    const T=globalThis.WaffleNetTies?.prepare(doc,defs,entities)||null;
+    const T=globalThis.WaffleNetTies?.prepare(doc,defs,entities,order)||null;
     const union=sets(entities.length),stats={objects:entities.length,features:features.length,candidates:0,contacts:0};
     // Contacts join islands; a pair of features already on one island is not tested again unless its
     // entities carry two nets: such a contact witnesses a short. Each entity keeps the least witness it
