@@ -724,13 +724,13 @@ globalThis.WaffleInsightsPCB = (() => {
   const FILLED = new Set(["V", "VI", "VII"]);
   function vipCheck(ctx, scope) {
     const out = [];
-    const pg = ctx.padGridIn(scope?.boxes || null);
+    const among = ctx.landsIn(scope?.boxes || null);
     for (const v of ctx.itemsIn(scope?.boxes || null, null, VIAS)) {
       if (v.kind !== "via" || !Number.isFinite(v.x) || (scope?.boxes && !scope.boxes.some(b => ctx.inBox([v.x, v.y], b)))) continue;
       if (FILLED.has(v.ipc4761) || ctx.ruleCovers("hdiVias", {net: v.net || ""})) continue;
       const at = [v.x, v.y], from = v.fromLayer || "Top", to = v.toLayer || "Bottom";
       let hit = null;
-      pg.query([v.x - .01, v.y - .01, v.x + .01, v.y + .01], p => {
+      ctx.landsAt(among, [v.x - .01, v.y - .01, v.x + .01, v.y + .01], p => {
         if (hit || p.land.drill > 0 || !p.part || (p.layer !== from && p.layer !== to)) return;
         if (padContains(p, at)) hit = p;
       });
@@ -850,8 +850,8 @@ globalThis.WaffleInsightsPCB = (() => {
   function silkCheck(ctx, scope) {
     const out = [], silk = [];
     // Scoped: a label's marker is the pad's centre, up to the reach (3 mm) outside the label, so labels
-    // that near reach the edited region are checked; and every pad that any of them can touch is in
-    // the grid, in document order, so each finds the same first pad as a whole-board pass.
+    // that near reach the edited region are checked; each reads the lands its box meets in the order
+    // of the grid of every land, so each finds the same first pad as a whole-board pass.
     const near = scope?.boxes ? scope.boxes.map(b => ctx.grow(b, 3)) : null;
     for (const i of ctx.itemsIn(near, null, SILK_KINDS)) {
       if (!(i.kind === "graphic" || i.kind === "label") || !SILK.test(i.layer || "")) continue;
@@ -861,12 +861,13 @@ globalThis.WaffleInsightsPCB = (() => {
       silk.push([i, box]);
     }
     if (!silk.length) return out;
-    const pg = ctx.padGridIn(near ? silk.map(([i, box]) => ctx.grow(box, (+i.width || .15) / 2)) : null);
+    const ask = ([i, box]) => i.kind === "graphic" && Array.isArray(i.points) ? ctx.grow(box, (+i.width || .15) / 2) : box;
+    const among = ctx.landsIn(near ? silk.map(ask) : null);
     for (const [i, box] of silk) {
       const face = /bottom/i.test(i.layer) ? "Bottom" : "Top", w = (+i.width || .15) / 2;
       const points = i.kind === "graphic" && Array.isArray(i.points) ? i.points : null;
       let hit = null;
-      pg.query(points ? ctx.grow(box,w) : box, p => {
+      ctx.landsAt(among, ask([i, box]), p => {
         if (hit || (p.layer !== "Multi" && p.layer !== face)) return;
         if (points) {
           const edges = points.length + (i.closed && points.length > 2 ? 1 : 0);
@@ -1026,7 +1027,7 @@ globalThis.WaffleInsightsPCB = (() => {
       defaults: {viaDistance: {low: 3, normal: 2, high: 1}, capDistance: {low: 8, normal: 5, high: 3}, minVoid: {low: 1, normal: .3, high: .1}, minPartial: {low: 3, normal: 1, high: .5}},
       settings: [{key: "viaDistance", label: "Stitching via within", unit: "mm", min: .2, max: 20, step: .1}, {key: "capDistance", label: "Stitching capacitor within", unit: "mm", min: .5, max: 50, step: .5}],
       run: returnCheck});
-    R({id: "acuteAngle", kind: "pcb", severity: "tip", title: t("insights.acute.title"), why: t("insights.acute.why"), prefHelp: () => t("insights.acute.pref_help"), learnMore: t("insights.acute.learn"), scope: "area", reach: 1,
+    R({id: "acuteAngle", kind: "pcb", severity: "tip", title: t("insights.acute.title"), why: t("insights.acute.why"), prefHelp: () => t("insights.acute.pref_help"), learnMore: t("insights.acute.learn"), scope: "area", reach: 2e-3,
       defaults: {angle: {low: 60, normal: 80, high: 90}}, settings: [{key: "angle", label: "Angles below", unit: "°", min: 10, max: 135, step: 5}], run: acuteCheck});
     R({id: "stub", kind: "pcb", severity: "tip", title: t("insights.stub.title"), why: t("insights.stub.why"), prefHelp: () => t("insights.stub.pref_help"), learnMore: t("insights.stub.learn"), scope: "net",
       defaults: {length: {low: 5, normal: 2, high: 1}}, settings: [{key: "length", label: "Branches longer than", unit: "mm", min: .1, max: 50, step: .1}], run: stubCheck});

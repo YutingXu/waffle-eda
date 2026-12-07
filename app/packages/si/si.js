@@ -682,7 +682,12 @@ globalThis.WaffleSI = (() => {
           if (m.layer !== s.layer) return;
           for (const q of [m.a, m.b]) { const t = ((q[0] - ax) * ux + (q[1] - ay) * uy) / L; if (t > 1e-6 && t < 1 - 1e-6) ts.push(t); }
           const vx = (m.b[0] - m.a[0]) / m.len, vy = (m.b[1] - m.a[1]) / m.len;
-          if (!(Math.abs(sx * vy - sy * vx) > SIN_PAR)) mates.push(m);
+          // (with where it lies along the piece, ends grown by the limit and half the widths: a point
+          // of the piece outside that is farther from it than the limit)
+          if (!(Math.abs(sx * vy - sy * vx) > SIN_PAR)) {
+            const pa = (m.a[0] - ax) * ux + (m.a[1] - ay) * uy, pb = (m.b[0] - ax) * ux + (m.b[1] - ay) * uy, r = lim + (s.w + m.w) / 2 + 1e-6;
+            mates.push(m, Math.min(pa, pb) - r, Math.max(pa, pb) + r);
+          }
         });
       }
       ts.sort((x, y) => x - y);
@@ -700,7 +705,7 @@ globalThis.WaffleSI = (() => {
         if (pair) {
           const lim = T.gapMax ?? (T.gap ? 2 * T.gap : .5), p = [ax + (bx - ax) * tm, ay + (by - ay) * tm];
           let g = null;
-          for (let j = 0; j < mates.length; j++) { const m = mates[j], d = segDist(p, m.a, m.b).d - (s.w + m.w) / 2; if (g == null || d < g) g = d; }
+          for (let j = 0, u = tm * L; j < mates.length; j += 3) { if (u < mates[j + 1] || u > mates[j + 2]) continue; const m = mates[j], d = segDist(p, m.a, m.b).d - (s.w + m.w) / 2; if (g == null || d < g) g = d; }
           coupled = g != null && g <= lim + EPS;
           if (coupled) gap = Math.max(g, .005);
         }

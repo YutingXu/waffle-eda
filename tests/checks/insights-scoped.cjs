@@ -32,7 +32,9 @@ const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const pad = (number, x, y, w = .5, h = .6) => ({number: String(number), x, y, w, h, shape: "rect"});
 const soic = {id: "soic8", name: "SOIC-8", prefix: "U", footprint: {shapes: [], pads: [1, 2, 3, 4].map(k => pad(k, -2.7, (k - 2.5) * 1.27)).concat([5, 6, 7, 8].map(k => pad(k, 2.7, (6.5 - k) * 1.27)))}};
 const two = {id: "r0402", name: "0402", prefix: "R", footprint: {shapes: [], pads: [pad(1, -.5, 0), pad(2, .5, 0)]}};
-const library = [soic, two], defs = new Map(library.map(d => [d.id, d]));
+const wide = {id: "wide2", name: "WIDE", prefix: "R", footprint: {shapes: [], pads: [pad(1, -6, 0), pad(2, 6, 0)]}};
+const row = {id: "row20", name: "ROW-20", prefix: "J", footprint: {shapes: [], pads: Array.from({length: 20}, (_, k) => pad(k + 1, (k - 9.5) * 1.27, 0))}};
+const library = [soic, two, wide, row], defs = new Map(library.map(d => [d.id, d]));
 const SUPPLY = ["P3V3", "P1V8", "VDD_ISO"], GROUNDS = ["GND", "GND_ISO", "AGND"], SIGNALS = ["SDA", "SCL", "CLK0", "RESET", "TX", "RX", "EN"];
 const NETS = [...SUPPLY, ...GROUNDS, ...SIGNALS];
 const CHECKS = ["decap", "isolationBridgeBoard", "neck", "deadCopper", "pourFailed", "acuteAngle", "viaInPad", "silk", "stub", "edgeCopper"];
@@ -307,6 +309,17 @@ test("an acute junction that a new track changes is found again, though neither 
   assert.ok(!res.insights.some(x => x.check === "acuteAngle" && x.objects.join() === "a,b"), "the junction is now between other tracks");
   s.ed.go(-1); s.check("undo");
 });
+test("a hairline track that ends a hair from a junction changes it, though the junction is outside its box", () => {
+  // a and b meet at (20, 10) at 60°; c starts 0.8 µm from the junction (within its reach of 1 µm)
+  // and comes between them; its box misses the junction, which the check's reach (2 µm) takes in.
+  const s = session([tr("a", "SDA", [[30, 10], [20, 10]]), tr("b", "SDA", [[20, 10], [25, 18.66]])]);
+  let res = s.check("open");
+  const c = {...tr("c", "SDA", [[20.0008, 10], [22, 10.6]]), width: 0};
+  s.ed.edit(() => { s.doc.items.push(c); }, s.on(c)); res = s.check("a hairline track a hair from the junction");
+  assert.ok(!res.insights.some(x => x.check === "acuteAngle" && x.objects.join() === "a,b"), "the junction is now between other tracks");
+  s.ed.go(-1); res = s.check("undo");
+  assert.ok(res.insights.some(x => x.check === "acuteAngle" && x.objects.join() === "a,b"));
+});
 test("a track of another net at a track's end, or across it, makes no junction when the end is read again", () => {
   // a and b (SDA) meet at (20, 10) at 60°; x (SCL) ends at the junction, y (SCL) runs through it at 20°.
   const s = session([tr("a", "SDA", [[30, 10], [20, 10]]), tr("b", "SDA", [[20, 10], [25, 18.66]]), tr("x", "SCL", [[20, 10], [28, 12]]), tr("y", "SCL", [[10, 6.36], [30, 13.64]])]);
@@ -318,10 +331,10 @@ test("a track of another net at a track's end, or across it, makes no junction w
   s.ed.go(-1); s.check("undo");
 });
 test("a junction partner whose box lies just outside the region a pass reads is read with it", () => {
-  // Hairline tracks. The pass over a's edit reads its box grown by the check's reach (1 mm): c's end
-  // (19.0002, 10.5) is in it; d starts 0.7 µm from that end, just outside it, and leaves at about 48°.
+  // Hairline tracks. The pass over a's edit reads its box grown by the check's reach (2 µm): c's end
+  // (19.9982, 10.1) is in it; d starts 0.7 µm from that end, just outside it, and leaves at about 48°.
   const h = (id, points) => ({...tr(id, "SDA", points), width: 0});
-  const s = session([h("a", [[30, 10], [20, 10]]), h("c", [[15, 10.5], [19.0002, 10.5]]), h("d", [[18.9996, 10.5], [14, 5]])]);
+  const s = session([h("a", [[30, 10], [20, 10]]), h("c", [[15, 10.1], [19.9982, 10.1]]), h("d", [[19.9975, 10.1], [14, 4.6]])]);
   let res = s.check("open");
   const acute = () => res.insights.filter(x => x.check === "acuteAngle" && x.objects.includes("c") && x.objects.includes("d"));
   assert.ok(acute().length, "c and d meet at an acute angle");
@@ -340,15 +353,18 @@ test("a silk label a moved part comes under is found by a pass over the part's r
   assert.ok(!hit());
 });
 test("the lands of a part read by one pass are read again once the part is moved, turned or replaced", () => {
-  // A via sits on U1's pad 1; a via edit nearby makes a pass place U1's lands (kept for the next
-  // passes); then U1 moves away, turns, comes back and is replaced, each read by a later via edit.
+  // A via sits on U1's pad 1; an edit of a via makes a pass place the lands of the part under it
+  // (kept for the next passes); then U1 moves away, turns, comes back and is replaced, each read by
+  // a later edit of the via on the pad (v1) and of one beside the part (v2).
   const s = session([{id: "u1", kind: "part", def: "soic8", ref: "U1", value: "MCU", x: 20, y: 20, angle: 0, pinNets: {"1": "SDA"}},
     {id: "v1", kind: "via", net: "SDA", x: 17.3, y: 20 - 1.5 * 1.27, diameter: .3, drill: .15, layer: "Multi"}, {id: "v2", kind: "via", net: "SCL", x: 22, y: 25, diameter: .3, drill: .15, layer: "Multi"},
     {id: "k1", kind: "graphic", layer: "Silk", width: .15, points: [[12, 19.365], [16, 19.365]]}]);
   let res = s.check("open");
   const vip = () => res.insights.filter(x => x.check === "viaInPad").map(x => x.objects.join()), silk = () => res.insights.filter(x => x.check === "silk").map(x => x.objects.join());
   assert.deepEqual(vip(), ["v1,u1"]);
-  const v2 = s.find("v2"), nudge = where => { s.ed.edit(() => { v2.x += .01; }, s.on(v2)); res = s.check(where); };
+  const v1 = s.find("v1"), v2 = s.find("v2"), nudge = where => {
+    for (const v of [v1, v2]) { s.ed.edit(() => { v.x += .01; }, s.on(v)); res = s.check(where); s.ed.edit(() => { v.x -= .01; }, s.on(v)); res = s.check(where + ", back"); }
+  };
   nudge("a via near the part");
   let u1 = s.find("u1");
   s.ed.edit(() => { u1.x = 23; }, s.on(u1)); res = s.check("the part moved away");
@@ -363,6 +379,36 @@ test("the lands of a part read by one pass are read again once the part is moved
   s.ed.edit(() => { s.doc.items[i] = u2; }, s.on(u1, u2)); res = s.check("the part replaced");
   nudge("and again");
   assert.deepEqual(vip(), ["v1,u1"]);
+});
+test("a via on a land of a part of many lands is found as the via moves over the part", () => {
+  // J1's twenty lands are gridded with the part; the via moves from land 7 to the gap after it, to
+  // land 8, and back.
+  const s = session([{id: "j1", kind: "part", def: "row20", ref: "J1", value: "", x: 30, y: 20, angle: 0, pinNets: {}},
+    {id: "v1", kind: "via", net: "SDA", x: 30 - 3.5 * 1.27, y: 20, diameter: .3, drill: .15, layer: "Multi"}]);
+  let res = s.check("open");
+  const vip = () => res.insights.filter(x => x.check === "viaInPad").map(x => x.objects.join() + " " + x.message);
+  const at7 = vip();
+  assert.equal(at7.length, 1);
+  const v1 = s.find("v1");
+  for (const [dx, n] of [[.635, 0], [.635, 1], [-1.27, 1]]) { s.ed.edit(() => { v1.x += dx; }, s.on(v1)); res = s.check("the via moved by " + dx); assert.equal(vip().length, n); }
+  assert.deepEqual(vip(), at7);
+});
+test("a silk line over the lands of several parts names the pad a whole-board pass names first", () => {
+  // The first pad met: by the first cell of the line's box a land meets, then in document order. R1
+  // and R2's pad 2 share a cell, R2 (listed after R1) reaching farther left; R3 (listed last) is in
+  // an earlier cell than both.
+  const part = (id, def, ref, x) => ({id, kind: "part", def, ref, value: "", x, y: 20, angle: 0, pinNets: {}});
+  const s = session([part("r1", "r0402", "R1", 25), part("r2", "wide2", "R2", 19), {id: "k1", kind: "graphic", layer: "Silk", width: .15, points: [[20, 20], [30, 20]]}]);
+  let res = s.check("open");
+  const named = () => res.insights.filter(x => x.check === "silk").map(x => x.objects.join());
+  assert.deepEqual(named(), ["k1,r1"]);
+  const k1 = s.find("k1");
+  for (const y of [20.05, 20]) { s.ed.edit(() => { k1.points = [[20, y], [30, y]]; }, s.on(k1)); res = s.check("the line at " + y); assert.deepEqual(named(), ["k1,r1"]); }
+  const r3 = part("r3", "r0402", "R3", 21);
+  s.ed.edit(() => { s.doc.items.push(r3); }, s.on(r3)); res = s.check("R3 under the line's start");
+  assert.deepEqual(named(), ["k1,r3"]);
+  s.ed.edit(() => { k1.points = [[20, 20.05], [30, 20.05]]; }, s.on(k1)); res = s.check("the line moved over R3");
+  assert.deepEqual(named(), ["k1,r3"]);
 });
 test("of two findings of one key, the one listed is the same whichever pass found them", () => {
   // a and b meet at both ends, at the same narrow angle: two junction findings of one key.
