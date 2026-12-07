@@ -428,10 +428,17 @@ globalThis.WaffleAutosave = (() => {
       if (pref("general.autosave", true) === false) return;
       const t = now();
       firstChange ||= t;
-      clearTimeout(timer);
       // Efficiency mode (power.js) doubles the debounce: fewer snapshots in a burst of edits, MAX_WAIT unchanged.
       const quiet = G.WafflePower?.delay?.(DEBOUNCE) ?? DEBOUNCE;
-      timer = setTimeout(() => { timer = 0; idle(() => save("auto")); }, Math.max(0, Math.min(quiet, firstChange + MAX_WAIT - t)));
+      due = Math.min(t + quiet, firstChange + MAX_WAIT);
+      // An edit moves the time the snapshot is due, not the timer: one already set waits on when it wakes.
+      if (!timer) arm(due - t);
+    }
+    let due = 0, armed = 0;
+    function arm(ms) { armed = due; timer = setTimeout(wake, Math.max(0, ms)); }
+    function wake() {
+      if (due > armed) { arm(due - now()); return; }
+      timer = 0; idle(() => save("auto"));
     }
     const flush = (reason = host?.isDirty?.() ? "exit" : "saved") => save(reason, true);
     function closed() { clearTimeout(timer); timer = 0; const v = touch({slot: null}); delete v.last; writeIndex(v); } // Close Project
