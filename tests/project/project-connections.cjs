@@ -60,7 +60,7 @@ assert.equal(stamp(), unchanged, "moving a port does not invalidate the Projects
 const mark = U.mark(project); port.text = "renamed"; U.rollback(mark); assert.equal(port.text, "SIG"); compare();
 
 // Real manifest section and BOM, source-specific scope, and a native → Altium ASCII → native round trip.
-for (const [ordinal, mode] of ["automatic","flat","hierarchical","global"].entries()) {
+for (const [ordinal, mode] of ["automatic","flat","hierarchical","global","strict-hierarchical"].entries()) {
   P.setNetScope(project, mode);
   const f = WaffleAltiumExport.exportProject(project).files[0];
   assert.ok(f.content.includes("HierarchyMode=" + ordinal));
@@ -69,5 +69,5 @@ for (const [ordinal, mode] of ["automatic","flat","hierarchical","global"].entri
 }
 const marked = new Uint8Array(Buffer.from("\uFEFF[Design]\r\nHierarchyMode=4\r\n[Document1]\r\nHierarchyMode=1","utf16le"));
 const strict = WaffleImportLink.manifestScope({manifest:{}, notes:[]}, marked);
-assert.equal(strict.manifest.netScope,"hierarchical"); assert.match(strict.notes[0], /Power ports/);
+assert.equal(strict.manifest.netScope,"strict-hierarchical"); assert.equal(strict.notes.length, 0);
 console.log("PASS project scope, occurrence levels and positions, directed ports, incremental/full hierarchy, undo and source scopes");

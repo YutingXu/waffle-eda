@@ -126,6 +126,36 @@ globalThis.WafflePartInspector = (() => {
     }
     if (!pcb && def?.symbol) {
       const A = globalThis.Waffle;
+      const gates = A?.unitCount ? (A.unitCount(def) || 1) : (Number.isInteger(def.symbol.parts) && def.symbol.parts > 1 ? def.symbol.parts : 1);
+      if (gates > 1) {
+        const curUnit = (A?.unitOf ? A.unitOf(part) : (part.unit || part.part)) || 1;
+        const proj = typeof ctx.project === "function" ? ctx.project() : globalThis.WaffleNavHost?.project?.();
+        const usedUnits = new Set();
+        for (const d of proj?.documents || []) {
+          if (d.kind !== "schematic") continue;
+          for (const i of d.items) {
+            if (i !== part && i.kind === "part" && i.def === part.def && i.ref === part.ref) {
+              usedUnits.add((A?.unitOf ? A.unitOf(i) : (i.unit || i.part)) || 1);
+            }
+          }
+        }
+        const gateName = u => u <= 26 ? String.fromCharCode(64 + u) : "#" + u;
+        const l = el("label", null, "ui-prop-row"), sel = el("select", null, "ui-field");
+        sel.setAttribute("aria-label", "Part gate");
+        sel.dataset.partGate = "1";
+        for (let u = 1; u <= gates; u++) {
+          const suffix = u !== curUnit && usedUnits.has(u) ? " (placed)" : "";
+          sel.add(new Option("Gate " + gateName(u) + suffix, String(u)));
+        }
+        sel.value = String(Math.min(curUnit, gates));
+        sel.onchange = () => {
+          const next = Math.max(1, Math.min(gates, parseInt(sel.value, 10) || 1));
+          if (next === curUnit) return;
+          edit(p => { p.unit = next; delete p.part; });
+        };
+        l.append(el("span", "Gate"), sel);
+        section.append(l);
+      }
       const modes = A?.displayModesOf ? A.displayModesOf(def.symbol) : (Array.isArray(def.symbol.displayModes) && def.symbol.displayModes.length ? def.symbol.displayModes : def.symbol.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
       if (modes.length > 1) {
         const curMode = A?.partDisplayMode ? A.partDisplayMode(part) : (Number.isInteger(part.displayMode) && part.displayMode >= 0 ? part.displayMode : (part.alt ? 1 : 0));
@@ -143,6 +173,38 @@ globalThis.WafflePartInspector = (() => {
         };
         l.append(el("span", "Display mode"), sel);
         section.append(l);
+      }
+      if (A?.implicitPowerNet) {
+        const activePins = A.pins ? A.pins(part, def, "schematic") : (def.symbol.pins || []);
+        const implicit = activePins.map(pin => [pin.number, A.implicitPowerNet(pin)]).filter(([, net]) => net);
+        if (implicit.length) {
+          const summary = implicit.map(([num, net]) => num + "→" + net).join(", ");
+          row(section, "Hidden power", summary).title = "Hidden power pins connect implicitly to these power nets when not explicitly wired.";
+        }
+      }
+      // Compiled channel designator override when viewing a compiled channel tab.
+      const host = globalThis.WaffleNavHost, proj = typeof ctx.project === "function" ? ctx.project() : host?.project?.();
+      const docId = host?.currentId?.();
+      const activeInstId = globalThis.WaffleChannelTabs?.activeInstance?.(host, docId) || globalThis.WaffleNavCommon?.paletteInstance?.(host, docId);
+      const M = globalThis.WaffleMultichannel, H = globalThis.WaffleHierarchy;
+      if (proj && docId && activeInstId && M && H) {
+        const inst = H.instancesCached(proj).instances.find(i => i.id === activeInstId && i.doc.id === docId && i.suffix);
+        if (inst) {
+          const curOverride = M.overrideOf ? M.overrideOf(proj, inst, part) : "";
+          const formulaRef = M.formulaDesignator ? M.formulaDesignator(proj, part, inst) : (inst.designator ? inst.designator(part) : part.ref + inst.suffix);
+          const l = el("label", null, "ui-prop-row"), inp = el("input", null, "ui-field");
+          inp.type = "text"; inp.autocomplete = "off"; inp.spellcheck = false;
+          inp.value = curOverride || "";
+          inp.placeholder = formulaRef;
+          inp.setAttribute("aria-label", "Channel designator override");
+          inp.title = "Board-level designator override for channel " + (inst.suffix.slice(1) || inst.label) + ". Leave blank to use " + formulaRef + ".";
+          inp.onchange = () => {
+            const v = inp.value.trim();
+            ctx.edit(() => { M.setOverride(proj, inst, part, v || null); }, "Override channel designator", [{fields: ["multichannel"]}]);
+          };
+          l.append(el("span", "Channel ref"), inp);
+          section.append(l);
+        }
       }
     }
     if (!pcb && def) {

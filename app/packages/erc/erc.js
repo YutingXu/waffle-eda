@@ -112,7 +112,8 @@ globalThis.WaffleERC = (() => {
   // the sheet entries of their parent's sheet symbol. Automatic picks one of those as
   // Altium does. Imported harness connectivity is not modelled.
   const SCOPES = {global:"Global (net labels and ports connect across sheets)", automatic:"Automatic (from sheet entries and ports)",
-    flat:"Flat (only ports and power ports connect across sheets)", hierarchical:"Hierarchical (ports connect to their parent's sheet entries)"};
+    flat:"Flat (only ports and power ports connect across sheets)", hierarchical:"Hierarchical (ports connect to their parent's sheet entries)",
+    "strict-hierarchical":"Strict Hierarchical (ports and power ports are local to their sheet)"};
   const SO = () => globalThis.WaffleSchObjects, H = () => globalThis.WaffleHierarchy;
   const scopeOf = (project, cfg = settings(project)) => cfg.scope;
 
@@ -278,6 +279,34 @@ globalThis.WaffleERC = (() => {
         touches.get(j).add(w.id);
       }
     }
+    // Signal harness local connections and implicit hidden power pins match Waffle.connectivity.
+    const harnessNets = globalThis.WaffleSchHarness?.harnessNetworks?.(doc, {masked});
+    const busHarnessBindings = [];
+    if (harnessNets?.length) {
+      const hRoots = new Map();
+      const hKey = (netId, m) => netId + "\0" + m;
+      const synthRoot = k => {
+        if (!hRoots.has(k)) hRoots.set(k, "H:" + k);
+        const r = hRoots.get(k);
+        if (!parent.has(r)) parent.set(r, r);
+        return r;
+      };
+      for (const hn of harnessNets) {
+        for (const b of hn.bindings) {
+          if (b.subNetId) {
+            join(synthRoot(hKey(hn.id, b.member)), synthRoot(hKey(b.subNetId, b.subMember)));
+            continue;
+          }
+          if (b.bus) {
+            busHarnessBindings.push([synthRoot(hKey(hn.id, b.member)), b.member]);
+            continue;
+          }
+          const ptKey = node(b.at), mk = hKey(hn.id, b.member);
+          if (hRoots.has(mk)) join(ptKey, hRoots.get(mk));
+          else hRoots.set(mk, ptKey);
+        }
+      }
+    }
     // Physical groups, before net labels with the same name are joined.
     const physical = new Map();
     for (const k of parent.keys()) physical.set(k, root(k));
@@ -292,6 +321,7 @@ globalThis.WaffleERC = (() => {
     }
     const labelRoots = new Map();
     for (const [k, name] of names) {if (labelRoots.has(name)) join(k, labelRoots.get(name)); else labelRoots.set(name, k);}
+    for (const [hk, member] of busHarnessBindings) if (labelRoots.has(member)) join(hk, labelRoots.get(member));
     const groups = new Map();
     function group(k) {const r = root(k); if (!groups.has(r)) groups.set(r, {root:r, names:new Set(), sources:[], pins:[], wires:[]}); return groups.get(r);}
     for (const [k, name, item] of names) {const g = group(k); g.names.add(name); g.sources.push({name, item, key:k});}
@@ -640,7 +670,7 @@ globalThis.WaffleERC = (() => {
           objectId:issue.item.id,point:[issue.item.x,issue.item.y],time:now});
         continue;
       }
-      const check = {missingSheet:"missingSheet", cycle:"hierarchyLoop", unmatchedEntry:"unmatchedEntries", unmatchedPort:"unmatchedEntries"}[issue.kind];
+      const check = {missingSheet:"missingSheet", cycle:"hierarchyLoop", unmatchedEntry:"unmatchedEntries", unmatchedPort:"unmatchedEntries", harnessTypeMismatch:"unmatchedEntries"}[issue.kind];
       const port = issue.kind === "unmatchedPort" ? issue.doc.items.find(i => (i.kind === "port" || i.kind === "netlabel" && i.schPaint?.type === "port") && i.text === issue.port) : null;
       if (check) report(check, issue.doc, issue.text, issue.item || port, undefined, {sig:issue.kind + ":" + (issue.entry?.name ?? issue.port ?? issue.item?.sheet ?? "")});
     }
@@ -739,7 +769,7 @@ globalThis.WaffleERC = (() => {
     const reusableScopes=!scoped || ![...scoped.dependencies || []].some(k=>k.startsWith("geometry:") || k.startsWith("rule:") || k==="field:length");
     const cfgSig = options.cache ? JSON.stringify(cfg) + (scoped ? "|" + scoped.sig : "") : "";
     const scope = scopeOf(project, cfg), effective = hier?.effective || (scope === "automatic" ? "global" : scope);
-    const localNames = effective === "flat" || effective === "hierarchical";
+    const localNames = effective === "flat" || effective === "hierarchical" || effective === "strict-hierarchical";
     for (const g of graphs) {
       const doc = g.doc, e = options.entries.get(doc);
       const grid = doc.electricalGrid ?? doc.grid ?? 2.54;
@@ -1186,13 +1216,13 @@ globalThis.WaffleERC = (() => {
       ]}
     ];
     const ALL_PAGES = NAV_GROUPS.flatMap(g => g.items);
-    const SCOPE_LABELS = {global: "Global", automatic: "Automatic", flat: "Flat", hierarchical: "Hierarchical"};
+    const SCOPE_LABELS = {global: "Global", automatic: "Automatic", flat: "Flat", hierarchical: "Hierarchical", "strict-hierarchical": "Strict Hierarchical"};
     const SCOPE_NOTES = [
       ["Global", "Net labels, ports and power ports connect across all schematic sheets."],
       ["Automatic", "Uses hierarchical scope when sheet symbols have entries, flat scope when the project has ports, and global scope otherwise."],
       ["Flat", "Net labels stay local to their sheet; ports, off-sheet connectors and power ports connect across sheets. Duplicate nets are reported."],
-      ["Hierarchical", "Ports connect to the matching sheet entries on their parent sheet symbol. Duplicate nets are reported."],
-      ["Power ports and harnesses", "Power ports are always global. Imported harness connections are not modelled."]
+      ["Hierarchical", "Ports connect to the matching sheet entries on their parent sheet symbol; power ports connect globally. Duplicate nets are reported."],
+      ["Strict Hierarchical", "Ports connect only to their parent sheet entries, and power ports stay local to their sheet unless passed through ports and sheet entries."]
     ];
 
     const bodyWrap = el("div", null, "erc-body");

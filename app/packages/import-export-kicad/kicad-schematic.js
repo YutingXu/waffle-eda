@@ -243,8 +243,8 @@ globalThis.WaffleKiCadSchematic = (() => {
           const r=A.rotate([p[0]-origin[0],p[1]-origin[1]],-cardinal);
           return [rounded(r[0]),rounded(-r[1])];
         });
-        // KiCad joins a hidden power_in pin to the global net named after the pin. Waffle does not:
-        // a hidden pin keeps the net it is wired to. Such a pin stays power_in only where the two agree.
+        // KiCad joins a hidden power_in pin to the global net named after the pin. When the pin is wired
+        // to a different net (or uses connectTo), write it as passive so KiCad preserves its actual net.
         const passive=new Set();
         for(const [j,p] of def.symbol.pins.entries())if(p.hidden&&p.electrical===7&&p.kicadElectrical!=="power_out"&&inView(def,i,unit,p)&&pinNet(i,p)!==p.name)passive.add(j);
         if(passive.size)report("Hidden power pins not on the net named after the pin were written as KiCad passive pins, so KiCad does not join them to that global net.");

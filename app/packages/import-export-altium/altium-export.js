@@ -1645,7 +1645,7 @@ globalThis.WaffleAltiumExport = (() => {
     const H = globalThis.WaffleHierarchy, scope = H?.scopeSetting(project) || "global";
     const sourceAutomatic = H?.sourceAutomatic(project);
     const retainAutomatic = sourceAutomatic && H.effectiveScope(project, "automatic") === scope;
-    const mode = retainAutomatic ? 0 : {automatic:0, flat:1, hierarchical:2, global:3}[scope];
+    const mode = retainAutomatic ? 0 : {automatic:0, flat:1, hierarchical:2, global:3, "strict-hierarchical":4}[scope];
     if (sourceAutomatic && !retainAutomatic) diagnostics.push("Net identifier scope exported as " + scope + " to preserve the imported connections after schematic edits.");
     const prj = ["[Design]", "Version=1.0", "HierarchyMode=" + mode, "ChannelRoomNamingStyle=0", "OutputPath=Project Outputs for " + clean(base), "LogFolderPath=",
       "ManagedProjectGUID=", "", ...files.flatMap((f, k) => ["[Document" + (k + 1) + "]", "DocumentPath=" + clean(f.name), "AnnotationEnabled=1", "AnnotateStartValue=1",

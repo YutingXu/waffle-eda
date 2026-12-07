@@ -23,9 +23,10 @@
 //   document.hopOvers true draws hop-overs at unjoined wire crossings.
 globalThis.WaffleSchObjects = (() => {
   const A = Waffle;
-  const KINDS = new Set(["power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "noerc", "directive", "textframe", "image"]);
+  const KINDS = new Set(["power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image"]);
   const DIRECTIVE_TYPES = ["netClass", "diffPair", "rule", "parameterSet"];
   const DIRECTIVE_COLORS = {netClass:"#0e7490", diffPair:"#6d28d9", rule:"#b45309", parameterSet:"#334155"};
+  const SH = () => globalThis.WaffleSchHarness;
   const POWER = {circle:0, arrow:1, bar:2, wave:3, gnd:4, signal:5, earth:6};
   const POWER_TITLES = {gnd:"Power ground", signal:"Signal ground", earth:"Earth", bar:"Bar", arrow:"Arrow", circle:"Circle", wave:"Wave"};
   const IO = ["unspecified", "input", "output", "bidirectional"];
@@ -137,6 +138,7 @@ globalThis.WaffleSchObjects = (() => {
       case "busentry": return [[i.x, i.y], busEntryEnd(i)];
       case "bus": return i.points.map(p => p.slice());
       case "sheetsymbol": return (i.entries || []).map(e => entryPoint(i, e));
+      case "harnessconnector": case "signalharness": return SH()?.hotspots(i) || [];
       default: return [];
     }
   }
@@ -144,8 +146,12 @@ globalThis.WaffleSchObjects = (() => {
   // entry), so wires ending on it join and are not dangling. Used by Waffle.connectivity
   // and the ERC graph alike, so both see the same nets.
   function netSources(i) {
-    if (i.kind === "power" || i.kind === "port" || i.kind === "offsheet") return i.text && !isBus(i.text) ? [[[i.x, i.y], i.text]] : [[[i.x, i.y], ""]];
+    if (i.kind === "power" || i.kind === "port" || i.kind === "offsheet") {
+      if (i.harnessType) return [[[i.x, i.y], ""]];
+      return i.text && !isBus(i.text) ? [[[i.x, i.y], i.text]] : [[[i.x, i.y], ""]];
+    }
     if (i.kind === "sheetsymbol") return (i.entries || []).map(e => [entryPoint(i, e), ""]);
+    if (i.kind === "harnessconnector") return SH()?.netSources(i) || [];
     return [];
   }
   // A local frame for drawing objects that turn in 90° steps.
@@ -235,6 +241,7 @@ globalThis.WaffleSchObjects = (() => {
       }
       case "bus": {const b = A.bounds(i.points), r = (i.width || .6) / 2 + .2; return [b[0] - r, b[1] - r, b[2] + r, b[3] + r];}
       case "busentry": {const e = busEntryEnd(i); return [Math.min(i.x, e[0]) - .2, Math.min(i.y, e[1]) - .2, Math.max(i.x, e[0]) + .2, Math.max(i.y, e[1]) + .2];}
+      case "harnessconnector": case "signalharness": return SH()?.box(i) || [i.x - .5, i.y - .5, i.x + .5, i.y + .5];
       case "noerc": return [i.x - .9, i.y - .9, i.x + .9, i.y + .9];
       case "directive": {
         const s = directiveShape(i), f = frame(i), r = s.h / 2;
@@ -278,6 +285,7 @@ globalThis.WaffleSchObjects = (() => {
       return d - (i.width || .6) / 2;
     }
     if (i.kind === "busentry") return A.nearSegment(p, [i.x, i.y], busEntryEnd(i));
+    if (i.kind === "harnessconnector" || i.kind === "signalharness") return SH()?.hit(i, p, tol) ?? Infinity;
     if (i.kind === "sheetsymbol") {
       for (const e of i.entries || []) {const q = entryPoint(i, e); if (Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol) return 0;}
     }
@@ -322,7 +330,7 @@ globalThis.WaffleSchObjects = (() => {
 
   // ------------------------------------------------------------------ drag to size
   // Grips on a selected sheet symbol, text frame or image: corners and edge midpoints.
-  const SIZED = new Set(["sheetsymbol", "textframe", "image"]);
+  const SIZED = new Set(["sheetsymbol", "harnessconnector", "textframe", "image"]);
   function grips(i) {
     if (i?.asset && i.angle && globalThis.WaffleNotebookImages) return WaffleNotebookImages.grips(i);
     if (i?.math === true || i?.ink != null || !SIZED.has(i?.kind) || !(i.w > 0 && i.h > 0)) return [];
@@ -356,13 +364,15 @@ globalThis.WaffleSchObjects = (() => {
     if (!g) return null;
     if (i.asset && i.angle && globalThis.WaffleNotebookImages) return WaffleNotebookImages.resizeAt(i,g);
     const was = {x:i.x, y:i.y, w:i.w, h:i.h, entries:(i.entries || []).map(e => ({...e}))};
-    const fixed = [i.x + (1 - g.u) * i.w, i.y + (1 - g.v) * i.h], absolute = was.entries.map(e => entryPoint(was, e));
-    const wires = entryWires(doc, defs, i);
+    const isHarnessConn = i.kind === "harnessconnector";
+    const fixed = [i.x + (1 - g.u) * i.w, i.y + (1 - g.v) * i.h], absolute = was.entries.map(e => isHarnessConn && SH() ? SH().entryPoint(was, e) : entryPoint(was, e));
+    const wires = isHarnessConn && SH() ? SH().connectorWires(doc, defs, i) : entryWires(doc, defs, i);
     let changed = [i];
     return {grip:g, get affected() {return [i, ...wires.affected];}, get changed() {return changed;}, finish:wires.finish, move(q, grid = GRID) {
       // The edges snap to the sheet grid when grid > 0; entries keep Altium's 2.54 mm pitch.
       const snap = v => Math.round((grid > 0 ? Math.round(v / grid) * grid : v) * 1e6) / 1e6;
       const cardMin = i.kind === "sheetsymbol" ? minSize(was)
+        : isHarnessConn && SH() ? SH().minSize(was)
         : i.calculation ? [Math.min(22, was.w), Math.min(12, was.h)]
         : (i.sticky || i.callout || isFrame(i)) ? [Math.min(16, was.w), Math.min(10, was.h)]
         : [Math.max(grid || 2, 2), Math.max(grid || 2, 2)];
@@ -379,7 +389,7 @@ globalThis.WaffleSchObjects = (() => {
       Object.assign(i, {x:r6(x0), y:r6(y0), w:r6(x1 - x0), h:r6(y1 - y0)});
       if (i.entries) {
         i.entries.forEach((e, n) => {const a = absolute[n]; e.offset = r6(e.side === "left" || e.side === "right" ? a[1] - y0 : a[0] - x0);});
-        reflow(i);
+        if (isHarnessConn && SH()) SH().reflow(i); else reflow(i);
         changed = wires.apply(); changed &&= [i, ...changed];
       }
       return i;
@@ -413,20 +423,24 @@ globalThis.WaffleSchObjects = (() => {
       if (i.netClass != null && typeof i.netClass !== "string" || i.diffPair != null && typeof i.diffPair !== "string") invalid();
     }
     if (!KINDS.has(i.kind)) return;
-    if (i.kind !== "bus" && (!num(i.x) || !num(i.y))) invalid();
+    if (i.kind !== "bus" && i.kind !== "signalharness" && (!num(i.x) || !num(i.y))) invalid();
     if (i.angle != null && !num(i.angle)) invalid();
     switch (i.kind) {
       case "power":
         if (!str(i.text) || !one(i.style, Object.hasOwn(POWER, i.style)) || !([0, 1, 2, 3].includes(i.direction) || lenient && Number.isInteger(i.direction)) || (i.showName != null && typeof i.showName !== "boolean")) invalid();
         break;
       case "port":
-        if (!str(i.text) || !one(i.io, IO.includes(i.io)) || (i.width != null && (!num(i.width) || i.width <= 0))) invalid();
+        if (!str(i.text) || !one(i.io, IO.includes(i.io)) || (i.width != null && (!num(i.width) || i.width <= 0)) || (i.harnessType != null && (!str(i.harnessType) || i.harnessType.length > 128))) invalid();
         break;
-      case "offsheet": if (!str(i.text) || (i.io !== undefined && !one(i.io, IO.includes(i.io)))) invalid(); break;
+      case "offsheet": if (!str(i.text) || (i.io !== undefined && !one(i.io, IO.includes(i.io))) || (i.harnessType != null && (!str(i.harnessType) || i.harnessType.length > 128))) invalid(); break;
       case "sheetsymbol":
         if (!num(i.w) || i.w <= 0 || !num(i.h) || i.h <= 0 || !str(i.name) || !str(i.sheet) || (i.file != null && !str(i.file)) || !Array.isArray(i.entries)) invalid();
         if (i.repeat != null && (!plain(i.repeat) || !Number.isInteger(i.repeat.from) || !Number.isInteger(i.repeat.to) || Math.abs(i.repeat.to - i.repeat.from) > 255)) invalid();
-        for (const e of i.entries) if (!plain(e) || !str(e.id) || !str(e.name) || !one(e.side, SIDES.includes(e.side)) || !num(e.offset) || !one(e.io, IO.includes(e.io))) invalid();
+        for (const e of i.entries) if (!plain(e) || !str(e.id) || !str(e.name) || !one(e.side, SIDES.includes(e.side)) || !num(e.offset) || !one(e.io, IO.includes(e.io)) || (e.harnessType != null && (!str(e.harnessType) || e.harnessType.length > 128))) invalid();
+        break;
+      case "harnessconnector": case "signalharness":
+        if (SH()) SH().validateItem(i, invalid, lenient);
+        else if (i.kind === "signalharness" && (!Array.isArray(i.points) || i.points.length < 2)) invalid();
         break;
       case "bus":
         if (!Array.isArray(i.points) || i.points.length < 2 || !i.points.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) invalid();
@@ -544,22 +558,25 @@ globalThis.WaffleSchObjects = (() => {
           if (i.schPaint?.offSheet && SCH()?.label) SCH().label(ctx, i, scale, hot);
           else {
             // The untyped Altium-style connector predates the optional direction.
-            const f = frame(i), c = ink(INK.port), w = Math.max(thin, .2);
+            const f = frame(i), c = ink(i.harnessType ? "#10589c" : INK.port), w = Math.max(thin, .2);
             for (const dx of [0, 1.1]) stroke(ctx, [[dx, -1.1], [dx + 1.1, 0], [dx, 1.1]].map(q => A.world(q, f)), false, c, w);
             const at = A.world([2.9, 0], f), turned = ((angle % 360) + 360) % 360;
             text(ctx, i.text, at[0], at[1], {align:turned === 180 ? "right" : "left", angle:turned === 90 || turned === 270 ? -90 : 0, ink:c, negate:true}, scale);
           }
+          if (i.schPaint?.crossReferences) SCH()?.crossReferences(ctx, i, scale, hot);
+          else if (o.liveCrossRef) SCH()?.drawCrossRefText?.(ctx, i, o.liveCrossRef, scale, hot);
           break;
         }
-        const s = portShape(i);
+        const s = portShape(i), isH = !!i.harnessType;
         ctx.save(); ctx.translate(i.x, i.y); ctx.rotate(A.rad(angle));
         ctx.beginPath(); ctx.moveTo(...s.points[0]); for (const q of s.points.slice(1)) ctx.lineTo(...q); ctx.closePath();
-        if (!off) {ctx.fillStyle = INK.portFill; ctx.fill();}
-        ctx.strokeStyle = ink(INK.port); ctx.lineWidth = thin; ctx.stroke();
+        if (!off) {ctx.fillStyle = isH ? "#d4ebff" : INK.portFill; ctx.fill();}
+        ctx.strokeStyle = ink(isH ? "#10589c" : INK.port); ctx.lineWidth = thin; ctx.stroke();
         ctx.restore();
         const mid = A.world([s.textX, 0], {x:i.x, y:i.y, angle});
-        text(ctx, i.text, mid[0], mid[1], {align:"center", ink:ink(INK.portText), angle:angle % 180 ? -90 : 0, size:SIZE * .9, negate:true}, scale);
-        if (off && i.schPaint?.crossReferences) SCH()?.crossReferences(ctx, i, scale, hot);
+        text(ctx, i.text, mid[0], mid[1], {align:"center", ink:ink(isH ? "#0b3d6e" : INK.portText), angle:angle % 180 ? -90 : 0, size:SIZE * .9, negate:true}, scale);
+        if (i.schPaint?.crossReferences) SCH()?.crossReferences(ctx, i, scale, hot);
+        else if (o.liveCrossRef) SCH()?.drawCrossRefText?.(ctx, i, o.liveCrossRef, scale, hot);
         break;
       }
       case "sheetsymbol": {
@@ -581,6 +598,10 @@ globalThis.WaffleSchObjects = (() => {
         break;
       }
       case "busentry": stroke(ctx, [[i.x, i.y], busEntryEnd(i)], false, ink(INK.wire), Math.max(thin, .254)); break;
+      case "harnessconnector": case "signalharness":
+        if (SH()) SH().draw(ctx, i, o);
+        else redrawWhenLoaded("WaffleSchHarness");
+        break;
       case "noerc": {
         const r = .8, c = ink(INK.noerc), w = Math.max(thin, .25);
         stroke(ctx, [[i.x - r, i.y - r], [i.x + r, i.y + r]], false, c, w); stroke(ctx, [[i.x - r, i.y + r], [i.x + r, i.y - r]], false, c, w);
@@ -693,7 +714,7 @@ globalThis.WaffleSchObjects = (() => {
       const resizeGrips = grips(i);
       o.schBox(box(i), resizeGrips.length > 0);
       const S = SCH();
-      if (S?.grip) for (const q of i.kind === "bus" ? i.points : [...hotspots(i), ...resizeGrips.map(g => g.at)]) S.grip(ctx, q, scale);
+      if (S?.grip) for (const q of i.kind === "bus" || i.kind === "signalharness" ? i.points : [...hotspots(i), ...resizeGrips.map(g => g.at)]) S.grip(ctx, q, scale);
     }
   }
   function drawEntry(ctx, s, e, o, ink) {
@@ -706,10 +727,11 @@ globalThis.WaffleSchObjects = (() => {
     if (tipOut) pts.push([w, 0]);
     pts.push([tipOut ? w - t : w, t], [tipIn ? t : 0, t]);
     if (tipIn) pts.push([0, 0]);
+    const isH = !!e.harnessType;
     ctx.beginPath(); pts.map(q => A.world(q, f)).forEach((q, n) => n ? ctx.lineTo(...q) : ctx.moveTo(...q)); ctx.closePath();
-    ctx.fillStyle = INK.entryFill; ctx.fill(); ctx.strokeStyle = ink(INK.entry); ctx.lineWidth = Math.max(.12, .7 / o.scale); ctx.stroke();
+    ctx.fillStyle = isH ? "#d4ebff" : INK.entryFill; ctx.fill(); ctx.strokeStyle = ink(isH ? "#10589c" : INK.entry); ctx.lineWidth = Math.max(.12, .7 / o.scale); ctx.stroke();
     const mid = A.world([w + .6, 0], f), vertical = a === 90 || a === 270;
-    text(ctx, e.name, mid[0], mid[1], {size:SIZE * .85, ink:ink(INK.entry), align:a === 180 || a === 270 ? "right" : "left", angle:vertical ? -90 : 0, negate:true}, o.scale);
+    text(ctx, e.name, mid[0], mid[1], {size:SIZE * .85, ink:ink(isH ? "#0b3d6e" : INK.entry), align:a === 180 || a === 270 ? "right" : "left", angle:vertical ? -90 : 0, negate:true}, o.scale);
   }
 
   // ------------------------------------------------------------------ hop-overs
@@ -796,14 +818,15 @@ globalThis.WaffleSchObjects = (() => {
     const xy = {x:at[0], y:at[1]};
     switch (kind) {
       case "power": return {...base, ...xy, text:o.text || "GND", style:o.style || "gnd", direction:o.direction ?? (["gnd", "signal", "earth"].includes(o.style || "gnd") ? 3 : 1), showName:o.showName ?? true};
-      case "port": return {...base, ...xy, text:o.text || "PORT", io:o.io || "unspecified", angle:o.angle || 0, ...(o.width ? {width:o.width} : {})};
+      case "port": return {...base, ...xy, text:o.text || "PORT", io:o.io || "unspecified", angle:o.angle || 0, ...(o.width ? {width:o.width} : {}), ...(o.harnessType ? {harnessType:o.harnessType} : {})};
       case "offsheet": {
         const io = A.offsheetIO(o.io);
-        return {...base, ...xy, text:o.text || "NET", angle:o.angle || 0, ...(io !== "unspecified" ? {io} : {})};
+        return {...base, ...xy, text:o.text || "NET", angle:o.angle || 0, ...(io !== "unspecified" ? {io} : {}), ...(o.harnessType ? {harnessType:o.harnessType} : {})};
       }
       case "sheetsymbol": return {...base, ...xy, w:o.w || 20.32, h:o.h || 15.24, name:o.name || "U_Sheet", sheet:o.sheet || "", ...(o.file ? {file:o.file} : {}), entries:o.entries || []};
       case "bus": return {...base, points:o.points};
       case "busentry": return {...base, ...xy, angle:o.angle || 0};
+      case "harnessconnector": case "signalharness": return SH()?.make(kind, at, o) || {...base, ...xy, ...o};
       case "noerc": return {...base, ...xy};
       case "directive": {
         const dk = DIRECTIVE_TYPES.includes(o.directiveKind) ? o.directiveKind : "parameterSet";
@@ -830,7 +853,8 @@ globalThis.WaffleSchObjects = (() => {
   function portsOf(doc) {
     const out = [], seen = new Set();
     for (const i of doc?.items || []) {
-      const port = i.kind === "port" ? {name:i.text, io:i.io} : i.kind === "netlabel" && i.schPaint?.type === "port" ? {name:i.text, io:"unspecified"} : null;
+      const port = i.kind === "port" ? {name:i.text, io:i.io, ...(i.harnessType ? {harnessType:i.harnessType} : {})}
+        : i.kind === "netlabel" && i.schPaint?.type === "port" ? {name:i.text, io:"unspecified", ...(i.harnessType ? {harnessType:i.harnessType} : {})} : null;
       if (port && port.name && !seen.has(port.name)) {seen.add(port.name); out.push(port);}
     }
     return out.sort((a, b) => a.name.localeCompare(b.name, "en", {numeric:true}));
@@ -843,7 +867,7 @@ globalThis.WaffleSchObjects = (() => {
       if (have.has(p.name)) continue;
       const side = p.io === "output" ? "right" : "left", used = sides[side];
       let offset = GRID * 2; while (used.includes(offset)) offset += GRID * 2;
-      used.push(offset); out.push({id:A.id(), name:p.name, side, offset, io:p.io || "unspecified"});
+      used.push(offset); out.push({id:A.id(), name:p.name, side, offset, io:p.io || "unspecified", ...(p.harnessType ? {harnessType:p.harnessType} : {})});
     }
     return out;
   }
@@ -878,8 +902,9 @@ globalThis.WaffleSchObjects = (() => {
   // tool is "sch-place": click(p), preview(p), rotate(step), finish() and cancel().
   const COMMANDS = {
     "sch-power":"Power port", "sch-port":"Port", "sch-offsheet":"Off sheet connector", "sch-sheet-symbol":"Sheet symbol",
-    "sch-sheet-entry":"Sheet entry", "sch-bus":"Bus", "sch-bus-entry":"Bus entry", "sch-noerc":"Generic No ERC",
-    "sch-directive-netclass":"Net class directive", "sch-directive-diffpair":"Differential pair directive", "sch-directive-rule":"PCB rule directive",
+    "sch-sheet-entry":"Sheet entry", "sch-bus":"Bus", "sch-bus-entry":"Bus entry",
+    "sch-harness-connector":"Harness connector", "sch-harness-entry":"Harness entry", "sch-signal-harness":"Signal harness",
+    "sch-noerc":"Generic No ERC", "sch-directive-netclass":"Net class directive", "sch-directive-diffpair":"Differential pair directive", "sch-directive-rule":"PCB rule directive",
     "sch-text":"Text string",
     "sch-frame":"Frame", "sch-textframe":"Text frame", "sch-note":"Note", "sch-line":"Line", "sch-rect":"Rectangle", "sch-arc":"Arc", "sch-polygon":"Polygon",
     "sch-image":"Image", "sch-hierarchy-up":"Up hierarchy", "sch-hierarchy-down":"Down hierarchy", "sch-sync-entries":"Synchronize sheet entries and ports",
@@ -924,13 +949,13 @@ globalThis.WaffleSchObjects = (() => {
 
   // ------------------------------------------------------------------ inspector
   const LABELS = {power:"Power port", port:"Port", offsheet:"Off sheet connector", sheetsymbol:"Sheet symbol", bus:"Bus", busentry:"Bus entry",
-    noerc:"No ERC", directive:"Directive", textframe:"Text frame", image:"Image"};
+    harnessconnector:"Harness connector", signalharness:"Signal harness", noerc:"No ERC", directive:"Directive", textframe:"Text frame", image:"Image"};
   function addControls(parent, build, info) {
     if (globalThis.WaffleSchObjectInspector) build(globalThis.WaffleSchObjectInspector, parent);
     else globalThis.WaffleLazy?.appendOnLoad("WaffleSchObjectInspector", parent, build, info);
   }
   function inspector(s, item, c) {
-    if (item.kind === "bus" || item.kind === "busentry" || item.kind === "noerc") return;
+    if (item.kind === "bus" || item.kind === "busentry" || item.kind === "signalharness" || item.kind === "noerc") return;
     addControls(s, (ui, target) => ui.inspector(target, item, c, toolHost), c.info);
   }
   // Signal, Polarity and Tags of net labels, ports, power ports, off-sheet connectors and wires
@@ -957,12 +982,19 @@ globalThis.document && addEventListener("DOMContentLoaded", () => {
   N?.menuItem("place", "sch-directive-netclass", "Directives » Net Class", {after:id, scope:"schematic"});
   N?.menuItem("place", "sch-directive-diffpair", "Directives » Differential Pair", {after:"sch-directive-netclass", scope:"schematic"});
   N?.menuItem("place", "sch-directive-rule", "Directives » PCB Rule", {after:"sch-directive-diffpair", scope:"schematic"});
+  N?.menuItem("place", "sch-harness-connector", "Harness » Harness Connector…", {after:"sch-sheet-entry", scope:"schematic"});
+  N?.menuItem("place", "sch-harness-entry", "Harness » Harness Entry", {after:"sch-harness-connector", scope:"schematic"});
+  N?.menuItem("place", "sch-signal-harness", "Harness » Signal Harness", {after:"sch-harness-entry", scope:"schematic"});
+  N?.menuItem("design", "sch-sync-entries", "Synchronize Sheet Entries and Ports…", {after:"mc-sync", scope:"schematic"});
   try {
     const K = globalThis.WaffleKeymap;
     K?.registerCommand?.({id, title:"Place No ERC on unused pins (selected parts or sheet)", category:"Place", action:id, when:"schematic", defaultKeys:[]});
     K?.registerCommand?.({id:"sch-directive-netclass", title:"Place Net Class directive", category:"Place", action:"sch-directive-netclass", when:"schematic", defaultKeys:[]});
     K?.registerCommand?.({id:"sch-directive-diffpair", title:"Place Differential Pair directive", category:"Place", action:"sch-directive-diffpair", when:"schematic", defaultKeys:[]});
     K?.registerCommand?.({id:"sch-directive-rule", title:"Place PCB Rule directive", category:"Place", action:"sch-directive-rule", when:"schematic", defaultKeys:[]});
+    K?.registerCommand?.({id:"sch-harness-connector", title:"Place harness connector…", category:"Place", action:"sch-harness-connector", when:"schematic", defaultKeys:[]});
+    K?.registerCommand?.({id:"sch-harness-entry", title:"Place harness entry", category:"Place", action:"sch-harness-entry", when:"schematic", defaultKeys:[]});
+    K?.registerCommand?.({id:"sch-signal-harness", title:"Place signal harness", category:"Place", action:"sch-signal-harness", when:"schematic", defaultKeys:[]});
   } catch {}
   N?.ready(h => h.registerAction(id, () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
 }, {once:true});

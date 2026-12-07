@@ -1320,7 +1320,8 @@
                   "track",
                   "graphic",
                   "polygon",
-                  "bus"
+                  "bus",
+                  "signalharness"
                 ]
               }
             },
@@ -1359,7 +1360,8 @@
                   "noerc",
                   "directive",
                   "textframe",
-                  "image"
+                  "image",
+                  "harnessconnector"
                 ]
               }
             }
@@ -1748,7 +1750,9 @@
             "directive",
             "textframe",
             "image",
-            "imageMarkup"
+            "imageMarkup",
+            "harnessconnector",
+            "signalharness"
           ]
         },
         "x": {

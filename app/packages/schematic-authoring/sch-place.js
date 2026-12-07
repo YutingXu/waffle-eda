@@ -53,8 +53,8 @@ globalThis.WaffleSchPlace = (() => {
   const prefixOf = ref => /^(.*?)\d+$/.exec(String(ref || ""))?.[1] ?? String(ref || "").replace(/\?$/, "");
 
   // ------------------------------------------------------------------ parts
-  let part = {def:null, ref:"", value:null, mirror:false, pkgRef:"", sheetId:null};
-  function beginPart(def) {part = {def:def?.id || null, ref:"", value:null, mirror:false, pkgRef:"", sheetId:null};}
+  let part = {def:null, ref:"", value:null, mirror:false, unit:null, displayMode:0, pkgRef:"", sheetId:null};
+  function beginPart(def) {part = {def:def?.id || null, ref:"", value:null, mirror:false, unit:null, displayMode:0, pkgRef:"", sheetId:null};}
   const sameDef = def => part.def === (def?.id || null);
   function parseGate(raw, count) {
     const p = Waffle.parseGateRef(raw, count);
@@ -117,17 +117,19 @@ globalThis.WaffleSchPlace = (() => {
     }
     const continueRun = multi && part.pkgRef && (!doc || !part.sheetId || part.sheetId === doc.id);
     const {used, same} = scanProject(project, continueRun ? part.pkgRef.toUpperCase() : "");
+    const forcedUnit = multi && Number.isInteger(part.unit) && part.unit >= 1 && part.unit <= count ? part.unit : null;
     if (continueRun) {
-      const joined = joinPackage(same, def, count, 1, true);
+      const joined = joinPackage(same, def, count, forcedUnit || 1, !forcedUnit);
       if (joined) return joined;
     }
-    return {ref:nextFree(prefix + "1", used, 1), unit:multi ? 1 : null, packagePart:null, hasMore:multi};
+    return {ref:nextFree(prefix + "1", used, 1), unit:multi ? (forcedUnit || 1) : null, packagePart:null, hasMore:multi};
   }
   function ghostPart(def, project, doc = null) {
     if (!sameDef(def)) beginPart(def);
     const plan = planPart(def, project, doc);
     const out = {ref:plan.ref, mirror:part.mirror};
     if (plan.unit != null) out.unit = plan.unit;
+    if (part.displayMode > 0) { out.displayMode = part.displayMode; if (part.displayMode === 1) out.alt = true; }
     const val = part.value != null ? part.value : plan.packagePart?.value;
     if (val != null) out.value = val;
     return out;
@@ -138,6 +140,8 @@ globalThis.WaffleSchPlace = (() => {
     item.ref = plan.ref;
     if (plan.unit != null) {item.unit = plan.unit; delete item.part;}
     else delete item.unit;
+    if (part.displayMode > 0) { item.displayMode = part.displayMode; if (part.displayMode === 1) item.alt = true; else delete item.alt; }
+    else { delete item.displayMode; delete item.alt; }
     if (part.value != null) item.value = part.value;
     else if (plan.packagePart?.value != null) item.value = plan.packagePart.value;
     if (plan.packagePart?.link) item.link = plan.packagePart.link;
@@ -150,14 +154,15 @@ globalThis.WaffleSchPlace = (() => {
       if (plan.unit != null) {
         part.pkgRef = plan.hasMore ? item.ref : "";
         part.sheetId = plan.hasMore ? (doc?.id || null) : null;
+        part.unit = null;
       }
       if (part.ref) part.ref = plan.hasMore ? item.ref : increment(item.ref, prefs().step);
     }
     return item;
   }
-  // The popover's template: {ref, value, mirror}; ref "" means the next free designator.
+  // The popover's template: {ref, value, mirror, unit, displayMode}; ref "" means the next free designator.
   function setTemplate(change) {
-    for (const k of ["ref", "value", "mirror", "parameters"]) if (change && k in change) {
+    for (const k of ["ref", "value", "mirror", "parameters", "unit", "displayMode"]) if (change && k in change) {
       part[k] = k === "ref" ? String(change.ref || "").trim() : change[k];
       if (k === "ref") {part.pkgRef = ""; part.sheetId = null;}
     }
@@ -540,6 +545,16 @@ globalThis.WaffleSchPlace = (() => {
         const ghost = ghostPart(def, ctx.project(), ctx.doc?.());
         text("Designator", part.ref, v => {setTemplate({ref:v});}, Waffle.gateLabel(ghost, def).ref);
         text("Comment", part.value ?? def?.value ?? def?.name ?? "", v => {part.value = v;});
+        const gates = Waffle.unitCount?.(def) || 1;
+        if (gates > 1) {
+          const gateName = u => u <= 26 ? String.fromCharCode(64 + u) : "#" + u;
+          const opts = [["", "Auto (next gate)"], ...Array.from({length: gates}, (_, idx) => [String(idx + 1), "Gate " + gateName(idx + 1)])];
+          select("Gate", part.unit ? String(part.unit) : "", opts, v => { part.unit = v ? +v : null; });
+        }
+        const modes = def?.symbol && Waffle.displayModesOf ? Waffle.displayModesOf(def.symbol) : ["Normal"];
+        if (modes.length > 1) {
+          select("Display mode", String(Math.min(part.displayMode || 0, modes.length - 1)), modes.map((m, idx) => [String(idx), m]), v => { part.displayMode = Math.max(0, +v || 0); });
+        }
         check("Mirrored", part.mirror, v => {part.mirror = v;});
         break;
       }

@@ -641,6 +641,13 @@ globalThis.WaffleLazy = (() => {
   on({pcb: ["WafflePCBLayerBar", "WaffleViewConfig"]}, "view-config");
   register("WaffleRouteSuggest", {scripts: ["packages/pcb-routing/route-suggest-engine.js", "packages/pcb-routing/route-habits.js", "packages/pcb-routing/route-suggest.js"], css: ["packages/pcb-routing/route-suggest.css"], deps: ["WaffleRouter", "WaffleWorkerPool"]}, ["accept", "next", "prev", "word", "dismiss", "toggle"].map(a => "route-suggest-" + a).concat("route-habits")); // route suggestions
   on(["WaffleRigidFlex"], "view-planning", "split-region", "add-bend-line");
+  // Schematic hierarchy, channels, annotation and signal harnesses (#239 Section 6 Subgroup B).
+  register("WaffleSchHarness", {scripts: ["packages/schematic-authoring/sch-harness.js"]});
+  register("WaffleSheetSync", {scripts: ["packages/schematic-authoring/sheet-sync.js"], css: ["packages/schematic-authoring/sheet-sync.css"], deps: ["WaffleUIKit", "WaffleSchHarness"]});
+  register("WafflePCBAnnotate", {scripts: ["packages/annotate/pcb-annotate.js"], css: ["packages/annotate/pcb-annotate.css"], deps: ["WaffleAnnotate", "WaffleMultichannel", "WaffleUIKit"]}, ["pcb-annotate", "board-channel-overrides"]);
+  register("WaffleChannelTabs", {scripts: ["packages/schematic-authoring/channel-tabs.js"], css: ["packages/schematic-authoring/channel-tabs.css"], deps: ["WaffleSheetConnections", "WaffleMultichannel", "WaffleTabOverflow"]}, ["sch-cross-refs", "sch-update-cross-refs", "sch-clear-cross-refs"]);
+  on(["WaffleSchHarness", "WaffleSchObjectTools"], "sch-harness-connector", "sch-harness-entry", "sch-signal-harness");
+  on(["WaffleSheetSync", "WaffleSchObjectTools"], "sch-sync-entries");
 
   registeringBuiltins = false;
   // Use existing command metadata and a few shared-menu exceptions. Never report the action ID.
@@ -868,6 +875,7 @@ globalThis.WaffleLazy = (() => {
         d.items?.some?.(i => i?.kind === "calculation" || i?.kind === "textframe" && i.calculation != null))) out.push("WaffleCalculationRecords");
     if (project?.revision != null || project?.revisions != null || project?.revisionStore != null) out.push("WaffleRevisions");
     if (project?.multichannel != null || hierarchical(project)) out.push("WaffleMultichannel");
+    if (documents.some(d => d?.kind === "schematic" && d.items?.some?.(i => i?.kind === "harnessconnector" || i?.kind === "signalharness" || i?.harnessType || i?.entries?.some?.(e => e?.harnessType)))) out.push("WaffleSchHarness");
     // Rule sets are validated by WaffleRules; boards also want the rest of the board core.
     if (project?.rules != null || documents.some(d => d?.kind === "pcb" || d?.rules != null)) out.push("WaffleRules");
     if (WaffleRuleScopeDemand(project?.rules) || documents.some(d=>WaffleRuleScopeDemand(d?.rules))) out.push("WaffleDesignQuery");
@@ -906,7 +914,9 @@ globalThis.WaffleLazy = (() => {
     WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb"],
       ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, "pcb"]],
     WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F"], ["rooms-lock", "Lock or unlock rooms", null],
-      ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null]].map(([id, t, k]) => ["rooms:" + id, id, t, "Design", k, "pcb"])
+      ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null]].map(([id, t, k]) => ["rooms:" + id, id, t, "Design", k, "pcb"]),
+    WafflePCBAnnotate: [["pcb-annotate", "pcb-annotate", "Positional re-annotate PCB…", "Tools", null, "pcb"],
+      ["board-channel-overrides", "board-channel-overrides", "Board-level channel designators…", "Tools", null]]
   };
   // Keys of focused lists in lazy modules (registerCommand `focus`): [id, title, category, keys, focus, extra].
   // The list runs them through WaffleKeymap.focusBinding, so they need no module code and are
@@ -944,7 +954,12 @@ globalThis.WaffleLazy = (() => {
       ["design", "room-replicate", "Rooms: Copy Room Formats…", {after: "mc-sync", scope: "pcb"}]],
     WaffleRooms: [["design", "room-move", "Rooms: Move Room", {scope: "pcb"}], ["design", "rooms-fit", "Rooms: Fit Rooms to Components", {after: "room-move", scope: "pcb"}],
       ["design", "rooms-lock", "Rooms: Lock / Unlock Rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show Rooms", {after: "rooms-lock", scope: "pcb", checkable: true, checked: true}],
-      ["design", "room-delete", "Rooms: Delete Room", {after: "rooms-show", scope: "pcb"}]]
+      ["design", "room-delete", "Rooms: Delete Room", {after: "rooms-show", scope: "pcb"}]],
+    WafflePCBAnnotate: [["tools", "pcb-annotate", "Annotation » Positional Re-Annotate PCB…", {scope: "pcb"}],
+      ["tools", "board-channel-overrides", "Annotation » Board-Level Channel Designators…"]],
+    WaffleChannelTabs: [["view", "sch-cross-refs", "Port & Off-Sheet Cross References", {scope: "schematic", checkable: true}],
+      ["tools", "sch-update-cross-refs", "Cross References » Update Sheet Cross References", {scope: "schematic"}],
+      ["tools", "sch-clear-cross-refs", "Cross References » Clear Generated Cross References", {scope: "schematic"}]]
   };
   function stubCommands() {
     const K = globalThis.WaffleKeymap;

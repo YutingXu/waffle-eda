@@ -150,11 +150,11 @@ globalThis.WaffleECO = (() => {
   const wanted=(d,item)=>String(item?.footprintName||d?.activeFootprint||d?.footprintName||d?.footprint?.name||"").trim();
   const changeId=(action,...keys)=>JSON.stringify([action,...keys.map(k=>k??"")]);
   const GROUP_OF={link:"Link Components",addComponent:"Add Components",removeComponent:"Remove Components",ref:"Change Components",
-    value:"Change Components",footprint:"Change Components",param:"Change Components",addNet:"Add Nets",renameNet:"Rename Nets",
+    channelOverride:"Change Components",value:"Change Components",footprint:"Change Components",param:"Change Components",addNet:"Add Nets",renameNet:"Rename Nets",
     removeNet:"Remove Nets",padNet:"Pad Nets",netClass:"Net Classes",diffPair:"Differential Pairs",pcbRule:"Design Rules",room:"Rooms"};
   const GROUPS=[...new Set(Object.values(GROUP_OF))];
-  const RUN_ORDER=["link","removeComponent","ref","value","footprint","param","addComponent","renameNet","addNet","padNet","removeNet","netClass","diffPair","pcbRule","room"];
-  const ACTION_LABEL={link:"Link",addComponent:"Add",removeComponent:"Remove",ref:"Modify designator",value:"Modify comment",footprint:"Change footprint",
+  const RUN_ORDER=["link","removeComponent","ref","channelOverride","value","footprint","param","addComponent","renameNet","addNet","padNet","removeNet","netClass","diffPair","pcbRule","room"];
+  const ACTION_LABEL={link:"Link",addComponent:"Add",removeComponent:"Remove",ref:"Modify designator",channelOverride:"Override channel designator",value:"Modify comment",footprint:"Change footprint",
     param:"Modify parameter",addNet:"Add net",renameNet:"Rename net",removeNet:"Remove net",padNet:"Pad net",netClass:"Net class",diffPair:"Differential pair",pcbRule:"Design rule",room:"Add room"};
   // Extra schematic-direction actions and planners (pin-swap.js: pin and gate swaps from the board).
   const SCH_PLANNERS=[];
@@ -846,6 +846,16 @@ globalThis.WaffleECO = (() => {
         if(after){
           add({...t,action:"ref",id:changeId("ref",c.key),object:before,before,after});
           for(const x of group||[c])finalRefs.set(x.key,up(cx.matched.get(x.key).bp.ref));
+        }else if(group&&globalThis.WaffleMultichannel?.setOverride){
+          for(const x of group){
+            const xm=cx.matched.get(x.key);
+            if(!xm||xm.bp.ref===x.ref)continue;
+            const inst=x.gates[0].p.mcInstance,src=x.gates[0].p.mcSource;
+            const partKey=globalThis.WaffleMultichannel.overrideKey(src);
+            add({...t,component:x.ref,targetId:xm.bp.id,action:"channelOverride",id:changeId("channelOverride",x.key),
+              object:x.ref,before:x.ref,after:xm.bp.ref,instanceId:inst.id,partKey});
+            finalRefs.set(x.key,up(xm.bp.ref));
+          }
         }else issues.add("The board designators of "+before+" do not share one designator under the project's channel naming scheme.");
       }
       if(consistent(p=>p.value??"","comment")&&(bp.value??"")!==c.value)add({...t,action:"value",id:changeId("value",c.key),object:c.ref,before:c.value,after:bp.value??""});
@@ -1161,6 +1171,11 @@ globalThis.WaffleECO = (() => {
   const SCH={
     link:PCB.link,
     ref(env,c){const g=schParts(env,c.sourceIds);expect(g.every(p=>p.ref===c.before));for(const p of g)p.ref=c.after;},
+    channelOverride(env,c){
+      const M=globalThis.WaffleMultichannel;
+      expect(typeof M?.setOverride==="function","Multichannel module is not loaded.");
+      M.setOverride(env.project,c.instanceId,c.partKey,c.after);
+    },
     value(env,c){const g=schParts(env,c.sourceIds);expect(g.every(p=>(p.value??"")===c.before));for(const p of g)p.value=c.after;},
     param(env,c){
       const g=schParts(env,c.sourceIds);
@@ -1240,6 +1255,7 @@ globalThis.WaffleECO = (() => {
     return {...project,library:[...project.library],variants:deep(project.variants),
       ...(project.rules!==undefined?{rules:deep(project.rules)}:{}),
       ...(project.signals!==undefined?{signals:deep(project.signals)}:{}),
+      ...(project.multichannel?{multichannel:deep(project.multichannel)}:{}),
       documents:project.documents.map(d=>d.kind==="pcb"?{...d,items:d.items.map(i=>({...i})),...(d.rooms?{rooms:deep(d.rooms)}:{})}:
         {...d,items:d.items.map(i=>i.kind==="part"?{...i}:i)})};
   }

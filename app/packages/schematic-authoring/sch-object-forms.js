@@ -80,5 +80,40 @@ globalThis.WaffleSchObjectForms = (() => {
     ctx.edit(() => {symbol.entries.push({id:A.id(), name:r.name, side:where.side, offset:where.offset, io:IO.includes(r.io) ? r.io : "unspecified"}); fitSymbol(symbol, {doc, defs:ctx.defs?.()});});
     ctx.info("Entry " + r.name + " added to " + symbol.name + ".");
   }
-  return {ask, sheetSymbol, sheetEntry};
+  async function harnessConnector(c, begin) {
+    const H = globalThis.WaffleSchHarness;
+    const presets = Object.entries(H?.PRESETS || {SPI: ["SCK", "MOSI", "MISO", "CS"], I2C: ["SCL", "SDA"], UART: ["TX", "RX"]});
+    const quick = presets.map(([name, entries]) => ({label: name, values: {harnessType: name, entries: entries.join(", "), side: "right"}}));
+    const r = await ask(c, "Place harness connector", [
+      {key: "harnessType", label: "Harness type", value: "SPI", required: true},
+      {key: "entries", label: "Entries (comma-separated)", value: "SCK, MOSI, MISO, CS"},
+      {key: "side", label: "Harness pin side", value: "right", options: [["right", "Right"], ["left", "Left"], ["top", "Top"], ["bottom", "Bottom"]]}
+    ], {quick, note: "Choose a preset or enter a harness type and signal names. Connect matching harness connectors with a Signal Harness."});
+    if (!r?.harnessType) return;
+    const entries = String(r.entries || "").split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
+    begin("harnessconnector", {harnessType: r.harnessType, side: r.side || "right", entries}, "Click to place " + r.harnessType + " harness connector.");
+  }
+  async function harnessEntry(ctx, p) {
+    const doc = ctx.doc(), A = globalThis.Waffle, H = globalThis.WaffleSchHarness;
+    if (!H) return;
+    const tol = 6 / (ctx.view?.scale?.() || 4);
+    const conn = doc.items.filter(i => i.kind === "harnessconnector").find(i => {
+      const e = H.edgeAt(i, p);
+      return e.distance <= Math.max(tol, .3) && p[0] >= i.x - tol && p[0] <= i.x + i.w + tol && p[1] >= i.y - tol && p[1] <= i.y + i.h + tol;
+    });
+    if (!conn) { ctx.info("Click on the border of a harness connector."); return; }
+    const where = H.edgeAt(conn, p);
+    const r = await ask(ctx, "Add harness entry", [
+      {key: "name", label: "Signal name", value: "SIG" + ((conn.entries?.length || 0) + 1), required: true},
+      {key: "harnessType", label: "Nested harness type (optional)", value: ""}
+    ]);
+    if (!r?.name) return;
+    if ((conn.entries || []).some(e => e.side === where.side && Math.abs(e.offset - where.offset) < 1e-6)) { ctx.info("An entry already sits there."); return; }
+    ctx.edit(() => {
+      conn.entries.push({id: A.id(), name: r.name, side: where.side, offset: where.offset, ...(r.harnessType ? {harnessType: r.harnessType} : {})});
+      H.fitConnector(conn, {doc, defs: ctx.defs?.()});
+    }, "Add harness entry", [conn]);
+    ctx.info("Harness entry " + r.name + " added to " + conn.harnessType + ".");
+  }
+  return {ask, sheetSymbol, sheetEntry, harnessConnector, harnessEntry};
 })();

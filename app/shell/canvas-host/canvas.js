@@ -336,7 +336,11 @@ globalThis.WaffleCanvas = (() => {
     if(!pcb && SCH)SCH.pinText(ctx,i,def,scale,selected);
     if (preview || pcb && opts.hidden?.has(silkLayer(i))) return;
     const pos = referencePositions(i,def,kind,scale);
-    if(!pcb && SCH){SCH.refs(ctx,A.gateLabel?A.gateLabel(i,def):i,pos,scale,selected);globalThis.WaffleSchObjects?.drawParams(ctx,i,pos,scale,selected);return;}
+    if(!pcb && SCH){
+      const shown = opts.compiledView ? opts.compiledView.displayPart(i) : i;
+      SCH.refs(ctx,A.gateLabel?A.gateLabel(shown,def):shown,pos,scale,selected);
+      globalThis.WaffleSchObjects?.drawParams(ctx,i,pos,scale,selected);return;
+    }
     const refAt = i.refAt ? A.world(i.refAt,i) : pos.ref;
     const valAt = i.valueAt ? A.world(i.valueAt,i) : pos.value;
     const ink = pcb ? (substrate ? color.silk : color.ink) : color.ink;
@@ -614,7 +618,7 @@ globalThis.WaffleCanvas = (() => {
     }
     if (schObj&&schObj.KINDS.has(i.kind)) {
       schObj.draw(ctx,i,{doc,defs,project:opts.project,purpose:opts.purpose,print:opts.print,calculationRecords:opts.calculationRecords,widgetViews:opts.widgetViews,assets:opts.assets,policy:opts.notePolicy,viewport:opts.imageViewport,
-        scale,selected,lit:lit||!scoped&&!!opts.highlight&&i.text===opts.highlight,select:accent,schBox});
+        liveCrossRef:opts.liveCrossRefs?.get(i.id)||null,scale,selected,lit:lit||!scoped&&!!opts.highlight&&i.text===opts.highlight,select:accent,schBox});
       return;
     }
     if (i.kind==="part") {

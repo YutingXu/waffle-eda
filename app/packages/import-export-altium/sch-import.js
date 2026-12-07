@@ -175,7 +175,7 @@ globalThis.WaffleSCH = (() => {
       // Records of another part of a placed multi-part component: [component, part] (import report only).
       const inactive = fidelity ? new Map() : null;
       recs=records;
-      const components=new Map(),ports=[],sheetSymbols=new Map(),harness=[],crossRefs=new Map(),connectorLabels=new Map(),parameterSets=new Map(),modelsByRecord=new Map(),modelListsByRecord=new Map();
+      const components=new Map(),ports=[],sheetSymbols=new Map(),harnessConnectors=new Map(),crossRefs=new Map(),connectorLabels=new Map(),parameterSets=new Map(),modelsByRecord=new Map(),modelListsByRecord=new Map();
       const rects=new WeakSet(),pinLabels=new WeakMap();
       const sheet=records.find(r=>Number(r.RECORD)===31)||{};
       const settings=appearance?sheetSettings(sheet):null;
@@ -434,11 +434,12 @@ globalThis.WaffleSCH = (() => {
           const start=local(position),end=[start[0]+len*direction[0],start[1]+len*direction[1]];
           const number=String(r.DESIGNATOR??""),pinName=r.NAME||"";
           const hidden=Boolean(flags&4), s0=c.symbol.shapes.length, x0=c.pinText.length;
-          if(hidden)simplified.add("Hidden pins retain their locations. Implicit hidden-pin net assignments require review.");
+          const connectTo=hidden&&r.CONNECTTO?String(r.CONNECTTO).trim():"";
+          if(hidden&&!pinName&&!connectTo)simplified.add("Hidden pins retain their locations. Implicit hidden-pin net assignments require review.");
           const swap=r.SWAPIDPIN!=null?String(r.SWAPIDPIN).trim():"";
           const swapPart=R.parseSwapIdPart(r.SWAPIDPART);
-          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
-          kept(c.symbol.pins.at(-1));if(hidden)approximated("Implicit hidden-pin net assignment requires review.");
+          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(connectTo?{connectTo}:{}),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
+          kept(c.symbol.pins.at(-1));if(hidden&&!pinName&&!connectTo)approximated("Implicit hidden-pin net assignment requires review.");
           if(!hidden){
             // A pin record has no width. Altium draws the pin line with the Small pen, the same as a Small wire.
             if(len>0)c.symbol.shapes.push({...path([start,end]),...(appearance?{schPaint:{...stroke(r,"#000000"),width:smallPen}}:{})});
@@ -500,8 +501,8 @@ globalThis.WaffleSCH = (() => {
         if(t===29 && doc && !c){addItem({id:A.id(),kind:"junction",...xy(position),...(appearance?{schPaint:{ink:ink(r.COLOR,"#800000")}}:{})},idx);recognized++;continue;}
         if(t===18 && doc && !c){
           const text=[r.NAME,r.TEXT].find(value=>value?.trim());
-          if(text){ports.push({record:r,index:idx,text});approximated(r.HARNESSTYPE?"Harness name retained without harness member connections.":"Port represented by a net label.");}else count("unnamed ports");
-          if(r.HARNESSTYPE)harness.push(r.HARNESSTYPE);
+          const harnessType=r.HARNESSTYPE?String(r.HARNESSTYPE).trim():"";
+          if(text){ports.push({record:r,index:idx,text,harnessType});approximated("Port represented by a net label.");}else count("unnamed ports");
           recognized++;continue;
         }
         if(t===30 && doc && !c && selectedImage && /^notebook-[0-9a-f]{64}\.png$/.test(r.FILENAME||"")){
@@ -562,12 +563,39 @@ globalThis.WaffleSCH = (() => {
           sheetSymbols.set(idx,item);addItem(item,idx);recognized++;continue;
         }
         if((t===16||t===32||t===33) && doc && sheetSymbols.has(owner)){
-          kept();if(r.HARNESSTYPE)approximated("Harness member connections omitted.");
+          kept();
           const s=sheetSymbols.get(owner);
           if(t===32)s.name=r.TEXT||s.name;
           else if(t===33)s.file=r.TEXT||"";
-          else{if(r.HARNESSTYPE)harness.push(r.HARNESSTYPE);s.entries.push({id:ids?ids.record(r,"entry",{owner:s.id,name:r.NAME||"",side:r.SIDE}):A.id(),name:r.NAME||"",side:["left","right","top","bottom"][numeric(r.SIDE)]||"left",
-            offset:numeric(r.DISTANCEFROMTOP)*2.54+numeric(r.DISTANCEFROMTOP_FRAC1)*.0000254,io:["unspecified","output","input","bidirectional"][numeric(r.IOTYPE)]||"unspecified"});}
+          else{
+            const harnessType=r.HARNESSTYPE?String(r.HARNESSTYPE).trim():"";
+            s.entries.push({id:ids?ids.record(r,"entry",{owner:s.id,name:r.NAME||"",side:r.SIDE}):A.id(),name:r.NAME||"",side:["left","right","top","bottom"][numeric(r.SIDE)]||"left",
+              offset:numeric(r.DISTANCEFROMTOP)*2.54+numeric(r.DISTANCEFROMTOP_FRAC1)*.0000254,io:["unspecified","output","input","bidirectional"][numeric(r.IOTYPE)]||"unspecified",...(harnessType?{harnessType}:{})});
+          }
+          recognized++;continue;
+        }
+        if(t===215 && doc && !c){
+          const w=mm(r,"XSIZE")||10.16,h=mm(r,"YSIZE")||10.16;
+          const sideCode=r.HARNESSCONNECTORSIDE??r.SIDE;
+          const side=["left","right","top","bottom"][numeric(sideCode,1)]||"right";
+          const rawOff=r.PRIMARYCONNECTIONPOSITION!=null?mm(r,"PRIMARYCONNECTIONPOSITION"):0;
+          const offset=rawOff>0?rawOff:(side==="left"||side==="right"?h:w)/2;
+          const item={id:A.id(),kind:"harnessconnector",...xy(position),w,h,harnessType:r.HARNESSTYPE?String(r.HARNESSTYPE).trim():"HARNESS",side,offset,entries:[]};
+          harnessConnectors.set(idx,item);addItem(item,idx);recognized++;continue;
+        }
+        if((t===216||t===217) && doc && harnessConnectors.has(owner)){
+          kept();
+          const hc=harnessConnectors.get(owner);
+          if(t===217){const txt=String(r.TEXT||"").trim();if(txt)hc.harnessType=txt;}
+          else{
+            const harnessType=r.HARNESSTYPE?String(r.HARNESSTYPE).trim():"";
+            hc.entries.push({id:ids?ids.record(r,"hentry",{owner:hc.id,name:r.NAME||"",side:r.SIDE}):A.id(),name:r.NAME||"",side:["left","right","top","bottom"][numeric(r.SIDE)]||"left",
+              offset:numeric(r.DISTANCEFROMTOP)*2.54+numeric(r.DISTANCEFROMTOP_FRAC1)*.0000254,...(harnessType?{harnessType}:{})});
+          }
+          recognized++;continue;
+        }
+        if(t===218 && doc && !c){
+          const points=vertices(r);if(points.length>=2)addItem({id:A.id(),kind:"signalharness",points},idx);
           recognized++;continue;
         }
         count(recordNames[t] || "record type "+(r.RECORD??"unknown"));
@@ -770,23 +798,22 @@ globalThis.WaffleSCH = (() => {
         footprints.set(matched.id,matched);
       }
       if(kinds.size)simplified.add("Component types kept for ERC and BOM: "+[...kinds].map(([k,n])=>n+" × "+KIND_NAMES[k]).join(", ")+".");
-      if(harness.length)simplified.add("Harnesses are not imported: "+harness.length+" × harness ports and sheet entries ("+[...new Set(harness)].slice(0,4).join(", ")+") keep their names, but harness members do not connect.");
       if(doc && ports.length){
         const terminals=new Set();
         for(const item of doc.items){
-          if(item.kind==="wire")for(const p of item.points)terminals.add(A.pointKey(p));
+          if(item.kind==="wire"||item.kind==="signalharness")for(const p of item.points)terminals.add(A.pointKey(p));
           if(item.kind==="part")for(const pin of A.pins(item,footprints.get(item.def),"schematic"))terminals.add(A.pointKey(pin.at));
         }
-        for(const {record:r,index,text} of ports){
+        for(const {record:r,index,text,harnessType} of ports){
           const start=at(r),width=mm(r,"WIDTH"),end=start.slice();
           if(numeric(r.STYLE)<4)end[0]+=width;else end[1]-=width;
           const startWired=terminals.has(A.pointKey(start)),endWired=terminals.has(A.pointKey(end));
           const p=endWired&&!startWired?end:start;
-          if(startWired&&endWired&&!A.same(start,end))addItem({id:A.id(),kind:"wire",points:[start,end]},index,"portBridge");
+          if(startWired&&endWired&&!A.same(start,end))addItem({id:A.id(),kind:harnessType?"signalharness":"wire",points:[start,end]},index,"portBridge");
           const paint=appearance?{...textPaint(r,fonts),type:"port",style:numeric(r.STYLE),width,height:mm(r,"HEIGHT")||2.54,
             offset:delta(start,p),ink:ink(r.COLOR,"#800000"),paper:ink(r.AREACOLOR,"#ffff80"),textInk:ink(r.TEXTCOLOR,"#800000"),
             align:["center","right","left"][numeric(r.ALIGNMENT)]||"center"}:null;
-          const item={id:A.id(),kind:"netlabel",...xy(p),text,...(paint?{schPaint:paint}:{})};
+          const item={id:A.id(),kind:"netlabel",...xy(p),text,...(harnessType?{harnessType}:{}),...(paint?{schPaint:paint}:{})};
           addItem(item,index,"portLabel");if(crossRefs.has(index))connectorLabels.set(index,item);
         }
         simplified.add(appearance?"Ports connect across sheets as Project Options → Net identifier scope sets.":"Ports use net labels.");

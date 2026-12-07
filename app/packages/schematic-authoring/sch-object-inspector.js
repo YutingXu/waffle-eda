@@ -143,6 +143,7 @@ globalThis.WaffleSchObjectInspector = (() => {
       case "port": case "offsheet":
         complete(field(s, "Name", item.text, v => v.trim() && edit(() => {item.text = v.trim();})), item.kind, c);
         ioField(s, item, c, field);
+        field(s, "Harness type", item.harnessType || "", v => edit(() => {const t = v.trim(); if (t) item.harnessType = t; else delete item.harnessType;}));
         if (item.kind === "port") {
           field(s, "Width (" + c.unit() + ")", item.width ? A.units.value(item.width, c.unit()) : "", v => edit(() => {const n = A.units.parse(v, c.unit()); if (n > 0) item.width = n; else delete item.width;}));
         }
@@ -178,6 +179,60 @@ globalThis.WaffleSchObjectInspector = (() => {
           list.append(r);
         }
         if (item.entries.length) {s.append(el("h4", "Sheet entries", "sch-subhead")); s.append(list);}
+        break;
+      }
+      case "harnessconnector": {
+        const H = globalThis.WaffleSchHarness;
+        field(s, "Harness type", item.harnessType || "", v => v.trim() && edit(() => { item.harnessType = v.trim(); }));
+        field(s, "Pin side", item.side || "right", v => {
+          let touched;
+          edit(() => {
+            const w = H?.connectorWires(c.doc(), c.defs?.(), item);
+            item.side = v;
+            if (H) H.fitConnector(item, {doc: c.doc(), defs: c.defs?.()});
+            w?.apply(); w?.finish();
+            touched = [item, ...(w?.affected || [])];
+          }, () => touched);
+        }, {options: SIDES.map(v => [v, v[0].toUpperCase() + v.slice(1)])});
+        len("Width", "w"); len("Height", "h");
+        const actions = el("div", null, "inspect-actions");
+        if (H && item.entries?.length) actions.append(button("Fit to entries", () => {
+          let touched;
+          edit(() => { const w = H.connectorWires(c.doc(), c.defs?.(), item); H.fitConnector(item, {snug: true}); w.apply(); w.finish(); touched = [item, ...w.affected]; }, () => touched);
+        }));
+        actions.append(button("Add entry", () => {
+          let touched;
+          edit(() => {
+            const w = H?.connectorWires(c.doc(), c.defs?.(), item);
+            const side = H ? H.oppositeSide(item.side || "right") : "left";
+            const used = (item.entries || []).filter(e => e.side === side).map(e => e.offset);
+            let offset = grid; while (used.includes(offset)) offset += grid;
+            item.entries.push({id: A.id(), name: "SIG" + ((item.entries?.length || 0) + 1), side, offset});
+            if (H) H.fitConnector(item, {doc: c.doc(), defs: c.defs?.()});
+            w?.apply(); w?.finish();
+            touched = [item, ...(w?.affected || [])];
+          }, () => touched);
+        }));
+        s.append(actions);
+        const list = el("div", null, "sch-entries");
+        for (const e of item.entries || []) {
+          const r = el("div", null, "sch-entry-row");
+          const name = el("input"); name.value = e.name; name.setAttribute("aria-label", "Harness entry name"); name.onchange = () => name.value.trim() && edit(() => { e.name = name.value.trim(); });
+          const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", "Harness entry side");
+          side.onchange = () => {
+            let touched;
+            edit(() => {
+              const w = H?.connectorWires(c.doc(), c.defs?.(), item);
+              e.side = side.value;
+              if (H) H.reflow(item);
+              w?.apply(); w?.finish();
+              touched = [item, ...(w?.affected || [])];
+            }, () => touched);
+          };
+          r.append(name, side, button("×", () => edit(() => { item.entries = item.entries.filter(x => x !== e); }), "sch-entry-remove"));
+          list.append(r);
+        }
+        if (item.entries?.length) { s.append(el("h4", "Harness entries", "sch-subhead")); s.append(list); }
         break;
       }
       case "textframe":

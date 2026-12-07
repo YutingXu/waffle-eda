@@ -594,7 +594,8 @@
   const gridText=()=>"Snap grid "+len(doc().grid);
   const overview=()=>pcb()?"Board layout":"Schematic";
   const propLabel={frame:"Frame",...(globalThis.WaffleSchObjects?.LABELS||{}),part:"Component",wire:"Wire",track:"Track",via:"Via",pad:"Pad",label:"Text",netlabel:"Net label",junction:"Junction",graphic:"Graphic"};
-  const lineOpts=()=>({hidden,layer,layerMode,grid,selected,selectedIds,highlight,showUnrouted,transientGeometry:!!drag?.before,routing:routing()||tool==="via",width:routeWidth});
+  const lineOpts=()=>({hidden,layer,layerMode,grid,selected,selectedIds,highlight,showUnrouted,transientGeometry:!!drag?.before,routing:routing()||tool==="via",width:routeWidth,
+    ...(!pcb()&&globalThis.WaffleChannelTabs?WaffleChannelTabs.canvasOptions(navHost,doc()):{})});
   const blockOverlay=()=>globalThis.WaffleBlocks?.overlay(pointer)||null;
   const touchFree=()=>globalThis.WaffleCanvasInput?.ignoreSnap() || globalThis.WaffleTouchPrecision?.free(canvas);
   const snapAt=p=>touchFree()?p:useRouter()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.snap(p):(pcbEdit&&pcb()&&pcbEdit.snap(p))||view.snapPoint(doc(),defs,p,{...lineOpts(),grid:pcbEdit&&pcb()?pcbEdit.snapPrefs.grid:true});
@@ -1236,7 +1237,7 @@
         const activeFp=board?A.resolveFootprint(def,item):null,fps=A.footprintsOf(def);
         const lib=board?["Footprint",activeFp?.name||def.name]:["Symbol",def.name];
         if(!board)row(s,...lib);
-        field(s,"Designator",item.ref,v=>{if(doc().items.some(i=>i!==item&&i.kind==="part"&&i.ref===v)){info("This designator is already in use.");inspect();return;}editItem(()=>{item.ref=v;});});
+        field(s,"Designator",item.ref,v=>{const share=A.canShareDesignator?A.canShareDesignator(doc(),item,v,defs):{ok:!doc().items.some(i=>i!==item&&i.kind==="part"&&i.ref===v),link:null};if(!share.ok){info("This designator is already in use.");inspect();return;}editItem(()=>{item.ref=v;if(share.link)item.link=share.link;});});
         field(s,"Comment",item.value,v=>editItem(()=>{item.value=v;}),{allowEmpty:true,key:"value",valueUnit:true,
           numericUnit:({R:"Ω",C:"F",L:"H"})[String(defs.get(item.def)?.prefix || item.ref || "").charAt(0).toUpperCase()]});
         if(board){
@@ -1321,7 +1322,9 @@
     const projectName=$("project-name"),kind=$("doc-kind"),kindLabel=overview();
     if(projectName&&projectName.textContent!==project.name)projectName.textContent=project.name;
     if(kind&&kind.textContent!==kindLabel)kind.textContent=kindLabel;
-    renderComponents();inspect(reuseOverview);syncTools();if(structure)syncSplit();draw();}
+    renderComponents();inspect(reuseOverview);syncTools();if(structure)syncSplit();
+    if(!pcb()){if(globalThis.WaffleChannelTabs)WaffleChannelTabs.sync(navHost);else if(globalThis.WaffleHierarchy&&globalThis.WaffleLazy&&project.documents.filter(d=>d.kind==="schematic").length>1){const insts=WaffleHierarchy.instancesCached(project).instances;if(insts.filter(i=>i.doc.id===current).length>1||doc().items.some(i=>i.kind==="port"||i.kind==="offsheet"||i.schPaint?.offSheet||i.schPaint?.type==="port"))WaffleLazy.need("WaffleChannelTabs").then(m=>{m.sync(navHost);navHost.redraw?.();},()=>{});}}else globalThis.WaffleChannelTabs?.hide?.();
+    draw();}
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
   function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.preferredDocument(project,"pcb",current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
@@ -2111,7 +2114,7 @@
     case "scripting-console":globalThis.WaffleScripting?.toggle();break;
     case "print":case "export-pdf":if(!printTarget(a))workflow(a);break;
     case "board-shape":case "board-dimensions":case "board-cutouts":case "board-wizard":case "import-dxf":case "export-dxf":
-    case "compare":case "connectivity":case "export":case "symbols":case "blocks":case "eco":case "eco-reverse":case "rules":case "import-rules":case "mcp":case "bom":case "annotate":case "annotate-quiet":case "annotate-force":case "annotate-reset":case "fab":case "fab-outputs":case "output-jobs":case "step":case "logo":case "stackup":case "import-stackup":case "viaStack":case "viaTemplates":case "fabProfiles":case "rule-sets":case "via-stubs":case "compile":case "erc":case "messages":case "length":case "autoroute":case "autoroute-all":case "autoroute-net":case "autoroute-connection":case "autoroute-component":case "autoroute-area":case "fanout":workflow(a);break;
+    case "compare":case "connectivity":case "export":case "symbols":case "blocks":case "eco":case "eco-reverse":case "rules":case "import-rules":case "mcp":case "bom":case "annotate":case "annotate-quiet":case "annotate-force":case "annotate-reset":case "pcb-annotate":case "board-channel-overrides":case "fab":case "fab-outputs":case "output-jobs":case "step":case "logo":case "stackup":case "import-stackup":case "viaStack":case "viaTemplates":case "fabProfiles":case "rule-sets":case "via-stubs":case "compile":case "erc":case "messages":case "length":case "autoroute":case "autoroute-all":case "autoroute-net":case "autoroute-connection":case "autoroute-component":case "autoroute-area":case "fanout":workflow(a);break;
     case "phase-tune-static":
       if(!globalThis.WaffleLength||!pcb()){info("Open a board layout to match pair phase.");break;}
       WaffleLength.matchPhase(doc(),defs,{rounding:lengthPrefs.rounding,edit,info});break;
@@ -2195,7 +2198,8 @@
     case "smart-guides":smartGuides=!smartGuides;prefOut("pcb.smartGuides",smartGuides);info(smartGuides?"Smart guides on. Hold Ctrl (⌘) while dragging to suspend them.":"Smart guides off.");break;
     case "sch-power":case "sch-port":case "sch-offsheet":case "sch-sheet-symbol":case "sch-sheet-entry":case "sch-bus":case "sch-bus-entry":
     case "sch-noerc":case "sch-text":case "sch-textframe":case "sch-frame":case "sch-note":case "sch-line":case "sch-rect":case "sch-arc":case "sch-polygon":
-    case "sch-image":case "sch-hierarchy-up":case "sch-hierarchy-down":case "sch-sync-entries":schObjects(a);break;case "sch-hop-overs":schObjects(a);prefOut("schematic.hopOvers",!!doc()?.hopOvers);break;
+    case "sch-image":case "sch-hierarchy-up":case "sch-hierarchy-down":case "sch-sync-entries":case "sch-harness-connector":case "sch-harness-entry":case "sch-signal-harness":schObjects(a);break;case "sch-hop-overs":schObjects(a);prefOut("schematic.hopOvers",!!doc()?.hopOvers);break;
+    case "sch-cross-refs":case "sch-update-cross-refs":case "sch-clear-cross-refs":globalThis.WaffleChannelTabs?.act?.(a,navHost);break;
     case "delete":deleteSelection();break;
     case "sch-calculation":globalThis.WaffleCalculationSheet?.compose(navHost);break;
     case "fit":glide(fit);break;case "zoom-in":case "zoom-out":glide(()=>view.zoom(a==="zoom-in"?1.25:0.8),{relative:true});draw();break;case "grid":grid=!grid;syncTools();draw();break;case "toggle-units":toggleUnits();break;

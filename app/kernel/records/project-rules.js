@@ -448,7 +448,7 @@ globalThis.WaffleProjectRules = (() => {
     for (const [waiver, id] of rebind) waiver.ruleId = id;
     for (const d of boards) { classes(project, d, d.rules); delete d.rules; }
     const hints = docs.filter(d => typeof d?.netScope === "string").map(d => d.netScope);
-    if (hints.length && !hints.includes("global") && ["automatic", "flat", "hierarchical"].includes(hints[0]) && !book(project).list.some(r => r.type === "ercNetScope"))
+    if (hints.length && !hints.includes("global") && ["automatic", "flat", "hierarchical", "strict-hierarchical"].includes(hints[0]) && !book(project).list.some(r => r.type === "ercNetScope"))
       edit(project, b => { b.list.push({id: G.Waffle.id(), type: "ercNetScope", name: "NetIdentifierScope", enabled: true, priority: 1, scope: G.WaffleDesignQueryRecord.selector("all"), where: "schematic", netScope: hints[0]}); });
     return boards.length;
   }

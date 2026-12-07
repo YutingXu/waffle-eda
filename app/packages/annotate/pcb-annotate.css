@@ -1,0 +1,67 @@
+/* Positional PCB Re-Annotation & Board-Level Channel Overrides dialogs. */
+.pcb-ann-dialog {
+  width: round(down, min(980px, calc(100vw - 40px)), 1px);
+  max-height: round(down, min(88vh, 820px), 1px);
+}
+.pcb-ann-split {
+  display: grid;
+  grid-template-columns: minmax(280px, .85fr) minmax(360px, 1.15fr);
+  gap: 14px;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.pcb-ann-config,
+.pcb-ann-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.pcb-ann-config h3,
+.pcb-ann-preview h3 {
+  margin: 6px 0 2px;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 4px;
+}
+.pcb-ann-back {
+  margin-top: 8px;
+}
+.pcb-ann-list {
+  flex: 1;
+  min-height: 180px;
+}
+.pcb-ann-status {
+  margin-inline-end: auto;
+}
+.pcb-ov-dialog {
+  width: round(down, min(780px, calc(100vw - 40px)), 1px);
+}
+.pcb-ov-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.pcb-ov-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pcb-ov-bar input {
+  flex: 1;
+}
+.pcb-ov-wrap {
+  max-height: min(54vh, 420px);
+}
+@media (max-width: 760px) {
+  .pcb-ann-split {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: auto;
+  }
+}

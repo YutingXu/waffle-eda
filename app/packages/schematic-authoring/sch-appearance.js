@@ -40,7 +40,7 @@ globalThis.WaffleSchAppearance = (() => {
   }
   function pageBounds(doc, defs, ink){
     if (isInfinite(doc)) return drawingBounds(doc, defs, ink);
-    const p=doc.schDrawing||doc.schRestored?.sheet,s=p?null:sheetOf(doc),w=p?.width||s.width,h=p?.height||s.height;
+    const p=doc.schDrawing||doc.schRestored?.sheet,s=p?.width&&p?.height?null:sheetOf(doc),w=p?.width||s.width,h=p?.height||s.height;
     if (doc.sheetOrigin==="top-left" || (doc.sheet?.size||p) && /\.kicad_sch$/i.test(doc.sourceName || "")) return [0,0,w,h];
     return doc.sheetOrigin==="bottom-left"||doc.sourceName?[0,-h,w,0]:[-12.7,-12.7,w-12.7,h-12.7];
   }
@@ -502,11 +502,43 @@ globalThis.WaffleSchAppearance = (() => {
     ctx.restore();
     crossReferences(ctx,i,scale,highlight);
   }
+  // Zone label for a point on a schematic sheet (exact same ISO/ANSI math as page()).
+  function zoneOf(doc, point) {
+    if (!doc || doc.kind !== "schematic" || !Array.isArray(point) || isInfinite(doc)) return "";
+    const p = doc.schDrawing || doc.schRestored?.sheet;
+    if (p?.border === false || p?.zones === false) return "";
+    const [left, top, right, bottom] = pageBounds(doc), w = right - left, h = bottom - top;
+    if (!(w > 0 && h > 0)) return "";
+    const sheet = p ? null : sheetOf(doc), ansi = sheet?.family === "ANSI";
+    const inset = Math.min(sheet?.margin || 5.08, w * .07, h * .07);
+    const x = left + inset, y = top + inset, r = right - inset, b = bottom - inset;
+    const iw = r - x, ih = b - y;
+    if (!(iw > 0 && ih > 0)) return "";
+    const cols = clamped(p?.zonesX || sheet?.zonesX || 6, 1, 32), rows = clamped(p?.zonesY || sheet?.zonesY || 4, 1, 26);
+    const ci = Math.max(0, Math.min(cols - 1, Math.floor((point[0] - x) / (iw / cols))));
+    const ri = Math.max(0, Math.min(rows - 1, Math.floor((point[1] - y) / (ih / rows))));
+    return zoneLetter(ansi ? rows - 1 - ri : ri, ansi) + String(ansi ? cols - ci : ci + 1);
+  }
   function crossReferences(ctx,i,scale,highlight){
     for(const caption of i.schPaint?.crossReferences||[]){
       const at=A.world(caption.at,i);
       glyph(ctx,caption.text,...at,upright(ctx,{...caption,angle:caption.angle+(i.angle||0)}),scale,highlight?select:null);
     }
+  }
+  function drawCrossRefText(ctx, item, text, scale, highlight) {
+    if (!text || !item) return;
+    const off = A.isOffsheet ? A.isOffsheet(item) : item.kind === "offsheet";
+    const angle = off ? A.offsheetAngle(item) : (item.angle || 0);
+    const turned = ((Math.round(angle) % 360) + 360) % 360;
+    const w = globalThis.WaffleSchObjects?.portShape ? WaffleSchObjects.portShape(item).w : (String(item.text || "").length * fontSize * .62 + 2.6);
+    const dx = off && A.offsheetIO(item.io) === "unspecified" ? (w + 1.4) : (w + 1.0);
+    const at = A.world([dx, 0], {x: item.x, y: item.y, angle: turned});
+    const vertical = turned === 90 || turned === 270;
+    const align = turned === 180 ? "right" : "left";
+    glyph(ctx, "[" + text + "]", at[0], at[1], {
+      family: system, size: fontSize * .78, align: vertical ? "left" : align, baseline: "middle",
+      angle: vertical ? -90 : 0, ink: highlight ? select : border
+    }, scale, highlight ? select : null);
   }
   // Altium marks a selection with a thin dashed outline in its selection green and
   // small square grips; resizable cards use a tight outline with clean rounded handles.
@@ -668,5 +700,5 @@ globalThis.WaffleSchAppearance = (() => {
     ctx.info("Restored sheet appearance · "+matched+" matched objects"+(custom?" · "+custom+" custom symbol placements kept":""));
   }
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
-  return {sheetSizes:SIZES,isInfinite,drawingBounds,sheetOf,validateSheet,resolveSpecialStrings,setProject,sheetSettings,pageBounds,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
+  return {sheetSizes:SIZES,isInfinite,drawingBounds,sheetOf,validateSheet,resolveSpecialStrings,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
 })();
