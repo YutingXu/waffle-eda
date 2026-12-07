@@ -209,7 +209,9 @@ mod abi {
             return match pour::component(&task, &s.i32_in[2], mode == 2) {
                 Ok((edges, st)) => {
                     s.i32_out[0] = edges;
-                    s.u32_out[0] = vec![st.passes, st.edges, st.merged, st.faces.unwrap_or(0), st.rays.unwrap_or(0)];
+                    // [passes, edges, merged, faces, rays, stuck?, stuck x, stuck y] (x and y as i32 bits)
+                    let (x, y) = st.stuck.unwrap_or((0, 0));
+                    s.u32_out[0] = vec![st.passes, st.edges, st.merged, st.faces.unwrap_or(0), st.rays.unwrap_or(0), st.stuck.is_some() as u32, x as u32, y as u32];
                     0
                 }
                 Err(pour::Error::Invalid) => -1,

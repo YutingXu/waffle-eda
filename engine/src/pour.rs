@@ -72,6 +72,9 @@ pub struct Stats {
     pub face_fallback: bool,
     pub broken_rings: u32,
     pub dead_islands: u32,
+    /// Where the ordinary split stopped (the vertex the sweep could not pass), when it did: a place
+    /// to look for a crossing the snap round needs (polygon-pour.js stuckWitness).
+    pub stuck: Option<(i32, i32)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -228,7 +228,9 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       }
       const status = mode ? api.pour_component(mode) : api.pour_solve();
       if (status === 0 && (mode === 1 || mode === 2)) {
-        return {edges: i32(api.out_i32(0), api.out_i32_len(0)).slice(), metrics: u32(api.out_u32(0), 5).slice()};
+        // stuck: where the ordinary split stopped ([x, y], polygon-pour.js stuckWitness), or null.
+        const m = u32(api.out_u32(0), api.out_u32_len(0));
+        return {edges: i32(api.out_i32(0), api.out_i32_len(0)).slice(), metrics: m.slice(0, 5), stuck: m.length > 7 && m[5] ? [m[6] | 0, m[7] | 0] : null};
       }
       if (status !== 0) return refuse();
       const out = i32(api.out_i32(0), api.out_i32_len(0));

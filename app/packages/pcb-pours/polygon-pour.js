@@ -1563,6 +1563,74 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return Int32Array.from(found);
     }
+    // ---- Two input edges whose split pieces cross (a crossing witness, [e, f] as eight numbers).
+    // The ordinary split cuts each input edge at its rounded crossings with the edges that meet it
+    // (planarize's first pass) and fails where two pieces still meet. The pieces of an edge are
+    // fixed by the edges that meet it, so while no change comes near e or f (every edge that meets
+    // them is then as it was) their pieces are as they were and still meet: the component still
+    // needs the snap round. edgePieces is that first pass for one edge: its hits with every edge of
+    // the component that meets it, each pair rounded as planarize rounds it (along the edge first
+    // in the edge list), then its pieces as splitEdge cuts them; null at a tie between two distinct
+    // points (their order is the whole split's discovery order).
+    const edgeOrder=(s,v,t,w)=>s-t||v-w;
+    function edgePieces(shapes,boxes,s,v){
+      const r=shapes[s].ring,N=r.length,ax=r[v],ay=r[v+1],w=v+2===N?0:v+2,bx=r[w],by=r[w+1];
+      const lx=Math.min(ax,bx),hx=Math.max(ax,bx),ly=Math.min(ay,by),hy=Math.max(ay,by),hits=[];
+      let dirty=false;
+      for(let t=0;t<shapes.length;t++){
+        if(boxes[4*t]>hx||boxes[4*t+2]<lx||boxes[4*t+1]>hy||boxes[4*t+3]<ly)continue;
+        const g=shapes[t].ring,M=g.length;if(M<6)continue;
+        for(let u=0;u<M;u+=2){
+          if(t===s&&u===v)continue;
+          const z=u+2===M?0:u+2,cx=g[u],cy=g[u+1],dx=g[z],dy=g[z+1];
+          if(cx===dx&&cy===dy)continue;
+          if(Math.max(cx,dx)<lx||Math.min(cx,dx)>hx||Math.max(cy,dy)<ly||Math.min(cy,dy)>hy)continue;
+          const first=edgeOrder(s,v,t,u)<0;
+          const hit=(k,x,y)=>{if(k===0){dirty=true;hits.push(x|0,y|0);}};
+          if(first)pairCrosses(ax,ay,bx,by,cx,cy,dx,dy,0,1,hit);else pairCrosses(cx,cy,dx,dy,ax,ay,bx,by,1,0,hit);
+        }
+      }
+      const vx=bx-ax,vy=by-ay,len=vx*vx+vy*vy,pts=[];
+      for(let q=0;q<hits.length;q+=2){const x=hits[q],y=hits[q+1],p=(x-ax)*vx+(y-ay)*vy;if(p>0&&p<len)pts.push([p,x,y]);}
+      pts.sort((p,q)=>p[0]-q[0]);
+      for(let q=1;q<pts.length;q++)if(pts[q][0]===pts[q-1][0]&&(pts[q][1]!==pts[q-1][1]||pts[q][2]!==pts[q-1][2]))return null;
+      const out=[];let px=ax,py=ay;
+      for(const [,x,y] of pts){if((x===px&&y===py)||(x===bx&&y===by))continue;out.push(px,py,x,y);px=x;py=y;}
+      out.push(px,py,bx,by);
+      return {pieces:out,dirty};
+    }
+    // Whether the pieces of edges (s, v) and (t, u) still meet after the first pass (as its check
+    // over the pieces sees it: only where a piece was cut, or its edge had a hit).
+    function piecesMeet(shapes,boxes,s,v,t,u){
+      const a=edgePieces(shapes,boxes,s,v);if(!a)return false;
+      const b=edgePieces(shapes,boxes,t,u);if(!b||!(a.dirty||b.dirty))return false;
+      const P=a.pieces,Q=b.pieces;
+      for(let i=0;i<P.length;i+=4)for(let j=0;j<Q.length;j+=4)
+        if(pairCrosses(P[i],P[i+1],P[i+2],P[i+3],Q[j],Q[j+1],Q[j+2],Q[j+3],0,1,null))return true;
+      return false;
+    }
+    // Crossing witnesses where the engine's ordinary split stopped (its `stuck` point, a vertex the
+    // sweep could not pass): pairs of the edges near the point whose pieces meet. Returns them, or null.
+    function stuckWitness(shapes,boxes,x,y){
+      for(const pad of [4,64]){
+        const near=[];
+        for(let t=0;t<shapes.length&&near.length<=48;t++){
+          if(boxes[4*t]>x+pad||boxes[4*t+2]<x-pad||boxes[4*t+1]>y+pad||boxes[4*t+3]<y-pad)continue;
+          const g=shapes[t].ring,M=g.length;if(M<6)continue;
+          for(let u=0;u<M;u+=2){const z=u+2===M?0:u+2;if(!(g[u]===g[z]&&g[u+1]===g[z+1])&&winSegment(g[u],g[u+1],g[z],g[z+1],[x-pad,y-pad,x+pad,y+pad]))near.push(t,u);}
+        }
+        if(near.length>96)return null;
+        const found=[];
+        for(let i=0;i<near.length&&found.length<16;i+=2)for(let j=i+2;j<near.length&&found.length<16;j+=2){
+          const s=near[i],v=near[i+1],t=near[j],u=near[j+1];
+          if(!piecesMeet(shapes,boxes,s,v,t,u))continue;
+          const r=shapes[s].ring,g=shapes[t].ring,v2=v+2===r.length?0:v+2,u2=u+2===g.length?0:u+2;
+          found.push(r[v],r[v+1],r[v2],r[v2+1],g[u],g[u+1],g[u2],g[u2+1]);
+        }
+        if(found.length)return Int32Array.from(found);
+      }
+      return null;
+    }
     // donor: {snapped: {edges, metrics}, keys (shapeDigests), boxes (four numbers a shape)} of the
     // component before the change; shapes, keys, boxes: the component now; exterior: its exterior
     // winding (the donor's). Returns {edges, metrics, window: {shapes, windows}} or null.
@@ -1727,7 +1795,13 @@ globalThis.WafflePolygonPour=(()=>{
         const box=[wit[q],wit[q+1],wit[q+2],wit[q+3]];
         if(!windows.some(w=>winMeets(winGrow(w,WIN_REACH),box)))standing.push(box[0],box[1],box[2],box[3]);
       }
-      if(proof&&!standing.length)return decline("no witness left");
+      // A crossing witness stands while no window comes near either of its edges.
+      const crossing=[],cw=donor.crossings;
+      if(cw)for(let q=0;q<cw.length;q+=8){
+        if(!windows.some(w=>{const g=winGrow(w,WIN_REACH);return winSegment(cw[q],cw[q+1],cw[q+2],cw[q+3],g)||winSegment(cw[q+4],cw[q+5],cw[q+6],cw[q+7],g);}))
+          for(let k=0;k<8;k++)crossing.push(cw[q+k]);
+      }
+      if(proof&&!standing.length&&!crossing.length)return decline("no witness left");
       // Where each old shape's rows are (the rows are in shape order).
       const from=new Int32Array(nOld+1);
       for(let p=0;p<rows;p++)from[R[6*p]+1]++;
@@ -1833,7 +1907,7 @@ globalThis.WafflePolygonPour=(()=>{
         }
         for(;next<kept.length;next++){const p=kept[next];out[at]=i;for(let c=1;c<6;c++)out[at+c]=R[6*p+c];at+=6;}
       }
-      return {edges:out,metrics:donor.snapped.metrics,witnesses:Int32Array.from(standing),window:{shapes:included,windows:windows.length,edits:edits.length,clipped}};
+      return {edges:out,metrics:donor.snapped.metrics,witnesses:Int32Array.from(standing),crossings:crossing.length?Int32Array.from(crossing):null,window:{shapes:included,windows:windows.length,edits:edits.length,clipped}};
     }
     // ---- Kept component records, packed (keptRows). A cache entry holds its group's records from
     // one solve to the next, and most of a pour's are of small groups that only ever go back out
@@ -1938,13 +2012,16 @@ globalThis.WafflePolygonPour=(()=>{
         // order while its own inputs and surrounding winding stay identical.
         const shapes=part.shapes,key=content?keys[i]:shapes[0];
         let entry=cache.next.get(key)||cache.previous.get(key);
-        if(content)entry||={keys:digests[i],boxes:null,exterior,K,hasBoard};
+        // Digests and boxes serve windows alone: a window's component has WIN_MIN shapes and its donor
+        // half of them (donorOf), so a smaller component keeps neither.
+        const windowed=content&&shapes.length>=WIN_MIN/2;
+        if(content)entry||={keys:windowed?digests[i]:null,boxes:null,exterior,K,hasBoard};
         else if(!entry||entry.hasBoard!==hasBoard||entry.exterior.length!==K||
            !exterior.every((w,j)=>w===entry.exterior[j])||entry.shapes.length!==shapes.length||
            !shapes.every((s,j)=>s===entry.shapes[j]))entry={shapes,exterior,hasBoard};
         let result=snap?entry.snapped:entry.ordinary;
         if(!result){
-          if(content)entry.boxes||=boxesOf(shapes);
+          if(windowed)entry.boxes||=boxesOf(shapes);
           // A large component a few shapes changed in: only around them (windowPatch). Before the
           // snap round is settled, only with a witness of the donor's that the change left standing:
           // the component then needs the snap round as surely as its ordinary solve would show.
@@ -1952,13 +2029,14 @@ globalThis.WafflePolygonPour=(()=>{
           // Any failure inside the windowed solve means a full solve, never a failed pour.
           let patched=null;
           windowWhy=null;
-          if(donor&&(snap||donor.witnesses?.length))try{patched=windowPatch(donor,shapes,digests[i],entry.boxes,exterior,K,hasBoard,!snap,inside);}catch{patched=null;}
-          if(donor&&cache.stats){const k=patched?"windowed":snap||donor.witnesses?.length?"declined: "+(windowWhy||"error"):"windowUnproven";cache.stats[k]=(cache.stats[k]||0)+1;}
+          if(donor&&(snap||donor.witnesses?.length||donor.crossings?.length))try{patched=windowPatch(donor,shapes,digests[i],entry.boxes,exterior,K,hasBoard,!snap,inside);}catch{patched=null;}
+          if(donor&&cache.stats){const k=patched?"windowed":snap||donor.witnesses?.length||donor.crossings?.length?"declined: "+(windowWhy||"error"):"windowUnproven";cache.stats[k]=(cache.stats[k]||0)+1;}
           if(patched){
-            result=entry.snapped=keptRows(patched);entry.witnesses=patched.witnesses;
+            result=entry.snapped=keptRows(patched);entry.witnesses=patched.witnesses;entry.crossings=patched.crossings;
             if(!snap)entry.natural=true;
           }else{
             result=solve();if(!result)return null;
+            const stuck=result.stuck;
             result=keptRows(result);
             // A forced snap cannot establish whether the ordinary split worked.
             if(!snap){
@@ -1969,6 +2047,12 @@ globalThis.WafflePolygonPour=(()=>{
                 if(entry.natural&&shapes.length>=WIN_MIN&&cache.witness!==false){
                   try{entry.witnesses=findWitnesses(shapes,entry.boxes);}catch{entry.witnesses=null;}
                   if(cache.stats)cache.stats.witnesses=(cache.stats.witnesses||0)+(entry.witnesses?.length||0)/4;
+                }
+                // A large component, in any cache: crossing witnesses where the engine's split stopped.
+                if(entry.natural&&stuck&&shapes.length>=WIN_MIN){
+                  let w=null;try{w=stuckWitness(shapes,entry.boxes,stuck[0],stuck[1]);}catch{w=null;}
+                  entry.crossings=w;
+                  if(cache.stats)cache.stats[w?"stuckProven":"stuckUnproven"]=(cache.stats[w?"stuckProven":"stuckUnproven"]||0)+1;
                 }
               }
             }
@@ -2047,6 +2131,39 @@ globalThis.WafflePolygonPour=(()=>{
     // erode_island and dilate_island; a grouped overlay gives the single sweep's records), in the
     // same order, so the islands are the same. null: the caller solves in one call.
     const NO_GROUPS=new Map();
+    // ---- A large island's erosion by its components. erode_island (engine/src/pour.rs) is one
+    // overlay: the island's rings (class 0), then the box-and-slit ring round its outer ring and each
+    // of its holes, grown by T (class 1), copper where class 0 winds and class 1 does not (the last
+    // overlay's predicate of Outlines Only with no keep, inside 2). The same overlay by groups in a
+    // content cache gives the same islands (groupedRows), and an edit re-solves the groups it reached.
+    // The pieces of the erosion that come out as they were are the objects they were, so each keeps
+    // its dilation (shapedSolve step 4). Returns mode 4's answer for the island, or null.
+    const ERODE_GROUPED=1<<15;
+    const islandWords=isl=>{let n=isl.ring.length;for(const h of isl.holes)n+=h.ring.length;return n;};
+    function erodeGrouped(isl,m,prev,next,stats){
+      const engine=globalThis.WaffleEngine,marginT=2*reachOf(m.t)+4,shapes=[{cls:0,sign:1,ring:isl.ring,tags:null}];
+      for(const h of isl.holes)shapes.push({cls:0,sign:1,ring:h.ring,tags:null});
+      shapes.push({cls:1,sign:1,ring:convolution(boxSlit(reversedRing(isl.ring),marginT),m.t,false),tags:null});
+      const convex=[],areas=[];
+      isl.holes.forEach((h,k)=>{
+        const c=convolution(h.ring,m.t,true);shapes.push({cls:1,sign:1,ring:c,tags:null});
+        if(convexRing(h.ring)){convex.push(k);areas.push(area2(c));}
+      });
+      const task={shapes,K:3,inside:2,hasBoard:false,anchors:[],removeDead:false,minArea:0,minSize:0};
+      const sub={previous:prev?.groups||NO_GROUPS,next:new Map(),content:true,stats,witness:false};
+      const rows=groupedRows(task,sub);if(!rows)return null;
+      const out=engine.pourSolve({...task,shapes:[]},3,rows.scatter());if(!out)return null;
+      next.groups=sub.next;next.pieces=new Map();
+      const islands=out.islands.map(S=>{
+        const key=groupKey(shapeDigests([{cls:0,sign:1,ring:S.ring,tags:null},...S.holes.map(h=>({cls:1,sign:1,ring:h.ring,tags:null}))]),[],S.holes.length,false);
+        let piece=prev?.pieces?.get(key);
+        if(!piece){piece={ring:S.ring,holes:S.holes.map(h=>({ring:h.ring,box:boxOf(h.ring)}))};if(stats)stats.erodedPieces=(stats.erodedPieces||0)+1;}
+        next.pieces.set(key,piece);
+        return piece;
+      });
+      if(stats)stats.erodedGrouped=(stats.erodedGrouped||0)+1;
+      return {islands,convex,areas};
+    }
     function shapedSolve(task,cache){
       const engine=globalThis.WaffleEngine,m=task.morph,start=now();
       if(!engine?.components||!(m.mode===1||m.mode===2))return null;
@@ -2059,13 +2176,24 @@ globalThis.WafflePolygonPour=(()=>{
       const only={mode:m.mode,t:m.t,u:m.u,keep:[]},shell={K:2,hasBoard:false,removeDead:false,minArea:0,minSize:0,anchors:[],morph:only};
       const outer=ring=>({cls:0,sign:1,ring,tags:null}),inner=ring=>({cls:1,sign:1,ring,tags:null});
       // 2. Erosion.
-      const entries=new Array(found.length),todo=[];
+      const entries=new Array(found.length),todo=[],big=[];
       found.forEach((isl,i)=>{
         const key=groupKey(shapeDigests([outer(isl.ring),...isl.holes.map(h=>inner(h.ring))]),[],isl.holes.length,false);
         const e=byIsland.get(key)||old?.get(key);
-        if(e)byIsland.set(key,e);else todo.push(i);
+        if(e)byIsland.set(key,e);else if(islandWords(isl)>=ERODE_GROUPED)big.push(i);else todo.push(i);
         entries[i]=e||key;
       });
+      // A large island an edit changed: by its components (erodeGrouped), each large island in a
+      // cache of its own (cache.next.eroded, by size, the largest first).
+      const eroded=[],oldEroded=cache.previous.eroded?.template===template?cache.previous.eroded.by:null;
+      big.sort((a,b)=>islandWords(found[b])-islandWords(found[a]));
+      big.forEach((i,rank)=>{
+        let part=null;
+        try{part=erodeGrouped(found[i],m,oldEroded?.[rank]||null,eroded[rank]={},cache.stats);}catch{part=null;}
+        if(!part){eroded[rank]=oldEroded?.[rank]||{};todo.push(i);return;}
+        byIsland.set(entries[i],part);entries[i]=part;
+      });
+      cache.next.eroded={template,by:eroded};
       if(todo.length){
         const shapes=[];
         for(const i of todo){shapes.push(outer(found[i].ring));for(const h of found[i].holes)shapes.push(inner(h.ring));}
@@ -2471,7 +2599,7 @@ globalThis.WafflePolygonPour=(()=>{
       const join=(a,b)=>{a=find(a);b=find(b);if(a!==b)parent[a<b?b:a]=a<b?a:b;};
       return {find,join};
     }
-    return {islandTest,pointIn,exteriorAt,ringEdit,clipMember,keptRows,unpackRows,unionFind,partitionSteps,solvePiece,componentSteps,windowPatch,shapeDigests,findWitnesses,ordinaryWitness,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,spans,convolution,boxSlit,shapeIslands};
+    return {islandTest,pointIn,exteriorAt,ringEdit,clipMember,keptRows,unpackRows,edgePieces,piecesMeet,stuckWitness,unionFind,partitionSteps,solvePiece,componentSteps,windowPatch,shapeDigests,findWitnesses,ordinaryWitness,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,spans,convolution,boxSlit,shapeIslands};
   }
   // ------------------------------------------------------- tiled repour
   // PourTiles keeps each pour as a grid of square tiles in the pour's integer
