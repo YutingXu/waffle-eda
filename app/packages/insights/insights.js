@@ -11,7 +11,7 @@ if (!globalThis.WaffleEditSummary && typeof require === "function") require("../
 // insights-sch.js, the canvas markers, card, Messages group and Preferences page insights-ui.js.
 //
 // Checks: register({id, kind:"pcb"|"schematic", severity:"tip"|"advice", title, why, learnMore,
-//   scope, heavy?, needs?, dirtyKinds?, reach?, defaults, settings?, run(ctx, scope)}) where run
+//   scope, heavy?, needs?, dirtyKinds?, reach?, follow?, defaults, settings?, run(ctx, scope)}) where run
 //   returns (or, as a generator, yields its way to) [{objects, at, line?, box?, message, why?,
 //   sig, net?, fix?: {label, apply(doc, project, defs, touched)}}]. A fix that pushes onto touched what it
 //   changed ({doc, items}, as the undo journal's hints) has said all of it; one that pushes nothing has
@@ -40,7 +40,9 @@ if (!globalThis.WaffleEditSummary && typeof require === "function") require("../
 //   engine's own walks of the board yield every few milliseconds, and ctx.due() tells a check
 //   when it is time for it to yield.
 //   opts.skipHeavy (Efficiency mode) leaves cached heavy checks alone; the ones an edit concerned
-//   are owed (state(docId).owed, result.owed) and re-run whole by the next pass without it.
+//   are owed (state(docId).owed, result.owed) and re-run whole by the next pass without it. A
+//   check that keeps something of its own between passes is given each skipped pass's change
+//   (follow(ctx, change), as alsoNets is), so it can follow the edits all the same.
 // Headless: analyze(project, doc, defs, opts) → {insights, notes, ms} (full run, synchronous);
 //   headless(args, {project}) is MCP list_insights.
 //
@@ -242,17 +244,20 @@ globalThis.WaffleInsights = (() => {
     const copper = WaffleLandContours.copperLookup(doc, defs);
     const ctx = {project, doc, defs, kind: doc.kind, opts, notes: [], memo: opts.memo || new Map(), t, I18N,
       dist, segDist, segSeg, inside, union, grow, overlaps, inBox, grid, hash, isGround, isPower, fastName, POWER, GROUND, r3, itemBox: i => itemBox(doc, defs, i, copper)};
-    lazyProp(ctx, "byId", () => new Map(doc.items.map(i => [i.id, i])));
+    // An object by its id: from the engine's indexes when it has them (no walk of the board).
+    lazyProp(ctx, "byId", () => opts.itemOf ? {get: opts.itemOf, has: id => opts.itemOf(id) != null} : new Map(doc.items.map(i => [i.id, i])));
     lazyProp(ctx, "rules", () => { try { return G.WaffleRules?.migrate?.(G.WaffleRules.stored(doc, project)) ?? null; } catch { return null; } });
     lazyProp(ctx, "compiledRules", () => { try { return G.WaffleRules?.compiled?.(doc, {project, defs}) || null; } catch { return null; } });
     lazyProp(ctx, "query", () => { try { return G.WaffleRules?.resolver?.(doc, {project, compiled: ctx.compiledRules}) || null; } catch { return null; } });
-    // Anchors for net topology, and exact placed contacts for spatial warnings.
-    const padsOf = items => {
+    // Anchors for net topology, and exact placed contacts for spatial warnings. only: the pads of
+    // one net (the others are not placed).
+    const padsOf = (items, only) => {
       const out = [];
       for (const i of items) {
         const part = i.kind === "part" ? i : null;
         for (const pad of pcbPads(doc, defs, i)) {
           const net = part ? part.pinNets?.[pad.number] || "" : pad.net || "";
+          if (only !== undefined && net !== only) continue;
           out.push({id:i.id, part, pad, net, number:String(pad.number ?? ""), at:WaffleResolvedLand.place(pad,part).at});
         }
       }
@@ -265,13 +270,22 @@ globalThis.WaffleInsights = (() => {
     };
     lazyProp(ctx, "pads", () => padsOf(doc.items));
     ctx.boxOf = i => opts.boxOf?.(i.id) ?? G.WaffleEditSummary.box("extent", i, doc, defs, copper);
-    ctx.itemsIn = boxes => !boxes ? doc.items : opts.itemsIn ? opts.itemsIn(boxes) : doc.items.filter(i => { const b = ctx.boxOf(i); return b && boxes.some(q => overlaps(b, q)); });
+    // An object's place in the document's list, and whether a net is on the board (with the engine's
+    // indexes; a headless context reads the list).
+    lazyProp(ctx, "order", () => new Map(doc.items.map((i, k) => [i, k])));
+    ctx.rank = opts.rank ?? (i => ctx.order.get(i) ?? Infinity);
+    ctx.netHas = net => opts.netHas ? opts.netHas(net) : ctx.netItems.has(net);
+    // The engine's pass (pass: {from, to}, the tokens of the indexes it starts from and leaves; change:
+    // what the edits since the last pass changed, as alsoNets is given it); null headless or on a full pass.
+    ctx.pass = opts.pass ?? null;
+    ctx.change = opts.change ?? null;
+    ctx.itemsIn = (boxes, keep = null) => !boxes ? doc.items : opts.itemsIn ? opts.itemsIn(boxes, keep) : doc.items.filter(i => { if (keep && !keep(i)) return false; const b = ctx.boxOf(i); return b && boxes.some(q => overlaps(b, q)); });
     ctx.padGridIn = boxes => boxes ? padGridOf(padsOf(ctx.itemsIn(boxes))) : ctx.padGrid;
     lazyProp(ctx, "padGrid", () => padGridOf(ctx.pads));
     lazyProp(ctx, "netItems", () => { const m = new Map(); for (const i of doc.items) for (const n of G.WaffleEditSummary.netsOf(i)) if (n) { if (!m.has(n)) m.set(n, []); m.get(n).push(i); } return m; });
     ctx.netItemsOf = net => opts.netItems ? opts.netItems(net) : ctx.netItems.get(net) || [];
     ctx.netNames = () => opts.netNames ? opts.netNames() : [...ctx.netItems.keys()];
-    ctx.netPads = net => padsOf(ctx.netItemsOf(net).filter(i => i.kind === "part" || i.kind === "pad")).filter(p => p.net === net);
+    ctx.netPads = net => padsOf(ctx.netItemsOf(net).filter(i => i.kind === "part" || i.kind === "pad"), net);
     lazyProp(ctx, "stack", () => { try { return G.WaffleStackup?.get?.(doc, defs) || null; } catch { return null; } });
     lazyProp(ctx, "connect", () => { try { return G.WafflePolygonPour?.connectContext?.(doc, defs, {project}) || null; } catch { return null; } });
     ctx.currentOf = net => { try { const c = ctx.connect?.currentOf?.(net); return Number.isFinite(c) && c > 0 ? c : 0; } catch { return 0; } };
@@ -531,12 +545,24 @@ globalThis.WaffleInsights = (() => {
         // The number of objects the kept document order describes after this pass (null: none kept).
         get count() { return count; },
         boxOf: kept,
-        itemsIn(boxes) {
-          const ids = new Set(st.big);
-          for (const b of boxes) for (let x = Math.floor(b[0] / CELL); x <= Math.floor(b[2] / CELL); x++) for (let y = Math.floor(b[1] / CELL); y <= Math.floor(b[3] / CELL); y++) for (const id of st.grid.get(ck(x, y)) || []) ids.add(id);
-          for (const [id, n] of pending) if (n) ids.add(id);
-          const out = [];
-          for (const id of ids) { const i = item(id), b = i && kept(id); if (i && b && boxes.some(q => overlaps(b, q))) out.push(i); }
+        // keep: the objects a caller wants (others are passed over before they are put in order).
+        itemsIn(boxes, keep = null) {
+          // An object is tested where it is first met and noted only when it is in a box (a cell holds
+          // many more objects than a query keeps).
+          const hits = new Set(), out = [];
+          const test = id => {
+            const b = kept(id);
+            if (!b || hits.has(id)) return;
+            let k = 0;
+            while (k < boxes.length && !overlaps(b, boxes[k])) k++;
+            if (k === boxes.length) return;
+            hits.add(id);
+            const i = item(id);
+            if (i && (!keep || keep(i))) out.push(i);
+          };
+          for (const id of st.big) test(id);
+          for (const b of boxes) for (let x = Math.floor(b[0] / CELL); x <= Math.floor(b[2] / CELL); x++) for (let y = Math.floor(b[1] / CELL); y <= Math.floor(b[3] / CELL); y++) { const c = st.grid.get(ck(x, y)); if (c) for (const id of c) test(id); }
+          for (const [id, n] of pending) if (n) test(id);
           return out.length > 1 ? out.sort((a, b) => rank(a) - rank(b)) : out;
         },
         // In document order, as a full pass reads them: a check that takes the first of several
@@ -548,7 +574,14 @@ globalThis.WaffleInsights = (() => {
           for (const n of pending.values()) if (n && n.nets.includes(net)) { out.push(n.item); moved = true; }
           return moved && out.length > 1 ? out.sort((a, b) => rank(a) - rank(b)) : out;
         },
-        netNames() { const s = new Set(st.byNet.keys()); for (const n of pending.values()) if (n) for (const x of n.nets) if (x) s.add(x); return [...s]; }
+        netNames() { const s = new Set(st.byNet.keys()); for (const n of pending.values()) if (n) for (const x of n.nets) if (x) s.add(x); return [...s]; },
+        rank,
+        itemOf: id => item(id) ?? undefined,
+        netHas(net) {
+          for (const id of st.byNet.get(net) || []) if (!pending.has(id)) return true;
+          for (const n of pending.values()) if (n && n.nets.includes(net)) return true;
+          return false;
+        }
       };
     }
     // What changed outside the objects that the checks read: the library, the project (its rule book),
@@ -595,6 +628,9 @@ globalThis.WaffleInsights = (() => {
       // Why a run starts from scratch (reported with the result; tests and the perf probe read it).
       let why = known ? null : !st ? "first" : !S || !outside ? "journal" : outsideMoved(outside, opts) ? "outside items" : "options";
       let full = !known, dirty = null, nets = null, boxes = null, kinds = null, signals = st?.signals ?? null;
+      // The pass's token: the indexes a pass that ends leave carry it (st.token), so a check that keeps
+      // something of its own beside them can tell which pass it was last brought up to.
+      const passFrom = st?.token ?? null, passTo = {};
       const updates = [], edits = []; // applied to the indexes only when the run finishes, so an abandoned run leaves no trace
       // Poured copper as this pass sees it, and what a refill changed since the last pass. The journal
       // counts every replacement of the regions; where it counted none, they are not read.
@@ -653,13 +689,19 @@ globalThis.WaffleInsights = (() => {
       if (!full) st = {...st, cache:new Map(st.cache), owed:new Set(st.owed || [])};
       else st.owed = new Set();
       const v = views(st, full ? new Map() : new Map(updates.map(([id, , , next]) => [id, next])), doc);
-      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v});
       const change = {edits, dirty, kinds, copper: refill};
+      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, pass: env ? {from: full ? null : passFrom, to: passTo} : null, change: full ? null : change});
       if (boxes && boxes.length > 24) boxes = [boxes.reduce((u, b) => union(u, b), null)];
       const ran = [], changes = new Map(); // check → what the pass changed of its findings (relist)
       try {
         for (const check of active) {
-          if (check.heavy && opts.skipHeavy && st.cache.has(check.id)) { if (dirty?.size || refill && check.copper || changedInputs.has(check.id) || opts.force) st.owed.add(check.id); continue; }
+          if (check.heavy && opts.skipHeavy && st.cache.has(check.id)) {
+            if (dirty?.size || refill && check.copper || changedInputs.has(check.id) || opts.force) st.owed.add(check.id);
+            // What the check keeps beside the engine's indexes still follows the edit (follow), so the
+            // pass that runs it owed reads what the edits changed, not the board.
+            if (!full && (dirty.size || refill) && check.follow) try { check.follow(ctx, change); } catch (e) { ctx.notes.push(check.title + ": " + e.message); }
+            continue;
+          }
           ctx.settings = settingsFor(check, opts);
           const prev = st.cache.get(check.id);
           const areaInput = check.areaInput?.(ctx, dirty, kinds);
@@ -708,7 +750,8 @@ globalThis.WaffleInsights = (() => {
       for (const k of [...st.cache.keys()]) if (!on.has(k)) st.cache.delete(k);
       for (const k of [...st.owed]) if (!on.has(k)) st.owed.delete(k);
       st.listing = relist(full ? null : st.listing, st.cache, full ? null : changes);
-      if (!full) { commit(st, updates, v.count); st.at = cursor.seq; st.cursor = cursor; }
+      if (!full) { commit(st, updates, v.count); st.at = cursor.seq; st.cursor = cursor; if (dirty.size || refill) st.token = passTo; }
+      else st.token = passTo;
       st.notes = ctx.notes; st.inputStamps = inputStamps; st.pours = pours;
       st.signals = full ? (kind === "pcb" ? signalsOf(project, doc) : null) : signals;
       docs.set(doc.id, st);
