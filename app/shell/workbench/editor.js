@@ -28,7 +28,7 @@
   // What the views owe (flushChrome): asked by a call in the task, drawn in the frame.
   const PAINT_AFTER_VIEWS=-1;
   let viewFrame=0,viewTimer=0,viewsOwed=false,flushing=false,inViewsFrame=false,chromePanel=false,chromeTools=false,chromeReuse=true,componentsAsked=false,followAsked=false;
-  let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false;
+  let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false,shownProject=null;
   let canvasInput=null, inputLoad=null, pendingInput=[];
   const coldContacts=new Map();
   function navEmit(t,detail){if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
@@ -1697,7 +1697,7 @@
     }
     last?.();
   }
-  function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents;globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,doc().grid,unit());syncUnits();
+  function refresh(reuseOverview=false,structure=true){shownProject=project;globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents;globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,doc().grid,unit());syncUnits();
     if(structure)renderExplorer();
     const projectName=$("project-name"),kind=$("doc-kind"),kindLabel=overview();
     if(projectName&&projectName.textContent!==project.name)projectName.textContent=project.name;
@@ -1725,7 +1725,8 @@
   function showEdited(){
     if(!editedAsked)return;
     const reuse=editedReuse;editedAsked=false;editedReuse=true;
-    if(!editedObjectsOnly()){refresh(reuse);return;}
+    // (A project another than the one the views last showed, an undo across Open, is shown whole.)
+    if(shownProject!==project||!editedObjectsOnly()){refresh(reuse);return;}
     componentsAsked=true;chromeLater(reuse);
   }
   // Properties, the tool controls, the parts list and the frame listeners are views of the selection and the
@@ -1779,9 +1780,10 @@
   function followJournal(){if(followAsked){followAsked=false;pcbEdit?.recorded?.();}}
   // In the frame, after the views: the hash the next action's snapshot stores (undo-store.js prepareMark).
   function prepareMark(){if(markAsked){markAsked=false;UNDO?.prepareMark?.();}}
-  // An input event a script sends (a control's click()) ends with the views current, as its caller reads them
-  // next. One the browser sends leaves them to the frame, which comes before anything is shown.
-  if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])window.addEventListener(type,e=>{if(!e.isTrusted)flushChrome();});
+  // An input event ends with the views current: the next event of the same gesture (the click after a
+  // pointerdown on a menu) meets the page as the last one left it, and one a script sends (a control's
+  // click()) leaves the views as its caller reads them next.
+  if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])window.addEventListener(type,flushChrome);
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
   function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.preferredDocument(project,"pcb",current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
