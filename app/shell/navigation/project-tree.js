@@ -27,6 +27,8 @@ globalThis.WaffleProjectTree = (() => {
     containerStates.delete(container);
   }
   function connectionLabel(project) {
+    // (The label reads what the panel last showed: the views an action still owes to it are drawn first.)
+    if (globalThis.WaffleNavHost?.project?.() === project) globalThis.WaffleNavHost.flushChrome?.();
     const H = globalThis.WaffleHierarchy, view = panelStates.get(project) || null;
     const setting = view?.setting ?? H?.scopeSetting(project) ?? "global";
     const folder = globalThis.WaffleNavHost?.project?.() === project

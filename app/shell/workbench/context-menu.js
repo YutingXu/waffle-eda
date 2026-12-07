@@ -814,6 +814,9 @@ globalThis.WaffleContextMenu = (() => {
   // from their element, so they never take the inset.
   const POINTER_INSET = 2;
   function popup(ctx, list, heading, x, y, focus, dropdown = false, above = false, pointer = false, anchor = focus) {
+    // A menu opens over the page as the last action left it: the views an action still owes (the selection a
+    // right press made) are drawn first, so the frame after it does not redraw what the menu stands on.
+    (ctx?.host || globalThis.WaffleNavHost)?.flushChrome?.();
     const switching = !!root;
     close(false, true);
     const targetDoc = docOf(anchor || focus) || document, targetWin = winOf(targetDoc);

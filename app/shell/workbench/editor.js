@@ -28,7 +28,7 @@
   // What the views owe (flushChrome): asked by a call in the task, drawn in the frame.
   const PAINT_AFTER_VIEWS=-1;
   let viewFrame=0,viewTimer=0,viewsOwed=false,flushing=false,inViewsFrame=false,chromePanel=false,chromeTools=false,chromeReuse=true,componentsAsked=false,followAsked=false;
-  let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false;
+  let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false,autosaveAsked=false;
   let canvasInput=null, inputLoad=null, pendingInput=[];
   const coldContacts=new Map();
   function navEmit(t,detail){if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
@@ -417,7 +417,7 @@
     folder()?.setParked?.(true);
     globalThis.WaffleForeignDrafts?.park?.(navHost);
     activeEntry.undoState=(UNDO||=globalThis.WaffleUndoStore)?.park?.(project)??null;
-    activeEntry.autosaveState=globalThis.WaffleAutosave?.park?.()??null;
+    scheduleAutosave();activeEntry.autosaveState=globalThis.WaffleAutosave?.park?.()??null;
     setFolderPending(false);setFolderSaving(false);
     lockRevert=null;scopeCheckpoint=false;
   }
@@ -807,7 +807,9 @@
       const store=(UNDO||=globalThis.WaffleUndoStore);
       folderDerived=!!folder()&&source==="pours"&&!persistDerived;
       try{
-        if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo")store.record(project,touched);
+        // A declared edit is recorded when the journal is next read (recordLater): by the frame (followJournal),
+        // the next action, or whatever reads it first.
+        if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo"){if(touched&&store.recordLater)store.recordLater(project,touched);else store.record(project,touched);}
         else{
           store?.touch?.(project,touched,source==="undo");
           // The editor's own change after an undo (the units it keeps) is recorded at once, as it declares it: left
@@ -818,8 +820,7 @@
     }
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
     if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
-    refreshDefs(false,source!=="pours");followAsked=markAsked=true;
-    if(!folder())globalThis.WaffleAutosave?.schedule();
+    refreshDefs(false,source!=="pours");followAsked=markAsked=autosaveAsked=true;
     refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:true);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
@@ -1117,9 +1118,10 @@
     globalThis.WaffleWorkbench?.syncExplorer(project,current,selectExplorerDocument,revision,folder()&&FUI().explorerDocuments(folder()),
       explorerProjects(),(id,docId)=>activateProject(id,{docId,fromExplorer:true}));
   }
+  // A selection a click or a key makes shows in Properties and the tool controls in the next frame (chromeLater).
   function choose(id,center=false){single(id);const i=active();if(center&&i){
     const at=view.worldToScreen(i.points?i.points[0]:[i.x,i.y]);if(at[0]<30||at[1]<30||at[0]>canvas.clientWidth-30||at[1]>canvas.clientHeight-30)view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]);}
-    selectComponent();inspect();syncTools();draw();}
+    chromeLater("selection");draw();}
   const expanded=new Set();
   function disclosure(parent,title,build) {
     const details=el("details",null,"inspector-disclosure"),summary=el("summary",title,"ui-disclosure-marker"),body=el("div",null,"inspector-disclosure-body");summary.dataset.t=title;
@@ -1772,21 +1774,26 @@
         const events=[...framed];framed.clear();
         for(const [t,detail] of events)for(const f of frameListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
       }
-      prepareMark();
+      prepareMark();scheduleAutosave();
     }finally{flushing=false;}
     // What a view asked for while the views were drawn is drawn in the next frame.
     if(editedAsked||dirtyAsked||componentsAsked||chromePanel||chromeTools||framed.size)viewsLater();
   }
-  // What the board's own settling keeps from edit to edit (pcb-edit.js recorded()) is brought to the journal's
-  // position in the frame, or before the next edit when that comes first (snapshot()).
-  function followJournal(){if(followAsked){followAsked=false;pcbEdit?.recorded?.();}}
+  // The journal records the last declared edit, and what the board's own settling keeps from edit to edit
+  // (pcb-edit.js recorded()) is brought to its position, in the frame, or before the next edit when that comes
+  // first (snapshot()).
+  function followJournal(){UNDO?.settleLater?.();if(followAsked){followAsked=false;pcbEdit?.recorded?.();}}
   // In the frame, after the views: the hash the next action's snapshot stores (undo-store.js prepareMark).
   function prepareMark(){if(markAsked){markAsked=false;UNDO?.prepareMark?.();}}
-  // An input event ends with the views current: the next event of the same gesture (the click after a
-  // pointerdown on a menu) meets the page as the last one left it, and one a script sends (a control's
-  // click()) leaves the views as its caller reads them next. An action that a script calls (the host's
-  // edit, act and select) leaves them to the frame.
-  if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])window.addEventListener(type,flushChrome);
+  // The recovery snapshot an edit makes due is asked for in the frame after it (or before its project is parked):
+  // it is due seconds later, and the edit's own task does not set it.
+  function scheduleAutosave(){if(autosaveAsked){autosaveAsked=false;if(!folder())globalThis.WaffleAutosave?.schedule();}}
+  // An input event the browser sends leaves the views it asks for to the frame, like an action a script calls
+  // (the host's edit, act and select): a person meets the page only after it. Code that reads a view to act (a
+  // menu built from what a panel shows) draws the views first (flushChrome). An event a script sends (a
+  // control's click()) ends with them current, as its caller reads them next.
+  if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])
+    window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed)flushChrome();});
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
   function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.preferredDocument(project,"pcb",current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
@@ -1950,14 +1957,17 @@
   const pastePoint=p=>touchFree()?p:p.map(v=>A.snap(v,doc().grid));
   function selectable(i){return view.selectable(i,doc(),lineOpts(),defs)&&(!pcbEdit||pcbEdit.selectable(i));}
   function pruneSelection(){assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i)).map(i=>i.id),selected,true);}
-  function makeTranslation(frameOnly=false){
-    return WaffleEditSelection.translation(doc(),defs,doc().items.filter(i=>selectedIds.has(i.id)),
+  // (The selected objects by id, not by a pass over the document: a nudge costs what it moves. Inside an edit the
+  // journal's index waits for the edit, so a caller there looks them up before it: nudgeSelection.)
+  function makeTranslation(frameOnly=false,items=selectedItems()){
+    return WaffleEditSelection.translation(doc(),defs,items,
       {frameOnly,query:b=>view.query(doc(),defs,b)});
   }
   function nudgeSelection(dx,dy){
     if(!selectedIds.size)return;
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
-    let moved=[];edit(()=>{const t=makeTranslation();t.apply(dx,dy);t.finish();moved=[...t.affected,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    const items=selectedItems();
+    let moved=[];edit(()=>{const t=makeTranslation(false,items);t.apply(dx,dy);t.finish();moved=[...t.affected,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
   }
   // Re-place the designators of moved or rotated parts (and any they now cover). Call inside edit().
   function followDesignators(ids){
@@ -2849,13 +2859,13 @@
     if(resize&&!e.shiftKey&&!copy&&!frameOnly){drag={kind:"resize",id:e.pointerId,item:hit,start:s,resize,before:null};canvas.style.cursor=gripCursor(resize.grip);info("Drag to size. Escape cancels.");return;}
     if(e.shiftKey){
       const ids=new Set(selectedIds);if(ids.has(hit.id))ids.delete(hit.id);else ids.add(hit.id);
-      assignSelection(ids,hit.id);inspect();syncTools();draw();return;
+      assignSelection(ids,hit.id);chromeLater("selection");draw();return;
     }
     if(!selectedIds.has(hit.id)){
-      if(hit.groupId||hit.unionId){assignSelection((pcbEdit?.mates?pcbEdit.mates(doc(),hit):doc().items.filter(i=>i.groupId===hit.groupId)).filter(i=>selectable(i)).map(i=>i.id),hit.id);inspect();syncTools();draw();}
+      if(hit.groupId||hit.unionId){assignSelection((pcbEdit?.mates?pcbEdit.mates(doc(),hit):doc().items.filter(i=>i.groupId===hit.groupId)).filter(i=>selectable(i)).map(i=>i.id),hit.id);chromeLater("selection");draw();}
       else choose(hit.id);
     }
-    else {selected=hit.id;syncTools();if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
+    else {selected=hit.id;chromeTools=true;viewsLater();if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
     if(copy){drag={kind:"copy",id:e.pointerId,start:s,copy:copy.duplicate(navHost,p)};return;}
     const wire=hit.kind==="wire" && selectedIds.size===1;
     const segment=wire?WaffleWireEdit.begin(doc(),hit,defs,p,b=>view.query(doc(),defs,b),{
@@ -3419,9 +3429,16 @@
   window.addEventListener("blur",()=>{space=false;clearShortcuts();});
   document.addEventListener("pointerdown",clearShortcuts,true);
   document.addEventListener("focusin",clearShortcuts);
+  // A modal dialog or an open work menu, read from the document's lists of dialogs and menus (the browser keeps
+  // them) rather than by a selector over the whole page on every key.
+  function modalOpen(){
+    for(const d of document.getElementsByTagName("dialog"))if(d.open&&d.matches(":modal"))return true;
+    for(const m of document.getElementsByClassName("work-menu"))if(m.open&&m.localName==="details")return true;
+    return false;
+  }
   function keyState(e){
     return {kind:doc().kind,documentId:current,
-      modal:!!(document.querySelector("dialog:modal, details.work-menu[open]")||e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end")),canvas:e.target===canvas,
+      modal:!!(modalOpen()||e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end")),canvas:e.target===canvas,
       interactive:!["select","pan"].includes(tool),tool,selected:selectedIds.size>0,selectionCount:selectedIds.size,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),busRouting:!!routeSession?.bus,
       get rotatable(){return !!pending || drag?.kind==="text"&&!!drag.t.key || !!fieldSel&&!drag || movingObject?.item.kind==="part" || tool==="sch-place" || tool==="select"&&!drag&&selectedIds.size===1&&(active()?.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(active()));},
       canProperties:pcb() && (routing() || tool==="via") || !pcb() && (tool==="place"&&!!pending || tool==="sch-place" || tool==="label"),dragging:drag?.kind==="move"&&!!drag.before,sticky:!!drag?.sticky};

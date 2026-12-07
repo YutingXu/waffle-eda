@@ -1355,7 +1355,7 @@ void main(){
     let ranges = null;
     if (rest === S.stKey && S.stSel && chosen.size <= 64) {
       const changed = [...chosen].filter(x => !S.stSel.has(x)).concat([...S.stSel].filter(x => !chosen.has(x)));
-      if (!changed.length && !S.fresh.length) return;
+      if (!changed.length && !S.fresh.length) return 0;
       ranges = S.fresh.slice();
       for (const id of changed) for (const r of S.recs.get(id) || []) ranges.push(r);
       // Connection lines and the edge carry no ids.
@@ -1363,8 +1363,10 @@ void main(){
     S.stKey = rest; S.stSel = chosen.size <= 64 ? chosen : null;
     const hi = opts.highlight ? S.nets.get(opts.highlight) ?? -2 : -2, sel = opts.selected, gone = hidden?.length ? new Set(hidden) : null;
     const tn = tint.byNet, names = S.netNames;
+    let visited = 0;
     for (const [b, s0, n0] of ranges || [...bufs(S)].map(b => [b, 0, b.n])) {
       const own = b.own, st = b.st, net = b.net, tb = tn && b.tint;
+      visited += n0;
       for (let s = s0; s < s0 + n0; s++) {
         const o = own[s];
         const v = !o ? -1 : o.id == null ? (net[s] === hi ? 1 : 0) : gone?.has(o.id) ? -1 : (o.id === sel || ids?.has(o.id) || net[s] === hi) ? 1 : 0;
@@ -1373,6 +1375,7 @@ void main(){
       }
     }
     S.fresh.length = 0;
+    return visited;
   }
 
   // ------------------------------------------------------------------ pours, outline, connection lines
@@ -1610,7 +1613,9 @@ void main(){
     // The same wires as the last result's (a list that stands while no wire changed) are in the buffer already.
     if (S.airRes?.airwires === result?.airwires && S.airTint === tint.key) { S.airRes = result; return; }
     S.airRes = result; S.airTint = tint.key; S.airGroups = null;
-    const b = S.air; clear(b); b.glCap = 0;
+    // (The lines go to the GPU buffer they had, by bufferSubData: a new allocation each time they change would
+    // also ask for a driver memory check, a wait on the GPU, after every edit that moves a connection.)
+    const b = S.air; clear(b);
     const wires = result?.airwires || [], colours = tint.byNet;
     const append = w => push(b, [w.from[0], w.from[1], w.to[0], w.to[1], 0, 1, 0, 1], EDGE, netOf(S, w.net));
     if (colours && !fault("wireTintOrder")) {
@@ -1629,7 +1634,8 @@ void main(){
       }
       S.airGroups = {plain, ranges};
     } else for (const w of wires) append(w);
-    S.stKey = null;
+    // Only the connection lines' own slots take their states again (states): the board's are as they were.
+    if (b.n) S.fresh.push([b, 0, b.n]);
   }
   function* airwireRanges(I, S, colours) {
     const {plain, ranges} = S.airGroups;
@@ -2237,7 +2243,8 @@ void main(){
     const tint = tints(st, opts);
     const showWires = opts.showUnrouted && !opts.transientGeometry;
     if (showWires) airwires(S, wireResult === undefined ? I.airwireConnectivity(doc, defs) : wireResult, tint);
-    states(S, opts, tint);
+    // (The slots whose states the frames worked out, counted up: a selection or an edit costs its own objects' slots.)
+    st.stats.stateSlots = (st.stats.stateSlots || 0) + states(S, opts, tint);
     const segs = (b, color, alpha, o = {}) => {
       const first = o.first ?? 0, end = o.end ?? b.n;
       if (end <= first) return;

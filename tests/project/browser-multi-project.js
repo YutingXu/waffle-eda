@@ -97,6 +97,8 @@ module.exports = async function multiProject(browser) {
     await home.locator("[data-start-action=demo]").click();
     await home.waitFor({state: "hidden"});
     assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 4, "Try the Demo adds a fourth project");
+    // The click leaves the document strip to the next frame: draw the views now.
+    await page.evaluate(() => WaffleNavHost.flushChrome());
 
     // 5. Hidden-tab isolation across projects sharing identical document IDs (two Demos):
     // Close Schematic tab in Demo #2, switch to Demo #1, verify Schematic tab is NOT hidden in Demo #1.

@@ -635,10 +635,14 @@ globalThis.WaffleMotion = (() => {
   function onChange(info) {
     const d = H.doc?.();
     if (info?.source === "undo") { cancelFade(); end("settle"); sync(d); return; }
-    if (!d || level() === "off") { sync(d); return; }
+    // The motion level is read only for an edit that can end or start an effect: one that changes objects in
+    // place (most) starts none.
+    const items = d?.items, pours = d?.pcbDrawing?.pours ?? null;
+    const fading = !!fx.fade && fx.fade.start >= 0 && info?.source !== "pours";
+    const effect = fading || !!d && d.id === lastDoc && !!items && (items !== lastItems || items.length > lastLen || pours !== lastPours && !!lastPours);
+    if (!d || !effect || level() === "off") { sync(d); return; }
     // An edit supersedes a cross-fade in flight: its snapshot shows the board before the edit.
-    if (fx.fade && fx.fade.start >= 0 && info?.source !== "pours") cancelFade();
-    const items = d.items, pours = d.pcbDrawing?.pours ?? null;
+    if (fading) cancelFade();
     if (d.id === lastDoc && items) {
       if (items === lastItems && items.length > lastLen) {
         const added = items.slice(lastLen), parts = added.filter(i => i.kind === "part");

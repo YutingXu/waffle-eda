@@ -295,6 +295,21 @@ globalThis.WaffleDRCView = (() => {
   function redrawBoard(d) {
     if (host.invalidateDocument) host.invalidateDocument(d.id); else host.invalidate();
   }
+  // A publication after an edit that brings back the findings the board shows (the check keeps the objects of the
+  // findings it did not replace: adopt) leaves its image as it is: the markers are drawn from those objects, and
+  // the frame after the edit drew them already. Only a change of what is drawn asks for another frame.
+  const sameList = (a, b) => {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  };
+  function republish(d, list, online = false) {
+    const active = shown.get(d.id), waived = waivedShown.get(d.id), publication = markerPublications.has(d.id), drawn = showing(d);
+    show(d, list, false, online);
+    // (Waived markers are copies made at each publication: any is drawn again.)
+    if (!sameList(active, shown.get(d.id)) || waived || waivedShown.has(d.id) || publication !== markerPublications.has(d.id) || drawn !== showing(d)) redrawBoard(d);
+  }
   const boardVersion = d => globalThis.WaffleUndoStore?.documentVersions?.(d, host.project(), true) ??
     globalThis.WaffleUndoStore?.verifiedDocumentVersions?.(d, host.project());
   // The journal's outer count moves with every change outside a board's items. Where the journal also
@@ -600,7 +615,7 @@ globalThis.WaffleDRCView = (() => {
           if (revision !== stamp(d)) return r.value;
           if (r.value.pending) {S()?.plan?.("drc"); return r.value;}
           state.poursAt = revision; state.pours = r.value.violations;
-          if (state.publishedAt === stamp(d) && manual?.doc !== d) {show(d, state.published); redrawBoard(d); refreshMessages(d);}
+          if (state.publishedAt === stamp(d) && manual?.doc !== d) {republish(d, state.published); refreshMessages(d);}
           return r.value;
         })();
       }});
@@ -634,7 +649,7 @@ globalThis.WaffleDRCView = (() => {
         const state = stateFor(d);
         state.shorts = R().shortFindings(d, defs, rulesOf(d, project), r.value, {project});
         state.shortsAt = revision;
-        if (state.publishedAt === revision && manual?.doc !== d) {show(d, state.published); redrawBoard(d); refreshMessages(d);}
+        if (state.publishedAt === revision && manual?.doc !== d) {republish(d, state.published); refreshMessages(d);}
         return state.shorts;
       }});
   }
@@ -715,9 +730,9 @@ globalThis.WaffleDRCView = (() => {
         state.onlineAt = key; state.wantsStore = checked.wantsStore;
         if (pours) state.pours = pours;
         state.poursAt = key;
-        if (checked.complete || !holdsBatch(state,key)) show(d,violations,false,true);
+        if (checked.complete || !holdsBatch(state,key)) republish(d,violations,true); else redrawBoard(d);
         if (!checked.complete) unavailable(d, Error("Online Design Rule Check is incomplete."));
-        redrawBoard(d); refreshMessages(d);
+        refreshMessages(d);
         if (checked.wantsStore) S()?.plan?.("drc-certs");
         return checked;
       }, e => {

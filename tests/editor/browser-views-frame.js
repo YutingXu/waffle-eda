@@ -5,8 +5,8 @@
 // count, the listeners registered with {frame: true}) follow in the next animation frame callback, once for
 // every action since the last frame. flushChrome() brings all of them up to date at once, and so does a
 // control a script clicks. A hidden page, which runs no frames, brings them up to date after its task.
-// Online DRC asks its worker in that frame, once for the edits since the last one, and its findings follow
-// the last edit. Associative dimensions follow their objects in the edit's own task.
+// Online DRC asks its worker in a task right after the edit's, and the edits after it until the next frame
+// in that frame, once for all of them; its findings follow the last edit. Associative dimensions follow their objects in the edit's own task.
 const assert = require("node:assert/strict");
 const {pathToFileURL} = require("node:url");
 const path = require("node:path");
@@ -158,6 +158,49 @@ module.exports = async function viewsFrame(browser) {
     });
     assert.ok(clicked, "a scripted click leaves Properties current");
 
+    // A key and a click the browser sends do their work in their task and leave the views to the frame: the via a
+    // key nudges has moved when its keydown ends, and Properties shows the move after the frame; what a click
+    // selects shows in Properties after the frame too.
+    const shown = () => page.evaluate(() => { const i = document.getElementById("inspector"); return i.textContent + "|" + [...i.querySelectorAll("input")].map(x => x.value).join(","); });
+    const atKeyEnd = () => page.evaluate(() => {
+      globalThis.__atEnd = null;
+      // (A listener on the window, after the app's: it runs when the event's own handlers are done.)
+      addEventListener("keydown", e => { if (e.key === "ArrowRight") __atEnd = {x: __vias[6].x, views: document.getElementById("inspector").textContent + "|" + [...document.querySelectorAll("#inspector input")].map(x => x.value).join(",")}; }, {once: false});
+    });
+    await atKeyEnd();
+    const keyBefore = await page.evaluate(async () => {
+      const h = WaffleNavHost, v = __vias[6];
+      h.select([v.id]); h.flushChrome(); h.canvas().focus(); await __frames();
+      return v.x;
+    });
+    const keyViews = await shown();
+    await page.keyboard.down("ControlOrMeta"); await page.keyboard.down("ArrowRight");
+    await page.evaluate(() => __frames());
+    await page.keyboard.up("ArrowRight"); await page.keyboard.up("ControlOrMeta");
+    const keyed = await page.evaluate(() => ({atEnd: __atEnd, x: __vias[6].x}));
+    const keyAfter = await shown();
+    assert.ok(keyed.atEnd && keyed.atEnd.x !== keyBefore, "a nudge key moves the via in its own task (" + JSON.stringify(keyed) + ")");
+    assert.equal(keyed.atEnd.views, keyViews, "and leaves Properties to the frame");
+    assert.notEqual(keyAfter, keyViews, "which shows the move");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    const target = await page.evaluate(async () => {
+      const h = WaffleNavHost, v = __vias[7], c = h.canvas(), b = c.getBoundingClientRect(), [x, y] = h.view().worldToScreen([v.x, v.y]);
+      h.select([]); h.flushChrome(); await __frames();
+      globalThis.__downViews = null;
+      addEventListener("pointerdown", () => { __downViews = document.getElementById("inspector").textContent; }, {once: true});
+      return {x: b.left + x, y: b.top + y, id: v.id, views: document.getElementById("inspector").textContent};
+    });
+    await page.mouse.move(target.x, target.y); await page.evaluate(() => __frames());
+    await page.mouse.down();
+    const down = await page.evaluate(() => ({views: __downViews, selected: WaffleNavHost.selection()}));
+    await page.evaluate(() => __frames());
+    await page.mouse.up();
+    const clickedViews = await page.evaluate(() => document.getElementById("inspector").textContent);
+    assert.ok(down.selected.length === 1, "a click selects what is under it in its pointerdown (" + JSON.stringify(down.selected) + ")");
+    assert.equal(down.views, target.views, "and leaves Properties to the frame");
+    assert.notEqual(clickedViews, target.views, "which shows it");
+    await page.evaluate(async () => { WaffleNavHost.select([]); WaffleNavHost.flushChrome(); await __frames(); });
+
     // Online DRC: one request for the edits made between two frames, and its findings follow the last edit.
     const drc = await page.evaluate(async () => {
       const h = WaffleNavHost, d = h.doc(), D = WaffleDRCView;
@@ -182,7 +225,14 @@ module.exports = async function viewsFrame(browser) {
           await new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
         }
         const sameFrame = asked, framesPassed = frames; counting = false;
+        // The board is painted again once the publication brings the new findings (their markers).
+        let shownAt = null;
+        const paints = [], offPaint = h.on("frame", () => paints.push(performance.now()));
+        const offChecks = WaffleChecks.on(() => { if (shownAt == null && findings() > 0) shownAt = performance.now(); });
         const found = await settle(() => D.violations(d.id).length > base && findings() > 0);
+        await __frames();
+        offPaint(); offChecks();
+        const repainted = shownAt != null && paints.some(t => t > shownAt);
         // Each finding once, a short among them once for its pair, however often the list is published again.
         const once = () => { const l = D.violations(d.id), shorts = l.filter(v => v.type === "short").map(v => JSON.stringify([v.id, v.otherId, v.nets ?? v.net])); return new Set(l).size === l.length && new Set(shorts).size === shorts.length; };
         const single = once(), shortsSeen = D.violations(d.id).filter(v => v.type === "short").length;
@@ -191,11 +241,12 @@ module.exports = async function viewsFrame(browser) {
         const singleAfter = once();
         h.act("undo"); h.act("undo"); h.act("undo");
         const gone = await settle(() => findings() === 0);
-        return {sameFrame, framesPassed, asked, found, gone, single, singleAfter, shortsSeen};
+        return {sameFrame, framesPassed, asked, found, gone, single, singleAfter, shortsSeen, repainted};
       } finally { globalThis.WaffleLivePourClient = real; }
     });
-    assert.ok(drc.sameFrame <= drc.framesPassed, "no check request leaves before a frame, and one at most in each (" + drc.sameFrame + " requests, " + drc.framesPassed + " frames)");
+    assert.ok(drc.sameFrame >= 1 && drc.sameFrame <= drc.framesPassed + 1, "a check request leaves after the first edit, and one at most in each frame after it (" + drc.sameFrame + " requests, " + drc.framesPassed + " frames)");
     assert.ok(drc.found, "the frame's request finds what the last edit made");
+    assert.ok(drc.repainted, "and the board is painted again with its markers");
     assert.ok(drc.single && drc.singleAfter, "each finding is published once, its short too (" + drc.shortsSeen + " shorts)");
     assert.ok(drc.gone, "and the request after the undo finds it gone");
 
@@ -245,8 +296,47 @@ module.exports = async function viewsFrame(browser) {
     assert.ok(dims.followsAgain, "one an undo puts back follows its via too");
     assert.ok(dims.gone, "undo takes it out again");
 
+    // The recovery snapshot an edit makes due is asked for in the frame after it, and by flushChrome().
+    const autosave = await page.evaluate(async () => {
+      const h = WaffleNavHost, A = globalThis.WaffleAutosave, v = __vias[0];
+      if (!A?.stats) return {skipped: true};
+      for (let k = 0; k < 200 && A.stats().pending; k++) await __frames();
+      if (A.stats().pending) return {skipped: true};
+      h.edit(() => { v.x += .01; }, "Move", [v]);
+      const inTask = A.stats().pending;
+      await __frame();
+      const inFrame = A.stats().pending;
+      for (let k = 0; k < 200 && A.stats().pending; k++) await __frames();
+      h.edit(() => { v.x -= .01; }, "Move", [v]);
+      h.flushChrome();
+      return {inTask, inFrame, flushed: A.stats().pending};
+    });
+    assert.ok(autosave.skipped || !autosave.inTask && autosave.inFrame && autosave.flushed, "an edit asks for its recovery snapshot in the frame (" + JSON.stringify(autosave) + ")");
+
+    // The board layer on the GPU: an object moved with its connection lines works out the states (selection,
+    // highlight, net colour) of its own slots and of the lines, not of every slot on the board.
+    const gpu = await page.evaluate(async () => {
+      const h = WaffleNavHost, d = h.doc(), G = globalThis.WaffleCanvasGPU, I = h.view().internals();
+      const net = Object.values(d.items.find(i => i.kind === "part" && Object.values(i.pinNets || {}).some(Boolean))?.pinNets || {}).find(Boolean);
+      await __frames();
+      if (!G?.stats?.(I)?.instances || !net) return {skipped: true};
+      const lines = () => JSON.stringify(I.airwireConnectivity?.(d, h.defs())?.airwires?.map(w => [w.from, w.to]) ?? null);
+      // A via on a part's net, away from its copper: a connection line runs to it, and moves with it.
+      const via = {...JSON.parse(JSON.stringify(__vias[0])), id: "views-frame-gpu-via", net, x: __vias[0].x + 7, y: __vias[0].y + 5};
+      h.edit(() => { d.items.push(via); }, "Add", [via]);
+      await __frames();
+      const before = lines(), counted = G.stats(I).stateSlots || 0;
+      h.edit(() => { via.x += 2; }, "Move", [via]);
+      await __frames();
+      const s = G.stats(I), moved = lines() !== before;
+      h.act("undo"); h.act("undo"); await __frames();
+      return {moved, slots: s.stateSlots - counted, instances: s.instances};
+    });
+    assert.ok(gpu.skipped || gpu.moved && gpu.slots > 0 && gpu.slots < gpu.instances / 2,
+      "moving a via works out the states of its own slots and its connection lines alone (" + JSON.stringify(gpu) + ")");
+
     assert.deepEqual(errors, []);
-    console.log("PASS views follow an action in its frame, once for all actions since the last; flushChrome brings them at once; online DRC asks once per frame");
+    console.log("PASS views follow an action in its frame, once for all actions since the last; flushChrome brings them at once; online DRC asks at once, then once per frame");
   } finally {
     await context.close();
   }
