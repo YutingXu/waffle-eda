@@ -125,11 +125,134 @@ globalThis.WafflePasteSpecial = (() => {
     globalThis.WaffleShell?.adoptDialog?.(d, {title, body:form, actions, initialFocus:des});
     d.showModal(); des.focus();
   }
+  // ------------------------------------------------------------------ Smart Paste
+  // Extract named signal entries from clipboard schematic objects (ports, net labels,
+  // off-sheet connectors, power ports, sheet symbols) or plain text lines.
+  function extractEntries(clip, rawText = "") {
+    const out = [], seen = new Set();
+    const push = (name, io = "unspecified") => {
+      const t = String(name ?? "").trim();
+      if (!t || seen.has(t)) return;
+      seen.add(t);
+      out.push({name: t, io: (globalThis.Waffle?.offsheetIO?.(io) || io || "unspecified")});
+    };
+    if (clip?.items?.length) {
+      const sorted = clip.items.slice().sort((a, b) => (a.y ?? 0) - (b.y ?? 0) || (a.x ?? 0) - (b.x ?? 0));
+      for (const i of sorted) {
+        if (i.kind === "port" || i.kind === "offsheet") push(i.text, i.io);
+        else if (i.kind === "netlabel" || i.kind === "power") push(i.text, "unspecified");
+        else if (i.kind === "sheetsymbol") {
+          for (const e of i.entries || []) push(globalThis.WaffleSchObjects?.entryPort?.(e.name) || e.name, e.io);
+        }
+      }
+    }
+    if (!out.length && typeof rawText === "string" && rawText.trim()) {
+      for (const tok of rawText.replace(/\r/g, "").split(/[\n,;]+/)) push(tok);
+    }
+    return out;
+  }
+
+  // Convert extracted ports/labels/entries into a standard floating paste plan for:
+  //   "port" | "netlabel" | "offsheet" | "power" | "sheetsymbol" | "sheetentries"
+  function smartBuild(project, doc, source, defs, o = {}) {
+    const A = globalThis.Waffle, S = globalThis.WaffleSchObjects;
+    if (doc?.kind !== "schematic") throw Error("Smart Paste works on a schematic sheet.");
+    const entries = Array.isArray(source) ? source : extractEntries(source?.clip || source, source?.text || "");
+    if (!entries.length) throw Error("Copy ports, net labels, off-sheet connectors, or a sheet symbol first.");
+    const target = o.targetKind || "netlabel";
+    const pitch = Number.isFinite(+o.spacing) && +o.spacing > 0 ? +o.spacing : Math.max(2.54, (doc.grid || 1.27) * 2);
+    const withWires = !!o.withWires, wireLen = Number.isFinite(+o.wireLength) && +o.wireLength > 0 ? +o.wireLength : 5.08;
+    if (target === "sheetentries") {
+      const sym = o.symbol || doc.items.find(i => i.kind === "sheetsymbol" && o.selectedIds?.includes?.(i.id));
+      if (!sym) throw Error("Select a sheet symbol to paste sheet entries into.");
+      return {
+        items: [], defs, bounds: null, entries, symbol: sym,
+        apply() {
+          const wires = S?.entryWires?.(doc, defs, sym);
+          const added = S.layoutEntries(entries, sym.entries);
+          sym.entries.push(...added);
+          S.fitSymbol(sym);
+          wires?.apply(); wires?.finish();
+          return {added: added.map(e => e.name), touched: [sym, ...(wires?.affected || [])]};
+        }
+      };
+    }
+    const items = [];
+    if (target === "sheetsymbol") {
+      const sym = S.make("sheetsymbol", [0, 0], {name: o.symbolName || "U_Sheet", sheet: o.childSheet || ""});
+      sym.entries = S.layoutEntries(entries, []);
+      S.fitSymbol(sym, {snug: true});
+      items.push(sym);
+    } else {
+      entries.forEach((e, k) => {
+        const y = +(k * pitch).toFixed(6), at = [0, y];
+        if (target === "netlabel") items.push({id: A.id(), kind: "netlabel", x: at[0], y: at[1], text: e.name});
+        else if (target === "port") items.push(S.make("port", at, {text: e.name, io: o.io || e.io}));
+        else if (target === "offsheet") items.push(S.make("offsheet", at, {text: e.name, io: o.io || e.io}));
+        else if (target === "power") {
+          const style = o.powerStyle || globalThis.WaffleSchPlace?.powerStyleFor?.(e.name) || "bar";
+          items.push(S.make("power", at, {text: e.name, style}));
+        }
+        if (withWires) items.push({id: A.id(), kind: "wire", points: [[at[0], at[1]], [+(at[0] - wireLen).toFixed(6), at[1]]]});
+      });
+    }
+    const bounds = A.docBounds({...doc, outline: [], items}, defs);
+    return {items, defs, bounds, copies: 1, commit(at) {
+      for (const item of items) {A.moveItem(item, at[0], at[1]); doc.items.push(item);}
+      return items.map(i => i.id);
+    }};
+  }
+
+  function smartDialog() {
+    const h = H();
+    if (h?.doc?.()?.kind !== "schematic") {h?.info?.("Smart Paste works on a schematic sheet."); return;}
+    const clip = h.clipboard?.();
+    const entries = extractEntries(clip);
+    if (!entries.length) {h.info("Copy ports, net labels, off-sheet connectors, or a sheet symbol first."); return;}
+    const d = el("dialog", null, "message-dialog ps-dialog"); d.setAttribute("aria-label", "Smart Paste");
+    const form = el("form"), title = el("h2", "Smart Paste"); form.method = "dialog"; form.append(title);
+    const row = (label, input) => {const l = el("label", null, "ps-row ui-prop-row"); l.append(el("span", label), input); input.setAttribute("aria-label", label); form.append(l); return input;};
+    const sel = el("select", null, "ui-field");
+    const selSym = h.doc().items.find(i => i.kind === "sheetsymbol" && h.selection?.().includes(i.id));
+    for (const [v, t] of [["netlabel", "Net labels"], ["port", "Ports"], ["offsheet", "Off-sheet connectors"], ["power", "Power ports"], ["sheetsymbol", "New sheet symbol"], ...(selSym ? [["sheetentries", "Entries on " + selSym.name]] : [])]) sel.add(new Option(t, v));
+    // Smart default: ports -> net labels, net labels -> ports, sheet symbol -> ports.
+    const firstKind = clip?.items?.[0]?.kind;
+    sel.value = firstKind === "port" ? "netlabel" : firstKind === "netlabel" ? "port" : firstKind === "sheetsymbol" ? "port" : "netlabel";
+    row("Paste as", sel);
+    const wires = el("input", null, "ui-checkbox"); wires.type = "checkbox";
+    const wRow = el("label", null, "ui-checkbox-row"); wRow.append(wires, el("span", "Attach wire stubs")); form.append(wRow);
+    const note = el("p", entries.length + " signal" + (entries.length === 1 ? "" : "s") + ": " + entries.slice(0, 5).map(e => e.name).join(", ") + (entries.length > 5 ? "…" : ""), "side-note ps-note");
+    form.append(note);
+    const ok = el("button", "Paste", "ui-button is-primary"); ok.type = "submit"; ok.dataset.variant = "primary";
+    const cancel = el("button", "Cancel", "ui-button"); cancel.type = "button"; cancel.onclick = () => d.close();
+    const actions = el("div", null, "ui-dialog-actions work-actions"); actions.append(cancel, ok);
+    form.append(actions); d.append(form); document.body.append(d);
+    d.onclose = () => d.remove();
+    form.onsubmit = e => {
+      e.preventDefault();
+      try {
+        const plan = smartBuild(h.project(), h.doc(), {clip}, h.defs(), {targetKind: sel.value, withWires: wires.checked, symbol: selSym, selectedIds: h.selection?.()});
+        d.close();
+        if (sel.value === "sheetentries") {
+          let r;
+          h.edit(() => {r = plan.apply();}, "Smart Paste sheet entries", () => r?.touched || []);
+          h.info(r?.added?.length ? "Added " + r.added.length + " sheet entr" + (r.added.length === 1 ? "y" : "ies") + "." : "All entries already exist on " + selSym.name + ".");
+        } else {
+          h.placePlan(plan);
+          h.info("Smart Paste: click to place " + plan.items.length + " object" + (plan.items.length === 1 ? "" : "s") + ".");
+        }
+      } catch (err) {note.textContent = err.message;}
+    };
+    globalThis.WaffleShell?.adoptDialog?.(d, {title, body: form, actions, initialFocus: sel});
+    d.showModal(); sel.focus();
+  }
+
   function install(h) {
     h.registerAction("paste-special", () => dialog(false));
     h.registerAction("paste-array", () => dialog(true));
     h.registerAction("rubber-stamp", () => start({designators:"reannotate", labels:"keep", keepNets:true}, true));
+    h.registerAction("sch-smart-paste", smartDialog);
   }
   if (globalThis.WaffleNavHost) install(globalThis.WaffleNavHost);
-  return Object.freeze({build, install});
+  return Object.freeze({build, extractEntries, smartBuild, install});
 })();

@@ -30,7 +30,7 @@ globalThis.WaffleECO = (() => {
     return keys.length?"{\n"+inner+keys.map(k=>JSON.stringify(k)+": "+layout(v[k],d+1)).join(",\n"+inner)+"\n"+outer+"}":"{}";
   }
   const serialize=p=>layout(sorted(p),0)+"\n";
-  const componentItems=d=>d.items.filter(i=>i.kind==="part");
+  const componentItems=(d,defs)=>{const masked=d.kind==="schematic"?globalThis.WaffleSchObjects?.maskedIds?.(d,defs):null;return d.items.filter(i=>i.kind==="part"&&!masked?.has(i.id));};
   const idFor=r=>JSON.stringify([r.sheet,r.sourceId,r.link,r.targetId,r.field,r.pin??null]);
   function preview(project,scope,boardId,opts={}){
     const cx=context(project,scope,boardId,opts),{board,defs,issues}=cx,rows=[];
@@ -234,7 +234,7 @@ globalThis.WaffleECO = (() => {
       if((++tick&15)===0)yield;
       const mine=hier?.byDoc.get(s.id),graph=mine||A.sheetNets(project,s,defs);
       graphs.set(s.id,{graph,stored:!s.items.some(i=>["wire","netlabel","power","port","offsheet","sheetsymbol","bus"].includes(i.kind)),bad:mine?conflicted:new Set((graph.nets||[]).filter(n=>n.conflict).map(n=>n.name))});
-      if(graphs.get(s.id).stored)for(const p of componentItems(s))for(const n of Object.values(p.pinNets||{}))if(n)schNets.add(n);
+      if(graphs.get(s.id).stored)for(const p of componentItems(s,defs))for(const n of Object.values(p.pinNets||{}))if(n)schNets.add(n);
       for(const v of graph.byPin.values())if(v)schNets.add(v);
       for(const v of graph.byWire?.values?.()||[])if(v)schNets.add(v);
     }
@@ -244,7 +244,7 @@ globalThis.WaffleECO = (() => {
     for(const sheet of all){
       const scoped=inScope.has(sheet.id);
       const masked=globalThis.WaffleSchObjects?.maskedIds?.(sheet,defs);
-      for(const p of (globalThis.WaffleMultichannel?.sheetParts(project,sheet,hier)||componentItems(sheet))){
+      for(const p of (globalThis.WaffleMultichannel?.sheetParts(project,sheet,hier)||componentItems(sheet,defs))){
         if(masked?.has(p.id))continue;
         if((++tick&127)===0)yield;
         if(p.link)allLinks.add(p.link);

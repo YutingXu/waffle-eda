@@ -83,6 +83,8 @@ globalThis.WaffleSchObjectTools = (() => {
       case "sch-directive-rule":
         begin("directive", {directiveKind:"rule", rules:[{type:"width", min:0.25, preferred:0.5, max:1}]}, "Click a wire, pin, bus or blanket to place a PCB Rule directive. Tab edits;");
         return;
+      case "sch-compile-mask": begin("compilemask", {}, "Click the first corner, then the opposite corner of the compile mask."); return;
+      case "sch-blanket": begin("blanket", {}, "Click the first corner, then the opposite corner of the blanket."); return;
       case "sch-text": {
         const r = await ask("Place text", [{key:"text", label:"Text", value:"Text"}]);
         if (r?.text) begin("text", {text:r.text}); return;
@@ -187,10 +189,12 @@ globalThis.WaffleSchObjectTools = (() => {
       case "bus": return P.length ? make("bus", p, {points:[...P, ...A.pathBetween(P.at(-1), p).slice(1)]}) : null;
       case "signalharness": return P.length ? make("signalharness", p, {points:[...P, ...A.pathBetween(P.at(-1), p).slice(1)]}) : null;
       case "line": case "polygon": return P.length ? {id:"preview", kind:"graphic", points:[...P, p], ...(s.mode === "polygon" ? {closed:true} : {})} : null;
-      case "frame": case "rect": case "textframe": case "note": case "image": {
+      case "frame": case "rect": case "textframe": case "note": case "image": case "compilemask": case "blanket": {
         if (!P.length) return null;
         const r = rect(P[0], p);
         if (s.mode === "frame") return make("frame", [r.x, r.y], r);
+        if (s.mode === "compilemask") return make("compilemask", [r.x, r.y], r);
+        if (s.mode === "blanket") return make("blanket", [r.x, r.y], r);
         if (s.mode === "rect") return {id:"preview", kind:"graphic", points:[[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h], [r.x, r.y]], closed:true};
         return s.mode === "image" ? make("image", [r.x, r.y], {w:r.w, h:r.h, src:o.src}) : make("textframe", [r.x, r.y], {w:r.w, h:r.h, text:"", note:s.mode === "note"});
       }
@@ -255,10 +259,15 @@ globalThis.WaffleSchObjectTools = (() => {
         if (P.length && A.same(P.at(-1), p)) {finish(); return;}
         if ((s.mode === "bus" || s.mode === "signalharness") && P.length) P.push(...A.pathBetween(P.at(-1), p).slice(1)); else P.push(p);
         ctx.draw(); break;
-      case "frame": case "rect": case "textframe": case "note": case "image": {
+      case "frame": case "rect": case "textframe": case "note": case "image": case "compilemask": case "blanket": {
         if (!P.length) {P.push(p); ctx.draw(); return;}
         const r = rect(P[0], p); s.points = [];
         if (r.w < 1e-6 || r.h < 1e-6) {ctx.info("Click a different opposite corner."); return;}
+        if (s.mode === "compilemask" || s.mode === "blanket") {
+          const item = make(s.mode, [r.x, r.y], r);
+          ctx.edit(() => doc.items.push(item), "Place " + (s.mode === "compilemask" ? "compile mask" : "blanket"), [item]);
+          ctx.setTool("select"); ctx.choose?.(item.id); break;
+        }
         if (s.mode === "frame") {
           const answer = await ask("Place frame", [{key:"name", label:"Name", value:"Frame", required:true, maxLength:300}]);
           if (!answer?.name || ctx.doc() !== doc || state !== s) return;

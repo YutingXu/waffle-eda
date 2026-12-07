@@ -1,0 +1,9 @@
+/* Schematic Sheet Templates & Title Block dialog layout. */
+.sch-tpl-dialog {width:min(520px,92vw)}
+.sch-tpl-body {display:flex;flex-direction:column;gap:var(--s-8)}
+.sch-tpl-head {margin:var(--s-8) 0 var(--s-2);font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--muted)}
+.sch-tpl-row {display:flex;align-items:center;gap:var(--s-6);flex:1}
+.sch-tpl-row > :first-child {flex:1;min-width:0}
+.sch-tpl-actions {display:flex;align-items:center;gap:var(--s-8);justify-content:flex-end}
+.sch-tpl-fields {display:flex;flex-direction:column;gap:var(--s-4);max-height:180px;overflow:auto}
+.sch-tpl-field-row {display:grid;grid-template-columns:1fr 1.4fr auto;gap:var(--s-6);align-items:center}

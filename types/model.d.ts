@@ -151,7 +151,7 @@ interface PcbDrawing {
 
 type ItemKind = "part" | "wire" | "track" | "graphic" | "label" | "netlabel" | "junction" | "via" | "pad" | "polygon"
   | "power" | "port" | "offsheet" | "sheetsymbol" | "bus" | "busentry" | "noerc" | "directive" | "textframe" | "image" | "imageMarkup"
-  | "harnessconnector" | "signalharness";
+  | "harnessconnector" | "signalharness" | "compilemask" | "blanket";
 /** Kinds stored as a vertex list (`points`); every other kind is placed at `x`, `y`. */
 type PathItemKind = "wire" | "track" | "graphic" | "polygon" | "bus" | "signalharness";
 type DocumentKind = "schematic" | "pcb" | "panel" | "drawing";
@@ -335,6 +335,8 @@ interface DirectiveItem extends ItemCommon {
   params?: Record<string, string | number>;
   color?: string;
 }
+interface CompileMaskItem extends ItemCommon { kind: "compilemask"; x: number; y: number; w: number; h: number; enabled?: boolean; text?: string; }
+interface BlanketItem extends ItemCommon { kind: "blanket"; x: number; y: number; w?: number; h?: number; points?: Point[]; text?: string; netClass?: string; diffPair?: string; signal?: string; tags?: string[]; directives?: unknown[]; }
 interface NoteFieldBinding {
   scope: "item" | "signal" | "sheet" | "project"; field: string; docId?: string; itemId?: string;
   signalId?: string; instanceId?: string; parameterId?: string; detached?: boolean;
@@ -400,7 +402,7 @@ interface SignalHarnessItem extends ItemCommon { kind: "signalharness"; points: 
 
 type Item = PartItem | WireItem | BusItem | TrackItem | GraphicItem | PolygonItem | LabelItem | NetLabelItem
   | JunctionItem | ViaItem | PadItem | PowerItem | PortItem | OffSheetItem | SheetSymbolItem | BusEntryItem
-  | NoErcItem | DirectiveItem | TextFrameItem | ImageItem | ImageMarkupItem | HarnessConnectorItem | SignalHarnessItem;
+  | NoErcItem | DirectiveItem | TextFrameItem | ImageItem | ImageMarkupItem | HarnessConnectorItem | SignalHarnessItem | CompileMaskItem | BlanketItem;
 /** The item interface for one kind: ItemOf<"via"> is ViaItem. */
 type ItemOf<K extends ItemKind> = Extract<Item, {kind: K}>;
 

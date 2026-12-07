@@ -24,7 +24,14 @@ globalThis.WaffleDocumentInspector = (() => {
       const units=Waffle.units, {min}=units.gridLimits(d.kind);
       const minimum=pcb?units.format(min,"mm"):"1mil (0.0254mm)";
       field(s,"Name",d.name,v=>edit(()=>d.name=v));
-      field(s,unitLabel("Grid"),d.grid,v=>edit(()=>d.grid=v),{length:true,min,minMessage:"The snap grid must be at least "+minimum+"."});
+      field(s,unitLabel(pcb?"Grid":"Snap grid"),d.grid,v=>edit(()=>d.grid=v),{length:true,min,minMessage:"The snap grid must be at least "+minimum+"."});
+      if(!pcb){
+        WaffleNavCommon.appendSwitchRow(s,"Snap to grid",d.snapGridOn!==false,on=>edit(()=>{if(on)delete d.snapGridOn;else d.snapGridOn=false;}));
+        field(s,unitLabel("Visible grid"),d.visibleGrid??Math.max(2.54,d.grid),v=>edit(()=>d.visibleGrid=v),{length:true,min,minMessage:"The visible grid must be at least "+minimum+"."});
+        field(s,"Visible grid style",d.visibleGridStyle==="dots"?"dots":"lines",v=>edit(()=>{if(v==="dots")d.visibleGridStyle="dots";else delete d.visibleGridStyle;}),{values:["lines","dots"]});
+        WaffleNavCommon.appendSwitchRow(s,"Electrical grid",d.electricalGridOn!==false,on=>edit(()=>{if(on)delete d.electricalGridOn;else d.electricalGridOn=false;}));
+        field(s,unitLabel("Electrical range"),d.electricalGrid??1.016,v=>edit(()=>d.electricalGrid=v),{length:true,min,minMessage:"The electrical grid range must be at least "+minimum+"."});
+      }
       if(pcb&&d.outline.length)s.append(btn("Edit perimeter",()=>outlineDialog(d)));
       if(!pcb&&globalThis.WaffleSchAppearance?.sheetSettings)WaffleSchAppearance.sheetSettings(s,d,edit,project);
       if(!pcb){

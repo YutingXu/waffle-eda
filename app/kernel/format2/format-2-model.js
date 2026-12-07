@@ -9,6 +9,7 @@ globalThis.WaffleFormat2Model = (() => {
   const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
   const ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad",
     "polygon", "power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image",
+    "compilemask", "blanket",
     "frame", "richtext", "math", "calculation", "widget", "imageMarkup", "notesLayer", "sticky", "callout", "reviewItem", "inkStroke"]);
   const TABLE_ROWS = ["notebookTable","tableRow","tableColumn","tableCell","tableMerge"];
   const tableItem = item => item?.kind === "textframe" && item.widget?.type === "table" && item.widget.state?.tableVersion === 1;

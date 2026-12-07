@@ -113,8 +113,10 @@ globalThis.WaffleSchAuthor = (() => {
     if (a.parameters && typeof a.parameters === "object") item.parameters = Object.fromEntries(Object.entries(a.parameters).map(([k, v]) => [String(k), String(v)]));
     delete item.pinNets;
     doc.items.push(item);
+    const split = a.splitWire ? globalThis.WaffleWireEdit?.splitForPart?.(doc, defsOf(p), item, {force: true}) : null;
     return {id: item.id, document_id: doc.id, ref: item.ref, unit: item.unit || null, label: A.gateLabel ? A.gateLabel(item, def).ref : item.ref,
-      def: def.id, def_name: def.name, value: item.value, link: item.link, mirror: !!item.mirror, at: [round(item.x), round(item.y)], rotation: item.angle, pins: pinList(item, def)};
+      def: def.id, def_name: def.name, value: item.value, link: item.link, mirror: !!item.mirror, at: [round(item.x), round(item.y)], rotation: item.angle, pins: pinList(item, def),
+      ...(split?.changed ? {splitWire: true} : {})};
   }
   // Where a pin of a placed part is. A multi-gate part looks in the gate that owns the pin.
   function pinAt(p, doc, designator, pin) {
@@ -133,8 +135,9 @@ globalThis.WaffleSchAuthor = (() => {
     if (num(e.x) && num(e.y)) return snapPt(doc, e.x, e.y, e.snap);
     fail("Give the wire's " + name + " as {designator, pin} or {x, y}.");
   }
-  // A junction where a new wire ends on the inside of an existing wire (a T), as Altium draws it.
+  // A junction where a new wire forms a T with an existing wire, delegating to WaffleWireEdit.autoJunctions.
   function junctions(doc, wire) {
+    if (globalThis.WaffleWireEdit?.autoJunctions) return WaffleWireEdit.autoJunctions(doc, wire, {force: true}).map(j => j.id);
     const out = [];
     for (const end of [wire.points[0], wire.points[wire.points.length - 1]]) {
       const key = A.pointKey(end);
@@ -190,14 +193,18 @@ globalThis.WaffleSchAuthor = (() => {
         }
         return out;
       };
-      pts = route(false);
-      if (!a.allowJoin) {
-        const points = connectionPoints(p, doc), first = collisions(p, doc, dedupe(pts), points);
-        if (first.length) {
-          const other = route(true);
-          if (!via.length && !collisions(p, doc, dedupe(other), points).length) pts = other;
-          else fail("The wire would connect to " + first.slice(0, 12).join("; ") + (first.length > 12 ? " and " + (first.length - 12) + " more" : "") +
-            ". Add via points to route around them, or pass allow_join to connect them.");
+      if (a.autoRoute && !via.length && globalThis.WaffleAutoWire?.route) {
+        pts = WaffleAutoWire.route(doc, defsOf(p), from, to);
+      } else {
+        pts = route(false);
+        if (!a.allowJoin) {
+          const points = connectionPoints(p, doc), first = collisions(p, doc, dedupe(pts), points);
+          if (first.length) {
+            const other = route(true);
+            if (!via.length && !collisions(p, doc, dedupe(other), points).length) pts = other;
+            else fail("The wire would connect to " + first.slice(0, 12).join("; ") + (first.length > 12 ? " and " + (first.length - 12) + " more" : "") +
+              ". Add via points to route around them, or pass allow_join to connect them.");
+          }
         }
       }
     }

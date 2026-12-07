@@ -641,13 +641,18 @@ globalThis.WaffleLazy = (() => {
   on({pcb: ["WafflePCBLayerBar", "WaffleViewConfig"]}, "view-config");
   register("WaffleRouteSuggest", {scripts: ["packages/pcb-routing/route-suggest-engine.js", "packages/pcb-routing/route-habits.js", "packages/pcb-routing/route-suggest.js"], css: ["packages/pcb-routing/route-suggest.css"], deps: ["WaffleRouter", "WaffleWorkerPool"]}, ["accept", "next", "prev", "word", "dismiss", "toggle"].map(a => "route-suggest-" + a).concat("route-habits")); // route suggestions
   on(["WaffleRigidFlex"], "view-planning", "split-region", "add-bend-line");
-  // Schematic hierarchy, channels, annotation and signal harnesses (#239 Section 6 Subgroup B).
+  // Schematic roadmap section 6 (#239 / #331): authoring, hierarchy, channels, annotation and signal harnesses.
   register("WaffleSchHarness", {scripts: ["packages/schematic-authoring/sch-harness.js"]});
   register("WaffleSheetSync", {scripts: ["packages/schematic-authoring/sheet-sync.js"], css: ["packages/schematic-authoring/sheet-sync.css"], deps: ["WaffleUIKit", "WaffleSchHarness"]});
   register("WafflePCBAnnotate", {scripts: ["packages/annotate/pcb-annotate.js"], css: ["packages/annotate/pcb-annotate.css"], deps: ["WaffleAnnotate", "WaffleMultichannel", "WaffleUIKit"]}, ["pcb-annotate", "board-channel-overrides"]);
   register("WaffleChannelTabs", {scripts: ["packages/schematic-authoring/channel-tabs.js"], css: ["packages/schematic-authoring/channel-tabs.css"], deps: ["WaffleSheetConnections", "WaffleMultichannel", "WaffleTabOverflow"]}, ["sch-cross-refs", "sch-update-cross-refs", "sch-clear-cross-refs"]);
   on(["WaffleSchHarness", "WaffleSchObjectTools"], "sch-harness-connector", "sch-harness-entry", "sch-signal-harness");
   on(["WaffleSheetSync", "WaffleSchObjectTools"], "sch-sync-entries");
+  register("WaffleParameterManager", {scripts: ["packages/schematic-authoring/parameter-manager.js"], css: ["shell/ui/spreadsheet.css", "packages/schematic-authoring/parameter-manager.css"], deps: ["WaffleUIKit", "WaffleBOM"]}, ["sch-parameter-manager"]);
+  register("WaffleAutoWire", {scripts: ["packages/schematic-authoring/auto-wire.js"], deps: ["WaffleWireEdit"]}, ["sch-auto-wire"]);
+  register("WaffleSchTemplates", {scripts: ["packages/schematic-authoring/sch-templates.js"], css: ["packages/schematic-authoring/sch-templates.css"], deps: ["WaffleUIKit"]}, ["sch-sheet-template"]);
+  on(["WafflePasteSpecial"], "sch-smart-paste");
+  on(["WaffleAltiumKeys"], "sch-move-detach");
 
   registeringBuiltins = false;
   // Use existing command metadata and a few shared-menu exceptions. Never report the action ID.

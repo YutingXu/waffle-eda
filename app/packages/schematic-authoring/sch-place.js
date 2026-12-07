@@ -302,7 +302,14 @@ globalThis.WaffleSchPlace = (() => {
         }
         continue;
       }
-      if (i.points) {i.points = i.points.map(P); continue;}
+      if (i.points) {
+        i.points = i.points.map(P);
+        if (i.kind === "blanket" && i.points.length >= 3) {
+          const b = A.bounds(i.points);
+          i.x = b[0]; i.y = b[1]; i.w = b[2] - b[0]; i.h = b[3] - b[1];
+        }
+        continue;
+      }
       switch (i.kind) {
         case "sheetsymbol": {
           // Wires that are not mirrored themselves keep their ends on the moved entries, unless
@@ -327,7 +334,7 @@ globalThis.WaffleSchPlace = (() => {
           } else if (touched) for (const obj of follow.affected) touched.add(obj);
           break;
         }
-        case "textframe": case "image": {
+        case "textframe": case "image": case "compilemask": case "blanket": {
           const x0 = Math.min(i.x, i.x + i.w), y0 = Math.min(i.y, i.y + i.h), w = Math.abs(i.w), h = Math.abs(i.h);
           i.x = fx ? m(x0 + w) : x0; i.y = fx ? y0 : m(y0 + h); i.w = w; i.h = h;
           break;
@@ -341,6 +348,13 @@ globalThis.WaffleSchPlace = (() => {
           } else if (i.kind === "port" || i.kind === "offsheet" || i.kind === "directive") i.angle = fx ? norm(180 - (i.angle || 0)) : norm(-(i.angle || 0));
           else if (i.kind === "busentry") i.angle = fx ? norm(270 - (i.angle || 0)) : norm(90 - (i.angle || 0));
         }
+      }
+    }
+    if (globalThis.WaffleWireEdit?.autoJunctions) {
+      const movedWires = (touched ? [...touched] : items).filter(o => o.kind === "wire");
+      if (movedWires.length) {
+        const added = WaffleWireEdit.autoJunctions(doc, movedWires);
+        if (touched) for (const j of added) touched.add(j);
       }
     }
     return items.length;

@@ -806,6 +806,7 @@ globalThis.WaffleERC = (() => {
         }
       }
       for (const net of g.nets) if (net.names.size > 1) {
+        if (net.sources.some(s => g.suppresses(s.key, "multipleNames"))) continue;
         const second = net.sources.find(s => s.name !== net.name);
         if (!second || !g.suppresses(second.key, "multipleNames"))
           report("multipleNames", doc, "Net has multiple names: " + list([...net.names], 6), second?.item || net.sources[0]?.item, undefined, {sig:"names:" + [...net.names].sort().join(","), net:net.name});

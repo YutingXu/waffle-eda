@@ -7,7 +7,9 @@ globalThis.WaffleSheetInspector = (() => {
     standard:[["Title","Title"],["DocumentNumber","Number"],["Revision","Revision"],["DrawnBy","Drawn by"],["CompanyName","Company"]],
     ansi:[["Title","Title"],["DocumentNumber","Drawing number"],["Revision","Revision"],["CompanyName","Company"],["CAGE","FSCM / CAGE code"],
       ["Scale","Scale"],["DrawnBy","Drawn by"],["DrawnDate","Drawn date"],["CheckedBy","Checked by"],["CheckedDate","Checked date"],
-      ["ApprovedBy","Approved by"],["ApprovedDate","Approved date"]]
+      ["ApprovedBy","Approved by"],["ApprovedDate","Approved date"]],
+    iso:[["Title","Title"],["DocumentNumber","Document no."],["Revision","Revision"],["CompanyName","Legal owner"],["DrawnBy","Drawn by"],["ApprovedBy","Approved by"],["Scale","Scale"]],
+    custom:[["Title","Title"],["DocumentNumber","Number"],["Revision","Revision"],["DrawnBy","Drawn by"],["CompanyName","Company"]]
   };
   function fill(container,doc,apply,project,{plain,count,inch}){
     const {sheetOf, sheetSizes, resolveSpecialStrings} = globalThis.WaffleSchAppearance;
@@ -37,7 +39,13 @@ globalThis.WaffleSheetInspector = (() => {
       container.append(node("p","This sheet keeps the frame and title block of its source document.","side-note"));return;
     }
     if(current.size!=="none")choice("Orientation",[[null,[["landscape","Landscape"],["portrait","Portrait"]]]],current.orientation,(sheet,v)=>{sheet.orientation=v;delete sheet.zones;});
-    choice("Title block",[[null,[["standard","Standard (Altium®-style)"],["ansi","ANSI (ASME Y14.1)"],["none","None"]]]],current.titleBlock,(sheet,v)=>{sheet.titleBlock=v;});
+    choice("Title block",[[null,[["standard","Standard (Altium®-style)"],["ansi","ANSI (ASME Y14.1)"],["iso","ISO 7200"],["custom","Custom"],["none","None"]]]],current.titleBlock,(sheet,v)=>{sheet.titleBlock=v;});
+    if(current.size!=="none"){
+      WaffleNavCommon.appendSwitchRow(container,"Sheet border",current.border,on=>change(sheet=>{if(on)delete sheet.border;else sheet.border=false;}));
+      if(current.border)WaffleNavCommon.appendSwitchRow(container,"Reference zones",current.showZones,on=>change(sheet=>{if(on)delete sheet.showZones;else sheet.showZones=false;}));
+    }
+    const tplBtn=WaffleNavCommon.actionButton("Templates & title block…",()=>globalThis.WaffleNavHost?.act?.("sch-sheet-template"),"ui-button");
+    tplBtn.dataset.size="sm"; container.append(tplBtn);
     if(current.size!=="none")for(const [axis,label,max] of [["x","Zones across",32],["y","Zones down",26]]){
       const input=node("input");input.type="number";input.min="1";input.max=String(max);input.step="1";
       const given=plain(doc.sheet?.zones)?count(doc.sheet.zones[axis],max):null;

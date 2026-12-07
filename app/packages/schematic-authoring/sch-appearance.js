@@ -181,14 +181,23 @@ globalThis.WaffleSchAppearance = (() => {
     }
     return !(bounds[2]<viewport[0] || bounds[0]>viewport[2] || bounds[3]<viewport[1] || bounds[1]>viewport[3]);
   }
-  // Altium's visible grid is a field of thin, light grey lines on the sheet. Zoomed
+  // Altium's visible grid is a field of thin, light grey lines (or dots) on the sheet. Zoomed
   // out, the pitch doubles so the lines never crowd closer than about 8 pixels.
-  function sheetGrid(ctx,rect,step,scale,viewport){
+  function sheetGrid(ctx,rect,step,scale,viewport,style="lines"){
     if(!(step>0 && scale>0))return;
     let spacing=step;
     while(spacing*scale<8)spacing*=2;
     const [x0,y0,x1,y1]=viewport?[Math.max(rect[0],viewport[0]),Math.max(rect[1],viewport[1]),Math.min(rect[2],viewport[2]),Math.min(rect[3],viewport[3])]:rect;
     if(!(x1>x0 && y1>y0) || (x1-x0)/spacing+(y1-y0)/spacing>4000)return;
+    if(style==="dots"){
+      const cols=Math.floor((x1-x0)/spacing)+1,rows=Math.floor((y1-y0)/spacing)+1;
+      if(cols*rows>40000)return;
+      const r=Math.max(1/scale,.12);
+      ctx.fillStyle=palette.grid;
+      for(let ix=Math.ceil(x0/spacing),vx;(vx=ix*spacing)<=x1;ix++)
+        for(let iy=Math.ceil(y0/spacing),vy;(vy=iy*spacing)<=y1;iy++)ctx.fillRect(vx-r/2,vy-r/2,r,r);
+      return;
+    }
     // Snap a hairline to backing-pixel centres on screen, including Retina canvases.
     const t=ctx.getTransform?.(),pixels=t?.a>0 && t.d>0 && t.b===0 && t.c===0;
     const align=(v,k,offset)=>(Math.round(v*k+offset)+.5-offset)/k;
@@ -226,7 +235,7 @@ globalThis.WaffleSchAppearance = (() => {
   ].map(([name,family,label,width,height,margin,zonesX,zonesY])=>({name,family,label,width,height,margin,zonesX,zonesY}));
   const sizeByName=new Map(SIZES.map(s=>[s.name,s]));
   // Sheets saved before templates existed are Altium A4 with the Standard title block.
-  const DEFAULT_SIZE="Altium A4",TITLE_BLOCKS=["standard","ansi","none"];
+  const DEFAULT_SIZE="Altium A4",TITLE_BLOCKS=["standard","ansi","iso","custom","none"];
   const plain=v=>v&&typeof v==="object"&&!Array.isArray(v);
   const count=(v,max)=>Number.isInteger(v)&&v>=1&&v<=max?v:null;
   function sheetOf(doc){
@@ -236,7 +245,10 @@ globalThis.WaffleSchAppearance = (() => {
     return {size:infinite?"none":size.name,family:size.family,label:infinite?"Infinite":size.label,orientation:portrait?"portrait":"landscape",
       width:portrait?size.height:size.width,height:portrait?size.width:size.height,margin:size.margin,
       zonesX:count(z.x,32)||(portrait?size.zonesY:size.zonesX),zonesY:count(z.y,26)||(portrait?size.zonesX:size.zonesY),
-      titleBlock:TITLE_BLOCKS.includes(s.titleBlock)?s.titleBlock:infinite?"none":"standard",params:plain(s.params)?s.params:{}};
+      border:s.border!==false,showZones:s.showZones!==false,
+      titleBlock:TITLE_BLOCKS.includes(s.titleBlock)?s.titleBlock:infinite?"none":"standard",
+      customTitleBlock:plain(s.customTitleBlock)?s.customTitleBlock:null,
+      params:plain(s.params)?s.params:{}};
   }
   // lenient: a file from a newer version (model.js): an unknown size, orientation or title block is
   // kept as written and drawn as the default (sheetOf).
@@ -247,14 +259,25 @@ globalThis.WaffleSchAppearance = (() => {
     if(s.size!=null&&!one(s.size,sizeByName.has(s.size)))bad();
     if(s.orientation!=null&&!one(s.orientation,["landscape","portrait"].includes(s.orientation)))bad();
     if(s.titleBlock!=null&&!one(s.titleBlock,TITLE_BLOCKS.includes(s.titleBlock)))bad();
+    if(s.border!=null&&typeof s.border!=="boolean")bad();
+    if(s.showZones!=null&&typeof s.showZones!=="boolean")bad();
+    if(s.customTitleBlock!=null){
+      const c=s.customTitleBlock;
+      if(!plain(c)||c.width!=null&&!(typeof c.width==="number"&&c.width>0)||c.height!=null&&!(typeof c.height==="number"&&c.height>0)||
+        c.fields!=null&&(!Array.isArray(c.fields)||c.fields.some(f=>!plain(f)||typeof f.label!=="string"||typeof f.value!=="string")))bad();
+    }
     if(s.zones!=null&&(!plain(s.zones)||s.zones.x!=null&&!count(s.zones.x,32)||s.zones.y!=null&&!count(s.zones.y,26)))bad();
     if(s.params!=null&&(!plain(s.params)||Object.values(s.params).some(v=>typeof v!=="string")))bad();
   }
   // Altium special strings: "=Name" resolves from the sheet's parameters, then the
   // project's, then built-in document values. Names are case-insensitive. A name that
   // resolves to nothing reads "*", as in Altium, unless the caller asks otherwise.
-  let context=null;
+  let context=null,convertStrings=null;
   function setProject(project){context=project||null;}
+  function convertSpecialStrings(v){
+    if(v!==undefined)convertStrings=v!==false;
+    return convertStrings??=G.WafflePref?.get?.("schematic.convertSpecialStrings",true)!==false;
+  }
   function paramTable(source){
     const table=new Map();
     if(Array.isArray(source)){for(const p of source)if(p&&typeof p.name==="string")table.set(p.name.toLowerCase(),String(p.value??""));}
@@ -267,10 +290,13 @@ globalThis.WaffleSchAppearance = (() => {
     const sheets=project?.documents?.filter(d=>d.kind==="schematic")||[],at=doc?sheets.indexOf(doc):-1;
     const sheet=doc?.kind==="schematic"&&(isInfinite(doc)||!doc.schDrawing&&!doc.schRestored)?sheetOf(doc):null;
     const file=doc?(doc.sourceName||doc.name+".SchDoc"):"";
-    const builtin={title:doc?.name,documentname:file,documentfullpathandname:file,projectname:project?.name,
+    const variant=project?.variants?.find?.(v=>v.id===project.activeVariant)?.name || "";
+    const builtin={title:doc?.name,sheetname:doc?.name,documentname:file,documentfullpathandname:file,projectname:project?.name,
+      projectfilename:project?.name?project.name+".PrjPcb":undefined,
       sheetnumber:at>=0?String(at+1):undefined,sheettotal:sheets.length&&at>=0?String(sheets.length):undefined,
       currentdate:now.toLocaleDateString(),currenttime:now.toLocaleTimeString(),date:now.toLocaleDateString(),
-      time:now.toLocaleTimeString(),sheetsize:sheet?.label,scale:sheet?"NONE":undefined};
+      time:now.toLocaleTimeString(),sheetsize:sheet?.label,scale:sheet?"NONE":undefined,
+      variantname:variant||"Base",activevariant:variant||"Base"};
     // Board revisions (revisions.js): =Revision, =RevisionStatus, =RevisionDate, =RevisionNotes from project.revision win over project parameters.
     const rv=plain(project?.revision)&&typeof project.revision.letter==="string"?project.revision:null;
     const revTable=paramTable(rv?{Revision:rv.letter,RevisionStatus:{draft:"Draft",released:"Released",obsolete:"Obsolete"}[rv.status]||"Draft",RevisionDate:rv.date||"",RevisionNotes:rv.notes||""}:null);
@@ -278,10 +304,19 @@ globalThis.WaffleSchAppearance = (() => {
     // A name with spaces is quoted, as in part text (Waffle.partText): ="Drawn By".
     return text.replace(/(^|[\s([{,;:/])=(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))/g,(all,lead,double,single,bare)=>{
       const key=(double??single??bare).trim().toLowerCase();
-      for(const t of tables)if(t.has(key)&&t.get(key)!=="")return lead+t.get(key);
-      const v=builtin[key];
-      return lead+(v==null||v===""?missing:v);
+      let val;
+      for(const t of tables)if(t.has(key)&&t.get(key)!==""){val=t.get(key);break;}
+      if(val===undefined)val=builtin[key];
+      return lead+(val==null||val===""?missing:val);
     });
+  }
+  // Display text on canvas: resolves special strings when enabled, leaving raw authored text unmutated.
+  function displayText(text,doc,project,part,def){
+    let s=String(text??"");
+    if(!s.includes("=") || !convertSpecialStrings())return s;
+    if(part && A.partText)s=A.partText(s,part,def);
+    if(!s.includes("="))return s;
+    return resolveSpecialStrings(s,project||context,doc,{missing:"*"});
   }
   // Title blocks are laid out in their own millimetre frame, anchored to the drawing
   // border's lower right corner. Captions are printed; values are special strings.
@@ -309,9 +344,40 @@ globalThis.WaffleSchAppearance = (() => {
         ["=Title",111.125,21.8,2.8,92,"center"],["=SheetSize",69.85,36.4,2.8,11,"center"],["=CAGE",87.63,36.4,2.032,21,"center"],
         ["=DocumentNumber",121.3,36.4,2.8,43,"center"],["=Revision",151.13,36.4,2.8,14,"center"],
         ["=Scale",75,41.275,1.8,35],["=SheetNumber",125.5,41.275,1.8,6,"center"],["=SheetTotal",138,41.275,1.8,18]],
-      caption:{family:"Arial",size:1.3},value:{family:"Arial"}}
+      caption:{family:"Arial",size:1.3},value:{family:"Arial"}},
+    // ISO 7200 engineering title block: 180 × 36 mm.
+    iso:{width:180,height:36,
+      lines:[[0,12,180,12],[0,24,180,24],[60,0,60,36],[130,0,130,36],[155,12,155,36]],
+      captions:[["LEGAL OWNER",1.2,1],["TITLE",61.2,1],["DOCUMENT NO.",131.2,1],
+        ["DRAWN BY",1.2,13],["DATE",61.2,13],["REV",131.2,13],["SHEET",156.2,13],
+        ["APPROVED BY",1.2,25],["SIZE",61.2,25],["SCALE",131.2,25],["TOTAL",156.2,25]],
+      values:[["=CompanyName",2,8,2.4,56],["=Title",62,8,2.8,66],["=DocumentNumber",132,8,2.4,46],
+        ["=DrawnBy",2,20,2.0,56],["=CurrentDate",62,20,2.0,66],["=Revision",132,20,2.2,21],["=SheetNumber",157,20,2.2,21],
+        ["=ApprovedBy",2,32,2.0,56],["=SheetSize",62,32,2.0,66],["=Scale",132,32,2.0,21],["=SheetTotal",157,32,2.2,21]],
+      caption:{family:"Arial",size:1.4},value:{family:"Arial"}}
   };
+  function customBlock(ctx,doc,project,cfg,right,bottom,scale,k=1,projectParameters){
+    const fields=Array.isArray(cfg?.fields)&&cfg.fields.length?cfg.fields:[{label:"TITLE",value:"=Title"},{label:"REV",value:"=Revision"}];
+    const cols=2,rows=Math.max(1,Math.ceil(fields.length/cols));
+    const w=cfg?.width||96,h=cfg?.height||Math.max(16,rows*8),cw=w/cols,ch=h/rows;
+    ctx.save();ctx.translate(right-w*k,bottom-h*k);ctx.scale(k,k);
+    const s=scale*k;
+    ctx.fillStyle=palette.paper;ctx.fillRect(0,0,w,h);
+    ctx.strokeStyle=border;ctx.lineWidth=1/s;ctx.strokeRect(0,0,w,h);
+    ctx.beginPath();
+    for(let r=1;r<rows;r++){ctx.moveTo(0,r*ch);ctx.lineTo(w,r*ch);}
+    for(let c=1;c<cols;c++){ctx.moveTo(c*cw,0);ctx.lineTo(c*cw,h);}
+    ctx.stroke();
+    fields.forEach((f,idx)=>{
+      const cx=(idx%cols)*cw,cy=Math.floor(idx/cols)*ch;
+      glyph(ctx,f.label||"",cx+1,cy+.8,{family:"Arial",size:1.3,ink:border,baseline:"top"},s);
+      const val=resolveSpecialStrings(f.value||"",project,doc,{missing:"",projectParameters});
+      glyph(ctx,val,cx+1.4,cy+ch*.64,{family:"Arial",size:2.0,ink:wire,baseline:"middle",maxWidth:cw-2.4},s);
+    });
+    ctx.restore();
+  }
   function titleBlock(ctx,doc,project,style,right,bottom,scale,k=1,projectParameters){
+    if(style==="custom"){customBlock(ctx,doc,project,doc?.sheet?.customTitleBlock,right,bottom,scale,k,projectParameters);return;}
     const t=templates[style];if(!t)return;
     ctx.save();ctx.translate(right-t.width*k,bottom-t.height*k);ctx.scale(k,k);
     const s=scale*k;
@@ -333,7 +399,7 @@ globalThis.WaffleSchAppearance = (() => {
       const b = extent || ((!viewport || title) && drawingBounds(doc)), area = viewport || b;
       ctx.save(); ctx.fillStyle = palette.paper;
       ctx.fillRect(area[0], area[1], area[2]-area[0], area[3]-area[1]);
-      if (drawGrid) sheetGrid(ctx, area, Math.max(2.54,doc.grid||0), scale);
+      if (drawGrid) sheetGrid(ctx, area, doc.visibleGrid || Math.max(2.54,doc.grid||0), scale, null, doc.visibleGridStyle || "lines");
       if (title && area[2] >= b[2]-title.width && area[3] >= b[3]-title.height && area[0] <= b[2] && area[1] <= b[3])
         titleBlock(ctx, doc, project, style, b[2], b[3], scale, 1, projectParameters);
       ctx.restore(); return;
@@ -341,15 +407,15 @@ globalThis.WaffleSchAppearance = (() => {
     const p=doc.schDrawing||doc.schRestored?.sheet,[left,top,right,bottom]=pageBounds(doc),w=right-left,h=bottom-top;
     const sheet=p?null:sheetOf(doc),ansi=sheet?.family==="ANSI";
     ctx.save();ctx.fillStyle=p?.paper||palette.paper;ctx.fillRect(left,top,w,h);
-    // A drawGrid callback means the visible grid is on. The sheet draws its own lines.
-    if(drawGrid && p?.showGrid!==false)sheetGrid(ctx,[left,top,right,bottom],p?.grid||Math.max(2.54,doc.grid||0),scale,viewport);
+    // A drawGrid callback means the visible grid is on. The sheet draws its own lines (or dots).
+    if(drawGrid && p?.showGrid!==false)sheetGrid(ctx,[left,top,right,bottom],doc.visibleGrid||p?.grid||Math.max(2.54,doc.grid||0),scale,viewport,doc.visibleGridStyle||"lines");
     ctx.strokeStyle=border;ctx.lineWidth=1/scale;ctx.strokeRect(left,top,w,h);
     let inner=[left,top,right,bottom];
-    if(p?.border!==false){
+    if(p?.border!==false && sheet?.border!==false){
       const inset=Math.min(sheet?.margin||5.08,w*.07,h*.07),x=left+inset,y=top+inset,r=right-inset,b=bottom-inset;
       inner=[x,y,r,b];
       ctx.strokeStyle=border;ctx.lineWidth=1/scale;ctx.strokeRect(x,y,r-x,b-y);
-      if(p?.zones!==false){
+      if(p?.zones!==false && sheet?.showZones!==false){
         const cols=clamped(p?.zonesX||sheet.zonesX,1,32),rows=clamped(p?.zonesY||sheet.zonesY,1,26);
         const paint={family:system,size:Math.min(fontSize*inset/5.08,inset*.55),align:"center",baseline:"middle",ink:border};
         for(let i=0;i<cols;i++){
@@ -431,13 +497,14 @@ globalThis.WaffleSchAppearance = (() => {
     }
   }
   // Designator and Comment are navy system-font text, like Altium's parameters.
-  function refs(ctx,i,pos,scale,selected){
+  function refs(ctx,i,pos,scale,selected,doc,def){
     for(const [key,offset,show,defaultAt] of [["ref",i.refAt,i.showRef,pos.ref],["value",i.valueAt,i.showValue,pos.value]]){
       if(show===false||!i[key])continue;
       const at=offset?A.world(offset,i):defaultAt;if(!at)continue;
       const source=i.schPaint?.[key];
       const paint=source?{...source,angle:source.angle+(i.angle||0)}:{...face,align:offset?"left":pos.align};
-      glyph(ctx,i[key],at[0],at[1],paint,scale,selected?select:null);
+      const shown=key==="value"?displayText(i[key],doc,context,i,def):i[key];
+      glyph(ctx,shown,at[0],at[1],paint,scale,selected?select:null);
     }
   }
   function portOutline(p){
@@ -485,8 +552,9 @@ globalThis.WaffleSchAppearance = (() => {
   // A plain label turned upside down (90 to 270 degrees, e.g. KiCad's 180 degree labels) is
   // drawn a half turn further and right-aligned: same anchor and side, readable text.
   const upsideDown=a=>{const v=((a||0)%360+360)%360;return v>=90-1e-9&&v<270-1e-9;};
-  function label(ctx,i,scale,highlight){
+  function label(ctx,i,scale,highlight,doc){
     const p=i.schPaint,ink=highlight?select:p?.ink||(p?.type==="port"||p?.type==="power"?component:wire);
+    const shown=i.kind==="label"&&!p?.type?displayText(i.text,doc):i.text;
     ctx.save();ctx.translate(i.x,i.y);ctx.rotate(A.rad(i.angle||0));
     if(p?.type==="port"){
       ctx.translate(...p.offset);if(p.style>=4)ctx.rotate(-Math.PI/2);
@@ -494,10 +562,10 @@ globalThis.WaffleSchAppearance = (() => {
       const pad=Math.min(p.width*.2,p.height*.6),x=p.align==="right"?p.width-pad:p.align==="left"?pad:p.width/2;
       glyph(ctx,i.text,x,0,{...p,angle:0,size:Math.min(p.size||fontSize,p.height*.84),baseline:"middle"},scale,highlight?select:p.textInk||component);
     }else if(p?.type==="power")powerSymbol(ctx,i,p,scale,ink);
-    else if(p)glyph(ctx,i.text,0,0,p,scale,ink);
+    else if(p)glyph(ctx,shown,0,0,p,scale,ink);
     // Altium net labels rest on their wire: the anchor is the text's lower left.
     else{const flip=upsideDown(i.angle);if(flip)ctx.rotate(Math.PI);
-      glyph(ctx,i.text,0,i.at==="below"?2.1:i.kind==="netlabel"?-.35:0,
+      glyph(ctx,shown,0,i.at==="below"?2.1:i.kind==="netlabel"?-.35:0,
       {...face,size:i.size||fontSize,baseline:i.at==="below"?"top":i.kind==="netlabel"?"alphabetic":"bottom",align:flip?"right":"left"},scale,ink);}
     ctx.restore();
     crossReferences(ctx,i,scale,highlight);
@@ -565,9 +633,10 @@ globalThis.WaffleSchAppearance = (() => {
     for(const p of [[x,y],[r,y],[r,v],[x,v]]){const s=2.4/scale;ctx.fillStyle=select;ctx.fillRect(p[0]-s,p[1]-s,s*2,s*2);}
     ctx.restore();
   }
-  function labelBox(i){
+  function labelBox(i,doc){
     const p=i.schPaint,fontSize=p?.size||i.size||2.032;
-    const w=Math.max(fontSize,String(i.text||"").length*fontSize*.9);
+    const shown=i.kind==="label"&&!p?.type?displayText(i.text,doc):i.text;
+    const w=Math.max(fontSize,String(shown||"").length*fontSize*.9);
     let box,origin=[0,0],angle=0;
     if(p?.type==="port"){
       angle=p.style>=4?-90:0;origin=p.offset;box=[0,-p.height*.5,p.width,p.height*.5];
@@ -700,5 +769,5 @@ globalThis.WaffleSchAppearance = (() => {
     ctx.info("Restored sheet appearance · "+matched+" matched objects"+(custom?" · "+custom+" custom symbol placements kept":""));
   }
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
-  return {sheetSizes:SIZES,isInfinite,drawingBounds,sheetOf,validateSheet,resolveSpecialStrings,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
+  return {sheetSizes:SIZES,isInfinite,drawingBounds,sheetOf,validateSheet,resolveSpecialStrings,convertSpecialStrings,displayText,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
 })();

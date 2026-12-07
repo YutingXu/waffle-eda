@@ -1145,6 +1145,7 @@
   function editTransform(item,props,follow=false,ghost=false){
     const d=doc();let moved=[],library=false;
     edit(()=>{moved=A.transformPart(d,item,defs.get(item.def),props,undefined,{defs,query:b=>view.query(d,defs,b),avoidPinShorts:true});
+      if(!pcb()){const ws=moved.filter(x=>x.kind==="wire");if(ws.length)moved.push(...(globalThis.WaffleWireEdit?.autoJunctions?.(d,ws)||[]));}
       if(follow)moved.push(...followDesignators([item.id]));
       if(ghost)library=!!pcbEdit?.commitGhost(item);
     },undefined,()=>[{doc:d,items:moved,library}]);
@@ -1268,7 +1269,7 @@
         else if(matches.length)s.append(inspectorButton("Show on board",go));
         else if(!pcb()){s.append(inspectorButton("Place footprint on board",()=>{focusedPart=item;if(def.footprint)placeLinked(def);else {swapFootprint=item;showLibrary("pcb");}}));}
       }
-      if(globalThis.WaffleSchObjects){if(item.kind==="part")WaffleSchObjects.partParameters(panel,item,def,{...schCtx(editItem),linked:linkedParts,place:node=>group("Web links",node)});else if(!pcb()&&WaffleSchObjects.KINDS.has(item.kind))WaffleSchObjects.inspector(s,item,schCtx(editItem));}
+      if(globalThis.WaffleSchObjects){if(item.kind==="part"){if(!pcb())WaffleSchObjects.inspector(s,item,schCtx(editItem));WaffleSchObjects.partParameters(panel,item,def,{...schCtx(editItem),linked:linkedParts,place:node=>group("Web links",node)});}else if(!pcb())WaffleSchObjects.inspector(s,item,schCtx(editItem));}
       if(item.kind==="label"&&pcb()&&globalThis.WafflePCBText)WafflePCBText.inspector(s,item,fn=>editItem(()=>fn(item)),unit(),{info});
       else if(item.kind==="label"||item.kind==="netlabel")field(s,"Text",item.text,v=>editItem(()=>{item.text=v;if(item.autoName)delete item.autoName;}));
       if(!pcb())globalThis.WaffleSchObjects?.directives?.(s,item,schCtx(editItem));
@@ -1488,9 +1489,9 @@
   const pastePoint=p=>touchFree()?p:p.map(v=>A.snap(v,doc().grid));
   function selectable(i){return view.selectable(i,doc(),lineOpts(),defs)&&(!pcbEdit||pcbEdit.selectable(i));}
   function pruneSelection(){assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i)).map(i=>i.id),selected,true);}
-  function makeTranslation(frameOnly=false){
+  function makeTranslation(frameOnly=false,detach=false){
     return WaffleEditSelection.translation(doc(),defs,doc().items.filter(i=>selectedIds.has(i.id)),
-      {frameOnly,query:b=>view.query(doc(),defs,b)});
+      {frameOnly,detach,query:b=>view.query(doc(),defs,b)});
   }
   function nudgeSelection(dx,dy){
     if(!selectedIds.size)return;
@@ -1679,7 +1680,8 @@
     }
     if(tool==="paste"&&paste){
       const placed=paste;
-      if(!edit(()=>{const ids=placed.commit(p);resetTools();assignSelection(ids);},undefined,[]))return;
+      let pasteTouched=[];
+      if(!edit(()=>{const ids=placed.commit(p),d=doc(),idSet=new Set(ids),pasted=d.items.filter(i=>idSet.has(i.id));pasteTouched=[...pasted];if(!pcb()){const ws=pasted.filter(i=>i.kind==="wire");if(ws.length){const js=globalThis.WaffleWireEdit?.autoJunctions?.(d,ws);if(js?.length)pasteTouched.push(...js);}if(pasted.length===1&&pasted[0].kind==="part"){const sp=globalThis.WaffleWireEdit?.splitForPart?.(d,defs,pasted[0],{query:b=>view.query(d,defs,b)});if(sp?.changed)pasteTouched.push(...sp.touched);}}resetTools();assignSelection(ids);},undefined,()=>pasteTouched))return;
       const again=placed.again?.(),count=placed.items.filter(i=>!A.isImplicitWire?.(i)).length||placed.items.length;
       if(again){paste=again;pointer=p;tool="paste";syncTools();draw();info("Stamped "+count+(count===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
       info(count+" placed");return;
@@ -1691,7 +1693,7 @@
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
     if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}checkpoint(undefined,undefined,undefined,!!opts?.amend);const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=!pcb()&&!focusedPart&&globalThis.WaffleSchPlace;if(repeat)WaffleSchPlace.decorate(part,pending,project,doc());else if(!pcb()&&!focusedPart&&(A.unitCount(pending)||1)>1)part.unit=1;
       if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
-      doc().items.push(part);pcbEdit?.commitGhost(part);if(repeat){change();const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=WaffleSchPlace.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change();info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
+      doc().items.push(part);if(!pcb())globalThis.WaffleWireEdit?.splitForPart?.(doc(),defs,part,{query:b=>view.query(doc(),defs,b)});pcbEdit?.commitGhost(part);if(repeat){change();const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=WaffleSchPlace.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change();info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
     else if(useRouter())routerClick(p);
     else if(tool==="route"){const n=netAt(p);if(chain.length){if(pcb()&&n.net&&routeNet&&routeNet!==n.net){info("This terminal belongs to "+n.net+".");return;}if(!routeNet&&pcb())routeNet=n.net;
@@ -2308,11 +2310,12 @@
     });
   }
   // Move Selection / Drag (M S, M D, altium-keys.js): the objects follow the pointer until a click.
-  function beginStickyMove(item,p){
+  function beginStickyMove(item,p,opts={}){
     if(drag?.finishing)return;
     globalThis.WaffleCollabLive?.flush?.();
-    const wire=item.kind==="wire"&&selectedIds.size===1,segment=wire?WaffleWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b)):null;
-    beginMoveDrag({kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment,before:null,sticky:true,shift:false});draw();
+    const detach=!!opts.detach;
+    const wire=!detach&&item.kind==="wire"&&selectedIds.size===1,segment=wire?WaffleWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b)):null;
+    beginMoveDrag({kind:"move",item,detach,start:view.worldToScreen(p),origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment,before:null,sticky:true,shift:false});draw();
   }
   function hitList(v,d,p,o,limit=8){return v.hits(d,defs,p,o,limit);}
   function pointerDown(e){
@@ -2471,7 +2474,9 @@
         else {
           // Parts keep their tracks: re-route each pad's connection while dragging (one undo step on drop).
           drag.reroute=null;dragPreview=null;
-          drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey));drag.alt=!!e.altKey;
+          const detach=drag.detach ?? (!pcb() && (e.ctrlKey||e.metaKey) && !globalThis.WaffleSchObjects?.isFrame(drag.item));
+          drag.detach=detach;
+          drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey),detach);drag.alt=!!e.altKey;
           attachReroute(drag,true);
           // The router is still loading: the track waits where it is (the drop waits too) and slides once it arrives.
           if(!drag.reroute&&!globalThis.WaffleRouter?.slideSession&&slideDrag(drag)){if(!drag.reroutePending){slideUnloaded();return;}drag.slide=true;info("Loading…");}
@@ -2602,14 +2607,24 @@
         // Back to the mark, with what changed while dragging (a mirror, a live repour's commit).
         project=revive(d.before,dragHint(null,[],{},d));refreshDefs();invalidateViews(doc());refresh();
       }else{
-        let follow=[];
+        let follow=[],schAuto=[];
         const routed=commitDragReroute(d);
         if(d.resize?.finish?.())invalidateViews(doc());
-        if(!d.segment&&d.translation){
+        if(!pcb()){
+          const sd=doc(),W=globalThis.WaffleWireEdit;
+          if(d.segment&&W?.autoJunctions)schAuto.push(...W.autoJunctions(sd,[d.item,...(d.segment.followers||[]).map(f=>f.wire)]));
+          else if(!d.segment&&d.translation){
+            if(d.translation.finish())invalidateViews(sd);
+            const moved=d.translation.affected,ws=moved.filter(i=>i.kind==="wire");
+            if(ws.length&&W?.autoJunctions)schAuto.push(...W.autoJunctions(sd,ws));
+            if(moved.length===1&&moved[0].kind==="part"&&W?.splitForPart){const sp=W.splitForPart(sd,defs,moved[0],{query:b=>view.query(sd,defs,b)});if(sp.changed)schAuto.push(...sp.touched);}
+          }
+          if(schAuto.length)invalidateViews(sd);
+        }else if(!d.segment&&d.translation){
           if(d.translation.finish())invalidateViews(doc());
           follow=followDesignators(d.translation.affected.filter(i=>i.kind==="part").map(i=>i.id));
         }
-        const st=pcbEdit?.settle?.(),hint=routed===false?undefined:dragHint(routed,follow,st,d);
+        const st=pcbEdit?.settle?.(),hint=routed===false||schAuto.length?undefined:dragHint(routed,follow,st,d);
         // Dropped back where it started (nothing differs from the mark): no undo step, no unsaved change.
         const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
         // A pointer move names its own step.
@@ -2834,7 +2849,11 @@
           if(drag?.session)drag.session.rotate(step);else edit(()=>SF().turn(doc(),defs,ref,step),undefined,[doc().items.find(i=>i.id===ref.id)]);
           invalidateViews(doc());inspect();draw();return;}
         if(tool==="sch-place"&&globalThis.WaffleSchObjects?.rotate(step))draw();
-        else if(globalThis.WaffleSchObjects?.rotatable(active())&&tool==="select"){const item=active();edit(()=>WaffleSchObjects.rotateItem(item,step),undefined,[item]);}
+        else if(!pcb()&&tool==="select"&&selectedIds.size>1){
+          const targets=doc().items.filter(i=>selectedIds.has(i.id)&&(i.kind==="part"||globalThis.WaffleSchObjects?.rotatable(i)));
+          if(targets.length){const touched=[];edit(()=>{for(const it of targets){if(it.kind==="part")touched.push(...A.transformPart(doc(),it,defs.get(it.def),{angle:((it.angle||0)+step+360)%360},undefined,{defs,query:b=>view.query(doc(),defs,b),avoidPinShorts:true}));else{WaffleSchObjects.rotateItem(it,step);touched.push(it);}}},undefined,()=>touched);}
+        }
+        else if(!pcb()&&globalThis.WaffleSchObjects?.rotatable(active())&&tool==="select"){const item=active();edit(()=>WaffleSchObjects.rotateItem(item,step),undefined,[item]);}
         else if(pending || movingObject){ghostAngle=(ghostAngle+step+360)%360;draw();}
         else if(active()?.kind==="part"){const item=active();if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Rotate",()=>executeKey(action,param)))return;editTransform(item,{angle:((item.angle||0)+step+360)%360},true);}
         return;}
@@ -2946,7 +2965,7 @@
     return {kind:doc().kind,documentId:current,
       modal:!!(document.querySelector("dialog:modal, details.work-menu[open]")||e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end")),docView,canvas:!docView&&e.target===canvas,
       interactive:!["select","pan"].includes(tool),tool,selected:selectedIds.size>0,selectionCount:selectedIds.size,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),busRouting:!!routeSession?.bus,
-      get rotatable(){return !!pending || drag?.kind==="text"&&!!drag.t.key || !!fieldSel&&!drag || movingObject?.item.kind==="part" || tool==="sch-place" || tool==="select"&&!drag&&(in3D(activePane)?selectedIds.size>0&&[...selectedIds].some(id=>doc().items.find(i=>i.id===id)?.kind==="part"):selectedIds.size===1&&(active()?.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(active())));},
+      get rotatable(){return !!pending || drag?.kind==="text"&&!!drag.t.key || !!fieldSel&&!drag || movingObject?.item.kind==="part" || tool==="sch-place" || tool==="select"&&!drag&&(in3D(activePane)?selectedIds.size>0&&[...selectedIds].some(id=>doc().items.find(i=>i.id===id)?.kind==="part"):!pcb()&&selectedIds.size>1?[...selectedIds].some(id=>{const it=doc().items.find(i=>i.id===id);return it?.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(it);}):selectedIds.size===1&&(active()?.kind==="part"||!pcb()&&!!globalThis.WaffleSchObjects?.rotatable(active())));},
       canProperties:pcb() && (routing() || tool==="via") || !pcb() && (tool==="place"&&!!pending || tool==="sch-place" || tool==="label"),dragging:drag?.kind==="move"&&!!drag.before,sticky:!!drag?.sticky};
   }
   // Save the first real key strokes until the selected profile can resolve them.

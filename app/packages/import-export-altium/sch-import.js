@@ -557,7 +557,25 @@ globalThis.WaffleSCH = (() => {
           if(size>0)addItem({id:A.id(),kind:"busentry",...xy(position),size:Math.round(size*1e6)/1e6,angle:Math.round(Math.atan2(d[1],d[0])*180/Math.PI+45)},idx);
           recognized++;continue;
         }
-        if(t===22 && doc && !c){addItem({id:A.id(),kind:"noerc",...xy(position)},idx);recognized++;continue;}
+        if(t===22 && doc && !c){
+          const symMap=["cross","thinCross","triangle","circle","checkbox"];
+          const sym=r.SYMBOL!=null?symMap[numeric(r.SYMBOL)]:undefined;
+          const color=r.COLOR!=null?ink(r.COLOR,"#ff0000"):undefined;
+          const checks=r.SUPPRESSALL==="F"&&typeof r.SPECIFICVIOLATION==="string"&&r.SPECIFICVIOLATION.trim()?r.SPECIFICVIOLATION.split(/[,;]+/).map(s=>s.trim()).filter(Boolean):undefined;
+          addItem({id:A.id(),kind:"noerc",...xy(position),...(checks?.length?{checks}:{}),...(sym&&sym!=="cross"?{symbol:sym}:{}),...(color&&color!=="#ff0000"?{color}:{})},idx);
+          recognized++;continue;
+        }
+        if(t===211 && doc && !c){
+          const end=at(r,"CORNER"),x=Math.min(position[0],end[0]),y=Math.min(position[1],end[1]);
+          addItem({id:A.id(),kind:"compilemask",x,y,w:Math.max(.5,Math.abs(end[0]-position[0])),h:Math.max(.5,Math.abs(end[1]-position[1])),...(r.COLLAPSED==="T"||r.ENABLED==="F"?{enabled:false}:{})},idx);
+          recognized++;continue;
+        }
+        if(t===225 && doc && !c){
+          const pts=vertices(r);
+          if(pts.length>=3){const b=A.bounds(pts);addItem({id:A.id(),kind:"blanket",x:b[0],y:b[1],w:Math.max(.5,b[2]-b[0]),h:Math.max(.5,b[3]-b[1]),points:pts},idx);}
+          else{const end=at(r,"CORNER"),x=Math.min(position[0],end[0]),y=Math.min(position[1],end[1]);addItem({id:A.id(),kind:"blanket",x,y,w:Math.max(.5,Math.abs(end[0]-position[0])),h:Math.max(.5,Math.abs(end[1]-position[1]))},idx);}
+          recognized++;continue;
+        }
         if(t===15 && doc && !c){
           const item={id:A.id(),kind:"sheetsymbol",...xy(position),w:mm(r,"XSIZE")||10.16,h:mm(r,"YSIZE")||10.16,name:"",sheet:"",entries:[]};
           sheetSymbols.set(idx,item);addItem(item,idx);recognized++;continue;

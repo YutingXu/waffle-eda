@@ -17,8 +17,9 @@ globalThis.WafflePCBList = (() => {
   // bulk-set; the object kinds and the board-only columns (pcb:true) follow the document.
   const KINDS = {part:"Component", track:"Track", via:"Via", pad:"Pad", label:"Text", polygon:"Polygon", graphic:"Graphic"};
   const SCH_KINDS = {part:"Component", wire:"Wire", bus:"Bus", busentry:"Bus Entry", netlabel:"Net Label", power:"Power Port", port:"Port",
-    offsheet:"Off Sheet Connector", junction:"Junction", label:"Text", textframe:"Text Frame", note:"Note", noerc:"No ERC", sheetsymbol:"Sheet Symbol",
-    graphic:"Graphic", image:"Image", imageMarkup:"Image Annotation"};
+    offsheet:"Off Sheet Connector", junction:"Junction", label:"Text", textframe:"Text Frame", note:"Note", noerc:"No ERC", directive:"Directive",
+    sheetsymbol:"Sheet Symbol", harnessconnector:"Harness Connector", signalharness:"Signal Harness",
+    graphic:"Graphic", image:"Image", imageMarkup:"Image Annotation", compilemask:"Compile Mask", blanket:"Blanket"};
   const kindsOf = doc => doc?.kind === "schematic" ? SCH_KINDS : KINDS;
   const itemKind = (doc, i) => {
     const k = i?.kind;
@@ -32,68 +33,113 @@ globalThis.WafflePCBList = (() => {
     return KINDS[i?.kind] || SCH_KINDS[k] || i?.kind;
   };
   const isRichTextFrame = i => !!A()?.isRichTextFrame?.(i);
-  const NAMED = new Set(["label", "netlabel", "power", "port", "offsheet", "text", "textframe", "note"]);
-  const PLACED = ["netlabel", "power", "port", "offsheet", "text", "textframe", "note", "busentry", "noerc", "junction", "sheetsymbol", "image"];
+  const NAMED = new Set(["label", "netlabel", "power", "port", "offsheet", "text", "textframe", "note", "directive", "compilemask", "blanket"]);
+  const PLACED = ["netlabel", "power", "port", "offsheet", "text", "textframe", "note", "busentry", "noerc", "directive", "junction", "sheetsymbol", "harnessconnector", "image", "compilemask", "blanket"];
+  const SIZED_KINDS = ["sheetsymbol", "harnessconnector", "textframe", "note", "image", "compilemask", "blanket"];
   const PCB_ROTATABLE = ["part", "pad", "label"];
-  const ROTATABLE = ["part", "pad", "label", "port", "offsheet", "busentry", "image"];
+  const ROTATABLE = ["part", "pad", "label", "netlabel", "port", "offsheet", "busentry", "directive", "image"];
   const canRotate = (i, doc) => {
     if (!i) return false;
     if (doc?.kind === "pcb") return PCB_ROTATABLE.includes(i.kind);
-    if (i.kind === "part" || i.kind === "label") return true;
+    if (i.kind === "part" || i.kind === "label" || i.kind === "netlabel") return true;
     if (i.kind === "pad") return doc?.kind !== "schematic";
     if (i.kind === "power") return false;
     return globalThis.WaffleSchObjects?.rotatable
       ? WaffleSchObjects.rotatable(i)
       : (i.kind === "image" && !!i.asset) || ["port", "offsheet", "busentry"].includes(i.kind);
   };
+  const BOOL_TRUE = /^(1|y|yes|true|t|on)$/i, BOOL_FALSE = /^(0|n|no|false|f|off)$/i;
+  const parseBool = raw => BOOL_TRUE.test(raw) ? true : BOOL_FALSE.test(raw) ? false : null;
+  const schNetOf = (i, doc, ctx) => {
+    if (i.kind === "wire") return ctx?.conn?.byWire?.get(i.id) || i.net || "";
+    if (i.kind === "bus") return i.net || "";
+    if (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") return i.text || "";
+    return "";
+  };
   // Field, header, which kinds have it, which kinds may edit it.
+  // pcb:true columns appear on PCB List only; sch:true columns appear on SCH List only.
   const FIELDS = [
+    {key:"sheet", label:"Sheet", sch:true, read:(i, doc) => doc?.name || ""},
     {key:"kind", label:"Object", read:kindLabel},
-    {key:"name", label:"Designator / Text", read:i => i.kind === "part" ? i.ref : i.kind === "pad" ? i.number ?? "" : i.kind === "sheetsymbol" ? i.name ?? "" : NAMED.has(i.kind) ? i.text ?? "" : "",
+    {key:"name", label:"Designator / Text", read:i => i.kind === "part" ? i.ref : i.kind === "pad" ? i.number ?? "" : i.kind === "sheetsymbol" ? i.name ?? "" : i.kind === "harnessconnector" ? i.harnessType ?? "" : NAMED.has(i.kind) ? i.text ?? "" : "",
       edit:["part", ...NAMED, "sheetsymbol"]},
     {key:"value", label:"Comment", read:i => i.kind === "part" ? i.value ?? "" : "", edit:["part"]},
+    {key:"schNet", label:"Net", sch:true, read:schNetOf, edit:["netlabel", "power", "port", "offsheet", "bus"]},
+    {key:"libRef", label:"Symbol", sch:true, read:(i, doc, ctx) => i.kind === "part" ? ctx?.defs?.get?.(i.def)?.name || "" : ""},
+    {key:"footprint", label:"Footprint", sch:true, read:(i, doc, ctx) => {
+      if (i.kind !== "part") return "";
+      const def = ctx?.defs?.get?.(i.def);
+      return A()?.resolveFootprint?.(def, i)?.name || i.footprintName || def?.footprint?.name || "";
+    }, edit:["part"]},
+    {key:"io", label:"I/O Type", sch:true, read:i => i.kind === "port" || i.kind === "offsheet" ? (A()?.offsheetIO?.(i.io) || i.io || "unspecified") : "", edit:["port", "offsheet"]},
+    {key:"style", label:"Style", sch:true, read:i => i.kind === "power" ? (i.style || "gnd") : i.kind === "noerc" ? (i.symbol || (Array.isArray(i.checks) && i.checks.length ? "triangle" : "cross")) : "", edit:["power", "noerc"]},
     {key:"layer", label:"Layer", pcb:true, read:i => i.layer || (i.kind === "via" ? "Multi" : i.kind === "part" ? "Top" : ""), edit:["track", "label", "graphic", "polygon", "pad"]},
     {key:"net", label:"Net", pcb:true, read:i => i.kind === "part" ? "" : i.net || "", edit:["track", "via", "pad", "polygon"]},
     {key:"x", label:"X", length:true, read:i => i.points ? i.points[0][0] : i.x, edit:["part", "via", "pad", "label", ...PLACED]},
     {key:"y", label:"Y", length:true, read:i => i.points ? i.points[0][1] : i.y, edit:["part", "via", "pad", "label", ...PLACED]},
+    {key:"w", label:"Width", sch:true, length:true, read:i => SIZED_KINDS.includes(i.kind) ? i.w ?? null : i.kind === "port" ? i.width ?? null : null, edit:[...SIZED_KINDS, "port"], min:.01},
+    {key:"h", label:"Height", sch:true, length:true, read:i => SIZED_KINDS.includes(i.kind) ? i.h ?? null : null, edit:SIZED_KINDS, min:.01},
     {key:"width", label:"Width", pcb:true, length:true, read:i => i.kind === "track" || i.kind === "graphic" || i.kind === "polygon" ? i.width : null, edit:["track", "graphic"], min:.001},
+    {key:"lineWidth", label:"Line Width", sch:true, length:true, read:i => i.kind === "wire" || i.kind === "bus" || i.kind === "signalharness" || i.kind === "graphic" ? i.width ?? null : null, edit:["wire", "bus", "signalharness", "graphic"], min:.001},
     {key:"size", label:"Size", pcb:true, length:true, read:i => i.kind === "via" ? i.diameter : i.kind === "pad" ? i.w : i.kind === "label" ? i.size : null, edit:["via", "pad", "label"], min:.001},
+    {key:"schSize", label:"Text Size", sch:true, length:true, read:i => i.kind === "label" || i.kind === "netlabel" || i.kind === "textframe" || i.kind === "busentry" ? i.size ?? null : null, edit:["label", "netlabel", "textframe", "busentry"], min:.01},
     {key:"drill", label:"Hole", pcb:true, length:true, read:i => i.kind === "via" || i.kind === "pad" ? i.drill ?? null : null, edit:["via", "pad"], min:0},
     {key:"rotation", label:"Rotation", read:(i, doc) => canRotate(i, doc) ? i.angle || 0 : null, edit:ROTATABLE},
+    {key:"mirrored", label:"Mirrored", sch:true, bool:true, read:i => i.kind === "part" ? (i.mirror ? "Yes" : "No") : "", edit:["part"]},
+    {key:"componentKind", label:"Type", sch:true, read:(i, doc, ctx) => i.kind === "part" ? (globalThis.WaffleSchObjects?.componentKind?.(i, ctx?.defs?.get?.(i.def)) || i.componentKind || "standard") : "", edit:["part"]},
+    {key:"netClass", label:"Net Class", sch:true, read:i => i.netClass || "", edit:["netlabel", "port", "power", "offsheet", "wire", "directive", "blanket"]},
+    {key:"locked", label:"Locked", sch:true, bool:true, read:i => i.locked ? "Yes" : "No", edit:["part", "wire", "bus", "signalharness", "graphic", ...PLACED, "label"]},
     {key:"length", label:"Length", pcb:true, length:true, read:i => i.points && i.kind === "track" ? A().pathLength(i) : null}
   ];
   const FIELD = Object.fromEntries(FIELDS.map(f => [f.key, f]));
   const editable = (field, item, doc) => {
     const f = FIELD[field];
-    if (!item || !f?.edit?.includes(item.kind) || (f.pcb && doc?.kind === "schematic")) return false;
+    if (!item || !f?.edit?.includes(item.kind) || (f.pcb && doc?.kind === "schematic") || (f.sch && doc?.kind === "pcb")) return false;
     if (field === "net" && item.kind === "polygon" && item.cutout) return false;
     if (field === "name" && isRichTextFrame(item)) return false;
     if (field === "rotation") return canRotate(item, doc);
+    if ((field === "w" || field === "h") && item.kind === "blanket" && Array.isArray(item.points)) return false;
     return true;
   };
 
-  function rows(doc, defs, {kinds = null, ids = null} = {}) {
+  function rows(doc, defs, {kinds = null, ids = null, conn = null} = {}) {
     const want = ids ? new Set(ids) : null, ks = kinds ? new Set(kinds) : null, out = [];
+    const needConn = doc?.kind === "schematic" && !conn && doc.items.some(i => i.kind === "wire");
+    const c = needConn ? (() => { try { return A().connectivity(doc, defs || new Map()); } catch { return null; } })() : conn;
+    const ctx = {defs, conn: c};
     for (const i of doc.items) {
       if (want && !want.has(i.id)) continue;
       const k = itemKind(doc, i);
       if (ks && !ks.has(k)) continue;
       if (!kindsOf(doc)[k] || A().isImplicitWire?.(i)) continue;
       const cells = {};
-      for (const f of FIELDS) cells[f.key] = f.read(i, doc);
-      out.push({id:i.id, kind:k, item:i, cells});
+      for (const f of FIELDS) cells[f.key] = f.read(i, doc, ctx);
+      out.push({id:i.id, docId:doc.id, sheet:doc.name || "", kind:k, item:i, cells});
+    }
+    return out;
+  }
+  // Enumerate schematic rows across all schematic sheets in a project.
+  function projectRows(project, defs, {kinds = null, ids = null, docIds = null} = {}) {
+    const allowedDocs = docIds ? new Set(docIds) : null, out = [];
+    for (const d of project?.documents || []) {
+      if (d.kind !== "schematic" || (allowedDocs && !allowedDocs.has(d.id))) continue;
+      out.push(...rows(d, defs, {kinds, ids}));
     }
     return out;
   }
   // Apply one field to many objects. Text is parsed in the display unit (suffixes win).
   function apply(doc, defs, ids, field, text, {unit = "mm", layers = null, touched = null} = {}) {
     const f = FIELD[field], U = A().units, want = new Set(ids), res = {changed:0, skipped:0, errors:[]};
-    if (!f?.edit || (f.pcb && doc?.kind === "schematic")) {res.errors.push("“" + (f?.label || field) + "” cannot be edited."); return res;}
+    if (!f?.edit || (f.pcb && doc?.kind === "schematic") || (f.sch && doc?.kind === "pcb")) {res.errors.push("“" + (f?.label || field) + "” cannot be edited."); return res;}
     const raw = String(text ?? "").trim();
-    let num = null;
+    let num = null, boolVal = null;
     if (f.length) {
       num = U.parse(raw, unit);
       if (!Number.isFinite(num) || Math.abs(num) > 1e7 || (f.min != null && num < f.min)) {res.errors.push("Enter a length such as 0.25mm or 10mil" + (f.min ? " (at least " + U.format(f.min, unit) + ")" : "") + "."); return res;}
+    }
+    if (f.bool) {
+      boolVal = parseBool(raw);
+      if (boolVal === null) {res.errors.push("Enter Yes or No."); return res;}
     }
     if (field === "rotation") {
       num = Number(raw.replace(/°$/, ""));
@@ -105,8 +151,16 @@ globalThis.WafflePCBList = (() => {
         num = snapped % 360;
       }
     }
+    if (field === "io") {
+      const validIO = globalThis.WaffleSchObjects?.IO || ["unspecified", "input", "output", "bidirectional"];
+      if (!validIO.includes(raw.toLowerCase())) {res.errors.push("I/O type must be one of: " + validIO.join(", ") + "."); return res;}
+    }
+    if (field === "componentKind") {
+      const validCK = globalThis.WaffleSchObjects?.COMPONENT_KINDS || ["standard", "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"];
+      if (!validCK.includes(raw)) {res.errors.push("Component type must be one of: " + validCK.join(", ") + "."); return res;}
+    }
     if (field === "layer" && layers && !layers.includes(raw)) {res.errors.push("Unknown layer “" + raw + "”. Use one of: " + layers.join(", ") + "."); return res;}
-    if ((field === "name") && !raw) {res.errors.push("Enter a designator or text."); return res;}
+    if ((field === "name" || field === "schNet") && !raw) {res.errors.push(field === "schNet" ? "Enter a net name." : "Enter a designator or text."); return res;}
     const refs = field === "name" ? new Set(doc.items.filter(i => i.kind === "part" && !want.has(i.id)).map(i => i.ref)) : null;
     for (const i of doc.items) {
       if (!want.has(i.id)) continue;
@@ -120,6 +174,53 @@ globalThis.WafflePCBList = (() => {
           else {if (i.role === "frame" && raw.length > 300) {res.skipped++; continue;} i.text = raw; if (i.kind === "netlabel" && i.autoName) delete i.autoName;}
           break;
         case "value": i.value = raw; break;
+        case "schNet":
+          if (i.kind === "bus") i.net = raw;
+          else {i.text = raw; if (i.kind === "netlabel" && i.autoName) delete i.autoName;}
+          break;
+        case "footprint":
+          if (!raw) delete i.footprintName; else i.footprintName = raw;
+          break;
+        case "io": {
+          const io = raw.toLowerCase();
+          if (i.kind === "offsheet" && io === "unspecified") delete i.io; else i.io = io;
+          break;
+        }
+        case "style":
+          if (i.kind === "power") {
+            const styles = globalThis.WaffleSchObjects?.POWER || {gnd:4, signal:5, earth:6, bar:2, arrow:1, circle:0, wave:3};
+            if (!Object.hasOwn(styles, raw)) {res.skipped++; continue;}
+            i.style = raw;
+          } else if (i.kind === "noerc") {
+            const syms = globalThis.WaffleSchObjects?.NOERC_SYMBOLS || ["cross", "thinCross", "triangle", "circle", "checkbox"];
+            if (!syms.includes(raw)) {res.skipped++; continue;}
+            if (raw === "cross") delete i.symbol; else i.symbol = raw;
+          }
+          break;
+        case "w": case "h":
+          if (i.kind === "port") {if (field === "w") i.width = num; else {res.skipped++; continue;}}
+          else if (i.kind === "sheetsymbol") {
+            const wires = globalThis.WaffleSchObjects?.entryWires?.(doc, defs, i);
+            i[field] = num; globalThis.WaffleSchObjects?.reflow?.(i);
+            wires?.apply(); wires?.finish();
+            moved = wires ? [i, ...wires.affected] : [i];
+          } else i[field] = num;
+          break;
+        case "lineWidth": i.width = num; break;
+        case "schSize": i.size = num; break;
+        case "mirrored":
+          moved = A().transformPart(doc, i, def, {mirror: boolVal}, undefined, {defs});
+          if (!i.mirror) delete i.mirror;
+          break;
+        case "componentKind":
+          if (raw === "standard") delete i.componentKind; else i.componentKind = raw;
+          break;
+        case "netClass":
+          if (raw) i.netClass = raw; else delete i.netClass;
+          break;
+        case "locked":
+          if (boolVal) i.locked = true; else delete i.locked;
+          break;
         case "net": i.net = raw; break;
         case "layer": i.layer = raw; break;
         case "width": i.width = num; break;
@@ -145,7 +246,10 @@ globalThis.WafflePCBList = (() => {
           break;
         case "x": case "y":
           if (i.kind === "part") moved = A().transformPart(doc, i, def, {[field]:num}, undefined, {defs});
-          else i[field] = num;
+          else if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) {
+            const dx = field === "x" ? num - (i.x || 0) : 0, dy = field === "y" ? num - (i.y || 0) : 0;
+            A().moveItem(i, dx, dy);
+          } else i[field] = num;
           break;
         case "rotation":
           if (i.kind === "part") moved = A().transformPart(doc, i, def, {angle:num}, undefined, {defs}); else i.angle = num;
@@ -157,20 +261,64 @@ globalThis.WafflePCBList = (() => {
     }
     return res;
   }
+  // Apply one field across targets spanning multiple schematic sheets. targets: [{docId, id}] or row objects.
+  function applyAcross(project, defs, targets, field, text, opts = {}) {
+    const byDoc = new Map(), docs = new Map((project?.documents || []).map(d => [d.id, d]));
+    for (const t of targets || []) {
+      const d = t.doc || docs.get(t.docId); if (!d) continue;
+      if (!byDoc.has(d)) byDoc.set(d, []);
+      byDoc.get(d).push(t.id);
+    }
+    const out = {changed:0, skipped:0, errors:[], touchedScopes:[]};
+    for (const [d, ids] of byDoc) {
+      const touched = new Set();
+      const r = apply(d, defs, ids, field, text, {...opts, touched});
+      out.changed += r.changed; out.skipped += r.skipped;
+      for (const e of r.errors) if (!out.errors.includes(e)) out.errors.push(e);
+      if (touched.size) out.touchedScopes.push({doc:d, items:[...touched]});
+    }
+    return out;
+  }
 
   // ------------------------------------------------------------------ UI
   let host = null, panel = null, ui = null, list = [], picked = new Set(), activeR = 0, activeC = 1, editor = null, timer = 0;
-  const state = {scope:"selection", kind:""};
-  const columns = (kind = state.kind) => FIELDS.filter(f => (!f.pcb || host?.doc?.().kind === "pcb") && (!kind || f.key === "kind" || FIELDS_FOR(kind).includes(f.key)));
+  const state = {scope:"selection", kind:"", query:"", sortKey:"", sortDir:1};
+  const rowKey = r => (r.docId ? r.docId + ":" : "") + r.id;
+  const columns = (kind = state.kind) => {
+    const dk = host?.doc?.()?.kind || "pcb", isSch = dk === "schematic";
+    return FIELDS.filter(f => {
+      if (f.pcb && isSch) return false;
+      if (f.sch && !isSch) return false;
+      if (f.key === "sheet" && state.scope !== "all-sheets") return false;
+      return !kind || f.key === "kind" || f.key === "sheet" || FIELDS_FOR(kind).includes(f.key);
+    });
+  };
   const listTitle = () => host?.doc?.().kind === "schematic" ? "SCH List" : "PCB List";
-  const FIELDS_FOR = k => FIELDS.filter(f => f.key === "kind" || f.read({kind:k, points:k === "track" || k === "graphic" || k === "polygon" ? [[0, 0], [1, 0]] : null, x:0, y:0, w:1, h:1, diameter:1, drill:0, size:1, width:1, angle:0, ref:"", text:"", value:"", number:"", net:"", layer:"Top"}) != null || f.edit?.includes(k)).map(f => f.key);
+  const FIELDS_FOR = k => FIELDS.filter(f => f.key === "kind" || f.key === "sheet" || f.read({kind:k, points:k === "track" || k === "wire" || k === "bus" || k === "graphic" || k === "polygon" ? [[0, 0], [1, 0]] : null, x:0, y:0, w:1, h:1, diameter:1, drill:0, size:1, width:1, angle:0, ref:"", text:"", value:"", number:"", net:"", layer:"Top", io:"unspecified", style:"gnd"}, {kind:"schematic", name:""}) != null && f.read({kind:k, points:k === "track" || k === "wire" || k === "bus" || k === "graphic" || k === "polygon" ? [[0, 0], [1, 0]] : null, x:0, y:0, w:1, h:1, diameter:1, drill:0, size:1, width:1, angle:0, ref:"", text:"", value:"", number:"", net:"", layer:"Top", io:"unspecified", style:"gnd"}, {kind:"schematic", name:""}) !== "" || f.edit?.includes(k)).map(f => f.key);
   function compute() {
     const d = host.doc();
     if (d.kind !== "pcb" && d.kind !== "schematic") {list = []; return;}
-    const ids = state.scope === "selection" ? host.selection() : null;
-    list = rows(d, host.defs(), {kinds:state.kind ? [state.kind] : null, ids});
-    const live = new Set(list.map(r => r.id));
-    for (const id of [...picked]) if (!live.has(id)) picked.delete(id);
+    if (d.kind === "schematic" && state.scope === "all-sheets" && host.project?.()) {
+      list = projectRows(host.project(), host.defs(), {kinds:state.kind ? [state.kind] : null});
+    } else {
+      const ids = state.scope === "selection" ? host.selection() : null;
+      list = rows(d, host.defs(), {kinds:state.kind ? [state.kind] : null, ids});
+    }
+    const q = state.query.trim().toLowerCase();
+    if (q) {
+      const cols = columns();
+      list = list.filter(r => cols.some(f => String(r.cells[f.key] ?? "").toLowerCase().includes(q)));
+    }
+    if (state.sortKey && FIELD[state.sortKey]) {
+      const key = state.sortKey, dir = state.sortDir;
+      list.sort((a, b) => {
+        const va = a.cells[key], vb = b.cells[key];
+        if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
+        return String(va ?? "").localeCompare(String(vb ?? ""), undefined, {numeric:true}) * dir;
+      });
+    }
+    const live = new Set(list.map(rowKey));
+    for (const k of [...picked]) if (!live.has(k)) picked.delete(k);
   }
   function fmt(f, v) {
     if (v == null || v === "") return "";
@@ -187,6 +335,9 @@ globalThis.WafflePCBList = (() => {
     scope.onchange = () => {state.scope = scope.value; refresh();};
     const kind = C.el("select", null, "ui-compact-field"); kind.setAttribute("aria-label", "Object kind");
     kind.onchange = () => {state.kind = kind.value; refresh();};
+    const filter = C.el("input", null, "ui-compact-field"); filter.type = "search"; filter.placeholder = "Filter…"; filter.setAttribute("aria-label", "Filter objects"); filter.spellcheck = false;
+    filter.oninput = () => {state.query = filter.value; refresh();};
+    filter.addEventListener("keydown", e => e.stopPropagation());
     const countNode = C.el("span", null, "pl-count");
     const field = C.el("select", null, "ui-compact-field"); field.setAttribute("aria-label", "Field to set");
     const value = C.el("input", null, "ui-compact-field"); value.type = "text"; value.placeholder = "Value"; value.setAttribute("aria-label", "New value"); value.spellcheck = false;
@@ -195,7 +346,7 @@ globalThis.WafflePCBList = (() => {
     value.addEventListener("keydown", e => {if (e.key === "Enter") {e.preventDefault(); bulk();} e.stopPropagation();});
     const close = C.button("×", () => toggle(false), "ui-close msg-close", "Close List");
     const title = C.el("h2", "PCB List");
-    head.append(title, scope, kind, countNode, C.el("span", null, "ui-toolbar-spacer"), C.el("span", "Set", "pl-label"), field, value, applyBtn, close);
+    head.append(title, scope, kind, filter, countNode, C.el("span", null, "ui-toolbar-spacer"), C.el("span", "Set", "pl-label"), field, value, applyBtn, close);
     const scroller = C.el("div", null, "pl-grid"); scroller.tabIndex = 0;
     scroller.setAttribute("role", "grid"); scroller.setAttribute("aria-label", "Board objects"); scroller.setAttribute("aria-multiselectable", "true");
     const table = C.el("table", null, "ui-table"), thead = C.el("thead"), tbody = C.el("tbody");
@@ -220,7 +371,13 @@ globalThis.WafflePCBList = (() => {
   }
   function header() {
     const tr = C.el("tr"), cols = columns();
-    cols.forEach(f => {const th = C.el("th", f.label + (f.length ? " (" + host.units() + ")" : "")); th.scope = "col"; if (f.edit) th.classList.add("pl-editable"); tr.append(th);});
+    cols.forEach(f => {
+      const th = C.el("th"), sort = C.el("button", f.label + (f.length ? " (" + host.units() + ")" : ""), "ui-sheet-sort");
+      sort.type = "button";
+      if (state.sortKey === f.key) sort.dataset.dir = state.sortDir > 0 ? "asc" : "desc";
+      sort.onclick = () => {if (state.sortKey === f.key) state.sortDir = -state.sortDir; else {state.sortKey = f.key; state.sortDir = 1;} refresh();};
+      th.scope = "col"; if (f.edit) th.classList.add("pl-editable"); th.append(sort); tr.append(th);
+    });
     ui.thead.replaceChildren(tr);
     const fields = cols.filter(f => f.edit && list.some(r => editable(f.key, r.item, host?.doc?.())));
     const prev = ui.field.value;
@@ -229,8 +386,9 @@ globalThis.WafflePCBList = (() => {
     ui.field.disabled = ui.value.disabled = ui.applyBtn.disabled = !fields.length || !list.length;
   }
   function paintRow(tr, r, i) {
-    tr.setAttribute("aria-selected", String(picked.has(r.id)));
-    if (picked.has(r.id)) tr.classList.add("is-picked");
+    const chosen = picked.has(rowKey(r));
+    tr.setAttribute("aria-selected", String(chosen));
+    if (chosen) tr.classList.add("is-picked"); else tr.classList.remove("is-picked");
     columns().forEach((f, c) => {
       const td = C.el("td", fmt(f, r.cells[f.key]));
       td.dataset.c = String(c);
@@ -249,6 +407,10 @@ globalThis.WafflePCBList = (() => {
       ui.kindFor = dk;
       const kinds = kindsOf(host.doc()), sheet = dk === "schematic";
       if (state.kind && !kinds[state.kind]) state.kind = "";
+      if (!sheet && state.scope === "all-sheets") state.scope = "all";
+      ui.scope.replaceChildren(new Option("Selected objects", "selection"), new Option(sheet ? "All objects (this sheet)" : "All objects", "all"),
+        ...(sheet ? [new Option("All schematic sheets", "all-sheets")] : []));
+      ui.scope.value = state.scope;
       const plural = label => label === "No ERC" ? label : /[^aeiou]y$/i.test(label) ? label.slice(0, -1) + "ies" : /s$/.test(label) ? label + "es" : label + "s";
       ui.kind.replaceChildren(new Option("All kinds", ""), ...Object.entries(kinds).map(([k, label]) => new Option(plural(label), k)));
       ui.kind.value = state.kind;
@@ -267,12 +429,17 @@ globalThis.WafflePCBList = (() => {
   }
   function clickRow(r, c, e) {
     const row = list[r]; if (!row) return;
-    if (e.shiftKey && list[activeR]) {const [a, b] = [Math.min(activeR, r), Math.max(activeR, r)]; for (let k = a; k <= b; k++) picked.add(list[k].id);}
-    else if (e.ctrlKey || e.metaKey) {if (picked.has(row.id)) picked.delete(row.id); else picked.add(row.id);}
-    else {picked = new Set([row.id]);}
+    if (e.shiftKey && list[activeR]) {const [a, b] = [Math.min(activeR, r), Math.max(activeR, r)]; for (let k = a; k <= b; k++) picked.add(rowKey(list[k]));}
+    else if (e.ctrlKey || e.metaKey) {const k = rowKey(row); if (picked.has(k)) picked.delete(k); else picked.add(k);}
+    else {picked = new Set([rowKey(row)]);}
     activeR = r; activeC = c;
-    // Selecting rows selects the objects on the board (unless the list is the selection).
-    if (state.scope !== "selection") host.select([...picked]);
+    // Selecting rows selects the objects on the active sheet (or switches sheet when in All sheets mode).
+    if (state.scope !== "selection") {
+      if (row.docId && row.docId !== host.doc()?.id) host.selectDocument?.(row.docId);
+      const curId = host.doc()?.id;
+      const curIds = list.filter(x => picked.has(rowKey(x)) && (!x.docId || x.docId === curId)).map(x => x.id);
+      if (curIds.length) host.select(curIds);
+    }
     refresh();
   }
   function keys(e) {
@@ -282,18 +449,18 @@ globalThis.WafflePCBList = (() => {
     if (mv) {
       e.preventDefault(); e.stopPropagation();
       activeR = Math.max(0, Math.min(list.length - 1, activeR + mv[0])); activeC = Math.max(0, Math.min(cols - 1, activeC + mv[1]));
-      if (e.shiftKey && mv[0] && list[activeR]) picked.add(list[activeR].id);
+      if (e.shiftKey && mv[0] && list[activeR]) picked.add(rowKey(list[activeR]));
       ui.grid.scrollTo(activeR); refresh(); return;
     }
-    if (e.key === " " && list[activeR]) {e.preventDefault(); e.stopPropagation(); const id = list[activeR].id; if (picked.has(id)) picked.delete(id); else picked.add(id); if (state.scope !== "selection") host.select([...picked]); refresh(); return;}
-    if ((e.key === "a" || e.key === "A") && (e.ctrlKey || e.metaKey)) {e.preventDefault(); e.stopPropagation(); picked = new Set(list.map(r => r.id)); refresh(); return;}
+    if (e.key === " " && list[activeR]) {e.preventDefault(); e.stopPropagation(); const k = rowKey(list[activeR]); if (picked.has(k)) picked.delete(k); else picked.add(k); if (state.scope !== "selection") {const curId = host.doc()?.id; host.select(list.filter(x => picked.has(rowKey(x)) && (!x.docId || x.docId === curId)).map(x => x.id));} refresh(); return;}
+    if ((e.key === "a" || e.key === "A") && (e.ctrlKey || e.metaKey)) {e.preventDefault(); e.stopPropagation(); picked = new Set(list.map(rowKey)); refresh(); return;}
     if (e.key === "F2" || e.key === "Enter") {e.preventDefault(); e.stopPropagation(); beginEdit(activeR, activeC); return;}
     if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); if (picked.size) {picked.clear(); refresh();} else toggle(false); return;}
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {e.preventDefault(); e.stopPropagation(); beginEdit(activeR, activeC, e.key); return;}
     if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
   }
   // Rows an edit applies to: every chosen row when the edited row is one of them.
-  const targetsFor = row => picked.has(row.id) && picked.size > 1 ? [...picked] : [row.id];
+  const targetsFor = row => picked.has(rowKey(row)) && picked.size > 1 ? list.filter(x => picked.has(rowKey(x))) : [row];
   function beginEdit(r, c, initial) {
     const row = list[r], f = columns()[c];
     if (!row || !f || !editable(f.key, row.item, host?.doc?.())) {host.info(f ? "“" + f.label + "” is read-only for " + (FIELD.kind.read(row || {}) || "this object") + "." : ""); return;}
@@ -326,22 +493,29 @@ globalThis.WafflePCBList = (() => {
     if (item.kind === "pad" || (item.kind === "polygon" && item.cutout)) return [...copper, "Multi"];
     return [...new Set([...copper, "Silk", "Bottom silk", "Mechanical", item.layer].filter(Boolean))];
   }
-  function set(ids, field, text) {
-    const d = host.doc();
-    const touched = new Set();let res = null;
+  function set(targets, field, text) {
+    const rowsList = targets.map(t => typeof t === "string" ? {doc:host.doc(), docId:host.doc().id, id:t} : t);
+    let res = null, scopes = [];
     try {
       host.edit(() => {
-        res = apply(d, host.defs(), ids, field, text, {unit:host.units(), touched});
+        if (state.scope === "all-sheets" && host.project?.()) {
+          res = applyAcross(host.project(), host.defs(), rowsList, field, text, {unit:host.units()});
+          scopes = res.touchedScopes;
+        } else {
+          const d = host.doc(), touched = new Set();
+          res = apply(d, host.defs(), rowsList.map(r => r.id), field, text, {unit:host.units(), touched});
+          if (touched.size) scopes = [{doc:d, items:[...touched]}];
+        }
         if (res.errors.length || !res.changed) throw Object.assign(Error(res.errors[0] || "Nothing changed."), {quiet:!res.errors.length});
-      }, undefined, touched);
+      }, undefined, () => scopes);
     } catch (e) {host.info(e.message); return res;}
     host.info(FIELD[field].label + " set on " + res.changed + " object" + (res.changed === 1 ? "" : "s") + (res.skipped ? " · " + res.skipped + " skipped" : "") + " (one undo step)");
     return res;
   }
   function bulk() {
-    const ids = picked.size ? [...picked] : list.map(r => r.id);
-    if (!ids.length || !ui.field.value) return;
-    if (set(ids, ui.field.value, ui.value.value)?.changed) ui.value.select();
+    const targets = picked.size ? list.filter(r => picked.has(rowKey(r))) : list;
+    if (!targets.length || !ui.field.value) return;
+    if (set(targets, ui.field.value, ui.value.value)?.changed) ui.value.select();
   }
   // Paste lines from a spreadsheet down the active column, starting at the active row.
   function pasteColumn(e) {
@@ -350,12 +524,19 @@ globalThis.WafflePCBList = (() => {
     const f = columns()[activeC], lines = text.replace(/\r/g, "").split("\n").filter((l, k, a) => l !== "" || k < a.length - 1).map(l => l.split("\t")[0]);
     if (!f?.edit) {host.info("“" + (f?.label || "This column") + "” is read-only."); return;}
     e.preventDefault();
-    const d = host.doc(), touched = new Set();let changed = 0, failed = 0;
+    const docs = new Map((host.project?.()?.documents || [host.doc()]).map(d => [d.id, d]));
+    const touchedByDoc = new Map(); let changed = 0, failed = 0;
     try {
       host.edit(() => {
-        lines.forEach((v, k) => {const row = list[activeR + k]; if (!row) return; const r = apply(d, host.defs(), [row.id], f.key, v, {unit:host.units(), touched}); changed += r.changed; if (r.errors.length) failed++;});
+        lines.forEach((v, k) => {
+          const row = list[activeR + k]; if (!row) return;
+          const d = docs.get(row.docId) || host.doc();
+          let t = touchedByDoc.get(d); if (!t) touchedByDoc.set(d, t = new Set());
+          const r = apply(d, host.defs(), [row.id], f.key, v, {unit:host.units(), touched:t});
+          changed += r.changed; if (r.errors.length) failed++;
+        });
         if (!changed) throw Error("Nothing pasted.");
-      }, undefined, touched);
+      }, undefined, () => [...touchedByDoc.entries()].filter(([, s]) => s.size).map(([doc, s]) => ({doc, items:[...s]})));
     } catch (err) {host.info(err.message); return;}
     host.info("Pasted " + changed + " " + f.label.toLowerCase() + " value" + (changed === 1 ? "" : "s") + (failed ? " · " + failed + " rejected" : "") + " (one undo step)");
   }
@@ -387,5 +568,5 @@ globalThis.WafflePCBList = (() => {
   }
   C?.ready(attach);
 
-  return {rows, apply, editable, FIELDS, FIELDS_FOR, columns, KINDS, SCH_KINDS, open, toggle, isOpen:() => !!panel && !panel.hidden, attach};
+  return {rows, projectRows, apply, applyAcross, editable, FIELDS, FIELDS_FOR, columns, KINDS, SCH_KINDS, open, toggle, isOpen:() => !!panel && !panel.hidden, attach};
 })();

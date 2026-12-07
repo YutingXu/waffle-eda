@@ -901,7 +901,7 @@ globalThis.Waffle = (() => {
     function node(p) {const k=pointKey(p); if(!parent.has(k)){parent.set(k,k);coords.set(k,p);} return k;}
     function root(k) {let r=k;while(parent.get(r)!==r)r=parent.get(r);while(k!==r){const next=parent.get(k);parent.set(k,r);k=next;}return r;}
     function join(a,b) {const x=root(a),y=root(b);if(x!==y)parent.set(y,x);}
-    const masked = globalThis.WaffleSchObjects?.maskedIds?.(doc, defs);
+    const masked = doc.kind==="schematic" ? globalThis.WaffleSchObjects?.maskedIds?.(doc, defs) : null;
     for (const i of doc.items) {
       if (masked?.has(i.id)) continue;
       if (i.kind==="part") for (const pin of pins(i,defs.get(i.def),"schematic")) contacts.push({i,pin,key:node(pin.at)});
@@ -1003,6 +1003,7 @@ globalThis.Waffle = (() => {
       const arc=src.arc,hold=src!==item&&!(dx||dy);
       if(arc?.kind==="arc")item.arc=hold?arc:{...arc,c:move(arc.c)};
       item.points=hold?src.points:src.points.map(move);
+      if(Number.isFinite(src.x)&&Number.isFinite(src.y)){item.x=src.x+dx;item.y=src.y+dy;}
       if(region)item.regionShape=hold?region:{...S.translate(region,dx,dy),sig:S.signature(item.points)};
     }
     else {item.x=src.x+dx;item.y=src.y+dy;}
@@ -1400,7 +1401,7 @@ globalThis.Waffle = (() => {
     return Math.abs(sum)>1e-9;
   }
   const allowedItems=new Set(["part","wire","track","graphic","label","netlabel","junction","via","pad","polygon",
-    "power","port","offsheet","sheetsymbol","bus","busentry","harnessconnector","signalharness","noerc","directive","textframe","image","imageMarkup"]);
+    "power","port","offsheet","sheetsymbol","bus","busentry","harnessconnector","signalharness","noerc","directive","textframe","image","imageMarkup","compilemask","blanket"]);
   const pcbTextJustifications=new Set(["top-left","middle-left","bottom-left","top-center","center","bottom-center","top-right","middle-right","bottom-right"]);
   const xy = v => typeof v==="number" && Number.isFinite(v) && Math.abs(v)<1e8;
   const point = p => Array.isArray(p)&&p.length===2&&p.every(xy);
@@ -1776,6 +1777,12 @@ globalThis.Waffle = (() => {
       if(d.schDrawing!=null){if(d.kind!=="schematic")invalid();sheetDrawing(d.schDrawing);}
       if(d.schRestored!=null){if(d.kind!=="schematic")invalid();restoredDrawing(d.schRestored);}
       if(d.hopOvers!=null&&(d.kind!=="schematic"||typeof d.hopOvers!=="boolean"))invalid();
+      if(d.visibleGrid!=null&&(d.kind!=="schematic"||!xy(d.visibleGrid)||d.visibleGrid<=0))invalid();
+      if(d.visibleGridStyle!=null&&(d.kind!=="schematic"||!["lines","dots"].includes(d.visibleGridStyle)&&!(lenient&&str(d.visibleGridStyle)&&d.visibleGridStyle.length<=32)))invalid();
+      if(d.electricalGrid!=null&&(d.kind!=="schematic"||!xy(d.electricalGrid)||d.electricalGrid<=0))invalid();
+      if(d.electricalGridOn!=null&&(d.kind!=="schematic"||typeof d.electricalGridOn!=="boolean"))invalid();
+      if(d.snapGridOn!=null&&(d.kind!=="schematic"||typeof d.snapGridOn!=="boolean"))invalid();
+      if(d.parameters!=null&&(!obj(d.parameters)||Object.values(d.parameters).some(v=>!str(v)&&!xy(v))))invalid();
       if(d.sheet!=null){
         if(d.kind!=="schematic"&&d.kind!=="drawing")invalid();
         if(d.sheet.infinite!==undefined&&(d.kind!=="schematic"||typeof d.sheet.infinite!=="boolean"))invalid();

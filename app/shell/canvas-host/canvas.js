@@ -305,7 +305,7 @@ globalThis.WaffleCanvas = (() => {
     let d=Infinity;for(let k=0;k<4;k++)d=Math.min(d,A.nearSegment(p,quad[k],quad[(k+1)%4]));
     return d;
   }
-  function drawPart(ctx,i,def,kind,scale,opts,substrate,preview=false) {
+  function drawPart(ctx,i,def,kind,scale,opts,substrate,preview=false,doc=null) {
     const g = A.gate ? A.gate(A.geometries(def,kind,i),i,kind==="pcb"?1:def) : A.geometries(def,kind,i);
     if (!g) return;
     const pcb = kind === "pcb", selected = chosen(i,opts);
@@ -338,8 +338,8 @@ globalThis.WaffleCanvas = (() => {
     const pos = referencePositions(i,def,kind,scale);
     if(!pcb && SCH){
       const shown = opts.compiledView ? opts.compiledView.displayPart(i) : i;
-      SCH.refs(ctx,A.gateLabel?A.gateLabel(shown,def):shown,pos,scale,selected);
-      globalThis.WaffleSchObjects?.drawParams(ctx,i,pos,scale,selected);return;
+      SCH.refs(ctx,A.gateLabel?A.gateLabel(shown,def):shown,pos,scale,selected,doc,def);
+      globalThis.WaffleSchObjects?.drawParams(ctx,shown,pos,scale,selected,doc,def);return;
     }
     const refAt = i.refAt ? A.world(i.refAt,i) : pos.ref;
     const valAt = i.valueAt ? A.world(i.valueAt,i) : pos.value;
@@ -417,8 +417,8 @@ globalThis.WaffleCanvas = (() => {
   function footprintText(shape,part,doc,def){
     return shape.kind==="text"?boardText(A.special(shape,part,def),doc):shape;
   }
-  function textBox(i, pcb) {
-    if(!pcb&&SCH)return SCH.labelBox(i);
+  function textBox(i, pcb, doc) {
+    if(!pcb&&SCH)return SCH.labelBox(i,doc);
     if(pcb&&T&&i.kind==="label")return T.hitBox(i);
     const v=labelData(i,pcb);
     const w=String(i.text).length*v.size*.65;
@@ -567,7 +567,7 @@ globalThis.WaffleCanvas = (() => {
       return b;
     }
     if(i.kind==="label"||i.kind==="netlabel"){
-      if(!pcb && SCH)return union([i.x,i.y,i.x,i.y],expand(SCH.labelBox(i),textHalo(i.text,i.schPaint?.size||i.size||SCH.fontSize)*.7));
+      if(!pcb && SCH)return union([i.x,i.y,i.x,i.y],expand(SCH.labelBox(i,doc),textHalo(SCH.displayText?SCH.displayText(i.text,doc):i.text,i.schPaint?.size||i.size||SCH.fontSize)*.7));
       if(pcb&&T&&i.kind==="label")return union([i.x,i.y,i.x,i.y],expand(T.paintBox(boardText(i,doc)),.05));
       const d=labelData(i,pcb),position=A.world([d.dx,d.dy],i);
       return union([i.x,i.y,i.x,i.y],paintedTextBox(i.text,d.size,d.align,position,i.angle));
@@ -622,7 +622,7 @@ globalThis.WaffleCanvas = (() => {
       return;
     }
     if (i.kind==="part") {
-      drawPart(ctx,i,doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),doc.kind,scale,opts,substrate);
+      drawPart(ctx,i,doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),doc.kind,scale,opts,substrate,false,doc);
       if (selected) pcb ? boardSelectionBox(ctx,partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)),scale) : schBox(partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)));
     } else if (i.keepout===true && pcb && i.points && globalThis.WafflePCBDraw) {
       WafflePCBDraw.drawKeepout(ctx,i,{scale,ink:selected||lit?accent:PCB.ink(boardLayer(i),i,opts,false)});
@@ -661,8 +661,8 @@ globalThis.WaffleCanvas = (() => {
       circleAt(ctx,[i.x,i.y],Math.max(.40,1.9/scale),selected||lit?accent:i.schPaint?.ink||SCH?.body||color.wire);
     } else if (i.kind==="label" || i.kind==="netlabel") {
       if(!pcb && SCH){
-        SCH.label(ctx,i,scale,selected||lit);
-        if(selected)schBox(SCH.labelBox(i));
+        SCH.label(ctx,i,scale,selected||lit,doc);
+        if(selected)schBox(SCH.labelBox(i,doc));
         if(i.kind==="netlabel" && (opts.editorPane || "reuseBase" in opts))labelAnchor(ctx,i,scale,selected||i===opts.ghost);
         return;
       }
@@ -676,7 +676,7 @@ globalThis.WaffleCanvas = (() => {
       const d=labelData(i,pcb), ink=selected || lit ? accent : pcb ? PCB.ink(boardLayer(i),i,opts,false) : i.kind==="netlabel"?color.wire:color.ink;
       if(d.size*scale>2.8) textAt(ctx,i.text,d.dx,d.dy,d.size,ink,d.align,pcb?590:530,pcb || i.kind==="netlabel");
       ctx.restore();
-      if(selected) pcb ? boardSelectionBox(ctx,textBox(i,pcb),scale) : schBox(textBox(i,pcb));
+      if(selected) pcb ? boardSelectionBox(ctx,textBox(i,pcb,doc),scale) : schBox(textBox(i,pcb,doc));
     }
   }
   // Layers tied in PCB.order paint in the order met. Local paints share the full viewport's order.
@@ -992,7 +992,7 @@ globalThis.WaffleCanvas = (() => {
       // hover outlines. A field is a weak hit, so anything drawn over it is picked first.
       const F=globalThis.WaffleSchFields;
       if(F?.list&&glyphs){
-        for(const f of F.list(i,def,pos))if((f.paint.size||2.032)*scale>=2.4&&quadDistance(F.quad(f),p)<=tol)return tol;
+        for(const f of F.list(i,def,pos,doc))if((f.paint.size||2.032)*scale>=2.4&&quadDistance(F.quad(f),p)<=tol)return tol;
         return Infinity;
       }
       const labels=[[i.ref,i.refAt,pos.ref,pos.refSize,i.showRef],[i.value,i.valueAt,pos.value,pos.valSize,i.showValue]];
@@ -1005,7 +1005,7 @@ globalThis.WaffleCanvas = (() => {
       return Infinity;
     }
     if(i.kind==="label"&&doc.kind==="pcb"&&T)return T.hitDistance(boardText(i,doc),p);
-    if(i.kind==="label" || i.kind==="netlabel")b=textBox(i,doc.kind==="pcb");
+    if(i.kind==="label" || i.kind==="netlabel")b=textBox(i,doc.kind==="pcb",doc);
     else if(i.kind==="via" || i.kind==="pad")return distanceToPad(p,i,opts.layer||"Top");
     else return gap(p,[i.x,i.y]);
     const boxDistance=Math.hypot(Math.max(b[0]-p[0],p[0]-b[2],0),Math.max(b[1]-p[1],p[1]-b[3],0));
@@ -2373,13 +2373,16 @@ globalThis.WaffleCanvas = (() => {
     }
     function snapPoint(doc,defs,p,opts={}) {
       finishOpeningOverview(doc);
-      let best=null,distance=9/scale;
+      const sch=doc.kind==="schematic";
+      const elecOn=!sch || doc.electricalGridOn!==false;
+      const elecRange=sch && Number.isFinite(doc.electricalGrid) && doc.electricalGrid>0 ? doc.electricalGrid : null;
+      let best=null,distance=elecRange!=null ? elecRange : 9/scale;
       function consider(q) {
         const d=gap(p,q);
         if(d<distance){best=q;distance=d;}
       }
-      const nearby=query(doc,defs,expand([p[0],p[1],p[0],p[1]],distance));
-      for(const i of nearby){
+      const nearby=elecOn ? query(doc,defs,expand([p[0],p[1],p[0],p[1]],distance)) : [];
+      if(elecOn)for(const i of nearby){
         if((doc.kind==="pcb"?!boardVisible(i,opts):!visible(i,opts.hidden)) || i.id===opts.exclude)continue;
         if(i.kind==="part"){
           const def=getDef(defs,i,doc),b=partBox(i,partGeom(def,doc.kind,i));
@@ -2393,13 +2396,15 @@ globalThis.WaffleCanvas = (() => {
         else if(globalThis.WaffleSchObjects?.KINDS.has(i.kind))WaffleSchObjects.hotspots(i).forEach(consider);
       }
       if(best)return best.slice();
-      const q=opts.grid===false ? p.slice() : p.map(v=>A.snap(v,doc.grid));
+      const useGrid=opts.grid!==false && (!sch || doc.snapGridOn!==false);
+      const q=!useGrid ? p.slice() : p.map(v=>A.snap(v,doc.grid));
+      const segTol=elecRange!=null ? elecRange : 5/scale;
       // A junction dropped onto an existing segment must land on that segment.
-      for(const i of nearby){
+      if(elecOn)for(const i of nearby){
         if(!["wire","track"].includes(i.kind) || !visible(i,opts.hidden) || i.id===opts.exclude || (doc.kind==="pcb" && !canContact(i,null,opts)))continue;
         for(let n=1;n<i.points.length;n++){
           const a=i.points[n-1],b=i.points[n],dx=b[0]-a[0],dy=b[1]-a[1],d2=dx*dx+dy*dy;
-          if(!d2 || A.nearSegment(p,a,b)>5/scale)continue;
+          if(!d2 || A.nearSegment(p,a,b)>segTol)continue;
           const t=bounded(((q[0]-a[0])*dx+(q[1]-a[1])*dy)/d2,0,1);
           consider([a[0]+dx*t,a[1]+dy*t]);
         }

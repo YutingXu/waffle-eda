@@ -167,7 +167,11 @@ globalThis.WaffleBOM = (() => {
     const variant = applied ? {id: applied.variant.id, name: applied.variant.name} : project.variantApplied || null;
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     const {sheets, board, source} = pick(project, options);
-    const parts = d => d ? d.items.filter(i => i.kind === "part") : [];
+    const parts = d => {
+      if (!d) return [];
+      const masked = d.kind === "schematic" ? globalThis.WaffleSchObjects?.maskedIds?.(d, defs) : null;
+      return d.items.filter(i => i.kind === "part" && !masked?.has(i.id));
+    };
     const appliedParams = globalThis.WaffleVariants?.appliedParameters(project, defs);
     const alternateDescription = globalThis.WaffleVariants?.appliedDescription(project, defs);
     const read = appliedParams || parameters;

@@ -24,10 +24,11 @@ globalThis.WaffleSchObjectInspector = (() => {
     let input;
     if (opt.options) {input = el("select", null, "ui-field"); for (const [v, t] of opt.options) input.add(new Option(t, v)); input.value = value;}
     else if (opt.area) {input = el("textarea", null, "ui-field"); input.rows = 4; input.value = value ?? "";}
+    else if (opt.color) {input = el("input", null, "ui-color-well"); input.type = "color"; input.value = /^#[0-9a-f]{6}$/i.test(value) ? value : (opt.fallback || "#ff0000");}
     else {input = el("input", null, "ui-field"); input.type = "text"; input.value = value ?? "";}
     input.setAttribute("aria-label", label);
     input.onchange = () => update(input.value);
-    l.append(m && !opt.options ? WaffleNavCommon.measure(input, m[1]) : input); parent.append(l); return input;
+    l.append(m && !opt.options && !opt.color ? WaffleNavCommon.measure(input, m[1]) : input); parent.append(l); return input;
   }
   // Web links. Altium's component Links are parameter pairs ComponentLink<N>URL and
   // ComponentLink<N>Description, and HelpURL is the part's help page; datasheet and supplier links
@@ -120,7 +121,8 @@ globalThis.WaffleSchObjectInspector = (() => {
     const A = globalThis.Waffle;
     const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, entryWires} = globalThis.WaffleSchObjects;
     const edit = (fn, touched) => c.edit(fn, undefined, touched), project = c.project();
-    const len = (label, key, obj = item, min = 0) => {const input=field(s, label + " (" + c.unit() + ")", A.units.value(obj[key], c.unit()), v => {
+    const uLabel = label => label + " (" + c.unit() + ")";
+    const len = (label, key, obj = item, min = 0) => {const input=field(s, uLabel(label), A.units.value(obj[key], c.unit()), v => {
       const n = A.units.parse(v, c.unit()); if (!(n > min)) {c.info("Enter a length such as 0.25mm or 10mil."); return;}
       let touched;
       edit(() => {if (obj.widget && globalThis.WaffleSheetWidgets) {const [w,h]=WaffleSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;} else if (obj.kind === "sheetsymbol") {const wires = entryWires(c.doc(), c.defs?.(), obj); obj[key]=n; reflow(obj); wires.apply(); wires.finish(); touched = [obj, ...wires.affected];} else obj[key]=n;}, () => touched || [obj]);
@@ -145,7 +147,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         ioField(s, item, c, field);
         field(s, "Harness type", item.harnessType || "", v => edit(() => {const t = v.trim(); if (t) item.harnessType = t; else delete item.harnessType;}));
         if (item.kind === "port") {
-          field(s, "Width (" + c.unit() + ")", item.width ? A.units.value(item.width, c.unit()) : "", v => edit(() => {const n = A.units.parse(v, c.unit()); if (n > 0) item.width = n; else delete item.width;}));
+          field(s, uLabel("Width"), item.width ? A.units.value(item.width, c.unit()) : "", v => edit(() => {const n = A.units.parse(v, c.unit()); if (n > 0) item.width = n; else delete item.width;}));
         }
         field(s, "Rotation (°)", String((A.offsheetAngle(item) % 360 + 360) % 360), v => edit(() => {item.angle = +v + (item.schPaint?.offSheet ? (item.schPaint.direction || 0) * 90 : 0);}), {options:["0", "90", "180", "270"].map(a => [a, a + "°"])});
         break;
@@ -260,12 +262,17 @@ globalThis.WaffleSchObjectInspector = (() => {
         if(item.richText) s.append(button("Edit rich text",()=>globalThis.WaffleLazy.need("WaffleRichText").then(m=>m.edit(item))));
         else field(s, "Text", item.text, v => edit(() => {item.text = v;}), {area:true});
         len("Width", "w"); len("Height", "h");
+        field(s, "Text height (" + c.unit() + ")", A.units.value(item.size || 2.032, c.unit()), v => {const n = A.units.parse(v, c.unit()); if (n > 0) edit(() => {item.size = n;});});
         field(s, "Note style", !!item.note, v => edit(() => {if (v) item.note = true; else delete item.note;}), {check:true});
         field(s, "Border", item.border !== false, v => edit(() => {if (v) delete item.border; else item.border = false;}), {check:true});
+        field(s, "Fill colour", item.fill || (item.note ? "#ffffd5" : "#ffffff"), v => edit(() => {item.fill = v;}), {color:true, fallback:item.note ? "#ffffd5" : "#ffffff"});
         break;
       case "image":
         len("Width", "w"); len("Height", "h");
-        if (item.asset) s.append(button("Edit image…", () => WaffleLazy.need("WaffleNotebookImageUI").then(ui => ui.edit(item)).catch(e => c.info(e.message))));
+        if (item.asset) {
+          field(s, "Rotation (°)", String(((item.angle || 0) % 360 + 360) % 360), v => edit(() => {item.angle = +v;}), {options:["0", "90", "180", "270"].map(a => [a, a + "°"])});
+          s.append(button("Edit image…", () => WaffleLazy.need("WaffleNotebookImageUI").then(ui => ui.edit(item)).catch(e => c.info(e.message))));
+        }
         break;
       case "directive": {
         const set = (k, v) => edit(() => {if (v == null || v === "") delete item[k]; else item[k] = v;}, [item]);
@@ -324,6 +331,94 @@ globalThis.WaffleSchObjectInspector = (() => {
         const addRow = el("label", null, "ui-prop-row");
         addRow.append(el("span", "Add rule"), addSel);
         s.append(addRow);
+        break;
+      }
+      case "signalharness":
+        field(s, uLabel("Width"), A.units.value(item.width || 0.7, c.unit()), v => {const n = A.units.parse(v, c.unit()); if (n > 0) edit(() => {item.width = n;});});
+        break;
+      case "wire":
+        field(s, uLabel("Width"), item.width ? A.units.value(item.width, c.unit()) : "", v => edit(() => {const n = A.units.parse(v, c.unit()); if (n > 0) item.width = n; else delete item.width;}));
+        break;
+      case "bus":
+        field(s, "Net / Bus", item.net || "", v => edit(() => {if (v.trim()) item.net = v.trim(); else delete item.net;}));
+        field(s, uLabel("Width"), A.units.value(item.width || 0.6, c.unit()), v => {const n = A.units.parse(v, c.unit()); if (n > 0) edit(() => {item.width = n;});});
+        break;
+      case "busentry":
+        field(s, "Rotation (°)", String(((item.angle || 0) % 360 + 360) % 360), v => edit(() => {item.angle = +v;}), {options:["0", "90", "180", "270"].map(a => [a, a + "°"])});
+        field(s, uLabel("Size"), A.units.value(item.size || 2.54, c.unit()), v => {const n = A.units.parse(v, c.unit()); if (n > 0) edit(() => {item.size = n;});});
+        break;
+      case "label": case "netlabel":
+        field(s, "Rotation (°)", String(((item.angle || 0) % 360 + 360) % 360), v => edit(() => {item.angle = +v;}), {options:["0", "90", "180", "270"].map(a => [a, a + "°"])});
+        field(s, uLabel("Text height"), A.units.value(item.size || 2.032, c.unit()), v => {const n = A.units.parse(v, c.unit()); if (n > 0) edit(() => {item.size = n;});});
+        break;
+      case "junction":
+        field(s, uLabel("Size"), item.size ? A.units.value(item.size, c.unit()) : "", v => edit(() => {const n = A.units.parse(v, c.unit()); if (n > 0) item.size = n; else delete item.size;}));
+        break;
+      case "graphic":
+        field(s, uLabel("Width"), A.units.value(item.width || 0.254, c.unit()), v => {const n = A.units.parse(v, c.unit()); if (n > 0) edit(() => {item.width = n;});});
+        field(s, "Closed", !!item.closed, v => edit(() => {if (v) item.closed = true; else delete item.closed;}), {check:true});
+        field(s, "Filled", !!item.fill, v => edit(() => {if (v) item.fill = true; else delete item.fill;}), {check:true});
+        break;
+      case "noerc": {
+        const specific = Array.isArray(item.checks) && item.checks.length > 0;
+        const symOpts = [["cross", "Cross (×)"], ["thinCross", "Thin cross"], ["triangle", "Triangle"], ["circle", "Circle"], ["checkbox", "Checkbox"]];
+        field(s, "Mode", specific ? "specific" : "all", v => edit(() => {
+          if (v === "all") delete item.checks;
+          else if (!Array.isArray(item.checks) || !item.checks.length) item.checks = ["unconnectedPins"];
+        }), {options:[["all", "Generic (suppress all)"], ["specific", "Specific violations"]]});
+        field(s, "Symbol", item.symbol || (specific ? "triangle" : "cross"), v => edit(() => {if (v === "cross") delete item.symbol; else item.symbol = v;}), {options:symOpts});
+        field(s, "Colour", item.color || (specific ? "#d97706" : "#ff0000"), v => edit(() => {item.color = v;}), {color:true, fallback:specific ? "#d97706" : "#ff0000"});
+        if (specific) {
+          const checks = (globalThis.WaffleERC?.CHECKS || [
+            {id:"floatingInputs", name:"Floating input pins"}, {id:"unconnectedPins", name:"Unconnected pins"},
+            {id:"singlePinNets", name:"Nets with only one pin"}, {id:"noDriver", name:"Nets with no driving source"},
+            {id:"multipleNames", name:"Nets with multiple names"}, {id:"floatingLabels", name:"Floating net labels"},
+            {id:"floatingPower", name:"Floating power objects"}, {id:"danglingWires", name:"Unconnected wires"}
+          ]).filter(k => !k.authored);
+          const list = el("div", null, "sch-noerc-checks");
+          s.append(el("h4", "Suppressed checks", "sch-subhead"), list);
+          const allChecks = [...checks, {id:"matrix", name:"Pin connection matrix"}];
+          for (const ch of allChecks) {
+            const lbl = el("label", null, "ui-checkbox-row"), box = el("input", null, "ui-checkbox");
+            box.type = "checkbox"; box.checked = item.checks.includes(ch.id);
+            box.onchange = () => edit(() => {
+              const set = new Set(item.checks || []);
+              if (box.checked) set.add(ch.id); else set.delete(ch.id);
+              if (set.size) item.checks = [...set]; else delete item.checks;
+            });
+            lbl.append(box, el("span", ch.name)); list.append(lbl);
+          }
+        }
+        break;
+      }
+      case "compilemask":
+        field(s, "Enabled", item.enabled !== false, v => edit(() => {if (v) delete item.enabled; else item.enabled = false;}), {check:true});
+        field(s, "Label", item.text || "", v => edit(() => {if (v.trim()) item.text = v.trim(); else delete item.text;}));
+        len("Width", "w"); len("Height", "h");
+        break;
+      case "blanket": {
+        field(s, "Name", item.text || "", v => edit(() => {if (v.trim()) item.text = v.trim(); else delete item.text;}));
+        if (!Array.isArray(item.points)) {len("Width", "w"); len("Height", "h");}
+        const covered = globalThis.WaffleSchObjects?.blanketNets?.(c.doc(), c.defs?.(), item);
+        if (covered) s.append(el("p", "Covers " + covered.nets.size + " net" + (covered.nets.size === 1 ? "" : "s") + " (" + covered.wireIds.size + " wire" + (covered.wireIds.size === 1 ? "" : "s") + ").", "side-note"));
+        break;
+      }
+      case "part": {
+        const {COMPONENT_KINDS, componentKind} = globalThis.WaffleSchObjects;
+        const def = c.defs?.()?.get?.(item.def);
+        field(s, "Mirrored", !!item.mirror, v => {
+          let moved = [item];
+          edit(() => {
+            moved = A.transformPart(c.doc(), item, def, {mirror: !!v}, undefined, {defs: c.defs?.(), avoidPinShorts: true});
+            if (!item.mirror) delete item.mirror;
+            const ws = moved.filter(o => o.kind === "wire");
+            if (ws.length && globalThis.WaffleWireEdit?.autoJunctions) moved = [...moved, ...WaffleWireEdit.autoJunctions(c.doc(), ws)];
+          }, () => moved);
+        }, {check:true});
+        field(s, "Show designator", item.showRef !== false, v => edit(() => {if (v) delete item.showRef; else item.showRef = false;}), {check:true});
+        field(s, "Show comment", item.showValue !== false, v => edit(() => {if (v) delete item.showValue; else item.showValue = false;}), {check:true});
+        const kindNames = {standard:"Standard", mechanical:"Mechanical", graphical:"Graphical", netTie:"Net tie", netTieNoBom:"Net tie (no BOM)", standardNoBom:"Standard (no BOM)", jumper:"Jumper"};
+        field(s, "Component type", componentKind(item, def), v => edit(() => {if (v === "standard") delete item.componentKind; else item.componentKind = v;}), {options:COMPONENT_KINDS.map(k => [k, kindNames[k] || k])});
         break;
       }
     }
@@ -413,8 +508,8 @@ globalThis.WaffleSchObjectInspector = (() => {
     field(s, "Signal", item.signal || "", v => set("signal", v.trim()));
     field(s, "Polarity", item.polarity === 1 ? "1" : item.polarity === -1 ? "-1" : "", v => set("polarity", v ? +v : null), {options: [["", "Auto"], ["1", "+ (positive)"], ["-1", "− (negative)"]]});
     field(s, "Tags", (item.tags || []).join(", "), v => {const t = [...new Set(String(v).split(",").map(x => x.trim()).filter(Boolean))]; set("tags", t.length ? t : null);});
-    if (item.netClass) field(s, "Net class", item.netClass, v => set("netClass", v.trim()));
-    if (item.diffPair) field(s, "Differential pair", item.diffPair, v => set("diffPair", v.trim()));
+    if (item.netClass || item.kind === "blanket") field(s, "Net class", item.netClass || "", v => set("netClass", v.trim()));
+    if (item.diffPair || item.kind === "blanket") field(s, "Differential pair", item.diffPair || "", v => set("diffPair", v.trim()));
   }
 
   return {inspector, partParameters, directives, linksOf, webURL};
