@@ -50,10 +50,13 @@ globalThis.WaffleDocTabs = (() => {
   }
 
   // ------------------------------------------------------------------ saved state
-  // The JSON of each document at the last clean moment (a save, an open, a clean derive). null: unknown, so
-  // every document counts as changed while the project is unsaved.
+  // The last clean moment (a save, an open, a clean derive) as a moment of the undo journal
+  // (WaffleUndoStore.savedMark): no copy of any document is kept. The journal tells which documents
+  // changed since (savedChanges, at a cost of the records between) and reads one as it was then
+  // (savedView). null, or a moment the journal no longer holds: unknown, so every document counts as
+  // changed while the project is unsaved.
   let host = null, base = null, baseFor = null, pending = 0, pendingIdle = false, captureGen = 0;
-  const bases = new WeakMap();
+  const bases = new WeakMap(), U = () => globalThis.WaffleUndoStore;
   function cancelCapture() {
     if (!pending) return;
     if (pendingIdle) globalThis.WaffleIdle?.cancel?.(pending);
@@ -67,9 +70,17 @@ globalThis.WaffleDocTabs = (() => {
       if (baseFor !== host?.project?.()) { base = null; baseFor = null; }
       return;
     }
-    const p = host.project();
-    base = new Map(p.documents.map(d => [d.id, JSON.stringify(d)])); baseFor = p;
-    bases.set(p, base);
+    const p = host.project(), J = U();
+    if (!J?.savedMark) {
+      // The journal loads with the tabs (editor-demand.js); the moment is taken when it is there.
+      globalThis.WaffleLazy?.need?.("WaffleUndoStore").then(() => { if (gen === captureGen && !pending) capture(gen); }, () => {});
+      return;
+    }
+    // (the journal records the open project; one it does not record yet starts with this state)
+    const r = J.root?.();
+    const mark = r == null || r === p ? J.savedMark(p) : null;
+    base = mark ? {mark} : null; baseFor = base ? p : null;
+    if (base) bases.set(p, base);
   }
   const later = () => {
     if (pending) return;
@@ -77,13 +88,15 @@ globalThis.WaffleDocTabs = (() => {
     if (I?.idle) { pendingIdle = true; pending = I.idle(() => capture(gen), {timeout: 500}); }
     else { pendingIdle = false; pending = setTimeout(() => capture(gen), 0); }
   };
-  const known = id => base && baseFor === host?.project() && base.has(id);
+  const current = () => base && baseFor === host?.project() && U()?.root?.() === baseFor ? base : null;
+  // The project at the saved moment, or null.
+  const savedView = () => { const b = current(); return b ? U().savedView(b.mark) : null; };
   function modified(id) {
     const folder = host?.folderProject?.();
     if (folder) return folder.modified(id);
     if (!host?.isDirty?.()) return false;
-    const d = host.docById(id);
-    return !d || !known(id) || JSON.stringify(d) !== base.get(id);
+    const b = current(), changed = b && host.docById(id) ? U().savedChanges(b.mark) : null;
+    return !changed || changed.has(id);
   }
 
   // ------------------------------------------------------------------ strips
@@ -134,7 +147,10 @@ globalThis.WaffleDocTabs = (() => {
     const keep = one ? new Set([docs[0].id]) : new Set(boxes.filter(b => b.checked).map(b => b.dataset.doc));
     return {save: docs.filter(d => keep.has(d.id)).map(d => d.id), discard: docs.filter(d => !keep.has(d.id)).map(d => d.id)};
   }
-  // Don't Save: each document goes back to its saved JSON, in one undo step. -> ids without a saved copy
+  // Don't Save: each document goes back to its saved state, in one undo step. Its fields are put back as
+  // the journal reads them at the saved moment; an item that did not change since is the live object, so
+  // the edit names only the items that differ (those it brings back and those it takes out).
+  // -> ids without a saved copy
   async function revert(ids) {
     const folder = host.folderProject?.();
     if (folder) {
@@ -142,10 +158,23 @@ globalThis.WaffleDocTabs = (() => {
       for (const id of ids) if (!await globalThis.WaffleFolderProjectUI.revertOwner(folder,id,host)) keep.push(id);
       return keep;
     }
-    const back = ids.filter(known), none = ids.filter(id => !known(id));
-    if (back.length) host.edit(() => {
-      for (const id of back) { const d = host.docById(id); if (!d) continue; const s = JSON.parse(base.get(id)); for (const k of Object.keys(d)) delete d[k]; Object.assign(d, s); }
-    }, "Don’t Save", () => back.map(id => host.docById(id)).filter(Boolean).map(d => ({doc: d, items: d.items, fields: true})));
+    const view = savedView(), saved = new Map(), none = [];
+    for (const id of ids) { const s = host.docById(id) && view?.doc(id); if (s) saved.set(id, s); else none.push(id); }
+    if (saved.size) {
+      const told = [];
+      for (const [id, s] of saved) {
+        const d = host.docById(id), was = Array.isArray(d.items) ? d.items : [], now = Array.isArray(s.items) ? s.items : [];
+        const live = new Set(was), then = new Set(now);
+        told.push({doc: d, items: [...now.filter(x => !live.has(x)), ...was.filter(x => !then.has(x))], fields: true});
+      }
+      host.edit(() => {
+        for (const [id, s] of saved) {
+          const d = host.docById(id), copy = {...s};
+          for (const k of Object.keys(d)) delete d[k];
+          Object.assign(d, copy);
+        }
+      }, "Don’t Save", told);
+    }
     return none;
   }
 
