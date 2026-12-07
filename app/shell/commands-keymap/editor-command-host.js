@@ -86,7 +86,8 @@
       }
       if (!datasheetHostListener) {
         datasheetHostListener = true;
-        host.on?.("change", placeRow);
+        // (After an edit Properties is brought up to date in the frame, and the row follows it there.)
+        host.on?.("change", placeRow, {frame: true});
         // Properties took another part without rebuilding its sections (editor.js showForm).
         host.on?.("properties", placeRow);
       }

@@ -654,7 +654,8 @@ globalThis.WaffleMotion = (() => {
     if (H || !host?.addRenderer) return;
     H = host;
     host.addRenderer((d, info) => fxCount && info?.active && (fx.fade || d?.id === doc$) ? OVERLAY : null);
-    host.on?.("change", onChange);
+    // Each frame starts the effects of the edits made since the last one (an undo among other edits is an edit).
+    host.on?.("change", onChange, {frame: true});
     host.on?.("document", () => {
       cancelFade(); end("pulse"); end("gone"); end("settle"); end("halo"); sync(host.doc?.());
     });

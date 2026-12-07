@@ -22,9 +22,24 @@
   let layerCache=null,measureStart=null,measureEnd=null,selectionVersion=0,highlightSelectionVersion=-1;
   // Navigation modules (nav-common.js): events, render contributions and registered actions.
   const navListeners=new Map(),navRenderers=new Set(),navActions=new Map();let navVersion=0;
+  // Listeners that show something (on(t,f,{frame:true})) run once in the next animation frame callback for all
+  // the events of their type since the last one, before that frame paints (flushChrome brings them at once).
+  const frameListeners=new Map(),framed=new Map();
+  // What the views owe (flushChrome): asked by a call in the task, drawn in the frame.
+  const PAINT_AFTER_VIEWS=-1;
+  let viewFrame=0,viewTimer=0,viewsOwed=false,flushing=false,inViewsFrame=false,chromePanel=false,chromeTools=false,chromeReuse=true,componentsAsked=false,followAsked=false;
+  let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false,undoneAsked=null;
   let canvasInput=null, inputLoad=null, pendingInput=[];
   const coldContacts=new Map();
-  function navEmit(t,detail){if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}}
+  function navEmit(t,detail){if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
+    if(frameListeners.get(t)?.size)frameEmit(t,detail);}
+  // Events of one type between two frames reach a frame listener once: with their detail when they all carry the
+  // same one (the same object, or objects with the same source), else with none.
+  function frameEmit(t,detail){
+    if(!framed.has(t))framed.set(t,detail);
+    else{const was=framed.get(t);if(was!==detail)framed.set(t,was&&detail&&typeof was==="object"&&typeof detail==="object"&&was.source===detail.source?detail:undefined);}
+    viewsLater();
+  }
   function navRender(d,info){let o=null;for(const f of navRenderers){let r=null;try{r=f(d,info);}catch(e){globalThis.console?.error?.(e);}if(!r)continue;o??={};for(const k in r){if(k==="overlay")(o.overlay??=[]).push(r.overlay);else o[k]=r[k];}}return o;}
   function assignSelection(ids,primary=null,keepHighlight=false){
     const netChosen=keepHighlight&&highlightSelectionVersion===selectionVersion;
@@ -738,8 +753,13 @@
   function leaveFolder(){fileSession.close?.();setFolderPending(false);setFolderSaving(false);}
   // What the window title, the host and the unsaved marker were last told: the same again is not said twice.
   let dirtyTold=null;
+  // A call that leaves the state as it was (each edit of an unsaved project) leaves the title and the marker to
+  // the frame, where they follow what else changed (the project's name, the other projects).
   function dirtyState(v,forceNotify=false){const changed=dirty!==v;if(changed||forceNotify)navEmit("dirty",v);/* doc-tabs: saved state */dirty=v;if(activeEntry)activeEntry.dirty=v;
-    const told=(v?"1":"0")+(hasAnyDirty()?"1":"0")+(starter?"s":"p")+workspaceProjects.length+current+"\n"+project.name,title=starter?"Waffle":(dirty?"• ":"")+project.name+" — Waffle";
+    if(!changed&&!forceNotify){dirtyAsked=true;viewsLater();return;}
+    showDirty(forceNotify,changed);}
+  function showDirty(forceNotify=false,changed=false){dirtyAsked=false;
+    const told=(dirty?"1":"0")+(hasAnyDirty()?"1":"0")+(starter?"s":"p")+workspaceProjects.length+current+"\n"+project.name,title=starter?"Waffle":(dirty?"• ":"")+project.name+" — Waffle";
     if(!forceNotify&&told===dirtyTold&&document.title===title&&$("unsaved"))return;
     dirtyTold=told;
     syncHostDirty();document.title=title;
@@ -797,15 +817,15 @@
     }
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
     if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
-    dirtyState(folder()?folder().dirty:true);refreshDefs(false,source!=="pours");pcbEdit?.recorded?.();
+    refreshDefs(false,source!=="pours");followAsked=markAsked=true;
     if(!folder())globalThis.WaffleAutosave?.schedule();
-    refreshEdited(!source||source==="undo");editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source});
+    refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:true);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
   }
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
   let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
-  const snapshot=()=>{const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture()};
+  const snapshot=()=>{followJournal();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture()};
     if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
@@ -847,7 +867,8 @@
     const needsFit=switching && !restoreDocumentView(false);
     change({source:"undo",touched:unitsKept?{fields:["units"]}:undefined});
     if(newSession){if(fileSession.imported)globalThis.WaffleEditorFiles?.bindSource(fileSession.imported);importSessionChanged();}
-    if(needsFit)fit();globalThis.WaffleMotion?.undone?.(doc(),UNDO?.motion);
+    // The Undo highlight starts in the frame that shows the restore (it reads the records the jump replayed).
+    if(needsFit)fit();undoneAsked=doc();viewsLater();
     info(tree?"Switched to the other branch":Math.abs(n)>1&&UNDO?(n>0?"Redone ":"Undone ")+Math.abs(n)+" steps":redo?"Redone":"Undone");
   }
   function routePath(a,b){
@@ -891,7 +912,8 @@
   // perf1: a frame asked for only because the pointer moved (no other draw() before it) may reuse the board layer.
   var pointerOnly=false;
   function drawPointer(){const fresh=!activeDirty||pointerOnly;draw();if(fresh)pointerOnly=true;}
-  function schedule(){if(frame||!viewportVisible)return;frame=requestAnimationFrame(()=>paintFrame());}
+  // While the views have asked for a frame, the canvas paints in theirs, after the work they start (viewsFrame).
+  function schedule(){if(frame||!viewportVisible)return;if(viewFrame||inViewsFrame){frame=PAINT_AFTER_VIEWS;return;}frame=requestAnimationFrame(()=>paintFrame());}
   // A layout change made since the last frame (a document switch shows the layer bar, a panel opens) is
   // measured before painting, so the pane draws once, at its new size, rather than once stale and again
   // from paneObserver.
@@ -904,7 +926,7 @@
     }
   }
   function paintFrame(launch=false){
-    frame=0;if((!viewportVisible&&!launch)||homeFit)return;
+    frame=0;if(viewsOwed)flushChrome();if((!viewportVisible&&!launch)||homeFit)return;
     const trace=globalThis.__waffleFrameTrace;
     measurePanes();fitRevealed();globalThis.Waffle3D?.refresh?.();
     if(activeDirty&&!activePane.covered){
@@ -990,7 +1012,7 @@
   // edited: the call follows an edit that changed only objects (refreshEdited). The controls are then those
   // of the last sync, and they are visited again only when a state they show has moved since.
   let toolState=null,toolNodes=null,layerState=null,checkState=null,checkNodes=null;
-  function syncTools(edited=false){if(chromeAsked)chromeAsked.tools=false;if(!edited)pcbEdit?.sync?.();const h=globalThis.WaffleCollabLive?.historyAvailability?.();
+  function syncTools(edited=false){chromeTools=false;if(!edited)pcbEdit?.sync?.();const h=globalThis.WaffleCollabLive?.historyAvailability?.();
     selectComponent();
     // What the layer control shows: the lists are the same objects for as long as the board uses the same layers.
     const layersNow=()=>pcb()&&globalThis.WafflePCBLayerBar?[currentLayers(),WafflePCBLayerBar.otherLayers(navHost),layer,layerMode,viewportVisible,[...hidden].join("\n")]:null;
@@ -1054,7 +1076,7 @@
   let componentNav=null,componentsLoading=false,componentsVisible=false;
   let inspectorVisible=true,inspectorDirty=false,inspectorStamp=null;
   function selectComponent(){if(componentsVisible&&viewportVisible)componentNav?.select(selected);}
-  function renderComponents(){
+  function renderComponents(){componentsAsked=false;
     if(!componentsVisible||!viewportVisible)return;
     const d=doc(),items=documentItems(d);
     if(!componentNav){
@@ -1261,7 +1283,7 @@
   // reuseOverview: true after an edit (what the panel shows stays where the change summary names nothing it
   // shows), "selection" after a change of selection alone, false when the caller knows of something else.
   function inspect(reuseOverview=false,launch=false){
-    if(chromeAsked)chromeAsked.panel=false;
+    chromePanel=false;chromeReuse=true;
     inspectorDirty=!inspectorVisible||!viewportVisible&&!launch;if(inspectorDirty)return;
     if(backgroundInspect&&draftInInspector($("inspector"))){holdInspector($("inspector"));return;}
     inspectorHeld=false;
@@ -1695,28 +1717,72 @@
     const o=S?.outside;
     return !!o&&!o.project&&!o.parameters&&!o.documents&&!o.keys.size;
   }
+  // The views follow an edit in the frame (flushChrome); the canvas is asked for that frame at once.
   function refreshEdited(reuseOverview){
-    if(!editedObjectsOnly()){refresh(reuseOverview);return;}
-    renderComponents();chromeLater(reuseOverview);draw();
+    const was=editedAsked?editedReuse:true;
+    editedReuse=!was||!reuseOverview?false:was===true?reuseOverview:was;editedAsked=true;viewsLater();draw();
   }
-  // Properties and the tool controls are views of the selection and the document. A call that changes one
-  // of those asks for the views, and they are brought up to date once, when the task that asked is over
-  // (at once on flushChrome(), and whenever something calls inspect() or syncTools() itself): many edits or
-  // selections in one task draw them once.
-  let chromeAsked=null;
+  function showEdited(){
+    if(!editedAsked)return;
+    const reuse=editedReuse;editedAsked=false;editedReuse=true;
+    if(!editedObjectsOnly()){refresh(reuse);return;}
+    componentsAsked=true;chromeLater(reuse);
+  }
+  // Properties, the tool controls, the parts list and the frame listeners are views of the selection and the
+  // document. A call that changes one of those asks for the views, and they are brought up to date once, in the
+  // next animation frame callback, before that frame paints (at once on flushChrome(), and whenever something
+  // calls inspect() or syncTools() itself): an action does in its own task only what the next call reads, and
+  // many edits or selections between two frames draw the views once. A hidden page, which runs no frames,
+  // brings them up to date when its task is over.
+  // The views have a frame callback of their own, asked for before the canvas asks for its own: the work they
+  // start (Properties' observers, a check request) then runs before the canvas measures and paints, and the page
+  // is laid out once. (A frame the canvas asked for earlier brings the views up to date first: paintFrame.)
+  function viewsLater(){
+    if(flushing)return;
+    viewsOwed=true;
+    if(viewFrame||viewTimer)return;
+    if(document.visibilityState==="hidden")viewTimer=setTimeout(flushChrome,0);else viewFrame=requestAnimationFrame(viewsFrame);
+  }
+  // The views' frame callback. A paint asked for meanwhile follows the work the views started (Properties'
+  // observers, a check request) in the same frame, as a microtask queued after theirs.
+  function viewsFrame(){
+    viewFrame=0;inViewsFrame=true;
+    try{flushChrome();}finally{inViewsFrame=false;}
+    if(frame===PAINT_AFTER_VIEWS)queueMicrotask(()=>{if(frame===PAINT_AFTER_VIEWS)paintFrame();});
+  }
   function chromeLater(reuseOverview){
-    if(!chromeAsked){chromeAsked={panel:false,tools:false,reuse:true};queueMicrotask(flushChrome);}
     // (An edit and a change of selection in one task: the panel is asked as for the selection.)
-    const was=chromeAsked.panel?chromeAsked.reuse:true;
-    chromeAsked.reuse=!was||!reuseOverview?false:was===true?reuseOverview:was;chromeAsked.panel=chromeAsked.tools=true;
+    const was=chromePanel?chromeReuse:true;
+    chromeReuse=!was||!reuseOverview?false:was===true?reuseOverview:was;chromePanel=chromeTools=true;viewsLater();
   }
   function flushChrome(){
-    const asked=chromeAsked;if(!asked)return;chromeAsked=null;
-    if(asked.panel)inspect(asked.reuse);if(asked.tools)syncTools(true);
+    if(viewFrame){cancelAnimationFrame(viewFrame);viewFrame=0;if(frame===PAINT_AFTER_VIEWS){frame=0;schedule();}}
+    if(viewTimer){clearTimeout(viewTimer);viewTimer=0;}
+    if(flushing)return;
+    flushing=true;viewsOwed=false;
+    try{
+      followJournal();showEdited();
+      if(dirtyAsked)showDirty();
+      if(undoneAsked){const d=undoneAsked;undoneAsked=null;globalThis.WaffleMotion?.undone?.(d,UNDO?.motion);}
+      if(componentsAsked)renderComponents();
+      if(chromePanel)inspect(chromeReuse);if(chromeTools)syncTools(true);
+      if(framed.size){
+        const events=[...framed];framed.clear();
+        for(const [t,detail] of events)for(const f of frameListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
+      }
+      prepareMark();
+    }finally{flushing=false;}
+    // What a view asked for while the views were drawn is drawn in the next frame.
+    if(editedAsked||dirtyAsked||componentsAsked||chromePanel||chromeTools||framed.size)viewsLater();
   }
-  // An input event ends with the views current. For an event the browser sends this is what the end of its
-  // task does anyway; it makes one sent by a script (a control's click()) behave the same.
-  if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])window.addEventListener(type,flushChrome);
+  // What the board's own settling keeps from edit to edit (pcb-edit.js recorded()) is brought to the journal's
+  // position in the frame, or before the next edit when that comes first (snapshot()).
+  function followJournal(){if(followAsked){followAsked=false;pcbEdit?.recorded?.();}}
+  // In the frame, after the views: the hash the next action's snapshot stores (undo-store.js prepareMark).
+  function prepareMark(){if(markAsked){markAsked=false;UNDO?.prepareMark?.();}}
+  // An input event a script sends (a control's click()) ends with the views current, as its caller reads them
+  // next. One the browser sends leaves them to the frame, which comes before anything is shown.
+  if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","submit","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])window.addEventListener(type,e=>{if(!e.isTrusted)flushChrome();});
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
   function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.preferredDocument(project,"pcb",current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
@@ -3567,7 +3633,8 @@
     },
     select(ids,primary=null,{afterMenu=false}={}){
       const owner=doc(),byId=documentItems(owner)?.byId;
-      assignSelection(ids.filter(id=>byId?.has(id)||owner.items.some(i=>i.id===id)),primary);selectComponent();chromeLater("selection");
+      assignSelection(ids.filter(id=>byId?.has(id)||owner.items.some(i=>i.id===id)),primary);
+      chromeLater("selection");
       if(!afterMenu){draw();return;}
       // A warm menu is ready to paint. Submit the selection's canvas update on
       // the following frame, provided the same pane and selection still own it.
@@ -3617,7 +3684,8 @@
     // library as a whole (true, the default), the definitions the edit changed (a list), or none (false).
     touchedAll:(library=true)=>[...project.documents.map(d=>({doc:d,items:d.items,fields:true})),{library},{fields:true}],
     stageEdit:editPipeline?.stage,holdEditFrom:editPipeline?.holdFrom,
-    on(t,f){if(!navListeners.has(t))navListeners.set(t,new Set());navListeners.get(t).add(f);return ()=>navListeners.get(t).delete(f);},
+    // {frame:true}: the listener shows something and need not run in the task that changed it (frameEmit).
+    on(t,f,o){const all=o?.frame?frameListeners:navListeners;if(!all.has(t))all.set(t,new Set());all.get(t).add(f);return ()=>all.get(t).delete(f);},
     routeSelectedNet(net){
       if(!pcb()||!net)return;
       if(!ensureCopperLayer())return;
@@ -3703,7 +3771,8 @@
         await Promise.all([readers.length && L?.need(readers),prepareWorkbench(p,{starterView:!!o.starter})]);
         if(!t.current() || o.current&&!o.current() || !await t.ready() || o.current&&!o.current())return false;
         if(project!==old || unasked&&authoredRevision!==stamp)return false;
-        switchProject(p,o,mirror);t.commit();return true;
+        // (The promise settles with the views showing the new project.)
+        switchProject(p,o,mirror);t.commit();flushChrome();return true;
       }finally{t.cancel();}
     },
     // Draw tools (pcb-draw.js): tool state, snapping, active layer, cursor and amend for repours.

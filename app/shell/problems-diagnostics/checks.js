@@ -693,7 +693,9 @@ globalThis.WaffleChecks = (() => {
         Object.assign(live, {project:null, versions:null, result:null, compiled:new Set(), compiledAt:null, compiledResult:null, cache:null, ms:0});
         return true;
       };
-      h.on?.("change", () => { if (bindProject()) notifyDocument(); pruneLayers(); planCurrent(); });
+      // The work after an edit is planned in the frame that shows it, once for every edit since the last frame:
+      // a check request carries them all, and the edit's own task does not wait for it.
+      h.on?.("change", () => { if (bindProject()) notifyDocument(); pruneLayers(); planCurrent(); }, {frame: true});
       h.on?.("document", () => { const replaced = bindProject(); notifyDocument(); planCurrent(!replaced && !replacementPlan); });
       h.on?.("replace", () => {
         if (!bindProject()) return;
@@ -1143,7 +1145,10 @@ globalThis.WaffleChecks = (() => {
           }
         };
         on(paint);
-        for (const event of ["change", "replace", "document", "panes"]) h.on?.(event, paint);
+        for (const event of ["replace", "document", "panes"]) h.on?.(event, paint);
+        // After an edit the status is painted once in its frame: by the store's notification when the edit's
+        // checks publish or plan anything (they do in that frame), else here.
+        h.on?.("change", () => queueMicrotask(() => { if (!notifying) paint(); }), {frame: true});
         document.addEventListener("atrium-messages-changed", e => {if (e.detail === "DRC") paint();});
         paint();
         // The count toggles Problems, as in VS Code: a second press closes the panel it opened.

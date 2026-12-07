@@ -1,0 +1,225 @@
+"use strict";
+// What an action does in its own task and what waits for the frame (app/shell/workbench/editor.js
+// flushChrome): an edit or a change of selection changes the document, the selection and the journal at
+// once, and the views (Properties, the tool controls, the parts list, the unsaved marker, the problems
+// count, the listeners registered with {frame: true}) follow in the next animation frame callback, once for
+// every action since the last frame. flushChrome() brings all of them up to date at once, and so does a
+// control a script clicks. A hidden page, which runs no frames, brings them up to date after its task.
+// Online DRC asks its worker in that frame, once for the edits since the last one, and its findings follow
+// the last edit. Associative dimensions follow their objects in the edit's own task.
+const assert = require("node:assert/strict");
+const {pathToFileURL} = require("node:url");
+const path = require("node:path");
+
+module.exports = async function viewsFrame(browser) {
+  const context = await browser.newContext({viewport: {width: 1420, height: 940}, reducedMotion: "reduce"});
+  try {
+    await context.route(/^https?:/, route => route.abort());
+    const page = await context.newPage(), errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
+    await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleUndoStore", "WaffleEditSummary", "WafflePCBEdit", "WafflePCBDraw", "WaffleDRCView", "WaffleLivePourClient", "WaffleRules"].filter(n => WaffleLazy.modules().includes(n)));
+      globalThis.__frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+      globalThis.__frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
+      const h = WaffleNavHost, d = h.doc();
+      h.select([]); h.flushChrome();
+      const vias = d.items.filter(i => i.kind === "via");
+      globalThis.__vias = new Proxy(vias, {get: (l, k) => typeof k === "string" && /^\d+$/.test(k) ? l[+k % l.length] : l[k]});
+      globalThis.__viaCount = vias.length;
+      globalThis.__heard = [];
+      h.on("change", detail => __heard.push(detail?.source ?? null), {frame: true});
+    });
+    await page.evaluate(() => __frames());
+
+    // Frame listeners: several edits in one task reach them once, in the frame; their detail is the edits'
+    // source when they share one.
+    const once = await page.evaluate(async () => {
+      const h = WaffleNavHost, v = __vias[0];
+      __heard.length = 0;
+      for (let k = 0; k < 5; k++) h.edit(() => { v.x += .1; }, "Move", [v]);
+      const during = __heard.length;
+      await __frame();
+      const after = __heard.slice();
+      __heard.length = 0;
+      h.derive(() => {}, {source: "pours", touched: []}); h.derive(() => {}, {source: "pours", touched: []});
+      await __frame();
+      const pours = __heard.slice();
+      __heard.length = 0;
+      h.edit(() => { v.x -= .1; }, "Move", [v]); h.derive(() => {}, {source: "pours", touched: []});
+      await __frame();
+      return {during, after, pours, mixed: __heard.slice()};
+    });
+    assert.equal(once.during, 0, "a frame listener does not run in the edit's task");
+    assert.deepEqual(once.after, [null], "five edits in one task reach a frame listener once");
+    assert.deepEqual(once.pours, ["pours"], "the detail is the edits' source when they share one");
+    assert.deepEqual(once.mixed, [null], "edits of different sources reach it without one");
+
+    // Properties and the tool controls follow a selection in the frame, and at once on flushChrome().
+    const panel = await page.evaluate(async () => {
+      const h = WaffleNavHost, inspector = document.getElementById("inspector"), read = () => inspector.textContent;
+      const before = read(), v = __vias[1];
+      h.select([v.id]);
+      const sameTask = read();
+      h.flushChrome();
+      const flushed = read();
+      h.select([]); await __frame();
+      const cleared = read();
+      // (Sections that load on demand join the panel a little later: read once it stops changing.)
+      const quiet = async () => { let last = null; for (let k = 0; k < 60; k++) { await __frames(); const now = read(); if (now === last) return now; last = now; } return last; };
+      await quiet();
+      h.select([]); await __frame();
+      h.select([v.id]); await __frame();
+      const framed = read();
+      // A fresh build of the same selection reads the same.
+      h.select([]); h.flushChrome(); h.select([v.id]); h.inspect(); const fresh = read();
+      return {before, sameTask, flushed, cleared, framed, fresh, id: v.id};
+    });
+    assert.equal(panel.sameTask, panel.before, "Properties waits for the frame");
+    assert.ok(panel.flushed !== panel.before && /Via/.test(panel.flushed), "flushChrome() shows the selection at once");
+    assert.equal(panel.cleared, panel.before, "the frame shows an empty selection again");
+    assert.equal(panel.framed, panel.fresh, "the frame shows the selection without flushChrome(), as one built afresh");
+
+    // flushChrome() brings every view up to date: the frame listeners, the unsaved marker and the title.
+    const all = await page.evaluate(async () => {
+      const h = WaffleNavHost, v = __vias[2];
+      h.select([]); await __frame();
+      __heard.length = 0;
+      h.edit(() => { v.x += .1; }, "Move", [v]);
+      const title = document.title, marker = !document.getElementById("unsaved")?.hidden;
+      h.flushChrome();
+      const heard = __heard.length;
+      __heard.length = 0;
+      await __frame();
+      const again = __heard.length, titleAfter = document.title, markerAfter = !document.getElementById("unsaved")?.hidden;
+      // A change of the project's name while it is unsaved: the title follows in the frame, or on flushChrome().
+      const p = h.project(), was = p.name;
+      h.edit(() => { p.name = "Views Frame"; }, "Rename", [{fields: ["name"]}]);
+      const renamedSameTask = document.title.includes("Views Frame");
+      h.flushChrome();
+      const renamed = document.title.includes("Views Frame");
+      h.edit(() => { p.name = was; }, "Rename", [{fields: ["name"]}]);
+      await __frame();
+      return {heard, again, title, marker, dirty: h.isDirty(), titleAfter, markerAfter, renamedSameTask, renamed, back: document.title.includes(was)};
+    });
+    assert.equal(all.heard, 1, "flushChrome() runs the frame listeners");
+    assert.equal(all.again, 0, "and the frame does not run them again");
+    assert.ok(all.dirty && all.marker && all.markerAfter && /^• /.test(all.titleAfter), "the unsaved marker and the title show the edit");
+    assert.ok(!all.renamedSameTask && all.renamed && all.back, "the title follows a new name on flushChrome() and in the frame");
+
+    // A hidden page runs no frames: its views follow after the task.
+    const hidden = await page.evaluate(async () => {
+      const h = WaffleNavHost, v = __vias[3], inspector = document.getElementById("inspector");
+      // (No frame comes while the page is hidden.)
+      const raf = window.requestAnimationFrame;
+      window.requestAnimationFrame = () => 0;
+      Object.defineProperty(document, "visibilityState", {configurable: true, get: () => "hidden"});
+      try {
+        h.select([]); h.flushChrome();
+        const before = inspector.textContent;
+        __heard.length = 0;
+        h.select([v.id]); h.edit(() => { v.x += .1; }, "Move", [v]);
+        await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0));
+        return {changed: inspector.textContent !== before, heard: __heard.length};
+      } finally { delete document.visibilityState; window.requestAnimationFrame = raf; h.select([]); h.flushChrome(); }
+    });
+    assert.ok(hidden.changed, "a hidden page shows the selection after its task");
+    assert.equal(hidden.heard, 1, "and runs its frame listeners");
+
+    // A control a script clicks ends with the views current.
+    const clicked = await page.evaluate(async () => {
+      const h = WaffleNavHost, v = __vias[4];
+      h.select([]); h.flushChrome();
+      const inspector = document.getElementById("inspector"), before = inspector.textContent, button = document.createElement("button");
+      button.onclick = () => h.select([v.id]);
+      document.body.append(button);
+      try { button.click(); return inspector.textContent !== before; } finally { button.remove(); }
+    });
+    assert.ok(clicked, "a scripted click leaves Properties current");
+
+    // Online DRC: one request for the edits made between two frames, and its findings follow the last edit.
+    const drc = await page.evaluate(async () => {
+      const h = WaffleNavHost, d = h.doc(), D = WaffleDRCView;
+      if (!D.enabled()) D.setEnabled(true);
+      const settle = async test => { for (let k = 0; k < 200; k++) { await __frames(); if (test()) return true; } return false; };
+      await settle(() => D.status?.() !== "Checking…" && !WaffleChecks?.scheduler?.running?.("drc"));
+      const real = globalThis.WaffleLivePourClient;
+      let asked = 0;
+      globalThis.WaffleLivePourClient = {...real, check(...a) { asked++; return real.check(...a); }};
+      try {
+        const v = __vias[5], twin = {...JSON.parse(JSON.stringify(v)), id: "views-frame-twin", net: "VIEWS_FRAME_NET"};
+        const findings = () => D.violations(d.id).filter(x => x.id === twin.id || x.otherId === twin.id).length;
+        const base = D.violations(d.id).length;
+        // Six edits in six tasks, counting the frames that pass meanwhile.
+        await new Promise(r => requestAnimationFrame(() => r()));
+        let frames = 0, counting = true;
+        const tick = () => { if (!counting) return; frames++; requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+        for (let k = 0; k < 6; k++) {
+          if (k === 5) h.edit(() => { d.items.push(twin); }, "Add", [twin]);
+          else h.edit(() => { v.x += .01; }, "Move", [v]);
+          await new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
+        }
+        const sameFrame = asked, framesPassed = frames; counting = false;
+        const found = await settle(() => D.violations(d.id).length > base && findings() > 0);
+        h.act("undo");
+        const gone = await settle(() => findings() === 0);
+        return {sameFrame, framesPassed, asked, found, gone};
+      } finally { globalThis.WaffleLivePourClient = real; }
+    });
+    assert.ok(drc.sameFrame <= drc.framesPassed, "no check request leaves before a frame, and one at most in each (" + drc.sameFrame + " requests, " + drc.framesPassed + " frames)");
+    assert.ok(drc.found, "the frame's request finds what the last edit made");
+    assert.ok(drc.gone, "and the request after the undo finds it gone");
+
+    // The board's settling follows the journal in the frame: an edit after it names its objects and reads no
+    // teardrop of the board.
+    const settle = await page.evaluate(async () => {
+      const h = WaffleNavHost, v = __vias[0], R = globalThis.WaffleRules;
+      await __frame();
+      if (!R?.staleTeardrops) return {skipped: true};
+      let full = 0;
+      const real = R.staleTeardrops;
+      globalThis.WaffleRules = {...R, staleTeardrops: (doc, defs, o) => { if (!o?.drops) full++; return real(doc, defs, o); }};
+      try {
+        h.edit(() => { v.x += .01; }, "Move", [v]); await __frame();
+        h.edit(() => { v.x -= .01; }, "Move", [v]);
+        return {full};
+      } finally { globalThis.WaffleRules = R; }
+    });
+    assert.ok(settle.skipped || settle.full === 0, "an edit that names its objects reads no teardrop of the board (" + JSON.stringify(settle) + ")");
+
+    // Associative dimensions follow their objects in the edit's task, also once a board that had none gains one.
+    const dims = await page.evaluate(async () => {
+      const h = WaffleNavHost, d = h.doc(), P = WafflePCBDraw, a = __vias[0], b = __vias[1];
+      const moveA = () => h.edit(() => { a.x += 1; }, "Move", [a]);
+      moveA(); await __frame();
+      const dim = P.dimensionItem("aligned", [[a.x, a.y], [b.x, b.y]], {offset: -2, refs: [{id: a.id}, {id: b.id}]});
+      dim.id ||= "views-frame-dimension";
+      h.edit(() => { d.items.push(dim); }, "Add", [dim]);
+      moveA();
+      const follows = Math.abs(dim.points[0][0] - a.x) < 1e-6;
+      await __frame();
+      h.act("undo"); h.act("undo");
+      await __frame();
+      moveA();
+      return {follows, gone: !d.items.includes(dim)};
+    });
+    assert.ok(dims.follows, "a dimension added to a board without one follows its via in the next edit's task");
+    assert.ok(dims.gone, "undo takes it out again");
+
+    assert.deepEqual(errors, []);
+    console.log("PASS views follow an action in its frame, once for all actions since the last; flushChrome brings them at once; online DRC asks once per frame");
+  } finally {
+    await context.close();
+  }
+};
+
+if (require.main === module) {
+  const {chromium} = require("playwright-core");
+  (async () => {
+    const browser = await chromium.launch({headless: true, channel: process.env.CHROME_CHANNEL || "chrome"});
+    try { await module.exports(browser); } finally { await browser.close(); }
+  })().catch(error => { console.error(error); process.exit(1); });
+}

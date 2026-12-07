@@ -172,7 +172,9 @@ globalThis.WaffleCanvasHover = (() => {
   function attach(h) {
     host = h;
     h.on("frame", frame);
-    for (const name of ["document", "replace", "panes", "change", "folder-owner"]) h.on(name, () => dismiss(name));
+    for (const name of ["document", "replace", "panes", "folder-owner"]) h.on(name, () => dismiss(name));
+    // An edit dismisses the card in the frame that shows the edit.
+    h.on("change", () => dismiss("change"), {frame: true});
   }
   if (doc?.body) {
     G.WaffleNavCommon?.ready?.(attach);

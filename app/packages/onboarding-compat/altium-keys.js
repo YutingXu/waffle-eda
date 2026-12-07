@@ -320,6 +320,8 @@ globalThis.WaffleAltiumKeys = (() => {
     if (!hit) return;
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
     host.select([hit.id], hit.id);
+    // (Properties follows a selection in the frame: brought up to date now, to take the focus.)
+    host.flushChrome?.();
     const field = [...document.querySelectorAll("#inspector input:not([type=hidden]):not([type=checkbox]):not([disabled]):not([readonly]),#inspector select:not([disabled]),#inspector textarea:not([disabled])")]
       .find(n => !n.closest(".pcb-edit-filter-section"));
     field?.focus(); field?.select?.();

@@ -907,6 +907,7 @@ async function main(){
     await require("./notebook/browser-annotate-quick.cjs")(browser);
     await require("./canvas/browser-dense-edit-refresh.js")(browser);
     await require("./editor/browser-properties-keep.js")(browser);
+    await require("./editor/browser-views-frame.js")(browser);
   }
 
   async function editorGpuChecks(){

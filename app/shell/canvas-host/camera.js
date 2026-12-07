@@ -614,7 +614,7 @@ globalThis.WaffleCamera = (() => {
     for (const d of Object.keys(DIR)) { H.registerAction("camera-pan-" + d, () => panKey(d, false)); H.registerAction("camera-pan-" + d + "-fast", () => panKey(d, true)); }
     for (let n = 1; n <= 9; n++) { H.registerAction("camera-store-" + n, () => storeView(n)); H.registerAction("camera-recall-" + n, () => recallView(n)); }
     H.addRenderer((d, info) => { if (info?.active) observe(); return null; });
-    H.on("change", noteEdit);
+    H.on("change", noteEdit, {frame: true});
     H.on("document", () => { stopFly(); stopGlide(); edgeStop(); seen = null; if (!navigating) itinerary = null; });
     H.on("replace", detail => { stopFly(); stopGlide(); stopWheel(); edgeStop(); seen = null; itinerary = null; if (!detail?.sameProject) lastEdit = null; });
     globalThis.WaffleKeymap?.onChange?.(edgeSync);

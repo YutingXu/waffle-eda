@@ -163,6 +163,7 @@ globalThis.WaffleVSKeys = (() => {
     if (ids.length !== 1) { info(t("Select one part, label or track to rename (F2).")); return; }
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
     setTimeout(() => {
+      host.flushChrome?.();
       const ins = doc.getElementById("inspector");
       const f = ins?.querySelector('input[aria-label="Designator"],input[aria-label="Text"],input[aria-label="Net"]');
       if (!f) { info(t("This object has no designator or net to rename.")); return; }

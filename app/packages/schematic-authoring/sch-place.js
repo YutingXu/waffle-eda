@@ -594,7 +594,7 @@ globalThis.WaffleSchPlace = (() => {
       box.classList.add("sp-docked", "inspect-section"); box.setAttribute("role", "region");
       globalThis.WaffleWorkbench?.revealPanel?.("properties");
       // Settle deferred Properties before adding the temporary placement controls.
-      globalThis.WaffleNavHost?.revealInspector?.();
+      globalThis.WaffleNavHost?.flushChrome?.(); globalThis.WaffleNavHost?.revealInspector?.();
       pane.prepend(box); pane.scrollTop = 0;
     } else {
       const r = ctx.canvas?.getBoundingClientRect?.() || {left:0, top:0};

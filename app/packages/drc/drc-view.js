@@ -941,7 +941,7 @@ globalThis.WaffleDRCView = (() => {
 
   function attach(h) {
     host = h;
-    host.on?.("change", invalidateResults);
+    host.on?.("change", invalidateResults, {frame: true});
     host.on?.("document", invalidateResults);
     host.on?.("replace", bindProject);
     host.registerAction("drc-online", () => setEnabled(!enabled));
