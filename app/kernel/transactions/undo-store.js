@@ -2151,7 +2151,7 @@ globalThis.WaffleUndoStore = (() => {
     checkHash(t); settleStrays(); done(history); return t;
   }
   function nextBelow(moved, s, target) { const i = moved.indexOf(s); return moved[i + 1]?.pos ?? target.pos; }
-  function done(history) { trim(history); settled = true; emit(); }
+  function done(history) { trimLater(history); settled = true; emit(); }
   // Switch to an alternate branch's state as a new step (the current redo states become a branch).
   function adopt(history, future, here, tip, label) {
     H = history; F = future;
