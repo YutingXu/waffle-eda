@@ -57,6 +57,12 @@ test("adapters keep every finding of every engine on the corpus, with stable pos
         if (padIndex != null) {
           assert.equal(v.key, K.keyOf(v.check, x.ruleName || "", [x.id], x.subject.padKey));
           assert.ok(v.keys.includes(legacy), "saved component-wide ring waivers retain the original key");
+        } else if (x.type === "short") {
+          // A short is one pair of nets (or the nets copper of no net joins): its nets are in its key, and a
+          // waiver of its island's one short (keyed on that short's objects before shorts were per pair)
+          // still finds it.
+          assert.equal(v.key, K.keyOf(v.check, x.ruleName || "", [x.id, x.otherId], "nets:" + x.subject.nets.join(",")));
+          assert.ok(v.keys.includes(K.keyOf(v.check, x.ruleName || "", x.subject.island || [x.id, x.otherId])), "an island's earlier waiver still finds its shorts");
         } else if (x.subject?.legendPrimitive) {
           assert.equal(v.key, K.keyOf(v.check, x.ruleName || "", [x.id,x.otherId], "legend:" + x.subject.legendPrimitive),
             "physical legend primitives on the same component keep distinct identities");

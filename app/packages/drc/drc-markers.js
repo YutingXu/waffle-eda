@@ -1001,6 +1001,46 @@ globalThis.WaffleDRCMarkers = (() => {
     return true;
   }
 
+  // A chosen short lights its copper: every object of its island that carries one of its nets
+  // (connectivity-live.js copperOf), outlined through the Filter's highlight (query.js applyIds, without
+  // selecting, zooming or dimming), pads of a part as their pads. Choosing another finding, or none,
+  // takes the light away again unless the Filter was applied since. While the last connectivity pass is
+  // not of the board as it is, it asks again after a moment.
+  let lit = null;
+  function lightShort(host, v) {
+    const Q = globalThis.WaffleQuery, doc = host?.doc?.();
+    if (lit && (lit.v !== v || lit.doc !== doc)) {
+      clearTimeout(lit.timer);
+      const applied = Q?.applied?.();
+      if (lit.applied && applied && !applied.text && applied.docId === lit.doc?.id && applied.ids.length === lit.ids.length && applied.ids.every((id, k) => id === lit.ids[k])) Q.clear(true);
+      lit = null;
+    }
+    if (!v || v.type !== "short" || !v.subject?.nets || doc?.kind !== "pcb" || lit) return;
+    const mine = lit = {v, doc, ids:[], applied:false, timer:0, tries:0};
+    const go = () => {
+      if (lit !== mine || host.doc() !== doc) return;
+      const live = globalThis.WaffleConnectivityLive, Q = globalThis.WaffleQuery;
+      const copper = live?.copperOf?.(doc, host.defs(), globalThis.WaffleUndoStore, v);
+      if (!copper || !Q) {
+        if (++mine.tries > 40) return;
+        if (!Q && globalThis.WaffleLazy?.modules?.().includes("WaffleQuery")) globalThis.WaffleLazy.need("WaffleQuery").then(go, () => {});
+        else mine.timer = setTimeout(go, 250);
+        return;
+      }
+      const items = itemIndex(doc), ids = new Set(), subs = [];
+      for (const e of copper) {
+        const item = items.get(e.id);
+        if (!item) continue;
+        if (item.kind !== "part") ids.add(e.id);
+        else if (e.at && e.box.every(Number.isFinite)) subs.push({id:e.id, at:e.at.slice(), w:e.box[2] - e.box[0], h:e.box[3] - e.box[1], ownerId:e.id});
+      }
+      mine.ids = [...ids];
+      Q.applyIds(doc.id, mine.ids, subs, {select:false, zoom:false, mask:false, highlight:true});
+      mine.applied = true;
+    };
+    go();
+  }
+
   // ------------------------------------------------------------------ host
   function setVisible(on, host) {
     visible = !!on; save(); C()?.setChecked("drc-markers", visible); host?.invalidate?.();
@@ -1014,5 +1054,5 @@ globalThis.WaffleDRCMarkers = (() => {
   globalThis.WaffleNavCommon?.ready?.(attach);
 
   return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, visibleList, overlay, renderFor, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick:(...args) => globalThis.WaffleDRCView.pick(...args),
-    hovered, clicked, clickedEmpty, setLine, visible: () => visible, setVisible, attach});
+    hovered, clicked, clickedEmpty, setLine, visible: () => visible, setVisible, lightShort, attach});
 })();

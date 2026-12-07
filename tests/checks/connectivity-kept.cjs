@@ -29,7 +29,7 @@ function run(size, steps, seed, label, ties = false) {
   if (ties) for (let n = 0; n < Math.max(3, size / 2); n++) d.items.push(tie("s" + n));
   const defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library}, history = [], future = [], spare = [];
   U.reset(); U.mark(project);
-  let uid = 0, last = null, lastBytes = "", kept = 0, passes = 0, shorts = 0, cold = 0, cut = 0, tied = 0, withTies = 0;
+  let uid = 0, last = null, lastBytes = "", kept = 0, passes = 0, shorts = 0, pairs = 0, bridged = 0, cold = 0, cut = 0, tied = 0, withTies = 0;
   const kinds = k => d.items.filter(i => i.kind === k), w = size * 2.3, h = size * 1.72;
   const via = (x, y, net) => ({id: "nv" + (++uid), kind: "via", x, y, net, diameter: .6, drill: .3, layer: "Multi"});
   const shift = (t, dx, dy) => { t.points = t.points.map(p => [p[0] + dx, p[1] + dy]); };
@@ -64,6 +64,14 @@ function run(size, steps, seed, label, ties = false) {
     // (the journal names a definition changed in place: only its parts are read again, none when the change is not of copper)
     ["a definition's lifecycle", () => { if (r() < .7) return undefined; const def = pick(library); def.state = pick(["active", "nrnd", "obsolete"]); return null; }],
     ["a library pad and a lifecycle", () => { if (r() < .8) return undefined; const a = pick(library), b = pick(library); a.footprint.pads[1].h = .5 + r() * .6; b.state = "nrnd"; return null; }],
+    // Copper dropped over the rows: a fill of one net, or a fill or track of no net, across the rows
+    // of several nets (a short per pair of nets in contact, and per run of copper of no net that joins
+    // nets); it moves, changes net and goes.
+    ["a fill of one net comes over several rows", () => { if (r() < .5) return undefined; const x = r() * w, y = r() * h, s = 2 + r() * 6; const f = {id: "nf" + (++uid), kind: "graphic", layer: pick(["Top", "Bottom"]), net: pick(["N" + Math.floor(r() * NETS), ""]), fill: true, closed: true, width: 0, points: [[x, y], [x + s, y], [x + s, y + s * 1.5], [x, y + s * 1.5]]}; d.items.push(f); return [f]; }],
+    ["copper of no net comes across rows", () => { if (r() < .5) return undefined; const x = r() * w, y = r() * h; const t = {id: "nn" + (++uid), kind: "track", layer: pick(["Top", "Bottom"]), width: .2, net: "", points: [[x, y], [x + (r() - .5) * 2, y + 2 + r() * 6]]}; d.items.push(t); return [t]; }],
+    ["a dropped fill moves", () => { const f = pick(kinds("graphic")); if (!f) return undefined; shift(f, (r() - .5) * 2, (r() - .5) * 2); return [f]; }],
+    ["a dropped fill changes net", () => { const f = pick(kinds("graphic")); if (!f) return undefined; f.net = pick(["N" + Math.floor(r() * NETS), ""]); return [f]; }],
+    ["a dropped fill goes", () => { const f = pick(kinds("graphic")); if (!f) return undefined; d.items.splice(d.items.indexOf(f), 1); return [f]; }],
     // One object of each short leaves the board.
     ["clear the shorts", () => { const ids = new Set(last.shorts.map(x => x.toId)), list = d.items.filter(i => ids.has(i.id)); if (!list.length) return undefined; d.items = d.items.filter(i => !ids.has(i.id)); return null; }],
     ["clear a short", () => { const x = last.shorts[0], i = x && d.items.find(i => i.id === x.toId); if (!i) return undefined; d.items.splice(d.items.indexOf(i), 1); return [i]; }],
@@ -88,6 +96,8 @@ function run(size, steps, seed, label, ties = false) {
     last = result; if (size < 20) lastBytes = JSON.stringify(fields(result));
     passes++; if (slices === 1) kept++;
     if (result.shorts.length) shorts++;
+    if (result.shorts.length > 1) pairs++;
+    if (result.shorts.some(x => x.bridge)) bridged++;
     if (result.ties?.length) tied++;
     if (d.items.some(i => i.def === "tie")) withTies++;
     // The answer does not depend on the order of the board's list (nor so on the order contacts are found in).
@@ -112,7 +122,8 @@ function run(size, steps, seed, label, ties = false) {
     if (r() < .3) { const work = L.stages(d, defs, U); for (let k = Math.floor(r() * (size < 20 ? 6 : 60)); k > 0; k--) if (work.next().done) break; work.return(); cut++; }
     check(name + " (step " + n + ")");
   }
-  console.log("ok - " + label + ": " + d.items.length + " objects, " + passes + " passes equal the full inspection, " + kept + " from the kept islands, " + shorts + " with a short, " + tied + " with a net tie that joins two nets, " + cut + " cut short before");
+  console.log("ok - " + label + ": " + d.items.length + " objects, " + passes + " passes equal the full inspection, " + kept + " from the kept islands, " + shorts + " with a short (" + pairs + " with several, " + bridged + " through copper of no net), " + tied + " with a net tie that joins two nets, " + cut + " cut short before");
+  assert.ok(pairs > 0 && bridged > 0, label + ": some steps short several pairs of nets, some through copper of no net");
   assert.ok(kept > passes * (ties ? .3 : .5), label + ": most passes are answered from the kept islands (" + kept + " of " + passes + ")");
   if (ties) assert.ok(withTies > passes * .5 && tied > passes * .2, label + ": the board has net ties (" + withTies + " passes), most joining two nets (" + tied + ")");
   assert.ok(shorts > 0 && shorts < passes, label + ": some steps short two nets, most do not");

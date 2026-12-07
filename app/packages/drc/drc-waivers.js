@@ -50,7 +50,8 @@ globalThis.WaffleDRCWaivers = (() => {
   function split(doc, violations) {
     const ws = all(doc);
     if (!ws.length) return {active:violations, waived:[]};
-    const named = new Set(ws.flatMap(w => w.objects)), candidates = violations.filter(v => canWaive(v) && (named.has(v.id) || named.has(v.otherId)));
+    // (a short also by the ids of its island's one short of earlier versions, which a waiver may name)
+    const named = new Set(ws.flatMap(w => w.objects)), candidates = violations.filter(v => canWaive(v) && (named.has(v.id) || named.has(v.otherId) || v.subject?.island?.some(id => named.has(id))));
     if (!candidates.length) return {active:violations, waived:[]};
     const m = W().match(scope(doc), candidates, {doc}), hit = new Map(m.waived.map(x => [x.violation, x.waiver]));
     const active = [], waived = [];
