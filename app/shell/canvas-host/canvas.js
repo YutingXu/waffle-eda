@@ -1542,9 +1542,9 @@ globalThis.WaffleCanvas = (() => {
         else if(!projectOnly){
           // New copper or signatures: a new revision for the caches that read them (pour state,
           // connectivity, the board layer), without re-indexing the items.
-          const pv=pourVersion(doc),known=pv!=null&&pv===cache.pourVersion&&cache.pourSig[0]===doc.pcbDrawing&&cache.pourSig[7]===doc.pcbDrawing?.pours;
+          const pv=pourVersion(doc),poursKnown=pv!=null&&pv===cache.pourVersion&&cache.pourSig[0]===doc.pcbDrawing&&cache.pourSig[7]===doc.pcbDrawing?.pours;
           let poursChanged=false;
-          if(!known){const ps=pourPrint(doc);poursChanged=!samePrint(ps,cache.pourSig);if(poursChanged)cache.pourSig=ps;}
+          if(!poursKnown){const ps=pourPrint(doc);poursChanged=!samePrint(ps,cache.pourSig);if(poursChanged)cache.pourSig=ps;}
           cache.pourVersion=pv;
           const changed=[],removed=[];
           if(known)for(const id of changes.ids){const prior=cache.byId.get(id);if(prior && prior!==changes.items.get(id))removed.push({id,item:prior});}

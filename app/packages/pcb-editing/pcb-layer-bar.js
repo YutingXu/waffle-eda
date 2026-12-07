@@ -232,8 +232,9 @@ globalThis.WafflePCBLayerBar = (() => {
       bar.dataset.layers = signature;
     }
     // Each tab is told only what changed (the tooltip host reads every title set, the same or not).
-    const set = (button, attr, value) => { if (value == null ? button.hasAttribute(attr) : button.getAttribute(attr) !== value) value == null ? button.removeAttribute(attr) : button.setAttribute(attr, value); };
-    const tip = (button, text) => { if (button.title !== text && (button.hasAttribute("title") || button.getAttribute("data-tooltip") !== text)) button.title = text; };
+    // (A node that cannot be read is told everything, as before.)
+    const set = (button, attr, value) => { if (!button.getAttribute || (button.getAttribute(attr) ?? null) !== value) value == null ? button.removeAttribute(attr) : button.setAttribute(attr, value); };
+    const tip = (button, text) => { if (button.title !== text && (!button.getAttribute || button.getAttribute("title") != null || button.getAttribute("data-tooltip") !== text)) button.title = text; };
     for (const button of bar.children) {
       const key = button.dataset.layer;
       if (!key) continue;
