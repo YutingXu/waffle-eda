@@ -424,7 +424,7 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
     // A step that moves an obstacle in place sends the task as a solve worker gets it from a mended
     // preparation: with a token, the last task's token as its base and the place that changed
     // (PourCore plannedGroups then hashes and matches that shape alone).
-    let kept = new Map(), steps = 0, ring = null, token = 0, changed = null;
+    let kept = new Map(), steps = 0, ring = null, band = null, bandHole = null, pairA = null, pairB = null, pairBridge = null, cover = null, token = 0, changed = null;
     for (let step = 0; step < 60; step++) {
       changed = null;
       if (step) {
@@ -436,7 +436,18 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
         if (step === 20) obstacles.splice(7, 0, ring = disc(2, 400 + 10 * pitch + 290, 400 + 9 * pitch + 310, 1400, 48, 1));
         else if (step === 30) obstacles[obstacles.indexOf(ring)] = ring = {...ring, ring: ring.ring.map((v, i) => v + (i % 2 ? 2 * pitch : -pitch))};
         else if (step === 45) obstacles.splice(obstacles.indexOf(ring), 1);
-        else if (sh === ring) continue;
+        // An annulus comes around a cluster and goes: the copper inside its inner circle is a new
+        // island, and the cluster's obstacles, standing, are holes of it and then of the pour again.
+        else if (step === 50) obstacles.push(band = disc(2, 400 + 4 * pitch, 400 + 4 * pitch, 1500, 48, 1), bandHole = {...disc(2, 400 + 4 * pitch, 400 + 4 * pitch, 1250, 48, 1), sign: -1});
+        else if (step === 55) obstacles = obstacles.filter(o => o !== band && o !== bandHole);
+        // Two discs joined by a bar, which goes: their group may be kept in two pieces (loose). A disc
+        // comes around one piece without meeting either, in the same edit and in a later one: the
+        // winding of the others differs between the pieces, so the plan joins them afresh.
+        else if (step === 56) obstacles.push(pairA = disc(2, 7000, 100, 50, 12, 3), pairBridge = slab(2, 7150, 100, 150, 20, 0), pairB = disc(2, 7300, 100, 50, 12, 3));
+        else if (step === 57) {obstacles = obstacles.filter(o => o !== pairBridge); obstacles.push(cover = disc(2, 7000, 100, 110, 32, 4));}
+        else if (step === 58) {obstacles = obstacles.filter(o => o !== cover); obstacles.push(cover = disc(2, 7300, 100, 112, 32, 4));}
+        else if (step === 59) obstacles = obstacles.filter(o => o !== cover);
+        else if (sh === ring || sh === band || sh === bandHole || sh === pairA || sh === pairB || sh === pairBridge || sh === cover) continue;
         else if (kind === 1) obstacles.splice(at, 1);
         else if (kind === 2) obstacles.splice(Math.floor(r() * obstacles.length), 0, moved);
         else {obstacles[at] = moved; changed = [at + 1];}
@@ -454,6 +465,7 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
     }
     assert.ok(plan.planKept >= steps - 6, "the groups were kept between solves: " + JSON.stringify(plan));
     assert.ok(plan.planFollowed >= 20, "plans followed the changed places: " + JSON.stringify(plan));
+    assert.ok(plan.planLoose >= 40, "groups a change left were kept, not joined again: " + JSON.stringify(plan));
     console.log("engine-pour: over " + steps + " edits of " + obstacles.length + " clustered obstacles the cache kept its groups " + plan.planKept + " times; islands equal fresh solves");
   }
   // A kept group keeps the content key it was solved under only while its shapes keep their order

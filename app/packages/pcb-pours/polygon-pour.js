@@ -1030,21 +1030,23 @@ globalThis.WafflePolygonPour=(()=>{
     }
     // changed (plannedGroups): the places of the shapes that may differ from the plan's task, which this
     // task is but for them; every other shape is the one the plan has in its place.
-    function planAgain(task,old,digests,changed=null){
+    // loose: groups may be kept loose (planLoose), where a changed group is solved in windows (a cache
+    // with witnesses: stage 1); elsewhere it is solved whole, and a group that only grows costs more.
+    function planAgain(task,old,digests,changed=null,loose=false){
       const shapes=task.shapes,N=shapes.length,M=old.N,od=old.digests,K=task.K;
       if(old.K!==K||old.hasBoard!==task.hasBoard||N<2)return null;
       const eq=(j,i)=>digests[2*j]===od[2*i]&&digests[2*j+1]===od[2*i+1];
-      if(changed&&N===M)return planFollowing(task,old,digests,changed,eq);
-      return planMatched(task,old,digests,eq);
+      if(changed&&N===M)return planFollowing(task,old,digests,changed,eq,loose);
+      return planMatched(task,old,digests,eq,loose);
     }
-    function planFollowing(task,old,digests,changed,eq){
+    function planFollowing(task,old,digests,changed,eq,loose){
       const N=task.shapes.length,from=new Int32Array(N),to=new Int32Array(N);
       for(let j=0;j<N;j++){from[j]=j;to[j]=j;}
       let unmatched=0;
       for(let q=0;q<changed.length;q++){const j=changed[q];if(from[j]>=0&&!eq(j,j)){from[j]=-1;to[j]=-1;unmatched++;}}
-      return planFrom(task,old,digests,from,to,unmatched,0,0);
+      return planFrom(task,old,digests,from,to,unmatched,0,0,loose);
     }
-    function planMatched(task,old,digests,eq){
+    function planMatched(task,old,digests,eq,loose){
       const shapes=task.shapes,N=shapes.length,M=old.N,od=old.digests;
       let a=0;while(a<N&&a<M&&eq(a,a))a++;
       let b=0;while(b<N-a&&b<M-a&&eq(N-1-b,M-1-b))b++;
@@ -1070,12 +1072,13 @@ globalThis.WafflePolygonPour=(()=>{
         }
         unmatched-=got;
       }
-      return planFrom(task,old,digests,from,to,unmatched,a,b);
+      return planFrom(task,old,digests,from,to,unmatched,a,b,loose);
     }
     // The groups from the shapes matched to the plan's (from, to: -1 for a shape that came or went).
-    function planFrom(task,old,digests,from,to,unmatched,a,b){
+    function planFrom(task,old,digests,from,to,unmatched,a,b,loose=false){
       const shapes=task.shapes,N=shapes.length,M=old.N,K=task.K;
       if(unmatched>Math.max(64,N>>3))return null;
+      if(loose){const g=planLoose(task,old,digests,from,to,unmatched);if(g)return g;}
       const G=old.groups.length,apart=new Uint8Array(G),ob=old.boxes,boxes=new Int32Array(4*N),came=[],moved=[];
       for(let i=a;i<M-b;i++)if(to[i]<0){apart[old.groupOf[i]]=1;moved.push(ob[4*i],ob[4*i+1],ob[4*i+2],ob[4*i+3]);}
       for(let j=0;j<N;j++){
@@ -1145,11 +1148,128 @@ globalThis.WafflePolygonPour=(()=>{
       const state=planOf(task,digests,boxes,ordered,groupOf);
       return {n,boxes,ordered:ordered.slice().sort((p,q)=>q.weight-p.weight),state,apart:apartKeys};
     }
-    function planOf(task,digests,boxes,ordered,groupOf){
-      const N=task.shapes.length;
+    // groupBoxes (planLoose): each group's box, four numbers a group in `ordered`'s order; without it
+    // each is the box of the group's shapes.
+    function planOf(task,digests,boxes,ordered,groupOf,groupBoxes=null){
+      const N=task.shapes.length,G=ordered.length;
       if(!groupOf){groupOf=new Int32Array(N);ordered.forEach((g,k)=>{for(const i of g.indices)groupOf[i]=k;});}
+      let gb=groupBoxes;
+      if(!gb){
+        gb=new Int32Array(4*G);
+        for(let k=0;k<G;k++){let x0=2**31-1,y0=x0,x1=-x0,y1=-x0;for(const i of ordered[k].indices){if(boxes[4*i]<x0)x0=boxes[4*i];if(boxes[4*i+1]<y0)y0=boxes[4*i+1];if(boxes[4*i+2]>x1)x1=boxes[4*i+2];if(boxes[4*i+3]>y1)y1=boxes[4*i+3];}gb[4*k]=x0;gb[4*k+1]=y0;gb[4*k+2]=x1;gb[4*k+3]=y1;}
+      }
       for(const g of ordered)if(!(g.indices instanceof Uint32Array))g.indices=Uint32Array.from(g.indices);
-      return {K:task.K,hasBoard:task.hasBoard,N,digests,boxes,groupOf,groups:ordered};
+      return {K:task.K,hasBoard:task.hasBoard,N,digests,boxes,groupOf,groups:ordered,groupBoxes:gb};
+    }
+    // ---- A plan that keeps every group a change leaves (planLoose). A group need not be one connected
+    // set of cells: any grouping in which no two groups meet gives the same copper. So a group that lost
+    // shapes is kept (loose: it may now be in pieces) rather than joined again from its shapes, and the
+    // shapes that came join each other (joinCells, among themselves) and every group they reach. One
+    // thing a loose group needs: the winding of every other group is constant over it, as it is over
+    // a connected group (another group's ring between two of its pieces would have met the shapes that
+    // joined them). A shape that comes between the pieces without reaching them would break that, so a
+    // shape that came into a loose group's box without joining it sends the plan to planFrom's join.
+    // A group's box (the plan's groupBoxes) never shrinks: it covers every shape the group had.
+    function planLoose(task,old,digests,from,to,unmatched){
+      const shapes=task.shapes,N=shapes.length,M=old.N,K=task.K,G=old.groups.length,OB=old.groupBoxes;
+      if(N<2||G<2||!OB)return null;
+      const ob=old.boxes,boxes=new Int32Array(4*N),came=[],moved=[],lost=new Uint8Array(G);
+      for(let i=0;i<M;i++)if(to[i]<0){lost[old.groupOf[i]]=1;moved.push(ob[4*i],ob[4*i+1],ob[4*i+2],ob[4*i+3]);}
+      let comeEdges=0;
+      for(let j=0;j<N;j++){
+        const i=from[j];
+        if(i>=0){boxes[4*j]=ob[4*i];boxes[4*j+1]=ob[4*i+1];boxes[4*j+2]=ob[4*i+2];boxes[4*j+3]=ob[4*i+3];continue;}
+        const {ring,cls,sign,tags}=shapes[j];
+        if(!(ring instanceof Int32Array)||ring.length<6||ring.length%2||!Number.isInteger(cls)||cls<0||cls>=K||
+          (sign!==1&&sign!==-1)||(tags!=null&&(!(tags instanceof Int32Array)||tags.length!==ring.length/2)))return null;
+        const q=boxOf(ring);
+        if(Math.max(-q[0],-q[1],q[2],q[3])>2**24)return null;
+        boxes[4*j]=q[0];boxes[4*j+1]=q[1];boxes[4*j+2]=q[2];boxes[4*j+3]=q[3];
+        came.push(j);moved.push(q[0],q[1],q[2],q[3]);comeEdges+=ring.length/2;
+      }
+      const C=came.length;
+      if(C*M>2e7)return null;
+      // Nodes: the old groups, then the shapes that came.
+      const U=unionFind(G+C);
+      if(C>1){
+        const steps=joinCells(shapes,came,boxes,comeEdges);let r=steps.next();while(!r.done)r=steps.next();
+        if(!r.value)return null;
+        const first=new Map(),owner=r.value.owner;
+        for(let k=0;k<C;k++){const f=first.get(owner[k]);if(f===undefined)first.set(owner[k],k);else U.join(G+f,G+k);}
+      }
+      for(let k=0;k<C;k++){
+        const j=came[k],x0=boxes[4*j]-REACH,y0=boxes[4*j+1]-REACH,x1=boxes[4*j+2]+REACH,y1=boxes[4*j+3]+REACH;
+        for(let i=0;i<M;i++){
+          if(to[i]<0||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)continue;
+          const g=old.groupOf[i];if(U.find(g)===U.find(G+k))continue;
+          // Each ring meets the other's box grown by REACH (two edges within REACH of each other do;
+          // a ring that only goes around another does not).
+          if(ringMeetsBox(shapes[to[i]].ring,x0,y0,x1,y1)&&ringMeetsBox(shapes[j].ring,ob[4*i]-REACH,ob[4*i+1]-REACH,ob[4*i+2]+REACH,ob[4*i+3]+REACH))U.join(g,G+k);
+        }
+      }
+      // A shape that came into a loose group's box without joining it: join afresh (planFrom).
+      for(let k=0;k<C;k++){
+        const j=came[k],x0=boxes[4*j]-REACH,y0=boxes[4*j+1]-REACH,x1=boxes[4*j+2]+REACH,y1=boxes[4*j+3]+REACH;
+        for(let g=0;g<G;g++){
+          const o=old.groups[g];if(!(o.loose||lost[g]))continue;
+          if(OB[4*g]>x1||OB[4*g+2]<x0||OB[4*g+1]>y1||OB[4*g+3]<y0)continue;
+          if(U.find(g)!==U.find(G+k))return null;
+        }
+      }
+      // The groups now: each set of old groups and shapes that came, joined.
+      const sets=new Map();
+      for(let g=0;g<G;g++){const r=U.find(g);let e=sets.get(r);if(!e)sets.set(r,e={groups:[],came:[]});e.groups.push(g);}
+      for(let k=0;k<C;k++){const r=U.find(G+k);let e=sets.get(r);if(!e)sets.set(r,e={groups:[],came:[]});e.came.push(came[k]);}
+      const same=M===N&&to.every((t,i)=>t===i||t<0);
+      const mapped=o=>{
+        const out=[];for(let k=0;k<o.indices.length;k++){const t=to[o.indices[k]];if(t>=0)out.push(t);}
+        return out;
+      };
+      const groupOf=new Int32Array(N).fill(-1),ordered=[],changed=[],gb=[];let n=0;
+      for(const {groups,came:mine} of sets.values()){
+        if(groups.length===1&&!mine.length){
+          const g=groups[0],o=old.groups[g];
+          if(!lost[g]){
+            const indices=same?o.indices:Uint32Array.from(mapped(o));
+            if(!same)indices.sort();
+            ordered.push({indices,weight:o.weight,base:o.base,stood:true,key:same?o.key:undefined,loose:!!o.loose});gb.push(OB[4*g],OB[4*g+1],OB[4*g+2],OB[4*g+3]);
+          }else{
+            const list=mapped(o);if(!list.length)continue;
+            const indices=Uint32Array.from(list).sort();let weight=0;for(const i of indices)weight+=ringWords(shapes[i])/2;
+            ordered.push({indices,weight,base:o.base,stood:true,key:undefined,loose:true});gb.push(OB[4*g],OB[4*g+1],OB[4*g+2],OB[4*g+3]);changed.push(g);
+          }
+        }else{
+          const list=[...mine];let loose=false;const b=[Infinity,Infinity,-Infinity,-Infinity];
+          for(const g of groups){const o=old.groups[g];for(const t of mapped(o))list.push(t);loose||=!!o.loose||!!lost[g];b[0]=Math.min(b[0],OB[4*g]);b[1]=Math.min(b[1],OB[4*g+1]);b[2]=Math.max(b[2],OB[4*g+2]);b[3]=Math.max(b[3],OB[4*g+3]);changed.push(g);}
+          for(const j of mine){b[0]=Math.min(b[0],boxes[4*j]);b[1]=Math.min(b[1],boxes[4*j+1]);b[2]=Math.max(b[2],boxes[4*j+2]);b[3]=Math.max(b[3],boxes[4*j+3]);}
+          if(!list.length)continue;
+          const indices=Uint32Array.from(list).sort();let weight=0;for(const i of indices)weight+=ringWords(shapes[i])/2;
+          ordered.push({indices,weight,base:null,stood:false,key:undefined,loose});gb.push(b[0],b[1],b[2],b[3]);
+        }
+      }
+      for(let g=0;g<ordered.length;g++){const o=ordered[g];n+=o.weight;for(let k=0;k<o.indices.length;k++)groupOf[o.indices[k]]=g;}
+      if(ordered.length<2)return null;
+      // Exterior windings: cast for a new group, and for one whose first vertex a shape that went or
+      // came may wind around (the winding of the others is constant over a group, so one point serves).
+      let cast=null;
+      const exterior=(number,x,y)=>{
+        if(!cast){
+          let left=Infinity,right=-Infinity;
+          for(let j=0;j<N;j++){if(boxes[4*j]<left)left=boxes[4*j];if(boxes[4*j+2]>right)right=boxes[4*j+2];}
+          cast=columnBins(boxes,N,left,right-left+1);
+        }
+        return exteriorAt(shapes,boxes,cast.bins[cast.col(x)],x,y,i=>groupOf[i]===number,new Int32Array(K));
+      };
+      for(let g=0;g<ordered.length;g++){
+        const group=ordered[g],first=shapes[group.indices[0]].ring,x=first[0],y=first[1];
+        let read=!group.stood;
+        for(let q=0;!read&&q<moved.length;q+=4)read=moved[q]<=x&&moved[q+2]>=x&&moved[q+1]<=y&&moved[q+3]>=y;
+        if(read){group.base=exterior(g,x,y);group.key=undefined;}
+      }
+      let apartKeys=[];
+      for(const g of changed){const k=old.groups[g].key;if(k===undefined){apartKeys=null;break;}apartKeys.push(k);}
+      const state=planOf(task,digests,boxes,ordered,groupOf,Int32Array.from(gb));
+      return {n,boxes,ordered:ordered.slice().sort((p,q)=>q.weight-p.weight),state,apart:apartKeys,loose:true};
     }
     // A content cache's groups for this task: from the plan it kept, else joined afresh. The new plan
     // goes to cache.next.
@@ -1165,8 +1285,9 @@ globalThis.WafflePolygonPour=(()=>{
         if(cache.stats)cache.stats.planFollowed=(cache.stats.planFollowed||0)+1;
       }else digests=shapeDigests(task.shapes);
       let g=null;
-      if(old){try{g=planAgain(task,old,digests,changed);}catch{g=null;}}
+      if(old){try{g=planAgain(task,old,digests,changed,cache.witness!==false);}catch{g=null;}}
       if(cache.stats)cache.stats[g?"planKept":"planJoined"]=(cache.stats[g?"planKept":"planJoined"]||0)+1;
+      if(g?.loose&&cache.stats)cache.stats.planLoose=(cache.stats.planLoose||0)+1;
       if(!g){
         const steps=partitionGroups(task,true);let r=steps.next();while(!r.done)r=steps.next();
         g=r.value;if(!g)return null;
