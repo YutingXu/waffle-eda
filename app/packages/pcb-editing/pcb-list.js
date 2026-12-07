@@ -104,7 +104,7 @@ globalThis.WafflePCBList = (() => {
 
   function rows(doc, defs, {kinds = null, ids = null, conn = null} = {}) {
     const want = ids ? new Set(ids) : null, ks = kinds ? new Set(kinds) : null, out = [];
-    const needConn = doc?.kind === "schematic" && !conn && doc.items.some(i => i.kind === "wire");
+    const needConn = doc?.kind === "schematic" && !conn && (!ks || ks.has("wire")) && doc.items.some(i => i.kind === "wire");
     const c = needConn ? (() => { try { return A().connectivity(doc, defs || new Map()); } catch { return null; } })() : conn;
     const ctx = {defs, conn: c};
     for (const i of doc.items) {
@@ -204,14 +204,22 @@ globalThis.WafflePCBList = (() => {
             i[field] = num; globalThis.WaffleSchObjects?.reflow?.(i);
             wires?.apply(); wires?.finish();
             moved = wires ? [i, ...wires.affected] : [i];
+          } else if (i.kind === "harnessconnector" && globalThis.WaffleSchHarness?.connectorWires) {
+            const H = WaffleSchHarness, wires = H.connectorWires(doc, defs, i);
+            i[field] = num; H.reflow?.(i);
+            wires?.apply(); wires?.finish();
+            moved = wires ? [i, ...wires.affected] : [i];
           } else i[field] = num;
           break;
         case "lineWidth": i.width = num; break;
         case "schSize": i.size = num; break;
-        case "mirrored":
-          moved = A().transformPart(doc, i, def, {mirror: boolVal}, undefined, {defs});
+        case "mirrored": {
+          moved = A().transformPart(doc, i, def, {mirror: boolVal}, undefined, {defs, avoidPinShorts: true});
           if (!i.mirror) delete i.mirror;
+          const ws = moved.filter(o => o.kind === "wire");
+          if (ws.length && globalThis.WaffleWireEdit?.autoJunctions) moved = [...moved, ...WaffleWireEdit.autoJunctions(doc, ws)];
           break;
+        }
         case "componentKind":
           if (raw === "standard") delete i.componentKind; else i.componentKind = raw;
           break;
@@ -282,39 +290,72 @@ globalThis.WafflePCBList = (() => {
 
   // ------------------------------------------------------------------ UI
   let host = null, panel = null, ui = null, list = [], picked = new Set(), activeR = 0, activeC = 1, editor = null, timer = 0;
+  let rawCache = null, activeCols = [];
+  const naturalCompare = new Intl.Collator("en", {numeric: true}).compare;
   const state = {scope:"selection", kind:"", query:"", sortKey:"", sortDir:1};
   const rowKey = r => (r.docId ? r.docId + ":" : "") + r.id;
+  const fieldsForCache = new Map();
+  const FIELDS_FOR = k => {
+    let hit = fieldsForCache.get(k);
+    if (hit) return hit;
+    const dummy = {kind:k, points:k === "track" || k === "wire" || k === "bus" || k === "graphic" || k === "polygon" ? [[0, 0], [1, 0]] : null, x:0, y:0, w:1, h:1, diameter:1, drill:0, size:1, width:1, angle:0, ref:"", text:"", value:"", number:"", net:"", layer:"Top", io:"unspecified", style:"gnd"};
+    const dummyDoc = {kind:"schematic", name:""};
+    hit = FIELDS.filter(f => {
+      if (f.key === "kind" || f.key === "sheet" || f.edit?.includes(k)) return true;
+      const v = f.read(dummy, dummyDoc);
+      return v != null && v !== "";
+    }).map(f => f.key);
+    fieldsForCache.set(k, hit);
+    return hit;
+  };
   const columns = (kind = state.kind) => {
     const dk = host?.doc?.()?.kind || "pcb", isSch = dk === "schematic";
+    const allowed = kind ? new Set(FIELDS_FOR(kind)) : null;
     return FIELDS.filter(f => {
       if (f.pcb && isSch) return false;
       if (f.sch && !isSch) return false;
       if (f.key === "sheet" && state.scope !== "all-sheets") return false;
-      return !kind || f.key === "kind" || f.key === "sheet" || FIELDS_FOR(kind).includes(f.key);
+      return !allowed || f.key === "kind" || f.key === "sheet" || allowed.has(f.key);
     });
   };
   const listTitle = () => host?.doc?.().kind === "schematic" ? "SCH List" : "PCB List";
-  const FIELDS_FOR = k => FIELDS.filter(f => f.key === "kind" || f.key === "sheet" || f.read({kind:k, points:k === "track" || k === "wire" || k === "bus" || k === "graphic" || k === "polygon" ? [[0, 0], [1, 0]] : null, x:0, y:0, w:1, h:1, diameter:1, drill:0, size:1, width:1, angle:0, ref:"", text:"", value:"", number:"", net:"", layer:"Top", io:"unspecified", style:"gnd"}, {kind:"schematic", name:""}) != null && f.read({kind:k, points:k === "track" || k === "wire" || k === "bus" || k === "graphic" || k === "polygon" ? [[0, 0], [1, 0]] : null, x:0, y:0, w:1, h:1, diameter:1, drill:0, size:1, width:1, angle:0, ref:"", text:"", value:"", number:"", net:"", layer:"Top", io:"unspecified", style:"gnd"}, {kind:"schematic", name:""}) !== "" || f.edit?.includes(k)).map(f => f.key);
+  function clearData() {
+    list = [];
+    picked.clear();
+    rawCache = null;
+  }
   function compute() {
     const d = host.doc();
-    if (d.kind !== "pcb" && d.kind !== "schematic") {list = []; return;}
-    if (d.kind === "schematic" && state.scope === "all-sheets" && host.project?.()) {
-      list = projectRows(host.project(), host.defs(), {kinds:state.kind ? [state.kind] : null});
+    if (d.kind !== "pcb" && d.kind !== "schematic") {list = []; rawCache = null; return;}
+    const proj = host.project?.() || null;
+    const rev = typeof host.revision === "function" ? host.revision() : null;
+    const sel = state.scope === "selection" ? host.selection() : null;
+    const selSig = sel ? [...sel].join(",") : "";
+    let base;
+    if (rawCache && rev != null && rawCache.project === proj && rawCache.doc === d && rawCache.rev === rev &&
+        rawCache.scope === state.scope && rawCache.kind === state.kind && rawCache.selSig === selSig) {
+      base = rawCache.rows;
     } else {
-      const ids = state.scope === "selection" ? host.selection() : null;
-      list = rows(d, host.defs(), {kinds:state.kind ? [state.kind] : null, ids});
+      if (d.kind === "schematic" && state.scope === "all-sheets" && proj) {
+        base = projectRows(proj, host.defs(), {kinds:state.kind ? [state.kind] : null});
+      } else {
+        base = rows(d, host.defs(), {kinds:state.kind ? [state.kind] : null, ids:sel});
+      }
+      rawCache = rev != null ? {project:proj, doc:d, rev, scope:state.scope, kind:state.kind, selSig, rows:base} : null;
     }
+    activeCols = columns();
     const q = state.query.trim().toLowerCase();
     if (q) {
-      const cols = columns();
-      list = list.filter(r => cols.some(f => String(r.cells[f.key] ?? "").toLowerCase().includes(q)));
+      list = base.filter(r => activeCols.some(f => String(r.cells[f.key] ?? "").toLowerCase().includes(q)));
+    } else {
+      list = base.slice();
     }
     if (state.sortKey && FIELD[state.sortKey]) {
       const key = state.sortKey, dir = state.sortDir;
       list.sort((a, b) => {
         const va = a.cells[key], vb = b.cells[key];
         if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
-        return String(va ?? "").localeCompare(String(vb ?? ""), undefined, {numeric:true}) * dir;
+        return naturalCompare(String(va ?? ""), String(vb ?? "")) * dir;
       });
     }
     const live = new Set(list.map(rowKey));
@@ -370,7 +411,7 @@ globalThis.WafflePCBList = (() => {
     };
   }
   function header() {
-    const tr = C.el("tr"), cols = columns();
+    const tr = C.el("tr"), cols = activeCols.length ? activeCols : columns();
     cols.forEach(f => {
       const th = C.el("th"), sort = C.el("button", f.label + (f.length ? " (" + host.units() + ")" : ""), "ui-sheet-sort");
       sort.type = "button";
@@ -389,11 +430,12 @@ globalThis.WafflePCBList = (() => {
     const chosen = picked.has(rowKey(r));
     tr.setAttribute("aria-selected", String(chosen));
     if (chosen) tr.classList.add("is-picked"); else tr.classList.remove("is-picked");
-    columns().forEach((f, c) => {
+    const cols = activeCols.length ? activeCols : columns(), curDoc = host?.doc?.();
+    cols.forEach((f, c) => {
       const td = C.el("td", fmt(f, r.cells[f.key]));
       td.dataset.c = String(c);
       if (f.length || f.key === "rotation") td.className = "num";
-      if (f.edit && editable(f.key, r.item, host?.doc?.())) td.classList.add("pl-can-edit");
+      if (f.edit && editable(f.key, r.item, curDoc)) td.classList.add("pl-can-edit");
       if (i === activeR && c === activeC) {td.classList.add("active"); td.id = "pl-active-cell";}
       tr.append(td);
     });
@@ -546,7 +588,8 @@ globalThis.WafflePCBList = (() => {
     const on = show ?? panel.hidden;
     panel.hidden = !on;
     C.setChecked("pcb-list", on);
-    if (on) {refresh(); ui.scroller.focus({preventScroll:true});} else host.canvas()?.focus();
+    if (on) {refresh(); ui.scroller.focus({preventScroll:true});}
+    else {clearData(); ui.grid.refresh([]); host.canvas()?.focus();}
   }
   function open({scope = null, kind = null} = {}) {
     if (!panel) build();
@@ -554,14 +597,15 @@ globalThis.WafflePCBList = (() => {
     if (kind != null) {state.kind = kind; ui.kind.value = kind;}
     toggle(true);
   }
-  function schedule() {if (!panel || panel.hidden) return; clearTimeout(timer); timer = setTimeout(refresh, 60);}
+  function schedule() {rawCache = null; if (!panel || panel.hidden) return; clearTimeout(timer); timer = setTimeout(refresh, 60);}
 
   function attach(h) {
     host = h;
     host.registerAction("pcb-list", () => toggle());
     host.on("change", schedule);
     host.on("document", schedule);
-    host.on("replace", schedule);
+    host.on("replace", () => {clearData(); schedule();});
+    host.onProjectScope?.(s => s.add(clearData));
     host.on("selection", () => {if (state.scope === "selection") schedule();});
     if (typeof document === "undefined") return;
     C.menuItem("panels", "pcb-list", "List", {after:"nets-panel", checkable:true});

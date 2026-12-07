@@ -1,6 +1,16 @@
 "use strict";
 
 globalThis.WaffleSchObjectInspector = (() => {
+  const blanketConnCache = new WeakMap();
+  const POLARITY_OPTS = [["", "Auto"], ["1", "+ (positive)"], ["-1", "− (negative)"]];
+  const DIRECTIVE_RULE_SPECS = {
+    width: {title:"Width", def:() => ({type:"width", min:0.25, preferred:0.5, max:1}), fields:[["min","Min width"],["preferred","Preferred"],["max","Max width"]]},
+    clearance: {title:"Clearance", def:() => ({type:"clearance", gap:0.25}), fields:[["gap","Min clearance"]]},
+    diffPairsRouting: {title:"Diff pair routing", def:() => ({type:"diffPairsRouting", widthMin:0.12, widthPreferred:0.15, widthMax:0.25, gapMin:0.12, gapPreferred:0.15, gapMax:0.25}), fields:[["widthMin","Min width"],["widthPreferred","Pref width"],["gapMin","Min gap"],["gapPreferred","Pref gap"],["maxUncoupled","Max uncoupled"]]},
+    viaStyle: {title:"Via style", def:() => ({type:"viaStyle", diameterMin:0.5, diameterPreferred:0.6, holeMin:0.25, holePreferred:0.3}), fields:[["diameterMin","Min dia"],["diameterPreferred","Pref dia"],["holeMin","Min hole"],["holePreferred","Pref hole"]]},
+    length: {title:"Length", def:() => ({type:"length", min:0, max:50}), fields:[["min","Min length"],["max","Max length"]]},
+    matchedLengths: {title:"Matched lengths", def:() => ({type:"matchedLengths", tolerance:0.254}), fields:[["tolerance","Tolerance"],["pairTolerance","Intra-pair"]]}
+  };
   // Net name fields complete as they are typed, in the project's style (naming.js; Tab takes the suggestion).
   const complete = (input, kind, c) => { if (input) globalThis.WaffleLazy?.need?.("WaffleNaming").then(N => N.attach(input, {kind, project: () => c.project()}), () => {}); };
   function ioField(s, item, c, field) {
@@ -125,7 +135,12 @@ globalThis.WaffleSchObjectInspector = (() => {
     const len = (label, key, obj = item, min = 0) => {const input=field(s, uLabel(label), A.units.value(obj[key], c.unit()), v => {
       const n = A.units.parse(v, c.unit()); if (!(n > min)) {c.info("Enter a length such as 0.25mm or 10mil."); return;}
       let touched;
-      edit(() => {if (obj.widget && globalThis.WaffleSheetWidgets) {const [w,h]=WaffleSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;} else if (obj.kind === "sheetsymbol") {const wires = entryWires(c.doc(), c.defs?.(), obj); obj[key]=n; reflow(obj); wires.apply(); wires.finish(); touched = [obj, ...wires.affected];} else obj[key]=n;}, () => touched || [obj]);
+      edit(() => {
+        if (obj.widget && globalThis.WaffleSheetWidgets) {const [w,h]=WaffleSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;}
+        else if (obj.kind === "sheetsymbol") {const wires = entryWires(c.doc(), c.defs?.(), obj); obj[key]=n; reflow(obj); wires.apply(); wires.finish(); touched = [obj, ...wires.affected];}
+        else if (obj.kind === "harnessconnector" && globalThis.WaffleSchHarness?.connectorWires) {const H = WaffleSchHarness, wires = H.connectorWires(c.doc(), c.defs?.(), obj); obj[key]=n; H.reflow?.(obj); wires.apply(); wires.finish(); touched = [obj, ...wires.affected];}
+        else obj[key]=n;
+      }, () => touched || [obj]);
     });
       globalThis.WaffleLazy?.numericField?.(input,{unit:c.unit(),storageUnit:"mm",nanometres:true,min:min+1e-6,
         locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,c.doc().id),
@@ -177,7 +192,9 @@ globalThis.WaffleSchObjectInspector = (() => {
           const name = el("input"); name.value = e.name; name.setAttribute("aria-label", "Entry name"); name.onchange = () => name.value.trim() && edit(() => {e.name = name.value.trim();});
           const io = el("select"); for (const v of IO) io.add(new Option(v, v)); io.value = e.io; io.setAttribute("aria-label", "Entry I/O type"); io.onchange = () => edit(() => {e.io = io.value;});
           const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", "Entry side"); side.onchange = () => { let touched; edit(() => {const wires = entryWires(c.doc(), c.defs?.(), item); e.side = side.value; reflow(item); wires.apply(); wires.finish(); touched = [item, ...wires.affected];}, () => touched); };
-          r.append(name, io, side, button("×", () => edit(() => {item.entries = item.entries.filter(x => x !== e);}), "sch-entry-remove"));
+          const rmEntry = button("×", () => edit(() => {item.entries = item.entries.filter(x => x !== e);}), "sch-entry-remove");
+          rmEntry.setAttribute("aria-label", "Remove entry " + (e.name || "")); rmEntry.title = "Remove entry";
+          r.append(name, io, side, rmEntry);
           list.append(r);
         }
         if (item.entries.length) {s.append(el("h4", "Sheet entries", "sch-subhead")); s.append(list);}
@@ -231,7 +248,9 @@ globalThis.WaffleSchObjectInspector = (() => {
               touched = [item, ...(w?.affected || [])];
             }, () => touched);
           };
-          r.append(name, side, button("×", () => edit(() => { item.entries = item.entries.filter(x => x !== e); }), "sch-entry-remove"));
+          const rmH = button("×", () => edit(() => { item.entries = item.entries.filter(x => x !== e); }), "sch-entry-remove");
+          rmH.setAttribute("aria-label", "Remove harness entry " + (e.name || "")); rmH.title = "Remove harness entry";
+          r.append(name, side, rmH);
           list.append(r);
         }
         if (item.entries?.length) { s.append(el("h4", "Harness entries", "sch-subhead")); s.append(list); }
@@ -285,27 +304,22 @@ globalThis.WaffleSchObjectInspector = (() => {
         field(s, "Net class", item.netClass || "", v => set("netClass", v.trim()));
         field(s, "Differential pair", item.diffPair || "", v => set("diffPair", v.trim()));
         field(s, "Signal", item.signal || "", v => set("signal", v.trim()));
-        field(s, "Polarity", item.polarity === 1 ? "1" : item.polarity === -1 ? "-1" : "", v => set("polarity", v ? +v : null), {options:[["","Auto"],["1","+ (positive)"],["-1","− (negative)"]]});
+        field(s, "Polarity", item.polarity === 1 ? "1" : item.polarity === -1 ? "-1" : "", v => set("polarity", v ? +v : null), {options:POLARITY_OPTS});
         field(s, "Tags", (item.tags || []).join(", "), v => {const t = [...new Set(String(v).split(",").map(x => x.trim()).filter(Boolean))]; set("tags", t.length ? t : null);});
         field(s, "Target net", item.net || "", v => set("net", v.trim()));
         // Structured PCB rules on this directive (flow to PCB via Update PCB / ECO).
-        const RULE_SPECS = {
-          width: {title:"Width", def:() => ({type:"width", min:0.25, preferred:0.5, max:1}), fields:[["min","Min width"],["preferred","Preferred"],["max","Max width"]]},
-          clearance: {title:"Clearance", def:() => ({type:"clearance", gap:0.25}), fields:[["gap","Min clearance"]]},
-          diffPairsRouting: {title:"Diff pair routing", def:() => ({type:"diffPairsRouting", widthMin:0.12, widthPreferred:0.15, widthMax:0.25, gapMin:0.12, gapPreferred:0.15, gapMax:0.25}), fields:[["widthMin","Min width"],["widthPreferred","Pref width"],["gapMin","Min gap"],["gapPreferred","Pref gap"],["maxUncoupled","Max uncoupled"]]},
-          viaStyle: {title:"Via style", def:() => ({type:"viaStyle", diameterMin:0.5, diameterPreferred:0.6, holeMin:0.25, holePreferred:0.3}), fields:[["diameterMin","Min dia"],["diameterPreferred","Pref dia"],["holeMin","Min hole"],["holePreferred","Pref hole"]]},
-          length: {title:"Length", def:() => ({type:"length", min:0, max:50}), fields:[["min","Min length"],["max","Max length"]]},
-          matchedLengths: {title:"Matched lengths", def:() => ({type:"matchedLengths", tolerance:0.254}), fields:[["tolerance","Tolerance"],["pairTolerance","Intra-pair"]]}
-        };
+        const RULE_SPECS = DIRECTIVE_RULE_SPECS;
         s.append(el("h4", "PCB rules (via ECO)", "sch-subhead"));
         const rules = Array.isArray(item.rules) ? item.rules : [];
         rules.forEach((rule, idx) => {
           const spec = RULE_SPECS[rule.type] || {title:rule.type, fields:[]};
           const head = el("div", null, "ui-row");
-          head.append(el("span", (rule.name || spec.title), "ui-row-title"), button("×", () => edit(() => {
+          const rmRule = button("×", () => edit(() => {
             item.rules = item.rules.filter((_, k) => k !== idx);
             if (!item.rules.length) delete item.rules;
-          }, [item]), "sch-entry-remove"));
+          }, [item]), "sch-entry-remove");
+          rmRule.setAttribute("aria-label", "Remove rule " + (rule.name || spec.title)); rmRule.title = "Remove rule";
+          head.append(el("span", (rule.name || spec.title), "ui-row-title"), rmRule);
           s.append(head);
           field(s, "Rule name", rule.name || "", v => edit(() => {if (v.trim()) rule.name = v.trim(); else delete rule.name;}, [item]));
           for (const [key, label] of spec.fields) {
@@ -381,11 +395,21 @@ globalThis.WaffleSchObjectInspector = (() => {
           for (const ch of allChecks) {
             const lbl = el("label", null, "ui-checkbox-row"), box = el("input", null, "ui-checkbox");
             box.type = "checkbox"; box.checked = item.checks.includes(ch.id);
-            box.onchange = () => edit(() => {
+            const isLastChecked = box.checked && item.checks.length === 1;
+            if (isLastChecked) {
+              box.disabled = true;
+              lbl.title = "Switch Mode to Generic (suppress all) to remove the last check.";
+            }
+            box.onchange = () => {
               const set = new Set(item.checks || []);
               if (box.checked) set.add(ch.id); else set.delete(ch.id);
-              if (set.size) item.checks = [...set]; else delete item.checks;
-            });
+              if (!set.size) {
+                box.checked = true;
+                c.info?.("Keep at least one check, or switch Mode to Generic (suppress all).");
+                return;
+              }
+              edit(() => { item.checks = [...set]; });
+            };
             lbl.append(box, el("span", ch.name)); list.append(lbl);
           }
         }
@@ -399,7 +423,19 @@ globalThis.WaffleSchObjectInspector = (() => {
       case "blanket": {
         field(s, "Name", item.text || "", v => edit(() => {if (v.trim()) item.text = v.trim(); else delete item.text;}));
         if (!Array.isArray(item.points)) {len("Width", "w"); len("Height", "h");}
-        const covered = globalThis.WaffleSchObjects?.blanketNets?.(c.doc(), c.defs?.(), item);
+        const doc = c.doc(), defs = c.defs?.();
+        const rev = globalThis.WaffleNavHost?.doc?.() === doc ? globalThis.WaffleNavHost.revision?.() : null;
+        const cached = rev != null && doc ? blanketConnCache.get(doc) : null;
+        let conn = null;
+        if (cached && cached.rev === rev && cached.defs === defs) {
+          conn = cached.conn;
+        } else if (A.connectivity) {
+          try {
+            conn = A.connectivity(doc, defs || new Map());
+            if (rev != null && doc) blanketConnCache.set(doc, {rev, defs, conn});
+          } catch {}
+        }
+        const covered = globalThis.WaffleSchObjects?.blanketNets?.(doc, defs, item, conn);
         if (covered) s.append(el("p", "Covers " + covered.nets.size + " net" + (covered.nets.size === 1 ? "" : "s") + " (" + covered.wireIds.size + " wire" + (covered.wireIds.size === 1 ? "" : "s") + ").", "side-note"));
         break;
       }
@@ -506,11 +542,11 @@ globalThis.WaffleSchObjectInspector = (() => {
     s.append(el("h4", "Signal", "sch-subhead"));
     const edit = fn => c.edit(fn), set = (k, v) => edit(() => {if (v == null || v === "") delete item[k]; else item[k] = v;});
     field(s, "Signal", item.signal || "", v => set("signal", v.trim()));
-    field(s, "Polarity", item.polarity === 1 ? "1" : item.polarity === -1 ? "-1" : "", v => set("polarity", v ? +v : null), {options: [["", "Auto"], ["1", "+ (positive)"], ["-1", "− (negative)"]]});
+    field(s, "Polarity", item.polarity === 1 ? "1" : item.polarity === -1 ? "-1" : "", v => set("polarity", v ? +v : null), {options: POLARITY_OPTS});
     field(s, "Tags", (item.tags || []).join(", "), v => {const t = [...new Set(String(v).split(",").map(x => x.trim()).filter(Boolean))]; set("tags", t.length ? t : null);});
     if (item.netClass || item.kind === "blanket") field(s, "Net class", item.netClass || "", v => set("netClass", v.trim()));
     if (item.diffPair || item.kind === "blanket") field(s, "Differential pair", item.diffPair || "", v => set("diffPair", v.trim()));
   }
 
-  return {inspector, partParameters, directives, linksOf, webURL};
+  return {inspector, partParameters, directives, linksOf, webURL, POLARITY_OPTS, DIRECTIVE_RULE_SPECS};
 })();

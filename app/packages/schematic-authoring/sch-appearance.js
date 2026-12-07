@@ -183,6 +183,17 @@ globalThis.WaffleSchAppearance = (() => {
   }
   // Altium's visible grid is a field of thin, light grey lines (or dots) on the sheet. Zoomed
   // out, the pitch doubles so the lines never crowd closer than about 8 pixels.
+  let dotTileCache=null;
+  function dotGridTile(tilePx,dotPx,color){
+    if(dotTileCache&&dotTileCache.tilePx===tilePx&&dotTileCache.dotPx===dotPx&&dotTileCache.color===color)return dotTileCache.canvas;
+    const c=typeof OffscreenCanvas==="function"?new OffscreenCanvas(tilePx,tilePx):globalThis.document?.createElement?.("canvas");
+    if(!c)return null;
+    c.width=tilePx;c.height=tilePx;
+    const g=c.getContext?.("2d");if(!g)return null;
+    g.fillStyle=color;g.fillRect(0,0,dotPx,dotPx);
+    dotTileCache={tilePx,dotPx,color,canvas:c};
+    return c;
+  }
   function sheetGrid(ctx,rect,step,scale,viewport,style="lines"){
     if(!(step>0 && scale>0))return;
     let spacing=step;
@@ -190,12 +201,35 @@ globalThis.WaffleSchAppearance = (() => {
     const [x0,y0,x1,y1]=viewport?[Math.max(rect[0],viewport[0]),Math.max(rect[1],viewport[1]),Math.min(rect[2],viewport[2]),Math.min(rect[3],viewport[3])]:rect;
     if(!(x1>x0 && y1>y0) || (x1-x0)/spacing+(y1-y0)/spacing>4000)return;
     if(style==="dots"){
-      const cols=Math.floor((x1-x0)/spacing)+1,rows=Math.floor((y1-y0)/spacing)+1;
-      if(cols*rows>40000)return;
       const r=Math.max(1/scale,.12);
       ctx.fillStyle=palette.grid;
-      for(let ix=Math.ceil(x0/spacing),vx;(vx=ix*spacing)<=x1;ix++)
-        for(let iy=Math.ceil(y0/spacing),vy;(vy=iy*spacing)<=y1;iy++)ctx.fillRect(vx-r/2,vy-r/2,r,r);
+      const t=ctx.getTransform?.();
+      if(t?.a>0 && t.d>0 && t.b===0 && t.c===0 && typeof ctx.createPattern==="function" && typeof DOMMatrix==="function"){
+        const tilePx=Math.max(8,Math.min(256,Math.ceil(spacing*Math.max(t.a,t.d))));
+        const dotPx=Math.max(1,Math.round(r*tilePx/spacing));
+        const tile=dotGridTile(tilePx,dotPx,palette.grid);
+        const pat=tile?ctx.createPattern(tile,"repeat"):null;
+        if(pat&&typeof pat.setTransform==="function"){
+          const sx=spacing/tilePx;
+          pat.setTransform(new DOMMatrix().translate(-r/2,-r/2).scale(sx,sx));
+          ctx.fillStyle=pat;
+          const gx0=Math.ceil(x0/spacing)*spacing,gy0=Math.ceil(y0/spacing)*spacing;
+          const gx1=Math.floor(x1/spacing)*spacing,gy1=Math.floor(y1/spacing)*spacing;
+          if(gx1>=gx0&&gy1>=gy0)ctx.fillRect(gx0-r/2,gy0-r/2,gx1-gx0+r,gy1-gy0+r);
+          return;
+        }
+      }
+      const cols=Math.floor((x1-x0)/spacing)+1,rows=Math.floor((y1-y0)/spacing)+1;
+      if(cols*rows>12000)return;
+      if(typeof ctx.rect==="function"&&typeof ctx.fill==="function"){
+        ctx.beginPath();
+        for(let ix=Math.ceil(x0/spacing),vx;(vx=ix*spacing)<=x1;ix++)
+          for(let iy=Math.ceil(y0/spacing),vy;(vy=iy*spacing)<=y1;iy++)ctx.rect(vx-r/2,vy-r/2,r,r);
+        ctx.fill();
+      }else{
+        for(let ix=Math.ceil(x0/spacing),vx;(vx=ix*spacing)<=x1;ix++)
+          for(let iy=Math.ceil(y0/spacing),vy;(vy=iy*spacing)<=y1;iy++)ctx.fillRect(vx-r/2,vy-r/2,r,r);
+      }
       return;
     }
     // Snap a hairline to backing-pixel centres on screen, including Retina canvases.
@@ -284,28 +318,64 @@ globalThis.WaffleSchAppearance = (() => {
     else if(plain(source))for(const [k,v] of Object.entries(source))if(v!=null)table.set(k.toLowerCase(),String(v));
     return table;
   }
-  function resolveSpecialStrings(text,project,doc,{missing="*",now=new Date(),sheetParams=true,projectParameters=undefined}={}){
-    if(typeof text!=="string" || !text.includes("="))return text;
-    project=project||context;
+  const SPECIAL_QUICK=/(?:^|[\s([{,;:/])=(?:"[^"]+"|'[^']+'|[A-Za-z_])/;
+  const SPECIAL_TOKEN=/(^|[\s([{,;:/])=(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))/g;
+  const specialEnvCache=new WeakMap();
+  let lastClockSec=-1,lastDateStr="",lastTimeStr="";
+  function clockStrings(now){
+    if(now)return {date:now.toLocaleDateString(),time:now.toLocaleTimeString(),sec:-1};
+    const ms=Date.now(),sec=Math.floor(ms/1000);
+    if(sec!==lastClockSec){
+      const d=new Date(ms);
+      lastDateStr=d.toLocaleDateString();
+      lastTimeStr=d.toLocaleTimeString();
+      lastClockSec=sec;
+    }
+    return {date:lastDateStr,time:lastTimeStr,sec};
+  }
+  function specialEnv(project,doc,now,sheetParams,projectParameters){
+    const clock=clockStrings(now);
+    const host=G.WaffleNavHost;
+    const rev=project&&!now&&projectParameters===undefined&&host?.project?.()===project&&typeof host.revision==="function"?host.revision():null;
+    const cacheKey=rev!=null&&doc?doc:null;
+    if(cacheKey){
+      const hit=specialEnvCache.get(cacheKey);
+      if(hit&&hit.project===project&&hit.rev===rev&&hit.sec===clock.sec&&hit.sheetParams===sheetParams)return hit;
+    }
     const sheets=project?.documents?.filter(d=>d.kind==="schematic")||[],at=doc?sheets.indexOf(doc):-1;
     const sheet=doc?.kind==="schematic"&&(isInfinite(doc)||!doc.schDrawing&&!doc.schRestored)?sheetOf(doc):null;
     const file=doc?(doc.sourceName||doc.name+".SchDoc"):"";
     const variant=project?.variants?.find?.(v=>v.id===project.activeVariant)?.name || "";
+    const total=sheets.length&&at>=0?String(sheets.length):undefined;
+    const vName=variant||"Base";
     const builtin={title:doc?.name,sheetname:doc?.name,documentname:file,documentfullpathandname:file,projectname:project?.name,
       projectfilename:project?.name?project.name+".PrjPcb":undefined,
-      sheetnumber:at>=0?String(at+1):undefined,sheettotal:sheets.length&&at>=0?String(sheets.length):undefined,
-      currentdate:now.toLocaleDateString(),currenttime:now.toLocaleTimeString(),date:now.toLocaleDateString(),
-      time:now.toLocaleTimeString(),sheetsize:sheet?.label,scale:sheet?"NONE":undefined,
-      variantname:variant||"Base",activevariant:variant||"Base"};
+      company:project?.company,companyname:project?.company,
+      sheetnumber:at>=0?String(at+1):undefined,sheettotal:total,sheetcount:total,
+      currentdate:clock.date,currenttime:clock.time,date:clock.date,
+      time:clock.time,sheetsize:sheet?.label,scale:sheet?"NONE":undefined,
+      variantname:vName,activevariant:vName,variant:vName};
     // Board revisions (revisions.js): =Revision, =RevisionStatus, =RevisionDate, =RevisionNotes from project.revision win over project parameters.
     const rv=plain(project?.revision)&&typeof project.revision.letter==="string"?project.revision:null;
     const revTable=paramTable(rv?{Revision:rv.letter,RevisionStatus:{draft:"Draft",released:"Released",obsolete:"Obsolete"}[rv.status]||"Draft",RevisionDate:rv.date||"",RevisionNotes:rv.notes||""}:null);
     const tables=[paramTable(sheetParams&&plain(doc?.sheet)?doc.sheet.params:null),paramTable(doc?.parameters),revTable,paramTable(projectParameters ?? project?.parameters)];
+    const env={project,rev,sec:clock.sec,sheetParams,builtin,tables};
+    if(cacheKey)specialEnvCache.set(cacheKey,env);
+    return env;
+  }
+  function resolveSpecialStrings(text,project,doc,{missing="*",now=null,sheetParams=true,projectParameters=undefined}={}){
+    if(typeof text!=="string" || !SPECIAL_QUICK.test(text))return text;
+    project=project||context;
+    const {builtin,tables}=specialEnv(project,doc,now,sheetParams,projectParameters);
     // A name with spaces is quoted, as in part text (Waffle.partText): ="Drawn By".
-    return text.replace(/(^|[\s([{,;:/])=(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))/g,(all,lead,double,single,bare)=>{
+    return text.replace(SPECIAL_TOKEN,(all,lead,double,single,bare)=>{
       const key=(double??single??bare).trim().toLowerCase();
       let val;
       for(const t of tables)if(t.has(key)&&t.get(key)!==""){val=t.get(key);break;}
+      if(val===undefined&&(key==="company"||key==="companyname")){
+        const alt=key==="company"?"companyname":"company";
+        for(const t of tables)if(t.has(alt)&&t.get(alt)!==""){val=t.get(alt);break;}
+      }
       if(val===undefined)val=builtin[key];
       return lead+(val==null||val===""?missing:val);
     });
@@ -315,7 +385,7 @@ globalThis.WaffleSchAppearance = (() => {
     let s=String(text??"");
     if(!s.includes("=") || !convertSpecialStrings())return s;
     if(part && A.partText)s=A.partText(s,part,def);
-    if(!s.includes("="))return s;
+    if(!SPECIAL_QUICK.test(s))return s;
     return resolveSpecialStrings(s,project||context,doc,{missing:"*"});
   }
   // Title blocks are laid out in their own millimetre frame, anchored to the drawing
@@ -633,9 +703,9 @@ globalThis.WaffleSchAppearance = (() => {
     for(const p of [[x,y],[r,y],[r,v],[x,v]]){const s=2.4/scale;ctx.fillStyle=select;ctx.fillRect(p[0]-s,p[1]-s,s*2,s*2);}
     ctx.restore();
   }
-  function labelBox(i,doc){
+  function labelBox(i,doc,shownText){
     const p=i.schPaint,fontSize=p?.size||i.size||2.032;
-    const shown=i.kind==="label"&&!p?.type?displayText(i.text,doc):i.text;
+    const shown=shownText!==undefined?shownText:(i.kind==="label"&&!p?.type?displayText(i.text,doc):i.text);
     const w=Math.max(fontSize,String(shown||"").length*fontSize*.9);
     let box,origin=[0,0],angle=0;
     if(p?.type==="port"){

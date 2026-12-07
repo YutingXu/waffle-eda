@@ -10,12 +10,14 @@ globalThis.WafflePCBAnnotate = (() => {
   const upper = s => String(s ?? "").trim().toUpperCase();
   const pending = ref => !String(ref ?? "").trim() || String(ref).includes("?");
 
-  const ORDERS = [
+  const FALLBACK_ORDERS = [
     {key: "across-down", label: "Across Then Down", help: "Rows from top to bottom; each row from left to right."},
     {key: "across-up", label: "Across Then Up", help: "Rows from bottom to top; each row from left to right."},
     {key: "down-across", label: "Down Then Across", help: "Columns from left to right; each column from top to bottom."},
     {key: "up-across", label: "Up Then Across", help: "Columns from left to right; each column from bottom to top."}
   ];
+  const ORDER_KEYS = ["across-down", "across-up", "down-across", "up-across"];
+  const ORDERS = ORDER_KEYS.map(k => (AN()?.ORDERS || FALLBACK_ORDERS).find(o => o.key === k) || FALLBACK_ORDERS.find(o => o.key === k));
   const SIDE_MODES = [
     {key: "top-then-bottom", label: "Top Then Bottom"},
     {key: "bottom-then-top", label: "Bottom Then Top"},
@@ -313,29 +315,33 @@ globalThis.WafflePCBAnnotate = (() => {
 
     const execute = (touched = null) => {
       const preRefDocs = AN()?.captureRefDocs?.(project);
-      const boardTouched = new Set(), schTouched = new Map(), mentionRenames = [];
+      const docTouched = new Map(), mentionRenames = [];
+      const mark = (doc, item) => {
+        if (!doc || !item) return;
+        let s = docTouched.get(doc);
+        if (!s) { s = new Set(); docTouched.set(doc, s); }
+        s.add(item);
+      };
       for (const c of result.changes) {
         const bp = boardParts.get(c.id);
         bp.ref = c.proposed;
-        boardTouched.add(bp);
+        mark(board, bp);
         mentionRenames.push({docId: board.id, oldRef: c.current, newRef: c.proposed});
-        if (backOn && board.sync?.base && Array.isArray(board.sync.base[bp.id])) {
-          board.sync.base[bp.id] = [c.proposed, ...board.sync.base[bp.id].slice(1)];
-        }
       }
       for (const [bp, lock] of lockChanges) {
         if (lock) bp.designatorLocked = true;
         else delete bp.designatorLocked;
-        boardTouched.add(bp);
+        mark(board, bp);
       }
       let schCount = 0, ovCount = 0;
+      const syncedBoardIds = new Set();
       for (const s of schChanges) {
         const hit = schParts.get(s.partId);
         if (!hit || hit.item.ref !== s.before) continue;
         hit.item.ref = s.after;
         schCount++;
-        if (!schTouched.has(hit.doc)) schTouched.set(hit.doc, new Set());
-        schTouched.get(hit.doc).add(hit.item);
+        if (s.boardPartId) syncedBoardIds.add(s.boardPartId);
+        mark(hit.doc, hit.item);
         mentionRenames.push({docId: hit.doc.id, oldRef: s.before, newRef: s.after});
       }
       const mc = MC();
@@ -343,11 +349,27 @@ globalThis.WafflePCBAnnotate = (() => {
         if (!mc?.setOverride) continue;
         mc.setOverride(project, o.instanceId, o.partKey, o.clearsOverride ? null : o.after);
         ovCount++;
+        if (o.boardPartId) syncedBoardIds.add(o.boardPartId);
       }
-      if (mentionRenames.length && AN()?.rewriteMentions) AN().rewriteMentions(project, mentionRenames, preRefDocs);
+      let syncTouched = false;
+      if (backOn && board.sync?.base && syncedBoardIds.size) {
+        for (const c of result.changes) {
+          if (!syncedBoardIds.has(c.id)) continue;
+          const bp = boardParts.get(c.id);
+          if (bp && Array.isArray(board.sync.base[bp.id])) {
+            board.sync.base[bp.id] = [c.proposed, ...board.sync.base[bp.id].slice(1)];
+            syncTouched = true;
+          }
+        }
+      }
+      const mentionRes = mentionRenames.length && AN()?.rewriteMentions ? AN().rewriteMentions(project, mentionRenames, preRefDocs) : null;
+      if (mentionRes?.byDoc) {
+        for (const [doc, set] of mentionRes.byDoc) for (const it of set) mark(doc, it);
+      }
       if (Array.isArray(touched)) {
-        if (boardTouched.size) touched.push({doc: board, items: [...boardTouched]});
-        for (const [doc, set] of schTouched) touched.push({doc, items: [...set]});
+        for (const [doc, set] of docTouched) if (set.size) touched.push({doc, items: [...set]});
+        if (syncTouched) touched.push({doc: board, items: [], fields: ["sync"]});
+        if (mentionRes?.review) touched.push({fields: ["review"]});
         if (ovCount) touched.push({fields: ["multichannel"]});
       }
       return {board: result.changes.length, schematic: schCount, overrides: ovCount, locks: lockChanges.length};
@@ -367,12 +389,31 @@ globalThis.WafflePCBAnnotate = (() => {
   // ------------------------------------------------------------------ dialogs
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function uiBtn(label, fn, variant = "secondary", size) {
+    if (globalThis.WaffleUIKit?.button) return WaffleUIKit.button(label, {variant, size, run: fn});
     if (globalThis.WaffleUI?.nativeButton) return WaffleUI.nativeButton(label, fn, "", "", {variant, size});
     const b = el("button", label, "ui-button");
     b.type = "button"; b.dataset.variant = variant;
     if (size) b.dataset.size = size;
     b.onclick = fn;
     return b;
+  }
+  function makeSection(heading, ...content) {
+    if (globalThis.WaffleUIKit?.section) return WaffleUIKit.section(heading, {}, ...content);
+    const s = el("section", null, "ui-section"), hd = el("div", null, "ui-section-head");
+    hd.append(el("h3", heading, "ui-section-title"));
+    s.append(hd, ...content);
+    return s;
+  }
+  function showDialog(d, {title, body, actions, initialFocus}) {
+    if (globalThis.WaffleShell?.openDialog) {
+      WaffleShell.openDialog(d, {title, body, actions, initialFocus});
+    } else {
+      d.append(title, body, actions);
+      document.body.append(d);
+      d.onclose = () => d.remove();
+      globalThis.WaffleShell?.adoptDialog?.(d, {title, body, actions});
+      d.showModal();
+    }
   }
 
   function open(ctx) {
@@ -399,13 +440,12 @@ globalThis.WafflePCBAnnotate = (() => {
 
     const d = el("dialog", null, "work-dialog ui-dialog pcb-ann-dialog");
     d.setAttribute("aria-label", "Positional re-annotate PCB");
-    const title = el("h2", "Positional Re-Annotate PCB", "ui-dialog-title");
+    const title = el("h2", "Positional re-annotate PCB", "ui-dialog-title");
     const split = el("div", null, "pcb-ann-split");
-    const config = el("section", null, "pcb-ann-config");
-    const preview = el("section", null, "pcb-ann-preview");
+    const config = el("div", null, "pcb-ann-config");
+    const preview = el("div", null, "pcb-ann-preview");
 
     // Order + diagram (reused from WaffleAnnotate)
-    config.append(el("h3", "Order of Processing"));
     const orderRow = el("div", null, "ann-order");
     const orderSel = el("select", null, "ui-field");
     orderSel.setAttribute("aria-label", "Order of processing");
@@ -416,7 +456,7 @@ globalThis.WafflePCBAnnotate = (() => {
     const orderPick = el("div", null, "ann-order-pick");
     orderPick.append(orderSel, orderHelp);
     orderRow.append(orderPick, orderPic);
-    config.append(orderRow);
+    config.append(makeSection("Order of processing", orderRow));
 
     const drawOrder = () => {
       if (AN()?.diagram) orderPic.replaceChildren(AN().diagram(state.order));
@@ -424,11 +464,11 @@ globalThis.WafflePCBAnnotate = (() => {
     };
 
     // Side, scope, band, numbering
-    config.append(el("h3", "Board Options"));
+    const optRows = [];
     const addRow = (label, ctrl) => {
       const l = el("label", null, "ui-prop-row");
       l.append(el("span", label), ctrl);
-      config.append(l);
+      optRows.push(l);
       return ctrl;
     };
     const sideSel = el("select", null, "ui-field");
@@ -476,14 +516,19 @@ globalThis.WafflePCBAnnotate = (() => {
     const backBox = el("input", null, "ui-checkbox");
     backBox.type = "checkbox"; backBox.checked = true;
     backRow.append(backBox, el("span", "Back-annotate linked schematics & channel overrides"));
-    config.append(backRow);
+    optRows.push(backRow);
+    config.append(makeSection("Board options", ...optRows));
 
     // Preview table
-    preview.append(el("h3", "Proposed Board & Back-Annotation Changes"));
     const wrap = el("div", null, "ann-table-wrap pcb-ann-list");
     const table = el("table", null, "ui-table ann-table");
     const thead = el("thead"), thr = el("tr");
-    for (const [t, cls] of [["Lock", "ann-lock"], ["Side", ""], ["Current", ""], ["", "ann-arrow"], ["Proposed", ""], ["Back-Annotation", ""]]) thr.append(el("th", t, cls));
+    for (const [t, cls, sr] of [["Lock", "ann-lock", null], ["Side", "", null], ["Current", "", null], ["", "ann-arrow", "Direction"], ["Proposed", "", null], ["Back-annotation", "", null]]) {
+      const th = el("th", sr ? null : t, cls);
+      th.scope = "col";
+      if (sr) th.append(el("span", sr, "visually-hidden"));
+      thr.append(th);
+    }
     thead.append(thr);
     const tbody = el("tbody");
     table.append(thead, tbody);
@@ -491,7 +536,7 @@ globalThis.WafflePCBAnnotate = (() => {
     const summary = el("div", null, "ann-summary");
     summary.setAttribute("role", "status");
     const issuesEl = el("details", null, "ann-issues");
-    preview.append(wrap, summary, issuesEl);
+    preview.append(makeSection("Proposed board & back-annotation changes", wrap, summary, issuesEl));
 
     split.append(config, preview);
 
@@ -499,10 +544,8 @@ globalThis.WafflePCBAnnotate = (() => {
     status.setAttribute("role", "status");
     const actions = el("div", null, "work-actions");
     const closeBtn = uiBtn("Close", () => d.close(), "secondary");
-    const acceptBtn = uiBtn("Accept Changes", applyChanges, "primary");
-    acceptBtn.classList.add("is-primary");
+    const acceptBtn = uiBtn("Accept changes", applyChanges, "primary");
     actions.append(status, closeBtn, acceptBtn);
-    d.append(title, split, actions);
 
     let result = null, job = null, known = ctx.revision?.();
     const stale = () => ctx.revision && ctx.revision() !== known;
@@ -589,11 +632,8 @@ globalThis.WafflePCBAnnotate = (() => {
     backBox.onchange = () => { state.backAnnotate = backBox.checked; refresh(); };
 
     drawOrder();
-    document.body.append(d);
-    d.onclose = () => d.remove();
-    globalThis.WaffleShell?.adoptDialog?.(d, {title, body: split, actions});
     refresh();
-    d.showModal();
+    showDialog(d, {title, body: split, actions, initialFocus: orderSel});
     return d;
   }
 
@@ -606,37 +646,78 @@ globalThis.WafflePCBAnnotate = (() => {
       ctx.info("This project has no multichannel instances. Add a Repeat(CH,1,4) sheet symbol or reuse a sheet first.");
       return null;
     }
-    const drafts = new Map(rows.map(r => [r.instanceId + "|" + r.partKey, r.override]));
+    const keyOf = r => r.instanceId + "|" + r.partKey;
+    const rowByKey = new Map(rows.map(r => [keyOf(r), r]));
+    const drafts = new Map(rows.map(r => [keyOf(r), r.override]));
+    const countOverrides = () => {
+      let n = 0;
+      for (const [k, v] of drafts) {
+        const r = rowByKey.get(k);
+        if (v && r && v !== r.formula) n++;
+      }
+      return n;
+    };
+    const duplicateKeys = () => {
+      const seen = new Map();
+      for (const r of rows) {
+        const k = keyOf(r), eff = upper((drafts.get(k) || "").trim() || r.formula);
+        if (!eff || pending(eff)) continue;
+        let list = seen.get(eff);
+        if (!list) { list = []; seen.set(eff, list); }
+        list.push(k);
+      }
+      const dups = new Set();
+      for (const list of seen.values()) if (list.length > 1) for (const k of list) dups.add(k);
+      return dups;
+    };
+
     const d = el("dialog", null, "work-dialog ui-dialog pcb-ov-dialog");
-    d.setAttribute("aria-label", "Board-level channel designator overrides");
-    const title = el("h2", "Board-Level Channel Designators", "ui-dialog-title");
+    d.setAttribute("aria-label", "Board-level channel designators");
+    const title = el("h2", "Board-level channel designators", "ui-dialog-title");
     const body = el("div", null, "pcb-ov-body");
 
     const topBar = el("div", null, "pcb-ov-bar");
-    const filter = el("input", null, "ui-field");
-    filter.type = "search"; filter.placeholder = "Filter channel or designator…";
-    filter.setAttribute("aria-label", "Filter channel designators");
+    const K = globalThis.WaffleUIKit;
+    const filterWrap = K?.search
+      ? K.search({placeholder: "Filter channel or designator…", label: "Filter channel designators", onInput: () => render()})
+      : (() => {
+        const w = el("div", null, "ui-search"), inp = el("input", null, "ui-field");
+        inp.type = "search"; inp.placeholder = "Filter channel or designator…";
+        inp.setAttribute("aria-label", "Filter channel designators");
+        inp.oninput = () => render();
+        w.append(inp);
+        return Object.assign(w, {input: inp, setCount() {}});
+      })();
+    filterWrap.classList.add("pcb-ov-search");
+    const filter = filterWrap.input;
     const resetAllBtn = uiBtn("Reset all to formula", () => {
       for (const k of drafts.keys()) drafts.set(k, "");
       render();
     }, "quiet", "sm");
-    topBar.append(filter, resetAllBtn);
+    topBar.append(filterWrap, resetAllBtn);
 
     const wrap = el("div", null, "ann-table-wrap pcb-ov-wrap");
     const table = el("table", null, "ui-table ann-table");
     const thead = el("thead"), thr = el("tr");
-    for (const h of ["Channel", "Sheet", "Logical", "Formula", "Board Designator", "Source"]) thr.append(el("th", h));
+    for (const h of ["Channel", "Sheet", "Logical", "Formula", "Board designator", "Source"]) {
+      const th = el("th", h);
+      th.scope = "col";
+      thr.append(th);
+    }
     thead.append(thr);
     const tbody = el("tbody");
     table.append(thead, tbody);
-    wrap.append(table);
+    const emptyHost = el("div", null, "pcb-ov-empty");
+    emptyHost.hidden = true;
+    wrap.append(table, emptyHost);
     body.append(topBar, wrap);
 
     const status = el("div", null, "ui-dialog-status pcb-ann-status");
     status.setAttribute("role", "status");
     const actions = el("div", null, "work-actions");
     const closeBtn = uiBtn("Close", () => d.close(), "secondary");
-    const applyBtn = uiBtn("Apply & Sync Board", () => {
+    const applyBtn = uiBtn("Apply & sync board", () => {
+      if (duplicateKeys().size) return;
       const touched = [{fields: ["multichannel"]}];
       ctx.edit(() => {
         const beforeRefs = new Map();
@@ -645,7 +726,7 @@ globalThis.WafflePCBAnnotate = (() => {
           for (const it of doc.items) if (it.kind === "part") beforeRefs.set(it, it.ref);
         }
         for (const r of rows) {
-          const val = (drafts.get(r.instanceId + "|" + r.partKey) || "").trim();
+          const val = (drafts.get(keyOf(r)) || "").trim();
           mc.setOverride(project, r.instanceId, r.partKey, val && val !== r.formula ? val : null);
         }
         mc.renameChannels(project, "*");
@@ -655,46 +736,53 @@ globalThis.WafflePCBAnnotate = (() => {
           if (changed.length) touched.push({doc, items: changed});
         }
       }, "Update board-level channel designators", () => touched);
-      const count = [...drafts.entries()].filter(([k, v]) => {
-        const r = rows.find(x => x.instanceId + "|" + x.partKey === k);
-        return v && r && v !== r.formula;
-      }).length;
+      const count = countOverrides();
       const msg = count ? "Saved " + count + " channel designator override" + (count === 1 ? "" : "s") + "." : "All channel designators reset to formula.";
       ctx.info(msg);
       d.close();
     }, "primary");
-    applyBtn.classList.add("is-primary");
     actions.append(status, closeBtn, applyBtn);
-    d.append(title, body, actions);
+
+    const inputsByKey = new Map();
+    function syncValidation() {
+      const dups = duplicateKeys(), total = countOverrides();
+      for (const [k, inp] of inputsByKey) {
+        if (dups.has(k)) inp.setAttribute("aria-invalid", "true");
+        else inp.removeAttribute("aria-invalid");
+      }
+      applyBtn.disabled = dups.size > 0;
+      status.textContent = dups.size
+        ? dups.size + " duplicate board designator" + (dups.size === 1 ? "" : "s") + " — resolve duplicates before applying"
+        : rows.length + " channel components · " + total + " override" + (total === 1 ? "" : "s");
+    }
 
     function render() {
       const q = filter.value.trim().toLowerCase();
       tbody.replaceChildren();
-      let overrideCount = 0;
+      inputsByKey.clear();
+      let shown = 0;
       const frag = document.createDocumentFragment();
       for (const r of rows) {
-        const k = r.instanceId + "|" + r.partKey, cur = drafts.get(k) || "";
+        const k = keyOf(r), cur = drafts.get(k) || "";
         const isOv = !!cur && cur !== r.formula;
-        if (isOv) overrideCount++;
         if (q && !(r.channel + " " + r.sheetName + " " + r.logicalRef + " " + r.formula + " " + cur).toLowerCase().includes(q)) continue;
+        shown++;
         const tr = el("tr");
         const inp = el("input", null, "ui-field");
         inp.type = "text"; inp.value = cur; inp.placeholder = r.formula;
         inp.autocomplete = "off"; inp.spellcheck = false;
         inp.setAttribute("aria-label", "Board designator for " + r.logicalRef + " in " + r.channel);
-        inp.oninput = () => { drafts.set(k, inp.value.trim()); updateBadge(); };
         const badge = el("span", isOv ? "Override" : "Formula", "ui-badge");
         if (isOv) badge.dataset.tone = "info";
-        const updateBadge = () => {
-          const v = drafts.get(k) || "", on = !!v && v !== r.formula;
+        inp.oninput = () => {
+          const v = inp.value.trim();
+          drafts.set(k, v);
+          const on = !!v && v !== r.formula;
           badge.textContent = on ? "Override" : "Formula";
           if (on) badge.dataset.tone = "info"; else delete badge.dataset.tone;
-          const total = [...drafts.entries()].filter(([dk, dv]) => {
-            const dr = rows.find(x => x.instanceId + "|" + x.partKey === dk);
-            return dv && dr && dv !== dr.formula;
-          }).length;
-          status.textContent = rows.length + " channel components · " + total + " override" + (total === 1 ? "" : "s");
+          syncValidation();
         };
+        inputsByKey.set(k, inp);
         const tdIn = el("td"), tdBadge = el("td");
         tdIn.append(inp); tdBadge.append(badge);
         tr.append(
@@ -708,14 +796,27 @@ globalThis.WafflePCBAnnotate = (() => {
         frag.append(tr);
       }
       tbody.append(frag);
-      status.textContent = rows.length + " channel components · " + overrideCount + " override" + (overrideCount === 1 ? "" : "s");
+      filterWrap.setCount(q ? shown + " / " + rows.length : "");
+      if (!shown) {
+        table.hidden = true;
+        emptyHost.hidden = false;
+        const clearBtn = uiBtn("Clear filter", () => { filter.value = ""; render(); filter.focus(); }, "secondary", "sm");
+        emptyHost.replaceChildren(K?.empty
+          ? K.empty({title: "No matching channel components", text: "Try a different filter or clear the search box.", actions: [clearBtn], centred: true})
+          : (() => {
+            const box = el("div", null, "ui-empty"); box.dataset.centred = "";
+            box.append(el("p", "No matching channel components", "ui-empty-title"), el("p", "Try a different filter or clear the search box."));
+            const act = el("div", null, "ui-empty-actions"); act.append(clearBtn); box.append(act);
+            return box;
+          })());
+      } else {
+        table.hidden = false;
+        emptyHost.hidden = true;
+      }
+      syncValidation();
     }
-    filter.oninput = render;
-    document.body.append(d);
-    d.onclose = () => d.remove();
-    globalThis.WaffleShell?.adoptDialog?.(d, {title, body, actions});
     render();
-    d.showModal();
+    showDialog(d, {title, body, actions, initialFocus: filter});
     return d;
   }
 

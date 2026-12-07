@@ -25,7 +25,7 @@ globalThis.WaffleSchObjectTools = (() => {
     ctx.setTool("sch-place");
     state = {mode, opts, points:[], angle:opts.angle || 0, direction:opts.direction};
     // The status bar's tool name (editor toolName) was set before this state existed: name it now.
-    {const tv = typeof document !== "undefined" && document.getElementById("tool-value"); if (tv) tv.textContent = "Place " + (COMMANDS["sch-" + mode] || {sheetsymbol:"sheet symbol", busentry:"bus entry", entry:"sheet entry", textframe:"text frame"}[mode] || mode).toLowerCase();}
+    {const tv = typeof document !== "undefined" && document.getElementById("tool-value"); if (tv) tv.textContent = "Place " + (COMMANDS["sch-" + mode] || {sheetsymbol:"sheet symbol", busentry:"bus entry", entry:"sheet entry", textframe:"text frame", harnessconnector:"harness connector", harnessentry:"harness entry", signalharness:"signal harness", compilemask:"compile mask", directive:"directive"}[mode] || mode).toLowerCase();}
     ctx.info((prompt || "Click to place " + (COMMANDS["sch-" + mode] || mode).toLowerCase() + ".") + (mode === "frame" ? " Escape cancels." : " Space rotates. Escape or right-click ends."));
     ctx.draw();
   }

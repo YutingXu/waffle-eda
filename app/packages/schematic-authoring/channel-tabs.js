@@ -10,7 +10,7 @@ globalThis.WaffleChannelTabs = (() => {
   const fallbackCache = new WeakMap();
 
   function stateFor(host, project = host?.project?.()) {
-    const init = () => ({activeByDoc: new Map(), crossRefCache: null});
+    const init = () => ({activeByDoc: new Map(), crossRefCache: null, viewCache: null, tabSig: null, tabInstSig: null});
     if (host?.projectCache) return host.projectCache("channelTabs", init);
     if (!project || typeof project !== "object") return init();
     let s = fallbackCache.get(project);
@@ -21,9 +21,13 @@ globalThis.WaffleChannelTabs = (() => {
   function crossRefsEnabled() {
     return G.WafflePref ? G.WafflePref.get("schematic.crossReferences", true) !== false : true;
   }
+  function syncCrossRefMenu() {
+    G.WaffleNavCommon?.setChecked?.("sch-cross-refs", crossRefsEnabled());
+  }
   function toggleCrossRefs(host) {
     const next = !crossRefsEnabled();
     if (G.WafflePref) G.WafflePref.set("schematic.crossReferences", next);
+    syncCrossRefMenu();
     if (host) {
       stateFor(host).crossRefCache = null;
       host.invalidate?.();
@@ -49,6 +53,7 @@ globalThis.WaffleChannelTabs = (() => {
     if (next) st.activeByDoc.set(docId, next);
     else st.activeByDoc.delete(docId);
     st.crossRefCache = null;
+    st.viewCache = null;
     CP()?.activateInstance?.(docId, next);
     host.invalidate?.();
     host.refresh?.(true, false);
@@ -56,22 +61,30 @@ globalThis.WaffleChannelTabs = (() => {
   }
 
   // Compiled view projection for rendering physical designators & nets of a chosen channel instance.
-  function compiledView(project, doc, instanceId, defs) {
+  function compiledView(project, doc, instanceId, defs, rev = null) {
     if (!project || !doc || !instanceId || !H()) return null;
     const inst = instancesForDoc(project, doc).find(i => i.id === instanceId);
     if (!inst) return null;
     const compiled = H().compileCached(project, {defs: defs || new Map((project.library || []).map(d => [d.id, d]))});
     const instMap = compiled.byInstance?.get(inst.id) || null;
     const refOf = part => inst.designator ? inst.designator(part) : (part.ref + (inst.suffix || ""));
+    const partViews = new WeakMap();
     return {
       instance: inst,
       instanceId: inst.id,
+      rev,
       label: (inst.suffix || "").replace(/^_/, "") || inst.label || doc.name,
       refOf,
       displayPart(part) {
         if (!part || part.kind !== "part") return part;
         const ref = refOf(part);
-        return ref === part.ref ? part : {...part, ref};
+        if (ref === part.ref) return part;
+        let view = partViews.get(part);
+        if (!view || view.ref !== ref) {
+          view = Object.assign(Object.create(part), {ref});
+          partViews.set(part, view);
+        }
+        return view;
       },
       netOfPin: (partId, pinNum) => instMap?.byPin?.get(partId + "/" + pinNum) || "",
       netOfWire: wireId => instMap?.byWire?.get(wireId) || ""
@@ -158,9 +171,19 @@ globalThis.WaffleChannelTabs = (() => {
 
   function canvasOptions(host, doc) {
     if (!host || !doc || doc.kind !== "schematic") return {};
-    const project = host.project(), defs = host.defs?.(), instId = activeInstance(host, doc.id);
-    const view = instId ? compiledView(project, doc, instId, defs) : null;
-    const xrefs = liveCrossRefs(project, doc, defs, instId, host.revision?.(), host);
+    const project = host.project(), defs = host.defs?.(), instId = activeInstance(host, doc.id), rev = host.revision?.() ?? null;
+    let view = null;
+    if (instId) {
+      const st = stateFor(host, project);
+      const vc = st.viewCache;
+      if (vc && rev != null && vc.rev === rev && vc.docId === doc.id && vc.instanceId === instId && vc.defs === defs) {
+        view = vc.view;
+      } else {
+        view = compiledView(project, doc, instId, defs, rev);
+        if (rev != null) st.viewCache = {rev, docId: doc.id, instanceId: instId, defs, view};
+      }
+    }
+    const xrefs = liveCrossRefs(project, doc, defs, instId, rev, host);
     return {
       ...(view ? {compiledView: view} : {}),
       ...(xrefs ? {liveCrossRefs: xrefs} : {})
@@ -197,51 +220,66 @@ globalThis.WaffleChannelTabs = (() => {
   }
   function sync(host) {
     if (!host) return;
+    syncCrossRefMenu();
     const doc = host.doc?.(), project = host.project?.();
     if (!doc || doc.kind !== "schematic" || !project) { hide(); return; }
     const st = stateFor(host, project);
     if (!st.scopeBound) {
       st.scopeBound = true;
-      const cleanup = () => { hide(); };
+      const cleanup = () => { st.tabSig = null; st.tabInstSig = null; st.viewCache = null; st.crossRefCache = null; hide(); };
       if (host.onProjectScope) host.onProjectScope(s => s.add(cleanup));
       else host.on?.("replace", cleanup);
     }
     const insts = instancesForDoc(project, doc);
     const curId = st.activeByDoc.get(doc.id) || null;
     if (curId && !insts.some(i => i.id === curId)) st.activeByDoc.delete(doc.id);
-    if (insts.length < 2) { hide(); return; }
+    if (insts.length < 2) { st.tabSig = null; st.tabInstSig = null; hide(); return; }
 
     const bar = ensureBar();
     if (!bar) return;
     const tabs = bar.firstElementChild, meta = bar.lastElementChild;
     const activeId = st.activeByDoc.get(doc.id) || null;
-    tabs.replaceChildren();
+    const labelOf = inst => (inst.suffix || "").replace(/^_/, "") || inst.label || ("Instance " + (inst.ordinal || 1));
+    const instSig = doc.id + "|" + doc.name + "|" + insts.map(i => i.id + ":" + labelOf(i)).join(",");
+    const fullSig = instSig + "#" + (activeId || "");
+    if (!bar.hidden && st.tabSig === fullSig) return;
 
-    const addTab = (id, label, title) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "ui-tab";
-      btn.setAttribute("role", "tab");
-      const selected = (id || null) === activeId;
-      btn.setAttribute("aria-selected", String(selected));
-      btn.tabIndex = selected ? 0 : -1;
-      btn.textContent = label;
-      btn.title = title;
-      btn.onclick = () => {
-        setActiveInstance(host, doc.id, id);
-        sync(host);
+    if (st.tabInstSig === instSig && tabs.children.length === insts.length + 1) {
+      for (const btn of tabs.children) {
+        const selected = (btn.dataset.instanceId || null) === activeId;
+        btn.setAttribute("aria-selected", String(selected));
+        btn.tabIndex = selected ? 0 : -1;
+      }
+    } else {
+      tabs.replaceChildren();
+      const addTab = (id, label, title) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ui-tab";
+        btn.setAttribute("role", "tab");
+        if (id) btn.dataset.instanceId = id;
+        const selected = (id || null) === activeId;
+        btn.setAttribute("aria-selected", String(selected));
+        btn.tabIndex = selected ? 0 : -1;
+        btn.textContent = label;
+        btn.title = title;
+        btn.onclick = () => {
+          setActiveInstance(host, doc.id, id);
+        };
+        tabs.append(btn);
       };
-      tabs.append(btn);
-    };
-    addTab(null, "Editor", "Logical source sheet (" + doc.name + ")");
-    for (const inst of insts) {
-      const label = (inst.suffix || "").replace(/^_/, "") || inst.label || ("Instance " + (inst.ordinal || 1));
-      addTab(inst.id, label, "Compiled channel " + label + " of " + doc.name);
+      addTab(null, "Editor", "Logical source sheet (" + doc.name + ")");
+      for (const inst of insts) {
+        const label = labelOf(inst);
+        addTab(inst.id, label, "Compiled channel " + label + " of " + doc.name);
+      }
+      st.tabInstSig = instSig;
     }
     const activeInst = activeId ? insts.find(i => i.id === activeId) : null;
     meta.textContent = activeInst
-      ? "Compiled · " + ((activeInst.suffix || "").replace(/^_/, "") || activeInst.label)
+      ? "Compiled · " + labelOf(activeInst)
       : insts.length + " compiled channels";
+    st.tabSig = fullSig;
     bar.hidden = false;
   }
 
@@ -272,6 +310,7 @@ if (globalThis.document) {
   const register = () => {
     const N = globalThis.WaffleNavCommon;
     N?.menuItem?.("view", "sch-cross-refs", "Port & Off-Sheet Cross References", {scope: "schematic", checkable: true});
+    N?.setChecked?.("sch-cross-refs", globalThis.WaffleChannelTabs.crossRefsEnabled());
     N?.menuItem?.("tools", "sch-update-cross-refs", "Cross References » Update Sheet Cross References", {scope: "schematic"});
     N?.menuItem?.("tools", "sch-clear-cross-refs", "Cross References » Clear Generated Cross References", {scope: "schematic"});
   };

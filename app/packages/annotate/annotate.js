@@ -619,15 +619,19 @@ globalThis.WaffleAnnotate=(()=>{
         return full;
       });
     };
+    let reviewTouched=false;
+    const touchedByDoc=new Map();
+    const markDocItem=(doc,item)=>{let s=touchedByDoc.get(doc);if(!s){s=new Set();touchedByDoc.set(doc,s);}s.add(item);};
     const recs=project.review?.records;
     if(recs)for(const rec of Object.values(recs)){
       if(!rec||typeof rec.text!=="string")continue;
       const docId=rec.doc??(rec.type==="reply"?recs[rec.thread]?.doc:null);
       const next=rewrite(rec.text,docId);
-      if(next!==rec.text)rec.text=next;
+      if(next!==rec.text){rec.text=next;reviewTouched=true;}
     }
     for(const d of project.documents||[])for(const it of d.items||[]){
-      if(it?.widget?.type==="todo")for(const row of it.widget.state?.rows||[]){const next=rewrite(row?.text,d.id);if(next!==row.text)row.text=next;}
+      let itemChanged=false;
+      if(it?.widget?.type==="todo")for(const row of it.widget.state?.rows||[]){const next=rewrite(row?.text,d.id);if(next!==row.text){row.text=next;itemChanged=true;}}
       if(it?.richText?.blocks){
         let touched=false;
         for(const block of it.richText.blocks)for(const run of block?.runs||[]){
@@ -638,11 +642,15 @@ globalThis.WaffleAnnotate=(()=>{
           if(nextExpr!==run.expression){run.expression=nextExpr;touched=true;}
         }
         if(touched||(typeof it.text==="string"&&it.text.includes("@"))){
+          const prevText=it.text;
           if(globalThis.WaffleNotebook?.bodyText)it.text=globalThis.WaffleNotebook.bodyText(it.richText,null,null,{},true).text;
           else if(typeof it.text==="string")it.text=rewrite(it.text,d.id);
+          if(touched||it.text!==prevText)itemChanged=true;
         }
       }
+      if(itemChanged)markDocItem(d,it);
     }
+    return {review:reviewTouched,byDoc:touchedByDoc};
   }
   const workflows={
     "annotate-quiet":{open:c=>run(c,"quiet")},

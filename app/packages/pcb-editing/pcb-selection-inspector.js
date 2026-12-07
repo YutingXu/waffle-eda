@@ -9,7 +9,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
   const SCH_LABELS = {part: "Components", wire: "Wires", bus: "Buses", busentry: "Bus entries", netlabel: "Net labels", power: "Power ports",
     port: "Ports", offsheet: "Off sheet connectors", junction: "Junctions", sheetsymbol: "Sheet symbols", sheetentry: "Sheet entries",
     label: "Texts", note: "Notes", textframe: "Text frames", frame: "Frames", noerc: "No ERC markers", graphic: "Graphics", image: "Images", imageMarkup: "Image annotations",
-    compilemask: "Compile masks", blanket: "Blankets"};
+    compilemask: "Compile masks", blanket: "Blankets", directive: "Directives", harnessconnector: "Harness connectors", signalharness: "Signal harnesses"};
   function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap}) {
     const {isLocked, applyLock, lockPlan, applyFlip, flipPlan, unionOf, sharedFields, applyField, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
     const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);

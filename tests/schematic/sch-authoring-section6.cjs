@@ -231,8 +231,8 @@ function mockCanvas() {
     ["busentry", [S.make("busentry", [0, 0]), S.make("busentry", [5, 0], {angle: 90})], ["x", "y", "angle", "size", "locked"]],
     ["netlabel", [{id: A.id(), kind: "netlabel", x: 0, y: 0, text: "A"}, {id: A.id(), kind: "netlabel", x: 5, y: 0, text: "B"}], ["text", "x", "y", "angle", "size", "signal", "polarity", "tags", "netClass", "diffPair", "locked"]],
     ["power", [S.make("power", [0, 0], {text: "GND"}), S.make("power", [5, 0], {text: "VCC", style: "bar"})], ["text", "style", "direction", "showName", "x", "y", "signal", "tags", "locked"]],
-    ["port", [S.make("port", [0, 0], {text: "IN", io: "input"}), S.make("port", [5, 0], {text: "OUT", io: "output"})], ["text", "io", "width", "angle", "x", "y", "signal", "tags", "locked"]],
-    ["offsheet", [S.make("offsheet", [0, 0], {text: "S1"}), S.make("offsheet", [5, 0], {text: "S2"})], ["text", "io", "angle", "x", "y", "signal", "tags", "locked"]],
+    ["port", [S.make("port", [0, 0], {text: "IN", io: "input"}), S.make("port", [5, 0], {text: "OUT", io: "output"})], ["text", "io", "harnessType", "width", "angle", "x", "y", "signal", "tags", "locked"]],
+    ["offsheet", [S.make("offsheet", [0, 0], {text: "S1"}), S.make("offsheet", [5, 0], {text: "S2"})], ["text", "io", "harnessType", "angle", "x", "y", "signal", "tags", "locked"]],
     ["junction", [{id: A.id(), kind: "junction", x: 0, y: 0}, {id: A.id(), kind: "junction", x: 5, y: 0}], ["x", "y", "size", "locked"]],
     ["sheetsymbol", [S.make("sheetsymbol", [0, 0], {name: "U_A", file: "a.sch"}), S.make("sheetsymbol", [40, 0], {name: "U_B", file: "b.sch"})], ["name", "file", "x", "y", "w", "h", "locked"]],
     ["label", [{id: A.id(), kind: "label", x: 0, y: 0, text: "Note 1"}, {id: A.id(), kind: "label", x: 5, y: 0, text: "Note 2"}], ["text", "x", "y", "angle", "size", "url", "locked"]],
@@ -732,6 +732,209 @@ function mockCanvas() {
   } finally {
     WafflePrefs.set("schematic.convertSpecialStrings", true);
     assert.equal(SA.convertSpecialStrings(), true);
+  }
+
+  // Regression (PR #334 M7 + Perf #6 + Perf #14): aliases (=Company, =SheetCount, =Variant), non-special `=`, dot grid
+  project.variants = [{id: "v1", name: "LowPower", parts: {}}];
+  project.activeVariant = "v1";
+  assert.equal(SA.resolveSpecialStrings("=SheetCount", project, sch), "1", "=SheetCount alias resolves");
+  assert.equal(SA.resolveSpecialStrings("=Variant", project, sch), "LowPower", "=Variant alias resolves");
+  assert.equal(SA.resolveSpecialStrings("=CompanyName", project, sch), "Waffle Labs", "=CompanyName falls back to Company param");
+  assert.equal(SA.resolveSpecialStrings("V=IR and Gain = 10", project, sch), "V=IR and Gain = 10", "non-special '=' stays untouched");
+  const gDots = mockCanvas();
+  SA.page(gDots.ctx, {...sch, visibleGridStyle: "dots"}, 4, null, true, project);
+  assert.ok(gDots.rects.length > 0, "dot grid renders cleanly on mock canvas");
+}
+
+// ============================================================================
+// 7. PR #334 Review Regressions (Auto-Wire, Wire-Edit, Parameter Manager,
+//    Sheet Sync, PCB Annotate, Channel Tabs, Harness Resize, SCH List)
+// ============================================================================
+{
+  for (const m of ["sch-harness", "multichannel", "sheet-connections", "channel-tabs", "sheet-sync", "annotate", "pcb-annotate"]) {
+    require(appFile(m + ".js"));
+  }
+
+  // 7a. Auto-Wire: off-grid endpoints produce orthogonal jogs (different cells & same cell) + cached obstacles
+  {
+    const {sch, defs} = makeProject("AutoWireOrtho");
+    const assertOrtho = (pts, label) => {
+      assert.ok(pts.length >= 2, label + ": route has >= 2 points");
+      for (let k = 1; k < pts.length; k++) {
+        const dx = Math.abs(pts[k][0] - pts[k - 1][0]), dy = Math.abs(pts[k][1] - pts[k - 1][1]);
+        assert.ok(dx < 1e-4 || dy < 1e-4, `${label}: segment ${k} is orthogonal (dx=${dx}, dy=${dy})`);
+      }
+    };
+    const fromOff = [1.5, 0.3], toOff = [10.4, 5.2];
+    const pts1 = AW.route(sch, defs, fromOff, toOff, {grid: 1.27});
+    assertOrtho(pts1, "off-grid different cells");
+    close(pts1[0][0], fromOff[0]); close(pts1[0][1], fromOff[1]);
+    close(pts1.at(-1)[0], toOff[0]); close(pts1.at(-1)[1], toOff[1]);
+
+    const obs = AW.prepareObstacles(sch, defs, 1.27);
+    const ptsCached = AW.route(sch, defs, fromOff, toOff, {grid: 1.27, obstacles: obs});
+    assert.deepEqual(ptsCached, pts1, "prepareObstacles route matches uncached route");
+
+    const sameCellPts = AW.route(sch, defs, [0.1, 0.2], [0.4, 0.5], {grid: 1.27});
+    assertOrtho(sameCellPts, "off-grid same cell");
+    close(sameCellPts[0][0], 0.1); close(sameCellPts[0][1], 0.2);
+    close(sameCellPts.at(-1)[0], 0.4); close(sameCellPts.at(-1)[1], 0.5);
+  }
+
+  // 7b. Parameter Manager: inherited revert prunes staged change & removing override restores inherited value
+  {
+    const {project, sch, defs} = makeProject("ParamMgrRevert");
+    const libDef = {...R_DEF, id: "pm-r-def", parameters: {MPN: "RC0603FR-0710KL", Tol: "1%"}};
+    project.library.push(libDef);
+    defs.set(libDef.id, libDef);
+    const r1 = A.instantiate(project, libDef, [10.16, 10.16]); r1.ref = "R1"; r1.parameters = {Tol: "0.1%"};
+    const r2 = A.instantiate(project, libDef, [20.32, 10.16]); r2.ref = "R2";
+    sch.items.push(r1, r2);
+
+    const sess = PM.createSession(project, {scope: "parts", defs});
+    const k1 = sch.id + ":" + r1.id, k2 = sch.id + ":" + r2.id;
+    // Edit inherited MPN on r1, then revert to exact library value -> must prune cleanly
+    sess.set(k1, "MPN", "ALT-MPN");
+    assert.equal(sess.preview().summary.total, 1, "editing inherited cell stages modify");
+    sess.set(k1, "MPN", "RC0603FR-0710KL");
+    assert.equal(sess.preview().summary.total, 0, "reverting inherited cell back to libValue prunes staged change");
+
+    // Removing own override on Tol reverts currentCell to inherited libValue
+    sess.remove(k1, "Tol");
+    const reverted = sess.currentCell(k1, "Tol");
+    assert.equal(reverted.value, "1%", "removing own override reverts to inherited library value");
+    assert.equal(reverted.inherited, true, "reverted cell is marked inherited");
+
+    // Set-backed pickRows fillColumn only affects targeted rowKeys
+    assert.equal(sess.fillColumn("Vendor", "Yageo", [k2]), 1);
+    assert.equal(sess.currentCell(k2, "Vendor").value, "Yageo");
+    assert.equal(sess.currentCell(k1, "Vendor").value, "");
+  }
+
+  // 7c. Sheet Sync: port-from-entry preserves Altium-painted netlabel ports without corrupting kind/schPaint
+  {
+    const {project, sch: parent, defs} = makeProject("SheetSyncAltium");
+    const child = A.sheet("schematic", "Sub");
+    project.documents.push(child);
+    const sym = S.make("sheetsymbol", [20, 20], {name: "U_SUB", sheet: child.id});
+    sym.entries = [{id: A.id(), name: "SIG_A", side: "left", offset: 5.08, io: "input", harnessType: "SPI"}];
+    parent.items.push(sym);
+    const altPort = {
+      id: A.id(), kind: "netlabel", x: 10.16, y: 10.16, text: "SIG_A",
+      schPaint: {type: "port", style: 0, width: 10, height: 2.54, offset: [-10, 0], align: "center"}
+    };
+    child.items.push(altPort);
+
+    const d1 = WaffleSheetSync.diff(project);
+    assert.equal(d1.rows.length, 1);
+    d1.rows[0].action = "port-from-entry";
+    const counts = WaffleSheetSync.apply(project, d1.rows, {defs});
+    assert.equal(counts.updatedPorts, 1);
+    assert.equal(altPort.kind, "netlabel", "Altium-painted port keeps kind: netlabel");
+    assert.equal(altPort.schPaint.type, "port", "Altium schPaint metadata preserved");
+    assert.deepEqual(altPort.schPaint.offset, [-10, 0], "Altium schPaint offset preserved");
+    assert.equal(altPort.io, "input", "Altium port io updated");
+    assert.equal(altPort.harnessType, "SPI", "Altium port harnessType updated");
+    assert.equal(WaffleSheetSync.diff(project).rows.length, 0, "re-diff reports in sync after port-from-entry");
+  }
+
+  // 7d. PCB Annotate: board.sync.base only updates when back-annotation succeeds, and touched includes sync/review/todo
+  {
+    const {project, sch} = makeProject("PCBAnnotateSync");
+    const board = project.documents.find(d => d.kind === "pcb");
+    const sr1 = A.instantiate(project, R_DEF, [10.16, 10.16]); sr1.ref = "R10"; sr1.link = "lnk-1";
+    const sr2 = A.instantiate(project, R_DEF, [20.32, 10.16]); sr2.ref = "R20"; sr2.link = "lnk-2"; sr2.designatorLocked = true;
+    sch.items.push(sr1, sr2);
+    const br1 = A.instantiate(project, R_DEF, [10, 10], "pcb"); br1.ref = "R10"; br1.link = "lnk-1";
+    const br2 = A.instantiate(project, R_DEF, [20, 10], "pcb"); br2.ref = "R20"; br2.link = "lnk-2";
+    const br3 = A.instantiate(project, R_DEF, [30, 10], "pcb"); br3.ref = "R30"; // unlinked
+    board.items.push(br1, br2, br3);
+    board.sync = {base: {[br1.id]: ["R10", "10k"], [br2.id]: ["R20", "10k"], [br3.id]: ["R30", "10k"]}};
+    const todo = {id: A.id(), kind: "textframe", x: 0, y: 0, w: 20, h: 10, widget: {type: "todo", state: {rows: [{text: "Check @R10 value"}]}}};
+    sch.items.push(todo);
+    project.review = {records: {rec1: {id: "rec1", type: "thread", doc: board.id, text: "Inspect @R10 pad"}}};
+
+    const plan = WafflePCBAnnotate.planPCB(project, board.id, {order: "across-down", action: "annotate"});
+    const touched = [];
+    WafflePCBAnnotate.preparePCB(project, plan, {backAnnotate: true}).execute(touched);
+    assert.equal(board.sync.base[br1.id][0], "R1", "synced footprint updates board.sync.base");
+    assert.equal(board.sync.base[br2.id][0], "R20", "locked schematic footprint does NOT corrupt board.sync.base");
+    assert.equal(board.sync.base[br3.id][0], "R30", "unlinked footprint does NOT corrupt board.sync.base");
+    assert.ok(touched.some(t => t.doc === board && t.fields?.includes("sync")), "touched includes board sync field");
+    assert.ok(touched.some(t => t.fields?.includes("review")), "touched includes project review field");
+    assert.ok(touched.some(t => t.doc === sch && t.items?.includes(todo)), "touched includes rewritten todo item");
+    assert.equal(project.review.records.rec1.text, "Inspect @R1 pad");
+    assert.equal(todo.widget.state.rows[0].text, "Check @R1 value");
+  }
+
+  // 7e. Channel Tabs: canvasOptions caches compiledView by (rev, doc, instanceId) and displayPart uses live prototype view
+  {
+    const {project, sch: top, defs} = makeProject("ChannelTabsCache");
+    const sub = A.sheet("schematic", "Amp");
+    project.documents.push(sub);
+    const r = A.instantiate(project, R_DEF, [10.16, 10.16]); r.ref = "R1";
+    sub.items.push(r);
+    top.items.push(S.make("sheetsymbol", [20, 20], {name: "Repeat(CH,1,2)", sheet: sub.id}));
+    const insts = WaffleChannelTabs.instancesForDoc(project, sub);
+    assert.equal(insts.length, 2);
+    let rev = 1;
+    const cache = new Map();
+    const host = {
+      project: () => project, defs: () => defs, revision: () => rev, doc: () => sub,
+      projectCache: (k, init) => { if (!cache.has(k)) cache.set(k, init()); return cache.get(k); }
+    };
+    WaffleChannelTabs.setActiveInstance(host, sub.id, insts[0].id);
+    const o1 = WaffleChannelTabs.canvasOptions(host, sub);
+    const o2 = WaffleChannelTabs.canvasOptions(host, sub);
+    assert.ok(o1.compiledView && o1.compiledView === o2.compiledView, "compiledView cached across frames at same rev");
+    const v1 = o1.compiledView.displayPart(r);
+    const v2 = o1.compiledView.displayPart(r);
+    assert.equal(v1, v2, "displayPart caches projected view per part");
+    r.x = 25.4;
+    assert.equal(v1.x, 25.4, "cached displayPart view reflects live part coordinates");
+    rev = 2;
+    const o3 = WaffleChannelTabs.canvasOptions(host, sub);
+    assert.notEqual(o3.compiledView, o1.compiledView, "compiledView invalidates when rev advances");
+  }
+
+  // 7f. Harness connector resize via pcb-edit & pcb-list reflows attached wires
+  {
+    const {project, sch, defs} = makeProject("HarnessResizeReflow");
+    const hc = S.make("harnessconnector", [10.16, 10.16], {harnessType: "SPI", side: "left", entries: [
+      {id: A.id(), name: "SCK", side: "right", offset: 2.54},
+      {id: A.id(), name: "MOSI", side: "right", offset: 5.08}
+    ]});
+    const e0Before = WaffleSchHarness.entryPoint(hc, hc.entries[0]);
+    const w0 = {id: A.id(), kind: "wire", points: [e0Before.slice(), [e0Before[0] + 10.16, e0Before[1]]]};
+    sch.items.push(hc, w0);
+    const touched = new Set();
+    PE.applyField(sch, project, [hc.id], "w", hc.w + 5.08, defs, {touched});
+    const e0After1 = WaffleSchHarness.entryPoint(hc, hc.entries[0]);
+    close(w0.points[0][0], e0After1[0]);
+    assert.ok(touched.has(w0), "pcb-edit harnessconnector resize updates and touches attached wire");
+
+    const touched2 = new Set();
+    PL.apply(sch, defs, [hc.id], "w", String(hc.w + 5.08), {unit: "mm", touched: touched2});
+    const e0After2 = WaffleSchHarness.entryPoint(hc, hc.entries[0]);
+    close(w0.points[0][0], e0After2[0]);
+    assert.ok(touched2.has(w0), "pcb-list harnessconnector resize updates and touches attached wire");
+  }
+
+  // 7g. SCH List skips connectivity when kinds excludes "wire"
+  {
+    const {project, sch, defs} = makeProject("ListSkipConn");
+    sch.items.push(A.instantiate(project, R_DEF, [10.16, 10.16]), {id: A.id(), kind: "wire", points: [[0, 0], [10, 0]]});
+    const origConn = A.connectivity;
+    let calls = 0;
+    A.connectivity = (...args) => { calls++; return origConn(...args); };
+    try {
+      PL.rows(sch, defs, {kinds: ["part"]});
+      assert.equal(calls, 0, "PL.rows skips connectivity when kinds excludes wire");
+      PL.rows(sch, defs, {kinds: ["wire"]});
+      assert.equal(calls, 1, "PL.rows computes connectivity when kinds includes wire");
+    } finally {
+      A.connectivity = origConn;
+    }
   }
 }
 

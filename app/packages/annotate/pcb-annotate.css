@@ -6,7 +6,7 @@
 .pcb-ann-split {
   display: grid;
   grid-template-columns: minmax(280px, .85fr) minmax(360px, 1.15fr);
-  gap: 14px;
+  gap: var(--s-16);
   min-height: 0;
   flex: 1;
   overflow: hidden;
@@ -15,22 +15,13 @@
 .pcb-ann-preview {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s-8);
   min-width: 0;
   min-height: 0;
   overflow: auto;
 }
-.pcb-ann-config h3,
-.pcb-ann-preview h3 {
-  margin: 6px 0 2px;
-  font-size: var(--fs-12);
-  font-weight: var(--fw-semibold);
-  color: var(--ink);
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 4px;
-}
 .pcb-ann-back {
-  margin-top: 8px;
+  margin-top: var(--s-8);
 }
 .pcb-ann-list {
   flex: 1;
@@ -45,19 +36,25 @@
 .pcb-ov-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--s-8);
   min-height: 0;
 }
 .pcb-ov-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-8);
 }
-.pcb-ov-bar input {
+.pcb-ov-search {
   flex: 1;
 }
 .pcb-ov-wrap {
   max-height: min(54vh, 420px);
+}
+.pcb-ov-empty {
+  padding: var(--s-16);
+}
+.pcb-ov-empty[hidden] {
+  display: none;
 }
 @media (max-width: 760px) {
   .pcb-ann-split {

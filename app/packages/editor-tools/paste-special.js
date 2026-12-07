@@ -221,6 +221,14 @@ globalThis.WafflePasteSpecial = (() => {
     row("Paste as", sel);
     const wires = el("input", null, "ui-checkbox"); wires.type = "checkbox";
     const wRow = el("label", null, "ui-checkbox-row"); wRow.append(wires, el("span", "Attach wire stubs")); form.append(wRow);
+    const syncWires = () => {
+      const noStubs = sel.value === "sheetsymbol" || sel.value === "sheetentries";
+      wires.disabled = noStubs;
+      wRow.hidden = noStubs;
+      if (noStubs) wires.checked = false;
+    };
+    sel.onchange = syncWires;
+    syncWires();
     const note = el("p", entries.length + " signal" + (entries.length === 1 ? "" : "s") + ": " + entries.slice(0, 5).map(e => e.name).join(", ") + (entries.length > 5 ? "…" : ""), "side-note ps-note");
     form.append(note);
     const ok = el("button", "Paste", "ui-button is-primary"); ok.type = "submit"; ok.dataset.variant = "primary";
@@ -231,7 +239,7 @@ globalThis.WafflePasteSpecial = (() => {
     form.onsubmit = e => {
       e.preventDefault();
       try {
-        const plan = smartBuild(h.project(), h.doc(), {clip}, h.defs(), {targetKind: sel.value, withWires: wires.checked, symbol: selSym, selectedIds: h.selection?.()});
+        const plan = smartBuild(h.project(), h.doc(), {clip}, h.defs(), {targetKind: sel.value, withWires: !wires.disabled && wires.checked, symbol: selSym, selectedIds: h.selection?.()});
         d.close();
         if (sel.value === "sheetentries") {
           let r;

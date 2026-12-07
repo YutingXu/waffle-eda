@@ -355,7 +355,7 @@ globalThis.WaffleWireEdit = (() => {
       }else{
         doc.items.splice(idx,1);removed.push(wire);
       }
-      const touched=[part,...modified,...added];
+      const touched=[part,...modified,...added,...removed];
       if(Array.isArray(opts.touched))opts.touched.push(...touched);
       return {changed:true,added,removed,modified,touched};
     }
@@ -390,7 +390,7 @@ globalThis.WaffleWireEdit = (() => {
       };
       const r0=trim(w0,loc0,e0),r1=trim(w1,loc1,e1);
       const modified=[r0.modified,r1.modified].filter(Boolean),removed=[r0.removed,r1.removed].filter(Boolean);
-      const touched=[part,...modified];
+      const touched=[part,...modified,...removed];
       if(Array.isArray(opts.touched))opts.touched.push(...touched);
       return {changed:true,added:[],removed,modified,touched};
     }
@@ -407,7 +407,14 @@ globalThis.WaffleWireEdit = (() => {
     if(all.length<2)return out;
     const list=wires==null?all:(Array.isArray(wires)||wires instanceof Set?[...wires]:[wires]).filter(w=>w?.kind==="wire" && !A.isImplicitWire?.(w) && w.points?.length>=2 && doc.items.includes(w));
     if(!list.length)return out;
-    const inside=(p,w)=>w.points.some((q,n)=>n>0 && A.nearSegment(p,w.points[n-1],q)<contact && !same(p,w.points[n-1]) && !same(p,q));
+    const inside=(p,w,b)=>{
+      if(p[0]<b[0]||p[0]>b[2]||p[1]<b[1]||p[1]>b[3])return false;
+      const pts=w.points;
+      for(let n=1;n<pts.length;n++){
+        if(A.nearSegment(p,pts[n-1],pts[n])<contact && !same(p,pts[n-1]) && !same(p,pts[n]))return true;
+      }
+      return false;
+    };
     const at=new Set(doc.items.filter(i=>i.kind==="junction").map(i=>A.pointKey([i.x,i.y])));
     const add=p=>{
       const k=A.pointKey(p);if(at.has(k))return;
@@ -417,24 +424,58 @@ globalThis.WaffleWireEdit = (() => {
       if(Array.isArray(opts.touched))opts.touched.push(j);
     };
     const armCount=new Map(),armPoint=new Map();
-    for(const w of all){
-      const pts=w.points;
+    const CELL=25.4,boxes=new Array(all.length),indexOf=new Map(),buckets=new Map(),large=[];
+    for(let idx=0;idx<all.length;idx++){
+      const w=all[idx],pts=w.points;
+      indexOf.set(w,idx);
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
       for(let i=0;i<pts.length;i++){
         const p=pts[i],k=A.pointKey(p);
+        if(p[0]<x0)x0=p[0];if(p[0]>x1)x1=p[0];if(p[1]<y0)y0=p[1];if(p[1]>y1)y1=p[1];
         const arms=(i>0 && !same(pts[i-1],p)?1:0)+(i+1<pts.length && !same(pts[i+1],p)?1:0);
         if(arms){armCount.set(k,(armCount.get(k)||0)+arms);armPoint.set(k,p);}
       }
+      const b=[x0-contact,y0-contact,x1+contact,y1+contact];
+      boxes[idx]=b;
+      const gx0=Math.floor(b[0]/CELL),gx1=Math.floor(b[2]/CELL),gy0=Math.floor(b[1]/CELL),gy1=Math.floor(b[3]/CELL);
+      if((gx1-gx0+1)*(gy1-gy0+1)>64){large.push(idx);continue;}
+      for(let gx=gx0;gx<=gx1;gx++)for(let gy=gy0;gy<=gy1;gy++){
+        const ck=gx+","+gy;
+        let arr=buckets.get(ck);if(!arr){arr=[];buckets.set(ck,arr);}
+        arr.push(idx);
+      }
     }
+    const seen=new Uint32Array(all.length);
+    let stamp=0;
     const checkSet=new Set(list);
     for(const wire of checkSet){
       for(const p of wire.points){
         const k=A.pointKey(p);
         if((armCount.get(k)||0)>=3)add(armPoint.get(k));
       }
-      for(const other of all){
-        if(other===wire)continue;
-        for(const p of wire.points)if(inside(p,other))add(p);
-        for(const p of other.points)if(inside(p,wire))add(p);
+      const wi=indexOf.get(wire);
+      if(wi==null)continue;
+      const bw=boxes[wi];
+      stamp++;
+      seen[wi]=stamp;
+      const testPair=oi=>{
+        if(seen[oi]===stamp)return;
+        seen[oi]=stamp;
+        const bo=boxes[oi];
+        if(bw[2]<bo[0]||bw[0]>bo[2]||bw[3]<bo[1]||bw[1]>bo[3])return;
+        const other=all[oi];
+        for(const p of wire.points)if(inside(p,other,bo))add(p);
+        for(const p of other.points)if(inside(p,wire,bw))add(p);
+      };
+      const gx0=Math.floor(bw[0]/CELL),gx1=Math.floor(bw[2]/CELL),gy0=Math.floor(bw[1]/CELL),gy1=Math.floor(bw[3]/CELL);
+      if((gx1-gx0+1)*(gy1-gy0+1)>64){
+        for(let oi=0;oi<all.length;oi++)testPair(oi);
+      }else{
+        for(const oi of large)testPair(oi);
+        for(let gx=gx0;gx<=gx1;gx++)for(let gy=gy0;gy<=gy1;gy++){
+          const arr=buckets.get(gx+","+gy);
+          if(arr)for(const oi of arr)testPair(oi);
+        }
       }
     }
     return out;

@@ -613,12 +613,17 @@ globalThis.WaffleSchPlace = (() => {
         }
         if (dk === "diffPair" || dk === "parameterSet") {
           text("Diff pair", floating.opts.diffPair || "", v => {if (v.trim()) floating.opts.diffPair = v.trim(); else delete floating.opts.diffPair;}, "Auto from net");
-          select("Polarity", floating.opts.polarity === 1 ? "1" : floating.opts.polarity === -1 ? "-1" : "", [["","Auto"],["1","+ (positive)"],["-1","− (negative)"]], v => {if (v) floating.opts.polarity = +v; else delete floating.opts.polarity;});
+          const polOpts = globalThis.WaffleSchObjectInspector?.POLARITY_OPTS || [["","Auto"],["1","+ (positive)"],["-1","− (negative)"]];
+          select("Polarity", floating.opts.polarity === 1 ? "1" : floating.opts.polarity === -1 ? "-1" : "", polOpts, v => {if (v) floating.opts.polarity = +v; else delete floating.opts.polarity;});
         }
         if (dk === "rule" || dk === "parameterSet") {
-          const r0 = (floating.opts.rules ||= [{type:"width", min:0.25, preferred:0.5, max:1}])[0];
-          select("Rule type", r0.type || "width", [["width","Track width"],["clearance","Clearance"],["diffPairsRouting","Diff pair routing"],["viaStyle","Via style"],["length","Length"],["matchedLengths","Matched lengths"]], v => {
-            floating.opts.rules = [v === "clearance" ? {type:"clearance", gap:0.25}
+          const specs = globalThis.WaffleSchObjectInspector?.DIRECTIVE_RULE_SPECS;
+          const r0 = (floating.opts.rules ||= [specs?.width ? specs.width.def() : {type:"width", min:0.25, preferred:0.5, max:1}])[0];
+          const ruleOpts = specs ? Object.entries(specs).map(([k, s]) => [k, k === "width" ? "Track width" : s.title])
+            : [["width","Track width"],["clearance","Clearance"],["diffPairsRouting","Diff pair routing"],["viaStyle","Via style"],["length","Length"],["matchedLengths","Matched lengths"]];
+          select("Rule type", r0.type || "width", ruleOpts, v => {
+            floating.opts.rules = [specs?.[v]?.def ? specs[v].def()
+              : v === "clearance" ? {type:"clearance", gap:0.25}
               : v === "diffPairsRouting" ? {type:"diffPairsRouting", widthMin:0.12, widthPreferred:0.15, widthMax:0.25, gapMin:0.12, gapPreferred:0.15, gapMax:0.25}
               : v === "viaStyle" ? {type:"viaStyle", diameterMin:0.5, diameterPreferred:0.6, holeMin:0.25, holePreferred:0.3}
               : v === "length" ? {type:"length", min:0, max:50}

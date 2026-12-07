@@ -4,14 +4,14 @@
 .sheet-sync-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--s-12);
   min-height: 0;
 }
 .sheet-sync-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-8);
 }
 .sheet-sync-controls select {
   flex: 1 1 220px;
@@ -19,7 +19,7 @@
 .sheet-sync-bulk {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--s-4);
   margin-inline-start: auto;
 }
 .sheet-sync-table-wrap {

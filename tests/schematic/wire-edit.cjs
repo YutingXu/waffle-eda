@@ -135,4 +135,39 @@ if(flag>=0){
   if(outputArg>=0)fs.writeFileSync(process.argv[outputArg+1],output.bytes,{flag:"wx"});
   console.log("PASS native split with two wires and one junction appended, stable native IDs, paint, modified header count and atomic rejection");
 }
+// Regression (PR #334 #5): splitForPart includes completely removed wire(s) in touched.
+{
+  const rDef = {id: "r-test", name: "R", prefix: "R", symbol: {pins: [{number: "1", x: -5.08, y: 0}, {number: "2", x: 5.08, y: 0}], shapes: []}};
+  const d = doc();
+  const rDefs = new Map([[rDef.id, rDef]]);
+  const part = {id: A.id(), kind: "part", def: rDef.id, ref: "R1", x: 20.32, y: 10.16, angle: 0};
+  const [p0, p1] = A.pins(part, rDef, "schematic").map(p => p.at);
+  // Single wire spanning exactly p0..p1 -> completely removed on splitForPart
+  const shortWire = wire(A.id(), p0.slice(), p1.slice());
+  d.items.push(part, shortWire);
+  const sp1 = W.splitForPart(d, rDefs, part);
+  assert.equal(sp1.changed, true);
+  assert.deepEqual(sp1.removed, [shortWire]);
+  assert.ok(sp1.touched.includes(shortWire), "single removed wire is included in splitForPart touched");
+
+  // Two wires meeting strictly between p0 and p1 -> both completely removed on splitForPart
+  const mid = [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2];
+  const wA = wire(A.id(), p0.slice(), mid.slice());
+  const wB = wire(A.id(), mid.slice(), p1.slice());
+  d.items.push(wA, wB);
+  const sp2 = W.splitForPart(d, rDefs, part);
+  assert.equal(sp2.changed, true);
+  assert.equal(sp2.removed.length, 2);
+  assert.ok(sp2.touched.includes(wA) && sp2.touched.includes(wB), "two removed wires are included in splitForPart touched");
+}
+
+// Regression (PR #334 Perf #9): spatially indexed autoJunctions detects T-joins and skips 4-way crossings.
+{
+  const d = doc(wire("h", [0, 10], [40, 10]), wire("t", [15, 10], [15, 25]), wire("c", [25, 0], [25, 20]));
+  const js = W.autoJunctions(d, [d.items[1], d.items[2]], {force: true});
+  assert.equal(js.length, 1, "only T-join gets a junction (crossing does not)");
+  assert.equal(js[0].x, 15);
+  assert.equal(js[0].y, 10);
+}
+
 console.log("PASS orthogonal segment dragging, preserved anchors, branch intervals, split wires and deliberate junction creation");

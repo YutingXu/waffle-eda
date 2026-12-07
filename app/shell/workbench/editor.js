@@ -1487,8 +1487,8 @@
   }
   const boxOf=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
   const pastePoint=p=>touchFree()?p:p.map(v=>A.snap(v,doc().grid));
-  function selectable(i){return view.selectable(i,doc(),lineOpts(),defs)&&(!pcbEdit||pcbEdit.selectable(i));}
-  function pruneSelection(){assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i)).map(i=>i.id),selected,true);}
+  function selectable(i,opts=lineOpts()){return view.selectable(i,doc(),opts,defs)&&(!pcbEdit||pcbEdit.selectable(i));}
+  function pruneSelection(){const opts=lineOpts();assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i,opts)).map(i=>i.id),selected,true);}
   function makeTranslation(frameOnly=false,detach=false){
     return WaffleEditSelection.translation(doc(),defs,doc().items.filter(i=>selectedIds.has(i.id)),
       {frameOnly,detach,query:b=>view.query(doc(),defs,b)});
@@ -2066,7 +2066,8 @@
     const on={"drag-reroute-toggle":dragPrefs.enabled,"route-corridor":corridorHere(),"smart-guides":smartGuides,"designators-follow":designatorFollow,"sch-hop-overs":!!doc()?.hopOvers,
       grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.WaffleMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":document.body.classList.contains("script-console-open"),
       "view-planning":pcb()&&!in3D(activePane)&&!!globalThis.WaffleStackup?.isPlanning?.(),"view-3d":pcb()&&in3D(activePane),"view-2d":pcb()&&!in3D(activePane)&&!globalThis.WaffleStackup?.isPlanning?.(),/* integ-checks */
-      hud:hudOn,"snap-object":snapObj,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
+      hud:hudOn,"snap-object":snapObj,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto,
+      "sch-cross-refs":globalThis.WaffleChannelTabs?WaffleChannelTabs.crossRefsEnabled():globalThis.WafflePref?.get("schematic.crossReferences",true)!==false};
     checkedMenuControls??=".menu-items :is("+actionSelector(Object.keys(on))+")";
     for(const n of document.querySelectorAll(checkedMenuControls)){
       if(dockActive&&n.hasAttribute("data-dock-target"))continue;
@@ -2624,7 +2625,7 @@
           if(d.translation.finish())invalidateViews(doc());
           follow=followDesignators(d.translation.affected.filter(i=>i.kind==="part").map(i=>i.id));
         }
-        const st=pcbEdit?.settle?.(),hint=routed===false||schAuto.length?undefined:dragHint(routed,follow,st,d);
+        const st=pcbEdit?.settle?.(),hint=routed===false?undefined:dragHint(routed,schAuto.length?[...follow,...schAuto]:follow,st,d);
         // Dropped back where it started (nothing differs from the mark): no undo step, no unsaved change.
         const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
         // A pointer move names its own step.
@@ -2850,8 +2851,24 @@
           invalidateViews(doc());inspect();draw();return;}
         if(tool==="sch-place"&&globalThis.WaffleSchObjects?.rotate(step))draw();
         else if(!pcb()&&tool==="select"&&selectedIds.size>1){
-          const targets=doc().items.filter(i=>selectedIds.has(i.id)&&(i.kind==="part"||globalThis.WaffleSchObjects?.rotatable(i)));
-          if(targets.length){const touched=[];edit(()=>{for(const it of targets){if(it.kind==="part")touched.push(...A.transformPart(doc(),it,defs.get(it.def),{angle:((it.angle||0)+step+360)%360},undefined,{defs,query:b=>view.query(doc(),defs,b),avoidPinShorts:true}));else{WaffleSchObjects.rotateItem(it,step);touched.push(it);}}},undefined,()=>touched);}
+          const d=doc(),targets=d.items.filter(i=>selectedIds.has(i.id)&&(i.kind==="part"||globalThis.WaffleSchObjects?.rotatable(i)));
+          if(targets.length){
+            const touched=[];
+            edit(()=>{
+              const rotated=new Set(),wires=[];
+              for(const it of targets){
+                if(it.kind!=="part")continue;
+                const res=A.transformPart(d,it,defs.get(it.def),{angle:((it.angle||0)+step+360)%360},undefined,{defs,query:b=>view.query(d,defs,b),avoidPinShorts:true});
+                for(const r of res){rotated.add(r);touched.push(r);if(r.kind==="wire")wires.push(r);}
+              }
+              for(const it of targets){
+                if(it.kind==="part"||rotated.has(it))continue;
+                WaffleSchObjects.rotateItem(it,step);
+                rotated.add(it);touched.push(it);
+              }
+              if(wires.length&&globalThis.WaffleWireEdit?.autoJunctions)touched.push(...WaffleWireEdit.autoJunctions(d,wires));
+            },undefined,()=>touched);
+          }
         }
         else if(!pcb()&&globalThis.WaffleSchObjects?.rotatable(active())&&tool==="select"){const item=active();edit(()=>WaffleSchObjects.rotateItem(item,step),undefined,[item]);}
         else if(pending || movingObject){ghostAngle=(ghostAngle+step+360)%360;draw();}
@@ -2965,7 +2982,13 @@
     return {kind:doc().kind,documentId:current,
       modal:!!(document.querySelector("dialog:modal, details.work-menu[open]")||e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end")),docView,canvas:!docView&&e.target===canvas,
       interactive:!["select","pan"].includes(tool),tool,selected:selectedIds.size>0,selectionCount:selectedIds.size,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),busRouting:!!routeSession?.bus,
-      get rotatable(){return !!pending || drag?.kind==="text"&&!!drag.t.key || !!fieldSel&&!drag || movingObject?.item.kind==="part" || tool==="sch-place" || tool==="select"&&!drag&&(in3D(activePane)?selectedIds.size>0&&[...selectedIds].some(id=>doc().items.find(i=>i.id===id)?.kind==="part"):!pcb()&&selectedIds.size>1?[...selectedIds].some(id=>{const it=doc().items.find(i=>i.id===id);return it?.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(it);}):selectedIds.size===1&&(active()?.kind==="part"||!pcb()&&!!globalThis.WaffleSchObjects?.rotatable(active())));},
+      get rotatable(){
+        if(pending||drag?.kind==="text"&&drag.t.key||fieldSel&&!drag||movingObject?.item.kind==="part"||tool==="sch-place")return true;
+        if(tool!=="select"||drag||!selectedIds.size)return false;
+        if(in3D(activePane))return doc().items.some(i=>selectedIds.has(i.id)&&i.kind==="part");
+        if(!pcb()&&selectedIds.size>1)return doc().items.some(i=>selectedIds.has(i.id)&&(i.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(i)));
+        return selectedIds.size===1&&(active()?.kind==="part"||!pcb()&&!!globalThis.WaffleSchObjects?.rotatable(active()));
+      },
       canProperties:pcb() && (routing() || tool==="via") || !pcb() && (tool==="place"&&!!pending || tool==="sch-place" || tool==="label"),dragging:drag?.kind==="move"&&!!drag.before,sticky:!!drag?.sticky};
   }
   // Save the first real key strokes until the selected profile can resolve them.
