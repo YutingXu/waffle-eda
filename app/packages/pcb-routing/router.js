@@ -2047,11 +2047,12 @@ globalThis.WaffleRouter = (() => {
   function apply(board, plan, touched) {
     const modify = plan.modify || [];
     if (modify.length) {
-      const byId = new Map();
+      const byId = new Map(), U = globalThis.WaffleUndoStore;
       for (const m of modify) byId.set(m.id, null);
-      // Resolve only the requested IDs against the destination array, preserving the
-      // last match when a board contains repeated IDs.
+      // Resolve only the requested IDs: by the places the undo journal keeps for them, else against the
+      // destination array, preserving the last match when a board contains repeated IDs.
       let pending = byId.size;
+      if (U?.placeOf && pending <= 64) for (const id of byId.keys()) { const i = U.placeOf(board, id); if (i >= 0) { byId.set(id, board.items[i]); pending--; } }
       for (let i = board.items.length - 1; i >= 0 && pending; i--) {
         const it = board.items[i];
         if (byId.get(it.id) !== null) continue;
@@ -2064,7 +2065,10 @@ globalThis.WaffleRouter = (() => {
         touched?.push(it);
       }
     }
-    if (plan.remove?.length) { const gone = new Set(plan.remove); board.items = board.items.filter(it => !gone.has(it.id)); }
+    if (plan.remove?.length) {
+      const gone = new Set(plan.remove);
+      if (globalThis.Waffle?.takeItems) Waffle.takeItems(board, gone); else board.items = board.items.filter(it => !gone.has(it.id));
+    }
     for (const it of plan.add || []) board.items.push(it);
     return board;
   }

@@ -1991,22 +1991,14 @@
     // The edit names what it removes (the wires that only joined a removed part's pins go with it), and
     // the rule book when a calculation's checks go with it.
     const touched=removedAssertions?[{doc:d,items:gone},{fields:["rules"]}]:gone;
-    // (Asked before the edit: the journal's index is withheld while one is under way.)
-    const byPlace=gone.length<=32&&documentItems(d)?.byId.size===d.items.length;
-    edit(()=>{removeItems(doc(),gone,ids,byPlace);if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,touched);
-  }
-  // Takes objects off a document's list: a few by their place, many by one pass over the list. The pass
-  // is also taken while two objects share an id (the journal's index then has fewer ids than the list has
-  // objects), as it removes both.
-  function removeItems(d,targets,ids,byPlace){
-    if(byPlace){
-      for(const item of targets){const at=d.items.indexOf(item);if(at>=0)d.items.splice(at,1);}
-    }else d.items=d.items.filter(i=>!ids.has(i.id));
+    // (Takes them off the list by the places the journal keeps; many, or two objects under one id, by one
+    // pass over the list, which removes both.)
+    edit(()=>{A.takeItems(doc(),ids);if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,touched);
   }
   function storeSelection(copy,cut){
     if(!copy)return;
     const explicit=copy.items.filter(item=>!A.isImplicitWire?.(item)||selectedIds.has(item.id));
-    if(cut && (copy.doc!==current || doc().items.filter(i=>selectedIds.has(i.id)).length!==explicit.length || explicit.some(item=>!selectedIds.has(item.id))))
+    if(cut && (copy.doc!==current || selectedItems().length!==explicit.length || explicit.some(item=>!selectedIds.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
     clipboard=copy;if(cut)deleteSelection();syncTools();
     info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));return copy;

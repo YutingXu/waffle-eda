@@ -376,7 +376,7 @@ globalThis.WaffleUndoStore = (() => {
     if (n.at) {
       const at = n.at, was = n.refs.length - inserted.length;
       for (const op of removed) if (isObj(op[1])) { at.delete(op[1]); if (typeof op[1].id === "string") at.delete(op[1].id); }
-      for (const op of inserted) if (isObj(op[1])) { at.set(op[1], op[0]); if (typeof op[1].id === "string") at.set(op[1].id, op[0]); }
+      for (const op of inserted) if (isObj(op[1])) { at.set(op[1], op[0]); if (typeof op[1].id === "string") { if (at.has(op[1].id)) (n.twins ??= new Set()).add(op[1].id); at.set(op[1].id, op[0]); } }
       if (removed.length || inserted.length && inserted[0][0] < was) n.drift += removed.length + inserted.length;
       if (n.drift > 4096) n.at = null;
     }
@@ -838,10 +838,10 @@ globalThis.WaffleUndoStore = (() => {
     let at = n.at;
     const R = n.refs;
     if (!at) {
-      at = n.at = new Map(); n.drift = 0;
+      at = n.at = new Map(); n.drift = 0; n.twins = null;
       for (let i = R.length - 1; i >= 0; i--) if (isObj(R[i])) {
         at.set(R[i], i);
-        if (typeof R[i].id === "string") at.set(R[i].id, i);
+        if (typeof R[i].id === "string") { if (at.has(R[i].id)) (n.twins ??= new Set()).add(R[i].id); at.set(R[i].id, i); }
       }
     }
     const i = at.get(h);
@@ -854,6 +854,19 @@ globalThis.WaffleUndoStore = (() => {
     }
     at.delete(h);
     return -1;
+  }
+  // Where a document's list holds an object (or the object with an id), by the places the journal keeps:
+  // its index in doc.items, or -1 when the journal cannot say (a list it does not hold, an id two objects
+  // bear or have borne since the places were read, an object it has not recorded or that the list now
+  // holds elsewhere). It costs
+  // the objects that came or went since the places were last read.
+  function placeOf(doc, item) {
+    const docs = root?.kids.get("documents"), k = docs?.t === "l" ? docs.refs.indexOf(doc) : -1, n = k >= 0 ? docs.vals[k]?.kids?.get("items") : null;
+    if (n?.t !== "a" || n.ref !== doc.items || !(isObj(item) || typeof item === "string")) return -1;
+    const i = place(n, item);
+    if (i < 0 || n.twins?.has(isObj(item) ? item.id : item)) return -1;
+    const e = doc.items[i];
+    return e === item || typeof item === "string" && isObj(e) && e.id === item ? i : -1;
   }
   const NONE = new Set();
   // A declared sync of a document's items: the content of the items the edit names, in list order.
@@ -2623,7 +2636,7 @@ globalThis.WaffleUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   const api = {mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, park, resume, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
