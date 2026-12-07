@@ -308,7 +308,7 @@ globalThis.WaffleNetIntentIndex = (() => {
     const raw = project?.signals?.conventions, sigs = project?.signals?.signals || null;
     const old = project && convMemo.get(project);
     // (the conventions read the names of the nets, in order: facts of the same shape name the same)
-    if (old && (old.F === F || old.F.shape === F.shape) && old.raw === raw && old.sigs === sigs) return old.out;
+    if (old && (old.F === F || old.F.shape === F.shape) && old.raw === raw && old.sigs === sigs) { old.F = F; return old.out; }
     const stored = storedConventions(project), group = selectedGroup(raw), grouped = withGroup(stored, group);
     /** @returns {[Map<any, number>, Map<any, string[]>]} counts and examples by value */
     const tally = () => [new Map(), new Map()], NI = N();

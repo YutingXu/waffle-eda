@@ -279,7 +279,7 @@ globalThis.WaffleInsights = (() => {
     // The placed lands of some parts and pads, as padGridOf grids them: [box, land] for each. A pass
     // of the engine keeps the latest it read (opts.lands: id → {item, list}, the edited objects taken
     // out at the start of each pass), so an edit places the lands of the parts around it once.
-    const LAND_KEEP = 256, lands = opts.lands || null;
+    const LAND_KEEP = 32, lands = opts.lands || null;
     const landsOf = i => {
       let e = lands?.get(i.id);
       if (e && e.item === i) { lands.delete(i.id); lands.set(i.id, e); return e.list; }

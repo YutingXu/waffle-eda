@@ -250,13 +250,19 @@ globalThis.WaffleCreepage = (() => {
       basis: t(power ? "creepage.by.port" : "creepage.by.name")};
   }
   function voltages(project, board, defs) {
-    const Xi = X(), F = Xi.facts(project || {documents: [board], library: []}, defs), conv = Xi.conventions(project, F).effective;
+    const Xi = X();
+    let F = Xi.facts(project || {documents: [board], library: []}, defs);
+    const conv = Xi.conventions(project, F).effective;
     let M = null;
     try { M = board && G.WaffleSignals?.model?.(project, board) || null; } catch { M = null; }
     const key = project || board, old = key && vMemo.get(key), locale = G.WaffleI18n?.locale?.();
     // (what a net's voltage reads of the facts, its name's entry and the pins, is the same in facts of
     // the same shape: an object added to or taken from a named net leaves it)
-    if (old && old.board === board && (old.F === F || F.shape != null && old.F.shape === F.shape) && old.conv === conv && old.M === M && old.locale === locale) return old.out;
+    if (old && old.board === board && (old.F === F || F.shape != null && old.F.shape === F.shape) && old.conv === conv && old.M === M && old.locale === locale) {
+      // (the model reads the newest facts from now on: the ones it was made with are let go)
+      if (old.F !== F) { old.setF(F); old.F = F; }
+      return old.out;
+    }
     defs ||= F.defs;
     const read = n => Xi.classify(n, conv);
     let pins = null, sources = null, barriers = null;
@@ -327,7 +333,8 @@ globalThis.WaffleCreepage = (() => {
         barriers: barrierParts().map(({ref, domains, grounds, creepage, clearance}) => ({ref, domains, grounds, creepage, clearance}))};
     }
     const out = {of, read, F, regulators, names: () => F.names.keys(), barriers: barrierParts, evidence: prepareEvidence};
-    if (key) vMemo.set(key, {board, F, conv, M, locale, out});
+    const setF = f => { F = f; out.F = f; };
+    if (key) vMemo.set(key, {board, F, conv, M, locale, out, setF});
     return out;
   }
   // One model per evidence object (the reach a hint reads is kept with the model).
