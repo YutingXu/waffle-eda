@@ -1274,15 +1274,18 @@ globalThis.WaffleConnectivityLive = (() => {
     yield NEXT_TASK;
     return WaffleConnectivity.inspectFull(doc,defs,options);
   }
-  // The pass run now for up to `budget` ms: {result,cost} when it finished, else {work,cost}.
-  function quick(doc,defs,journal,budget){
-    const at=performance.now(),work=stages(doc,defs,journal);let r=work.next();
+  // The pass run now for up to `budget` ms: {result,cost} when it finished, else {work,cost}. (options:
+  // as stages')
+  function quick(doc,defs,journal,budget,options){
+    const at=performance.now(),work=stages(doc,defs,journal,undefined,options);let r=work.next();
     while(!r.done&&r.value!==NEXT_TASK&&performance.now()-at<budget)r=work.next();
     const cost=performance.now()-at;return r.done?{result:r.value,cost}:{work,cost};
   }
   // started: a number runs the pass now for that many ms first (in the edit's own frame, with its
   // geometry): finished, it is published at once (publish(result,cost,true)). Or quick()'s pass.
-  function deferAirwires(doc,defs,journal,stage,key,ready,publish,started){
+  // options: as stages' ({project}: the stored pours' contacts read with the project's rules, as a
+  // batch check reads them).
+  function deferAirwires(doc,defs,journal,stage,key,ready,publish,started,options){
     const recorder=globalThis.WaffleDiagnostics?.performance;
     function put(result,cost,immediate){
       const span=recorder?.begin("connectivity","publish");
@@ -1291,7 +1294,7 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     if(typeof started==="number"){
       const span=recorder?.begin("connectivity","compute");
-      try{started=quick(doc,defs,journal,started);}
+      try{started=quick(doc,defs,journal,started,options);}
       catch(error){span?.end("failed");throw error;}
       if(started.result)span?.ready();
       span?.end("completed");
@@ -1319,7 +1322,7 @@ globalThis.WaffleConnectivityLive = (() => {
         if(use&&!result.value){
           // Another consumer used the same board cache. A still-visible view
           // can finish on its own graph without displacing the other pass.
-          work=stages(doc,defs,journal,new WeakMap());job=continueProjection();return;
+          work=stages(doc,defs,journal,new WeakMap(),options);job=continueProjection();return;
         }
         if(!use){cancel();return;}
         span?.ready();
@@ -1332,7 +1335,7 @@ globalThis.WaffleConnectivityLive = (() => {
     if(started?.work){work=started.work;cost=started.cost;job=continueProjection();return {current:()=>job.current(),cancel};}
     function beginProjection(){
       const at=clock();
-      work=stages(doc,defs,journal);
+      work=stages(doc,defs,journal,undefined,options);
       work.next();cost+=clock()-at;
       job=continueProjection();
     }

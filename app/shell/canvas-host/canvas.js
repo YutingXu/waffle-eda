@@ -1636,6 +1636,9 @@ globalThis.WaffleCanvas = (() => {
         if(repaintAirwires||repaintPours)repaint?.();
       }
     }
+    // The board's project: the stored pours' contacts are read with its rules, as a batch check reads
+    // them (without it, linked pours poured with the project's rules read as stale and join nothing).
+    const connectivityOptions=doc=>{const project=textProject(doc);return project?{project}:undefined;};
     function boardConnectivity(doc,defs) {
       if(doc.kind!=="pcb")return null;
       // The solver is lazy (lazy.js boardRenderers preloads it for a project's boards). A board added to an
@@ -1649,7 +1652,7 @@ globalThis.WaffleCanvas = (() => {
       if(!connectivity || connectivity.doc!==doc || connectivity.rev!==rev){
         if(deferred?.doc===doc)cancelAirwires();
         if(last?.[0]===doc)waitForSave=false;
-        const t=clock(),result=WaffleConnectivity.inspect(doc,defs);
+        const t=clock(),result=WaffleConnectivity.inspect(doc,defs,undefined,connectivityOptions(doc));
         saveConnectivity(doc,rev,result,clock()-t);
       }
       return connectivity.result;
@@ -1737,7 +1740,7 @@ globalThis.WaffleCanvas = (() => {
           if(use){boardConnectivity(doc,cache.defs);repaint();}
         };
         if(stage)request.job=globalThis.WaffleConnectivityLive?.deferAirwires?.(doc,cache.defs,globalThis.WaffleUndoStore,stage,canvas,ready,
-          (result,cost,now)=>{deferred=null;saveConnectivity(doc,rev,result,cost);if(!now)repaint();},4)||stage("airwires",canvas,run);
+          (result,cost,now)=>{deferred=null;saveConnectivity(doc,rev,result,cost);if(!now)repaint();},4,connectivityOptions(doc))||stage("airwires",canvas,run);
         else{const timer=setTimeout(run,30);request.job={current:()=>deferred===request,cancel:()=>clearTimeout(timer)};}
       }
       return connectivity?.doc===doc?connectivity.result:null;
