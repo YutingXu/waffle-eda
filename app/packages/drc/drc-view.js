@@ -99,12 +99,21 @@ globalThis.WaffleDRCView = (() => {
       if (!S()?.pending?.("pour-drc", d) && !S()?.running?.("pour-drc")) S()?.plan?.("pour-drc");
       return;
     }
+    // As poured copper, the findings wait for the shorts of this revision (shortsClient).
+    if (!batch && boardShorts(d) && state.shortsAt !== key) {
+      if (!held) pending(d);
+      if (!S()?.pending?.("drc-shorts", d) && !S()?.running?.("drc-shorts")) S()?.plan?.("drc-shorts");
+      return;
+    }
     const replacesBatch = held && list !== state.heldBatch;
     if (replacesBatch) state.heldBatch = null;
     state.readyAt = key;
     state.pendingAt = state.errorAt = null;
     // Poured copper verified against the Clearance rules (drc-pours.js), kept until the next verification.
     if (state.pours?.length && R().checkSelected(d,"clearance",onlineMode)) list = list.concat(state.pours);
+    // The board worker leaves Short-Circuit out: the whole board's shorts, from the editor's connectivity
+    // (a batch check's own, after it).
+    if (boardShorts(d)) list = list.filter(v => v.type !== "short").concat(state.shortsAt === key && state.shorts || EMPTY);
     const split = waivers(d) ? WaffleDRCWaivers.split(d, list) : null;
     shown.set(d.id, split ? split.active : list);
     if (split?.waived.length) waivedShown.set(d.id, split.waived.map(x => ({...x.violation, waived:x.waiver}))); else waivedShown.delete(d.id);
@@ -241,7 +250,7 @@ globalThis.WaffleDRCView = (() => {
       if (modules.length) await WaffleLazy.need(modules);
       const version = boardVersion(d), session = sessionFor(d);
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,have,...options},session);
+        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,...options},session);
       const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
       return whole(d, checked, have) ?? ask();
     };
@@ -455,6 +464,8 @@ globalThis.WaffleDRCView = (() => {
         last = {doc:d, result, stamp:versionAtStart, options};
         state.pours = pours;
         state.poursAt = R().checkSelected(d,"clearance",options) ? stamp(d) : null;
+        // (the batch check's shorts are the whole board's: the markers show them until the next edit)
+        if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short"); state.shortsAt = versionAtStart;}
         state.onlineAt = seeded ? versionAtStart : null;
         state.wantsStore = wantsStore;
         state.version = v; state.waivers = globalThis.WaffleDRCWaivers;
@@ -547,6 +558,7 @@ globalThis.WaffleDRCView = (() => {
         } finally {work.connections?.return();}
       }});
     if (!hosted()) pourClient();
+    else shortsClient();
     certsClient();
   }
   // Poured copper against the Clearance rules (drc-pours.js), lazily in idle slices after a refill or
@@ -581,6 +593,39 @@ globalThis.WaffleDRCView = (() => {
           if (state.publishedAt === stamp(d) && manual?.doc !== d) {show(d, state.published); redrawBoard(d); refreshMessages(d);}
           return r.value;
         })();
+      }});
+  }
+  // Online Short-Circuit in the editor: the board worker leaves it out (its requests say shorts: false),
+  // and the findings come from the editor's connectivity of the whole board (connectivity-live.js, the
+  // graph the ratsnest keeps), brought up to date in slices after each edit: a short is one pair of nets
+  // on one island, which a check of the objects near an edit cannot tell.
+  const boardShorts = d => hosted() && !!R()?.checkSelected?.(d, "short", onlineMode);
+  let shortsLoad = null;
+  function shortsClient() {
+    S()?.client?.({id:"drc-shorts", key:d => "drc-shorts:" + d.id, phase:() => "rules", unrecorded:"sync",
+      enabled:() => enabled, docs:() => visibleBoards(),
+      due:d => {
+        if (!R() || !boardShorts(d) || stateFor(d).shortsAt === stamp(d)) return false;
+        if (globalThis.WaffleConnectivityLive) return true;
+        const L = globalThis.WaffleLazy;
+        if (!shortsLoad && L?.modules?.().includes("WaffleConnectivityLive"))
+          shortsLoad = L.need("WaffleConnectivityLive").then(() => {shortsLoad = null; S()?.plan?.("drc-shorts", {now:true});}, error => {shortsLoad = null; unavailable(d, error);});
+        return false;
+      },
+      *start(d) {
+        const revision = stamp(d), project = host.project(), defs = host.defs(), U = globalThis.WaffleUndoStore, live = globalThis.WaffleConnectivityLive;
+        let work = live.stages(d, defs, U, undefined, {project}), r;
+        try {
+          for (r = work.next(); !r.done; r = work.next()) yield r.value ? S().WAIT : undefined;
+          // (the ratsnest took the shared graph during a yield: this board's own pass)
+          if (!r.value) {work = live.stages(d, defs, U, new WeakMap(), {project}); for (r = work.next(); !r.done; r = work.next()) yield r.value ? S().WAIT : undefined;}
+        } finally {work.return();}
+        if (revision !== stamp(d) || !r.value) return null;
+        const state = stateFor(d);
+        state.shorts = R().shortFindings(d, defs, rulesOf(d, project), r.value, {project});
+        state.shortsAt = revision;
+        if (state.publishedAt === revision && manual?.doc !== d) {show(d, state.published); redrawBoard(d); refreshMessages(d);}
+        return state.shorts;
       }});
   }
   // The certificate store for Clearance (drc-certs.js), built in idle slices once a board is checked

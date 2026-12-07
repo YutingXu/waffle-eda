@@ -296,9 +296,11 @@ globalThis.WaffleDRCOnline = (() => {
   // the objects near an edit then gives what a full check gives without checking a type on the whole
   // board, as it must for a rule that found more than the limit (a full check keeps the first ones it
   // visits, which a check near an edit cannot tell).
-  function online({budget = 30, maxDirty = 400, limit: LIMIT = Infinity} = {}) {
+  // shorts: false leaves Short-Circuit to the caller, which takes the whole board's shorts from its own
+  // connectivity (drc-view.js): a check of the objects near an edit sees only part of an island.
+  function online({budget = 30, maxDirty = 400, limit: LIMIT = Infinity, shorts = true} = {}) {
     let state = null, partMs = 8;
-    const types = (doc = state?.doc) => (R().checkedTypes || Object.keys(R().types)).filter(t => !(R()?.NET_WIDE || NET_WIDE).has(t) && R().checkSelected(doc,t,onlineMode));
+    const types = (doc = state?.doc) => (R().checkedTypes || Object.keys(R().types)).filter(t => !(R()?.NET_WIDE || NET_WIDE).has(t) && (shorts || t !== "short") && R().checkSelected(doc,t,onlineMode));
     const ownerBounds = (geometry, doc, id) => WaffleGeometryReceipts.ownerBounds(geometry,
       {documentId:doc.id,instancePath:[],kind:"item",id});
     // The board scan's resolver reads the board's own fields, its stack, the library and the mask and
@@ -399,7 +401,8 @@ globalThis.WaffleDRCOnline = (() => {
     }
     // Shorts on the whole board: the editor's incremental connectivity (connectivity-live.js) through the
     // undo journal, the cache the ratsnest keeps, so a check after the airwires were drawn reuses it.
-    const connections = (doc, defs, hint) => hint?.journal && globalThis.WaffleConnectivityLive && globalThis.WaffleConnectivity ? () => WaffleConnectivity.inspect(doc, defs, hint.journal) : undefined;
+    // (with the project, as a batch check reads them: the stored pours' contacts are read with its rules)
+    const connections = (doc, defs, hint) => hint?.journal && globalThis.WaffleConnectivityLive && globalThis.WaffleConnectivity ? () => WaffleConnectivity.inspect(doc, defs, hint.journal, {project:hint.project}) : undefined;
     // A whole-board pass starts the engine's reading of the journal here. The scope table's first step
     // reads the board, so it is made with the pass and the first edit after it is answered narrowly.
     function started(doc, defs, rules, project, store, key, given) {
@@ -670,7 +673,10 @@ globalThis.WaffleDRCOnline = (() => {
       if (state.capped.has("clearance")) state.certs = null;
       // The checks of the objects near an edit: not the ones that read poured copper while it changed, and
       // not a type with a rule past the limit.
-      const store = state.certs, all = types(), local = all.filter(t => !(copperChanged && COPPER_TYPES.has(t)) && !state.capped.has(t));
+      // Short-Circuit from the whole board's connectivity when the caller has it (the editor's, through the
+      // journal: what the edit changed), not from the objects near the edit, which see part of an island.
+      const all = types(), whole = all.includes("short") ? hint?.connections ?? connections(doc, defs, hint) : null;
+      const store = state.certs, local = all.filter(t => !(copperChanged && COPPER_TYPES.has(t)) && !state.capped.has(t) && !(whole && t === "short"));
       const noClear = store ? local.filter(t => t !== "clearance") : local;
       if (store && dirty.size) store.update(dirty, changedItems);
       const time = typeof opts?.timeRemaining === "function" ? opts.timeRemaining : null;
@@ -711,6 +717,10 @@ globalThis.WaffleDRCOnline = (() => {
           : violations.filter(v => !isPair(v)).concat(store.violations());
       }
       const left = k < parts.length ? parts.slice(k) : null;
+      if (whole) {
+        const conn = typeof whole === "function" ? whole() : whole;
+        violations = violations.filter(v => v.type !== "short").concat(R().shortFindings(doc, defs, rules, conn, {compiled:state.compiled, project:hint?.project, limit:LIMIT}));
+      }
       if (copperChanged && !left) violations = refreshCopper(violations);
       if (all.includes(PAIRS) && !state.capped.has(PAIRS)) violations = pairWide(violations, dirty);
       if (!left) violations = boardWide(violations);
