@@ -725,7 +725,7 @@ globalThis.WaffleInsightsPCB = (() => {
   function vipCheck(ctx, scope) {
     const out = [];
     const among = ctx.landsIn(scope?.boxes || null);
-    for (const v of ctx.itemsIn(scope?.boxes || null, null, VIAS)) {
+    for (const v of ctx.itemsIn(scope?.boxes || null, null, VIAS, true)) {
       if (v.kind !== "via" || !Number.isFinite(v.x) || (scope?.boxes && !scope.boxes.some(b => ctx.inBox([v.x, v.y], b)))) continue;
       if (FILLED.has(v.ipc4761) || ctx.ruleCovers("hdiVias", {net: v.net || ""})) continue;
       const at = [v.x, v.y], from = v.fromLayer || "Top", to = v.toLayer || "Bottom";
@@ -853,7 +853,7 @@ globalThis.WaffleInsightsPCB = (() => {
     // that near reach the edited region are checked; each reads the lands its box meets in the order
     // of the grid of every land, so each finds the same first pad as a whole-board pass.
     const near = scope?.boxes ? scope.boxes.map(b => ctx.grow(b, 3)) : null;
-    for (const i of ctx.itemsIn(near, null, SILK_KINDS)) {
+    for (const i of ctx.itemsIn(near, null, SILK_KINDS, true)) {
       if (!(i.kind === "graphic" || i.kind === "label") || !SILK.test(i.layer || "")) continue;
       // The label's own box: the pads it is tested against are found from it and, where it has no lines, in it.
       const box = ctx.itemBox(i);

@@ -271,44 +271,47 @@ globalThis.WaffleInsights = (() => {
       }
       return out;
     };
-    const padGridOf = pads => {
-      const C = WaffleLandContours, g = grid(2);
-      for (const p of pads) for (const q of C.placedCopper(p.pad, p.part, copper)) g.insert(C.contactBox(q), {...p, ...q});
-      return g;
-    };
-    // The placed lands of some parts and pads, as padGridOf grids them: [box, land] for each. A pass
+    // The placed lands of some parts and pads, as padGrid grids them: [box, land] for each. A pass
     // of the engine keeps the latest it read (opts.lands: id → {item, list}, the edited objects taken
     // out at the start of each pass), so an edit places the lands of the parts around it once.
-    // A part of many lands keeps them gridded too (grid: land k at 2k of the list).
     const LAND_KEEP = 32, lands = opts.lands || null, landMemo = lands ? null : new Map();
     const landEntry = i => {
       let e = (lands || landMemo).get(i.id);
       if (e && e.item === i) { if (lands) { lands.delete(i.id); lands.set(i.id, e); } return e; }
       const C = WaffleLandContours, list = [];
       for (const p of padsOf([i])) for (const q of C.placedCopper(p.pad, p.part, copper)) list.push(C.contactBox(q), {...p, ...q});
-      e = {item: i, list, grid: null};
+      e = {item: i, list};
       (lands || landMemo).set(i.id, e);
       if (lands && lands.size > LAND_KEEP) lands.delete(lands.keys().next().value);
       return e;
     };
+    // The boxes of an object's lands (4 numbers each, NaN for none), kept from pass to pass for every
+    // object a pass read (opts.landBoxes: id → {item, boxes}; the edited objects are taken out at the
+    // start of each pass, and a whole-board pass fills it as it grids every land).
+    const landBoxes = opts.landBoxes || null;
+    const boxesOf = list => { const b = new Float64Array(list.length * 2); for (let j = 0; j < list.length; j += 2) { const q = list[j]; for (let c = 0; c < 4; c++) b[2 * j + c] = q && Number.isFinite(q[c]) ? q[c] : NaN; } return b; };
+    const landBoxesOf = i => {
+      const e = landBoxes?.get(i.id);
+      if (e && e.item === i) return e.boxes;
+      const b = boxesOf(landEntry(i).list);
+      landBoxes?.set(i.id, {item: i, boxes: b});
+      return b;
+    };
     // The lands that meet a box, read from the parts and pads there, in the order a grid of every
     // land (padGrid) gives them: by the first cell of the box each meets (columns, then rows), then
-    // in document order. Only the lands of the parts and pads whose boxes meet the box are placed.
+    // in document order. Only an object with a land that meets the box has its lands placed.
     // among: the parts and pads around the places a check asks about, read once (in document order).
     const LCELL = 2, landsAt = (b, fn, among) => {
       const cand = [], near = [];
-      // (among's objects by their boxes, gridded when first asked: index into its list, so in order)
-      if (!among.grid) { among.grid = grid(LCELL); among.items.forEach((i, k) => among.grid.insert(ctx.boxOf(i), k)); }
-      among.grid.query(b, k => near.push(k));
-      near.sort((u, v) => u - v);
-      const take = (l, j) => { const q = l[j]; if (q && q.every(Number.isFinite) && overlaps(q, b)) cand.push(q, l[j + 1]); };
-      for (const k of near) {
-        const e = landEntry(among.items[k]), l = e.list;
-        if (l.length > 32) {
-          if (!e.grid) { e.grid = grid(LCELL); for (let j = 0; j < l.length; j += 2) e.grid.insert(l[j], j); }
-          // (in the order it meets them, by cell and then in the list's order, as the sort below wants)
-          e.grid.query(b, j => take(l, j));
-        } else for (let j = 0; j < l.length; j += 2) take(l, j);
+      // (among's objects by their boxes, gridded when first asked; those met are put in document order)
+      if (!among.grid) { among.grid = grid(LCELL); for (const i of among.items) among.grid.insert(ctx.boxOf(i), i); }
+      among.grid.query(b, i => near.push(i));
+      if (near.length > 1) near.sort((u, v) => ctx.rank(u) - ctx.rank(v));
+      for (const i of near) {
+        const B = landBoxesOf(i);
+        let l = null;
+        // (a box with a NaN meets nothing, as the grid leaves it out)
+        for (let j = 0; j < B.length; j += 4) if (B[j] <= b[2] && B[j + 2] >= b[0] && B[j + 1] <= b[3] && B[j + 3] >= b[1]) { l ??= landEntry(i).list; cand.push(l[j / 2], l[j / 2 + 1]); }
       }
       if (cand.length > 2) {
         const bx = Math.floor(b[0] / LCELL), by = Math.floor(b[1] / LCELL), n = cand.length / 2, at = new Array(n), cx = new Float64Array(n), cy = new Float64Array(n);
@@ -331,14 +334,23 @@ globalThis.WaffleInsights = (() => {
     ctx.pass = opts.pass ?? null;
     ctx.change = opts.change ?? null;
     // The objects whose boxes meet one of boxes (null: every object), in document order. keep: the
-    // objects the caller wants; kinds: the kinds it asks about (null: every kind), the others left out.
-    ctx.itemsIn = (boxes, keep = null, kinds = null) => !boxes ? (kinds ? doc.items.filter(i => kinds.includes(i.kind)) : doc.items) : opts.itemsIn ? opts.itemsIn(boxes, keep, kinds) :
+    // objects the caller wants; kinds: the kinds it asks about (null: every kind), the others left out;
+    // any: a caller that reads each object alone, which takes them in any order.
+    ctx.itemsIn = (boxes, keep = null, kinds = null, any = false) => !boxes ? (kinds ? doc.items.filter(i => kinds.includes(i.kind)) : doc.items) : opts.itemsIn ? opts.itemsIn(boxes, keep, kinds, any) :
       doc.items.filter(i => { if (kinds && !kinds.includes(i.kind) || keep && !keep(i)) return false; const b = ctx.boxOf(i); return b && boxes.some(q => overlaps(b, q)); });
     // The lands meeting a box, in the order of the grid of every land: fn(land) for each. among (a
     // pass over some boxes): the parts and pads in boxes that hold every box asked about.
-    ctx.landsIn = boxes => boxes ? {items: ctx.itemsIn(boxes, null, LANDS), grid: null} : null;
+    ctx.landsIn = boxes => boxes ? {items: ctx.itemsIn(boxes, null, LANDS, true), grid: null} : null;
     ctx.landsAt = (among, b, fn) => among ? landsAt(b, fn, among) : ctx.padGrid.query(b, fn);
-    lazyProp(ctx, "padGrid", () => padGridOf(ctx.pads));
+    lazyProp(ctx, "padGrid", () => {
+      const C = WaffleLandContours, g = grid(2);
+      for (const i of doc.items) {
+        const list = [];
+        for (const p of padsOf([i])) for (const q of C.placedCopper(p.pad, p.part, copper)) { const b = C.contactBox(q), x = {...p, ...q}; g.insert(b, x); list.push(b, x); }
+        if (landBoxes && list.length) landBoxes.set(i.id, {item: i, boxes: boxesOf(list)});
+      }
+      return g;
+    });
     lazyProp(ctx, "netItems", () => { const m = new Map(); for (const i of doc.items) for (const n of G.WaffleEditSummary.netsOf(i)) if (n) { if (!m.has(n)) m.set(n, []); m.get(n).push(i); } return m; });
     ctx.netItemsOf = net => opts.netItems ? opts.netItems(net) : ctx.netItems.get(net) || [];
     ctx.netNames = () => opts.netNames ? opts.netNames() : [...ctx.netItems.keys()];
@@ -726,7 +738,7 @@ globalThis.WaffleInsights = (() => {
         boxOf: kept,
         // keep: the objects a caller wants (others are passed over before they are put in order);
         // kinds: the kinds of object it asks about (null: all), whose grids alone are read.
-        itemsIn(boxes, keep = null, kinds = null) {
+        itemsIn(boxes, keep = null, kinds = null, any = false) {
           const out = [], n = boxes.length, B = ix.box, items = ix.items;
           if (ix.tick === 0x7fffffff) { ix.seen.fill(0); ix.tick = 0; }
           const q = ++ix.tick, seen = ix.seen;
@@ -764,7 +776,7 @@ globalThis.WaffleInsights = (() => {
             const b = nx.box;
             if (b && boxes.some(q => overlaps(b, q)) && (!keep || keep(nx.item))) out.push(nx.item);
           }
-          return out.length > 1 ? out.sort((a, b) => rank(a) - rank(b)) : out;
+          return out.length > 1 && !any ? out.sort((a, b) => rank(a) - rank(b)) : out;
         },
         // In document order, as a full pass reads them: a check that takes the first of several
         // (the nearest of two tracks as near, a pair's first track) then takes the same one.
@@ -903,9 +915,9 @@ globalThis.WaffleInsights = (() => {
       const gen = kind === "pcb" ? signalsGen(project, doc) : null;
       const ruleFacts = !full && st.ruleFacts?.gen === gen && [...nets].every(n => st.ix.byNet.has(n)) ? st.ruleFacts : {gen};
       // The lands kept from earlier passes, but those of the objects this pass changed (all on a full pass).
-      if (full || !st.lands) st.lands = new Map();
-      else for (const id of dirty) st.lands.delete(id);
-      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, ruleFacts, lands: kind === "pcb" ? st.lands : null, pass: env ? {from: full ? null : passFrom, to: passTo} : null, change: full ? null : change});
+      if (full || !st.lands) { st.lands = new Map(); st.landBoxes = new Map(); }
+      else for (const id of dirty) { st.lands.delete(id); st.landBoxes.delete(id); }
+      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, ruleFacts, lands: kind === "pcb" ? st.lands : null, landBoxes: kind === "pcb" ? st.landBoxes : null, pass: env ? {from: full ? null : passFrom, to: passTo} : null, change: full ? null : change});
       if (boxes && boxes.length > 24) boxes = [boxes.reduce((u, b) => union(u, b), null)];
       const hit = list => !!kinds && [...kinds].some(k => list.includes(k));
       // Whether an edit concerns a check at all: a pour check reads the poured regions and the objects of
