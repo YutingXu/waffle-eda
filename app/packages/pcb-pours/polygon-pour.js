@@ -1028,10 +1028,24 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return false;
     }
-    function planAgain(task,old,digests){
+    // changed (plannedGroups): the places of the shapes that may differ from the plan's task, which this
+    // task is but for them; every other shape is the one the plan has in its place.
+    function planAgain(task,old,digests,changed=null){
       const shapes=task.shapes,N=shapes.length,M=old.N,od=old.digests,K=task.K;
       if(old.K!==K||old.hasBoard!==task.hasBoard||N<2)return null;
       const eq=(j,i)=>digests[2*j]===od[2*i]&&digests[2*j+1]===od[2*i+1];
+      if(changed&&N===M)return planFollowing(task,old,digests,changed,eq);
+      return planMatched(task,old,digests,eq);
+    }
+    function planFollowing(task,old,digests,changed,eq){
+      const N=task.shapes.length,from=new Int32Array(N),to=new Int32Array(N);
+      for(let j=0;j<N;j++){from[j]=j;to[j]=j;}
+      let unmatched=0;
+      for(let q=0;q<changed.length;q++){const j=changed[q];if(from[j]>=0&&!eq(j,j)){from[j]=-1;to[j]=-1;unmatched++;}}
+      return planFrom(task,old,digests,from,to,unmatched,0,0);
+    }
+    function planMatched(task,old,digests,eq){
+      const shapes=task.shapes,N=shapes.length,M=old.N,od=old.digests;
       let a=0;while(a<N&&a<M&&eq(a,a))a++;
       let b=0;while(b<N-a&&b<M-a&&eq(N-1-b,M-1-b))b++;
       // from[j]: the last task's shape that is shape j now; to[i]: where the last task's shape i is now.
@@ -1056,6 +1070,11 @@ globalThis.WafflePolygonPour=(()=>{
         }
         unmatched-=got;
       }
+      return planFrom(task,old,digests,from,to,unmatched,a,b);
+    }
+    // The groups from the shapes matched to the plan's (from, to: -1 for a shape that came or went).
+    function planFrom(task,old,digests,from,to,unmatched,a,b){
+      const shapes=task.shapes,N=shapes.length,M=old.N,K=task.K;
       if(unmatched>Math.max(64,N>>3))return null;
       const G=old.groups.length,apart=new Uint8Array(G),ob=old.boxes,boxes=new Int32Array(4*N),came=[],moved=[];
       for(let i=a;i<M-b;i++)if(to[i]<0){apart[old.groupOf[i]]=1;moved.push(ob[4*i],ob[4*i+1],ob[4*i+2],ob[4*i+3]);}
@@ -1079,7 +1098,7 @@ globalThis.WafflePolygonPour=(()=>{
         }
       }
       const again=[];let n=0,edges=0;
-      for(let j=0;j<N;j++){const i=from[j],w=shapes[j].ring.length/2;n+=w;if(i<0||apart[old.groupOf[i]]){again.push(j);edges+=w;}}
+      for(let j=0;j<N;j++){const i=from[j],w=ringWords(shapes[j])/2;n+=w;if(i<0||apart[old.groupOf[i]]){again.push(j);edges+=w;}}
       if(again.length>N>>1)return null;
       // Each shape's group now, numbered as `ordered` is filled.
       const groupOf=new Int32Array(N).fill(-1),ordered=[];
@@ -1099,7 +1118,7 @@ globalThis.WafflePolygonPour=(()=>{
         for(let k=0;k<again.length;k++){
           let g=byOwner.get(owner[k]);
           if(!g){byOwner.set(owner[k],g={indices:[],weight:0,base:null,stood:false,number:ordered.length});ordered.push(g);}
-          g.indices.push(again[k]);g.weight+=shapes[again[k]].ring.length/2;groupOf[again[k]]=g.number;
+          g.indices.push(again[k]);g.weight+=ringWords(shapes[again[k]])/2;groupOf[again[k]]=g.number;
         }
       }
       if(ordered.length<2)return null;
@@ -1134,16 +1153,26 @@ globalThis.WafflePolygonPour=(()=>{
     }
     // A content cache's groups for this task: from the plan it kept, else joined afresh. The new plan
     // goes to cache.next.
+    // task.token names this task; task.base the one it follows, with task.changed the places of the
+    // shapes that may differ from it. Where the kept plan is of that task, only those are hashed.
     function plannedGroups(task,cache){
-      const digests=shapeDigests(task.shapes),old=cache.previous.plan;
+      const old=cache.previous.plan,N=task.shapes.length;
+      const changed=old&&task.changed&&task.base!=null&&old.token===task.base&&old.N===N?task.changed:null;
+      let digests;
+      if(changed){
+        digests=old.digests.slice();
+        const one=[];for(let q=0;q<changed.length;q++){const j=changed[q];one[0]=task.shapes[j];const d=shapeDigests(one);digests[2*j]=d[0];digests[2*j+1]=d[1];}
+        if(cache.stats)cache.stats.planFollowed=(cache.stats.planFollowed||0)+1;
+      }else digests=shapeDigests(task.shapes);
       let g=null;
-      if(old){try{g=planAgain(task,old,digests);}catch{g=null;}}
+      if(old){try{g=planAgain(task,old,digests,changed);}catch{g=null;}}
       if(cache.stats)cache.stats[g?"planKept":"planJoined"]=(cache.stats[g?"planKept":"planJoined"]||0)+1;
       if(!g){
         const steps=partitionGroups(task,true);let r=steps.next();while(!r.done)r=steps.next();
         g=r.value;if(!g)return null;
         g.state=planOf(task,digests,g.boxes,g.ordered,null);
       }
+      g.state.token=task.token??null;
       cache.next.plan=g.state;
       return g;
     }
@@ -1158,15 +1187,17 @@ globalThis.WafflePolygonPour=(()=>{
     function shapeDigests(shapes){
       const out=new Float64Array(2*shapes.length);
       for(let k=0;k<shapes.length;k++){
-        const {cls,sign,ring,tags}=shapes[k];
-        let a=0x811c9dc5,b=0x9e3779b9,c=0x85ebca6b,d=0xc2b2ae35,v=cls*4+(sign>0?1:0)+(tags?2:0);
-        a=Math.imul(a^v,0x01000193);b=Math.imul((b<<5|b>>>27)^ring.length,0x9e3779b1);
-        for(let i=0;i<ring.length;i++){
+        // (a packed shape: its ring is words [o, e) of its data, its tags the nt words after them)
+        const s=shapes[k],lazy=s instanceof PackedShape,ring=lazy?s.d:s.ring,from=lazy?s.o:0,end=lazy?s.e:ring.length;
+        const tags=lazy?(s.nt>=0?s.d:null):s.tags,t0=lazy?s.e:0,t1=lazy?s.e+s.nt:tags?tags.length:0;
+        let a=0x811c9dc5,b=0x9e3779b9,c=0x85ebca6b,d=0xc2b2ae35,v=s.cls*4+(s.sign>0?1:0)+(tags?2:0);
+        a=Math.imul(a^v,0x01000193);b=Math.imul((b<<5|b>>>27)^(end-from),0x9e3779b1);
+        for(let i=from;i<end;i++){
           v=ring[i];
           a=Math.imul(a^v,0x01000193);b=Math.imul((b<<5|b>>>27)^v,0x9e3779b1);
           c=Math.imul(c+v|0,0x85ebca6b);c^=c>>>15;d=Math.imul(d^(v+0x165667b1|0),0xc2b2ae35);d=d<<13|d>>>19;
         }
-        if(tags)for(let i=0;i<tags.length;i++){
+        if(tags)for(let i=t0;i<t1;i++){
           v=tags[i];
           a=Math.imul(a^v,0x01000193);b=Math.imul((b<<5|b>>>27)^v,0x9e3779b1);
           c=Math.imul(c+v|0,0x85ebca6b);c^=c>>>15;d=Math.imul(d^(v+0x165667b1|0),0xc2b2ae35);d=d<<13|d>>>19;
@@ -1746,7 +1777,7 @@ globalThis.WafflePolygonPour=(()=>{
       // Small worker solves can go straight to WebAssembly in their wire format.
       // (not with a component cache: that solve goes by components whatever its size)
       const direct=task.unpartitioned||!cache?.next&&task.packed&&task.data.length<2*PARALLEL_EDGES;
-      if(task.packed&&!direct)task=unpack(task);
+      if(task.packed&&!direct)task=cache?.content&&cache.next?unpackLazy(task):unpack(task);
       const fast=direct?globalThis.WaffleEngine?.pourSolve?.(task):nativeSolve(task,cache?.next?cache:null);
       if(fast)return fast;
       if(task.packed)task=unpack(task);
@@ -1985,6 +2016,21 @@ globalThis.WafflePolygonPour=(()=>{
         shape?.(data,o,end,cls,sign,k,nt);o=end+Math.max(0,nt);
       }
       if(anchor)for(let k=0;k<nAnchors;k++){const n=head[h++];anchor(data,o,o+n,k);o+=n;}
+    }
+    // A shape of a packed task read where it lies (unpackLazy): its ring and tags are views made when
+    // first read. A solve of a pour whose groups mostly stand reads few rings: shapeDigests and
+    // ringWords read the packed words directly, and a plan that follows the task's changed shapes
+    // (plannedGroups) reads only those.
+    class PackedShape{
+      constructor(d,o,e,cls,sign,nt){this.d=d;this.o=o;this.e=e;this.cls=cls;this.sign=sign;this.nt=nt;this.r=null;this.t=undefined;}
+      get ring(){return this.r||(this.r=this.d.subarray(this.o,this.e));}
+      get tags(){if(this.t===undefined)this.t=this.nt>=0?this.d.subarray(this.e,this.e+this.nt):null;return this.t;}
+    }
+    const ringWords=s=>s instanceof PackedShape?s.e-s.o:s.ring.length;
+    function unpackLazy(p){
+      const {packed,nShapes,nAnchors,head,data,...rest}=p,shapes=new Array(nShapes),anchors=new Array(nAnchors);
+      spans(p,(d,from,end,cls,sign,k,nt)=>{shapes[k]=new PackedShape(d,from,end,cls,sign,nt);},(d,from,end,k)=>{anchors[k]=d.subarray(from,end);});
+      return {...rest,shapes,anchors};
     }
     function unpack(p){
       const {packed,nShapes,nAnchors,head,data,...rest}=p,shapes=new Array(nShapes),anchors=new Array(nAnchors);
@@ -3515,6 +3561,9 @@ globalThis.WafflePolygonPour=(()=>{
         const final=anchored?{...kept.final,anchors:kept.final.anchors.slice()}:kept.final,links=anchored?kept.links.slice():kept.links;
         if(anchored&&sp){sp.lands=sp.lands.slice();sp.anchors=sp.anchors.slice();}
         let envAgain=spoked;
+        // The places of the task this mend writes, for the solve worker that keeps its plan
+        // (repourParallel follow): a task whose list outgrew TASK_CHANGES is sent whole.
+        const changes=kept.task.changes||=[];
         for(const e of edits){
           if(e.gone){previous.sources.delete(e.id);continue;}
           if(e.record){previous.sources.set(e.id,e.record);continue;}
@@ -3523,6 +3572,7 @@ globalThis.WafflePolygonPour=(()=>{
           for(let q=0;q<e.ns;q++){
             const a=old.shapes[q].areaInteger,b=given[q].areaInteger;
             if(!b)continue;
+            if(changes.length<TASK_CHANGES)changes.push(at);else kept.task.changesLost=true;
             T[at++]=b;
             // What can cut a spoke (job.spokes.env): the same place when both shapes are over one.
             if(sp&&!envAgain){
@@ -7487,6 +7537,17 @@ globalThis.WafflePolygonPour=(()=>{
   // options.concurrency: at most this many solves at once (speculation: 1).
   // options.idle(ms): work for the caller while every pour waits on a solve (Repour All: the commit
   // plan's board pass, the paths of pours already done); runs about ms, true while more is left.
+  // A stage 1 task sent to the worker that keeps its pour's plan (route: a live refill's sticky solvers)
+  // goes with a token; a task sent before goes with that token as its base and the places a mend has
+  // written since (task.changes), so the worker hashes and matches only those (PourCore plannedGroups).
+  // A worker whose plan is of another task (a solve that failed, a fresh worker) plans as before.
+  const TASK_CHANGES=4096;let taskTokens=0;
+  function follow(task,route){
+    if(!route||route.stage!==1||!Array.isArray(task.shapes))return null;
+    const base=task.sentToken??null,changes=task.changes,lost=!!task.changesLost,token=++taskTokens;
+    task.sentToken=token;task.changes=[];task.changesLost=false;
+    return base!=null&&changes&&!lost?{token,base,changed:Int32Array.from(changes)}:{token};
+  }
   async function repourParallel(doc,defs,options={},pool=solvePool()){
     const t0=now(),only=options.only?new Set(options.only):null,previous=doc.pcbDrawing?.pours||[],control=options.control;
     const active=()=>!control?.stopped&&(!options.active||options.active());
@@ -7500,12 +7561,14 @@ globalThis.WafflePolygonPour=(()=>{
     const run=(task,progress,route)=>{
       // Without a pool: on this thread, in idle time, within the budget (mainSolve).
       if(!pool)return mainSolve(task,{budgetMs:budget>0?budget:Infinity});
-      const post=(t,progress)=>{
+      const post=(t,progress,followed=null)=>{
         const move=typeof t.rebuild==="function",pk=CORE.pack(t,move);
+        delete pk.task.changes;delete pk.task.changesLost;delete pk.task.sentToken;
+        if(followed){Object.assign(pk.task,followed);if(followed.changed)pk.transfer.push(followed.changed.buffer);}
         return pool.run(pk.task,pk.transfer,progress,move?()=>({...t,componentData:t.rebuild()}):t,route);
       };
       const workers=Math.min(pool.size,options.concurrency??Infinity,options.limit?.()??Infinity);
-      if(!pool.available||pool.busy||PARTITIONING.get(pool)||workers<2)return post(task,progress);
+      if(!pool.available||pool.busy||PARTITIONING.get(pool)||workers<2)return post(task,progress,follow(task,route));
       const plan=CORE.partitionSteps(task,workers);
       if(plan.next().done)return post(task,progress);
       PARTITIONING.set(pool,(PARTITIONING.get(pool)||0)+1);
@@ -10735,5 +10798,5 @@ globalThis.WafflePolygonPour=(()=>{
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
-    mainSolve,_internal:{heldRules,signedKept,sameIslands,signRows,followRows,takeRow,followedRows,signFollowed,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{follow,heldRules,signedKept,sameIslands,signRows,followRows,takeRow,followedRows,signFollowed,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();

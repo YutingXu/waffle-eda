@@ -421,8 +421,12 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
     const span = 800 + side * pitch;
     const outline = {cls: 0, sign: 1, tags: null, ring: Int32Array.from([0, 0, span, 0, span, span, 0, span])};
     const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
-    let kept = new Map(), steps = 0, ring = null;
+    // A step that moves an obstacle in place sends the task as a solve worker gets it from a mended
+    // preparation: with a token, the last task's token as its base and the place that changed
+    // (PourCore plannedGroups then hashes and matches that shape alone).
+    let kept = new Map(), steps = 0, ring = null, token = 0, changed = null;
     for (let step = 0; step < 60; step++) {
+      changed = null;
       if (step) {
         const at = Math.floor(r() * obstacles.length), sh = obstacles[at], kind = step % 5, far = kind === 3;
         const dx = Math.round((r() - .5) * (far ? 3 * pitch : 260)), dy = Math.round((r() - .5) * (far ? 3 * pitch : 260)), moved = {...sh, ring: sh.ring.map((v, i) => v + (i % 2 ? dy : dx))};
@@ -435,14 +439,21 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
         else if (sh === ring) continue;
         else if (kind === 1) obstacles.splice(at, 1);
         else if (kind === 2) obstacles.splice(Math.floor(r() * obstacles.length), 0, moved);
-        else obstacles[at] = moved;
+        else {obstacles[at] = moved; changed = [at + 1];}
       }
       const t = {shapes: copy([outline, ...obstacles]), K, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0}, cache = {previous: kept, next: new Map(), content: true, stats: plan};
-      const got = core.solve(step % 2 ? core.pack(t).task : t, cache), want = engine.pourSolve(t);
+      const sent = step % 2 ? core.pack(t).task : {...t};
+      sent.token = ++token;
+      if (changed) {sent.base = token - 1; sent.changed = Int32Array.from(changed);}
+      // Now and then a task is sent and its solve is lost: the next one names it as its base, which
+      // the kept plan is not of, so that one is planned as before.
+      if (step % 13 === 7) {steps++; continue;}
+      const got = core.solve(sent, cache), want = engine.pourSolve(t);
       kept = cache.next; steps++;
       assert.deepEqual(clean(got).islands, clean(want).islands, "kept groups, step " + step);
     }
     assert.ok(plan.planKept >= steps - 6, "the groups were kept between solves: " + JSON.stringify(plan));
+    assert.ok(plan.planFollowed >= 20, "plans followed the changed places: " + JSON.stringify(plan));
     console.log("engine-pour: over " + steps + " edits of " + obstacles.length + " clustered obstacles the cache kept its groups " + plan.planKept + " times; islands equal fresh solves");
   }
   // A kept group keeps the content key it was solved under only while its shapes keep their order

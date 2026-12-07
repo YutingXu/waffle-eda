@@ -398,6 +398,19 @@ async function main() {
     place(() => { more[4].x = 27; more[4].y = 11.5; });
     await settle("a via whose place in the list shifted moves");
     check("after a via whose place in the list shifted moved");
+    // A field of vias: many rows near each pour, each via moved in place a mended preparation.
+    // (Overlays without snap rounding, as here, are patched in the refill worker; a solve worker plans
+    // a snap-rounded pour from the places a mend wrote: tests/pcb/pour-mend.cjs, engine-pour.cjs.)
+    const field = [];
+    for (let i = 0; i < 12; i++) for (let j = 0; j < 8; j++) field.push({id:"field-" + i + "-" + j,kind:"via",layer:"Multi",net:"SIG",x:4.2 + i * 2.7,y:17 + j * 1.4,diameter:.45,drill:.2});
+    place(() => board.items.push(...field));
+    await settle("a field of vias");
+    check("with a field of vias");
+    for (const [k,dx,dy] of [[5,.3,.1],[40,-.2,.25],[77,.15,-.1],[5,-.3,-.1],[60,.4,0],[40,.2,-.25]]) {
+      place(() => { field[k].x += dx; field[k].y += dy; });
+      await settle("a via of the field moves");
+      check("after field via " + k + " moved by " + dx + ", " + dy);
+    }
     // A deleted via comes back by Undo while another is deleted, in one refill: the row returns to
     // its place in the list, so the rows after it shift and the list is as long as before. (Undo
     // brings the earlier copper back too, so the mirror takes the board anew.)

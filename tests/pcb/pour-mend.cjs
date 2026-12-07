@@ -66,10 +66,33 @@ function job(ids,boxes){
     return {ids:all,rows,boxes:bs};
   };
 }
-let steps=0;
+let steps=0,followed=0,listedPlaces=0;
+// A mended task tells the solve worker that keeps its pour's plan which places changed since it was
+// last sent (polygon-pour.js repourParallel follow): every place whose shape differs from the task as
+// sent must be listed. Before each job each pour's task is sent as a refill sends it; after it, its
+// shapes are compared with the ones sent.
+const core=I.core;
+function sendTasks(){
+  const out=new Map();
+  for(const [id,s] of area.sessions){const t=s.prepared?.kept?.task;if(!t)continue;I.follow(t,{stage:1});out.set(id,{task:t,digests:core.shapeDigests(t.shapes)});}
+  return out;
+}
+function checkSent(name,sent){
+  for(const [id,s] of area.sessions){
+    const t=s.prepared?.kept?.task,was=sent.get(id);if(!t||!was||was.task!==t)continue;
+    const now=core.shapeDigests(t.shapes),listed=new Set(t.changes||[]);
+    assert.equal(now.length,was.digests.length,name+": pour "+id+" kept its task's length");
+    for(let j=0;j<now.length/2;j++)if(now[2*j]!==was.digests[2*j]||now[2*j+1]!==was.digests[2*j+1])
+      assert.ok(t.changesLost||listed.has(j),name+": pour "+id+" changed place "+j+" without listing it");
+    const next=I.follow(t,{stage:1});
+    assert.ok(t.changesLost||next.base!=null&&next.changed.length===listed.size,name+": the next send carries the places");
+    followed++;listedPlaces+=listed.size;
+  }
+}
 // One job: the edit, a refill of `only` (every pour without it) with the sessions, stored as the
 // editor stores it, and a full repour of the same board to compare with.
 function refill(name,ids,change,only){
+  const sent=sendTasks();
   const before=ids?ids.map(id=>find(id)).filter(Boolean).map(i=>I.itemBox(i,defs)):null;
   change?.();
   job(ids,ids?[...before,...ids.map(id=>find(id)).filter(Boolean).map(i=>I.itemBox(i,defs))]:null);
@@ -80,6 +103,7 @@ function refill(name,ids,change,only){
   const of=(r,id)=>JSON.stringify(r.regions.filter(x=>x.polygon===id));
   for(const p of doc.items)if(p.kind==="polygon"&&(!only||only.includes(p.id)))
     assert.ok(of(result,p.id)===of(exact,p.id),name+": pour "+p.id+" differs from a full repour");
+  checkSent(name,sent);
   steps++;
   return id=>result.stats.polygons[id]?.preparedItems||{};
 }
@@ -274,4 +298,5 @@ assert.equal(how("lower").mended,true);
   }
   assert.ok(mended>30,"random moves were mended: "+mended);
 }
+assert.ok(followed>50&&listedPlaces>50,"mended tasks listed their changed places: "+followed+" tasks, "+listedPlaces+" places");
 console.log("pour-mend: "+steps+" jobs, every refilled pour equals a full repour");
