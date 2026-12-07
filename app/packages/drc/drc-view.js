@@ -88,10 +88,17 @@ globalThis.WaffleDRCView = (() => {
   }
   const unwaived = (doc, list) => waivers(doc) ? WaffleDRCWaivers.split(doc, list).active : list;
   // Markers for a board: active violations, plus its waived ones (drawn as quiet dashed markers).
-  function show(d, list, batch = false) {
-    const state = stateFor(d), key = stamp(d), held = holdsBatch(state, key);
+  // online: the list is the board worker's online reply, which holds no shorts (its requests leave them out).
+  function show(d, list, batch = false, online = false) {
+    const state = stateFor(d), key = stamp(d), held = holdsBatch(state, key), shorts = boardShorts(d);
+    // The findings without the board's shorts (rest): the worker's online reply is that already, the published
+    // list brings back the rest kept with it, and any other list (a batch check's, which holds its own shorts)
+    // is read for them. A publication after an edit then costs one copy of the list at most, not two passes.
+    const kept = state.publishedRest;
+    const rest = !shorts || online ? list : kept?.of === list ? kept.rest : list.filter(v => v.type !== "short");
     // (an online list carries the board's shorts as last found: the findings a reader holds after an edit)
-    state.published = !batch && boardShorts(d) ? list.filter(v => v.type !== "short").concat(state.shorts || EMPTY) : list;
+    state.published = batch || !shorts ? list : state.shorts?.length ? rest.concat(state.shorts) : rest;
+    state.publishedRest = shorts ? {of:state.published, rest} : null;
     state.publishedAt = key;
     if (!batch && state.poursAt !== key && needsPourCheck(d)) {
       if (!held) pending(d);
@@ -101,7 +108,7 @@ globalThis.WaffleDRCView = (() => {
       return;
     }
     // As poured copper, the findings wait for the shorts of this revision (shortsClient).
-    if (!batch && boardShorts(d) && state.shortsAt !== key) {
+    if (!batch && shorts && state.shortsAt !== key) {
       if (!held) pending(d);
       if (!S()?.pending?.("drc-shorts", d) && !S()?.running?.("drc-shorts")) S()?.plan?.("drc-shorts");
       return;
@@ -110,11 +117,13 @@ globalThis.WaffleDRCView = (() => {
     if (replacesBatch) state.heldBatch = null;
     state.readyAt = key;
     state.pendingAt = state.errorAt = null;
-    // Poured copper verified against the Clearance rules (drc-pours.js), kept until the next verification.
-    if (state.pours?.length && R().checkSelected(d,"clearance",onlineMode)) list = list.concat(state.pours);
-    // The board worker leaves Short-Circuit out: the whole board's shorts, from the editor's connectivity
-    // (a batch check's own, after it).
-    if (boardShorts(d)) list = list.filter(v => v.type !== "short").concat(state.shortsAt === key && state.shorts || EMPTY);
+    // Poured copper verified against the Clearance rules (drc-pours.js), kept until the next verification, and
+    // the whole board's shorts, from the editor's connectivity (a batch check's own, after it): the board worker
+    // leaves Short-Circuit out.
+    const pours = state.pours?.length && R().checkSelected(d,"clearance",onlineMode) ? state.pours : EMPTY;
+    const found = shorts ? (state.shortsAt === key && state.shorts || EMPTY) : EMPTY;
+    if (shorts) list = pours.length || found.length ? rest.concat(pours, found) : rest;
+    else if (pours.length) list = list.concat(pours);
     const split = waivers(d) ? WaffleDRCWaivers.split(d, list) : null;
     shown.set(d.id, split ? split.active : list);
     if (split?.waived.length) waivedShown.set(d.id, split.waived.map(x => ({...x.violation, waived:x.waiver}))); else waivedShown.delete(d.id);
@@ -706,7 +715,7 @@ globalThis.WaffleDRCView = (() => {
         state.onlineAt = key; state.wantsStore = checked.wantsStore;
         if (pours) state.pours = pours;
         state.poursAt = key;
-        if (checked.complete || !holdsBatch(state,key)) show(d,violations);
+        if (checked.complete || !holdsBatch(state,key)) show(d,violations,false,true);
         if (!checked.complete) unavailable(d, Error("Online Design Rule Check is incomplete."));
         redrawBoard(d); refreshMessages(d);
         if (checked.wantsStore) S()?.plan?.("drc-certs");

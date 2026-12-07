@@ -183,13 +183,20 @@ module.exports = async function viewsFrame(browser) {
         }
         const sameFrame = asked, framesPassed = frames; counting = false;
         const found = await settle(() => D.violations(d.id).length > base && findings() > 0);
-        h.act("undo");
+        // Each finding once, a short among them once for its pair, however often the list is published again.
+        const once = () => { const l = D.violations(d.id), shorts = l.filter(v => v.type === "short").map(v => JSON.stringify([v.id, v.otherId, v.nets ?? v.net])); return new Set(l).size === l.length && new Set(shorts).size === shorts.length; };
+        const single = once(), shortsSeen = D.violations(d.id).filter(v => v.type === "short").length;
+        h.edit(() => { v.x += .01; }, "Move", [v]); await settle(() => !D.status?.());
+        h.edit(() => { v.x -= .01; }, "Move", [v]); await settle(() => !D.status?.());
+        const singleAfter = once();
+        h.act("undo"); h.act("undo"); h.act("undo");
         const gone = await settle(() => findings() === 0);
-        return {sameFrame, framesPassed, asked, found, gone};
+        return {sameFrame, framesPassed, asked, found, gone, single, singleAfter, shortsSeen};
       } finally { globalThis.WaffleLivePourClient = real; }
     });
     assert.ok(drc.sameFrame <= drc.framesPassed, "no check request leaves before a frame, and one at most in each (" + drc.sameFrame + " requests, " + drc.framesPassed + " frames)");
     assert.ok(drc.found, "the frame's request finds what the last edit made");
+    assert.ok(drc.single && drc.singleAfter, "each finding is published once, its short too (" + drc.shortsSeen + " shorts)");
     assert.ok(drc.gone, "and the request after the undo finds it gone");
 
     // The board's settling follows the journal in the frame: an edit after it names its objects and reads no
