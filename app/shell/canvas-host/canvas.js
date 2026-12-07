@@ -1068,19 +1068,21 @@ globalThis.WaffleCanvas = (() => {
   // is found by printing each item again and comparing. A print is a 32-bit hash of the item's own
   // data (each key and value in order, arrays with their lengths, to depth 12; an object deeper than
   // that by identity) times PRINT_SIZE, plus the number of values hashed (a size hint for the GPU
-  // memory retry). The hash mixes each 32-bit word with MurmurHash3's block step, so a change of any
-  // bit (a sign, a high bit of a coordinate) reaches every bit of the result.
-  const PRINT_SIZE=1048576;
-  let ph=0,pn=0;
+  // memory retry). The hash mixes one 32-bit word per value (a number's two halves folded, a string
+  // hashed on its own first) with MurmurHash3's block step, so a change of any bit (a sign, a high bit
+  // of a coordinate) reaches every bit of the result.
+  // The running hash and count live in a typed array: a 32-bit value kept in a variable would be
+  // boxed at every step.
+  const PRINT_SIZE=1048576,PS=new Int32Array(2);
   function mixPrint(x){
     x=Math.imul(x,0xcc9e2d51);x=(x<<15)|(x>>>17);x=Math.imul(x,0x1b873593);
-    ph^=x;ph=(ph<<13)|(ph>>>19);ph=(Math.imul(ph,5)+0xe6546b64)|0;
+    let h=PS[0]^x;h=(h<<13)|(h>>>19);PS[0]=Math.imul(h,5)+0xe6546b64;
   }
   function printValue(v,depth){
-    pn++;
+    PS[1]++;
     switch(typeof v){
-      case "number":f64[0]=v;if(v!==v)mixPrint(1);else{mixPrint(2);mixPrint(u32[0]);mixPrint(u32[1]);}return;
-      case "string":{mixPrint(3^v.length<<3);let n=0;for(;n+1<v.length;n+=2)mixPrint(v.charCodeAt(n)|v.charCodeAt(n+1)<<16);if(n<v.length)mixPrint(v.charCodeAt(n));return;}
+      case "number":if(v!==v)mixPrint(1);else{f64[0]=v;mixPrint(u32[0]^Math.imul(u32[1],0x9e3779b1));}return;
+      case "string":mixPrint(stringPrint(v));return;
       case "boolean":mixPrint(v?4:5);return;
       case "undefined":mixPrint(6);return;
       case "object":if(v===null){mixPrint(7);return;}if(depth<=12)break;
@@ -1088,24 +1090,36 @@ globalThis.WaffleCanvas = (() => {
       default:mixPrint(8);mixPrint(typeof v==="bigint"?Number(BigInt.asIntN(32,v)):printIdentity(v));return;
     }
     if(Array.isArray(v)){
-      pn++;mixPrint(9);mixPrint(v.length);
+      PS[1]++;mixPrint(9);mixPrint(v.length);
       for(let n=0;n<v.length;n++)printValue(v[n],depth+1);
       return;
     }
     mixPrint(10);
-    for(const k in v){printValue(k,depth+1);printValue(v[k],depth+1);}
-    pn++;mixPrint(11);
+    for(const k in v){
+      // Keys are few and met again and again: each one's hash is kept.
+      let h=keyPrints.get(k);
+      if(h===undefined){if(keyPrints.size>=4096)keyPrints.clear();keyPrints.set(k,h=stringPrint(k));}
+      PS[1]++;mixPrint(h);printValue(v[k],depth+1);
+    }
+    PS[1]++;mixPrint(11);
   }
-  const printIds=new WeakMap();let nextPrintId=0;
+  // A string's own hash: two characters a step (FNV-1a over 32-bit words), folded once.
+  function stringPrint(v){
+    let h=v.length^0x7f4a7c15,n=0;
+    for(;n+1<v.length;n+=2)h=Math.imul(h^(v.charCodeAt(n)|v.charCodeAt(n+1)<<16),16777619);
+    if(n<v.length)h=Math.imul(h^v.charCodeAt(n),16777619);
+    return h^h>>>15;
+  }
+  const keyPrints=new Map(),printIds=new WeakMap();let nextPrintId=0;
   function printIdentity(v){
     if(typeof v==="symbol")return 12;
     let n=printIds.get(v);if(n===undefined){n=++nextPrintId;printIds.set(v,n);}
     return n;
   }
   function snapshot(i){
-    ph=0x811c9dc5;pn=0;printValue(i,0);
-    let h=ph^pn;h=Math.imul(h^h>>>16,0x85ebca6b);h=Math.imul(h^h>>>13,0xc2b2ae35);h^=h>>>16;
-    return (h>>>0)*PRINT_SIZE+Math.min(pn,PRINT_SIZE-1);
+    PS[0]=0x811c9dc5;PS[1]=0;printValue(i,0);
+    const n=PS[1];let h=PS[0]^n;h=Math.imul(h^h>>>16,0x85ebca6b);h=Math.imul(h^h>>>13,0xc2b2ae35);h^=h>>>16;
+    return (h>>>0)*PRINT_SIZE+Math.min(n,PRINT_SIZE-1);
   }
   const printSize=p=>p===undefined?0:p%PRINT_SIZE;
   function unchanged(i,s){return s!==undefined && snapshot(i)===s;}

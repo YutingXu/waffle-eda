@@ -54,6 +54,7 @@ const edits = [
   ["null to undefined", i => { i.maybe = null; return () => { i.maybe = undefined; }; }],
   ["an array to an object with the same entries", i => { i.pair = [1, 2]; return () => { i.pair = {0: 1, 1: 2}; }; }],
   ["a value moved from one array into the next", i => { i.runs = [[1, 2], [3]]; return () => { i.runs = [[1], [2, 3]]; }; }],
+  ["a key renamed, its value kept", i => { i.side = "top"; return () => { delete i.side; i.face = "top"; }; }],
   ["nothing", () => {}],
 ];
 const n = quick ? 400 : 4000;
