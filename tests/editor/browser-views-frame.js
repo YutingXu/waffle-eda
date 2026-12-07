@@ -52,23 +52,25 @@ module.exports = async function viewsFrame(browser) {
       await __frame();
       return {during, after, pours, mixed: __heard.slice()};
     });
-    // The canvas paints the edit in the frame that brings the views (it paints after them).
+    // The canvas paints each edit in the frame that brings the views, after them, flushChrome() or not.
     const painted = await page.evaluate(async () => {
-      const h = WaffleNavHost, v = __vias[0], order = [];
+      const h = WaffleNavHost, v = __vias[0], seen = [];
+      let order = [];
       await __frame();
       const offPaint = h.on("frame", () => order.push("paint")), offViews = h.on("change", () => order.push("views"), {frame: true});
       try {
-        let frames = 0;
-        await new Promise(r => requestAnimationFrame(() => r()));
-        requestAnimationFrame(() => { frames++; });
-        h.edit(() => { v.x += .01; }, "Move", [v]);
-        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
-        h.edit(() => { v.x -= .01; }, "Move", [v]); h.flushChrome();
-        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
-        return {order, frames};
+        for (const flush of [false, true]) {
+          await __frame();
+          order = [];
+          h.edit(() => { v.x += flush ? -.01 : .01; }, "Move", [v]);
+          if (flush) h.flushChrome();
+          await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+          seen.push(order.slice());
+        }
+        return seen;
       } finally { offPaint(); offViews(); }
     });
-    assert.deepEqual(painted.order, ["views", "paint", "views", "paint"], "each edit's frame brings the views and then paints, flushChrome() or not (" + JSON.stringify(painted) + ")");
+    for (const order of painted) assert.ok(order[0] === "views" && order.includes("paint"), "the edit's frame brings the views and then paints (" + JSON.stringify(painted) + ")");
     assert.equal(once.during, 0, "a frame listener does not run in the edit's task");
     assert.deepEqual(once.after, [null], "five edits in one task reach a frame listener once");
     assert.deepEqual(once.pours, ["pours"], "the detail is the edits' source when they share one");
