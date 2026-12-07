@@ -154,6 +154,7 @@ globalThis.WaffleUndoStore = (() => {
   // every record of the log, the Redo states and the alternate branches; drop(recs) takes records of the
   // Redo states or branches that are no longer retained out (the log's own leave through logReleases).
   // The log's part is kept (logHeld); the Redo states and branches, usually none, are counted here.
+  const coppersIn = recs => { let l = NO_COPPER; for (const r of recs) { const c = coppersOf(r); if (c.length) l = l === NO_COPPER ? [...c] : (l.push(...c), l); } return l; };
   function copperHeld() {
     const E = P();
     if (!E?.copperRunSizes) return {bytes: 0, drop() {}};
@@ -164,7 +165,11 @@ globalThis.WaffleUndoStore = (() => {
         if (k > 0) more.set(run, [k, n]); else more.delete(run);
       });
     };
-    if (F) for (const f of F) each(f.recs, 1);
+    // (A Redo state's records do not change while it is one: its coppers are listed once, f.coppers.)
+    if (F) for (const f of F) if (f.recs) for (const c of f.coppers ??= coppersIn(f.recs)) E.copperRunSizes(c, (run, n) => {
+      const e = more.get(run), k = (e ? e[0] : 0) + 1;
+      more.set(run, [k, n]);
+    });
     for (const br of branches) each(branchRecs(br), 1);
     // A run held both by the log and by a Redo state or branch counts once.
     const bytes = () => {
@@ -183,7 +188,19 @@ globalThis.WaffleUndoStore = (() => {
     return a.bytes;
   }
   const branchRecs = br => [...(br.ancestry || []), ...br.trees.flatMap(t => t.recs || [])];
-  const budget = () => Math.max(4, +(G.WafflePref?.get?.("history.undoBudgetMB", 64)) || 64) * 1048576;
+  // A preference read once the preferences have loaded, then followed by their change event (a read per
+  // edit would cost the edit more than the rest of the journal's bookkeeping).
+  function followed(key, fallback) {
+    let known = false, value;
+    return () => {
+      if (known) return value;
+      const P = G.WafflePrefs, v = G.WafflePref?.get?.(key, fallback);
+      if (typeof P?.on === "function") { known = true; value = v; P.on(key, e => { if (e?.key === key) value = e.value ?? fallback; }); }
+      return v;
+    };
+  }
+  const budgetMB = followed("history.undoBudgetMB", 64), verifyHints = followed("history.verifyHints", false);
+  const budget = () => Math.max(4, +budgetMB() || 64) * 1048576;
   const listeners = new Set(), libraryListeners = new Set(), authoredListeners = new Set();
   const emit = () => { for (const f of listeners) try { f(); } catch (e) { G.console?.error?.(e); } };
 
@@ -200,7 +217,7 @@ globalThis.WaffleUndoStore = (() => {
   let scope = null, only = null, editing = 0;
   // library: declared syncs that compared every definition; defs: definitions a declared sync compared.
   const vs = {scoped: 0, full: 0, structure: 0, told: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0, library: 0, defs: 0, restored: 0, strays: 0};
-  const strict = () => G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? G.WafflePref?.get?.("history.verifyHints", false);
+  const strict = () => G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? verifyHints();
   function addScope(hint) {
     scope ??= {docs: new Map(), library: false, tableCells:new Map(), fields: new Map(), rest: false, orders: null, libraryOrder: false};
     let said = false;
@@ -330,17 +347,28 @@ globalThis.WaffleUndoStore = (() => {
     if (n.t === "l") { let h = 5; for (const v of n.vals) h = mix(h, valHash(v)); return mix(h, n.vals.length); }
     return n.hr ??= listHash(n);
   }
+  // Every change to the shadow passes one of unkey, leaf, reshape and forget, which move shadowGen on. The
+  // root's hash is kept with the generation it was taken at (rootHash): a mark taken when nothing changed
+  // since (the editor asks for the hash in the frame after an edit, prepareMark) reads it without a walk.
+  let shadowGen = 0;
+  const kept = {root: null, gen: -1, hash: 0};
+  function rootHash() {
+    if (kept.root === root && kept.gen === shadowGen) return kept.hash;
+    const h = nodeHash(root);
+    kept.root = root; kept.gen = shadowGen; kept.hash = h;
+    return h;
+  }
   // A container's key was set, changed, removed or reordered.
-  const unkey = n => { n.hr = undefined; };
+  const unkey = n => { n.hr = undefined; shadowGen++; };
   // An element's value changed: its own value in the sum and the next one's (which reads its hash).
   function leaf(n, i) {
-    n.hr = undefined;
+    n.hr = undefined; shadowGen++;
     if (!n.hs) return;
     n.hs[i] = undefined;
     if (n.sum !== undefined) { drop(n, i); drop(n, i + 1); }
   }
   function reshape(n, removed, inserted) {
-    n.hr = undefined;
+    n.hr = undefined; shadowGen++;
     // The position map (place) follows the change: an object after it is then off by at most
     // the number of elements that came or went, which place() looks across.
     if (n.at) {
@@ -370,7 +398,7 @@ globalThis.WaffleUndoStore = (() => {
     n.todo = todo;
   }
   function forget(n) {
-    n.hr = undefined;
+    n.hr = undefined; shadowGen++;
     if (n.t === "o") { n.kh = undefined; for (const kid of n.kids.values()) if (typeof kid === "object") forget(kid); return; }
     if (n.t === "l") { for (const v of n.vals) if (v?.t) forget(v); return; }
     n.sum = undefined; n.hp = null; if (n.hs) n.hs = new Array(n.vals.length);
@@ -412,10 +440,24 @@ globalThis.WaffleUndoStore = (() => {
       warming = 0; warmIdle = false;
     }
   }
+  // The restored project's hash against the state's. For an editor that asks for marks in its frames
+  // (prepareMark) it is compared in the frame after the undo or redo, provided nothing changed the shadow
+  // since, as reading the hash costs the restore more than the rest of its bookkeeping; with verification
+  // on, and for any other caller, at once.
+  let owedHash = null, framed = false;
   function checkHash(state) {
     if (!warm || state?.hash == null || !root || state.diskEpoch !== diskEpoch) return;
+    if (framed && !strict()) { owedHash = {state, root, gen: shadowGen}; return; }
+    compareHash(state);
+  }
+  function settleHash() {
+    const o = owedHash;
+    owedHash = null;
+    if (o && o.root === root && o.gen === shadowGen && warm && o.state.diskEpoch === diskEpoch) compareHash(o.state);
+  }
+  function compareHash(state) {
     vs.verified++;
-    const h = nodeHash(root);
+    const h = rootHash();
     if (h === state.hash) return;
     vs.mismatch++;
     const msg = "undo: the restored project differs from the saved state (hash " + h + " ≠ " + state.hash + ")";
@@ -1991,7 +2033,7 @@ globalThis.WaffleUndoStore = (() => {
   function mark(project, meta = {}) {
     sync(project);
     if (!root) return {project: JSON.stringify(project), ...meta};
-    return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, act: liveAct, time: now(), diskEpoch, libraryEpoch:libraryVersion, hash: warm ? nodeHash(root) : null};
+    return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, act: liveAct, time: now(), diskEpoch, libraryEpoch:libraryVersion, hash: warm ? rootHash() : null};
   }
   const recsBytes = recs => recs.reduce((a, r) => a + weigh(r), 0);
   // Records' own bytes (copper apart).
@@ -2065,7 +2107,7 @@ globalThis.WaffleUndoStore = (() => {
       motionEnd = jend();
       for (const s of moved) {
         const from = s === here ? (moved[1]?.pos ?? target.pos) : nextBelow(moved, s, target);
-        s.recs = recs.slice(from - target.pos, top - target.pos); s.bytes = undefined;
+        s.recs = recs.slice(from - target.pos, top - target.pos); s.bytes = s.coppers = undefined;
         top = from; future.push(s); s.pos = undefined;
       }
       liveFrom = end(); liveAct = target.act; target.pos = undefined;
@@ -2085,7 +2127,7 @@ globalThis.WaffleUndoStore = (() => {
       for (const r of t.recs) all.push(r);
       at += t.recs.length;
       if (i < k - 1) { t.pos = at; history.push(t); }
-      t.recs = undefined; t.bytes = undefined;
+      t.recs = undefined; t.bytes = t.coppers = undefined;
     }
     append(all);
     motionEnd = jend();
@@ -2528,7 +2570,7 @@ globalThis.WaffleUndoStore = (() => {
       branches: branches.slice(), liveAct, liveFrom, H, F, liveState,
       scope, warm, index, cleanFolder, lastDropped
     };
-    root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined;
+    root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = null;
     dirty = settled = false; scope = only = null; warm = false;
     pending = null; branches.length = 0; liveAct = null; liveFrom = -1;
     H = F = null; motionSince = null; liveState = null; cleanFolder = null;
@@ -2538,7 +2580,7 @@ globalThis.WaffleUndoStore = (() => {
   function resume(saved, verifiedProject = null) {
     cancelTimers(); owed = false;
     if (!saved) {
-      root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined;
+      root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = null;
       dirty = settled = false; scope = only = null; warm = false;
       for (const k in vs) vs[k] = 0; pending = null; branches.length = 0;
       liveAct = null; liveFrom = -1; H = F = null; motionSince = null;
@@ -2564,6 +2606,9 @@ globalThis.WaffleUndoStore = (() => {
     copperBytes: fresh => fresh ? copperCounted() : copperHeld().bytes,
     // fresh: worked out again from the stored values, with nothing kept from before (a test compares the two).
     hash: fresh => { sync(); if (fresh && root) forget(root); return root ? nodeHash(root) : null; }, prime: () => prime(null),
+    // The hash the next mark stores, taken now (the frame after an edit), while nothing is unrecorded: the mark
+    // then reads it, unless the shadow changed in between.
+    prepareMark() { framed = true; if (root && warm && !dirty && !scope) { settleHash(); rootHash(); } },
     // The content hash of a board and what surrounds it, as recorded: the document (its items in
     // order, and its other fields), the project's own fields and library, and the other documents
     // without their items. Equal for equal content, at a cost of what changed since it was last
@@ -2594,6 +2639,6 @@ globalThis.WaffleUndoStore = (() => {
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
-    reset(verifiedProject = null) { root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
+    reset(verifiedProject = null) { owedHash = kept.root = null; framed = false; root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
     limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})});
 })();

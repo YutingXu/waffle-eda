@@ -1,0 +1,93 @@
+"use strict";
+// The hash a mark stores (app/kernel/transactions/undo-store.js rootHash): kept from one mark to the next
+// while the shadow does not change, and taken ahead in the editor's frame (prepareMark). Seeded random
+// edits, undos and redos on boards of 300 and 3000 objects (the journal indexes lists of 512 and more
+// differently): every mark's hash equals one worked out afresh. A restore's hash check waits for the frame
+// when the editor asks for marks there, and is made at once otherwise; either way a restore that differs
+// from its state is reported, and one followed by another change before the frame is not checked against
+// the wrong project.
+// Runs under Node and JavaScriptCore.
+const assert = require("node:assert/strict");
+globalThis.WafflePref = {get: (k, d) => d};
+require(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
+const U = WaffleUndoStore;
+function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function project(n) {
+  const items = [];
+  for (let i = 0; i < n; i++) items.push(i % 3 ? {id: "t" + i, kind: "track", layer: "Top", width: .2, net: "N" + (i % 9), points: [[i, 0], [i + 1, 1]]} : {id: "v" + i, kind: "via", x: i, y: 2, diameter: .6, drill: .3, net: "N" + (i % 9)});
+  return {name: "Hashes", library: [{id: "d1", name: "R"}], rules: {clearance: .2},
+    documents: [{id: "b", kind: "pcb", name: "Board", items, outline: [[0, 0], [9, 9]]}, {id: "s", kind: "schematic", name: "Sheet", items: [{id: "w", kind: "wire", points: [[0, 0], [1, 0]]}]}]};
+}
+let serial = 0, checked = 0;
+function run(n, seed) {
+  U.reset();
+  let p = project(n);
+  const r = rng(seed), history = [], future = [], board = () => p.documents[0];
+  U.record(p); U.prime();
+  const pick = () => board().items[Math.floor(r() * board().items.length)];
+  const edits = [
+    () => { const i = pick(); if (i.kind === "via") i.x += 1; else i.points = i.points.map(q => [q[0] + 1, q[1]]); return [i]; },
+    () => { const i = {id: "n" + serial++, kind: "via", x: r() * 9, y: 1, diameter: .6, drill: .3, net: ""}; board().items.push(i); return [i]; },
+    () => { const k = Math.floor(r() * board().items.length), [i] = board().items.splice(k, 1); return [i]; },
+    () => { board().name = "Board " + serial++; return [{doc: board(), items: [], fields: ["name"]}]; },
+    () => { p.rules = {clearance: Math.round(r() * 100) / 100}; return [{fields: ["rules"]}]; },
+    () => { p.library.push({id: "d" + serial++, name: "C"}); return [{library: true}]; },
+  ];
+  const mark = () => U.mark(p, {current: "b"});
+  for (let step = 0; step < 160; step++) {
+    const x = r();
+    if (x < .15 && history.length) { const t = U.jump(history, future, mark(), -1); if (t) { p = U.root(); U.touch(p, undefined, true); } }
+    else if (x < .25 && future.length) { const t = U.jump(history, future, mark(), 1); if (t) { p = U.root(); U.touch(p, undefined, true); } }
+    else {
+      const before = mark(), e = edits[Math.floor(r() * edits.length)], told = e();
+      U.checkpoint(history, future, before);
+      U.record(p, told.some(h => h.kind) ? [{doc: board(), items: told}] : told);
+    }
+    // The editor's frame comes after some actions and not after others.
+    if (r() < .6) U.prepareMark();
+    if (r() < .5) {
+      const kept = mark().hash, fresh = U.hash(true);
+      assert.ok(kept != null, "a warm store hashes its marks");
+      assert.equal(kept, fresh, n + " objects, seed " + seed + ", step " + step + ": the mark's hash is the project's");
+      checked++;
+    }
+  }
+  assert.equal(U.stats().mismatch, 0, "no restore differed from its state");
+}
+for (const [n, seed] of [[300, 1], [300, 7], [3000, 3], [3000, 11]]) run(n, seed);
+
+// A restore checked at once (no frame asks for marks) and in the frame; a state whose hash is wrong is reported.
+function restoreCheck(framed) {
+  U.reset();
+  const p = project(300), history = [], future = [], via = p.documents[0].items[0];
+  U.record(p); U.prime();
+  if (framed) U.prepareMark();
+  const before = U.mark(p);
+  via.x += 5; U.checkpoint(history, future, before); U.record(p, [{doc: p.documents[0], items: [via]}]);
+  history[history.length - 1].hash += 1;
+  const quiet = console.error, said = [];
+  console.error = m => said.push(String(m));
+  try {
+    const was = U.stats().mismatch;
+    U.jump(history, future, U.mark(p), -1);
+    const atOnce = U.stats().mismatch - was;
+    U.prepareMark();
+    return {atOnce, after: U.stats().mismatch - was, said: said.length};
+  } finally { console.error = quiet; }
+}
+assert.deepEqual(restoreCheck(false), {atOnce: 1, after: 1, said: 1}, "without frames the restore is checked at once");
+assert.deepEqual(restoreCheck(true), {atOnce: 0, after: 1, said: 1}, "with frames it is checked in the next one");
+// A change between the restore and the frame: the restored state can no longer be compared, and is not.
+{
+  U.reset();
+  const p = project(300), history = [], future = [], via = p.documents[0].items[0];
+  U.record(p); U.prime(); U.prepareMark();
+  const before = U.mark(p);
+  via.x += 5; U.checkpoint(history, future, before); U.record(p, [{doc: p.documents[0], items: [via]}]);
+  U.jump(history, future, U.mark(p), -1);
+  const q = U.root(), other = q.documents[0].items[1];
+  other.points = other.points.map(x => [x[0] + 1, x[1]]); U.record(q, [{doc: q.documents[0], items: [other]}]);
+  U.prepareMark();
+  assert.equal(U.stats().mismatch, 0, "a restore followed by an edit before the frame is not reported");
+}
+console.log("PASS undo marks: " + checked + " kept hashes equal fresh ones; restores checked at once or in the frame");
