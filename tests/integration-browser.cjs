@@ -474,7 +474,7 @@ async function firstUseDialogs(browser){
       const initial=await orientation.inputValue(),other=initial==="landscape"?"portrait":"landscape";
       await orientation.selectOption(other);
       assert.equal(await page.evaluate(()=>WaffleNavHost.doc().sheet.orientation),other);
-      await page.evaluate(()=>WaffleNavHost.act("undo"));assert.equal(await orientation.inputValue(),initial);
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});assert.equal(await orientation.inputValue(),initial);
       if(changeSheets){
         await page.evaluate(()=>WaffleNavHost.act("sch-sheet-symbol"));
         const symbol=page.getByRole("dialog",{name:"Place sheet symbol"});
@@ -760,7 +760,8 @@ async function main(){
     const originalOrientation=await orientation.inputValue(),other=originalOrientation==="portrait"?"landscape":"portrait";
     await orientation.selectOption(other);
     assert.equal(await page.evaluate(()=>WaffleNavHost.doc().sheet.orientation),other);
-    await action("undo");assert.equal(await orientation.inputValue(),originalOrientation);
+    // (Properties follows the undo in its frame.)
+    await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await orientation.inputValue(),originalOrientation);
     assert.ok(await page.evaluate(async()=>{
       const host=WaffleNavHost,first=host.doc().items.find(i=>i.kind==="part" && i.id!=="s-R1");
       host.select([first.id]);host.flushChrome(); // Properties is drawn when the task ends, or on request
