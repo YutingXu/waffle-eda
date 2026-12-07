@@ -553,7 +553,7 @@ globalThis.WaffleLazy = (() => {
   // Schematic | Board split with Follow (split-follow.js), loaded with a split.
   register("WaffleSplitFollow", {scripts: ["shell/navigation/split-follow.js"], css: ["shell/navigation/split-follow.css"], deps: ["WaffleCamera", "WaffleCrossProbe"]}, ["split-counterpart", "split-follow"]);
   register("WaffleSimMenu", {scripts: ["packages/spice/sim-menu.js"], css: ["packages/schematic-authoring/altium-tools.css"], deps: ["WaffleExtensions"]}, ["simulate", "simulate-op", "simulate-dc", "simulate-ac", "simulate-tran", "simulate-noise"]);
-  register("WaffleSpiceImportUI", {scripts: ["packages/spice/spice-import-ui.js"], css: ["packages/spice/spice-import-ui.css"], deps: ["WaffleLibraryStore", "WaffleExtensions", "WaffleUIKit"]}, ["import-spice-model"]);
+  register("WaffleSpiceImportUI", {scripts: ["packages/spice/spice-import-ui.js"], css: ["packages/spice/spice-import-ui.css"], deps: ["WaffleLibrary", "WaffleExtensions", "WaffleUIKit"]}, ["import-spice-model"]);
   // Netlists (netlist.js), multi-routing and bus routing (multi-route.js, bus-route.js; Route menu).
   register("WaffleRuleLint", {scripts: ["packages/drc/rule-lint.js"], deps: ["WaffleRules"]});
   register("WaffleNetlistText", {scripts: ["packages/eco-netlist/netlist-text.js"], deps: ["WaffleNetlist", "WaffleSignals", "WaffleERC"]});
@@ -649,7 +649,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleChannelTabs", {scripts: ["packages/schematic-authoring/channel-tabs.js"], css: ["packages/schematic-authoring/channel-tabs.css"], deps: ["WaffleSheetConnections", "WaffleMultichannel", "WaffleTabOverflow"]}, ["sch-cross-refs", "sch-update-cross-refs", "sch-clear-cross-refs"]);
   on(["WaffleSchHarness", "WaffleSchObjectTools"], "sch-harness-connector", "sch-harness-entry", "sch-signal-harness");
   on(["WaffleSheetSync", "WaffleSchObjectTools"], "sch-sync-entries");
-  register("WaffleParameterManager", {scripts: ["packages/schematic-authoring/parameter-manager.js"], css: ["shell/ui/spreadsheet.css", "packages/schematic-authoring/parameter-manager.css"], deps: ["WaffleUIKit", "WaffleBOM"]}, ["sch-parameter-manager"]);
+  register("WaffleParameterManager", {scripts: ["packages/schematic-authoring/parameter-manager.js"], css: ["shell/ui/spreadsheet.css", "packages/schematic-authoring/parameter-manager.css"], deps: ["WaffleUIKit", "WaffleWindowedTable", "WaffleBOM"]}, ["sch-parameter-manager"]);
   register("WaffleAutoWire", {scripts: ["packages/schematic-authoring/auto-wire.js"], deps: ["WaffleWireEdit"]}, ["sch-auto-wire"]);
   register("WaffleSchTemplates", {scripts: ["packages/schematic-authoring/sch-templates.js"], css: ["packages/schematic-authoring/sch-templates.css"], deps: ["WaffleUIKit"]}, ["sch-sheet-template"]);
   on(["WafflePasteSpecial"], "sch-smart-paste");

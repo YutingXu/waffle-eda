@@ -64,6 +64,19 @@ function verify(project,doc,dir){
     if(labelAt.has(label[1]))join(labelAt.get(label[1]),p);
     labelAt.set(label[1],p);
   }
+  // KiCad joins hidden power_in pins globally by pin name.
+  for(const item of doc.items.filter(i=>i.kind==="part"&&defMap.get(i.def)?.symbol)){
+    const instance=byUuid.get(WaffleKiCad.symbolUuid(doc,item)); if(!instance)continue;
+    const lib=symbolDefs.get(child(instance,"lib_id")[1]); if(!lib)continue;
+    const [x,y,angle]=at(instance),a=angle*Math.PI/180;
+    for(const pin of children(child(lib,"symbol"),"pin")){
+      if(pin[1]!=="power_in"||!pin.includes("hide"))continue;
+      const pname=child(pin,"name")?.[1]; if(!pname||pname==="~")continue;
+      const [u,v]=at(pin),p=key([x+u*Math.cos(a)-v*Math.sin(a),y-u*Math.sin(a)-v*Math.cos(a)]);
+      if(labelAt.has(pname))join(labelAt.get(pname),p);
+      else labelAt.set(pname,p);
+    }
+  }
   const actual=[],wanted=[],expected={counts:out.counts,symbols:{}};
   const wantWorld=p=>p.map((v,i)=>Math.round((v+out.offset[i])*10000)/10000);
   for(const item of doc.items.filter(i=>i.kind==="part"&&defMap.get(i.def)?.symbol)){
@@ -139,7 +152,8 @@ try{
     assert.ok(!res.out.diagnostics.some(d=>/unspecified/.test(d)));
   }
   {
-    // KiCad joins a hidden power_in pin to the global net named after it; Waffle does not.
+    // Hidden power pins connect implicitly to their pin name; when explicitly wired to a different net,
+    // KiCad must write them as passive so KiCad does not join them to the global net named after the pin.
     const pwr=A.project("HiddenPower"), ps=pwr.documents[0];
     pwr.library.push({id:"ldo",name:"LDO",prefix:"U",value:"LDO",symbol:{shapes:[],pins:[
       {x:-2.54,y:0,number:"1",name:"VIN",electrical:7,hidden:true},
@@ -148,15 +162,15 @@ try{
     ps.items.push({id:"u1",kind:"part",def:"ldo",ref:"U1",value:"LDO",x:0,y:0,angle:0},
       {id:"u2",kind:"part",def:"ldo",ref:"U2",value:"LDO",x:20,y:0,angle:0});
     const defs=new Map(pwr.library.map(d=>[d.id,d])), pinAt=(id,n)=>A.pins(ps.items.find(i=>i.id===id),defs.get("ldo"),"schematic").find(q=>q.number===n).at;
-    // U1: VDD sits on net VDD (as the KiCad importer's named wires leave it), VIN is unwired. U2: both on their named nets.
-    for(const [id,n,net] of [["u1","2","VDD"],["u2","1","VIN"],["u2","2","VDD"]]){const at=pinAt(id,n);ps.items.push({id:id+"-w"+n,kind:"wire",net,points:[at,[at[0],at[1]-5.08]]});}
+    // U1: VIN wired to +5V (off its named net), VDD unwired (implicitly on VDD). U2: both on their named nets.
+    for(const [id,n,net] of [["u1","1","+5V"],["u2","1","VIN"],["u2","2","VDD"]]){const at=pinAt(id,n);ps.items.push({id:id+"-w"+n,kind:"wire",net,points:[at,[at[0],at[1]-5.08]]});}
     const res=verify(pwr,ps,dir), libs=new Map(children(child(res.root,"lib_symbols"),"symbol").map(d=>[d[1],d]));
     const typesOf=ref=>{
       const placed=children(res.root,"symbol").find(i=>children(i,"property").some(([_,k,v])=>k==="Reference"&&v===ref));
       const pins=children(child(libs.get(child(placed,"lib_id")[1]),"symbol"),"pin");
       return Object.fromEntries(pins.map(n=>[child(n,"number")[1],[n[1],n.includes("hide")]]));
     };
-    assert.deepEqual(typesOf("U1"),{"1":["passive",true],"2":["power_in",true],"3":["power_in",false]},"unwired hidden power pin is written passive");
+    assert.deepEqual(typesOf("U1"),{"1":["passive",true],"2":["power_in",true],"3":["power_in",false]},"hidden power pin wired off its named net is written passive; unwired hidden VDD stays power_in");
     assert.deepEqual(typesOf("U2"),{"1":["power_in",true],"2":["power_in",true],"3":["power_in",false]},"hidden power pins on their named nets stay power_in");
     assert.ok(res.out.diagnostics.some(d=>/Hidden power pins not on the net named after the pin were written as KiCad passive/.test(d)));
   }

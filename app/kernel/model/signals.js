@@ -804,6 +804,10 @@ globalThis.WaffleSignals = (() => {
         return placedIdx = {pKey, labelsAt, pinsAt, entriesAt, wireAt};
       };
       const resolvePlaced = item => {
+        if (!Number.isFinite(item.x) || !Number.isFinite(item.y)) {
+          const explicit = String(item.net ?? "").trim();
+          return validName(explicit) ? {nets: [explicit], targetKind: "net"} : {nets: [], targetKind: "net"};
+        }
         const pt = [item.x, item.y], g = getSheetGraph(), tol = 1e-3;
         // 1. Blanket perimeter edge (Altium-style attachment to a blanket's border)
         for (const b of blankets) {
@@ -852,7 +856,7 @@ globalThis.WaffleSignals = (() => {
       for (const i of items) {
         if (masked?.has(i.id)) continue;
         let nets = [], targetKind = "net";
-        const placed = i.kind === "directive";
+        const placed = i.kind === "directive" && (i.directiveKind != null || (Number.isFinite(i.x) && Number.isFinite(i.y)));
         if (i.kind === "directive") {
           const res = resolvePlaced(i);
           nets = res.nets; targetKind = res.targetKind;
