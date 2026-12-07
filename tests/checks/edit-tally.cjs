@@ -433,7 +433,7 @@ test("routing layers, other layers and class names are kept from edit to edit an
   console.log("  steps by kind: " + JSON.stringify(told));
 });
 
-test("a board without an associative dimension is not read to sync them; one with them syncs as before", () => {
+test("a board without an associative dimension is not read to sync them; one with them syncs only the dimensions an edit can move, as a full sync does", () => {
   for (const m of ["lazy", "pcb-text-rich", "pcb-text", "board-shape-editing", "polygon-pour", "keymap", "router", "autorouter", "pcb-edit", "zip", "kicad-export", "fab-outputs", "pcb-draw"]) require(appFile(m + ".js"));
   const D = WafflePCBDraw, T = setup(51), {doc, project} = T, env = {project};
   // How often syncDimensions goes through the item list.
@@ -446,15 +446,42 @@ test("a board without an associative dimension is not read to sync them; one wit
   const dim = D.dimensionItem("linear", [[a.x, a.y], [b.x, b.y]], {offset: -3, refs: [{id: a.id}, {id: b.id}]});
   dim.id = "dim-1"; doc.items.push(dim); record();
   const plainly = () => { const copy = JSON.parse(JSON.stringify(doc)); return [D.syncDimensions(copy), JSON.stringify(copy.items)]; };
+  let full = 0;
   for (let k = 0; k < 6; k++) {
     a.x += 1.5; b.y -= .5; record();
     const want = plainly();
     let got;
-    assert.equal(reads(() => { got = D.syncDimensions(doc, env); }), 1, "the board is read while it has a dimension");
+    full += reads(() => { got = D.syncDimensions(doc, env); });
     assert.deepEqual([got, JSON.stringify(doc.items)], want, "move " + k);
     record();
   }
-  doc.items.splice(doc.items.indexOf(dim), 1); record();
+  assert.equal(full, 1, "the board is read once, by the first sync with a dimension on it");
+  // More dimensions: on a track's vertex and between a via and a third, then random edits of the board (its objects
+  // replaced, removed, put back, undone and redone), moves of what the dimensions stand on, and of a dimension whole.
+  const vias = doc.items.filter(i => i.kind === "via"), c = vias[2] || b, t = doc.items.find(i => i.kind === "track");
+  const dim2 = D.dimensionItem("aligned", [t.points[0], [c.x, c.y]], {offset: 2, refs: [{id: t.id, vertex: 0, at: t.points[0].slice()}, {id: c.id}]});
+  dim2.id = "dim-2"; doc.items.push(dim2); record();
+  D.syncDimensions(doc, env); record();
+  const r = (seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647)(7);
+  full = 0;
+  for (let k = 0; k < 120; k++) {
+    const live = () => doc.items.filter(i => i.dimension);
+    const roll = r();
+    if (roll < .35) T.step();
+    else if (roll < .55) { const v = [a, b, c][Math.floor(r() * 3)]; if (doc.items.includes(v)) { v.x += r() - .5; v.y += r() - .5; } }
+    else if (roll < .7) { if (doc.items.includes(t)) t.points = t.points.map((p, n) => n ? p : [p[0] + r() - .5, p[1] + r() - .5]); }
+    else if (roll < .8) { const d = live()[Math.floor(r() * live().length)]; if (d) d.points = d.points.map(p => [p[0] + .7, p[1] - .3]); }
+    else { const v = vias[Math.floor(r() * vias.length)]; if (doc.items.includes(v)) v.x += .1; }
+    record();
+    const want = plainly();
+    let got;
+    full += reads(() => { got = D.syncDimensions(doc, env); });
+    assert.deepEqual([got, JSON.stringify(doc.items)], want, "random step " + k);
+    record();
+  }
+  console.log("  dimension syncs that read the board: " + full + " of 120"); assert.ok(full <= 3, "the summary names the dimensions to sync (" + full + " syncs read the board)");
+  for (const d of doc.items.filter(i => i.dimension)) doc.items.splice(doc.items.indexOf(d), 1);
+  record();
   assert.equal(reads(() => assert.equal(D.syncDimensions(doc, env), 0)), 0, "and not once it is gone");
 });
 

@@ -385,29 +385,70 @@ globalThis.WafflePCBDraw = (() => {
     }
     return true;
   }
+  // While the board has one, the dimensions an edit can move are those it changed and those standing on an object
+  // it changed: the change summary since the last sync names the objects, and an index of the dimensions by the
+  // objects they stand on (refs and circle, kept from edit to edit by the summaries) finds the second kind. The
+  // board is read once, when the first sync has no summary to start from.
+  let dimensionIndex = null;
+  const dimensionsAt = new WeakMap();   // doc -> {project, cursor}: where the last sync of its dimensions stood
+  function dimensionKeys(item, d, f, add) {
+    if (!associative(item)) return;
+    const dim = item.dimension;
+    for (const r of dim.refs || []) if (r && r.id != null) add("=" + r.id);
+    if (dim.circle && dim.circle.id != null) add("=" + dim.circle.id);
+  }
+  function syncDimension(d, byId) {
+    const dim = d.dimension, a = dim.anchor;
+    let n = 0;
+    if (Array.isArray(a) && a.length === d.points.length) {
+      const deltas = d.points.map((p, k) => [p[0] - a[k][0], p[1] - a[k][1]]);
+      const moved = deltas.some(v => Math.hypot(v[0], v[1]) > 1e-6), uniform = deltas.every(v => dist(v, deltas[0]) < 1e-6);
+      if (moved && uniform) { moveToOffset(d, deltas[0]); d.points = a.map(p => p.slice()); n++; }
+    }
+    const pts = resolveDimension(d, byId);
+    if (pts) { d.points = pts; n++; }
+    dim.anchor = d.points.map(p => p.slice());
+    return n;
+  }
+  // The dimensions the edits since the last sync can have moved, or null when the summary cannot say.
+  function dimensionsSince(doc, env, E) {
+    const at = dimensionsAt.get(doc), U = globalThis.WaffleUndoStore;
+    if (!at || at.project !== env.project || !U?.documentItems) return null;
+    const S = E.of(doc, at.cursor, env);
+    if (!S?.objects) return null;
+    const byId = U.documentItems(doc, env.project)?.byId, X = byId && (dimensionIndex ??= E.index({keys: dimensionKeys, outside: () => false})).read(doc, env);
+    if (!X?.kept) return null;
+    const dims = new Set();
+    for (const [id, o] of S.objects) {
+      const it = o.now ? o.live : null;
+      if (it && associative(it)) dims.add(it);
+      for (const d of X.get("=" + id)) dims.add(d);
+    }
+    return {dims, byId};
+  }
   function syncDimensions(doc, env) {
     const E = env && globalThis.WaffleEditSummary;
     if (E) {
       dimensionTally ??= E.tally({keys: (item, d, f, add) => { if (associative(item)) add("associative"); }, outside: () => false});
       const none = !dimensionTally.read(doc, env).counts.has("associative");
       if (none) dimensionless.set(doc, env.project); else dimensionless.delete(doc);
-      if (none) return 0;
+      if (none) { dimensionsAt.delete(doc); return 0; }
+      const since = dimensionsSince(doc, env, E);
+      let n = 0;
+      if (since) for (const d of since.dims) n += syncDimension(d, since.byId);
+      else n = syncAll(doc);
+      const cursor = E.cursor(doc, env);
+      if (cursor?.stamp) dimensionsAt.set(doc, {project: env.project, cursor}); else dimensionsAt.delete(doc);
+      return n;
     }
+    return syncAll(doc);
+  }
+  function syncAll(doc) {
     const dims = doc.items.filter(associative);
     if (!dims.length) return 0;
     const byId = new Map(doc.items.map(i => [i.id, i]));
     let n = 0;
-    for (const d of dims) {
-      const dim = d.dimension, a = dim.anchor;
-      if (Array.isArray(a) && a.length === d.points.length) {
-        const deltas = d.points.map((p, k) => [p[0] - a[k][0], p[1] - a[k][1]]);
-        const moved = deltas.some(v => Math.hypot(v[0], v[1]) > 1e-6), uniform = deltas.every(v => dist(v, deltas[0]) < 1e-6);
-        if (moved && uniform) { moveToOffset(d, deltas[0]); d.points = a.map(p => p.slice()); n++; }
-      }
-      const pts = resolveDimension(d, byId);
-      if (pts) { d.points = pts; n++; }
-      dim.anchor = d.points.map(p => p.slice());
-    }
+    for (const d of dims) n += syncDimension(d, byId);
     return n;
   }
   /**
