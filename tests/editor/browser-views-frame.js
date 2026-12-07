@@ -245,6 +245,23 @@ module.exports = async function viewsFrame(browser) {
     assert.ok(dims.followsAgain, "one an undo puts back follows its via too");
     assert.ok(dims.gone, "undo takes it out again");
 
+    // The recovery snapshot an edit makes due is asked for in the frame after it, and by flushChrome().
+    const autosave = await page.evaluate(async () => {
+      const h = WaffleNavHost, A = globalThis.WaffleAutosave, v = __vias[0];
+      if (!A?.stats) return {skipped: true};
+      for (let k = 0; k < 200 && A.stats().pending; k++) await __frames();
+      if (A.stats().pending) return {skipped: true};
+      h.edit(() => { v.x += .01; }, "Move", [v]);
+      const inTask = A.stats().pending;
+      await __frame();
+      const inFrame = A.stats().pending;
+      for (let k = 0; k < 200 && A.stats().pending; k++) await __frames();
+      h.edit(() => { v.x -= .01; }, "Move", [v]);
+      h.flushChrome();
+      return {inTask, inFrame, flushed: A.stats().pending};
+    });
+    assert.ok(autosave.skipped || !autosave.inTask && autosave.inFrame && autosave.flushed, "an edit asks for its recovery snapshot in the frame (" + JSON.stringify(autosave) + ")");
+
     // The board layer on the GPU: an object moved with its connection lines works out the states (selection,
     // highlight, net colour) of its own slots and of the lines, not of every slot on the board.
     const gpu = await page.evaluate(async () => {

@@ -2042,6 +2042,18 @@ globalThis.WaffleUndoStore = (() => {
     return b;
   }
   const bytes = () => recordBytes() + copperHeld().bytes;
+  // For an editor that asks for marks in its frames (prepareMark), an edit's step is brought within the budget in
+  // the frame after it, or before the next step or restore when that comes first: until then the history holds one
+  // step or a few records more than the budget allows. With verification on, and for any other caller, at once.
+  let trimOwed = null;
+  function trimLater(history) {
+    if (framed && !strict()) trimOwed = history; else trim(history);
+  }
+  function trimNow() {
+    const h = trimOwed;
+    trimOwed = null;
+    if (h && h === H) trim(h);
+  }
   function trim(history) {
     while (history.length > MAX_STEPS) history.shift();
     const max = budget(), copper = copperHeld(), over = () => recordBytes() + copper.bytes > max;
@@ -2078,17 +2090,19 @@ globalThis.WaffleUndoStore = (() => {
   }
   // An edit: `state` is the mark taken before it; label names it (else the action that ran).
   function checkpoint(history, future, state, label) {
+    trimNow();
     H = history; F = future;
     history.push(state);
     lift(history, future);
     fork(future, true);
     liveAct = {label: label || "", action: action && now() - action.at < 120000 ? action.id : "", time: now(), id: ++seq};
     liveFrom = -1;
-    trim(history); emit();
+    trimLater(history); emit();
   }
   // n < 0 undoes, n > 0 redoes |n| steps from the live state `here` (a mark); the live project is
   // patched at once; returns the state restored (its current, selected and ids).
   function jump(history, future, here, n) {
+    trimNow();
     H = history; F = future;
     lift(history, future); sync();
     motionSince = jend();
@@ -2569,6 +2583,7 @@ globalThis.WaffleUndoStore = (() => {
       && !c.added?.length && !c.removed?.length && (c.modified || []).every(same));
   }
   function park(p) {
+    trimNow();
     if (p && (root?.ref === p || pending === p)) sync(p);
     cancelTimers(); owed = false;
     const saved = {
@@ -2584,7 +2599,7 @@ globalThis.WaffleUndoStore = (() => {
     return saved;
   }
   function resume(saved, verifiedProject = null) {
-    cancelTimers(); owed = false;
+    cancelTimers(); owed = false; trimOwed = null;
     if (!saved) {
       root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = null; lifted = new WeakSet();
       dirty = settled = false; scope = only = null; warm = false;
@@ -2614,7 +2629,7 @@ globalThis.WaffleUndoStore = (() => {
     hash: fresh => { sync(); if (fresh && root) forget(root); return root ? nodeHash(root) : null; }, prime: () => prime(null),
     // The hash the next mark stores, taken now (the frame after an edit), while nothing is unrecorded: the mark
     // then reads it, unless the shadow changed in between.
-    prepareMark() { framed = true; if (root && warm && !dirty && !scope) { settleHash(); rootHash(); } },
+    prepareMark() { framed = true; trimNow(); if (root && warm && !dirty && !scope) { settleHash(); rootHash(); } },
     // The content hash of a board and what surrounds it, as recorded: the document (its items in
     // order, and its other fields), the project's own fields and library, and the other documents
     // without their items. Equal for equal content, at a cost of what changed since it was last
@@ -2645,6 +2660,6 @@ globalThis.WaffleUndoStore = (() => {
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
-    reset(verifiedProject = null) { owedHash = kept.root = null; lifted = new WeakSet(); framed = false; root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
+    reset(verifiedProject = null) { owedHash = kept.root = trimOwed = null; lifted = new WeakSet(); framed = false; root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
     limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})});
 })();

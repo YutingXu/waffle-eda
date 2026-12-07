@@ -28,7 +28,7 @@
   // What the views owe (flushChrome): asked by a call in the task, drawn in the frame.
   const PAINT_AFTER_VIEWS=-1;
   let viewFrame=0,viewTimer=0,viewsOwed=false,flushing=false,inViewsFrame=false,chromePanel=false,chromeTools=false,chromeReuse=true,componentsAsked=false,followAsked=false;
-  let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false;
+  let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false,autosaveAsked=false;
   let canvasInput=null, inputLoad=null, pendingInput=[];
   const coldContacts=new Map();
   function navEmit(t,detail){if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
@@ -417,7 +417,7 @@
     folder()?.setParked?.(true);
     globalThis.WaffleForeignDrafts?.park?.(navHost);
     activeEntry.undoState=(UNDO||=globalThis.WaffleUndoStore)?.park?.(project)??null;
-    activeEntry.autosaveState=globalThis.WaffleAutosave?.park?.()??null;
+    scheduleAutosave();activeEntry.autosaveState=globalThis.WaffleAutosave?.park?.()??null;
     setFolderPending(false);setFolderSaving(false);
     lockRevert=null;scopeCheckpoint=false;
   }
@@ -818,8 +818,7 @@
     }
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
     if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
-    refreshDefs(false,source!=="pours");followAsked=markAsked=true;
-    if(!folder())globalThis.WaffleAutosave?.schedule();
+    refreshDefs(false,source!=="pours");followAsked=markAsked=autosaveAsked=true;
     refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:true);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
@@ -1773,7 +1772,7 @@
         const events=[...framed];framed.clear();
         for(const [t,detail] of events)for(const f of frameListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
       }
-      prepareMark();
+      prepareMark();scheduleAutosave();
     }finally{flushing=false;}
     // What a view asked for while the views were drawn is drawn in the next frame.
     if(editedAsked||dirtyAsked||componentsAsked||chromePanel||chromeTools||framed.size)viewsLater();
@@ -1783,6 +1782,9 @@
   function followJournal(){if(followAsked){followAsked=false;pcbEdit?.recorded?.();}}
   // In the frame, after the views: the hash the next action's snapshot stores (undo-store.js prepareMark).
   function prepareMark(){if(markAsked){markAsked=false;UNDO?.prepareMark?.();}}
+  // The recovery snapshot an edit makes due is asked for in the frame after it (or before its project is parked):
+  // it is due seconds later, and the edit's own task does not set it.
+  function scheduleAutosave(){if(autosaveAsked){autosaveAsked=false;if(!folder())globalThis.WaffleAutosave?.schedule();}}
   // An input event the browser sends leaves the views it asks for to the frame, like an action a script calls
   // (the host's edit, act and select). It begins with the views current: the next event of the same gesture
   // (the click after a pointerdown on a menu) meets the page as the last one left it, whether or not a frame

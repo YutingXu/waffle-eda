@@ -90,4 +90,20 @@ assert.deepEqual(restoreCheck(true), {atOnce: 0, after: 1, said: 1}, "with frame
   U.prepareMark();
   assert.equal(U.stats().mismatch, 0, "a restore followed by an edit before the frame is not reported");
 }
-console.log("PASS undo marks: " + checked + " kept hashes equal fresh ones; restores checked at once or in the frame");
+// The step limit: an edit's step is trimmed to it at once without frames, and in the frame after it (or before the
+// next step or restore) with them; an undo before that frame restores the same state either way.
+function steps(framed) {
+  U.reset();
+  const p = project(40), history = [], future = [], via = p.documents[0].items[0];
+  U.record(p); U.prime();
+  if (framed) U.prepareMark();
+  for (let k = 0; k < 505; k++) { const before = U.mark(p); via.x += 1; U.checkpoint(history, future, before); U.record(p, [{doc: p.documents[0], items: [via]}]); }
+  const pending = history.length;
+  U.jump(history, future, U.mark(p), -1);
+  const undone = history.length;
+  U.prepareMark();
+  return {pending, x: via.x, undone, settled: history.length};
+}
+assert.deepEqual(steps(false), {pending: 500, x: 504, undone: 499, settled: 499}, "without frames each step is trimmed at once");
+assert.deepEqual(steps(true), {pending: 501, x: 504, undone: 499, settled: 499}, "with frames the step is trimmed in the frame after it, or before an undo that comes first");
+console.log("PASS undo marks: " + checked + " kept hashes equal fresh ones; restores checked at once or in the frame; steps trimmed at once or in the frame");
