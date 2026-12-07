@@ -1969,6 +1969,14 @@
     const items=selectedItems();
     let moved=[];edit(()=>{const t=makeTranslation(false,items);t.apply(dx,dy);t.finish();moved=[...t.affected,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
   }
+  // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
+  // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
+  // cannot place them all.
+  function guideSources(){
+    const d=doc(),items=selectedItems(),at=new Map();
+    for(const i of items){const k=UNDO?.placeOf?.(d,i)??-1;if(k<0)return {};at.set(i,k);}
+    return {moving:items.sort((a,b)=>at.get(a)-at.get(b)),query:b=>view.query(d,defs,b)};
+  }
   // Re-place the designators of moved or rotated parts (and any they now cover). Call inside edit().
   function followDesignators(ids){
     if(!designatorFollow||!pcb()||!ids.length||!globalThis.WaffleDesignators)return [];
@@ -2964,7 +2972,7 @@
           attachReroute(drag,true);
           // The router is still loading: the track waits where it is (the drop waits too) and slides once it arrives.
           if(!drag.reroute&&!globalThis.WaffleRouter?.slideSession&&slideDrag(drag)){if(!drag.reroutePending){slideUnloaded();return;}drag.slide=true;info("Loading…");}
-          guideSession=smartGuides&&globalThis.WaffleGuides?WaffleGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight]))}):null;
+          guideSession=smartGuides&&globalThis.WaffleGuides?WaffleGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight])),...guideSources()}):null;
         }
       }
       if(drag.segment){

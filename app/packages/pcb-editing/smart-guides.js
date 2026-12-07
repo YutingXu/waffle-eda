@@ -95,6 +95,8 @@ globalThis.WaffleGuides = (() => {
    *  opts.margin   world margin around the viewport (default: 25% of the viewport)
    *  opts.pads     include pad / pin centres (default true)
    *  opts.maxMovingPads  skip pad matching for bigger moving groups (default 256)
+   *  opts.moving   the moving objects in list order, with opts.query(box) -> the objects whose drawing meets
+   *                box, in list order: only those near the viewport are read, not the whole list
    * session.snap(delta, o): delta is the raw pointer offset since the drag began.
    *  o.scale, o.threshold_px (6), o.grid + o.anchor (grid for unsnapped axes, as editor.js),
    *  o.suspend (grid only), o.gridOnly (schematics: keep the anchor on the grid), o.spacing (true)
@@ -113,7 +115,12 @@ globalThis.WaffleGuides = (() => {
     const boxes = [];
     let mb = null;
     const movingPadsX = [], movingPadsY = [];
-    for (const item of doc.items) {
+    // With the moving objects in list order (opts.moving) and a query of the objects near a box in list order
+    // (opts.query, the canvas's spatial index), the moving objects are read, then the others near the view:
+    // what is read of each depends only on the order among the moving and among the others, so the
+    // references are those a pass over the whole list makes.
+    const near = view && opts.query && Array.isArray(opts.moving) ? opts.moving.concat(opts.query(view).filter(i => !moving.has(i.id))) : doc.items;
+    for (const item of near) {
       const isMoving = moving.has(item.id);
       if (!isMoving && item.kind !== "part" && !(pcb && (item.kind === "pad" || item.kind === "via"))) continue;
       const b = itemBox(item, defs, kind);
