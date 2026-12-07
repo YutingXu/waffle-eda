@@ -368,6 +368,37 @@ test("incremental: an edit near the high-voltage net re-checks only its pairs, a
   assert.ok(K.reach({...K.DEFAULTS}) >= 4, "the reach covers 400 V");
 });
 
+test("incremental: seeded adds, deletes, moves and pin edits of high-voltage, ground and new nets match a full pass every step", () => {
+  // The voltages are kept while the net-intent facts keep their shape (an object added to or taken
+  // from a named net); a new net, a net no longer named, a pin or a part's nets read them anew.
+  let seed = 7;
+  const r = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const pick = l => l[Math.floor(r() * l.length)], NETS = ["+400V", "GND", "+12V", "+48V", "HV_600V", "MAINS_L", "+5V", "AGND"];
+  const items = [track("+400V", [[30, 30], [50, 30]]), track("GND", [[30, 31.5], [50, 31.5]]), track("+12V", [[10, 10], [20, 10]])];
+  const parts = [{id: "pt1", kind: "part", def: "two", ref: "R1", value: "1k", x: 40, y: 35, angle: 0, pinNets: {"1": "+400V", "2": "GND"}}];
+  const U = WaffleUndoStore, D = project([...items, ...parts]), e = I.engine();
+  const it = (...edited) => { if (edited.length) U.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: U}, {checks: ["creepage"], prefs: false}); let x = g.next(); while (!x.done) x = g.next(); return x.value; };
+  U.reset(); U.mark(D.p); U.prime();
+  it();
+  const tracks = () => D.pcb.items.filter(i => i.kind === "track");
+  let incremental = 0;
+  for (let step = 1; step <= 60; step++) {
+    const op = pick(["add", "add", "add new", "delete", "move", "pins"]);
+    let edited = [];
+    if (op === "add" || op === "add new") {
+      const x = 5 + r() * 60, y = 5 + r() * 45, net = op === "add" ? pick(tracks()).net : pick(NETS), t = track(net, [[x, y], [x + 3 + r() * 10, y + (r() < .5 ? 0 : 1)]]);
+      D.pcb.items.push(t); edited = [t];
+    } else if (op === "delete") { const t = pick(tracks()); if (tracks().length < 3) continue; D.pcb.items.splice(D.pcb.items.indexOf(t), 1); edited = [t]; }
+    else if (op === "move") { const t = pick(tracks()), m = {...t, points: t.points.map(q => [q[0] + (r() - .5) * 3, q[1] + (r() - .5) * 3])}; D.pcb.items[D.pcb.items.indexOf(t)] = m; edited = [t, m]; }
+    else { const p0 = D.pcb.items.find(i => i.id === "pt1"), p1 = {...p0, pinNets: {"1": pick(NETS), "2": pick(NETS)}}; D.pcb.items[D.pcb.items.indexOf(p0)] = p1; edited = [p0, p1]; }
+    const res = it(...edited);
+    if (res.mode === "incremental") incremental++;
+    const a = res.insights.filter(x => x.check === "creepage").map(x => JSON.stringify([x.key, x.message, x.objects, x.at, x.severity, x.value])), b = hints(D).map(x => JSON.stringify([x.key, x.message, x.objects, x.at, x.severity, x.value]));
+    assert.deepEqual(a, b, "step " + step + " (" + op + ", " + res.mode + "): the incremental result equals a full pass");
+  }
+  U.reset();
+  assert.ok(incremental > 40, "the passes were incremental (" + incremental + ")");
+});
 test("cost: a 20k-object board, full hint pass and one edit near the 400 V nets", () => {
   const items = [];
   for (let r = 0; r < 100; r++) for (let c = 0; c < 200; c++) {

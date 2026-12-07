@@ -254,7 +254,9 @@ globalThis.WaffleCreepage = (() => {
     let M = null;
     try { M = board && G.WaffleSignals?.model?.(project, board) || null; } catch { M = null; }
     const key = project || board, old = key && vMemo.get(key), locale = G.WaffleI18n?.locale?.();
-    if (old && old.board === board && old.F === F && old.conv === conv && old.M === M && old.locale === locale) return old.out;
+    // (what a net's voltage reads of the facts, its name's entry and the pins, is the same in facts of
+    // the same shape: an object added to or taken from a named net leaves it)
+    if (old && old.board === board && (old.F === F || F.shape != null && old.F.shape === F.shape) && old.conv === conv && old.M === M && old.locale === locale) return old.out;
     defs ||= F.defs;
     const read = n => Xi.classify(n, conv);
     let pins = null, sources = null, barriers = null;
@@ -328,7 +330,14 @@ globalThis.WaffleCreepage = (() => {
     if (key) vMemo.set(key, {board, F, conv, M, locale, out});
     return out;
   }
+  // One model per evidence object (the reach a hint reads is kept with the model).
+  const models = new WeakMap();
   function voltageModel(evidence) {
+    let m = models.get(evidence);
+    if (!m) models.set(evidence, m = modelOf(evidence));
+    return m;
+  }
+  function modelOf(evidence) {
     return {names: () => evidence.names, barriers: () => evidence.barriers,
       of: net => !net ? null : observeVoltage(evidence.values.has(net) ? evidence.values.get(net) :
         namedVoltage(fromReading(X().classify(net, evidence.conv)), false))};
