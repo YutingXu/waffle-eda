@@ -17,7 +17,7 @@ if (!globalThis.WaffleNetIntent && typeof require === "function") require("../in
 // capacitor. A violation carries fix: {kind:"via", net, at, from, to} when a site was found;
 // apply(doc, fix) adds the via (one undo step in the UI).
 //
-//   drc(doc, defs, {R, rules, flag, notes, project}) (rules.js) · suggest(ctx, row) · apply(doc, fix)
+//   drc(doc, defs, {R, rules, flag, notes, project}) (rules.js) · suggest(ctx, row) · sites(at, r, o) · reference(row) · apply(doc, fix)
 globalThis.WaffleReturnPath = (() => {
   const EPS = 1e-6;
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
@@ -25,15 +25,26 @@ globalThis.WaffleReturnPath = (() => {
   const POWER = {test: n => !!globalThis.WaffleNetIntent?.isSupply(String(n ?? ""))};
   const isRef = n => globalThis.WaffleStackup ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0 && n !== "(plane)");
   const segDist = globalThis.WaffleGeometry.pointSegmentDistance;
+  // The sites suggest tries around a via of radius r at `at`, in order, and how far from each
+  // another net's copper keeps it out (beyond the copper's own half width or radius).
+  function sites(at, r, o = {}) {
+    const size = o.viaDiameter ?? .6, clear = o.clearance ?? .2;
+    const ring = Math.max(r + size / 2 + clear, Math.min(o.distance ?? 1, r + size + clear) * .9), points = [];
+    for (let k = 0; k < 16; k++) {
+      const ang = (k % 8) * Math.PI / 4 + (k >= 8 ? Math.PI / 8 : 0), d = k >= 8 ? ring * 1.25 : ring;
+      points.push([at[0] + d * Math.cos(ang), at[1] + d * Math.sin(ang)]);
+    }
+    return {points, clear: size / 2 + clear};
+  }
+  // The net a stitching via for a missing-via row joins: a reference net on both sides of the via.
+  const reference = row => (row.refsFrom || []).find(a => isRef(a.net) && (row.refsTo || []).some(b => b.net === a.net))?.net;
   // A stitching via site near `at`: free of other nets' tracks and holes by `clear`.
   function suggest(ctx, row, o = {}) {
     const via = ctx.vias.find(v => v.id === row.via), r = via?.r ?? .3, size = o.viaDiameter ?? .6, clear = o.clearance ?? .2;
-    const ring = Math.max(r + size / 2 + clear, Math.min(o.distance ?? 1, r + size + clear) * .9);
-    const ref = (row.refsFrom || []).find(a => isRef(a.net) && (row.refsTo || []).some(b => b.net === a.net))?.net;
+    const ref = reference(row);
     if (!ref) return null;
-    for (let k = 0; k < 16; k++) {
-      const ang = (k % 8) * Math.PI / 4 + (k >= 8 ? Math.PI / 8 : 0), d = k >= 8 ? ring * 1.25 : ring;
-      const p = [row.at[0] + d * Math.cos(ang), row.at[1] + d * Math.sin(ang)];
+    const {points} = sites(row.at, r, o);
+    for (const p of points) {
       let ok = true;
       ctx.near(p, p, size / 2 + clear + 1, s => { if (ok && s.net !== ref && segDist(p, s.a, s.b) < s.w / 2 + size / 2 + clear) ok = false; });
       if (ok) ctx.holesNear(p, size + clear + 1, h => { if (ok && h.net !== ref && dist(h.at, p) < h.r + size / 2 + clear) ok = false; });
@@ -90,5 +101,5 @@ globalThis.WaffleReturnPath = (() => {
       }
     }
   }
-  return Object.freeze({drc, suggest, apply});
+  return Object.freeze({drc, suggest, sites, reference, apply});
 })();

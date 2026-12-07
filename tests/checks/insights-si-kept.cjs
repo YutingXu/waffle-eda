@@ -312,6 +312,26 @@ test("a suggested stitching via moves when a track comes where it was suggested"
   s.ed.go(-1); res = s.check("undo");
   assert.deepEqual(fix(), before);
 });
+test("a suggested stitching via moves when the track over its site leaves the reference net, in place", () => {
+  // As above; a GND track (the reference: it keeps no site out) crosses the suggested site, then
+  // becomes SDA where it is, and keeps the site out; then GND again.
+  const s = session(() => { const p = plainBoard([track("t1", "CLK3", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK3", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    track("t2", "CLK3", "Bottom", [[20, 10], [40, 10]])]); p.documents[0].items.push({id: "g4", kind: "polygon", net: "GND", layer: "Inner 4", points: rect(0, 0, 60, 40)}); return p; });
+  let res = s.check("open");
+  const fix = () => res.insights.find(x => x.check === "returnPlane" && x.objects.includes("v1") && x.fix)?.fix.preview.at;
+  const before = fix();
+  assert.ok(before, "a stitching via is suggested");
+  const t = track("t9", "GND", "Top", [[before[0], 5], [before[0], 15]], .15);
+  s.ed.edit(() => { s.doc.items.push(t); }, s.on([t]));
+  res = s.check("a GND track over the site");
+  assert.deepEqual(fix(), before, "the reference's own copper keeps the site");
+  s.ed.edit(() => { t.net = "SDA"; }, s.on([t]));
+  res = s.check("the track now SDA");
+  assert.notDeepEqual(fix(), before, "the suggestion keeps clear of the track");
+  s.ed.edit(() => { t.net = "GND"; }, s.on([t]));
+  res = s.check("GND again");
+  assert.deepEqual(fix(), before);
+});
 test("a coupling worked out for one pair of widths is the one a fresh analysis works out, whichever pair asked first", () => {
   // CLK0 (0.15 mm) beside SDA (0.15 mm), CLK1 (0.1 mm) beside RESET (0.2 mm): the same mean width
   // and gap, one of them as 0.15000000000000002. The pair that asked first goes.

@@ -387,6 +387,19 @@ const defs = new Map();
   assert.equal(SI.analyzeNet(SI.context(doc2, defs, {}), "VIC").crosstalk.length, 0, "4 mm away is outside the search");
 }
 
+// ---- 4b. the walk: from the loose ends, then round what loops are left -----------------------
+{
+  const seg = (id, a, b) => ({id, a, b, len: Math.hypot(b[0] - a[0], b[1] - a[1])});
+  // A path (p1, p2) with its ends at (0,0) and (2,0); a loop (q1..q4) apart from it, and one (r1..r3)
+  // with a tail (r4) off one corner.
+  const segs = [seg("q1", [10, 0], [11, 0]), seg("p2", [1, 0], [2, 0]), seg("q2", [11, 0], [11, 1]), seg("r1", [20, 0], [21, 0]), seg("q3", [11, 1], [10, 1]),
+    seg("r2", [21, 0], [21, 1]), seg("p1", [0, 0], [1, 0]), seg("q4", [10, 1], [10, 0]), seg("r3", [21, 1], [20, 0]), seg("r4", [21, 1], [22, 2])];
+  const w = SI.walk(segs), order = w.map(x => x.s.id + (x.fwd ? "+" : "-"));
+  assert.deepEqual(order, ["p1+", "p2+", "r4-", "r2-", "r3+", "r1+", "q1+", "q4-", "q3-", "q2-"], "loose ends first (by place), then the loop left (from its first place in order)");
+  assert.equal(new Set(w.map(x => x.s)).size, segs.length, "every segment once");
+  close(w.at(-1).d1, segs.reduce((t, x) => t + x.len, 0), 1e-12, "the running length");
+}
+
 // ---- 5. diff pairs: coupled Zdiff, uncoupled runs, skew and phase ----------------------------
 {
   const rules = R.create();

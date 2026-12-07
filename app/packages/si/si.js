@@ -659,22 +659,8 @@ globalThis.WaffleSI = (() => {
   }
 
   // ------------------------------------------------------------------ one segment
-  // Partner (diff-pair mate) gap at a point: edge gap to the nearest parallel mate segment on
-  // the same layer, or null.
-  function mateGap(ctx, s, p, mate, limit) {
-    let best = null;
-    const ux = (s.b[0] - s.a[0]) / s.len, uy = (s.b[1] - s.a[1]) / s.len;
-    // Only a gap within the limit is used, so the search reaches no farther: the partner's own
-    // half width is covered by the margin its segments are placed in the grid with.
-    ctx.nearNet(mate, p, p, limit + s.w / 2 + 1e-6, o => {
-      if (o.layer !== s.layer) return;
-      const vx = (o.b[0] - o.a[0]) / o.len, vy = (o.b[1] - o.a[1]) / o.len;
-      if (Math.abs(ux * vy - uy * vx) > SIN_PAR) return;
-      const g = segDist(p, o.a, o.b).d - (s.w + o.w) / 2;
-      if (best == null || g < best) best = g;
-    });
-    return best;
-  }
+  // A diff pair's piece is coupled where the edge gap to the nearest parallel partner segment on
+  // the same layer, at the piece's middle, is within the limit.
   function analyzeSegment(ctx, s, endHoles) {
     const o = ctx.opts, pair = ctx.pairOf.get(s.net), out = [];
     for (const rp of regionPieces(ctx, s)) {
@@ -685,12 +671,18 @@ globalThis.WaffleSI = (() => {
       const lines = [[ax, ay, bx, by], [ax + nx, ay + ny, bx + nx, by + ny], [ax - nx, ay - ny, bx - nx, by - ny]];
       const sides = [up, down].map(k => k ? ctx.layer(k) : null), ts = [0, 1];
       for (const C of sides) if (C && !C.empty) for (const l of lines) C.cuts(l[0], l[1], l[2], l[3], ts);
-      // Diff pairs: cut where the mate's segments start and end, so coupling is per piece.
+      // Diff pairs: cut where the mate's segments start and end, so coupling is per piece. The mate's
+      // segments on the layer and parallel to s are kept for the gaps (mates): any segment within the
+      // limit of a point of the piece is among them.
+      let mates = null;
       if (pair) {
-        const lim = T.gapMax ?? (T.gap ? 2 * T.gap : .5), ux = (bx - ax) / L, uy = (by - ay) / L;
+        const lim = T.gapMax ?? (T.gap ? 2 * T.gap : .5), ux = (bx - ax) / L, uy = (by - ay) / L, sx = (s.b[0] - s.a[0]) / s.len, sy = (s.b[1] - s.a[1]) / s.len;
+        mates = [];
         ctx.nearNet(pair.mate, rp.a, rp.b, lim + s.w + 1, m => {
           if (m.layer !== s.layer) return;
           for (const q of [m.a, m.b]) { const t = ((q[0] - ax) * ux + (q[1] - ay) * uy) / L; if (t > 1e-6 && t < 1 - 1e-6) ts.push(t); }
+          const vx = (m.b[0] - m.a[0]) / m.len, vy = (m.b[1] - m.a[1]) / m.len;
+          if (!(Math.abs(sx * vy - sy * vx) > SIN_PAR)) mates.push(m);
         });
       }
       ts.sort((x, y) => x - y);
@@ -706,7 +698,9 @@ globalThis.WaffleSI = (() => {
         });
         let gap = null, coupled = null;
         if (pair) {
-          const lim = T.gapMax ?? (T.gap ? 2 * T.gap : .5), g = mateGap(ctx, s, [ax + (bx - ax) * tm, ay + (by - ay) * tm], pair.mate, lim);
+          const lim = T.gapMax ?? (T.gap ? 2 * T.gap : .5), p = [ax + (bx - ax) * tm, ay + (by - ay) * tm];
+          let g = null;
+          for (let j = 0; j < mates.length; j++) { const m = mates[j], d = segDist(p, m.a, m.b).d - (s.w + m.w) / 2; if (g == null || d < g) g = d; }
           coupled = g != null && g <= lim + EPS;
           if (coupled) gap = Math.max(g, .005);
         }
@@ -765,10 +759,10 @@ globalThis.WaffleSI = (() => {
     }
     const text = v => { const k = keys[v]; return k[2] ??= k[0] + "," + k[1]; };
     const far = v => start ? dist(pos[v], start) : 0;
-    const starts = adj.map((_, v) => v).sort((x, y) => (adj[x].length > 1) - (adj[y].length > 1) || far(x) - far(y) || adj[x].length - adj[y].length || (text(x) < text(y) ? -1 : 1));
+    const by = (x, y) => (adj[x].length > 1) - (adj[y].length > 1) || far(x) - far(y) || adj[x].length - adj[y].length || (text(x) < text(y) ? -1 : 1);
     const seen = new Uint8Array(n), order = [];
     let d = 0;
-    for (const v0 of starts) {
+    const go = v0 => {
       const stack = [v0];
       while (stack.length) {
         const list = adj[stack.pop()];
@@ -782,6 +776,16 @@ globalThis.WaffleSI = (() => {
           stack.push(ends[2 * i + (fwd ? 1 : 0)]);
         }
       }
+    };
+    // Walks start from the places in that order. Without a start the loose ends come first (among
+    // them the text alone decides), so the others are put in order only when a loop is left.
+    const all = () => adj.map((_, v) => v).sort(by);
+    if (start) for (const v of all()) go(v);
+    else {
+      const loose = [];
+      for (let v = 0; v < adj.length; v++) if (adj[v].length === 1) loose.push(v);
+      for (const v of loose.sort(by)) go(v);
+      if (order.length < n) for (const v of all()) go(v);
     }
     return order;
   }
@@ -954,7 +958,7 @@ globalThis.WaffleSI = (() => {
   // reads them, that also holds a segment placed in cells P (buildContext near() and place()).
   // Whether a segment t of a pair's partner can change what a segment s reads of it (analyzeSegment;
   // lim at least the pair's gap limit there): t on s's layer, with an end that falls along s (where
-  // s's pieces are cut), or parallel to s and within the limit of it (mateGap).
+  // s's pieces are cut), or parallel to s and within the limit of it (analyzeSegment's mates).
   const orient = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
   const segSegDist = (a, b, c, d) => orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0 ? 0 : Math.min(segDist(a, c, d).d, segDist(b, c, d).d, segDist(c, a, b).d, segDist(d, a, b).d);
   function readsMate(s, t, lim) {
@@ -1330,9 +1334,16 @@ globalThis.WaffleSI = (() => {
     K.context = function* () { pace.t = now(); return yield* buildContext(doc, defs, contextOptions(), null); };
     // ---- what each object gave
     const used = r => r.status !== "ok";
+    const refOf = r => { try { return options.suggest?.reference?.(r) ?? null; } catch { return null; } };
     function suggestFor(ctx, rows) {
       if (!options.suggest) return;
-      for (const r of rows) if (r.kind === "missing-via") { let s = null; try { s = options.suggest(ctx, r); } catch { s = null; } r.sug = s; sugs.set(r.via, {net: r.net, at: r.at, r: ctx.vias.find(v => v.id === r.via)?.r ?? viaR}); }
+      // (a via with two missing-via rows has two suggestions: its entry keeps neither's sites)
+      const seen = new Set();
+      for (const r of rows) if (r.kind === "missing-via") {
+        let s = null; try { s = options.suggest(ctx, r); } catch { s = null; } r.sug = s;
+        const two = seen.has(r.via); seen.add(r.via);
+        sugs.set(r.via, {net: r.net, at: r.at, r: ctx.vias.find(v => v.id === r.via)?.r ?? viaR, ref: two ? null : refOf(r), sug: s});
+      }
     }
     const entry = (N, id, n) => { let T = N.tracks?.get(id); if (!T || T.n !== n) (N.tracks ??= new Map()).set(id, T = {n, ev: null, xt: null, unc: null}); return T; };
     // Two lists of a segment's uncoupled pieces (uncoupledOf) that read the same.
@@ -1441,10 +1452,14 @@ globalThis.WaffleSI = (() => {
       // Puts in what a track's segments give the segments of other nets near them, each where the
       // neighbour search of that segment meets it.
       // (A track couples only into tracks on its layer and the layers next to it.)
+      // (couple: a segment s couples with t when t's mean distance from s's line, less their half
+      // widths, is within the gap limit and t's projection overlaps s; then a point of t that falls
+      // along s lies within that distance plus half t's rise across s (t within SIN_PAR of parallel),
+      // so the segments within that of t are all it can couple with)
       function link(d, item) {
-        const r = wide + mgMax + 1 + GRID + wide, li = d.segs[0]?.li;
+        const li = d.segs[0]?.li;
         const placed = d.segs.map(t => ({t: {...t, item}, P: searchCells(t.a, t.b, t.w)}));
-        segsIn(d.segs.map(t => growBox(segBox(t), r)), (u, s) => {
+        segsIn(d.segs.map(t => growBox(segBox(t), mgMax + (wide + t.w) / 2 + t.len * SIN_PAR / 2 + 1e-6)), (u, s) => {
           const N = nets.get(u.net), ia = s.li;
           if (!N) { xtN.add(u.net); return; }
           if ((N.all | (N.stale?.get(u.id) || 0)) & XT) return; // worked out whole when the net is read
@@ -1481,7 +1496,7 @@ globalThis.WaffleSI = (() => {
             }
           }
           // The stitching vias suggested near it.
-          suggested(d.segs.map(t => growBox(segBox(t), t.w / 2)));
+          suggested(d.segs.map(t => growBox(segBox(t), t.w / 2)), d);
         }
         for (const h of d.holes || []) {
           // The net's own segments around it (a void there may be its antipad).
@@ -1492,7 +1507,7 @@ globalThis.WaffleSI = (() => {
           // The layer changes it can stitch.
           const rr = opts.returnRadius + 1e-6;
           for (const v of view.itemsIn([around(h.at, rr)], isVia, VIAS)) if (Math.hypot(v.x - h.at[0], v.y - h.at[1]) <= rr) viaTouched(v);
-          suggested([around(h.at, h.r)]);
+          suggested([around(h.at, h.r)], d);
         }
         if (d.cap) { const rr = opts.capRadius + 1e-6; for (const v of view.itemsIn([around(d.cap.at, rr)], isVia, VIAS)) if (Math.hypot(v.x - d.cap.at[0], v.y - d.cap.at[1]) <= rr) viaTouched(v); }
         if (d.drawn) {
@@ -1502,12 +1517,26 @@ globalThis.WaffleSI = (() => {
       }
       // The segments over copper that changed in a box (on any layer: a void reads the next copper on).
       const copperChanged = box => segsIn([box], (u, s) => { if (meet(growBox(segBox(s), s.w / 2 + 1e-6), box)) touch(u.net, u.id, SEG, s.k); });
-      // What a suggested stitching via keeps clear of: segments and holes within its reach.
-      function suggested(boxes) {
+      // What a suggested stitching via keeps clear of: segments and holes within its reach. With the
+      // sites the suggestion tries in turn (options.suggest.sites), it changes only where one of them,
+      // up to the one it took, is kept out by what an object is on one side of its edit and not
+      // on the other (twin: the other side; an object added or taken out keeps out nothing there).
+      const sitesOf = options.suggest?.sites, twin = new Map();
+      const keepsOut = (d, p, c, ref) => !!d && (d.net !== ref && !!d.segs?.some(t => segDist(p, t.a, t.b).d < t.w / 2 + c + 1e-6) || !!d.holes?.some(h => h.net !== ref && dist(h.at, p) < h.r + c + 1e-6));
+      function suggested(boxes, d) {
         if (!sugs.size) return;
         for (const [id, s] of sugs) {
           const reach = 1.25 * Math.max(s.r + .5, Math.min(opts.returnRadius, s.r + .8) * .9) + .5 + 1e-3, q = around(s.at, reach);
-          if (boxes.some(b => meet(q, b))) touch(s.net, id, SUG);
+          if (!boxes.some(b => meet(q, b))) continue;
+          const S = s.ref ? sitesOf?.(s.at, s.r) : null;
+          if (S) {
+            const o = twin.get(d), took = s.sug ? S.points.findIndex(p => Math.round(p[0] * 1000) / 1000 + 0 === s.sug.at[0] && Math.round(p[1] * 1000) / 1000 + 0 === s.sug.at[1]) : -1;
+            const upTo = took < 0 ? S.points.length : took + 1;
+            let changes = false;
+            for (let k = 0; k < upTo && !changes; k++) changes = keepsOut(d, S.points[k], S.clear, s.ref) !== keepsOut(o, S.points[k], S.clear, s.ref);
+            if (!changes) continue;
+          }
+          touch(s.net, id, SUG);
         }
       }
       // Refilled copper: the regions of each layer as they are now, and where the copper differs.
@@ -1566,6 +1595,7 @@ globalThis.WaffleSI = (() => {
         if (now?.kind === "via" && now.holes) viaTouched(item);
         if (was) all.push(was);
         if (now) all.push(now);
+        if (was && now) twin.set(was, now).set(now, was);
       }
       // A victim whose finding names a segment of a changed net: the finding is read again when a
       // changed track of that net comes within the distance of its nearest segment (stretch by stretch).

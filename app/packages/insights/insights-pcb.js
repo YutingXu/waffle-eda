@@ -405,7 +405,11 @@ globalThis.WaffleInsightsPCB = (() => {
   // found the row (it reads only the board and the distance, not the pass).
   function suggester(ctx) {
     const distance = I().settingsFor(I().check("returnPlane"), ctx.opts).viaDistance, doc = ctx.doc;
-    return (si, row) => { const RP = G.WaffleReturnPath; return RP?.suggest ? RP.suggest(si, row, {distance, outline: doc.outline}) : null; };
+    const f = (si, row) => { const RP = G.WaffleReturnPath; return RP?.suggest ? RP.suggest(si, row, {distance, outline: doc.outline}) : null; };
+    // (the sites it tries: a kept suggestion stands while no changed copper comes near any of them)
+    f.sites = (at, r) => G.WaffleReturnPath?.sites?.(at, r, {distance}) ?? null;
+    f.reference = row => G.WaffleReturnPath?.reference?.(row) ?? null;
+    return f;
   }
   // The kept analysis brought to this pass by its edits: per check the nets to read again
   // ({ret, pair, xt}), or null when it cannot follow them (the check then runs whole, which starts
