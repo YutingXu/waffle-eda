@@ -285,5 +285,10 @@ if(process.argv.includes("--fixtures")){
   assert.deepEqual(r.shorts.map(s=>s.nets.join()),Array.from({length:12},(_,n)=>"GND,S"+n).sort(),"one short per net the fill touches");
   assert.ok(r.shorts.every(s=>s.direct&&s.at),"each is marked where its two objects meet");
   assert.equal(new Set(r.shorts.map(s=>s.at.join())).size,12,"each at its own contact");
+  // Runs of copper of no net in order: the second that joins A and B again is not reported, the third,
+  // which joins C, is.
+  const runs=inspect([track("a","A",[[0,0],[0,4]]),track("b","B",[[3,0],[3,4]]),track("c","C",[[6,0],[6,4]]),
+    track("n1","",[[0,1],[3,1]]),track("n2","",[[0,2],[3,2]]),track("n3","",[[3,3],[6,3]])]).shorts;
+  assert.deepEqual(runs.map(s=>[s.nets.join(),s.fromId,!!s.bridge]),[["A,B","n1",true],["B,C","n3",true]],"one short per run that joins nets nothing lesser joined");
   console.log("ok - one short per pair of nets in contact equals a reference that tests every pair ("+many+" boards with several, "+bridges+" through copper of no net)");
 }
