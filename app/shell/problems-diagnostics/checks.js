@@ -708,10 +708,12 @@ globalThis.WaffleChecks = (() => {
       // are planned once, in that frame: one check request carries them all, and at most one leaves between two
       // frames.
       let owed = false, sent = false, post = null;
+      // (In a task of its own, a failure is reported as a listener's is, not thrown.)
       const planEdits = () => {
         if (!owed) return;
         owed = false; sent = true;
-        if (bindProject()) notifyDocument(); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits});
+        try { if (bindProject()) notifyDocument(); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits}); }
+        catch (e) { G.console?.error?.(e); }
       };
       h.on?.("change", () => {
         edits++;
