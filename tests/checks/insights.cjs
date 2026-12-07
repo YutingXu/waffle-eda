@@ -764,8 +764,7 @@ test("engine: incremental runs from the undo journal match a full run, and touch
     assert.ok(!r.insights.some(x => x.check === "ringMin"));
     const rebuilt = I.engine();
     drain(rebuilt.update(p, doc, defs, null, {prefs: false, checks}));
-    const cells = engine => [...engine.state(doc.id).grid]
-      .map(([cell, occupants]) => [cell, [...occupants].sort()]).sort((a, b) => a[0] - b[0]);
+    const cells = engine => { const x = engine.indexes(doc.id); return [[...x.cells].sort((a, b) => a[0] < b[0] ? -1 : 1), x.big, [...x.boxes].sort()]; };
     assert.deepEqual(cells(e), cells(rebuilt), "moves and deletions leave exactly the occupied cells of a fresh index");
     // Nothing changed: no work.
     r = run();

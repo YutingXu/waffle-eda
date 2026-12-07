@@ -174,6 +174,53 @@ test("a board of thousands of objects", () => {
   for (const seed of [4, 5]) soak("large", quick ? 1200 : 2400, seed, quick ? 15 : 35);
 });
 
+test("the engine's place index answers what a walk of the board answers, for any boxes, kinds and filter, after every random edit", () => {
+  // A probe check asks ctx.itemsIn (per-kind grids of several cell sizes, the pass's pending edits
+  // laid over them) random questions in every pass, and ctx.netItemsOf, against a walk of doc.items:
+  // the same objects, in document order. Some objects are wider than the index's widest cells (kept
+  // aside) or as wide as its coarsest ones, and some edits move them.
+  const misses = [];
+  let asked = 0, seed = 0;
+  const KINDS = ["track", "via", "part", "pad", "graphic", "polygon", "label"];
+  I.register({id: "placeProbe", kind: "pcb", scope: "doc", on: false, run(ctx) {
+    const r = rng(++seed), doc = ctx.doc, W = doc.outline[2][0], H = doc.outline[2][1];
+    const box = () => { const w = pick(r, [.01, .5, 3, 12, W * 2, 3000]), h = pick(r, [.01, .5, 3, 12, H * 2, 3000]), x = r() * (W + 4) - 2 - w / 2, y = r() * (H + 4) - 2 - h / 2; return [x, y, x + w, y + h]; };
+    const ids = list => list.map(i => i.id).join(",");
+    for (let k = 0; k < 12; k++) {
+      const boxes = Array.from({length: 1 + Math.floor(r() * 3)}, box), kinds = r() < .3 ? null : KINDS.filter(() => r() < .4), net = pick(r, NETS);
+      const keep = pick(r, [null, i => i.net === net, i => (i.layer || "Top") === "Top"]);
+      const want = doc.items.filter(i => (!kinds || kinds.includes(i.kind)) && (!keep || keep(i)) && (b => !!b && boxes.some(q => b[0] <= q[2] && b[2] >= q[0] && b[1] <= q[3] && b[3] >= q[1]))(ctx.boxOf(i)));
+      const got = ctx.itemsIn(boxes, keep, kinds);
+      asked++;
+      if (ids(got) !== ids(want)) misses.push(JSON.stringify({boxes, kinds}) + "\n    index: " + ids(got) + "\n    walk:  " + ids(want));
+    }
+    for (const net of NETS) {
+      const want = doc.items.filter(i => i.net === net || Object.values(i.pinNets || {}).includes(net)).map(i => i.id).sort().join(","), got = ctx.netItemsOf(net).map(i => i.id).sort().join(",");
+      if (got !== want) misses.push("net " + net + "\n    index: " + got + "\n    walk:  " + want);
+    }
+    return [];
+  }});
+  for (const [count, s0] of [[120, 21], [1200, 22]]) {
+    const B = makeProject(count, s0), ed = editor(B.project), docOf = () => ed.project.documents[0], e = I.engine();
+    const s = {ed, get doc() { return docOf(); }};
+    ed.edit(() => { PP.apply(s.doc, defs, {project: ed.project}); });
+    const r = rng(s0), list = ops(B, s);
+    list.push(["refill", () => refill(s) > 0]);
+    // Silk lines 700 mm, 2,500 mm and 9,000 mm long (one level below the coarsest, the coarsest, aside).
+    const giants = [700, 2500, 9000].map((L, k) => ({id: "giant" + k, kind: "graphic", layer: "Silk", width: .15, points: [[-L / 2, 5 + k], [L / 2, 6 + k]]}));
+    ed.edit(() => { s.doc.items.splice(3, 0, ...giants); }, {doc: s.doc, items: giants});
+    list.push(["move a giant", r => { const g = pick(r, s.doc.items.filter(i => /^giant/.test(i.id))); if (!g) return false; const dx = pick(r, [-2000, -5, 5, 2000]); ed.edit(() => { g.points = g.points.map(q => [q[0] + dx, q[1] + r()]); }, {doc: s.doc, items: [g]}); return true; }]);
+    const pass = where => { drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: ["placeProbe", "acuteAngle"]})); assert.deepEqual(misses.slice(0, 2), [], where); };
+    pass("open");
+    for (let step = 1; step <= (quick ? 20 : 50); step++) {
+      let kind, guard = 0;
+      do kind = pick(r, list); while (!kind[1](r) && ++guard < 20);
+      pass(count + " objects, step " + step + " (" + kind[0] + ")");
+    }
+  }
+  assert.ok(asked > 300, "the probe asked " + asked + " questions");
+});
+
 // ---------------------------------------------------------------- cases the random edits seldom make
 test("each kind of finding is found on the board: the soak compares them", () => {
   const B = makeProject(800, 11), ed = editor(B.project), doc = ed.project.documents[0];
@@ -259,6 +306,26 @@ test("an acute junction that a new track changes is found again, though neither 
   s.ed.edit(() => { s.doc.items.push(c); }, s.on(c)); res = s.check("a third track at the junction");
   assert.ok(!res.insights.some(x => x.check === "acuteAngle" && x.objects.join() === "a,b"), "the junction is now between other tracks");
   s.ed.go(-1); s.check("undo");
+});
+test("a track of another net at a track's end, or across it, makes no junction when the end is read again", () => {
+  // a and b (SDA) meet at (20, 10) at 60°; x (SCL) ends at the junction, y (SCL) runs through it at 20°.
+  const s = session([tr("a", "SDA", [[30, 10], [20, 10]]), tr("b", "SDA", [[20, 10], [25, 18.66]]), tr("x", "SCL", [[20, 10], [28, 12]]), tr("y", "SCL", [[10, 6.36], [30, 13.64]])]);
+  let res = s.check("open");
+  assert.deepEqual(res.insights.filter(x => x.check === "acuteAngle").map(x => x.objects), [["a", "b"]]);
+  const a = s.find("a");
+  s.ed.edit(() => { a.points = [[30, 10.2], [20, 10]]; }, s.on(a)); res = s.check("a moved at its far end");
+  assert.deepEqual(res.insights.filter(x => x.check === "acuteAngle").map(x => x.objects), [["a", "b"]]);
+  s.ed.go(-1); s.check("undo");
+});
+test("a silk label a moved part comes under is found by a pass over the part's region", () => {
+  const s = session([{id: "u1", kind: "part", def: "soic8", ref: "U1", value: "MCU", x: 10, y: 10, angle: 0, pinNets: {}}, {id: "l1", kind: "label", layer: "Silk", text: "HELLO", x: 30, y: 10, size: 1.2, width: .15}]);
+  let res = s.check("open");
+  const u1 = s.find("u1"), hit = () => res.insights.some(x => x.check === "silk" && x.objects.includes("l1"));
+  assert.ok(!hit(), "the label is clear of the pads");
+  s.ed.edit(() => { u1.x = 30 + 2.7; u1.y = 10 - .6; }, s.on(u1)); res = s.check("the part moved under the label");
+  assert.ok(hit(), "the label over a pad is found");
+  s.ed.go(-1); res = s.check("undo");
+  assert.ok(!hit());
 });
 test("of two findings of one key, the one listed is the same whichever pass found them", () => {
   // a and b meet at both ends, at the same narrow angle: two junction findings of one key.

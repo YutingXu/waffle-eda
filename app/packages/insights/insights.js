@@ -247,6 +247,7 @@ globalThis.WaffleInsights = (() => {
     const r = i.kind === "part" ? 2 : Math.max(+i.diameter || 0, +i.w || 0, +i.h || 0) / 2 || .5;
     return [i.x - r, i.y - r, i.x + r, i.y + r];
   }
+  const LANDS = ["part", "pad"];
   function context(project, doc, defs, opts = {}) {
     const copper = WaffleLandContours.copperLookup(doc, defs);
     const ctx = {project, doc, defs, kind: doc.kind, opts, notes: [], memo: opts.memo || new Map(), t, I18N,
@@ -288,8 +289,11 @@ globalThis.WaffleInsights = (() => {
     // what the edits since the last pass changed, as alsoNets is given it); null headless or on a full pass.
     ctx.pass = opts.pass ?? null;
     ctx.change = opts.change ?? null;
-    ctx.itemsIn = (boxes, keep = null) => !boxes ? doc.items : opts.itemsIn ? opts.itemsIn(boxes, keep) : doc.items.filter(i => { if (keep && !keep(i)) return false; const b = ctx.boxOf(i); return b && boxes.some(q => overlaps(b, q)); });
-    ctx.padGridIn = boxes => boxes ? padGridOf(padsOf(ctx.itemsIn(boxes))) : ctx.padGrid;
+    // The objects whose boxes meet one of boxes (null: every object), in document order. keep: the
+    // objects the caller wants; kinds: the kinds it asks about (null: every kind), the others left out.
+    ctx.itemsIn = (boxes, keep = null, kinds = null) => !boxes ? (kinds ? doc.items.filter(i => kinds.includes(i.kind)) : doc.items) : opts.itemsIn ? opts.itemsIn(boxes, keep, kinds) :
+      doc.items.filter(i => { if (kinds && !kinds.includes(i.kind) || keep && !keep(i)) return false; const b = ctx.boxOf(i); return b && boxes.some(q => overlaps(b, q)); });
+    ctx.padGridIn = boxes => boxes ? padGridOf(padsOf(ctx.itemsIn(boxes, null, LANDS))) : ctx.padGrid;
     lazyProp(ctx, "padGrid", () => padGridOf(ctx.pads));
     lazyProp(ctx, "netItems", () => { const m = new Map(); for (const i of doc.items) for (const n of G.WaffleEditSummary.netsOf(i)) if (n) { if (!m.has(n)) m.set(n, []); m.get(n).push(i); } return m; });
     ctx.netItemsOf = net => opts.netItems ? opts.netItems(net) : ctx.netItems.get(net) || [];
@@ -314,10 +318,12 @@ globalThis.WaffleInsights = (() => {
       return areaMil2 / (th / .0254) * .0254;
     };
     // Net classes: the rule engine's view (tags when the project has a signals store), else the stored keys.
-    lazyProp(ctx, "netClassMap", () => { try { return G.WaffleRules?.netClasses ? G.WaffleRules.netClasses(doc, {project}) : ctx.rules?.netClasses || {}; } catch { return ctx.rules?.netClasses || {}; } });
+    // (opts.ruleFacts: what an earlier pass read of them, kept where they cannot have moved since; see update)
+    const ruleFact = (name, f) => lazyProp(ctx, name, () => { const R = opts.ruleFacts; if (R && Object.hasOwn(R, name)) return R[name]; const v = f(); if (R) R[name] = v; return v; });
+    ruleFact("netClassMap", () => { try { return G.WaffleRules?.netClasses ? G.WaffleRules.netClasses(doc, {project}) : ctx.rules?.netClasses || {}; } catch { return ctx.rules?.netClasses || {}; } });
     ctx.netClassesOf = net => { const out = []; for (const [k, v] of Object.entries(ctx.netClassMap || {})) if (Array.isArray(v) && v.includes(net)) out.push(k); return out; };
-    lazyProp(ctx, "pairs", () => { try { return G.WaffleRules?.diffPairs?.(doc, {project}) || []; } catch { return []; } });
-    lazyProp(ctx, "pairNets", () => { const s = new Set(); for (const p of ctx.pairs) { if (p.positive) s.add(p.positive); if (p.negative) s.add(p.negative); } return s; });
+    ruleFact("pairs", () => { try { return G.WaffleRules?.diffPairs?.(doc, {project}) || []; } catch { return []; } });
+    ruleFact("pairNets", () => { const s = new Set(); for (const p of ctx.pairs) { if (p.positive) s.add(p.positive); if (p.negative) s.add(p.negative); } return s; });
     // A net routed as high speed: a differential pair member, a high-speed net class, an impedance
     // profile on its width rule, or a high-speed name. opts.allSignals widens it to every signal net.
     ctx.highSpeed = net => {
@@ -487,15 +493,81 @@ globalThis.WaffleInsights = (() => {
       if (!x || x.check !== check.id || x.doc !== ctx.doc.id) made.set(raw, x = finish(check, ctx, raw));
       return x;
     }
-    const docs = new Map(); // docId → {at, cursor, optsSig, live, boxes, byNet, grid, big, found:Map(checkId→store), listing, memo, project}
+    const docs = new Map(); // docId → {at, cursor, optsSig, ix, found:Map(checkId→store), listing, memo, project}
     // Project-wide name groups reference the shared per-sheet results.
     const sheetMemo = new WeakMap();
-    // The engine's view of a document between passes: per object the live object and its box, a
-    // net index and a coarse grid of boxes, all updated per changed object, so an incremental pass
-    // never walks the whole board. An object's nets and box are WaffleEditSummary's (one definition
-    // for every reader of the journal); which objects changed, and each of them as it was, come
-    // from its summary of the journal since the engine's last pass.
-    const CELL = 8, BIG = 64, ck = (x, y) => x * 73856093 ^ y * 19349663, BOX = "extent";
+    // The engine's view of a document between passes (st.ix): per object, in a slot of its own, the
+    // live object, its kind and its box; a net index; and grids of the boxes by kind. All of it is
+    // updated per changed object, so an incremental pass never walks the whole board. An object's
+    // nets and box are WaffleEditSummary's (one definition for every reader of the journal); which
+    // objects changed, and each of them as it was, come from its summary of the journal since the
+    // engine's last pass.
+    // The grids: one per kind of object and level. An object lives on the finest level whose cells
+    // are at least as large as its box, in the two to four cells its box meets there; each level's
+    // cells are four times as wide as the one's below. A question about a region reads, on each
+    // level, the cells the region meets, of the kinds it asks about: the objects near it, not every
+    // object of a crowded cell. An object too large (or too far out) for any level is read by every
+    // question about its kind. Boxes are kept in one array of numbers, four per slot.
+    const SIZES = [2, 8, 32, 128, 512, 2048], LEVELS = SIZES.length, OFF = 1048576, SPAN = 2097152, BOX = "extent";
+    const cellKey = (x, y) => (x + OFF) * SPAN + (y + OFF);
+    const newIndex = () => ({slot: new Map(), ids: [], items: [], kinds: [], level: new Int8Array(1024).fill(-1), box: new Float64Array(4096), seen: new Int32Array(1024), tick: 0, free: [],
+      byNet: new Map(), grids: new Map(), big: new Map()});
+    // The level a box lives on: -1 for none (no box, or not finite), LEVELS for every question.
+    function levelOf(b) {
+      if (!b || !(Number.isFinite(b[0]) && Number.isFinite(b[1]) && Number.isFinite(b[2]) && Number.isFinite(b[3]))) return -1;
+      for (let L = 0; L < LEVELS; L++) {
+        const s = SIZES[L], x0 = Math.floor(b[0] / s), y0 = Math.floor(b[1] / s);
+        if (Math.floor(b[2] / s) - x0 <= 1 && Math.floor(b[3] / s) - y0 <= 1) return x0 > -OFF && x0 + 1 < OFF && y0 > -OFF && y0 + 1 < OFF ? L : LEVELS;
+      }
+      return LEVELS;
+    }
+    // A slot's place in its kind's grid, taken (add) or left.
+    function place(ix, s, add) {
+      const L = ix.level[s], kind = ix.kinds[s];
+      if (L < 0) return;
+      if (L === LEVELS) {
+        let B = ix.big.get(kind);
+        if (add) { if (!B) ix.big.set(kind, B = new Set()); B.add(s); } else if (B) { B.delete(s); if (!B.size) ix.big.delete(kind); }
+        return;
+      }
+      let G = ix.grids.get(kind);
+      if (!G) { if (!add) return; ix.grids.set(kind, G = SIZES.map(() => new Map())); }
+      const g = G[L], z = SIZES[L], o = 4 * s, B = ix.box, x0 = Math.floor(B[o] / z), x1 = Math.floor(B[o + 2] / z), y0 = Math.floor(B[o + 1] / z), y1 = Math.floor(B[o + 3] / z);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+        const key = cellKey(x, y), c = g.get(key);
+        if (add) { if (c) c.push(s); else g.set(key, [s]); continue; }
+        if (!c) continue;
+        const k = c.indexOf(s);
+        if (k < 0) continue;
+        const end = c.pop();
+        if (k < c.length) c[k] = end;
+        if (!c.length) g.delete(key);
+      }
+    }
+    // An object (its id, the live object and its box) put in its slot, or (item null) taken out.
+    function setSlot(ix, id, item, b) {
+      let s = ix.slot.get(id);
+      if (s !== undefined) place(ix, s, false);
+      if (!item) {
+        if (s === undefined) return -1;
+        ix.slot.delete(id); ix.items[s] = null; ix.ids[s] = null; ix.kinds[s] = null; ix.level[s] = -1; ix.free.push(s);
+        return -1;
+      }
+      if (s === undefined) {
+        s = ix.free.length ? ix.free.pop() : ix.ids.length;
+        if (4 * s + 4 > ix.box.length) {
+          const n = Math.max(2 * ix.box.length, 4 * s + 4), box = new Float64Array(n), level = new Int8Array(n / 4).fill(-1), seen = new Int32Array(n / 4);
+          box.set(ix.box); level.set(ix.level); seen.set(ix.seen); ix.box = box; ix.level = level; ix.seen = seen;
+        }
+        ix.slot.set(id, s); ix.ids[s] = id;
+      }
+      ix.items[s] = item; ix.kinds[s] = item.kind;
+      const L = ix.level[s] = levelOf(b);
+      if (L >= 0) { const o = 4 * s; ix.box[o] = b[0]; ix.box[o + 1] = b[1]; ix.box[o + 2] = b[2]; ix.box[o + 3] = b[3]; place(ix, s, true); }
+      return s;
+    }
+    // The box an object is indexed with (null: none).
+    const slotBox = (ix, id) => { const s = ix.slot.get(id); if (s === undefined || ix.level[s] < 0) return null; const o = 4 * s; return [ix.box[o], ix.box[o + 1], ix.box[o + 2], ix.box[o + 3]]; };
     // Walks of the whole board yield once PACE ms have passed since the last yield.
     const PACE = 4;
     let paced = 0;
@@ -515,45 +587,32 @@ globalThis.WaffleInsights = (() => {
       return {before, after, boxes: found ? found.changes.flatMap(c => c.boxes) : null};
     }
     // nets: the summary's ("" stands for no net, which no check asks about).
-    function index(st, id, nets, b, add) {
-      for (const n of nets) { if (!n) continue; let s = st.byNet.get(n); if (add) { if (!s) st.byNet.set(n, s = new Set()); s.add(id); } else if (s) { s.delete(id); if (!s.size) st.byNet.delete(n); } }
-      if (!b || !b.every(Number.isFinite)) return;
-      const x0 = Math.floor(b[0] / CELL), x1 = Math.floor(b[2] / CELL), y0 = Math.floor(b[1] / CELL), y1 = Math.floor(b[3] / CELL);
-      if ((x1 - x0 + 1) * (y1 - y0 + 1) > BIG) { if (add) st.big.add(id); else st.big.delete(id); return; }
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-        const key = ck(x, y);
-        let occupants = st.grid.get(key);
-        if (add) {
-          if (!occupants) st.grid.set(key, occupants = new Set());
-          occupants.add(id);
-        } else if (occupants) {
-          occupants.delete(id);
-          if (!occupants.size) st.grid.delete(key);
-        }
-      }
+    function netIndex(ix, s, nets, add) {
+      for (const n of nets) { if (!n) continue; let l = ix.byNet.get(n); if (add) { if (!l) ix.byNet.set(n, l = new Set()); l.add(s); } else if (l) { l.delete(s); if (!l.size) ix.byNet.delete(n); } }
     }
     function* snapshot(st, doc, defs) {
-      st.live = new Map(); st.boxes = new Map(); st.byNet = new Map(); st.grid = new Map(); st.big = new Set();
-      const E = G.WaffleEditSummary, copper = WaffleLandContours.copperLookup(doc, defs);
+      const ix = st.ix = newIndex(), E = G.WaffleEditSummary, copper = WaffleLandContours.copperLookup(doc, defs);
       let n = 0;
       // The list is copied first: an edit that lands between two slices abandons the run.
       for (const i of doc.items.slice()) {
-        const box = E.box(BOX, i, doc, defs, copper);
-        st.live.set(i.id, i); st.boxes.set(i.id, box); index(st, i.id, E.netsOf(i), box, true);
+        const s = setSlot(ix, i.id, i, E.box(BOX, i, doc, defs, copper));
+        netIndex(ix, s, E.netsOf(i), true);
         if ((++n & 15) === 0 && due()) { yield {phase: "snapshot"}; paced = now(); }
       }
     }
     // updates: [id, the object as it was (the summary's side) or null, its box then, {nets, box, item} as it is or null].
-    // An object leaves the indexes by its nets as they were, which the journal holds, and by the
-    // box the engine indexed it with (the summary's, kept in st.boxes).
+    // An object leaves the net index by its nets as they were, which the journal holds, and the
+    // grid by the box the engine indexed it with (the summary's, kept in its slot).
     // An object that is indexed again goes to the end of its nets' lists. Those nets are noted
     // (st.unordered), and their lists are put back in document order when they are read.
     function commit(st, updates, count) {
+      const ix = st.ix;
       if (st.order) { if (count == null) st.order = null; else st.order.n = count; }
-      for (const [id, was, wasBox, next] of updates) {
-        if (was) index(st, id, was.nets, wasBox, false);
-        if (next) { st.boxes.set(id, next.box); st.live.set(id, next.item); index(st, id, next.nets, next.box, true); for (const n of next.nets) if (n) (st.unordered ??= new Set()).add(n); }
-        else { st.boxes.delete(id); st.live.delete(id); }
+      for (const [id, was, , next] of updates) {
+        const old = ix.slot.get(id);
+        if (was && old !== undefined) netIndex(ix, old, was.nets, false);
+        const s = setSlot(ix, id, next ? next.item : null, next?.box);
+        if (next) { netIndex(ix, s, next.nets, true); for (const n of next.nets) if (n) (st.unordered ??= new Set()).add(n); }
       }
     }
     // Views of the indexes for one pass, with the pass's pending changes (id → {nets, box, item}, or
@@ -579,8 +638,9 @@ globalThis.WaffleInsights = (() => {
       // Where the object with this label stands in the list (-1: nowhere).
       const place = L => { let lo = 0, hi = items.length - 1; while (lo <= hi) { const mid = lo + hi >> 1, m = at.get(items[mid]); if (m === undefined) return -1; if (m === L) return mid; if (m < L) lo = mid + 1; else hi = mid - 1; } return -1; };
       let n = o.n, tail = null;
+      const ix = st.ix;
       for (const [id, next] of pending) {
-        const old = st.live.get(id);
+        const s = ix.slot.get(id), old = s === undefined ? undefined : ix.items[s];
         if (!next) { if (old) n--; continue; }
         if (!old) n++;
         const x = next.item;
@@ -598,9 +658,14 @@ globalThis.WaffleInsights = (() => {
       return n;
     }
     function views(st, pending, doc) {
-      const item = id => pending.has(id) ? pending.get(id)?.item ?? null : st.live.get(id);
+      const ix = st.ix;
+      // The slots of the objects this pass changes: their indexed state is passed over.
+      const over = new Set();
+      for (const id of pending.keys()) { const s = ix.slot.get(id); if (s !== undefined) over.add(s); }
+      const live = id => { const s = ix.slot.get(id); return s === undefined ? undefined : ix.items[s]; };
+      const item = id => pending.has(id) ? pending.get(id)?.item ?? null : live(id);
       // The box each object is indexed by (the summary's, as of this pass).
-      const kept = id => pending.has(id) ? pending.get(id)?.box : st.boxes.get(id);
+      const kept = id => pending.has(id) ? pending.get(id)?.box : slotBox(ix, id);
       // Items in document order, as a full pass visits them: a check that keeps the first of several
       // hits (silk over pads) then picks the same one from the index as from the whole board.
       let count = pending.size ? follow(st, pending, doc) : st.order?.items === doc.items ? st.order.n : null, order = null;
@@ -615,24 +680,46 @@ globalThis.WaffleInsights = (() => {
         // The number of objects the kept document order describes after this pass (null: none kept).
         get count() { return count; },
         boxOf: kept,
-        // keep: the objects a caller wants (others are passed over before they are put in order).
-        itemsIn(boxes, keep = null) {
-          // An object is tested where it is first met and noted only when it is in a box (a cell holds
-          // many more objects than a query keeps).
-          const hits = new Set(), out = [];
-          const test = id => {
-            const b = kept(id);
-            if (!b || hits.has(id)) return;
-            let k = 0;
-            while (k < boxes.length && !overlaps(b, boxes[k])) k++;
-            if (k === boxes.length) return;
-            hits.add(id);
-            const i = item(id);
-            if (i && (!keep || keep(i))) out.push(i);
+        // keep: the objects a caller wants (others are passed over before they are put in order);
+        // kinds: the kinds of object it asks about (null: all), whose grids alone are read.
+        itemsIn(boxes, keep = null, kinds = null) {
+          const out = [], n = boxes.length, B = ix.box, items = ix.items;
+          if (ix.tick === 0x7fffffff) { ix.seen.fill(0); ix.tick = 0; }
+          const q = ++ix.tick, seen = ix.seen;
+          // An object met in the cells of a box is tested against that box (one whose box meets
+          // another box shares a cell with it as well), and noted once it is in one.
+          let b = null;
+          const test = s => {
+            if (seen[s] === q) return;
+            const o = 4 * s;
+            if (!(B[o] <= b[2] && B[o + 2] >= b[0] && B[o + 1] <= b[3] && B[o + 3] >= b[1])) return;
+            seen[s] = q;
+            if (over.size && over.has(s)) return;
+            const i = items[s];
+            if (!keep || keep(i)) out.push(i);
           };
-          for (const id of st.big) test(id);
-          for (const b of boxes) for (let x = Math.floor(b[0] / CELL); x <= Math.floor(b[2] / CELL); x++) for (let y = Math.floor(b[1] / CELL); y <= Math.floor(b[3] / CELL); y++) { const c = st.grid.get(ck(x, y)); if (c) for (const id of c) test(id); }
-          for (const [id, n] of pending) if (n) test(id);
+          const read = kind => {
+            const big = ix.big.get(kind), G = ix.grids.get(kind);
+            for (let k = 0; k < n; k++) {
+              b = boxes[k];
+              if (big) for (const s of big) test(s);
+              if (G) for (let L = 0; L < LEVELS; L++) {
+                const g = G[L];
+                if (!g.size) continue;
+                const z = SIZES[L], x0 = Math.floor(b[0] / z), x1 = Math.floor(b[2] / z), y0 = Math.floor(b[1] / z), y1 = Math.floor(b[3] / z);
+                // (a region wider than the level holds cells: its cells are read as they are kept)
+                if ((x1 - x0 + 1) * (y1 - y0 + 1) > g.size) { for (const c of g.values()) for (let j = 0; j < c.length; j++) test(c[j]); continue; }
+                for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const c = g.get(cellKey(x, y)); if (c) for (let j = 0; j < c.length; j++) test(c[j]); }
+              }
+            }
+          };
+          if (kinds) for (let k = 0; k < kinds.length; k++) read(kinds[k]);
+          else { for (const kind of ix.grids.keys()) read(kind); for (const kind of ix.big.keys()) if (!ix.grids.has(kind)) read(kind); }
+          for (const nx of pending.values()) {
+            if (!nx || kinds && !kinds.includes(nx.item.kind)) continue;
+            const b = nx.box;
+            if (b && boxes.some(q => overlaps(b, q)) && (!keep || keep(nx.item))) out.push(nx.item);
+          }
           return out.length > 1 ? out.sort((a, b) => rank(a) - rank(b)) : out;
         },
         // In document order, as a full pass reads them: a check that takes the first of several
@@ -640,20 +727,20 @@ globalThis.WaffleInsights = (() => {
         netItems(net) {
           const out = [];
           let moved = !!st.unordered?.has(net);
-          for (const id of st.byNet.get(net) || []) if (!pending.has(id)) { const i = st.live.get(id); if (i) out.push(i); }
+          for (const s of ix.byNet.get(net) || []) if (!over.has(s)) out.push(ix.items[s]);
           for (const n of pending.values()) if (n && n.nets.includes(net)) { out.push(n.item); moved = true; }
           return moved && out.length > 1 ? out.sort((a, b) => rank(a) - rank(b)) : out;
         },
-        netNames() { const s = new Set(st.byNet.keys()); for (const n of pending.values()) if (n) for (const x of n.nets) if (x) s.add(x); return [...s]; },
+        netNames() { const s = new Set(ix.byNet.keys()); for (const n of pending.values()) if (n) for (const x of n.nets) if (x) s.add(x); return [...s]; },
         rank,
         itemOf: id => item(id) ?? undefined,
         netHasKind(net, kind) {
-          for (const id of st.byNet.get(net) || []) if (!pending.has(id) && st.live.get(id)?.kind === kind) return true;
+          for (const s of ix.byNet.get(net) || []) if (!over.has(s) && ix.kinds[s] === kind) return true;
           for (const n of pending.values()) if (n && n.item.kind === kind && n.nets.includes(net)) return true;
           return false;
         },
         netHas(net) {
-          for (const id of st.byNet.get(net) || []) if (!pending.has(id)) return true;
+          for (const s of ix.byNet.get(net) || []) if (!over.has(s)) return true;
           for (const n of pending.values()) if (n && n.nets.includes(net)) return true;
           return false;
         }
@@ -699,7 +786,7 @@ globalThis.WaffleInsights = (() => {
       const env = journal && (journal.store || G.WaffleUndoStore) ? {store: journal.store || G.WaffleUndoStore, project, defs, settle: journal.settle !== false} : null;
       const S = env && st?.cursor ? E.of(doc, st.cursor, env) : null;
       const cursor = S ? S.cursor : env ? E.cursor(doc, env) : null, outside = S?.outside ?? null;
-      const known = !!(st && st.project === project && S && outside && !outsideMoved(outside, opts) && st.optsSig === optsSig && st.live);
+      const known = !!(st && st.project === project && S && outside && !outsideMoved(outside, opts) && st.optsSig === optsSig && st.ix);
       // Why a run starts from scratch (reported with the result; tests and the perf probe read it).
       let why = known ? null : !st ? "first" : !S || !outside ? "journal" : outsideMoved(outside, opts) ? "outside items" : "options";
       let full = !known, dirty = null, nets = null, boxes = null, kinds = null, signals = st?.signals ?? null;
@@ -720,7 +807,7 @@ globalThis.WaffleInsights = (() => {
           for (const [id, o] of S.objects) {
             dirty.add(id);
             edits.push({id, was: o.was, now: o.now});
-            const wasBox = o.was ? note(o.was, st.boxes.get(id)) : null;
+            const wasBox = o.was ? note(o.was, slotBox(st.ix, id)) : null;
             updates.push([id, o.was, wasBox, o.now ? {nets: o.now.nets, box: note(o.now, o.now.box(BOX)), item: S.items.get(id)} : null]);
           }
           // Only a part's pins, designator or definition change the signals model.
@@ -766,7 +853,12 @@ globalThis.WaffleInsights = (() => {
       else st.owed = new Set();
       const v = views(st, full ? new Map() : new Map(updates.map(([id, , , next]) => [id, next])), doc);
       const change = {edits, dirty, kinds, copper: refill};
-      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, pass: env ? {from: full ? null : passFrom, to: passTo} : null, change: full ? null : change});
+      // The net classes and pairs the rules give (ctx.netClassMap, ctx.pairs) read the rules, the
+      // signals model and the board's net names: an earlier pass's are kept while the rules stand
+      // (known), the netlist index has the same generation and no edit brings in a net.
+      const gen = kind === "pcb" ? signalsGen(project, doc) : null;
+      const ruleFacts = !full && st.ruleFacts?.gen === gen && [...nets].every(n => st.ix.byNet.has(n)) ? st.ruleFacts : {gen};
+      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, ruleFacts, pass: env ? {from: full ? null : passFrom, to: passTo} : null, change: full ? null : change});
       if (boxes && boxes.length > 24) boxes = [boxes.reduce((u, b) => union(u, b), null)];
       const hit = list => !!kinds && [...kinds].some(k => list.includes(k));
       // Whether an edit concerns a check at all: a pour check reads the poured regions and the objects of
@@ -844,7 +936,7 @@ globalThis.WaffleInsights = (() => {
       st.listing = relist(full ? null : st.listing, st.found, gone, added);
       if (!full) { commit(st, updates, v.count); st.at = cursor.seq; st.cursor = cursor; if (dirty.size || refill) st.token = passTo; }
       else st.token = passTo;
-      st.notes = ctx.notes; st.inputStamps = inputStamps; st.pours = pours;
+      st.notes = ctx.notes; st.inputStamps = inputStamps; st.pours = pours; st.ruleFacts = ruleFacts;
       st.signals = full ? (kind === "pcb" ? signalsOf(project, doc) : null) : signals;
       docs.set(doc.id, st);
       return {insights: list(doc.id), mode: full ? "full" : "incremental", why, ms: now() - t0, at: st.at, ran, dirty: dirty?.size ?? doc.items.length, notes: ctx.notes, owed: [...st.owed]};
@@ -857,7 +949,19 @@ globalThis.WaffleInsights = (() => {
     // (a reader that keeps a list of its own made from that one changes it by gone and added, which
     // are in the list's order, cmp), or null when it was made anew.
     function delta(docId) { const l = docs.get(docId)?.listing; return l?.from ? {from: l.from, gone: l.gone, added: l.added, cmp: l.cmp} : null; }
-    return {update, list, delta, reset(docId) { if (docId == null) docs.clear(); else docs.delete(docId); }, state: docId => docs.get(docId) || null, notes: docId => docs.get(docId)?.notes || []};
+    // The indexes of a document by object id, for tests that compare them with a fresh engine's:
+    // {live: Map id → object, boxes: Map id → box, nets: Map net → ids, cells: Map "kind level cell" → ids, big: ids}.
+    function indexes(docId) {
+      const ix = docs.get(docId)?.ix;
+      if (!ix) return null;
+      const ids = l => [...l].map(s => ix.ids[s]).sort(), live = new Map(), boxes = new Map(), nets = new Map(), cells = new Map(), big = [];
+      for (const [id, s] of ix.slot) { live.set(id, ix.items[s]); boxes.set(id, slotBox(ix, id)); }
+      for (const [n, l] of ix.byNet) nets.set(n, ids(l));
+      for (const [kind, G] of ix.grids) G.forEach((g, L) => { for (const [key, l] of g) cells.set(kind + " " + L + " " + key, ids(l)); });
+      for (const l of ix.big.values()) big.push(...ids(l));
+      return {live, boxes, nets, cells, big: big.sort()};
+    }
+    return {update, list, delta, reset(docId) { if (docId == null) docs.clear(); else docs.delete(docId); }, state: docId => docs.get(docId) || null, indexes, notes: docId => docs.get(docId)?.notes || []};
   }
   // A reader's own list made from an engine's list (the findings it keeps, keep(x), in the list's
   // order) after a pass: the findings the pass took out of the engine's list taken out of it, and

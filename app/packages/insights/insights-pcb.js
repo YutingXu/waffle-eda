@@ -132,6 +132,8 @@ globalThis.WaffleInsightsPCB = (() => {
   const layerName = l => { try { return G.WafflePCBAppearance?.name?.(l) || l; } catch { return l; } };
   const COPPER = /^(Top|Bottom|Inner \d+)$/;
   const SILK = /silk|overlay/i;
+  // The kinds of object an area check asks the engine's index about (ctx.itemsIn).
+  const TRACKS = ["track"], VIAS = ["via"], SILK_KINDS = ["graphic", "label"], HOLED = ["part", "pad", "via"], TRACKS_VIAS = ["track", "via"];
 
   // ---------------------------------------------------------------- fixes
   // Each fix is made here, from the values it needs: a fix lives as long as its finding is listed,
@@ -398,7 +400,7 @@ globalThis.WaffleInsightsPCB = (() => {
     const s = I().settingsFor(I().check("returnPlane"), ctx.opts);
     return {returnRadius: s.viaDistance ?? 2, capRadius: s.capDistance ?? 5, minVoid: s.minVoid ?? .3};
   }
-  const viewOf = ctx => ({itemsIn: (b, keep) => ctx.itemsIn(b, keep), netItems: n => ctx.netItemsOf(n), rank: ctx.rank, has: ctx.netHas});
+  const viewOf = ctx => ({itemsIn: (b, keep, kinds) => ctx.itemsIn(b, keep, kinds), netItems: n => ctx.netItemsOf(n), rank: ctx.rank, has: ctx.netHas});
   // The stitching via a missing-via row suggests (return-path.js), worked out with the analysis that
   // found the row (it reads only the board and the distance, not the pass).
   function suggester(ctx) {
@@ -543,7 +545,7 @@ globalThis.WaffleInsightsPCB = (() => {
   }
 
   // ---------------------------------------------------------------- acute angles
-  const tracksIn = (ctx, boxes) => ctx.itemsIn(boxes).filter(i => i.kind === "track" && Array.isArray(i.points) && i.points.length > 1 && COPPER.test(i.layer || "Top") && !i.keepout);
+  const tracksIn = (ctx, boxes) => ctx.itemsIn(boxes, null, TRACKS).filter(i => i.kind === "track" && Array.isArray(i.points) && i.points.length > 1 && COPPER.test(i.layer || "Top") && !i.keepout);
   const angleAt = (p, a, b) => {
     const ux = a[0] - p[0], uy = a[1] - p[1], vx = b[0] - p[0], vy = b[1] - p[1], lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
     if (!(lu > 1e-6 && lv > 1e-6)) return 180;
@@ -563,21 +565,34 @@ globalThis.WaffleInsightsPCB = (() => {
           fix: cornerFix(id, at, idx)});
       }
     }
-    // Junctions: track ends of one net and layer that meet another track (end or middle).
-    const all = scope?.boxes ? tracksIn(ctx, scope.boxes.map(b => ctx.grow(b, 2))) : tracks, g = ctx.grid(2);
-    for (const tr of all) {
-      if (ctx.due()) yield;
-      for (let k = 1; k < tr.points.length; k++) { const a = tr.points[k - 1], b = tr.points[k]; g.insert([Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], {tr, k}); }
+    // Junctions: track ends of one net and layer that meet another track (end or middle). A pass over
+    // the board grids every segment; a pass over some boxes reads each end's tracks from the place
+    // index. (The order arms are met in does not matter: two of one direction are a gap of 0°.)
+    const meets = (a, b, q) => Math.min(a[0], b[0]) <= q[2] && Math.max(a[0], b[0]) >= q[0] && Math.min(a[1], b[1]) <= q[3] && Math.max(a[1], b[1]) >= q[1];
+    let g = null;
+    if (!scope?.boxes) {
+      g = ctx.grid(2);
+      for (const tr of tracks) {
+        if (ctx.due()) yield;
+        for (let k = 1; k < tr.points.length; k++) { const a = tr.points[k - 1], b = tr.points[k]; g.insert([Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], {tr, k}); }
+      }
     }
+    const segsAt = (q, tr, fn) => {
+      const same = o => o.layer === tr.layer && (o.net || "") === (tr.net || "");
+      if (g) { g.query(q, h => { if (same(h.tr)) fn(h.tr, h.k); }); return; }
+      for (const o of tracksIn(ctx, [q])) if (same(o)) for (let k = 1; k < o.points.length; k++) if (meets(o.points[k - 1], o.points[k], q)) fn(o, k);
+    };
     const done = new Set();
     for (const tr of tracks) for (const end of [0, tr.points.length - 1]) {
       if (!end && ctx.due()) yield;
       const p = tr.points[end], key = Math.round(p[0] * 1000) + "," + Math.round(p[1] * 1000) + "|" + tr.layer;
+      // (a pass over some boxes keeps the findings in them and those of the edited objects: an end
+      // elsewhere is not read)
+      if (scope?.boxes && !scope.boxes.some(b => ctx.inBox(p, b)) && !scope.dirty?.has(tr.id)) continue;
       if (done.has(key)) continue;
       done.add(key);
       const arms = [], ids = new Set(), eps = 1e-3;
-      g.query([p[0] - eps, p[1] - eps, p[0] + eps, p[1] + eps], ({tr: o, k}) => {
-        if (o.layer !== tr.layer || (o.net || "") !== (tr.net || "")) return;
+      segsAt([p[0] - eps, p[1] - eps, p[0] + eps, p[1] + eps], tr, (o, k) => {
         const a = o.points[k - 1], b = o.points[k], r = ctx.segDist(p, a, b);
         if (r.d > eps) return;
         ids.add(o.id);
@@ -698,7 +713,7 @@ globalThis.WaffleInsightsPCB = (() => {
   function vipCheck(ctx, scope) {
     const out = [];
     const pg = ctx.padGridIn(scope?.boxes || null);
-    for (const v of ctx.itemsIn(scope?.boxes || null)) {
+    for (const v of ctx.itemsIn(scope?.boxes || null, null, VIAS)) {
       if (v.kind !== "via" || !Number.isFinite(v.x) || (scope?.boxes && !scope.boxes.some(b => ctx.inBox([v.x, v.y], b)))) continue;
       if (FILLED.has(v.ipc4761) || ctx.ruleCovers("hdiVias", {net: v.net || ""})) continue;
       const at = [v.x, v.y], from = v.fromLayer || "Top", to = v.toLayer || "Bottom";
@@ -826,7 +841,7 @@ globalThis.WaffleInsightsPCB = (() => {
     // that near reach the edited region are checked; and every pad that any of them can touch is in
     // the grid, in document order, so each finds the same first pad as a whole-board pass.
     const near = scope?.boxes ? scope.boxes.map(b => ctx.grow(b, 3)) : null;
-    for (const i of ctx.itemsIn(near)) {
+    for (const i of ctx.itemsIn(near, null, SILK_KINDS)) {
       if (!(i.kind === "graphic" || i.kind === "label") || !SILK.test(i.layer || "")) continue;
       // The label's own box: the pads it is tested against are found from it and, where it has no lines, in it.
       const box = ctx.itemBox(i);
@@ -878,7 +893,7 @@ globalThis.WaffleInsightsPCB = (() => {
     const boxes = scope?.boxes, margin = ctx.settings.margin;
     // Only the edited neighborhood is measured on an area pass. The rule is
     // compiled against the whole board, with the same hole subjects as DRC.
-    const items = ctx.itemsIn(boxes || null).filter(i => i.kind === "part" || i.kind === "pad" && i.drill > 0 && i.plated !== false ||
+    const items = ctx.itemsIn(boxes || null, null, HOLED).filter(i => i.kind === "part" || i.kind === "pad" && i.drill > 0 && i.plated !== false ||
       i.kind === "via" && i.drill > 0 && !i.padStack && !i.stackMode);
     const {holes} = kit.extract(ctx.doc, ctx.defs, {items, holesOnly: true});
     const platedHoles = new Map();
@@ -979,7 +994,7 @@ globalThis.WaffleInsightsPCB = (() => {
       const p = a === b ? a : ctx.segDist(at, a, b).at;
       out.push({objects: [id], at: p.slice(), net: net || null, value: r.d, message: t("insights.edge.message", {distance: N(r.d), above: N(r.d - gap), min: N(gap)}), sig: ["edge", Math.round(r.d * 20)].join("|")});
     };
-    for (const i of ctx.itemsIn(scope?.boxes || null)) {
+    for (const i of ctx.itemsIn(scope?.boxes || null, null, TRACKS_VIAS)) {
       if (i.kind === "track" && COPPER.test(i.layer || "Top") && !i.keepout && Array.isArray(i.points)) {
         const done = out.length;
         for (let k = 1; k < i.points.length && out.length === done; k++) flag(i.id, i.points[k - 1], i.points[k], (+i.width || 0) / 2, i.net);

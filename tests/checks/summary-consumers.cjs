@@ -140,8 +140,8 @@ const byKey = map => sorted([...map].map(([k, v]) => k + " = " + sorted(v).join(
 const boxText = b => b ? b.map(v => Math.round(v * 1e6) / 1e6).join(",") : "none";
 // What the user sees of an insight (fix functions by label).
 const shown = x => JSON.stringify([x.key, x.check, x.severity, x.title, x.message, x.why, x.objects, x.at, x.net, x.netPair, x.line, x.land, x.box, x.layer, x.value, x.subject, x.fix?.label, x.dismissalKeys]);
-const insightsState = st => ({nets: byKey(st.byNet), grid: byKey(st.grid), big: sorted(st.big).join(","),
-  boxes: sorted([...st.boxes].map(([id, b]) => id + " " + boxText(b))).join("\n"), live: sorted(st.live.keys()).join(",")});
+const insightsState = x => ({nets: byKey(x.nets), grid: byKey(x.cells), big: x.big.join(","),
+  boxes: sorted([...x.boxes].map(([id, b]) => id + " " + boxText(b))).join("\n"), live: sorted(x.live.keys()).join(",")});
 const extrasState = st => ({members: byKey(st.members), grids: sorted([...st.grids].map(([n, g]) => n + ": " + g.cells.map(byKey).join(" | ") + " | " + sorted(g.big).join(","))).join("\n"),
   items: sorted([...st.items].map(([id, e]) => id + " " + boxText(e.box))).join("\n")});
 const netlist = X => ({parts: sorted(X.parts.keys()).join(","), pins: sorted([...X.pinsOf].map(([net, l]) => net + " = " + sorted(l.map(e => e.id + "/" + e.pin)).join(","))).join("\n")});
@@ -168,8 +168,9 @@ async function run(label, count, {seed, steps, checks, script}) {
     const want = I.analyze(ed.project, doc, defs, {checks}).insights.map(shown), got = res.insights.map(shown);
     assert.equal(got.join("\n"), want.join("\n"), where + ": the findings equal a full pass");
     const fresh = I.engine(); drain(fresh.update(ed.project, doc, defs, null, opts));
-    assert.deepEqual(insightsState(st), insightsState(fresh.state(doc.id)), where + ": the net index, grid and boxes equal a fresh engine's");
-    for (const [id, item] of st.live) assert.equal(item, fresh.state(doc.id).live.get(id), where + ": " + id + " is the live object");
+    const ix = e.indexes(doc.id), fx = fresh.indexes(doc.id);
+    assert.deepEqual(insightsState(ix), insightsState(fx), where + ": the net index, grid and boxes equal a fresh engine's");
+    for (const [id, item] of ix.live) assert.equal(item, fx.live.get(id), where + ": " + id + " is the live object");
   }]); };
   const extras = every => { const e = F.extras(); let last = null, list = null; readers.push([every, "extras/" + every, async (step, kind) => {
     const got = e.update(doc, defs, {store: U, project: ed.project}), st = e.state(), where = label + " seed " + seed + " step " + step + " (" + kind + ", fix extras)";
@@ -320,7 +321,7 @@ async function editDuringWalk() {
   const res = drain(e.update(ed.project, doc, defs, {store: U}, opts)), fresh = I.engine();
   assert.equal(res.mode + " " + res.why, "full journal", "the pass after an interrupted walk starts over");
   drain(fresh.update(ed.project, doc, defs, null, opts));
-  assert.deepEqual(insightsState(e.state(doc.id)), insightsState(fresh.state(doc.id)));
+  assert.deepEqual(insightsState(e.indexes(doc.id)), insightsState(fresh.indexes(doc.id)));
   ed.edit(() => { late.net = "N1"; }, {doc, items: [late]});
   assert.equal(drain(e.update(ed.project, doc, defs, {store: U}, opts)).mode, "incremental", "and the one after reads the journal again");
 }
