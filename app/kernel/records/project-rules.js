@@ -453,7 +453,7 @@ globalThis.WaffleProjectRules = (() => {
     return boards.length;
   }
 
-  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, absorb,
+  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, absorb,
     LEVEL_SEVERITY, SEVERITY_LEVEL});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleProjectRules;

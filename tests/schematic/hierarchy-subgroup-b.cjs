@@ -284,6 +284,28 @@ function resDef() {
   assert.equal(connOv.byPin.get(u1a.id + "/8"), "VCC_LOCAL", "explicit wire overrides implicit hidden power net");
   sch.items.pop();
 
+  // Hidden power pin directly touching a sheet entry does NOT take implicit power net across model/hierarchy/ERC (H1 parity)
+  {
+    const pEnt = A.project("HiddenPowerEntry", [def]);
+    const sEnt = A.sheet("schematic", "Main");
+    const sSub = A.sheet("schematic", "Sub");
+    pEnt.documents = [sEnt, sSub];
+    const uEnt = A.instantiate(pEnt, def, [20, 20]);
+    const p8 = A.pins(uEnt, def, "schematic").find(x => x.number === "8").at;
+    const symEnt = SO.make("sheetsymbol", [p8[0], p8[1] - 2.54], {
+      w: 15.24, h: 10.16, name: "Sub", sheet: sSub.id,
+      entries: [{id: "se-pwr", name: "PWR_IN", side: "left", offset: 2.54, io: "input"}],
+    });
+    sSub.items.push(SO.make("port", [0, 0], {text: "PWR_IN", io: "input"}));
+    sEnt.items.push(uEnt, symEnt);
+    const dEnt = defsFor(pEnt);
+    assert.notEqual(A.connectivity(sEnt, dEnt).byPin.get(uEnt.id + "/8"), "VCC", "model.connectivity excludes hidden power pin touching sheet entry");
+    assert.notEqual(E.graph(sEnt, dEnt).byPin.get(uEnt.id + "/8"), "VCC", "ERC graph excludes hidden power pin touching sheet entry");
+    const hcEnt = H.compile(pEnt, {defs: dEnt});
+    const topEnt = hcEnt.instances.find(x => x.doc.id === sEnt.id);
+    assert.notEqual(pinNet(hcEnt, topEnt, uEnt, "8"), "VCC", "hierarchy excludes hidden power pin touching sheet entry");
+  }
+
   // Hierarchy compile + ECO transfer to PCB
   const comp = H.compile(p, {defs});
   const inst = comp.instances[0];
@@ -672,6 +694,122 @@ function resDef() {
   );
   const nConn = A.connectivity(sn, defsFor(pn));
   assert.equal(nConn.byPin.get(nr1.id + "/1"), nConn.byPin.get(nr2.id + "/1"), "nested harness propagates SDA end-to-end");
+
+  // 11b-2. Cross-sheet nested harness where sub-harness enters via port/sheet entry (#52 #10)
+  {
+    const px = A.project("HarnessNestedCrossSheet", [rD]);
+    setNetScope(px, "hierarchical");
+    const sSrc = A.sheet("schematic", "SubI2C");
+    const sMid = A.sheet("schematic", "Top");
+    const sDst = A.sheet("schematic", "Dest");
+    px.documents = [sMid, sSrc, sDst];
+
+    // SubI2C: R_src pins 1,2 -> I2C harnessconnector -> port I2C_OUT (harnessType: I2C)
+    const srcHC = SH.make("harnessconnector", [30, 20], {harnessType: "I2C", side: "right", entries: ["SDA", "SCL"]});
+    const srcPort = SO.make("port", [60, 20], {text: "I2C_OUT", io: "bidirectional", harnessType: "I2C"});
+    const srcSh = SH.make("signalharness", [0, 0], {points: [SH.pinPoint(srcHC), [srcPort.x, srcPort.y]]});
+    const srcR = A.instantiate(px, rD, [0, 20]), srcRP = A.pins(srcR, rD, "schematic");
+    sSrc.items.push(
+      srcHC, srcPort, srcSh, srcR,
+      {id: A.id(), kind: "wire", points: [srcRP[0].at, SH.entryPoint(srcHC, srcHC.entries[0])]},
+      {id: A.id(), kind: "wire", points: [srcRP[1].at, SH.entryPoint(srcHC, srcHC.entries[1])]}
+    );
+
+    // Top: sheet symbol SubI2C (I2C_OUT) -> signalharness -> SENSOR connector (nested BUS:I2C, INT) -> signalharness -> sheet symbol Dest (SENS)
+    const symSrc = SO.make("sheetsymbol", [0, 20], {
+      name: "U_I2C", sheet: sSrc.id,
+      entries: [{id: "e_i2c", name: "I2C_OUT", side: "right", offset: 5.08, io: "bidirectional", harnessType: "I2C"}]
+    });
+    const midHC = SH.make("harnessconnector", [40, 20], {
+      harnessType: "SENSOR", side: "right",
+      entries: [{name: "BUS", side: "left", offset: 2.54, harnessType: "I2C"}, {name: "INT", side: "left", offset: 5.08}]
+    });
+    const symDst = SO.make("sheetsymbol", [80, 20], {
+      name: "U_Dst", sheet: sDst.id,
+      entries: [{id: "e_sens", name: "SENS", side: "left", offset: 5.08, io: "bidirectional", harnessType: "SENSOR"}]
+    });
+    const sh1 = SH.make("signalharness", [0, 0], {points: [SO.entryPoint(symSrc, symSrc.entries[0]), SH.entryPoint(midHC, midHC.entries[0])]});
+    const sh2 = SH.make("signalharness", [0, 0], {points: [SH.pinPoint(midHC), SO.entryPoint(symDst, symDst.entries[0])]});
+    sMid.items.push(symSrc, midHC, symDst, sh1, sh2);
+
+    // Dest: port SENS (harnessType: SENSOR) -> SENSOR connector -> I2C connector -> R_dst pins 1,2
+    const dstPort = SO.make("port", [0, 20], {text: "SENS", io: "bidirectional", harnessType: "SENSOR"});
+    const dstSens = SH.make("harnessconnector", [30, 20], {
+      harnessType: "SENSOR", side: "left",
+      entries: [{name: "BUS", side: "right", offset: 2.54, harnessType: "I2C"}, {name: "INT", side: "right", offset: 5.08}]
+    });
+    const dstI2c = SH.make("harnessconnector", [60, 20], {harnessType: "I2C", side: "left", entries: ["SDA", "SCL"]});
+    const dstSh1 = SH.make("signalharness", [0, 0], {points: [[dstPort.x, dstPort.y], SH.pinPoint(dstSens)]});
+    const dstSh2 = SH.make("signalharness", [0, 0], {points: [SH.entryPoint(dstSens, dstSens.entries[0]), SH.pinPoint(dstI2c)]});
+    const dstR = A.instantiate(px, rD, [100, 20]), dstRP = A.pins(dstR, rD, "schematic");
+    sDst.items.push(
+      dstPort, dstSens, dstI2c, dstSh1, dstSh2, dstR,
+      {id: A.id(), kind: "wire", points: [dstRP[0].at, SH.entryPoint(dstI2c, dstI2c.entries[0])]},
+      {id: A.id(), kind: "wire", points: [dstRP[1].at, SH.entryPoint(dstI2c, dstI2c.entries[1])]}
+    );
+
+    const xComp = H.compile(px, {defs: defsFor(px)});
+    const iSrc = xComp.instances.find(i => i.doc.id === sSrc.id);
+    const iDst = xComp.instances.find(i => i.doc.id === sDst.id);
+    const srcSda = pinNet(xComp, iSrc, srcR, "1"), dstSda = pinNet(xComp, iDst, dstR, "1");
+    const srcScl = pinNet(xComp, iSrc, srcR, "2"), dstScl = pinNet(xComp, iDst, dstR, "2");
+    assert.ok(srcSda && srcScl, "cross-sheet nested harness resolves SDA and SCL");
+    assert.equal(srcSda, dstSda, "cross-sheet nested harness propagates SDA end-to-end");
+    assert.equal(srcScl, dstScl, "cross-sheet nested harness propagates SCL end-to-end");
+    assert.notEqual(srcSda, srcScl, "cross-sheet nested harness keeps SDA and SCL distinct");
+  }
+
+  // 11c-2. Multichannel Repeat(...) harness sheet entry isolates channels instead of shorting (#52 #13)
+  {
+    const pr = A.project("HarnessRepeatEntry", [rD]);
+    setNetScope(pr, "hierarchical");
+    const rTop = A.sheet("schematic", "Top"), rCh = A.sheet("schematic", "Driver");
+    pr.documents = [rTop, rCh];
+    const rSym = SO.make("sheetsymbol", [60, 20], {
+      name: "Repeat(DRV,1,2)", sheet: rCh.id,
+      entries: [{id: "re1", name: "Repeat(SPI_PORT)", side: "left", offset: 5.08, io: "bidirectional", harnessType: "SPI"}]
+    });
+    const rTop1 = A.instantiate(pr, rD, [0, 0]), rTop1P = A.pins(rTop1, rD, "schematic");
+    const rTop2 = A.instantiate(pr, rD, [0, 20]), rTop2P = A.pins(rTop2, rD, "schematic");
+    rTop.items.push(
+      rSym, rTop1, rTop2,
+      {id: A.id(), kind: "wire", points: [rTop1P[0].at, [rTop1P[0].at[0] - 5, rTop1P[0].at[1]]]},
+      {id: A.id(), kind: "netlabel", x: rTop1P[0].at[0] - 5, y: rTop1P[0].at[1], text: "SPI_PORT1.SCK"},
+      {id: A.id(), kind: "wire", points: [rTop2P[0].at, [rTop2P[0].at[0] - 5, rTop2P[0].at[1]]]},
+      {id: A.id(), kind: "netlabel", x: rTop2P[0].at[0] - 5, y: rTop2P[0].at[1], text: "SPI_PORT2.SCK"}
+    );
+    const rPort = SO.make("port", [10, 20], {text: "SPI_PORT", io: "bidirectional", harnessType: "SPI"});
+    const rHc = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const rSh = SH.make("signalharness", [0, 0], {points: [[rPort.x, rPort.y], SH.pinPoint(rHc)]});
+    const rChPart = A.instantiate(pr, rD, [90, 20]), rChP = A.pins(rChPart, rD, "schematic");
+    rCh.items.push(
+      rPort, rHc, rSh, rChPart,
+      {id: A.id(), kind: "wire", points: [rChP[0].at, SH.entryPoint(rHc, rHc.entries[0])]},
+      {id: A.id(), kind: "wire", points: [rChP[1].at, SH.entryPoint(rHc, rHc.entries[1])]}
+    );
+    const rc = H.compile(pr, {defs: defsFor(pr)});
+    const rTopI = rc.instances.find(i => i.doc.id === rTop.id);
+    const rDrvs = rc.instances.filter(i => i.doc.id === rCh.id);
+    const c1Sck = pinNet(rc, rDrvs[0], rChPart, "1");
+    const c2Sck = pinNet(rc, rDrvs[1], rChPart, "1");
+    assert.notEqual(c1Sck, c2Sck, "Repeat(SPI_PORT) harness entry does not short channel 1 and channel 2");
+    assert.equal(pinNet(rc, rTopI, rTop1, "1"), c1Sck, "SPI_PORT1.SCK connects to channel 1 SCK");
+    assert.equal(pinNet(rc, rTopI, rTop2, "1"), c2Sck, "SPI_PORT2.SCK connects to channel 2 SCK");
+  }
+
+  // 11f. Negation overbars drawn on harness connector entries via WaffleSchObjects.text (#51 H5)
+  {
+    const overbars = [];
+    const mockCtx = {
+      save() {}, restore() {}, translate() {}, rotate() {}, beginPath() {}, rect() {}, fill() {}, stroke() {},
+      moveTo() {}, lineTo() {}, closePath() {}, fillText() {},
+      measureText: t => ({width: String(t).length * 1.2}),
+      fillRect: (...args) => overbars.push(args),
+    };
+    const hcNeg = SH.make("harnessconnector", [0, 0], {harnessType: "SPI", side: "right", entries: ["C\\S\\", "SCK"]});
+    SH.draw(mockCtx, hcNeg, {scale: 10});
+    assert.ok(overbars.length >= 2, "negated harness entry C\\S\\ draws overbar via WaffleSchObjects.text");
+  }
 
   // 11c. Multi-sheet & multichannel Repeat(...) signal harness + ERC harnessTypeMismatch
   const ph = A.project("HarnessHier", [rD]);

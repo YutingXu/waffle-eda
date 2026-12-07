@@ -379,6 +379,68 @@ function makeTwoPinDef(id, name, prefix) {
   const pBig = ECO.plan({format: "atrium", version: 1, name: "Big", library: [], documents: [schBig, pcbCol]});
   assert.ok(pBig.issues.some(i => /query length limit|Net Class/i.test(i)),
     "Oversized multi-net directive produces a clean ECO issue instead of crashing: " + JSON.stringify(pBig.issues));
+
+  // 3d. Blanket covering bus label D[0..3] and bus polyline expands bus members (#52 #14 / #51 H2)
+  {
+    const schBusBlk = {
+      id: "s-bblk", kind: "schematic", name: "BusBlanket", grid: 2.54, outline: [], notes: [],
+      items: [
+        {id: "blk-bus", kind: "blanket", x: 0, y: 0, w: 30.48, h: 20.32, text: "BUS_ZONE"},
+        // Bus label directly inside blanket
+        {id: "nl-bl", kind: "netlabel", x: 5.08, y: 5.08, text: "A[0..1]"},
+        // Bus polyline crossing blanket with its label outside the blanket
+        SO.make("bus", [0, 0], {points: [[-10.16, 12.7], [40.64, 12.7]]}),
+        {id: "nl-bus-out", kind: "netlabel", x: -10.16, y: 12.7, text: "D[0..2]"},
+        SO.make("directive", [0, 10.16], {directiveKind: "netClass", netClass: "BusGroup"}),
+      ],
+    };
+    const bn = SO.blanketNets(schBusBlk, new Map(), schBusBlk.items[0]);
+    assert.deepEqual([...bn.nets].sort(), ["A0", "A1", "D0", "D1", "D2"],
+      "SO.blanketNets expands enclosed bus labels and crossing bus polylines");
+    const recsBus = SIG.directives({documents: [schBusBlk], library: []}).records;
+    assert.deepEqual(recsBus.map(r => r.net).sort(), ["A0", "A1", "D0", "D1", "D2"],
+      "SIG.directives resolves bus labels and crossing buses under a blanket");
+  }
+
+  // 3e. parameterSet directive with BOTH netClass and diffPair prefers diffpair scope for diffPairsRouting (#52 #17)
+  {
+    const dComboP = SO.make("directive", [5.08, 0], {
+      directiveKind: "parameterSet",
+      netClass: "USB_Class",
+      diffPair: "USB_COMBO",
+      polarity: 1,
+      rules: [
+        {type: "diffPairsRouting", name: "USB_ComboDiff", widthMin: 0.12, widthPreferred: 0.15, widthMax: 0.2, gapMin: 0.12, gapPreferred: 0.15, gapMax: 0.2},
+        {type: "clearance", name: "USB_ComboClr", gap: 0.25},
+      ],
+    });
+    const dComboN = SO.make("directive", [5.08, 5.08], {
+      directiveKind: "parameterSet",
+      netClass: "USB_Class",
+      diffPair: "USB_COMBO",
+      polarity: -1,
+    });
+    const schCombo = {
+      id: "s-combo", kind: "schematic", name: "Combo", grid: 2.54, outline: [], notes: [],
+      items: [
+        {id: "w-cp", kind: "wire", points: [[0, 0], [10.16, 0]]},
+        {id: "nl-cp", kind: "netlabel", x: 0, y: 0, text: "USB_P"},
+        {id: "w-cn", kind: "wire", points: [[0, 5.08], [10.16, 5.08]]},
+        {id: "nl-cn", kind: "netlabel", x: 0, y: 5.08, text: "USB_N"},
+        dComboP, dComboN,
+      ],
+    };
+    const pcbCombo = {id: "b-combo", kind: "pcb", name: "ComboBoard", grid: 0.5, outline: [[0, 0], [40, 0], [40, 40], [0, 40]], notes: [], items: []};
+    const pCombo = ECO.plan({format: "atrium", version: 1, name: "Combo", library: [], documents: [schCombo, pcbCombo]});
+    const diffCh = pCombo.changes.find(c => c.action === "pcbRule" && c.object === "USB_ComboDiff");
+    const clrCh = pCombo.changes.find(c => c.action === "pcbRule" && c.object === "USB_ComboClr");
+    assert.ok(diffCh, "diffPairsRouting rule planned");
+    assert.match(diffCh.rule.scope.source, /in pair "USB_COMBO"/,
+      "auto-scope prefers diffpair over netclass for diffPairsRouting: " + JSON.stringify(diffCh.rule.scope));
+    assert.ok(clrCh, "clearance rule planned");
+    assert.match(clrCh.rule.scope.source, /in (?:net)?class "USB_Class"/,
+      "auto-scope keeps netclass for non-diffPairsRouting clearance rule: " + JSON.stringify(clrCh.rule.scope));
+  }
 }
 
 console.log("PASS directives-eco: validation, Format 2 round-trip, wire/bus/blanket resolution, ECO add/update/remove/idempotency, DRC enforcement, Altium export");

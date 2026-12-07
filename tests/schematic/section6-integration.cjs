@@ -229,12 +229,13 @@ function makeGateWithHiddenPowerDef(id = "def-ic") {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Separate doc.electricalGrid (A) -> honored by offGrid ERC (C)
+// 4. Snap grid doc.grid (A) -> honored by offGrid ERC (C) even with electricalGrid capture radius
 // ---------------------------------------------------------------------------
 {
   const def = makeResDef();
   const sch = A.sheet("schematic", "Top");
   sch.grid = 2.54;
+  sch.electricalGrid = 1.016; // magnetic capture radius (40 mil), NOT placement grid
   // Pin 1 at [-3.81, 0], Pin 2 at [6.35, 0] — multiples of 1.27 mm, NOT 2.54 mm.
   sch.items.push(
     {id: "r1", kind: "part", def: def.id, ref: "R1", value: "10k", x: 1.27, y: 0}
@@ -242,12 +243,12 @@ function makeGateWithHiddenPowerDef(id = "def-ic") {
   const project = makeProject("Seam4", [def], [sch]);
   const defs = new Map([[def.id, def]]);
 
-  const rDefault = E.run(project, {defs});
-  assert.ok(rDefault.messages.some(m => m.check === "offGrid"), "offGrid fires at 1.27mm when electricalGrid falls back to 2.54mm");
+  const rCoarse = E.run(project, {defs});
+  assert.ok(rCoarse.messages.some(m => m.check === "offGrid"), "offGrid fires at 1.27mm when doc.grid is 2.54mm");
 
-  sch.electricalGrid = 1.27;
+  sch.grid = 1.27;
   const rFine = E.run(project, {defs});
-  assert.ok(!rFine.messages.some(m => m.check === "offGrid"), "offGrid clears when doc.electricalGrid = 1.27mm");
+  assert.ok(!rFine.messages.some(m => m.check === "offGrid"), "offGrid clears when doc.grid = 1.27mm even while doc.electricalGrid = 1.016mm");
 }
 
 // ---------------------------------------------------------------------------

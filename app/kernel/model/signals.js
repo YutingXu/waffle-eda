@@ -692,81 +692,19 @@ globalThis.WaffleSignals = (() => {
   const directiveCache = new WeakMap();
   const EMPTY_DIRECTIVES = Object.freeze({records: Object.freeze([]), issues: Object.freeze([]), stamp: null});
   const directiveResults = new WeakMap();
-  function pointInPoly(pt, pts) {
-    let inside = false;
-    for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
-      const xi = pts[a][0], yi = pts[a][1], xj = pts[b][0], yj = pts[b][1];
-      if (((yi > pt[1]) !== (yj > pt[1])) && (pt[0] < (xj - xi) * (pt[1] - yi) / ((yj - yi) || 1e-12) + xi)) inside = !inside;
-    }
-    return inside;
-  }
-  function blanketOnBorder(b, pt, tol = 0.25) {
-    const A = G.Waffle, SO = G.WaffleSchObjects;
-    if (SO?.blanketPerimeter) {
-      const hit = SO.blanketPerimeter(b, pt, tol);
-      if (typeof hit === "boolean") return hit;
-      if (Array.isArray(hit) && hit.length >= 2 && A?.nearSegment) {
-        for (let k = 0; k < hit.length; k++) if (A.nearSegment(pt, hit[k], hit[(k + 1) % hit.length]) <= tol) return true;
-        return false;
-      }
-    }
-    if (Array.isArray(b.points) && b.points.length >= 3) {
-      if (A?.nearSegment) {
-        for (let k = 0; k < b.points.length; k++) if (A.nearSegment(pt, b.points[k], b.points[(k + 1) % b.points.length]) <= tol) return true;
-      }
-      return false;
-    }
-    if (Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.w) && Number.isFinite(b.h)) {
-      const x0 = Math.min(b.x, b.x + b.w), x1 = Math.max(b.x, b.x + b.w), y0 = Math.min(b.y, b.y + b.h), y1 = Math.max(b.y, b.y + b.h);
-      const nearH = (pt[0] >= x0 - tol && pt[0] <= x1 + tol) && (Math.abs(pt[1] - y0) <= tol || Math.abs(pt[1] - y1) <= tol);
-      const nearV = (pt[1] >= y0 - tol && pt[1] <= y1 + tol) && (Math.abs(pt[0] - x0) <= tol || Math.abs(pt[0] - x1) <= tol);
-      return nearH || nearV;
-    }
-    return false;
-  }
-  function blanketContains(b, pt, tol = 0.25) {
+  const blanketOnBorder = (b, pt, tol = 0.25) => !!G.WaffleSchObjects?.blanketPerimeter?.(b, pt, tol);
+  const blanketContains = (b, pt, tol = 0.25) => {
     const SO = G.WaffleSchObjects;
-    if (SO?.blanketContains) {
-      if (SO.blanketContains(b, pt)) return true;
-      return blanketOnBorder(b, pt, tol);
-    }
-    if (blanketOnBorder(b, pt, tol)) return true;
-    if (Array.isArray(b.points) && b.points.length >= 3) return pointInPoly(pt, b.points);
-    if (Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.w) && Number.isFinite(b.h)) {
-      const x0 = Math.min(b.x, b.x + b.w), x1 = Math.max(b.x, b.x + b.w), y0 = Math.min(b.y, b.y + b.h), y1 = Math.max(b.y, b.y + b.h);
-      return pt[0] >= x0 - tol && pt[0] <= x1 + tol && pt[1] >= y0 - tol && pt[1] <= y1 + tol;
-    }
-    return false;
-  }
+    return !!SO && (!!SO.blanketContains?.(b, pt) || !!SO.blanketPerimeter?.(b, pt, tol));
+  };
   function blanketNetsOf(sheet, defs, blanket, g, masked) {
-    const SO = G.WaffleSchObjects, A = G.Waffle;
-    if (SO?.blanketNets) {
-      try {
-        const res = SO.blanketNets(sheet, defs, blanket, g);
-        const list = Array.isArray(res) ? res : res?.nets ? [...res.nets] : null;
-        if (list) return [...new Set(list.filter(n => validName(n)))].sort(natural);
-      } catch {}
-    }
-    const out = new Set();
-    const add = n => { if (validName(n)) out.add(n); };
-    for (const item of sheet.items || []) {
-      if (masked?.has(item.id)) continue;
-      if (item.kind === "wire" && Array.isArray(item.points)) {
-        if (item.points.some(p => blanketContains(blanket, p, 1e-4))) add(g?.byWire?.get(item.id) || "");
-      } else if (["netlabel", "port", "power", "offsheet"].includes(item.kind)) {
-        if (blanketContains(blanket, [item.x, item.y], 1e-4)) {
-          if (SO?.isBus?.(item.text)) for (const m of SO.busMembers(item.text)) add(m);
-          else add(String(item.text || "").trim());
-        }
-      } else if (item.kind === "part" && A?.pins) {
-        const def = defs?.get?.(item.def);
-        if (!def) continue;
-        for (const pin of A.pins(item, def, "schematic")) {
-          if (blanketContains(blanket, pin.at, 1e-4)) add(g?.byPin?.get(item.id + "/" + pin.number) || "");
-        }
-      }
-    }
-    return [...out].sort(natural);
+    const SO = G.WaffleSchObjects;
+    if (!SO?.blanketNets) return [];
+    try {
+      const res = SO.blanketNets(sheet, defs, blanket, g, masked);
+      const list = Array.isArray(res) ? res : res?.nets ? [...res.nets] : [];
+      return [...new Set(list.filter(n => validName(n)))].sort(natural);
+    } catch { return []; }
   }
   function inferDiffLeg(net) {
     const NI = G.WaffleNetIntent;
@@ -813,14 +751,63 @@ globalThis.WaffleSignals = (() => {
         return sheetGraph = g || {byWire: new Map(), byPin: new Map(), nets: []};
       };
       const blankets = sheet.items.filter(x => x.kind === "blanket" && !masked?.has(x.id));
+      const blanketNetsCache = new Map();
+      const getBlanketNets = b => {
+        if (blanketNetsCache.has(b.id)) return blanketNetsCache.get(b.id);
+        const nets = blanketNetsOf(sheet, defs || new Map(), b, getSheetGraph(), masked);
+        blanketNetsCache.set(b.id, nets);
+        return nets;
+      };
+      let placedIdx = null;
+      const getPlacedIndex = () => {
+        if (placedIdx) return placedIdx;
+        const labelsAt = new Map(), pinsAt = new Map(), entriesAt = new Map();
+        const wireH = new Map(), wireV = new Map(), wireDiag = [];
+        const pKey = A?.pointKey || (p => Math.round(p[0] * 10000) + "," + Math.round(p[1] * 10000));
+        const pushMap = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, l = []); l.push(v); };
+        for (const o of sheet.items) {
+          if (masked?.has(o.id)) continue;
+          if (o.kind === "wire" && Array.isArray(o.points) && o.points.length > 1) {
+            for (let k = 1; k < o.points.length; k++) {
+              const p0 = o.points[k - 1], p1 = o.points[k], seg = {w: o, a: p0, b: p1};
+              if (p0[1] === p1[1]) pushMap(wireH, Math.round(p0[1] * 100), seg);
+              else if (p0[0] === p1[0]) pushMap(wireV, Math.round(p0[0] * 100), seg);
+              else wireDiag.push(seg);
+            }
+          } else if (o.kind === "netlabel" || o.kind === "port" || o.kind === "power" || o.kind === "offsheet") {
+            if (Number.isFinite(o.x) && Number.isFinite(o.y)) pushMap(labelsAt, pKey([o.x, o.y]), o);
+          } else if (o.kind === "part" && A?.pins) {
+            const def = defs?.get?.(o.def);
+            if (!def) continue;
+            for (const pin of A.pins(o, def, "schematic")) pushMap(pinsAt, pKey(pin.at), {part: o, pin});
+          } else if (o.kind === "sheetsymbol" && SO?.entryPoint) {
+            for (const e of o.entries || []) {
+              const ep = SO.entryPoint(o, e);
+              pushMap(entriesAt, pKey(ep), {sym: o, entry: e, ep});
+            }
+          }
+        }
+        const wireAt = (pt, tol, g) => {
+          if (!A?.nearSegment) return null;
+          const by = Math.round(pt[1] * 100), bx = Math.round(pt[0] * 100);
+          for (let dy = -1; dy <= 1; dy++) for (const s of wireH.get(by + dy) || []) {
+            if (A.nearSegment(pt, s.a, s.b) < tol) { const n = g.byWire?.get(s.w.id) || ""; if (!g || validName(n)) return {w: s.w, n}; }
+          }
+          for (let dx = -1; dx <= 1; dx++) for (const s of wireV.get(bx + dx) || []) {
+            if (A.nearSegment(pt, s.a, s.b) < tol) { const n = g.byWire?.get(s.w.id) || ""; if (!g || validName(n)) return {w: s.w, n}; }
+          }
+          for (const s of wireDiag) {
+            if (A.nearSegment(pt, s.a, s.b) < tol) { const n = g.byWire?.get(s.w.id) || ""; if (!g || validName(n)) return {w: s.w, n}; }
+          }
+          return null;
+        };
+        return placedIdx = {pKey, labelsAt, pinsAt, entriesAt, wireAt};
+      };
       const resolvePlaced = item => {
         const pt = [item.x, item.y], g = getSheetGraph(), tol = 1e-3;
         // 1. Blanket perimeter edge (Altium-style attachment to a blanket's border)
         for (const b of blankets) {
-          if (blanketOnBorder(b, pt)) {
-            const nets = blanketNetsOf(sheet, defs || new Map(), b, g, masked);
-            return {nets, targetKind: "blanket"};
-          }
+          if (blanketOnBorder(b, pt)) return {nets: getBlanketNets(b), targetKind: "blanket"};
         }
         // 2. Bus segment
         if (A?.nearSegment && SO?.busNetworks) {
@@ -832,59 +819,31 @@ globalThis.WaffleSignals = (() => {
             }
           }
         }
+        const idx = getPlacedIndex(), pk = idx.pKey(pt);
         // 3. Wire segment
-        if (A?.nearSegment) {
-          for (const w of sheet.items) {
-            if (w.kind !== "wire" || masked?.has(w.id) || !Array.isArray(w.points)) continue;
-            if (w.points.some((q, k) => k > 0 && A.nearSegment(pt, w.points[k - 1], q) < tol)) {
-              const n = g.byWire?.get(w.id) || "";
-              if (validName(n)) return {nets: [n], targetKind: "net"};
-            }
-          }
-        }
+        const hitWire = idx.wireAt(pt, tol, g);
+        if (hitWire) return {nets: [hitWire.n], targetKind: "net"};
         // 4. Net label / port / power / offsheet at hotspot
-        for (const o of sheet.items) {
-          if (!["netlabel", "port", "power", "offsheet"].includes(o.kind) || masked?.has(o.id)) continue;
-          if (A?.same ? A.same(pt, [o.x, o.y]) : Math.hypot(pt[0] - o.x, pt[1] - o.y) < tol) {
-            const txt = String(o.text ?? "").trim();
-            if (SO?.isBus?.(txt)) return {nets: [...new Set(SO.busMembers(txt).filter(m => validName(m)))].sort(natural), targetKind: "bus"};
-            if (validName(txt)) return {nets: [txt], targetKind: "net"};
-          }
+        for (const o of idx.labelsAt.get(pk) || []) {
+          const txt = String(o.text ?? "").trim();
+          if (SO?.isBus?.(txt)) return {nets: [...new Set(SO.busMembers(txt).filter(m => validName(m)))].sort(natural), targetKind: "bus"};
+          if (validName(txt)) return {nets: [txt], targetKind: "net"};
         }
         // 5. Part pin at hotspot
-        if (A?.pins) {
-          for (const part of sheet.items) {
-            if (part.kind !== "part" || masked?.has(part.id)) continue;
-            const def = defs?.get?.(part.def); if (!def) continue;
-            for (const pin of A.pins(part, def, "schematic")) {
-              if (A.same ? A.same(pt, pin.at) : Math.hypot(pt[0] - pin.at[0], pt[1] - pin.at[1]) < tol) {
-                const n = g.byPin?.get(part.id + "/" + pin.number) || "";
-                if (validName(n)) return {nets: [n], targetKind: "net"};
-              }
-            }
-          }
+        for (const {part, pin} of idx.pinsAt.get(pk) || []) {
+          const n = g.byPin?.get(part.id + "/" + pin.number) || "";
+          if (validName(n)) return {nets: [n], targetKind: "net"};
         }
         // 6. Sheet entry at hotspot
-        if (SO?.entryPoint) {
-          for (const sym of sheet.items) {
-            if (sym.kind !== "sheetsymbol" || masked?.has(sym.id)) continue;
-            for (const e of sym.entries || []) {
-              const ep = SO.entryPoint(sym, e);
-              if (A?.same ? A.same(pt, ep) : Math.hypot(pt[0] - ep[0], pt[1] - ep[1]) < tol) {
-                const wire = sheet.items.find(w => w.kind === "wire" && !masked?.has(w.id) && w.points?.some((q, k) => k > 0 && A.nearSegment(ep, w.points[k - 1], q) < tol));
-                const n = (wire && g.byWire?.get(wire.id)) || String(e.name || "").trim();
-                if (SO.isBus?.(n)) return {nets: [...new Set(SO.busMembers(n).filter(m => validName(m)))].sort(natural), targetKind: "bus"};
-                if (validName(n)) return {nets: [n], targetKind: "net"};
-              }
-            }
-          }
+        for (const {entry, ep} of idx.entriesAt.get(pk) || []) {
+          const wHit = idx.wireAt(ep, tol, g);
+          const n = wHit?.n || String(entry.name || "").trim();
+          if (SO?.isBus?.(n)) return {nets: [...new Set(SO.busMembers(n).filter(m => validName(m)))].sort(natural), targetKind: "bus"};
+          if (validName(n)) return {nets: [n], targetKind: "net"};
         }
         // 7. Blanket interior fallback (only when not placed on a specific object inside the blanket)
         for (const b of blankets) {
-          if (blanketContains(b, pt)) {
-            const nets = blanketNetsOf(sheet, defs || new Map(), b, g, masked);
-            return {nets, targetKind: "blanket"};
-          }
+          if (blanketContains(b, pt)) return {nets: getBlanketNets(b), targetKind: "blanket"};
         }
         // 8. Explicit net fallback on the directive item
         const explicit = String(item.net ?? "").trim();
@@ -898,7 +857,7 @@ globalThis.WaffleSignals = (() => {
           const res = resolvePlaced(i);
           nets = res.nets; targetKind = res.targetKind;
         } else if (i.kind === "blanket") {
-          nets = blanketNetsOf(sheet, defs || new Map(), i, getSheetGraph(), masked);
+          nets = getBlanketNets(i);
           targetKind = "blanket";
         } else if (i.kind === "wire") {
           const n = getSheetGraph().byWire?.get(i.id) || "";
@@ -960,6 +919,18 @@ globalThis.WaffleSignals = (() => {
     derivedStores.set(store, {dirs: dirs.stamp, base, mode, out});
     return out;
   }
+  function orientPair(nets, polOf, cmpFn = natural) {
+    let positive = null, negative = null, assumed = false;
+    const pol = typeof polOf === "function" ? nets.map(polOf) : nets.map(n => polOf?.get?.(n) ?? null);
+    if (pol[0] === 1 || pol[1] === -1) [positive, negative] = nets;
+    else if (pol[0] === -1 || pol[1] === 1) [negative, positive] = nets;
+    else {
+      let o = null; try { o = G.WaffleNetIntent?.orient?.(nets) || null; } catch { o = null; }
+      if (o) { positive = o.positive; negative = o.negative; assumed = o.known === false; }
+      else { [positive, negative] = [...nets].sort(cmpFn); assumed = true; }
+    }
+    return {positive, negative, assumed};
+  }
   function derive(store, records, issues) {
     const out = {...store, signals: [...(store.signals || [])], nets: {...(store.nets || {})}, signalTags: {}, directiveIssues: [...issues]};
     const stored = new Set(out.signals.map(s => lower(s.name))), named = new Map(), seedsOf = new Map(out.signals.map(s => [lower(s.name), (s.legs || []).flatMap(l => l.nets).sort(natural).join("\u0001")]));
@@ -976,14 +947,7 @@ globalThis.WaffleSignals = (() => {
       const nets = [...g.nets.keys()];
       if (!g.diff) { out.signals.push({id, name: g.name, kind: "single", legs: [{nets}], ...(tags.length ? {tags} : {}), origin}); stored.add(lower(g.name)); continue; }
       if (nets.length !== 2) { out.directiveIssues.push({kind: "pair", signal: g.name, text: "Differential pair " + g.name + " needs two nets; its directives name " + (nets.sort(natural).join(", ") || "none") + "."}); continue; }
-      let pos = null, neg = null, assumed = false;
-      const pol = nets.map(n => g.nets.get(n));
-      if (pol[0] === 1 || pol[1] === -1) [pos, neg] = nets; else if (pol[0] === -1 || pol[1] === 1) [neg, pos] = nets;
-      else {
-        let o = null; try { o = G.WaffleNetIntent?.orient?.(nets) || null; } catch { o = null; }
-        if (o) { pos = o.positive; neg = o.negative; assumed = o.known === false; }
-        else { [pos, neg] = [...nets].sort(natural); assumed = true; }
-      }
+      const {positive: pos, negative: neg, assumed} = orientPair(nets, g.nets);
       if (assumed) out.directiveIssues.push({kind: "polarity", signal: g.name, text: "Polarity of " + g.name + " was assumed (+ = " + pos + "). Set polarity on its directive, or flip it in Signals, if that is wrong."});
       out.signals.push({id, name: g.name, kind: "diff", legs: [{polarity: 1, nets: [pos]}, {polarity: -1, nets: [neg]}], ...(tags.length ? {tags} : {}), origin});
       stored.add(lower(g.name));
@@ -1279,6 +1243,6 @@ globalThis.WaffleSignals = (() => {
   }
 
   return Object.freeze({VERSION, KINDS, validate, attach, bindOwner, projectOf, series, seriesPairs, seriesAcross, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
-    edit, applyClasses, xsView, renameNet, hash, exportName, supply, directives});
+    edit, applyClasses, xsView, renameNet, hash, exportName, supply, directives, orientPair});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleSignals;

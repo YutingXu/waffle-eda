@@ -82,27 +82,18 @@ globalThis.WaffleHierarchy = (() => {
     }
     // Signal harness local networks: join connector entries with matching member names on the same harness.
     const harnessNets = SH()?.harnessNetworks?.(doc, {masked}) || [];
-    const harnessMemberKeys = new Map(); // hn.id + "\0" + member -> local union root key
-    if (harnessNets.length) {
-      for (const hn of harnessNets) {
-        for (const b of hn.bindings) {
-          if (b.subNetId || b.bus) continue;
-          const ptKey = node(b.at), mk = hn.id + "\0" + b.member;
-          if (harnessMemberKeys.has(mk)) join(ptKey, harnessMemberKeys.get(mk));
-          else harnessMemberKeys.set(mk, ptKey);
-        }
-      }
-    }
-    // Implicit hidden power pins: connect to their power net name when not explicitly wired or named.
+    const harnessMemberKeys = SH()?.bindLocal?.(harnessNets, {node, parent, join, includeSub: false, includeBus: false})?.hRoots || new Map();
+    // Implicit hidden power pins: connect to their power net name when not explicitly wired, named or touching a sheet entry.
     if (A.implicitPowerNet) {
-      const wiredRoots = new Set(), sourcedRoots = new Set();
+      const wiredRoots = new Set();
       for (const [, k] of wires) wiredRoots.add(root(k));
-      for (const s of sources) sourcedRoots.add(root(s.key));
+      for (const s of sources) wiredRoots.add(root(s.key));
+      for (const e of entries) wiredRoots.add(root(e.key));
+      for (const b of buses) if (b.type === "entry") wiredRoots.add(root(b.key));
       for (const c of contacts) {
         const imp = A.implicitPowerNet(c.pin);
         if (!imp) continue;
-        const r = root(c.key);
-        if (!wiredRoots.has(r) && !sourcedRoots.has(r)) sources.push({key:c.key, name:imp, type:"power", item:c.i, implicit:true, order:order++});
+        if (!wiredRoots.has(root(c.key))) sources.push({key:c.key, name:imp, type:"power", item:c.i, implicit:true, order:order++});
       }
     }
     const byName = new Map();
@@ -379,8 +370,19 @@ globalThis.WaffleHierarchy = (() => {
           }
           const memberSet = new Set(hn.members);
           for (const t of hn.types) for (const m of harnessTypeMembers.get(t.toUpperCase()) || []) memberSet.add(m);
-          const allMembers = [...memberSet];
           const labelPrefix = hn.ports[0]?.name || hn.sheetEntries[0]?.name || hn.type || "HARNESS";
+          for (const nl of hn.nestedLinks || []) {
+            const subMembers = harnessTypeMembers.get(nl.subType.toUpperCase());
+            if (!subMembers?.size) continue;
+            for (const m of subMembers) {
+              const full = nl.prefix + "." + m;
+              memberSet.add(full);
+              const mk = hmKey(hn.id, full);
+              J(mk, hmKey(nl.subNetId, m));
+              if (!harnessFallbackNames.has(mk)) harnessFallbackNames.set(mk, {name:labelPrefix + "." + full, depth:inst.depth, inst, order:inst.order});
+            }
+          }
+          const allMembers = [...memberSet];
           for (const b of hn.bindings) {
             if (b.subNetId) { J(hmKey(hn.id, b.member), hmKey(b.subNetId, b.subMember)); continue; }
             if (b.bus) {
@@ -408,12 +410,22 @@ globalThis.WaffleHierarchy = (() => {
           }
           for (const se of hn.sheetEntries) {
             const rep = repeatEntry(se.name), base = rep || se.name;
-            const keys = allMembers.map(m => hmKey(hn.id, m));
+            const keys = rep ? [] : allMembers.map(m => hmKey(hn.id, m));
             if (!flat) for (const c of children(inst, se.symbol)) {
+              const chNum = rep && c.channel ? c.channel.number : "";
               for (let i = 0; i < allMembers.length; i++) {
-                const m = allMembers[i], k = keys[i];
+                const m = allMembers[i];
+                let k;
+                if (rep) {
+                  k = chNum !== "" && memberSet.has(m + chNum) ? hmKey(hn.id, m + chNum)
+                    : chNum !== "" && memberSet.has(base + chNum + "." + m) ? hmKey(hn.id, base + chNum + "." + m)
+                    : named(inst, base + chNum + "." + m);
+                  keys.push(k);
+                } else {
+                  k = keys[i];
+                }
                 J(k, "H:" + c.id + ":" + base + "." + m);
-                if (!harnessFallbackNames.has(k)) harnessFallbackNames.set(k, {name:base + "." + m, depth:inst.depth, inst, order:inst.order});
+                if (!harnessFallbackNames.has(k)) harnessFallbackNames.set(k, {name:(rep ? base + chNum : base) + "." + m, depth:inst.depth, inst, order:inst.order});
               }
             }
             busLinks.push({inst, item:se.symbol, entry:se.entry, keys});

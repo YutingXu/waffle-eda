@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/records/design-query-record.js");
 require("../../app/packages/schematic-authoring/sch-objects.js");
+require("../../app/packages/schematic-authoring/sch-harness.js");
 require("../../app/kernel/model/hierarchy.js");
 require("../../app/packages/drc/rules.js");
 require("../../app/kernel/records/project-rules.js");
@@ -144,7 +145,7 @@ function sheet(id, name, items, extra = {}) {
 // 2. Item 15: 6 New ERC Checks
 // ======================================================================
 
-// 2a. offGrid (respects doc.grid and doc.electricalGrid)
+// 2a. offGrid (checks snap grid doc.grid ?? 1.27, NOT capture radius doc.electricalGrid)
 {
   const rDef = makePinDef("d-r", "R", [{number: "1", x: 0, y: 0}, {number: "2", x: 5.08, y: 0}], {prefix: "R"});
   const s = sheet("s-grid", "GridSheet", [
@@ -155,15 +156,17 @@ function sheet(id, name, items, extra = {}) {
   const res = E.run(makeProject([s], [rDef]));
   const og = res.messages.filter(f => f.check === "offGrid");
   assert.ok(og.length >= 2, "offGrid reports off-grid part and off-grid wire vertex");
-  // When doc.electricalGrid is 0.5mm, pins and wire vertices on 0.5mm pass even though doc.grid is 2.54mm
-  const rDefElec = makePinDef("d-re", "RE", [{number: "1", x: 0, y: 0}, {number: "2", x: 5.0, y: 0}], {prefix: "R"});
-  const sElec = sheet("s-grid2", "ElecGrid", [
-    {id: "p2", kind: "part", def: "d-re", ref: "R2", value: "10k", x: 1.0, y: 0, angle: 0},
-    {id: "w2", kind: "wire", points: [[1.0, 0], [6.0, 0]]},
-  ], {grid: 2.54, electricalGrid: 0.5});
-  const resElec = E.run(makeProject([sElec], [rDefElec]));
-  assert.equal(resElec.messages.filter(f => f.check === "offGrid").length, 0,
-    "offGrid respects doc.electricalGrid when set");
+  // Standard sheet (grid 1.27mm, electricalGrid capture radius 1.016mm): on-grid items pass, 1.016mm is off-grid!
+  const sStd = sheet("s-grid2", "StdGrid", [
+    {id: "p2", kind: "part", def: "d-r", ref: "R2", value: "10k", x: 1.27, y: 2.54, angle: 0},
+    {id: "w2", kind: "wire", points: [[1.27, 2.54], [6.35, 2.54]]},
+    {id: "nl2", kind: "netlabel", x: 2.54, y: 2.54, text: "OK"},
+  ], {grid: 1.27, electricalGrid: 1.016});
+  assert.equal(E.run(makeProject([sStd], [rDef])).messages.filter(f => f.check === "offGrid").length, 0,
+    "offGrid passes standard 1.27/2.54mm items even when doc.electricalGrid is 1.016mm");
+  sStd.items.push({id: "nl-cap", kind: "netlabel", x: 1.016, y: 0, text: "OFF_CAP"});
+  assert.equal(E.run(makeProject([sStd], [rDef])).messages.filter(f => f.check === "offGrid").length, 1,
+    "offGrid flags item at electricalGrid capture radius 1.016mm because it is off the 1.27mm snap grid");
 }
 
 // 2b. unplacedGate vs missingPowerGate
@@ -257,6 +260,22 @@ function sheet(id, name, items, extra = {}) {
   // Connecting a wire clears it
   parent.items.push({id: "w-e", kind: "wire", points: [[0, 15.24], [10.16, 15.24]]});
   assert.equal(E.run(makeProject([parent, child], [])).messages.filter(f => f.check === "unconnectedSheetEntry").length, 0);
+
+  // Signal harness sheet entry: unconnected triggers unconnectedSheetEntry; attached to signalharness clears it!
+  const SH = globalThis.WaffleSchHarness;
+  const hChild = sheet("s-hch", "HChild", [S.make("port", [0, 0], {text: "SPI_BUS", io: "bidirectional", harnessType: "SPI"})]);
+  const hSym = S.make("sheetsymbol", [50.8, 10.16], {
+    w: 15.24, h: 10.16, name: "U_HCh", sheet: "s-hch",
+    entries: [{id: "he1", name: "SPI_BUS", side: "left", offset: 5.08, io: "bidirectional", harnessType: "SPI"}],
+  });
+  const hParent = sheet("s-hpar", "HParent", [hSym]);
+  assert.equal(E.run(makeProject([hParent, hChild], [])).messages.filter(f => f.check === "unconnectedSheetEntry").length, 1,
+    "Unconnected harness sheet entry triggers unconnectedSheetEntry");
+  const hc = SH.make("harnessconnector", [10.16, 10.16], {harnessType: "SPI", side: "right", entries: ["SCK", "MOSI"]});
+  const sh = SH.make("signalharness", [0, 0], {points: [SH.pinPoint(hc), S.entryPoint(hSym, hSym.entries[0])]});
+  hParent.items.push(hc, sh);
+  assert.equal(E.run(makeProject([hParent, hChild], [])).messages.filter(f => f.check === "unconnectedSheetEntry").length, 0,
+    "Harness sheet entry connected via signalharness does NOT trigger unconnectedSheetEntry");
 }
 
 // 2f. busSlice (malformed syntax, out-of-range tap, valid sub-slice vs invalid sub-slice, sheet-entry↔port slice mismatch)
@@ -354,14 +373,19 @@ function sheet(id, name, items, extra = {}) {
     if (prevImplicit === undefined) delete A.implicitPowerNet; else A.implicitPowerNet = prevImplicit;
   }
 
-  // 4b. Schematic without doc.grid defaults to 2.54mm for offGrid (never silently skipped)
+  // 4b. Schematic without doc.grid defaults to 1.27mm for offGrid (never silently skipped)
   const sNoGrid = {
     id: "s-nogrid", kind: "schematic", name: "NoGrid", outline: [], notes: [],
-    items: [{id: "nl-off", kind: "netlabel", x: 1.0, y: 0, text: "OFF"}],
+    items: [
+      {id: "nl-on", kind: "netlabel", x: 1.27, y: 0, text: "ON"},
+      {id: "nl-off", kind: "netlabel", x: 1.0, y: 0, text: "OFF"},
+    ],
   };
   const resNoGrid = E.run(makeProject([sNoGrid], []));
-  assert.equal(resNoGrid.messages.filter(m => m.check === "offGrid").length, 1,
-    "Schematic without doc.grid falls back to 2.54mm and flags off-grid item at x=1.0");
+  const ogNoGrid = resNoGrid.messages.filter(m => m.check === "offGrid");
+  assert.equal(ogNoGrid.length, 1,
+    "Schematic without doc.grid falls back to 1.27mm: passes 1.27 and flags 1.0");
+  assert.equal(ogNoGrid[0].objectId, "nl-off");
 }
 
 console.log("PASS erc-matrix-and-checks: 16x16 matrix (ports & sheet entries), 6 new checks, per-violation No-ERC, cache parity");

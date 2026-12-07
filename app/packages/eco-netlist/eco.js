@@ -725,15 +725,7 @@ globalThis.WaffleECO = (() => {
         cx.issues.add("Differential pair "+g.name+" needs two nets; placed directives name "+(nets.sort(cmp).join(", ")||"none")+".");
         continue;
       }
-      let pos=null,neg=null,assumed=false;
-      const pol=nets.map(n=>g.nets.get(n));
-      if(pol[0]===1||pol[1]===-1)[pos,neg]=nets;
-      else if(pol[0]===-1||pol[1]===1)[neg,pos]=nets;
-      else{
-        let o=null;try{o=globalThis.WaffleNetIntent?.orient?.(nets)||null;}catch{o=null;}
-        if(o){pos=o.positive;neg=o.negative;assumed=o.known===false;}
-        else{[pos,neg]=[...nets].sort(cmp);assumed=true;}
-      }
+      const {positive:pos,negative:neg,assumed}=S.orientPair(nets,g.nets,cmp);
       if(assumed)cx.issues.add("Polarity of "+g.name+" was assumed (+ = "+pos+"). Set polarity on its directive if that is wrong.");
       const want={name:g.name,positive:pos,negative:neg},cur=curPairByName.get(g.name.toLowerCase());
       const wantTags=[...g.tags].sort(cmp);
@@ -748,25 +740,17 @@ globalThis.WaffleECO = (() => {
     if(!PR||!R||!Q)return;
     const book=PR.book(cx.project);
     const boards=cx.project.documents.filter(d=>d.kind==="pcb"),multiBoard=boards.length>1;
-    const onThisBoard=r=>!(/^erc[A-Z]/.test(String(r.type||"")))&&r.where!=="schematic"&&(!r.boards||r.boards.includes(cx.board.id))&&!r.exceptBoards?.includes(cx.board.id);
+    const onThisBoard=PR.layoutRule(cx.board);
     const existingDirRules=new Map(),boardRules=(book.list||[]).filter(onThisBoard);
     for(const r of boardRules)if(r.origin?.kind==="directive"&&r.origin.key)existingDirRules.set(r.origin.key,r);
     const desiredKeys=new Set(),plannedNames=new Set();
-    const disambiguateRuleName=(baseName,curId)=>{
-      const taken=new Set(boardRules.filter(r=>r.id!==curId).map(r=>up(r.name)));
-      for(const n of plannedNames)taken.add(n);
-      let name=baseName,n=2;
-      while(taken.has(up(name)))name=baseName+" "+(n++);
-      plannedNames.add(up(name));
-      return name;
-    };
     for(const g of [...ruleItems.values()].sort((a,b)=>cmp(a.sheet,b.sheet)||cmp(a.item,b.item))){
       const nets=[...g.nets].sort(cmp),classes=[...g.classes].sort(cmp),pairs=[...g.pairs].sort(cmp);
       g.rules.forEach((spec,idx)=>{
         if(!spec||!R.types?.[spec.type]){cx.issues.add(g.sheetName+": directive rule type "+String(spec?.type||"(blank)")+" is not recognised.");return;}
         const sk=spec.scopeKind||"auto";
         let scopeObj=null,targetLabel="",req=null;
-        if((sk==="diffPair"||(sk==="auto"&&pairs.length===1&&!classes.length))&&pairs.length){
+        if((sk==="diffPair"||(sk==="auto"&&(spec.type==="diffPairsRouting"||(pairs.length===1&&!classes.length))))&&pairs.length){
           scopeObj=Q.selector("diffpair",pairs[0]);targetLabel=pairs[0];req=addedPairIds.get(pairs[0].toLowerCase())||null;
         }else if((sk==="netClass"||(sk==="auto"&&classes.length))&&classes.length){
           scopeObj=Q.selector("netclass",classes[0]);targetLabel=classes[0];req=addedClassIds.get(classes[0].toLowerCase())||null;
@@ -789,7 +773,7 @@ globalThis.WaffleECO = (() => {
         const built=buildDirectiveRule(spec,scopeObj,{sheetName:g.sheetName,targetLabel,origin:{kind:"directive",doc:g.sheet,item:g.item,index:idx,key}},cx.board,multiBoard);
         if(!built)return;
         const cur=existingDirRules.get(key);
-        built.name=disambiguateRuleName(built.name,cur?.id);
+        built.name=uniqueRuleName(built.name,boardRules,cur?.id,plannedNames);
         if(!cur){
           const ch=add({action:"pcbRule",op:"add",id:changeId("pcbRule",key),object:built.name,sheet:g.sheet,sheetName:g.sheetName,document:cx.board.name,
             before:"",after:directiveRuleSummary(built),rule:built});
@@ -1030,13 +1014,20 @@ globalThis.WaffleECO = (() => {
     if(!Object.values(nc).some(m=>m.includes(from))&&!dp.some(p=>p.positive===from||p.negative===from))return;
     S.applyClasses(env.project,env.board,{netClasses:Object.fromEntries(Object.entries(nc).map(([k,m])=>[k,[...new Set(m.map(swap))]])),diffPairs:dp.map(p=>({...p,positive:swap(p.positive),negative:swap(p.negative)}))});
   }
+  function uniqueRuleName(baseName,existingRules,excludeId,extraTaken){
+    const taken=new Set(existingRules.filter(r=>r.id!==excludeId).map(r=>up(r.name)));
+    if(extraTaken)for(const n of extraTaken)taken.add(n);
+    let name=baseName,n=2;
+    while(taken.has(up(name)))name=baseName+" "+(n++);
+    if(extraTaken)extraTaken.add(up(name));
+    return name;
+  }
   // A board's net classes and pairs as the signal model gives them; save() makes them the model's (signals.js).
   function classTarget(env){
     const S=globalThis.WaffleSignals||fail("Signals are not available in this build."),M=S.model(env.project,env.board);
     const set={netClasses:M.netClasses(),diffPairs:M.diffPairs(),diffPairClasses:M.diffPairClasses()};
     return {set,save(){S.applyClasses(env.project,env.board,set);}};
   }
-  const M_pairClasses=env=>globalThis.WaffleSignals?.model(env.project,env.board)?.diffPairClasses?.()||{};
   // Write a component link on a schematic part. A part that had none keeps its assembly-variant
   // settings: variants key parts by link, else by ID (variants.js), so the entry is re-keyed.
   function setSchLink(env,g,link){
@@ -1118,7 +1109,7 @@ globalThis.WaffleECO = (() => {
       const t=classTarget(env),list=t.set.diffPairs||[];
       t.set.diffPairs=[...list.filter(p=>p.name!==c.object),{...c.after}];
       if(Array.isArray(c.pairClasses)&&c.pairClasses.length){
-        const pc=t.set.diffPairClasses={...(t.set.diffPairClasses||M_pairClasses(env))};
+        const pc=t.set.diffPairClasses={...(t.set.diffPairClasses||{})};
         for(const cls of c.pairClasses)pc[cls]=[...new Set([...(pc[cls]||[]),c.object])].sort(cmp);
       }
       t.save();
@@ -1127,7 +1118,7 @@ globalThis.WaffleECO = (() => {
       const PR=globalThis.WaffleProjectRules||fail("Project rules are not available in this build.");
       const deep=v=>JSON.parse(JSON.stringify(v));
       PR.edit(env.project,book=>{
-        const applies=r=>!(/^erc[A-Z]/.test(String(r.type||"")))&&r.where!=="schematic"&&(!r.boards||r.boards.includes(env.board.id))&&!r.exceptBoards?.includes(env.board.id);
+        const applies=PR.layoutRule(env.board);
         if(c.op==="remove"){
           const idx=book.list.findIndex(r=>r.id===c.ruleId&&applies(r));
           if(idx>=0)book.list.splice(idx,1);
@@ -1142,8 +1133,7 @@ globalThis.WaffleECO = (() => {
         // add: bump existing same-type rules on this board so the directive rule takes highest priority.
         const rule=deep(c.rule);
         if(!rule.id||book.list.some(r=>r.id===rule.id))rule.id=A.id();
-        const usedNames=new Set(book.list.filter(applies).map(r=>up(r.name)));
-        if(usedNames.has(up(rule.name))){let n=2,base=rule.name;while(usedNames.has(up(base+" "+n)))n++;rule.name=base+" "+n;}
+        rule.name=uniqueRuleName(rule.name,book.list.filter(applies));
         for(const r of book.list)if(applies(r)&&r.type===rule.type)r.priority=(r.priority||1)+1;
         rule.priority=1;
         book.list.unshift(rule);

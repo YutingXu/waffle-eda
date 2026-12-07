@@ -258,19 +258,28 @@ globalThis.WaffleSchObjects = (() => {
   const isFrame = i => i?.kind === "textframe" && i.role === "frame";
   const frameBounds = i => [Math.min(i.x, i.x + i.w), Math.min(i.y, i.y + i.h), Math.max(i.x, i.x + i.w), Math.max(i.y, i.y + i.h)];
   function itemAuthoredBounds(i, defs) {
-    if (SIZED.has(i.kind)) return i.kind === "sheetsymbol" || i.kind === "compilemask" || i.kind === "blanket" ? box(i) : box(i);
+    if (SIZED.has(i.kind)) return i.kind === "sheetsymbol" ? frameBounds(i) : box(i);
     if (i.kind === "busentry") return A.bounds(hotspots(i));
     if (i.kind === "part" || i.points) return A.bounds(A.itemPoints(i, defs?.get?.(i.def), "schematic"));
     if (Number.isFinite(i.x) && Number.isFinite(i.y)) return [i.x, i.y, i.x, i.y];
     return null;
   }
+  const maskCache = new WeakMap(), EMPTY_MASK = new Set();
   // Enabled compile masks exclude enclosed schematic items from connectivity, ERC, ECO and BOM.
   function maskedIds(doc, defs) {
-    const out = new Set();
-    if (!doc || doc.kind !== "schematic" || !Array.isArray(doc.items)) return out;
+    if (!doc || doc.kind !== "schematic" || !Array.isArray(doc.items)) return EMPTY_MASK;
+    const ver = globalThis.WaffleUndoStore?.documentVersions?.(doc);
+    if (ver) {
+      const hit = maskCache.get(doc);
+      if (hit && hit.itemsVer === ver.items && hit.libVer === ver.library && hit.items === doc.items && hit.len === doc.items.length && hit.defs === defs) return hit.set;
+    }
     const masks = [];
     for (const i of doc.items) if (i.kind === "compilemask" && i.enabled !== false && i.w > 0 && i.h > 0) masks.push(frameBounds(i));
-    if (!masks.length) return out;
+    if (!masks.length) {
+      if (ver) maskCache.set(doc, {itemsVer: ver.items, libVer: ver.library, items: doc.items, len: doc.items.length, defs, set: EMPTY_MASK});
+      return EMPTY_MASK;
+    }
+    const out = new Set();
     const eps = 1e-6;
     for (const i of doc.items) {
       if (i.kind === "compilemask" || i.kind === "blanket") continue;
@@ -280,6 +289,7 @@ globalThis.WaffleSchObjects = (() => {
         if (b[0] >= rect[0] - eps && b[1] >= rect[1] - eps && b[2] <= rect[2] + eps && b[3] <= rect[3] + eps) {out.add(i.id); break;}
       }
     }
+    if (ver) maskCache.set(doc, {itemsVer: ver.items, libVer: ver.library, items: doc.items, len: doc.items.length, defs, set: out});
     return out;
   }
   const isMasked = (doc, item, defs) => !!item && maskedIds(doc, defs).has(item.id);
@@ -319,11 +329,11 @@ globalThis.WaffleSchObjects = (() => {
     return A.nearSegment(c, a, b) <= eps || A.nearSegment(d, a, b) <= eps || A.nearSegment(a, c, d) <= eps || A.nearSegment(b, c, d) <= eps;
   }
   // Nets and wires covered by a blanket (reused by signals.js and ERC/ECO rule directives).
-  function blanketNets(doc, defs, blanket, conn = null) {
+  function blanketNets(doc, defs, blanket, conn = null, masked = null) {
     const nets = new Set(), wireIds = new Set(), items = [];
     if (!doc || !blanket) return {nets, wireIds, items};
     const c = conn || A.connectivity(doc, defs || new Map());
-    const masked = maskedIds(doc, defs);
+    const mask = masked ?? maskedIds(doc, defs);
     const ring = blanketEdges(blanket);
     const wireIntersects = pts => pts.some(p => blanketContains(blanket, p)) || pts.some((q, n) => {
       if (!n) return false;
@@ -332,24 +342,44 @@ globalThis.WaffleSchObjects = (() => {
       for (let k = 0; k < ring.length; k++) if (segmentsCross(p, q, ring[k], ring[(k + 1) % ring.length])) return true;
       return false;
     });
+    let busNetsByBus = null;
     for (const i of doc.items) {
-      if (i === blanket || i.id === blanket.id || i.kind === "blanket" || i.kind === "compilemask" || masked.has(i.id)) continue;
+      if (i === blanket || i.id === blanket.id || i.kind === "blanket" || i.kind === "compilemask" || mask.has(i.id)) continue;
       if (i.kind === "wire" && !A.isImplicitWire?.(i) && i.points?.length >= 2) {
         if (wireIntersects(i.points)) {
           wireIds.add(i.id); items.push(i);
           const n = c.byWire?.get(i.id) || i.net;
           if (n) nets.add(n);
         }
+      } else if (i.kind === "bus" && i.points?.length >= 2) {
+        if (wireIntersects(i.points)) {
+          items.push(i);
+          if (!busNetsByBus) {
+            busNetsByBus = new Map();
+            for (const bn of busNetworks(doc)) for (const b of bn.buses) busNetsByBus.set(b, bn);
+          }
+          const bn = busNetsByBus.get(i);
+          if (bn) for (const n of bn.names) {
+            if (mask.has(n.item?.id)) continue;
+            for (const m of busMembers(n.name)) if (m) nets.add(m);
+          }
+        }
       } else if (i.kind === "part") {
         const def = defs?.get?.(i.def);
+        let hitPart = false;
         for (const pin of A.pins(i, def, "schematic")) {
           if (pin.hidden || !blanketContains(blanket, pin.at)) continue;
           const n = c.byPin?.get(i.id + "/" + pin.number);
           if (n) nets.add(n);
-          if (!items.includes(i)) items.push(i);
+          hitPart = true;
         }
-      } else if ((i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") && i.text && !isBus(i.text)) {
-        if (blanketContains(blanket, [i.x, i.y])) {nets.add(i.text); items.push(i);}
+        if (hitPart) items.push(i);
+      } else if ((i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") && i.text) {
+        if (blanketContains(blanket, [i.x, i.y])) {
+          if (isBus(i.text)) { for (const m of busMembers(i.text)) if (m) nets.add(m); }
+          else nets.add(i.text);
+          items.push(i);
+        }
       }
     }
     return {nets, wireIds, items};
@@ -360,11 +390,7 @@ globalThis.WaffleSchObjects = (() => {
     const rect = frameBounds(frame), eps = 1e-6;
     return candidates.filter(i => {
       if (i === frame || i.id === frame.id || A.isImplicitWire?.(i)) return false;
-      let b;
-      if (SIZED.has(i.kind)) b = i.kind === "sheetsymbol" ? frameBounds(i) : box(i);
-      else if (i.kind === "busentry") b = A.bounds(hotspots(i));
-      else if (i.kind === "part" || i.points) b = A.bounds(A.itemPoints(i, defs?.get(i.def), "schematic"));
-      else b = [i.x, i.y, i.x, i.y];
+      const b = itemAuthoredBounds(i, defs);
       if (!b || !(b[0] >= rect[0]-eps && b[1] >= rect[1]-eps && b[2] <= rect[2]+eps && b[3] <= rect[3]+eps)) return false;
       return !isFrame(i) || b.some((n, k) => Math.abs(n - rect[k]) > eps);
     });
@@ -1023,12 +1049,13 @@ globalThis.WaffleSchObjects = (() => {
     throw Error("Unknown schematic object " + kind);
   }
   // Entries for a child's ports, spread down the left (inputs) and right (others) edges.
+  const isPort = i => !!i && (i.kind === "port" || i.kind === "netlabel" && i.schPaint?.type === "port");
   function portsOf(doc) {
     const out = [], seen = new Set();
     for (const i of doc?.items || []) {
-      const port = i.kind === "port" ? {name:i.text, io:i.io, ...(i.harnessType ? {harnessType:i.harnessType} : {})}
-        : i.kind === "netlabel" && i.schPaint?.type === "port" ? {name:i.text, io:"unspecified", ...(i.harnessType ? {harnessType:i.harnessType} : {})} : null;
-      if (port && port.name && !seen.has(port.name)) {seen.add(port.name); out.push(port);}
+      if (!isPort(i)) continue;
+      const port = {id:i.id, name:i.text, io:i.kind === "port" ? i.io : "unspecified", ...(i.harnessType ? {harnessType:i.harnessType} : {})};
+      if (port.name && !seen.has(port.name)) {seen.add(port.name); out.push(port);}
     }
     return out.sort((a, b) => a.name.localeCompare(b.name, "en", {numeric:true}));
   }
@@ -1111,7 +1138,7 @@ globalThis.WaffleSchObjects = (() => {
       return true;
     }
     if (item?.kind === "sheetsymbol") {descend(item, entryAt(item, p, 1.5), c); return true;}
-    if (item && (item.kind === "port" || item.kind === "netlabel" && item.schPaint?.type === "port")) {
+    if (isPort(item)) {
       const parent = globalThis.WaffleHierarchy?.parentOf(c.project(), c.doc().id);
       if (!parent) return false;
       command("sch-hierarchy-up", c, {parent, port:item});
@@ -1144,7 +1171,7 @@ globalThis.WaffleSchObjects = (() => {
   }
   return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, isBus, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
     isFrame, frameBounds, frameContents, maskedIds, isMasked, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
-    hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, hops, hopPath, shownParams, drawParams, make, portsOf, layoutEntries,
+    hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotate, rotatable, rotateItem, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
 })();

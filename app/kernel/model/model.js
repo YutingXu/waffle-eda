@@ -897,7 +897,7 @@ globalThis.Waffle = (() => {
     return span ? span.run(buildConnectivity, doc, defs) : buildConnectivity(doc, defs);
   }
   function buildConnectivity(doc, defs) {
-    const parent = new Map(), coords = new Map(), contacts = [], names = [], wires=[];
+    const parent = new Map(), coords = new Map(), contacts = [], names = [], wires=[], entryNodes = new Set();
     function node(p) {const k=pointKey(p); if(!parent.has(k)){parent.set(k,k);coords.set(k,p);} return k;}
     function root(k) {let r=k;while(parent.get(r)!==r)r=parent.get(r);while(k!==r){const next=parent.get(k);parent.set(k,r);k=next;}return r;}
     function join(a,b) {const x=root(a),y=root(b);if(x!==y)parent.set(y,x);}
@@ -912,7 +912,7 @@ globalThis.Waffle = (() => {
       if (i.kind==="junction") node([i.x,i.y]);
       if (i.kind==="netlabel" && !globalThis.WaffleSchObjects?.isBus(i.text)) names.push([node([i.x,i.y]),i.text]);
       // Power ports, ports and off-sheet connectors name nets; sheet entries are plain nodes (sch-objects.js).
-      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [p,name] of WaffleSchObjects.netSources(i)) {const k=node(p);if(name)names.push([k,name]);}
+      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [p,name] of WaffleSchObjects.netSources(i)) {const k=node(p);if(name)names.push([k,name]);else entryNodes.add(k);}
     }
     // Index connection locations by axis for the common orthogonal case.
     const rows=new Map(),cols=new Map();
@@ -925,45 +925,19 @@ globalThis.Waffle = (() => {
     }
     // Signal harness local connections: entries with the same member name on one harness network join.
     const harnessNets = globalThis.WaffleSchHarness?.harnessNetworks?.(doc, {masked});
-    const busHarnessBindings = [];
-    if (harnessNets?.length) {
-      const hRoots = new Map();
-      const hKey = (netId, m) => netId + "\0" + m;
-      const synthRoot = k => {
-        if (!hRoots.has(k)) hRoots.set(k, "H:" + k);
-        const r = hRoots.get(k);
-        if (!parent.has(r)) parent.set(r, r);
-        return r;
-      };
-      for (const hn of harnessNets) {
-        for (const b of hn.bindings) {
-          if (b.subNetId) {
-            join(synthRoot(hKey(hn.id, b.member)), synthRoot(hKey(b.subNetId, b.subMember)));
-            continue;
-          }
-          if (b.bus) {
-            busHarnessBindings.push([synthRoot(hKey(hn.id, b.member)), b.member]);
-            continue;
-          }
-          const ptKey = node(b.at), mk = hKey(hn.id, b.member);
-          if (hRoots.has(mk)) join(ptKey, hRoots.get(mk));
-          else hRoots.set(mk, ptKey);
-        }
-      }
-    }
-    // Implicit hidden power pins: connect to their power net name when not explicitly wired or named.
+    const harnessBind = globalThis.WaffleSchHarness?.bindLocal?.(harnessNets, {node, parent, join});
+    // Implicit hidden power pins: connect to their power net name when not explicitly wired, named or touching a sheet entry.
     const wiredRoots = new Set();
     for (const [, k] of wires) wiredRoots.add(root(k));
-    const namedRoots = new Set();
-    for (const [k] of names) namedRoots.add(root(k));
+    for (const [k] of names) wiredRoots.add(root(k));
+    for (const k of entryNodes) wiredRoots.add(root(k));
     for (const c of contacts) {
       const imp = implicitPowerNet(c.pin);
       if (!imp) continue;
-      const r = root(c.key);
-      if (!wiredRoots.has(r) && !namedRoots.has(r)) names.push([c.key, imp]);
+      if (!wiredRoots.has(root(c.key))) names.push([c.key, imp]);
     }
     const labelRoots=new Map();for(const [k,name] of names){if(labelRoots.has(name))join(k,labelRoots.get(name));else labelRoots.set(name,k);}
-    for(const [hk,member] of busHarnessBindings)if(labelRoots.has(member))join(hk,labelRoots.get(member));
+    harnessBind?.joinBus(labelRoots);
     const groups=new Map();
     function group(k){const r=root(k);if(!groups.has(r))groups.set(r,{names:new Set(),pins:[],wires:[]});return groups.get(r);}
     for(const [k,name] of names)group(k).names.add(name);
@@ -1754,11 +1728,12 @@ globalThis.Waffle = (() => {
       }
       fp.pads.forEach(pad);
     }
+    function validPartChoices(list){if(!Array.isArray(list)||list.length>50||list.some(c=>!obj(c)||!str(c.mpn)||!c.mpn.trim()))invalid();if(globalThis.WafflePartChoices)try{WafflePartChoices.validate(list);}catch{invalid();}}
     for(const d of scoped?[]:p.library){identity(d);defs.set(d.id,d);if(!str(d.name)||(!d.symbol&&!d.footprint&&!(Array.isArray(d.footprints)&&d.footprints.length)))invalid();if(d.mirrorOf!=null&&!str(d.mirrorOf))invalid();
       if(d.activeFootprint!=null&&!str(d.activeFootprint))invalid();
       if(d.pinMap!=null){if(!obj(d.pinMap)||Array.isArray(d.pinMap))invalid();for(const [k,v] of Object.entries(d.pinMap)){if(!str(k)||!Array.isArray(v)||v.some(x=>!str(x)))invalid();}}
       if(d.models!=null&&(!Array.isArray(d.models)||d.models.some(m=>!obj(m))))invalid();
-      if(d.partChoices!=null){if(!Array.isArray(d.partChoices)||d.partChoices.length>50||d.partChoices.some(c=>!obj(c)||!str(c.mpn)||!c.mpn.trim()))invalid();if(globalThis.WafflePartChoices)try{WafflePartChoices.validate(d.partChoices);}catch{invalid();}}
+      if(d.partChoices!=null)validPartChoices(d.partChoices);
       if(d.symbol){if(!Array.isArray(d.symbol.shapes))invalid();d.symbol.shapes.forEach(shape);}
       if(d.schDrawing!=null){if(!obj(d.schDrawing))invalid();pinAnnotations(d.schDrawing.pins);if(d.schDrawing.pinFont!=null)schPaint(d.schDrawing.pinFont);}
       if(d.symbol){if(d.symbol.alternate!=null&&typeof d.symbol.alternate!=="boolean")invalid();if(d.symbol.displayModes!=null&&(!Array.isArray(d.symbol.displayModes)||d.symbol.displayModes.some(m=>!str(m))))invalid();if(!Array.isArray(d.symbol.pins))invalid();d.symbol.pins.forEach(v=>{pos(v);if(!str(v.number))invalid();if(v.alt!=null&&typeof v.alt!=="boolean")invalid();if(v.displayMode!=null&&(!Number.isInteger(v.displayMode)||v.displayMode<0))invalid();if(v.connectTo!=null&&!str(v.connectTo))invalid();});}
@@ -1849,7 +1824,7 @@ globalThis.Waffle = (() => {
         if(i.kind==="label"&&globalThis.WafflePCBText&&!WafflePCBText.valid(i,lenient))invalid();
         if(i.groupId!=null&&!str(i.groupId))invalid();
         if(i.kind==="part"&&(i.channel!=null&&!str(i.channel)||i.sourceLink!=null&&!str(i.sourceLink)||i.displayMode!=null&&(!Number.isInteger(i.displayMode)||i.displayMode<0)))invalid();
-        if(i.kind==="part"&&i.partChoices!=null){if(!Array.isArray(i.partChoices)||i.partChoices.length>50||i.partChoices.some(c=>!obj(c)||!str(c.mpn)||!c.mpn.trim()))invalid();if(globalThis.WafflePartChoices)try{WafflePartChoices.validate(i.partChoices);}catch{invalid();}}
+        if(i.kind==="part"&&i.partChoices!=null)validPartChoices(i.partChoices);
         if(i.kind==="textframe"&&i.math===true&&d.kind!=="schematic")invalid();
         if(globalThis.WaffleSchObjects)WaffleSchObjects.validateItem(i,invalid,lenient);
         if(i.locked!=null&&typeof i.locked!=="boolean"||i.teardrop!=null&&typeof i.teardrop!=="boolean"||i.implicitNet!==undefined&&typeof i.implicitNet!=="boolean")invalid();
