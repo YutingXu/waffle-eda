@@ -351,25 +351,78 @@ globalThis.WaffleInsightsPCB = (() => {
   }
 
   // ---------------------------------------------------------------- return path (si.js)
-  // The analysis context and a net's report are built in slices (si.js contextSteps, netSteps),
-  // so a pass yields every few milliseconds whatever the size of the board or the net. The copper
-  // index of each layer is kept between passes (ctx.memo) while that layer's copper is the same.
+  // The analysis is kept from pass to pass (WaffleSI.kept, in ctx.memo). A check run whole reads
+  // the whole board once, in slices (si.js contextSteps, netSteps), and keeps what each net gave;
+  // an incremental pass hands it the edits (followed, from the checks' alsoNets), which mark what
+  // they can change, and each net a check then asks about works out only that. The copper index of
+  // each layer is kept between passes (ctx.memo) while that layer's copper is the same. The
+  // analysis options are the return-path check's whichever check asks first.
+  function siOptions(ctx) {
+    const s = I().settingsFor(I().check("returnPlane"), ctx.opts);
+    return {returnRadius: s.viaDistance ?? 2, capRadius: s.capDistance ?? 5, minVoid: s.minVoid ?? .3};
+  }
+  const viewOf = ctx => ({itemsIn: (b, keep) => ctx.itemsIn(b, keep), netItems: n => ctx.netItemsOf(n), rank: ctx.rank, has: ctx.netHas});
+  // The stitching via a missing-via row suggests (return-path.js), worked out with the analysis that
+  // found the row (it reads only the board and the distance, not the pass).
+  function suggester(ctx) {
+    const distance = I().settingsFor(I().check("returnPlane"), ctx.opts).viaDistance, doc = ctx.doc;
+    return (si, row) => { const RP = G.WaffleReturnPath; return RP?.suggest ? RP.suggest(si, row, {distance, outline: doc.outline}) : null; };
+  }
+  // The kept analysis brought to this pass by its edits: per check the nets to read again
+  // ({ret, pair, xt}), or null when it cannot follow them (the check then runs whole, which starts
+  // the analysis again).
+  function followed(ctx, change) {
+    const K = ctx.memo.get("si.kept"), p = ctx.pass;
+    if (!K || K.dead || !p || !change) return null;
+    if (K.followed?.token === p.to) return K.followed.sets;
+    let sets = null;
+    if (K.sig === JSON.stringify(siOptions(ctx)) && p.from && (K.token === p.from || K.prev === p.from)) {
+      // A pass that stopped before it ended left the analysis one pass ahead: the edits are followed again.
+      const again = K.token !== p.from;
+      try { sets = K.follow(change, viewOf(ctx), again); } catch (e) { ctx.notes.push("Return paths: " + e.message); sets = null; }
+      if (sets) { if (!again) K.prev = K.token; K.token = p.to; }
+    }
+    if (!sets) K.dead = true;
+    K.followed = {token: p.to, sets};
+    return sets;
+  }
+  // The analysis for this pass: the kept one when it follows the pass, else a context of the whole
+  // board (ctx._si) whose nets are kept as they are read (none headless: nothing follows a headless
+  // pass).
   function* siContext(ctx) {
-    if (ctx._si !== undefined) return ctx._si;
-    const SI = G.WaffleSI, s = ctx.settings;
-    ctx._si = null;
-    if (!SI?.contextSteps) { ctx.notes.push("Return paths were not checked (the signal integrity module is not loaded)."); return null; }
+    if (ctx._siReady !== undefined) return ctx._siReady;
+    const SI = G.WaffleSI;
+    ctx._siReady = false;
+    if (!SI?.contextSteps) { ctx.notes.push("Return paths were not checked (the signal integrity module is not loaded)."); return false; }
+    const K = ctx.memo.get("si.kept");
+    if (K && !K.dead && ctx.pass && (K.followed?.token === ctx.pass.to ? K.followed.sets : followed(ctx, ctx.change))) { ctx._siKept = K; return ctx._siReady = true; }
     let copper = ctx.memo.get("si.copper");
     if (!copper) ctx.memo.set("si.copper", copper = new Map());
-    try { ctx._si = yield* SI.contextSteps(ctx.doc, ctx.defs, {project: ctx.project, returnRadius: s.viaDistance ?? 2, capRadius: s.capDistance ?? 5, minVoid: s.minVoid ?? .3, copper}); }
-    catch (e) { ctx.notes.push("Return paths: " + e.message); }
-    return ctx._si;
+    const o = {project: ctx.project, ...siOptions(ctx), copper};
+    try {
+      if (ctx.pass && SI.kept) {
+        const k = SI.kept(ctx.doc, ctx.defs, {...o, suggest: suggester(ctx)});
+        k.sig = JSON.stringify(siOptions(ctx));
+        k.start(ctx.doc.items);
+        ctx._si = yield* k.context();
+        k.token = ctx.pass.to; k.prev = null; k.followed = {token: ctx.pass.to, sets: null};
+        ctx.memo.set("si.kept", k);
+        ctx._siKept = k;
+      } else ctx._si = yield* SI.contextSteps(ctx.doc, ctx.defs, o);
+    } catch (e) { ctx.notes.push("Return paths: " + e.message); return false; }
+    return ctx._siReady = true;
   }
   function* siNet(ctx, net) {
-    const si = yield* siContext(ctx);
-    if (!si) return null;
+    if (!(yield* siContext(ctx))) return null;
     ctx._siNets ??= new Map();
-    if (!ctx._siNets.has(net)) { let r = null; try { r = yield* G.WaffleSI.netSteps(si, net); } catch (e) { ctx.notes.push(net + ": " + e.message); } ctx._siNets.set(net, r); }
+    if (!ctx._siNets.has(net)) {
+      let r = null;
+      try {
+        if (ctx._si) { r = yield* G.WaffleSI.netSteps(ctx._si, net, {keep: !!ctx._siKept}); ctx._siKept?.record(ctx._si, net, r); }
+        else r = yield* ctx._siKept.net(viewOf(ctx), net);
+      } catch (e) { ctx.notes.push(net + ": " + e.message); r = null; }
+      ctx._siNets.set(net, r);
+    }
     return ctx._siNets.get(net);
   }
   // The reports and plane indexes are working data shared by this pass's SI checks.
@@ -377,91 +430,22 @@ globalThis.WaffleInsightsPCB = (() => {
   function releaseSI(ctx) {
     delete ctx._siNets;
     delete ctx._si;
+    delete ctx._siKept;
+    delete ctx._siReady;
   }
   const trackNets = (ctx, nets) => {
     const out = [];
     for (const net of nets ? [...nets] : ctx.netNames()) if (ctx.netItemsOf(net).some(i => i.kind === "track")) out.push(net);
     return out.sort();
   };
-  // What the return path of other nets reads of an object (as si.js takes them up): a via or a
-  // plated hole stitches planes ("hole"), a capacitor joins two of them ({cap: its origin}), a
-  // polygon or a filled shape is reference copper as drawn ("polygon:<layer>", "fill:<layer>").
-  function returnRole(i, defs, doc) {
-    if (i.kind === "via") return "hole";
-    if (i.kind === "pad") return i.drill > 0 && i.plated !== false ? "hole" : null;
-    if (i.kind === "part") {
-      if (/^C\d/i.test(i.ref || "") && i.pinNets && Number.isFinite(i.x) && Number.isFinite(i.y)) return {cap: [i.x, i.y]};
-      const pads = (G.WafflePCBAppearance?.readDefinition?.(defs, i.def, doc, i) ?? defs?.get?.(i.def))?.footprint?.pads || [];
-      return pads.some(p => p.drill > 0 && p.plated !== false && i.pinNets?.[p.number]) ? "hole" : null;
-    }
-    if (!Array.isArray(i.points) || i.points.length < 3) return null;
-    if (i.kind === "polygon") return i.shelved || i.keepout ? null : (i.cutout ? "cutout:" : "polygon:") + i.layer;
-    return (i.kind === "track" || i.kind === "graphic") && i.fill && i.closed !== false && !i.keepout ? "fill:" + i.layer : null;
-  }
-  // The nets, beyond those of the edited objects, whose return path a change can alter:
-  //  * a via or plated hole stitches the layer changes within the via distance of it, and a
-  //    capacitor those within the capacitor distance, so the nets with a via that near its old
-  //    or new place;
-  //  * a polygon that is not poured, or a filled shape, is reference copper as drawn, so the nets
-  //    routed over its old or new box;
-  //  * a refill changes the copper inside the boxes the pour module names, so the nets routed over
-  //    those.
-  // Where a layer gains its first or loses its last piece of copper the whole layer reads
-  // differently (a Plane layer without copper counts as solid), and every net is checked.
-  // null: every net.
-  function returnAlsoNets(ctx, change) {
-    const boxes = referenceBoxes(ctx, change, true), nets = new Set();
-    if (!boxes) return null;
-    if (boxes.length) for (const i of ctx.itemsIn(boxes)) if ((i.kind === "track" || i.kind === "via") && i.net) nets.add(i.net);
-    return nets;
-  }
-  // Where a change alters the reference copper of the tracks over it (the second and third points
-  // above), and, with stitching, where it alters the stitching of their layer changes (the first);
-  // null where a whole layer reads differently.
-  function referenceBoxes(ctx, change, stitching) {
-    const s = ctx.settings, grow = ctx.grow, near = Math.max(s.viaDistance ?? 2, 0), far = Math.max(s.capDistance ?? 5, 0), boxes = [];
-    const refill = change.copper, stored = ctx.doc.pcbDrawing?.pours || [];
-    if (refill) {
-      if (!refill.boxes) return null;
-      const layers = list => new Set(list.map(r => r.layer)), was = layers(refill.before), now = layers(refill.after);
-      if (was.size !== now.size || [...was].some(l => !now.has(l))) return null;
-      for (const b of refill.boxes) boxes.push(grow(b, 1e-3));
-    }
-    // A polygon with regions of its own is copper where its regions are; without any it is copper
-    // as drawn. One that went from the one to the other reads differently over its whole outline.
-    const withRegions = list => { const ids = new Set(); for (const r of list) if (r.polygon != null) ids.add(r.polygon); return ids; };
-    const pouredNow = withRegions(stored), pouredWas = refill ? withRegions(refill.before) : pouredNow;
-    if (refill) for (const id of new Set([...pouredWas, ...pouredNow])) {
-      if (pouredWas.has(id) === pouredNow.has(id)) continue;
-      const polygon = ctx.byId.get(id), box = polygon && ctx.boxOf(polygon);
-      if (box) boxes.push(box);
-    }
-    // What each side of an edit is to the return path: of the object as it was (the journal's value of it) and as it is.
-    const roleOf = x => x ? returnRole(x.item, ctx.defs, ctx.doc) : null;
-    const drawn = role => typeof role === "string" && (role.startsWith("polygon:") || role.startsWith("fill:")) ? role : null;
-    const added = new Map(); // layer → drawn copper objects it gained (lost: negative)
-    for (const e of change.edits) {
-      const roles = [roleOf(e.was), roleOf(e.now)];
-      for (const x of [e.was, e.now]) {
-        const role = roles[x === e.was ? 0 : 1], box = x?.box("extent");
-        if (role?.cap) { if (stitching) { const [px, py] = role.cap; boxes.push([px - far, py - far, px + far, py + far]); } }
-        else if (!box) continue;
-        else if (role === "hole") { if (stitching) boxes.push(grow(box, near)); }
-        else if (typeof role === "string" && role.startsWith("cutout:") || (drawn(role) && (x.kind !== "polygon" || !(x === e.was ? pouredWas : pouredNow).has(e.id)))) boxes.push(box);
-      }
-      const a = drawn(roles[0]), b = drawn(roles[1]);
-      if (a === b) continue;
-      if (a) { const l = a.slice(a.indexOf(":") + 1); added.set(l, (added.get(l) || 0) - 1); }
-      if (b) { const l = b.slice(b.indexOf(":") + 1); added.set(l, (added.get(l) || 0) + 1); }
-    }
-    for (const [layer, n] of added) {
-      if (stored.some(r => r.layer === layer)) continue; // the layer has poured copper either way
-      let count = 0;
-      for (const i of ctx.doc.items) { const role = returnRole(i, ctx.defs, ctx.doc); if (typeof role === "string" && role.endsWith(":" + layer)) count++; }
-      if (!count !== !(count - n)) return null;
-    }
-    return boxes;
-  }
+  // The nets, beyond those of the edited objects, whose return path a change can alter: what the
+  // kept analysis marks (si.js kept: the tracks a via or plated hole stitches or serves as an
+  // antipad, the layer changes a via, a hole or a capacitor stitches, the tracks over drawn or
+  // refilled copper that changed, the layer changes and suggested vias near a changed track).
+  // null: every net (the analysis cannot follow the change, and starts again). Without the
+  // analysis module nothing is found, and no net needs reading.
+  const siSets = (ctx, change, which) => { const sets = followed(ctx, change); return sets ? sets[which] : G.WaffleSI?.kept ? null : new Set(); };
+  const returnAlsoNets = (ctx, change) => siSets(ctx, change, "ret");
   function* returnCheck(ctx, scope) {
     const s = ctx.settings, out = [], nets = [];
     for (const n of trackNets(ctx, scope?.nets)) {
@@ -505,8 +489,10 @@ globalThis.WaffleInsightsPCB = (() => {
         const refs = [...new Set(allRefs.map(q => q.net).filter(isRef))];
         let fix = null;
         if (x.kind === "missing-via" && RP?.suggest) {
+          // (worked out with the analysis that found the row: si.js kept keeps it as row.sug)
           let sug = null;
-          try { sug = RP.suggest(ctx._si, x, {distance: s.viaDistance, outline: ctx.doc.outline}); } catch { sug = null; }
+          if ("sug" in x) sug = x.sug;
+          else try { sug = RP.suggest(ctx._si, x, {distance: s.viaDistance, outline: ctx.doc.outline}); } catch { sug = null; }
           if (sug && isRef(sug.net)) fix = {label: t("insights.return.fix_via", {net: sug.net}), preview: {kind: "via", at: sug.at, diameter: sug.diameter},
             apply(doc, _project, _defs, touched) { const v = RP.apply(doc, sug, {drill: G.WafflePref?.get?.("pcb.viaDrill", .3) ?? .3}); touched?.push({doc, items: [v]}); return [v.id]; }};
         }
@@ -748,16 +734,9 @@ globalThis.WaffleInsightsPCB = (() => {
   // skew under the negative one), and both are found again whenever either net is asked about. So
   // an edit of one net concerns the other as well: the pair's earlier findings then go with it.
   // Where the pair's tracks run is split at the edges of the reference copper under them, and an
-  // uncoupled run is marked where its pieces lie: a change of that copper (drawn, or a refill)
-  // concerns the pairs routed over it, as it does the return path.
-  function pairAlsoNets(ctx, change) {
-    const touched = new Set(), nets = new Set(), boxes = referenceBoxes(ctx, change, false);
-    if (!boxes) return null;
-    for (const e of change.edits) for (const x of [e.was, e.now]) if (x) for (const n of x.nets) if (n) touched.add(n);
-    if (boxes.length) for (const i of ctx.itemsIn(boxes)) if (i.kind === "track" && i.net) touched.add(i.net);
-    if (touched.size) for (const p of ctx.pairs) if (touched.has(p.positive) || touched.has(p.negative)) { if (p.positive) nets.add(p.positive); if (p.negative) nets.add(p.negative); }
-    return nets;
-  }
+  // uncoupled run is marked where its pieces lie: a change of that copper (drawn, or a refill), or
+  // of the partner beside a track, concerns the pair (si.js kept marks it), as it does the return path.
+  function pairAlsoNets(ctx, change) { return siSets(ctx, change, "pair"); }
   function* pairCheck(ctx, scope) {
     const s = ctx.settings, out = [];
     for (const p of ctx.pairs) {
@@ -782,16 +761,10 @@ globalThis.WaffleInsightsPCB = (() => {
     return out;
   }
   // Crosstalk is between two nets, and a pair is reported once, under the first of its nets (by
-  // name) that reads it above the thresholds. So an edited track concerns the nets routed within
-  // the coupling distance of its old or new place as well (si.js searches up to a 2 mm edge gap),
-  // and a pair that a net left as it is already reports is not reported again.
-  const XT_REACH = 2.01;
-  function xtalkAlsoNets(ctx, change) {
-    const boxes = [], nets = new Set();
-    for (const e of change.edits) for (const x of [e.was, e.now]) { const box = x?.kind === "track" ? x.box("extent") : null; if (box) boxes.push(ctx.grow(box, XT_REACH)); }
-    if (boxes.length) for (const i of ctx.itemsIn(boxes)) if (i.kind === "track" && i.net) nets.add(i.net);
-    return nets;
-  }
+  // name) that reads it above the thresholds. So an edited track concerns the nets whose crosstalk
+  // search meets its old or new place as well (si.js kept marks them), and a pair that a net left
+  // as it is already reports is not reported again.
+  const xtalkAlsoNets = (ctx, change) => siSets(ctx, change, "xt");
   function* xtalkCheck(ctx, scope) {
     const s = ctx.settings, out = [], seen = new Set(), nets = [];
     for (const x of scope?.kept || []) if (x.netPair) seen.add(x.netPair.join("\u0001"));
