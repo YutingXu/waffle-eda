@@ -158,6 +158,49 @@ module.exports = async function viewsFrame(browser) {
     });
     assert.ok(clicked, "a scripted click leaves Properties current");
 
+    // A key and a click the browser sends do their work in their task and leave the views to the frame: the via a
+    // key nudges has moved when its keydown ends, and Properties shows the move after the frame; what a click
+    // selects shows in Properties after the frame too.
+    const shown = () => page.evaluate(() => { const i = document.getElementById("inspector"); return i.textContent + "|" + [...i.querySelectorAll("input")].map(x => x.value).join(","); });
+    const atKeyEnd = () => page.evaluate(() => {
+      globalThis.__atEnd = null;
+      // (A listener on the window, after the app's: it runs when the event's own handlers are done.)
+      addEventListener("keydown", e => { if (e.key === "ArrowRight") __atEnd = {x: __vias[6].x, views: document.getElementById("inspector").textContent + "|" + [...document.querySelectorAll("#inspector input")].map(x => x.value).join(",")}; }, {once: false});
+    });
+    await atKeyEnd();
+    const keyBefore = await page.evaluate(async () => {
+      const h = WaffleNavHost, v = __vias[6];
+      h.select([v.id]); h.flushChrome(); h.canvas().focus(); await __frames();
+      return v.x;
+    });
+    const keyViews = await shown();
+    await page.keyboard.down("ControlOrMeta"); await page.keyboard.down("ArrowRight");
+    await page.evaluate(() => __frames());
+    await page.keyboard.up("ArrowRight"); await page.keyboard.up("ControlOrMeta");
+    const keyed = await page.evaluate(() => ({atEnd: __atEnd, x: __vias[6].x}));
+    const keyAfter = await shown();
+    assert.ok(keyed.atEnd && keyed.atEnd.x !== keyBefore, "a nudge key moves the via in its own task (" + JSON.stringify(keyed) + ")");
+    assert.equal(keyed.atEnd.views, keyViews, "and leaves Properties to the frame");
+    assert.notEqual(keyAfter, keyViews, "which shows the move");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    const target = await page.evaluate(async () => {
+      const h = WaffleNavHost, v = __vias[7], c = h.canvas(), b = c.getBoundingClientRect(), [x, y] = h.view().worldToScreen([v.x, v.y]);
+      h.select([]); h.flushChrome(); await __frames();
+      globalThis.__downViews = null;
+      addEventListener("pointerdown", () => { __downViews = document.getElementById("inspector").textContent; }, {once: true});
+      return {x: b.left + x, y: b.top + y, id: v.id, views: document.getElementById("inspector").textContent};
+    });
+    await page.mouse.move(target.x, target.y); await page.evaluate(() => __frames());
+    await page.mouse.down();
+    const down = await page.evaluate(() => ({views: __downViews, selected: WaffleNavHost.selection()}));
+    await page.evaluate(() => __frames());
+    await page.mouse.up();
+    const clickedViews = await page.evaluate(() => document.getElementById("inspector").textContent);
+    assert.ok(down.selected.length === 1, "a click selects what is under it in its pointerdown (" + JSON.stringify(down.selected) + ")");
+    assert.equal(down.views, target.views, "and leaves Properties to the frame");
+    assert.notEqual(clickedViews, target.views, "which shows it");
+    await page.evaluate(async () => { WaffleNavHost.select([]); WaffleNavHost.flushChrome(); await __frames(); });
+
     // Online DRC: one request for the edits made between two frames, and its findings follow the last edit.
     const drc = await page.evaluate(async () => {
       const h = WaffleNavHost, d = h.doc(), D = WaffleDRCView;

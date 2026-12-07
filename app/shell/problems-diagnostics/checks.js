@@ -705,7 +705,8 @@ globalThis.WaffleChecks = (() => {
       // The work after an edit is planned in a task of its own, right after the edit's: the edit's task does not
       // wait for it, and a check request leaves at once, so its findings usually reach the frame that shows the
       // edit (painted with it, not in a frame of their own). The edits made after it and before the next frame
-      // are planned once, in that frame: one check request carries them all.
+      // are planned once, in that frame: one check request carries them all, and at most one leaves between two
+      // frames.
       let owed = false, sent = false, post = null;
       const planEdits = () => {
         if (!owed) return;
@@ -721,7 +722,12 @@ globalThis.WaffleChecks = (() => {
         if (!post && typeof MessageChannel === "function") { post = new MessageChannel(); post.port1.onmessage = planEdits; post.port1.unref?.(); }
         if (post) post.port2.postMessage(0); else setTimeout(planEdits, 0);
       });
-      h.on?.("change", () => { planEdits(); sent = false; }, {frame: true});
+      // A frame that plans edits sends the request of its interval: the next edit waits for the frame after it.
+      h.on?.("change", () => {
+        if (!owed) { sent = false; return; }
+        planEdits();
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => { sent = false; }); else sent = false;
+      }, {frame: true});
       h.on?.("document", () => { const replaced = bindProject(); notifyDocument(); planCurrent(!replaced && !replacementPlan); });
       h.on?.("replace", () => {
         if (!bindProject()) return;
