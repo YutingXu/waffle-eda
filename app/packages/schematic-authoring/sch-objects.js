@@ -1190,7 +1190,6 @@ globalThis.document && addEventListener("DOMContentLoaded", () => {
   N?.menuItem("edit", "sch-smart-paste", "Smart Paste…", {after:"paste-array", scope:"schematic"});
   N?.menuItem("edit", "sch-move-detach", "Move without Wires", {after:"split-wire", scope:"schematic"});
   N?.menuItem("tools", "sch-parameter-manager", "Parameter Manager…", {scope:"schematic"});
-  N?.menuItem("design", "sch-sync-entries", "Synchronize Sheet Entries and Ports…", {after:"mc-sync", scope:"schematic"});
   N?.menuItem("design", "sch-sheet-template", "Sheet Template…", {scope:"schematic"});
   try {
     const K = globalThis.WaffleKeymap;
