@@ -3422,11 +3422,23 @@
   window.addEventListener("blur",()=>{space=false;clearShortcuts();});
   document.addEventListener("pointerdown",clearShortcuts,true);
   document.addEventListener("focusin",clearShortcuts);
-  // A modal dialog or an open work menu, read from the document's lists of dialogs and menus (the browser keeps
-  // them) rather than by a selector over the whole page on every key.
+  // A modal dialog or an open work menu. The dialogs and menus that are open are followed by their open
+  // attribute (a dialog is shown modally only in the page; the menus are the page's own), so a key asks
+  // them and not the page, whose lists the browser walks again after any change to it.
+  let openWatch=null;const opened=new Set();
+  function noteOpen(n){if((n.localName==="dialog"||n.localName==="details"&&n.classList.contains("work-menu"))&&n.open)opened.add(n);else opened.delete(n);}
   function modalOpen(){
-    for(const d of document.getElementsByTagName("dialog"))if(d.open&&d.matches(":modal"))return true;
-    for(const m of document.getElementsByClassName("work-menu"))if(m.open&&m.localName==="details")return true;
+    if(!openWatch){
+      for(const d of document.getElementsByTagName("dialog"))noteOpen(d);
+      for(const m of document.getElementsByClassName("work-menu"))noteOpen(m);
+      openWatch=new MutationObserver(records=>{for(const r of records)noteOpen(r.target);});
+      openWatch.observe(document,{subtree:true,attributes:true,attributeFilter:["open"]});
+    }
+    for(const r of openWatch.takeRecords())noteOpen(r.target);
+    for(const n of opened){
+      if(!n.isConnected||!n.open){opened.delete(n);continue;}
+      if(n.localName==="details"||n.matches(":modal"))return true;
+    }
     return false;
   }
   function keyState(e){
@@ -3522,7 +3534,9 @@
   window.addEventListener("pagehide",()=>{if(dirty)persist();flushParkedProjects("exit");});
   matchMedia("(max-width:620px)").addEventListener?.("change",e=>{
     document.body.classList.toggle("hide-left",e.matches);document.body.classList.toggle("hide-right",e.matches);syncTools();draw();});
-  const pcbEditContext={doc,defs:()=>defs,project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
+  const pcbEditContext={doc,defs:()=>defs,
+    // selectable with the view's options read once, for a pass over many objects (an object snap).
+    selector:()=>{const d=doc(),o=lineOpts();return i=>view.selectable(i,d,o,defs)&&(!pcbEdit||pcbEdit.selectable(i));},project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
     selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
     edit,field,info,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
