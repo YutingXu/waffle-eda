@@ -703,9 +703,10 @@ globalThis.WaffleSignals = (() => {
   function blanketOnBorder(b, pt, tol = 0.25) {
     const A = G.Waffle, SO = G.WaffleSchObjects;
     if (SO?.blanketPerimeter) {
-      const pts = SO.blanketPerimeter(b);
-      if (Array.isArray(pts) && pts.length >= 2 && A?.nearSegment) {
-        for (let k = 0; k < pts.length; k++) if (A.nearSegment(pt, pts[k], pts[(k + 1) % pts.length]) <= tol) return true;
+      const hit = SO.blanketPerimeter(b, pt, tol);
+      if (typeof hit === "boolean") return hit;
+      if (Array.isArray(hit) && hit.length >= 2 && A?.nearSegment) {
+        for (let k = 0; k < hit.length; k++) if (A.nearSegment(pt, hit[k], hit[(k + 1) % hit.length]) <= tol) return true;
         return false;
       }
     }
@@ -740,7 +741,11 @@ globalThis.WaffleSignals = (() => {
   function blanketNetsOf(sheet, defs, blanket, g, masked) {
     const SO = G.WaffleSchObjects, A = G.Waffle;
     if (SO?.blanketNets) {
-      try { const res = SO.blanketNets(sheet, defs, blanket, g); if (Array.isArray(res)) return [...new Set(res.filter(validName))]; } catch {}
+      try {
+        const res = SO.blanketNets(sheet, defs, blanket, g);
+        const list = Array.isArray(res) ? res : res?.nets ? [...res.nets] : null;
+        if (list) return [...new Set(list.filter(n => validName(n)))].sort(natural);
+      } catch {}
     }
     const out = new Set();
     const add = n => { if (validName(n)) out.add(n); };
@@ -822,7 +827,7 @@ globalThis.WaffleSignals = (() => {
           busNets ??= SO.busNetworks(sheet);
           for (const bn of busNets) {
             if (bn.buses.some(b => b.points.some((q, k) => k > 0 && A.nearSegment(pt, b.points[k - 1], q) < tol))) {
-              const members = [...new Set(bn.names.flatMap(n => SO.busMembers(n.name)).filter(validName))].sort(natural);
+              const members = [...new Set(bn.names.flatMap(n => SO.busMembers(n.name)).filter(m => validName(m)))].sort(natural);
               return {nets: members, targetKind: "bus"};
             }
           }
@@ -842,7 +847,7 @@ globalThis.WaffleSignals = (() => {
           if (!["netlabel", "port", "power", "offsheet"].includes(o.kind) || masked?.has(o.id)) continue;
           if (A?.same ? A.same(pt, [o.x, o.y]) : Math.hypot(pt[0] - o.x, pt[1] - o.y) < tol) {
             const txt = String(o.text ?? "").trim();
-            if (SO?.isBus?.(txt)) return {nets: [...new Set(SO.busMembers(txt).filter(validName))].sort(natural), targetKind: "bus"};
+            if (SO?.isBus?.(txt)) return {nets: [...new Set(SO.busMembers(txt).filter(m => validName(m)))].sort(natural), targetKind: "bus"};
             if (validName(txt)) return {nets: [txt], targetKind: "net"};
           }
         }
@@ -868,7 +873,7 @@ globalThis.WaffleSignals = (() => {
               if (A?.same ? A.same(pt, ep) : Math.hypot(pt[0] - ep[0], pt[1] - ep[1]) < tol) {
                 const wire = sheet.items.find(w => w.kind === "wire" && !masked?.has(w.id) && w.points?.some((q, k) => k > 0 && A.nearSegment(ep, w.points[k - 1], q) < tol));
                 const n = (wire && g.byWire?.get(wire.id)) || String(e.name || "").trim();
-                if (SO.isBus?.(n)) return {nets: [...new Set(SO.busMembers(n).filter(validName))].sort(natural), targetKind: "bus"};
+                if (SO.isBus?.(n)) return {nets: [...new Set(SO.busMembers(n).filter(m => validName(m)))].sort(natural), targetKind: "bus"};
                 if (validName(n)) return {nets: [n], targetKind: "net"};
               }
             }
