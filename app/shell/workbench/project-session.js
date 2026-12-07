@@ -91,6 +91,7 @@ globalThis.WaffleProjectSession = (() => {
       documentViews: o.documentViews || new Map(),
       defs: o.defs || null,
       defsKey: o.defsKey || null,
+      defsOuter: o.defsOuter ?? undefined,
       hidden: o.hidden || new Set(),
       layer: o.layer || "Top",
       layerMode: o.layerMode || "all",
@@ -158,6 +159,7 @@ globalThis.WaffleProjectSession = (() => {
         this.split = null;
         this.defs = null;
         this.defsKey = null;
+        this.defsOuter = undefined;
         this.history = [];
         this.future = [];
         this.selected = null;

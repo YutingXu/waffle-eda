@@ -263,6 +263,80 @@ module.exports = async function multiProject(browser) {
     assert.deepEqual(parkedImportState, {inAvailable: false, anyNeedsReview: true},
       "parked foreign import is not offered as crashed draft and still requires review");
 
+    // 9b. Warm switch caching (Phase 4): verify strict LRU cap (=== 3 across 5 open projects),
+    //     20/20 warm defs & WafflePalette search index reuse, and global library invalidation while parked.
+    const warmCheck = await page.evaluate(async () => {
+      const list = WaffleNavHost.projects();
+      const origId = WaffleNavHost.activeProjectId();
+      const [idA, idB] = [list[0].id, list[1].id];
+      for (const p of list) {
+        await WaffleNavHost.activateProject(p.id);
+        WafflePalette.readyIndex();
+      }
+      const lruCap = WafflePalette.warmIndexCount();
+      // 4-project cycle (1 active + 3 parked): popping nextProject before stashing previous keeps all 4 warm.
+      const cycleIds = list.slice(0, 4).map(p => p.id);
+      const cycleIx = new Map();
+      for (const id of cycleIds) {
+        await WaffleNavHost.activateProject(id);
+        WafflePalette.readyIndex();
+        cycleIx.set(id, WafflePalette.index());
+      }
+      let cycleHits = 0;
+      for (const id of cycleIds) {
+        await WaffleNavHost.activateProject(id);
+        if (WafflePalette.index() === cycleIx.get(id)) cycleHits++;
+      }
+      await WaffleNavHost.activateProject(idB);
+      WafflePalette.readyIndex();
+      const defsB = WaffleNavHost.defs(), ixB = WafflePalette.index();
+      await WaffleNavHost.activateProject(idA);
+      WafflePalette.readyIndex();
+      const defsA = WaffleNavHost.defs(), ixA = WafflePalette.index();
+      const times = [];
+      let defsHits = 0, indexHits = 0;
+      for (let i = 0; i < 20; i++) {
+        const target = i % 2 === 0 ? idB : idA;
+        const t0 = performance.now();
+        await WaffleNavHost.activateProject(target);
+        times.push(performance.now() - t0);
+        if (target === idB) {
+          if (WaffleNavHost.defs() === defsB) defsHits++;
+          if (WafflePalette.index() === ixB) indexHits++;
+        } else {
+          if (WaffleNavHost.defs() === defsA) defsHits++;
+          if (WafflePalette.index() === ixA) indexHits++;
+        }
+      }
+      times.sort((a, b) => a - b);
+      const seqBeforeClean = WafflePalette.indexStats().syncSeq;
+      WafflePalette.readyIndex();
+      const seqAfterClean = WafflePalette.indexStats().syncSeq;
+      await WaffleNavHost.activateProject(idB);
+      globalThis.dispatchEvent(new CustomEvent("waffle-library-sources"));
+      await WaffleNavHost.activateProject(idA);
+      const seqBeforeLib = WafflePalette.indexStats().syncSeq;
+      WafflePalette.readyIndex();
+      const seqAfterLib = WafflePalette.indexStats().syncSeq;
+      const sameIxAfterLib = WafflePalette.index() === ixA;
+      await WaffleNavHost.activateProject(origId);
+      return {
+        lruCap, cycleHits, defsHits, indexHits,
+        cleanSynced: seqAfterClean !== seqBeforeClean,
+        libSynced: seqAfterLib !== seqBeforeLib,
+        sameIxAfterLib,
+        p50: times[Math.floor(times.length * 0.5)],
+        p95: times[Math.floor(times.length * 0.95)]
+      };
+    });
+    assert.equal(warmCheck.lruCap, 3, "warm search index LRU stays bounded to 3 across 5 open projects");
+    assert.equal(warmCheck.cycleHits, 4, "4 open projects (1 active + 3 parked) cycle warm without self-eviction");
+    assert.equal(warmCheck.defsHits, 20, "defs Map reused warm on all 20 switches");
+    assert.equal(warmCheck.indexHits, 20, "WafflePalette search index reused warm on all 20 switches");
+    assert.equal(warmCheck.cleanSynced, false, "clean warm switch does not trigger redundant search re-index");
+    assert.equal(warmCheck.libSynced, true, "global library event while parked triggers re-index on return");
+    assert.equal(warmCheck.sameIxAfterLib, true, "global library invalidation re-syncs existing IX container");
+
     // Switch back to AddedBoard and close it with Discard -> returns to adjacent open project, NOT Start Page.
     await page.evaluate(() => WaffleNavHost.activateProject(WaffleNavHost.projects().find(p => p.name === "AddedBoard").id));
     await page.waitForFunction(() => WaffleNavHost.project().name === "AddedBoard" && WaffleNavHost.importSession()?.id);

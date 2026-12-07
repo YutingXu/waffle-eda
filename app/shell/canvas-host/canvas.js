@@ -1880,10 +1880,12 @@ globalThis.WaffleCanvas = (() => {
     }
     function invalidate(doc,changed){
       globalThis.WaffleCanvasFast?.invalidate(I,doc,!!changed?.length);
-      if(!doc||deferred?.doc===doc)cancelAirwires();
-      if(!doc || connectivity?.doc===doc)connectivity=null;
-      if(!doc || pourCache?.doc===doc)pourCache=null;
-      if(!cache || (doc && cache.doc!==doc))return;
+      const matches=d=>!doc||d===doc||(!!d&&globalThis.WafflePanel?.projectionOf?.(d)?.root===doc);
+      if(matches(deferred?.doc))cancelAirwires();
+      if(matches(connectivity?.doc))connectivity=null;
+      if(matches(pourCache?.doc))pourCache=null;
+      if(!changed && matches(last?.[0]))last=null;
+      if(!cache || !matches(cache.doc))return;
       if(!changed){cancelPreparation();setCache();return;}
       // The editor names every item it changed in place (a live drag); the GPU scene updates exactly those.
       apply(changed,false,false,[],true);
