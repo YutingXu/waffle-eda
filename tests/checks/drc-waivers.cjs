@@ -78,7 +78,7 @@ assert.doesNotThrow(() => Waffle.validate(JSON.parse(JSON.stringify(p))));
   assert.deepEqual(W.list(old, found).map(w => w.state), ["holds", "holds"]);
   assert.equal(WaffleChecks.fromDRC(found.find(v => v.subject.nets.join() === "GND,S2"), old).keys[0], "layout.short:2b3a63c768f42a45", "a short's key before shorts were per pair");
   // A short of the island that names neither of the waiver's objects is found by the island's ids.
-  const apart = {...found.find(v => v.subject.nets.join() === "GND,S2"), id:"a", otherId:"b", subject:{nets:["P", "Q"], island:["gnd-fill", "s1"]}};
+  const apart = {...found.find(v => v.subject.nets.join() === "GND,S2"), id:"s2", otherId:"s3", subject:{nets:["S2", "S3"], island:["gnd-fill", "s1"]}};
   assert.deepEqual(W.split(old, [apart]).waived.map(x => x.waiver.id), ["w-old-island"]);
   // A new waiver names one pair: the island's other shorts stay.
   const fresh = Waffle.clone(old); fresh.drcWaivers = [];
