@@ -92,13 +92,85 @@ globalThis.WaffleVariants = (() => {
     return list;
   }
 
-  // ------------------------------------------------------------ lookup
+  // ------------------------------------------------------------ lookup & revision tracking
+  let variantEpoch = 1;
+  const variantMeta = new WeakMap();
+  const entryIds = new WeakMap();
+  let nextEntryId = 1;
+  const eid = o => {
+    if (!obj(o)) return 0;
+    let id = entryIds.get(o);
+    if (!id) entryIds.set(o, id = nextEntryId++);
+    return id;
+  };
+  const strHash = s => {
+    const t = String(s);
+    const n = t.length;
+    return n ? (n * 131 + t.charCodeAt(0) * 17 + t.charCodeAt(n - 1) * 7) | 0 : 0;
+  };
+  // Lightweight O(min(K, 65)) structural fallback so direct external mutations on small test variants
+  // invalidate without ever running JSON.stringify or walking 5,000-part maps per frame.
+  function partsFingerprint(parts) {
+    if (!parts) return 0;
+    let h = 0, n = 0;
+    for (const k in parts) {
+      if (!own(parts, k)) continue;
+      if (++n > 64) return -1;
+      const e = parts[k];
+      h = (Math.imul(h, 31) + strHash(k) + eid(e) * 3 + (e?.fitted === false ? 11 : e?.fitted === true ? 19 : 23)
+        + eid(e?.alternate) * 7 + (e?.alternate?.def ? strHash(e.alternate.def) : 0)
+        + (e?.alternate?.value != null ? strHash(e.alternate.value) : 0)
+        + eid(e?.params) * 13) | 0;
+    }
+    return (n << 16) ^ (h & 0xffff);
+  }
+  function bumpVariant(v) {
+    if (!obj(v)) return 0;
+    const parts = obj(v.parts) ? v.parts : null;
+    const rev = ++variantEpoch;
+    variantMeta.set(v, {
+      rev, partsRef: parts, fp: partsFingerprint(parts),
+      pairsSch: new WeakMap(), pairsPcb: new WeakMap(),
+      modelSigs: new WeakMap()
+    });
+    return rev;
+  }
+  function metaForVariant(v) {
+    const parts = obj(v.parts) ? v.parts : null;
+    let m = variantMeta.get(v);
+    if (!m || m.partsRef !== parts) {
+      m = {
+        rev: ++variantEpoch, partsRef: parts, fp: partsFingerprint(parts),
+        pairsSch: new WeakMap(), pairsPcb: new WeakMap(),
+        modelSigs: new WeakMap()
+      };
+      variantMeta.set(v, m);
+      return m;
+    }
+    const fp = partsFingerprint(parts);
+    if (fp !== m.fp) {
+      m.rev = ++variantEpoch;
+      m.fp = fp;
+      m.pairsSch = new WeakMap();
+      m.pairsPcb = new WeakMap();
+      m.modelSigs = new WeakMap();
+    }
+    return m;
+  }
   const list = project => Array.isArray(project?.variants) ? project.variants.filter(v => obj(v) && str(v.id)) : [];
   function find(project, ref) {
     if (ref == null || ref === "") return null;
     if (obj(ref)) ref = ref.id;
-    const all = list(project);
-    return all.find(v => v.id === ref) || all.find(v => sameName(v.name, ref)) || null;
+    const arr = project?.variants;
+    if (!Array.isArray(arr) || !arr.length) return null;
+    let byName = null;
+    for (let i = 0; i < arr.length; i++) {
+      const v = arr[i];
+      if (!obj(v) || !str(v.id)) continue;
+      if (v.id === ref) return v;
+      if (!byName && sameName(v.name, ref)) byName = v;
+    }
+    return byName;
   }
   // The variant an output uses. undefined: the active one; null or "": the base design.
   function current(project, requested) {
@@ -261,30 +333,37 @@ globalThis.WaffleVariants = (() => {
     if (defs?.get) return defs.get(id) || null;
     return (project?.library || []).find(d => d.id === id) || null;
   }
-  // Stable key for canvas / 2D cache invalidation when active variant or its overrides change.
+  // Stable O(1) key for canvas / 2D cache invalidation when active variant or its overrides change.
   function signature(project, variant) {
     if (!project || project.variantApplied !== undefined) return "";
     const v = current(project, variant);
     if (!v) return "";
-    return v.id + ":" + JSON.stringify(v.parts || {});
+    return v.id + ":" + metaForVariant(v).rev;
   }
-  // Non-mutating live preview projection for a placed part under the active (or requested) variant:
-  // reflects alternate value, parameters, and (on schematic, never PCB) alternate symbol def.
-  function displayItem(project, doc, item, defsOrVariant, maybeVariant) {
-    if (!item || item.kind !== "part" || !project || project.variantApplied !== undefined) return item;
-    const defs = defsOrVariant && typeof defsOrVariant.get === "function" ? defsOrVariant : null;
-    const variant = defs ? maybeVariant : defsOrVariant;
+  // Single-lookup, WeakMap-cached live preview projection for canvas rendering: returns {item, def}
+  // reflecting alternate value, parameters, and (on schematic, never PCB) alternate symbol def.
+  function displayPair(project, doc, item, defs, fallbackDef, variant) {
+    const baseDef = fallbackDef !== undefined ? fallbackDef : (item ? lookupDef(project, defs, item.def) : null);
+    if (!item || item.kind !== "part" || !project || project.variantApplied !== undefined) return {item, def: baseDef};
     const v = current(project, variant);
-    if (!v) return item;
+    if (!v) return {item, def: baseDef};
     const e = entryOf(v, keyOf(item));
-    if (!e) return item;
+    if (!e) return {item, def: baseDef};
     const fitted = fittedBy(e, true);
     const alt = fitted ? e.alternate : null;
-    if (!alt && !e.params) return item;
+    if (!alt && !e.params) return {item, def: baseDef};
+    const isPcb = doc?.kind === "pcb";
+    const m = metaForVariant(v);
+    const cacheMap = isPcb ? m.pairsPcb : m.pairsSch;
+    const hit = cacheMap.get(item);
+    if (hit && hit.entry === e && hit.alt === alt && hit.params === e.params && hit.itemDef === item.def
+      && hit.itemValue === item.value && hit.itemParams === item.parameters && hit.baseDef === baseDef && hit.defs === defs) {
+      return hit.pair;
+    }
     const ad = alt?.def ? lookupDef(project, defs, alt.def) : null;
     const switched = !!(ad && ad.id !== item.def);
-    const baseDef = lookupDef(project, defs, item.def);
-    const nextParams = paramsOf((switched ? ad : baseDef)?.parameters,
+    const srcDef = baseDef || lookupDef(project, defs, item.def);
+    const nextParams = paramsOf((switched ? ad : srcDef)?.parameters,
       switched ? null : item.parameters, alt?.params, e.params);
     let nextValue = item.value;
     if (switched && alt.value == null) nextValue = String(ad.value ?? ad.name ?? item.value ?? "");
@@ -292,18 +371,24 @@ globalThis.WaffleVariants = (() => {
     const view = Object.create(item);
     view.value = nextValue;
     view.parameters = nextParams;
-    if (switched && doc?.kind !== "pcb" && ad.symbol) view.def = ad.id;
-    return view;
+    const outDef = (!isPcb && ad && ad.symbol) ? ad : baseDef;
+    if (switched && !isPcb && ad.symbol) view.def = ad.id;
+    const pair = {item: view, def: outDef};
+    cacheMap.set(item, {entry: e, alt, params: e.params, itemDef: item.def, itemValue: item.value, itemParams: item.parameters, baseDef, defs, pair});
+    return pair;
+  }
+  // Non-mutating live preview projection for a placed part under the active (or requested) variant:
+  // reflects alternate value, parameters, and (on schematic, never PCB) alternate symbol def.
+  function displayItem(project, doc, item, defsOrVariant, maybeVariant) {
+    if (!item || item.kind !== "part" || !project || project.variantApplied !== undefined) return item;
+    const defs = defsOrVariant && typeof defsOrVariant.get === "function" ? defsOrVariant : null;
+    const variant = defs ? maybeVariant : defsOrVariant;
+    return displayPair(project, doc, item, defs, undefined, variant).item;
   }
   // Non-mutating alternate symbol definition for schematic canvas preview (PCB always keeps base copper/pads).
   function displayDef(project, doc, item, defs, fallbackDef, variant) {
     if (!item || item.kind !== "part" || doc?.kind === "pcb" || !project || project.variantApplied !== undefined) return fallbackDef;
-    const v = current(project, variant);
-    if (!v) return fallbackDef;
-    const e = entryOf(v, keyOf(item));
-    if (!e || e.fitted === false || !e.alternate?.def) return fallbackDef;
-    const ad = lookupDef(project, defs, e.alternate.def);
-    return ad && ad.symbol ? ad : fallbackDef;
+    return displayPair(project, doc, item, defs, fallbackDef, variant).def;
   }
   // Alternate library definition for 3D / STEP model & height swap (works on both live and applied projects).
   function modelDef(project, item, defs, variant) {
@@ -319,8 +404,14 @@ globalThis.WaffleVariants = (() => {
   function modelSignature(project, doc, variant) {
     const v = activeOrApplied(project, variant);
     if (!v) return "";
+    const m = metaForVariant(v);
+    const items = doc?.items || [];
+    if (doc && typeof doc === "object") {
+      const cached = m.modelSigs.get(doc);
+      if (cached && cached.items === items && cached.len === items.length) return cached.sig;
+    }
     const parts = [];
-    for (const i of doc?.items || []) {
+    for (const i of items) {
       if (i.kind !== "part") continue;
       const k = keyOf(i), e = entryOf(v, k);
       if (!e || e.fitted === false) continue;
@@ -329,7 +420,9 @@ globalThis.WaffleVariants = (() => {
           JSON.stringify(e.alternate?.params || null) + "|" + JSON.stringify(e.params || null));
       }
     }
-    return v.id + ":" + parts.join(";");
+    const sig = v.id + ":" + parts.join(";");
+    if (doc && typeof doc === "object") m.modelSigs.set(doc, {items, len: items.length, sig});
+    return sig;
   }
   // Rows that differ between two variants (null for the base design).
   function compare(project, a, b) {
@@ -391,6 +484,7 @@ globalThis.WaffleVariants = (() => {
     if (d) v.description = String(d).slice(0, LIMIT.description);
     if (!Array.isArray(project.variants)) project.variants = [];
     project.variants.push(v);
+    bumpVariant(v);
     return v;
   }
   const duplicate = (project, id, name) => {
@@ -408,6 +502,7 @@ globalThis.WaffleVariants = (() => {
       v.name = n;
     }
     if (description != null) { const d = String(description).trim().slice(0, LIMIT.description); if (d) v.description = d; else delete v.description; }
+    bumpVariant(v);
     return v;
   }
   function remove(project, id) {
@@ -416,12 +511,14 @@ globalThis.WaffleVariants = (() => {
     project.variants = project.variants.filter(x => x !== v);
     if (project.activeVariant === v.id) delete project.activeVariant;
     if (!project.variants.length) delete project.variants;
+    bumpVariant(v);
     return true;
   }
   function setActive(project, id) {
     if (id == null || id === "") { delete project.activeVariant; return null; }
     const v = find(project, id) || fail(id);
     project.activeVariant = v.id;
+    bumpVariant(v);
     return v;
   }
   // change: {fitted:true|false} | {alternate:{def,value,params}|null} | {params:{...}|null} | {reset:true}
@@ -478,6 +575,7 @@ globalThis.WaffleVariants = (() => {
       if (Object.keys(e).length) v.parts[k] = e; else delete v.parts[k];
     }
     checkEntryList(v, !!(project.atriumCompat?.newer || project.atriumCompat?.readOnly));
+    bumpVariant(v);
     return keys.length;
   }
   function checkEntryList(v, lenient) { for (const [k, e] of Object.entries(v.parts || {})) checkEntry(e, v.name + " part " + k, lenient); }
@@ -1164,6 +1262,6 @@ globalThis.WaffleVariants = (() => {
   globalThis.WaffleNavCommon?.ready?.(install);
 
   return Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer,
-    signature, displayItem, displayDef, modelDef, modelSignature, compare, rows, keyOf, baseDnp,
+    signature, displayPair, displayItem, displayDef, modelDef, modelSignature, compare, rows, keyOf, baseDnp,
     create, duplicate, rename, remove, setActive, setParts, parseParams, formatParams, notFittedBoxes, paint, open, LIMIT});
 })();

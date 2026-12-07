@@ -1098,7 +1098,7 @@ globalThis.WaffleSymbolEditor = (() => {
             if (!globalThis.WaffleSpiceImportUI && L) await L.need("WaffleSpiceImportUI");
             const cur = build();
             globalThis.WaffleSpiceImportUI?.open({
-              project: {library: [cur]}, def: cur,
+              project: {library: [cur]}, def: cur, allowEmbed: false,
               edit: fn => fn(),
               onSaved: updated => change(() => { simModels.spice = S ? S.readSpiceModel(updated) : clone(updated.spiceModel); })
             });

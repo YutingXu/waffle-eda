@@ -10,6 +10,23 @@
 globalThis.WafflePartInspector = (() => {
   const LENGTH = /^(?:\d+\.?\d*|\.\d+)\s*(?:mm|mils?|thou|th|in|inch(?:es)?|"|µm|μm|um|cm)?$/i;
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
+  const openPartChoices = new Set();
+
+  function resolvedChoicesCount(part, def) {
+    const PC = globalThis.WafflePartChoices;
+    if (PC?.resolve) return PC.resolve(part, def).length;
+    if (Array.isArray(part?.partChoices) && part.partChoices.length) return part.partChoices.length;
+    if (Array.isArray(def?.partChoices) && def.partChoices.length) return def.partChoices.length;
+    const seen = new Set();
+    const norm = v => String(v ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const pp = globalThis.Waffle?.partParameters;
+    const mpn = pp?.fieldOf ? pp.fieldOf(pp.parameters(part, def)).mpn : (part?.parameters?.MPN || def?.parameters?.MPN || "");
+    if (norm(mpn)) seen.add(norm(mpn));
+    for (const rel of def?.related || []) {
+      if (rel?.kind === "alternate" && norm(rel.mpn)) seen.add(norm(rel.mpn));
+    }
+    return seen.size;
+  }
   // 3D body height, as step-export reads it: part.height, then the definition's.
   function bodyHeight(part, def) {
     const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, part) : def?.footprint;
@@ -237,19 +254,23 @@ globalThis.WafflePartInspector = (() => {
       }
       // Persistent ranked part choices summary & quick editor on schematic parts.
       const ownChoices = Array.isArray(part.partChoices) && part.partChoices.length ? part.partChoices : (Array.isArray(def.partChoices) && def.partChoices.length ? def.partChoices : []);
+      const choiceCount = resolvedChoicesCount(part, def);
       if (ownChoices.length) {
         const top = ownChoices.find(c => c.status !== "do-not-use") || ownChoices[0];
         row(section, "Part choices", "#" + (top.rank || 1) + " " + top.mpn + (ownChoices.length > 1 ? " (+" + (ownChoices.length - 1) + ")" : "")).title = ownChoices.map((c, idx) => "#" + (c.rank || idx + 1) + " " + c.mpn + (c.manufacturer ? " · " + c.manufacturer : "")).join("\n");
       }
       if (typeof ctx.edit === "function") {
         const pcSlot = el("div", null, "part-choices-inspector");
-        ui.disclosure(pcSlot, "Part choices (" + ownChoices.length + ")", body => {
+        let mountEditor = null;
+        ui.disclosure(pcSlot, "Part choices", body => {
           const mount = async () => {
             const L = globalThis.WaffleLazy;
             if (!globalThis.WafflePartChoices && L) await L.need("WaffleBOM");
             const PC = globalThis.WafflePartChoices;
             if (!PC) return;
             const choices = PC.resolve(part, def);
+            const sum = pcSlot.querySelector("summary");
+            if (sum) sum.textContent = "Part choices (" + choices.length + ")";
             const hasPartOverride = Array.isArray(part.partChoices) && part.partChoices.length > 0;
             PC.renderEditor(body, {
               choices,
@@ -257,6 +278,7 @@ globalThis.WafflePartInspector = (() => {
               compact: true,
               onSave: (next, what) => {
                 try {
+                  openPartChoices.add(part.id);
                   if (hasPartOverride) {
                     ctx.edit(() => { PC.set(part, next, {syncPrimary: true}); }, "Update part choices: " + what, [part]);
                   } else {
@@ -270,8 +292,23 @@ globalThis.WafflePartInspector = (() => {
               }
             });
           };
+          mountEditor = mount;
           mount();
         });
+        const det = pcSlot.querySelector("details");
+        const sum = pcSlot.querySelector("summary");
+        if (sum) sum.textContent = "Part choices (" + choiceCount + ")";
+        if (det) {
+          det.addEventListener("toggle", () => {
+            if (!det.isConnected) return;
+            if (det.open) openPartChoices.add(part.id);
+            else openPartChoices.delete(part.id);
+          });
+          if (openPartChoices.has(part.id) && !det.open) {
+            det.open = true;
+            mountEditor?.();
+          }
+        }
         section.append(pcSlot);
       }
     }

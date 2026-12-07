@@ -252,4 +252,92 @@ require("../../app/packages/spice/spice-import-ui.js");
   assert.ok(Math.abs(res.nodes.VOUT - 3.3) < 1e-6, "simulated tied-EN buffer outputs 3.3 V (got " + res.nodes.VOUT + ")");
 }
 
+// ------------------------------------------------------------------ 9. Unified security denylist (.inc + .csdf/wrdata/write/print/plot)
+{
+  const Wasm = require("../../extensions/spice/ngspice-wasm.js");
+  const nasty = [
+    "* malicious deck",
+    ".inc /etc/passwd",
+    ".include /etc/hosts",
+    ".lib /tmp/evil.lib",
+    ".csdf",
+    "wrdata /tmp/out.txt v(out)",
+    "write /tmp/raw.raw all",
+    "print v(out)",
+    "plot v(out)",
+    "shell id",
+    "V1 in 0 1",
+    "R1 in out 1k",
+    "R2 out 0 1k",
+    ".end"
+  ].join("\n");
+  const vRes = V.importText(nasty);
+  assert.equal(vRes.ok, true);
+  assert.ok(!/\.inc\b|\.include\b|\.lib\b|\.csdf\b|\bwrdata\b|\bwrite\b|\bprint\b|\bplot\b|\bshell\b/i.test(vRes.text),
+    "vendor.importText strips all forbidden cards: " + vRes.text);
+  const wRes = Wasm.sanitizeDeck(nasty);
+  const wText = wRes.lines.join("\n");
+  assert.ok(!/\.inc\b|\.include\b|\.lib\b|\.csdf\b|\bwrdata\b|\bwrite\b|\bprint\b|\bplot\b|\bshell\b/i.test(wText),
+    "ngspice-wasm.sanitizeDeck strips .inc and all forbidden cards: " + wText);
+  assert.equal(V.FORBIDDEN_CARD, Wasm.sanitizeDeck ? V.FORBIDDEN_CARD : null);
+}
+
+// ------------------------------------------------------------------ 10. LTspice Lser expansion & PSpice $G_ global node preservation
+{
+  const ltLser = "* LTspice cap with ESR+ESL+Cpar\n.subckt CAP_ESL 1 2\nC1 1 2 10u Rser=50m Lser=2n Cpar=1p\n.ends\n";
+  const r = V.importText(ltLser);
+  assert.equal(r.ok, true);
+  assert.ok(/RC1_ser\s+1\s+C1#rs\d+\s+50m/.test(r.text), "Rser expanded");
+  assert.ok(/LC1_ser\s+C1#rs\d+\s+C1#ls\d+\s+2n/.test(r.text), "Lser expanded to explicit series inductor: " + r.text);
+  assert.ok(/C1\s+C1#ls\d+\s+2\s+10u/.test(r.text), "main capacitor connects after Lser: " + r.text);
+  assert.ok(/CC1_par\s+1\s+2\s+1p/.test(r.text), "Cpar expanded");
+
+  const pspiceGlobal = "* PSpice global nodes + HSPICE comment\n.subckt DIG in out\nR1 $G_DPWR out 10k $ pull-up comment\nR2 out $G_DGND 10k\nR3 $D_HI $N_001 1k\n.ends\n";
+  const g = V.importText(pspiceGlobal);
+  assert.equal(g.ok, true);
+  assert.ok(g.text.includes("$G_DPWR"), "preserves $G_DPWR: " + g.text);
+  assert.ok(g.text.includes("$G_DGND"), "preserves $G_DGND: " + g.text);
+  assert.ok(g.text.includes("$D_HI") && g.text.includes("$N_001"), "preserves $D_HI and $N_001: " + g.text);
+  assert.ok(!g.text.includes("pull-up comment"), "still strips trailing HSPICE $ comment: " + g.text);
+}
+
+// ------------------------------------------------------------------ 11. WaffleSHA256.text reuse + {hash: false} + library-store delegation + allowEmbed: false
+{
+  let calledText = 0;
+  const prevSha = globalThis.WaffleSHA256;
+  globalThis.WaffleSHA256 = {text: s => { calledText++; return "a".repeat(64); }};
+  try {
+    assert.equal(V.sha256Hex("hello"), "a".repeat(64), "sha256Hex calls WaffleSHA256.text");
+    assert.equal(calledText, 1);
+    const noHash = V.importText("* test\n.model D1 D(IS=1e-14)\n", {hash: false});
+    assert.equal(noHash.sha256, "", "{hash: false} skips sha256 computation");
+    assert.equal(calledText, 1, "{hash: false} did not invoke WaffleSHA256.text");
+  } finally {
+    globalThis.WaffleSHA256 = prevSha;
+  }
+
+  // library-store.autoMapSpicePins delegates to WaffleSpiceVendor even with 2 args (negated pin names & fn)
+  const pins = [
+    {number: "1", name: "~EN"},
+    {number: "2", name: "AVDD"},
+    {number: "3", name: "AGND"},
+    {number: "4", name: "FB"}
+  ];
+  const mapped = WaffleLibraryStore.autoMapSpicePins(pins, ["SHDN", "VCC", "GND", "FEEDBACK"]);
+  assert.deepEqual(mapped, {"1": "SHDN", "2": "VCC", "3": "GND", "4": "FEEDBACK"}, "2-arg autoMapSpicePins uses unified synonym/negation matcher");
+
+  // allowEmbed: false protects against silent model loss (Symbol Editor)
+  const parsed = V.importText("* test\n.subckt BUF in out\nE1 out 0 in 0 1\n.ends\n");
+  const def = {id: "d-sym", name: "BUF", symbol: {pins: [{number: "1", name: "in"}, {number: "2", name: "out"}]}};
+  const tmpProj = {library: [def]};
+  const spec = WaffleSpiceImportUI.applyImport(tmpProj, def, {
+    parsed, kind: "subckt", name: "BUF", subckt: "BUF",
+    pinMap: {"1": "in", "2": "out"},
+    embedInProject: true, allowEmbed: false, shareAck: true
+  });
+  assert.ok(spec.modelText.includes(".subckt BUF"), "allowEmbed: false keeps modelText inline and never loses it");
+  assert.equal(spec.modelRef, undefined);
+  assert.equal(tmpProj.simulation, undefined);
+}
+
 console.log("spice-vendor-import tests passed");

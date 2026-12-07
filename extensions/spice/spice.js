@@ -49,9 +49,7 @@
     // Keep {...} and '...' expressions intact as single tokens while splitting on whitespace/commas/parens outside them.
     const out = [];
     let i = 0, s = String(text);
-    while (i < s.length) {
-      while (i < s.length && /[\s,()]/.test(s[i])) i++;
-      if (i >= s.length) break;
+    const readTok = () => {
       let tok = "";
       while (i < s.length && !/[\s,()]/.test(s[i])) {
         if (s[i] === "{") {
@@ -65,35 +63,19 @@
           tok += s[i++];
         }
       }
+      return tok;
+    };
+    while (i < s.length) {
+      while (i < s.length && /[\s,()]/.test(s[i])) i++;
+      if (i >= s.length) break;
+      const tok = readTok();
       // Collapse `key = val` into `key=val` when `=` is surrounded by spaces.
       if (tok === "=" && out.length) {
         while (i < s.length && /\s/.test(s[i])) i++;
-        let val = "";
-        while (i < s.length && !/[\s,()]/.test(s[i])) {
-          if (s[i] === "{") {
-            let d = 0;
-            do { if (s[i] === "{") d++; else if (s[i] === "}") d--; val += s[i++]; } while (i < s.length && d > 0);
-          } else if (s[i] === "'") {
-            val += s[i++];
-            while (i < s.length && s[i] !== "'") val += s[i++];
-            if (i < s.length) val += s[i++];
-          } else val += s[i++];
-        }
-        out[out.length - 1] += "=" + val;
+        out[out.length - 1] += "=" + readTok();
       } else if (tok.endsWith("=") && i < s.length) {
         while (i < s.length && /\s/.test(s[i])) i++;
-        let val = "";
-        while (i < s.length && !/[\s,()]/.test(s[i])) {
-          if (s[i] === "{") {
-            let d = 0;
-            do { if (s[i] === "{") d++; else if (s[i] === "}") d--; val += s[i++]; } while (i < s.length && d > 0);
-          } else if (s[i] === "'") {
-            val += s[i++];
-            while (i < s.length && s[i] !== "'") val += s[i++];
-            if (i < s.length) val += s[i++];
-          } else val += s[i++];
-        }
-        out.push(tok + val);
+        out.push(tok + readTok());
       } else if (tok) out.push(tok);
     }
     return out;
@@ -202,6 +184,7 @@
     const line1Warn = line1CardWarning(text);
     if (line1Warn) deck.warnings.push(line1Warn);
     let target = deck.elements, sub = null;
+    const pendingB = [];
     for (const c of all.slice(1)) {
       const t = c.text, where = "line " + c.line;
       if (t[0] === ".") {
@@ -255,12 +238,18 @@
         else deck.warnings.push(where + ": unknown control card " + cmd + " ignored.");
         continue;
       }
-      if (/^b/i.test(t)) { target.push(behaviouralCard(t, where, deck.funcs)); continue; }
+      if (/^b/i.test(t)) {
+        const idx = target.length;
+        target.push(null);
+        pendingB.push({target, idx, raw: t, where});
+        continue;
+      }
       const tk = tokens(t), name = tk[0], letter = name[0].toUpperCase();
       if (!"RCLVIEFGHDQMXKSW".includes(letter)) fail(where + ": unsupported element " + name + ".");
       target.push({letter, name, tokens: tk, where});
     }
     if (sub) fail("A .subckt " + sub.name + " is missing its .ends.");
+    for (const pb of pendingB) pb.target[pb.idx] = behaviouralCard(pb.raw, pb.where, deck.funcs);
     return deck;
   }
 
@@ -294,29 +283,73 @@
     for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let j = i + 1; j < n; j++) s -= A[i * n + j] * x[j]; x[i] = s / A[i * n + i]; }
     return x;
   }
-  function solveComplex(Ar, Ai, br, bi, n) {
+  // In-place complex LU factorization with partial pivoting: P*M = L*U (L unit-diagonal stored below diagonal).
+  function factorComplexLU(Ar, Ai, n, piv = new Int32Array(n)) {
+    for (let i = 0; i < n; i++) piv[i] = i;
     for (let k = 0; k < n; k++) {
       let p = k, best = Math.hypot(Ar[k * n + k], Ai[k * n + k]);
       for (let i = k + 1; i < n; i++) { const v = Math.hypot(Ar[i * n + k], Ai[i * n + k]); if (v > best) { best = v; p = i; } }
       if (!(best > 1e-300)) { const e = Error("singular"); e.row = k; throw e; }
-      if (p !== k) for (const M of [Ar, Ai]) for (let j = 0; j < n; j++) { const t = M[k * n + j]; M[k * n + j] = M[p * n + j]; M[p * n + j] = t; }
-      if (p !== k) for (const v of [br, bi]) { const t = v[k]; v[k] = v[p]; v[p] = t; }
+      if (p !== k) {
+        for (let j = 0; j < n; j++) {
+          let t = Ar[k * n + j]; Ar[k * n + j] = Ar[p * n + j]; Ar[p * n + j] = t;
+          t = Ai[k * n + j]; Ai[k * n + j] = Ai[p * n + j]; Ai[p * n + j] = t;
+        }
+        const pt = piv[k]; piv[k] = piv[p]; piv[p] = pt;
+      }
       const dr = Ar[k * n + k], di = Ai[k * n + k], dd = dr * dr + di * di;
       for (let i = k + 1; i < n; i++) {
-        const ar = Ar[i * n + k], ai = Ai[i * n + k]; if (ar === 0 && ai === 0) continue;
+        const ar = Ar[i * n + k], ai = Ai[i * n + k];
+        if (ar === 0 && ai === 0) continue;
         const fr = (ar * dr + ai * di) / dd, fi = (ai * dr - ar * di) / dd;
-        for (let j = k + 1; j < n; j++) { const cr = Ar[k * n + j], ci = Ai[k * n + j]; Ar[i * n + j] -= fr * cr - fi * ci; Ai[i * n + j] -= fr * ci + fi * cr; }
-        const cr = br[k], ci = bi[k]; br[i] -= fr * cr - fi * ci; bi[i] -= fr * ci + fi * cr;
+        Ar[i * n + k] = fr; Ai[i * n + k] = fi;
+        for (let j = k + 1; j < n; j++) {
+          const cr = Ar[k * n + j], ci = Ai[k * n + j];
+          Ar[i * n + j] -= fr * cr - fi * ci;
+          Ai[i * n + j] -= fr * ci + fi * cr;
+        }
       }
     }
-    const xr = new Float64Array(n), xi = new Float64Array(n);
-    for (let i = n - 1; i >= 0; i--) {
-      let sr = br[i], si = bi[i];
-      for (let j = i + 1; j < n; j++) { const ar = Ar[i * n + j], ai = Ai[i * n + j]; sr -= ar * xr[j] - ai * xi[j]; si -= ar * xi[j] + ai * xr[j]; }
-      const dr = Ar[i * n + i], di = Ai[i * n + i], dd = dr * dr + di * di;
-      xr[i] = (sr * dr + si * di) / dd; xi[i] = (si * dr - sr * di) / dd;
+    return piv;
+  }
+  // Solve M*x = b (transpose=false) or M^T*x = b (transpose=true, algebraic transpose) using a factored LU.
+  function solveComplexLU(Ar, Ai, piv, n, br, bi, transpose = false, xr = new Float64Array(n), xi = new Float64Array(n), yr = null, yi = null) {
+    if (!transpose) {
+      for (let i = 0; i < n; i++) { xr[i] = br[piv[i]]; xi[i] = bi[piv[i]]; }
+      for (let i = 1; i < n; i++) {
+        let sr = xr[i], si = xi[i];
+        const row = i * n;
+        for (let j = 0; j < i; j++) { const lr = Ar[row + j], li = Ai[row + j]; sr -= lr * xr[j] - li * xi[j]; si -= lr * xi[j] + li * xr[j]; }
+        xr[i] = sr; xi[i] = si;
+      }
+      for (let i = n - 1; i >= 0; i--) {
+        let sr = xr[i], si = xi[i];
+        const row = i * n;
+        for (let j = i + 1; j < n; j++) { const ur = Ar[row + j], ui = Ai[row + j]; sr -= ur * xr[j] - ui * xi[j]; si -= ur * xi[j] + ui * xr[j]; }
+        const dr = Ar[row + i], di = Ai[row + i], dd = dr * dr + di * di;
+        xr[i] = (sr * dr + si * di) / dd; xi[i] = (si * dr - sr * di) / dd;
+      }
+      return [xr, xi];
     }
+    // M^T z = b => U^T L^T (P z) = b. Step 1: U^T y = b; Step 2: L^T w = y; Step 3: z[piv[k]] = w[k].
+    const wr = yr || new Float64Array(n), wi = yi || new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let sr = br[i], si = bi[i];
+      for (let j = 0; j < i; j++) { const ur = Ar[j * n + i], ui = Ai[j * n + i]; sr -= ur * wr[j] - ui * wi[j]; si -= ur * wi[j] + ui * wr[j]; }
+      const dr = Ar[i * n + i], di = Ai[i * n + i], dd = dr * dr + di * di;
+      wr[i] = (sr * dr + si * di) / dd; wi[i] = (si * dr - sr * di) / dd;
+    }
+    for (let i = n - 1; i >= 0; i--) {
+      let sr = wr[i], si = wi[i];
+      for (let j = i + 1; j < n; j++) { const lr = Ar[j * n + i], li = Ai[j * n + i]; sr -= lr * wr[j] - li * wi[j]; si -= lr * wi[j] + li * wr[j]; }
+      wr[i] = sr; wi[i] = si;
+    }
+    for (let k = 0; k < n; k++) { xr[piv[k]] = wr[k]; xi[piv[k]] = wi[k]; }
     return [xr, xi];
+  }
+  function solveComplex(Ar, Ai, br, bi, n) {
+    const piv = factorComplexLU(Ar, Ai, n);
+    return solveComplexLU(Ar, Ai, piv, n, br, bi, false);
   }
 
   // ------------------------------------------------------------------ devices
@@ -477,6 +510,15 @@
     });
     let internal = 0, expanded = 0;
     const branchOwners = [];
+    const partTol = devName => options.partTolerances ? (options.partTolerances[devName] ?? options.partTolerances[devName.toLowerCase()] ?? options.partTolerances[devName.toUpperCase()] ?? 0) : 0;
+    const mcScale = (devName, pfx) => {
+      const pt = partTol(devName);
+      if (!(pt > 0) || !options.rng || pfx) return 1;
+      const frac = options.mcMode === "uniform" ? (options.rng.next() * 2 - 1)
+        : options.mcMode === "worstcase" ? (options.nextSign ? options.nextSign() : (options.wcSign ?? 1))
+        : Math.max(-1, Math.min(1, options.rng.gaussian() / 3));
+      return 1 + frac * pt;
+    };
     function element(el, prefix, map, depth, P = rootParams) {
       // Subcircuit fan-out is bounded while expanding (10 levels of 10 instances is 10^10
       // elements from 1 KB of text): fail fast instead of exhausting memory.
@@ -496,15 +538,7 @@
           const tc1 = inst.tc1 != null ? num(inst.tc1) : (inst.tc != null ? num(inst.tc) : 0);
           const tc2 = inst.tc2 != null ? num(inst.tc2) : 0;
           const dT = temp - tnom;
-          const partTol = n => options.partTolerances ? (options.partTolerances[n] ?? options.partTolerances[n.toLowerCase()] ?? options.partTolerances[n.toUpperCase()] ?? 0) : 0;
-          const mcScale = pt => {
-            if (!(pt > 0) || !options.rng || prefix) return 1;
-            const frac = options.mcMode === "uniform" ? (options.rng.next() * 2 - 1)
-              : options.mcMode === "worstcase" ? (options.nextSign ? options.nextSign() : (options.wcSign ?? 1))
-              : Math.max(-1, Math.min(1, options.rng.gaussian() / 3));
-            return 1 + frac * pt;
-          };
-          let r = r0 * (1 + tc1 * dT + tc2 * dT * dT) * mcScale(partTol(name));
+          let r = r0 * (1 + tc1 * dT + tc2 * dT * dT) * mcScale(name, prefix);
           if (r === 0) fail(where + ": zero resistance; use a 0 V source.");
           dev.r = r;
           dev.noiseless = tk.slice(4).some(w => /^noiseless$/i.test(w));
@@ -513,27 +547,13 @@
           break;
         }
         case "C": {
-          const ptC = options.partTolerances ? (options.partTolerances[name] ?? options.partTolerances[name.toLowerCase()] ?? options.partTolerances[name.toUpperCase()] ?? 0) : 0;
-          let cVal = value(3);
-          if (ptC > 0 && options.rng && !prefix) {
-            const frac = options.mcMode === "uniform" ? (options.rng.next() * 2 - 1)
-              : options.mcMode === "worstcase" ? (options.nextSign ? options.nextSign() : (options.wcSign ?? 1))
-              : Math.max(-1, Math.min(1, options.rng.gaussian() / 3));
-            cVal *= (1 + frac * ptC);
-          }
+          const cVal = value(3) * mcScale(name, prefix);
           const ic = kv(tk.slice(4)).ic; capacitor(dev, n(1), n(2), cVal, ic != null ? num(ic) : null); break;
         }
         case "L": {
           dev.a = n(1); dev.b = n(2);
-          const ptL = options.partTolerances ? (options.partTolerances[name] ?? options.partTolerances[name.toLowerCase()] ?? options.partTolerances[name.toUpperCase()] ?? 0) : 0;
-          let lVal = value(3);
-          if (ptL > 0 && options.rng && !prefix) {
-            const frac = options.mcMode === "uniform" ? (options.rng.next() * 2 - 1)
-              : options.mcMode === "worstcase" ? (options.nextSign ? options.nextSign() : (options.wcSign ?? 1))
-              : Math.max(-1, Math.min(1, options.rng.gaussian() / 3));
-            lVal *= (1 + frac * ptL);
-          }
-          dev.l = lVal; const ic = kv(tk.slice(4)).ic; if (ic != null) dev.ic = num(ic); branch();
+          dev.l = value(3) * mcScale(name, prefix);
+          const ic = kv(tk.slice(4)).ic; if (ic != null) dev.ic = num(ic); branch();
           dev.ip = 0; dev.vp = 0; dev.coupled = [];
           dev.load = ctx => {
             incidence(ctx, dev.a, dev.b, dev.row);
@@ -930,14 +950,14 @@
     for (const d of ckt.devices) d.load(ctx);
     return ctx;
   }
-  function dc(ckt, an) {
+  function dc(ckt, an, sampleLimit = LIMITS.samples) {
     const src = ckt.byName.get(String(an.source).toLowerCase());
     if (!src || (src.letter !== "V" && src.letter !== "I")) fail(".dc sweeps an independent source; " + an.source + " is not one.");
     const {start, stop} = an; let step = Math.abs(an.step);
     if (![start, stop, step].every(Number.isFinite) || step === 0) fail(".dc needs a non-zero step.");
     const count = Math.floor(Math.abs(stop - start) / step + 1e-9) + 1;
     if (count > 1e5) fail(".dc would take more than 100 000 points.");
-    if (count * ckt.n > LIMITS.samples) fail(".dc would store " + count * ckt.n + " samples (limit " + LIMITS.samples + "); sweep fewer points.");
+    if (count * ckt.n > sampleLimit) fail(".dc would store " + count * ckt.n + " samples (limit " + sampleLimit + "); sweep fewer points.");
     step *= stop >= start ? 1 : -1;
     const sig = signals(ckt), xs = [];
     let x = null;
@@ -949,31 +969,27 @@
     } finally { src.override = null; }
     return {type: "dc", xName: src.name, x: xs, signals: sig};
   }
-  function ac(ckt, an) {
-    const {points, fstart, fstop} = an, sweep = an.sweep || "dec";
-    if (!(fstart > 0) || !(fstop >= fstart) || !(points >= 1)) fail(".ac needs points >= 1 and 0 < fstart <= fstop.");
-    const freqs = [];
-    if (sweep === "lin") for (let i = 0; i < points; i++) freqs.push(points === 1 ? fstart : fstart + (fstop - fstart) * i / (points - 1));
-    else {
-      const per = sweep === "oct" ? Math.log(2) : Math.log(10), total = Math.floor(Math.log(fstop / fstart) / per * points + 1e-9);
-      for (let i = 0; i <= total; i++) freqs.push(fstart * Math.exp(i * per / points));
-      if (freqs[freqs.length - 1] < fstop * (1 - 1e-9)) freqs.push(fstop);
-    }
-    if (freqs.length > 1e5) fail(".ac would take more than 100 000 points.");
-    if (freqs.length * ckt.n * 2 > LIMITS.samples) fail(".ac would store too many samples; use fewer points.");
+  function ac(ckt, an, sampleLimit = LIMITS.samples) {
+    const freqs = freqGrid(an.sweep || "dec", an.points, an.fstart, an.fstop, ".ac");
+    if (freqs.length * ckt.n * 2 > sampleLimit) fail(".ac would store too many samples; use fewer points.");
     const x0 = operatingPoint(ckt, null), G = finalLoad(ckt, x0).A, n = ckt.n;
     const sig = signals(ckt); for (const s of sig) s.im = [];
+    const Ar = new Float64Array(n * n), Ai = new Float64Array(n * n);
+    const br = new Float64Array(n), bi = new Float64Array(n);
+    const xr = new Float64Array(n), xi = new Float64Array(n), piv = new Int32Array(n);
+    const ctx = {n, Ai, br, bi};
     for (const f of freqs) {
-      const w = 2 * Math.PI * f, ctx = {n, Ai: new Float64Array(n * n), br: new Float64Array(n), bi: new Float64Array(n)};
-      const Ar = Float64Array.from(G);
+      const w = 2 * Math.PI * f;
+      Ar.set(G); Ai.fill(0); br.fill(0); bi.fill(0);
       // A much smaller shunt than the DC gmin: at a resonator's motional node (|Z| ~ MΩ) 1e-12 S
       // already reads as ohms of extra loss (|Z|²·G), e.g. +4 Ω on a 50 Ω crystal ESR.
       for (let i = 0; i < ckt.nNodes; i++) Ar[i * n + i] += ckt.opt.gmin * 1e-3;
       for (const d of ckt.devices) { if (d.ac) d.ac(ctx, w); if (d.acRhs) d.acRhs(ctx); }
-      let r;
-      try { r = solveComplex(Ar, ctx.Ai, ctx.br, ctx.bi, n); }
-      catch (e) { if (e.message === "singular") fail("The AC matrix is singular at " + eng(f, "Hz") + " near " + rowName(ckt, e.row) + "."); throw e; }
-      for (let k = 0; k < n; k++) { sig[k].re.push(r[0][k]); sig[k].im.push(r[1][k]); }
+      try {
+        factorComplexLU(Ar, Ai, n, piv);
+        solveComplexLU(Ar, Ai, piv, n, br, bi, false, xr, xi);
+      } catch (e) { if (e.message === "singular") fail("The AC matrix is singular at " + eng(f, "Hz") + " near " + rowName(ckt, e.row) + "."); throw e; }
+      for (let k = 0; k < n; k++) { sig[k].re.push(xr[k]); sig[k].im.push(xi[k]); }
     }
     return {type: "ac", xName: "frequency", x: freqs, signals: sig};
   }
@@ -995,7 +1011,7 @@
     }
     return worst;
   }
-  function tran(ckt, an, deck) {
+  function tran(ckt, an, deck, sampleLimit = LIMITS.samples) {
     const opt = ckt.opt, tstop = an.tstop, tstep = an.tstep, tstart = an.tstart || 0;
     if (!(tstop > 0) || !(tstep > 0) || tstart >= tstop) fail(".tran needs 0 < tstep and tstart < tstop.");
     const tmax = Math.min(an.tmax > 0 ? an.tmax : Infinity, tstep, (tstop - tstart) / 50 || tstep), hmin = tstop * 1e-12;
@@ -1030,7 +1046,7 @@
       t = hit ? nextBp : t + h; x = xn; steps++;
       record(t, x);
       if (times.length > 500000) fail("Transient analysis would store more than 500 000 points; raise the step.");
-      if (times.length * sig.length > LIMITS.samples) fail("Transient analysis would store more than " + LIMITS.samples.toLocaleString("en") + " samples; raise the step or simulate a smaller circuit.");
+      if (times.length * sig.length > sampleLimit) fail("Transient analysis would store more than " + sampleLimit.toLocaleString("en") + " samples; raise the step or simulate a smaller circuit.");
       if (hit) { afterBp = true; hist = [{t, x}]; const gap = (bpList[bi + 1] ?? tstop) - t; h = Math.min(h, tmax, gap > 0 ? gap / 10 : tmax); continue; }
       hist.push({t, x}); if (hist.length > 4) hist.shift();
       afterBp = false;
@@ -1065,30 +1081,34 @@
     const onoise = [], inoise = [], gain = [];
     const contribMap = new Map();
     let prevF = null, prevSv = 0, prevSi = 0, intSv = 0, intSi = 0;
+    const Ar = new Float64Array(n * n), Ai = new Float64Array(n * n), piv = new Int32Array(n);
+    const br = new Float64Array(n), bi = new Float64Array(n);
+    const xr = new Float64Array(n), xi = new Float64Array(n);
+    const zr = new Float64Array(n), zi = new Float64Array(n);
+    const wr = new Float64Array(n), wi = new Float64Array(n);
+    const ctx = {n, Ai, br, bi};
     for (const f of freqs) {
       const w = 2 * Math.PI * f;
-      const Ar = Float64Array.from(G), Ai = new Float64Array(n * n);
+      Ar.set(G); Ai.fill(0);
       for (let i = 0; i < ckt.nNodes; i++) Ar[i * n + i] += ckt.opt.gmin * 1e-3;
-      const ctx = {n, Ai, br: new Float64Array(n), bi: new Float64Array(n)};
       for (const d of ckt.devices) if (d.ac) d.ac(ctx, w);
-      // 1. Input-to-output transfer function H(f) with unit stimulus on src.
-      const brIn = new Float64Array(n), biIn = new Float64Array(n);
-      if (src.letter === "V") brIn[src.row] = 1;
-      else { if (src.a >= 0) brIn[src.a] -= 1; if (src.b >= 0) brIn[src.b] += 1; }
-      let rIn;
-      try { rIn = solveComplex(Float64Array.from(Ar), Float64Array.from(Ai), brIn, biIn, n); }
+      // Factor M = P^-1 L U once per frequency, then solve both forward (M x = b_in) and adjoint (M^T z = e_out).
+      try { factorComplexLU(Ar, Ai, n, piv); }
       catch (e) { if (e.message === "singular") fail("The noise matrix is singular at " + eng(f, "Hz") + " near " + rowName(ckt, e.row) + "."); throw e; }
-      const hr = (outPos >= 0 ? rIn[0][outPos] : 0) - (outNeg >= 0 ? rIn[0][outNeg] : 0);
-      const hi = (outPos >= 0 ? rIn[1][outPos] : 0) - (outNeg >= 0 ? rIn[1][outNeg] : 0);
+      // 1. Input-to-output transfer function H(f) with unit stimulus on src.
+      br.fill(0); bi.fill(0);
+      if (src.letter === "V") br[src.row] = 1;
+      else { if (src.a >= 0) br[src.a] -= 1; if (src.b >= 0) br[src.b] += 1; }
+      solveComplexLU(Ar, Ai, piv, n, br, bi, false, xr, xi);
+      const hr = (outPos >= 0 ? xr[outPos] : 0) - (outNeg >= 0 ? xr[outNeg] : 0);
+      const hi = (outPos >= 0 ? xi[outPos] : 0) - (outNeg >= 0 ? xi[outNeg] : 0);
       const hMag = Math.hypot(hr, hi);
       gain.push(hMag);
-      // 2. Adjoint solve M^T * z = e_out.
-      const ArT = new Float64Array(n * n), AiT = new Float64Array(n * n);
-      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { ArT[i * n + j] = Ar[j * n + i]; AiT[i * n + j] = Ai[j * n + i]; }
-      const brOut = new Float64Array(n), biOut = new Float64Array(n);
-      if (outPos >= 0) brOut[outPos] = 1;
-      if (outNeg >= 0) brOut[outNeg] = -1;
-      const [zr, zi] = solveComplex(ArT, AiT, brOut, biOut, n);
+      // 2. Adjoint solve M^T * z = e_out reusing the same LU factorization.
+      br.fill(0); bi.fill(0);
+      if (outPos >= 0) br[outPos] = 1;
+      if (outNeg >= 0) br[outNeg] = -1;
+      solveComplexLU(Ar, Ai, piv, n, br, bi, true, zr, zi, wr, wi);
       let sv = 0;
       for (const d of ckt.devices) {
         if (!d.noise) continue;
@@ -1177,26 +1197,54 @@
     return out;
   }
 
-  // Evaluate a waveform expression over a simulation result, returning a Float64Array over res.x.
+  // Evaluate a waveform expression over a simulation result, returning a number array over res.x.
   function evalWaveform(exprText, res, params, funcs) {
     let src = String(exprText ?? "").trim();
     if (/^\{[^]*\}$/.test(src) || /^'[^]*'$/.test(src)) src = src.slice(1, -1).trim();
-    // Handle db(v(out)), mag(v(out)), ph(v(out)) wrappers for AC measurements.
+    const applyWrap = (w, sigObj) => {
+      if (w === "db") return db(sigObj);
+      if (w === "mag") return mag(sigObj);
+      if (w === "ph" || w === "phase") return phase(sigObj);
+      if (w === "im") return sigObj.im || sigObj.re.map(() => 0);
+      return sigObj.re;
+    };
+    // Handle db(v(out)), mag(v(out)), ph(v(out)) wrappers only when the final ')' closes the opening '('.
     let wrap = null;
-    const wm = /^(db|mag|ph|phase|re|im)\s*\((.+)\)$/i.exec(src);
-    if (wm) { wrap = wm[1].toLowerCase(); src = wm[2].trim(); }
+    const wm = /^(db|mag|ph|phase|re|im)\s*\(/i.exec(src);
+    if (wm && src.endsWith(")")) {
+      let depth = 0, closesAtEnd = true;
+      for (let i = wm[0].length - 1; i < src.length; i++) {
+        if (src[i] === "(") depth++;
+        else if (src[i] === ")") {
+          depth--;
+          if (depth === 0 && i < src.length - 1) { closesAtEnd = false; break; }
+        }
+      }
+      if (closesAtEnd && depth === 0) {
+        wrap = wm[1].toLowerCase();
+        src = src.slice(wm[0].length, -1).trim();
+      }
+    }
     // Fast path for a direct signal like v(out), i(v1), onoise_spectrum, inoise_spectrum.
     const direct = signal(res, src) || (res.signals || []).find(g => g.name.toLowerCase() === src.toLowerCase());
     if (direct) {
-      if (wrap === "db") return db(direct);
-      if (wrap === "mag" || (res.type === "ac" && !wrap)) return mag(direct);
-      if (wrap === "ph" || wrap === "phase") return phase(direct);
-      if (wrap === "im") return direct.im || direct.re.map(() => 0);
-      return direct.re;
+      if (wrap) return applyWrap(wrap, direct);
+      return res.type === "ac" ? mag(direct) : direct.re;
     }
+    // Pre-resolve embedded db(v(...)), ph(v(...)), etc. inside compound expressions like `db(v(out)) - db(v(in))`.
+    const extraSigs = new Map();
+    let extraIdx = 0;
+    src = src.replace(/\b(db|mag|ph|phase|re|im)\s*\(\s*([vi]\(\s*[^)]+\s*\))\s*\)/gi, (_, w, ref) => {
+      const s = signal(res, ref);
+      if (!s) fail("Signal " + ref + " not found in .meas.");
+      const key = "__meas_w" + (extraIdx++);
+      extraSigs.set(key, applyWrap(w.toLowerCase(), s));
+      return "v(" + key + ")";
+    });
     const parsed = EX().parse(src, {funcs});
     const fn = EX().compile(parsed, params || {}, {funcs});
     const varSigs = parsed.vars.map(v => {
+      if (v.t === "v" && extraSigs.has(v.node)) return extraSigs.get(v.node);
       const s = signal(res, v.t === "v" ? "v(" + v.node + ")" : "i(" + v.name + ")");
       if (!s) fail("Signal " + (v.t === "v" ? "v(" + v.node + ")" : "i(" + v.name + ")") + " not found in .meas.");
       return res.type === "ac" ? mag(s) : s.re;
@@ -1256,7 +1304,7 @@
         if (res.type === "op") {
           const fm = /^(?:find\s+)?(.+)$/i.exec(spec);
           const expr = fm[1].trim();
-          const fakeRes = {type: "op", x: [0], signals: [...Object.entries(res.nodes || {}).map(([k, v]) => ({name: "v(" + k + ")", kind: "v", re: [v]})), ...Object.entries(res.currents || {}).map(([k, v]) => ({name: "i(" + k + ")", kind: "i", re: [v]}))]};
+          const fakeRes = {type: "op", temp: res.temp, x: [0], signals: [...Object.entries(res.nodes || {}).map(([k, v]) => ({name: "v(" + k + ")", kind: "v", re: [v]})), ...Object.entries(res.currents || {}).map(([k, v]) => ({name: "i(" + k + ")", kind: "i", re: [v]}))]};
           val = evalWaveform(expr, fakeRes, envParams, deck.funcs)[0];
           envParams[m.name.toLowerCase()] = val;
           results.push({name: m.name, analysis: res.type, value: val, ok: Number.isFinite(val)});
@@ -1331,9 +1379,14 @@
           const sx = [], sy = [];
           for (let i = 0; i < res.x.length; i++) if (res.x[i] >= lo - 1e-18 && res.x[i] <= hi + 1e-18) { sx.push(res.x[i]); sy.push(ys[i]); }
           if (!sx.length) throw Error("No samples inside [FROM, TO].");
-          if (opName === "max") val = Math.max(...sy);
-          else if (opName === "min") val = Math.min(...sy);
-          else if (opName === "pp") val = Math.max(...sy) - Math.min(...sy);
+          if (opName === "max" || opName === "min" || opName === "pp") {
+            let mn = sy[0], mx = sy[0];
+            for (let i = 1; i < sy.length; i++) {
+              if (sy[i] < mn) mn = sy[i];
+              if (sy[i] > mx) mx = sy[i];
+            }
+            val = opName === "max" ? mx : opName === "min" ? mn : mx - mn;
+          }
           else {
             let area = 0, areaSq = 0;
             for (let i = 1; i < sx.length; i++) {
@@ -1412,11 +1465,12 @@
       }
     }
     ckt.iterations = 0;
+    const sampleLimit = Math.min(LIMITS.samples, options.maxSamples || LIMITS.samples);
     let res;
     if (an.type === "op") res = op(ckt, deck);
-    else if (an.type === "dc") res = dc(ckt, an);
-    else if (an.type === "ac") res = ac(ckt, an);
-    else if (an.type === "tran") res = tran(ckt, an, deck);
+    else if (an.type === "dc") res = dc(ckt, an, sampleLimit);
+    else if (an.type === "ac") res = ac(ckt, an, sampleLimit);
+    else if (an.type === "tran") res = tran(ckt, an, deck, sampleLimit);
     else if (an.type === "noise") res = noise(ckt, an);
     else fail("Unknown analysis " + an.type + ".");
     res.analysis = an; res.title = deck.title; res.warnings = ckt.warnings;
@@ -1445,6 +1499,7 @@
       const runs = dist === "worstcase" ? Math.max(4, Math.min(LIMITS.steps, Math.round(mc.runs || 8))) : Math.max(1, Math.min(LIMITS.steps, Math.round(mc.runs || 20)));
       const rng = EX().makeRng(seed);
       const samples = [];
+      let totalSamples = 0;
       for (let i = 0; i < runs; i++) {
         let bit = 0;
         const nextSign = dist === "worstcase" ? () => {
@@ -1453,7 +1508,11 @@
           return rng.next() < 0.5 ? -1 : 1;
         } : null;
         const wcSign = i % 2 === 0 ? -1 : 1;
-        const r = simulateSingle(deck, an, {...options, monteCarlo: null, rng, mcMode: dist, wcSign, nextSign});
+        const remaining = LIMITS.samples - totalSamples;
+        if (remaining <= 0) fail("Monte Carlo exceeded the " + LIMITS.samples.toLocaleString("en") + " cumulative sample limit; reduce runs or points.");
+        const r = simulateSingle(deck, an, {...options, monteCarlo: null, rng, mcMode: dist, wcSign, nextSign, maxSamples: remaining});
+        totalSamples += (r.x?.length || 1) * (r.signals?.length || 1) * (r.type === "ac" ? 2 : 1);
+        if (totalSamples > LIMITS.samples) fail("Monte Carlo exceeded the " + LIMITS.samples.toLocaleString("en") + " cumulative sample limit; reduce runs or points.");
         samples.push({run: i + 1, result: r, measures: r.measures || []});
       }
       const measByName = {};
@@ -1465,7 +1524,7 @@
       }
       const measStats = {};
       for (const [k, vals] of Object.entries(measByName)) measStats[k] = statsOf(vals);
-      const primary = samples[0].result;
+      const primary = {...samples[0].result};
       primary.monteCarlo = {runs, seed, distribution: dist, samples, measures: measStats};
       primary.steps = samples.map(s => ({label: "MC #" + s.run, params: {run: s.run}, temp: s.result.temp, result: s.result, measures: s.measures}));
       primary.stepped = true;
@@ -1489,8 +1548,14 @@
       for (const v of values) walk(idx + 1, [...acc, {def, value: v}]);
     };
     walk(0, []);
-    const rng = options.rng || (deck.params && Object.values(deck.params).some(v => /\b(mc|gauss|flat|unif|aunif|agauss)\s*\(/i.test(String(v))) ? EX().makeRng(options.seed || 1) : null);
+    const STOCHASTIC_RE = /\b(?:mc|wc|gauss|flat|unif|aunif|agauss)\s*\(/i;
+    const scanStochastic = list => (list || []).some(el => (el.tokens || []).some(t => STOCHASTIC_RE.test(String(t))) || (el.parsed?.text && STOCHASTIC_RE.test(el.parsed.text)));
+    const usesStochastic = (deck.params && Object.values(deck.params).some(v => STOCHASTIC_RE.test(String(v))))
+      || scanStochastic(deck.elements)
+      || Object.values(deck.subckts || {}).some(s => scanStochastic(s.elements));
+    const rng = options.rng || (usesStochastic ? EX().makeRng(options.seed || 1) : null);
     const stepResults = [];
+    let totalStepSamples = 0;
     for (const combo of combos) {
       const paramOverrides = {...(options.paramOverrides || {})};
       const sourceOverrides = {...(options.sourceOverrides || {})};
@@ -1501,10 +1566,14 @@
         else if (def.kind === "temp") { temp = value; paramsUsed.temp = value; labelParts.push("T=" + value + "°C"); }
         else { sourceOverrides[def.target] = value; paramsUsed[def.target] = value; labelParts.push(def.target + "=" + eng(value)); }
       }
-      const r = simulateSingle(deck, an, {...options, paramOverrides, sourceOverrides, temp, rng, mcMode: rng ? (options.mcMode || "gaussian") : "nominal"});
+      const remaining = LIMITS.samples - totalStepSamples;
+      if (remaining <= 0) fail(".step exceeded the " + LIMITS.samples.toLocaleString("en") + " cumulative sample limit; reduce steps or points.");
+      const r = simulateSingle(deck, an, {...options, paramOverrides, sourceOverrides, temp, rng, mcMode: rng ? (options.mcMode || "gaussian") : "nominal", maxSamples: remaining});
+      totalStepSamples += (r.x?.length || 1) * (r.signals?.length || 1) * (r.type === "ac" ? 2 : 1);
+      if (totalStepSamples > LIMITS.samples) fail(".step exceeded the " + LIMITS.samples.toLocaleString("en") + " cumulative sample limit; reduce steps or points.");
       stepResults.push({label: labelParts.join(", "), params: paramsUsed, temp: r.temp, result: r, measures: r.measures || []});
     }
-    const primary = stepResults[0].result;
+    const primary = {...stepResults[0].result};
     primary.steps = stepResults;
     primary.stepped = true;
     primary.stepParams = stepDefs.map(s => ({kind: s.kind, target: s.target}));

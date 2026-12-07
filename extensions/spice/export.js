@@ -142,7 +142,7 @@
     try {
       const Vn = vendor();
       if (Vn?.importText) {
-        const rep = Vn.importText(block);
+        const rep = Vn.importText(block, {hash: false});
         if (rep.ok && rep.text) block = rep.text;
       }
     } catch {}

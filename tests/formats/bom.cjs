@@ -337,4 +337,34 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
   // 20 ms here for 4,000 parts; the bound only catches an order-of-magnitude regression.
   assert.ok(tc+tb<150,"collect + build of 4,000 parts took "+(tc+tb).toFixed(0)+" ms");
 }
+
+// Explicit item.partChoices overrides stale def.parameters MPN unless overridden by an active variant.
+{
+  require("../../app/packages/bom/part-choices.js");
+  require("../../app/packages/editor-tools/variants.js");
+  const PC = WafflePartChoices, V = WaffleVariants;
+  const p = WaffleParts.example(), [sch] = p.documents;
+  const r1 = sch.items.find(i => i.ref === "R1");
+  const def = p.library.find(d => d.id === r1.def);
+  def.parameters = {...(def.parameters || {}), "Manufacturer Part Number": "STALE-DEF-MPN", Manufacturer: "StaleCo"};
+  PC.set(r1, [{mpn: "EXPLICIT-ITEM-MPN", manufacturer: "FreshCo", rank: 1, status: "preferred"}], {syncPrimary: false});
+  const c1 = B.collect(p, {source: "schematic"});
+  const e1 = c1.parts.find(x => x.ref === "R1");
+  assert.equal(e1.mpn, "EXPLICIT-ITEM-MPN", "explicit item.partChoices wins over stale def.parameters MPN");
+  assert.equal(e1.manufacturer, "FreshCo", "explicit item.partChoices manufacturer wins over stale def.parameters");
+
+  // Active variant MPN override still takes precedence over item.partChoices.
+  const v = V.create(p, {name: "AltMpn"});
+  V.setParts(p, v.id, [V.keyOf(r1)], {params: {"Manufacturer Part Number": "VARIANT-MPN"}});
+  V.setActive(p, v.id);
+  const c2 = B.collect(p, {source: "schematic"});
+  const e2 = c2.parts.find(x => x.ref === "R1");
+  assert.equal(e2.mpn, "VARIANT-MPN", "active variant MPN override takes precedence over item.partChoices");
+
+  // Shared syncPrimaryParams({existingOnly: true}) updates existing keys without adding new ones.
+  const target = {parameters: {MPN: "OLD"}};
+  assert.equal(PC.syncPrimaryParams(target, [{mpn: "NEW", manufacturer: "Mfr", rank: 1, status: "preferred"}], {existingOnly: true}), true);
+  assert.equal(target.parameters.MPN, "NEW");
+  assert.equal(target.parameters.Manufacturer, undefined, "existingOnly does not invent absent Manufacturer key");
+}
 console.log("bom tests passed");

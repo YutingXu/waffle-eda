@@ -365,5 +365,167 @@ function near(name, got, want, tol = 1e-4, abs = 0) {
   }
   assert.ok(mockRes.warnings.some(w => /Stripped/.test(w)));
 
+  // ------------------------------------------------------------------ 11. .func defined AFTER B source (top-level & .subckt)
+  {
+    const lateFuncDeck = [
+      "* .func defined after B card",
+      "V1 in 0 3",
+      "B1 out 0 V={double_plus(V(in), 1.5)}",
+      "X1 in subout GAIN2",
+      "R1 out 0 1k",
+      "R2 subout 0 1k",
+      ".subckt GAIN2 a b",
+      "Bsub b 0 V={double_plus(V(a), 0)}",
+      ".ends GAIN2",
+      ".func double_plus(x, y) = 2*x + y",
+      ".op"
+    ].join("\n");
+    const r = S.simulate(lateFuncDeck, {type: "op"});
+    near("late .func top-level B", r.nodes.out, 7.5, 1e-9);
+    near("late .func inside .subckt B", r.nodes.subout, 6.0, 1e-9);
+  }
+
+  // ------------------------------------------------------------------ 12. No circular references in .step and Monte Carlo results
+  {
+    const stepDeck = "* step json\n.param Rval=1k\nV1 in 0 10\nR1 in out {Rval}\nR2 out 0 1k\n.step param Rval list 1k 3k\n.op";
+    const sr = S.simulate(stepDeck, {type: "op"});
+    assert.doesNotThrow(() => JSON.stringify(sr), ".step result must serialize cleanly to JSON (no self-cycle)");
+    assert.doesNotThrow(() => structuredClone(sr), ".step result must structuredClone cleanly");
+    assert.notEqual(sr.steps[0].result, sr, "steps[0].result must not self-reference primary");
+
+    const mcDeck = "* mc json\n.param Rval={mc(1k, 0.05)}\nV1 in 0 10\nR1 in out {Rval}\nR2 out 0 1k\n.op";
+    const mr = S.simulate(mcDeck, {type: "op"}, {monteCarlo: {distribution: "gaussian", runs: 5, seed: 7}});
+    assert.doesNotThrow(() => JSON.stringify(mr), "MC result must serialize cleanly to JSON (no self-cycle)");
+    assert.doesNotThrow(() => structuredClone(mr), "MC result must structuredClone cleanly");
+    assert.notEqual(mr.monteCarlo.samples[0].result, mr, "samples[0].result must not self-reference primary");
+    assert.notEqual(mr.steps[0].result, mr, "MC steps[0].result must not self-reference primary");
+  }
+
+  // ------------------------------------------------------------------ 13. .meas compound db() diff, .meas op temp, and large-array max/min/pp
+  {
+    const acMeasDeck = [
+      "* compound db() diff in .meas ac",
+      "V1 in 0 AC 2",
+      "R1 in out 1k",
+      "R2 out 0 1k",
+      ".ac dec 5 100 1k",
+      ".meas ac gain_db FIND db(v(out)) - db(v(in)) AT=100"
+    ].join("\n");
+    const ar = S.simulate(acMeasDeck);
+    const gm = ar.measures.find(m => m.name === "gain_db");
+    assert.ok(gm && gm.ok, "compound db(v(out)) - db(v(in)) .meas succeeds: " + (gm?.error || ""));
+    near("compound db diff -6.02 dB", gm.value, 20 * Math.log10(0.5), 1e-4);
+
+    const opTempDeck = "* .meas op temp\nV1 in 0 1\nR1 in 0 1k\n.temp 85\n.op\n.meas op t_read FIND temp";
+    const or = S.simulate(opTempDeck);
+    const tm = or.measures.find(m => m.name === "t_read");
+    assert.ok(tm && tm.ok, ".meas op temp succeeds");
+    near(".meas op sees .temp 85", tm.value, 85, 1e-9);
+
+    // Large array (> 150k samples) must not throw RangeError in max/min/pp.
+    const bigN = 160000;
+    const xs = new Array(bigN), ys = new Array(bigN);
+    for (let i = 0; i < bigN; i++) { xs[i] = i * 1e-6; ys[i] = Math.sin(i * 0.01) * 5; }
+    const bigRes = {type: "tran", x: xs, signals: [{name: "v(out)", kind: "v", re: ys}]};
+    const bigDeck = {measures: [
+      {analysis: "tran", name: "vmax", spec: "MAX v(out)"},
+      {analysis: "tran", name: "vmin", spec: "MIN v(out)"},
+      {analysis: "tran", name: "vpp", spec: "PP v(out)"}
+    ], funcs: {}};
+    const bigMeas = S.evaluateMeasures(bigRes, bigDeck, {});
+    assert.ok(bigMeas.every(m => m.ok), "large-array .meas max/min/pp must not overflow call stack");
+    near("large-array vpp ~ 10", bigMeas.find(m => m.name === "vpp").value, 10, 1e-3);
+  }
+
+  // ------------------------------------------------------------------ 14. .step PRNG detection for wc() and inline element {mc(...)}
+  {
+    const wcStepDeck = [
+      "* .step with inline element {mc(...)} and wc()",
+      "V1 in 0 10",
+      "R1 in out {mc(1k, 0.2)}",
+      "R2 out 0 {wc(1k, 0.2)}",
+      ".step param run 1 6 1",
+      ".op"
+    ].join("\n");
+    const wr = S.simulate(wcStepDeck, {type: "op"});
+    const outs = wr.steps.map(s => s.result.nodes.out);
+    const uniq = new Set(outs.map(v => v.toFixed(6)));
+    assert.ok(uniq.size >= 3, ".step with inline {mc()} and {wc()} must activate PRNG across runs (got " + uniq.size + " distinct values)");
+  }
+
+  // ------------------------------------------------------------------ 15. Bench save/load preserves 6D fields + .noise CSV export
+  {
+    const extMain = require("../../extensions/spice/main.js");
+    const cmds = new Map();
+    let storedBenches = [];
+    const exports = [];
+    const fakeApi = {
+      commands: {register: (id, fn) => cmds.set(id, fn)},
+      ui: {
+        registerPanel: () => {},
+        setPanel: async () => {},
+        showPanel: async () => {},
+        updatePanel: async () => {},
+        setOverlay: async () => {},
+        locate: async () => {},
+        decorations: {set: async () => {}, clear: async () => {}}
+      },
+      events: {on: () => {}},
+      project: {
+        info: async () => ({name: "Bench6D", documents: [{id: "doc1", kind: "schematic"}]}),
+        netlist: async () => ({
+          components: [
+            {id: "v1", ref: "V1", value: "DC 1 AC 1", sheet: "doc1", pins: [{number: "1", name: "+", net: "IN"}, {number: "2", name: "-", net: "GND"}]},
+            {id: "r1", ref: "R1", value: "1k", sheet: "doc1", pins: [{number: "1", name: "1", net: "IN"}, {number: "2", name: "2", net: "OUT"}]},
+            {id: "r2", ref: "R2", value: "1k", sheet: "doc1", pins: [{number: "1", name: "1", net: "OUT"}, {number: "2", name: "2", net: "GND"}]}
+          ]
+        })
+      },
+      items: {list: async () => [
+        {id: "v1", ref: "V1", value: "DC 1 AC 1", def: "d-v"},
+        {id: "r1", ref: "R1", value: "1k", def: "d-r"},
+        {id: "r2", ref: "R2", value: "1k", def: "d-r"}
+      ]},
+      defs: {list: async () => [{id: "d-v", name: "V"}, {id: "d-r", name: "R"}]},
+      documents: {active: async () => ({id: "doc1"}), activate: async () => {}},
+      selection: {get: async () => []},
+      simulation: {get: async () => ({version: 2, benches: storedBenches, models: []}), model: async () => null},
+      proposals: {propose: async (edits) => { storedBenches = edits[0].value; return {applied: true}; }},
+      files: {export: async (name, data) => { exports.push({name, data}); return name; }},
+      assets: {read: async () => null},
+      external: {status: async () => ({})}
+    };
+    extMain.activate(fakeApi, {subscriptions: []});
+    await cmds.get("spice.analysis")("noise");
+    await cmds.get("spice.saveBench")({
+      name: "Noise6D", outPos: "OUT", outNeg: "0", source: "V1", sweep: "dec", points: 5, fstart: "100", fstop: "10k",
+      temp: "85", stepCard: ".step param k list 1 2", measCards: ".meas op v1 FIND v(out)",
+      mcMode: "uniform", mcRuns: 12, mcSeed: 42
+    });
+    assert.equal(storedBenches.length, 1);
+    const saved = storedBenches[0];
+    assert.equal(saved.temp, "85");
+    assert.equal(saved.stepCard, ".step param k list 1 2");
+    assert.equal(saved.measCards, ".meas op v1 FIND v(out)");
+    assert.equal(saved.mcMode, "uniform");
+    assert.equal(saved.mcRuns, 12);
+    assert.equal(saved.mcSeed, 42);
+
+    // Reload in a fresh activation and verify all 6D fields survive + .noise CSV export has columns!
+    const cmds2 = new Map();
+    const fakeApi2 = {...fakeApi, commands: {register: (id, fn) => cmds2.set(id, fn)}};
+    extMain.activate(fakeApi2, {subscriptions: []});
+    // Clear step/mc for a single clean noise run, then export CSV.
+    storedBenches[0] = {...saved, stepCard: "", mcMode: "off"};
+    await cmds2.get("spice.run")();
+    await cmds2.get("spice.exportCsv")();
+    const csvExp = exports.find(x => x.name === "simulation-noise.csv");
+    assert.ok(csvExp, "noise CSV exported as simulation-noise.csv");
+    const csvLines = csvExp.data.trim().split("\n");
+    assert.ok(csvLines[0].includes("onoise_spectrum") && csvLines[0].includes("inoise_spectrum") && csvLines[0].includes("gain"),
+      "noise CSV header includes noise spectrum and gain columns: " + csvLines[0]);
+    assert.ok(csvLines.length > 5 && csvLines[1].split(",").length === 4, "noise CSV has 4 data columns per row");
+  }
+
   console.log("spice-advanced tests passed");
 })().catch(e => { console.error(e); process.exit(1); });

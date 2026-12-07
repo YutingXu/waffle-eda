@@ -33,6 +33,10 @@ exports.activate = function (api, context) {
     st.engine = Object.hasOwn(ENGINES, bench.engine) ? bench.engine : "builtin";
     const a = bench.analyses?.[0] || {}, kind = a.type || a.kind;
     if (ANALYSES.some(([k]) => k === kind)) { st.analysis = kind; applyFields(a); }
+    applyFields({
+      temp: bench.temp, stepCard: bench.stepCard, measCards: bench.measCards,
+      mcMode: bench.mcMode, mcRuns: bench.mcRuns, mcSeed: bench.mcSeed
+    });
     if (Array.isArray(bench.probes)) st.probes = bench.probes.filter(n => typeof n === "string").slice(0, 50);
   }
   function applyFields(values = {}) {
@@ -75,8 +79,12 @@ exports.activate = function (api, context) {
     const id = before?.id || ("spice-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10));
     const owner = st.project, existingAnalyses = Array.isArray(before?.analyses) ? before.analyses : [];
     const prior = existingAnalyses[0], sameAnalysis = (prior?.type || prior?.kind) === st.analysis;
-    const bench = {...before, id, name: st.name, engine: st.engine, probes: st.probes,
-      analyses: [{...(sameAnalysis ? prior : {}), type: st.analysis, ...st[st.analysis]}, ...existingAnalyses.slice(1)]};
+    const bench = {
+      ...before, id, name: st.name, engine: st.engine, probes: st.probes,
+      temp: st.temp, stepCard: st.stepCard, measCards: st.measCards,
+      mcMode: st.mcMode, mcRuns: st.mcRuns, mcSeed: st.mcSeed,
+      analyses: [{...(sameAnalysis ? prior : {}), type: st.analysis, ...st[st.analysis]}, ...existingAnalyses.slice(1)]
+    };
     const benches = before ? st.benches.map(b => b?.id === id ? bench : b) : [...st.benches, bench];
     const reply = await api.proposals.propose([{target: "project", path: ["simulation", "benches"], value: benches}], {label: "Save SPICE bench " + st.name});
     if (owner === st.project && (reply.applied || reply.unchanged)) { st.benches = benches; if (st.bench === before) st.bench = bench; }
@@ -587,8 +595,16 @@ exports.activate = function (api, context) {
     return api.files.export(safeFile(st.title || "design") + ".cir", out.text);
   }));
   api.commands.register("spice.exportCsv", guard(async () => {
-    const R = st.result; if (!R || R.res.type === "op") throw Error("Run a DC, AC or transient analysis first.");
-    const res = R.res, list = traces(res), head = [res.type === "tran" ? "time" : res.xName];
+    const R = st.result; if (!R || R.res.type === "op") throw Error("Run a DC, AC, transient or noise analysis first.");
+    const res = R.res;
+    if (res.type === "noise") {
+      const unit = res.inputUnit || "V";
+      const gainSig = res.signals?.find(s => s.name === "gain")?.re || [];
+      const head = ["frequency", "onoise_spectrum (V/sqrt(Hz))", "inoise_spectrum (" + unit + "/sqrt(Hz))", "gain"];
+      const rows = res.x.map((x, i) => [x, res.onoise_spectrum?.[i] ?? "", res.inoise_spectrum?.[i] ?? "", gainSig[i] ?? ""].join(","));
+      return api.files.export("simulation-noise.csv", head.join(",") + "\n" + rows.join("\n") + "\n");
+    }
+    const list = traces(res), head = [res.type === "tran" ? "time" : res.xName];
     for (const t of list) head.push(...(res.type === "ac" ? [t.name + " dB", t.name + " deg"] : [t.name]));
     const cols = list.map(t => (res.type === "ac" ? [S.db(t.s), S.phase(t.s)] : [t.s.re])).flat();
     const rows = res.x.map((x, i) => [x, ...cols.map(c => c[i])].join(","));
@@ -608,6 +624,21 @@ exports.activate = function (api, context) {
     for (const k of ["tstep", "tstop", "tstart", "tmax", "fstart", "fstop", "start", "stop", "step", "points"]) if (typeof a[k] === "string") a[k] = S.num(a[k]);
     const extraDirs = Array.isArray(args.directives) ? args.directives.map(s => String(s || "").trim()).filter(Boolean)
       : typeof args.directives === "string" ? args.directives.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
+    if (bench) {
+      if (args.temp == null && bench.temp && String(bench.temp).trim() && String(bench.temp).trim() !== "27" && !extraDirs.some(d => /^\.temp\b/i.test(d))) {
+        extraDirs.push(".temp " + String(bench.temp).trim());
+      }
+      if (bench.stepCard && String(bench.stepCard).trim() && !extraDirs.some(d => /^\.step\b/i.test(d))) {
+        const s = String(bench.stepCard).trim();
+        extraDirs.push(/^\.step\b/i.test(s) ? s : ".step " + s);
+      }
+      if (bench.measCards && String(bench.measCards).trim()) {
+        for (const raw of String(bench.measCards).split(/\r?\n|;/)) {
+          const s = raw.trim();
+          if (s) extraDirs.push(/^\.meas/i.test(s) ? s : ".meas " + s);
+        }
+      }
+    }
     let text = args.netlist, nodeOf = n => n, out = null;
     if (!text) {
       out = await netlist(a, extraDirs);
@@ -621,6 +652,7 @@ exports.activate = function (api, context) {
     const simOpts = {};
     if (args.temp != null) simOpts.temp = typeof args.temp === "string" ? S.num(args.temp) : args.temp;
     if (args.monteCarlo) simOpts.monteCarlo = args.monteCarlo;
+    else if (bench?.mcMode && bench.mcMode !== "off") simOpts.monteCarlo = {distribution: bench.mcMode, runs: bench.mcRuns || 20, seed: bench.mcSeed ?? 1};
     if (args.four) simOpts.four = args.four;
     const res = await solve(engine, text, a, out || {}, simOpts);
     return summary({res, an: a, nodeOf, nodeMap: out?.nodeMap || {}}, args.probes || bench?.probes, text);

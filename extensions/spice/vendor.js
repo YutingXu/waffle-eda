@@ -23,9 +23,31 @@
     return null;
   }
 
-  // Deterministic lightweight SHA-256 fallback (pure JS) when WebCrypto isn't synchronous.
+  // Shared sandbox card-stripping denylist used by both vendor import and ngspice-wasm.
+  const FORBIDDEN_CARD = /^\.(?:control|endc|include|inc|lib|osdi|hdl|verilog|csdf)\b|^\s*(?:shell|source|codemodel|pre_osdi|osdi|wrdata|write|print|plot)\b/i;
+
+  function uniqueSymbolPins(symbolPins) {
+    const out = [], seen = new Set();
+    for (const p of symbolPins || []) {
+      const num = String(p?.number ?? "").trim();
+      if (!num || seen.has(num)) continue;
+      seen.add(num);
+      out.push({
+        ...p,
+        number: num,
+        name: String(p?.name ?? "").trim(),
+        fn: String(p?.fn ?? "").trim(),
+        x: Number(p?.x) || 0,
+        y: Number(p?.y) || 0,
+        noConnect: !!p?.noConnect
+      });
+    }
+    return out;
+  }
+
+  // Deterministic lightweight SHA-256 fallback (pure JS) when WaffleSHA256 isn't loaded.
   function sha256Hex(str) {
-    if (globalThis.WaffleSHA256?.hex) return globalThis.WaffleSHA256.hex(str);
+    if (globalThis.WaffleSHA256?.text) return globalThis.WaffleSHA256.text(str);
     const bytes = new TextEncoder().encode(String(str ?? ""));
     const K = [
       0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
@@ -163,13 +185,7 @@
 
   // Four-step pin auto-mapper: exact name -> synonym -> vendor comment hint -> pin number -> positional.
   function suggestPinMap(symbolPins, ports, commentHints = {}) {
-    const uniquePins = [], seenNum = new Set();
-    for (const p of symbolPins || []) {
-      const num = String(p?.number ?? "").trim();
-      if (!num || seenNum.has(num)) continue;
-      seenNum.add(num);
-      uniquePins.push({number: num, name: String(p?.name ?? "").trim(), fn: String(p?.fn ?? "").trim(), noConnect: !!p?.noConnect});
-    }
+    const uniquePins = uniqueSymbolPins(symbolPins);
     const list = (ports || []).map(x => String(x ?? "").trim()).filter(Boolean);
     const map = {}, usedPins = new Set(), usedPorts = new Set(), reasons = {};
     const bind = (pin, port, reason) => { map[pin.number] = port; usedPins.add(pin.number); usedPorts.add(port); reasons[pin.number] = reason; };
@@ -245,10 +261,10 @@
       const tr = line.trim();
       if (!tr) { continue; }
       if (tr.startsWith("*")) { commentBuf.push(tr); continue; }
-      // HSPICE $ end-of-line comments
-      if (/\s\$/.test(line) && !/\$CDN/i.test(line)) {
+      // HSPICE $ end-of-line comments (preserve PSpice global nodes $G_*, $D_*, $N_* and $CDN markers)
+      if (/\s\$(?![GDN]_|CDN)/i.test(line)) {
         dialectScore.hspice++;
-        line = line.replace(/\s\$.*$/, "");
+        line = line.replace(/\s\$(?![GDN]_|CDN).*$/i, "");
       }
       // Strip ; comments
       const semi = line.indexOf(";");
@@ -272,26 +288,23 @@
       let t = c.text;
       const first = t.split(/\s+/)[0], cmd = first.toLowerCase();
 
-      // Security: strip .control blocks and filesystem/executable cards.
+      // Security: strip .control blocks and filesystem/executable cards (shared denylist with ngspice-wasm).
       if (cmd === ".control") { inControl = true; stripped.push({line: c.line, card: ".control"}); continue; }
       if (cmd === ".endc") { inControl = false; continue; }
       if (inControl) continue;
-      if (/^\.(?:include|inc|lib|osdi|hdl|verilog|protect|unprotect|prot|unprot|machine|endmachine)$/.test(cmd)) {
-        if (cmd === ".protect" || cmd === ".unprotect" || cmd === ".prot" || cmd === ".unprot") {
-          dialectScore.hspice++;
-          rewrites.push({line: c.line, from: cmd, to: "(stripped)", note: "HSPICE protection marker removed"});
-        } else if (cmd === ".machine" || cmd === ".endmachine") {
-          dialectScore.ltspice++;
-          unsupported.push({line: c.line, construct: cmd, note: "LTspice state machines are unsupported; use a generic model"});
-        } else {
-          stripped.push({line: c.line, card: first});
-          warnings.push("Line " + c.line + ": " + first + " was stripped (sandbox cannot read filesystem paths).");
-        }
+      if (cmd === ".protect" || cmd === ".unprotect" || cmd === ".prot" || cmd === ".unprot") {
+        dialectScore.hspice++;
+        rewrites.push({line: c.line, from: cmd, to: "(stripped)", note: "HSPICE protection marker removed"});
         continue;
       }
-      if (/^(?:shell|source|codemodel|pre_osdi|osdi)$/i.test(first)) {
+      if (cmd === ".machine" || cmd === ".endmachine") {
+        dialectScore.ltspice++;
+        unsupported.push({line: c.line, construct: cmd, note: "LTspice state machines are unsupported; use a generic model"});
+        continue;
+      }
+      if (FORBIDDEN_CARD.test(t)) {
         stripped.push({line: c.line, card: first});
-        warnings.push("Line " + c.line + ": untrusted command " + first + " was stripped.");
+        warnings.push("Line " + c.line + ": " + first + " was stripped for sandbox safety.");
         continue;
       }
 
@@ -397,13 +410,21 @@
         dialectScore.ltspice++;
         const [, eName, n1, n2, val, rest] = ltPar;
         const rserM = /\brser\s*=\s*(\S+)/i.exec(rest);
+        const lserM = /\blser\s*=\s*(\S+)/i.exec(rest);
         const cparM = /\bcpar\s*=\s*(\S+)/i.exec(rest);
         const restClean = rest.replace(/\b(?:rser|lser|cpar)\s*=\s*\S+/gi, "").trim();
         let inner = n1;
         if (rserM) {
-          inner = eName + "#rs" + (++extraIdx);
-          outLines.push("R" + eName + "_ser " + n1 + " " + inner + " " + rserM[1]);
+          const next = eName + "#rs" + (++extraIdx);
+          outLines.push("R" + eName + "_ser " + inner + " " + next + " " + rserM[1]);
           rewrites.push({line: c.line, from: eName + " Rser=" + rserM[1], to: "R" + eName + "_ser", note: "LTspice Rser expanded to explicit resistor"});
+          inner = next;
+        }
+        if (lserM) {
+          const next = eName + "#ls" + (++extraIdx);
+          outLines.push("L" + eName + "_ser " + inner + " " + next + " " + lserM[1]);
+          rewrites.push({line: c.line, from: eName + " Lser=" + lserM[1], to: "L" + eName + "_ser", note: "LTspice Lser expanded to explicit inductor"});
+          inner = next;
         }
         outLines.push(eName + " " + inner + " " + n2 + " " + val + (restClean ? " " + restClean : ""));
         if (cparM) {
@@ -425,7 +446,7 @@
       encrypted: false,
       dialect,
       engine: needsFullEngine ? "ngspice-wasm" : "builtin",
-      sha256: sha256Hex(raw),
+      sha256: options.hash === false ? "" : sha256Hex(raw),
       file: options.file || "",
       subckts,
       models,
@@ -452,7 +473,7 @@
     return Object.keys(map).length ? map : null;
   }
 
-  const api = {importText, detectEncrypted, extractCommentHints, suggestPinMap, parseKicadSimPins, sha256Hex, LIMITS};
+  const api = {importText, detectEncrypted, extractCommentHints, suggestPinMap, uniqueSymbolPins, parseKicadSimPins, sha256Hex, FORBIDDEN_CARD, LIMITS};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpiceVendor = api;
 })();

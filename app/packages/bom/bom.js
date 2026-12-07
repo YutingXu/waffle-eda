@@ -245,6 +245,11 @@ globalThis.WaffleBOM = (() => {
     const sheetUnique = unique(sch), boardUnique = unique(brd);
     const chosen = source === "pcb" ? boardUnique : sheetUnique;
     const included = [], excluded = [], dnp = [];
+    const activeVar = applied?.variant || (project.variantApplied ? (project.variants || []).find(v => v && v.id === project.variantApplied.id) : null);
+    const isSourcingKey = k => {
+      const nk = paramKey(k);
+      return FIELD_KEYS.mpn.test(nk) || FIELD_KEYS.manufacturer.test(nk) || FIELD_KEYS.supplier.test(nk) || FIELD_KEYS.supplierPn.test(nk);
+    };
     for (const e of chosen) {
       Object.assign(e, fieldOf(e.params));
       const PC = globalThis.WafflePartChoices;
@@ -252,10 +257,14 @@ globalThis.WaffleBOM = (() => {
       e.partChoices = choices;
       const top = PC ? PC.primary(choices) : null;
       if (top) {
-        if (!e.mpn) e.mpn = top.mpn;
-        if (!e.manufacturer && top.manufacturer) e.manufacturer = top.manufacturer;
-        if (!e.supplier && top.supplier) e.supplier = top.supplier;
-        if (!e.supplierPn && top.supplierPn) e.supplierPn = top.supplierPn;
+        const vKey = globalThis.WaffleVariants ? WaffleVariants.keyOf(e.item) : (e.item.link || e.item.id);
+        const varEntry = activeVar?.parts && Object.prototype.hasOwnProperty.call(activeVar.parts, vKey) ? activeVar.parts[vKey] : null;
+        const varOverrides = !!(varEntry && varEntry.fitted !== false && (varEntry.alternate || (varEntry.params && Object.keys(varEntry.params).some(isSourcingKey))));
+        const preferItemChoices = Array.isArray(e.item?.partChoices) && e.item.partChoices.length > 0 && !varOverrides;
+        if (preferItemChoices || !e.mpn) e.mpn = top.mpn;
+        if (top.manufacturer && (preferItemChoices || !e.manufacturer)) e.manufacturer = top.manufacturer;
+        if (top.supplier && (preferItemChoices || !e.supplier)) e.supplier = top.supplier;
+        if (top.supplierPn && (preferItemChoices || !e.supplierPn)) e.supplierPn = top.supplierPn;
       }
       const reason = classify(e);
       if (reason) excluded.push({ref: e.ref, reason, comment: e.comment, id: e.id, docId: e.docId, docName: e.docName, at: e.at});
@@ -2034,20 +2043,10 @@ globalThis.WaffleBOM = (() => {
         const run = () => {
           if (useDef) {
             PC.set(d0, nextChoices, {syncPrimary: true});
-            const top = PC.primary(nextChoices);
-            if (top) {
-              for (const p of row.parts) {
-                for (const inst of p.instances || [p]) {
-                  if (inst.item?.parameters) {
-                    const fk = globalThis.Waffle?.partParameters?.FIELD_KEYS;
-                    let synced = false;
-                    for (const k of Object.keys(inst.item.parameters)) {
-                      const nk = paramKey(k);
-                      if (fk?.mpn?.test(nk)) { inst.item.parameters[k] = top.mpn; synced = true; }
-                      else if (top.manufacturer && fk?.manufacturer?.test(nk)) { inst.item.parameters[k] = top.manufacturer; synced = true; }
-                    }
-                    if (synced) touchItem(inst.docId || p.docId, inst.item);
-                  }
+            for (const p of row.parts) {
+              for (const inst of p.instances || [p]) {
+                if (inst.item?.parameters && PC.syncPrimaryParams(inst.item, nextChoices, {existingOnly: true})) {
+                  touchItem(inst.docId || p.docId, inst.item);
                 }
               }
             }

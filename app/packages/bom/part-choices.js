@@ -142,17 +142,35 @@ globalThis.WafflePartChoices = (() => {
     return (choices || []).filter(c => c.status !== "do-not-use");
   }
 
-  function syncPrimaryParams(target, choices) {
+  function syncPrimaryParams(target, choices, options = {}) {
     const top = primary(choices);
-    if (!top || !target) return;
+    if (!top || !target) return false;
+    const fk = globalThis.Waffle?.partParameters?.FIELD_KEYS;
+    const mpnRe = fk?.mpn || /^MPN$|^MANUFACTURER PART NUMBER$/;
+    const mfrRe = fk?.manufacturer || /^MANUFACTURER$/;
+    const supRe = fk?.supplier || /^SUPPLIER$/;
+    const skuRe = fk?.supplierPn || /^SUPPLIER PART NUMBER$/;
+    const normKey = k => k.toUpperCase().replace(/[_\s]+/g, " ");
+    if (options.existingOnly) {
+      if (!target.parameters || typeof target.parameters !== "object") return false;
+      let synced = false;
+      for (const k of Object.keys(target.parameters)) {
+        const nk = normKey(k);
+        if (mpnRe.test(nk)) { target.parameters[k] = top.mpn; synced = true; }
+        else if (top.manufacturer && mfrRe.test(nk)) { target.parameters[k] = top.manufacturer; synced = true; }
+        else if (top.supplier && supRe.test(nk)) { target.parameters[k] = top.supplier; synced = true; }
+        else if (top.supplierPn && skuRe.test(nk)) { target.parameters[k] = top.supplierPn; synced = true; }
+      }
+      return synced;
+    }
     if (!target.parameters || typeof target.parameters !== "object") target.parameters = {};
     const keys = Object.keys(target.parameters);
-    const findKey = (re, fallback) => keys.find(k => re.test(k.toUpperCase().replace(/[_\s]+/g, " "))) || fallback;
-    const fk = globalThis.Waffle?.partParameters?.FIELD_KEYS;
-    target.parameters[findKey(fk?.mpn || /^MPN$|^MANUFACTURER PART NUMBER$/, "Manufacturer Part Number")] = top.mpn;
-    if (top.manufacturer) target.parameters[findKey(fk?.manufacturer || /^MANUFACTURER$/, "Manufacturer")] = top.manufacturer;
-    if (top.supplier) target.parameters[findKey(fk?.supplier || /^SUPPLIER$/, "Supplier")] = top.supplier;
-    if (top.supplierPn) target.parameters[findKey(fk?.supplierPn || /^SUPPLIER PART NUMBER$/, "Supplier Part Number")] = top.supplierPn;
+    const findKey = (re, fallback) => keys.find(k => re.test(normKey(k))) || fallback;
+    target.parameters[findKey(mpnRe, "Manufacturer Part Number")] = top.mpn;
+    if (top.manufacturer) target.parameters[findKey(mfrRe, "Manufacturer")] = top.manufacturer;
+    if (top.supplier) target.parameters[findKey(supRe, "Supplier")] = top.supplier;
+    if (top.supplierPn) target.parameters[findKey(skuRe, "Supplier Part Number")] = top.supplierPn;
+    return true;
   }
 
   function set(target, list, options = {}) {
@@ -210,19 +228,48 @@ globalThis.WafflePartChoices = (() => {
   // ------------------------------------------------------------------ shared compact UI editor
   // Built strictly from UI library primitives (app/shell/ui/). Reusable in BOM detail pane & Properties.
   function renderEditor(container, opts) {
+    const doc = container?.ownerDocument || document;
     const el = (tag, text, cls, attrs) => WaffleNavCommon.elWithAttributes(tag, text, cls, attrs);
     const {choices = [], onSave, relatedAlternates = [], compact = false} = opts;
     container.replaceChildren();
     const wrap = el("div", null, "pc-editor");
     const list = choices.map(c => (plain(c) ? (({derived, ...rest}) => rest)(c) : c));
+    const K = globalThis.WaffleUIKit;
 
-    const makeBtn = (label, fn, variant = "quiet", title = "") => {
-      const b = el("button", label, "ui-button");
-      b.type = "button";
-      b.dataset.variant = variant;
-      b.dataset.size = "sm";
-      if (title) b.title = title;
-      b.onclick = fn;
+    const makeBtn = (label, fn, variant = "quiet", title = "") => K?.button
+      ? K.button(label, {variant, size: "sm", run: fn, title})
+      : (globalThis.WaffleUI?.nativeButton
+        ? WaffleUI.nativeButton(label, null, null, title, {variant, size: "sm", run: fn})
+        : (() => {
+            const b = el("button", label, "ui-button");
+            b.type = "button";
+            b.dataset.variant = variant;
+            b.dataset.size = "sm";
+            if (title) b.title = title;
+            b.onclick = fn;
+            return b;
+          })());
+
+    const makeMoveBtn = (dir, label, fn, disabled) => {
+      const cls = dir < 0 ? "pc-move-up" : "pc-move-down";
+      const b = K?.iconButton
+        ? K.iconButton("chevron", label, {size: "sm", run: fn, disabled, doc})
+        : (() => {
+            const btn = el("button", null, "ui-icon-button", {"aria-label": label, title: label});
+            btn.type = "button";
+            btn.dataset.size = "sm";
+            btn.disabled = !!disabled;
+            btn.onclick = fn;
+            const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+            svg.setAttribute("class", "icon");
+            svg.setAttribute("aria-hidden", "true");
+            const use = doc.createElementNS("http://www.w3.org/2000/svg", "use");
+            use.setAttribute("href", "#i-chevron");
+            svg.append(use);
+            btn.append(svg);
+            return btn;
+          })();
+      b.classList.add(cls);
       return b;
     };
 
@@ -245,27 +292,25 @@ globalThis.WafflePartChoices = (() => {
           main.append(el("span", sub, "pc-sub"));
         }
         const acts = el("div", null, "pc-actions");
-        const stSel = el("select", null, "ui-field pc-status-sel", {"aria-label": "Status for " + c.mpn});
+        const stSel = el("select", null, "ui-compact-field pc-status-sel", {"aria-label": "Status for " + c.mpn});
         for (const st of STATUSES) stSel.add(new Option(STATUS_LABELS[st], st));
         stSel.value = c.status;
         stSel.onchange = () => {
           const next = list.map((x, i) => i === idx ? {...x, status: stSel.value} : x);
           onSave(next, "update status for " + c.mpn);
         };
-        const up = makeBtn("↑", () => {
+        const up = makeMoveBtn(-1, "Move " + c.mpn + " up", () => {
           if (idx === 0) return;
           const next = list.slice();
           [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
           onSave(next.map((x, i) => ({...x, rank: i + 1})), "move " + c.mpn + " up");
-        }, "quiet", "Move up in rank");
-        up.disabled = idx === 0;
-        const down = makeBtn("↓", () => {
+        }, idx === 0);
+        const down = makeMoveBtn(1, "Move " + c.mpn + " down", () => {
           if (idx >= list.length - 1) return;
           const next = list.slice();
           [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
           onSave(next.map((x, i) => ({...x, rank: i + 1})), "move " + c.mpn + " down");
-        }, "quiet", "Move down in rank");
-        down.disabled = idx >= list.length - 1;
+        }, idx >= list.length - 1);
         const del = makeBtn("Remove", () => {
           const next = list.filter((_, i) => i !== idx).map((x, i) => ({...x, rank: i + 1}));
           onSave(next, "remove " + c.mpn);
@@ -277,7 +322,7 @@ globalThis.WafflePartChoices = (() => {
       });
       wrap.append(ol);
     } else {
-      wrap.append(el("p", "No ranked part choices saved yet. Add one or more manufacturer part numbers below.", "pc-empty"));
+      wrap.append(el("p", "No ranked part choices saved yet. Add one or more manufacturer part numbers below.", "ui-empty"));
     }
 
     // Inline add form
@@ -312,7 +357,7 @@ globalThis.WafflePartChoices = (() => {
     const existingKeys = new Set(list.map(c => normMpn(c.mpn)));
     const importable = (relatedAlternates || []).filter(r => r?.kind === "alternate" && r.mpn && !existingKeys.has(normMpn(r.mpn)));
     if (importable.length) {
-      wrap.append(makeBtn("Import " + importable.length + " from Related Components", () => {
+      wrap.append(makeBtn("Import " + importable.length + " from related components", () => {
         const added = importable.map((r, i) => ({
           id: makeId(), mpn: r.mpn, manufacturer: r.manufacturer || undefined,
           rank: list.length + i + 1, status: "alternate", note: r.note || undefined
@@ -327,7 +372,7 @@ globalThis.WafflePartChoices = (() => {
 
   return Object.freeze({
     MAX, STATUSES, STATUS_LABELS, STATUS_TONES,
-    validate, normalise, stored, resolve, primary, usable,
+    validate, normalise, stored, resolve, primary, usable, syncPrimaryParams,
     set, add, remove, move, promote, formatSummary, formatAlternates, renderEditor
   });
 })();

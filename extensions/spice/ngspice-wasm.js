@@ -11,10 +11,10 @@
 //   - When ngspice.wasm is not bundled in the extension package, callers in "auto" mode fall
 //     back cleanly to the built-in clean-room WaffleSpice solver; explicit "ngspice-wasm" mode
 //     reports actionable instructions pointing to scripts/build-ngspice-wasm.sh.
-const Raw = require("./raw.js"), X = require("./export.js"), S = require("./spice.js");
+const Raw = require("./raw.js"), X = require("./export.js"), S = require("./spice.js"), Vendor = require("./vendor.js");
 
 const ASSET_NAME = "ngspice.wasm";
-const FORBIDDEN_CARD = /^\.(?:control|endc|include|lib|osdi|hdl|verilog|csdf)\b|^\s*(?:shell|source|codemodel|pre_osdi|osdi|wrdata|write|print|plot)\b/i;
+const FORBIDDEN_CARD = Vendor.FORBIDDEN_CARD;
 
 function sanitizeDeck(text) {
   const rawLines = String(text || "").replace(/\r\n?/g, "\n").split("\n");

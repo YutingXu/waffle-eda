@@ -452,7 +452,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       version: 1, source: collected.source, board: collected.board, variant, generated: new Date().toISOString(),
       summary: {parts: parts.length, lineItems: lineList.length, feederSlots: smdLines, excluded: collected.excluded.length, ...(variant ? {variant: variant.name} : {})},
       lines: lineList.map(l => {
-        const pc = l.parts.find(p => Array.isArray(p.e.partChoices) && p.e.partChoices.length)?.e.partChoices || [];
+        const pc = lineChoices(l);
         return {key: l.key, comment: l.comment, footprint: l.footprint, package: l.spec.package, refs: l.parts.map(p => p.ref), ids: l.parts.map(p => p.id),
           qty: l.qty, smd: l.smd, kind: l.spec.kind, value: l.spec.canonical, valueKey: l.spec.valueKey, description: describeSpec(l.spec, l),
           mpn: l.spec.mpn, manufacturer: l.spec.manufacturer, supplierPn: l.spec.supplierPn,
@@ -465,6 +465,7 @@ globalThis.WaffleBOMOptimiser = (() => {
     result.ms = Math.round((clock() - t0) * 10) / 10;
     return result;
   }
+  const lineChoices = l => l.parts.find(p => Array.isArray(p.e.partChoices) && p.e.partChoices.length)?.e.partChoices || [];
   const plainSpec = s => ({kind: s.kind, value: s.value, tolerance: s.tolerance, tolAbs: s.tolAbs, voltage: s.voltage, power: s.power,
     dielectric: s.dielectric, tempco: s.tempco, technology: s.technology, package: s.package, extra: s.extra});
 
@@ -692,14 +693,14 @@ globalThis.WaffleBOMOptimiser = (() => {
     const checks = [];
     const add = (id, severity, title, message, items) => { if (items.length) checks.push({id, severity, title, message, count: items.length, items}); };
     const noMpn = lineList.filter(l => {
-      const pc = l.parts.find(p => Array.isArray(p.e.partChoices) && p.e.partChoices.length)?.e.partChoices || [];
+      const pc = lineChoices(l);
       const usablePc = pc.filter(c => c.status !== "do-not-use");
       return !l.spec.mpn && !l.spec.supplierPn && !usablePc.length;
     });
     add("missing-mpn", "warning", "Missing manufacturer part number", "Lines without an MPN can't be priced exactly or ordered unambiguously.",
       noMpn.map(l => ({refs: lineRefs(l), text: l.comment || "(no comment)"})));
     const dnuOnly = lineList.filter(l => {
-      const pc = l.parts.find(p => Array.isArray(p.e.partChoices) && p.e.partChoices.length)?.e.partChoices || [];
+      const pc = lineChoices(l);
       return pc.length > 0 && pc.every(c => c.status === "do-not-use");
     });
     add("choices-dnu", "warning", "All part choices marked Do Not Use", "Promote or add an approved alternate MPN for these lines.",
@@ -1609,21 +1610,30 @@ globalThis.WaffleBOMOptimiser = (() => {
       let r;
       const touched = () => {
         if (analysis.variant) return [{fields: ["variants"]}];
-        const proj = host.project(), docs = new Map((proj.documents || []).map(d => [d.id, d]));
+        const proj = host.project();
+        const docs = new Map((proj.documents || []).map(d => [d.id, d]));
+        const itemsByDoc = new Map();
         const byDoc = new Map();
         const chosenSet = new Set(ids);
         for (const p of analysis.proposals) {
           if (!chosenSet.has(p.id)) continue;
           for (const c of p.changes || []) {
             if (!c.doc || !c.id) continue;
-            const doc = docs.get(c.doc), item = doc?.items?.find(i => i.id === c.id);
-            if (!doc || !item) continue;
-            let list = byDoc.get(doc);
-            if (!list) byDoc.set(doc, list = []);
-            if (!list.includes(item)) list.push(item);
+            const doc = docs.get(c.doc);
+            if (!doc) continue;
+            let idx = itemsByDoc.get(doc);
+            if (!idx) {
+              idx = new Map((doc.items || []).map(i => [i.id, i]));
+              itemsByDoc.set(doc, idx);
+            }
+            const item = idx.get(c.id);
+            if (!item) continue;
+            let set = byDoc.get(doc);
+            if (!set) byDoc.set(doc, set = new Set());
+            set.add(item);
           }
         }
-        return [...byDoc.entries()].map(([doc, items]) => ({doc, items}));
+        return [...byDoc.entries()].map(([doc, items]) => ({doc, items: [...items]}));
       };
       try {
         const run = () => { r = apply(host.project(), analysis, ids); };

@@ -293,4 +293,38 @@ A.validate(proj);
   assert.throws(() => O.apply(proj, anProto, [merge.id]), /changed since the analysis/i);
 }
 
+// ============================================================================
+// 4. Performance & caching: displayPair single-lookup WeakMap cache & O(1) signature
+// ============================================================================
+{
+  const defs = new Map(proj.library.map(d => [d.id, d]));
+  V.setActive(proj, vHi.id);
+  const sig1 = V.signature(proj);
+  const sig2 = V.signature(proj);
+  assert.equal(sig1, sig2, "repeated signature() calls are stable");
+  assert.ok(!sig1.includes("{"), "signature() uses monotonic revision instead of JSON.stringify(v.parts)");
+
+  const p1 = V.displayPair(proj, sch, r1.s, defs, baseRes);
+  const p2 = V.displayPair(proj, sch, r1.s, defs, baseRes);
+  assert.equal(p1, p2, "displayPair() returns cached {item, def} pair on repeat calls");
+  assert.equal(p1.item.value, "4.7k 1%");
+  assert.equal(p1.def.id, altRes.id);
+
+  // Mutating variant via setParts invalidates both signature() and displayPair() cache.
+  V.setParts(proj, vHi.id, [r1.link], {alternate: {def: altRes.id, value: "5.1k 1%"}});
+  const sig3 = V.signature(proj);
+  assert.notEqual(sig3, sig1, "setParts invalidates signature()");
+  const p3 = V.displayPair(proj, sch, r1.s, defs, baseRes);
+  assert.notEqual(p3, p1, "setParts invalidates displayPair() cache");
+  assert.equal(p3.item.value, "5.1k 1%");
+
+  // External direct mutation fallback also invalidates signature() on small variants.
+  vHi.parts[r1.link] = {alternate: {def: altRes.id, value: "6.8k 1%"}};
+  const sig4 = V.signature(proj);
+  assert.notEqual(sig4, sig3, "external direct mutation invalidates signature()");
+  const p4 = V.displayPair(proj, sch, r1.s, defs, baseRes);
+  assert.equal(p4.item.value, "6.8k 1%");
+  V.setActive(proj, null);
+}
+
 console.log("variants-canvas-3d: ok");
