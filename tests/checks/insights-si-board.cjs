@@ -248,7 +248,77 @@ function crowd(seed) {
   console.log("  crowded after one track: 70 tracks, " + compared + " searches compared");
   tests++;
 }
+// Tracks taken out, put back and replaced many times over on a board kept that long. Then a search
+// over the whole board right after the grids are made, and as many more as bring a slot's search
+// mark round (it counts to 0xffff), then one over the whole board again: no slot is passed over as
+// met already.
+function churn(seed) {
+  const Bp = makeProject(60, seed), ed = editor(Bp.project), docOf = () => ed.project.documents[0], e = I.engine(), r = rng(seed);
+  const pass = () => drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: CHECKS}));
+  pass();
+  const parked = [];
+  let compared = 0, steps = 0;
+  // (items: the objects edited, null for a pass with none)
+  const check = (where, items) => {
+    const res = pass(), K = e.state(docOf().id)?.memo?.get("si.kept");
+    assert.ok(K && !K.dead && res.mode === (items ? "incremental" : "none"), where + ": the analysis follows the edit (" + res.mode + ")");
+    const st = I.settingsFor(I.check("returnPlane"), {prefs: false});
+    const ctx = drain(SI.contextSteps(docOf(), defs, {project: ed.project, returnRadius: st.viaDistance, capRadius: st.capDistance, minVoid: st.minVoid}));
+    const live = K.board.stats();
+    assert.equal(live.slots - live.dead, ctx.segs.length, where + ": the kept board has " + (live.slots - live.dead) + " live segments, the board " + ctx.segs.length);
+    compared += around(where, K, ctx, items || [], r);
+    return {K, ctx};
+  };
+  for (let k = 0; k < 240; k++) {
+    const d = docOf(), tracks = d.items.filter(i => i.kind === "track" && i.net && i.points?.length > 1);
+    if (parked.length && (r() < .5 || tracks.length < 20)) {
+      const t = parked.splice(Math.floor(r() * parked.length), 1)[0];
+      ed.edit(() => { d.items.push(t); }, {doc: d, items: [t]});
+      check("churn " + k + " (put back)", [t]);
+    } else if (r() < .5) {
+      const t = pick(r, tracks);
+      ed.edit(() => { d.items.splice(d.items.indexOf(t), 1); }, {doc: d, items: [t]});
+      parked.push(t);
+      check("churn " + k + " (taken out)", []);
+    } else {
+      const t = pick(r, tracks), c = {...t, points: t.points.map(q => [q[0] + (r() - .5) * .2, q[1]])};
+      ed.edit(() => { d.items[d.items.indexOf(t)] = c; }, {doc: d, items: [c]});
+      check("churn " + k + " (replaced)", [c]);
+    }
+    steps++;
+  }
+  const {K, ctx} = check("churn end", null);
+  const all = [[-1e3, -1e3], [1e3, 1e3]], x = [], y = [];
+  K.board.settle(true);
+  K.board.near(...all, 0, () => {});
+  for (let k = 0; k < 0xfffe; k++) K.board.near([-1e4, -1e4], [-1e4, -1e4], 0, () => {});
+  K.board.near(...all, 0, s => x.push(segText(s)));
+  ctx.near(...all, 0, s => y.push(segText(s)));
+  assert.ok(x.length > 0);
+  assert.deepEqual(x, y, "churn: after many searches the kept board meets what a whole-board context does");
+  console.log("  churned: " + steps + " tracks taken out, put back or replaced, " + compared + " searches compared, then " + x.length + " segments met after the search marks came round");
+  tests++;
+}
+
+// The board's table of tracks by id, against a Map: numbers put in under ids that share a few
+// hashes' places, taken out, put in again under the same id, so that a search for one passes
+// places of others taken out before it.
+function ids(seed) {
+  const r = rng(seed), keys = [], live = new Set(), M = new Map();
+  const T = SI.idTable(t => keys[t], visit => { for (const t of live) visit(t); });
+  let checks = 0;
+  for (let k = 0; k < 20000; k++) {
+    const id = "t" + Math.floor(r() * 300), x = r();
+    if (x < .55) { const t = keys.length; keys.push(id); const old = M.get(id); if (old !== undefined) live.delete(old); M.set(id, t); live.add(t); T.put(t); }
+    else if (x < .9) { const t = M.get(id); if (t !== undefined) { T.drop(t); live.delete(t); M.delete(id); } }
+    for (let j = 0; j < 4; j++) { const q = "t" + Math.floor(r() * 300); assert.equal(T.get(q), M.get(q) ?? -1, "ids step " + k + ": " + q); checks++; }
+  }
+  console.log("  ids: " + checks + " lookups against a Map");
+  tests++;
+}
+ids(7);
 crowd(5);
+churn(6);
 const seeds = quick ? [1] : [1, 2, 3, 4];
 for (const seed of seeds) soak(quick ? 120 : 300, seed, quick ? 30 : 80);
 console.log(tests + " kept-board differential runs passed");

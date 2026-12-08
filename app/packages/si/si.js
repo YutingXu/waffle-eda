@@ -391,6 +391,40 @@ globalThis.WaffleSI = (() => {
     return a == null || b == null ? [0, last] : [Math.min(a, b), Math.max(a, b)];
   };
   // The plated holes of an object: a via, a plated pad, a part's plated lands with a net.
+  // A table of numbers by key, open addressing on the key's hash: get(key), the number put in under
+  // it (-1 none); put(t), number t under keyOf(t), in place of one under the same key; drop(t); fit(want),
+  // made again with room for want from the numbers each(visit) gives, in their order. (A place is a
+  // number, -1 empty or -2 one taken out, which a search passes.)
+  function idTable(keyOf, each) {
+    let ids = new Int32Array(16).fill(-1), used = 0, count = 0;
+    const hash = id => { const t = typeof id === "string" ? id : String(id); let h = 0x811c9dc5; for (let j = 0; j < t.length; j++) h = Math.imul(h ^ t.charCodeAt(j), 0x01000193); return h; };
+    const T = {
+      get: id => {
+        const mask = ids.length - 1;
+        for (let h = hash(id) & mask; ; h = h + 1 & mask) { const t = ids[h]; if (t === -1) return -1; if (t >= 0 && keyOf(t) === id) return t; }
+      },
+      put: t => {
+        if ((used + 1) * 2 > ids.length) T.fit(count * 4);
+        const id = keyOf(t), mask = ids.length - 1;
+        let free = -1;
+        for (let h = hash(id) & mask; ; h = h + 1 & mask) {
+          const u = ids[h];
+          if (u >= 0 && keyOf(u) === id) { ids[h] = t; return; }
+          if (u === -2 && free < 0) free = h;
+          if (u === -1) { if (free < 0) { free = h; used++; } ids[free] = t; count++; return; }
+        }
+      },
+      drop: t => { const mask = ids.length - 1; for (let h = hash(keyOf(t)) & mask; ; h = h + 1 & mask) { const u = ids[h]; if (u === -1) return; if (u === t) { ids[h] = -2; count--; return; } } },
+      fit: want => {
+        let size = 16;
+        while (size < want) size *= 2;
+        ids = new Int32Array(size).fill(-1); used = 0; count = 0;
+        each(T.put);
+      },
+      bytes: () => ids.byteLength
+    };
+    return T;
+  }
   function holesOf(i, doc, defs, last, order) {
     if (i.kind === "via" && Number.isFinite(i.x)) return [{id: i.id, net: i.net || "", at: [i.x, i.y], r: (+i.diameter || .6) / 2, span: viaSpan(i, order, last), via: true}];
     if (i.kind === "pad" && i.drill > 0 && i.plated !== false && Number.isFinite(i.x)) return [{id: i.id, net: i.net || "", at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0) / 2, span: [0, last]}];
@@ -1342,9 +1376,8 @@ globalThis.WaffleSI = (() => {
       let tn = 0, tcap = 0, TI = [], TK = [], TS = null, TD = null, live = 0, tick = 0, overN = 0, deadN = 0, tight = false;
       // (a slot's net by number (NI), 0 when its track was taken out: netNo numbers the nets)
       let NI = null, wideN = false, netNo = new Map();
-      // (the live tracks by id, as it was when put in (TK; an object may be renamed in place): open
-      // addressing on the id's hash, a track's number, -1 none, -2 one taken out)
-      let ids = new Int32Array(16).fill(-1), used = 0;
+      // (the live tracks by id, as it was when put in: TK; an object may be renamed in place)
+      const ids = idTable(t => TK[t], visit => { for (let t = 0; t < tn; t++) if (!TD[t]) visit(t); }), trackOf = ids.get;
       let csr = [], over = [], hcells = new Map(), hOf = new Map();
       const Bd = {rank: null};
       const growS = need => {
@@ -1366,29 +1399,6 @@ globalThis.WaffleSI = (() => {
         if (tc < tcap) { TS = TS.slice(0, tc + 1); TD = TD.slice(0, tc); tcap = tc; }
       };
       const ord = s => s < n0 ? s : OX[s - n0];
-      const hash = id => { const t = typeof id === "string" ? id : String(id); let h = 0x811c9dc5; for (let j = 0; j < t.length; j++) h = Math.imul(h ^ t.charCodeAt(j), 0x01000193); return h; };
-      const trackOf = id => {
-        const mask = ids.length - 1;
-        for (let h = hash(id) & mask; ; h = h + 1 & mask) { const t = ids[h]; if (t === -1) return -1; if (t >= 0 && TK[t] === id) return t; }
-      };
-      const addId = t => {
-        if ((used + 1) * 2 > ids.length) rehash(Math.max(16, live * 4));
-        const id = TK[t], mask = ids.length - 1;
-        let free = -1;
-        for (let h = hash(id) & mask; ; h = h + 1 & mask) {
-          const u = ids[h];
-          if (u >= 0 && TK[u] === id) { ids[h] = t; return; }
-          if (u === -2 && free < 0) free = h;
-          if (u === -1) { if (free < 0) { free = h; used++; } ids[free] = t; return; }
-        }
-      };
-      const dropId = t => { const mask = ids.length - 1; for (let h = hash(TK[t]) & mask; ; h = h + 1 & mask) { const u = ids[h]; if (u === -1) return; if (u === t) { ids[h] = -2; return; } } };
-      function rehash(want) {
-        let size = 16;
-        while (size < want) size *= 2;
-        ids = new Int32Array(size).fill(-1); used = 0;
-        for (let t = 0; t < tn; t++) if (!TD[t]) addId(t);
-      }
       // The cells a segment is placed in (buildContext's place): visit(key) for each.
       const cells = (a, b, w, visit) => {
         const x0 = Math.floor((Math.min(a[0], b[0]) - w) / GRID), x1 = Math.floor((Math.max(a[0], b[0]) + w) / GRID);
@@ -1414,7 +1424,7 @@ globalThis.WaffleSI = (() => {
         if (n === from) return;
         growT(tn + 1);
         TI[t] = i; TK[t] = i.id; TS[t] = from; TD[t] = 0; TS[++tn] = n; live++;
-        addId(t);
+        ids.put(t);
         if (at) {
           if (n - n0 > OX.length) { const o = new Float64Array(Math.max(n - n0, OX.length * 2)); o.set(OX); OX = o; }
           const [lo, hi] = at, d = (hi - lo) / (n - from + 1);
@@ -1442,10 +1452,10 @@ globalThis.WaffleSI = (() => {
       // Every analysed track of the board, in its order, gridded flat.
       function grid(list) {
         n = 0; n0 = Infinity; cap = 0; ST = null; P = null; wideP = false; stamp = null; NI = null; wideN = false; netNo = new Map(); tn = 0; tcap = 0; TI = []; TK = []; TS = null; TD = null; live = 0;
-        growS(1024); growT(256); ids = new Int32Array(16).fill(-1); used = 0; overN = 0; deadN = 0; tick = 0; tight = false;
+        growS(1024); growT(256); ids.fit(16); overN = 0; deadN = 0; tick = 0; tight = false;
         const tmp = keys.map(() => new Map());
         for (const i of list) if (analysed(i, order)) slots(i, (li, key, s) => { const m = tmp[li], c = m.get(key); if (c) c.push(s); else m.set(key, [s]); });
-        n0 = n; OX = new Float64Array(64); fit(); rehash(live * 2 + 512);
+        n0 = n; OX = new Float64Array(64); fit(); ids.fit(live * 2 + 64);
         csr = tmp.map(m => {
           const ks = Int32Array.from(m.keys()).sort(), off = new Int32Array(ks.length + 1);
           for (let j = 0; j < ks.length; j++) off[j + 1] = off[j] + m.get(ks[j]).length;
@@ -1477,7 +1487,7 @@ globalThis.WaffleSI = (() => {
       // An edited object: what it was taken out by its id, what it is (item, its holes hs) put in.
       Bd.edit = (id, item, hs) => {
         const t = trackOf(id);
-        if (t >= 0) { TD[t] = 1; NI.fill(0, TS[t], TS[t + 1]); deadN += TS[t + 1] - TS[t]; live--; dropId(t); }
+        if (t >= 0) { TD[t] = 1; NI.fill(0, TS[t], TS[t + 1]); deadN += TS[t + 1] - TS[t]; live--; ids.drop(t); }
         const e = hOf.get(id);
         if (e) {
           if (e.hs) for (const h of e.hs) { const key = holeKey(h), l = hcells.get(key), at = l ? l.indexOf(h) : -1; if (at >= 0) { l.splice(at, 1); if (!l.length) hcells.delete(key); } }
@@ -2676,6 +2686,6 @@ globalThis.WaffleSI = (() => {
     return {file: p.file || si.dataFiles?.[0]?.entity || "", component: p.component || "", model: p.model || si.name || "", text: p.text || si.text || "", pinMap: si.pinMap || {}};
   }
 
-  return Object.freeze({DEFAULTS, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept,
+  return Object.freeze({DEFAULTS, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept, idTable,
     state: () => ({result: last, open: isOpen, modes: [...modes], focus: focusNet})});
 })();
