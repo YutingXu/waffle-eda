@@ -56,8 +56,9 @@ async function main() {
     assert.equal(def.partChoices[0].mpn, "ERJ-3EKF1002V");
     assert.equal(def.parameters["Manufacturer Part Number"], "ERJ-3EKF1002V");
 
-    // syncPrimaryParams({existingOnly: true}) updates existing keys without inventing new ones.
-    const tgt = {parameters: {MPN: "OLD"}};
+    // syncPrimaryParams({existingOnly: true}) updates existing keys without inventing new ones,
+    // and promoting a choice without supplier deletes stale Supplier / Supplier Part Number.
+    const tgt = {parameters: {MPN: "OLD", Supplier: "DigiKey", "Supplier Part Number": "OLD-SKU"}};
     assert.equal(PC.syncPrimaryParams(tgt, [ch("NEW", "Mfr", "preferred")], {existingOnly: true}), true);
     assert.deepEqual(tgt.parameters, {MPN: "NEW"});
 

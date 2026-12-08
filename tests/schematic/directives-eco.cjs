@@ -214,6 +214,12 @@ const projOf = (name, documents, library = []) => ({format: "atrium", version: 1
   const pCombo = ECO.plan(projOf("Combo", [schCombo, pcbDoc("b-combo", "ComboBoard")]));
   assert.match(pCombo.changes.find(c => c.action === "pcbRule" && c.object === "USB_ComboDiff").rule.scope.source, /in pair "USB_COMBO"/);
   assert.match(pCombo.changes.find(c => c.action === "pcbRule" && c.object === "USB_ComboClr").rule.scope.source, /in (?:net)?class "USB_Class"/);
+
+  // 3f. Case-insensitive PCB.diffPair update replaces "usb_combo" -> "USB_COMBO" without duplicates.
+  const projCi = projOf("DiffCase", [schCombo, pcbDoc("b-ci", "Board")]);
+  SIG.applyClasses(projCi, projCi.documents[1], {diffPairs: [{name: "usb_combo", positive: "OLD_P", negative: "OLD_N"}]});
+  assert.equal(ECO.execute(projCi, ECO.plan(projCi)).failed, 0);
+  assert.deepEqual(SIG.model(projCi, projCi.documents[1]).diffPairs().map(p => [p.name, p.positive]), [["USB_COMBO", "USB_P"]]);
 }
 
 console.log("PASS directives-eco: validation, Format 2 round-trip, wire/pin/netlabel/bus/blanket resolution, ECO add/update/remove/idempotency, DRC enforcement, Altium export");

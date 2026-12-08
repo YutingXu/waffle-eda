@@ -457,10 +457,15 @@ function mockCanvas() {
   assert.deepEqual([sch2.sheet.size, sch2.sheet.titleBlock, sch2.sheet.showZones, sch2.sheet.params.Company, sch2.sheet.params.Title, sch2.sheet.params.DocumentNumber],
     ["A3", "custom", false, "Acme Corp", "Power Stage", "SCH-02"]);
 
-  // Custom & ISO 7200 title blocks render resolved text
+  // Custom & ISO 7200 title blocks render resolved text; zoneOf honors border/showZones; infinite renders custom
   const g1 = mockCanvas(); SA.page(g1.ctx, sch2, 4, null, null, project);
   assert.ok(g1.texts.some(t => t.text === "Power Stage") && g1.texts.some(t => t.text === "Acme Corp"));
-  sch2.sheet.titleBlock = "iso";
+  assert.equal(SA.zoneOf(sch2, [50, 50]), "", "zoneOf empty when showZones:false");
+  sch2.sheet.showZones = true; assert.ok(SA.zoneOf(sch2, [50, 50]).length >= 2);
+  sch2.sheet.border = false; assert.equal(SA.zoneOf(sch2, [50, 50]), "", "zoneOf empty when border:false");
+  const gInf = mockCanvas(); SA.page(gInf.ctx, {...sch1, sheet: {...sch1.sheet, infinite: true, titleBlock: "custom"}}, 4, null, null, project);
+  assert.ok(gInf.texts.some(t => t.text === "Top Sheet"), "infinite sheet renders custom title block");
+  sch2.sheet.border = true; sch2.sheet.titleBlock = "iso";
   const g2 = mockCanvas(); SA.page(g2.ctx, sch2, 4, null, null, project);
   assert.ok(g2.texts.some(t => t.text === "Power Stage") && g2.texts.some(t => t.text === "SCH-02"));
 

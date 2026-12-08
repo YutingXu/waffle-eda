@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const S = require("../../extensions/spice/spice.js");
 const X = require("../../extensions/spice/export.js");
 const Wasm = require("../../extensions/spice/ngspice-wasm.js");
+const Raw = require("../../extensions/spice/raw.js");
 
 const KB = 1.380649e-23, QE = 1.602176634e-19;
 function near(name, got, want, tol = 1e-4, abs = 0) {
@@ -201,6 +202,13 @@ function assertSerializable(res, label) {
   assert.ok(!/passwd|evil|shell|codemodel|\.control/i.test(built.deck) && built.stripped.length >= 4);
   assert.ok(built.deck.includes(".temp 85") && built.deck.includes("* ngbehavior=lt"));
   assert.throws(() => Wasm.sanitizeDeck("t\nV1 a 0 1\u0007\n"), /control character/i);
+  assert.throws(() => Wasm.buildBatchDeck("t\nV1 a 0 1\n.op", {type: "op"}, {temp: "25\n.control"}), /temperature/i);
+  assert.throws(() => Wasm.buildBatchDeck("t\nV1 a 0 1\n", {type: "tran", tstep: "1u\n.control", tstop: "1m"}), /analysis card/i);
+  const cont = Wasm.sanitizeDeck("t\n.control\n+ shell id\n.endc\n.include\n+ /etc/passwd\nV1 a 0 1\n.op");
+  assert.ok(!/shell|passwd/i.test(cont.lines.join("\n")) && cont.stripped.length >= 2);
+  const noiseRaw = "Title: n\nPlotname: Noise Spectral Density Curves\nFlags: real\nNo. Variables: 3\nNo. Points: 1\nVariables:\n\t0\tfrequency\tfrequency\n\t1\tonoisespectrum\tvoltage\n\t2\tinoisespectrum\tvoltage\nValues:\n 0\t1000\n\t1e-16\n\t2e-16\n";
+  const nr = Raw.parse(new TextEncoder().encode(noiseRaw), "ngspice", {type: "noise"});
+  assert.deepEqual([nr.type, nr.xName, nr.signals.map(s => s.name)], ["noise", "frequency", ["onoisespectrum", "inoisespectrum"]]);
 
   const ms = Wasm.parseMeasures("Doing analysis\nvmax = 3.2981e+00\nt_rise = 2.19e-03\n");
   assert.equal(ms.length, 2);

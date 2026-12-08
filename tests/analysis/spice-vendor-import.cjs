@@ -106,6 +106,12 @@ const vsrc = (id, ref, value, net) => comp(id, ref, value, [pin(1, "+", net), pi
   assert.ok(vRes.ok && vRes.stripped.length >= 9 && !forbidRe.test(vRes.text), "vendor strips all forbidden cards");
   const wRes = Wasm.sanitizeDeck(nasty);
   assert.ok(wRes.stripped.length >= 9 && !forbidRe.test(wRes.lines.join("\n")), "ngspice-wasm strips all forbidden cards");
+
+  const encNl = X.exportNetlist({
+    title: "EncLib", netlist: {components: [comp("u1", "U1", "ENC", [pin(1, "1", "IN"), pin(2, "2", "GND")])]},
+    parts: [{id: "u1", ref: "U1", value: "ENC", parameters: {"Spice.Lib": "* enc\n$CDNENCSTART\nAABB"}}], defs: [], analysis: {type: "op"}
+  });
+  assert.ok(encNl.warnings.some(w => /Skipped SPICE model library/i.test(w)) && !encNl.text.includes("CDNENCSTART"));
 }
 
 // ------------------------------------------------------------------ 4. KiCad 7+ Sim.Pins pair syntax
@@ -176,6 +182,8 @@ const vsrc = (id, ref, value, net) => comp(id, ref, value, [pin(1, "+", net), pi
   const pins = [[1, "~EN"], [2, "AVDD"], [3, "AGND"], [4, "FB"]].map(([n, nm]) => pin(n, nm));
   assert.deepEqual(WaffleLibraryStore.autoMapSpicePins(pins, ["SHDN", "VCC", "GND", "FEEDBACK"]),
     {"1": "SHDN", "2": "VCC", "3": "GND", "4": "FEEDBACK"});
+  assert.deepEqual(V.suggestPinMap([pin(1, "VIN"), pin(2, "IN-"), pin(3, "OUT")], ["VCC", "INN", "OUT"]).pinMap,
+    {"1": "VCC", "2": "INN", "3": "OUT"});
 
   const parsed = V.importText("* t\n.subckt BUF in out\nE1 out 0 in 0 1\n.ends\n");
   const def = {id: "d-sym", name: "BUF", symbol: {pins: [pin(1, "in"), pin(2, "out")]}};
