@@ -440,6 +440,32 @@ test("a pair beside a meandering partner: a moved segment re-reads the partner's
   const p0 = s.doc.items.find(i => i.id === "p0");
   for (const dy of [.35, .6, -.95, 0]) { s.ed.edit(() => { p0.layer = "Top"; p0.points = [[5, 10 + dy], [20, 10 + dy]]; }, s.on([p0])); s.check("the run at " + (10 + dy)); }
 });
+test("a pair's walk is spliced as its tracks' ends move: an end detached and joined again, a branch, a loop made and broken", () => {
+  // Each leg a chain of tracks with a gap where they part (uncoupled runs along the walk). Each edit
+  // reads the leg's walk again from the places kept; the pair's lengths and runs equal a fresh
+  // analysis after each.
+  const s = session(() => {
+    const items = [];
+    for (const [net, y] of [["ETH_P", 10], ["ETH_N", 10.35]]) for (let k = 0; k < 6; k++) { const dy = k === 3 && net === "ETH_N" ? 1.5 : 0; items.push(track(net[4] + k, net, "Top", [[5 + 5 * k, y + dy], [10 + 5 * k, y + dy]], .15)); }
+    const p = plainBoard(items);
+    p.signals = {version: 1, tags: [], nets: {}, signals: [{id: "s-eth", name: "ETH", kind: "diff", legs: [{polarity: 1, nets: ["ETH_P"]}, {polarity: -1, nets: ["ETH_N"]}]}]}; SG.attach(p); return p; });
+  s.check("open");
+  const K = keptOf(s.c, s.doc), at = id => s.doc.items.find(i => i.id === id), before = {...K.walks};
+  const edit = (where, id, f) => { const t = at(id); s.ed.edit(() => f(t), s.on([t])); s.check(where); };
+  edit("an end detached", "P2", t => { t.points[1] = [t.points[1][0] - 1, t.points[1][1] + .4]; });
+  edit("joined again", "P2", t => { t.points[1] = [20, 10]; });
+  edit("a whole track moved off its neighbours", "P4", t => { t.points = t.points.map(q => [q[0], q[1] - .8]); });
+  edit("and back between them", "P4", t => { t.points = t.points.map(q => [q[0], q[1] + .8]); });
+  edit("a branch from a junction", "P5", t => { t.points = [[25, 10], [28, 12]]; });
+  edit("a loop made", "P5", t => { t.points = [[25, 10], [27, 12], [5, 12], [5, 10]]; });
+  edit("the loop broken", "P5", t => { t.points = [[25, 10], [27, 12], [5, 12], [5.5, 10.2]]; });
+  edit("a segment folded away", "P1", t => { t.points = [t.points[0], t.points[0].slice(), t.points[1]]; });
+  edit("a point added", "N0", t => { t.points = [t.points[0], [7.5, 10.35], t.points[1]]; });
+  edit("the partner's end that left the pair", "N3", t => { t.points[0] = [20, 10.35]; });
+  for (let k = 0; k < 3; k++) { s.ed.go(-1); s.check("undo " + k); }
+  for (let k = 0; k < 3; k++) { s.ed.go(1); s.check("redo " + k); }
+  assert.ok(K.walks.again - before.again >= 10, "the walks read again from the places kept: " + JSON.stringify(K.walks));
+});
 test("a via read again keeps its suggested stitching via while its rows read alike, and the suggestion equals a fresh one", () => {
   // CLK3 changes from Top to Bottom with no stitching via near; a via of another net comes within the
   // return radius (its rows are read again: alike) and goes; a stitching via comes near (unlike).
