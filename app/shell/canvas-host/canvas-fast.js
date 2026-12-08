@@ -522,15 +522,35 @@ globalThis.WaffleCanvasFast = (() => {
   }
 
   // ------------------------------------------------------------------ parked caches
+  const PARK_MAX = 3;
+  const docKey = doc => String(globalThis.WafflePanel?.projectionOf?.(doc)?.root?.id || doc?.id || "");
+  let fastRanker = null, fastRankerOwner = null;
+  const getFastRanker = () => {
+    const A = globalThis.WaffleAdaptive;
+    if (fastRankerOwner !== A) { fastRankerOwner = A; fastRanker = A?.cacheRanker?.("canvas-fast-parked") || null; }
+    return fastRanker;
+  };
   // sync() asks before it rebuilds for another document: keep the current caches, restore doc's.
   function park(I, doc) {
     const p = stateOf(I).parked, cur = I.cache;
     if (!cur || cur.doc === doc) return;
+    const ranker = getFastRanker();
+    const curKey = docKey(cur.doc), nextKey = docKey(doc);
+    if (ranker && curKey !== nextKey) {
+      if (curKey && ranker.score?.(curKey) === 0) ranker.touch(curKey);
+      if (nextKey) ranker.touch(nextKey);
+    }
+    const e = p.get(doc);
+    if (e) p.delete(doc);
     const mine = x => x?.doc === cur.doc ? x : null;
     p.delete(cur.doc); p.set(cur.doc, {cache: cur, connectivity: mine(I.connectivity), pourCache: mine(I.pourCache)});
-    while (p.size > 3) p.delete(p.keys().next().value);
-    const e = p.get(doc);
-    if (e) { p.delete(doc); I.cache = e.cache; if (e.connectivity) I.connectivity = e.connectivity; if (e.pourCache) I.pourCache = e.pourCache; }
+    while (p.size > PARK_MAX) {
+      const keys = [...p.keys()];
+      const picked = ranker?.pickVictim(keys, docKey);
+      const victim = picked !== undefined && p.has(picked) ? picked : keys[0];
+      p.delete(victim);
+    }
+    if (e) { I.cache = e.cache; if (e.connectivity) I.connectivity = e.connectivity; if (e.pourCache) I.pourCache = e.pourCache; }
   }
   function releasePixels(I) {
     const s = views.get(I);
@@ -538,17 +558,35 @@ globalThis.WaffleCanvasFast = (() => {
     for (const [doc, entry] of s.copies) drop(s, doc, entry);
     free(s.under); s.under = null;
   }
+  function dropMatching(s, matches, ranker = null) {
+    for (const d of [...s.parked.keys()]) {
+      if (matches(d)) {
+        if (ranker) { const k = docKey(d); if (k) ranker.forget(k); }
+        s.parked.delete(d);
+      }
+    }
+    for (const [d, e] of [...s.copies]) if (matches(d)) drop(s, d, e);
+    if (matches(s.lastKey?.[0])) s.lastKey = null;
+    if (matches(s.under?.doc)) { free(s.under); s.under = null; }
+  }
   // An edit to a document drops what is kept for it (including any projected panel view derived from it).
   function invalidate(I, doc, geometryChanged = false) {
     const s = stateOf(I);
     if (!doc) { releasePixels(I); s.parked.clear(); s.geometry = new WeakSet(); s.lastKey = null; return; }
-    const matches = d => d === doc || (!!d && globalThis.WafflePanel?.projectionOf?.(d)?.root === doc);
     if (geometryChanged && doc.kind === "pcb") s.geometry.add(doc);
     else s.geometry.delete(doc);
-    for (const d of [...s.parked.keys()]) if (matches(d)) s.parked.delete(d);
-    for (const [d, e] of [...s.copies]) if (matches(d)) drop(s, d, e);
-    if (matches(s.lastKey?.[0])) s.lastKey = null;
-    if (matches(s.under?.doc)) { free(s.under); s.under = null; }
+    dropMatching(s, d => d === doc || (!!d && globalThis.WafflePanel?.projectionOf?.(d)?.root === doc));
+  }
+  // Surgical eviction of a closed project's documents (including projected panel views).
+  function evictDocuments(I, docs) {
+    if (!docs?.length) return;
+    const ranker = getFastRanker();
+    if (ranker) for (const d of docs) { const k = docKey(d); if (k) ranker.forget(k); }
+    const s = views.get(I);
+    if (!s) return;
+    const set = new Set(docs);
+    for (const d of docs) s.geometry.delete(d);
+    dropMatching(s, d => !!d && (set.has(d) || set.has(globalThis.WafflePanel?.projectionOf?.(d)?.root)), ranker);
   }
 
   // ------------------------------------------------------------------ canvas size
@@ -623,5 +661,5 @@ globalThis.WaffleCanvasFast = (() => {
     };
     job.id = idle.idle(run, {timeout: 2000});
   }
-  return Object.freeze({pourRings, paintPour, releasePours, keyOf, reuse, saved, under, later, park, damage, invalidate, observe, releasePixels, release, lastBoardMs: () => boardMs});
+  return Object.freeze({pourRings, paintPour, releasePours, keyOf, reuse, saved, under, later, park, damage, invalidate, evictDocuments, observe, releasePixels, release, lastBoardMs: () => boardMs});
 })();

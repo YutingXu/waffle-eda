@@ -9705,7 +9705,7 @@ globalThis.WafflePolygonPour=(()=>{
     try{globalThis.WaffleNavCommon?.setChecked?.("pour-live",live.mode==="live");}catch{/* no menu */}
     stateMemo=null;pageSigning=null;live.cache=null;live.host?.invalidate?.();
     if(live.mode==="live")schedule();
-    else{live.client?.close();cancelExact();stopRun(live.running?.control);live.deferred=false;forgetTilePreview();}
+    else{cancelDragSpec("mode",false);live.client?.close();cancelExact();stopRun(live.running?.control);live.deferred=false;forgetTilePreview();}
     return live.mode;
   }
   function makeWorker(){
@@ -9855,21 +9855,257 @@ globalThis.WafflePolygonPour=(()=>{
     finally{if(!--gate.count){storedReads.delete(doc);gate.release();}}
   }
   const waitingReader=doc=>storedReads.get(doc)?.wait;
+  // Speculative exact pour refill on drag pause (WaffleAdaptive + WaffleAdaptiveSensors).
+  const SPEC_MAX_OVERLAY=64;
+  function emptySpecState(){return {handle:null,signature:"",revKey:"",board:null,project:null,defs:null,baseRev:null,baseSeq:null,versions:null,itemCount:0,pours:null,pourSignatures:null,sourcePourSignature:undefined,unverified:undefined,rulesHash:"",failuresHash:"",ids:null,idSet:null,startedAt:0,recorded:false};}
+  let specState=emptySpecState();
+  const specStats={started:0,hits:0,misses:0,late:0,promotions:0,skippedPower:0};
+  function resetSpecStats(){specStats.started=0;specStats.hits=0;specStats.misses=0;specStats.late=0;specStats.promotions=0;specStats.skippedPower=0;}
+  function hashSpecValue(v){const h=fastHasher(true);h.value(v);return h.hex();}
+  function overlaySignature(boardRev,overlayRows,defs){
+    const rev=boardRev&&typeof boardRev==="object"?(boardRev.id||""):String(boardRev??"");
+    const list=(overlayRows||[]).map(e=>e?.item||e).filter(Boolean).sort((a,b)=>{
+      const ia=String(a.id??""),ib=String(b.id??"");
+      return ia<ib?-1:ia>ib?1:0;
+    });
+    const h=fastHasher(true);
+    h.value(rev);
+    for(const item of list){
+      h.mix(0x1f2e3d4c);
+      for(const f of geometryFields)if(item[f]!==undefined){h.value(f);h.value(item[f]);}
+      if(item.kind==="polygon")h.value(settings(item));
+      if(item.kind==="part"){
+        if(item.def!==undefined){h.value("def");h.value(item.def);}
+        if(item.footprintName!==undefined){h.value("footprintName");h.value(item.footprintName);}
+        if(item.mirror!==undefined){h.value("mirror");h.value(item.mirror);}
+        if(defs?.get?.(item.def))h.value(fpPrint(defs,item));
+      }
+    }
+    return h.hex();
+  }
+  function snapshotVersions(project,journal){
+    if(!project||!Array.isArray(project.documents)||typeof journal?.projectDocumentVersions!=="function")return null;
+    const list=journal.projectDocumentVersions(project,true);
+    if(!Array.isArray(list)||list.length!==project.documents.length)return null;
+    return project.documents.map((d,k)=>[d,list[k]]);
+  }
+  function sameSpecVersions(a,b,doc){
+    if(!a||!b||a.length!==b.length)return false;
+    for(let k=0;k<a.length;k++){
+      const [d,v]=a[k],[next,x]=b[k];
+      if(d!==next||!v||!x)return false;
+      if(v.floor!==x.floor||v.outer!==x.outer||v.pours!==x.pours||
+        v.project!==x.project||v.library!==x.library||v.parameters!==x.parameters)return false;
+      if(d!==doc&&v.items!==x.items)return false;
+    }
+    return true;
+  }
+  const hasActivePours=doc=>doc?.kind==="pcb"&&polygons(doc).length>0;
+  function collectDragOverlay(H,doc){
+    const drag=H?.drag?.();
+    if(!drag||typeof drag!=="object"||!drag.before||drag.reroute)return null;
+    if(drag.kind&&drag.kind!=="move")return null;
+    if(Array.isArray(drag.lastDelta)&&!drag.lastDelta[0]&&!drag.lastDelta[1])return null;
+    const items=doc?.items;
+    if(!Array.isArray(items)||!items.length)return null;
+    const byId=new Map();
+    for(let i=0;i<items.length;i++)if(items[i]?.id!=null)byId.set(items[i].id,items[i]);
+    let raw=null;
+    if(Array.isArray(drag.items)&&drag.items.length)raw=drag.items;
+    else if(drag.segment)raw=[drag.item,...(drag.segment.followers||[]).map(f=>f?.wire)].filter(Boolean);
+    else if(Array.isArray(drag.translation?.affected)&&drag.translation.affected.length)raw=drag.translation.affected;
+    else{
+      const sel=H.selection?.();
+      if(Array.isArray(sel)&&sel.length)raw=sel;
+      else if(drag.item)raw=[drag.item];
+    }
+    if(!raw||!raw.length)return null;
+    const seen=new Set(),overlay=[];
+    for(let i=0;i<raw.length;i++){
+      const entry=raw[i];
+      const id=typeof entry==="string"?entry:(entry?.item?.id??entry?.id);
+      if(id==null||seen.has(id))continue;
+      seen.add(id);
+      if(seen.size>SPEC_MAX_OVERLAY)return null;
+      const item=entry&&typeof entry==="object"&&entry.item?entry.item:byId.get(id);
+      if(!item||!byId.has(id))continue;
+      overlay.push({id,item});
+    }
+    return overlay.length?overlay:null;
+  }
+  function recordDragSpecMiss(state,wastedMs){
+    if(!state||state.recorded)return;
+    state.recorded=true;
+    specStats.misses++;
+    globalThis.WaffleAdaptive?.timing?.recordOutcome?.("pour-refill","miss",{wastedMs:Math.max(0,wastedMs||0)});
+  }
+  function cancelDragSpec(reason="user",countMiss=false){
+    const state=specState;
+    specState=emptySpecState();
+    globalThis.WaffleAdaptive?.cancelSpeculation?.("pour-refill",reason);
+    live.client?.cancelSpeculate?.();
+    if(countMiss&&state.handle&&!state.recorded&&state.handle.status?.()==="resolved"){
+      recordDragSpecMiss(state,state.handle.elapsedMs?.()||Math.max(0,now()-state.startedAt));
+    }
+  }
+  function onDragPause(event){
+    if(!event)return;
+    if(event.type==="reset"||event.type==="cancel"){cancelDragSpec("user",true);return;}
+    const H=live.host,A=globalThis.WaffleAdaptive;
+    if(event.type==="commit"){
+      if(event.outcome==="late"&&H&&liveEnabled()&&!live.running&&A?.enabled?.("timing")&&
+        !globalThis.WafflePower?.idle?.()){
+        const doc=H.doc?.(),project=H.project?.(),defs=H.defs?.(),journal=journalOf(),dr=H.drag?.();
+        if(!dr?.reroute&&(!dr?.kind||dr.kind==="move")&&hasActivePours(doc)&&canMirrorBoard(doc,project)&&
+          live.client?.canSpeculate?.(doc,defs,project,journal)){
+          specStats.late++;
+          A.timing?.recordOutcome?.("pour-refill","late");
+        }
+      }
+      return;
+    }
+    if(event.type!=="pause")return;
+    if(!H||!liveEnabled()||live.running||!A?.enabled?.("timing")||typeof A.speculate!=="function")return;
+    if(globalThis.WafflePower?.idle?.()){specStats.skippedPower++;return;}
+    const doc=H.doc?.(),project=H.project?.(),defs=H.defs?.();
+    if(!hasActivePours(doc)||!canMirrorBoard(doc,project))return;
+    const journal=journalOf();
+    if(!journal||typeof journal.recordedChanges!=="function")return;
+    if(!live.client?.canSpeculate?.(doc,defs,project,journal))return;
+    const versions=snapshotVersions(project,journal);
+    const docVer=versions?.find(([d])=>d===doc)?.[1];
+    if(!docVer||docVer.seq==null)return;
+    const baseCh=journal.recordedChanges(doc,docVer.seq);
+    if(!baseCh?.ids||baseCh.seq!==docVer.seq)return;
+    const overlay=collectDragOverlay(H,doc);
+    if(!overlay)return;
+    const baseRev=H.revision?.(),drawing=doc.pcbDrawing;
+    const revKey=(doc.id||"")+"@"+String(baseRev??"");
+    const sig=overlaySignature(revKey,overlay,defs);
+    const entry={handle:null,signature:sig,revKey,board:doc,project,defs,baseRev,baseSeq:docVer.seq,versions,
+      itemCount:(doc.items||[]).length,pours:drawing?.pours,pourSignatures:drawing?.pourSignatures,
+      sourcePourSignature:doc.sourcePourSignature,unverified:globalThis.WafflePourMarker?.read?.(drawing),
+      rulesHash:hashSpecValue(pourRules(doc,{project})),failuresHash:hashSpecValue(failures(doc)),
+      ids:overlay.map(e=>e.id),idSet:new Set(overlay.map(e=>e.id)),startedAt:now(),recorded:false};
+    const still=()=>live.host===H&&liveEnabled()&&H.doc?.()===doc&&H.project?.()===project&&H.defs?.()===defs&&
+      !globalThis.WafflePower?.idle?.();
+    const handle=A.speculate({
+      channel:"pour-refill",
+      signature:sig,
+      priority:"background",
+      run(signal){
+        if(signal?.aborted||!still())return null;
+        const p=live.client?.speculate?.(doc,{
+          overlay,defs,project,known:known.get(doc.id)||new Set(),failed:failures(doc),journal
+        },()=>!signal?.aborted&&still());
+        if(!p||typeof p.then!=="function")return null;
+        return p.catch(()=>{
+          if(specState===entry)specState=emptySpecState();
+          return null;
+        });
+      },
+      onCancel(reason){
+        live.client?.cancelSpeculate?.();
+        if(reason==="user"||reason==="replaced")recordDragSpecMiss(entry,Math.max(0,now()-entry.startedAt));
+        if(specState===entry)specState=emptySpecState();
+      }
+    });
+    if(!handle||handle.skipped){
+      if(handle?.reason==="power-idle")specStats.skippedPower++;
+      return;
+    }
+    if(handle&&handle===specState.handle&&specState.signature===sig)return;
+    entry.handle=handle;
+    specState=entry;
+    specStats.started++;
+    handle.promise?.then?.(val=>{
+      if(val==null&&specState===entry)specState=emptySpecState();
+    },()=>{
+      if(specState===entry)specState=emptySpecState();
+    });
+  }
+  function matchSpecState(doc,defs,project,journal){
+    const st=specState;
+    if(!st.handle||st.board!==doc||st.defs!==defs||st.project!==project)return null;
+    const drawing=doc.pcbDrawing;
+    if(st.pours!==drawing?.pours||st.pourSignatures!==drawing?.pourSignatures||
+      st.sourcePourSignature!==doc.sourcePourSignature||
+      st.unverified!==globalThis.WafflePourMarker?.read?.(drawing))return null;
+    const items=doc.items||[];
+    if(items.length!==st.itemCount)return null;
+    const status=st.handle.status?.();
+    if(status!=="resolved"&&status!=="pending")return null;
+    if(!journal||st.baseSeq==null||!st.versions)return null;
+    const curVersions=snapshotVersions(project,journal);
+    if(!sameSpecVersions(st.versions,curVersions,doc))return null;
+    const ch=journal.recordedChanges?.(doc,st.baseSeq);
+    if(!ch?.ids)return null;
+    for(const id of ch.ids)if(!st.idSet.has(id))return null;
+    if(hashSpecValue(pourRules(doc,{project}))!==st.rulesHash)return null;
+    if(hashSpecValue(failures(doc))!==st.failuresHash)return null;
+    const byId=new Map();
+    for(let i=0;i<items.length;i++)if(st.idSet.has(items[i].id))byId.set(items[i].id,items[i]);
+    if(byId.size!==st.ids.length)return null;
+    const rows=st.ids.map(id=>({id,item:byId.get(id)}));
+    if(overlaySignature(st.revKey,rows,defs)!==st.signature)return null;
+    specState=emptySpecState();
+    return st;
+  }
+  const validLiveWorkerResult=r=>!!r&&!r.unsupported&&Array.isArray(r.ids)&&Array.isArray(r.all)&&Array.isArray(r.next)&&
+    (!r.ids.length||!!(r.drawing&&r.stats?.polygons&&r.transport&&Array.isArray(r.unverified)));
+  function unbindDragPause(){
+    live.offDragPause?.();live.offDragPause=null;
+    if(live.offAdaptiveReady){
+      try{globalThis.removeEventListener?.("waffle-adaptive-sensors-ready",live.offAdaptiveReady);}catch{/* no DOM */}
+      live.offAdaptiveReady=null;
+    }
+  }
+  function bindDragPause(){
+    unbindDragPause();
+    const S=globalThis.WaffleAdaptiveSensors;
+    if(typeof S?.onDragPause==="function"){
+      live.offDragPause=S.onDragPause(onDragPause,{consumer:"pour-refill"});
+      return;
+    }
+    if(typeof globalThis.addEventListener==="function"){
+      const onReady=()=>{
+        if(live.offAdaptiveReady===onReady){
+          try{globalThis.removeEventListener?.("waffle-adaptive-sensors-ready",onReady);}catch{/* no DOM */}
+          live.offAdaptiveReady=null;
+        }
+        if(!live.host)return;
+        if(typeof globalThis.WaffleAdaptiveSensors?.onDragPause==="function")bindDragPause();
+      };
+      live.offAdaptiveReady=onReady;
+      try{globalThis.addEventListener("waffle-adaptive-sensors-ready",onReady,{once:true});}catch{/* no DOM */}
+    }
+  }
   async function run(doc=live.host?.doc?.()){
     if(storedReads.has(doc))await waitingReader(doc);
-    const H=live.host;if(!H||!liveEnabled()||!stillHere(H,doc)||H.drag?.()?.before)return;
+    const H=live.host;
+    if(!H||!liveEnabled()||!stillHere(H,doc)||H.drag?.()?.before){
+      if(!H?.drag?.()?.before&&!live.running&&specState.handle)cancelDragSpec("abort",false);
+      return;
+    }
     if(live.running){live.again=true;return;}
-    if(doc?.kind!=="pcb"||!(doc.items||[]).some(i=>i.kind==="polygon"))return;
+    if(doc?.kind!=="pcb"||!(doc.items||[]).some(i=>i.kind==="polygon")){
+      if(specState.handle)cancelDragSpec("abort",false);
+      return;
+    }
     const project=H.project?.();
     // Both live refill paths wait for the compiler to interpret scoped rules.
     const dependency=ruleDependency(doc,{project});
     if(dependency){
+      if(specState.handle)cancelDragSpec("abort",false);
       if(!ruleLoadFailures.has(dependency))loadRuleDependency(dependency)?.catch(error=>globalThis.WaffleDiagnostics?.failed?.(error));
       return;
     }
-    if(doc?.kind==="pcb"&&folderPourDependencies(H,doc,project)){waitForFolder(H,doc,project);wakeSettle();return;}
+    if(doc?.kind==="pcb"&&folderPourDependencies(H,doc,project)){
+      if(specState.handle)cancelDragSpec("abort",false);
+      waitForFolder(H,doc,project);wakeSettle();return;
+    }
     live.withheld=null;
-    if(!canMirrorBoard(doc,project))return runLegacy(doc);
+    if(!canMirrorBoard(doc,project)){cancelDragSpec("fallback",false);return runLegacy(doc);}
     const defs=H.defs(),rev=H.revision(),journal=journalOf(),control={},t0=now();
     const docs=project.documents,n=docs.length;
     const still=()=>!control.stopped&&live.host===H&&liveEnabled()&&!H.drag?.()?.before&&
@@ -9885,11 +10121,36 @@ globalThis.WafflePolygonPour=(()=>{
       if(scopedWorkerSnapshot(doc,project)&&!globalThis.WaffleDFA&&lazy?.need)await lazy.need("WaffleDFA");
       if(!still())return;
       const client=live.client??=C.create(undefined,undefined,keepRefillWorker);
-      const r=await client.refill(doc,defs,project,journal,known.get(doc.id)||new Set(),failures(doc),still);
+      let r=null,promoted=false;
+      const matched=matchSpecState(doc,defs,project,journal);
+      if(matched){
+        let candidate=null;
+        const st=matched.handle.status?.();
+        if(st==="resolved")candidate=matched.handle.peek?.();
+        else if(st==="pending"){
+          const cancelSpec=()=>{matched.handle.cancel?.("user");live.client?.cancelSpeculate?.();};
+          control.cancel=cancelSpec;
+          try{candidate=await matched.handle.promise;}
+          catch{candidate=null;}
+          finally{if(control.cancel===cancelSpec)control.cancel=null;}
+        }
+        if(!still())return;
+        if(validLiveWorkerResult(candidate)){
+          r=candidate;promoted=true;matched.recorded=true;
+          specStats.hits++;specStats.promotions++;
+          const elapsed=matched.handle.elapsedMs?.()||0;
+          const savedMs=Math.min(elapsed,Math.max(0,now()-matched.startedAt));
+          globalThis.WaffleAdaptive?.timing?.recordOutcome?.("pour-refill","hit",{savedMs});
+        }else{
+          recordDragSpecMiss(matched,matched.handle.elapsedMs?.()||Math.max(0,now()-matched.startedAt));
+        }
+      }else if(specState.handle){
+        cancelDragSpec("user",true);
+      }
+      if(!promoted)r=await client.refill(doc,defs,project,journal,known.get(doc.id)||new Set(),failures(doc),still);
       if(!still())return;
       if(r.unsupported){fallback=true;return;}
-      if(!Array.isArray(r.ids)||!Array.isArray(r.all)||!Array.isArray(r.next)||
-        r.ids.length&&(!r.drawing||!r.stats?.polygons||!r.transport||!Array.isArray(r.unverified))){
+      if(!validLiveWorkerResult(r)){
         throw Error("The live pour worker returned an incomplete refill.");
       }
       request.ids=r.ids;
@@ -9921,7 +10182,7 @@ globalThis.WafflePolygonPour=(()=>{
           globalThis.WafflePCBPours?.release?.(previous,regions);
           globalThis.WaffleCanvasFast?.releasePours?.(previous,regions);
         });
-        client.accept(r,doc,H.defs(),project,journal);
+        if(!promoted)client.accept(r,doc,H.defs(),project,journal);
         commit=now()-start;
       }
       const committedRev=H.revision();
@@ -10066,7 +10327,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!host)return;
     host.registerAction?.("repour-selected",()=>repourSelected(host));
     if(typeof host.derive!=="function")return;
-    if(live.host!==host){live.client?.close();live.remoteDisabled=false;}
+    if(live.host!==host){cancelDragSpec("replace",false);live.client?.close();live.remoteDisabled=false;}
     live.host=host;
     let owner=host.project?.();
     function bindProject(){
@@ -10075,20 +10336,23 @@ globalThis.WafflePolygonPour=(()=>{
       owner=project;
       forgetTilePreview();
       stateMemo=null;pageSigning=null;live.cache=null;live.failed=null;
+      cancelDragSpec("replace",false);
       live.client?.close();cancelExact();
       specOnChange();stopRun(pooled?.control);stopRun(live.running?.control);
       clearTimeout(live.timer);live.timer=null;live.deferred=false;live.again=false;
       known.clear();noteKnown();
     }
-    host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;bindProject();});
+    host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();});
     host.on?.("document",()=>{
+      if(specState.board&&specState.board!==host.doc?.())cancelDragSpec("document",false);
       const owner=tiles.state?.doc||tiles.building?.doc||tiles.warm?.doc;
       if(owner&&owner!==host.doc?.())forgetTilePreview();
     });
     live.offPower?.();
     let wasVisible=editorVisible();
     live.offPower=globalThis.WafflePower?.onChange?.(state=>{
-      if(!state.visible||state.efficient){
+      if(!state.visible||state.efficient||state.idle){
+        cancelDragSpec("power-idle",false);
         specOnChange();
       }
       if(!state.visible||state.efficient)forgetTilePreview();
@@ -10105,13 +10369,22 @@ globalThis.WafflePolygonPour=(()=>{
     host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon Pours or the Pour Manager.");});
     noteKnown();
     specListen();
+    bindDragPause();
+    if(typeof live.offMoveEnd==="function")live.offMoveEnd();
+    const offMoveEnd=host.on?.("move-end",()=>{
+      if(live.host===host&&specState.handle&&!live.timer&&!live.running&&!live.again){
+        cancelDragSpec("move-end",host.revision?.()===specState.baseRev);
+      }
+    });
+    live.offMoveEnd=typeof offMoveEnd==="function"?offMoveEnd:null;
     host.on?.("change",detail=>{
       if(detail?.source==="pours")return;
       bindProject();
+      if(specState.board&&specState.board!==host.doc?.())cancelDragSpec("document",false);
       noteKnown();specOnChange();
       stopRun(pooled?.control);
       stopRun(live.running?.control);
-      if(!liveEnabled())return;
+      if(!liveEnabled()){cancelDragSpec("mode",false);return;}
       if(live.running&&cancelExact())live.again=true;
       live.client?.cancel();
       if(canMirrorBoard(host.doc?.(),host.project?.())){
@@ -11557,8 +11830,9 @@ globalThis.WafflePolygonPour=(()=>{
       useWorker(v){tiles.useWorker=v;},enable(v){tiles.off=!v;if(!v){live.deferred=false;forgetTilePreview();}},reset:tileReset}),
     displayPours,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running||live.deferred);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
-      useWorker(v){live.remoteEnabled=!!v;if(!v)live.client?.close();},pendingSave,
-      reset(){known.clear();stateMemo=null;pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;live.deferred=false;tileReset();}}),
+      useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,
+      speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},
+      reset(){known.clear();stateMemo=null;pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;live.deferred=false;tileReset();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.
     reuse:Object.freeze({get stats(){return {...REUSE.stats,entries:[...reuseEntries()].length};},get last(){return REUSE.last||null;},enable(v){REUSE.on=!!v&&!!EntryRef;if(!REUSE.on)clearReuse();},clear:clearReuse,journal(j){REUSE.journal=j||null;},get on(){return REUSE.on;}}),
     // Speculative Repour All (energy-aware): mode, intent(kind, strong), run(), stats.
@@ -11570,5 +11844,5 @@ globalThis.WafflePolygonPour=(()=>{
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
-    mainSolve,_internal:{logJob,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{logJob,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();

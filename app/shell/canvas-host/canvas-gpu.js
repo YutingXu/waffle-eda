@@ -36,6 +36,13 @@ globalThis.WaffleCanvasGPU = (() => {
   // Preparation without an idle interval: how long to wait for one, and how recent a gesture frame defers it.
   const START_WAIT_MS = 6000, START_GESTURE_MS = 300;
   const views = new Map(), preparing = new Map(), camSurfaces = new Set(), glCamCaches = new WeakMap();
+  const docKey = doc => String(G.WafflePanel?.projectionOf?.(doc)?.root?.id || doc?.id || "");
+  let gpuRanker = null, gpuRankerOwner = null;
+  const getGpuRanker = () => {
+    const A = G.WaffleAdaptive;
+    if (gpuRankerOwner !== A) { gpuRankerOwner = A; gpuRanker = A?.cacheRanker?.("canvas-gpu-parked") || null; }
+    return gpuRanker;
+  };
   let camOverlayProvider = null;
   let appearanceVersion = 0;
   PCB.onChange?.(() => appearanceVersion++);
@@ -1229,16 +1236,35 @@ void main(){
   function update(st, c, active, transient = false, netNames = true) {
     captionNets = netNames;
     let S = st.scene;
+    const switchedDoc = !S || S.cache?.doc !== c.doc;
+    const panelRoot = switchedDoc || S.cache !== c ? (G.WafflePanel?.projectionOf?.(c.doc)?.root || null) : null;
+    const samePanel = !!(panelRoot && S && G.WafflePanel?.projectionOf?.(S.cache?.doc)?.root === panelRoot);
+    if (switchedDoc && !samePanel) {
+      const k = docKey(c.doc);
+      if (k) getGpuRanker()?.touch(k);
+    }
     // The spatial cache may rebuild on a definition or board metadata edit.
     // Keep the GPU slots if the same item array still has a committed lineage.
     const rebound = S?.geometry && S.cache !== c && S.cache.doc === c.doc && S.cache.items === c.items;
     if (S && S.cache !== c && !rebound) {
       const back = st.parked.get(c);
       st.parked.delete(c);
-      const panelRoot = G.WafflePanel?.projectionOf?.(c.doc)?.root || null;
-      if (!st.lean && S.cache.doc !== c.doc && (!panelRoot || G.WafflePanel?.projectionOf?.(S.cache.doc)?.root !== panelRoot)) st.parked.set(S.cache, S); else freeScene(st, S);
+      if (!st.lean && S.cache.doc !== c.doc && !samePanel) {
+        const pk = docKey(S.cache.doc);
+        if (pk) {
+          const r = getGpuRanker();
+          if (r && r.score?.(pk) === 0) r.touch(pk);
+        }
+        st.parked.set(S.cache, S);
+      } else freeScene(st, S);
       for (const [old, scene] of st.parked) if (old.doc === c.doc || (panelRoot && G.WafflePanel?.projectionOf?.(old.doc)?.root === panelRoot)) { freeScene(st, scene); st.parked.delete(old); }
-      while (st.parked.size > 2) { const [k, v] = st.parked.entries().next().value; st.parked.delete(k); freeScene(st, v); }
+      while (st.parked.size > 2) {
+        const entries = [...st.parked.entries()];
+        const picked = getGpuRanker()?.pickVictim(entries, ([k]) => docKey(k?.doc));
+        const victim = picked && st.parked.has(picked[0]) ? picked : entries[0];
+        st.parked.delete(victim[0]);
+        freeScene(st, victim[1]);
+      }
       st.scene = S = back || null;
     }
     if (!S || S.lib !== c.lib && !rebound) return build(st, c, active, transient);
@@ -4292,6 +4318,13 @@ void main(){
   // without disturbing parked scenes of other open projects.
   function evictDocuments(I, docs) {
     if (!docs?.length) return;
+    const ranker = getGpuRanker();
+    if (ranker) {
+      for (const d of docs) {
+        const k = docKey(d);
+        if (k) ranker.forget(k);
+      }
+    }
     const set = new Set(docs);
     const matches = d => !!d && (set.has(d) || set.has(G.WafflePanel?.projectionOf?.(d)?.root));
     const queued = preparing.get(I);
@@ -4299,10 +4332,19 @@ void main(){
     const st = views.get(I);
     if (!st) return;
     for (const [cache, scene] of [...st.parked]) {
-      if (matches(cache?.doc)) { freeScene(st, scene); st.parked.delete(cache); }
+      if (matches(cache?.doc)) {
+        const k = docKey(cache?.doc);
+        if (k) ranker?.forget(k);
+        freeScene(st, scene);
+        st.parked.delete(cache);
+      }
     }
     const activeMatched = !!(st.scene && matches(st.scene.cache?.doc));
-    if (activeMatched) { freeScene(st, st.scene); st.scene = null; hide(I, st); }
+    if (activeMatched) {
+      const k = docKey(st.scene.cache?.doc);
+      if (k) ranker?.forget(k);
+      freeScene(st, st.scene); st.scene = null; hide(I, st);
+    }
     const exactMatched = !!(st.exact && matches(st.exact.doc));
     if (exactMatched) { cancelSettle(st); st.exact = null; }
     if (activeMatched || exactMatched || (st.wide && matches(st.wide.doc))) freeWide(st);

@@ -752,7 +752,7 @@ globalThis.WaffleAdaptive = (() => {
     if (clearingJobs) return skippedHandle("clearing");
     const priority = o.priority || "normal";
     if (priority !== "immediate" && cancellingBg) return skippedHandle("clearing");
-    if (priority !== "immediate" && G.WafflePower?.idle?.()) {
+    if (priority !== "immediate" && (G.WafflePower?.idle?.() || (!G.WafflePower && (G.document?.hidden || G.document?.visibilityState === "hidden")))) {
       return skippedHandle("power-idle");
     }
     if (typeof o.run !== "function") return skippedHandle("invalid");
@@ -913,6 +913,109 @@ globalThis.WaffleAdaptive = (() => {
     }
   }
 
+  // ------------------------------------------------------------------ session cache ranker (in-memory only)
+  const CACHE_RANKER_MAX_ENTRIES = 64;
+  const CACHE_RANKER_HALF_LIFE_MS = 3600000;
+  let cacheRankerEpoch = 0;
+
+  function cacheRanker(scope, opts = {}) {
+    const o = plain(opts) ? opts : {};
+    const scopeKey = cleanStr(scope, 48) || "cache";
+    const maxEntries = finite(o.maxEntries)
+      ? Math.min(256, Math.max(1, Math.floor(o.maxEntries)))
+      : CACHE_RANKER_MAX_ENTRIES;
+    const halfLifeMs = finite(o.halfLifeMs) && o.halfLifeMs > 0 ? o.halfLifeMs : CACHE_RANKER_HALF_LIFE_MS;
+    const frecOpts = { keyPattern: null, maxEntries, halfLifeMs };
+    let myEpoch = cacheRankerEpoch;
+    let frec = Stats.createFrecency(null, clock(), frecOpts);
+
+    function syncEpoch() {
+      if (myEpoch !== cacheRankerEpoch) {
+        myEpoch = cacheRankerEpoch;
+        frec = Stats.createFrecency(null, clock(), frecOpts);
+      }
+    }
+
+    function scoreKey(k, t) {
+      return typeof k === "string" ? frec.bonus(scopeKey, k, t) : 0;
+    }
+
+    function touch(id, nowMs) {
+      syncEpoch();
+      if (!enabled("prewarm") || typeof id !== "string") return false;
+      return frec.record(scopeKey, id, finite(nowMs) ? nowMs : clock());
+    }
+
+    function score(id, nowMs) {
+      syncEpoch();
+      if (!enabled("prewarm") || typeof id !== "string") return 0;
+      return frec.bonus(scopeKey, id, finite(nowMs) ? nowMs : clock());
+    }
+
+    function pickVictim(entries, keyOf, nowMs) {
+      syncEpoch();
+      if (!entries || typeof entries === "string" || typeof entries[Symbol.iterator] !== "function") return null;
+      const getKey = typeof keyOf === "function" ? keyOf : (x => x);
+      const useScore = enabled("prewarm");
+      const t = useScore ? (finite(nowMs) ? nowMs : clock()) : 0;
+      let hasBest = false;
+      let best = undefined;
+      let bestScore = Infinity;
+      for (const candidate of entries) {
+        if (!hasBest) {
+          hasBest = true;
+          best = candidate;
+          if (!useScore || (Array.isArray(entries) && entries.length <= 1)) return best;
+          bestScore = scoreKey(getKey(candidate), t);
+        } else {
+          const s = scoreKey(getKey(candidate), t);
+          if (s < bestScore) {
+            best = candidate;
+            bestScore = s;
+          }
+        }
+      }
+      return best;
+    }
+
+    function forget(id) {
+      syncEpoch();
+      const k = cleanStr(id, 96);
+      if (!k) return false;
+      const rows = frec.serialize();
+      const kept = [];
+      let removed = false;
+      let maxTs = clock();
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        if (row[1] === k) {
+          removed = true;
+        } else {
+          kept.push(row);
+          if (row[3] > maxTs) maxTs = row[3];
+        }
+      }
+      if (!removed) return false;
+      frec = Stats.createFrecency(kept, maxTs, frecOpts);
+      return true;
+    }
+
+    function clearRanker() {
+      myEpoch = cacheRankerEpoch;
+      frec = Stats.createFrecency(null, clock(), frecOpts);
+    }
+
+    return Object.freeze({
+      scope: scopeKey,
+      touch,
+      score,
+      pickVictim,
+      forget,
+      clear: clearRanker,
+      size: () => { syncEpoch(); return frec.size(); }
+    });
+  }
+
   // ------------------------------------------------------------------ domains, describe, clear, export/import
   function registerDomain(id, spec) {
     const key = cleanStr(id, 48);
@@ -992,6 +1095,9 @@ globalThis.WaffleAdaptive = (() => {
     const sc = scope === "timing" || scope === "habits" ? scope : "all";
     const storage = getStorage();
 
+    if (sc === "all") {
+      cacheRankerEpoch++;
+    }
     if (sc === "all" || sc === "timing") {
       clearEpoch++;
       cancelAllJobs("clear");
@@ -1092,6 +1198,7 @@ globalThis.WaffleAdaptive = (() => {
   function _resetMemory() {
     cancelFlushTimer();
     clearEpoch++;
+    cacheRankerEpoch++;
     cancelAllJobs("clear");
     timingStore = null;
     habitsStore = null;
@@ -1117,6 +1224,7 @@ globalThis.WaffleAdaptive = (() => {
     naming,
     speculate,
     cancelSpeculation,
+    cacheRanker,
     registerDomain,
     describe,
     clear,

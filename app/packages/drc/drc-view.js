@@ -29,6 +29,7 @@ globalThis.WaffleDRCView = (() => {
   const C = globalThis.WaffleNavCommon;
   const R = () => globalThis.WaffleRules;
   const A = () => globalThis.Waffle;
+  const O = () => globalThis.WaffleDRCOnline;
   const onlineMode = {checkMode:"online"};
   const nativeExtras = ["netAntennae", "courtyard"];
   const extrasSelected = d => nativeExtras.some(type => R()?.checkSelected(d, type, onlineMode));
@@ -280,8 +281,9 @@ globalThis.WaffleDRCView = (() => {
     return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
   }
   function bindProject() {
-    const project = host.project();
+    const project = host?.project?.();
     if (project !== checkedProject) {
+      cancelPrecommit("replace");
       closeSessions();
       fixesLoad?.clear(); clearPublished(null);
       manual?.cancel?.();
@@ -417,6 +419,7 @@ globalThis.WaffleDRCView = (() => {
   // A manual run can wait for scope data and derived copper. Only the latest
   // run for this authored board revision can seed the live engine or Messages.
   function run(ctx = {}) {
+    cancelPrecommit("run");
     const owner = host;
     if (!owner) return globalThis.WaffleNavHost ? ctx.info?.("Design Rule Check is unavailable.") :
       globalThis.WaffleEditorWorkflows?.checkDRC(ctx);
@@ -983,8 +986,9 @@ globalThis.WaffleDRCView = (() => {
   function netWideOf(d) {return batchCurrent(d) ? unwaived(d, (last.result.violations || []).filter(x => NET_WIDE.has(x.type))) : [];}
   function setEnabled(on) {
     enabled = !!on; save(); C.setChecked("drc-online", enabled);
-    if (enabled) {cancelChecks(); checks = new WeakMap(); invalidateResults(); schedule();}
+    if (enabled) {cancelChecks(); checks = new WeakMap(); if (host) {invalidateResults(); schedule(); bindAdaptiveSensors();}}
     else {
+      cancelPrecommit("disabled"); unbindAdaptiveSensors();
       cancelChecks(); closeSessions(d => manual?.doc === d);
       for (const d of visibleBoards()) {
         if (batchCurrent(d)) continue;
@@ -996,17 +1000,264 @@ globalThis.WaffleDRCView = (() => {
     host?.info(enabled ? "Online DRC on: edits are re-checked as you work (budget " + budget + " ms)." : "Online DRC off. Tools → Run Design Rule Check still runs the batch checks.");
   }
 
+  // ------------------------------------------------------------------ speculative pre-commit DRC preview
+  const PRECOMMIT_CHANNEL = "precommit-drc";
+  const PRECOMMIT_FALLBACK_MS = 110;
+  const precommit = {handle: null, signature: "", doc: null, violations: null, checkedIds: null};
+  let precommitUnsub = null, adaptiveReadyCleanup = null, moveEndUnsub = null;
+
+  function hidesCommittedFor(doc, checkedIds) {
+    if (!doc || !checkedIds?.size) return false;
+    const base = shown.get(doc.id);
+    if (!base?.length) return false;
+    for (let i = 0; i < base.length; i++) {
+      const v = base[i];
+      if (v && (checkedIds.has(v.id) || checkedIds.has(v.otherId))) return true;
+    }
+    return false;
+  }
+  function clearPrecommitPreview(redraw = true) {
+    const prevDoc = precommit.doc;
+    const hadViolations = !!(precommit.violations && precommit.violations.length);
+    const hidCommitted = hidesCommittedFor(prevDoc, precommit.checkedIds);
+    precommit.handle = null;
+    precommit.signature = "";
+    precommit.doc = null;
+    precommit.violations = null;
+    precommit.checkedIds = null;
+    if (redraw && (hadViolations || hidCommitted) && prevDoc && host) redrawBoard(prevDoc);
+  }
+  function cancelPrecommit(reason = "cancel") {
+    globalThis.WaffleAdaptive?.cancelSpeculation?.(PRECOMMIT_CHANNEL, reason);
+    clearPrecommitPreview();
+  }
+  function draggedItemsOf(drag) {
+    if (!drag || typeof drag !== "object") return null;
+    if (drag.slide || drag.reroute) return null;
+    if (typeof drag.kind === "string" && drag.kind !== "move") return null;
+    if ("before" in drag && !drag.before) return null;
+    if (Array.isArray(drag.translation?.affected)) return drag.translation.affected;
+    if (drag.segment) return [drag.item, ...(drag.segment.followers || []).map(f => f.wire)].filter(Boolean);
+    if (Array.isArray(drag.items)) return drag.items;
+    if (drag.item) return [drag.item];
+    return null;
+  }
+  function isEligiblePrecommitDrag(doc, drag) {
+    if (!doc || doc.kind !== "pcb") return false;
+    const raw = draggedItemsOf(drag);
+    if (!raw || !raw.length) return false;
+    return raw.length <= (O()?.PREVIEW_MAX_ITEMS || 64);
+  }
+  function resolveDragged(doc, drag) {
+    const raw = draggedItemsOf(drag);
+    if (!raw || !raw.length) return null;
+    const maxItems = O()?.PREVIEW_MAX_ITEMS || 64;
+    if (raw.length > maxItems) return {tooMany: true, ids: [], items: []};
+    const byId = new Map();
+    for (const it of doc.items || []) if (it && it.id != null) byId.set(it.id, it);
+    const ids = [], items = [], seen = new Set();
+    for (const entry of raw) {
+      const id = typeof entry === "string" ? entry : entry?.id;
+      if (id == null || seen.has(id)) continue;
+      seen.add(id);
+      const live = byId.get(id) || (typeof entry === "object" ? entry : null);
+      if (!live) continue;
+      ids.push(id);
+      items.push(live);
+      if (ids.length > maxItems) return {tooMany: true, ids: [], items: []};
+    }
+    return ids.length ? {tooMany: false, ids, items} : null;
+  }
+  function itemPositionSig(item) {
+    if (!item) return "";
+    if (Array.isArray(item.points)) {
+      return item.id + "@" + item.points.map(p => p[0] + "," + p[1]).join(";");
+    }
+    return item.id + "@" + (item.x ?? "") + "," + (item.y ?? "") + "," + (item.angle ?? 0) + "," + (item.layer ?? "");
+  }
+  function onDragPause(event) {
+    if (!event || !host) return;
+    if (event.type === "reset" || event.type === "cancel") {
+      const hadPreview = !!(precommit.handle || precommit.doc || precommit.violations !== null);
+      const cancelledInFlight = !!globalThis.WaffleAdaptive?.cancelSpeculation?.(PRECOMMIT_CHANNEL, "user");
+      clearPrecommitPreview();
+      if (hadPreview && !cancelledInFlight) {
+        globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "miss", {
+          reason: event.reason || event.type,
+          tool: event.tool,
+          pointerType: event.pointerType
+        });
+      }
+      return;
+    }
+    if (event.type === "commit") {
+      if (event.outcome === "hit") {
+        const hadHit = !!(precommit.handle && !precommit.handle.skipped && Array.isArray(precommit.violations));
+        globalThis.WaffleAdaptive?.cancelSpeculation?.(PRECOMMIT_CHANNEL, "commit");
+        clearPrecommitPreview();
+        if (hadHit) {
+          globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "hit", {
+            pauseMs: event.pauseMs,
+            leadMs: event.leadMs,
+            thresholdMs: event.thresholdMs,
+            tool: event.tool,
+            pointerType: event.pointerType
+          });
+        }
+      } else if (event.outcome === "late") {
+        const doc = host.doc?.();
+        const activePcbDrag = enabled && !homeOpen() && doc?.kind === "pcb" &&
+          event.docKind !== "schematic" &&
+          !!R()?.drc && typeof O()?.previewTentative === "function" &&
+          !globalThis.WafflePower?.idle?.() &&
+          globalThis.WaffleAdaptive?.enabled?.("timing") &&
+          isEligiblePrecommitDrag(doc, host.drag?.());
+        clearPrecommitPreview();
+        if (activePcbDrag) {
+          globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "late", {
+            pauseMs: event.pauseMs,
+            thresholdMs: event.thresholdMs,
+            tool: event.tool,
+            pointerType: event.pointerType
+          });
+        }
+      } else {
+        clearPrecommitPreview();
+      }
+      return;
+    }
+    if (event.type !== "pause") return;
+    if (!enabled || homeOpen()) return;
+    bindProject();
+    const Ad = globalThis.WaffleAdaptive;
+    if (!Ad?.enabled?.("timing") || typeof Ad.speculate !== "function") return;
+    if (globalThis.WafflePower?.idle?.()) return;
+    const doc = host.doc?.();
+    if (!doc || doc.kind !== "pcb") return;
+    if (!R()?.drc || typeof O()?.previewTentative !== "function") return;
+    const dragged = resolveDragged(doc, host.drag?.());
+    if (!dragged || dragged.tooMany) return;
+    const rev = host.revision?.() ?? stamp(doc);
+    const sig = doc.id + ":" + rev + ":" + dragged.items.map(itemPositionSig).join("|");
+    const defs = host.defs?.(), project = host.project?.(), rules = rulesOf(doc, project);
+    const unit = host.units?.() || "mm", changedIds = dragged.ids;
+    let ranViolations = null, cancelled = false;
+    const handle = Ad.speculate({
+      channel: PRECOMMIT_CHANNEL,
+      signature: sig,
+      priority: "background",
+      run(signal) {
+        if (signal?.aborted || cancelled) return null;
+        if (!enabled || !host || host.doc?.() !== doc) return null;
+        const res = O().previewTentative(doc, defs, rules, changedIds, {
+          project,
+          budgetMs: Math.min(20, budget),
+          unit
+        });
+        if (signal?.aborted || cancelled || res?.skipped) return null;
+        ranViolations = res?.violations || [];
+        return ranViolations;
+      },
+      onCancel(reason) {
+        cancelled = true;
+        clearPrecommitPreview();
+        if (reason === "user" || reason === "replaced") {
+          globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "miss", {
+            reason,
+            tool: event.tool,
+            pointerType: event.pointerType
+          });
+        }
+      }
+    });
+    if (handle && handle === precommit.handle && precommit.signature === sig) return;
+    if (!handle || handle.skipped || cancelled) {
+      clearPrecommitPreview();
+      return;
+    }
+    const priorDoc = precommit.doc;
+    const hadPriorViolations = !!(precommit.violations?.length);
+    const priorHidCommitted = hidesCommittedFor(priorDoc, precommit.checkedIds);
+    const checkedIds = new Set(changedIds.map(id => String(id)));
+    precommit.handle = handle;
+    precommit.signature = sig;
+    precommit.doc = doc;
+    precommit.violations = null;
+    precommit.checkedIds = null;
+    if (ranViolations !== null) {
+      precommit.violations = ranViolations;
+      precommit.checkedIds = checkedIds;
+      const hidesCommitted = hidesCommittedFor(doc, checkedIds);
+      if (ranViolations.length || hadPriorViolations || hidesCommitted || (priorHidCommitted && priorDoc === doc)) redrawBoard(doc);
+      if ((hadPriorViolations || priorHidCommitted) && priorDoc && priorDoc !== doc) redrawBoard(priorDoc);
+    } else if (handle.promise && typeof handle.promise.then === "function") {
+      if (hadPriorViolations || priorHidCommitted) redrawBoard(priorDoc || doc);
+      handle.promise.then(list => {
+        if (precommit.handle === handle && precommit.signature === sig && precommit.doc === doc &&
+            enabled && host?.doc?.() === doc) {
+          if (Array.isArray(list)) {
+            precommit.violations = list;
+            precommit.checkedIds = checkedIds;
+            if (list.length || hadPriorViolations || hidesCommittedFor(doc, checkedIds)) redrawBoard(doc);
+          } else {
+            precommit.violations = null;
+            precommit.checkedIds = null;
+          }
+        }
+      }, () => {});
+    } else if (hadPriorViolations || priorHidCommitted) {
+      redrawBoard(priorDoc || doc);
+    }
+  }
+  function unbindAdaptiveSensors() {
+    if (precommitUnsub) {
+      try { precommitUnsub(); } catch {}
+      precommitUnsub = null;
+    }
+    if (adaptiveReadyCleanup) {
+      try { adaptiveReadyCleanup(); } catch {}
+      adaptiveReadyCleanup = null;
+    }
+  }
+  function bindAdaptiveSensors() {
+    if (precommitUnsub || !enabled) return;
+    const sensors = globalThis.WaffleAdaptiveSensors;
+    if (typeof sensors?.onDragPause === "function") {
+      if (adaptiveReadyCleanup) {
+        try { adaptiveReadyCleanup(); } catch {}
+        adaptiveReadyCleanup = null;
+      }
+      precommitUnsub = sensors.onDragPause(onDragPause, {consumer: PRECOMMIT_CHANNEL, fallbackMs: PRECOMMIT_FALLBACK_MS});
+      return;
+    }
+    if (!adaptiveReadyCleanup && typeof globalThis.addEventListener === "function") {
+      const onReady = () => {
+        adaptiveReadyCleanup = null;
+        bindAdaptiveSensors();
+      };
+      globalThis.addEventListener("waffle-adaptive-sensors-ready", onReady, {once: true});
+      adaptiveReadyCleanup = () => {
+        try { globalThis.removeEventListener?.("waffle-adaptive-sensors-ready", onReady); } catch {}
+      };
+    }
+  }
+  function ensureAdaptiveSensors() {
+    if (enabled && !precommitUnsub && typeof globalThis.WaffleAdaptiveSensors?.onDragPause === "function") {
+      bindAdaptiveSensors();
+    }
+  }
+
   // ------------------------------------------------------------------ markers
   let markerLoad = null;
   const markerAttempts = new WeakSet();
-  function markerModule(d) {
+  function markerModule(d, forPreview = false) {
     if (globalThis.WaffleDRCMarkers) return WaffleDRCMarkers;
-    const L = globalThis.WaffleLazy, publication = markerPublications.get(d.id), owner = host;
-    if (!homeOpen() && publication && !markerAttempts.has(publication) && !markerLoad && L?.modules?.().includes("WaffleDRCMarkers")) {
-      markerAttempts.add(publication);
+    const L = globalThis.WaffleLazy, key = forPreview ? precommit.violations : markerPublications.get(d.id), owner = host;
+    if (!homeOpen() && key && !markerAttempts.has(key) && !markerLoad && L?.modules?.().includes("WaffleDRCMarkers")) {
+      markerAttempts.add(key);
       markerLoad = L.need("WaffleDRCMarkers").then(() => {
         if (host === owner && !homeOpen()) for (const board of visibleBoards())
-          if (current(board) && markerPublications.has(board.id)) redrawBoard(board);
+          if ((current(board) && markerPublications.has(board.id)) || (precommit.doc === board && precommit.violations?.length)) redrawBoard(board);
       }, error => {
         if (host === owner && visibleBoards().includes(d) && current(d)) host.info?.(error.message);
       }).finally(() => {markerLoad = null;});
@@ -1023,12 +1274,19 @@ globalThis.WaffleDRCView = (() => {
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.v || null;
 
   function attach(h) {
+    cancelPrecommit("attach");
+    unbindAdaptiveSensors();
+    if (moveEndUnsub) { try { moveEndUnsub(); } catch {} moveEndUnsub = null; }
     host = h;
-    host.on?.("change", invalidateResults, {frame: true});
-    host.on?.("document", invalidateResults);
-    host.on?.("replace", bindProject);
+    bindProject();
+    host.on?.("change", () => { cancelPrecommit("change"); invalidateResults(); ensureAdaptiveSensors(); }, {frame: true});
+    host.on?.("document", () => { cancelPrecommit("document"); invalidateResults(); ensureAdaptiveSensors(); });
+    host.on?.("replace", () => { cancelPrecommit("replace"); bindProject(); ensureAdaptiveSensors(); });
+    const offMoveEnd = host.on?.("move-end", () => cancelPrecommit("move-end"));
+    moveEndUnsub = typeof offMoveEnd === "function" ? offMoveEnd : null;
     host.registerAction("drc-online", () => setEnabled(!enabled));
     host.registerAction("drc-clear", () => {
+      cancelPrecommit("clear");
       manual?.cancel?.();
       cancelChecks(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = manual = focused = hover = null;
       checks = new WeakMap(); host.invalidate(); clearPublished(null); globalThis.WaffleMessages?.clear?.("DRC");
@@ -1040,10 +1298,29 @@ globalThis.WaffleDRCView = (() => {
     host.addRenderer(d => {
       if (d.kind !== "pcb") return null;
       bindProject();
+      ensureAdaptiveSensors();
+      if (homeOpen()) return null;
+      const hasPreview = precommit.doc === d && Array.isArray(precommit.violations);
       const publication = markerPublications.get(d.id);
-      if (!publication || !showing(d) || homeOpen()) return null;
-      return markerModule(d)?.renderFor(host, d, shown.get(d.id), {focused, hover, waived:waivedShown.get(d.id), publication}) || null;
+      const hasCommitted = !!publication && showing(d);
+      if (!hasPreview) {
+        if (!hasCommitted) return null;
+        return markerModule(d)?.renderFor(host, d, shown.get(d.id), {focused, hover, waived: waivedShown.get(d.id), publication}) || null;
+      }
+      const preview = precommit.violations.length ? precommit.violations : null;
+      if (!hasCommitted && !preview) return null;
+      const checkedIds = precommit.checkedIds;
+      const rawBase = hasCommitted ? (shown.get(d.id) || EMPTY) : EMPTY;
+      const filtered = checkedIds?.size && rawBase.length
+        ? rawBase.filter(v => !checkedIds.has(v.id) && !checkedIds.has(v.otherId))
+        : rawBase;
+      const list = preview ? (filtered.length ? filtered.concat(preview) : preview) : filtered;
+      const waived = hasCommitted ? waivedShown.get(d.id) : null;
+      if (!list.length && !waived?.length) return null;
+      const projected = !!preview || filtered !== rawBase;
+      return markerModule(d, !!preview)?.renderFor(host, d, list, {focused, hover, waived, publication: projected ? null : publication}) || null;
     });
+    if (enabled) bindAdaptiveSensors();
     client(host);
     schedule();
     if (typeof document === "undefined") return;
@@ -1084,6 +1361,8 @@ globalThis.WaffleDRCView = (() => {
       const d = host?.docById?.(docId) || visibleBoards().find(x => x.id === docId);
       return shown.get(docId) || (d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY);
     },
+    precommitPreview: () => precommit.violations ? precommit.violations.slice() : null,
     waived:docId => findCurrent(docId) ? waivedShown.get(docId) || EMPTY : EMPTY, focused:() => focused,
     focus(v) {focused = v || null; globalThis.WaffleDRCMarkers?.lightShort?.(host, focused); host?.invalidate();}, markerAt, groupAt, status, NET_WIDE, attach};
 })();
+if (typeof module !== "undefined") module.exports = globalThis.WaffleDRCView;
