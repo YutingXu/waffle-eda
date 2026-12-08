@@ -4347,14 +4347,14 @@ globalThis.WaffleRules = (() => {
       return ref||list.length?{ref,nets:list}:null;
     };
     // Keep per-item net/ref counts when tracking named sets so deleted or renamed items prune cleanly from digest().
-    const track=(id,item,fresh,staleRefs,staleNets)=>{
+    const track=(id,item,fresh,refs,staleNets,staleRefs)=>{
       if(!itemMeta)return;
       const old=itemMeta.get(id);
       if(old){
         if(old.ref){
           const c=(componentCounts.get(old.ref)||0)-1;
-          if(c>0){componentCounts.set(old.ref,c);staleRefs?.push(old.ref);}
-          else{componentCounts.delete(old.ref);components.delete(old.ref);componentMarks.delete(old.ref);}
+          if(c>0){componentCounts.set(old.ref,c);refs?.push(old.ref);}
+          else{componentCounts.delete(old.ref);staleRefs?.push(old.ref);}
         }
         for(const n of old.nets){
           const c=(netCounts.get(n)||0)-1;
@@ -4368,7 +4368,7 @@ globalThis.WaffleRules = (() => {
       if(next.ref){
         componentCounts.set(next.ref,(componentCounts.get(next.ref)||0)+1);
         components.add(next.ref);
-        staleRefs?.push(next.ref);
+        refs?.push(next.ref);
       }
       for(const n of next.nets){
         netCounts.set(n,(netCounts.get(n)||0)+1);
@@ -4481,9 +4481,11 @@ globalThis.WaffleRules = (() => {
       return {old:old.rules.filter(r=>ids.has(r.id)),now:now.rules.filter(r=>ids.has(r.id))};
     }
     function update(doc,compiled,changes){
+      const first=doc!==board;
+      board=null;
       const m=compiled?.members?.(types);
-      if(!m){board=null;return {...blank(),all:true,why:"rules"};}
-      const out=blank(),first=doc!==board;
+      if(!m)return {...blank(),all:true,why:"rules"};
+      const out=blank();
       let why=first?"first":null,rules=null;
       const everything=(reason,ids)=>{why??=reason;if(ids?.length&&why===reason)rules=[...new Set([...(rules||[]),...ids])];};
       const ids=first?null:changes?.ids;
@@ -4507,17 +4509,18 @@ globalThis.WaffleRules = (() => {
           for(const item of doc.items||[])if(!ids.has(item.id))track(item.id,item);
         }
         let part=false,anchor=false;
-        const refs=[],fresh=[],staleNets=[];
+        const refs=[],fresh=[],staleRefs=[],staleNets=[];
         for(const id of ids){
           if(m.objectAnchors.includes(id))anchor=true;
           const item=changes.items?.get(id);
-          track(id,item,fresh,refs,staleNets);
+          track(id,item,fresh,refs,staleNets,staleRefs);
           // A removed row no longer says what it was.
           if(!item){part=true;objectMarks.delete(id);continue;}
           if(!itemMeta)collect(item,fresh);
           if(item.kind==="part"){part=true;if(!itemMeta&&item.ref)refs.push(item.ref);}
           if(m.objects){const mark=m.object(item);if(mark)objectMarks.set(id,mark);else objectMarks.delete(id);}
         }
+        if(staleRefs.length)for(const r of staleRefs)if(!componentCounts.has(r)){components.delete(r);componentMarks.delete(r);}
         if(staleNets.length){
           const keep=m.netNames?new Set(m.netNames):null;
           for(const n of staleNets)if(!netCounts.has(n)&&!(keep&&keep.has(n))){nets.delete(n);netMarks.delete(n);}

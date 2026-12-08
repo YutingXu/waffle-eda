@@ -692,7 +692,7 @@ async function runLiveTileAndTransportTests() {
     host.edit(() => PR.edit(project, book => {
       const base = book.list.find(r => r.type === "clearance" && Q.isAll(r.scope));
       book.list.push({...base, id: "r-forced", name: "Variant Plus Param", priority: 1, gap: 0.92,
-        scope: DQ.bind("object where layer.name = \"Top\" and width < project.MinTrace", DQ.context(project, board)).record,
+        scope: DQ.bind("object where (layer.name = \"Top\") = (width < project.MinTrace)", DQ.context(project, board)).record,
         scope2: Q.selector("all")});
     }));
     staged.get("live-pour-tiles")?.run();
@@ -713,10 +713,382 @@ async function runLiveTileAndTransportTests() {
   console.log("  live tiles + worker transport: anchor moves, coalesced edits, signals, structural add, undo-delete & answer.all fallback ok");
 }
 
+async function runRegressionTests() {
+  const G = globalThis;
+  const copperCovers = (regs, x, y) => regs.some(r => {
+    const rs = PP.rings(r);
+    return I.pointInRing(x, y, rs[0]) === 1 && !rs.slice(1).some(h => I.pointInRing(x, y, h) === 1);
+  });
+
+  // 1. Earlier-pour InRoom / near / InPolygon clearance rules in tileBuildSteps
+  {
+    const base = makeScopedBoard();
+    const doc = base.documents.find(d => d.kind === "pcb");
+    const defs = defsOf(base);
+    const runTileCheck = (id, rule, insidePt, gapPt) => {
+      const p = JSON.parse(JSON.stringify(base)), d = p.documents.find(x => x.kind === "pcb");
+      const df = defsOf(p);
+      d.items = [
+        Object.assign(PP.make(rect(14, 12, 24, 22), {layer: "Top", net: "SIG", pourIndex: 0, name: "EarlyPoly", clearance: null, removeDeadCopper: false}), {id: "poly-early"}),
+        Object.assign(PP.make(rect(8, 8, 34, 28), {layer: "Top", net: "OTHER", pourIndex: 1, clearance: null, removeDeadCopper: false}), {id: "poly-later"}),
+        d.items.find(i => i.id === "anchor-u1"),
+        {id: "seed-other", kind: "via", layer: "Multi", net: "OTHER", x: 10, y: 10, diameter: .8, drill: .35},
+      ];
+      PR.edit(p, book => {
+        book.list = book.list.filter(r => r.type === "clearance" && Q.isAll(r.scope));
+        book.list[0].gap = 0.2; book.list[0].priority = 20;
+        book.list.push(rule(p, d, book.list[0]));
+      });
+      const built = PP.tiles.build(d, df, {project: p});
+      const laterSpec = built.specs.find(s => s.id === "poly-later");
+      assert.equal(laterSpec.earlier.find(e => e.id === "poly-early")?.c, rule(p, d, {gap: 0}).gap, id + ": tileBuildSteps passes full earlier polygon");
+      const eng = PP.tiles.engine();
+      const laterOut = PP.tiles.message(eng, {op: "init", list: built.specs, order: built.ord, run: true}).msg.out["poly-later"];
+      const coversTile = (x, y) => laterOut.tiles.some(t => t.rings.reduce((ins, ring) => I.pointInRing(x, y, ring) === 1 ? !ins : ins, false));
+      const full = PP.repourAll(d, df, {project: p, reuse: false}).regions.filter(r => r.polygon === "poly-later");
+      assert.equal(coversTile(...gapPt), false, id + ": gap point cleared in tile engine");
+      assert.equal(coversTile(...insidePt), true, id + ": outside-gap point filled in tile engine");
+      assert.equal(copperCovers(full, ...gapPt), false, id + ": matches repourAll inside gap");
+      assert.equal(copperCovers(full, ...insidePt), true, id + ": matches repourAll outside gap");
+    };
+    runTileCheck("InRoom", (_p, _d, b) => ({...b, id: "r-room-early", name: "Early Room", priority: 1, gap: 1.15, scope: E.fromClassic("InRoom('HotRoom')").scope, scope2: Q.selector("all")}), [25.5, 17], [24.6, 17]);
+    runTileCheck("near", (p, d, b) => ({...b, id: "r-near-early", name: "Early Near", priority: 1, gap: 1.3, scope: DQ.bind("object near U1 within 6 mm", DQ.context(p, d)).record, scope2: Q.selector("all")}), [25.6, 17], [24.8, 17]);
+    runTileCheck("InNamedPolygon", (_p, _d, b) => ({...b, id: "r-poly-early", name: "Early Poly", priority: 1, gap: 0.95, scope: E.fromClassic("InNamedPolygon('EarlyPoly')").scope, scope2: Q.selector("all")}), [25.2, 17], [24.5, 17]);
+    assert.ok(doc && defs);
+  }
+
+  // 2. Rule-driven polygonConnect style: "auto" (top-level & kinds) + disabled ruleSet handling
+  for (const kindAuto of [false, true]) {
+    const project = makeScopedBoard();
+    const doc = project.documents.find(d => d.kind === "pcb");
+    const defs = defsOf(project);
+    doc.items = [
+      Object.assign(PP.make(rect(2, 2, 18, 18), {layer: "Top", net: "SIG_TEST", pourIndex: 0, connectStyle: "relief", viaConnectStyle: "direct", clearance: null, removeDeadCopper: false}), {id: "poly-corner"}),
+      {id: "part-corner", kind: "part", def: "fp-smd", layer: "Top", x: 10, y: 10, angle: 0, ref: "U_CORNER", pinNets: {1: "SIG_TEST", 2: "OTHER"}},
+      {id: "part-far", kind: "part", def: "fp-smd", layer: "Top", x: 70, y: 52, angle: 0, ref: "R_FAR", value: "10k", pinNets: {1: "SIG_TEST", 2: "OTHER"}},
+    ];
+    PR.edit(project, book => {
+      const conn = book.list.find(r => r.type === "polygonConnect") || R.create().list.find(r => r.type === "polygonConnect");
+      book.list = book.list.filter(r => r.type === "clearance" && Q.isAll(r.scope));
+      book.keys = {ruleSets: [{name: "AutoSet", enabled: false}]};
+      book.list.push({
+        ...conn, id: "r-conn-auto", name: "Auto Connect Rule", enabled: true, priority: 1, set: "AutoSet",
+        scope: Q.selector("all"),
+        style: kindAuto ? "polygon" : "auto",
+        kinds: kindAuto ? {smd: {style: "auto"}} : {}
+      });
+    });
+    // Disabled ruleSet must be ignored across activeCopperRules consumers
+    assert.equal(PP.tiles.build(doc, defs, {project}).auto, false, "disabled ruleSet ignored in tileBuildSteps auto");
+    assert.equal(PP.needsScopeTrace(R.stored(doc, project)), false, "disabled ruleSet ignored in needsScopeTrace");
+
+    // Enable the ruleSet -> rule-driven "auto" recognized everywhere
+    PR.edit(project, book => { book.keys.ruleSets[0].enabled = true; });
+    assert.equal(PP.tiles.build(doc, defs, {project}).auto, true, `rule-driven auto (kinds=${kindAuto}) detected in tileBuildSteps`);
+
+    // sumBasisSteps must not reuse cached signature when distant part flips net power state
+    const ed = editor(project), keeper = keptMirror(), area = {sessions: new Map(), dirtyBoxes: null, changedItems: null}, sigs = new WeakMap();
+    const mirror0 = keeper.of(doc, null);
+    workerRefill(ed, doc, mirror0, area, sigs, keeper, false);
+    const beforePours = JSON.stringify(doc.pcbDrawing.pours);
+    assert.equal(PP.connections(doc, defs, doc.items[0], {project})[0].style, "relief", "initially relief before power part flip");
+    const far = doc.items.find(i => i.id === "part-far");
+    ed.edit(() => { far.ref = "Q_FAR"; });
+    assert.equal(PP.connections(doc, defs, doc.items[0], {project})[0].style, "direct", "transistor Q_FAR flips net to direct");
+    const mirror1 = keeper.of(doc, new Set([far.id]));
+    area.changedItems = new Set([far.id]);
+    area.dirtyBoxes = [I.itemBox(far, defs)];
+    workerRefill(ed, doc, mirror1, area, sigs, keeper, false);
+    const fullAfter = PP.repourAll(doc, defs, {project, reuse: false});
+    assert.notEqual(JSON.stringify(doc.pcbDrawing.pours), beforePours, `sumBasisSteps invalidated auto pour on distant power flip (kinds=${kindAuto})`);
+    assert.deepEqual(doc.pcbDrawing.pours.map(r => JSON.stringify(r)), fullAfter.regions.map(r => JSON.stringify(r)), "sumBasisSteps matches repourAll");
+
+    // tileDiffSteps relinks on part role change under rule-driven auto
+    const st = PP.tiles.build(doc, defs, {project});
+    st.mirror = true;
+    far.value = "1mOhm";
+    assert.equal(PP.tiles.diff(doc, defs, st, {project}, [far.id]), null, `tileDiffSteps relinks on partRoleChanged under rule-driven auto (kinds=${kindAuto})`);
+
+    // folderPourDependencies (needsSheets) recognizes rule-driven auto
+    const savedHost = G.WaffleNavHost;
+    try {
+      const folderHost = {project: () => project, doc: () => doc, defs: () => defs, derive() {}, on() {},
+        folderProject: () => ({standalone: false, ownerReady: () => true, completeFor: k => k !== "erc"})};
+      G.WaffleNavHost = folderHost;
+      PP.live.attach(folderHost);
+      assert.equal(PP.stateOf(doc, defs, {project}).reason, "project-members", `folderPourDependencies waits for sheets under rule-driven auto (kinds=${kindAuto})`);
+    } finally {
+      PP.live.reset();
+      G.WaffleNavHost = savedHost;
+    }
+  }
+
+  // 3. dragTick + edit invalidation on !st.eligible boards + poly.clearance != null poly-hole transition
+  {
+    const savedWorker = G.Worker, savedPool = G.WaffleWorkerPool, savedHost = G.WaffleNavHost, savedDoc = G.document, savedRaf = G.requestAnimationFrame;
+    const docListeners = new Map();
+    const bootstrap = `
+      const {parentPort, workerData:app} = require("node:worker_threads");
+      const {readFileSync} = require("node:fs");
+      const {resolve} = require("node:path");
+      globalThis.importScripts = (...files) => {
+        for (const file of files) new Function("require", "module", readFileSync(resolve(app,"packages","pcb-pours",file),"utf8"))();
+      };
+      globalThis.postMessage = data => parentPort.postMessage(data);
+      importScripts("live-pour-worker.js");
+      parentPort.on("message", data => globalThis.onmessage({data}));
+    `;
+    G.document = {baseURI: "https://waffle.test/app/index.html", addEventListener(t, fn) { docListeners.set(t, fn); }};
+    G.Worker = Worker;
+    G.requestAnimationFrame = f => setTimeout(() => f(Date.now()), 4);
+    G.WaffleWorkerPool = {script(name) {
+      assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
+      const w = new Worker(bootstrap, {eval: true, workerData: app});
+      const client = {postMessage(data) { w.postMessage(data); }, terminate() { return w.terminate(); }};
+      w.on("message", data => client.onmessage?.({data}));
+      w.on("error", e => client.onerror?.(e));
+      return client;
+    }};
+
+    const project = makeScopedBoard();
+    const board = project.documents.find(d => d.kind === "pcb");
+    const defs = defsOf(project);
+    let revision = 0, drag = null, sel = [];
+    const listeners = new Set(), previous = [], future = [], staged = new Map();
+    const emit = source => { revision++; for (const fn of listeners) fn({source}); };
+    const host = {
+      project: () => project, doc: () => board, defs: () => defs, revision: () => revision,
+      drag: () => drag, selection: () => sel,
+      on(name, fn) { if (name === "change") listeners.add(fn); },
+      stageEdit(phase, key, fn) {
+        const job = {phase, done: false, current: () => staged.get(key) === job, run: () => { job.done = true; fn(job.current); }, cancel() {}};
+        staged.set(key, job);
+        return job;
+      },
+      info() {},
+      edit(fn) { const before = U.mark(project); fn(); U.checkpoint(previous, future, before); U.record(project); emit(); },
+      derive(fn) { fn(); U.record(project); emit("pours"); }
+    };
+    const wait = (ms = 2) => new Promise(r => setTimeout(r, ms));
+    const until = async (pred, msg) => { for (let k = 0; k < 2000 && !pred(); k++) await wait(2); assert.ok(pred(), msg); };
+    const settleLive = async label => {
+      await until(() => {
+        const job = staged.get("exact-pour");
+        if (job && !job.done) job.run();
+        return !PP.live.busy && !PP.tiles.busy && PP.stale(board, defs, {project}).length === 0;
+      }, label);
+      const ref = PP.repourAll(board, defs, {project, reuse: false});
+      assert.deepEqual(board.pcbDrawing.pours.map(r => JSON.stringify(r)), ref.regions.map(r => JSON.stringify(r)), label + " byte-identical copper");
+    };
+
+    try {
+      PP.live.reset(); U.reset(project);
+      G.WaffleNavHost = host;
+      PP.live.setMode("live"); PP.live.useWorker(true); PP.live.attach(host);
+      PP.tiles.useWorker(false); PP.tiles.enable(true);
+
+      // 3a. Forced scope -> dragTick builds !eligible state, dragVisible is false, edit drops stale state
+      PR.edit(project, book => {
+        const base = book.list.find(r => r.type === "clearance" && Q.isAll(r.scope));
+        book.list.push({...base, id: "r-forced-drag", name: "Forced Drag", priority: 1, gap: 0.7,
+          scope: DQ.bind("object where (layer.name = \"Top\") = (width < project.MinTrace)", DQ.context(project, board)).record,
+          scope2: Q.selector("all")});
+      });
+      PP.apply(board, defs, {project, reuse: false});
+      PP.tiles.reset();
+      drag = {kind: "move", before: "snap"}; sel = ["t-near"];
+      docListeners.get("pointermove")?.();
+      await until(() => PP.tiles.state && !PP.tiles.busy, "dragTick built tiles.state on forced board");
+      assert.equal(PP.tiles.state.eligible, false, "dragTick state marked ineligible");
+      assert.equal(PP.tiles.dragVisible(board), false, "dragVisible false for !eligible mirror state");
+      assert.equal(PP.tiles.patches.size, 0, "no patches emitted for !eligible board");
+
+      // Cancel drag (no edit) -> dragTick forgets preview
+      drag = null;
+      await until(() => PP.tiles.state === null, "cancelled drag drops !eligible state");
+
+      // Rebuild !eligible state, then commit edit -> scheduleMirrorTileEdit must call forgetTilePreview()
+      await PP.tiles.rebuild();
+      assert.equal(PP.tiles.state?.eligible, false, "rebuild on forced board marks !eligible");
+      host.edit(() => { board.items.find(i => i.id === "t-near").points[0][0] += 0.3; });
+      staged.get("live-pour-tiles")?.run();
+      assert.equal(PP.tiles.state, null, "scheduleMirrorTileEdit drops !eligible state instead of freezing");
+      await settleLive("forced drag/edit cleanup");
+
+      // Remove forced rule -> rebuild becomes eligible again
+      host.edit(() => PR.edit(project, book => { book.list = book.list.filter(r => r.id !== "r-forced-drag"); }));
+      await settleLive("forced rule removed");
+      await PP.tiles.rebuild();
+      assert.equal(PP.tiles.state?.eligible, true, "eligible tiles recover after !eligible cleanup");
+      assert.equal(PP.tiles.dragVisible(board), true, "dragVisible true once eligible again");
+
+      // 3b. poly.clearance != null poly-hole mask transition
+      host.edit(() => {
+        board.items = [
+          Object.assign(PP.make(rect(5, 5, 45, 35), {layer: "Top", net: "GND", pourIndex: 0, clearance: 0.3, removeDeadCopper: false}), {id: "poly-explicit"}),
+          {id: "anchor-hole", kind: "part", def: "fp-th", layer: "Top", x: 65, y: 45, angle: 0, ref: "U_HOLE", pinNets: {1: "GND", 2: "PWR_A"}},
+          {id: "v-hole-test", kind: "via", layer: "Multi", net: "PWR_A", x: 20, y: 20, diameter: 1.0, drill: 0.6},
+        ];
+        PR.edit(project, book => {
+          const base = book.list.find(r => r.type === "clearance" && Q.isAll(r.scope));
+          book.list = [{...base, priority: 20, gap: 0.25},
+            {...base, id: "r-hole-near", name: "Hole Near", priority: 1, gap: 0.25, objects: {"poly-hole": 0.95},
+              scope: DQ.bind("object near U_HOLE within 8 mm", DQ.context(project, board)).record, scope2: Q.selector("all")}];
+        });
+      });
+      await settleLive("explicit clearance poly initial");
+      await PP.tiles.rebuild();
+      assert.ok(PP.tiles.state?.eligible, "explicit-clearance poly builds eligible tiles");
+      host.edit(() => { const a = board.items.find(i => i.id === "anchor-hole"); a.x = 22; a.y = 22; });
+      staged.get("live-pour-tiles")?.run();
+      assert.equal(PP.tiles.state, null, "poly-hole mask transition on poly.clearance != null drops tile preview");
+      await settleLive("poly-hole transition on explicit clearance");
+
+      // 3c. Rule-driven style: "auto" keeps tileRebuild ineligible and warmMirrorTiles off
+      host.edit(() => {
+        board.items = [
+          Object.assign(PP.make(rect(2, 2, 25, 25), {layer: "Top", net: "SIG_AUTO", pourIndex: 0, connectStyle: "relief", viaConnectStyle: "direct", clearance: null, removeDeadCopper: false}), {id: "poly-auto-rule"}),
+          {id: "part-auto-rule", kind: "part", def: "fp-smd", layer: "Top", x: 10, y: 10, angle: 0, ref: "U_AUTO", pinNets: {1: "SIG_AUTO", 2: "OTHER"}},
+        ];
+        PR.edit(project, book => {
+          const base = book.list.find(r => r.type === "clearance" && Q.isAll(r.scope));
+          const conn = book.list.find(r => r.type === "polygonConnect") || R.create().list.find(r => r.type === "polygonConnect");
+          book.list = [base, {...conn, id: "r-conn-auto-live", name: "Auto Live", enabled: true, priority: 1, scope: Q.selector("all"), style: "auto", kinds: {}}];
+        });
+      });
+      staged.get("live-pour-tiles")?.run();
+      assert.equal(PP.tiles.state, null, "board replacement edit drops previous tile state");
+      await settleLive("rule-driven auto initial settle");
+      // Idle warmMirrorTiles must not build tiles under rule-driven auto
+      await wait(40);
+      assert.equal(PP.tiles.state, null, "warmMirrorTiles stays off under rule-driven style:auto");
+      await PP.tiles.rebuild();
+      assert.equal(PP.tiles.state?.eligible, false, "tileRebuild marks rule-driven style:auto ineligible");
+      assert.equal(PP.tiles.dragVisible(board), false, "dragVisible false for rule-driven style:auto");
+      // Edit on !eligible rule-driven style:auto board must also drop stale tiles.state
+      host.edit(() => { board.items.find(i => i.id === "part-auto-rule").x += 0.5; });
+      staged.get("live-pour-tiles")?.run();
+      assert.equal(PP.tiles.state, null, "scheduleMirrorTileEdit drops !eligible state on rule-driven auto board");
+      await settleLive("rule-driven auto after edit");
+      // dragTick on rule-driven style:auto board builds !eligible state without patches and cleans up on cancel
+      drag = {kind: "move", before: "snap"}; sel = ["part-auto-rule"];
+      docListeners.get("pointermove")?.();
+      await until(() => PP.tiles.state && !PP.tiles.busy, "dragTick built tiles.state on rule-driven auto board");
+      assert.equal(PP.tiles.state.eligible, false, "dragTick marks rule-driven auto ineligible");
+      assert.equal(PP.tiles.dragVisible(board), false, "dragVisible false while dragging rule-driven auto board");
+      assert.equal(PP.tiles.patches.size, 0, "no patches while dragging rule-driven auto board");
+      drag = null;
+      await until(() => PP.tiles.state === null, "cancelled drag drops rule-driven auto !eligible state");
+    } finally {
+      drag = null;
+      PP.tiles.useWorker(true); PP.live.reset(); U.reset();
+      G.WaffleNavHost = savedHost; G.WaffleWorkerPool = savedPool; G.Worker = savedWorker;
+      G.document = savedDoc; G.requestAnimationFrame = savedRaf;
+    }
+  }
+
+  // 4. Sole-part move NOT triggering spurious out.components in WaffleRules.kit.membership + exception safety
+  {
+    const project = makeScopedBoard();
+    const doc = project.documents.find(d => d.kind === "pcb");
+    const defs = defsOf(project);
+    doc.componentClasses = {SoloClass: ["U_SOLO"]};
+    doc.items = [
+      Object.assign(PP.make(rect(2, 2, 40, 30), {layer: "Top", net: "GND", pourIndex: 0}), {id: "p-solo"}),
+      {id: "part-solo", kind: "part", def: "fp-smd", layer: "Top", x: 15, y: 15, angle: 0, ref: "U_SOLO", pinNets: {1: "GND", 2: "SIG"}},
+    ];
+    PR.edit(project, book => {
+      const base = book.list.find(r => r.type === "clearance" && Q.isAll(r.scope));
+      book.list = [base, {...base, id: "r-solo-cc", name: "Solo Class", priority: 1, gap: 0.6, scope: Q.selector("componentclass", "SoloClass"), scope2: Q.selector("all")}];
+    });
+    const table = R.kit.membership(["clearance", "polygonConnect"], {boxes: true});
+    const compiled = R.compiled(doc, {project, defs});
+    assert.equal(table.update(doc, compiled, null).all, true);
+
+    const solo = doc.items.find(i => i.id === "part-solo");
+    solo.x += 3; solo.y -= 2;
+    const ans = table.update(doc, compiled, {ids: new Set([solo.id]), items: new Map([[solo.id, solo]])});
+    assert.equal(ans.all, false);
+    assert.equal(ans.components.size, 0, "moving sole part with ref does not spuriously populate out.components");
+    assert.deepEqual(I.scopeTouched(table, doc, defs, project, {ids: new Set([solo.id]), items: new Map([[solo.id, solo]])}, {project}), [], "scopeTouched scans no unedited items");
+
+    // Delete sole part -> digest matches fresh table
+    doc.items.splice(doc.items.indexOf(solo), 1);
+    table.update(doc, compiled, {ids: new Set([solo.id]), items: new Map()});
+    const fresh = R.kit.membership(["clearance", "polygonConnect"], {boxes: true});
+    fresh.update(doc, compiled, null);
+    assert.equal(table.digest(), fresh.digest(), "deleting sole part prunes componentMarks from digest cleanly");
+
+    // Exception safety: throwing mid-update resets board so next update self-heals
+    const badCompiled = {members: types => { const m = compiled.members(types); return {...m, objects: true, object: () => { throw Error("boom"); }}; }};
+    assert.throws(() => table.update(doc, badCompiled, null), /boom/);
+    const healed = table.update(doc, compiled, null);
+    assert.equal(healed.all, true, "membership table self-heals after mid-update exception");
+    assert.equal(healed.why, "first");
+    assert.equal(table.digest(), fresh.digest(), "self-healed digest matches fresh table");
+  }
+
+  // 5. tileDiffSteps dragging an anchor item (record == null) under scoped polygonConnect
+  {
+    const savedHost = G.WaffleNavHost;
+    let rev = 1;
+    try {
+      const project = A.project("Anchor drag");
+      const doc = project.documents.find(d => d.kind === "pcb");
+      doc.outline = rect(0, 0, 80, 60);
+      project.library.push({id: "fp-smd", kind: "component", name: "R0603", footprint: {name: "R0603", pads: [
+        {number: "1", x: -.8, y: 0, w: .7, h: .9, shape: "rect", layer: "Top"},
+        {number: "2", x: .8, y: 0, w: .7, h: .9, shape: "rect", layer: "Top"},
+      ], shapes: []}});
+      const defs = defsOf(project);
+      doc.items = [
+        Object.assign(PP.make(rect(2, 2, 40, 30), {layer: "Top", net: "GND", pourIndex: 0, connectStyle: "relief", clearance: null, removeDeadCopper: false}), {id: "poly-conn-drag"}),
+        {id: "anchor-conn", kind: "part", def: "fp-smd", layer: "Top", x: 10, y: 15, angle: 0, ref: "U_CONN", pinNets: {1: "OTHER", 2: "OTHER"}},
+        {id: "pad-drag", kind: "pad", layer: "Top", net: "GND", x: 25, y: 15, w: 1.4, h: 1.4, shape: "rect"},
+      ];
+      const baseRules = R.migrate(R.defaults());
+      const conn = baseRules.list.find(r => r.type === "polygonConnect");
+      baseRules.list = [baseRules.list.find(r => r.type === "clearance"),
+        {...conn, id: "r-conn-near", name: "Near Connect", enabled: true, priority: 1, style: "direct",
+          scope: DQ.bind("object near U_CONN within 3.5 mm", DQ.context(project, doc)).record}];
+      delete project.rules;
+      doc.rules = baseRules;
+      U.reset(project); U.record(project);
+      G.WaffleNavHost = {project: () => null, doc: () => doc, defs: () => defs, revision: () => rev,
+        drag: () => ({kind: "move", before: "snap"}), derive() {}, on() {}};
+      PP.live.attach(G.WaffleNavHost);
+      const st = PP.tiles.build(doc, defs, {});
+      const anchor = doc.items.find(i => i.id === "anchor-conn"), pad = doc.items.find(i => i.id === "pad-drag");
+      // Frame 1 at rev=1: anchor at (12,15), pad at (24.9,15) -> outside 3.5mm -> relief (populates st.connect)
+      anchor.x = 12; pad.x = 24.9;
+      PP.tiles.diff(doc, defs, st, {}, [anchor.id, pad.id]);
+      const connect1 = st.connect;
+      assert.ok(connect1, "frame 1 cached st.connect");
+      // Frame 2 at SAME rev=1: move anchor into 3.5mm reach of pad -> st.connect must NOT stay stale
+      anchor.x = 24; pad.x = 25;
+      const d2 = PP.tiles.diff(doc, defs, st, {}, [anchor.id, pad.id]);
+      assert.notEqual(st.connect, connect1, "frame 2 anchor drag refreshes st.connect instead of serving stale frame-1 cache");
+      const eng = PP.tiles.engine();
+      PP.tiles.message(eng, {op: "init", list: st.specs, order: st.ord, run: true, quiet: true});
+      const out = PP.tiles.message(eng, {op: "update", diffs: d2.diffs, order: st.ord, run: true}).msg.out["poly-conn-drag"];
+      const covers = (x, y) => out.tiles.some(t => t.rings.reduce((ins, ring) => I.pointInRing(x, y, ring) === 1 ? !ins : ins, false));
+      // Direct connect fills right next to pad edge (x = 25 + 0.7 + 0.1 = 25.8), whereas relief has an air gap there
+      assert.equal(covers(25.8, 15.6), true, "frame 2 anchor drag refreshes st.connect to direct connect");
+    } finally {
+      PP.live.reset();
+      U.reset();
+      G.WaffleNavHost = savedHost;
+    }
+  }
+
+  console.log("  regression checks (earlier InRoom/near, rule auto, !eligible drag/edit, poly-hole clearance, sole-part membership, anchor drag connect) ok");
+}
+
 (async () => {
   const seeds = quick ? [1, 2] : [1, 2, 3, 4];
   const steps = quick ? 20 : 45;
   for (const seed of seeds) runWorkerRandomOracle(seed, steps);
   await runLiveTileAndTransportTests();
+  await runRegressionTests();
   console.log("pour-scoped-random: ok");
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -259,9 +259,9 @@ globalThis.WaffleLivePourClient = (() => {
       const scoped = !check && WafflePolygonPour._internal.scopedWorkerSnapshot(doc,project);
       const sameCopper = previous && previous.pours === pours && previous.signatures === signatures &&
         previous.unverified === unverified && previous.stamp === doc.sourcePourSignature && previous.pourVersion === v?.pours;
-      // Rules that read other objects (scoped) still take item deltas: the worker then gives its
-      // project, board and item array new identities, so its query indexes are built again (rescope),
-      // as the design rule mirror gives a delta its own item array.
+      // Rules that read other objects (scoped) still take item deltas: the worker's edit-summary
+      // journal updates compiled rules and scope indexes incrementally (falling back to fresh
+      // identities on rescope when no edit-summary journal is present on that thread).
       const edits = v && previous?.doc === doc && previous.project === project && (check ? checkEdits(previous, versions, doc, project, journal) :
         previous.defs === defs && sameCopper && stableVersions(previous.versions, versions, doc, check) &&
         boardEdits(doc, journal, previous));

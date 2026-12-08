@@ -3257,10 +3257,14 @@ globalThis.WafflePolygonPour=(()=>{
   function compiledFor(doc,defs,options){
     const R=globalThis.WaffleRules,held=rulesHeld(doc,options);
     if(!held)return R.compiled(doc,{rules:pourRules(doc,options),defs,project:options?.project});
-    if(!held.compiled||held.defs!==defs){held.compiled=null;held.connect=null;held.defs=defs;held.compiled=R.compiled(doc,{rules:held.set,defs,project:options.project});}
+    if(!held.compiled||held.defs!==defs){held.compiled=null;held.connect=null;held.scopeDigest=null;held.scopeSets=null;held.text=null;held.defs=defs;held.compiled=R.compiled(doc,{rules:held.set,defs,project:options.project});}
     return held.compiled;
   }
   const scopeTypes=["clearance","polygonConnect","width"],copperRuleTypes=new Set(scopeTypes);
+  function activeCopperRules(rules,type){
+    const R=globalThis.WaffleRules;
+    return (rules?.list||[]).filter(r=>(R?.ruleActive?R.ruleActive(rules,r):r.enabled!==false)&&(type?r.type===type:!r.type||copperRuleTypes.has(r.type)));
+  }
   const scopeTable=()=>globalThis.WaffleRules?.kit?.membership?.(scopeTypes,{boxes:true})||null;
   const scopeRules=(doc,defs,project,options)=>compiledFor(doc,defs,options?.ruleSet||options?.rules!==undefined?options:{project});
   function narrowScopes(doc,defs,project,options){
@@ -3281,18 +3285,18 @@ globalThis.WafflePolygonPour=(()=>{
     return out;
   }
   function pourRuleMask(compiled,poly){
-    if(poly.clearance!=null)return "";
+    const K=globalThis.WaffleRules?.kit;
     if(!compiled?.clearanceReady)return null;
-    const sub=globalThis.WaffleRules?.kit?.copperSubject?.(poly,null,"polygon");
+    if(poly.clearance!=null&&!compiled.byType.clearance.some(r=>own(r.objects,K?.clearKey?.("poly","hole"))))return "";
+    const sub=K?.copperSubject?.(poly,null,"polygon");
     if(!sub)return null;
     let mask="";
     for(const r of compiled.byType.clearance)mask+=(r.m1(sub)?"1":"0")+(r.m2?.(sub)?"1":"0");
     return mask;
   }
   function hasScopedCopper(rules){
-    const R=globalThis.WaffleRules,K=R?.kit;
-    return !!(rules?.list||[]).some(r=>(R?.ruleActive?R.ruleActive(rules,r):r.enabled!==false)&&
-      (!r.type||copperRuleTypes.has(r.type))&&(!K?.allScope(r.scope)||r.scope2&&!K?.allScope(r.scope2)));
+    const K=globalThis.WaffleRules?.kit;
+    return activeCopperRules(rules).some(r=>!K?.allScope(r.scope)||r.scope2&&!K?.allScope(r.scope2));
   }
   function scopeDigest(doc,defs,options,setsOnly){
     const key=setsOnly?"scopeSets":"scopeDigest",held=rulesHeld(doc,options);
@@ -3300,9 +3304,10 @@ globalThis.WafflePolygonPour=(()=>{
     const table=scopeTable();if(!table||!globalThis.WaffleRules?.compiled)return null;
     try{
       table.update(doc,options?.connect?.compiled||compiledFor(doc,defs,options),null);
-      const d=table.digest?.(setsOnly?"sets":undefined)||"";
-      if(held){held.scopeDigest=table.digest?.()||"";held.scopeSets=table.digest?.("sets")||"";}
-      return d;
+      if(!held)return table.digest?.(setsOnly?"sets":undefined)||"";
+      held.scopeDigest=table.digest?.()||"";
+      held.scopeSets=table.digest?.("sets")||"";
+      return held[key];
     }catch{return null;}
   }
   function scopeDependencies(hash,doc,rules,options,defs,setsOnly){
@@ -3312,8 +3317,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(d!=null){hash.value(["scope-digest",d]);return;}
     }
     const G=globalThis,selected=new Map();
-    for(const rule of rules?.list||[]){
-      if(rule.type!=="clearance"||rule.enabled===false)continue;
+    for(const rule of activeCopperRules(rules,"clearance")){
       for(const scope of [rule.scope,rule.scope2]){
         if(!scope)continue;
         const selector=G.WaffleDesignQueryRecord?.toSelector(scope);
@@ -3361,10 +3365,9 @@ globalThis.WafflePolygonPour=(()=>{
     }
   }
   function needsScopeTrace(rules, type) {
-    return rules?.list?.some(rule => {
-      if(rule.enabled===false || (type ? rule.type!==type : rule.type!=="clearance"&&rule.type!=="polygonConnect"))return false;
-      return [rule.scope,rule.scope2].some(s=>s?.languageVersion===1&&!globalThis.WaffleDesignQueryRecord?.toSelector(s));
-    });
+    return activeCopperRules(rules,type).some(rule =>
+      (type||rule.type==="clearance"||rule.type==="polygonConnect")&&
+      [rule.scope,rule.scope2].some(s=>s?.languageVersion===1&&!globalThis.WaffleDesignQueryRecord?.toSelector(s)));
   }
   function scopedBoardView(doc,defs,options){
     // The drawing copy has no entry in the editor journal. Spatial anchors, signals and
@@ -3376,8 +3379,7 @@ globalThis.WafflePolygonPour=(()=>{
   function ruleReach(rules,options={}){
     let gap=Math.max(.2,rules?.defaults?.clearance||0),relief=0;
     for(const r of Object.values(rules?.nets||{}))gap=Math.max(gap,r?.clearance||0);
-    for(const r of rules?.list||[]){
-      if(r.enabled===false)continue;
+    for(const r of activeCopperRules(rules)){
       if(r.type==="clearance"){
         gap=Math.max(gap,r.gap||0);
         for(const [key,value] of Object.entries(r.objects||{}))if(key.split("-").includes("poly"))gap=Math.max(gap,value);
@@ -3409,7 +3411,8 @@ globalThis.WafflePolygonPour=(()=>{
     const rules=pourRules(doc,options),R=globalThis.WaffleRules,K=R?.kit,native=Array.isArray(rules?.list);
     if(!K?.clearanceLimit)return noHoleCell;
     // A polygon with its own clearance reads the rules the connect context compiled, if any.
-    const compiled=options.connect?.compiled||(poly.clearance==null&&(!rules||rules.version===1||native)&&compiledFor(doc,options.defs,options));
+    const defs=options.defs??rulesHeld(doc,options)?.defs;
+    const compiled=options.connect?.compiled||(poly.clearance==null&&(!rules||rules.version===1||native)&&compiledFor(doc,defs,options));
     const list=compiled?.clearanceReady?compiled.byType.clearance:[],cell=K.clearKey("poly","hole");
     if(!list.some(r=>own(r.objects,cell)))return noHoleCell;
     const subject=K.copperSubject(options.owner||poly,null,"polygon");
@@ -3434,7 +3437,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(typeof options.clearanceFor==="function")return (net,kind)=>{const v=options.clearanceFor(net,poly.net,poly,kind);return finite(v)?v:.2;};
     const rules=pourRules(doc,options);
     const R=globalThis.WaffleRules,K=R?.kit,native=Array.isArray(rules?.list);
-    const compiled=options.connect?.compiled||(K&&(!rules||rules.version===1||native)&&compiledFor(doc,options.defs,options));
+    const defs=options.defs??rulesHeld(doc,options)?.defs;
+    const compiled=options.connect?.compiled||(K&&(!rules||rules.version===1||native)&&compiledFor(doc,defs,options));
     if(!compiled?.clearanceReady&&!native){
       const base=ruleValue(rules,poly.net)??.2;
       return net=>Math.max(base,ruleValue(rules,net)??base);
@@ -3683,11 +3687,12 @@ globalThis.WafflePolygonPour=(()=>{
     connectTargets(doc,defs,P,o=>out.push(cx.decide(o)));
     return out;
   }
-  function hasConnectRules(rules){
-    return (rules?.list||[]).some(r=>r.enabled!==false&&r.type==="polygonConnect"&&
-      (r.style&&r.style!=="polygon"||Object.values(r.kinds||{}).some(k=>k.style&&k.style!=="polygon")));
+  function hasConnectRules(rules,style){
+    const match=v=>style?v===style:v&&v!=="polygon";
+    return activeCopperRules(rules,"polygonConnect").some(r=>
+      match(r.style)||Object.values(r.kinds||{}).some(k=>match(k?.style)));
   }
-  const autoConnections=s=>!!s.net&&(s.connectStyle==="auto"||s.viaConnectStyle==="auto");
+  const autoConnections=(s,autoRules)=>!!s.net&&(s.connectStyle==="auto"||s.viaConnectStyle==="auto"||!!autoRules);
   function variableConnections(s,connectRules){
     return !!s.net&&(s.connectStyle==="auto"||s.viaConnectStyle==="auto"||connectRules);
   }
@@ -3846,9 +3851,8 @@ globalThis.WafflePolygonPour=(()=>{
       typeof options.clearanceFor==="function")return null;
     const rules=pourRules(doc,options),held=rulesHeld(doc,options);
     if(!options.area.narrowed&&hasScopedCopper(rules))return null;
-    const shared=held?(held.boardKey??=JSON.stringify([doc.outline,doc.stackup,options.clearance,options.arcs===false])):
-      JSON.stringify([doc.outline,doc.stackup,options.clearance,options.arcs===false]);
-    return shared+"\0"+JSON.stringify(P);
+    const board=held?(held.boardKey??=JSON.stringify([doc.outline,doc.stackup])):JSON.stringify([doc.outline,doc.stackup]);
+    return board+"\0"+JSON.stringify([options.clearance,options.arcs===false,P]);
   }
   // The copper rules as text, the other half of that key: made once for the pass that holds the set
   // (heldRules) and compared by every pour of it, not written out again for each.
@@ -7252,13 +7256,13 @@ globalThis.WafflePolygonPour=(()=>{
     if(reach.override!=null)base.value(["clearance",reach.override]);
     scopeDependencies(base,doc,rules,options,defs,true);
     const queryClearance=needsScopeTrace(rules,"clearance")&&!finite(options.clearance)&&!options.clearanceFor;
-    const common=base.words(),connectRules=projectPrecision&&hasConnectRules(rules);
+    const common=base.words(),connectRules=projectPrecision&&hasConnectRules(rules),autoRules=projectPrecision&&hasConnectRules(rules,"auto");
     // Older fills could use a native rule list's serialized mirror after a scoped miss.
     // Only invalidate inherited fills whose old fallback could differ from the normal gap.
     const R=globalThis.WaffleRules;
     const changedFallback=R&&Array.isArray(rules?.list)&&
       [rules.defaults?.clearance,...Object.values(rules.nets||{}).map(r=>r?.clearance)].some(gap=>finite(gap)&&gap!==.2)&&
-      !rules.list.some(r=>r.type==="clearance"&&R.kit.allScope(r.scope)&&R.kit.allScope(r.scope2)&&R.ruleActive(rules,r));
+      !activeCopperRules(rules,"clearance").some(r=>R.kit.allScope(r.scope)&&R.kit.allScope(r.scope2));
     let connect=options.connect;
     // A board mirror keeps what it signed (options.area.basis, by polygon). When the rules kit has
     // named every row this change touched beyond the edited ones (area.narrowed: they are all in
@@ -7290,7 +7294,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(changedAt)for(let k=0;k<items.length;k++)if(changedAt[k])dirty.push([boxes[4*k],boxes[4*k+1],boxes[4*k+2],boxes[4*k+3]]);
     }
     /** @type {any} */(basis).version=version;
-    if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,queryClearance,changedFallback,
+    if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
     for(const p of list){
       const s=settings(p),h=fastHasher(projectPrecision),area=signatureArea(s,reach);
@@ -7403,7 +7407,7 @@ globalThis.WafflePolygonPour=(()=>{
     return {terms:{rows,terms,extra},S};
   }
   function* sumBasisSteps(c){
-    const {doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,queryClearance,changedFallback,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table}=c;
+    const {doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table}=c;
     let connect=c.connect;
     const targetKind=row=>row.kind==="part"||row.kind==="pad"||row.kind==="via";
     for(const p of list){
@@ -7413,7 +7417,7 @@ globalThis.WafflePolygonPour=(()=>{
       h.mix(5);h.mix(common[0]);h.mix(common[1]);
       if(changedFallback&&s.clearance==null&&!finite(options.clearance)&&!options.clearanceFor)h.value("native clearance fallback");
       const {id,...rest}=s;h.value(rest);
-      const head=h.words(),auto=autoConnections(s);
+      const head=h.words(),auto=autoConnections(s,autoRules);
       const rec=kept&&!auto?kept.get(p.id):null,same=!!rec&&rec.v===5&&rec.h0===head[0]&&rec.h1===head[1]&&!!changedIds&&!changedIds.has(p.id);
       let regionGap;
       if(nearby){connect||=connectContext(doc,defs,options);regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});}
@@ -7562,6 +7566,7 @@ globalThis.WafflePolygonPour=(()=>{
   const journalOf=()=>REUSE.journal||globalThis.WaffleUndoStore||null;
   function reuseRun(doc,defs,options,connect){
     if(!REUSE.on||options.reuse===false||options.keyed||options.items||typeof options.clearanceFor==="function")return null;
+    options=heldRules(doc,options);
     const J=journalOf();let seq=null,outer=null;
     try{if(J?.changed){seq=J.changed(doc).seq;outer=J.outer?.()??null;}}catch{seq=null;}
     const h=fastHasher();
@@ -9603,9 +9608,7 @@ globalThis.WafflePolygonPour=(()=>{
     !!globalThis.document?.baseURI&&!!(globalThis.WaffleLivePourClient||globalThis.WaffleLazy?.need);
   function editorVisible(){return globalThis.WafflePower?.visible?.()!==false;}
   function copperRuleScopes(doc,project){
-    const rules=pourRules(doc,{project}),R=globalThis.WaffleRules;
-    return (rules?.list||[]).filter(r=>(R?.ruleActive?R.ruleActive(rules,r):r.enabled!==false)&&copperRuleTypes.has(r.type))
-      .flatMap(r=>[r.scope,r.scope2]).filter(Boolean);
+    return activeCopperRules(pourRules(doc,{project})).filter(r=>r.type).flatMap(r=>[r.scope,r.scope2]).filter(Boolean);
   }
   const scopeSelector=scope=>globalThis.WaffleDesignQueryRecord?.toSelector?.(scope)||scope;
   function scopedWorkerSnapshot(doc,project){
@@ -9639,7 +9642,11 @@ globalThis.WafflePolygonPour=(()=>{
         if(!parsed?.ok||scopeUsesSheets(parsed.ast))needsSheets=true;
       }else if(!boardScopeFamilies.has(selector.kind))needsSheets=true;
     }
-    if(!needsSheets&&(doc.items||[]).some(i=>i.kind==="polygon"&&(i.connectStyle==="auto"||i.viaConnectStyle==="auto")))needsSheets=true;
+    if(!needsSheets){
+      const autoRules=hasConnectRules(pourRules(doc,{project}),"auto");
+      needsSheets=(doc.items||[]).some(i=>i.kind==="polygon"&&!i.cutout&&!i.shelved&&
+        (i.connectStyle==="auto"||i.viaConnectStyle==="auto"||autoRules&&!!i.net));
+    }
     const sheets=needsSheets&&folder.completeFor?.("erc")===false;
     return incomplete.size||sheets?{folder,ids:[...incomplete],sheets}:null;
   }
@@ -10650,9 +10657,9 @@ globalThis.WafflePolygonPour=(()=>{
       if(keyedItem(i))prints.set(i.id,printOf(i,defs));
       if(options.slices&&++scanned%DIFF_CHUNK===0)yield;
     }
-    const list=polygons(doc),specs=[],ord=[],earlier=[],connectRules=hasConnectRules(pourRules(doc,options)),byLayer=itemsByLayer(doc,defs);
+    const list=polygons(doc),specs=[],ord=[],earlier=[],rules=pourRules(doc,options),connectRules=hasConnectRules(rules),autoRules=hasConnectRules(rules,"auto"),byLayer=itemsByLayer(doc,defs);
     const variable=list.some(p=>variableConnections(settings(p),connectRules));
-    const auto=list.some(p=>autoConnections(settings(p)));
+    const auto=list.some(p=>autoConnections(settings(p),autoRules));
     const connect=list.length?connectContext(doc,defs,options):null;
     // Remove Necks and Outlines Only are not local (a tile cannot tell a neck): pours on a layer with
     // such a pour are left to the exact repour, and so are the pours after them there. A neck width
@@ -10663,7 +10670,7 @@ globalThis.WafflePolygonPour=(()=>{
     for(const p of list){
       if(whole.has(p.layer))continue;
       const job=yield* prepareSteps(doc,defs,p,{...options,connect,keyed:true,arcs:false,poured:[],earlier:earlier.slice(),slices:options.slices,byLayer});
-      earlier.push({id:p.id,net:p.net||"",layer:p.layer});
+      earlier.push({...p,polygon:p.id});
       if(!job.task)continue;
       const before=specs.filter(x=>job.earlier.some(e=>e.id===x.id)).map(x=>x.TS/x.S);
       specs.push(tileSpec(job,Math.max(0,...before)));ord.push(p.id);
@@ -10722,7 +10729,19 @@ globalThis.WafflePolygonPour=(()=>{
     // The connect context of this revision (a drag sends many diffs within one revision).
     const rev=live.host?.revision?.();
     const baseConnect=options.tileEdit?.baseConnect;
-    if(changed.length&&!baseConnect&&!(st.connect&&st.connect.doc===doc&&st.connect.rev===rev&&rev!=null&&st.connect.defs===defs))st.connect={doc,rev,defs,cx:connectContext(doc,defs,options)};
+    const anchorIds=cx=>{
+      try{
+        const m=cx?.compiled?.members?.(scopeTypes);
+        if(!m||(!m.distances.length&&!m.objectAnchors.length))return null;
+        const ids=new Set(m.objectAnchors);
+        for(const d of m.distances)ids.add(d.anchor);
+        return ids;
+      }catch{return null;}
+    };
+    if(changed.length&&!baseConnect&&!(st.connect&&st.connect.doc===doc&&st.connect.rev===rev&&rev!=null&&st.connect.defs===defs&&!(st.connect.anchors&&changed.some(i=>st.connect.anchors.has(i.id))))){
+      const cx=connectContext(doc,defs,options);
+      st.connect={doc,rev,defs,cx,anchors:anchorIds(cx)};
+    }
     const connect=changed.length?(baseConnect||st.connect.cx):null;
     for(const spec of st.specs){
       const p=byId.get(spec.id);if(!p)return null;
@@ -11021,14 +11040,15 @@ globalThis.WafflePolygonPour=(()=>{
       tiles.warm=null;
       if(tiles.state||tiles.building||tiles.busy||!liveEnabled()||tileDragging()||H!==live.host||
           H.doc?.()!==doc||H.project?.()!==project||H.revision?.()!==rev||!mirrorTileBoard(doc,project))return;
-      const active=polygons(doc),evaluated=evaluatedPours(doc);
-      if(active.some(p=>!evaluated.has(p.id)||autoConnections(settings(p)))||!narrowScopes(doc,H.defs(),project))return;
+      const active=polygons(doc),evaluated=evaluatedPours(doc),autoRules=hasConnectRules(pourRules(doc,{project}),"auto");
+      if(active.some(p=>!evaluated.has(p.id)||autoConnections(settings(p),autoRules))||!narrowScopes(doc,H.defs(),project))return;
       tileRebuild();
     });
   }
   function scheduleMirrorTileEdit(H){
     if(!mirrorTileBoard(H.doc?.(),H.project?.())){forgetTilePreview();return;}
     const previous=tiles.state;
+    if(previous&&!previous.eligible){forgetTilePreview();return;}
     if(previous?.mirror&&previous.previewRevision!=null){
       previous.previewRevision=null;bumpTiles(tiles.patches.values());
     }
@@ -11038,11 +11058,10 @@ globalThis.WafflePolygonPour=(()=>{
       const doc=H.doc?.(),project=H.project?.(),st=tiles.state,J=journalOf();
       if(!st)return;
       if(st.doc!==doc||st.defs!==H.defs()||st.project!==project||
-          st.pours!==doc.pcbDrawing?.pours||!mirrorTileBoard(doc,project)||st.outer!==J?.outer?.()){
+          st.pours!==doc.pcbDrawing?.pours||!mirrorTileBoard(doc,project)||st.outer!==J?.outer?.()||!st.eligible){
         forgetTilePreview();
         return;
       }
-      if(!st.eligible)return;
       const changes=J?.recordedChanges?.(doc,st.at,12);
       if(!changes?.ids||changes.ids.size>12||!changes.ids.size&&st.gk!==globalKey(doc,st.defs,{project})){
         forgetTilePreview();
@@ -11249,8 +11268,8 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // Pours stay visible while dragging when the tiles follow the part (canvas.js asks).
   function dragVisible(doc){
-    const p=tilePref();
-    return !tiles.off&&liveMode()==="live"&&(p==="always"||p==="live"&&pourVertices(doc)<=DRAG_DRAW_MAX)&&!!tiles.state&&tiles.state.doc===doc;
+    const p=tilePref(),st=tiles.state;
+    return !tiles.off&&liveMode()==="live"&&(p==="always"||p==="live"&&pourVertices(doc)<=DRAG_DRAW_MAX)&&!!st&&st.doc===doc&&(!st.mirror||st.eligible);
   }
   globalThis.WaffleNavCommon?.ready?.(attachLive);
 
