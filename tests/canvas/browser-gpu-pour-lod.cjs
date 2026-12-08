@@ -35,10 +35,14 @@ async function testPourLOD({requireHardware = false} = {}) {
     for (const [name, value] of Object.entries(expected)) assert.deepEqual(result[name],value,name);
     assert.deepEqual([result.warm.uploads,result.warm.uploadBytes,result.warm.reuses],[0,0,6],JSON.stringify(result.warm));
     assert.ok(result.warm.retainedBytes > 0 && result.warm.retainedBytes <= 16 * 1048576);
-    assert.ok(result.cover.stencilElements > 7000,"the stored contour must exercise the dense stencil pass");
-    assert.equal(result.cover.indexedColorElements,0,"color must not replay the contour indices");
-    assert.equal(result.cover.quads,result.cover.parityDraws);
-    assert.ok(result.cover.copper && result.cover.hole,"the cover must include copper and respect the stencil hole");
+    // A stored pour at rest takes its exact area coverage: its fan and edges are summed in the area texture,
+    // and the screen gets one composite for the ink.
+    assert.ok(result.cover.areaElements > 7000,"the stored contour's fan must be summed in the area texture");
+    assert.ok(result.cover.edgeInstances > 2400,"every edge of the stored contour must add its coverage");
+    // The board outline's stencil fill (six indices) is the only indexed draw on the screen.
+    assert.ok(result.cover.screenElements < 100,"the screen must not replay the contour indices");
+    assert.equal(result.cover.composites,1,"one composite for the pour's ink");
+    assert.ok(result.cover.copper && result.cover.hole,"the cover must include copper and respect the hole");
     assert.equal(result.fault.uploads,6,"single-mesh control must upload both levels on every reversal");
     assert.ok(result.fault.uploadBytes > 0 && !result.fault.reuses);
     console.log("browser-gpu-pour-lod: " + JSON.stringify(result));
@@ -91,18 +95,22 @@ async function pourLOD() {
   const equal = (a,b) => a.length === b.length && a.every((channel,i) => channel === b[i]);
   const counters = () => G.resourceCounters(I);
   const fresh = pitch => { G.release(I); return draw(pitch); };
+  // Counts the stored pour's draws by target: the area texture (a framebuffer of its own) or the screen.
   function fanCover() {
-    const gl = glCanvas().getContext("webgl2"), {colorMask,drawElements,drawArrays} = gl;
-    let color = true;
-    const result = {stencilElements:0,indexedColorElements:0,parityDraws:0,quads:0};
-    gl.colorMask = function (...args) { color = args[0]; return colorMask.apply(this,args); };
+    const gl = glCanvas().getContext("webgl2"), {bindFramebuffer,drawElements,drawArrays,drawArraysInstanced} = gl;
+    let offscreen = false;
+    const result = {areaElements:0,edgeInstances:0,screenElements:0,composites:0};
+    gl.bindFramebuffer = function (target,fb) { offscreen = fb != null; return bindFramebuffer.call(this,target,fb); };
     gl.drawElements = function (...args) {
-      if (color) result.indexedColorElements += args[1];
-      else { result.stencilElements += args[1]; result.parityDraws++; }
+      if (offscreen) result.areaElements += args[1]; else result.screenElements += args[1];
       return drawElements.apply(this,args);
     };
+    gl.drawArraysInstanced = function (...args) {
+      if (offscreen) result.edgeInstances += args[3];
+      return drawArraysInstanced.apply(this,args);
+    };
     gl.drawArrays = function (mode,first,count) {
-      if (color && mode === gl.TRIANGLE_STRIP && count === 4) result.quads++;
+      if (!offscreen && mode === gl.TRIANGLES && count === 3) result.composites++;
       return drawArrays.call(this,mode,first,count);
     };
     try {
@@ -113,7 +121,7 @@ async function pourLOD() {
         return image[n] > image[n+1] + 30 && image[n] > image[n+2] + 30;
       };
       return {...result,copper:redAt(8),hole:!redAt(0)};
-    } finally { Object.assign(gl,{colorMask,drawElements,drawArrays}); }
+    } finally { Object.assign(gl,{bindFramebuffer,drawElements,drawArrays,drawArraysInstanced}); }
   }
   function fanGroup() {
     const gl = glCanvas().getContext("webgl2"), {enable,disable,drawElements} = gl;
