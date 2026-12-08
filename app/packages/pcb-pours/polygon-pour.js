@@ -8182,17 +8182,19 @@ globalThis.WafflePolygonPour=(()=>{
   // components kept between its solves (key: the pour and stage; C.solve's content cache; only
   // stage 1 looks for places that prove a component needs the snap round, findWitnesses), so the
   // refill worker can hand every stale pour's solve to the worker that knows the pour. {keep: ids}
-  // drops the components of pours not named.
+  // drops the components of pours not named, {drop: key} those of one key (its solves moved to
+  // another worker). A reply says how long the solve took (ms) and whether it had nothing kept (cold).
   const stickySolveSource=()=>'"use strict";'+(globalThis.WaffleEngine?.workerSource?.()||"")+'const PourCore='+PourCore.toString()+';const C=PourCore();\n'+
     'const bufs=r=>{const tr=[],seen=new Set();let last=null;const add=b=>{if(b!==last&&!seen.has(b)){seen.add(b);tr.push(b);}last=b;};for(const i of r.islands){add(i.ring.buffer);add(i.tags.buffer);for(const h of i.holes){add(h.ring.buffer);add(h.tags.buffer);}}return tr;};\n'+
     'const kept=new Map();\n'+
     'onmessage=e=>{const m=e.data;if(m.keep){const keep=new Set(m.keep);for(const k of [...kept.keys()])if(!keep.has(k.slice(0,k.lastIndexOf(":"))))kept.delete(k);return;}'+
-    'const id=m.id;try{const task=m.task;'+
+    'if(m.drop){kept.delete(m.drop);return;}'+
+    'const id=m.id,t0=performance.now();try{const task=m.task;'+
     'if(task.groups||task.componentMode){const r=C.solvePiece(task);postMessage({id,result:r},!r?[]:r.edges?[r.edges.buffer]:bufs(r));return;}'+
-    'const cache=m.key?{previous:kept.get(m.key)||new Map(),next:new Map(),content:true,stats:{},witness:m.key.endsWith(":1")}:null;'+
+    'const cold=!!m.key&&!kept.has(m.key),cache=m.key?{previous:kept.get(m.key)||new Map(),next:new Map(),content:true,stats:{},witness:m.key.endsWith(":1")}:null;'+
     'const r=C.solve(task,cache);'+
     'if(cache){if(cache.next.size)kept.set(m.key,cache.next);else kept.delete(m.key);}'+
-    'postMessage({id,result:r,stats:cache?cache.stats:null},r?bufs(r):[]);}catch(err){postMessage({id,error:String(err&&err.message||err)});}};';
+    'postMessage({id,result:r,stats:cache?cache.stats:null,ms:performance.now()-t0,cold},r?bufs(r):[]);}catch(err){postMessage({id,error:String(err&&err.message||err)});}};';
   // POOL_WORKERS workers (POOL_SIZE.n when set: poolSize() for measurements). With two stages every
   // pour's stage 1 solves at once, so more than the two single-stage chains of the 25.6k board pay
   // off. worker-pool.js caps it at 2 while
@@ -8369,20 +8371,20 @@ globalThis.WafflePolygonPour=(()=>{
     const t0=now(),only=options.only?new Set(options.only):null,previous=doc.pcbDrawing?.pours||[],control=options.control;
     const active=()=>!control?.stopped&&(!options.active||options.active());
     const ctx=runContext(doc,defs,{...options,slices:true}),{list,regionsOf,rc}=ctx,n=list.length;
-    const statsOf=new Array(n),gens=new Array(n),send=new Array(n),state=new Uint8Array(n),failed=[],blocked=[];// 0 runnable, 1 solving, 2 waiting, 3 done
+    const statsOf=new Array(n),gens=new Array(n),send=new Array(n),state=new Uint8Array(n),started=new Uint8Array(n),failed=[],blocked=[];// 0 runnable, 1 solving, 2 waiting, 3 done
     const budget=options.budgetMs??POUR_BUDGET_MS;
     // To a worker, tasks go packed (CORE.pack: two transferred buffers instead of a structured clone).
     // The reassembled component records are transferred too; a crash retry rebuilds them (rebuild).
     // route: {id, stage} of the pour a task belongs to, for a pool that keeps each pour's solved
     // components in one worker (the live refill's solvers); the shared pool ignores it.
-    const run=(task,progress,route)=>{
+    const run=(task,progress,route,at)=>{
       // Without a pool: on this thread, in idle time, within the budget (mainSolve).
       if(!pool)return mainSolve(task,{budgetMs:budget>0?budget:Infinity});
       const post=(t,progress,followed=null)=>{
         const move=typeof t.rebuild==="function",pk=CORE.pack(t,move);
         delete pk.task.changes;delete pk.task.changesLost;delete pk.task.sentToken;
         if(followed){Object.assign(pk.task,followed);if(followed.changed)pk.transfer.push(followed.changed.buffer);}
-        return pool.run(pk.task,pk.transfer,progress,move?()=>({...t,componentData:t.rebuild()}):t,route);
+        return pool.run(pk.task,pk.transfer,progress,move?()=>({...t,componentData:t.rebuild()}):t,route,at);
       };
       const workers=Math.min(pool.size,options.concurrency??Infinity,options.limit?.()??Infinity);
       if(!pool.available||pool.busy||PARTITIONING.get(pool)||workers<2)return post(task,progress,follow(task,route));
@@ -8418,12 +8420,12 @@ globalThis.WafflePolygonPour=(()=>{
     };
     const requested=Math.max(1,options.concurrency||Infinity),concurrency=()=>Math.max(1,Math.min(requested,pool?.size||1,options.limit?.()??Infinity));
     const inflight=REUSE.inflight,held=new Set();
-    const solve=(task,hash,pv,route)=>{
+    const solve=(task,hash,pv,route,at)=>{
       let entry=hash&&inflight.get(hash);
       if(entry)REUSE.stats.joined++;
       else{
         if(pv)task.previewOpts=pv.opts;
-        const answer=run(task,pv?.done,route);
+        const answer=run(task,pv?.done,route,at);
         entry={answer,hash,owners:0,done:false};
         if(hash)inflight.set(hash,entry);
         const done=()=>{entry.done=true;if(hash&&inflight.get(hash)===entry)inflight.delete(hash);};
@@ -8463,15 +8465,52 @@ globalThis.WafflePolygonPour=(()=>{
     const cancel=()=>{queued.length=0;for(const entry of held)release(entry);wake?.();};
     if(control)control.cancel=cancel;
     const rank=new Int32Array(n);order.forEach((j,k)=>rank[j]=k);
+    const better=(x,y)=>rank[x.j]<rank[y.j]||rank[x.j]===rank[y.j]&&x.stage>y.stage;
+    const routeOf=q=>q.id!=null?{id:q.id,stage:q.stage,part:q.part}:null;
+    // A pool whose workers keep each pour's caches (the live refill's solvers: slotFor) is given a
+    // solve only for a free worker: the best solve waiting for that worker, else the best one waiting
+    // for a busy worker that this one would finish sooner without the cache (cold) than its own worker
+    // with it, counting what that worker has still to run before it. The solve's key then moves to
+    // this worker (moved). A worker's own queue so never holds a solve while another worker is free,
+    // and the best solve waiting for a worker is the next it runs.
+    const slotted=!!pool?.slotFor;
+    const moved=(q,s)=>{
+      const c=pool.cost(routeOf(q));
+      if(!c||c.warm<0&&c.cold<0)return true;
+      if(c.cold<0)return false;
+      let wait=pool.left(q.slot);
+      for(const x of queued)if(x!==q&&x.slot===q.slot&&better(x,q)){const e=pool.cost(routeOf(x));if(e)wait+=Math.max(e.warm,e.warm<0?e.cold:0,0);}
+      return c.cold<wait+Math.max(c.warm,0);
+    };
+    const pick=()=>{
+      for(let s=0;s<pool.size;s++){
+        if(!pool.free(s))continue;
+        let own=-1,other=-1;
+        for(let k=0;k<queued.length;k++){
+          const q=queued[k];
+          if(q.slot===s||q.slot<0){if(own<0||better(q,queued[own]))own=k;}
+          else if(pool.free(q.slot))continue;
+          else if((other<0||better(q,queued[other]))&&moved(q,s))other=k;
+        }
+        if(own>=0||other>=0)return [own>=0?own:other,s];
+      }
+      return null;
+    };
+    const anyFree=()=>{for(let s=0;s<pool.size;s++)if(pool.free(s))return true;return false;};
+    // Room to prepare another pour: one prepared solve per worker; with free workers that no waiting
+    // solve goes to, up to two.
+    const room=()=>queued.length<concurrency()||slotted&&queued.length<2*concurrency()&&anyFree();
     const pump=()=>{
       while(!error&&active()&&flying<concurrency()&&queued.length){
-        let b=0;for(let k=1;k<queued.length;k++){const x=queued[k],y=queued[b];if(rank[x.j]<rank[y.j]||rank[x.j]===rank[y.j]&&x.stage>y.stage)b=k;}
+        let b=0,at;
+        if(slotted){const p=pick();if(!p)break;[b,at]=p;}
+        else for(let k=1;k<queued.length;k++)if(better(queued[k],queued[b]))b=k;
         const q=queued.splice(b,1)[0];
         let entry;
         try{
           options.onSolving?.(list[q.j].id,q.stage);
           const preview=q.stage===1&&q.job&&options.preview?options.preview(list[q.j].id,q.job,q.task):null;
-          entry=solve(q.task,q.hash,preview&&{...preview,done:value=>{if(active())preview.done(value);}},q.id!=null?{id:q.id,stage:q.stage,part:q.part}:null);
+          entry=solve(q.task,q.hash,preview&&{...preview,done:value=>{if(active())preview.done(value);}},routeOf(q),at);
         }catch(e){error=e;break;}
         flying++;
         // The time budget: a solve still running after budgetMs is cancelled (its worker is stopped)
@@ -8494,11 +8533,15 @@ globalThis.WafflePolygonPour=(()=>{
       if(!active()||error)break;
       const waiting=options.beforeSlice?.();if(waiting){await waiting;continue;}
       const t=now();let ran=false;
-      // Keep at most one prepared task per worker waiting in memory.
-      while(queued.length<concurrency()){
-        let j=-1;for(const k of order)if(gens[k]&&state[k]!==1&&state[k]!==3&&ready(k)){j=k;break;}
+      // Keep at most one prepared task per worker waiting in memory (room): a pour starts only while
+      // there is room, but a pour already started always goes on (its solve came back, it paused, the
+      // pours it waits for are done), so finishing it and posting its next stage never wait for the
+      // solves of others to be taken.
+      for(;;){
+        let j=-1;const fresh=room();
+        for(const k of order)if(gens[k]&&state[k]!==1&&state[k]!==3&&(fresh||started[k])&&ready(k)){j=k;break;}
         if(j<0)break;
-        ran=true;
+        ran=true;started[j]=1;
         const v=send[j];send[j]=undefined;
         let r;
         try{r=v&&v[FAIL]?gens[j].throw(v[FAIL]):gens[j].next(v);}catch(e){error=e;break;}
@@ -8510,12 +8553,12 @@ globalThis.WafflePolygonPour=(()=>{
         }
         else if(r.value===WAIT)state[j]=2;
         else if(r.value===PAUSE)state[j]=0;
-        else{state[j]=1;queued.push(r.value);pump();}
+        else{state[j]=1;if(slotted)r.value.slot=r.value.id!=null?pool.slotFor(routeOf(r.value),r.value.task):-1;queued.push(r.value);pump();}
         if(now()-t>=POOL_SLICE_MS)break;
       }
       main+=now()-t;longest=Math.max(longest,now()-t);
       if(left<=0||error||!active())break;
-      const more=queued.length<concurrency()&&order.some(k=>gens[k]&&state[k]!==1&&ready(k));
+      const more=order.some(k=>gens[k]&&state[k]!==1&&(started[k]||room())&&ready(k));
       if(more||ran&&now()-t>=POOL_SLICE_MS)await yieldTurn();
       else if(options.idle&&flying){const ti=now(),go=options.idle(POOL_SLICE_MS);main+=now()-ti;if(go)await yieldTurn();else await new Promise(r=>{wake=()=>{wake=null;r();};});}
       else if(flying)await new Promise(r=>{wake=()=>{wake=null;r();};});

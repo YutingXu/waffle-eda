@@ -97,36 +97,59 @@
       let sequence = 0;
       const lost = () => { for (const slot of slots) { for (const job of slot.jobs.values()) job.no(Error("worker")); slot.jobs.clear(); try { slot.w.terminate(); } catch { /* gone */ } } solvers = false; };
       const slots = Array.from({length:n}, () => {
-        const w = new G.Worker(url), jobs = new Map();
+        const w = new G.Worker(url), jobs = new Map(), slot = {w, jobs, load:0, began:0, expect:0};
         w.onmessage = e => {
           const job = jobs.get(e.data.id);
           if (!job) return;
           jobs.delete(e.data.id);
+          if (job.at && typeof e.data.ms === "number") learn(job.at, e.data.ms, !!e.data.cold);
           if (e.data.stats && solverStats) for (const [k, v] of Object.entries(e.data.stats)) solverStats[k] = (solverStats[k] || 0) + v;
           if (e.data.error) job.no(Error(e.data.error)); else job.ok(e.data.result);
         };
         // A worker that fails takes the pool with it: the next refill solves here again.
         w.onerror = e => { e?.preventDefault?.(); lost(); };
-        return {w, jobs, load:0};
+        return slot;
       });
-      // A pour keeps the worker it was first given: the one then carrying the least (by the size of
-      // the tasks of its pours). A task of no pour's cache goes to the worker with the fewest solves waiting.
-      const home = new Map(), size = task => task.data?.byteLength || task.shapes?.length || 1;
+      // Each solve key (a pour's stage) keeps the worker it was first given, where its cache is: the
+      // one then carrying the least, by the shapes of the tasks of its keys. A task of no key goes to
+      // the worker with the fewest solves waiting. What a key's solve costs is learnt from its worker's
+      // replies (ms): with its cache (warm) and without one (cold), -1 until seen.
+      const home = new Map(), size = task => task.nShapes || task.shapes?.length || 1;
       const lightest = weigh => slots.reduce((a, b) => weigh(b) < weigh(a) ? b : a);
-      const slotOf = (pour, task) => {
-        let at = home.get(pour);
-        if (!at) { at = {slot:lightest(slot => slot.load), weight:0}; home.set(pour, at); }
+      const homeOf = (key, task) => {
+        let at = home.get(key);
+        if (!at) { at = {slot:lightest(slot => slot.load), weight:0, warm:-1, cold:-1}; home.set(key, at); }
         const weight = size(task);
         if (weight > at.weight) { at.slot.load += weight - at.weight; at.weight = weight; }
-        return at.slot;
+        return at;
       };
+      const learn = (at, ms, cold) => { if (cold) at.cold = ms; else at.warm = at.warm < 0 ? ms : (at.warm + ms) / 2; };
+      // A key's solves move to another worker for good: the one it leaves drops its cache.
+      const move = (key, at, to) => {
+        const from = at.slot;
+        from.load -= at.weight; to.load += at.weight; at.slot = to;
+        from.w.postMessage({drop:key});
+      };
+      const expected = at => at ? at.warm >= 0 ? at.warm : Math.max(at.cold, 0) : 0;
       solvers = {
         size:n, available:true, busy:true,
-        run(task, transfer, progress, retry, route) {
-          const id = ++sequence, key = route ? keyOf(route) : null, slot = key ? slotOf(String(route.id), task) : lightest(slot => slot.jobs.size * 1e12 + slot.load);
+        // For a dispatcher that posts a solve only to a free worker (repourParallel): the worker a
+        // route's solves go to, whether a worker is free, how long its solve has still to run, and what
+        // a route's solve costs ({warm, cold} in ms, -1 where unknown; null for a key never seen).
+        slotFor(route, task) { const key = keyOf(route); return key ? slots.indexOf(homeOf(key, task).slot) : -1; },
+        free(i) { return slots[i].jobs.size === 0; },
+        left(i) { const s = slots[i]; return s.jobs.size ? Math.max(0, s.expect - (performance.now() - s.began)) : 0; },
+        cost(route) { const at = route && home.get(keyOf(route)); return at ? {warm:at.warm, cold:at.cold} : null; },
+        // to: a worker to solve on instead of the key's own (which it then moves to).
+        run(task, transfer, progress, retry, route, to) {
+          const id = ++sequence, key = route ? keyOf(route) : null, at = key ? homeOf(key, task) : null, there = to != null ? slots[to] : null;
+          const moving = !!at && !!there && there !== at.slot;
+          if (moving) move(key, at, there);
+          const slot = at ? at.slot : there || lightest(slot => slot.jobs.size * 1e12 + slot.load);
+          if (!slot.jobs.size) { slot.began = performance.now(); slot.expect = moving ? Math.max(at.cold, 0) : expected(at); }
           let cancel;
           const answer = new Promise((ok, no) => {
-            slot.jobs.set(id, {ok, no});
+            slot.jobs.set(id, {ok, no, at});
             cancel = () => { if (slot.jobs.delete(id)) no(Object.assign(Error("cancelled"), {cancelled:true})); };
             slot.w.postMessage({id, task, key}, transfer || []);
           });
@@ -134,7 +157,7 @@
         },
         keep(ids) {
           const keep = new Set(ids);
-          for (const [pour, at] of home) if (!keep.has(pour)) { at.slot.load -= at.weight; home.delete(pour); }
+          for (const [key, at] of home) if (!keep.has(key.slice(0, key.lastIndexOf(":")))) { at.slot.load -= at.weight; home.delete(key); }
           for (const slot of slots) slot.w.postMessage({keep:ids});
         }
       };
