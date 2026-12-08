@@ -313,7 +313,7 @@ globalThis.WaffleDesignQueryContext = (() => {
     const signalEnv = () => signals === undefined ? (signals = G.WaffleSignals?.scopeEnv?.(board, project, opts.store ? {store: opts.store} : undefined) || null) : signals;
     function pathGroups() {
       if (paths) return paths;
-      const store = G.WaffleSignals?.xsView?.(board,project) || board?.lengthTuning || {};
+      const store = G.WaffleSignals?.xsView?.(board,project,opts.store?{store:opts.store}:undefined) || board?.lengthTuning || {};
       const components = new Map((board?.items || []).filter(i => i.kind === "part").map(i => [i.ref,i]));
       const nets = new Map(), classes = new Map(Object.entries(store.xSignalClasses || {}).map(([k,v])=>[k,new Set(v)]));
       for (const x of store.xSignals || []) {

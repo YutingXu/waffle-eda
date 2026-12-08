@@ -206,9 +206,10 @@ function buildProject() {
 
   const sch = project.documents.find(d => d.kind === "schematic");
   sch.items.push(
-    {id: "sch-r1", kind: "part", def: "std-r", ref: "R1", x: 0, y: 0, angle: 0},
-    {id: "sch-r2", kind: "part", def: "std-r", ref: "R2", x: 10, y: 0, angle: 0},
+    {id: "sch-r1", kind: "part", def: "std-r", ref: "R1", link: "link-r1", x: 0, y: 0, angle: 0},
+    {id: "sch-r2", kind: "part", def: "std-r", ref: "R2", link: "link-r2", x: 10, y: 0, angle: 0},
     {id: "sch-dir", kind: "directive", net: "DATA_P", x: 5, y: 5, signal: "BUS_DATA", polarity: 1, tags: ["HighSpeed"], netClass: "Power"},
+    {id: "sch-dir-unplaced", kind: "directive", placed: false, net: "DATA_P", signal: "BUS_DATA", polarity: 1, tags: ["HighSpeed"], netClass: "Power"},
     {id: "sch-wire", kind: "wire", net: "SIG", points: [[0, 0], [10, 0]]}
   );
 
@@ -217,8 +218,8 @@ function buildProject() {
   board.rooms = [{id: "room-east", name: "East", points: rect(24, 0, 50, 40)}];
   board.componentClasses = {Bypass: ["C1"], Critical: ["R1"]};
   board.items.push(
-    {id: "p-r1", kind: "part", def: "std-r", ref: "R1", x: 8, y: 12, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "SIG"}, parameters: {"Component Class": "LoadParts", Value: "10k"}},
-    {id: "p-r2", kind: "part", def: "std-r", ref: "R2", x: 30, y: 12, angle: 0, layer: "Top", pinNets: {"1": "DATA_P", "2": "VCC"}, parameters: {"Component Class": "LoadParts", Value: "10k"}},
+    {id: "p-r1", kind: "part", def: "std-r", ref: "R1", link: "link-r1", x: 8, y: 12, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "SIG"}, parameters: {"Component Class": "LoadParts", Value: "10k"}},
+    {id: "p-r2", kind: "part", def: "std-r", ref: "R2", link: "link-r2", x: 30, y: 12, angle: 0, layer: "Top", pinNets: {"1": "DATA_P", "2": "VCC"}, parameters: {"Component Class": "LoadParts", Value: "10k"}},
     {id: "p-c1", kind: "part", def: "std-c", ref: "C1", x: 14, y: 20, angle: 0, layer: "Top", pinNets: {"1": "VCC", "2": "GND"}, parameters: {Value: "100n"}},
     {id: "trk-sig", kind: "track", layer: "Top", net: "SIG", width: 0.18, points: [[5, 6], [20, 6]]},
     {id: "trk-dp", kind: "track", layer: "Top", net: "DATA_P", width: 0.19, points: [[6, 16], [22, 16]]},
@@ -391,10 +392,19 @@ function mutationSteps(S, applyEdit) {
       })
     },
     {
+      name: "schematic part Component Class edit",
+      run: () => applyEdit(() => {
+        const sp = sch.items.find(i => i.id === "sch-r2");
+        sp.parameters = {...sp.parameters, "Component Class": "Bypass"};
+      })
+    },
+    {
       name: "schematic directive & wire edit",
       run: () => applyEdit(() => {
         const dir = sch.items.find(i => i.id === "sch-dir");
         dir.signal = "BUS_ALT"; dir.net = "SIG";
+        const unplaced = sch.items.find(i => i.id === "sch-dir-unplaced");
+        unplaced.signal = "BUS_ALT"; unplaced.net = "SIG";
         sch.items.find(i => i.id === "sch-wire").net = "DATA_P";
       })
     },
@@ -564,7 +574,7 @@ async function testDRCWorkerMirror() {
 
   async function runCheck(client, operation) {
     const version = U.documentVersions(board, project, true);
-    const outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
+    const outer = [version.floor, version.outer, version.project, version.parameters, version.library, version.others].join("/");
     return client.check(board, defs, project, U, () => true, {
       operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30
     });
@@ -628,8 +638,243 @@ async function testDRCWorkerMirror() {
   }
 }
 
+// ------------------------------------------------------------------ Suite 3: mirror documentVersions, versions lifecycle, refill throw resilience & store forwarding
+async function testMirrorLifecycleAndThrowResilience() {
+  const S = buildProject();
+  const {project, board, sch, defs} = S;
+
+  // 1. Verify membersRead key sorting & store forwarding in rules.js / signals.js / design-query-context.js.
+  {
+    const c = R.compiled(board, {defs, project});
+    assert.equal(c.members(["clearance", "width"]), c.members(["width", "clearance"]),
+      "compiled.members caches across differently ordered type lists");
+
+    const xsProject = structuredClone(project);
+    const xsBoard = xsProject.documents.find(d => d.kind === "pcb");
+    xsProject.signals.signals.push({
+      id: "sig-xs", name: "XS_SIG", kind: "single", legs: [{nets: ["SIG"]}],
+      paths: [{name: "P_SIG", from: {part: "p-r1", pin: "2"}, to: {part: "p-r2", pin: "1"}, nets: ["SIG"]}]
+    });
+    let storeReads = 0;
+    const probeStore = {
+      root: () => xsProject,
+      outer: () => 1,
+      libraryVersion: () => 1,
+      documentVersions: (d, p) => { storeReads++; return d && p === xsProject ? {seq: 1, floor: 1, items: 1, outer: 1, pours: 0, project: 1, parameters: 0, library: 1, others: "1,0"} : null; },
+      recordedChanges: () => ({seq: 1, ids: null, items: null}),
+      recordedSides: () => ({seq: 1, sides: null})
+    };
+    const xs = WaffleSignals.xsView(xsBoard, xsProject, {store: probeStore});
+    assert.ok(xs.xSignals.some(x => x.name === "P_SIG"), "xsView resolves stored xSignal");
+    assert.ok(storeReads > 0, "xsView forwards {store} into signals model");
+
+    const xsRules = structuredClone(R.stored(xsBoard, xsProject));
+    for (const r of xsRules.list) if (r.type === "width") r.priority = (r.priority || 1) + 1;
+    xsRules.list.unshift({...xsRules.list.find(r => r.type === "width"), id: "w-xs-probe", name: "XSWidthProbe", priority: 1, scope: Q.selector("xsignal", "P_SIG"), min: 0.4, preferred: 0.4, max: 1.0});
+    const beforeDrcReads = storeReads;
+    const drcOut = R.drc(xsBoard, defs, xsRules, {project: xsProject, types: ["width"], store: probeStore});
+    assert.ok(storeReads > beforeDrcReads, "WaffleRules.drc forwards options.store into compile() and pathGroups()");
+    assert.ok(drcOut.violations.some(v => v.ruleId === "w-xs-probe"), "xsignal scope via drc resolves stored path with forwarded store");
+  }
+
+  // 2. Verify live-pour-worker document replacement, versions lifecycle, and refill() throw resilience.
+  const workerCode = readFileSync(resolve(app, "packages/pcb-pours/live-pour-worker.js"), "utf8");
+  const bootstrap = `
+    const {parentPort, workerData:{app, workerCode}} = require("node:worker_threads");
+    const {readFileSync} = require("node:fs");
+    const {resolve} = require("node:path");
+    globalThis.importScripts = (...files) => {
+      for (const file of files) new Function("require", "module", readFileSync(resolve(app, "packages", "pcb-pours", file), "utf8"))();
+    };
+    globalThis.postMessage = data => parentPort.postMessage(data);
+    let drcGate = null, drcCheckCalls = 0;
+    globalThis.WaffleDRCWorker = {
+      rememberEnclosure() {},
+      forget() {},
+      async check(project, doc, defs, request, changes, stopped) {
+        drcCheckCalls++;
+        if (request.hold) await new Promise(ok => { drcGate = ok; });
+        return {violations: [], mode: "mock", stopped: stopped()};
+      }
+    };
+    new Function("require", "module", workerCode)();
+    // Load the real worker module stack using the worker's own translator-worker-modules manifest,
+    // without setting WaffleDRCWorker so live-pour-worker's load() populates every module.
+    {
+      const savedDRC = globalThis.WaffleDRCWorker;
+      globalThis.WaffleDRCWorker = undefined;
+      globalThis.importScripts("../../translator-worker-modules.js");
+      globalThis.importScripts(...globalThis.WaffleTranslatorWorkerModules["polygon-pour"].map(p => "../../" + p));
+      globalThis.WaffleDRCWorker = savedDRC;
+    }
+    parentPort.on("message", data => {
+      if (data.type === "__inspectMirror") {
+        const U = globalThis.WaffleUndoStore, E = globalThis.WaffleEditSummary;
+        const proj = U.root(), b = proj.documents[0], s = proj.documents[1];
+        const defs = new Map((proj.library || []).map(d => [d.id, d]));
+        const cursor = E.cursor(b, {store: U, project: proj});
+        const comp = globalThis.WaffleRules.compiled(b, {defs, project: proj, store: U});
+        const r2Bypass = comp.byType.clearance.find(r => r.id === "cl-cc")?.m1({kind: "pad", layer: "Top", net: "VCC", component: "R2", ref: "R2"}) || false;
+        parentPort.postMessage({
+          id: data.id, type: "__rpc",
+          result: {
+            boardV: U.documentVersions(b, proj, true),
+            schV: s ? U.documentVersions(s, proj, true) : null,
+            stampText: cursor?.stamp?.text || null,
+            outer: U.outer(),
+            seq: U.recordedChanges(b, null).seq,
+            changesFromSeq: data.since != null ? [...(U.recordedChanges(b, data.since).ids || [])] : null,
+            drcCheckCalls,
+            r2Bypass
+          }
+        });
+        return;
+      }
+      if (data.type === "__releaseDrc") { if (drcGate) { const fn = drcGate; drcGate = null; fn(); } parentPort.postMessage({id: data.id, type: "__rpc", result: true}); return; }
+      if (data.type === "__armRefillThrow") {
+        const origHeld = globalThis.WafflePolygonPour._internal.heldRules;
+        globalThis.WafflePolygonPour._internal.heldRules = (...args) => {
+          globalThis.WafflePolygonPour._internal.heldRules = origHeld;
+          throw Error("injected refill failure");
+        };
+        parentPort.postMessage({id: data.id, type: "__rpc", result: true});
+        return;
+      }
+      globalThis.onmessage({data});
+    });
+  `;
+
+  const w = new Worker(bootstrap, {eval: true, workerData: {app, workerCode}});
+  const rpc = rpcHelper(w);
+  const posted = [];
+  w.on("message", m => { if (m?.type !== "__rpc") posted.push(m); });
+  const send = msg => w.postMessage(msg);
+  const settle = () => new Promise(ok => setTimeout(ok, 15));
+
+  try {
+    const {documents, library, ...projFields} = structuredClone(project);
+    const {items: bItems, pcbDrawing, ...bFields} = documents.find(d => d.kind === "pcb");
+    const {items: sItems, ...sFields} = documents.find(d => d.kind === "schematic");
+
+    // Load initial snapshot (without running drc yet -> versions === null).
+    send({type: "reset", fields: projFields, board: 0});
+    send({type: "document", index: 0, fields: bFields, drawing: null});
+    send({type: "items", index: 0, rows: bItems});
+    send({type: "document", index: 1, fields: sFields, drawing: null});
+    send({type: "items", index: 1, rows: sItems});
+    send({type: "definitions", rows: library});
+    await settle();
+
+    const snap1 = await rpc("__inspectMirror");
+    assert.equal(snap1.r2Bypass, false, "initially R1 (p-r2) is not in Bypass");
+
+    // Replace schematic document with SAME 1 batch of items, editing sch-r2 Component Class -> Bypass.
+    const sItemsEdited = sItems.map(i => i.id === "sch-r2" ? {...i, parameters: {...i.parameters, "Component Class": "Bypass"}} : i);
+    send({type: "document", index: 1, fields: sFields, drawing: null});
+    send({type: "items", index: 1, rows: sItemsEdited});
+    await settle();
+    const snap2 = await rpc("__inspectMirror");
+    assert.notEqual(snap2.stampText, snap1.stampText, "document replacement + 1-batch items must not collide stamp.text");
+    assert.ok(snap2.schV.items > snap1.schV.items && snap2.schV.outer > snap1.schV.outer, "schematic docMeta slot counters never reset to 0");
+    assert.ok(snap2.boardV.outer > snap1.boardV.outer, "documentVersions(board) reflects outerVer when versions === null");
+    assert.equal(snap2.r2Bypass, true, "compiled rules recompile on schematic replacement without PCB item edits");
+
+    // Replace schematic document with 0 items (no items message).
+    send({type: "document", index: 1, fields: sFields, drawing: null});
+    await settle();
+    const snap3 = await rpc("__inspectMirror");
+    assert.notEqual(snap3.stampText, snap2.stampText, "empty document replacement must not collide stamp.text");
+    assert.ok(snap3.schV.outer > snap2.schV.outer && snap3.boardV.outer > snap2.boardV.outer, "empty document replacement advances outer counters");
+
+    // Cancelled drc does NOT overwrite versions; mutating messages clear stale versions.
+    const v1 = {seq: 0, floor: 1, outer: 42, meanders: 2, project: 50, parameters: 2, library: 30, pours: 40, others: "1,0"};
+    const vBad = {seq: 0, floor: 1, outer: 99, meanders: 0, project: 99, parameters: 99, library: 99, pours: 99, others: "99,99"};
+    send({type: "drc", id: 101, operation: "online", incremental: true, from: 0, version: v1, hold: true});
+    await until(() => posted.some(m => m.type === "started" && m.id === 101), "drc 101 started");
+    send({type: "drc", id: 102, operation: "online", incremental: true, from: 1, version: vBad});
+    send({type: "cancel", id: 102});
+    await rpc("__releaseDrc");
+    await until(() => posted.some(m => m.type === "result" && m.id === 101), "drc 101 finished");
+    const afterCancel = await rpc("__inspectMirror");
+    assert.equal(afterCancel.boardV.outer, 40, "cancelled drc 102 did not overwrite versions from drc 101");
+    assert.equal(afterCancel.boardV.project, 50);
+    assert.equal(afterCancel.drcCheckCalls, 1, "cancelled drc 102 skipped check");
+
+    // Mutating messages after drc clear stale versions instead of being shadowed by v1.
+    send({type: "project", fields: projFields});
+    await settle();
+    const afterProj = await rpc("__inspectMirror");
+    assert.notEqual(afterProj.boardV.outer, 40, "project mutation clears stale versions");
+    assert.notEqual(afterProj.boardV.project, 50, "project mutation clears stale versions.project");
+    assert.notEqual(afterProj.stampText, afterCancel.stampText, "project mutation changes stampText");
+
+    send({type: "drc", id: 103, operation: "online", incremental: true, from: 1, version: v1});
+    await until(() => posted.some(m => m.type === "result" && m.id === 103), "drc 103 finished");
+    send({type: "fields", index: 0, fields: bFields});
+    await settle();
+    const afterFields = await rpc("__inspectMirror");
+    assert.notEqual(afterFields.boardV.outer, 40, "fields mutation clears stale versions");
+
+    send({type: "drc", id: 104, operation: "online", incremental: true, from: 1, version: v1});
+    await until(() => posted.some(m => m.type === "result" && m.id === 104), "drc 104 finished");
+    send({type: "document", index: 1, fields: sFields, drawing: null});
+    await settle();
+    const afterDoc = await rpc("__inspectMirror");
+    assert.notEqual(afterDoc.boardV.outer, 40, "document mutation clears stale versions");
+
+    send({type: "drc", id: 1045, operation: "online", incremental: true, from: 1, version: v1});
+    await until(() => posted.some(m => m.type === "result" && m.id === 1045), "drc 1045 finished");
+    send({type: "items", index: 1, rows: sItems});
+    await settle();
+    const afterSchItems = await rpc("__inspectMirror");
+    assert.notEqual(afterSchItems.boardV.outer, 40, "non-board items mutation clears stale versions");
+
+    send({type: "drc", id: 105, operation: "online", incremental: true, from: 1, version: v1});
+    await until(() => posted.some(m => m.type === "result" && m.id === 105), "drc 105 finished");
+    send({type: "definitions", rows: []});
+    await settle();
+    const afterDefs = await rpc("__inspectMirror");
+    assert.notEqual(afterDefs.boardV.outer, 40, "definitions mutation clears stale versions");
+    assert.notEqual(afterDefs.boardV.library, 30, "definitions mutation clears stale versions.library");
+
+    // Refill + accept clears stale versions too.
+    send({type: "refill", id: 106, known: [], failed: {}, incremental: false, sameBoard: false});
+    await until(() => posted.some(m => m.type === "result" && m.id === 106), "refill 106 finished");
+    send({type: "drc", id: 107, operation: "online", incremental: true, from: 1, version: v1});
+    await until(() => posted.some(m => m.type === "result" && m.id === 107), "drc 107 finished");
+    send({type: "accept", id: 106});
+    await settle();
+    const afterAccept = await rpc("__inspectMirror");
+    assert.notEqual(afterAccept.boardV.pours, 40, "accept mutation clears stale versions");
+
+    // Refill throw resilience: exception mid-refill before area.changedItems = new Set() must not freeze journal or crash next drc.
+    await rpc("__armRefillThrow");
+    send({type: "refill", id: 201, known: [], failed: {}, incremental: false, sameBoard: false});
+    await until(() => posted.some(m => m.type === "result" && m.id === 201), "failed refill posted result");
+    const errRes = posted.find(m => m.type === "result" && m.id === 201);
+    assert.match(errRes.error || "", /injected refill failure/);
+
+    const seqBeforeEdit = (await rpc("__inspectMirror")).seq;
+    const editedTrack = {...bItems.find(i => i.id === "trk-sig"), width: 0.33};
+    send({type: "replace", rows: [editedTrack]});
+    await settle();
+    const afterThrowEdit = await rpc("__inspectMirror", {since: seqBeforeEdit});
+    assert.ok(afterThrowEdit.seq > seqBeforeEdit, "journal position still advances after mid-refill throw");
+    assert.deepEqual(afterThrowEdit.changesFromSeq, ["trk-sig"], "edited() still records changed item after mid-refill throw");
+
+    send({type: "drc", id: 202, operation: "online", incremental: true, from: 2, version: v1});
+    await until(() => posted.some(m => m.type === "result" && m.id === 202), "drc after failed refill succeeded");
+    assert.ok(!posted.find(m => m.type === "result" && m.id === 202).error, "next drc after failed refill did not crash");
+
+    console.log("mirror lifecycle & throw resilience: PASS");
+  } finally {
+    await w.terminate();
+  }
+}
+
 (async () => {
   await testPourWorkerRescope();
   await testDRCWorkerMirror();
+  await testMirrorLifecycleAndThrowResilience();
   console.log("worker-rule-compile: PASS");
 })().catch(e => { console.error(e); process.exitCode = 1; });

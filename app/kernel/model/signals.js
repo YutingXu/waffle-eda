@@ -1197,12 +1197,12 @@ globalThis.WaffleSignals = (() => {
   function toLegacy(project, board) { return model(project, board).legacy(); }
   // A board's {xSignals, xSignalClasses} as the model gives them (canonical; shared, never edit it).
   const NO_XS = Object.freeze({xSignals: Object.freeze([]), xSignalClasses: Object.freeze({})});
-  function xsView(board, project) {
+  function xsView(board, project, o = {}) {
     project ||= projectOf(board);
     // Cheap answer for the usual board: no stored paths or xSignal classes, and no imported records.
     const st = project && effective(project);
     if (st ? !(st.signals || []).some(x => x.paths?.length) && !(st.tags || []).some(t => t.as?.xsignal || t.altium?.xsignalMembers) : !board?.sourceClasses?.length) return NO_XS;
-    try { const L = model(project, board).legacy(); return {xSignals: L.xSignals, xSignalClasses: L.xSignalClasses}; }
+    try { const L = model(project, board, o).legacy(); return {xSignals: L.xSignals, xSignalClasses: L.xSignalClasses}; }
     catch { return NO_XS; }
   }
   // A pure legacy view uses reproducible scratch IDs for selection. At the

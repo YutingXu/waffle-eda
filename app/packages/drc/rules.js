@@ -901,9 +901,9 @@ globalThis.WaffleRules = (() => {
     // the nets on the board, so its reading is made each time).
     const membersRead=new Map();
     function members(types){
-      const key=[...types].join(","),held=membersRead.get(key);
+      const list=[...types].sort(),key=list.join(","),held=membersRead.get(key);
       if(held)return held;
-      const m=membersOf(types);
+      const m=membersOf(list);
       if(!m.netNames)membersRead.set(key,m);
       return m;
     }
@@ -2188,7 +2188,7 @@ globalThis.WaffleRules = (() => {
     const scopeDoc=options.scopeDoc??doc,source=options.compiled?null:stored(scopeDoc,options.project);
     validate(rules??=options.compiled?.set??source??defaults(),{allowFuture:true,allowUnknown:true});
     const started=now(),set=options.compiled?.set??migrate(rules,options.legacyLabels),
-      compiled=options.compiled??compile(set,{doc:scopeDoc,defs,project:options.project,explicit:rules!==source});
+      compiled=options.compiled??compile(set,{doc:scopeDoc,defs,project:options.project,explicit:rules!==source,...(options.store&&{store:options.store})});
     let R=compiled;
     const rawNetFilter=options.netFilter?new Set([...options.netFilter].filter(Boolean)):null;
     const netSet=rawNetFilter?(options.expandNets===false?rawNetFilter:expandNetClosure(scopeDoc,defs,compiled,rawNetFilter,options)):null;
@@ -3625,7 +3625,7 @@ globalThis.WaffleRules = (() => {
           }
           return out;
         };
-        const xs=globalThis.WaffleSignals?.xsView?.(doc,project)||doc.lengthTuning;
+        const xs=globalThis.WaffleSignals?.xsView?.(doc,project,ctx.store?{store:ctx.store}:undefined)||doc.lengthTuning;
         return {
           nets:mergeNames(netList(),Object.values(eff?.netClasses||{}).flat(),(eff?.diffPairs||[]).flatMap(p=>[p?.positive,p?.negative])),
           netClasses:builtin("All Nets",mergeNames(Object.keys(eff?.netClasses||{}),Object.keys(working.netClasses||{}))),
@@ -4616,7 +4616,7 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,compileStands,classesOf,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
