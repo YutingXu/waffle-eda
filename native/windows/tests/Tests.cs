@@ -528,14 +528,15 @@ namespace Waffle.Windows.Tests
             Check(importHost.Recent.Entries.Count == 0, "a cancelled import creates no recent entry");
             importUi.Opens.Enqueue(new List<string> {manifest});
             importHost.Receive(page, Msg("id", 2, "action", "open"));
-            Check(importHost.OpeningPath == fs.Canonical(manifest), "an in-flight imported design records its opening path");
+            Check(importHost.OpeningPath == fs.Canonical(manifest) && importHost.OwnsOrOpening(manifest), "an in-flight imported design records its opening path");
             importHost.Recent.Note(manifest);
             importHost.Receive(page, Msg("id", 20, "action", "openRecent", "path", fs.Canonical(manifest), "activate", true));
             Check(((List<object>)importUi.Last["result"]).Count == 0 && importUi.OpenWindows.Count == 0,
                 "a second activate while the same imported project is opening creates no extra window");
             importHost.Receive(page, Msg("action", "dirty", "dirty", true, "projectName", "Control"));
             importHost.Receive(page, Msg("action", "finishedOpening", "success", true));
-            Check(importHost.OpeningPath == null, "finishing the import clears the in-flight opening path");
+            Check(importHost.OpeningPath == null && !importHost.OwnsOrOpening(manifest), "finishing the import clears the in-flight opening path");
+            Check(host.OwnsOrOpening(Path.GetDirectoryName(Path.Combine(work, "Current.waffle"))), "folder target matches its adopted .waffle manifest");
             Check(importHost.DesignPath == null && importHost.Recent.Allowed(fs.Canonical(manifest)) == fs.Canonical(manifest),
                 "a successfully imported native manifest is recent without becoming a save target");
             importHost.Receive(page, Msg("id", 3, "action", "openRecent", "path", fs.Canonical(manifest)));

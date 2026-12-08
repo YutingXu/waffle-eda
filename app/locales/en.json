@@ -4328,6 +4328,7 @@
   "start.open_more": "Open…",
   "start.opened_the_sensor_interface_demo": "Opened the Sensor interface demo",
   "start.opening_more": "Opening…",
+  "start.opening_project": "Opening {name}…",
   "start.pans": "Pans",
   "start.pans_a_right_click_without_moving_opens_the_menu": "Pans (a right-click without moving opens the menu)",
   "start.pans_sideways": "Pans sideways",

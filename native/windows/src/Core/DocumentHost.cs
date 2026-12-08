@@ -143,6 +143,7 @@ namespace Waffle.Windows
             var owner = FindDocumentOwner(native, path);
             if (owner != null)
             {
+                ui.Main(() => { if (generation == pageGeneration && openingProject) openingProjectPath = TryCanonical(owner.Manifest); });
                 OfferFolder(owner.Manifest, id, true, null, generation, path, owner.MemberPath);
                 return true;
             }
@@ -156,8 +157,7 @@ namespace Waffle.Windows
                 if (documentGrants.Count >= 8)
                 {
                     candidate.Dispose();
-                    openingProject = false;
-                    openingProjectPath = null;
+                    ClearOpening();
                     Reply(id, null, "Close an open Waffle document first.");
                     return;
                 }

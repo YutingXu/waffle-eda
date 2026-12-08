@@ -20,6 +20,7 @@ globalThis.WaffleStartPage = (() => {
     "start.release_label": "{name} · {version}",
     "start.setup_progress": "{help} · {done} of {total} done",
     "start.setup_done": "{help} · {done} done",
+    "start.opening_project": "Opening {name}…",
   });
   const FOREIGN_EXTS = [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib", ".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod"];
   const ORIGINS = [
@@ -154,9 +155,13 @@ globalThis.WaffleStartPage = (() => {
     const native = async () => {
       const H = globalThis.WaffleHost;
       const rows = await H?.refreshRecentFiles?.({metadataOnly:true}) ?? H?.recentFiles?.();
-      return {rows,source:"native",open:async e => {
+      return {rows,source:"native",open:async (e, opts) => {
         const selected = await H.openRecent(e,{activate:true});
-        return selected?.length ? host().openFiles(selected) : true;
+        if (!selected?.length) return true;
+        if (opts?.cancelled?.()) { H.finishedOpening?.(false); return false; }
+        const ok = await host().openFiles(selected);
+        if (ok === false) H.finishedOpening?.(false);
+        return ok;
       }};
     };
     const results = await Promise.allSettled([local(),native()]);
@@ -167,7 +172,7 @@ globalThis.WaffleStartPage = (() => {
       if (!rows || typeof rows[Symbol.iterator] !== "function" || typeof rows === "string") continue;
       let scanned = 0;
       for (const raw of rows) {
-        const row = normRecent(raw,source,() => open(raw));
+        const row = normRecent(raw,source,opts => open(raw, opts));
         if (row) {
           const previous = row.path && byPath.get(row.path);
           if (!previous) {
@@ -262,6 +267,7 @@ globalThis.WaffleStartPage = (() => {
     return s;
   }
   async function create(id, title) {
+    if (openingRecent) return;
     const T = globalThis.WaffleTemplates, h = host();
     if (!T || !h) { status("The editor isn't ready yet.", true); return; }
     const name = ui.name.value.trim() || "Untitled";
@@ -303,6 +309,7 @@ globalThis.WaffleStartPage = (() => {
     return host().openFiles?.([f]) ?? false;
   }
   async function loadDemo() {
+    if (openingRecent) return;
     const h = host();
     if (!h) { status("The editor isn't ready yet.", true); return; }
     try {
@@ -348,11 +355,11 @@ globalThis.WaffleStartPage = (() => {
     }).finally(() => {stop(); continuing = null;});
     return continuing;
   }
-  const run = a => { continueToEditor().then(continued => { if (continued) host()?.act?.(a); }); };
+  const run = a => { if (openingRecent) return; continueToEditor().then(continued => { if (continued) host()?.act?.(a); }); };
   // New, Open and Import keep the page up while their dialog or file chooser is open. The
   // page closes once something starts opening (atrium-opening) or a project arrives, so a
   // cancelled chooser or prompt leaves it as it was.
-  const pend = fn => { awaiting = true; fn(host()); };
+  const pend = fn => { if (openingRecent) return; awaiting = true; fn(host()); };
   let guidePanel;
   globalThis.WaffleLazy?.register("WaffleGettingStartedGuide", {scripts:["getting-started-guide.js"]});
   async function openGuide() {
@@ -438,6 +445,7 @@ globalThis.WaffleStartPage = (() => {
     const openProject = startAction("open", "Open…", "open", () => pend(h => h?.openFilePicker?.()));
     const imports = startAction("import", "Import from Altium or KiCad…", "import", () => pend(h => h?.openFilePicker?.(FOREIGN_EXTS)));
     const gerber = startAction("gerber-viewer", "Gerber Viewer", "layers", () => {
+      if (openingRecent) return;
       close();
       host()?.act?.("gerber-viewer");
     });
@@ -518,7 +526,7 @@ globalThis.WaffleStartPage = (() => {
     };
     keymap?.onChange?.(updateShortcuts);
     d.addEventListener("keydown", e => {
-      if (e.defaultPrevented || e.isComposing || e.repeat) return;
+      if (e.defaultPrevented || e.isComposing || e.repeat || openingRecent) return;
       if (e.target === d && e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         fresh.click();
@@ -536,7 +544,7 @@ globalThis.WaffleStartPage = (() => {
     });
     d.addEventListener("dragover", e => { e.preventDefault(); });
     d.addEventListener("drop", e => {
-      if (!e.dataTransfer?.files?.length) return;
+      if (openingRecent || !e.dataTransfer?.files?.length) return;
       e.preventDefault();
       e.stopPropagation();
       awaiting = true;
@@ -544,9 +552,7 @@ globalThis.WaffleStartPage = (() => {
     });
     d.addEventListener("cancel", e => {e.preventDefault(); continueToEditor();});
     d.addEventListener("close", () => {
-      awaiting = false;
-      openingRecent = null;
-      if (ui) ui.filter.disabled = false;
+      clearOpeningRecent();
       if (!d.open) {
         if (firstRun) rememberWelcome();
         setWelcome(false);
@@ -627,9 +633,22 @@ globalThis.WaffleStartPage = (() => {
       ui.grid.append(item);
     }
   }
+  function recentKey(r) { return r.path || (r.name + "\0" + (r.when ?? "")); }
+  function setFilterDisabled(disabled) {
+    if (!ui) return;
+    ui.filter.disabled = disabled;
+    const clear = ui.filterWrap.querySelector(".ui-search-clear");
+    if (clear) clear.disabled = disabled;
+  }
+  function clearOpeningRecent() {
+    awaiting = false;
+    openingRecent = null;
+    setFilterDisabled(false);
+  }
   function showRecentBusy(b, time) {
     b.setAttribute("aria-busy", "true");
     b.setAttribute("aria-disabled", "true");
+    time.removeAttribute("datetime");
     const busy = el("span", "sp-recent-busy"), spin = el("span", "ui-spinner");
     spin.dataset.size = "sm";
     spin.setAttribute("aria-hidden", "true");
@@ -638,19 +657,19 @@ globalThis.WaffleStartPage = (() => {
   }
   async function openRecentRow(r, b, time) {
     if (!dialog?.open || openingRecent) return;
-    const started = generation, token = {row: r};
+    const started = generation, key = recentKey(r), token = {key};
     openingRecent = token;
     awaiting = true;
     showRecentBusy(b, time);
     for (const other of ui.recentList.querySelectorAll(".sp-recent-item")) {
       if (other !== b) other.disabled = true;
     }
-    ui.filter.disabled = true;
-    const label = "Opening " + r.name + "…";
+    setFilterDisabled(true);
+    const label = t ? t("start.opening_project", {name: r.name}) : "Opening " + r.name + "…";
     status(label);
     let failed = false;
     try {
-      const ok = await r.open();
+      const ok = await r.open({cancelled: () => started !== generation || !dialog.open});
       if (started === generation && dialog.open) {
         if (ok !== false) close();
         else status("");
@@ -660,11 +679,14 @@ globalThis.WaffleStartPage = (() => {
       if (started === generation && dialog.open) status(e.message, true);
     } finally {
       if (openingRecent === token) {
-        openingRecent = null;
+        clearOpeningRecent();
         if (started === generation && dialog.open) {
-          awaiting = false;
-          ui.filter.disabled = false;
+          const hadFocus = ui.recentList.contains(doc.activeElement);
           paintRecent();
+          if (hadFocus) {
+            const restored = [...ui.recentList.querySelectorAll(".sp-recent-item")].find(n => n.dataset.recentKey === key);
+            restored?.focus({preventScroll: true});
+          }
           if (!failed && ui.status.textContent === label) status("");
         }
       }
@@ -680,9 +702,11 @@ globalThis.WaffleStartPage = (() => {
       return;
     }
     for (const r of items) {
+      const key = recentKey(r);
       const li = el("li"), time = el("time", "sp-recent-time", formatRecentTime(r.when));
       if (r.when) time.dateTime = new Date(r.when).toISOString();
       const b = button(null, () => openRecentRow(r, b, time), "sp-recent-item", "quiet");
+      b.dataset.recentKey = key;
       const thumb = el("span", "sp-recent-thumb");
       if (r.thumbnail) {
         const image = el("img"); image.alt = ""; image.src = r.thumbnail; thumb.append(image);
@@ -694,7 +718,7 @@ globalThis.WaffleStartPage = (() => {
       if (r.badge) badge.append(el("span", "ui-badge", r.badge)); // branch, revision or import: a library badge
       b.append(thumb, label, badge, time);
       if (openingRecent) {
-        if (openingRecent.row === r) showRecentBusy(b, time);
+        if (openingRecent.key === key) showRecentBusy(b, time);
         else b.disabled = true;
       }
       li.append(b); list.append(li);
@@ -712,9 +736,7 @@ globalThis.WaffleStartPage = (() => {
     if (!dialog) build();
     generation++;
     automatic = o.launch === true;
-    awaiting = false;
-    openingRecent = null;
-    ui.filter.disabled = false;
+    clearOpeningRecent();
     try { globalThis.performance?.mark?.("atrium-start-page"); } catch {}
     const state = welcomeState(), welcome = !!o.welcome;
     firstRun = !state?.seen && !o.focus;
@@ -725,7 +747,10 @@ globalThis.WaffleStartPage = (() => {
     const choice = state?.from || ({altium:"altium", kicad:"kicad", allegro:"allegro", modern:"eagle"})[keys];
     for (const input of ui.coming.querySelectorAll("input")) input.checked = input.value === choice;
     renderTemplates(); renderTutorial(); renderCustomise(); ui.updateShortcuts();
-    if (!firstRun) renderRecent(generation, o.focus === "recent").catch(() => {});
+    if (!firstRun) {
+      if (recentItems.length) paintRecent();
+      renderRecent(generation, o.focus === "recent").catch(() => {});
+    }
     status("");
     dialog.classList.toggle("sp-launch", !!(o.launch && host()?.isStarter?.()));
     if (!dialog.open) dialog.showModal?.();
@@ -739,9 +764,8 @@ globalThis.WaffleStartPage = (() => {
   function close() {
     if (!dialog?.open) return;
     generation++;
-    automatic = awaiting = false;
-    openingRecent = null;
-    if (ui) ui.filter.disabled = false;
+    automatic = false;
+    clearOpeningRecent();
     if (firstRun) rememberWelcome();
     dialog.close(); dialog.classList.remove("sp-launch");
   }

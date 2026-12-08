@@ -800,6 +800,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var hasProject = false
     private var openingProject = false
     private var openingProjectPath: URL?
+    private func clearOpening() { openingProject = false; openingProjectPath = nil }
     private var powerObservers: [NSObjectProtocol] = []
     private var initialPageReady = false
     private var bridgeSource = ""
@@ -1751,8 +1752,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         selectedSource = nil
         pendingManifest = nil
         window.representedURL = nil
-        openingProject = false
-        openingProjectPath = nil
+        clearOpening()
         hasProject = false
         if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
         if workspaceGroup != nil, !restartedRenderer {
@@ -2210,7 +2210,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 }
             } catch {
                 DispatchQueue.main.async {
-                    if asFile { self.openingProject = false; self.openingProjectPath = nil }
+                    guard self.currentRequest(id) else { return }
+                    if asFile { self.clearOpening() }
                     self.reply(id,error:error.localizedDescription)
                 }
             }
@@ -2778,27 +2779,41 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     private func openDocument(_ url: URL, kind: String, id: Int) {
-        openingProject = true
-        openingProjectPath = ProjectWrites.canonical(url)
+        let canonical = ProjectWrites.canonical(url)
+        if let existing = Self.editors.first(where: {
+            $0.openingProjectPath == canonical || Self.singleProjectPath($0.incoming) == canonical
+        }) {
+            existing.window.makeKeyAndOrderFront(nil)
+            reply(id, [])
+            return
+        }
+        let ownOpening = !hasProject && !openingProject && incoming.isEmpty
+        if ownOpening {
+            openingProject = true
+            openingProjectPath = canonical
+        }
         folderQueue.async { [self] in
             let owner = Result { try FolderTransactions.indexedDocument(url,kind:kind) }
             DispatchQueue.main.async {
                 guard self.currentRequest(id) else { return }
-                self.openingProject = false
-                self.openingProjectPath = nil
+                if ownOpening { self.clearOpening() }
                 switch owner {
                 case .failure(let error):
                     self.reply(id,error:error.localizedDescription)
                     if !self.incoming.isEmpty { self.issue("open") }
                 case .success(let result):
                     if let result = result, let editor = Self.editors.first(where: {
-                        $0.visibleFolder?.manifest == result.manifest
+                        $0.visibleFolder?.manifest == result.manifest ||
+                        $0.openingProjectPath == result.manifest ||
+                        Self.singleProjectPath($0.incoming) == result.manifest
                     }) {
                         editor.window.makeKeyAndOrderFront(nil)
-                        editor.web?.callAsyncJavaScript("return window.__waffleFocusNativeMember(path);",
-                            arguments:["path":result.path],in:nil,in:.page,completionHandler:nil)
+                        if editor.visibleFolder?.manifest == result.manifest {
+                            editor.web?.callAsyncJavaScript("return window.__waffleFocusNativeMember(path);",
+                                arguments:["path":result.path],in:nil,in:.page,completionHandler:nil)
+                        }
                         self.reply(id, [])
-                    } else if self.hasProject {
+                    } else if self.hasProject || self.openingProject || !self.incoming.isEmpty {
                         let editor = Desktop()
                         editor.incoming = [url]
                         editor.createEditorWindow()
@@ -2809,7 +2824,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                             self.openingProjectPath = result.manifest
                             self.offerFolder(result.manifest,id:id,asFile:true,memberPath:result.path)
                         } else {
-                            self.openingProjectPath = ProjectWrites.canonical(url)
+                            self.openingProjectPath = canonical
                             self.offerNativeMember(url,kind:kind,id:id)
                         }
                     }
@@ -2835,8 +2850,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             } catch {
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else { return }
-                    self.openingProject = false
-                    self.openingProjectPath = nil
+                    self.clearOpening()
                     self.reply(id,error:error.localizedDescription)
                     if !self.incoming.isEmpty { self.issue("open") }
                 }
@@ -2901,7 +2915,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     private func readFiles(_ urls: [URL], id: Int, opening: Bool = false, picking: Bool = false, library: Bool = false, detached: Bool = false, expectedKey: String? = nil, operation: String? = nil) {
-        do { try urls.forEach(ProjectFileType.checkSelection) } catch { openingProject = false; openingProjectPath = nil; reply(id,error:error.localizedDescription); return }
+        do { try urls.forEach(ProjectFileType.checkSelection) } catch { if opening { clearOpening() }; reply(id,error:error.localizedDescription); return }
         if !picking, !urls.isEmpty, urls.allSatisfy(ProjectFileType.documentName) {
             let grant = detached ? visibleFolder?.grant : nil
             DispatchQueue.global(qos:.userInitiated).async {
@@ -2910,14 +2924,16 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     guard self.currentRequest(id) else { return }
                     switch result {
                     case .success(let rows): self.reply(id,self.copyDocumentPackets(rows,grant:grant))
-                    case .failure(let error): self.reply(id,error:error.localizedDescription)
+                    case .failure(let error):
+                        if opening { self.clearOpening() }
+                        self.reply(id,error:error.localizedDescription)
                     }
                 }
             }
             return
         }
         if !picking, urls.contains(where:ProjectFileType.documentName) {
-            if opening { openingProject = false; openingProjectPath = nil }
+            if opening { clearOpening() }
             reply(id,error:"Open Waffle documents separately from other file formats.")
             return
         }
@@ -2927,11 +2943,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return
         }
         if urls.contains(where:ProjectFileType.projectName) {
-            openingProject = false; openingProjectPath = nil
+            if opening { clearOpening() }
             reply(id, error:"Open one Waffle project folder at a time."); return
         }
         guard picking || urls.allSatisfy(translators.accepts) else {
-            if opening { openingProject = false; openingProjectPath = nil }
+            if opening { clearOpening() }
             reply(id, error: "Choose a file in a supported import format.")
             return
         }
@@ -3021,8 +3037,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else { return }
                     if opening {
-                        self.openingProject = false
-                        self.openingProjectPath = nil
+                        self.clearOpening()
                         if !self.incoming.isEmpty { self.issue("open") }
                     }
                     self.reply(id, error: error.localizedDescription)
@@ -3241,8 +3256,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         if action == "finishedOpening" {
             if request["success"] as? Bool == true, let url = pendingManifest { noteRecent(url) }
             pendingManifest = nil
-            openingProject = false
-            openingProjectPath = nil
+            clearOpening()
             if !incoming.isEmpty { issue("open") }
             return
         }
@@ -3255,7 +3269,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             foreignImportID = (request["importId"] as? String).flatMap { !$0.isEmpty && $0.count <= 160 ? $0 : nil }
             let title = (request["projectName"] as? String).map { $0.isEmpty ? "Untitled — Waffle" : String($0.prefix(160)) + " — Waffle" } ?? "Waffle"
             if window.title != title { window.title = title }
-            if hasProject { openingProject = false }
+            if hasProject { clearOpening() }
             discardApproved = false
             if let pending = closeWhenClean { closeWhenClean = nil; pending(!dirty) }
             return

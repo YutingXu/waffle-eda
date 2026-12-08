@@ -141,6 +141,7 @@ def linux_tests(tmp):
     opening = app.ProjectOpen(lambda paths, **options: app.encode_files(paths, **options), windows.append, recent.note)
     assert len(opening.open([manifest])) == 4
     assert opening.open([manifest]) == [] and windows == [], "a second open of the same imported project in flight creates no new window"
+    assert app.same_project_target(project.resolve(), project.parent.resolve()), "folder and manifest resolve as the same target"
     assert opening.open([project]) == [] and windows == [[project]]
     opening.finished(False)
     expect_error(lambda: recent.allowed(str(manifest)), "not in the recent")
