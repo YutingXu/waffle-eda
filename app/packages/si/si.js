@@ -1409,9 +1409,9 @@ globalThis.WaffleSI = (() => {
         hcells = new Map(); hOf = new Map();
         for (const i of list) {
           const hs = holesOf(i, doc, defs, last, order);
-          if (!hs) continue;
-          hOf.set(i.id, {item: i, hs});
-          for (const h of hs) push(hcells, holeKey(h), h);
+          // (a part or a pad without plated holes is kept as such too, as a net's context asks for it)
+          if (hs || i.kind === "part" || i.kind === "pad") hOf.set(i.id, {item: i, hs});
+          if (hs) for (const h of hs) push(hcells, holeKey(h), h);
         }
       };
       // An object's plated holes (holesOf), as kept.
@@ -1426,11 +1426,12 @@ globalThis.WaffleSI = (() => {
         }
         const e = hOf.get(id);
         if (e) {
-          for (const h of e.hs) { const key = holeKey(h), l = hcells.get(key), at = l ? l.indexOf(h) : -1; if (at >= 0) { l.splice(at, 1); if (!l.length) hcells.delete(key); } }
+          if (e.hs) for (const h of e.hs) { const key = holeKey(h), l = hcells.get(key), at = l ? l.indexOf(h) : -1; if (at >= 0) { l.splice(at, 1); if (!l.length) hcells.delete(key); } }
           hOf.delete(id);
         }
         if (!item) return;
         if (analysed(item, order)) slots(item, (li, key, s) => { const m = over[li], c = m.get(key); if (c) c.push(s); else m.set(key, [s]); overN++; }, ordAt(item));
+        if (!hs?.length && (item.kind === "part" || item.kind === "pad")) hOf.set(id, {item, hs: null});
         if (hs?.length) {
           hOf.set(id, {item, hs});
           const r = Bd.rank(item);
@@ -1512,7 +1513,7 @@ globalThis.WaffleSI = (() => {
         const x0 = Math.floor((p[0] - r) / GRID), x1 = Math.floor((p[0] + r) / GRID), y0 = Math.floor((p[1] - r) / GRID), y1 = Math.floor((p[1] + r) / GRID);
         for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) { const l = hcells.get(cellKey(cx, cy)); if (l) for (let j = 0; j < l.length; j++) visit(l[j]); }
       };
-      Bd.stats = () => ({slots: n, dead: deadN, over: overN, cap, cells: csr.reduce((t, C) => t + C.ks.length, 0), entries: csr.reduce((t, C) => t + C.ent.length, 0), holes: hOf.size});
+      Bd.stats = () => ({slots: n, dead: deadN, over: overN, cap, cells: csr.reduce((t, C) => t + C.ks.length, 0), entries: csr.reduce((t, C) => t + C.ent.length, 0), holes: [...hOf.values()].filter(e => e.hs).length});
       return Bd;
     }
     const B = K.board = board();
@@ -1813,7 +1814,7 @@ globalThis.WaffleSI = (() => {
           const T = N?.tracks?.get(e.id);
           if (T?.xt) for (const list of T.xt) if (list) for (const c of list) { unvictim(c.src, victimKey(was.net, e.id)); count(c.aggressor, was.net, -1); }
           ret.add(was.net); xtN.add(was.net); paired(was.net);
-          if (N) { N.result = null; if (N.tracks?.get(e.id)?.unc) N.uv = (N.uv || 0) + 1; N.tracks?.delete(e.id); N.stale?.delete(e.id); N.segs?.delete(e.id); N.xks?.delete(e.id); }
+          if (N) { N.result = null; if (N.tracks?.get(e.id)?.unc) N.uv = (N.uv || 0) + 1; N.tracks?.delete(e.id); N.stale?.delete(e.id); N.segs?.delete(e.id); N.xks?.delete(e.id); N.pcs?.delete(e.id); }
         }
         if (was?.kind === "via" && was.holes) { ret.add(was.net); sugs.delete(e.id); const N = nets.get(was.net); if (N) { N.result = null; N.vias?.delete(e.id); N.stale?.delete(e.id); } }
         if (now?.segs) { if (ks) for (const k of ks) touch(now.net, e.id, SEG | XT, k); else touch(now.net, e.id, SEG | XT); link(now, item); }
@@ -1990,13 +1991,15 @@ globalThis.WaffleSI = (() => {
         ctx = yield* local(extra, new Map([[net, partials.length]]));
         const segOf = at(ctx, net), holes = ctx.holesByNet.get(net) || [];
         // Each reworked segment: its pieces, events and runs.
-        for (const [t, ss] of pieceSegs) for (const x of ss) { const s = segOf.get(t.id + "\u0001" + x.k); if (s) putPieces(N, ctx, net, s, segCount(t), yield* piecesOf(s, holes), !!pair); }
+        // (a segment worked out again replaces the pieces kept for it: kept), with the partner's below
+        const kept = (X, s, p) => { const l = X.pcs?.get(s.id); if (l) l[s.k] = p; return p; };
+        for (const [t, ss] of pieceSegs) for (const x of ss) { const s = segOf.get(t.id + "\u0001" + x.k); if (s) putPieces(N, ctx, net, s, segCount(t), kept(N, s, yield* piecesOf(s, holes)), !!pair); }
         // Each changed track's crosstalk, read from its neighbours.
         for (const [t, ks] of mine.xt) for (const x of segsOfTrack(t)) { if (ks && !ks.has(x.k)) continue; const s = segOf.get(t.id + "\u0001" + x.k); if (!s) continue; if (due()) { yield; pace.t = now(); } putXt(N, net, s, segCount(t), contributions(ctx, s, net, mate)); }
         if (theirSegs.size) {
           const of = at(ctx, mate), mh = ctx.holesByNet.get(mate) || [];
           for (const [t, ss] of theirSegs) {
-            for (const x of ss) { const s = of.get(t.id + "\u0001" + x.k); if (s) putPieces(M, ctx, mate, s, segCount(t), yield* piecesOf(s, mh), true); }
+            for (const x of ss) { const s = of.get(t.id + "\u0001" + x.k); if (s) putPieces(M, ctx, mate, s, segCount(t), kept(M, s, yield* piecesOf(s, mh)), true); }
             const b = (M.stale?.get(t.id) || 0) & ~SEG;
             if (b) M.stale.set(t.id, b); else M.stale?.delete(t.id);
             M.segs?.delete(t.id);
@@ -2009,7 +2012,20 @@ globalThis.WaffleSI = (() => {
         }
         // Each via read again: the pieces of the segments it touches, then its rows.
         if (mine.via.size) {
-          for (const [t, ss] of feed) for (const x of ss) { const s = segOf.get(t.id + "\u0001" + x.k); if (s) yield* piecesOf(s, holes); }
+          // (the pieces of a segment a via touches are kept with the net, N.pcs: track id → by place,
+          // read again only where the segment is marked, as its events are)
+          for (const [t, ss] of feed) {
+            let l = N.pcs?.get(t.id);
+            for (const x of ss) {
+              const s = segOf.get(t.id + "\u0001" + x.k);
+              if (!s) continue;
+              const c = l?.[x.k];
+              if (c && !pieces.has(s)) { pieces.set(s, c); continue; }
+              const p = yield* piecesOf(s, holes);
+              if (!l) (N.pcs ??= new Map()).set(t.id, l = []);
+              l[x.k] = p;
+            }
+          }
           const ids = new Set([...mine.via].map(v => v.id));
           const rows = returnPaths(ctx, net, pieces, ids).filter(used);
           // A missing-via row read again as it was keeps its suggestion, unless what is around the
