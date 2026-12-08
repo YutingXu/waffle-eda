@@ -2,7 +2,7 @@
 // Constraint Manager: rows and live pass/fail per tab, cell edits writing scoped rules,
 // ECSet templates, the spacing matrix, CSV, the MCP op and speed on a 25k-object board.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "stackup", "impedance", "altium-rules", "net-intent", "signals", "rules", "length-tuning", "dfa", "constraints"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "stackup", "impedance", "altium-rules", "net-intent", "signals", "rules", "length-tuning", "dfa", "constraints"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const R = WaffleRules, K = WaffleConstraints, S = WaffleStackup;
 const close = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-4, (m || "") + " " + a + " differs from " + b);
 
@@ -187,6 +187,84 @@ assert.throws(() => K.headless({action: "set", tab: "nets", name: "NOPE", key: "
   const xsM = K.model(xsProj, xsDoc, xsDefs);
   const xsRows = xsM.rows("xsignals");
   assert.deepEqual(xsRows.map(r => [r.source, r.nets]), [["Series (auto)", "A2 → B2"]], "constraints xsignals tab passes defs for partially-wired RN and rejects sparse 2-pin RN");
+}
+
+// ---- schematic-only Constraint Manager (no PCB) + carryover + multi-board boardKeys --------------
+{
+  const A = Waffle, SO = WaffleSchObjects, rDef = WaffleParts.catalogue.find(d => d.id === "std-r");
+  const sch = {
+    id: "s-main", kind: "schematic", name: "Main", grid: 2.54, outline: [], notes: [],
+    items: [
+      {id: "p1", kind: "part", def: rDef.id, ref: "R1", value: "100", x: 0, y: 0, angle: 0},
+      {id: "w1", kind: "wire", points: [[-5.08, 0], [-10.16, 0]]}, {id: "nl1", kind: "netlabel", x: -10.16, y: 0, text: "VCC_5V"},
+      {id: "w2", kind: "wire", points: [[5.08, 0], [10.16, 0]]}, {id: "nl2", kind: "netlabel", x: 10.16, y: 0, text: "SIG_A"},
+      {id: "w3", kind: "wire", points: [[0, 10.16], [10.16, 10.16]]}, {id: "nl3", kind: "netlabel", x: 0, y: 10.16, text: "USB_DP"},
+      {id: "w4", kind: "wire", points: [[0, 12.7], [10.16, 12.7]]}, {id: "nl4", kind: "netlabel", x: 0, y: 12.7, text: "USB_DN"},
+      SO.make("directive", [-7.62, 0], {directiveKind: "netClass", netClass: "Power"}),
+      SO.make("directive", [5.08, 10.16], {directiveKind: "diffPair", diffPair: "USB", polarity: 1}),
+      SO.make("directive", [5.08, 12.7], {directiveKind: "diffPair", diffPair: "USB", polarity: -1}),
+    ]
+  };
+  const sp = {format: "atrium", version: 1, name: "SchOnly", library: [rDef], documents: [sch]};
+  const sDefs = new Map([[rDef.id, rDef]]);
+  A.validate(sp);
+  const editRules = fn => { const s = JSON.parse(JSON.stringify(R.effective(null, sp))); fn(s); R.store(null, sp, R.validate(R.normalize(s))); A.validate(sp); return K.model(sp, null, sDefs); };
+
+  let SM = K.model(sp, null, sDefs);
+  assert.equal(SM.schematicOnly, true);
+  assert.ok(["VCC_5V", "SIG_A"].every(nm => SM.rows("nets").some(r => r.name === nm)));
+  assert.ok(SM.rows("classes").some(r => r.name === "Power") && SM.rows("pairs").some(r => r.name === "USB"));
+  const m0 = SM.metrics("nets", SM.rows("nets").find(r => r.name === "VCC_5V"));
+  assert.deepEqual([m0.status, m0.cells.length], ["none", null]);
+
+  // Class physical edit, pair edit, spacing & DFA matrix persistence, ECSet template without PCB.
+  SM = editRules(s => {
+    assert.match(K.setCell(s, "classes", SM.rows("classes").find(r => r.name === "Power"), "widthMin", 0.5, SM), /Power/);
+    K.setCell(s, "pairs", SM.rows("pairs").find(r => r.name === "USB"), "gapMin", 0.12, SM);
+    K.setSpacing(s, "Power", "All", 0.35);
+    K.setDfa(s, {a: "0603", b: "0603", gap: 0.25});
+  });
+  assert.equal(SM.metrics("nets", SM.rows("nets").find(r => r.name === "VCC_5V")).cells.widthMin, 0.5);
+  assert.equal(SM.metrics("pairs", SM.rows("pairs").find(r => r.name === "USB")).cells.gapMin, 0.12);
+  assert.equal(SM.spacing().cell("Power", "All").gap, 0.35);
+  assert.equal(K.dfaRule(R.effective(null, sp)).matrix.find(e => e.a === "0603" && e.b === "0603")?.gap, 0.25, "DFA gap persists without PCB");
+
+  SM = editRules(s => {
+    assert.ok(K.createTemplate(s, "PowerSet", {net: "VCC_5V"}, SM).rules.length >= 1);
+    assert.equal(K.applyTemplate(s, "PowerSet", ["SIG_A"]).added, 1);
+  });
+  const sCsv = K.csv(SM, "nets");
+  assert.ok(sCsv.includes("VCC_5V") && sCsv.includes("SIG_A"));
+
+  const SH = {...H, project: () => sp, mutable: () => sp, board: () => null, defsOf: () => sDefs};
+  const sList = K.headless({action: "list", tab: "nets"}, SH);
+  assert.ok(sList.schematic_only && sList.items.some(r => r.name === "VCC_5V"));
+  assert.ok(K.headless({action: "set", tab: "nets", name: "SIG_A", key: "widthMin", value: "0.22"}, SH).ok !== false);
+  assert.ok(K.headless({action: "apply_template", template: "PowerSet", members: ["USB_DP"]}, SH).ok !== false);
+  SM = K.model(sp, null, sDefs);
+  assert.equal(SM.metrics("nets", SM.rows("nets").find(r => r.name === "SIG_A")).cells.widthMin, 0.22);
+
+  // Adding a PCB later inherits widthMin, PowerSet clearance, and DFA rules immediately.
+  const pcb = {
+    id: "b-main", kind: "pcb", name: "Board", grid: 0.5, outline: [[0, 0], [50, 0], [50, 50], [0, 50]], notes: [],
+    items: [
+      {id: "bp1", kind: "part", def: rDef.id, ref: "R1", value: "100", x: 10, y: 10, angle: 0, pinNets: {"1": "VCC_5V", "2": "SIG_A"}},
+      track("t1", "SIG_A", "Top", 0.18, [[10, 10], [20, 10]])
+    ]
+  };
+  sp.documents.push(pcb);
+  A.validate(sp);
+  const eff = R.effective(pcb, sp);
+  assert.equal(K.dfaRule(eff).matrix.find(e => e.a === "0603" && e.b === "0603")?.gap, 0.25, "DFA gap carries over to PCB");
+  const drc = R.check(pcb, sDefs, eff, {project: sp});
+  assert.ok(drc.issues.some(v => v.rule === "trackWidth" && /SIG_A/.test(v.title || "") && v.required === 0.22));
+  assert.ok(drc.issues.some(v => v.rule === "clearance" && v.required === 0.35 && /PowerSet/.test(v.source || "")));
+
+  // Storing project-wide rules (board == null) preserves per-board boardKeys.
+  sp.documents.push({id: "b-second", kind: "pcb", name: "Board2", grid: 0.5, outline: [[0, 0], [20, 0], [20, 20], [0, 20]], notes: [], items: []});
+  WaffleProjectRules.edit(sp, b => { b.boardKeys = {"b-second": {netCurrents: {VCC_5V: 3.5}}}; });
+  R.store(null, sp, R.effective(null, sp));
+  assert.deepEqual(sp.rules.boardKeys?.["b-second"], {netCurrents: {VCC_5V: 3.5}});
 }
 
 // ---- speed: 25 600 objects, 3 000 nets ------------------------------------------------------------

@@ -1,251 +1,173 @@
 "use strict";
 const assert = require("node:assert/strict");
+const {appFile} = require("../support/app-source-paths.cjs");
 
-require("../../app/shared/encoding-crypto/base64.js");
-require("../../app/shared/encoding-crypto/uuid-v7.js");
-require("../../app/kernel/model/model.js");
-require("../../app/kernel/format2/format-2-codec.js");
-require("../../app/kernel/format2/format-2-units.js");
-require("../../app/kernel/format2/format-2-values.js");
-require("../../app/kernel/format2/format-2-model.js");
-require("../../app/packages/library/parts.js");
-require("../../app/shared/encoding-crypto/zip.js");
-require("../../app/packages/bom/part-choices.js");
-require("../../app/packages/bom/bom.js");
-require("../../app/packages/bom/bom-optimiser.js");
+for (const m of [
+  "base64", "uuid-v7", "model", "format-2-codec", "format-2-units", "format-2-values",
+  "format-2-model", "parts", "zip", "variants", "part-choices", "bom", "bom-optimiser"
+]) require(appFile(m + ".js"));
 
-const A = Waffle, PC = WafflePartChoices, B = WaffleBOM, O = WaffleBOMOptimiser, M = WaffleFormat2Model;
+const A = Waffle, PC = WafflePartChoices, B = WaffleBOM, O = WaffleBOMOptimiser, M = WaffleFormat2Model, V = WaffleVariants;
+const ch = (mpn, manufacturer, status = "alternate", extra) => ({mpn, manufacturer, status, ...extra});
+const paramsOf = o => ["Manufacturer Part Number", "Manufacturer", "Supplier", "Supplier Part Number"].map(k => o.parameters[k]);
+const sample = () => {
+  const proj = WaffleParts.example(), [sch] = proj.documents, byRef = r => sch.items.find(i => i.ref === r);
+  const r1 = byRef("R1"), rDef = proj.library.find(d => d.id === r1.def);
+  return {proj, sch, r1, rDef, byRef};
+};
+const offer = (mpn, manufacturer, stock, price, lifecycle = "active") => [{
+  mpn, manufacturer, lifecycle,
+  offers: [{supplier: "Mock", sku: "M-" + mpn, stock, moq: 1, mult: 1, currency: "USD", lifecycle, priceBreaks: [{qty: 1, price}]}]
+}];
 
 async function main() {
-  // 1. Unit tests for WafflePartChoices CRUD, ranking, validation, primary sync.
+  // 1. WafflePartChoices validation, CRUD, ranking, primary sync & resolve precedence.
   {
     assert.deepEqual(PC.validate([]), []);
-    assert.throws(() => PC.validate("bad"), /list/i);
-    assert.throws(() => PC.validate([{mpn: ""}]), /manufacturer part number/i);
-    assert.throws(() => PC.validate([{mpn: "RC0603FR-0710KL", status: "bogus"}]), /invalid status/i);
-    const validList = PC.validate([
-      {id: "pc-1", mpn: "RC0603FR-0710KL", manufacturer: "Yageo", supplier: "DigiKey", supplierPn: "311-10.0KHRCT-ND", rank: 1, status: "preferred"},
-      {id: "pc-2", mpn: "ERJ-3EKF1002V", manufacturer: "Panasonic", rank: 2, status: "alternate", note: "Second source"}
-    ]);
-    assert.equal(validList.length, 2);
+    for (const [bad, re] of [
+      ["bad", /list/i],
+      [[{mpn: ""}], /manufacturer part number/i],
+      [[{mpn: "RC0603FR-0710KL", status: "bogus"}], /invalid status/i],
+      [[{mpn: "A", extra: 1}], /unsupported field/i],
+      [[{mpn: "RC-10K", manufacturer: "Yageo"}, {mpn: "RC10K", manufacturer: "yageo"}], /duplicate/i],
+      [Array.from({length: 51}, (_, i) => ({mpn: "M" + i})), /at most 50/i]
+    ]) assert.throws(() => PC.validate(bad), re);
 
     const def = {id: "d-res", name: "R_0603", parameters: {}};
-    PC.add(def, {mpn: "RC0603FR-0710KL", manufacturer: "Yageo", supplier: "Mouser", supplierPn: "603-RC0603FR-0710KL", status: "preferred"});
-    PC.add(def, {mpn: "ERJ-3EKF1002V", manufacturer: "Panasonic", supplier: "DigiKey", supplierPn: "P10.0KHCT-ND", status: "approved"});
-    PC.add(def, {mpn: "CRCW060310K0FKEA", manufacturer: "Vishay", status: "do-not-use"});
-    assert.equal(def.partChoices.length, 3);
+    PC.add(def, ch("RC0603FR-0710KL", "Yageo", "preferred", {id: "pc-1", supplier: "Mouser", supplierPn: "603-RC0603FR-0710KL"}));
+    PC.add(def, ch("ERJ-3EKF1002V", "Panasonic", "approved", {id: "pc-2", supplier: "DigiKey", supplierPn: "P10.0KHCT-ND", note: "Second source"}));
+    PC.add(def, ch("CRCW060310K0FKEA", "Vishay", "do-not-use", {id: "pc-3"}));
     assert.deepEqual(def.partChoices.map(c => c.rank), [1, 2, 3]);
-    assert.equal(def.parameters["Manufacturer Part Number"], "RC0603FR-0710KL");
-    assert.equal(def.parameters.Manufacturer, "Yageo");
-    assert.equal(def.parameters.Supplier, "Mouser");
-    assert.equal(def.parameters["Supplier Part Number"], "603-RC0603FR-0710KL");
+    assert.deepEqual(paramsOf(def), ["RC0603FR-0710KL", "Yageo", "Mouser", "603-RC0603FR-0710KL"]);
 
-    // Promote rank #2 to rank #1 and verify primary parameters follow.
-    PC.promote(def, 1);
+    // Promote by string ID & verify primary parameters follow.
+    PC.promote(def, "pc-2");
     assert.equal(def.partChoices[0].mpn, "ERJ-3EKF1002V");
-    assert.equal(def.partChoices[0].rank, 1);
-    assert.equal(def.parameters["Manufacturer Part Number"], "ERJ-3EKF1002V");
-    assert.equal(def.parameters.Manufacturer, "Panasonic");
-    assert.equal(def.parameters.Supplier, "DigiKey");
-    assert.equal(def.parameters["Supplier Part Number"], "P10.0KHCT-ND");
+    assert.deepEqual(paramsOf(def), ["ERJ-3EKF1002V", "Panasonic", "DigiKey", "P10.0KHCT-ND"]);
 
-    // Move down and verify re-ranking.
+    // Move down, check usable/formatters, remove by index & by string ID down to empty.
     PC.move(def, 0, 1);
-    assert.equal(def.partChoices[0].mpn, "RC0603FR-0710KL");
-    assert.deepEqual(def.partChoices.map(c => c.rank), [1, 2, 3]);
-
-    // Usable skips do-not-use.
-    const usable = PC.usable(def.partChoices);
-    assert.deepEqual(usable.map(c => c.mpn), ["RC0603FR-0710KL", "ERJ-3EKF1002V"]);
+    assert.deepEqual(def.partChoices.map(c => [c.mpn, c.rank]), [["RC0603FR-0710KL", 1], ["ERJ-3EKF1002V", 2], ["CRCW060310K0FKEA", 3]]);
+    assert.deepEqual(PC.usable(def.partChoices).map(c => c.mpn), ["RC0603FR-0710KL", "ERJ-3EKF1002V"]);
     assert.ok(PC.formatSummary(def.partChoices).includes("RC0603FR-0710KL"));
     assert.equal(PC.formatAlternates(def.partChoices), "ERJ-3EKF1002V (Panasonic)");
 
-    // Remove rank #1 -> next choice becomes rank #1 and updates primary params.
     PC.remove(def, 0);
-    assert.equal(def.partChoices.length, 2);
     assert.equal(def.partChoices[0].mpn, "ERJ-3EKF1002V");
     assert.equal(def.parameters["Manufacturer Part Number"], "ERJ-3EKF1002V");
 
-    // Resolve precedence: item.partChoices overrides def.partChoices; unset item falls back to def.partChoices;
-    // when neither has partChoices, derives from primary MPN parameter + def.related alternates.
-    const itemOverride = {
-      id: "i-r1", kind: "part", ref: "R1", def: def.id,
-      partChoices: [{id: "pc-i1", mpn: "RT0603FRE0710KL", manufacturer: "Yageo", rank: 1, status: "preferred"}]
-    };
-    assert.deepEqual(PC.resolve(itemOverride, def).map(c => c.mpn), ["RT0603FRE0710KL"]);
+    // syncPrimaryParams({existingOnly: true}) updates existing keys without inventing new ones.
+    const tgt = {parameters: {MPN: "OLD"}};
+    assert.equal(PC.syncPrimaryParams(tgt, [ch("NEW", "Mfr", "preferred")], {existingOnly: true}), true);
+    assert.deepEqual(tgt.parameters, {MPN: "NEW"});
 
-    const itemInherit = {id: "i-r2", kind: "part", ref: "R2", def: def.id};
-    assert.deepEqual(PC.resolve(itemInherit, def).map(c => c.mpn), ["ERJ-3EKF1002V", "CRCW060310K0FKEA"]);
+    // Resolve precedence: item override > def.partChoices > derived from params + def.related.
+    const itemOv = {id: "i-r1", kind: "part", ref: "R1", def: def.id, partChoices: [ch("RT0603FRE0710KL", "Yageo", "preferred", {id: "pc-i1", rank: 1})]};
+    assert.deepEqual(PC.resolve(itemOv, def).map(c => c.mpn), ["RT0603FRE0710KL"]);
+    assert.deepEqual(PC.resolve({id: "i-r2", kind: "part", ref: "R2", def: def.id}, def).map(c => c.mpn), ["ERJ-3EKF1002V", "CRCW060310K0FKEA"]);
+    PC.remove(def, "pc-2");
+    PC.remove(def, "pc-3");
+    assert.equal("partChoices" in def, false, "removing last choice deletes partChoices");
 
     const derivedDef = {
-      id: "d-rel", name: "R_REL",
-      parameters: {"Manufacturer Part Number": "BASE-10K", Manufacturer: "Yageo"},
+      id: "d-rel", name: "R_REL", parameters: {"Manufacturer Part Number": "BASE-10K", Manufacturer: "Yageo"},
       related: [{kind: "alternate", mpn: "MCR03EZPFX1002", manufacturer: "ROHM", note: "Pin-compatible"}]
     };
     const derived = PC.resolve({id: "i-r3", kind: "part", ref: "R3", def: derivedDef.id}, derivedDef);
-    assert.deepEqual(derived.map(c => c.mpn), ["BASE-10K", "MCR03EZPFX1002"]);
-    assert.deepEqual(derived.map(c => c.rank), [1, 2]);
-    assert.ok(derived.every(c => c.derived));
-
-    // Regression: PC.set() must strip derived:true before validate() so editing a part
-    // that already has an MPN parameter succeeds cleanly.
-    const saved = PC.set(derivedDef, [...derived, {mpn: "THIRD-10K", manufacturer: "Vishay", status: "backup"}]);
-    assert.equal(saved.length, 3);
-    assert.ok(saved.every(c => !("derived" in c)), "derived flag stripped on persistence");
+    assert.deepEqual(derived.map(c => [c.mpn, c.rank, c.derived]), [["BASE-10K", 1, true], ["MCR03EZPFX1002", 2, true]]);
+    // Regression: PC.set() strips derived:true before validate().
+    const saved = PC.set(derivedDef, [...derived, ch("THIRD-10K", "Vishay", "backup")]);
+    assert.ok(saved.every(c => !("derived" in c)));
     assert.deepEqual(derivedDef.partChoices.map(c => c.mpn), ["BASE-10K", "MCR03EZPFX1002", "THIRD-10K"]);
   }
 
-  // 2. Model validation and Format-2 round-trip persistence.
+  // 2. Model validation & Format-2 round-trip persistence.
   {
-    const proj = WaffleParts.example();
-    const [sch] = proj.documents;
-    const r1 = sch.items.find(i => i.ref === "R1");
-    const rDef = proj.library.find(d => d.id === r1.def);
+    const {proj, sch, r1, rDef} = sample();
     PC.set(rDef, [
-      {id: "pc-d1", mpn: "RC0603FR-0710KL", manufacturer: "Yageo", supplier: "LCSC", supplierPn: "C25804", rank: 1, status: "preferred"},
-      {id: "pc-d2", mpn: "ERJ-3EKF1002V", manufacturer: "Panasonic", supplier: "LCSC", supplierPn: "C100201", rank: 2, status: "approved"}
+      ch("RC0603FR-0710KL", "Yageo", "preferred", {id: "pc-d1", supplier: "LCSC", supplierPn: "C25804", rank: 1}),
+      ch("ERJ-3EKF1002V", "Panasonic", "approved", {id: "pc-d2", supplier: "LCSC", supplierPn: "C100201", rank: 2})
     ], {syncPrimary: true});
     PC.set(r1, [
-      {id: "pc-r1", mpn: "RT0603FRE0710KL", manufacturer: "Yageo", rank: 1, status: "preferred", note: "Thin film override"},
-      {id: "pc-r2", mpn: "RC0603FR-0710KL", manufacturer: "Yageo", rank: 2, status: "alternate"}
+      ch("RT0603FRE0710KL", "Yageo", "preferred", {id: "pc-r1", rank: 1, note: "Thin film override"}),
+      ch("RC0603FR-0710KL", "Yageo", "alternate", {id: "pc-r2", rank: 2})
     ], {syncPrimary: true});
+    assert.equal(A.validate(proj), proj);
 
-    assert.equal(A.validate(proj), proj, "valid partChoices pass model validation");
+    for (const mutate of [
+      p => { p.library.find(d => d.id === rDef.id).partChoices = [{mpn: ""}]; },
+      p => { p.documents[0].items.find(i => i.ref === "R1").partChoices = [{mpn: "ABC", status: "nope"}]; }
+    ]) {
+      const bad = A.clone(proj);
+      mutate(bad);
+      assert.throws(() => A.validate(bad), /Invalid Waffle editor model/);
+    }
 
-    const bad = A.clone(proj);
-    bad.library.find(d => d.id === rDef.id).partChoices = [{mpn: ""}];
-    assert.throws(() => A.validate(bad), /Invalid Waffle editor model/, "empty MPN rejected by model validation");
-
-    const badStatus = A.clone(proj);
-    badStatus.documents[0].items.find(i => i.ref === "R1").partChoices = [{mpn: "ABC", status: "nope"}];
-    assert.throws(() => A.validate(badStatus), /Invalid Waffle editor model/, "unknown status rejected by model validation");
-
-    // Format-2 round-trip (library definition and schematic document item).
-    const libFile = M.createLibrary(rDef, {});
-    const rtDef = M.library(libFile, {});
-    const docFile = M.createDocument(sch, {});
-    const rtDoc = M.document(docFile, {});
-    const rtR1 = rtDoc.items.find(i => i.ref === "R1");
-    assert.deepEqual(rtDef.partChoices.map(c => [c.mpn, c.rank, c.status, c.supplierPn]), [
-      ["RC0603FR-0710KL", 1, "preferred", "C25804"],
-      ["ERJ-3EKF1002V", 2, "approved", "C100201"]
-    ]);
-    assert.deepEqual(rtR1.partChoices.map(c => [c.mpn, c.rank, c.note]), [
-      ["RT0603FRE0710KL", 1, "Thin film override"],
-      ["RC0603FR-0710KL", 2, undefined]
-    ]);
+    const rtDef = M.library(M.createLibrary(rDef, {}), {});
+    const rtR1 = M.document(M.createDocument(sch, {}), {}).items.find(i => i.ref === "R1");
+    assert.deepEqual(rtDef.partChoices.map(c => [c.mpn, c.rank, c.status, c.supplierPn]),
+      [["RC0603FR-0710KL", 1, "preferred", "C25804"], ["ERJ-3EKF1002V", 2, "approved", "C100201"]]);
+    assert.deepEqual(rtR1.partChoices.map(c => [c.mpn, c.rank, c.note]),
+      [["RT0603FRE0710KL", 1, "Thin film override"], ["RC0603FR-0710KL", 2, undefined]]);
   }
 
-  // 3. BOM collection, built-in partChoices / alternates columns, and CSV export.
+  // 3. BOM collection, precedence (variant > item.partChoices > stale def.parameters), columns & CSV.
   {
-    const proj = WaffleParts.example();
-    const [sch] = proj.documents;
-    const r1 = sch.items.find(i => i.ref === "R1");
-    r1.parameters = {}; // verify rank #1 populates MPN / Manufacturer / Supplier / SupplierPn
-    const rDef = proj.library.find(d => d.id === r1.def);
-    rDef.parameters = {};
+    const {proj, r1, rDef} = sample();
+    r1.parameters = {};
+    rDef.parameters = {"Manufacturer Part Number": "STALE-DEF-MPN", Manufacturer: "StaleCo"};
     PC.set(r1, [
-      {id: "pc-1", mpn: "RC0603FR-0710KL", manufacturer: "Yageo", supplier: "LCSC", supplierPn: "C25804", rank: 1, status: "preferred"},
-      {id: "pc-2", mpn: "ERJ-3EKF1002V", manufacturer: "Panasonic", supplier: "DigiKey", supplierPn: "P10KHCT-ND", rank: 2, status: "alternate"},
-      {id: "pc-3", mpn: "CRCW060310K0FKEA", manufacturer: "Vishay", rank: 3, status: "do-not-use"}
+      ch("RC0603FR-0710KL", "Yageo", "preferred", {id: "pc-1", supplier: "LCSC", supplierPn: "C25804", rank: 1}),
+      ch("ERJ-3EKF1002V", "Panasonic", "alternate", {id: "pc-2", supplier: "DigiKey", supplierPn: "P10KHCT-ND", rank: 2}),
+      ch("CRCW060310K0FKEA", "Vishay", "do-not-use", {id: "pc-3", rank: 3})
     ], {syncPrimary: false});
 
-    const collected = B.collect(proj, {source: "schematic"});
-    const entry = collected.parts.find(p => p.ref === "R1");
-    assert.equal(entry.mpn, "RC0603FR-0710KL");
-    assert.equal(entry.manufacturer, "Yageo");
-    assert.equal(entry.supplier, "LCSC");
-    assert.equal(entry.supplierPn, "C25804");
-    assert.equal(entry.partChoices.length, 3);
+    const entry = B.collect(proj, {source: "schematic"}).parts.find(p => p.ref === "R1");
+    assert.deepEqual([entry.mpn, entry.manufacturer, entry.supplier, entry.supplierPn, entry.partChoices.length],
+      ["RC0603FR-0710KL", "Yageo", "LCSC", "C25804", 3]);
 
-    const rows = B.build(collected, {
-      columns: ["designator", "comment", "mpn", "partChoices", "alternates"]
-    });
-    const row = rows.find(r => r.refs.includes("R1"));
-    assert.ok(row, "R1 row exists");
-    assert.equal(row.values.mpn, "RC0603FR-0710KL");
-    assert.ok(row.values.partChoices.includes("#1 RC0603FR-0710KL"));
-    assert.ok(row.values.partChoices.includes("#2 ERJ-3EKF1002V"));
-    assert.equal(row.values.alternates, "ERJ-3EKF1002V (Panasonic)");
-
-    const rep = B.report(proj, {
-      source: "schematic",
-      columns: ["designator", "comment", "mpn", "partChoices", "alternates"]
-    });
+    const rep = B.report(proj, {source: "schematic", columns: ["designator", "comment", "mpn", "partChoices", "alternates"]});
+    const row = rep.rows.find(r => r[0].includes("R1"));
+    assert.equal(row[2], "RC0603FR-0710KL");
+    assert.ok(row[3].includes("#1 RC0603FR-0710KL") && row[3].includes("#2 ERJ-3EKF1002V"));
+    assert.equal(row[4], "ERJ-3EKF1002V (Panasonic)");
     const csv = B.csv(rep);
-    assert.ok(csv.includes("Part Choices") && csv.includes("Alternates"));
-    assert.ok(csv.includes("ERJ-3EKF1002V"));
+    assert.ok(csv.includes("Part Choices") && csv.includes("Alternates") && csv.includes("ERJ-3EKF1002V"));
+
+    // Active variant MPN override still takes precedence over item.partChoices.
+    const v = V.create(proj, {name: "AltMpn"});
+    V.setParts(proj, v.id, [V.keyOf(r1)], {params: {"Manufacturer Part Number": "VARIANT-MPN"}});
+    V.setActive(proj, v.id);
+    assert.equal(B.collect(proj, {source: "schematic"}).parts.find(p => p.ref === "R1").mpn, "VARIANT-MPN");
   }
 
-  // 4. BOM Optimiser: checks + ranked choice fallback during pricing & cost.
+  // 4. BOM Optimiser: choices-dnu check + ranked choice fallback during pricing & cost.
   {
-    const proj = WaffleParts.example();
-    const [sch] = proj.documents;
-    const r1 = sch.items.find(i => i.ref === "R1");
-    const r2 = sch.items.find(i => i.ref === "R2");
-    const c1 = sch.items.find(i => i.ref === "C1");
-
-    // R1: rank #1 is out of stock, rank #2 is do-not-use, rank #3 is in stock & active!
-    PC.set(r1, [
-      {id: "pc-a", mpn: "OOS-10K", manufacturer: "Alpha", rank: 1, status: "preferred"},
-      {id: "pc-b", mpn: "DNU-10K", manufacturer: "Beta", rank: 2, status: "do-not-use"},
-      {id: "pc-c", mpn: "GOOD-10K", manufacturer: "Gamma", rank: 3, status: "alternate"}
-    ], {syncPrimary: true});
-
-    // R2: rank #1 is EOL, rank #2 is in stock & active!
-    PC.set(r2, [
-      {id: "pc-d", mpn: "EOL-10K", manufacturer: "Delta", rank: 1, status: "preferred"},
-      {id: "pc-e", mpn: "FRESH-10K", manufacturer: "Epsilon", rank: 2, status: "approved"}
-    ], {syncPrimary: true});
-
-    // C1: all choices marked do-not-use -> triggers choices-dnu check!
-    PC.set(c1, [
-      {id: "pc-f", mpn: "BAD-CAP", manufacturer: "Zeta", rank: 1, status: "do-not-use"}
-    ], {syncPrimary: false});
+    const {proj, r1, byRef} = sample();
+    const r2 = byRef("R2"), c1 = byRef("C1");
+    PC.set(r1, [ch("OOS-10K", "Alpha", "preferred"), ch("DNU-10K", "Beta", "do-not-use"), ch("GOOD-10K", "Gamma", "alternate")], {syncPrimary: true});
+    PC.set(r2, [ch("EOL-10K", "Delta", "preferred"), ch("FRESH-10K", "Epsilon", "approved")], {syncPrimary: true});
+    PC.set(c1, [ch("BAD-CAP", "Zeta", "do-not-use")], {syncPrimary: false});
     c1.parameters = {};
 
     const an = O.analyse(proj, {source: "schematic"});
     const dnuCheck = an.checks.find(c => c.id === "choices-dnu");
-    assert.ok(dnuCheck, "choices-dnu check fires when all choices are do-not-use");
-    assert.ok(dnuCheck.items.some(it => it.refs.includes("C1")));
+    assert.ok(dnuCheck && dnuCheck.items.some(it => it.refs.includes("C1")));
+    assert.equal(O.optimisedLines(an, []).find(r => r.refs.includes("R1"))?.partChoices.length, 3);
 
-    // Check optimisedLines forwards partChoices.
-    const optRows = O.optimisedLines(an, []);
-    const optR1 = optRows.find(r => r.refs.includes("R1"));
-    assert.ok(optR1 && optR1.partChoices.length === 3, "optimisedLines preserves partChoices");
-
-    // Fake supplier catalog:
-    // - OOS-10K: stock 0
-    // - DNU-10K: stock 9999, very cheap (MUST BE SKIPPED because status=do-not-use!)
-    // - GOOD-10K: stock 500, $0.02
-    // - EOL-10K: stock 500, lifecycle "eol", $0.01
-    // - FRESH-10K: stock 500, lifecycle "active", $0.03
     const catalogue = {
-      "OOS-10K": [{mpn: "OOS-10K", manufacturer: "Alpha", lifecycle: "active",
-        offers: [{supplier: "Mock", sku: "M-OOS", stock: 0, moq: 1, mult: 1, currency: "USD", lifecycle: "active", priceBreaks: [{qty: 1, price: 0.01}]}]}],
-      "DNU-10K": [{mpn: "DNU-10K", manufacturer: "Beta", lifecycle: "active",
-        offers: [{supplier: "Mock", sku: "M-DNU", stock: 9999, moq: 1, mult: 1, currency: "USD", lifecycle: "active", priceBreaks: [{qty: 1, price: 0.001}]}]}],
-      "GOOD-10K": [{mpn: "GOOD-10K", manufacturer: "Gamma", lifecycle: "active",
-        offers: [{supplier: "Mock", sku: "M-GOOD", stock: 500, moq: 1, mult: 1, currency: "USD", lifecycle: "active", priceBreaks: [{qty: 1, price: 0.02}]}]}],
-      "EOL-10K": [{mpn: "EOL-10K", manufacturer: "Delta", lifecycle: "eol",
-        offers: [{supplier: "Mock", sku: "M-EOL", stock: 500, moq: 1, mult: 1, currency: "USD", lifecycle: "eol", priceBreaks: [{qty: 1, price: 0.01}]}]}],
-      "FRESH-10K": [{mpn: "FRESH-10K", manufacturer: "Epsilon", lifecycle: "active",
-        offers: [{supplier: "Mock", sku: "M-FRESH", stock: 500, moq: 1, mult: 1, currency: "USD", lifecycle: "active", priceBreaks: [{qty: 1, price: 0.03}]}]}]
+      "OOS-10K": offer("OOS-10K", "Alpha", 0, 0.01),
+      "DNU-10K": offer("DNU-10K", "Beta", 9999, 0.001),
+      "GOOD-10K": offer("GOOD-10K", "Gamma", 500, 0.02),
+      "EOL-10K": offer("EOL-10K", "Delta", 500, 0.01, "eol"),
+      "FRESH-10K": offer("FRESH-10K", "Epsilon", 500, 0.03)
     };
     const queried = [];
     const provider = {
-      id: "mock-choices",
-      def: {
-        id: "mock-choices", name: "Mock", network: false, interval: 0,
-        configured: () => true,
-        async search(q) {
-          queried.push(q.mpn || q.lcsc || q.text);
-          return q.mpn ? (catalogue[q.mpn] || []) : [];
-        }
-      },
-      ctx: {settings: {}}
+      id: "mock-choices", ctx: {settings: {}},
+      def: {id: "mock-choices", name: "Mock", network: false, interval: 0, configured: () => true,
+        async search(q) { queried.push(q.mpn || q.lcsc || q.text); return q.mpn ? (catalogue[q.mpn] || []) : []; }}
     };
-
     O.clearCache();
     const priced = await O.price(an.lines, {providers: [provider], interval: 0, session: null});
     assert.ok(!queried.includes("DNU-10K"), "do-not-use choice must not be queried");
@@ -253,10 +175,8 @@ async function main() {
     const costed = O.cost(an.lines, priced, {boards: 10});
     const r1Cost = costed.rows.find(l => l.refs.includes("R1"));
     const r2Cost = costed.rows.find(l => l.refs.includes("R2"));
-    assert.ok(r1Cost && r1Cost.chosen?.mpn === "GOOD-10K", "R1 falls back past OOS #1 and DNU #2 to rank #3 GOOD-10K");
-    assert.equal(r1Cost.chosen.choiceRank, 3);
-    assert.ok(r2Cost && r2Cost.chosen?.mpn === "FRESH-10K", "R2 falls back past EOL #1 to rank #2 FRESH-10K");
-    assert.equal(r2Cost.chosen.choiceRank, 2);
+    assert.deepEqual([r1Cost.chosen?.mpn, r1Cost.chosen?.choiceRank, r1Cost.flags.includes("alternate-rank")], ["GOOD-10K", 3, true]);
+    assert.deepEqual([r2Cost.chosen?.mpn, r2Cost.chosen?.choiceRank, r2Cost.flags.includes("alternate-rank")], ["FRESH-10K", 2, true]);
   }
 
   console.log("part-choices: ok");

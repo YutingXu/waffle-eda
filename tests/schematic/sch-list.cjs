@@ -55,20 +55,8 @@ assert.ok(all.every(r => L.SCH_KINDS[r.kind]), "every row has a known SCH_KINDS 
 const byId = new Map(all.map(r => [r.id, r]));
 assert.deepEqual(byId.get(textStr.id).kind, "label");
 const textCells = byId.get(textStr.id).cells;
-assert.equal(textCells.kind, "Text");
-assert.equal(textCells.name, "Rev A");
-assert.equal(textCells.value, "");
-assert.equal(textCells.layer, "");
-assert.equal(textCells.net, "");
-assert.equal(textCells.x, 10);
-assert.equal(textCells.y, 20);
-assert.equal(textCells.width, null);
-assert.equal(textCells.size, undefined);
-assert.equal(textCells.drill, null);
-assert.equal(textCells.rotation, 90);
-assert.equal(textCells.length, null);
-assert.equal(textCells.sheet, sch.name);
-assert.equal(textCells.locked, "No");
+const wantText = {kind: "Text", name: "Rev A", value: "", layer: "", net: "", x: 10, y: 20, width: null, size: undefined, drill: null, rotation: 90, length: null, sheet: sch.name, locked: "No"};
+assert.deepEqual(Object.fromEntries(Object.keys(wantText).map(k => [k, textCells[k]])), wantText);
 
 assert.equal(byId.get(textFrame.id).kind, "textframe");
 assert.equal(byId.get(textFrame.id).cells.kind, "Text Frame");

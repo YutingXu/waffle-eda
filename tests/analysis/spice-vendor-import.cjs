@@ -9,132 +9,84 @@ require("../../app/packages/library/library-store.js");
 const V = require("../../extensions/spice/vendor.js");
 const X = require("../../extensions/spice/export.js");
 const S = require("../../extensions/spice/spice.js");
+const Wasm = require("../../extensions/spice/ngspice-wasm.js");
 globalThis.WaffleNavCommon = {elWithAttributes: () => ({}), ready: () => {}};
 require("../../app/packages/spice/spice-import-ui.js");
 
-// ------------------------------------------------------------------ 1. PSpice dialect + pin-order comment hints
+const pin = (number, name, net) => ({number: String(number), ...(name ? {name} : {}), ...(net ? {net} : {})});
+const comp = (id, ref, value, pins, extra) => ({id, ref, value, pins, ...extra});
+const vsrc = (id, ref, value, net) => comp(id, ref, value, [pin(1, "+", net), pin(2, "-", "GND")]);
+
+// ------------------------------------------------------------------ 1. PSpice dialect, comment hints, applyImport & E2E simulate
 {
-  const pspiceText = [
-    "* Synthetic CC0 PSpice amp model",
-    "* connections: non-inverting input",
-    "*              | inverting input",
-    "*              | | positive power supply",
-    "*              | | | negative power supply",
-    "*              | | | | output",
-    ".SUBCKT MY_AMP 10 20 30 40 50 PARAMS: gain=2",
-    "E1 50 0 VALUE={limit(gain*(V(10)-V(20)), V(40), V(30))}",
-    "R1 10 20 10meg",
-    ".ENDS MY_AMP"
-  ].join("\n");
+  const pspiceText =
+    "* Synthetic CC0 PSpice amp model\n* connections: non-inverting input\n*              | inverting input\n" +
+    "*              | | positive power supply\n*              | | | negative power supply\n*              | | | | output\n" +
+    ".SUBCKT MY_AMP 10 20 30 40 50 PARAMS: gain=2\nE1 50 0 VALUE={limit(gain*(V(10)-V(20)), V(40), V(30))}\nR1 10 20 10meg\n.ENDS MY_AMP";
   const rep = V.importText(pspiceText, {file: "my_amp.lib"});
   assert.equal(rep.ok, true);
   assert.equal(rep.dialect, "pspice");
   assert.equal(rep.engine, "builtin");
-  assert.equal(rep.subckts.length, 1);
   assert.deepEqual(rep.subckts[0].ports, ["10", "20", "30", "40", "50"]);
   assert.equal(rep.subckts[0].commentHints["10"], "non-inverting input");
   assert.equal(rep.subckts[0].commentHints["50"], "output");
-  assert.ok(rep.rewrites.some(r => /VALUE=\{\}/.test(r.note)), "rewrote E1 VALUE={} to B-source");
-  assert.ok(/BE1 50 0 V=/.test(rep.text));
+  assert.ok(rep.rewrites.some(r => /VALUE=\{\}/.test(r.note)) && /BE1 50 0 V=/.test(rep.text));
 
-  // Symbol pins have arbitrary pin numbers (3=IN+, 2=IN-, 7=VCC, 4=VEE, 6=OUT): comment hints map all 5!
-  const symPins = [
-    {number: "3", name: "IN+"},
-    {number: "2", name: "IN-"},
-    {number: "7", name: "VCC"},
-    {number: "4", name: "VEE"},
-    {number: "6", name: "OUT"}
-  ];
+  const symPins = [[3, "IN+"], [2, "IN-"], [7, "VCC"], [4, "VEE"], [6, "OUT"]].map(([n, nm]) => pin(n, nm));
   const mapped = V.suggestPinMap(symPins, rep.subckts[0].ports, rep.subckts[0].commentHints);
   assert.deepEqual(mapped.pinMap, {"3": "10", "2": "20", "7": "30", "4": "40", "6": "50"});
   assert.equal(mapped.reasons["3"], "comment");
 
-  // Apply import to a library def (with project.simulation.models embedding + share ack), export netlist & simulate!
   const project = {format: "atrium", version: 1, name: "Vendor Test", library: [], documents: []};
   const def = {id: "def-amp", name: "MY_AMP", symbol: {pins: symPins}};
-  // Refuses embedding without shareAck
-  assert.throws(() => WaffleSpiceImportUI.applyImport(project, def, {
-    parsed: rep, kind: "subckt", name: "MY_AMP", subckt: "MY_AMP", file: "my_amp.lib",
-    pinMap: mapped.pinMap, embedInProject: true, shareAck: false
-  }), /share/);
+  const baseImp = {parsed: rep, kind: "subckt", name: "MY_AMP", subckt: "MY_AMP", file: "my_amp.lib", pinMap: mapped.pinMap, embedInProject: true};
+  assert.throws(() => WaffleSpiceImportUI.applyImport(project, def, {...baseImp, shareAck: false}), /share/);
   const touched = [];
-  const saved = WaffleSpiceImportUI.applyImport(project, def, {
-    parsed: rep, kind: "subckt", name: "MY_AMP", subckt: "MY_AMP", file: "my_amp.lib",
-    pinMap: mapped.pinMap, embedInProject: true, shareAck: true
-  }, touched);
+  const saved = WaffleSpiceImportUI.applyImport(project, def, {...baseImp, shareAck: true}, touched);
   assert.ok(saved.modelRef && project.simulation.models[saved.modelRef]?.kind === "spice");
   assert.ok(touched.some(t => t.library === true));
 
-  const simModels = {[saved.modelRef]: project.simulation.models[saved.modelRef].text};
   const nl = X.exportNetlist({
     title: "Vendor Amp Test",
-    netlist: {
-      components: [
-        {id: "v1", ref: "V1", value: "1", pins: [{number: "1", name: "+", net: "IN"}, {number: "2", name: "-", net: "GND"}]},
-        {id: "v2", ref: "V2", value: "5", pins: [{number: "1", name: "+", net: "VCC"}, {number: "2", name: "-", net: "GND"}]},
-        {id: "v3", ref: "V3", value: "-5", pins: [{number: "1", name: "+", net: "VEE"}, {number: "2", name: "-", net: "GND"}]},
-        {id: "u1", ref: "U1", value: "MY_AMP", pins: [
-          {number: "3", name: "IN+", net: "IN"},
-          {number: "2", name: "IN-", net: "GND"},
-          {number: "7", name: "VCC", net: "VCC"},
-          {number: "4", name: "VEE", net: "VEE"},
-          {number: "6", name: "OUT", net: "OUT"}
-        ]},
-        {id: "r1", ref: "R1", value: "1k", pins: [{number: "1", net: "OUT"}, {number: "2", net: "GND"}]}
-      ]
-    },
+    netlist: {components: [
+      vsrc("v1", "V1", "1", "IN"), vsrc("v2", "V2", "5", "VCC"), vsrc("v3", "V3", "-5", "VEE"),
+      comp("u1", "U1", "MY_AMP", [[3, "IN+", "IN"], [2, "IN-", "GND"], [7, "VCC", "VCC"], [4, "VEE", "VEE"], [6, "OUT", "OUT"]].map(a => pin(...a))),
+      comp("r1", "R1", "1k", [pin(1, null, "OUT"), pin(2, null, "GND")])
+    ]},
     parts: [{id: "u1", ref: "U1", def: "def-amp", value: "MY_AMP"}],
-    defs: [def],
-    simModels,
-    analysis: {type: "op"}
+    defs: [def], simModels: {[saved.modelRef]: project.simulation.models[saved.modelRef].text}, analysis: {type: "op"}
   });
   const res = S.simulate(nl.text, {type: "op"});
-  assert.ok(Math.abs(res.nodes.OUT - 2.0) < 1e-6, "PSpice VALUE={} subckt simulated gain=2 -> 2.0 V, got " + res.nodes.OUT);
+  assert.ok(Math.abs(res.nodes.OUT - 2.0) < 1e-6, "PSpice VALUE={} gain=2 -> 2.0 V, got " + res.nodes.OUT);
 }
 
-// ------------------------------------------------------------------ 2. PSpice TABLE + VSWITCH + LTspice Rser/Cpar + HSPICE $
+// ------------------------------------------------------------------ 2. Dialects: PSpice TABLE/VSWITCH, LTspice Rser/Lser/Cpar + A1/VDMOS/.machine, HSPICE .protect/$
 {
-  const pspiceTab = [
-    "* table & vswitch",
-    ".subckt CLAMP a b",
-    "E1 b 0 TABLE {V(a)} = (0, 0) (1, 2) (5, 2)",
-    "S1 a b a 0 SMOD",
-    ".model SMOD VSWITCH(RON=1 ROFF=1G VON=2 VOFF=1)",
-    ".ends"
-  ].join("\n");
-  const r = V.importText(pspiceTab);
-  assert.equal(r.ok, true);
-  assert.ok(/table\(V\(a\),0,0,1,2,5,2\)/.test(r.text));
-  assert.ok(/\.model SMOD SW/.test(r.text));
+  const r = V.importText("* table\n.subckt CLAMP a b\nE1 b 0 TABLE {V(a)} = (0, 0) (1, 2) (5, 2)\nS1 a b a 0 SMOD\n.model SMOD VSWITCH(RON=1 ROFF=1G VON=2 VOFF=1)\n.ends");
+  assert.ok(r.ok && /table\(V\(a\),0,0,1,2,5,2\)/.test(r.text) && /\.model SMOD SW/.test(r.text));
 
-  const lt = [
-    "* LTspice cap with Rser and Cpar",
-    ".subckt MYCAP 1 2",
-    "C1 1 2 10u Rser=0.5 Cpar=10p",
-    "A1 1 0 0 0 0 0 2 0 AND",
-    ".ends"
-  ].join("\n");
-  const rLt = V.importText(lt);
+  const rLt = V.importText("* LTspice\n.subckt CAP_ESL 1 2\nC1 1 2 10u Rser=50m Lser=2n Cpar=1p\nA1 1 0 0 0 0 0 2 0 AND\n.ends\n");
   assert.equal(rLt.ok, true);
   assert.equal(rLt.dialect, "ltspice");
-  assert.ok(/RC1_ser/.test(rLt.text) && /CC1_par/.test(rLt.text));
+  assert.match(rLt.text, /RC1_ser\s+1\s+(\S+)\s+50m[\s\S]*LC1_ser\s+\1\s+(\S+)\s+2n[\s\S]*C1\s+\2\s+2\s+10u/);
+  assert.match(rLt.text, /CC1_par\s+1\s+2\s+1p/);
   assert.equal(rLt.unsupported.length, 1);
 
-  const hs = [
-    "* HSPICE",
-    ".protect",
-    ".subckt BUF in out $ inline hspice comment",
-    "R1 in out 100 $ resistor",
-    ".ends",
-    ".unprotect"
-  ].join("\n");
-  const rHs = V.importText(hs);
-  assert.equal(rHs.ok, true);
-  assert.equal(rHs.dialect, "hspice");
-  assert.ok(!/\$/.test(rHs.text) && !/\.protect/i.test(rHs.text));
+  const g = V.importText("* HSPICE + PSpice globals\n.protect\n.subckt DIG in out $ inline comment\nR1 $G_DPWR out 10k $ pull-up comment\nR2 out $G_DGND 10k\nR3 $D_HI $N_001 1k\n.ends\n.unprotect\n");
+  assert.equal(g.ok, true);
+  assert.equal(g.dialect, "hspice");
+  assert.ok(g.text.includes("$G_DPWR") && g.text.includes("$G_DGND") && g.text.includes("$D_HI") && g.text.includes("$N_001"));
+  assert.ok(!g.text.includes("pull-up comment") && !/\.protect/i.test(g.text));
+
+  // Engine routing (VDMOS / LAPLACE / FREQ) & .machine unsupported + size/empty refusals.
+  assert.equal(V.importText("* vdmos\n.model M1 VDMOS(Rg=3 Vto=1.6 Rd=10m)\n").engine, "ngspice-wasm");
+  assert.equal(V.importText("* lap\nE1 out 0 LAPLACE {V(in)}={1/(1+s)}\n").engine, "ngspice-wasm");
+  assert.ok(V.importText("* m\n.machine\n.endmachine\n").unsupported.length >= 1);
+  assert.equal(V.importText("   ").ok, false);
+  assert.equal(V.importText("a".repeat(V.LIMITS.bytes + 1)).ok, false);
 }
 
-// ------------------------------------------------------------------ 3. Encrypted refusal & security stripping
+// ------------------------------------------------------------------ 3. Encrypted refusal & unified security denylist
 {
   for (const [label, sample] of [
     ["PSpice", "* vendor\n$CDNENCSTART\nAABBCCDD\n"],
@@ -148,196 +100,91 @@ require("../../app/packages/spice/spice-import-ui.js");
     assert.equal(r.suggestGeneric, true, label + " suggests generic");
   }
 
-  const unsafe = [
-    "* unsafe",
-    ".include /etc/shadow",
-    ".lib /secret/model.lib",
-    ".control",
-    "shell id",
-    ".endc",
-    "codemodel bad.cm",
-    ".model D1 D(IS=1e-14)"
-  ].join("\n");
-  const rSafe = V.importText(unsafe);
-  assert.equal(rSafe.ok, true);
-  assert.ok(!/shadow|secret|shell|codemodel|\.control/i.test(rSafe.text));
-  assert.ok(rSafe.stripped.length >= 4);
+  const nasty = "* malicious\n.inc /etc/passwd\n.include /etc/hosts\n.lib /tmp/evil.lib\n.control\nshell id\n.endc\ncodemodel bad.cm\n.csdf\nwrdata /tmp/out.txt v(out)\nwrite /tmp/raw.raw all\nprint v(out)\nplot v(out)\nV1 in 0 1\nR1 in out 1k\nR2 out 0 1k\n.end";
+  const forbidRe = /\.inc\b|\.include\b|\.lib\b|\.control\b|\bcodemodel\b|\.csdf\b|\bwrdata\b|\bwrite\b|\bprint\b|\bplot\b|\bshell\b/i;
+  const vRes = V.importText(nasty);
+  assert.ok(vRes.ok && vRes.stripped.length >= 9 && !forbidRe.test(vRes.text), "vendor strips all forbidden cards");
+  const wRes = Wasm.sanitizeDeck(nasty);
+  assert.ok(wRes.stripped.length >= 9 && !forbidRe.test(wRes.lines.join("\n")), "ngspice-wasm strips all forbidden cards");
 }
 
-// ------------------------------------------------------------------ 4. KiCad 7+ Sim.Pins pair syntax & pinTies
+// ------------------------------------------------------------------ 4. KiCad 7+ Sim.Pins pair syntax
 {
   assert.deepEqual(V.parseKicadSimPins("1=+ 2=- 3=OUT"), {"1": "+", "2": "-", "3": "OUT"});
+  assert.deepEqual(V.parseKicadSimPins("1:in 2:out"), {"1": "in", "2": "out"});
+  assert.equal(V.parseKicadSimPins("1 2 3"), null, "legacy positional syntax refused");
   const nl = X.exportNetlist({
     title: "KiCad Sim.Pins Test",
-    netlist: {
-      components: [
-        {id: "v1", ref: "V1", value: "5", pins: [{number: "1", name: "+", net: "IN"}, {number: "2", name: "-", net: "GND"}]},
-        {id: "d1", ref: "D1", value: "1N4148", pins: [{number: "1", name: "K", net: "GND"}, {number: "2", name: "A", net: "IN"}]}
-      ]
-    },
+    netlist: {components: [vsrc("v1", "V1", "5", "IN"), comp("d1", "D1", "1N4148", [pin(1, "K", "GND"), pin(2, "A", "IN")])]},
     parts: [{id: "d1", ref: "D1", value: "1N4148", parameters: {"Sim.Pins": "1=2 2=1"}}],
-    defs: [],
-    analysis: {type: "op"}
+    defs: [], analysis: {type: "op"}
   });
-  // Pin 2 (IN) mapped to SPICE node 1 (anode), pin 1 (GND) mapped to SPICE node 2 (cathode)
-  const dLine = nl.elements.find(e => e.ref === "D1").line;
-  assert.match(dLine, /^D1 IN 0 1N4148$/);
+  assert.match(nl.elements.find(e => e.ref === "D1").line, /^D1 IN 0 1N4148$/);
 }
 
-// ------------------------------------------------------------------ 6. End-to-end applyImport + pinTies + validateModelPinMap + exportNetlist
+// ------------------------------------------------------------------ 5. E2E applyImport (subckt + pinTies + model kind) & validateModelPinMap
 {
-  require("../../app/packages/library/library-store.js");
-  require("../../app/packages/spice/spice-import-ui.js");
-
-  // 4-port subckt (IN, OUT, EN, GND) mapped onto a 3-pin symbol (1=IN, 2=OUT, 3=GND)
-  // with unmapped SPICE port EN tied to pin 1 (IN) via pinTies!
-  const subText = [
-    ".subckt ENABLED_BUF IN OUT EN GND",
-    "E1 OUT GND VALUE={if(V(EN,GND)>1, V(IN,GND), 0)}",
-    "R1 IN GND 1Meg",
-    "R2 EN GND 1Meg",
-    ".ends ENABLED_BUF"
-  ].join("\n");
-  const parsed = V.importText(subText);
-  const def = {
-    id: "d-enbuf",
-    name: "ENBUF_3PIN",
-    symbol: {
-      pins: [
-        {number: "1", name: "IN", x: -10, y: 0},
-        {number: "2", name: "OUT", x: 10, y: 0},
-        {number: "3", name: "GND", x: 0, y: 10}
-      ],
-      shapes: []
-    }
-  };
-  const project = {library: [def], documents: []};
+  const parsed = V.importText(".subckt ENABLED_BUF IN OUT EN GND\nE1 OUT GND VALUE={if(V(EN,GND)>1, V(IN,GND), 0)}\nR1 IN GND 1Meg\nR2 EN GND 1Meg\n.ends ENABLED_BUF");
+  const def = {id: "d-enbuf", name: "ENBUF_3PIN", symbol: {pins: [pin(1, "IN"), pin(2, "OUT"), pin(3, "GND")], shapes: []}};
   const touched = [];
-  WaffleSpiceImportUI.applyImport(project, def, {
-    parsed,
-    kind: "subckt",
-    name: "ENABLED_BUF",
-    subckt: "ENABLED_BUF",
-    pinMap: {"1": "IN", "2": "OUT", "3": "GND"},
-    pinTies: {EN: "1"}
+  WaffleSpiceImportUI.applyImport({library: [def], documents: []}, def, {
+    parsed, kind: "subckt", name: "ENABLED_BUF", subckt: "ENABLED_BUF",
+    pinMap: {"1": "IN", "2": "OUT", "3": "GND"}, pinTies: {EN: "1"}
   }, touched);
-  assert.ok(touched.some(t => t.library === true), "applyImport reports {library:true}");
-
-  // validateModelPinMap accepts EN satisfied by pinTies
+  assert.ok(touched.some(t => t.library === true));
   const val = WaffleLibraryStore.validateModelPinMap(def, "spice");
-  assert.equal(val.ok, true, "tied SPICE port passes validateModelPinMap: " + val.errors.join("; "));
+  assert.equal(val.ok, true, val.errors.join("; "));
   assert.deepEqual(val.unmappedPorts, []);
 
-  // exportNetlist emits X card with EN tied to IN's net, and simulation evaluates to 3.3 V!
   const nl = X.exportNetlist({
     title: "pinTies E2E",
-    netlist: {
-      components: [
-        {id: "v1", ref: "V1", value: "3.3", pins: [{number: "1", name: "+", net: "VIN"}, {number: "2", name: "-", net: "GND"}]},
-        {id: "u1", ref: "U1", value: "ENBUF_3PIN", def: def.id, pins: [
-          {number: "1", name: "IN", net: "VIN"},
-          {number: "2", name: "OUT", net: "VOUT"},
-          {number: "3", name: "GND", net: "GND"}
-        ]},
-        {id: "r1", ref: "R1", value: "10k", pins: [{number: "1", name: "1", net: "VOUT"}, {number: "2", name: "2", net: "GND"}]}
-      ]
-    },
-    parts: [{id: "u1", ref: "U1", def: def.id}],
-    defs: [def],
-    analysis: {type: "op"}
+    netlist: {components: [
+      vsrc("v1", "V1", "3.3", "VIN"),
+      comp("u1", "U1", "ENBUF_3PIN", [pin(1, "IN", "VIN"), pin(2, "OUT", "VOUT"), pin(3, "GND", "GND")], {def: def.id}),
+      comp("r1", "R1", "10k", [pin(1, "1", "VOUT"), pin(2, "2", "GND")])
+    ]},
+    parts: [{id: "u1", ref: "U1", def: def.id}], defs: [def], analysis: {type: "op"}
   });
-  const xLine = nl.elements.find(e => e.ref === "U1")?.line || "";
-  assert.equal(xLine, "XU1 VIN VOUT VIN 0 ENABLED_BUF", "tied EN port resolves to pin 1's net (VIN)");
+  assert.equal(nl.elements.find(e => e.ref === "U1")?.line, "XU1 VIN VOUT VIN 0 ENABLED_BUF");
   const res = S.simulate(nl.text, {type: "op"});
-  assert.ok(Math.abs(res.nodes.VOUT - 3.3) < 1e-6, "simulated tied-EN buffer outputs 3.3 V (got " + res.nodes.VOUT + ")");
+  assert.ok(Math.abs(res.nodes.VOUT - 3.3) < 1e-6, "tied-EN buffer -> 3.3 V, got " + res.nodes.VOUT);
+
+  // kind: "model" import path.
+  const dDef = {id: "d-diode", name: "1N4148", symbol: {pins: [pin(1, "A"), pin(2, "K")]}};
+  const mParsed = V.importText("* diode\n.model D1N4148 D(IS=2.5n RS=0.5 N=1.75)\n");
+  const mSpec = WaffleSpiceImportUI.applyImport({library: [dDef]}, dDef, {parsed: mParsed, kind: "model", name: "D1N4148", pinMap: {"1": "1", "2": "2"}});
+  assert.deepEqual([mSpec.kind, mSpec.name, mSpec.subckt], ["model", "D1N4148", ""]);
+  assert.ok(mSpec.modelText.includes(".model D1N4148"));
 }
 
-// ------------------------------------------------------------------ 9. Unified security denylist (.inc + .csdf/wrdata/write/print/plot)
+// ------------------------------------------------------------------ 6. SHA-256 (NIST fallback + WaffleSHA256 reuse + hash:false), autoMapSpicePins & allowEmbed:false
 {
-  const Wasm = require("../../extensions/spice/ngspice-wasm.js");
-  const nasty = [
-    "* malicious deck",
-    ".inc /etc/passwd",
-    ".include /etc/hosts",
-    ".lib /tmp/evil.lib",
-    ".csdf",
-    "wrdata /tmp/out.txt v(out)",
-    "write /tmp/raw.raw all",
-    "print v(out)",
-    "plot v(out)",
-    "shell id",
-    "V1 in 0 1",
-    "R1 in out 1k",
-    "R2 out 0 1k",
-    ".end"
-  ].join("\n");
-  const vRes = V.importText(nasty);
-  assert.equal(vRes.ok, true);
-  assert.ok(!/\.inc\b|\.include\b|\.lib\b|\.csdf\b|\bwrdata\b|\bwrite\b|\bprint\b|\bplot\b|\bshell\b/i.test(vRes.text),
-    "vendor.importText strips all forbidden cards: " + vRes.text);
-  const wRes = Wasm.sanitizeDeck(nasty);
-  const wText = wRes.lines.join("\n");
-  assert.ok(!/\.inc\b|\.include\b|\.lib\b|\.csdf\b|\bwrdata\b|\bwrite\b|\bprint\b|\bplot\b|\bshell\b/i.test(wText),
-    "ngspice-wasm.sanitizeDeck strips .inc and all forbidden cards: " + wText);
-  assert.equal(V.FORBIDDEN_CARD, Wasm.sanitizeDeck ? V.FORBIDDEN_CARD : null);
-}
-
-// ------------------------------------------------------------------ 10. LTspice Lser expansion & PSpice $G_ global node preservation
-{
-  const ltLser = "* LTspice cap with ESR+ESL+Cpar\n.subckt CAP_ESL 1 2\nC1 1 2 10u Rser=50m Lser=2n Cpar=1p\n.ends\n";
-  const r = V.importText(ltLser);
-  assert.equal(r.ok, true);
-  assert.ok(/RC1_ser\s+1\s+C1#rs\d+\s+50m/.test(r.text), "Rser expanded");
-  assert.ok(/LC1_ser\s+C1#rs\d+\s+C1#ls\d+\s+2n/.test(r.text), "Lser expanded to explicit series inductor: " + r.text);
-  assert.ok(/C1\s+C1#ls\d+\s+2\s+10u/.test(r.text), "main capacitor connects after Lser: " + r.text);
-  assert.ok(/CC1_par\s+1\s+2\s+1p/.test(r.text), "Cpar expanded");
-
-  const pspiceGlobal = "* PSpice global nodes + HSPICE comment\n.subckt DIG in out\nR1 $G_DPWR out 10k $ pull-up comment\nR2 out $G_DGND 10k\nR3 $D_HI $N_001 1k\n.ends\n";
-  const g = V.importText(pspiceGlobal);
-  assert.equal(g.ok, true);
-  assert.ok(g.text.includes("$G_DPWR"), "preserves $G_DPWR: " + g.text);
-  assert.ok(g.text.includes("$G_DGND"), "preserves $G_DGND: " + g.text);
-  assert.ok(g.text.includes("$D_HI") && g.text.includes("$N_001"), "preserves $D_HI and $N_001: " + g.text);
-  assert.ok(!g.text.includes("pull-up comment"), "still strips trailing HSPICE $ comment: " + g.text);
-}
-
-// ------------------------------------------------------------------ 11. WaffleSHA256.text reuse + {hash: false} + library-store delegation + allowEmbed: false
-{
-  let calledText = 0;
   const prevSha = globalThis.WaffleSHA256;
-  globalThis.WaffleSHA256 = {text: s => { calledText++; return "a".repeat(64); }};
+  globalThis.WaffleSHA256 = undefined;
   try {
-    assert.equal(V.sha256Hex("hello"), "a".repeat(64), "sha256Hex calls WaffleSHA256.text");
-    assert.equal(calledText, 1);
-    const noHash = V.importText("* test\n.model D1 D(IS=1e-14)\n", {hash: false});
-    assert.equal(noHash.sha256, "", "{hash: false} skips sha256 computation");
-    assert.equal(calledText, 1, "{hash: false} did not invoke WaffleSHA256.text");
+    assert.equal(V.sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "pure-JS sha256Hex matches NIST vector");
+    let called = 0;
+    globalThis.WaffleSHA256 = {text: () => { called++; return "a".repeat(64); }};
+    assert.equal(V.sha256Hex("hello"), "a".repeat(64));
+    assert.equal(called, 1);
+    assert.equal(V.importText("* t\n.model D1 D(IS=1e-14)\n", {hash: false}).sha256, "");
+    assert.equal(called, 1, "{hash: false} skips sha256");
   } finally {
     globalThis.WaffleSHA256 = prevSha;
   }
 
-  // library-store.autoMapSpicePins delegates to WaffleSpiceVendor even with 2 args (negated pin names & fn)
-  const pins = [
-    {number: "1", name: "~EN"},
-    {number: "2", name: "AVDD"},
-    {number: "3", name: "AGND"},
-    {number: "4", name: "FB"}
-  ];
-  const mapped = WaffleLibraryStore.autoMapSpicePins(pins, ["SHDN", "VCC", "GND", "FEEDBACK"]);
-  assert.deepEqual(mapped, {"1": "SHDN", "2": "VCC", "3": "GND", "4": "FEEDBACK"}, "2-arg autoMapSpicePins uses unified synonym/negation matcher");
+  const pins = [[1, "~EN"], [2, "AVDD"], [3, "AGND"], [4, "FB"]].map(([n, nm]) => pin(n, nm));
+  assert.deepEqual(WaffleLibraryStore.autoMapSpicePins(pins, ["SHDN", "VCC", "GND", "FEEDBACK"]),
+    {"1": "SHDN", "2": "VCC", "3": "GND", "4": "FEEDBACK"});
 
-  // allowEmbed: false protects against silent model loss (Symbol Editor)
-  const parsed = V.importText("* test\n.subckt BUF in out\nE1 out 0 in 0 1\n.ends\n");
-  const def = {id: "d-sym", name: "BUF", symbol: {pins: [{number: "1", name: "in"}, {number: "2", name: "out"}]}};
+  const parsed = V.importText("* t\n.subckt BUF in out\nE1 out 0 in 0 1\n.ends\n");
+  const def = {id: "d-sym", name: "BUF", symbol: {pins: [pin(1, "in"), pin(2, "out")]}};
   const tmpProj = {library: [def]};
   const spec = WaffleSpiceImportUI.applyImport(tmpProj, def, {
-    parsed, kind: "subckt", name: "BUF", subckt: "BUF",
-    pinMap: {"1": "in", "2": "out"},
+    parsed, kind: "subckt", name: "BUF", subckt: "BUF", pinMap: {"1": "in", "2": "out"},
     embedInProject: true, allowEmbed: false, shareAck: true
   });
-  assert.ok(spec.modelText.includes(".subckt BUF"), "allowEmbed: false keeps modelText inline and never loses it");
-  assert.equal(spec.modelRef, undefined);
-  assert.equal(tmpProj.simulation, undefined);
+  assert.ok(spec.modelText.includes(".subckt BUF") && spec.modelRef === undefined && tmpProj.simulation === undefined);
 }
 
 console.log("spice-vendor-import tests passed");

@@ -65,16 +65,14 @@ function verify(project,doc,dir){
     labelAt.set(label[1],p);
   }
   // KiCad joins hidden power_in pins globally by pin name.
-  for(const item of doc.items.filter(i=>i.kind==="part"&&defMap.get(i.def)?.symbol)){
-    const instance=byUuid.get(WaffleKiCad.symbolUuid(doc,item)); if(!instance)continue;
+  for(const instance of placements){
     const lib=symbolDefs.get(child(instance,"lib_id")[1]); if(!lib)continue;
     const [x,y,angle]=at(instance),a=angle*Math.PI/180;
     for(const pin of children(child(lib,"symbol"),"pin")){
       if(pin[1]!=="power_in"||!pin.includes("hide"))continue;
       const pname=child(pin,"name")?.[1]; if(!pname||pname==="~")continue;
       const [u,v]=at(pin),p=key([x+u*Math.cos(a)-v*Math.sin(a),y-u*Math.sin(a)-v*Math.cos(a)]);
-      if(labelAt.has(pname))join(labelAt.get(pname),p);
-      else labelAt.set(pname,p);
+      if(labelAt.has(pname))join(labelAt.get(pname),p); else labelAt.set(pname,p);
     }
   }
   const actual=[],wanted=[],expected={counts:out.counts,symbols:{}};

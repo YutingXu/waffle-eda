@@ -646,7 +646,6 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     }
     const graphicKeys = E.sharedFields(doc, ["g1", "g2"]).fields.map(f => f.key);
     assert.deepEqual(graphicKeys, ["width", "closed", "fill", "locked"], "schematic graphic multi-select exposes schematic fields and omits PCB-only net/layer");
-    assert.ok(!graphicKeys.includes("net") && !graphicKeys.includes("layer"));
     assert.equal(E.sharedFields(doc, ["l1", "l2"]).fields.find(f => f.key === "size").value, 2, "schematic label multi-select uses 2 mm default height");
     assert.equal(E.kindOf({kind: "label", text: "Rev A"}, "schematic"), "text");
     assert.equal(E.kindOf({kind: "textframe", text: "Plain"}, "schematic"), "text");
