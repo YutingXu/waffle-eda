@@ -16,7 +16,36 @@ function readExact(size, allowEnd = false, incomplete = "Incomplete request.") {
   return buffer;
 }
 
+const NEWLINE = Buffer.from("\n");
+
+function writeExactVec(chunks) {
+  const buffers = [];
+  for (const chunk of chunks) {
+    if (!chunk) continue;
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    if (buf.length) buffers.push(buf);
+  }
+  if (!buffers.length) return;
+  if (typeof fs.writevSync === "function" && buffers.length > 1) {
+    let index = 0, offset = 0;
+    while (index < buffers.length) {
+      const view = offset ? [buffers[index].subarray(offset), ...buffers.slice(index + 1)] : buffers.slice(index);
+      let written = fs.writevSync(1, view);
+      while (written > 0 && index < buffers.length) {
+        const left = buffers[index].length - offset;
+        if (written < left) { offset += written; written = 0; }
+        else { written -= left; index++; offset = 0; }
+      }
+    }
+    return;
+  }
+  for (const buf of buffers) {
+    for (let sent = 0; sent < buf.length;) sent += fs.writeSync(1, buf, sent, buf.length - sent);
+  }
+}
+
 function writeExact(contents) {
+  if (Array.isArray(contents)) return writeExactVec(contents);
   const bytes = Buffer.isBuffer(contents) ? contents : Buffer.from(contents);
   for (let sent = 0; sent < bytes.length;) sent += fs.writeSync(1, bytes, sent, bytes.length - sent);
 }
@@ -29,4 +58,4 @@ function readFrame(incomplete = "Incomplete request.") {
   return {lengths, slots, large: lengths[1] + lengths[2] >= 1048576};
 }
 
-module.exports = {readExact, writeExact, readFrame};
+module.exports = {readExact, writeExact, writeExactVec, readFrame, NEWLINE};

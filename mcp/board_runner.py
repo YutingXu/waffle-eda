@@ -998,10 +998,7 @@ class BoardRunner:
         # quoting the entire project as a JSON string would duplicate its storage.
         header = _frame_header(parts)
         try:
-            worker.stdin.write(header)
-            for part in parts:
-                worker.stdin.write(part)
-            worker.stdin.flush()
+            _write_parts(worker.stdin, (header, *parts))
             line = self._read_node_reply(worker, timeout)
             if not line:
                 raise BrokenPipeError()
@@ -1125,6 +1122,146 @@ def _frames(parts):
     return _frame_header(parts) + b"".join(parts)
 
 
+def _advance_iov(buffers, written):
+    remaining = []
+    skip = written
+    for buf in buffers:
+        n = len(buf)
+        if skip >= n:
+            skip -= n
+            continue
+        if skip:
+            remaining.append(buf[skip:])
+            skip = 0
+        else:
+            remaining.append(buf)
+    return remaining
+
+
+def _write_parts(stream, parts):
+    """Write discontiguous buffers with Unix writev(2) when available, else stream writes."""
+    views = [memoryview(p) for p in parts if p]
+    if not views:
+        return
+    if hasattr(os, "writev"):
+        try:
+            stream.flush()
+            fd = stream.fileno()
+        except (AttributeError, OSError):
+            fd = -1
+        if fd >= 0:
+            while views:
+                try:
+                    written = os.writev(fd, views)
+                except InterruptedError:
+                    continue
+                if written <= 0:
+                    raise OSError("Short vectored write made no progress.")
+                views = _advance_iov(views, written)
+            return
+    for view in views:
+        stream.write(view)
+    stream.flush()
+
+
+def _communicate_parts(process, command, parts, timeout, output=None):
+    """Send framed parts over stdin with Unix writev(2) (no full-payload copy) while reading stdout."""
+    if not hasattr(os, "writev"):
+        out, _ = process.communicate(_frames(parts), timeout=timeout)
+        return out
+    import selectors
+
+    deadline = time.monotonic() + timeout
+    iov = [memoryview(p) for p in (_frame_header(parts), *parts) if p]
+    in_stream = process.stdin
+    out_stream = process.stdout if output is None else None
+    chunks = []
+    selector = selectors.DefaultSelector()
+    in_fd = out_fd = -1
+    try:
+        if in_stream is not None:
+            in_fd = in_stream.fileno()
+            os.set_blocking(in_fd, False)
+            if iov:
+                selector.register(in_fd, selectors.EVENT_WRITE, "in")
+            else:
+                in_stream.close()
+                process.stdin = in_stream = None
+        if out_stream is not None:
+            out_fd = out_stream.fileno()
+            os.set_blocking(out_fd, False)
+            selector.register(out_fd, selectors.EVENT_READ, "out")
+        while selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, timeout)
+            events = selector.select(timeout=remaining)
+            if not events:
+                raise subprocess.TimeoutExpired(command, timeout)
+            for key, _ in events:
+                if key.data == "in":
+                    try:
+                        written = os.writev(in_fd, iov)
+                    except InterruptedError:
+                        continue
+                    except BlockingIOError:
+                        continue
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        selector.unregister(in_fd)
+                        try:
+                            in_stream.close()
+                        except OSError:
+                            pass
+                        process.stdin = in_stream = None
+                        iov = []
+                        continue
+                    iov = _advance_iov(iov, written)
+                    if not iov:
+                        selector.unregister(in_fd)
+                        try:
+                            in_stream.close()
+                        except OSError:
+                            pass
+                        process.stdin = in_stream = None
+                else:
+                    try:
+                        chunk = os.read(out_fd, 65536)
+                    except InterruptedError:
+                        continue
+                    except BlockingIOError:
+                        continue
+                    if not chunk:
+                        selector.unregister(out_fd)
+                        try:
+                            out_stream.close()
+                        except OSError:
+                            pass
+                        process.stdout = out_stream = None
+                    else:
+                        chunks.append(chunk)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            if process.poll() is None:
+                raise subprocess.TimeoutExpired(command, timeout)
+        else:
+            process.wait(timeout=left)
+    finally:
+        selector.close()
+        if in_stream is not None:
+            try:
+                in_stream.close()
+            except OSError:
+                pass
+            process.stdin = None
+        if out_stream is not None:
+            try:
+                out_stream.close()
+            except OSError:
+                pass
+            process.stdout = None
+    return b"".join(chunks) if output is None else None
+
+
 class TranslationCancelled(ValueError):
     code = "cancelled"
 
@@ -1165,7 +1302,7 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
                         return
         Thread(target=monitor, daemon=True).start()
     try:
-        out, _ = process.communicate(_frames(parts), timeout=timeout + SCRIPT_GRACE)
+        out = _communicate_parts(process, command, parts, timeout + SCRIPT_GRACE, output=output)
     except subprocess.TimeoutExpired:
         kill_tree()
         process.communicate()
@@ -1264,9 +1401,9 @@ def _script_child():
             head, body = {"log": [], "error": "The script did not finish within its time limit. Headless scripts cannot wait on timers.", "result": None}, None
     except ValueError as error:
         head, body = ({"log": [], "error": str(error), "result": None} if "time limit" in str(error) else {"error": str(error)}), None
-    out = json.dumps(head, ensure_ascii=True).encode("ascii") + (b"\n" + body.encode("utf-8", "surrogatepass") if body is not None else b"")
-    sys.stdout.buffer.write(out)
-    sys.stdout.buffer.flush()
+    head_bytes = json.dumps(head, ensure_ascii=True).encode("ascii")
+    out_parts = (head_bytes, b"\n", body.encode("utf-8", "surrogatepass")) if body is not None else (head_bytes,)
+    _write_parts(sys.stdout.buffer, out_parts)
 
 
 def _translate_child():
@@ -1290,14 +1427,13 @@ def _translate_child():
             if request["streamOutput"]:
                 result = json.loads(out)
                 stream_out = sys.stdout.buffer
-                stream_out.write(out.encode("utf-8") + b"\n")
+                _write_parts(stream_out, (out.encode("utf-8"), b"\n"))
                 del parts, out
                 for index, file in enumerate(result["files"]):
                     query = json.dumps({"op": "translated_file", "args": {"index": index}}).encode("ascii")
                     _, data = _split(context.run((query,), "WaffleHeadless", timeout=timeout))
                     raw = data.encode("latin-1" if file["binary"] else "utf-8")
-                    stream_out.write(struct.pack("<I", len(raw)))
-                    stream_out.write(raw)
+                    _write_parts(stream_out, (struct.pack("<I", len(raw)), raw))
                     del data, raw
                 return
             success = True

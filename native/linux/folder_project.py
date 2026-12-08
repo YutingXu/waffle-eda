@@ -702,6 +702,34 @@ def write_all(fd, data):
         rest = rest[size:]
 
 
+def writev_all(fd, parts):
+    """Write discontiguous buffers with Unix writev(2) when available, else write_all."""
+    views = [memoryview(p) for p in parts if p]
+    if not views:
+        return
+    if hasattr(os, "writev"):
+        while views:
+            try:
+                written = os.writev(fd, views)
+            except InterruptedError:
+                continue
+            if written <= 0:
+                raise OSError("A journal vectored write made no progress.")
+            next_views = []
+            skip = written
+            for view in views:
+                n = len(view)
+                if skip >= n:
+                    skip -= n
+                    continue
+                next_views.append(view[skip:] if skip else view)
+                skip = 0
+            views = next_views
+        return
+    for view in views:
+        write_all(fd, view)
+
+
 def rename_new(src_fd, src, dst_fd, dst):
     """Linux atomic creation without replacing an occupied name."""
     lib = ctypes.CDLL(None, use_errno=True)
@@ -1104,7 +1132,7 @@ class RootFolder:
             self.header()
         return self.manifest_version[1]
 
-    def read(self, token, paths):
+    def read(self, token, paths, *, raw=False):
         observed = self.verify_lease(token)
         if not isinstance(paths, list) or not 1 <= len(paths) <= READ_COUNT:
             raise FolderError("Choose a bounded set of project members to read.")
@@ -1151,7 +1179,8 @@ class RootFolder:
                 compatible = (version == "2.0" and member_kind in MEMBER_SUFFIX) or 0 < minor <= snapshot["minor"]
                 if not compatible or (header.get("id"), header.get("kind")) != (member_id, member_kind):
                     raise FolderError("The saved owner and newer manifest identity disagree.", paths=[path])
-            files.append({"path": path, "data": base64.b64encode(data).decode("ascii"), "sha256": sha, "length": length})
+            encoded = bytes(data) if raw else base64.b64encode(data).decode("ascii")
+            files.append({"path": path, "data": encoded, "sha256": sha, "length": length})
         self.verify_lease(token)
         return {"files": files}
 
@@ -1710,12 +1739,13 @@ class RootFolder:
         self.project_identity = identity
 
     def _publish(self, lock, desired, journal, verify, *, replace=False, require_writable=None):
-        raw = pack_descriptor(desired)
-        if len(raw) > DESCRIPTOR_CAP:
+        payload = canonical_json(desired)
+        digest_bytes = hashlib.sha256(payload).hexdigest().encode("ascii")
+        if len(MAGIC) + len(digest_bytes) + 1 + len(payload) > DESCRIPTOR_CAP:
             raise FolderError("The save descriptor is too large.")
         name = ".active-" + desired["transaction"]
         with self._closing(self._temp(journal, name)) as out:
-            write_all(out, raw)
+            writev_all(out, (MAGIC, digest_bytes, b"\n", payload))
             os.fsync(out)
         self.checkpoint("before-publish")
         verify()
