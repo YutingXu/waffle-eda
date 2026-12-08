@@ -562,7 +562,7 @@ globalThis.WaffleInsightsPCB = (() => {
     const s = ctx.settings, out = [], tracks = boxes ? near.filter(i => { const b = ctx.boxOf(i); return b && boxes.some(q => ctx.overlaps(b, q)); }) : tracksIn(ctx, null);
     const gen = WaffleLandContours.acuteAnglesGen(tracks, {
       near, boxes, dirty: scope?.dirty, limit: s.angle, due: () => ctx.due(),
-      boxOf: i => ctx.boxOf(i), overlaps: (a, b) => ctx.overlaps(a, b), inBox: (p, b) => ctx.inBox(p, b)
+      inBox: (p, b) => ctx.inBox(p, b)
     });
     let step = gen.next();
     while (!step.done) { yield; step = gen.next(); }

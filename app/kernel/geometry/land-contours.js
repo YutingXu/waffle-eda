@@ -145,16 +145,18 @@ globalThis.WaffleLandContours=(()=>{
   const padContains = (p, q, grow = 0) => WaffleResolvedLand.distance(p.land, q, p.at, p.angle, p.mirror) <= grow;
   const angleAt = (p, a, b) => {
     const ux = a[0] - p[0], uy = a[1] - p[1], vx = b[0] - p[0], vy = b[1] - p[1];
-    const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
-    if (!(lu > 1e-6 && lv > 1e-6)) return 180;
-    return Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (lu * lv)))) * 180 / Math.PI;
+    const lu2 = ux * ux + uy * uy, lv2 = vx * vx + vy * vy;
+    if (!(lu2 > 1e-12 && lv2 > 1e-12)) return 180;
+    const c = (ux * vx + uy * vy) / Math.sqrt(lu2 * lv2);
+    return Math.acos(c < -1 ? -1 : c > 1 ? 1 : c) * (180 / Math.PI);
   };
   const pointOnArc = (p, arc, sweep, eps, interiorOnly) => {
-    if (Math.abs(Math.hypot(p[0] - arc.c[0], p[1] - arc.c[1]) - arc.r) > eps) return false;
+    const dx = p[0] - arc.c[0], dy = p[1] - arc.c[1];
+    if (Math.abs(Math.sqrt(dx * dx + dy * dy) - arc.r) > eps) return false;
     if (Math.abs(Math.abs(sweep) - 360) < 1e-4) return true;
-    const a = Math.atan2(arc.c[1] - p[1], p[0] - arc.c[0]) * 180 / Math.PI;
+    const a = Math.atan2(-dy, dx) * (180 / Math.PI);
     const prog = ((a - arc.start) * Math.sign(sweep) % 360 + 360) % 360;
-    const tolAng = (eps / Math.max(arc.r, 1e-6)) * 180 / Math.PI, span = Math.abs(sweep);
+    const tolAng = (eps / Math.max(arc.r, 1e-6)) * (180 / Math.PI), span = Math.abs(sweep);
     return interiorOnly ? (prog > tolAng && prog < span - tolAng) : (prog <= span + tolAng || prog >= 360 - tolAng);
   };
   const segCross = (a0, a1, b0, b1, eps) => {
@@ -164,10 +166,10 @@ globalThis.WaffleLandContours=(()=>{
     const rx = b0[0] - a0[0], ry = b0[1] - a0[1];
     const t = (rx * dy2 - ry * dx2) / den, u = (rx * dy1 - ry * dx1) / den;
     if (t <= 0 || t >= 1 || u <= 0 || u >= 1) return null;
-    const p = [a0[0] + t * dx1, a0[1] + t * dy1];
-    if (Math.hypot(p[0] - a0[0], p[1] - a0[1]) <= eps || Math.hypot(p[0] - a1[0], p[1] - a1[1]) <= eps ||
-        Math.hypot(p[0] - b0[0], p[1] - b0[1]) <= eps || Math.hypot(p[0] - b1[0], p[1] - b1[1]) <= eps) return null;
-    return p;
+    const px = a0[0] + t * dx1, py = a0[1] + t * dy1, eps2 = eps * eps;
+    if ((px - a0[0]) ** 2 + (py - a0[1]) ** 2 <= eps2 || (px - a1[0]) ** 2 + (py - a1[1]) ** 2 <= eps2 ||
+        (px - b0[0]) ** 2 + (py - b0[1]) ** 2 <= eps2 || (px - b1[0]) ** 2 + (py - b1[1]) ** 2 <= eps2) return null;
+    return [px, py];
   };
   const lineCircleCross = (a, b, arc, sweep, eps) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], A2 = dx * dx + dy * dy;
@@ -175,23 +177,26 @@ globalThis.WaffleLandContours=(()=>{
     const x0 = a[0] - arc.c[0], y0 = a[1] - arc.c[1];
     const B = x0 * dx + y0 * dy, C2 = x0 * x0 + y0 * y0 - arc.r * arc.r, disc = B * B - A2 * C2;
     if (!(disc > 0)) return null;
-    const sd = Math.sqrt(disc), hits = [];
-    for (const t of [(-B - sd) / A2, (-B + sd) / A2]) {
+    const sd = Math.sqrt(disc), eps2 = eps * eps, hits = [];
+    for (let i = 0; i < 2; i++) {
+      const t = (i === 0 ? -B - sd : -B + sd) / A2;
       if (t <= 0 || t >= 1) continue;
-      const p = [a[0] + t * dx, a[1] + t * dy];
-      if (Math.hypot(p[0] - a[0], p[1] - a[1]) <= eps || Math.hypot(p[0] - b[0], p[1] - b[1]) <= eps) continue;
+      const px = a[0] + t * dx, py = a[1] + t * dy;
+      if ((px - a[0]) ** 2 + (py - a[1]) ** 2 <= eps2 || (px - b[0]) ** 2 + (py - b[1]) ** 2 <= eps2) continue;
+      const p = [px, py];
       if (pointOnArc(p, arc, sweep, eps, true)) hits.push(p);
     }
     return hits.length ? hits : null;
   };
   const circleCircleCross = (arcA, sweepA, arcB, sweepB, eps) => {
-    const dx = arcB.c[0] - arcA.c[0], dy = arcB.c[1] - arcA.c[1], d = Math.hypot(dx, dy);
+    const dx = arcB.c[0] - arcA.c[0], dy = arcB.c[1] - arcA.c[1], d = Math.sqrt(dx * dx + dy * dy);
     if (!(d > 1e-9 && d < arcA.r + arcB.r && d > Math.abs(arcA.r - arcB.r))) return null;
     const a = (arcA.r * arcA.r - arcB.r * arcB.r + d * d) / (2 * d), h2 = arcA.r * arcA.r - a * a;
     if (!(h2 > 0)) return null;
     const h = Math.sqrt(h2), xm = arcA.c[0] + a * dx / d, ym = arcA.c[1] + a * dy / d;
     const rx = -dy * (h / d), ry = dx * (h / d), hits = [];
-    for (const p of [[xm + rx, ym + ry], [xm - rx, ym - ry]]) {
+    for (let i = 0; i < 2; i++) {
+      const s = i === 0 ? 1 : -1, p = [xm + s * rx, ym + s * ry];
       if (pointOnArc(p, arcA, sweepA, eps, true) && pointOnArc(p, arcB, sweepB, eps, true)) hits.push(p);
     }
     return hits.length ? hits : null;
@@ -199,188 +204,297 @@ globalThis.WaffleLandContours=(()=>{
   // Track self-corners, closed loops, same-net/layer junctions (T/X/multi-way/self), and curved pathArc tangents.
   function* acuteAnglesGen(tracks, opts = {}) {
     const A = globalThis.Waffle, G = globalThis.WaffleGeometry, PCB = WafflePCBAppearance;
-    const itemOf = tr => tr?.item || tr;
-    const valid = t => Array.isArray(t?.points) && t.points.length > 1 && PCB.index(t.layer || "Top") >= 0 && !PCB.isKeepout(itemOf(t));
-    const list = (tracks || []).filter(valid), near = opts.near ? opts.near.filter(valid) : list;
-    const limit = opts.limit ?? 90, limitOf = opts.limitOf || null, due = opts.due || null;
-    const boxOverlaps = (a, b) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
-    const metaOf = new Map();
-    let nextIdx = 0;
-    const infoOf = tr => {
-      let m = metaOf.get(tr);
-      if (m) return m;
-      const item = itemOf(tr), arc = !item.fill && A?.pathArc?.(item) || null;
-      const layer = tr.layer || "Top", net = tr.net || "", raw = tr.points;
+    const {boxes, dirty, due} = opts;
+    const limit = opts.limit ?? 90, limitOf = opts.limitOf || null;
+    const inBox = opts.inBox || ((p, b) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]);
+    const hasNear = !!opts.near;
+    const targetSet = hasNear ? new Set() : null;
+    const groups = new Map();
+    const notKeepout = (tr, layer) => {
+      const item = tr.item || tr;
+      return !((item.keepout || (item.layer && item.layer !== layer)) && PCB.isKeepout(item));
+    };
+    const groupOf = (layer, net) => {
+      const gk = layer + "\u0001" + net;
+      let g = groups.get(gk);
+      if (!g) groups.set(gk, g = {layer, net, targets: [], near: null});
+      return g;
+    };
+    for (const tr of tracks || []) {
+      const layer = Array.isArray(tr?.points) && tr.points.length > 1 ? (tr.layer || "Top") : "";
+      if (!layer || PCB.index(layer) < 0 || !notKeepout(tr, layer)) continue;
+      if (targetSet) {
+        if (targetSet.has(tr)) continue;
+        targetSet.add(tr);
+      }
+      groupOf(layer, tr.net || "").targets.push(tr);
+    }
+    if (!groups.size) return [];
+    if (hasNear) {
+      for (const tr of opts.near) {
+        const layer = Array.isArray(tr?.points) && tr.points.length > 1 ? (tr.layer || "Top") : "";
+        const g = layer && PCB.index(layer) >= 0 ? groups.get(layer + "\u0001" + (tr.net || "")) : null;
+        if (g && !targetSet.has(tr) && notKeepout(tr, layer)) (g.near ||= []).push(tr);
+      }
+    }
+
+    let nextIdx = 0, nextStamp = 0;
+    const out = [], eps = 1e-3, eps2 = eps * eps, segDist2 = G.pointSegmentDistanceSquared;
+    const juncCand = [], crossCand = [], touching = [], arms = [], qBox = [0, 0, 0, 0];
+    const buildMeta = (tr, inList, allSegs) => {
+      const item = tr.item || tr;
+      const arc = !item.fill && item.arc && A?.pathArc?.(item) || null;
+      const layer = tr.layer || "Top", net = tr.net || "", raw = tr.points, idx = nextIdx++;
       if (arc) {
         const sweep = A.arcSweep(arc), proj = raw.length > 4 ? raw : A.arcProjection(arc, 4);
         const pad = arc.r * (1 - Math.cos(2 * Math.PI / 180)) + 1e-3;
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const p of proj) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
-        const binSegs = [];
+        for (let i = 0; i < proj.length; i++) {
+          const p = proj[i];
+          if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0];
+          if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+        }
+        const binSegs = new Array(proj.length - 1);
         for (let k = 1; k < proj.length; k++) {
           const a = proj[k - 1], b = proj[k];
-          binSegs.push([Math.min(a[0], b[0]) - pad, Math.min(a[1], b[1]) - pad, Math.max(a[0], b[0]) + pad, Math.max(a[1], b[1]) + pad]);
+          binSegs[k - 1] = [(a[0] < b[0] ? a[0] : b[0]) - pad, (a[1] < b[1] ? a[1] : b[1]) - pad,
+            (a[0] > b[0] ? a[0] : b[0]) + pad, (a[1] > b[1] ? a[1] : b[1]) + pad];
         }
-        m = {idx: nextIdx++, tr, item, arc, sweep, layer, net, closed: false, pts: [raw[0], raw[raw.length - 1]], segs: null, binSegs, segCount: 1, box: [x0 - pad, y0 - pad, x1 + pad, y1 + pad]};
-      } else {
-        const closed = !!item.closed;
-        const sameEnd = closed && raw.length > 2 && Math.hypot(raw[0][0] - raw[raw.length - 1][0], raw[0][1] - raw[raw.length - 1][1]) <= 1e-9;
-        const pts = sameEnd ? raw.slice(0, -1) : raw, n = pts.length, isClosed = closed && n >= 3;
-        const segCount = isClosed ? n : n - 1, segs = [];
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
-        for (let k = 1; k <= segCount; k++) {
-          const a = pts[k - 1], b = pts[k % n];
-          segs.push({k, a, b, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]});
-        }
-        m = {idx: nextIdx++, tr, item, arc: null, sweep: 0, layer, net, closed: isClosed, pts, segs, segCount, box: [x0, y0, x1, y1]};
+        const box = [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+        const m = {idx, inList, tr, item, arc, sweep, layer, net, closed: false, pts: [raw[0], raw[raw.length - 1]], binSegs, segCount: 1, box};
+        allSegs.push({m, k: 0, box, stamp: 0, arcMask: 0});
+        return m;
       }
-      metaOf.set(tr, m);
+      const closed = !!item.closed;
+      const sameEnd = closed && raw.length > 2 &&
+        (raw[0][0] - raw[raw.length - 1][0]) ** 2 + (raw[0][1] - raw[raw.length - 1][1]) ** 2 <= 1e-18;
+      const pts = sameEnd ? raw.slice(0, -1) : raw, n = pts.length, isClosed = closed && n >= 3;
+      const segCount = isClosed ? n : n - 1, segs = new Array(segCount);
+      const m = {idx, inList, tr, item, arc: null, sweep: 0, layer, net, closed: isClosed, pts, segs, segCount};
+      for (let k = 1; k <= segCount; k++) {
+        const a = pts[k - 1], b = pts[k === n ? 0 : k];
+        const seg = {m, k, a, b, box: [a[0] < b[0] ? a[0] : b[0], a[1] < b[1] ? a[1] : b[1], a[0] > b[0] ? a[0] : b[0], a[1] > b[1] ? a[1] : b[1]], stamp: 0};
+        segs[k - 1] = seg;
+        allSegs.push(seg);
+      }
       return m;
     };
-    const listInfos = list.map(infoOf), nearInfos = opts.near ? near.map(infoOf) : listInfos;
-    const out = [];
-    for (const m of listInfos) {
+
+    for (const g of groups.values()) {
       if (due?.()) yield;
-      if (m.arc) continue;
-      const lim = limitOf ? limitOf(m.tr, null) : limit;
-      if (!(lim > 1)) continue;
-      const P = m.pts, n = P.length, from = m.closed ? 0 : 1, to = m.closed ? n : n - 1;
-      for (let k = from; k < to; k++) {
-        const ang = angleAt(P[k], P[(k - 1 + n) % n], P[(k + 1) % n]);
-        if (!(ang + 1e-6 < lim) || ang < 1) continue;
-        out.push({kind: "corner", track: m.tr, objects: [m.tr.id], index: k, at: P[k].slice(), net: m.net, layer: m.layer, angle: ang, limit: lim});
+      if (g.targets.length === 1 && !g.near) {
+        const tr = g.targets[0], item = tr.item || tr;
+        if (tr.points.length === 2 && !item.closed && !(!item.fill && item.arc && A?.pathArc?.(item))) continue;
       }
-    }
-    const cell = 2;
-    let bins = null;
-    if (!opts.near) {
-      bins = new Map();
-      const put = (q, entry) => {
-        const x0 = Math.floor(q[0] / cell), x1 = Math.floor(q[2] / cell);
-        const y0 = Math.floor(q[1] / cell), y1 = Math.floor(q[3] / cell);
-        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-          const key = x + "," + y; let bucket = bins.get(key);
-          if (!bucket) bins.set(key, bucket = []);
-          bucket.push(entry);
-        }
-      };
-      for (const m of listInfos) {
+      const allSegs = [], targets = new Array(g.targets.length);
+      for (let i = 0; i < g.targets.length; i++) targets[i] = buildMeta(g.targets[i], true, allSegs);
+      if (g.near) for (let i = 0; i < g.near.length; i++) buildMeta(g.near[i], false, allSegs);
+
+      for (let ti = 0; ti < targets.length; ti++) {
         if (due?.()) yield;
-        if (m.arc) { const entry = {m, seg: null}; for (const q of m.binSegs) put(q, entry); }
-        else for (const seg of m.segs) put(seg.box, {m, seg});
+        const m = targets[ti];
+        if (m.arc) continue;
+        const lim = limitOf ? limitOf(m.tr, null) : limit;
+        if (!(lim > 1)) continue;
+        const P = m.pts, n = P.length, from = m.closed ? 0 : 1, to = m.closed ? n : n - 1, checkDot = lim <= 90.0001;
+        for (let k = from; k < to; k++) {
+          const p = P[k], a = P[k === 0 ? n - 1 : k - 1], b = P[k + 1 === n ? 0 : k + 1];
+          const ux = a[0] - p[0], uy = a[1] - p[1], vx = b[0] - p[0], vy = b[1] - p[1];
+          const dot = ux * vx + uy * vy;
+          if (checkDot && dot <= 0) continue;
+          const lu2 = ux * ux + uy * uy, lv2 = vx * vx + vy * vy;
+          if (!(lu2 > 1e-12 && lv2 > 1e-12)) continue;
+          const cos = dot / Math.sqrt(lu2 * lv2);
+          const ang = Math.acos(cos < -1 ? -1 : cos > 1 ? 1 : cos) * (180 / Math.PI);
+          if (!(ang + 1e-6 < lim) || ang < 1) continue;
+          out.push({kind: "corner", track: m.tr, objects: [m.tr.id], index: k, at: [p[0], p[1]], net: g.net, layer: g.layer, angle: ang, limit: lim});
+        }
       }
-    }
-    const {boxes, dirty, boxOf, overlaps, inBox} = opts;
-    const segsAt = (q, refM, fn) => {
-      const layer = refM.layer, net = refM.net;
-      if (bins) {
-        const x0 = Math.floor(q[0] / cell), x1 = Math.floor(q[2] / cell);
-        const y0 = Math.floor(q[1] / cell), y1 = Math.floor(q[3] / cell);
-        const multi = x0 !== x1 || y0 !== y1, seen = multi ? new Set() : null;
-        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-          const bucket = bins.get(x + "," + y);
-          if (!bucket) continue;
-          for (const h of bucket) {
-            if (h.m.layer !== layer || h.m.net !== net) continue;
-            if (seen) { if (seen.has(h)) continue; seen.add(h); }
-            fn(h.m, h.seg);
+      if (allSegs.length < 2) continue;
+
+      let bins = null, bigSegs = null;
+      if (allSegs.length > 16) {
+        bins = new Map();
+        bigSegs = [];
+        const insertBox = (q, seg) => {
+          const x0 = Math.floor(q[0] * 0.5), x1 = Math.floor(q[2] * 0.5);
+          const y0 = Math.floor(q[1] * 0.5), y1 = Math.floor(q[3] * 0.5);
+          if (x0 < -1048576 || x1 >= 1048576 || y0 < -1048576 || y1 >= 1048576 || (x1 - x0 + 1) * (y1 - y0 + 1) > 64) return false;
+          for (let x = x0; x <= x1; x++) {
+            const row = (x + 1048576) * 2097152 + 1048576;
+            for (let y = y0; y <= y1; y++) {
+              const k = row + y;
+              let bucket = bins.get(k);
+              if (!bucket) bins.set(k, [seg]);
+              else if (bucket[bucket.length - 1] !== seg) bucket.push(seg);
+            }
+          }
+          return true;
+        };
+        for (let i = 0; i < allSegs.length; i++) {
+          const seg = allSegs[i];
+          if (seg.k !== 0) {
+            if (!insertBox(seg.box, seg)) bigSegs.push(seg);
+          } else {
+            const bSegs = seg.m.binSegs;
+            let cells = 0, ok = true;
+            for (let j = 0; j < bSegs.length; j++) {
+              const q = bSegs[j], x0 = Math.floor(q[0] * 0.5), x1 = Math.floor(q[2] * 0.5), y0 = Math.floor(q[1] * 0.5), y1 = Math.floor(q[3] * 0.5);
+              if (x0 < -1048576 || x1 >= 1048576 || y0 < -1048576 || y1 >= 1048576 || (cells += (x1 - x0 + 1) * (y1 - y0 + 1)) > 64) { ok = false; break; }
+            }
+            if (!ok) bigSegs.push(seg);
+            else for (let j = 0; j < bSegs.length; j++) insertBox(bSegs[j], seg);
           }
         }
-        return;
       }
-      for (const o of nearInfos) {
-        if (o.layer !== layer || o.net !== net) continue;
-        const b = boxOf?.(o.tr);
-        if (b && overlaps && !overlaps(b, q)) continue;
-        if (o.arc) { if (boxOverlaps(o.box, q)) fn(o, null); }
-        else for (const seg of o.segs) if (boxOverlaps(seg.box, q)) fn(o, seg);
-      }
-    };
-    const done = new Set(), eps = 1e-3;
-    const checkJunction = (p, layer, net, refM, otherM) => {
-      const key = Math.round(p[0] * 1000) + "," + Math.round(p[1] * 1000) + "|" + layer + "|" + net;
-      if (done.has(key)) return;
-      done.add(key);
-      if (boxes && !boxes.some(b => inBox(p, b)) && !dirty?.has(refM.tr.id) && !(otherM && dirty?.has(otherM.tr.id))) return;
-      const arms = [], seenSeg = new Set();
-      segsAt([p[0] - eps, p[1] - eps, p[0] + eps, p[1] + eps], refM, (m, seg) => {
-        const tag = seg ? m.idx + ":" + seg.k : m.idx + ":arc";
-        if (seenSeg.has(tag)) return;
-        seenSeg.add(tag);
-        if (m.arc) {
-          const full = Math.abs(Math.abs(m.sweep) - 360) < 1e-4, dir = m.arc.ccw ? -1 : 1;
-          const tang = (q, d) => Math.atan2(q[1] - m.arc.c[1], q[0] - m.arc.c[0]) + d * Math.PI / 2;
-          const sPt = m.pts[0], ePt = m.pts[1];
-          const atStart = Math.hypot(p[0] - sPt[0], p[1] - sPt[1]) <= eps, atEnd = Math.hypot(p[0] - ePt[0], p[1] - ePt[1]) <= eps;
-          if (full) {
-            if (pointOnArc(p, m.arc, m.sweep, eps, false)) arms.push({d: tang(p, 1), m, seg: 0}, {d: tang(p, -1), m, seg: 0});
-          } else if (atStart || atEnd) {
-            if (atStart) arms.push({d: tang(sPt, dir), m, seg: 0});
-            if (atEnd) arms.push({d: tang(ePt, -dir), m, seg: 0});
-          } else if (pointOnArc(p, m.arc, m.sweep, eps, true)) {
-            arms.push({d: tang(p, 1), m, seg: 0}, {d: tang(p, -1), m, seg: 0});
+
+      const segsAt = (q, outArr) => {
+        outArr.length = 0;
+        const q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3];
+        const x0 = Math.floor(q0 * 0.5), x1 = Math.floor(q2 * 0.5), y0 = Math.floor(q1 * 0.5), y1 = Math.floor(q3 * 0.5);
+        if (!bins || (x1 - x0 + 1) * (y1 - y0 + 1) > allSegs.length) {
+          for (let i = 0; i < allSegs.length; i++) {
+            const s = allSegs[i], b = s.box;
+            if (b[0] <= q2 && b[2] >= q0 && b[1] <= q3 && b[3] >= q1) outArr.push(s);
           }
           return;
         }
-        const {a, b, k} = seg;
-        if (G.pointSegmentDistance(p, a, b) > eps) return;
-        if (Math.hypot(a[0] - p[0], a[1] - p[1]) > eps) arms.push({d: Math.atan2(a[1] - p[1], a[0] - p[0]), m, seg: k});
-        if (Math.hypot(b[0] - p[0], b[1] - p[1]) > eps) arms.push({d: Math.atan2(b[1] - p[1], b[0] - p[0]), m, seg: k});
-      });
-      if (arms.length < 2) return;
-      arms.sort((a, b) => a.d - b.d);
-      const byPair = new Map();
-      for (let i = 0; i < arms.length; i++) {
-        const a = arms[i], b = arms[(i + 1) % arms.length];
-        let gap = (b.d - a.d) * 180 / Math.PI;
-        if (i === arms.length - 1) gap += 360;
-        if (a.m === b.m) {
-          if (a.m.arc || a.seg === b.seg) continue;
-          const diff = Math.abs(a.seg - b.seg), n = a.m.segCount;
-          if (diff === 1 || (a.m.closed && diff === n - 1)) {
-            const shared = a.m.pts[diff === 1 ? Math.min(a.seg, b.seg) : 0];
-            if (Math.hypot(p[0] - shared[0], p[1] - shared[1]) <= eps) continue;
+        const stamp = ++nextStamp;
+        for (let i = 0; i < bigSegs.length; i++) {
+          const s = bigSegs[i], b = s.box;
+          if (b[0] <= q2 && b[2] >= q0 && b[1] <= q3 && b[3] >= q1) { s.stamp = stamp; outArr.push(s); }
+        }
+        if (x1 < -1048576 || x0 >= 1048576 || y1 < -1048576 || y0 >= 1048576) return;
+        const cx0 = x0 < -1048576 ? -1048576 : x0, cx1 = x1 > 1048575 ? 1048575 : x1;
+        const cy0 = y0 < -1048576 ? -1048576 : y0, cy1 = y1 > 1048575 ? 1048575 : y1;
+        const multi = cx0 !== cx1 || cy0 !== cy1;
+        for (let x = cx0; x <= cx1; x++) {
+          const row = (x + 1048576) * 2097152 + 1048576;
+          for (let y = cy0; y <= cy1; y++) {
+            const bucket = bins.get(row + y);
+            if (!bucket) continue;
+            for (let i = 0; i < bucket.length; i++) {
+              const s = bucket[i];
+              if (multi) { if (s.stamp === stamp) continue; s.stamp = stamp; }
+              const b = s.box;
+              if (b[0] <= q2 && b[2] >= q0 && b[1] <= q3 && b[3] >= q1) outArr.push(s);
+            }
           }
         }
-        const lim = limitOf ? limitOf(a.m.tr, b.m.tr) : limit;
-        if (!(lim > 1) || gap < 1 || !(gap + 1e-6 < lim)) continue;
-        const pk = a.m === b.m
-          ? a.m.idx + ":" + Math.min(a.seg, b.seg) + "," + Math.max(a.seg, b.seg)
-          : (a.m.idx < b.m.idx ? a.m.idx + "," + b.m.idx : b.m.idx + "," + a.m.idx);
-        const prev = byPair.get(pk);
-        if (!prev || gap < prev.angle) byPair.set(pk, {tracks: [a.m.tr, b.m.tr], angle: gap, limit: lim});
+      };
+
+      const isAdjacentCorner = (m, k0, k1, px, py) => {
+        const diff = Math.abs(k0 - k1);
+        if (diff !== 1 && !(m.closed && diff === m.segCount - 1)) return false;
+        const shared = m.pts[diff === 1 ? (k0 < k1 ? k0 : k1) : 0];
+        return (px - shared[0]) ** 2 + (py - shared[1]) ** 2 <= eps2;
+      };
+      const done = new Set();
+      const checkJunction = (p, refM, otherM) => {
+        const px = p[0], py = p[1];
+        if (boxes && !(dirty && (dirty.has(refM.tr.id) || (otherM && dirty.has(otherM.tr.id))))) {
+          let hit = false;
+          for (let i = 0; i < boxes.length; i++) if (inBox(p, boxes[i])) { hit = true; break; }
+          if (!hit) return;
+        }
+        const key = Math.round(px * 1000) + "," + Math.round(py * 1000);
+        if (done.has(key)) return;
+        done.add(key);
+
+        qBox[0] = px - eps; qBox[1] = py - eps; qBox[2] = px + eps; qBox[3] = py + eps;
+        segsAt(qBox, juncCand);
+        touching.length = 0;
+        for (let i = 0; i < juncCand.length; i++) {
+          const seg = juncCand[i], m = seg.m;
+          if (seg.k === 0) {
+            if (Math.abs(Math.abs(m.sweep) - 360) < 1e-4) {
+              if (pointOnArc(p, m.arc, m.sweep, eps, false)) { seg.arcMask = 4; touching.push(seg); }
+            } else {
+              const sPt = m.pts[0], ePt = m.pts[1];
+              const atStart = (px - sPt[0]) ** 2 + (py - sPt[1]) ** 2 <= eps2;
+              const atEnd = (px - ePt[0]) ** 2 + (py - ePt[1]) ** 2 <= eps2;
+              if (atStart || atEnd) { seg.arcMask = (atStart ? 1 : 0) | (atEnd ? 2 : 0); touching.push(seg); }
+              else if (pointOnArc(p, m.arc, m.sweep, eps, true)) { seg.arcMask = 4; touching.push(seg); }
+            }
+          } else if (segDist2(px, py, seg.a[0], seg.a[1], seg.b[0], seg.b[1]) <= eps2) {
+            touching.push(seg);
+          }
+        }
+        if (touching.length < 2) return;
+        if (touching.length === 2 && touching[0].m === touching[1].m &&
+            (touching[0].m.arc || isAdjacentCorner(touching[0].m, touching[0].k, touching[1].k, px, py))) return;
+        arms.length = 0;
+        for (let i = 0; i < touching.length; i++) {
+          const seg = touching[i], m = seg.m;
+          if (seg.k === 0) {
+            const mask = seg.arcMask, dir = m.arc.ccw ? -1 : 1;
+            const tang = (q, d) => Math.atan2(q[1] - m.arc.c[1], q[0] - m.arc.c[0]) + d * Math.PI / 2;
+            if (mask === 4) {
+              arms.push({d: tang(p, 1), m, seg: 0}, {d: tang(p, -1), m, seg: 0});
+            } else {
+              if (mask & 1) arms.push({d: tang(m.pts[0], dir), m, seg: 0});
+              if (mask & 2) arms.push({d: tang(m.pts[1], -dir), m, seg: 0});
+            }
+          } else {
+            const {a, b, k} = seg, d0x = a[0] - px, d0y = a[1] - py, d1x = b[0] - px, d1y = b[1] - py;
+            if (d0x * d0x + d0y * d0y > eps2) arms.push({d: Math.atan2(d0y, d0x), m, seg: k});
+            if (d1x * d1x + d1y * d1y > eps2) arms.push({d: Math.atan2(d1y, d1x), m, seg: k});
+          }
+        }
+        if (arms.length < 2) return;
+        arms.sort((a, b) => a.d - b.d);
+        const byPair = new Map();
+        for (let i = 0; i < arms.length; i++) {
+          const a = arms[i], b = arms[i + 1 === arms.length ? 0 : i + 1];
+          let gap = (b.d - a.d) * (180 / Math.PI);
+          if (i === arms.length - 1) gap += 360;
+          if (a.m === b.m && (a.m.arc || a.seg === b.seg || isAdjacentCorner(a.m, a.seg, b.seg, px, py))) continue;
+          const lim = limitOf ? limitOf(a.m.tr, b.m.tr) : limit;
+          if (!(lim > 1) || gap < 1 || !(gap + 1e-6 < lim)) continue;
+          const pk = a.m === b.m
+            ? a.m.idx + ":" + (a.seg < b.seg ? a.seg + "," + b.seg : b.seg + "," + a.seg)
+            : (a.m.idx < b.m.idx ? a.m.idx + "," + b.m.idx : b.m.idx + "," + a.m.idx);
+          const prev = byPair.get(pk);
+          if (!prev || gap < prev.angle) byPair.set(pk, {tracks: [a.m.tr, b.m.tr], angle: gap, limit: lim});
+        }
+        for (const h of byPair.values()) {
+          const id0 = h.tracks[0].id, id1 = h.tracks[1].id;
+          out.push({kind: "junction", tracks: h.tracks, objects: id0 === id1 ? [id0] : id0 < id1 ? [id0, id1] : [id1, id0], at: [px, py], net: g.net, layer: g.layer, angle: h.angle, limit: h.limit});
+        }
+      };
+
+      for (let ti = 0; ti < targets.length; ti++) {
+        if (due?.()) yield;
+        const m = targets[ti], P = m.pts;
+        for (let i = 0; i < P.length; i++) checkJunction(P[i], m, null);
       }
-      for (const h of byPair.values()) {
-        const objIds = [...new Set([h.tracks[0].id, h.tracks[1].id])].sort();
-        out.push({kind: "junction", tracks: h.tracks, objects: objIds, at: p.slice(), net, layer, angle: h.angle, limit: h.limit});
+      const testCross = (m, s1, o, s2) => {
+        if (o.inList && (o.idx < m.idx || (o === m && (!s1 || !s2 || s2.k <= s1.k)))) return;
+        if (s1 && s2) {
+          if (m === o && (s2.k - s1.k <= 1 || (m.closed && s2.k - s1.k === m.segCount - 1))) return;
+          const p = segCross(s1.a, s1.b, s2.a, s2.b, eps);
+          if (p) checkJunction(p, m, o);
+        } else if ((m.arc && s2) || (s1 && o.arc)) {
+          const arcM = m.arc ? m : o, seg = s1 || s2;
+          const hits = lineCircleCross(seg.a, seg.b, arcM.arc, arcM.sweep, eps);
+          if (hits) for (let i = 0; i < hits.length; i++) checkJunction(hits[i], m, o);
+        } else if (m.arc && o.arc && m !== o) {
+          const hits = circleCircleCross(m.arc, m.sweep, o.arc, o.sweep, eps);
+          if (hits) for (let i = 0; i < hits.length; i++) checkJunction(hits[i], m, o);
+        }
+      };
+      for (let ti = 0; ti < targets.length; ti++) {
+        if (due?.()) yield;
+        const m = targets[ti], count = m.arc ? 1 : m.segs.length;
+        for (let si = 0; si < count; si++) {
+          const s1 = m.arc ? null : m.segs[si];
+          segsAt(s1 ? s1.box : m.box, crossCand);
+          for (let i = 0; i < crossCand.length; i++) {
+            const s2 = crossCand[i];
+            testCross(m, s1, s2.m, s2.k ? s2 : null);
+          }
+        }
       }
-    };
-    for (const m of listInfos) {
-      if (due?.()) yield;
-      for (const p of m.pts) checkJunction(p, m.layer, m.net, m, null);
-    }
-    const testCross = (m, s1, o, s2) => {
-      if (s1 && s2) {
-        if (m === o && (Math.abs(s1.k - s2.k) <= 1 || (m.closed && Math.abs(s1.k - s2.k) === m.segCount - 1))) return;
-        if (!boxOverlaps(s1.box, s2.box)) return;
-        const p = segCross(s1.a, s1.b, s2.a, s2.b, eps);
-        if (p) checkJunction(p, m.layer, m.net, m, o);
-      } else if ((m.arc && s2) || (s1 && o.arc)) {
-        const arcM = m.arc ? m : o, seg = s1 || s2;
-        if (!boxOverlaps(arcM.box, seg.box)) return;
-        const hits = lineCircleCross(seg.a, seg.b, arcM.arc, arcM.sweep, eps);
-        if (hits) for (const p of hits) checkJunction(p, m.layer, m.net, m, o);
-      } else if (m.arc && o.arc && m !== o) {
-        if (!boxOverlaps(m.box, o.box)) return;
-        const hits = circleCircleCross(m.arc, m.sweep, o.arc, o.sweep, eps);
-        if (hits) for (const p of hits) checkJunction(p, m.layer, m.net, m, o);
-      }
-    };
-    for (const m of listInfos) {
-      if (due?.()) yield;
-      if (m.arc) segsAt(m.box, m, (o, s2) => testCross(m, null, o, s2));
-      else for (const s1 of m.segs) segsAt(s1.box, m, (o, s2) => testCross(m, s1, o, s2));
     }
     return out;
   }
@@ -390,12 +504,13 @@ globalThis.WaffleLandContours=(()=>{
     const inBounds = opts.inBounds || null, skipVia = opts.skipVia || null;
     const requirePart = !!opts.requirePart, contains = opts.contains || padContains;
     for (const v of vias || []) {
-      if (v.kind !== "via" || !Number.isFinite(v.x) || !Number.isFinite(v.y)) continue;
-      const at = [v.x, v.y];
+      const item = v.item || v;
+      if (item.kind !== "via" || !Number.isFinite(item.x) || !Number.isFinite(item.y)) continue;
+      const at = v.at || [item.x, item.y];
       if (inBounds && !inBounds(at)) continue;
-      const filled = isFilledVia(v);
-      if (skipVia?.(v, filled)) continue;
-      const span = PCB.copperSpan(v) || [0, 127];
+      const filled = isFilledVia(item);
+      if (skipVia?.(item, filled)) continue;
+      const span = v.span || PCB.copperSpan(item) || [0, 127];
       let stop = false;
       queryPads(v, p => {
         const drill = p.drill ?? p.land?.drill ?? p.pad?.drill ?? 0;

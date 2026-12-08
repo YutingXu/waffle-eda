@@ -6,7 +6,6 @@ globalThis.WaffleMoreRules = (() => {
   const G = globalThis;
   const TYPES = Object.freeze(["solderMaskSliver", "smtToCorner", "smtToPlane", "smtNeckDown", "viaCount", "assemblyTestpoint", "fabricationTestpointUsage", "assemblyTestpointUsage", "acuteAngle", "viasUnderSmd"]);
   const kit = () => G.WaffleRules?.kit;
-  const own = (o, k) => !!o && Object.hasOwn(o, k);
   const EPS = () => kit()?.EPS ?? 1e-5;
   const DEFAULT_SOLDER = () => G.WaffleMaskOpenings?.DEFAULTS?.maskExpansion ?? 0.1016;
   const pairKey = (a, b) => Math.min(a, b) * 67108864 + Math.max(a, b);
@@ -206,9 +205,34 @@ globalThis.WaffleMoreRules = (() => {
   }
 
   // ------------------------------------------------------------------ Shared SMD & Track Helpers
-  const pointDistToPad = (K, pt, pad, tol) =>
-    Number.isFinite(tol) && (pt[0] + tol < pad.box[0] || pt[0] - tol > pad.box[2] || pt[1] + tol < pad.box[1] || pt[1] - tol > pad.box[3])
-      ? Infinity : K.pieceGap(K.feature({}, [pt], 0), pad, Number.isFinite(tol) ? tol : Infinity).d;
+  const pointDistToPad = (K, pt, pad, tol) => {
+    const px = pt[0], py = pt[1], box = pad.box;
+    if (Number.isFinite(tol) && (px + tol < box[0] || px - tol > box[2] || py + tol < box[1] || py - tol > box[3])) return Infinity;
+    const core = !pad.pieces && !pad.regions && !pad.bore && pad.core;
+    if (core) {
+      const len = core.length, r = pad.radius || 0, r2 = r * r;
+      if (len === 1) {
+        const dx = px - core[0][0], dy = py - core[0][1], d2 = dx * dx + dy * dy;
+        return d2 <= r2 ? 0 : Math.sqrt(d2) - r;
+      }
+      const seg2 = G.WaffleGeometry.pointSegmentDistanceSquared;
+      if (len === 2) {
+        const d2 = seg2(px, py, core[0][0], core[0][1], core[1][0], core[1][1]);
+        return d2 <= r2 ? 0 : Math.sqrt(d2) - r;
+      }
+      if (len >= 3) {
+        if (K.containsConvex(pt, core)) return 0;
+        let best2 = Infinity;
+        for (let i = 0, j = len - 1; i < len; j = i++) {
+          const a = core[j], b = core[i], d2 = seg2(px, py, a[0], a[1], b[0], b[1]);
+          if (d2 <= r2) return 0;
+          if (d2 < best2) best2 = d2;
+        }
+        return Math.sqrt(best2) - r;
+      }
+    }
+    return K.pieceGap(K.feature({}, [pt], 0), pad, Number.isFinite(tol) ? tol : Infinity).d;
+  };
 
   const segDistToPad = (K, a, b, width, pad, tol) => {
     const f = K.feature({}, [a, b], (width || 0) / 2);
@@ -559,51 +583,53 @@ globalThis.WaffleMoreRules = (() => {
 
   // ------------------------------------------------------------------ 8. Acute Angle & 9. Vias Under SMD
   function checkAcuteAngle(ctx) {
-    const R = ctx.R, LC = G.WaffleLandContours;
-    if (!(R.byType.acuteAngle || []).length || !LC?.acuteAngles) return 0;
+    const K = kit(), R = ctx.R, LC = G.WaffleLandContours;
+    const rules = R.byType.acuteAngle || [];
+    if (!rules.length || !LC?.acuteAngles) return 0;
     const tracks = ctx.geo?.tracks || [];
     if (!tracks.length) return 0;
-    const cache = new Map();
-    const ruleOf = tr => {
-      let r = cache.get(tr);
-      if (r === undefined) {
-        let got = R.first("acuteAngle", tr) || null;
-        if (tr.kind === "arc" && tr.item?.kind === "track") {
-          const asTrack = R.first("acuteAngle", {...tr, kind: "track"});
-          if (asTrack && (!got || asTrack.priority < got.priority)) got = asTrack;
+    const singleRule = rules.length === 1 && K?.allScope?.(rules[0].scope) ? rules[0] : null;
+    if (singleRule && !(singleRule.minAngle > 1)) return tracks.length;
+    let cache, ruleOf, pickRule;
+    if (!singleRule) {
+      cache = new Map();
+      ruleOf = tr => {
+        let r = cache.get(tr);
+        if (r === undefined) {
+          let got = R.first("acuteAngle", tr) || null;
+          if (tr.kind === "arc" && tr.item?.kind === "track") {
+            const asTrack = R.first("acuteAngle", {...tr, kind: "track"});
+            if (asTrack && (!got || asTrack.priority < got.priority)) got = asTrack;
+          }
+          cache.set(tr, r = got);
         }
-        cache.set(tr, r = got);
-      }
-      return r;
-    };
-    const pickRule = (a, b) => {
-      const ra = ruleOf(a), rb = b ? ruleOf(b) : null;
-      if (!ra || !rb) return ra || rb;
-      if (rb.priority !== ra.priority) return rb.priority < ra.priority ? rb : ra;
-      return rb.minAngle > ra.minAngle ? rb : ra;
-    };
-    const hits = LC.acuteAngles(tracks, {limitOf: (a, b) => pickRule(a, b)?.minAngle || 0});
-    for (const h of hits) {
-      const r = h.kind === "corner" ? ruleOf(h.track) : pickRule(h.tracks[0], h.tracks[1]);
+        return r;
+      };
+      pickRule = (a, b) => {
+        const ra = ruleOf(a), rb = b ? ruleOf(b) : null;
+        if (!ra || !rb) return ra || rb;
+        if (rb.priority !== ra.priority) return rb.priority < ra.priority ? rb : ra;
+        return rb.minAngle > ra.minAngle ? rb : ra;
+      };
+    }
+    const hits = LC.acuteAngles(tracks, singleRule ? {limit: singleRule.minAngle} : {limitOf: (a, b) => pickRule(a, b)?.minAngle || 0});
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
+      const r = singleRule || (h.kind === "corner" ? ruleOf(h.track) : pickRule(h.tracks[0], h.tracks[1]));
       if (!r) continue;
       let actual = Math.round(h.angle * 100) / 100;
       if (actual >= r.minAngle) actual = Math.floor(h.angle * 100) / 100;
       if (actual >= r.minAngle) actual = Math.round((r.minAngle - 0.01) * 100) / 100;
-      if (h.kind === "corner" || h.tracks[0].id === h.tracks[1].id) {
-        const tr = h.track || h.tracks[0];
-        ctx.flag(r, {
-          id: tr.id,
-          title: tr.label || ("Track (" + h.layer + ")" + (h.net ? " " + h.net : "")),
-          what: "Acute angle", actual, required: r.minAngle, limit: "min", unit: "°", at: h.at
-        });
-      } else {
-        const [ta, tb] = h.tracks[0].id <= h.tracks[1].id ? h.tracks : [h.tracks[1], h.tracks[0]];
-        ctx.flag(r, {
-          id: ta.id, otherId: tb.id,
-          title: (ta.label || "Track") + " ↔ " + (tb.label || "Track"),
-          what: "Acute angle", actual, required: r.minAngle, limit: "min", unit: "°", at: h.at, otherAt: h.at
-        });
-      }
+      const single = h.kind === "corner" || h.tracks[0].id === h.tracks[1].id;
+      const tr = single ? (h.track || h.tracks[0]) : h.tracks[0].id <= h.tracks[1].id ? h.tracks[0] : h.tracks[1];
+      const tb = single ? null : (tr === h.tracks[0] ? h.tracks[1] : h.tracks[0]);
+      const payload = {
+        id: tr.id,
+        title: single ? (tr.label || ("Track (" + h.layer + ")" + (h.net ? " " + h.net : ""))) : (tr.label || "Track") + " ↔ " + (tb.label || "Track"),
+        what: "Acute angle", actual, required: r.minAngle, limit: "min", unit: "°", at: h.at
+      };
+      if (tb) { payload.otherId = tb.id; payload.otherAt = h.at; }
+      ctx.flag(r, payload);
     }
     return tracks.length;
   }
@@ -614,32 +640,89 @@ globalThis.WaffleMoreRules = (() => {
     if (!K || !rulesList.length || rulesList.every(r => r.allowed) || !LC?.viasUnderSmd) return 0;
     const vias = ctx.geo?.vias || [], smds = shared.smds();
     if (!vias.length || !smds.length) return 0;
-    const cell = 2, grid = new Map(), keyOf = (x, y) => Math.floor(x / cell) + "," + Math.floor(y / cell);
-    for (const pad of smds) {
-      const [x0, y0, x1, y1] = pad.box;
-      for (let x = Math.floor(x0 / cell); x <= Math.floor(x1 / cell); x++) {
-        for (let y = Math.floor(y0 / cell); y <= Math.floor(y1 / cell); y++) {
-          const k = keyOf(x, y); let bucket = grid.get(k);
-          if (!bucket) grid.set(k, bucket = []);
-          bucket.push(pad);
-        }
-      }
+    const skipFilled = rulesList.every(r => r.allowed || r.allowFilled !== false);
+    const activeVias = [];
+    let vx0 = Infinity, vy0 = Infinity, vx1 = -Infinity, vy1 = -Infinity;
+    for (let i = 0; i < vias.length; i++) {
+      const v = vias[i], item = v.item;
+      if (!item || item.kind !== "via" || !Number.isFinite(item.x) || !Number.isFinite(item.y)) continue;
+      if (skipFilled && LC.isFilledVia(item)) continue;
+      activeVias.push(v);
+      const at = v.at, x = at ? at[0] : item.x, y = at ? at[1] : item.y;
+      if (x < vx0) vx0 = x; if (x > vx1) vx1 = x;
+      if (y < vy0) vy0 = y; if (y > vy1) vy1 = y;
     }
-    const queryPads = (v, fn) => {
-      const seen = new Set(), b = [v.x - .01, v.y - .01, v.x + .01, v.y + .01];
-      for (let x = Math.floor(b[0] / cell); x <= Math.floor(b[2] / cell); x++) {
-        for (let y = Math.floor(b[1] / cell); y <= Math.floor(b[3] / cell); y++) {
-          for (const p of grid.get(keyOf(x, y)) || []) if (!seen.has(p)) { seen.add(p); fn(p); }
-        }
+    if (!activeVias.length) return vias.length;
+
+    const scanPads = (arr, vx, vy, s0, s1, fn, seen) => {
+      for (let i = 0; i < arr.length; i++) {
+        const p = arr[i], b = p.box;
+        if (vx + 1e-9 < b[0] || vx - 1e-9 > b[2] || vy + 1e-9 < b[1] || vy - 1e-9 > b[3]) continue;
+        const ps = p.span[0];
+        if (ps < s0 || ps > s1) continue;
+        if (seen) { if (seen.has(p)) continue; seen.add(p); }
+        fn(p);
       }
     };
-    const viaByItem = new Map(vias.map(v => [v.item, v]));
-    LC.viasUnderSmd(vias.map(v => v.item), queryPads, {contains: (pad, at) => pointDistToPad(K, at, pad, 1e-9) <= 1e-9}, ({via: v, pad, filled}) => {
-      const viaSubj = viaByItem.get(v);
-      const layer = pad.layer || (pad.span[0] === 0 ? "Top" : pad.span[0] === 127 ? "Bottom" : "Inner " + pad.span[0]);
-      const padSubj = pad.layer === layer ? pad : {...pad, layer};
-      const rv = R.first("viasUnderSmd", viaSubj), rp = R.first("viasUnderSmd", padSubj);
-      const r = rv && rp ? (rp.priority < rv.priority ? rp : rv) : (rp || rv);
+    let queryPads;
+    if (activeVias.length <= 8 || activeVias.length * smds.length <= 512) {
+      queryPads = (v, fn) => {
+        const at = v.at, vx = at ? at[0] : v.item.x, vy = at ? at[1] : v.item.y;
+        const sp = v.span, s0 = sp ? sp[0] : 0, s1 = sp ? sp[1] : 127;
+        scanPads(smds, vx, vy, s0, s1, fn, null);
+      };
+    } else {
+      const grid = new Map(), bigPads = [];
+      const gx0 = vx0 - 1e-9, gy0 = vy0 - 1e-9, gx1 = vx1 + 1e-9, gy1 = vy1 + 1e-9;
+      for (let i = 0; i < smds.length; i++) {
+        const pad = smds[i], b = pad.box;
+        if (b[2] < gx0 || b[0] > gx1 || b[3] < gy0 || b[1] > gy1) continue;
+        const x0 = Math.floor(b[0] * 0.5), x1 = Math.floor(b[2] * 0.5);
+        const y0 = Math.floor(b[1] * 0.5), y1 = Math.floor(b[3] * 0.5);
+        if (x0 < -1048576 || x1 >= 1048576 || y0 < -1048576 || y1 >= 1048576 || (x1 - x0 + 1) * (y1 - y0 + 1) > 64) {
+          bigPads.push(pad);
+          continue;
+        }
+        for (let x = x0; x <= x1; x++) {
+          const row = (x + 1048576) * 2097152 + 1048576;
+          for (let y = y0; y <= y1; y++) {
+            const k = row + y;
+            let bucket = grid.get(k);
+            if (!bucket) grid.set(k, [pad]);
+            else bucket.push(pad);
+          }
+        }
+      }
+      queryPads = (v, fn) => {
+        const at = v.at, vx = at ? at[0] : v.item.x, vy = at ? at[1] : v.item.y;
+        const sp = v.span, s0 = sp ? sp[0] : 0, s1 = sp ? sp[1] : 127;
+        scanPads(bigPads, vx, vy, s0, s1, fn, null);
+        const x0 = Math.floor((vx - 1e-9) * 0.5), x1 = Math.floor((vx + 1e-9) * 0.5);
+        const y0 = Math.floor((vy - 1e-9) * 0.5), y1 = Math.floor((vy + 1e-9) * 0.5);
+        if (x1 < -1048576 || x0 >= 1048576 || y1 < -1048576 || y0 >= 1048576) return;
+        const cx0 = x0 < -1048576 ? -1048576 : x0, cx1 = x1 > 1048575 ? 1048575 : x1;
+        const cy0 = y0 < -1048576 ? -1048576 : y0, cy1 = y1 > 1048575 ? 1048575 : y1;
+        const seen = cx0 !== cx1 || cy0 !== cy1 ? new Set() : null;
+        for (let x = cx0; x <= cx1; x++) {
+          const row = (x + 1048576) * 2097152 + 1048576;
+          for (let y = cy0; y <= cy1; y++) {
+            const bucket = grid.get(row + y);
+            if (bucket) scanPads(bucket, vx, vy, s0, s1, fn, seen);
+          }
+        }
+      };
+    }
+
+    const singleRule = rulesList.length === 1 && K.allScope?.(rulesList[0].scope) ? rulesList[0] : null;
+    LC.viasUnderSmd(activeVias, queryPads, {contains: (pad, at) => pointDistToPad(K, at, pad, 1e-9) <= 1e-9}, ({via: viaSubj, pad, filled}) => {
+      const v = viaSubj.item;
+      let r = singleRule;
+      if (!r) {
+        const layer = pad.layer || (pad.span[0] === 0 ? "Top" : pad.span[0] === 127 ? "Bottom" : "Inner " + pad.span[0]);
+        const padSubj = pad.layer === layer ? pad : {...pad, layer};
+        const rv = R.first("viasUnderSmd", viaSubj), rp = R.first("viasUnderSmd", padSubj);
+        r = rv && rp ? (rp.priority < rv.priority ? rp : rv) : (rp || rv);
+      }
       if (!r || r.allowed || (filled && r.allowFilled)) return;
       const ipc = v.ipc4761 && v.ipc4761 !== "none" ? v.ipc4761 : "none";
       const padShort = pad.part ? (pad.part.ref || pad.id) + "-" + (pad.pin ?? "?") : "Pad " + (pad.pin || pad.id);
@@ -652,7 +735,7 @@ globalThis.WaffleMoreRules = (() => {
         detail: filled
           ? "Filled via under SMD pad " + padShort + " is disallowed by rule " + r.name + "."
           : "Unfilled via (IPC-4761 " + ipc + ") under SMD pad " + padShort + (r.allowFilled ? "; fill/cap (IPC-4761 V–VII) or move via outside pad." : " is disallowed."),
-        at: [v.x, v.y], otherAt: pad.at
+        at: viaSubj.at || [v.x, v.y], otherAt: pad.at
       });
     });
     return vias.length;

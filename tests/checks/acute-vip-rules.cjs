@@ -52,6 +52,9 @@ const makeRule = (type, name, props = {}) => {
   return Object.assign(r, props);
 };
 
+const objKey = (...ids) => ids.filter(Boolean).sort().join(",");
+const drcKey = v => objKey(v.id, v.otherId);
+const typeKey = v => [v.type, v.id, v.otherId || ""].join(":");
 let uid = 0;
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const track = (net, layer, points, extra = {}) => ({id: "tr" + (++uid), kind: "track", net, layer, width: 0.2, points, ...extra});
@@ -314,8 +317,8 @@ test("online DRC: incremental track/via/part/fill edits match batch & respect ki
       const from = eng.at(), ch = from != null ? U.changed(doc, from) : null;
       return eng.update(doc, defs, rules, {project, journal: U, ...(ch ? {from, to: ch.seq, ids: ch.ids, items: ch.items} : null)});
     };
-    const batchViolations = () => D.batch(doc, defs, rules, {types: ["acuteAngle", "viasUnderSmd"]}).violations.map(v => [v.type, v.id, v.otherId || ""].join(":")).sort();
-    const onlineViolations = r => r.violations.filter(v => v.type === "acuteAngle" || v.type === "viasUnderSmd").map(v => [v.type, v.id, v.otherId || ""].join(":")).sort();
+    const batchViolations = () => D.batch(doc, defs, rules, {types: ["acuteAngle", "viasUnderSmd"]}).violations.map(typeKey).sort();
+    const onlineViolations = r => r.violations.filter(v => v.type === "acuteAngle" || v.type === "viasUnderSmd").map(typeKey).sort();
 
     let r = run();
     assert.deepEqual(onlineViolations(r), []);
@@ -411,12 +414,12 @@ test("Insights vs DRC parity and checks.js merging & shadowing", () => {
   const drcRes = D.batch(doc, defs, rules, {types: ["acuteAngle", "viasUnderSmd"]});
   const insRes = I.analyze(project, doc, defs, {prefs: false, checks: ["acuteAngle", "viaInPad"], settings: {acuteAngle: {angle: 90}}});
 
-  const drcAcute = drcRes.violations.filter(v => v.type === "acuteAngle").map(v => [v.id, v.otherId || ""].filter(Boolean).sort().join(",")).sort();
-  const insAcute = insRes.insights.filter(i => i.check === "acuteAngle").map(i => i.objects.slice().sort().join(",")).sort();
+  const drcAcute = drcRes.violations.filter(v => v.type === "acuteAngle").map(drcKey).sort();
+  const insAcute = insRes.insights.filter(i => i.check === "acuteAngle").map(i => objKey(...i.objects)).sort();
   assert.deepEqual(drcAcute, insAcute, "Insights and DRC report exact same acute corners & junctions");
 
-  const drcVip = drcRes.violations.filter(v => v.type === "viasUnderSmd").map(v => [v.id, v.otherId].sort().join(",")).sort();
-  const insVip = insRes.insights.filter(i => i.check === "viaInPad").map(i => i.objects.slice().sort().join(",")).sort();
+  const drcVip = drcRes.violations.filter(v => v.type === "viasUnderSmd").map(drcKey).sort();
+  const insVip = insRes.insights.filter(i => i.check === "viaInPad").map(i => objKey(...i.objects)).sort();
   assert.deepEqual(drcVip, insVip, "Insights and DRC report exact same unfilled vias under SMD pads");
 
   // Deduplication & merging in checks.js
@@ -520,7 +523,7 @@ test("acuteAngle geometry edge cases: closed tracks, X/T/self/multi-way/multi-ne
   assert.equal(compCheck.diagnostics.length, 0, "IsTrack scope compiles cleanly");
   const res = D.batch(doc, defs, rules, {types: ["acuteAngle"]});
   const ins = I.analyze(project, doc, defs, {prefs: false, checks: ["acuteAngle"], settings: {acuteAngle: {angle: 90}}});
-  const hasDrc = (a, b = null) => res.violations.some(v => (b ? [v.id, v.otherId].sort().join() === [a, b].sort().join() : v.id === a && !v.otherId));
+  const hasDrc = (a, b = null) => res.violations.some(v => drcKey(v) === objKey(a, b));
 
   // Closed tracks: closing vertex P[0] + corner P[1] caught on both; cornerFix works on index 0
   const closedHits = res.violations.filter(v => v.id === "tClosed");
@@ -528,7 +531,7 @@ test("acuteAngle geometry edge cases: closed tracks, X/T/self/multi-way/multi-ne
   assert.equal(res.violations.filter(v => v.id === "tClosedDup").length, 2, "closed track with duplicate end catches closing vertex and corner");
 
   // X-crossing (single hit, not duplicated for both opposite wedges), interior T-junction, self-junctions
-  assert.equal(res.violations.filter(v => [v.id, v.otherId].sort().join() === "tX1,tX2").length, 1, "line-line X-crossing flagged once");
+  assert.equal(res.violations.filter(v => drcKey(v) === objKey("tX1", "tX2")).length, 1, "line-line X-crossing flagged once");
   assert.ok(hasDrc("tTHost", "tTBent"), "interior-vertex T-junction caught");
   assert.ok(hasDrc("tSelfLoop"), "unclosed self-loop junction caught");
   assert.ok(hasDrc("tSelfCross"), "same-track self-X-crossing caught");
@@ -607,13 +610,13 @@ test("multi-corner/multi-via shadowing & merging, bridging via, 89.996° formatt
   rules.list.find(r => r.name === "Wide45").priority = 3;
   rules.list.find(r => r.name === "Thin90").priority = 2;
   const swapRes = D.batch(doc, defs, rules, {types: ["acuteAngle"]});
-  assert.ok(swapRes.violations.some(v => [v.id, v.otherId].sort().join() === "tPrioA,tPrioB"), "higher-priority Thin90 (minAngle=90) catches 60° junction");
+  assert.ok(swapRes.violations.some(v => drcKey(v) === objKey("tPrioA", "tPrioB")), "higher-priority Thin90 (minAngle=90) catches 60° junction");
 
   // Equal priority in compiled set breaks ties by stricter minAngle=90
   const compTie = R.compiled(doc, {rules, defs, project});
   for (const r of compTie.byType.acuteAngle) if (r.name === "Wide45" || r.name === "Thin90") r.priority = 2;
   const tieRes = R.drc(doc, defs, rules, {compiled: compTie, types: ["acuteAngle"]});
-  assert.ok(tieRes.violations.some(v => [v.id, v.otherId].sort().join() === "tPrioA,tPrioB"), "equal priority breaks ties by stricter minAngle=90");
+  assert.ok(tieRes.violations.some(v => drcKey(v) === objKey("tPrioA", "tPrioB")), "equal priority breaks ties by stricter minAngle=90");
 
   // 89.996° formatting: never shows 90° < 90°
   const v90 = drcRes.violations.find(v => v.id === "t89996");
@@ -676,6 +679,71 @@ test("multi-corner/multi-via shadowing & merging, bridging via, 89.996° formatt
   } finally {
     K.clear();
   }
+});
+
+// 10. Regression: acuteAnglesGen out-of-box clean vertices do not poison done, local grid & bigSegs, and viasUnderSmd grid + pad shapes
+test("acuteAnglesGen done/scope ordering regression, large-group grid/bigSegs, and viasUnderSmd grid/shapes", () => {
+  const inBox = (p, b) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3];
+  const boxes = [[8, -2, 14, 2]];
+  // tClean overlaps boxes at [12, 0] while its other end [0, 0] is OUTSIDE boxes.
+  // tDirty meets tClean at [0, 0] at 45° and IS in dirty; tClean's clean out-of-box vertex must NOT poison done!
+  const tClean = track("SIG", "Top", [[0, 0], [12, 0]], {id: "tClean"});
+  const tDirty = track("SIG", "Top", [[10, 1], [0, 0], [5, 5]], {id: "tDirty"});
+  const tOtherClean = track("SIG", "Top", [[0, 20], [12, 20]], {id: "tOtherClean"});
+  const tOtherEnd = track("SIG", "Top", [[0, 20], [5, 25]], {id: "tOtherEnd"});
+  const tUnrelatedNear = track("OTHER", "Top", [[0, 0], [5, 5]], {id: "tUnrelatedNear"});
+  const hits = globalThis.WaffleLandContours.acuteAngles([tClean, tDirty, tOtherClean], {
+    near: [tClean, tDirty, tOtherClean, tOtherEnd, tUnrelatedNear],
+    boxes,
+    dirty: new Set(["tDirty"]),
+    limit: 90,
+    inBox
+  });
+  const jHits = hits.filter(h => h.kind === "junction");
+  assert.equal(jHits.length, 1, "dirty junction at out-of-box [0,0] is reported once while unrelated clean out-of-box junction is skipped");
+  assert.equal(objKey(...jHits[0].objects), objKey("tClean", "tDirty"));
+
+  // Large (layer, net) group (> 16 segs) + huge (> 64 grid cells) segment + viasUnderSmd grid (> 8 vias, > 512 pairs) + shapes
+  const gridItems = [track("BIG", "Top", [[0, 0], [200, 0], [190, 5]], {id: "tHuge"})];
+  for (let i = 0; i < 18; i++) gridItems.push(track("BIG", "Top", [[i * 4, 10], [i * 4 + 2, 10]], {id: "tSeg" + i}));
+  gridItems.push(track("BIG", "Top", [[190, 5], [195, 5]], {id: "tHugeJoin"}));
+  const shapesDef = {
+    id: "shapes4", name: "SHAPES4", prefix: "U",
+    footprint: {
+      shapes: [],
+      pads: [
+        {number: "1", x: 0, y: 0, w: 2.0, h: 2.0, shape: "round"},
+        {number: "2", x: 6, y: 0, w: 3.0, h: 1.4, shape: "obround"},
+        {number: "3", x: 12, y: 0, w: 2.0, h: 2.0, shape: "octagon"},
+        {number: "4", x: 18, y: 0, w: 3.0, h: 3.0, shape: "custom", poly: [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [0.2, 0.2], [-1.5, 1.5]]}
+      ]
+    }
+  };
+  for (let p = 0; p < 15; p++) {
+    gridItems.push({id: "uS" + p, kind: "part", def: "shapes4", ref: "U" + (p + 1), x: 10, y: 30 + p * 6, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "GND", "3": "GND", "4": "GND"}});
+  }
+  // 10 active vias (4 hitting round/obround/octagon/concave-custom pads, 6 outside) -> 10 * 60 = 600 > 512 -> triggers 2mm grid path
+  gridItems.push(
+    via("GND", 10.2, 30.2, {id: "vRound"}),
+    via("GND", 16.8, 30.0, {id: "vOval"}),
+    via("GND", 22.0, 30.0, {id: "vOct"}),
+    via("GND", 28.0, 29.2, {id: "vConcaveIn"}),
+    via("GND", 28.0, 31.0, {id: "vConcaveNotch"}) // inside bbox of concave L-shape custom pad, outside actual copper
+  );
+  for (let k = 0; k < 5; k++) gridItems.push(via("GND", 60 + k * 2, 30, {id: "vClr" + k}));
+
+  const {doc, defs, rules} = makeProject(gridItems, [
+    makeRule("acuteAngle", "AllAA", {scope: ALL(), minAngle: 90}),
+    makeRule("viasUnderSmd", "AllVIP", {scope: ALL(), allowed: false, allowFilled: true})
+  ], [shapesDef]);
+  const res = D.batch(doc, defs, rules, {types: ["acuteAngle", "viasUnderSmd"]});
+  assert.ok(res.violations.some(v => v.type === "acuteAngle" && v.id === "tHuge"), "corner on >64-cell segment caught");
+  assert.ok(res.violations.some(v => v.type === "acuteAngle" && drcKey(v) === objKey("tHuge", "tHugeJoin")), "junction on >64-cell segment in bigSegs caught");
+  assert.deepEqual(
+    res.violations.filter(v => v.type === "viasUnderSmd").map(v => v.id).sort(),
+    ["vConcaveIn", "vOct", "vOval", "vRound"],
+    "viasUnderSmd 2mm grid + pointDistToPad catches round, obround, octagon, and concave custom pad hits while excluding notch"
+  );
 });
 
 console.log("PASS acute-vip-rules (" + passed + " tests passed)");
