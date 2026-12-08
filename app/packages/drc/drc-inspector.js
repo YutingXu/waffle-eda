@@ -42,7 +42,7 @@ globalThis.WaffleDRCInspector = (() => {
   // A problem in the check store's shape (a schematic one); a DRC violation has its own object.
   const unified = v => !!v && typeof v.key === "string" && typeof v.check === "string" && Array.isArray(v.objects);
   function navigable(docId) { return K()?.navigable ? K().navigable(docId, host) : (V()?.violations?.(docId) || []).filter(v => v.type !== "unrouted" && (v.at || v.otherAt)); }
-  const key = v => !v ? "" : unified(v) ? v.key : v.type + "|" + (v.ruleName || "") + "|" + [v.id, v.otherId].filter(Boolean).sort().join("|");
+  const key = v => !v ? "" : unified(v) ? v.key : v.type + "|" + (v.ruleName || "") + "|" + [v.id, v.otherId].filter(Boolean).sort().join("|") + (v.subject?.clearanceKey ? "|" + v.subject.clearanceKey : "");
   // The same violation after online DRC re-checked: identity, else rule + objects (nearest point).
   function relocate(v, list) {
     if (!v) return null;
@@ -65,7 +65,9 @@ globalThis.WaffleDRCInspector = (() => {
   function objects(v) {
     const names = String(v.title || "").split(/\s+↔\s+/).filter(Boolean), ids = [v.id, v.otherId].filter((x, i, a) => x && a.indexOf(x) === i);
     if (!ids.length) return names.map(text => ({id: null, text}));
-    return ids.map((id, i) => ({id, text: names[i] || names[0] || id}));
+    const out = ids.map((id, i) => ({id, text: names[i] || names[0] || id}));
+    for (let i = ids.length; i < names.length; i++) out.push({id: null, text: names[i]});
+    return out;
   }
 
   // ------------------------------------------------------------------ DOM

@@ -293,7 +293,7 @@ globalThis.WaffleReleaseUI = (() => {
         const h = el("div", null, "ui-section-head rel-group-head");
         const countEl = el("span", outs.filter(([o]) => o.enabled).length + " of " + outs.length + " on", "rel-hint rel-on");
         groupCountEls.set(g.id, countEl);
-        const addableKinds = () => g.kinds.filter(k => (k !== "odb" || globalThis.WafflePrefs?.get("butter.odb") === true)
+        const addableKinds = () => g.kinds.filter(k => (k !== "odb" || (globalThis.WafflePrefs ?? globalThis.WafflePref)?.get("butter.odb") !== false)
           && (k !== "readme" || !current.set.outputs.some(o => o.kind === "readme")));
         const addMenu = () => addableKinds().map(k => ({
           label: J().KINDS[k].label,
@@ -584,7 +584,7 @@ globalThis.WaffleReleaseUI = (() => {
         field("Label", input(out.label || "", v => { if (v.trim()) out.label = v; else delete out.label; onLabelChange?.(v.trim()); }, {"aria-label": "Output label", placeholder: K?.label || out.kind})),
         field("Sub-folder", input(out.folder ?? "", v => { out.folder = v; }, {"aria-label": "Sub-folder", placeholder: K?.folder || "(top level)"}))
       );
-      let tileScaleRow;
+      let tileScaleRow, bottomConvRow, bottomConvSelect;
       for (const [key, label, type, values, hint, attributes] of K?.fields || []) {
         const v = out.options[key], set = x => { if (x === "" || x === undefined) delete out.options[key]; else out.options[key] = x; };
         if (out.kind === "pdf" && key.startsWith("infinite") && !live().documents.some(d => d.sheet?.infinite === true)) continue;
@@ -593,14 +593,27 @@ globalThis.WaffleReleaseUI = (() => {
           {type: "number", min: "0.000001", step: "any", "aria-label": label, placeholder: String(values)});
         else if (type === "bool") c = check(v ?? values, x => set(x), label);
         else if (type === "select") c = choose(values, key === "infiniteLayout" && !values.some(([k]) => k === v) ? "" : v ?? values[0][0], x => {
-          set(x); if (key === "infiniteLayout" && tileScaleRow) tileScaleRow.hidden = x !== "tile";
+          set(x);
+          if (key === "infiniteLayout" && tileScaleRow) tileScaleRow.hidden = x !== "tile";
+          if (key === "assembler") {
+            if (x !== "custom") {
+              delete out.options.bottomConvention;
+              if (bottomConvSelect) bottomConvSelect.value = "";
+            }
+            if (bottomConvRow) bottomConvRow.hidden = x !== "custom";
+          }
         }, label);
         else if (type === "number") c = input(v ?? "", x => set(x === "" ? undefined : Number(x)), {type: "number", step: "0.01", "aria-label": label, placeholder: String(values), ...attributes});
         else if (type === "count") c = input(v == null ? "" : String(v), x => { if (x === "") out.options[key] = null; else if (Number.isInteger(+x) && +x >= 0) out.options[key] = +x; }, {type: "number", min: "0", step: "1", "aria-label": label});
         else if (type === "view") { const views = globalThis.WaffleBOM?.views(live()) || []; c = choose([["", "Default columns"], ...views.map(w => [w.name, w.name])], v || "", x => set(x || undefined), label); }
-        else c = input(v ?? "", x => set(x || undefined), {"aria-label": label, placeholder: String(values || "")});
+        else {
+          const textVal = key === "rotationOverrides" && Array.isArray(v) && globalThis.WafflePickAndPlace?.formatOverrides
+            ? globalThis.WafflePickAndPlace.formatOverrides(v) : (v ?? "");
+          c = input(textVal, x => set(x || undefined), {"aria-label": label, placeholder: String(values || "")});
+        }
         const row = field(label, c, hint);
         if (key === "infiniteScale") { tileScaleRow = row; row.hidden = out.options.infiniteLayout !== "tile"; }
+        if (key === "bottomConvention") { bottomConvRow = row; bottomConvSelect = c; row.hidden = out.options.assembler !== "custom" && !out.options.bottomConvention; }
         box.append(row);
       }
       return box;

@@ -378,18 +378,20 @@ globalThis.WaffleFabPresets = (() => {
         "CPL: " + val(o.cpl.columns).join(", ") + " in mm; rotation in degrees, counter-clockwise; check JLC's placement preview."])});
   }
   // A release job set (File › Release…) for a preset: the vendor bundle with the DFM gate on.
-  function releaseSet(id) {
+  function releaseSet(id, opts = {}) {
     const p = get(id);
     if (!p) fail("Unknown fab preset " + id + ".");
     const L = outputLayout(p.vendor), o = (kind, options = {}, extra = {}) => ({id: kind, kind, enabled: true, options, ...extra});
+    const pnpOpts = {style: L.pnp.style, units: "mm", name: L.pnp.name, ...(opts.assembler ? {assembler: opts.assembler} : {}), ...(opts.centroid ? {centroid: opts.centroid} : {})};
     return {name: p.name + " order", fabPreset: p.id, package: {mode: "vendor", vendor: p.vendor}, folder: "{project}-{rev}-" + p.vendor + "-{date}",
       description: "The files " + p.vendor + " asks for, from the " + p.name + " preset.", gates: {dfm: true}, outputs: [
         o("drc", {failOver: 0, format: "html"}),
         o("gerber", {units: L.gerberUnits, drillUnits: L.drillUnits, readme: false, pack: L.gerberZip, x2: L.x2}, {folder: ""}),
         o("bom", {style: L.bom.style, format: L.bom.format, source: "pcb", name: L.bom.name}, {folder: ""}),
-        o("pnp", {style: L.pnp.style, units: "mm", name: L.pnp.name}, {folder: ""}),
+        o("pnp", pnpOpts, {folder: ""}),
         o("notes", {vendor: p.vendor}, {folder: ""}), o("readme")]};
   }
+  const pnpAssemblerFor = vendor => globalThis.WafflePickAndPlace?.assemblerForVendor?.(vendor) || "none";
 
   // ---------------------------------------------------------------- headless (MCP)
   function presetRow(p, full) {
@@ -551,5 +553,5 @@ globalThis.WaffleFabPresets = (() => {
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({FORMAT, VERSION, VENDORS, define, readData, load, loadAll, vendors, get, list, unverified, sourceOf, limits, plan, apply, update, recordOf,
-    outputLayout, releaseSet, profilesFor, ruleRecords, headless, open, attach, val, hash});
+    outputLayout, releaseSet, pnpAssemblerFor, profilesFor, ruleRecords, headless, open, attach, val, hash});
 })();

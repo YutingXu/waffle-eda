@@ -119,8 +119,10 @@ assert.deepEqual(JSON.parse(P.exportJSON()).values, optIns);
 P.reset();
 // A graduated Butter feature (WafflePrefs.GRADUATED) is on by default in prefs and labs alike.
 // A stored false still turns it off; Reset brings the default back. Beta features stay off.
-assert.deepEqual(P.GRADUATED, ["links", "query", "tables", "slides", "datasheets", "drop"]);
+assert.deepEqual(P.GRADUATED, ["links", "query", "tables", "slides", "datasheets", "drop", "odb"]);
 assert.ok(Object.isFrozen(P.GRADUATED));
+assert.equal(P.get("butter.odb"), true);
+assert.equal(labs.butterEnabled("odb"), true);
 assert.equal(P.get("butter.links"), true);
 assert.equal(labs.butterEnabled("links"), true);
 assert.equal(P.get("butter.query"), true);
@@ -158,5 +160,6 @@ const size=require("node:fs").readFileSync(require("../support/app-source-paths.
 // The Settings sidebar, responsive page picker and per-setting reset share the same lazy Preferences module.
 // 57,500 on 2026-11-29: the list of Butter features out of beta (GRADUATED), which get() and startup read before any lazy module loads.
 // 58,000 on 2026-11-30: Routing › Interactive routing defaults (conflictMode, glossEffort, pushVias) in DEFAULTS, CHOICES and READERS.
-assert.ok(size<58000,"prefs.js "+size+" bytes");
+// 60,500 on 2026-12-07: Schematic › separate visible/electrical grid defaults, autoSplitWire and convertSpecialStrings on the existing Schematic page.
+assert.ok(size<60500,"prefs.js "+size+" bytes");
 console.log("SHIM-OK prefs");

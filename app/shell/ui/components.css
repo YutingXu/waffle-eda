@@ -456,7 +456,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 .ui-canvas-tools:where([data-canvas-tools=right]) > :where(button) {min-width:28px;height:var(--ctl-h);padding:0 var(--s-8);border:1px solid transparent;border-radius:var(--r-sm);background:transparent;color:var(--tool-ink);font:inherit;font-size:var(--fs-12);cursor:default}
 :where(:root:not([data-pointer=touch]) .ui-canvas-tools) > button:hover:not(:disabled) {background:var(--ui-canvas-tools-hover,var(--button-hover));color:var(--ui-canvas-tools-hover-ink,var(--tool-ink))}
 .ui-canvas-tools:where([data-canvas-tools=right]) > :where(button):focus-visible {outline:2px solid var(--focus);outline-offset:-1px}
-.ui-canvas-tools:where([data-canvas-tools=right]) > :where(button):is(.is-on,[aria-expanded=true]) {background:var(--pressed);border-color:var(--line-strong);color:var(--ink-strong)}
+.ui-canvas-tools:where([data-canvas-tools=right]) > :where(button):is(.is-on,[aria-expanded=true],[aria-pressed=true]) {background:var(--pressed);border-color:var(--line-strong);color:var(--ink-strong)}
 
 .ui-editor-tab-strip {display:flex;align-items:stretch;flex:none;height:var(--chrome-tab-height)}
 .ui-editor-tab-strip:where([data-tab-strip=documents],[data-tab-strip=pane]) {gap:1px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;background:var(--app);padding:0 1px}

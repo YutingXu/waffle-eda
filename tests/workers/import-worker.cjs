@@ -34,7 +34,7 @@ if (!isMainThread) {
   const workers = [];
   function host({bundle=true, broken=false, crash=false, noWorker=false, recording=false}={}) {
     const stats={opened:[],probes:[],fallback:0,sourceFallback:0,exportMessages:[]};
-    let odbEnabled = false;
+    let odbEnabled = true;
     class BrowserWorker {
       constructor(url) {
         if (broken) throw Error("This origin cannot start a worker");
@@ -73,7 +73,7 @@ if (!isMainThread) {
       page.performance = performance;
       for (const file of ["performance-diagnostics.js", "diagnostics.js"]) vm.runInContext(fileText(file),page);
     }
-    return {api:page.WaffleImport,stats,diagnostics:page.WaffleDiagnostics,enableOdb() {odbEnabled = true;}};
+    return {api:page.WaffleImport,stats,diagnostics:page.WaffleDiagnostics,enableOdb() {odbEnabled = true;},disableOdb() {odbEnabled = false;}};
   }
   function sourceBoard() {
     const compound=CFB.utils.cfb_new();
@@ -295,7 +295,7 @@ if (!isMainThread) {
         "the worker preserves KiCad's fill after linking board and custom via limits");
     }
     for(const bundle of [true,false]) {
-      const {api,stats,enableOdb} = host({bundle});
+      const {api,stats,enableOdb,disableOdb} = host({bundle});
       await verifyFrameExports(api);
       await verifyImportedScope(api);
       const largeHeader = new Uint8Array(1024*1024);
@@ -314,7 +314,9 @@ if (!isMainThread) {
       assert.equal(out.report.translator,"kicad");assert.equal(out.report.direction,"export");
       assert.ok(out.files.some(file=>file.name.endsWith(".kicad_pcb") && /kicad_pcb/.test(file.text)));
       await assert.rejects(api.export("legacy",result.model),/legacy has no export translator/);
-      await assert.rejects(api.export("odb",result.model), /Enable ODB\+\+ output in Experimental features/);
+      disableOdb();
+      await assert.rejects(api.export("odb",result.model), /ODB\+\+ output is disabled/);
+      enableOdb();
       const {model} = await api.import(kiCadFiles,{translator:"kicad"});
       const opts = {date:"2026-11-22T12:00:00Z",documentId:model.documents.find(d=>d.kind==="pcb").id};
       const expected = await Promise.all(["fabrication","ipc2581"].map(id=>api.export(id,model,opts)));

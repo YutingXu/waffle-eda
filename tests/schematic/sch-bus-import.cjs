@@ -182,12 +182,12 @@ function altiumAscii() {
   assert.equal(S.componentKind({componentKind:"Net Tie (No BOM)"}), "netTieNoBom");
   assert.equal(S.componentKind({componentKind:2}), "graphical");
   const kinds = doc.items.reduce((m, i) => (m[i.kind] = (m[i.kind] || 0) + 1, m), {});
-  assert.deepEqual([kinds.noerc, kinds.bus, kinds.busentry, kinds.sheetsymbol], [1, 1, 1, 1]);
+  assert.deepEqual([kinds.noerc, kinds.bus, kinds.busentry, kinds.sheetsymbol, kinds.harnessconnector], [1, 1, 1, 1, 1]);
   const sym = doc.items.find(i => i.kind === "sheetsymbol");
   assert.deepEqual([sym.name, sym.file, sym.entries.map(e => e.name + ":" + e.side)], ["Child", "Child.SchDoc", ["D[0..3]:left", "BUSH:right"]]);
+  assert.equal(sym.entries.find(e => e.name === "BUSH").harnessType, "SPI");
+  assert.equal(doc.items.find(i => i.kind === "netlabel" && i.text === "UART")?.harnessType, "UART");
   const notes = res.notes.join(" ");
-  assert.match(notes, /Harnesses are not imported: 2 × harness ports and sheet entries \(UART, SPI\)/);
-  assert.match(notes, /Omitted 1 × harness connectors/);
   assert.match(notes, /Component types kept for ERC and BOM: 1 × graphical, 1 × mechanical, 1 × net tie \(no BOM\), 1 × jumper/);
   // ERC: no pin messages for graphical or mechanical parts; R1 pin 1 has a No ERC marker.
   const p = A.project("Kinds"); p.documents = [doc]; p.library = res.library; A.validate(p);
@@ -196,7 +196,6 @@ function altiumAscii() {
   assert.ok(!pins.some(t => /^(LOGO1|HS1)-/.test(t)), pins.join(","));
   assert.ok(pins.includes("R1-2") && !pins.includes("R1-1"), "R1-2 reported, R1-1 has a No ERC marker: " + pins.join(","));
   assert.ok(!msgs.some(m => /LOGO1/.test(m.text)), "graphical parts are not annotated, footprinted or netlisted");
-  assert.ok(msgs.some(m => m.check === "importNotice" && /harness ports/.test(m.text)), "ERC says harnesses were not imported");
   // BOM: graphical, mechanical and net tie (no BOM) parts are left out.
   const c = WaffleBOM.collect(p, {source:"schematic"}), why = Object.fromEntries(c.excluded.map(e => [e.ref, e.reason]));
   assert.deepEqual(["LOGO1", "HS1", "NT1", "R1", "W1"].map(r => why[r] === "Not in BOM"), [true, true, true, false, false], JSON.stringify(why));
@@ -300,6 +299,6 @@ let real = 0;
   const t = realSet("eagle-thingplus-c6");
   if (t) {real++; assert.equal(t.ties.filter(x => x.startsWith("s:")).length, 8, "every NC jumper on the schematic"); assert.equal(t.shorts, 0);}
   const cs = realSet("altium-cubesat-eps");
-  if (cs) {real++; assert.ok(cs.notes.some(n => /Harnesses are not imported: 2 × harness ports and sheet entries \(UART\)/.test(n)), cs.notes.join(" | "));}
+  if (cs) {real++; assert.ok(cs.p.documents.some(d => d.items.some(i => i.harnessType === "UART" || i.entries?.some(e => e.harnessType === "UART"))), "cubesat-eps preserves UART harnessType");}
 }
 console.log("sch-bus-import: all checks passed" + (real ? " (" + real + " real designs)" : " (real designs not present; synthetic checks only)"));

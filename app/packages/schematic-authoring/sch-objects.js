@@ -23,7 +23,11 @@
 //   document.hopOvers true draws hop-overs at unjoined wire crossings.
 globalThis.WaffleSchObjects = (() => {
   const A = Waffle;
-  const KINDS = new Set(["power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "noerc", "textframe", "image"]);
+  const KINDS = new Set(["power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image", "compilemask", "blanket"]);
+  const DIRECTIVE_TYPES = ["netClass", "diffPair", "rule", "parameterSet"];
+  const DIRECTIVE_COLORS = {netClass:"#0e7490", diffPair:"#6d28d9", rule:"#b45309", parameterSet:"#334155"};
+  const NOERC_SYMBOLS = ["cross", "thinCross", "triangle", "circle", "checkbox"];
+  const SH = () => globalThis.WaffleSchHarness;
   const POWER = {circle:0, arrow:1, bar:2, wave:3, gnd:4, signal:5, earth:6};
   const POWER_TITLES = {gnd:"Power ground", signal:"Signal ground", earth:"Earth", bar:"Bar", arrow:"Arrow", circle:"Circle", wave:"Wave"};
   const IO = ["unspecified", "input", "output", "bidirectional"];
@@ -56,6 +60,18 @@ globalThis.WaffleSchObjects = (() => {
   const busMembers = text => isBus(text) ? busParts(text).map(p => p[0]) : [String(text || "")];
   const busWidth = text => isBus(text) ? busParts(text).length : 1;
   const busKind = text => !isBus(text) ? "" : GROUP.test(String(text).trim()) ? "group" : "vector";
+  function busRange(text) {
+    const m = BUS.exec(String(text || "").trim());
+    if (!m) return null;
+    const a = +m[2], b = +m[3];
+    if (Math.abs(b - a) > 1023) return null;
+    return {base:m[1], a, b, lo:Math.min(a, b), hi:Math.max(a, b), width:Math.abs(b - a) + 1};
+  }
+  function busMalformed(text) {
+    const s = String(text || "").trim();
+    if (!s || isBus(s) || repeatEntry(s) || /^\s*repeat\s*\(/i.test(s)) return false;
+    return /\[[^\]]*\.\.[^\]]*\]|\[\s*\]|\{\s*\}/.test(s) || s.split("[").length !== s.split("]").length || s.split("{").length !== s.split("}").length;
+  }
   // Member pairs joined when two differently named buses meet (KiCad's rule): vectors by
   // index (D[0..7] on DATA[0..15]: D3 = DATA3), groups by member name (A{TX RX} on B{TX RX}).
   function busAlias(a, b) {
@@ -116,10 +132,11 @@ globalThis.WaffleSchObjects = (() => {
   // Connection points, used for snapping, wire termination and connectivity nodes.
   function hotspots(i) {
     switch (i.kind) {
-      case "power": case "port": case "offsheet": case "noerc": return [[i.x, i.y]];
+      case "power": case "port": case "offsheet": case "noerc": case "directive": return [[i.x, i.y]];
       case "busentry": return [[i.x, i.y], busEntryEnd(i)];
       case "bus": return i.points.map(p => p.slice());
       case "sheetsymbol": return (i.entries || []).map(e => entryPoint(i, e));
+      case "harnessconnector": case "signalharness": return SH()?.hotspots(i) || [];
       default: return [];
     }
   }
@@ -127,8 +144,12 @@ globalThis.WaffleSchObjects = (() => {
   // entry), so wires ending on it join and are not dangling. Used by Waffle.connectivity
   // and the ERC graph alike, so both see the same nets.
   function netSources(i) {
-    if (i.kind === "power" || i.kind === "port" || i.kind === "offsheet") return i.text && !isBus(i.text) ? [[[i.x, i.y], i.text]] : [[[i.x, i.y], ""]];
+    if (i.kind === "power" || i.kind === "port" || i.kind === "offsheet") {
+      if (i.harnessType) return [[[i.x, i.y], ""]];
+      return i.text && !isBus(i.text) ? [[[i.x, i.y], i.text]] : [[[i.x, i.y], ""]];
+    }
     if (i.kind === "sheetsymbol") return (i.entries || []).map(e => [entryPoint(i, e), ""]);
+    if (i.kind === "harnessconnector") return SH()?.netSources(i) || [];
     return [];
   }
   // A local frame for drawing objects that turn in 90° steps.
@@ -164,6 +185,37 @@ globalThis.WaffleSchObjects = (() => {
     return {w, h, points:pts, textX:globalLabel ? (w + (Number(left) - Number(right)) * t) / 2 : w / 2};
   }
   const textWidth = (text, size = SIZE) => String(text || "").length * size * .62;
+  const RULE_TAGS = {
+    width: r => "Width" + ((r.preferred ?? r.min) != null ? " " + (r.preferred ?? r.min) + "mm" : ""),
+    clearance: r => "Clr" + (r.gap != null ? " " + r.gap + "mm" : ""),
+    diffPairsRouting: r => { const w = r.widthPreferred ?? r.widthMin, g = r.gapPreferred ?? r.gapMin; return "Diff" + (w != null ? " " + w + (g != null ? "/" + g : "") + "mm" : ""); },
+    length: r => "Len" + (r.max != null ? " ≤" + r.max + "mm" : ""),
+    matchedLengths: r => "Match ±" + (r.tolerance ?? 0.254) + "mm"
+  };
+  function directiveText(i) {
+    if (typeof i.text === "string" && i.text.trim()) return i.text.trim();
+    const parts = [];
+    if (i.netClass) parts.push("Class: " + i.netClass);
+    const pair = i.diffPair || (i.directiveKind === "diffPair" ? i.signal : "");
+    if (i.directiveKind === "diffPair" || i.diffPair || i.polarity === 1 || i.polarity === -1) {
+      const pol = i.polarity === 1 ? " (+)" : i.polarity === -1 ? " (−)" : "";
+      parts.push((pair ? "Diff: " + pair : "Diff Pair") + pol);
+    } else if (i.signal) parts.push("Sig: " + i.signal);
+    if (Array.isArray(i.rules) && i.rules.length) {
+      const r = i.rules[0], tag = r.name || RULE_TAGS[r.type]?.(r) || r.type || "Rule";
+      parts.push(tag + (i.rules.length > 1 ? " +" + (i.rules.length - 1) : ""));
+    }
+    if (!parts.length && Array.isArray(i.tags) && i.tags.length) parts.push(i.tags.join(", "));
+    return parts.join(" · ") || {netClass:"Net Class", diffPair:"Diff Pair", rule:"PCB Rule"}[i.directiveKind] || "Directive";
+  }
+  function directiveShape(i) {
+    const label = directiveText(i), stem = 2.0, h = 2.6, w = Math.max(4.5, textWidth(label, SIZE * .82) + 2.4);
+    return {label, stem, h, w};
+  }
+  const isFrame = i => i?.kind === "textframe" && i.role === "frame";
+  const frameBounds = i => [Math.min(i.x, i.x + i.w), Math.min(i.y, i.y + i.h), Math.max(i.x, i.x + i.w), Math.max(i.y, i.y + i.h)];
+  const rectContains = (b, r, eps = 1e-6) => b[0] >= r[0] - eps && b[1] >= r[1] - eps && b[2] <= r[2] + eps && b[3] <= r[3] + eps;
+  const ringDist = (ring, pt) => ring.reduce((d, a, k) => Math.min(d, A.nearSegment(pt, a, ring[(k + 1) % ring.length])), Infinity);
   function box(i) {
     const B = pts => A.bounds(pts);
     switch (i.kind) {
@@ -193,35 +245,138 @@ globalThis.WaffleSchObjects = (() => {
       }
       case "bus": {const b = A.bounds(i.points), r = (i.width || .6) / 2 + .2; return [b[0] - r, b[1] - r, b[2] + r, b[3] + r];}
       case "busentry": {const e = busEntryEnd(i); return [Math.min(i.x, e[0]) - .2, Math.min(i.y, e[1]) - .2, Math.max(i.x, e[0]) + .2, Math.max(i.y, e[1]) + .2];}
+      case "harnessconnector": case "signalharness": return SH()?.box(i) || [i.x - .5, i.y - .5, i.x + .5, i.y + .5];
       case "noerc": return [i.x - .9, i.y - .9, i.x + .9, i.y + .9];
+      case "directive": {
+        const s = directiveShape(i), f = frame(i), r = s.h / 2;
+        return B([[-.5, -r], [s.stem + s.w, -r], [s.stem + s.w, r], [-.5, r]].map(p => A.world(p, f)));
+      }
       case "image": if (i.asset && globalThis.WaffleNotebookImages) return WaffleNotebookImages.bounds(i);
       // Earlier projects store upright images as inline data.
-      case "textframe": return [Math.min(i.x, i.x + i.w), Math.min(i.y, i.y + i.h), Math.max(i.x, i.x + i.w), Math.max(i.y, i.y + i.h)];
+      case "textframe": case "compilemask": return frameBounds(i);
+      case "blanket": return Array.isArray(i.points) && i.points.length >= 3 ? A.bounds(i.points) : frameBounds(i);
       default: return [i.x - .5, i.y - .5, i.x + .5, i.y + .5];
     }
   }
-  const isFrame = i => i?.kind === "textframe" && i.role === "frame";
-  const frameBounds = i => [i.x, i.y, i.x + i.w, i.y + i.h];
+  function itemAuthoredBounds(i, defs) {
+    if (SIZED.has(i.kind)) return i.kind === "sheetsymbol" || i.kind === "harnessconnector" ? frameBounds(i) : box(i);
+    if (i.kind === "busentry") return A.bounds(hotspots(i));
+    if (i.kind === "part" || i.points) return A.bounds(A.itemPoints(i, defs?.get?.(i.def), "schematic"));
+    if (Number.isFinite(i.x) && Number.isFinite(i.y)) return [i.x, i.y, i.x, i.y];
+    return null;
+  }
+  const maskCache = new WeakMap(), EMPTY_MASK = new Set();
+  // Enabled compile masks exclude enclosed schematic items from connectivity, ERC, ECO and BOM.
+  function maskedIds(doc, defs) {
+    if (!doc || doc.kind !== "schematic" || !Array.isArray(doc.items)) return EMPTY_MASK;
+    const ver = globalThis.WaffleUndoStore?.documentVersions?.(doc);
+    if (ver) {
+      const hit = maskCache.get(doc);
+      if (hit && hit.itemsVer === ver.items && hit.libVer === ver.library && hit.items === doc.items && hit.len === doc.items.length && hit.defs === defs) return hit.set;
+    }
+    const cache = set => { if (ver) maskCache.set(doc, {itemsVer: ver.items, libVer: ver.library, items: doc.items, len: doc.items.length, defs, set}); return set; };
+    const masks = [];
+    for (const i of doc.items) if (i.kind === "compilemask" && i.enabled !== false && i.w > 0 && i.h > 0) masks.push(frameBounds(i));
+    if (!masks.length) return cache(EMPTY_MASK);
+    const out = new Set();
+    for (const i of doc.items) {
+      if (i.kind === "compilemask" || i.kind === "blanket") continue;
+      const b = itemAuthoredBounds(i, defs);
+      if (b && masks.some(rect => rectContains(b, rect))) out.add(i.id);
+    }
+    return cache(out);
+  }
+  function pointInRing(pt, poly) {
+    let hit = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) hit = !hit;
+    }
+    return hit;
+  }
+  function blanketEdges(b) {
+    if (Array.isArray(b?.points) && b.points.length >= 3) return b.points;
+    const [x0, y0, x1, y1] = frameBounds(b);
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  }
+  const blanketPerimeter = (b, pt, tol = 1e-3) => !!b && !!pt && ringDist(blanketEdges(b), pt) <= tol;
+  function blanketContains(b, pt) {
+    if (!b || !pt) return false;
+    const eps = 1e-6;
+    if (Array.isArray(b.points) && b.points.length >= 3) return blanketPerimeter(b, pt, 1e-4) || pointInRing(pt, b.points);
+    const [x0, y0, x1, y1] = frameBounds(b);
+    return pt[0] >= x0 - eps && pt[0] <= x1 + eps && pt[1] >= y0 - eps && pt[1] <= y1 + eps;
+  }
+  function segmentsCross(a, b, c, d) {
+    const eps = 1e-6;
+    if (Math.max(a[0], b[0]) < Math.min(c[0], d[0]) - eps || Math.max(c[0], d[0]) < Math.min(a[0], b[0]) - eps ||
+        Math.max(a[1], b[1]) < Math.min(c[1], d[1]) - eps || Math.max(c[1], d[1]) < Math.min(a[1], b[1]) - eps) return false;
+    const cross = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    const o1 = cross(a, b, c), o2 = cross(a, b, d), o3 = cross(c, d, a), o4 = cross(c, d, b);
+    if ((o1 > eps && o2 < -eps || o1 < -eps && o2 > eps) && (o3 > eps && o4 < -eps || o3 < -eps && o4 > eps)) return true;
+    return A.nearSegment(c, a, b) <= eps || A.nearSegment(d, a, b) <= eps || A.nearSegment(a, c, d) <= eps || A.nearSegment(b, c, d) <= eps;
+  }
+  // Nets and wires covered by a blanket (reused by signals.js and ERC/ECO rule directives).
+  function blanketNets(doc, defs, blanket, conn = null, masked = null) {
+    const nets = new Set(), wireIds = new Set(), items = [];
+    if (!doc || !blanket) return {nets, wireIds, items};
+    const c = conn || A.connectivity(doc, defs || new Map());
+    const mask = masked ?? maskedIds(doc, defs);
+    const ring = blanketEdges(blanket);
+    const addBusOrNet = name => { for (const m of isBus(name) ? busMembers(name) : [name]) if (m) nets.add(m); };
+    const wireIntersects = pts => pts.some(p => blanketContains(blanket, p)) || pts.some((q, n) => n > 0 && ring.some((a, k) => segmentsCross(pts[n - 1], q, a, ring[(k + 1) % ring.length])));
+    let busNetsByBus = null;
+    for (const i of doc.items) {
+      if (i === blanket || i.id === blanket.id || i.kind === "blanket" || i.kind === "compilemask" || mask.has(i.id)) continue;
+      if (i.kind === "wire" && !A.isImplicitWire?.(i) && i.points?.length >= 2) {
+        if (wireIntersects(i.points)) {
+          wireIds.add(i.id); items.push(i);
+          const n = c.byWire?.get(i.id) || i.net;
+          if (n) nets.add(n);
+        }
+      } else if (i.kind === "bus" && i.points?.length >= 2) {
+        if (wireIntersects(i.points)) {
+          items.push(i);
+          if (!busNetsByBus) {
+            busNetsByBus = new Map();
+            for (const bn of busNetworks(doc)) for (const b of bn.buses) busNetsByBus.set(b, bn);
+          }
+          for (const n of busNetsByBus.get(i)?.names || []) if (!mask.has(n.item?.id)) addBusOrNet(n.name);
+        }
+      } else if (i.kind === "part") {
+        const def = defs?.get?.(i.def);
+        let hitPart = false;
+        for (const pin of A.pins(i, def, "schematic")) {
+          if (pin.hidden || !blanketContains(blanket, pin.at)) continue;
+          const n = c.byPin?.get(i.id + "/" + pin.number);
+          if (n) nets.add(n);
+          hitPart = true;
+        }
+        if (hitPart) items.push(i);
+      } else if ((i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") && i.text) {
+        if (blanketContains(blanket, [i.x, i.y])) { addBusOrNet(i.text); items.push(i); }
+      }
+    }
+    return {nets, wireIds, items};
+  }
   // Membership uses authored geometry: labels and ports attach at their anchor; captions do not
   // change the owner of a symbol. A crossing wire or a partially enclosed symbol stays outside.
   function frameContents(doc, frame, defs, candidates = doc.items) {
     const rect = frameBounds(frame), eps = 1e-6;
     return candidates.filter(i => {
       if (i === frame || i.id === frame.id || A.isImplicitWire?.(i)) return false;
-      let b;
-      if (SIZED.has(i.kind)) b = i.kind === "sheetsymbol" ? frameBounds(i) : box(i);
-      else if (i.kind === "busentry") b = A.bounds(hotspots(i));
-      else if (i.kind === "part" || i.points) b = A.bounds(A.itemPoints(i, defs?.get(i.def), "schematic"));
-      else b = [i.x, i.y, i.x, i.y];
-      if (!b || !(b[0] >= rect[0]-eps && b[1] >= rect[1]-eps && b[2] <= rect[2]+eps && b[3] <= rect[3]+eps)) return false;
+      const b = itemAuthoredBounds(i, defs);
+      if (!b || !rectContains(b, rect, eps)) return false;
       return !isFrame(i) || b.some((n, k) => Math.abs(n - rect[k]) > eps);
     });
   }
   function hit(i, p, tol) {
-    if (isFrame(i)) {
+    if (isFrame(i) || i.kind === "compilemask" || i.kind === "blanket") {
+      if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) return ringDist(i.points, p);
       const [x,y,r,b] = frameBounds(i), [px,py] = p;
+      const title = i.text || (i.kind === "compilemask" ? "Compile Mask" : i.kind === "blanket" ? (i.netClass || i.diffPair || i.signal || "Blanket") : "");
       if (px >= x && px <= r && py >= y && py <= b) {
-        if (px <= x + Math.min(i.w, textWidth(i.text, SIZE * .88) + 4.0) && py <= y + Math.min(i.h, 1.0 + SIZE * .88 * 1.75)) return 0;
+        if (title && px <= x + Math.min(r - x, textWidth(title, SIZE * .88) + 4.0) && py <= y + Math.min(b - y, 1.0 + SIZE * .88 * 1.75)) return 0;
         return Math.min(px-x, r-px, py-y, b-py);
       }
     }
@@ -232,6 +387,7 @@ globalThis.WaffleSchObjects = (() => {
       return d - (i.width || .6) / 2;
     }
     if (i.kind === "busentry") return A.nearSegment(p, [i.x, i.y], busEntryEnd(i));
+    if (i.kind === "harnessconnector" || i.kind === "signalharness") return SH()?.hit(i, p, tol) ?? Infinity;
     if (i.kind === "sheetsymbol") {
       for (const e of i.entries || []) {const q = entryPoint(i, e); if (Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol) return 0;}
     }
@@ -276,9 +432,10 @@ globalThis.WaffleSchObjects = (() => {
 
   // ------------------------------------------------------------------ drag to size
   // Grips on a selected sheet symbol, text frame or image: corners and edge midpoints.
-  const SIZED = new Set(["sheetsymbol", "textframe", "image"]);
+  const SIZED = new Set(["sheetsymbol", "harnessconnector", "textframe", "image", "compilemask", "blanket"]);
   function grips(i) {
     if (i?.asset && i.angle && globalThis.WaffleNotebookImages) return WaffleNotebookImages.grips(i);
+    if (i?.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) return [];
     if (i?.math === true || i?.ink != null || !SIZED.has(i?.kind) || !(i.w > 0 && i.h > 0)) return [];
     const out = [];
     for (const v of [0, .5, 1]) for (const u of [0, .5, 1]) if (u !== .5 || v !== .5) out.push({u, v, at:[i.x + u * i.w, i.y + v * i.h]});
@@ -309,14 +466,16 @@ globalThis.WaffleSchObjects = (() => {
     const g = grips(i).find(q => Math.hypot(q.at[0] - p[0], q.at[1] - p[1]) <= tol);
     if (!g) return null;
     if (i.asset && i.angle && globalThis.WaffleNotebookImages) return WaffleNotebookImages.resizeAt(i,g);
-    const was = {x:i.x, y:i.y, w:i.w, h:i.h, entries:(i.entries || []).map(e => ({...e}))};
-    const fixed = [i.x + (1 - g.u) * i.w, i.y + (1 - g.v) * i.h], absolute = was.entries.map(e => entryPoint(was, e));
-    const wires = entryWires(doc, defs, i);
+    const H = i.kind === "harnessconnector" ? SH() : null;
+    const was = {x:i.x, y:i.y, w:i.w, h:i.h, ...(H ? {offset:i.offset} : {}), entries:(i.entries || []).map(e => ({...e}))};
+    const fixed = [i.x + (1 - g.u) * i.w, i.y + (1 - g.v) * i.h], absolute = was.entries.map(e => H ? H.entryPoint(was, e) : entryPoint(was, e));
+    const wires = H ? H.connectorWires(doc, defs, i) : entryWires(doc, defs, i);
     let changed = [i];
     return {grip:g, get affected() {return [i, ...wires.affected];}, get changed() {return changed;}, finish:wires.finish, move(q, grid = GRID) {
       // The edges snap to the sheet grid when grid > 0; entries keep Altium's 2.54 mm pitch.
       const snap = v => Math.round((grid > 0 ? Math.round(v / grid) * grid : v) * 1e6) / 1e6;
       const cardMin = i.kind === "sheetsymbol" ? minSize(was)
+        : H ? H.minSize(was)
         : i.calculation ? [Math.min(22, was.w), Math.min(12, was.h)]
         : (i.sticky || i.callout || isFrame(i)) ? [Math.min(16, was.w), Math.min(10, was.h)]
         : [Math.max(grid || 2, 2), Math.max(grid || 2, 2)];
@@ -333,11 +492,11 @@ globalThis.WaffleSchObjects = (() => {
       Object.assign(i, {x:r6(x0), y:r6(y0), w:r6(x1 - x0), h:r6(y1 - y0)});
       if (i.entries) {
         i.entries.forEach((e, n) => {const a = absolute[n]; e.offset = r6(e.side === "left" || e.side === "right" ? a[1] - y0 : a[0] - x0);});
-        reflow(i);
+        if (H) H.reflow(i); else reflow(i);
         changed = wires.apply(); changed &&= [i, ...changed];
       }
       return i;
-    }, cancel() {Object.assign(i, {x:was.x, y:was.y, w:was.w, h:was.h}); i.entries?.forEach((e, n) => Object.assign(e, was.entries[n])); wires.apply(); wires.finish();}};
+    }, cancel() {Object.assign(i, {x:was.x, y:was.y, w:was.w, h:was.h, ...(H ? {offset:was.offset} : {})}); i.entries?.forEach((e, n) => Object.assign(e, was.entries[n])); wires.apply(); wires.finish();}};
   }
 
   // ------------------------------------------------------------------ validation
@@ -346,7 +505,7 @@ globalThis.WaffleSchObjects = (() => {
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   // lenient: a file from a newer version (model.js): an unknown power style, direction, I/O type, entry
   // side or image type is kept as written; drawing falls back (power style 2, io and side defaults).
-  const DIRECTIVE_KINDS = new Set(["netlabel", "port", "power", "offsheet", "wire"]);
+  const DIRECTIVE_KINDS = new Set(["netlabel", "port", "power", "offsheet", "wire", "directive", "blanket"]);
   function validateItem(i, invalid, lenient) {
     if ((i.sticky != null || i.callout != null || i.ink != null) && globalThis.WaffleMarkup && !WaffleMarkup.valid(i)) invalid();
     if (i.widget != null && (i.kind !== "textframe" || i.role != null || i.math != null || i.richText != null || i.calculation != null ||
@@ -367,33 +526,64 @@ globalThis.WaffleSchObjects = (() => {
       if (i.netClass != null && typeof i.netClass !== "string" || i.diffPair != null && typeof i.diffPair !== "string") invalid();
     }
     if (!KINDS.has(i.kind)) return;
-    if (i.kind !== "bus" && (!num(i.x) || !num(i.y))) invalid();
+    if (i.kind !== "bus" && i.kind !== "signalharness" && (!num(i.x) || !num(i.y))) invalid();
     if (i.angle != null && !num(i.angle)) invalid();
+    const validHT = v => v == null || str(v) && v.length <= 128;
+    const validPts = (pts, n = 2) => Array.isArray(pts) && pts.length >= n && pts.every(p => Array.isArray(p) && p.length === 2 && p.every(num));
+    const validHex = v => str(v) && /^#[0-9a-f]{6}$/i.test(v);
     switch (i.kind) {
       case "power":
         if (!str(i.text) || !one(i.style, Object.hasOwn(POWER, i.style)) || !([0, 1, 2, 3].includes(i.direction) || lenient && Number.isInteger(i.direction)) || (i.showName != null && typeof i.showName !== "boolean")) invalid();
         break;
       case "port":
-        if (!str(i.text) || !one(i.io, IO.includes(i.io)) || (i.width != null && (!num(i.width) || i.width <= 0))) invalid();
+        if (!str(i.text) || !one(i.io, IO.includes(i.io)) || (i.width != null && (!num(i.width) || i.width <= 0)) || !validHT(i.harnessType)) invalid();
         break;
-      case "offsheet": if (!str(i.text) || (i.io !== undefined && !one(i.io, IO.includes(i.io)))) invalid(); break;
+      case "offsheet": if (!str(i.text) || (i.io !== undefined && !one(i.io, IO.includes(i.io))) || !validHT(i.harnessType)) invalid(); break;
       case "sheetsymbol":
         if (!num(i.w) || i.w <= 0 || !num(i.h) || i.h <= 0 || !str(i.name) || !str(i.sheet) || (i.file != null && !str(i.file)) || !Array.isArray(i.entries)) invalid();
         if (i.repeat != null && (!plain(i.repeat) || !Number.isInteger(i.repeat.from) || !Number.isInteger(i.repeat.to) || Math.abs(i.repeat.to - i.repeat.from) > 255)) invalid();
-        for (const e of i.entries) if (!plain(e) || !str(e.id) || !str(e.name) || !one(e.side, SIDES.includes(e.side)) || !num(e.offset) || !one(e.io, IO.includes(e.io))) invalid();
+        for (const e of i.entries) if (!plain(e) || !str(e.id) || !str(e.name) || !one(e.side, SIDES.includes(e.side)) || !num(e.offset) || !one(e.io, IO.includes(e.io)) || !validHT(e.harnessType)) invalid();
+        break;
+      case "harnessconnector": case "signalharness":
+        if (SH()) SH().validateItem(i, invalid, lenient);
+        else if (i.kind === "signalharness" && (!Array.isArray(i.points) || i.points.length < 2)) invalid();
         break;
       case "bus":
-        if (!Array.isArray(i.points) || i.points.length < 2 || !i.points.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) invalid();
-        if (i.width != null && (!num(i.width) || i.width <= 0)) invalid();
+        if (!validPts(i.points) || (i.width != null && (!num(i.width) || i.width <= 0))) invalid();
         break;
       case "busentry": if (i.size != null && (!num(i.size) || i.size <= 0)) invalid(); break;
+      case "directive":
+        if (i.directiveKind != null && !one(i.directiveKind, DIRECTIVE_TYPES.includes(i.directiveKind))) invalid();
+        if (i.text != null && (!str(i.text) || i.text.length > 256)) invalid();
+        if (i.net != null && (!str(i.net) || i.net.length > 256)) invalid();
+        if (i.color != null && !validHex(i.color)) invalid();
+        if (i.params != null && (!plain(i.params) || Object.keys(i.params).length > 200 || !Object.values(i.params).every(v => str(v) || num(v)))) invalid();
+        if (i.rules != null) {
+          if (!Array.isArray(i.rules) || i.rules.length > 64) invalid();
+          for (const r of i.rules) if (!plain(r) || !str(r.type) || !r.type.trim() || r.type.length > 64 || (r.name != null && (!str(r.name) || r.name.length > 256))) invalid();
+        }
+        break;
+      case "noerc":
+        if (i.checks != null && (!Array.isArray(i.checks) || i.checks.length > 128 || !i.checks.every(k => str(k) && k.length > 0 && k.length <= 64))) invalid();
+        if (i.symbol != null && !one(i.symbol, NOERC_SYMBOLS.includes(i.symbol))) invalid();
+        if (i.color != null && !validHex(i.color)) invalid();
+        break;
+      case "compilemask":
+        if (!num(i.w) || i.w <= 0 || !num(i.h) || i.h <= 0 || (i.enabled != null && typeof i.enabled !== "boolean") || (i.text != null && (!str(i.text) || i.text.length > 300))) invalid();
+        break;
+      case "blanket":
+        if (i.points != null) { if (!validPts(i.points, 3)) invalid(); }
+        else if (!num(i.w) || i.w <= 0 || !num(i.h) || i.h <= 0) invalid();
+        if (i.text != null && (!str(i.text) || i.text.length > 300)) invalid();
+        if (i.directives != null && (!Array.isArray(i.directives) || i.directives.length > 128)) invalid();
+        break;
       case "textframe":
         if (i.role !== undefined && !one(i.role, i.role === "frame")) invalid();
         if (isFrame(i) && (!(i.w > 0 && i.h > 0) || !str(i.text) || !i.text.trim() || i.text.length > 300)) invalid();
         if(i.richText!=null && globalThis.WaffleNotebook && !WaffleNotebook.validate(i.richText)) invalid();
         if (i.math !== undefined && typeof i.math !== "boolean" || i.math === true && (i.role === "frame" || !str(i.text) || !i.text.trim() || i.text.length > 8192 || !(i.w > 0 && i.h > 0) || i.size !== undefined && !(num(i.size) && i.size > 0))) invalid();
         if (!num(i.w) || !num(i.h) || !str(i.text) || (i.note != null && typeof i.note !== "boolean") || (i.border != null && typeof i.border !== "boolean") ||
-          (i.fill != null && !/^#[0-9a-f]{6}$/i.test(i.fill)) || (i.size != null && (!num(i.size) || i.size <= 0))) invalid();
+          (i.fill != null && !validHex(i.fill)) || (i.size != null && (!num(i.size) || i.size <= 0))) invalid();
         break;
       case "image":
         if (i.asset) break; // The shared model validates typed asset placements.
@@ -406,6 +596,11 @@ globalThis.WaffleSchObjects = (() => {
   function stroke(ctx, pts, closed, color, width) {
     ctx.beginPath(); ctx.moveTo(...pts[0]); for (let n = 1; n < pts.length; n++) ctx.lineTo(...pts[n]); if (closed) ctx.closePath();
     ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+  }
+  function roundRect(ctx, x, y, w, h, r) {
+    const cr = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.beginPath(); ctx.moveTo(x + cr, y); ctx.arcTo(x + w, y, x + w, y + h, cr);
+    ctx.arcTo(x + w, y + h, x, y + h, cr); ctx.arcTo(x, y + h, x, y, cr); ctx.arcTo(x, y, x + w, y, cr); ctx.closePath();
   }
   // Text upright in the sheet's reading directions; the anchor is fixed.
   function text(ctx, s, x, y, o, scale) {
@@ -487,22 +682,23 @@ globalThis.WaffleSchObjects = (() => {
           if (i.schPaint?.offSheet && SCH()?.label) SCH().label(ctx, i, scale, hot);
           else {
             // The untyped Altium-style connector predates the optional direction.
-            const f = frame(i), c = ink(INK.port), w = Math.max(thin, .2);
+            const f = frame(i), c = ink(i.harnessType ? "#10589c" : INK.port), w = Math.max(thin, .2);
             for (const dx of [0, 1.1]) stroke(ctx, [[dx, -1.1], [dx + 1.1, 0], [dx, 1.1]].map(q => A.world(q, f)), false, c, w);
             const at = A.world([2.9, 0], f), turned = ((angle % 360) + 360) % 360;
             text(ctx, i.text, at[0], at[1], {align:turned === 180 ? "right" : "left", angle:turned === 90 || turned === 270 ? -90 : 0, ink:c, negate:true}, scale);
           }
-          break;
+        } else {
+          const s = portShape(i), isH = !!i.harnessType;
+          ctx.save(); ctx.translate(i.x, i.y); ctx.rotate(A.rad(angle));
+          ctx.beginPath(); ctx.moveTo(...s.points[0]); for (const q of s.points.slice(1)) ctx.lineTo(...q); ctx.closePath();
+          if (!off) {ctx.fillStyle = isH ? "#d4ebff" : INK.portFill; ctx.fill();}
+          ctx.strokeStyle = ink(isH ? "#10589c" : INK.port); ctx.lineWidth = thin; ctx.stroke();
+          ctx.restore();
+          const mid = A.world([s.textX, 0], {x:i.x, y:i.y, angle});
+          text(ctx, i.text, mid[0], mid[1], {align:"center", ink:ink(isH ? "#0b3d6e" : INK.portText), angle:angle % 180 ? -90 : 0, size:SIZE * .9, negate:true}, scale);
         }
-        const s = portShape(i);
-        ctx.save(); ctx.translate(i.x, i.y); ctx.rotate(A.rad(angle));
-        ctx.beginPath(); ctx.moveTo(...s.points[0]); for (const q of s.points.slice(1)) ctx.lineTo(...q); ctx.closePath();
-        if (!off) {ctx.fillStyle = INK.portFill; ctx.fill();}
-        ctx.strokeStyle = ink(INK.port); ctx.lineWidth = thin; ctx.stroke();
-        ctx.restore();
-        const mid = A.world([s.textX, 0], {x:i.x, y:i.y, angle});
-        text(ctx, i.text, mid[0], mid[1], {align:"center", ink:ink(INK.portText), angle:angle % 180 ? -90 : 0, size:SIZE * .9, negate:true}, scale);
-        if (off && i.schPaint?.crossReferences) SCH()?.crossReferences(ctx, i, scale, hot);
+        if (i.schPaint?.crossReferences) SCH()?.crossReferences(ctx, i, scale, hot);
+        else if (o.liveCrossRef) SCH()?.drawCrossRefText?.(ctx, i, o.liveCrossRef, scale, hot);
         break;
       }
       case "sheetsymbol": {
@@ -524,25 +720,78 @@ globalThis.WaffleSchObjects = (() => {
         break;
       }
       case "busentry": stroke(ctx, [[i.x, i.y], busEntryEnd(i)], false, ink(INK.wire), Math.max(thin, .254)); break;
+      case "harnessconnector": case "signalharness":
+        if (SH()) SH().draw(ctx, i, o);
+        else redrawWhenLoaded("WaffleSchHarness");
+        break;
       case "noerc": {
-        const r = .8, c = ink(INK.noerc), w = Math.max(thin, .25);
-        stroke(ctx, [[i.x - r, i.y - r], [i.x + r, i.y + r]], false, c, w); stroke(ctx, [[i.x - r, i.y + r], [i.x + r, i.y - r]], false, c, w);
+        const r = .8, specific = Array.isArray(i.checks) && i.checks.length > 0;
+        const c = ink(i.color || (specific ? "#d97706" : INK.noerc)), sym = i.symbol || (specific ? "triangle" : "cross");
+        const w = Math.max(thin, sym === "thinCross" ? .14 : .25);
+        const x = s => { stroke(ctx, [[i.x - s, i.y - s], [i.x + s, i.y + s]], false, c, w); stroke(ctx, [[i.x - s, i.y + s], [i.x + s, i.y - s]], false, c, w); };
+        if (sym === "circle") { ctx.beginPath(); ctx.arc(i.x, i.y, r, 0, Math.PI * 2); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke(); x(r * .5); }
+        else if (sym === "triangle") stroke(ctx, [[i.x, i.y - r * 1.15], [i.x + r * 1.05, i.y + r * .8], [i.x - r * 1.05, i.y + r * .8]], true, c, w);
+        else if (sym === "checkbox") {
+          ctx.beginPath(); ctx.rect(i.x - r, i.y - r, r * 2, r * 2); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke();
+          stroke(ctx, [[i.x - r * .55, i.y], [i.x - r * .1, i.y + r * .45], [i.x + r * .6, i.y - r * .45]], false, c, w);
+        } else x(r);
+        break;
+      }
+      case "compilemask": {
+        const [x0, y0, x1, y1] = frameBounds(i), w = x1 - x0, h = y1 - y0, on = i.enabled !== false;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(x0, y0, w, h);
+        ctx.fillStyle = on ? "rgba(180,120,20,0.11)" : "rgba(120,120,120,0.05)"; ctx.fill();
+        if (on && w > 0 && h > 0) {
+          ctx.save(); ctx.clip();
+          const step = Math.max(2.54, 12 / scale);
+          ctx.strokeStyle = "rgba(180,120,20,0.22)"; ctx.lineWidth = Math.max(.14, .75 / scale);
+          ctx.beginPath();
+          for (let d = -h; d < w + h; d += step) {ctx.moveTo(x0 + d, y0); ctx.lineTo(x0 + d - h, y1);}
+          ctx.stroke(); ctx.restore();
+        }
+        ctx.strokeStyle = ink(on ? "#b45309" : "#94a3b8"); ctx.lineWidth = Math.max(.22, 1.1 / scale);
+        ctx.setLineDash(on ? [4 / scale, 2.5 / scale] : [2 / scale, 3 / scale]);
+        ctx.strokeRect(x0, y0, w, h); ctx.setLineDash([]);
+        const caption = (i.text || "Compile Mask") + (on ? "" : " (off)");
+        if (w > 4 && h > 2.4) text(ctx, caption, x0 + 1.2, y0 + 1.4, {size:SIZE * .82, baseline:"top", ink:ink(on ? "#92400e" : "#64748b"), bold:true}, scale);
+        ctx.restore();
+        break;
+      }
+      case "blanket": {
+        const ring = blanketEdges(i), [x0, y0, x1, y1] = box(i);
+        ctx.save();
+        ctx.beginPath(); ctx.moveTo(...ring[0]); for (let k = 1; k < ring.length; k++) ctx.lineTo(...ring[k]); ctx.closePath();
+        ctx.fillStyle = "rgba(185,28,28,0.045)"; ctx.fill();
+        ctx.strokeStyle = ink("#b91c1c"); ctx.lineWidth = Math.max(.24, 1.2 / scale);
+        ctx.setLineDash([5 / scale, 3 / scale]); ctx.stroke(); ctx.setLineDash([]);
+        const label = i.text || [i.netClass && "Class: " + i.netClass, i.diffPair && "Diff: " + i.diffPair, i.signal && "Sig: " + i.signal].filter(Boolean).join(" · ") || "Blanket";
+        if (x1 - x0 > 4 && y1 - y0 > 2.4) text(ctx, label, x0 + 1.2, y0 + 1.2, {size:SIZE * .82, baseline:"top", ink:ink("#991b1b"), bold:true}, scale);
+        ctx.restore();
+        break;
+      }
+      case "directive": {
+        const s = directiveShape(i), f = frame(i), base = i.color || DIRECTIVE_COLORS[i.directiveKind] || DIRECTIVE_COLORS.parameterSet;
+        const c = ink(base), w = Math.max(thin, .22), r = s.h / 2;
+        ctx.save(); ctx.translate(i.x, i.y); ctx.rotate(A.rad(f.angle));
+        ctx.beginPath(); ctx.arc(0, 0, .42, 0, Math.PI * 2); ctx.fillStyle = c; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(s.stem, 0); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke();
+        roundRect(ctx, s.stem, -r, s.w, s.h, .75);
+        ctx.fillStyle = "#f0f9ff"; ctx.fill(); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke();
+        ctx.restore();
+        const mid = A.world([s.stem + s.w / 2, 0], f);
+        text(ctx, s.label, mid[0], mid[1], {align:"center", ink:c, angle:f.angle % 180 ? -90 : 0, size:SIZE * .82}, scale);
         break;
       }
       case "textframe": {
         if (isFrame(i)) {
           ctx.save();
           const rad = Math.min(2.0, i.w / 6, i.h / 6);
-          const round = (rx, ry, rw, rh, rr) => {
-            const cr = Math.max(0, Math.min(rr, rw / 2, rh / 2));
-            ctx.beginPath(); ctx.moveTo(rx + cr, ry); ctx.arcTo(rx + rw, ry, rx + rw, ry + rh, cr);
-            ctx.arcTo(rx + rw, ry + rh, rx, ry + rh, cr); ctx.arcTo(rx, ry + rh, rx, ry, cr); ctx.arcTo(rx, ry, rx + rw, ry, cr); ctx.closePath();
-          };
           const paperHex = (o.purpose === "print" || o.print === true) ? "#ffffff" : (o.paper || SCH()?.paper || globalThis.WaffleTheme?.canvasPalette?.("sch")?.paper || "#fffcf8");
           const pm = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(paperHex).trim());
           const darkPaper = !!pm && (() => { const h = pm[1].length === 3 ? pm[1].replace(/./g, c => c + c) : pm[1];
             const rgb = [0, 2, 4].map(n => parseInt(h.slice(n, n + 2), 16)); return .213 * rgb[0] + .715 * rgb[1] + .072 * rgb[2] < 120; })();
-          round(i.x, i.y, i.w, i.h, rad);
+          roundRect(ctx, i.x, i.y, i.w, i.h, rad);
           ctx.fillStyle = darkPaper ? "rgba(148,163,184,0.08)" : "rgba(71,85,105,0.045)"; ctx.fill();
           ctx.strokeStyle = ink(darkPaper ? "#7a8da0" : "#7c8fa3"); ctx.lineWidth = Math.max(.26, 1.25 / scale); ctx.stroke();
           ctx.clip();
@@ -553,7 +802,7 @@ globalThis.WaffleSchObjects = (() => {
             const pillH = Math.min(i.h - 1.6, fs * 1.75), pillW = Math.min(i.w - 2.4, tw + 2.8);
             if (pillH > .5 && pillW > 1) {
               const px = i.x + 1.2, py = i.y + 1.0;
-              round(px, py, pillW, pillH, Math.min(1.1, pillH / 2));
+              roundRect(ctx, px, py, pillW, pillH, Math.min(1.1, pillH / 2));
               ctx.fillStyle = darkPaper ? "rgba(148,163,184,0.20)" : "rgba(71,85,105,0.12)"; ctx.fill();
               ctx.fillStyle = ink(darkPaper ? "#e2e8f0" : "#334155"); ctx.textAlign = "left"; ctx.textBaseline = "middle";
               ctx.fillText(i.text, px + 1.4, py + pillH / 2 + .05, Math.max(1, pillW - 2.8));
@@ -593,7 +842,8 @@ globalThis.WaffleSchObjects = (() => {
         if (size * scale >= 2.4) {
           ctx.save(); ctx.beginPath(); ctx.rect(b[0], b[1], w, h); ctx.clip();
           ctx.font = size + "px " + FONT; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillStyle = INK.text;
-          wrap(ctx, i.text, w - 2 * pad).forEach((line, n) => ctx.fillText(line, b[0] + pad, b[1] + pad + n * size * 1.2));
+          const bodyText = SCH()?.displayText ? SCH().displayText(i.text, o.doc) : i.text;
+          wrap(ctx, bodyText, w - 2 * pad).forEach((line, n) => ctx.fillText(line, b[0] + pad, b[1] + pad + n * size * 1.2));
           ctx.restore();
         }
         break;
@@ -617,7 +867,7 @@ globalThis.WaffleSchObjects = (() => {
       const resizeGrips = grips(i);
       o.schBox(box(i), resizeGrips.length > 0);
       const S = SCH();
-      if (S?.grip) for (const q of i.kind === "bus" ? i.points : [...hotspots(i), ...resizeGrips.map(g => g.at)]) S.grip(ctx, q, scale);
+      if (S?.grip) for (const q of i.kind === "bus" || i.kind === "signalharness" ? i.points : [...hotspots(i), ...resizeGrips.map(g => g.at)]) S.grip(ctx, q, scale);
     }
   }
   function drawEntry(ctx, s, e, o, ink) {
@@ -630,10 +880,11 @@ globalThis.WaffleSchObjects = (() => {
     if (tipOut) pts.push([w, 0]);
     pts.push([tipOut ? w - t : w, t], [tipIn ? t : 0, t]);
     if (tipIn) pts.push([0, 0]);
+    const isH = !!e.harnessType;
     ctx.beginPath(); pts.map(q => A.world(q, f)).forEach((q, n) => n ? ctx.lineTo(...q) : ctx.moveTo(...q)); ctx.closePath();
-    ctx.fillStyle = INK.entryFill; ctx.fill(); ctx.strokeStyle = ink(INK.entry); ctx.lineWidth = Math.max(.12, .7 / o.scale); ctx.stroke();
+    ctx.fillStyle = isH ? "#d4ebff" : INK.entryFill; ctx.fill(); ctx.strokeStyle = ink(isH ? "#10589c" : INK.entry); ctx.lineWidth = Math.max(.12, .7 / o.scale); ctx.stroke();
     const mid = A.world([w + .6, 0], f), vertical = a === 90 || a === 270;
-    text(ctx, e.name, mid[0], mid[1], {size:SIZE * .85, ink:ink(INK.entry), align:a === 180 || a === 270 ? "right" : "left", angle:vertical ? -90 : 0, negate:true}, o.scale);
+    text(ctx, e.name, mid[0], mid[1], {size:SIZE * .85, ink:ink(isH ? "#0b3d6e" : INK.entry), align:a === 180 || a === 270 ? "right" : "left", angle:vertical ? -90 : 0, negate:true}, o.scale);
   }
 
   // ------------------------------------------------------------------ hop-overs
@@ -699,14 +950,15 @@ globalThis.WaffleSchObjects = (() => {
     if (!part.paramShow) return [];
     return Object.keys(part.paramShow).filter(k => part.paramShow[k] === true && String(part.parameters?.[k] ?? part.schPaint?.parameters?.[k]?.text ?? "").length);
   }
-  function drawParams(ctx, part, pos, scale, selected) {
+  function drawParams(ctx, part, pos, scale, selected, doc, def) {
     const keys = shownParams(part);
     if (!keys.length) return;
     const base = part.valueAt ? A.world(part.valueAt, part) : pos?.value || [part.x, part.y];
     const align = part.valueAt ? "left" : pos?.align || "left";
     let stacked = 0;
     for (const k of keys) {
-      const paint = part.schPaint?.parameters?.[k], value = String(part.parameters?.[k] ?? paint?.text ?? "");
+      const paint = part.schPaint?.parameters?.[k], rawVal = String(part.parameters?.[k] ?? paint?.text ?? "");
+      const value = SCH()?.displayText ? SCH().displayText(rawVal, doc, null, part, def) : rawVal;
       if (paint && SCH()?.glyph) {
         const at = A.world(paint.at, part);
         SCH().glyph(ctx, paint.caption ? paint.caption + ": " + value : value, ...at, {...paint, angle:paint.angle + (part.angle || 0)}, scale, selected ? INK.select : null);
@@ -720,15 +972,28 @@ globalThis.WaffleSchObjects = (() => {
     const xy = {x:at[0], y:at[1]};
     switch (kind) {
       case "power": return {...base, ...xy, text:o.text || "GND", style:o.style || "gnd", direction:o.direction ?? (["gnd", "signal", "earth"].includes(o.style || "gnd") ? 3 : 1), showName:o.showName ?? true};
-      case "port": return {...base, ...xy, text:o.text || "PORT", io:o.io || "unspecified", angle:o.angle || 0, ...(o.width ? {width:o.width} : {})};
+      case "port": return {...base, ...xy, text:o.text || "PORT", io:o.io || "unspecified", angle:o.angle || 0, ...(o.width ? {width:o.width} : {}), ...(o.harnessType ? {harnessType:o.harnessType} : {})};
       case "offsheet": {
         const io = A.offsheetIO(o.io);
-        return {...base, ...xy, text:o.text || "NET", angle:o.angle || 0, ...(io !== "unspecified" ? {io} : {})};
+        return {...base, ...xy, text:o.text || "NET", angle:o.angle || 0, ...(io !== "unspecified" ? {io} : {}), ...(o.harnessType ? {harnessType:o.harnessType} : {})};
       }
       case "sheetsymbol": return {...base, ...xy, w:o.w || 20.32, h:o.h || 15.24, name:o.name || "U_Sheet", sheet:o.sheet || "", ...(o.file ? {file:o.file} : {}), entries:o.entries || []};
       case "bus": return {...base, points:o.points};
       case "busentry": return {...base, ...xy, angle:o.angle || 0};
-      case "noerc": return {...base, ...xy};
+      case "harnessconnector": case "signalharness": return SH()?.make(kind, at, o) || {...base, ...xy, ...o};
+      case "noerc": return {...base, ...xy, ...(Array.isArray(o.checks) && o.checks.length ? {checks:o.checks.slice()} : {}), ...(o.symbol ? {symbol:o.symbol} : {}), ...(o.color ? {color:o.color} : {})};
+      case "directive": {
+        const dk = DIRECTIVE_TYPES.includes(o.directiveKind) ? o.directiveKind : "parameterSet";
+        const item = {...base, ...xy, directiveKind:dk};
+        for (const k of ["angle", "text", "net", "netClass", "diffPair", "signal", "color"]) if (o[k]) item[k] = o[k];
+        if (o.polarity === 1 || o.polarity === -1) item.polarity = o.polarity;
+        if (Array.isArray(o.tags) && o.tags.length) item.tags = [...o.tags];
+        if (Array.isArray(o.rules) && o.rules.length) item.rules = A.clone(o.rules);
+        if (o.params && Object.keys(o.params).length) item.params = {...o.params};
+        return item;
+      }
+      case "compilemask": return {...base, ...xy, w:o.w || 20.32, h:o.h || 15.24, ...(o.enabled === false ? {enabled:false} : {}), ...(o.text ? {text:o.text} : {})};
+      case "blanket": return {...base, ...xy, ...(Array.isArray(o.points) ? {points:o.points} : {w:o.w || 20.32, h:o.h || 15.24}), ...(o.text ? {text:o.text} : {}), ...(o.netClass ? {netClass:o.netClass} : {}), ...(o.diffPair ? {diffPair:o.diffPair} : {}), ...(o.signal ? {signal:o.signal} : {})};
       case "frame": return {...base, ...xy, kind:"textframe", role:"frame", w:o.w, h:o.h, text:o.text || "Frame"};
       case "textframe": return {...base, ...xy, w:o.w, h:o.h, text:o.text || "", ...(o.note ? {note:true} : {})};
       case "image": return {...base, ...xy, w:o.w, h:o.h, src:o.src};
@@ -736,11 +1001,13 @@ globalThis.WaffleSchObjects = (() => {
     throw Error("Unknown schematic object " + kind);
   }
   // Entries for a child's ports, spread down the left (inputs) and right (others) edges.
+  const isPort = i => !!i && (i.kind === "port" || i.kind === "netlabel" && i.schPaint?.type === "port");
   function portsOf(doc) {
     const out = [], seen = new Set();
     for (const i of doc?.items || []) {
-      const port = i.kind === "port" ? {name:i.text, io:i.io} : i.kind === "netlabel" && i.schPaint?.type === "port" ? {name:i.text, io:"unspecified"} : null;
-      if (port && port.name && !seen.has(port.name)) {seen.add(port.name); out.push(port);}
+      if (!isPort(i)) continue;
+      const port = {id:i.id, name:i.text, io:i.kind === "port" ? i.io : "unspecified", ...(i.harnessType ? {harnessType:i.harnessType} : {})};
+      if (port.name && !seen.has(port.name)) {seen.add(port.name); out.push(port);}
     }
     return out.sort((a, b) => a.name.localeCompare(b.name, "en", {numeric:true}));
   }
@@ -752,7 +1019,7 @@ globalThis.WaffleSchObjects = (() => {
       if (have.has(p.name)) continue;
       const side = p.io === "output" ? "right" : "left", used = sides[side];
       let offset = GRID * 2; while (used.includes(offset)) offset += GRID * 2;
-      used.push(offset); out.push({id:A.id(), name:p.name, side, offset, io:p.io || "unspecified"});
+      used.push(offset); out.push({id:A.id(), name:p.name, side, offset, io:p.io || "unspecified", ...(p.harnessType ? {harnessType:p.harnessType} : {})});
     }
     return out;
   }
@@ -790,7 +1057,10 @@ globalThis.WaffleSchObjects = (() => {
   // tool is "sch-place": click(p), preview(p), rotate(step), finish() and cancel().
   const COMMANDS = {
     "sch-power":"Power port", "sch-port":"Port", "sch-offsheet":"Off sheet connector", "sch-sheet-symbol":"Sheet symbol",
-    "sch-sheet-entry":"Sheet entry", "sch-bus":"Bus", "sch-bus-entry":"Bus entry", "sch-noerc":"Generic No ERC", "sch-text":"Text string",
+    "sch-sheet-entry":"Sheet entry", "sch-bus":"Bus", "sch-bus-entry":"Bus entry",
+    "sch-harness-connector":"Harness connector", "sch-harness-entry":"Harness entry", "sch-signal-harness":"Signal harness",
+    "sch-noerc":"Generic No ERC", "sch-directive-netclass":"Net class directive", "sch-directive-diffpair":"Differential pair directive", "sch-directive-rule":"PCB rule directive",
+    "sch-compile-mask":"Compile mask", "sch-blanket":"Blanket", "sch-text":"Text string",
     "sch-frame":"Frame", "sch-textframe":"Text frame", "sch-note":"Note", "sch-line":"Line", "sch-rect":"Rectangle", "sch-arc":"Arc", "sch-polygon":"Polygon",
     "sch-image":"Image", "sch-hierarchy-up":"Up hierarchy", "sch-hierarchy-down":"Down hierarchy", "sch-sync-entries":"Synchronize sheet entries and ports",
     "sch-hop-overs":"Hop-over wire crossings"
@@ -809,7 +1079,7 @@ globalThis.WaffleSchObjects = (() => {
   const rotate = step => T()?.rotate(step) ?? false, cancel = () => T()?.cancel(), active = () => !!T()?.active(), floating = () => T()?.floating() ?? null;
   const descend = (symbol, entry, c) => command("sch-hierarchy-down", c, {symbol, entry}).catch(e=>c.info(e.message));
   const toolHost = {el, button, descend, grid:GRID};
-  const rotatable = i => (i?.kind==="image" && !!i.asset) || ["power", "port", "offsheet", "busentry"].includes(i?.kind);
+  const rotatable = i => (i?.kind==="image" && !!i.asset) || ["power", "port", "offsheet", "busentry", "directive", "label", "netlabel"].includes(i?.kind);
   function rotateItem(i, step) {
     if (i.kind === "power") i.direction = ((i.direction || 0) + (step < 0 ? 1 : 3)) % 4;
     else i.angle = ((i.angle || 0) + (step < 0 ? 270 : 90)) % 360;
@@ -823,7 +1093,7 @@ globalThis.WaffleSchObjects = (() => {
       return true;
     }
     if (item?.kind === "sheetsymbol") {descend(item, entryAt(item, p, 1.5), c); return true;}
-    if (item && (item.kind === "port" || item.kind === "netlabel" && item.schPaint?.type === "port")) {
+    if (isPort(item)) {
       const parent = globalThis.WaffleHierarchy?.parentOf(c.project(), c.doc().id);
       if (!parent) return false;
       command("sch-hierarchy-up", c, {parent, port:item});
@@ -834,13 +1104,12 @@ globalThis.WaffleSchObjects = (() => {
 
   // ------------------------------------------------------------------ inspector
   const LABELS = {power:"Power port", port:"Port", offsheet:"Off sheet connector", sheetsymbol:"Sheet symbol", bus:"Bus", busentry:"Bus entry",
-    noerc:"No ERC", textframe:"Text frame", image:"Image"};
+    harnessconnector:"Harness connector", signalharness:"Signal harness", noerc:"No ERC", directive:"Directive", textframe:"Text frame", image:"Image", compilemask:"Compile mask", blanket:"Blanket"};
   function addControls(parent, build, info) {
     if (globalThis.WaffleSchObjectInspector) build(globalThis.WaffleSchObjectInspector, parent);
     else globalThis.WaffleLazy?.appendOnLoad("WaffleSchObjectInspector", parent, build, info);
   }
   function inspector(s, item, c) {
-    if (item.kind === "bus" || item.kind === "busentry" || item.kind === "noerc") return;
     addControls(s, (ui, target) => ui.inspector(target, item, c, toolHost), c.info);
   }
   // Signal, Polarity and Tags of net labels, ports, power ports, off-sheet connectors and wires
@@ -855,15 +1124,44 @@ globalThis.WaffleSchObjects = (() => {
   function partParameters(panel, part, def, c) {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
-  return {floating, linkable, KINDS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, isBus, busMembers, busWidth, busKind, busAlias, busNetworks,
-    isFrame, frameBounds, frameContents, grips, reflow, resizeAt, entryWires, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
-    hotspots, netSources, portShape, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, hops, hopPath, shownParams, drawParams, make, portsOf, layoutEntries,
+  return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, isBus, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
+    isFrame, frameBounds, frameContents, maskedIds, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
+    hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotate, rotatable, rotateItem, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
 })();
 globalThis.document && addEventListener("DOMContentLoaded", () => {
-  const N = globalThis.WaffleNavCommon, id = "sch-noerc-unused";
-  N?.menuItem("place", id, "Directives » No ERC on Unused Pins", {after:"sch-noerc", scope:"schematic"});
-  try {globalThis.WaffleKeymap?.registerCommand?.({id, title:"Place No ERC on unused pins (selected parts or sheet)", category:"Place", action:id, when:"schematic", defaultKeys:[]});} catch {}
+  const N = globalThis.WaffleNavCommon, id = "sch-noerc-unused", opt = after => ({...(after ? {after} : {}), scope:"schematic"});
+  N?.menuItem("place", id, "Directives » No ERC on Unused Pins", opt("sch-noerc"));
+  N?.menuItem("place", "sch-directive-netclass", "Directives » Net Class", opt(id));
+  N?.menuItem("place", "sch-directive-diffpair", "Directives » Differential Pair", opt("sch-directive-netclass"));
+  N?.menuItem("place", "sch-directive-rule", "Directives » PCB Rule", opt("sch-directive-diffpair"));
+  N?.menuItem("place", "sch-compile-mask", "Directives » Compile Mask", opt("sch-directive-rule"));
+  N?.menuItem("place", "sch-blanket", "Directives » Blanket", opt("sch-compile-mask"));
+  N?.menuItem("place", "sch-harness-connector", "Harness » Harness Connector…", opt("sch-sheet-entry"));
+  N?.menuItem("place", "sch-harness-entry", "Harness » Harness Entry", opt("sch-harness-connector"));
+  N?.menuItem("place", "sch-signal-harness", "Harness » Signal Harness", opt("sch-harness-entry"));
+  N?.menuItem("place", "sch-auto-wire", "Auto-Wire", opt("wire"));
+  N?.menuItem("edit", "sch-smart-paste", "Smart Paste…", opt("paste-array"));
+  N?.menuItem("edit", "sch-move-detach", "Move without Wires", opt("split-wire"));
+  N?.menuItem("tools", "sch-parameter-manager", "Parameter Manager…", opt());
+  N?.menuItem("design", "sch-sheet-template", "Sheet Template…", opt());
+  try {
+    const K = globalThis.WaffleKeymap, add = c => K?.registerCommand?.({when:"schematic", ...c});
+    add({id, title:"Place No ERC on unused pins (selected parts or sheet)", category:"Place"});
+    add({id:"sch-directive-netclass", title:"Place Net Class directive", category:"Place"});
+    add({id:"sch-directive-diffpair", title:"Place Differential Pair directive", category:"Place"});
+    add({id:"sch-directive-rule", title:"Place PCB Rule directive", category:"Place"});
+    add({id:"sch-compile-mask", title:"Place compile mask", category:"Place"});
+    add({id:"sch-blanket", title:"Place blanket", category:"Place"});
+    add({id:"sch-harness-connector", title:"Place harness connector…", category:"Place"});
+    add({id:"sch-harness-entry", title:"Place harness entry", category:"Place"});
+    add({id:"sch-signal-harness", title:"Place signal harness", category:"Place"});
+    add({id:"sch-auto-wire", title:"Place point-to-point auto-wire", category:"Place"});
+    add({id:"sch-smart-paste", title:"Smart paste between ports, net labels and sheet entries", category:"Edit"});
+    add({id:"sch-move-detach", title:"Move selection without dragging attached wires", category:"Edit"});
+    add({id:"sch-parameter-manager", title:"Parameter Manager (project-wide)", category:"Tools"});
+    add({id:"sch-sheet-template", title:"Sheet templates and title block", category:"Design"});
+  } catch {}
   N?.ready(h => h.registerAction(id, () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
 }, {once:true});

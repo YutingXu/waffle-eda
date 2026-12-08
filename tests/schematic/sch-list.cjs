@@ -54,10 +54,9 @@ assert.ok(all.every(r => L.SCH_KINDS[r.kind]), "every row has a known SCH_KINDS 
 
 const byId = new Map(all.map(r => [r.id, r]));
 assert.deepEqual(byId.get(textStr.id).kind, "label");
-assert.deepEqual(byId.get(textStr.id).cells, {
-  kind: "Text", name: "Rev A", value: "", layer: "", net: "", x: 10, y: 20,
-  width: null, size: undefined, drill: null, rotation: 90, length: null
-});
+const textCells = byId.get(textStr.id).cells;
+const wantText = {kind: "Text", name: "Rev A", value: "", layer: "", net: "", x: 10, y: 20, width: null, size: undefined, drill: null, rotation: 90, length: null, sheet: sch.name, locked: "No"};
+assert.deepEqual(Object.fromEntries(Object.keys(wantText).map(k => [k, textCells[k]])), wantText);
 
 assert.equal(byId.get(textFrame.id).kind, "textframe");
 assert.equal(byId.get(textFrame.id).cells.kind, "Text Frame");
@@ -271,12 +270,16 @@ assert.ok(L.FIELDS_FOR("image").includes("rotation"));
 assert.ok(!L.FIELDS_FOR("graphic").includes("rotation"));
 assert.ok(!L.FIELDS_FOR("imageMarkup").includes("rotation"));
 L.attach({doc: () => sch, registerAction() {}, on() {}});
-assert.deepEqual(L.columns().map(f => f.key), ["kind", "name", "value", "x", "y", "rotation"]);
-assert.deepEqual(L.columns("image").map(f => f.key), ["kind", "name", "value", "x", "y", "rotation"]);
-assert.deepEqual(L.columns("graphic").map(f => f.key), ["kind", "name", "value", "x", "y"]);
-assert.deepEqual(L.columns("imageMarkup").map(f => f.key), ["kind", "name", "value", "x", "y"]);
+const schCols = L.columns().map(f => f.key);
+assert.ok(!schCols.some(k => L.FIELDS.find(f => f.key === k)?.pcb), "SCH host hides board-only columns");
+for (const k of ["kind", "name", "value", "schNet", "libRef", "footprint", "io", "style", "x", "y", "w", "h", "lineWidth", "schSize", "rotation", "mirrored", "componentKind", "netClass", "locked"])
+  assert.ok(schCols.includes(k), "SCH List exposes column " + k);
+assert.ok(L.columns("image").some(f => f.key === "rotation"));
+assert.ok(!L.columns("graphic").some(f => f.key === "rotation"));
+assert.ok(!L.columns("imageMarkup").some(f => f.key === "rotation"));
 L.attach({doc: () => pcb, registerAction() {}, on() {}});
 assert.ok(L.columns().some(f => f.pcb), "PCB host shows board-only columns");
+assert.ok(!L.columns().some(f => f.sch), "PCB host hides schematic-only columns");
 
 // 8. Selection inspector byKind bucketing and IsText / fromItem rich-textframe exclusion.
 {

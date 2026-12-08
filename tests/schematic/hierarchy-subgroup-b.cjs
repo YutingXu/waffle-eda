@@ -1,0 +1,538 @@
+"use strict";
+// Issue #239 Section 6 Subgroup B (items 7–11):
+//  7. Two-way sheet entry and port synchronisation (WaffleSheetSync).
+//  8. Multi-part placement gate advance & properties; hidden power pins implicit connect.
+//  9. Positional PCB re-annotation, back-annotation & board-level channel designator overrides.
+// 10. Strict hierarchical scope for power ports, compiled channel views, zone cross-references.
+// 11. Altium-style schematic signal harnesses (local, bus, nested, hierarchical, multichannel, ERC, Format 2, Altium import).
+const assert = require("node:assert/strict");
+const {appFile} = require("../support/app-source-paths.cjs");
+const {nativeRoundTrip} = require("../support/native-cad.cjs");
+
+for (const m of [
+  "model", "parts", "sch-objects", "sch-harness", "sch-appearance", "sch-place",
+  "multichannel", "hierarchy", "sheet-connections", "sheet-sync", "channel-tabs",
+  "erc", "eco", "annotate", "pcb-annotate", "import-link", "altium-records", "sch-import",
+  "rules", "project-rules"
+]) require(appFile(m + ".js"));
+
+const A = Waffle, SO = WaffleSchObjects, SH = WaffleSchHarness, SA = WaffleSchAppearance;
+const SP = WaffleSchPlace, MC = WaffleMultichannel, H = WaffleHierarchy, SC = WaffleSheetConnections;
+const SS = WaffleSheetSync, CT = WaffleChannelTabs, E = WaffleERC, ECO = WaffleECO;
+const PA = WafflePCBAnnotate, IL = WaffleImportLink, SCH = WaffleSCH;
+
+const defsFor = p => new Map(p.library.map(d => [d.id, d]));
+const wire = (...points) => ({id: A.id(), kind: "wire", points});
+const nl = (x, y, text, extra) => ({id: A.id(), kind: "netlabel", x, y, text, ...extra});
+const pcbPart = (def, ref, x, y, extra = {}) => ({id: A.id(), kind: "part", def: def.id, ref, value: def.value || "10k", x, y, angle: 0, layer: "Top", pinNets: {}, ...extra});
+const setNetScope = (p, scope) => {
+  p.rules = {format: "atrium-rules", version: 3, units: "mm", list: [{id: "ns", type: "ercNetScope", enabled: true, netScope: scope, scope: {languageVersion: 1, source: "object"}}]};
+};
+const pinNet = (comp, inst, part, pin) => comp.byInstance.get(inst.id)?.byPin.get(part.id + "/" + pin);
+const resDef = () => A.clone(WaffleParts.catalogue.find(d => d.prefix === "R"));
+function hierProj(name, sheets, scope, lib = []) {
+  const p = A.project(name, lib);
+  p.documents = sheets;
+  if (scope) setNetScope(p, scope);
+  return p;
+}
+function dualGateDef(id = "dual-opamp", extraPins = []) {
+  const box = (part, displayMode = 0) => ({kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true, style: "body", part, displayMode});
+  const ys = [-1.9, -0.635, 0.635, 1.9];
+  return {
+    id, name: "Dual Op-Amp", prefix: "U", value: "LM358", description: "Dual op-amp", category: "IC",
+    symbol: {
+      parts: 2, displayModes: ["Normal", "De Morgan"],
+      shapes: [box(1, 0), box(2, 0), box(1, 1)],
+      pins: [
+        {number: "1", name: "OUTA", x: 7.62, y: 0, part: 1, electrical: 2},
+        {number: "2", name: "INA-", x: -7.62, y: 2.54, part: 1, electrical: 0},
+        {number: "3", name: "INA+", x: -7.62, y: -2.54, part: 1, electrical: 0},
+        {number: "7", name: "OUTB", x: 7.62, y: 0, part: 2, electrical: 2},
+        {number: "6", name: "INB-", x: -7.62, y: 2.54, part: 2, electrical: 0},
+        {number: "5", name: "INB+", x: -7.62, y: -2.54, part: 2, electrical: 0},
+        ...extraPins
+      ]
+    },
+    footprint: {
+      name: "SOIC-8", courtyard: [-3.5, -2.5, 3.5, 2.5], shapes: [],
+      pads: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n), x: n <= 4 ? -2.5 : 2.5, y: n <= 4 ? ys[n - 1] : ys[8 - n], w: 1.5, h: 0.6, drill: 0, shape: "rect", angle: 0}))
+    }
+  };
+}
+
+// =========================================================================
+// ITEM 7: Two-way sheet entry and port synchronisation
+// =========================================================================
+{
+  const top = A.sheet("schematic", "Top"), child = A.sheet("schematic", "Child");
+  const p = hierProj("SheetSync", [top, child]);
+  const sym = SO.make("sheetsymbol", [20, 20], {
+    name: "CH_SUB", sheet: child.id,
+    entries: [
+      {id: "e_in", name: "IN", side: "left", offset: 2.54, io: "input"},
+      {id: "e_io", name: "SIG", side: "right", offset: 2.54, io: "input"},
+      {id: "e_extra", name: "EXTRA_ENTRY", side: "left", offset: 5.08, io: "output"},
+      {id: "e_har", name: "BUS_H", side: "right", offset: 5.08, io: "bidirectional", harnessType: "SPI"}
+    ]
+  });
+  const ep = SO.entryPoint(sym, sym.entries[0]);
+  const wireToIn = wire([0, ep[1]], ep.slice());
+  top.items.push(sym, wireToIn);
+  child.items.push(
+    SO.make("port", [10, 10], {text: "IN", io: "input"}),
+    SO.make("port", [10, 20], {text: "SIG", io: "output"}),
+    SO.make("port", [10, 30], {text: "MISSING_ON_SYM", io: "output"}),
+    SO.make("port", [10, 40], {text: "BUS_H", io: "bidirectional", harnessType: "I2C"})
+  );
+
+  const pairs = SS.pairs(p);
+  assert.deepEqual([pairs.length, pairs[0].symbol.id, pairs[0].child.id], [1, sym.id, child.id]);
+  const diff1 = SS.diff(p, {symbol: sym, doc: top, includeMatched: true});
+  const byName = Object.fromEntries(diff1.rows.map(r => [r.name, r]));
+  assert.deepEqual(["IN", "SIG", "EXTRA_ENTRY", "MISSING_ON_SYM", "BUS_H"].map(k => byName[k].kind),
+    ["matched", "io-mismatch", "missing-port", "missing-entry", "harness-mismatch"]);
+
+  byName.MISSING_ON_SYM.action = "add-entry";
+  byName.EXTRA_ENTRY.action = "add-port";
+  byName.SIG.action = "entry-from-port";
+  byName.BUS_H.action = "entry-from-port";
+  const touched = [];
+  const res = SS.apply(p, diff1.rows, {defs: defsFor(p), touched});
+  assert.deepEqual([res.addedEntries, res.addedPorts, res.updatedEntries], [1, 1, 2]);
+  assert.ok(touched.length >= 2);
+  assert.ok(SS.diff(p, {symbol: sym, doc: top, includeMatched: true}).rows.every(r => r.kind === "matched"));
+  assert.deepEqual([sym.entries.find(e => e.name === "SIG").io, sym.entries.find(e => e.name === "BUS_H").harnessType], ["output", "I2C"]);
+  assert.ok(A.same(wireToIn.points.at(-1), SO.entryPoint(sym, sym.entries.find(e => e.name === "IN"))), "attached wire followed reflow");
+
+  // Remove extra port / entry, skip action, native port-from-entry & clearing harnessType
+  child.items.push(SO.make("port", [10, 80], {text: "DROP_ME", io: "input"}));
+  sym.entries.push({id: "e_drop", name: "DROP_ENTRY", side: "left", offset: 15.24, io: "input"});
+  const diff2 = SS.diff(p, {symbol: sym, doc: top});
+  diff2.rows.find(r => r.name === "DROP_ME").action = "skip";
+  diff2.rows.find(r => r.name === "DROP_ENTRY").action = "remove-entry";
+  assert.deepEqual([SS.apply(p, diff2.rows, {defs: defsFor(p)}).removedEntries, child.items.some(i => i.text === "DROP_ME")], [1, true]);
+  const diff2b = SS.diff(p, {symbol: sym, doc: top});
+  diff2b.rows[0].action = "remove-port";
+  assert.equal(SS.apply(p, diff2b.rows, {defs: defsFor(p)}).removedPorts, 1);
+
+  // Simultaneous harnessType + io mismatch & clearing harnessType via port-from-entry on native port
+  const nativePort = SO.make("port", [10, 90], {text: "BOTH", io: "output", harnessType: "I2C"});
+  sym.entries.push({id: "e_both", name: "BOTH", side: "left", offset: 20.32, io: "input", harnessType: "SPI"});
+  child.items.push(nativePort);
+  const diffBoth = SS.diff(p, {symbol: sym, doc: top});
+  assert.deepEqual([diffBoth.rows.length, diffBoth.rows[0].kind, diffBoth.rows[0].action], [1, "harness-mismatch", "entry-from-port"]);
+  SS.apply(p, diffBoth.rows, {defs: defsFor(p)});
+  assert.deepEqual([SS.diff(p, {symbol: sym, doc: top}).rows.length, sym.entries.find(e => e.name === "BOTH").io, sym.entries.find(e => e.name === "BOTH").harnessType], [0, "output", "I2C"]);
+  delete sym.entries.find(e => e.name === "BOTH").harnessType;
+  const diffClr = SS.diff(p, {symbol: sym, doc: top});
+  diffClr.rows[0].action = "port-from-entry";
+  SS.apply(p, diffClr.rows, {defs: defsFor(p)});
+  assert.equal(nativePort.harnessType, undefined, "port-from-entry clears harnessType on native port");
+
+  // Altium-painted netlabel port preserves kind:"netlabel" & schPaint metadata across port-from-entry
+  const altPort = {id: A.id(), kind: "netlabel", x: 10.16, y: 110, text: "ALT_SIG", schPaint: {type: "port", style: 0, width: 10, height: 2.54, offset: [-10, 0], align: "center"}};
+  sym.entries.push({id: A.id(), name: "ALT_SIG", side: "left", offset: 22.86, io: "input", harnessType: "SPI"});
+  child.items.push(altPort);
+  const dAlt = SS.diff(p, {symbol: sym, doc: top});
+  dAlt.rows[0].action = "port-from-entry";
+  assert.equal(SS.apply(p, dAlt.rows, {defs: defsFor(p)}).updatedPorts, 1);
+  assert.deepEqual([altPort.kind, altPort.schPaint.type, altPort.schPaint.offset, altPort.io, altPort.harnessType], ["netlabel", "port", [-10, 0], "input", "SPI"]);
+  assert.equal(SS.diff(p, {symbol: sym, doc: top}).rows.length, 0);
+  A.validate(p);
+  console.log("PASS Item 7: two-way sheet entry & port sync");
+}
+
+// =========================================================================
+// ITEM 8: Multi-part placement, gate/mode controls & hidden power pins
+// =========================================================================
+{
+  const def = dualGateDef("u-pwr", [
+    {number: "8", name: "VCC", x: 0, y: -5.08, part: 0, electrical: 7, hidden: true},
+    {number: "4", name: "GND", x: 0, y: 5.08, part: 0, electrical: 7, hidden: true},
+    {number: "9", name: "VBIAS", x: 0, y: 2.54, part: 0, electrical: 0, hidden: true, connectTo: "VREF"},
+    {number: "10", name: "NC_HID", x: 0, y: -2.54, part: 0, electrical: 0, hidden: true}
+  ]);
+
+  assert.deepEqual(["8", "4", "9", "10"].map(n => A.implicitPowerNet(def.symbol.pins.find(p => p.number === n))), ["VCC", "GND", "VREF", ""]);
+  assert.equal(A.implicitPowerNet({number: "1", name: "VCC", electrical: 7, hidden: false}), "");
+
+  const sch = A.sheet("schematic", "Main"), pcb = A.sheet("pcb", "Board");
+  const p = hierProj("MultiPart", [sch, pcb], null, [def, resDef()]);
+  const defs = defsFor(p);
+
+  const u1a = Object.assign(A.instantiate(p, def, [20, 20]), {unit: 1, displayMode: 1});
+  sch.items.push(u1a);
+  const u1b = Object.assign(A.instantiate(p, def, [50, 20]), {unit: 2});
+  const shareOk = A.canShareDesignator(sch, u1b, "U1", defs);
+  assert.ok(shareOk.ok && shareOk.link === u1a.link && A.canShareDesignator(sch, u1b, "u1", defs).ok);
+  u1b.ref = "U1"; u1b.link = shareOk.link; sch.items.push(u1b);
+  const u2a = Object.assign(A.instantiate(p, def, [80, 20]), {unit: 1});
+  assert.ok(!A.canShareDesignator(sch, u2a, "U1", defs).ok && !A.canShareDesignator(sch, u2a, "u1", defs).ok);
+
+  SP.beginPart(def);
+  assert.deepEqual([SP.ghostPart(def, p, sch).ref, SP.ghostPart(def, p, sch).unit], ["U2", 1]);
+  SP.setTemplate({unit: 2, displayMode: 1});
+  assert.deepEqual([SP.ghostPart(def, p, sch).unit, SP.ghostPart(def, p, sch).displayMode], [2, 1]);
+  SP.beginPart(def);
+  const placedA = SP.decorate(A.instantiate(p, def, [100, 20]), def, p, sch); sch.items.push(placedA);
+  const placedB = SP.decorate(A.instantiate(p, def, [130, 20]), def, p, sch);
+  assert.deepEqual([placedA.ref, placedA.unit, placedB.ref, placedB.unit, placedB.link], ["U2", 1, "U2", 2, placedA.link]);
+  sch.items.pop();
+
+  // Hidden power pins connect implicitly across connectivity, hierarchy, ERC & ECO; explicit wire overrides
+  const r1 = A.instantiate(p, p.library[1], [0, 20]), rPins = A.pins(r1, p.library[1], "schematic");
+  sch.items.push(SO.make("power", [0, 0], {text: "VCC"}), SO.make("power", [0, 10], {text: "GND"}), r1,
+    wire([0, 0], rPins[0].at), wire([0, 10], rPins[1].at), nl(100, 0, "VREF"));
+  const conn = A.connectivity(sch, defs);
+  assert.deepEqual(["8", "4", "9", "10"].map(n => conn.byPin.get(u1a.id + "/" + n)), ["VCC", "GND", "VREF", undefined]);
+
+  const pin8At = A.pins(u1a, def, "schematic").find(x => x.number === "8").at;
+  sch.items.push({...wire(pin8At, [pin8At[0], pin8At[1] - 5]), net: "VCC_LOCAL"});
+  assert.equal(A.connectivity(sch, defs).byPin.get(u1a.id + "/8"), "VCC_LOCAL");
+  sch.items.pop();
+
+  // Hidden power pin directly touching sheet entry does NOT take implicit power net across model/ERC/hierarchy
+  const sEnt = A.sheet("schematic", "Main"), sSub = A.sheet("schematic", "Sub");
+  const pEnt = hierProj("HiddenPowerEntry", [sEnt, sSub], null, [def]), dEnt = defsFor(pEnt);
+  const uEnt = A.instantiate(pEnt, def, [20, 20]), p8 = A.pins(uEnt, def, "schematic").find(x => x.number === "8").at;
+  sSub.items.push(SO.make("port", [0, 0], {text: "PWR_IN", io: "input"}));
+  sEnt.items.push(uEnt, SO.make("sheetsymbol", [p8[0], p8[1] - 2.54], {w: 15.24, h: 10.16, name: "Sub", sheet: sSub.id, entries: [{id: "se-pwr", name: "PWR_IN", side: "left", offset: 2.54, io: "input"}]}));
+  assert.notEqual(A.connectivity(sEnt, dEnt).byPin.get(uEnt.id + "/8"), "VCC");
+  assert.notEqual(E.graph(sEnt, dEnt).byPin.get(uEnt.id + "/8"), "VCC");
+  const hcEnt = H.compile(pEnt, {defs: dEnt});
+  assert.notEqual(pinNet(hcEnt, hcEnt.instances.find(x => x.doc.id === sEnt.id), uEnt, "8"), "VCC");
+
+  const comp = H.compile(p, {defs});
+  assert.deepEqual(["8", "4", "9"].map(n => pinNet(comp, comp.instances[0], u1a, n)), ["VCC", "GND", "VREF"]);
+  assert.equal(ECO.execute(p, ECO.plan(p, {board: pcb.id, direction: "pcb"})).failed, 0);
+  const pcbU1 = pcb.items.find(i => i.kind === "part" && i.ref === "U1");
+  assert.deepEqual([pcbU1?.pinNets["8"], pcbU1?.pinNets["4"]], ["VCC", "GND"]);
+  assert.ok(!E.run(p).messages.some(m => m.text.includes("U1-8") || m.text.includes("U1-4")));
+  A.validate(p);
+  console.log("PASS Item 8: multi-part gate/mode controls & implicit hidden power pins");
+}
+
+// =========================================================================
+// ITEM 9: Positional PCB re-annotation, back-annotation & channel overrides
+// =========================================================================
+{
+  const rD = resDef(), uD = dualGateDef("u-ann");
+  const sch = A.sheet("schematic", "Sheet1"), pcb = A.sheet("pcb", "Board1");
+  const p = hierProj("PCBAnnotate", [sch, pcb], null, [rD, uD]);
+
+  const sr1 = Object.assign(A.instantiate(p, rD, [10, 10]), {ref: "R3"});
+  const sr2 = Object.assign(A.instantiate(p, rD, [20, 10]), {ref: "R1"});
+  const sr3 = Object.assign(A.instantiate(p, rD, [30, 10]), {ref: "R2"});
+  const suA = Object.assign(A.instantiate(p, uD, [40, 10]), {ref: "U5", unit: 1});
+  const suB = Object.assign(A.instantiate(p, uD, [50, 10]), {ref: "U5", unit: 2, link: suA.link});
+  const note = {id: A.id(), kind: "textframe", x: 0, y: 0, w: 30, h: 10, text: "Check @R3 and @U5", richText: {blocks: [{runs: []}]}};
+  const todo = {id: A.id(), kind: "textframe", x: 0, y: 20, w: 20, h: 10, widget: {type: "todo", state: {rows: [{text: "Check @R3 value"}]}}};
+  sch.items.push(sr1, sr2, sr3, suA, suB, note, todo);
+  p.review = {records: {rec1: {id: "rec1", type: "thread", doc: pcb.id, text: "Inspect @R3 pad"}}};
+
+  const pr1 = pcbPart(rD, "R3", 5, 5, {link: sr1.link});
+  const pr2 = pcbPart(rD, "R1", 25, 5, {link: sr2.link});
+  const pr3 = pcbPart(rD, "R2", 15, 20, {layer: "Bottom", link: sr3.link});
+  const pu = pcbPart(uD, "U5", 10, 10, {value: "LM358", link: suA.link});
+  pcb.items.push(pr1, pr2, pr3, pu);
+  pcb.sync = {base: {[pr1.id]: ["R3", "10k"], [pr2.id]: ["R1", "10k"], [pr3.id]: ["R2", "10k"]}};
+
+  const plan1 = PA.planPCB(p, pcb.id, {order: "across-down", sides: "top-then-bottom", bottomStartIndex: 101});
+  const byId = Object.fromEntries(plan1.changes.map(c => [c.id, c.proposed]));
+  assert.deepEqual([byId[pr1.id], byId[pr2.id], byId[pr3.id], byId[pu.id]], ["R1", "R2", "R101", "U1"]);
+
+  const touched = [];
+  const applied = PA.preparePCB(p, plan1, {backAnnotate: true}).execute(touched);
+  assert.deepEqual([applied.board, applied.schematic, sr1.ref, sr2.ref, sr3.ref, suA.ref, suB.ref], [4, 5, "R1", "R2", "R101", "U1", "U1"]);
+  assert.equal(pcb.sync.base[pr1.id][0], "R1", "synced footprint updates board.sync.base");
+  assert.ok(note.text.includes("@R1") && note.text.includes("@U1") && todo.widget.state.rows[0].text === "Check @R1 value" && p.review.records.rec1.text === "Inspect @R1 pad");
+  assert.ok(touched.some(t => t.doc === pcb && t.fields?.includes("sync")) && touched.some(t => t.fields?.includes("review")) && touched.some(t => t.doc === sch && t.items?.includes(todo)));
+
+  // Band tolerance, locked/unlinked board.sync.base preservation, sides:"top-only", scope:"only-selected", action:"update", duplicate designator issue
+  pr1.x = 30; pr1.y = 5.4; pr2.x = 10; pr2.y = 5.0; pr3.layer = "Top"; pr3.x = 20; pr3.y = 5.8; pr3.designatorLocked = true;
+  const bandMap = Object.fromEntries(PA.planPCB(p, pcb.id, {order: "across-down", band: 2}).changes.map(c => [c.id, c.proposed]));
+  assert.deepEqual([bandMap[pr2.id], bandMap[pr1.id], bandMap[pr3.id]], ["R1", "R2", undefined]);
+
+  sr2.designatorLocked = true;
+  const prUnlinked = pcbPart(rD, "R30", 40, 5);
+  const prPend = pcbPart(rD, "R?", 50, 5);
+  pcb.items.push(prUnlinked, prPend);
+  pcb.sync.base[prUnlinked.id] = ["R30", "10k"];
+  // action:"update" annotates only pending R?; scope:"only-selected" filters to selected IDs; sides:"bottom-only" skips Top
+  assert.deepEqual(PA.planPCB(p, pcb.id, {action: "update"}).changes.map(c => c.id), [prPend.id]);
+  assert.deepEqual(PA.planPCB(p, pcb.id, {scope: "only-selected", selected: [prPend.id]}).changes.map(c => c.id), [prPend.id]);
+  assert.equal(PA.planPCB(p, pcb.id, {sides: "bottom-only"}).changes.length, 0);
+  // Locked schematic / unlinked footprints do NOT corrupt board.sync.base
+  const baseR2Before = pcb.sync.base[pr2.id][0];
+  PA.preparePCB(p, PA.planPCB(p, pcb.id, {order: "across-down"}), {backAnnotate: true}).execute([]);
+  assert.deepEqual([pcb.sync.base[pr2.id][0], pcb.sync.base[prUnlinked.id][0]], [baseR2Before, "R30"]);
+
+  // Duplicate board designator issue + chained rename mention rewrite (R1->R2, R2->R3, R3->R1)
+  const cSch = A.sheet("schematic", "S1"), cPcb = A.sheet("pcb", "B1");
+  const cp = hierProj("ChainedMentions", [cSch, cPcb], null, [rD]);
+  const [s1, s2, s0] = [["R1", 10], ["R2", 20], ["R3", 30]].map(([ref, x]) => Object.assign(A.instantiate(cp, rD, [x, 10]), {ref}));
+  const cNote = {id: A.id(), kind: "textframe", x: 0, y: 0, w: 30, h: 10, text: "Swap @R1 and @R2 and @R3", richText: {blocks: [{runs: []}]}};
+  cSch.items.push(s1, s2, s0, cNote);
+  cPcb.items.push(pcbPart(rD, "R3", 5, 5, {link: s0.link}), pcbPart(rD, "R1", 15, 5, {link: s1.link}), pcbPart(rD, "R2", 25, 5, {link: s2.link}));
+  PA.applyPCB(cp, PA.planPCB(cp, cPcb.id, {order: "across-down"}), {backAnnotate: true});
+  assert.equal(cNote.text, "Swap @R2 and @R3 and @R1");
+  cPcb.items[1].ref = "R1";
+  assert.ok(PA.planPCB(cp, cPcb.id, {action: "update"}).issues.some(i => /duplicate/i.test(i)), "duplicate board designator reported in issues");
+
+  // 9b. Multichannel board-level channel designator overrides + PCB back-annotation + ECO SCH
+  const mTop = A.sheet("schematic", "Top"), mCh = A.sheet("schematic", "Amp"), mPcb = A.sheet("pcb", "Board");
+  const mp = hierProj("MultiChannelOverrides", [mTop, mCh, mPcb], null, [rD]);
+  mTop.items.push(SO.make("sheetsymbol", [10, 10], {name: "Repeat(AMP,1,2)", sheet: mCh.id, entries: []}));
+  const chR = Object.assign(A.instantiate(mp, rD, [20, 20]), {ref: "R1"}); mCh.items.push(chR);
+  assert.equal(ECO.execute(mp, ECO.plan(mp, {board: mPcb.id, direction: "pcb"})).failed, 0);
+  const bParts = mPcb.items.filter(i => i.kind === "part");
+  assert.deepEqual(bParts.map(b => b.ref).sort(), ["R1_AMP1", "R1_AMP2"]);
+
+  const pAmp1 = bParts.find(b => b.ref === "R1_AMP1"), pAmp2 = bParts.find(b => b.ref === "R1_AMP2");
+  pAmp2.x = 5; pAmp2.y = 5; pAmp1.x = 30; pAmp1.y = 5;
+  const mcRes = PA.applyPCB(mp, PA.planPCB(mp, mPcb.id, {order: "across-down"}), {backAnnotate: true});
+  assert.deepEqual([mcRes.board, mcRes.overrides, chR.ref, pAmp2.ref, pAmp1.ref], [2, 2, "R1", "R1", "R2"]);
+  assert.equal(MC.overrideRows(mp).filter(r => r.override).length, 2);
+  assert.equal(ECO.plan(mp, {board: mPcb.id, direction: "pcb"}).changes.filter(c => c.selected).length, 0);
+
+  pAmp1.ref = "R99";
+  const ecoRev = ECO.plan(mp, {board: mPcb.id, direction: "sch"});
+  assert.ok(ecoRev.changes.some(c => c.action === "channelOverride" && c.after === "R99"));
+  assert.equal(ECO.execute(mp, ecoRev).failed, 0);
+  const amp1Inst = H.instances(mp).instances.find(x => x.suffix === "_AMP1");
+  assert.equal(MC.overrideOf(mp, amp1Inst.id, chR), "R99");
+  assert.equal(ECO.plan(mp, {board: mPcb.id, direction: "sch"}).changes.length, 0);
+  MC.clearOverrides(mp);
+  assert.deepEqual([MC.overrideOf(mp, amp1Inst.id, chR), MC.overrideRows(mp).filter(r => r.override).length], ["", 0]);
+  A.validate(mp);
+  console.log("PASS Item 9: positional PCB re-annotation, back-annotation & channel overrides");
+}
+
+// =========================================================================
+// ITEM 10: Strict hierarchical scope, compiled channel views & zone cross-refs
+// =========================================================================
+{
+  const rD = resDef(), top = A.sheet("schematic", "Top"), child = A.sheet("schematic", "Sub");
+  const p = hierProj("StrictHier", [top, child], "strict-hierarchical", [rD]);
+  const sym = SO.make("sheetsymbol", [30, 20], {name: "Repeat(CH,1,2)", sheet: child.id, entries: [{id: "e1", name: "VIN", side: "left", offset: 2.54, io: "input"}]});
+  const topR = A.instantiate(p, rD, [10, 10]), topRPins = A.pins(topR, rD, "schematic");
+  top.items.push(sym, topR, SO.make("power", topRPins[0].at, {text: "VCC"}));
+  const chR = A.instantiate(p, rD, [40, 20]), chRPins = A.pins(chR, rD, "schematic");
+  const chPort = SO.make("port", chRPins[1].at, {text: "VIN", io: "input"}), chOff = SO.make("offsheet", [100, 60], {text: "OS1"});
+  child.items.push(chR, SO.make("power", chRPins[0].at, {text: "VCC"}), chPort, chOff);
+
+  const defs = defsFor(p), comp = H.compile(p, {defs});
+  const topInst = comp.instances.find(i => i.doc.id === top.id), chInsts = comp.instances.filter(i => i.doc.id === child.id);
+  assert.deepEqual([comp.scope, chInsts.length], ["strict-hierarchical", 2]);
+  const [topVcc, ch1Vcc, ch2Vcc] = [pinNet(comp, topInst, topR, "1"), pinNet(comp, chInsts[0], chR, "1"), pinNet(comp, chInsts[1], chR, "1")];
+  assert.ok(topVcc && topVcc !== ch1Vcc && ch1Vcc === "VCC_CH1" && ch2Vcc === "VCC_CH2");
+
+  setNetScope(p, "hierarchical");
+  const compG = H.compile(p, {defs});
+  assert.equal(pinNet(compG, topInst, topR, "1"), pinNet(compG, chInsts[0], chR, "1"));
+  setNetScope(p, "strict-hierarchical");
+
+  const impParsed = {manifest: {}}, impRec = [];
+  IL.manifestScope(impParsed, new TextEncoder().encode("[Design]\nHierarchyMode=4\n"), (...a) => impRec.push(a));
+  assert.deepEqual([impParsed.manifest.netScope, impRec[0]?.[0]], ["strict-hierarchical", "kept"]);
+  const erc = E.run(p);
+  assert.equal(erc.messages.filter(m => m.check === "duplicateNets" || m.check === "multipleNames").length, 0);
+
+  // 10b. Compiled channel tab view + canvasOptions cache & live displayPart prototype view
+  MC.setOverride(p, chInsts[1].id, chR, "R200");
+  assert.equal(CT.compiledView(p, child, chInsts[0].id, defs).displayPart(chR).ref, chR.ref + "_CH1");
+  assert.equal(CT.compiledView(p, child, chInsts[1].id, defs).displayPart(chR).ref, "R200");
+  let rev = 1; const cache = new Map();
+  const host = {project: () => p, defs: () => defs, revision: () => rev, doc: () => child, projectCache: (k, init) => (cache.has(k) || cache.set(k, init()), cache.get(k))};
+  CT.setActiveInstance(host, child.id, chInsts[0].id);
+  const o1 = CT.canvasOptions(host, child), o2 = CT.canvasOptions(host, child);
+  assert.ok(o1.compiledView && o1.compiledView === o2.compiledView);
+  const v1 = o1.compiledView.displayPart(chR);
+  assert.equal(v1, o1.compiledView.displayPart(chR));
+  chR.x = 45; assert.equal(v1.x, 45, "cached displayPart reflects live coordinates"); chR.x = 40;
+  rev = 2; assert.notEqual(CT.canvasOptions(host, child).compiledView, o1.compiledView);
+
+  // 10c. Zone coordinates (ISO & ANSI) and port/off-sheet zone cross-references
+  const isoDoc = Object.assign(A.sheet("schematic", "ISO"), {sheet: {size: "A4", orientation: "landscape", standard: "ISO", zones: true}});
+  const ansiDoc = Object.assign(A.sheet("schematic", "ANSI"), {sheet: {size: "ANSI A", orientation: "landscape", zones: true}});
+  assert.equal(SA.zoneOf(isoDoc, [5, 5]), "A1"); assert.match(SA.zoneOf(isoDoc, [270, 185]), /^[D-F][4-8]$/);
+  assert.match(SA.zoneOf(ansiDoc, [5, 5]), /^[A-D][1-8]$/); assert.equal(SA.zoneOf(ansiDoc, [250, 190]), "A1");
+
+  const epVin = SO.entryPoint(sym, sym.entries[0]);
+  top.items.push(wire([10, epVin[1]], epVin));
+  const peer = A.sheet("schematic", "Peer"); peer.items.push(SO.make("offsheet", [150, 100], {text: "OS1"}));
+  p.documents.push(peer);
+  setNetScope(p, "flat");
+  const offRef = SC.zoneCrossReferences(p, H.compile(p, {defs}), child, null).get(chOff.id);
+  assert.ok(offRef?.refs?.some(r => r.sheetName === "Peer" && /^[A-Z]\d+$/.test(r.zone)) && /^3-[A-Z]\d+$/.test(offRef.text));
+
+  setNetScope(p, "strict-hierarchical");
+  assert.ok(CT.updateCrossReferences(p, defs).updated >= 1);
+  assert.ok(chPort.schPaint?.crossReferences?.some(c => c.generated && /^\[?1-[A-Z]\d+\]?$/.test(c.text)));
+  chPort.schPaint.crossReferences.push({text: "MANUAL", at: [0, 0]});
+  assert.ok(CT.clearCrossReferences(p) >= 1);
+  assert.deepEqual(chPort.schPaint.crossReferences.map(c => c.text), ["MANUAL"]);
+  A.validate(p);
+  console.log("PASS Item 10: strict-hierarchical power scope, compiled channel views & zone cross-references");
+}
+
+// =========================================================================
+// ITEM 11: Altium-style schematic signal harnesses
+// =========================================================================
+{
+  const rD = resDef();
+
+  // 11a. Single-sheet connector-to-connector harness + bus member expansion + legacy off-sheet + negation overbars
+  const s = A.sheet("schematic", "Single"), p = hierProj("HarnessSingle", [s], null, [rD]);
+  const hc1 = SH.make("harnessconnector", [20, 20], {harnessType: "SPI", side: "right", entries: ["MOSI", "MISO", "D[0..1]"]});
+  const hc2 = SH.make("harnessconnector", [80, 20], {harnessType: "SPI", side: "left", entries: ["MOSI", "MISO", "D[0..1]"]});
+  const p1 = SH.pinPoint(hc1), p2 = SH.pinPoint(hc2);
+  const r1 = A.instantiate(p, rD, [0, 0]), r2 = A.instantiate(p, rD, [120, 0]);
+  const r1p = A.pins(r1, rD, "schematic"), r2p = A.pins(r2, rD, "schematic");
+  s.items.push(hc1, hc2, SH.make("signalharness", [0, 0], {points: [p1, [p1[0] + 10, p1[1]], [p1[0] + 10, p2[1]], p2]}), r1, r2,
+    wire(r1p[0].at, SH.entryPoint(hc1, hc1.entries[0])), wire(r2p[0].at, SH.entryPoint(hc2, hc2.entries[0])),
+    wire(r1p[1].at, SH.entryPoint(hc1, hc1.entries[1])), wire(r2p[1].at, SH.entryPoint(hc2, hc2.entries[1])));
+  A.validate(p);
+  const conn = A.connectivity(s, defsFor(p));
+  assert.equal(conn.byPin.get(r1.id + "/1"), conn.byPin.get(r2.id + "/1"));
+  assert.equal(conn.byPin.get(r1.id + "/2"), conn.byPin.get(r2.id + "/2"));
+  assert.notEqual(conn.byPin.get(r1.id + "/1"), conn.byPin.get(r1.id + "/2"));
+  const hn = SH.harnessNetworks(s);
+  assert.ok(hn.length === 1 && hn[0].members.includes("D0") && hn[0].members.includes("D1"));
+  assert.ok(hn[0].bindings.filter(b => b.member === "D0" || b.member === "D1").every(b => b.bus === true));
+
+  // Legacy off-sheet netlabel with harnessType + negation overbar drawing
+  const osDoc = A.sheet("schematic", "OffHarness");
+  osDoc.items.push(nl(10, 10, "LINK", {harnessType: "SPI", schPaint: {offSheet: true}}));
+  assert.equal(SH.harnessNetworks(osDoc)[0]?.ports[0]?.type, "offsheet");
+  const overbars = [];
+  SH.draw(new Proxy({measureText: t => ({width: String(t).length * 1.2}), fillRect: (...a) => overbars.push(a)}, {get: (o, k) => o[k] ?? (() => {})}),
+    SH.make("harnessconnector", [0, 0], {harnessType: "SPI", side: "right", entries: ["C\\S\\", "SCK"]}), {scale: 10});
+  assert.ok(overbars.length >= 2);
+
+  // 11b. Nested harness (single-sheet + cross-sheet through port/sheet entry)
+  const sn = A.sheet("schematic", "Nested"), pn = hierProj("HarnessNested", [sn], null, [rD]);
+  const subA = SH.make("harnessconnector", [0, 0], {harnessType: "I2C", side: "right", entries: ["SDA", "SCL"]});
+  const topA = SH.make("harnessconnector", [30, 0], {harnessType: "SENSOR", side: "right", entries: [{name: "BUS", side: "left", offset: 2.54, harnessType: "I2C"}, {name: "INT", side: "left", offset: 5.08}]});
+  const topB = SH.make("harnessconnector", [90, 0], {harnessType: "SENSOR", side: "left", entries: [{name: "BUS", side: "right", offset: 2.54, harnessType: "I2C"}, {name: "INT", side: "right", offset: 5.08}]});
+  const subB = SH.make("harnessconnector", [120, 0], {harnessType: "I2C", side: "left", entries: ["SDA", "SCL"]});
+  const nr1 = A.instantiate(pn, rD, [-20, 0]), nr2 = A.instantiate(pn, rD, [150, 0]);
+  sn.items.push(subA, topA, topB, subB, nr1, nr2,
+    SH.make("signalharness", [0, 0], {points: [SH.pinPoint(subA), SH.entryPoint(topA, topA.entries[0])]}),
+    SH.make("signalharness", [0, 0], {points: [SH.pinPoint(topA), SH.pinPoint(topB)]}),
+    SH.make("signalharness", [0, 0], {points: [SH.entryPoint(topB, topB.entries[0]), SH.pinPoint(subB)]}),
+    wire(A.pins(nr1, rD, "schematic")[0].at, SH.entryPoint(subA, subA.entries[0])),
+    wire(A.pins(nr2, rD, "schematic")[0].at, SH.entryPoint(subB, subB.entries[0])));
+  assert.equal(A.connectivity(sn, defsFor(pn)).byPin.get(nr1.id + "/1"), A.connectivity(sn, defsFor(pn)).byPin.get(nr2.id + "/1"));
+
+  const sMid = A.sheet("schematic", "Top"), sSrc = A.sheet("schematic", "SubI2C"), sDst = A.sheet("schematic", "Dest");
+  const px = hierProj("HarnessNestedCross", [sMid, sSrc, sDst], "hierarchical", [rD]);
+  const srcHC = SH.make("harnessconnector", [30, 20], {harnessType: "I2C", side: "right", entries: ["SDA", "SCL"]});
+  const srcPort = SO.make("port", [60, 20], {text: "I2C_OUT", io: "bidirectional", harnessType: "I2C"});
+  const srcR = A.instantiate(px, rD, [0, 20]), srcRP = A.pins(srcR, rD, "schematic");
+  sSrc.items.push(srcHC, srcPort, SH.make("signalharness", [0, 0], {points: [SH.pinPoint(srcHC), [srcPort.x, srcPort.y]]}), srcR,
+    wire(srcRP[0].at, SH.entryPoint(srcHC, srcHC.entries[0])), wire(srcRP[1].at, SH.entryPoint(srcHC, srcHC.entries[1])));
+  const symSrc = SO.make("sheetsymbol", [0, 20], {name: "U_I2C", sheet: sSrc.id, entries: [{id: "e_i2c", name: "I2C_OUT", side: "right", offset: 5.08, io: "bidirectional", harnessType: "I2C"}]});
+  const midHC = SH.make("harnessconnector", [40, 20], {harnessType: "SENSOR", side: "right", entries: [{name: "BUS", side: "left", offset: 2.54, harnessType: "I2C"}, {name: "INT", side: "left", offset: 5.08}]});
+  const symDst = SO.make("sheetsymbol", [80, 20], {name: "U_Dst", sheet: sDst.id, entries: [{id: "e_sens", name: "SENS", side: "left", offset: 5.08, io: "bidirectional", harnessType: "SENSOR"}]});
+  sMid.items.push(symSrc, midHC, symDst,
+    SH.make("signalharness", [0, 0], {points: [SO.entryPoint(symSrc, symSrc.entries[0]), SH.entryPoint(midHC, midHC.entries[0])]}),
+    SH.make("signalharness", [0, 0], {points: [SH.pinPoint(midHC), SO.entryPoint(symDst, symDst.entries[0])]}));
+  const dstPort = SO.make("port", [0, 20], {text: "SENS", io: "bidirectional", harnessType: "SENSOR"});
+  const dstSens = SH.make("harnessconnector", [30, 20], {harnessType: "SENSOR", side: "left", entries: [{name: "BUS", side: "right", offset: 2.54, harnessType: "I2C"}, {name: "INT", side: "right", offset: 5.08}]});
+  const dstI2c = SH.make("harnessconnector", [60, 20], {harnessType: "I2C", side: "left", entries: ["SDA", "SCL"]});
+  const dstR = A.instantiate(px, rD, [100, 20]), dstRP = A.pins(dstR, rD, "schematic");
+  sDst.items.push(dstPort, dstSens, dstI2c, dstR,
+    SH.make("signalharness", [0, 0], {points: [[dstPort.x, dstPort.y], SH.pinPoint(dstSens)]}),
+    SH.make("signalharness", [0, 0], {points: [SH.entryPoint(dstSens, dstSens.entries[0]), SH.pinPoint(dstI2c)]}),
+    wire(dstRP[0].at, SH.entryPoint(dstI2c, dstI2c.entries[0])), wire(dstRP[1].at, SH.entryPoint(dstI2c, dstI2c.entries[1])));
+  const xComp = H.compile(px, {defs: defsFor(px)}), iSrc = xComp.instances.find(i => i.doc.id === sSrc.id), iDst = xComp.instances.find(i => i.doc.id === sDst.id);
+  const [srcSda, dstSda, srcScl, dstScl] = [pinNet(xComp, iSrc, srcR, "1"), pinNet(xComp, iDst, dstR, "1"), pinNet(xComp, iSrc, srcR, "2"), pinNet(xComp, iDst, dstR, "2")];
+  assert.ok(srcSda && srcScl && srcSda === dstSda && srcScl === dstScl && srcSda !== srcScl);
+
+  // 11c. Hierarchical + multichannel + bus-bit + Repeat(...) harness + ERC harnessTypeMismatch + Format 2
+  const hTop = A.sheet("schematic", "Top"), hChild = A.sheet("schematic", "Driver");
+  const ph = hierProj("HarnessHier", [hTop, hChild], "hierarchical", [rD]);
+  const hSym = SO.make("sheetsymbol", [60, 20], {
+    name: "Repeat(DRV,1,2)", sheet: hChild.id,
+    entries: [{id: "he1", name: "SPI_PORT", side: "left", offset: 5.08, io: "bidirectional", harnessType: "SPI"}]
+  });
+  const topHC = SH.make("harnessconnector", [20, 20], {harnessType: "SPI", side: "right", entries: ["SCK", "MOSI", "D[0..1]"]});
+  const topRes = A.instantiate(ph, rD, [0, 0]), topResP = A.pins(topRes, rD, "schematic");
+  const topBusR = A.instantiate(ph, rD, [0, 40]), topBusP = A.pins(topBusR, rD, "schematic");
+  hTop.items.push(hSym, topHC, SH.make("signalharness", [0, 0], {points: [SH.pinPoint(topHC), SO.entryPoint(hSym, hSym.entries[0])]}), topRes, topBusR,
+    wire(topResP[0].at, SH.entryPoint(topHC, topHC.entries[0])), wire(topResP[1].at, SH.entryPoint(topHC, topHC.entries[1])),
+    wire(topBusP[0].at, [topBusP[0].at[0] - 5, topBusP[0].at[1]]), nl(topBusP[0].at[0] - 5, topBusP[0].at[1], "D0"),
+    wire(topBusP[1].at, [topBusP[1].at[0] + 5, topBusP[1].at[1]]), nl(topBusP[1].at[0] + 5, topBusP[1].at[1], "D1"));
+
+  const chPortH = SO.make("port", [10, 20], {text: "SPI_PORT", io: "bidirectional", harnessType: "SPI"});
+  const chHC = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI", "D[0..1]"]});
+  const chRes = A.instantiate(ph, rD, [90, 20]), chResP = A.pins(chRes, rD, "schematic");
+  const chBusR = A.instantiate(ph, rD, [90, 50]), chBusP = A.pins(chBusR, rD, "schematic");
+  hChild.items.push(chPortH, chHC, SH.make("signalharness", [0, 0], {points: [[chPortH.x, chPortH.y], SH.pinPoint(chHC)]}), chRes, chBusR,
+    wire(chResP[0].at, SH.entryPoint(chHC, chHC.entries[0])), wire(chResP[1].at, SH.entryPoint(chHC, chHC.entries[1])),
+    wire(chBusP[0].at, [chBusP[0].at[0] - 5, chBusP[0].at[1]]), nl(chBusP[0].at[0] - 5, chBusP[0].at[1], "D0"),
+    wire(chBusP[1].at, [chBusP[1].at[0] + 5, chBusP[1].at[1]]), nl(chBusP[1].at[0] + 5, chBusP[1].at[1], "D1"));
+
+  const hDefs = defsFor(ph);
+  assert.notEqual(A.connectivity(hTop, hDefs).byPin.get(topBusR.id + "/1"), A.connectivity(hTop, hDefs).byPin.get(topBusR.id + "/2"));
+  assert.notEqual(E.graph(hTop, hDefs).byPin.get(topBusR.id + "/1"), E.graph(hTop, hDefs).byPin.get(topBusR.id + "/2"));
+
+  const hComp = H.compile(ph, {defs: hDefs}), topI = hComp.instances.find(i => i.doc.id === hTop.id), drvIs = hComp.instances.filter(i => i.doc.id === hChild.id);
+  assert.equal(drvIs.length, 2);
+  const topSck = pinNet(hComp, topI, topRes, "1"), d1Sck = pinNet(hComp, drvIs[0], chRes, "1"), d2Sck = pinNet(hComp, drvIs[1], chRes, "1");
+  assert.ok(topSck && topSck === d1Sck && topSck === d2Sck && d1Sck !== pinNet(hComp, drvIs[0], chRes, "2"));
+  const topD0 = pinNet(hComp, topI, topBusR, "1"), topD1 = pinNet(hComp, topI, topBusR, "2");
+  assert.ok(topD0 === pinNet(hComp, drvIs[0], chBusR, "1") && topD1 === pinNet(hComp, drvIs[0], chBusR, "2") && topD0 !== topD1, "bus bits D0/D1 propagate distinctly");
+
+  // Repeat(SPI_PORT) isolates channels instead of shorting
+  hSym.entries[0].name = "Repeat(SPI_PORT)";
+  const rTop1 = A.instantiate(ph, rD, [0, 80]), rTop2 = A.instantiate(ph, rD, [0, 100]);
+  const [rp1, rp2] = [A.pins(rTop1, rD, "schematic")[0].at, A.pins(rTop2, rD, "schematic")[0].at];
+  const repExtras = [rTop1, rTop2, wire(rp1, [rp1[0] - 5, rp1[1]]), nl(rp1[0] - 5, rp1[1], "SPI_PORT1.SCK"), wire(rp2, [rp2[0] - 5, rp2[1]]), nl(rp2[0] - 5, rp2[1], "SPI_PORT2.SCK")];
+  hTop.items.push(...repExtras);
+  const repC = H.compile(ph, {defs: hDefs}), repTopI = repC.instances.find(i => i.doc.id === hTop.id), repDrvs = repC.instances.filter(i => i.doc.id === hChild.id);
+  const [c1Sck, c2Sck] = [pinNet(repC, repDrvs[0], chRes, "1"), pinNet(repC, repDrvs[1], chRes, "1")];
+  assert.ok(c1Sck !== c2Sck && pinNet(repC, repTopI, rTop1, "1") === c1Sck && pinNet(repC, repTopI, rTop2, "1") === c2Sck);
+  hTop.items.splice(hTop.items.length - repExtras.length);
+  hSym.entries[0].name = "SPI_PORT";
+
+  // harnessTypeMismatch ERC + Format 2 round-trip
+  chPortH.harnessType = "UART";
+  assert.ok(H.compile(ph, {defs: hDefs}).issues.some(i => i.kind === "harnessTypeMismatch"));
+  assert.ok(E.run(ph).messages.some(m => m.text.includes("Harness") && m.text.includes("SPI") && m.text.includes("UART")));
+  chPortH.harnessType = "SPI";
+
+  const rTop = A.validate(nativeRoundTrip(ph)).documents.find(d => d.name === "Top");
+  const rHc = rTop.items.find(i => i.kind === "harnessconnector");
+  assert.ok(rHc && rTop.items.some(i => i.kind === "signalharness") && rHc.harnessType === "SPI" && rHc.entries.length === 3 && A.same(SH.pinPoint(rHc), SH.pinPoint(topHC)));
+
+  // 11d. Altium ASCII SchDoc import of Records 215–218 + Record 2 CONNECTTO
+  const L = ["|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=1|MINORVERSION=2|UNIQUEID=HAR1"];
+  const rec = f => L.push("|" + Object.entries(f).map(([k, v]) => k + "=" + v).join("|"));
+  rec({RECORD: 31, SHEETSTYLE: 4});
+  const cIdx = L.length - 1;
+  rec({RECORD: 1, LIBREFERENCE: "IC1", "LOCATION.X": 100, "LOCATION.Y": 200, CURRENTPARTID: 1, DISPLAYMODE: 0});
+  rec({RECORD: 2, OWNERINDEX: cIdx, OWNERPARTID: 1, DESIGNATOR: "1", NAME: "SIG", "LOCATION.X": 110, "LOCATION.Y": 200, PINLENGTH: 10, ELECTRICAL: 4, PINCONGLOMERATE: 0});
+  rec({RECORD: 2, OWNERINDEX: cIdx, OWNERPARTID: 1, DESIGNATOR: "2", NAME: "PWR", "LOCATION.X": 100, "LOCATION.Y": 210, PINLENGTH: 10, ELECTRICAL: 7, PINCONGLOMERATE: 4, CONNECTTO: "VDD_3V3"});
+  rec({RECORD: 34, OWNERINDEX: cIdx, NAME: "Designator", TEXT: "U1", "LOCATION.X": 100, "LOCATION.Y": 220});
+  const hcIdx1 = L.length - 1;
+  rec({RECORD: 215, "LOCATION.X": 200, "LOCATION.Y": 200, XSIZE: 40, YSIZE: 40, HARNESSCONNECTORSIDE: 1, PRIMARYCONNECTIONPOSITION: 20});
+  rec({RECORD: 216, OWNERINDEX: hcIdx1, NAME: "TX", SIDE: 0, DISTANCEFROMTOP: 1});
+  rec({RECORD: 217, OWNERINDEX: hcIdx1, TEXT: "UART"});
+  rec({RECORD: 218, LOCATIONCOUNT: 2, X1: 240, Y1: 180, X2: 300, Y2: 180});
+  rec({RECORD: 18, NAME: "UART_OUT", HARNESSTYPE: "UART", "LOCATION.X": 300, "LOCATION.Y": 180, WIDTH: 40, STYLE: 0, IOTYPE: 3});
+
+  const imp = SCH.read("HarnessAltium.SchDoc", null, L.join("\r\n")), impDoc = imp.documents[0];
+  const impHC = impDoc.items.find(i => i.kind === "harnessconnector");
+  assert.ok(impHC && impHC.harnessType === "UART" && impHC.entries.length === 1 && impHC.entries[0].name === "TX");
+  assert.ok(impDoc.items.some(i => i.kind === "signalharness" && i.points.length === 2));
+  assert.equal(impDoc.items.find(i => i.text === "UART_OUT")?.harnessType, "UART");
+  const hidPin = imp.library.find(d => d.name === "IC1").symbol.pins.find(x => x.number === "2");
+  assert.deepEqual([hidPin.hidden, hidPin.connectTo, A.implicitPowerNet(hidPin)], [true, "VDD_3V3", "VDD_3V3"]);
+  A.validate(hierProj("ImpTest", [impDoc], null, imp.library));
+  console.log("PASS Item 11: schematic signal harnesses (local, bus, nested, hierarchical, multichannel, ERC, Format 2, Altium import)");
+}
+
+console.log("hierarchy-subgroup-b: ALL CHECKS PASSED");

@@ -205,7 +205,7 @@ async function main() {
   const motionProviders = new Set(["shell/ui/surface-motion.js", "shell/workbench/editor-motion.js", "shell/commands-keymap/command-broker.js",
     "shell/commands-keymap/command-catalog.js", "packages/editor-tools/motion-service.js"]);
   const alsoDefines = {};
-  const defines = {"shared/encoding-crypto/zip.js": "WaffleZip", "shared/encoding-crypto/base64.js": "WaffleBase64", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser", "packages/pcb-routing/router.js": "WaffleRouter", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "kernel/geometry/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
+  const defines = {"shared/encoding-crypto/zip.js": "WaffleZip", "shared/encoding-crypto/base64.js": "WaffleBase64", "shell/ui/kit.js": "WaffleUIKit", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser", "packages/pcb-routing/router.js": "WaffleRouter", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "kernel/geometry/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
     "packages/connectivity/connectivity.js": "WaffleConnectivity",
     "shared/parsers/altium-records.js": "WaffleAltiumRecords", "packages/drc/altium-rules.js": "WaffleAltiumRules", "kernel/records/design-query-record.js":"WaffleDesignQueryRecord", "packages/pcb-placement/designator-place.js": "WaffleDesignators",
     "packages/pcb-routing/diffpair.js": "WaffleDiffPair", "packages/pcb-routing/route-feel.js": "WaffleRouteFeel", "packages/pcb-editing/teardrops.js": "WaffleTeardrops", "packages/impedance/impedance.js": "WaffleImpedance", "packages/drc/drc.js": "WaffleDRC",
@@ -250,11 +250,11 @@ async function main() {
   variantSheet.onload();
   const [bom] = await Promise.all([a, b]);
   assert.equal(bom.from, "packages/bom/bom.js");
-  assert.deepEqual(appended, ["shared/encoding-crypto/zip.js", "packages/editor-tools/variants.js", "packages/editor-tools/variants.css", "packages/schematic-authoring/multichannel.js", "packages/bom/bom.js", "packages/bom/bom-optimiser.js", "shell/ui/spreadsheet.css", "packages/bom/bom.css", "packages/bom/bom-optimiser.css"], "deps first, each file once, with CSS");
+  assert.deepEqual(appended, ["shared/encoding-crypto/zip.js", "packages/editor-tools/variants.js", "packages/editor-tools/variants.css", "packages/schematic-authoring/multichannel.js", "shell/ui/kit.js", "packages/bom/part-choices.js", "packages/bom/bom.js", "packages/bom/bom-optimiser.js", "shell/ui/spreadsheet.css", "packages/bom/bom.css", "packages/bom/bom-optimiser.css"], "deps first, each file once, with CSS");
   assert.equal(L.pending("WaffleBOM"), false);
   assert.equal(L.has(["WaffleBOM", "WaffleZip"]), true);
   const bomLoad = loadCounts();
-  assert.equal(bomLoad.started,4,"concurrent BOM requests share one load for each registered module");
+  assert.equal(bomLoad.started,5,"concurrent BOM requests share one load for each registered module");
   assert.equal(bomLoad.ready,bomLoad.started);
   assert.equal(bomLoad.completed,bomLoad.started);
   const constraintSheets = html.match(/WaffleLazy\.register\("WaffleConstraints",\{scripts:\["packages\/drc\/constraints\.js"\],css:(\[[^\]]+\])/);
@@ -397,7 +397,7 @@ async function main() {
   await L.need("WaffleMotionDiagnostics");
   assert.equal(appended.filter(file => file === "packages/editor-tools/motion-service.js").length, 1);
   // Both these features are requested after the variants sheet, which remains last in the cascade.
-  Object.assign(defines, {"shell/ui/kit.js":"WaffleUIKit", "packages/pcb-editing/board-shape.js":"WaffleBoardShapeAuthoring", "packages/pcb-editing/board-shape-editing.js":"WaffleBoardShapeEditing",
+  Object.assign(defines, {"packages/pcb-editing/board-shape.js":"WaffleBoardShapeAuthoring", "packages/pcb-editing/board-shape-editing.js":"WaffleBoardShapeEditing",
     "packages/pcb-editing/board-shape-ui.js":"WaffleBoardShapeUI", "shell/problems-diagnostics/messages.js":"WaffleMessages"});
   failedStyle = "packages/pcb-editing/board-shape.css";
   const [shape, messages] = await Promise.all([L.need("WaffleBoardShapeUI"), L.need("WaffleMessages")]);

@@ -113,7 +113,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Retrace Differential Pair…", "diffpair-retrace", {kind:"pcb", when:ctx => /[_-]?[PN]$|\+$|-$/.test(ctx.net || "")}],
       ["Delete Net Copper", "delete-net-copper", {kind:"pcb", when:net}],
       SEP,
-      ["Constraint Manager…", "constraints", {kind:"pcb"}],
+      ["Constraint Manager…", "constraints"],
       ["Signal Integrity Analysis…", "si-analysis", {kind:"pcb"}],
       ["Timing Vision", "timing-vision", {kind:"pcb", check:checked}],
       ["Fence Selected…", "fence-selected", {kind:"pcb"}],

@@ -86,26 +86,24 @@ class ButterODB(unittest.TestCase):
             self.assertEqual(delivered(job, ".G1"), delivered(gerber, ".G1"))
             self.assertEqual(authored_files(project.parent), project_files)
 
-    def test_disabled_plan_write_and_confined_outputs(self):
+    def test_default_enabled_plan_write_and_confined_outputs(self):
         with tempfile.TemporaryDirectory(prefix="waffle-odb-native-") as scratch:
             project = make_sample(Path(scratch).resolve() / "Project")
             project_files = authored_files(project.parent)
             command = {"command": COMMAND, "args": {"date": DATE}}
-            off = cli(project, "export_design", {"translator": "odb"})
-            self.assertNotEqual(off.returncode, 0)
-            self.assertIn("--enable-butter odb", off.stderr)
+            # ODB++ is enabled out of the box without --enable-butter odb.
             listed = receipt(project, "run_output_job", {"list": True})
-            self.assertNotIn("odb", listed["kinds"])
-            plans = receipt(project, "run_command", {**command, "mode": "plan"}, enabled=True)
+            self.assertIn("odb", listed["kinds"])
+            plans = receipt(project, "run_command", {**command, "mode": "plan"})
             self.assertEqual(plans["untrusted_design_text"]["target"], "Sensor board")
             self.assertEqual(plans["untrusted_design_text"]["format"], "ODB++ Design 8.1")
             self.assertIsNone(plans.get("path"))
-            refused = cli(project, "run_command", {**command, "mode": "write"}, enabled=True)
+            refused = cli(project, "run_command", {**command, "mode": "write"})
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn("--allow-write", refused.stderr)
             self.assertFalse(list(project.parent.rglob("*.tgz")))
 
-            published = receipt(project, "run_command", {**command, "mode": "write"}, enabled=True, write=True)
+            published = receipt(project, "run_command", {**command, "mode": "write"}, write=True)
             target = Path(published["path"])
             self.assertTrue(target.is_relative_to(project.parent))
             data = target.read_bytes()
@@ -117,15 +115,19 @@ class ButterODB(unittest.TestCase):
             self.assertIn(b"SNT TOP", entries["steps/pcb/eda/data"])
             self.assertEqual(published["sha256"], hashlib.sha256(data).hexdigest())
 
-            translated = receipt(project, "export_design", {"translator": "odb", "options": {"date": DATE}}, enabled=True)
+            # Works both with no flag and with the legacy --enable-butter odb flag.
+            translated = receipt(project, "export_design", {"translator": "odb", "options": {"date": DATE}})
             translated_path = next(Path(f["path"]) for f in translated["files"] if f["name"].endswith(".tgz"))
             self.assertEqual(translated_path.read_bytes(), data)
+            flagged = receipt(project, "export_design", {"translator": "odb", "options": {"date": DATE}}, enabled=True)
+            flagged_path = next(Path(f["path"]) for f in flagged["files"] if f["name"].endswith(".tgz"))
+            self.assertEqual(flagged_path.read_bytes(), data)
             command_result = published["untrusted_design_text"]
             self.assertEqual(command_result["report"], translated["report"])
             self.assertEqual(command_result["stats"], translated["details"]["stats"])
             self.assertNotIn("publication", command_result)
 
-            job = receipt(project, "run_output_job", {"job": PRESET, "date": DATE}, enabled=True)
+            job = receipt(project, "run_output_job", {"job": PRESET, "date": DATE})
             job_file = next(Path(f["path"]) for f in job["files"] if f["name"].endswith(".tgz"))
             self.assertEqual(job_file.read_bytes(), data)
             self.assertTrue(job["ok"])
@@ -134,7 +136,7 @@ class ButterODB(unittest.TestCase):
             # explicit fixture-only overrides through the real release gate.
             release = receipt(project, "release", {"job": PRESET, "date": DATE, "mode": "write",
                               "overrides": [{"check": gate, "reason": "Expected fixture findings."} for gate in ("drc", "erc")]},
-                              enabled=True, write=True)
+                              write=True)
             final = next(Path(f["path"]) for f in release["files"] if f["name"].endswith(".tgz"))
             self.assertEqual(final.read_bytes(), data)
             self.assertEqual(authored_files(project.parent), project_files)

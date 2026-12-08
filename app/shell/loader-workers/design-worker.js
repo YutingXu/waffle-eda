@@ -196,7 +196,7 @@
   }
   function loadModel() {
     load("shared/encoding-crypto/uuid-v7.js","kernel/model/model.js","kernel/records/design-query-record.js",
-      "packages/schematic-authoring/sch-objects.js","kernel/model/hierarchy.js","packages/schematic-authoring/multichannel.js");
+      "packages/schematic-authoring/sch-objects.js","packages/schematic-authoring/sch-harness.js","kernel/model/hierarchy.js","packages/schematic-authoring/multichannel.js");
   }
   function loadCompiler() {
     load("packages/query/design-query-worker-modules.js");

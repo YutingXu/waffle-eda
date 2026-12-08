@@ -72,10 +72,9 @@ globalThis.WaffleFlexFold = (() => {
     const R = RF().regionsResolved(doc, defs), notes = [];
     const T = opts.thickness > 0 ? opts.thickness : (() => {try {return globalThis.WaffleStackup.thickness(doc, defs);} catch {return 1.6;}})();
     const G = RF().geometry;
-    const bends = R.bends.map((b, i) => {
-      const raw = (doc.stackup?.bends || []).find(x => x.id === b.id) || {};
-      return {...b, index:i, order:Number.isInteger(raw.order) && raw.order > 0 ? raw.order : 0, folds:false, sign:1, parents:new Set(), depth:Infinity, zUp:T - b.neutralZ};
-    });
+    const bends = R.bends.map((b, i) => ({
+      ...b, index:i, order:b.order || 0, folds:false, sign:1, parents:new Set(), depth:Infinity, zUp:T - b.neutralZ
+    }));
     // Cut every region along every bend line (extended a little past its ends, so a line
     // drawn to the board edge still crosses it).
     let pieces = [];

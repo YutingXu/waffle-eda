@@ -497,7 +497,7 @@ globalThis.WaffleHeadless = (() => {
     const brief = s => ({name: s.name, description: s.description || "", folder: s.folder, zip: s.zip,
       outputs: s.outputs.map(o => ({id: o.id, kind: o.kind, enabled: o.enabled, label: o.label || J.KINDS[o.kind]?.label || o.kind, options: o.options}))});
     return {job_sets: J.list(p).map(s => brief(J.normalise(s))), presets: J.presets(a).map(brief), legacy_presets: (J.presets({legacy: true}) || []).filter(s => s.legacy).map(brief),
-      kinds: Object.fromEntries(J.ORDER.filter(k=>k!=="odb"||a.odbEnabled===true).map(k => [k, {label: J.KINDS[k].label, folder: J.KINDS[k].folder, options: J.KINDS[k].fields.map(f => f[0])}]))};
+      kinds: Object.fromEntries(J.ORDER.filter(k=>k!=="odb"||a.odbEnabled!==false).map(k => [k, {label: J.KINDS[k].label, folder: J.KINDS[k].folder, options: J.KINDS[k].fields.map(f => f[0])}]))};
   }
   function translatedJob(a, body) {
     const J = need("WaffleOutputJobs", "shell/project-io-staging/output-jobs.js"), p = JSON.parse(body);
@@ -505,7 +505,7 @@ globalThis.WaffleHeadless = (() => {
     if (a.board != null) { board(p, a.board); ref = {...J.resolve(p, ref, a), board: a.board}; }
     if (a.panel != null) ref = {...J.resolve(p, ref, a), panel: a.panel};
     const r = J.run(p, ref, {date: dateOf(a.date), revision: a.revision, reportHashes: false, provenance:a.provenance,
-      odbEnabled:a.odbEnabled===true, translate: WaffleTranslators.exportSession()});
+      odbEnabled:a.odbEnabled!==false, translate: WaffleTranslators.exportSession()});
     const files = r.files.map(({name, data}) => data instanceof Uint8Array ? {name, bytes: data} : {name, text: data});
     return translatedSet(files, {report: r.report});
   }
@@ -916,7 +916,7 @@ globalThis.WaffleHeadless = (() => {
     if (["output_job_plan","release_run"].includes(request.op)) {
       const job=WaffleOutputJobs.resolve(p,a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition."),a);
       return {modules:WaffleNotebookOutput.job(p,job.outputs), gerber:job.outputs.some(o => o.enabled !== false &&
-        (o.kind === "gerber" || a.odbEnabled === true && o.kind === "odb")),
+        (o.kind === "gerber" || a.odbEnabled !== false && o.kind === "odb")),
         odb:job.outputs.some(o=>o.enabled!==false&&o.kind==="odb"),
         ...(request.op === "output_job_plan" ? {translators:WaffleOutputJobs.translatorNeeds(job,a)} : {})};
     }
@@ -978,19 +978,53 @@ globalThis.WaffleHeadless = (() => {
   }
 
   // Drawing documents (drawing.js): fabrication and assembly drawings kept live against the board.
-  // export_drawing writes their sheets as one vector PDF with an embedded Unicode font; edit_drawing
-  // creates a drawing or applies operations (views, dimensions, notes, callouts, revisions).
+  // export_drawing writes their sheets as one vector PDF with an embedded Unicode font (or SVG / ZIP
+  // when format === "svg"); edit_drawing creates a drawing or applies operations (views, dimensions,
+  // notes, callouts, revisions, title blocks, templates).
   function exportDrawing(a) {
     const DR = need("WaffleDrawing", "packages/drawings/drawing.js"), p = variantOf(project(), a), o = {date: a.date != null ? dateOf(a.date) : null};
     if (a.drawings) o.documents = a.drawings;
     if (a.paper) o.paper = a.paper;
     if (a.color) o.color = a.color;
+    if (a.format === "svg") {
+      const all = p.documents.filter(d => d.kind === "drawing");
+      const want = Array.isArray(a.drawings) && a.drawings.length ? a.drawings : null;
+      const docs = want ? want.map(r => DR.drawingOf(p, r)) : all;
+      if (!docs.length) throw Error("The project has no drawings. Add one with Project › Add New Drawing….");
+      const notes = [], sheets = [];
+      for (const d of docs) {
+        const res = DR.svgPages(p, d, o);
+        notes.push(...res.notes);
+        let list = res.list;
+        if (a.sheet != null) {
+          const idx = typeof a.sheet === "number" ? a.sheet - 1
+            : list.findIndex(s => s.sheet === a.sheet || s.name === a.sheet);
+          if (idx < 0 || idx >= list.length) throw Error("Drawing " + d.name + " has no sheet " + a.sheet + ".");
+          list = [list[idx]];
+        }
+        for (const sh of list) sheets.push({doc: d, sh});
+      }
+      const pagesMeta = sheets.map(({doc, sh}) => ({document_id: doc.id, sheet_id: sh.sheet, width_mm: round(sh.w, 1), height_mm: round(sh.h, 1)}));
+      const baseName = (docs.length === 1 ? docs[0].name : String(p.name || "Waffle") + "-Drawings").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || "Drawing";
+      const fontsEmbedded = sheets.some(({sh}) => sh.svg.includes("@font-face"));
+      if (sheets.length === 1) {
+        return [{name: baseName + ".svg", binary: false, format: "svg", notes: [...new Set(notes)], variant: variantName(p),
+          fonts_embedded: fontsEmbedded, pages: pagesMeta}, sheets[0].sh.svg];
+      }
+      const Z = need("WaffleZip", "shared/encoding-crypto/zip.js");
+      const entries = DR.svgZipEntries(p, docs, {sheets, baseName, multiDoc: docs.length > 1});
+      const bytes = Z.create(entries, {date: o.date instanceof Date ? o.date : new Date(0)});
+      let body = "";
+      for (let i = 0; i < bytes.length; i += 8192) body += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+      return [{name: baseName + "-svg.zip", binary: true, format: "svg", notes: [...new Set(notes)], variant: variantName(p),
+        fonts_embedded: fontsEmbedded, pages: pagesMeta}, body];
+    }
     const r = DR.build(p, o), bytes = r.bytes(), P = globalThis.WafflePDF;
     let body = "";
     for (let i = 0; i < bytes.length; i += 8192) body += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
     const docs = [...new Set(r.pages.map(x => x.doc))], first = p.documents.find(d => d.id === docs[0]);
     const name = (docs.length === 1 && first ? first.name : String(p.name || "Waffle") + "-Drawings").replace(/[\\/:*?"<>|]/g, "-") + ".pdf";
-    return [{name, binary: true, notes: r.notes, variant: variantName(p), fonts_embedded: !!P.embeddedFont,
+    return [{name, binary: true, format: "pdf", notes: r.notes, variant: variantName(p), fonts_embedded: !!P.embeddedFont,
       pages: r.pages.map(x => ({document_id: x.doc, sheet_id: x.sheet, width_mm: round(x.w * 25.4 / 72, 1), height_mm: round(x.h * 25.4 / 72, 1), tile: x.tile ? x.tile.index + 1 : null, ...P.counts(x.list)}))}, body];
   }
   function drawingEdit(a) {
@@ -998,7 +1032,7 @@ globalThis.WaffleHeadless = (() => {
     let doc, created = false;
     if (a.create) {
       const c = a.create;
-      doc = DR.create(p, {name: c.name, board: c.board, preset: c.preset, size: c.size, orientation: c.orientation, parameters: c.parameters, date: dateOf(a.date)});
+      doc = DR.create(p, {name: c.name, board: c.board, preset: c.preset, template: c.template, size: c.size, orientation: c.orientation, parameters: c.parameters, date: dateOf(a.date)});
       p.documents.push(doc); created = true;
     } else doc = DR.drawingOf(p, a.drawing_id);
     const results = a.ops ? DR.apply(p, doc, a.ops) : [];

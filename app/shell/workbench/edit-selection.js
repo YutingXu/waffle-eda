@@ -42,7 +42,8 @@ globalThis.WaffleEditSelection = (() => {
   }
   const prepare=(project,doc,clip,defs)=>planner().prepare(project,doc,clip,defs);
   // Snapshot only moving geometry. Reuse the snapshot through every pointer frame.
-  function translation(doc,defs,objects,{frameOnly=false,query=null,existingOnly=false}={}){
+  // detach:true moves schematic objects without dragging or stretching attached wires.
+  function translation(doc,defs,objects,{frameOnly=false,detach=false,query=null,existingOnly=false}={}){
     const S=globalThis.WaffleSchObjects;
     if(!frameOnly && doc.kind==="schematic" && objects.some(i=>S?.isFrame(i))){
       const moved=new Set(objects);
@@ -52,7 +53,7 @@ globalThis.WaffleEditSelection = (() => {
       objects=[...moved];
     }
     const owned=objects.map(item=>({item,points:item.points,arc:item.arc,x:item.x,y:item.y,regionShape:item.regionShape}));
-    const attachments=doc.kind==="schematic" ? A.schematicAttachments(doc,defs,
+    const attachments=doc.kind==="schematic" && !detach ? A.schematicAttachments(doc,defs,
       objects.flatMap(item=>{
         if(item.kind==="part")return A.pins(item,defs.get(item.def),doc.kind).map(pin=>pin.at);
         if(item.kind==="sheetsymbol"&&S)return (item.entries||[]).map(entry=>S.entryPoint(item,entry));

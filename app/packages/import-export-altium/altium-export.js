@@ -36,7 +36,7 @@ globalThis.WaffleAltiumExport = (() => {
   // (record 41) as children, at a point of the wire or at the label that carries them: the import reads a
   // set there back onto the same net (sch-import.js directives). Each net class is a set of its own, as
   // Altium places them; a differential pair leg is one set with DifferentialPair=True and its pair classes.
-  const DIRECTIVE_KINDS = new Set(["netlabel", "power", "port", "offsheet", "wire"]);
+  const DIRECTIVE_KINDS = new Set(["netlabel", "power", "port", "offsheet", "wire", "directive"]);
   function directivePoint(i) {
     if (i.kind !== "wire") return Number.isFinite(i.x) && Number.isFinite(i.y) ? [i.x, i.y] : null;
     // The middle of the wire's first segment: on this wire only, clear of the junctions at its ends.
@@ -50,7 +50,7 @@ globalThis.WaffleAltiumExport = (() => {
     for (const i of doc.items) {
       if (!DIRECTIVE_KINDS.has(i.kind)) continue;
       const classes = [...new Set(list(i.netClass))], tags = [...new Set(list(i.tags))];
-      const pair = i.polarity === 1 || i.polarity === -1 || typeof i.diffPair === "string" && !!i.diffPair.trim();
+      const pair = i.polarity === 1 || i.polarity === -1 || i.directiveKind === "diffPair" || typeof i.diffPair === "string" && !!i.diffPair.trim();
       if (!classes.length && !pair && !tags.length && !(typeof i.signal === "string" && i.signal.trim())) continue;
       const p = directivePoint(i);
       if (!p) { report("Signal directives on an item without a location were not written."); continue; }
@@ -1645,7 +1645,7 @@ globalThis.WaffleAltiumExport = (() => {
     const H = globalThis.WaffleHierarchy, scope = H?.scopeSetting(project) || "global";
     const sourceAutomatic = H?.sourceAutomatic(project);
     const retainAutomatic = sourceAutomatic && H.effectiveScope(project, "automatic") === scope;
-    const mode = retainAutomatic ? 0 : {automatic:0, flat:1, hierarchical:2, global:3}[scope];
+    const mode = retainAutomatic ? 0 : {automatic:0, flat:1, hierarchical:2, global:3, "strict-hierarchical":4}[scope];
     if (sourceAutomatic && !retainAutomatic) diagnostics.push("Net identifier scope exported as " + scope + " to preserve the imported connections after schematic edits.");
     const prj = ["[Design]", "Version=1.0", "HierarchyMode=" + mode, "ChannelRoomNamingStyle=0", "OutputPath=Project Outputs for " + clean(base), "LogFolderPath=",
       "ManagedProjectGUID=", "", ...files.flatMap((f, k) => ["[Document" + (k + 1) + "]", "DocumentPath=" + clean(f.name), "AnnotationEnabled=1", "AnnotateStartValue=1",

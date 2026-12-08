@@ -88,7 +88,7 @@ globalThis.WaffleChecks = (() => {
   const DRC_TYPES = ("clearance zClearance creepage short currentCapacity unrouted:net modifiedPolygon:net componentHeight width routingTopology routingPriority routingLayers routingCorners viaStyle " +
     "fanoutControl diffPairsRouting solderMask pasteMask supplyNets fabricationTestpoint polygonConnect annularRing holeSize holeToHole layerPairs hdiVias boardOutlineClearance " +
     "silkToMask silkToSilk length:net matchedLengths:net returnPathVia delay:net matchedDelays:net parallelSegment returnPath viaStub dfaSpacing " +
-    "componentClearance flexLayers flexVias bendKeepout bendCrossing bendRadius flexCopper stiffener flexRouting flexBuild").split(" ");
+    "componentClearance:net flexLayers flexVias bendKeepout bendCrossing bendRadius flexCopper stiffener flexRouting flexBuild").split(" ");
   for (const s of DRC_TYPES) {
     const [type, inc] = s.split(":");
     register({id: "layout." + type, source: "drc", ruleTypes: [type], domains: ["layout"], tiers: ["error", "warning"], module: "WaffleRules", incremental: inc || "area", cost: "cheap"});
@@ -101,7 +101,8 @@ globalThis.WaffleChecks = (() => {
   const DFM_IDS = "acid sliver maskSliver maskWeb maskTrace ring silkPad drillCopper drillEdge holeToHole minHole slot thermal panel text".split(" ");
   for (const id of DFM_IDS) register({id: "layout.fab." + id, source: "dfm", domains: ["layout"], tiers: ["error", "warning"], module: "WaffleDFM", incremental: "doc", cost: "heavy", origin: "fab"});
   const ERC_IDS = ("duplicateDesignators unannotated missingFootprint obsoletePart floatingInputs unconnectedPins singlePinNets multipleNames netTies duplicateNets floatingLabels " +
-    "floatingPower danglingWires noDriver duplicateGate missingPowerGate boardMismatch missingSheet hierarchyLoop unmatchedEntries busWidth pinMatrix hierarchy calculationAssertion").split(" ");
+    "floatingPower danglingWires noDriver duplicateGate missingPowerGate unplacedGate mismatchedPartParams duplicatePinNumbers offGrid boardMismatch missingSheet hierarchyLoop " +
+    "unmatchedEntries unconnectedSheetEntry busWidth busSlice pinMatrix hierarchy calculationAssertion").split(" ");
   // Rule types (project-rules.js): erc<Check> per check, ercPinMatrix for the matrix; "hierarchy" has none.
   const ercRuleType = id => id === "pinMatrix" ? "ercPinMatrix" : id === "hierarchy" ? null : "erc" + id.charAt(0).toUpperCase() + id.slice(1);
   for (const id of ERC_IDS) register({id: "schematic." + id, source: "erc", ruleTypes: ercRuleType(id) ? [ercRuleType(id)] : [], domains: id === "boardMismatch" ? ["schematic", "layout"] : ["schematic"], tiers: ["fatal", "error", "warning", "hint"], module: "WaffleERC", incremental: "project"});
@@ -179,7 +180,8 @@ globalThis.WaffleChecks = (() => {
     // A short is one pair of nets in contact (or the nets an object of no net joins): its nets are part of
     // its identity, since one object pair can short several pairs (a part's pads under one copper area).
     const shortNets = x.type === "short" && Array.isArray(subject?.nets) ? subject.nets : null;
-    const primitive = subject?.legendPrimitive, sig = pad ?? (primitive ? "legend:" + primitive : shortNets ? "nets:" + shortNets.join(",") : "");
+    const primitive = subject?.legendPrimitive, clearance = subject?.clearanceKey;
+    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") : "");
     const key = NET_KEYED.has(x.type) && net ? keyOf(check, x.ruleName || "", [], "net:" + net) : keyOf(check, x.ruleName || "", ids, sig);
     // Legacy component-wide ring waivers retain their original scope. New waivers use the pad key.
     // A waiver of an island's one short (before shorts were reported per pair of nets) still waives each
@@ -246,6 +248,7 @@ globalThis.WaffleChecks = (() => {
     // Stacked lands with different measured rings, and separate footprint drills, keep their own rows.
     if (check === ANNULAR_RING) return JSON.stringify([check, v.doc, ids, v.subject?.padIndex, v.subject?.ring]);
     if (v.subject?.legendPrimitive) return JSON.stringify([check, v.doc, ids, v.subject.legendPrimitive]);
+    if (v.subject?.clearanceKey) return JSON.stringify([check, v.doc, ids, v.subject.clearanceKey]);
     const at = v.domain === "schematic" ? v.at[0]?.point?.map(x => Math.round(x * 100)).join(",") ?? "" : "";
     return check + "|" + (v.doc ?? "") + "|" + ids + "|" + at;
   }
@@ -555,7 +558,7 @@ globalThis.WaffleChecks = (() => {
     if (check.startsWith("cross.")) return layers.has("project|cross");
     if (check.startsWith("schematic.")) return layers.has("project|erc");
     if (check.startsWith("layout.fab.")) return layers.has(doc + "|dfm");
-    if (/^layout\.(?:unrouted|length|matchedLengths|delay|matchedDelays)$/.test(check)) return !!meta(doc, "drc-net")?.batch;
+    if (/^layout\.(?:unrouted|length|matchedLengths|delay|matchedDelays|componentClearance)$/.test(check)) return !!meta(doc, "drc-net")?.batch;
     const drc = meta(doc, "drc");
     return !!drc && !drc.pending;
   }

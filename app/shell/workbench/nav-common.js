@@ -135,6 +135,8 @@ globalThis.WaffleNavCommon = (() => {
     });
   }
   function paletteInstance(host,docId) {
+    const tabInst = globalThis.WaffleChannelTabs?.activeInstance?.(host, docId);
+    if (tabInst) return tabInst;
     const occ = globalThis.WaffleConnectionPreview?.location()?.occurrence;
     return host?.instanceId?.() || (occ?.docId === docId ? occ?.instanceId : undefined);
   }

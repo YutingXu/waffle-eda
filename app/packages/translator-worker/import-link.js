@@ -30,12 +30,11 @@ globalThis.WaffleImportLink=(()=>{
       else if (design) {
         const m = /^HierarchyMode\s*=\s*(\d+)$/i.exec(text);
         if (!m) continue;
-        const mode = Number(m[1]), scope = ["automatic", "flat", "hierarchical", "global", "hierarchical"][mode];
-        const reason = mode === 4 ? "Strict Hierarchical imported as Hierarchical. Power ports connect globally in Waffle." :
-          !scope ? "Unknown Altium net identifier scope. Waffle uses Global connections." : undefined;
+        const mode = Number(m[1]), scope = ["automatic", "flat", "hierarchical", "global", "strict-hierarchical"][mode];
+        const reason = !scope ? "Unknown Altium net identifier scope. Waffle uses Global connections." : undefined;
         if (scope) parsed.manifest.netScope = scope;
         if (reason) parsed.notes.push(reason);
-        record?.(scope ? mode === 4 ? "approximated" : "kept" : "dropped", reason);
+        record?.(scope ? "kept" : "dropped", reason);
         break;
       }
     }

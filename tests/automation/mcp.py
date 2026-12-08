@@ -1642,7 +1642,8 @@ class HeadlessToolTests(HeadlessFixture):
         catalog = server.automation.butter_catalog()
         graduated = {name: spec["kind"] for name, (_, spec) in catalog.items() if name.split(".")[1] in GRADUATED_BUTTER}
         inspection = {name for name, kind in graduated.items() if kind in ("read", "state")}
-        self.assertEqual({name.split(".")[1] for name in inspection}, set(GRADUATED_BUTTER))
+        self.assertEqual({name.split(".")[1] for name in inspection}, set(GRADUATED_BUTTER) - {"odb"})
+        self.assertNotIn("butter.odb.export", cmd_enum)
         self.assertLessEqual({"butter.tables.list", "butter.tables.describe", "butter.slides.list", "butter.slides.presenter"}, inspection)
         read_aliases = {"drc", "erc", "via_stubs"}  # run_command aliases of run_drc, run_erc and via_stub_report
         self.assertEqual({c for c in cmd_enum if c not in PURE_READ_COMMANDS}, inspection | read_aliases)
@@ -2140,7 +2141,7 @@ class HeadlessToolTests(HeadlessFixture):
     def test_output_job_sets(self):
         self.start("--allow-write")
         listed = self.tool("run_output_job", {"list": True})
-        self.assertEqual([p["name"] for p in listed["presets"]], ["JLCPCB order", "PCBWay order", "Generic fab + assembly", "Release (placeholders resolved)", "Documentation only", "Everything"])
+        self.assertEqual([p["name"] for p in listed["presets"]], ["JLCPCB order", "PCBWay order", "Generic fab + assembly", "Release (placeholders resolved)", "Documentation only", "Everything", "ODB++ fabrication"])
         self.assertEqual([p["name"] for p in listed["legacy_presets"]], ["Full release", "Review pack"])
         self.assertIn("ipc2581", listed["kinds"])
         job = {"name": "CI", "folder": "{board}-{rev}", "outputs": [{"kind": "gerber", "options": {"pack": "{board}-Gerber.zip"}},
@@ -2161,7 +2162,7 @@ class HeadlessToolTests(HeadlessFixture):
         for line in (folder / "SHA256SUMS").read_text().splitlines():
             digest, name = line.split("  ", 1)
             self.assertEqual(hashlib.sha256((folder / name).read_bytes()).hexdigest(), digest)
-        self.assertIn('<IPC-2581 revision="B"', (folder / "IPC-2581" / "Sensor board.ipc2581.xml").read_text())
+        self.assertIn('<IPC-2581 revision="C"', (folder / "IPC-2581" / "Sensor board.ipc2581.xml").read_text())
         args = json.dumps({"job": "JLCPCB order", "date": "2026-01-02T03:04:05Z", "output_dir": "cli"})
         cli = subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--cli", "run_output_job", "--args", args],
                              capture_output=True, text=True, timeout=120)
@@ -2235,12 +2236,12 @@ class HeadlessToolTests(HeadlessFixture):
         expected = json.loads((root / "app" / "translators.json").read_text(encoding="utf-8"))
         catalog = self.tool("list_translators")
         self.assertEqual([(x["id"], x["import"], x["export"]) for x in catalog["translators"]],
-                         [(x["id"], x["import"], x["export"]) for x in expected if x["id"] != "odb"])
+                         [(x["id"], x["import"], x["export"]) for x in expected])
         exports = self.tool("list_translators", {"direction": "export"})["translators"]
-        self.assertNotIn("odb", {x["id"] for x in exports})
-        disabled = self.request("tools/call", {"name": "export_design", "arguments": {"translator": "odb"}})["result"]
-        self.assertTrue(disabled["isError"])
-        self.assertEqual(disabled["structuredContent"]["error"]["code"], "butter_disabled")
+        self.assertIn("odb", {x["id"] for x in exports})
+        odb_out = self.tool("export_design", {"translator": "odb", "output_dir": "odb-default"})
+        self.assertEqual((odb_out["report"]["translator"], odb_out["report"]["direction"]), ("odb", "export"))
+        self.assertTrue(any(f["path"].endswith(".tgz") for f in odb_out["files"]))
 
         source = self.dir / "demo.kicad_pcb"
         source.write_bytes((root / "tests" / "fixtures" / "import" / source.name).read_bytes())

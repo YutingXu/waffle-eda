@@ -84,7 +84,7 @@ function parse(bytes, engine, analysis, design = {}) {
   if (!Number.isSafeInteger(n) || n < 1 || n !== h.vars.length || !Number.isSafeInteger(points) || points < 1 || points * n > MAX_SAMPLES)
     invalid("missing, inconsistent or excessive sample counts");
   const type = analysis.type, op = type === "op", ac = type === "ac", complex = /\bcomplex\b/i.test(h.fields.flags);
-  const plots = {op: /operating point/i, tran: /transient/i, ac: /\bac\b/i, dc: /\bdc\b/i};
+  const plots = {op: /operating point/i, tran: /transient/i, ac: /\bac\b/i, dc: /\bdc\b/i, noise: /noise/i};
   if (!plots[type]?.test(h.fields.plotname) || ac !== complex || op && points !== 1) invalid("the plot does not match the selected analysis");
   if (/\bstepped\b/i.test(h.fields.flags)) invalid("stepped plots require separate benches");
   const read = h.ascii ? asciiReader(bytes, h, complex) : binaryReader(bytes, h, engine, points, complex, op);
@@ -93,6 +93,11 @@ function parse(bytes, engine, analysis, design = {}) {
   const nodes = Object.create(null), currents = Object.create(null), signals = [], x = [];
   const columns = h.vars.map(({name, kind}, j) => {
     if (!op && j === 0) return null; // scale, including v(v-sweep) / i(i-sweep)
+    if (type === "noise") {
+      const signal = {name, kind: "noise", re: []};
+      signals.push(signal);
+      return {id: name, current: false, signal};
+    }
     const wrapper = /^(v|i)\((.+)\)$/i.exec(name), branch = /^(.*)#branch$/i.exec(name);
     const current = branch || (wrapper ? wrapper[1].toLowerCase() === "i" : kind.includes("current"));
     if (!current && !wrapper && kind !== "voltage") return null;
@@ -112,7 +117,7 @@ function parse(bytes, engine, analysis, design = {}) {
   }
   read.finish?.();
   return {type, analysis, title: h.fields.title || "", x, warnings: [], stats: {},
-    ...(op ? {nodes, currents, devices: {}} : {xName: ac ? "frequency" : type === "dc" ? analysis.source : "time", signals})};
+    ...(op ? {nodes, currents, devices: {}} : {xName: ac || type === "noise" ? "frequency" : type === "dc" ? analysis.source : "time", signals})};
 }
 
 module.exports = {parse, decode};

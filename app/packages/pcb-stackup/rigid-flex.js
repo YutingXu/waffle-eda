@@ -271,7 +271,8 @@ globalThis.WaffleRigidFlex = (() => {
       const mid = [(b.a[0] + b.b[0]) / 2, (b.a[1] + b.b[1]) / 2], reg = regionAt(mid);
       const arc = Math.abs(b.angle || 0) * DEG * (b.radius || 0), width = b.width > 0 ? b.width : arc, hw = width / 2;
       const zone = [[b.a[0] + n[0] * hw, b.a[1] + n[1] * hw], [b.b[0] + n[0] * hw, b.b[1] + n[1] * hw], [b.b[0] - n[0] * hw, b.b[1] - n[1] * hw], [b.a[0] - n[0] * hw, b.a[1] - n[1] * hw]];
-      return {id:b.id, name:b.name || b.id, a:b.a, b:b.b, angle:b.angle || 0, radius:b.radius || 0, width, arcLength:arc, dynamic:!!b.dynamic,
+      const order = typeof b.order !== "boolean" && Number.isInteger(+b.order) && +b.order >= 1 && +b.order <= 99 ? +b.order : null;
+      return {id:b.id, name:b.name || b.id, a:b.a, b:b.b, angle:b.angle || 0, radius:b.radius || 0, width, arcLength:arc, dynamic:!!b.dynamic, order,
         region:reg?.id || null, flex:!!reg?.flex, thickness:reg?.thickness || 0, copperCount:reg?.copper.length || 0,
         neutralZ:reg ? (reg.zTop + reg.zBottom) / 2 : 0, axis:{origin:b.a, direction:d, normal:n, length:len}, zone};
     });
@@ -625,8 +626,7 @@ globalThis.WaffleRigidFlex = (() => {
     }
     for (const b of R.bends) {
       const reg = R.regions.find(g => g.id === b.region), need = reg?.flex ? minBendRadius(reg.thickness, reg.copper.length, b.dynamic) : null;
-      const raw = bends(doc).find(x => x.id === b.id);
-      lines.push(n++ + ". Bend " + b.name + ": " + b.angle + " deg, inside radius " + f(b.radius) + " mm, " + (b.dynamic ? "dynamic" : "static") + (raw?.order ? ", fold order " + raw.order : "") +
+      lines.push(n++ + ". Bend " + b.name + ": " + b.angle + " deg, inside radius " + f(b.radius) + " mm, " + (b.dynamic ? "dynamic" : "static") + (b.order ? ", fold order " + b.order : "") +
         (need ? " (IPC-2223 minimum " + f(need.radius) + " mm = " + need.ratio + "x " + f(reg.thickness) + " mm)" : "") + "; bend zone " + f(b.width) + " mm.");
     }
     const cov = ["Top", "Bottom"].filter(s => R.regions.some(g => g.coverlay[s]));

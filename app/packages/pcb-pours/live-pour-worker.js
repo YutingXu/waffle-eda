@@ -3,7 +3,7 @@
 // has been checked and committed. A dropped reply can never become the next job's stored copper.
 (() => {
   const G = globalThis, queue = [], cancelled = new Set();
-  let project, board, defs, positions, area, pending, lastRow, previousCopper, mirrorSignatures, busy = false, running = 0, ready = false, engineTried = false;
+  let project, board, defs, positions, area, carried, jobs = 0, order = 0, components = new Map(), scopes = null, pending, lastRow, previousCopper, incoming, mirrorSignatures, boardText, busy = false, running = 0, ready = false, engineTried = false;
   // DRC: the journal position where the board edits not yet read by the online engine begin.
   let changesFrom = null;
   // Fix extras: each row changed since then as it was there (undefined: not on the board then).
@@ -77,7 +77,9 @@
   }
   function reset(message) {
     project = {...message.fields, documents:[], library:[]};
-    board = message.board; defs = new Map(); positions = null; pending = previousCopper = null; mirrorSignatures = null;
+    board = message.board; defs = new Map(); positions = null; order++; pending = previousCopper = incoming = null; mirrorSignatures = boardText = null;
+    // A board sent whole again keeps its pours' sessions for the refill that follows (refill).
+    carried = area?.sessions;
     area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set()};
     changesFrom = null; was = new Map();
     // A new mirror: no earlier position can be read from it.
@@ -113,7 +115,7 @@
       const keys = new Set(message.keys);
       let kept = 0;
       for (const row of items) if (keys.has(row.id)) edited(row); else items[kept++] = row;
-      if (kept !== items.length) {items.length = kept; positions = null;}
+      if (kept !== items.length) {items.length = kept; positions = null; order++;}
       return;
     }
     if (type === "insert") {
@@ -121,7 +123,7 @@
       if (message.index > items.length) throw Error("The live pour mirror lost its item order.");
       for (const row of rows) edited(null, row);
       items.splice(message.index, 0, ...rows);
-      positions = null; lastRow = rows.at(-1);
+      positions = null; order++; lastRow = rows.at(-1);
       return;
     }
     const byId = index(items);
@@ -129,13 +131,117 @@
       const pos = byId.get(row.id);
       if (type === "append") {
         edited(null, row);
-        byId.set(row.id, items.length); items.push(row);
+        byId.set(row.id, items.length); items.push(row); order++;
       } else if (pos != null) {
         edited(items[pos], row);
         items[pos] = row;
       } else throw Error("The live pour mirror lost its item order.");
       lastRow = row;
     }
+  }
+  // Which solves keep what they solved between refills (the key of the pour's cache in its solve
+  // worker). Stage 1: its input is the pour's every object and an edit changes a few of its
+  // components. Stage 2: the components of its two overlays, and each island's shaping (PourCore
+  // shapedSolve). Stage 3's first solve: the spokes against the obstacles round them, hundreds of
+  // small components. The join of stage 3 (part 1, ":3j"): the islands its spokes touch with the
+  // pieces that join them, mostly one component that an edit away from it leaves as it was.
+  const keyOf = ({id, stage, part}) => id == null ? null : stage === 1 ? id + ":1" : stage === 2 ? id + ":2" : stage === 3 ? id + (part ? ":3j" : ":3") : null;
+  // A refill that did not finish leaves the sessions and the signed rows (area.basis) of an unknown
+  // revision: the next refill solves and signs in full.
+  const forget = () => { area?.sessions.clear(); area?.basis?.clear(); };
+  // Something other than listed item edits reached the mirror: nothing signed or logged is vouched for.
+  const unlist = () => { area?.basis?.clear(); if (area) area.unlisted = true; };
+  // The refill's solve workers. The refill worker prepares and finishes every stale pour; their
+  // solves, the long part, go to SOLVERS workers, each solve key homed on one that keeps its solved
+  // components between refills (polygon-pour.js stickySolveSource). Without nested workers (or with
+  // too few cores) the pours are solved here one after another.
+  const SOLVERS = 6;
+  let solvers = null, solverStats = null;
+  function solverPool(P) {
+    if (solvers !== null) return solvers || null;
+    solvers = false;
+    try {
+      const cores = G.navigator?.hardwareConcurrency || 0, n = Math.min(SOLVERS, cores - 3);
+      if (n < 2 || typeof G.Worker !== "function" || typeof G.Blob !== "function" || !G.URL?.createObjectURL || !G.WaffleEngine?.available) return null;
+      const source = P._internal.stickySolveSource?.();
+      if (!source) return null;
+      const url = G.URL.createObjectURL(new G.Blob([source], {type:"text/javascript"}));
+      let sequence = 0, dead = false;
+      const stop = slot => { for (const job of slot.jobs.values()) job.no(Error("worker")); slot.jobs.clear(); try { slot.w.terminate(); } catch { /* gone */ } };
+      // A worker that fails takes the pool with it: solves still asked of it fail at once, and the next
+      // refill solves here again.
+      const lost = () => { dead = true; for (const slot of slots) stop(slot); solvers = false; };
+      const start = slot => {
+        const w = slot.w = new G.Worker(url), jobs = slot.jobs;
+        w.onmessage = e => {
+          const job = jobs.get(e.data.id);
+          if (!job) return;
+          jobs.delete(e.data.id);
+          if (job.at && typeof e.data.ms === "number") learn(job.at, e.data.ms, !!e.data.cold);
+          if (e.data.stats && solverStats) for (const [k, v] of Object.entries(e.data.stats)) solverStats[k] = (solverStats[k] || 0) + v;
+          if (e.data.error) job.no(Error(e.data.error)); else job.ok(e.data.result);
+        };
+        w.onerror = e => { e?.preventDefault?.(); lost(); };
+      };
+      const slots = Array.from({length:n}, () => { const slot = {w:null, jobs:new Map(), load:0, began:0, expect:0}; start(slot); return slot; });
+      // Each solve key (a pour's stage) keeps the worker it was first given, where its cache is: the
+      // one then carrying the least, by the shapes of the tasks of its keys. A task of no key goes to
+      // the worker with the fewest solves waiting. What a key's solve costs is learnt from its worker's
+      // replies (ms): with its cache (warm) and without one (cold), -1 until seen.
+      const home = new Map(), size = task => task.nShapes || task.shapes?.length || 1;
+      const lightest = weigh => slots.reduce((a, b) => weigh(b) < weigh(a) ? b : a);
+      const homeOf = (key, task) => {
+        let at = home.get(key);
+        if (!at) { at = {slot:lightest(slot => slot.load), weight:0, warm:-1, cold:-1}; home.set(key, at); }
+        const weight = size(task);
+        if (weight > at.weight) { at.slot.load += weight - at.weight; at.weight = weight; }
+        return at;
+      };
+      const learn = (at, ms, cold) => { if (cold) at.cold = ms; else at.warm = at.warm < 0 ? ms : (at.warm + ms) / 2; };
+      // A key's solves move to another worker for good: the one it leaves drops its cache.
+      const move = (key, at, to) => {
+        const from = at.slot;
+        from.load -= at.weight; to.load += at.weight; at.slot = to;
+        from.w.postMessage({drop:key});
+      };
+      const expected = at => at ? at.warm >= 0 ? at.warm : Math.max(at.cold, 0) : 0;
+      solvers = {
+        size:n, available:true, busy:true,
+        // For a dispatcher that posts a solve only to a free worker (repourParallel): the worker a
+        // route's solves go to, whether a worker is free, how long its solve has still to run, and what
+        // a route's solve costs ({warm, cold} in ms, -1 where unknown; null for a key never seen).
+        slotFor(route, task) { const key = keyOf(route); return key ? slots.indexOf(homeOf(key, task).slot) : -1; },
+        free(i) { return slots[i].jobs.size === 0; },
+        left(i) { const s = slots[i]; return s.jobs.size ? Math.max(0, s.expect - (performance.now() - s.began)) : 0; },
+        cost(route) { const at = route && home.get(keyOf(route)); return at ? {warm:at.warm, cold:at.cold} : null; },
+        // to: a worker to solve on instead of the key's own (which it then moves to). cancel(true): the
+        // solve ran past its budget, so its worker is replaced (its caches go; they are by content).
+        run(task, transfer, progress, retry, route, to) {
+          if (dead) return Object.assign(Promise.reject(Error("worker")), {cancel() {}});
+          const id = ++sequence, key = route ? keyOf(route) : null, at = key ? homeOf(key, task) : null, there = to != null ? slots[to] : null;
+          const moving = !!at && !!there && there !== at.slot;
+          if (moving) move(key, at, there);
+          const slot = at ? at.slot : there || lightest(slot => slot.jobs.size * 1e12 + slot.load);
+          if (!slot.jobs.size) { slot.began = performance.now(); slot.expect = moving ? Math.max(at.cold, 0) : expected(at); }
+          let cancel;
+          const answer = new Promise((ok, no) => {
+            slot.jobs.set(id, {ok, no, at});
+            cancel = hard => {
+              if (!slot.jobs.has(id)) return;
+              if (hard) { stop(slot); start(slot); } else { slot.jobs.delete(id); no(Object.assign(Error("cancelled"), {cancelled:true})); }
+            };
+            slot.w.postMessage({id, task, key}, transfer || []);
+          });
+          return Object.assign(answer, {cancel});
+        },
+        keep(ids) {
+          const keep = new Set(ids);
+          for (const [key, at] of home) if (!keep.has(key.slice(0, key.lastIndexOf(":")))) { at.slot.load -= at.weight; home.delete(key); }
+          for (const slot of slots) slot.w.postMessage({keep:ids});
+        }
+      };
+    } catch { solvers = false; }
+    return solvers || null;
   }
   async function refill(message) {
     const {id, known, failed, incremental, variant, length} = message;
@@ -149,33 +255,92 @@
         G.WaffleEngine.activate(variant);
       } catch { /* the JS core has identical geometry */ }
     }
+    if (message.rescope) {
+      // Item deltas on a board whose rules read other objects: the rows and the board are the
+      // mirror's, and the project and the item array are new objects, so every index of rule scopes
+      // is built again (the design rule mirror gives a delta its own item array too). The board
+      // keeps its identity: the rule scope table below compares it with what it held.
+      project = {...project, documents:project.documents.slice()};
+      const d = project.documents[board];
+      d.items = d.items.slice();
+    }
     const doc = project.documents[board], P = G.WafflePolygonPour;
     G.WaffleSignals?.attach?.(project);
-    if (!incremental || !area.dirtyBoxes) {area.sessions.clear();area.dirtyBoxes = null;area.changedItems = null;}
+    // The same board sent whole (its rules read other objects, so the editor sends no item deltas):
+    // each session's solution still belongs to the inputs stored beside it, and the local solve
+    // compares those with the new inputs exactly. Only the preparation is made again in full,
+    // because no list says which items changed.
+    if (!incremental && message.sameBoard && carried?.size) {area.sessions = carried;area.dirtyBoxes = [];area.changedItems = null;}
+    else if (!incremental || !area.dirtyBoxes) {area.sessions.clear();area.dirtyBoxes = null;area.changedItems = null;}
+    carried = null;
+    // Another board: its pours' solved components are of no use.
+    if (!incremental && !message.sameBoard) {components.clear(); if (solvers) solvers.keep([]);}
     const useArea = {...area};
+    // What the change touched beyond the edited rows, by the rules kit: those rows count as changed,
+    // and every other row keeps its prepared shapes even under scoped clearance rules (narrowed).
+    // A board sent whole, or a change the kit cannot narrow, prepares every row again.
+    scopes ??= P._internal.scopeTable?.() || null;
+    // The board's rule set, compiled once for this job: the scope table, the signing and the run read it.
+    const {ruleSet} = P._internal.heldRules(doc, {project});
+    if (scopes) {
+      const ids = incremental && useArea.changedItems instanceof Set ? useArea.changedItems : null, items = new Map();
+      if (ids) for (const id of ids) { const at = index(doc.items).get(id); if (at != null) items.set(id, doc.items[at]); }
+      const touched = P._internal.scopeTouched(scopes, doc, defs, project, ids ? {ids, items} : null, {project, ruleSet});
+      if (touched) { for (const id of touched) ids.add(id); useArea.narrowed = true; }
+    }
+    // The jobs' changed rows, logged (polygon-pour.js logJob); the design rule worker reads the
+    // changed rows for its own checks: its lists are not a refill's.
+    P._internal.logJob(area, useArea, ++jobs, doc, defs, id => index(doc.items).get(id), !G.WaffleDRCWorker);
+    useArea.basis = area.basis ??= new Map();
+    if (!G.WaffleDRCWorker) {
+      // For the table of rows the signing keeps with it (polygonBasisSteps): a stamp that changes when
+      // the list gains, loses or moves a row, and each row's place in the list.
+      useArea.order = order; useArea.position = id => index(doc.items).get(id);
+      // Every edited row's box, before and after, is in dirtyBoxes (edited).
+      useArea.rowBoxes = Array.isArray(useArea.dirtyBoxes);
+    }
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
     // establish which sessions were updated, so the next job must use a full solve.
     area.dirtyBoxes = []; area.changedItems = new Set(); pending = null;
-    const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea,
-      mirrorSignatures:mirrorSignatures ??= new WeakMap()});
+    const pool = solverPool(P);
+    const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea, ruleSet,
+      mirrorSignatures:mirrorSignatures ??= new WeakMap(), boardText:boardText ??= {}, parallel:!!pool});
+    // How many changed components were solved only around the change, and how many in full after trying.
+    const windowed = {};
+    solverStats = windowed;
     let r = g.next();
     while (!r.done) {
       const t = performance.now();
       do {
-        if (r.value?.task) {
+        if (r.value?.repour) {
+          // Every stale pour at once: prepared and finished here, solved by the solve workers.
+          const result = await P._internal.repourParallel(doc, defs, {...r.value.repour, active:() => !cancelled.has(id)}, pool);
+          if (!result || cancelled.has(id)) {forget();return;}
+          r = g.next(result);
+        } else if (r.value?.task) {
           let solved;
-          try { solved = P._internal.core.solve(r.value.task); }
+          // A pour's independent components keep their solved boundaries between refills, by content:
+          // a full solve then solves only the components an edit changed (PourCore componentBatch).
+          try { solved = P._internal.core.keptSolve(r.value.task, components, keyOf(r.value), windowed); }
           catch (error) {r = g.throw(error);continue;}
           r = g.next(solved);
         } else r = g.next();
       } while (!r.done && performance.now()-t < 8);
       // Yield for cancellations without a nested timer's delay.
       if (!r.done) await P._internal.yieldTurn();
-      if (cancelled.has(id)) {area.sessions.clear();return;}
+      if (cancelled.has(id)) {forget();return;}
     }
     await P._internal.yieldTurn();
-    if (cancelled.has(id)) {area.sessions.clear();return;}
+    if (cancelled.has(id)) {forget();return;}
+    if (components.size || solvers) {
+      // Components of pours the board no longer has.
+      const pours = new Set();
+      for (const item of doc.items) if (item.kind === "polygon") pours.add(item.id);
+      for (const key of components.keys()) if (!pours.has(key.slice(0, key.lastIndexOf(":")))) components.delete(key);
+      if (solvers) solvers.keep([...pours]);
+    }
     const {drawing, ...result} = r.value;
+    if (result.stats) result.stats.components = windowed;
     if (drawing) {
       const previous = new Map((doc.pcbDrawing?.pours || []).map((region, k) => [region, k]));
       const {pours} = drawing, rows = [], P = G.WafflePCBPours;
@@ -240,26 +405,49 @@
         if (m.type === "reset") reset(m);
         else if (m.type === "document") {
           const {fields, drawing} = m;
+          incoming = null;
           project.documents[m.index] = {...fields, items:[], ...(drawing ? {pcbDrawing:drawing} : {})};
+          positions = null; order++;
+          if (area) area.unlisted = true;
         } else if (m.type === "drawing") {
           const d = project.documents[m.index];
-          previousCopper = d.pcbDrawing?.pours;
+          previousCopper = d.pcbDrawing?.pours; incoming = null;
           if (m.drawing) d.pcbDrawing = {...m.drawing,...(m.hasPours && {pours:[]})};
           else delete d.pcbDrawing;
           if (m.stamp == null) delete d.sourcePourSignature;
           else d.sourcePourSignature = m.stamp;
+        } else if (m.type === "runs") {
+          // The runs of the copper rows that follow, by id (WafflePCBPours.runRecord).
+          incoming ??= new Map();
+          for (const run of m.runs) incoming.set(run.id, run);
         } else if (m.type === "items" || m.type === "copper") {
           const d = project.documents[m.index];
           const rows = m.type === "items" ? d.items : (d.pcbDrawing.pours ??= []);
-          rows.push(...(previousCopper && m.type === "copper" ? m.rows.map(row => typeof row === "number" ? previousCopper[row] : row) : m.rows));
+          if (m.type === "copper") {
+            // A row is a region, the position of one the mirror holds, or a region held as runs: its
+            // fields and run ids, the runs being the ones just sent or the ones the mirror's regions hold.
+            const P = G.WafflePCBPours;
+            let lookup;
+            for (const row of m.rows) {
+              let region = typeof row === "number" ? previousCopper?.[row] : row;
+              if (row?.fields && Array.isArray(row.runs)) {
+                lookup ??= P.runLookup([...(previousCopper || []), ...rows].filter(r => P.copperOf(r)));
+                region = P.fromRuns(row.fields, row.runs, incoming, lookup);
+              }
+              if (!region) throw Error("The live pour mirror lost its copper.");
+              rows.push(region);
+            }
+          } else { rows.push(...m.rows); positions = null; order++; }
           lastRow = rows[rows.length-1];
         } else if (m.type === "definitions") {
-          mirrorSignatures = null; // Footprint geometry also contributes to a part's signature.
+          mirrorSignatures = boardText = null; // Footprint geometry also contributes to a part's signature.
+          unlist();
           for (const row of m.rows) { defs.set(row.id, row); project.library.push(row); }
           lastRow = m.rows.at(-1);
         } else if (m.type === "field") {
           // Sliced data is the one path that appends to a row already in the mirror.
-          mirrorSignatures = null;
+          mirrorSignatures = boardText = null;
+          unlist();
           const p = lastRow[m.field];
           if (p == null) lastRow[m.field] = m.value;
           else if (Array.isArray(p)) p.push(...m.value);
@@ -271,16 +459,21 @@
         } else if (m.type === "project") {
           // Project fields (rules, classes, parameters). The documents and the library keep their identity.
           project = {...m.fields, documents:project.documents, library:project.library};
+          unlist();
         } else if (m.type === "fields") {
           // The board's own fields change in place: its online engine is keyed by the document.
           const d = project.documents[m.index];
           for (const key of Object.keys(d)) if (key !== "items" && key !== "pcbDrawing" && !Object.hasOwn(m.fields, key)) delete d[key];
           Object.assign(d, m.fields);
+          unlist();
         } else if (m.type === "drc") {
           const doc = project.documents[board], ids = area.changedItems;
-          previousCopper = null;
+          previousCopper = incoming = null;
           versions = m.version ?? null;
           if (m.incremental) changesFrom ??= m.from;
+          // Retain any full enclosure payload even if this queued request was superseded, so a later
+          // cached request on the same mirror still finds its triangle mesh.
+          if (m.enclosure && !m.enclosure.cached) G.WaffleDRCWorker.rememberEnclosure?.(doc, m.enclosure);
           // A cancelled check is skipped. Its edits stay in the mirror for the next check.
           if (cancelled.delete(m.id)) continue;
           // Detached query indexes observe the item-array identity between reads. Retain the
@@ -291,6 +484,8 @@
             const at = index(doc.items).get(id);
             if (at != null) items.set(id,doc.items[at]);
           }
+          // The copper's state is read by the pour engine: it keeps this mirror's item signatures.
+          G.WafflePolygonPour?._internal?.mirrorBoard?.(doc, mirrorSignatures ??= new WeakMap());
           running = m.id;
           G.postMessage({type:"started", id:m.id});
           const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items,was,reader:journal},() => cancelled.has(m.id));
@@ -301,7 +496,7 @@
         } else if (m.type === "refill") {
           running = m.id;
           if (!cancelled.has(m.id)) await refill(m);
-          else {area.sessions.clear();area.dirtyBoxes = null;}
+          else {forget();area.dirtyBoxes = null;carried = null;}
           running = 0;
           cancelled.delete(m.id);
         } else if (m.type === "accept" && pending?.id === m.id) {
@@ -315,7 +510,7 @@
         // A malformed setup message fails the worker itself. A failure while solving is
         // associated with this request, so the editor can recover with its fallback.
         if (!m.id) {setTimeout(() => {throw error;}, 0);break;}
-        area?.sessions.clear(); cancelled.delete(m.id); running = 0;
+        forget(); cancelled.delete(m.id); running = 0;
         // A failed rule pass may have stopped part way: the next check starts again from the mirror.
         if (m.type === "drc") G.WaffleDRCWorker.forget(project.documents[board]);
         G.postMessage({type:"result", id:m.id, error:String(error?.message || error)});

@@ -204,8 +204,14 @@ globalThis.WaffleCanvasFast = (() => {
     const k = [doc, doc.items, defs, airwires, pours, labels, doc.pcbDrawing, doc.outline, doc.outline?.length, doc.grid, doc.origin,
       ...v, I.canvas.width, I.canvas.height, P?.system, P?.opacity, looks, !!globalThis.WaffleStackup?.isPlanning?.(),
       globalThis.WafflePourAnim?.version, detail ?? lod?.version, d?.scripts?.length, d?.fonts?.status];
-    for (const n of Object.keys(opts).sort()) { if (TOP.has(n) || SEL.has(n)) continue; k.push(n); flatInto(k, opts[n]); }
+    for (const n of Object.keys(opts).sort()) {
+      if (TOP.has(n) || SEL.has(n)) continue;
+      if (n === "compiledView") { k.push(n, opts.compiledView?.instanceId || null, opts.compiledView?.rev ?? null); continue; }
+      k.push(n); flatInto(k, opts[n]);
+    }
     k.push("routeHidden"); flatInto(k, opts.routePreview?.hidden || null);
+    const varProj = opts.project || globalThis.WaffleNavHost?.project?.();
+    if (varProj?.activeVariant && globalThis.WaffleVariants?.signature) k.push("variantSig", WaffleVariants.signature(varProj));
     return k;
   }
   function sameKey(a, b, skip) {

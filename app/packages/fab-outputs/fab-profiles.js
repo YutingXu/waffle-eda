@@ -126,6 +126,11 @@ globalThis.WaffleFabProfiles = (() => {
     const vendor = typeof id === "string" && LAYOUTS[id] ? id : p?.vendor;
     return vendor && LAYOUTS[vendor] || null;
   }
+  function pnpAssemblerFor(id) {
+    const p = typeof id === "string" ? get(id) : id;
+    if (p?.pickAndPlace?.assembler) return p.pickAndPlace.assembler;
+    return globalThis.WafflePickAndPlace?.assemblerForVendor?.(p || id) || "none";
+  }
 
   // ---------------------------------------------------------------- panelization limits
   // Approximate panel limits per fab, read by the panel check (panel.js). V-score panel size
@@ -167,6 +172,10 @@ globalThis.WaffleFabProfiles = (() => {
     if (Array.isArray(raw.layers) && raw.layers.length === 2 && raw.layers.every(n => Number.isInteger(n) && n >= 1 && n <= 64)) out.layers = [Math.min(...raw.layers), Math.max(...raw.layers)];
     for (const k of ["thickness", "copper", "innerCopper"]) if (Array.isArray(raw[k])) out[k] = raw[k].filter(v => finite(v) && v > 0 && v < 20).slice(0, 32).map(round);
     out.notes = Array.isArray(raw.notes) ? raw.notes.filter(s => typeof s === "string").map(s => s.slice(0, 500)).slice(0, 20) : [];
+    if (plain(raw.pickAndPlace)) {
+      const cleanedPnp = globalThis.WafflePickAndPlace?.cleanSettings ? globalThis.WafflePickAndPlace.cleanSettings(raw.pickAndPlace) : raw.pickAndPlace;
+      if (cleanedPnp) out.pickAndPlace = cleanedPnp;
+    }
     return out;
   }
   function userProfiles() {
@@ -555,5 +564,5 @@ globalThis.WaffleFabProfiles = (() => {
   }
 
   return Object.freeze({BUILTIN, LENGTHS, FLAGS, TYPES, APPROX, list, get, cleanProfile, userProfiles, saveUser, removeUser, exportText, importText,
-    ruleRecords, profileTemplates, applyProfile, install, compare, edgeCheck, fromBoard, open, LAYOUTS, outputLayout, PANEL, panelRules});
+    ruleRecords, profileTemplates, applyProfile, install, compare, edgeCheck, fromBoard, open, LAYOUTS, outputLayout, pnpAssemblerFor, PANEL, panelRules});
 })();

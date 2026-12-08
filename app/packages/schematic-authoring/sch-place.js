@@ -53,8 +53,8 @@ globalThis.WaffleSchPlace = (() => {
   const prefixOf = ref => /^(.*?)\d+$/.exec(String(ref || ""))?.[1] ?? String(ref || "").replace(/\?$/, "");
 
   // ------------------------------------------------------------------ parts
-  let part = {def:null, ref:"", value:null, mirror:false, pkgRef:"", sheetId:null};
-  function beginPart(def) {part = {def:def?.id || null, ref:"", value:null, mirror:false, pkgRef:"", sheetId:null};}
+  let part = {def:null, ref:"", value:null, mirror:false, unit:null, displayMode:0, pkgRef:"", sheetId:null};
+  function beginPart(def) {part = {def:def?.id || null, ref:"", value:null, mirror:false, unit:null, displayMode:0, pkgRef:"", sheetId:null};}
   const sameDef = def => part.def === (def?.id || null);
   function parseGate(raw, count) {
     const p = Waffle.parseGateRef(raw, count);
@@ -117,17 +117,19 @@ globalThis.WaffleSchPlace = (() => {
     }
     const continueRun = multi && part.pkgRef && (!doc || !part.sheetId || part.sheetId === doc.id);
     const {used, same} = scanProject(project, continueRun ? part.pkgRef.toUpperCase() : "");
+    const forcedUnit = multi && Number.isInteger(part.unit) && part.unit >= 1 && part.unit <= count ? part.unit : null;
     if (continueRun) {
-      const joined = joinPackage(same, def, count, 1, true);
+      const joined = joinPackage(same, def, count, forcedUnit || 1, !forcedUnit);
       if (joined) return joined;
     }
-    return {ref:nextFree(prefix + "1", used, 1), unit:multi ? 1 : null, packagePart:null, hasMore:multi};
+    return {ref:nextFree(prefix + "1", used, 1), unit:multi ? (forcedUnit || 1) : null, packagePart:null, hasMore:multi};
   }
   function ghostPart(def, project, doc = null) {
     if (!sameDef(def)) beginPart(def);
     const plan = planPart(def, project, doc);
     const out = {ref:plan.ref, mirror:part.mirror};
     if (plan.unit != null) out.unit = plan.unit;
+    if (part.displayMode > 0) { out.displayMode = part.displayMode; if (part.displayMode === 1) out.alt = true; }
     const val = part.value != null ? part.value : plan.packagePart?.value;
     if (val != null) out.value = val;
     return out;
@@ -138,6 +140,8 @@ globalThis.WaffleSchPlace = (() => {
     item.ref = plan.ref;
     if (plan.unit != null) {item.unit = plan.unit; delete item.part;}
     else delete item.unit;
+    if (part.displayMode > 0) { item.displayMode = part.displayMode; if (part.displayMode === 1) item.alt = true; else delete item.alt; }
+    else { delete item.displayMode; delete item.alt; }
     if (part.value != null) item.value = part.value;
     else if (plan.packagePart?.value != null) item.value = plan.packagePart.value;
     if (plan.packagePart?.link) item.link = plan.packagePart.link;
@@ -150,14 +154,15 @@ globalThis.WaffleSchPlace = (() => {
       if (plan.unit != null) {
         part.pkgRef = plan.hasMore ? item.ref : "";
         part.sheetId = plan.hasMore ? (doc?.id || null) : null;
+        part.unit = null;
       }
       if (part.ref) part.ref = plan.hasMore ? item.ref : increment(item.ref, prefs().step);
     }
     return item;
   }
-  // The popover's template: {ref, value, mirror}; ref "" means the next free designator.
+  // The popover's template: {ref, value, mirror, unit, displayMode}; ref "" means the next free designator.
   function setTemplate(change) {
-    for (const k of ["ref", "value", "mirror", "parameters"]) if (change && k in change) {
+    for (const k of ["ref", "value", "mirror", "parameters", "unit", "displayMode"]) if (change && k in change) {
       part[k] = k === "ref" ? String(change.ref || "").trim() : change[k];
       if (k === "ref") {part.pkgRef = ""; part.sheetId = null;}
     }
@@ -209,7 +214,7 @@ globalThis.WaffleSchPlace = (() => {
   const norm = a => ((Math.round(a) % 360) + 360) % 360;
   function mirrorable(i, kind) {
     if (kind !== "schematic") return false;
-    return i.kind === "part" || !!i.points || ["netlabel", "label", "junction", "power", "port", "offsheet", "busentry", "noerc", "sheetsymbol", "textframe", "image"].includes(i.kind);
+    return i.kind === "part" || !!i.points || ["netlabel", "label", "junction", "power", "port", "offsheet", "busentry", "noerc", "directive", "sheetsymbol", "textframe", "image", "compilemask", "blanket"].includes(i.kind);
   }
   function refPoint(i) {return i.points ? i.points[0] : [i.x, i.y];}
   function pivotOf(doc, defs, items) {
@@ -297,7 +302,14 @@ globalThis.WaffleSchPlace = (() => {
         }
         continue;
       }
-      if (i.points) {i.points = i.points.map(P); continue;}
+      if (i.points) {
+        i.points = i.points.map(P);
+        if (i.kind === "blanket" && i.points.length >= 3) {
+          const b = A.bounds(i.points);
+          i.x = b[0]; i.y = b[1]; i.w = b[2] - b[0]; i.h = b[3] - b[1];
+        }
+        continue;
+      }
       switch (i.kind) {
         case "sheetsymbol": {
           // Wires that are not mirrored themselves keep their ends on the moved entries, unless
@@ -322,7 +334,7 @@ globalThis.WaffleSchPlace = (() => {
           } else if (touched) for (const obj of follow.affected) touched.add(obj);
           break;
         }
-        case "textframe": case "image": {
+        case "textframe": case "image": case "compilemask": case "blanket": {
           const x0 = Math.min(i.x, i.x + i.w), y0 = Math.min(i.y, i.y + i.h), w = Math.abs(i.w), h = Math.abs(i.h);
           i.x = fx ? m(x0 + w) : x0; i.y = fx ? y0 : m(y0 + h); i.w = w; i.h = h;
           break;
@@ -333,9 +345,16 @@ globalThis.WaffleSchPlace = (() => {
             const d = i.direction || 0;
             if (fx && (d === 0 || d === 2)) i.direction = 2 - d;
             if (!fx && (d === 1 || d === 3)) i.direction = 4 - d;
-          } else if (i.kind === "port" || i.kind === "offsheet") i.angle = fx ? norm(180 - (i.angle || 0)) : norm(-(i.angle || 0));
+          } else if (i.kind === "port" || i.kind === "offsheet" || i.kind === "directive") i.angle = fx ? norm(180 - (i.angle || 0)) : norm(-(i.angle || 0));
           else if (i.kind === "busentry") i.angle = fx ? norm(270 - (i.angle || 0)) : norm(90 - (i.angle || 0));
         }
+      }
+    }
+    if (globalThis.WaffleWireEdit?.autoJunctions) {
+      const movedWires = (touched ? [...touched] : items).filter(o => o.kind === "wire");
+      if (movedWires.length) {
+        const added = WaffleWireEdit.autoJunctions(doc, movedWires);
+        if (touched) for (const j of added) touched.add(j);
       }
     }
     return items.length;
@@ -448,7 +467,7 @@ globalThis.WaffleSchPlace = (() => {
       if (fx && (d === 0 || d === 2)) s.direction = 2 - d; else if (!fx && (d === 1 || d === 3)) s.direction = 4 - d; else s.direction = d;
       return true;
     }
-    if (s.mode === "port" || s.mode === "offsheet") {s.angle = fx ? norm(180 - (s.angle || 0)) : norm(-(s.angle || 0)); return true;}
+    if (s.mode === "port" || s.mode === "offsheet" || s.mode === "directive") {s.angle = fx ? norm(180 - (s.angle || 0)) : norm(-(s.angle || 0)); return true;}
     if (s.mode === "busentry") {s.angle = fx ? norm(270 - (s.angle || 0)) : norm(90 - (s.angle || 0)); return true;}
     return false;
   }
@@ -540,6 +559,16 @@ globalThis.WaffleSchPlace = (() => {
         const ghost = ghostPart(def, ctx.project(), ctx.doc?.());
         text("Designator", part.ref, v => {setTemplate({ref:v});}, Waffle.gateLabel(ghost, def).ref);
         text("Comment", part.value ?? def?.value ?? def?.name ?? "", v => {part.value = v;});
+        const gates = Waffle.unitCount?.(def) || 1;
+        if (gates > 1) {
+          const gateName = u => u <= 26 ? String.fromCharCode(64 + u) : "#" + u;
+          const opts = [["", "Auto (next gate)"], ...Array.from({length: gates}, (_, idx) => [String(idx + 1), "Gate " + gateName(idx + 1)])];
+          select("Gate", part.unit ? String(part.unit) : "", opts, v => { part.unit = v ? +v : null; });
+        }
+        const modes = def?.symbol && Waffle.displayModesOf ? Waffle.displayModesOf(def.symbol) : ["Normal"];
+        if (modes.length > 1) {
+          select("Display mode", String(Math.min(part.displayMode || 0, modes.length - 1)), modes.map((m, idx) => [String(idx), m]), v => { part.displayMode = Math.max(0, +v || 0); });
+        }
         check("Mirrored", part.mirror, v => {part.mirror = v;});
         break;
       }
@@ -574,6 +603,35 @@ globalThis.WaffleSchPlace = (() => {
         break;
       }
       case "text": title = "Text string"; text("Text", floating.opts.text, v => {if (v) floating.opts.text = v;}); break;
+      case "directive": {
+        const dk = floating.opts.directiveKind || "parameterSet";
+        title = {netClass:"Net class directive", diffPair:"Differential pair directive", rule:"PCB rule directive"}[dk] || "Directive";
+        select("Directive", dk, [["netClass","Net class"],["diffPair","Differential pair"],["rule","PCB rule"],["parameterSet","Parameter set"]], v => {floating.opts.directiveKind = v; popover(ctx);});
+        text("Label", floating.opts.text || "", v => {if (v.trim()) floating.opts.text = v.trim(); else delete floating.opts.text;}, "Auto");
+        if (dk === "netClass" || dk === "parameterSet") {
+          text("Net class", floating.opts.netClass || "", v => {if (v.trim()) floating.opts.netClass = v.trim(); else delete floating.opts.netClass;}, "e.g. Power");
+        }
+        if (dk === "diffPair" || dk === "parameterSet") {
+          text("Diff pair", floating.opts.diffPair || "", v => {if (v.trim()) floating.opts.diffPair = v.trim(); else delete floating.opts.diffPair;}, "Auto from net");
+          const polOpts = globalThis.WaffleSchObjectInspector?.POLARITY_OPTS || [["","Auto"],["1","+ (positive)"],["-1","− (negative)"]];
+          select("Polarity", floating.opts.polarity === 1 ? "1" : floating.opts.polarity === -1 ? "-1" : "", polOpts, v => {if (v) floating.opts.polarity = +v; else delete floating.opts.polarity;});
+        }
+        if (dk === "rule" || dk === "parameterSet") {
+          const specs = globalThis.WaffleSchObjectInspector?.DIRECTIVE_RULE_SPECS;
+          const fallback = {
+            width:["Track width", {min:0.25, preferred:0.5, max:1}], clearance:["Clearance", {gap:0.25}],
+            diffPairsRouting:["Diff pair routing", {widthMin:0.12, widthPreferred:0.15, widthMax:0.25, gapMin:0.12, gapPreferred:0.15, gapMax:0.25}],
+            viaStyle:["Via style", {diameterMin:0.5, diameterPreferred:0.6, holeMin:0.25, holePreferred:0.3}],
+            length:["Length", {min:0, max:50}], matchedLengths:["Matched lengths", {tolerance:0.254}]
+          };
+          const makeRule = k => specs?.[k]?.def ? specs[k].def() : {type:k in fallback ? k : "width", ...(fallback[k] || fallback.width)[1]};
+          const r0 = (floating.opts.rules ||= [makeRule("width")])[0];
+          const ruleOpts = specs ? Object.entries(specs).map(([k, s]) => [k, k === "width" ? "Track width" : s.title])
+            : Object.entries(fallback).map(([k, [label]]) => [k, label]);
+          select("Rule type", r0.type || "width", ruleOpts, v => { floating.opts.rules = [makeRule(v)]; });
+        }
+        break;
+      }
       default: return false;
     }
     // Net names complete as they are typed, in the project's style: Tab takes the faint suggestion (naming.js).

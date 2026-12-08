@@ -437,10 +437,14 @@ globalThis.WaffleStartPage = (() => {
     const fresh = startAction("new", "New Project…", "plus", () => pend(h => h?.act?.("new")));
     const openProject = startAction("open", "Open…", "open", () => pend(h => h?.openFilePicker?.()));
     const imports = startAction("import", "Import from Altium or KiCad…", "import", () => pend(h => h?.openFilePicker?.(FOREIGN_EXTS)));
+    const gerber = startAction("gerber-viewer", "Gerber Viewer", "layers", () => {
+      close();
+      host()?.act?.("gerber-viewer");
+    });
     const recover = startAction("recover", "Recover Unsaved Work…", "undo", () => run("recover"));
     recover.hidden = !globalThis.WaffleAutosave?.openBrowser;
     const demo = startAction("demo", "Try the Demo", "play", loadDemo);
-    actions.append(fresh, openProject, imports, recover, demo);
+    actions.append(fresh, openProject, imports, gerber, recover, demo);
     const customise = startAction("customise", "Customise Waffle…", "settings", () => setWelcome(true, true));
     customise.classList.add("sp-customise");
     const customiseDetail = el("span", "sp-customise-detail");
@@ -529,6 +533,14 @@ globalThis.WaffleStartPage = (() => {
       const command = keymap.firstPass(bindings, {kind, tool:"select", documentId:"welcome"}, true);
       const action = shortcuts.get(command?.command?.action || command?.id);
       if (action) {e.preventDefault(); action.b.click();}
+    });
+    d.addEventListener("dragover", e => { e.preventDefault(); });
+    d.addEventListener("drop", e => {
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      awaiting = true;
+      void host()?.openFiles?.(e.dataTransfer.files, {drop: true});
     });
     d.addEventListener("cancel", e => {e.preventDefault(); continueToEditor();});
     d.addEventListener("close", () => {

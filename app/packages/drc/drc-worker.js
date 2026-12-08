@@ -1,7 +1,7 @@
 "use strict";
 // Manual and online checks share the ordered board mirror and the same rule engines.
 globalThis.WaffleDRCWorker = (() => {
-  const onlineMode = {checkMode:"online"}, boards = new WeakMap();
+  const onlineMode = {checkMode:"online"}, boards = new WeakMap(), enclosures = new WeakMap();
   // Each finding object keeps its number while the engine keeps it, so the editor can keep its own copy.
   const numbers = new WeakMap();
   let numbered = 0;
@@ -33,6 +33,31 @@ globalThis.WaffleDRCWorker = (() => {
       documentVersions: d => d === doc ? version : null
     };
   }
+  function enclosureFor(doc, raw) {
+    if (!raw || typeof raw !== "object") return raw || null;
+    const off = Array.isArray(raw.offset) ? raw.offset.map(v => +v || 0) : [0, 0, 0];
+    const rz = Number.isFinite(+raw.rz) ? +raw.rz : 0;
+    const id = raw.digest || ((raw.name || "") + ":" + (raw.bbox ? raw.bbox.join(",") : ""));
+    const key = raw.key || (id + "|" + off.join(",") + "|" + rz);
+    const held = enclosures.get(doc);
+    if (raw.cached) {
+      if (held && held.key === key) return {...held.enc, name: raw.name || held.enc.name, gap: raw.gap};
+      return null;
+    }
+    if (raw.tris?.length) {
+      if (held && held.key === key && held.enc.tris?.length === raw.tris.length) {
+        return {...held.enc, name: raw.name || held.enc.name, gap: raw.gap};
+      }
+      const enc = {...raw, offset: off, rz};
+      enclosures.set(doc, {key, enc});
+      return enc;
+    }
+    return raw;
+  }
+  function rememberEnclosure(doc, raw) {
+    if (!doc || !raw || typeof raw !== "object" || raw.cached || !raw.tris?.length) return null;
+    return enclosureFor(doc, raw);
+  }
   // Every reply that carries findings is marked. The editor names the marked reply whose findings it
   // still holds (request.have); an online reply then leaves those out, since the editor fills them in
   // from its own copies by number. Any other request gets every finding.
@@ -60,7 +85,8 @@ globalThis.WaffleDRCWorker = (() => {
     let state = boards.get(doc);
     // (request.shorts false: the editor takes the board's shorts from its own connectivity)
     if (!state || state.shorts !== (request.shorts !== false)) boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget, shorts:request.shorts !== false}), extras:WaffleDRCFixes.extras(), journal:mirrorJournal(), shorts:request.shorts !== false});
-    const {engine, extras} = state, options = {project,checkMode,ordered:true};
+    const enc = request.enclosure ? enclosureFor(doc, request.enclosure) : null;
+    const {engine, extras} = state, options = {project,checkMode,ordered:true,...(enc ? {enclosure:enc} : null)};
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
     const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
       library:version?.library,pours:version?.pours,floor:version?.floor};
@@ -76,7 +102,7 @@ globalThis.WaffleDRCWorker = (() => {
     }
     if (operation === "extra") return {findings:WaffleDRCFixes.checks(doc,defs,[request.extra])};
     const rules = WaffleRules.stored(doc,project) || WaffleRules.defaults();
-    if (operation === "report") return {result:WaffleDRC.batch(doc,defs,rules,{project,types:request.types})};
+    if (operation === "report") return {result:WaffleDRC.batch(doc,defs,rules,{project,types:request.types,...(enc ? {enclosure:enc} : null)})};
     if (operation === "online") {
       const result = engine.update(doc,defs,rules,hint);
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?
@@ -106,5 +132,5 @@ globalThis.WaffleDRCWorker = (() => {
     return marked(state,request,{result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
       [["list","serials"],["pours","pourSerials"]],false);
   }
-  return {check, forget:doc => boards.delete(doc)};
+  return {check, rememberEnclosure, forget:doc => {boards.delete(doc); enclosures.delete(doc);}};
 })();

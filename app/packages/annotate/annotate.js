@@ -287,82 +287,13 @@ globalThis.WaffleAnnotate=(()=>{
     const boardParts=new Map();
     for(const d of project.documents)if(d.kind==="pcb")for(const i of d.items)if(i.kind==="part"){boardParts.set(i.id,i);owner.set(i,d);docOfItem.set(i.id,d.id);recordDocRef(d.id,i.ref);}
     const rewriteMentions=()=>{
-      const byDoc=new Map(), globalMap=new Map(), changedDocsByOld=new Map();
-      const recordRename=(docId,oldRef,newRef)=>{
-        if(!oldRef||!newRef||oldRef===newRef)return;
-        const k=String(oldRef).toLowerCase();
-        if(docId){
-          if(!byDoc.has(docId))byDoc.set(docId,new Map());
-          byDoc.get(docId).set(k,newRef);
-          if(!changedDocsByOld.has(k))changedDocsByOld.set(k,new Set());
-          changedDocsByOld.get(k).add(docId);
-        }
-        if(!globalMap.has(k))globalMap.set(k,newRef);
-        else if(globalMap.get(k)!==newRef)globalMap.set(k,null);
-      };
-      for(const c of result.changes)recordRename(docOfItem.get(c.id),c.current,c.proposed);
-      for(const r of board.rows)recordRename(docOfItem.get(r.targetId),r.before,r.after);
-      for(const [k,val] of globalMap){
-        if(!val)continue;
-        const owners=oldRefDocs.get(k), changed=changedDocsByOld.get(k);
-        if(owners && (!changed || [...owners].some(id=>!changed.has(id))))globalMap.set(k,null);
-      }
-      if(!globalMap.size)return;
-      const rx=/(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
-      const lookupRename=(docId,token)=>{
-        const k=token.toLowerCase();
-        if(docId){
-          const local=byDoc.get(docId);
-          if(local?.has(k))return local.get(k);
-          if(oldRefDocs.get(k)?.has(docId))return null;
-        }
-        return globalMap.get(k) || null;
-      };
-      const rewrite=(text,docId)=>{
-        if(typeof text!=="string"||!text.includes("@"))return text;
-        return text.replace(rx,(full,pre,raw)=>{
-          const token=raw.replace(/[._-]+$/,""), suffix=raw.slice(token.length);
-          const direct=lookupRename(docId,token);
-          if(direct)return pre+"@"+direct+suffix;
-          const dot=token.lastIndexOf(".");
-          if(dot>0){
-            const head=token.slice(0,dot), rest=token.slice(dot);
-            const mapped=lookupRename(docId,head);
-            if(mapped)return pre+"@"+mapped+rest+suffix;
-          }
-          return full;
-        });
-      };
-      const recs=project.review?.records;
-      if(recs)for(const rec of Object.values(recs)){
-        if(!rec||typeof rec.text!=="string")continue;
-        const docId=rec.doc ?? (rec.type==="reply"?recs[rec.thread]?.doc:null);
-        const next=rewrite(rec.text,docId);
-        if(next!==rec.text){rec.text=next;reviewChanged=true;}
-      }
-      for(const d of project.documents)for(const it of d.items||[]){
-        if(it?.widget?.type==="todo"){
-          for(const row of it.widget.state?.rows||[]){
-            const next=rewrite(row?.text,d.id);
-            if(next!==row.text){row.text=next;owner.set(it,d);mark(it);}
-          }
-        }
-        if(it?.richText?.blocks){
-          let touched=false;
-          for(const block of it.richText.blocks)for(const run of block?.runs||[]){
-            if(run?.type!=="field"||run.binding?.scope!=="item"||!run.binding.itemId||typeof run.expression!=="string"||!run.expression.startsWith("@"))continue;
-            const part=items.get(run.binding.itemId) || boardParts.get(run.binding.itemId);
-            if(!part||(run.binding.field!=="designator"&&run.binding.field!=="pin"))continue;
-            const nextExpr="@"+part.ref+(run.binding.field==="pin"&&run.binding.pin!=null?"."+run.binding.pin:"");
-            if(nextExpr!==run.expression){run.expression=nextExpr;touched=true;}
-          }
-          if(touched||(typeof it.text==="string"&&it.text.includes("@"))){
-            if(globalThis.WaffleNotebook?.bodyText)it.text=globalThis.WaffleNotebook.bodyText(it.richText,null,null,{},true).text;
-            else if(typeof it.text==="string")it.text=rewrite(it.text,d.id);
-            owner.set(it,d);mark(it);
-          }
-        }
-      }
+      const out=rewriteProjectMentions(project,[
+        ...result.changes.map(c=>({docId:docOfItem.get(c.id),oldRef:c.current,newRef:c.proposed})),
+        ...board.rows.map(r=>({docId:docOfItem.get(r.targetId),oldRef:r.before,newRef:r.after}))
+      ],oldRefDocs);
+      if(!out)return;
+      if(out.review)reviewChanged=true;
+      for(const [d,set] of out.byDoc)for(const it of set){owner.set(it,d);mark(it);}
     };
     const execute=touched=>{
       for(const c of result.changes){const it=items.get(c.id);it.ref=c.proposed;if(c.unitChanged){it.unit=c.unit;delete it.part;}if(c.link)it.link=c.link;mark(it);}
@@ -656,10 +587,95 @@ globalThis.WaffleAnnotate=(()=>{
     emitRan();
     return {...counts,issues:warnIssues};
   }
+  function captureRefDocs(project){
+    const map=new Map();
+    for(const d of project.documents||[])if(d.kind==="schematic"||d.kind==="pcb")for(const i of d.items||[])if(i.kind==="part"&&i.ref){
+      const k=String(i.ref).toLowerCase();
+      if(!map.has(k))map.set(k,new Set());
+      map.get(k).add(d.id);
+    }
+    return map;
+  }
+  function rewriteProjectMentions(project,renames,preOldRefDocs){
+    const byDoc=new Map(),globalMap=new Map(),changedDocsByOld=new Map(),allParts=new Map();
+    const oldRefDocs=preOldRefDocs||captureRefDocs(project);
+    for(const d of project.documents||[])if(d.kind==="schematic"||d.kind==="pcb")for(const i of d.items||[])if(i.kind==="part")allParts.set(i.id,i);
+    for(const {docId,oldRef,newRef} of renames||[]){
+      if(!oldRef||!newRef||oldRef===newRef)continue;
+      const k=String(oldRef).toLowerCase();
+      if(docId){
+        if(!byDoc.has(docId))byDoc.set(docId,new Map());
+        byDoc.get(docId).set(k,newRef);
+        if(!changedDocsByOld.has(k))changedDocsByOld.set(k,new Set());
+        changedDocsByOld.get(k).add(docId);
+      }
+      if(!globalMap.has(k))globalMap.set(k,newRef);
+      else if(globalMap.get(k)!==newRef)globalMap.set(k,null);
+    }
+    for(const [k,val] of globalMap){
+      if(!val)continue;
+      const owners=oldRefDocs.get(k),changed=changedDocsByOld.get(k);
+      if(owners&&(!changed||[...owners].some(id=>!changed.has(id))))globalMap.set(k,null);
+    }
+    if(!globalMap.size&&!byDoc.size)return;
+    const rx=/(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
+    const lookupRename=(docId,token)=>{
+      const k=token.toLowerCase();
+      if(docId){
+        const local=byDoc.get(docId);
+        if(local?.has(k))return local.get(k);
+        if(oldRefDocs.get(k)?.has(docId))return null;
+      }
+      return globalMap.get(k)||null;
+    };
+    const rewrite=(text,docId)=>{
+      if(typeof text!=="string"||!text.includes("@"))return text;
+      return text.replace(rx,(full,pre,raw)=>{
+        const token=raw.replace(/[._-]+$/,""),suffix=raw.slice(token.length);
+        const direct=lookupRename(docId,token);
+        if(direct)return pre+"@"+direct+suffix;
+        const dot=token.lastIndexOf(".");
+        if(dot>0){const head=token.slice(0,dot),rest=token.slice(dot),mapped=lookupRename(docId,head);if(mapped)return pre+"@"+mapped+rest+suffix;}
+        return full;
+      });
+    };
+    let reviewTouched=false;
+    const touchedByDoc=new Map();
+    const markDocItem=(doc,item)=>{let s=touchedByDoc.get(doc);if(!s){s=new Set();touchedByDoc.set(doc,s);}s.add(item);};
+    const recs=project.review?.records;
+    if(recs)for(const rec of Object.values(recs)){
+      if(!rec||typeof rec.text!=="string")continue;
+      const docId=rec.doc??(rec.type==="reply"?recs[rec.thread]?.doc:null);
+      const next=rewrite(rec.text,docId);
+      if(next!==rec.text){rec.text=next;reviewTouched=true;}
+    }
+    for(const d of project.documents||[])for(const it of d.items||[]){
+      let itemChanged=false;
+      if(it?.widget?.type==="todo")for(const row of it.widget.state?.rows||[]){const next=rewrite(row?.text,d.id);if(next!==row.text){row.text=next;itemChanged=true;}}
+      if(it?.richText?.blocks){
+        let touched=false;
+        for(const block of it.richText.blocks)for(const run of block?.runs||[]){
+          if(run?.type!=="field"||run.binding?.scope!=="item"||!run.binding.itemId||typeof run.expression!=="string"||!run.expression.startsWith("@"))continue;
+          const part=allParts.get(run.binding.itemId);
+          if(!part||(run.binding.field!=="designator"&&run.binding.field!=="pin"))continue;
+          const nextExpr="@"+part.ref+(run.binding.field==="pin"&&run.binding.pin!=null?"."+run.binding.pin:"");
+          if(nextExpr!==run.expression){run.expression=nextExpr;touched=true;}
+        }
+        if(touched||(typeof it.text==="string"&&it.text.includes("@"))){
+          const prevText=it.text;
+          if(globalThis.WaffleNotebook?.bodyText)it.text=globalThis.WaffleNotebook.bodyText(it.richText,null,null,{},true).text;
+          else if(typeof it.text==="string")it.text=rewrite(it.text,d.id);
+          if(touched||it.text!==prevText)itemChanged=true;
+        }
+      }
+      if(itemChanged)markDocItem(d,it);
+    }
+    return {review:reviewTouched,byDoc:touchedByDoc};
+  }
   const workflows={
     "annotate-quiet":{open:c=>run(c,"quiet")},
     "annotate-force":{open:c=>run(c,"force")},
     "annotate-reset":{open:c=>run(c,"reset")}
   };
-  return {ORDERS,MATCHING,SCOPES,plan,prepare,apply,backAnnotation,prefixOf,location,regions,open,run,workflows};
+  return {ORDERS,MATCHING,SCOPES,plan,prepare,apply,backAnnotation,prefixOf,location,regions,diagram,captureRefDocs,rewriteMentions:rewriteProjectMentions,open,run,workflows};
 })();

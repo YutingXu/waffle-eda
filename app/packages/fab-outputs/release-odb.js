@@ -44,8 +44,8 @@ globalThis.WaffleODBCard = (() => {
   function problem(row, project) {
     const text = [row.message, ...(row.warnings || [])].join(" ");
     const board = project?.documents?.find(d => d.kind === "pcb");
-    if (/disabled in Experimental features|Enable ODB\+\+ output/i.test(text))
-      return {key:"disabled", text:"ODB++ is turned off in Experimental features."};
+    if (/disabled in Experimental features|Enable ODB\+\+ output|ODB\+\+ output is disabled/i.test(text))
+      return {key:"disabled", text:"ODB++ is turned off."};
     if (!board || /no PCB layout/i.test(text))
       return {key:"no-board", text:"This project has no PCB. ODB++ needs a board or a panel.", action:["Add PCB…", "add-pcb"]};
     if (/closed board shape|board outline|board shape|profile cutout/i.test(text))

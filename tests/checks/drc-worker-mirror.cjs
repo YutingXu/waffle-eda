@@ -19,18 +19,25 @@ async function queue() {
   let position = null, known = new Set();
   const saved = {postMessage:G.postMessage, onmessage:G.onmessage, WaffleDRCWorker:G.WaffleDRCWorker};
   G.postMessage = m => posted.push(m);
-  G.WaffleDRCWorker = {async check(project, doc, defs, request, changes, stopped) {
-    calls.push({id:request.id, from:request.from, ids:[...changes.ids].sort(), order:doc.items.map(i => i.id).join("")});
-    const journal = changes.reader, seq = journal.recordedChanges(doc, null).seq, sides = position == null ? null : journal.recordedSides(doc, position).sides;
-    reads.push({id:request.id, moved:position != null && seq > position, versions:journal.documentVersions(doc),
-      sides:sides && sides.map(e => [e.item.id, e.was ? e.was.width : null, e.present ? e.item.width : null]).sort(),
-      ids:sides && [...journal.recordedChanges(doc, position).ids].sort(), other:journal.recordedSides({}, 0).seq,
-      // The rows added at the end since the reader's pass, when every other row kept its place.
-      ordered:position == null ? undefined : journal.orderedItemChanges(doc, position, id => known.has(id))?.append.map(x => x.id) ?? null});
-    if (request.operation === "online") {position = seq; known = new Set(doc.items.map(x => x.id));}
-    if (request.hold) await new Promise(r => gates.set(request.id, r));
-    return {stopped:stopped()};
-  }, forget() {}};
+  const encCache = new WeakMap();
+  G.WaffleDRCWorker = {
+    rememberEnclosure(doc, enc) { if (doc && enc?.tris?.length) encCache.set(doc, enc); },
+    async check(project, doc, defs, request, changes, stopped) {
+      const held = encCache.get(doc);
+      const encTris = request.enclosure?.cached ? (held && held.key === request.enclosure.key ? held.tris.length : 0) : (request.enclosure?.tris?.length || 0);
+      calls.push({id:request.id, from:request.from, ids:[...changes.ids].sort(), order:doc.items.map(i => i.id).join(""), encTris});
+      const journal = changes.reader, seq = journal.recordedChanges(doc, null).seq, sides = position == null ? null : journal.recordedSides(doc, position).sides;
+      reads.push({id:request.id, moved:position != null && seq > position, versions:journal.documentVersions(doc),
+        sides:sides && sides.map(e => [e.item.id, e.was ? e.was.width : null, e.present ? e.item.width : null]).sort(),
+        ids:sides && [...journal.recordedChanges(doc, position).ids].sort(), other:journal.recordedSides({}, 0).seq,
+        // The rows added at the end since the reader's pass, when every other row kept its place.
+        ordered:position == null ? undefined : journal.orderedItemChanges(doc, position, id => known.has(id))?.append.map(x => x.id) ?? null});
+      if (request.operation === "online") {position = seq; known = new Set(doc.items.map(x => x.id));}
+      if (request.hold) await new Promise(r => gates.set(request.id, r));
+      return {stopped:stopped()};
+    },
+    forget(doc) { encCache.delete(doc); }
+  };
   try {
     new Function(readFileSync(resolve(app, "packages/pcb-pours/live-pour-worker.js"), "utf8"))();
     const send = data => G.onmessage({data});
@@ -49,24 +56,24 @@ async function queue() {
     assert.deepEqual(results(), [1], "the running check replies; the cancelled queued check is skipped");
     send({type:"replace", rows:[row("c", 2)]}); drc(3, 12); await flush();
     assert.deepEqual(calls.map(c => c.id), [1, 3]);
-    assert.deepEqual(calls[1], {id:3, from:11, ids:["b", "c"], order:"abc"}, "the skipped check's edits and cursor carry over");
+    assert.deepEqual(calls[1], {id:3, from:11, ids:["b", "c"], order:"abc", encTris:0}, "the skipped check's edits and cursor carry over");
     // A check cancelled while it runs completes (the engine advances) but does not reply.
     send({type:"replace", rows:[row("a", 3)]}); drc(4, 13, {hold:true});
     await flush(); send({type:"cancel", id:4}); gates.get(4)(); await flush();
     drc(5, 14); await flush();
     assert.deepEqual(results(), [1, 3, 5]);
-    assert.deepEqual(calls.at(-1), {id:5, from:14, ids:[], order:"abc"});
+    assert.deepEqual(calls.at(-1), {id:5, from:14, ids:[], order:"abc", encTris:0});
     // Only online and batch checks consume the edits; a certificate build does not.
     send({type:"replace", rows:[row("b", 3)]}); drc(6, 14, {operation:"certificates"});
     send({type:"replace", rows:[row("c", 3)]}); drc(7, 15); await flush();
-    assert.deepEqual(calls.at(-1), {id:7, from:14, ids:["b", "c"], order:"abc"});
+    assert.deepEqual(calls.at(-1), {id:7, from:14, ids:["b", "c"], order:"abc", encTris:0});
     // Undo of a delete and a list move: remove the changed rows and reinsert them at their positions.
     send({type:"remove", keys:["a", "c"]});
     send({type:"insert", index:0, rows:[row("c", 4)]});
     send({type:"insert", index:2, rows:[row("a", 4)]});
     send({type:"count", length:3});
     drc(8, 16); await flush();
-    assert.deepEqual(calls.at(-1), {id:8, from:16, ids:["a", "c"], order:"cba"});
+    assert.deepEqual(calls.at(-1), {id:8, from:16, ids:["a", "c"], order:"cba", encTris:0});
     // The mirror's journal: each row as it was before the reader's last pass and as it is now, whatever
     // checks were skipped or cancelled in between; the versions of everything else are the editor's.
     const read = id => reads.find(e => e.id === id);
@@ -95,7 +102,18 @@ async function queue() {
     send({type:"items", index:0, rows:[row("a"), row("b")]});
     position = before; drc(10, null); await flush();
     assert.deepEqual([read(10).sides, read(10).versions.outer], [null, 5], "the reader's old position is before the new mirror's floor");
-    console.log("worker queue: cancelled queued check skipped, running check discarded, edits and cursor carried over, rows reinserted in order, journal read from a reader's own position");
+    // Cancelling a queued report/batch DRC request with a full enclosure MUST retain the uploaded
+    // triangle mesh so a follow-up cached request on the same mirror still resolves it.
+    const tris = new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const encKey = "d1|0,0,0|0|9";
+    drc(11, null, {operation:"batch", hold:true});
+    drc(12, null, {operation:"report", enclosure:{tris, key:encKey, name:"box.step", offset:[0, 0, 0], rz:0, gap:0.5}});
+    send({type:"cancel", id:12});
+    drc(13, null, {operation:"report", enclosure:{cached:true, key:encKey, name:"box.step", offset:[0, 0, 0], rz:0, gap:0.5}});
+    await flush(); gates.get(11)(); await flush();
+    assert.equal(calls.at(-1).id, 13);
+    assert.equal(calls.at(-1).encTris, 9, "cancelled queued DRC still caches uploaded enclosure tris for the next cached request");
+    console.log("worker queue: cancelled queued check skipped, running check discarded, edits and cursor carried over, rows reinserted in order, journal read from a reader's own position, enclosure cache preserved");
   } finally {Object.assign(G, saved);}
 }
 
@@ -172,7 +190,41 @@ async function client() {
     assert.equal(workers.length, before + 1, "the next check starts the worker");
     assert.ok(workers.at(-1).posted.some(m => m.type === "reset"), "a worker started on retry receives the whole board");
     reply(workers.at(-1)); await p;
-    console.log("client: superseded and cancelled checks keep the worker, kept worker survives idle, hung worker times out, unavailable worker reported and retried");
+    // Enclosure cache key is only committed after {type:"drc"} is actually posted to the worker:
+    // if still() turns false before post(), the next request must still send full tris (not cached:true).
+    const journal = {
+      projectDocumentVersions: () => [{seq:1, floor:0, outer:0, pours:0, project:0, library:0, parameters:0, items:0}],
+      orderedItemChanges: () => ({change:{ids:new Set(), items:new Map()}, append:[]})
+    };
+    const enc = {name:"case.step", digest:"enc-digest", tris:new Float64Array([0, 0, 0, 2, 0, 0, 0, 2, 0]), offset:[0, 0, 0], rz:0, gap:0.5};
+    const cEnc = WaffleLivePourClient.create(factory, null, () => true);
+    const pWarm = cEnc.check(doc, new Map(), project, journal, () => true, {operation:"online"});
+    await flush();
+    const wEnc = workers.at(-1);
+    reply(wEnc); await pWarm;
+    // Race: still() returns true during drive() (while deltas are sent), then false right before post({type:"drc"}).
+    let stillCalls = 0;
+    const pAborted = assert.rejects(
+      cEnc.check(doc, new Map(), project, journal, () => (++stillCalls <= 2), {operation:"report", enclosure:enc}),
+      e => e.cancelled === true
+    );
+    await pAborted;
+    const postedBefore = wEnc.posted.filter(m => m.type === "drc");
+    assert.equal(postedBefore.length, 1, "aborted request never posted {type:'drc'}");
+    const pFull = cEnc.check(doc, new Map(), project, journal, () => true, {operation:"report", enclosure:enc});
+    await flush();
+    const drcFull = wEnc.posted.filter(m => m.type === "drc").at(-1);
+    assert.ok(!drcFull.enclosure?.cached && drcFull.enclosure?.tris?.length === 9,
+      "follow-up request after pre-post abort sends full enclosure tris, not cached:true");
+    reply(wEnc); await pFull;
+    // Once posted, the next incremental request on the warm mirror uses cached:true.
+    const pCached = cEnc.check(doc, new Map(), project, journal, () => true, {operation:"report", enclosure:enc});
+    await flush();
+    const drcCached = wEnc.posted.filter(m => m.type === "drc").at(-1);
+    assert.equal(drcCached.enclosure?.cached, true, "subsequent request reuses cached enclosure after successful post");
+    reply(wEnc); await pCached;
+    cEnc.close();
+    console.log("client: superseded and cancelled checks keep the worker, kept worker survives idle, hung worker times out, unavailable worker reported and retried, enclosure encKey commits only on post");
   } finally {G.setTimeout = realSet; G.clearTimeout = realClear;}
 }
 
@@ -198,8 +250,80 @@ function differential() {
   }
 }
 
+// End-to-end client + live-pour-worker + real WaffleDRCWorker cancel-queued-enclosure regression.
+async function enclosureCancelEndToEnd() {
+  const G = globalThis;
+  const saved = {
+    postMessage: G.postMessage, onmessage: G.onmessage,
+    WaffleDRCWorker: G.WaffleDRCWorker, WaffleSignals: G.WaffleSignals,
+    WaffleDRCOnline: G.WaffleDRCOnline, WaffleDRCFixes: G.WaffleDRCFixes,
+    WaffleRules: G.WaffleRules, WaffleDRC: G.WaffleDRC, WafflePref: G.WafflePref
+  };
+  const seenEnc = [];
+  let holdResolve = null, holdCalls = 0;
+  try {
+    G.WaffleSignals = {attach() {}};
+    G.WaffleDRCOnline = {create: () => ({update: () => ({complete:true, violations:[]}), seed: () => [], seeded: () => true, wantsStore: () => false})};
+    G.WaffleDRCFixes = {EXTRA:{}, extras: () => ({}), checks: () => [], augment() {}};
+    G.WaffleRules = {stored: () => ({list:[]}), defaults: () => ({list:[]}), compiled: () => ({}), checkSelected: () => false};
+    G.WaffleDRC = {
+      batch(doc, defs, rules, opts) {
+        seenEnc.push({op: opts.enclosure ? "enc" : "none", tris: opts.enclosure?.tris?.length || 0, name: opts.enclosure?.name || null});
+        return {violations:[], rules:[], total:0, stats:{}, notes:[]};
+      }
+    };
+    new Function(readFileSync(resolve(app, "packages/drc/drc-worker.js"), "utf8"))();
+    // Hold the first check (operation:"certificates") so req 2 (full tris) is queued and cancelled before running.
+    const realCheck = G.WaffleDRCWorker.check;
+    G.WaffleDRCWorker = {
+      ...G.WaffleDRCWorker,
+      async check(project, doc, defs, request, changes, stopped) {
+        if (request.operation === "certificates" && ++holdCalls === 1) {
+          await new Promise(r => { holdResolve = r; });
+          return {};
+        }
+        return realCheck(project, doc, defs, request, changes, stopped);
+      }
+    };
+    let workerOnMessage = null;
+    const bridge = {
+      onmessage: null,
+      postMessage(m) { queueMicrotask(() => workerOnMessage?.({data: m})); },
+      terminate() {}
+    };
+    G.postMessage = data => queueMicrotask(() => bridge.onmessage?.({data}));
+    new Function(readFileSync(resolve(app, "packages/pcb-pours/live-pour-worker.js"), "utf8"))();
+    workerOnMessage = G.onmessage;
+
+    const project = {documents:[], library:[]}, doc = {id:"b-enc", kind:"pcb", items:[{id:"a", kind:"track"}]};
+    project.documents.push(doc);
+    const journal = {
+      projectDocumentVersions: () => [{seq:1, floor:0, outer:0, pours:0, project:0, library:0, parameters:0, items:0}],
+      orderedItemChanges: () => ({change:{ids:new Set(), items:new Map()}, append:[]})
+    };
+    const enc = {name:"housing.step", digest:"abc123", tris:new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), offset:[0, 0, 0], rz:0, gap:0.5};
+    const c = WaffleLivePourClient.create(() => bridge, null, () => true);
+    const p1 = assert.rejects(c.check(doc, new Map(), project, journal, () => true, {operation:"certificates", preferences:{}}), e => e.cancelled === true);
+    await flush(); await flush();
+    assert.ok(holdResolve, "req 1 is holding inside the worker");
+    const p2 = assert.rejects(c.check(doc, new Map(), project, journal, () => true, {operation:"report", enclosure:enc, preferences:{}}), e => e.cancelled === true);
+    await flush();
+    const p3 = c.check(doc, new Map(), project, journal, () => true, {operation:"report", enclosure:enc, preferences:{}});
+    await flush();
+    holdResolve();
+    await p1; await p2;
+    const r3 = await p3;
+    assert.ok(r3?.result, "req 3 completed");
+    assert.deepEqual(seenEnc, [{op:"enc", tris:9, name:"housing.step"}],
+      "req 3 cached enclosure resolves full tris uploaded by cancelled queued req 2");
+    c.close();
+    console.log("enclosure cancel end-to-end: real WaffleDRCWorker preserves enclosure cache across cancelled queued DRC");
+  } finally { Object.assign(G, saved); }
+}
+
 (async () => {
   await queue();
   await client();
+  await enclosureCancelEndToEnd();
   differential();
 })().catch(e => {console.error(e); process.exitCode = 1;});
