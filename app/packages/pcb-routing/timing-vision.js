@@ -427,7 +427,7 @@ globalThis.WaffleTiming = (() => {
         delay: {actual: delta, required: low ? e.minOff : e.maxOff, target: e.refDelay, min: e.min, max: e.max, limit: low ? "min" : "max"},
         unit: "ps",
         at: isXs ? (at?.at ?? null) : m.at,
-        ...(isXs ? {xSignal: e.x.name} : null)
+        ...(isXs ? {xSignal: e.x.name, ...(e.nets?.length ? {subject: {nets: e.nets}} : null)} : {net: e.net})
       }});
     }
     return out;
@@ -574,7 +574,7 @@ globalThis.WaffleTiming = (() => {
       const x = t(net);
       if (!(x.length > EPS)) continue;
       const low = num(r.min) && x.delay + EPS < r.min, high = num(r.max) && x.delay - EPS > r.max;
-      if (low || high) flag(r, {id: x.id, title: "Net " + net, what: "Delay", detail: "Delay " + fmt(x.delay) + (low ? " < " + fmt(r.min) : " > " + fmt(r.max)) + " (" + x.length.toFixed(3) + " mm)",
+      if (low || high) flag(r, {id: x.id, net, title: "Net " + net, what: "Delay", detail: "Delay " + fmt(x.delay) + (low ? " < " + fmt(r.min) : " > " + fmt(r.max)) + " (" + x.length.toFixed(3) + " mm)",
         delay: {actual: x.delay, required: low ? r.min : r.max, limit: low ? "min" : "max"}, unit: "ps", at: x.at});
     }
     if (active("matchedDelays")) {
@@ -594,7 +594,7 @@ globalThis.WaffleTiming = (() => {
         for (const n of routed) {
           if (filterNets && !filterNets.has(n)) continue;
           const x = t(n);
-          if (target - x.delay > r.tolerance + EPS) flag(r, {id: x.id, title: "Net " + n + " against slowest " + fmt(target), what: "Delay",
+          if (target - x.delay > r.tolerance + EPS) flag(r, {id: x.id, net: n, title: "Net " + n + " against slowest " + fmt(target), what: "Delay",
             detail: "Delay " + fmt(x.delay) + " < " + fmt(target - r.tolerance) + " (target " + fmt(target) + ")", delay: {actual: x.delay, required: target - r.tolerance, target, limit: "min"}, unit: "ps", at: x.at});
         }
         if (r.withinPair) {
@@ -604,7 +604,8 @@ globalThis.WaffleTiming = (() => {
             if (filterNets && !filterNets.has(p.positive) && !filterNets.has(p.negative)) continue;
             const a = t(p.positive), b = t(p.negative), skew = Math.abs(a.delay - b.delay);
             if (a.length > EPS && b.length > EPS && skew > r.pairTolerance + EPS) flag(r, {id: a.id || b.id, title: "Differential pair " + p.name + " (" + p.positive + " / " + p.negative + ")",
-              what: "Phase skew", detail: "Intra-pair skew " + skew.toFixed(2) + " ps > " + fmt(r.pairTolerance), delay: {actual: skew, required: r.pairTolerance, limit: "max"}, unit: "ps", at: a.at || b.at});
+              what: "Phase skew", detail: "Intra-pair skew " + skew.toFixed(2) + " ps > " + fmt(r.pairTolerance), delay: {actual: skew, required: r.pairTolerance, limit: "max"}, unit: "ps", at: a.at || b.at,
+              subject: {nets: [p.positive, p.negative].filter(Boolean)}});
           }
         }
       }

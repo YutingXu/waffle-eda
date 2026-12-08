@@ -223,11 +223,12 @@ globalThis.WaffleDRCMarkers = (() => {
   }
   function context(host, doc, defs, frame) {
     const opts = frame.options, edit = globalThis.WafflePCBEdit, filter = edit?.filters?.pcb;
+    const O = globalThis.WaffleDRCOnline;
     const drag = (!opts || opts.transientGeometry) && host?.drag?.();
     const dp = drag && (drag.preview || host?.dragPreview?.());
-    const affected = drag?.translation?.affected || (drag?.item ? [drag.item] : null);
-    const pushed = dp?.pushed?.length ? dp.pushed : null;
-    const preview = drag?.before ? (affected || pushed ? new Set([...(affected || []), ...(pushed || [])].map(i => i.id)) : true) : null;
+    const affected = drag ? (O?.dragItems ? O.dragItems(drag, doc, host?.selection?.()) : drag.translation?.affected || (drag.item ? [drag.item] : [])) : [];
+    const pushed = dp ? (O?.dragOverlay ? O.dragOverlay(dp) : dp.pushed?.length ? dp.pushed : null) : null;
+    const preview = drag?.before ? (affected.length || pushed?.length || dp?.hidden?.length ? new Set([...affected.map(i => i.id), ...(pushed || []).map(i => i.id), ...(dp?.hidden || [])].filter(Boolean)) : true) : null;
     if (opts && frame.selectable) return {hidden: opts.hidden, preview, pushed,
       selectable: i => frame.selectable(i, doc, opts, defs) && (!filter || edit.allows(i, filter, "pcb")),
       visual: [opts.layer, opts.layerMode, JSON.stringify(filter)]};

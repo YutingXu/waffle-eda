@@ -2063,14 +2063,17 @@ globalThis.WaffleRules = (() => {
   }
   // Which net(s) a board's items and DRC violations belong to: shared by net-scoped DRC and incremental cache updates.
   function itemNetIndex(doc){
-    const byId=new Map(),partPinNet=new Map();
+    const byId=new Map(),partPinNet=new Map(),netsOf=globalThis.WaffleEditSummary?.netsOf;
     for(const i of doc?.items||[]){
       if(!i?.id)continue;
       if(i.kind==="part"){
         byId.set(i.id,null);
         const ref=i.ref||i.id;
         for(const [pin,net] of Object.entries(i.pinNets||{}))if(net)partPinNet.set(ref+"."+pin,net);
-      }else if(i.net)byId.set(i.id,i.net);
+      }else{
+        const net=netsOf?netsOf(i)[0]:i.net;
+        if(net)byId.set(i.id,net);
+      }
     }
     return {byId,partPinNet};
   }
@@ -2160,17 +2163,20 @@ globalThis.WaffleRules = (() => {
     }
     return expanded;
   }
-  function netSubDocument(doc,defs,netSet){
-    const items=[];
+  function netSubDocument(doc,defs,netSet,{keepUnassigned=false}={}){
+    const items=[],readDef=globalThis.WafflePCBAppearance?.readDefinition;
     for(const i of doc?.items||[]){
       if(!i)continue;
       if(i.kind==="part"){
         const kept={},pn=i.pinNets;
         let hit=false;
         if(pn)for(const [k,v] of Object.entries(pn))if(v&&netSet.has(v)){kept[k]=v;hit=true;}
-        if(!hit){const pads=defs?.get?.(i.def)?.footprint?.pads||[];hit=pads.some(p=>p.net&&netSet.has(p.net));}
-        if(hit)items.push(pn?{...i,pinNets:kept}:i);
-      }else if(i.net&&netSet.has(i.net))items.push(i);
+        const def=readDef?.(defs,i.def,doc,i)??defs?.get?.(i.def);
+        const pads=(A.resolveFootprint?A.resolveFootprint(def,i):def?.footprint)?.pads||[];
+        if(!hit)hit=pads.some(p=>p.net&&netSet.has(p.net));
+        if(keepUnassigned&&!hit)hit=pads.some(p=>!p.net&&!(pn&&pn[p.number]));
+        if(hit)items.push(pn&&!keepUnassigned?{...i,pinNets:kept}:i);
+      }else if((i.net&&netSet.has(i.net))||(keepUnassigned&&!i.net))items.push(i);
     }
     return {...doc,items};
   }
@@ -2202,7 +2208,7 @@ globalThis.WaffleRules = (() => {
     }
     R.measurementIssues.clear();
     let netDoc=null;
-    const getNetDoc=()=>netDoc??=netSubDocument(doc,defs,netSet);
+    const getNetDoc=()=>netDoc??=netSubDocument(doc,defs,netSet,{keepUnassigned:active("unrouted")});
     const pureNetWide=!!netSet&&ORDER.every(t=>!active(t)||NET_SCOPED_SET.has(t));
     const extractDoc=pureNetWide&&!options.geo?getNetDoc():doc;
     const geo=options.geo??extract(extractDoc,defs,(options.padSlots||active("sameNetClearance")) ? {padSlots:true} : undefined);
@@ -2429,7 +2435,7 @@ globalThis.WaffleRules = (() => {
         if(active("unrouted"))for(const a of conn.airwires){
           if(netSet&&!netSet.has(a.net))continue;
           const r=R.first("unrouted",netSubject(a.net));
-          if(r)flag(r,{id:a.fromId,otherId:a.toId,title:"Net "+a.net+" between "+a.fromLabel+" and "+a.toLabel,detail:"Un-routed connection",actual:a.distance,at:a.from,otherAt:a.to});
+          if(r)flag(r,{id:a.fromId,otherId:a.toId,net:a.net,title:"Net "+a.net+" between "+a.fromLabel+" and "+a.toLabel,detail:"Un-routed connection",actual:a.distance,at:a.from,otherAt:a.to});
         }
       }
     }
@@ -2489,8 +2495,8 @@ globalThis.WaffleRules = (() => {
       else if(!boardThickness(doc))notes.push("Board thickness is unknown, so via heights use a 1.6 mm board.");
       if(lengths&&active("length"))for(const e of lengths.values()){
         const r=R.first("length",{...netSubject(e.net),length:e.length});if(!r)continue;
-        if(e.length+EPS<r.min)flag(r,{id:e.id,title:"Net "+e.net,what:"Length",actual:e.length,required:r.min,limit:"min",at:e.first});
-        else if(r.max!=null&&e.length-EPS>r.max)flag(r,{id:e.id,title:"Net "+e.net,what:"Length",actual:e.length,required:r.max,limit:"max",at:e.first});
+        if(e.length+EPS<r.min)flag(r,{id:e.id,net:e.net,title:"Net "+e.net,what:"Length",actual:e.length,required:r.min,limit:"min",at:e.first});
+        else if(r.max!=null&&e.length-EPS>r.max)flag(r,{id:e.id,net:e.net,title:"Net "+e.net,what:"Length",actual:e.length,required:r.max,limit:"max",at:e.first});
       }
       if(lengths&&active("matchedLengths"))for(const g of matchedGroups(doc,{compiled:R,nets:lengths.keys()})){
         // hs-series: a net through a series part (or in a stored xSignal) is matched source pin → part → load pin (WaffleLength.matchLength).
@@ -2498,10 +2504,10 @@ globalThis.WaffleRules = (() => {
         const r=R.byType.matchedLengths.find(x=>x.id===g.ruleId),len=n=>(mx(n)?.length??lengths.get(n)?.length)||0,seenXs=new Set();
         const target=Math.max(...g.nets.map(len));
         for(const n of g.nets){const e=lengths.get(n),xs=mx(n);if(xs){if(seenXs.has(xs.xSignal))continue;seenXs.add(xs.xSignal);}if(target-len(n)>r.tolerance+EPS)
-          flag(r,{id:e?.id,title:"Net "+n+" against longest "+formatLength(target,"mm"),what:"Length",actual:len(n),required:target-r.tolerance,target,limit:"min",at:e?.first});}
+          flag(r,{id:e?.id,net:n,title:"Net "+n+" against longest "+formatLength(target,"mm"),what:"Length",actual:len(n),required:target-r.tolerance,target,limit:"min",at:e?.first});}
         if(r.withinPair)for(const p of g.pairs){const skew=Math.abs(len(p.positive)-len(p.negative));
           if(skew>r.pairTolerance+EPS){const e=lengths.get(p.positive)||lengths.get(p.negative);
-            flag(r,{id:e?.id,title:"Differential pair "+p.name+" ("+p.positive+" / "+p.negative+")",what:"Intra-pair skew",actual:skew,required:r.pairTolerance,limit:"max",at:e?.first});}}
+            flag(r,{id:e?.id,title:"Differential pair "+p.name+" ("+p.positive+" / "+p.negative+")",what:"Intra-pair skew",actual:skew,required:r.pairTolerance,limit:"max",at:e?.first,subject:{nets:[p.positive,p.negative].filter(Boolean)}});}}
       }
     }
     // Propagation Delay, Matched Delays and Relative Delay (timing-vision.js): delays from the layer stack.

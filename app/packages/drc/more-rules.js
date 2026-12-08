@@ -422,7 +422,7 @@ globalThis.WaffleMoreRules = (() => {
       }
       const actual = Number.isFinite(routedDist) ? routedDist : bestCenterDist, targetVia = reachedVia || bestVia;
       if (actual - eps > r.max) {
-        ctx.flag(r, {id: pad.id, otherId: targetVia.id, title: pad.label + " → plane via", what: "SMD to plane", actual, required: r.max, limit: "max", at: pad.at, otherAt: [targetVia.x, targetVia.y]});
+        ctx.flag(r, {id: pad.id, otherId: targetVia.id, net: pad.net, title: pad.label + " → plane via", what: "SMD to plane", actual, required: r.max, limit: "max", at: pad.at, otherAt: [targetVia.x, targetVia.y]});
       }
     }
     return count;
@@ -483,7 +483,7 @@ globalThis.WaffleMoreRules = (() => {
       count++;
       const r = R.first("viaCount", {kind: "net", name: net, net, span: [0, 127]});
       if (r && vias.length > r.max) {
-        ctx.flag(r, {id: vias[0].id, title: "Net " + net + " (" + vias.length + " vias)", what: "Via count", actual: vias.length, required: r.max, limit: "max", at: [vias[0].x, vias[0].y],
+        ctx.flag(r, {id: vias[0].id, net, title: "Net " + net + " (" + vias.length + " vias)", what: "Via count", actual: vias.length, required: r.max, limit: "max", at: [vias[0].x, vias[0].y],
           detail: "Net " + net + " has " + vias.length + " vias, exceeding the maximum of " + r.max + "."});
       }
     }
@@ -547,10 +547,10 @@ globalThis.WaffleMoreRules = (() => {
       }
       const need = r.minCount ?? 1;
       if (validTotal < need) {
-        ctx.flag(r, {id: info.firstId, title: "Net " + net + " missing " + label + " testpoint", what: label + " testpoint usage", actual: validTotal, required: need, limit: "min", at: info.firstAt,
+        ctx.flag(r, {id: info.firstId, net, title: "Net " + net + " missing " + label + " testpoint", what: label + " testpoint usage", actual: validTotal, required: need, limit: "min", at: info.firstAt,
           detail: "Net " + net + " has " + validTotal + " valid " + label + " testpoint" + (validTotal === 1 ? "" : "s") + ", requires at least " + need + "."});
       } else if (r.singleSided && top > 0 && bottom > 0) {
-        ctx.flag(r, {id: info.firstId, title: "Net " + net + " has " + label + " testpoints on both sides", what: label + " testpoint usage", at: info.firstAt,
+        ctx.flag(r, {id: info.firstId, net, title: "Net " + net + " has " + label + " testpoints on both sides", what: label + " testpoint usage", at: info.firstAt,
           detail: "Single-sided testpoint rule requires all testpoints on one side."});
       }
     }
