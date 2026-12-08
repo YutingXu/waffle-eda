@@ -8,43 +8,16 @@ globalThis.WaffleGerberViewer = (() => {
   const G = globalThis;
   const ID = "gerber-viewer";
   const P = () => G.WaffleGerberParser;
+  const U = () => P()?.camUI;
   const K = () => G.WaffleUIKit;
-  const A = () => G.WafflePCBAppearance;
   const MIL_PER_MM = 1000 / 25.4;
 
-  const camAccept = () => P()?.CAM_ACCEPT || ".gbr,.gtl,.gbl,.drl,.zip";
-  const DESIGN_DROP_EXT = /\.(?:waffle|wpcb|wsch|wlib|wdraw|wpanel|prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|epro|esch|epcb|eprj|json|dxf|emn|idf|emp|idx|xml|net|frp|stackup|rul|schlib|pcblib|intlib|atrlib|dblib|svndblib|xlsx|tsv)$/i;
-
-  function isDesignDropFile(name) {
-    const s = String(name || "");
-    if (!s || /\.zip$/i.test(s)) return false;
-    if (P()?.CAM_EXT_RE?.test(s)) return false;
-    if (G.WaffleDrop?.fileMetadata) {
-      try {
-        const k = G.WaffleDrop.fileMetadata({ name: s }, true).kind;
-        if (k === "design" || k === "library") return true;
-      } catch {}
-    }
-    return DESIGN_DROP_EXT.test(s);
-  }
-
-  function hasWaffleManifest(bytes) {
-    const unzip = G.WaffleImportFormats?.unzip || G.WaffleSexpr?.unzip;
-    if (typeof unzip !== "function") return false;
-    try {
-      const map = unzip(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
-      for (const name of map.keys()) {
-        if (/\.waffle$/i.test(name) && !/__MACOSX/.test(name)) return true;
-      }
-    } catch {}
-    return false;
-  }
-
-  function notifyUser(msg, kind = "warn") {
-    if (!msg) return;
-    G.WaffleNavCommon?.toast?.(msg, { kind });
-    G.WaffleNavHost?.info?.(msg);
-  }
+  const camAccept = () => U()?.camAccept?.() || ".gbr,.gtl,.gbl,.drl,.zip";
+  const tokenColor = (prop, el) => U().tokenColor(prop, el);
+  const layerColor = (info, index = 0) => U().layerColor(info, index);
+  const layerBox = entry => U().entryBox(entry);
+  const hasOpenPcb = (projectOpt, docOpt) => U().hasOpenPcb(projectOpt, docOpt);
+  const syncStandaloneChrome = () => U().syncStandaloneChrome();
 
   const STACK_ORDER = [
     "Mechanical", "Mechanical 1", "Profile", "Other",
@@ -84,24 +57,6 @@ globalThis.WaffleGerberViewer = (() => {
     return entry.pcbLayer || entry.layer || "CAM";
   }
 
-  function tokenColor(prop, el) {
-    const node = el || G.document?.documentElement;
-    if (!node || typeof getComputedStyle !== "function") return "";
-    return getComputedStyle(node).getPropertyValue(prop).trim();
-  }
-
-  function layerColor(info, index = 0) {
-    const ap = A();
-    if (ap?.color && info?.pcbLayer) {
-      const c = ap.color(info.pcbLayer);
-      if (c) return c;
-    }
-    const fallbacks = ["--accent", "--ok-ink", "--warning", "--danger", "--info", "--insight"];
-    const v = tokenColor(fallbacks[index % fallbacks.length]);
-    if (v) return v;
-    return "currentColor";
-  }
-
   function formatCoord(mm, unit = "mm", decMm = 3) {
     if (unit === "mil") return (mm * MIL_PER_MM).toFixed(Math.max(1, decMm - 2));
     return mm.toFixed(decMm);
@@ -120,8 +75,6 @@ globalThis.WaffleGerberViewer = (() => {
     return vw.toFixed(dec) + " × " + vh.toFixed(dec) + " " + unit;
   }
 
-  function layerBox(entry) { return entry?.bbox || entry?.contentBox || entry?.parsed?.contentBox || null; }
-
   function formatDetail(entry, unit = "mm") {
     const b = formatSize(layerBox(entry), unit);
     if (entry.kind === "excellon") {
@@ -131,25 +84,6 @@ globalThis.WaffleGerberViewer = (() => {
     }
     const f = entry.parsed?.flashCount || 0, d = entry.parsed?.drawCount || 0, r = entry.parsed?.regionCount || 0;
     return `${f} flashes, ${d} draws, ${r} regions · ${b}`;
-  }
-
-  function hasOpenPcb(projectOpt, docOpt) {
-    if (docOpt?.kind === "pcb") return true;
-    const host = G.WaffleNavHost;
-    if (host?.isStarter?.() && !projectOpt) return false;
-    const proj = projectOpt || host?.project?.();
-    const activeDoc = host?.doc?.();
-    if (activeDoc?.kind === "pcb") return true;
-    return !!proj?.documents?.some?.(d => d.kind === "pcb");
-  }
-
-  function syncStandaloneChrome() {
-    const body = G.document?.body;
-    if (!body) return;
-    const dv = G.WaffleDocViews;
-    const viewerStandalone = !!(dv?.isShown?.(ID) && instance?.state?.()?.standalone);
-    const diffStandalone = !!(dv?.isShown?.("gerber-diff") && G.WaffleGerberDiff?.current?.()?.state?.()?.standalone);
-    body.classList.toggle("gerber-viewer-mode", viewerStandalone || diffStandalone);
   }
 
   let instance = null;
@@ -406,28 +340,15 @@ globalThis.WaffleGerberViewer = (() => {
     function allBox() {
       const visibleBoxes = state.layers.filter(l => l.visible).map(l => layerBox(l.entry)).filter(Boolean);
       const boxes = visibleBoxes.length ? visibleBoxes : state.layers.map(l => layerBox(l.entry)).filter(Boolean);
-      if (!boxes.length) return null;
-      return [
-        Math.min(...boxes.map(b => b[0])),
-        Math.min(...boxes.map(b => b[1])),
-        Math.max(...boxes.map(b => b[2])),
-        Math.max(...boxes.map(b => b[3]))
-      ];
+      return U().unionBoxes(boxes);
     }
 
     function negativeBoundsFor(layer) {
       const profile = state.layers.find(l => l.entry?.group === "Profile" && layerBox(l.entry));
-      const base = profile ? layerBox(profile.entry) : allBox();
-      const lb = layerBox(layer?.entry);
-      const boxes = [base, lb].filter(Boolean);
-      if (!boxes.length) return null;
+      const box = U().unionBoxes([profile ? layerBox(profile.entry) : allBox(), layerBox(layer?.entry)].filter(Boolean));
+      if (!box) return null;
       const pad = profile ? 0 : 0.5;
-      return [
-        Math.min(...boxes.map(b => b[0])) - pad,
-        Math.min(...boxes.map(b => b[1])) - pad,
-        Math.max(...boxes.map(b => b[2])) + pad,
-        Math.max(...boxes.map(b => b[3])) + pad
-      ];
+      return [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad];
     }
 
     function fitAll() {
@@ -864,98 +785,26 @@ globalThis.WaffleGerberViewer = (() => {
         return [];
       }
       const gen = opts.gen ?? ++state.loadGen;
-      if (state.disposed || gen !== state.loadGen) return [];
-      const toParse = [];
-      const errors = [];
-      let emptyArchives = 0;
-      for (const item of items) {
-        if (!item) continue;
-        const name = item.name || "layer.gbr";
-        const data = item.data ?? item.content ?? item.text ?? item;
-        if (/\.zip$/i.test(name)) {
-          await G.WaffleLazy?.need?.("WaffleImportFormats");
-          if (state.disposed || gen !== state.loadGen) return [];
-          const buf = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(0);
-          try {
-            const zfiles = parser.extractArchive(buf);
-            if (!zfiles.length) emptyArchives++;
-            for (const zf of zfiles) toParse.push(zf);
-          } catch (err) {
-            errors.push(`Couldn’t read archive ${name}: ${err?.message || err}`);
-          }
-        } else if (item.parsed && Array.isArray(item.shapes)) {
-          toParse.push({ preParsed: item });
-        } else if (opts.filterNonCam && !parser.isCamContent(name, data)) {
-          continue;
-        } else {
-          toParse.push({ name, data });
-        }
-      }
-      const parsed = [];
-      const results = await Promise.all(toParse.map(async item => {
-        if (item.preParsed) return { ok: true, entry: item.preParsed };
-        try {
-          const entry = await parser.parseFileAsync(item.name, item.data);
-          return { ok: true, entry };
-        } catch (err) {
-          return { ok: false, name: item.name, error: err?.message || String(err) };
-        }
-      }));
-      if (state.disposed || gen !== state.loadGen) return [];
-      for (const r of results) {
-        if (r.ok && r.entry) parsed.push(r.entry);
-        else if (!r.ok) errors.push(`Couldn’t parse ${r.name}: ${r.error}`);
-      }
-      state.lastLoadedCount = parsed.length;
-      if (parsed.length) {
-        setEntries(parsed, { source: opts.source || (parsed.length + " files"), append: !!opts.append });
-        if (errors.length) notifyUser(errors[0], "warn");
-      } else if (errors.length) {
-        notifyUser(errors[0], "error");
-      } else if (emptyArchives > 0) {
-        notifyUser("No Gerber or Excellon CAM files found in the archive.", "warn");
-      } else if (opts.filterNonCam) {
-        notifyUser("No Gerber or Excellon CAM files found in the dropped files.", "warn");
-      }
-      return parsed;
+      const isStale = () => state.disposed || gen !== state.loadGen;
+      if (isStale()) return [];
+      const out = await U().parseCamItems(items, { filterNonCam: !!opts.filterNonCam, isStale });
+      if (out.stale) return [];
+      state.lastLoadedCount = out.parsed.length;
+      if (out.parsed.length) setEntries(out.parsed, { source: opts.source || (out.parsed.length + " files"), append: !!opts.append });
+      U().reportLoadOutcome(out, !!opts.filterNonCam);
+      return out.parsed;
     }
 
     async function loadFileList(fileList, append = false, opts = {}) {
-      const list = [...(fileList || [])];
-      if (!list.length) return;
-      if (opts.routeDesigns) {
-        const hasCam = list.some(f => parser.CAM_EXT_RE?.test(f?.name || ""));
-        const hasDesign = list.some(f => isDesignDropFile(f?.name));
-        if (hasDesign && !hasCam) {
-          void G.WaffleNavHost?.openFiles?.(list, { drop: true });
-          return;
-        }
-      }
-      const gen = ++state.loadGen;
-      let loaded;
-      try {
-        loaded = await Promise.all(list.map(async file => ({
-          name: file.name,
-          data: new Uint8Array(await file.arrayBuffer())
-        })));
-      } catch (err) {
-        if (!state.disposed && gen === state.loadGen) notifyUser(`Couldn’t read dropped files: ${err?.message || err}`, "error");
-        return;
-      }
-      if (state.disposed || gen !== state.loadGen) return;
-      if (opts.routeDesigns && loaded.length === 1 && /\.zip$/i.test(loaded[0].name)) {
-        await G.WaffleLazy?.need?.("WaffleImportFormats");
-        if (state.disposed || gen !== state.loadGen) return;
-        if (hasWaffleManifest(loaded[0].data)) {
-          let hasCamInZip = false;
-          try { hasCamInZip = parser.extractArchive(loaded[0].data).length > 0; } catch {}
-          if (!hasCamInZip) {
-            void G.WaffleNavHost?.openFiles?.(list, { drop: true });
-            return;
-          }
-        }
-      }
-      await loadRawFiles(loaded, { source: list.map(f => f.name).join(", "), append, filterNonCam: true, gen });
+      let gen = state.loadGen;
+      const res = await U().readFileList(fileList, {
+        routeDesigns: !!opts.routeDesigns,
+        onStart: () => { gen = ++state.loadGen; },
+        isStale: () => state.disposed || gen !== state.loadGen,
+        errPrefix: "Couldn’t read dropped files"
+      });
+      if (res.done) return;
+      await loadRawFiles(res.loaded, { source: res.list.map(f => f.name).join(", "), append, filterNonCam: true, gen });
     }
 
     async function loadFromPCB(opts = {}) {
@@ -1112,23 +961,8 @@ globalThis.WaffleGerberViewer = (() => {
     });
 
     canvas.addEventListener("wheel", e => {
-      e.preventDefault();
-      const r = canvas.getBoundingClientRect();
-      const at = [e.clientX - r.left, e.clientY - r.top];
-      const C = G.WaffleCamera;
-      let done = false;
-      if (typeof C?.wheel === "function") {
-        try { done = C.wheel(e, view, at, canvas, () => scheduleDraw()) !== false; } catch { done = false; }
-      }
-      if (!done) {
-        if (e.ctrlKey || e.metaKey || (!e.shiftKey && Math.abs(e.deltaX) < 1)) {
-          view.zoom(Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.008), at);
-        } else {
-          view.pan(-(e.shiftKey ? e.deltaY : e.deltaX), e.shiftKey ? 0 : -e.deltaY);
-        }
-      }
+      const at = U().handleWheel(e, view, canvas, () => scheduleDraw());
       state.hoverPt = view.screenToWorld(at);
-      scheduleDraw();
     }, { passive: false });
 
     root.addEventListener("keydown", e => {
@@ -1169,10 +1003,7 @@ globalThis.WaffleGerberViewer = (() => {
     }) : null;
     ro?.observe(stage);
 
-    const onTheme = () => scheduleDraw();
-    G.addEventListener?.("atrium-theme", onTheme);
-    const themeMo = typeof MutationObserver === "function" && doc?.documentElement ? new MutationObserver(onTheme) : null;
-    themeMo?.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-theme-id", "data-hc", "style"] });
+    const stopTheme = U().watchTheme(doc, () => scheduleDraw());
 
     renderSidebar();
     renderInspector();
@@ -1214,8 +1045,7 @@ globalThis.WaffleGerberViewer = (() => {
       if (state.raf) { G.cancelAnimationFrame(state.raf); state.raf = 0; }
       if (state.hoverTimer) { G.clearTimeout(state.hoverTimer); state.hoverTimer = 0; }
       ro?.disconnect();
-      themeMo?.disconnect();
-      G.removeEventListener?.("atrium-theme", onTheme);
+      stopTheme();
       releaseCanvasInput?.();
       camGpu?.dispose?.();
     }
@@ -1266,15 +1096,7 @@ globalThis.WaffleGerberViewer = (() => {
         instance?.dispose();
         instance = null;
         syncStandaloneChrome();
-        if (shouldReturn) {
-          Promise.resolve().then(() => {
-            if (G.WaffleDocViews?.isOpen?.("gerber-diff")) {
-              G.WaffleDocViews.show("gerber-diff");
-            } else if (!instance && G.WaffleNavHost?.isStarter?.()) {
-              G.WaffleStartPage?.open?.();
-            }
-          });
-        }
+        if (shouldReturn) U().scheduleStandaloneReturn("gerber-diff", () => !!instance);
       }
     });
     if (instance) {
@@ -1296,19 +1118,11 @@ globalThis.WaffleGerberViewer = (() => {
     }
   }
 
-  G.WaffleNavCommon?.ready?.(host => {
-    const syncHostState = () => {
-      if (instance?.state?.()?.standalone && host.isStarter?.() === false) instance.exitStandalone?.();
-      syncStandaloneChrome();
-    };
-    host.on?.("document", syncHostState);
-    host.on?.("change", syncHostState);
-    host.registerAction?.("gerber-viewer", () => {
-      const noProject = host.isStarter?.() === true;
-      void open({
-        standalone: noProject,
-        fromPcb: !noProject && !instance?.layers?.()?.length && host.doc?.()?.kind === "pcb"
-      });
+  U()?.wireStandaloneHost?.("gerber-viewer", () => instance, host => {
+    const noProject = host.isStarter?.() === true;
+    void open({
+      standalone: noProject,
+      fromPcb: !noProject && !instance?.layers?.()?.length && host.doc?.()?.kind === "pcb"
     });
   });
 

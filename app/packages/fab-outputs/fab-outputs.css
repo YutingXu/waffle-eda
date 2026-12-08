@@ -22,9 +22,8 @@
 .fab-drill small {font-family:var(--mono)}
 .fab-dialog .fab-hint {font-size:var(--fs-12)}
 .fab-dialog .fab-alert {margin:var(--s-4) 0}
-.fab-warnings li {color:var(--ink);padding-left:var(--s-8)}
 .fab-warnings {margin:6px 0 4px;padding:0;list-style:none;font-size:var(--fs-12);line-height:1.5}
-.fab-warnings li {margin:4px 0}
+.fab-warnings li {color:var(--ink);padding-left:var(--s-8);margin:4px 0}
 .fab-status {min-height:1.2em;margin:8px 0 0}
 .fab-dialog .fab-files strong {display:block;font:var(--fs-12) var(--mono);overflow-wrap:anywhere}
 .fab-dialog .review-line button {flex:none}

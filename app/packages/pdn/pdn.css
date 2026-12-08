@@ -40,7 +40,6 @@
 .pdn-res-body {flex:1 1 auto;min-block-size:120px;margin-block-start:calc(-1 * var(--s-8));overflow:auto;overscroll-behavior:contain;background:var(--field)}
 .pdn-results > .ui-empty {margin:auto}
 .pdn-res-body .ui-tool-table-wrap {margin:0;border:0;border-radius:0}
-.pdn-res-body .ui-tool-table {inline-size:100%}
 .pdn-res-body .ui-tool-notes {margin:0;padding:var(--s-8) var(--s-12) var(--s-8) var(--s-24);font-size:var(--fs-11);color:var(--muted);line-height:var(--lh-loose)}
 .pdn-ac-wrap {display:flex;flex-direction:column;gap:var(--s-6);padding:var(--s-8)}
 .pdn-ac-plot {display:block;inline-size:100%;block-size:152px;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-sm);color:var(--text)}

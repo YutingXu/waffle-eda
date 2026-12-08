@@ -665,6 +665,7 @@ globalThis.WafflePDN = (() => {
   // ---------------------------------------------------------------- board queries
   const world = (p, parent) => globalThis.Waffle?.world ? Waffle.world(p, parent) : [p[0] + parent.x, p[1] + parent.y];
   const padLayer = (parent, p) => p.layer || (p.kind === "via" || p.drill > 0 ? "Multi" : parent?.layer || "Top");
+  const flat = pts => { const a = new Float64Array(pts.length * 2); pts.forEach((p, i) => { a[2 * i] = +p[0]; a[2 * i + 1] = +p[1]; }); return a; };
   // Pad polygon in world coordinates (flat ring).
   function padRing(p,parent,layer){
     const L=WaffleResolvedLand,g=L.geometry(p,layer);
@@ -1022,7 +1023,6 @@ globalThis.WafflePDN = (() => {
       const lo = Math.min(i, j), hi = Math.max(i, j);
       return baseLayers.map((_, k) => off + k).filter((_, k) => k >= lo && k <= hi);
     };
-    const flat = pts => { const a = new Float64Array(pts.length * 2); pts.forEach((p, i) => { a[2 * i] = +p[0]; a[2 * i + 1] = +p[1]; }); return a; };
     const shapes = [], tracks = [], pads = [], ids = {tracks: [], pads: []}, notes = [];
     const {poured, pourKey, missingReader} = readPourRings(
       doc,
@@ -1891,6 +1891,6 @@ globalThis.WafflePDN = (() => {
   const {ramp, rgb, gradient} = paletteRamp(RAMP);
 
   return Object.freeze({VERSION, DEFAULTS, NET_DEFAULTS, AC_DEFAULTS, RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, ipc2221, normalize, normalizeNet, read, write, nets, partsOn, guess, voltageOf, isGround, isSupply,
-    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, run, analyze, prepareSystem, finalizeSystem, analyzeSystem, analyzeAC, dcPathResistance, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
+    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, run, analyze, prepareSystem, finalizeSystem, analyzeSystem, analyzeAC, dcPathResistance, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
     coreFactory: CS.coreFactory, serve: CS.serve, runSolver: CS.runSolver});
 })();

@@ -485,6 +485,40 @@ async function runAsyncTests() {
     assert.equal(pdnRunCalls, runsBefore + 1, "cancelled multi-rail iteration stops before spawning second rail P.run");
   } finally { globalThis.WafflePDN = realPDN; }
 
+  // Regression: switchable footprintName deposits part heat onto the selected footprint's pads in thermal.job(),
+  // while assembly variant alternates keep the board's own etched copper pads (variants never change copper).
+  {
+    const fpA = {name: "FP_A", pads: [rect(1, 0, 0, 2, 2)], shapes: []};
+    const fpB = {name: "FP_B", pads: [rect(1, 12, 0, 3, 3)], shapes: []};
+    const multiDef = {id: "multi-pkg", name: "multi-pkg", footprint: fpA, footprints: [fpA, fpB]};
+    const altDef = def("alt-pkg", [rect(1, 20, 0, 3, 3)], {ThetaJB: "8"});
+    const varDefs = new Map([["multi-pkg", multiDef], ["alt-pkg", altDef]]);
+    const varDoc = board([part("u1", "U1", "multi-pkg", 10, 20, {1: "5V"}, {footprintName: "FP_B", parameters: {Power: "0.5"}})]);
+    const varProj = {
+      name: "ThermalSwitchFP",
+      library: [multiDef, altDef],
+      documents: [varDoc],
+      activeVariant: "v-alt",
+      variants: [{id: "v-alt", name: "AltPkg", parts: {u1: {alternate: {def: "alt-pkg"}}}}]
+    };
+    const jVar = TH.job(varDoc, varDefs, TH.normalize({ambient: 25, includeParts: true, includePDN: false, pitch: 1}), {project: varProj});
+    const qAt = (x, y) => {
+      const ix = Math.floor((x - jVar.x0) / jVar.h), iy = Math.floor((y - jVar.y0) / jVar.h);
+      return jVar.q[0][iy * jVar.nx + ix];
+    };
+    assert.ok(qAt(22, 20) > 0, "switchable footprintName FP_B pad at (22, 20) must receive part heat deposition");
+    assert.equal(qAt(10, 20), 0, "default footprint FP_A pad at (10, 20) must not receive heat deposition");
+    assert.equal(qAt(30, 20), 0, "variant alternate def pad at (30, 20) must not alter etched board copper");
+  }
+
+  // Regression: thermal-view onClose() bumps stamp to discard in-flight solveMap() completion after close.
+  {
+    const fs = require("node:fs");
+    const tvSrc = fs.readFileSync(require("../support/app-source-paths.cjs").appFile("thermal-view.js"), "utf8");
+    const onCloseMatch = /onClose\s*\(\)\s*\{([\s\S]*?)\}/.exec(tvSrc);
+    assert.ok(onCloseMatch && /\bstamp\+\+/.test(onCloseMatch[1]), "thermal-view onClose() must increment stamp before cancelling job");
+  }
+
   console.log("electro-thermal tests passed");
 }
 

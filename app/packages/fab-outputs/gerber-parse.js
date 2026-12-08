@@ -1468,5 +1468,189 @@
     });
   }
 
-  globalThis.WaffleGerberParser = buildGerberEngine();
+  const engine = buildGerberEngine();
+
+  // Shared UI/chrome/file-loading helpers for gerber-view.js, gerber-diff.js, and gerber-overlay.js.
+  // Kept outside buildGerberEngine() so the Web Worker Blob stays pure and DOM-free.
+  const camUI = (() => {
+    const G = globalThis;
+    const DESIGN_DROP_EXT = /\.(?:waffle|wpcb|wsch|wlib|wdraw|wpanel|prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|epro|esch|epcb|eprj|json|dxf|emn|idf|emp|idx|xml|net|frp|stackup|rul|schlib|pcblib|intlib|atrlib|dblib|svndblib|xlsx|tsv)$/i;
+    const FALLBACK_COLORS = ["--accent", "--ok-ink", "--warning", "--danger", "--info", "--insight"];
+
+    const camAccept = () => engine.CAM_ACCEPT || ".gbr,.gtl,.gbl,.drl,.zip";
+    const entryBox = e => e?.bbox || e?.contentBox || e?.parsed?.contentBox || null;
+    const unionBoxes = boxes => boxes.length ? [
+      Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])),
+      Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))
+    ] : null;
+    function tokenColor(prop, el) {
+      const node = el || G.document?.documentElement;
+      return node && typeof getComputedStyle === "function" ? getComputedStyle(node).getPropertyValue(prop).trim() : "";
+    }
+    function layerColor(info, index = 0, el) {
+      const c = info?.pcbLayer && G.WafflePCBAppearance?.color?.(info.pcbLayer);
+      return c || tokenColor(FALLBACK_COLORS[index % FALLBACK_COLORS.length], el) || "currentColor";
+    }
+    function isDesignDropFile(name) {
+      const s = String(name || "");
+      if (!s || /\.zip$/i.test(s) || engine.CAM_EXT_RE?.test(s)) return false;
+      try {
+        const k = G.WaffleDrop?.fileMetadata?.({ name: s }, true)?.kind;
+        if (k === "design" || k === "library") return true;
+      } catch {}
+      return DESIGN_DROP_EXT.test(s);
+    }
+    function hasWaffleManifest(bytes) {
+      const unzip = G.WaffleImportFormats?.unzip || G.WaffleSexpr?.unzip;
+      if (typeof unzip !== "function") return false;
+      try {
+        const map = unzip(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+        for (const name of map.keys()) if (/\.waffle$/i.test(name) && !/__MACOSX/.test(name)) return true;
+      } catch {}
+      return false;
+    }
+    function notifyUser(msg, kind = "warn") {
+      if (!msg) return;
+      G.WaffleNavCommon?.toast?.(msg, { kind });
+      G.WaffleNavHost?.info?.(msg);
+    }
+    function hasOpenPcb(projectOpt, docOpt) {
+      if (docOpt?.kind === "pcb") return true;
+      const host = G.WaffleNavHost;
+      if (host?.isStarter?.() && !projectOpt) return false;
+      const proj = projectOpt || host?.project?.();
+      if (host?.doc?.()?.kind === "pcb") return true;
+      return !!proj?.documents?.some?.(d => d.kind === "pcb");
+    }
+    function syncStandaloneChrome() {
+      const body = G.document?.body;
+      if (!body) return;
+      const dv = G.WaffleDocViews;
+      const on = (id, mod) => !!(dv?.isShown?.(id) && mod?.current?.()?.state?.()?.standalone);
+      body.classList.toggle("gerber-viewer-mode", on("gerber-viewer", G.WaffleGerberViewer) || on("gerber-diff", G.WaffleGerberDiff));
+    }
+    function watchTheme(doc, onTheme) {
+      G.addEventListener?.("atrium-theme", onTheme);
+      const mo = typeof MutationObserver === "function" && doc?.documentElement ? new MutationObserver(onTheme) : null;
+      mo?.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-theme-id", "data-hc", "style"] });
+      return () => { mo?.disconnect(); G.removeEventListener?.("atrium-theme", onTheme); };
+    }
+    function handleWheel(e, view, canvas, onChange) {
+      e.preventDefault();
+      const r = canvas.getBoundingClientRect(), at = [e.clientX - r.left, e.clientY - r.top];
+      let done = false;
+      if (typeof G.WaffleCamera?.wheel === "function") {
+        try { done = G.WaffleCamera.wheel(e, view, at, canvas, onChange) !== false; } catch { done = false; }
+      }
+      if (!done) {
+        if (e.ctrlKey || e.metaKey || (!e.shiftKey && Math.abs(e.deltaX) < 1)) {
+          view.zoom(Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.008), at);
+        } else {
+          view.pan(-(e.shiftKey ? e.deltaY : e.deltaX), e.shiftKey ? 0 : -e.deltaY);
+        }
+      }
+      onChange?.();
+      return at;
+    }
+    async function parseCamItems(items, { filterNonCam = false, isStale = () => false } = {}) {
+      const toParse = [], errors = [];
+      let emptyArchives = 0;
+      for (const item of items || []) {
+        if (!item) continue;
+        if (item.parsed && Array.isArray(item.shapes)) { toParse.push({ preParsed: item }); continue; }
+        const name = item.name || "layer.gbr";
+        const data = item.data ?? item.content ?? item.text ?? item;
+        if (/\.zip$/i.test(name)) {
+          await G.WaffleLazy?.need?.("WaffleImportFormats");
+          if (isStale()) return { stale: true, parsed: [], errors, emptyArchives };
+          const buf = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(0);
+          try {
+            const zfiles = engine.extractArchive(buf);
+            if (!zfiles.length) emptyArchives++;
+            for (const zf of zfiles) toParse.push(zf);
+          } catch (err) { errors.push(`Couldn’t read archive ${name}: ${err?.message || err}`); }
+        } else if (filterNonCam && !engine.isCamContent(name, data)) {
+          continue;
+        } else {
+          toParse.push({ name, data });
+        }
+      }
+      const results = await Promise.all(toParse.map(async item => {
+        if (item.preParsed) return { ok: true, entry: item.preParsed };
+        try { return { ok: true, entry: await engine.parseFileAsync(item.name, item.data) }; }
+        catch (err) { return { ok: false, name: item.name, error: err?.message || String(err) }; }
+      }));
+      if (isStale()) return { stale: true, parsed: [], errors, emptyArchives };
+      const parsed = [];
+      for (const r of results) {
+        if (r.ok && r.entry) parsed.push(r.entry);
+        else if (!r.ok) errors.push(`Couldn’t parse ${r.name}: ${r.error}`);
+      }
+      return { stale: false, parsed, errors, emptyArchives };
+    }
+    function reportLoadOutcome({ parsed, errors, emptyArchives }, filterNonCam) {
+      if (parsed.length) { if (errors.length) notifyUser(errors[0], "warn"); }
+      else if (errors.length) notifyUser(errors[0], "error");
+      else if (emptyArchives > 0) notifyUser("No Gerber or Excellon CAM files found in the archive.", "warn");
+      else if (filterNonCam) notifyUser("No Gerber or Excellon CAM files found in the dropped files.", "warn");
+    }
+    async function readFileList(fileList, { routeDesigns = false, onStart, isStale = () => false, errPrefix = "Couldn’t read files" } = {}) {
+      const list = [...(fileList || [])];
+      if (!list.length) return { done: true };
+      if (routeDesigns) {
+        const hasCam = list.some(f => engine.CAM_EXT_RE?.test(f?.name || ""));
+        if (list.some(f => isDesignDropFile(f?.name)) && !hasCam) {
+          void G.WaffleNavHost?.openFiles?.(list, { drop: true });
+          return { done: true };
+        }
+      }
+      onStart?.();
+      let loaded;
+      try {
+        loaded = await Promise.all(list.map(async f => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })));
+      } catch (err) {
+        if (!isStale()) notifyUser(`${errPrefix}: ${err?.message || err}`, "error");
+        return { done: true };
+      }
+      if (isStale()) return { done: true };
+      if (routeDesigns && loaded.length === 1 && /\.zip$/i.test(loaded[0].name)) {
+        await G.WaffleLazy?.need?.("WaffleImportFormats");
+        if (isStale()) return { done: true };
+        if (hasWaffleManifest(loaded[0].data)) {
+          let hasCamInZip = false;
+          try { hasCamInZip = engine.extractArchive(loaded[0].data).length > 0; } catch {}
+          if (!hasCamInZip) {
+            void G.WaffleNavHost?.openFiles?.(list, { drop: true });
+            return { done: true };
+          }
+        }
+      }
+      return { done: false, list, loaded };
+    }
+    function scheduleStandaloneReturn(siblingId, hasSelf) {
+      Promise.resolve().then(() => {
+        if (G.WaffleDocViews?.isOpen?.(siblingId)) G.WaffleDocViews.show(siblingId);
+        else if (!hasSelf() && G.WaffleNavHost?.isStarter?.()) G.WaffleStartPage?.open?.();
+      });
+    }
+    function wireStandaloneHost(actionId, getInstance, onAction) {
+      G.WaffleNavCommon?.ready?.(host => {
+        const sync = () => {
+          const inst = getInstance();
+          if (inst?.state?.()?.standalone && host.isStarter?.() === false) inst.exitStandalone?.();
+          syncStandaloneChrome();
+        };
+        host.on?.("document", sync);
+        host.on?.("change", sync);
+        host.registerAction?.(actionId, () => onAction(host));
+      });
+    }
+    return Object.freeze({
+      camAccept, entryBox, unionBoxes, tokenColor, layerColor, isDesignDropFile, hasWaffleManifest,
+      notifyUser, hasOpenPcb, syncStandaloneChrome, watchTheme, handleWheel, parseCamItems,
+      reportLoadOutcome, readFileList, scheduleStandaloneReturn, wireStandaloneHost
+    });
+  })();
+
+  globalThis.WaffleGerberParser = Object.freeze({ ...engine, camUI });
 })();

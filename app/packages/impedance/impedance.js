@@ -108,9 +108,7 @@ globalThis.WaffleImpedance = (() => {
   function kjModes(u, g, er) {
     const ee = eeHJ(u, er), z0 = z01(u) / Math.sqrt(ee);
     const v = u * (20 + g * g) / (10 + g * g) + g * Math.exp(-g);
-    const ae = 1 + Math.log((v ** 4 + sq(v / 52)) / (v ** 4 + 0.432)) / 49 + Math.log(1 + (v / 18.1) ** 3) / 18.7;
-    const be = 0.564 * Math.pow((er - 0.9) / (er + 3), 0.053);
-    const eeE = (er + 1) / 2 + (er - 1) / 2 * Math.pow(1 + 10 / v, -ae * be);
+    const eeE = eeHJ(v, er);
     const a0 = 0.7287 * (ee - (er + 1) / 2) * (1 - Math.exp(-0.179 * u));
     const b0 = 0.747 * er / (0.15 + er), c0 = b0 - (b0 - 0.207) * Math.exp(-0.414 * u), d0 = 0.593 + 0.694 * Math.exp(-0.562 * u);
     const eeO = ((er + 1) / 2 + a0 - ee) * Math.exp(-c0 * Math.pow(g, d0)) + ee;
@@ -496,7 +494,7 @@ globalThis.WaffleImpedance = (() => {
     if (!(target > 0)) return {ok:false, error:"Choose a target impedance."};
     const key = Object.hasOwn(VARY, vary) ? vary : "w";
     if (min > 0 && max > 0 && max <= min) return {ok:false, error:"The " + VARY[key] + " maximum must be above the minimum."};
-    let lo = min > 0 ? min : key === "w" ? 0.01 : 0.01, hi = max > lo ? max : key === "w" ? 25 : 25;
+    let lo = min > 0 ? min : 0.01, hi = max > lo ? max : 25;
     const at = v => valueOf({...geom, [key]:v});
     let zlo = at(lo), zhi = at(hi);
     if (!finite(zlo) || !finite(zhi)) return {ok:false, error:"The model is undefined at the width limits."};
@@ -517,7 +515,6 @@ globalThis.WaffleImpedance = (() => {
   // ---- Stack geometry ----
   const isCopper = l => !!l && (l.type === "Signal" || l.type === "Plane");
   const DEFAULT_DK = {Dielectric:4.4, "Solder Mask":3.5, Coverlay:3.4, Adhesive:3.6, Stiffener:4.4};
-  const sum = a => a.reduce((s, v) => s + v, 0);
   const dkOf = l => l.dk > 0 ? l.dk : DEFAULT_DK[l.type] || 4.2;
   // Weighted Dk and Df of the insulating layers between two stack indexes.
   function span(layers, from, to, opts) {

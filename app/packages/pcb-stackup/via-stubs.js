@@ -58,7 +58,8 @@ globalThis.WaffleViaStubs = (() => {
       else if (i.kind === "polygon" && i.net && !i.cutout && !i.shelved && Array.isArray(i.points)) path(i.net, i.layer, i.points, 0, true, true);
       else if (i.kind === "pad" && i.net) pad(i.net, i.drill > 0 || i.layer === "Multi" ? keys : [i.layer || "Top"], i);
       else if (i.kind === "part") {
-        const fp = defs?.get?.(i.def)?.footprint;
+        const def = globalThis.WafflePCBAppearance?.readDefinition?.(defs, i.def, doc, i) ?? defs?.get?.(i.def);
+        const fp = A()?.resolveFootprint ? A().resolveFootprint(def, i) : def?.footprint;
         for (const p of fp?.pads || []) {
           const net = own(i.pinNets, p.number) ? i.pinNets[p.number] : p.net || "";
           if (!net) continue;
@@ -259,7 +260,7 @@ globalThis.WaffleViaStubs = (() => {
         const act = el("td"); act.append(locate);
         tr.append(el("td", String(n + 1), "n"), el("td", r.net), el("td", r.span.join("–")), el("td", r.used.join(", ") || "—"),
           el("td", fmt(r.stubTop), "n"), el("td", fmt(r.stubBottom), "n"), el("td", fmt(r.residual), "n"), cell,
-          el("td", STATUS[r.status] + (r.note ? " *" : ""), "vstub-status", r.note ? {title: r.note} : null), act);
+          el("td", STATUS[r.status], "vstub-status"), act);
         tbody.append(tr);
       });
       if (!rows.length) { const tr = el("tr"), td = el("td", null, null, {colspan: "10"}), box = el("div", onlyIssues ? "No via needs attention." : "The board has no vias on a net.", "ui-empty vstub-empty", {"data-centred": ""}); td.append(box); tr.append(td); tbody.append(tr); }

@@ -1192,4 +1192,49 @@ function make4LayerProject() {
   }
 }
 
+// 7. Regressions: switchable footprintName in readFootprint & fallback triangulation without WaffleSTEP
+{
+  const proj = A.project("SwitchableFP3D");
+  const doc = proj.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  doc.stackup = ST.preset("4");
+  const multiDef = {
+    id: "def-multi-fp", name: "MULTI", prefix: "J",
+    footprint: {name: "FP_DEFAULT", pads: [{number: "1", x: 0, y: 0, w: 1.6, h: 1.6, drill: 0.8, shape: "round", layer: "Multi", plated: true}], shapes: []},
+    footprints: [
+      {name: "FP_DEFAULT", pads: [{number: "1", x: 0, y: 0, w: 1.6, h: 1.6, drill: 0.8, shape: "round", layer: "Multi", plated: true}], shapes: []},
+      {name: "FP_ALT", pads: [{number: "1", x: 8, y: 0, w: 2.0, h: 2.0, drill: 1.0, shape: "round", layer: "Multi", plated: true}], shapes: []}
+    ]
+  };
+  proj.library.push(multiDef);
+  doc.items.push(
+    {id: "j-alt", kind: "part", def: "def-multi-fp", footprintName: "FP_ALT", ref: "J1", x: 10, y: 15, angle: 0, layer: "Top", pinNets: {"1": "SIG"}},
+    {id: "poly-in1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[2, 2], [38, 2], [38, 28], [2, 28]]}
+  );
+  const defs = new Map(proj.library.map(d => [d.id, d]));
+
+  // 7a. Switchable footprintName resolves FP_ALT barrel at x = 10 + 8 = 18 (not default x = 10)
+  const pf = ML.collectPlatedFeatures(proj, doc, {defs});
+  assert.equal(pf.barrels.length, 1);
+  near(pf.barrels[0].x, 18, 1e-4, "switchable footprintName resolves alternate PTH barrel X");
+  near(pf.barrels[0].drill, 1.0, 1e-4, "switchable footprintName resolves alternate PTH drill");
+
+  // 7b. Fallback triangulation when WaffleSTEP is absent must emit valid non-zero triangle indices
+  const savedSTEP = globalThis.WaffleSTEP;
+  try {
+    globalThis.WaffleSTEP = undefined;
+    const inner = ML.buildInnerCopperMeshes(proj, doc, {defs});
+    const in1Part = inner.parts.find(p => p.layerKey === "Inner 1");
+    assert.ok(in1Part && in1Part.indices.length >= 6, "fallback triangulation emits inner copper triangles without WaffleSTEP");
+    assert.ok(in1Part.indices.some(idx => idx > 0), "fallback triangulation indices must not collapse to all zeros");
+    const vCount = in1Part.positions.length / 3;
+    for (let i = 0; i < in1Part.indices.length; i += 3) {
+      const a = in1Part.indices[i], b = in1Part.indices[i + 1], c = in1Part.indices[i + 2];
+      assert.ok(a < vCount && b < vCount && c < vCount && a !== b && b !== c && a !== c, "fallback triangle indices must be valid and distinct");
+    }
+  } finally {
+    globalThis.WaffleSTEP = savedSTEP;
+  }
+}
+
 console.log("PASS view3d-measure-layers: stackup Z elevations, inner copper layers, plated/blind/buried/backdrilled/slotted barrels, NPTH exclusion, 3D snapping, viewer integration and all PR review regressions.");
