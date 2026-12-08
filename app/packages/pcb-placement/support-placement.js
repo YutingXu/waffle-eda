@@ -844,7 +844,8 @@ globalThis.WaffleSupportPlace = (() => {
     host.addRenderer(d => session && d?.id === session.board.id ? {overlay} : null);
     host.on("document", () => { if (session && host.currentId?.() !== session.board.id) closeCard(); });
     // (The roles are kept by board, in a WeakMap: a replaced project takes its own with it.)
-    host.on("replace", () => closeCard());
+    if (host.onProjectScope) host.onProjectScope(scope => scope.add(closeCard));
+    else host.on("replace", () => closeCard());
     // The panel built before this module arrived shows a part: its role joins it now.
     const panel = document.getElementById("inspector"), sel = host.doc()?.kind === "pcb" ? host.selection() : [];
     if (panel?.childElementCount && sel.length === 1) inspect(panel, host.selectedItems ? host.selectedItems()[0] : host.doc().items.find(i => i.id === sel[0]));

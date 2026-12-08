@@ -1294,16 +1294,22 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     return {redraw,redrawPourLOD:typeof redrawPourLOD==="function"?redrawPourLOD:undefined};
   }`,sliceVM);
   // The posted job may observe the new camera before the editor's paint callback.
-  const sourceRange = (start, end) => {
-    const a = editor.indexOf(start), b = editor.indexOf(end, a);
+  const paneHost = fs.readFileSync(appFile("shell/workbench/pane-host.js"),"utf8");
+  const sourceRange = (start, end, src = editor) => {
+    const a = src.indexOf(start), b = src.indexOf(end, a);
     assert.ok(a >= 0 && b > a);
-    return editor.slice(a, b);
+    return src.slice(a, b);
   };
   const hostForInterrupt = vm.runInContext(`({pane, clock, inactive})=>{
     const panes=[pane], activePane=inactive?{}:pane, viewportVisible=true, homeFit=false, in3D=()=>false;
     let frame=0, activeDirty=false, pointerOnly=false;
     function schedule(){if(!frame)frame=clock(()=>{frame=0;activeDirty=false;});}
-    ${sourceRange("  function paneRepaint(", "  view.onRepaint")}
+    function prepareDraw(){}
+    const hooks={
+      ${sourceRange("    canDeferCameraRepaint:", "    setActiveDirty:")}
+      schedule
+    };
+    ${sourceRange("    function paneRepaint(", "    function paneCoverage(", paneHost)}
     ${sourceRange("  function draw(){activeDirty=true;", "  function redraw(")}
     ${sourceRange("  function cameraFrame(", "  // Preserve first-contact")}
     return {cameraFrame, cameraEnd:typeof cameraEnd==="function"?cameraEnd:undefined, repaint:moving=>paneRepaint(pane,moving)};

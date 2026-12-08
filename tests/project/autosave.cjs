@@ -499,6 +499,87 @@ async function main() {
     assert.equal(counts("project").completed,1);
     recording.stop();
   }
+  // Per-session autosave states: slot collision avoidance, empty-docs flushSession, pauseSession/useSession (debounce + pendingIdle), urgentFollowupState across switches, and dispose clearing index.last.
+  {
+    const idb = fakeIDB(), ls = fakeStorage();
+    let clock = now();
+    const idleQueue = [];
+    const A = AS.create({indexedDB: idb, localStorage: ls, now: () => clock, serializer: null, schedule: cb => idleQueue.push(cb)});
+    const p1 = project("Dup"), p2 = project("Dup");
+    const st1 = A.createSessionState(), st2 = A.createSessionState();
+    const sessions = [{id: "s1", project: p1, autosave: st1}, {id: "s2", project: p2, autosave: st2}];
+    let cur = sessions[0];
+    const h = fakeHost(p1);
+    h.project = () => cur.project;
+    h.sessions = () => sessions;
+    h.activeSession = () => cur;
+    A.attach(h);
+    idleQueue.length = 0; // discard boot idle callback
+    A.useSession(st1);
+    const m1 = await A.flush();
+    assert.equal(m1.slot, "doc:Dup-d0");
+    // Second open project sharing first doc ID gets a distinct copy: slot instead of colliding.
+    const m2 = await A.flushSession(p2, st2, {dirty: true, revision: 1, reason: "auto"});
+    assert.ok(m2 && m2.slot !== m1.slot && m2.slot.startsWith("copy:"), "shared doc ID avoids slot collision");
+    assert.equal(await A.flushSession({name: "Empty", documents: []}, st2), null, "empty documents flush safely returns null");
+
+    // pauseSession() cancels pendingIdle (debounce-to-idle gap) so a stale idle callback never saves the next project,
+    // and flushes the paused session in the background.
+    const savesBeforePause = A.stats().saves;
+    A.schedule();
+    clock += AS.constants.MAX_WAIT;
+    A.schedule(); // delay clamps to 0ms so debounce fires immediately into idleQueue
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(idleQueue.length, 1, "debounce transitioned to pendingIdle callback");
+    A.pauseSession(st1);
+    cur = sessions[1];
+    A.useSession(st2);
+    // Run the stale idle callback from st1 after switching to st2: idleSeq must ignore it.
+    idleQueue.shift()();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(A.stats().saves, savesBeforePause, "stale pendingIdle callback did not run save() against st2");
+    assert.ok((await A.list()).some(m => m.slot === m1.slot && m.ts >= clock), "pauseSession flushed st1 in background");
+
+    // urgentFollowupState chains a follow-up urgent write for st2 when a save for st1 is in flight across a switch.
+    let gateRelease, blockNext = true;
+    const gate = new Promise(r => { gateRelease = r; });
+    const A2 = AS.create({indexedDB: idb, localStorage: ls, now: () => clock,
+      get serializer() { return blockNext ? (blockNext = false, gate.then(() => null)) : null; },
+      schedule: cb => cb()});
+    const stA = A2.createSessionState(), stB = A2.createSessionState();
+    const pA = project("UrgentA"), pB = project("UrgentB");
+    let cur2 = {id: "a", project: pA, autosave: stA};
+    const other2 = {id: "b", project: pB, autosave: stB};
+    const h2 = fakeHost(pA);
+    h2.project = () => cur2.project;
+    h2.sessions = () => [cur2, other2];
+    h2.activeSession = () => cur2;
+    A2.attach(h2);
+    A2.useSession(stA);
+    const inFlightA = A2.flush("exit");
+    await Promise.resolve();
+    cur2 = other2;
+    A2.useSession(stB);
+    const urgentB = A2.flush("exit");
+    gateRelease();
+    const [resA, resB] = await Promise.all([inFlightA, urgentB]);
+    assert.equal(resA, null, "aborted in-flight save for switched-away stA returned null");
+    assert.equal(stA.hadPending, true, "switched-away stA retained hadPending");
+    assert.ok(resB && resB.name === "UrgentB", "urgentFollowupState completed urgent flush for stB");
+    // Switching back to dirty stA reschedules autosave automatically.
+    cur2 = {id: "a", project: pA, autosave: stA};
+    A2.useSession(stA);
+    assert.equal(A2.stats().pending, true, "useSession rescheduled stA because hadPending && isDirty");
+    A2.closed(); // clear pending timer before process exit
+
+    // Disposing a session that owns index.last clears/repoints index.last.
+    cur = sessions[0];
+    A.useSession(st1);
+    st1.dispose();
+    const idx = JSON.parse(ls.getItem("waffle-editor-drafts-v1") || "{}");
+    assert.notEqual(idx.last?.slot, m1.slot, "dispose clears stale index.last");
+    assert.equal(await A.flushSession(p1, st1), null, "disposed session skips flushSession");
+  }
   console.log("autosave: native folder isolation, in-flight adoption, window recovery, typed restore, retention and quota OK");
 }
 globalThis.__testDone = main();

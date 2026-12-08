@@ -44,7 +44,7 @@ globalThis.WaffleLeaveProject = (() => {
   function draft(name, at, {state, message, discard}) {
     return register(name, {order: at,
       ask(t) {
-        if (t.sameProject) return true;
+        if (t.sameProject || t.inactive) return true;
         const s = state(t);
         if (s == null || t.answers.get(name) === s) return true;
         if (typeof G.confirm === "function" && !G.confirm(typeof message === "function" ? message(t) : message)) return false;
@@ -54,15 +54,40 @@ globalThis.WaffleLeaveProject = (() => {
       commit(t) { if (t.answers.has(name)) discard?.(t); }});
   }
 
+  // Standard Save / Don’t Save / Cancel prompt shared by Close Project and native window close.
+  async function confirmSave(name) {
+    const label = name || "Untitled", S = G.WaffleShell;
+    if (S?.dialog && typeof document !== "undefined") {
+      const p = document.createElement("p");
+      p.textContent = "Your changes to “" + label + "” are lost if you close it without saving.";
+      return S.dialog({title: "Save changes to “" + label + "” before closing?", body: [p], className: "close-project-dialog",
+        actions: [{label: "Cancel"}, {label: "Don’t Save"}, {label: "Save", primary: true}]}).done;
+    }
+    return G.confirm?.("Close " + label + " without saving?") ? "Don’t Save" : null;
+  }
+
   function begin(host, o = {}) {
     const reason = o.reason || "switch";
+    const session = o.session || host?.activeSession?.() || null;
+    const startProject = o.session?.project;
+    const isInactive = () => !!(o.session && host?.activeSession && o.session !== host.activeSession());
+    const targetRevision = () => isInactive()
+      ? (session?.authoredRevision ?? session?.revision ?? 0)
+      : (host?.authoredRevision?.() ?? host?.revision?.() ?? 0);
     let state = "open", stale = false;
-    const t = {host, reason, sameProject: same(reason), settled: !!o.settled, confirmClean: !!o.confirmClean, prompt: o.prompt || null,
+    const t = {host, reason, session, get inactive() { return isInactive(); }, get revision() { return targetRevision(); },
+      sameProject: same(reason), settled: !!o.settled, confirmClean: !!o.confirmClean, prompt: o.prompt || null,
       answers: new Map(), get state() { return state; }};
     // Another project replacing this one ends the transaction; a same-project replace keeps it.
-    const off = host?.on?.("replace", detail => { if (!detail?.sameProject) stale = true; });
+    // Session-targeted transactions survive focus switches between open projects (including promotion to active)
+    // and only go stale if that session is closed or replaced by another project object.
+    const off = host?.on?.("replace", detail => {
+      if (detail?.sameProject) return;
+      if (o.session) { if (o.session.project !== startProject) stale = true; }
+      else stale = true;
+    });
     const each = fn => { for (const p of ordered()) try { fn(p); } catch (error) { G.console?.error?.(error); } };
-    t.current = () => state === "open" && !stale;
+    t.current = () => state === "open" && !stale && (!o.session || !o.session.disposed && (!host?.session || host.session(o.session.id) === o.session));
     t.cancel = () => { if (state !== "open") return; state = "cancelled"; off?.(); each(p => p.keep?.(t)); };
     t.commit = () => { if (state !== "open") return; state = "committed"; off?.(); each(p => p.commit?.(t)); };
     async function pass(final) {
@@ -89,12 +114,16 @@ globalThis.WaffleLeaveProject = (() => {
   // The project's own unsaved changes, last: the caller's prompt (Save, Don't Save, Cancel), once per state.
   register("project", {order: order.project, ask(t) {
     // An unsaved foreign import's review (foreign-drafts.js) is this project's prompt.
-    if (t.sameProject || t.settled || G.WaffleForeignDrafts?.needsReview?.(t.host)) return true;
-    const h = t.host, key = () => (h.isDirty?.() ? "dirty:" : "clean:") + (h.authoredRevision?.() ?? h.revision?.() ?? 0);
-    const dirty = !!h.isDirty?.(), held = t.answers.get("project");
+    const foreignReview = t.inactive ? !!t.session?.needsForeignReview?.() : !!G.WaffleForeignDrafts?.needsReview?.(t.host);
+    if (t.sameProject || t.settled || foreignReview) return true;
+    const h = t.host;
+    const isDirty = () => t.inactive ? !!t.session?.isDirty?.() : !!h.isDirty?.();
+    const key = () => (isDirty() ? "dirty:" : "clean:") + t.revision;
+    const dirty = isDirty(), held = t.answers.get("project");
     if (!dirty && (!t.confirmClean || held) || held === key()) return true;
     if (!t.prompt) return true;
-    return Promise.resolve(t.prompt({dirty, name: h.project?.()?.name || "Untitled"})).then(ok => {
+    const name = (t.inactive ? t.session?.name : h.project?.()?.name) || "Untitled";
+    return Promise.resolve(t.prompt({dirty, name})).then(ok => {
       if (ok) t.answers.set("project", key());
       return !!ok;
     });
@@ -109,5 +138,5 @@ globalThis.WaffleLeaveProject = (() => {
     discard: () => { for (const {dialog} of notebookDialogs()) try { dialog.close(); } catch { /* already closed */ } }
   });
 
-  return Object.freeze({begin, register, draft, same, order, notebookDialogs});
+  return Object.freeze({begin, register, draft, same, order, notebookDialogs, confirmSave});
 })();

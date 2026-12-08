@@ -1235,8 +1235,9 @@ void main(){
     if (S && S.cache !== c && !rebound) {
       const back = st.parked.get(c);
       st.parked.delete(c);
-      if (!st.lean && S.cache.doc !== c.doc) st.parked.set(S.cache, S); else freeScene(st, S);
-      for (const [old, scene] of st.parked) if (old.doc === c.doc) { freeScene(st, scene); st.parked.delete(old); }
+      const panelRoot = G.WafflePanel?.projectionOf?.(c.doc)?.root || null;
+      if (!st.lean && S.cache.doc !== c.doc && (!panelRoot || G.WafflePanel?.projectionOf?.(S.cache.doc)?.root !== panelRoot)) st.parked.set(S.cache, S); else freeScene(st, S);
+      for (const [old, scene] of st.parked) if (old.doc === c.doc || (panelRoot && G.WafflePanel?.projectionOf?.(old.doc)?.root === panelRoot)) { freeScene(st, scene); st.parked.delete(old); }
       while (st.parked.size > 2) { const [k, v] = st.parked.entries().next().value; st.parked.delete(k); freeScene(st, v); }
       st.scene = S = back || null;
     }
@@ -1547,7 +1548,7 @@ void main(){
       freePourFan(st, entry.fan);
       return;
     }
-    st.pourAlternates.set(region, {level:entry.level, fan:entry.fan});
+    st.pourAlternates.set(region, {level:entry.level, fan:entry.fan, doc:entry.doc || null});
     st.stats.pourCacheBytes += entry.fan.bytes;
     trimPourAlternates(st, POUR_ALTERNATE_BYTES);
   }
@@ -1587,7 +1588,7 @@ void main(){
     const t = now();
     let rings; try { rings = region.patch ? patchRings(region.patch) : lod ? lod.rings : G.WafflePCBPours.contours(region); } catch { rings = null; }
     const f = rings?.length ? fanOf(st.gl, rings, !region.patch && !!st.areaNear) : null;
-    st.pours.set(region, {fan: f, level: L, data: dataKey(region), count: region.count, patch: region.patch});
+    st.pours.set(region, {fan: f, level: L, data: dataKey(region), count: region.count, patch: region.patch, doc: st.scene?.cache?.doc || st.exact?.doc || null});
     if (f) {
       st.stats.pourBytes += f.bytes; st.stats.pourMs += now() - t;
       st.stats.pourUploads++; st.stats.pourUploadBytes += f.bytes; st.checkMemory = true;
@@ -4287,7 +4288,50 @@ void main(){
     if (restoreAfterMs != null) setTimeout(() => { try { x.restoreContext(); } catch {} }, restoreAfterMs);
     return true;
   }
-  return Object.freeze({render, damage, stats, resourceCounters, canDeferPourLODRedraw, diagnosticState, status, finish, finishMove, composite, reset, release: destroy, refresh, pause, loseContext, overlays: () => overlays,
+  // Surgical eviction of a closed project's documents (including projected panel views)
+  // without disturbing parked scenes of other open projects.
+  function evictDocuments(I, docs) {
+    if (!docs?.length) return;
+    const set = new Set(docs);
+    const matches = d => !!d && (set.has(d) || set.has(G.WafflePanel?.projectionOf?.(d)?.root));
+    const queued = preparing.get(I);
+    if (queued && matches(queued.doc)) cancelPreparation(I);
+    const st = views.get(I);
+    if (!st) return;
+    for (const [cache, scene] of [...st.parked]) {
+      if (matches(cache?.doc)) { freeScene(st, scene); st.parked.delete(cache); }
+    }
+    const activeMatched = !!(st.scene && matches(st.scene.cache?.doc));
+    if (activeMatched) { freeScene(st, st.scene); st.scene = null; hide(I, st); }
+    const exactMatched = !!(st.exact && matches(st.exact.doc));
+    if (exactMatched) { cancelSettle(st); st.exact = null; }
+    if (activeMatched || exactMatched || (st.wide && matches(st.wide.doc))) freeWide(st);
+    if (st.over && matches(st.over.doc)) st.over = null;
+    if (st.memoryRetry && matches(st.memoryRetry.doc)) st.memoryRetry = null;
+    if (st.driverMemoryProbe && matches(st.driverMemoryProbe.doc)) cancelDriverMemoryProbe(st);
+    const evictedRegions = new Set();
+    for (const d of docs) {
+      for (const region of d?.pcbDrawing?.pours || []) evictedRegions.add(region);
+    }
+    if (st.pours) {
+      for (const [region, entry] of [...st.pours]) {
+        if (evictedRegions.has(region) || matches(entry.doc)) {
+          evictedRegions.add(region);
+          dropPour(st, region, entry);
+        }
+      }
+    }
+    if (st.pourAlternates) {
+      for (const [region, alt] of [...st.pourAlternates]) {
+        if (evictedRegions.has(region) || matches(alt.doc)) {
+          evictedRegions.add(region);
+          freePourFan(st, takePourAlternate(st, region)?.fan);
+        }
+      }
+    }
+    if (st.pourList && evictedRegions.size && st.pourList.some(r => evictedRegions.has(r))) st.pourList = null;
+  }
+  return Object.freeze({render, damage, stats, resourceCounters, canDeferPourLODRedraw, diagnosticState, status, finish, finishMove, composite, reset, release: destroy, evictDocuments, refresh, pause, loseContext, overlays: () => overlays,
     createCamSurface, setCamOverlay, hasActiveCamOverlay,
     hasView: I => views.has(I), enabled: () => wanted(), failed: () => failed,
     // enable(true / false) overrides the preference for this session (tests and benchmarks); enable(null) follows it again.

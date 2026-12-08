@@ -18,21 +18,21 @@ globalThis.WaffleSchMarkers = (() => {
   let planFor;
   let host = null, hover = null, hoverBadge = null, focused = null, ink = null;
   // The problems drawn on a sheet: ERC findings (not insight hints, which have their own markers).
-  // Cached per sheet by the store's revision and the project's journal stamp (waivers are edits), so a
-  // pointer move or a frame never re-matches waivers.
-  const cache = new Map();
+  // Cached per project via host.projectCache (WeakMap-backed: auto-GC'd on close, warm across switches).
+  const fallbackCache = new Map();
+  const sheetCache = () => host?.projectCache?.("sch-markers", () => new Map()) || fallbackCache;
   function list(docId) {
     const C = K();
     if (!C) return [];
     const p = host?.project?.(), d = p?.documents?.find(x => x.id === docId), v = d && G.WaffleUndoStore?.documentVersions?.(d, p);
+    const cache = sheetCache();
     const stamp = C.revision() + "|" + (v ? v.floor + "/" + v.project + "/" + v.items + "/" + v.outer + "/" + v.library : "?"), hit = cache.get(docId);
     if (hit && hit.stamp === stamp && hit.project === p && v) return hit.list;
     let out = C.violations({doc: docId}).filter(x => x.domain === "schematic" && x.source !== "insights" && x.at.some(a => a.doc === docId || a.doc == null));
     const W = G.WaffleWaivers;
     if (W && p && out.length) { const m = W.match(p, out, {doc: d}), hidden = new Set(m.waived.map(x => x.violation)); out = out.filter(x => !hidden.has(x)); }
     if (d && out.length) place(d, out);
-    // Lists of another project's sheets go when this one's are cached: a closed project is not kept alive.
-    for (const [id, entry] of cache) if (entry.project !== p) cache.delete(id);
+    if (cache === fallbackCache) for (const [id, entry] of cache) if (entry.project !== p) cache.delete(id);
     cache.set(docId, {stamp, project: p, list: out});
     return out;
   }
@@ -156,7 +156,9 @@ globalThis.WaffleSchMarkers = (() => {
     host = h;
     h.addRenderer?.(d => render(d));
     h.on?.("document", () => { hover = focused = null; setLine(null); });
-    h.on?.("replace", () => { cache.clear(); hover = hoverBadge = focused = null; setLine(null); });
+    const clearTransient = () => { fallbackCache.clear(); hover = hoverBadge = focused = null; setLine(null); };
+    if (h.onProjectScope) h.onProjectScope(scope => scope.add(clearTransient));
+    else h.on?.("replace", clearTransient);
     if (typeof document === "undefined") return;
     G.addEventListener?.("atrium-theme", () => { ink = null; host?.invalidate?.(); });
     document.addEventListener("pointermove", e => {

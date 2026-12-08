@@ -616,7 +616,9 @@ globalThis.WaffleCamera = (() => {
     H.addRenderer((d, info) => { if (info?.active) observe(); return null; });
     H.on("change", noteEdit, {frame: true});
     H.on("document", () => { stopFly(); stopGlide(); edgeStop(); seen = null; if (!navigating) itinerary = null; });
-    H.on("replace", detail => { stopFly(); stopGlide(); stopWheel(); edgeStop(); seen = null; itinerary = null; if (!detail?.sameProject) lastEdit = null; });
+    H.on("replace", () => { stopFly(); stopGlide(); stopWheel(); edgeStop(); seen = null; itinerary = null; });
+    if (H.onProjectScope) H.onProjectScope(scope => scope.add(detail => { if (!detail?.sameProject) lastEdit = null; }));
+    else H.on("replace", detail => { if (!detail?.sameProject) lastEdit = null; });
     globalThis.WaffleKeymap?.onChange?.(edgeSync);
     globalThis.WafflePower?.onChange?.(edgeSync);
     edgeSync(); observe();

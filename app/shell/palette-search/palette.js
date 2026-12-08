@@ -371,8 +371,11 @@ globalThis.WafflePalette = (() => {
   function documentEntries() {
     if (!host) return [];
     const cur = host.currentId();
-    return host.project().documents.map(d => withPreview({key:"doc:" + d.id, kind:"document", label:d.name, detail:(d.kind === "pcb" ? "Board layout" : d.kind === "drawing" ? "Drawing" : "Schematic") + (d.id === cur ? " · open" : "") + (d.sourceName ? " · " + d.sourceName : ""),
-      target:{type:"doc", docId:d.id}, run:() => host.selectDocument(d.id)}));
+    return host.project().documents.map(d => {
+      const id = d.id;
+      return withPreview({key:"doc:" + id, kind:"document", label:d.name, detail:(d.kind === "pcb" ? "Board layout" : d.kind === "drawing" ? "Drawing" : "Schematic") + (id === cur ? " · open" : "") + (d.sourceName ? " · " + d.sourceName : ""),
+        target:{type:"doc", docId:id}, run:() => host.selectDocument(id)});
+    });
   }
   // Recent projects: the native host's recent files (WaffleHost.recentFiles(), a cached list of
   // {name, path, openedAt}; openRecent(entry) -> Promise<File[]> opened like File › Open) and the
@@ -380,10 +383,13 @@ globalThis.WafflePalette = (() => {
   // their newest snapshot.
   function fileEntries() {
     const H = globalThis.WaffleHost, files = (typeof H?.recentFiles === "function" && H.recentFiles()) || [];
-    const openProjects = (host?.projects?.() || []).filter(p => !p.active && !p.starter).map(p => ({
-      key:"project:" + p.id, kind:"file", label:p.name, detail:"Open project in this window" + (p.dirty ? " · unsaved changes" : ""),
-      run:() => host?.activateProject?.(p.id)
-    }));
+    const openProjects = (host?.projects?.() || []).filter(p => !p.active && !p.starter).map(p => {
+      const id = p.id;
+      return {
+        key:"project:" + id, kind:"file", label:p.name, detail:"Open project in this window" + (p.dirty ? " · unsaved changes" : ""),
+        run:() => host?.activateProject?.(id)
+      };
+    });
     const out = [...openProjects, ...files.slice(0, 20).map(f => ({key:"file:" + (f.path || f), kind:"file", label:String(f.name || f.path || f).split(/[\\/]/).pop(), detail:"Recent file · " + (f.path || f),
       run:() => Promise.resolve(H?.openRecent?.(f,{activate:true})).then(list => { if (list?.length) host?.openFiles?.(list); }).catch(e => host?.info?.(e.message))}))];
     const seen = new Set(files.map(f => f.path || f)), S = globalThis.WaffleAutosave;
@@ -577,7 +583,7 @@ globalThis.WafflePalette = (() => {
   function syncProject() {
     return IX.sync(host.project(),host.defs(),{journal:globalThis.WaffleUndoStore,notebook:true,documentRefs:() => host.documentRefs?.()});
   }
-  let loadingFamilies;
+  let loadingFamilies, syncSeq = 0;
   function requestIndex() {
     if (!IX || !dialog?.open || query?.designQuery || indexedAt === indexChanges || indexing || globalThis.WafflePower?.visible?.() === false) return;
     if (host.project()?.componentFamilies?.length && !globalThis.WaffleComponentFamilies && loadingFamilies !== null) {
@@ -587,7 +593,7 @@ globalThis.WafflePalette = (() => {
     }
     const at = indexChanges, t = now();
     indexing = WaffleSearchIndex.runIdle(syncProject(), stats => {
-      indexedAt = at; indexing = null; indexStats = {...stats, ms:now() - t};
+      indexedAt = at; indexing = null; indexStats = {...stats, ms:now() - t, syncSeq:++syncSeq};
       refreshIndexedResults();
       if (indexChanges !== at) requestIndex();
     },() => {
@@ -602,7 +608,7 @@ globalThis.WafflePalette = (() => {
     if (indexedAt !== indexChanges) {
       const t = now();
       const stats = WaffleSearchIndex.runNow(syncProject());
-      indexedAt = indexChanges; indexStats = {...stats, ms:now() - t};
+      indexedAt = indexChanges; indexStats = {...stats, ms:now() - t, syncSeq:++syncSeq};
     }
     return true;
   }
@@ -1462,18 +1468,22 @@ globalThis.WafflePalette = (() => {
     }
   }
   const librariesObserved = new WeakSet();
+  let globalLibraryEpoch = 0;
+  function bumpGlobalLibrary() { globalLibraryEpoch++; indexChanges++; requestIndex(); }
+  function watchLibrarySources() {
+    if (librariesRequested.has("sources")) return;
+    librariesRequested.add("sources");
+    globalThis.addEventListener?.("waffle-library-sources", bumpGlobalLibrary);
+  }
   function observeLibrary(source) {
     if (source?.onChange && !librariesObserved.has(source)) {
       librariesObserved.add(source);
-      source.onChange(kind => {if (kind !== "progress") {indexChanges++; requestIndex();}});
+      source.onChange(kind => {if (kind !== "progress") bumpGlobalLibrary();});
     }
   }
   function restoreLibrarySources() {
     const L = globalThis.WaffleLazy;
-    if (!librariesRequested.has("sources")) {
-      librariesRequested.add("sources");
-      globalThis.addEventListener?.("waffle-library-sources",() => {indexChanges++; requestIndex();});
-    }
+    watchLibrarySources();
     const setups = [
       ["atrium.library-folders.v1","WaffleLibrarySourcesUI",() => globalThis.WaffleLibrarySources],
       ["atrium.group-library.v1","WaffleGroupLibraryUI",() => globalThis.WaffleGroupLocal],
@@ -1488,7 +1498,7 @@ globalThis.WafflePalette = (() => {
         const service = source(); observeLibrary(service);
         if (name === "WaffleLibrarySourcesUI") module.restore();
         else if (name === "WaffleGroupLibraryUI") service?.restore?.();
-        indexChanges++; requestIndex();
+        bumpGlobalLibrary();
       },() => librariesRequested.delete(name));
     }
   }
@@ -1561,11 +1571,50 @@ globalThis.WafflePalette = (() => {
   }
   function attach(h) {
     host = h; legacyDirty = true;
-    const resetIndex = detail => {
-      commandCache = null; legacyDirty = true; indexChanges++; stopIndex();
-      if (dialog?.open) close(false);
-      if (detail && !detail.sameProject) { IX = null; indexedAt = -1; indexStats = null; }
+    watchLibrarySources();
+    const WARM_INDEX_MAX = 3;
+    const warmIndexes = new Map();
+    const disposeWatched = new WeakSet();
+    let indexedProject = h.project?.() || null;
+    const pruneWarm = () => {
+      if (!warmIndexes.size) return;
+      const open = new Set((h.sessions?.() || []).map(s => s.project));
+      if (h.project?.()) open.add(h.project());
+      for (const p of [...warmIndexes.keys()]) if (!open.has(p)) warmIndexes.delete(p);
     };
+    const stashWarm = p => {
+      if (!p || !IX) return;
+      const sess = h.session?.(p);
+      if (!sess || sess.disposed) return;
+      warmIndexes.delete(p);
+      warmIndexes.set(p, {ix: IX, indexedAt, indexChanges, stats: indexStats, libEpoch: globalLibraryEpoch});
+      if (!disposeWatched.has(sess)) {
+        disposeWatched.add(sess);
+        sess.onDispose?.(() => { warmIndexes.delete(sess.project); pruneWarm(); });
+      }
+      while (warmIndexes.size > WARM_INDEX_MAX) warmIndexes.delete(warmIndexes.keys().next().value);
+    };
+    const resetIndex = detail => {
+      commandCache = null; legacyDirty = true; stopIndex();
+      if (dialog?.open) close(false);
+      const nextProject = h.project?.() || null;
+      if (detail && !detail.sameProject) {
+        const hit = nextProject && warmIndexes.get(nextProject);
+        if (hit) warmIndexes.delete(nextProject);
+        if (indexedProject && indexedProject !== nextProject) stashWarm(indexedProject);
+        pruneWarm();
+        if (hit) {
+          IX = hit.ix; indexedAt = hit.indexedAt; indexChanges = hit.indexChanges; indexStats = hit.stats;
+          if (hit.libEpoch !== globalLibraryEpoch) indexChanges++;
+        } else {
+          indexChanges++; IX = null; indexedAt = -1; indexStats = null;
+        }
+      } else {
+        indexChanges++;
+      }
+      indexedProject = nextProject;
+    };
+    warmCountFn = () => { pruneWarm(); return warmIndexes.size; };
     host.on("document", () => resetIndex());
     host.on("replace", detail => resetIndex(detail || {switched: true}));
     host.on("change",detail => {
@@ -1577,6 +1626,7 @@ globalThis.WafflePalette = (() => {
     globalThis.WafflePrefs?.on("butter.query", () => { if (dialog?.open && query?.designQuery) update(); });
     globalThis.WafflePower?.onChange?.(({visible}) => {if (visible) requestIndex(); else stopIndex();});
   }
+  let warmCountFn = () => 0;
   C?.ready(attach);
   if (typeof window !== "undefined") queueMicrotask(() => globalThis.dispatchEvent(new CustomEvent("waffle-palette-ready")));
   return {parse, parseLocation, search, titleCase, objectEntries, open, openLibrary, resume, close, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,toolGroup,
@@ -1592,5 +1642,5 @@ globalThis.WafflePalette = (() => {
     // and the palette's icon per action (palette-view.js), each loaded on first use.
     loadIndex:() => globalThis.WaffleLazy.need(["WaffleSearchIndex","WafflePaletteWords"]).then(() => {startIndex(); return IX;}),
     actionIcons:() => globalThis.WaffleLazy.need("WafflePaletteView").then(V => V.actionIcons || {}),
-    index:() => IX,startIndex,readyIndex,indexStats:() => indexStats && {...indexStats,...IX?.stats()},lastSearch:() => lastSearch,usageBonus};
+    index:() => IX,startIndex,readyIndex,warmIndexCount:() => warmCountFn(),indexStats:() => indexStats && {...indexStats,...IX?.stats()},lastSearch:() => lastSearch,usageBonus};
 })();

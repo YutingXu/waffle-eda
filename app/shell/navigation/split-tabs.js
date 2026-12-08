@@ -24,6 +24,11 @@ globalThis.WaffleSplitTabs = (() => {
   }
   function load() {try {const s = JSON.parse(globalThis.sessionStorage?.getItem(KEY) || "null"); return Array.isArray(s) && s.length === 2 ? s : null;} catch {return null;}}
   function save() {try {globalThis.sessionStorage?.setItem(KEY, JSON.stringify(groups));} catch {}}
+  function persist() {
+    const tabState = host?.activeSession?.()?.tabState;
+    if (tabState) tabState.split = groups ? {groups: groups.map(g => [...g]), closed: [...closed]} : null;
+    save();
+  }
 
   function panes() {return host?.panes?.() || [];}
   const stacked = () => !!D()?.getElementById("editor-panes")?.classList.contains("split-down");
@@ -50,8 +55,9 @@ globalThis.WaffleSplitTabs = (() => {
   function closeTab(k, id) {
     const g = groups?.[k]; if (!g) return;
     const at = g.indexOf(id); if (at < 0) return;
-    g.splice(at, 1); save();
+    g.splice(at, 1);
     if (!groups.some(x => x.includes(id))) closed.add(id);
+    persist();
     if (!g.length) {closePane(k); return;}
     if (panes()[k]?.docId === id) show(k, g[Math.min(at, g.length - 1)]);
     else render();
@@ -60,14 +66,14 @@ globalThis.WaffleSplitTabs = (() => {
     if (!groups) return;
     if (from !== to && from != null) {const g = groups[from], at = g.indexOf(id); if (at >= 0) g.splice(at, 1);}
     if (!groups[to].includes(id)) groups[to].push(id);
-    save();
+    persist();
     const emptied = from != null && from !== to && !groups[from].length;
     show(to, id);
     if (emptied) closePane(from); else if (from != null && from !== to && panes()[from]?.docId === id) show(from, groups[from][0]);
     if (!emptied) panes()[to]?.canvas.focus();
   }
   // The panes trade tab lists (editor.js: a pane's only tab dropped on the far edge, so the panes trade places).
-  function swap() {if (groups) {groups = [groups[1], groups[0]]; save();}}
+  function swap() {if (groups) {groups = [groups[1], groups[0]]; persist();}}
   // Mod+K ←/→ move towards the first or the last pane; F6 / Shift+F6 cycle.
   function focusPane(step, wrap) {
     const ps = panes();
@@ -142,7 +148,7 @@ globalThis.WaffleSplitTabs = (() => {
       if (!s || s.parentElement !== stage) {s?.remove(); s = strips[k] = strip(k); stage.prepend(s);}
       bindDrop(stage, k);
       globalThis.WaffleSpatialMotion?.tabs(s, order => {
-        groups[k] = order; save(); globalThis.WaffleDocViews?.rememberOrder(s); ownTabs(s);
+        groups[k] = order; persist(); globalThis.WaffleDocViews?.rememberOrder(s); ownTabs(s);
       });
       s.classList.toggle("is-active", !!p.active);
       const want = groups[k], have = [...s.querySelectorAll(".pane-tab")];
@@ -208,15 +214,27 @@ globalThis.WaffleSplitTabs = (() => {
   function sync() {
     if (!host) return;
     const ps = panes(), docs = host.project().documents.map(d => d.id);
-    if (ps.length < 2) {closed.clear(); if (groups) {groups = null; try {globalThis.sessionStorage?.removeItem(KEY);} catch {}} render(); return;}
+    const session = host.activeSession?.(), tabState = session?.tabState || null;
+    if (ps.length < 2) {
+      closed.clear();
+      if (groups) {groups = null; try {globalThis.sessionStorage?.removeItem(KEY);} catch {}}
+      if (tabState && !session?.split) tabState.split = null;
+      render(); return;
+    }
     if (!groups) {
-      // First split: the primary pane keeps every document (the old strip); the new pane starts with its own.
-      const saved = load();
-      groups = saved || [docs.slice(), [ps[1].docId]];
+      // Restore this session's split tabs if parked, else load from sessionStorage or default.
+      if (tabState?.split?.groups) {
+        groups = tabState.split.groups.map(g => [...g]);
+        closed.clear();
+        for (const id of tabState.split.closed || []) closed.add(id);
+      } else {
+        const saved = load();
+        groups = saved || [docs.slice(), [ps[1].docId]];
+      }
     }
     for (const p of ps) closed.delete(p.docId);
     groups = plan(groups, docs, ps.map(p => p.docId), Math.max(0, ps.findIndex(p => p.active)), closed);
-    save(); render();
+    persist(); render();
   }
 
   function attach(h) {
@@ -226,16 +244,6 @@ globalThis.WaffleSplitTabs = (() => {
     host.registerAction("focus-pane-other", () => focusPane(1, true));
     sync();
   }
-  function captureState() {
-    if (!groups) return null;
-    return {groups: groups.map(g => [...g]), closed: [...closed]};
-  }
-  function restoreState(saved) {
-    if (!saved) return;
-    groups = Array.isArray(saved.groups) ? saved.groups.map(g => [...g]) : null;
-    closed.clear();
-    for (const id of saved.closed || []) closed.add(id);
-  }
   globalThis.WaffleNavCommon?.ready(attach);
-  return Object.freeze({plan, sync, ownTabs, show, closeTab, moveTab, swap, focusPane, captureState, restoreState, get groups() {return groups && groups.map(g => [...g]);}});
+  return Object.freeze({plan, sync, ownTabs, show, closeTab, moveTab, swap, focusPane, get groups() {return groups && groups.map(g => [...g]);}});
 })();

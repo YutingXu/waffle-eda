@@ -112,6 +112,25 @@ globalThis.WaffleUndoStore = (() => {
   const setField = (o, k, x) => { if (P()?.isCopper?.(x)) P().withCopper(o, x, k); else o[k] = x; };
   const fromShallow = v => { const o = {}; for (let i = 0; i < v.sh.length; i += 2) setField(o, v.sh[i], v.sh[i + 1]); return o; };
   const held = v => v && v.sh ? 64 + v.data : size(v);
+  // A preference read once the preferences have loaded, then followed by their change event (a read per
+  // edit would cost the edit more than the rest of the journal's bookkeeping).
+  function followed(key, fallback) {
+    let known = false, value;
+    return () => {
+      if (known) return value;
+      const P = G.WafflePrefs, v = G.WafflePref?.get?.(key, fallback);
+      if (typeof P?.on === "function") { known = true; value = v; P.on(key, e => { if (e?.key === key) value = e.value ?? fallback; }); }
+      return v;
+    };
+  }
+  const budgetMB = followed("history.undoBudgetMB", 64), verifyHints = followed("history.verifyHints", false);
+  const budget = () => Math.max(4, +budgetMB() || 64) * 1048576;
+  const listeners = new Set(), libraryListeners = new Set(), authoredListeners = new Set();
+  const emit = () => { for (const f of listeners) try { f(); } catch (e) { G.console?.error?.(e); } };
+  let instanceSeq = 0;
+
+  function createInstance() {
+  const epochBase = (instanceSeq++) * 1000000;
   // The coppers a record holds (its before and after values, or the elements it removes and inserts).
   const recordCoppers = new WeakMap(), NO_COPPER = Object.freeze([]);
   function coppersOf(r) {
@@ -190,23 +209,8 @@ globalThis.WaffleUndoStore = (() => {
     return a.bytes;
   }
   const branchRecs = br => [...(br.ancestry || []), ...br.trees.flatMap(t => t.recs || [])];
-  // A preference read once the preferences have loaded, then followed by their change event (a read per
-  // edit would cost the edit more than the rest of the journal's bookkeeping).
-  function followed(key, fallback) {
-    let known = false, value;
-    return () => {
-      if (known) return value;
-      const P = G.WafflePrefs, v = G.WafflePref?.get?.(key, fallback);
-      if (typeof P?.on === "function") { known = true; value = v; P.on(key, e => { if (e?.key === key) value = e.value ?? fallback; }); }
-      return v;
-    };
-  }
-  const budgetMB = followed("history.undoBudgetMB", 64), verifyHints = followed("history.verifyHints", false);
-  const budget = () => Math.max(4, +budgetMB() || 64) * 1048576;
-  const listeners = new Set(), libraryListeners = new Set(), authoredListeners = new Set();
-  const emit = () => { for (const f of listeners) try { f(); } catch (e) { G.console?.error?.(e); } };
 
-  let diskEpoch = 0;
+  let diskEpoch = epochBase;
   let root = null;            // the shadow of the live project
   let log = [], base = 0;     // records; base is the absolute position of log[0]
   let logBytes = 0, shadowBytes = 0;
@@ -1265,20 +1269,20 @@ globalThis.WaffleUndoStore = (() => {
   // poured regions). outer still counts them. A reader that reaches the flag through the board's
   // copper alone counts them as a copper change, so the first Repour All of an imported board (it
   // clears the flag) costs that reader the copper and not every object.
-  let jlog = [], jbase = 0, floor = 0, quiet = false, outer = 0, libraryVersion = 0;
+  let jlog = [], jbase = epochBase, floor = epochBase, quiet = false, outer = epochBase, libraryVersion = epochBase;
   // The definitions the library's changes named, in order: [libraryVersion after it, definition, its
   // JSON text before it] for each definition changed in place, since libraryBase (the version after
   // the last library change that names none: a gap, a definition that came or went).
   // definitionsChanged(since) reads it.
-  let libraryLog = [], libraryBase = 0;
+  let libraryLog = [], libraryBase = epochBase;
   const LIBRARY_LOG = 4096;
   let cleanFolder = null;
   // parameterVersion: project parameters alone (sheet fields, title blocks, board strings read them; rules,
   // connectivity and geometry do not), so a parameter edit leaves projectVersion and its readers alone.
-  let projectVersion = 0, parameterVersion = 0, assemblyVersion = 0, sheetTreeVersion = 0;
+  let projectVersion = epochBase, parameterVersion = epochBase, assemblyVersion = epochBase, sheetTreeVersion = epochBase;
   const docVersions = new WeakMap(), definitionVersions = new WeakMap();
   const definitionVersion = def => definitionVersions.get(def) || 0;
-  let familyVersion = 0;
+  let familyVersion = epochBase;
   const POUR_KEYS = new Set(["pours", "pourSignatures", "pourSignatureVersion", "importedPourSignature", "sourceHatchSignature"]); // pcbDrawing keys a repour writes (canvas.js too)
   const jend = () => jbase + jlog.length;
   // The definitions each library record changed, one entry per library version: dlog[k] holds the ids
@@ -2605,43 +2609,40 @@ globalThis.WaffleUndoStore = (() => {
     return changes(m, {live: true}).every(c => !c.replaced && !c.docAdded && !c.docRemoved && !c.keys?.length
       && !c.added?.length && !c.removed?.length && (c.modified || []).every(same));
   }
-  function park(p) {
+  function pause(p) {
     trimNow();
+    if (later) { later = false; dirty = true; }
     if (p && (root?.ref === p || pending === p)) sync(p);
-    cancelTimers(); owed = false;
-    const saved = {
-      root, log, base, logBytes, shadowBytes, dirty, settled, pending,
-      branches: branches.slice(), liveAct, liveFrom, H, F, liveState,
-      scope, warm, index, cleanFolder, lastDropped
-    };
-    root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = null; lifted = new WeakSet();
-    dirty = settled = false; scope = only = null; warm = false;
-    pending = null; branches.length = 0; liveAct = null; liveFrom = -1;
-    H = F = null; motionSince = null; liveState = null; cleanFolder = null;
-    index = new Map(); gap();
-    return saved;
+    cancelTimers(); owed = false; later = false; only = null; motionSince = null;
   }
-  function resume(saved, verifiedProject = null) {
-    cancelTimers(); owed = false; trimOwed = null;
-    if (!saved) {
-      root = null; log = []; base = 0; logBytes = shadowBytes = 0; lastDropped = undefined; kept.root = owedHash = null; lifted = new WeakSet();
-      dirty = settled = false; scope = only = null; warm = false;
-      for (const k in vs) vs[k] = 0; pending = null; branches.length = 0;
-      liveAct = null; liveFrom = -1; H = F = null; motionSince = null;
-      liveState = null; cleanFolder = verifiedProject; index = new Map(); gap(); emit();
-      return;
-    }
-    ({root, log, base, logBytes, shadowBytes, dirty, settled, pending,
-      liveAct, liveFrom, H, F, liveState, scope, warm, index, cleanFolder, lastDropped} = saved);
-    branches.length = 0; branches.push(...saved.branches);
-    only = null; motionSince = null; kept.root = owedHash = null; lifted = new WeakSet();
-    gap();
+  function activate() {
+    cancelTimers(); owed = false; trimOwed = null; later = false; only = null; motionSince = null;
     if (root && !warm) warmLater();
     emit();
   }
+  function clearState(verifiedProject = null) {
+    owedHash = kept.root = trimOwed = null; lifted = new WeakSet(); framed = false;
+    root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0;
+    dirty = settled = owed = later = false; scope = only = null; warm = false;
+    pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null;
+    motionSince = null; liveState = null; cleanFolder = verifiedProject; index = new Map();
+  }
+  function reset(verifiedProject = null) {
+    for (const k in vs) vs[k] = 0;
+    clearState(verifiedProject);
+    gap(); emit();
+  }
+  let disposed = false;
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    clearState(null);
+    jlog = []; libraryLog = []; sheetCaches = new WeakMap();
+    if (active === api) active = createInstance();
+  }
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
-  const api = {mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, park, resume, encode, decode, tableCellEdit,tableItemSnapshot,
+  const api = {mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, pause, activate, dispose, isDisposed: () => disposed, isCleanFolder: p => !root && !pending && cleanFolder === p, encode, decode, tableCellEdit,tableItemSnapshot,
     root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
@@ -2680,11 +2681,7 @@ globalThis.WaffleUndoStore = (() => {
     unrecorded: () => dirty || !!scope && !later, outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion: () => jend() + "/" + outer + "/" + familyVersion,
-    onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
-    on(f) { listeners.add(f); return () => listeners.delete(f); },
-    onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
-    reset(verifiedProject = null) { owedHash = kept.root = trimOwed = null; lifted = new WeakSet(); framed = false; root = null; log = []; base = 0; lastDropped = undefined; logBytes = shadowBytes = 0; dirty = settled = owed = false; scope = only = null; warm = false; for (const k in vs) vs[k] = 0; pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null; motionSince = null; liveState = null; cleanFolder = verifiedProject; gap(); emit(); },
-    limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})};
+    reset};
   // A declared edit of objects alone, recorded when the journal is next read (recordLater). The editor's frame
   // reads it (settleLater), and so does every call of this API before that: whoever reads the journal finds the
   // edit recorded, as if record() had been called. Only the counts such an edit cannot move (outer, the library's
@@ -2696,7 +2693,7 @@ globalThis.WaffleUndoStore = (() => {
     for (const m of sc.tableCells.values()) for (const v of m.values()) if (v) return true;
     return false;
   }
-  const settles = new Set(["unrecorded", "root", "outer", "libraryVersion"]);
+  const settles = new Set(["unrecorded", "root", "outer", "libraryVersion", "pause", "activate", "dispose", "isDisposed", "isCleanFolder"]);
   for (const k of Object.keys(api)) {
     const f = api[k];
     if (typeof f !== "function" || settles.has(k)) continue;
@@ -2715,4 +2712,32 @@ globalThis.WaffleUndoStore = (() => {
   };
   api.settleLater = settleLater;
   return Object.freeze(api);
+  }
+
+  let active = createInstance();
+  function use(next, verifiedProject = null) {
+    if (next && next.isDisposed?.()) next = null;
+    if (next && next === active) {
+      if (verifiedProject !== null && !active.root() && !active.isCleanFolder(verifiedProject)) active.reset(verifiedProject);
+      return active;
+    }
+    active.pause(active.root());
+    active = next || createInstance();
+    if (verifiedProject !== null && !active.root() && !active.isCleanFolder(verifiedProject)) active.reset(verifiedProject);
+    else active.activate();
+    return active;
+  }
+  const facade = {
+    create: createInstance,
+    use,
+    currentInstance: () => active,
+    onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
+    on(f) { listeners.add(f); return () => listeners.delete(f); },
+    onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
+    limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})
+  };
+  for (const k of Object.keys(active)) {
+    if (!(k in facade) && typeof active[k] === "function") facade[k] = (...args) => active[k](...args);
+  }
+  return Object.freeze(facade);
 })();

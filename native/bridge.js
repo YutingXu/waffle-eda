@@ -240,6 +240,11 @@
   // cancelled panel or a failed save is false and the window stays open. With report, the outcome
   // also goes to the host as {action:"saveForClose", saved} (WebKitGTK and WebView2 cannot await a
   // script's promise); the page's "dirty" report always comes first.
+  async function saveEntry(editor, id) {
+    if (editor.activeProjectId?.() !== id && !await editor.activateProject?.(id)) return false;
+    if (editor.activeProjectId?.() !== id) return false;
+    return !editor.isDirty?.() || (await (editor.saveAll?.() ?? editor.saveProject?.()) !== false && !editor.isDirty?.());
+  }
   window.__waffleSaveForClose = async report => {
     let saved = false;
     try {
@@ -256,14 +261,7 @@
             saved = true;
             for (const id of dirtyIds) {
               if (!editor.projectEntryInfo?.(id)) continue;
-              if (editor.activeProjectId?.() !== id) {
-                if (!await editor.activateProject?.(id)) { saved = false; break; }
-              }
-              if (editor.isDirty?.()) {
-                if (await (editor.saveAll?.() ?? editor.saveProject()) === false || editor.isDirty?.()) {
-                  saved = false; break;
-                }
-              }
+              if (!await saveEntry(editor, id)) { saved = false; break; }
             }
             if (saved && editor.hasAnyDirty?.()) saved = false;
           }
@@ -304,21 +302,10 @@
           for (const p of remainingDirty) {
             const cur = host.projectEntryInfo?.(p.id);
             if (!cur?.dirty) continue;
-            const S = globalThis.WaffleShell;
-            let choice = null;
-            if (S?.dialog) {
-              const body = document.createElement("p");
-              body.textContent = "Your changes to “" + cur.name + "” are lost if you close it without saving.";
-              choice = await S.dialog({title:"Save changes to “" + cur.name + "” before closing?", body:[body], className:"close-project-dialog",
-                actions:[{label:"Cancel"}, {label:"Don’t Save"}, {label:"Save", primary:true}]}).done;
-            } else choice = globalThis.confirm?.("Close " + cur.name + " without saving?") ? "Don’t Save" : null;
+            const choice = globalThis.WaffleLeaveProject?.confirmSave ? await globalThis.WaffleLeaveProject.confirmSave(cur.name)
+              : (globalThis.confirm?.("Close " + cur.name + " without saving?") ? "Don’t Save" : null);
             if (!choice || choice === "Cancel") { approved = false; break; }
-            if (choice === "Save") {
-              if (host.activeProjectId?.() !== cur.id && !await host.activateProject?.(cur.id)) { approved = false; break; }
-              if (host.activeProjectId?.() !== cur.id || await (host.saveAll?.() ?? host.saveProject?.()) === false || host.isDirty?.()) {
-                approved = false; break;
-              }
-            }
+            if (choice === "Save" && !await saveEntry(host, cur.id)) { approved = false; break; }
           }
         }
         if (approved) {
