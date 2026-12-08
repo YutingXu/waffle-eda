@@ -1650,6 +1650,7 @@ globalThis.Waffle = (() => {
     }
     function padOrVia(v){
       if(v.fabTestpoint!=null&&!["Top","Bottom","Both"].includes(v.fabTestpoint))invalid();
+      if(v.assyTestpoint!=null&&!["Top","Bottom","Both"].includes(v.assyTestpoint))invalid();
       if(v.sourceDrillTool!=null&&!drillIndex(v.sourceDrillTool))invalid();
     }
     function cornerRatio(v){

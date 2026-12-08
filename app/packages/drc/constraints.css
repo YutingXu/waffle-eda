@@ -27,6 +27,10 @@
 .cm-dialog .ui-sheet-grid td.num {text-align:right}
 .cm-dialog .ui-sheet-grid tbody tr:hover td {background:color-mix(in srgb,var(--selection) 28%,var(--paper))}
 .cm-dialog .ui-sheet-grid tbody tr.sel td {background:color-mix(in srgb,var(--selection) 70%,var(--paper));color:var(--selection-ink)}
+.cm-dialog .ui-sheet-grid td.cell-sel {background:color-mix(in srgb,var(--selection) 85%,var(--paper))}
+.cm-dialog .ui-sheet-grid td.cell-active {outline:2px solid var(--focus);outline-offset:-2px}
+.cm-subhead {margin:14px 0 6px;padding-top:10px;border-top:1px solid var(--line);font-size:var(--fs-12);font-weight:600}
+.cm-spacing-add {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px}
 .cm-dialog .ui-sheet-grid td.editable {cursor:text}
 .cm-dialog .ui-sheet-grid td.inherited {color:var(--faint)}
 .cm-dialog .ui-sheet-grid td.bad {color:var(--error-ink);font-weight:600;background:color-mix(in srgb,var(--err-mark) 14%,var(--paper))}

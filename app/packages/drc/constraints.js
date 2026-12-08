@@ -105,9 +105,58 @@ globalThis.WaffleConstraints = (() => {
       col("viaMin", "Via dia min", "len", {edit: ["viaStyle", "diameterMin"]}), col("viaPref", "Via dia preferred", "len", {edit: ["viaStyle", "diameterPreferred"]}), col("viaMax", "Via dia max", "len", {edit: ["viaStyle", "diameterMax"]}),
       col("holeMin", "Via hole min", "len", {edit: ["viaStyle", "holeMin"]}), col("holePref", "Via hole preferred", "len", {edit: ["viaStyle", "holePreferred"]}), col("holeMax", "Via hole max", "len", {edit: ["viaStyle", "holeMax"]}),
       col("tracks", "Tracks", "num", {actual: true, heavy: true}), col("narrowest", "Narrowest", "len", {actual: true, heavy: true}), col("widest", "Widest", "len", {actual: true, heavy: true}),
-      col("viaCount", "Vias", "num", {actual: true, heavy: true}), col("violations", "Violations", "num", {actual: true, heavy: true})]
+      col("viaCount", "Vias", "num", {actual: true, heavy: true}), col("violations", "Violations", "num", {actual: true, heavy: true})],
+    mask: [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text"),
+      col("solderMaskExp", "Solder mask exp", "len", {edit: ["solderMask", "expansion"], signed: true}),
+      col("tentTop", "Tent top", "bool", {edit: ["solderMask", "tentTop"]}),
+      col("tentBottom", "Tent bottom", "bool", {edit: ["solderMask", "tentBottom"]}),
+      col("pasteMaskExp", "Paste mask exp", "len", {edit: ["pasteMask", "expansion"], signed: true}),
+      col("maskSliver", "Min mask sliver", "len", {edit: ["solderMaskSliver", "min"]})],
+    plane: [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text"),
+      col("connectStyle", "Connect style", "choice", {edit: ["polygonConnect", "style"]}),
+      col("conductorWidth", "Spoke width", "len", {edit: ["polygonConnect", "conductorWidth"]}),
+      col("entries", "Conductors", "choice", {edit: ["polygonConnect", "entries"]}),
+      col("angle", "Angle", "choice", {edit: ["polygonConnect", "angle"]}),
+      col("airGap", "Air gap", "len", {edit: ["polygonConnect", "airGap"]}),
+      col("minEntries", "Min spokes", "num", {edit: ["polygonConnect", "minEntries"]})],
+    manufacturing: [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text"),
+      col("annularRing", "Annular ring", "len", {edit: ["annularRing", "min"]}),
+      col("holeMin", "Hole min", "len", {edit: ["holeSize", "min"]}),
+      col("holeMax", "Hole max", "len", {edit: ["holeSize", "max"]}),
+      col("holeToHole", "Hole to hole", "len", {edit: ["holeToHole", "gap"]}),
+      col("boardEdge", "Board outline", "len", {edit: ["boardOutlineClearance", "gap"]}),
+      col("silkToMask", "Silk to mask", "len", {edit: ["silkToMask", "gap"]}),
+      col("silkToSilk", "Silk to silk", "len", {edit: ["silkToSilk", "gap"]}),
+      col("maskSliver", "Mask sliver", "len", {edit: ["solderMaskSliver", "min"]}),
+      col("smtCorner", "SMD to corner", "len", {edit: ["smtToCorner", "min"]}),
+      col("smtPlane", "SMD to plane", "len", {edit: ["smtToPlane", "max"]}),
+      col("smtNeck", "SMD neck-down %", "num", {edit: ["smtNeckDown", "minPercent"]}),
+      col("viaCountMax", "Max vias", "num", {edit: ["viaCount", "max"]}),
+      col("sameNetGap", "Same-net gap", "len", {edit: ["sameNetClearance", "gap"]})],
+    returnPath: [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text"),
+      col("voids", "Check voids", "bool", {edit: ["returnPath", "voids"]}),
+      col("splits", "Check splits", "bool", {edit: ["returnPath", "splits"]}),
+      col("layerChange", "Layer change stitch", "bool", {edit: ["returnPath", "layerChange"]}),
+      col("stitchDist", "Stitch via dist", "len", {edit: ["returnPath", "distance"]}),
+      col("capDist", "Stitch cap dist", "len", {edit: ["returnPath", "capDistance"]}),
+      col("minVoid", "Min void", "len", {edit: ["returnPath", "minVoid"]}),
+      col("returnViaDist", "Return via dist", "len", {edit: ["returnPathVia", "distance"]})],
+    creepage: [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text"),
+      col("voltage", "Voltage", "text", {actual: true}),
+      col("standard", "Standard", "choice", {edit: ["creepage", "standard"]}),
+      col("pollution", "Pollution", "choice", {edit: ["creepage", "pollution"]}),
+      col("material", "Material group", "choice", {edit: ["creepage", "material"]}),
+      col("overvoltage", "Overvoltage cat", "choice", {edit: ["creepage", "overvoltage"]}),
+      col("mainsInsulation", "Mains insulation", "choice", {edit: ["creepage", "mainsInsulation"]}),
+      col("threshold", "Check from (V)", "num", {edit: ["creepage", "threshold"]})]
   };
-  const TABS = [["nets", "Nets"], ["signals", "Signals"], ["classes", "Net Classes"], ["tags", "Tags"], ["pairs", "Differential Pairs"], ["groups", "Matched Groups"], ["xsignals", "xSignals"], ["physical", "Physical"], ["spacing", "Spacing"], ["dfa", "DFA"]];
+  const TABS = [
+    ["nets", "Nets"], ["signals", "Signals"], ["classes", "Net Classes"], ["tags", "Tags"],
+    ["pairs", "Differential Pairs"], ["groups", "Matched Groups"], ["xsignals", "xSignals"],
+    ["physical", "Physical"], ["spacing", "Spacing"],
+    ["mask", "Mask"], ["plane", "Plane"], ["manufacturing", "Manufacturing"], ["returnPath", "Return Path"], ["creepage", "Creepage"],
+    ["dfa", "DFA"]
+  ];
 
   // ------------------------------------------------------------------ board index
   // One pass: per net its tracks (layer, width, length), vias and items.
@@ -216,10 +265,27 @@ globalThis.WaffleConstraints = (() => {
         const layers = new Set(["Top", "Bottom"]);
         for (const t of M.index().all.tracks) layers.add(t.layer);
         for (const l of [...layers].sort((a, b) => copperIndex(a) - copperIndex(b))) rows.push({key: "layer:" + l, name: Rl.layerLabel(l), layer: l, scope: {kind: "layer", value: l}, scopeKind: "Layer"});
+      } else if (tab === "mask" || tab === "plane" || tab === "manufacturing" || tab === "returnPath" || tab === "creepage") {
+        rows = scopeRows(tab);
       }
       rowsCache.set(tab, rows);
       return rows;
     };
+    function scopeRows(tab) {
+      const out = [{key: "all", name: "All", scope: {kind: "all"}, scopeKind: "All"}];
+      for (const c of Object.keys(set.netClasses || {}).sort(natural)) {
+        out.push({key: "netclass:" + c, name: c, scope: {kind: "netclass", value: c}, scopeKind: "Net class"});
+      }
+      if (tab === "returnPath" || tab === "mask") {
+        for (const p of (set.diffPairs || []).slice().sort((a, b) => natural(a.name, b.name))) {
+          out.push({key: "diffpair:" + p.name, name: p.name, scope: {kind: "diffpair", value: p.name}, scopeKind: "Diff pair"});
+        }
+      }
+      for (const n of netNames()) {
+        out.push({key: "net:" + n, name: n, scope: {kind: "net", value: n}, scopeKind: "Net"});
+      }
+      return out;
+    }
     function groupRows() {
       const L = globalThis.WaffleLength;
       if (L?.evaluate) {
@@ -311,7 +377,44 @@ globalThis.WaffleConstraints = (() => {
       if (tab === "groups") return groupMetrics(row);
       if (tab === "xsignals") return xsMetrics(row);
       if (tab === "physical") return physicalMetrics(row);
+      if (tab === "mask" || tab === "plane" || tab === "manufacturing" || tab === "returnPath" || tab === "creepage") return sheetRuleMetrics(tab, row);
       return finish({}, new Set(), false);
+    }
+    let creepageVoltages = undefined;
+    function sheetRuleMetrics(tab, row) {
+      const cells = {name: row.name, scopeKind: row.scopeKind}, fails = new Set(), inherited = {};
+      const sample = row.scope.kind === "net" ? {net: row.scope.value, layer: "Top"}
+        : row.scope.kind === "netclass" ? {net: set.netClasses?.[row.scope.value]?.[0] || "", layer: "Top"}
+        : row.scope.kind === "diffpair" ? {pairName: row.scope.value, layer: "Top"}
+        : {net: "", layer: "Top"};
+      const ownByType = new Map(), effByType = new Map();
+      let anyOwn = false;
+      for (const c of COLUMNS[tab]) {
+        if (!c.edit) continue;
+        const [type, field] = c.edit;
+        if (!Rl.types[type]) { cells[c.key] = null; continue; }
+        if (!ownByType.has(type)) ownByType.set(type, ruleFor(type, row.scope));
+        const ownR = ownByType.get(type);
+        if (ownR) anyOwn = true;
+        if (!effByType.has(type)) {
+          const T = Rl.types[type];
+          effByType.set(type, ownR || q(type, T.two ? {...sample, net2: ""} : sample));
+        }
+        const src = effByType.get(type);
+        cells[c.key] = src?.[field] ?? null;
+        inherited[c.key] = !ownR;
+      }
+      if (tab === "creepage" && row.scope.kind === "net") {
+        if (creepageVoltages === undefined) {
+          try { creepageVoltages = globalThis.WaffleCreepage?.voltages?.(project, doc, defs) || null; } catch { creepageVoltages = null; }
+        }
+        const vInfo = creepageVoltages?.get?.(row.scope.value);
+        cells.voltage = vInfo ? (vInfo.mains ? "Mains (" + vInfo.volts + " V)" : vInfo.volts + " V") : "—";
+      } else if (tab === "creepage") {
+        cells.voltage = "—";
+      }
+      cells.inherited = inherited;
+      return finish(cells, fails, anyOwn);
     }
     function netMetrics(net) {
       const a = netActual(net), cells = {}, fails = new Set();
@@ -477,7 +580,7 @@ globalThis.WaffleConstraints = (() => {
       };
       return out;
     }
-    // ---- clearance matrix (Spacing): rule cells between class pairs.
+    // ---- clearance matrix (Spacing): rule cells between class pairs + per-net / per-pair spacing rows.
     M.spacing = () => {
       const names = ["All", ...Object.keys(set.netClasses || {}).sort(natural)];
       const scopeOf = n => n === "All" ? {kind: "all"} : {kind: "netclass", value: n};
@@ -489,10 +592,31 @@ globalThis.WaffleConstraints = (() => {
         const e = q("clearance", {net: na, net2: nb});
         return {gap: e?.gap ?? null, rule: e?.ruleName || "", own: false};
       };
-      return {names, cell};
+      const rows = [];
+      for (const r of set.list.slice().sort((a, b) => a.priority - b.priority)) {
+        if (r.type !== "clearance" && r.type !== "sameNetClearance") continue;
+        const s1 = pickerScope(r.scope), s2 = pickerScope(r.scope2 || {kind: "all"});
+        if (!s1 || !s2) continue;
+        const isPairOrNet = s1.kind === "net" || s1.kind === "diffpair" || s2.kind === "net" || s2.kind === "diffpair" || r.type === "sameNetClearance";
+        if (!isPairOrNet) continue;
+        rows.push({
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          enabled: r.enabled !== false,
+          priority: r.priority,
+          scope1: s1,
+          scope2: s2,
+          scope1Label: scopeDisplay(s1),
+          scope2Label: scopeDisplay(s2),
+          gap: r.gap
+        });
+      }
+      return {names, cell, rows, nets: netNames(), pairs: (set.diffPairs || []).map(p => p.name).sort(natural)};
     };
     return M;
   }
+  const scopeDisplay = s => !s || s.kind === "all" ? "All" : ({net: "Net: ", netclass: "Class: ", diffpair: "Pair: ", diffpairclass: "Pair class: ", layer: "Layer: "}[s.kind] || s.kind + ": ") + s.value;
   const pickerScope = scope => scope?.languageVersion !== undefined ? globalThis.WaffleDesignQueryRecord.toSelector(scope) : scope;
   function sameScope(a, b) {
     const left = pickerScope(a), right = pickerScope(b);
@@ -541,14 +665,38 @@ globalThis.WaffleConstraints = (() => {
   }
   const promoted = r => promotedBy.has(r) ? " (" + promotedBy.get(r).join(", ") + " so it applies)" : "";
   const SCOPES = {nets: row => ({kind: "net", value: row.name}), classes: row => ({kind: "netclass", value: row.name}), pairs: row => ({kind: "diffpair", value: row.name}), physical: row => row.scope,
+    mask: row => row.scope, plane: row => row.scope, manufacturing: row => row.scope, returnPath: row => row.scope, creepage: row => row.scope,
     signals: row => ({kind: "signal", value: row.name}), tags: row => ({kind: "tag", value: row.name}),
     xsignals: row => row.source === "xSignal" ? {kind: "xsignal", value: row.name} : {kind: "net", value: row.netList[0]}};
-  // Parse a typed value for a column: lengths in `unit` (blank clears an optional value), profiles by name.
+  // Parse a typed value for a column: lengths in `unit` (blank clears an optional value), profiles, bools, numbers, choices.
   function parseValue(c, text, unit = "mm") {
-    if (text == null || typeof text === "number") return text;
+    if (text == null) return null;
+    if (typeof text === "boolean") return text;
+    if (typeof text === "number") return text;
     const s = String(text).trim();
     if (c.key === "profile") return s || null;
     if (!s) return null;
+    if (c.kind === "bool") {
+      if (/^(true|yes|y|on|1)$/i.test(s)) return true;
+      if (/^(false|no|n|off|0)$/i.test(s)) return false;
+      fail("Enter Yes or No.");
+    }
+    if (c.kind === "num") {
+      const n = Number(s.replace(/%$/, ""));
+      if (!Number.isFinite(n)) fail("Enter a number.");
+      return Math.round(n);
+    }
+    if (c.kind === "choice") {
+      const [type, field] = c.edit || [];
+      const f = type ? R().types[type]?.fields.find(x => x.key === field) : null;
+      if (f?.options) {
+        const k = s.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const opt = f.options.find(([key, label]) => String(key).toLowerCase().replace(/[^a-z0-9]/g, "") === k || String(label).toLowerCase().replace(/[^a-z0-9]/g, "") === k);
+        if (!opt) fail(c.label + " must be one of " + f.options.map(o => o[1]).join(", ") + ".");
+        return opt[0];
+      }
+      return s;
+    }
     if (c.kind === "ps") { const t = /^(\d*\.?\d+)\s*(ps|ns)?$/i.exec(s); if (!t) fail("Enter a delay, e.g. 120 ps or 0.5 ns."); return +t[1] * (/ns/i.test(t[2] || "") ? 1000 : 1); }
     const v = R().units.parse(s, unit);
     if (!Number.isFinite(v)) fail("Enter a length, e.g. 0.2 or 8 mil.");
@@ -577,12 +725,83 @@ globalThis.WaffleConstraints = (() => {
         if (!opt) fail("Topology must be one of " + f.options.map(o => o[1]).join(", ") + ".");
         value = opt[0];
       }
-      const probe = tab === "xsignals" ? {net: row.netList[0] || ""} : tab === "nets" ? {net: row.name} : tab === "pairs" ? {pairName: row.name} : tab === "classes" ? {net: set.netClasses?.[row.name]?.[0] || ""} : tab === "signals" || tab === "tags" ? {net: row.nets?.[0] || ""} : {net: "", layer: row.layer};
+      const probe = tab === "xsignals" ? {net: row.netList[0] || ""} : tab === "nets" ? {net: row.name} : tab === "pairs" ? {pairName: row.name} : tab === "classes" ? {net: set.netClasses?.[row.name]?.[0] || ""} : tab === "signals" || tab === "tags" ? {net: row.nets?.[0] || ""} : row.scope?.kind === "net" ? {net: row.scope.value} : row.scope?.kind === "netclass" ? {net: set.netClasses?.[row.scope.value]?.[0] || ""} : row.scope?.kind === "diffpair" ? {pairName: row.scope.value} : {net: "", layer: row.layer};
       const base = M?.q ? M.q(type, T.two ? {...probe, net2: ""} : probe) : null;
       r = ownRule(set, type, scope, null, base);
-      if (field === "impedanceProfile" && value == null) delete r.impedanceProfile; else r[field] = value;
+      if ((field === "impedanceProfile" || f.omitNull) && value == null) delete r[field]; else r[field] = value;
     }
-    return (r.name + " · " + f.label + " = " + (value == null ? "none" : typeof value === "number" ? r4(value) + (c.kind === "ps" ? " ps" : " mm") : value)) + promoted(r);
+    const unitSuffix = c.kind === "ps" ? " ps" : c.kind === "len" ? " mm" : "";
+    const shownVal = value == null ? "none" : typeof value === "boolean" ? (value ? "Yes" : "No") : typeof value === "number" ? r4(value) + unitSuffix : value;
+    return (r.name + " · " + f.label + " = " + shownVal) + promoted(r);
+  }
+  // Batch write multiple cells into `set` in one pass (so UI commits ONE declared edit).
+  function setCells(set, tab, edits, M) {
+    if (!Array.isArray(edits) || !edits.length) return {applied: [], count: 0};
+    const applied = [];
+    for (const e of edits) applied.push(setCell(set, tab, e.row, e.key, e.value, M));
+    return {applied, count: applied.length};
+  }
+  // Copy a rectangular cell range `{r0, c0, r1, c1}` into TSV text.
+  function copyRange(M, tab, rows, cols, range, unit = "mm") {
+    if (!range || !rows.length || !cols.length) return "";
+    const r0 = Math.max(0, Math.min(range.r0, range.r1)), r1 = Math.min(rows.length - 1, Math.max(range.r0, range.r1));
+    const c0 = Math.max(0, Math.min(range.c0, range.c1)), c1 = Math.min(cols.length - 1, Math.max(range.c0, range.c1));
+    const lines = [];
+    for (let r = r0; r <= r1; r++) {
+      const row = rows[r], m = M.metrics(tab, row);
+      const vals = [];
+      for (let c = c0; c <= c1; c++) {
+        const colDef = cols[c], v = colDef.key === "status" ? m.status : m.cells[colDef.key] ?? row[colDef.key];
+        if (v == null || v === "") vals.push("");
+        else if (colDef.kind === "len" && typeof v === "number") vals.push(String(R().units.value(v, unit)));
+        else if (colDef.kind === "bool") vals.push(v ? "Yes" : "No");
+        else if (typeof v === "number") vals.push(String(r4(v)));
+        else vals.push(String(v));
+      }
+      lines.push(vals.join("\t"));
+    }
+    return lines.join("\n");
+  }
+  // Parse TSV clipboard text and apply into `set` at `anchor` (or broadcast 1x1 across `selection`).
+  // Atomic: parses and validates every target cell before mutating `set`.
+  function pasteRange(set, M, tab, rows, cols, anchor, tsvText, unit = "mm", selection = null) {
+    const raw = String(tsvText ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const trimmed = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
+    if (!trimmed.length && raw === "") return {applied: [], count: 0, skipped: 0};
+    const grid = trimmed.split("\n").map(line => line.split("\t"));
+    const isSingle = grid.length === 1 && grid[0].length === 1;
+    const edits = [];
+    let skipped = 0;
+
+    if (isSingle && selection && (selection.r0 !== selection.r1 || selection.c0 !== selection.c1)) {
+      const r0 = Math.max(0, Math.min(selection.r0, selection.r1)), r1 = Math.min(rows.length - 1, Math.max(selection.r0, selection.r1));
+      const c0 = Math.max(0, Math.min(selection.c0, selection.c1)), c1 = Math.min(cols.length - 1, Math.max(selection.c0, selection.c1));
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          const colDef = cols[c];
+          if (!colDef?.edit) { skipped++; continue; }
+          const val = parseValue(colDef, grid[0][0], unit);
+          edits.push({row: rows[r], key: colDef.key, value: val});
+        }
+      }
+    } else {
+      const rStart = Math.max(0, anchor?.r ?? 0), cStart = Math.max(0, anchor?.c ?? 0);
+      for (let dr = 0; dr < grid.length; dr++) {
+        const r = rStart + dr;
+        if (r >= rows.length) break;
+        for (let dc = 0; dc < grid[dr].length; dc++) {
+          const c = cStart + dc;
+          if (c >= cols.length) break;
+          const colDef = cols[c];
+          if (!colDef?.edit) { skipped++; continue; }
+          const val = parseValue(colDef, grid[dr][dc], unit);
+          edits.push({row: rows[r], key: colDef.key, value: val});
+        }
+      }
+    }
+    if (!edits.length) fail("No editable cells in paste target.");
+    const res = setCells(set, tab, edits, M);
+    return {...res, skipped};
   }
   // Spacing: clearance between two scopes ("All" or a class name).
   function setSpacing(set, a, b, gap) {
@@ -593,6 +812,23 @@ globalThis.WaffleConstraints = (() => {
     if (!r) r = ownRule(set, "clearance", sa, sb, null); else promote(set, r);
     r.gap = gap;
     return r.name + " · gap = " + r4(gap) + " mm" + promoted(r);
+  }
+  // Per-net / per-pair / same-net spacing row writer.
+  function setSpacingRow(set, scope1, scope2, gap, opts = {}) {
+    if (gap == null || !Number.isFinite(gap) || gap < 0) fail("Clearance needs a non-negative length.");
+    const type = opts.type === "sameNetClearance" ? "sameNetClearance" : "clearance";
+    const s1 = scope1 || {kind: "all"}, s2 = scope2 || {kind: "all"};
+    let r = opts.ruleId ? set.list.find(x => x.id === opts.ruleId) : null;
+    if (!r) r = set.list.filter(x => x.type === type && (sameScope(x.scope, s1) && sameScope(x.scope2 || {kind: "all"}, s2) || sameScope(x.scope, s2) && sameScope(x.scope2 || {kind: "all"}, s1))).sort((x, y) => x.priority - y.priority)[0];
+    if (!r) r = ownRule(set, type, s1, s2, null); else promote(set, r);
+    r.gap = gap;
+    return r.name + " · gap = " + r4(gap) + " mm" + promoted(r);
+  }
+  function deleteSpacingRow(set, ruleId) {
+    const idx = set.list.findIndex(x => x.id === ruleId);
+    if (idx < 0) fail("Spacing rule not found.");
+    const [removed] = set.list.splice(idx, 1);
+    return "Removed " + removed.name;
   }
   // DFA: the first dfaSpacing rule (created from the default matrix when missing).
   function dfaRule(set, create) {
@@ -694,7 +930,7 @@ globalThis.WaffleConstraints = (() => {
     if (a.action === "list") {
       const M = model(p, doc, defs);
       if (tab === "templates") return {document_id: doc.id, tab, ...H.page(templates(M.set), a)};
-      if (tab === "spacing") { const sp = M.spacing(); return {document_id: doc.id, tab, units: "mm", classes: sp.names, matrix: sp.names.map(x => sp.names.map(y => r4(sp.cell(x, y).gap)))}; }
+      if (tab === "spacing") { const sp = M.spacing(); return {document_id: doc.id, tab, units: "mm", classes: sp.names, matrix: sp.names.map(x => sp.names.map(y => r4(sp.cell(x, y).gap))), rows: sp.rows}; }
       if (tab === "dfa") {
         const D = globalThis.WaffleDFA, r = dfaRule(M.set, false);
         const types = D ? [...D.boardTypes(doc, defs)].map(([type, count]) => ({type, count})) : [];
@@ -702,7 +938,7 @@ globalThis.WaffleConstraints = (() => {
         return {document_id: doc.id, tab, units: "mm", rule: r ? {name: r.name, enabled: r.enabled, measure: r.measure, sides: r.sides, default_gap: r.defaultGap, matrix: r.matrix} : null,
           package_types: types, ...H.page(res.violations.map(v => ({refs: v.refs, types: v.types, actual: r4(v.actual), required: r4(v.required), at: v.at.map(r4)})), a)};
       }
-      if (!COLUMNS[tab]) fail("Unknown tab " + tab + ". Use nets, signals, classes, tags, pairs, groups, xsignals, physical, spacing, dfa or templates.");
+      if (!COLUMNS[tab]) fail("Unknown tab " + tab + ". Use " + TABS.map(([k]) => k).join(", ") + " or templates.");
       const f = String(a.filter || "").toLowerCase();
       let rows = M.rows(tab).filter(r => !f || String(r.name).toLowerCase().includes(f));
       const cols = COLUMNS[tab];
@@ -750,7 +986,7 @@ globalThis.WaffleConstraints = (() => {
     const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
     const button = (text, fn, cls, title) => { const b = el("button", text, cls); if (!b.classList.contains("ui-tab")) b.classList.add("ui-button"); if (cls === "primary") b.dataset.variant = "primary"; b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; };
     const prefs = loadPrefs();
-    const state = {tab: TABS.some(([k]) => k === prefs.tab) ? prefs.tab : "nets", query: "", failing: false, sel: new Set(), anchor: null, per: {}};
+    const state = {tab: TABS.some(([k]) => k === prefs.tab) ? prefs.tab : "nets", query: "", failing: false, sel: new Set(), anchor: null, cell: null, cellAnchor: null, range: null, per: {}};
     const per = tab => state.per[tab] ||= {order: Array.isArray(prefs[tab]?.order) ? prefs[tab].order : COLUMNS[tab]?.map(c => c.key) || [],
       hidden: new Set(Array.isArray(prefs[tab]?.hidden) ? prefs[tab].hidden : (COLUMNS[tab] || []).filter(c => c.hidden).map(c => c.key)),
       widths: plain(prefs[tab]?.widths) ? prefs[tab].widths : {}, sort: plain(prefs[tab]?.sort) ? prefs[tab].sort : {key: "name", dir: 1}, filters: {}};
@@ -787,12 +1023,14 @@ globalThis.WaffleConstraints = (() => {
     const say = (t, bad) => { status.textContent = t; status.classList.toggle("bad", !!bad); };
 
     // -------- writing
+    // One declared edit per commit (including multi-cell edits and range paste).
     function commit(label, fn) {
       try {
         const doc = board(), set = clone(R().effective(doc, project()));
         const what = fn(set, getModel());
         R().validate(R().normalize(clone(set)));
-        (host?.edit || ctx.edit)(() => { R().store(board(), project(), set); });
+        const touched = globalThis.WaffleProjectRules?.touched?.(project()) ?? [{fields: ["rules", "signals"]}];
+        (ctx.edit || host?.edit)(() => { R().store(board(), project(), set); }, label || "Constraint edit", touched);
         say(Array.isArray(what) ? what.join("; ") : what || label);
         return true;
       } catch (e) { say(e.message, true); return false; }
@@ -802,6 +1040,12 @@ globalThis.WaffleConstraints = (() => {
     const fmt = (c, v) => {
       if (v == null || v === "") return "";
       if (typeof v === "function") return "";
+      if (c.kind === "bool") return v ? "Yes" : "No";
+      if (c.kind === "choice") {
+        const [type, field] = c.edit || [];
+        const opt = type ? R().types[type]?.fields.find(x => x.key === field)?.options?.find(([k]) => k === v) : null;
+        return opt ? opt[1] : String(v);
+      }
       if (c.kind === "len") return typeof v === "number" ? String(R().units.value(v, unit())) : String(v);
       if (c.kind === "ps") return typeof v === "number" ? v.toFixed(1) : String(v);
       if (c.kind === "ohm") return typeof v === "number" ? v.toFixed(1) : String(v);
@@ -894,22 +1138,31 @@ globalThis.WaffleConstraints = (() => {
     }
     const C = globalThis.WaffleNavCommon;
     const grid = WaffleWindowedTable(wrap, tbody, () => cols.length, paintRow, {rowHeight: 24});
+    function inCellRange(rIdx, cIdx) {
+      const rg = state.range;
+      if (!rg) return false;
+      const r0 = Math.min(rg.r0, rg.r1), r1 = Math.max(rg.r0, rg.r1);
+      const c0 = Math.min(rg.c0, rg.c1), c1 = Math.max(rg.c0, rg.c1);
+      return rIdx >= r0 && rIdx <= r1 && cIdx >= c0 && cIdx <= c1;
+    }
     function paintRow(tr, row, i) {
       const Mo = getModel(), m = Mo.metrics(state.tab, row);
       m.heavy?.();
       tr.dataset.key = row.key; tr.className = (i % 2 ? "odd" : "") + (state.sel.has(row.key) ? " sel" : "");
-      for (const c of cols) {
+      cols.forEach((c, cIdx) => {
         const v = value(row, m, c), td = el("td");
         td.dataset.c = c.key;
         if (c.key === "status") { const s = el("span", m.status === "fail" ? "Fail" : m.status === "pass" ? "Pass" : "—", "ui-badge cm-badge"); if (m.status === "fail" || m.status === "pass") s.dataset.tone = m.status === "fail" ? "danger" : "success"; td.append(s); }
         else td.textContent = fmt(c, v);
-        if (c.kind !== "text" && c.kind !== "status") td.classList.add("num");
+        if (c.kind !== "text" && c.kind !== "status" && c.kind !== "bool" && c.kind !== "choice") td.classList.add("num");
         if (c.edit) { td.classList.add("editable"); if (m.cells.inherited?.[c.key]) td.classList.add("inherited"); }
         if (m.fails.has(c.key)) td.classList.add("bad");
         if (c.actual && m.status === "pass" && !m.fails.has(c.key) && v != null && v !== "") td.classList.add("ok");
+        if (inCellRange(i, cIdx)) td.classList.add("cell-sel");
+        if (state.cell && state.cell.r === i && state.cell.c === cIdx) td.classList.add("cell-active");
         if (td.textContent.length > 14) td.title = td.textContent;
         tr.append(td);
-      }
+      });
     }
     function paintSummary() {
       const Mo = getModel(), all = Mo.rows(state.tab);
@@ -942,7 +1195,7 @@ globalThis.WaffleConstraints = (() => {
       grid.refresh(rows); paintSummary(); background();
     }
     function switchTab(k) {
-      state.tab = k; state.sel.clear(); state.anchor = null; closeEditor();
+      state.tab = k; state.sel.clear(); state.anchor = null; state.cell = null; state.cellAnchor = null; state.range = null; closeEditor();
       for (const b of tabs.children) {
         const selected = b.dataset.tab === k;
         b.setAttribute("aria-selected", String(selected));
@@ -969,52 +1222,187 @@ globalThis.WaffleConstraints = (() => {
       if (nets.length === 1 || state.tab === "pairs") host.setHighlight?.(nets[0] || "");
       host.select?.(ids.slice(0, 20000));
     }
+    function setActiveCell(rIdx, cIdx, extend = false) {
+      if (!rows.length || !cols.length) return;
+      const r = Math.max(0, Math.min(rows.length - 1, rIdx));
+      const c = Math.max(0, Math.min(cols.length - 1, cIdx));
+      state.cell = {r, c};
+      state.anchor = rows[r].key;
+      if (extend && state.cellAnchor) {
+        state.range = {r0: state.cellAnchor.r, c0: state.cellAnchor.c, r1: r, c1: c};
+        const rLo = Math.min(state.cellAnchor.r, r), rHi = Math.max(state.cellAnchor.r, r);
+        state.sel = new Set(rows.slice(rLo, rHi + 1).map(x => x.key));
+      } else {
+        state.cellAnchor = {r, c};
+        state.range = {r0: r, c0: c, r1: r, c1: c};
+        state.sel = new Set([rows[r].key]);
+      }
+      grid.scrollTo(r);
+      grid.refresh();
+    }
+    function selectedEditableTargets() {
+      const out = [];
+      if (state.range) {
+        const r0 = Math.max(0, Math.min(state.range.r0, state.range.r1)), r1 = Math.min(rows.length - 1, Math.max(state.range.r0, state.range.r1));
+        const c0 = Math.max(0, Math.min(state.range.c0, state.range.c1)), c1 = Math.min(cols.length - 1, Math.max(state.range.c0, state.range.c1));
+        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (cols[c]?.edit) out.push({row: rows[r], col: cols[c], r, c});
+      }
+      return out;
+    }
     wrap.onclick = e => {
       const tr = e.target.closest("tr[data-key]"); if (!tr) return;
+      const td = e.target.closest("td[data-c]");
       const key = tr.dataset.key, i = rows.findIndex(r => r.key === key);
-      if (e.shiftKey && state.anchor != null) { const a = rows.findIndex(r => r.key === state.anchor); state.sel = new Set(rows.slice(Math.min(a, i), Math.max(a, i) + 1).map(r => r.key)); }
-      else if (e.metaKey || e.ctrlKey) { state.sel.has(key) ? state.sel.delete(key) : state.sel.add(key); state.anchor = key; }
-      else { state.sel = new Set([key]); state.anchor = key; }
-      grid.refresh();
-      if (!e.shiftKey && !e.metaKey && !e.ctrlKey) crossProbe(rows[i]);
+      const cIdx = td ? Math.max(0, cols.findIndex(x => x.key === td.dataset.c)) : 0;
+      if (e.shiftKey && state.cellAnchor) {
+        setActiveCell(i, cIdx, true);
+      } else if (e.metaKey || e.ctrlKey) {
+        state.sel.has(key) ? state.sel.delete(key) : state.sel.add(key);
+        state.anchor = key;
+        state.cell = {r: i, c: cIdx};
+        state.cellAnchor = {r: i, c: cIdx};
+        state.range = {r0: i, c0: cIdx, r1: i, c1: cIdx};
+        grid.refresh();
+      } else {
+        setActiveCell(i, cIdx, false);
+        crossProbe(rows[i]);
+      }
       if (!side.hidden && side.dataset.kind === "templates") paintTemplates();
     };
-    // -------- inline editing
+    // -------- inline editing (single cell or multi-cell batch in ONE declared edit)
     let editor = null;
     function closeEditor() { if (editor) { editor.remove(); editor = null; } }
-    function beginEdit(td) {
+    function beginEdit(td, seedChar = null) {
       const key = td.parentElement.dataset.key, c = cols.find(x => x.key === td.dataset.c), row = rows.find(r => r.key === key);
       if (!c?.edit || !row) return;
       if (state.tab === "groups" && !row.rule) { say("Group " + row.name + " is not a Matched Lengths rule; its tolerance comes from the length tuning manager.", true); return; }
       closeEditor();
       const Mo = getModel(), m = Mo.metrics(state.tab, row), v = m.cells[c.key];
-      const input = el("input", null, "ui-field"); input.dataset.gridEditing = ""; input.value = c.kind === "len" && typeof v === "number" ? String(R().units.value(v, unit())) : v ?? "";
-      input.setAttribute("aria-label", c.label + " for " + row.name);
-      input.placeholder = c.key === "profile" ? "Profile name (blank: none)" : unit();
-      td.replaceChildren(input); editor = input; input.focus(); input.select();
+      const multiTargets = selectedEditableTargets().filter(t => t.col.kind === c.kind);
+      const useMulti = multiTargets.length > 1 && multiTargets.some(t => t.row.key === row.key && t.col.key === c.key);
+      let input;
+      if (c.kind === "choice" && seedChar == null) {
+        const [type, field] = c.edit, f = R().types[type]?.fields.find(x => x.key === field);
+        input = el("select", null, "ui-field"); input.dataset.gridEditing = "";
+        for (const [k, lbl] of f?.options || []) input.add(new Option(lbl, String(k)));
+        if (v != null) input.value = String(v);
+      } else if (c.kind === "bool" && seedChar == null) {
+        input = el("select", null, "ui-field"); input.dataset.gridEditing = "";
+        input.add(new Option("Yes", "true")); input.add(new Option("No", "false"));
+        input.value = v ? "true" : "false";
+      } else {
+        input = el("input", null, "ui-field"); input.dataset.gridEditing = "";
+        input.value = seedChar != null ? seedChar : (c.kind === "len" && typeof v === "number" ? String(R().units.value(v, unit())) : v ?? "");
+        input.placeholder = c.key === "profile" ? "Profile name (blank: none)" : unit();
+      }
+      input.setAttribute("aria-label", c.label + " for " + (useMulti ? multiTargets.length + " selected cells" : row.name));
+      td.replaceChildren(input); editor = input; input.focus();
+      if (input.select && seedChar == null) input.select();
       let done = false;
-      const finish = ok => {
+      const finish = (ok, move = null) => {
         if (done) return; done = true;
         if (ok) {
           let val;
           try { val = parseValue(c, input.value, unit()); } catch (e) { say(e.message, true); closeEditor(); grid.refresh(); return; }
-          commit("", set => setCell(set, state.tab, row, c.key, val, getModel()));
+          if (useMulti) {
+            commit("Edit " + multiTargets.length + " cells", set => {
+              const res = setCells(set, state.tab, multiTargets.map(t => ({row: t.row, key: t.col.key, value: val})), getModel());
+              return "Updated " + res.count + " cells";
+            });
+          } else {
+            commit("", set => setCell(set, state.tab, row, c.key, val, getModel()));
+          }
         }
-        editor = null; grid.refresh(); wrap.focus();
+        editor = null;
+        if (move && state.cell) setActiveCell(state.cell.r + move[0], state.cell.c + move[1], false);
+        else grid.refresh();
+        wrap.focus();
       };
-      input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); } };
+      input.onkeydown = e => {
+        if (e.key === "Enter") { e.preventDefault(); finish(true, [1, 0]); }
+        else if (e.key === "Tab") { e.preventDefault(); finish(true, [0, e.shiftKey ? -1 : 1]); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
+      };
       input.onblur = () => finish(true);
     }
     wrap.ondblclick = e => { const td = e.target.closest("td.editable"); if (td) beginEdit(td); };
+    function cellNodeAt(rIdx, cIdx) {
+      const row = rows[rIdx], col = cols[cIdx];
+      if (!row || !col) return null;
+      const tr = tbody.querySelector('tr[data-key="' + CSS.escape(row.key) + '"]');
+      return tr?.querySelector('td[data-c="' + CSS.escape(col.key) + '"]') || null;
+    }
+    function doCopy() {
+      const rg = state.range || (state.cell ? {r0: state.cell.r, c0: state.cell.c, r1: state.cell.r, c1: state.cell.c} : null);
+      if (!rg) return "";
+      const text = copyRange(getModel(), state.tab, rows, cols, rg, unit());
+      try { navigator.clipboard?.writeText?.(text); } catch { /* fallback via copy event */ }
+      const rCount = Math.abs(rg.r1 - rg.r0) + 1, cCount = Math.abs(rg.c1 - rg.c0) + 1;
+      say("Copied " + rCount + "×" + cCount + " cell" + (rCount * cCount === 1 ? "" : "s") + ".");
+      return text;
+    }
+    function doPaste(text) {
+      if (!rows.length || !cols.length) return;
+      const anchor = state.cell || {r: 0, c: Math.max(0, cols.findIndex(c => c.edit))};
+      commit("Paste constraints", set => {
+        const res = pasteRange(set, getModel(), state.tab, rows, cols, anchor, text, unit(), state.range);
+        return "Pasted " + res.count + " cell" + (res.count === 1 ? "" : "s") + (res.skipped ? " (" + res.skipped + " read-only skipped)" : "") + ".";
+      });
+      grid.refresh();
+    }
+    wrap.addEventListener("copy", e => {
+      if (editor) return;
+      const text = doCopy();
+      if (text && e.clipboardData) { e.preventDefault(); e.clipboardData.setData("text/plain", text); }
+    });
+    wrap.addEventListener("paste", e => {
+      if (editor) return;
+      const text = e.clipboardData?.getData("text/plain");
+      if (text != null) { e.preventDefault(); doPaste(text); }
+    });
     wrap.onkeydown = e => {
-      if (e.target !== wrap) return;
-      const i = rows.findIndex(r => r.key === state.anchor);
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault(); const n = Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
-        if (!rows[n]) return; state.sel = new Set([rows[n].key]); state.anchor = rows[n].key; grid.scrollTo(n); crossProbe(rows[n]);
+      if (e.target !== wrap || !rows.length || !cols.length) return;
+      const cur = state.cell || {r: Math.max(0, rows.findIndex(r => r.key === state.anchor)), c: 0};
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "c") { e.preventDefault(); doCopy(); return; }
+      if (mod && e.key.toLowerCase() === "v") {
+        if (navigator.clipboard?.readText) { e.preventDefault(); navigator.clipboard.readText().then(t => { if (t != null) doPaste(t); }, () => {}); }
+        return;
+      }
+      if (e.key === "ArrowDown") { e.preventDefault(); setActiveCell(cur.r + 1, cur.c, e.shiftKey); if (!e.shiftKey) crossProbe(rows[state.cell.r]); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); setActiveCell(cur.r - 1, cur.c, e.shiftKey); if (!e.shiftKey) crossProbe(rows[state.cell.r]); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); setActiveCell(cur.r, cur.c + 1, e.shiftKey); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); setActiveCell(cur.r, cur.c - 1, e.shiftKey); }
+      else if (e.key === "Home") { e.preventDefault(); setActiveCell(mod ? 0 : cur.r, 0, e.shiftKey); }
+      else if (e.key === "End") { e.preventDefault(); setActiveCell(mod ? rows.length - 1 : cur.r, cols.length - 1, e.shiftKey); }
+      else if (e.key === "Tab") {
+        e.preventDefault();
+        const step = e.shiftKey ? -1 : 1;
+        let r = cur.r, c = cur.c + step;
+        while (r >= 0 && r < rows.length) {
+          while (c >= 0 && c < cols.length) {
+            if (cols[c].edit) { setActiveCell(r, c, false); return; }
+            c += step;
+          }
+          r += step;
+          c = step > 0 ? 0 : cols.length - 1;
+        }
       } else if (e.key === "F2" || e.key === "Enter") {
-        const tr = tbody.querySelector('tr[data-key="' + CSS.escape(state.anchor || "") + '"]'), td = tr?.querySelector("td.editable");
+        const td = (cols[cur.c]?.edit && cellNodeAt(cur.r, cur.c)) || tbody.querySelector('tr[data-key="' + CSS.escape(rows[cur.r]?.key || "") + '"] td.editable');
         if (td) { e.preventDefault(); beginEdit(td); }
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        const targets = selectedEditableTargets();
+        if (targets.length) {
+          e.preventDefault();
+          commit("Clear " + targets.length + " cells", set => {
+            const res = setCells(set, state.tab, targets.map(t => ({row: t.row, key: t.col.key, value: null})), getModel());
+            return "Cleared " + res.count + " cell" + (res.count === 1 ? "" : "s") + ".";
+          });
+          grid.refresh();
+        }
+      } else if (!mod && !e.altKey && e.key.length === 1 && cols[cur.c]?.edit) {
+        const td = cellNodeAt(cur.r, cur.c);
+        if (td) { e.preventDefault(); beginEdit(td, e.key); }
       }
     };
 
@@ -1110,7 +1498,63 @@ globalThis.WaffleConstraints = (() => {
           });
           t.append(tr);
         });
-        matrix.replaceChildren(el("p", "Class-to-class clearance. Blank cells inherit (grey). The lower triangle mirrors the upper one. Check clearance counts violations per pair.", "cm-hint"), t);
+        // Per-net, per-pair, and same-net spacing rows beneath the class-to-class matrix.
+        const secHead = el("h3", "Per-Net & Per-Pair Spacing Rules", "cm-subhead");
+        const addBar = el("div", null, "cm-spacing-add");
+        const scopeOpts = (includeAll) => {
+          const out = includeAll ? [["all:", "All"]] : [];
+          for (const n of sp.nets) out.push(["net:" + n, "Net: " + n]);
+          for (const p of sp.pairs) out.push(["diffpair:" + p, "Pair: " + p]);
+          for (const c of sp.names.filter(x => x !== "All")) out.push(["netclass:" + c, "Class: " + c]);
+          return out;
+        };
+        const parseOpt = val => { const i = val.indexOf(":"); const k = val.slice(0, i), v = val.slice(i + 1); return k === "all" ? {kind: "all"} : {kind: k, value: v}; };
+        const selType = el("select", null, "ui-field"); selType.setAttribute("aria-label", "Spacing rule type");
+        selType.add(new Option("Different-net clearance", "clearance"));
+        selType.add(new Option("Same-net clearance", "sameNetClearance"));
+        const selA = el("select", null, "ui-field"); selA.setAttribute("aria-label", "First scope");
+        for (const [val, lbl] of scopeOpts(true)) selA.add(new Option(lbl, val));
+        const selB = el("select", null, "ui-field"); selB.setAttribute("aria-label", "Second scope");
+        for (const [val, lbl] of scopeOpts(true)) selB.add(new Option(lbl, val));
+        const gapInp = el("input", null, "ui-field ui-field-number"); gapInp.placeholder = unit(); gapInp.value = String(R().units.value(0.2, unit())); gapInp.setAttribute("aria-label", "Clearance gap");
+        const addBtn = button("Add spacing rule", () => {
+          let v; try { v = parseValue({key: "gap", kind: "len"}, gapInp.value, unit()); } catch (e) { say(e.message, true); return; }
+          if (commit("Add spacing rule", set => setSpacingRow(set, parseOpt(selA.value), parseOpt(selB.value), v, {type: selType.value}))) paintMatrix();
+        });
+        addBar.append(selType, selA, selB, gapInp, addBtn);
+
+        const rt = el("table", null, "cm-dfa-list"), rh = el("tr");
+        for (const h of ["Rule", "Kind", "Scope 1", "Scope 2", "Gap (" + unit() + ")", ""]) rh.append(el("th", h));
+        rt.append(rh);
+        for (const row of sp.rows) {
+          const tr = el("tr");
+          tr.append(
+            el("td", row.name),
+            el("td", row.type === "sameNetClearance" ? "Same-net" : "Different-net"),
+            el("td", row.scope1Label),
+            el("td", row.scope2Label)
+          );
+          const tdGap = el("td");
+          tdGap.append(matrixInput(row.gap, "", v => {
+            if (commit("Edit spacing row", set => setSpacingRow(set, row.scope1, row.scope2, v, {type: row.type, ruleId: row.id}))) paintMatrix();
+          }, "Gap for " + row.name, "authored"));
+          const tdDel = el("td");
+          const delBtn = button("Remove", () => {
+            if (commit("Remove spacing row", set => deleteSpacingRow(set, row.id))) paintMatrix();
+          });
+          delBtn.dataset.variant = "quiet"; delBtn.dataset.size = "sm";
+          tdDel.append(delBtn);
+          tr.append(tdGap, tdDel);
+          rt.append(tr);
+        }
+        if (!sp.rows.length) {
+          const tr = el("tr"), td = el("td", "No per-net, per-pair, or same-net spacing rules yet.");
+          td.colSpan = 6; tr.append(td); rt.append(tr);
+        }
+        matrix.replaceChildren(
+          el("p", "Class-to-class clearance. Blank cells inherit (grey). The lower triangle mirrors the upper one. Check clearance counts violations per pair.", "cm-hint"),
+          t, secHead, addBar, rt
+        );
         return;
       }
       // DFA
@@ -1196,5 +1640,5 @@ globalThis.WaffleConstraints = (() => {
   if (globalThis.WaffleNavCommon?.ready && typeof document !== "undefined")
     WaffleNavCommon.ready(h => h.registerAction("constraints", () => open({project: h.project(), doc: h.doc(), defs: h.defs(), info: h.info, edit: h.edit, exportFile: h.exportFile})));
 
-  return Object.freeze({COLUMNS, TABS, model, buildIndex, setCell, setSpacing, setDfa, dfaRule, parseValue, templates, createTemplate, applyTemplate, csv, headless, open, MARK});
+  return Object.freeze({COLUMNS, TABS, model, buildIndex, setCell, setCells, copyRange, pasteRange, setSpacing, setSpacingRow, deleteSpacingRow, setDfa, dfaRule, parseValue, templates, createTemplate, applyTemplate, csv, headless, open, MARK});
 })();

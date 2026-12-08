@@ -11,7 +11,7 @@ globalThis.WaffleQueryUI = (() => {
   const COLUMNS = ["designator", "name", "text", "value", "layer", "net.name"];
   const EXAMPLES = ["resistor where value < 1 kΩ", "track where width < 0.2 mm", "capacitor where value >= 100 nF"];
   const KEYWORDS = ["where", "and", "or", "not", "in net", "in class", "in component", "on layer", "near"];
-  let panel, tabs, tab = "search", input, list, completion, scopeControl, actions, selectButton, saveButton, editor, results, scope = "project";
+  let panel, tabs, tab = "search", input, list, completion, scopeControl, actions, selectButton, saveButton, builderButton, builderHost, builderCtrl = null, builderOpen = false, editor, results, scope = "project";
   let state = {kind:"empty"}, rows = [], paintedRows = [], cursor = null, active = -1, saved = null, request, scopedInstance, openTicket=0;
   let renderFrame = 0, paintedRequest, hydration, completeFolder, auxiliary, subscriptions = [], fieldHints = null, fieldHintsLoading = false;
   const needWorker = async () => G.WaffleDesignWorker ?? L.need("WaffleDesignWorker");
@@ -299,6 +299,7 @@ globalThis.WaffleQueryUI = (() => {
     selectButton.hidden = s.kind !== "complete" || !s.count;
     saveButton.hidden = !input.value.trim() || s.kind === "diagnostic";
     out.push(actions);
+    if (builderHost) out.push(builderHost);
     const count = countLine();
     if (count) { count.setAttribute("aria-live", "polite"); out.push(count); }
     paintRows();
@@ -502,6 +503,7 @@ globalThis.WaffleQueryUI = (() => {
     results = K.el("div", "intel-query-results");
     function searchInput(event) {
       const source = input.value.trim();
+      if (builderCtrl && builderOpen) builderCtrl.syncFromText(source);
       if (needsSearch(!!request,source)) {
         // The worker coalesces individual keys independently of renderer paints.
         const committed = event.type === "compositionend" || event.inputType === "insertFromPaste" || event.data?.length > 1;
@@ -549,8 +551,35 @@ globalThis.WaffleQueryUI = (() => {
       onChange:value => { scopedInstance=undefined; setScope(value); run(); }});
     selectButton = K.button("Select", {size:"sm", variant:"quiet", run:selectAll});
     saveButton = K.button("Save…", {size:"sm", variant:"quiet", run:() => saveDialog()});
+    builderHost = K.el("div", "intel-query-builder");
+    builderHost.hidden = true;
+    async function toggleBuilder() {
+      builderOpen = !builderOpen;
+      builderButton.setAttribute("aria-pressed", String(builderOpen));
+      builderHost.hidden = !builderOpen;
+      if (!builderOpen) return;
+      const QB = G.WaffleQueryBuilder ?? await L.need("WaffleQueryBuilder").catch(() => null);
+      if (!QB || !builderOpen || !panel?.open) return;
+      if (!builderCtrl) {
+        builderCtrl = QB.mount(builderHost, {
+          project: host().project(),
+          doc: host().doc(),
+          entities: () => QB.entitiesOf(host().project(), host().doc()),
+          initialSource: input.value.trim(),
+          onChange: text => {
+            if (input.value.trim() !== text) {
+              input.value = text;
+              run({coalesce: true});
+            }
+          }
+        });
+      } else {
+        builderCtrl.syncFromText(input.value.trim());
+      }
+    }
+    builderButton = K.button("Builder", {size:"sm", variant:"quiet", pressed:false, run:toggleBuilder});
     actions = K.el("div", "intel-query-actions");
-    actions.append(scopeControl,selectButton,saveButton);
+    actions.append(scopeControl, builderButton, selectButton, saveButton);
     const h = host();
     subscriptions = [
       h.on("change", refreshSearch),
@@ -598,6 +627,7 @@ globalThis.WaffleQueryUI = (() => {
     for (const unsubscribe of subscriptions) unsubscribe();
     subscriptions = [];
     fieldHints?.dispose(); fieldHints = null; fieldHintsLoading = false;
+    builderCtrl?.dispose(); builderCtrl = null; builderOpen = false; builderHost = null;
     panel?.dispose(); panel = null; saved = null; scopedInstance = undefined;
     clearMatches(); paintedRows = []; paintedRequest = undefined; state = {kind:"empty"};
   }

@@ -1106,7 +1106,43 @@ globalThis.WaffleQuery = (() => {
     box.autocomplete = "off";
     box.setAttribute("aria-label", "Scope query");
     box.placeholder = "InNetClass('Power') Or InNet('VBUS')";
-    fieldWrap.append(box);
+    const builderBtn = d.createElement("button");
+    builderBtn.type = "button";
+    builderBtn.className = "ui-button rules-query-builder-toggle";
+    builderBtn.dataset.variant = "quiet";
+    builderBtn.dataset.size = "sm";
+    builderBtn.textContent = "Builder";
+    builderBtn.setAttribute("aria-pressed", "false");
+    builderBtn.title = "Build this scope visually";
+    const builderWrap = d.createElement("div");
+    builderWrap.className = "rules-query-builder";
+    builderWrap.hidden = true;
+    fieldWrap.append(box, builderBtn);
+    let builderCtrl = null, builderOpen = false;
+    builderBtn.addEventListener("click", async () => {
+      builderOpen = !builderOpen;
+      builderBtn.setAttribute("aria-pressed", String(builderOpen));
+      builderWrap.hidden = !builderOpen;
+      if (!builderOpen) return;
+      const QB = globalThis.WaffleQueryBuilder ?? await globalThis.WaffleLazy?.need?.("WaffleQueryBuilder").catch(() => null);
+      if (!QB || !builderOpen || disposed) return;
+      if (!builderCtrl) {
+        builderCtrl = QB.mount(builderWrap, {
+          project, doc,
+          entities: () => (typeof entities === "function" ? entities() : entities) || QB.entitiesOf(project, doc),
+          initialSource: box.value.trim(),
+          onChange: text => {
+            if (box.value !== text) {
+              box.value = text;
+              box.dispatchEvent(new Event("input", {bubbles: true}));
+            }
+          }
+        });
+      } else {
+        builderCtrl.syncFromText(box.value.trim());
+      }
+    });
+    box.addEventListener("input", () => { if (builderCtrl && builderOpen) builderCtrl.syncFromText(box.value.trim()); });
 
     const status = d.createElement("small");
     status.className = "rules-query-status";
@@ -1152,7 +1188,7 @@ globalThis.WaffleQuery = (() => {
     sampleList.hidden = true;
     previewBox.append(previewHead, sampleList);
 
-    row.append(fieldWrap, status, previewBox);
+    row.append(fieldWrap, builderWrap, status, previewBox);
 
     let disposed = false, epoch = 0, debounceTimer = 0, previewAC = null, pendingRun = null;
     let fieldHints = null, fieldHintsLoading = false, latestHints = null, latestHintCtx = null;

@@ -19,6 +19,7 @@ globalThis.WaffleDRCOnline = (() => {
     const silk = rules?.list?.some(r => r.type === "silkToMask" && r.enabled !== false);
     for (const r of rules?.list || []) if (r.enabled !== false) {
       for (const k of ["gap", "clearance", "distance"]) if (Number.isFinite(r[k])) gap = Math.max(gap, r[k]);
+      if (r.type === "solderMaskSliver" && Number.isFinite(r.min)) gap = Math.max(gap, r.min);
       if (silk && r.type === "solderMask" && Number.isFinite(r.expansion)) maskExpansion = Math.max(maskExpansion, r.expansion);
       // Clearance object-kind matrix cells (rules.js) can exceed the rule's own gap.
       if (r.objects && typeof r.objects === "object") for (const v of Object.values(r.objects)) if (Number.isFinite(v)) gap = Math.max(gap, v);
@@ -234,7 +235,7 @@ globalThis.WaffleDRCOnline = (() => {
     // A rule-only change: only the checks whose rules changed run
     // again, Clearance from the store; these per-object checks read no other type's rules. Any other
     // change (rule set fields, other rule types) is a full check.
-    const SELF = new Set(["clearance", "width", "routingLayers", "viaStyle", "holeSize", "annularRing"]);
+    const SELF = new Set(["clearance", "sameNetClearance", "width", "routingLayers", "viaStyle", "holeSize", "annularRing", "solderMaskSliver", "smtToCorner", "smtToPlane", "smtNeckDown", "viaCount", "fabricationTestpoint", "fabricationTestpointUsage", "assemblyTestpoint", "assemblyTestpointUsage"]);
     function rulesChange(doc, defs, rules, project) {
       const X = R().kit;
       if (!X || state.pending?.length) return null;
@@ -404,10 +405,29 @@ globalThis.WaffleDRCOnline = (() => {
         const sub = {...doc, items};
         // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
         const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
-        const r = R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:skip ? noClear : local,checkMode:"online", limit:5000});
+        let runTypes = skip ? noClear : local;
+        // Skip new rules that declare explicit `reads` object kinds when neither the edited objects nor
+        // their spatial neighbourhood contain any kind those rules read.
+        if (R().rulesReadingKinds && items.length) {
+          const kinds = new Set();
+          for (const it of items) if (it?.kind) kinds.add(it.kind);
+          for (const id of part) { const it = changedItems?.get?.(id); if (it?.kind) kinds.add(it.kind); }
+          if (kinds.size) runTypes = R().rulesReadingKinds(runTypes, kinds);
+        }
+        // Same-net clearance uses its dedicated incremental place-index engine when available
+        // so edits inspect only the changed objects and their same-net neighbours.
+        const useSnInc = !!globalThis.WaffleSameNetClearance?.create && runTypes.includes("sameNetClearance") && state.compiled?.byType?.sameNetClearance?.length;
+        if (useSnInc) runTypes = runTypes.filter(t => t !== "sameNetClearance");
+        const r = R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:runTypes,checkMode:"online", limit:5000});
         const touches = v => part.has(v.id) || part.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
+        const skippedSet = new Set(local.filter(t => !runTypes.includes(t)));
         violations = violations.filter(v => !touches(v) || (copperChanged && COPPER_TYPES.has(v.type)) ||
-          (skip && v.type === "clearance")).concat(r.violations.filter(touches));
+          (skip && v.type === "clearance") || skippedSet.has(v.type)).concat(r.violations.filter(touches));
+        if (useSnInc) {
+          const sn = state.sameNet ||= globalThis.WaffleSameNetClearance.create();
+          const snRes = sn.update(doc, defs, rules, {ids: part, items: changedItems}, {compiled: state.compiled, project: hint?.project});
+          violations = violations.filter(v => v.type !== "sameNetClearance").concat(snRes.violations);
+        }
         checked += items.length;
         partMs = Math.max(partMs * .5, now() - tp);
       }

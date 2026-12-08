@@ -1,0 +1,66 @@
+/* Testpoint Manager dialog layout (uses UI library faces and tokens only). */
+.tpm-dialog {
+  width: min(820px, calc(100vw - 32px));
+  max-height: min(640px, calc(100vh - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.tpm-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+}
+
+.tpm-summary {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+
+.tpm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tpm-search {
+  flex: 1 1 160px;
+  min-width: 140px;
+}
+
+.tpm-table-wrap {
+  flex: 1 1 auto;
+  min-height: 200px;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.tpm-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tpm-table tbody tr[data-selected="true"] {
+  background: var(--selection);
+}
+
+.tpm-status {
+  margin: 0;
+  min-height: 16px;
+  font-size: var(--fs-12);
+}
+
+.tpm-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}

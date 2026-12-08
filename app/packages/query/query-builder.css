@@ -1,0 +1,72 @@
+/* Visual Query Builder: hairline-separated rows over UI library controls and theme tokens. */
+.qb-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.qb-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.qb-inline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.qb-caption {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+
+.qb-clauses {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.qb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.qb-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.qb-val,
+.qb-rel-val,
+.qb-raw {
+  flex: 1 1 90px;
+  min-width: 72px;
+}
+
+.qb-unit {
+  width: 68px;
+}
+
+.qb-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+
+.qb-preview {
+  display: block;
+  padding: 4px 6px;
+  font-size: var(--fs-11);
+  color: var(--muted);
+  word-break: break-word;
+}
