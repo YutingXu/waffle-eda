@@ -512,6 +512,40 @@ test("a pair's walk is spliced as its tracks' ends move: an end detached and joi
   for (let k = 0; k < 3; k++) { s.ed.go(1); s.check("redo " + k); }
   assert.ok(K.walks.again - before.again >= 10, "the walks read again from the places kept: " + JSON.stringify(K.walks));
 });
+test("a pair's uncoupled runs read again around the tracks an edit changed, and its lengths taken apart and put together, equal a fresh analysis", () => {
+  // USB_N in short tracks beside USB_P, some pulled away (uncoupled runs of one or more tracks, on
+  // both nets); seeded edits pull a track away or back, slide it along, split a run or join two,
+  // change its layer, take it out and put it back. After each, the kept pair (lengths, uncoupled
+  // lengths, runs) equals a fresh analysis, and most passes read only the runs around the edit.
+  const s = session(() => {
+    const items = [];
+    for (let k = 0; k < 16; k++) {
+      const x = 4 + 2.5 * k, off = [3, 4, 9, 12, 13].includes(k) ? 1.2 : 0;
+      items.push(track("q" + k, "USB_P", "Top", [[x, 10], [x + 2.5, 10]], .15), track("n" + k, "USB_N", "Top", [[x, 10.35 + off], [x + 2.5, 10.35 + off]], .15));
+    }
+    const p = plainBoard(items);
+    p.signals = {version: 1, tags: [], nets: {}, signals: [{id: "s-usb", name: "USB", kind: "diff", legs: [{polarity: 1, nets: ["USB_P"]}, {polarity: -1, nets: ["USB_N"]}]}]}; SG.attach(p); return p; });
+  s.check("open");
+  const K = keptOf(s.c, s.doc), before = {...K.pairs}, r = rng(17), parked = [];
+  for (let step = 0; step < (quick ? 30 : 90); step++) {
+    const legs = s.doc.items.filter(i => i.kind === "track" && /^USB/.test(i.net)), how = pick(r, ["away", "back", "along", "layer", "out", "in", "end"]);
+    if (how === "in") { if (!parked.length) continue; const t = parked.pop(); s.ed.edit(() => { s.doc.items.push(t); }, s.on([t])); s.check("step " + step + " (" + t.id + " put back)"); continue; }
+    const t = pick(r, legs);
+    if (how === "out") { s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(t), 1); }, s.on([t])); parked.push(t); s.check("step " + step + " (" + t.id + " taken out)"); continue; }
+    s.ed.edit(() => {
+      if (how === "away") t.points = t.points.map(q => [q[0], q[1] + (t.net === "USB_N" ? 1.2 : -1.2)]);
+      else if (how === "back") t.points = t.points.map(q => [q[0], t.net === "USB_N" ? 10.35 : 10]);
+      else if (how === "along") t.points = t.points.map(q => [q[0] + pick(r, [-.4, .4]), q[1]]);
+      else if (how === "layer") t.layer = t.layer === "Top" ? "Bottom" : "Top";
+      else t.points[1] = [t.points[1][0] + pick(r, [-.6, .6]), t.points[1][1]];
+    }, s.on([t]));
+    s.check("step " + step + " (" + how + " " + t.id + ")");
+  }
+  for (let k = 0; k < 4; k++) { s.ed.go(-1); s.check("undo " + k); }
+  for (let k = 0; k < 4; k++) { s.ed.go(1); s.check("redo " + k); }
+  console.log("  pair runs kept, read again around edits, read whole: " + (K.pairs.kept - before.kept) + ", " + (K.pairs.again - before.again) + ", " + (K.pairs.whole - before.whole));
+  assert.ok(K.pairs.again - before.again >= (quick ? 8 : 25), "the runs read again around the edits: " + JSON.stringify(K.pairs) + " walks " + JSON.stringify(K.walks));
+});
 test("a via read again keeps its suggested stitching via while its rows read alike, and the suggestion equals a fresh one", () => {
   // CLK3 changes from Top to Bottom with no stitching via near; a via of another net comes within the
   // return radius (its rows are read again: alike) and goes; a stitching via comes near (unlike).

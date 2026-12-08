@@ -68,6 +68,11 @@ globalThis.WaffleSI = (() => {
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const r2 = v => Number.isFinite(v) ? Math.round(v * 100) / 100 + 0 : v;
+  // Lengths summed as whole picometres (a pair's lengths and uncoupled runs): a sum of integers is
+  // the same in any order, so one taken apart and put together again by what an edit changed is
+  // the sum read whole. (Exact while below 2^53 pm, some nine kilometres; a piece's rounding, half a
+  // picometre, leaves the lengths shown to 0.1 µm as they were.)
+  const PM = 1e9, pm = x => Math.round(x * PM);
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
@@ -915,7 +920,7 @@ globalThis.WaffleSI = (() => {
         if (!(l > EPS)) continue;
         const ax = Math.round(a[0] * 1e3), ay = Math.round(a[1] * 1e3), bx = Math.round(b[0] * 1e3), by = Math.round(b[1] * 1e3);
         if (!(ax > -33554432 && ax < 33554432 && ay > -67108864 && ay < 67108864 && bx > -33554432 && bx < 33554432 && by > -67108864 && by < 67108864)) return null;
-        len += l; layer ??= t.layer || "Top"; items[n] = t; ks[n] = k++;
+        len += pm(l); layer ??= t.layer || "Top"; items[n] = t; ks[n] = k++;
         px[2 * n] = ax; py[2 * n] = ay; px[2 * n + 1] = bx; py[2 * n + 1] = by;
         n++;
       }
@@ -1194,27 +1199,23 @@ globalThis.WaffleSI = (() => {
     if (!p) return null;
     const P = o.P || ctx.byNet.get(p.positive) || [], N = o.N || ctx.byNet.get(p.negative) || [];
     const T = targetFor(ctx, p.positive, (P[0] || N[0])?.layer || "Top", null);
-    const len = list => list.reduce((s, x) => s + x.len, 0);
+    const len = list => list.reduce((s, x) => s + pm(x.len), 0);
     const delayOf = list => list.reduce((sum, s) => sum + (results.get(s) || []).reduce((q, x) => q + x.len * (x.delay ?? 0), 0), 0);
     // Uncoupled runs, merged along each net's walk.
+    // (lengths in pm: a run's length is its pieces' summed as such)
     const runs = [];
     let uncP = 0, uncN = 0;
     for (const [list, role] of [[P, "P"], [N, "N"]]) {
-      let cur = null;
+      let cur = null, cn = 0;
       for (const w of walk(list)) for (const x of w.fwd ? results.get(w.s) || [] : [...(results.get(w.s) || [])].reverse()) {
         if (x.coupled === false) {
-          const a = w.fwd ? x.a : x.b, b = w.fwd ? x.b : x.a;
-          if (cur && dist(cur.b, a) < 1e-3) { cur.b = b; cur.length += x.len; cur.points.push(b); } else runs.push(cur = {role, a, b, length: x.len, points: [a, b], layer: w.s.layer});
-          if (role === "P") uncP += x.len; else uncN += x.len;
+          const a = w.fwd ? x.a : x.b, b = w.fwd ? x.b : x.a, l = pm(x.len);
+          if (cur && dist(cur.b, a) < 1e-3) { cur.b = b; cur.length = (cn += l) / PM; cur.points.push(b); } else runs.push(cur = {role, a, b, length: (cn = l) / PM, points: [a, b], layer: w.s.layer});
+          if (role === "P") uncP += l; else uncN += l;
         } else cur = null;
       }
     }
-    if (o.lite) {
-      const lp = len(P), ln = len(N), maxUnc = T.maxUncoupled;
-      return {name, positive: p.positive, negative: p.negative, lengthP: r4(lp), lengthN: r4(ln), skew: r4(Math.abs(lp - ln)),
-        uncoupledP: r4(uncP), uncoupledN: r4(uncN), uncoupled: r4(Math.max(uncP, uncN)), maxUncoupled: maxUnc, runs,
-        status: maxUnc != null && Math.max(uncP, uncN) > maxUnc + 1e-6 ? "fail" : "ok"};
-    }
+    if (o.lite) return pairFigures(p, len(P), len(N), uncP, uncN, T.maxUncoupled, runs);
     // Phase: running length of P minus N's at its nearest point.
     const wp = walk(P), wn = N.length ? [1] : [], phase = [];
     if (wp.length && wn.length) {
@@ -1237,11 +1238,16 @@ globalThis.WaffleSI = (() => {
         }
       }
     }
-    const lp = len(P), ln = len(N), dp = delayOf(P), dn = delayOf(N), maxUnc = T.maxUncoupled;
-    const worstPhase = phase.reduce((m, x) => Math.max(m, Math.abs(x.mismatch)), 0);
-    return {name, positive: p.positive, negative: p.negative, lengthP: r4(lp), lengthN: r4(ln), skew: r4(Math.abs(lp - ln)), delaySkew: r2(Math.abs(dp - dn)),
-      uncoupledP: r4(uncP), uncoupledN: r4(uncN), uncoupled: r4(Math.max(uncP, uncN)), maxUncoupled: maxUnc, runs, phase, worstPhase: r4(worstPhase),
-      status: maxUnc != null && Math.max(uncP, uncN) > maxUnc + 1e-6 ? "fail" : "ok"};
+    const dp = delayOf(P), dn = delayOf(N), worstPhase = phase.reduce((m, x) => Math.max(m, Math.abs(x.mismatch)), 0);
+    const f = pairFigures(p, len(P), len(N), uncP, uncN, T.maxUncoupled, runs);
+    return {name, positive: p.positive, negative: p.negative, lengthP: f.lengthP, lengthN: f.lengthN, skew: f.skew, delaySkew: r2(Math.abs(dp - dn)),
+      uncoupledP: f.uncoupledP, uncoupledN: f.uncoupledN, uncoupled: f.uncoupled, maxUncoupled: f.maxUncoupled, runs, phase, worstPhase: r4(worstPhase), status: f.status};
+  }
+  // A pair's figures from its lengths and uncoupled lengths in pm (lp, ln, uncP, uncN; mm shown).
+  function pairFigures(p, lp, ln, uncP, uncN, maxUnc, runs) {
+    return {name: p.name, positive: p.positive, negative: p.negative, lengthP: r4(lp / PM), lengthN: r4(ln / PM), skew: r4(Math.abs(lp - ln) / PM),
+      uncoupledP: r4(uncP / PM), uncoupledN: r4(uncN / PM), uncoupled: r4(Math.max(uncP, uncN) / PM), maxUncoupled: maxUnc, runs,
+      status: maxUnc != null && Math.max(uncP, uncN) > (maxUnc + 1e-6) * PM ? "fail" : "ok"};
   }
 
   // ------------------------------------------------------------------ net and board
@@ -1739,6 +1745,10 @@ globalThis.WaffleSI = (() => {
         sugs.set(r.via, {net: r.net, at: r.at, r: ctx.vias.find(v => v.id === r.via)?.r ?? viaR, ref: two ? null : refOf(r), sug: s});
       }
     }
+    // The tracks of a pair's net whose walk or uncoupled pieces changed since its runs were read (N.uc:
+    // their places along the walk are read again; ALL, too many: every place).
+    const ALL = Object.freeze(new Set());
+    const changedIn = (N, net, id) => { if (!pairOf.has(net) || N.uc === ALL) return; (N.uc ??= new Set()).add(id); if (N.uc.size > 64) N.uc = ALL; };
     const entry = (N, id, n) => { let T = N.tracks?.get(id); if (!T || T.n !== n) (N.tracks ??= new Map()).set(id, T = {n, ev: null, xt: null, unc: null}); return T; };
     // Two lists of a segment's uncoupled pieces (uncoupledOf) that read the same.
     const sameUnc = (a, b) => a === b || !!a && !!b && a.length === b.length && a.every((x, k) => { const y = b[k]; return x === y || x !== BREAK && y !== BREAK && x.len === y.len && x.a[0] === y.a[0] && x.a[1] === y.a[1] && x.b[0] === y.b[0] && x.b[1] === y.b[1]; });
@@ -1746,7 +1756,7 @@ globalThis.WaffleSI = (() => {
       const T = N.tracks?.get(s.id);
       if (v == null && (!T || !T[field])) return;
       // (a pair's runs are read again when an uncoupled piece of either net changes: N.uv)
-      if (T && T.n !== n && T.unc || field === "unc" && !sameUnc(T && T.n === n ? T.unc?.[s.k] ?? null : null, v ?? null)) N.uv = (N.uv || 0) + 1;
+      if (T && T.n !== n && T.unc || field === "unc" && !sameUnc(T && T.n === n ? T.unc?.[s.k] ?? null : null, v ?? null)) { N.uv = (N.uv || 0) + 1; changedIn(N, s.net, s.id); }
       const E = entry(N, s.id, n);
       (E[field] ??= new Array(n).fill(null))[s.k] = v;
       // Nothing is kept for a track that gives nothing.
@@ -2019,13 +2029,13 @@ globalThis.WaffleSI = (() => {
           const T = N?.tracks?.get(e.id);
           if (T?.xt) for (const list of T.xt) if (list) for (const c of list) { unvictim(c.src, victimKey(was.net, e.id)); count(c.aggressor, was.net, -1); }
           ret.add(was.net); xtN.add(was.net); paired(was.net);
-          if (N) { N.result = null; if (N.tracks?.get(e.id)?.unc) N.uv = (N.uv || 0) + 1; N.tracks?.delete(e.id); N.stale?.delete(e.id); N.segs?.delete(e.id); N.xks?.delete(e.id); N.pcs?.delete(e.id); }
+          if (N) { N.result = null; if (N.tracks?.get(e.id)?.unc) { N.uv = (N.uv || 0) + 1; changedIn(N, was.net, e.id); } N.tracks?.delete(e.id); N.stale?.delete(e.id); N.segs?.delete(e.id); N.xks?.delete(e.id); N.pcs?.delete(e.id); }
         }
         if (was?.kind === "via" && was.holes) { ret.add(was.net); sugs.delete(e.id); const N = nets.get(was.net); if (N) { N.result = null; N.vias?.delete(e.id); N.stale?.delete(e.id); } }
         if (now?.segs) { if (ks) for (const k of ks) touch(now.net, e.id, SEG | XT, k); else touch(now.net, e.id, SEG | XT); link(now, item); }
         if (ks) { const only = d => ({...d, segs: d.segs.filter(t => ks.has(t.k))}); was = only(was); now = only(now); }
         // A changed track changes its net's walk (X.walk).
-        for (const d of [was, now]) if (d?.segs) { const X = nets.get(d.net); if (X) X.gv = (X.gv || 0) + 1; }
+        for (const d of [was, now]) if (d?.segs) { const X = nets.get(d.net); if (X) { X.gv = (X.gv || 0) + 1; changedIn(X, d.net, e.id); } }
         if (now?.kind === "via" && now.holes) viaTouched(item);
         if (was) all.push(was);
         if (now) all.push(now);
@@ -2283,7 +2293,7 @@ globalThis.WaffleSI = (() => {
       const segs = [];
       for (const t of tracks) segmentsOf(t, order, 0, segs);
       let len = 0;
-      for (const x of segs) len += x.len;
+      for (const x of segs) len += pm(x.len);
       const w = walk(segs), items = new Array(w.length), at = new Int32Array(w.length);
       for (let k = 0; k < w.length; k++) { items[k] = w[k].s.item; at[k] = w[k].s.k * 2 + (w[k].fwd ? 1 : 0); }
       return X.walk = {gv: X.gv, tracks: tracks.slice(), items, at, len, layer: segs[0]?.layer ?? null, ex: null};
@@ -2291,33 +2301,63 @@ globalThis.WaffleSI = (() => {
     // A pair's lengths and uncoupled runs (diffPairOf lite) from what each segment of its two nets
     // gave (its uncoupled pieces, X.tracks unc), along the nets' walks. Kept with the positive net
     // (P.diff) while both walks, every uncoupled piece (X.uv) and the pair's limit are the same.
+    // With the same walks' order, a net's runs are read again only around the places of the tracks
+    // changed since (X.uc), and its uncoupled length (whole pm) taken apart and put together by
+    // the runs read again (pairs counts the runs kept, read again around changes and read whole).
+    const pairs = K.pairs = {kept: 0, again: 0, whole: 0}, BREAKS = Object.freeze([BREAK]);
+    const uncAt = (X, W, k) => X.tracks?.get(W.items[k].id)?.unc?.[W.at[k] >> 1] || BREAKS;
+    const sameOrder = (A, B) => A === B || A.at.length === B.at.length && A.at.every((x, k) => x === B.at[k] && A.items[k].id === B.items[k].id);
+    // The runs of one net from place k0 (no run going on there) to the first place at or past stop
+    // where none goes on, or the end: each run, its first and last place (rs, re) and length in pm
+    // (rn); u, the summed length; end, where it stopped.
+    function runsFrom(X, W, role, k0, stop) {
+      const out = {runs: [], rs: [], re: [], rn: [], u: 0, end: W.at.length}, its = W.items, at = W.at;
+      let cur = null, cn = 0;
+      for (let k = k0; k < its.length; k++) {
+        if (k >= stop && !cur) { out.end = k; break; }
+        const u = uncAt(X, W, k), fwd = (at[k] & 1) === 1, layer = its[k].layer || "Top";
+        for (let j = 0; j < u.length; j++) {
+          const x = u[fwd ? j : u.length - 1 - j];
+          if (x.coupled === false) {
+            const a = fwd ? x.a : x.b, b = fwd ? x.b : x.a, l = pm(x.len), r = out.runs.length - 1;
+            if (cur && dist(cur.b, a) < 1e-3) { cur.b = b; cur.length = (cn += l) / PM; cur.points.push(b); out.re[r] = k; out.rn[r] = cn; }
+            else { out.runs.push(cur = {role, a, b, length: (cn = l) / PM, points: [a, b], layer}); out.rs.push(k); out.re.push(k); out.rn.push(cn); }
+            out.u += l;
+          } else cur = null;
+        }
+      }
+      return out;
+    }
+    // A net's runs (R, read before along the same walk's order) read again around the places of the
+    // tracks in ids: from the place where no run goes on before the first of them to where none goes
+    // on past the last (one place on, past a changed place's own end), the runs between replaced.
+    function runsAgain(X, W, role, R, ids) {
+      if (!ids?.size) return R;
+      let lo = -1, hi = -1;
+      for (let k = 0; k < W.items.length; k++) if (ids.has(W.items[k].id)) { if (lo < 0) lo = k; hi = k; }
+      if (lo < 0) return R;
+      const lastUnc = k => { const u = uncAt(X, W, k); return u[(W.at[k] & 1) === 1 ? u.length - 1 : 0].coupled === false; };
+      while (lo > 0 && lastUnc(lo - 1)) lo--;
+      const S = runsFrom(X, W, role, lo, hi + 2);
+      let i0 = 0, i1;
+      while (i0 < R.rs.length && R.rs[i0] < lo) i0++;
+      for (i1 = i0; i1 < R.rs.length && R.rs[i1] < S.end; i1++);
+      let u = R.u;
+      for (let i = i0; i < i1; i++) u -= R.rn[i];
+      const cat = f => R[f].slice(0, i0).concat(S[f], R[f].slice(i1));
+      return {runs: cat("runs"), rs: cat("rs"), re: cat("re"), rn: cat("rn"), u: u + S.u, end: W.at.length};
+    }
     function pairOf_(c, pair, P, M, ptracks, ntracks) {
       const p = c.pairs.find(x => x.name === pair.name);
       if (!p) return null;
-      const wp = walkOf(P, ptracks), wn = walkOf(M, ntracks), T = targetFor(c, p.positive, wp.layer ?? wn.layer ?? "Top", null), D = P.diff;
-      if (D && D.M === M && D.wp === wp && D.wn === wn && D.pu === P.uv && D.nu === M.uv && D.max === T.maxUncoupled) return D.diff;
-      const runs = [];
-      let uncP = 0, uncN = 0;
-      for (const [X, W, role] of [[P, wp, "P"], [M, wn, "N"]]) {
-        let cur = null;
-        const its = W.items, at = W.at;
-        for (let k = 0; k < its.length; k++) {
-          const u = X.tracks?.get(its[k].id)?.unc?.[at[k] >> 1] || [BREAK], fwd = (at[k] & 1) === 1, layer = its[k].layer || "Top";
-          for (let j = 0; j < u.length; j++) {
-            const x = u[fwd ? j : u.length - 1 - j];
-            if (x.coupled === false) {
-              const a = fwd ? x.a : x.b, b = fwd ? x.b : x.a;
-              if (cur && dist(cur.b, a) < 1e-3) { cur.b = b; cur.length += x.len; cur.points.push(b); } else runs.push(cur = {role, a, b, length: x.len, points: [a, b], layer});
-              if (role === "P") uncP += x.len; else uncN += x.len;
-            } else cur = null;
-          }
-        }
-      }
-      const lp = wp.len, ln = wn.len;
-      const maxUnc = T.maxUncoupled, diff = {name: p.name, positive: p.positive, negative: p.negative, lengthP: r4(lp), lengthN: r4(ln), skew: r4(Math.abs(lp - ln)),
-        uncoupledP: r4(uncP), uncoupledN: r4(uncN), uncoupled: r4(Math.max(uncP, uncN)), maxUncoupled: maxUnc, runs,
-        status: maxUnc != null && Math.max(uncP, uncN) > maxUnc + 1e-6 ? "fail" : "ok"};
-      P.diff = {M, wp, wn, pu: P.uv, nu: M.uv, max: maxUnc, diff};
+      const wp = walkOf(P, ptracks), wn = walkOf(M, ntracks), T = targetFor(c, p.positive, wp.layer ?? wn.layer ?? "Top", null), D = P.diff, maxUnc = T.maxUncoupled;
+      if (D && D.M === M && D.wp === wp && D.wn === wn && D.pu === P.uv && D.nu === M.uv && D.max === maxUnc) { pairs.kept++; return D.diff; }
+      let R;
+      if (D && D.M === M && D.max === maxUnc && P.uc !== ALL && M.uc !== ALL && sameOrder(D.wp, wp) && sameOrder(D.wn, wn)) { pairs.again++; R = [runsAgain(P, wp, "P", D.R[0], P.uc), runsAgain(M, wn, "N", D.R[1], M.uc)]; }
+      else { pairs.whole++; R = [runsFrom(P, wp, "P", 0, Infinity), runsFrom(M, wn, "N", 0, Infinity)]; }
+      P.uc = M.uc = null;
+      const diff = pairFigures(p, wp.len, wn.len, R[0].u, R[1].u, maxUnc, R[0].runs.concat(R[1].runs));
+      P.diff = {M, wp, wn, pu: P.uv, nu: M.uv, max: maxUnc, diff, R};
       return diff;
     }
     // What it keeps (a test of its size: an analysis followed edit after edit keeps what one made
