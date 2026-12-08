@@ -234,14 +234,41 @@ async function main(){
     const derive=fn=>{fn(doc());U.touch(project);};
     derive(x=>PP.apply(x,defs,{}));
     const before=PP.reuse.stats.inputHits;
-    for(let k=0;k<14;k++){
+    // The editor's signing keeps what it signed, by polygon (keptSigning): after each step its
+    // signatures are the ones a pass from nothing gives, and a polygon no changed item reaches is
+    // not read.
+    let last=null,keptRuns=0,stood=0,read=0;
+    const signed=text=>{
+      U.sync();
+      const kept=PP._internal.signedKept(doc(),defs,project);
+      assert.ok(kept,"the journal covers the board, "+text);
+      assert.equal(J(kept.signatures),J(PP.polygonSignatures(doc(),defs,{project})),"kept signatures, "+text);
+      // The counts are of the kept state (a rule or outline change, or an Undo, starts another).
+      const more=last&&kept.stats.passes===last.passes+1,was=more?last:{narrowed:0,stood:0,signed:0};
+      if(kept.stats.narrowed>was.narrowed){keptRuns++;stood+=kept.stats.stood-was.stood;read+=kept.stats.signed-was.signed;}
+      last=kept.stats;
+    };
+    for(let k=0;k<40;k++){
       const r=rnd();
       if(r<.6||!history.length)step(x=>edit(x,()=>{},null));
       else{const here=U.mark(project,{current:doc().id});U.jump(history,future,here,r<.85?-1:1);project=U.root();U.touch(project);}
+      signed("undo store step "+k);
       const ref=full(doc());let got=null;
       derive(x=>{PP.apply(x,defs,{});got=J(x.pcbDrawing.pours.filter(g=>g.polygon!=null));});
       assert.equal(got,ref,"undo store step "+k);steps++;
+      signed("undo store step "+k+", poured");
     }
+    // A footprint that is not the project's own (here the built-in parts) can change with no record
+    // in the journal: its words are read at every pass.
+    {
+      const used=doc().items.find(i=>i.kind==="part"),def=defs.get(used.def),pad=def.footprint.pads[0],w=pad.w;
+      signed("before a built-in footprint changes");
+      pad.w=w*1.5;
+      signed("a built-in footprint changed in place");
+      pad.w=w;
+      signed("the built-in footprint is back");
+    }
+    assert.ok(keptRuns>30&&stood>100&&read>100,"the editor's signing kept the polygons no change reached: "+stood+" kept, "+read+" read in "+keptRuns+" passes");
     assert.ok(PP.reuse.stats.inputHits>before,"the undo journal gives input-key hits: "+J(PP.reuse.stats));
     U.reset();
   }

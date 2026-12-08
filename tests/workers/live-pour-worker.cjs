@@ -13,10 +13,33 @@ for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.
   "zip.js", "fab-outputs.js"])
   require(appFileFrom(app,file));
 
+// POUR_SOLVERS=1 (tests/workers/live-pour-solvers.cjs): the refill worker gets nested workers, so it
+// hands its solves to solve workers as it does in a browser (live-pour-worker.js solverPool,
+// polygon-pour.js repourParallel and stickySolveSource).
+// The solve workers take the Rust/WebAssembly core, as the refill worker does when the editor has it.
+const withSolvers = process.env.POUR_SOLVERS === "1";
+if (withSolvers) require(resolve(app,"engine-core.js"));
 const bootstrap = `
-  const {parentPort, workerData:app} = require("node:worker_threads");
+  const {parentPort, workerData:{app, solvers}, Worker:Thread} = require("node:worker_threads");
   const {readFileSync} = require("node:fs");
   const {resolve} = require("node:path");
+  if (solvers) {
+    const sources = new Map();
+    globalThis.Blob = class { constructor(parts) { this.text = parts.join(""); } };
+    URL.createObjectURL = blob => { const id = "blob:test/" + sources.size; sources.set(id, blob.text); return id; };
+    globalThis.Worker = class {
+      constructor(url) {
+        const shim = 'const {parentPort} = require("node:worker_threads"); globalThis.postMessage = (data, transfer) => parentPort.postMessage(data, transfer); globalThis.onmessage = null;';
+        const w = this.w = new Thread(shim + sources.get(url) + ';parentPort.on("message", data => globalThis.onmessage({data}));', {eval:true});
+        w.on("message", data => this.onmessage?.({data}));
+        w.on("error", e => this.onerror?.(e));
+        parentPort.postMessage({type:"test-solver-started"});
+      }
+      postMessage(data, transfer) { this.w.postMessage(data, transfer); }
+      terminate() { return this.w.terminate(); }
+    };
+    Object.defineProperty(globalThis, "navigator", {value:{hardwareConcurrency:8}, configurable:true});
+  }
   globalThis.importScripts = (...files) => {
     for (const file of files) new Function("require", "module", readFileSync(resolve(app,"packages","pcb-pours",file),"utf8"))();
   };
@@ -27,11 +50,11 @@ const bootstrap = `
 const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore;
 G.document = {baseURI:"https://waffle.test/app/index.html"};
 G.Worker = Worker;
-let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, crashNext = false;
+let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, crashNext = false, solversStarted = 0;
 G.WaffleWorkerPool = {script(name) {
   assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
   workers++;
-  const w = new Worker(bootstrap, {eval:true, workerData:app});
+  const w = new Worker(bootstrap, {eval:true, workerData:{app, solvers:withSolvers}});
   const client = {
     postMessage(data) {
       if (data.type === "refill") {
@@ -47,6 +70,7 @@ G.WaffleWorkerPool = {script(name) {
     terminate() {return w.terminate();}
   };
   w.on("message", data => {
+    if (data.type === "test-solver-started") { solversStarted++; return; }
     if (data.type === "result" && holdResult && !held) {
       held = () => client.onmessage?.({data});
       return;
@@ -283,10 +307,212 @@ async function main() {
   assert.equal(P.live.last.transport.mode,"scoped-snapshot","dynamic rules refresh query anchors and project context");
   move(11.75);
   await settle("room query inputs change on the next edit");
-  assert.equal(P.live.last.transport.mode,"scoped-snapshot");
+  // An item edit alone travels as rows; the worker gives its project, board and item array new
+  // identities so the room query is read again. The copper below must equal a native save's.
+  assert.equal(P.live.last.transport.mode,"scoped-journal");
   const scoped = nativeRoundTrip(project), typedBoard = scoped.documents.find(d => d.kind === "pcb");
   assert.deepEqual(P.stale(typedBoard,defs,{project:scoped}),[],"native save keeps typed-rule copper current");
   assert.deepEqual(typedBoard.pcbDrawing.pours.map(r => r.data),board.pcbDrawing.pours.map(r => r.data));
+  // The track leaves the room and returns. Each time its clearance follows the room rule in the
+  // worker's mirror, whose rows are the ones it held: the copper equals a repour from nothing.
+  // The room rule decides the copper only while the track is in the room (checked on a saved copy).
+  const ruleMatters = () => {
+    const copy = nativeRoundTrip(project), b = copy.documents.find(d => d.kind === "pcb");
+    const copper = () => P.repourAll(b,defs,{project:copy,reuse:false}).regions.map(r => r.data).join("|");
+    const on = copper();
+    WaffleProjectRules.edit(copy, book => { book.list.find(r => r.name === "Wide room").enabled = false; });
+    return on !== copper();
+  };
+  // A via enters the board inside the room, leaves it and returns (the track is wider than the room,
+  // so the room rule never names it).
+  const via = {id:"room-via",kind:"via",layer:"Multi",net:"SIG",x:15,y:13,diameter:.65,drill:.3};
+  const place = fn => host.edit(fn);
+  for (const [step,inside] of [[() => board.items.push(via),true],[() => { via.x = 30; },false],[() => { via.x = 16; },true],[() => { via.x = 31; via.y = 20; },false],[() => { via.x = 17; via.y = 12; },true]]) {
+    place(step);
+    await settle("a via crosses the room's boundary");
+    assert.equal(P.live.last.transport.mode,"scoped-journal");
+    const fresh = P.repourAll(board,defs,{project,reuse:false});
+    assert.deepEqual(board.pcbDrawing.pours.map(r => r.data),fresh.regions.map(r => r.data),"copper with the via at " + via.x + ", " + via.y);
+    assert.equal(ruleMatters(),inside,"the room rule decides the copper with the via at " + via.x + ", " + via.y + ": " + inside);
+    assert.deepEqual(P.stale(board,defs,{project}),[],"the mirror signs the copper as the editor reads it, the via at " + via.x + ", " + via.y);
+  }
+  // More vias, in and out of the room, then moved one at a time, some across the room's boundary: the
+  // mirror signs each pour from what the unchanged rows gave it last time (their scoped clearance
+  // gaps and connect decisions) and reads only the changed rows through the rules. Its signatures
+  // must be the ones the editor computes from nothing, and the copper a full repour's.
+  {
+    const more = [[12,10],[14,16],[20,11],[23,15],[28,10],[30,16],[8,6]].map(([x,y],k) => ({id:"more-via-" + k,kind:"via",layer:"Multi",net:k % 2 ? "SIG" : "GND",x,y,diameter:.65,drill:.3}));
+    place(() => board.items.push(...more));
+    await settle("more vias");
+    // The editor's own signing keeps what it signed too (polygon-pour.js keptSigning): by the undo
+    // journal, the rules kit and each item's box at the last pass. Its signatures are the ones a
+    // pass from nothing gives. (Every pour here spans the board, so each pass reads them all, row by
+    // row; tests/pcb/repour-incremental.cjs has pours an edit does not reach.)
+    let keptPasses = 0, mended = 0;
+    const check = text => {
+      const kept = P._internal.signedKept(board,defs,project);
+      assert.ok(kept,"the editor's signing keeps what it signed, " + text);
+      assert.deepEqual(kept.signatures,P.polygonSignatures(board,defs,{project}),"kept signatures " + text);
+      keptPasses = kept.stats.narrowed;
+      assert.deepEqual(P.stale(board,defs,{project}),[],"signatures " + text);
+      assert.deepEqual(board.pcbDrawing.pours.map(r => r.data),P.repourAll(board,defs,{project,reuse:false}).regions.map(r => r.data),"copper " + text);
+      // How the mirror prepared each pour it refilled: from the changed rows alone (mended), or not at all.
+      for (const st of Object.values(P.live.last.polygons || {})) if (st.preparedItems?.mended) mended++;
+    };
+    // An edit, the refill it starts, and the checks above.
+    const step = async (fn, label, text) => { place(fn); await settle(label); check(text); };
+    check("with more vias");
+    const moves = [[0,29,12],[4,13,12],[2,20.4,11.2],[0,12.5,10.5],[5,21,13],[6,11,9],[3,23.3,15.1],[4,28,10]];
+    for (const [k,x,y] of moves) {
+      place(() => { more[k].x = x; more[k].y = y; });
+      await settle("one of several vias moves");
+      assert.equal(P.live.last.transport.mode,"scoped-journal");
+      check("after via " + k + " moved to " + x + ", " + y);
+    }
+    // A moved via gives each pour as many shapes as before: the mirror prepares that row alone and
+    // writes it over what the row gave (polygon-pour.js prepareSteps; tests/pcb/pour-mend.cjs).
+    assert.ok(mended >= 3 * moves.length - 3,"the mirror mended its pours' preparations: " + mended + " in " + moves.length + " moves");
+    // The same with Remove Necks on every pour: island shaping is solved in full each time, and the
+    // refill finishes only the copper that changed (the rings the last solution already had come back
+    // as the arrays it had). The regions, their true arcs included, must still be a full repour's.
+    await step(() => { for (const p of board.items) if (p.kind === "polygon" && !p.cutout) p.neckWidth = .3; }, "Remove Necks on", "with Remove Necks");
+    for (const [k,x,y] of [[0,13,10],[2,19,12],[3,22.6,14.2],[5,29,15],[0,13.4,10.2],[2,19,12.5]]) {
+      await step(() => { more[k].x = x; more[k].y = y; }, "a via moves beside shaped copper", "with Remove Necks after via " + k + " moved to " + x + ", " + y);
+    }
+    await step(() => { for (const p of board.items) if (p.kind === "polygon") delete p.neckWidth; }, "Remove Necks off", "without Remove Necks again");
+    await step(() => { board.items.splice(board.items.indexOf(more[1]),1); more[3].net = "GND"; }, "a via is deleted and another changes net", "after a deletion and a net change");
+    // One job deletes a via and adds another: as many rows as before, most of them at another place
+    // in the list. The table of rows the mirror keeps for signing goes by the order of the rows, not
+    // their number, so the next edit (a via whose place shifted) is still read as itself. Then a pour
+    // becomes a cutout and a pour again: a row that leaves that table and enters it.
+    const swap = {id:"swap-via",kind:"via",layer:"Multi",net:"GND",x:25,y:12,diameter:.65,drill:.3};
+    await step(() => { board.items.splice(board.items.indexOf(more[0]),1); board.items.push(swap); }, "a via is deleted and another added in one edit", "after a deletion and an addition in one edit");
+    await step(() => { more[4].x = 27; more[4].y = 11.5; }, "a via whose place in the list shifted moves", "after a via whose place in the list shifted moved");
+    // A field of vias: many rows near each pour, each via moved in place a mended preparation.
+    // (Overlays without snap rounding, as here, are patched in the refill worker; a solve worker plans
+    // a snap-rounded pour from the places a mend wrote: tests/pcb/pour-mend.cjs, engine-pour.cjs.)
+    const field = [];
+    for (let i = 0; i < 12; i++) for (let j = 0; j < 8; j++) field.push({id:"field-" + i + "-" + j,kind:"via",layer:"Multi",net:"SIG",x:4.2 + i * 2.7,y:17 + j * 1.4,diameter:.45,drill:.2});
+    await step(() => board.items.push(...field), "a field of vias", "with a field of vias");
+    for (const [k,dx,dy] of [[5,.3,.1],[40,-.2,.25],[77,.15,-.1],[5,-.3,-.1],[60,.4,0],[40,.2,-.25]]) {
+      await step(() => { field[k].x += dx; field[k].y += dy; }, "a via of the field moves", "after field via " + k + " moved by " + dx + ", " + dy);
+    }
+    // A deleted via comes back by Undo while another is deleted, in one refill: the row returns to
+    // its place in the list, so the rows after it shift and the list is as long as before. (Undo
+    // brings the earlier copper back too, so the mirror takes the board anew.)
+    await step(() => { board.items.splice(board.items.indexOf(more[3]),1); }, "a via is deleted", "after a via was deleted");
+    host.undo();
+    await step(() => { board.items.splice(board.items.indexOf(more[6]),1); }, "the via returns by Undo and another is deleted", "after Undo of a deletion with another deletion");
+    await step(() => { more[4].x = 26.2; more[4].y = 12.2; }, "a via moves after the list shifted", "after a via moved in the shifted list");
+    const turned = board.items.find(i => i.kind === "polygon" && !i.cutout && i.id !== "top");
+    await step(() => { turned.cutout = true; }, "a pour becomes a cutout", "with a pour turned into a cutout");
+    await step(() => { more[5].x = 12; more[5].y = 14; }, "a via moves beside the cutout", "after a via moved beside the cutout");
+    await step(() => { delete turned.cutout; }, "the cutout becomes a pour again", "with the pour back");
+    await step(() => { more[5].x = 10.5; more[5].y = 9.5; }, "a via moves in the pour that came back", "after a via moved in the pour that came back");
+    await step(() => { for (const v of [...more,swap]) if (board.items.includes(v)) board.items.splice(board.items.indexOf(v),1); }, "the vias are deleted", "without the vias");
+    assert.ok(keptPasses > 8,"the editor's signing went by the journal: " + keptPasses + " passes");
+    // A rule bound to one part, for what lies within 3 mm of it: moving the part changes what the rule
+    // gives the vias near where it was and where it is, though they were not edited. The rules kit
+    // names them, and both keepers (the mirror's and the editor's) read them again.
+    {
+      const partDef = {id:"near-def",name:"Anchor",footprint:{pads:[{number:"1",x:0,y:0,w:.6,h:.6,shape:"rect",layer:"Top"}],shapes:[]}};
+      const anchor = {id:"near-anchor",kind:"part",def:partDef.id,x:12,y:12,angle:0,ref:"A1",pinNets:{}};
+      const near = [[13.2,13],[27,14.5]].map(([x,y],k) => ({id:"near-via-" + k,kind:"via",layer:"Multi",net:"SIG",x,y,diameter:.65,drill:.3}));
+      const source = "object near origin of A1 within 3 mm", at = source.indexOf("A1");
+      place(() => {
+        project.library.push(partDef); defs.set(partDef.id,partDef);
+        board.items.push(anchor,...near);
+        WaffleProjectRules.edit(project, book => {
+          const base = book.list.find(r => r.type === "clearance" && WaffleDesignQueryRecord.isAll(r.scope));
+          for (const r of book.list) if (r.type === "clearance") r.priority++;
+          book.list.push({...base,id:"near-clearance",name:"Near",gap:.75,priority:1,scope2:normal,
+            scope:{languageVersion:1,source,bindings:[{id:"anchor",name:"A1",span:[at,at + 2],target:{scope:"item",docId:board.id,itemId:anchor.id}}]}});
+        });
+      });
+      await settle("a rule for what is near a part");
+      check("with a rule for what is near a part");
+      const data = () => JSON.stringify(board.pcbDrawing.pours.map(r => r.data));
+      const first = data();
+      for (const [x,y] of [[26,13.5],[12.4,12.2],[26.5,14],[19,13]]) {
+        await step(() => { anchor.x = x; anchor.y = y; }, "the rule's part moves", "with the rule's part at " + x + ", " + y);
+      }
+      assert.ok(keptPasses >= 4,"the rule's part moved under kept signing: " + keptPasses + " passes");
+      assert.notEqual(data(),first,"the rule near the part decides copper");
+      place(() => {
+        for (const v of [anchor,...near]) board.items.splice(board.items.indexOf(v),1);
+        project.library.splice(project.library.indexOf(partDef),1); defs.delete(partDef.id);
+        WaffleProjectRules.edit(project, book => {
+          book.list.splice(book.list.findIndex(r => r.id === "near-clearance"),1);
+          for (const r of book.list) if (r.type === "clearance") r.priority--;
+        });
+      });
+      await settle("the rule and its part are removed");
+      check("without the rule near a part");
+    }
+    // A part with one pad on Top moves over the board. The pour on Bottom is refilled with the others
+    // (a pour's signature goes by every part near it), but the part gives it nothing, before or
+    // after: its preparation stands and so does its copper, without a solve (prepareSteps,
+    // standingPour). The pours on Top read the part. Then a via beside the part: Bottom reads that.
+    {
+      const smd = {id:"smd-def",name:"Smd",footprint:{pads:[{number:"1",x:0,y:0,w:.8,h:.8,shape:"rect",layer:"Top"}],shapes:[]}};
+      const part = {id:"smd-part",kind:"part",def:smd.id,x:9,y:9,angle:0,ref:"S1",pinNets:{}};
+      await step(() => { project.library.push(smd); defs.set(smd.id,smd); board.items.push(part); }, "a surface-mount part", "with a surface-mount part");
+      const mode = id => P.live.last.polygons[id]?.area?.stage1?.mode;
+      let stood = 0;
+      for (const [x,y] of [[14,11],[21,13],[27,12],[18,15],[18.4,15.2]]) {
+        const before = JSON.stringify(board.pcbDrawing.pours.filter(r => r.polygon === "bottom").map(r => r.data));
+        await step(() => { part.x = x; part.y = y; }, "the surface-mount part moves", "with the surface-mount part at " + x + ", " + y);
+        assert.notEqual(mode("top"),"stands","the pour on the part's layer reads it, at " + x + ", " + y);
+        if (mode("bottom") === "stands") stood++;
+        assert.equal(JSON.stringify(board.pcbDrawing.pours.filter(r => r.polygon === "bottom").map(r => r.data)),before,"the part does not change the copper under it");
+      }
+      assert.ok(stood >= 4,"the pour under a surface-mount part stood: " + stood + " of 5 moves");
+      const beside = {id:"smd-via",kind:"via",layer:"Multi",net:"SIG",x:19.6,y:15.2,diameter:.65,drill:.3};
+      await step(() => { part.x = 18.6; board.items.push(beside); }, "a via lands while the part moves", "with a via beside the part");
+      assert.notEqual(mode("bottom"),"stands","a via through the board is read by the pour under the part");
+      await step(() => { part.y = 14.6; }, "the part moves beside the via", "with the part moved beside the via");
+      assert.equal(mode("bottom"),"stands","the via stays, the part moves: the pour under it stands again");
+      // The earlier pour on Top changes its own clearance. Nothing the later pour prepares from
+      // changed, but the copper it clears did: its preparation stands and its copper does not.
+      const top = board.items.find(i => i.id === "top"), second = () => JSON.stringify(board.pcbDrawing.pours.filter(r => r.polygon === "second").map(r => r.data));
+      const narrow = second();
+      await step(() => { top.clearance = .6; }, "the earlier pour's clearance grows", "with a wider clearance on the earlier pour");
+      assert.notEqual(mode("second"),"stands","the later pour clears the earlier pour's new copper");
+      await step(() => { delete top.clearance; }, "the earlier pour's clearance is as it was", "with the earlier pour's clearance back");
+      assert.equal(second(),narrow,"the later pour's copper is back");
+      place(() => {
+        for (const v of [part,beside]) board.items.splice(board.items.indexOf(v),1);
+        project.library.splice(project.library.indexOf(smd),1); defs.delete(smd.id);
+      });
+      await settle("the surface-mount part and the via are removed");
+      check("without the surface-mount part");
+    }
+  }
+  place(() => { board.items.splice(board.items.indexOf(via),1); });
+  await settle("the via is deleted");
+  assert.deepEqual(board.pcbDrawing.pours.map(r => r.data),P.repourAll(board,defs,{project,reuse:false}).regions.map(r => r.data));
+
+  // What an edit touches beyond the edited objects comes from the rules kit's scope table: the tile
+  // preview and the reuse of prepared inputs go by it (scopeTouched: the unedited items, or null for
+  // any of them).
+  {
+    assert.equal(P._internal.narrowScopes(board,defs,project),true,"a room scope can be narrowed");
+    const table = P._internal.scopeTable(), row = board.items.find(item => item.id === "track");
+    assert.equal(P._internal.scopeTouched(table,board,defs,project,null),null,"the first reading names every object");
+    assert.deepEqual(P._internal.scopeTouched(table,board,defs,project,{ids:new Set([row.id]),items:new Map([[row.id,row]])}),[],"a moved track touches no other object");
+    assert.equal(P._internal.scopeTouched(table,board,defs,project,null),null,"a change that is not only items names every object");
+  }
+  // The refill worker stays warm between edits while live pours are on and its board is in view
+  // (the client's idle timer asks; tests/checks/drc-worker-mirror.cjs covers the timer).
+  assert.equal(P._internal.keepRefillWorker(),true,"live pours on a mirrored board keep the refill worker");
+  {
+    const power = globalThis.WafflePower;
+    globalThis.WafflePower = {...power, efficient:() => true};
+    assert.equal(P._internal.keepRefillWorker(),false,"energy saving lets it retire");
+    globalThis.WafflePower = {...power, visible:() => false};
+    assert.equal(P._internal.keepRefillWorker(),false,"a hidden editor lets it retire");
+    globalThis.WafflePower = power;
+  }
 
   P.live.useWorker(false);
   const last = commits;
@@ -575,5 +801,9 @@ const cases = [
 ];
 globalThis.__testDone = (async () => {
   for (const [check, fixture] of cases) await check(fixture);
+  if (withSolvers) {
+    assert.ok(solversStarted >= 2, "the refill worker started its solve workers: " + solversStarted);
+    console.log("solve workers: " + solversStarted + " started");
+  }
 })().finally(() => P.live.reset());
 if (require.main === module) globalThis.__testDone.catch(e => {console.error(e);process.exitCode=1;});

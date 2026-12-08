@@ -184,4 +184,47 @@ console.log("PASS fracture: " + cases.length + " ring sets identical to the refe
     console.log("PASS parallel repour (" + label + "): " + a.d.pcbDrawing.pours.length + " regions identical; dependency chains " +
       deps.map((x, k) => k + ":" + (x.join(",") || "-")).join(" "));
   }
+  // A pool whose workers keep each solve key's cache (the live refill's: slotFor, free, left, cost),
+  // every key's home worker 0 at first. repourParallel posts a solve only to a free worker, so no
+  // worker ever holds two; a key never solved goes to any free worker; a solved key moves to a free
+  // worker only when its cold solve there beats the wait at its own. The copper is the serial copper.
+  {
+    const slottedPool = (size, cold) => {
+      const home = new Map(), jobs = new Array(size).fill(0), seen = new Set(), log = {posts: 0, moves: 0, doubled: 0, used: new Set()};
+      const keyOf = r => r.id + ":" + r.stage + (r.part ? "j" : "");
+      const homeOf = r => { const k = keyOf(r); if (!home.has(k)) home.set(k, 0); return k; };
+      return {size, available: true, busy: true, log, gather: () => { for (const k of home.keys()) home.set(k, 0); },
+        slotFor: r => home.get(homeOf(r)),
+        free: i => jobs[i] === 0,
+        left: i => jobs[i] ? 40 : 0,
+        cost: r => seen.has(keyOf(r)) ? {warm: 5, cold} : {warm: -1, cold: -1},
+        run(task, transfer, progress, retry, route, to) {
+          const k = homeOf(route);
+          if (to != null && to !== home.get(k)) { log.moves++; home.set(k, to); }
+          const at = home.get(k);
+          log.posts++; log.used.add(at); if (jobs[at]) log.doubled++; jobs[at]++;
+          return new Promise((ok, no) => setTimeout(() => {
+            jobs[at]--; seen.add(k);
+            try { ok(PP._internal.core.solve(task)); } catch (e) { no(e); }
+          }, 1));
+        }};
+    };
+    const a = board(40, layout), copy = () => { const p = JSON.parse(JSON.stringify(a.p)); return {p, d: p.documents[0], defs: new Map(p.library.map(x => [x.id, x]))}; };
+    PP.apply(a.d, a.defs, {project: a.p});
+    for (const [cold, label] of [[1, "cheap cold solves"], [30, "cold solves dearer than warm ones, cheaper than the wait"], [1e9, "dear cold solves"]]) {
+      const pool = slottedPool(4, cold);
+      for (let round = 0; round < 2; round++) {
+        // (round 1: every key back on worker 0, each one solved before)
+        if (round) pool.gather();
+        const b = copy(), moves = pool.log.moves;
+        PP.apply(b.d, b.defs, {project: b.p, result: await PP.repourParallel(b.d, b.defs, {project: b.p, reuse: false}, pool)});
+        assert.equal(json(b.d), json(a.d), label + ", round " + round + ": the serial copper");
+        assert.equal(pool.log.doubled, 0, label + ": a solve was posted to a busy worker");
+        if (round === 0) assert.ok(pool.log.used.size > 1, label + ": keys never solved go to free workers");
+        else if (cold < 1e9) assert.ok(pool.log.moves > moves, label + ": solved keys move to free workers");
+        else assert.equal(pool.log.moves, moves, label + ": no solved key moves");
+      }
+    }
+    console.log("PASS parallel repour on workers that keep caches: no worker given two solves; keys move only when that is sooner");
+  }
 })().catch(e => { console.log("FAIL " + (e && e.stack || e)); throw e; });
