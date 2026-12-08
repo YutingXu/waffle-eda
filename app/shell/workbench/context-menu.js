@@ -975,7 +975,7 @@ globalThis.WaffleContextMenu = (() => {
     const copper = new Set(["track", "arc", "via"]), gone = d.items.filter(i => copper.has(i.kind) && i.net === n && !i.locked);
     if (!gone.length) {host.info(t("ctx.net_no_copper", {net:n})); return;}
     const ids = new Set(gone.map(i => i.id));
-    host.edit(() => {d.items = d.items.filter(i => !ids.has(i.id)); (globalThis.Waffle?.pruneOrphanMeanders || globalThis.WaffleLength?.cleanupMeanders)?.(d, ids);});
+    host.edit(() => {d.items = d.items.filter(i => !ids.has(i.id)); globalThis.Waffle.pruneOrphanMeanders(d, ids);});
     host.select([]); host.info(gone.length === 1 ? t("ctx.net_deleted_one", {net:n}) : t("ctx.net_deleted", {count:gone.length, net:n}));
   }
   async function drcFix(host) {

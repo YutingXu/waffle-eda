@@ -469,4 +469,122 @@ const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key =
   near(finSys.rails[0].report.loads[0].drop, syncSys.rails[0].report.loads[0].drop, 1e-9, "prepareSystem + finalizeSystem matches analyzeSystem");
 }
 
+// ---- 11. Linked schematic+PCB variant precedence, null parameter delete, bare DNP & bare numbers -
+{
+  const dCap = def("c0402", [rect(1, -0.5, 0, 0.5, 0.5), rect(2, 0.5, 0, 0.5, 0.5)], {parameters: {ESR: "95m"}});
+  const dCapAlt = def("c0805", [rect(1, -1, 0, 1, 1), rect(2, 1, 0, 1, 1)], {value: "47uF", parameters: {ESR: "4m"}});
+  const dBead = def("fb", [rect(1, -0.5, 0, 0.5, 0.5), rect(2, 0.5, 0, 0.5, 0.5)]);
+  const dSrc = def("p2", [rect(1, 0, 0, 1, 1), rect(2, 0, 10, 1, 1)]);
+  const defs = new Map([["c0402", dCap], ["c0805", dCapAlt], ["fb", dBead], ["p2", dSrc]]);
+  const pcbDoc = board([
+    part("j1", "J1", "p2", 0, 0, {1: "3V3", 2: "GND"}),
+    part("u1", "U1", "p2", 40, 0, {1: "3V3_FILT", 2: "GND"}),
+    part("fb1", "FB1", "fb", 20, 0, {1: "3V3", 2: "3V3_FILT"}, {link: "L_FB1", value: "600R", parameters: {DCR: "50m", ESL: "100n"}}),
+    part("c1", "C1", "c0402", 10, 5, {1: "3V3", 2: "GND"}, {link: "L_C1", value: "22uF", parameters: {ESR: "8m", ESL: "0.7n"}}),
+    part("c2", "C2", "c0402", 12, 5, {1: "3V3", 2: "GND"}, {link: "L_C2", value: "22uF", parameters: {ESR: "8m"}}),
+    part("c3", "C3", "c0402", 14, 5, {1: "3V3", 2: "GND"}, {link: "L_C3", value: "100nF", parameters: {ESR: "50m"}}),
+    part("c4", "C4", "c0402", 16, 5, {1: "3V3", 2: "GND"}, {link: "L_C4", value: "100nF", parameters: {DNP: ""}}),
+    part("c5", "C5", "c0402", 18, 5, {1: "3V3", 2: "GND"}, {value: "bad", parameters: {C: "1"}})
+  ]);
+  // Linked schematic carries different values/parameters that must NOT shadow PCB when unoverridden.
+  const schDoc = {
+    kind: "schematic", id: "sch-var", name: "Sch", items: [
+      {id: "s-fb1", kind: "part", ref: "FB1", def: "fb", link: "L_FB1", value: "10R", parameters: {DCR: "0.4", ESL: "500n"}},
+      {id: "s-c1", kind: "part", ref: "C1", def: "c0402", link: "L_C1", value: "100nF", parameters: {ESR: "50m", ESL: "2n"}},
+      {id: "s-c2", kind: "part", ref: "C2", def: "c0402", link: "L_C2", value: "100nF", dnp: true, parameters: {ESR: "50m"}},
+      {id: "s-c3", kind: "part", ref: "C3", def: "c0402", link: "L_C3", value: "100nF", parameters: {ESR: "50m"}},
+      {id: "s-c4", kind: "part", ref: "C4", def: "c0402", link: "L_C4", value: "100nF", parameters: {DNP: ""}}
+    ]
+  };
+  const project = {
+    version: 1,
+    library: [dCap, dCapAlt, dBead, dSrc],
+    documents: [schDoc, pcbDoc],
+    variants: [
+      {id: "v-params", name: "ParamsOnly", parts: {L_C1: {params: {ESR: "3m"}}, L_C2: {fitted: true}, L_C3: {params: {ESR: null}}, L_FB1: {params: {L: "1"}}}},
+      {id: "v-alt", name: "AltDef", parts: {L_C1: {alternate: {def: "c0805"}}}}
+    ]
+  };
+  const spec = {net: "3V3", voltage: 3.3, source: {ref: "J1"}, loads: [{ref: "U1", current: 1}], returnNet: "GND"};
+  // Base build: PCB C1 (22uF, 8mΩ, 0.7nH) and PCB FB1 (50mΩ, 100nH) win over schematic; C2 excluded (sch dnp); C4 excluded (bare DNP "").
+  const discBase = P.discoverSeries(pcbDoc, defs, spec, new Set(), {project});
+  assert.equal(discBase.parts.length, 1);
+  near(discBase.parts[0].r, 0.05, 1e-6, "unoverridden PCB DCR wins over schematic DCR");
+  near(discBase.parts[0].l, 1e-7, 1e-6, "unoverridden PCB ESL wins over schematic ESL");
+
+  const acBase = P.analyzeAC(pcbDoc, defs, spec, P.normalize({}), {project});
+  assert.deepEqual(acBase.decaps.map(c => c.ref), ["C5", "C1", "C3"], "base excludes C2 (schematic dnp) and C4 (bare DNP flag '')");
+  const c1Base = acBase.decaps.find(c => c.ref === "C1");
+  near(c1Base.c, 22e-6, 1e-6, "unoverridden PCB capacitance 22uF wins over schematic 100nF");
+  near(c1Base.esr, 0.008, 1e-6, "unoverridden PCB ESR 8m wins over schematic 50m");
+  near(c1Base.esl, 0.7e-9, 1e-6, "unoverridden PCB ESL 0.7n wins over schematic 2n");
+  near(acBase.decaps.find(c => c.ref === "C5").c, 1, 1e-6, "bare positive integer string C:'1' parsed consistently");
+
+  // ParamsOnly variant: {params:{ESR:"3m"}} keeps PCB 22uF & 0.7nH; {fitted:true} fits C2 with PCB 22uF/8m; {params:{ESR:null}} deletes ESR without falling through.
+  const discParams = P.discoverSeries(pcbDoc, defs, spec, new Set(), {project, variant: "v-params"});
+  near(discParams.parts[0].l, 1, 1e-6, "bare positive integer string L:'1' parsed consistently");
+  const acParams = P.analyzeAC(pcbDoc, defs, spec, P.normalize({}), {project, variant: "ParamsOnly"});
+  const c1P = acParams.decaps.find(c => c.ref === "C1"), c2P = acParams.decaps.find(c => c.ref === "C2"), c3P = acParams.decaps.find(c => c.ref === "C3");
+  near(c1P.c, 22e-6, 1e-6, "params-only variant keeps PCB capacitance 22uF instead of schematic 100nF");
+  near(c1P.esr, 0.003, 1e-6, "variant params.ESR overrides PCB ESR");
+  near(c1P.esl, 0.7e-9, 1e-6, "params-only variant keeps unoverridden PCB ESL 0.7n");
+  near(c2P.c, 22e-6, 1e-6, "fitted:true-only variant keeps PCB capacitance 22uF");
+  near(c2P.esr, 0.008, 1e-6, "fitted:true-only variant keeps PCB ESR 8m");
+  near(c3P.esr, 0.02, 1e-6, "params:{ESR:null} deletes ESR and uses 100nF default (0.02 Ω) without falling through to part/def");
+
+  // AltDef variant: alternate def c0805 replaces C1 value and def parameters (47uF, 4mΩ).
+  const acAlt = P.analyzeAC(pcbDoc, defs, spec, P.normalize({}), {project, variant: "AltDef"});
+  const c1Alt = acAlt.decaps.find(c => c.ref === "C1");
+  near(c1Alt.c, 47e-6, 1e-6, "alternate.def updates capacitance to 47uF");
+  near(c1Alt.esr, 0.004, 1e-6, "alternate.def uses alternate def ESR 4m");
+}
+
+// ---- 12. Poured-copper planeCapacitance (Signal & Plane layers with voids, plus corrupt pour fallback)
+{
+  const defs = new Map([["ic", def("ic", [rect(1, 0, 0, 1, 1), rect(2, 2, 0, 1, 1)])]]);
+  const outlinePoly = [[0, 0], [50, 0], [50, 40], [0, 40]]; // 2000 mm^2
+  const voidPoly = [[10, 10], [20, 10], [20, 20], [10, 20]]; // 100 mm^2 void
+  const pourGndVoid = WafflePCBPours.region([outlinePoly, voidPoly], "Inner 1", "GND", {polygon: "pg"});
+  const pourSupFull = WafflePCBPours.region([outlinePoly], "Inner 2", "3V3", {polygon: "ps"});
+  const stSig4 = {version: 1, layers: S.build(["Signal", "Signal", "Signal", "Signal"]).layers};
+  const stPlane4 = fourLayer();
+
+  // 4-layer Signal stackup with poured Inner 1 (1900 mm^2) and Inner 2 (2000 mm^2).
+  const docPouredSig = board([
+    {id: "pg", kind: "polygon", layer: "Inner 1", net: "GND", points: outlinePoly},
+    {id: "ps", kind: "polygon", layer: "Inner 2", net: "3V3", points: outlinePoly},
+    part("u1", "U1", "ic", 10, 10, {1: "3V3", 2: "GND"})
+  ], stSig4, outlinePoly, {pcbDrawing: {pours: [pourGndVoid, pourSupFull]}});
+  const layersSig = S.get(docPouredSig).layers;
+  const i1Sig = layersSig.findIndex(l => l.key === "Inner 1");
+  const coreSig = layersSig[i1Sig + 1];
+  const wantCSig = 8.8541878128e-12 * (coreSig.dk ?? coreSig.er) * (1900 * 1e-6) / (coreSig.thickness * 1e-3);
+  const acPouredSig = P.analyzeAC(docPouredSig, defs, {net: "3V3", voltage: 3.3, source: {ref: "U1"}, loads: [], returnNet: "GND"});
+  near(acPouredSig.plane.areaMM2, 1900, 1e-4, "poured Signal planeCapacitance honors poured void area (1900 mm²)");
+  near(acPouredSig.plane.cF, wantCSig, 1e-4, "poured Signal planeCapacitance matches parallel-plate formula");
+
+  // 4-layer Plane stackup with poured Inner 1 (void) and Inner 2 must NOT fall through to solid 2000 mm² outline.
+  const docPouredPlane = board(docPouredSig.items, stPlane4, outlinePoly, {pcbDrawing: {pours: [pourGndVoid, pourSupFull]}});
+  const acPouredPlane = P.analyzeAC(docPouredPlane, defs, {net: "3V3", voltage: 3.3, source: {ref: "U1"}, loads: [], returnNet: "GND"});
+  near(acPouredPlane.plane.areaMM2, 1900, 1e-4, "poured Plane layer honors poured voids instead of solid outline");
+
+  // Corrupt pour region falls back to underlying unpoured polygon (2000 mm^2).
+  const docBadPour = board(docPouredSig.items, stSig4, outlinePoly, {
+    pcbDrawing: {pours: [{layer: "Inner 1", net: "GND", polygon: "pg", count: 1, data: "!!!"}, pourSupFull]}
+  });
+  const acBadPour = P.analyzeAC(docBadPour, defs, {net: "3V3", voltage: 3.3, source: {ref: "U1"}, loads: [], returnNet: "GND"});
+  near(acBadPour.plane.areaMM2, 2000, 1e-4, "corrupt pour region falls back to polygon outline instead of zeroing area");
+
+  // netCurrent helper for per-pin loads (including behind series parts).
+  const defsNC = new Map([
+    ["fb", def("fb", [rect(1, -0.5, 0, 0.5, 0.5), rect(2, 0.5, 0, 0.5, 0.5)])],
+    ["ld4", def("ld4", [rect(1, 0, 0, 0.5, 0.5), rect(2, 2, 0, 0.5, 0.5), rect(3, 4, 0, 0.5, 0.5), rect(4, 6, 0, 0.5, 0.5)])]
+  ]);
+  const docNC = board([
+    part("fb1", "FB1", "fb", 10, 0, {1: "3V3", 2: "3V3_F"}, {params: {DCR: "0.05"}}),
+    part("u3", "U3", "ld4", 30, 0, {1: "3V3", 2: "3V3", 3: "3V3_F", 4: "3V3_F"})
+  ]);
+  near(P.netCurrent(docNC, defsNC, {net: "3V3", loads: [{ref: "U3", current: 0.5, mode: "per-pin"}, {ref: "U3", current: 0.25, mode: "total"}]}), 2.25, 1e-6, "netCurrent sums per-pin across series sub-nets and total loads");
+}
+
 console.log("pdn-multistage-ac tests passed");

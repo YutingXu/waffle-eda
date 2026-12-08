@@ -112,19 +112,7 @@ globalThis.WaffleViaStubs = (() => {
     row.stubBottom = round(Math.max(0, z1 - (u1 ? u1.z + u1.t : z1)));
     row.stub = Math.max(row.stubTop, row.stubBottom);
     let top2 = row.stubTop, bottom2 = row.stubBottom;
-    const VS = globalThis.WaffleViaStack;
-    const bds = VS?.backdrillsOf ? VS.backdrillsOf(v) : (() => {
-      const bd = v.backdrill;
-      if (!bd || typeof bd !== "object") return [];
-      if (Array.isArray(bd)) return bd.filter(e => e && COPPER.test(e.toLayer || "")).map(e => ({side: (e.side ?? e.from) === "bottom" ? "bottom" : "top", toLayer: e.toLayer, stubMax: e.stubMax}));
-      const list = [];
-      if (bd.top && COPPER.test(bd.top.toLayer || "")) list.push({side: "top", toLayer: bd.top.toLayer, stubMax: bd.top.stubMax});
-      if (bd.bottom && COPPER.test(bd.bottom.toLayer || "")) list.push({side: "bottom", toLayer: bd.bottom.toLayer, stubMax: bd.bottom.stubMax});
-      if (!list.length && COPPER.test(bd.toLayer || "")) list.push({side: bd.from === "bottom" ? "bottom" : "top", toLayer: bd.toLayer, stubMax: bd.stubMax});
-      return list;
-    })();
-    for (const bd of bds) {
-      if (!COPPER.test(bd.toLayer || "")) continue;
+    for (const bd of A().backdrillsOf(v)) {
       const stop = P.copper.get(bd.toLayer), stubMax = finite(bd.stubMax) ? bd.stubMax : .2;
       row.backdrills.push({side: bd.side, stopLayer: bd.toLayer, stubMax});
       if (stop) {
@@ -205,16 +193,17 @@ globalThis.WaffleViaStubs = (() => {
         VS.setBackdrillSide(via, side, spec);
         return;
       }
-      const cur = via.backdrill && typeof via.backdrill === "object" ? via.backdrill : null;
-      const otherSide = side === "bottom" ? "top" : "bottom";
-      let other = null;
-      if (cur && !Array.isArray(cur)) {
-        if (cur[otherSide]?.toLayer) other = {toLayer: cur[otherSide].toLayer, ...(cur[otherSide].stubMax != null ? {stubMax: cur[otherSide].stubMax} : {}), ...(cur[otherSide].diameter != null ? {diameter: cur[otherSide].diameter} : {})};
-        else if (cur.toLayer && (cur.from === "bottom" ? "bottom" : "top") === otherSide) other = {toLayer: cur.toLayer, ...(cur.stubMax != null ? {stubMax: cur.stubMax} : {}), ...(cur.diameter != null ? {diameter: cur.diameter} : {})};
-      }
-      via.backdrill = other
-        ? {[side]: spec, [otherSide]: other}
-        : {from: side, ...spec};
+      const cur = new Map(A().backdrillsOf(via).map(e => [e.side, e]));
+      if (spec && typeof spec === "object" && !Array.isArray(spec) && COPPER.test(spec.toLayer || "")) {
+        const next = {side, toLayer: spec.toLayer};
+        if (finite(spec.stubMax) && spec.stubMax >= 0) next.stubMax = round(spec.stubMax);
+        if (finite(spec.diameter) && spec.diameter > 0) next.diameter = round(spec.diameter);
+        cur.set(side, next);
+      } else cur.delete(side);
+      const pack = e => ({toLayer: e.toLayer, ...(e.stubMax != null ? {stubMax: e.stubMax} : {}), ...(e.diameter != null ? {diameter: e.diameter} : {})});
+      if (!cur.size) { delete via.backdrill; return; }
+      if (cur.size === 1) { const [only] = cur.values(); via.backdrill = {from: only.side, ...pack(only)}; return; }
+      via.backdrill = {top: pack(cur.get("top")), bottom: pack(cur.get("bottom"))};
     };
     if (recommend.from === "both" || (recommend.top && recommend.bottom)) {
       applyOne("top", {toLayer: recommend.top.toLayer, stubMax: recommend.top.stubMax ?? stubMax});

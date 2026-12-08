@@ -327,7 +327,7 @@ globalThis.WaffleXSignals = (() => {
   // belongs to the first (highest-priority) rule of a type that scopes it, as nets do.
   function drc(doc, defs, {R, active, flag, notes, routingIndex, project}) {
     const E = L();
-    const types = ["length", "delay", "matchedLengths", "matchedDelays", "relativeDelay"].filter(t => active(t) && (R.byType[t] || []).some(isXsRule));
+    const types = ["length", "delay", "matchedLengths", "matchedDelays"].filter(t => active(t) && (R.byType[t] || []).some(isXsRule));
     if (!types.length) return;
     if (!E?.xSignalLength || !E?.evaluateGroup) { notes.push("xSignal rules need the length engine (length-tuning.js)."); return; }
     routingIndex ??= E.routingIndex(doc, defs);
@@ -363,17 +363,6 @@ globalThis.WaffleXSignals = (() => {
       }
       const unrouted = ev.members.filter(m => m.status === "unrouted").length;
       if (unrouted) notes.push(g.name + ": " + unrouted + " xSignal" + (unrouted === 1 ? " is" : "s are") + " not routed end to end yet.");
-    }
-    if (types.includes("relativeDelay")) {
-      const T = globalThis.WaffleTiming;
-      if (T?.relativeDelayViolations) {
-        const relRules = (R.byType.relativeDelay || []).filter(isXsRule);
-        for (const {rule: r, violation} of T.relativeDelayViolations(doc, defs, relRules, R, {...options, xsTimingMap: cache, firstAt})) {
-          flag(r, violation);
-        }
-      } else {
-        notes.push("Relative delay checks need the timing module (timing-vision.js).");
-      }
     }
   }
   // First track of the nets, for a marker position.
@@ -697,5 +686,5 @@ globalThis.WaffleXSignals = (() => {
   }
   if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
 
-  return Object.freeze({PRESETS, list, classes, netsOf, add, remove, setClass, discover, classify, plan, apply, addRules, isXsRule, members, ruleGroups, drc, importPinDelays, measure, headless, open, install});
+  return Object.freeze({PRESETS, list, classes, netsOf, add, remove, setClass, discover, classify, plan, apply, addRules, isXsRule, members, ruleGroups, drc, firstAt, importPinDelays, measure, headless, open, install});
 })();

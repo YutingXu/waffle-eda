@@ -124,18 +124,16 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       const cu = doc.stackup.layers.filter(l => l && (l.type === "Signal" || l.type === "Plane"));
       cu.forEach((l, i) => see(l.key || (i === 0 ? "Top" : i === cu.length - 1 ? "Bottom" : "Inner " + i)));
     }
-    const seeBd = bd => {
-      if (!bd || typeof bd !== "object") return;
-      if (Array.isArray(bd)) { bd.forEach(e => see(e?.toLayer)); return; }
-      see(bd.toLayer); see(bd.top?.toLayer); see(bd.bottom?.toLayer);
+    const seeObj = o => {
+      see(o.layer); see(o.fromLayer); see(o.toLayer);
+      for (const bd of globalThis.Waffle.backdrillsOf(o)) see(bd.toLayer);
     };
     for (const item of doc?.items || []) {
-      see(item.layer); see(item.fromLayer); see(item.toLayer);
-      seeBd(item.backdrill);
+      seeObj(item);
       if (item.padStack && typeof item.padStack === "object") Object.keys(item.padStack).forEach(see);
       if (item.kind === "part") {
         const fp = readFootprint(defs, item, doc);
-        for (const p of fp?.pads || []) { see(p.layer); see(p.fromLayer); see(p.toLayer); seeBd(p.backdrill); }
+        for (const p of fp?.pads || []) seeObj(p);
         for (const s of fp?.shapes || []) see(s.layer);
       }
     }
@@ -703,8 +701,9 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const layerPours = (doc?.pcbDrawing?.pours || []).filter(p => p.layer === entry.key);
         const inViaSpan = via => {
           if (VS?.inSpan) return VS.inSpan(via, entry.key) && !VS.backdrilled?.(via, entry.key);
-          const a = copperIndex(via.fromLayer || "Top"), b = copperIndex(via.toLayer || "Bottom"), idx = copperIndex(entry.key);
-          return Math.min(a, b) <= idx && idx <= Math.max(a, b);
+          const a = copperIndex(via.fromLayer || "Top"), b = copperIndex(via.toLayer || "Bottom");
+          const lo = Math.min(a, b), hi = Math.max(a, b), idx = copperIndex(entry.key);
+          return lo <= idx && idx <= hi && !isViaBackdrilled(via, entry.key, lo, hi);
         };
 
         // 1. Tracks, arcs, graphics, vias, pads, polygons on this inner layer
@@ -888,6 +887,16 @@ globalThis.WaffleView3DMeasureLayers = (() => {
   // ---------------------------------------------------------------------------
   // 4. Plated Barrels & Backdrill Bores in 3D
   // ---------------------------------------------------------------------------
+  function isViaBackdrilled(via, layer, lo, hi) {
+    const VS = globalThis.WaffleViaStack;
+    if (VS?.backdrilled) return VS.backdrilled(via, layer);
+    const idx = copperIndex(layer);
+    if (idx < lo || idx > hi) return false;
+    return globalThis.Waffle.backdrillsOf(via).some(bd => {
+      const stop = copperIndex(bd.toLayer);
+      return stop >= lo && stop <= hi && (bd.side === "bottom" ? idx > stop : idx < stop);
+    });
+  }
   function resolveViaSpan(via, elevations) {
     const VS = globalThis.WaffleViaStack;
     const keys = elevations.ordered.map(e => e.key);
@@ -904,25 +913,17 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     const kind = from === keys[0] && to === keys[keys.length - 1]
       ? "via"
       : (VS?.isMicrovia?.(via, keys) ? "microvia" : (from === keys[0] || to === keys[keys.length - 1] ? "blind-via" : "buried-via"));
+    const lo = copperIndex(from), hi = copperIndex(to);
     const connectedLayers = keys.filter(k => {
       const idx = copperIndex(k);
-      return idx >= copperIndex(from) && idx <= copperIndex(to) && !VS?.backdrilled?.(via, k);
+      return idx >= lo && idx <= hi && !isViaBackdrilled(via, k, lo, hi);
     });
     return {from, to, zBot, zTop, kind, connectedLayers};
   }
 
   function resolveBackdrills(via, span, elevations) {
     const VS = globalThis.WaffleViaStack;
-    const entries = VS?.backdrillsOf ? VS.backdrillsOf(via) : (() => {
-      const bd = via?.backdrill;
-      if (!bd || typeof bd !== "object") return [];
-      if (Array.isArray(bd)) return bd.filter(e => e && isCopperKey(e.toLayer)).map(e => ({side: (e.side ?? e.from) === "bottom" ? "bottom" : "top", toLayer: e.toLayer, stubMax: e.stubMax, diameter: e.diameter}));
-      const list = [];
-      if (bd.top && isCopperKey(bd.top.toLayer)) list.push({side: "top", ...bd.top});
-      if (bd.bottom && isCopperKey(bd.bottom.toLayer)) list.push({side: "bottom", ...bd.bottom});
-      if (!list.length && isCopperKey(bd.toLayer)) list.push({side: bd.from === "bottom" ? "bottom" : "top", ...bd});
-      return list;
-    })();
+    const entries = globalThis.Waffle.backdrillsOf(via);
     const out = [];
     for (const bd of entries) {
       if (!isCopperKey(bd.toLayer)) continue;

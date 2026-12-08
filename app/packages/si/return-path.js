@@ -20,14 +20,19 @@ if (!globalThis.WaffleNetIntent && typeof require === "function") require("../in
 //   drc(doc, defs, {R, rules, flag, notes, project}) (rules.js) · suggest(ctx, row) · apply(doc, fix)
 globalThis.WaffleReturnPath = (() => {
   const EPS = 1e-6;
-  const STAGGER_REACH = 2.5;
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
   const r1 = v => Math.round(v * 10) / 10 + 0;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   const isPower = n => globalThis.WaffleSI?.POWER ? globalThis.WaffleSI.POWER.test(n) : !!globalThis.WaffleNetIntent?.isSupply(String(n ?? ""));
-  const isCopper = k => globalThis.WaffleStackup?.copperIndex ? globalThis.WaffleStackup.copperIndex(k) != null : /^(Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/.test(k || "");
+  const isCopper = k => globalThis.WaffleStackup?.copperIndex ? globalThis.WaffleStackup.copperIndex(k) >= 0 : !!globalThis.WaffleSI?.COPPER?.test(k || "");
   const isRef = n => globalThis.WaffleStackup?.isReferenceNet ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0 && n !== "(plane)");
+  const isKeepoutItem = it => globalThis.WafflePCBAppearance?.isKeepout
+    ? globalThis.WafflePCBAppearance.isKeepout(it)
+    : !!it && (it.keepout === true || it.layer === "Keepout" || /^keep-?out/i.test(it.layer || "")) && it.kind !== "part";
+  const blocksViaKeepout = it => globalThis.Waffle?.keepoutBlocks
+    ? globalThis.Waffle.keepoutBlocks(it, "via")
+    : it.keepoutRestrictions == null || !!(it.keepoutRestrictions & 1);
   const segDist = globalThis.WaffleGeometry.pointSegmentDistance;
   const inside = globalThis.WaffleGeometry.inRing;
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
@@ -37,6 +42,23 @@ globalThis.WaffleReturnPath = (() => {
   const putBox = (grid, x0, y0, x1, y1, item) => {
     const cx0 = Math.floor(x0 / CELL), cx1 = Math.floor(x1 / CELL), cy0 = Math.floor(y0 / CELL), cy1 = Math.floor(y1 / CELL);
     for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) pushCell(grid, cellKey(cx, cy), item);
+  };
+  const makeGridQuery = (grid, count, idOf) => {
+    const stamp = new Uint32Array(count);
+    let tick = 0;
+    return (x0, y0, x1, y1, m, visit) => {
+      if (!count) return;
+      if (++tick === 0xffffffff) { stamp.fill(0); tick = 1; }
+      const cx0 = Math.floor((x0 - m) / CELL), cx1 = Math.floor((x1 + m) / CELL);
+      const cy0 = Math.floor((y0 - m) / CELL), cy1 = Math.floor((y1 + m) / CELL);
+      for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) {
+        const list = grid.get(cellKey(cx, cy));
+        if (list) for (let j = 0; j < list.length; j++) {
+          const item = list[j], id = idOf(item);
+          if (stamp[id] !== tick) { stamp[id] = tick; visit(item); }
+        }
+      }
+    };
   };
   const boardBoundary = (doc, o = {}) => {
     const BS = globalThis.WaffleBoardShape;
@@ -60,7 +82,6 @@ globalThis.WaffleReturnPath = (() => {
   function buildObstacles(doc, defs) {
     const A = globalThis.Waffle, obs = [], grid = new Map();
     const add = (ob, x0, y0, x1, y1) => { ob._i = obs.length; obs.push(ob); putBox(grid, x0, y0, x1, y1, ob); };
-    const allowViaKeepout = it => !it.keepoutRestrictions || it.keepoutRestrictions.includes("via");
     const addPoly = (pts, net, unplated) => {
       if (!Array.isArray(pts) || pts.length < 3) return;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -71,20 +92,20 @@ globalThis.WaffleReturnPath = (() => {
       if (dist(a, b) <= EPS) return;
       add({kind: "seg", net, a, b, w, unplated}, Math.min(a[0], b[0]) - w, Math.min(a[1], b[1]) - w, Math.max(a[0], b[0]) + w, Math.max(a[1], b[1]) + w);
     };
+    const addShape = (pts, w, net, unplated, fill, closed) => {
+      if (fill) { addPoly(pts, net, unplated); return; }
+      for (let k = 1; k < pts.length; k++) addSeg(pts[k - 1], pts[k], w, net, unplated);
+      if (closed && pts.length > 2) addSeg(pts[pts.length - 1], pts[0], w, net, unplated);
+    };
     const addPad = (p, net, at, partAngle = 0, partMirror = false) => {
       if (!at || !Number.isFinite(at[0]) || !Number.isFinite(at[1])) return;
       const w = +p.w || +p.size || +p.diameter || .6, h = +p.h || +p.size || +p.diameter || .6;
       const drill = +p.drill || 0;
-      if (drill > 0 && p.plated !== false && !p.holeOnly) {
-        if (!net) {
-          const r = Math.max(drill, +p.slotLength || 0, w, h, +p.diameter || 0) / 2;
-          add({kind: "hole", net: "", at, r, unplated: true}, at[0] - r, at[1] - r, at[0] + r, at[1] + r);
-        }
-        return;
-      }
       if (drill > 0) {
+        const plated = p.plated !== false && !p.holeOnly;
+        if (plated && net) return;
         const r = Math.max(drill, +p.slotLength || 0, w, h, +p.diameter || 0) / 2;
-        add({kind: "hole", net, at, r, unplated: true}, at[0] - r, at[1] - r, at[0] + r, at[1] + r);
+        add({kind: "hole", net: plated ? "" : net, at, r, unplated: true}, at[0] - r, at[1] - r, at[0] + r, at[1] + r);
         return;
       }
       if (p.layer && p.layer !== "Multi" && !isCopper(p.layer)) return;
@@ -104,41 +125,23 @@ globalThis.WaffleReturnPath = (() => {
           addPad(p, net || "", p.at, i.angle || 0, !!i.mirror);
         }
         if (A?.world) for (const s of fp.shapes || []) {
-          if (!Array.isArray(s.points)) continue;
-          const isKo = !!s.keepout && allowViaKeepout(s);
-          if (!isKo && !isCopper(s.layer)) continue;
-          const pts = s.points.map(q => A.world(q, i));
-          if (s.fill) addPoly(pts, "", isKo);
-          else for (let k = 1; k < pts.length; k++) addSeg(pts[k - 1], pts[k], +s.width || .15, "", isKo);
+          if (s.cutout || !Array.isArray(s.points)) continue;
+          const ko = isKeepoutItem(s);
+          if (ko ? !blocksViaKeepout(s) : !isCopper(s.layer)) continue;
+          addShape(s.points.map(q => A.world(q, i)), +s.width || .15, "", ko, s.fill, s.closed);
         }
-      } else if ((i.kind === "track" || i.kind === "graphic") && Array.isArray(i.points)) {
-        if (i.keepout) {
-          if (!allowViaKeepout(i)) continue;
-          if (i.fill) addPoly(i.points, "", true);
-          else for (let k = 1; k < i.points.length; k++) addSeg(i.points[k - 1], i.points[k], +i.width || .15, "", true);
-        } else if (i.fill && isCopper(i.layer)) {
-          addPoly(i.points, i.net || "", false);
-        } else if (i.kind === "graphic" && !i.dimension && isCopper(i.layer)) {
-          for (let k = 1; k < i.points.length; k++) addSeg(i.points[k - 1], i.points[k], +i.width || .15, i.net || "", false);
+      } else if ((i.kind === "track" || i.kind === "graphic") && !i.cutout && Array.isArray(i.points)) {
+        if (isKeepoutItem(i)) {
+          if (blocksViaKeepout(i)) addShape(i.points, +i.width || .15, "", true, i.fill, i.closed);
+        } else if ((i.fill || (i.kind === "graphic" && !i.dimension)) && isCopper(i.layer)) {
+          addShape(i.points, +i.width || .15, i.net || "", false, i.fill, i.closed);
         }
-      } else if (i.kind === "polygon" && i.keepout && !i.shelved && allowViaKeepout(i)) {
+      } else if (i.kind === "polygon" && !i.cutout && !i.shelved && isKeepoutItem(i) && blocksViaKeepout(i)) {
         addPoly(i.points, "", true);
       }
     }
-    let stamp = new Uint32Array(obs.length), tick = 0;
-    return (p, r, visit) => {
-      if (!obs.length) return;
-      if (++tick === 0xffffffff) { stamp.fill(0); tick = 1; }
-      const x0 = Math.floor((p[0] - r) / CELL), x1 = Math.floor((p[0] + r) / CELL);
-      const y0 = Math.floor((p[1] - r) / CELL), y1 = Math.floor((p[1] + r) / CELL);
-      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
-        const list = grid.get(cellKey(cx, cy));
-        if (list) for (let j = 0; j < list.length; j++) {
-          const ob = list[j];
-          if (stamp[ob._i] !== tick) { stamp[ob._i] = tick; visit(ob); }
-        }
-      }
-    };
+    const q = makeGridQuery(grid, obs.length, ob => ob._i);
+    return (p, r, visit) => q(p[0], p[1], p[0], p[1], r, visit);
   }
   function obstaclesNearFor(ctx, p, r, visit) {
     if (ctx.obstaclesNear) { ctx.obstaclesNear(p, r, visit); return; }
@@ -283,7 +286,7 @@ globalThis.WaffleReturnPath = (() => {
     };
     const A = globalThis.Waffle;
     for (const i of doc.items || []) {
-      if (i.kind === "track" && isCopper(i.layer || "Top") && Array.isArray(i.points) && !i.fill && !i.keepout) {
+      if (i.kind === "track" && !i.fill && !i.cutout && !isKeepoutItem(i) && isCopper(i.layer || "Top") && Array.isArray(i.points)) {
         const net = i.net || "", w = +i.width || .15, layer = i.layer || "Top";
         for (let k = 1; k < i.points.length; k++) {
           const a = i.points[k - 1], b = i.points[k];
@@ -309,40 +312,24 @@ globalThis.WaffleReturnPath = (() => {
         }
       }
     }
-    let segGrid = null, stampNear = null, tickNear = 0;
+    let nearQ = null;
     function near(a, b, m, visit) {
       if (!segs.length) return;
-      if (!segGrid) {
-        segGrid = new Map();
-        stampNear = new Uint32Array(segs.length);
+      if (!nearQ) {
+        const segGrid = new Map();
         for (const s of segs) putBox(segGrid, Math.min(s.a[0], s.b[0]) - s.w, Math.min(s.a[1], s.b[1]) - s.w, Math.max(s.a[0], s.b[0]) + s.w, Math.max(s.a[1], s.b[1]) + s.w, s);
+        nearQ = makeGridQuery(segGrid, segs.length, s => s.n);
       }
-      if (++tickNear === 0xffffffff) { stampNear.fill(0); tickNear = 1; }
-      const x0 = Math.floor((Math.min(a[0], b[0]) - m) / CELL), x1 = Math.floor((Math.max(a[0], b[0]) + m) / CELL);
-      const y0 = Math.floor((Math.min(a[1], b[1]) - m) / CELL), y1 = Math.floor((Math.max(a[1], b[1]) + m) / CELL);
-      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
-        const list = segGrid.get(cellKey(cx, cy));
-        if (list) for (let j = 0; j < list.length; j++) { const s = list[j]; if (stampNear[s.n] !== tickNear) { stampNear[s.n] = tickNear; visit(s); } }
-      }
+      nearQ(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), m, visit);
     }
-    const stampHole = new Uint32Array(holes.length);
-    let tickHole = 0;
-    function holesNear(p, r, visit) {
-      if (!holes.length) return;
-      if (++tickHole === 0xffffffff) { stampHole.fill(0); tickHole = 1; }
-      const x0 = Math.floor((p[0] - r) / CELL), x1 = Math.floor((p[0] + r) / CELL);
-      const y0 = Math.floor((p[1] - r) / CELL), y1 = Math.floor((p[1] + r) / CELL);
-      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
-        const list = holeGrid.get(cellKey(cx, cy));
-        if (list) for (let j = 0; j < list.length; j++) { const h = list[j]; if (stampHole[h._i] !== tickHole) { stampHole[h._i] = tickHole; visit(h); } }
-      }
-    }
+    const holeQ = makeGridQuery(holeGrid, holes.length, h => h._i);
+    const holesNear = (p, r, visit) => holeQ(p[0], p[1], p[0], p[1], r, visit);
     let obsQuery = null;
     function obstaclesNear(p, r, visit) {
       obsQuery ??= buildObstacles(doc, defs);
       obsQuery(p, r, visit);
     }
-    const copper = new Map(), cache = new Map(), nomCache = new Map(), zCache = new Map(), ruleCache = new Map(), segCache = new Map();
+    const copper = new Map(), cache = new Map(), nomCache = new Map(), ruleCache = new Map(), segCache = new Map();
     let boardNets = null;
     const getBoardNets = () => (boardNets ??= St.boardNets(doc));
     function layer(key) {
@@ -353,7 +340,6 @@ globalThis.WaffleReturnPath = (() => {
       copper.set(key, c);
       return c;
     }
-    const subLayers = stackId => (subs.get(stackId || "main") || subs.get("main")).layers;
     const ctx = {rev, proj, psig, defs, itemsLen, stackSig, outlineLen, rules: rulesRef, rKey, opts, doc, stack, keys, order, layerOf, typeOf, subs, regions, cache,
       vias, holes, holesByNet, caps, tracksByNet, near, holesNear, obstaclesNear, layer, layerIdx: layer, segCache,
       clearRuleCache: () => ruleCache.clear()};
@@ -366,48 +352,17 @@ globalThis.WaffleReturnPath = (() => {
         const c = pair ? q?.("diffPairsRouting", {pairName: pair.name, layer: key, stack: stackId || undefined}) : q?.("width", {net, layer: key, stack: stackId || undefined});
         prof = c?.impedance?.profile || null;
       } catch { /* fallback to stack geometry */ }
-      let res;
-      if (SI.nominalRefs) {
-        const nr = SI.nominalRefs(ctx, key, stackId, prof);
-        res = {refs: nr.refs, geom: nr.geom, isDiff: !!pair};
-      } else {
-        let refs = [null, null], geom = null;
-        if (prof) {
-          try {
-            const p = St.profileValues(doc, prof, key, defs, stackId || undefined);
-            if (p && !p.error && p.geometry) { refs = [p.geometry.refTop, p.geometry.refBottom]; geom = p.geom; }
-          } catch { /* fallback to stack geometry */ }
-        }
-        if (!refs[0] && !refs[1] && globalThis.WaffleImpedance) {
-          const g = globalThis.WaffleImpedance.geometry(subLayers(stackId), key);
-          if (g) refs = [g.refTop, g.refBottom];
-        }
-        res = {refs, geom, isDiff: !!pair};
-      }
+      const nr = SI.nominalRefs(ctx, key, stackId, prof);
+      const res = {refs: nr.refs, geom: nr.geom, isDiff: !!pair};
       nomCache.set(ck, res);
       return res;
     }
-    function solveZ(key, up, down, w, gap, nominal = null, stackId = null) {
-      const I = globalThis.WaffleImpedance;
-      if (!I) return null;
-      if (SI.solvePiece) return SI.solvePiece(ctx, key, stackId, up, down, w, gap, nominal).z;
-      const ck = [key, stackId || "", up || "", down || "", Math.round(w * 1e4), gap == null ? "" : Math.round(gap * 1e4), nominal?.geom ? "p" : ""].join("|");
-      if (zCache.has(ck)) return zCache.get(ck);
-      const g = I.geometry(subLayers(stackId), key, [up, down]);
-      if (!g || g.structure === "none") { zCache.set(ck, null); return null; }
-      const geom = {structure: g.structure, t: g.t, er: g.er, tanD: g.tanD, h: g.h, h1: g.h1, h2: g.h2, cover: g.cover};
-      const base = nominal?.geom;
-      if (base && up === nominal.refs[0] && down === nominal.refs[1]) { geom.etch = base.etch || 0; if (base.g > 0) geom.g = base.g; }
-      if (gap != null) geom.s = Math.max(gap, .005);
-      const r = I.solve({...geom, w});
-      const val = r.ok ? (gap != null ? r.zdiff : r.z0 ?? r.z) : null;
-      zCache.set(ck, val);
-      return val;
-    }
+    const solveZ = (key, up, down, w, gap, nominal = null, stackId = null) =>
+      globalThis.WaffleImpedance ? SI.solvePiece(ctx, key, stackId, up, down, w, gap, nominal).z : null;
     function ruleOptsFor(net) {
       if (ruleCache.has(net)) return ruleCache.get(net);
-      const D = SI.DEFAULTS || {returnRadius: 1, capRadius: 5, antipad: 1, minVoid: .05}, o = ctx.opts;
-      let ro = {returnRadius: o.returnRadius ?? D.returnRadius ?? 1, capRadius: o.capRadius ?? D.capRadius ?? 5, antipad: o.antipad ?? D.antipad ?? 1, minVoid: o.minVoid ?? D.minVoid ?? .05, voids: true, splits: true, layerChange: true};
+      const D = SI.DEFAULTS, o = ctx.opts;
+      let ro = {returnRadius: o.returnRadius ?? D.returnRadius, capRadius: o.capRadius ?? D.capRadius, antipad: o.antipad ?? D.antipad, minVoid: o.minVoid ?? D.minVoid, voids: true, splits: true, layerChange: true};
       if (q) {
         try {
           const pair = pairOf.get(net);
@@ -445,31 +400,6 @@ globalThis.WaffleReturnPath = (() => {
     }
     return null;
   }
-  function liveRegionPieces(ctx, s) {
-    if (globalThis.WaffleSI?.regionPieces) return globalThis.WaffleSI.regionPieces(ctx, s);
-    if (!ctx.regions) return [{a: s.a, b: s.b, stack: null}];
-    let p = null;
-    try { p = globalThis.WaffleRigidFlex.piecesAlong(ctx.doc, [s.a, s.b], ctx.defs); } catch { p = null; }
-    return p?.length ? p.map(x => ({a: x.a, b: x.b, stack: x.stack === "main" ? null : x.stack})) : [{a: s.a, b: s.b, stack: null}];
-  }
-  function liveRefChain(ctx, at, radius, net, lo, hi) {
-    if (globalThis.WaffleSI?.refChain) return globalThis.WaffleSI.refChain(ctx, at, radius, net, lo, hi);
-    const cand = [];
-    ctx.holesNear(at, radius, h => { if (h.net === net && h.span[1] > h.span[0] && dist(h.at, at) <= radius + EPS && h.span[1] >= lo && h.span[0] <= hi) cand.push(h); });
-    if (cand.length < 2) return null;
-    cand.sort((p, q) => p.span[0] - q.span[0] || p.span[1] - q.span[1]);
-    let reach = lo, used = [], kind = "stacked";
-    while (reach < hi) {
-      let next = null;
-      for (const h of cand) if (h.span[0] <= reach && h.span[1] > reach && (!used.length || dist(h.at, used.at(-1).at) <= STAGGER_REACH) && (!next || h.span[1] > next.span[1] || h.span[1] === next.span[1] && dist(h.at, at) < dist(next.at, at))) next = h;
-      if (!next) return null;
-      if (used.length && dist(next.at, used.at(-1).at) > Math.max(next.r, used.at(-1).r) + 1e-3) kind = "staggered";
-      used.push(next); reach = next.span[1];
-    }
-    if (used.length < 2 || used[0].span[0] > lo) return null;
-    const d = Math.max(...used.map(h => dist(h.at, at)));
-    return {d, id: used[0].id, at: used[0].at, chain: {kind, vias: used.map(h => h.id)}};
-  }
   function addTouchingLayers(list, net, at, r, lo, hi, ctx, touched) {
     for (const s of list || []) {
       if (s.net !== net) continue;
@@ -477,38 +407,6 @@ globalThis.WaffleReturnPath = (() => {
       if (li == null || li < lo || li > hi) continue;
       if (Math.min(dist(s.a, at), dist(s.b, at)) <= r + s.w / 2 + .02) touched.add(s.layer);
     }
-  }
-  function liveHdiChains(ctx, pendingVias, pendingSegs) {
-    const last = ctx.keys.length - 1, out = new Map();
-    const vs = pendingVias.filter(v => v.span && !(v.span[0] === 0 && v.span[1] === last));
-    if (vs.length < 2 || vs.length > 400) return out;
-    const touchesSeg = (v, li) => {
-      const hit = [];
-      for (const s of pendingSegs) if (s.net === v.net && ctx.order.get(s.layer) === li && Math.min(dist(s.a, v.at), dist(s.b, v.at)) <= v.r + s.w / 2 + 1e-3) hit.push("p:" + s.ti);
-      for (const s of ctx.tracksByNet.get(v.net) || []) if (ctx.order.get(s.layer) === li && Math.min(dist(s.a, v.at), dist(s.b, v.at)) <= v.r + s.w / 2 + 1e-3) hit.push("b:" + s.id);
-      return new Set(hit);
-    };
-    const up = vs.map((_, i) => i), find = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, staggered = new Set();
-    for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) {
-      const u = vs[i], w = vs[j];
-      if (u.net !== w.net) continue;
-      const li = u.span[1] === w.span[0] ? u.span[1] : w.span[1] === u.span[0] ? u.span[0] : -1;
-      if (li < 0) continue;
-      const d = dist(u.at, w.at);
-      if (d <= Math.max(u.r, w.r) + 1e-3) { up[find(i)] = find(j); continue; }
-      if (d > STAGGER_REACH) continue;
-      const a = touchesSeg(u, li), b = touchesSeg(w, li);
-      if ([...a].some(x => b.has(x))) { up[find(i)] = find(j); staggered.add(i); staggered.add(j); }
-    }
-    const groups = new Map();
-    vs.forEach((v, i) => { const k = find(i); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); });
-    for (const g of groups.values()) {
-      if (g.length < 2) continue;
-      const list = g.map(i => vs[i]).sort((p, q) => p.span[0] - q.span[0] || p.span[1] - q.span[1]);
-      const ch = {vias: list, head: list[0], lo: Math.min(...list.map(x => x.span[0])), hi: Math.max(...list.map(x => x.span[1])), kind: g.some(i => staggered.has(i)) ? "staggered" : "stacked"};
-      for (const v of list) out.set(v, ch);
-    }
-    return out;
   }
 
   // Evaluate reference continuity & layer-change return paths for an in-progress route preview.
@@ -583,13 +481,13 @@ globalThis.WaffleReturnPath = (() => {
       if (!opts.includePower && isPower(s.net)) continue;
       const ro = ctx.ruleOptsFor(s.net);
       const isHeadTip = s.head && lastHeadByNet.get(s.net) === si;
-      const segKey = !s.head && !isHeadTip ? [s.net, s.layer, s.w, s.a[0], s.a[1], s.b[0], s.b[1], gapEst ?? "", ro.voids, ro.splits, ro.minVoid, ro.antipad, viasSig].join("\u0001") : null;
+      const segKey = !s.head ? [s.net, s.layer, s.w, s.a[0], s.a[1], s.b[0], s.b[1], gapEst ?? "", ro.voids, ro.splits, ro.minVoid, ro.antipad, viasSig].join("\u0001") : null;
       if (segKey && ctx.segCache.has(segKey)) {
         const cachedIssues = ctx.segCache.get(segKey);
         if (cachedIssues.length) issues.push(...cachedIssues);
         continue;
       }
-      const segIssues = [], regPieces = liveRegionPieces(ctx, s);
+      const segIssues = [], regPieces = globalThis.WaffleSI.regionPieces(ctx, s);
       for (let ri = 0; ri < regPieces.length; ri++) {
         const rp = regPieces[ri], rpLen = dist(rp.a, rp.b);
         if (rpLen <= EPS) continue;
@@ -699,7 +597,16 @@ globalThis.WaffleReturnPath = (() => {
       }
       return out;
     };
-    const chains = liveHdiChains(ctx, pendingVias, pendingSegs);
+    const chains = globalThis.WaffleSI.hdiChains(ctx, null, null, {
+      vias: pendingVias,
+      tracksAt: (v, li) => {
+        const hit = new Set();
+        for (const [list, key] of [[pendingSegs, s => "p:" + s.ti], [ctx.tracksByNet.get(v.net) || [], s => "b:" + s.id]]) {
+          for (const s of list) if (s.net === v.net && ctx.order.get(s.layer) === li && Math.min(dist(s.a, v.at), dist(s.b, v.at)) <= v.r + s.w / 2 + 1e-3) hit.add(key(s));
+        }
+        return hit;
+      }
+    });
     const destLayer = preview.layer && ctx.order.has(preview.layer) ? preview.layer : null;
     const destLi = destLayer ? ctx.order.get(destLayer) : -1;
     const destW = +preview.width || .15;
@@ -779,7 +686,7 @@ globalThis.WaffleReturnPath = (() => {
           for (const a of A) for (const b of B) {
             if (best || a.net !== b.net || !isRef(a.net)) continue;
             const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer);
-            const c = liveRefChain(ctx, pv.at, pvro.returnRadius, a.net, Math.min(ia, ib), Math.max(ia, ib));
+            const c = globalThis.WaffleSI.refChain(ctx, pv.at, pvro.returnRadius, a.net, Math.min(ia, ib), Math.max(ia, ib));
             if (c) best = {...c, net: a.net};
           }
         }
@@ -857,25 +764,24 @@ globalThis.WaffleReturnPath = (() => {
   }
 
   // Draw live return-path markers directly over the in-progress route on the PCB canvas.
-  const FALLBACK_COLORS = {void: "#e5484d", partial: "#e6a417", split: "#a970ff", warn: "#ffc233", ret: "#e5484d", retOk: "#2fb35a"};
   function drawLive(g, rep, env = {}) {
-    if (!rep) return;
-    const scale = env.scale || 1, px = 1 / scale, C = globalThis.WaffleSI?.COLORS || FALLBACK_COLORS;
+    const C = globalThis.WaffleSI?.COLORS;
+    if (!rep || !C) return;
+    const scale = env.scale || 1, px = 1 / scale;
     g.save();
     g.lineCap = "round"; g.lineJoin = "round";
     for (const e of rep.issues || []) {
-      const color = e.kind === "void" ? (C.void || "#e5484d") : e.kind === "partial" ? (C.partial || "#e6a417") : e.severity === "fail" ? (C.void || "#e5484d") : (C.warn || "#ffc233");
-      const splitCol = C.split || "#a970ff";
+      const color = e.kind === "partial" ? C.partial : (e.kind === "void" || e.severity === "fail") ? C.void : C.warn;
       if (e.kind === "split-crossing") {
         // Crossbar at the exact plane-split boundary.
         const r = Math.max(.45, 7 * px);
         g.strokeStyle = "#141414"; g.lineWidth = 4 * px; g.globalAlpha = .75;
         g.beginPath(); g.moveTo(e.at[0] - r, e.at[1] - r); g.lineTo(e.at[0] + r, e.at[1] + r);
         g.moveTo(e.at[0] - r, e.at[1] + r); g.lineTo(e.at[0] + r, e.at[1] - r); g.stroke();
-        g.strokeStyle = splitCol; g.lineWidth = 2.2 * px; g.globalAlpha = .95; g.stroke();
+        g.strokeStyle = C.split; g.lineWidth = 2.2 * px; g.globalAlpha = .95; g.stroke();
       } else if (e.a && e.b) {
         // Void / partial / straddled-split span highlight.
-        const strokeCol = e.kind === "split" ? splitCol : color;
+        const strokeCol = e.kind === "split" ? C.split : color;
         g.strokeStyle = "#141414"; g.lineWidth = Math.max(.35, 5.5 * px); g.globalAlpha = .55;
         g.beginPath(); g.moveTo(e.a[0], e.a[1]); g.lineTo(e.b[0], e.b[1]); g.stroke();
         g.strokeStyle = strokeCol; g.lineWidth = Math.max(.22, 3 * px); g.globalAlpha = .95;
@@ -888,30 +794,29 @@ globalThis.WaffleReturnPath = (() => {
       }
     }
     for (const v of rep.vias || []) {
-      const okCol = C.retOk || "#2fb35a", failCol = C.ret || "#e5484d", warnCol = C.warn || "#ffc233";
       if (v.status === "ok" && v.byAt) {
         // Green link showing the active return via / cap carrying return current.
-        g.strokeStyle = okCol; g.lineWidth = 1.6 * px; g.globalAlpha = .8;
+        g.strokeStyle = C.retOk; g.lineWidth = 1.6 * px; g.globalAlpha = .8;
         g.setLineDash([3 * px, 3 * px]);
         g.beginPath(); g.moveTo(v.at[0], v.at[1]); g.lineTo(v.byAt[0], v.byAt[1]); g.stroke();
         g.setLineDash([]);
         g.beginPath(); g.arc(v.byAt[0], v.byAt[1], Math.max(.35, 5.5 * px), 0, Math.PI * 2); g.stroke();
       } else if (v.status !== "ok") {
-        const col = v.status === "fail" ? failCol : warnCol;
+        const col = v.status === "fail" ? C.ret : C.warn;
         g.strokeStyle = col; g.lineWidth = 2 * px; g.globalAlpha = .92;
         g.setLineDash([3.5 * px, 2.5 * px]);
         g.beginPath(); g.arc(v.at[0], v.at[1], Math.max(.5, 8 * px), 0, Math.PI * 2); g.stroke();
         g.setLineDash([]);
         if (v.fix?.at) {
           // Ghost companion stitching via site + return loop link.
-          g.strokeStyle = okCol; g.lineWidth = 1.6 * px; g.globalAlpha = .85;
+          g.strokeStyle = C.retOk; g.lineWidth = 1.6 * px; g.globalAlpha = .85;
           g.setLineDash([3 * px, 3 * px]);
           g.beginPath(); g.moveTo(v.at[0], v.at[1]); g.lineTo(v.fix.at[0], v.fix.at[1]); g.stroke();
           g.setLineDash([]);
           const r = (v.fix.diameter || .6) / 2;
-          g.fillStyle = okCol; g.globalAlpha = .26;
+          g.fillStyle = C.retOk; g.globalAlpha = .26;
           g.beginPath(); g.arc(v.fix.at[0], v.fix.at[1], Math.max(r, 5 * px), 0, Math.PI * 2); g.fill();
-          g.globalAlpha = .85; g.strokeStyle = okCol; g.lineWidth = 1.8 * px; g.stroke();
+          g.globalAlpha = .85; g.strokeStyle = C.retOk; g.lineWidth = 1.8 * px; g.stroke();
           g.beginPath(); g.arc(v.fix.at[0], v.fix.at[1], Math.max(r * .45, 2 * px), 0, Math.PI * 2); g.stroke();
         }
       }
@@ -920,28 +825,29 @@ globalThis.WaffleReturnPath = (() => {
   }
 
   // ------------------------------------------------------------------ editor integration
-  let host = null, lastLive = null, lastEval = null, offPref = null;
+  let host = null, lastLive = null, lastEval = null, offPref = null, syncSeq = 0;
   function isLiveOn() {
     try {
-      const WP = globalThis.WafflePref, P = globalThis.WafflePrefs;
-      if (WP?.get) return !!WP.get("routing.liveReturnPath", true);
-      if (P?.get) { const v = P.get("routing.liveReturnPath"); return v === undefined ? true : !!v; }
-    } catch { /* prefs optional */ }
-    return true;
+      const WP = globalThis.WafflePref;
+      const v = WP?.get ? WP.get("routing.liveReturnPath", true) : globalThis.WafflePrefs?.get?.("routing.liveReturnPath");
+      return v === undefined ? true : !!v;
+    } catch { return true; }
   }
-  function syncLiveUi(next, announce = false) {
+  function syncLiveUi(next) {
+    syncSeq++;
     globalThis.WaffleNavCommon?.setChecked?.("return-path-live", next);
     if (!next) { lastLive = null; lastEval = null; globalThis.WaffleRouteFeel?.returnPath?.(null); }
     host?.invalidate?.();
-    if (announce) host?.info?.(next ? "Live return-path feedback on while routing." : "Live return-path feedback off.");
   }
   function setLive(v) {
-    const next = !!v;
+    const next = !!v, before = syncSeq;
     try {
-      if (globalThis.WafflePref?.set) globalThis.WafflePref.set("routing.liveReturnPath", next);
+      const WP = globalThis.WafflePref;
+      if (WP?.set) WP.set("routing.liveReturnPath", next);
       else globalThis.WafflePrefs?.set?.("routing.liveReturnPath", next);
     } catch { /* storage */ }
-    syncLiveUi(next, true);
+    if (syncSeq === before) syncLiveUi(next);
+    host?.info?.(next ? "Live return-path feedback on while routing." : "Live return-path feedback off.");
   }
   const fmtPt = (pt, u) => {
     const U = globalThis.Waffle?.units, unit = U ? U.normal(u) : "mm";
@@ -975,20 +881,19 @@ globalThis.WaffleReturnPath = (() => {
     host = h;
     offPref?.();
     if (!h) { offPref = null; lastLive = null; lastEval = null; return; }
-    offPref = globalThis.WafflePrefs?.on?.("routing.liveReturnPath", e => syncLiveUi(!!e.value, false)) || null;
+    offPref = globalThis.WafflePrefs?.on?.("routing.liveReturnPath", e => syncLiveUi(!!e.value)) || null;
     h.registerAction("return-path-live", () => setLive(!isLiveOn()));
     h.registerAction("return-path-stitch", () => placeSuggestedVia(h));
     h.addRenderer((d, info) => {
+      if (!info?.active) return null;
       const RF = globalThis.WaffleRouteFeel;
-      if (d?.kind !== "pcb" || !info?.active || !isLiveOn()) {
+      const clear = () => {
         if (lastLive || lastEval) { lastLive = null; lastEval = null; RF?.returnPath?.(null); }
         return null;
-      }
+      };
+      if (d?.kind !== "pcb" || !isLiveOn()) return clear();
       const route = h.liveRoute?.();
-      if (!route?.preview) {
-        if (lastLive || lastEval) { lastLive = null; lastEval = null; RF?.returnPath?.(null); }
-        return null;
-      }
+      if (!route?.preview) return clear();
       const proj = h.project?.(), rev = h.revision?.() ?? 0, defs = h.defs?.(), psig = pourSigOf(d);
       let rep;
       if (lastEval && lastEval.doc === d && lastEval.preview === route.preview && lastEval.net === route.net &&

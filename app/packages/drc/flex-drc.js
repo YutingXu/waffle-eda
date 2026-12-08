@@ -81,18 +81,12 @@ globalThis.WaffleFlexDRC = (() => {
     // Teardrops on pads and vias in flex.
     const drops = new Set((doc.items || []).filter(i => i.kind === "graphic" && i.teardrop === true).map(i => i.teardropTrack + "|" + i.teardropAnchor));
     const lands = anchors(doc, defs).filter(a => a.size > 0 && flexAt(a.at));
-    const viaSizeOn = (via, li) => {
-      const VS = globalThis.WaffleViaStack, lk = layerKey(li);
-      if (VS) return VS.padOn(via, lk).diameter;
-      const bd = via?.backdrill;
-      if (bd) {
-        const list = Array.isArray(bd) ? bd : bd.top || bd.bottom
-          ? [...(bd.top ? [{from:"top", ...bd.top}] : []), ...(bd.bottom ? [{from:"bottom", ...bd.bottom}] : [])]
-          : [bd];
-        for (const e of list) {
-          const stop = layerNo(e?.toLayer);
-          if (stop != null && ((e.side ?? e.from) === "bottom" ? li > stop : li < stop)) return 0;
-        }
+    const viaSizeOn = (via, li, span) => {
+      const VS = globalThis.WaffleViaStack;
+      if (VS) return VS.padOn(via, layerKey(li)).diameter;
+      for (const e of A().backdrillsOf(via)) {
+        const stop = layerNo(e.toLayer);
+        if (stop != null && stop >= span[0] && stop <= span[1] && (e.side === "bottom" ? li > stop : li < stop)) return 0;
       }
       return via.diameter || 0;
     };
@@ -107,7 +101,7 @@ globalThis.WaffleFlexDRC = (() => {
         for (const end of [t.points[0], t.points.at(-1)]) {
           for (const a of near(end)) {
             if (li < a.span[0] || li > a.span[1]) continue;
-            const size = a.via ? viaSizeOn(a.item, li) : a.size;
+            const size = a.via ? viaSizeOn(a.item, li, a.span) : a.size;
             if (!(size > 0) || dist(end, a.at) > size / 2 + EPS || (a.net && t.net && a.net !== t.net)) continue;
             if (!(t.width < size - EPS)) continue;
             if (drops.has(t.id + "|" + a.id)) continue;

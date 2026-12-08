@@ -354,4 +354,162 @@ function makeBoard() {
   assert.equal(matchWorse.states.get(w.id), "stale", "signed negative ps waiver worsened (-60 -> -70) becomes stale");
 }
 
+// 7. R2 regressions: unified relativeDelay priority claiming across net & XS_SCOPE rules,
+//    relativeTargetsFor() failing-net override of passing xSignal, modulesFor() WaffleLength,
+//    and timing-vision.js WaffleViaStack fallbacks (array backdrill & numeric layers).
+{
+  const addNetLine = (doc, net, y, len) => {
+    doc.items.push(
+      {id:net + "_p1", kind:"pad", x:0, y, w:0.8, h:0.8, layer:"Top", number:"1", net},
+      {id:net + "_t", kind:"track", points:[[0, y], [len, y]], width:0.15, layer:"Top", net},
+      {id:net + "_p2", kind:"pad", x:len, y, w:0.8, h:0.8, layer:"Top", number:"2", net}
+    );
+  };
+
+  // 7a. Mixed XS_SCOPE (via scope2) vs pure-net relativeDelay priority claiming in DRC
+  const defs = new Map([
+    ["IC", {id:"IC", kind:"component", name:"IC", footprint:{pads:[
+      {number:"1", x:0, y:0, w:0.8, h:0.8, layer:"Top", shape:"rect"}
+    ]}}]
+  ]);
+  const buildPrioCase = (xsFirst) => {
+    const doc = makeBoard();
+    doc.netClasses = {DATA:["D_ONLY"], NET_CLK:["N_CLK"]};
+    doc.items.push(
+      {id:"U1", kind:"part", def:"IC", x:0, y:5, ref:"U1", pinNets:{"1":"XS_C"}},
+      {id:"U2", kind:"part", def:"IC", x:20, y:5, ref:"U2", pinNets:{"1":"XS_C"}},
+      {id:"xt", kind:"track", points:[[0, 5], [20, 5]], width:0.15, layer:"Top", net:"XS_C"}
+    );
+    addNetLine(doc, "D_ONLY", 10, 20);  // matches XS_C (20 mm)
+    addNetLine(doc, "N_CLK", 15, 40);   // far slower than D_ONLY
+    const proj = A.project("MixedPrio", [...defs.values()]);
+    proj.documents = [doc];
+    WaffleSignals.applyClasses(proj, doc, {
+      xSignals:[{name:"XS_CLK", from:{ref:"U1", pin:"1"}, to:{ref:"U2", pin:"1"}}],
+      xSignalClasses:{X_CLK:["XS_CLK"]}
+    });
+    const set = R.create();
+    set.netClasses = doc.netClasses;
+    const rMix = {
+      id:"r_mix", type:"relativeDelay", name:"PrioMix", comment:"", enabled:true, priority:xsFirst ? 1 : 2,
+      scope:WaffleDesignQueryRecord.selector("net", "D_ONLY"),
+      scope2:WaffleDesignQueryRecord.selector("xsignalclass", "X_CLK"),
+      minOffset:-5, maxOffset:5, reference:"max"
+    };
+    const rPure = {
+      id:"r_pure", type:"relativeDelay", name:"PrioPure", comment:"", enabled:true, priority:xsFirst ? 2 : 1,
+      scope:WaffleDesignQueryRecord.selector("netclass", "DATA"),
+      scope2:WaffleDesignQueryRecord.selector("netclass", "NET_CLK"),
+      minOffset:-5, maxOffset:5, reference:"max"
+    };
+    set.list.push(rMix, rPure);
+    R.store(doc, proj, set);
+    return {doc, proj, set:R.stored(doc, proj)};
+  };
+
+  // Case 1: Priority 1 is passing mixed rule (InNet vs InxSignalClass) -> D_ONLY is claimed, so Priority 2 failing pure-net rule must NOT fire
+  const c1 = buildPrioCase(true);
+  const drc1 = R.drc(c1.doc, defs, c1.set, {types:["relativeDelay"], project:c1.proj});
+  assert.equal(drc1.violations.length, 0, "Prio1 mixed rule claims D_ONLY before Prio2 pure-net rule: " + JSON.stringify(drc1.violations));
+  assert.equal(T.targets(c1.doc, defs, {project:c1.proj}).get("D_ONLY")?.state, "ok");
+
+  // Case 2: Reverse priority — Priority 1 pure-net rule fails and claims D_ONLY so Priority 2 mixed rule does not double-flag
+  const c2 = buildPrioCase(false);
+  const drc2 = R.drc(c2.doc, defs, c2.set, {types:["relativeDelay"], project:c2.proj});
+  assert.equal(drc2.violations.length, 1);
+  assert.equal(drc2.violations[0].ruleId, "r_pure");
+
+  // 7b. relativeTargetsFor() overrides passing Priority-1 xSignal entry with failing Priority-2 net entry
+  {
+    const doc = makeBoard();
+    doc.netClasses = {REF1:["R1_CLK"], REF2:["R2_CLK"]};
+    const xDefs = new Map([
+      ["IC", {id:"IC", kind:"component", name:"IC", footprint:{pads:[
+        {number:"1", x:0, y:0, w:0.8, h:0.8, layer:"Top", shape:"rect"}
+      ]}}],
+      ["RES", {id:"RES", kind:"component", name:"RES", prefix:"R", seriesPins:[["1", "2"]], footprint:{pads:[
+        {number:"1", x:0, y:0, w:0.5, h:0.5, layer:"Top", shape:"rect"},
+        {number:"2", x:0, y:0, w:0.5, h:0.5, layer:"Top", shape:"rect"}
+      ]}}]
+    ]);
+    doc.items.push(
+      {id:"U1", kind:"part", def:"IC", x:0, y:5, ref:"U1", pinNets:{"1":"D1A"}},
+      {id:"R1", kind:"part", def:"RES", x:10, y:5, ref:"R1", pinNets:{"1":"D1A", "2":"D1B"}},
+      {id:"U2", kind:"part", def:"IC", x:20, y:5, ref:"U2", pinNets:{"1":"D1B"}},
+      {id:"tA", kind:"track", points:[[0, 5], [10, 5]], width:0.15, layer:"Top", net:"D1A"},
+      {id:"tB", kind:"track", points:[[10, 5], [20, 5]], width:0.15, layer:"Top", net:"D1B"}
+    );
+    addNetLine(doc, "R1_CLK", 15, 20); // matches XS_DATA (20 mm) -> Prio1 PASS
+    addNetLine(doc, "R2_CLK", 20, 45); // much longer than D1B (10 mm) -> Prio2 FAIL
+    const proj = A.project("XsNetOverride", [...xDefs.values()]);
+    proj.documents = [doc];
+    WaffleSignals.applyClasses(proj, doc, {
+      xSignals:[{name:"XS_DATA", from:{ref:"U1", pin:"1"}, to:{ref:"U2", pin:"1"}}],
+      xSignalClasses:{X_DATA:["XS_DATA"]}
+    });
+    const set = R.create();
+    set.netClasses = doc.netClasses;
+    set.list.push(
+      {id:"rx_ok", type:"relativeDelay", name:"Prio1_XS_OK", comment:"", enabled:true, priority:1,
+        scope:WaffleDesignQueryRecord.selector("xsignalclass", "X_DATA"),
+        scope2:WaffleDesignQueryRecord.selector("netclass", "REF1"),
+        minOffset:-15, maxOffset:15, reference:"max"},
+      {id:"rn_fail", type:"relativeDelay", name:"Prio2_Net_FAIL", comment:"", enabled:true, priority:2,
+        scope:WaffleDesignQueryRecord.selector("net", "D1B"),
+        scope2:WaffleDesignQueryRecord.selector("netclass", "REF2"),
+        minOffset:-5, maxOffset:5, reference:"max"}
+    );
+    R.store(doc, proj, set);
+    const drcRes = R.drc(doc, xDefs, R.stored(doc, proj), {types:["relativeDelay"], project:proj});
+    assert.equal(drcRes.violations.length, 1);
+    assert.equal(drcRes.violations[0].ruleId, "rn_fail");
+    const tMap = T.targets(doc, xDefs, {project:proj});
+    assert.equal(tMap.get("D1B")?.state, "short", "failing net-scoped relativeDelay rule overrides passing xSignal entry in Timing Vision");
+    assert.equal(tMap.get("D1A")?.state, "ok");
+  }
+
+  // 7c. modulesFor() requires WaffleLength for timing and XS_SCOPE rules
+  {
+    const savedL = globalThis.WaffleLength, savedLazy = globalThis.WaffleLazy;
+    try {
+      delete globalThis.WaffleLength;
+      globalThis.WaffleLazy = {modules: () => ["WaffleTiming", "WaffleXSignals", "WaffleLength"]};
+      for (const rule of [
+        {type:"delay", enabled:true, scope:WaffleDesignQueryRecord.selector("all")},
+        {type:"matchedDelays", enabled:true, scope:WaffleDesignQueryRecord.selector("all")},
+        {type:"relativeDelay", enabled:true, scope:WaffleDesignQueryRecord.selector("all"), scope2:WaffleDesignQueryRecord.selector("all")},
+        {type:"length", enabled:true, scope:WaffleDesignQueryRecord.selector("xsignalclass", "X")}
+      ]) {
+        const mods = R.modulesFor({list:[rule]});
+        assert.ok(mods.includes("WaffleLength"), "modulesFor includes WaffleLength for " + rule.type);
+      }
+    } finally {
+      globalThis.WaffleLength = savedL;
+      if (savedLazy === undefined) delete globalThis.WaffleLazy;
+      else globalThis.WaffleLazy = savedLazy;
+    }
+  }
+
+  // 7d. timing-vision.js WaffleViaStack fallbacks handle array backdrill & numeric copper layers
+  {
+    const doc = makeBoard();
+    const viaObjBd = {id:"v_obj", kind:"via", x:5, y:5, diameter:0.6, drill:0.3, backdrill:{from:"bottom", toLayer:"Inner 2", stubMax:0.1}};
+    const viaArrBd = {id:"v_arr", kind:"via", x:5, y:10, diameter:0.6, drill:0.3, backdrill:[{side:"bottom", toLayer:"Inner 2", stubMax:0.1}]};
+    const viaNumBlind = {id:"v_num", kind:"via", x:5, y:15, diameter:0.45, drill:0.2, fromLayer:1, toLayer:127};
+    const mWithVS = T.model(doc, new Map());
+    const psObjWithVS = mWithVS.via(viaObjBd, "Top", "Inner 2").ps;
+    const savedVS = globalThis.WaffleViaStack;
+    try {
+      delete globalThis.WaffleViaStack;
+      const docNoVS = makeBoard();
+      const mNoVS = T.model(docNoVS, new Map());
+      assert.equal(mNoVS.via(viaNumBlind, 1, 127).type, "blind", "numeric layer 1..127 classifies as blind without WaffleViaStack");
+      const psArrNoVS = mNoVS.via(viaArrBd, "Top", "Inner 2").ps;
+      assert.ok(Math.abs(psArrNoVS - psObjWithVS) < 1e-6, "array backdrill without WaffleViaStack (" + psArrNoVS + ") matches WaffleViaStack (" + psObjWithVS + ")");
+    } finally {
+      globalThis.WaffleViaStack = savedVS;
+    }
+  }
+}
+
 console.log("PASS per-via delay by via type and inter-class relative delay rules.");

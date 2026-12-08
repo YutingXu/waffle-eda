@@ -1063,14 +1063,16 @@ globalThis.WaffleRules = (() => {
     delay:"WaffleTiming",matchedDelays:"WaffleTiming",relativeDelay:"WaffleTiming",componentClearance:"WaffleCollision3D",routingTopology:"WaffleTopology",
     parallelSegment:"WaffleParallelSegment",returnPath:"WaffleReturnPath",currentCapacity:"WaffleIPC2152",returnPathVia:"WaffleViaFence",
     zClearance:"WaffleZClearance",flexRouting:"WaffleFlexDRC",flexBuild:"WaffleFlexDRC",width:"WaffleImpedanceChecks",diffPairsRouting:"WaffleImpedanceChecks"};
+  const TIMING_MODULES=new Set(["delay","matchedDelays","relativeDelay"]);
   function modulesFor(rules,doc){
     const lazy=new Set(globalThis.WaffleLazy?.modules?.()||[]),out=new Set();
     const add=name=>{if(!globalThis[name]&&lazy.has(name))out.add(name);};
     for(const r of rules?.list||[]){
       if(r.enabled===false)continue;
       if(own(RULE_MODULES,r.type))add(RULE_MODULES[r.type]);
-      // An xSignal scope (XS_SCOPE) is checked by the xSignals module.
-      if(/xsignal/i.test(JSON.stringify([r.scope,r.scope2])))add("WaffleXSignals");
+      if(TIMING_MODULES.has(r.type))add("WaffleLength");
+      // An xSignal scope (XS_SCOPE) is checked by WaffleXSignals using WaffleLength.
+      if(/xsignal/i.test(JSON.stringify([r.scope,r.scope2]))){add("WaffleXSignals");add("WaffleLength");}
     }
     if(doc&&(doc.mcad?.enclosure||globalThis.WaffleMCADStep?.current?.(doc)))add("WaffleCollision3D");
     return [...out];
@@ -1921,8 +1923,9 @@ globalThis.WaffleRules = (() => {
     const geo=options.geo??extract(doc,defs,options.padSlots ? {padSlots:true} : undefined);
     // hs-xsignals: Length, Propagation Delay and Matched Lengths/Delays rules scoped to xSignals
     // (InxSignal / InxSignalClass) are checked per xSignal by xsignals.js, not per net.
+    // Relative Delay evaluates net- and xSignal-scoped rules together in timing-vision.js so priority claiming holds across both.
     const xsBy={};
-    for(const t of NET_TIMING_RULES)xsBy[t]=compiled.byType[t].filter(XS_SCOPE);
+    for(const t of NET_TIMING_RULES)if(t!=="relativeDelay")xsBy[t]=compiled.byType[t].filter(XS_SCOPE);
     if(Object.values(xsBy).some(l=>l.length)){
       const byType={...compiled.byType};
       for(const t of Object.keys(xsBy))byType[t]=byType[t].filter(r=>!XS_SCOPE(r));

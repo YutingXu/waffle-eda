@@ -184,26 +184,31 @@ exports.activate = function (api, context) {
       for (const r of frontier) for (const n of EN.seriesNets(r, recs.map(x => x.net))) if (recs.length < 4) { const c = await api.simulation.channel(n, {neighbours: 0}); recs.push(c); next.push(c); }
       frontier = next;
     }
-    const sim = await models();
-    let defs = [];
-    try { defs = (await api.defs.list({fields: ["id", "name", "ibisModel", "models"]})) || []; } catch {}
-    const ids = new Set(recs.flatMap(r => (r.parts || []).map(p => p.id)));
-    const libKeys = new Set();
-    for (const [pid, a] of Object.entries(sim.assign || {})) if (ids.has(pid) && a?.model) libKeys.add(a.model);
-    const defById = new Map(defs.map(d => [d.id, d]));
-    for (const r of recs) for (const part of r.parts || []) {
-      const ib = EN.defIbisModel(defById.get(part.def));
-      if (ib?.file && sim.models.some(m => m.key === ib.file || m.name === ib.file)) libKeys.add(sim.models.find(m => m.key === ib.file || m.name === ib.file).key);
-    }
-    for (const key of libKeys) { try { await ibisFor(key); } catch (e) { parsed.set(key, null); st.notice = {level: "warn", text: "IBIS file " + key + ": " + e.message}; } }
-    const byName = new Map(sim.models.map(m => [m.name, m.key]));
-    const library = k => parsed.get(k) || parsed.get(byName.get(k)) || null;
-    // Pre-layout fallback and differential pair plan via shared EN.preparePlan.
     const mateName = o.mateNet || first.diffPair?.mate || "";
     let mateRec = null;
     if (mateName && mateName !== net) {
       try { mateRec = await api.simulation.channel(mateName, {neighbours: 0}); } catch (err) { if (o.mateNet) throw err; }
     }
+    const sim = await models();
+    let defs = [];
+    try { defs = (await api.defs.list({fields: ["id", "name", "ibisModel", "models"]})) || []; } catch {}
+    const allRecs = mateRec ? [...recs, mateRec] : recs;
+    const ids = new Set(allRecs.flatMap(r => (r.parts || []).map(p => p.id)));
+    const libKeys = new Set();
+    for (const [pid, a] of Object.entries(sim.assign || {})) if (ids.has(pid) && a?.model) libKeys.add(a.model);
+    const defById = new Map(defs.map(d => [d.id, d]));
+    const byKeyOrName = new Map();
+    for (const m of sim.models) { byKeyOrName.set(m.name, m.key); byKeyOrName.set(m.key, m.key); }
+    for (const r of allRecs) for (const part of r.parts || []) {
+      const ib = EN.defIbisModel(defById.get(part.def) || (part.ibisModel ? {ibisModel: part.ibisModel} : null));
+      for (const ref of [ib?.file, ib?.model]) {
+        const k = ref && byKeyOrName.get(ref);
+        if (k) libKeys.add(k);
+      }
+    }
+    for (const key of libKeys) { try { await ibisFor(key); } catch (e) { parsed.set(key, null); st.notice = {level: "warn", text: "IBIS file " + key + ": " + e.message}; } }
+    const library = k => parsed.get(k) || parsed.get(byKeyOrName.get(k)) || null;
+    // Pre-layout fallback and differential pair plan via shared EN.preparePlan.
     let prepared;
     try {
       prepared = EN.preparePlan({recs, mateRec, defs, library, assign: sim.assign || {}, driver: o.driver || undefined, driverN: o.driverN || undefined, rDiff: o.rDiff});
@@ -244,32 +249,48 @@ exports.activate = function (api, context) {
     r.stats.fieldSolves = jobs.length; r.stats.freshSolves = fs.fresh; r.stats.totalMs = Date.now() - t0;
     r.solved = fs.solved;
     r.preLayout = preLayout;
-    const eyeMetrics = EN.computeEye(r, {eye: o.eye || opts.stimulus.type === "clock"});
-    const diffResult = diffPlan ? EN.simulateDiff(diffPlan, fs.solved, {...opts, eye: !!(o.eye || opts.stimulus.type === "prbs7" || opts.stimulus.type === "prbs9" || opts.stimulus.type === "pattern")}) : null;
+    const eyeMetrics = EN.computeEye(r, {eye: o.eye || opts.stimulus.type === "clock", waves: !!o.waves});
+    const diffResult = diffPlan ? await runGenerator(EN.simulateDiffRun(diffPlan, fs.solved, {...opts, eye: !!(o.eye || opts.stimulus.type === "prbs7" || opts.stimulus.type === "prbs9" || opts.stimulus.type === "pattern")})) : null;
     return {r, p, solved: fs.solved, opts, preLayout, diffPlan, diffResult, eyeMetrics};
+  }
+  async function withRunning(stage, fn, {clearError = false, onError = null} = {}) {
+    st.running = true; st.cancelled = false;
+    if (clearError) st.error = null;
+    st.progress = stage ? {stage, progress: 0} : null;
+    await render();
+    try { return await fn(); }
+    catch (e) { st.error = e.cancelled ? "Cancelled." : e.message; if (onError) onError(e); return undefined; }
+    finally { st.running = false; st.progress = null; }
   }
   async function run(values) {
     if (values && typeof values === "object") applyForm(values);
     if (!st.net) { await pickNet(); if (!st.net) return null; }
     if (st.running) return null;
-    st.running = true; st.cancelled = false; st.error = null; st.progress = {stage: "extracting", progress: 0};
-    await render();
-    try {
+    await withRunning("extracting", async () => {
       const out = await simulateNet({net: st.net, mateNet: st.mateNet, driver: st.driver, corners: st.corners, stimulus: st.stimulus, freq: st.freq, loss: st.loss, crosstalk: st.crosstalk, gap: st.gap, eye: st.eye});
       st.result = out.r; st.plan = out.p; st.solved = out.solved; st.opts = out.opts; st.preLayout = out.preLayout;
       st.diffPlan = out.diffPlan; st.diffResult = out.diffResult; st.eyeMetrics = out.eyeMetrics;
       st.seriesSweep = null; st.parallelSweep = null; st.advice = null; st.tdr = null; st.sparam = null;
       st.view = fullView(); st.driver = st.driver || out.r.driver.ref + "." + out.r.driver.pin;
       await sendMessages(true);
-    } catch (e) { st.error = e.cancelled ? "Cancelled." : e.message; if (!e.cancelled) st.result = null; }
-    finally { st.running = false; st.progress = null; }
+    }, {clearError: true, onError: e => { if (!e.cancelled) st.result = null; }});
     await render();
     return st.result ? EN.summary(st.result) : {error: st.error};
   }
   function applyForm(v) {
-    if (typeof v.net === "string" && v.net.trim() && v.net.trim() !== st.net) { st.net = v.net.trim(); st.driver = ""; st.mateNet = ""; }
-    if (typeof v.mateNet === "string") st.mateNet = v.mateNet.trim();
-    if (typeof v.driver === "string") st.driver = /^auto/i.test(v.driver) ? "" : v.driver.split(" ")[0];
+    const nextNet = typeof v.net === "string" ? v.net.trim() : "";
+    const netChanged = !!nextNet && nextNet !== st.net;
+    const prevMate = st.mateNet, prevDriver = st.driver;
+    if (netChanged) { st.net = nextNet; st.driver = ""; st.mateNet = ""; }
+    if (typeof v.mateNet === "string") {
+      const m = v.mateNet.trim();
+      if (!netChanged || m !== prevMate) st.mateNet = m;
+    }
+    if (typeof v.driver === "string") {
+      const raw = v.driver.trim();
+      const d = /^auto/i.test(raw) ? "" : raw.split(" ")[0];
+      if (!netChanged || d !== prevDriver) st.driver = d;
+    }
     if (typeof v.stimulus === "string" && ["rise", "fall", "pulse", "clock", "prbs7", "prbs9"].includes(v.stimulus)) st.stimulus = v.stimulus;
     if (typeof v.freq === "string" && v.freq.trim()) st.freq = v.freq.trim();
     const cs = ["typ", "min", "max"].filter(c => v[c] === true || (v[c] === undefined && st.corners.includes(c)));
@@ -308,12 +329,11 @@ exports.activate = function (api, context) {
   }
   async function sweep(kind) {
     if (!st.plan || !st.result) throw Error("Simulate a net first.");
-    st.running = true; st.cancelled = false; await render();
-    try {
+    if (st.running) return null;
+    await withRunning(null, async () => {
       const r = await runGenerator(EN.sweep(st.plan, st.solved, {kind, sim: {...st.opts, stimulus: {type: "rise"}}, vterm: 0}));
       if (kind === "series") st.seriesSweep = r; else st.parallelSweep = r;
-    } catch (e) { st.error = e.cancelled ? "Cancelled." : e.message; }
-    finally { st.running = false; st.progress = null; }
+    });
     await render();
     return kind === "series" ? st.seriesSweep : st.parallelSweep;
   }
@@ -362,8 +382,8 @@ exports.activate = function (api, context) {
       xRange: st.eye && period ? [0, ns(period)] : [ns(v.lo), ns(v.hi)], series, hlines, vlines, zoomCommand: "si.zoom", cursorCommand: "si.cursor"};
   }
   function cursorTable() {
-    const r = st.result, v = st.view, rows = [{sig: "time", a: U.eng(v.a, "s"), b: U.eng(v.b, "s"), d: U.eng(v.b - v.a, "s")}];
-    for (const w of chosenWaves()) { const va = SV.at(r.t, w.v, v.a), vb = SV.at(r.t, w.v, v.b); rows.push({sig: w.probe + " " + w.corner, a: U.eng(va, "V"), b: U.eng(vb, "V"), d: U.eng(vb - va, "V")}); }
+    const r = st.result, v = st.view, rows = [{sig: "time", a: fmt(v.a, "s"), b: fmt(v.b, "s"), d: fmt(v.b - v.a, "s")}];
+    for (const w of chosenWaves()) { const va = SV.at(r.t, w.v, v.a), vb = SV.at(r.t, w.v, v.b); rows.push({sig: w.probe + " " + w.corner, a: fmt(va, "V"), b: fmt(vb, "V"), d: fmt(vb - va, "V")}); }
     return {type: "table", columns: [{key: "sig", title: "Cursor"}, {key: "a", title: "A", align: "right"}, {key: "b", title: "B", align: "right"}, {key: "d", title: "Δ", align: "right"}], rows};
   }
   function viewAction(action) {
@@ -552,10 +572,8 @@ exports.activate = function (api, context) {
     api.commands.register("si.sweep", guarded(kind => sweep(kind === "parallel" ? "parallel" : "series"))),
     api.commands.register("si.advise", guarded(async () => {
       if (!st.plan || !st.solved) throw Error("Simulate a net first.");
-      st.running = true; st.cancelled = false; await render();
-      try { st.advice = await runGenerator(EN.adviseRun(st.plan, st.solved, {corners: st.corners, loss: st.loss})); }
-      catch (e) { st.error = e.cancelled ? "Cancelled." : e.message; }
-      finally { st.running = false; st.progress = null; }
+      if (st.running) return null;
+      await withRunning(null, async () => { st.advice = await runGenerator(EN.adviseRun(st.plan, st.solved, {corners: st.corners, loss: st.loss})); });
       await render(); return st.advice;
     })),
     api.commands.register("si.tdr", guarded(async () => {
@@ -585,7 +603,7 @@ exports.activate = function (api, context) {
       const out = await simulateNet({corners: ["typ"], loss: true, crosstalk: false, gap: 0.5, stimulus: "rise", ...o});
       const s = EN.summary(out.r, {waves: !!o.waves});
       if (out.preLayout) s.preLayout = true;
-      if (out.eyeMetrics) s.eyeMetrics = o.waves ? out.eyeMetrics : (({traces, ...rest}) => rest)(out.eyeMetrics);
+      if (out.eyeMetrics) s.eyeMetrics = out.eyeMetrics;
       if (out.diffResult) s.diffResult = EN.summaryDiff(out.diffResult, {waves: !!o.waves});
       if (o.sweep) s.sweep = EN.drain(EN.sweep(out.p, out.solved, {kind: o.sweep === "parallel" ? "parallel" : "series", sim: {...out.opts, stimulus: {type: "rise"}}}));
       return s;

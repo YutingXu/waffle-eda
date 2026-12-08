@@ -1,5 +1,6 @@
 "use strict";
 if (typeof require === "function") {
+  if (!globalThis.Waffle) require("../../kernel/model/model.js");
   if (!globalThis.WafflePCBAppearance) require("../pcb-editing/pcb-appearance.js");
   if (!globalThis.WaffleStackup) require("./stackup.js");
 }
@@ -90,38 +91,13 @@ globalThis.WaffleViaStack = (() => {
   // Normalize single-side ({from:"top"|"bottom", toLayer, stubMax?, diameter?})
   // or dual-side ({top:{toLayer, stubMax?, diameter?}, bottom:{...}} / array)
   // backdrill specs into 0, 1 or 2 canonical entries [{side, toLayer, stubMax?, diameter?}].
+  const backdrillsOf = via => globalThis.Waffle.backdrillsOf(via);
   function bdEntry(side, raw) {
     if (!plain(raw) || !isCopper(raw.toLayer)) return null;
     const e = {side, toLayer:raw.toLayer};
     if (finite(raw.stubMax) && raw.stubMax >= 0) e.stubMax = round(raw.stubMax);
     if (finite(raw.diameter) && raw.diameter > 0) e.diameter = round(raw.diameter);
     return e;
-  }
-  function backdrillsOf(via) {
-    const bd = via?.backdrill;
-    if (!bd) return [];
-    if (!Array.isArray(bd)) {
-      if (!plain(bd)) return [];
-      if (!plain(bd.top) && !plain(bd.bottom)) {
-        const e = bdEntry(bd.from === "bottom" ? "bottom" : "top", bd);
-        return e ? [e] : [];
-      }
-      const top = bd.top ? bdEntry("top", bd.top) : null;
-      const bot = bd.bottom ? bdEntry("bottom", bd.bottom) : null;
-      return top && bot ? [top, bot] : top ? [top] : bot ? [bot] : [];
-    }
-    const out = [];
-    let hasTop = false, hasBot = false;
-    for (const raw of bd) {
-      if (!plain(raw)) continue;
-      const s = (raw.side ?? raw.from) === "bottom" ? "bottom" : "top";
-      if (s === "bottom" ? hasBot : hasTop) continue;
-      const e = bdEntry(s, raw);
-      if (!e) continue;
-      if (s === "bottom") hasBot = true; else hasTop = true;
-      out.push(e);
-    }
-    return out.length === 2 && out[0].side === "bottom" ? [out[1], out[0]] : out;
   }
   const defaultBackdrillStop = (keys, side) => {
     const k = Array.isArray(keys) && keys.length ? keys : ["Top", "Bottom"];
@@ -133,14 +109,9 @@ globalThis.WaffleViaStack = (() => {
   function setBackdrillSide(via, side, spec) {
     side = side === "bottom" ? "bottom" : "top";
     const cur = new Map(backdrillsOf(via).map(e => [e.side, e]));
-    if (spec && isCopper(spec.toLayer)) {
-      const next = {toLayer:spec.toLayer};
-      if (finite(spec.stubMax) && spec.stubMax >= 0) next.stubMax = round(spec.stubMax);
-      if (finite(spec.diameter) && spec.diameter > 0) next.diameter = round(spec.diameter);
-      cur.set(side, {side, ...next});
-    } else {
-      cur.delete(side);
-    }
+    const e = spec && bdEntry(side, spec);
+    if (e) cur.set(side, e);
+    else cur.delete(side);
     const pack = e => ({toLayer:e.toLayer, ...(e.stubMax != null ? {stubMax:e.stubMax} : {}), ...(e.diameter != null ? {diameter:e.diameter} : {})});
     if (!cur.size) {delete via.backdrill; return via;}
     if (cur.size === 1) {

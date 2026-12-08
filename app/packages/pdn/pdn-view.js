@@ -144,8 +144,10 @@ globalThis.WafflePDNView = (() => {
   }
   function updateHeadSummary() {
     if (!ui) return;
-    const N = netSetup(), res = N && results.get(N.id);
-    const totalI = (N?.loads || []).reduce((s, l) => s + (+l.current || 0), 0);
+    const N = netSetup(), res = N && results.get(N.id), doc = board();
+    const stopNets = new Set((setup?.nets || []).filter(x => x.enabled && x.net && x.net !== N?.net).map(x => x.net));
+    const nKey = N ? JSON.stringify(P().normalizeNet(N).loads) : "";
+    const totalI = !N ? 0 : (res && res.loadsKey === nKey ? res.report.current : (doc ? P().netCurrent(doc, H.defs(), N, {project: H.project(), stopNets}) : 0));
     ui.headMeta.textContent = N ? [N.net || "No net", N.voltage != null ? N.voltage + " V" : "", totalI ? fmtA(totalI) : "", N.returnNet ? "Return " + N.returnNet : ""].filter(Boolean).join(" · ") : "";
     if (!res) { ui.headBadge.textContent = "Ready"; delete ui.headBadge.dataset.tone; return; }
     const v = res.report.violations.length;
@@ -284,9 +286,9 @@ globalThis.WafflePDNView = (() => {
       const ref = el("select", null, "ui-field", {"aria-label": "Load " + (i + 1) + " component"});
       if (!parts.some(p => p.ref === ld.ref)) option(ref, ld.ref, ld.ref || "Choose…", true);
       for (const p of parts) if (p.ref !== N.source.ref) option(ref, p.ref, p.ref, p.ref === ld.ref);
-      ref.onchange = () => { ld.ref = ref.value; ld.pins = []; paintMap(); };
       const pin = el("input", null, "ui-field", {type: "text", "aria-label": "Load " + (i + 1) + " pins", placeholder: "all", spellcheck: "false"});
-      pin.value = ld.pins.join(", "); pin.onchange = () => { ld.pins = pins(pin.value); };
+      pin.value = ld.pins.join(", "); pin.onchange = () => { ld.pins = pins(pin.value); updateHeadSummary(); };
+      ref.onchange = () => { ld.ref = ref.value; ld.pins = []; pin.value = ""; updateHeadSummary(); paintMap(); };
       const amps = numInput(ld.current, v => { ld.current = Math.max(0, v ?? 0); updateHeadSummary(); }, {min: "0", unit: "A", label: "Load " + (i + 1) + " current (A)"});
       amps.classList.add("ui-field", "ui-field-number");
       const amtRow = el("div", null, "ui-prop-row pdn-loads-amt");
@@ -294,7 +296,7 @@ globalThis.WafflePDNView = (() => {
       amtRow.append(amtMeasure);
       const mode = el("select", null, "ui-field", {"aria-label": "Load " + (i + 1) + " current applies to"});
       option(mode, "total", "Total", ld.mode !== "per-pin"); option(mode, "per-pin", "Each pin", ld.mode === "per-pin");
-      mode.onchange = () => { ld.mode = mode.value; };
+      mode.onchange = () => { ld.mode = mode.value; updateHeadSummary(); };
       const rm = el("button", null, "ui-icon-button", {type: "button", title: "Remove load", "aria-label": "Remove load " + (ld.ref || i + 1)});
       rm.dataset.size = "sm";
       if (globalThis.WaffleUIKit?.icon) rm.append(WaffleUIKit.icon("delete", activeDoc())); else rm.textContent = "×";
@@ -405,30 +407,9 @@ globalThis.WafflePDNView = (() => {
 
     // Drawn power net copper: solved heatmap when available, else highlighted actual net geometry
     const shownNet = view.which === "return" && N?.returnNet ? N.returnNet : N?.net;
+    let overlayScale = null;
     if (res && view.show !== "off") {
-      const which = view.which === "return" && res.ret ? res.ret : res.supply;
-      const key = layerKey(), scale = scaleFor(res);
-      const lis = which.layers.map((l, idx) => l.key === key ? idx : -1).filter(idx => idx >= 0);
-      if (!lis.length && which.layers.length) lis.push(0);
-      for (const li of lis) {
-        const c = image(res, which, li, scale), gr = which.layers[li].grid;
-        if (c) { g.imageSmoothingEnabled = false; g.drawImage(c, gr.x0, gr.y0, gr.nx * gr.h, gr.ny * gr.h); }
-        const ch = which.chain;
-        g.lineCap = "round";
-        for (let k = 0; k < ch.n; k++) {
-          if (ch.layer[k] !== li) continue;
-          const u = (ch.ua[k] + ch.ub[k]) / 2;
-          if (!(u === u)) continue;
-          g.strokeStyle = P().rgb((scale.value(u, ch.j[k]) - scale.lo) / (scale.hi - scale.lo));
-          g.lineWidth = Math.max(trackWidth(which, ch.track[k]), 2.6 * px);
-          g.beginPath(); g.moveTo(ch.geo[4 * k], ch.geo[4 * k + 1]); g.lineTo(ch.geo[4 * k + 2], ch.geo[4 * k + 3]); g.stroke();
-        }
-      }
-      if (view.vectors) drawVectors(g, res, which, key, px, 120);
-      const shownNets = view.which === "return" && res.ret ? new Set([res.report.returnNet]) : new Set(res.report.nets || [res.report.net]);
-      for (const v of res.report.vias) if (v.status === "fail" && shownNets.has(v.net)) {
-        g.strokeStyle = "#ff5cf0"; g.lineWidth = 2 * px; g.beginPath(); g.arc(v.at[0], v.at[1], 5 * px, 0, Math.PI * 2); g.stroke();
-      }
+      overlayScale = drawSolvedOverlay(g, res, px, {minTrackPx: 2.6, maxArrows: 120, viaRadiusPx: 5}).scale;
     } else if (shownNet) {
       for (const it of doc.items || []) {
         if (it.kind === "polygon" && it.net === shownNet && it.points?.length) {
@@ -458,8 +439,8 @@ globalThis.WafflePDNView = (() => {
     g.restore();
 
     // Ramp legend or live topology HUD pill along the bottom edge
-    if (res && view.show !== "off") {
-      const scale = scaleFor(res);
+    if (overlayScale) {
+      const scale = overlayScale;
       const loTxt = scale.label(scale.lo), hiTxt = (scale.clipped ? "≥ " : "") + scale.label(scale.hi);
       g.fillStyle = "rgba(15,20,27,0.88)";
       g.beginPath(); g.roundRect(12, Hh - 26, W - 24, 18, 4); g.fill();
@@ -487,6 +468,18 @@ globalThis.WafflePDNView = (() => {
   }
 
   // ---------------------------------------------------------------- analysis
+  const PHASE = {raster: "Rasterising copper", mesh: "Meshing", assemble: "Assembling", factor: "Factorising", solve: "Solving", post: "Computing currents"};
+  const makeProgress = (my, label) => v => {
+    if (my === stamp) say(label + ": " + (PHASE[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") + "…");
+  };
+  const setRunBusy = busy => { if (!ui) return; ui.run.disabled = busy; if (ui.runAll) ui.runAll.disabled = busy; };
+  function finishSolve(statusText, hasViolations) {
+    images.clear(); vectorCache.clear();
+    say(statusText, hasViolations ? "warn" : "ok");
+    toMessages(false);
+    updateHeadSummary();
+    paintResults(); H.invalidate();
+  }
   async function analyse() {
     const doc = board(), N = netSetup();
     if (!doc || !N) return;
@@ -496,33 +489,27 @@ globalThis.WafflePDNView = (() => {
     let sj, rj = null;
     try { sj = P().job(doc, defs, N, S, "supply", runOpts); } catch (e) { say(e.message, "error"); return; }
     if (N.returnNet) { try { rj = P().job(doc, defs, N, S, "return", runOpts); } catch (e) { sj.meta.notes.push("Return net " + N.returnNet + " not analysed: " + e.message); } }
-    if (ui) { ui.run.disabled = true; if (ui.runAll) ui.runAll.disabled = true; }
-    const phase = {raster: "Rasterising copper", mesh: "Meshing", assemble: "Assembling", factor: "Factorising", solve: "Solving", post: "Computing currents"};
-    const progress = which => v => { if (my === stamp) say((which === "return" ? N.returnNet + ": " : N.net + ": ") + (phase[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") + "…"); };
+    setRunBusy(true);
     try {
-      job = P().run(sj, {onProgress: progress("supply")});
+      job = P().run(sj, {onProgress: makeProgress(my, N.net)});
       const supply = await job.promise;
       let ret = null;
-      if (rj && my === stamp) { job = P().run(rj, {onProgress: progress("return")}); try { ret = await job.promise; } catch (e) { if (my !== stamp) return; supply.meta.notes.push("Return net " + N.returnNet + " not analysed: " + e.message); } }
+      if (rj && my === stamp) { job = P().run(rj, {onProgress: makeProgress(my, N.returnNet)}); try { ret = await job.promise; } catch (e) { if (my !== stamp) return; supply.meta.notes.push("Return net " + N.returnNet + " not analysed: " + e.message); } }
       job = null;
       if (my !== stamp) return;
-      const dcResistance = P().dcPathResistance ? P().dcPathResistance(doc, defs, N, supply, N.loads, undefined, runOpts) : 0;
+      const dcResistance = P().dcPathResistance(doc, defs, N, supply, N.loads, undefined, runOpts);
       const ac = (() => {
         try { return P().analyzeAC(doc, defs, N, S, {...runOpts, dcResistance}); }
         catch (e) { supply.meta.notes.push("AC analysis not completed: " + e.message); return null; }
       })();
       const report = P().report(doc, N, S, supply, ret, {ac});
-      results.set(N.id, {railId: N.id, report, supply, ret, ac, docId: doc.id, revision: H.revision(), stamp: my, ms: now() - t0, sjPads: sj.pads, rjPads: rj?.pads || null});
-      images.clear(); vectorCache.clear();
+      results.set(N.id, {railId: N.id, report, supply, ret, ac, docId: doc.id, revision: H.revision(), stamp: my, ms: now() - t0, sjPads: sj.pads, rjPads: rj?.pads || null, loadsKey: JSON.stringify(P().normalizeNet(N).loads)});
       const v = report.violations.length, st = supply.stats;
-      say(N.net + " solved in " + Math.round(now() - t0) + " ms · " + st.unknowns.toLocaleString() + " unknowns · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v ? "warn" : "ok");
-      toMessages(false);
-      updateHeadSummary();
-      paintResults(); H.invalidate();
+      finishSolve(N.net + " solved in " + Math.round(now() - t0) + " ms · " + st.unknowns.toLocaleString() + " unknowns · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v);
     } catch (e) {
       job = null;
       if (my === stamp && e.message !== "Cancelled.") say(e.message, "error");
-    } finally { if (ui && my === stamp) { ui.run.disabled = false; if (ui.runAll) ui.runAll.disabled = false; } }
+    } finally { if (my === stamp) setRunBusy(false); }
   }
   async function analyseSystem() {
     const doc = board();
@@ -533,16 +520,14 @@ globalThis.WafflePDNView = (() => {
     const opts = {includeAC: true, autoUpstream: true, project: H.project()};
     let plan;
     try { plan = P().prepareSystem(doc, defs, S, opts); } catch (e) { say(e.message, "error"); return; }
-    if (ui) { ui.run.disabled = true; if (ui.runAll) ui.runAll.disabled = true; }
-    const phase = {raster: "Rasterising copper", mesh: "Meshing", assemble: "Assembling", factor: "Factorising", solve: "Solving", post: "Computing currents"};
-    const progress = label => v => { if (my === stamp) say(label + ": " + (phase[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") + "…"); };
+    setRunBusy(true);
     say("Solving multi-stage PDN across " + plan.railsOrder.length + " rail" + (plan.railsOrder.length === 1 ? "" : "s") + "…");
     try {
       const suppliesRes = new Map(), returnsRes = new Map();
       for (const [id, sObj] of plan.supplyJobs) {
         if (my !== stamp) return;
         say(sObj.setup.net + ": starting…");
-        job = P().run(sObj.job, {onProgress: progress(sObj.setup.net)});
+        job = P().run(sObj.job, {onProgress: makeProgress(my, sObj.setup.net)});
         const sup = await job.promise;
         if (my !== stamp) return;
         suppliesRes.set(id, sup);
@@ -551,7 +536,7 @@ globalThis.WafflePDNView = (() => {
         if (my !== stamp) return;
         if (!rItem.job) { returnsRes.set(rItem.rNet, {error: rItem.error}); continue; }
         say(rItem.rNet + ": starting…");
-        job = P().run(rItem.job, {onProgress: progress(rItem.rNet)});
+        job = P().run(rItem.job, {onProgress: makeProgress(my, rItem.rNet)});
         try {
           const rRes = await job.promise;
           if (my !== stamp) return;
@@ -565,19 +550,15 @@ globalThis.WafflePDNView = (() => {
       if (my !== stamp) return;
       const sys = P().finalizeSystem(doc, defs, plan, suppliesRes, returnsRes, opts);
       for (const rr of sys.rails) {
-        results.set(rr.id, {railId: rr.id, report: rr.report, supply: rr.supply, ret: rr.ret, ac: rr.ac, docId: doc.id, revision: H.revision(), stamp: my, ms: now() - t0, sjPads: rr.sjPads, rjPads: rr.rjPads, system: sys});
+        results.set(rr.id, {railId: rr.id, report: rr.report, supply: rr.supply, ret: rr.ret, ac: rr.ac, docId: doc.id, revision: H.revision(), stamp: my, ms: now() - t0, sjPads: rr.sjPads, rjPads: rr.rjPads, system: sys, loadsKey: JSON.stringify(P().normalizeNet(rr.setup).loads)});
       }
-      images.clear(); vectorCache.clear();
       const v = sys.violations.length;
       const gndNote = sys.sharedGrounds.some(g => g.shared) ? " · shared GND solved" : "";
-      say(sys.rails.length + " rail" + (sys.rails.length === 1 ? "" : "s") + " solved in " + Math.round(now() - t0) + " ms" + gndNote + " · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v ? "warn" : "ok");
-      toMessages(false);
-      updateHeadSummary();
-      paintResults(); H.invalidate();
+      finishSolve(sys.rails.length + " rail" + (sys.rails.length === 1 ? "" : "s") + " solved in " + Math.round(now() - t0) + " ms" + gndNote + " · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v);
     } catch (e) {
       job = null;
       if (my === stamp && e.message !== "Cancelled.") say(e.message, "error");
-    } finally { if (ui && my === stamp) { ui.run.disabled = false; if (ui.runAll) ui.runAll.disabled = false; } }
+    } finally { if (my === stamp) setRunBusy(false); }
   }
   function toMessages(showPanel) {
     const M = globalThis.WaffleMessages;
@@ -839,8 +820,8 @@ globalThis.WafflePDNView = (() => {
   // AC target impedance Bode plot & decoupling table.
   function renderACPanel(ac) {
     const wrap = el("div", null, "pdn-ac-wrap");
-    const fmtF = f => P().fmtFreq ? P().fmtFreq(f) : String(Math.round(f)) + " Hz";
-    const fmtZ = z => z < 1 ? (z * 1000).toFixed(1) + " mΩ" : z.toFixed(3) + " Ω";
+    const fmtF = P().fmtFreq;
+    const fmtZ = z => z < 1e-3 ? (z * 1e6).toFixed(1) + " µΩ" : z < 1 ? (z * 1000).toFixed(1) + " mΩ" : z.toFixed(3) + " Ω";
     const trimAxis = s => s.replace(/(\.\d*?[1-9])0+(?= )|\.0+(?= )/g, "$1");
     const summary = el("p", "Target " + fmtZ(ac.zTarget) + " (" + ac.ripplePct + "% / " + fmtA(ac.iTransient) + ") · " + ac.decaps.length + " decap" + (ac.decaps.length === 1 ? "" : "s") +
       (ac.plane.cF > 0 ? " · Plane C " + (ac.plane.cF * 1e9).toFixed(2) + " nF" : "") +
@@ -850,9 +831,11 @@ globalThis.WafflePDNView = (() => {
     const NS = "http://www.w3.org/2000/svg", svg = activeDoc().createElementNS(NS, "svg");
     const W = 420, Hh = 152, pl = 46, pr = 12, pt = 10, pb = 22, pw = W - pl - pr, ph = Hh - pt - pb;
     svg.setAttribute("viewBox", `0 0 ${W} ${Hh}`); svg.setAttribute("class", "pdn-ac-plot");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "AC PDN impedance Z(f) for " + ac.net + ": target " + fmtZ(ac.zTarget) + (ac.worst ? ", peak " + fmtZ(ac.worst.zOhm) + " at " + fmtF(ac.worst.freqHz) + (ac.pass ? ", within target" : ", exceeds target") : ""));
     const logF0 = Math.log10(ac.fMin), logF1 = Math.log10(ac.fMax);
     const zVals = ac.zMag.filter(v => v > 0);
-    const minZ = Math.min(ac.zTarget * .2, ...zVals, 1e-4), maxZ = Math.max(ac.zTarget * 5, ...zVals, 1e-3);
+    const minZ = Math.max(1e-6, Math.min(ac.zTarget * .2, ...zVals, 1e-4)), maxZ = Math.max(ac.zTarget * 5, ...zVals, 1e-3);
     const logZ0 = Math.floor(Math.log10(minZ)), logZ1 = Math.ceil(Math.log10(maxZ));
     const sx = f => pl + (Math.log10(Math.max(ac.fMin, f)) - logF0) / Math.max(.1, logF1 - logF0) * pw;
     const sy = z => pt + (1 - (Math.log10(Math.max(1e-6, z)) - logZ0) / Math.max(.5, logZ1 - logZ0)) * ph;
@@ -881,13 +864,12 @@ globalThis.WafflePDNView = (() => {
     return wrap;
   }
 
-  function draw(g, info) {
-    const res = current();
-    if (!res || view.show === "off") return;
+  function drawSolvedOverlay(g, res, px, {minTrackPx = 2, maxArrows = 200, viaRadiusPx = 6} = {}) {
     const which = view.which === "return" && res.ret ? res.ret : res.supply, key = layerKey();
     const lis = which.layers.map((l, idx) => l.key === key ? idx : -1).filter(idx => idx >= 0);
     if (!lis.length && which.layers.length) lis.push(0);
-    const scale = scaleFor(res), px = 1 / (info.scale || 1);
+    const scale = scaleFor(res), span = scale.hi - scale.lo;
+    const pads = view.which === "return" ? res.rjPads : res.sjPads;
     g.save();
     for (const li of lis) {
       const c = image(res, which, li, scale), gr = which.layers[li].grid;
@@ -899,28 +881,32 @@ globalThis.WafflePDNView = (() => {
         if (ch.layer[k] !== li) continue;
         const u = (ch.ua[k] + ch.ub[k]) / 2;
         if (!(u === u)) continue;
-        const w = trackWidth(which, ch.track[k]);
-        g.strokeStyle = P().rgb((scale.value(u, ch.j[k]) - scale.lo) / (scale.hi - scale.lo));
-        g.lineWidth = Math.max(w, 2 * px);
+        g.strokeStyle = P().rgb((scale.value(u, ch.j[k]) - scale.lo) / span);
+        g.lineWidth = Math.max(trackWidth(which, ch.track[k]), minTrackPx * px);
         g.beginPath(); g.moveTo(ch.geo[4 * k], ch.geo[4 * k + 1]); g.lineTo(ch.geo[4 * k + 2], ch.geo[4 * k + 3]); g.stroke();
       }
-      const pads = view.which === "return" ? res.rjPads : res.sjPads;
-      if (!which.layers[li].grid && pads) pads.forEach((p, k) => {
+      if (!gr && pads) pads.forEach((p, k) => {
         const at = p.layers.indexOf(li);
         if (at < 0) return;
         const u = which.pads[k].u[at];
         if (!(u === u)) return;
-        g.fillStyle = P().rgb((scale.value(u, 0) - scale.lo) / (scale.hi - scale.lo));
+        g.fillStyle = P().rgb((scale.value(u, 0) - scale.lo) / span);
         g.beginPath(); for (let i = 0; i < p.ring.length; i += 2) (i ? g.lineTo : g.moveTo).call(g, p.ring[i], p.ring[i + 1]); g.closePath(); g.fill();
       });
     }
-    if (view.vectors) drawVectors(g, res, which, key, px, 220);
+    if (view.vectors) drawVectors(g, res, which, key, px, maxArrows);
     // Vias over their limit get a ring.
     const shownNets = view.which === "return" && res.ret ? new Set([res.report.returnNet]) : new Set(res.report.nets || [res.report.net]);
     for (const v of res.report.vias) if (v.status === "fail" && shownNets.has(v.net)) {
-      g.strokeStyle = "#ff5cf0"; g.lineWidth = 2 * px; g.beginPath(); g.arc(v.at[0], v.at[1], 6 * px, 0, Math.PI * 2); g.stroke();
+      g.strokeStyle = "#ff5cf0"; g.lineWidth = 2 * px; g.beginPath(); g.arc(v.at[0], v.at[1], viaRadiusPx * px, 0, Math.PI * 2); g.stroke();
     }
     g.restore();
+    return {which, lis, scale};
+  }
+  function draw(g, info) {
+    const res = current();
+    if (!res || view.show === "off") return;
+    const {which, lis, scale} = drawSolvedOverlay(g, res, 1 / (info.scale || 1), {minTrackPx: 2, maxArrows: 220, viaRadiusPx: 6});
     hover(g, info, res, which, lis, scale);
   }
   const widths = new WeakMap();

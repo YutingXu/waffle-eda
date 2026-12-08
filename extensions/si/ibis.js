@@ -104,11 +104,11 @@
     let comp = null, model = null, section = null, table = null, wave = null, skipTo = null, pinCols = null, selector = null;
     const skippedSeen = new Set();
     const skipNote = (key, n) => { if (!skippedSeen.has(key)) { skippedSeen.add(key); out.skipped.push({line: n, keyword: key}); } };
+    const fallbackCol = (v, fb) => (v === undefined || Number.isNaN(v) ? fb : v);
     const triple = (parts, n, what) => {
       const v = parts.map(num);
       if (v[0] === undefined || Number.isNaN(v[0])) throw new IbisError(what + " needs a typ value.", n);
-      for (let i = 1; i < 3; i++) if (v[i] === undefined || Number.isNaN(v[i])) v[i] = v[0];
-      return {typ: v[0], min: v[1], max: v[2]};
+      return {typ: v[0], min: fallbackCol(v[1], v[0]), max: fallbackCol(v[2], v[0])};
     };
     const endTable = () => {
       if (table && model) {
@@ -212,15 +212,12 @@
           if (key === "ramp") { model.ramp = {line: n, r: null, f: null, rLoad: 50}; section = "ramp"; continue; }
           if (key === "model spec") { section = "spec"; continue; }
           if (key === "receiver thresholds") { section = "rxthresh"; continue; }
-          const odtKey = {rgnd: "rgnd", rpower: "rpower", rac: "rac", cac: "cac"}[key];
-          if (odtKey) {
-            if (arg) { const ps = arg.split(/\s+/); if (num(ps[0]) !== undefined) { model.odt[odtKey] = triple(ps, n, "[" + key + "]"); section = null; continue; } }
-            section = "odt:" + odtKey; continue;
-          }
-          const serKey = {"r series": "r", "l series": "l", "c series": "c"}[key];
-          if (serKey) {
-            if (arg) { const ps = arg.split(/\s+/); if (num(ps[0]) !== undefined) { model.series[serKey] = triple(ps, n, "[" + key + "]"); section = null; continue; } }
-            section = "ser:" + serKey; continue;
+          const subTriple = {rgnd: ["odt", "rgnd"], rpower: ["odt", "rpower"], rac: ["odt", "rac"], cac: ["odt", "cac"],
+            "r series": ["series", "r"], "l series": ["series", "l"], "c series": ["series", "c"]}[key];
+          if (subTriple) {
+            const [bag, slot] = subTriple;
+            if (arg) { const ps = arg.split(/\s+/); if (num(ps[0]) !== undefined) { model[bag][slot] = triple(ps, n, "[" + key + "]"); section = null; continue; } }
+            section = bag + ":" + slot + ":" + key; continue;
           }
           const ref = {"voltage range": "voltageRange", "pullup reference": "pullupRef", "pulldown reference": "pulldownRef", "power clamp reference": "powerClampRef",
             "gnd clamp reference": "gndClampRef", "temperature range": "temperatureRange"}[key];
@@ -295,16 +292,10 @@
         else if (val) model.receiverThresholds[k] = val;
         continue;
       }
-      if (section?.startsWith("odt:") && model) {
-        const slot = section.slice(4);
-        const vals = parts[0].toLowerCase() === slot ? parts.slice(1) : parts;
-        if (vals.length && num(vals[0]) !== undefined) model.odt[slot] = triple(vals, n, "[" + slot + "]");
-        continue;
-      }
-      if (section?.startsWith("ser:") && model) {
-        const slot = section.slice(4);
-        const vals = /^r_series|l_series|c_series$/i.test(parts[0]) ? parts.slice(1) : parts;
-        if (vals.length && num(vals[0]) !== undefined) model.series[slot] = triple(vals, n, "[" + slot + " series]");
+      if ((section?.startsWith("odt:") || section?.startsWith("series:")) && model) {
+        const [bag, slot, label] = section.split(":");
+        const vals = /^(rgnd|rpower|rac|cac|r_series|l_series|c_series)$/i.test(parts[0]) ? parts.slice(1) : parts;
+        if (vals.length && num(vals[0]) !== undefined) model[bag][slot] = triple(vals, n, "[" + label + "]");
         continue;
       }
       if (section === "table" && table) {
@@ -313,7 +304,7 @@
         const v = num(parts[0]), c = parts.slice(1).map(num);
         if (v === undefined || Number.isNaN(v) || c[0] === undefined || Number.isNaN(c[0])) throw new IbisError("an I-V row needs a voltage and a typ current, not \"" + t.slice(0, 60) + "\".", n);
         table.v.push(v); table.typ.push(c[0]);
-        table.min.push(c[1] === undefined || Number.isNaN(c[1]) ? c[0] : c[1]); table.max.push(c[2] === undefined || Number.isNaN(c[2]) ? c[0] : c[2]);
+        table.min.push(fallbackCol(c[1], c[0])); table.max.push(fallbackCol(c[2], c[0]));
         if (table.v.length === 101) warn(n, "[" + table.title + "] in model " + model.name + " has more than 100 rows (the specification's limit).");
         continue;
       }
@@ -333,7 +324,7 @@
         const tt = num(parts[0]), c = parts.slice(1).map(num);
         if (tt === undefined || Number.isNaN(tt) || c[0] === undefined || Number.isNaN(c[0])) throw new IbisError("a V-t row needs a time and a typ voltage, not \"" + t.slice(0, 60) + "\".", n);
         wave.t.push(tt); wave.typ.push(c[0]); wave.rows.push(n);
-        wave.min.push(c[1] === undefined || Number.isNaN(c[1]) ? c[0] : c[1]); wave.max.push(c[2] === undefined || Number.isNaN(c[2]) ? c[0] : c[2]);
+        wave.min.push(fallbackCol(c[1], c[0])); wave.max.push(fallbackCol(c[2], c[0]));
         continue;
       }
       if (section === "ramp" && model?.ramp) {
@@ -532,12 +523,13 @@
       // Common time grid: the union span, 400 points (or the finest table's spacing).
       const t0 = Math.min(...ws.map(w => w.t[0])), t1 = Math.max(...ws.map(w => w.t[w.t.length - 1]));
       const N = 400, dt = (t1 - t0) / (N - 1);
-      const sample = (w, t) => { const ys = w[corner] || w.typ; return table(w.t, ys).f(Math.max(w.t[0], Math.min(w.t[w.t.length - 1], t)))[0]; };
+      const tabs = ws.map(w => table(w.t, w[corner] || w.typ));
+      const sample = (tab, w, t) => tab.f(Math.max(w.t[0], Math.min(w.t[w.t.length - 1], t)))[0];
       const T = [], KU = [], KD = [];
       for (let k = 0; k < N; k++) {
         const t = t0 + k * dt;
-        const rows = ws.map(w => {
-          const v = sample(w, t), dv = (sample(w, t + dt / 2) - sample(w, t - dt / 2)) / dt;
+        const rows = ws.map((w, idx) => {
+          const tab = tabs[idx], v = sample(tab, w, t), dv = (sample(tab, w, t + dt / 2) - sample(tab, w, t - dt / 2)) / dt;
           const rhs = (fixtureV(w) - v) / w.rFixture - C * dv - static0(v);
           return {a: b.pu.f(vpu - v)[0], c: b.pd.f(v - vpd)[0], rhs};
         });

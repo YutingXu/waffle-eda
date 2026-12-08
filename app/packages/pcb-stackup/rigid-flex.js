@@ -387,23 +387,13 @@ globalThis.WaffleRigidFlex = (() => {
             if (hit) {flag(r, {id:t.id, title:t.label + " in " + g.name, detail:"Layer " + label(li) + " does not exist in region " + g.name + " (" + g.stackName + ")", at:hit}); break;}
           }
         }
-        const VS = globalThis.WaffleViaStack;
         for (const v of geo.vias) {
           const rad = (v.item?.diameter > 0 ? v.item.diameter : 0) / 2;
           for (const g of missing) {
             if (!inBox(v.at, g.box, rad) || !circleIn(v.at, rad, g.points)) continue;
             const r = first("flexLayers", v);
             if (!r) break;
-            const bds = VS?.backdrillsOf ? VS.backdrillsOf(v.item) : (() => {
-              const bd = v.item.backdrill;
-              if (!bd || typeof bd !== "object") return [];
-              if (Array.isArray(bd)) return bd.filter(e => e && e.toLayer).map(e => ({side:(e.side ?? e.from) === "bottom" ? "bottom" : "top", toLayer:e.toLayer}));
-              const list = [];
-              if (bd.top?.toLayer) list.push({side:"top", toLayer:bd.top.toLayer});
-              if (bd.bottom?.toLayer) list.push({side:"bottom", toLayer:bd.bottom.toLayer});
-              if (!list.length && bd.toLayer) list.push({side:bd.from === "bottom" ? "bottom" : "top", toLayer:bd.toLayer});
-              return list;
-            })();
+            const bds = globalThis.Waffle.backdrillsOf(v.item);
             let a = v.item.fromLayer ? S().copperIndex(v.item.fromLayer) : masterTop;
             let b = v.item.toLayer ? S().copperIndex(v.item.toLayer) : masterBottom;
             if (a > b) [a, b] = [b, a];
@@ -446,11 +436,20 @@ globalThis.WaffleRigidFlex = (() => {
       let maxBdDia = 0;
       if (h.item?.backdrill) {
         if (VS?.drillSpans) {
-          for (const op of VS.drillSpans(h.item, doc, defs)) if (op.role === "backdrill" && op.drill > maxBdDia) maxBdDia = op.drill;
-        } else if (Array.isArray(h.item.backdrill)) {
-          for (const bd of h.item.backdrill) if (bd?.diameter > maxBdDia) maxBdDia = bd.diameter;
+          for (const op of VS.drillSpans(h.item, masterCu)) if (op.role === "backdrill" && op.drill > maxBdDia) maxBdDia = op.drill;
         } else {
-          maxBdDia = Math.max(h.item.backdrill.diameter || 0, h.item.backdrill.top?.diameter || 0, h.item.backdrill.bottom?.diameter || 0);
+          const a = h.item.fromLayer ? S().copperIndex(h.item.fromLayer) : masterTop;
+          const b = h.item.toLayer ? S().copperIndex(h.item.toLayer) : masterBottom;
+          const lo = Math.min(a, b), hi = Math.max(a, b);
+          const inCu = masterCu.map(k => S().copperIndex(k)).filter(i => i >= lo && i <= hi);
+          for (const bd of globalThis.Waffle.backdrillsOf(h.item)) {
+            const stop = S().copperIndex(bd.toLayer);
+            if (stop < lo || stop > hi) continue;
+            if (inCu.some(i => bd.side === "bottom" ? i > stop : i < stop)) {
+              const d = bd.diameter > 0 ? bd.diameter : (h.item.drill || 0) + 0.2;
+              if (d > maxBdDia) maxBdDia = d;
+            }
+          }
         }
       }
       const holeR = Math.max(h.radius || 0, maxBdDia / 2);

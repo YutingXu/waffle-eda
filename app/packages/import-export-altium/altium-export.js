@@ -654,23 +654,11 @@ globalThis.WaffleAltiumExport = (() => {
     } else report("No closed board outline available.");
     // Copper layers in stack order: Top (1), Mid n (n+1), Internal Plane p (38+p), Bottom (32).
     const inner = new Set();
-    const viaBackdrills = v => {
-      const VS = globalThis.WaffleViaStack;
-      if (VS?.backdrillsOf) return VS.backdrillsOf(v).map(e => ({from: e.side, toLayer: e.toLayer, stubMax: e.stubMax, diameter: e.diameter}));
-      const bd = v?.backdrill;
-      if (!bd || typeof bd !== "object") return [];
-      if (Array.isArray(bd)) return bd.filter(e => e?.toLayer).map(e => ({from: (e.side ?? e.from) === "bottom" ? "bottom" : "top", toLayer: e.toLayer, stubMax: e.stubMax, diameter: e.diameter}));
-      const list = [];
-      if (bd.top?.toLayer) list.push({from: "top", ...bd.top});
-      if (bd.bottom?.toLayer) list.push({from: "bottom", ...bd.bottom});
-      if (!list.length && bd.toLayer) list.push({from: bd.from === "bottom" ? "bottom" : "top", ...bd});
-      return list;
-    };
     const mark = l => { const m = /^Inner (\d+)$/.exec(l || ""); if (m) inner.add(+m[1]); };
     const markObj = o => {
       if (!o) return;
       mark(o.layer); mark(o.fromLayer); mark(o.toLayer);
-      for (const bd of viaBackdrills(o)) mark(bd.toLayer);
+      for (const bd of A().backdrillsOf(o)) mark(bd.toLayer);
       if (o.padStack && typeof o.padStack === "object") for (const k of Object.keys(o.padStack)) mark(k);
     };
     for (const i of doc.items) {
@@ -782,8 +770,8 @@ globalThis.WaffleAltiumExport = (() => {
     }
     const collectViaPairs = v => {
       recordDrillPair(v.fromLayer || "Top", v.toLayer || "Bottom");
-      for (const bd of viaBackdrills(v)) {
-        const from = bd.from === "bottom" ? "Bottom" : "Top";
+      for (const bd of A().backdrillsOf(v)) {
+        const from = bd.side === "bottom" ? "Bottom" : "Top";
         const to = copperLayerOf(bd.toLayer);
         if (to) {
           const bk = from + "\0" + to;
@@ -1169,18 +1157,18 @@ globalThis.WaffleAltiumExport = (() => {
       }
       if (o.viaInPad) extra.push(["VIAINPAD", "TRUE"]);
       if (o.microvia) extra.push(["MICROVIA", "TRUE"]);
-      const bds = viaBackdrills(o);
+      const bds = A().backdrillsOf(o);
       if (bds.length === 1) {
         const b = bds[0], bdTo = copperLayerOf(b.toLayer) || layerOf(b.toLayer);
         if (bdTo) {
-          extra.push(["BACKDRILL", "TRUE"], ["BACKDRILLFROM", b.from === "bottom" ? "Bottom" : "Top"], ["BACKDRILLTOLAYER", bdTo]);
+          extra.push(["BACKDRILL", "TRUE"], ["BACKDRILLFROM", b.side === "bottom" ? "Bottom" : "Top"], ["BACKDRILLTOLAYER", bdTo]);
           if (Number.isFinite(b.diameter) && b.diameter > 0) extra.push(["BACKDRILLDIAMETER", mil(b.diameter)]);
           if (Number.isFinite(b.stubMax) && b.stubMax >= 0) extra.push(["BACKDRILLSTUBMAX", mil(b.stubMax)]);
         }
       } else if (bds.length === 2) {
         extra.push(["BACKDRILL", "TRUE"], ["BACKDRILLFROM", "Both"]);
         for (const b of bds) {
-          const tag = b.from === "bottom" ? "BOTTOM" : "TOP";
+          const tag = b.side === "bottom" ? "BOTTOM" : "TOP";
           const bdTo = copperLayerOf(b.toLayer) || layerOf(b.toLayer);
           if (bdTo) {
             extra.push(["BACKDRILL" + tag + "TOLAYER", bdTo]);

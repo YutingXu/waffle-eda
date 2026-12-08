@@ -721,14 +721,20 @@ globalThis.WaffleSI = (() => {
   // (same place) or staggered (offset, joined by a track of the net on the shared layer). A chain
   // is one layer change from its top to its bottom layer, checked once (viastack.js stacks).
   const STAGGER_REACH = 2.5;
-  function hdiChains(ctx, net, segs) {
+  function hdiChains(ctx, net, segs, opts = null) {
     const last = ctx.keys.length - 1, out = new Map();
-    const vs = (ctx.viasByNet.get(net) || []).filter(v => !(v.span[0] === 0 && v.span[1] === last));
+    const vs = (opts?.vias || ctx.viasByNet.get(net) || []).filter(v => v.span && !(v.span[0] === 0 && v.span[1] === last));
     if (vs.length < 2 || vs.length > 400) return out;
-    const tracksAt = (v, li) => { const ids = new Set(); for (const s of segs) if (ctx.order.get(s.layer) === li && Math.min(dist(s.a, v.at), dist(s.b, v.at)) <= v.r + s.w / 2 + 1e-3) ids.add(s.id); return ids; };
+    const tracksAt = opts?.tracksAt || ((v, li) => {
+      const ids = new Set();
+      for (const s of segs) if (ctx.order.get(s.layer) === li && Math.min(dist(s.a, v.at), dist(s.b, v.at)) <= v.r + s.w / 2 + 1e-3) ids.add(s.id);
+      return ids;
+    });
     const up = vs.map((_, i) => i), find = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, staggered = new Set();
     for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) {
-      const u = vs[i], w = vs[j], li = u.span[1] === w.span[0] ? u.span[1] : w.span[1] === u.span[0] ? u.span[0] : -1;
+      const u = vs[i], w = vs[j];
+      if (u.net !== w.net) continue;
+      const li = u.span[1] === w.span[0] ? u.span[1] : w.span[1] === u.span[0] ? u.span[0] : -1;
       if (li < 0) continue;
       const d = dist(u.at, w.at);
       if (d <= Math.max(u.r, w.r) + 1e-3) { up[find(i)] = find(j); continue; }
@@ -1580,6 +1586,6 @@ globalThis.WaffleSI = (() => {
     return {file: p.file || si.dataFiles?.[0]?.entity || "", component: p.component || "", model: p.model || si.name || "", text: p.text || si.text || "", pinMap: si.pinMap || {}};
   }
 
-  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, solvePiece, regionPieces, referencePieces, refChain, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding,
+  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, solvePiece, regionPieces, refChain, hdiChains, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding,
     state: () => ({result: last, open: isOpen, modes: [...modes], focus: focusNet})});
 })();

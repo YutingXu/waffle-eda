@@ -318,10 +318,247 @@ function makeBoard() {
   assert.ok(doc.items.find(i => i.id === "t1").points.every(p => Number.isFinite(p[0]) && Number.isFinite(p[1])));
   assert.ok(infoMsg.length > 0);
 
-  // Waffle.pruneOrphanMeanders works even when tracks are removed directly without removedIds.
+  // Waffle.pruneOrphanMeanders and WaffleLength.cleanupMeanders both work without removedIds (full-board scan).
+  const copyDoc = JSON.parse(JSON.stringify(doc));
+  copyDoc.items = copyDoc.items.filter(i => i.id !== "t1");
+  assert.equal(L.cleanupMeanders(copyDoc), 1);
+  assert.equal(L.meanders(copyDoc).length, 0);
+
   doc.items = doc.items.filter(i => i.id !== "t1");
   assert.equal(A.pruneOrphanMeanders(doc), 1);
   assert.equal(L.meanders(doc).length, 0);
+}
+
+// 12. R2 regressions: sibling meanders on same track, phantom (0,0) routingIndex, skew net switch,
+//     sub-tolerance resize jitter, hitOnly miss, and inspector ctx.edit()===false guard.
+{
+  const defs = new Map();
+
+  // 12a. Sibling meanders on same straight baseline track (m1 then m2, plus reverse order)
+  const makeTwoMeanderDoc = (reverseOrder = false) => {
+    const d = A.sheet("pcb", "TwoMeanders");
+    d.outline = [[0, 0], [110, 0], [110, 50], [0, 50]];
+    d.items.push(
+      {id:"p1", kind:"pad", x:5, y:20, w:1, h:1, layer:"Top", number:"1", net:"SIGM"},
+      {id:"t1", kind:"track", points:[[5, 20], [95, 20]], width:0.2, layer:"Top", net:"SIGM"},
+      {id:"p2", kind:"pad", x:95, y:20, w:1, h:1, layer:"Top", number:"2", net:"SIGM"}
+    );
+    const place = (at0, at1, add) => {
+      const baseLen = L.netLength(d, defs, "SIGM").length;
+      const s = L.begin(d, defs, {trackId:"t1", at:at0, target:baseLen + add, amplitude:1.5, gap:0.4, style:"accordion"});
+      s.move(at1);
+      const p = s.commit();
+      L.applyPlan(d, p);
+      return p.meanders.set[0].id;
+    };
+    const m1Id = reverseOrder ? place([60, 20], [80, 22], 6) : place([15, 20], [35, 22], 6);
+    const m2Id = reverseOrder ? place([15, 20], [35, 22], 4) : place([60, 20], [80, 22], 4);
+    return {d, m1Id, m2Id};
+  };
+
+  {
+    const {d, m1Id, m2Id} = makeTwoMeanderDoc(false);
+    assert.equal(L.meanderOfSelection(d, ["t1"], [90, 90], true), null, "hitOnly returns null when pointer misses all meanders");
+    assert.equal(L.meanderOfSelection(d, ["t1"], [90, 90]), m1Id, "default meanderOfSelection still falls back to common[0]");
+
+    const ptsBefore = d.items.find(i => i.id === "t1").points;
+    const m2PtsBefore = ptsBefore.filter(pt => pt[0] > 55 && pt[0] < 85);
+    assert.ok(m2PtsBefore.length >= 8, "m2 has copper excursions around x=60..80");
+
+    // Resize m1 end handle -> m2 copper and record stay intact and non-stale
+    const dResize = JSON.parse(JSON.stringify(d));
+    const rs = L.beginResize(dResize, defs, m1Id, "end");
+    rs.move([45, 20]);
+    const rPlan = rs.commit();
+    L.applyPlan(dResize, rPlan);
+    assert.equal(L.meanders(dResize).length, 2);
+    assert.deepEqual(dResize.items.find(i => i.id === "t1").points.filter(pt => pt[0] > 55 && pt[0] < 85), m2PtsBefore, "resize on m1 preserves m2 copper verbatim");
+    assert.deepEqual(L.meanderStatus(dResize, defs).map(s => s.stale), [false, false]);
+
+    // retune single m1 preserves m2; retune all succeeds for both
+    const dRetuneOne = JSON.parse(JSON.stringify(d));
+    const rOne = L.retune(dRetuneOne, defs, [m1Id]);
+    assert.equal(rOne.failed.length, 0, JSON.stringify(rOne.failed));
+    L.applyPlan(dRetuneOne, rOne);
+    assert.deepEqual(dRetuneOne.items.find(i => i.id === "t1").points.filter(pt => pt[0] > 55 && pt[0] < 85), m2PtsBefore, "single retune preserves sibling copper");
+    assert.deepEqual(L.meanderStatus(dRetuneOne, defs).map(s => s.stale), [false, false]);
+
+    const dRetuneAll = JSON.parse(JSON.stringify(d));
+    const rAll = L.retune(dRetuneAll, defs);
+    assert.equal(rAll.failed.length, 0, JSON.stringify(rAll.failed));
+    assert.equal(rAll.fixed.length, 2);
+    L.applyPlan(dRetuneAll, rAll);
+    assert.deepEqual(L.meanderStatus(dRetuneAll, defs).map(s => s.stale), [false, false]);
+
+    // removeMeanderPlan on m1 leaves m2 intact, non-stale, and retunable
+    const dRemOne = JSON.parse(JSON.stringify(d));
+    const remOne = L.removeMeanderPlan(dRemOne, [m1Id]);
+    L.applyPlan(dRemOne, remOne);
+    assert.equal(L.meanders(dRemOne).length, 1);
+    assert.equal(L.meanders(dRemOne)[0].id, m2Id);
+    assert.deepEqual(dRemOne.items.find(i => i.id === "t1").points.filter(pt => pt[0] > 55 && pt[0] < 85), m2PtsBefore, "removing m1 preserves m2 copper");
+    assert.equal(L.meanderStatus(dRemOne, defs)[0].stale, false);
+    const postRemRetune = L.retune(dRemOne, defs, [m2Id]);
+    assert.equal(postRemRetune.failed.length, 0, JSON.stringify(postRemRetune.failed));
+
+    // removeMeanderPlan on both [m1, m2] restores straight baseline
+    const dRemBoth = JSON.parse(JSON.stringify(d));
+    L.applyPlan(dRemBoth, L.removeMeanderPlan(dRemBoth, [m1Id, m2Id]));
+    assert.equal(L.meanders(dRemBoth).length, 0);
+    assert.deepEqual(dRemBoth.items.find(i => i.id === "t1").points, [[5, 20], [95, 20]]);
+  }
+  {
+    // Reverse order: m1 placed first at x=60..80 (spanning whole track), m2 placed second at x=15..35
+    const {d, m1Id, m2Id} = makeTwoMeanderDoc(true);
+    const rAllRev = L.retune(d, defs);
+    assert.equal(rAllRev.failed.length, 0, JSON.stringify(rAllRev.failed));
+    assert.equal(rAllRev.fixed.length, 2);
+    L.applyPlan(d, rAllRev);
+    assert.deepEqual(L.meanderStatus(d, defs).map(s => s.stale), [false, false]);
+    const nestedPts = d.items.find(i => i.id === "t1").points.filter(pt => pt[0] > 10 && pt[0] < 40);
+    assert.ok(nestedPts.length >= 8);
+    const remOuter = L.removeMeanderPlan(d, [m1Id]);
+    L.applyPlan(d, remOuter);
+    assert.equal(L.meanders(d).length, 1);
+    assert.equal(L.meanders(d)[0].id, m2Id);
+    assert.deepEqual(d.items.find(i => i.id === "t1").points.filter(pt => pt[0] > 10 && pt[0] < 40), nestedPts, "removing outer m1 preserves nested m2 copper verbatim");
+    assert.equal(L.meanderStatus(d, defs)[0].stale, false);
+  }
+
+  // 12b. Multi-item Altium meander crossing (0,0) retunes without phantom (0,0) obstacle capsule; beginResize replaces tracks cleanly
+  {
+    const aDoc = A.sheet("pcb", "AltiumOrigin");
+    aDoc.outline = [[-20, -20], [20, -20], [20, 20], [-20, 20]];
+    aDoc.items.push(
+      {id:"ap1", kind:"pad", x:-4, y:0, w:0.6, h:0.6, layer:"Top", number:"1", net:"ASIG"},
+      {id:"at1", kind:"track", points:[[-4, 0], [-1, 0], [-1, 1], [1, 1]], width:0.15, layer:"Top", net:"ASIG", unionId:"u5"},
+      {id:"at2", kind:"track", points:[[1, 1], [1, 0], [4, 0]], width:0.15, layer:"Top", net:"ASIG", unionId:"u5"},
+      {id:"ap2", kind:"pad", x:4, y:0, w:0.6, h:0.6, layer:"Top", number:"2", net:"ASIG"}
+    );
+    aDoc.lengthTuning = {version:1, meanders:[{
+      id:"am1", kind:"single", name:"AltiumOriginM", net:"ASIG", layer:"Top", width:0.15,
+      source:{origin:"altium", itemIds:["at1", "at2"], a:[-4, 0], b:[4, 0], window:[1, 7]},
+      params:{style:"accordion", sides:2, amplitude:1.5, gap:0.35, miter:0.5, target:15.5}, added:7.5
+    }]};
+    const rOrigin = L.retune(JSON.parse(JSON.stringify(aDoc)), defs, ["am1"]);
+    assert.equal(rOrigin.failed.length, 0, "multi-item Altium meander crossing (0,0) retunes cleanly: " + JSON.stringify(rOrigin.failed));
+    assert.equal(rOrigin.fixed.length, 1);
+
+    // beginResize on multi-item Altium meander produces clean remove+add plan and updated meanderItems
+    const rsAlt = L.beginResize(aDoc, defs, "am1", "end");
+    rsAlt.move([3.5, 0]);
+    const pAlt = rsAlt.commit();
+    assert.deepEqual(pAlt.remove.sort(), ["at1", "at2"]);
+    assert.equal(pAlt.add.length, 1);
+    L.applyPlan(aDoc, pAlt);
+    const updatedAlt = L.meanderById(aDoc, "am1");
+    assert.equal(updatedAlt.source.origin, "waffle");
+    assert.deepEqual(L.meanderItems(aDoc, updatedAlt).map(i => i.id), [pAlt.add[0].id]);
+  }
+
+  // 12c. Skew retune switching shorter net preserves straightened old track in plan.modify
+  {
+    const skDoc = A.sheet("pcb", "SkewSwitch");
+    skDoc.outline = [[0, 0], [80, 0], [80, 50], [0, 50]];
+    skDoc.diffPairs = [{name:"DP", positive:"DP_P", negative:"DP_N"}];
+    skDoc.items.push(
+      {id:"pp1", kind:"pad", x:5, y:20, w:0.8, h:0.8, layer:"Top", number:"1", net:"DP_P"},
+      {id:"tp", kind:"track", points:[[5, 20], [35, 20]], width:0.15, layer:"Top", net:"DP_P"},
+      {id:"pp2", kind:"pad", x:35, y:20, w:0.8, h:0.8, layer:"Top", number:"2", net:"DP_P"},
+      {id:"pn1", kind:"pad", x:5, y:20.4, w:0.8, h:0.8, layer:"Top", number:"1", net:"DP_N"},
+      {id:"tn", kind:"track", points:[[5, 20.4], [30, 20.4]], width:0.15, layer:"Top", net:"DP_N"},
+      {id:"pn2", kind:"pad", x:30, y:20.4, w:0.8, h:0.8, layer:"Top", number:"2", net:"DP_N"}
+    );
+    const sInit = L.begin(skDoc, defs, {trackId:"tn", at:[10, 20.4], pair:true, skew:true});
+    sInit.move([28, 22]);
+    const pInit = sInit.commit();
+    const skId = pInit.meanders.set[0].id;
+    L.applyPlan(skDoc, pInit);
+    assert.ok(skDoc.items.find(i => i.id === "tn").points.length > 4);
+
+    // Lengthen DP_N past DP_P so DP_P becomes the shorter net
+    skDoc.items.push(
+      {id:"tn_ext", kind:"track", points:[[30, 20.4], [42, 20.4]], width:0.15, layer:"Top", net:"DP_N"}
+    );
+    skDoc.items.find(i => i.id === "pn2").x = 42;
+    L.invalidate(skDoc);
+    const sSwitch = L.begin(skDoc, defs, {meanderId:skId, pair:true, skew:true});
+    sSwitch.move([28, 18]);
+    const pSwitch = sSwitch.commit();
+    const tnMod = pSwitch.modify.find(m => m.id === "tn");
+    const tpMod = pSwitch.modify.find(m => m.id === "tp");
+    assert.ok(tnMod, "switched skew retune keeps stripped old track tn in plan.modify");
+    assert.deepEqual(tnMod.set.points, [[5, 20.4], [30, 20.4]], "old skew track tn is straightened back to baseline");
+    assert.ok(tpMod && tpMod.set.points.length > 2, "new shorter track tp receives skew bumps");
+    assert.equal(pSwitch.meanders.set[0].net, "DP_P");
+  }
+
+  // 12d. Sub-tolerance rounding jitter during beginResize reports status "within" with zero false shortfall
+  {
+    const jitterDoc = A.sheet("pcb", "JitterResize");
+    jitterDoc.outline = [[0, 0], [80, 0], [80, 50], [0, 50]];
+    jitterDoc.diffPairs = [{name:"JDP", positive:"J_P", negative:"J_N"}];
+    jitterDoc.items.push(
+      {id:"jp1", kind:"pad", x:5, y:20, w:0.8, h:0.8, layer:"Top", number:"1", net:"J_P"},
+      {id:"jtp", kind:"track", points:[[5, 20], [55, 20]], width:0.15, layer:"Top", net:"J_P"},
+      {id:"jp2", kind:"pad", x:55, y:20, w:0.8, h:0.8, layer:"Top", number:"2", net:"J_P"},
+      {id:"jn1", kind:"pad", x:5, y:20.4, w:0.8, h:0.8, layer:"Top", number:"1", net:"J_N"},
+      {id:"jtn", kind:"track", points:[[5, 20.4], [53, 20.4]], width:0.15, layer:"Top", net:"J_N"},
+      {id:"jn2", kind:"pad", x:53, y:20.4, w:0.8, h:0.8, layer:"Top", number:"2", net:"J_N"}
+    );
+    const jInit = L.begin(jitterDoc, defs, {trackId:"jtn", at:[15, 20.4], pair:true, skew:true, target:50});
+    jInit.move([40, 22]);
+    const jPlan = jInit.commit();
+    const jId = jPlan.meanders.set[0].id;
+    L.applyPlan(jitterDoc, jPlan);
+    const jResize = L.beginResize(jitterDoc, defs, jId, "end");
+    for (const x of [35, 38, 42, 46]) {
+      const step = jResize.move([x, 20.4]);
+      if (step.plan.failed.length) {
+        assert.ok(step.plan.failed[0].shortfall > 1e-4, "only real shortfalls above tolerance flag failed: " + JSON.stringify(step.plan.failed));
+      } else {
+        assert.equal(step.overlay.sleeve.status, "within");
+        assert.ok(!step.overlay.gauge.text.includes("short"));
+      }
+    }
+    // Explicit sub-tolerance needOverride (~5e-6 mm shortfall while reached:true)
+    const jJitter = L.beginResize(jitterDoc, defs, jId, "end", {needOverride: 2.000005, tolerance: 0.01});
+    const jStep = jJitter.move([45, 20.4]);
+    assert.equal(jStep.plan.failed.length, 0, "sub-tolerance rounding jitter does not populate plan.failed");
+    assert.equal(jStep.overlay.sleeve.status, "within");
+    assert.ok(!jStep.overlay.gauge.text.includes("short"), "no false short note: " + jStep.overlay.gauge.text);
+  }
+
+  // 12e. inspector() guards ctx.edit() === false on both field edits and removal
+  {
+    const roDoc = makeBoard();
+    const roS = L.begin(roDoc, defs, {trackId:"t1", at:[15, 20], target:56, amplitude:2.0, gap:0.4, style:"accordion"});
+    roS.move([35, 22]);
+    const roPlan = roS.commit();
+    const roId = roPlan.meanders.set[0].id;
+    L.applyPlan(roDoc, roPlan);
+
+    const fields = {}, btns = {};
+    let infoCalls = [], selectCalls = 0;
+    const roUi = {
+      section: () => ({append: () => {}}),
+      row: () => {},
+      field: (_s, label, val, onChange, opt) => { fields[label] = {val, onChange, opt}; },
+      button: (label, fn) => { btns[label] = fn; return {}; },
+      actions: (...xs) => ({children: xs})
+    };
+    L.inspector({}, {doc:roDoc, defs, project:null, ui:roUi, edit:() => false, info:m => infoCalls.push(m), select:() => { selectCalls++; }, meanderId:roId});
+    const ampRes = fields["Amplitude"].onChange(3);
+    assert.equal(ampRes, false, "inspector field onChange returns false when ctx.edit returns false");
+    assert.equal(L.meanderById(roDoc, roId).params.amplitude, 2.0, "read-only board leaves amplitude untouched");
+    assert.equal(selectCalls, 0);
+    assert.equal(infoCalls.length, 0);
+
+    btns["Remove meander"]();
+    assert.equal(L.meanders(roDoc).length, 1, "read-only board does not remove meander when ctx.edit returns false");
+    assert.equal(selectCalls, 0);
+    assert.equal(infoCalls.length, 0);
+  }
 }
 
 console.log("PASS editable length-tuning objects: window preservation, canvas resize handles, editable inspector, removal & cleanup.");

@@ -318,6 +318,138 @@ async function runAsyncTests() {
   const rej = assert.rejects(cancelHandle.promise, /Cancelled\./);
   cancelHandle.cancel();
   await rej;
+
+  // ---- 11. Low-margin warn status, pad-less fallback, invalid tempField guard, variants, & multi-rail runCoupled ----
+  // 11a. Low-margin ("warn") boundary in solveJunction & report (0 <= margin < 15 °C).
+  assert.equal(TH.solveJunction(1, 10, 25, {thetaJB: 65, rTop: null, tjMax: 100}).status, "warn", "margin === 0 -> warn");
+  assert.equal(TH.solveJunction(1, 10, 25, {thetaJB: 50.1, rTop: null, tjMax: 100}).status, "warn", "margin === 14.9 -> warn");
+  assert.equal(TH.solveJunction(1, 10, 25, {thetaJB: 50, rTop: null, tjMax: 100}).status, "ok", "margin === 15 -> ok");
+  assert.equal(TH.solveJunction(1, 10, 25, {thetaJB: 65.1, rTop: null, tjMax: 100}).status, "fail", "margin < 0 -> fail");
+
+  const defsWarn = new Map([["qfn", def("qfn", [rect(1, 0, 0, 4, 4)], {ThetaJB: "20", TjMax: "110"})]]);
+  const docWarn = board([part("u1", "U1", "qfn", 30, 20, {}, {parameters: {"Power Dissipation": "0.3 W"}})]);
+  const rWarn = TH.analyze(docWarn, defsWarn, TH.normalize({ambient: 25, includePDN: false, pitch: 1}));
+  const pWarn = rWarn.report.parts[0];
+  assert.ok(pWarn.margin >= 0 && pWarn.margin < 15, `expected 0 <= margin < 15, got ${pWarn.margin}`);
+  assert.equal(pWarn.status, "warn", "0 <= margin < 15 reports status === 'warn'");
+  assert.equal(rWarn.report.summary.overJunctionLimit, 0);
+
+  // 11b. Pad-less part deposits into 2x2 mm fallback box and samplePartBoard reads matching finite rise.
+  const defsNoPad = new Map([["nopad", def("nopad", [], {ThetaJB: "15"})]]);
+  const docNoPad = board([part("u1", "U1", "nopad", 30, 20, {}, {parameters: {"Power Dissipation": "1.5 W"}})]);
+  const rNoPad = TH.analyze(docNoPad, defsNoPad, TH.normalize({ambient: 25, includePDN: false, pitch: 1}));
+  assert.ok(rNoPad.report.parts[0].rise > 5, "pad-less part heats board via 2x2 mm box");
+  assert.ok(Math.abs(rNoPad.result.balance) < 1e-4, "pad-less energy balance closes");
+
+  // 11c. depositPDN with malformed tempField (nx=0, h=0) uses WaffleCopperSolver.sampleTempField guard safely.
+  const qBad = [new Float64Array(60 * 40), new Float64Array(60 * 40)];
+  const gBad = {x0: 0, y0: 0, nx: 60, ny: 40, h: 1};
+  const pdnSingle = P.analyze(doc, defs, doc.pdn.nets[0], doc.pdn);
+  const depValid = TH.depositPDN(pdnSingle.supply, [new Float64Array(60 * 40), new Float64Array(60 * 40)], gBad, new Map([["Top", 0], ["Bottom", 1]]), doc, defs, null);
+  const depGuard = TH.depositPDN(pdnSingle.supply, qBad, gBad, new Map([["Top", 0], ["Bottom", 1]]), doc, defs, {x0: 0, y0: 0, nx: 0, ny: 0, h: 0, T: [new Float32Array(1)]});
+  near(depGuard.copper, depValid.copper, 1e-12, "invalid tempField dimensions guard falls back cleanly to baseRho");
+
+  // 11d. Variant overrides forwarded to PDN in analyze(), analyzeCoupled(), runCoupled(), and opts.pdnSetup in analyze().
+  const defsVar = new Map([
+    ["pad", def("pad", [rect(1, 0, 0, 2, 2)])],
+    ["two", def("two", [rect(1, -1.5, 0, 1, 1), rect(2, 1.5, 0, 1, 1)])]
+  ]);
+  const docVar = board([
+    part("j1", "J1", "pad", 10, 20, {1: "5V"}),
+    part("fb1", "FB1", "two", 25, 20, {1: "5V", 2: "5V_FILT"}, {link: "L_FB1", parameters: {DCR: "0.01"}}),
+    part("u1", "U1", "pad", 45, 20, {1: "5V_FILT"}),
+    {id: "t1", kind: "track", net: "5V", layer: "Top", width: 1.0, points: [[10, 20], [23.5, 20]]},
+    {id: "t2", kind: "track", net: "5V_FILT", layer: "Top", width: 1.0, points: [[26.5, 20], [45, 20]]}
+  ]);
+  const pdnSetupVar = {temperature: 25, nets: [{id: "p1", net: "5V", voltage: 5, source: {ref: "J1"}, loads: [{ref: "U1", current: 2.0}], returnNet: ""}]};
+  const docVarWithPdn = {...docVar, pdn: pdnSetupVar};
+  const projVar = {
+    name: "PdnVar", library: [...defsVar.values()], documents: [docVarWithPdn], activeVariant: "hi",
+    variants: [{id: "hi", name: "HiDCR", parts: {L_FB1: {params: {DCR: "1.0"}}}}]
+  };
+  const pdnRef = P.analyze(docVarWithPdn, defsVar, pdnSetupVar.nets[0], pdnSetupVar, {project: projVar});
+  const thBase = TH.analyze(docVarWithPdn, defsVar, TH.normalize({includeParts: false, includePDN: true, pitch: 1}));
+  const thVar = TH.analyze(docVarWithPdn, defsVar, TH.normalize({includeParts: false, includePDN: true, pitch: 1}), {project: projVar});
+  const thVarCoupled = TH.analyzeCoupled(docVarWithPdn, defsVar, TH.normalize({includeParts: false, includePDN: true, pitch: 1}), {project: projVar, maxIter: 4});
+  const thVarAsync = await TH.runCoupled(docVarWithPdn, defsVar, TH.normalize({includeParts: false, includePDN: true, pitch: 1}), {project: projVar, maxIter: 4}).promise;
+  near(thVar.report.summary.pdnSeriesPower, pdnRef.report.power.series, 1e-4, "analyze({project}) applies active variant DCR override");
+  assert.ok(thVar.report.summary.pdnSeriesPower > thBase.report.summary.pdnSeriesPower * 20, "variant DCR override 1.0 vs 0.01 Ohm yields ~4W vs ~0.04W");
+  near(thVarCoupled.report.summary.pdnSeriesPower, pdnRef.report.power.series, 1e-4, "analyzeCoupled({project}) applies active variant override");
+  near(thVarAsync.report.summary.pdnSeriesPower, pdnRef.report.power.series, 1e-4, "runCoupled({project}) applies active variant override");
+
+  // opts.pdnSetup forwarded in uncoupled analyze() even when doc.pdn is absent.
+  const thPdnSetup = TH.analyze(docVar, defsVar, TH.normalize({includeParts: false, includePDN: true, pitch: 1}), {project: projVar, pdnSetup: pdnSetupVar});
+  near(thPdnSetup.report.summary.pdnSeriesPower, pdnRef.report.power.series, 1e-4, "analyze() forwards opts.pdnSetup to pdnResults()");
+
+  // 11e. Multi-rail runCoupled uses worker-backed prepareSystem + P.run + finalizeSystem (no sync analyzeSystem) and cancels mid-solve.
+  const defsMR = new Map([
+    ["pad2", def("pad2", [rect(1, 0, -2, 1.5, 1.5), rect(2, 0, 2, 1.5, 1.5)])],
+    ["two", def("two", [rect(1, -1.5, 0, 1, 1), rect(2, 1.5, 0, 1, 1)])],
+    ["reg3", def("reg3", [rect(1, -1.5, 0, 1, 1), rect(2, 1.5, 0, 1, 1), rect(3, 0, 2, 1, 1)])]
+  ]);
+  const docMR = board([
+    part("j1", "J1", "pad2", 8, 20, {1: "12V", 2: "GND"}),
+    part("vr1", "VR1", "reg3", 22, 20, {1: "12V", 2: "5V", 3: "GND"}),
+    {id: "t12", kind: "track", net: "12V", layer: "Top", width: 0.4, points: [[8, 18], [20.5, 20]]},
+    {id: "poly5", kind: "polygon", net: "5V", layer: "Top", points: [[23, 18], [36.5, 18], [36.5, 22], [23, 22]]},
+    part("fb1", "FB1", "two", 37.5, 20, {1: "5V", 2: "5V_FILT"}, {value: "0.2", parameters: {DCR: "0.25"}}),
+    {id: "t5f", kind: "track", net: "5V_FILT", layer: "Top", width: 0.4, points: [[39, 20], [52, 18]]},
+    part("u1", "U1", "pad2", 52, 20, {1: "5V_FILT", 2: "GND"}),
+    {id: "tgnd", kind: "track", net: "GND", layer: "Top", width: 0.8, points: [[8, 22], [22, 22], [52, 22]]}
+  ], {
+    pdn: {
+      temperature: 25,
+      nets: [
+        {id: "n12", net: "12V", voltage: 12, source: {ref: "J1"}, loads: [], returnNet: "GND"},
+        {id: "n5", net: "5V", voltage: 5, source: {ref: "VR1"}, loads: [{ref: "U1", current: 2.0}], returnNet: "GND",
+          upstream: {net: "12V", ref: "VR1", topology: "buck", efficiency: 0.9}}
+      ]
+    }
+  });
+  const mrSetup = TH.normalize({ambient: 25, includeParts: false, includePDN: true, coupled: true, pitch: 1});
+  const mrSync = TH.analyzeCoupled(docMR, defsMR, mrSetup, {maxIter: 8, tolC: 0.25});
+
+  const realPDN = globalThis.WafflePDN;
+  let syncSysCalls = 0, prepSysCalls = 0, pdnRunCalls = 0, finSysCalls = 0;
+  globalThis.WafflePDN = Object.freeze({
+    ...realPDN,
+    analyzeSystem(...a) { syncSysCalls++; return realPDN.analyzeSystem(...a); },
+    prepareSystem(...a) { prepSysCalls++; return realPDN.prepareSystem(...a); },
+    run(...a) { pdnRunCalls++; return realPDN.run(...a); },
+    finalizeSystem(...a) { finSysCalls++; return realPDN.finalizeSystem(...a); }
+  });
+  try {
+    const mrPhases = [];
+    const mrAsync = await TH.runCoupled(docMR, defsMR, mrSetup, {
+      maxIter: 8, tolC: 0.25, onProgress: v => mrPhases.push(v)
+    }).promise;
+    assert.equal(syncSysCalls, 0, "multi-rail runCoupled must not call synchronous P.analyzeSystem");
+    assert.ok(prepSysCalls >= 2 && finSysCalls >= 2, "multi-rail runCoupled uses prepareSystem + finalizeSystem");
+    assert.ok(pdnRunCalls >= 6, "multi-rail runCoupled dispatches each supply and return job via P.run");
+    assert.equal(mrAsync.coupled.converged, true, "multi-rail runCoupled converges");
+    near(mrAsync.report.summary.maxTemperature, mrSync.report.summary.maxTemperature, 1e-4, "multi-rail runCoupled matches analyzeCoupled");
+    assert.ok(mrPhases.some(v => v.phase === "pdn" && v.net === "5V") && mrPhases.some(v => v.phase === "pdn" && v.net === "GND"),
+      "multi-rail runCoupled reports per-rail supply and shared-return progress");
+
+    // Mid-solve cancellation during multi-rail PDN (cancel when 2nd supply rail starts).
+    const finBefore = finSysCalls, runsBefore = pdnRunCalls;
+    let mrCancel;
+    let cancelFired = false;
+    mrCancel = TH.runCoupled(docMR, defsMR, mrSetup, {
+      maxIter: 8,
+      onProgress: v => {
+        if (!cancelFired && v.phase === "pdn" && v.net === "5V") {
+          cancelFired = true;
+          mrCancel.cancel();
+        }
+      }
+    });
+    await assert.rejects(mrCancel.promise, /Cancelled\./);
+    assert.equal(cancelFired, true, "mid-solve cancel triggered on second rail");
+    assert.equal(finSysCalls, finBefore, "cancelled multi-rail iteration does not call finalizeSystem");
+    assert.equal(pdnRunCalls, runsBefore + 1, "cancelled multi-rail iteration stops before spawning second rail P.run");
+  } finally { globalThis.WafflePDN = realPDN; }
+
   console.log("electro-thermal tests passed");
 }
 

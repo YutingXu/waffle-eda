@@ -97,7 +97,7 @@
       for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const k of grid.get(layer + "|" + (gx + dx) + "|" + (gy + dy)) || [])
         if (near(nodes[k].p, p, Math.max(tol, nodes[k].tol))) return k;
       const k = nodes.length;
-      nodes.push({p: p.slice(), layer, tol, attach: null}); parent.push(k);
+      nodes.push({p: p.slice(), layer, tol}); parent.push(k);
       const key = layer + "|" + gx + "|" + gy;
       (grid.get(key) || grid.set(key, []).get(key)).push(k);
       return k;
@@ -347,11 +347,11 @@
     const lengthP = lenOf(graphP), lengthN = lenOf(graphN);
     const coupledLength = hit ? Math.min(hit.length, lengthP, lengthN) : 0;
     const meanGap = hit?.gap ?? null;
-    const pTrack = graphP.edges.find(e => e.kind === "track");
+    const refTrack = hit || graphP.edges.find(e => e.kind === "track");
     return {graphP, graphN, lengthP, lengthN, skewMM: lengthP - lengthN, coupledLength, meanGap,
-      layer: hit?.layer || pTrack?.layer || "Top",
-      width: hit?.width || pTrack?.width || 0.15,
-      profile: hit?.profile || pTrack?.profile || null,
+      layer: refTrack?.layer || "Top",
+      width: refTrack?.width || 0.15,
+      profile: refTrack?.profile || null,
       runs: hit?.runs || []};
   }
 

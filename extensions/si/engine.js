@@ -70,6 +70,23 @@
     return {file, component, model, text, pinMap};
   }
 
+  function lookupPinModel(ibis, compName, e, choice, warnings) {
+    let pm = null;
+    try { pm = IB.pinModel(ibis, compName, e.pin, {choice}); } catch (err) { warnings.push(e.ref + ": " + err.message); }
+    if (!pm && e.name) {
+      const c = IB.component(ibis, compName);
+      const hit = c && [...c.pins.values()].find(x => x.signal.toLowerCase() === String(e.name).toLowerCase());
+      if (hit) pm = IB.pinModel(ibis, compName, hit.pin, {choice});
+    }
+    return pm;
+  }
+  const viaLC = (e, er, clear) => {
+    const v = e.via, drill = v.drill || 0.3, d1 = v.diameter || drill + 0.3;
+    return {L: CH.viaL(e.length, drill), C: CH.viaC(e.length, d1, d1 + 2 * clear, er)};
+  };
+  const stampVia = (c, a, b, L, C) => { c.C(a, GND, C / 2, "via"); c.C(b, GND, C / 2, "via"); c.L(a, b, L, "via"); };
+  const stampStub = (c, a, L, C) => { const s = c.node("stub"); c.L(a, s, L, "stub"); c.C(s, GND, C, "stub"); };
+
   // ------------------------------------------------------------------ plan
   function plan(input) {
     const recs = input.nets || [input];
@@ -111,9 +128,7 @@
         const ibis = input.library?.(a.model);
         if (!ibis) warnings.push(e.ref + ": the IBIS file " + (a.name || a.model) + " is not in the project; a generic model is used.");
         else {
-          let pm = null;
-          try { pm = IB.pinModel(ibis, a.component, e.pin, {choice: a.pins?.[e.pin]}); } catch (err) { warnings.push(e.ref + ": " + err.message); }
-          if (!pm && e.name) { const c = IB.component(ibis, a.component); const hit = c && [...c.pins.values()].find(x => x.signal.toLowerCase() === String(e.name).toLowerCase()); if (hit) pm = IB.pinModel(ibis, a.component, hit.pin, {choice: a.pins?.[e.pin]}); }
+          const pm = lookupPinModel(ibis, a.component, e, a.pins?.[e.pin], warnings);
           if (!pm) warnings.push(e.ref + "." + e.pin + " is not in IBIS component " + (a.component || "") + "; a generic model is used.");
           else if (pm.special) { e.special = pm.special; }
           else if (!pm.model) warnings.push(e.ref + "." + e.pin + ": model " + pm.pin.model + " is missing; a generic model is used.");
@@ -147,14 +162,7 @@
                 if (!pm) { try { pm = IB.pinModel(ibis, compName, e.pin, {choice: mapped}); } catch (err) { warnings.push(e.ref + ": " + err.message); } }
               }
             }
-            if (!pm && compName) {
-              try { pm = IB.pinModel(ibis, compName, e.pin, {choice: ib.model || undefined}); } catch (err) { warnings.push(e.ref + ": " + err.message); }
-              if (!pm && e.name) {
-                const c = IB.component(ibis, compName);
-                const hit = c && [...c.pins.values()].find(x => x.signal.toLowerCase() === String(e.name).toLowerCase());
-                if (hit) pm = IB.pinModel(ibis, compName, hit.pin, {choice: ib.model || undefined});
-              }
-            }
+            if (!pm && compName) pm = lookupPinModel(ibis, compName, e, ib.model || undefined, warnings);
             if (!pm && ib.model) {
               const directMod = ibis.models.get(ib.model.toLowerCase());
               if (directMod) pm = {pin: {pin: String(e.pin), signal: e.name || "", model: directMod.name}, model: directMod, choices: null};
@@ -199,10 +207,21 @@
     const cross = lvl => { for (let i = 1; i < e.t.length; i++) if (e.ku[i] >= lvl) { const f = (lvl - e.ku[i - 1]) / ((e.ku[i] - e.ku[i - 1]) || 1); return e.t[i - 1] + f * (e.t[i] - e.t[i - 1]); } return e.t[e.t.length - 1]; };
     return Math.max(10e-12, cross(0.9) - cross(0.1));
   }
-  function buffers(p, corner) {
+  function buffers(p, corner, preDrv) {
     const map = new Map();
-    for (const e of p.endpoints) if (!e.special) map.set(e, IB.buffer(e.model, corner, {vcc: p.generic.vcc}));
+    for (const e of p.endpoints) if (!e.special) map.set(e, e === p.driver && preDrv ? preDrv : IB.buffer(e.model, corner, {vcc: p.generic.vcc}));
     return map;
+  }
+  function maxEdgeLen(p, corners, tr, drvBufs) {
+    let max = 0;
+    for (const c of corners) {
+      if (p.ideal) { max = Math.max(max, tr); continue; }
+      const b = IB.buffer(p.driver.model, c, {vcc: p.generic.vcc});
+      drvBufs?.set(c, b);
+      const e = b.edges?.rise;
+      max = Math.max(max, e ? e.t[e.t.length - 1] : tr);
+    }
+    return max || tr;
   }
 
   // ------------------------------------------------------------------ field-solver jobs
@@ -213,9 +232,12 @@
     else for (const c of corners) tr = Math.min(tr, edgeTime(IB.buffer(p.driver.model, c, {vcc: p.generic.vcc})));
     const fGHz = Math.min(20, Math.max(0.05, 0.35 / tr / 1e9));
     p.tr = tr; p.fGHz = fGHz;
-    const jobs = new Map();
-    for (const x of CH.crossSections(p.graph)) if (x.geometry) jobs.set(x.key, {key: x.key, geometry: x.geometry, layer: x.layer, width: x.width, fGHz: opts.loss === false ? undefined : Math.round(fGHz * 1000) / 1000});
-    p.missing = CH.crossSections(p.graph).filter(x => !x.geometry).map(x => x.layer);
+    const jobs = new Map(), missing = [];
+    for (const x of CH.crossSections(p.graph)) {
+      if (x.geometry) jobs.set(x.key, {key: x.key, geometry: x.geometry, layer: x.layer, width: x.width, fGHz: opts.loss === false ? undefined : Math.round(fGHz * 1000) / 1000});
+      else missing.push(x.layer);
+    }
+    p.missing = missing;
     p.victims = [];
     if (opts.crosstalk && opts.crosstalk.enabled !== false) {
       const rec = p.graph.recs[0];
@@ -377,11 +399,10 @@
         }
         line(node[e.a], node[e.b], z, td, lp ? lp.R * e.length : 0, lp ? lp.G * e.length : 0, tag);
       } else if (e.kind === "via" || e.kind === "stub") {
-        const v = e.via, d1 = v.diameter || (v.drill || 0.3) + 0.3, d2 = d1 + 2 * clear;
-        const L = CH.viaL(e.length, v.drill || 0.3), C = CH.viaC(e.length, d1, d2, er);
-        if (e.kind === "via") { c.C(node[e.a], GND, C / 2, "via"); c.C(node[e.b], GND, C / 2, "via"); c.L(node[e.a], node[e.b], L, "via"); }
-        else { const s = c.node("stub"); c.L(node[e.a], s, L, "stub"); c.C(s, GND, C, "stub"); }
-        info.vias.push({id: v.id, kind: e.kind, from: e.from, to: e.to, side: e.side, length: e.length, L, C});
+        const {L, C} = viaLC(e, er, clear);
+        if (e.kind === "via") stampVia(c, node[e.a], node[e.b], L, C);
+        else stampStub(c, node[e.a], L, C);
+        info.vias.push({id: e.via.id, kind: e.kind, from: e.from, to: e.to, side: e.side, length: e.length, L, C});
       }
     }
     for (const s of p.series) stampSeries(c, node[s.a], node[s.b], s);
@@ -533,13 +554,13 @@
       if (cp?.eeffOdd) { const t = Math.min(v.longest, v.length) * Math.sqrt(Math.min(cp.eeffOdd, cp.eeffEven)) / C0 * 1e-9; if (t > 0 && t < dt && t > 0.25e-12) dt = t; }
     }
     const {flight} = planFlightTime(p, solved);
-    const edgeLen = Math.max(...corners.map(c => { const b = p.ideal ? null : IB.buffer(p.driver.model, c, {vcc: p.generic.vcc}); const e = b?.edges?.rise; return e ? e.t[e.t.length - 1] : tr; }));
+    const drvBufs = new Map(), edgeLen = maxEdgeLen(p, corners, tr, drvBufs);
     const {tstop, stim} = computeTiming(flight, tr, edgeLen, opts, 100e-9);
     const out = {net: p.net, nets: p.nets, corners, dt, tstop, tr, fGHz: p.fGHz, stimulus: {type: stim.type, edges: stim.edges.map(e => ({t: e.t, rise: e.rise})), period: stim.period},
       driver: describe(p.driver), receivers: p.receivers.map(describe), waves: [], metrics: [], crosstalk: [], violations: [], warnings, channel: null, stats: {corners: {}}};
     const probeList = [p.driver, ...p.receivers];
     for (let ci = 0; ci < corners.length; ci++) {
-      const corner = corners[ci], bufs = buffers(p, corner);
+      const corner = corners[ci], bufs = buffers(p, corner, drvBufs.get(corner));
       for (const b of bufs.values()) for (const w of b.warnings) if (!warnings.includes(w)) warnings.push(w);
       const B = build(p, {corner, buffers: bufs, dt, stim, solved, loss, seriesR: opts.seriesR, parallel: opts.parallel, thevenin: opts.thevenin, acTerm: opts.acTerm});
       if (!out.channel) out.channel = {lines: B.info.lines, vias: B.info.vias, lumped: B.info.lumped, sections: B.info.sections,
@@ -660,10 +681,7 @@
     return String(Number((x * k).toPrecision(3))) + " " + pfx + u;
   };
 
-  function simulate(p, solved, opts) {
-    const g = run(p, solved, opts);
-    for (;;) { const r = g.next(); if (r.done) return r.value; }
-  }
+  function simulate(p, solved, opts) { return drain(run(p, solved, opts)); }
 
   // ------------------------------------------------------------------ termination sweeps
   // Score: the worst of overshoot, undershoot and ringback (as % of the swing) over the receivers,
@@ -905,10 +923,9 @@
     const drvVias = [], rxVias = [], drvStubs = [], rxStubs = [], drvSeries = [], rxSeries = [], drvShunts = [], rxShunts = [], extraRx = [];
     for (const e of g.edges) {
       if (e.kind === "via" || e.kind === "stub") {
-        const v = e.via, d1 = v.diameter || (v.drill || 0.3) + 0.3, d2 = d1 + 2 * clear;
-        const L = CH.viaL(e.length, v.drill || 0.3), C = CH.viaC(e.length, d1, d2, er);
-        if (e.kind === "via") (Math.min(d[e.a], d[e.b]) <= half ? drvVias : rxVias).push({L, C});
-        else (d[e.a] <= half ? drvStubs : rxStubs).push({L, C});
+        const lc = viaLC(e, er, clear);
+        if (e.kind === "via") (Math.min(d[e.a], d[e.b]) <= half ? drvVias : rxVias).push(lc);
+        else (d[e.a] <= half ? drvStubs : rxStubs).push(lc);
       }
     }
     for (const s of p.series) (Math.min(d[s.a], d[s.b]) <= half ? drvSeries : rxSeries).push(s);
@@ -916,7 +933,8 @@
     for (const rx of p.receivers.slice(1)) extraRx.push({e: rx, atMid: d[rx.node] <= totalLen * 0.75});
     return {drvVias, rxVias, drvStubs, rxStubs, drvSeries, rxSeries, drvShunts, rxShunts, extraRx};
   }
-  function simulateDiff(pd, solved, opts = {}) {
+  function* simulateDiffRun(pd, solved, opts = {}) {
+    if (pd.pos.tr === undefined) solveListDiff(pd, opts);
     const corners = (opts.corners || ["typ"]).filter(c => CORNERS.includes(c));
     const loss = opts.loss !== false, rDiff = opts.rDiff ?? pd.rDiff ?? 100;
     const tr = Math.min(pd.pos.tr || 0.2e-9, pd.neg.tr || 0.2e-9);
@@ -930,22 +948,20 @@
       const tMin = cLen * Math.min(dE, dO);
       if (tMin > 0.25e-12 && tMin < dt) dt = Math.max(0.25e-12, tMin / 2);
     }
-    const edgeLen = Math.max(...corners.map(c => { const b = pd.pos.ideal ? null : IB.buffer(pd.pos.driver.model, c, {vcc: pd.pos.generic.vcc}); const e = b?.edges?.rise; return e ? e.t[e.t.length - 1] : tr; }));
+    const drvBufsP = new Map(), edgeLen = maxEdgeLen(pd.pos, corners, tr, drvBufsP);
     const {tstop, stim} = computeTiming(flight, tr, Math.max(edgeLen, 6 * tr), opts, 200e-9);
     const legP = classifyLeg(pd.pos, pd.diff.lengthP), legN = classifyLeg(pd.neg, pd.diff.lengthN);
     const drvPin = pd.pos.driver.pinModel?.pin?.pin || pd.pos.driver.pin;
     const hasAcCap = pd.pos.series.some(s => s.kind === "C") || pd.neg.series.some(s => s.kind === "C");
-    const buildDiff = (corner, cornerStim, tdelay) => {
+    const warnings = [...pd.warnings];
+    const buildDiff = (corner, cornerStim, tdelay, bufsP, bufsN) => {
       const c = new S.Circuit();
       const drvP = c.node("drvP"), drvN = c.node("drvN"), rxP = c.node("rxP"), rxN = c.node("rxN");
-      const bufsP = buffers(pd.pos, corner), bufsN = buffers(pd.neg, corner);
       const vccP = bufsP.get(pd.pos.driver)?.vcc ?? pd.pos.generic.vcc ?? 3.3;
       const vccN = bufsN.get(pd.neg.driver)?.vcc ?? pd.neg.generic.vcc ?? 3.3;
-      const stampVia = (a, b, v) => { c.C(a, GND, v.C / 2, "via"); c.C(b, GND, v.C / 2, "via"); c.L(a, b, v.L, "via"); };
-      const stampStub = (a, st) => { const s = c.node("stub"); c.L(a, s, st.L, "stub"); c.C(s, GND, st.C, "stub"); };
       const chainDrv = (start, leg, pfx) => {
         let cur = start;
-        for (let i = 0; i < leg.drvVias.length; i++) { const nxt = c.node(pfx + "v" + i); stampVia(cur, nxt, leg.drvVias[i]); cur = nxt; }
+        for (let i = 0; i < leg.drvVias.length; i++) { const nxt = c.node(pfx + "v" + i); stampVia(c, cur, nxt, leg.drvVias[i].L, leg.drvVias[i].C); cur = nxt; }
         for (let i = 0; i < leg.drvSeries.length; i++) { const nxt = c.node(pfx + "s" + i); stampSeries(c, cur, nxt, leg.drvSeries[i]); cur = nxt; }
         return cur;
       };
@@ -953,12 +969,12 @@
         const total = leg.rxVias.length + leg.rxSeries.length;
         if (!total) return;
         let cur = entry, idx = 0;
-        for (const v of leg.rxVias) { const nxt = ++idx === total ? target : c.node(pfx + "v" + idx); stampVia(cur, nxt, v); cur = nxt; }
+        for (const v of leg.rxVias) { const nxt = ++idx === total ? target : c.node(pfx + "v" + idx); stampVia(c, cur, nxt, v.L, v.C); cur = nxt; }
         for (const s of leg.rxSeries) { const nxt = ++idx === total ? target : c.node(pfx + "s" + idx); stampSeries(c, cur, nxt, s); cur = nxt; }
       };
       const pTail = chainDrv(drvP, legP, "dp:"), nTail = chainDrv(drvN, legN, "dn:");
-      for (const st of legP.drvStubs) stampStub(pTail, st);
-      for (const st of legN.drvStubs) stampStub(nTail, st);
+      for (const st of legP.drvStubs) stampStub(c, pTail, st.L, st.C);
+      for (const st of legN.drvStubs) stampStub(c, nTail, st.L, st.C);
       for (const sh of legP.drvShunts) stampShunt(c, pTail, sh, vccP);
       for (const sh of legN.drvShunts) stampShunt(c, nTail, sh, vccN);
       const rxInP = legP.rxVias.length || legP.rxSeries.length ? c.node("rxInP") : rxP;
@@ -970,8 +986,8 @@
       if (uN > 1e-3) stampLine(c, midN, rxInN, zSE, uN * dSE, loss ? (zP0?.R || 0) * uN : 0, loss ? (zP0?.G || 0) * uN : 0, dt, "uncoupled-N");
       chainRx(rxInP, rxP, legP, "rp:");
       chainRx(rxInN, rxN, legN, "rn:");
-      for (const st of legP.rxStubs) stampStub(rxP, st);
-      for (const st of legN.rxStubs) stampStub(rxN, st);
+      for (const st of legP.rxStubs) stampStub(c, rxP, st.L, st.C);
+      for (const st of legN.rxStubs) stampStub(c, rxN, st.L, st.C);
       for (const sh of legP.rxShunts) stampShunt(c, rxP, sh, vccP);
       for (const sh of legN.rxShunts) stampShunt(c, rxN, sh, vccN);
       if (rDiff > 0) c.R(rxP, rxN, rDiff, "R_diff");
@@ -990,10 +1006,19 @@
     };
     const waves = [], metrics = [], eyes = [];
     let time = null;
-    for (const corner of corners) {
+    for (let ci = 0; ci < corners.length; ci++) {
+      const corner = corners[ci];
+      const bufsP = buffers(pd.pos, corner, drvBufsP.get(corner)), bufsN = buffers(pd.neg, corner);
+      for (const bufs of [bufsP, bufsN]) for (const b of bufs.values()) for (const w of b.warnings) if (!warnings.includes(w)) warnings.push(w);
       const tdelay = pd.drvDiff ? (IB.diffPin(pd.pos.driver.ibis, pd.pos.driver.component, drvPin, corner)?.tdelay || 0) : (opts.launchSkew || 0);
-      const B = buildDiff(corner, stim, tdelay);
-      const r = S.simulate(B.c, {dt, tstop, probes: [B.drvP, B.drvN, B.rxP, B.rxN]});
+      const B = buildDiff(corner, stim, tdelay, bufsP, bufsN);
+      const gen = S.run(B.c, {dt, tstop, probes: [B.drvP, B.drvN, B.rxP, B.rxN], chunk: 1500});
+      let r;
+      for (;;) {
+        const x = gen.next();
+        if (x.done) { r = x.value; break; }
+        yield {stage: "simulate diff " + corner, progress: (ci + x.value.progress) / corners.length};
+      }
       if (!time) time = r.t;
       const nS = r.t.length, vDiff = new Float64Array(nS), vCm = new Float64Array(nS);
       let cmMin = Infinity, cmMax = -Infinity, dMin = Infinity, dMax = -Infinity;
@@ -1019,7 +1044,7 @@
       // Settled DC differential levels (low & high) for overshoot/undershoot/settling metrics.
       const levels = {};
       for (const st of ["low", "high"]) {
-        const D = buildDiff(corner, {static: st, edges: []}, tdelay);
+        const D = buildDiff(corner, {static: st, edges: []}, tdelay, bufsP, bufsN);
         const v = S.dc(D.c);
         levels[st] = v[D.rxP] - v[D.rxN];
       }
@@ -1037,8 +1062,9 @@
     }
     return {kind: "diff", name: pd.name, posNet: pd.pos.net, negNet: pd.neg.net, corners, dt, tstop, t: time,
       zdiff: 2 * zo, zcommon: ze / 2, zeven: ze, zodd: zo, lengthP: pd.diff.lengthP, lengthN: pd.diff.lengthN,
-      coupledLength: cLen, skewMM: pd.diff.skewMM, vdiff: pd.vdiff, rDiff, waves, metrics, eyes, warnings: pd.warnings};
+      coupledLength: cLen, skewMM: pd.diff.skewMM, vdiff: pd.vdiff, rDiff, waves, metrics, eyes, warnings};
   }
+  function simulateDiff(pd, solved, opts = {}) { return drain(simulateDiffRun(pd, solved, opts)); }
 
   // ------------------------------------------------------------------ frequency-domain S-parameters & Touchstone
   // Complex arithmetic helpers [re, im].
@@ -1124,15 +1150,23 @@
         const chO = cCosh(gO), shO = cSinh(gO), Mdd = [chO, cMul([2 * zo, 0], shO), cDiv(shO, [2 * zo, 0]), chO];
         const chE = cCosh(gE), shE = cSinh(gE), Mcc = [chE, cMul([ze / 2, 0], shE), cDiv(shE, [ze / 2, 0]), chE];
         const sd = abcdToS(Mdd, zdd), sc = abcdToS(Mcc, zcc);
-        // Intra-pair skew (P delayed by +Δt/2, N by -Δt/2) attenuates SDD21/SCC21 by cos(ω·Δt/2)
-        // and converts modes: SCD21 = -j·sin(ω·Δt/2)·SDD21, SDC21 = -j·sin(ω·Δt/2)·SCC21.
+        // Output-end intra-pair skew (P +Δt/2, N -Δt/2) acts as a unitary rotation R(φ) on port 2,
+        // preserving 4×4 passivity S^H S <= I: S_21' = R(φ) S_21, S_22' = R(φ) S_22 R(φ).
         const ph = 0.5 * w * skewS, cosP = Math.cos(ph), sinP = Math.sin(ph);
+        const cos2 = cosP * cosP, sin2 = sinP * sinP, scProd = sinP * cosP;
         const sdd21Skew = [sd.S21[0] * cosP, sd.S21[1] * cosP];
         const scc21Skew = [sc.S21[0] * cosP, sc.S21[1] * cosP];
         const scd21Val = [sd.S21[1] * sinP, -sd.S21[0] * sinP];
         const sdc21Val = [sc.S21[1] * sinP, -sc.S21[0] * sinP];
+        const sdd22Skew = [sd.S22[0] * cos2 - sc.S22[0] * sin2, sd.S22[1] * cos2 - sc.S22[1] * sin2];
+        const scc22Skew = [sc.S22[0] * cos2 - sd.S22[0] * sin2, sc.S22[1] * cos2 - sd.S22[1] * sin2];
+        const sum22 = cAdd(sd.S22, sc.S22);
+        const scd22Val = [sum22[1] * scProd, -sum22[0] * scProd];
         sdd11.push(dB(sd.S11)); sdd21.push(dB(sdd21Skew)); scc11.push(dB(sc.S11)); scc21.push(dB(scc21Skew)); scd21.push(dB(scd21Val));
-        raw.push({f, SDD11: sd.S11, SDD21: sdd21Skew, SDD12: sdd21Skew, SDD22: sd.S22, SCC11: sc.S11, SCC21: scc21Skew, SCC12: scc21Skew, SCC22: sc.S22, SCD21: scd21Val, SDC21: sdc21Val});
+        raw.push({f, SDD11: sd.S11, SDD21: sdd21Skew, SDD12: sdd21Skew, SDD22: sdd22Skew,
+          SCC11: sc.S11, SCC21: scc21Skew, SCC12: scc21Skew, SCC22: scc22Skew,
+          SCD11: [0, 0], SDC11: [0, 0], SCD21: scd21Val, SDC21: sdc21Val,
+          SCD12: sdc21Val, SDC12: scd21Val, SCD22: scd22Val, SDC22: scd22Val});
       }
       return {kind: "diff", ports: 4, zRef, zdd, zcc, freqs, sdd11Db: sdd11, sdd21Db: sdd21, scc11Db: scc11, scc21Db: scc21, scd21Db: scd21, raw};
     }
@@ -1143,8 +1177,7 @@
     const s11Db = [], s21Db = [], s11Deg = [], s21Deg = [], raw = [];
     const stampShuntsAt = (M, nodeId, w) => {
       for (const st of path.stubsByNode?.get(nodeId) || []) {
-        const d1 = st.via.diameter || (st.via.drill || 0.3) + 0.3, d2 = d1 + 2 * clear;
-        const L = CH.viaL(st.length, st.via.drill || 0.3), C = CH.viaC(st.length, d1, d2, er);
+        const {L, C} = viaLC(st, er, clear);
         const zStub = Math.sqrt(Math.max(1e-18, L) / Math.max(1e-18, C));
         const tdStub = Math.sqrt(Math.max(1e-24, L * C));
         // Distributed open-stub admittance Y = j·tan(ω·td) / Z_stub (captures exact λ/4 notch resonance!).
@@ -1173,8 +1206,7 @@
             const gl = [a, w * td], ch = cCosh(gl), sh = cSinh(gl);
             M = abcdMul(M, [ch, cMul([zc, 0], sh), cDiv(sh, [zc, 0]), ch]);
           } else if (e.kind === "via") {
-            const d1 = e.via.diameter || (e.via.drill || 0.3) + 0.3, d2 = d1 + 2 * clear;
-            const L = CH.viaL(e.length, e.via.drill || 0.3), C = CH.viaC(e.length, d1, d2, er);
+            const {L, C} = viaLC(e, er, clear);
             M = abcdMul(M, [[1, 0], [0, 0], [0, w * C / 2], [1, 0]]);
             M = abcdMul(M, [[1, 0], [0, w * L], [0, 0], [1, 0]]);
             M = abcdMul(M, [[1, 0], [0, 0], [0, w * C / 2], [1, 0]]);
@@ -1199,22 +1231,27 @@
     if (sp.ports === 4) {
       // Convert mixed-mode Sdd/Scc/Scd back to standard 4-port SE S-matrix: S_se = M^T * S_mm * M
       // Port ordering: 1=P_in, 2=P_out, 3=N_in, 4=N_out.
+      const zero = [0, 0];
+      const seBlock = (cc, dd, cd, dc) => {
+        const c = cc || zero, d = dd || zero, m = cd || zero, n = dc || zero;
+        return {
+          pp: [0.5 * (c[0] + d[0] + m[0] + n[0]), 0.5 * (c[1] + d[1] + m[1] + n[1])],
+          np: [0.5 * (c[0] - d[0] + m[0] - n[0]), 0.5 * (c[1] - d[1] + m[1] - n[1])],
+          pn: [0.5 * (c[0] - d[0] - m[0] + n[0]), 0.5 * (c[1] - d[1] - m[1] + n[1])],
+          nn: [0.5 * (c[0] + d[0] - m[0] - n[0]), 0.5 * (c[1] + d[1] - m[1] - n[1])]
+        };
+      };
       for (const r of sp.raw) {
         const fG = (r.f / 1e9).toFixed(6);
-        const h = (a, b, sign) => [0.5 * (a[0] + sign * b[0]), 0.5 * (a[1] + sign * b[1])];
-        // S_se = M^T * S_mm * M with d = (P - N)/√2, c = (P + N)/√2.
-        const S11 = h(r.SCC11, r.SDD11, 1), S13 = h(r.SCC11, r.SDD11, -1);
-        const S22 = h(r.SCC22, r.SDD22, 1), S24 = h(r.SCC22, r.SDD22, -1);
-        const sdc21 = r.SDC21 ?? r.SCD21;
-        const S21 = h(cAdd(r.SCC21, r.SDD21), cAdd(r.SCD21, sdc21), 1);
-        const S41 = h(cSub(r.SCC21, r.SDD21), cSub(r.SCD21, sdc21), 1);
-        const S23 = h(cSub(r.SCC21, r.SDD21), cSub(sdc21, r.SCD21), 1);
-        const S43 = h(cAdd(r.SCC21, r.SDD21), cAdd(r.SCD21, sdc21), -1);
+        const b11 = seBlock(r.SCC11, r.SDD11, r.SCD11, r.SDC11);
+        const b21 = seBlock(r.SCC21, r.SDD21, r.SCD21, r.SDC21);
+        const b12 = seBlock(r.SCC12 ?? r.SCC21, r.SDD12 ?? r.SDD21, r.SCD12 ?? r.SDC21, r.SDC12 ?? r.SCD21);
+        const b22 = seBlock(r.SCC22, r.SDD22, r.SCD22, r.SDC22);
         const row = arr => arr.map(c => fmtN(c[0]) + " " + fmtN(c[1])).join(" ");
-        lines.push(fG + " " + row([S11, S21, S13, S41]));
-        lines.push("  " + row([S21, S22, S23, S24]));
-        lines.push("  " + row([S13, S23, S11, S43]));
-        lines.push("  " + row([S41, S24, S43, S22]));
+        lines.push(fG + " " + row([b11.pp, b12.pp, b11.pn, b12.pn]));
+        lines.push("  " + row([b21.pp, b22.pp, b21.pn, b22.pn]));
+        lines.push("  " + row([b11.np, b12.np, b11.nn, b12.nn]));
+        lines.push("  " + row([b21.np, b22.np, b21.nn, b22.nn]));
       }
     } else {
       for (const r of sp.raw) {
@@ -1336,15 +1373,10 @@
   function preparePlan(opts = {}) {
     const {recs = [], mateRec = null, preLayoutSpec = null, defs = [], library = null, assign = {}, driver, driverN, rDiff} = opts;
     const first = recs[0] || null;
-    let preLayout = false, planNets;
-    if (preLayoutSpec) {
-      preLayout = true;
-      planNets = [CH.syntheticChannel(driver && !preLayoutSpec.driver ? {...preLayoutSpec, driver} : preLayoutSpec)];
-    } else {
-      if (!first) throw Error("No routed net to simulate.");
-      preLayout = !first.tracks?.length && first.pads?.length >= 2;
-      planNets = preLayout ? [CH.syntheticChannel(driver && !first.driver ? {...first, driver} : first)] : recs;
-    }
+    const spec = preLayoutSpec || (!first?.tracks?.length && first?.pads?.length >= 2 ? first : null);
+    if (!spec && !first) throw Error("No routed net to simulate.");
+    const preLayout = !!spec;
+    const planNets = spec ? [CH.syntheticChannel(driver && !spec.driver ? {...spec, driver} : spec)] : recs;
     const p = plan({nets: planNets, defs, library, assign, driver: driver || undefined});
     let diffPlan = null;
     if (mateRec && mateRec.net !== p.net) {
@@ -1359,7 +1391,10 @@
     const want = opts.eye || type === "prbs7" || type === "prbs9" || type === "pattern";
     if (!want || !res?.stimulus?.period) return null;
     const rxW = res.waves.find(w => w.role === "receiver" && w.corner === res.corners[0]) || res.waves[0];
-    return rxW ? analyzeEye(res.t, rxW.v, {ui: res.stimulus.period / 2}) : null;
+    if (!rxW) return null;
+    const eye = analyzeEye(res.t, rxW.v, {ui: res.stimulus.period / 2});
+    if (opts.waves === false) { const {traces, ...rest} = eye; return rest; }
+    return eye;
   }
   function summaryDiff(dr, o = {}) {
     const full = !!o.waves;
@@ -1371,7 +1406,7 @@
     return out;
   }
 
-  const api = {version: "1.1.0", CORNERS, DEFAULT_LIMITS, defIbisModel, seriesNets, plan, planDiff, planPreLayout, preparePlan, solveList, solveListDiff, lineParams, build, run, simulate, simulateDiff,
+  const api = {version: "1.1.0", CORNERS, DEFAULT_LIMITS, defIbisModel, seriesNets, plan, planDiff, planPreLayout, preparePlan, solveList, solveListDiff, lineParams, build, run, simulate, simulateDiffRun, simulateDiff,
     prbsBits, analyzeEye, computeEye, sparameters, exportTouchstone, tdr, adviseRun, adviseTermination, sweep, drain, summary, summaryDiff, stimulus, fmt, outputResistance};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSIEngine = api;

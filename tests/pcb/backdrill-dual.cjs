@@ -235,6 +235,12 @@ const board8 = () => {
     assert.equal(repNoVS.rows[0].backdrills.length, 2, "ViaStubs standalone fallback reads dual-side backdrills");
     ST.setBackdrill(dualVia, {from:"top", toLayer:"Inner 3", stubMax:0.15});
     assert.equal(dualVia.backdrill.bottom.toLayer, "Inner 4", "standalone setBackdrill preserves opposite side");
+
+    const arrVia = {id:"va", kind:"via", x:32, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"DU",
+      backdrill:[{side:"top", toLayer:"Inner 1", stubMax:0.2}, {side:"bottom", toLayer:"Inner 2", stubMax:0.2}]};
+    ST.setBackdrill(arrVia, {from:"top", toLayer:"Inner 3", stubMax:0.15});
+    assert.equal(arrVia.backdrill.top.toLayer, "Inner 3", "standalone setBackdrill updates top on array backdrill");
+    assert.equal(arrVia.backdrill.bottom.toLayer, "Inner 2", "standalone setBackdrill preserves opposite side on array backdrill");
   } finally {
     globalThis.WaffleViaStack = savedVS;
   }
@@ -330,6 +336,143 @@ const board8 = () => {
   assert.equal(rtVia.backdrill.top.toLayer, "Inner 2", "Altium round-trip renumbers PLANE1 top backdrill stop layer to Inner 2");
   assert.equal(rtVia.backdrill.bottom.toLayer, "Inner 5", "Altium round-trip renumbers PLANE2 bottom backdrill stop layer to Inner 5");
   assert.equal(imported.documents[0].stackup.backdrillPairs?.length, 2, "Altium round-trip preserves BACKDRILLPAIR*");
+}
+
+// 8. Round-2 regressions: backdrillPairs bottom X2 order & worker parity with WaffleViaStack unset.
+{
+  const doc = board8();
+  doc.stackup.backdrillPairs = [
+    {side:"top", toLayer:"Inner 3", stubMax:0.15},
+    {side:"bottom", toLayer:"Inner 5", stubMax:0.15}
+  ];
+  const x2Pairs = S.backdrillPairs(doc, new Map());
+  assert.equal(x2Pairs.find(p => p.side === "top").fileFunction, "NonPlated,1,3,Blind,Drill");
+  assert.equal(x2Pairs.find(p => p.side === "bottom").fileFunction, "NonPlated,8,7,Blind,Drill", "bottom backdrill X2 fileFunction runs outer-to-deepest");
+
+  // Worker parity when WaffleViaStack is not loaded (e.g. altium-export & rigid-flex translator workers).
+  const parityDoc = board8();
+  const pProj = Waffle.project("WorkerParity");
+  pProj.documents[pProj.documents.findIndex(d => d.kind === "pcb")] = parityDoc;
+  parityDoc.items.push(
+    {id:"v-arr-dup", kind:"via", x:10, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"S1",
+      backdrill:[{side:"top", toLayer:"Inner 2", stubMax:0.15}, {side:"top", toLayer:"SilkTop", stubMax:0.1}]},
+    {id:"v-nested-from", kind:"via", x:15, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"S2",
+      backdrill:{top:{from:"bottom", toLayer:"Inner 2", stubMax:0.12}, bottom:{from:"top", toLayer:"Inner 5", stubMax:0.14}}},
+    {id:"v-arr-dual", kind:"via", x:20, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"S3",
+      backdrill:[{side:"bottom", toLayer:"Inner 5", stubMax:0.14, diameter:0.65}, {side:"top", toLayer:"Inner 2", stubMax:0.12, diameter:0.55}]}
+  );
+  const withVSExport = WaffleAltiumExport.exportBoard(pProj, parityDoc).content;
+  const withVSView3D = WaffleView3DMeasureLayers.collectPlatedFeatures({definitions:[]}, parityDoc, {defs:new Map()});
+  const withVSPairs = S.backdrillPairs(parityDoc, new Map());
+
+  const rfPar = board8();
+  rfPar.stackup.substacks = [{id:"flex", name:"Flex", flex:true, layers:S.flexLayers(["Inner 3", "Inner 4"], rfPar.stackup.layers)}];
+  rfPar.stackup.regions = [
+    {id:"r1", name:"Left", stack:"main", points:[[0, 0], [18, 0], [18, 30], [0, 30]]},
+    {id:"r2", name:"Flex", stack:"flex", points:[[18, 0], [40, 0], [40, 30], [18, 30]]}
+  ];
+  rfPar.stackup.bends = [{id:"b1", name:"Bend1", a:[28, 0], b:[28, 30], angle:90, radius:1, width:1, dynamic:false}];
+  rfPar.items.push({id:"vrf-def", kind:"via", x:26.95, y:15, diameter:0.7, drill:0.6, layer:"Multi", net:"S1",
+    backdrill:[{side:"top", toLayer:"Inner 3", stubMax:0.1}, {side:"bottom", toLayer:"Inner 4", stubMax:0.1}]});
+  const rfRules = WaffleRules.create();
+  rfRules.list.find(r => r.type === "flexVias").allowInFlex = true;
+  rfRules.list.find(r => r.type === "flexVias").bendKeepout = 0.2;
+  const withVSRf = WaffleRules.drc(rfPar, new Map(), rfRules, {types:["flexLayers", "flexVias"]});
+
+  const savedVS = globalThis.WaffleViaStack;
+  try {
+    globalThis.WaffleViaStack = undefined;
+    const noVSExport = WaffleAltiumExport.exportBoard(pProj, parityDoc).content;
+    assert.equal(noVSExport, withVSExport, "Altium export without WaffleViaStack matches canonical output");
+    assert.ok(!noVSExport.includes("BACKDRILLFROM=Both|BACKDRILLTOPTOLAYER=MID2|BACKDRILLTOPSTUBMAX=5.9055mil\r\n") && !noVSExport.includes("SilkTop"));
+    const imp = WafflePCB.read("WorkerParity.PcbDoc", null, noVSExport).documents[0];
+    const impArrDup = imp.items.find(i => Math.abs(i.x - 10) < 0.01);
+    const impNested = imp.items.find(i => Math.abs(i.x - 15) < 0.01);
+    const impDual = imp.items.find(i => Math.abs(i.x - 20) < 0.01);
+    assert.equal(impArrDup.backdrill.from, "top");
+    assert.equal(impArrDup.backdrill.toLayer, "Inner 2");
+    assert.equal(impNested.backdrill.top.toLayer, "Inner 2");
+    assert.equal(impNested.backdrill.bottom.toLayer, "Inner 5");
+    assert.equal(impDual.backdrill.top.toLayer, "Inner 2");
+    assert.equal(impDual.backdrill.bottom.toLayer, "Inner 5");
+
+    assert.deepEqual(S.backdrillPairs(parityDoc, new Map()), withVSPairs, "Stackup backdrillPairs without WaffleViaStack matches canonical output");
+
+    const noVSView3D = WaffleView3DMeasureLayers.collectPlatedFeatures({definitions:[]}, parityDoc, {defs:new Map()});
+    assert.equal(noVSView3D.backdrills.length, withVSView3D.backdrills.length, "View3D backdrill bore count matches without WaffleViaStack");
+    assert.deepEqual(noVSView3D.barrels.map(b => b.connectedLayers), withVSView3D.barrels.map(b => b.connectedLayers), "View3D connectedLayers match without WaffleViaStack");
+
+    const noVSRf = WaffleRules.drc(rfPar, new Map(), rfRules, {types:["flexLayers", "flexVias"]});
+    assert.ok(withVSRf.violations.some(v => v.type === "flexVias"), "default backdrill bore oversize triggers bendKeepout");
+    assert.equal(noVSRf.violations.length, withVSRf.violations.length, "RigidFlex DRC without WaffleViaStack matches canonical output");
+  } finally {
+    globalThis.WaffleViaStack = savedVS;
+  }
+}
+
+// 9. Stackup UI regressions: drop(row) prunes promoted outer backdrill stops; missing stop layer renders warning row.
+{
+  function miniEl(tag) {
+    let cls = "", text = "";
+    const attrs = new Map(), children = [];
+    const e = {
+      tagName: String(tag).toUpperCase(), style: {setProperty() {}}, dataset: {}, children,
+      classList: {
+        add(...ns) { const s = new Set(cls.split(/\s+/).filter(Boolean)); ns.forEach(n => s.add(n)); cls = [...s].join(" "); },
+        remove(...ns) { const r = new Set(ns); cls = cls.split(/\s+/).filter(c => c && !r.has(c)).join(" "); },
+        contains(n) { return cls.split(/\s+/).filter(Boolean).includes(n); }
+      },
+      get className() { return cls; },
+      set className(v) { cls = String(v || ""); },
+      get textContent() { return text + children.map(c => c.textContent).join(""); },
+      set textContent(v) { text = v == null ? "" : String(v); children.length = 0; },
+      append(...nodes) {
+        for (const n of nodes) if (n != null && n !== false) {
+          if (typeof n === "string") text += n;
+          else { children.push(n); if (e.tagName === "SELECT" && n.tagName === "OPTION" && (n.selected || children.length === 1)) e.value = n.value; }
+        }
+      },
+      replaceChildren(...nodes) { children.length = 0; text = ""; e.append(...nodes); },
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === "class") cls = String(v); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      matches(s) { return s.split(",").some(p => { p = p.trim(); return p.startsWith(".") ? e.classList.contains(p.slice(1)) : e.tagName === p.toUpperCase(); }); },
+      closest() { return null; }, addEventListener() {}, focus() {}, showModal() {}, close() {}, remove() {},
+      findAll(pred, out = []) { for (const c of children) { if (pred(c)) out.push(c); c.findAll?.(pred, out); } return out; },
+      querySelector(sel) { return e.findAll(n => n.matches(sel))[0] || null; },
+      querySelectorAll(sel) { return e.findAll(n => n.matches(sel)); }
+    };
+    return e;
+  }
+  const prevDoc = globalThis.document, prevNav = globalThis.WaffleNavCommon, prevUI = globalThis.WaffleUI;
+  globalThis.document = {createElement: miniEl, createElementNS: (_ns, t) => miniEl(t), body: miniEl("body"), activeElement: null};
+  globalThis.WaffleNavCommon = {elWithAttributes(tag, text, cls, attrs) {
+    const n = miniEl(tag); if (text != null) n.textContent = text; if (cls) n.className = cls;
+    for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+    return n;
+  }};
+  globalThis.WaffleUI = {nativeButton(text, act, cls, title, opts = {}) {
+    const b = miniEl("button"); if (text != null) b.textContent = text; if (cls) b.className = cls;
+    if (title) b.title = title; if (opts.ariaLabel) b.setAttribute("aria-label", opts.ariaLabel);
+    if (act) b.onclick = act; return b;
+  }};
+  try {
+    const doc = board8();
+    doc.stackup.backdrillPairs = [{side:"top", toLayer:"Inner 1", stubMax:0.15}];
+    doc.items.push({id:"v-miss", kind:"via", x:10, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"S1",
+      backdrill:{from:"top", toLayer:"Inner 9", stubMax:0.15}});
+    const dlg = S.open({doc, project: Waffle.project("BdUI"), defs: new Map(), tab: "vias", edit: fn => fn(), info() {}});
+    const bdTable = dlg.findAll(n => n.getAttribute("aria-label") === "Backdrill pairs")[0];
+    assert.ok(bdTable.textContent.includes("Inner 9") && bdTable.textContent.includes("Layer missing from the stack"),
+      "Backdrill Pairs UI renders orphan warning row for missing stop layer");
+
+    // Delete outer Top copper row -> Inner 1 becomes Top and top->Inner 1 pair is pruned immediately in Backdrill Pairs UI.
+    dlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Delete")[0].onclick();
+    assert.ok(!bdTable.textContent.includes("Allowed"), "Promoted outer stop layer pair is pruned on drop()");
+  } finally {
+    globalThis.document = prevDoc; globalThis.WaffleNavCommon = prevNav; globalThis.WaffleUI = prevUI;
+  }
 }
 
 console.log("PASS dual-side backdrilling and Backdrill Pairs table.");

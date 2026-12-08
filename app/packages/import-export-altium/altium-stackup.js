@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleStackupMaterials && typeof require === "function") require("../pcb-stackup/stackup-materials.js");
 // Standalone Altium V8 .stackup parser.
 // Reads pipe-delimited Layer Stack Manager files (|KEY=VALUE|), maps Altium V8
 // layers, dielectrics, drill pairs (VIASPAN_V8), impedance profiles
@@ -26,11 +27,8 @@ globalThis.WaffleAltiumStackup = (() => {
     Signal: OZ, Plane: OZ, Dielectric: 0.2, "Solder Mask": 0.01016,
     Overlay: 0, "Surface Finish": 0.0001, Coverlay: 0.0125, Adhesive: 0.025, Stiffener: 0.2
   };
-  const M = () => globalThis.WaffleStackupMaterials;
-  const DK_FALLBACK = new Set(["Dielectric", "Solder Mask", "Coverlay", "Adhesive", "Stiffener"]);
-  const DF_FALLBACK = new Set(["Dielectric", "Solder Mask", "Coverlay", "Adhesive"]);
-  const hasDk = t => M()?.hasDk ? M().hasDk(t) : DK_FALLBACK.has(t);
-  const hasDf = t => M()?.hasDf ? M().hasDf(t) : DF_FALLBACK.has(t);
+  const hasDk = t => WaffleStackupMaterials.hasDk(t);
+  const hasDf = t => WaffleStackupMaterials.hasDf(t);
 
   function decodeInput(input) {
     if (typeof input === "string") return input.replace(/^\uFEFF/, "");

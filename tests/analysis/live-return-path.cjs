@@ -196,7 +196,7 @@ function make4LayerBoard(items = []) {
       id: "qfn",
       footprint: {
         pads: [{number: "1", x: 0, y: 0, w: 2.4, h: 0.8, angle: 45}],
-        shapes: [{kind: "path", points: [[2.5, -2.5], [4.5, -2.5], [4.5, 2.5], [2.5, 2.5]], fill: true, keepout: true, keepoutRestrictions: ["via"]}]
+        shapes: [{kind: "path", points: [[2.5, -2.5], [4.5, -2.5], [4.5, 2.5], [2.5, 2.5]], fill: true, keepout: true, keepoutRestrictions: 1}]
       }
     }]
   ]);
@@ -240,7 +240,7 @@ function make4LayerBoard(items = []) {
   const koDoc = make4LayerBoard([
     {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
     {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "ko", kind: "polygon", layer: "Top", keepout: true, keepoutRestrictions: ["via"], points: [[20, 15], [30, 15], [30, 25], [20, 25]]}
+    {id: "ko", kind: "polygon", layer: "Top", keepout: true, keepoutRestrictions: 1, points: [[20, 15], [30, 15], [30, 25], [20, 25]]}
   ]);
   const repBlocked = RP.evaluateLive(koDoc, obsDefs, liveVia, {revision: 1});
   assert.strictEqual(repBlocked.vias[0].kind, "missing-via");
@@ -279,6 +279,80 @@ function make4LayerBoard(items = []) {
   assert.ok(repCutout.suggestedVia.at[0] <= 25.5, "suggested via must stay inside boardShape outline");
   assert.ok(!(repCutout.suggestedVia.at[0] >= 20 && repCutout.suggestedVia.at[0] <= 25.2 && repCutout.suggestedVia.at[1] >= 19.6 && repCutout.suggestedVia.at[1] <= 20.4),
     "suggested via must avoid boardShape cutout: " + JSON.stringify(repCutout.suggestedVia));
+
+  // 7e. Non-copper layers (Silk, Top Silk, Mechanical 1) never act as via obstacles or liveContext tracks.
+  assert.strictEqual(St.copperIndex("Silk"), -1);
+  const nonCopperDefs = new Map([
+    ["ncPart", {
+      id: "ncPart",
+      footprint: {
+        pads: [{number: "1", x: 0, y: 0, w: 8, h: 8, layer: "Silk"}],
+        shapes: [
+          {kind: "path", layer: "Top Silk", fill: true, points: [[-6, -6], [6, -6], [6, 6], [-6, 6]]},
+          {kind: "path", layer: "Mechanical 1", width: 2, points: [[-6, 0], [6, 0]]}
+        ]
+      }
+    }]
+  ]);
+  const nonCopperDoc = make4LayerBoard([
+    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+    {id: "nc1", kind: "part", def: "ncPart", ref: "U9", x: 25, y: 20, angle: 0},
+    {id: "ncg", kind: "graphic", layer: "Mechanical 1", fill: true, points: [[20, 15], [30, 15], [30, 25], [20, 25]]},
+    {id: "nct", kind: "track", layer: "Silk", width: 2, net: "FAKE", points: [[20, 20], [30, 20]]}
+  ]);
+  const repNonCopper = RP.evaluateLive(nonCopperDoc, nonCopperDefs, liveVia, {revision: 1});
+  assert.ok(repNonCopper.suggestedVia, "Silk/Mechanical shapes must not block suggestedVia");
+  assert.strictEqual(RP.liveContext(nonCopperDoc, nonCopperDefs, {revision: 1}).tracksByNet.has("FAKE"), false, "non-copper tracks must be excluded from liveContext");
+
+  // 7f. Keepout bitmasks (0, 1, 2) and layer="Keepout" items (without keepout:true) across items & footprints, plus drc().
+  const allowKoDefs = new Map([
+    ["koTrackFp", {id: "koTrackFp", footprint: {pads: [], shapes: [{kind: "path", layer: "Top", fill: true, keepout: true, keepoutRestrictions: 2, points: [[-5, -5], [5, -5], [5, 5], [-5, 5]]}]}}],
+    ["koLayerFp", {id: "koLayerFp", footprint: {pads: [], shapes: [{kind: "path", layer: "Keepout", fill: true, points: [[-5, -5], [5, -5], [5, 5], [-5, 5]]}]}}]
+  ]);
+  const nonBlockingKoDoc = make4LayerBoard([
+    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+    {id: "ko0", kind: "polygon", layer: "Top", keepout: true, keepoutRestrictions: 0, points: [[20, 15], [30, 15], [30, 25], [20, 25]]},
+    {id: "ko0l", kind: "graphic", layer: "Keepout", fill: true, keepoutRestrictions: 0, points: [[20, 15], [30, 15], [30, 25], [20, 25]]},
+    {id: "ko2", kind: "graphic", layer: "Top", keepout: true, fill: true, keepoutRestrictions: 2, points: [[20, 15], [30, 15], [30, 25], [20, 25]]},
+    {id: "ko2l", kind: "polygon", layer: "Keepout", keepoutRestrictions: 2, points: [[20, 15], [30, 15], [30, 25], [20, 25]]},
+    {id: "kofp2", kind: "part", def: "koTrackFp", ref: "U10", x: 25, y: 20, angle: 0}
+  ]);
+  const repNonBlockKo = RP.evaluateLive(nonBlockingKoDoc, allowKoDefs, liveVia, {revision: 1});
+  assert.ok(repNonBlockKo.suggestedVia, "keepoutRestrictions 0 and 2 (track-only) must not block stitching via");
+
+  for (const [label, blocker, defsUsed] of [
+    ["graphic layer Keepout (no keepout flag)", {id: "kol1", kind: "graphic", layer: "Keepout", fill: true, points: [[20, 15], [30, 15], [30, 25], [20, 25]]}, defs],
+    ["polygon layer Keepout bit 1", {id: "kol2", kind: "polygon", layer: "Keepout", keepoutRestrictions: 1, points: [[20, 15], [30, 15], [30, 25], [20, 25]]}, defs],
+    ["footprint shape layer Keepout", {id: "kolfp", kind: "part", def: "koLayerFp", ref: "U11", x: 25, y: 20, angle: 0}, allowKoDefs]
+  ]) {
+    const bDoc = make4LayerBoard([
+      {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+      {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+      blocker
+    ]);
+    assert.strictEqual(RP.evaluateLive(bDoc, defsUsed, liveVia, {revision: 1}).suggestedVia, null, label + " must block stitching via");
+  }
+
+  // DRC with bitmask keepouts must not throw TypeError and must respect via restriction bit.
+  {
+    const R = globalThis.WaffleRules;
+    const drcDoc = make4LayerBoard([
+      {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+      {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+      {id: "t1", kind: "track", net: "SIG", layer: "Top", width: 0.2, points: [[10, 20], [25, 20]]},
+      {id: "v1", kind: "via", net: "SIG", x: 25, y: 20, diameter: 0.6, drill: 0.3, layer: "Multi"},
+      {id: "t2", kind: "track", net: "SIG", layer: "Bottom", width: 0.2, points: [[25, 20], [35, 20]]},
+      {id: "ko", kind: "polygon", layer: "Keepout", keepoutRestrictions: 1, points: [[20, 15], [30, 15], [30, 25], [20, 25]]}
+    ]);
+    const rpRule = {m1: x => x.net === "SIG", distance: 1, capDistance: 5, minVoid: .05, voids: true, splits: true, layerChange: true};
+    const flags = [], notes = [];
+    RP.drc(drcDoc, defs, {R, rules: [rpRule], flag: (_r, f) => flags.push(f), notes});
+    assert.strictEqual(notes.length, 0, "DRC should not catch TypeError on bitmask keepout: " + notes);
+    assert.strictEqual(flags.length, 1);
+    assert.strictEqual(flags[0].fix, undefined, "via keepout mask 1 blocks DRC stitching via fix");
+  }
 }
 
 // 8. ReturnPath design rules via WaffleRules.resolver (priority, disabled sets, minVoid, distances, diff-pair per-net scoping).
@@ -478,7 +552,7 @@ function make4LayerBoard(items = []) {
     items: [
       {id: "q3", kind: "polygon", layer: "Inner 3", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
       {id: "q4", kind: "polygon", layer: "Inner 4", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-      {id: "ko", kind: "polygon", layer: "Inner 2", keepout: true, keepoutRestrictions: ["via"], points: [[20, 15], [30, 15], [30, 25], [20, 25]]}
+      {id: "ko", kind: "polygon", layer: "Inner 2", keepout: true, keepoutRestrictions: 1, points: [[20, 15], [30, 15], [30, 25], [20, 25]]}
     ]
   };
   const mixedRep = RP.evaluateLive(mixedDoc, defs, {
@@ -631,8 +705,6 @@ function make4LayerBoard(items = []) {
 // 10. drawLive uses canonical SI colors; attach / setLive / placeSuggestedVia / renderer memoization & segCache.
 {
   // 10a. drawLive color check
-  const prevSI = globalThis.WaffleSI;
-  const savedColors = prevSI?.COLORS;
   const colorsSeen = [];
   const mockCtx = {
     save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {},
@@ -716,6 +788,22 @@ function make4LayerBoard(items = []) {
     assert.strictEqual(RP.lastLive(), firstReport, "identical routePreview ref must return memoized evaluation object");
     assert.ok(o2);
 
+    // Inactive split-pane render must return null immediately without clearing lastLive, lastEval memoization, or RF.returnPath.
+    const rfLenBeforeInactive = rfCalls.length;
+    const oInactive = renderers[0](doc, {active: false});
+    assert.strictEqual(oInactive, null, "inactive split-pane render must return null");
+    assert.strictEqual(RP.lastLive(), firstReport, "inactive split-pane render must preserve lastLive");
+    assert.strictEqual(rfCalls.length, rfLenBeforeInactive, "inactive split-pane render must not call RF.returnPath(null)");
+    const o3 = renderers[0](doc, {active: true});
+    assert.strictEqual(RP.lastLive(), firstReport, "inactive split-pane render must preserve lastEval memoization");
+    assert.ok(o3);
+
+    // Switching active pane to a non-PCB document clears lastLive and notifies RF.returnPath(null), then active PCB restores.
+    assert.strictEqual(renderers[0]({kind: "schematic", items: []}, {active: true}), null);
+    assert.strictEqual(RP.lastLive(), null);
+    assert.strictEqual(rfCalls[rfCalls.length - 1], null);
+    assert.ok(renderers[0](doc, {active: true}) && RP.lastLive());
+
     // Refused edit must return null without mutating doc.items or calling updateWorld/invalidate.
     allowEdit = false;
     const beforeLen = doc.items.length, beforeInv = invalidated, beforeRef = refreshed;
@@ -760,6 +848,25 @@ function make4LayerBoard(items = []) {
     actions.get("return-path-live")();
     assert.strictEqual(RP.live(), true);
     assert.strictEqual(checked, true);
+
+    // When WafflePref delegates to WafflePrefs (like theme.js), setLive must not double-sync UI.
+    let checkCalls = 0, invCalls = 0;
+    const prevCheckFn = globalThis.WaffleNavCommon.setChecked;
+    const prevInvFn = mockHost.invalidate;
+    globalThis.WafflePref = {
+      get: (k, d) => { const v = globalThis.WafflePrefs.get(k); return v === undefined ? d : v; },
+      set: (k, v) => globalThis.WafflePrefs.set(k, v)
+    };
+    globalThis.WaffleNavCommon.setChecked = (id, v) => { if (id === "return-path-live") { checked = v; checkCalls++; } };
+    mockHost.invalidate = () => { invCalls++; };
+    try {
+      RP.setLive(false);
+      assert.strictEqual(checkCalls, 1, "setLive should update checkmark once when WafflePrefs fires offPref");
+      assert.strictEqual(invCalls, 1, "setLive should invalidate host once when WafflePrefs fires offPref");
+    } finally {
+      globalThis.WaffleNavCommon.setChecked = prevCheckFn;
+      mockHost.invalidate = prevInvFn;
+    }
   } finally {
     globalThis.WafflePrefs = prevPrefs;
     globalThis.WafflePref = prevPref;
@@ -851,32 +958,81 @@ globalThis.__testDone = (async () => {
     };
     RF.paint(tipCtx, {}, {scale: 10, dpr: 1, worldToScreen: p => [p[0] * 10 + 100, p[1] * 10 + 100]});
     assert.ok(drawnTexts.some(t => t.includes("Plane split GND→3V3")), "paintTip should render return-path summary row: " + drawnTexts);
+    // 11d. Split-pane inactive pass after RF.paint (inFrame === false) must not clear RF.returnPath or trigger redraw loop.
+    const splitRenderers = [];
+    const splitDoc = make4LayerBoard([
+      {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+      {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
+    ]);
+    const splitRoute = {
+      net: "CLK",
+      preview: {
+        layer: "Bottom", width: 0.2,
+        preview: [
+          {points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false},
+          {points: [[25, 20], [35, 20]], width: 0.2, layer: "Bottom", net: "CLK", head: true}
+        ],
+        vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "CLK"}]
+      }
+    };
+    const splitHost = {
+      doc: () => splitDoc, defs: () => defs, project: () => null, revision: () => 1, units: () => "mm",
+      liveRoute: () => splitRoute, invalidate: () => {}, info: () => {},
+      registerAction: () => {}, addRenderer: fn => splitRenderers.push(fn)
+    };
+    RP.attach(splitHost);
+    RF.frame(splitRoute.preview, true);
+    assert.ok(splitRenderers[0](splitDoc, {active: true}));
+    RF.paint(tipCtx, {}, {scale: 10, dpr: 1, worldToScreen: p => [p[0] * 10 + 100, p[1] * 10 + 100]});
+    const redrawsBeforeSplit = redrawCount;
+    assert.strictEqual(splitRenderers[0](splitDoc, {active: false}), null);
+    await Promise.resolve();
+    assert.ok(RF.debug().returnPath && RF.debug().returnPath.suggestedVia, "split-pane inactive render must preserve RF returnPath offer");
+    assert.strictEqual(redrawCount, redrawsBeforeSplit, "split-pane inactive render must not trigger redrawOverlay loop");
+    RP.attach(null);
+
     RF.frame(null, false);
     assert.strictEqual(chipEl.hidden, true);
     assert.strictEqual(btnEl.hidden, true);
 
-    // 12. prefs.js live handling for routing.liveReturnPath.
+    // 12. prefs.js LIVE forwarding & WaffleRouteFeel lazy-load trigger for routing.liveReturnPath.
     delete globalThis.document;
-    let prefChecked = null, prefInvalidated = 0, liveRouteObj = null;
-    globalThis.WaffleNavCommon = {setChecked: (id, v) => { if (id === "return-path-live") prefChecked = v; }, menuItem: () => {}, icon: () => ({})};
+    const setPrefCalls = [];
+    globalThis.WaffleNavCommon = {setChecked: () => {}, menuItem: () => {}, icon: () => ({})};
     globalThis.WaffleNavHost = {
-      liveRoute: () => liveRouteObj,
-      invalidate: () => { prefInvalidated++; },
-      setPref: () => {}, redraw: () => {}, folderProject: () => null
+      doc: () => make4LayerBoard(), defs: () => defs, revision: () => 1, units: () => "mm",
+      view: () => ({scale: () => 10}), redrawOverlay: () => {},
+      setPref: (k, v) => { setPrefCalls.push([k, v]); return true; },
+      redraw: () => {}, folderProject: () => null
     };
     globalThis.WaffleLazy = {
       register: () => {},
       need: name => { lazyNeeded.push(name); return Promise.resolve(); }
     };
     require(path.join(APP, "shell/prefs-theme-i18n/prefs.js"));
+    assert.strictEqual(globalThis.WafflePrefs.DEFAULTS["routing.liveReturnPath"], true);
+    assert.deepStrictEqual(globalThis.WafflePrefs.READERS["routing.liveReturnPath"], ["packages/pcb-routing/route-feel.js", "packages/si/return-path.js"]);
     globalThis.WafflePrefs.set("routing.liveReturnPath", false);
-    assert.strictEqual(prefChecked, false, "prefs.js must sync return-path-live menu check on change");
-    assert.ok(prefInvalidated >= 1);
-    delete globalThis.WaffleReturnPath;
-    liveRouteObj = {preview: basePreview};
+    assert.deepStrictEqual(setPrefCalls[setPrefCalls.length - 1], ["routing.liveReturnPath", false], "prefs.js must forward routing.liveReturnPath=false via LIVE host.setPref");
     globalThis.WafflePrefs.set("routing.liveReturnPath", true);
-    assert.strictEqual(prefChecked, true);
-    assert.ok(lazyNeeded.includes("WaffleReturnPath"), "enabling liveReturnPath while routing should load WaffleReturnPath");
+    assert.deepStrictEqual(setPrefCalls[setPrefCalls.length - 1], ["routing.liveReturnPath", true], "prefs.js must forward routing.liveReturnPath=true via LIVE host.setPref");
+
+    const savedRP = globalThis.WaffleReturnPath;
+    try {
+      delete globalThis.WaffleReturnPath;
+      lazyNeeded.length = 0;
+      RF.frame(basePreview, true);
+      assert.ok(lazyNeeded.includes("WaffleReturnPath"), "starting route with liveReturnPath enabled should lazy-load WaffleReturnPath");
+      RF.frame(null, false);
+      globalThis.WafflePrefs.set("routing.liveReturnPath", false);
+      lazyNeeded.length = 0;
+      RF.frame(basePreview, true);
+      assert.strictEqual(lazyNeeded.includes("WaffleReturnPath"), false, "starting route with liveReturnPath disabled must not lazy-load WaffleReturnPath");
+      RF.frame(null, false);
+    } finally {
+      globalThis.WaffleReturnPath = savedRP;
+      globalThis.WafflePrefs.set("routing.liveReturnPath", true);
+    }
   } finally {
     globalThis.document = prevDoc;
     globalThis.WaffleNavHost = prevHost;

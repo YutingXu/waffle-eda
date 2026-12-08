@@ -1793,14 +1793,12 @@ globalThis.WaffleHeadless = (() => {
     let preLayoutSpec = null;
     if (mode === "prelayout" || a.topology) {
       const overrides = {...(a.layer ? {layer: a.layer} : {}), ...(a.width_mm ? {width: a.width_mm} : {}), ...(a.length_mm ? {lengthMM: a.length_mm} : {})};
-      if (a.topology) {
-        preLayoutSpec = {...(first || {}), ...(typeof a.topology === "object" ? a.topology : {topology: a.topology}), ...overrides};
-      } else if (first && !first.tracks?.length && first.pads?.length >= 2) {
-        // Preserve unrouted board net pads & IBIS models instead of forcing point-to-point.
-        preLayoutSpec = {...first, ...overrides};
-      } else {
-        preLayoutSpec = {...(first || {}), topology: "point-to-point", ...overrides};
-      }
+      const unrouted = first && !first.tracks?.length && first.pads?.length >= 2;
+      preLayoutSpec = {
+        ...(first || {}),
+        ...(a.topology ? (typeof a.topology === "object" ? a.topology : {topology: a.topology}) : unrouted ? {} : {topology: "point-to-point"}),
+        ...overrides
+      };
     }
     const mateNet = a.mate_net || (mode === "diff" && first ? first.diffPair?.mate : null);
     if (mode === "diff" && !mateNet) fail("Differential simulation needs mate_net or a differential pair on " + (a.net || "the net") + ".");
@@ -1840,8 +1838,8 @@ globalThis.WaffleHeadless = (() => {
     }
     const res = E.simulate(plan, solved, opts), out = E.summary(res, {waves: !!a.waves});
     if (preLayout) out.pre_layout = true;
-    const eye = E.computeEye(res, {eye: mode === "eye" || !!a.eye});
-    if (eye) out.eye = a.waves ? eye : (({traces, ...rest}) => rest)(eye);
+    const eye = E.computeEye(res, {eye: mode === "eye" || !!a.eye, waves: !!a.waves});
+    if (eye) out.eye = eye;
     if (a.sparam) out.sparam = sparamOut(plan, plan.net);
     if (a.sweep === "series" || a.sweep === "parallel") out.sweep = E.drain(E.sweep(plan, solved, {kind: a.sweep, sim: {...opts, stimulus: {type: "rise"}}}));
     if (a.advise_termination) out.termination_advice = E.adviseTermination(plan, solved, {corners, loss: opts.loss});

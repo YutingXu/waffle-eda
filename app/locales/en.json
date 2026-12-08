@@ -4487,7 +4487,6 @@
   "status.loading_3d_view_more": "Loading 3D view…",
   "status.loading_more": "Loading…",
   "status.marker_hidden_until_the_next_design_rule_check": "Marker hidden until the next design rule check.",
-  "status.meander_removed": "Meander removed",
   "status.mirror_x_y_is_for_schematics_on_boards_l_flips_a": "Mirror X/Y is for schematics. On boards, L flips a component to the other side.",
   "status.move_cancelled": "Move cancelled.",
   "status.move_cursor_to_retune_meander_click_to_commit_ta": "Move cursor to retune meander; click to commit, Tab for properties, Escape to cancel.",

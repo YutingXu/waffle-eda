@@ -106,6 +106,7 @@ Vinl_dc = -0.08V
   assert.ok(Math.abs(rxBuf.odt.rac - 50) < 1e-9, "ODT Rac parsed");
   assert.ok(Math.abs(rxBuf.odt.cac - 10e-12) < 1e-20, "ODT Cac parsed");
   globalThis.__diffTestIbis = parsed;
+  globalThis.__diffTestIbisText = ibisText;
 }
 
 // Shared stackup & solved cross-section helpers
@@ -279,6 +280,46 @@ function mkSolved(z0 = 50, delayPs = 6.0, alphaC = 0.002, alphaD = 0.001, extra 
     // Long PRBS waveform (> 130k samples) must not throw RangeError
     const drLong = EN.simulateDiff(pd, solved, {corners: ["typ"], dt: 2e-12, tstop: 265e-9, stimulus: {type: "prbs7", bitRate: 500e6, bitCount: 127}});
     assert.ok(drLong.t.length > 130000, "long PRBS (>130k samples) completes without stack overflow");
+
+    // simulateDiffRun yields progress chunks and hoists IB.buffer once per corner/endpoint
+    const origBuf = IB.buffer;
+    let bufCalls = 0;
+    IB.buffer = (...a) => { bufCalls++; return origBuf(...a); };
+    try {
+      const gen = EN.simulateDiffRun(pdCplx, solvedCplx, {corners: ["typ", "max"], stimulus: {type: "prbs7", bitRate: 500e6, bitCount: 31}});
+      const yields = [];
+      let drYielded;
+      for (;;) {
+        const x = gen.next();
+        if (x.done) { drYielded = x.value; break; }
+        yields.push(x.value);
+      }
+      assert.ok(yields.length >= 2, `simulateDiffRun yields progress chunks (got ${yields.length})`);
+      assert.ok(yields.every(y => y.stage.startsWith("simulate diff ") && y.progress > 0 && y.progress <= 1));
+      assert.equal(drYielded.corners.length, 2);
+      const expectedCalls = 2 * (pdCplx.pos.endpoints.length + pdCplx.neg.endpoints.length);
+      assert.equal(bufCalls, expectedCalls, `IB.buffer hoisted once per endpoint/corner (${bufCalls} vs ${expectedCalls})`);
+    } finally {
+      IB.buffer = origBuf;
+    }
+
+    // diffGraph does not mix coupled segment layer/width with an earlier uncoupled segment's profile
+    const recMixedP = {
+      net: "MP", stackup: STACKUP, clearance: 0.25,
+      tracks: [
+        {id: "mp1", layer: "Top", width: 0.2, profile: "profA", points: [[0, 0], [10, 0]]},
+        {id: "mp2", layer: "Top", width: 0.15, points: [[10, 0], [50, 0]]}
+      ],
+      vias: [], neighbours: [], pads: [], parts: []
+    };
+    const recMixedN = {
+      net: "MN", stackup: STACKUP, clearance: 0.25,
+      tracks: [{id: "mn1", layer: "Top", width: 0.15, points: [[10, 0.35], [50, 0.35]]}],
+      vias: [], neighbours: [], pads: [], parts: []
+    };
+    const dgMixed = CH.diffGraph(recMixedP, recMixedN);
+    assert.equal(dgMixed.width, 0.15);
+    assert.equal(dgMixed.profile, null, "diffGraph takes profile from coupled hit rather than unrelated uncoupled track");
   }
 }
 
@@ -379,28 +420,65 @@ function mkSolved(z0 = 50, delayPs = 6.0, alphaC = 0.002, alphaD = 0.001, extra 
     pads: [{part: "U1", ref: "U1", pin: String(pin), x: 0, y, w: 0.5, h: 0.5, layer: "Top"}, {part: "U2", ref: "U2", pin: String(pin), x: len, y, w: 0.5, h: 0.5, layer: "Top"}],
     parts: [{id: "U1", ref: "U1", value: "", pins: [{pin: String(pin), net, x: 0, y, layer: "Top"}]}, {id: "U2", ref: "U2", value: "", pins: [{pin: String(pin), net, x: len, y, layer: "Top"}]}]
   });
-  const checkS4pPassivity = (sp, checkZeroCrosstalk) => {
+  const checkS4pPassivity = (sp, checkZeroCrosstalk, checkDistinctS44 = false) => {
     const rows = EN.exportTouchstone(sp, "SKEW_TEST").split("\n").filter(l => l.trim() && !l.startsWith("!") && !l.startsWith("#"));
     assert.equal(rows.length, sp.freqs.length * 4);
     const mag2 = (r, im) => r * r + im * im;
+    let maxS44Delta = 0;
     for (let i = 0; i < sp.freqs.length; i++) {
       const vals = rows.slice(i * 4, i * 4 + 4).join(" ").trim().split(/\s+/).map(Number).slice(1);
+      const S = Array.from({length: 4}, (_, r) => Array.from({length: 4}, (_, c) => [vals[(r * 4 + c) * 2], vals[(r * 4 + c) * 2 + 1]]));
       if (checkZeroCrosstalk) {
-        const S41 = mag2(vals[6], vals[7]), S23 = mag2(vals[12], vals[13]);
-        assert.ok(S41 < 1e-12 && S23 < 1e-12, `skewed uncoupled .s4p must have zero crosstalk (got S41=${S41}, S23=${S23})`);
+        const S41 = mag2(...S[3][0]), S23 = mag2(...S[1][2]), S14 = mag2(...S[0][3]), S32 = mag2(...S[2][1]);
+        assert.ok(S41 < 1e-12 && S23 < 1e-12 && S14 < 1e-12 && S32 < 1e-12, `skewed uncoupled .s4p must have zero crosstalk (got S41=${S41}, S23=${S23})`);
       }
-      let col0Sum = 0;
-      for (let r = 0; r < 4; r++) col0Sum += mag2(vals[r * 8], vals[r * 8 + 1]);
-      assert.ok(col0Sum <= 1 + 1e-5, `skewed .s4p passivity violated at point ${i}: ${col0Sum}`);
+      // Reciprocity: S_rc === S_cr
+      for (let r = 0; r < 4; r++) for (let c = r + 1; c < 4; c++) {
+        const diff = Math.hypot(S[r][c][0] - S[c][r][0], S[r][c][1] - S[c][r][1]);
+        assert.ok(diff <= 1e-5, `4-port S-matrix must be reciprocal at point ${i} (${r},${c}): ${diff}`);
+      }
+      maxS44Delta = Math.max(maxS44Delta, Math.hypot(S[1][1][0] - S[3][3][0], S[1][1][1] - S[3][3][1]));
+      // Full 4x4 passivity: all eigenvalues of Hermitian S^H S <= 1 (via 8x8 real symmetric Jacobi).
+      const M = Array.from({length: 8}, () => new Float64Array(8));
+      for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+        let re = 0, im = 0;
+        for (let k = 0; k < 4; k++) {
+          re += S[k][r][0] * S[k][c][0] + S[k][r][1] * S[k][c][1];
+          im += S[k][r][0] * S[k][c][1] - S[k][r][1] * S[k][c][0];
+        }
+        M[r][c] = re; M[r + 4][c + 4] = re;
+        M[r][c + 4] = -im; M[r + 4][c] = im;
+      }
+      for (let sw = 0; sw < 50; sw++) {
+        for (let p = 0; p < 7; p++) for (let q = p + 1; q < 8; q++) {
+          const apq = M[p][q];
+          if (Math.abs(apq) < 1e-13) continue;
+          const tau = (M[q][q] - M[p][p]) / (2 * apq);
+          const t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+          const c = 1 / Math.sqrt(1 + t * t), s = t * c;
+          M[p][p] -= t * apq; M[q][q] += t * apq; M[p][q] = M[q][p] = 0;
+          for (let r = 0; r < 8; r++) if (r !== p && r !== q) {
+            const mrp = M[r][p], mrq = M[r][q];
+            M[r][p] = M[p][r] = c * mrp - s * mrq;
+            M[r][q] = M[q][r] = s * mrp + c * mrq;
+          }
+        }
+      }
+      let maxEig = 0;
+      for (let d = 0; d < 8; d++) if (M[d][d] > maxEig) maxEig = M[d][d];
+      assert.ok(maxEig <= 1 + 1e-5, `skewed .s4p full 4x4 passivity ||S||_2^2 <= 1 violated at point ${i}: ${maxEig}`);
     }
+    if (checkDistinctS44) assert.ok(maxS44Delta > 1e-3, `skewed coupled pair must compute distinct S22/S44 phases (${maxS44Delta})`);
   };
   const pdSkewUnc = EN.planDiff({pos: mkSkewLeg("SKP", 0, 60, 1), neg: mkSkewLeg("SKN", 5.0, 35, 2), maxGap: 0.5});
   const solvedSkUnc = new Map(EN.solveListDiff(pdSkewUnc, {corners: ["typ"], loss: false}).map(j => [j.key, mkSolved(50, 6.0, 0, 0)]));
   checkS4pPassivity(EN.sparameters(pdSkewUnc, solvedSkUnc, {zRef: 50, fMin: 100e6, fMax: 5e9, points: 21}), true);
-  // Coupled skewed pair with distinct Ze/Zo also stays strictly passive across all frequencies:
-  const pdSkewCpl = EN.planDiff({pos: mkSkewLeg("SKCP", 0, 60, 1), neg: mkSkewLeg("SKCN", 0.35, 35, 2)});
-  const solvedSkCpl = new Map(EN.solveListDiff(pdSkewCpl, {corners: ["typ"], loss: false}).map(j => [j.key, j.coupled ? mkSolved(50, 6.0, 0, 0, {zeven: 60, zodd: 42, eeffEven: 3.4, eeffOdd: 3.1}) : mkSolved(50, 6.0, 0, 0)]));
-  checkS4pPassivity(EN.sparameters(pdSkewCpl, solvedSkCpl, {zRef: 50, fMin: 100e6, fMax: 5e9, points: 21}), false);
+  // Coupled skewed pairs with distinct Ze/Zo also stay strictly passive across all 4 ports and frequencies:
+  for (const [ze, zo] of [[60, 42], [70, 35]]) {
+    const pdSkewCpl = EN.planDiff({pos: mkSkewLeg("SKCP", 0, 60, 1), neg: mkSkewLeg("SKCN", 0.35, 35, 2)});
+    const solvedSkCpl = new Map(EN.solveListDiff(pdSkewCpl, {corners: ["typ"], loss: false}).map(j => [j.key, j.coupled ? mkSolved(50, 6.0, 0, 0, {zeven: ze, zodd: zo, eeffEven: 3.4, eeffOdd: 3.1}) : mkSolved(50, 6.0, 0, 0)]));
+    checkS4pPassivity(EN.sparameters(pdSkewCpl, solvedSkCpl, {zRef: 50, fMin: 100e6, fMax: 10e9, points: 51}), false, true);
+  }
 }
 
 // ---- 4. TDR impedance profile: 50 Ω launcher into 75 Ω trace reads Z_TDR ≈ 75 Ω -----------------
@@ -519,14 +597,27 @@ const done = (async () => {
     const cmds = new Map(), panels = new Map();
     const project = BOARD.project();
     const pcb = project.documents.find(d => d.kind === "pcb");
-    // Add a diff pair + an unrouted net onto a copy of the board.
+    // Add a diff pair + an unrouted net + an asymmetric N-only IBIS diff pair onto a copy of the board.
     pcb.items.push(
       {id: "t-dp", kind: "track", net: "DP", layer: "Top", width: 0.15, points: [[10, 20], [50, 20]]},
       {id: "t-dn", kind: "track", net: "DN", layer: "Top", width: 0.15, points: [[10, 21.27], [12, 20.35], [48, 20.35], [50, 21.27]]},
       {id: "u1-dp", kind: "part", def: "si-ic8", ref: "U4", value: "", x: 10, y: 20, angle: 0, pinNets: {"1": "DP", "2": "DN", "3": "UNR"}},
-      {id: "u2-dp", kind: "part", def: "si-ic8", ref: "U5", value: "", x: 50, y: 20, angle: 0, pinNets: {"1": "DP", "2": "DN", "3": "UNR"}}
+      {id: "u2-dp", kind: "part", def: "si-ic8", ref: "U5", value: "", x: 50, y: 20, angle: 0, pinNets: {"1": "DP", "2": "DN", "3": "UNR"}},
+      {id: "t-np", kind: "track", net: "NP", layer: "Top", width: 0.15, points: [[10, 25], [40, 25]]},
+      {id: "t-nn", kind: "track", net: "NN", layer: "Top", width: 0.15, points: [[10, 25.35], [40, 25.35]]},
+      {id: "u-np1", kind: "part", def: "si-ic8", ref: "U7", value: "", x: 10, y: 25, angle: 0, pinNets: {"1": "NP"}},
+      {id: "u-np2", kind: "part", def: "si-ic8", ref: "U8", value: "", x: 40, y: 25, angle: 0, pinNets: {"1": "NP"}},
+      {id: "u-nn1", kind: "part", def: "si-ic8", ref: "U9", value: "", x: 10, y: 25.35, angle: 0, pinNets: {"1": "NN"}},
+      {id: "u-nn2", kind: "part", def: "si-ic8", ref: "U10", value: "", x: 40, y: 25.35, angle: 0, pinNets: {"3": "NN"}}
     );
     pcb.diffPairs = [{name: "PAIR_D", positive: "DP", negative: "DN"}];
+    project.simulation = {
+      models: {"ibis-n-only": {name: "diff_test.ibs", kind: "ibis", text: globalThis.__diffTestIbisText}},
+      assign: {
+        "u-nn1": {model: "ibis-n-only", name: "diff_test.ibs", component: "PHY_DIFF"},
+        "u-nn2": {model: "ibis-n-only", name: "diff_test.ibs", component: "PHY_DIFF"}
+      }
+    };
     Waffle.validate(project);
     const api = WaffleAPI.headless(project, {extension: {id: "waffle.si", permissions: {"read:project": true, "propose:edits": true, "outputs:write": true, "ui:panel": true, "ui:command": true}}});
     const mockApi = {
@@ -548,6 +639,10 @@ const done = (async () => {
     const simDiff = await cmds.get("si.simulate")({net: "DP", mateNet: "DN", corners: ["typ"], crosstalk: false});
     assert.ok(simDiff.diffResult && simDiff.diffResult.kind === "diff", "si.simulate returns diffResult");
 
+    // N-only IBIS model on mateNet is preloaded by prepare() without falling back to generic
+    const simNOnly = await cmds.get("si.simulate")({net: "NP", mateNet: "NN", corners: ["typ"], crosstalk: false});
+    assert.ok(simNOnly.diffResult && !simNOnly.diffResult.warnings.some(w => w.includes("not in the project")), "prepare() preloads N-only IBIS model on mateNet");
+
     await cmds.get("si.run")({net: "DP", mateNet: "DN", stimulus: "rise", typ: true, min: false, max: false, crosstalk: false});
     await cmds.get("si.tdr")();
     await cmds.get("si.sparam")();
@@ -560,13 +655,30 @@ const done = (async () => {
     assert.equal(spPlot?.size, "large", "S-parameter plot uses size large");
     assert.ok(spPlot?.title.includes("DP/DN") || spPlot?.title.includes("PAIR"), `diff S-param title includes pair name: ${spPlot?.title}`);
 
-    // Switching net clears stale mateNet
-    await cmds.get("si.run")({net: "CLK", stimulus: "rise", typ: true, min: false, max: false, crosstalk: false});
-    const forms = [];
-    const walkF = v => { if (Array.isArray(v)) v.forEach(walkF); else if (v && typeof v === "object") { if (v.type === "form") forms.push(v); walkF(v.children); } };
-    walkF(panels.get("waffle.si"));
-    const mateField = forms[0]?.fields.find(f => f.key === "mateNet");
-    assert.equal(mateField?.value, "", "switching net clears stale mateNet");
+    // Switching net via full form payload (carrying stale mateNet and driver) clears them cleanly
+    const readForm = () => {
+      const forms = [];
+      const walkF = v => { if (Array.isArray(v)) v.forEach(walkF); else if (v && typeof v === "object") { if (v.type === "form") forms.push(v); walkF(v.children); } };
+      walkF(panels.get("waffle.si"));
+      return Object.fromEntries((forms[0]?.fields || []).map(f => [f.key, f.value]));
+    };
+    const staleDP = readForm();
+    assert.equal(staleDP.mateNet, "DN");
+    assert.ok(staleDP.driver.startsWith("U4.1"), "form carries DP driver U4.1");
+    const clkRes = await cmds.get("si.run")({...staleDP, net: "CLK"});
+    assert.equal(clkRes.error, undefined, "full form payload net switch must not fail with stale DP driver");
+    assert.equal(clkRes.net, "CLK");
+    let afterSwitch = readForm();
+    assert.equal(afterSwitch.mateNet, "", "switching net via full form clears stale mateNet");
+    assert.ok(!afterSwitch.driver.startsWith("U4.1"), "switching net via full form clears stale driver");
+
+    // Same check when driver was explicitly "auto" alongside stale mateNet: CLK runs single-ended without pairing DN
+    await cmds.get("si.run")({net: "DP", mateNet: "DN", stimulus: "rise", typ: true, min: false, max: false, crosstalk: false});
+    const clkAuto = await cmds.get("si.run")({...readForm(), net: "CLK", driver: "auto"});
+    assert.equal(clkAuto.error, undefined);
+    afterSwitch = readForm();
+    assert.equal(afterSwitch.mateNet, "", "switching net with driver=auto clears stale mateNet");
+    assert.ok(!panels.get("waffle.si").some(v => v.type === "heading" && /^Differential pair/.test(v.text)), "CLK did not falsely pair with stale DN");
   }
 
   // 7c. mcp/headless.js OPS.si_simulate modes (prelayout, unrouted diff, pattern eye, tdr, sparam)

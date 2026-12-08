@@ -1010,9 +1010,12 @@ globalThis.WaffleAPI = (() => {
       if (typeof name !== "string" || !name) throw Error("simulation.channel expects a net name.");
       const d = board(o.doc), need = ["WaffleStackup", "WaffleImpedance", "WaffleRules"].filter(g => !globalThis[g]);
       const go = () => channelOf(d, name, o);
-      const L = globalThis.WaffleLazy;
-      if (need.length && L?.need) return Promise.resolve(L.need(need)).then(() => (globalThis.WaffleViaStubs || !L.modules?.().includes("WaffleViaStubs") ? null : L.need("WaffleViaStubs").catch(() => null))).then(go);
-      if (!globalThis.WaffleViaStubs && L?.need && L.modules?.().includes("WaffleViaStubs")) return Promise.resolve(L.need("WaffleViaStubs")).catch(() => null).then(go);
+      const L = globalThis.WaffleLazy, wantStubs = !globalThis.WaffleViaStubs && L?.modules?.().includes("WaffleViaStubs");
+      if (L?.need && (need.length || wantStubs)) {
+        return (need.length ? Promise.resolve(L.need(need)) : Promise.resolve())
+          .then(() => (wantStubs && !globalThis.WaffleViaStubs ? L.need("WaffleViaStubs").catch(() => null) : null))
+          .then(go);
+      }
       return go();
     }
     function channelOf(d, name, o) {
@@ -1115,12 +1118,13 @@ globalThis.WaffleAPI = (() => {
     // The 2D field solver for one cross-section (WaffleFieldSolver, in its own worker). Results are cached
     // for the session; at most a few solves are queued per caller.
     function simulationFieldSolve(geom, o = {}) {
-      if (!plain(geom) || !jsonSafe(geom) || JSON.stringify(geom).length > 4096) throw Error("simulation.fieldSolve expects a cross-section object (see the field solver's geometry keys).");
+      const checkSmallPlain = (v, msg) => { if (!plain(v) || !jsonSafe(v) || JSON.stringify(v).length > 4096) throw Error(msg); };
+      checkSmallPlain(geom, "simulation.fieldSolve expects a cross-section object (see the field solver's geometry keys).");
       const opts = plain(o) ? o : {};
       const quality = opts.quality === "fast" ? "fast" : "normal", fGHz = Number(opts.fGHz) > 0 && Number(opts.fGHz) <= 100 ? Number(opts.fGHz) : undefined;
       let roughness;
       if (opts.roughness != null) {
-        if (!plain(opts.roughness) || !jsonSafe(opts.roughness) || JSON.stringify(opts.roughness).length > 4096) throw Error("simulation.fieldSolve: roughness must be a small plain JSON object.");
+        checkSmallPlain(opts.roughness, "simulation.fieldSolve: roughness must be a small plain JSON object.");
         roughness = clone(opts.roughness);
       }
       const dispersion = typeof opts.dispersion === "string" ? opts.dispersion : undefined;

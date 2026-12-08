@@ -143,6 +143,15 @@ globalThis.WaffleStackupMaterials = (() => {
   const DISPERSION_MODES = Object.freeze(["djordjevic-sarkar", "table", "static"]);
   const MATERIAL_KINDS = Object.freeze(["core", "prepreg", "both"]);
   const FOIL_MODELS = Object.freeze(["hammerstad", "groisse", "huray"]);
+  const FOIL_NUM_FIELDS = Object.freeze([
+    ["rq", 0, 50, 4, false],
+    ["rz", 0, 200, 4, false],
+    ["hurayRadius", 0, 50, 4, true],
+    ["hurayN", 0, 500, 2, true],
+    ["hurayAhex", 0.01, 1000, 3, true],
+    ["sr", 0, 100, 3, true],
+    ["ratio", 0.5, 5, 3, true]
+  ]);
   const num = (v, lo, hi, digits) => {
     if (v == null || v === "" || typeof v === "boolean") return null;
     const x = Number(v);
@@ -220,16 +229,22 @@ globalThis.WaffleStackupMaterials = (() => {
     if (!f) return null;
     const model = FOIL_MODELS.includes(f.model) ? f.model : "hammerstad";
     const out = {model};
-    if (f.rq != null && Number.isFinite(+f.rq)) out.rq = +f.rq;
-    if (f.rz > 0) out.rz = f.rz;
-    if (model === "huray") {
-      if (f.hurayRadius != null && Number.isFinite(+f.hurayRadius)) out.hurayRadius = +f.hurayRadius;
-      if (f.hurayN != null && Number.isFinite(+f.hurayN)) out.hurayN = +f.hurayN;
-      if (f.hurayAhex != null && Number.isFinite(+f.hurayAhex)) out.hurayAhex = +f.hurayAhex;
-      if (f.sr > 0) out.sr = f.sr;
-      if (f.ratio > 0) out.ratio = f.ratio;
+    for (const [k, lo, hi, d, hurayOnly] of FOIL_NUM_FIELDS) {
+      if (hurayOnly && model !== "huray") continue;
+      const v = num(f[k], lo, hi, d);
+      if (v != null) out[k] = v;
     }
     return out;
+  }
+
+  function copyDispersion(layer, src) {
+    layer.dkFreq = src.dkFreq > 0 ? src.dkFreq : 1;
+    layer.dispersion = src.dispersion || "djordjevic-sarkar";
+    if (Array.isArray(src.dkTable) && src.dkTable.length) {
+      layer.dkTable = src.dkTable.map(p => ({fGHz:p.fGHz, dk:p.dk, df:p.df}));
+    } else {
+      delete layer.dkTable;
+    }
   }
 
   // Apply a material library entry to a stackup layer in place (returns the layer).
@@ -241,7 +256,7 @@ globalThis.WaffleStackupMaterials = (() => {
         ? (find(entry, "laminate", opts.custom) || (type === "Coverlay" ? find(entry, "mask", opts.custom) : null))
         : entry;
       if (!lam) return layer;
-      layer.materialId = lam.id;
+      if (lam.id) layer.materialId = lam.id; else delete layer.materialId;
       layer.material = lam.name;
       const g = opts.glassStyle ? find(opts.glassStyle, "glass", opts.custom) : (layer.glassStyle ? find(layer.glassStyle, "glass", opts.custom) : null);
       if (g) {
@@ -256,41 +271,29 @@ globalThis.WaffleStackupMaterials = (() => {
         if (lam.df >= 0) layer.df = lam.df;
         if (type === "Coverlay" && opts.applyThickness && lam.thickness > 0) layer.thickness = lam.thickness;
       }
-      layer.dkFreq = lam.dkFreq > 0 ? lam.dkFreq : 1;
-      layer.dispersion = lam.dispersion || "djordjevic-sarkar";
-      if (Array.isArray(lam.dkTable) && lam.dkTable.length) {
-        layer.dkTable = lam.dkTable.map(p => ({fGHz:p.fGHz, dk:p.dk, df:p.df}));
-      } else {
-        delete layer.dkTable;
-      }
+      copyDispersion(layer, lam);
       return layer;
     }
     if (type === "Solder Mask") {
       const m = typeof entry === "string" ? find(entry, "mask", opts.custom) : entry;
       if (!m) return layer;
-      layer.materialId = m.id;
+      if (m.id) layer.materialId = m.id; else delete layer.materialId;
       layer.material = m.name;
       if (m.thickness > 0 && opts.applyThickness !== false) layer.thickness = m.thickness;
       if (m.dk > 0) layer.dk = m.dk;
       if (m.df >= 0) layer.df = m.df;
-      layer.dkFreq = m.dkFreq > 0 ? m.dkFreq : 1;
-      layer.dispersion = m.dispersion || "djordjevic-sarkar";
-      if (Array.isArray(m.dkTable) && m.dkTable.length) {
-        layer.dkTable = m.dkTable.map(p => ({fGHz:p.fGHz, dk:p.dk, df:p.df}));
-      } else {
-        delete layer.dkTable;
-      }
+      copyDispersion(layer, m);
       if (m.color) layer.color = m.color;
       return layer;
     }
     if (type === "Surface Finish") {
       const f = typeof entry === "string" ? find(entry, "finish", opts.custom) : entry;
       if (!f) return layer;
-      layer.materialId = f.id;
+      if (f.id) layer.materialId = f.id; else delete layer.materialId;
       layer.material = f.name;
       if (f.thickness >= 0 && opts.applyThickness !== false) layer.thickness = f.thickness;
-      if (f.conductivity > 0) layer.conductivity = f.conductivity;
-      if (f.rfLossFactor > 0) layer.rfLossFactor = f.rfLossFactor;
+      if (f.conductivity > 0) layer.conductivity = f.conductivity; else delete layer.conductivity;
+      if (f.rfLossFactor > 0) layer.rfLossFactor = f.rfLossFactor; else delete layer.rfLossFactor;
       return layer;
     }
     if (type === "Signal" || type === "Plane") {
@@ -323,8 +326,10 @@ globalThis.WaffleStackupMaterials = (() => {
       const thickness = num(m.thickness, 0, 10, 6); if (thickness != null) entry.thickness = thickness;
       const toc = num(m.thicknessOverCopper, 0, 10, 6); if (toc != null) entry.thicknessOverCopper = toc;
       const resinPct = num(m.resinPct, 10, 95, 2); if (resinPct != null) entry.resinPct = resinPct;
-      const rq = num(m.rq, 0, 50, 4); if (rq != null) entry.rq = rq;
-      const rz = num(m.rz, 0, 200, 4); if (rz != null) entry.rz = rz;
+      for (const [k, lo, hi, d] of FOIL_NUM_FIELDS) {
+        const v = num(m[k], lo, hi, d);
+        if (v != null) entry[k] = v;
+      }
       const rfLossFactor = num(m.rfLossFactor, 0.5, 5, 4); if (rfLossFactor != null) entry.rfLossFactor = rfLossFactor;
       if (typeof m.color === "string" && /^#[0-9a-fA-F]{6}$/.test(m.color)) entry.color = m.color;
       if (DISPERSION_MODES.includes(m.dispersion)) entry.dispersion = m.dispersion;
@@ -338,11 +343,6 @@ globalThis.WaffleStackupMaterials = (() => {
       if (str(m.glassType, 40)) entry.glassType = str(m.glassType, 40);
       const pitch = num(m.pitch, 0, 10, 4); if (pitch != null && pitch > 0) entry.pitch = pitch;
       if (FOIL_MODELS.includes(m.model)) entry.model = m.model;
-      const hr = num(m.hurayRadius, 0, 50, 4); if (hr != null) entry.hurayRadius = hr;
-      const hn = num(m.hurayN, 0, 500, 2); if (hn != null) entry.hurayN = hn;
-      const ha = num(m.hurayAhex, 0.01, 1000, 3); if (ha != null) entry.hurayAhex = ha;
-      const sr = num(m.sr, 0, 100, 3); if (sr != null) entry.sr = sr;
-      const ratio = num(m.ratio, 0.5, 5, 3); if (ratio != null) entry.ratio = ratio;
       const cond = num(m.conductivity, 0, 1e9); if (cond != null && cond > 0) entry.conductivity = cond;
       if (typeof m.leadFree === "boolean") entry.leadFree = m.leadFree;
       const tbl = cleanDkTable(m.dkTable, entry.df);

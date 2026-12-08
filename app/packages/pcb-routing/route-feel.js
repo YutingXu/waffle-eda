@@ -212,7 +212,7 @@ globalThis.WaffleRouteFeel = (() => {
     let busy = false;
     if (routing && !S.routing) { resetSession(); S.glyph = {corner: preview?.corner || null, t0: -1e9};  // the glyph shows on a change, not at the start
       S.halo.a = fades ? 0 : 1;
-      if (pref("routing.liveReturnPath") !== false && !globalThis.WaffleReturnPath && globalThis.WaffleLazy?.need) globalThis.WaffleLazy.need("WaffleReturnPath").then(() => kick(), () => {}); }
+      if (pref("routing.liveReturnPath") !== false && !globalThis.WaffleReturnPath && globalThis.WaffleLazy?.need) globalThis.WaffleLazy.need("WaffleReturnPath").then(() => { if (S.routing) kick(); }, () => {}); }
     if (!routing && S.routing) sessionEnded(t);
     S.routing = !!routing;
     if (!routing) {
@@ -646,7 +646,7 @@ globalThis.WaffleRouteFeel = (() => {
   }
   function offerStitch(rp) {
     const fix = rp?.suggestedVia;
-    if (!S.routing || !fix) { statusOffer("route-stitch-offer", [], "", null, null, null); return; }
+    if (!S.routing || !fix?.at) { statusOffer("route-stitch-offer", [], "", null, null, null); return; }
     statusOffer("route-stitch-offer", ["route-pair-offer", "route-feel-chip", "tool-value", "status"], "route-stitch-offer status-action",
       () => { globalThis.WaffleReturnPath?.placeSuggestedVia?.(host()); },
       tr("route.stitch_offer", {net: fix.net}),

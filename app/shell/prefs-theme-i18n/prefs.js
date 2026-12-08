@@ -180,18 +180,12 @@ globalThis.WafflePrefs = (() => {
       globalThis.WaffleForeignDrafts?.configure(active);
     }
     if (SNAP[key]) { try { globalThis.WafflePCBEdit?.setSnap?.(SNAP[key], value); host()?.redraw?.(); } catch {} return; }
-    if (key === "routing.liveReturnPath") {
-      globalThis.WaffleNavCommon?.setChecked?.("return-path-live", !!value);
-      if (value && host()?.liveRoute?.() && !globalThis.WaffleReturnPath) globalThis.WaffleLazy?.need?.("WaffleReturnPath")?.then?.(() => host()?.invalidate?.(), () => {});
-      else host()?.invalidate?.();
-      return;
-    }
     if (LIVE.test(key)) host()?.setPref?.(key, value);
     if (key === "schematic.singleNegation") globalThis.WaffleSchAppearance?.singleNegation?.(value, true); // redraws
   }
   // Editor state a preference drives directly (WaffleNavHost.setPref); the menu toggles for the
   // same state write back through WafflePref.set, so both stay in step.
-  const LIVE = /^(pcb\.(rerouteOnDrag|smartGuides|hud|designatorsFollow|trackWidth|showRatsnest)|schematic\.hopOvers)$/;
+  const LIVE = /^(pcb\.(rerouteOnDrag|smartGuides|hud|designatorsFollow|trackWidth|showRatsnest)|schematic\.hopOvers|routing\.liveReturnPath)$/;
   // Where each preference is read. tests/prefs-wiring.cjs checks every key a page shows is listed
   // here and that each file named reads that key; "prefs.js" readers are checked by behaviour.
   const READERS = Object.freeze({
@@ -809,7 +803,7 @@ globalThis.WafflePrefs = (() => {
   if (doc) {
     const ready = () => {
       const h = host();
-      for (const k of ["pcb.rerouteOnDrag", "pcb.smartGuides", "pcb.hud", "pcb.designatorsFollow", "pcb.trackWidth", "pcb.showRatsnest", "routing.liveReturnPath"]) if (k in values) apply(k, values[k]);
+      for (const k in values) if (k !== "schematic.hopOvers" && LIVE.test(k)) apply(k, values[k]);
       for (const k of Object.keys(SNAP)) if (k in values && globalThis.WafflePCBEdit?.snapPrefs?.[SNAP[k]] !== values[k]) apply(k, values[k]);
       const K = globalThis.WaffleKeymap;
       const add = (id, title, run, defaultKeys) => {

@@ -529,6 +529,7 @@ function WaffleFieldSolverFactory() {
       const a0 = Ahex != null && Ahex !== "" && +Ahex > 0 ? +Ahex : (hurayAhex != null && hurayAhex !== "" && +hurayAhex > 0 ? +hurayAhex : 9.4);
       if (!(fGHz > 0)) return base;
       const d = skinDepthUm(fGHz, sigma);
+      const hasSr = sr != null && sr !== "" && typeof sr !== "boolean" && Number.isFinite(+sr) && +sr >= 0;
       if (Array.isArray(spheres) && spheres.length) {
         const aDef = rRaw != null && rRaw !== "" ? +rRaw : (rq != null && rq !== "" ? +rq * 0.5 : 0.5);
         let k = base;
@@ -536,7 +537,7 @@ function WaffleFieldSolverFactory() {
           const a = s.radius > 0 ? +s.radius : aDef;
           if (!(a > 0)) continue;
           const sN = s.N > 0 ? +s.N : n0;
-          const srf = sr > 0 && spheres.length === 1 ? +sr : sN * 4 * PI * a * a / a0;
+          const srf = hasSr && spheres.length === 1 ? +sr : sN * 4 * PI * a * a / a0;
           k += 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
         }
         return k;
@@ -552,7 +553,7 @@ function WaffleFieldSolverFactory() {
       } else {
         a = 0.5;
       }
-      const srf = sr > 0 ? +sr : n0 * 4 * PI * a * a / a0;
+      const srf = hasSr ? +sr : n0 * 4 * PI * a * a / a0;
       return base + 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
     }
   };

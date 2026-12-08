@@ -224,7 +224,6 @@ const FS = WaffleFieldSolver;
   assert.equal(sig.roughness.hurayRadius, 0.15);
 
   // fieldSignature distinguishes hurayN / hurayAhex / ratio / rz changes.
-  const stSig = S.preset(4);
   const gA = {structure:"microstrip", h:0.2, t:0.035, er:4, tanD:0.02, roughness:{model:"huray", hurayRadius:0.25, hurayN:12, hurayAhex:9.0, ratio:1.0}};
   const gB = {structure:"microstrip", h:0.2, t:0.035, er:4, tanD:0.02, roughness:{model:"huray", hurayRadius:0.25, hurayN:16, hurayAhex:9.0, ratio:1.2}};
   const pfSig = {type:"single", target:50, tolerance:10, freq:10, policy:"fab"};
@@ -344,6 +343,136 @@ const FS = WaffleFieldSolver;
   assert.ok(ipc.content.includes("COPPER_ROUGHNESS_HURAY_SR=2.4"), "IPC-2581 emits Huray SR without rq");
   assert.ok(ipc.content.includes('type="GLASS_STYLE"'), "IPC-2581 emits glassStyle");
   assert.ok(ipc.content.includes('type="RESIN_CONTENT"'), "IPC-2581 emits resinPct");
+}
+
+// 8. Round-2 regressions: Huray sr=0, smooth/none parity, roughnessFromFoil coercion, finish clearing.
+{
+  // Explicit Huray sr = 0 yields K = ratio across roughnessFromFoil, WaffleImpedance and WaffleFieldSolver.
+  const rZeroSr = M.roughnessFromFoil({model:"huray", hurayRadius:0.35, sr:0});
+  assert.equal(rZeroSr.sr, 0, "roughnessFromFoil preserves explicit sr: 0");
+  assert.equal(I.roughnessFactor(rZeroSr, 5), 1, "WaffleImpedance sr: 0 gives smooth factor 1");
+  assert.equal(FS.roughness.huray(5, rZeroSr), 1, "WaffleFieldSolver sr: 0 gives smooth factor 1");
+  assert.equal(I.roughnessFactor({model:"huray", hurayRadius:0.35, sr:0, ratio:1.12}, 5), 1.12);
+  assert.equal(FS.roughness.huray(5, {hurayRadius:0.35, sr:0, ratio:1.12}), 1.12);
+  assert.equal(I.roughnessFactor({model:"huray", spheres:[{radius:0.35}], sr:0}, 5), 1);
+  assert.equal(FS.roughness.huray(5, {spheres:[{radius:0.35}], sr:0}), 1);
+  const gZeroSr = {structure:"microstrip", w:0.25, h:0.2, t:0.035, er:4, tanD:0.02, freq:5, roughness:rZeroSr};
+  assert.equal(I.solve(gZeroSr).loss.roughnessFactor, 1);
+  assert.equal(FS.solve(gZeroSr, {quality:"fast"}).loss.roughnessFactor, 1);
+
+  // Empty string / boolean foil fields must not coerce to 0 in roughnessFromFoil.
+  const rBlank = M.roughnessFromFoil({model:"huray", hurayRadius:"", hurayN:false, rq:0.5});
+  assert.equal(rBlank.hurayRadius, undefined, "empty string hurayRadius is omitted rather than coerced to 0");
+  assert.equal(rBlank.hurayN, undefined, "boolean hurayN is omitted rather than coerced to 0");
+  assert.equal(rBlank.rq, 0.5);
+
+  // model: "smooth" / "none" agrees across WaffleImpedance and WaffleFieldSolver.
+  assert.equal(I.roughnessFactor({model:"smooth"}, 5), 1);
+  assert.equal(I.roughnessFactor({model:"none"}, 5), 1);
+  assert.equal(FS.solve({...gZeroSr, roughness:{model:"smooth"}}, {quality:"fast"}).loss.roughnessFactor, 1);
+  assert.equal(FS.solve({...gZeroSr, roughness:{model:"none"}}, {quality:"fast"}).loss.roughnessFactor, 1);
+
+  // applyToLayer clears stale Surface Finish rfLossFactor / conductivity when target omits them.
+  const fin = S.blank("Surface Finish", "Top Finish");
+  M.applyToLayer(fin, "ENIG");
+  assert.equal(fin.rfLossFactor, 1.15);
+  assert.equal(fin.conductivity, 4.1e7);
+  M.applyToLayer(fin, {id:"bare-cu", name:"Bare Copper", thickness:0});
+  assert.equal(fin.rfLossFactor, undefined, "stale rfLossFactor deleted on finish switch");
+  assert.equal(fin.conductivity, undefined, "stale conductivity deleted on finish switch");
+}
+
+// 9. Stackup UI regressions: Surface Finish stale rfLossFactor clearing, foil custom label & Huray SR row.
+{
+  function miniEl(tag) {
+    let cls = "", text = "";
+    const attrs = new Map(), children = [];
+    const e = {
+      tagName: String(tag).toUpperCase(), style: {setProperty() {}}, dataset: {}, children,
+      classList: {
+        add(...ns) { const s = new Set(cls.split(/\s+/).filter(Boolean)); ns.forEach(n => s.add(n)); cls = [...s].join(" "); },
+        remove(...ns) { const r = new Set(ns); cls = cls.split(/\s+/).filter(c => c && !r.has(c)).join(" "); },
+        contains(n) { return cls.split(/\s+/).filter(Boolean).includes(n); }
+      },
+      get className() { return cls; },
+      set className(v) { cls = String(v || ""); },
+      get textContent() { return text + children.map(c => c.textContent).join(""); },
+      set textContent(v) { text = v == null ? "" : String(v); children.length = 0; },
+      append(...nodes) {
+        for (const n of nodes) if (n != null && n !== false) {
+          if (typeof n === "string") text += n;
+          else { children.push(n); if (e.tagName === "SELECT" && n.tagName === "OPTION" && (n.selected || children.length === 1)) e.value = n.value; }
+        }
+      },
+      replaceChildren(...nodes) { children.length = 0; text = ""; e.append(...nodes); },
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === "class") cls = String(v); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      matches(s) { return s.split(",").some(p => { p = p.trim(); return p.startsWith(".") ? e.classList.contains(p.slice(1)) : e.tagName === p.toUpperCase(); }); },
+      closest() { return null; }, addEventListener() {}, focus() {}, showModal() {}, close() {}, remove() {},
+      findAll(pred, out = []) { for (const c of children) { if (pred(c)) out.push(c); c.findAll?.(pred, out); } return out; },
+      querySelector(sel) { return e.findAll(n => n.matches(sel))[0] || null; },
+      querySelectorAll(sel) { return e.findAll(n => n.matches(sel)); }
+    };
+    return e;
+  }
+  const prevDoc = globalThis.document, prevNav = globalThis.WaffleNavCommon, prevUI = globalThis.WaffleUI;
+  globalThis.document = {createElement: miniEl, createElementNS: (_ns, t) => miniEl(t), body: miniEl("body"), activeElement: null};
+  globalThis.WaffleNavCommon = {elWithAttributes(tag, text, cls, attrs) {
+    const n = miniEl(tag); if (text != null) n.textContent = text; if (cls) n.className = cls;
+    for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+    return n;
+  }};
+  globalThis.WaffleUI = {nativeButton(text, act, cls, title, opts = {}) {
+    const b = miniEl("button"); if (text != null) b.textContent = text; if (cls) b.className = cls;
+    if (title) b.title = title; if (opts.ariaLabel) b.setAttribute("aria-label", opts.ariaLabel);
+    if (act) b.onclick = act; return b;
+  }};
+  try {
+    const proj = Waffle.project("StkUI"), doc = proj.documents.find(d => d.kind === "pcb");
+    doc.stackup = S.preset(4);
+    const finLayer = S.blank("Surface Finish", "Top Finish");
+    M.applyToLayer(finLayer, "ENIG");
+    doc.stackup.layers.unshift(finLayer);
+    doc.stackup.materials = [{id:"cust-huray-norq", category:"foil", name:"NoRq Huray", model:"huray", hurayRadius:0.25, sr:1.8}];
+    const dlg = S.open({doc, project: proj, defs: new Map(), edit: fn => fn(), info() {}});
+    const byAria = label => dlg.findAll(n => n.getAttribute("aria-label") === label)[0];
+
+    // Select Top Finish row via cross-section band click and check ENIG -> Custom / manual clearing.
+    const finBand = dlg.findAll(n => n.classList.contains("stk-svg-band") && /Top Finish/.test(n.getAttribute("aria-label") || ""))[0];
+    finBand.onclick();
+    assert.equal(byAria("Surface finish RF loss factor").value, "1.15");
+    const libSel = byAria("Material library preset");
+    libSel.value = ""; libSel.onchange();
+    assert.equal(byAria("Surface finish RF loss factor").value, "", "Custom / manual clears stale rfLossFactor from UI");
+    libSel.value = "ENIG"; libSel.onchange();
+    assert.equal(byAria("Surface finish RF loss factor").value, "1.15");
+    const matIn = byAria("Selected layer material");
+    matIn.value = "OSP"; matIn.onchange();
+    assert.equal(byAria("Surface finish RF loss factor").value, "", "Editing material name clears stale rfLossFactor");
+    dlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "OK")[0].onclick();
+    const savedFin = doc.stackup.layers.find(l => l.type === "Surface Finish");
+    assert.equal(savedFin.rfLossFactor, undefined, "Committed manual finish carries no stale rfLossFactor");
+    assert.equal(savedFin.conductivity, undefined, "Committed manual finish carries no stale conductivity");
+
+    // Re-open on copper layer: custom foil without rq has no "undefined", Huray SR sits in its own .ui-prop-row, custom roughness shows "Custom / manual…".
+    const dlg2 = S.open({doc, project: proj, defs: new Map(), edit: fn => fn(), info() {}});
+    const foilSel = dlg2.findAll(n => n.getAttribute("aria-label") === "Copper foil grade")[0];
+    const noRqOpt = foilSel.children.find(o => o.value === "cust-huray-norq");
+    assert.ok(noRqOpt && !/undefined/.test(noRqOpt.textContent), "Huray foil without rq omits Rq undefined");
+    foilSel.value = "cust-huray-norq"; foilSel.onchange();
+    const rPairs = dlg2.findAll(n => n.classList.contains("stk-prop-pair") && n.findAll(c => c.getAttribute("aria-label") === "Copper roughness model").length);
+    assert.equal(rPairs.length, 1);
+    assert.equal(rPairs[0].children.length, 2, "Roughness .stk-prop-pair holds 2 controls even for Huray");
+    const srIn = dlg2.findAll(n => n.getAttribute("aria-label") === "Huray matte surface area ratio SR")[0];
+    assert.ok(srIn, "Huray SR renders in its own property row");
+    srIn.value = "0"; srIn.onchange();
+    const foilSelAfter = dlg2.findAll(n => n.getAttribute("aria-label") === "Copper foil grade")[0];
+    assert.equal(foilSelAfter.value, "__custom__", "Editing roughness shows Custom / manual rather than Default (Smooth)");
+  } finally {
+    globalThis.document = prevDoc; globalThis.WaffleNavCommon = prevNav; globalThis.WaffleUI = prevUI;
+  }
 }
 
 console.log("PASS stackup material library, glass styles, copper roughness, frequency-dependent Dk/Df, solder mask and surface finish.");

@@ -279,6 +279,7 @@ globalThis.WaffleImpedance = (() => {
       return 1 + 2 / PI * Math.atan(1.4 * sq(rough / delta));
     }
     const model = String(rough.model || "hammerstad").toLowerCase();
+    if (model === "smooth" || model === "none") return 1;
     const d = skinDepthUm(fGHz, sigma);
     if (model === "groisse") {
       const rq = rough.rq != null && rough.rq !== "" ? +rough.rq : 1;
@@ -290,6 +291,8 @@ globalThis.WaffleImpedance = (() => {
       const rqRaw = rough.rq;
       const N = rough.N != null && rough.N !== "" ? +rough.N : (rough.hurayN != null && rough.hurayN !== "" ? +rough.hurayN : 14);
       const Ahex = rough.Ahex != null && rough.Ahex !== "" ? +rough.Ahex : (rough.hurayAhex != null && rough.hurayAhex !== "" ? +rough.hurayAhex : 9.4);
+      const srVal = rough.sr;
+      const hasSr = srVal != null && srVal !== "" && typeof srVal !== "boolean" && Number.isFinite(+srVal) && +srVal >= 0;
       const list = Array.isArray(rough.spheres) && rough.spheres.length ? rough.spheres : null;
       if (list) {
         let aDef = 0.5;
@@ -300,7 +303,7 @@ globalThis.WaffleImpedance = (() => {
           const a = s.radius > 0 ? +s.radius : aDef;
           if (!(a > 0)) continue;
           const sN = s.N > 0 ? +s.N : N;
-          const srf = rough.sr > 0 && list.length === 1 ? +rough.sr : sN * 4 * PI * a * a / (Ahex > 0 ? Ahex : 9.4);
+          const srf = hasSr && list.length === 1 ? +srVal : sN * 4 * PI * a * a / (Ahex > 0 ? Ahex : 9.4);
           k += 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
         }
         return k;
@@ -316,7 +319,7 @@ globalThis.WaffleImpedance = (() => {
       } else {
         a = 0.5;
       }
-      const srf = rough.sr > 0 ? +rough.sr : N * 4 * PI * a * a / (Ahex > 0 ? Ahex : 9.4);
+      const srf = hasSr ? +srVal : N * 4 * PI * a * a / (Ahex > 0 ? Ahex : 9.4);
       return ratio + 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
     }
     const rq = rough.rq != null && rough.rq !== "" ? +rough.rq : 1;

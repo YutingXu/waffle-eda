@@ -704,6 +704,7 @@ globalThis.WaffleThermalView = (() => {
     ui.msgBtn.disabled = !R;
     ui.run = button("Solve", () => solveMap(), "ui-button", "Solve the temperature rise");
     ui.run.dataset.variant = "primary";
+    if (job) ui.run.disabled = true;
     ui.footEnd.append(ui.run);
     globalThis.WaffleUI?.orderActions?.(ui.footEnd);
   }
@@ -726,7 +727,7 @@ globalThis.WaffleThermalView = (() => {
     save();
     const S = TH().normalize(setup), defs = H.defs(), t0 = now(), my = ++stamp;
     const phase = {raster: "Rasterising copper", assemble: "Assembling", factor: "Factorising", solve: "Solving", post: "Finishing"};
-    if (ui.run) ui.run.disabled = true;
+    if (ui?.run) ui.run.disabled = true;
     try {
       if (S.coupled) {
         say("Running coupled electro-thermal iteration (PDN ρ(T) ↔ Thermal)…");
@@ -741,7 +742,7 @@ globalThis.WaffleThermalView = (() => {
           }
         });
         const out = await job.promise;
-        job = null;
+        if (my === stamp) job = null;
         if (my !== stamp) return;
         const c = out.coupled, rs = out.report.summary;
         finishSolve(doc, out.job, out.result, out.report, my, t0,
@@ -766,8 +767,15 @@ globalThis.WaffleThermalView = (() => {
             if (which === "return" && !n.returnNet) continue;
             if (my !== stamp) return;
             say("PDN " + (which === "return" ? n.returnNet : n.net) + ": solving the current distribution…");
-            try { const j = P.job(doc, defs, n, saved, which); job = P.run(j); pdn.push(Object.assign(await job.promise, {rho: P.rhoAt(saved.temperature)})); }
-            catch (e) { if (e.message === "Cancelled.") return; }
+            try {
+              const j = P.job(doc, defs, n, saved, which, {project: H.project()});
+              job = P.run(j);
+              pdn.push(Object.assign(await job.promise, {rho: P.rhoAt(saved.temperature)}));
+              if (my === stamp) job = null;
+            } catch (e) {
+              if (my === stamp) job = null;
+              if (my !== stamp || e.message === "Cancelled.") return;
+            }
           }
         }
       }
@@ -775,16 +783,16 @@ globalThis.WaffleThermalView = (() => {
       const j = TH().job(doc, defs, S, {project: H.project(), pdn});
       job = TH().run(j, {onProgress: v => { if (my === stamp) say((phase[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") + "…"); }});
       const res = await job.promise;
-      job = null;
+      if (my === stamp) job = null;
       if (my !== stamp) return;
-      const report = TH().report(doc, defs, j, res), rs = report.summary;
+      const report = TH().report(doc, defs, j, res, {project: H.project()}), rs = report.summary;
       finishSolve(doc, j, res, report, my, t0,
         "Solved in " + Math.round(now() - t0) + " ms · peak rise +" + rs.maxRise + " °C (" + rs.maxTemperature + " °C)" + (rs.maxJunction != null ? " · Tj " + rs.maxJunction + " °C" : "") + " · an estimate",
         rs.overJunctionLimit || rs.maxTemperature >= WARN_C ? "warn" : "ok");
     } catch (e) {
-      job = null;
+      if (my === stamp) job = null;
       if (my === stamp && e.message !== "Cancelled.") say(e.message, "error");
-    } finally { if (my === stamp && ui?.run) ui.run.disabled = false; }
+    } finally { if (my === stamp) { job = null; if (ui?.run) ui.run.disabled = false; } }
   }
   // The overlay eases in (WaffleMotion; instant when motion is off).
   function fadeIn() {

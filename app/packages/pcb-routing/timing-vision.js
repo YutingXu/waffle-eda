@@ -29,7 +29,31 @@ globalThis.WaffleTiming = (() => {
   const S = () => globalThis.WaffleStackup, Rl = () => globalThis.WaffleRules, L = () => globalThis.WaffleLength;
   const num = v => typeof v === "number" && Number.isFinite(v);
   const layerKey = l => typeof l === "number" ? (l === 0 ? "Top" : l === 127 ? "Bottom" : "Inner " + l) : l;
+  const pickLayer = (x, fallback) => layerKey(x != null && x !== "" ? x : fallback);
   const copperIndex = k => k === "Top" ? 0 : k === "Bottom" ? 127 : (m => m ? +m[1] : null)(/^Inner (\d+)$/.exec(k || ""));
+  const templatesOf = (board, proj) => globalThis.WaffleViaStack?.templates
+    ? WaffleViaStack.templates(board, proj)
+    : [...(board?.viaTemplates?.list || []), ...(proj?.viaTemplates?.list || [])];
+  function backdrills(v) {
+    const VS = globalThis.WaffleViaStack;
+    if (VS?.backdrillsOf) return VS.backdrillsOf(v);
+    const bd = v?.backdrill;
+    if (!bd || typeof bd !== "object") return [];
+    const entry = (side, raw) => raw && typeof raw === "object" && !Array.isArray(raw) && raw.toLayer != null && raw.toLayer !== ""
+      ? {side, toLayer: layerKey(raw.toLayer), stubMax: raw.stubMax} : null;
+    if (!Array.isArray(bd)) {
+      if (!bd.top && !bd.bottom) { const e = entry(bd.from === "bottom" ? "bottom" : "top", bd); return e ? [e] : []; }
+      return [entry("top", bd.top), entry("bottom", bd.bottom)].filter(Boolean);
+    }
+    const out = [], seen = new Set();
+    for (const raw of bd) {
+      const s = (raw?.side ?? raw?.from) === "bottom" ? "bottom" : "top";
+      if (seen.has(s)) continue;
+      const e = entry(s, raw);
+      if (e) { seen.add(s); out.push(e); }
+    }
+    return out;
+  }
 
   // ------------------------------------------------------------------ delay model
   const models = new WeakMap();
@@ -37,9 +61,7 @@ globalThis.WaffleTiming = (() => {
     let s = "";
     try { s = S()?.signature?.(board) ?? ""; } catch { s = ""; }
     const proj = project || globalThis.WaffleSignals?.projectOf?.(board) || null;
-    const VS = globalThis.WaffleViaStack;
-    const list = VS?.templates ? VS.templates(board, proj) : [...(board?.viaTemplates?.list || []), ...(proj?.viaTemplates?.list || [])];
-    const tpl = list.map(t => t.id + ":" + (t.delay ?? "")).join(",");
+    const tpl = templatesOf(board, proj).map(t => t.id + ":" + (t.delay ?? "")).join(",");
     return s + "|" + (board?.thickness ?? "") + "|" + (board?.timing ? JSON.stringify(board.timing) : "") + "|" + tpl;
   }
   // Per-board settings (board.timing): {z0, antipad, viaModel: "lumped" | "barrel", viaDelays?: {microvia?, blind?, buried?, through?, pairs?, templates?}}.
@@ -60,8 +82,8 @@ globalThis.WaffleTiming = (() => {
       const [a, b] = VS.spanOf(v);
       return VS.spanKind(a, b, keys);
     }
-    const a = v?.fromLayer || keys[0] || "Top", b = v?.toLayer || keys.at(-1) || "Bottom";
-    const top = keys[0] || "Top", bot = keys.at(-1) || "Bottom";
+    const a = pickLayer(v?.fromLayer, keys[0] ?? "Top"), b = pickLayer(v?.toLayer, keys.at(-1) ?? "Bottom");
+    const top = keys[0] ?? "Top", bot = keys.at(-1) ?? "Bottom";
     const kind = (a === top && b === bot || a === bot && b === top) ? "through" : (a === top || b === top || a === bot || b === bot) ? "blind" : "buried";
     if (v?.microvia === false) return kind;
     if (v?.microvia === true) return kind === "through" ? "through" : "microvia";
@@ -121,9 +143,7 @@ globalThis.WaffleTiming = (() => {
     const opts = settings(board);
     const keys = [...z.keys()];
     const tplDelays = new Map();
-    const tplList = globalThis.WaffleViaStack?.templates ? WaffleViaStack.templates(board, proj)
-      : [...(board?.viaTemplates?.list || []), ...(proj?.viaTemplates?.list || [])];
-    for (const t of tplList) if (t?.id && !tplDelays.has(t.id) && num(t.delay) && t.delay >= 0) tplDelays.set(t.id, t.delay);
+    for (const t of templatesOf(board, proj)) if (t?.id && !tplDelays.has(t.id) && num(t.delay) && t.delay >= 0) tplDelays.set(t.id, t.delay);
     const barrelFactor = Math.sqrt(erBetween(0, total)) / C0;
     // Lumped via term: Z0·C/2 with C (pF) = 1.41·εr·T·D1/(D2−D1), T and D in inches.
     // Microvias have minimal capture pads & no through-plane antipad stack (scaled 0.35x);
@@ -142,23 +162,11 @@ globalThis.WaffleTiming = (() => {
     function stubDelay(v, fromKey, toKey, kind) {
       if (!opts.lumped || kind === "microvia" || !v) return 0;
       const VS = globalThis.WaffleViaStack;
-      const [sA, sB] = VS?.spanOf ? VS.spanOf(v) : [v.fromLayer || keys[0] || "Top", v.toLayer || keys.at(-1) || "Bottom"];
+      const [sA, sB] = VS?.spanOf ? VS.spanOf(v) : [pickLayer(v.fromLayer, keys[0] ?? "Top"), pickLayer(v.toLayer, keys.at(-1) ?? "Bottom")];
       let zTop = zOf(sA), zBot = zOf(sB);
       if (zTop > zBot) [zTop, zBot] = [zBot, zTop];
-      const bds = VS?.backdrillsOf ? VS.backdrillsOf(v) : (() => {
-        const bd = v.backdrill;
-        if (!bd || typeof bd !== "object") return [];
-        const list = [];
-        if (bd.top || bd.bottom) {
-          if (bd.top?.toLayer) list.push({side: "top", toLayer: bd.top.toLayer, stubMax: bd.top.stubMax});
-          if (bd.bottom?.toLayer) list.push({side: "bottom", toLayer: bd.bottom.toLayer, stubMax: bd.bottom.stubMax});
-        } else if (bd.toLayer) {
-          list.push({side: bd.from === "bottom" ? "bottom" : "top", toLayer: bd.toLayer, stubMax: bd.stubMax});
-        }
-        return list;
-      })();
-      for (const bd of bds) {
-        const zStop = zOf(bd.toLayer), sm = num(bd.stubMax) ? bd.stubMax : 0.2;
+      for (const bd of backdrills(v)) {
+        const zStop = zOf(layerKey(bd.toLayer)), sm = num(bd.stubMax) ? bd.stubMax : 0.2;
         if (bd.side === "top") zTop = Math.max(zTop, Math.max(0, zStop - sm));
         else zBot = Math.min(zBot, Math.min(total, zStop + sm));
       }
@@ -185,8 +193,8 @@ globalThis.WaffleTiming = (() => {
     }
     // Delay of one via (ps) from `from` to `to` copper layer (the full barrel by default).
     function via(v, from, to) {
-      const fromKey = layerKey(from ?? v?.fromLayer ?? keys[0] ?? "Top");
-      const toKey = layerKey(to ?? v?.toLayer ?? keys.at(-1) ?? "Bottom");
+      const fromKey = pickLayer(from ?? v?.fromLayer, keys[0] ?? "Top");
+      const toKey = pickLayer(to ?? v?.toLayer, keys.at(-1) ?? "Bottom");
       const kind = classifyVia(v || {fromLayer: fromKey, toLayer: toKey}, keys);
       const a = zOf(fromKey), b = zOf(toKey), len = Math.abs(b - a), er = erBetween(a, b);
       const ov = overrideDelay(v, kind, fromKey, toKey);
@@ -339,17 +347,21 @@ globalThis.WaffleTiming = (() => {
   const fmtOff = v => (v >= 0 ? "+" : "") + v.toFixed(1) + " ps";
   const isXsDep = plan => !!plan?.dependencies?.some(k => k === "relation:xsignal" || k === "relation:xsignalclass");
   const isAllScope = s => !!globalThis.WaffleDesignQueryRecord?.isAll?.(s);
+  function relContext(board, defs, o = {}) {
+    const proj = "project" in o ? o.project : (globalThis.WaffleSignals?.projectOf?.(board) || null);
+    const idx = "routingIndex" in o ? o.routingIndex : (L()?.routingIndex?.(board, defs, {revision: o.revision, project: proj}) ?? null);
+    return {proj, idx, opts: {...o, ...(idx ? {routingIndex: idx} : null), project: proj}};
+  }
   function evaluateRelativeDelay(board, defs, rules, R, o = {}) {
     if (!rules?.length) return [];
-    const proj = o.project || globalThis.WaffleSignals?.projectOf?.(board) || null;
     const E = L(), X = globalThis.WaffleXSignals;
-    const idx = o.routingIndex ?? E?.routingIndex?.(board, defs, {revision: o.revision, project: proj}) ?? null;
-    const opts = {...o, ...(idx ? {routingIndex: idx} : null), ...(proj ? {project: proj} : null)};
+    const {proj, idx, opts} = relContext(board, defs, o);
     const nets = idx ? [...idx.groups.keys()].sort() : boardNets(board);
     const pairOf = n => R?.pairOfNet?.get(n)?.name;
     const netCache = o.timingMap || new Map();
     const getNet = n => { if (!netCache.has(n)) netCache.set(n, netTiming(board, defs, n, opts)); return netCache.get(n); };
-    const xsAll = X?.list ? X.list(board, idx?.parts, proj) : [];
+    let xsAll = null;
+    const getXsAll = () => (xsAll ??= X?.list ? X.list(board, idx?.parts, proj) : []);
     const xsCache = o.xsTimingMap || new Map();
     const getXs = x => {
       if (!xsCache.has(x.name)) {
@@ -368,7 +380,7 @@ globalThis.WaffleTiming = (() => {
       const side2Xs = xs2 || (xs1 && isAllScope(r.scope2));
       const refDelays = [];
       if (side2Xs) {
-        for (const x of xsAll) {
+        for (const x of getXsAll()) {
           if (!r.m2({kind: "signal", name: x.name, net: x.nets?.[0] || "", xSignal: x.name})) continue;
           const m = getXs(x);
           if (!m.unrouted) refDelays.push(m.delay);
@@ -386,7 +398,7 @@ globalThis.WaffleTiming = (() => {
       const lo = refDelay + minOff, hi = refDelay + maxOff;
       const mid = (lo + hi) / 2, tol = Math.max(0, (hi - lo) / 2);
       if (side1Xs) {
-        for (const x of xsAll) {
+        for (const x of getXsAll()) {
           if (claimedXs.has(x.name)) continue;
           if (!r.m1({kind: "signal", name: x.name, net: x.nets?.[0] || "", xSignal: x.name})) continue;
           claimedXs.add(x.name);
@@ -431,20 +443,20 @@ globalThis.WaffleTiming = (() => {
     const out = new Map();
     const R = Rl();
     if (!R?.compiled) return out;
-    const proj = o.project || globalThis.WaffleSignals?.projectOf?.(board) || null;
+    const {proj, opts} = relContext(board, defs, o);
     let compiled;
     try { compiled = R.compiled(board, {defs, project: proj}); } catch { return out; }
     const rules = compiled.byType?.relativeDelay || [];
     if (!rules.length) return out;
-    const E = L(), idx = o.routingIndex ?? E?.routingIndex?.(board, defs, {revision: o.revision, project: proj}) ?? null;
-    const opt = {...o, ...(idx ? {routingIndex: idx} : null), ...(proj ? {project: proj} : null)};
-    for (const e of evaluateRelativeDelay(board, defs, rules, compiled, opt)) {
+    for (const e of evaluateRelativeDelay(board, defs, rules, compiled, opts)) {
       const rec = {rule: e.rule, refDelay: e.refDelay, min: e.min, max: e.max, target: e.target, tolerance: e.tolerance, timing: e.timing,
         ...(e.kind === "xsignal" ? {xSignal: e.x.name} : null)};
+      const routed = e.kind === "xsignal" ? !e.timing.unrouted : e.timing.length > EPS;
       for (const n of e.nets) {
         const prev = out.get(n);
         if (!prev) { out.set(n, rec); continue; }
-        if (e.kind === "xsignal" && !e.timing.unrouted && (prev.timing?.unrouted || (judge(prev, prev.timing.delay) === "ok" && judge(rec, e.timing.delay) !== "ok")))
+        const prevUnrouted = prev.timing?.unrouted || (!(prev.timing?.length > EPS) && !prev.xSignal);
+        if (routed && (prevUnrouted || (judge(prev, prev.timing.delay) === "ok" && judge(rec, e.timing.delay) !== "ok")))
           out.set(n, rec);
       }
     }
@@ -556,7 +568,8 @@ globalThis.WaffleTiming = (() => {
 
   // ------------------------------------------------------------------ DRC (rules.js)
   function drc(doc, defs, {R, active, flag, notes, routingIndex, project}) {
-    const options = {routingIndex:routingIndex ?? L()?.routingIndex?.(doc, defs), ...(project ? {project} : null)};
+    const proj = project || null;
+    const options = {routingIndex: routingIndex ?? L()?.routingIndex?.(doc, defs, {project: proj}) ?? null, project: proj};
     const nets = options.routingIndex ? [...options.routingIndex.groups.keys()].sort() : boardNets(doc);
     const timing = new Map(), t = n => {if (!timing.has(n)) timing.set(n, netTiming(doc, defs, n, options)); return timing.get(n);};
     const fmt = v => v.toFixed(1) + " ps";
@@ -600,7 +613,17 @@ globalThis.WaffleTiming = (() => {
       }
     }
     if (active("relativeDelay")) {
-      for (const {rule: r, violation} of relativeDelayViolations(doc, defs, R.byType.relativeDelay || [], R, {...options, timingMap: timing})) {
+      const relRules = R.byType.relativeDelay || [];
+      if (relRules.some(r => isXsDep(r.scopePlan) || isXsDep(r.scope2Plan))) {
+        if (!globalThis.WaffleXSignals) notes?.push?.("xSignal rules need the xSignals module (xsignals.js).");
+        else if (!L()?.xSignalLength) notes?.push?.("xSignal rules need the length engine (length-tuning.js).");
+      }
+      const firstAt = globalThis.WaffleXSignals?.firstAt || ((d, ns) => {
+        const s = new Set(ns || []);
+        for (const i of d.items || []) if (i.kind === "track" && s.has(i.net) && i.points?.length) return {id: i.id, at: [...i.points[0]]};
+        return null;
+      });
+      for (const {rule: r, violation} of relativeDelayViolations(doc, defs, relRules, R, {...options, timingMap: timing, firstAt})) {
         flag(r, violation);
       }
     }

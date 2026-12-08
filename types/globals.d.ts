@@ -348,6 +348,7 @@ interface WaffleModelAPI {
   /** The same checks as validate(), yielding every 128 objects so big files validate in slices. */
   validationSteps(p: unknown, options?: {normalize?: boolean; scoped?: Map<object, object[] | null> | null}): Generator<undefined, Project, unknown>;
   validInfinitePdfOptions(options: unknown, lenient?: boolean): boolean;
+  backdrillsOf(via: any): {side: "top" | "bottom"; toLayer: string; stubMax?: number; diameter?: number}[];
   pruneOrphanMeanders(board: any, removedIds?: Set<string> | string[]): number;
 }
 
