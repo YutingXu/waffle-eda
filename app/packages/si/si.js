@@ -1318,14 +1318,202 @@ globalThis.WaffleSI = (() => {
       pours.clear(); pourNets = new Set();
       for (const r of doc.pcbDrawing?.pours || []) { push(pours, r.layer, r); if (r.net) pourNets.add(r.net); }
     }
+    // The board's analysed segments and plated holes, kept from pass to pass, which answer the
+    // neighbour searches (near, nearNet, holesNear) as a context of the whole board would: the same
+    // segments and holes, met cell by cell in the same order (buildContext's grids).
+    // A segment is a slot: its track (items), the point it ends at (P) and its place in the track (Ks).
+    // The slots a whole-board read makes are numbered in the board's order and gridded per layer in
+    // flat arrays (each layer's cells sorted, with their slots); a track an edit changes leaves its
+    // slots dead and takes new ones, gridded apart (over) and put in the board's order (rank) when a
+    // search meets them. Once there are many of those, the grids are made again from the board.
+    // Holes are kept by cell, each cell's in the board's order.
+    function board() {
+      const L = keys.length, cellKey = (cx, cy) => cx * 73856093 ^ cy * 19349663;
+      let cap = 0, n = 0, items = [], P = null, Ks = null, O = null, dead = null, stamp = null, tick = 0, overN = 0, deadN = 0, tight = false;
+      let first = new Map(), csr = [], over = [], hcells = new Map(), hOf = new Map(), netGrid = new Map();
+      const Bd = {rank: null};
+      const grow = need => {
+        if (need <= cap) return;
+        const c = Math.max(need, cap * 2, 1024), p = new Int32Array(c), k = new Int32Array(c), o = new Float64Array(c), d = new Uint8Array(c), s = new Uint32Array(c);
+        if (P) { p.set(P.subarray(0, n)); k.set(Ks.subarray(0, n)); o.set(O.subarray(0, n)); d.set(dead.subarray(0, n)); s.set(stamp.subarray(0, n)); }
+        P = p; Ks = k; O = o; dead = d; stamp = s; cap = c;
+      };
+      // The cells a segment is placed in (buildContext's place): visit(key) for each.
+      const cells = (a, b, w, visit) => {
+        const x0 = Math.floor((Math.min(a[0], b[0]) - w) / GRID), x1 = Math.floor((Math.max(a[0], b[0]) + w) / GRID);
+        const y0 = Math.floor((Math.min(a[1], b[1]) - w) / GRID), y1 = Math.floor((Math.max(a[1], b[1]) + w) / GRID);
+        for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) visit(cellKey(cx, cy));
+      };
+      // A track's segments as slots (segmentsOf's), each put in its layer's cells by put(li, key, slot).
+      // Each slot has its place in the board's order (O): the slot itself for a whole-board read; for
+      // a track put in later, places between those of the tracks before and after it (ord).
+      function slots(i, put, ord) {
+        const pts = i.points, w = +i.width || .15, li = order.get(i.layer || "Top"), from = n, net = i.net || "";
+        let k = 0;
+        for (let p = 1; p < pts.length; p++) {
+          const a = pts[p - 1], b = pts[p];
+          if (!(dist(a, b) > EPS)) continue;
+          grow(n + 1);
+          const s = n++;
+          items[s] = i; P[s] = p; Ks[s] = k++; dead[s] = 0; stamp[s] = 0; O[s] = s;
+          if (k === 1) first.set(i.id, s);
+          cells(a, b, w, key => put(li, key, s));
+          if (pairOf.has(net)) { let g = netGrid.get(net); if (!g) netGrid.set(net, g = new Map()); cells(a, b, w, key => push(g, key, s)); }
+        }
+        if (ord && n > from) { const [lo, hi] = ord, d = (hi - lo) / (n - from + 1); for (let s = from; s < n; s++) O[s] = lo + d * (s - from + 1); if (!(d > 1e-7 * Math.max(1, Math.abs(lo)))) tight = true; }
+      }
+      // The places in the board's order a track put in lies between: after the last slot of
+      // the nearest track before it that has slots, before the first of the nearest after it.
+      function ordAt(item) {
+        const list = doc.items;
+        // (its place in the list, found by its rank: ranks grow along the list, with gaps where
+        // objects were taken out)
+        const g = Bd.rank(item);
+        let r = -1;
+        if (list[g] === item) r = g;
+        else if (Number.isFinite(g)) for (let u = 0, v = list.length - 1; u <= v;) { const mid = u + v >> 1, x = Bd.rank(list[mid]); if (x === g) { r = list[mid] === item ? mid : -1; break; } if (x < g) u = mid + 1; else v = mid - 1; }
+        if (r < 0) r = list.indexOf(item);
+        if (r < 0) return [n, n + 1];
+        let lo = -1, hi = n + 1;
+        for (let j = r - 1; j >= 0; j--) { const i = list[j], s = i?.kind === "track" ? first.get(i.id) : undefined; if (s !== undefined && items[s] === i) { let e = s; while (e + 1 < n && items[e + 1] === i && Ks[e + 1] === e + 1 - s) e++; lo = O[e]; break; } }
+        for (let j = r + 1; j < list.length; j++) { const i = list[j], s = i?.kind === "track" ? first.get(i.id) : undefined; if (s !== undefined && items[s] === i) { hi = O[s]; break; } }
+        return [lo, hi];
+      }
+      // Every analysed track of the board, in its order, gridded flat.
+      function grid(list) {
+        n = 0; items = []; cap = 0; P = null; grow(1024); first = new Map(); netGrid = new Map(); overN = 0; deadN = 0; tick = 0; tight = false;
+        const tmp = keys.map(() => new Map());
+        for (const i of list) if (analysed(i, order)) slots(i, (li, key, s) => { const m = tmp[li], c = m.get(key); if (c) c.push(s); else m.set(key, [s]); });
+        csr = tmp.map(m => {
+          const ks = Int32Array.from(m.keys()).sort(), off = new Int32Array(ks.length + 1);
+          for (let j = 0; j < ks.length; j++) off[j + 1] = off[j] + m.get(ks[j]).length;
+          const ent = new Int32Array(off[ks.length]);
+          for (let j = 0; j < ks.length; j++) ent.set(m.get(ks[j]), off[j]);
+          return {ks, off, ent};
+        });
+        over = keys.map(() => new Map());
+      }
+      const find = (C, key) => { let lo = 0, hi = C.ks.length - 1; while (lo <= hi) { const mid = lo + hi >> 1, v = C.ks[mid]; if (v === key) return mid; if (v < key) lo = mid + 1; else hi = mid - 1; } return -1; };
+      const holeKey = h => cellKey(Math.floor(h.at[0] / GRID), Math.floor(h.at[1] / GRID));
+      Bd.reset = list => {
+        grid(list);
+        hcells = new Map(); hOf = new Map();
+        for (const i of list) {
+          const hs = holesOf(i, doc, defs, last, order);
+          if (!hs) continue;
+          hOf.set(i.id, {item: i, hs});
+          for (const h of hs) push(hcells, holeKey(h), h);
+        }
+      };
+      // An object's plated holes (holesOf), as kept.
+      Bd.holes = i => { const e = hOf.get(i.id); return e && e.item === i ? e.hs : holesOf(i, doc, defs, last, order); };
+      // An edited object: what it was taken out by its id, what it is (item, its holes hs) put in.
+      Bd.edit = (id, item, hs) => {
+        const s0 = first.get(id);
+        if (s0 !== undefined) {
+          const i = items[s0];
+          for (let s = s0; s < n && items[s] === i && Ks[s] === s - s0; s++) if (!dead[s]) { dead[s] = 1; deadN++; }
+          first.delete(id);
+        }
+        const e = hOf.get(id);
+        if (e) {
+          for (const h of e.hs) { const key = holeKey(h), l = hcells.get(key), at = l ? l.indexOf(h) : -1; if (at >= 0) { l.splice(at, 1); if (!l.length) hcells.delete(key); } }
+          hOf.delete(id);
+        }
+        if (!item) return;
+        if (analysed(item, order)) slots(item, (li, key, s) => { const m = over[li], c = m.get(key); if (c) c.push(s); else m.set(key, [s]); overN++; }, ordAt(item));
+        if (hs?.length) {
+          hOf.set(id, {item, hs});
+          const r = Bd.rank(item);
+          for (const h of hs) {
+            const key = holeKey(h), l = hcells.get(key);
+            if (!l) { hcells.set(key, [h]); continue; }
+            // (after the holes of the objects before it, and its own put in before)
+            let lo = 0, hi = l.length;
+            while (lo < hi) { const mid = lo + hi >> 1; if (Bd.rank(hOf.get(l[mid].id).item) <= r) lo = mid + 1; else hi = mid; }
+            l.splice(lo, 0, h);
+          }
+        }
+      };
+      // The edits since the grids were made, once many: the grids are made again from the board.
+      // (also when a track put in later has too little room in the board's order)
+      // (force: now, whatever is kept)
+      Bd.settle = force => { if (force || tight || overN + deadN > Math.max(16384, n >> 3)) grid(doc.items); };
+      // A slot as the segment segmentsOf makes (n: the slot).
+      const seg = s => {
+        const i = items[s], p = P[s], a = i.points[p - 1], b = i.points[p], layer = i.layer || "Top";
+        return {n: s, id: i.id, net: i.net || "", layer, li: order.get(layer), w: +i.width || .15, a, b, len: dist(a, b), k: Ks[s], item: i};
+      };
+      const list = [], byOrd = (u, v) => O[u] - O[v];
+      // The segments within m of a-b on layers lo..hi (of net only, when given), as near() meets them.
+      function search(a, b, m, visit, lo, hi, net) {
+        if (++tick === 0xffffffff) { stamp.fill(0); tick = 1; }
+        if (lo < 0) lo = 0;
+        if (hi > L - 1) hi = L - 1;
+        const x0 = Math.floor((Math.min(a[0], b[0]) - m) / GRID), x1 = Math.floor((Math.max(a[0], b[0]) + m) / GRID);
+        const y0 = Math.floor((Math.min(a[1], b[1]) - m) / GRID), y1 = Math.floor((Math.max(a[1], b[1]) + m) / GRID);
+        const take = s => { if (dead[s] || stamp[s] === tick) return; stamp[s] = tick; if (net === undefined || (items[s].net || "") === net) visit(seg(s)); };
+        for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+          const key = cellKey(cx, cy);
+          let one = null, oj = -1, many = false;
+          list.length = 0;
+          for (let l = lo; l <= hi; l++) {
+            const C = csr[l], j = find(C, key), o = over[l].size ? over[l].get(key) : undefined;
+            if (j >= 0) {
+              if (!one && !list.length && !o) { one = C; oj = j; continue; }
+              if (one) { for (let x = one.off[oj]; x < one.off[oj + 1]; x++) list.push(one.ent[x]); one = null; }
+              for (let x = C.off[j]; x < C.off[j + 1]; x++) list.push(C.ent[x]);
+              many = true;
+            }
+            if (o) {
+              if (one) { for (let x = one.off[oj]; x < one.off[oj + 1]; x++) list.push(one.ent[x]); one = null; }
+              for (const s of o) list.push(s);
+              many = true;
+            }
+          }
+          if (one) { for (let x = one.off[oj], e = one.off[oj + 1]; x < e; x++) take(one.ent[x]); continue; }
+          if (!many) continue;
+          list.sort(byOrd);
+          for (let x = 0; x < list.length; x++) take(list[x]);
+        }
+      }
+      Bd.near = (a, b, m, visit, lo = 0, hi = L - 1) => search(a, b, m, visit, lo, hi, undefined);
+      // A pair's net: its own grid (buildContext's nearNet), each cell's slots in the board's order.
+      Bd.nearNet = (net, a, b, m, visit) => {
+        const g = netGrid.get(net);
+        if (!g) return search(a, b, m, visit, 0, L - 1, net);
+        if (++tick === 0xffffffff) { stamp.fill(0); tick = 1; }
+        const x0 = Math.floor((Math.min(a[0], b[0]) - m) / GRID), x1 = Math.floor((Math.max(a[0], b[0]) + m) / GRID);
+        const y0 = Math.floor((Math.min(a[1], b[1]) - m) / GRID), y1 = Math.floor((Math.max(a[1], b[1]) + m) / GRID);
+        for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+          const key = cellKey(cx, cy), l = g.get(key);
+          if (!l) continue;
+          // (dead slots are dropped, and slots put in later put in order, when the cell is read)
+          let k = 0, sorted = true;
+          for (let j = 0; j < l.length; j++) { const s = l[j]; if (dead[s]) continue; if (k && O[l[k - 1]] > O[s]) sorted = false; l[k++] = s; }
+          l.length = k;
+          if (!k) { g.delete(key); continue; }
+          if (!sorted) l.sort(byOrd);
+          for (let j = 0; j < k; j++) { const s = l[j]; if (stamp[s] !== tick) { stamp[s] = tick; visit(seg(s)); } }
+        }
+      };
+      Bd.holesNear = (p, r, visit) => {
+        const x0 = Math.floor((p[0] - r) / GRID), x1 = Math.floor((p[0] + r) / GRID), y0 = Math.floor((p[1] - r) / GRID), y1 = Math.floor((p[1] + r) / GRID);
+        for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) { const l = hcells.get(cellKey(cx, cy)); if (l) for (let j = 0; j < l.length; j++) visit(l[j]); }
+      };
+      Bd.stats = () => ({slots: n, dead: deadN, over: overN, cap, cells: csr.reduce((t, C) => t + C.ks.length, 0), entries: csr.reduce((t, C) => t + C.ent.length, 0), holes: hOf.size});
+      return Bd;
+    }
+    const B = K.board = board();
     K.start = items => {
       readPours();
+      B.reset(items);
       const named = new Set();
       for (const i of items) {
         const m = drawnOf(i);
         if (m) { push(m, i.layer, i); drawnAt.set(i.id, i.layer); }
         if (i.kind === "track") wide = Math.max(wide, +i.width || .15);
-        noteHoles(i, holesOf(i, doc, defs, last, order));
+        noteHoles(i, B.holes(i));
         const c = capOf(i);
         if (c) addCap(c, i);
         if (i.net) named.add(i.net);
@@ -1412,6 +1600,7 @@ globalThis.WaffleSI = (() => {
     function follow(change, view, again) {
       // (the pass's context for the rules, which the nets the pass reads share: K.pc)
       const ret = new Set(), xtN = new Set(), pairN = new Set(), pc = K.pc = passCtx(), layers = new Set(), all = [];
+      K.bc = null; B.rank = view.rank;
       const paired = n => { const p = pairOf.get(n); if (!p) return; pairN.add(n); pairN.add(p.mate); const P = nets.get(p.role === "P" ? n : p.mate); if (P) P.result = null; };
       // Marks an object of net n (id null: every object) for bits; segment places k for SEG alone.
       const touch = (n, id, bits, k) => {
@@ -1566,6 +1755,7 @@ globalThis.WaffleSI = (() => {
       const moved = new Map(); // net → the point lists of its tracks that changed, as they were and are
       for (const e of change.edits) {
         const was = e.was ? describe(e.was) : null, now = e.now ? describe(e.now) : null, item = e.now?.item;
+        B.edit(e.id, item ?? null, now?.holes ?? null);
         if (e.was?.kind === "part" || e.now?.kind === "part") parts = true;
         // The board's lists: what the object was is taken out by its id, what it is put in.
         const at = drawnAt.get(e.id);
@@ -1619,6 +1809,7 @@ globalThis.WaffleSI = (() => {
         }
         if (hit) xtN.add(x);
       }
+      B.settle();
       const kept = all.filter(d => d.segs || d.holes || d.cap || d.drawn);
       for (const d of kept) mark(d);
       if (again) for (const d of K.since) mark(d);
@@ -1709,16 +1900,35 @@ globalThis.WaffleSI = (() => {
       }
       const theirSegs = new Map();
       if (their) for (const [t, ks] of their.seg) theirSegs.set(t, segsOfTrack(t).filter(s => !ks || ks.has(s.k)));
-      // A context of the objects the questions reach: each [boxes, keep, kinds] reads the objects in
-      // the boxes that keep says the question needs (of kinds); extra are read whatever their place.
+      // A context of some objects (those whose own lists a question reads: a net's segments, holes
+      // and vias, the capacitors around a via), sorted into the board's order; the neighbour searches
+      // read the kept board (B), as a context of the whole board would answer them. The rest is the
+      // pass's (K.bc: the copper of each layer, the rules), made once a pass.
       const boardNets = {has: n => view.has(n) || pourNets.has(n)};
-      function* local(asks, extra, partials = null) {
-        const pick = new Set(extra);
-        for (const [boxes, keep, kinds] of asks) for (const i of view.itemsIn(boxes, keep, kinds, true)) pick.add(i);
-        const items = [...pick].sort((a, b) => view.rank(a) - view.rank(b));
+      function* local(extra, partials = null) {
+        const items = [...new Set(extra)].sort((a, b) => view.rank(a) - view.rank(b));
         K.read += items.length;
         pace.t = now();
-        return yield* buildContext(doc, defs, {...contextOptions(), items, boardNets, partials: partials && (n => partials.get(n))}, null);
+        B.rank = view.rank;
+        const bc = K.bc ??= yield* buildContext(doc, defs, {...contextOptions(), items: [], boardNets}, null);
+        const segs = [], byNet = new Map(), vias = [], holes = [], caps = [], viasByNet = new Map(), holesByNet = new Map();
+        for (const i of items) {
+          if (i.kind === "track") {
+            if (!analysed(i, order)) continue;
+            const from = segs.length;
+            segmentsOf(i, order, 0, segs);
+            for (let k = from; k < segs.length; k++) { segs[k].n = k; push(byNet, segs[k].net, segs[k]); }
+            continue;
+          }
+          const hs = B.holes(i);
+          if (hs) for (const h of hs) {
+            if (h.via) { vias.push(h); push(viasByNet, h.net, h); }
+            holes.push(h); push(holesByNet, h.net, h);
+          }
+          const c = capOf(i);
+          if (c) caps.push(c);
+        }
+        return {...bc, segs, byNet, vias, holes, caps, viasByNet, holesByNet, near: B.near, nearNet: B.nearNet, holesNear: B.holesNear, nets: new Map(), partials: partials && (n => partials.get(n))};
       }
       const holed = i => i.kind === "via" || i.kind === "part" || i.kind === "pad" && i.drill > 0;
       const track = i => analysed(i, order);
@@ -1732,21 +1942,10 @@ globalThis.WaffleSI = (() => {
         // the partner's segments around it; its crosstalk, the segments around it; a via's rows, the
         // holes within the return radius, the capacitors within the capacitor radius, the segments of
         // its net that touch it (a chain of partial vias: the net).
-        const asks = [], extra = [];
-        const partner = n => reachOf(pc, n) + 2 * wide + 1 + GRID;
-        const mineSegs = [...pieceSegs.values(), ...feed.values()].flat(), theirsSegs = [...theirSegs.values()].flat();
-        // (the partner's segments around one: read from the partner's objects, a pair's nets are short)
-        const near = (segs, n, r) => { const bs = segs.map(s => growBox(segBox(s), r)); for (const i of view.netItems(n)) if (track(i) && i.net === n && segmentsOf(i, order, 0, []).some(s => bs.some(b => meet(b, segBox(s))))) extra.push(i); };
-        if (mineSegs.length) { for (const i of view.netItems(net)) if (holed(i)) extra.push(i); if (mate) near(mineSegs, mate, partner(net)); }
-        if (theirsSegs.length) { for (const i of view.netItems(mate)) if (holed(i)) extra.push(i); near(theirsSegs, net, partner(mate)); }
-        // (a segment's neighbour search reads its own layer and the layers next to it)
-        if (mine.xt.size) {
-          const near = new Set();
-          for (const t of mine.xt) { const li = order.get(t.layer || "Top"); near.add(li - 1).add(li).add(li + 1); }
-          asks.push([[...mine.xt].flatMap(t => segsOfTrack(t).map(s => growBox(segBox(s), mgMax + s.w + 1 + GRID + wide))), i => track(i) && near.has(order.get(i.layer || "Top")), TRACKS]);
-        }
+        const extra = [];
+        if (pieceSegs.size || feed.size) for (const i of view.netItems(net)) if (holed(i)) extra.push(i);
+        if (theirSegs.size) for (const i of view.netItems(mate)) if (holed(i)) extra.push(i);
         if (mine.via.size) {
-          asks.push([[...mine.via].map(v => around([v.x, v.y], opts.returnRadius + 1e-3)), holed, HOLED]);
           for (const v of mine.via) {
             const r = opts.capRadius;
             for (let x = Math.floor((v.x - r) / CAPCELL); x <= Math.floor((v.x + r) / CAPCELL); x++) for (let y = Math.floor((v.y - r) / CAPCELL); y <= Math.floor((v.y + r) / CAPCELL); y++)
@@ -1755,7 +1954,7 @@ globalThis.WaffleSI = (() => {
 
         }
         extra.push(...pieceSegs.keys(), ...feed.keys(), ...theirSegs.keys(), ...mine.xt, ...mine.via);
-        ctx = yield* local(asks, extra, new Map([[net, partials.length]]));
+        ctx = yield* local(extra, new Map([[net, partials.length]]));
         const segOf = at(ctx, net), holes = ctx.holesByNet.get(net) || [];
         // Each reworked segment: its pieces, events and runs.
         for (const [t, ss] of pieceSegs) for (const x of ss) { const s = segOf.get(t.id + "\u0001" + x.k); if (s) putPieces(N, ctx, net, s, segCount(t), yield* piecesOf(s, holes), !!pair); }
@@ -1798,8 +1997,7 @@ globalThis.WaffleSI = (() => {
       // Each suggestion worked out again, in a context of the segments and holes around the via.
       const asking = [...mine.sug].filter(v => N.vias?.get(v.id)?.some(r => r.kind === "missing-via"));
       if (asking.length && options.suggest) {
-        const reach = v => { const r = (+v.diameter || .6) / 2; return 1.25 * Math.max(r + .5, Math.min(opts.returnRadius, r + .8) * .9) + .5 + Math.max(wide / 2, BIG) + 1e-3; };
-        const sc = yield* local([[asking.map(v => around([v.x, v.y], reach(v))), i => holed(i) || track(i), HOLED_TRACKS]], [...asking, ...bigHoles.values()]);
+        const sc = yield* local(asking);
         for (const v of asking) suggestFor(sc, N.vias.get(v.id));
       }
       // Done: the marks are cleared and the result put together from every object of the net.
