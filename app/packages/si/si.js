@@ -2360,6 +2360,8 @@ globalThis.WaffleSI = (() => {
       P.diff = {M, wp, wn, pu: P.uv, nu: M.uv, max: maxUnc, diff, R};
       return diff;
     }
+    // A pair's kept sums (pm) by its positive net: the lengths and uncoupled lengths of P and N.
+    K.pairSums = net => { const D = nets.get(net)?.diff; return D ? {lp: D.wp.len, ln: D.wn.len, uncP: D.R[0].u, uncN: D.R[1].u} : null; };
     // What it keeps (a test of its size: an analysis followed edit after edit keeps what one made
     // afresh keeps), and how many objects its contexts read since it started.
     K.stats = () => {

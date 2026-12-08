@@ -527,6 +527,18 @@ test("a pair's uncoupled runs read again around the tracks an edit changed, and 
     p.signals = {version: 1, tags: [], nets: {}, signals: [{id: "s-usb", name: "USB", kind: "diff", legs: [{polarity: 1, nets: ["USB_P"]}, {polarity: -1, nets: ["USB_N"]}]}]}; SG.attach(p); return p; });
   s.check("open");
   const K = keptOf(s.c, s.doc), before = {...K.pairs}, r = rng(17), parked = [];
+  // (the kept sums, whole picometres, equal those of a fresh analysis exactly: its runs' lengths and
+  // the nets' segments, each rounded to a picometre and summed)
+  const pm = x => Math.round(x * 1e9);
+  let summed = 0;
+  const sums = where => {
+    const mine = K.pairSums("USB_P");
+    if (!mine) return;
+    summed++;
+    const st = I.settingsFor(I.check("returnPlane"), {prefs: false}), ctx = drain(SI.contextSteps(s.doc, defs, {project: s.ed.project, returnRadius: st.viaDistance, capRadius: st.capDistance, minVoid: st.minVoid}));
+    const d = drain(SI.netSteps(ctx, "USB_P")).diff, len = n => (ctx.byNet.get(n) || []).reduce((t, x) => t + pm(x.len), 0), unc = role => d.runs.filter(x => x.role === role).reduce((t, x) => t + pm(x.length), 0);
+    assert.deepEqual(mine, {lp: len("USB_P"), ln: len("USB_N"), uncP: unc("P"), uncN: unc("N")}, where + ": the kept sums in pm");
+  };
   for (let step = 0; step < (quick ? 30 : 90); step++) {
     const legs = s.doc.items.filter(i => i.kind === "track" && /^USB/.test(i.net)), how = pick(r, ["away", "back", "along", "layer", "out", "in", "end"]);
     if (how === "in") { if (!parked.length) continue; const t = parked.pop(); s.ed.edit(() => { s.doc.items.push(t); }, s.on([t])); s.check("step " + step + " (" + t.id + " put back)"); continue; }
@@ -540,9 +552,11 @@ test("a pair's uncoupled runs read again around the tracks an edit changed, and 
       else t.points[1] = [t.points[1][0] + pick(r, [-.6, .6]), t.points[1][1]];
     }, s.on([t]));
     s.check("step " + step + " (" + how + " " + t.id + ")");
+    sums("step " + step);
   }
   for (let k = 0; k < 4; k++) { s.ed.go(-1); s.check("undo " + k); }
   for (let k = 0; k < 4; k++) { s.ed.go(1); s.check("redo " + k); }
+  assert.ok(summed >= (quick ? 20 : 60), "the kept sums compared " + summed + " times");
   console.log("  pair runs kept, read again around edits, read whole: " + (K.pairs.kept - before.kept) + ", " + (K.pairs.again - before.again) + ", " + (K.pairs.whole - before.whole));
   assert.ok(K.pairs.again - before.again >= (quick ? 8 : 25), "the runs read again around the edits: " + JSON.stringify(K.pairs) + " walks " + JSON.stringify(K.walks));
 });
