@@ -54,8 +54,8 @@ function WaffleThermalCore(pdn) {
   // job: {x0, y0, nx, ny, h, outline:[rings], kCu, plating,
   //   layers:[{key, t, kd, td, shapes:[rings], tracks:[{pts, w}]}], gaps:[{d, kz}],
   //   vias:[{x, y, from, to, drill}], hTop, hBottom, edge:{mode, h}, sinks:[{layer, ring, h?, rise?}],
-  //   q:[Float64Array per layer, W per cell], tol, maxIter}
-  function compute(job, progress = () => {}) {
+  //   q:[Float64Array per layer, W per cell], gTop?:[Float64Array|null per layer, W/K per cell], tol, maxIter}
+  function prepare(job, progress = () => {}) {
     const T = {start: now()}, notes = [];
     const nx = job.nx, ny = job.ny, n = nx * ny, h = job.h, L = job.layers, nl = L.length, g = {x0: job.x0, y0: job.y0, nx, ny, h};
     if (!nl || !(n > 0)) throw Error("Nothing to solve.");
@@ -91,12 +91,19 @@ function WaffleThermalCore(pdn) {
       for (let k = Math.max(0, v.from); k < Math.min(nl - 1, v.to); k++) vz[k][c] += kCu * A / (job.gaps[k].d * 1e-3);
       viaCount++;
     }
-    // To ambient: faces, heatsinks, edges. Fixed: Dirichlet rise (NaN = free).
+    // To ambient: faces, two-resistor top paths, heatsinks, edges. Fixed: Dirichlet rise (NaN = free).
     const amb = L.map(() => new Float64Array(n)), fixed = L.map(() => null);
     (() => {
       const ht = job.hTop * area, hb = job.hBottom * area;
       for (let c = 0; c < n; c++) { if (!bf[c]) continue; amb[0][c] += ht * bf[c]; amb[nl - 1][c] += hb * bf[c]; }
     })();
+    if (job.gTop) {
+      for (let l = 0; l < nl; l++) {
+        const gt = job.gTop[l];
+        if (!gt) continue;
+        for (let c = 0; c < n; c++) if (bf[c] && gt[c] > 0) amb[l][c] += gt[c];
+      }
+    }
     for (const s of job.sinks || []) {
       const li = s.layer < 0 ? 0 : s.layer >= nl ? nl - 1 : s.layer, cov = new Float32Array(n);
       pdn.raster([s.ring], g, cov);
@@ -132,7 +139,7 @@ function WaffleThermalCore(pdn) {
     let m = 0;
     (() => { for (let c = 0; c < n; c++) { if (!bf[c]) continue; for (let l = 0; l < nl; l++) { const f = fixed[l]; if (f && f[c] === f[c]) continue; uid[c * nl + l] = m++; } } })();
     if (!m) throw Error("Every board cell is held at a fixed temperature.");
-    const urow = new Int32Array(m + 1), col = new Int32Array(m * 7), val = new Float64Array(m * 7), dp = new Int32Array(m), b = new Float64Array(m);
+    const urow = new Int32Array(m + 1), col = new Int32Array(m * 7), val = new Float64Array(m * 7), dp = new Int32Array(m), fixedB = new Float64Array(m);
     const fixedOf = (l, c) => { const f = fixed[l]; return f ? f[c] : NaN; };
     const pair = (a, x) => a > 0 && x > 0 ? 2 * a * x / (a + x) : 0;
     let nnz = 0;
@@ -144,7 +151,7 @@ function WaffleThermalCore(pdn) {
           const u = uid[c * nl + l];
           if (u < 0) continue;
           const s = sheet[l];
-          let diag = amb[l][c], rhs = job.q[l] ? job.q[l][c] : 0;
+          let diag = amb[l][c], rhs = 0;
           // Neighbours in node order: c−nx, c−1, (c, l−1), self, (c, l+1), c+1, c+nx.
           urow[u] = nnz;
           for (let k = 0; k < 7; k++) {
@@ -160,7 +167,7 @@ function WaffleThermalCore(pdn) {
             else { const fv = fixedOf(ll, cc); if (fv === fv) rhs += G * fv; }
           }
           val[dp[u]] = diag;
-          b[u] = rhs;
+          fixedB[u] = rhs;
         }
       }
       urow[m] = nnz;
@@ -171,17 +178,51 @@ function WaffleThermalCore(pdn) {
     progress({phase: "factor", unknowns: m});
     const f = pdn.micFactor(m, urow, col, val, dp);
     T.factored = now();
+    let active = 0;
+    for (let c = 0; c < n; c++) if (bf[c] > 0) active++;
+    // Pre-collect fixed-sink neighbor links for energy-balance evaluation across solves.
+    const fixedLinks = [];
+    for (let l = 0; l < nl; l++) {
+      if (!fixed[l]) continue;
+      for (let c = 0; c < n; c++) {
+        if (!bf[c] || !(fixed[l][c] === fixed[l][c])) continue;
+        const fv = fixed[l][c], ix = c % nx;
+        for (const [cc, ll, vert] of [[c - nx, l, 0], [ix > 0 ? c - 1 : -1, l, 0], [ix < nx - 1 ? c + 1 : -1, l, 0], [c + nx, l, 0], [c, l - 1, 1], [c, l + 1, 1]]) {
+          if (cc < 0 || cc >= n || ll < 0 || ll >= nl || !bf[cc]) continue;
+          const u = uid[cc * nl + ll];
+          if (u < 0) continue;
+          const G = vert ? vz[Math.min(l, ll)][c] : pair(sheet[l][c], sheet[l][cc]);
+          if (G > 0) fixedLinks.push([u, fv, G]);
+        }
+      }
+    }
+    return {nx, ny, n, nl, g, L, bf, cu, amb, fixed, uid, m, urow, col, val, dp, f, fixedB, fixedLinks, viaCount, edgeCells, active, notes,
+      rasterMs: T.raster - T.start, assembleMs: T.assembled - T.raster, factorMs: T.factored - T.assembled, _used: false};
+  }
+  function solvePrepared(prep, qArr, opts = {}, progress = () => {}) {
+    const t0 = now(), notes = [...prep.notes];
+    const {nx, ny, n, nl, g, L, bf, cu, amb, fixed, uid, m, urow, col, val, dp, f, fixedB, fixedLinks} = prep;
+    const b = fixedB.slice();
+    for (let l = 0; l < nl; l++) {
+      const ql = qArr?.[l];
+      if (!ql) continue;
+      for (let c = 0; c < n; c++) {
+        const u = uid[c * nl + l];
+        if (u >= 0) b[u] += ql[c];
+      }
+    }
     progress({phase: "solve", done: 0, unknowns: m});
-    const tol = job.tol > 0 ? job.tol : 1e-8, maxIter = job.maxIter > 0 ? job.maxIter : 20000;
+    const tol = opts.tol > 0 ? opts.tol : 1e-8, maxIter = opts.maxIter > 0 ? opts.maxIter : 20000;
     const sol = pdn.pcg(m, urow, col, val, dp, f, b, tol, maxIter, progress);
     if (m && sol.bn > 0 && !(sol.res < Math.max(tol, 1e-5))) notes.push("The solver stopped at a relative residual of " + sol.res.toExponential(1) + ".");
-    T.solved = now();
+    const tSolved = now();
     progress({phase: "post"});
     // ---- results per layer (rise, °C; NaN outside the board)
+    const fixedOf = (l, c) => { const fx = fixed[l]; return fx ? fx[c] : NaN; };
     const x = sol.x, out = [];
     let qIn = 0, qOut = 0, tMax = -Infinity, tMaxAt = null, tMaxLayer = -1;
     for (let l = 0; l < nl; l++) {
-      const t = new Float32Array(n).fill(NaN), q = job.q[l];
+      const t = new Float32Array(n).fill(NaN), q = qArr?.[l];
       let mx = -Infinity, at = null, sum = 0, cnt = 0;
       for (let c = 0; c < n; c++) {
         if (!bf[c]) continue;
@@ -192,33 +233,31 @@ function WaffleThermalCore(pdn) {
         sum += v * bf[c]; cnt += bf[c];
         if (v > mx) { mx = v; at = c; }
       }
-      // Heat into fixed nodes: from their free neighbours.
-      if (fixed[l]) for (let c = 0; c < n; c++) {
-        if (!bf[c] || !(fixed[l][c] === fixed[l][c])) continue;
-        const fv = fixed[l][c], ix = c % nx;
-        for (const [cc, ll, vert] of [[c - nx, l, 0], [ix > 0 ? c - 1 : -1, l, 0], [ix < nx - 1 ? c + 1 : -1, l, 0], [c + nx, l, 0], [c, l - 1, 1], [c, l + 1, 1]]) {
-          if (cc < 0 || cc >= n || ll < 0 || ll >= nl || !bf[cc]) continue;
-          const u = uid[cc * nl + ll];
-          if (u < 0) continue;
-          const G = vert ? vz[Math.min(l, ll)][c] : pair(sheet[l][c], sheet[l][cc]);
-          qOut += G * (x[u] - fv);
-        }
-      }
-      const cx = at == null ? null : [g.x0 + ((at % nx) + .5) * h, g.y0 + (Math.floor(at / nx) + .5) * h];
+      const cx = at == null ? null : [g.x0 + ((at % nx) + .5) * g.h, g.y0 + (Math.floor(at / nx) + .5) * g.h];
       out.push({key: L[l].key, t, max: mx === -Infinity ? 0 : mx, maxAt: cx, mean: cnt ? sum / cnt : 0, copper: cu[l]});
       if (mx > tMax) { tMax = mx; tMaxAt = cx; tMaxLayer = l; }
     }
-    T.done = now();
-    return {ok: true, grid: {x0: g.x0, y0: g.y0, nx, ny, h}, board: bf, layers: out, tMax: tMax === -Infinity ? 0 : tMax, tMaxAt, tMaxLayer, power: qIn, balance: qIn > 0 ? (qOut - qIn) / qIn : 0, notes,
-      stats: {cells: n, active: bf.reduce((s, v) => s + (v > 0), 0), nodes: m, nnz: urow[m], vias: viaCount, edgeCells, iterations: sol.it, residual: sol.res,
-        ms: {raster: T.raster - T.start, assemble: T.assembled - T.raster, factor: T.factored - T.assembled, solve: T.solved - T.factored, post: T.done - T.solved, total: T.done - T.start}}};
+    for (let i = 0; i < fixedLinks.length; i++) {
+      const [u, fv, G] = fixedLinks[i];
+      qOut += G * (x[u] - fv);
+    }
+    const tDone = now();
+    const solveMs = tSolved - t0, postMs = tDone - tSolved;
+    const rasterMs = prep._used ? 0 : prep.rasterMs, assembleMs = prep._used ? 0 : prep.assembleMs, factorMs = prep._used ? 0 : prep.factorMs;
+    prep._used = true;
+    return {ok: true, grid: {x0: g.x0, y0: g.y0, nx, ny, h: g.h}, board: bf, layers: out, tMax: tMax === -Infinity ? 0 : tMax, tMaxAt, tMaxLayer, power: qIn, balance: qIn > 0 ? (qOut - qIn) / qIn : 0, notes,
+      stats: {cells: n, active: prep.active, nodes: m, nnz: urow[m], vias: prep.viaCount, edgeCells: prep.edgeCells, iterations: sol.it, residual: sol.res,
+        ms: {raster: rasterMs, assemble: assembleMs, factor: factorMs, solve: solveMs, post: postMs, total: rasterMs + assembleMs + factorMs + solveMs + postMs}}};
+  }
+  function compute(job, progress = () => {}) {
+    return solvePrepared(prepare(job, progress), job.q, job, progress);
   }
   function transfers(res) {
     const out = [res.board.buffer];
     for (const l of res.layers || []) out.push(l.t.buffer, l.copper.buffer);
     return out;
   }
-  return {compute, solve: compute, transfers};
+  return {compute, solve: compute, prepare, solvePrepared, transfers};
 }
 
 globalThis.WaffleThermal = (() => {
@@ -247,17 +286,25 @@ globalThis.WaffleThermal = (() => {
     return {id: str(o.id, 64) || "sink" + (i + 1), name: str(o.name, 80), side: o.side === "bottom" ? "bottom" : "top", ...(pts ? {points: pts} : {box}),
       mode: o.mode === "fixed" ? "fixed" : "h", h: num(o.h, 0, 1e6, 1000), rise: num(o.rise, -100, 500, 0)};
   }
+  const PKG_FIELDS = Object.freeze([
+    {key: "thetaJB", lo: .05, hi: 2000, re: /^(theta[_\s-]*jb|r[_\s-]*th[_\s-]*jb|rtheta[_\s-]*jb|junction[_\s-]*to[_\s-]*board|psi[_\s-]*jb|θjb)$/i},
+    {key: "thetaJC", lo: .05, hi: 2000, re: /^(theta[_\s-]*jc|r[_\s-]*th[_\s-]*jc|rtheta[_\s-]*jc|junction[_\s-]*to[_\s-]*case|psi[_\s-]*jt|θjc)$/i},
+    {key: "thetaJA", lo: .1, hi: 2000, re: /^(theta[_\s-]*ja|r[_\s-]*th[_\s-]*ja|rtheta[_\s-]*ja|junction[_\s-]*to[_\s-]*ambient|θja)$/i},
+    {key: "thetaCA", lo: .05, hi: 2000, re: /^(theta[_\s-]*ca|r[_\s-]*th[_\s-]*ca|heatsink[_\s-]*rth|θca)$/i},
+    {key: "tjMax", lo: 25, hi: 300, re: /^(tj[_\s-]*max|t[_\s-]*jmax|max[_\s-]*junction[_\s-]*temp(erature)?|junction[_\s-]*max)$/i}
+  ]);
   function normalizePackages(raw) {
     const out = {};
     if (!raw || typeof raw !== "object") return out;
     for (const [k, v] of Object.entries(raw).slice(0, 2000)) {
       if (!k || k.length > 64 || !v || typeof v !== "object") continue;
       const rec = {};
-      if (v.thetaJB != null && v.thetaJB !== "") rec.thetaJB = num(v.thetaJB, .05, 2000, null);
-      if (v.thetaJC != null && v.thetaJC !== "") rec.thetaJC = num(v.thetaJC, .05, 2000, null);
-      if (v.thetaJA != null && v.thetaJA !== "") rec.thetaJA = num(v.thetaJA, .1, 2000, null);
-      if (v.thetaCA != null && v.thetaCA !== "") rec.thetaCA = num(v.thetaCA, .05, 2000, null);
-      if (v.tjMax != null && v.tjMax !== "") rec.tjMax = num(v.tjMax, 25, 300, null);
+      for (const f of PKG_FIELDS) {
+        const val = own(v, f.key) ? v[f.key] : null;
+        if (val == null || val === "" || typeof val === "boolean") continue;
+        const x = num(val, f.lo, f.hi, null);
+        if (x != null) rec[f.key] = x;
+      }
       if (Object.keys(rec).length) out[k] = rec;
     }
     return out;
@@ -330,11 +377,6 @@ globalThis.WaffleThermal = (() => {
   // ---------------------------------------------------------------- component power & package thermal network
   const POWER_KEYS = [/^(thermal ?power|power ?dissipation|dissipation|pdiss|p ?diss|heat|heat ?dissipation)$/i, /^(pd|p_d)$/i, /^power$/i];
   const RATED_REF = /^(R|RN|RA|C|L|FB|F|RV|VR)\d/i;   // passives: "Power" is a rating, not a dissipation
-  const THETA_JB_RE = /^(theta[_\s-]*jb|r[_\s-]*th[_\s-]*jb|rtheta[_\s-]*jb|junction[_\s-]*to[_\s-]*board|psi[_\s-]*jb|θjb)$/i;
-  const THETA_JC_RE = /^(theta[_\s-]*jc|r[_\s-]*th[_\s-]*jc|rtheta[_\s-]*jc|junction[_\s-]*to[_\s-]*case|psi[_\s-]*jt|θjc)$/i;
-  const THETA_JA_RE = /^(theta[_\s-]*ja|r[_\s-]*th[_\s-]*ja|rtheta[_\s-]*ja|junction[_\s-]*to[_\s-]*ambient|θja)$/i;
-  const THETA_CA_RE = /^(theta[_\s-]*ca|r[_\s-]*th[_\s-]*ca|heatsink[_\s-]*rth|θca)$/i;
-  const TJ_MAX_RE = /^(tj[_\s-]*max|t[_\s-]*jmax|max[_\s-]*junction[_\s-]*temp(erature)?|junction[_\s-]*max)$/i;
   function parseThermalNum(v, lo, hi) {
     if (typeof v === "number") return Number.isFinite(v) && v >= lo && v <= hi ? v : null;
     const m = /^\s*([+]?(?:\d+\.?\d*|\.\d+))/.exec(String(v ?? ""));
@@ -358,16 +400,49 @@ globalThis.WaffleThermal = (() => {
     }
     return null;
   }
-  // Package thermal resistances (θJB, θJC, θJA, θCA) and TjMax for a component, plus estimated
-  // board-vs-top heat split fraction when a two-resistor top path (θJC) is provided.
+  function partContext(doc, defs, project) {
+    let resolved = null;
+    try { resolved = project && globalThis.WaffleVariants?.resolve ? WaffleVariants.resolve(project) : null; } catch { resolved = null; }
+    const sch = new Map();
+    for (const d of project?.documents || []) if (d.kind === "schematic") for (const i of d.items || []) if (i.kind === "part" && i.link) sch.set(i.link, i);
+    const parts = [], byId = new Map(), byRef = new Map();
+    for (const i of doc?.items || []) {
+      if (i.kind !== "part") continue;
+      parts.push(i);
+      if (i.id != null) byId.set(i.id, i);
+      const r = i.ref || i.id;
+      if (r != null && !byRef.has(r)) byRef.set(r, i);
+    }
+    const resolvedOf = i => {
+      if (!i || !resolved) return null;
+      const k = i.link || i.id;
+      return own(resolved, k) ? resolved[k] : null;
+    };
+    const defOf = i => {
+      if (!i) return null;
+      const r = resolvedOf(i);
+      return defs?.get?.(r?.def || i.def) || defs?.get?.(i.def) || null;
+    };
+    const sideLayer = (part, nl) => part?.layer === "Bottom" ? nl - 1 : 0;
+    return {resolved, sch, parts, byId, byRef, resolvedOf, defOf, sideLayer};
+  }
+  // Package thermal resistances (θJB, θJC, θJA, θCA) and TjMax for a component, plus Norton
+  // board-heat fraction when a two-resistor top path (θJC) is provided.
   function packageModel(part, def, schPart, resolved, setup, pads) {
-    const ref = String(part?.ref || part?.id || ""), ov = setup?.packages?.[ref] || {};
-    const sources = [["variant", resolved?.params], ["board", part?.parameters], ["board", part?.params], ["schematic", schPart?.parameters], ["library", def?.parameters], ["library", def?.params]];
-    const rJB = ov.thetaJB != null ? {value: ov.thetaJB, source: "panel"} : readParamMatch(sources, THETA_JB_RE, .05, 2000);
-    const rJC = ov.thetaJC != null ? {value: ov.thetaJC, source: "panel"} : readParamMatch(sources, THETA_JC_RE, .05, 2000);
-    const rJA = ov.thetaJA != null ? {value: ov.thetaJA, source: "panel"} : readParamMatch(sources, THETA_JA_RE, .1, 2000);
-    const rCA = ov.thetaCA != null ? {value: ov.thetaCA, source: "panel"} : readParamMatch(sources, THETA_CA_RE, .05, 2000);
-    const rTj = ov.tjMax != null ? {value: ov.tjMax, source: "panel"} : readParamMatch(sources, TJ_MAX_RE, 25, 300);
+    const ref = String(part?.ref || part?.id || ""), ov = own(setup?.packages, ref) ? setup.packages[ref] : {};
+    const sources = [
+      ...(resolved?.overridden ? [["variant", resolved.params]] : []),
+      ["board", part?.parameters], ["board", part?.params],
+      ["schematic", schPart?.parameters],
+      ["library", def?.parameters], ["library", def?.params]
+    ];
+    const picked = {};
+    for (const f of PKG_FIELDS) {
+      const rawOv = own(ov, f.key) ? ov[f.key] : null;
+      const ovVal = rawOv != null && rawOv !== "" && typeof rawOv !== "boolean" ? num(rawOv, f.lo, f.hi, null) : null;
+      picked[f.key] = ovVal != null ? {value: ovVal, source: "panel"} : readParamMatch(sources, f.re, f.lo, f.hi);
+    }
+    const rJB = picked.thetaJB, rJC = picked.thetaJC, rJA = picked.thetaJA, rCA = picked.thetaCA, rTj = picked.tjMax;
     // Estimate package footprint body area (mm²) for top-side convection if θJC is given without θCA.
     let areaMM2 = 16, maxPadArea = 0;
     if (pads?.length) {
@@ -390,11 +465,10 @@ globalThis.WaffleThermal = (() => {
       thetaSource = "estimated";
     }
     const thetaJC = rJC?.value ?? null;
-    const hSide = part?.layer === "Bottom" ? setup.hBottom : setup.hTop;
+    const hSide = part?.layer === "Bottom" ? (setup?.hBottom ?? DEFAULTS.hBottom) : (setup?.hTop ?? DEFAULTS.hTop);
     const rTop = thetaJC != null ? thetaJC + (rCA?.value ?? (1 / Math.max(1e-5, (hSide || 10) * areaMM2 * 1e-6))) : null;
     const tjMax = rTj?.value ?? (/^(U|IC|Q|D|VR|REG)\d/i.test(ref) ? 125 : 150);
-    // Initial board-heat fraction when two-resistor top cooling is active (refined during iteration).
-    const boardFrac = rTop != null ? rTop / (thetaJB + rTop) : 1;
+    const boardFrac = rTop != null ? rTop / (Math.max(.05, thetaJB) + rTop) : 1;
     return {thetaJB, thetaJC, thetaJA: rJA?.value ?? null, thetaCA: rCA?.value ?? null, rTop, tjMax, thetaSource, boardFrac, areaMM2};
   }
   // Exact two-resistor junction temperature from solved pad-weighted board rise above ambient.
@@ -404,8 +478,8 @@ globalThis.WaffleThermal = (() => {
     if (pkg.rTop != null && pkg.rTop > 0) {
       const gB = 1 / Math.max(.05, pkg.thetaJB), gT = 1 / pkg.rTop;
       tjRise = (power + boardRise * gB) / (gB + gT);
-      pBoard = Math.max(0, (tjRise - boardRise) * gB);
-      pTop = Math.max(0, tjRise * gT);
+      pBoard = (tjRise - boardRise) * gB;
+      pTop = tjRise * gT;
     } else {
       tjRise = boardRise + power * pkg.thetaJB;
       pBoard = power;
@@ -415,21 +489,21 @@ globalThis.WaffleThermal = (() => {
     const status = tj > pkg.tjMax ? "fail" : margin < 15 ? "warn" : "ok";
     return {tj, tjRise, pBoard, pTop, margin, status};
   }
-  // Parts with a power: [{ref, id, power, source, key}]. Order: the panel's value, the variant's
-  // parameters, the board part, its schematic part, the library part.
-  function powers(doc, defs, project, setup) {
-    const S = normalize(setup ?? read(doc)), out = [], ignored = [];
-    let resolved = null;
-    try { resolved = project && globalThis.WaffleVariants?.resolve ? WaffleVariants.resolve(project) : null; } catch { resolved = null; }
-    const sch = new Map();
-    for (const d of project?.documents || []) if (d.kind === "schematic") for (const i of d.items || []) if (i.kind === "part" && i.link) sch.set(i.link, i);
-    for (const i of doc.items || []) {
-      if (i.kind !== "part") continue;
-      const ref = String(i.ref || i.id), key = i.link || i.id, r = resolved?.[key];
+  // Parts with a power: [{ref, id, power, source, key}]. Order: the panel's value, active
+  // variant override, the board part, its schematic part, the library part.
+  function powers(doc, defs, project, setup, ctx) {
+    const S = normalize(setup ?? read(doc)), c = ctx || partContext(doc, defs, project), out = [], ignored = [];
+    for (const i of c.parts) {
+      const ref = String(i.ref || i.id), r = c.resolvedOf(i);
       if (r && r.fitted === false) continue;
       if (!r && (i.dnp === true || i.fitted === false)) continue;
       if (own(S.power, ref)) { if (S.power[ref] > 0) out.push({ref, id: i.id, power: S.power[ref], source: "panel"}); continue; }
-      const sources = [["variant", r?.params], ["board part", i.parameters], ["schematic part", sch.get(i.link)?.parameters], ["library", defs?.get?.(r?.def || i.def)?.parameters]];
+      const sources = [
+        ...(r?.overridden ? [["variant", r.params]] : []),
+        ["board part", i.parameters],
+        ["schematic part", i.link ? c.sch.get(i.link)?.parameters : null],
+        ["library", c.defOf(i)?.parameters]
+      ];
       let hit = null;
       for (let p = 0; p < POWER_KEYS.length && !hit; p++) for (const [name, params] of sources) {
         if (!params || typeof params !== "object") continue;
@@ -476,9 +550,26 @@ globalThis.WaffleThermal = (() => {
     }
     return put;
   }
+  function partBoxes(part, pads, nl, sideLayer) {
+    if (pads?.length) return pads;
+    if (part && fin(part.x) && fin(part.y)) {
+      return [{layer: sideLayer(part, nl), box: [part.x - 1, part.y - 1, part.x + 1, part.y + 1], area: 4}];
+    }
+    return [];
+  }
+  function addPDNSources(doc, defs, S, pdnList, q, G, index, tempField, ctx, sources) {
+    if (!S.includePDN || !pdnList?.length) return;
+    for (const res of pdnList) {
+      if (!res) continue;
+      const add = depositPDN(res, q, G, index, doc, defs, tempField, ctx);
+      if (add.copper > 0) { sources.pdn += add.copper; sources.pdnNets.push(res.meta?.net); }
+      if (add.series > 0) sources.pdnSeries += add.series;
+    }
+  }
   function job(doc, defs, setupIn, opts = {}) {
     if (doc?.kind !== "pcb") throw Error("Choose a PCB layout for the temperature map.");
     const S = normalize(setupIn ?? read(doc)), notes = [];
+    const ctx = opts._ctx || partContext(doc, defs, opts.project);
     const st = stack(doc, defs, S), L = st.layers, nl = L.length, index = new Map(L.map((l, i) => [l.key, i]));
     const {outer, holes} = outlineOf(doc);
     let bx = [Infinity, Infinity, -Infinity, -Infinity];
@@ -510,12 +601,16 @@ globalThis.WaffleThermal = (() => {
       if (parent) {
         let b = [Infinity, Infinity, -Infinity, -Infinity];
         for (let i = 0; i < ring.length; i += 2) { const x = ring[i], y = ring[i + 1]; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; }
-        const side = parent.layer === "Bottom" ? nl - 1 : 0;
+        const side = ctx.sideLayer(parent, nl);
         if (L0 === "Multi" || ls.includes(side)) { if (!partPads.has(parent.id)) partPads.set(parent.id, []); partPads.get(parent.id).push({layer: side, box: b, area: Math.max(1e-6, (b[2] - b[0]) * (b[3] - b[1]))}); }
       }
     };
     for (const i of doc.items || []) {
-      if (i.kind === "part") { const fp = defs?.get?.(i.def)?.footprint; for (const p of fp?.pads || []) if (+(p.w ?? p.diameter) > 0) addPad(p, i); continue; }
+      if (i.kind === "part") {
+        const fp = defs?.get?.(i.def)?.footprint || ctx.defOf(i)?.footprint;
+        for (const p of fp?.pads || []) if (+(p.w ?? p.diameter) > 0) addPad(p, i);
+        continue;
+      }
       if (i.kind === "via" && Number.isFinite(i.x)) { addPad({kind: "via", x: i.x, y: i.y, diameter: +i.diameter || .6, drill: +i.drill || .3, shape: "round", fromLayer: i.fromLayer, toLayer: i.toLayer}, null); continue; }
       if (i.kind === "pad") { addPad(i, null); continue; }
       const l = index.get(i.layer || "Top");
@@ -531,33 +626,34 @@ globalThis.WaffleThermal = (() => {
     if (assumed) notes.push(assumed + " unpoured polygon" + (assumed === 1 ? " is" : "s are") + " assumed solid.");
     // Heat.
     const q = L.map(() => new Float64Array(n));
+    let gTop = null;
     const sources = {parts: [], pdn: 0, pdnSeries: 0, pdnNets: []};
-    let resolved = null;
-    try { resolved = opts.project && globalThis.WaffleVariants?.resolve ? WaffleVariants.resolve(opts.project) : null; } catch { resolved = null; }
-    const sch = new Map();
-    for (const d of opts.project?.documents || []) if (d.kind === "schematic") for (const i of d.items || []) if (i.kind === "part" && i.link) sch.set(i.link, i);
-    const partBoardPowerOverride = opts.partBoardPower || null; // optional Map(id -> W into board) from coupled two-resistor iteration
     if (S.includeParts) {
-      const list = powers(doc, defs, opts.project, S);
+      const list = powers(doc, defs, opts.project, S, ctx);
       for (const pw of list) {
-        const part = doc.items.find(i => i.id === pw.id), pads = partPads.get(pw.id);
-        const def = part ? defs?.get?.(resolved?.[part.link || part.id]?.def || part.def) : null;
-        const pkg = packageModel(part, def, part?.link ? sch.get(part.link) : null, resolved?.[part?.link || part?.id], S, pads);
-        const qBoard = partBoardPowerOverride?.has(pw.id) ? partBoardPowerOverride.get(pw.id) : pw.power * pkg.boardFrac;
-        if (pads?.length) { const tot = pads.reduce((s, p) => s + p.area, 0); for (const p of pads) deposit(q[p.layer], G, p.box, qBoard * p.area / tot); }
-        else if (part) deposit(q[part.layer === "Bottom" ? nl - 1 : 0], G, [part.x - 1, part.y - 1, part.x + 1, part.y + 1], qBoard);
-        sources.parts.push({ref: pw.ref, id: pw.id, power: pw.power, boardPower: qBoard, source: pw.source, pkg, pads: pads || null});
+        const part = ctx.byId.get(pw.id), pads = partPads.get(pw.id);
+        const r = ctx.resolvedOf(part), def = ctx.defOf(part);
+        const pkg = packageModel(part, def, part?.link ? ctx.sch.get(part.link) : null, r, S, pads);
+        const q0 = pw.power * pkg.boardFrac;
+        const gEff = pkg.rTop != null && pkg.rTop > 0 ? 1 / (Math.max(.05, pkg.thetaJB) + pkg.rTop) : 0;
+        const boxes = partBoxes(part, pads, nl, ctx.sideLayer);
+        const tot = boxes.reduce((s, p) => s + p.area, 0);
+        if (tot > 0) {
+          for (const p of boxes) {
+            const frac = p.area / tot;
+            deposit(q[p.layer], G, p.box, q0 * frac);
+            if (gEff > 0) {
+              if (!gTop) gTop = L.map(() => null);
+              if (!gTop[p.layer]) gTop[p.layer] = new Float64Array(n);
+              deposit(gTop[p.layer], G, p.box, gEff * frac);
+            }
+          }
+        }
+        sources.parts.push({ref: pw.ref, id: pw.id, power: pw.power, boardPower: q0, source: pw.source, pkg, pads: pads || null});
       }
       if (list.ignored?.length) notes.push("\"Power\" on " + list.ignored.slice(0, 8).join(", ") + (list.ignored.length > 8 ? " …" : "") + " reads as a rating (passive part) and is not counted; enter dissipation in the panel or as \"Power Dissipation\".");
     }
-    if (S.includePDN && opts.pdn?.length) {
-      for (const res of opts.pdn) {
-        if (!res) continue;
-        const add = depositPDN(res, q, G, index, doc, defs, opts.tempField);
-        if (add.copper > 0) { sources.pdn += add.copper; sources.pdnNets.push(res.meta?.net); }
-        if (add.series > 0) sources.pdnSeries += add.series;
-      }
-    }
+    addPDNSources(doc, defs, S, opts.pdn, q, G, index, opts.tempField, ctx, sources);
     const sinks = [];
     for (const s of S.sinks) {
       const ring = s.points ? flat(s.points) : flat([[s.box[0], s.box[1]], [s.box[2], s.box[1]], [s.box[2], s.box[3]], [s.box[0], s.box[3]]]);
@@ -565,23 +661,34 @@ globalThis.WaffleThermal = (() => {
     }
     const outline = [flat(outer), ...holes.map(flat)];
     return {x0, y0, nx, ny, h, outline, kCu: K_CU, plating: S.plating, layers: L, gaps: st.gaps, vias, hTop: S.hTop, hBottom: S.hBottom,
-      edge: {mode: S.edge, h: S.hEdge}, sinks, q, tol: 1e-6, maxIter: 20000,
+      edge: {mode: S.edge, h: S.hEdge}, sinks, q, ...(gTop ? {gTop} : {}), tol: 1e-6, maxIter: 20000,
       meta: {notes, sources, setup: S, thickness: st.thickness, board: bx}};
+  }
+  function sampleTempField(tf, l, x, y) {
+    if (!tf?.T) return NaN;
+    const arr = tf.T[l] || tf.T[0];
+    if (!arr) return NaN;
+    const fx = (x - tf.x0) / tf.h - .5, fy = (y - tf.y0) / tf.h - .5;
+    const ix = Math.max(0, Math.min(tf.nx - 1, Math.floor(fx))), iy = Math.max(0, Math.min(tf.ny - 1, Math.floor(fy)));
+    const ix1 = Math.min(tf.nx - 1, ix + 1), iy1 = Math.min(tf.ny - 1, iy + 1);
+    const sx = Math.max(0, Math.min(1, fx - ix)), sy = Math.max(0, Math.min(1, fy - iy));
+    const t00 = arr[iy * tf.nx + ix], t10 = arr[iy * tf.nx + ix1], t01 = arr[iy1 * tf.nx + ix], t11 = arr[iy1 * tf.nx + ix1];
+    const v = t00 * (1 - sx) * (1 - sy) + t10 * sx * (1 - sy) + t01 * (1 - sx) * sy + t11 * sx * sy;
+    return fin(v) ? Math.max(-55, Math.min(400, v)) : NaN;
   }
   // PDN result -> I²R per thermal cell (planar copper, 1D tracks, via barrels, and series parts);
   // copper losses scaled to match res.power. Returns {copper, series} in W.
-  function depositPDN(res, q, G, index, doc, defs, tempField) {
+  function depositPDN(res, q, G, index, doc, defs, tempField, ctx) {
     const P = globalThis.WafflePDN, CS = globalThis.WaffleCopperSolver, EM = globalThis.WaffleElectricalMaterial;
     const baseRho = res.rho ?? P?.rhoAt?.(res.meta?.temperature ?? 25) ?? EM.RHO20;
+    const sampleT = CS?.sampleTempField || sampleTempField;
     const rhoAtPos = (l, x, y) => {
-      if (!tempField?.T?.[l]) return baseRho;
-      const ix = Math.max(0, Math.min(tempField.nx - 1, Math.floor((x - tempField.x0) / tempField.h)));
-      const iy = Math.max(0, Math.min(tempField.ny - 1, Math.floor((y - tempField.y0) / tempField.h)));
-      const T = tempField.T[l][iy * tempField.nx + ix];
-      return fin(T) ? EM.rhoAt(Math.max(-55, Math.min(400, T))) : baseRho;
+      const T = sampleT(tempField, l, x, y);
+      return fin(T) ? EM.rhoAt(T) : baseRho;
     };
     const cu = CS?.copperStack ? CS.copperStack(doc, defs) : [];
-    const tOf = k => cu.find(l => l.key === k)?.t || .035;
+    const tMap = new Map(cu.map(l => [l.key, l.t]));
+    const tOf = k => tMap.get(k) || .035;
     const tmp = new Map(), {x0, y0, nx, ny, h} = G;
     const at = (l, x, y, w) => {
       const ix = Math.floor((x - x0) / h), iy = Math.floor((y - y0) / h);
@@ -628,7 +735,7 @@ globalThis.WaffleThermal = (() => {
     let seriesSum = 0;
     for (const s of res.series || []) {
       if (!(s.power > 0) || !s.at) continue;
-      const part = (doc.items || []).find(i => i.kind === "part" && (i.ref || i.id) === s.ref);
+      const part = ctx ? ctx.byRef.get(s.ref) : (doc.items || []).find(i => i.kind === "part" && (i.ref || i.id) === s.ref);
       const li = part?.layer === "Bottom" ? q.length - 1 : 0;
       seriesSum += deposit(q[li], G, [s.at[0] - 1, s.at[1] - 1, s.at[0] + 1, s.at[1] + 1], s.power);
     }
@@ -658,7 +765,7 @@ globalThis.WaffleThermal = (() => {
     return globalThis.WaffleCopperSolver.runSolver(j, options, {
       compute: (job, onProgress) => core().compute(job, onProgress),
       makeWorker, markBroken() { workerBroken = true; },
-      transfers(plain) { return plain.q.map(a => a.buffer); },
+      transfers(plain) { return (plain.q || []).map(a => a.buffer); },
       failed: "The thermal worker failed."});
   }
 
@@ -706,48 +813,74 @@ globalThis.WaffleThermal = (() => {
     if (ix < 0 || iy < 0 || ix >= nx || iy >= ny) return NaN;
     return res.layers[li]?.t[iy * nx + ix];
   }
-  // Pad-area-weighted average temperature rise under a component's pads (fallback to part centre).
+  // Pad-area-weighted average temperature rise under a component's pads (matching deposit() weights).
   function samplePartBoard(res, li, pads, fallbackPt) {
-    if (pads?.length) {
-      const {x0, y0, nx, ny, h} = res.grid, arr = res.layers[li]?.t;
-      if (arr) {
-        let num = 0, den = 0;
-        for (const p of pads) {
-          const a = Math.max(0, Math.floor((p.box[0] - x0) / h)), b = Math.min(nx - 1, Math.floor((p.box[2] - x0) / h));
-          const c = Math.max(0, Math.floor((p.box[1] - y0) / h)), d = Math.min(ny - 1, Math.floor((p.box[3] - y0) / h));
-          let pSum = 0, pCnt = 0;
-          for (let iy = c; iy <= d; iy++) for (let ix = a; ix <= b; ix++) {
-            const v = arr[iy * nx + ix];
-            if (fin(v)) { pSum += v; pCnt++; }
-          }
-          if (pCnt > 0) { num += (pSum / pCnt) * p.area; den += p.area; }
+    const boxes = pads?.length ? pads : (fallbackPt && fin(fallbackPt[0]) && fin(fallbackPt[1])
+      ? [{box: [fallbackPt[0] - 1, fallbackPt[1] - 1, fallbackPt[0] + 1, fallbackPt[1] + 1], area: 4}] : []);
+    const {x0, y0, nx, ny, h} = res.grid, arr = res.layers[li]?.t;
+    if (boxes.length && arr) {
+      let num = 0, den = 0;
+      for (const p of boxes) {
+        const box = p.box;
+        const a = Math.max(0, Math.floor((box[0] - x0) / h)), b = Math.min(nx - 1, Math.floor((box[2] - x0) / h));
+        const c = Math.max(0, Math.floor((box[1] - y0) / h)), d = Math.min(ny - 1, Math.floor((box[3] - y0) / h));
+        if (b < a || d < c) continue;
+        const boxArea = Math.max(1e-12, (box[2] - box[0]) * (box[3] - box[1]));
+        if (!(box[2] > box[0]) || !(box[3] > box[1])) {
+          const v = arr[c * nx + a];
+          if (fin(v)) { num += v * p.area; den += p.area; }
+          continue;
         }
-        if (den > 0) return num / den;
+        for (let iy = c; iy <= d; iy++) for (let ix = a; ix <= b; ix++) {
+          const ox = Math.min(box[2], x0 + (ix + 1) * h) - Math.max(box[0], x0 + ix * h);
+          const oy = Math.min(box[3], y0 + (iy + 1) * h) - Math.max(box[1], y0 + iy * h);
+          if (!(ox > 0 && oy > 0)) continue;
+          const v = arr[iy * nx + ix];
+          if (fin(v)) { const w = p.area * ox * oy / boxArea; num += v * w; den += w; }
+        }
       }
+      if (den > 0) return num / den;
     }
     return fallbackPt ? sample(res, li, fallbackPt) : NaN;
   }
   function report(doc, defs, j, res, opts = {}) {
-    const S = j.meta.setup, parts = (doc.items || []).filter(i => i.kind === "part");
-    const hs = hotspots(res, j.layers, opts).map(x => { const p = partAt(doc, x.at, parts); return {layer: x.layer, rise: r2(x.rise), temperature: r2(S.ambient + x.rise), at: [r4(x.at[0]), r4(x.at[1])], ref: p?.ref || null, id: p?.id || null}; });
+    const S = j.meta.setup, ctx = opts._ctx || partContext(doc, defs, opts.project);
+    const hs = hotspots(res, j.layers, opts).map(x => { const p = partAt(doc, x.at, ctx.parts); return {layer: x.layer, rise: r2(x.rise), temperature: r2(S.ambient + x.rise), at: [r4(x.at[0]), r4(x.at[1])], ref: p?.ref || null, id: p?.id || null}; });
     const partRows = j.meta.sources.parts.map(s => {
-      const p = parts.find(i => i.id === s.id), li = p?.layer === "Bottom" ? res.layers.length - 1 : 0;
+      const p = ctx.byId.get(s.id), li = ctx.sideLayer(p, res.layers.length);
       const v = samplePartBoard(res, li, s.pads, p ? [p.x, p.y] : null);
       const pkg = s.pkg || {thetaJB: 35, thetaJC: null, rTop: null, tjMax: 125, thetaSource: "estimated"};
       const junc = solveJunction(s.power, v, S.ambient, pkg);
+      if (fin(v)) s.boardPower = junc.pBoard;
       return {ref: s.ref, id: s.id, power: r4(s.power), boardPower: r4(junc.pBoard), topPower: r4(junc.pTop), source: s.source,
-        rise: r2(v), temperature: fin(v) ? r2(S.ambient + v) : null,
+        rise: fin(v) ? r2(v) : null, temperature: fin(v) ? r2(S.ambient + v) : null,
         tj: fin(junc.tj) ? r2(junc.tj) : null, tjMax: pkg.tjMax, margin: fin(junc.margin) ? r2(junc.margin) : null,
         thetaJB: pkg.thetaJB, thetaJC: pkg.thetaJC, thetaSource: pkg.thetaSource, status: junc.status,
         at: p ? [r4(p.x), r4(p.y)] : null};
-    }).sort((a, b) => (b.tj ?? b.rise ?? 0) - (a.tj ?? a.rise ?? 0));
+    }).sort((a, b) => {
+      const ka = fin(a.tj) ? a.tj : fin(a.rise) ? a.rise : -Infinity;
+      const kb = fin(b.tj) ? b.tj : fin(b.rise) ? b.rise : -Infinity;
+      return ka === kb ? 0 : kb - ka;
+    });
     const maxTj = partRows.reduce((m, p) => p.tj != null && p.tj > m ? p.tj : m, -Infinity);
     const overTj = partRows.filter(p => p.status === "fail").length;
     const totalPower = j.meta.sources.parts.reduce((s, p) => s + p.power, 0) + j.meta.sources.pdn + (j.meta.sources.pdnSeries || 0);
     const notes = [...j.meta.notes, ...(res.notes || [])];
     if (!(totalPower > 0)) notes.push("No heat source: give parts a \"Power Dissipation\" parameter (W) or a value in the panel, or include the PDN Analyzer's losses.");
-    const boardDeposited = j.meta.sources.parts.reduce((s, p) => s + (p.boardPower ?? p.power), 0) + j.meta.sources.pdn + (j.meta.sources.pdnSeries || 0);
-    if (Math.abs(res.balance) > .02 && boardDeposited > 0) notes.push("Energy balance is off by " + (res.balance * 100).toFixed(1) + " %; raise the solver accuracy (finer pitch).");
+    if (Math.abs(res.balance) > .02 && res.power > 0) notes.push("Energy balance is off by " + (res.balance * 100).toFixed(1) + " %; raise the solver accuracy (finer pitch).");
+    const hasTwoResistor = j.meta.sources.parts.some(s => s.pkg?.rTop != null);
+    const assumptions = [
+      ASSUMPTIONS[0],
+      ASSUMPTIONS[1],
+      ASSUMPTIONS[2],
+      hasTwoResistor
+        ? "Component heat splits between the board under each part's pads (θJB) and top-side cooling (θJC + θCA or body convection) for parts with θJC; parts without θJC inject all power into the board."
+        : ASSUMPTIONS[3],
+      ASSUMPTIONS[4],
+      opts.coupled
+        ? "Coupled electro-thermal iteration updates copper resistivity ρ(T) spatially from the solved board temperature field until convergence."
+        : ASSUMPTIONS[5]
+    ];
     return {summary: {ambient: S.ambient, maxRise: r2(res.tMax), maxTemperature: r2(S.ambient + res.tMax), maxJunction: maxTj === -Infinity ? null : r2(maxTj), overJunctionLimit: overTj,
       at: res.tMaxAt ? [r4(res.tMaxAt[0]), r4(res.tMaxAt[1])] : null, layer: res.layers[res.tMaxLayer]?.key || null,
       power: r4(totalPower), partsPower: r4(j.meta.sources.parts.reduce((s, p) => s + p.power, 0)), pdnPower: r4(j.meta.sources.pdn), pdnSeriesPower: r4(j.meta.sources.pdnSeries || 0), pdnNets: j.meta.sources.pdnNets,
@@ -756,12 +889,12 @@ globalThis.WaffleThermal = (() => {
     layers: res.layers.map(l => ({layer: l.key, maxRise: r2(l.max), meanRise: r2(l.mean), at: l.maxAt ? [r4(l.maxAt[0]), r4(l.maxAt[1])] : null})),
     hotspots: hs, parts: partRows, boundaries: {hTop: S.hTop, hBottom: S.hBottom, air: S.air, edge: S.edge, hEdge: S.hEdge, sinks: S.sinks.length},
     ...(opts.coupled ? {coupled: opts.coupled} : {}),
-    notes: [...new Set(notes)], assumptions: ASSUMPTIONS};
+    notes: [...new Set(notes)], assumptions};
   }
   // Synchronous: PDN (when asked and saved), job, solve, report.
-  function pdnResults(doc, defs, setup, project, opts = {}) {
+  function pdnResults(doc, defs, opts = {}) {
     const P = globalThis.WafflePDN, out = [], notes = [];
-    if (!P) return {out, notes: ["PDN losses need the PDN Analyzer module."]};
+    if (!P) return {out, notes: ["PDN losses need the PDN Analyzer module."], reports: []};
     const saved = opts.pdnSetup ? P.normalize(opts.pdnSetup) : P.read(doc);
     const enabled = saved.nets.filter(x => x.enabled);
     if (!enabled.length) { notes.push("No PDN Analyzer setup is saved with this board, so I²R losses are not included."); return {out, notes, reports: []}; }
@@ -785,58 +918,70 @@ globalThis.WaffleThermal = (() => {
         reports.push(r.report);
       } catch (e) { notes.push("PDN " + n.net + ": " + e.message); }
     }
-    void setup; void project;
     return {out, notes, reports};
   }
-  // Coupled electro-thermal fixed-point iteration:
-  //   T^(k)(x,y,l) -> PDN with spatial ρ(T) -> I²R + two-resistor part heat -> Thermal -> T^(k+1)
-  // Under-relaxed for stability; detects convergence and thermal runaway.
-  function analyzeCoupled(doc, defs, setup, opts = {}) {
-    const S = normalize(setup ?? read(doc));
+  // Coupled electro-thermal state machine shared by synchronous analyzeCoupled() and async runCoupled().
+  function createCoupledState(doc, defs, S, opts = {}) {
     const maxIter = Math.max(1, opts.maxIter ?? S.maxCoupledIter ?? 6);
     const tolC = opts.tolC ?? S.coupledTolC ?? .5;
     const tolV = opts.tolV ?? 1e-4;
     const omega = opts.damping ?? .75;
+    const ctx = partContext(doc, defs, opts.project);
+    const baseJob = job(doc, defs, S, {project: opts.project, pdn: [], _ctx: ctx});
+    const qParts = baseJob.q.map(a => Float64Array.from(a));
+    const baseSourcesParts = baseJob.meta.sources.parts;
+    const baseNotes = baseJob.meta.notes;
+    const G = {x0: baseJob.x0, y0: baseJob.y0, nx: baseJob.nx, ny: baseJob.ny, h: baseJob.h};
+    const index = new Map(baseJob.layers.map((l, i) => [l.key, i]));
     const history = [];
-    let tempField = null, prevRise = null, prevWorstDrop = 0, partBoardPower = null;
+    let tempField = null, prevRise = null, prevWorstDrop = 0;
     let lastJob = null, lastRes = null, lastPdn = null, lastPdnReports = [], converged = false, runaway = false, lastDeltaT = Infinity;
-    for (let iter = 0; iter < maxIter; iter++) {
-      let pdn = [], pnotes = [], pdnReports = [];
-      if (S.includePDN) {
-        const pr = pdnResults(doc, defs, S, opts.project, {pdnSetup: opts.pdnSetup, tempField});
-        pdn = pr.out; pnotes = pr.notes; pdnReports = pr.reports || [];
-      }
-      const j = job(doc, defs, S, {project: opts.project, pdn, tempField, partBoardPower});
-      j.meta.notes.push(...pnotes);
-      const res = Object.assign(solve(j), {meta: j.meta});
-      // Under-relax temperature field for iterations k >= 1 to guarantee fixed-point convergence.
+
+    function buildIterJob(pdn, pnotes) {
+      const q = qParts.map(a => Float64Array.from(a));
+      const sources = {parts: baseSourcesParts.map(p => ({...p})), pdn: 0, pdnSeries: 0, pdnNets: []};
+      addPDNSources(doc, defs, S, pdn, q, G, index, tempField, ctx, sources);
+      const meta = {...baseJob.meta, notes: [...baseNotes, ...pnotes], sources};
+      return {...baseJob, q, meta};
+    }
+    function step(iter, pdn, pdnReports, res, iterJob) {
       let maxDeltaT = 0;
       if (prevRise && prevRise.length === res.layers.length && prevRise[0].length === res.layers[0].t.length) {
-        let newMax = 0;
+        const gr = res.grid, bf = res.board;
+        let tMax = -Infinity, tMaxAt = null, tMaxLayer = -1;
         for (let l = 0; l < res.layers.length; l++) {
           const cur = res.layers[l].t, old = prevRise[l];
-          let layMax = 0;
+          let mx = -Infinity, at = null, sum = 0, cnt = 0;
           for (let c = 0; c < cur.length; c++) {
             if (!fin(cur[c]) || !fin(old[c])) continue;
             const d = Math.abs(cur[c] - old[c]);
             if (d > maxDeltaT) maxDeltaT = d;
             const mixed = omega * cur[c] + (1 - omega) * old[c];
             cur[c] = mixed;
-            if (mixed > layMax) layMax = mixed;
+            const w = bf ? bf[c] : 1;
+            if (w > 0) { sum += mixed * w; cnt += w; }
+            if (mixed > mx) { mx = mixed; at = c; }
           }
-          res.layers[l].max = layMax;
-          if (layMax > newMax) newMax = layMax;
+          const cx = at == null ? null : [gr.x0 + ((at % gr.nx) + .5) * gr.h, gr.y0 + (Math.floor(at / gr.nx) + .5) * gr.h];
+          res.layers[l].max = mx === -Infinity ? 0 : mx;
+          res.layers[l].maxAt = cx;
+          res.layers[l].mean = cnt ? sum / cnt : 0;
+          if (mx > tMax) { tMax = mx; tMaxAt = cx; tMaxLayer = l; }
         }
-        res.tMax = newMax;
+        res.tMax = tMax === -Infinity ? 0 : tMax;
+        res.tMaxAt = tMaxAt;
+        res.tMaxLayer = tMaxLayer;
       } else {
-        maxDeltaT = res.tMax;
+        for (let l = 0; l < res.layers.length; l++) {
+          const cur = res.layers[l].t;
+          for (let c = 0; c < cur.length; c++) if (fin(cur[c]) && Math.abs(cur[c]) > maxDeltaT) maxDeltaT = Math.abs(cur[c]);
+        }
       }
       const worstDrop = pdnReports.reduce((m, r) => Math.max(m, ...r.loads.map(l => l.drop || 0)), 0);
       const maxDeltaV = iter > 0 ? Math.abs(worstDrop - prevWorstDrop) : worstDrop;
-      const pdnPowerW = j.meta.sources.pdn + (j.meta.sources.pdnSeries || 0);
+      const pdnPowerW = iterJob.meta.sources.pdn + (iterJob.meta.sources.pdnSeries || 0);
       const maxTemp = S.ambient + res.tMax;
       history.push({iter: iter + 1, maxRise: r2(res.tMax), maxTemperature: r2(maxTemp), maxDeltaT: r4(maxDeltaT), pdnPowerW: r4(pdnPowerW), worstDropV: r4(worstDrop), maxDeltaV: r4(maxDeltaV)});
-      // Build absolute temperature field T(x, y, l) for next iteration's spatial ρ(T).
       tempField = {
         x0: res.grid.x0, y0: res.grid.y0, nx: res.grid.nx, ny: res.grid.ny, h: res.grid.h,
         T: res.layers.map(lay => {
@@ -845,39 +990,143 @@ globalThis.WaffleThermal = (() => {
           return abs;
         })
       };
-      // Refine two-resistor top/board heat split for next iteration.
-      partBoardPower = new Map();
-      for (const sp of j.meta.sources.parts) {
-        if (!sp.pkg?.rTop) continue;
-        const part = (doc.items || []).find(i => i.id === sp.id);
-        const li = part?.layer === "Bottom" ? res.layers.length - 1 : 0;
-        const br = samplePartBoard(res, li, sp.pads, part ? [part.x, part.y] : null);
-        const jc = solveJunction(sp.power, br, S.ambient, sp.pkg);
-        if (fin(jc.pBoard)) partBoardPower.set(sp.id, jc.pBoard);
-      }
       prevRise = res.layers.map(l => Float32Array.from(l.t));
       prevWorstDrop = worstDrop;
-      lastJob = j; lastRes = res; lastPdn = pdn; lastPdnReports = pdnReports;
-      if (maxTemp > 350 || (iter >= 2 && maxDeltaT > lastDeltaT * 1.15 && maxTemp > 180)) {
+      lastJob = iterJob; lastRes = res; lastPdn = pdn; lastPdnReports = pdnReports;
+      if ((iter >= 1 && maxTemp > 350) || (iter >= 2 && maxDeltaT > lastDeltaT * 1.15 && maxTemp > 180)) {
         runaway = true;
-        j.meta.notes.push("Coupled electro-thermal iteration stopped: thermal runaway detected (peak " + r2(maxTemp) + " °C).");
-        break;
+        iterJob.meta.notes.push("Coupled electro-thermal iteration stopped: thermal runaway detected (peak " + r2(maxTemp) + " °C).");
+        return {done: true, maxDeltaT};
       }
       lastDeltaT = maxDeltaT;
-      if (iter >= 1 && maxDeltaT <= tolC && maxDeltaV <= tolV) { converged = true; break; }
+      if (iter >= 1 && maxDeltaT <= tolC && maxDeltaV <= tolV) { converged = true; return {done: true, maxDeltaT}; }
+      return {done: false, maxDeltaT};
     }
-    const coupled = {converged, runaway, iterations: history.length, tolC, maxDeltaT: history.length ? history[history.length - 1].maxDeltaT : 0, history};
-    return {job: lastJob, result: lastRes, pdn: lastPdn, pdnReports: lastPdnReports, coupled, report: report(doc, defs, lastJob, lastRes, {...opts, coupled})};
+    function finalize() {
+      const coupled = {converged, runaway, iterations: history.length, tolC, maxDeltaT: history.length ? history[history.length - 1].maxDeltaT : 0, history};
+      return {job: lastJob, result: lastRes, pdn: lastPdn, pdnReports: lastPdnReports, coupled, report: report(doc, defs, lastJob, lastRes, {...opts, coupled, _ctx: ctx})};
+    }
+    return {maxIter, baseJob, getTempField: () => tempField, buildIterJob, step, finalize};
+  }
+  // Coupled electro-thermal fixed-point iteration:
+  //   T^(k)(x,y,l) -> PDN with spatial ρ(T) -> I²R + implicit Norton two-resistor model -> Thermal -> T^(k+1)
+  // Reuses the invariant thermal FVM matrix and MIC(0) preconditioner across iterations.
+  function analyzeCoupled(doc, defs, setup, opts = {}) {
+    const S = normalize(setup ?? read(doc));
+    const state = createCoupledState(doc, defs, S, opts);
+    const prep = core().prepare(state.baseJob);
+    for (let iter = 0; iter < state.maxIter; iter++) {
+      let pdn = [], pnotes = [], pdnReports = [];
+      if (S.includePDN) {
+        const pr = pdnResults(doc, defs, {pdnSetup: opts.pdnSetup, tempField: state.getTempField()});
+        pdn = pr.out; pnotes = pr.notes; pdnReports = pr.reports || [];
+      }
+      const iterJob = state.buildIterJob(pdn, pnotes);
+      const res = Object.assign(core().solvePrepared(prep, iterJob.q, iterJob), {meta: iterJob.meta});
+      if (state.step(iter, pdn, pdnReports, res, iterJob).done) break;
+    }
+    return state.finalize();
+  }
+  async function runPdnStepAsync(doc, defs, opts, isCancelled, setActive, onProgress) {
+    const P = globalThis.WafflePDN, out = [], notes = [], reports = [];
+    if (!P) return {out, notes: ["PDN losses need the PDN Analyzer module."], reports};
+    const saved = opts.pdnSetup ? P.normalize(opts.pdnSetup) : P.read(doc);
+    const enabled = saved.nets.filter(x => x.enabled);
+    if (!enabled.length) { notes.push("No PDN Analyzer setup is saved with this board, so I²R losses are not included."); return {out, notes, reports}; }
+    if (enabled.length > 1 && P.analyzeSystem) {
+      await new Promise(r => setTimeout(r, 0));
+      if (isCancelled()) throw Error("Cancelled.");
+      onProgress?.({phase: "pdn", net: enabled.map(x => x.net).join(", ")});
+      try {
+        const sys = P.analyzeSystem(doc, defs, saved, {tempField: opts.tempField, autoUpstream: true});
+        for (const rr of sys.rails) {
+          out.push(Object.assign(rr.supply, {rho: P.rhoAt(saved.temperature)}));
+          reports.push(rr.report);
+        }
+        for (const rObj of sys.returns.values()) out.push(Object.assign(rObj.res, {rho: P.rhoAt(saved.temperature)}));
+        return {out, notes, reports};
+      } catch (e) { notes.push("Multi-stage PDN: " + e.message); }
+    }
+    for (const n of enabled) {
+      if (isCancelled()) throw Error("Cancelled.");
+      onProgress?.({phase: "pdn", net: n.net});
+      try {
+        const sj = P.job(doc, defs, n, saved, "supply", {tempField: opts.tempField});
+        const supJob = P.run(sj); setActive(supJob);
+        const supply = Object.assign(await supJob.promise, {rho: P.rhoAt(saved.temperature)});
+        let ret = null;
+        if (n.returnNet) {
+          if (isCancelled()) throw Error("Cancelled.");
+          try {
+            const rj = P.job(doc, defs, n, saved, "return", {tempField: opts.tempField});
+            const retJob = P.run(rj); setActive(retJob);
+            ret = Object.assign(await retJob.promise, {rho: P.rhoAt(saved.temperature)});
+          } catch (e) {
+            if (e.message === "Cancelled." || isCancelled()) throw e;
+            supply.meta.notes.push("Return net " + n.returnNet + " not analysed: " + e.message);
+          }
+        }
+        setActive(null);
+        out.push(supply);
+        if (ret) out.push(ret);
+        reports.push(P.report(doc, n, saved, supply, ret));
+      } catch (e) {
+        setActive(null);
+        if (e.message === "Cancelled." || isCancelled()) throw e;
+        notes.push("PDN " + n.net + ": " + e.message);
+      }
+    }
+    return {out, notes, reports};
+  }
+  // Worker-backed cancellable coupled iteration for the UI panel: {promise, cancel}.
+  function runCoupled(doc, defs, setup, opts = {}) {
+    let cancelled = false, active = null, rejectWait = null;
+    const cancel = () => {
+      if (cancelled) return;
+      cancelled = true;
+      active?.cancel?.();
+      active = null;
+      rejectWait?.(Error("Cancelled."));
+    };
+    const promise = (async () => {
+      const S = normalize(setup ?? read(doc));
+      const state = createCoupledState(doc, defs, S, opts);
+      for (let iter = 0; iter < state.maxIter; iter++) {
+        if (cancelled) throw Error("Cancelled.");
+        let pdn = [], pnotes = [], pdnReports = [];
+        if (S.includePDN) {
+          const pr = await new Promise((res, rej) => {
+            rejectWait = rej;
+            runPdnStepAsync(doc, defs, {pdnSetup: opts.pdnSetup, tempField: state.getTempField()}, () => cancelled, h => { active = h; }, v => opts.onProgress?.({...v, iter, maxIter: state.maxIter})).then(res, rej);
+          });
+          rejectWait = null;
+          pdn = pr.out; pnotes = pr.notes; pdnReports = pr.reports || [];
+        }
+        if (cancelled) throw Error("Cancelled.");
+        const iterJob = state.buildIterJob(pdn, pnotes);
+        const thJob = run(iterJob, {onProgress: v => { if (!cancelled) opts.onProgress?.({...v, iter, maxIter: state.maxIter}); }});
+        active = thJob;
+        const res = await thJob.promise;
+        active = null;
+        if (cancelled) throw Error("Cancelled.");
+        const st = state.step(iter, pdn, pdnReports, res, iterJob);
+        opts.onProgress?.({phase: "iter", iter: iter + 1, maxIter: state.maxIter, maxDeltaT: r4(st.maxDeltaT)});
+        if (st.done) break;
+      }
+      return state.finalize();
+    })();
+    return {promise, cancel};
   }
   function analyze(doc, defs, setup, opts = {}) {
     const S = normalize(setup ?? read(doc));
     if (opts.coupled || S.coupled) return analyzeCoupled(doc, defs, S, opts);
+    const ctx = partContext(doc, defs, opts.project);
     let pdn = opts.pdn, pnotes = [];
-    if (!pdn && S.includePDN) ({out: pdn, notes: pnotes} = pdnResults(doc, defs, S, opts.project));
-    const j = job(doc, defs, S, {project: opts.project, pdn});
+    if (!pdn && S.includePDN) ({out: pdn, notes: pnotes} = pdnResults(doc, defs));
+    const j = job(doc, defs, S, {project: opts.project, pdn, _ctx: ctx});
     j.meta.notes.push(...pnotes);
     const res = Object.assign(solve(j), {meta: j.meta});
-    return {job: j, result: res, report: report(doc, defs, j, res, opts)};
+    return {job: j, result: res, report: report(doc, defs, j, res, {...opts, _ctx: ctx})};
   }
   // MCP thermal_map (read-only).
   function headless(a, host) {
@@ -910,6 +1159,6 @@ globalThis.WaffleThermal = (() => {
   const rgb = (t, dark) => palette(dark).rgb(t);
   const gradient = (dark, dir) => palette(dark).gradient(dir);
 
-  return Object.freeze({VERSION, DEFAULTS, AIR, K_CU, ASSUMPTIONS, normalize, read, write, material, stack, powers, parsePower, packageModel, solveJunction, job, depositPDN, solve, run, report, hotspots, sample, analyze, analyzeCoupled, pdnResults, headless,
+  return Object.freeze({VERSION, DEFAULTS, AIR, K_CU, ASSUMPTIONS, normalize, read, write, material, stack, powers, parsePower, packageModel, solveJunction, job, depositPDN, solve, run, report, hotspots, sample, analyze, analyzeCoupled, runCoupled, pdnResults, headless,
     ramp, rgb, gradient, RAMP_LIGHT, RAMP_DARK, core: () => core()});
 })();

@@ -180,6 +180,12 @@ globalThis.WafflePrefs = (() => {
       globalThis.WaffleForeignDrafts?.configure(active);
     }
     if (SNAP[key]) { try { globalThis.WafflePCBEdit?.setSnap?.(SNAP[key], value); host()?.redraw?.(); } catch {} return; }
+    if (key === "routing.liveReturnPath") {
+      globalThis.WaffleNavCommon?.setChecked?.("return-path-live", !!value);
+      if (value && host()?.liveRoute?.() && !globalThis.WaffleReturnPath) globalThis.WaffleLazy?.need?.("WaffleReturnPath")?.then?.(() => host()?.invalidate?.(), () => {});
+      else host()?.invalidate?.();
+      return;
+    }
     if (LIVE.test(key)) host()?.setPref?.(key, value);
     if (key === "schematic.singleNegation") globalThis.WaffleSchAppearance?.singleNegation?.(value, true); // redraws
   }
@@ -803,7 +809,7 @@ globalThis.WafflePrefs = (() => {
   if (doc) {
     const ready = () => {
       const h = host();
-      for (const k of ["pcb.rerouteOnDrag", "pcb.smartGuides", "pcb.hud", "pcb.designatorsFollow", "pcb.trackWidth", "pcb.showRatsnest"]) if (k in values) apply(k, values[k]);
+      for (const k of ["pcb.rerouteOnDrag", "pcb.smartGuides", "pcb.hud", "pcb.designatorsFollow", "pcb.trackWidth", "pcb.showRatsnest", "routing.liveReturnPath"]) if (k in values) apply(k, values[k]);
       for (const k of Object.keys(SNAP)) if (k in values && globalThis.WafflePCBEdit?.snapPrefs?.[SNAP[k]] !== values[k]) apply(k, values[k]);
       const K = globalThis.WaffleKeymap;
       const add = (id, title, run, defaultKeys) => {

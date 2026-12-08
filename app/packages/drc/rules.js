@@ -1156,7 +1156,8 @@ globalThis.WaffleRules = (() => {
   }
   // Net groups for Matched Lengths rules. Each net belongs to the first
   // (highest-priority) rule that scopes it.
-  const XS_SCOPE=r=>!!r?.scopePlan?.dependencies?.some(k=>k==="relation:xsignal"||k==="relation:xsignalclass");
+  const hasXsDep=plan=>!!plan?.dependencies?.some(k=>k==="relation:xsignal"||k==="relation:xsignalclass");
+  const XS_SCOPE=r=>hasXsDep(r?.scopePlan)||hasXsDep(r?.scope2Plan);
   function matchedGroups(board,options={}){
     const R=options.compiled??compile(migrate(options.rules??stored(board,options.project)),{doc:board,project:options.project,explicit:options.rules!=null});
     if(!R.byType.matchedLengths.length)return [];
@@ -3360,9 +3361,13 @@ globalThis.WaffleRules = (() => {
       if(!t.fields.length){fs.append(el("p","This rule has no values. Every net in scope is checked.","rules-help"));return fs;}
       for(const f of t.fields){
         if(f.kind==="length")grid.append(field(f.label,lengthInput(r,f,()=>r,f.key,f.label),f.info?"Used by routing tools. Not checked.":null));
-        else if(f.kind==="ps"){const n=el("input");n.type="number";if(!f.signed)n.min="0";n.step="0.1";n.value=r[f.key]==null?"":String(r[f.key]);n.placeholder=f.optional?"none":"";n.setAttribute("aria-label",f.label);
+        else if(f.kind==="ps"){const n=el("input");n.type="number";n.min=f.signed?"-1000000":"0";n.max="1000000";n.step="0.1";n.value=r[f.key]==null?"":String(r[f.key]);n.placeholder=f.optional?"none":"";n.setAttribute("aria-label",f.label);
           numberField(n,r,[f.key],{unit:"ps",min:f.signed?-1e6:0,max:1e6,optional:!!f.optional});
-          n.onchange=()=>{const t=n.value.trim();if(!t&&f.optional){r[f.key]=null;feedback.textContent="";return;}const v=Number(t);if(!Number.isFinite(v)||(f.signed?Math.abs(v)>1e6:(v<0||v>1e6))){n.value=r[f.key]==null?"":String(r[f.key]);return report(Error(f.label+(f.signed?" must be a delay from -1000000 to 1000000 ps.":" must be a delay from 0 to 1000000 ps.")));}r[f.key]=v;feedback.textContent="";};
+          n.onchange=()=>{const t=n.value.trim(),had=own(r,f.key),before=r[f.key],v=!t?null:Number(t);
+            if(v==null)r[f.key]=null;else r[f.key]=v;
+            try{checkField(f,v,f.label);checkRanges(r);}
+            catch(e){if(had)r[f.key]=before;else delete r[f.key];n.value=before==null?"":String(before);n.setAttribute("aria-invalid","true");n.dataset.numericError=e.message;return report(e);}
+            n.removeAttribute("aria-invalid");delete n.dataset.numericError;feedback.textContent="";};
           grid.append(field(f.label,n));}
         else if(f.kind==="volts"){const n=el("input");n.type="number";n.step="any";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label);
           numberField(n,r,[f.key],{unit:"V"});

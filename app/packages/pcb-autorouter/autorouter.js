@@ -1453,7 +1453,8 @@ globalThis.WaffleAutorouter = (() => {
   // fn({shape, layers:"all"|[names]|{from,to}, net, kind, id, item, parent, pad, hole})
   function eachCopper(doc, defs, fn) {
     const At = A(), {padLayer,padPlanes} = globalThis.WafflePCBAppearance;
-    const copper = () => globalThis.WaffleStackup?.copperLayers(doc,defs) || ["Top","Bottom"];
+    let cuCache = null;
+    const copper = () => cuCache ??= globalThis.WaffleStackup?.copperLayers(doc,defs) || ["Top","Bottom"];
     const isCopper = k => copperIndex(k) >= 0;
     const keep = k => k === "Keepout" || /keep.?out/i.test(k || "");
     function viaLayers(i) {
@@ -1464,16 +1465,17 @@ globalThis.WaffleAutorouter = (() => {
       const VS = globalThis.WaffleViaStack;
       if (VS && (i.backdrill || i.stackMode && i.stackMode !== "simple")) {
         const c = parent ? At.world([i.x, i.y], parent) : [i.x, i.y];
-        for (const key of copper()) {
-          const p = VS.padOn(i, key, doc, defs);
+        const cu = copper();
+        for (const key of cu) {
+          const p = VS.padOn(i, key);
           const shape = p.diameter > 0 && padShape({...i, w: p.diameter, h: p.diameter, shape: p.shape}, parent);
           if (shape) fn({shape, layers: [key], net, kind: "via", id, item: i, ...(parent && {parent, slot})});
         }
         if (i.backdrill) {
-          for (const op of VS.drillSpans(i, doc, defs)) {
+          for (const op of VS.drillSpans(i, cu)) {
             if (op.role !== "backdrill" || !(op.drill > 0)) continue;
             const lo = VS.copperIndex(op.from), hi = VS.copperIndex(op.to);
-            const layers = copper().filter(k => {const idx = VS.copperIndex(k); return idx >= Math.min(lo, hi) && idx <= Math.max(lo, hi);});
+            const layers = cu.filter(k => {const idx = VS.copperIndex(k); return idx >= Math.min(lo, hi) && idx <= Math.max(lo, hi);});
             if (layers.length) fn({shape: {k: 0, c, r: op.drill / 2}, layers, net: "", kind: "hole", id, item: i, ...(parent && {parent, slot})});
           }
         }

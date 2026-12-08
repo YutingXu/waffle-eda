@@ -120,7 +120,8 @@ MODULES = {
     "format-2-models": _app("kernel/format2/format-2-models", "zipjs-deflate", "source-file", "sexpr", "zip"),
     "pcb-pours": _app("packages/pcb-pours/pcb-pours", "base64"),
     "pcb-net-labels": _app("shell/canvas-host/pcb-net-labels", "pcb-pours"),
-    "stackup": _app("packages/pcb-stackup/stackup", "model"),
+    "stackup-materials": _app("packages/pcb-stackup/stackup-materials"),
+    "stackup": _app("packages/pcb-stackup/stackup", "model", "stackup-materials"),
     "mask-openings": _app("kernel/geometry/mask-openings", "pcb-appearance", "rules", "viastack"),
     "pick-and-place": _app("packages/fab-outputs/pick-and-place", "model", "pcb-appearance"),
     "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place"),
@@ -271,7 +272,7 @@ MODULES = {
     "thermal": _app("packages/thermal/thermal", "model", "stackup", "pcb-pours", "copper-solver", "pdn", "variants", "board-shape", optional=True),
     "stress": _app("packages/stress/stress", "model", "sch-objects", "hierarchy", "variants", "electrical-material", optional=True),
     "rule-sets": _app("packages/drc/rule-sets", "rules", "fab-profiles", optional=True),
-    "impedance": _app("packages/impedance/impedance", optional=True),
+    "impedance": _app("packages/impedance/impedance", "stackup-materials", optional=True),
     # Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions and ranked fixes for an impedance spec.
     "impedance-plan": _app("packages/impedance/impedance-plan", "stackup", "impedance", "rigid-flex", optional=True),
     "dfa": _app("packages/dfm-dfa/dfa", "rules", optional=True),

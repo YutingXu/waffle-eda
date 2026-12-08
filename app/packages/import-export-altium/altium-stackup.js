@@ -26,8 +26,11 @@ globalThis.WaffleAltiumStackup = (() => {
     Signal: OZ, Plane: OZ, Dielectric: 0.2, "Solder Mask": 0.01016,
     Overlay: 0, "Surface Finish": 0.0001, Coverlay: 0.0125, Adhesive: 0.025, Stiffener: 0.2
   };
-  const DK_TYPES = new Set(["Dielectric", "Solder Mask", "Coverlay", "Adhesive", "Stiffener"]);
-  const DF_TYPES = new Set(["Dielectric", "Solder Mask", "Coverlay", "Adhesive"]);
+  const M = () => globalThis.WaffleStackupMaterials;
+  const DK_FALLBACK = new Set(["Dielectric", "Solder Mask", "Coverlay", "Adhesive", "Stiffener"]);
+  const DF_FALLBACK = new Set(["Dielectric", "Solder Mask", "Coverlay", "Adhesive"]);
+  const hasDk = t => M()?.hasDk ? M().hasDk(t) : DK_FALLBACK.has(t);
+  const hasDf = t => M()?.hasDf ? M().hasDf(t) : DF_FALLBACK.has(t);
 
   function decodeInput(input) {
     if (typeof input === "string") return input.replace(/^\uFEFF/, "");
@@ -172,11 +175,11 @@ globalThis.WaffleAltiumStackup = (() => {
     const out = {type, name, material, thickness: round(thickness, 6)};
     if (type === "Dielectric") out.dielectric = mapped.dielectric || "Core";
 
-    if (DK_TYPES.has(type)) {
+    if (hasDk(type)) {
       const dk = parseNumber(raw.$LSM$DIELECTRICCONSTANT ?? raw.DIELCONST);
       if (dk != null && dk >= 1 && dk <= 20) out.dk = dk;
     }
-    if (DF_TYPES.has(type)) {
+    if (hasDf(type)) {
       const df = parseNumber(raw.$LSM$LOSSTANGENT);
       if (df != null && df >= 0 && df <= 1) out.df = df;
       const freqRaw = raw.$LSM$FREQUENCY ?? raw.$LSM$DKFREQUENCY;
@@ -196,11 +199,21 @@ globalThis.WaffleAltiumStackup = (() => {
       if (rc != null && rc >= 10 && rc <= 95) out.resinPct = round(rc, 2);
     }
     if (isCopperType(type)) {
-      const rqMm = parseLengthMm(raw.$LSM$ROUGHNESS ?? raw.$LSM$ROUGHNESSFACTOR ?? raw.COPPERROUGHNESS);
+      const hrRaw = raw.$LSM$HURAYRADIUS ?? raw.$LSM$SNOWBALLRADIUS;
+      const hrMm = hrRaw != null ? parseLengthMm(hrRaw) : null;
+      const rqRaw = raw.$LSM$ROUGHNESS ?? raw.$LSM$ROUGHNESSFACTOR ?? raw.COPPERROUGHNESS;
+      const rqMm = rqRaw != null ? parseLengthMm(rqRaw) : null;
       const modelRaw = String(raw.$LSM$ROUGHNESSMODEL || "").toLowerCase();
       const model = /huray/.test(modelRaw) ? "huray" : /groisse/.test(modelRaw) ? "groisse" : "hammerstad";
-      if (rqMm != null && rqMm > 0) out.roughness = {model, rq:round(rqMm * 1000, 4)};
-      else if (/huray|groisse/.test(modelRaw)) out.roughness = {model, rq:1};
+      if (model === "huray") {
+        const rqUm = rqMm != null ? round(rqMm * 1000, 4) : (hrMm == null ? 1 : null);
+        const hrUm = hrMm != null ? round(hrMm * 1000, 4) : (rqUm != null ? round(rqUm * 0.5, 4) : 0.5);
+        out.roughness = {model:"huray", ...(rqUm != null ? {rq:rqUm} : {}), hurayRadius:hrUm, hurayN:14, hurayAhex:9.4};
+      } else if (rqMm != null && (rqMm > 0 || (rqMm === 0 && rqRaw != null && rqRaw !== ""))) {
+        out.roughness = {model, rq:round(rqMm * 1000, 4)};
+      } else if (model === "groisse") {
+        out.roughness = {model, rq:1};
+      }
     }
     return out;
   }

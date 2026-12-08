@@ -136,6 +136,33 @@ globalThis.WaffleStackupMaterials = (() => {
     finish:SURFACE_FINISHES
   });
 
+  const categories_has_dk = Object.freeze(["Dielectric", "Solder Mask", "Coverlay", "Adhesive", "Stiffener"]);
+  const categories_has_df = Object.freeze(["Dielectric", "Solder Mask", "Coverlay", "Adhesive"]);
+  const hasDk = type => categories_has_dk.includes(type);
+  const hasDf = type => categories_has_df.includes(type);
+  const DISPERSION_MODES = Object.freeze(["djordjevic-sarkar", "table", "static"]);
+  const MATERIAL_KINDS = Object.freeze(["core", "prepreg", "both"]);
+  const FOIL_MODELS = Object.freeze(["hammerstad", "groisse", "huray"]);
+  const num = (v, lo, hi, digits) => {
+    if (v == null || v === "" || typeof v === "boolean") return null;
+    const x = Number(v);
+    return Number.isFinite(x) && x >= lo && x <= hi ? (digits != null ? round(x, digits) : x) : null;
+  };
+  function cleanDkTable(raw, fallbackDf) {
+    if (!Array.isArray(raw)) return null;
+    const pts = [];
+    for (const p of raw) {
+      if (!obj(p)) continue;
+      const f = num(p.fGHz ?? p.freq, 0, 1000, 4);
+      const dk = num(p.dk ?? p.er, 1, 20, 4);
+      if (!(f > 0) || dk == null) continue;
+      const df = num(p.df, 0, 1, 6);
+      pts.push({fGHz:f, dk, df:df != null ? df : (fallbackDf ?? 0.02)});
+    }
+    pts.sort((a, b) => a.fGHz - b.fGHz);
+    return pts.length ? pts : null;
+  }
+
   function list(category, custom) {
     const base = CATEGORIES[category] || [];
     const extra = Array.isArray(custom) ? custom.filter(m => m && m.category === category) : [];
@@ -158,15 +185,16 @@ globalThis.WaffleStackupMaterials = (() => {
 
   // Adjust laminate Dk/Df for glass weave style and resin content using a
   // logarithmic Lichtenecker mixture anchored to the laminate's nominal Dk/Df.
-  function glassAdjusted(laminate, glassId, resinPctOverride) {
-    const lam = typeof laminate === "string" ? find(laminate, "laminate") : laminate;
-    const g = typeof glassId === "string" ? find(glassId, "glass") : glassId;
+  function glassAdjusted(laminate, glassId, resinPctOverride, custom) {
+    const lam = typeof laminate === "string" ? find(laminate, "laminate", custom) : laminate;
+    const g = typeof glassId === "string" ? find(glassId, "glass", custom) : glassId;
     if (!lam && !g) return null;
     const baseDk = lam?.dk > 0 ? lam.dk : 4.2;
     const baseDf = lam?.df >= 0 ? lam.df : 0.02;
     if (!g) return {dk:baseDk, df:baseDf, thickness:lam?.thickness ?? null, resinPct:null, spread:false};
-    const rc = Number.isFinite(+resinPctOverride) && +resinPctOverride > 10 && +resinPctOverride < 95 ? +resinPctOverride : g.resinPct;
-    const vr = rc / 100, vg = 1 - vr;
+    const rcOverride = num(resinPctOverride, 10, 95);
+    const rc = rcOverride != null ? rcOverride : g.resinPct;
+    const vr = rc / 100;
     // Anchor nominal laminate values at 55% resin content if resinDk/glassDk are supplied.
     let dk = baseDk, df = baseDf;
     if (lam?.resinDk > 0 && lam?.glassDk > 0) {
@@ -188,15 +216,18 @@ globalThis.WaffleStackupMaterials = (() => {
   }
 
   function roughnessFromFoil(foilId, custom) {
-    const f = find(foilId, "foil", custom);
+    const f = obj(foilId) ? foilId : find(foilId, "foil", custom);
     if (!f) return null;
-    const out = {model:f.model, rq:f.rq};
+    const model = FOIL_MODELS.includes(f.model) ? f.model : "hammerstad";
+    const out = {model};
+    if (f.rq != null && Number.isFinite(+f.rq)) out.rq = +f.rq;
     if (f.rz > 0) out.rz = f.rz;
-    if (f.model === "huray") {
-      out.hurayRadius = f.hurayRadius;
-      out.hurayN = f.hurayN;
-      out.hurayAhex = f.hurayAhex;
+    if (model === "huray") {
+      if (f.hurayRadius != null && Number.isFinite(+f.hurayRadius)) out.hurayRadius = +f.hurayRadius;
+      if (f.hurayN != null && Number.isFinite(+f.hurayN)) out.hurayN = +f.hurayN;
+      if (f.hurayAhex != null && Number.isFinite(+f.hurayAhex)) out.hurayAhex = +f.hurayAhex;
       if (f.sr > 0) out.sr = f.sr;
+      if (f.ratio > 0) out.ratio = f.ratio;
     }
     return out;
   }
@@ -206,13 +237,15 @@ globalThis.WaffleStackupMaterials = (() => {
     if (!layer || !entry) return layer;
     const type = layer.type;
     if (type === "Dielectric" || type === "Coverlay" || type === "Adhesive") {
-      const lam = typeof entry === "string" ? find(entry, "laminate", opts.custom) : entry;
+      const lam = typeof entry === "string"
+        ? (find(entry, "laminate", opts.custom) || (type === "Coverlay" ? find(entry, "mask", opts.custom) : null))
+        : entry;
       if (!lam) return layer;
       layer.materialId = lam.id;
       layer.material = lam.name;
       const g = opts.glassStyle ? find(opts.glassStyle, "glass", opts.custom) : (layer.glassStyle ? find(layer.glassStyle, "glass", opts.custom) : null);
       if (g) {
-        const adj = glassAdjusted(lam, g, opts.resinPct ?? layer.resinPct);
+        const adj = glassAdjusted(lam, g, opts.resinPct ?? layer.resinPct, opts.custom);
         layer.glassStyle = g.id;
         layer.resinPct = adj.resinPct;
         layer.dk = adj.dk;
@@ -221,6 +254,7 @@ globalThis.WaffleStackupMaterials = (() => {
       } else {
         if (lam.dk > 0) layer.dk = lam.dk;
         if (lam.df >= 0) layer.df = lam.df;
+        if (type === "Coverlay" && opts.applyThickness && lam.thickness > 0) layer.thickness = lam.thickness;
       }
       layer.dkFreq = lam.dkFreq > 0 ? lam.dkFreq : 1;
       layer.dispersion = lam.dispersion || "djordjevic-sarkar";
@@ -240,6 +274,12 @@ globalThis.WaffleStackupMaterials = (() => {
       if (m.dk > 0) layer.dk = m.dk;
       if (m.df >= 0) layer.df = m.df;
       layer.dkFreq = m.dkFreq > 0 ? m.dkFreq : 1;
+      layer.dispersion = m.dispersion || "djordjevic-sarkar";
+      if (Array.isArray(m.dkTable) && m.dkTable.length) {
+        layer.dkTable = m.dkTable.map(p => ({fGHz:p.fGHz, dk:p.dk, df:p.df}));
+      } else {
+        delete layer.dkTable;
+      }
       if (m.color) layer.color = m.color;
       return layer;
     }
@@ -256,8 +296,8 @@ globalThis.WaffleStackupMaterials = (() => {
     if (type === "Signal" || type === "Plane") {
       const f = typeof entry === "string" ? find(entry, "foil", opts.custom) : entry;
       if (!f) return layer;
-      layer.foil = f.id;
-      layer.roughness = roughnessFromFoil(f.id, opts.custom);
+      if (f.id) layer.foil = f.id; else delete layer.foil;
+      layer.roughness = roughnessFromFoil(f, opts.custom);
       return layer;
     }
     return layer;
@@ -276,21 +316,37 @@ globalThis.WaffleStackupMaterials = (() => {
       seen.add(category + "|" + id);
       const entry = {id, category, name};
       if (str(m.vendor)) entry.vendor = str(m.vendor);
-      if (Number.isFinite(+m.dk) && +m.dk >= 1 && +m.dk <= 20) entry.dk = round(+m.dk, 4);
-      if (Number.isFinite(+m.df) && +m.df >= 0 && +m.df <= 1) entry.df = round(+m.df, 6);
-      if (Number.isFinite(+m.dkFreq) && +m.dkFreq > 0 && +m.dkFreq <= 1000) entry.dkFreq = round(+m.dkFreq, 4);
-      if (Number.isFinite(+m.thickness) && +m.thickness >= 0 && +m.thickness <= 10) entry.thickness = round(+m.thickness, 6);
-      if (Number.isFinite(+m.resinPct) && +m.resinPct >= 10 && +m.resinPct <= 95) entry.resinPct = round(+m.resinPct, 2);
-      if (Number.isFinite(+m.rq) && +m.rq >= 0 && +m.rq <= 50) entry.rq = round(+m.rq, 4);
-      if (Number.isFinite(+m.rfLossFactor) && +m.rfLossFactor >= 0.5 && +m.rfLossFactor <= 5) entry.rfLossFactor = round(+m.rfLossFactor, 4);
+      if (str(m.note, 400)) entry.note = str(m.note, 400);
+      const dk = num(m.dk, 1, 20, 4); if (dk != null) entry.dk = dk;
+      const df = num(m.df, 0, 1, 6); if (df != null) entry.df = df;
+      const dkFreq = num(m.dkFreq, 0, 1000, 4); if (dkFreq != null && dkFreq > 0) entry.dkFreq = dkFreq;
+      const thickness = num(m.thickness, 0, 10, 6); if (thickness != null) entry.thickness = thickness;
+      const toc = num(m.thicknessOverCopper, 0, 10, 6); if (toc != null) entry.thicknessOverCopper = toc;
+      const resinPct = num(m.resinPct, 10, 95, 2); if (resinPct != null) entry.resinPct = resinPct;
+      const rq = num(m.rq, 0, 50, 4); if (rq != null) entry.rq = rq;
+      const rz = num(m.rz, 0, 200, 4); if (rz != null) entry.rz = rz;
+      const rfLossFactor = num(m.rfLossFactor, 0.5, 5, 4); if (rfLossFactor != null) entry.rfLossFactor = rfLossFactor;
       if (typeof m.color === "string" && /^#[0-9a-fA-F]{6}$/.test(m.color)) entry.color = m.color;
-      if (Array.isArray(m.dkTable)) {
-        const pts = m.dkTable
-          .filter(p => obj(p) && Number.isFinite(+p.fGHz) && +p.fGHz > 0 && Number.isFinite(+p.dk) && +p.dk >= 1 && +p.dk <= 20)
-          .map(p => ({fGHz:round(+p.fGHz, 4), dk:round(+p.dk, 4), df:Number.isFinite(+p.df) && +p.df >= 0 && +p.df <= 1 ? round(+p.df, 6) : (entry.df ?? 0.02)}))
-          .sort((a, b) => a.fGHz - b.fGHz);
-        if (pts.length) entry.dkTable = pts;
-      }
+      if (DISPERSION_MODES.includes(m.dispersion)) entry.dispersion = m.dispersion;
+      if (MATERIAL_KINDS.includes(m.kind)) entry.kind = m.kind;
+      const tg = num(m.tg, 50, 400, 1); if (tg != null) entry.tg = tg;
+      const rDk = num(m.resinDk, 1, 15, 4); if (rDk != null) entry.resinDk = rDk;
+      const rDf = num(m.resinDf, 0, 1, 6); if (rDf != null) entry.resinDf = rDf;
+      const gDk = num(m.glassDk, 1, 15, 4); if (gDk != null) entry.glassDk = gDk;
+      const gDf = num(m.glassDf, 0, 1, 6); if (gDf != null) entry.glassDf = gDf;
+      if (typeof m.spread === "boolean") entry.spread = m.spread;
+      if (str(m.glassType, 40)) entry.glassType = str(m.glassType, 40);
+      const pitch = num(m.pitch, 0, 10, 4); if (pitch != null && pitch > 0) entry.pitch = pitch;
+      if (FOIL_MODELS.includes(m.model)) entry.model = m.model;
+      const hr = num(m.hurayRadius, 0, 50, 4); if (hr != null) entry.hurayRadius = hr;
+      const hn = num(m.hurayN, 0, 500, 2); if (hn != null) entry.hurayN = hn;
+      const ha = num(m.hurayAhex, 0.01, 1000, 3); if (ha != null) entry.hurayAhex = ha;
+      const sr = num(m.sr, 0, 100, 3); if (sr != null) entry.sr = sr;
+      const ratio = num(m.ratio, 0.5, 5, 3); if (ratio != null) entry.ratio = ratio;
+      const cond = num(m.conductivity, 0, 1e9); if (cond != null && cond > 0) entry.conductivity = cond;
+      if (typeof m.leadFree === "boolean") entry.leadFree = m.leadFree;
+      const tbl = cleanDkTable(m.dkTable, entry.df);
+      if (tbl) entry.dkTable = tbl;
       out.push(entry);
     }
     return out;
@@ -298,6 +354,7 @@ globalThis.WaffleStackupMaterials = (() => {
 
   return Object.freeze({
     LAMINATES, GLASS_STYLES, COPPER_FOILS, SOLDER_MASKS, SURFACE_FINISHES,
+    hasDk, hasDf, cleanDkTable,
     list, find, glassAdjusted, roughnessFromFoil, applyToLayer, cleanCustomMaterials
   });
 })();

@@ -185,7 +185,8 @@ exports.activate = function (api, context) {
       frontier = next;
     }
     const sim = await models();
-    const defs = await api.defs.list({fields: ["id", "name", "ibisModel", "models"]}).catch(() => []);
+    let defs = [];
+    try { defs = (await api.defs.list({fields: ["id", "name", "ibisModel", "models"]})) || []; } catch {}
     const ids = new Set(recs.flatMap(r => (r.parts || []).map(p => p.id)));
     const libKeys = new Set();
     for (const [pid, a] of Object.entries(sim.assign || {})) if (ids.has(pid) && a?.model) libKeys.add(a.model);
@@ -197,27 +198,41 @@ exports.activate = function (api, context) {
     for (const key of libKeys) { try { await ibisFor(key); } catch (e) { parsed.set(key, null); st.notice = {level: "warn", text: "IBIS file " + key + ": " + e.message}; } }
     const byName = new Map(sim.models.map(m => [m.name, m.key]));
     const library = k => parsed.get(k) || parsed.get(byName.get(k)) || null;
-    // Pre-layout fallback: if the net has pads but no routed tracks yet, synthesize a ratsnest channel.
-    const preLayout = !first.tracks?.length && first.pads?.length >= 2;
-    const planNets = preLayout ? [CH.syntheticChannel(first)] : recs;
-    const p = EN.plan({nets: planNets, defs, library, assign: sim.assign || {}, driver: o.driver || undefined});
-    let diffPlan = null;
+    // Pre-layout fallback and differential pair plan via shared EN.preparePlan.
     const mateName = o.mateNet || first.diffPair?.mate || "";
+    let mateRec = null;
     if (mateName && mateName !== net) {
-      try {
-        const mateRec = await api.simulation.channel(mateName, {neighbours: 0});
-        const pRec = preLayout ? planNets[0] : first;
-        const nRec = !mateRec.tracks?.length && mateRec.pads?.length >= 2 ? CH.syntheticChannel(mateRec) : mateRec;
-        if (nRec.tracks?.length) diffPlan = EN.planDiff({pos: pRec, neg: nRec, defs, library, assign: sim.assign || {}, driverP: o.driver || undefined});
-      } catch { diffPlan = null; }
+      try { mateRec = await api.simulation.channel(mateName, {neighbours: 0}); } catch (err) { if (o.mateNet) throw err; }
     }
-    return {p, recs, sim, preLayout, diffPlan};
+    let prepared;
+    try {
+      prepared = EN.preparePlan({recs, mateRec, defs, library, assign: sim.assign || {}, driver: o.driver || undefined, driverN: o.driverN || undefined, rDiff: o.rDiff});
+    } catch (err) {
+      if (o.mateNet || !mateRec) throw err;
+      prepared = EN.preparePlan({recs, defs, library, assign: sim.assign || {}, driver: o.driver || undefined});
+    }
+    return {p: prepared.p, recs, sim, preLayout: prepared.preLayout, diffPlan: prepared.diffPlan};
   }
   function simOptions(o) {
     lib();
-    const freq = U.parseEng(o.freq || "100M");
+    const type = o.stimulus || "rise";
+    const freq = typeof o.freq === "number" ? o.freq : U.parseEng(o.freq || "100M");
+    const fVal = freq > 0 ? freq : 100e6;
+    const bitRate = Number(o.bitRate) > 0 ? Number(o.bitRate) : ((type === "prbs7" || type === "prbs9" || type === "pattern") ? fVal : undefined);
     return {corners: o.corners?.length ? o.corners : ["typ"], loss: o.loss !== false, crosstalk: o.crosstalk ? {enabled: true, maxGap: o.gap ?? 0.5, maxVictims: 4} : null,
-      stimulus: {type: o.stimulus || "rise", freq: freq > 0 ? freq : 100e6}, seriesR: o.seriesR, parallel: o.parallel, tstop: o.tstop, limits: o.limits};
+      stimulus: {type, freq: fVal, bitRate, bits: o.bits, bitCount: o.bitCount}, seriesR: o.seriesR, parallel: o.parallel, tstop: o.tstop, limits: o.limits};
+  }
+  async function runGenerator(gen) {
+    let last = Date.now();
+    for (;;) {
+      const x = gen.next();
+      if (x.done) return x.value;
+      if (Date.now() - last > 30) {
+        st.progress = x.value; last = Date.now();
+        await tick();
+        if (st.cancelled) throw Object.assign(Error("Simulation cancelled."), {cancelled: true});
+      }
+    }
   }
   // The whole flow; yields to the event loop between chunks so si.cancel can stop it.
   async function simulateNet(o) {
@@ -225,26 +240,12 @@ exports.activate = function (api, context) {
     const {p, preLayout, diffPlan} = await prepare(o);
     const opts = simOptions(o), jobs = diffPlan ? EN.solveListDiff(diffPlan, opts) : EN.solveList(p, opts);
     const fs = await solveAll(jobs);
-    const g = EN.run(p, fs.solved, opts);
-    let r, last = Date.now();
-    for (;;) {
-      const x = g.next();
-      if (x.done) { r = x.value; break; }
-      if (Date.now() - last > 30) {
-        st.progress = x.value; last = Date.now();
-        await tick();
-        if (st.cancelled) throw Object.assign(Error("Simulation cancelled."), {cancelled: true});
-      }
-    }
+    const r = await runGenerator(EN.run(p, fs.solved, opts));
     r.stats.fieldSolves = jobs.length; r.stats.freshSolves = fs.fresh; r.stats.totalMs = Date.now() - t0;
     r.solved = fs.solved;
     r.preLayout = preLayout;
-    let eyeMetrics = null;
-    if ((opts.stimulus.type === "prbs7" || opts.stimulus.type === "prbs9" || opts.stimulus.type === "clock") && r.stimulus.period) {
-      const rxW = r.waves.find(w => w.role === "receiver" && w.corner === r.corners[0]) || r.waves[0];
-      if (rxW) eyeMetrics = EN.analyzeEye(r.t, rxW.v, {ui: r.stimulus.period / 2});
-    }
-    const diffResult = diffPlan ? EN.simulateDiff(diffPlan, fs.solved, {...opts, eye: st.eye || opts.stimulus.type === "prbs7" || opts.stimulus.type === "prbs9"}) : null;
+    const eyeMetrics = EN.computeEye(r, {eye: o.eye || opts.stimulus.type === "clock"});
+    const diffResult = diffPlan ? EN.simulateDiff(diffPlan, fs.solved, {...opts, eye: !!(o.eye || opts.stimulus.type === "prbs7" || opts.stimulus.type === "prbs9" || opts.stimulus.type === "pattern")}) : null;
     return {r, p, solved: fs.solved, opts, preLayout, diffPlan, diffResult, eyeMetrics};
   }
   async function run(values) {
@@ -254,7 +255,7 @@ exports.activate = function (api, context) {
     st.running = true; st.cancelled = false; st.error = null; st.progress = {stage: "extracting", progress: 0};
     await render();
     try {
-      const out = await simulateNet({net: st.net, mateNet: st.mateNet, driver: st.driver, corners: st.corners, stimulus: st.stimulus, freq: st.freq, loss: st.loss, crosstalk: st.crosstalk, gap: st.gap});
+      const out = await simulateNet({net: st.net, mateNet: st.mateNet, driver: st.driver, corners: st.corners, stimulus: st.stimulus, freq: st.freq, loss: st.loss, crosstalk: st.crosstalk, gap: st.gap, eye: st.eye});
       st.result = out.r; st.plan = out.p; st.solved = out.solved; st.opts = out.opts; st.preLayout = out.preLayout;
       st.diffPlan = out.diffPlan; st.diffResult = out.diffResult; st.eyeMetrics = out.eyeMetrics;
       st.seriesSweep = null; st.parallelSweep = null; st.advice = null; st.tdr = null; st.sparam = null;
@@ -266,7 +267,7 @@ exports.activate = function (api, context) {
     return st.result ? EN.summary(st.result) : {error: st.error};
   }
   function applyForm(v) {
-    if (typeof v.net === "string" && v.net.trim() && v.net.trim() !== st.net) { st.net = v.net.trim(); st.driver = ""; }
+    if (typeof v.net === "string" && v.net.trim() && v.net.trim() !== st.net) { st.net = v.net.trim(); st.driver = ""; st.mateNet = ""; }
     if (typeof v.mateNet === "string") st.mateNet = v.mateNet.trim();
     if (typeof v.driver === "string") st.driver = /^auto/i.test(v.driver) ? "" : v.driver.split(" ")[0];
     if (typeof v.stimulus === "string" && ["rise", "fall", "pulse", "clock", "prbs7", "prbs9"].includes(v.stimulus)) st.stimulus = v.stimulus;
@@ -295,7 +296,7 @@ exports.activate = function (api, context) {
       if (!pick) return;
       list = [typeof pick === "string" ? pick : pick.value];
     }
-    if (list[0] !== st.net) st.driver = "";
+    if (list[0] !== st.net) { st.driver = ""; st.mateNet = ""; }
     st.net = list[0];
   }
   async function sendMessages(auto) {
@@ -309,9 +310,7 @@ exports.activate = function (api, context) {
     if (!st.plan || !st.result) throw Error("Simulate a net first.");
     st.running = true; st.cancelled = false; await render();
     try {
-      const g = EN.sweep(st.plan, st.solved, {kind, sim: {...st.opts, stimulus: {type: "rise"}}, vterm: 0});
-      let r, last = Date.now();
-      for (;;) { const x = g.next(); if (x.done) { r = x.value; break; } if (Date.now() - last > 30) { st.progress = x.value; last = Date.now(); await tick(); if (st.cancelled) throw Object.assign(Error("cancelled"), {cancelled: true}); } }
+      const r = await runGenerator(EN.sweep(st.plan, st.solved, {kind, sim: {...st.opts, stimulus: {type: "rise"}}, vterm: 0}));
       if (kind === "series") st.seriesSweep = r; else st.parallelSweep = r;
     } catch (e) { st.error = e.cancelled ? "Cancelled." : e.message; }
     finally { st.running = false; st.progress = null; }
@@ -412,8 +411,8 @@ exports.activate = function (api, context) {
     if (st.error) view.push({type: "text", level: "error", text: st.error});
     if (r) {
       const corner0 = r.stats.corners[r.corners[0]] || {};
-      view.push({type: "heading", text: "Waveforms · " + r.net});
-      view.push({type: "text", muted: true, text: "Driver " + r.driver.ref + "." + r.driver.pin + " (" + (r.driver.source === "ibis" ? r.driver.model + " · " + r.driver.file : "generic " + r.driver.model) + ") · " +
+      view.push({type: "heading", text: "Waveforms · " + r.net + (st.preLayout ? " (pre-layout)" : "")});
+      view.push({type: "text", muted: true, text: (st.preLayout ? "Pre-layout Manhattan estimate · " : "") + "Driver " + r.driver.ref + "." + r.driver.pin + " (" + (r.driver.source === "ibis" ? r.driver.model + " · " + r.driver.file : "generic " + r.driver.model) + ") · " +
         r.receivers.length + " receiver" + (r.receivers.length === 1 ? "" : "s") + " · edge " + fmt(r.tr, "s") + " · step " + fmt(r.dt, "s") + " · " + corner0.nodes + " nodes · " + (r.stats.totalMs ?? r.stats.ms) + " ms (" + r.stats.fieldSolves + " cross-sections, " + r.stats.freshSolves + " solved now)"});
       view.push(plotData(false));
       view.push({type: "buttons", items: [
@@ -441,14 +440,16 @@ exports.activate = function (api, context) {
           {type: "text", level: em.maskPass ? "info" : "warn", text: "Eye height " + fmt(em.eyeHeight, "V") + " · Eye width " + fmt(em.eyeWidth, "s") + " (" + (em.eyeWidthUI * 100).toFixed(1) + " % UI) · Crossing " + em.crossingPct.toFixed(1) + " % · P-P Jitter " + fmt(em.jitterPP, "s")});
       }
       if (st.diffResult) {
-        const dr = st.diffResult, dm = dr.metrics[0];
+        const dr = st.diffResult, dm = dr.metrics[0], de = dr.eyes?.[0];
         view.push({type: "heading", text: "Differential pair · " + dr.name},
           {type: "text", level: "info", text: "Zdiff " + dr.zdiff.toFixed(1) + " Ω · Zcm " + dr.zcommon.toFixed(1) + " Ω · Coupled " + dr.coupledLength.toFixed(1) + " mm · Skew " + (dm?.skewPs != null ? dm.skewPs.toFixed(1) + " ps" : "—") + " · Vcm p-p " + fmt(dm?.vCmPP, "V") + " · Rdiff " + dr.rDiff + " Ω"});
+        if (de?.ok) view.push({type: "text", level: de.maskPass ? "info" : "warn", text: "Diff eye height " + fmt(de.eyeHeight, "V") + " · Eye width " + fmt(de.eyeWidth, "s") + " (" + (de.eyeWidthUI * 100).toFixed(1) + " % UI) · P-P Jitter " + fmt(de.jitterPP, "s")});
       }
       if (st.tdr) {
-        const td = st.tdr, d = SV.decimate(td.distMM, [td.z], 600, 0, Math.max(10, td.distMM[td.distMM.length - 1] * 0.8));
+        const td = st.tdr, maxDist = td.distMM?.length ? td.distMM[td.distMM.length - 1] : 0;
+        const d = td.distMM?.length ? SV.decimate(td.distMM, [td.z], 600, 0, Math.max(10, maxDist)) : {t: [], ys: [[]]};
         view.push({type: "heading", text: "TDR impedance profile (rise " + fmt(td.rise, "s") + ", Zref " + td.zRef + " Ω)"},
-          {type: "plot", size: "medium", title: "TDR · " + r.net, xLabel: "Distance (mm)", yLabel: "Z (Ω)", xRange: [0, d.t[d.t.length - 1] || 50],
+          {type: "plot", size: "large", title: "TDR · " + r.net, xLabel: "Distance (mm)", yLabel: "Z (Ω)", xRange: [0, d.t[d.t.length - 1] || maxDist || 50],
             series: [{name: "Z_TDR", x: d.t, y: d.ys[0], color: 0}], hlines: [{y: td.zRef, label: td.zRef + " Ω"}]});
         if (td.discontinuities.length) view.push({type: "table", columns: [{key: "d", title: "Distance", align: "right"}, {key: "t", title: "Time", align: "right"}, {key: "z", title: "Z_TDR", align: "right"}, {key: "k", title: "Kind"}],
           rows: td.discontinuities.map(x => ({d: x.distMM + " mm", t: x.tNs + " ns", z: x.zOhm + " Ω", k: x.kind}))});
@@ -458,8 +459,9 @@ exports.activate = function (api, context) {
         const series = sp.kind === "diff"
           ? [{name: "SDD21 (IL)", x: fx, y: sp.sdd21Db, color: 0}, {name: "SDD11 (RL)", x: fx, y: sp.sdd11Db, color: 1}, {name: "SCD21 (Mode Conv)", x: fx, y: sp.scd21Db, color: 2}]
           : [{name: "S21 (IL)", x: fx, y: sp.s21Db, color: 0}, {name: "S11 (RL)", x: fx, y: sp.s11Db, color: 1}];
+        const spName = sp.kind === "diff" && st.diffPlan?.name ? st.diffPlan.name : r.net;
         view.push({type: "heading", text: (sp.kind === "diff" ? "Mixed-mode S-parameters" : "S-parameters") + " (" + sp.zRef + " Ω)"},
-          {type: "plot", size: "medium", title: "S-parameters · " + r.net, xLabel: "Frequency (GHz)", yLabel: "dB", xLog: true, series, hlines: [{y: -3, label: "-3 dB"}, {y: -15, label: "-15 dB"}]},
+          {type: "plot", size: "large", title: "S-parameters · " + spName, xLabel: "Frequency (GHz)", yLabel: "dB", xLog: true, series, hlines: [{y: -3, label: "-3 dB"}, {y: -15, label: "-15 dB"}]},
           {type: "buttons", items: [{label: "Export Touchstone (." + (sp.ports === 4 ? "s4p" : "s2p") + ")…", command: "si.exportTouchstone"}]});
       }
       if (r.crosstalk.length || st.crosstalk) {
@@ -528,7 +530,7 @@ exports.activate = function (api, context) {
   context.subscriptions.push(
     api.commands.register("si.show", guarded(show)),
     api.commands.register("si.simulateNet", guarded(async arg => { await api.ui.registerPanel(PANEL, {title: "Signal Integrity", location: "right", tall: true});
-      if (arg && typeof arg === "object" && arg.net) { st.net = String(arg.net); st.driver = arg.driver || ""; } else { await pickNet(); if (!st.net) return null; }
+      if (arg && typeof arg === "object" && arg.net) { if (String(arg.net) !== st.net) st.mateNet = ""; st.net = String(arg.net); st.driver = arg.driver || ""; if (typeof arg.mateNet === "string") st.mateNet = arg.mateNet; } else { await pickNet(); if (!st.net) return null; }
       await show(); return run(); })),
     api.commands.register("si.run", guarded(values => run(values))),
     api.commands.register("si.cancel", guarded(async () => { st.cancelled = true; return true; })),
@@ -550,7 +552,10 @@ exports.activate = function (api, context) {
     api.commands.register("si.sweep", guarded(kind => sweep(kind === "parallel" ? "parallel" : "series"))),
     api.commands.register("si.advise", guarded(async () => {
       if (!st.plan || !st.solved) throw Error("Simulate a net first.");
-      st.advice = EN.adviseTermination(st.plan, st.solved, {corners: st.corners, loss: st.loss});
+      st.running = true; st.cancelled = false; await render();
+      try { st.advice = await runGenerator(EN.adviseRun(st.plan, st.solved, {corners: st.corners, loss: st.loss})); }
+      catch (e) { st.error = e.cancelled ? "Cancelled." : e.message; }
+      finally { st.running = false; st.progress = null; }
       await render(); return st.advice;
     })),
     api.commands.register("si.tdr", guarded(async () => {
@@ -566,8 +571,9 @@ exports.activate = function (api, context) {
     api.commands.register("si.exportTouchstone", guarded(async () => {
       if (!st.sparam) throw Error("Run S-parameters first.");
       const ext = st.sparam.ports === 4 ? ".s4p" : ".s2p";
-      const txt = EN.exportTouchstone(st.sparam, st.result?.net || "Waffle SI");
-      await api.files.export((st.result?.net || "channel").replace(/[^\w.-]/g, "_") + ext, txt);
+      const label = (st.sparam.ports === 4 && st.diffPlan?.name ? st.diffPlan.name : st.result?.net) || "channel";
+      const txt = EN.exportTouchstone(st.sparam, label);
+      await api.files.export(label.replace(/[^\w.-]/g, "_") + ext, txt);
       return {bytes: txt.length, format: ext};
     })),
     api.commands.register("si.toMessages", guarded(() => sendMessages(false))),
@@ -578,6 +584,9 @@ exports.activate = function (api, context) {
       if (!o.net) throw Error("si.simulate needs {net}.");
       const out = await simulateNet({corners: ["typ"], loss: true, crosstalk: false, gap: 0.5, stimulus: "rise", ...o});
       const s = EN.summary(out.r, {waves: !!o.waves});
+      if (out.preLayout) s.preLayout = true;
+      if (out.eyeMetrics) s.eyeMetrics = o.waves ? out.eyeMetrics : (({traces, ...rest}) => rest)(out.eyeMetrics);
+      if (out.diffResult) s.diffResult = EN.summaryDiff(out.diffResult, {waves: !!o.waves});
       if (o.sweep) s.sweep = EN.drain(EN.sweep(out.p, out.solved, {kind: o.sweep === "parallel" ? "parallel" : "series", sim: {...out.opts, stimulus: {type: "rise"}}}));
       return s;
     }))

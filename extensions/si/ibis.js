@@ -3,12 +3,13 @@
 // for the Signal Integrity extension. It reads the core subset a reflection and crosstalk
 // simulation needs and treats every file as untrusted text:
 //   [IBIS Ver] [File Name] [File Rev] [Comment Char] [Component] [Manufacturer] [Package] [Pin]
-//   [Model Selector] [Model] (Model_type, Polarity, Enable, Vinl, Vinh, Vmeas, Vref, Rref, Cref,
-//   C_comp) [Model Spec] [Voltage Range] [Pullup|Pulldown|POWER Clamp|GND Clamp Reference]
-//   [Temperature Range] [Pullup] [Pulldown] [GND Clamp] [POWER Clamp] [Ramp]
-//   [Rising Waveform] [Falling Waveform] [End].
+//   [Diff Pin] [Series Pin Mapping] [Model Selector] [Model] (Model_type including *_diff and
+//   series types, Polarity, Enable, Vinl, Vinh, Vmeas, Vref, Rref, Cref, C_comp) [Model Spec]
+//   [Receiver Thresholds] [Rgnd] [Rpower] [Rac] [Cac] [R Series] [L Series] [C Series]
+//   [Voltage Range] [Pullup|Pulldown|POWER Clamp|GND Clamp Reference] [Temperature Range]
+//   [Pullup] [Pulldown] [GND Clamp] [POWER Clamp] [Ramp] [Rising Waveform] [Falling Waveform] [End].
 // Everything else (package models, board descriptions, algorithmic and external models, submodels,
-// [Diff Pin] and so on) is skipped with a note, block keywords up to their [End …] keyword.
+// and so on) is skipped with a note, block keywords up to their [End …] keyword.
 //
 // Safety: no eval, no regular expression that can backtrack badly, names kept in Maps (a model
 // called "__proto__" is just a name), and hard limits on bytes, lines, line length, rows, models,

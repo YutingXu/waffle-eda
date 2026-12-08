@@ -2,8 +2,15 @@
 // Stackup material library, glass styles, copper roughness per layer,
 // frequency-dependent Dk/Df, solder mask Df and surface finish tests.
 const assert = require("node:assert/strict");
+if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "impedance", "field-solver", "stackup-materials", "stackup", "altium-stackup"]) {
+for (const m of [
+  "model", "source-file", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip",
+  "vectorize", "pcb-text-rich", "pcb-text", "altium-rules", "rules", "viastack",
+  "board-shape", "board-shape-editing", "rigid-flex", "polygon-pour", "bom",
+  "fab-outputs", "mcad-xml", "ipc2581", "format-2-codec", "format-2-units",
+  "format-2-values", "impedance", "field-solver", "stackup-materials", "stackup", "altium-stackup"
+]) {
   require(appFile(m + ".js"));
 }
 
@@ -145,6 +152,198 @@ const FS = WaffleFieldSolver;
   assert.equal(s.layers[2].glassStyle, "2116");
   assert.equal(s.layers[2].resinPct, 54);
   assert.equal(s.layers[2].dkFreq, 10);
+}
+
+// 5. Custom materials coercion, custom glass/foil/finish round-trips, coverlay-pi & inline foil.
+{
+  const cleaned = M.cleanCustomMaterials([
+    {
+      id:"cust-huray", category:"foil", name:"Custom Huray Foil",
+      model:"huray", rq:0.35, rz:1.8, hurayRadius:0.18, hurayN:12, hurayAhex:8.5, sr:2.1, ratio:1.05,
+      df:null, thickness:"", dkFreq:null, rfLossFactor:null
+    },
+    {
+      id:"cust-glass", category:"glass", name:"Custom Spread 1035",
+      thickness:0.06, resinPct:68, spread:true, glassType:"NE-glass", pitch:0.32
+    },
+    {
+      id:"cust-fin", category:"finish", name:"Custom ENEPIG",
+      thickness:0.00015, conductivity:4.2e7, rfLossFactor:1.14, leadFree:true
+    },
+    {
+      id:"cust-lam", category:"laminate", name:"Custom Megtron",
+      kind:"both", tg:210, dk:3.4, df:0.003, dkFreq:10, dispersion:"table",
+      resinDk:2.8, resinDf:0.0035, glassDk:4.6, glassDf:0.0015,
+      dkTable:[{fGHz:1, dk:3.45, df:0.0025}, {fGHz:10, dk:3.4, df:0.003}]
+    }
+  ]);
+  const [foil, glass, fin, lam] = cleaned;
+  // null/"" must NOT coerce to 0.
+  assert.equal(foil.df, undefined);
+  assert.equal(foil.thickness, undefined);
+  assert.equal(foil.dkFreq, undefined);
+  assert.equal(foil.rfLossFactor, undefined);
+  // Category-specific fields preserved.
+  assert.equal(foil.model, "huray");
+  assert.equal(foil.rz, 1.8);
+  assert.equal(foil.hurayRadius, 0.18);
+  assert.equal(foil.hurayN, 12);
+  assert.equal(foil.hurayAhex, 8.5);
+  assert.equal(foil.sr, 2.1);
+  assert.equal(foil.ratio, 1.05);
+  assert.equal(glass.spread, true);
+  assert.equal(glass.glassType, "NE-glass");
+  assert.equal(glass.pitch, 0.32);
+  assert.equal(fin.conductivity, 4.2e7);
+  assert.equal(fin.leadFree, true);
+  assert.equal(lam.dispersion, "table");
+  assert.equal(lam.tg, 210);
+  assert.equal(lam.resinDk, 2.8);
+  assert.equal(lam.dkTable.length, 2);
+
+  // Custom glass style via glassAdjusted(..., custom) and inclusive 10%/95% resinPct bounds.
+  const adj = M.glassAdjusted(lam, "cust-glass", undefined, cleaned);
+  assert.equal(adj.resinPct, 68);
+  assert.equal(adj.glassStyle, "cust-glass");
+  assert.equal(M.glassAdjusted(lam, "cust-glass", 10, cleaned).resinPct, 10);
+  assert.equal(M.glassAdjusted(lam, "cust-glass", 95, cleaned).resinPct, 95);
+
+  // coverlay-pi is reachable for Coverlay, Solder Mask clears stale dkTable, inline foil works.
+  const cov = S.blank("Coverlay");
+  M.applyToLayer(cov, "coverlay-pi");
+  assert.equal(cov.materialId, "coverlay-pi");
+  assert.equal(cov.dk, 3.4);
+  const sm = {type:"Solder Mask", name:"SM", material:"Old", thickness:0.015, dk:4, df:0.03, dispersion:"table", dkTable:[{fGHz:1, dk:4, df:0.03}]};
+  M.applyToLayer(sm, "lpi-green");
+  assert.equal(sm.dkTable, undefined);
+  assert.equal(sm.dispersion, "djordjevic-sarkar");
+  const sig = {type:"Signal", name:"Top", material:"Copper", thickness:0.035, foil:"HVLP"};
+  M.applyToLayer(sig, {name:"Inline", model:"huray", rq:0.3, hurayRadius:0.15, sr:1.5});
+  assert.equal(sig.foil, undefined);
+  assert.equal(sig.roughness.model, "huray");
+  assert.equal(sig.roughness.hurayRadius, 0.15);
+
+  // fieldSignature distinguishes hurayN / hurayAhex / ratio / rz changes.
+  const stSig = S.preset(4);
+  const gA = {structure:"microstrip", h:0.2, t:0.035, er:4, tanD:0.02, roughness:{model:"huray", hurayRadius:0.25, hurayN:12, hurayAhex:9.0, ratio:1.0}};
+  const gB = {structure:"microstrip", h:0.2, t:0.035, er:4, tanD:0.02, roughness:{model:"huray", hurayRadius:0.25, hurayN:16, hurayAhex:9.0, ratio:1.2}};
+  const pfSig = {type:"single", target:50, tolerance:10, freq:10, policy:"fab"};
+  assert.notEqual(S.fieldSignature(pfSig, {width:0.2}, gA, "normal"), S.fieldSignature(pfSig, {width:0.2}, gB, "normal"));
+}
+
+// 6. Layer-default dispersion, dkTable propagation, stripline dispersion, Huray parity.
+{
+  const stack = S.preset(4);
+  const diel1 = stack.layers.find(l => l.type === "Dielectric");
+  M.applyToLayer(diel1, "megtron6");
+  // Explicitly set core layer to "static": "Layer default" (no profile.dispersion) must NOT override it!
+  const dielStatic = {...diel1, dispersion:"static"};
+  const stStatic = {...stack, layers:stack.layers.map(l => l === diel1 ? dielStatic : l)};
+  const pDefault = {id:"def", name:"50R", type:"single", target:50, tolerance:10, freq:10, layers:{Top:{enabled:true, width:0.2}}};
+  const rStatDef = S.resolveProfileLayer(stStatic, pDefault, "Top");
+  const pForceDS = {...pDefault, dispersion:"djordjevic-sarkar"};
+  const rStatDS = S.resolveProfileLayer(stStatic, pForceDS, "Top");
+  assert.ok(rStatDef.z < rStatDS.z, "Layer default preserves static layer Dk while explicit DS disperses Dk down (raising Z0)");
+
+  // Without profile.freq, non-static Megtron6 (dkFreq: 10) still evaluates dispersed at 1 GHz vs static 10 GHz ref.
+  const pNoFreq = {id:"nf", name:"50R", type:"single", target:50, tolerance:10, layers:{Top:{enabled:true, width:0.2}}};
+  const rMeg1G = S.resolveProfileLayer(stack, pNoFreq, "Top");
+  assert.ok(Math.abs(rMeg1G.geometry.er - 3.6) > 0.01, "Megtron6 dkFreq=10 disperses to 1 GHz when profile.freq is unset");
+
+  // fieldSignature with {fGHz, dispersion} matches applySolvedWidths expectation.
+  const gOpts = {fGHz:10, ...(pDefault.dispersion ? {dispersion:pDefault.dispersion} : null)};
+  const gFixed = I.geometry(stStatic.layers, "Top", null, gOpts);
+  const pFixed = {...pDefault, layers:{Top:{enabled:true, width:0.2}}};
+  assert.equal(S.fieldSignature(pFixed, pFixed.layers.Top, gFixed, "normal"), S.resolveProfileLayer(stStatic, pFixed, "Top").fieldSig);
+
+  // "table" fallback without dkTable aligns across closed-form and 2D field solver.
+  const noTbl = {type:"Dielectric", dk:4.2, df:0.02, dkFreq:1};
+  const cfNoTbl = I.dielectricAt(noTbl, 10, {dispersion:"table"});
+  const dsNoTbl = I.dielectricAt(noTbl, 10, {dispersion:"djordjevic-sarkar"});
+  assert.ok(Math.abs(cfNoTbl.er - dsNoTbl.er) < 1e-9, "table mode without dkTable falls back to Djordjevic-Sarkar like 2D field solver");
+
+  // Geometry forwards dkTable / dkTable1 / dkTable2 / cover.dkTable and _dispersed prevents double dispersion.
+  const gTbl = I.geometry(stack.layers, "Top");
+  assert.ok(Array.isArray(gTbl.dkTable) && gTbl.dkTable.length >= 3, "I.geometry forwards dkTable");
+  const st6 = S.preset(6);
+  M.applyToLayer(st6.layers.find(l => l.type === "Dielectric"), "megtron6");
+  const innerIdx = st6.layers.findIndex(l => l.key === "Inner 2");
+  M.applyToLayer(st6.layers[innerIdx - 1], "fr4-std");
+  M.applyToLayer(st6.layers[innerIdx + 1], "ro4350b");
+  const gSL = I.geometry(st6.layers, "Inner 2");
+  assert.ok(Array.isArray(gSL.dkTable1) && Array.isArray(gSL.dkTable2), "Stripline forwards dkTable1 and dkTable2");
+  const rSL = I.solve({...gSL, w:0.15, freq:10, dispersion:"djordjevic-sarkar"});
+  const gSLDisp = I.geometry(st6.layers, "Inner 2", null, {fGHz:10, dispersion:"djordjevic-sarkar"});
+  const rSLPre = I.solve({...gSLDisp, w:0.15, freq:10});
+  assert.ok(Math.abs(rSL.z - rSLPre.z) < 1e-4, "Direct stripline solve disperses halves matching geometry() dispersion");
+  const fsPre = FS.solve({...gSLDisp, w:0.15}, {fGHz:10, dispersion:"djordjevic-sarkar", quality:"fast"});
+  const fsPreNoDisp = FS.solve({...gSLDisp, w:0.15, freq:10}, {quality:"fast"});
+  assert.ok(Math.abs(fsPre.z - fsPreNoDisp.z) < 1e-4, "_dispersed geometry does not double-disperse in FieldSolver");
+
+  // Altium Huray import + explicit zero radius + missing-radius rq fallback parity across solvers.
+  const altHuray = [
+    "STACKUPVERSION=8",
+    "LAYER_V8_0NAME=Top|LAYER_V8_0TYPEID={F4ECCD87-2CFB-4F37-BE50-4F3A272B4D01}|LAYER_V8_0$LSM$THICKNESS=0.035mm|LAYER_V8_0$LSM$ROUGHNESS=0.25um|LAYER_V8_0$LSM$ROUGHNESSMODEL=Huray",
+    "LAYER_V8_1NAME=Core|LAYER_V8_1TYPEID={136C62EF-1FA6-4897-AE71-7E797B632B92}|LAYER_V8_1$LSM$THICKNESS=0.2mm|LAYER_V8_1$LSM$DIELECTRICCONSTANT=3.6",
+    "LAYER_V8_2NAME=Bottom|LAYER_V8_2TYPEID={F4ECCD87-2CFB-4F37-BE50-4F3A272B4D01}|LAYER_V8_2$LSM$THICKNESS=0.035mm|LAYER_V8_2$LSM$ROUGHNESS=0um|LAYER_V8_2$LSM$ROUGHNESSMODEL=Huray"
+  ].join("|");
+  const parsedHuray = WaffleAltiumStackup.parse(altHuray).stackup;
+  const topRough = parsedHuray.layers[0].roughness;
+  const botRough = parsedHuray.layers[2].roughness;
+  assert.equal(topRough.hurayRadius, 0.125);
+  assert.equal(topRough.hurayN, 14);
+  assert.equal(botRough.rq, 0);
+  assert.equal(botRough.hurayRadius, 0);
+  const kClosed = I.roughnessFactor(topRough, 10);
+  const kField = FS.roughness.huray(10, topRough);
+  assert.ok(Math.abs(kClosed - kField) < 1e-9, "Altium Huray roughnessFactor matches between closed-form and FieldSolver");
+  assert.equal(I.roughnessFactor({model:"huray", hurayRadius:0}, 10), 1, "Explicit hurayRadius=0 gives smooth factor 1");
+  assert.equal(FS.roughness.huray(10, {hurayRadius:0}), 1, "FieldSolver hurayRadius=0 gives smooth factor 1");
+  assert.equal(I.roughnessFactor({model:"huray", rq:0.25}, 10), FS.roughness.huray(10, {rq:0.25}), "Huray missing radius falls back identically on rq");
+  const gFin = {structure:"microstrip", w:0.25, h:0.2, t:0.035, er:4, tanD:0.02, freq:10, roughness:topRough, finishLossFactor:1.15};
+  const sCF = I.solve(gFin), sFS = FS.solve(gFin, {quality:"fast"});
+  assert.ok(Math.abs(sCF.loss.roughnessFactor - sFS.loss.roughnessFactor) < 1e-9, "Both solvers report pure copper roughnessFactor");
+  assert.ok(Math.abs(sCF.loss.finishFactor - sFS.loss.finishFactor) < 1e-9, "Both solvers expose finishFactor consistently");
+}
+
+// 7. Format-2 scalar path scoping & IPC-2581 Huray without rq.
+{
+  const V = WaffleFormat2Values;
+  const docSettings = {
+    mcad:{enclosure:{name:"box", rz:90, gap:1}},
+    meta:{freq:"100", conductivity:"5", sr:"2", rz:"10"},
+    stackup:{layers:[{type:"Signal", name:"Top", thickness:0.035, roughness:{model:"huray", rq:0.5, rz:2.5, sr:1.6}}], impedanceProfiles:[{id:"p1", freq:10.5}]}
+  };
+  const enc = V.encode(docSettings);
+  assert.equal(enc.mcad.enclosure.rz, 90, "mcad.enclosure.rz must remain native integer");
+  assert.equal(enc.stackup.layers[0].roughness.rz, "2.5", "stackup roughness.rz encodes as exact decimal string");
+  assert.equal(enc.stackup.impedanceProfiles[0].freq, "10.5", "stackup impedance profile freq encodes cleanly");
+  const dec = V.decode(enc);
+  assert.equal(dec.mcad.enclosure.rz, 90);
+  assert.equal(dec.meta.freq, "100", "non-stackup metadata string 'freq' stays string");
+  assert.equal(dec.meta.conductivity, "5", "non-stackup metadata string 'conductivity' stays string");
+  assert.equal(dec.meta.sr, "2", "non-stackup metadata string 'sr' stays string");
+  assert.equal(dec.meta.rz, "10", "non-stackup metadata string 'rz' stays string");
+  assert.equal(dec.stackup.layers[0].roughness.rz, 2.5);
+  assert.equal(dec.stackup.impedanceProfiles[0].freq, 10.5);
+  // Standalone layer member record decode preserves stackup scalar decoding.
+  const layerRec = V.encode({type:"Signal", name:"Top", thickness:0.035, roughness:{model:"huray", hurayRadius:0.35, sr:2.4}});
+  const layerDec = V.decode(layerRec);
+  assert.equal(layerDec.roughness.hurayRadius, 0.35);
+  assert.equal(layerDec.roughness.sr, 2.4);
+
+  // IPC-2581 exports Huray specs even without rq, plus glassStyle & resinPct.
+  const proj = WaffleParts.example(), pcb = proj.documents.find(d => d.kind === "pcb");
+  pcb.stackup = S.preset(4);
+  pcb.stackup.layers.find(l => l.key === "Top").roughness = {model:"huray", hurayRadius:0.35, sr:2.4};
+  const d1 = pcb.stackup.layers.find(l => l.type === "Dielectric");
+  d1.glassStyle = "1080"; d1.resinPct = 63;
+  const ipc = WaffleIPC2581.build(proj, pcb);
+  assert.ok(WaffleIPC2581.check(ipc.content).ok, "IPC-2581 check passes for Huray without rq");
+  assert.ok(ipc.content.includes("COPPER_ROUGHNESS_HURAY_RADIUS_UM=0.35"), "IPC-2581 emits Huray radius without rq");
+  assert.ok(ipc.content.includes("COPPER_ROUGHNESS_HURAY_SR=2.4"), "IPC-2581 emits Huray SR without rq");
+  assert.ok(ipc.content.includes('type="GLASS_STYLE"'), "IPC-2581 emits glassStyle");
+  assert.ok(ipc.content.includes('type="RESIN_CONTENT"'), "IPC-2581 emits resinPct");
 }
 
 console.log("PASS stackup material library, glass styles, copper roughness, frequency-dependent Dk/Df, solder mask and surface finish.");

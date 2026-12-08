@@ -2,12 +2,15 @@
 // Dual-side backdrilling and Backdrill Pairs table tests across ViaStack,
 // ViaStubs, Stackup, GeometryMaterial, FabOutputs, View3D and Model mirroring.
 const assert = require("node:assert/strict");
+if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of [
-  "geometry", "resolved-geometry-curves", "model", "pcb-appearance", "spatial",
-  "impedance", "stackup-materials", "stackup", "viastack", "via-stubs",
-  "board-shape-core", "land-contours", "mask-openings", "geometry-material",
-  "view3d-measure-layers"
+  "geometry", "resolved-geometry-curves", "model", "pcb-appearance", "spatial", "parts",
+  "pcb-pours", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "vectorize", "altium-rules", "rules",
+  "impedance", "stackup-materials", "stackup", "viastack", "via-stubs", "rigid-flex",
+  "board-shape-core", "board-shape", "land-contours", "mask-openings", "geometry-material",
+  "polygon-pour", "autorouter", "fab-outputs", "odb-eda", "view3d-measure-layers",
+  "altium-export", "pcb-import"
 ]) {
   require(appFile(m + ".js"));
 }
@@ -154,6 +157,179 @@ const board8 = () => {
   assert.equal(v3.barrels.length, 1);
   assert.equal(v3.backdrills.length, 2, "View3D must emit both top and bottom backdrill bores");
   assert.ok(v3.barrels[0].z0 > 0.1 && v3.barrels[0].z1 < totalZ - 0.1, "Plated barrel trimmed at both ends");
+
+  // View3D extractSnapTargets must trim BOTH top and bottom snap endpoints cleanly.
+  const snapsOuter = WaffleView3DMeasureLayers.extractSnapTargets({definitions:[]}, doc, {defs:new Map()});
+  assert.ok(!snapsOuter.points.some(pt => pt.kind === "via"), "No stale Top/Bottom snap points remain when inner layers hidden");
+  const snaps = WaffleView3DMeasureLayers.extractSnapTargets({definitions:[]}, doc, {defs:new Map(), includeInner:true});
+  const viaSnaps = snaps.points.filter(pt => pt.kind === "via");
+  assert.ok(viaSnaps.some(pt => pt.layer === "Inner 2" && /Inner 2 stub/.test(pt.label)), "Top snap moves to Inner 2 stub");
+  assert.ok(viaSnaps.some(pt => pt.layer === "Inner 4" && /Inner 4 stub/.test(pt.label)), "Bottom snap moves to Inner 4 stub");
+  assert.ok(!viaSnaps.some(pt => pt.layer === "Top" || pt.layer === "Bottom"), "No stale Top/Bottom snap points remain after dual-side backdrill");
+}
+
+// 5. Validation edge cases, backdrillPairs outer-copper depth, footprint pads & mirrorProblem.
+{
+  const doc = board8();
+  const via = {id:"v1", kind:"via", x:10, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"S1",
+    backdrill:{top:{toLayer:"Inner 2", stubMax:0.15, diameter:0.55}, bottom:{toLayer:"Inner 4", stubMax:0.15, diameter:0.6}}};
+  doc.items.push(via);
+
+  // Invalid non-copper stop layer fails validate() rather than silently dropping out.
+  const badSilk = VS.validate({...via, backdrill:{from:"top", toLayer:"Top Overlay", stubMax:0.1}}, doc);
+  assert.equal(badSilk.ok, false, "non-copper stop layer must fail validation");
+  assert.ok(badSilk.messages.some(m => m.level === "error" && m.code === "backdrill"));
+
+  // Dual-side backdrilled via emits only a single capability error when profile disables backdrilling.
+  const dis = VS.validate(via, doc, {profile:{name:"NoBD", backdrill:false}});
+  assert.equal(dis.messages.filter(m => m.code === "capability").length, 1, "emit single capability error on dual-side via");
+
+  // cleanTemplate rejects backdrill diameter === 0.
+  assert.throws(() => VS.cleanTemplate({name:"Bad", diameter:0.6, drill:0.3, backdrill:{from:"top", toLayer:"Inner 2", diameter:0}}), /diameter/);
+
+  // Dual-side backdrills stopping on the SAME inner layer succeed when depths do not overlap.
+  const sameStop = {...via, backdrill:{top:{toLayer:"Inner 3", stubMax:0.05}, bottom:{toLayer:"Inner 3", stubMax:0.05}}};
+  assert.equal(VS.validate(sameStop, doc).ok, true, "same stop layer allowed when stubs do not overlap");
+  assert.ok(VS.backdrillOn(sameStop, "Inner 2") && VS.backdrillOn(sameStop, "Inner 4") && !VS.backdrillOn(sameStop, "Inner 3"));
+
+  // backdrillPairs depth matches VS.measure (excluding outer mask/finish) and scans footprint pads.
+  doc.stackup.backdrillPairs = [{side:"top", toLayer:"Inner 2", stubMax:0.15, oversize:0.2}];
+  const fpId = "fp-bd";
+  const defs = new Map([[fpId, {id:fpId, footprint:{pads:[
+    {kind:"via", x:0, y:0, diameter:0.6, drill:0.3, layer:"Multi", backdrill:{from:"bottom", toLayer:"Inner 5", stubMax:0.15}}
+  ]}}]]);
+  doc.items.push({id:"u1", kind:"part", def:fpId, x:25, y:15, layer:"Top"});
+  const bdPairs = S.backdrillPairs(doc, defs);
+  const topPair = bdPairs.find(p => p.side === "top" && p.toLayer === "Inner 2");
+  assert.equal(topPair.depth, VS.measure(via, doc).backdrills[0].depth, "backdrillPairs depth matches physical outer copper surface");
+  assert.ok(bdPairs.some(p => p.side === "bottom" && p.toLayer === "Inner 5" && p.vias === 1), "footprint-embedded backdrilled via counted");
+
+  // mirrorProblem allows asymmetric backdrillPairs when room uses no backdrills, and blocks when used without mirror pair.
+  assert.equal(S.mirrorProblem(doc, defs, {layers:["Top", "Bottom"], spans:[], backdrills:[]}), null);
+  const asymProblem = S.mirrorProblem(doc, defs, {layers:["Top", "Bottom"], spans:[], backdrills:[{side:"top", toLayer:"Inner 2"}]});
+  assert.ok(asymProblem && /backdrill pair/.test(asymProblem), "missing mirror backdrill pair flagged when room uses it");
+}
+
+// 6. ViaStubs unreachable blind/buried recommendation guard + standalone fallback without VS.
+{
+  const doc = board8();
+  const blind = {id:"vb", kind:"via", x:10, y:10, diameter:0.6, drill:0.3, fromLayer:"Top", toLayer:"Inner 4", net:"BL"};
+  const buried = {id:"vu", kind:"via", x:20, y:10, diameter:0.6, drill:0.3, fromLayer:"Inner 1", toLayer:"Inner 5", net:"BU"};
+  doc.items.push(
+    blind, buried,
+    {id:"tb", kind:"track", points:[[2, 10], [10, 10]], width:0.15, layer:"Top", net:"BL"},
+    {id:"tu", kind:"track", points:[[20, 10], [28, 10]], width:0.15, layer:"Inner 2", net:"BU"}
+  );
+  const rep = ST.report(doc, new Map(), {max:0.1});
+  for (const r of rep.rows) assert.equal(r.recommend, null, r.id + " unreachable outer stub must not get backdrill recommendation");
+
+  // Standalone fallback without WaffleViaStack handles dual-side vias and preserves opposite side.
+  const savedVS = globalThis.WaffleViaStack;
+  try {
+    globalThis.WaffleViaStack = undefined;
+    const dualVia = {id:"vd", kind:"via", x:30, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"DU",
+      backdrill:{top:{toLayer:"Inner 2", stubMax:0.1}, bottom:{toLayer:"Inner 4", stubMax:0.1}}};
+    const d2 = board8();
+    d2.items.push(dualVia, {id:"t2", kind:"track", points:[[25, 10], [30, 10]], width:0.15, layer:"Inner 3", net:"DU"});
+    const repNoVS = ST.report(d2, new Map(), {max:0.25});
+    assert.equal(repNoVS.rows[0].backdrills.length, 2, "ViaStubs standalone fallback reads dual-side backdrills");
+    ST.setBackdrill(dualVia, {from:"top", toLayer:"Inner 3", stubMax:0.15});
+    assert.equal(dualVia.backdrill.bottom.toLayer, "Inner 4", "standalone setBackdrill preserves opposite side");
+  } finally {
+    globalThis.WaffleViaStack = savedVS;
+  }
+}
+
+// 7. PolygonPour inner-layer bore clearance & landExtent, RigidFlex DRC, FabOutputs, ODB++ CADNET, Autorouter, Altium round-trip.
+{
+  const doc = board8();
+  const via = {id:"v1", kind:"via", x:20, y:15, diameter:0.55, drill:0.25, layer:"Multi", net:"SIG",
+    backdrill:{top:{toLayer:"Inner 3", stubMax:0.15, diameter:0.75}, bottom:{toLayer:"Inner 5", stubMax:0.15, diameter:0.95}}};
+  doc.items.push(via);
+  const pointInRegs = (x, y, regs) => {
+    for (const reg of regs || []) {
+      const rs = WafflePolygonPour.rings(reg);
+      const pip = r => {let s = false; for (let i = 0, j = (r.length >> 1) - 1; i < r.length >> 1; j = i++) {const x1 = r[2*j], y1 = r[2*j+1], x2 = r[2*i], y2 = r[2*i+1]; if ((y1 > y) !== (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1)) s = !s;} return s;};
+      if (pip(rs[0]) && !rs.slice(1).some(pip)) return true;
+    }
+    return false;
+  };
+  // Pours on removed intermediate layers (Inner 1 from top, Inner 6 from bottom) must void the backdrill bore;
+  // bottom bore radius is 0.475 + clearance 0.2 = 0.675 (> land radius 0.275 + 0.2 = 0.475).
+  for (const l of ["Inner 1", "Inner 6"]) {
+    const poly = WafflePolygonPour.make([[5, 5], [35, 5], [35, 25], [5, 25]], {id:"p-" + l, layer:l, net:"GND", removeDeadCopper:false});
+    const regs = WafflePolygonPour.pour(doc, null, poly, {clearance:0.2});
+    assert.ok(regs.length >= 1, l + " pour generated");
+    assert.equal(pointInRegs(20, 15, regs), false, l + " pour must NOT flood across removed backdrill bore");
+    if (l === "Inner 6") assert.equal(pointInRegs(20.55, 15, regs), false, "Inner 6 pour clears bottom backdrill bore radius (0.475+0.2)");
+  }
+
+  // FabOutputs drill groups contain both BackDrill-top and BackDrill-bottom.
+  const proj = Waffle.project("FabDual");
+  const fdoc = proj.documents.find(d => d.kind === "pcb");
+  fdoc.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  fdoc.stackup = S.preset(8);
+  fdoc.items.push({...via});
+  const fm = WaffleFabOutputs.analyse(proj, fdoc);
+  const dgroups = WaffleFabOutputs.drillGroups(fm);
+  assert.ok(dgroups.some(g => g.backdrill === "top"), "FabOutputs includes top backdrill group");
+  assert.ok(dgroups.some(g => g.backdrill === "bottom"), "FabOutputs includes bottom backdrill group");
+
+  // ODB++ CADNET excludes BOTH top and bottom test access on dual-side backdrilled vias.
+  const odbEd = WaffleODBData.electrical(
+    fm, {layers:[], copper:new Map()},
+    {units:"UNITS=MM", raw:([x, y]) => [Math.round(x * 1e6), Math.round(y * 1e6)], local:([x, y]) => [Math.round(x * 1e6), Math.round(y * 1e6)], dimension:n => String(n)},
+    {rows:[]}, new Map()
+  );
+  const primaryHit = fm.drills.find(h => !h.backdrill && h.via);
+  odbEd.hole(primaryHit, {number:1}, 0, 1);
+  const odbFiles = new Map();
+  const odbRes = odbEd.write(odbFiles, "step/");
+  assert.equal(odbRes.netPoints, 0, "Dual-side backdrilled via must emit zero accessible Top/Bottom ODB++ CADNET points");
+
+  // RigidFlex flexLayers allows dual-backdrilled via outside flex region's layers, flexVias uses max backdrill bore.
+  const rfDoc = board8();
+  rfDoc.stackup.substacks = [{id:"flex", name:"Flex", flex:true, layers:S.flexLayers(["Inner 3", "Inner 4"], rfDoc.stackup.layers)}];
+  rfDoc.stackup.regions = [
+    {id:"r1", name:"Left", stack:"main", points:[[0, 0], [18, 0], [18, 30], [0, 30]]},
+    {id:"r2", name:"Flex", stack:"flex", points:[[18, 0], [40, 0], [40, 30], [18, 30]]}
+  ];
+  rfDoc.stackup.bends = [{id:"b1", name:"Bend1", a:[28, 0], b:[28, 30], angle:90, radius:1, width:1, dynamic:false}];
+  rfDoc.items.push({id:"vrf", kind:"via", x:27, y:15, diameter:0.55, drill:0.25, layer:"Multi", net:"S1",
+    backdrill:{top:{toLayer:"Inner 3", stubMax:0.1, diameter:0.5}, bottom:{toLayer:"Inner 4", stubMax:0.1, diameter:1.2}}});
+  const rfRules = WaffleRules.create();
+  const rfRule = rfRules.list.find(r => r.type === "flexVias");
+  rfRule.allowInFlex = true; rfRule.bendKeepout = 0.2;
+  const rfRes = WaffleRules.drc(rfDoc, new Map(), rfRules, {types:["flexLayers", "flexVias"]});
+  assert.equal(rfRes.violations.filter(v => v.type === "flexLayers" && v.id === "vrf").length, 0, "dual-side backdrill keeps ends inside flex region");
+  // Bend at x=28 has width=1 -> bend zone x=[27.5..28.5]; center at 27 -> distance to bend zone = 0.5;
+  // bottom backdrill bore radius 0.6 > via drill 0.125/land 0.275, so distance 0.5 - 0.6 < 0 triggers bendKeepout!
+  assert.ok(rfRes.violations.some(v => v.type === "flexVias" && /Bend1/.test(v.title)), "flexVias bend keepout uses max backdrill radius across both sides");
+
+  // Autorouter eachCopper emits both backdrill holes without failing.
+  const arHoles = [];
+  WaffleAutorouter.eachCopper(fdoc, new Map(), o => {if (o.kind === "hole") arHoles.push(o);});
+  assert.equal(arHoles.length, 2, "Autorouter eachCopper emits top and bottom backdrill hole obstacles");
+
+  // Altium export -> import round-trip preserves dual-side backdrills and plane renumbering + BACKDRILLPAIR*.
+  const altDoc = board8();
+  altDoc.stackup.layers.find(l => l.key === "Inner 2").type = "Plane";
+  altDoc.stackup.layers.find(l => l.key === "Inner 5").type = "Plane";
+  altDoc.stackup.backdrillPairs = [
+    {side:"top", toLayer:"Inner 2", stubMax:0.12, diameter:0.55},
+    {side:"bottom", toLayer:"Inner 5", stubMax:0.14, diameter:0.65}
+  ];
+  altDoc.items.push({id:"v-rt", kind:"via", x:12, y:12, diameter:0.7, drill:0.3, layer:"Multi", net:"RT",
+    backdrill:{top:{toLayer:"Inner 2", stubMax:0.12, diameter:0.55}, bottom:{toLayer:"Inner 5", stubMax:0.14, diameter:0.65}}});
+  const altProj = Waffle.project("AltRT");
+  const idxPcb = altProj.documents.findIndex(d => d.kind === "pcb");
+  altProj.documents[idxPcb] = altDoc;
+  const exported = WaffleAltiumExport.exportBoard(altProj, altDoc);
+  const imported = WafflePCB.read(exported.name, null, exported.content);
+  const rtVia = imported.documents[0].items.find(i => i.kind === "via");
+  assert.equal(rtVia.backdrill.top.toLayer, "Inner 2", "Altium round-trip renumbers PLANE1 top backdrill stop layer to Inner 2");
+  assert.equal(rtVia.backdrill.bottom.toLayer, "Inner 5", "Altium round-trip renumbers PLANE2 bottom backdrill stop layer to Inner 5");
+  assert.equal(imported.documents[0].stackup.backdrillPairs?.length, 2, "Altium round-trip preserves BACKDRILLPAIR*");
 }
 
 console.log("PASS dual-side backdrilling and Backdrill Pairs table.");

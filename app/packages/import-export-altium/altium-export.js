@@ -654,10 +654,23 @@ globalThis.WaffleAltiumExport = (() => {
     } else report("No closed board outline available.");
     // Copper layers in stack order: Top (1), Mid n (n+1), Internal Plane p (38+p), Bottom (32).
     const inner = new Set();
+    const viaBackdrills = v => {
+      const VS = globalThis.WaffleViaStack;
+      if (VS?.backdrillsOf) return VS.backdrillsOf(v).map(e => ({from: e.side, toLayer: e.toLayer, stubMax: e.stubMax, diameter: e.diameter}));
+      const bd = v?.backdrill;
+      if (!bd || typeof bd !== "object") return [];
+      if (Array.isArray(bd)) return bd.filter(e => e?.toLayer).map(e => ({from: (e.side ?? e.from) === "bottom" ? "bottom" : "top", toLayer: e.toLayer, stubMax: e.stubMax, diameter: e.diameter}));
+      const list = [];
+      if (bd.top?.toLayer) list.push({from: "top", ...bd.top});
+      if (bd.bottom?.toLayer) list.push({from: "bottom", ...bd.bottom});
+      if (!list.length && bd.toLayer) list.push({from: bd.from === "bottom" ? "bottom" : "top", ...bd});
+      return list;
+    };
     const mark = l => { const m = /^Inner (\d+)$/.exec(l || ""); if (m) inner.add(+m[1]); };
     const markObj = o => {
       if (!o) return;
-      mark(o.layer); mark(o.fromLayer); mark(o.toLayer); mark(o.backdrill?.toLayer);
+      mark(o.layer); mark(o.fromLayer); mark(o.toLayer);
+      for (const bd of viaBackdrills(o)) mark(bd.toLayer);
       if (o.padStack && typeof o.padStack === "object") for (const k of Object.keys(o.padStack)) mark(k);
     };
     for (const i of doc.items) {
@@ -670,6 +683,7 @@ globalThis.WaffleAltiumExport = (() => {
     }
     for (const l of copper) mark(l.key);
     for (const dp of stack?.drillPairs || []) { mark(dp?.from); mark(dp?.to); }
+    for (const bp of stack?.backdrillPairs || []) mark(bp?.toLayer);
     const chain = ["Top", ...[...inner].sort((a, b) => a - b).filter(k => k >= 1 && k <= 30).map(k => "Inner " + k), "Bottom"];
     if ([...inner].some(k => k > 30)) report("Inner layers beyond 30 have no Altium mid layer and were left out.");
     // A layer with plane pours (or stackup type "Plane") is an internal plane, numbered by its
@@ -766,15 +780,6 @@ globalThis.WaffleAltiumExport = (() => {
         if (!backdrillPairMap.has(bk)) backdrillPairMap.set(bk, {from, to, stubMax: bp.stubMax, diameter: bp.diameter});
       }
     }
-    const viaBackdrills = v => {
-      const bd = v.backdrill;
-      if (!bd || typeof bd !== "object") return [];
-      const list = [];
-      if (bd.top?.toLayer) list.push({from: "top", ...bd.top});
-      if (bd.bottom?.toLayer) list.push({from: "bottom", ...bd.bottom});
-      if (!list.length && bd.toLayer) list.push({from: bd.from === "bottom" ? "bottom" : "top", ...bd});
-      return list;
-    };
     const collectViaPairs = v => {
       recordDrillPair(v.fromLayer || "Top", v.toLayer || "Bottom");
       for (const bd of viaBackdrills(v)) {

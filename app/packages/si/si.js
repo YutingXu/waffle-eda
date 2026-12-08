@@ -449,10 +449,25 @@ globalThis.WaffleSI = (() => {
       }
     }
     const holeGrid = new Map();
-    for (const h of holes) { const k = cellKey(Math.floor(h.at[0] / CELL), Math.floor(h.at[1] / CELL)); if (!holeGrid.has(k)) holeGrid.set(k, []); holeGrid.get(k).push(h); }
+    const holeStamp = new Int32Array(holes.length);
+    let holeTick = 0;
+    for (let hi = 0; hi < holes.length; hi++) {
+      const h = holes[hi], hr = Math.max(0, h.r || 0);
+      const hx0 = Math.floor((h.at[0] - hr) / CELL), hx1 = Math.floor((h.at[0] + hr) / CELL);
+      const hy0 = Math.floor((h.at[1] - hr) / CELL), hy1 = Math.floor((h.at[1] + hr) / CELL);
+      for (let cx = hx0; cx <= hx1; cx++) for (let cy = hy0; cy <= hy1; cy++) {
+        const k = cellKey(cx, cy);
+        if (!holeGrid.has(k)) holeGrid.set(k, []);
+        holeGrid.get(k).push(hi);
+      }
+    }
     function holesNear(p, r, visit) {
+      holeTick++;
       const x0 = Math.floor((p[0] - r) / CELL), x1 = Math.floor((p[0] + r) / CELL), y0 = Math.floor((p[1] - r) / CELL), y1 = Math.floor((p[1] + r) / CELL);
-      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) for (const h of holeGrid.get(cellKey(cx, cy)) || []) visit(h);
+      for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+        const list = holeGrid.get(cellKey(cx, cy));
+        if (list) for (let j = 0; j < list.length; j++) { const hi = list[j]; if (holeStamp[hi] !== holeTick) { holeStamp[hi] = holeTick; visit(holes[hi]); } }
+      }
     }
     // Copper indexes, one per layer, built when first asked for. layerSteps builds one in slices.
     if (planeDoc !== doc) {
@@ -1565,6 +1580,6 @@ globalThis.WaffleSI = (() => {
     return {file: p.file || si.dataFiles?.[0]?.entity || "", component: p.component || "", model: p.model || si.name || "", text: p.text || si.text || "", pinMap: si.pinMap || {}};
   }
 
-  return Object.freeze({DEFAULTS, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding,
+  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, solvePiece, regionPieces, referencePieces, refChain, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding,
     state: () => ({result: last, open: isOpen, modes: [...modes], focus: focusNet})});
 })();

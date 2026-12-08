@@ -34,6 +34,7 @@
 globalThis.WaffleWaivers = (() => {
   const G = globalThis, K = () => G.WaffleChecks;
   const HOLDS = Object.freeze(["while-not-worse", "until-changed", "always"]), STORE_VERSION = 1, MAX = 5000, NOTE = 500;
+  const FALLBACK_NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted"]);
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   const stamp = () => new Date().toISOString().slice(0, 19) + "Z";
@@ -60,12 +61,14 @@ globalThis.WaffleWaivers = (() => {
     if (!v.type) return null;
     const d = typeof doc === "string" ? doc : doc?.id ?? null, ids = [...new Set([v.id, v.otherId].filter(x => str(x) && x))].sort(), check = "layout." + v.type;
     // As checks.js fromDRC: net-wide checks are keyed on their net.
-    const net = /^(?:length|matchedLengths|delay|matchedDelays|relativeDelay|unrouted)$/.test(v.type) ? v.net || /^Net (\S+)/.exec(v.title || "")?.[1] : null;
+    const netKeyed = K()?.NET_KEYED || FALLBACK_NET_KEYED;
+    const net = netKeyed.has(v.type) ? v.net || /^Net (\S+)/.exec(v.title || "")?.[1] : null;
     const pad = v.type === "annularRing" ? v.subject?.padKey : null;
     const primitive = v.subject?.legendPrimitive, clearance = v.subject?.clearanceKey;
-    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : "");
+    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : v.xSignal ? "xsignal:" + v.xSignal : "");
     const out = {key: net ? keyOf(check, v.ruleName || "", [], "net:" + net) : keyOf(check, v.ruleName || "", ids, sig), check, source: "drc", domain: "layout", doc: d, objects: ids.map(id => ({doc: d, id})), text: String(v.title || ""),
-      measure: v.actual != null ? {actual: v.actual, required: v.required ?? null, limit: v.limit || "min", unit: "mm"} : null};
+      measure: v.delay ? {actual: v.delay.actual, required: v.delay.required ?? null, limit: v.delay.limit || "min", unit: "ps"} :
+        v.actual != null ? {actual: v.actual, required: v.required ?? null, limit: v.limit || "min", unit: "mm"} : null};
     if (pad) {
       const rule = v.ruleName || "", fallback = v.subject.padFallback;
       Object.defineProperty(out, "keys", {value: [...(fallback ? [keyOf(check, rule, ids, fallback)] : []), keyOf(check, rule, ids)], enumerable: false});
@@ -155,7 +158,7 @@ globalThis.WaffleWaivers = (() => {
   }
   // A measure DRC clipped at zero (an annular ring or an edge distance that is already gone) cannot show
   // that it got worse: such a waiver also needs its objects unchanged.
-  const clipped = m => !!m && m.limit !== "max" && Number.isFinite(m.actual) && m.actual <= 0;
+  const clipped = m => !!m && m.limit !== "max" && m.unit !== "ps" && !(Number.isFinite(m.required) && m.required < 0) && Number.isFinite(m.actual) && m.actual <= 0;
   const meaningOf = v => v?.origin?.kind === "calculation" ? v.raw?.meaning : null;
   // holds | stale | unused, for one record and the violation with its key (if any).
   // gone: the caller checked every problem of the waiver's document and found none with its key while its

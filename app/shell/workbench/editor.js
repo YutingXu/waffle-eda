@@ -16,7 +16,7 @@
   let schematicNetHighlight=null;
   const emptyHighlightMembers={ids:new Set(),pins:[]};
   const dialog=$("library-dialog"), query=$("library-search");
-  let selectedIds=new Set(),clipboard=null,paste=null,layerMode="all";
+  let selectedIds=new Set(),clipboard=null,paste=null,layerMode="all",activeMeanderId=null;
   let guideSession=null,guideResult=null,smartGuides=true,designatorFollow=false;
   let pcbEdit=null; // WafflePCBEdit controller (flip, lock, unions, multi-edit, Find Similar, snap, HUD)
   let layerCache=null,measureStart=null,measureEnd=null,selectionVersion=0,highlightSelectionVersion=-1;
@@ -30,6 +30,7 @@
     const netChosen=keepHighlight&&highlightSelectionVersion===selectionVersion;
     selectedIds=new Set(ids);selectionVersion++;if(netChosen)highlightSelectionVersion=selectionVersion;fieldSel=null;
     selected=selectedIds.has(primary)?primary:selectedIds.values().next().value??null;
+    if(activeMeanderId&&pcb()&&!globalThis.WaffleLength?.meandersOfSelection?.(doc(),selectedIds).includes(activeMeanderId))activeMeanderId=null;
     globalThis.WaffleExtensions?.notify("selectionChanged");navEmit("selection");
   }
   function single(id){assignSelection(id?[id]:[],id);}
@@ -1064,28 +1065,30 @@
     const m=/ \(([^()]{1,4})\)$/.exec(label),u=opt.values?"":opt.length?unit():m?.[1],l=el("label",null,"ui-prop-row"), inp=el(opt.values?"select":"input",null,"ui-field");
     const c=el("span",m?label.slice(0,m.index):label);c.title=c.textContent;l.append(c);if(opt.values){for(const entry of opt.values){const [v,t]=Array.isArray(entry)?entry:[entry,entry];inp.add(new Option(t,v));}}
     else if(opt.length){inp.type="text";inp.inputMode="decimal";inp.autocomplete="off";inp.spellcheck=false;inp.dataset.unit=unit();inp.title="Value in "+unit()+". Suffixes such as mil, mm or in are accepted.";value=value==null?"":String(U.value(value,unit()));}
-    else {inp.type=opt.number?"number":"text";if(opt.number)inp.step=String(opt.step||"any");if(opt.min!=null)inp.min=String(opt.min);}
+    else {inp.type=opt.number?"number":"text";if(opt.number)inp.step=String(opt.step||"any");if(opt.min!=null)inp.min=String(opt.min);if(opt.max!=null)inp.max=String(opt.max);}
     inp.value=value??"";inp.setAttribute("aria-label",label);
     if(opt.length || opt.number || opt.numericUnit) {
       const item=active(),d=doc(),u=opt.length?unit():opt.numericUnit || "";
       const target=opt.key && item ? {scope:"item",documentId:d.id,itemId:item.id,path:[opt.key]} : undefined;
       globalThis.WaffleLazy?.numericField?.(inp,{unit:u,storageUnit:opt.length?"mm":u,nanometres:!!opt.length,
         declaration:opt.valueUnit ? {kind:"part",item,definition:defs.get(item.def),field:"value",documentId:d.id}:undefined,
-        min:opt.min,max:opt.length||opt.number?1e7:undefined,period:opt.period,optional:!!opt.allowEmpty,integer:opt.step===1,target,textValue:!!opt.valueUnit,allowText:!!opt.valueUnit,
+        min:opt.min,max:opt.max??(opt.length||opt.number?1e7:undefined),period:opt.period,optional:!!opt.allowEmpty,integer:opt.step===1,target,textValue:!!opt.valueUnit,allowText:!!opt.valueUnit,
         locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,d.id)});
     }
     inp.onchange=()=>{
       if(opt.length){
-        if(opt.allowEmpty && !inp.value.trim()){update(null);return;}
+        if(opt.allowEmpty && !inp.value.trim()){if(update(null)===false)inp.value=value??"";return;}
         const v=U.parse(inp.value,unit());
-        if(!Number.isFinite(v)||Math.abs(v)>1e7||v<(opt.min??-Infinity)){
-          inp.value=value;
+        if(!Number.isFinite(v)||Math.abs(v)>1e7||v<(opt.min??-Infinity)||v>(opt.max??Infinity)){
+          inp.value=value??"";
           info(!Number.isFinite(v)?"Enter a length such as 0.25mm or 10mil.":Math.abs(v)>1e7?"This length is too large.":opt.minMessage||"Enter a length of at least "+len(opt.min)+".");
           return;
         }
-        update(v);return;
+        if(update(v)===false)inp.value=value??"";return;
       }
-      const v=opt.number?Number(inp.value):opt.values?inp.value:inp.value.trim();if((opt.number&&(!inp.value||!Number.isFinite(v)||Math.abs(v)>1e7||v<(opt.min??-Infinity)))||(!opt.number&&!v&&!opt.allowEmpty)){inp.value=value;return;}update(v);};
+      const raw=inp.value.trim(),v=opt.number?Number(raw):opt.values?inp.value:raw;
+      if((opt.number&&(!raw||!Number.isFinite(v)||Math.abs(v)>1e7||v<(opt.min??-Infinity)||v>(opt.max??Infinity)))||(!opt.number&&!v&&!opt.allowEmpty)){inp.value=value??"";return;}
+      if(update(v)===false)inp.value=value??"";};
     l.append(u?measure(inp,u):inp);parent.append(l);return inp;
   }
   function amend(fn,label,touched,scope){
@@ -1119,6 +1122,7 @@
       const docs=scope?targets.map(docById).filter(Boolean):[doc()];
       for(const d of docs){
         const r=pcbEdit?.settle?.(d),n=globalThis.WaffleDynamicSymbol?.settle?.(project,d);
+        if(d.kind==="pcb"&&d.lengthTuning?.meanders?.length)A.pruneOrphanMeanders(d);
         if(scope&&r?.teardrops?.length&&live?.guardObjects?.(r.teardrops))throw blocked;
         if(touched){
           const s=settled(r,n);
@@ -1209,9 +1213,9 @@
       for(const [kind,n] of counts)row(s,propLabel[kind]||kind,String(n));
       // A whole via fence is selected (clicking one fence via selects its group): fence properties.
       const fenceId=pcb()&&globalThis.WaffleViaFence?WaffleViaFence.fenceOfSelection(d,selectedIds):null;
-      const meanderId=!fenceId&&pcb()&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength?WaffleLength.meanderOfSelection(d,selectedIds):null;
+      const meanderId=!fenceId?activeMeander(d):null;
       if(fenceId)WaffleViaFence.inspector(panel,{...fenceCtx(),fenceId});
-      else if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),ui:{section,row,field,button},startRetune:startMeanderRetune,select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
+      else if(meanderId)inspectMeander(panel,d,meanderId);
       else pcbEdit?.inspectMulti(panel,s);
       return;
     }
@@ -1278,7 +1282,7 @@
       }
       if(pcb())globalThis.WafflePCBDraw?.inspectItem(s,item);
       pcbEdit?.inspectItem(s,item,group);
-      if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength){const meanderId=WaffleLength.meanderOfSelection(d,[item.id]);if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),ui:{section,row,field,button},startRetune:startMeanderRetune,select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});}
+      if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength){const meanderId=activeMeander(d);if(meanderId)inspectMeander(panel,d,meanderId);}
       if(item.kind==="part"){
         const extend=(inspector,target)=>inspector.extend(target,item,def,{pcb:pcb(),unit:unit(),edit:editItem,info,group});
         if(globalThis.WafflePartInspector)extend(WafflePartInspector,s);else globalThis.WaffleLazy?.appendOnLoad("WafflePartInspector",s,extend,info);
@@ -1512,7 +1516,7 @@
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
     for(const w of A.implicitPinWires(d,defs,targets,{selected:ids,query:b=>view.query(d,defs,b)}))ids.add(w.id);
     const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
-    edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(pcb())globalThis.WaffleLength?.cleanupMeanders?.(doc(),ids);if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,[]);
+    edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(pcb())A.pruneOrphanMeanders(doc(),ids);if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,[]);
   }
   function storeSelection(copy,cut){
     if(!copy)return;
@@ -1760,23 +1764,59 @@
   function trackHit(p){return view.hit(doc(),defs,p,{...lineOpts(),kinds:["track"]});}
   // Interactive length tuning (Route menu, T R / T I): the first click picks a track
   // segment, moving previews the meander, the second click commits as one undo step.
+  function activeMeander(d=doc(),at=null){
+    const L=globalThis.WaffleLength;
+    if(!pcb()||!d?.lengthTuning?.meanders?.length||!L)return null;
+    if(at){
+      const hit=L.meanderOfSelection?.(d,selectedIds,at)||L.meanderOfItem?.(d,active(),at);
+      if(hit){activeMeanderId=hit;return hit;}
+    }
+    const list=L.meandersOfSelection?L.meandersOfSelection(d,selectedIds):[];
+    if(activeMeanderId&&list.includes(activeMeanderId))return activeMeanderId;
+    if(list.length)return activeMeanderId=list[0];
+    return L.meanderOfItem?.(d,active(),at)||null;
+  }
+  function inspectMeander(panel,d,meanderId){
+    const L=globalThis.WaffleLength;
+    if(!L||!meanderId)return;
+    const list=(L.meandersOfSelection?.(d,selectedIds)||[]).map(id=>L.meanderById(d,id)).filter(Boolean);
+    L.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),
+      ui:{section,row,field,button,actions:(...b)=>{const a=el("div",null,"inspect-actions");a.append(...b);return a;}},
+      meanders:list,selectMeander:id=>{activeMeanderId=id;inspect();draw();},
+      guard:(ids,label)=>!pcbEdit||pcbEdit.guardLocked(ids,label),
+      startRetune:startMeanderRetune,
+      select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
+  }
+  function commitLengthPlan(d,plan,label){
+    const L=globalThis.WaffleLength;
+    if(!L?.hasPlanChanges?.(plan))return false;
+    const touched=L.touchedOf(d,plan);
+    return edit(()=>L.applyPlan(d,plan,touched),label,touched);
+  }
   function startMeanderRetune(meanderId,kind){
     if(!pcb()||!globalThis.WaffleLength)return;
+    const d=doc(),def=WaffleLength.meanderById?.(d,meanderId);
+    const lockedIds=def?WaffleLength.meanderItems(d,def).map(i=>i.id):[];
+    if(pcbEdit&&lockedIds.length&&!pcbEdit.guardLocked(lockedIds,"Retune meander"))return;
+    let sess;
     try{
-      tool=kind==="pair"?"length-tune-pair":kind==="skew"?"length-tune-skew":"length-tune";
-      lengthSession=WaffleLength.begin(doc(),defs,{meanderId,pair:kind==="pair"||kind==="skew",skew:kind==="skew",revision,project,...lengthPrefs});
-      lengthPointer=null;syncTools();draw();info("Move cursor to retune meander; click to commit, Tab for properties, Escape to cancel.");
-    }catch(e){lengthSession=null;info(e.message);}
+      sess=WaffleLength.begin(d,defs,{meanderId,pair:kind==="pair"||kind==="skew",skew:kind==="skew",revision,project});
+    }catch(e){info(e.message);return;}
+    resetTools();
+    tool=kind==="pair"?"length-tune-pair":kind==="skew"?"length-tune-skew":"length-tune";
+    lengthSession=sess;lengthPointer=null;syncTools();inspect();draw();
+    info("Move cursor to retune meander; click to commit, Tab for properties, Escape to cancel.");
   }
   function lengthClick(p){
     if(lengthSession){
       updateTuning(pointer||p);const s=lengthSession,plan=s.commit(),pr=s.properties();lengthSession=null;lengthPointer=null;
       for(const k of ["style","amplitude","gap","miter","sides","rounding"])if(pr[k]!=null&&!(pr.phase&&k==="style"))lengthPrefs[k]=pr[k];
-      if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length||plan.meanders?.set?.length||plan.meanders?.remove?.length))edit(()=>WaffleLength.applyPlan(doc(),plan),"Length tuning",planItems(plan));
+      commitLengthPlan(doc(),plan,"Length tuning");
       info("Click another track to tune, or Escape to finish.");draw();return;
     }
     const at=pointer||p,item=trackHit(at);
     if(!item){info("Click a track to tune.");return;}
+    if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Length tuning"))return;
     try{lengthSession=WaffleLength.begin(doc(),defs,{trackId:item.id,at,pair:tool!=="length-tune",skew:tool==="length-tune-skew",phase:tool==="length-tune-phase",revision,project,...lengthPrefs});
       lengthPointer=null;updateTuning(at);draw();}
     catch(e){lengthSession=null;info(e.message);}
@@ -2140,14 +2180,26 @@
       setTool(a);info(a==="length-tune-phase"?"Click a track of a differential pair: bumps keep it in phase up to the cursor. 1/2 distance, 3/4 tolerance, [/] rounding, Tab properties.":"Click a track to tune its length. 1/2 amplitude, 3/4 gap, ,/. miter, [/] sawtooth rounding, Tab properties.");break;
     case "meander-retune":case "meander-regenerate":case "meander-remove":{
       if(!pcb()||!globalThis.WaffleLength)break;
-      const d=doc(),mid=WaffleLength.meanderOfSelection(d,selectedIds)||WaffleLength.meanderOfItem(d,active());
+      const d=doc(),ctxTarget=WaffleLength.takeContextTarget?.();
+      const mid=ctxTarget?.id&&WaffleLength.meanderById(d,ctxTarget.id)?ctxTarget.id:activeMeander(d,ctxTarget?.at||pointer);
       if(!mid){info("Select a placed meander first.");break;}
       const def=WaffleLength.meanderById(d,mid);
+      const lockedIds=def?WaffleLength.meanderItems(d,def).map(x=>x.id):[];
+      const label=a==="meander-remove"?"Remove meander":a==="meander-regenerate"?"Regenerate meander":"Retune meander";
+      if(pcbEdit&&lockedIds.length&&!pcbEdit.guardLocked(lockedIds,label))break;
       if(a==="meander-retune"){startMeanderRetune(mid,def?.kind);break;}
       const plan=a==="meander-remove"?WaffleLength.removeMeanderPlan(d,[mid]):WaffleLength.retune(d,defs,[mid],{project});
-      if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length||plan.meanders?.set?.length||plan.meanders?.remove?.length)){
-        edit(()=>WaffleLength.applyPlan(d,plan),a==="meander-remove"?"Remove meander":"Regenerate meander",planItems(plan));
-        info(a==="meander-remove"?"Meander removed":"Meander regenerated");
+      if(commitLengthPlan(d,plan,label)){
+        if(a==="meander-remove"){
+          const sel=plan.add?.length?plan.add.map(x=>x.id):plan.modify?.length?plan.modify.map(m=>m.id):[];
+          assignSelection(sel);syncTools();
+          info("Meander removed");
+        }else{
+          const next=WaffleLength.meanderById(d,mid);
+          if(next)assignSelection(WaffleLength.meanderItems(d,next).map(x=>x.id));
+          syncTools();
+          info(plan.failed?.length?plan.failed[0].reason:"Meander regenerated");
+        }
       }else if(plan?.failed?.length)info(plan.failed[0].reason||"Could not regenerate meander");
       inspect();draw();break;}
     case "layer-controls":if(!pcb()){info("Layer controls are for board layouts.");break;}executeKey(a);break;
@@ -2330,6 +2382,18 @@
     const wire=item.kind==="wire"&&selectedIds.size===1,segment=wire?WaffleWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b)):null;
     beginMoveDrag({kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment,before:null,sticky:true,shift:false});draw();
   }
+  const gripCursor=g=>!g?"":g.v===.5?"ew-resize":g.u===.5?"ns-resize":g.u===g.v?"nwse-resize":"nesw-resize";
+  function meanderGripCursor(grip){
+    const f=grip?.grip?.f;
+    if(!f)return grip?.handle==="amplitude"?"ns-resize":"ew-resize";
+    const dx=grip.handle==="amplitude"?f.vx:f.ux,dy=grip.handle==="amplitude"?f.vy:f.uy;
+    const a=view.worldToScreen([0,0]),b=view.worldToScreen([dx,dy]);
+    const ang=((Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI)%180+180)%180;
+    if(ang<22.5||ang>=157.5)return "ew-resize";
+    if(ang<67.5)return "nwse-resize";
+    if(ang<112.5)return "ns-resize";
+    return "nesw-resize";
+  }
   function hitList(v,d,p,o,limit=8){return v.hits(d,defs,p,o,limit);}
   function pointerDown(e){
     if(drag?.finishing)return;
@@ -2348,7 +2412,6 @@
     // Altium: Ctrl+click (⌘+click on macOS) on copper highlights its net and dims the rest.
     if(pcb()&&e.pointerType!=="touch"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.button===0){act("net-click");return;}
     const gripRadius=6/view.scale(),selectedWire=!pcb()&&!e.shiftKey&&selectedIds.size===1?active():null;
-    const gripCursor=g=>!g?"":g.v===.5?"ew-resize":g.u===.5?"ns-resize":g.u===g.v?"nwse-resize":"nesw-resize";
     const copy=e.pointerType==="touch"&&e.ctrlKey&&globalThis.WaffleTouchPrecision;
     // Schematic: clicking any grip of the selected resizable card resizes it even on the grip's outer half.
     const gripResize=!pcb()&&!e.shiftKey&&!copy&&selectedWire&&!(e.ctrlKey||e.metaKey)&&globalThis.WaffleSchObjects?.resizeAt?.(selectedWire,p,7/view.scale(),doc(),defs);
@@ -2356,8 +2419,10 @@
     // PCB: clicking a grip handle on a selected parametric meander resizes its span or amplitude.
     const meanderGrip=pcb()&&!e.shiftKey&&!copy&&!(e.ctrlKey||e.metaKey)&&selectedIds.size>0&&doc().lengthTuning?.meanders?.length&&globalThis.WaffleLength?.resizeAt?.(doc(),selectedIds,p,7/view.scale());
     if(meanderGrip){
+      if(pcbEdit&&!pcbEdit.guardLocked(WaffleLength.meanderItems(doc(),meanderGrip.def).map(i=>i.id),"Resize meander"))return;
+      activeMeanderId=meanderGrip.meanderId;
       const sess=WaffleLength.beginResize(doc(),defs,meanderGrip.meanderId,meanderGrip.handle,{project,revision});
-      if(sess){drag={kind:"meander-resize",id:e.pointerId,start:s,session:sess,moved:false};canvas.style.cursor=meanderGrip.handle==="amplitude"?"ns-resize":"ew-resize";info("Drag handle to resize meander. Escape cancels.");return;}
+      if(sess){drag={kind:"meander-resize",id:e.pointerId,start:s,session:sess,moved:false};canvas.style.cursor=meanderGripCursor(meanderGrip);info("Drag handle to resize meander. Escape cancels.");return;}
     }
     const onGrip=WaffleWireEdit.endpointAt(selectedWire,p,gripRadius)!==null;
     // Altium: a press on a part's Designator, Comment or visible parameter takes that text, not the part
@@ -2386,11 +2451,13 @@
       const ids=new Set(selectedIds);if(ids.has(hit.id))ids.delete(hit.id);else ids.add(hit.id);
       assignSelection(ids,hit.id);inspect();syncTools();draw();return;
     }
+    const clickedMeander=pcb()&&hit.kind==="track"&&doc().lengthTuning?.meanders?.length?globalThis.WaffleLength?.meanderOfItem?.(doc(),hit,p):null;
     if(!selectedIds.has(hit.id)){
+      activeMeanderId=clickedMeander;
       if(hit.groupId||hit.unionId){assignSelection((pcbEdit?.mates?pcbEdit.mates(doc(),hit):doc().items.filter(i=>i.groupId===hit.groupId)).filter(i=>selectable(i)).map(i=>i.id),hit.id);inspect();syncTools();draw();}
       else choose(hit.id);
     }
-    else {selected=hit.id;syncTools();if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
+    else {selected=hit.id;if(clickedMeander&&clickedMeander!==activeMeanderId){activeMeanderId=clickedMeander;inspect();}syncTools();if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
     if(copy){drag={kind:"copy",id:e.pointerId,start:s,copy:copy.duplicate(navHost,p)};return;}
     const wire=hit.kind==="wire" && selectedIds.size===1;
     const segment=wire?WaffleWireEdit.begin(doc(),hit,defs,p,b=>view.query(doc(),defs,b),{
@@ -2481,14 +2548,20 @@
       const at=drag.session.anchor.map((v,k)=>free?v+p[k]-drag.origin[k]:A.snap(v+p[k]-drag.origin[k],doc().grid));
       if(""+at!==""+drag.last){drag.session.move(at);drag.last=at;invalidateViews(doc(),[drag.item]);}
     }
-    else if(!drag&&!pcb()&&tool==="select"&&e.pointerType!=="touch"){
-      const selItem=selectedIds.size===1?active():null;
-      const g=selItem&&globalThis.WaffleSchObjects?.grips?.(selItem).find(q=>Math.hypot(q.at[0]-p[0],q.at[1]-p[1])<=7/view.scale());
-      const gCur=g?(g.v===.5?"ew-resize":g.u===.5?"ns-resize":g.u===g.v?"nwse-resize":"nesw-resize"):"";
-      const f=!gCur?textAt(p):null,was=fieldHover;fieldHover=f?{id:f.item.id,key:f.key}:null;
-      const nextCur=gCur||(fieldHover?"move":"default");
-      if(canvas.style.cursor!==nextCur)canvas.style.cursor=nextCur;
-      if(was?.id!==fieldHover?.id||was?.key!==fieldHover?.key)drawPointer();
+    else if(!drag&&!space&&tool==="select"&&e.pointerType!=="touch"){
+      if(!pcb()){
+        const selItem=selectedIds.size===1?active():null;
+        const g=selItem&&globalThis.WaffleSchObjects?.grips?.(selItem).find(q=>Math.hypot(q.at[0]-p[0],q.at[1]-p[1])<=7/view.scale());
+        const gCur=gripCursor(g);
+        const f=!gCur?textAt(p):null,was=fieldHover;fieldHover=f?{id:f.item.id,key:f.key}:null;
+        const nextCur=gCur||(fieldHover?"move":"default");
+        if(canvas.style.cursor!==nextCur)canvas.style.cursor=nextCur;
+        if(was?.id!==fieldHover?.id||was?.key!==fieldHover?.key)drawPointer();
+      }else{
+        const mg=selectedIds.size>0&&doc().lengthTuning?.meanders?.length&&globalThis.WaffleLength?.resizeAt?.(doc(),selectedIds,p,7/view.scale());
+        const nextCur=mg?meanderGripCursor(mg):"default";
+        if(canvas.style.cursor!==nextCur)canvas.style.cursor=nextCur;
+      }
     }
     if(drag?.kind==="move"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
       drag.shift=!!e.shiftKey;
@@ -2540,7 +2613,6 @@
     const items=d.resize?d.resize.affected||[d.item]:d.segment?[d.item,...(d.segment.followers||[]).map(f=>f.wire)]:[...d.translation.affected];
     return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow],library:!!(d.flipLibrary||r?.mirrors?.length)};
   }
-  function planItems(plan){const ids=new Set([...(plan?.modify||[]).map(m=>m.id),...(plan?.remove||[])]);return ids.size?doc().items.filter(i=>ids.has(i.id)):[];}
   function sameCopperLayer(term,trackLayer){
     if(term.via){
       if(!term.via.fromLayer&&!term.via.toLayer)return true;
@@ -2611,11 +2683,10 @@
   }
   function finalizeDrag(d,cancel){
     if(d?.kind==="meander-resize"){
-      drag=null;canvas.style.cursor="";
+      drag=null;syncToolCursor();
       if(d.moved&&!cancel){
         const plan=d.session.commit();
-        if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length||plan.meanders?.set?.length||plan.meanders?.remove?.length))
-          edit(()=>WaffleLength.applyPlan(doc(),plan),"Resize meander",planItems(plan));
+        commitLengthPlan(doc(),plan,"Resize meander");
       }else d.session.cancel();
       inspect();draw();return;
     }
@@ -3212,6 +3283,7 @@
     pickPoint:(t,o)=>pickPoint(t,o),hitAt:p=>view.hit(doc(),defs,p,lineOpts()),enclosed:b=>view.enclosed(doc(),defs,b,lineOpts()).filter(i=>selectable(i)),
     selectableItems:()=>doc().items.filter(i=>selectable(i)),beginStickyMove,drag:()=>drag,setLayer:v=>setActiveLayer(v),
     routeTool:()=>routeSession?{presets:()=>routeSession?.presets?.()||null,state:()=>routeSession?.state||{},
+      refresh(){routePointer=null;draw();},
       setWidth(w){const r=routeSession?.setWidth?.(w);routeWidth=r||routeWidth;routeWidthSet=true;routePointer=null;draw();return r;},
       setVia(v){const r=routeSession?.setVia?.(v);routePointer=null;draw();return r;}}:null,
     showUnrouted:()=>showUnrouted,

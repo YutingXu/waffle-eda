@@ -65,6 +65,13 @@ globalThis.WaffleContextMenu = (() => {
   const TAIL = [SEP, ["Show History of This Object", "object-history", {when:ctx => !!ctx.item, run:objectHistory}], ["Add Comment", "comment-add", {run:addComment}], ["Cross Select Mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for This…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {run:showProperties}]];
   // Filter panel (query.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by This", "query-panel", {run:filterByThis, enabled:ctx => ctx.item !== null}];
+  const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
+  const hitMeander = ctx => !!meanderIdOf(ctx);
+  const runMeander = (ctx, action) => {
+    const id = meanderIdOf(ctx);
+    if (id) globalThis.WaffleLength?.setContextTarget?.(id, ctx.point);
+    return ctx.host.act(action);
+  };
   const NET = [
     ["Select Net", "select-net", {when:net, label:ctx => t("ctx.select_net", {net:ctx.net}),
       run:ctx => {if (ctx.host.doc() === ctx.doc) selectNet(ctx.host, ctx.net);}}],
@@ -107,9 +114,9 @@ globalThis.WaffleContextMenu = (() => {
       ["Find Similar Objects…", "find-similar", {kind:"pcb"}],
       FILTER,
       ["Interactive Length Tuning", "length-tune", {kind:"pcb"}],
-      ["Retune Meander", "meander-retune", {kind:"pcb", when:ctx => !!globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item)}],
-      ["Regenerate Meander", "meander-regenerate", {kind:"pcb", when:ctx => !!globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item)}],
-      ["Remove Meander", "meander-remove", {kind:"pcb", when:ctx => !!globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item)}],
+      ["Retune Meander", "meander-retune", {kind:"pcb", when:hitMeander, run:runMeander}],
+      ["Regenerate Meander", "meander-regenerate", {kind:"pcb", when:hitMeander, run:runMeander}],
+      ["Remove Meander", "meander-remove", {kind:"pcb", when:hitMeander, run:runMeander}],
       ["Interactive Bus Routing", "route-bus", {kind:"pcb"}],
       ["Tune Bus Group", "bus-tune-group", {kind:"pcb", when:ctx => ctx.sel.length > 1}],
       ["Re-route Bus", "bus-reroute", {kind:"pcb", when:ctx => !!globalThis.WaffleBusRoute?.owns?.(ctx.item?.id)}],
@@ -968,7 +975,7 @@ globalThis.WaffleContextMenu = (() => {
     const copper = new Set(["track", "arc", "via"]), gone = d.items.filter(i => copper.has(i.kind) && i.net === n && !i.locked);
     if (!gone.length) {host.info(t("ctx.net_no_copper", {net:n})); return;}
     const ids = new Set(gone.map(i => i.id));
-    host.edit(() => {d.items = d.items.filter(i => !ids.has(i.id));});
+    host.edit(() => {d.items = d.items.filter(i => !ids.has(i.id)); (globalThis.Waffle?.pruneOrphanMeanders || globalThis.WaffleLength?.cleanupMeanders)?.(d, ids);});
     host.select([]); host.info(gone.length === 1 ? t("ctx.net_deleted_one", {net:n}) : t("ctx.net_deleted", {count:gone.length, net:n}));
   }
   async function drcFix(host) {

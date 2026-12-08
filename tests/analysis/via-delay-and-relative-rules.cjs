@@ -7,7 +7,9 @@ for (const m of [
   "geometry", "resolved-geometry-curves", "model", "pcb-appearance", "spatial",
   "signals", "design-query-record", "design-query-parser", "design-query-context",
   "design-query-geometry", "design-query", "impedance", "stackup-materials", "stackup",
-  "viastack", "land-contours", "rules", "timing-vision", "xsignals", "length-tuning"
+  "viastack", "land-contours", "rules", "timing-vision", "xsignals", "length-tuning",
+  "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
+  "checks", "waivers", "drc-waivers"
 ]) {
   require(appFile(m + ".js"));
 }
@@ -127,6 +129,229 @@ function makeBoard() {
   const badSet = R.create();
   badSet.list.push(mkRule("relativeDelay", "BadRange", {scope2:WaffleDesignQueryRecord.selector("all"), minOffset:30, maxOffset:10, reference:"max"}));
   assert.throws(() => R.validate(badSet), /must not be less than/);
+}
+
+// 3. Buried vias, viaDelays.pairs & viaDelays.templates precedence, project.viaTemplates,
+//    WaffleViaStack.applyTemplate, layer index 0, and 3+ layer branched via span merging.
+{
+  const doc = makeBoard();
+  const proj = A.project("ViaProj", []);
+  proj.documents = [doc];
+  const projTpl = VS.addTemplate(proj, {name:"ProjTpl 6.75ps", diameter:0.35, drill:0.15, fromLayer:"Inner 2", toLayer:"Inner 5", delay:6.75});
+  const brdTpl = VS.addTemplate(doc, {name:"BrdTpl 5ps", diameter:0.25, drill:0.1, fromLayer:"Top", toLayer:"Inner 1", microvia:true, delay:5});
+
+  const addSegNet = (name, y, lA, lB, viaProps, midLayer) => {
+    doc.items.push(
+      {id:name + "_p1", kind:"pad", x:0, y, w:0.8, h:0.8, layer:lA, number:"1", net:name},
+      {id:name + "_t1", kind:"track", points:[[0, y], [5, y]], width:0.15, layer:lA, net:name},
+      {id:name + "_v", kind:"via", x:5, y, diameter:0.5, drill:0.25, layer:"Multi", net:name, ...viaProps}
+    );
+    if (midLayer) {
+      doc.items.push(
+        {id:name + "_t1b", kind:"track", points:[[5, y], [5.5, y]], width:0.15, layer:midLayer, net:name},
+        {id:name + "_t2", kind:"track", points:[[5, y], [10, y]], width:0.15, layer:lB, net:name},
+        {id:name + "_p2", kind:"pad", x:10, y, w:0.8, h:0.8, layer:lB, number:"2", net:name}
+      );
+    } else {
+      doc.items.push(
+        {id:name + "_t2", kind:"track", points:[[5, y], [10, y]], width:0.15, layer:lB, net:name},
+        {id:name + "_p2", kind:"pad", x:10, y, w:0.8, h:0.8, layer:lB, number:"2", net:name}
+      );
+    }
+  };
+  addSegNet("N_BURIED", 5, "Inner 2", "Inner 5", {diameter:0.4, drill:0.2, fromLayer:"Inner 2", toLayer:"Inner 5", microvia:false});
+  addSegNet("N_PROJ_TPL", 10, "Inner 2", "Inner 5", {template:projTpl.id});
+  addSegNet("N_STAMPED", 15, "Top", "Inner 1", {});
+  addSegNet("N_DIRECT", 20, "Top", "Inner 1", {delay:8.5, fromLayer:"Top", toLayer:"Inner 1"});
+  addSegNet("N_PAIR_OVR", 25, "Inner 1", "Inner 4", {fromLayer:"Inner 1", toLayer:"Inner 4"});
+  addSegNet("N_TPL_OVR", 30, "Top", "Inner 1", {template:brdTpl.id, fromLayer:"Top", toLayer:"Inner 1"});
+  addSegNet("N_BRANCH3", 35, "Top", "Bottom", {diameter:0.6, drill:0.3}, "Inner 1");
+  addSegNet("N_PLAIN3", 40, "Top", "Bottom", {diameter:0.6, drill:0.3});
+
+  // WaffleViaStack.applyTemplate stamps delay cleanly.
+  const stampedVia = doc.items.find(i => i.id === "N_STAMPED_v");
+  VS.applyTemplate(stampedVia, brdTpl);
+  assert.equal(stampedVia.delay, 5);
+
+  const mProj = T.model(doc, new Map(), null, proj);
+  const vBuried = mProj.via(doc.items.find(i => i.id === "N_BURIED_v"), "Inner 2", "Inner 5");
+  assert.equal(vBuried.type, "buried");
+  assert.ok(vBuried.ps > 0 && vBuried.source === "model");
+  assert.equal(mProj.via(doc.items.find(i => i.id === "N_PROJ_TPL_v")).ps, 6.75, "project.viaTemplates delay applies");
+  assert.equal(mProj.via(stampedVia).ps, 5, "applyTemplate delay applies");
+  assert.equal(mProj.via(doc.items.find(i => i.id === "N_DIRECT_v")).ps, 8.5, "direct via.delay applies");
+  // layer index 0 works cleanly in m.via() without falsy || fallback
+  const vLayerZero = mProj.via({x:5, y:5, diameter:0.5, drill:0.25, fromLayer:"Inner 2", toLayer:"Inner 5"}, 0, "Inner 2");
+  assert.ok(Math.abs(vLayerZero.length - Math.abs(mProj.zOf("Top") - mProj.zOf("Inner 2"))) < 1e-6, "numeric layer index 0 is not discarded by || fallback");
+
+  // board.timing.viaDelays.pairs & viaDelays.templates override template defaults (never shadowed!)
+  doc.timing = {
+    viaDelays:{
+      pairs:{"Inner 1|Inner 4":9.25},
+      templates:{[brdTpl.id]:14.5},
+      through:35
+    }
+  };
+  const mOvr = T.model(doc, new Map(), null, proj);
+  assert.equal(mOvr.via(doc.items.find(i => i.id === "N_PAIR_OVR_v"), "Inner 1", "Inner 4").ps, 9.25);
+  assert.equal(mOvr.via(doc.items.find(i => i.id === "N_TPL_OVR_v"), "Top", "Inner 1").ps, 14.5, "viaDelays.templates overrides template.delay");
+
+  // 3+ layer branched via does NOT double-count 35 ps through override or add phantom stub delay.
+  const dBranch = L.netLength(doc, new Map(), "N_BRANCH3", {project:proj}).delay;
+  const dPlain = L.netLength(doc, new Map(), "N_PLAIN3", {project:proj}).delay;
+  assert.ok(Math.abs(dBranch - dPlain) < 1e-4, "3-layer tapped via delay (" + dBranch + ") must equal direct Top->Bottom (" + dPlain + ") without double-counting");
+
+  // Without viaDelays, full barrel Top->Bottom tapped at Inner 1 must still match Top->Bottom (no phantom stubDelay).
+  delete doc.timing;
+  const dBranchNoOvr = L.netLength(doc, new Map(), "N_BRANCH3", {project:proj}).delay;
+  const dPlainNoOvr = L.netLength(doc, new Map(), "N_PLAIN3", {project:proj}).delay;
+  assert.ok(Math.abs(dBranchNoOvr - dPlainNoOvr) < 1e-4, "3-layer tapped via without overrides (" + dBranchNoOvr + ") must have zero phantom stub vs (" + dPlainNoOvr + ")");
+}
+
+// 4. Relative delay: reference "min" & "mean", multi-rule priority precedence (claimedNets),
+//    and xSignal / mixed net-xSignal relativeDelay DRC + Timing Vision targets + sessionTarget.
+{
+  const doc = makeBoard();
+  doc.netClasses = {CLK:["CLK_FAST", "CLK_SLOW"], DATA:["D_MIN", "D_PRIORITY"]};
+  const addLine = (net, y, len) => {
+    doc.items.push(
+      {id:net + "_p1", kind:"pad", x:0, y, w:0.8, h:0.8, layer:"Top", number:"1", net},
+      {id:net + "_t", kind:"track", points:[[0, y], [len, y]], width:0.15, layer:"Top", net},
+      {id:net + "_p2", kind:"pad", x:len, y, w:0.8, h:0.8, layer:"Top", number:"2", net}
+    );
+  };
+  addLine("CLK_FAST", 5, 10);   // ~60 ps
+  addLine("CLK_SLOW", 10, 30);  // ~180 ps
+  addLine("D_MIN", 15, 11);     // ~66 ps (within [-10, +20] of CLK_FAST=60 ps)
+  addLine("D_PRIORITY", 20, 29);// ~174 ps (+114 ps vs min, inside hi-prio [-20, +130])
+
+  const set = R.create();
+  set.netClasses = doc.netClasses;
+  // Rule priority 1: D_PRIORITY gets wide window [-20, +130] vs CLK min.
+  set.list.push(
+    {id:"r_prio1", type:"relativeDelay", name:"Prio1", comment:"", enabled:true, priority:1,
+      scope:WaffleDesignQueryRecord.selector("net", "D_PRIORITY"),
+      scope2:WaffleDesignQueryRecord.selector("netclass", "CLK"),
+      minOffset:-20, maxOffset:130, reference:"min"},
+    {id:"r_prio2", type:"relativeDelay", name:"Prio2", comment:"", enabled:true, priority:2,
+      scope:WaffleDesignQueryRecord.selector("netclass", "DATA"),
+      scope2:WaffleDesignQueryRecord.selector("netclass", "CLK"),
+      minOffset:-10, maxOffset:20, reference:"min"}
+  );
+  R.validate(set);
+  doc.rules = set;
+
+  const drcMin = R.drc(doc, new Map(), set, {types:["relativeDelay"]});
+  assert.equal(drcMin.violations.length, 0, "D_PRIORITY passes under Prio1 and is claimed so Prio2 does not report a conflict");
+  const tMin = T.targets(doc, new Map());
+  assert.equal(tMin.get("D_MIN")?.state, "ok");
+  assert.equal(tMin.get("D_PRIORITY")?.state, "ok");
+
+  // reference: "mean" of CLK (average ~120 ps): D_MIN (~66 ps) is ~-54 ps (< -10) -> FAIL.
+  set.list.find(r => r.id === "r_prio2").reference = "mean";
+  const drcMean = R.drc(doc, new Map(), set, {types:["relativeDelay"]});
+  assert.equal(drcMean.violations.length, 1);
+  assert.ok(drcMean.violations[0].title.includes("D_MIN"));
+  assert.equal(T.targets(doc, new Map()).get("D_MIN")?.state, "short");
+
+  // xSignal-scoped and mixed xSignal / net-class relativeDelay rules.
+  const xDoc = makeBoard();
+  xDoc.netClasses = {REF:["CLK_N"]};
+  xDoc.items.push(
+    {id:"U1", kind:"part", def:"IC", x:5, y:10, ref:"U1", pinNets:{"1":"D1A", "2":"CLK_N"}},
+    {id:"R1", kind:"part", def:"RES", x:15, y:10, ref:"R1", pinNets:{"1":"D1A", "2":"D1B"}},
+    {id:"U2", kind:"part", def:"IC", x:30, y:10, ref:"U2", pinNets:{"1":"D1B", "2":"CLK_N"}},
+    {id:"xt1", kind:"track", points:[[5, 10], [15, 10]], width:0.15, layer:"Top", net:"D1A"},
+    {id:"xt2", kind:"track", points:[[15, 10], [30, 10]], width:0.15, layer:"Top", net:"D1B"},
+    {id:"xt3", kind:"track", points:[[5, 15], [50, 15]], width:0.15, layer:"Top", net:"CLK_N"}
+  );
+  const defs = new Map([
+    ["IC", {id:"IC", kind:"component", name:"IC", footprint:{pads:[
+      {number:"1", x:0, y:0, w:0.8, h:0.8, layer:"Top", shape:"rect"},
+      {number:"2", x:0, y:5, w:0.8, h:0.8, layer:"Top", shape:"rect"}
+    ]}}],
+    ["RES", {id:"RES", kind:"component", name:"RES", prefix:"R", seriesPins:[["1", "2"]], footprint:{pads:[
+      {number:"1", x:0, y:0, w:0.6, h:0.6, layer:"Top", shape:"rect"},
+      {number:"2", x:0, y:0, w:0.6, h:0.6, layer:"Top", shape:"rect"}
+    ]}}]
+  ]);
+  const xProj = A.project("XsRelProj", [...defs.values()]);
+  xProj.documents = [xDoc];
+  WaffleSignals.applyClasses(xProj, xDoc, {
+    xSignals:[{name:"XS_DATA", from:{ref:"U1", pin:"1"}, to:{ref:"U2", pin:"1"}}],
+    xSignalClasses:{X_DATA:["XS_DATA"]}
+  });
+  const xSet = R.create();
+  xSet.netClasses = {REF:["CLK_N"]};
+  xSet.list.push({
+    id:"rx_mix", type:"relativeDelay", name:"XS_vs_NetCLK", comment:"", enabled:true, priority:1,
+    scope:WaffleDesignQueryRecord.selector("xsignalclass", "X_DATA"),
+    scope2:WaffleDesignQueryRecord.selector("netclass", "REF"),
+    minOffset:-10, maxOffset:10, reference:"max"
+  });
+  R.store(xDoc, xProj, xSet);
+  const compiledRel = R.compiled(xDoc, {project:xProj}).byType.relativeDelay[0];
+  assert.equal(R.isXsScope(compiledRel), true, "mixed xSignal + net relativeDelay must route to XS_SCOPE");
+  const mixDrc = R.drc(xDoc, defs, R.stored(xDoc, xProj), {types:["relativeDelay"], project:xProj});
+  assert.equal(mixDrc.violations.length, 1, "mixed xSignal vs netclass relativeDelay detects violation");
+  assert.ok(mixDrc.violations[0].xSignal === "XS_DATA");
+  const xTargets = T.targets(xDoc, defs, {project:xProj});
+  assert.equal(xTargets.get("D1B")?.state, "short");
+  const sessTgt = T.sessionTarget(xDoc, defs, {net:"D1B", mode:"single", o:{project:xProj}});
+  assert.ok(sessTgt && sessTgt.targetDelay > 0, "sessionTarget returns targetDelay for xSignal-scoped relativeDelay rule");
+}
+
+// 5. Format 2 manifest round-trip preserves relativeDelay (twoScopeRules).
+{
+  const doc = makeBoard();
+  const proj = A.project("F2RelProj", []);
+  proj.documents = [doc];
+  const set = R.create();
+  set.netClasses = {CLK:["CLK_P"], ADDR:["A0"]};
+  set.list.push({
+    id:"rf2", type:"relativeDelay", name:"F2_Rel", comment:"", enabled:true, priority:1,
+    scope:WaffleDesignQueryRecord.selector("netclass", "ADDR"),
+    scope2:WaffleDesignQueryRecord.selector("netclass", "CLK"),
+    minOffset:-15, maxOffset:25, reference:"max"
+  });
+  R.store(doc, proj, set);
+  const mf = WaffleFormat2Model.createManifest(proj);
+  const {project: restored} = WaffleFormat2Model.manifest(mf);
+  const rBack = restored.rules.list.find(r => r.type === "relativeDelay");
+  assert.ok(rBack && rBack.scope && rBack.scope2 && rBack.minOffset === -15 && rBack.maxOffset === 25, "Format 2 read-back preserves relativeDelay two-scope rule");
+}
+
+// 6. Signed "ps" relativeDelay waivers: negative minimum-offset waiver stays "holds" when improved and turns "stale" when worse.
+{
+  const doc = makeBoard();
+  doc.netClasses = {CLK:["CLK_P"], ADDR:["A1"]};
+  doc.items.push(
+    {id:"c1", kind:"pad", x:0, y:5, w:0.8, h:0.8, layer:"Top", number:"1", net:"CLK_P"},
+    {id:"ct", kind:"track", points:[[0, 5], [20, 5]], width:0.15, layer:"Top", net:"CLK_P"},
+    {id:"c2", kind:"pad", x:20, y:5, w:0.8, h:0.8, layer:"Top", number:"2", net:"CLK_P"},
+    {id:"a1", kind:"pad", x:0, y:10, w:0.8, h:0.8, layer:"Top", number:"1", net:"A1"},
+    {id:"at", kind:"track", points:[[0, 10], [10, 10]], width:0.15, layer:"Top", net:"A1"},
+    {id:"a2", kind:"pad", x:10, y:10, w:0.8, h:0.8, layer:"Top", number:"2", net:"A1"}
+  );
+  const proj = A.project("WaiveProj", []);
+  proj.documents = [doc];
+  const v0 = {
+    type:"relativeDelay", ruleName:"ADDR_vs_CLK", ruleId:"r1", net:"A1", id:"at",
+    title:"Net A1: relative delay -60.0 ps (< -15.0 ps)",
+    delay:{actual:-60, required:-15, limit:"min"}
+  };
+  const unified = WaffleChecks.fromDRC(v0, doc);
+  assert.equal(unified.measure?.unit, "ps");
+  const w = WaffleWaivers.waive(proj, v0, {doc, note:"accepted skew", holds:"while-not-worse"});
+  assert.equal(w.measure?.unit, "ps");
+  // Lengthen A1 track (mutating its geometry): improved (-60 -> -30 ps) must stay "holds", not turn stale due to geometry change!
+  doc.items.find(i => i.id === "at").points = [[0, 10], [15, 10]];
+  const vImproved = {...v0, delay:{actual:-30, required:-15, limit:"min"}};
+  const matchImproved = WaffleWaivers.match(proj, [vImproved], {doc});
+  assert.equal(matchImproved.states.get(w.id), "holds", "signed negative ps waiver improved (-60 -> -30) stays holds despite track edit");
+  const vWorse = {...v0, delay:{actual:-70, required:-15, limit:"min"}};
+  const matchWorse = WaffleWaivers.match(proj, [vWorse], {doc});
+  assert.equal(matchWorse.states.get(w.id), "stale", "signed negative ps waiver worsened (-60 -> -70) becomes stale");
 }
 
 console.log("PASS per-via delay by via type and inter-class relative delay rules.");

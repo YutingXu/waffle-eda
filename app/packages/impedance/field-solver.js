@@ -504,37 +504,56 @@ function WaffleFieldSolverFactory() {
   const skinDepthUm = (fGHz, sigma = SIGMA_CU) => 1e6 / Math.sqrt(PI * fGHz * 1e9 * MU0 * sigma);
   const roughness = {
     // Hammerstad & Jensen (1980, from Morgan 1949): K = 1 + (2/pi) atan(1.4 (Rq/delta)^2), saturates at 2.
-    hammerstad(fGHz, {rq = 1, sigma = SIGMA_CU} = {}) {
-      if (!(fGHz > 0) || !(rq > 0)) return 1;
+    hammerstad(fGHz, {rq, sigma = SIGMA_CU} = {}) {
+      const r = rq != null && rq !== "" ? +rq : 1;
+      if (!(fGHz > 0) || !(r > 0)) return 1;
       const d = skinDepthUm(fGHz, sigma);
-      return 1 + 2 / PI * Math.atan(1.4 * (rq / d) ** 2);
+      return 1 + 2 / PI * Math.atan(1.4 * (r / d) ** 2);
     },
     // Groisse et al. (1996): K = 1 + exp(-(delta / (2 Rq))^1.6), saturates at 2.
-    groisse(fGHz, {rq = 1, sigma = SIGMA_CU} = {}) {
-      if (!(fGHz > 0) || !(rq > 0)) return 1;
+    groisse(fGHz, {rq, sigma = SIGMA_CU} = {}) {
+      const r = rq != null && rq !== "" ? +rq : 1;
+      if (!(fGHz > 0) || !(r > 0)) return 1;
       const d = skinDepthUm(fGHz, sigma);
-      return 1 + Math.exp(-Math.pow(d / (2 * rq), 1.6));
+      return 1 + Math.exp(-Math.pow(d / (2 * r), 1.6));
     },
     // Huray snowball model (Huray et al. 2010, "The Foundations of Signal
     // Integrity"): spheres of radius a on a hexagonal tile of area Ahex,
     //   K = Amatte/Aflat + (3/2) sum_i (N_i 4 pi a_i^2 / Ahex) / (1 + delta/a_i + delta^2/(2 a_i^2)).
-    // Parameters (um, um^2): radius (default 0.5), N (spheres per tile, default 14),
-    // Ahex (default 9.4 um^2), ratio = Amatte/Aflat (default 1). The common
-    // "Cannonball-Huray" simplification (Simonovich 2015) fixes the tile from
-    // the stacking; here it is entered through sr = N 4 pi a^2 / Ahex directly.
-    huray(fGHz, {radius, hurayRadius, N, hurayN, Ahex, hurayAhex, ratio = 1, sr, spheres, sigma = SIGMA_CU} = {}) {
-      const r0 = radius > 0 ? radius : (hurayRadius > 0 ? hurayRadius : 0.5);
-      const n0 = N > 0 ? N : (hurayN > 0 ? hurayN : 14);
-      const a0 = Ahex > 0 ? Ahex : (hurayAhex > 0 ? hurayAhex : 9.4);
-      const list = Array.isArray(spheres) && spheres.length ? spheres : [{radius: r0, N: n0}];
-      if (!(fGHz > 0)) return ratio;
+    // Parameters (um, um^2): radius (default 0.5, or 0.5*rq when omitted), N (14),
+    // Ahex (9.4 um^2), ratio = Amatte/Aflat (1).
+    huray(fGHz, {radius, hurayRadius, rq, N, hurayN, Ahex, hurayAhex, ratio = 1, sr, spheres, sigma = SIGMA_CU} = {}) {
+      const base = ratio > 0 ? +ratio : 1;
+      const rRaw = radius != null && radius !== "" ? radius : hurayRadius;
+      const n0 = N != null && N !== "" ? +N : (hurayN != null && hurayN !== "" ? +hurayN : 14);
+      const a0 = Ahex != null && Ahex !== "" && +Ahex > 0 ? +Ahex : (hurayAhex != null && hurayAhex !== "" && +hurayAhex > 0 ? +hurayAhex : 9.4);
+      if (!(fGHz > 0)) return base;
       const d = skinDepthUm(fGHz, sigma);
-      let k = ratio;
-      for (const s of list) {
-        const a = s.radius > 0 ? s.radius : r0, srf = sr > 0 && list.length === 1 ? sr : (s.N > 0 ? s.N : n0) * 4 * PI * a * a / a0;
-        k += 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
+      if (Array.isArray(spheres) && spheres.length) {
+        const aDef = rRaw != null && rRaw !== "" ? +rRaw : (rq != null && rq !== "" ? +rq * 0.5 : 0.5);
+        let k = base;
+        for (const s of spheres) {
+          const a = s.radius > 0 ? +s.radius : aDef;
+          if (!(a > 0)) continue;
+          const sN = s.N > 0 ? +s.N : n0;
+          const srf = sr > 0 && spheres.length === 1 ? +sr : sN * 4 * PI * a * a / a0;
+          k += 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
+        }
+        return k;
       }
-      return k;
+      let a;
+      if (rRaw != null && rRaw !== "") {
+        a = +rRaw;
+        if (!(a > 0)) return base;
+      } else if (rq != null && rq !== "") {
+        const q = +rq;
+        if (!(q > 0)) return base;
+        a = q * 0.5;
+      } else {
+        a = 0.5;
+      }
+      const srf = sr > 0 ? +sr : n0 * 4 * PI * a * a / a0;
+      return base + 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
     }
   };
   // Djordjevic-Sarkar wideband Debye model (Djordjevic, Biljic, Likar-Smiljanic
@@ -652,9 +671,12 @@ function WaffleFieldSolverFactory() {
     if (fGHz > 0) {
       const sigma = opts.sigma > 0 ? +opts.sigma : SIGMA_CU;
       const rs = Math.sqrt(PI * fGHz * 1e9 * MU0 / sigma); // ohm/square
-      const rough = opts.roughness || null;
+      const roughRaw = opts.roughness;
+      const roughSpec = typeof roughRaw === "number" ? {model: "hammerstad", rq: roughRaw * 1000} : roughRaw;
+      const roughModel = roughSpec && typeof roughSpec === "object" ? String(roughSpec.model || "hammerstad").toLowerCase() : null;
       const finFactor = opts.finishLossFactor > 0 ? +opts.finishLossFactor : 1;
-      const K = (rough && roughness[rough.model] ? roughness[rough.model](fGHz, {sigma, ...rough}) : 1) * finFactor;
+      const roughK = roughModel && roughness[roughModel] ? roughness[roughModel](fGHz, {sigma, ...roughSpec}) : 1;
+      const K = roughK * finFactor;
       // Surface current from the vacuum (TEM) charge: J_s = rho_s * c, so on
       // each conductor surface piece J/I = rho/Q. R = Rs sum |J/I|^2 ds.
       const U = new Float64Array(V0[0].length);
@@ -671,7 +693,7 @@ function WaffleFieldSolverFactory() {
       const minT = Math.min(...p.conductors.filter(c => c.t > 0).map(c => c.t));
       const delta = skinDepthUm(fGHz, sigma) / 1000;
       if (fin(minT) && minT < 2 * delta) out.warnings.push("Copper thinner than two skin depths: the surface-impedance loss model overstates alpha_c.");
-      out.loss = {fGHz, alpha_c: alphaC * NP_DB / 1000, alpha_d: alphaD * NP_DB / 1000, roughnessFactor: K, skinDepthUm: delta * 1000, rs};
+      out.loss = {fGHz, alpha_c: alphaC * NP_DB / 1000, alpha_d: alphaD * NP_DB / 1000, roughnessFactor: roughK, finishFactor: finFactor, skinDepthUm: delta * 1000, rs};
       out.loss.total = out.loss.alpha_c + out.loss.alpha_d;
       out.alpha_c = out.loss.alpha_c; out.alpha_d = out.loss.alpha_d;
       // Per-line resistance matrix (diagonal approximation from each line's own currents).
@@ -714,7 +736,8 @@ function WaffleFieldSolverFactory() {
       if (!o.roughness && geom && geom.roughness && typeof geom.roughness === "object") o.roughness = geom.roughness;
       else if (!o.roughness && geom && geom.rough > 0) o.roughness = {model: "hammerstad", rq: geom.rough * 1000};
       if (!(o.finishLossFactor > 0) && geom && geom.finishLossFactor > 0) o.finishLossFactor = +geom.finishLossFactor;
-      if (!o.dispersion && geom && geom.dispersion && geom.dispersion !== "static" && !geom._dispersed) o.dispersion = geom.dispersion;
+      if (geom && geom._dispersed) delete o.dispersion;
+      else if (!o.dispersion && geom && geom.dispersion && geom.dispersion !== "static") o.dispersion = geom.dispersion;
       if (!(o.fRef > 0) && geom && geom.fRef > 0) o.fRef = +geom.fRef;
       if (!(o.sigma > 0) && geom && geom.sigma > 0) o.sigma = +geom.sigma;
       return clean(solveProblem(p, o));

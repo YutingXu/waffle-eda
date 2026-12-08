@@ -1664,11 +1664,7 @@ globalThis.WafflePolygonPour=(()=>{
     let land=source;
     if(!land){
       const VS=globalThis.WaffleViaStack;
-      const bdOp=via&&VS?VS.drillSpans(p).find(d=>{
-        if(d.role!=="backdrill")return false;
-        const idx=VS.copperIndex(layer),a=VS.copperIndex(d.from),b=VS.copperIndex(d.to);
-        return idx>=Math.min(a,b)&&idx<=Math.max(a,b);
-      }):null;
+      const bdOp=via&&VS?VS.backdrillOn(p,layer):null;
       const drill=via?bdOp?.drill:p.drill;
       if(!(drill>0))return null;
       land={...L.profile("circle",drill,drill,p.angle),x:p.x,y:p.y,drill};
@@ -4731,7 +4727,11 @@ globalThis.WafflePolygonPour=(()=>{
   }
   const geometryFields=["kind","id","x","y","angle","points","outline","arc","fillRect","sourcePour","number","ref","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","cutout","planeVoid","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761"];
   function landExtent(p){
-    let size=Math.max(+p.w||0,+p.h||0,+p.diameter||0,+p.drill||0,+p.slotLength||0,+p.backdrill?.diameter||0);
+    let size=Math.max(+p.w||0,+p.h||0,+p.diameter||0,+p.drill||0,+p.slotLength||0);
+    if(p.backdrill){
+      if(Array.isArray(p.backdrill))for(const b of p.backdrill)size=Math.max(size,+b?.diameter||0);
+      else size=Math.max(size,+p.backdrill.diameter||0,+p.backdrill.top?.diameter||0,+p.backdrill.bottom?.diameter||0);
+    }
     for(const row of Object.values(p.padStack||{}))size=Math.max(size,+row?.diameter||0,+row?.w||0,+row?.h||0);
     return size;
   }

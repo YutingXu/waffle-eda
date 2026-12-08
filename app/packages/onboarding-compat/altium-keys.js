@@ -258,7 +258,7 @@ globalThis.WaffleAltiumKeys = (() => {
       else {const hit = host.hitAt(raw(p)); ids = hit ? [hit.id] : [];}
     }
     const r = unroute(d, host.defs(), scope, {ids, point});
-    if (r.ids.length) {const gone = new Set(r.ids); host.edit(() => {d.items = d.items.filter(i => !gone.has(i.id));}); host.select([]);}
+    if (r.ids.length) {const gone = new Set(r.ids); host.edit(() => {d.items = d.items.filter(i => !gone.has(i.id)); globalThis.Waffle?.pruneOrphanMeanders?.(d, gone);}); host.select([]);}
     host.info(r.message);
     return r;
   }

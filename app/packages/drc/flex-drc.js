@@ -86,10 +86,12 @@ globalThis.WaffleFlexDRC = (() => {
       if (VS) return VS.padOn(via, lk).diameter;
       const bd = via?.backdrill;
       if (bd) {
-        const list = bd.top || bd.bottom ? [...(bd.top ? [{from:"top", ...bd.top}] : []), ...(bd.bottom ? [{from:"bottom", ...bd.bottom}] : [])] : [bd];
+        const list = Array.isArray(bd) ? bd : bd.top || bd.bottom
+          ? [...(bd.top ? [{from:"top", ...bd.top}] : []), ...(bd.bottom ? [{from:"bottom", ...bd.bottom}] : [])]
+          : [bd];
         for (const e of list) {
-          const stop = layerNo(e.toLayer);
-          if (stop != null && (e.from === "bottom" ? li > stop : li < stop)) return 0;
+          const stop = layerNo(e?.toLayer);
+          if (stop != null && ((e.side ?? e.from) === "bottom" ? li > stop : li < stop)) return 0;
         }
       }
       return via.diameter || 0;

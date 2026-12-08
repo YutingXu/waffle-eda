@@ -1116,9 +1116,14 @@ globalThis.WaffleAPI = (() => {
     // for the session; at most a few solves are queued per caller.
     function simulationFieldSolve(geom, o = {}) {
       if (!plain(geom) || !jsonSafe(geom) || JSON.stringify(geom).length > 4096) throw Error("simulation.fieldSolve expects a cross-section object (see the field solver's geometry keys).");
-      const quality = o.quality === "fast" ? "fast" : "normal", fGHz = Number(o.fGHz) > 0 && Number(o.fGHz) <= 100 ? Number(o.fGHz) : undefined;
-      const roughness = o.roughness && plain(o.roughness) ? clone(o.roughness) : undefined;
-      const dispersion = typeof o.dispersion === "string" ? o.dispersion : undefined;
+      const opts = plain(o) ? o : {};
+      const quality = opts.quality === "fast" ? "fast" : "normal", fGHz = Number(opts.fGHz) > 0 && Number(opts.fGHz) <= 100 ? Number(opts.fGHz) : undefined;
+      let roughness;
+      if (opts.roughness != null) {
+        if (!plain(opts.roughness) || !jsonSafe(opts.roughness) || JSON.stringify(opts.roughness).length > 4096) throw Error("simulation.fieldSolve: roughness must be a small plain JSON object.");
+        roughness = clone(opts.roughness);
+      }
+      const dispersion = typeof opts.dispersion === "string" ? opts.dispersion : undefined;
       const key = JSON.stringify([geom, quality, fGHz ?? null, roughness ?? null, dispersion ?? null]);
       if (FIELD_CACHE.has(key)) return clone(FIELD_CACHE.get(key));
       if (fieldQueue.pending >= 8) throw Error("Too many field solves are waiting; await the ones already running.");

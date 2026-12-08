@@ -387,17 +387,33 @@ globalThis.WaffleRigidFlex = (() => {
             if (hit) {flag(r, {id:t.id, title:t.label + " in " + g.name, detail:"Layer " + label(li) + " does not exist in region " + g.name + " (" + g.stackName + ")", at:hit}); break;}
           }
         }
+        const VS = globalThis.WaffleViaStack;
         for (const v of geo.vias) {
           const rad = (v.item?.diameter > 0 ? v.item.diameter : 0) / 2;
           for (const g of missing) {
             if (!inBox(v.at, g.box, rad) || !circleIn(v.at, rad, g.points)) continue;
             const r = first("flexLayers", v);
             if (!r) break;
-            const bd = v.item.backdrill, stop = bd?.toLayer ? S().copperIndex(bd.toLayer) : -1;
+            const bds = VS?.backdrillsOf ? VS.backdrillsOf(v.item) : (() => {
+              const bd = v.item.backdrill;
+              if (!bd || typeof bd !== "object") return [];
+              if (Array.isArray(bd)) return bd.filter(e => e && e.toLayer).map(e => ({side:(e.side ?? e.from) === "bottom" ? "bottom" : "top", toLayer:e.toLayer}));
+              const list = [];
+              if (bd.top?.toLayer) list.push({side:"top", toLayer:bd.top.toLayer});
+              if (bd.bottom?.toLayer) list.push({side:"bottom", toLayer:bd.bottom.toLayer});
+              if (!list.length && bd.toLayer) list.push({side:bd.from === "bottom" ? "bottom" : "top", toLayer:bd.toLayer});
+              return list;
+            })();
             let a = v.item.fromLayer ? S().copperIndex(v.item.fromLayer) : masterTop;
             let b = v.item.toLayer ? S().copperIndex(v.item.toLayer) : masterBottom;
             if (a > b) [a, b] = [b, a];
-            if (stop >= a && stop <= b) { if (bd.from === "bottom") b = stop; else a = stop; }
+            for (const entry of bds) {
+              const stop = entry.toLayer ? S().copperIndex(entry.toLayer) : -1;
+              if (stop >= a && stop <= b) {
+                if (entry.side === "bottom") b = Math.min(b, stop);
+                else a = Math.max(a, stop);
+              }
+            }
             const ends = [a, b];
             const absent = ends.filter(i => !g.copperIndex.has(i));
             if (absent.length) {flag(r, {id:v.id, title:v.label + " in " + g.name, detail:"Via ends on " + absent.map(label).join(", ") + ", absent from region " + g.name, at:v.at}); break;}
@@ -427,8 +443,17 @@ globalThis.WaffleRigidFlex = (() => {
       if (h.what === "Pad" && h.ring == null) continue;
       const r = first("flexVias", h);
       if (!r) continue;
-      const bdOp = h.item?.backdrill && VS?.drillSpans?.(h.item, doc, defs)?.find(op => op.role === "backdrill");
-      const holeR = Math.max(h.radius || 0, VS ? (bdOp ? bdOp.drill / 2 : 0) : (h.item?.backdrill?.diameter || 0) / 2);
+      let maxBdDia = 0;
+      if (h.item?.backdrill) {
+        if (VS?.drillSpans) {
+          for (const op of VS.drillSpans(h.item, doc, defs)) if (op.role === "backdrill" && op.drill > maxBdDia) maxBdDia = op.drill;
+        } else if (Array.isArray(h.item.backdrill)) {
+          for (const bd of h.item.backdrill) if (bd?.diameter > maxBdDia) maxBdDia = bd.diameter;
+        } else {
+          maxBdDia = Math.max(h.item.backdrill.diameter || 0, h.item.backdrill.top?.diameter || 0, h.item.backdrill.bottom?.diameter || 0);
+        }
+      }
+      const holeR = Math.max(h.radius || 0, maxBdDia / 2);
       // The land (hole plus annular ring) or back-drill bore reaching into flex counts, not only the centre.
       const rad = Math.max(holeR, (h.radius || 0) + (h.ring > 0 ? h.ring : 0)), at = R.regionAt(h.at), g = at?.flex ? at : flexRegs.find(f => inBox(h.at, f.box, rad) && circleIn(h.at, rad, f.points));
       if (g?.flex && !r.allowInFlex) {flag(r, {id:h.id, title:h.what + " hole " + h.label, detail:"Plated hole " + (inside(h.at, g.points) ? "inside" : "overlapping") + " flex region " + g.name, at:h.at}); continue;}

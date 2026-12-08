@@ -169,15 +169,12 @@ globalThis.WafflePCBSelectionInspector = (() => {
       for (const side of ["top", "bottom"]) {
         const cur = bds.find(b => b.side === side) || null;
         const label = side === "top" ? "Back-drill top" : "Back-drill bottom";
-        const defaultStop = side === "top" ? (keys[Math.min(1, keys.length - 1)] || keys[0]) : (keys[Math.max(0, keys.length - 2)] || keys[0]);
+        const defaultStop = VS.defaultBackdrillStop(keys, side);
         check(label, !!cur, on => change(() => {VS.setBackdrillSide(item, side, on ? {toLayer:defaultStop, stubMax:.2} : null);}));
         if (cur) {
-          const setSide = patch => change(() => {
-            const next = {toLayer:cur.toLayer, stubMax:cur.stubMax ?? .2, ...(cur.diameter != null ? {diameter:cur.diameter} : {}), ...patch};
-            if (next.diameter == null) delete next.diameter;
-            VS.setBackdrillSide(item, side, next);
-          });
-          field(s, (side === "top" ? "Top" : "Bottom") + " keep to", cur.toLayer, v => setSide({toLayer:v}), {values:keys});
+          const setSide = patch => change(() => VS.patchBackdrillSide(item, side, patch, defaultStop));
+          const stopValues = keys.includes(cur.toLayer) ? keys : [...keys, [cur.toLayer, cur.toLayer + " (not in stack)"]];
+          field(s, (side === "top" ? "Top" : "Bottom") + " keep to", cur.toLayer, v => setSide({toLayer:v}), {values:stopValues});
           field(s, unitLabel((side === "top" ? "Top" : "Bottom") + " max stub"), cur.stubMax ?? .2, v => setSide({stubMax:v}), {length:true, min:0});
           field(s, unitLabel((side === "top" ? "Top" : "Bottom") + " tool ⌀"), cur.diameter ?? null, v => setSide({diameter:v}), {length:true, min:.001, allowEmpty:true}).placeholder = "Drill + oversize";
         }

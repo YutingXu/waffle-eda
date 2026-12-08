@@ -44,10 +44,10 @@ globalThis.WaffleCalculatorContext = (() => {
     if (!stack) return null;
     const measure = V.measure(item,stack,defs), [first,last] = V.spanOf(item);
     if (!measure.physical.copper.has(first) || !measure.physical.copper.has(last) || first === last) return null;
-    const bds = measure.backdrills || (measure.backdrill ? [measure.backdrill] : []);
+    const bds = measure.backdrills;
     const topBd = bds.find(b => b.side === "top"), botBd = bds.find(b => b.side === "bottom");
     const from = topBd ? topBd.stopLayer : first, to = botBd ? botBd.stopLayer : last;
-    const depth = measure.effectiveBarrel != null ? measure.effectiveBarrel : measure.depth - bds.reduce((s, b) => s + (b.depth || 0), 0);
+    const depth = measure.effectiveBarrel;
     if (!positive(depth)) return null;
     const fields = {drill:item.drill, from, to, length:round(depth)};
     const rule = ruleResolver(view,["currentCapacity"])?.("currentCapacity",{net:item.net || "",layer:from});

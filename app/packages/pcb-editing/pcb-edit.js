@@ -582,6 +582,7 @@ globalThis.WafflePCBEdit = (() => {
       if (drops.length && T?.rebuild) try { add = T.rebuild(doc, lookup, drops, {project}).add; } catch { add = []; }
       if (add.length) { doc.items.push(...add); out.rebuilt = add.map(i => i.id); }
     }
+    if (pcb) globalThis.Waffle?.pruneOrphanMeanders?.(doc);
     return out;
   }
   const plural = (n, w, p = w + "s") => globalThis.WaffleI18n?.plural?.(n, w, p) ?? n + " " + (n === 1 ? w : p);

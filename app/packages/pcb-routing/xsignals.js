@@ -365,30 +365,14 @@ globalThis.WaffleXSignals = (() => {
       if (unrouted) notes.push(g.name + ": " + unrouted + " xSignal" + (unrouted === 1 ? " is" : "s are") + " not routed end to end yet.");
     }
     if (types.includes("relativeDelay")) {
-      const xsAll = view(doc, project).xSignals;
-      const fmtOff = v => (v >= 0 ? "+" : "") + v.toFixed(1) + " ps";
-      for (const r of (R.byType.relativeDelay || []).filter(isXsRule)) {
-        const refDelays = [];
-        for (const x of xsAll) {
-          const nets = netsOf(doc, x, parts);
-          if (!r.m2({kind:"signal", name:x.name, net:nets[0] || "", xSignal:x.name})) continue;
-          const m = run(x); if (!m.unrouted) refDelays.push(m.delay);
+      const T = globalThis.WaffleTiming;
+      if (T?.relativeDelayViolations) {
+        const relRules = (R.byType.relativeDelay || []).filter(isXsRule);
+        for (const {rule: r, violation} of T.relativeDelayViolations(doc, defs, relRules, R, {...options, xsTimingMap: cache, firstAt})) {
+          flag(r, violation);
         }
-        if (!refDelays.length) continue;
-        const refDelay = r.reference === "min" ? Math.min(...refDelays) : r.reference === "mean" ? refDelays.reduce((a, b) => a + b, 0) / refDelays.length : Math.max(...refDelays);
-        for (const x of xsAll) {
-          const nets = netsOf(doc, x, parts);
-          if (!r.m1({kind:"signal", name:x.name, net:nets[0] || "", xSignal:x.name})) continue;
-          const m = run(x); if (m.unrouted) continue;
-          const delta = m.delay - refDelay;
-          const low = delta + 1e-6 < r.minOffset, high = delta - 1e-6 > r.maxOffset;
-          if (!low && !high) continue;
-          const at = firstAt(doc, m.nets);
-          flag(r, {id: at?.id ?? null, title: "xSignal " + x.name + " relative to reference (" + refDelay.toFixed(1) + " ps)", what: "Relative delay",
-            detail: "Delay " + m.delay.toFixed(1) + " ps (" + fmtOff(delta) + " vs ref " + refDelay.toFixed(1) + " ps, allowed " + fmtOff(r.minOffset) + " to " + fmtOff(r.maxOffset) + ")",
-            unit: "ps", delay: {actual: delta, required: low ? r.minOffset : r.maxOffset, target: refDelay, limit: low ? "min" : "max"},
-            at: at?.at ?? null, xSignal: x.name});
-        }
+      } else {
+        notes.push("Relative delay checks need the timing module (timing-vision.js).");
       }
     }
   }

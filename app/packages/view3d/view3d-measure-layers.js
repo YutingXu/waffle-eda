@@ -124,13 +124,18 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       const cu = doc.stackup.layers.filter(l => l && (l.type === "Signal" || l.type === "Plane"));
       cu.forEach((l, i) => see(l.key || (i === 0 ? "Top" : i === cu.length - 1 ? "Bottom" : "Inner " + i)));
     }
+    const seeBd = bd => {
+      if (!bd || typeof bd !== "object") return;
+      if (Array.isArray(bd)) { bd.forEach(e => see(e?.toLayer)); return; }
+      see(bd.toLayer); see(bd.top?.toLayer); see(bd.bottom?.toLayer);
+    };
     for (const item of doc?.items || []) {
       see(item.layer); see(item.fromLayer); see(item.toLayer);
-      see(item.backdrill?.toLayer);
+      seeBd(item.backdrill);
       if (item.padStack && typeof item.padStack === "object") Object.keys(item.padStack).forEach(see);
       if (item.kind === "part") {
         const fp = readFootprint(defs, item, doc);
-        for (const p of fp?.pads || []) { see(p.layer); see(p.fromLayer); see(p.toLayer); }
+        for (const p of fp?.pads || []) { see(p.layer); see(p.fromLayer); see(p.toLayer); seeBd(p.backdrill); }
         for (const s of fp?.shapes || []) see(s.layer);
       }
     }
@@ -911,6 +916,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     const entries = VS?.backdrillsOf ? VS.backdrillsOf(via) : (() => {
       const bd = via?.backdrill;
       if (!bd || typeof bd !== "object") return [];
+      if (Array.isArray(bd)) return bd.filter(e => e && isCopperKey(e.toLayer)).map(e => ({side: (e.side ?? e.from) === "bottom" ? "bottom" : "top", toLayer: e.toLayer, stubMax: e.stubMax, diameter: e.diameter}));
       const list = [];
       if (bd.top && isCopperKey(bd.top.toLayer)) list.push({side: "top", ...bd.top});
       if (bd.bottom && isCopperKey(bd.bottom.toLayer)) list.push({side: "bottom", ...bd.bottom});
@@ -941,6 +947,21 @@ globalThis.WaffleView3DMeasureLayers = (() => {
   }
   function resolveBackdrill(via, span, elevations) {
     return resolveBackdrills(via, span, elevations)[0] || null;
+  }
+  function trimBarrelBackdrillZ(span, bds, reg) {
+    let rawZ0 = round(span.zBot), rawZ1 = round(span.zTop);
+    let topBd = null, botBd = null;
+    for (const bd of bds) {
+      if (bd.side === "top") {
+        rawZ1 = Math.min(rawZ1, bd.platedZ1);
+        if (!topBd || bd.platedZ1 <= topBd.platedZ1) topBd = bd;
+      } else {
+        rawZ0 = Math.max(rawZ0, bd.platedZ0);
+        if (!botBd || bd.platedZ0 >= botBd.platedZ0) botBd = bd;
+      }
+    }
+    const [zBot, zTop] = clampZToRegion(rawZ0, rawZ1, reg, span.kind === "via" && !bds.length);
+    return {zBot, zTop, topBd, botBd};
   }
 
   // Resolve split rigid-flex regions with their 3D [z0, z1] elevations matching WaffleSTEP.
@@ -1051,12 +1072,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const span = resolveViaSpan(item, elevations);
         const bds = resolveBackdrills(item, span, elevations);
         const reg = flexRegions?.regionAt([item.x, item.y]) || null;
-        let rawZ0 = round(span.zBot), rawZ1 = round(span.zTop);
-        for (const bd of bds) {
-          if (bd.side === "top") rawZ1 = Math.min(rawZ1, bd.platedZ1);
-          else rawZ0 = Math.max(rawZ0, bd.platedZ0);
-        }
-        const [z0, z1] = clampZToRegion(rawZ0, rawZ1, reg, span.kind === "via" && !bds.length);
+        const {zBot: z0, zTop: z1} = trimBarrelBackdrillZ(span, bds, reg);
         const {rInner, rOuter, rHole} = radiiFor(d);
         if (z1 > z0 + 1e-6) {
           barrels.push({
@@ -1614,14 +1630,14 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     for (const item of doc?.items || []) {
       if (item.kind === "via") {
         const span = resolveViaSpan(item, elevations);
-        const bd = resolveBackdrill(item, span, elevations);
+        const bds = resolveBackdrills(item, span, elevations);
         const reg = flexRegions?.regionAt([item.x, item.y]) || null;
-        const [zBot, zTop] = clampZToRegion(bd ? bd.platedZ0 : span.zBot, bd ? bd.platedZ1 : span.zTop, reg, span.kind === "via" && !bd);
+        const {zBot, zTop, topBd, botBd} = trimBarrelBackdrillZ(span, bds, reg);
         if (!(zTop > zBot + 1e-6)) continue;
-        const topLayer = bd && bd.side === "top" ? bd.stopLayer : span.from;
-        const botLayer = bd && bd.side === "bottom" ? bd.stopLayer : span.to;
-        const topSuffix = bd && bd.side === "top" ? bd.stopLayer + " stub" : span.from;
-        const botSuffix = bd && bd.side === "bottom" ? bd.stopLayer + " stub" : span.to;
+        const topLayer = topBd ? topBd.stopLayer : span.from;
+        const botLayer = botBd ? botBd.stopLayer : span.to;
+        const topSuffix = topBd ? topBd.stopLayer + " stub" : span.from;
+        const botSuffix = botBd ? botBd.stopLayer + " stub" : span.to;
         const tag = item.net ? "Via " + item.net : "Via center";
         if (layerSnapVisible(topLayer)) {
           points.push({point: mapPt([item.x, -item.y, zTop]), kind: "via", priority: SNAP_PRIORITY.via, label: tag + " (" + topSuffix + ")", layer: topLayer, id: item.id || null});

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleStackupMaterials && typeof require === "function") (0, require)("./stackup-materials.js");
 
 // Layer Stack Manager. A PCB document may carry its physical build-up as
 // doc.stackup = {version, layers, drillPairs}. Layers run from the top of the
@@ -40,6 +41,8 @@ globalThis.WaffleStackup = (() => {
   const ROUGHNESS_MODELS = Object.freeze(["hammerstad", "groisse", "huray"]);
   const DISPERSION_MODES = Object.freeze(["djordjevic-sarkar", "table", "static"]);
   const isCopper = l => !!l && (l.type === "Signal" || l.type === "Plane");
+  const hasDkType = t => globalThis.WaffleStackupMaterials?.hasDk ? WaffleStackupMaterials.hasDk(t) : ["Dielectric", "Solder Mask", "Coverlay", "Adhesive", "Stiffener"].includes(t);
+  const hasDfType = t => globalThis.WaffleStackupMaterials?.hasDf ? WaffleStackupMaterials.hasDf(t) : ["Dielectric", "Solder Mask", "Coverlay", "Adhesive"].includes(t);
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const round = (v, digits = 6) => Number(v.toFixed(digits)) + 0;
   const sum = list => list.reduce((s, v) => s + v, 0);
@@ -129,13 +132,16 @@ globalThis.WaffleStackup = (() => {
     return Object.keys(out).length > 1 || model !== "hammerstad" ? out : null;
   }
   function cleanDkTable(raw, fallbackDf) {
+    if (globalThis.WaffleStackupMaterials?.cleanDkTable) return WaffleStackupMaterials.cleanDkTable(raw, fallbackDf);
     if (!Array.isArray(raw)) return null;
     const pts = [];
     for (const p of raw) {
       if (!obj(p)) continue;
-      const f = Number(p.fGHz ?? p.freq), dk = Number(p.dk ?? p.er);
+      const fRaw = p.fGHz ?? p.freq, dkRaw = p.dk ?? p.er;
+      if (fRaw == null || fRaw === "" || typeof fRaw === "boolean" || dkRaw == null || dkRaw === "" || typeof dkRaw === "boolean") continue;
+      const f = Number(fRaw), dk = Number(dkRaw);
       if (!Number.isFinite(f) || !(f > 0) || f > 1000 || !Number.isFinite(dk) || dk < 1 || dk > 20) continue;
-      const df = p.df != null && p.df !== "" && Number.isFinite(Number(p.df)) && Number(p.df) >= 0 && Number(p.df) <= 1 ? round(Number(p.df), 6) : (fallbackDf ?? 0.02);
+      const df = p.df != null && p.df !== "" && typeof p.df !== "boolean" && Number.isFinite(Number(p.df)) && Number(p.df) >= 0 && Number(p.df) <= 1 ? round(Number(p.df), 6) : (fallbackDf ?? 0.02);
       pts.push({fGHz:round(f, 4), dk:round(dk, 4), df});
     }
     pts.sort((a, b) => a.fGHz - b.fGHz);
@@ -152,14 +158,14 @@ globalThis.WaffleStackup = (() => {
       material:typeof raw.material === "string" ? raw.material.slice(0, 80) : "", thickness:round(thickness)};
     if (typeof raw.materialId === "string" && raw.materialId.trim()) layer.materialId = raw.materialId.trim().slice(0, 64);
     if (raw.type === "Dielectric") layer.dielectric = DIELECTRICS.includes(raw.dielectric) ? raw.dielectric : "Core";
-    const isDiel = raw.type === "Dielectric" || raw.type === "Solder Mask" || raw.type === "Coverlay" || raw.type === "Adhesive";
+    const wantsDk = hasDkType(raw.type), wantsDf = hasDfType(raw.type);
     for (const [field, low, high] of [["dk", 1, 20], ["df", 0, 1]]) {
       if (raw[field] == null || raw[field] === "") continue;
       const v = Number(raw[field]);
       if (!Number.isFinite(v) || v < low || v > high) throw Error(where + " has an invalid " + (field === "dk" ? "Dk" : "Df") + ".");
-      if (isDiel || raw.type === "Stiffener" && field === "dk") layer[field] = v;
+      if (field === "dk" ? wantsDk : wantsDf) layer[field] = v;
     }
-    if (isDiel) {
+    if (wantsDf) {
       if (raw.dkFreq != null && raw.dkFreq !== "") {
         const f = Number(raw.dkFreq);
         if (Number.isFinite(f) && f > 0 && f <= 1000) layer.dkFreq = round(f, 4);
@@ -646,7 +652,8 @@ globalThis.WaffleStackup = (() => {
     const VS = globalThis.WaffleViaStack;
     if (VS?.backdrillsOf) return VS.backdrillsOf(via);
     const bd = via?.backdrill;
-    if (!obj(bd)) return [];
+    if (!bd || typeof bd !== "object") return [];
+    if (Array.isArray(bd)) return bd.filter(e => obj(e) && e.toLayer).map(e => ({side:(e.side ?? e.from) === "bottom" ? "bottom" : "top", toLayer:e.toLayer, stubMax:e.stubMax, diameter:e.diameter}));
     const out = [];
     if (obj(bd.top) && bd.top.toLayer) out.push({side:"top", ...bd.top});
     if (obj(bd.bottom) && bd.bottom.toLayer) out.push({side:"bottom", ...bd.bottom});
@@ -657,6 +664,7 @@ globalThis.WaffleStackup = (() => {
     const cu = copperOf(stack), keys = cu.map(l => l.key), top = keys[0], bottom = keys.at(-1);
     const depths = layerDepths(stack), zMap = new Map(depths.filter(d => isCopper(d.row)).map(d => [d.row.key, d]));
     const totalZ = depths.at(-1)?.end || 0;
+    const topStart = zMap.get(top)?.z ?? 0, botEnd = zMap.get(bottom)?.end ?? totalZ;
     const pairs = new Map();
     function entry(side, toLayer, spec = {}) {
       side = side === "bottom" ? "bottom" : "top";
@@ -669,8 +677,8 @@ globalThis.WaffleStackup = (() => {
         let depth = 0;
         if (valid && stopRow) {
           depth = side === "top"
-            ? round(Math.max(0, stopRow.z - stubMax), 4)
-            : round(Math.max(0, totalZ - (stopRow.end + stubMax)), 4);
+            ? round(Math.max(0, stopRow.z - topStart - stubMax), 4)
+            : round(Math.max(0, botEnd - (stopRow.end + stubMax)), 4);
         }
         const from = side === "top" ? top : bottom;
         const fromIdx = removed.length ? keys.indexOf(removed[0]) + 1 : 0;
@@ -687,17 +695,13 @@ globalThis.WaffleStackup = (() => {
       }
       return pairs.get(id);
     }
-    for (const p of stack.backdrillPairs || []) {
-      const e = entry(p.side, p.toLayer, p);
-      e.defined = true;
-      if (p.stubMax != null) e.stubMax = p.stubMax;
-      if (p.oversize != null) e.oversize = p.oversize;
-      if (p.diameter != null) e.diameter = p.diameter;
-    }
-    for (const item of doc?.items || []) {
-      if (item.kind !== "via" || !item.backdrill) continue;
-      for (const bd of backdrillEntriesOf(item)) entry(bd.side, bd.toLayer, bd).vias++;
-    }
+    for (const p of stack.backdrillPairs || []) entry(p.side, p.toLayer, p).defined = true;
+    const scanBd = o => {
+      if (o?.kind !== "via" || !o.backdrill) return;
+      for (const bd of backdrillEntriesOf(o)) entry(bd.side, bd.toLayer, bd).vias++;
+    };
+    for (const item of doc?.items || []) scanBd(item);
+    for (const part of parts(doc)) for (const pad of defs?.get?.(part.def)?.footprint?.pads || []) scanBd(pad);
     return [...pairs.values()].map(p => ({...p, used:p.vias > 0}))
       .sort((a, b) => (a.side === "bottom" ? 1 : 0) - (b.side === "bottom" ? 1 : 0) || copperIndex(a.toLayer) - copperIndex(b.toLayer));
   }
@@ -705,7 +709,7 @@ globalThis.WaffleStackup = (() => {
   // (Copy Room Formats mirroring a room), or null: model.js pcbMirror.layer swaps Inner k with Inner n+1-k, so
   // the copper must run Top, Inner 1…n, Bottom, each used layer must face one of its own type (signal or
   // plane), and a used drill pair the stack defines must have its mirror defined too.
-  function mirrorProblem(doc, defs, {layers = [], spans = []} = {}) {
+  function mirrorProblem(doc, defs, {layers = [], spans = [], backdrills = []} = {}) {
     if (doc?.stackup != null && !stored(doc)) return "its layer stack cannot be read";
     const stack = get(doc, defs), copper = copperOf(stack), n = copper.length - 2;
     if (copper.some((l, i) => l.key !== (i === 0 ? "Top" : i === n + 1 ? "Bottom" : "Inner " + i))) return "its copper layers do not run Top, Inner 1… Bottom";
@@ -716,11 +720,19 @@ globalThis.WaffleStackup = (() => {
     const defined = new Set(drillPairs(doc, defs, stack).filter(p => p.defined).map(p => key(p.from, p.to)));
     for (const [a, b] of spans) if (defined.has(key(a, b)) && !defined.has(key(flip(a), flip(b))))
       return "the layer stack has no " + key(flip(a), flip(b)) + " drill pair for the mirrored " + key(a, b) + " vias";
-    if (stack.backdrillPairs?.length) {
+    if (stack.backdrillPairs?.length && backdrills?.length) {
       const bdSet = new Set(stack.backdrillPairs.map(p => p.side + "|" + p.toLayer));
-      for (const p of stack.backdrillPairs) {
-        const ms = p.side === "top" ? "bottom" : "top", ml = flip(p.toLayer);
-        if (!bdSet.has(ms + "|" + ml)) return "the layer stack has no " + ms + " → " + ml + " backdrill pair for the mirrored " + p.side + " → " + p.toLayer + " backdrill";
+      const usedBds = [];
+      for (const b of backdrills) {
+        if (!b) continue;
+        if (b.backdrill) usedBds.push(...backdrillEntriesOf(b));
+        else if (Array.isArray(b)) usedBds.push({side:b[0] === "bottom" ? "bottom" : "top", toLayer:b[1]});
+        else if (b.toLayer) usedBds.push({side:b.side === "bottom" || b.from === "bottom" ? "bottom" : "top", toLayer:b.toLayer});
+      }
+      for (const bd of usedBds) {
+        if (!bd.toLayer || !bdSet.has(bd.side + "|" + bd.toLayer)) continue;
+        const ms = bd.side === "top" ? "bottom" : "top", ml = flip(bd.toLayer);
+        if (!bdSet.has(ms + "|" + ml)) return "the layer stack has no " + ms + " → " + ml + " backdrill pair for the mirrored " + bd.side + " → " + bd.toLayer + " backdrill";
       }
     }
     return null;
@@ -816,11 +828,17 @@ globalThis.WaffleStackup = (() => {
     let moved = 0;
     const remap = o => {
       for (const f of FIELDS) if (map.has(o[f])) {o[f] = map.get(o[f]); moved++;}
-      if (o?.kind === "via" && obj(o.backdrill)) {
+      if (o?.kind === "via" && o.backdrill && typeof o.backdrill === "object") {
         const bd = o.backdrill;
-        if (obj(bd.top) && map.has(bd.top.toLayer)) {bd.top = {...bd.top, toLayer:map.get(bd.top.toLayer)}; moved++;}
-        if (obj(bd.bottom) && map.has(bd.bottom.toLayer)) {bd.bottom = {...bd.bottom, toLayer:map.get(bd.bottom.toLayer)}; moved++;}
-        if (bd.toLayer && map.has(bd.toLayer)) {o.backdrill = {...bd, toLayer:map.get(bd.toLayer)}; moved++;}
+        if (Array.isArray(bd)) {
+          let chg = false;
+          const next = bd.map(e => e && map.has(e.toLayer) ? (chg = true, moved++, {...e, toLayer:map.get(e.toLayer)}) : e);
+          if (chg) o.backdrill = next;
+        } else {
+          if (obj(bd.top) && map.has(bd.top.toLayer)) {bd.top = {...bd.top, toLayer:map.get(bd.top.toLayer)}; moved++;}
+          if (obj(bd.bottom) && map.has(bd.bottom.toLayer)) {bd.bottom = {...bd.bottom, toLayer:map.get(bd.bottom.toLayer)}; moved++;}
+          if (bd.toLayer && map.has(bd.toLayer)) {o.backdrill = {...bd, toLayer:map.get(bd.toLayer)}; moved++;}
+        }
       }
       if (o?.kind === "via" && o.stackMode === "full" && obj(o.padStack)) {
         const nextPs = {};
@@ -923,7 +941,18 @@ globalThis.WaffleStackup = (() => {
     const geo = g.structure === "stripline"
       ? ["sl", r6(g.h1), r6(g.h2), r6(g.t), r6(g.er1 ?? g.er), r6(g.er2 ?? g.er), r6(g.tanD1 ?? g.tanD), r6(g.tanD2 ?? g.tanD)]
       : ["ms", r6(g.h), r6(g.t), r6(g.er), r6(g.tanD), g.cover ? [r6(g.cover.t), r6(g.cover.er), r6(g.cover.tanD ?? 0.02)] : null];
-    const roughSig = g.roughness ? [g.roughness.model || "hammerstad", r6(g.roughness.rq ?? 0), r6(g.roughness.hurayRadius ?? g.roughness.radius ?? 0), r6(g.roughness.sr ?? 0)] : null;
+    const roughSig = g.roughness ? [
+      g.roughness.model || "hammerstad",
+      r6(g.roughness.rq ?? 0),
+      r6(g.roughness.rz ?? 0),
+      r6(g.roughness.topRq ?? 0),
+      r6(g.roughness.bottomRq ?? 0),
+      r6(g.roughness.hurayRadius ?? g.roughness.radius ?? 0),
+      r6(g.roughness.hurayN ?? g.roughness.N ?? 0),
+      r6(g.roughness.hurayAhex ?? g.roughness.Ahex ?? 0),
+      r6(g.roughness.sr ?? 0),
+      r6(g.roughness.ratio ?? 1)
+    ] : null;
     const fSig = profile.freq > 0 ? r6(profile.freq) : 1;
     const dispSig = profile.dispersion || null;
     const finSig = g.finishLossFactor > 1 ? r6(g.finishLossFactor) : null;
@@ -951,10 +980,19 @@ globalThis.WaffleStackup = (() => {
       if (g.tanD2 >= 0) geom.tanD2 = g.tanD2;
       if (g.fRef1 > 0) geom.fRef1 = g.fRef1;
       if (g.fRef2 > 0) geom.fRef2 = g.fRef2;
-    } else if (g.fRef > 0) geom.fRef = g.fRef;
+      if (g.dkTable1) geom.dkTable1 = g.dkTable1;
+      if (g.dkTable2) geom.dkTable2 = g.dkTable2;
+    } else {
+      if (g.fRef > 0) geom.fRef = g.fRef;
+      if (g.dkTable) geom.dkTable = g.dkTable;
+    }
     if (diff) geom.s = entry.gap > 0 ? entry.gap : dflt;
     if (cop) geom.g = entry.ground > 0 ? entry.ground : dflt;
     return {geom, hRef};
+  }
+  function profileGeomOpts(profile) {
+    const fGHz = profile?.freq > 0 ? +profile.freq : 1;
+    return profile?.dispersion ? {fGHz, dispersion:profile.dispersion} : {fGHz};
   }
   function compareKey(v, quality) {
     return v.fieldSig + "|cmp|" + quality + "|" + r4(v.width) + "|" + r4(v.gap || 0);
@@ -1012,10 +1050,7 @@ globalThis.WaffleStackup = (() => {
       entry = {enabled:true, etch:own.etch || 0, gap:own.gap, ground:own.ground};
       if (own.reference && own.reference.every(has)) entry.reference = own.reference;
     }
-    const geomOpts = profile.freq > 0 || (profile.dispersion && profile.dispersion !== "static")
-      ? {fGHz:profile.freq > 0 ? profile.freq : 1, dispersion:profile.dispersion || "djordjevic-sarkar"}
-      : undefined;
-    const g = I.geometry(sub.layers, key, entry.reference || undefined, geomOpts);
+    const g = I.geometry(sub.layers, key, entry.reference || undefined, profileGeomOpts(profile));
     if (!g || g.structure === "none") return {error:"Choose a reference plane" + (foreign ? " in substack " + sub.name : "") + "."};
     const diff = profile.type === "diff" || profile.type === "cpw-diff", cop = profile.type === "cpw" || profile.type === "cpw-diff";
     const fab = profile.policy === "fab";
@@ -1370,8 +1405,9 @@ globalThis.WaffleStackup = (() => {
       });
       return JSON.parse(JSON.stringify(out));
     }
+    const serializeBdPairs = (validRows = rows) => bdPairsState.filter(p => validRows.includes(p.stop)).map(p => ({side:p.side, toLayer:keyOfRow(p.stop), stubMax:p.stubMax, oversize:p.oversize, ...(p.diameter ? {diameter:p.diameter} : null)}));
     const draft = () => normalize({version:VERSION, ...(stackSource ? {source:stackSource} : {}), layers:rows.map(r => ({...r.layer})), drillPairs:[],
-      backdrillPairs:bdPairsState.filter(p => rows.includes(p.stop)).map(p => ({side:p.side, toLayer:keyOfRow(p.stop), stubMax:p.stubMax, oversize:p.oversize, ...(p.diameter ? {diameter:p.diameter} : null)})), ...extras()});
+      backdrillPairs:serializeBdPairs(rows), ...extras()});
     const draftDoc = () => ({kind:"pcb", name:doc.name, outline:doc.outline, boardShape:doc.boardShape, items:[], notes:[], stackup:draft()});
 
     const d = el("dialog", null, "ui-dialog work-dialog stk-dialog", {"aria-label":"Layer Stack Manager"});
@@ -1811,12 +1847,16 @@ globalThis.WaffleStackup = (() => {
       const ML = globalThis.WaffleStackupMaterials;
       if (shared) addProp("Material", el("span", "Copper", "ui-prop-value"));
       else if (l.type !== "Overlay") {
-        const matCat = l.type === "Dielectric" || l.type === "Coverlay" || l.type === "Adhesive" ? "laminate"
-          : l.type === "Solder Mask" ? "mask" : l.type === "Surface Finish" ? "finish" : null;
-        if (ML && matCat) {
+        const matList = ML ? (
+          l.type === "Dielectric" || l.type === "Adhesive" ? ML.list("laminate", customMaterials)
+            : l.type === "Coverlay" ? [...ML.list("laminate", customMaterials), ...ML.list("mask", customMaterials).filter(m => /coverlay/i.test(m.id + " " + m.name))]
+            : l.type === "Solder Mask" ? ML.list("mask", customMaterials)
+            : l.type === "Surface Finish" ? ML.list("finish", customMaterials) : null
+        ) : null;
+        if (ML && matList) {
           const libSel = el("select", null, "ui-field", {"aria-label":"Material library preset"});
           option(libSel, "", "Custom / manual…", !l.materialId);
-          for (const item of ML.list(matCat, customMaterials)) {
+          for (const item of matList) {
             const detail = item.dk ? " · Dk " + item.dk + (item.df != null ? " / Df " + item.df : "") : (item.thickness ? " · " + showShort(item.thickness) : "");
             option(libSel, item.id, item.name + detail, l.materialId === item.id);
           }
@@ -1841,7 +1881,7 @@ globalThis.WaffleStackup = (() => {
         gSel.onchange = () => {
           if (!gSel.value) {delete row.layer.glassStyle; delete row.layer.resinPct; changed(); paintRows(); return;}
           const lam = ML.find(row.layer.materialId || row.layer.material, "laminate", customMaterials) || {dk:row.layer.dk || 4.2, df:row.layer.df ?? 0.02};
-          const adj = ML.glassAdjusted(lam, gSel.value);
+          const adj = ML.glassAdjusted(lam, gSel.value, undefined, customMaterials);
           row.layer.glassStyle = gSel.value;
           row.layer.resinPct = adj.resinPct;
           row.layer.dk = adj.dk;
@@ -1858,7 +1898,7 @@ globalThis.WaffleStackup = (() => {
           row.layer.resinPct = round(v, 1);
           if (row.layer.glassStyle) {
             const lam = ML.find(row.layer.materialId || row.layer.material, "laminate", customMaterials) || {dk:row.layer.dk || 4.2, df:row.layer.df ?? 0.02};
-            const adj = ML.glassAdjusted(lam, row.layer.glassStyle, v);
+            const adj = ML.glassAdjusted(lam, row.layer.glassStyle, v, customMaterials);
             row.layer.dk = adj.dk; row.layer.df = adj.df;
           }
           say(""); changed(); paintRows();
@@ -1886,7 +1926,8 @@ globalThis.WaffleStackup = (() => {
         rMod.onchange = () => {
           const cur = row.layer.roughness ? {...row.layer.roughness} : {rq:1.0};
           cur.model = rMod.value;
-          if (cur.model === "huray" && !(cur.hurayRadius > 0)) {cur.hurayRadius = 0.35; cur.sr = 2.4;}
+          if (cur.model === "huray" && !(cur.hurayRadius > 0)) {cur.hurayRadius = 0.35; if (cur.sr == null) cur.sr = 2.4;}
+          delete row.layer.foil;
           row.layer.roughness = cur; changed(); paintRows();
         };
         const rqBox = el("span", null, "ui-field-measure");
@@ -1898,10 +1939,26 @@ globalThis.WaffleStackup = (() => {
           if (!Number.isFinite(v) || v < 0 || v > 50) {say("Roughness: enter a value from 0 to 50 µm.", "error"); rqIn.value = isHuray ? String(row.layer.roughness?.hurayRadius ?? 0.35) : String(row.layer.roughness?.rq ?? 0); return;}
           const cur = row.layer.roughness ? {...row.layer.roughness} : {model:"hammerstad"};
           if (isHuray) cur.hurayRadius = round(v, 4); else cur.rq = round(v, 4);
+          delete row.layer.foil;
           row.layer.roughness = cur; say(""); changed(); paintRows();
         };
         rqBox.append(rqIn, el("span", isHuray ? "a µm" : "Rq µm", "ui-field-unit"));
         rPair.append(rMod, rqBox);
+        if (isHuray) {
+          const srBox = el("span", null, "ui-field-measure");
+          const srIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":"Huray matte surface area ratio SR", spellcheck:"false"});
+          srIn.value = String(l.roughness?.sr ?? 2.4);
+          srIn.onchange = () => {
+            const v = Number(srIn.value);
+            if (!Number.isFinite(v) || v < 0 || v > 100) {say("Huray SR: enter a ratio from 0 to 100.", "error"); srIn.value = String(row.layer.roughness?.sr ?? 2.4); return;}
+            const cur = row.layer.roughness ? {...row.layer.roughness} : {model:"huray", hurayRadius:0.35};
+            cur.sr = round(v, 3);
+            delete row.layer.foil;
+            row.layer.roughness = cur; say(""); changed(); paintRows();
+          };
+          srBox.append(srIn, el("span", "SR", "ui-field-unit"));
+          rPair.append(srBox);
+        }
         addProp("Roughness", rPair);
       }
       // Surface finish note & RF loss factor
@@ -1947,8 +2004,8 @@ globalThis.WaffleStackup = (() => {
         addProp("Thickness", tBox);
       }
       // Dk / Df & frequency dispersion
-      const hasDk = !shared && ["Dielectric", "Solder Mask", "Coverlay", "Adhesive", "Stiffener"].includes(l.type);
-      const hasDf = !shared && ["Dielectric", "Solder Mask", "Coverlay", "Adhesive"].includes(l.type);
+      const hasDk = !shared && hasDkType(l.type);
+      const hasDf = !shared && hasDfType(l.type);
       if (hasDk && hasDf) {
         const pair = el("div", null, "stk-prop-pair");
         const dkBox = el("span", null, "ui-field-measure");
@@ -2081,7 +2138,7 @@ globalThis.WaffleStackup = (() => {
         else if (isEditing("material")) {
           const inp = cell(row, "material", el("input", null, "ui-field stk-inline-edit", {type:"text", "aria-label":"Material", spellcheck:"false", "data-grid-editing":""}));
           inp.value = l.material || "";
-          inp.onchange = () => {row.layer.material = inp.value.trim(); changed();};
+          inp.onchange = () => {row.layer.material = inp.value.trim(); delete row.layer.materialId; changed();};
           attachInlineKeys(inp);
           mCell.append(inp);
         } else {
@@ -2143,9 +2200,7 @@ globalThis.WaffleStackup = (() => {
 
         // Dk & Df columns
         const dkCell = el("td", null, "stk-r"), dfCell = el("td", null, "stk-r");
-        const dkTypes = ["Dielectric", "Solder Mask", "Coverlay", "Adhesive", "Stiffener"];
-        const dfTypes = ["Dielectric", "Solder Mask", "Coverlay", "Adhesive"];
-        if (!shared && dkTypes.includes(l.type)) {
+        if (!shared && hasDkType(l.type)) {
           if (isEditing("dk")) {
             const inp = numberInput(row, "dk", l.dk ?? "", "Dielectric constant", v => {row.layer.dk = v;}, {inline:true, min:1, max:20, hint:"a Dk between 1 and 20"});
             attachInlineKeys(inp); dkCell.append(inp);
@@ -2154,7 +2209,7 @@ globalThis.WaffleStackup = (() => {
             dkCell.classList.add("stk-editable"); dkCell.onclick = e => {e.stopPropagation(); startInlineEdit(row, "dk");};
           }
         }
-        if (!shared && dfTypes.includes(l.type)) {
+        if (!shared && hasDfType(l.type)) {
           if (isEditing("df")) {
             const inp = numberInput(row, "df", l.df ?? "", "Loss tangent", v => {row.layer.df = v;}, {inline:true, min:0, max:1, hint:"a Df between 0 and 1"});
             attachInlineKeys(inp); dfCell.append(inp);
@@ -2237,6 +2292,7 @@ globalThis.WaffleStackup = (() => {
       list.splice(i, 1);
       if (!view) {
         pairs = pairs.filter(p => p.a !== row && p.b !== row);
+        bdPairsState = bdPairsState.filter(p => p.stop !== row);
         for (const s of subs) s.rows = s.rows.filter(r => r.ref !== row);
         for (const p of profiles) {p.layers.delete(row); for (const e of p.layers.values()) if (e.reference) e.reference = e.reference.map(r => r === row ? null : r);}
       }
@@ -2294,7 +2350,9 @@ globalThis.WaffleStackup = (() => {
       for (const [r, was] of keep) {r.orig = was.orig; for (const [k, t] of moves) if (t === was) moves.set(k, r);}
       for (const [k, t] of moves) if (!next.includes(t)) moves.delete(k);
       const into = new Map([...keep].map(([a, b]) => [b, a]));
+      const topRow = nextCu[0], botRow = nextCu.at(-1);
       pairs = pairs.map(pr => ({a:into.get(pr.a), b:into.get(pr.b)})).filter(pr => pr.a && pr.b);
+      bdPairsState = bdPairsState.map(bp => ({...bp, stop:into.get(bp.stop)})).filter(bp => bp.stop && (bp.side === "top" ? bp.stop !== topRow : bp.stop !== botRow));
       for (const s of subs) s.rows = s.rows.filter(r => !r.ref || into.has(r.ref)).map(r => r.ref ? {...r, ref:into.get(r.ref)} : r);
       for (const pf of profiles) pf.layers = new Map([...pf.layers].filter(([r]) => into.has(r)).map(([r, e]) => [into.get(r), {...e, ...(e.reference ? {reference:e.reference.map(x => x ? into.get(x) || null : null)} : {})}]));
       pendingRuleLayers = null; stackSource = null; fieldRun = null;
@@ -2319,6 +2377,7 @@ globalThis.WaffleStackup = (() => {
       const nextByKey = new Map(nextCu.map((r, i) => [keyAt(i, nextCu.length), r]));
       const nextRef = k => k ? nextByKey.get(k) || null : null;
       pairs = (impStack.drillPairs || []).map(p => ({a:nextByKey.get(p.from), b:nextByKey.get(p.to)})).filter(p => p.a && p.b);
+      bdPairsState = (impStack.backdrillPairs || []).map(p => ({side:p.side, stop:nextByKey.get(p.toLayer), stubMax:p.stubMax ?? 0.2, oversize:p.oversize ?? 0.2, ...(p.diameter ? {diameter:p.diameter} : null)})).filter(p => p.stop);
       mainInfo.name = impStack.main?.name || ""; mainInfo.flex = !!impStack.main?.flex;
       subs = (impStack.substacks || []).map(s => ({id:s.id, name:s.name, flex:!!s.flex,
         rows:s.layers.map(l => ({uid:++uid, layer:{...l}, ref:isCopper(l) ? nextByKey.get(l.key) : null})).filter(r => !isCopper(r.layer) || r.ref)}));
@@ -2381,20 +2440,26 @@ globalThis.WaffleStackup = (() => {
     const bdSideSel = el("select", null, "stk-select", {"aria-label":"Backdrill side"});
     option(bdSideSel, "top", "From Top", true); option(bdSideSel, "bottom", "From Bottom", false);
     const bdStopSel = el("select", null, "stk-select", {"aria-label":"Backdrill stop layer"});
+    const bdStubBox = el("span", null, "ui-field-measure");
     const bdStubIn = el("input", null, "stk-num ui-field", {type:"text", inputmode:"decimal", "aria-label":"Backdrill max stub in " + unit, value:show(0.2)});
     bdStubIn.dataset.unit = unit;
+    bdStubBox.append(bdStubIn, el("span", unit, "ui-field-unit"));
+    const bdOverBox = el("span", null, "ui-field-measure");
     const bdOverIn = el("input", null, "stk-num ui-field", {type:"text", inputmode:"decimal", "aria-label":"Backdrill oversize in " + unit, value:show(0.2)});
     bdOverIn.dataset.unit = unit;
+    bdOverBox.append(bdOverIn, el("span", unit, "ui-field-unit"));
     bdAddRow.append(el("span", "Backdrill", "stk-label"), bdSideSel, el("span", "stop at", "stk-label"), bdStopSel,
-      el("span", "stub", "stk-label"), bdStubIn, el("span", "oversize", "stk-label"), bdOverIn,
+      el("span", "stub", "stk-label"), bdStubBox, el("span", "oversize", "stk-label"), bdOverBox,
       button("Add backdrill pair", () => {
         const stop = rows.find(r => String(r.uid) === bdStopSel.value), side = bdSideSel.value === "bottom" ? "bottom" : "top", cu = copperRows();
         if (!stop) {say("Choose a copper stop layer for the backdrill pair.", "error"); return;}
         if ((side === "top" && stop === cu[0]) || (side === "bottom" && stop === cu.at(-1))) {say("The stop layer must be inside the board from the drilled side.", "error"); return;}
         if (bdPairsState.some(p => p.side === side && p.stop === stop)) {say("That backdrill pair is already defined.", ""); return;}
         const sm = parse(bdStubIn.value), ov = parse(bdOverIn.value);
-        bdPairsState.push({side, stop, stubMax:Number.isFinite(sm) && sm >= 0 ? round(sm, 4) : 0.2, oversize:Number.isFinite(ov) && ov >= 0 ? round(ov, 4) : 0.2});
-        changed(); paintVias(); say("Backdrill pair " + (side === "top" ? "Top" : "Bottom") + " → " + stop.layer.name + " added.", "");
+        if (!Number.isFinite(sm) || sm < 0 || sm > 10) {say("Max stub: enter a length from 0 to " + showShort(10) + ".", "error"); return;}
+        if (!Number.isFinite(ov) || ov < 0 || ov > 5) {say("Oversize: enter a length from 0 to " + showShort(5) + ".", "error"); return;}
+        bdPairsState.push({side, stop, stubMax:round(sm, 4), oversize:round(ov, 4)});
+        say(""); changed(); paintVias(); say("Backdrill pair " + (side === "top" ? "Top" : "Bottom") + " → " + stop.layer.name + " added.", "");
       }));
     panels.vias.append(el("p", "Hole spans used by vias and pads on this board, and the spans you allow for new blind and buried vias. Through holes run from the first to the last copper layer.", "stk-note"), viaTable, addRow,
       bdHead, el("p", "Allowed controlled-depth backdrill pairs from the top and bottom sides. Stop layer stays connected; layers outside it on the drilled side are removed.", "stk-note"), bdTable, bdAddRow);
@@ -2441,7 +2506,7 @@ globalThis.WaffleStackup = (() => {
       // Backdrill pairs table refresh
       const usedBd = backdrillPairs(doc, defs), bdList = [];
       const findBd = (side, stop) => bdList.find(p => p.side === side && p.stop === stop);
-      const addBd = (side, stop, spec = {}) => findBd(side, stop) || (bdList.push({side, stop, stubMax:spec.stubMax ?? 0.2, oversize:spec.oversize ?? 0.2, vias:0, defined:false}), bdList.at(-1));
+      const addBd = (side, stop, spec = {}) => findBd(side, stop) || (bdList.push({side, stop, stubMax:spec.stubMax ?? 0.2, oversize:spec.oversize ?? 0.2, ...(spec.diameter > 0 ? {diameter:spec.diameter} : null), vias:0, defined:false}), bdList.at(-1));
       for (const p of bdPairsState) if (rows.includes(p.stop)) addBd(p.side, p.stop, p).defined = true;
       for (const u of usedBd) {
         if (!u.used) continue;
@@ -2449,6 +2514,7 @@ globalThis.WaffleStackup = (() => {
         if (!stop) continue;
         addBd(u.side, stop, u).vias += u.vias;
       }
+      bdList.sort((a, b) => (a.side === "bottom" ? 1 : 0) - (b.side === "bottom" ? 1 : 0) || cu.indexOf(a.stop) - cu.indexOf(b.stop));
       bdBody.replaceChildren();
       for (const p of bdList) {
         const idx = cu.indexOf(p.stop);
@@ -2465,7 +2531,7 @@ globalThis.WaffleStackup = (() => {
         );
         const act = el("td");
         if (p.defined) act.append(button("Remove", () => {bdPairsState = bdPairsState.filter(x => !(x.side === p.side && x.stop === p.stop)); changed(); paintVias();}, "", "Remove backdrill pair"));
-        else act.append(button("Allow", () => {bdPairsState.push({side:p.side, stop:p.stop, stubMax:p.stubMax, oversize:p.oversize}); changed(); paintVias();}, "", "Allow backdrill pair"));
+        else act.append(button("Allow", () => {bdPairsState.push({side:p.side, stop:p.stop, stubMax:p.stubMax, oversize:p.oversize, ...(p.diameter > 0 ? {diameter:p.diameter} : null)}); changed(); paintVias();}, "", "Allow backdrill pair"));
         tr.append(act); bdBody.append(tr);
       }
       if (!bdList.length) {
@@ -2474,7 +2540,7 @@ globalThis.WaffleStackup = (() => {
       }
       const keepStop = bdStopSel.value; bdStopSel.replaceChildren();
       for (const r of cu) option(bdStopSel, String(r.uid), r.layer.name + " (" + keyOfRow(r) + ")", String(r.uid) === keepStop);
-      if (!bdStopSel.value && cu.length > 2) bdStopSel.value = String(cu[1].uid);
+      if ((!keepStop || !cu.some(r => String(r.uid) === keepStop)) && cu.length > 2) bdStopSel.value = String(cu[1].uid);
     }
 
     // Impedance tab: profiles (Altium's Impedance tab), solved live from the edited stack.
@@ -2492,7 +2558,7 @@ globalThis.WaffleStackup = (() => {
     const impBody = el("div", null, "stk-imp");
     const impSide = el("div", null, "stk-imp-side"); impSide.append(impTools, impList);
     impBody.append(impSide, impMain);
-    panels.impedance.append(impBody, el("p", "Closed-form models: Hammerstad-Jensen microstrip with a filling-factor solder mask / coverlay model (±3 %), Cohn and Wheeler stripline (0.5 %), Kirschning-Jansen coupled microstrip (about 1 %), Cohn coupled stripline with a field-solver thickness correction (0.6 %), Ghione CPWG (3–5 %). Switch a profile to 2D Field Solver for a graded-mesh finite-volume Laplace solution (dual dielectrics, conformal solder mask, trapezoidal etch, RLGC matrices and loss @1 GHz). In rigid-flex boards each region is checked against the profile solved on its own substack. Width left blank is solved from the target. Width and Differential Pairs Routing rules can use a profile.", "stk-note stk-approx"));
+    panels.impedance.append(impBody, el("p", "Closed-form models: Hammerstad-Jensen microstrip with a filling-factor solder mask / coverlay model (±3 %), Cohn and Wheeler stripline (0.5 %), Kirschning-Jansen coupled microstrip (about 1 %), Cohn coupled stripline with a field-solver thickness correction (0.6 %), Ghione CPWG (3–5 %). Switch a profile to 2D Field Solver for a graded-mesh finite-volume Laplace solution (dual dielectrics, conformal solder mask, trapezoidal etch, RLGC matrices and frequency-dependent loss). In rigid-flex boards each region is checked against the profile solved on its own substack. Width left blank is solved from the target. Width and Differential Pairs Routing rules can use a profile.", "stk-note stk-approx"));
 
     // Dialog-local 2D field solver caches and async worker orchestrator.
     const fieldMemo = new Map();   // fieldSignature -> packed field result
@@ -2552,9 +2618,7 @@ globalThis.WaffleStackup = (() => {
         const key = keyOfRow(r), entry = p.layers.get(r), cEntry = cleaned.layers?.[key];
         if (!entry || entry.enabled === false || !cEntry) continue;
         if (mode === "field") {
-          const gOpts = cleaned.freq > 0 || (cleaned.dispersion && cleaned.dispersion !== "static")
-            ? {fGHz:cleaned.freq > 0 ? cleaned.freq : 1, dispersion:cleaned.dispersion || "djordjevic-sarkar"} : undefined;
-          const g = I.geometry(sub.layers, key, cEntry.reference || undefined, gOpts);
+          const g = I.geometry(sub.layers, key, cEntry.reference || undefined, profileGeomOpts(cleaned));
           if (!g || g.structure === "none") continue;
           const fSig = fieldSignature(cleaned, cEntry, g, quality, L);
           if (force) {fieldMemo.delete(fSig); fieldErrors.delete(fSig); delete entry.field;}
@@ -2743,7 +2807,7 @@ globalThis.WaffleStackup = (() => {
         // Re-stamp the identical cross-section cache under the new fixed-width signature so it stays fresh without re-solving.
         if (entry.field && I) {
           const refKeys = entry.reference ? entry.reference.map(x => x && rows.includes(x) ? keyOfRow(x) : null) : undefined;
-          const g = I.geometry(sub.layers, key, refKeys);
+          const g = I.geometry(sub.layers, key, refKeys, profileGeomOpts(cleaned));
           if (g && g.structure !== "none") {
             const nextEntry = {...entry, ...(refKeys ? {reference:refKeys} : null)};
             const newSig = fieldSignature(cleaned, nextEntry, g, quality, L);
@@ -2894,7 +2958,8 @@ globalThis.WaffleStackup = (() => {
       }
 
       const tw = el("div", null, "stk-table-wrap stk-imp-table"), t = el("table", null, "ui-table stk-table", {"aria-label":"Profile values per layer"}), th = el("tr"), tb = el("tbody");
-      for (const h of ["On", "Layer", "Reference above", "Reference below", "Width (" + unit + ")", diff ? "Gap" : null, cop ? "Ground gap" : null, "Etch E", diff ? "Zdiff" : "Z0", diff ? "Zodd / Zeven" : null, "εeff", "Delay", "Loss @1 GHz", "Model"].filter(Boolean)) th.append(el("th", h, null, {scope:"col"}));
+      const fHeader = round(cleaned?.freq ?? p.freq ?? 1, 4);
+      for (const h of ["On", "Layer", "Reference above", "Reference below", "Width (" + unit + ")", diff ? "Gap" : null, cop ? "Ground gap" : null, "Etch E", diff ? "Zdiff" : "Z0", diff ? "Zodd / Zeven" : null, "εeff", "Delay", "Loss @" + fHeader + " GHz", "Model"].filter(Boolean)) th.append(el("th", h, null, {scope:"col"}));
       const thd = el("thead"); thd.append(th); t.append(thd, tb); tw.append(t);
       let shown = null, shownCmp = null;
       for (const r of subRows) {
@@ -2994,7 +3059,8 @@ globalThis.WaffleStackup = (() => {
         if (Number.isFinite(R.zcommon)) row("Zcommon", R.zcommon.toFixed(1) + " Ω");
         const lc = R.loss?.conductor ?? R.loss?.alpha_c, ld = R.loss?.dielectric ?? R.loss?.alpha_d;
         if (Number.isFinite(lc) && Number.isFinite(ld)) {
-          row("Loss @1 GHz", (lc * 1000).toFixed(2) + " conductor + " + (ld * 1000).toFixed(2) + " dielectric dB/m");
+          const fRow = round(R.loss?.fGHz ?? R.loss?.freq ?? cleaned?.freq ?? p.freq ?? 1, 4);
+          row("Loss @" + fRow + " GHz", (lc * 1000).toFixed(2) + " conductor + " + (ld * 1000).toFixed(2) + " dielectric dB/m");
         }
         if (shown.solver === "field-solver") {
           if (shown.closedForm && Number.isFinite(shown.deltaPct)) {
@@ -3138,7 +3204,7 @@ globalThis.WaffleStackup = (() => {
     function commit() {
       const layers = rows.map(r => ({...r.layer, source:isCopper(r.layer) ? r.orig ?? undefined : undefined}));
       const cu = copperRows(), drill = pairs.map(p => ({from:keyAt(cu.indexOf(p.a), cu.length), to:keyAt(cu.indexOf(p.b), cu.length)}));
-      const bdPairs = bdPairsState.filter(p => cu.includes(p.stop)).map(p => ({side:p.side, toLayer:keyAt(cu.indexOf(p.stop), cu.length), stubMax:p.stubMax, oversize:p.oversize, ...(p.diameter ? {diameter:p.diameter} : null)}));
+      const bdPairs = serializeBdPairs(cu);
       const movesByKey = {};
       for (const [k, r] of moves) if (r.orig) movesByKey[k] = r.orig;
       const result = plan(doc, defs, layers, {moves:movesByKey, drillPairs:drill, backdrillPairs:bdPairs, project, extras:extras(), source:stackSource});

@@ -43,7 +43,12 @@
 .pdn-res-body .ui-tool-table {inline-size:100%}
 .pdn-res-body .ui-tool-notes {margin:0;padding:var(--s-8) var(--s-12) var(--s-8) var(--s-24);font-size:var(--fs-11);color:var(--muted);line-height:var(--lh-loose)}
 .pdn-ac-wrap {display:flex;flex-direction:column;gap:var(--s-6);padding:var(--s-8)}
-.pdn-ac-plot {display:block;inline-size:100%;block-size:152px;color:var(--text)}
+.pdn-ac-plot {display:block;inline-size:100%;block-size:152px;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-sm);color:var(--text)}
+.pdn-ac-grid {stroke:var(--line);stroke-width:1}
+.pdn-ac-axis {fill:var(--muted);font-size:var(--fs-10);font-family:var(--mono)}
+.pdn-ac-target {stroke:var(--warn-mark);stroke-width:1.2;stroke-dasharray:4 3}
+.pdn-ac-curve {fill:none;stroke:var(--accent);stroke-width:1.6}
+.pdn-ac-peak {fill:var(--err-mark)}
 .pdn-readout {margin:0;font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums}
 .pdn-status {font-size:var(--fs-11);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pdn-status[data-kind=error] {color:var(--error)}

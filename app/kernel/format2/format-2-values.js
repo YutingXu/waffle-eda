@@ -17,10 +17,16 @@ globalThis.WaffleFormat2Values = (() => {
   ]);
   const clockwise = new Set(["angle", "hatchAngle", "cornerAngle", "slotAngle"]);
   const scalar = new Set([
-    "opacity", "roundrectRadiusRatio", "islandAreaThreshold", "dk", "df", "dkFreq", "resinPct",
-    "rq", "rz", "topRq", "bottomRq", "hurayRadius", "hurayN", "hurayAhex", "sr", "rfLossFactor",
-    "conductivity", "freq", "fGHz", "tempRise", "infiniteScale",
+    "opacity", "roundrectRadiusRatio", "islandAreaThreshold", "dk", "df",
+    "tempRise", "infiniteScale",
   ]);
+  const stackupScalar = new Set([
+    "dkFreq", "resinPct", "rq", "rz", "topRq", "bottomRq", "hurayRadius",
+    "hurayN", "hurayAhex", "sr", "rfLossFactor", "conductivity", "freq", "fGHz",
+  ]);
+  const STACKUP_OWNERS = new Set(["stackup", "impedanceProfiles", "roughness", "dkTable"]);
+  const STACKUP_LAYER_TYPES = new Set(["Signal", "Plane", "Dielectric", "Solder Mask", "Overlay", "Surface Finish", "Coverlay", "Adhesive", "Stiffener"]);
+  const isLayerRecord = (v, pathLen) => pathLen === 0 && jsonObject(v) && STACKUP_LAYER_TYPES.has(v.type) && v.thickness !== undefined;
   const geometryOwners = new Set([
     "value", "sheet", "clip", "crop", "ink", "regionShape", "pathArc", "arc", "body", "bodies3d",
     "symbol", "footprint", "stackup", "padStack", "boardShape", "pcbDrawing", "schDrawing",
@@ -61,18 +67,19 @@ globalThis.WaffleFormat2Values = (() => {
       typeof part === "number" ? convert(part, named(path, index)) : part);
   }
   const arcShape = v => v.kind === "arc" && Array.isArray(v.c) && typeof v.r === "number";
-  function encode(value, key = "", path = [], onResidual, geometry = true) {
+  function encode(value, key = "", path = [], onResidual, geometry = true, stackup = false) {
     if (key.startsWith("x-")) return value;
+    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, path.length);
     if (Array.isArray(value)) {
       if (geometry && vectors.has(key)) return mapArray(value, (v, p) => physical(v, "length", p, onResidual), path);
       if (geometry && key === "rotation") return mapArray(value, (v, p) => physical(v, "angle", p, onResidual), path);
-      return value.map((part, index) => encode(part, "", named(path, index), onResidual, geometry));
+      return value.map((part, index) => encode(part, "", named(path, index), onResidual, geometry, nextStackup));
     }
     if (typeof value === "number") {
       if (geometry && lengths.has(key)) return physical(value, "length", path, onResidual);
       if (geometry && clockwise.has(key)) return physical(value, "clockwise", path, onResidual);
       if (geometry && (key === "sweep" || key === "bendAngle")) return physical(value, "sweep", path, onResidual);
-      if (geometry && scalar.has(key)) return U.decimal(value);
+      if (geometry && (scalar.has(key) || (stackup && stackupScalar.has(key)))) return U.decimal(value);
       if (Number.isSafeInteger(value)) return value || 0;
       return {[NUMBER]: U.decimal(value)};
     }
@@ -81,7 +88,7 @@ globalThis.WaffleFormat2Values = (() => {
     const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean";
     for (const [name, part] of Object.entries(value)) {
       if (part === undefined || arc && (name === "start" || name === "end" || name === "ccw")) continue;
-      result[name] = encode(part, name, named(path, name), onResidual, geometry);
+      result[name] = encode(part, name, named(path, name), onResidual, geometry, nextStackup);
     }
     if (arc) {
       const direction = value.ccw ? 1 : -1;
@@ -97,12 +104,13 @@ globalThis.WaffleFormat2Values = (() => {
     return value.map(part => Array.isArray(part) ? decodeVector(part, convert) :
       typeof part === "number" ? convert(part) : part);
   }
-  function decode(value, key = "", literal = false, geometry = true, omit) {
+  function decode(value, key = "", literal = false, geometry = true, omit, stackup = false, isRoot = true) {
     if (key.startsWith("x-")) return value;
+    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, isRoot ? 0 : 1);
     if (Array.isArray(value)) {
       if (geometry && vectors.has(key)) return decodeVector(value, U.mm);
       if (geometry && key === "rotation") return decodeVector(value, U.degrees);
-      return value.map(part => decode(part, "", false, geometry));
+      return value.map(part => decode(part, "", false, geometry, undefined, nextStackup, false));
     }
     if (typeof value === "number") {
       if (geometry && lengths.has(key)) return U.mm(value);
@@ -110,17 +118,17 @@ globalThis.WaffleFormat2Values = (() => {
       if (geometry && (key === "sweep" || key === "bendAngle")) return U.degrees(value);
       return value;
     }
-    if (!jsonObject(value)) return geometry && scalar.has(key) && U.isDecimal(value) ? Number(value) : value;
+    if (!jsonObject(value)) return geometry && (scalar.has(key) || (stackup && stackupScalar.has(key))) && U.isDecimal(value) ? Number(value) : value;
     const keys = Object.keys(value);
     if (!literal && keys.length === 1) {
       if (Object.hasOwn(value, NUMBER) && U.isDecimal(value[NUMBER])) return Number(value[NUMBER]);
-      if (Object.hasOwn(value, LITERAL)) return decode(value[LITERAL], key, true, geometry);
+      if (Object.hasOwn(value, LITERAL)) return decode(value[LITERAL], key, true, geometry, omit, stackup, isRoot);
     }
     const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.sweep === "number";
     const result = {};
     for (const name of keys) {
       if (omit?.has(name) || arc && (name === "start" || name === "sweep")) continue;
-      const part = decode(value[name], name, false, geometry);
+      const part = decode(value[name], name, false, geometry, undefined, nextStackup, false);
       // JSON properties are data even when the normal object prototype defines a setter.
       if (name === "__proto__") Object.defineProperty(result, name, {value: part, writable: true, enumerable: true, configurable: true});
       else result[name] = part;

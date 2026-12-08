@@ -85,13 +85,14 @@ globalThis.WaffleChecks = (() => {
   }
   // DRC rule types (rules.js TYPES); the net-wide ones are checked by batch DRC and listed in Problems,
   // never as online markers (drc-view.js NET_WIDE).
-  const DRC_TYPES = ("clearance zClearance creepage short currentCapacity unrouted:net modifiedPolygon:net componentHeight width routingTopology routingPriority routingLayers routingCorners viaStyle " +
+  const NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted"]);
+  const NET_WIDE = new Set([...NET_KEYED, "modifiedPolygon", "componentClearance"]);
+  const DRC_TYPES = ("clearance zClearance creepage short currentCapacity unrouted modifiedPolygon componentHeight width routingTopology routingPriority routingLayers routingCorners viaStyle " +
     "fanoutControl diffPairsRouting solderMask pasteMask supplyNets fabricationTestpoint polygonConnect annularRing holeSize holeToHole layerPairs hdiVias boardOutlineClearance " +
-    "silkToMask silkToSilk length:net matchedLengths:net returnPathVia delay:net matchedDelays:net relativeDelay:net parallelSegment returnPath viaStub dfaSpacing " +
-    "componentClearance:net flexLayers flexVias bendKeepout bendCrossing bendRadius flexCopper stiffener flexRouting flexBuild").split(" ");
-  for (const s of DRC_TYPES) {
-    const [type, inc] = s.split(":");
-    register({id: "layout." + type, source: "drc", ruleTypes: [type], domains: ["layout"], tiers: ["error", "warning"], module: "WaffleRules", incremental: inc || "area", cost: "cheap"});
+    "silkToMask silkToSilk length matchedLengths returnPathVia delay matchedDelays relativeDelay parallelSegment returnPath viaStub dfaSpacing " +
+    "componentClearance flexLayers flexVias bendKeepout bendCrossing bendRadius flexCopper stiffener flexRouting flexBuild").split(" ");
+  for (const type of DRC_TYPES) {
+    register({id: "layout." + type, source: "drc", ruleTypes: [type], domains: ["layout"], tiers: ["error", "warning"], module: "WaffleRules", incremental: NET_WIDE.has(type) ? "net" : "area", cost: "cheap"});
   }
   register({id: "layout.netAntennae", source: "drc", domains: ["layout"], tiers: ["warning"], module: "WaffleDRCFixes", incremental: "area"});
   register({id: "layout.courtyard", source: "drc", domains: ["layout"], tiers: ["warning"], module: "WaffleDRCFixes", incremental: "area"});
@@ -159,7 +160,6 @@ globalThis.WaffleChecks = (() => {
     return v;
   }
   // DRC {type, ruleId, ruleName, id, otherId, actual, required, limit, at, otherAt, title, warning?, waived?}.
-  const NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted"]);
   const ANNULAR_RING = "layout.annularRing";
   function padAliases(check, rule, ids, subject) {
     return [...(subject.padFallback ? [keyOf(check, rule, ids, subject.padFallback)] : []), keyOf(check, rule, ids)];
@@ -177,7 +177,7 @@ globalThis.WaffleChecks = (() => {
     const net = x.net || (NET_KEYED.has(x.type) ? /^Net (\S+)/.exec(x.title || "")?.[1] : null);
     const subject = net ? {...x.subject, net} : x.subject, pad = check === ANNULAR_RING ? subject?.padKey : null;
     const primitive = subject?.legendPrimitive, clearance = subject?.clearanceKey;
-    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : "");
+    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : x.xSignal ? "xsignal:" + x.xSignal : "");
     const key = NET_KEYED.has(x.type) && net ? keyOf(check, x.ruleName || "", [], "net:" + net) : keyOf(check, x.ruleName || "", ids, sig);
     // Legacy component-wide ring waivers retain their original scope. New waivers use the pad key.
     const keys = pad ? padAliases(check, x.ruleName || "", ids, subject) : null;
@@ -440,7 +440,7 @@ globalThis.WaffleChecks = (() => {
     if (check.startsWith("cross.")) return layers.has("project|cross");
     if (check.startsWith("schematic.")) return layers.has("project|erc");
     if (check.startsWith("layout.fab.")) return layers.has(doc + "|dfm");
-    if (/^layout\.(?:unrouted|length|matchedLengths|delay|matchedDelays|relativeDelay|componentClearance)$/.test(check)) return !!meta(doc, "drc-net")?.batch;
+    if (lookup(check)?.incremental === "net") return !!meta(doc, "drc-net")?.batch;
     const drc = meta(doc, "drc");
     return !!drc && !drc.pending;
   }
@@ -1133,7 +1133,7 @@ globalThis.WaffleChecks = (() => {
   }
 
   return Object.freeze({register, check: lookup, checks: f => (syncInsights(), [...REG.values()]).filter(e => !f || (!f.source || e.source === f.source) && (!f.domain || e.domains.includes(f.domain))),
-    title, checkId, keyOf, hash, adapters, MERGES, mergedId, merge, shadowed, fromDRC, fromERC, fromInsight, fromDFM, TIERS, DOMAINS, SEV_RANK,
+    title, checkId, keyOf, hash, adapters, MERGES, mergedId, merge, shadowed, fromDRC, fromERC, fromInsight, fromDFM, TIERS, DOMAINS, SEV_RANK, NET_KEYED, NET_WIDE,
     publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision,
     scheduler, attach, compiled, live: () => ({...live, compiled: live.compiled.size}), liveSeverity, t, focus, inspect, navigable, checkDesign, publishDFM, headless});
 })();

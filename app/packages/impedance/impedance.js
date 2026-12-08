@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleStackupMaterials && typeof require === "function") require("../pcb-stackup/stackup-materials.js");
 
 // Controlled-impedance field-solver substitute: closed-form quasi-TEM models
 // for the transmission lines a PCB stack-up produces. Lengths are mm (any
@@ -280,22 +281,47 @@ globalThis.WaffleImpedance = (() => {
     const model = String(rough.model || "hammerstad").toLowerCase();
     const d = skinDepthUm(fGHz, sigma);
     if (model === "groisse") {
-      const rq = +rough.rq || 0;
+      const rq = rough.rq != null && rough.rq !== "" ? +rough.rq : 1;
       return rq > 0 ? 1 + Math.exp(-Math.pow(d / (2 * rq), 1.6)) : 1;
     }
     if (model === "huray") {
       const ratio = rough.ratio > 0 ? +rough.ratio : 1;
-      const a = +(rough.radius ?? rough.hurayRadius) || 0;
-      if (!(a > 0)) return ratio;
-      const N = +(rough.N ?? rough.hurayN) || 14;
-      const Ahex = +(rough.Ahex ?? rough.hurayAhex) || 9.4;
-      const srf = rough.sr > 0 ? +rough.sr : N * 4 * PI * a * a / Ahex;
+      const rRaw = rough.radius != null && rough.radius !== "" ? rough.radius : rough.hurayRadius;
+      const rqRaw = rough.rq;
+      const N = rough.N != null && rough.N !== "" ? +rough.N : (rough.hurayN != null && rough.hurayN !== "" ? +rough.hurayN : 14);
+      const Ahex = rough.Ahex != null && rough.Ahex !== "" ? +rough.Ahex : (rough.hurayAhex != null && rough.hurayAhex !== "" ? +rough.hurayAhex : 9.4);
+      const list = Array.isArray(rough.spheres) && rough.spheres.length ? rough.spheres : null;
+      if (list) {
+        let aDef = 0.5;
+        if (rRaw != null && rRaw !== "") aDef = +rRaw;
+        else if (rqRaw != null && rqRaw !== "") aDef = +rqRaw * 0.5;
+        let k = ratio;
+        for (const s of list) {
+          const a = s.radius > 0 ? +s.radius : aDef;
+          if (!(a > 0)) continue;
+          const sN = s.N > 0 ? +s.N : N;
+          const srf = rough.sr > 0 && list.length === 1 ? +rough.sr : sN * 4 * PI * a * a / (Ahex > 0 ? Ahex : 9.4);
+          k += 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
+        }
+        return k;
+      }
+      let a;
+      if (rRaw != null && rRaw !== "") {
+        a = +rRaw;
+        if (!(a > 0)) return ratio;
+      } else if (rqRaw != null && rqRaw !== "") {
+        const rq = +rqRaw;
+        if (!(rq > 0)) return ratio;
+        a = rq * 0.5;
+      } else {
+        a = 0.5;
+      }
+      const srf = rough.sr > 0 ? +rough.sr : N * 4 * PI * a * a / (Ahex > 0 ? Ahex : 9.4);
       return ratio + 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
     }
-    const rq = +rough.rq || 0;
+    const rq = rough.rq != null && rough.rq !== "" ? +rough.rq : 1;
     return rq > 0 ? 1 + 2 / PI * Math.atan(1.4 * sq(rq / d)) : 1;
   }
-  function roughFactor(rough, fGHz, sigma) {return roughnessFactor(rough, fGHz, sigma);}
   // Frequency-dependent dielectric evaluation: causal Djordjevic-Sarkar Debye
   // relaxation (2001) or log-frequency tabular interpolation of layer.dkTable.
   function djordjevicSarkarAt(er, tanD, fRef, fGHz, f1 = 1e3, f2 = 1e12) {
@@ -332,7 +358,7 @@ globalThis.WaffleImpedance = (() => {
     if (mode === "table" && Array.isArray(layer?.dkTable) && layer.dkTable.length) {
       return tableDielectricAt(layer.dkTable, fGHz, baseEr, baseDf);
     }
-    if (mode === "djordjevic-sarkar") {
+    if (mode === "djordjevic-sarkar" || mode === "table") {
       const fRef = layer?.dkFreq > 0 ? +layer.dkFreq : (opts.fRef > 0 ? +opts.fRef : 1);
       return djordjevicSarkarAt(baseEr, baseDf, fRef, fGHz);
     }
@@ -419,16 +445,29 @@ globalThis.WaffleImpedance = (() => {
     const out = {ok:false, warnings:[]};
     const t = g.t > 0 ? +g.t : 0, f = g.freq > 0 ? +g.freq : 1, sigma = g.sigma > 0 ? +g.sigma : SIGMA_CU;
     let er = +g.er, tanD = g.tanD >= 0 ? +g.tanD : 0.02;
+    let er1 = g.er1 > 0 ? +g.er1 : er, er2 = g.er2 > 0 ? +g.er2 : er;
+    let tanD1 = g.tanD1 >= 0 ? +g.tanD1 : tanD, tanD2 = g.tanD2 >= 0 ? +g.tanD2 : tanD;
     let cover = g.cover;
     if (g.dispersion && g.dispersion !== "static" && f > 0 && !g._dispersed) {
-      const d = dielectricAt({er, tanD, dkFreq:g.fRef, dkTable:g.dkTable, dispersion:g.dispersion}, f, {dispersion:g.dispersion, fRef:g.fRef});
-      er = d.er; tanD = d.tanD;
+      if (g.structure === "stripline" && (g.er1 > 0 || g.er2 > 0 || g.dkTable1 || g.dkTable2)) {
+        const f1Ref = g.fRef1 > 0 ? +g.fRef1 : g.fRef, f2Ref = g.fRef2 > 0 ? +g.fRef2 : g.fRef;
+        const d1 = dielectricAt({er:er1, tanD:tanD1, dkFreq:f1Ref, dkTable:g.dkTable1 || g.dkTable, dispersion:g.dispersion}, f, {dispersion:g.dispersion, fRef:f1Ref});
+        const d2 = dielectricAt({er:er2, tanD:tanD2, dkFreq:f2Ref, dkTable:g.dkTable2 || g.dkTable, dispersion:g.dispersion}, f, {dispersion:g.dispersion, fRef:f2Ref});
+        er1 = d1.er; tanD1 = d1.tanD; er2 = d2.er; tanD2 = d2.tanD;
+        const h1 = +g.h1 > 0 ? +g.h1 : 1, h2 = +g.h2 > 0 ? +g.h2 : 1;
+        er = (h1 * er1 + h2 * er2) / (h1 + h2);
+        tanD = (h1 * tanD1 + h2 * tanD2) / (h1 + h2);
+      } else {
+        const d = dielectricAt({er, tanD, dkFreq:g.fRef, dkTable:g.dkTable, dispersion:g.dispersion}, f, {dispersion:g.dispersion, fRef:g.fRef});
+        er = d.er; tanD = d.tanD;
+      }
       if (cover && cover.t > 0 && cover.er >= 1) {
         const dc = dielectricAt({er:cover.er, tanD:cover.tanD, dkFreq:cover.fRef ?? g.fRef, dkTable:cover.dkTable, dispersion:cover.dispersion || g.dispersion}, f, {dispersion:g.dispersion, fRef:cover.fRef ?? g.fRef});
         cover = {...cover, er:dc.er, tanD:dc.tanD};
       }
     }
-    const gEval = (er !== +g.er || cover !== g.cover) ? {...g, er, tanD, cover} : g;
+    const gEval = (er !== +g.er || tanD !== (g.tanD >= 0 ? +g.tanD : 0.02) || er1 !== g.er1 || er2 !== g.er2 || cover !== g.cover)
+      ? {...g, er, tanD, ...(g.structure === "stripline" ? {er1, er2, tanD1, tanD2} : null), cover} : g;
     let w = +g.w;
     if (!(w > 0) || !(er >= 1)) {out.error = "Width and Dk are required."; return out;}
     if (g.etch > 0) w = Math.max(w * 0.05, w - t / g.etch);
@@ -447,14 +486,15 @@ globalThis.WaffleImpedance = (() => {
       return q.error ? NaN : (diff ? q.odd.z : q.single.z);
     };
     const roughSpec = g.roughness || (g.rough > 0 ? g.rough : null);
-    const finishFactor = g.finishLossFactor > 0 ? g.finishLossFactor : 1;
+    const finishFactor = g.finishLossFactor > 0 ? +g.finishLossFactor : 1;
+    const roughK = roughnessFactor(roughSpec, f, sigma);
     const conductor = conductorLoss(main.z, zAir, Math.min(w, tc), f, sigma, roughSpec, finishFactor);
     const dielectric = strip ? 8.686 * (2 * PI * f * 1e9 / (C0 * 1e6) * Math.sqrt(er)) * tanD / 2 / 1000 : lossDielectric(main.ee, er, f, tanD);
     if (!strip) out.eeffDispersed = dispersion(main.ee, er, w / g.h, +g.h, f);
     Object.assign(out, {ok:true, model, z0:single.z, zodd:odd.z, zeven:even.z, zdiff:2 * odd.z, zcommon:even.z / 2,
       z:diff ? 2 * odd.z : single.z, eeff:main.ee, eeffOdd:odd.ee, eeffEven:even.ee,
       delay:PS_PER_MM * Math.sqrt(main.ee), delayEven:PS_PER_MM * Math.sqrt(even.ee),
-      loss:{freq:f, conductor, dielectric, total:conductor + dielectric, roughnessFactor:roughnessFactor(roughSpec, f, sigma)}});
+      loss:{freq:f, conductor, dielectric, total:conductor + dielectric, roughnessFactor:roughK, finishFactor}});
     if (!finite(out.z) || out.z <= 0) {out.ok = false; out.error = "The geometry is outside the model range.";}
     if (out.ok && !(conductor >= 0)) out.loss.conductor = out.loss.total = NaN;
     return out;
@@ -495,11 +535,14 @@ globalThis.WaffleImpedance = (() => {
   const dkOf = l => l.dk > 0 ? l.dk : DEFAULT_DK[l.type] || 4.2;
   // Weighted Dk and Df of the insulating layers between two stack indexes.
   function span(layers, from, to, opts) {
-    let h = 0, e = 0, d = 0, fRefSum = 0, hasDisp = false;
+    let h = 0, e = 0, d = 0, fRefSum = 0, hasDisp = false, hasTable = false;
     const fGHz = opts?.fGHz > 0 ? +opts.fGHz : 0;
+    const active = [];
     for (let i = from; i < to; i++) {
       const l = layers[i];
       if (!l || isCopper(l) || l.type === "Overlay" || l.type === "Surface Finish" || l.type === "Stiffener" || !(l.thickness > 0)) continue;
+      active.push(l);
+      if (Array.isArray(l.dkTable) && l.dkTable.length) hasTable = true;
       const evalMode = opts?.dispersion || l.dispersion;
       const prop = fGHz > 0 && evalMode && evalMode !== "static"
         ? dielectricAt(l, fGHz, {dispersion:evalMode, fRef:opts?.fRef})
@@ -508,7 +551,23 @@ globalThis.WaffleImpedance = (() => {
       h += l.thickness; e += l.thickness * prop.er; d += l.thickness * prop.tanD;
       fRefSum += l.thickness * (l.dkFreq > 0 ? l.dkFreq : 1);
     }
-    return {h, er:h > 0 ? e / h : 4.2, df:h > 0 ? d / h : 0.02, fRef:h > 0 ? fRefSum / h : 1, dispersed:hasDisp};
+    let dkTable = null;
+    if (hasTable && h > 0) {
+      if (active.length === 1) {
+        dkTable = active[0].dkTable.map(p => ({fGHz:p.fGHz, dk:p.dk, df:p.df}));
+      } else {
+        const freqs = [...new Set(active.flatMap(l => (l.dkTable || []).map(p => p.fGHz)).filter(f => f > 0))].sort((a, b) => a - b);
+        if (freqs.length) dkTable = freqs.map(f => {
+          let wE = 0, wD = 0;
+          for (const l of active) {
+            const p = dielectricAt(l, f, {dispersion:l.dkTable?.length ? "table" : (opts?.dispersion || l.dispersion || "djordjevic-sarkar"), fRef:opts?.fRef});
+            wE += l.thickness * p.er; wD += l.thickness * p.tanD;
+          }
+          return {fGHz:f, dk:wE / h, df:wD / h};
+        });
+      }
+    }
+    return {h, er:h > 0 ? e / h : 4.2, df:h > 0 ? d / h : 0.02, fRef:h > 0 ? fRefSum / h : 1, dispersed:hasDisp, ...(dkTable ? {dkTable} : null)};
   }
   // Copper z between two copper indexes includes the copper in between.
   function gapBetween(layers, a, b, opts) {
@@ -566,13 +625,15 @@ globalThis.WaffleImpedance = (() => {
       const a = gapBetween(layers, up, at, opts), b = gapBetween(layers, at, down, opts);
       const er = (a.h * a.er + b.h * b.er) / (a.h + b.h), df = (a.h * a.df + b.h * b.df) / (a.h + b.h);
       return {...base, structure:"stripline", h1:a.h, h2:b.h, er, tanD:df, er1:a.er, er2:b.er, tanD1:a.df, tanD2:b.df,
-        fRef1:a.fRef, fRef2:b.fRef, ...(a.dispersed || b.dispersed ? {_dispersed:true} : null)};
+        fRef1:a.fRef, fRef2:b.fRef, ...(a.dkTable ? {dkTable1:a.dkTable} : null), ...(b.dkTable ? {dkTable2:b.dkTable} : null),
+        ...(a.dispersed || b.dispersed ? {_dispersed:true} : null)};
     }
     if (up < 0 && down < 0) return {...base, structure:"none"};
     const below = down >= 0, sub = below ? gapBetween(layers, at, down, opts) : gapBetween(layers, up, at, opts);
     const cov = below ? span(layers, 0, at, opts) : span(layers, at + 1, layers.length, opts);
     return {...base, structure:"microstrip", h:sub.h, er:sub.er, tanD:sub.df, fRef:sub.fRef,
-      cover:cov.h > 0 ? {t:cov.h, er:cov.er, tanD:cov.df, fRef:cov.fRef} : null, facing:below ? "up" : "down",
+      ...(sub.dkTable ? {dkTable:sub.dkTable} : null),
+      cover:cov.h > 0 ? {t:cov.h, er:cov.er, tanD:cov.df, fRef:cov.fRef, ...(cov.dkTable ? {dkTable:cov.dkTable} : null)} : null, facing:below ? "up" : "down",
       ...(sub.dispersed || cov.dispersed ? {_dispersed:true} : null)};
   }
 

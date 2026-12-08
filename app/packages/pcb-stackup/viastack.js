@@ -90,32 +90,43 @@ globalThis.WaffleViaStack = (() => {
   // Normalize single-side ({from:"top"|"bottom", toLayer, stubMax?, diameter?})
   // or dual-side ({top:{toLayer, stubMax?, diameter?}, bottom:{...}} / array)
   // backdrill specs into 0, 1 or 2 canonical entries [{side, toLayer, stubMax?, diameter?}].
+  function bdEntry(side, raw) {
+    if (!plain(raw) || !isCopper(raw.toLayer)) return null;
+    const e = {side, toLayer:raw.toLayer};
+    if (finite(raw.stubMax) && raw.stubMax >= 0) e.stubMax = round(raw.stubMax);
+    if (finite(raw.diameter) && raw.diameter > 0) e.diameter = round(raw.diameter);
+    return e;
+  }
   function backdrillsOf(via) {
     const bd = via?.backdrill;
     if (!bd) return [];
-    const out = [], seen = new Set();
-    const push = (side, entry) => {
-      if (!plain(entry) || !isCopper(entry.toLayer)) return;
-      const s = side === "bottom" ? "bottom" : "top";
-      if (seen.has(s)) return;
-      seen.add(s);
-      const e = {side:s, toLayer:entry.toLayer};
-      if (finite(entry.stubMax) && entry.stubMax >= 0) e.stubMax = round(entry.stubMax);
-      if (finite(entry.diameter) && entry.diameter > 0) e.diameter = round(entry.diameter);
-      out.push(e);
-    };
-    if (Array.isArray(bd)) {
-      for (const e of bd) if (plain(e)) push(e.side ?? e.from, e);
-    } else if (plain(bd)) {
-      if (plain(bd.top) || plain(bd.bottom)) {
-        if (plain(bd.top)) push("top", bd.top);
-        if (plain(bd.bottom)) push("bottom", bd.bottom);
-      } else if (isCopper(bd.toLayer)) {
-        push(bd.from === "bottom" ? "bottom" : "top", bd);
+    if (!Array.isArray(bd)) {
+      if (!plain(bd)) return [];
+      if (!plain(bd.top) && !plain(bd.bottom)) {
+        const e = bdEntry(bd.from === "bottom" ? "bottom" : "top", bd);
+        return e ? [e] : [];
       }
+      const top = bd.top ? bdEntry("top", bd.top) : null;
+      const bot = bd.bottom ? bdEntry("bottom", bd.bottom) : null;
+      return top && bot ? [top, bot] : top ? [top] : bot ? [bot] : [];
     }
-    return out.sort((a, b) => (a.side === "bottom") - (b.side === "bottom"));
+    const out = [];
+    let hasTop = false, hasBot = false;
+    for (const raw of bd) {
+      if (!plain(raw)) continue;
+      const s = (raw.side ?? raw.from) === "bottom" ? "bottom" : "top";
+      if (s === "bottom" ? hasBot : hasTop) continue;
+      const e = bdEntry(s, raw);
+      if (!e) continue;
+      if (s === "bottom") hasBot = true; else hasTop = true;
+      out.push(e);
+    }
+    return out.length === 2 && out[0].side === "bottom" ? [out[1], out[0]] : out;
   }
+  const defaultBackdrillStop = (keys, side) => {
+    const k = Array.isArray(keys) && keys.length ? keys : ["Top", "Bottom"];
+    return side === "bottom" ? (k[Math.max(0, k.length - 2)] || k[0]) : (k[Math.min(1, k.length - 1)] || k[0]);
+  };
   // Set or clear one backdrill side ("top" | "bottom") on a via while keeping
   // single-side records in the compact legacy {from, toLayer, ...} form and
   // dual-side records in {top:{...}, bottom:{...}}.
@@ -130,15 +141,57 @@ globalThis.WaffleViaStack = (() => {
     } else {
       cur.delete(side);
     }
+    const pack = e => ({toLayer:e.toLayer, ...(e.stubMax != null ? {stubMax:e.stubMax} : {}), ...(e.diameter != null ? {diameter:e.diameter} : {})});
     if (!cur.size) {delete via.backdrill; return via;}
     if (cur.size === 1) {
       const [e] = cur.values();
-      via.backdrill = {from:e.side, toLayer:e.toLayer, ...(e.stubMax != null ? {stubMax:e.stubMax} : {}), ...(e.diameter != null ? {diameter:e.diameter} : {})};
+      via.backdrill = {from:e.side, ...pack(e)};
       return via;
     }
-    const pack = e => ({toLayer:e.toLayer, ...(e.stubMax != null ? {stubMax:e.stubMax} : {}), ...(e.diameter != null ? {diameter:e.diameter} : {})});
     via.backdrill = {top:pack(cur.get("top")), bottom:pack(cur.get("bottom"))};
     return via;
+  }
+  function patchBackdrillSide(via, side, patch, fallbackStop) {
+    side = side === "bottom" ? "bottom" : "top";
+    const cur = backdrillsOf(via).find(b => b.side === side) || {toLayer:fallbackStop, stubMax:0.2};
+    const next = {toLayer:cur.toLayer || fallbackStop, stubMax:cur.stubMax ?? 0.2, ...(cur.diameter != null ? {diameter:cur.diameter} : {}), ...patch};
+    if (next.diameter == null) delete next.diameter;
+    return setBackdrillSide(via, side, next);
+  }
+  function matchBackdrillLayer(via, raw, vd, side, layerIdx) {
+    if (!plain(raw) || !isCopper(raw.toLayer) || !inSpan(via, raw.toLayer)) return null;
+    const stop = copperIndex(raw.toLayer);
+    if (side === "bottom" ? layerIdx <= stop : layerIdx >= stop) return null;
+    return {
+      side, stopLayer:raw.toLayer,
+      drill:finite(raw.diameter) && raw.diameter > 0 ? round(raw.diameter) : round(vd + BACKDRILL_OVERSIZE),
+      stubMax:finite(raw.stubMax) && raw.stubMax >= 0 ? round(raw.stubMax) : 0.2
+    };
+  }
+  // Effective backdrill operation hitting `layer` of `via` without allocating arrays/Sets.
+  function backdrillOn(via, layer) {
+    const bd = via?.backdrill;
+    if (!bd || !isCopper(layer) || !inSpan(via, layer)) return null;
+    const i = copperIndex(layer), vd = via.drill || 0;
+    if (!Array.isArray(bd)) {
+      if (!plain(bd)) return null;
+      if (!plain(bd.top) && !plain(bd.bottom)) {
+        return matchBackdrillLayer(via, bd, vd, bd.from === "bottom" ? "bottom" : "top", i);
+      }
+      const t = bd.top ? matchBackdrillLayer(via, bd.top, vd, "top", i) : null;
+      const b = bd.bottom ? matchBackdrillLayer(via, bd.bottom, vd, "bottom", i) : null;
+      return t && b ? (b.drill > t.drill ? b : t) : (t || b);
+    }
+    let best = null, seenT = false, seenB = false;
+    for (const raw of bd) {
+      if (!plain(raw)) continue;
+      const s = (raw.side ?? raw.from) === "bottom" ? "bottom" : "top";
+      if (s === "bottom" ? seenB : seenT) continue;
+      if (isCopper(raw.toLayer)) {if (s === "bottom") seenB = true; else seenT = true;}
+      const m = matchBackdrillLayer(via, raw, vd, s, i);
+      if (m && (!best || m.drill > best.drill)) best = m;
+    }
+    return best;
   }
 
   // ---------------------------------------------------------------- pads per layer
@@ -152,13 +205,7 @@ globalThis.WaffleViaStack = (() => {
   }
   // Layers cut off the barrel by any back-drill: the copper beyond toLayer on the drilled side.
   function backdrilled(via, layer) {
-    if (!inSpan(via, layer)) return false;
-    const i = copperIndex(layer);
-    for (const bd of backdrillsOf(via)) {
-      const stop = copperIndex(bd.toLayer);
-      if (bd.side === "bottom" ? i > stop : i < stop) return true;
-    }
-    return false;
+    return !!backdrillOn(via, layer);
   }
   // {diameter, shape} of the via land on a copper layer; diameter 0 when the
   // layer is outside the span or cut off by a back-drill.
@@ -391,9 +438,31 @@ globalThis.WaffleViaStack = (() => {
       if (profile && !profile.viaInPad) say("error", "capability", (profile.name || "The fab profile") + " does not offer via-in-pad.");
     }
     if (t.sided && t.covered && drill > 0.5 + EPS) say("warning", "tent-size", "Tenting holes above 0.5 mm is unreliable; consider plugging or filling.");
-    const bds = backdrillsOf(via);
-    if (bds.length) {
-      for (const bd of bds) {
+    const rawBds = [];
+    if (via?.backdrill != null) {
+      const bd = via.backdrill;
+      if (Array.isArray(bd)) {
+        for (const e of bd) {
+          if (plain(e)) rawBds.push({side:(e.side ?? e.from) === "bottom" ? "bottom" : "top", toLayer:e.toLayer, stubMax:e.stubMax, diameter:e.diameter});
+          else say("error", "backdrill", "Malformed back-drill entry.");
+        }
+      } else if (plain(bd)) {
+        if (bd.top !== undefined || bd.bottom !== undefined) {
+          for (const s of ["top", "bottom"]) {
+            if (bd[s] === undefined) continue;
+            if (plain(bd[s])) rawBds.push({side:s, toLayer:bd[s].toLayer, stubMax:bd[s].stubMax, diameter:bd[s].diameter});
+            else say("error", "backdrill", "Malformed " + s + " back-drill entry.");
+          }
+        } else {
+          rawBds.push({side:bd.from === "bottom" ? "bottom" : "top", toLayer:bd.toLayer, stubMax:bd.stubMax, diameter:bd.diameter});
+        }
+      } else {
+        say("error", "backdrill", "Malformed back-drill specification.");
+      }
+    }
+    if (rawBds.length) {
+      if (profile && profile.backdrill === false) say("error", "capability", (profile.name || "The fab profile") + " does not offer back-drilling.");
+      for (const bd of rawBds) {
         const outerOk = bd.side === "bottom" ? b === keys.at(-1) : a === keys[0];
         const mb = M.backdrills.find(x => x.side === bd.side);
         if (!outerOk) say("error", "backdrill", "Back-drilling starts from an outer layer the via reaches; this via does not reach the " + bd.side + ".");
@@ -402,10 +471,10 @@ globalThis.WaffleViaStack = (() => {
         else {
           if (mb.drill + EPS < drill + 0.15) say("warning", "backdrill", "Back-drill " + mm(mb.drill) + " (" + mb.side + ") should be at least 0.15–0.25 mm larger than the via drill (" + mm(drill) + ").");
           if (!mb.severs) say("error", "backdrill", "A stub limit of " + mm(mb.stubMax) + " leaves layer " + (mb.side === "bottom" ? mb.from : mb.to) + " connected; reduce the stub or move the stop layer.");
-          if (profile && profile.backdrill === false) say("error", "capability", (profile.name || "The fab profile") + " does not offer back-drilling.");
           say("info", "backdrill", "Back-drill from the " + mb.side + " " + mm(mb.depth) + " deep, removing " + mb.from + (mb.to !== mb.from ? "–" + mb.to : "") + "; stub ≤ " + mm(mb.stubMax) + ".");
         }
       }
+      const bds = backdrillsOf(via);
       if (bds.length === 2) {
         const topBd = bds.find(x => x.side === "top"), botBd = bds.find(x => x.side === "bottom");
         if (topBd && botBd && copperIndex(topBd.toLayer) > copperIndex(botBd.toLayer)) {
@@ -953,7 +1022,8 @@ globalThis.WaffleViaStack = (() => {
       const cleanBdSide = (b, label) => {
         if (!plain(b) || !isCopper(b.toLayer)) throw Error(name + ": " + label + " back-drill needs a stop layer.");
         const out = {toLayer:b.toLayer};
-        for (const k of ["stubMax", "diameter"]) if (b[k] != null) {if (!finite(b[k]) || b[k] < 0 || b[k] > 10) throw Error(name + ": invalid back-drill " + k + "."); out[k] = round(b[k]);}
+        if (b.stubMax != null) {if (!finite(b.stubMax) || b.stubMax < 0 || b.stubMax > 10) throw Error(name + ": invalid back-drill stubMax."); out.stubMax = round(b.stubMax);}
+        if (b.diameter != null) {if (!finite(b.diameter) || !(b.diameter > 0) || b.diameter > 10) throw Error(name + ": invalid back-drill diameter."); out.diameter = round(b.diameter);}
         return out;
       };
       const b = raw.backdrill;
@@ -1510,17 +1580,18 @@ globalThis.WaffleViaStack = (() => {
     const bdSectionRows = [];
     for (const side of ["top", "bottom"]) {
       const curSide = () => backdrillsOf(state).find(b => b.side === side) || null;
-      const defaultStop = side === "top" ? (keys[Math.min(1, keys.length - 1)] || keys[0]) : (keys[Math.max(0, keys.length - 2)] || keys[0]);
-      const onBox = el("input", null, "ui-checkbox", {type:"checkbox"}); onBox.checked = !!curSide(); onBox.disabled = readOnly;
-      const stopSel = selectOf(keys.map(k => [k, "Keep " + k]), curSide()?.toLayer || defaultStop, (side === "top" ? "Top" : "Bottom") + " stop layer (stays connected)");
+      const defaultStop = defaultBackdrillStop(keys, side);
+      const cur = curSide();
+      const onBox = el("input", null, "ui-checkbox", {type:"checkbox"}); onBox.checked = !!cur; onBox.disabled = readOnly;
+      const stopOpts = keys.map(k => [k, "Keep " + k]);
+      if (cur?.toLayer && !keys.includes(cur.toLayer)) stopOpts.push([cur.toLayer, "Keep " + cur.toLayer + " (not in stack)"]);
+      const stopSel = selectOf(stopOpts, cur?.toLayer || defaultStop, (side === "top" ? "Top" : "Bottom") + " stop layer (stays connected)");
       stopSel.disabled = readOnly;
       const sideFields = el("div", null, "vs-sec-rows");
       const writeSide = patch => {
         if (readOnly) return;
-        const c = curSide() || {toLayer:stopSel.value, stubMax:.2};
-        const next = {toLayer:stopSel.value, stubMax:c.stubMax ?? .2, ...(c.diameter != null ? {diameter:c.diameter} : {}), ...patch};
-        if (next.diameter == null) delete next.diameter;
-        setBackdrillSide(state, side, next);
+        const c = curSide();
+        patchBackdrillSide(state, side, patch, c?.toLayer || stopSel.value || defaultStop);
         changed();
       };
       onBox.onchange = () => {
@@ -1871,7 +1942,7 @@ globalThis.WaffleViaStack = (() => {
   }
 
   return Object.freeze({MODES, SHAPES, IPC, BUILTIN, MICRO_DRILL, copperIndex, spanOf, spanKind, inSpan, keysOf, modeOf, padOn, diameterOn, minDiameter, extremes,
-    display, sync, setMode, backdrillsOf, setBackdrillSide, backdrilled, covered, ipcCode, maskOpening, implications, isMicrovia, drillSpans, backdrillStop, physical, measure, validate, check,
+    display, sync, setMode, backdrillsOf, setBackdrillSide, patchBackdrillSide, defaultBackdrillStop, backdrillOn, backdrilled, covered, ipcCode, maskOpening, implications, isMicrovia, drillSpans, backdrillStop, physical, measure, validate, check,
     cleanTemplate, applyTemplate, fromVia, cleanLibrary, library, templates, find, addTemplate, updateTemplate, duplicateTemplate, removeTemplate,
     setDefault, defaultFor, place, exportLibrary, importLibrary, describe, hasMark, markGeometry, paintMarks, section, stackEditor, open, templatesDialog,
     hdi:Object.freeze({cleanConfig:cleanHdi, config:hdiConfig, set:setHdi, name:hdiName, stages, laminations, spanStatus, recommendedPairs, applyPairs,

@@ -174,7 +174,13 @@ globalThis.WaffleODBData = (() => {
     }
     const pointKey=at=>pos(xy.raw(at));
     const padKey=(feature,at)=>JSON.stringify([feature.ref??"",feature.pin??"",at]);
-    const backdrills=new Map(model.drills.filter(h=>h.backdrill).map(h=>[pointKey(h.at),h.backdrill]));
+    const backdrills=new Map();
+    for (const h of model.drills) if (h.backdrill) {
+      const k=pointKey(h.at);
+      let sides=backdrills.get(k);
+      if (!sides) backdrills.set(k, sides=new Set());
+      sides.add(h.backdrill);
+    }
     function netOf(name) {
       const key=name==null||name===""?"":String(name);
       if (!nets.has(key)) nets.set(key,{key,number:nets.size,name:key?"":"$NONE$",subnets:[],trace:null,plane:null,vias:new Map()});
@@ -295,9 +301,9 @@ globalThis.WaffleODBData = (() => {
       const net=netOf(hit.net), toe=toes.get(key);
       const sub=!isVia&&toe ? toe : (isVia?viaSubnet(net,at):(net.trace??=subnet(net,"TRC")));
       appendRefs(sub,"H",layer,first,end);
-      const backdrill=isVia&&backdrills.get(at);
-      const top=hit.span[0]===0&&backdrill!=="top";
-      const bottom=hit.span[1]===model.stack.length-1&&backdrill!=="bottom";
+      const backdrill=isVia ? backdrills.get(at) : null;
+      const top=hit.span[0]===0&&!backdrill?.has("top");
+      const bottom=hit.span[1]===model.stack.length-1&&!backdrill?.has("bottom");
       // CADNET points describe contacts accessible in the finished board.
       // Buried holes remain linked to their copper in eda/data.
       if (!top && !bottom) return;

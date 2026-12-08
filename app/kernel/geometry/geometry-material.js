@@ -95,7 +95,6 @@ globalThis.WaffleGeometryMaterial = (() => {
     bore(member, {operation: "primary", plated, cutter, from, to, z, treatment},
       {at, endpoints: core.length > 1 ? core : undefined, via, laser: !!operations[0]?.laser, pad, parent});
     const backs = operations.filter(op => op.role === "backdrill");
-    if (!backs.length) return;
     for (const back of backs) {
       const stop = copper.get(back.stopLayer), backMember = backs.length === 1 ? [...member, "backdrill"] : [...member, "backdrill", back.side];
       const limit = stop && VS.backdrillStop(back, stop);
