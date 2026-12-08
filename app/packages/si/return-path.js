@@ -46,7 +46,7 @@ globalThis.WaffleReturnPath = (() => {
     const {points} = sites(row.at, r, o);
     for (const p of points) {
       let ok = true;
-      ctx.near(p, p, size / 2 + clear + 1, s => { if (ok && s.net !== ref && segDist(p, s.a, s.b) < s.w / 2 + size / 2 + clear) ok = false; });
+      ctx.near(p, p, size / 2 + clear + 1, s => { if (ok && s.net !== ref && segDist(p, s.a, s.b) < s.w / 2 + size / 2 + clear) ok = false; return !ok; }, undefined, undefined, ref);
       if (ok) ctx.holesNear(p, size + clear + 1, h => { if (ok && h.net !== ref && dist(h.at, p) < h.r + size / 2 + clear) ok = false; });
       if (ok && o.outline && !inside(p, o.outline)) ok = false;
       if (ok) return {kind: "via", net: ref, at: [r3(p[0]), r3(p[1])], diameter: size, from: row.from, to: row.to};
