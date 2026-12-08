@@ -57,7 +57,7 @@ globalThis.WaffleDRCInspector = (() => {
   }
   // {actual, required} text for the values block.
   function values(v, unit = "mm") {
-    const f = x => { try { return R().units.format(x, unit); } catch { return (+x).toFixed(3) + " mm"; } };
+    const f = x => v.unit ? String(Math.round((+x) * 100) / 100) + v.unit : (() => { try { return R().units.format(x, unit); } catch { return (+x).toFixed(3) + " mm"; } })();
     if (v.delay) return {actual: v.delay.actual.toFixed(2) + " ps", required: (v.delay.limit === "max" ? "≤ " : "≥ ") + v.delay.required.toFixed(2) + " ps"};
     return {actual: v.actual != null ? f(v.actual) : "", required: v.required != null ? (v.limit === "max" ? "≤ " : "≥ ") + f(v.required) : ""};
   }

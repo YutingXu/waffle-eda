@@ -657,7 +657,7 @@ test("shadows of hints are kept between publications and equal a fresh reading",
     const probes = Array.from({length: 60}, () => K.fromInsight(hint()));
     // The rule of shadowed(), read from every finding: the checks that share a question, by the id they merge into.
     const INTO = {"layout.fab.ring": "layout.annularRing", "layout.hint.ringMin": "layout.annularRing", "layout.fab.holeToHole": "layout.holeToHole", "layout.fab.silkPad": "layout.silkToMask",
-      "layout.hint.silk": "layout.silkToMask", "layout.hint.edgeCopper": "layout.boardOutlineClearance", "layout.hint.acuteAngle": "layout.fab.acid"};
+      "layout.hint.silk": "layout.silkToMask", "layout.hint.edgeCopper": "layout.boardOutlineClearance", "layout.fab.acid": "layout.acuteAngle", "layout.hint.acuteAngle": "layout.acuteAngle", "layout.hint.viaInPad": "layout.viasUnderSmd"};
     const merged = check => INTO[check] || check, shared = new Set(Object.values(INTO));
     const ringKey = (check, x) => JSON.stringify([check, x.doc, x.objects.map(o => o.id).sort().join(","), x.subject?.padIndex, x.subject?.ring]);
     const freshSet = () => {

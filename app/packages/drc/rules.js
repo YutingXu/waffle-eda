@@ -227,6 +227,10 @@ globalThis.WaffleRules = (() => {
       fields:[L("max","Max distance to plane via",2.54)]},
     smtNeckDown:{category:"Manufacturing",title:"SMD Neck-Down",altium:"SMDNeckDown",reads:["track","part","pad"],help:"Allowed track width entering an SMD pad expressed as a percentage of the pad width.",
       fields:[I("minPercent","Min neck-down (%)",50,1,100),I("maxPercent","Max track-to-pad width (%)",100,1,500)],ranges:[["minPercent","maxPercent"]]},
+    acuteAngle:{category:"Manufacturing",title:"Acute Angle",altium:"AcuteAngle",reads:["track"],help:"Minimum permitted angle between consecutive track segments or intersecting tracks of the same net and layer. Angles below the threshold form etch acid traps.",
+      fields:[I("minAngle","Minimum angle (°)",90,1,179)]},
+    viasUnderSmd:{category:"Manufacturing",title:"Vias Under SMD",altium:"ViasUnderSMD",reads:["via","part","pad"],help:"Controls whether vias may be placed inside surface-mount (SMD) pads. Unfilled vias under SMD pads can wick solder during reflow; filled and capped (IPC-4761 Type V–VII) vias can be allowed separately.",
+      fields:[B("allowed","Allow vias under SMD pads",false),B("allowFilled","Allow filled and capped vias (IPC-4761 V–VII)",true)]},
     polygonConnect:{category:"Plane",title:"Polygon Connect Style",altium:"PolygonConnect",
       help:"How a polygon pour joins pads and vias of its own net. Relief adds thermal spokes across an air gap; Direct pours over the pad; No Connect clears it. Auto (smart) decides per pad: vias, exposed pads and power or high-current pads connect directly; small passives (0201–0805) and through-hole pads get reliefs whose spokes are sized for the net current. As set on the polygon uses each polygon's Connect Style. Rows for through-hole pads, SMD pads and vias override the rule values.",
       fields:[C("style","Connect style",CONNECT,"polygon"),L("conductorWidth","Conductor width",.254),C("entries","Conductors",[[2,"2"],[4,"4"]],4),C("angle","Angle",[[90,"90°"],[45,"45°"]],90),
@@ -323,7 +327,7 @@ globalThis.WaffleRules = (() => {
   // Rule types without rules here start empty, as in Altium.
   function standard(type){
     if(type==="fanoutControl")return FANOUT_DEFAULTS.map(([name,pkg,style,direction,via],i)=>make(type,name,{id:type+"-"+(i+1),priority:i+1,package:pkg,style,direction,viaPlacement:via}));
-    if(type==="fabricationTestpoint"||type==="fabricationTestpointUsage"||type==="assemblyTestpoint"||type==="assemblyTestpointUsage"||type==="sameNetClearance"||type==="solderMaskSliver"||type==="smtToCorner"||type==="smtToPlane"||type==="smtNeckDown"||type==="viaCount"||type==="componentHeight"||type==="modifiedPolygon"||type==="supplyNets"||type==="parallelSegment"||type==="returnPath"||type==="length"||type==="matchedLengths"||type==="delay"||type==="matchedDelays"||type==="relativeDelay"||type==="returnPathVia"||type==="boardOutlineClearance"||type==="viaStub"||type==="layerPairs"||type==="hdiVias"||type==="dfaSpacing"||type==="zClearance"||type==="componentClearance"||type==="currentCapacity"||type==="creepage")return [];
+    if(type==="fabricationTestpoint"||type==="fabricationTestpointUsage"||type==="assemblyTestpoint"||type==="assemblyTestpointUsage"||type==="sameNetClearance"||type==="solderMaskSliver"||type==="smtToCorner"||type==="smtToPlane"||type==="smtNeckDown"||type==="viaCount"||type==="acuteAngle"||type==="viasUnderSmd"||type==="componentHeight"||type==="modifiedPolygon"||type==="supplyNets"||type==="parallelSegment"||type==="returnPath"||type==="length"||type==="matchedLengths"||type==="delay"||type==="matchedDelays"||type==="relativeDelay"||type==="returnPathVia"||type==="boardOutlineClearance"||type==="viaStub"||type==="layerPairs"||type==="hdiVias"||type==="dfaSpacing"||type==="zClearance"||type==="componentClearance"||type==="currentCapacity"||type==="creepage")return [];
     return [make(type,null,{id:type+"-1"})];
   }
 
@@ -1173,7 +1177,7 @@ globalThis.WaffleRules = (() => {
     parallelSegment:"WaffleParallelSegment",returnPath:"WaffleReturnPath",currentCapacity:"WaffleIPC2152",returnPathVia:"WaffleViaFence",
     zClearance:"WaffleZClearance",flexRouting:"WaffleFlexDRC",flexBuild:"WaffleFlexDRC",width:"WaffleImpedanceChecks",diffPairsRouting:"WaffleImpedanceChecks",
     sameNetClearance:"WaffleSameNetClearance",solderMaskSliver:"WaffleMoreRules",smtToCorner:"WaffleMoreRules",smtToPlane:"WaffleMoreRules",smtNeckDown:"WaffleMoreRules",viaCount:"WaffleMoreRules",
-    fabricationTestpointUsage:"WaffleMoreRules",assemblyTestpoint:"WaffleMoreRules",assemblyTestpointUsage:"WaffleMoreRules"};
+    fabricationTestpointUsage:"WaffleMoreRules",assemblyTestpoint:"WaffleMoreRules",assemblyTestpointUsage:"WaffleMoreRules",acuteAngle:"WaffleMoreRules",viasUnderSmd:"WaffleMoreRules"};
   const TIMING_MODULES=new Set(["delay","matchedDelays","relativeDelay"]);
   // Object kinds read by each rule type that declares them (used by incremental DRC to skip unaffected rules).
   const RULE_READS=Object.freeze(Object.fromEntries(ORDER.filter(t=>Array.isArray(TYPES[t].reads)).map(t=>[t,Object.freeze([...TYPES[t].reads])])));
@@ -2550,7 +2554,7 @@ globalThis.WaffleRules = (() => {
       else if(f.kind==="amps")parts.push(v>0?"Current="+v+"A":"Current=Net or Class currents");
       else if(f.kind==="bool"){if(v!=null)parts.push(f.label.replace(/ \(.*\)$/,"")+"="+(v?"Yes":"No"));}
       else if(f.kind==="choice"){if(!(r.type==="polygonConnect"&&r.style==="polygon"&&f.key!=="style"))parts.push(f.label+"="+(f.options.find(([k])=>k===v)?.[1]||v));}
-      else if(f.kind==="integer")parts.push(f.label+"="+v);
+      else if(f.kind==="integer")parts.push(/\s*\(°\)$/.test(f.label)?f.label.replace(/\s*\(°\)$/,"")+"="+v+"°":f.label+"="+v);
       else if(f.kind==="profile"){if(v)parts.push("Impedance profile="+v);}
       else if(f.kind==="layers")parts.push(v.length?"Not on "+v.map(layerLabel).join(", "):"All layers");
       else if(f.kind==="dfaMatrix")parts.push("Matrix="+v.length+" package pairs");
@@ -2657,7 +2661,7 @@ globalThis.WaffleRules = (() => {
     for(const [k,v] of Object.entries(row.fields))if(k.startsWith("%UTF8%"))p[k.slice(6)]=v;
     const kind=String(row.kind).toLowerCase(),type=ORDER.find(t=>TYPES[t].altium.toLowerCase()===kind);
     if(own(sourceOnly,kind))return notMapped(sourceOnly[kind]);
-    if(!type||!own(FROM_ALTIUM,type)&&!["short","unrouted","routingPriority","routingLayers","routingTopology","layerPairs","supplyNets","modifiedPolygon"].includes(type))return notMapped("Waffle has no "+(row.kind||"unnamed")+" source rule conversion.");
+    if(!type||!own(FROM_ALTIUM,type)&&!["short","unrouted","routingPriority","routingLayers","routingTopology","layerPairs","supplyNets","modifiedPolygon","acuteAngle","viasUnderSmd"].includes(type))return notMapped("Waffle has no "+(row.kind||"unnamed")+" source rule conversion.");
     const t=TYPES[type],first=translated?.[0] || altiumScope(altiumRuleScope(row,1),layerMap);
     if(!first.ok)return notMapped("Scope 1: "+first.diagnostics[0].message);
     const scope=first.scope;
@@ -2825,6 +2829,23 @@ globalThis.WaffleRules = (() => {
       if(!["net","netclass","all"].includes(sourceSelector(scope)?.kind))return notMapped("The supply expression needs information beyond net membership.");
       if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(p.VOLTAGE||"")||!Number.isFinite(Number(p.VOLTAGE)))return notMapped("The record has no finite supply voltage.");
       props.voltage=Number(p.VOLTAGE);
+    }
+    if(type==="acuteAngle"){
+      const raw=p.MINIMUMANGLE??p.MINANGLE??p.ANGLE;
+      const m=/^\s*(\d+(?:\.\d*)?)\s*(?:°|deg(?:rees?)?)?\s*$/i.exec(raw||"");
+      const n=m?Number(m[1]):NaN;
+      if(!Number.isFinite(n)||n<1||n>179)return notMapped("The source minimum angle is missing or outside 1–179°.");
+      props.minAngle=Math.round(n);
+      if(Math.abs(n-props.minAngle)>1e-6)warnings.push("Minimum angle "+n+"° was rounded to "+props.minAngle+"°.");
+    }
+    if(type==="viasUnderSmd"){
+      const raw=p.ALLOWVIASUNDERSMD??p.ALLOWED??p.ALLOW;
+      if(raw==null)return notMapped("The source vias-under-SMD permission is missing.");
+      props.allowed=altiumBool(raw);
+      if(props.allowed==null)return notMapped("The source vias-under-SMD permission is unrecognised.");
+      const filled=p.ALLOWFILLEDVIAS!=null?altiumBool(p.ALLOWFILLEDVIAS):p.ALLOWFILLED!=null?altiumBool(p.ALLOWFILLED):null;
+      if((p.ALLOWFILLEDVIAS!=null||p.ALLOWFILLED!=null)&&filled==null)return notMapped("The source filled-via permission is unrecognised.");
+      props.allowFilled=filled??false;
     }
     const name=String(row.name||t.altium).trim().slice(0,128)||t.altium,r=make(type,name,props);
     try{checkRule(r,new Set(),new Set());}catch(e){return notMapped(e.message);}

@@ -86,10 +86,10 @@ globalThis.WaffleChecks = (() => {
   // DRC rule types (rules.js TYPES); the net-wide ones are checked by batch DRC and listed in Problems,
   // never as online markers (drc-view.js NET_WIDE).
   const NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted"]);
-  const NET_WIDE = new Set([...NET_KEYED, "modifiedPolygon", "componentClearance"]);
-  const DRC_TYPES = ("clearance zClearance creepage short currentCapacity unrouted modifiedPolygon componentHeight width routingTopology routingPriority routingLayers routingCorners viaStyle " +
-    "fanoutControl diffPairsRouting solderMask pasteMask supplyNets fabricationTestpoint polygonConnect annularRing holeSize holeToHole layerPairs hdiVias boardOutlineClearance " +
-    "silkToMask silkToSilk length matchedLengths returnPathVia delay matchedDelays relativeDelay parallelSegment returnPath viaStub dfaSpacing " +
+  const NET_WIDE = new Set([...NET_KEYED, "modifiedPolygon", "componentClearance", "viaCount", "smtToPlane", "fabricationTestpointUsage", "assemblyTestpointUsage"]);
+  const DRC_TYPES = ("clearance sameNetClearance zClearance creepage short currentCapacity unrouted modifiedPolygon componentHeight width routingTopology routingPriority routingLayers routingCorners viaStyle " +
+    "fanoutControl diffPairsRouting solderMask pasteMask solderMaskSliver supplyNets fabricationTestpoint fabricationTestpointUsage assemblyTestpoint assemblyTestpointUsage polygonConnect annularRing holeSize holeToHole layerPairs hdiVias boardOutlineClearance " +
+    "silkToMask silkToSilk smtToCorner smtToPlane smtNeckDown viaCount acuteAngle viasUnderSmd length matchedLengths returnPathVia delay matchedDelays relativeDelay parallelSegment returnPath viaStub dfaSpacing " +
     "componentClearance flexLayers flexVias bendKeepout bendCrossing bendRadius flexCopper stiffener flexRouting flexBuild").split(" ");
   for (const type of DRC_TYPES) {
     register({id: "layout." + type, source: "drc", ruleTypes: [type], domains: ["layout"], tiers: ["error", "warning"], module: "WaffleRules", incremental: NET_WIDE.has(type) ? "net" : "area", cost: "cheap"});
@@ -173,7 +173,7 @@ globalThis.WaffleChecks = (() => {
     if (x.otherId && x.otherId !== x.id) objects.push({doc: d, id: x.otherId, role: "b"});
     for (const p of [x.at, x.otherAt]) { const q = pt(p); if (q && !at.some(a => a.point[0] === q[0] && a.point[1] === q[1])) at.push({doc: d, point: q}); }
     const measure = x.delay ? {actual: x.delay.actual, required: x.delay.required, limit: x.delay.limit, unit: "ps"} :
-      x.actual != null ? {actual: x.actual, required: x.required ?? null, limit: x.limit || "min", unit: "mm"} : null;
+      x.actual != null ? {actual: x.actual, required: x.required ?? null, limit: x.limit || "min", unit: x.unit || "mm"} : null;
     // Net-wide checks (length, delay, unrouted) report on a representative track: their identity is the net.
     const net = x.net || (NET_KEYED.has(x.type) ? /^Net (\S+)/.exec(x.title || "")?.[1] : null);
     const subject = net ? {...x.subject, net} : x.subject, pad = check === ANNULAR_RING ? subject?.padKey : null;
@@ -235,7 +235,8 @@ globalThis.WaffleChecks = (() => {
     "layout.holeToHole": ["layout.fab.holeToHole"],
     "layout.silkToMask": ["layout.fab.silkPad", "layout.hint.silk"],
     "layout.boardOutlineClearance": ["layout.hint.edgeCopper"],
-    "layout.fab.acid": ["layout.hint.acuteAngle"],
+    "layout.acuteAngle": ["layout.fab.acid", "layout.hint.acuteAngle"],
+    "layout.viasUnderSmd": ["layout.hint.viaInPad"],
     "schematic.floatingInputs": ["schematic.hint.floatingInput"],
     "schematic.singlePinNets": ["schematic.hint.singlePin"]
   };

@@ -1376,7 +1376,7 @@ globalThis.WaffleAltiumExport = (() => {
       function ruleFields(r, headerOnly=false) {
         const t = R.types[r.type];
         if (!t?.altium || !headerOnly && ((r.type === "componentClearance" && r.mode !== "authored") ||
-            !(FIELDS[r.type] || ["short", "unrouted", "routingTopology", "routingPriority", "routingLayers", "fanoutControl"].includes(r.type)))) return null;
+            !(FIELDS[r.type] || ["short", "unrouted", "routingTopology", "routingPriority", "routingLayers", "fanoutControl", "acuteAngle", "viasUnderSmd"].includes(r.type)))) return null;
         const first=altiumScope(r.scope,project,doc),second=r.scope2 ? altiumScope(r.scope2,project,doc) : {ok:true,source:"All"};
         if(!first.ok || !second.ok){
           const error=!first.ok ? first : second, side=!first.ok ? 1 : 2;
@@ -1422,6 +1422,8 @@ globalThis.WaffleAltiumExport = (() => {
           }
         }
         if (r.type === "short") fields.push(["ALLOWED", TRUE(!!r.allowed)]);
+        if (r.type === "acuteAngle") fields.push(["MINIMUMANGLE", r.minAngle]);
+        if (r.type === "viasUnderSmd") fields.push(["ALLOWVIASUNDERSMD", TRUE(!!r.allowed)], ["ALLOWFILLEDVIAS", TRUE(!!r.allowFilled)]);
         if (r.type === "routingPriority") fields.push(["ROUTINGPRIORITY", r.value || 0]);
         if (r.type === "routingTopology") fields.push(["TOPOLOGY", ({flyBy: "daisyChainSimple", tBranch: "starburst"})[r.topology] /* hs-topology */ || r.topology || "shortest"]);
         if (r.type === "routingCorners") fields.push(["CORNERSTYLE", r.style === "90" ? "90 Degrees" : r.style === "rounded" ? "Rounded" : "45 Degrees"]);

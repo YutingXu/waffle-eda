@@ -292,9 +292,11 @@ globalThis.WaffleDRCMarkers = (() => {
     const cross = glyph(v) === "x" && sev !== "waived";
     ctx.beginPath(); appendMarkerInterior(ctx, at, r, sev, px, cross); if (cross) ctx.stroke(); else ctx.fill();
   }
+  const unitFmt = (x, u) => String(Math.round((+x) * 100) / 100) + u;
   function valueText(v, unit) {
     if (v.delay) return (v.delay.actual).toFixed(v.what === "Phase skew" ? 2 : 1) + " ps";
     if (v.actual == null) return "";
+    if (v.unit) return unitFmt(v.actual, v.unit);
     try { return R().units.format(v.actual, unit, true); } catch { return v.actual.toFixed(3) + " mm"; }
   }
   const LOD_ROWS = 250, PADDING = P.MAX * 4 + 12;
@@ -921,11 +923,12 @@ globalThis.WaffleDRCMarkers = (() => {
   function describe(v, unit = "mm") {
     const T = R()?.types?.[v.type], rule = T?.title || v.typeTitle || v.type;
     const f = x => { try { return R().units.format(x, unit, true); } catch { return x.toFixed(3) + " mm"; } };
+    const fv = x => v.unit ? unitFmt(x, v.unit) : f(x);
     let measured = "";
     if (v.delay) measured = "Measured " + v.delay.actual.toFixed(2) + " ps · required " + (v.delay.limit === "max" ? "≤ " : "≥ ") + v.delay.required.toFixed(2) + " ps" + (v.delay.target != null ? " (target " + v.delay.target.toFixed(1) + " ps)" : "");
-    else if (v.actual != null && v.required != null) measured = "Measured " + (v.what ? v.what.toLowerCase() + " " : "") + f(v.actual) + " · required " + (v.limit === "max" ? "≤ " : "≥ ") + f(v.required) + (v.target != null ? " (target " + f(v.target) + ")" : "");
-    else if (v.detail) measured = v.detail + (v.actual != null ? " " + f(v.actual) : "");
-    else if (v.actual != null) measured = "Measured " + f(v.actual);
+    else if (v.actual != null && v.required != null) measured = "Measured " + (v.what ? v.what.toLowerCase() + " " : "") + fv(v.actual) + " · required " + (v.limit === "max" ? "≤ " : "≥ ") + fv(v.required) + (v.target != null ? " (target " + fv(v.target) + ")" : "");
+    else if (v.detail) measured = v.detail + (v.actual != null ? " " + fv(v.actual) : "");
+    else if (v.actual != null) measured = "Measured " + fv(v.actual);
     const objects = String(v.title || "").split(/\s+↔\s+/).filter(Boolean);
     const at = v.at || v.otherAt;
     return {title: (v.ruleName || rule) + " · " + rule, measured, detail: v.detail && v.detail !== measured ? v.detail : "", objects,
@@ -946,7 +949,9 @@ globalThis.WaffleDRCMarkers = (() => {
     const n = x => { try { return String(R().units.value(x, unit)); } catch { return String(+x.toFixed(4)); } };
     let value = "";
     if (v.delay) value = v.delay.actual.toFixed(1) + (v.delay.limit === "max" ? " > " : " < ") + v.delay.required.toFixed(1) + " ps";
-    else if (v.actual != null && v.required != null) value = n(v.actual) + (v.limit === "max" ? " > " : " < ") + n(v.required) + " " + (unit === "mil" ? "mil" : "mm");
+    else if (v.actual != null && v.required != null) value = v.unit
+      ? unitFmt(v.actual, "") + (v.limit === "max" ? " > " : " < ") + unitFmt(v.required, v.unit)
+      : n(v.actual) + (v.limit === "max" ? " > " : " < ") + n(v.required) + " " + (unit === "mil" ? "mil" : "mm");
     else if (v.detail) value = String(v.detail);
     const objects = String(v.title || "").split(/\s+↔\s+/).filter(Boolean).map(shortObject).join(" ↔ ");
     return [(v.waived ? "Waived · " : "") + rule + (value ? " " + value : ""), objects, hint ? "click for details" : ""].filter(Boolean).join(" · ");

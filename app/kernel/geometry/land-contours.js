@@ -140,5 +140,134 @@ globalThis.WaffleLandContours=(()=>{
       doc.stackup?.layers?.map(l => l.key).filter(k => WafflePCBAppearance.index(k) >= 0) || ["Top", "Bottom"];
   }
   const contactBox = ({at:[x,y],radius:r}) => [x-r,y-r,x+r,y+r];
-  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,placedCopper,contactBox,copperLookup,segmentDistance,strokeContact});
+  const FILLED_VIA_TYPES = Object.freeze(new Set(["V", "VI", "VII"]));
+  const isFilledVia = v => FILLED_VIA_TYPES.has(v?.ipc4761);
+  const padContains = (p, q, grow = 0) => WaffleResolvedLand.distance(p.land, q, p.at, p.angle, p.mirror) <= grow;
+  const angleAt = (p, a, b) => {
+    const ux = a[0] - p[0], uy = a[1] - p[1], vx = b[0] - p[0], vy = b[1] - p[1];
+    const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    if (!(lu > 1e-6 && lv > 1e-6)) return 180;
+    return Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (lu * lv)))) * 180 / Math.PI;
+  };
+  // Track self-corners and same-net/layer junctions tighter than limit (or per-track limitOf).
+  function* acuteAnglesGen(tracks, opts = {}) {
+    const G = globalThis.WaffleGeometry, PCB = WafflePCBAppearance;
+    const valid = t => Array.isArray(t?.points) && t.points.length > 1 && PCB.index(t.layer || "Top") >= 0 && !PCB.isKeepout(t.item || t);
+    const list = (tracks || []).filter(valid), near = opts.near ? opts.near.filter(valid) : list;
+    const limit = opts.limit ?? 90, limitOf = opts.limitOf || null, due = opts.due || null;
+    const out = [];
+    for (const tr of list) {
+      if (due?.()) yield;
+      const lim = limitOf ? limitOf(tr, null) : limit;
+      if (!(lim > 1)) continue;
+      const P = tr.points;
+      for (let k = 1; k + 1 < P.length; k++) {
+        const ang = angleAt(P[k], P[k - 1], P[k + 1]);
+        if (!(ang + 1e-6 < lim) || ang < 1) continue;
+        out.push({kind: "corner", track: tr, objects: [tr.id], index: k, at: P[k].slice(), net: tr.net || "", layer: tr.layer || "Top", angle: ang, limit: lim});
+      }
+    }
+    const meets = (a, b, q) => Math.min(a[0], b[0]) <= q[2] && Math.max(a[0], b[0]) >= q[0] && Math.min(a[1], b[1]) <= q[3] && Math.max(a[1], b[1]) >= q[1];
+    const cell = 2;
+    let bins = null;
+    if (!opts.near) {
+      bins = new Map();
+      for (const tr of list) {
+        if (due?.()) yield;
+        const P = tr.points;
+        for (let k = 1; k < P.length; k++) {
+          const a = P[k - 1], b = P[k];
+          const x0 = Math.floor(Math.min(a[0], b[0]) / cell), x1 = Math.floor(Math.max(a[0], b[0]) / cell);
+          const y0 = Math.floor(Math.min(a[1], b[1]) / cell), y1 = Math.floor(Math.max(a[1], b[1]) / cell);
+          const entry = {tr, k};
+          for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+            const key = x + "," + y; let bucket = bins.get(key);
+            if (!bucket) bins.set(key, bucket = []);
+            bucket.push(entry);
+          }
+        }
+      }
+    }
+    const {boxes, dirty, boxOf, overlaps, inBox} = opts;
+    const segsAt = (q, tr, fn) => {
+      const layer = tr.layer || "Top", net = tr.net || "";
+      const same = o => (o.layer || "Top") === layer && (o.net || "") === net;
+      if (bins) {
+        const seen = new Set();
+        const x0 = Math.floor(q[0] / cell), x1 = Math.floor(q[2] / cell);
+        const y0 = Math.floor(q[1] / cell), y1 = Math.floor(q[3] / cell);
+        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+          const bucket = bins.get(x + "," + y);
+          if (!bucket) continue;
+          for (const h of bucket) if (!seen.has(h) && same(h.tr)) { seen.add(h); fn(h.tr, h.k); }
+        }
+        return;
+      }
+      for (const o of near) {
+        if (!same(o)) continue;
+        const b = boxOf?.(o);
+        if (b && overlaps && !overlaps(b, q)) continue;
+        for (let k = 1; k < o.points.length; k++) if (meets(o.points[k - 1], o.points[k], q)) fn(o, k);
+      }
+    };
+    const done = new Set(), eps = 1e-3;
+    for (const tr of list) for (const end of [0, tr.points.length - 1]) {
+      if (!end && due?.()) yield;
+      const layer = tr.layer || "Top", net = tr.net || "", p = tr.points[end];
+      const key = Math.round(p[0] * 1000) + "," + Math.round(p[1] * 1000) + "|" + layer;
+      if (boxes && !boxes.some(b => inBox(p, b)) && !dirty?.has(tr.id)) continue;
+      if (done.has(key)) continue;
+      done.add(key);
+      const arms = [], ids = new Set();
+      segsAt([p[0] - eps, p[1] - eps, p[0] + eps, p[1] + eps], tr, (o, k) => {
+        const a = o.points[k - 1], b = o.points[k];
+        if (G.pointSegmentDistance(p, a, b) > eps) return;
+        ids.add(o.id);
+        if (Math.hypot(a[0] - p[0], a[1] - p[1]) > eps) arms.push({d: Math.atan2(a[1] - p[1], a[0] - p[0]), id: o.id, tr: o});
+        if (Math.hypot(b[0] - p[0], b[1] - p[1]) > eps) arms.push({d: Math.atan2(b[1] - p[1], b[0] - p[0]), id: o.id, tr: o});
+      });
+      if (ids.size < 2 || arms.length < 2) continue;
+      arms.sort((a, b) => a.d - b.d);
+      let worst = 360, worstLim = 0, pair = null;
+      for (let i = 0; i < arms.length; i++) {
+        const a = arms[i], b = arms[(i + 1) % arms.length];
+        let gap = (b.d - a.d) * 180 / Math.PI;
+        if (i === arms.length - 1) gap += 360;
+        if (a.id === b.id) continue;
+        const lim = limitOf ? limitOf(a.tr, b.tr) : limit;
+        if (!(lim > 1) || gap < 1 || !(gap + 1e-6 < lim)) continue;
+        if (gap < worst) { worst = gap; worstLim = lim; pair = [a.tr, b.tr]; }
+      }
+      if (!pair) continue;
+      const objIds = [...new Set([pair[0].id, pair[1].id])].sort();
+      out.push({kind: "junction", tracks: pair, objects: objIds, at: p.slice(), net, layer, angle: worst, limit: worstLim});
+    }
+    return out;
+  }
+  const acuteAngles = (tracks, opts = {}) => acuteAnglesGen(tracks, opts).next().value;
+  function viasUnderSmd(vias, queryPads, opts = {}, onHit) {
+    const PCB = WafflePCBAppearance, hits = onHit ? null : [];
+    const inBounds = opts.inBounds || null, skipVia = opts.skipVia || null;
+    const requirePart = !!opts.requirePart;
+    for (const v of vias || []) {
+      if (v.kind !== "via" || !Number.isFinite(v.x) || !Number.isFinite(v.y)) continue;
+      const at = [v.x, v.y];
+      if (inBounds && !inBounds(at)) continue;
+      const filled = isFilledVia(v);
+      if (skipVia?.(v, filled)) continue;
+      const span = PCB.copperSpan(v) || [0, 127];
+      let stop = false;
+      queryPads(v, p => {
+        if (stop || p.land?.drill > 0 || p.pad?.drill > 0 || (requirePart && !p.part)) return;
+        const pIdx = PCB.index(p.layer);
+        if (pIdx < 0 || pIdx < span[0] || pIdx > span[1]) return;
+        if (!padContains(p, at)) return;
+        const entry = {via: v, pad: p, filled};
+        if (onHit) { if (onHit(entry) === false) stop = true; }
+        else hits.push(entry);
+      });
+    }
+    return hits;
+  }
+  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,placedCopper,contactBox,copperLookup,segmentDistance,strokeContact,FILLED_VIA_TYPES,isFilledVia,padContains,acuteAnglesGen,acuteAngles,viasUnderSmd});
 })();
