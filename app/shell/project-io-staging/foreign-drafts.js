@@ -143,7 +143,7 @@ globalThis.WaffleForeignDrafts = (() => {
     const p=pendingOf(host);
     if (!p || !needsReview(host)) return;
     const record=sessionRecord(p);
-    record.edited=true;
+    record.edited=true; record.editSeq=(record.editSeq||0)+1;
     if (G.WafflePref?.get("general.autosave",true)===false) return;
     const constants=G.WaffleAutosave?.constants || {}, now=Date.now();
     record.firstChange??=now;
@@ -210,43 +210,33 @@ globalThis.WaffleForeignDrafts = (() => {
     }).catch(()=>{});
   }
   function openImportIds(host=G.WaffleNavHost) {
-    const ids=new Set(host?.openImportIds?.() || []);
+    const ids=new Set();
+    for (const s of host?.sessions?.() || []) if (s.imported?.id) ids.add(s.imported.id);
     const cur=pendingOf(host)?.id;
     if (cur) ids.add(cur);
     return ids;
   }
   function anyNeedsReview(host=G.WaffleNavHost) {
     if (needsReview(host)) return true;
-    const entries=host?.openImportEntries?.() || [];
-    return entries.some(e=>e.pending && (!e.pending.exported && e.pending.state!=="export-preferred" || e.dirty));
+    return (host?.sessions?.() || []).some(s=>s.needsForeignReview?.());
   }
   function park(host=G.WaffleNavHost) {
     const pending=pendingOf(host);
     if (!pending || !needsReview(host)) return;
-    const record=records.get(pending.id);
-    if (!record) return;
-    const hadTimer=!!record.timer || !!record.edited;
-    clearTimeout(record.timer); record.timer=null; record.firstChange=null;
-    if (!hadTimer) return;
-    const model=host.project(), revision=host.revision(), entries=G.WaffleImportReports?.retained?.() || [];
-    serialized(record,async () => {
-      if (!records.has(pending.id)) return false;
-      if (record.model===model && record.revision===revision) {record.edited=false;return true;}
-      const written=await checkpoint(record,pending,model,entries,revision,()=>records.has(pending.id));
-      if (written) {record.edited=false;record.lastEditWrite=Date.now();}
-      return written;
-    }).catch(e=>host.info?.(e.message));
+    flushParked(pending,host.project(),host.revision(),G.WaffleImportReports?.retained?.() || [],true)
+      .catch(e=>host.info?.(e.message));
   }
   async function flushParked(pending,model,revision,entries,dirty=false) {
     if (!pending || (pending.exported || pending.state==="export-preferred") && !dirty) return false;
     const record=records.get(pending.id);
     if (!record || (!record.edited && !record.timer)) return false;
     clearTimeout(record.timer); record.timer=null; record.firstChange=null;
+    const seq=record.editSeq||0;
     return serialized(record,async () => {
       if (!records.has(pending.id)) return false;
-      if (record.model===model && record.revision===revision) {record.edited=false;return true;}
+      if (record.model===model && record.revision===revision) { if ((record.editSeq||0)===seq) record.edited=false; return true; }
       const written=await checkpoint(record,pending,model,entries || [],revision,()=>records.has(pending.id));
-      if (written) {record.edited=false;record.lastEditWrite=Date.now();}
+      if (written) { if ((record.editSeq||0)===seq) record.edited=false; record.lastEditWrite=Date.now(); }
       return written;
     });
   }
@@ -327,8 +317,8 @@ globalThis.WaffleForeignDrafts = (() => {
     if (!commit) return true;
     const same=()=>{
       if (pendingOf(host)?.id===pendingId) return host.revision()===expected;
-      const rev=host?.importRevision?.(pendingId);
-      return rev!==undefined && rev===expected;
+      const s=(host?.sessions?.() || []).find(x=>x.imported?.id===pendingId);
+      return !!s && s.revision===expected;
     };
     return serialized(record,async () => {
       if (!same() || !record.head) return false;

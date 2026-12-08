@@ -340,7 +340,22 @@
   const workspaceProjects=[];
   let activeEntry=null, restoringSession=false, liveScope=null;
   function makeProjectEntry(p,docId,o={}){return PS.create(p,docId,o);}
+  function ensureUndo(entry){
+    const store=(UNDO||=globalThis.WaffleUndoStore);
+    if(!store||!entry)return null;
+    if(!entry.undo||entry.undo.isDisposed?.()){
+      const cur=store.currentInstance?.();
+      entry.undo=cur&&!cur.isDisposed?.()&&!workspaceProjects.some(e=>e.undo===cur)?cur:store.create();
+    }
+    return entry.undo;
+  }
+  function ensureAutosave(entry){
+    const A=globalThis.WaffleAutosave;
+    if(!A||!entry)return null;
+    return entry.autosave||=A.createSessionState();
+  }
   activeEntry=makeProjectEntry(project,current,{starter,documentViews});
+  if(globalThis.WaffleAutosave)globalThis.WaffleAutosave.useSession(ensureAutosave(activeEntry));
   liveScope=activeEntry.scope;
   workspaceProjects.push(activeEntry);
   function syncActiveEntry(){
@@ -401,12 +416,12 @@
     hidden=nextEntry.hidden;layer=nextEntry.layer;layerMode=nextEntry.layerMode;refScale=nextEntry.refScale;
     revision=nextEntry.revision;authoredRevision=nextEntry.authoredRevision;
     routeCorridor=null;
+    globalThis.WaffleAutosave?.useSession?.(ensureAutosave(nextEntry));
     resetHistory(verifiedProject);
   }
   function parkActiveProject(){
     if(drag)endDrag(true);
     rememberDocumentView();
-    const splitTabs=globalThis.WaffleSplitTabs?.captureState?.()||null;
     const clonePaneState=s=>s?{refScale:s.refScale,hidden:new Set(s.hidden),layer:s.layer,layerMode:s.layerMode}:null;
     const livePaneState=()=>({refScale,hidden:new Set(hidden),layer,layerMode});
     activeEntry.split=splitState&&panes[1]?{
@@ -417,15 +432,14 @@
       secondaryView:panes[1].view?.camera?.()||null,
       primaryState:panes[0]===activePane?livePaneState():clonePaneState(panes[0].state),
       secondaryState:panes[1]===activePane?livePaneState():clonePaneState(panes[1].state),
-      activePaneIndex:activePane===panes[1]?1:0,
-      tabs:splitTabs
+      activePaneIndex:activePane===panes[1]?1:0
     }:null;
     closeSplit(true,false);
     syncActiveEntry();
     folder()?.setParked?.(true);
     globalThis.WaffleForeignDrafts?.park?.(navHost);
-    activeEntry.undoState=(UNDO||=globalThis.WaffleUndoStore)?.park?.(project)??null;
-    scheduleAutosave();activeEntry.autosaveState=globalThis.WaffleAutosave?.park?.()??null;
+    ensureUndo(activeEntry)?.pause?.(project);
+    globalThis.WaffleAutosave?.pauseSession?.(ensureAutosave(activeEntry));
     setFolderPending(false);setFolderSaving(false);
     lockRevert=null;scopeCheckpoint=false;
   }
@@ -456,11 +470,9 @@
     const restoredDirty=folder()?folder().dirty:entry.dirty;
     dirty=restoredDirty;activeEntry.dirty=restoredDirty;
     refreshDefs(true);
-    (UNDO||=globalThis.WaffleUndoStore)?.resume?.(entry.undoState,folder()&&!restoredDirty?project:null);
-    entry.undoState=null;
+    const u=ensureUndo(entry);if(u)UNDO.use(u,folder()&&!restoredDirty?project:null);
     folder()?.setParked?.(false);
-    globalThis.WaffleAutosave?.resume?.(entry.autosaveState);
-    entry.autosaveState=null;
+    globalThis.WaffleAutosave?.useSession?.(ensureAutosave(entry));
     if(fileSession.imported){
       const s=fileSession.imported, H=globalThis.WaffleHost;
       if(s.sourceFile&&H?.isImportBound?.(s.sourceFile)){/* native source session still bound */}
@@ -482,14 +494,14 @@
     let hadView=false;
     if(restoreSplitValid&&savedSplit.primaryView){view.restoreCamera(savedSplit.primaryView);hadView=true;}
     else hadView=restoreDocumentView(false);
+    if(!restoreSplitValid)entry.split=null;
     refresh();
     if(!hadView)fit();
     if(restoreSplitValid){
-      globalThis.WaffleSplitTabs?.restoreState?.(savedSplit.tabs);
       openSplit(savedSplit.orientation,savedSplit.secondary,{focus:false,ratio:savedSplit.ratio,refit:false,quiet:true,savedView:savedSplit.secondaryView,savedState:savedSplit.secondaryState});
       entry.split=null;
       if(savedSplit.activePaneIndex===1&&panes[1]){activatePane(panes[1]);restoreSelection();selectComponent();inspect();syncTools();draw();}
-    }else entry.split=null;
+    }
     }finally{restoringSession=false;syncActiveEntry();}
     importSessionChanged();
     notifyGitBindingChanged(false);
@@ -776,12 +788,12 @@
   let dirtyTold=null;
   // A call that leaves the state as it was (each edit of an unsaved project) leaves the title and the marker to
   // the frame, where they follow what else changed (the project's name, the other projects).
-  function dirtyState(v,forceNotify=false){const changed=dirty!==v;if(changed||forceNotify)navEmit("dirty",v);/* doc-tabs: saved state */dirty=v;if(activeEntry)activeEntry.dirty=v;
-    if(!changed&&!forceNotify){dirtyAsked=true;viewsLater();return;}
-    showDirty(forceNotify,changed);}
-  function showDirty(forceNotify=false,changed=false){dirtyAsked=false;
+  function dirtyState(v,forceShow=false){const changed=dirty!==v;if(changed)navEmit("dirty",v);/* doc-tabs: saved state */dirty=v;if(activeEntry)activeEntry.dirty=v;
+    if(!changed&&!forceShow){dirtyAsked=true;viewsLater();return;}
+    showDirty(forceShow,changed);}
+  function showDirty(forceShow=false,changed=false){dirtyAsked=false;
     const told=(dirty?"1":"0")+(hasAnyDirty()?"1":"0")+(starter?"s":"p")+workspaceProjects.length+current+"\n"+project.name,title=starter?"Waffle":(dirty?"• ":"")+project.name+" — Waffle";
-    if(!forceNotify&&told===dirtyTold&&document.title===title&&$("unsaved"))return;
+    if(!forceShow&&told===dirtyTold&&document.title===title&&$("unsaved"))return;
     dirtyTold=told;
     syncHostDirty();document.title=title;
     // Status-bar marker for unsaved changes; click to save.
@@ -860,7 +872,8 @@
   function checkpoint0(state,label){scopeCheckpoint=true;if(UNDO)return UNDO.checkpoint(history,future,state,label);globalThis.WaffleLazy?.need?.("WaffleUndoStore");history.push(state);let size=state.project.length;for(let i=history.length-2;i>=0;i--){size+=history[i].project.length;if(size>16000000||history.length-i>45){history.splice(0,i+1);break;}}future=[];}
   function resetHistory(verifiedProject=null){
     history=[];future=[];lockRevert=null;scopeCheckpoint=false;
-    (UNDO||=globalThis.WaffleUndoStore)?.reset(verifiedProject);
+    const u=ensureUndo(activeEntry);
+    if(u){UNDO.use(u);u.reset(verifiedProject);}
   }
   // n<0 undoes and n>0 redoes |n| steps in one restore (History panel jumps); tree switches to an alternate branch's state.
   function undo(redo=false,n=redo?1:-1,tree=null){
@@ -1981,7 +1994,7 @@
   const leave=(o={})=>globalThis.WaffleLeaveProject.begin(navHost,{prompt:projectPrompt,...o});
   // The commit of replaceProject, in one task after the transaction's last check. mirror: the same project again.
   function switchProject(p,o,mirror){
-    if(drag)endDrag(true);if(!starter&&!o.workspaceMirror&&!o.closeProject)checkpoint();
+    if(drag)endDrag(true);if(!mirror)closeSplit(true,!!o.closeProject);if(!starter&&!o.workspaceMirror&&!o.closeProject)checkpoint();
     const H=globalThis.WaffleHost;
     leaveFolder();
     if((o.copy||fileSession.imported||o.importFileSession)&&!hasOtherNativeBindings())H?.clearProjectPath?.();
@@ -2441,7 +2454,7 @@
       globalThis.WafflePCBLayerBar?.release($("layer-tabs"));
       for(const pane of panes){pane.view?.invalidate?.();if(pane.view)globalThis.WaffleCanvasGPU?.release?.(pane.view.internals());}
     }
-    project=p;current=id;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;}
+    project=p;current=id;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;if(replacement&&!same)activeEntry.tabState={split:null};}
     if(replacement&&oldProject&&!history.length&&!future.length&&!workspaceProjects.some(e=>e.project===oldProject))projectCaches.clear(oldProject);
     navEmit("replace",replacement&&!same?undefined:{sameProject:true});documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools();
@@ -3636,8 +3649,8 @@
         const entries=globalThis.WaffleImportReports?.retainedForSession?.(e.fileSession)
           ||(e.fileSession.imported.entry?[e.fileSession.imported.entry]:[]);
         globalThis.WaffleForeignDrafts?.flushParked?.(e.fileSession.imported,e.project,e.revision,entries,entryDirty(e))?.catch?.(()=>{});
-      }else if(e.autosaveState?.hadPending&&entryDirty(e)&&!e.starter){
-        globalThis.WaffleAutosave?.flushParked?.(e.project,e.autosaveState,{dirty:true,revision:e.revision,reason})?.catch?.(()=>{});
+      }else if(e.autosave?.hadPending&&entryDirty(e)&&!e.starter){
+        globalThis.WaffleAutosave?.flushSession?.(e.project,e.autosave,{dirty:true,revision:e.revision,reason})?.catch?.(()=>{});
       }
     }
   }
@@ -3869,30 +3882,14 @@
       return entry.info(entry===activeEntry);
     },
     activeSession:()=>{syncActiveEntry();return activeEntry;},
+    sessions:()=>{syncActiveEntry();return workspaceProjects.slice();},
     session(target){syncActiveEntry();return target!=null?findProjectEntry(target):activeEntry;},
     projectCache:(key,create)=>projectCaches.get(project,key,create),
     onProjectScope,
     hasAnyDirty,syncHostDirty,hasNativeFolder,hasOtherNativeBindings,flushParkedProjects,
-    openImportIds:()=>workspaceProjects.map(e=>e.fileSession?.imported?.id).filter(Boolean),
-    openImportEntries:()=>workspaceProjects.filter(e=>e.fileSession?.imported).map(e=>({id:e.id,pending:e.fileSession.imported,dirty:entryDirty(e)})),
     firstReviewImportId:()=>{
-      for(const e of workspaceProjects){
-        const p=e.fileSession?.imported;
-        if(p&&(!p.exported&&p.state!=="export-preferred"||entryDirty(e)))return p.id;
-      }
+      for(const e of workspaceProjects) if(e.needsForeignReview()) return e.imported.id;
       return null;
-    },
-    importRevision(importId){
-      if(!importId)return undefined;
-      const e=workspaceProjects.find(x=>x.fileSession?.imported?.id===importId);
-      return e?(e===activeEntry?revision:e.revision):undefined;
-    },
-    autosaveSlots:()=>workspaceProjects.map(e=>e===activeEntry?globalThis.WaffleAutosave?.slot?.():e.autosaveState?.slot).filter(Boolean),
-    parkedAutosaveSlots:()=>workspaceProjects.filter(e=>e!==activeEntry).map(e=>e.autosaveState?.slot).filter(Boolean),
-    projectIdForAutosaveSlot:s=>s?(workspaceProjects.find(e=>(e===activeEntry?globalThis.WaffleAutosave?.slot?.():e.autosaveState?.slot)===s)?.id||null):null,
-    markAutosavePending(targetProject){
-      const entry=workspaceProjects.find(e=>e!==activeEntry&&e.project===targetProject);
-      if(entry?.autosaveState)entry.autosaveState.hadPending=true;
     },
     // o.leave: a transaction the caller began and asked (Close Project); otherwise this replace asks its own.
     // o.force: the caller settled the project's own changes; tabs, notes and notebook editors still ask.
