@@ -75,6 +75,7 @@ globalThis.WaffleInspectorHost = (() => {
         inp.type = opt.number ? "number" : "text";
         if (opt.number) inp.step = String(opt.step || "any");
         if (opt.min != null) inp.min = String(opt.min);
+        if (opt.max != null) inp.max = String(opt.max);
       }
       inp.value = value ?? "";
       inp.setAttribute("aria-label", label);
@@ -89,7 +90,7 @@ globalThis.WaffleInspectorHost = (() => {
           G.WaffleLazy?.numericField?.(inp, {
             unit: nu, storageUnit: opt.length ? "mm" : nu, nanometres: !!opt.length,
             declaration: opt.valueUnit ? {kind: "part", item, definition: defs.get(item.def), field: "value", documentId: d.id} : undefined,
-            min: opt.min, max: opt.length || opt.number ? 1e7 : undefined, period: opt.period,
+            min: opt.min, max: opt.max ?? (opt.length || opt.number ? 1e7 : undefined), period: opt.period,
             optional: !!opt.allowEmpty, integer: opt.step === 1, target, textValue: !!opt.valueUnit, allowText: !!opt.valueUnit,
             locals: () => G.WaffleNumericFields.geometryLocals(item, d.id)
           });
@@ -98,20 +99,20 @@ globalThis.WaffleInspectorHost = (() => {
       }
       inp.onchange = () => {
         if (opt.length) {
-          if (opt.allowEmpty && !inp.value.trim()) { update(null); return; }
+          if (opt.allowEmpty && !inp.value.trim()) { if (update(null) === false) inp.value = value ?? ""; return; }
           const v = U.parse(inp.value, unit());
-          if (!Number.isFinite(v) || Math.abs(v) > 1e7 || v < (opt.min ?? -Infinity)) {
-            inp.value = value;
+          if (!Number.isFinite(v) || Math.abs(v) > 1e7 || v < (opt.min ?? -Infinity) || v > (opt.max ?? Infinity)) {
+            inp.value = value ?? "";
             h.info(!Number.isFinite(v) ? "Enter a length such as 0.25mm or 10mil." : Math.abs(v) > 1e7 ? "This length is too large." : opt.minMessage || "Enter a length of at least " + h.len(opt.min) + ".");
             return;
           }
-          update(v); return;
+          if (update(v) === false) inp.value = value ?? ""; return;
         }
-        const v = opt.number ? Number(inp.value) : opt.values ? inp.value : inp.value.trim();
-        if ((opt.number && (!inp.value || !Number.isFinite(v) || Math.abs(v) > 1e7 || v < (opt.min ?? -Infinity))) || (!opt.number && !v && !opt.allowEmpty)) {
-          inp.value = value; return;
+        const raw = inp.value.trim(), v = opt.number ? Number(raw) : opt.values ? inp.value : raw;
+        if ((opt.number && (!raw || !Number.isFinite(v) || Math.abs(v) > 1e7 || v < (opt.min ?? -Infinity) || v > (opt.max ?? Infinity))) || (!opt.number && !v && !opt.allowEmpty)) {
+          inp.value = value ?? ""; return;
         }
-        update(v);
+        if (update(v) === false) inp.value = value ?? "";
       };
       l.append(u ? measure(inp, u) : inp);
       parent.append(l);
@@ -384,9 +385,9 @@ globalThis.WaffleInspectorHost = (() => {
         for (const obj of items) { const k = G.WaffleSchObjects?.isFrame(obj) ? "frame" : obj.kind; counts.set(k, (counts.get(k) || 0) + 1); }
         for (const [kind, n] of counts) row(s, labels[kind] || kind, String(n));
         const fenceId = pcb && G.WaffleViaFence ? G.WaffleViaFence.fenceOfSelection(d, selectedIds, items) : null;
-        const meanderId = !fenceId && pcb && d.lengthTuning?.meanders?.length && G.WaffleLength ? G.WaffleLength.meanderOfSelection(d, selectedIds, items) : null;
+        const meanderId = !fenceId ? h.activeMeander?.(d, null, items) ?? null : null;
         if (fenceId) G.WaffleViaFence.inspector(panel, {...h.fenceCtx(), fenceId});
-        else if (meanderId) G.WaffleLength.inspector(panel, {doc: d, defs, project, edit: h.edit, info: h.info, len: h.len, units: h.unit(), select: ids => { h.assignSelection(ids); inspect(); h.syncTools(); h.draw(); }, meanderId});
+        else if (meanderId) h.inspectMeander?.(panel, d, meanderId, items);
         else pcbEdit?.inspectMulti(panel, s);
         return;
       }
@@ -514,8 +515,8 @@ globalThis.WaffleInspectorHost = (() => {
         bound(() => { if (pcb) G.WafflePCBDraw?.inspectItem(s, item); });
         bound(() => pcbEdit?.inspectItem(s, item, group));
         if (pcb && item.kind === "track" && d.lengthTuning?.meanders?.length && G.WaffleLength) {
-          const meanderId = G.WaffleLength.meanderOfSelection(d, [item.id]);
-          if (meanderId) G.WaffleLength.inspector(panel, {doc: d, defs, project, edit: h.edit, info: h.info, len: h.len, units: h.unit(), select: ids => { h.assignSelection(ids); inspect(); h.syncTools(); h.draw(); }, meanderId});
+          const meanderId = h.activeMeander?.(d, null, [item]) ?? null;
+          if (meanderId) h.inspectMeander?.(panel, d, meanderId, [item]);
         }
         if (item.kind === "part") {
           const extend = (inspector, target) => inspector.extend(target, item, def, {pcb, unit: h.unit(), edit: editItem, info: h.info, group, definition: i => defs.get(i.def)});

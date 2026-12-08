@@ -348,6 +348,9 @@ interface WaffleModelAPI {
   /** The same checks as validate(), yielding every 128 objects so big files validate in slices. */
   validationSteps(p: unknown, options?: {normalize?: boolean; scoped?: Map<object, object[] | null> | null}): Generator<undefined, Project, unknown>;
   validInfinitePdfOptions(options: unknown, lenient?: boolean): boolean;
+  backdrillsOf(via: any): {side: "top" | "bottom"; toLayer: string; stubMax?: number; diameter?: number}[];
+  setBackdrillSide(via: any, side: "top" | "bottom", spec: any): any;
+  pruneOrphanMeanders(board: any, removedIds?: Set<string> | string[]): number;
 }
 
 /** app/lazy.js: on-demand module loader. */
@@ -997,6 +1000,7 @@ declare var WaffleSpatial: WaffleGen<"WaffleSpatial">; // app/spatial.js
 declare var WaffleSplitFollow: WaffleGen<"WaffleSplitFollow">; // app/split-follow.js
 declare var WaffleSplitTabs: WaffleGen<"WaffleSplitTabs">; // app/split-tabs.js
 declare var WaffleStackup: WaffleGen<"WaffleStackup">; // app/stackup.js
+declare var WaffleStackupMaterials: WaffleGen<"WaffleStackupMaterials">; // app/packages/pcb-stackup/stackup-materials.js
 declare var WaffleStarterLibrary: WaffleGen<"WaffleStarterLibrary">; // app/starter-library.js
 declare var WaffleStartPage: WaffleGen<"WaffleStartPage">; // app/start-page.js
 declare var WaffleSTEP: WaffleGen<"WaffleSTEP">; // app/step-export.js

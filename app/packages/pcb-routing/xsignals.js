@@ -236,8 +236,14 @@ globalThis.WaffleXSignals = (() => {
       if (ps) rules.push({type: "matchedDelays", name: g.name + "_Match", scope, tolerance: tol, withinPair: pairIn, pairTolerance: preset.pair});
       else rules.push({type: "matchedLengths", name: g.name + "_Match", scope, tolerance: +(tol * 0.15).toFixed(3), withinPair: pairIn, pairTolerance: 0.127});
     }
-    // Fly-by / daisy chain for the address bus when there are several loads.
+    // Relative delay rules between signal classes (e.g. ADDR_CMD vs CLK on DDR presets).
+    const clk = clsList.find(g => g.kind === "clock");
     const acc = clsList.find(g => g.kind === "acc");
+    if (ps && clk && acc) {
+      rules.push({type: "relativeDelay", name: acc.name + "_vs_" + clk.name, scope: classScope(acc.name), scope2: classScope(clk.name),
+        minOffset: -preset.acc, maxOffset: preset.acc, reference: "max"});
+    }
+    // Fly-by / daisy chain for the address bus when there are several loads.
     if (acc && preset.topology && to.length > 1) rules.push({type: "routingTopology", name: acc.name + "_Topology", scope: classScope(acc.name),
       topology: preset.topology, maxStub: preset.stub});
     const topologies = acc && to.length > 1 ? {[acc.name]: {source: from, order: [...to]}} : {};
@@ -650,7 +656,7 @@ globalThis.WaffleXSignals = (() => {
         }
         if (current.rules.length && rulesBox.checked) {
           const ul = el("ul", null, "xs-rules");
-          for (const r of current.rules) ul.append(el("li", r.name + ": " + (r.type === "matchedDelays" ? "Matched Delays ±" + r.tolerance + " ps" + (r.withinPair ? ", pairs ±" + r.pairTolerance + " ps" : "") : r.type === "matchedLengths" ? "Matched Lengths ±" + r.tolerance + " mm" : "Routing Topology " + r.topology + ", max stub " + r.maxStub + " mm")));
+          for (const r of current.rules) ul.append(el("li", r.name + ": " + (r.type === "matchedDelays" ? "Matched Delays ±" + r.tolerance + " ps" + (r.withinPair ? ", pairs ±" + r.pairTolerance + " ps" : "") : r.type === "relativeDelay" ? "Relative Delay " + r.minOffset + " to " + r.maxOffset + " ps" : r.type === "matchedLengths" ? "Matched Lengths ±" + r.tolerance + " mm" : "Routing Topology " + r.topology + ", max stub " + r.maxStub + " mm")));
           rulesSummary.append(el("p", "Rules to create", "xs-rules-title"), ul);
           rulesSummary.hidden = false;
         }
@@ -684,5 +690,5 @@ globalThis.WaffleXSignals = (() => {
   }
   if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
 
-  return Object.freeze({PRESETS, list, classes, netsOf, add, remove, setClass, discover, classify, plan, apply, addRules, isXsRule, members, ruleGroups, drc, importPinDelays, measure, headless, open, install});
+  return Object.freeze({PRESETS, list, classes, netsOf, add, remove, setClass, discover, classify, plan, apply, addRules, isXsRule, members, ruleGroups, drc, firstAt, importPinDelays, measure, headless, open, install});
 })();

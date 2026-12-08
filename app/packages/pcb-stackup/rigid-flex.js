@@ -393,11 +393,17 @@ globalThis.WaffleRigidFlex = (() => {
             if (!inBox(v.at, g.box, rad) || !circleIn(v.at, rad, g.points)) continue;
             const r = first("flexLayers", v);
             if (!r) break;
-            const bd = v.item.backdrill, stop = bd?.toLayer ? S().copperIndex(bd.toLayer) : -1;
+            const bds = globalThis.Waffle.backdrillsOf(v.item);
             let a = v.item.fromLayer ? S().copperIndex(v.item.fromLayer) : masterTop;
             let b = v.item.toLayer ? S().copperIndex(v.item.toLayer) : masterBottom;
             if (a > b) [a, b] = [b, a];
-            if (stop >= a && stop <= b) { if (bd.from === "bottom") b = stop; else a = stop; }
+            for (const entry of bds) {
+              const stop = entry.toLayer ? S().copperIndex(entry.toLayer) : -1;
+              if (stop >= a && stop <= b) {
+                if (entry.side === "bottom") b = Math.min(b, stop);
+                else a = Math.max(a, stop);
+              }
+            }
             const ends = [a, b];
             const absent = ends.filter(i => !g.copperIndex.has(i));
             if (absent.length) {flag(r, {id:v.id, title:v.label + " in " + g.name, detail:"Via ends on " + absent.map(label).join(", ") + ", absent from region " + g.name, at:v.at}); break;}
@@ -422,13 +428,26 @@ globalThis.WaffleRigidFlex = (() => {
       }
     }
     // Vias and plated holes in flex or near bends.
-    const VS = globalThis.WaffleViaStack;
     if (active("flexVias")) for (const h of geo.holes) {
       if (h.what === "Pad" && h.ring == null) continue;
       const r = first("flexVias", h);
       if (!r) continue;
-      const bdOp = h.item?.backdrill && VS?.drillSpans?.(h.item, doc, defs)?.find(op => op.role === "backdrill");
-      const holeR = Math.max(h.radius || 0, VS ? (bdOp ? bdOp.drill / 2 : 0) : (h.item?.backdrill?.diameter || 0) / 2);
+      let maxBdDia = 0;
+      if (h.item?.backdrill) {
+        const a = h.item.fromLayer ? S().copperIndex(h.item.fromLayer) : masterTop;
+        const b = h.item.toLayer ? S().copperIndex(h.item.toLayer) : masterBottom;
+        const lo = Math.min(a, b), hi = Math.max(a, b);
+        const inCu = masterCu.map(k => S().copperIndex(k)).filter(i => i >= lo && i <= hi);
+        for (const bd of globalThis.Waffle.backdrillsOf(h.item)) {
+          const stop = S().copperIndex(bd.toLayer);
+          if (stop < lo || stop > hi) continue;
+          if (inCu.some(i => bd.side === "bottom" ? i > stop : i < stop)) {
+            const d = bd.diameter > 0 ? bd.diameter : (h.item.drill || 0) + 0.2;
+            if (d > maxBdDia) maxBdDia = d;
+          }
+        }
+      }
+      const holeR = Math.max(h.radius || 0, maxBdDia / 2);
       // The land (hole plus annular ring) or back-drill bore reaching into flex counts, not only the centre.
       const rad = Math.max(holeR, (h.radius || 0) + (h.ring > 0 ? h.ring : 0)), at = R.regionAt(h.at), g = at?.flex ? at : flexRegs.find(f => inBox(h.at, f.box, rad) && circleIn(h.at, rad, f.points));
       if (g?.flex && !r.allowInFlex) {flag(r, {id:h.id, title:h.what + " hole " + h.label, detail:"Plated hole " + (inside(h.at, g.points) ? "inside" : "overlapping") + " flex region " + g.name, at:h.at}); continue;}

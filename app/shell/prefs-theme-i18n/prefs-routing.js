@@ -23,6 +23,7 @@ globalThis.WaffleRoutingPrefs = function renderRoutingPrefs(c, {row, group, el})
   row(s, "routing.padEntry", "Pad entry", "Where the track meets a pad.", {options: [["centre", "Pad centre"], ["edge", "Nearest pad edge"], ["any", "Anywhere (no pad snap)"]], keywords: "pad centre center edge entry snap"});
   row(s, "routing.snapLabels", "Name the snap target", "Show the pad, via or track end under the route head.");
   row(s, "routing.cornerGlyph", "Corner style at the head", "Preview corner style and arc radius while routing.");
+  row(s, "routing.liveReturnPath", "Live return-path feedback", "Highlight reference-plane voids, splits and missing return vias while routing.", {keywords: "return path reference plane void split stitch via si impedance"});
   const d = group(c, "Dynamic re-route on drag");
   row(d, "routing.dragReroute", "Re-route attached tracks while dragging parts", "Off stretches track ends.", {options: [["on", "On"], ["shift", "On with Shift"], ["off", "Off"]], keywords: "drag move component part reroute re-route rubber band dynamic follow"});
   row(d, "routing.dragRerouteCap", "Live re-route limit", "Route connections beyond this limit when you drop.", {unit: "connections", step: 1, keywords: "cap limit performance connections"});

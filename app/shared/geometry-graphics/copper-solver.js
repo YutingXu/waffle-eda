@@ -153,8 +153,21 @@ function WaffleCopperRasterCore() {
   }
   // Plated barrel cross-section in mm²: π·(drill + plating)·plating. Thermal scales the same area to m².
   function platedBarrelArea(drill, plating) { return Math.PI * (drill + plating) * plating; }
+  // Cell-centered bilinear temperature lookup on a solved thermal field T(x, y, layer), clamped to [-55, 400] °C.
+  function sampleTempField(tf, layerIdx, x, y) {
+    if (!tf) return NaN;
+    const arr = tf.T?.[layerIdx] || tf.T?.[0];
+    if (!arr || !(tf.nx > 0) || !(tf.ny > 0) || !(tf.h > 0)) return NaN;
+    const fx = (x - tf.x0) / tf.h - .5, fy = (y - tf.y0) / tf.h - .5;
+    const ix = Math.max(0, Math.min(tf.nx - 1, Math.floor(fx))), iy = Math.max(0, Math.min(tf.ny - 1, Math.floor(fy)));
+    const ix1 = Math.min(tf.nx - 1, ix + 1), iy1 = Math.min(tf.ny - 1, iy + 1);
+    const sx = Math.max(0, Math.min(1, fx - ix)), sy = Math.max(0, Math.min(1, fy - iy));
+    const t00 = arr[iy * tf.nx + ix], t10 = arr[iy * tf.nx + ix1], t01 = arr[iy1 * tf.nx + ix], t11 = arr[iy1 * tf.nx + ix1];
+    const v = t00 * (1 - sx) * (1 - sy) + t10 * sx * (1 - sy) + t01 * (1 - sx) * sy + t11 * sx * sy;
+    return Number.isFinite(v) ? Math.max(-55, Math.min(400, v)) : NaN;
+  }
 
-  return {I32, F64, push, raster, inside, ringBox, ringArea, capsuleRing, micFactor, pcg, platedBarrelArea};
+  return {I32, F64, push, raster, inside, ringBox, ringArea, capsuleRing, micFactor, pcg, platedBarrelArea, sampleTempField};
 }
 
 // Worker entry: answers {type:"solve", id, job} with progress and one result. Serialised into a
@@ -298,6 +311,6 @@ globalThis.WaffleCopperSolver = (() => {
     return {ramp, rgb, gradient};
   }
 
-  return Object.freeze({RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, copperStack, paletteRamp, core,
+  return Object.freeze({RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, copperStack, paletteRamp, sampleTempField: core.sampleTempField, core,
     coreFactory: WaffleCopperRasterCore, serve: WaffleSolverServe, runSolver: WaffleSolverClient});
 })();

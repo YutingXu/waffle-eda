@@ -201,15 +201,20 @@ globalThis.WafflePCBSelectionInspector = (() => {
         if(covered){sel.disabled=true;sel.title="IPC-4761 "+VS.ipcCode(item)+" covers this side";}
       }
       check("Via-in-pad",item.viaInPad,on=>change(()=>{if(on)item.viaInPad=true;else delete item.viaInPad;}));
-      // Back-drill: remove the unused barrel stub.
-      const bd=item.backdrill;
-      check("Back-drill",!!bd,on=>change(()=>{if(on)item.backdrill={from:"bottom",toLayer:keys[Math.max(0,keys.length-3)]||keys[0],stubMax:.2};else delete item.backdrill;}));
-      if(bd){
-        const setBd=patch=>change(()=>{item.backdrill={...item.backdrill,...patch};});
-        field(s,"Drill from",bd.from||"bottom",v=>setBd({from:v}),{values:[["bottom","Bottom"],["top","Top"]]});
-        field(s,"Keep to",bd.toLayer||keys[0],v=>setBd({toLayer:v}),{values:keys});
-        field(s,unitLabel("Max stub"),bd.stubMax??.2,v=>setBd({stubMax:v}),{length:true,min:0});
-        field(s,unitLabel("Tool ⌀"),bd.diameter??null,v=>change(()=>{item.backdrill={...item.backdrill};if(v==null)delete item.backdrill.diameter;else item.backdrill.diameter=v;}),{length:true,min:.001,allowEmpty:true}).placeholder="Drill + oversize";
+      // Back-drill (supports top, bottom, or both sides).
+      const bds = VS.backdrillsOf(item);
+      for (const side of ["top", "bottom"]) {
+        const cur = bds.find(b => b.side === side) || null;
+        const label = side === "top" ? "Back-drill top" : "Back-drill bottom";
+        const defaultStop = VS.defaultBackdrillStop(keys, side);
+        check(label, !!cur, on => change(() => {VS.setBackdrillSide(item, side, on ? {toLayer:defaultStop, stubMax:.2} : null);}));
+        if (cur) {
+          const setSide = patch => change(() => VS.patchBackdrillSide(item, side, patch, defaultStop));
+          const stopValues = keys.includes(cur.toLayer) ? keys : [...keys, [cur.toLayer, cur.toLayer + " (not in stack)"]];
+          field(s, (side === "top" ? "Top" : "Bottom") + " keep to", cur.toLayer, v => setSide({toLayer:v}), {values:stopValues});
+          field(s, unitLabel((side === "top" ? "Top" : "Bottom") + " max stub"), cur.stubMax ?? .2, v => setSide({stubMax:v}), {length:true, min:0});
+          field(s, unitLabel((side === "top" ? "Top" : "Bottom") + " tool ⌀"), cur.diameter ?? null, v => setSide({diameter:v}), {length:true, min:.001, allowEmpty:true}).placeholder = "Drill + oversize";
+        }
       }
       // What the fab will see: rings, aspect ratio and any problem, under the values. The smallest ring allowed
       // follows the via's net (a rule may name it): the verdict is kept for each smallest ring, and which ring a

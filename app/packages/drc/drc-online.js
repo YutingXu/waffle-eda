@@ -9,7 +9,7 @@ globalThis.WaffleDRCOnline = (() => {
   const R = () => globalThis.WaffleRules;
   const onlineMode = {checkMode:"online"};
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
-  const FALLBACK_NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays", "componentClearance", "viaCount", "smtToPlane", "fabricationTestpointUsage", "assemblyTestpointUsage"]);
+  const FALLBACK_NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "componentClearance", "viaCount", "smtToPlane", "fabricationTestpointUsage", "assemblyTestpointUsage"]);
   const NET_WIDE = R()?.NET_WIDE || FALLBACK_NET_WIDE;
   // Checks that read poured copper (pcbDrawing.pours): a refill re-runs only these. Creepage Distance
   // (creepage.js regionFeatures) measures poured regions too, so a pour that refills closer to a mains net
@@ -111,7 +111,7 @@ globalThis.WaffleDRCOnline = (() => {
     // The undo journal tracks edits outside items. Headless callers without a journal can
     // change the outline, stackup or a footprint in place, so compare their content instead.
     const geometry = hint?.outer ?? JSON.stringify([doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers,
-      doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.netClasses, doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection,
+      doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.timing, doc.netClasses, doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection,
       doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets, hint?.project?.parameters,
       [...(defs?.values?.() || [])].map(def => [def.id, def.footprint])]);
     const polygons = globalThis.WafflePolygonPour, paths = globalThis.WaffleReturnPath, creepage = globalThis.WaffleCreepage;
@@ -130,7 +130,7 @@ globalThis.WaffleDRCOnline = (() => {
   function outerPrint(doc, project) {
     const p = {};
     if (project) for (const k of PROJECT_DRC) if (project[k] !== undefined) p[k] = project[k];
-    return JSON.stringify([doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers, doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.netClasses,
+    return JSON.stringify([doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers, doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.timing, doc.netClasses,
       doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection, doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets, p]); // the board fields dependencies() signs without a journal
 
   }

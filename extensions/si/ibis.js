@@ -3,12 +3,13 @@
 // for the Signal Integrity extension. It reads the core subset a reflection and crosstalk
 // simulation needs and treats every file as untrusted text:
 //   [IBIS Ver] [File Name] [File Rev] [Comment Char] [Component] [Manufacturer] [Package] [Pin]
-//   [Model Selector] [Model] (Model_type, Polarity, Enable, Vinl, Vinh, Vmeas, Vref, Rref, Cref,
-//   C_comp) [Model Spec] [Voltage Range] [Pullup|Pulldown|POWER Clamp|GND Clamp Reference]
-//   [Temperature Range] [Pullup] [Pulldown] [GND Clamp] [POWER Clamp] [Ramp]
-//   [Rising Waveform] [Falling Waveform] [End].
+//   [Diff Pin] [Series Pin Mapping] [Model Selector] [Model] (Model_type including *_diff and
+//   series types, Polarity, Enable, Vinl, Vinh, Vmeas, Vref, Rref, Cref, C_comp) [Model Spec]
+//   [Receiver Thresholds] [Rgnd] [Rpower] [Rac] [Cac] [R Series] [L Series] [C Series]
+//   [Voltage Range] [Pullup|Pulldown|POWER Clamp|GND Clamp Reference] [Temperature Range]
+//   [Pullup] [Pulldown] [GND Clamp] [POWER Clamp] [Ramp] [Rising Waveform] [Falling Waveform] [End].
 // Everything else (package models, board descriptions, algorithmic and external models, submodels,
-// [Diff Pin] and so on) is skipped with a note, block keywords up to their [End …] keyword.
+// and so on) is skipped with a note, block keywords up to their [End …] keyword.
 //
 // Safety: no eval, no regular expression that can backtrack badly, names kept in Maps (a model
 // called "__proto__" is just a name), and hard limits on bytes, lines, line length, rows, models,
@@ -103,11 +104,11 @@
     let comp = null, model = null, section = null, table = null, wave = null, skipTo = null, pinCols = null, selector = null;
     const skippedSeen = new Set();
     const skipNote = (key, n) => { if (!skippedSeen.has(key)) { skippedSeen.add(key); out.skipped.push({line: n, keyword: key}); } };
+    const fallbackCol = (v, fb) => (v === undefined || Number.isNaN(v) ? fb : v);
     const triple = (parts, n, what) => {
       const v = parts.map(num);
       if (v[0] === undefined || Number.isNaN(v[0])) throw new IbisError(what + " needs a typ value.", n);
-      for (let i = 1; i < 3; i++) if (v[i] === undefined || Number.isNaN(v[i])) v[i] = v[0];
-      return {typ: v[0], min: v[1], max: v[2]};
+      return {typ: v[0], min: fallbackCol(v[1], v[0]), max: fallbackCol(v[2], v[0])};
     };
     const endTable = () => {
       if (table && model) {
@@ -148,7 +149,8 @@
       if (out.models.size >= LIMITS.models) throw new IbisError("the file has more than " + LIMITS.models + " models.", n);
       const m = {name, line: n, type: null, polarity: "non-inverting", enable: "active-high", ccomp: null, vinl: null, vinh: null, vmeas: null, vref: null, rref: null, cref: null,
         voltageRange: null, pullupRef: null, pulldownRef: null, powerClampRef: null, gndClampRef: null, temperatureRange: null,
-        pullup: null, pulldown: null, gndClamp: null, powerClamp: null, ramp: null, rising: [], falling: [], spec: {}};
+        pullup: null, pulldown: null, gndClamp: null, powerClamp: null, ramp: null, rising: [], falling: [], spec: {},
+        receiverThresholds: {}, odt: {}, series: {}};
       out.models.set(name.toLowerCase(), m);
       return m;
     };
@@ -171,7 +173,7 @@
           closeSection(); model = null;
           if (!arg) throw new IbisError("[Component] needs a name.", n);
           if (out.components.length >= LIMITS.components) throw new IbisError("the file has more than " + LIMITS.components + " components.", n);
-          comp = {name: arg, line: n, manufacturer: "", package: {R: null, L: null, C: null}, pins: new Map(), diffPins: false};
+          comp = {name: arg, line: n, manufacturer: "", package: {R: null, L: null, C: null}, pins: new Map(), diffPairs: [], diffByPin: new Map(), seriesPins: []};
           out.components.push(comp);
           continue;
         }
@@ -191,7 +193,8 @@
           if (key === "manufacturer") { comp.manufacturer = arg; continue; }
           if (key === "package") { section = "package"; continue; }
           if (key === "pin") { section = "pin"; pinCols = /r_pin/i.test(arg) ? arg.split(/\s+/).map(s => s.toLowerCase()) : null; continue; }
-          if (key === "diff pin") { comp.diffPins = true; skipNote(key, n); section = "skip"; continue; }
+          if (key === "diff pin") { section = "diffpin"; continue; }
+          if (key === "series pin mapping") { section = "seriespin"; continue; }
           skipNote(key, n); section = "skip"; continue;
         }
         if (model && MODEL_KEYS.has(key)) {
@@ -208,6 +211,14 @@
           }
           if (key === "ramp") { model.ramp = {line: n, r: null, f: null, rLoad: 50}; section = "ramp"; continue; }
           if (key === "model spec") { section = "spec"; continue; }
+          if (key === "receiver thresholds") { section = "rxthresh"; continue; }
+          const subTriple = {rgnd: ["odt", "rgnd"], rpower: ["odt", "rpower"], rac: ["odt", "rac"], cac: ["odt", "cac"],
+            "r series": ["series", "r"], "l series": ["series", "l"], "c series": ["series", "c"]}[key];
+          if (subTriple) {
+            const [bag, slot] = subTriple;
+            if (arg) { const ps = arg.split(/\s+/); if (num(ps[0]) !== undefined) { model[bag][slot] = triple(ps, n, "[" + key + "]"); section = null; continue; } }
+            section = bag + ":" + slot + ":" + key; continue;
+          }
           const ref = {"voltage range": "voltageRange", "pullup reference": "pullupRef", "pulldown reference": "pulldownRef", "power clamp reference": "powerClampRef",
             "gnd clamp reference": "gndClampRef", "temperature range": "temperatureRange"}[key];
           if (ref) { model[ref] = triple(arg.split(/\s+/), n, "[" + key + "]"); section = null; continue; }
@@ -242,6 +253,24 @@
         comp.pins.set(pin.pin.toLowerCase(), pin);
         continue;
       }
+      if (section === "diffpin" && comp) {
+        // Columns: pin inv_pin vdiff tdelay_typ tdelay_min tdelay_max (optional header row skipped)
+        if (/^inv_pin$/i.test(parts[1] || "")) continue;
+        if (parts.length < 3) continue;
+        const p1 = parts[0], p2 = parts[1], vd = fallbackCol(num(parts[2]), null);
+        const tdTyp = fallbackCol(num(parts[3]), 0);
+        const td = {typ: tdTyp, min: fallbackCol(num(parts[4]), tdTyp), max: fallbackCol(num(parts[5]), tdTyp)};
+        const rec = {pin: p1, invPin: p2, vdiff: vd != null ? Math.abs(vd) : null, tdelay: td, line: n};
+        comp.diffPairs.push(rec);
+        comp.diffByPin.set(p1.toLowerCase(), {...rec, inverting: false});
+        comp.diffByPin.set(p2.toLowerCase(), {pin: p2, invPin: p1, vdiff: rec.vdiff, tdelay: {typ: -td.typ, min: -td.min, max: -td.max}, inverting: true, line: n});
+        continue;
+      }
+      if (section === "seriespin" && comp) {
+        if (/^pin_2$/i.test(parts[1] || "")) continue;
+        if (parts.length >= 3) comp.seriesPins.push({pin1: parts[0], pin2: parts[1], model: parts[2], line: n});
+        continue;
+      }
       if (section === "selector" && selector) {
         if (selector.models.length < 256) selector.models.push({model: parts[0], description: parts.slice(1).join(" "), line: n});
         continue;
@@ -252,13 +281,27 @@
         if (parts.length >= 2 && num(parts[1]) !== undefined) model.spec[k] = triple(parts.slice(1), n, parts[0]);
         continue;
       }
+      if (section === "rxthresh" && model) {
+        const eq = /^(\w+)\s*=\s*(\S+)/.exec(t);
+        const k = (eq ? eq[1] : parts[0]).toLowerCase(), val = eq ? eq[2] : parts[1];
+        const v = num(val);
+        if (v !== undefined && !Number.isNaN(v)) model.receiverThresholds[k] = v;
+        else if (val) model.receiverThresholds[k] = val;
+        continue;
+      }
+      if ((section?.startsWith("odt:") || section?.startsWith("series:")) && model) {
+        const [bag, slot, label] = section.split(":");
+        const vals = /^(rgnd|rpower|rac|cac|r_series|l_series|c_series)$/i.test(parts[0]) ? parts.slice(1) : parts;
+        if (vals.length && num(vals[0]) !== undefined) model[bag][slot] = triple(vals, n, "[" + label + "]");
+        continue;
+      }
       if (section === "table" && table) {
         if (table.v.length >= LIMITS.ivRows) { if (table.v.length === LIMITS.ivRows) warn(n, "[" + table.title + "] has more than " + LIMITS.ivRows + " rows; the rest are ignored."); table.v.push(NaN); continue; }
         if (Number.isNaN(table.v[table.v.length - 1])) continue;
         const v = num(parts[0]), c = parts.slice(1).map(num);
         if (v === undefined || Number.isNaN(v) || c[0] === undefined || Number.isNaN(c[0])) throw new IbisError("an I-V row needs a voltage and a typ current, not \"" + t.slice(0, 60) + "\".", n);
         table.v.push(v); table.typ.push(c[0]);
-        table.min.push(c[1] === undefined || Number.isNaN(c[1]) ? c[0] : c[1]); table.max.push(c[2] === undefined || Number.isNaN(c[2]) ? c[0] : c[2]);
+        table.min.push(fallbackCol(c[1], c[0])); table.max.push(fallbackCol(c[2], c[0]));
         if (table.v.length === 101) warn(n, "[" + table.title + "] in model " + model.name + " has more than 100 rows (the specification's limit).");
         continue;
       }
@@ -278,7 +321,7 @@
         const tt = num(parts[0]), c = parts.slice(1).map(num);
         if (tt === undefined || Number.isNaN(tt) || c[0] === undefined || Number.isNaN(c[0])) throw new IbisError("a V-t row needs a time and a typ voltage, not \"" + t.slice(0, 60) + "\".", n);
         wave.t.push(tt); wave.typ.push(c[0]); wave.rows.push(n);
-        wave.min.push(c[1] === undefined || Number.isNaN(c[1]) ? c[0] : c[1]); wave.max.push(c[2] === undefined || Number.isNaN(c[2]) ? c[0] : c[2]);
+        wave.min.push(fallbackCol(c[1], c[0])); wave.max.push(fallbackCol(c[2], c[0]));
         continue;
       }
       if (section === "ramp" && model?.ramp) {
@@ -374,7 +417,7 @@
   // A compact, JSON-safe summary for lists and the project index.
   function summary(ibis) {
     return {version: ibis.version, fileName: ibis.fileName, fileRev: ibis.fileRev,
-      components: ibis.components.map(c => ({name: c.name, manufacturer: c.manufacturer, pins: c.pins.size})),
+      components: ibis.components.map(c => ({name: c.name, manufacturer: c.manufacturer, pins: c.pins.size, diffPairs: c.diffPairs?.length || 0})),
       models: [...ibis.models.values()].map(m => ({name: m.name, type: m.type})),
       selectors: [...ibis.selectors.values()].map(s => ({name: s.name, models: s.models.map(e => e.model)})),
       warnings: ibis.warnings.length, skipped: ibis.skipped.map(s => s.keyword)};
@@ -382,6 +425,12 @@
 
   // ------------------------------------------------------------------ model lookup
   const component = (ibis, name) => (name ? ibis.components.find(c => c.name.toLowerCase() === String(name).toLowerCase()) : ibis.components[0]) || null;
+  function diffPin(ibis, compName, pin, corner = "typ") {
+    const c = component(ibis, compName);
+    const d = c?.diffByPin?.get(String(pin).toLowerCase());
+    if (!d) return null;
+    return {pin: d.pin, invPin: d.invPin, vdiff: d.vdiff, tdelay: d.tdelay?.[corner] ?? d.tdelay?.typ ?? 0, inverting: !!d.inverting};
+  }
   // The model a pin uses: {model, selector?, choices?, pkg: {R, L, C} at the corner, special?}.
   // `choice` picks a [Model Selector] entry (default: the first).
   function pinModel(ibis, compName, pin, opts = {}) {
@@ -431,12 +480,23 @@
     if (vr == null && model.pullupRef == null && DRIVERS.has(model.type)) warnings.push("Model " + model.name + " has no [Voltage Range]; " + vpu + " V is used.");
     const pu = iv(model, "pullup", corner), pd = iv(model, "pulldown", corner), gc = iv(model, "gndClamp", corner), pc = iv(model, "powerClamp", corner);
     const spec = k => (model.spec[k] ? model.spec[k][corner] : null);
-    const thr = {vinl: spec("vinl") ?? model.vinl, vinh: spec("vinh") ?? model.vinh, vmeas: spec("vmeas") ?? model.vmeas ?? (vpu + vpd) / 2,
-      vref: model.vref, rref: model.rref, cref: model.cref};
+    const rt = model.receiverThresholds || {};
+    const vth = corner === "min" && rt.vth_min != null ? rt.vth_min : corner === "max" && rt.vth_max != null ? rt.vth_max : rt.vth;
+    const thr = {vinl: spec("vinl") ?? (vth != null && rt.vinl_dc != null ? vth + rt.vinl_dc : model.vinl),
+      vinh: spec("vinh") ?? (vth != null && rt.vinh_dc != null ? vth + rt.vinh_dc : model.vinh),
+      vmeas: spec("vmeas") ?? model.vmeas ?? vth ?? (vpu + vpd) / 2,
+      vref: model.vref, rref: model.rref, cref: model.cref,
+      vdiff: opts.vdiff ?? spec("vdiff") ?? null, vth: vth ?? null,
+      vinhAc: vth != null && rt.vinh_ac != null ? vth + rt.vinh_ac : null,
+      vinlAc: vth != null && rt.vinl_ac != null ? vth + rt.vinl_ac : null};
     if (thr.vinh == null) thr.vinh = vpd + 0.7 * (vpu - vpd);
     if (thr.vinl == null) thr.vinl = vpd + 0.3 * (vpu - vpd);
-    const b = {name: model.name, type: model.type, driver: DRIVERS.has(model.type), corner, vcc: vpu, vgnd: vpd, refs: {vpu, vpd, vpc, vgc},
-      ccomp: at(model.ccomp, corner) || 0, pu, pd, gc, pc, thresholds: thr, inverting: /^inverting/.test(model.polarity), warnings, edges: null};
+    const odt = {
+      rgnd: at(model.odt?.rgnd, corner), rpower: at(model.odt?.rpower, corner),
+      rac: at(model.odt?.rac, corner), cac: at(model.odt?.cac, corner)
+    };
+    const b = {name: model.name, type: model.type, driver: DRIVERS.has(model.type), diff: /_diff$/i.test(model.type || ""), corner, vcc: vpu, vgnd: vpd, refs: {vpu, vpd, vpc, vgc},
+      ccomp: at(model.ccomp, corner) || 0, pu, pd, gc, pc, thresholds: thr, odt, inverting: /^inverting/.test(model.polarity), warnings, edges: null};
     // Static current into the pin and its derivative, for switching state (ku, kd).
     b.current = (v, ku, kd) => {
       const a = pu.f(vpu - v), c = pd.f(v - vpd), g = gc.f(v - vgc), p = pc.f(vpc - v);
@@ -460,12 +520,13 @@
       // Common time grid: the union span, 400 points (or the finest table's spacing).
       const t0 = Math.min(...ws.map(w => w.t[0])), t1 = Math.max(...ws.map(w => w.t[w.t.length - 1]));
       const N = 400, dt = (t1 - t0) / (N - 1);
-      const sample = (w, t) => { const ys = w[corner] || w.typ; return table(w.t, ys).f(Math.max(w.t[0], Math.min(w.t[w.t.length - 1], t)))[0]; };
+      const tabs = ws.map(w => table(w.t, w[corner] || w.typ));
+      const sample = (tab, w, t) => tab.f(Math.max(w.t[0], Math.min(w.t[w.t.length - 1], t)))[0];
       const T = [], KU = [], KD = [];
       for (let k = 0; k < N; k++) {
         const t = t0 + k * dt;
-        const rows = ws.map(w => {
-          const v = sample(w, t), dv = (sample(w, t + dt / 2) - sample(w, t - dt / 2)) / dt;
+        const rows = ws.map((w, idx) => {
+          const tab = tabs[idx], v = sample(tab, w, t), dv = (sample(tab, w, t + dt / 2) - sample(tab, w, t - dt / 2)) / dt;
           const rhs = (fixtureV(w) - v) / w.rFixture - C * dv - static0(v);
           return {a: b.pu.f(vpu - v)[0], c: b.pd.f(v - vpd)[0], rhs};
         });
@@ -513,7 +574,18 @@
     return m;
   }
 
-  const api = {version: "1.0.0", LIMITS, MODEL_TYPES, DRIVERS, IbisError, num, parse, summary, component, pinModel, buffer, generic, table};
+  // A generic differential buffer (LVDS-like default: 1.2 V common mode, 0.35 V per leg = 0.7 Vpp diff, 50 Ω per leg).
+  function genericDiff(o = {}) {
+    const vcm = o.vcm ?? 1.2, swing = o.swing ?? 0.35, vhi = vcm + swing / 2, vlo = vcm - swing / 2;
+    const m = generic({name: o.name || "Generic LVDS Diff", type: o.type || "i/o_diff", vcc: vhi, ron: o.ron ?? 50, rise: o.rise ?? 0.2e-9, ccomp: o.ccomp ?? 1e-12, vinl: vlo, vinh: vhi});
+    m.pulldownRef = {typ: vlo, min: vlo, max: vlo};
+    m.pullupRef = {typ: vhi, min: vhi, max: vhi};
+    m.vmeas = vcm;
+    m.spec.vdiff = {typ: o.vdiff ?? 0.1, min: o.vdiff ?? 0.1, max: o.vdiff ?? 0.1};
+    return m;
+  }
+
+  const api = {version: "1.0.0", LIMITS, MODEL_TYPES, DRIVERS, IbisError, num, parse, summary, component, diffPin, pinModel, buffer, generic, genericDiff, table};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleIBIS = api;
 })();

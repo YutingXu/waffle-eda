@@ -110,7 +110,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-328 of 509 commands have a default key.
+328 of 513 commands have a default key.
 
 ### File
 
@@ -177,7 +177,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 |  | `E` `G` `G` | Always |
 | Lasso select | `S` `L` | Not placing |
 |  | `E` `S` `L` | Not placing |
-| Flip component to other side | `L` | On boards, (on boards, (while moving or with the Place tool or while dragging)) |
+| Flip component to other side | `L` | On boards, (on boards, (while moving or with the Place tool or while dragging or in 3D view, something selected)) |
 | Find similar objects… | `Shift+F` | (on boards or on schematics), ((on boards or on schematics), something selected, not while placing) |
 | Cancel / end current stage | `Escape` | Always |
 | Swap selected components | `T` `W` `S` | Always |
@@ -413,7 +413,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Measure distance | `Ctrl+M` | Always |
 |  | `R` `M` | Always |
 | View configuration… | `Mod+L` | On boards |
-|  | `L` | On boards, not placing, not dragging |
+|  | `L` | On boards, on boards, not while placing, not while dragging, !(in 3D view, something selected) |
 | Board planning mode | `1` | On boards, not routing, not tuning, not placing |
 | 2D layout mode | `2` | On boards, not routing, not tuning, not placing |
 | 3D layout mode | `3` | On boards, not routing, not tuning, not placing |

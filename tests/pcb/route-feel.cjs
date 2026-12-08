@@ -433,4 +433,29 @@ test("track commands honour the push-vias preference and report nothing when the
   } finally { delete prefs["routing.conflictMode"]; delete prefs["routing.pushVias"]; delete prefs["routing.glossEffort"]; }
 });
 
+test("returnPath updates chip/state cleanly, guards missing via coordinates, and clears when routing ends", () => {
+  const prevLazy = globalThis.WaffleLazy, prevRP = globalThis.WaffleReturnPath;
+  const needed = [];
+  globalThis.WaffleLazy = {need: name => { needed.push(name); return Promise.resolve(); }};
+  delete globalThis.WaffleReturnPath;
+  try {
+    F.frame(null, false);
+    prefs["routing.liveReturnPath"] = false;
+    F.frame(preview([]), true);
+    assert.equal(needed.length, 0, "does not lazy-load WaffleReturnPath when routing.liveReturnPath is false");
+    F.frame(null, false);
+    delete prefs["routing.liveReturnPath"];
+    F.frame(preview([]), true);
+    assert.deepEqual(needed, ["WaffleReturnPath"], "lazy-loads WaffleReturnPath when liveReturnPath is enabled");
+    F.returnPath({summary: "Missing GND stitch via", chip: "No GND return via", tone: "fail", suggestedVia: {net: "GND"}});
+    assert.equal(F.debug().returnPath.chip, "No GND return via");
+    F.frame(null, false);
+    assert.equal(F.debug().returnPath, null, "returnPath state clears when routing session ends");
+  } finally {
+    globalThis.WaffleLazy = prevLazy;
+    globalThis.WaffleReturnPath = prevRP;
+    delete prefs["routing.liveReturnPath"];
+  }
+});
+
 if (failed) { if (typeof process !== "undefined") process.exitCode = 1; throw Error(failed + " route-feel test(s) failed"); }

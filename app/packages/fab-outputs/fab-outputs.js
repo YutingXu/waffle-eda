@@ -1410,7 +1410,7 @@ globalThis.WaffleFabOutputs = (() => {
     const regionOf = h => { const g = model.flex?.regionAt?.(h.at); return g && g.stack !== "main" ? g : null; };
     for (const h of model.drills) {
       const through = h.span[0] === 0 && h.span[1] === last, g = regionOf(h);
-      const key = (h.backdrill ? "BackDrill-" + h.span.join("-") : h.laser ? "Microvia-" + h.span.join("-") : !h.plated ? "NonPlated" : through ? "Plated" : "Plated-" + h.span.join("-")) + (g ? "@" + g.stack : "");
+      const key = (h.backdrill ? "BackDrill-" + h.backdrill + "-" + h.span.join("-") : h.laser ? "Microvia-" + h.span.join("-") : !h.plated ? "NonPlated" : through ? "Plated" : "Plated-" + h.span.join("-")) + (g ? "@" + g.stack : "");
       if (!groups.has(key)) groups.set(key, {key, plated: h.plated, span: h.plated || h.backdrill ? h.span : [0, last], hits: [], backdrill: h.backdrill, laser: h.laser, region: g ? {stack: g.stack, name: g.stackName, copper: g.copper} : null});
       groups.get(key).hits.push(h);
     }

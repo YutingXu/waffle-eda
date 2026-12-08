@@ -2092,6 +2092,7 @@ globalThis.WaffleRouter = (() => {
   // Applies an edit plan to a world without rebuilding it (used by headless batch routing).
   function updateWorld(W, plan, defs) {
     W.scene.reset();
+    if (W.scene) W.scene.gen++;
     const from = W.n;
     const kill = id => {
       const range = W.itemOwners.get(id); if (!range) return;

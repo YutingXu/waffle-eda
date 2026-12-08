@@ -13,7 +13,7 @@ globalThis.WaffleRouteSuggestWorker = (() => {
   function load() {
     if (loaded) return;
     importScripts("../query/design-query-worker-modules.js");
-    importScripts("../../shared/encoding-crypto/uuid-v7.js", "../../kernel/model/model.js", "../../kernel/geometry/resolved-geometry-curves.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../drc/altium-rules.js", "../../shared/geometry-graphics/geometry.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js",
+    importScripts("../../shared/encoding-crypto/uuid-v7.js", "../../kernel/model/model.js", "../../kernel/geometry/resolved-geometry-curves.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../drc/altium-rules.js", "../../shared/geometry-graphics/geometry.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js",
       ...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
       "../drc/rules.js", "./router.js", "./route-suggest-engine.js");
     loaded = true;

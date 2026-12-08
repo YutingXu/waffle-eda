@@ -1010,9 +1010,12 @@ globalThis.WaffleAPI = (() => {
       if (typeof name !== "string" || !name) throw Error("simulation.channel expects a net name.");
       const d = board(o.doc), need = ["WaffleStackup", "WaffleImpedance", "WaffleRules"].filter(g => !globalThis[g]);
       const go = () => channelOf(d, name, o);
-      const L = globalThis.WaffleLazy;
-      if (need.length && L?.need) return Promise.resolve(L.need(need)).then(() => (globalThis.WaffleViaStubs || !L.modules?.().includes("WaffleViaStubs") ? null : L.need("WaffleViaStubs").catch(() => null))).then(go);
-      if (!globalThis.WaffleViaStubs && L?.need && L.modules?.().includes("WaffleViaStubs")) return Promise.resolve(L.need("WaffleViaStubs")).catch(() => null).then(go);
+      const L = globalThis.WaffleLazy, wantStubs = !globalThis.WaffleViaStubs && L?.modules?.().includes("WaffleViaStubs");
+      if (L?.need && (need.length || wantStubs)) {
+        return (need.length ? Promise.resolve(L.need(need)) : Promise.resolve())
+          .then(() => (wantStubs && !globalThis.WaffleViaStubs ? L.need("WaffleViaStubs").catch(() => null) : null))
+          .then(go);
+      }
       return go();
     }
     function channelOf(d, name, o) {
@@ -1043,11 +1046,23 @@ globalThis.WaffleAPI = (() => {
       // The Width rule's impedance profile per track: its cross-section as DRC and the Layer Stack Manager solve it
       // (the profile's references, etch and coplanar ground gap), in stackup.profiles[id][layer]; track.profile = id.
       const RL = globalThis.WaffleRules;
+      let diffPair = null;
+      if (RL?.diffPairs) {
+        try {
+          const pairs = RL.diffPairs(d, {project: project()}) || [];
+          const hit = pairs.find(x => x && (x.positive === name || x.negative === name));
+          if (hit) diffPair = {name: hit.name, mate: hit.positive === name ? hit.negative : hit.positive, role: hit.positive === name ? "P" : "N"};
+        } catch { diffPair = null; }
+      }
       if (stackup && ST.profileValues && RL?.resolver && tracks.length) {
         const profiles = {};
         let q = null; try { q = RL.resolver(d, {project: project()}); } catch { q = null; }
         for (const t of tracks) {
-          let id = null; try { id = q?.("width", {net: name, layer: t.layer})?.impedance?.profile || null; } catch { id = null; }
+          let id = null;
+          try {
+            id = (diffPair ? q?.("diffPairsRouting", {pairName: diffPair.name, layer: t.layer})?.impedance?.profile : null)
+              || q?.("width", {net: name, layer: t.layer})?.impedance?.profile || null;
+          } catch { id = null; }
           if (!id) continue;
           if (!profiles[id] || !(t.layer in profiles[id])) {
             let v = null; try { v = ST.profileValues(d, id, t.layer, D); } catch { v = null; }
@@ -1062,7 +1077,10 @@ globalThis.WaffleAPI = (() => {
       if (VS && vias.length) {
         try {
           const rows = new Map(VS.report(d, D).rows.map(r => [r.id, r]));
-          for (const v of vias) { const r = rows.get(v.id); if (r) v.stub = {top: r.stubTop, bottom: r.stubBottom, residual: r.residual ?? null, used: r.used || [], status: r.status}; }
+          for (const v of vias) {
+            const r = rows.get(v.id);
+            if (r) v.stub = {top: r.stubTop, bottom: r.stubBottom, residual: r.residual ?? null, residualTop: r.residualTop ?? null, residualBottom: r.residualBottom ?? null, used: r.used || [], status: r.status};
+          }
         } catch {}
       }
       const pads = [];
@@ -1095,25 +1113,34 @@ globalThis.WaffleAPI = (() => {
           if (close(i, i.width || 0) && !truncated) neighbours.push({net: i.net, id: i.id, layer: i.layer, width: i.width || 0, points: i.points.map(p => [p[0], p[1]])});
         }
       }
-      return {net: name, doc: {id: d.id, name: d.name}, stackup, tracks, vias, pads, parts, neighbours, neighboursTruncated: truncated, clearance: Number(o.clearance) > 0 ? Number(o.clearance) : 0.25};
+      return {net: name, ...(diffPair ? {diffPair} : {}), doc: {id: d.id, name: d.name}, stackup, tracks, vias, pads, parts, neighbours, neighboursTruncated: truncated, clearance: Number(o.clearance) > 0 ? Number(o.clearance) : 0.25};
     }
     // The 2D field solver for one cross-section (WaffleFieldSolver, in its own worker). Results are cached
     // for the session; at most a few solves are queued per caller.
     function simulationFieldSolve(geom, o = {}) {
-      if (!plain(geom) || !jsonSafe(geom) || JSON.stringify(geom).length > 4096) throw Error("simulation.fieldSolve expects a cross-section object (see the field solver's geometry keys).");
-      const quality = o.quality === "fast" ? "fast" : "normal", fGHz = Number(o.fGHz) > 0 && Number(o.fGHz) <= 100 ? Number(o.fGHz) : undefined;
-      const key = JSON.stringify([geom, quality, fGHz ?? null]);
+      const checkSmallPlain = (v, msg) => { if (!plain(v) || !jsonSafe(v) || JSON.stringify(v).length > 4096) throw Error(msg); };
+      checkSmallPlain(geom, "simulation.fieldSolve expects a cross-section object (see the field solver's geometry keys).");
+      const opts = plain(o) ? o : {};
+      const quality = opts.quality === "fast" ? "fast" : "normal", fGHz = Number(opts.fGHz) > 0 && Number(opts.fGHz) <= 100 ? Number(opts.fGHz) : undefined;
+      let roughness;
+      if (opts.roughness != null) {
+        checkSmallPlain(opts.roughness, "simulation.fieldSolve: roughness must be a small plain JSON object.");
+        roughness = clone(opts.roughness);
+      }
+      const dispersion = typeof opts.dispersion === "string" ? opts.dispersion : undefined;
+      const key = JSON.stringify([geom, quality, fGHz ?? null, roughness ?? null, dispersion ?? null]);
       if (FIELD_CACHE.has(key)) return clone(FIELD_CACHE.get(key));
       if (fieldQueue.pending >= 8) throw Error("Too many field solves are waiting; await the ones already running.");
       fieldQueue.pending++;
       const L = globalThis.WaffleLazy;
       const job = fieldQueue.last.then(() => globalThis.WaffleFieldSolver || (L?.need ? L.need("WaffleFieldSolver").then(() => globalThis.WaffleFieldSolver) : null)).then(FS => {
         if (!FS) throw Error("The field solver is unavailable in this build.");
-        return FS.async(clone(geom), {quality, fGHz});
+        return FS.async(clone(geom), {quality, fGHz, roughness, dispersion});
       }).then(r => {
         const pickN = k => (Number.isFinite(r?.[k]) ? r[k] : null);
         const out = {ok: r?.ok !== false, error: r?.error ? String(r.error) : null};
         for (const k of ["z", "z0", "zodd", "zeven", "zdiff", "zcommon", "eeff", "eeffOdd", "eeffEven", "delay", "kb", "kf", "kfPsPerMm", "alpha_c", "alpha_d", "ms"]) out[k] = pickN(k);
+        if (r?.matrices && plain(r.matrices)) out.matrices = clone(r.matrices);
         out.warnings = Array.isArray(r?.warnings) ? r.warnings.map(String).slice(0, 20) : [];
         if (FIELD_CACHE.size >= 256) FIELD_CACHE.delete(FIELD_CACHE.keys().next().value);
         FIELD_CACHE.set(key, out);

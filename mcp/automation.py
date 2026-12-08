@@ -375,15 +375,27 @@ class Automation:
              dict(document_id=DOC, action={"enum": ["analyze", "set_order"]}, net=STRING, nets=NAMES, key=STRING, source=STRING,
                   order={"type": "array", "items": STRING, "maxItems": 64}, topology={"enum": ["daisyChainSimple", "daisyChainMidDriven", "daisyChainBalanced", "flyBy", "tBranch", "starburst"]},
                   max_stub={"type": "number", "minimum": 0, "maximum": 1000}, branch_tolerance={"type": "number", "minimum": 0, "maximum": 1000}, **edit), [], "edit")
-        tool("si_simulate", "Signal Integrity simulation (the Signal Integrity extension, headless): IBIS-based reflection and crosstalk on one routed net. "
-             "The channel follows the routed copper (and two-pin series parts into the next net); each segment's Z0, delay and loss come from the 2D field solver "
+        tool("si_simulate", "Signal Integrity simulation (the Signal Integrity extension, headless): IBIS-based reflection, differential, eye, TDR, S-parameter, pre-layout, crosstalk, and termination analysis. "
+             "The channel follows the routed copper (and two-pin series parts into the next net) or a synthetic pre-layout topology; each segment's Z0, delay and loss come from the 2D field solver "
              "for its cross-section; vias are lumped with stubs after back-drill; IBIS models and per-part assignments come from project.simulation "
              "(unassigned pins use a generic 3.3 V CMOS buffer). Returns per corner and receiver: overshoot, undershoot, ringback margin, settling, flight time "
-             "to Vinl/Vinh, delay and monotonicity; NEXT/FEXT on neighbouring nets; violations; optionally a series or parallel termination sweep. Times in s, voltages in V.",
-             dict(document_id=DOC, net=STRING, driver={"type": "string", "maxLength": 64, "description": "REF.PIN of the driver; default: the first output/IO model."},
+             "to Vinl/Vinh, delay, monotonicity, NEXT/FEXT, eye metrics, TDR discontinuities, S-parameters/Touchstone, and termination advice. Times in s, voltages in V.",
+             dict(document_id=DOC, net=STRING, mate_net=STRING,
+                  analysis={"enum": ["transient", "diff", "eye", "tdr", "sparam", "prelayout"]},
+                  driver={"type": "string", "maxLength": 64, "description": "REF.PIN of the driver; default: the first output/IO model."},
                   corners={"type": "array", "items": {"enum": ["typ", "min", "max"]}, "minItems": 1, "uniqueItems": True},
-                  stimulus={"enum": ["rise", "fall", "pulse", "clock"]}, frequency_mhz={"type": "number", "minimum": 0.001, "maximum": 20000},
-                  loss=BOOL, crosstalk=BOOL, gap_mm={"type": "number", "minimum": 0.05, "maximum": 5}, sweep={"enum": ["series", "parallel"]}, waves=BOOL), ["net"])
+                  stimulus={"enum": ["rise", "fall", "pulse", "clock", "prbs7", "prbs9", "pattern"]},
+                  frequency_mhz={"type": "number", "minimum": 0.001, "maximum": 20000},
+                  bit_rate_gbps={"type": "number", "minimum": 0.001, "maximum": 100},
+                  bits={"type": "string", "maxLength": 1024}, bit_count={"type": "integer", "minimum": 8, "maximum": 511},
+                  topology={"type": ["string", "object"], "maxLength": 64, "maxProperties": 16},
+                  layer=STRING, width_mm={"type": "number", "minimum": 0.01, "maximum": 100}, length_mm={"type": "number", "minimum": 0.1, "maximum": 10000},
+                  loss=BOOL, crosstalk=BOOL, gap_mm={"type": "number", "minimum": 0.05, "maximum": 5},
+                  eye=BOOL, r_diff={"type": "number", "minimum": 1, "maximum": 10000},
+                  sparam=BOOL, touchstone=BOOL, f_min_mhz={"type": "number", "minimum": 0.001, "maximum": 100000},
+                  f_max_ghz={"type": "number", "minimum": 0.01, "maximum": 200}, f_points={"type": "integer", "minimum": 11, "maximum": 401},
+                  z_ref={"type": "number", "minimum": 1, "maximum": 1000}, rise_ps={"type": "number", "minimum": 1, "maximum": 100000},
+                  sweep={"enum": ["series", "parallel"]}, advise_termination=BOOL, waves=BOOL), [])
         tool("field_solve", "2D quasi-static field solver (finite volume) for a transmission-line cross-section: Z0 or Zdiff/Zodd/Zeven, eps_eff, delay (ps/mm), "
              "C/L/R/G per mm, coupling, conductor loss with roughness (hammerstad, groisse, huray) and dielectric loss (Djordjevic-Sarkar dispersion), compared with the "
              "closed-form model. geometry uses mm: structure (microstrip, stripline, cpwg, coupled-microstrip, coupled-stripline, cpwg-diff), w, s, h or h1/h2, t, er, tanD, g, cover {t, er}, etch. "

@@ -339,7 +339,7 @@ globalThis.WaffleQueryService = (() => {
     if (!data.complete) return data;
     return {status:"complete",complete:true,references:data.records.flatMap(record => R.references(record,project.id))};
   }
-  const opaqueCandidates = new Set(["short","returnPathVia","diffPairsRouting","polygonConnect","matchedLengths","matchedDelays",
+  const opaqueCandidates = new Set(["short","returnPathVia","diffPairsRouting","polygonConnect","matchedLengths","matchedDelays","relativeDelay",
     "dfaSpacing","componentClearance","parallelSegment","returnPath","roomDefinition","routingTopology"]);
   function applicability(id, opts = {}) {
     const options = request(opts), bad = options.check();

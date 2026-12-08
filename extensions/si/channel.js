@@ -97,7 +97,7 @@
       for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const k of grid.get(layer + "|" + (gx + dx) + "|" + (gy + dy)) || [])
         if (near(nodes[k].p, p, Math.max(tol, nodes[k].tol))) return k;
       const k = nodes.length;
-      nodes.push({p: p.slice(), layer, tol, attach: null}); parent.push(k);
+      nodes.push({p: p.slice(), layer, tol}); parent.push(k);
       const key = layer + "|" + gx + "|" + gy;
       (grid.get(key) || grid.set(key, []).get(key)).push(k);
       return k;
@@ -163,12 +163,14 @@
       for (const n of ids) out[n].via = vr.v.id;
       for (let i = 1; i < used.length; i++) if (ids[i] !== ids[i - 1])
         edges.push({kind: "via", a: ids[i - 1], b: ids[i], via: vr.v, net: vr.net, from: used[i - 1], to: used[i], length: Math.abs(z(used[i]) - z(used[i - 1]))});
-      // Stubs: the barrel beyond the outermost connected layers, less any back-drill.
+      // Stubs: the barrel beyond the outermost connected layers, less any single or dual-side back-drill.
       const top = layerAt(vr.lo), bot = layerAt(vr.hi === Infinity ? L.size - 1 : vr.hi);
-      let stubTop = vr.v.stub?.top ?? Math.max(0, z(used[0]) - (top ? z(top.key) : 0));
-      let stubBot = vr.v.stub?.bottom ?? Math.max(0, (bot ? z(bot.key) : thickness) - z(used[used.length - 1]));
+      let stubTop = vr.v.stub?.residualTop ?? vr.v.stub?.top ?? Math.max(0, z(used[0]) - (top ? z(top.key) : 0));
+      let stubBot = vr.v.stub?.residualBottom ?? vr.v.stub?.bottom ?? Math.max(0, (bot ? z(bot.key) : thickness) - z(used[used.length - 1]));
       const bd = vr.v.backdrill;
-      if (bd && vr.v.stub?.residual != null) { if (bd.from === "top") stubTop = vr.v.stub.residual; else stubBot = vr.v.stub.residual; }
+      if (bd && vr.v.stub?.residual != null && vr.v.stub?.residualTop == null && vr.v.stub?.residualBottom == null) {
+        if (bd.from === "top") stubTop = vr.v.stub.residual; else if (bd.from === "bottom") stubBot = vr.v.stub.residual;
+      }
       if (stubTop > 0.005) edges.push({kind: "stub", a: ids[0], via: vr.v, net: vr.net, length: stubTop, side: "top"});
       if (stubBot > 0.005) edges.push({kind: "stub", a: ids[ids.length - 1], via: vr.v, net: vr.net, length: stubBot, side: "bottom"});
     }
@@ -257,7 +259,7 @@
   function coupling(data, opts = {}) {
     const maxGap = opts.maxGap ?? 0.5, minLength = opts.minLength ?? 1, maxAngle = Math.cos((opts.maxAngle ?? 10) * Math.PI / 180);
     const own = [];
-    for (const t of data.tracks || []) for (let i = 1; i < t.points.length; i++) own.push({track: t.id, seg: i - 1, layer: t.layer, width: t.width || 0.1, p: t.points[i - 1], q: t.points[i]});
+    for (const t of data.tracks || []) for (let i = 1; i < t.points.length; i++) own.push({track: t.id, seg: i - 1, layer: t.layer, width: t.width || 0.1, profile: t.profile || null, p: t.points[i - 1], q: t.points[i]});
     const victims = new Map();
     for (const nb of data.neighbours || []) {
       if (nb.net === data.net) continue;
@@ -277,9 +279,9 @@
           const off = Math.abs((px - s.p[0]) * -uy + (py - s.p[1]) * ux), gap = off - (s.width + (nb.width || 0.1)) / 2;
           if (gap <= 0 || gap > maxGap) continue;
           let v = victims.get(nb.net);
-          if (!v) victims.set(nb.net, v = {net: nb.net, length: 0, gapLen: 0, runs: [], layer: s.layer, width: s.width});
+          if (!v) victims.set(nb.net, v = {net: nb.net, length: 0, gapLen: 0, runs: [], layer: s.layer, width: s.width, profile: s.profile || null});
           v.length += to - from; v.gapLen += gap * (to - from);
-          v.runs.push({track: s.track, seg: s.seg, from, to, gap, layer: s.layer, width: s.width, victimTrack: nb.id, victimWidth: nb.width || 0.1});
+          v.runs.push({track: s.track, seg: s.seg, from, to, gap, layer: s.layer, width: s.width, profile: s.profile || null, victimTrack: nb.id, victimWidth: nb.width || 0.1});
         }
       }
     }
@@ -288,7 +290,7 @@
       if (v.length < minLength) continue;
       v.gap = v.gapLen / v.length; delete v.gapLen;
       const best = v.runs.reduce((x, y) => (y.to - y.from > x.to - x.from ? y : x));
-      Object.assign(v, {track: best.track, seg: best.seg, from: best.from, to: best.to, layer: best.layer, width: best.width, victimWidth: best.victimWidth, longest: best.to - best.from});
+      Object.assign(v, {track: best.track, seg: best.seg, from: best.from, to: best.to, layer: best.layer, width: best.width, profile: best.profile || null, victimWidth: best.victimWidth, longest: best.to - best.from});
       v.strength = v.length / Math.max(0.01, v.gap + v.width);
       list.push(v);
     }
@@ -323,7 +325,154 @@
   const isGround = n => railVoltage(n) === 0;
   const isRail = n => isGround(n) || /^(\+|-)?\d+V\d*|^(\+|-)\d|^(VCC|VDD|VIO|VDDQ|VTT|VREF|VPP|VBAT|VIN|PWR|VBUS)/i.test(String(n || ""));
 
-  const api = {version: "1.0.0", graph, merge, distances, crossSections, solverGeometry, xsKey, coupling, viaL, viaC, value, railVoltage, isGround, isRail};
+  const TOPO_ALIAS = {
+    "point-to-point": "point-to-point", pointToPoint: "point-to-point",
+    "daisy-chain": "daisy-chain", daisyChain: "daisy-chain", daisyChainSimple: "daisy-chain", daisyChainBalanced: "daisy-chain", daisyChainMidDriven: "daisy-chain",
+    "fly-by": "fly-by", flyBy: "fly-by",
+    "t-branch": "t-branch", tBranch: "t-branch",
+    starburst: "starburst"
+  };
+
+  // ------------------------------------------------------------------ differential & pre-layout channels
+  // Extract coupling between P and N channel records: returns {graphP, graphN, coupledLength, meanGap,
+  // lengthP, lengthN, skewMM, layer, width, profile, runs} so engine.js can stamp T2 coupled sections + uncoupled ends.
+  function diffGraph(recP, recN, opts = {}) {
+    const graphP = graph({nets: [recP]}), graphN = graph({nets: [recN]});
+    const maxGap = opts.maxGap ?? 1.5;
+    // Measure parallel coupling between P tracks and N tracks by passing N tracks as neighbours of P.
+    const probe = {...recP, neighbours: (recN.tracks || []).map(t => ({...t, net: recN.net}))};
+    const runs = coupling(probe, {maxGap, minLength: opts.minLength ?? 0.25});
+    const hit = runs.find(r => r.net === recN.net) || null;
+    const lenOf = g => g.edges.filter(e => e.kind === "track").reduce((s, e) => s + e.length, 0);
+    const lengthP = lenOf(graphP), lengthN = lenOf(graphN);
+    const coupledLength = hit ? Math.min(hit.length, lengthP, lengthN) : 0;
+    const meanGap = hit?.gap ?? null;
+    const refTrack = hit || graphP.edges.find(e => e.kind === "track");
+    return {graphP, graphN, lengthP, lengthN, skewMM: lengthP - lengthN, coupledLength, meanGap,
+      layer: refTrack?.layer || "Top",
+      width: refTrack?.width || 0.15,
+      profile: refTrack?.profile || null,
+      runs: hit?.runs || []};
+  }
+
+  // Synthesize a pre-layout channel record from either an unrouted board net (ratsnest pads + stackup)
+  // or a pure pre-layout topology spec:
+  //   spec: {net?, stackup, layer?, width?, gap?, topology: "point-to-point"|"daisy-chain"|"fly-by"|"t-branch"|"starburst",
+  //          lengthMM?, segments?:[mm], stubs?:[mm], receivers?: number, pads?, parts?, detour?}
+  function syntheticChannel(spec = {}) {
+    const stackup = spec.stackup || {thickness: 1.6, er: 4.2, layers: [{key: "Top", z: 0, geometry: {structure: "microstrip", h: 0.2, t: 0.035, er: 4.2, tanD: 0.02}}]};
+    const layer = spec.layer || stackup.layers?.find(l => l.geometry && l.geometry.structure !== "none")?.key || "Top";
+    const width = spec.width > 0 ? spec.width : 0.15;
+    const net = spec.net || "PRELAYOUT";
+    // Case A: unrouted board channel record with >= 2 pads -> build Manhattan ratsnest tracks from driver to receivers.
+    if (Array.isArray(spec.pads) && spec.pads.length >= 2 && (!spec.tracks || !spec.tracks.length) && !spec.topology) {
+      const detour = spec.detour >= 1 ? spec.detour : 1.15;
+      const L = layerIndex({stackup});
+      const pads = spec.pads.map(p => ({...p, layer: p.layer || layer}));
+      const drvIdx = spec.driver ? Math.max(0, pads.findIndex(p => (p.ref + "." + p.pin) === spec.driver || p.ref === spec.driver)) : 0;
+      const drv = pads[drvIdx], rest = pads.filter((_, i) => i !== drvIdx);
+      const tracks = [], vias = (spec.vias || []).slice();
+      const topKey = stackup.layers?.[0]?.key || "Top";
+      const botKey = stackup.layers?.[stackup.layers.length - 1]?.key || "Bottom";
+      const seenVia = new Set();
+      let cur = drv, tid = 0, vid = 0;
+      const ensureViaAt = p => {
+        if (p.layer !== layer && !(p.drill > 0) && L.has(p.layer)) {
+          const vk = Math.round(p.x * 1e3) + "|" + Math.round(p.y * 1e3) + "|" + p.layer;
+          if (!seenVia.has(vk)) {
+            seenVia.add(vk);
+            vias.push({id: "pre-via-" + (++vid), x: p.x, y: p.y, drill: 0.3, diameter: 0.6, from: topKey, to: botKey, span: [topKey, botKey]});
+          }
+        }
+      };
+      ensureViaAt(drv);
+      // Nearest-neighbour daisy chain over the unrouted pads (scaled by detour factor).
+      const rem = rest.slice();
+      while (rem.length) {
+        rem.sort((a, b) => Math.hypot(a.x - cur.x, a.y - cur.y) - Math.hypot(b.x - cur.x, b.y - cur.y));
+        const nxt = rem.shift();
+        ensureViaAt(nxt);
+        const dx = nxt.x - cur.x, dy = nxt.y - cur.y, manh = Math.abs(dx) + Math.abs(dy);
+        if (manh > 1e-6) {
+          const jog = detour > 1 ? 0.5 * (detour - 1) * manh : 0;
+          let pts;
+          if (jog > 1e-3 && Math.abs(dx) > 1e-3) {
+            const s = dy >= 0 ? -1 : 1, jy = cur.y + s * jog;
+            pts = [[cur.x, cur.y], [cur.x + dx * 0.5, cur.y], [cur.x + dx * 0.5, jy], [nxt.x, jy], [nxt.x, nxt.y]];
+          } else if (jog > 1e-3) {
+            const jx = cur.x + jog;
+            pts = [[cur.x, cur.y], [cur.x, cur.y + dy * 0.5], [jx, cur.y + dy * 0.5], [jx, nxt.y], [nxt.x, nxt.y]];
+          } else {
+            pts = Math.abs(dx) > 1e-3 && Math.abs(dy) > 1e-3 ? [[cur.x, cur.y], [nxt.x, cur.y], [nxt.x, nxt.y]] : [[cur.x, cur.y], [nxt.x, nxt.y]];
+          }
+          tracks.push({id: "pre-" + (++tid), layer, width, points: pts});
+        }
+        cur = nxt;
+      }
+      return {...spec, net, stackup, tracks, pads, vias, neighbours: [], preLayout: true};
+    }
+    // Case B: parametric pre-layout topology explorer.
+    const rawTopo = spec.topology || "point-to-point";
+    const topo = TOPO_ALIAS[rawTopo];
+    if (!topo) throw Error("Unknown pre-layout topology " + JSON.stringify(rawTopo) + ".");
+    const nRx = Math.max(1, Math.min(8, spec.receivers ?? (topo === "point-to-point" ? 1 : 2)));
+    const len = spec.lengthMM > 0 ? spec.lengthMM : 60;
+    const segs = Array.isArray(spec.segments) && spec.segments.length ? spec.segments : null;
+    const stubs = Array.isArray(spec.stubs) && spec.stubs.length ? spec.stubs : null;
+    const tracks = [], pads = [], parts = [];
+    const addEnd = (ref, x, y) => {
+      pads.push({part: ref, ref, pin: "1", name: "IO", x, y, w: 0.6, h: 0.6, layer, shape: "rect"});
+      parts.push({id: ref, ref, value: "", def: "", pins: [{pin: "1", name: "IO", net, x, y, layer, w: 0.6, h: 0.6}]});
+    };
+    addEnd("U1", 0, 0);
+    let tid = 0;
+    const tr = pts => tracks.push({id: "pre-" + (++tid), layer, width, points: pts});
+    if (topo === "point-to-point") {
+      tr([[0, 0], [len, 0]]);
+      addEnd("U2", len, 0);
+    } else if (topo === "daisy-chain") {
+      let x = 0;
+      for (let i = 0; i < nRx; i++) {
+        const dl = segs?.[i] ?? (i === 0 ? len * 0.5 : len * 0.5 / Math.max(1, nRx - 1));
+        tr([[x, 0], [x + dl, 0]]);
+        x += dl;
+        addEnd("U" + (i + 2), x, 0);
+      }
+    } else if (topo === "fly-by") {
+      let x = 0;
+      for (let i = 0; i < nRx; i++) {
+        const dl = segs?.[i] ?? (i === 0 ? len * 0.45 : len * 0.55 / Math.max(1, nRx - 1));
+        const st = stubs?.[i] ?? (spec.stubMM ?? 5);
+        tr([[x, 0], [x + dl, 0]]);
+        x += dl;
+        if (st > 0.1) tr([[x, 0], [x, st]]);
+        addEnd("U" + (i + 2), x, st > 0.1 ? st : 0);
+      }
+    } else if (topo === "t-branch") {
+      const trunk = segs?.[0] ?? len * 0.5, count = Math.max(2, nRx);
+      tr([[0, 0], [trunk, 0]]);
+      for (let i = 0; i < count; i++) {
+        const br = segs?.[i + 1] ?? (spec.branchMM ?? len * 0.5);
+        const ang = count === 2 ? (i === 0 ? Math.PI / 2 : -Math.PI / 2) : (-Math.PI / 2 + Math.PI * i / (count - 1));
+        const ex = trunk + Math.cos(ang) * br, ey = Math.sin(ang) * br;
+        tr([[trunk, 0], [ex, ey]]);
+        addEnd("U" + (i + 2), ex, ey);
+      }
+    } else if (topo === "starburst") {
+      // Every load sits on its own arm radiating from the driver hub at (0, 0).
+      const count = Math.max(2, nRx);
+      for (let i = 0; i < count; i++) {
+        const arm = segs?.[i] ?? (spec.branchMM ?? len);
+        const ang = count === 2 ? (i === 0 ? Math.PI / 3 : -Math.PI / 3) : (-Math.PI / 2 + Math.PI * i / (count - 1));
+        const ex = Math.cos(ang) * arm, ey = Math.sin(ang) * arm;
+        tr([[0, 0], [ex, ey]]);
+        addEnd("U" + (i + 2), ex, ey);
+      }
+    }
+    return {net, stackup, tracks, vias: [], pads, parts, neighbours: [], clearance: 0.25, preLayout: true, topology: topo};
+  }
+
+  const api = {version: "1.0.0", graph, diffGraph, syntheticChannel, merge, distances, crossSections, solverGeometry, xsKey, coupling, viaL, viaC, value, railVoltage, isGround, isRail};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSIChannel = api;
 })();

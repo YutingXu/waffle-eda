@@ -36,7 +36,7 @@ globalThis.WafflePrefs = (() => {
     "pcb.livePours": "live", "pcb.livePourDrag": "live",
     "routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,
     "routing.cornerStyle": "last", "routing.conflictMode": "last", "routing.glossEffort": "weak", "routing.pushVias": true,
-    "routing.neckDown": true, "routing.jitterTolerance": 100,
+    "routing.neckDown": true, "routing.jitterTolerance": 100, "routing.liveReturnPath": true,
     "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
     "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false
   });
@@ -190,7 +190,7 @@ globalThis.WafflePrefs = (() => {
   }
   // Editor state a preference drives directly (WaffleNavHost.setPref); the menu toggles for the
   // same state write back through WafflePref.set, so both stay in step.
-  const LIVE = /^(pcb\.(rerouteOnDrag|smartGuides|hud|designatorsFollow|trackWidth|showRatsnest)|schematic\.hopOvers)$/;
+  const LIVE = /^(pcb\.(rerouteOnDrag|smartGuides|hud|designatorsFollow|trackWidth|showRatsnest)|schematic\.hopOvers|routing\.liveReturnPath)$/;
   // Where each preference is read. tests/prefs-wiring.cjs checks every key a page shows is listed
   // here and that each file named reads that key; "prefs.js" readers are checked by behaviour.
   const READERS = Object.freeze({
@@ -204,7 +204,7 @@ globalThis.WafflePrefs = (() => {
     "pcb.trackWidth": ["packages/pcb-routing/router.js", "shell/workbench/editor.js"], "pcb.viaDiameter": ["packages/pcb-routing/router.js"], "pcb.viaDrill": ["packages/pcb-routing/router.js"], "pcb.importRules": ["packages/translator-worker/import-rules.js"],
     "pcb.livePours": ["packages/pcb-pours/polygon-pour.js"], "pcb.livePourDrag": ["packages/pcb-pours/polygon-pour.js"],
     "routing.spaceCyclesCorner": ["packages/pcb-routing/route-feel.js"], "routing.padEntry": ["packages/pcb-routing/route-feel.js"], "routing.snapLabels": ["packages/pcb-routing/route-feel.js"], "routing.cornerGlyph": ["packages/pcb-routing/route-feel.js"],
-    "routing.cornerStyle": ["packages/pcb-routing/route-feel.js"], "routing.conflictMode": ["packages/pcb-routing/route-feel.js"], "routing.glossEffort": ["packages/pcb-routing/route-feel.js"], "routing.pushVias": ["packages/pcb-routing/route-feel.js"], "routing.neckDown": ["packages/pcb-routing/route-feel.js"], "routing.jitterTolerance": ["packages/pcb-routing/route-feel.js"],
+    "routing.cornerStyle": ["packages/pcb-routing/route-feel.js"], "routing.conflictMode": ["packages/pcb-routing/route-feel.js"], "routing.glossEffort": ["packages/pcb-routing/route-feel.js"], "routing.pushVias": ["packages/pcb-routing/route-feel.js"], "routing.neckDown": ["packages/pcb-routing/route-feel.js"], "routing.jitterTolerance": ["packages/pcb-routing/route-feel.js"], "routing.liveReturnPath": ["packages/pcb-routing/route-feel.js", "packages/si/return-path.js"],
     "routing.dragReroute": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteCap": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteDepth": ["packages/pcb-routing/drag-reroute.js"],
     "checks.courtyard": ["packages/drc/rules.js"], "library.starterInNewProjects": ["shell/workbench/start-page.js"], "general.layoutByKind": ["shell/workbench/dock.js"], "keyboard.peekCheatsheet": ["packages/onboarding-compat/vscode-keys.js"]
   });
@@ -815,7 +815,7 @@ globalThis.WafflePrefs = (() => {
   if (doc) {
     const ready = () => {
       const h = host();
-      for (const k of ["pcb.rerouteOnDrag", "pcb.smartGuides", "pcb.hud", "pcb.designatorsFollow", "pcb.trackWidth", "pcb.showRatsnest"]) if (k in values) apply(k, values[k]);
+      for (const k in values) if (k !== "schematic.hopOvers" && LIVE.test(k)) apply(k, values[k]);
       for (const k of Object.keys(SNAP)) if (k in values && globalThis.WafflePCBEdit?.snapPrefs?.[SNAP[k]] !== values[k]) apply(k, values[k]);
       const K = globalThis.WaffleKeymap;
       const add = (id, title, run, defaultKeys) => {

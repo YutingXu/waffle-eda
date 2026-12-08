@@ -1022,19 +1022,39 @@ globalThis.WafflePCB = (() => {
     // A lone Top-Bottom through pair is Waffle's implicit default; keep drillPairs empty in that case.
     const hasNonThrough=rawPairs.some(pr=>!(pr.from==="Top"&&pr.to==="Bottom"));
     const drillPairs=hasNonThrough?rawPairs:[];
+    const bdCount=Math.min(128,Math.max(0,Number(p.BACKDRILLPAIRCOUNT)||0));
+    const backdrillPairs=[],seenBdPairs=new Set();
+    for(let k=0;k<bdCount;k++){
+      const toLayer=mapLayer(p["BACKDRILLPAIR"+k+"TOLAYER"]);
+      if(!toLayer)continue;
+      const side=/^bottom$/i.test(p["BACKDRILLPAIR"+k+"FROM"]||"")?"bottom":"top";
+      const bk=side+"\0"+toLayer;
+      if(seenBdPairs.has(bk))continue;
+      seenBdPairs.add(bk);
+      const entry={side,toLayer};
+      const sm=p["BACKDRILLPAIR"+k+"STUBMAX"];
+      if(sm!=null&&sm!=="")entry.stubMax=mm(sm);
+      const dia=p["BACKDRILLPAIR"+k+"DIAMETER"];
+      if(dia!=null&&dia!=="")entry.diameter=mm(dia);
+      backdrillPairs.push(entry);
+    }
     // A source mid-layer number can now identify a different physical layer or an internal plane.
     Object.assign(ruleLayers,keys);
-    return {stackup:{version:1,source:"Altium",layers,drillPairs},keys,planes,pullback,ruleLayers};
+    return {stackup:{version:1,source:"Altium",layers,drillPairs,...(backdrillPairs.length?{backdrillPairs}:{})},keys,planes,pullback,ruleLayers};
   }
   function renumber(doc,library,keys,negative){
     if(!Object.keys(keys).length)return;
+    const remapBd=bd=>{if(bd&&typeof bd==="object"&&Object.hasOwn(keys,bd.toLayer??""))bd.toLayer=keys[bd.toLayer];};
     const fix=o=>{
       // A track drawn on a negative plane is already a finished void aperture.
       if(negative.has(o?.layer)&&!o?.dimension&&["track","graphic","path","circle"].includes(o.kind)){
         o.planeVoid=true;o.keepout=true;if(o.kind==="track")o.kind="graphic";
       }
       for(const f of ["layer","fromLayer","toLayer"])if(o&&Object.hasOwn(keys,o[f]??""))o[f]=keys[o[f]];
-      if(o?.backdrill && Object.hasOwn(keys,o.backdrill.toLayer??""))o.backdrill.toLayer=keys[o.backdrill.toLayer];
+      if(o?.backdrill&&typeof o.backdrill==="object"){
+        if(Array.isArray(o.backdrill))o.backdrill.forEach(remapBd);
+        else{remapBd(o.backdrill);remapBd(o.backdrill.top);remapBd(o.backdrill.bottom);}
+      }
       if(o?.stackMode==="full" && o.padStack && typeof o.padStack==="object"){
         const next={};
         for(const [k,v] of Object.entries(o.padStack))if(!Object.hasOwn(keys,k))next[k]=v;
@@ -1440,15 +1460,24 @@ globalThis.WafflePCB = (() => {
       }
       if(yes(p.VIAINPAD))obj.viaInPad=true;
       if(yes(p.MICROVIA))obj.microvia=true;
-      if(yes(p.BACKDRILL) && p.BACKDRILLTOLAYER){
-        const toLayer=layer(p.BACKDRILLTOLAYER);
-        if(toLayer){
-          obj.backdrill={
-            from:/^bottom$/i.test(p.BACKDRILLFROM||"")?"bottom":"top",
+      if(yes(p.BACKDRILL)){
+        const parseBd=(toRaw,stubRaw,diaRaw)=>{
+          const toLayer=toRaw?layer(toRaw):null;
+          if(!toLayer)return null;
+          return {
             toLayer,
-            stubMax:p.BACKDRILLSTUBMAX!=null?mm(p.BACKDRILLSTUBMAX):0,
-            ...(p.BACKDRILLDIAMETER!=null&&p.BACKDRILLDIAMETER!==""?{diameter:mm(p.BACKDRILLDIAMETER)}:{})
+            stubMax:stubRaw!=null&&stubRaw!==""?mm(stubRaw):0,
+            ...(diaRaw!=null&&diaRaw!==""?{diameter:mm(diaRaw)}:{})
           };
+        };
+        const top=parseBd(p.BACKDRILLTOPTOLAYER,p.BACKDRILLTOPSTUBMAX,p.BACKDRILLTOPDIAMETER);
+        const bot=parseBd(p.BACKDRILLBOTTOMTOLAYER,p.BACKDRILLBOTTOMSTUBMAX,p.BACKDRILLBOTTOMDIAMETER);
+        if(top&&bot)obj.backdrill={top,bottom:bot};
+        else if(top)obj.backdrill={from:"top",...top};
+        else if(bot)obj.backdrill={from:"bottom",...bot};
+        else{
+          const legacy=parseBd(p.BACKDRILLTOLAYER,p.BACKDRILLSTUBMAX,p.BACKDRILLDIAMETER);
+          if(legacy)obj.backdrill={from:/^bottom$/i.test(p.BACKDRILLFROM||"")?"bottom":"top",...legacy};
         }
       }
     } else if(type==="dimension"){

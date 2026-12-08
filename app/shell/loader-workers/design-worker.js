@@ -208,7 +208,7 @@
     loadModel();loadCompiler();
     load("kernel/model/spatial.js","shared/geometry-graphics/geometry.js","shared/parsers/altium-records.js","packages/drc/altium-rules.js","packages/pcb-editing/component-classes.js",
       "packages/pcb-editing/pcb-appearance.js","kernel/geometry/land-contours.js",
-      "kernel/geometry/board-shape-core.js","packages/pcb-stackup/stackup.js","packages/pcb-stackup/viastack.js","kernel/geometry/resolved-geometry-curves.js",
+      "kernel/geometry/board-shape-core.js","packages/pcb-stackup/stackup-materials.js","packages/pcb-stackup/stackup.js","packages/pcb-stackup/viastack.js","kernel/geometry/resolved-geometry-curves.js",
       "packages/insights/net-intent.js","kernel/model/signals.js","packages/connectivity/connectivity.js","packages/pcb-editing/rooms.js",
       "packages/drc/rules.js","kernel/records/project-rules.js","packages/dfm-dfa/dfa.js");
   }

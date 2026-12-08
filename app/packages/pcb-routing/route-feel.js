@@ -43,7 +43,7 @@ globalThis.WaffleRouteFeel = (() => {
   // ---------------------------------------------------------------- preferences and motion
   const PREF_DEFAULTS = {"routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,
     "routing.cornerStyle": "last", "routing.conflictMode": "last", "routing.glossEffort": "weak", "routing.pushVias": true,
-    "routing.neckDown": true, "routing.jitterTolerance": 100};
+    "routing.neckDown": true, "routing.jitterTolerance": 100, "routing.liveReturnPath": true};
   function pref(key) {
     const P = globalThis.WafflePrefs;
     try { if (P?.get) { const v = P.get(key); if (v !== undefined) return v; } } catch {}
@@ -174,11 +174,12 @@ globalThis.WaffleRouteFeel = (() => {
     glyph: {corner: null, t0: -1e9}, lastT: 0,
     anchoredSig: 0, lastHead: null, viaCount: 0, anchor: null, anchorPad: false, head: null,
     snap: {key: "", point: null, kind: "", label: "", t0: -1e9, grid: null, ray: null},
-    chipText: "", timingTarget: false, timingState: "", tip: null, layer: null, nets: null, corner: null, timing: "", spaces: []
+    chipText: "", timingTarget: false, timingState: "", tip: null, layer: null, nets: null, corner: null, timing: "", returnPath: null, lastPreview: null, spaces: []
   };
+  let inFrame = false;
   function resetSession() {
     S.flashes.length = 0; S.rings.length = 0; S.anchoredSig = 0; S.lastHead = null; S.viaCount = 0;
-    S.anchor = null; S.anchorPad = false; S.head = null; S.layer = null; S.nets = null; S.snap.key = ""; S.snap.grid = null; S.snap.ray = null;
+    S.anchor = null; S.anchorPad = false; S.head = null; S.layer = null; S.nets = null; S.returnPath = null; S.lastPreview = null; S.snap.key = ""; S.snap.grid = null; S.snap.ray = null;
   }
 
   // Current displayed geometry of an animation at time t.
@@ -210,11 +211,13 @@ globalThis.WaffleRouteFeel = (() => {
     const dt = Math.min(100, Math.max(0, t - (S.lastT || t))); S.lastT = t;
     let busy = false;
     if (routing && !S.routing) { resetSession(); S.glyph = {corner: preview?.corner || null, t0: -1e9};  // the glyph shows on a change, not at the start
-      S.halo.a = fades ? 0 : 1; }
+      S.halo.a = fades ? 0 : 1;
+      if (pref("routing.liveReturnPath") !== false && !globalThis.WaffleReturnPath && globalThis.WaffleLazy?.need) globalThis.WaffleLazy.need("WaffleReturnPath").then(() => { if (S.routing) kick(); }, () => {}); }
     if (!routing && S.routing) sessionEnded(t);
     S.routing = !!routing;
     if (!routing) {
-      chip(null); offer(null);
+      S.returnPath = null; S.lastPreview = null; inFrame = false;
+      chip(null); offer(null); offerStitch(null);
       const r1 = settleRelease(t), r2 = fadeOut(dt, fades);
       busy = r1 || r2 || S.flashes.length > 0 || S.rings.length > 0 || !!S.gloss || S.hover && fades && t - S.snap.t0 < LABEL_MS + TK.fade && !!headLabel();
       if (S.hover && !fades && t - S.snap.t0 < LABEL_MS && headLabel()) expireIn(LABEL_MS - (t - S.snap.t0));
@@ -227,11 +230,15 @@ globalThis.WaffleRouteFeel = (() => {
       return out;
     }
     if (!preview) return preview;
+    S.lastPreview = preview;
+    inFrame = true;
+    const clearInFrame = () => { inFrame = false; };
+    if (typeof queueMicrotask === "function") queueMicrotask(clearInFrame); else Promise.resolve().then(clearInFrame);
     S.layer = preview.layer || null; S.corner = preview.corner || null;
     S.nets = preview.pair ? [preview.pair.positive, preview.pair.negative].filter(n => n != null) : null;
     // Corner style changes show the glyph at the head for a second.
     if (preview.corner && preview.corner !== S.glyph.corner) S.glyph = {corner: preview.corner, t0: t};
-    chip(preview); offer(preview);
+    chip(preview); offer(preview); offerStitch(S.returnPath);
     // Anchored copper grew: the head that was just anchored settles with a short flash.
     let sig = 0; for (const l of preview.preview || []) if (!l.head) sig += l.points.length * 1e3 + (l.points.length > 1 ? l.points[l.points.length - 1][0] : 0);
     if (sig !== S.anchoredSig) {
@@ -315,7 +322,6 @@ globalThis.WaffleRouteFeel = (() => {
       retarget(id, a.item, now, t, TK.push, true);
     }
     S.layer = null; S.nets = null;
-    chip(null); offer(null);
   }
   function settleRelease(t) {
     let busy = false;
@@ -608,6 +614,44 @@ globalThis.WaffleRouteFeel = (() => {
     const tgt = !!(m && (m.bar || !/no target/.test(m.lines?.[1] || ""))), st = m?.state || "";
     if (t !== S.timing || tgt !== S.timingTarget || st !== S.timingState) { S.timing = t; S.timingTarget = tgt; S.timingState = st; kick(); }
   }
+  // Live return-path feedback while routing (return-path.js).
+  const sameSuggestedVia = (a, b) => (!a && !b) || (!!a && !!b && a.net === b.net && a.at?.[0] === b.at?.[0] && a.at?.[1] === b.at?.[1] && a.from === b.from && a.to === b.to && a.diameter === b.diameter);
+  const returnPathTipKey = r => r?.summary && (r.tone === "warn" || r.tone === "fail") ? r.tone + "\u0001" + r.summary : "";
+  function returnPath(rep) {
+    const next = rep ? {summary: rep.summary || "", chip: rep.chip || "", tone: rep.tone || "ok", suggestedVia: rep.suggestedVia || null} : null;
+    const prev = S.returnPath;
+    if (!prev && !next) return;
+    if (prev && next && prev.summary === next.summary && prev.chip === next.chip && prev.tone === next.tone && sameSuggestedVia(prev.suggestedVia, next.suggestedVia)) return;
+    const tipChanged = returnPathTipKey(prev) !== returnPathTipKey(next);
+    S.returnPath = next;
+    offerStitch(next);
+    if (S.routing && S.lastPreview) chip(S.lastPreview);
+    if (tipChanged && !inFrame) kick();
+  }
+  function statusOffer(id, anchorIds, cls, onClick, text, title) {
+    const D = doc(); if (!D?.getElementById) return;
+    let el = D.getElementById(id);
+    if (text == null) { if (el && !el.hidden) el.hidden = true; return; }
+    if (!el) {
+      let anchor = null;
+      for (const aid of anchorIds) { anchor = D.getElementById(aid); if (anchor) break; }
+      if (!anchor) return;
+      el = D.createElement("button"); el.setAttribute("type", "button"); el.id = id; el.className = cls;
+      el.onclick = onClick;
+      anchor.after(el);
+    }
+    if (el.textContent !== text) el.textContent = text;
+    if (title != null && el.title !== title) el.title = title;
+    if (el.hidden) el.hidden = false;
+  }
+  function offerStitch(rp) {
+    const fix = rp?.suggestedVia;
+    if (!S.routing || !fix?.at) { statusOffer("route-stitch-offer", [], "", null, null, null); return; }
+    statusOffer("route-stitch-offer", ["route-pair-offer", "route-feel-chip", "tool-value", "status"], "route-stitch-offer status-action",
+      () => { globalThis.WaffleReturnPath?.placeSuggestedVia?.(host()); },
+      tr("route.stitch_offer", {net: fix.net}),
+      tr("route.stitch_offer_title", {net: fix.net, x: fmt(fix.at[0]), y: fmt(fix.at[1])}));
+  }
 
   // ---------------------------------------------------------------- status text (editor.js routeStatus)
   // r: the router or diff-pair preview; len(mm) formats a length in the document's units.
@@ -632,7 +676,7 @@ globalThis.WaffleRouteFeel = (() => {
     const arc = /arc$/.test(preview.corner || "") ? arcRadius() : null, sn = S.snap;
     const target = pref("routing.snapLabels") !== false && sn.label && !/^(grid|free|ray)$/.test(sn.kind) ? sn.label : "";
     const text = [(CORNER_NAMES[preview.corner] || preview.cornerName || "") + (arc != null ? " R" + fmt(arc) : ""), preview.modeName ? preview.modeName.replace(/ obstacles$/, "") : "",
-      target, S.timing].filter(Boolean).join(" · ");
+      target, S.timing, S.returnPath?.chip || ""].filter(Boolean).join(" · ");
     if (!el) {
       const anchor = D.getElementById("tool-value") || D.getElementById("status"); if (!anchor) return;
       el = D.createElement("span"); el.id = "route-feel-chip"; el.className = "route-feel-chip";
@@ -655,7 +699,9 @@ globalThis.WaffleRouteFeel = (() => {
   const WaffleI18n = globalThis.WaffleI18n || {define: m => (k, v) => m[k].replace(/\{(\w+)\}/g, (x, n) => v?.[n] ?? x)};
   const tr = WaffleI18n.define({
     "route.pair_offer": "Declare pair {name}",
-    "route.pair_offer_title": "{name}: {positive} and {negative} match by name only. Declare it as a differential signal (one undo step)."
+    "route.pair_offer_title": "{name}: {positive} and {negative} match by name only. Declare it as a differential signal (one undo step).",
+    "route.stitch_offer": "Add {net} stitch via",
+    "route.stitch_offer_title": "Place a {net} return-path stitching via at ({x}, {y}) (one undo step)."
   });
   let offered = null, pairDeclCache = null;   // the pair the offer button declares; memoised declaration check
   function pairDeclared(p) {
@@ -677,20 +723,13 @@ globalThis.WaffleRouteFeel = (() => {
     return val;
   }
   function offer(preview) {
-    const D = doc(); if (!D?.getElementById) return;
-    let el = D.getElementById("route-pair-offer");
     const p = preview?.pair;
-    if (!p || p.source !== "names" || pairDeclared(p)) { if (el && !el.hidden) el.hidden = true; return; }
-    if (!el) {
-      const anchor = D.getElementById("route-feel-chip") || D.getElementById("tool-value") || D.getElementById("status"); if (!anchor) return;
-      el = D.createElement("button"); el.setAttribute("type", "button"); el.id = "route-pair-offer"; el.className = "route-pair-offer status-action";
-      el.onclick = () => declarePair(offered);
-      anchor.after(el);
-    }
+    if (!p || p.source !== "names" || pairDeclared(p)) { statusOffer("route-pair-offer", [], "", null, null, null); return; }
     offered = {name: p.name, positive: p.positive, negative: p.negative};
-    const text = tr("route.pair_offer", {name: p.name});
-    if (el.textContent !== text) { el.textContent = text; el.title = tr("route.pair_offer_title", {name: p.name, positive: p.positive, negative: p.negative}); }
-    if (el.hidden) el.hidden = false;
+    statusOffer("route-pair-offer", ["route-feel-chip", "tool-value", "status"], "route-pair-offer status-action",
+      () => declarePair(offered),
+      tr("route.pair_offer", {name: p.name}),
+      tr("route.pair_offer_title", {name: p.name, positive: p.positive, negative: p.negative}));
   }
   async function declarePair(p) {
     const h = host(); if (!h || !p) return;
@@ -748,6 +787,7 @@ globalThis.WaffleRouteFeel = (() => {
   // ---------------------------------------------------------------- paint
   // canvas.js calls this without a try: never let an overlay break the frame.
   function paint(g, opts, env) {
+    inFrame = false;
     g.save();
     try { paintAll(g, opts, env); } catch (e) { globalThis.console?.error?.(e); } finally { g.restore(); }
   }
@@ -831,11 +871,12 @@ globalThis.WaffleRouteFeel = (() => {
     const lab = headLabel();
     if (lab) { const a = alpha(lAge, LABEL_MS); if (a > 0) rows.push({text: lab, a}); }
     if (S.timing && S.timingTarget) rows.push({text: S.timing, a: 1, state: S.timingState});
+    if (S.returnPath?.summary && (S.returnPath.tone === "warn" || S.returnPath.tone === "fail")) rows.push({text: S.returnPath.summary, a: 1, state: S.returnPath.tone});
     // route-suggest: tip rows — the suggestion chip ("1/3 · 2 vias · 14.2 mm") and its reason (route-suggest.js).
     try { for (const r of globalThis.WaffleRouteSuggest?.tipRows?.() || []) rows.push(r); } catch { /* optional */ }
     return rows;
   }
-  const TIP_STATE = {short: "#7fb2ff", ok: "#7fd18f", long: "#ff8a7a"};
+  const TIP_STATE = {short: "#7fb2ff", ok: "#7fd18f", long: "#ff8a7a", warn: "#f6c15c", fail: "#ff7a6b"};
   function paintTip(g, env, t, TK) {
     const head = S.routing ? S.head : S.hover ? S.snap.point : null;
     if (!head || !env.worldToScreen) { S.tip = null; return; }
@@ -1002,8 +1043,8 @@ globalThis.WaffleRouteFeel = (() => {
   }
 
   // For tests and probes.
-  function debug() { return {anims: S.anims.size, flashes: S.flashes.length, rings: S.rings.length, gloss: !!S.gloss, halo: S.halo.a, conflict: S.conflict.a, snap: {...S.snap}, glyph: {...S.glyph}, routing: S.routing, tip: S.tip && {...S.tip}}; }
+  function debug() { return {anims: S.anims.size, flashes: S.flashes.length, rings: S.rings.length, gloss: !!S.gloss, halo: S.halo.a, conflict: S.conflict.a, snap: {...S.snap}, glyph: {...S.glyph}, routing: S.routing, tip: S.tip && {...S.tip}, returnPath: S.returnPath && {...S.returnPath}, chipText: S.chipText}; }
 
-  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
+  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, returnPath, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
     interpolate: (from, to, k) => mixPts(pairs(from, to), easeOut(k)), CORNER_NAMES, GLYPH_PATH});
 })();

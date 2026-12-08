@@ -129,7 +129,7 @@ globalThis.WaffleLength = (() => {
     return out;
   }
   // Stackup: copper z for via barrels and per-layer propagation factors (ps/mm).
-  function stackInfo(board, defs, usedLayers, index) {
+  function stackInfo(board, defs, usedLayers, index, project) {
     const S = globalThis.WaffleStackup, z = new Map();
     let thickness = null, source = "default";
     try {
@@ -175,7 +175,7 @@ globalThis.WaffleLength = (() => {
     const odd = pairCoupling(board);
     for (const [n, o] of odd) sig += "|" + n + ":" + o.gap + ":" + (o.profile || "");
     const out = {zOf, factor, odd, viaFactor: Math.sqrt(DEFAULT_DK) / C0, thickness, source, sig};
-    return globalThis.WaffleTiming?.wrapStack?.(board, defs, out, index) || out; // via delay model (timing-vision.js)
+    return globalThis.WaffleTiming?.wrapStack?.(board, defs, out, index, project) || out; // via delay model (timing-vision.js)
   }
 
   // ------------------------------------------------------------------ board index and net cache
@@ -187,6 +187,7 @@ globalThis.WaffleLength = (() => {
   }
   // 32-bit mixing of quantised numbers. Sums of item hashes are order-independent.
   function mix(h, v) { h = Math.imul(h ^ (Math.round(v * 1e5) | 0), 0x9e3779b1); return (h ^ (h >>> 15)) | 0; }
+  function mixStr(h, s) { for (let c = 0; c < s.length; c++) h = mix(h, s.charCodeAt(c)); return h; }
   function bucketOf(map, net) {
     let b = map.get(net);
     if (!b) { b = {net, tracks: [], vias: [], pads: [], hash: 0, layers: 0}; map.set(net, b); }
@@ -217,7 +218,14 @@ globalThis.WaffleLength = (() => {
     } else if (i.kind === "via") {
       if (!i.net || (only && i.net !== only)) return;
       const b = bucketOf(nets, i.net); b.vias.push(i);
-      let h = mix(0x7a11, i.x); h = mix(h, i.y); h = mix(h, i.diameter || 0); h = mix(h, layerIndex(i.fromLayer) * 64 + layerIndex(i.toLayer));
+      let h = mix(0x7a11, i.x); h = mix(h, i.y); h = mix(h, i.diameter || 0); h = mix(h, i.drill || 0);
+      h = mix(h, layerIndex(i.fromLayer) * 64 + layerIndex(i.toLayer));
+      h = mix(h, i.microvia === true ? 3 : i.microvia === false ? 2 : 1);
+      if (i.template) h = mixStr(h, String(i.template));
+      if (i.stackMode) h = mixStr(h, String(i.stackMode));
+      if (i.delay != null && Number.isFinite(+i.delay)) { h = mix(h, 1); h = mix(h, +i.delay); }
+      if (i.backdrill) h = mixStr(h, JSON.stringify(i.backdrill));
+      if (i.padStack) h = mixStr(h, JSON.stringify(i.padStack));
       b.hash = (b.hash + h) | 0;
       for (const k of [i.fromLayer, i.toLayer]) if (layerIndex(k) >= 0) used.add(layerIndex(k));
     } else if (i.kind === "pad") {
@@ -233,10 +241,10 @@ globalThis.WaffleLength = (() => {
       }
     }
   }
-  function rebucket(s, board, defs) {
+  function rebucket(s, board, defs, project) {
     const nets = new Map(), used = new Set(), copper = copperLookup(board, defs);
     for (const item of board.items || []) addGeometry(nets, defs, used, item, copper);
-    const stack = stackInfo(board, defs, used);
+    const stack = stackInfo(board, defs, used, null, project);
     if (!s.stack || s.stack.sig !== stack.sig) { s.results.clear(); s.graphs.clear(); }
     else {
       // Reuse the pad array as part of the cache key. Ordered, exact comparisons cover
@@ -354,11 +362,14 @@ globalThis.WaffleLength = (() => {
   function ensure(board, defs, opts = {}) {
     const index = opts.routingIndex;
     if (index && index.board === board && index.defs === defs) {
-      return index.timing ||= {nets: new Map(), results: new Map(), graphs: new Map(), routing: index, defs, copper: copperLookup(board, defs), stack: stackInfo(board, defs, index.layers.keys(), index)};
+      if (opts.project !== undefined && index.timing && index.timing.project !== opts.project) index.timing = null;
+      const proj = opts.project ?? index.project ?? null;
+      return index.timing ||= {nets: new Map(), results: new Map(), graphs: new Map(), routing: index, defs, project: proj, copper: copperLookup(board, defs), stack: stackInfo(board, defs, index.layers.keys(), index, proj)};
     }
     const s = stateOf(board), rev = opts.revision;
-    if (s.nets && rev !== undefined && rev === s.revision && s.defs === defs) return s;
-    rebucket(s, board, defs); s.revision = rev;
+    if (s.nets && rev !== undefined && rev === s.revision && s.defs === defs && (opts.project === undefined || s.project === opts.project)) return s;
+    rebucket(s, board, defs, opts.project ?? s.project); s.revision = rev;
+    if (opts.project !== undefined) s.project = opts.project;
     return s;
   }
   // Capture the board's rates once for a tuning plan or cursor session. Use the
@@ -445,6 +456,7 @@ globalThis.WaffleLength = (() => {
     }
     // Vias: one node per connected layer, chained by barrel edges in z order.
     let viaCount = 0;
+    const evias = [];
     for (const via of vias) {
       const lo = via.fromLayer && via.toLayer ? Math.min(layerIndex(via.fromLayer), layerIndex(via.toLayer)) : 0;
       const hi = via.fromLayer && via.toLayer ? Math.max(layerIndex(via.fromLayer), layerIndex(via.toLayer)) : 127;
@@ -469,7 +481,11 @@ globalThis.WaffleLength = (() => {
       }
       if (byLayer.size) viaCount++;
       const chain = [...byLayer].sort((a, b) => stack.zOf(a[0]) - stack.zOf(b[0]));
-      for (let i = 1; i < chain.length; i++) link(chain[i - 1][1], chain[i][1], Math.abs(stack.zOf(chain[i][0]) - stack.zOf(chain[i - 1][0])), 1, -1);
+      for (let i = 1; i < chain.length; i++) {
+        const vi = evias.length;
+        evias.push({via, c0: i - 1, c1: i, from: layerName(chain[i - 1][0]), to: layerName(chain[i][0])});
+        link(chain[i - 1][1], chain[i][1], Math.abs(stack.zOf(chain[i][0]) - stack.zOf(chain[i - 1][0])), 1, vi);
+      }
     }
     // T junctions: a free track end lying on another segment of the same layer splits it.
     const splits = new Map();
@@ -530,7 +546,7 @@ globalThis.WaffleLength = (() => {
     const root = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
     for (let e = 0; e < E; e++) { const a = root(ea[e]), b = root(eb[e]); if (a !== b) parent[b] = a; }
     return {N, E, ea: Int32Array.from(ea), eb: Int32Array.from(eb), elen: Float64Array.from(elen), etype: Int8Array.from(etype), eseg: Int32Array.from(eseg),
-      st, sk, sl, sw, nx, ny, nl, start, adj, root, padNode, pads, tracks, viaCount, vertexCount};
+      evias, st, sk, sl, sw, nx, ny, nl, start, adj, root, padNode, pads, tracks, viaCount, vertexCount};
   }
   function pointGrid(xs, ys, count, cell) {
     const cells = new Map();
@@ -590,6 +606,7 @@ globalThis.WaffleLength = (() => {
   function breakdown(s, g, edges, viasOn, net) {
     const odd = net != null ? s.stack.odd?.get(net) : null;
     const out = {track: 0, via: 0, delay: 0, layers: {}, transitions: 0, segments: []};
+    const viaSpans = new Map();
     for (const e of edges) {
       const t = g.etype[e], len = g.elen[e];
       if (t === 0) {
@@ -598,8 +615,32 @@ globalThis.WaffleLength = (() => {
         out.delay += len * s.stack.factor(l, w, odd);
         if (seg >= 0) out.segments.push(seg);
       } else if (t === 1) {
+        if (viasOn) out.via += len;
+        const ve = g.eseg[e] >= 0 ? g.evias?.[g.eseg[e]] : null;
+        if (!ve) {
+          out.transitions++;
+          if (viasOn) out.delay += len * s.stack.viaFactor + (s.stack.viaPs || 0);
+        } else {
+          let list = viaSpans.get(ve.via);
+          if (!list) viaSpans.set(ve.via, list = []);
+          list.push({c0: ve.c0 ?? 0, c1: ve.c1 ?? 1, from: ve.from, to: ve.to, len});
+        }
+      }
+    }
+    for (const [via, list] of viaSpans) {
+      if (list.length > 1) list.sort((a, b) => a.c0 - b.c0);
+      const merged = [list[0]];
+      for (let i = 1; i < list.length; i++) {
+        const cur = merged[merged.length - 1], next = list[i];
+        if (next.c0 <= cur.c1) { cur.c1 = Math.max(cur.c1, next.c1); cur.to = next.to; cur.len += next.len; }
+        else merged.push(next);
+      }
+      for (const span of merged) {
         out.transitions++;
-        if (viasOn) { out.via += len; out.delay += len * s.stack.viaFactor + (s.stack.viaPs || 0); }
+        if (viasOn) {
+          if (s.stack.viaDelay) out.delay += s.stack.viaDelay(via, span.from, span.to);
+          else out.delay += span.len * s.stack.viaFactor + (s.stack.viaPs || 0);
+        }
       }
     }
     return out;
@@ -1413,7 +1454,7 @@ globalThis.WaffleLength = (() => {
     const addedP = polyLength(pFinal) - fp.L, addedN = polyLength(nPts) - Math.hypot(n.b[0] - n.a[0], n.b[1] - n.a[1]);
     return {ok: true, p: pFinal, n: nPts, addedP, addedN, lengthP: lp + addedP, lengthN: ln + addedN, length: current + (addedP + addedN) / 2,
       skew: (lp + addedP) - (ln + addedN), need, reached: Math.abs((addedP + addedN) / 2 - need) <= Math.max(opts.tolerance ?? 0.01, 0.01),
-      shortfall: Math.max(0, need - (addedP + addedN) / 2), pairGap, center: center.points, excursions: center.excursions, amplitude: center.amplitude, ms: center.ms};
+      shortfall: Math.max(0, need - (addedP + addedN) / 2), pairGap, center: center.points, excursions: center.excursions, amplitude: center.amplitude, side: center.side, ms: center.ms};
   }
   function dedupe(pts) {
     const out = [pts[0]];
@@ -1431,15 +1472,15 @@ globalThis.WaffleLength = (() => {
     const corner = opts.corner || "mitered", need = opts.extra ?? 0;
     const foot = top + 2 * Math.max(0, opts.slant ?? 0.5) * (pg + w);
     let maxBumps = Number.isFinite(budget) ? Math.floor(budget / (foot + 2 * amp) + 1e-9) : Infinity;
-    const f = frame(short.a, short.b), win = opts.window || [0, f.L];
+    const f = frame(short.a, short.b), win = clampWindow(opts.window, f.L, true);
     if (maxBumps < 1) return {...tune(short, {extra: 0}), reason: "The uncoupled length limit leaves no room for skew bumps.", uncoupled: 0};
     if (Number.isFinite(maxBumps)) {
       const stride = foot + (pg + w), span = maxBumps * stride;
       const mid = (win[0] + win[1]) / 2; win[0] = Math.max(win[0], mid - span / 2 - w - pg); win[1] = Math.min(win[1], mid + span / 2 + w + pg);
     }
     const r = tune(short, {...opts, extra: need, target: undefined, style: "sawtooth", pattern: "sawtooth", corner, side: -partnerSide,
-      amplitude: amp, maxAmplitude: opts.maxAmplitude ?? amp * 1.5, minAmplitude: opts.minAmplitude ?? Math.min(amp, w * 0.5), gap: pg, pitch: pg + w,
-      bumpWidth: top, slant: opts.slant ?? 0.5, lead: opts.lead ?? (pg + w), window: win, align: "center"});
+      amplitude: amp, maxAmplitude: Math.max(amp, opts.maxAmplitude ?? amp * 1.5), minAmplitude: Math.min(amp, opts.minAmplitude ?? w * 0.5), gap: pg, pitch: pg + w,
+      bumpWidth: top, slant: opts.slant ?? 0.5, lead: opts.lead ?? (pg + w), window: win, align: opts.align || "center"});
     return {...r, uncoupled: r.excursions * (foot + 2 * r.amplitude)};
   }
 
@@ -1473,6 +1514,43 @@ globalThis.WaffleLength = (() => {
   }
 
   // ------------------------------------------------------------------ parametric meanders
+  const MIN_AMPLITUDE = 0.05;
+  function clampWindow(raw, L, fallbackFull = true) {
+    if (Array.isArray(raw) && raw.length === 2) {
+      const w0 = Math.max(0, Math.min(L, Number.isFinite(+raw[0]) ? +raw[0] : 0));
+      const w1 = Math.max(w0, Math.min(L, Number.isFinite(+raw[1]) ? +raw[1] : L));
+      if (w1 > w0 + 1e-4) return [w0, w1];
+    }
+    return fallbackFull ? [0, L] : null;
+  }
+  function sleeveBand(f, t0, t1, amp, side, two) {
+    const lo = (two ? -amp : 0) * side, hi = amp * side;
+    return [f.toWorld(t0, lo), f.toWorld(t1, lo), f.toWorld(t1, hi), f.toWorld(t0, hi)];
+  }
+  function drawSleeveBox(g, outer, color, view, strokeAlpha = 0.75, used = null) {
+    const poly = pts => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); };
+    poly(outer); g.globalAlpha = 0.08; g.fillStyle = color; g.fill();
+    g.globalAlpha = strokeAlpha; g.strokeStyle = color; g.lineWidth = 1 / view.scale;
+    g.setLineDash?.([4 / view.scale, 3 / view.scale]); g.stroke(); g.setLineDash?.([]);
+    if (used) { poly(used); g.globalAlpha = 0.18; g.fill(); }
+    g.globalAlpha = 1;
+  }
+  function hasPlanChanges(p) {
+    return !!(p && (p.add?.length || p.remove?.length || p.modify?.length || p.meanders?.set?.length || p.meanders?.remove?.length));
+  }
+  function touchedOf(board, p) {
+    if (p === undefined && board && !Array.isArray(board.items)) return planIds(board);
+    if (!p) return [];
+    const ids = new Set(planIds(p));
+    return (board?.items || []).filter(i => ids.has(i.id));
+  }
+  let contextTarget = null;
+  function setContextTarget(id, at) { contextTarget = id ? {id, at: at ? [...at] : null} : null; }
+  function takeContextTarget() { const t = contextTarget; contextTarget = null; return t; }
+  const supportsStyle = kind => kind !== "skew";
+  const supportsSides = (style, kind) => kind !== "pair" && kind !== "skew" && style !== "trombone";
+  const supportsMiter = (style, kind) => kind !== "skew" && style !== "rounded" && style !== "sawtooth";
+  const supportsRounding = (style, kind) => kind === "skew" || style === "sawtooth";
   let meanderSerial = 0;
   function newMeanderId() {
     const A = globalThis.Waffle;
@@ -1498,27 +1576,73 @@ globalThis.WaffleLength = (() => {
       (Array.isArray(s.itemIds) && s.itemIds.includes(item.id)) ||
       (typeof item.groupId === "string" && item.groupId === "meander:" + def.id);
   }
-  function meanderOfItem(board, item) {
-    if (!item) return null;
-    if (typeof item.groupId === "string" && item.groupId.startsWith("meander:")) return item.groupId.slice(8);
-    const hit = meanders(board).find(d => meanderMatchesItem(d, item));
-    return hit ? hit.id : null;
+  function matchedMeandersForItem(board, item) {
+    if (!item) return [];
+    if (typeof item.groupId === "string" && item.groupId.startsWith("meander:")) {
+      const m = meanderById(board, item.groupId.slice(8));
+      if (m) return [m];
+    }
+    return meanders(board).filter(d => meanderMatchesItem(d, item));
   }
-  function meandersOfTrack(board, trackId) {
-    return meanders(board).filter(d => d.source?.trackId === trackId || d.source?.partnerTrackId === trackId || d.source?.itemIds?.includes(trackId));
+  function closestMeander(items, defs, at) {
+    let best = null, bd = Infinity;
+    for (const item of items) for (const d of defs) {
+      const d2 = hitMeanderOnTrack(item, d, at, true);
+      if (typeof d2 === "number" && d2 < bd) { bd = d2; best = d.id; }
+    }
+    return best;
+  }
+  function meanderOfItem(board, item, at, hitOnly = false) {
+    if (!item) return null;
+    const list = matchedMeandersForItem(board, item);
+    if (!list.length) return null;
+    if (at && (hitOnly || list.length > 1)) {
+      const hit = closestMeander([item], list, at);
+      if (hit || hitOnly) return hit;
+    }
+    return list[0].id;
+  }
+  const cleanupMeanders = (board, removedIds) => globalThis.Waffle?.pruneOrphanMeanders?.(board, removedIds) ?? 0;
+  function currentMeanders(board, trackers) {
+    const out = [];
+    for (const m of meanders(board)) {
+      if (trackers?.meanderRemove?.has(m.id)) continue;
+      out.push(trackers?.meanderSet?.get(m.id) || m);
+    }
+    return out;
+  }
+  function meandersOfTrack(board, trackId, trackers) {
+    return currentMeanders(board, trackers).filter(d => d.source?.trackId === trackId || d.source?.partnerTrackId === trackId || d.source?.itemIds?.includes(trackId));
   }
   // (A caller that holds the selected items gives them, and the board's list is not read.)
-  function meanderOfSelection(board, ids, items) {
+  function meandersOfSelection(board, ids, items) {
     const list = ids instanceof Set ? ids : new Set(Array.isArray(ids) ? ids : []);
-    if (!list.size) return null;
-    let id = null;
+    if (!list.size) return [];
+    let common = null;
     for (const item of items || board?.items || []) {
       if (!items && !list.has(item.id)) continue;
-      const m = meanderOfItem(board, item);
-      if (!m || (id && m !== id)) return null;
-      id = m;
+      const ms = matchedMeandersForItem(board, item).map(d => d.id);
+      if (!ms.length) return [];
+      if (common === null) common = ms;
+      else {
+        const s = new Set(ms);
+        common = common.filter(id => s.has(id));
+        if (!common.length) return [];
+      }
     }
-    return id;
+    return common || [];
+  }
+  function meanderOfSelection(board, ids, at = null, hitOnly = false, items = null) {
+    if (Array.isArray(at) && (at.length !== 2 || typeof at[0] !== "number" || typeof at[1] !== "number")) {
+      items = at; at = null;
+    }
+    const common = meandersOfSelection(board, ids, items);
+    if (!common.length) return null;
+    if (!at || (common.length === 1 && !hitOnly)) return common[0];
+    const list = ids instanceof Set ? ids : new Set(Array.isArray(ids) ? ids : []);
+    const selItems = items || (board?.items || []).filter(i => list.has(i.id));
+    const defs = common.map(id => meanderById(board, id)).filter(Boolean);
+    return closestMeander(selItems, defs, at) || (hitOnly ? null : common[0]);
   }
   function meanderItems(board, def) {
     const byId = new Map((board?.items || []).map(i => [i.id, i]));
@@ -1558,7 +1682,9 @@ globalThis.WaffleLength = (() => {
     return h.hex();
   }
   function meanderStatus(board, defs, o = {}) {
-    return meanders(board).map(def => {
+    const only = o.ids ? new Set(o.ids) : null;
+    const list = only ? meanders(board).filter(d => only.has(d.id)) : meanders(board);
+    return list.map(def => {
       let stale = false;
       if (def.sig != null) {
         stale = meanderSignature(board, defs, def) !== def.sig;
@@ -1594,16 +1720,33 @@ globalThis.WaffleLength = (() => {
     }
     return best;
   }
-  function hitMeanderOnTrack(track, def, at) {
-    if (!track || !def || !at) return false;
-    if (def.source?.itemIds?.includes(track.id) && def.source.origin === "altium") return true;
-    const span = findBaselineSpan(track.points, def.source?.a, def.source?.b);
-    if (!span || span.hi <= span.lo) return false;
-    const tol = Math.max((track.width || 0.15) * 2, 0.25);
-    for (let i = span.lo; i < span.hi; i++) {
-      if (Math.sqrt(segPoint2(at[0], at[1], track.points[i][0], track.points[i][1], track.points[i + 1][0], track.points[i + 1][1])) <= tol) return true;
+  function hitMeanderOnTrack(track, def, at, returnDist2 = false) {
+    if (!track || !def || !at) return returnDist2 ? null : false;
+    if (def.source?.itemIds?.includes(track.id) && def.source.origin === "altium") return returnDist2 ? 0 : true;
+    const s = def.source || {};
+    const isPartner = track.id === s.partnerTrackId && s.pa && s.pb;
+    const a = isPartner ? s.pa : s.a, b = isPartner ? s.pb : s.b;
+    const span = findBaselineSpan(track.points, a, b);
+    if (!span || span.hi <= span.lo) return returnDist2 ? null : false;
+    const tol = Math.max((track.width || 0.15) * 2, 0.25), tol2 = tol * tol;
+    if (Array.isArray(s.window) && s.window.length === 2 && s.a && s.b) {
+      const bf = frame(s.a, s.b);
+      if (bf.L > 1e-6) {
+        const proj = (at[0] - s.a[0]) * bf.ux + (at[1] - s.a[1]) * bf.uy;
+        const w0 = Math.min(+s.window[0] || 0, +s.window[1] || bf.L);
+        const w1 = Math.max(+s.window[0] || 0, +s.window[1] || bf.L);
+        if (proj < w0 - tol || proj > w1 + tol) return returnDist2 ? null : false;
+      }
     }
-    return false;
+    let best = Infinity;
+    for (let i = span.lo; i < span.hi; i++) {
+      const d2 = segPoint2(at[0], at[1], track.points[i][0], track.points[i][1], track.points[i + 1][0], track.points[i + 1][1]);
+      if (d2 <= tol2) {
+        if (!returnDist2) return true;
+        if (d2 < best) best = d2;
+      }
+    }
+    return returnDist2 ? (best < Infinity ? best : null) : false;
   }
   const PARAM_KEYS = ["style", "sides", "amplitude", "maxAmplitude", "minAmplitude", "gap", "pitch", "miter", "rounding",
     "corner", "side", "reverse", "align", "target", "targetDelay", "tolerance", "extra", "maxUncoupled", "bumpWidth", "slant", "lead"];
@@ -1613,10 +1756,159 @@ globalThis.WaffleLength = (() => {
     if (out.rounding != null) out.rounding = roundingOf(out.rounding);
     return out;
   }
+  function mapWindowOnto(a, b, win, ta, tb) {
+    if (!Array.isArray(win) || win.length !== 2 || !ta || !tb) return null;
+    const L1 = Math.hypot(tb[0] - ta[0], tb[1] - ta[1]);
+    if (!(L1 > 1e-6)) return null;
+    if (!a || !b || (ptNear(a, ta) && ptNear(b, tb))) return clampWindow(win, L1, false);
+    const f0 = frame(a, b), f1 = frame(ta, tb);
+    if (!(f0.L > 1e-6)) return null;
+    const p0 = f0.toWorld(win[0], 0), p1 = f0.toWorld(win[1], 0);
+    const t0 = (p0[0] - ta[0]) * f1.ux + (p0[1] - ta[1]) * f1.uy;
+    const t1 = (p1[0] - ta[0]) * f1.ux + (p1[1] - ta[1]) * f1.uy;
+    return clampWindow([Math.min(t0, t1), Math.max(t0, t1)], L1, false);
+  }
+  function isMultiMeander(def) {
+    const s = def?.source || {};
+    return Array.isArray(s.itemIds) && s.itemIds.length > 0 && (!s.trackId || s.origin === "altium" ||
+      (def.kind === "pair" && s.itemIds.length > 2) || (def.kind !== "pair" && s.itemIds.length > 1));
+  }
+  function stripTrackBaseline(shadow, tr, span, a, b, def, index, trackers) {
+    const f = frame(a, b);
+    if (!(f.L > 1e-6)) return null;
+    const proj = p => (p[0] - a[0]) * f.ux + (p[1] - a[1]) * f.uy;
+    const perp = p => (p[0] - a[0]) * f.vx + (p[1] - a[1]) * f.vy;
+    const siblings = meandersOfTrack(shadow, tr.id, trackers).filter(m => m.id !== def.id);
+    const overlaps = [];
+    for (const sib of siblings) {
+      if (isMultiMeander(sib)) continue;
+      const ms = sib.source || {};
+      const entries = [];
+      if (ms.trackId === tr.id && ms.a && ms.b) entries.push({sib, sa: ms.a, sb: ms.b, isPartner: false});
+      if (ms.partnerTrackId === tr.id && ms.pa && ms.pb) entries.push({sib, sa: ms.pa, sb: ms.pb, isPartner: true});
+      for (const e of entries) {
+        if (Math.abs(perp(e.sa)) > 1e-4 || Math.abs(perp(e.sb)) > 1e-4) continue;
+        const sSpan = findBaselineSpan(tr.points, e.sa, e.sb);
+        if (sSpan && Math.max(span.lo, sSpan.lo) < Math.min(span.hi, sSpan.hi)) overlaps.push(e);
+      }
+    }
+    const pts = tr.points.map(p => [...p]);
+    let k = span.lo, baseA = a, baseB = b, freeLo = 0, freeHi = f.L;
+    if (!overlaps.length) {
+      const pair = span.reversed ? [[...b], [...a]] : [[...a], [...b]];
+      pts.splice(span.lo, span.hi - span.lo + 1, ...pair);
+    } else {
+      const rawSlice = pts.slice(span.lo, span.hi + 1);
+      const slice = span.reversed ? rawSlice.reverse() : rawSlice;
+      const onBase = p => Math.abs(perp(p)) <= 1e-4;
+      const baseIdx = [];
+      for (let i = 0; i < slice.length; i++) {
+        if (onBase(slice[i]) && (i === 0 || i === slice.length - 1 || onBase(slice[i - 1]) || onBase(slice[i + 1]))) baseIdx.push(i);
+      }
+      const runs = [];
+      for (let r = 0; r + 1 < baseIdx.length; r++) {
+        const i0 = baseIdx[r], i1 = baseIdx[r + 1];
+        if (i1 > i0 + 1) {
+          const t0 = proj(slice[i0]), t1 = proj(slice[i1]);
+          runs.push({i0, i1, t0: Math.min(t0, t1), t1: Math.max(t0, t1), mid: (t0 + t1) / 2});
+        }
+      }
+      const rangeInfo = (mDef, mA, mB) => {
+        const ms = mDef.source || {}, ta = proj(mA), tb = proj(mB);
+        const spanRange = [Math.min(ta, tb), Math.max(ta, tb)];
+        const mf = ms.a && ms.b ? frame(ms.a, ms.b) : null;
+        if (mf && mf.L > 1e-6 && Array.isArray(ms.window) && ms.window.length === 2) {
+          const w = clampWindow(ms.window, mf.L, true);
+          const p0 = mf.toWorld(w[0], 0), p1 = mf.toWorld(w[1], 0);
+          const t0 = proj(p0), t1 = proj(p1);
+          return {spanRange, winRange: [Math.min(t0, t1), Math.max(t0, t1)], explicit: (w[1] - w[0]) < mf.L - 1e-3};
+        }
+        return {spanRange, winRange: spanRange, explicit: false};
+      };
+      const defInfo = rangeInfo(def, a, b);
+      const sibInfos = overlaps.map(e => rangeInfo(e.sib, e.sa, e.sb));
+      const inRange = (x, r, pad = 1e-4) => x >= r[0] - pad && x <= r[1] + pad;
+      const belongsToDef = run => {
+        if (defInfo.explicit && !inRange(run.mid, defInfo.winRange)) return false;
+        const defBox = defInfo.explicit ? defInfo.winRange : defInfo.spanRange;
+        const defW = defBox[1] - defBox[0];
+        for (const si of sibInfos) {
+          const sibBox = si.explicit ? si.winRange : si.spanRange;
+          if (!inRange(run.mid, sibBox)) continue;
+          if (!defInfo.explicit && sibBox[1] - sibBox[0] < defW - 1e-3) return false;
+          if (defInfo.explicit && si.explicit && !inRange(run.mid, defInfo.winRange, -1e-4)) return false;
+        }
+        return true;
+      };
+      const keptRuns = runs.filter(r => !belongsToDef(r));
+      const newSlice = [slice[0]];
+      const keptSeg = [];
+      for (const r of keptRuns) {
+        const startIdx = ptNear(newSlice.at(-1), slice[r.i0], 1e-6) ? newSlice.length - 1 : newSlice.length;
+        for (let i = r.i0; i <= r.i1; i++) {
+          if (i === r.i0 && ptNear(newSlice.at(-1), slice[i], 1e-6)) continue;
+          newSlice.push(slice[i]);
+        }
+        for (let j = startIdx; j + 1 < newSlice.length; j++) keptSeg.push(j);
+      }
+      if (!ptNear(newSlice.at(-1), slice.at(-1), 1e-6)) newSlice.push(slice.at(-1));
+      const keptSet = new Set(keptSeg);
+      let bestJ = -1, bestScore = -Infinity;
+      const defMid = (defInfo.winRange[0] + defInfo.winRange[1]) / 2;
+      for (let j = 0; j + 1 < newSlice.length; j++) {
+        if (keptSet.has(j) || !onBase(newSlice[j]) || !onBase(newSlice[j + 1])) continue;
+        const t0 = proj(newSlice[j]), t1 = proj(newSlice[j + 1]);
+        const sLo = Math.min(t0, t1), sHi = Math.max(t0, t1), segMid = (sLo + sHi) / 2;
+        const insideSib = sibInfos.some(si => inRange(segMid, si.explicit ? si.winRange : si.spanRange, -1e-4));
+        const ov = Math.max(0, Math.min(sHi, defInfo.winRange[1]) - Math.max(sLo, defInfo.winRange[0]));
+        const score = (insideSib ? -1e6 : 0) + (ov > 0 ? ov : (defMid >= sLo - 1e-4 && defMid <= sHi + 1e-4 ? 0 : -Math.min(Math.abs(defMid - sLo), Math.abs(defMid - sHi))));
+        if (score > bestScore) { bestScore = score; bestJ = j; }
+      }
+      if (bestJ < 0) return null;
+      const fLo = proj(newSlice[bestJ]), fHi = proj(newSlice[bestJ + 1]);
+      freeLo = Math.min(fLo, fHi); freeHi = Math.max(fLo, fHi);
+      const outSlice = span.reversed ? newSlice.slice().reverse() : newSlice;
+      pts.splice(span.lo, span.hi - span.lo + 1, ...outSlice);
+      k = span.reversed ? span.lo + outSlice.length - 2 - bestJ : span.lo + bestJ;
+      let minT = 0, maxT = f.L, minPt = a, maxPt = b;
+      for (const e of overlaps) {
+        for (const q of [e.sa, e.sb]) {
+          const t = proj(q);
+          if (t < minT) { minT = t; minPt = q; }
+          if (t > maxT) { maxT = t; maxPt = q; }
+        }
+      }
+      baseA = minPt; baseB = maxPt;
+      for (const e of overlaps) {
+        const ms = e.sib.source || {};
+        const stillThere = findBaselineSpan(pts, e.sa, e.sb);
+        if (!stillThere) {
+          const updated = JSON.parse(JSON.stringify(e.sib));
+          if (!e.isPartner) {
+            const nw = mapWindowOnto(ms.a, ms.b, ms.window, baseA, baseB);
+            updated.source = {...ms, a: [round6(baseA[0]), round6(baseA[1])], b: [round6(baseB[0]), round6(baseB[1])], ...(nw ? {window: nw} : {})};
+          } else {
+            updated.source = {...ms, pa: [round6(baseA[0]), round6(baseA[1])], pb: [round6(baseB[0]), round6(baseB[1])]};
+          }
+          trackers?.meanderSet?.set(updated.id, updated);
+        }
+      }
+    }
+    tr.points = pts;
+    index?.replace(tr.id, tr, pts);
+    trackers?.modify?.set(tr.id, {id: tr.id, set: {points: pts}});
+    for (const sib of siblings) {
+      if (sib.sig != null && !trackers?.meanderSet?.has(sib.id)) {
+        trackers?.meanderSet?.set(sib.id, JSON.parse(JSON.stringify(sib)));
+      }
+    }
+    const segA = pts[k], segB = pts[k + 1];
+    const orderedBase = span.reversed ? [baseB, baseA] : [baseA, baseB];
+    return {k, segA: [...segA], segB: [...segB], baseA: [...orderedBase[0]], baseB: [...orderedBase[1]], freeLo, freeHi};
+  }
   function stripMeanderOnShadow(shadow, def, byId, index, trackers) {
     const s = def.source || {};
-    const multi = Array.isArray(s.itemIds) && s.itemIds.length > 0 && (!s.trackId || s.origin === "altium" ||
-      (def.kind === "pair" && s.itemIds.length > 2) || (def.kind !== "pair" && s.itemIds.length > 1));
+    const multi = isMultiMeander(def);
     if (!multi && s.trackId && s.a && s.b) {
       const tr = byId.get(s.trackId);
       const span = tr ? findBaselineSpan(tr.points, s.a, s.b) : null;
@@ -1627,21 +1919,16 @@ globalThis.WaffleLength = (() => {
         pSpan = pTr ? findBaselineSpan(pTr.points, s.pa, s.pb) : null;
         if (!pTr || !pSpan) return {ok: false, reason: "Partner meander baseline segment could not be located."};
       }
-      const pts = tr.points.map(p => [...p]);
-      const pair = span.reversed ? [[...s.b], [...s.a]] : [[...s.a], [...s.b]];
-      pts.splice(span.lo, span.hi - span.lo + 1, ...pair);
-      tr.points = pts;
-      index?.replace(tr.id, tr, pts);
-      trackers?.modify.set(tr.id, {id: tr.id, set: {points: pts}});
+      const res = stripTrackBaseline(shadow, tr, span, s.a, s.b, def, index, trackers);
+      if (!res) return {ok: false, reason: "Meander baseline track segment could not be located."};
+      let pRes = null;
       if (pTr && pSpan) {
-        const pPts = pTr.points.map(p => [...p]);
-        const pPair = pSpan.reversed ? [[...s.pb], [...s.pa]] : [[...s.pa], [...s.pb]];
-        pPts.splice(pSpan.lo, pSpan.hi - pSpan.lo + 1, ...pPair);
-        pTr.points = pPts;
-        index?.replace(pTr.id, pTr, pPts);
-        trackers?.modify.set(pTr.id, {id: pTr.id, set: {points: pPts}});
+        pRes = stripTrackBaseline(shadow, pTr, pSpan, s.pa, s.pb, def, index, trackers);
+        if (!pRes) return {ok: false, reason: "Partner meander baseline segment could not be located."};
       }
-      return {ok: true, track: tr, k: span.lo, reversed: span.reversed, partnerTrack: pTr, pk: pSpan?.lo, pReversed: pSpan?.reversed, replaced: false};
+      return {ok: true, track: tr, k: res.k, reversed: span.reversed, segA: res.segA, segB: res.segB,
+        baseA: res.baseA, baseB: res.baseB, freeLo: res.freeLo, freeHi: res.freeHi,
+        partnerTrack: pTr, pk: pRes?.k, pReversed: pSpan?.reversed, pSegA: pRes?.segA, pSegB: pRes?.segB, pBaseA: pRes?.baseA, pBaseB: pRes?.baseB, replaced: false};
     }
     if (!s.a || !s.b) return {ok: false, reason: "Meander baseline endpoints are missing."};
     if (def.kind === "pair" && (!s.pa || !s.pb)) return {ok: false, reason: "Partner meander baseline endpoints are missing."};
@@ -1650,7 +1937,7 @@ globalThis.WaffleLength = (() => {
     const removeIds = new Set(members.map(i => i.id));
     for (const id of removeIds) {
       byId.delete(id);
-      index?.replace(id, {id, kind: "track", net: "", layer: def.layer, points: [[0, 0], [0, 0]]}, [[0, 0], [0, 0]]);
+      index?.replace(id, {id, kind: "track", net: "", layer: def.layer || "Top", points: []}, []);
       trackers?.remove.add(id);
       trackers?.modify.delete(id);
     }
@@ -1707,16 +1994,21 @@ globalThis.WaffleLength = (() => {
   const targetsHint = board => [{doc: board, items: [], fields: ["lengthTuning"]}];
   // byId: the board's objects by id when the caller keeps them (the editor's journal index); without it
   // the list is read once. A few removals are taken out by their place.
-  function applyPlan(board, plan, {byId} = {}) {
+  function applyPlan(board, plan, opt) {
     if (!plan) return;
-    byId ??= new Map((board.items || []).map(i => [i.id, i]));
+    const out = Array.isArray(opt) ? opt : opt?.out;
+    const byId = (!Array.isArray(opt) && opt?.byId) || new Map((board.items || []).map(i => [i.id, i]));
     for (const m of plan.modify || []) { const i = byId.get(m.id); if (i) Object.assign(i, JSON.parse(JSON.stringify(m.set))); }
     if (plan.remove?.length) {
       const objects = plan.remove.length <= 32 ? plan.remove.map(id => byId.get(id)) : null;
       if (objects?.every(Boolean) && new Set(objects).size === objects.length) for (const i of objects) { const at = board.items.indexOf(i); if (at >= 0) board.items.splice(at, 1); }
       else { const gone = new Set(plan.remove); board.items = board.items.filter(i => !gone.has(i.id)); }
     }
-    for (const i of plan.add || []) board.items.push(JSON.parse(JSON.stringify(i)));
+    for (const i of plan.add || []) {
+      const copy = JSON.parse(JSON.stringify(i));
+      board.items.push(copy);
+      if (Array.isArray(out)) out.push(copy);
+    }
     const mx = plan.meanders;
     if (mx && (mx.remove?.length || mx.set?.length)) {
       const drop = new Set(mx.remove || []);
@@ -1854,7 +2146,7 @@ globalThis.WaffleLength = (() => {
         kind: "pair", net: P, partner: N, layer: c.track.layer, width: c.track.width,
         trackId: c.track.id, a, b, partnerTrackId: c.other.id, pa, pb,
         params: {...opts, style: opts.style || "mitered", gap: opts.gap, sides: opts.sides || 1,
-          miter: opts.miter ?? 0.5, rounding: roundingOf(opts.rounding), amplitude: opts.amplitude ?? r.amplitude, align: "center"},
+          miter: opts.miter ?? 0.5, rounding: roundingOf(opts.rounding), amplitude: opts.amplitude ?? r.amplitude, side: opts.side ?? r.side, align: "center"},
         added: (r.addedP + r.addedN) / 2, excursions: r.excursions
       });
       return {r, modify: [trackPlan(c.track, c.k, r.p), trackPlan(c.other, c.ok, r.n)], tracks: [c.track, c.other], addedP: r.addedP, addedN: r.addedN, meander};
@@ -2137,7 +2429,7 @@ globalThis.WaffleLength = (() => {
       if (hitTr) editing = meandersOfTrack(board, hitTr.id).find(m => m.kind === mode && hitMeanderOnTrack(hitTr, m, o.at)) || null;
     }
     let stripped = null;
-    const stripTrackers = {add: new Map(), remove: new Set(), modify: new Map()};
+    const stripTrackers = {add: new Map(), remove: new Set(), modify: new Map(), meanderSet: new Map(), meanderRemove: new Set()};
     if (editing) {
       const workBoard = {...board, items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)};
       const workById = new Map(workBoard.items.map(i => [i.id, i]));
@@ -2146,7 +2438,7 @@ globalThis.WaffleLength = (() => {
         board = workBoard;
         const ep = editing.params || {};
         o = {...o};
-        for (const key of PARAM_KEYS) if (o[key] === undefined && ep[key] !== undefined) o[key] = ep[key];
+        for (const key of PARAM_KEYS) if (o[key] === undefined && ep[key] !== undefined && !(mode === "skew" && (key === "target" || key === "targetDelay" || key === "side"))) o[key] = ep[key];
       } else editing = null;
     }
     let track = stripped?.track || (o.trackId ? trackById(board, o.trackId) : null);
@@ -2157,7 +2449,7 @@ globalThis.WaffleLength = (() => {
     if (k == null && o.at) { const ns = nearestSegment(track ? [track] : tracks, o.at); if (ns) { track = ns.track; k = ns.k; } }
     if (k == null) { const c = candidateSegments(board, defs, net, o)[0]; if (!c) throw Error("This net has no routed segment to tune."); track = c.track; k = c.k; }
     const base = netLength(board, defs, net, o);
-    let partner = stripped?.partnerTrack || null, pSeg = stripped?.pk ?? null, pairInfo = null, pairGapUsed;
+    let partner = stripped?.partnerTrack || null, pSeg = stripped?.pk ?? null, pairInfo = null;
     if (mode !== "single") {
       pairInfo = pairPartner(board, net) || (editing?.partner ? {name: editing.partner, partner: editing.partner} : null);
       if (!pairInfo) throw Error("This net is not part of a differential pair.");
@@ -2200,17 +2492,16 @@ globalThis.WaffleLength = (() => {
     const near = new Map([[track.id, new Map([[k - 1, [seg.a[0], seg.a[1], gapGuess * 3]], [k + 1, [seg.b[0], seg.b[1], gapGuess * 3]]])]]);
     if (partner) { const pa = partner.points[pSeg], pb = partner.points[pSeg + 1]; near.set(partner.id, new Map([[pSeg - 1, [pa[0], pa[1], gapGuess * 3]], [pSeg + 1, [pb[0], pb[1], gapGuess * 3]]])); }
     const pr = pairInfo ? pairRule(board, pairInfo.name, track.layer) : null;
-    if (pr || partner) {
-      // Measured edge gap between the tuned segment and its partner bounds the pair gap.
-      const a = track.points[k], b = track.points[k + 1], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      const ns = partner ? nearestSegment([partner], mid) : null;
-      const measured = ns ? Math.sqrt(segPoint2(mid[0], mid[1], partner.points[ns.k][0], partner.points[ns.k][1], partner.points[ns.k + 1][0], partner.points[ns.k + 1][1])) - ((track.width || 0) + (partner.width || 0)) / 2 : null;
-      const gapPair = Math.min(pr?.gap ?? Infinity, measured ?? Infinity);
-      if (Number.isFinite(gapPair)) pairGapUsed = Math.max(0, gapPair - 1e-6);
-    }
+    const pairGapUsed = (pr || partner) ? measurePairGap(board, track, k, partner, null, pr) : undefined;
     let checkedGap, check;
-    const anchor = Math.max(0, Math.min(f.L, o.at ? (o.at[0] - seg.a[0]) * f.ux + (o.at[1] - seg.a[1]) * f.uy : 0));
-    let last = null, cursor = o.at || seg.a, capCache = new Map();
+    const initWin = mapWindowOnto(editing?.source?.a, editing?.source?.b, editing?.source?.window, seg.a, seg.b);
+    const rev0 = !!(initWin && editing?.params?.reverse);
+    const anchor = initWin
+      ? (rev0 ? initWin[1] : initWin[0])
+      : Math.max(0, Math.min(f.L, o.at ? (o.at[0] - seg.a[0]) * f.ux + (o.at[1] - seg.a[1]) * f.uy : 0));
+    let last = null, cursor = initWin
+      ? f.toWorld(rev0 ? initWin[0] : initWin[1], (params.side ?? 1) * (params.amplitude ?? 1))
+      : (o.at || seg.a), capCache = new Map();
     function compute(p) {
       const gap = params.gap ?? gapGuess;
       if (checkedGap !== gap) {
@@ -2225,11 +2516,16 @@ globalThis.WaffleLength = (() => {
       const common = {...params, side: sideNow, window, align: "start", reverse, clearanceFn: check, capCache, tolerance: tolerance / 4};
       let preview, length, plan, result;
       const mergeStripPlan = (mods) => {
-        if (!stripped?.replaced) return {add: [], remove: [], modify: mods};
-        const modById = new Map(mods.map(m => [m.id, m.set]));
-        const add = [...stripTrackers.add.values()].map(t => modById.has(t.id) ? {...t, ...modById.get(t.id)} : t);
-        const modify = mods.filter(m => !stripTrackers.add.has(m.id));
-        return {add, remove: [...stripTrackers.remove], modify};
+        const modById = new Map();
+        for (const [id, m] of stripTrackers.modify) {
+          if (!stripTrackers.remove.has(id) && !stripTrackers.add.has(id)) modById.set(id, m);
+        }
+        for (const m of mods) {
+          if (!stripTrackers.add.has(m.id)) modById.set(m.id, m);
+        }
+        const addMods = new Map(mods.filter(m => stripTrackers.add.has(m.id)).map(m => [m.id, m.set]));
+        const add = [...stripTrackers.add.values()].map(t => addMods.has(t.id) ? {...t, ...addMods.get(t.id)} : t);
+        return {add, remove: [...stripTrackers.remove], modify: [...modById.values()]};
       };
       if (mode === "single") {
         result = tune({...seg, length: base.length}, {...common, target, lead: Math.min(params.gap ?? gapGuess, 0.5)});
@@ -2251,7 +2547,7 @@ globalThis.WaffleLength = (() => {
         const {tTrack, tk, partnerSide} = skewTarget;
         const ts = segmentOf(tTrack, tk);
         const need = Math.max(0, target - startLength);
-        result = tuneSkew(ts, partnerSide, {...common, side: undefined, extra: need, pairGap: pairGapUsed, maxUncoupled: pr?.maxUncoupled ?? o.maxUncoupled, uncoupledUsed: o.uncoupledUsed, window: undefined});
+        result = tuneSkew(ts, partnerSide, {...common, side: undefined, extra: need, pairGap: pairGapUsed, maxUncoupled: pr?.maxUncoupled ?? o.maxUncoupled, uncoupledUsed: o.uncoupledUsed});
         const mp = trackPlan(tTrack, tk, result.points);
         const lp = (skewTarget.shorter ? base.length : partnerLen.length) + result.added;
         length = lp;
@@ -2271,9 +2567,8 @@ globalThis.WaffleLength = (() => {
       // Tuning sleeve: the band along the segment the pattern may grow into (its current and largest
       // amplitude), and the part of it already used, coloured by the target status as it is dragged.
       const ampNow = result.amplitude ?? params.amplitude ?? 1, ampMax = Math.max(ampNow, params.maxAmplitude ?? ampNow * 1.5), two = params.sides === 2 || mode === "pair";
-      const band = (t0, t1, a) => { const lo = two ? -a : 0, hi = a; return [f.toWorld(t0, lo * sideNow), f.toWorld(t1, lo * sideNow), f.toWorld(t1, hi * sideNow), f.toWorld(t0, hi * sideNow)]; };
-      const sleeve = {outer: band(0, f.L, ampMax), used: band(window[0], window[1], ampNow), status, fraction: Math.min(1, Math.max(0, ratio))};
-      last = {preview, length, target, tolerance, progressRatio: ratio, gauge, plan, result, window: window.map(x => f.toWorld(x, 0)), mode, sleeve};
+      const sleeve = {outer: sleeveBand(f, 0, f.L, ampMax, sideNow, two), used: sleeveBand(f, window[0], window[1], ampNow, sideNow, two), status, fraction: Math.min(1, Math.max(0, ratio))};
+      last = {preview, length, target, tolerance, progressRatio: ratio, gauge, plan, result, window: window.map(x => f.toWorld(x, 0)), windowSpan: [window[0], window[1]], reverse, mode, sleeve};
       return last;
     }
     const session = {
@@ -2283,6 +2578,10 @@ globalThis.WaffleLength = (() => {
       set(next) {
         Object.assign(params, next);
         if ("rounding" in next) params.rounding = roundingOf(next.rounding);
+        if (Number.isFinite(next.amplitude) && next.amplitude > 0) {
+          if (next.maxAmplitude === undefined && params.maxAmplitude != null && params.amplitude > params.maxAmplitude) params.maxAmplitude = params.amplitude;
+          if (next.minAmplitude === undefined && params.minAmplitude != null && params.amplitude < params.minAmplitude) params.minAmplitude = params.amplitude;
+        }
         if (Number.isFinite(next.target) && next.target > 0) {
           target = next.target;
           if (timed) o.targetDelay = timed.startDelay + (target - startLength) * timed.delayPerMm;
@@ -2302,6 +2601,7 @@ globalThis.WaffleLength = (() => {
         else if (k === "Tab") return {properties: session.properties()};
         else return null;
         if (params.maxAmplitude != null && params.amplitude > params.maxAmplitude) params.maxAmplitude = params.amplitude;
+        if (params.minAmplitude != null && params.amplitude < params.minAmplitude) params.minAmplitude = params.amplitude;
         capCache = new Map();
         return compute(cursor);
       },
@@ -2311,27 +2611,48 @@ globalThis.WaffleLength = (() => {
         if (!last) compute(cursor);
         invalidate(board, [net, partner?.net].filter(Boolean));
         const out = {...last.plan}, res = last.result;
+        const activeTrack = mode === "skew" ? skewTarget.tTrack : track;
+        const activeK = mode === "skew" ? skewTarget.tk : k;
+        const touchedIds = new Set([activeTrack.id, ...(partner ? [partner.id] : []), ...(stripped?.track ? [stripped.track.id] : []), ...(stripped?.partnerTrack ? [stripped.partnerTrack.id] : [])]);
+        const extraMap = new Map();
+        for (const [mid, m] of stripTrackers.meanderSet) if (!editing || mid !== editing.id) extraMap.set(mid, m);
+        for (const tid of touchedIds) for (const sib of meandersOfTrack(board, tid)) {
+          if ((!editing || sib.id !== editing.id) && sib.sig != null && !extraMap.has(sib.id)) extraMap.set(sib.id, JSON.parse(JSON.stringify(sib)));
+        }
+        const extraSet = [...extraMap.values()];
         if (res && (res.added > 1e-6 || (res.addedP + res.addedN) / 2 > 1e-6)) {
           const addedVal = mode === "pair" ? (res.addedP + res.addedN) / 2 : res.added;
-          const activeTrack = mode === "skew" ? skewTarget.tTrack : track;
-          const activeK = mode === "skew" ? skewTarget.tk : k;
           const activeSeg = segmentOf(activeTrack, activeK);
+          const segLen = Math.hypot(activeSeg.b[0] - activeSeg.a[0], activeSeg.b[1] - activeSeg.a[1]);
+          const winSpan = clampWindow(last.windowSpan, segLen, true);
+          const sameAsStripped = activeTrack.id === stripped?.track?.id;
+          const outA = sameAsStripped && stripped?.baseA ? stripped.baseA : activeSeg.a;
+          const outB = sameAsStripped && stripped?.baseB ? stripped.baseB : activeSeg.b;
+          const outWin = mapWindowOnto(activeSeg.a, activeSeg.b, winSpan, outA, outB) || winSpan;
+          const outPA = sameAsStripped && stripped?.pBaseA ? stripped.pBaseA : partner?.points[pSeg];
+          const outPB = sameAsStripped && stripped?.pBaseB ? stripped.pBaseB : partner?.points[pSeg + 1];
           const def = buildMeanderDef({
             id: editing?.id, name: editing?.name, kind: mode,
             net: activeTrack.net, partner: mode === "pair" ? partner.net : mode === "skew" ? (skewTarget.shorter ? partner.net : net) : undefined,
             layer: activeTrack.layer, width: activeTrack.width,
-            trackId: activeTrack.id, a: activeSeg.a, b: activeSeg.b,
-            ...(mode === "pair" ? {partnerTrackId: partner.id, pa: partner.points[pSeg], pb: partner.points[pSeg + 1]} : {}),
-            window: last.window ? [0, Math.hypot(activeSeg.b[0] - activeSeg.a[0], activeSeg.b[1] - activeSeg.a[1])] : undefined,
-            params: {...params, target, tolerance, ...(o.targetDelay != null ? {targetDelay: o.targetDelay} : {}), side: res.side ?? params.side},
+            trackId: activeTrack.id, a: outA, b: outB,
+            ...(mode === "pair" ? {partnerTrackId: partner.id, pa: outPA, pb: outPB} : {}),
+            window: outWin,
+            params: {...params, style: mode === "skew" ? "sawtooth" : res.style || params.style, align: "start", reverse: !!last.reverse, target, tolerance, ...(o.targetDelay != null ? {targetDelay: o.targetDelay} : {}), side: res.side ?? params.side},
             added: addedVal, excursions: res.excursions
           });
           const sigBoard = {...board, items: board.items.map(i => ({...i}))};
           applyPlan(sigBoard, out);
-          finalizeMeanderSigs(sigBoard, defs, [def]);
-          out.meanders = {set: [def], remove: []};
-        } else if (editing) {
-          out.meanders = {set: [], remove: [editing.id]};
+          const allSet = [def, ...extraSet];
+          finalizeMeanderSigs(sigBoard, defs, allSet);
+          out.meanders = {set: allSet, remove: []};
+        } else if (editing || extraSet.length) {
+          if (extraSet.length) {
+            const sigBoard = {...board, items: board.items.map(i => ({...i}))};
+            applyPlan(sigBoard, out);
+            finalizeMeanderSigs(sigBoard, defs, extraSet);
+          }
+          out.meanders = {set: extraSet, remove: editing ? [editing.id] : []};
         }
         return out;
       },
@@ -2348,14 +2669,7 @@ globalThis.WaffleLength = (() => {
     g.save();
     // Tuning sleeve (world space): dashed outline of the available band, tinted fill of the used part.
     const sv = overlay.sleeve;
-    if (sv) {
-      const poly = pts => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); };
-      const c = SLEEVE[sv.status] || SLEEVE.short;
-      poly(sv.outer); g.globalAlpha = 0.08; g.fillStyle = c; g.fill();
-      g.globalAlpha = 0.7; g.strokeStyle = c; g.lineWidth = 1 / view.scale; g.setLineDash?.([4 / view.scale, 3 / view.scale]); g.stroke(); g.setLineDash?.([]);
-      poly(sv.used); g.globalAlpha = 0.18; g.fill();
-      g.globalAlpha = 1;
-    }
+    if (sv) drawSleeveBox(g, sv.outer, SLEEVE[sv.status] || SLEEVE.short, view, 0.7, sv.used);
     for (const t of overlay.preview || []) {
       g.beginPath(); t.points.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
       g.strokeStyle = view.copper ? view.copper(t.layer) : "#ff0000"; g.globalAlpha = 0.85; g.lineWidth = Math.max(t.width || 0.15, 1.2 / view.scale);
@@ -2379,6 +2693,176 @@ globalThis.WaffleLength = (() => {
     g.fillStyle = ga.status === "within" ? "#7fd18f" : ga.status === "long" ? "#e8956e" : "#f0a32e"; g.fillRect(x, y, W * ga.fraction, H);
     g.font = "500 11px ui-monospace, Menlo, monospace"; g.fillStyle = "#e2e2e2"; g.textBaseline = "alphabetic";
     g.fillText(ga.text + "  " + (ga.delta >= 0 ? "+" : "") + ga.delta.toFixed(3), x, y - 5);
+    g.restore();
+  }
+  // Post-placement editable meander geometry: bounding sleeve + start/end/amplitude handles.
+  function meanderGrips(board, meanderId) {
+    const def = meanderById(board, meanderId);
+    if (!def || !def.source?.a || !def.source?.b) return null;
+    const f = frame(def.source.a, def.source.b);
+    if (!(f.L > 1e-4)) return null;
+    const [w0, w1] = clampWindow(def.source.window, f.L, true);
+    const amp = Math.max(MIN_AMPLITUDE, def.params?.amplitude ?? 1);
+    const side = def.params?.side === -1 ? -1 : 1;
+    const two = def.params?.sides === 2 || def.kind === "pair";
+    const sleeve = sleeveBand(f, w0, w1, amp, side, two);
+    const midT = (w0 + w1) / 2;
+    return {
+      meanderId: def.id, def, f, window: [w0, w1], amplitude: amp, side, two, sleeve,
+      handles: [
+        {name: "start", at: f.toWorld(w0, 0), axis: "along"},
+        {name: "end", at: f.toWorld(w1, 0), axis: "along"},
+        {name: "amplitude", at: f.toWorld(midT, amp * side), axis: "across"}
+      ]
+    };
+  }
+  function resizeAt(board, selectedIds, at, radius = 0.5) {
+    if (!board || !at) return null;
+    const ids = meandersOfSelection(board, selectedIds);
+    if (!ids.length) return null;
+    let best = null, bd = radius;
+    for (const id of ids) {
+      const g = meanderGrips(board, id);
+      if (!g) continue;
+      for (const h of g.handles) {
+        const d = Math.hypot(at[0] - h.at[0], at[1] - h.at[1]);
+        if (d <= bd) { bd = d; best = {meanderId: id, handle: h.name, grip: h, def: g.def}; }
+      }
+    }
+    return best;
+  }
+  function beginResize(board, defs, meanderId, handle, opts = {}) {
+    const def = meanderById(board, meanderId);
+    const g = meanderGrips(board, meanderId);
+    if (!def || !g) return null;
+    const f = g.f;
+    const effRules = globalThis.WaffleRules?.effective?.(board, opts.project) ?? board.rules;
+    const workBoard = {...board, rules: effRules,
+      items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)};
+    const workById = new Map(workBoard.items.map(i => [i.id, i]));
+    const trackers = {add: new Map(), remove: new Set(), modify: new Map(), meanderSet: new Map(), meanderRemove: new Set()};
+    const stripped = stripMeanderOnShadow(workBoard, def, workById, null, trackers);
+    if (!stripped.ok) return null;
+    const index = obstacles(workBoard, defs, {project: opts.project});
+    const untouchedAltium = def.source?.origin === "altium" && def.sig == null;
+    let cachedNeed;
+    if (opts.needOverride != null) cachedNeed = opts.needOverride;
+    else if (!Number.isFinite(opts.extraDelay) && (opts.target != null || (!untouchedAltium && opts.extra == null && def.params?.target != null))) {
+      const tWant = opts.target ?? def.params?.target;
+      const baseCur = def.kind === "pair" && def.partner
+        ? (netLength(workBoard, defs, def.net, opts).length + netLength(workBoard, defs, def.partner, opts).length) / 2
+        : netLength(workBoard, defs, def.net, opts).length;
+      cachedNeed = tWant - baseCur;
+    }
+    const baselineSnap = saveShadow(workBoard, workById, trackers, [stripped.track, stripped.partnerTrack]);
+    const minAlong = stripped.freeLo ?? 0, maxAlong = stripped.freeHi ?? f.L;
+    let curWin = [...g.window], curAmp = g.amplitude, curSide = g.side;
+    let lastPlan = null, lastOverlay = null, lastResult = null, lastCapAmp = null, lastCapSide = null;
+    const capCache = new Map();
+    function update(p) {
+      const along = Math.max(minAlong, Math.min(maxAlong, (p[0] - def.source.a[0]) * f.ux + (p[1] - def.source.a[1]) * f.uy));
+      const across = (p[0] - def.source.a[0]) * f.vx + (p[1] - def.source.a[1]) * f.vy;
+      const minSpan = Math.min(maxAlong - minAlong, Math.max((def.params?.gap ?? 0.3) * 1.5, 0.2));
+      let nextWin = [...curWin], nextAmp = curAmp, nextSide = curSide;
+      if (handle === "start") nextWin = [Math.min(along, curWin[1] - minSpan), curWin[1]];
+      else if (handle === "end") nextWin = [curWin[0], Math.max(along, curWin[0] + minSpan)];
+      else if (handle === "amplitude") {
+        if (def.kind !== "skew") nextSide = across >= 0 ? 1 : -1;
+        nextAmp = Math.max(MIN_AMPLITUDE, Math.abs(across));
+      }
+      nextWin = [round6(Math.max(minAlong, Math.min(maxAlong, nextWin[0]))), round6(Math.max(minAlong, Math.min(maxAlong, nextWin[1])))];
+      nextAmp = round6(nextAmp);
+      if (lastResult && nextWin[0] === curWin[0] && nextWin[1] === curWin[1] && nextAmp === curAmp && nextSide === curSide) {
+        if (lastOverlay?.gauge) lastOverlay.gauge.at = [...p];
+        return lastResult;
+      }
+      curWin = nextWin; curAmp = nextAmp; curSide = nextSide;
+      if (curAmp !== lastCapAmp || curSide !== lastCapSide) { capCache.clear(); lastCapAmp = curAmp; lastCapSide = curSide; }
+      restoreShadow(workBoard, workById, index, trackers, baselineSnap, [def.net, def.partner].filter(Boolean));
+      const patch = {
+        ...opts,
+        preStripped: stripped,
+        ...(cachedNeed !== undefined ? {needOverride: cachedNeed} : {}),
+        capCache,
+        bestEffort: true,
+        revision: undefined,
+        window: [curWin[0], curWin[1]],
+        align: "start",
+        reverse: false,
+        amplitude: curAmp,
+        side: curSide
+      };
+      const r = retuneOneOnShadow(workBoard, defs, index, workById, trackers, def, patch);
+      const isShort = r.ok && !r.reached && r.shortfall > 0;
+      let plan, preview = [], status, added;
+      if (r.ok) {
+        plan = {
+          add: [...trackers.add.values()],
+          remove: [...trackers.remove],
+          modify: [...trackers.modify.values()],
+          meanders: {set: [...trackers.meanderSet.values()], remove: [...trackers.meanderRemove]},
+          fixed: [{id: def.id, name: def.name, net: def.net, added: r.added, collapsed: !!r.collapsed}],
+          failed: isShort ? [{id: def.id, name: def.name, net: def.net, reason: "Shortfall " + r.shortfall.toFixed(3) + " mm", shortfall: r.shortfall}] : []
+        };
+        for (const m of plan.modify) {
+          const it = workById.get(m.id);
+          if (it && m.set?.points) preview.push({id: m.id, points: m.set.points, width: it.width, layer: it.layer, net: it.net});
+        }
+        for (const a of plan.add) if (a.kind === "track") preview.push(a);
+        added = r.added ?? def.added ?? 0;
+        status = isShort ? "short" : "within";
+      } else {
+        plan = {add: [], remove: [], modify: [], meanders: {set: [], remove: []}, fixed: [], failed: [{id: def.id, name: def.name, net: def.net, reason: r.reason || "No room", shortfall: r.shortfall}]};
+        added = def.added ?? 0;
+        status = "short";
+      }
+      lastPlan = plan;
+      const shortNote = !r.ok ? " · no room" : isShort ? " (" + r.shortfall.toFixed(3) + " mm short)" : "";
+      const gauge = {
+        at: [...p], length: added, target: added + (r.shortfall || 0), tolerance: 0.05, ratio: 1, status, fraction: 1, windowFrom: 0.85, windowTo: 1,
+        text: (handle === "amplitude" ? "Amplitude " + curAmp.toFixed(2) + " mm" : "Span " + (curWin[1] - curWin[0]).toFixed(2) + " mm") + " · +" + added.toFixed(3) + " mm" + shortNote
+      };
+      lastOverlay = {
+        preview,
+        sleeve: {outer: sleeveBand(f, 0, f.L, curAmp, curSide, g.two), used: sleeveBand(f, curWin[0], curWin[1], curAmp, curSide, g.two), status, fraction: 1},
+        gauge
+      };
+      lastResult = {plan, overlay: lastOverlay, gauge, window: [...curWin], amplitude: curAmp, side: curSide};
+      return lastResult;
+    }
+    return {
+      meanderId, handle,
+      move(p) { return update(p); },
+      overlay() { return lastOverlay; },
+      commit() {
+        if (!lastPlan) return {add: [], remove: [], modify: [], meanders: {set: [], remove: []}};
+        if (lastPlan.meanders?.set?.length) finalizeMeanderSigs(workBoard, defs, lastPlan.meanders.set);
+        return lastPlan;
+      },
+      cancel() { lastPlan = null; lastOverlay = null; lastResult = null; }
+    };
+  }
+  function drawSelected(g, board, selectedIds, view) {
+    const ids = meandersOfSelection(board, selectedIds);
+    if (!ids.length) return;
+    g.save();
+    for (const id of ids) {
+      const gr = meanderGrips(board, id);
+      if (!gr) continue;
+      drawSleeveBox(g, gr.sleeve, SLEEVE.within, view, 0.75);
+      const r = 4.5 / view.scale;
+      for (const h of gr.handles) {
+        g.beginPath();
+        if (h.name === "amplitude") {
+          g.moveTo(h.at[0], h.at[1] - r); g.lineTo(h.at[0] + r, h.at[1]);
+          g.lineTo(h.at[0], h.at[1] + r); g.lineTo(h.at[0] - r, h.at[1]); g.closePath();
+        } else {
+          g.rect(h.at[0] - r, h.at[1] - r, 2 * r, 2 * r);
+        }
+        g.globalAlpha = 1; g.fillStyle = "#ffffff"; g.fill();
+        g.lineWidth = 1.5 / view.scale; g.strokeStyle = SLEEVE.within; g.stroke();
+      }
+    }
     g.restore();
   }
 
@@ -2525,7 +3009,7 @@ globalThis.WaffleLength = (() => {
   }
   function restoreShadow(shadow, byId, index, trackers, snap, nets) {
     for (const id of trackers.add.keys()) {
-      if (!snap.add.has(id)) index?.replace(id, {id, kind: "track", net: "", layer: "Top", points: [[0, 0], [0, 0]]}, [[0, 0], [0, 0]]);
+      if (!snap.add.has(id)) index?.replace(id, {id, kind: "track", net: "", layer: "Top", points: []}, []);
     }
     shadow.items = snap.items;
     byId.clear();
@@ -2541,10 +3025,64 @@ globalThis.WaffleLength = (() => {
     trackers.meanderRemove.clear(); for (const k of snap.meanderRemove) trackers.meanderRemove.add(k);
     invalidate(shadow, nets);
   }
+  function measurePairGap(board, track, k, partnerTrack, pk, pr) {
+    if (!track || (!partnerTrack && !pr)) return undefined;
+    if (pr === undefined) pr = pairRule(board, pairPartner(board, track.net)?.name || "", track.layer);
+    let measured = null;
+    if (partnerTrack) {
+      const a = track.points[k], b = track.points[k + 1], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const ns = pk != null ? {k: pk} : nearestSegment([partnerTrack], mid);
+      if (ns) measured = Math.sqrt(segPoint2(mid[0], mid[1], partnerTrack.points[ns.k][0], partnerTrack.points[ns.k][1], partnerTrack.points[ns.k + 1][0], partnerTrack.points[ns.k + 1][1])) - ((track.width || 0) + (partnerTrack.width || 0)) / 2;
+    }
+    const gp = Math.min(pr?.gap ?? Infinity, Number.isFinite(measured) ? measured : Infinity);
+    return Number.isFinite(gp) ? Math.max(0, gp - 1e-6) : undefined;
+  }
+  function relocateBaselineSeg(track, k, segA, segB, baseA, baseB, winA, winB, rawWin) {
+    const pts = track?.points;
+    if (!Array.isArray(pts) || pts.length < 2) return k;
+    if (segA && segB && k >= 0 && k + 1 < pts.length && ptNear(pts[k], segA) && ptNear(pts[k + 1], segB)) return k;
+    let sp = (segA && segB) ? findBaselineSpan(pts, segA, segB) : null;
+    if (!sp && baseA && baseB) sp = findBaselineSpan(pts, baseA, baseB);
+    if (!sp) return k;
+    if (sp.hi <= sp.lo + 1) return sp.lo;
+    const spanA = pts[sp.lo], spanB = pts[sp.hi], bf = frame(spanA, spanB);
+    if (!(bf.L > 1e-6)) return sp.lo;
+    const proj = p => (p[0] - spanA[0]) * bf.ux + (p[1] - spanA[1]) * bf.uy;
+    const perp = p => (p[0] - spanA[0]) * bf.vx + (p[1] - spanA[1]) * bf.vy;
+    let wLo = 0, wHi = bf.L;
+    const rf = winA && winB ? frame(winA, winB) : null;
+    if (rf && rf.L > 1e-6) {
+      const hasWin = Array.isArray(rawWin) && rawWin.length === 2;
+      const p0 = hasWin ? rf.toWorld(rawWin[0], 0) : winA;
+      const p1 = hasWin ? rf.toWorld(rawWin[1], 0) : winB;
+      const t0 = proj(p0), t1 = proj(p1);
+      wLo = Math.max(0, Math.min(bf.L, Math.min(t0, t1)));
+      wHi = Math.min(bf.L, Math.max(0, Math.max(t0, t1)));
+      if (wHi <= wLo + 1e-6) { wLo = 0; wHi = bf.L; }
+    }
+    const wMid = (wLo + wHi) / 2;
+    let bestJ = sp.lo, bestOv = -1, bestDist = Infinity, bestLen = -1;
+    for (let j = sp.lo; j < sp.hi; j++) {
+      const pa = pts[j], pb = pts[j + 1];
+      if (Math.abs(perp(pa)) > 1e-4 || Math.abs(perp(pb)) > 1e-4) continue;
+      const t0 = proj(pa), t1 = proj(pb), sLo = Math.min(t0, t1), sHi = Math.max(t0, t1), len = sHi - sLo;
+      if (!(len > 1e-6)) continue;
+      const ov = Math.max(0, Math.min(sHi, wHi) - Math.max(sLo, wLo));
+      const dist = ov > 0 ? 0 : (wMid < sLo ? sLo - wMid : wMid > sHi ? wMid - sHi : 0);
+      if (ov > bestOv + 1e-6 || (Math.abs(ov - bestOv) <= 1e-6 && (dist < bestDist - 1e-6 || (Math.abs(dist - bestDist) <= 1e-6 && len > bestLen)))) {
+        bestOv = ov; bestDist = dist; bestLen = len; bestJ = j;
+      }
+    }
+    return bestJ;
+  }
   function retuneOneOnShadow(shadow, defs, index, byId, trackers, def, opts = {}) {
     const stripped = opts.preStripped || stripMeanderOnShadow(shadow, def, byId, index, trackers);
     if (!stripped.ok) return {ok: false, added: 0, reason: stripped.reason};
     const merged = {...(def.params || {}), ...cleanMeanderParams(opts)};
+    if (opts.amplitude != null && Number.isFinite(opts.amplitude)) {
+      if (opts.maxAmplitude === undefined && merged.maxAmplitude != null && merged.amplitude > merged.maxAmplitude) merged.maxAmplitude = merged.amplitude;
+      if (opts.minAmplitude === undefined && merged.minAmplitude != null && merged.amplitude < merged.minAmplitude) merged.minAmplitude = merged.amplitude;
+    }
     // Cap inherited rule-wide tolerances (e.g. Altium TOLERANCE=500mil) so pattern solver & collapse checks stay accurate.
     const tol = opts.tolerance ?? Math.min(merged.tolerance ?? 0.01, 0.05);
     const byDelay = Number.isFinite(opts.extraDelay);
@@ -2563,7 +3101,6 @@ globalThis.WaffleLength = (() => {
     } else {
       need = def.added ?? 0;
     }
-    const tr = stripped.track, k = stripped.k;
     const putPoints = (track, ptList) => {
       track.points = ptList;
       index?.replace(track.id, track, ptList);
@@ -2575,68 +3112,80 @@ globalThis.WaffleLength = (() => {
       invalidate(shadow, [def.net, def.partner].filter(Boolean));
       return {ok: true, collapsed: true, added: 0, addedP: 0, addedN: 0};
     }
+    const tr = stripped.track, rawWin = opts.window ?? def.source?.window;
+    const winRefA = def.source?.a || stripped.baseA, winRefB = def.source?.b || stripped.baseB;
+    const k = opts.preStripped
+      ? relocateBaselineSeg(tr, stripped.k, stripped.segA, stripped.segB, stripped.baseA || def.source?.a, stripped.baseB || def.source?.b, winRefA, winRefB, rawWin)
+      : stripped.k;
     const seg = segmentOf(tr, k), trim = (merged.gap || 0.3) * 3;
+    const segLen = Math.hypot(seg.b[0] - seg.a[0], seg.b[1] - seg.a[1]);
+    const winOpt = mapWindowOnto(def.source?.a, def.source?.b, rawWin, seg.a, seg.b);
     const skip = new Map([[tr.id, new Set([k])]]);
     const near = new Map([[tr.id, new Map([[k - 1, [...seg.a, trim]], [k + 1, [...seg.b, trim]]])]]);
+    const checker = (extra = {}) => index.checker({
+      net: def.net, layer: tr.layer, clearance: clearanceRule(shadow, def.net, "", tr.layer),
+      gap: merged.gap ?? Math.max(2 * (tr.width || 0.15), 0.2), skip, near,
+      clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer), ...extra
+    });
+    const tuneBase = {...merged, ...(winOpt ? {window: winOpt} : {}), ...(opts.capCache ? {capCache: opts.capCache} : {}),
+      tolerance: tol, extra: need, target: undefined, align: merged.align || (winOpt ? "start" : "center")};
+    const finishBranch = (kind, {result, points, partner = null, params, added, invNets, extra = null}) => {
+      putPoints(tr, trackPlan(tr, k, points).set.points);
+      if (partner) putPoints(partner.track, trackPlan(partner.track, partner.k, partner.points).set.points);
+      const a = stripped.baseA || seg.a, b = stripped.baseB || seg.b, w = winOpt || [0, segLen];
+      const window = mapWindowOnto(seg.a, seg.b, w, a, b) || [0, Math.hypot(b[0] - a[0], b[1] - a[1])];
+      const updated = buildMeanderDef({
+        id: def.id, name: def.name, kind, net: def.net, ...(kind !== "single" ? {partner: def.partner} : {}),
+        layer: tr.layer, width: tr.width, trackId: tr.id, a, b, window,
+        ...(partner ? {partnerTrackId: partner.track.id, pa: stripped.pBaseA || partner.seg.a, pb: stripped.pBaseB || partner.seg.b} : {}),
+        params: {...merged, amplitude: opts.amplitude ?? merged.amplitude ?? result.amplitude, ...params},
+        added, excursions: result.excursions
+      });
+      trackers.meanderSet.set(def.id, updated); trackers.meanderRemove.delete(def.id);
+      invalidate(shadow, invNets);
+      return {ok: result.reached || !!opts.bestEffort, reached: result.reached, added, shortfall: result.shortfall, def: updated, ...extra};
+    };
     if (def.kind === "pair" && stripped.partnerTrack) {
-      const pTr = stripped.partnerTrack, pk = stripped.pk, pSeg = segmentOf(pTr, pk);
+      const pTr = stripped.partnerTrack;
+      const pRawWin = Array.isArray(rawWin) && rawWin.length === 2 && winRefA && winRefB ? rawWin : null;
+      const pk = opts.preStripped
+        ? relocateBaselineSeg(pTr, stripped.pk, stripped.pSegA, stripped.pSegB, stripped.pBaseA || def.source?.pa, stripped.pBaseB || def.source?.pb,
+            pRawWin ? winRefA : (def.source?.pa || stripped.pBaseA), pRawWin ? winRefB : (def.source?.pb || stripped.pBaseB), pRawWin)
+        : stripped.pk;
+      const pSeg = segmentOf(pTr, pk);
       skip.set(pTr.id, new Set([pk]));
       near.set(pTr.id, new Map([[pk - 1, [...pSeg.a, trim]], [pk + 1, [...pSeg.b, trim]]]));
-      const pr = pairRule(shadow, pairPartner(shadow, def.net)?.name || "", tr.layer);
-      const mid = [(seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2];
-      const measured = Math.sqrt(segPoint2(mid[0], mid[1], pSeg.a[0], pSeg.a[1], pSeg.b[0], pSeg.b[1])) - ((tr.width || 0) + (pTr.width || 0)) / 2;
-      const pairGap = Math.max(0, Math.min(pr?.gap ?? Infinity, Number.isFinite(measured) ? measured : Infinity) - 1e-6);
-      const check = index.checker({net: def.net, partner: def.partner, pairGap: Number.isFinite(pairGap) ? pairGap : 0, layer: tr.layer,
-        clearance: clearanceRule(shadow, def.net, "", tr.layer), gap: merged.gap ?? Math.max(2 * (tr.width || 0.15), 0.2),
-        skip, near, clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer)});
-      const r = tunePair({...seg, length: 0}, {...pSeg, length: 0}, {...merged, tolerance: tol, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
+      const pairGap = measurePairGap(shadow, tr, k, pTr, pk);
+      const check = checker({partner: def.partner, ...(pairGap != null ? {pairGap} : {})});
+      const r = tunePair({...seg, length: 0}, {...pSeg, length: 0}, {...tuneBase, clearanceFn: check});
       if (!r.ok || (r.addedP + r.addedN) / 2 <= 1e-6) return {ok: false, added: 0, reason: r.reason || "No room to tune pair meander"};
-      putPoints(tr, trackPlan(tr, k, r.p).set.points);
-      putPoints(pTr, trackPlan(pTr, pk, r.n).set.points);
-      const updated = buildMeanderDef({
-        id: def.id, name: def.name, kind: "pair", net: def.net, partner: def.partner, layer: tr.layer, width: tr.width,
-        trackId: tr.id, a: seg.a, b: seg.b, partnerTrackId: pTr.id, pa: pSeg.a, pb: pSeg.b,
-        params: {...merged, amplitude: merged.amplitude ?? r.amplitude}, added: (r.addedP + r.addedN) / 2, excursions: r.excursions
-      });
-      trackers.meanderSet.set(def.id, updated); trackers.meanderRemove.delete(def.id);
-      invalidate(shadow, [def.net, def.partner]);
-      return {ok: r.reached, added: (r.addedP + r.addedN) / 2, addedP: r.addedP, addedN: r.addedN, shortfall: r.shortfall, def: updated};
+      return finishBranch("pair", {result: r, points: r.p, partner: {track: pTr, k: pk, seg: pSeg, points: r.n},
+        params: {side: opts.side ?? r.side ?? merged.side}, added: (r.addedP + r.addedN) / 2,
+        invNets: [def.net, def.partner], extra: {addedP: r.addedP, addedN: r.addedN}});
     }
     if (def.kind === "skew" && def.partner) {
-      const check = index.checker({net: def.net, partner: def.partner, layer: tr.layer, clearance: clearanceRule(shadow, def.net, "", tr.layer),
-        gap: merged.gap ?? Math.max(2 * (tr.width || 0.15), 0.2), skip, near, clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer)});
-      const partnerSide = merged.side ? -merged.side : 1;
-      const r = tuneSkew({...seg, length: 0}, partnerSide, {...merged, tolerance: tol, extra: need, target: undefined, clearanceFn: check});
+      const pTracks = (shadow.items || []).filter(i => i.kind === "track" && i.net === def.partner && i.layer === tr.layer && i.points?.length > 1);
+      const mid = [(seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2];
+      const pNs = nearestSegment(pTracks, mid);
+      const pairGap = pNs ? measurePairGap(shadow, tr, k, pNs.track, pNs.k) : undefined;
+      const check = checker({partner: def.partner, ...(pairGap != null ? {pairGap} : {})});
+      const fSeg = frame(seg.a, seg.b);
+      const fallbackSide = pNs ? Math.sign((pNs.track.points[pNs.k][0] - seg.a[0]) * fSeg.vx + (pNs.track.points[pNs.k][1] - seg.a[1]) * fSeg.vy) || 1 : 1;
+      const partnerSide = merged.side ? -merged.side : fallbackSide;
+      const r = tuneSkew({...seg, length: 0}, partnerSide, {...tuneBase, ...(pairGap != null ? {pairGap} : {}), clearanceFn: check});
       if (r.added <= 1e-6) return {ok: false, added: 0, reason: ("reason" in r && r.reason) || "No room for skew bumps"};
-      putPoints(tr, trackPlan(tr, k, r.points).set.points);
-      const updated = buildMeanderDef({
-        id: def.id, name: def.name, kind: "skew", net: def.net, partner: def.partner, layer: tr.layer, width: tr.width,
-        trackId: tr.id, a: seg.a, b: seg.b, params: {...merged, style: "sawtooth", amplitude: merged.amplitude ?? r.amplitude},
-        added: r.added, excursions: r.excursions
-      });
-      trackers.meanderSet.set(def.id, updated); trackers.meanderRemove.delete(def.id);
-      invalidate(shadow, [def.net]);
-      return {ok: r.reached, added: r.added, shortfall: r.shortfall, def: updated};
+      return finishBranch("skew", {result: r, points: r.points,
+        params: {style: "sawtooth", side: r.side ?? merged.side, align: tuneBase.align}, added: r.added, invNets: [def.net]});
     }
-    const check = index.checker({net: def.net, layer: tr.layer, clearance: clearanceRule(shadow, def.net, "", tr.layer),
-      gap: merged.gap ?? Math.max(2 * (tr.width || 0.15), 0.2), skip, near, clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer)});
-    let res = tune({...seg, length: 0}, {...merged, tolerance: tol, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
+    const check = checker();
+    let res = tune({...seg, length: 0}, {...tuneBase, clearanceFn: check});
     if (!res.reached && opts.side == null && merged.side == null) {
-      const other = tune({...seg, length: 0}, {...merged, tolerance: tol, side: -1, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
+      const other = tune({...seg, length: 0}, {...tuneBase, side: -1, clearanceFn: check});
       if (other.added > res.added + 1e-6) res = other;
     }
     if (res.added <= 1e-6) return {ok: false, added: 0, reason: "No room to regenerate meander on baseline segment"};
-    putPoints(tr, trackPlan(tr, k, res.points).set.points);
-    const updated = buildMeanderDef({
-      id: def.id, name: def.name, kind: "single", net: def.net, layer: tr.layer, width: tr.width,
-      trackId: tr.id, a: seg.a, b: seg.b, window: [0, Math.hypot(seg.b[0] - seg.a[0], seg.b[1] - seg.a[1])],
-      params: {...merged, style: res.style, corner: res.corner, gap: res.gap, pitch: res.pitch, side: res.side,
-        amplitude: opts.amplitude ?? merged.amplitude ?? res.amplitude},
-      added: res.added, excursions: res.excursions
-    });
-    trackers.meanderSet.set(def.id, updated); trackers.meanderRemove.delete(def.id);
-    invalidate(shadow, [def.net]);
-    return {ok: res.reached, added: res.added, shortfall: res.shortfall, def: updated};
+    return finishBranch("single", {result: res, points: res.points,
+      params: {style: res.style, corner: res.corner, gap: res.gap, pitch: res.pitch, side: res.side}, added: res.added, invNets: [def.net]});
   }
   function retune(board, defs, ids, opts = {}) {
     const t0 = now();
@@ -2644,19 +3193,20 @@ globalThis.WaffleLength = (() => {
     if (ids?.length) { const s = new Set(ids); list = list.filter(m => s.has(m.id)); }
     if (opts.staleOnly) { const st = new Map(meanderStatus(board, defs, opts).map(s => [s.id, s.stale])); list = list.filter(m => st.get(m.id)); }
     if (!list.length) return {add: [], remove: [], modify: [], meanders: {set: [], remove: []}, fixed: [], failed: [], ms: 0};
-    const shadow = {...board, rules: globalThis.WaffleRules?.effective?.(board) ?? board.rules,
+    const shadow = {...board, rules: globalThis.WaffleRules?.effective?.(board, opts.project) ?? board.rules,
       items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)};
     const byId = new Map(shadow.items.map(i => [i.id, i]));
-    const index = obstacles(shadow, defs, {});
+    const index = obstacles(shadow, defs, {project: opts.project});
     const trackers = {add: new Map(), remove: new Set(), modify: new Map(), meanderSet: new Map(), meanderRemove: new Set()};
     const fixed = [], failed = [];
     for (const def of list) {
-      const snap = saveShadow(shadow, byId, trackers, meanderItems(shadow, def));
-      const r = retuneOneOnShadow(shadow, defs, index, byId, trackers, def, opts);
-      if (r.ok) fixed.push({id: def.id, name: def.name, net: def.net, added: r.added, collapsed: !!r.collapsed});
+      const curDef = trackers.meanderSet.get(def.id) || def;
+      const snap = saveShadow(shadow, byId, trackers, meanderItems(shadow, curDef));
+      const r = retuneOneOnShadow(shadow, defs, index, byId, trackers, curDef, opts);
+      if (r.ok) fixed.push({id: curDef.id, name: curDef.name, net: curDef.net, added: r.added, collapsed: !!r.collapsed});
       else {
-        restoreShadow(shadow, byId, index, trackers, snap, [def.net, def.partner].filter(Boolean));
-        failed.push({id: def.id, name: def.name, net: def.net, reason: r.reason || "Shortfall " + (r.shortfall ?? 0).toFixed(3) + " mm", shortfall: r.shortfall});
+        restoreShadow(shadow, byId, index, trackers, snap, [curDef.net, curDef.partner].filter(Boolean));
+        failed.push({id: curDef.id, name: curDef.name, net: curDef.net, reason: r.reason || "Shortfall " + (r.shortfall ?? 0).toFixed(3) + " mm", shortfall: r.shortfall});
       }
     }
     const set = finalizeMeanderSigs(shadow, defs, [...trackers.meanderSet.values()]);
@@ -2671,10 +3221,16 @@ globalThis.WaffleLength = (() => {
     if (opts.keepCopper) return {add: [], remove: [], modify: [], meanders: {set: [], remove: list.map(m => m.id)}};
     const shadow = {...board, items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)};
     const byId = new Map(shadow.items.map(i => [i.id, i]));
-    const trackers = {add: new Map(), remove: new Set(), modify: new Map()};
-    for (const def of list) stripMeanderOnShadow(shadow, def, byId, null, trackers);
+    const trackers = {add: new Map(), remove: new Set(), modify: new Map(), meanderSet: new Map(), meanderRemove: new Set()};
+    for (const def of list) {
+      const curDef = trackers.meanderSet.get(def.id) || def;
+      stripMeanderOnShadow(shadow, curDef, byId, null, trackers);
+      trackers.meanderSet.delete(def.id);
+      trackers.meanderRemove.add(def.id);
+    }
+    const set = finalizeMeanderSigs(shadow, opts.defs || new Map(), [...trackers.meanderSet.values()]);
     return {add: [...trackers.add.values()], remove: [...trackers.remove], modify: [...trackers.modify.values()],
-      meanders: {set: [], remove: list.map(m => m.id)}};
+      meanders: {set, remove: list.map(m => m.id)}};
   }
   // Tune every short member of every group (or of `keys`). Members of a pair that are
   // both short are tuned together; pair skew is fixed with intra-pair bumps.
@@ -2720,16 +3276,17 @@ globalThis.WaffleLength = (() => {
         if (pairNeedsRetune) {
           pairSnap = saveShadow(shadow, byId, trackers, [...existingPair, ...existingSkew].flatMap(m => meanderItems(shadow, m)));
           const strippedPair = new Map();
-          for (const m of [...existingPair, ...existingSkew]) strippedPair.set(m.id, stripMeanderOnShadow(shadow, m, byId, index, trackers));
+          for (const m of [...existingPair, ...existingSkew]) strippedPair.set(m.id, stripMeanderOnShadow(shadow, trackers.meanderSet.get(m.id) || m, byId, index, trackers));
           invalidate(shadow, [p.positive, p.negative]);
           vp = byDelay ? netLength(shadow, defs, p.positive, o).delay : netLength(shadow, defs, p.positive, o).length;
           vn = byDelay ? netLength(shadow, defs, p.negative, o).delay : netLength(shadow, defs, p.negative, o).length;
           for (const m of existingPair) {
+            const curM = trackers.meanderSet.get(m.id) || m;
             const st = strippedPair.get(m.id);
             if (!st?.ok) { trackers.meanderRemove.add(m.id); trackers.meanderSet.delete(m.id); continue; }
             const tr0 = st.track;
             const needMm = Math.min((want - vp) / (tr0 ? perMm(tr0) : 1), (want - vn) / (tr0 ? perMm(tr0) : 1));
-            const r = retuneOneOnShadow(shadow, defs, index, byId, trackers, m, {...o, tolerance: tol, needOverride: Math.max(0, needMm), preStripped: st});
+            const r = retuneOneOnShadow(shadow, defs, index, byId, trackers, curM, {...o, tolerance: tol, needOverride: Math.max(0, needMm), preStripped: st});
             if (r.addedP != null && (r.addedP > 0 || r.addedN > 0)) {
               const t0m = byId.get(r.def?.source?.trackId), t1m = byId.get(r.def?.source?.partnerTrackId);
               vp += r.addedP * (t0m ? perMm(t0m) : 1); vn += r.addedN * (t1m ? perMm(t1m) : 1);
@@ -2806,7 +3363,7 @@ globalThis.WaffleLength = (() => {
         if (existingSingle.length) {
           netSnap = saveShadow(shadow, byId, trackers, existingSingle.flatMap(d => meanderItems(shadow, d)));
           const strippedSingle = new Map();
-          for (const d of existingSingle) strippedSingle.set(d.id, stripMeanderOnShadow(shadow, d, byId, index, trackers));
+          for (const d of existingSingle) strippedSingle.set(d.id, stripMeanderOnShadow(shadow, trackers.meanderSet.get(d.id) || d, byId, index, trackers));
           invalidate(shadow, [net]);
           const strippedLen = netLength(shadow, defs, net, o);
           const curVal = byDelay ? strippedLen.delay : strippedLen.length + (m.kind === "xsignal" ? m.length - netLength(board, defs, net, o).length : 0);
@@ -2820,11 +3377,12 @@ globalThis.WaffleLength = (() => {
           }
           let remNeed = wantVal - curVal;
           for (const d of existingSingle) {
+            const curD = trackers.meanderSet.get(d.id) || d;
             const st = strippedSingle.get(d.id);
             if (!st?.ok) { trackers.meanderRemove.add(d.id); trackers.meanderSet.delete(d.id); continue; }
             const trD = st.track;
             const per = byDelay && trD ? perMm(trD) : 1;
-            const rr = retuneOneOnShadow(shadow, defs, index, byId, trackers, d, {
+            const rr = retuneOneOnShadow(shadow, defs, index, byId, trackers, curD, {
               ...o, tolerance: tolSingle / per, needOverride: Math.max(0, remNeed / per),
               preStripped: st, ...(byDelay ? {} : {target: netTarget})
             });
@@ -2941,9 +3499,10 @@ globalThis.WaffleLength = (() => {
     if (!options.phase) field("Miter (%)", "miter");
     if (options.roundings) field("Sawtooth rounding", "rounding", options.roundings);
     const sync = () => {
-      if (fields.sides) fields.sides.disabled = fields.style.value === "trombone";
-      if (fields.miter) fields.miter.disabled = ["rounded", "sawtooth"].includes(fields.style.value);
-      if (fields.rounding) fields.rounding.disabled = fields.style.value !== "sawtooth";
+      const st = fields.style.value;
+      if (fields.sides) fields.sides.disabled = !supportsSides(st);
+      if (fields.miter) fields.miter.disabled = !supportsMiter(st);
+      if (fields.rounding) fields.rounding.disabled = !supportsRounding(st);
     };
     fields.style.onchange = sync; sync();
     const cancel = button("Cancel", () => dialog.close()), ok = el("button", "Apply", "ui-button");
@@ -2995,7 +3554,7 @@ globalThis.WaffleLength = (() => {
     for (const v of ROUNDINGS) rounding.add(new Option(v + " %", String(v)));
     const miter = miterInput(.5), sided = el("select");
     for (const [value, label] of [["1", "One-sided"], ["2", "Two-sided"]]) sided.add(new Option(label, value));
-    const syncPattern = () => { rounding.disabled = style.value !== "sawtooth"; sided.disabled = style.value === "trombone"; miter.disabled = ["sawtooth", "rounded"].includes(style.value); };
+    const syncPattern = () => { rounding.disabled = !supportsRounding(style.value); sided.disabled = !supportsSides(style.value); miter.disabled = !supportsMiter(style.value); };
     style.addEventListener("change", syncPattern); syncPattern();
     const phase = el("label", null, "length-check"); const phaseBox = el("input", null, "ui-checkbox"); phaseBox.type = "checkbox"; phase.append(phaseBox, el("span", "Phase match pairs"));
     phase.title = "Static phase matching: compensate each pair's skew near the bend that creates it";
@@ -3053,6 +3612,65 @@ globalThis.WaffleLength = (() => {
         list.append(box);
         if (focusGroup === g.key) (action === "tune" ? tuneGroup : fromMax).focus();
       }
+      const applyMeanderEdit = (p, label, okMsg) => {
+        report.replaceChildren();
+        const changed = hasPlanChanges(p);
+        if (changed) {
+          const touched = touchedOf(board, p);
+          if (ctx.edit(() => applyPlan(board, p, touched), label, planHint(board, touched)) === false) return;
+          invalidate(board);
+          paint();
+        }
+        if (p?.failed?.length || !changed) {
+          const msg = p?.failed?.[0]?.reason || "No meander changes could be applied.";
+          report.append(el("p", msg));
+          if (p?.failed?.length) {
+            const ul = el("ul");
+            for (const f of p.failed.slice(0, 60)) ul.append(el("li", (f.name || f.id) + ": " + f.reason));
+            report.append(ul);
+          }
+          ctx.info?.(msg);
+        } else if (okMsg) ctx.info?.(okMsg);
+      };
+      const allPlaced = meanderStatus(board, defs, {project: ctx.project});
+      const placed = allPlaced.filter(m => !q || m.name.toLowerCase().includes(q) || m.net.toLowerCase().includes(q) ||
+        (m.partner && m.partner.toLowerCase().includes(q)) || (STYLE_NAMES[m.style] || m.style || "").toLowerCase().includes(q));
+      if (placed.length) {
+        const mBox = el("section", null, "length-group");
+        const mHead = el("div", null, "length-group-head");
+        const mTitle = el("div");
+        const sub = placed.length === allPlaced.length
+          ? placed.length + " editable tuning object" + (placed.length === 1 ? "" : "s")
+          : placed.length + " of " + allPlaced.length + " editable tuning object" + (allPlaced.length === 1 ? "" : "s");
+        mTitle.append(el("strong", "Placed meanders"), el("small", sub));
+        const mActs = el("div", null, "length-group-actions");
+        mActs.append(button("Regenerate all", () => {
+          const ids = placed.map(x => x.id);
+          applyMeanderEdit(retune(board, defs, ids, {project: ctx.project}), "Regenerate meanders", "Regenerated placed meanders");
+        }, "Regenerate all visible placed meanders"));
+        mHead.append(mTitle, mActs); mBox.append(mHead);
+        const mt = el("table", null, "ui-table length-table length-meanders-table"), mth = el("thead"), mtr = el("tr");
+        for (const h of ["Meander", "Net", "Style", "Added (mm)", "Status"]) mtr.append(el("th", h));
+        const actHead = el("th"); actHead.append(el("span", "Actions", "visually-hidden")); mtr.append(actHead);
+        mth.append(mtr); mt.append(mth);
+        const mtb = el("tbody");
+        for (const m of placed) {
+          const r = el("tr");
+          const badge = el("span", m.stale ? "Stale" : "Up to date", "ui-badge");
+          badge.dataset.tone = m.stale ? "warning" : "success";
+          const stTd = el("td"); stTd.append(badge);
+          const actTd = el("td"), actWrap = el("span", null, "length-meander-actions");
+          actWrap.append(
+            button("Regenerate", () => applyMeanderEdit(retune(board, defs, [m.id], {project: ctx.project}), "Regenerate meander", "Regenerated meander")),
+            button("Remove", () => applyMeanderEdit(removeMeanderPlan(board, [m.id]), "Remove meander", "Meander removed"))
+          );
+          actTd.append(actWrap);
+          r.append(el("td", m.name), el("td", m.partner ? m.net + " / " + m.partner : m.net), el("td", STYLE_NAMES[m.style] || m.style),
+            el("td", (m.added || 0).toFixed(3)), stTd, actTd);
+          mtb.append(r);
+        }
+        mt.append(mtb); mBox.append(mt); list.append(mBox);
+      }
       if (!list.childNodes.length) list.append(el("p", q ? "No matching nets." : "No length groups. Add Matched Lengths rules, differential pairs, net classes or xSignals to compare lengths."));
       summary.textContent = visible + " group" + (visible === 1 ? "" : "s") + " · " + members + " members · " + (fails ? fails + " failing" : "all within tolerance");
     }
@@ -3062,11 +3680,9 @@ globalThis.WaffleLength = (() => {
       for (const field of [amp, gap, miter]) if (!field.disabled && !field.reportValidity()) return;
       const res = autoTune(board, defs, {...opts(), keys, requireAll: !!keys, style: style.value, amplitude: +amp.value || undefined, gap: +gap.value || undefined,
         sides: +sided.value, miter: miter.valueAsNumber / 100, rounding: +rounding.value || 0, ...(phaseBox.checked ? {phase: {tolerance: .025, distance: 5}} : {})});
-      const ids = new Set([...res.plan.modify.map(m => m.id), ...(res.plan.remove || [])]);
-      const touched = board.items.filter(i => ids.has(i.id));
-      if (touched.length || res.plan.add?.length || res.plan.meanders?.set?.length || res.plan.meanders?.remove?.length)
-        ctx.edit(() => applyPlan(board, res.plan), "Tune matched group", planHint(board, touched));
+      const touched = touchedOf(board, res.plan);
       const netCount = new Set(touched.map(i => i.net)).size;
+      if (hasPlanChanges(res.plan) && ctx.edit(() => applyPlan(board, res.plan, touched), "Tune matched group", planHint(board, touched)) === false) return;
       invalidate(board);
       report.replaceChildren();
       const result = keys && res.failed.length ? "Group unchanged." : "Tuned " + netCount + " net" + (netCount === 1 ? "" : "s") + " in " + res.ms.toFixed(0) + " ms.";
@@ -3101,49 +3717,97 @@ globalThis.WaffleLength = (() => {
     if (!ui) return null;
     const doc = ctx.doc, id = ctx.meanderId, def = meanderById(doc, id);
     if (!def) return null;
-    const st = meanderStatus(doc, ctx.defs, {project: ctx.project}).find(x => x.id === id);
+    const st = meanderStatus(doc, ctx.defs, {project: ctx.project, ids: [id]})[0];
     const fmt = v => ctx.len ? ctx.len(v) : globalThis.Waffle?.units?.format ? Waffle.units.format(v, ctx.units || "mm") : (+v).toFixed(3) + " mm";
-    const touchedOf = p => {
-      const ids = new Set([...(p.modify || []).map(m => m.id), ...(p.remove || [])]);
-      return (doc.items || []).filter(i => ids.has(i.id));
+    const applyPatch = (patch, label = "Edit meander") => {
+      for (const k of ["amplitude", "gap", "miter", "sides", "rounding", "target"]) {
+        if (k in patch && !Number.isFinite(patch[k])) {
+          ctx.info?.("Enter a valid number.");
+          return false;
+        }
+      }
+      if (ctx.guard && !ctx.guard(meanderItems(doc, def).map(i => i.id), label)) return false;
+      const p = retune(doc, ctx.defs, [id], {project: ctx.project, ...patch});
+      if (!hasPlanChanges(p)) {
+        ctx.info?.(p.failed?.[0]?.reason || "Could not update meander");
+        return false;
+      }
+      const touched = touchedOf(doc, p);
+      if (ctx.edit && ctx.edit(() => applyPlan(doc, p, touched), label, planHint(doc, touched)) === false) return false;
+      const next = meanderById(doc, id);
+      if (next) ctx.select?.(meanderItems(doc, next).map(i => i.id));
+      ctx.info?.(p.failed.length ? p.failed[0].reason : label + " applied");
+      return true;
     };
     const s = ui.section(panel, def.name || "Meander"), row = (k, v) => ui.row(s, k, v);
-    row("Pattern", STYLE_NAMES[def.params?.style] || def.params?.style || "Accordion");
+    const hasField = typeof ui.field === "function";
+    const styleVal = def.params?.style || (def.kind === "skew" ? "sawtooth" : "accordion");
+    if (hasField && ctx.meanders?.length > 1 && typeof ctx.selectMeander === "function") {
+      ui.field(s, "Meander", id, v => ctx.selectMeander(v), {
+        values: ctx.meanders.map(m => [m.id, m.name || (m.net ? m.net + " meander" : m.id)])
+      });
+    }
     row("Net", def.partner ? def.net + " / " + def.partner : def.net || "");
     if (def.added != null) row("Added length", fmt(def.added));
-    if (def.params?.amplitude != null) row("Amplitude", fmt(def.params.amplitude));
-    if (def.params?.gap != null) row("Gap", fmt(def.params.gap));
+    if (hasField) {
+      if (supportsStyle(def.kind)) {
+        ui.field(s, "Pattern", styleVal, v => applyPatch({style: v}, "Change meander pattern"),
+          {values: Object.entries(STYLE_NAMES)});
+      }
+      if (supportsSides(styleVal, def.kind)) {
+        ui.field(s, "Sides", String(def.params?.sides || 1), v => applyPatch({sides: Number(v)}, "Change meander sides"),
+          {values: [["1", "One-sided"], ["2", "Two-sided"]]});
+      }
+      ui.field(s, "Amplitude", def.params?.amplitude ?? 1, v => applyPatch({amplitude: v}, "Resize meander amplitude"), {length: true, min: MIN_AMPLITUDE});
+      ui.field(s, "Gap", def.params?.gap ?? 0.3, v => applyPatch({gap: v}, "Change meander gap"), {length: true, min: 0.05});
+      if (supportsRounding(styleVal, def.kind)) {
+        ui.field(s, "Rounding", String(roundingOf(def.params?.rounding)), v => applyPatch({rounding: Number(v)}, "Change meander rounding"),
+          {values: ROUNDINGS.map(r => [String(r), r + " %"])});
+      } else if (supportsMiter(styleVal, def.kind)) {
+        ui.field(s, "Miter (%)", Math.round((def.params?.miter ?? 0.5) * 100), v => applyPatch({miter: Math.max(0, Math.min(1, v / 100))}, "Change meander miter"),
+          {number: true, numericUnit: "%", step: 1, min: 0, max: 100});
+      }
+      if (def.params?.target != null) {
+        ui.field(s, "Target", def.params.target, v => applyPatch({target: v}, "Retune meander target"), {length: true, min: 0.01});
+      }
+    } else {
+      row("Pattern", STYLE_NAMES[styleVal] || styleVal || "Accordion");
+      if (def.params?.amplitude != null) row("Amplitude", fmt(def.params.amplitude));
+      if (def.params?.gap != null) row("Gap", fmt(def.params.gap));
+    }
     row("Source", def.source?.origin === "altium" && def.sig == null ? "Altium SmartUnion" : st?.stale ? "Changed — regenerate" : "Up to date");
-    const acts = el("div", null, "inspect-actions");
-    acts.append(
-      ui.button("Regenerate", () => {
-        const p = retune(doc, ctx.defs, [id], {project: ctx.project});
-        if (p.failed.length && !p.add.length && !p.modify.length && !p.remove.length) {
-          ctx.info?.(p.failed[0].reason || "Could not regenerate meander");
-          return;
-        }
-        const touched = touchedOf(p);
-        ctx.edit?.(() => applyPlan(doc, p), "Regenerate meander", planHint(doc, touched));
-        const next = meanderById(doc, id);
-        if (next) ctx.select?.(meanderItems(doc, next).map(i => i.id));
-        ctx.info?.(p.failed.length ? p.failed[0].reason : "Meander regenerated");
-      }),
+    const actBtns = [];
+    if (ctx.startRetune) {
+      actBtns.push(ui.button("Retune…", () => ctx.startRetune(id, def.kind)));
+    }
+    actBtns.push(
+      ui.button("Regenerate", () => applyPatch({}, "Regenerate meander")),
       ui.button("Remove meander", () => {
+        if (ctx.guard && !ctx.guard(meanderItems(doc, def).map(i => i.id), "Remove meander")) return;
         const p = removeMeanderPlan(doc, [id]);
-        const touched = touchedOf(p);
-        ctx.edit?.(() => applyPlan(doc, p), "Remove meander", planHint(doc, touched));
+        if (!hasPlanChanges(p)) return;
+        const touched = touchedOf(doc, p);
+        if (ctx.edit && ctx.edit(() => applyPlan(doc, p, touched), "Remove meander", planHint(doc, touched)) === false) return;
         const sel = p.add.length ? p.add.map(i => i.id) : p.modify.length ? p.modify.map(m => m.id) : [];
         ctx.select?.(sel);
         ctx.info?.("Meander removed");
       })
     );
+    const acts = typeof ui.actions === "function"
+      ? ui.actions(...actBtns)
+      : (() => {
+          const d = panel?.ownerDocument?.createElement ? Object.assign(panel.ownerDocument.createElement("div"), {className: "inspect-actions"})
+            : globalThis.WaffleNavCommon?.el?.("div", null, "inspect-actions") || {append() {}};
+          d.append?.(...actBtns);
+          return d;
+        })();
     s.append(acts);
     return s;
   }
 
   return Object.freeze({routingIndex, matchPhase, netLength, lengths, netLengths, netNames, invalidate, xSignals, xSignalLength, discoverXSignals, addXSignals,
-    tune, tunePair, tuneSkew, tuneNet, autoTune, phaseNets, phaseSession, chainsOf, ROUNDINGS: ROUNDINGS.slice(), roundingOf, applyPlan, candidateSegments, obstacles, clearanceFor, delayRates, begin, draw,
-    meanders, meanderById, meanderOfItem, meanderOfSelection, meanderSignature, meanderStatus, retune, regenerate, removeMeanderPlan, inspector,
+    tune, tunePair, tuneSkew, tuneNet, autoTune, phaseNets, phaseSession, chainsOf, ROUNDINGS: ROUNDINGS.slice(), roundingOf, applyPlan, planHint, hasPlanChanges, touchedOf, candidateSegments, obstacles, clearanceFor, delayRates, pairPartner, begin, draw,
+    meanders, meanderById, meanderOfItem, meanderOfSelection, meandersOfSelection, meandersOfTrack, meanderItems, meanderSignature, meanderStatus, meanderGrips, resizeAt, beginResize, drawSelected, cleanupMeanders, retune, regenerate, removeMeanderPlan, setContextTarget, takeContextTarget, inspector,
     seriesXSignal, matchLength, targetFor, groups, evaluate, evaluateGroup, setTargetFromLongest, csv, open, properties, offset, STYLES: STYLE_NAMES, layerIndex});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleLength;

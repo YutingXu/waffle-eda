@@ -657,7 +657,8 @@ globalThis.WaffleAltiumExport = (() => {
     const mark = l => { const m = /^Inner (\d+)$/.exec(l || ""); if (m) inner.add(+m[1]); };
     const markObj = o => {
       if (!o) return;
-      mark(o.layer); mark(o.fromLayer); mark(o.toLayer); mark(o.backdrill?.toLayer);
+      mark(o.layer); mark(o.fromLayer); mark(o.toLayer);
+      for (const bd of A().backdrillsOf(o)) mark(bd.toLayer);
       if (o.padStack && typeof o.padStack === "object") for (const k of Object.keys(o.padStack)) mark(k);
     };
     for (const i of doc.items) {
@@ -670,6 +671,7 @@ globalThis.WaffleAltiumExport = (() => {
     }
     for (const l of copper) mark(l.key);
     for (const dp of stack?.drillPairs || []) { mark(dp?.from); mark(dp?.to); }
+    for (const bp of stack?.backdrillPairs || []) mark(bp?.toLayer);
     const chain = ["Top", ...[...inner].sort((a, b) => a - b).filter(k => k >= 1 && k <= 30).map(k => "Inner " + k), "Bottom"];
     if ([...inner].some(k => k > 30)) report("Inner layers beyond 30 have no Altium mid layer and were left out.");
     // A layer with plane pours (or stackup type "Plane") is an internal plane, numbered by its
@@ -758,16 +760,16 @@ globalThis.WaffleAltiumExport = (() => {
     } else {
       for (const dp of stack?.drillPairs || []) recordDrillPair(dp?.from, dp?.to);
     }
+    const recordBackdrillPair = (side, toLayer, spec) => {
+      const from = side === "bottom" ? "Bottom" : "Top", to = copperLayerOf(toLayer);
+      if (!to) return;
+      const bk = from + "\0" + to;
+      if (!backdrillPairMap.has(bk)) backdrillPairMap.set(bk, {from, to, stubMax: spec.stubMax, diameter: spec.diameter});
+    };
+    for (const bp of stack?.backdrillPairs || []) if (bp) recordBackdrillPair(bp.side, bp.toLayer, bp);
     const collectViaPairs = v => {
       recordDrillPair(v.fromLayer || "Top", v.toLayer || "Bottom");
-      if (v.backdrill?.toLayer) {
-        const from = v.backdrill.from === "bottom" ? "Bottom" : "Top";
-        const to = copperLayerOf(v.backdrill.toLayer);
-        if (to) {
-          const bk = from + "\0" + to;
-          if (!backdrillPairMap.has(bk)) backdrillPairMap.set(bk, {from, to, stubMax: v.backdrill.stubMax, diameter: v.backdrill.diameter});
-        }
-      }
+      for (const bd of A().backdrillsOf(v)) recordBackdrillPair(bd.side, bd.toLayer, bd);
     };
     for (const i of doc.items) {
       if (i.kind === "via") collectViaPairs(i);
@@ -1147,12 +1149,24 @@ globalThis.WaffleAltiumExport = (() => {
       }
       if (o.viaInPad) extra.push(["VIAINPAD", "TRUE"]);
       if (o.microvia) extra.push(["MICROVIA", "TRUE"]);
-      if (o.backdrill && typeof o.backdrill === "object" && o.backdrill.toLayer) {
-        const bdTo = copperLayerOf(o.backdrill.toLayer) || layerOf(o.backdrill.toLayer);
+      const bds = A().backdrillsOf(o);
+      if (bds.length === 1) {
+        const b = bds[0], bdTo = copperLayerOf(b.toLayer) || layerOf(b.toLayer);
         if (bdTo) {
-          extra.push(["BACKDRILL", "TRUE"], ["BACKDRILLFROM", o.backdrill.from === "bottom" ? "Bottom" : "Top"], ["BACKDRILLTOLAYER", bdTo]);
-          if (Number.isFinite(o.backdrill.diameter) && o.backdrill.diameter > 0) extra.push(["BACKDRILLDIAMETER", mil(o.backdrill.diameter)]);
-          if (Number.isFinite(o.backdrill.stubMax) && o.backdrill.stubMax >= 0) extra.push(["BACKDRILLSTUBMAX", mil(o.backdrill.stubMax)]);
+          extra.push(["BACKDRILL", "TRUE"], ["BACKDRILLFROM", b.side === "bottom" ? "Bottom" : "Top"], ["BACKDRILLTOLAYER", bdTo]);
+          if (Number.isFinite(b.diameter) && b.diameter > 0) extra.push(["BACKDRILLDIAMETER", mil(b.diameter)]);
+          if (Number.isFinite(b.stubMax) && b.stubMax >= 0) extra.push(["BACKDRILLSTUBMAX", mil(b.stubMax)]);
+        }
+      } else if (bds.length === 2) {
+        extra.push(["BACKDRILL", "TRUE"], ["BACKDRILLFROM", "Both"]);
+        for (const b of bds) {
+          const tag = b.side === "bottom" ? "BOTTOM" : "TOP";
+          const bdTo = copperLayerOf(b.toLayer) || layerOf(b.toLayer);
+          if (bdTo) {
+            extra.push(["BACKDRILL" + tag + "TOLAYER", bdTo]);
+            if (Number.isFinite(b.diameter) && b.diameter > 0) extra.push(["BACKDRILL" + tag + "DIAMETER", mil(b.diameter)]);
+            if (Number.isFinite(b.stubMax) && b.stubMax >= 0) extra.push(["BACKDRILL" + tag + "STUBMAX", mil(b.stubMax)]);
+          }
         }
       }
       push([["RECORD", "Via"], ["LAYER", "MULTILAYER"], ...ownerField(owner), ...netField(net), ...XY("X", "Y", p), ["DIAMETER", mil(o.diameter)],

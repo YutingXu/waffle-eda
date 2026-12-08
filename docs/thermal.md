@@ -83,11 +83,16 @@ The map is a **simple steady-state model**. It shows where heat collects and how
   - **Heatsinks.** A heatsink region (top or bottom, over a selection) either adds its own h (default 1000) or holds the face at a fixed rise, like a cold plate.
   - **Edges.** Board edges are insulated, convective or held at ambient.
 - **Heat sources.**
-  - **Component power.** Parts take their power from the parameter **Power Dissipation**, **Pd**, **Thermal Power** or **Power** (W; "500 mW" works), or from a value typed in the panel.
-    - The active variant's parameters and fitting count.
-    - On passives (R, C, L, F…), "Power" reads as a rating and is ignored; use "Power Dissipation".
-    - The heat enters the board under the part's pads, spread by pad area.
-  - **PDN losses.** I²R losses come from the PDN Analyzer's current distribution of the saved setups.
+  - **Component power & junction temperature (`Tj`).** Parts take their power from **Power
+    Dissipation**, **Pd**, **Thermal Power** or **Power** (W), and optional JEDEC package thermal
+    resistances (`ThetaJB`, `ThetaJC`, `ThetaJA`, `ThetaCA`, `TjMax`) from part/variant/library
+    parameters or `doc.thermal.packages`. Pad-area-weighted board temperatures feed a one- or
+    two-resistor junction network (`Tj`, top-vs-board heat split, `TjMax` margin warnings).
+  - **PDN losses & coupled electro-thermal iteration.** Planar copper, narrow track, via-barrel and
+    series-part I²R losses come from the PDN Analyzer (including multi-stage rails and shared-ground
+    superposition). Enabling **Coupled electro-thermal (`ρ(T)`)** runs an under-relaxed fixed-point
+    loop feeding the spatial board temperature field `T(x, y, l)` back into copper resistivity
+    `ρ(T)` inside the PDN solver until `ΔT` and `ΔV` converge (with thermal-runaway detection).
 - **Solver.** The PDN Analyzer's MIC(0)-preconditioned conjugate gradients, in a Web Worker.
 
 ### Not modelled

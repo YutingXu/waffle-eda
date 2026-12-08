@@ -569,7 +569,8 @@ globalThis.WaffleMultichannel = (() => {
       : !globalThis.WaffleStackup?.mirrorProblem ? "the layer stack module (stackup.js) is not loaded, so the layer stack cannot be read"
       : globalThis.WaffleStackup.mirrorProblem(board, defs, {
         layers:[...new Set(refCopper.map(i => i.layer).filter(Boolean))],
-        spans:refCopper.filter(i => i.kind === "via" && (i.fromLayer || i.toLayer)).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"])}) || "";
+        spans:refCopper.filter(i => i.kind === "via" && (i.fromLayer || i.toLayer)).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"]),
+        backdrills:refCopper.filter(i => i.kind === "via" && i.backdrill)}) || "";
     for (const t of targets) {
       const rep = {room:t.id, name:t.name, placed:0, locked:[], unmatched:[], extra:[], footprints:[], tracks:0, vias:0, polygons:0, removed:0,
         unmappedNets:[], conflicts:[], crossing:crossing.length, skipped:null, rotation:0, mirror:false, turn:"none", ambiguous:false};

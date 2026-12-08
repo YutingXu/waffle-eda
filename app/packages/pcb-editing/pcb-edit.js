@@ -730,6 +730,7 @@ globalThis.WafflePCBEdit = (() => {
       if (drops.length && T?.rebuild) try { add = T.rebuild(doc, lookup, drops, {project}).add; } catch { add = []; }
       if (add.length) { doc.items.push(...add); out.rebuilt = add.map(i => i.id); }
     }
+    if (pcb) globalThis.Waffle?.pruneOrphanMeanders?.(doc);
     return out;
   }
   // ---- which teardrops an edit can have left stale
