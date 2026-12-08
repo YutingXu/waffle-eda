@@ -143,6 +143,8 @@ function WaffleThermalCore(pdn) {
     const fixedOf = (l, c) => { const f = fixed[l]; return f ? f[c] : NaN; };
     const pair = (a, x) => a > 0 && x > 0 ? 2 * a * x / (a + x) : 0;
     let nnz = 0;
+    // Pre-collect fixed-sink neighbor links for energy-balance evaluation across solves.
+    const fixedLinks = [];
     (() => {
       for (let c = 0; c < n; c++) {
         if (!bf[c]) continue;
@@ -164,7 +166,7 @@ function WaffleThermalCore(pdn) {
             diag += G;
             const v = uid[cc * nl + ll];
             if (v >= 0) { col[nnz] = v; val[nnz++] = -G; }
-            else { const fv = fixedOf(ll, cc); if (fv === fv) rhs += G * fv; }
+            else { const fv = fixedOf(ll, cc); if (fv === fv) { rhs += G * fv; fixedLinks.push([u, fv, G]); } }
           }
           val[dp[u]] = diag;
           fixedB[u] = rhs;
@@ -180,22 +182,6 @@ function WaffleThermalCore(pdn) {
     T.factored = now();
     let active = 0;
     for (let c = 0; c < n; c++) if (bf[c] > 0) active++;
-    // Pre-collect fixed-sink neighbor links for energy-balance evaluation across solves.
-    const fixedLinks = [];
-    for (let l = 0; l < nl; l++) {
-      if (!fixed[l]) continue;
-      for (let c = 0; c < n; c++) {
-        if (!bf[c] || !(fixed[l][c] === fixed[l][c])) continue;
-        const fv = fixed[l][c], ix = c % nx;
-        for (const [cc, ll, vert] of [[c - nx, l, 0], [ix > 0 ? c - 1 : -1, l, 0], [ix < nx - 1 ? c + 1 : -1, l, 0], [c + nx, l, 0], [c, l - 1, 1], [c, l + 1, 1]]) {
-          if (cc < 0 || cc >= n || ll < 0 || ll >= nl || !bf[cc]) continue;
-          const u = uid[cc * nl + ll];
-          if (u < 0) continue;
-          const G = vert ? vz[Math.min(l, ll)][c] : pair(sheet[l][c], sheet[l][cc]);
-          if (G > 0) fixedLinks.push([u, fv, G]);
-        }
-      }
-    }
     return {nx, ny, n, nl, g, L, bf, cu, amb, fixed, uid, m, urow, col, val, dp, f, fixedB, fixedLinks, viaCount, edgeCells, active, notes,
       rasterMs: T.raster - T.start, assembleMs: T.assembled - T.raster, factorMs: T.factored - T.assembled, _used: false};
   }
@@ -880,7 +866,6 @@ globalThis.WaffleThermal = (() => {
   function pdnRunOpts(opts = {}) {
     const o = {};
     if (opts.project !== undefined) o.project = opts.project;
-    if (opts.resolved !== undefined) o.resolved = opts.resolved;
     if (opts.tempField !== undefined) o.tempField = opts.tempField;
     return o;
   }
@@ -1006,7 +991,7 @@ globalThis.WaffleThermal = (() => {
       const coupled = {converged, runaway, iterations: history.length, tolC, maxDeltaT: history.length ? history[history.length - 1].maxDeltaT : 0, history};
       return {job: lastJob, result: lastRes, pdn: lastPdn, pdnReports: lastPdnReports, coupled, report: report(doc, defs, lastJob, lastRes, {...opts, coupled, _ctx: ctx})};
     }
-    return {maxIter, baseJob, resolved: ctx.resolved, getTempField: () => tempField, buildIterJob, step, finalize};
+    return {maxIter, baseJob, getTempField: () => tempField, buildIterJob, step, finalize};
   }
   // Coupled electro-thermal fixed-point iteration:
   //   T^(k)(x,y,l) -> PDN with spatial ρ(T) -> I²R + implicit Norton two-resistor model -> Thermal -> T^(k+1)
@@ -1018,7 +1003,7 @@ globalThis.WaffleThermal = (() => {
     for (let iter = 0; iter < state.maxIter; iter++) {
       let pdn = [], pnotes = [], pdnReports = [];
       if (S.includePDN) {
-        const pr = pdnResults(doc, defs, {pdnSetup: opts.pdnSetup, project: opts.project, resolved: state.resolved, tempField: state.getTempField()});
+        const pr = pdnResults(doc, defs, {pdnSetup: opts.pdnSetup, project: opts.project, tempField: state.getTempField()});
         pdn = pr.out; pnotes = pr.notes; pdnReports = pr.reports || [];
       }
       const iterJob = state.buildIterJob(pdn, pnotes);
@@ -1117,7 +1102,7 @@ globalThis.WaffleThermal = (() => {
         if (S.includePDN) {
           const pr = await new Promise((res, rej) => {
             rejectWait = rej;
-            runPdnStepAsync(doc, defs, {pdnSetup: opts.pdnSetup, project: opts.project, resolved: state.resolved, tempField: state.getTempField()}, () => cancelled, h => { active = h; }, v => opts.onProgress?.({...v, iter, maxIter: state.maxIter})).then(res, rej);
+            runPdnStepAsync(doc, defs, {pdnSetup: opts.pdnSetup, project: opts.project, tempField: state.getTempField()}, () => cancelled, h => { active = h; }, v => opts.onProgress?.({...v, iter, maxIter: state.maxIter})).then(res, rej);
           }).finally(() => { rejectWait = null; });
           pdn = pr.out; pnotes = pr.notes; pdnReports = pr.reports || [];
         }
@@ -1138,7 +1123,7 @@ globalThis.WaffleThermal = (() => {
     if (opts.coupled || S.coupled) return analyzeCoupled(doc, defs, S, opts);
     const ctx = partContext(doc, defs, opts.project);
     let pdn = opts.pdn, pnotes = [];
-    if (!pdn && S.includePDN) ({out: pdn, notes: pnotes} = pdnResults(doc, defs, {pdnSetup: opts.pdnSetup, project: opts.project, resolved: ctx.resolved}));
+    if (!pdn && S.includePDN) ({out: pdn, notes: pnotes} = pdnResults(doc, defs, {pdnSetup: opts.pdnSetup, project: opts.project}));
     const j = job(doc, defs, S, {project: opts.project, pdn, _ctx: ctx});
     j.meta.notes.push(...pnotes);
     const res = Object.assign(solve(j), {meta: j.meta});

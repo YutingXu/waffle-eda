@@ -770,28 +770,21 @@ globalThis.WafflePDN = (() => {
   }
   function lookupParam(src, keys, allowNull) {
     if (!src || typeof src !== "object") return undefined;
-    const {paramKey, clean, parameters} = globalThis.Waffle.partParameters;
-    if (!allowNull) {
-      const map = parameters({parameters: src});
-      for (const k of keys) {
-        const nk = paramKey(k);
-        if (Object.prototype.hasOwnProperty.call(map, nk) && map[nk] !== "") return map[nk];
-        const compact = nk.replace(/\s+/g, "");
-        for (const [pk, pv] of Object.entries(map)) {
-          if (pk.replace(/\s+/g, "") === compact && pv !== "") return pv;
-        }
-      }
-      return undefined;
-    }
+    const {paramKey, clean} = globalThis.Waffle.partParameters;
+    const entries = Object.entries(src).map(([pk, pv]) => { const k = paramKey(pk); return [k, k.replace(/\s+/g, ""), pv]; }).filter(e => e[0]);
     let sawNull = false;
-    const entries = Object.entries(src).map(([pk, pv]) => [paramKey(pk), pv]);
     for (const k of keys) {
       const nk = paramKey(k), compact = nk.replace(/\s+/g, "");
-      for (const [pk, pv] of entries) {
-        if (pk !== nk && pk.replace(/\s+/g, "") !== compact) continue;
-        if (pv === null) { sawNull = true; continue; }
-        if (typeof pv !== "object") { const s = clean(pv); if (s !== "") return s; }
+      let hit;
+      for (const [pk, ck, pv] of entries) {
+        if (pk !== nk && ck !== compact) continue;
+        if (pv === null) { if (allowNull) sawNull = true; continue; }
+        if (typeof pv !== "object") {
+          const s = clean(pv);
+          if (s !== "") { if (pk === nk) return s; if (hit === undefined) hit = s; }
+        }
       }
+      if (hit !== undefined) return hit;
     }
     return sawNull ? null : undefined;
   }
@@ -818,7 +811,12 @@ globalThis.WafflePDN = (() => {
     const V = globalThis.WaffleVariants;
     if (opts.variantState !== undefined) return opts.variantState;
     if (opts.resolved !== undefined) {
-      return {resolved: opts.resolved, variant: opts.variant && typeof opts.variant === "object" ? opts.variant : null};
+      let variant = opts.variant && typeof opts.variant === "object" ? opts.variant : null;
+      if (!variant && V?.current && opts.project) {
+        try { variant = V.current(opts.project, opts.variant); }
+        catch (e) { if (opts.variant != null && opts.variant !== "") throw e; }
+      }
+      return {resolved: opts.resolved, variant};
     }
     if (!V?.resolve) return {resolved: null, variant: null};
     if (opts.project) {
@@ -843,7 +841,7 @@ globalThis.WafflePDN = (() => {
   function partVariantState(part, def, opts = {}) {
     if (!part) return {fitted: false, def, value: "", resolved: null, entry: null};
     const V = globalThis.WaffleVariants;
-    const vs = opts.variantState ?? (opts.resolved !== undefined ? {resolved: opts.resolved, variant: null} : null);
+    const vs = resolveVariants(null, opts);
     const key = V?.keyOf ? V.keyOf(part) : (part.link || part.id);
     const r = vs?.resolved?.[key] || null;
     if (!r) return {fitted: !(V?.baseDnp && V.baseDnp(part, def)), def, value: part.value ?? "", resolved: null, entry: null};
@@ -999,7 +997,7 @@ globalThis.WafflePDN = (() => {
     const per = sign * totalI / Math.max(1, padsFor.length);
     for (const pin of pins) for (const k of termOf.get(ld.ref + "\u0001" + pin) || []) {
       const ti = bindTerm(k, "sink", per, {ref: ld.ref, pin, load: li, railId});
-      loadBindings.push({railId, load: li, ref: ld.ref, pin, termIdx: ti, i: per});
+      loadBindings?.push({railId, load: li, ref: ld.ref, pin, termIdx: ti, i: per});
     }
   }
 
@@ -1165,11 +1163,7 @@ globalThis.WafflePDN = (() => {
       } else if (!entry.isRoot && N.source?.ref && Math.abs(entry.regReturnCurrent || 0) > 1e-9) {
         // Non-isolated intermediate converter KCL on shared GND: draws (I_out - I_in) from GND.
         const gPins = matchedLoadPins(doc, N.source.ref, [], rootSet).pins;
-        const padsFor = gPins.flatMap(pin => termOf.get(N.source.ref + "\u0001" + pin) || []);
-        const per = entry.regReturnCurrent / Math.max(1, padsFor.length);
-        for (const pin of gPins) for (const k of termOf.get(N.source.ref + "\u0001" + pin) || []) {
-          bindTerm(k, "sink", per, {ref: N.source.ref, pin, load: -1, railId: N.id});
-        }
+        bindLoadPins(termOf, bindTerm, null, N.id, {ref: N.source.ref}, -1, gPins, entry.regReturnCurrent, 1);
       }
       const railStop = new Set(stopNets);
       railStop.delete(N.net);
@@ -1411,11 +1405,6 @@ globalThis.WafflePDN = (() => {
     const st = globalThis.WaffleStackup.get(doc, defs);
     const BS = globalThis.WaffleBoardShape;
     const polyAreaOf = pts => Array.isArray(pts) && pts.length >= 3 ? Math.abs(BS.polyArea(pts)) : 0;
-    const boxOf = pts => {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[0] > x1) x1 = p[0]; if (p[1] > y1) y1 = p[1]; }
-      return [x0, y0, x1, y1];
-    };
     const insidePoly = (outerPts, innerPts) => {
       if (!Array.isArray(outerPts) || outerPts.length < 3 || !Array.isArray(innerPts) || !innerPts.length) return false;
       let sx = 0, sy = 0;
@@ -1423,7 +1412,10 @@ globalThis.WafflePDN = (() => {
       return BS.polyContains(outerPts, [sx / innerPts.length, sy / innerPts.length]) || BS.polyContains(outerPts, innerPts[0]);
     };
     const holeEntries = BS.holes(doc).map(pts => ({pts, area: polyAreaOf(pts)})).filter(h => h.area > 0);
+    const retSet = new Set([returnNet]), areaCache = new Map();
     const areaOn = (layerKey, netSet) => {
+      const ck = layerKey + "\u0001" + (netSet === retSet ? 0 : 1);
+      if (areaCache.has(ck)) return areaCache.get(ck);
       let a = 0;
       const {poured, pourKey} = readPourRings(doc, r => r.layer === layerKey && netSet.has(r.net), (_r, rings) => {
         let pa = CS.core.ringArea(rings[0]);
@@ -1433,18 +1425,15 @@ globalThis.WafflePDN = (() => {
       const unpouredPolys = [], layerCutouts = [];
       for (const i of doc.items || []) {
         if (i.kind === "polygon" && i.cutout && !i.shelved && (i.layer === layerKey || i.layer === "Multi") && Array.isArray(i.points) && i.points.length >= 3) {
-          layerCutouts.push({pts: i.points, area: polyAreaOf(i.points), box: boxOf(i.points)});
+          layerCutouts.push({pts: i.points, area: polyAreaOf(i.points), box: BS.boundsOf(i.points)});
+          continue;
         }
-      }
-      for (const i of doc.items || []) {
         if ((i.layer || "Top") !== layerKey || !netSet.has(i.net)) continue;
-        if (i.kind === "polygon" && !i.cutout && !i.shelved && !i.keepout) {
-          if (poured.has(i.id) || pourKey.has(i.net + "\u0001" + i.layer)) continue;
+        const isPoly = i.kind === "polygon" && !i.cutout && !i.shelved && !i.keepout && !poured.has(i.id) && !pourKey.has(i.net + "\u0001" + i.layer);
+        const isFill = (i.kind === "track" || i.kind === "graphic") && i.fill && i.closed !== false;
+        if (isPoly || isFill) {
           const pa = polyAreaOf(i.points);
-          if (pa > 0) unpouredPolys.push({pts: i.points, area: pa, box: boxOf(i.points)});
-        } else if ((i.kind === "track" || i.kind === "graphic") && i.fill && i.closed !== false) {
-          const pa = polyAreaOf(i.points);
-          if (pa > 0) unpouredPolys.push({pts: i.points, area: pa, box: boxOf(i.points)});
+          if (pa > 0) unpouredPolys.push({pts: i.points, area: pa, box: BS.boundsOf(i.points)});
         }
       }
       for (const poly of unpouredPolys) {
@@ -1468,9 +1457,9 @@ globalThis.WafflePDN = (() => {
           for (const c of layerCutouts) if (insidePoly(doc.outline, c.pts)) a = Math.max(0, a - c.area);
         }
       }
+      areaCache.set(ck, a);
       return a;
     };
-    const retSet = new Set([returnNet]);
     let cTotal = 0, areaSum = 0, bestD = 0, bestEr = 4.2, bestDf = .02;
     const cuIdx = [];
     st.layers.forEach((l, idx) => { if (globalThis.WaffleStackup.isCopper(l)) cuIdx.push(idx); });
@@ -1761,6 +1750,14 @@ globalThis.WafflePDN = (() => {
     return {rawSetup, runOpts, stopNets, railsOrder, effectiveLoads, stageInfo, supplyJobs, returnJobs};
   }
 
+  function trackSharedViolation(seen, rep, v) {
+    if (!rep?.sharedGround || v?.net !== rep.returnNet || (v.kind !== "pdn-via" && v.kind !== "pdn-density")) return false;
+    const vk = v.kind + "|" + v.net + "|" + (v.id || v.title + "|" + (v.at ? v.at.join(",") : ""));
+    if (seen.has(vk)) return true;
+    seen.add(vk);
+    return false;
+  }
+
   function finalizeSystem(doc, defs, plan, suppliesRes, returnsRes, opts = {}) {
     const returns = new Map(), sharedGrounds = [];
     for (const rItem of plan.returnJobs) {
@@ -1790,12 +1787,7 @@ globalThis.WafflePDN = (() => {
       totalSupplyPower += (rep.power.supply || 0);
       totalSeriesPower += (rep.power.series || 0);
       for (const v of rep.violations) {
-        if (rep.sharedGround && v.net === n.returnNet && (v.kind === "pdn-via" || v.kind === "pdn-density")) {
-          const vk = v.kind + "|" + v.net + "|" + (v.id || v.title + "|" + (v.at ? v.at.join(",") : ""));
-          if (seenRetViol.has(vk)) continue;
-          seenRetViol.add(vk);
-        }
-        allViolations.push(v);
+        if (!trackSharedViolation(seenRetViol, rep, v)) allViolations.push(v);
       }
       railResults.push({id: n.id, setup: n, supply: sRes, ret: rObj?.res || null, ac, report: rep, sjPads: sObj.job.pads, rjPads: rObj?.job?.pads || null});
     }
@@ -1899,6 +1891,6 @@ globalThis.WafflePDN = (() => {
   const {ramp, rgb, gradient} = paletteRamp(RAMP);
 
   return Object.freeze({VERSION, DEFAULTS, NET_DEFAULTS, AC_DEFAULTS, RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, ipc2221, normalize, normalizeNet, read, write, nets, partsOn, guess, voltageOf, isGround, isSupply,
-    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, netCurrent, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, run, analyze, prepareSystem, finalizeSystem, analyzeSystem, analyzeAC, dcPathResistance, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
+    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, run, analyze, prepareSystem, finalizeSystem, analyzeSystem, analyzeAC, dcPathResistance, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
     coreFactory: CS.coreFactory, serve: CS.serve, runSolver: CS.runSolver});
 })();

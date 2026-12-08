@@ -475,4 +475,46 @@ const board8 = () => {
   }
 }
 
+// 10. Round-3 regressions: uniform 1e6 backdrill rounding across Waffle/VS/ViaStubs/mirror and Altium pair dedup.
+{
+  const v = {id:"v-prec", kind:"via", x:10, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"S1"};
+  VS.setBackdrillSide(v, "top", {toLayer:"Inner 2", stubMax:0.1234564, diameter:0.5678914});
+  assert.equal(v.backdrill.stubMax, 0.123456, "VS.setBackdrillSide keeps 1e6 precision");
+  assert.equal(v.backdrill.diameter, 0.567891, "VS.setBackdrillSide keeps 1e6 diameter precision");
+
+  ST.setBackdrill(v, {from:"bottom", toLayer:"Inner 5", stubMax:0.1111114});
+  assert.equal(v.backdrill.bottom.stubMax, 0.111111, "ViaStubs.setBackdrill keeps 1e6 precision with WaffleViaStack");
+
+  const savedVS = globalThis.WaffleViaStack;
+  try {
+    globalThis.WaffleViaStack = undefined;
+    const vNoVS = {id:"v-novs", kind:"via", x:12, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"S1"};
+    ST.setBackdrill(vNoVS, {from:"top", toLayer:"Inner 2", stubMax:0.1234564});
+    assert.equal(vNoVS.backdrill.stubMax, 0.123456, "ViaStubs.setBackdrill keeps 1e6 precision without WaffleViaStack");
+  } finally {
+    globalThis.WaffleViaStack = savedVS;
+  }
+
+  const mirrored = A.transformItem(v, A.boardTransform([0, 0], [0, 0], 0, true, 6));
+  assert.equal(mirrored.backdrill.top.toLayer, "Inner 2");
+  assert.equal(mirrored.backdrill.top.stubMax, 0.111111, "mirror preserves 1e6 precision on swapped top");
+  assert.equal(mirrored.backdrill.bottom.toLayer, "Inner 5");
+  assert.equal(mirrored.backdrill.bottom.stubMax, 0.123456, "mirror preserves 1e6 precision on swapped bottom");
+  assert.equal(mirrored.backdrill.bottom.diameter, 0.567891);
+  VS.setBackdrillSide(mirrored, "top", null);
+  assert.deepEqual(mirrored.backdrill, {from:"bottom", toLayer:"Inner 5", stubMax:0.123456, diameter:0.567891});
+
+  // Altium export deduplicates overlapping stackup.backdrillPairs and via backdrills.
+  const doc = board8();
+  doc.stackup.backdrillPairs = [{side:"top", toLayer:"Inner 2", stubMax:0.12, diameter:0.55}];
+  doc.items.push({id:"v-dedup", kind:"via", x:10, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"S1",
+    backdrill:{top:{toLayer:"Inner 2", stubMax:0.15, diameter:0.6}, bottom:{toLayer:"Inner 5", stubMax:0.14, diameter:0.65}}});
+  const proj = A.project("BdDedup");
+  proj.documents[proj.documents.findIndex(d => d.kind === "pcb")] = doc;
+  const exp = WaffleAltiumExport.exportBoard(proj, doc).content;
+  assert.ok(exp.includes("BACKDRILLPAIRCOUNT=2|"), "overlapping stackup/via top->Inner 2 pair deduplicated to 2 pairs");
+  assert.ok(exp.includes("BACKDRILLPAIR0FROM=Top|BACKDRILLPAIR0TOLAYER=MID2"));
+  assert.ok(exp.includes("BACKDRILLPAIR1FROM=Bottom|BACKDRILLPAIR1TOLAYER=MID5"));
+}
+
 console.log("PASS dual-side backdrilling and Backdrill Pairs table.");

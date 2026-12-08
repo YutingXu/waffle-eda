@@ -233,26 +233,10 @@ globalThis.Waffle = (() => {
       if (name != null) out.layer = layer(name);
       if (item.kind === "via") {
         if (item.backdrill) {
-          const bds = backdrillsOf(item);
-          if (bds.length === 2) {
-            const next = {};
-            for (const b of bds) {
-              const flipped = b.side === "top" ? "bottom" : "top";
-              const entry = {toLayer:layer(b.toLayer)};
-              if (b.stubMax != null) entry.stubMax = b.stubMax;
-              if (b.diameter != null) entry.diameter = b.diameter;
-              next[flipped] = entry;
-            }
-            out.backdrill = next;
-          } else if (bds.length === 1) {
-            const b = bds[0];
-            const entry = {from:b.side === "top" ? "bottom" : "top", toLayer:layer(b.toLayer)};
-            if (b.stubMax != null) entry.stubMax = b.stubMax;
-            if (b.diameter != null) entry.diameter = b.diameter;
-            out.backdrill = entry;
-          } else {
-            delete out.backdrill;
-          }
+          const flipped = backdrillsOf(item).map(b => ({...b, side:b.side === "top" ? "bottom" : "top", toLayer:layer(b.toLayer)}));
+          const packed = packBackdrill(flipped);
+          if (packed) out.backdrill = packed;
+          else delete out.backdrill;
         }
         if (item.tent) out.tent = {top:item.tent.bottom, bottom:item.tent.top};
         if (item.ipcSides === "top" || item.ipcSides === "bottom") out.ipcSides = item.ipcSides === "top" ? "bottom" : "top";
@@ -1830,14 +1814,24 @@ globalThis.Waffle = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  /** Canonical normalizer for single- or dual-side via.backdrill specs (0, 1, or 2 entries, top before bottom). */
+  /** Canonical normalizer and setter for single- or dual-side via.backdrill specs (0, 1, or 2 entries, top before bottom). */
   const BD_COPPER_RE = /^(Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
+  const bdRound = v => Math.round(v * 1e6) / 1e6;
   function bdEntry(side, raw){
     if(!raw||typeof raw!=="object"||Array.isArray(raw)||!BD_COPPER_RE.test(raw.toLayer||""))return null;
     const e={side,toLayer:raw.toLayer};
-    if(typeof raw.stubMax==="number"&&Number.isFinite(raw.stubMax)&&raw.stubMax>=0)e.stubMax=Math.round(raw.stubMax*1e4)/1e4;
-    if(typeof raw.diameter==="number"&&Number.isFinite(raw.diameter)&&raw.diameter>0)e.diameter=Math.round(raw.diameter*1e4)/1e4;
+    if(typeof raw.stubMax==="number"&&Number.isFinite(raw.stubMax)&&raw.stubMax>=0)e.stubMax=bdRound(raw.stubMax);
+    if(typeof raw.diameter==="number"&&Number.isFinite(raw.diameter)&&raw.diameter>0)e.diameter=bdRound(raw.diameter);
     return e;
+  }
+  function packBackdrill(entries){
+    if(!entries.length)return null;
+    const pack=e=>({toLayer:e.toLayer,...(e.stubMax!=null?{stubMax:e.stubMax}:{}),...(e.diameter!=null?{diameter:e.diameter}:{})});
+    if(entries.length===1)return {from:entries[0].side,...pack(entries[0])};
+    const top=entries.find(e=>e.side==="top"),bot=entries.find(e=>e.side==="bottom");
+    if(top&&bot)return {top:pack(top),bottom:pack(bot)};
+    const one=top||bot;
+    return one?{from:one.side,...pack(one)}:null;
   }
   function backdrillsOf(via){
     const bd=via?.backdrill;
@@ -1866,6 +1860,15 @@ globalThis.Waffle = (() => {
     }
     return out.length===2&&out[0].side==="bottom"?[out[1],out[0]]:out;
   }
+  function setBackdrillSide(via, side, spec){
+    side=side==="bottom"?"bottom":"top";
+    const cur=new Map(backdrillsOf(via).map(e=>[e.side,e]));
+    const e=spec&&bdEntry(side,spec);
+    if(e)cur.set(side,e);else cur.delete(side);
+    const packed=packBackdrill([...cur.values()]);
+    if(packed)via.backdrill=packed;else delete via.backdrill;
+    return via;
+  }
   /** Drop orphaned parametric meander definitions whose source copper tracks were deleted. */
   function pruneOrphanMeanders(board, removedIds){
     const list=board?.lengthTuning?.meanders;
@@ -1887,5 +1890,5 @@ globalThis.Waffle = (() => {
     }
     return dropped;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,backdrillsOf,pruneOrphanMeanders};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,backdrillsOf,setBackdrillSide,pruneOrphanMeanders};
 })();

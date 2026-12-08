@@ -92,13 +92,6 @@ globalThis.WaffleViaStack = (() => {
   // or dual-side ({top:{toLayer, stubMax?, diameter?}, bottom:{...}} / array)
   // backdrill specs into 0, 1 or 2 canonical entries [{side, toLayer, stubMax?, diameter?}].
   const backdrillsOf = via => globalThis.Waffle.backdrillsOf(via);
-  function bdEntry(side, raw) {
-    if (!plain(raw) || !isCopper(raw.toLayer)) return null;
-    const e = {side, toLayer:raw.toLayer};
-    if (finite(raw.stubMax) && raw.stubMax >= 0) e.stubMax = round(raw.stubMax);
-    if (finite(raw.diameter) && raw.diameter > 0) e.diameter = round(raw.diameter);
-    return e;
-  }
   const defaultBackdrillStop = (keys, side) => {
     const k = Array.isArray(keys) && keys.length ? keys : ["Top", "Bottom"];
     return side === "bottom" ? (k[Math.max(0, k.length - 2)] || k[0]) : (k[Math.min(1, k.length - 1)] || k[0]);
@@ -106,22 +99,7 @@ globalThis.WaffleViaStack = (() => {
   // Set or clear one backdrill side ("top" | "bottom") on a via while keeping
   // single-side records in the compact legacy {from, toLayer, ...} form and
   // dual-side records in {top:{...}, bottom:{...}}.
-  function setBackdrillSide(via, side, spec) {
-    side = side === "bottom" ? "bottom" : "top";
-    const cur = new Map(backdrillsOf(via).map(e => [e.side, e]));
-    const e = spec && bdEntry(side, spec);
-    if (e) cur.set(side, e);
-    else cur.delete(side);
-    const pack = e => ({toLayer:e.toLayer, ...(e.stubMax != null ? {stubMax:e.stubMax} : {}), ...(e.diameter != null ? {diameter:e.diameter} : {})});
-    if (!cur.size) {delete via.backdrill; return via;}
-    if (cur.size === 1) {
-      const [e] = cur.values();
-      via.backdrill = {from:e.side, ...pack(e)};
-      return via;
-    }
-    via.backdrill = {top:pack(cur.get("top")), bottom:pack(cur.get("bottom"))};
-    return via;
-  }
+  const setBackdrillSide = (via, side, spec) => globalThis.Waffle.setBackdrillSide(via, side, spec);
   function patchBackdrillSide(via, side, patch, fallbackStop) {
     side = side === "bottom" ? "bottom" : "top";
     const cur = backdrillsOf(via).find(b => b.side === side) || {toLayer:fallbackStop, stubMax:0.2};

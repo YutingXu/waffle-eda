@@ -295,6 +295,7 @@ function makeBoard() {
   const mixDrc = R.drc(xDoc, defs, R.stored(xDoc, xProj), {types:["relativeDelay"], project:xProj});
   assert.equal(mixDrc.violations.length, 1, "mixed xSignal vs netclass relativeDelay detects violation");
   assert.ok(mixDrc.violations[0].xSignal === "XS_DATA");
+  assert.ok(mixDrc.violations[0].id && Array.isArray(mixDrc.violations[0].at), "relativeDelay xSignal violation locates first track via WaffleXSignals.firstAt");
   const xTargets = T.targets(xDoc, defs, {project:xProj});
   assert.equal(xTargets.get("D1B")?.state, "short");
   const sessTgt = T.sessionTarget(xDoc, defs, {net:"D1B", mode:"single", o:{project:xProj}});
@@ -490,14 +491,19 @@ function makeBoard() {
     }
   }
 
-  // 7d. timing-vision.js WaffleViaStack fallbacks handle array backdrill & numeric copper layers
+  // 7d. timing-vision.js delegates backdrills to Waffle.backdrillsOf when WaffleViaStack is absent
   {
     const doc = makeBoard();
     const viaObjBd = {id:"v_obj", kind:"via", x:5, y:5, diameter:0.6, drill:0.3, backdrill:{from:"bottom", toLayer:"Inner 2", stubMax:0.1}};
     const viaArrBd = {id:"v_arr", kind:"via", x:5, y:10, diameter:0.6, drill:0.3, backdrill:[{side:"bottom", toLayer:"Inner 2", stubMax:0.1}]};
+    const viaBadBd = {id:"v_bad", kind:"via", x:5, y:12, diameter:0.6, drill:0.3, backdrill:{from:"bottom", toLayer:2, stubMax:0.1}};
+    const viaNoBd = {id:"v_none", kind:"via", x:5, y:14, diameter:0.6, drill:0.3};
     const viaNumBlind = {id:"v_num", kind:"via", x:5, y:15, diameter:0.45, drill:0.2, fromLayer:1, toLayer:127};
     const mWithVS = T.model(doc, new Map());
     const psObjWithVS = mWithVS.via(viaObjBd, "Top", "Inner 2").ps;
+    const psNoBdWithVS = mWithVS.via(viaNoBd, "Top", "Inner 2").ps;
+    const psBadWithVS = mWithVS.via(viaBadBd, "Top", "Inner 2").ps;
+    assert.ok(Math.abs(psBadWithVS - psNoBdWithVS) < 1e-6, "WaffleViaStack ignores non-copper numeric backdrill.toLayer");
     const savedVS = globalThis.WaffleViaStack;
     try {
       delete globalThis.WaffleViaStack;
@@ -506,6 +512,8 @@ function makeBoard() {
       assert.equal(mNoVS.via(viaNumBlind, 1, 127).type, "blind", "numeric layer 1..127 classifies as blind without WaffleViaStack");
       const psArrNoVS = mNoVS.via(viaArrBd, "Top", "Inner 2").ps;
       assert.ok(Math.abs(psArrNoVS - psObjWithVS) < 1e-6, "array backdrill without WaffleViaStack (" + psArrNoVS + ") matches WaffleViaStack (" + psObjWithVS + ")");
+      const psBadNoVS = mNoVS.via(viaBadBd, "Top", "Inner 2").ps;
+      assert.ok(Math.abs(psBadNoVS - psNoBdWithVS) < 1e-6, "without WaffleViaStack, timing-vision delegates to Waffle.backdrillsOf and rejects invalid numeric toLayer");
     } finally {
       globalThis.WaffleViaStack = savedVS;
     }

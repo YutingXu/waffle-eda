@@ -787,37 +787,31 @@
     const tCrossMod = (meanAng / (2 * Math.PI)) * ui;
     // Crossing phase deviations relative to tCrossMod (signed in [-ui/2, +ui/2]).
     let minOff = Infinity, maxOff = -Infinity;
-    const crossOffsets = [];
     for (const tc of allCross) {
       let off = ((tc - tStart) % ui) - tCrossMod;
       if (off > ui / 2) off -= ui;
       if (off < -ui / 2) off += ui;
-      crossOffsets.push(off);
       if (off < minOff) minOff = off;
       if (off > maxOff) maxOff = off;
     }
-    const jitterPP = crossOffsets.length >= 2 ? maxOff - minOff : 0;
+    const jitterPP = allCross.length >= 2 ? maxOff - minOff : 0;
     const jitterUI = jitterPP / ui;
     // Eye width: UI minus worst crossing spread (also verified against horizontal slice at vRef).
     const eyeWidth = Math.max(0, ui - jitterPP);
     const eyeWidthUI = eyeWidth / ui;
     // Sample every UI at the eye centre (tCrossMod + 0.5 * ui) to measure eye height and rail levels.
-    const highs = [], lows = [];
+    let minHigh = Infinity, maxLow = -Infinity, sumHigh = 0, sumLow = 0, nHigh = 0, nLow = 0;
     const span = t[t.length - 1];
-    let ts = tStart + tCrossMod + 0.5 * ui;
-    while (ts <= span - 0.1 * ui) {
+    for (let ts = tStart + tCrossMod + 0.5 * ui; ts <= span - 0.1 * ui; ts += ui) {
       const val = S.at(t, v, ts);
-      if (val >= vRef) highs.push(val); else lows.push(val);
-      ts += ui;
+      if (val >= vRef) { if (val < minHigh) minHigh = val; sumHigh += val; nHigh++; }
+      else { if (val > maxLow) maxLow = val; sumLow += val; nLow++; }
     }
-    let minHigh = Infinity, maxLow = -Infinity, sumHigh = 0, sumLow = 0;
-    for (const h of highs) { if (h < minHigh) minHigh = h; sumHigh += h; }
-    for (const l of lows) { if (l > maxLow) maxLow = l; sumLow += l; }
-    if (!highs.length) { minHigh = vMax; sumHigh = vMax; }
-    if (!lows.length) { maxLow = vMin; sumLow = vMin; }
-    const meanHigh = highs.length ? sumHigh / highs.length : vMax;
-    const meanLow = lows.length ? sumLow / lows.length : vMin;
-    const validEye = allCross.length >= 2 && highs.length > 0 && lows.length > 0;
+    if (!nHigh) minHigh = vMax;
+    if (!nLow) maxLow = vMin;
+    const meanHigh = nHigh ? sumHigh / nHigh : vMax;
+    const meanLow = nLow ? sumLow / nLow : vMin;
+    const validEye = allCross.length >= 2 && nHigh > 0 && nLow > 0;
     const eyeHeight = validEye ? Math.max(0, minHigh - maxLow) : 0;
     const finalEyeWidth = validEye ? eyeWidth : 0;
     const finalEyeWidthUI = finalEyeWidth / ui;
@@ -849,7 +843,7 @@
       prevX = x; added++;
     }
     return {ok: validEye && eyeHeight > 0 && finalEyeWidth > 0, ui, bitRate: 1 / ui, vRef, vMin, vMax, meanHigh, meanLow, minHigh, maxLow,
-      eyeHeight, eyeWidth: finalEyeWidth, eyeWidthUI: finalEyeWidthUI, crossingPct, jitterPP, jitterUI, samples: highs.length + lows.length,
+      eyeHeight, eyeWidth: finalEyeWidth, eyeWidthUI: finalEyeWidthUI, crossingPct, jitterPP, jitterUI, samples: nHigh + nLow,
       maskPass, ...(maskMarginV != null ? {maskMarginV} : {}), ...(maskMarginT != null ? {maskMarginT} : {}),
       traces: {x: tx, y: ty, count: added}};
   }
@@ -1313,20 +1307,14 @@
   }
 
   // ------------------------------------------------------------------ automated multi-corner termination advisor
-  const E24 = [10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91];
-  const E24_DECADE = [...E24, 100];
+  const E24 = [10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91, 100];
   function snapE24(val) {
-    if (!(val > 0)) return 0;
-    if (G.WafflePreferredValues?.nearest) {
-      try {
-        const hit = G.WafflePreferredValues.nearest(val, "E24");
-        const v = typeof hit === "number" ? hit : hit?.value;
-        if (Number.isFinite(v) && v > 0) return v;
-      } catch { /* fallback */ }
-    }
+    if (!Number.isFinite(val) || !(val > 0)) return 0;
+    const pv = G.WafflePreferredValues?.nearest?.(val, "E24")?.value;
+    if (Number.isFinite(pv) && pv > 0) return pv;
     const exp = Math.floor(Math.log10(val)), base = val / Math.pow(10, exp) * 10;
     let best = E24[0], bd = Infinity;
-    for (const c of E24_DECADE) { const d = Math.abs(c - base); if (d < bd) { bd = d; best = c; } }
+    for (const c of E24) { const d = Math.abs(Math.log(c / base)); if (d < bd) { bd = d; best = c; } }
     return Number((best * Math.pow(10, exp - 1)).toPrecision(3));
   }
   function* adviseRun(p, solved, opts = {}) {

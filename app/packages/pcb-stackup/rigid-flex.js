@@ -428,27 +428,22 @@ globalThis.WaffleRigidFlex = (() => {
       }
     }
     // Vias and plated holes in flex or near bends.
-    const VS = globalThis.WaffleViaStack;
     if (active("flexVias")) for (const h of geo.holes) {
       if (h.what === "Pad" && h.ring == null) continue;
       const r = first("flexVias", h);
       if (!r) continue;
       let maxBdDia = 0;
       if (h.item?.backdrill) {
-        if (VS?.drillSpans) {
-          for (const op of VS.drillSpans(h.item, masterCu)) if (op.role === "backdrill" && op.drill > maxBdDia) maxBdDia = op.drill;
-        } else {
-          const a = h.item.fromLayer ? S().copperIndex(h.item.fromLayer) : masterTop;
-          const b = h.item.toLayer ? S().copperIndex(h.item.toLayer) : masterBottom;
-          const lo = Math.min(a, b), hi = Math.max(a, b);
-          const inCu = masterCu.map(k => S().copperIndex(k)).filter(i => i >= lo && i <= hi);
-          for (const bd of globalThis.Waffle.backdrillsOf(h.item)) {
-            const stop = S().copperIndex(bd.toLayer);
-            if (stop < lo || stop > hi) continue;
-            if (inCu.some(i => bd.side === "bottom" ? i > stop : i < stop)) {
-              const d = bd.diameter > 0 ? bd.diameter : (h.item.drill || 0) + 0.2;
-              if (d > maxBdDia) maxBdDia = d;
-            }
+        const a = h.item.fromLayer ? S().copperIndex(h.item.fromLayer) : masterTop;
+        const b = h.item.toLayer ? S().copperIndex(h.item.toLayer) : masterBottom;
+        const lo = Math.min(a, b), hi = Math.max(a, b);
+        const inCu = masterCu.map(k => S().copperIndex(k)).filter(i => i >= lo && i <= hi);
+        for (const bd of globalThis.Waffle.backdrillsOf(h.item)) {
+          const stop = S().copperIndex(bd.toLayer);
+          if (stop < lo || stop > hi) continue;
+          if (inCu.some(i => bd.side === "bottom" ? i > stop : i < stop)) {
+            const d = bd.diameter > 0 ? bd.diameter : (h.item.drill || 0) + 0.2;
+            if (d > maxBdDia) maxBdDia = d;
           }
         }
       }

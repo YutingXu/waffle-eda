@@ -475,4 +475,64 @@ const FS = WaffleFieldSolver;
   }
 }
 
+// 10. Round-3 regressions: fieldSignature omitted vs 0 roughness, cache invalidation, cleanRoughness & Huray loop parity.
+{
+  const pf = {id:"r3", name:"50R", type:"single", target:50, tolerance:10, freq:10, solver:"field-solver", policy:"fab"};
+  const baseG = {structure:"microstrip", h:0.2, t:0.035, er:4, tanD:0.02};
+  const sig = roughness => S.fieldSignature(pf, {width:0.2}, {...baseG, roughness}, "normal");
+
+  assert.notEqual(sig({model:"huray", hurayRadius:0.35}), sig({model:"huray", hurayRadius:0.35, sr:0}),
+    "fieldSignature must distinguish omitted Huray sr from explicit sr: 0");
+  assert.notEqual(sig({model:"hammerstad"}), sig({model:"hammerstad", rq:0}),
+    "fieldSignature must distinguish omitted Hammerstad rq from explicit rq: 0");
+  assert.notEqual(sig({model:"groisse"}), sig({model:"groisse", rq:0}),
+    "fieldSignature must distinguish omitted Groisse rq from explicit rq: 0");
+  assert.notEqual(sig({model:"huray", rq:0.5}), sig({model:"huray", rq:0.5, hurayRadius:0}),
+    "fieldSignature must distinguish omitted hurayRadius from explicit hurayRadius: 0");
+  assert.notEqual(sig({model:"huray"}), sig({model:"huray", hurayN:0}),
+    "fieldSignature must distinguish omitted hurayN from explicit 0");
+  assert.notEqual(sig({model:"huray"}), sig({model:"huray", hurayAhex:0}),
+    "fieldSignature must distinguish omitted hurayAhex from explicit 0");
+  assert.notEqual(sig({model:"hammerstad", rq:1}), sig({model:"hammerstad", rq:1, rz:0}));
+  assert.notEqual(sig({model:"hammerstad", rq:1}), sig({model:"hammerstad", rq:1, topRq:0}));
+  assert.notEqual(sig({model:"hammerstad", rq:1}), sig({model:"hammerstad", rq:1, bottomRq:0}));
+
+  // Changing Huray sr from omitted to 0 invalidates a cached 2D Field Solver result in resolveProfileLayer.
+  const st = S.preset(4);
+  const top = st.layers.find(l => l.key === "Top");
+  top.roughness = {model:"huray", hurayRadius:0.35};
+  const prof = {...pf, layers:{Top:{enabled:true, width:0.2}}};
+  const rOmit = S.resolveProfileLayer(st, prof, "Top");
+  const solved = FS.solve({...rOmit.geom, w:0.2}, {quality:"fast"});
+  prof.layers.Top.field = S.packFieldResult(rOmit.fieldSig, "fast", 0.2, null, null, false, "fixed", solved);
+  const rCached = S.resolveProfileLayer(st, prof, "Top");
+  assert.equal(rCached.stale, false, "cached field result hits when roughness is unchanged");
+  assert.ok(solved.loss.roughnessFactor > 1.2, "omitted Huray sr yields >1 roughnessFactor");
+
+  top.roughness = {model:"huray", hurayRadius:0.35, sr:0};
+  const rZeroSr = S.resolveProfileLayer(st, prof, "Top");
+  assert.notEqual(rZeroSr.fieldSig, rOmit.fieldSig);
+  assert.equal(rZeroSr.stale, true, "setting Huray sr: 0 must invalidate stale cached 2D result");
+  const solvedZero = FS.solve({...rZeroSr.geom, w:0.2}, {quality:"fast"});
+  assert.equal(solvedZero.loss.roughnessFactor, 1, "explicit Huray sr: 0 yields smooth factor 1");
+
+  // cleanRoughness normalization via shared WaffleStackupMaterials helper.
+  const normSt = S.preset(4);
+  normSt.layers.find(l => l.key === "Top").roughness = {model:"hammerstad"};
+  normSt.layers.find(l => l.key === "Bottom").roughness = {model:"huray", radius:0.3, N:12, Ahex:8.5, topRq:0.4, bottomRq:0.6, sr:0, ratio:1.1};
+  const normed = S.normalize(JSON.parse(JSON.stringify(normSt)));
+  assert.equal(normed.layers.find(l => l.key === "Top").roughness, undefined, "empty hammerstad roughness normalizes to omitted");
+  assert.deepEqual(normed.layers.find(l => l.key === "Bottom").roughness,
+    {model:"huray", hurayRadius:0.3, hurayN:12, hurayAhex:8.5, sr:0, ratio:1.1, topRq:0.4, bottomRq:0.6});
+
+  // Huray unified single/multi-sphere loop parity across WaffleImpedance and WaffleFieldSolver.
+  const multi = {model:"huray", spheres:[{radius:0.35}, {radius:0.2, N:10}], hurayAhex:8.5, sr:0};
+  assert.ok(Math.abs(I.roughnessFactor(multi, 10) - FS.roughness.huray(10, multi)) < 1e-12, "multi-sphere Huray matches across solvers");
+  assert.ok(I.roughnessFactor(multi, 10) > 1, "multi-sphere Huray ignores scalar sr: 0 when list.length > 1");
+  const rqFallback = {model:"huray", rq:0.4, spheres:[{N:10}]};
+  assert.ok(Math.abs(I.roughnessFactor(rqFallback, 10) - FS.roughness.huray(10, rqFallback)) < 1e-12);
+  assert.equal(I.roughnessFactor({model:"huray", hurayRadius:0, spheres:[{N:10}]}, 10), 1);
+  assert.equal(FS.roughness.huray(10, {hurayRadius:0, spheres:[{N:10}]}), 1);
+}
+
 console.log("PASS stackup material library, glass styles, copper roughness, frequency-dependent Dk/Df, solder mask and surface finish.");

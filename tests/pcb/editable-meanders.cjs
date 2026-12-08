@@ -561,4 +561,99 @@ function makeBoard() {
   }
 }
 
+// 13. R3 regressions: multi-meander autoTune({retune:true}) preserves sub-segment windows for single & pair meanders.
+{
+  const defs = new Map();
+
+  // 13a. Single-track multi-meander autoTune keeps m2 in [55, 75] (even when m1 starts near track start [5.2, 20])
+  for (const startX of [15, 5.2]) {
+    const doc = A.sheet("pcb", "AutoMulti_" + startX);
+    doc.outline = [[0, 0], [130, 0], [130, 60], [0, 60]];
+    doc.items.push(
+      {id:"p1", kind:"pad", x:5, y:20, w:1, h:1, layer:"Top", number:"1", net:"SIGM"},
+      {id:"t1", kind:"track", points:[[5, 20], [95, 20]], width:0.2, layer:"Top", net:"SIGM"},
+      {id:"p2", kind:"pad", x:95, y:20, w:1, h:1, layer:"Top", number:"2", net:"SIGM"},
+      {id:"r1", kind:"pad", x:5, y:40, w:1, h:1, layer:"Top", number:"1", net:"REF"},
+      {id:"tr", kind:"track", points:[[5, 40], [118, 40]], width:0.2, layer:"Top", net:"REF"},
+      {id:"r2", kind:"pad", x:118, y:40, w:1, h:1, layer:"Top", number:"2", net:"REF"}
+    );
+    doc.lengthTuning = {version: 1, groups: [{name:"G", members:["SIGM", "REF"], tolerance:0.1}], targets:{}};
+
+    const s1 = L.begin(doc, defs, {trackId:"t1", at:[startX, 20], target:96, amplitude:1.0, maxAmplitude:1.0, gap:0.4, style:"accordion"});
+    s1.move([startX + 12, 22]);
+    const p1 = s1.commit();
+    const m1Id = p1.meanders.set[0].id;
+    L.applyPlan(doc, p1);
+
+    const cur = L.netLength(doc, defs, "SIGM").length;
+    const s2 = L.begin(doc, defs, {trackId:"t1", at:[60, 20], target:cur + 6, amplitude:1.0, maxAmplitude:1.0, gap:0.4, style:"accordion"});
+    s2.move([80, 22]);
+    const p2 = s2.commit();
+    const m2Id = p2.meanders.set[0].id;
+    L.applyPlan(doc, p2);
+
+    const res = L.autoTune(doc, defs, {retune: true});
+    assert.equal(res.failed.length, 0, JSON.stringify(res.failed));
+    assert.equal(res.plan.meanders.remove.length, 0, "multi-meander autoTune preserves both meanders");
+    L.applyPlan(doc, res.plan);
+
+    const ms = L.meanders(doc);
+    assert.equal(ms.length, 2);
+    const m2 = ms.find(m => m.id === m2Id);
+    assert.ok(m2 && m2.source.window[0] >= 54 && m2.source.window[1] <= 76, "m2 keeps window ~[55, 75]: " + JSON.stringify(m2?.source.window));
+    const pts = doc.items.find(i => i.id === "t1").points;
+    assert.ok(pts.some(p => Math.abs(p[1] - 20) > 0.1 && p[0] >= 60 && p[0] <= 80), "m2 copper stays at x=60..80");
+    assert.equal(pts.filter(p => Math.abs(p[1] - 20) > 0.1 && p[0] < startX - 0.5).length, 0, "no teleported excursions before m1");
+    assert.ok(Math.abs(L.netLength(doc, defs, "SIGM").length - 113) < 0.1);
+    assert.deepEqual(L.meanderStatus(doc, defs).map(s => s.stale), [false, false]);
+  }
+
+  // 13b. Multi-meander diff-pair autoTune({retune:true}) relocates both track k and partnerTrack pk (even when partner track points are reversed)
+  {
+    const pDoc = A.sheet("pcb", "AutoPairMulti");
+    pDoc.outline = [[0, 0], [130, 0], [130, 60], [0, 60]];
+    pDoc.diffPairs = [{name:"DP", positive:"DP_P", negative:"DP_N"}];
+    pDoc.items.push(
+      {id:"pp1", kind:"pad", x:5, y:20, w:0.8, h:0.8, layer:"Top", number:"1", net:"DP_P"},
+      {id:"tp", kind:"track", points:[[5, 20], [95, 20]], width:0.15, layer:"Top", net:"DP_P"},
+      {id:"pp2", kind:"pad", x:95, y:20, w:0.8, h:0.8, layer:"Top", number:"2", net:"DP_P"},
+      {id:"pn1", kind:"pad", x:95, y:20.4, w:0.8, h:0.8, layer:"Top", number:"1", net:"DP_N"},
+      {id:"tn", kind:"track", points:[[95, 20.4], [5, 20.4]], width:0.15, layer:"Top", net:"DP_N"},
+      {id:"pn2", kind:"pad", x:5, y:20.4, w:0.8, h:0.8, layer:"Top", number:"2", net:"DP_N"}
+    );
+    pDoc.lengthTuning = {version: 1, groups: [{name:"DP", members:["DP_P", "DP_N"], tolerance:0.1, pairTolerance:0.05}], targets:{"group:DP":110}};
+
+    const s1 = L.begin(pDoc, defs, {trackId:"tp", pair:true, at:[15, 20], target:95, amplitude:1.5, maxAmplitude:1.5, gap:0.4, style:"mitered"});
+    s1.move([25, 22]);
+    const p1 = s1.commit();
+    L.applyPlan(pDoc, p1);
+
+    const cur = L.netLength(pDoc, defs, "DP_P").length;
+    const s2 = L.begin(pDoc, defs, {trackId:"tp", pair:true, at:[60, 20], target:cur + 4, amplitude:1.5, maxAmplitude:1.5, gap:0.4, style:"mitered"});
+    s2.move([80, 22]);
+    const p2 = s2.commit();
+    const pm2Id = p2.meanders.set[0].id;
+    L.applyPlan(pDoc, p2);
+
+    const res = L.autoTune(pDoc, defs, {retune: true});
+    assert.equal(res.failed.length, 0, JSON.stringify(res.failed));
+    assert.equal(res.plan.meanders.remove.length, 0);
+    L.applyPlan(pDoc, res.plan);
+
+    const ms = L.meanders(pDoc);
+    assert.equal(ms.length, 2);
+    const pm2 = ms.find(m => m.id === pm2Id);
+    assert.ok(pm2 && pm2.source.window[0] >= 54 && pm2.source.window[1] <= 76, "pm2 keeps window ~[55, 75]");
+    for (const [tid, baseY] of [["tp", 20], ["tn", 20.4]]) {
+      const pts = pDoc.items.find(i => i.id === tid).points;
+      assert.ok(pts.some(p => Math.abs(p[1] - baseY) > 0.1 && p[0] < 35), tid + " keeps pm1 excursions");
+      assert.ok(pts.some(p => Math.abs(p[1] - baseY) > 0.1 && p[0] >= 60 && p[0] <= 80), tid + " keeps pm2 excursions");
+      assert.equal(pts.filter(p => Math.abs(p[1] - baseY) > 0.1 && p[0] < 14).length, 0, tid + " has no excursions before pm1");
+    }
+    assert.ok(Math.abs(L.netLength(pDoc, defs, "DP_P").length - 110) < 0.1);
+    assert.ok(Math.abs(L.netLength(pDoc, defs, "DP_N").length - 110) < 0.1);
+    assert.deepEqual(L.meanderStatus(pDoc, defs).map(s => s.stale), [false, false]);
+  }
+}
+
 console.log("PASS editable length-tuning objects: window preservation, canvas resize handles, editable inspector, removal & cleanup.");

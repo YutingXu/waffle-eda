@@ -754,7 +754,7 @@ function make4LayerBoard(items = []) {
     on: (k, fn) => { if (k === "routing.liveReturnPath") prefListeners.add(fn); return () => prefListeners.delete(fn); }
   };
   globalThis.WaffleNavCommon = {setChecked: (id, v) => { if (id === "return-path-live") checked = v; }};
-  globalThis.WaffleRouter = {updateWorld: (w, chg) => { updateWorldCalls++; assert.strictEqual(w, fakeWorld); assert.strictEqual(chg.add.length, 1); }};
+  globalThis.WaffleRouter = {updateWorld: (w, chg) => { updateWorldCalls++; if (w.scene) w.scene.gen++; assert.strictEqual(w, fakeWorld); assert.strictEqual(chg.add.length, 1); }};
   globalThis.WaffleRouteFeel = {returnPath: rp => rfCalls.push(rp)};
   let unit = "mil";
   const mockHost = {
@@ -1041,6 +1041,158 @@ globalThis.__testDone = (async () => {
     globalThis.WaffleNavCommon = prevNavC;
     globalThis.WaffleLazy = prevLazy;
   }
+  // 13. Regression tests (R3 Item 8): 1-/2-arc boardShape without doc.outline, fresh boardShape skips BS.flatten,
+  //     shared-plane short-circuit before holesNear, WaffleSI.segmentSpans/classifyReturn, and liveContext/WafflePref cleanup.
+  {
+    const BS = globalThis.WaffleBoardShape;
+    const SI = globalThis.WaffleSI;
+    const gndPlanes = [
+      {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+      {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
+    ];
+    const viaLive = {
+      net: "SIG",
+      preview: {
+        layer: "Bottom", width: 0.2,
+        preview: [
+          {points: [[15, 20], [25, 20]], width: 0.2, layer: "Top", net: "SIG", head: false},
+          {points: [[25, 20], [35, 20]], width: 0.2, layer: "Bottom", net: "SIG", head: true}
+        ],
+        vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "SIG"}]
+      }
+    };
+
+    // 13a. 1-arc circular & 2-arc contours without doc.outline constrain suggestedVia.
+    const smallCircleDoc = make4LayerBoard([...gndPlanes]);
+    smallCircleDoc.outline = [];
+    smallCircleDoc.boardShape = {version: 1, contour: [BS.arc([25, 20], 0.5, 0, 360, true)]};
+    assert.strictEqual(RP.evaluateLive(smallCircleDoc, defs, viaLive, {revision: 1}).suggestedVia, null,
+      "0.5 mm 1-arc boardShape without doc.outline must reject out-of-board suggestedVia");
+
+    const largeCircleDoc = make4LayerBoard([...gndPlanes]);
+    delete largeCircleDoc.outline;
+    largeCircleDoc.boardShape = {version: 1, contour: [BS.arc([25, 20], 2.0, 0, 360, true)]};
+    const largeCircleRep = RP.evaluateLive(largeCircleDoc, defs, viaLive, {revision: 1});
+    assert.ok(largeCircleRep.suggestedVia, "2.0 mm 1-arc boardShape without doc.outline should place via inside circle");
+    assert.ok(Math.hypot(largeCircleRep.suggestedVia.at[0] - 25, largeCircleRep.suggestedVia.at[1] - 20) <= 2.0 + 1e-6);
+
+    const twoArcDoc = make4LayerBoard([...gndPlanes]);
+    twoArcDoc.outline = [];
+    twoArcDoc.boardShape = {version: 1, contour: [BS.arc([25, 20], 0.5, 0, 180, true), BS.arc([25, 20], 0.5, 180, 360, true)]};
+    assert.strictEqual(RP.evaluateLive(twoArcDoc, defs, viaLive, {revision: 1}).suggestedVia, null,
+      "0.5 mm 2-arc boardShape without doc.outline must reject out-of-board suggestedVia");
+
+    // 13b. Fresh boardShape reuses doc.outline + BS.holes() without calling BS.flatten(); stale boardShape keeps doc.outline.
+    const freshDoc = make4LayerBoard([...gndPlanes]);
+    freshDoc.outline = [[0, 0], [25.5, 0], [25.5, 40], [0, 40]];
+    freshDoc.boardShape = {
+      version: 1,
+      contour: [BS.line([0, 0], [25.5, 0]), BS.line([25.5, 0], [25.5, 40]), BS.line([25.5, 40], [0, 40]), BS.line([0, 40], [0, 0])],
+      cutouts: [[BS.line([20, 19.6], [25.2, 19.6]), BS.line([25.2, 19.6], [25.2, 20.4]), BS.line([25.2, 20.4], [20, 20.4]), BS.line([20, 20.4], [20, 19.6])]],
+      sig: BS.signature(freshDoc.outline)
+    };
+    const origFlatten = BS.flatten, origHoles = BS.holes;
+    let flattenCalls = 0, holesCalls = 0;
+    BS.flatten = (...a) => { flattenCalls++; return origFlatten(...a); };
+    BS.holes = (...a) => { holesCalls++; return origHoles(...a); };
+    try {
+      for (let r = 1; r <= 3; r++) {
+        const rep = RP.evaluateLive(freshDoc, defs, viaLive, {revision: r});
+        assert.ok(rep.suggestedVia && rep.suggestedVia.at[0] <= 25.5);
+        assert.ok(!(rep.suggestedVia.at[0] >= 20 && rep.suggestedVia.at[0] <= 25.2 && rep.suggestedVia.at[1] >= 19.6 && rep.suggestedVia.at[1] <= 20.4));
+      }
+      assert.strictEqual(flattenCalls, 0, "fresh boardShape must not invoke BS.flatten across evaluateLive frames");
+      assert.ok(holesCalls >= 3, "fresh boardShape should query cached BS.holes");
+
+      const staleDoc = make4LayerBoard([...gndPlanes]);
+      staleDoc.outline = [[0, 0], [25.5, 0], [25.5, 40], [0, 40]];
+      staleDoc.boardShape = {
+        version: 1,
+        contour: [BS.line([0, 0], [60, 0]), BS.line([60, 0], [60, 40]), BS.line([60, 40], [0, 40]), BS.line([0, 40], [0, 0])],
+        sig: "stale"
+      };
+      const staleRep = RP.evaluateLive(staleDoc, defs, viaLive, {revision: 1});
+      assert.ok(staleRep.suggestedVia && staleRep.suggestedVia.at[0] <= 25.5, "stale boardShape must fall back to current doc.outline");
+      assert.strictEqual(flattenCalls, 0, "stale boardShape with valid doc.outline must not call BS.flatten");
+    } finally {
+      BS.flatten = origFlatten;
+      BS.holes = origHoles;
+    }
+
+    // 13c. Shared-plane short-circuit before holesNear (WaffleSI.classifyReturn + RP.evaluateLive) + WaffleSI.segmentSpans.
+    const sharedDoc = {
+      id: "pcb-shared-sc", kind: "pcb", outline: [[0, 0], [60, 0], [60, 40], [0, 40]],
+      stackup: St.build(["Signal", "Plane", "Signal", "Plane", "Signal"]),
+      items: [
+        {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+        {id: "p3", kind: "polygon", layer: "Inner 3", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+        {id: "gv", kind: "via", net: "GND", x: 25.4, y: 20, diameter: 0.6, drill: 0.3, layer: "Multi"}
+      ]
+    };
+    const sharedCtx = RP.liveContext(sharedDoc, defs, {revision: 1});
+    assert.strictEqual("holesByNet" in sharedCtx, false, "liveContext must not expose dead holesByNet");
+    assert.strictEqual("layerIdx" in sharedCtx, false, "liveContext must not expose dead layerIdx");
+    let holesNearCalls = 0;
+    const origHolesNear = sharedCtx.holesNear;
+    sharedCtx.holesNear = (...a) => { holesNearCalls++; return origHolesNear(...a); };
+    try {
+      const cls = SI.classifyReturn(sharedCtx, [25, 20],
+        [{layer: "Inner 1", net: "GND"}],
+        [{layer: "Inner 1", net: "GND"}, {layer: "Inner 2", net: "GND"}],
+        {returnRadius: 1, capRadius: 5});
+      assert.strictEqual(cls.status, "ok");
+      assert.strictEqual(cls.kind, "shared");
+      assert.strictEqual(cls.shared.layer, "Inner 1");
+      assert.strictEqual(holesNearCalls, 0, "classifyReturn must short-circuit shared planes before holesNear");
+
+      const sharedRep = RP.evaluateLive(sharedDoc, defs, {
+        net: "CLK",
+        preview: {
+          layer: "Inner 2", width: 0.2,
+          preview: [
+            {points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false},
+            {points: [[25, 20], [35, 20]], width: 0.2, layer: "Inner 2", net: "CLK", head: true}
+          ],
+          vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "CLK", fromLayer: "Top", toLayer: "Inner 2"}]
+        }
+      }, {revision: 1});
+      assert.strictEqual(sharedRep.status, "ok");
+      assert.strictEqual(sharedRep.vias[0].kind, "shared");
+      assert.strictEqual(holesNearCalls, 0, "evaluateLive must not query holesNear when layers share a reference plane");
+    } finally {
+      sharedCtx.holesNear = origHolesNear;
+    }
+
+    // Verify WaffleSI.segmentSpans produces split.other, partial, void, and ok spans identically for SI & live.
+    const spanDoc = make4LayerBoard([
+      {id: "pl", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [15, 0], [15, 20], [0, 20]]},
+      {id: "pr", kind: "polygon", layer: "Inner 1", net: "3V3", points: [[0, 20], [15, 20], [15, 40], [0, 40]]},
+      {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
+    ]);
+    const spanCtx = RP.liveContext(spanDoc, defs, {revision: 1});
+    const spans = SI.segmentSpans(spanCtx, [5, 19.95], [25, 19.95], 0.2, null, "Inner 1");
+    assert.strictEqual(spans[0].down.status, "split");
+    assert.strictEqual(spans[0].down.net, "GND");
+    assert.strictEqual(spans[0].down.other, "3V3");
+    assert.strictEqual(spans[spans.length - 1].down.status, "void");
+
+    // 13d. WafflePref-only mode (without WafflePrefs) works for RP.live() / RP.setLive().
+    let soloVal = true;
+    const savedPref = globalThis.WafflePref, savedPrefs = globalThis.WafflePrefs;
+    delete globalThis.WafflePrefs;
+    globalThis.WafflePref = {get: (k, d) => k === "routing.liveReturnPath" ? soloVal : d, set: (k, v) => { if (k === "routing.liveReturnPath") soloVal = v; }};
+    try {
+      assert.strictEqual(RP.live(), true);
+      RP.setLive(false);
+      assert.strictEqual(RP.live(), false);
+      RP.setLive(true);
+      assert.strictEqual(RP.live(), true);
+    } finally {
+      globalThis.WafflePref = savedPref;
+      globalThis.WafflePrefs = savedPrefs;
+    }
+  }
+
   console.log("live-return-path tests passed");
 })();
 globalThis.__testDone.catch(error => {

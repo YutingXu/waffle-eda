@@ -34,26 +34,7 @@ globalThis.WaffleTiming = (() => {
   const templatesOf = (board, proj) => globalThis.WaffleViaStack?.templates
     ? WaffleViaStack.templates(board, proj)
     : [...(board?.viaTemplates?.list || []), ...(proj?.viaTemplates?.list || [])];
-  function backdrills(v) {
-    const VS = globalThis.WaffleViaStack;
-    if (VS?.backdrillsOf) return VS.backdrillsOf(v);
-    const bd = v?.backdrill;
-    if (!bd || typeof bd !== "object") return [];
-    const entry = (side, raw) => raw && typeof raw === "object" && !Array.isArray(raw) && raw.toLayer != null && raw.toLayer !== ""
-      ? {side, toLayer: layerKey(raw.toLayer), stubMax: raw.stubMax} : null;
-    if (!Array.isArray(bd)) {
-      if (!bd.top && !bd.bottom) { const e = entry(bd.from === "bottom" ? "bottom" : "top", bd); return e ? [e] : []; }
-      return [entry("top", bd.top), entry("bottom", bd.bottom)].filter(Boolean);
-    }
-    const out = [], seen = new Set();
-    for (const raw of bd) {
-      const s = (raw?.side ?? raw?.from) === "bottom" ? "bottom" : "top";
-      if (seen.has(s)) continue;
-      const e = entry(s, raw);
-      if (e) { seen.add(s); out.push(e); }
-    }
-    return out;
-  }
+  const backdrills = v => globalThis.WaffleViaStack?.backdrillsOf?.(v) ?? globalThis.Waffle?.backdrillsOf?.(v) ?? [];
 
   // ------------------------------------------------------------------ delay model
   const models = new WeakMap();
@@ -418,14 +399,14 @@ globalThis.WaffleTiming = (() => {
     return results;
   }
   function relativeDelayViolations(board, defs, rules, R, o = {}) {
-    const out = [];
+    const out = [], firstAt = o.firstAt || globalThis.WaffleXSignals?.firstAt;
     for (const e of evaluateRelativeDelay(board, defs, rules, R, o)) {
       const m = e.timing;
       if (e.kind === "xsignal" ? m.unrouted : !(m.length > EPS)) continue;
       const delta = m.delay - e.refDelay;
       const low = delta + EPS < e.minOff, high = delta - EPS > e.maxOff;
       if (!low && !high) continue;
-      const isXs = e.kind === "xsignal", at = isXs ? (o.firstAt ? o.firstAt(board, e.nets) : null) : null;
+      const isXs = e.kind === "xsignal", at = isXs && firstAt ? firstAt(board, e.nets) : null;
       out.push({rule: e.rule, violation: {
         id: isXs ? (at?.id ?? null) : m.id,
         title: (isXs ? "xSignal " + e.x.name : "Net " + e.net) + " relative to reference (" + e.refDelay.toFixed(1) + " ps)",
@@ -618,12 +599,7 @@ globalThis.WaffleTiming = (() => {
         if (!globalThis.WaffleXSignals) notes?.push?.("xSignal rules need the xSignals module (xsignals.js).");
         else if (!L()?.xSignalLength) notes?.push?.("xSignal rules need the length engine (length-tuning.js).");
       }
-      const firstAt = globalThis.WaffleXSignals?.firstAt || ((d, ns) => {
-        const s = new Set(ns || []);
-        for (const i of d.items || []) if (i.kind === "track" && s.has(i.net) && i.points?.length) return {id: i.id, at: [...i.points[0]]};
-        return null;
-      });
-      for (const {rule: r, violation} of relativeDelayViolations(doc, defs, relRules, R, {...options, timingMap: timing, firstAt})) {
+      for (const {rule: r, violation} of relativeDelayViolations(doc, defs, relRules, R, {...options, timingMap: timing})) {
         flag(r, violation);
       }
     }

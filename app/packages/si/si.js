@@ -617,44 +617,56 @@ globalThis.WaffleSI = (() => {
     });
     return best;
   }
+  function segmentSpans(ctx, a, b, w, up, down, diff = null) {
+    const ax = a[0], ay = a[1], bx = b[0], by = b[1], L = dist(a, b);
+    if (!(L > EPS)) return [];
+    const nx = -(by - ay) / L * w / 2, ny = (bx - ax) / L * w / 2;
+    const lines = [[ax, ay, bx, by], [ax + nx, ay + ny, bx + nx, by + ny], [ax - nx, ay - ny, bx - nx, by - ny]];
+    const sides = [up, down].map(k => k ? ctx.layer(k) : null), ts = [0, 1];
+    for (const C of sides) if (C && !C.empty) for (const l of lines) C.cuts(l[0], l[1], l[2], l[3], ts);
+    let lim = 0;
+    if (diff) {
+      // Diff pairs: cut where the mate's segments start and end, so coupling is per piece.
+      lim = diff.T.gapMax ?? (diff.T.gap ? 2 * diff.T.gap : .5);
+      const ux = (bx - ax) / L, uy = (by - ay) / L;
+      ctx.nearNet(diff.mate, a, b, lim + w + 1, m => {
+        if (m.layer !== diff.s.layer) return;
+        for (const q of [m.a, m.b]) { const t = ((q[0] - ax) * ux + (q[1] - ay) * uy) / L; if (t > 1e-6 && t < 1 - 1e-6) ts.push(t); }
+      });
+    }
+    ts.sort((x, y) => x - y);
+    const out = [];
+    let last = null;
+    for (let k = 1; k < ts.length; k++) {
+      if (ts[k] - ts[k - 1] < 1e-7) continue;
+      const tm = (ts[k] + ts[k - 1]) / 2;
+      const state = sides.map((C, idx) => {
+        const layer = idx ? down : up;
+        if (!C) return {layer, status: "none", net: null};
+        const n = lines.map(l => C.net(C.at(l[0] + (l[2] - l[0]) * tm, l[1] + (l[3] - l[1]) * tm)));
+        if (n[0] == null) return {layer, status: "void", net: null};
+        if (n[1] == null || n[2] == null) return {layer, status: "partial", net: n[0]};
+        return n[1] === n[0] && n[2] === n[0] ? {layer, status: "ok", net: n[0]}
+          : {layer, status: "split", net: n[0], other: n[1] !== n[0] ? n[1] : n[2]};
+      });
+      let gap = null, coupled = null;
+      if (diff) {
+        const g = mateGap(ctx, diff.s, [ax + (bx - ax) * tm, ay + (by - ay) * tm], diff.mate, lim);
+        coupled = g != null && g <= lim + EPS;
+        if (coupled) gap = Math.max(g, .005);
+      }
+      const sigk = state.map(x => x.status + ":" + x.net).join("|") + (diff ? "|" + coupled + ":" + (gap == null ? "" : r4(gap)) : "");
+      if (last && last.sigk === sigk) { last.t1 = ts[k]; continue; }
+      out.push(last = {sigk, t0: ts[k - 1], t1: ts[k], up: state[0], down: state[1], gap, coupled});
+    }
+    return out;
+  }
   function analyzeSegment(ctx, s, endHoles) {
     const o = ctx.opts, pair = ctx.pairOf.get(s.net), out = [];
     for (const rp of regionPieces(ctx, s)) {
       const T = targetFor(ctx, s.net, s.layer, rp.stack), nom = nominalRefs(ctx, s.layer, rp.stack, T.profile), [up, down] = nom.refs;
-      const ax = rp.a[0], ay = rp.a[1], bx = rp.b[0], by = rp.b[1], L = dist(rp.a, rp.b);
-      if (!(L > EPS)) continue;
-      const nx = -(by - ay) / L * s.w / 2, ny = (bx - ax) / L * s.w / 2;
-      const lines = [[ax, ay, bx, by], [ax + nx, ay + ny, bx + nx, by + ny], [ax - nx, ay - ny, bx - nx, by - ny]];
-      const sides = [up, down].map(k => k ? ctx.layer(k) : null), ts = [0, 1];
-      for (const C of sides) if (C && !C.empty) for (const l of lines) C.cuts(l[0], l[1], l[2], l[3], ts);
-      // Diff pairs: cut where the mate's segments start and end, so coupling is per piece.
-      if (pair) {
-        const lim = T.gapMax ?? (T.gap ? 2 * T.gap : .5), ux = (bx - ax) / L, uy = (by - ay) / L;
-        ctx.nearNet(pair.mate, rp.a, rp.b, lim + s.w + 1, m => {
-          if (m.layer !== s.layer) return;
-          for (const q of [m.a, m.b]) { const t = ((q[0] - ax) * ux + (q[1] - ay) * uy) / L; if (t > 1e-6 && t < 1 - 1e-6) ts.push(t); }
-        });
-      }
-      ts.sort((x, y) => x - y);
-      let last = null;
-      for (let k = 1; k < ts.length; k++) {
-        if (ts[k] - ts[k - 1] < 1e-7) continue;
-        const tm = (ts[k] + ts[k - 1]) / 2, state = sides.map(C => {
-          if (!C) return {status: "none", net: null};
-          const n = lines.map(l => C.net(C.at(l[0] + (l[2] - l[0]) * tm, l[1] + (l[3] - l[1]) * tm)));
-          if (n[0] == null) return {status: "void", net: null};
-          if (n[1] == null || n[2] == null) return {status: "partial", net: n[0]};
-          return n[1] === n[0] && n[2] === n[0] ? {status: "ok", net: n[0]} : {status: "split", net: n[0]};
-        });
-        let gap = null, coupled = null;
-        if (pair) {
-          const lim = T.gapMax ?? (T.gap ? 2 * T.gap : .5), g = mateGap(ctx, s, [ax + (bx - ax) * tm, ay + (by - ay) * tm], pair.mate, lim);
-          coupled = g != null && g <= lim + EPS;
-          if (coupled) gap = Math.max(g, .005);
-        }
-        const sigk = state.map(x => x.status + ":" + x.net).join("|") + "|" + coupled + ":" + (gap == null ? "" : r4(gap));
-        if (last && last.sigk === sigk) { last.t1 = ts[k]; continue; }
-        out.push(last = {sigk, t0: ts[k - 1], t1: ts[k], up: {layer: up, ...state[0]}, down: {layer: down, ...state[1]}, stack: rp.stack, T, nom, ra: rp.a, rb: rp.b, gap, coupled});
+      for (const sp of segmentSpans(ctx, rp.a, rp.b, s.w, up, down, pair ? {s, T, mate: pair.mate} : null)) {
+        out.push({...sp, stack: rp.stack, T, nom, ra: rp.a, rb: rp.b});
       }
     }
     // Finish pieces: geometry, antipads, references used, impedance and deviation.
@@ -771,6 +783,52 @@ globalThis.WaffleSI = (() => {
     const d = Math.max(...used.map(h => dist(h.at, at)));
     return {d, id: used[0].id, at: used[0].at, chain: {kind, vias: used.map(h => h.id)}};
   }
+  function classifyReturn(ctx, at, A, B, opts = ctx.opts) {
+    if (!A.length || !B.length) return {status: "warn", kind: "no-reference"};
+    for (const a of A) for (const b of B) {
+      if (a.layer === b.layer && a.net === b.net) return {status: "ok", kind: "shared", shared: a};
+    }
+    // Same net on different layers: a stitching via or chain spanning both, nearest within the radius.
+    const isRef = S().isReferenceNet;
+    const retR = opts?.returnRadius ?? ctx.opts?.returnRadius ?? DEFAULTS.returnRadius;
+    const capR = opts?.capRadius ?? ctx.opts?.capRadius ?? DEFAULTS.capRadius;
+    let best = null, sameRefNet = null, hasRealPair = false;
+    for (const a of A) {
+      const aRef = isRef(a.net);
+      for (const b of B) {
+        if (!aRef || !isRef(b.net)) continue;
+        hasRealPair = true;
+        if (a.net !== b.net) continue;
+        sameRefNet ||= a.net;
+        const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer), lo = Math.min(ia, ib), hi = Math.max(ia, ib);
+        ctx.holesNear(at, retR, h => {
+          if (h.net !== a.net || h.span[0] > lo || h.span[1] < hi) return;
+          const d = dist(h.at, at);
+          if (d <= retR + EPS && (!best || d < best.d)) best = {d, id: h.id, at: h.at, net: a.net};
+        });
+      }
+    }
+    if (!best && sameRefNet) {
+      for (const a of A) for (const b of B) {
+        if (best || a.net !== b.net || !isRef(a.net)) continue;
+        const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer);
+        const c = refChain(ctx, at, retR, a.net, Math.min(ia, ib), Math.max(ia, ib));
+        if (c) best = {...c, net: a.net};
+      }
+    }
+    if (best) return {status: "ok", kind: "via", d: best.d, by: best.id, byAt: best.at, byNet: best.net, ...(best.chain ? {byChain: best.chain} : null)};
+    if (sameRefNet) return {status: "fail", kind: "missing-via", refNet: sameRefNet};
+    if (!hasRealPair) return {status: "warn", kind: "unassigned-plane"};
+    // Different reference nets: a stitching capacitor between them nearby.
+    let cap = null;
+    for (const c of ctx.caps) for (const a of A) for (const b of B) {
+      if (!isRef(a.net) || !isRef(b.net) || !c.nets.has(a.net) || !c.nets.has(b.net)) continue;
+      const d = dist(c.at, at);
+      if (d <= capR + EPS && (!cap || d < cap.d)) cap = {d, id: c.id, ref: c.ref, at: c.at};
+    }
+    if (cap) return {status: "ok", kind: "capacitor", d: cap.d, by: cap.ref, byAt: cap.at};
+    return {status: "fail", kind: "net-change"};
+  }
   function returnPaths(ctx, net, results) {
     const o = ctx.opts, out = [], segs = ctx.byNet.get(net) || [], chains = hdiChains(ctx, net, segs);
     for (const v of ctx.viasByNet.get(net) || []) {
@@ -797,40 +855,12 @@ globalThis.WaffleSI = (() => {
       for (let i = 0; i < layers.length; i++) for (let j = i + 1; j < layers.length; j++) {
         const A = refsAt(touching.get(layers[i])), B = refsAt(touching.get(layers[j]));
         const row = {via: v.id, net, at: v.at, from: layers[i], to: layers[j], refsFrom: A, refsTo: B, status: "ok", kind: null, distance: null, by: null, ...(ch ? {chain: {kind: ch.kind, vias: ch.vias.map(x => x.id)}} : {})};
-        if (!A.length || !B.length) { row.status = "warn"; row.kind = "no-reference"; out.push(row); continue; }
-        if (A.some(a => B.some(b => a.layer === b.layer && a.net === b.net))) { row.kind = "shared"; out.push(row); continue; }
-        // Same net on different layers: a stitching via spanning both, nearest within the radius.
-        const isRef = S().isReferenceNet;
-        let best = null;
-        for (const a of A) for (const b of B) {
-          if (a.net !== b.net || !isRef(a.net)) continue;
-          const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer), lo = Math.min(ia, ib), hi = Math.max(ia, ib);
-          ctx.holesNear(v.at, o.returnRadius, h => {
-            if (h.net !== a.net || h.span[0] > lo || h.span[1] < hi) return;
-            const d = dist(h.at, v.at);
-            if (d <= o.returnRadius + EPS && (!best || d < best.d)) best = {d, id: h.id, at: h.at, net: a.net};
-          });
-        }
-        // Partial-span return vias: a stacked or staggered chain of the reference net that joins both planes.
-        if (!best) for (const a of A) for (const b of B) {
-          if (best || a.net !== b.net || !isRef(a.net)) continue;
-          const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer), c = refChain(ctx, v.at, o.returnRadius, a.net, Math.min(ia, ib), Math.max(ia, ib));
-          if (c) best = {...c, net: a.net};
-        }
-        if (best) { row.kind = "via"; row.distance = r4(best.d); row.by = best.id; row.byAt = best.at; if (best.chain) row.byChain = best.chain; out.push(row); continue; }
-        const sameNet = A.some(a => B.some(b => isRef(a.net) && a.net === b.net));
-        if (sameNet) { row.status = "fail"; row.kind = "missing-via"; out.push(row); continue; }
-        const hasRealPair = A.some(a => isRef(a.net) && B.some(b => isRef(b.net)));
-        if (!hasRealPair) { row.status = "warn"; row.kind = "unassigned-plane"; out.push(row); continue; }
-        // Different reference nets: a stitching capacitor between them nearby.
-        let cap = null;
-        for (const c of ctx.caps) for (const a of A) for (const b of B) {
-          if (!isRef(a.net) || !isRef(b.net) || !c.nets.has(a.net) || !c.nets.has(b.net)) continue;
-          const d = dist(c.at, v.at);
-          if (d <= o.capRadius + EPS && (!cap || d < cap.d)) cap = {d, id: c.id, ref: c.ref, at: c.at};
-        }
-        if (cap) { row.kind = "capacitor"; row.distance = r4(cap.d); row.by = cap.ref; row.byAt = cap.at; }
-        else { row.status = "fail"; row.kind = "net-change"; }
+        const c = classifyReturn(ctx, v.at, A, B, o);
+        row.status = c.status; row.kind = c.kind;
+        if (c.d != null) row.distance = r4(c.d);
+        if (c.by != null) row.by = c.by;
+        if (c.byAt != null) row.byAt = c.byAt;
+        if (c.byChain) row.byChain = c.byChain;
         out.push(row);
       }
     }
@@ -1586,6 +1616,6 @@ globalThis.WaffleSI = (() => {
     return {file: p.file || si.dataFiles?.[0]?.entity || "", component: p.component || "", model: p.model || si.name || "", text: p.text || si.text || "", pinMap: si.pinMap || {}};
   }
 
-  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, solvePiece, regionPieces, refChain, hdiChains, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding,
+  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, solvePiece, regionPieces, segmentSpans, classifyReturn, refChain, hdiChains, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding,
     state: () => ({result: last, open: isOpen, modes: [...modes], focus: focusNet})});
 })();

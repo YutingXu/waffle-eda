@@ -38,19 +38,13 @@ globalThis.WaffleStackup = (() => {
   const DIELECTRICS = Object.freeze(["Core", "Prepreg"]);
   const MASK = {material:"Solder Resist", thickness:0.01016, dk:3.5, df:0.025};
   const CORE = {material:"FR-4", dk:4.8, df:0.02}, PREPREG = {material:"FR-4 Prepreg", dk:4.2, df:0.02};
-  const ROUGHNESS_MODELS = Object.freeze(["hammerstad", "groisse", "huray"]);
-  const DISPERSION_MODES = Object.freeze(["djordjevic-sarkar", "table", "static"]);
+  const {DISPERSION_MODES, num, cleanRoughness} = WaffleStackupMaterials;
   const isCopper = l => !!l && (l.type === "Signal" || l.type === "Plane");
   const hasDkType = t => WaffleStackupMaterials.hasDk(t);
   const hasDfType = t => WaffleStackupMaterials.hasDf(t);
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const round = (v, digits = 6) => Number(v.toFixed(digits)) + 0;
   const sum = list => list.reduce((s, v) => s + v, 0);
-  const num = (v, lo, hi, d) => {
-    if (v == null || v === "" || typeof v === "boolean") return null;
-    const x = Number(v);
-    return Number.isFinite(x) && x >= lo && x <= hi ? (d != null ? round(x, d) : x) : null;
-  };
   function copperIndex(key) {
     if (key === "Top") return 0;
     if (key === "Bottom") return 127;
@@ -118,25 +112,6 @@ globalThis.WaffleStackup = (() => {
     return build(p.kinds, p.names);
   }
 
-  function cleanRoughness(raw) {
-    if (!obj(raw)) return null;
-    const model = ROUGHNESS_MODELS.includes(raw.model) ? raw.model : "hammerstad";
-    const out = {model};
-    for (const [k, v, lo, hi, d] of [
-      ["rq", raw.rq, 0, 50, 4], ["rz", raw.rz, 0, 200, 4], ["topRq", raw.topRq, 0, 50, 4], ["bottomRq", raw.bottomRq, 0, 50, 4],
-      ...(model === "huray" ? [
-        ["hurayRadius", raw.hurayRadius ?? raw.radius, 0, 50, 4],
-        ["hurayN", raw.hurayN ?? raw.N, 0, 500, 2],
-        ["hurayAhex", raw.hurayAhex ?? raw.Ahex, 0.01, 1000, 3],
-        ["sr", raw.sr, 0, 100, 3],
-        ["ratio", raw.ratio, 0.5, 5, 3]
-      ] : [])
-    ]) {
-      const n = num(v, lo, hi, d);
-      if (n != null) out[k] = n;
-    }
-    return Object.keys(out).length > 1 || model !== "hammerstad" ? out : null;
-  }
   // ---- Validation ----
   function cleanLayer(raw, n) {
     const where = "Layer " + (n + 1);
@@ -915,14 +890,14 @@ globalThis.WaffleStackup = (() => {
       : ["ms", r6(g.h), r6(g.t), r6(g.er), r6(g.tanD), g.cover ? [r6(g.cover.t), r6(g.cover.er), r6(g.cover.tanD ?? 0.02)] : null];
     const roughSig = g.roughness ? [
       g.roughness.model || "hammerstad",
-      r6(g.roughness.rq ?? 0),
-      r6(g.roughness.rz ?? 0),
-      r6(g.roughness.topRq ?? 0),
-      r6(g.roughness.bottomRq ?? 0),
-      r6(g.roughness.hurayRadius ?? g.roughness.radius ?? 0),
-      r6(g.roughness.hurayN ?? g.roughness.N ?? 0),
-      r6(g.roughness.hurayAhex ?? g.roughness.Ahex ?? 0),
-      r6(g.roughness.sr ?? 0),
+      r6(g.roughness.rq),
+      r6(g.roughness.rz),
+      r6(g.roughness.topRq),
+      r6(g.roughness.bottomRq),
+      r6(g.roughness.hurayRadius ?? g.roughness.radius),
+      r6(g.roughness.hurayN ?? g.roughness.N),
+      r6(g.roughness.hurayAhex ?? g.roughness.Ahex),
+      r6(g.roughness.sr),
       r6(g.roughness.ratio ?? 1)
     ] : null;
     const fSig = profile.freq > 0 ? r6(profile.freq) : 1;

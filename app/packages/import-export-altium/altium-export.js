@@ -760,24 +760,16 @@ globalThis.WaffleAltiumExport = (() => {
     } else {
       for (const dp of stack?.drillPairs || []) recordDrillPair(dp?.from, dp?.to);
     }
-    for (const bp of stack?.backdrillPairs || []) {
-      const from = bp.side === "bottom" ? "Bottom" : "Top";
-      const to = copperLayerOf(bp.toLayer);
-      if (to) {
-        const bk = from + "\0" + to;
-        if (!backdrillPairMap.has(bk)) backdrillPairMap.set(bk, {from, to, stubMax: bp.stubMax, diameter: bp.diameter});
-      }
-    }
+    const recordBackdrillPair = (side, toLayer, spec) => {
+      const from = side === "bottom" ? "Bottom" : "Top", to = copperLayerOf(toLayer);
+      if (!to) return;
+      const bk = from + "\0" + to;
+      if (!backdrillPairMap.has(bk)) backdrillPairMap.set(bk, {from, to, stubMax: spec.stubMax, diameter: spec.diameter});
+    };
+    for (const bp of stack?.backdrillPairs || []) if (bp) recordBackdrillPair(bp.side, bp.toLayer, bp);
     const collectViaPairs = v => {
       recordDrillPair(v.fromLayer || "Top", v.toLayer || "Bottom");
-      for (const bd of A().backdrillsOf(v)) {
-        const from = bd.side === "bottom" ? "Bottom" : "Top";
-        const to = copperLayerOf(bd.toLayer);
-        if (to) {
-          const bk = from + "\0" + to;
-          if (!backdrillPairMap.has(bk)) backdrillPairMap.set(bk, {from, to, stubMax: bd.stubMax, diameter: bd.diameter});
-        }
-      }
+      for (const bd of A().backdrillsOf(v)) recordBackdrillPair(bd.side, bd.toLayer, bd);
     };
     for (const i of doc.items) {
       if (i.kind === "via") collectViaPairs(i);

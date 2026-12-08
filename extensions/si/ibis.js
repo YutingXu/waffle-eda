@@ -173,7 +173,7 @@
           closeSection(); model = null;
           if (!arg) throw new IbisError("[Component] needs a name.", n);
           if (out.components.length >= LIMITS.components) throw new IbisError("the file has more than " + LIMITS.components + " components.", n);
-          comp = {name: arg, line: n, manufacturer: "", package: {R: null, L: null, C: null}, pins: new Map(), diffPins: false, diffPairs: [], diffByPin: new Map(), seriesPins: []};
+          comp = {name: arg, line: n, manufacturer: "", package: {R: null, L: null, C: null}, pins: new Map(), diffPairs: [], diffByPin: new Map(), seriesPins: []};
           out.components.push(comp);
           continue;
         }
@@ -193,7 +193,7 @@
           if (key === "manufacturer") { comp.manufacturer = arg; continue; }
           if (key === "package") { section = "package"; continue; }
           if (key === "pin") { section = "pin"; pinCols = /r_pin/i.test(arg) ? arg.split(/\s+/).map(s => s.toLowerCase()) : null; continue; }
-          if (key === "diff pin") { comp.diffPins = true; section = "diffpin"; continue; }
+          if (key === "diff pin") { section = "diffpin"; continue; }
           if (key === "series pin mapping") { section = "seriespin"; continue; }
           skipNote(key, n); section = "skip"; continue;
         }
@@ -257,13 +257,10 @@
         // Columns: pin inv_pin vdiff tdelay_typ tdelay_min tdelay_max (optional header row skipped)
         if (/^inv_pin$/i.test(parts[1] || "")) continue;
         if (parts.length < 3) continue;
-        const p1 = parts[0], p2 = parts[1], vd = num(parts[2]);
-        const tTyp = parts.length > 3 ? num(parts[3]) : NaN;
-        const tMin = parts.length > 4 ? num(parts[4]) : NaN;
-        const tMax = parts.length > 5 ? num(parts[5]) : NaN;
-        const tdTyp = tTyp !== undefined && !Number.isNaN(tTyp) ? tTyp : 0;
-        const td = {typ: tdTyp, min: tMin !== undefined && !Number.isNaN(tMin) ? tMin : tdTyp, max: tMax !== undefined && !Number.isNaN(tMax) ? tMax : tdTyp};
-        const rec = {pin: p1, invPin: p2, vdiff: vd !== undefined && !Number.isNaN(vd) ? Math.abs(vd) : null, tdelay: td, line: n};
+        const p1 = parts[0], p2 = parts[1], vd = fallbackCol(num(parts[2]), null);
+        const tdTyp = fallbackCol(num(parts[3]), 0);
+        const td = {typ: tdTyp, min: fallbackCol(num(parts[4]), tdTyp), max: fallbackCol(num(parts[5]), tdTyp)};
+        const rec = {pin: p1, invPin: p2, vdiff: vd != null ? Math.abs(vd) : null, tdelay: td, line: n};
         comp.diffPairs.push(rec);
         comp.diffByPin.set(p1.toLowerCase(), {...rec, inverting: false});
         comp.diffByPin.set(p2.toLowerCase(), {pin: p2, invPin: p1, vdiff: rec.vdiff, tdelay: {typ: -td.typ, min: -td.min, max: -td.max}, inverting: true, line: n});

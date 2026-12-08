@@ -473,7 +473,7 @@ const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key =
 {
   const dCap = def("c0402", [rect(1, -0.5, 0, 0.5, 0.5), rect(2, 0.5, 0, 0.5, 0.5)], {parameters: {ESR: "95m"}});
   const dCapAlt = def("c0805", [rect(1, -1, 0, 1, 1), rect(2, 1, 0, 1, 1)], {value: "47uF", parameters: {ESR: "4m"}});
-  const dBead = def("fb", [rect(1, -0.5, 0, 0.5, 0.5), rect(2, 0.5, 0, 0.5, 0.5)]);
+  const dBead = def("fb", [rect(1, -0.5, 0, 0.5, 0.5), rect(2, 0.5, 0, 0.5, 0.5)], {parameters: {DCR: "95m"}});
   const dSrc = def("p2", [rect(1, 0, 0, 1, 1), rect(2, 0, 10, 1, 1)]);
   const defs = new Map([["c0402", dCap], ["c0805", dCapAlt], ["fb", dBead], ["p2", dSrc]]);
   const pcbDoc = board([
@@ -502,6 +502,7 @@ const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key =
     documents: [schDoc, pcbDoc],
     variants: [
       {id: "v-params", name: "ParamsOnly", parts: {L_C1: {params: {ESR: "3m"}}, L_C2: {fitted: true}, L_C3: {params: {ESR: null}}, L_FB1: {params: {L: "1"}}}},
+      {id: "v-nodcr", name: "NoDcr", parts: {L_FB1: {params: {DCR: null}}}},
       {id: "v-alt", name: "AltDef", parts: {L_C1: {alternate: {def: "c0805"}}}}
     ]
   };
@@ -537,6 +538,42 @@ const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key =
   const c1Alt = acAlt.decaps.find(c => c.ref === "C1");
   near(c1Alt.c, 47e-6, 1e-6, "alternate.def updates capacitance to 47uF");
   near(c1Alt.esr, 0.004, 1e-6, "alternate.def uses alternate def ESR 4m");
+
+  // {params: {DCR: null}} deletes FB1 DCR and falls back to FB default (0.08 Ω) instead of PCB (0.05), schematic (0.4), or def (0.095).
+  const discNoDcr = P.discoverSeries(pcbDoc, defs, spec, new Set(), {project, variant: "NoDcr"});
+  near(discNoDcr.parts[0].r, 0.08, 1e-6, "variant params:{DCR:null} deletes DCR and uses FB default 0.08 Ω");
+
+  // Forwarding pre-resolved {project, resolved} (e.g. from WaffleThermal) preserves activeVariant & PCB precedence.
+  const projParams = {...project, activeVariant: "v-params"};
+  const resParams = WaffleVariants.resolve(projParams);
+  const discPre = P.discoverSeries(pcbDoc, defs, spec, new Set(), {project: projParams, resolved: resParams});
+  near(discPre.parts[0].r, 0.05, 1e-6, "{project, resolved} keeps unoverridden PCB DCR 0.05 Ω over schematic 0.4 Ω");
+  near(discPre.parts[0].l, 1, 1e-6, "{project, resolved} preserves variant L:1 override");
+  const acPre = P.analyzeAC(pcbDoc, defs, spec, P.normalize({}), {project: projParams, resolved: resParams});
+  const c1Pre = acPre.decaps.find(c => c.ref === "C1"), c2Pre = acPre.decaps.find(c => c.ref === "C2"), c3Pre = acPre.decaps.find(c => c.ref === "C3");
+  near(c1Pre.c, 22e-6, 1e-6, "{project, resolved} keeps PCB capacitance 22uF on C1");
+  near(c1Pre.esr, 0.003, 1e-6, "{project, resolved} applies variant ESR 3m on C1");
+  near(c1Pre.esl, 0.7e-9, 1e-6, "{project, resolved} keeps PCB ESL 0.7n on C1");
+  near(c2Pre.c, 22e-6, 1e-6, "{project, resolved} keeps PCB capacitance 22uF on {fitted:true} C2");
+  near(c2Pre.esr, 0.008, 1e-6, "{project, resolved} keeps PCB ESR 8m on C2 instead of schematic 50m");
+  near(c3Pre.esr, 0.02, 1e-6, "{project, resolved} honors {params:{ESR:null}} deletion -> 0.02 Ω");
+
+  // {project, resolved} + explicit variant name or activeVariant for {params:{DCR:null}}, plus invalid variant rejection.
+  const projNoDcr = {...project, activeVariant: "v-nodcr"};
+  const discPreNoDcr = P.discoverSeries(pcbDoc, defs, spec, new Set(), {project: projNoDcr, resolved: WaffleVariants.resolve(projNoDcr)});
+  near(discPreNoDcr.parts[0].r, 0.08, 1e-6, "{project, resolved} honors {params:{DCR:null}} deletion -> 0.08 Ω");
+  const discExplicit = P.discoverSeries(pcbDoc, defs, spec, new Set(), {project, resolved: WaffleVariants.resolve(project, "NoDcr"), variant: "NoDcr"});
+  near(discExplicit.parts[0].r, 0.08, 1e-6, "{project, resolved, variant} honors {params:{DCR:null}} deletion -> 0.08 Ω");
+  assert.throws(() => P.analyzeAC(pcbDoc, defs, spec, P.normalize({}), {project, resolved: resParams, variant: "MissingVariant"}), /no assembly variant/i);
+
+  // Unified lookupParam prefers exact normalized key over whitespace-compact match (both allowNull=false and allowNull=true).
+  const docExact = board([
+    part("j1", "J1", "p2", 0, 0, {1: "3V3", 2: "GND"}),
+    part("c1", "C1", "c0402", 10, 5, {1: "3V3", 2: "GND"}, {link: "L_C", value: "100nF", parameters: {RESR: "0.25", "R_ESR": "0.11"}})
+  ]);
+  const projExact = {version: 1, library: [dCap, dSrc], documents: [docExact], variants: [{id: "v1", name: "Exact", parts: {L_C: {params: {RESR: "0.33", "R_ESR": "0.14"}}}}]};
+  near(P.analyzeAC(docExact, defs, spec, P.normalize({}), {project: projExact}).decaps[0].esr, 0.11, 1e-6, "lookupParam prefers exact R_ESR over compact RESR (allowNull=false)");
+  near(P.analyzeAC(docExact, defs, spec, P.normalize({}), {project: projExact, variant: "Exact"}).decaps[0].esr, 0.14, 1e-6, "lookupParam prefers exact R_ESR over compact RESR (allowNull=true)");
 }
 
 // ---- 12. Poured-copper planeCapacitance (Signal & Plane layers with voids, plus corrupt pour fallback)
@@ -585,6 +622,29 @@ const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key =
     part("u3", "U3", "ld4", 30, 0, {1: "3V3", 2: "3V3", 3: "3V3_F", 4: "3V3_F"})
   ]);
   near(P.netCurrent(docNC, defsNC, {net: "3V3", loads: [{ref: "U3", current: 0.5, mode: "per-pin"}, {ref: "U3", current: 0.25, mode: "total"}]}), 2.25, 1e-6, "netCurrent sums per-pin across series sub-nets and total loads");
+
+  // Multi-layer planeCapacitance (Top=3V3, Inner1=GND, Inner2=3V3, Bottom=GND): inner layers evaluated once per net group and summed across 3 gaps.
+  const docStack4 = board([
+    {id: "pt", kind: "polygon", layer: "Top", net: "3V3", points: outlinePoly},
+    {id: "pi1", kind: "polygon", layer: "Inner 1", net: "GND", points: outlinePoly},
+    {id: "pi2", kind: "polygon", layer: "Inner 2", net: "3V3", points: outlinePoly},
+    {id: "pb", kind: "polygon", layer: "Bottom", net: "GND", points: outlinePoly},
+    part("u1", "U1", "ic", 10, 10, {1: "3V3", 2: "GND"})
+  ], stSig4, outlinePoly);
+  const acStack4 = P.analyzeAC(docStack4, defs, {net: "3V3", voltage: 3.3, source: {ref: "U1"}, loads: [], returnNet: "GND"});
+  near(acStack4.plane.areaMM2, 6000, 1e-4, "4-layer alternating planes sum overlap across all 3 dielectric gaps");
+
+  // Shared-ground violation deduplication helper used by both finalizeSystem and pdn-view.js.
+  const seen = new Set(), repSG = {sharedGround: true, returnNet: "GND"};
+  const vVia = {kind: "pdn-via", net: "GND", id: "v1", at: [1, 2], title: "via"};
+  const vDen = {kind: "pdn-density", net: "GND", at: [3, 4], title: "density"};
+  const vSup = {kind: "pdn-via", net: "3V3", id: "v2", at: [5, 6], title: "via"};
+  assert.equal(P.trackSharedViolation(seen, repSG, vVia), false);
+  assert.equal(P.trackSharedViolation(seen, repSG, vVia), true, "duplicate shared-GND via violation suppressed");
+  assert.equal(P.trackSharedViolation(seen, repSG, vDen), false);
+  assert.equal(P.trackSharedViolation(seen, repSG, vDen), true, "duplicate shared-GND density violation suppressed");
+  assert.equal(P.trackSharedViolation(seen, repSG, vSup), false);
+  assert.equal(P.trackSharedViolation(seen, repSG, vSup), false, "supply-net violation is never suppressed");
 }
 
 console.log("pdn-multistage-ac tests passed");

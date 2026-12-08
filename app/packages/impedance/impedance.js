@@ -293,34 +293,17 @@ globalThis.WaffleImpedance = (() => {
       const Ahex = rough.Ahex != null && rough.Ahex !== "" ? +rough.Ahex : (rough.hurayAhex != null && rough.hurayAhex !== "" ? +rough.hurayAhex : 9.4);
       const srVal = rough.sr;
       const hasSr = srVal != null && srVal !== "" && typeof srVal !== "boolean" && Number.isFinite(+srVal) && +srVal >= 0;
-      const list = Array.isArray(rough.spheres) && rough.spheres.length ? rough.spheres : null;
-      if (list) {
-        let aDef = 0.5;
-        if (rRaw != null && rRaw !== "") aDef = +rRaw;
-        else if (rqRaw != null && rqRaw !== "") aDef = +rqRaw * 0.5;
-        let k = ratio;
-        for (const s of list) {
-          const a = s.radius > 0 ? +s.radius : aDef;
-          if (!(a > 0)) continue;
-          const sN = s.N > 0 ? +s.N : N;
-          const srf = hasSr && list.length === 1 ? +srVal : sN * 4 * PI * a * a / (Ahex > 0 ? Ahex : 9.4);
-          k += 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
-        }
-        return k;
+      const aDef = rRaw != null && rRaw !== "" ? +rRaw : (rqRaw != null && rqRaw !== "" ? +rqRaw * 0.5 : 0.5);
+      const list = Array.isArray(rough.spheres) && rough.spheres.length ? rough.spheres : [{radius: aDef, N}];
+      let k = ratio;
+      for (const s of list) {
+        const a = s.radius > 0 ? +s.radius : aDef;
+        if (!(a > 0)) continue;
+        const sN = s.N > 0 ? +s.N : N;
+        const srf = hasSr && list.length === 1 ? +srVal : sN * 4 * PI * a * a / (Ahex > 0 ? Ahex : 9.4);
+        k += 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
       }
-      let a;
-      if (rRaw != null && rRaw !== "") {
-        a = +rRaw;
-        if (!(a > 0)) return ratio;
-      } else if (rqRaw != null && rqRaw !== "") {
-        const rq = +rqRaw;
-        if (!(rq > 0)) return ratio;
-        a = rq * 0.5;
-      } else {
-        a = 0.5;
-      }
-      const srf = hasSr ? +srVal : N * 4 * PI * a * a / (Ahex > 0 ? Ahex : 9.4);
-      return ratio + 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
+      return k;
     }
     const rq = rough.rq != null && rough.rq !== "" ? +rough.rq : 1;
     return rq > 0 ? 1 + 2 / PI * Math.atan(1.4 * sq(rq / d)) : 1;

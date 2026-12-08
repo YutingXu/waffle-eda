@@ -381,6 +381,41 @@ async function runAsyncTests() {
   const thPdnSetup = TH.analyze(docVar, defsVar, TH.normalize({includeParts: false, includePDN: true, pitch: 1}), {project: projVar, pdnSetup: pdnSetupVar});
   near(thPdnSetup.report.summary.pdnSeriesPower, pdnRef.report.power.series, 1e-4, "analyze() forwards opts.pdnSetup to pdnResults()");
 
+  // Regression: active variant deleting board DCR via {params: {DCR: null}} falls back to value '0.08' (0.32 W), not 1.0 Ohm (4.0 W),
+  // across analyze(), analyzeCoupled(), runCoupled(), and pdnResults({project, resolved}).
+  const docDel = board(docVar.items.map(i => i.id === "fb1" ? {...i, value: "0.08", parameters: {DCR: "1.0"}} : i), {pdn: pdnSetupVar});
+  const projDel = {
+    name: "PdnVarDel", library: [...defsVar.values()], documents: [docDel], activeVariant: "del",
+    variants: [{id: "del", name: "ClearDCR", parts: {L_FB1: {params: {DCR: null}}}}]
+  };
+  const pdnDelRef = P.analyze(docDel, defsVar, pdnSetupVar.nets[0], pdnSetupVar, {project: projDel});
+  near(pdnDelRef.report.power.series, 0.32, 1e-4, "PDN clears DCR to value '0.08' (0.32 W)");
+  const setupDel = TH.normalize({includeParts: false, includePDN: true, pitch: 1});
+  const thDel = TH.analyze(docDel, defsVar, setupDel, {project: projDel});
+  const thDelCoupled = TH.analyzeCoupled(docDel, defsVar, setupDel, {project: projDel, maxIter: 4});
+  const thDelAsync = await TH.runCoupled(docDel, defsVar, setupDel, {project: projDel, maxIter: 4}).promise;
+  near(thDel.report.summary.pdnSeriesPower, pdnDelRef.report.power.series, 1e-4, "analyze({project}) honors {params: {DCR: null}} deletion");
+  near(thDelCoupled.report.summary.pdnSeriesPower, pdnDelRef.report.power.series, 1e-4, "analyzeCoupled({project}) honors {params: {DCR: null}} deletion");
+  near(thDelAsync.report.summary.pdnSeriesPower, pdnDelRef.report.power.series, 1e-4, "runCoupled({project}) honors {params: {DCR: null}} deletion");
+  const thDelRes = TH.pdnResults(docDel, defsVar, {project: projDel, resolved: WaffleVariants.resolve(projDel)});
+  near(thDelRes.reports[0].power.series, pdnDelRef.report.power.series, 1e-4, "pdnResults({project, resolved}) does not drop variant entry");
+
+  // Regression: prepare() fixedLinks energy balance with both horizontal and vertical fixed-sink neighbors (zero & non-zero rise).
+  const docFix = board([part("u1", "U1", "pad", 40, 20, {}, {parameters: {"Power Dissipation": "2.0 W"}})]);
+  const defsFix = new Map([["pad", def("pad", [rect(1, 0, 0, 4, 4)], {ThetaJB: "15"})]]);
+  const rFix0 = TH.analyze(docFix, defsFix, TH.normalize({
+    ambient: 25, includePDN: false, pitch: 1,
+    sinks: [{side: "top", box: [0, 0, 20, 40], mode: "fixed", rise: 0}, {side: "bottom", box: [25, 0, 60, 40], mode: "fixed", rise: 0}]
+  }));
+  assert.ok(Math.abs(rFix0.result.balance) < 1e-4, `energy balance closes with 0-rise fixedLinks (${rFix0.result.balance})`);
+  const jFix = TH.job(docFix, defsFix, TH.normalize({
+    ambient: 25, includePDN: false, pitch: 1,
+    sinks: [{side: "top", box: [0, 0, 20, 40], mode: "fixed", rise: 5}, {side: "bottom", box: [25, 0, 60, 40], mode: "fixed", rise: -3}]
+  }));
+  jFix.hTop = 0; jFix.hBottom = 0;
+  const rFixNz = TH.solve(jFix);
+  assert.ok(Math.abs(rFixNz.balance) < 1e-5, `energy balance closes with non-zero lateral and vertical fixedLinks (${rFixNz.balance})`);
+
   // 11e. Multi-rail runCoupled uses worker-backed prepareSystem + P.run + finalizeSystem (no sync analyzeSystem) and cancels mid-solve.
   const defsMR = new Map([
     ["pad2", def("pad2", [rect(1, 0, -2, 1.5, 1.5), rect(2, 0, 2, 1.5, 1.5)])],

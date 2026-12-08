@@ -923,13 +923,11 @@ globalThis.WaffleView3DMeasureLayers = (() => {
 
   function resolveBackdrills(via, span, elevations) {
     const VS = globalThis.WaffleViaStack;
-    const entries = globalThis.Waffle.backdrillsOf(via);
     const out = [];
-    for (const bd of entries) {
-      if (!isCopperKey(bd.toLayer)) continue;
+    for (const bd of globalThis.Waffle.backdrillsOf(via)) {
       const stop = elevations.copper.get(bd.toLayer);
       if (!stop) continue;
-      const side = bd.side === "bottom" ? "bottom" : "top";
+      const side = bd.side;
       const stubMax = Number.isFinite(bd.stubMax) ? Math.max(0, bd.stubMax) : 0.2;
       const drill = Number.isFinite(bd.diameter) && bd.diameter > 0 ? bd.diameter : round((via.drill || 0) + 0.2);
       const limitRaw = VS?.backdrillStop
@@ -945,9 +943,6 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       }
     }
     return out;
-  }
-  function resolveBackdrill(via, span, elevations) {
-    return resolveBackdrills(via, span, elevations)[0] || null;
   }
   function trimBarrelBackdrillZ(span, bds, reg) {
     let rawZ0 = round(span.zBot), rawZ1 = round(span.zTop);

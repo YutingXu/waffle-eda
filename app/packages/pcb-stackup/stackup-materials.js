@@ -224,17 +224,29 @@ globalThis.WaffleStackupMaterials = (() => {
     return {dk, df, thickness:g.thickness, resinPct:round(rc, 1), spread:!!g.spread, glassStyle:g.id};
   }
 
-  function roughnessFromFoil(foilId, custom) {
-    const f = obj(foilId) ? foilId : find(foilId, "foil", custom);
-    if (!f) return null;
-    const model = FOIL_MODELS.includes(f.model) ? f.model : "hammerstad";
+  const ROUGHNESS_ALIASES = {hurayRadius:"radius", hurayN:"N", hurayAhex:"Ahex"};
+  function cleanRoughness(raw, keepEmpty = false) {
+    if (!obj(raw)) return null;
+    const model = FOIL_MODELS.includes(raw.model) ? raw.model : "hammerstad";
     const out = {model};
     for (const [k, lo, hi, d, hurayOnly] of FOIL_NUM_FIELDS) {
       if (hurayOnly && model !== "huray") continue;
-      const v = num(f[k], lo, hi, d);
+      const alias = ROUGHNESS_ALIASES[k];
+      const v = num(alias ? (raw[k] ?? raw[alias]) : raw[k], lo, hi, d);
       if (v != null) out[k] = v;
     }
+    if (!keepEmpty) {
+      for (const k of ["topRq", "bottomRq"]) {
+        const v = num(raw[k], 0, 50, 4);
+        if (v != null) out[k] = v;
+      }
+      if (Object.keys(out).length === 1 && model === "hammerstad") return null;
+    }
     return out;
+  }
+  function roughnessFromFoil(foilId, custom) {
+    const f = obj(foilId) ? foilId : find(foilId, "foil", custom);
+    return cleanRoughness(f, true);
   }
 
   function copyDispersion(layer, src) {
@@ -354,7 +366,8 @@ globalThis.WaffleStackupMaterials = (() => {
 
   return Object.freeze({
     LAMINATES, GLASS_STYLES, COPPER_FOILS, SOLDER_MASKS, SURFACE_FINISHES,
-    hasDk, hasDf, cleanDkTable,
+    DISPERSION_MODES, FOIL_MODELS, FOIL_NUM_FIELDS,
+    hasDk, hasDf, num, cleanDkTable, cleanRoughness,
     list, find, glassAdjusted, roughnessFromFoil, applyToLayer, cleanCustomMaterials
   });
 })();

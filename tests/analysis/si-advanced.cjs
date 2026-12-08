@@ -105,6 +105,16 @@ Vinl_dc = -0.08V
   assert.ok(Math.abs(rxBuf.odt.rpower - 200) < 1e-9, "ODT Rpower parsed");
   assert.ok(Math.abs(rxBuf.odt.rac - 50) < 1e-9, "ODT Rac parsed");
   assert.ok(Math.abs(rxBuf.odt.cac - 10e-12) < 1e-20, "ODT Cac parsed");
+  assert.equal(parsed.components[0].diffPins, undefined, "unused comp.diffPins flag removed");
+  assert.equal(IB.diffPin(parsed, "PHY_DIFF", "3", "min").tdelay, 0, "[Diff Pin] NA tdelay falls back to 0");
+  const dpPartial = IB.parse(`[IBIS Ver] 5.1\n[Component] DP_PARTIAL\n[Pin]\n1 A M\n2 B M\n3 C M\n4 D M\n` +
+    `[Diff Pin] inv_pin vdiff tdelay_typ tdelay_min tdelay_max\n1 2 NA\n3 4 -0.2V 20pS NA\n[Model] M\nModel_type Input\n[End]`);
+  const d1 = IB.diffPin(dpPartial, "DP_PARTIAL", "1", "max");
+  assert.equal(d1.vdiff, null);
+  assert.equal(d1.tdelay, 0, "[Diff Pin] omitted tdelay falls back to 0");
+  const d4 = IB.diffPin(dpPartial, "DP_PARTIAL", "4", "min");
+  assert.ok(Math.abs(d4.vdiff - 0.2) < 1e-9);
+  assert.ok(Math.abs(d4.tdelay + 20e-12) < 1e-15, "[Diff Pin] NA min inherits typ negated on inverting pin");
   globalThis.__diffTestIbis = parsed;
   globalThis.__diffTestIbisText = ibisText;
 }
@@ -542,7 +552,31 @@ function mkSolved(z0 = 50, delayPs = 6.0, alphaC = 0.002, alphaD = 0.001, extra 
   const eye = EN.analyzeEye(resEye.t, rxWave.v, {ui: 1 / 400e6, maxPoints: 200});
   assert.equal(eye.ok, true, "SE PRBS7 eye open");
   assert.ok(eye.traces.count <= 200, `analyzeEye maxPoints caps trace points (${eye.traces.count})`);
+  assert.ok(eye.samples > 0 && Number.isFinite(eye.minHigh) && Number.isFinite(eye.maxLow) && eye.meanHigh >= eye.minHigh && eye.meanLow <= eye.maxLow, "analyzeEye scalar accumulators report rail bounds and sample count");
   assert.ok(eye.eyeHeight > 1.0 && eye.eyeWidthUI > 0.5, `SE eye: height=${eye.eyeHeight.toFixed(2)}V, width=${(eye.eyeWidthUI * 100).toFixed(1)}% UI`);
+
+  // Deterministic eye metrics: minHigh/maxLow/samples/jitterPP without array buffering
+  {
+    const ui = 1e-9, dt = 5e-12, cross = [1.0e-9, 2.1e-9, 3.0e-9, 4.1e-9, 5.0e-9];
+    const rail = idx => idx % 2 === 0 ? (idx === 2 ? 0.2 : 0.1) : (idx === 3 ? 0.8 : 0.9);
+    const tSyn = Float64Array.from({length: 1201}, (_, i) => i * dt);
+    const vSyn = Float64Array.from(tSyn, ti => {
+      for (let k = 0; k < cross.length; k++) {
+        if (Math.abs(ti - cross[k]) <= 20e-12) return rail(k) + (rail(k + 1) - rail(k)) * ((ti - (cross[k] - 20e-12)) / 40e-12);
+      }
+      let idx = 0;
+      for (let k = 0; k < cross.length; k++) if (ti > cross[k]) idx = k + 1;
+      return rail(idx);
+    });
+    const synEye = EN.analyzeEye(tSyn, vSyn, {ui, tStart: 0});
+    assert.equal(synEye.ok, true);
+    assert.equal(synEye.samples, 6);
+    assert.ok(Math.abs(synEye.minHigh - 0.8) < 1e-9 && Math.abs(synEye.maxLow - 0.2) < 1e-9, "minHigh/maxLow track inner eye rails");
+    assert.ok(Math.abs(synEye.eyeHeight - 0.6) < 1e-9);
+    assert.ok(Math.abs(synEye.meanHigh - (0.9 + 0.8 + 0.9) / 3) < 1e-9);
+    assert.ok(Math.abs(synEye.meanLow - (0.1 + 0.2 + 0.1) / 3) < 1e-9);
+    assert.ok(synEye.jitterPP > 0.09e-9 && synEye.jitterPP < 0.11e-9, `expected ~100ps jitterPP, got ${synEye.jitterPP}`);
+  }
 
   // Stuck single-rail / zero-crossing / single-crossing signal must report ok: false
   const tDead = Float64Array.from({length: 500}, (_, i) => i * 10e-12);
@@ -553,15 +587,31 @@ function mkSolved(z0 = 50, delayPs = 6.0, alphaC = 0.002, alphaD = 0.001, extra 
   assert.equal(deadEye.eyeWidth, 0);
   assert.equal(deadEye.maskPass, false);
   const vSingleEdge = Float64Array.from({length: 500}, (_, i) => (i < 250 ? 0 : 1.0));
-  assert.equal(EN.analyzeEye(tDead, vSingleEdge, {ui: 1e-9}).ok, false, "single-crossing signal reports ok: false");
+  const singleEye = EN.analyzeEye(tDead, vSingleEdge, {ui: 1e-9});
+  assert.equal(singleEye.ok, false, "single-crossing signal reports ok: false");
+  assert.equal(singleEye.jitterPP, 0, "single-crossing signal reports 0 jitterPP");
 }
 
 // ---- 6. Multi-corner Termination Advisor (low-Ron fast driver on 50 Ω line -> recommends term) --
 {
   const {appFile} = require("../support/app-source-paths.cjs");
-  require(appFile("preferred-values.js"));
   const pFast = EN.planPreLayout({stackup: STACKUP, topology: "point-to-point", lengthMM: 120, width: 0.15, generic: {vcc: 3.3, ron: 10, rise: 0.25e-9, ccomp: 2e-12}});
   const jobs = EN.solveList(pFast, {corners: ["typ", "min", "max"]});
+  // Verify snapE24 sandbox fallback (without WafflePreferredValues) matches WafflePreferredValues log-distance near midpoints.
+  const midCases = [[95.45, 100, 200], [52.45, 51, 110], [78.45, 82, 160]];
+  const savedPV = globalThis.WafflePreferredValues;
+  globalThis.WafflePreferredValues = undefined;
+  try {
+    for (const [z0, wantP, wantTh] of midCases) {
+      const sMid = new Map(jobs.map(j => [j.key, mkSolved(z0, 6.0, 0.001, 0.0005)]));
+      const advFb = EN.adviseTermination(pFast, sMid, {corners: ["typ"]});
+      assert.equal(advFb.candidates.find(c => c.kind === "parallel").r, wantP, `snapE24 fallback z0=${z0} -> ${wantP}`);
+      assert.equal(advFb.candidates.find(c => c.kind === "thevenin").rHigh, wantTh, `snapE24 fallback 2*z0=${2 * z0} -> ${wantTh}`);
+    }
+  } finally {
+    globalThis.WafflePreferredValues = savedPV;
+  }
+  require(appFile("preferred-values.js"));
   const solved = new Map(jobs.map(j => [j.key, mkSolved(55, 6.0, 0.001, 0.0005)]));
   const adv = EN.adviseTermination(pFast, solved, {corners: ["typ", "min", "max"]});
   const none = adv.candidates.find(c => c.kind === "none");
@@ -571,6 +621,10 @@ function mkSolved(z0 = 50, delayPs = 6.0, alphaC = 0.002, alphaD = 0.001, extra 
   assert.ok(adv.candidates.some(c => c.kind === "series") && adv.candidates.some(c => c.kind === "thevenin") && adv.candidates.some(c => c.kind === "ac"), "evaluates series, thevenin, AC-RC");
   const th = adv.candidates.find(c => c.kind === "thevenin");
   assert.equal(th.rHigh, WafflePreferredValues.nearest(110, "E24").value, "snapE24 uses WafflePreferredValues.nearest");
+  for (const [z0, wantP, wantTh] of midCases) {
+    assert.equal(WafflePreferredValues.nearest(z0, "E24").value, wantP);
+    assert.equal(WafflePreferredValues.nearest(2 * z0, "E24").value, wantTh);
+  }
   assert.equal(th.dcPowerMW, Number((3.3 * 3.3 / th.rHigh * 1000).toFixed(1)), "Thevenin DC power includes active driven dissipation");
 }
 

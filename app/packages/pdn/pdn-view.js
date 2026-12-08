@@ -567,11 +567,7 @@ globalThis.WafflePDNView = (() => {
     const name = H.project().documents.find(x => x.id === docId)?.name || "";
     for (const [, res] of results) {
       for (const v of res.report.violations) {
-        if (res.report.sharedGround && v.net === res.report.returnNet && (v.kind === "pdn-via" || v.kind === "pdn-density")) {
-          const vk = v.kind + "|" + v.net + "|" + (v.id || v.title + "|" + (v.at ? v.at.join(",") : ""));
-          if (seenRetViol.has(vk)) continue;
-          seenRetViol.add(vk);
-        }
+        if (P().trackSharedViolation(seenRetViol, res.report, v)) continue;
         const part = v.ref ? board()?.items.find(i => i.kind === "part" && i.ref === v.ref) : null;
         all.push({class: v.severity, source: "PDN", text: v.title + ": " + v.detail, document: name, documentId: res.docId, objectId: v.id || part?.id || null, point: v.at || null});
       }

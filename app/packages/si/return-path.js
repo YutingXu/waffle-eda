@@ -1,6 +1,8 @@
 "use strict";
+if (!globalThis.Waffle && typeof require === "function") require("../../kernel/model/model.js");
+if (!globalThis.WafflePref && typeof require === "function") require("../../shell/prefs-theme-i18n/theme.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
-if (!globalThis.WaffleNetIntent && typeof require === "function") require("../insights/net-intent.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 // Return Path rule: reference plane continuity under high-speed tracks, as DRC violations that
 // are navigable on the board, each with a suggested fix. The analysis is si.js (WaffleSI):
 // copper on the reference layers under the centre line and both edges of every track piece, and
@@ -24,15 +26,11 @@ globalThis.WaffleReturnPath = (() => {
   const r1 = v => Math.round(v * 10) / 10 + 0;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  const isPower = n => globalThis.WaffleSI?.POWER ? globalThis.WaffleSI.POWER.test(n) : !!globalThis.WaffleNetIntent?.isSupply(String(n ?? ""));
+  const isPower = n => !!globalThis.WaffleSI?.POWER?.test(n);
   const isCopper = k => globalThis.WaffleStackup?.copperIndex ? globalThis.WaffleStackup.copperIndex(k) >= 0 : !!globalThis.WaffleSI?.COPPER?.test(k || "");
   const isRef = n => globalThis.WaffleStackup?.isReferenceNet ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0 && n !== "(plane)");
-  const isKeepoutItem = it => globalThis.WafflePCBAppearance?.isKeepout
-    ? globalThis.WafflePCBAppearance.isKeepout(it)
-    : !!it && (it.keepout === true || it.layer === "Keepout" || /^keep-?out/i.test(it.layer || "")) && it.kind !== "part";
-  const blocksViaKeepout = it => globalThis.Waffle?.keepoutBlocks
-    ? globalThis.Waffle.keepoutBlocks(it, "via")
-    : it.keepoutRestrictions == null || !!(it.keepoutRestrictions & 1);
+  const isKeepout = it => globalThis.WafflePCBAppearance.isKeepout(it);
+  const blocksViaKeepout = it => globalThis.Waffle.keepoutBlocks(it, "via");
   const segDist = globalThis.WaffleGeometry.pointSegmentDistance;
   const inside = globalThis.WaffleGeometry.inRing;
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
@@ -62,20 +60,28 @@ globalThis.WaffleReturnPath = (() => {
   };
   const boardBoundary = (doc, o = {}) => {
     const BS = globalThis.WaffleBoardShape;
-    let outline = Array.isArray(o.outline) && o.outline.length >= 3 ? o.outline : null;
+    let outline = Array.isArray(o.outline) && o.outline.length >= 3 ? o.outline
+      : Array.isArray(doc?.outline) && doc.outline.length >= 3 ? doc.outline : null;
     let cutouts = Array.isArray(o.cutouts) ? o.cutouts : null;
     if (doc && BS) {
-      let flat = null;
-      const fresh = BS.fresh?.(doc);
-      const shape = fresh || (doc.boardShape?.contour?.length >= 3 && (!Array.isArray(doc.outline) || doc.outline.length < 3) ? doc.boardShape : null);
-      if (shape && BS.flatten) { try { flat = BS.flatten(shape); } catch { flat = null; } }
-      if (!outline && flat?.outline?.length >= 3) outline = flat.outline;
-      if (!cutouts && flat?.cutouts?.length) cutouts = flat.cutouts;
-      if (!cutouts && BS.holes) { try { cutouts = BS.holes(doc); } catch { cutouts = null; } }
+      if (BS.fresh?.(doc)) {
+        if (!cutouts && BS.holes) try { cutouts = BS.holes(doc); } catch { cutouts = null; }
+      } else if (!outline && doc.boardShape?.contour?.length > 0 && BS.flatten) {
+        try {
+          const flat = BS.flatten(doc.boardShape);
+          if (flat?.outline?.length >= 3) outline = flat.outline;
+          if (!cutouts && flat?.cutouts?.length) cutouts = flat.cutouts;
+        } catch { /* unreadable boardShape */ }
+      }
     }
-    if (!outline && Array.isArray(doc?.outline) && doc.outline.length >= 3) outline = doc.outline;
     return {outline, cutouts: cutouts || []};
   };
+  function partPins(part, defs) {
+    const A = globalThis.Waffle, def = defs?.get?.(part.def), fp = A?.geometries ? A.geometries(def, "pcb", part) : def?.footprint;
+    if (!fp) return null;
+    const raw = A?.pins ? A.pins(part, def, "pcb") : (fp.pads || []).map(p => ({...p, at: A?.world ? A.world([p.x, p.y], part) : null}));
+    return {fp, pins: raw.map(p => ({...p, net: (own(part.pinNets, p.number) ? part.pinNets[p.number] : (p.net ?? "")) || ""}))};
+  }
   // Spatial obstacle index for SMD pads, unplated holes/slots, keepouts and non-track copper fills.
   // Kept separate from plated return-via bridges so SMD pads cannot satisfy return-via stitching.
   const obstacleFallbackCache = new WeakMap();
@@ -117,26 +123,22 @@ globalThis.WaffleReturnPath = (() => {
       if (i.kind === "pad" && Number.isFinite(i.x) && Number.isFinite(i.y)) {
         addPad(i, i.net || "", [i.x, i.y]);
       } else if (i.kind === "part") {
-        const def = defs?.get?.(i.def), fp = A?.geometries ? A.geometries(def, "pcb", i) : def?.footprint;
-        if (!fp) continue;
-        const pins = A?.pins ? A.pins(i, def, "pcb") : (fp.pads || []).map(p => ({...p, at: A?.world ? A.world([p.x, p.y], i) : null}));
-        for (const p of pins) {
-          const net = own(i.pinNets, p.number) ? i.pinNets[p.number] : (p.net ?? "");
-          addPad(p, net || "", p.at, i.angle || 0, !!i.mirror);
-        }
-        if (A?.world) for (const s of fp.shapes || []) {
+        const res = partPins(i, defs);
+        if (!res) continue;
+        for (const p of res.pins) addPad(p, p.net, p.at, i.angle || 0, !!i.mirror);
+        if (A?.world) for (const s of res.fp.shapes || []) {
           if (s.cutout || !Array.isArray(s.points)) continue;
-          const ko = isKeepoutItem(s);
+          const ko = isKeepout(s);
           if (ko ? !blocksViaKeepout(s) : !isCopper(s.layer)) continue;
           addShape(s.points.map(q => A.world(q, i)), +s.width || .15, "", ko, s.fill, s.closed);
         }
       } else if ((i.kind === "track" || i.kind === "graphic") && !i.cutout && Array.isArray(i.points)) {
-        if (isKeepoutItem(i)) {
+        if (isKeepout(i)) {
           if (blocksViaKeepout(i)) addShape(i.points, +i.width || .15, "", true, i.fill, i.closed);
         } else if ((i.fill || (i.kind === "graphic" && !i.dimension)) && isCopper(i.layer)) {
           addShape(i.points, +i.width || .15, i.net || "", false, i.fill, i.closed);
         }
-      } else if (i.kind === "polygon" && !i.cutout && !i.shelved && isKeepoutItem(i) && blocksViaKeepout(i)) {
+      } else if (i.kind === "polygon" && !i.cutout && !i.shelved && isKeepout(i) && blocksViaKeepout(i)) {
         addPoly(i.points, "", true);
       }
     }
@@ -263,10 +265,11 @@ globalThis.WaffleReturnPath = (() => {
       return cached;
     }
     const stack = St.get(doc, defs);
-    const keys = stack.layers.filter(St.isCopper).map(l => l.key);
+    const copperLayers = stack.layers.filter(St.isCopper);
+    const keys = copperLayers.map(l => l.key);
     const order = new Map(keys.map((k, i) => [k, i]));
-    const layerOf = new Map(stack.layers.filter(St.isCopper).map(l => [l.key, l]));
-    const typeOf = new Map(stack.layers.filter(St.isCopper).map(l => [l.key, l.type]));
+    const layerOf = new Map(copperLayers.map(l => [l.key, l]));
+    const typeOf = new Map(copperLayers.map(l => [l.key, l.type]));
     const subs = new Map(St.substacks(stack).map(s => [s.id, s]));
     let regions = null;
     try { const R = globalThis.WaffleRigidFlex?.regionsResolved?.(doc, defs); if (R?.split) regions = R; } catch { regions = null; }
@@ -278,15 +281,14 @@ globalThis.WaffleReturnPath = (() => {
     } catch { /* rules optional */ }
     const pairOf = new Map();
     for (const p of pairs) if (p.positive && p.negative) { pairOf.set(p.positive, {name: p.name, mate: p.negative}); pairOf.set(p.negative, {name: p.name, mate: p.positive}); }
-    const vias = [], holes = [], holesByNet = new Map(), caps = [], segs = [], tracksByNet = new Map(), holeGrid = new Map();
+    const vias = [], holes = [], caps = [], segs = [], tracksByNet = new Map(), holeGrid = new Map();
     const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
     const addHole = h => {
-      h._i = holes.length; holes.push(h); push(holesByNet, h.net, h);
+      h._i = holes.length; holes.push(h);
       putBox(holeGrid, h.at[0] - h.r, h.at[1] - h.r, h.at[0] + h.r, h.at[1] + h.r, h);
     };
-    const A = globalThis.Waffle;
     for (const i of doc.items || []) {
-      if (i.kind === "track" && !i.fill && !i.cutout && !isKeepoutItem(i) && isCopper(i.layer || "Top") && Array.isArray(i.points)) {
+      if (i.kind === "track" && !i.fill && !i.cutout && !isKeepout(i) && isCopper(i.layer || "Top") && Array.isArray(i.points)) {
         const net = i.net || "", w = +i.width || .15, layer = i.layer || "Top";
         for (let k = 1; k < i.points.length; k++) {
           const a = i.points[k - 1], b = i.points[k];
@@ -301,13 +303,11 @@ globalThis.WaffleReturnPath = (() => {
       } else if (i.kind === "pad" && i.drill > 0 && i.plated !== false && !i.holeOnly && Number.isFinite(i.x) && Number.isFinite(i.y)) {
         addHole({id: i.id, net: i.net || "", at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0, +i.drill || 0, +i.slotLength || 0) / 2, span: [0, keys.length - 1]});
       } else if (i.kind === "part") {
-        const def = defs?.get?.(i.def), fp = A?.geometries ? A.geometries(def, "pcb", i) : def?.footprint;
         if (/^C\d/i.test(i.ref || "") && i.pinNets) caps.push({id: i.id, ref: i.ref, at: [i.x, i.y], nets: new Set(Object.values(i.pinNets).filter(Boolean))});
-        if (fp) {
-          const pins = A?.pins ? A.pins(i, def, "pcb") : (fp.pads || []).map(p => ({...p, at: A?.world ? A.world([p.x, p.y], i) : null}));
-          for (const p of pins) if (p.drill > 0 && p.plated !== false && !p.holeOnly && p.at) {
-            const net = own(i.pinNets, p.number) ? i.pinNets[p.number] : (p.net ?? "");
-            if (net) addHole({id: i.id, net, at: p.at, r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0, +p.drill || 0, +p.slotLength || 0) / 2, span: [0, keys.length - 1]});
+        const res = partPins(i, defs);
+        if (res) for (const p of res.pins) {
+          if (p.drill > 0 && p.plated !== false && !p.holeOnly && p.at && p.net) {
+            addHole({id: i.id, net: p.net, at: p.at, r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0, +p.drill || 0, +p.slotLength || 0) / 2, span: [0, keys.length - 1]});
           }
         }
       }
@@ -341,7 +341,7 @@ globalThis.WaffleReturnPath = (() => {
       return c;
     }
     const ctx = {rev, proj, psig, defs, itemsLen, stackSig, outlineLen, rules: rulesRef, rKey, opts, doc, stack, keys, order, layerOf, typeOf, subs, regions, cache,
-      vias, holes, holesByNet, caps, tracksByNet, near, holesNear, obstaclesNear, layer, layerIdx: layer, segCache,
+      vias, holes, caps, tracksByNet, near, holesNear, obstaclesNear, layer, segCache,
       clearRuleCache: () => ruleCache.clear()};
     function nominalFor(net, key, stackId = null) {
       const ck = net + "\u0001" + key + "\u0001" + (stackId || "");
@@ -487,41 +487,18 @@ globalThis.WaffleReturnPath = (() => {
         if (cachedIssues.length) issues.push(...cachedIssues);
         continue;
       }
-      const segIssues = [], regPieces = globalThis.WaffleSI.regionPieces(ctx, s);
+      const SI = globalThis.WaffleSI;
+      const segIssues = [], regPieces = SI.regionPieces(ctx, s);
       for (let ri = 0; ri < regPieces.length; ri++) {
         const rp = regPieces[ri], rpLen = dist(rp.a, rp.b);
         if (rpLen <= EPS) continue;
         const nom = ctx.nominalFor(s.net, s.layer, rp.stack), [up, down] = nom.refs;
-        const sides = [up, down].map(k => k ? ctx.layer(k) : null);
-        if (!sides[0] && !sides[1]) {
-          const mid = lerp(rp.a, rp.b, .5);
-          segIssues.push({kind: "no-reference", severity: "warn", net: s.net, layer: s.layer, a: rp.a, b: rp.b, at: mid, len: r3(rpLen), ref: null,
+        if (!up && !down) {
+          segIssues.push({kind: "no-reference", severity: "warn", net: s.net, layer: s.layer, a: rp.a, b: rp.b, at: lerp(rp.a, rp.b, .5), len: r3(rpLen), ref: null,
             detail: "No reference plane adjacent to " + s.layer});
           continue;
         }
-        const ax = rp.a[0], ay = rp.a[1], bx = rp.b[0], by = rp.b[1];
-        const nx = -(by - ay) / rpLen * s.w / 2, ny = (bx - ax) / rpLen * s.w / 2;
-        const lines = [[ax, ay, bx, by], [ax + nx, ay + ny, bx + nx, by + ny], [ax - nx, ay - ny, bx - nx, by - ny]];
-        const ts = [0, 1];
-        for (const C of sides) if (C && !C.empty) for (const l of lines) C.cuts(l[0], l[1], l[2], l[3], ts);
-        ts.sort((x, y) => x - y);
-        const spans = [];
-        let last = null;
-        for (let k = 1; k < ts.length; k++) {
-          if (ts[k] - ts[k - 1] < 1e-6) continue;
-          const tm = (ts[k] + ts[k - 1]) / 2;
-          const state = sides.map((C, idx) => {
-            const lk = idx ? down : up;
-            if (!C) return {layer: lk, status: "none", net: null};
-            const n = lines.map(l => C.net(C.at(l[0] + (l[2] - l[0]) * tm, l[1] + (l[3] - l[1]) * tm)));
-            if (n[0] == null) return {layer: lk, status: "void", net: null};
-            if (n[1] == null || n[2] == null) return {layer: lk, status: "partial", net: n[0]};
-            return n[1] === n[0] && n[2] === n[0] ? {layer: lk, status: "ok", net: n[0]} : {layer: lk, status: "split", net: n[0], other: n[1] !== n[0] ? n[1] : n[2]};
-          });
-          const sigk = state.map(x => x.status + ":" + x.net).join("|");
-          if (last && last.sigk === sigk) { last.t1 = ts[k]; continue; }
-          spans.push(last = {sigk, t0: ts[k - 1], t1: ts[k], up: state[0], down: state[1]});
-        }
+        const spans = SI.segmentSpans(ctx, rp.a, rp.b, s.w, up, down);
         // Record active reference at each routed head tip (last span of each head net's final segment).
         if (isHeadTip && ri === regPieces.length - 1 && spans.length) {
           const tail = spans[spans.length - 1];
@@ -656,72 +633,23 @@ globalThis.WaffleReturnPath = (() => {
         const ptFrom = viaAtForLayer.get(from) || pv.at, ptTo = viaAtForLayer.get(to) || pv.at;
         const A = refsNearPoint(pv.net, from, ptFrom, pvro.antipad), B = refsNearPoint(pv.net, to, ptTo, pvro.antipad);
         const row = {via: pv.id, net: pv.net, at: pv.at, from, to, refsFrom: A, refsTo: B, status: "ok", kind: null, distance: null, byAt: null, fix: null, detail: "", ...(ch ? {chain: {kind: ch.kind, vias: ch.vias.map(x => x.id)}} : {})};
-        if (!A.length || !B.length) {
-          row.status = "warn"; row.kind = "no-reference";
-          row.detail = "No reference plane on one side of " + from + " → " + to;
-          viaResults.push(row); continue;
-        }
-        let shared = null, sameRefNet = null, best = null, hasRealPair = false;
-        for (const a of A) {
-          const aRef = isRef(a.net);
-          for (const b of B) {
-            if (!shared && a.layer === b.layer && a.net === b.net) shared = a;
-            if (aRef && isRef(b.net)) hasRealPair = true;
-            if (aRef && a.net === b.net) {
-              sameRefNet ||= a.net;
-              const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer), lo = Math.min(ia, ib), hi = Math.max(ia, ib);
-              ctx.holesNear(pv.at, pvro.returnRadius, h => {
-                if (h.net !== a.net || h.span[0] > lo || h.span[1] < hi) return;
-                const d = dist(h.at, pv.at);
-                if (d <= pvro.returnRadius + EPS && (!best || d < best.d)) best = {d, id: h.id, at: h.at, net: a.net};
-              });
-            }
-          }
-        }
-        if (shared) {
-          row.kind = "shared"; row.detail = "Shared reference " + shared.layer;
-          viaResults.push(row); continue;
-        }
-        if (!best && sameRefNet) {
-          for (const a of A) for (const b of B) {
-            if (best || a.net !== b.net || !isRef(a.net)) continue;
-            const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer);
-            const c = globalThis.WaffleSI.refChain(ctx, pv.at, pvro.returnRadius, a.net, Math.min(ia, ib), Math.max(ia, ib));
-            if (c) best = {...c, net: a.net};
-          }
-        }
-        if (best) {
-          row.kind = "via"; row.distance = r3(best.d); row.byAt = best.at;
-          if (best.chain) row.byChain = best.chain;
-          row.detail = "Stitched by " + best.net + (best.chain ? " via chain" : " via") + " (" + r3(best.d) + " mm)";
-          viaResults.push(row); continue;
-        }
-        if (sameRefNet) {
-          row.status = "fail"; row.kind = "missing-via"; row.refNet = sameRefNet;
+        const c = globalThis.WaffleSI.classifyReturn(ctx, pv.at, A, B, pvro);
+        row.status = c.status; row.kind = c.kind;
+        if (c.d != null) row.distance = r3(c.d);
+        if (c.byAt != null) row.byAt = c.byAt;
+        if (c.byChain) row.byChain = c.byChain;
+        if (c.kind === "no-reference") row.detail = "No reference plane on one side of " + from + " → " + to;
+        else if (c.kind === "shared") row.detail = "Shared reference " + c.shared.layer;
+        else if (c.kind === "via") row.detail = "Stitched by " + c.byNet + (c.byChain ? " via chain" : " via") + " (" + row.distance + " mm)";
+        else if (c.kind === "missing-via") {
+          row.refNet = c.refNet;
           const sug = suggest(ctx, row, {distance: pvro.returnRadius, viaRadius: pv.r, extraSegs: pendingSegs, extraHoles: pendingVias, outline: doc.outline, doc});
           row.fix = sug;
-          row.detail = "No " + (sug?.net || sameRefNet) + " stitching via within " + pvro.returnRadius + " mm (" + from + " → " + to + ")";
+          row.detail = "No " + (sug?.net || c.refNet) + " stitching via within " + pvro.returnRadius + " mm (" + from + " → " + to + ")";
           if (sug && !suggestedVia) suggestedVia = sug;
-          viaResults.push(row); continue;
-        }
-        if (!hasRealPair) {
-          row.status = "warn"; row.kind = "unassigned-plane";
-          row.detail = "Unassigned reference plane at " + from + " → " + to;
-          viaResults.push(row); continue;
-        }
-        let cap = null;
-        for (const c of ctx.caps) for (const a of A) for (const b of B) {
-          if (!isRef(a.net) || !isRef(b.net) || !c.nets.has(a.net) || !c.nets.has(b.net)) continue;
-          const d = dist(c.at, pv.at);
-          if (d <= pvro.capRadius + EPS && (!cap || d < cap.d)) cap = {d, ref: c.ref, at: c.at};
-        }
-        if (cap) {
-          row.kind = "capacitor"; row.distance = r3(cap.d); row.byAt = cap.at;
-          row.detail = "Return coupled via " + cap.ref + " (" + r3(cap.d) + " mm)";
-        } else {
-          row.status = "fail"; row.kind = "net-change";
-          row.detail = "Reference net changes at " + from + " → " + to + " — add stitching capacitor";
-        }
+        } else if (c.kind === "unassigned-plane") row.detail = "Unassigned reference plane at " + from + " → " + to;
+        else if (c.kind === "capacitor") row.detail = "Return coupled via " + c.by + " (" + row.distance + " mm)";
+        else row.detail = "Reference net changes at " + from + " → " + to + " — add stitching capacitor";
         viaResults.push(row);
       }
     }
@@ -827,11 +755,8 @@ globalThis.WaffleReturnPath = (() => {
   // ------------------------------------------------------------------ editor integration
   let host = null, lastLive = null, lastEval = null, offPref = null, syncSeq = 0;
   function isLiveOn() {
-    try {
-      const WP = globalThis.WafflePref;
-      const v = WP?.get ? WP.get("routing.liveReturnPath", true) : globalThis.WafflePrefs?.get?.("routing.liveReturnPath");
-      return v === undefined ? true : !!v;
-    } catch { return true; }
+    try { return !!(globalThis.WafflePref?.get?.("routing.liveReturnPath", true) ?? true); }
+    catch { return true; }
   }
   function syncLiveUi(next) {
     syncSeq++;
@@ -841,11 +766,7 @@ globalThis.WaffleReturnPath = (() => {
   }
   function setLive(v) {
     const next = !!v, before = syncSeq;
-    try {
-      const WP = globalThis.WafflePref;
-      if (WP?.set) WP.set("routing.liveReturnPath", next);
-      else globalThis.WafflePrefs?.set?.("routing.liveReturnPath", next);
-    } catch { /* storage */ }
+    try { globalThis.WafflePref?.set?.("routing.liveReturnPath", next); } catch { /* storage */ }
     if (syncSeq === before) syncLiveUi(next);
     host?.info?.(next ? "Live return-path feedback on while routing." : "Live return-path feedback off.");
   }
@@ -866,10 +787,8 @@ globalThis.WaffleReturnPath = (() => {
     lastEval = null;
     const session = h.routeSessionNow?.();
     if (session?.world && globalThis.WaffleRouter?.updateWorld) {
-      try {
-        globalThis.WaffleRouter.updateWorld(session.world, {add: [added]}, h.defs?.());
-        if (session.world.scene) session.world.scene.gen++;
-      } catch { /* world update optional */ }
+      try { globalThis.WaffleRouter.updateWorld(session.world, {add: [added]}, h.defs?.()); }
+      catch { /* world update optional */ }
     }
     h.info?.("Added " + fix.net + " return stitching via at (" + fmtPt(fix.at, h.units?.()) + ").");
     h.routeTool?.()?.refresh?.();

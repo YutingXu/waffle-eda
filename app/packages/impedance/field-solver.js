@@ -530,31 +530,17 @@ function WaffleFieldSolverFactory() {
       if (!(fGHz > 0)) return base;
       const d = skinDepthUm(fGHz, sigma);
       const hasSr = sr != null && sr !== "" && typeof sr !== "boolean" && Number.isFinite(+sr) && +sr >= 0;
-      if (Array.isArray(spheres) && spheres.length) {
-        const aDef = rRaw != null && rRaw !== "" ? +rRaw : (rq != null && rq !== "" ? +rq * 0.5 : 0.5);
-        let k = base;
-        for (const s of spheres) {
-          const a = s.radius > 0 ? +s.radius : aDef;
-          if (!(a > 0)) continue;
-          const sN = s.N > 0 ? +s.N : n0;
-          const srf = hasSr && spheres.length === 1 ? +sr : sN * 4 * PI * a * a / a0;
-          k += 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
-        }
-        return k;
+      const aDef = rRaw != null && rRaw !== "" ? +rRaw : (rq != null && rq !== "" ? +rq * 0.5 : 0.5);
+      const list = Array.isArray(spheres) && spheres.length ? spheres : [{radius: aDef, N: n0}];
+      let k = base;
+      for (const s of list) {
+        const a = s.radius > 0 ? +s.radius : aDef;
+        if (!(a > 0)) continue;
+        const sN = s.N > 0 ? +s.N : n0;
+        const srf = hasSr && list.length === 1 ? +sr : sN * 4 * PI * a * a / a0;
+        k += 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
       }
-      let a;
-      if (rRaw != null && rRaw !== "") {
-        a = +rRaw;
-        if (!(a > 0)) return base;
-      } else if (rq != null && rq !== "") {
-        const q = +rq;
-        if (!(q > 0)) return base;
-        a = q * 0.5;
-      } else {
-        a = 0.5;
-      }
-      const srf = hasSr ? +sr : n0 * 4 * PI * a * a / a0;
-      return base + 1.5 * srf / (1 + d / a + d * d / (2 * a * a));
+      return k;
     }
   };
   // Djordjevic-Sarkar wideband Debye model (Djordjevic, Biljic, Likar-Smiljanic

@@ -187,31 +187,11 @@ globalThis.WaffleViaStubs = (() => {
   // Set (or clear, with null) the back-drill of a via to a single or dual recommendation.
   function setBackdrill(via, recommend, stubMax = .2) {
     if (!recommend) { delete via.backdrill; return via; }
-    const VS = globalThis.WaffleViaStack;
-    const applyOne = (side, spec) => {
-      if (VS?.setBackdrillSide) {
-        VS.setBackdrillSide(via, side, spec);
-        return;
-      }
-      const cur = new Map(A().backdrillsOf(via).map(e => [e.side, e]));
-      if (spec && typeof spec === "object" && !Array.isArray(spec) && COPPER.test(spec.toLayer || "")) {
-        const next = {side, toLayer: spec.toLayer};
-        if (finite(spec.stubMax) && spec.stubMax >= 0) next.stubMax = round(spec.stubMax);
-        if (finite(spec.diameter) && spec.diameter > 0) next.diameter = round(spec.diameter);
-        cur.set(side, next);
-      } else cur.delete(side);
-      const pack = e => ({toLayer: e.toLayer, ...(e.stubMax != null ? {stubMax: e.stubMax} : {}), ...(e.diameter != null ? {diameter: e.diameter} : {})});
-      if (!cur.size) { delete via.backdrill; return; }
-      if (cur.size === 1) { const [only] = cur.values(); via.backdrill = {from: only.side, ...pack(only)}; return; }
-      via.backdrill = {top: pack(cur.get("top")), bottom: pack(cur.get("bottom"))};
-    };
+    const set = (side, spec) => A().setBackdrillSide(via, side, {toLayer: spec.toLayer, stubMax: spec.stubMax ?? stubMax});
     if (recommend.from === "both" || (recommend.top && recommend.bottom)) {
-      applyOne("top", {toLayer: recommend.top.toLayer, stubMax: recommend.top.stubMax ?? stubMax});
-      applyOne("bottom", {toLayer: recommend.bottom.toLayer, stubMax: recommend.bottom.stubMax ?? stubMax});
-      return via;
-    }
-    const side = recommend.from === "bottom" ? "bottom" : "top";
-    applyOne(side, {toLayer: recommend.toLayer, stubMax: recommend.stubMax ?? stubMax});
+      set("top", recommend.top);
+      set("bottom", recommend.bottom);
+    } else set(recommend.from === "bottom" ? "bottom" : "top", recommend);
     return via;
   }
 

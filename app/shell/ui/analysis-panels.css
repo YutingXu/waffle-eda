@@ -30,6 +30,7 @@
 .ui-tool-row {cursor:default}
 .ui-tool-row:hover,.ui-tool-row:focus-visible {background:var(--hover);outline:none}
 .ui-tool-row.is-fail td:last-child {color:var(--error-ink);font-weight:var(--fw-semibold)}
+.ui-tool-row.is-warn td:last-child {color:var(--warn-ink);font-weight:var(--fw-medium)}
 .ui-tool-row.is-ok td:last-child {color:var(--ok-ink)}
 
 .ui-tool-legend {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px;font-size:var(--fs-11);color:var(--muted)}
