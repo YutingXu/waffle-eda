@@ -1068,9 +1068,11 @@ globalThis.WaffleRules = (() => {
   // classes it was compiled with, a part's designator, nets or parameters when a scope tests parts by a
   // named set, an object one of its scopes is bound to or names, and any object at all when a scope reads
   // a net's length (recheckBoardItems lists what the scopes read). A rule set the caller passes is compiled
-  // each time, and so are the stored ones while the journal cannot be read or a drag is moving objects it
-  // has not recorded.
-  const compiledAt=new WeakMap(),FROZEN_READS=/^(geometry|item|reference|measurement|definition|derived):/;
+  // each time, and so are the stored ones while the journal cannot be read. A board keeps a compile for
+  // each library and project it was asked with (a caller without a project reads the board's own rules).
+  // A drag moves objects the journal has not recorded: a compile stands through it, and one made during
+  // it is kept, only when no scope reads what a drag changes (dragProof).
+  const compiledAt=new WeakMap(),FROZEN_READS=/^(geometry|item|reference|measurement|definition|derived):/,KEPT_COMPILES=4;
   const signalsOf=(board,project)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project)||null;}catch{return null;}};
   const classesOf=(board,project)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project)||null;}catch{return null;}};
   const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
@@ -1098,26 +1100,42 @@ globalThis.WaffleRules = (() => {
     }
     return true;
   }
+  // A drag moves and reshapes objects, and reroutes tracks, without changing a part's designator,
+  // definition, pins or parameters, or the rules, classes and stack-up. A compile reads none of what it
+  // changes when no scope reads geometry or another object's facts (FROZEN_READS), a net's length, or an
+  // object it is bound to or names, and the signal model and component classes are the ones it was made with.
+  function dragProof(R,board,project,classes){
+    const read=R.recheckBoardItems;
+    if(read.length||read.bound||[...(R.dependencies||[])].some(k=>FROZEN_READS.test(k)))return false;
+    if(signalsOf(board,project)!==(R.signals||null))return false;
+    return !read.usesParts||classesOf(board,project)===classes;
+  }
   function compiledRules(board,options={}){
     const source=stored(board,options.project),rules=options.rules??source;
     const fresh=()=>compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
-    const E=rules===source&&options.project&&globalThis.WaffleEditSummary;
-    if(!E||globalThis.WaffleNavHost?.drag?.())return fresh();
+    const E=rules===source&&globalThis.WaffleEditSummary;
+    if(!E)return fresh();
     let at=null;
     try{at=E.cursor(board,{project:options.project});}catch{at=null;}
     if(!at?.stamp)return fresh();
-    const old=compiledAt.get(board);
+    const dragging=!!globalThis.WaffleNavHost?.drag?.(),kept=compiledAt.get(board)||[];
     // (A compile made with the query compiler is not one made without it.)
     const query=!!globalThis.WaffleDesignQuery;
-    if(old&&old.defs===options.defs&&old.project===options.project&&old.query===query){
-      if(old.seq===at.seq&&old.stamp===at.stamp.text)return old.compiled;
-      let S=null;
-      try{S=E.of(board,old.cursor,{project:options.project});}catch{S=null;}
-      if(compileStands(old,S,board,options.project)){old.seq=at.seq;old.stamp=at.stamp.text;old.cursor=S.cursor;return old.compiled;}
+    const old=kept.find(e=>e.defs===options.defs&&e.project===options.project&&e.query===query);
+    if(old){
+      let stands=old.seq===at.seq&&old.stamp===at.stamp.text;
+      if(!stands){
+        let S=null;
+        try{S=E.of(board,old.cursor,{project:options.project});}catch{S=null;}
+        if(compileStands(old,S,board,options.project)){old.seq=at.seq;old.stamp=at.stamp.text;old.cursor=S.cursor;stands=true;}
+      }
+      if(stands&&(!dragging||dragProof(old.compiled,board,options.project,old.classes)))return old.compiled;
     }
-    const compiled=fresh();
-    compiledAt.set(board,{seq:at.seq,stamp:at.stamp.text,cursor:at,defs:options.defs,project:options.project,query,compiled,
-      classes:compiled.recheckBoardItems.usesParts?classesOf(board,options.project):null});
+    const compiled=fresh(),classes=compiled.recheckBoardItems.usesParts?classesOf(board,options.project):null;
+    // One made during a drag that read what the drag moved is not the compile of the journal's position.
+    if(dragging&&!dragProof(compiled,board,options.project,classes))return compiled;
+    compiledAt.set(board,[{seq:at.seq,stamp:at.stamp.text,cursor:at,defs:options.defs,project:options.project,query,compiled,classes},
+      ...kept.filter(e=>e!==old)].slice(0,KEPT_COMPILES));
     return compiled;
   }
   // The optional modules that check a rule type: without one, drc() notes "… need the … module".
@@ -1220,7 +1238,7 @@ globalThis.WaffleRules = (() => {
   // (highest-priority) rule that scopes it.
   const XS_SCOPE=r=>!!r?.scopePlan?.dependencies?.some(k=>k==="relation:xsignal"||k==="relation:xsignalclass");
   function matchedGroups(board,options={}){
-    const R=options.compiled??compile(migrate(options.rules??stored(board,options.project)),{doc:board,project:options.project,explicit:options.rules!=null});
+    const R=options.compiled??(options.rules!=null?compile(migrate(options.rules),{doc:board,project:options.project,explicit:true}):compiledRules(board,{project:options.project}));
     if(!R.byType.matchedLengths.length)return [];
     const nets=options.nets?[...options.nets]:boardNets(board,R.set,options.boardNames);
     const groups=R.byType.matchedLengths.map(r=>({ruleId:r.id,ruleName:r.name,priority:r.priority,tolerance:r.tolerance,withinPair:r.withinPair,pairTolerance:r.pairTolerance,nets:[],pairs:[]}));
