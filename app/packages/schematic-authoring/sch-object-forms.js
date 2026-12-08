@@ -63,13 +63,21 @@ globalThis.WaffleSchObjectForms = (() => {
     }
     begin("sheetsymbol", {name:r.name || "U_" + child.name, sheet:child.id}, "Click to place the sheet symbol for " + child.name + ".");
   }
+  function borderTarget(doc, kind, edgeAt, ctx, p) {
+    const tol = 6 / (ctx.view?.scale?.() || 4);
+    for (const i of doc.items) {
+      if (i.kind !== kind || p[0] < i.x - tol || p[0] > i.x + i.w + tol || p[1] < i.y - tol || p[1] > i.y + i.h + tol) continue;
+      const where = edgeAt(i, p);
+      if (where.distance <= Math.max(tol, .3)) return {item: i, where};
+    }
+    return null;
+  }
   async function sheetEntry(ctx, p) {
     const doc = ctx.doc(), A = globalThis.Waffle;
     const {edgeAt, portsOf, IO, fitSymbol, entryPort} = globalThis.WaffleSchObjects;
-    const tol = 6 / (ctx.view?.scale?.() || 4);
-    const symbol = doc.items.filter(i => i.kind === "sheetsymbol").find(i => {const e = edgeAt(i, p); return e.distance <= Math.max(tol, .3) && p[0] >= i.x - tol && p[0] <= i.x + i.w + tol && p[1] >= i.y - tol && p[1] <= i.y + i.h + tol;});
-    if (!symbol) {ctx.info("Click on the border of a sheet symbol."); return;}
-    const where = edgeAt(symbol, p), child = A.childSheet(ctx.project(), doc, symbol);
+    const hit = borderTarget(doc, "sheetsymbol", edgeAt, ctx, p);
+    if (!hit) {ctx.info("Click on the border of a sheet symbol."); return;}
+    const {item: symbol, where} = hit, child = A.childSheet(ctx.project(), doc, symbol);
     const free = portsOf(child).filter(q => !symbol.entries.some(e => entryPort(e.name) === q.name));
     const r = await ask(ctx, "Add sheet entry", [
       {key:"name", label:"Name", value:free[0]?.name || "ENTRY"},
@@ -96,13 +104,9 @@ globalThis.WaffleSchObjectForms = (() => {
   async function harnessEntry(ctx, p) {
     const doc = ctx.doc(), A = globalThis.Waffle, H = globalThis.WaffleSchHarness;
     if (!H) return;
-    const tol = 6 / (ctx.view?.scale?.() || 4);
-    const conn = doc.items.filter(i => i.kind === "harnessconnector").find(i => {
-      const e = H.edgeAt(i, p);
-      return e.distance <= Math.max(tol, .3) && p[0] >= i.x - tol && p[0] <= i.x + i.w + tol && p[1] >= i.y - tol && p[1] <= i.y + i.h + tol;
-    });
-    if (!conn) { ctx.info("Click on the border of a harness connector."); return; }
-    const where = H.edgeAt(conn, p);
+    const hit = borderTarget(doc, "harnessconnector", H.edgeAt, ctx, p);
+    if (!hit) { ctx.info("Click on the border of a harness connector."); return; }
+    const {item: conn, where} = hit;
     const r = await ask(ctx, "Add harness entry", [
       {key: "name", label: "Signal name", value: "SIG" + ((conn.entries?.length || 0) + 1), required: true},
       {key: "harnessType", label: "Nested harness type (optional)", value: ""}
@@ -110,7 +114,7 @@ globalThis.WaffleSchObjectForms = (() => {
     if (!r?.name) return;
     if ((conn.entries || []).some(e => e.side === where.side && Math.abs(e.offset - where.offset) < 1e-6)) { ctx.info("An entry already sits there."); return; }
     ctx.edit(() => {
-      conn.entries.push({id: A.id(), name: r.name, side: where.side, offset: where.offset, ...(r.harnessType ? {harnessType: r.harnessType} : {})});
+      (conn.entries ||= []).push({id: A.id(), name: r.name, side: where.side, offset: where.offset, ...(r.harnessType ? {harnessType: r.harnessType} : {})});
       H.fitConnector(conn, {doc, defs: ctx.defs?.()});
     }, "Add harness entry", [conn]);
     ctx.info("Harness entry " + r.name + " added to " + conn.harnessType + ".");

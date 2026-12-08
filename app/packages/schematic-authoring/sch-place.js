@@ -606,7 +606,7 @@ globalThis.WaffleSchPlace = (() => {
       case "directive": {
         const dk = floating.opts.directiveKind || "parameterSet";
         title = {netClass:"Net class directive", diffPair:"Differential pair directive", rule:"PCB rule directive"}[dk] || "Directive";
-        select("Directive", dk, [["netClass","Net class"],["diffPair","Differential pair"],["rule","PCB rule"],["parameterSet","Parameter set"]], v => {floating.opts.directiveKind = v;});
+        select("Directive", dk, [["netClass","Net class"],["diffPair","Differential pair"],["rule","PCB rule"],["parameterSet","Parameter set"]], v => {floating.opts.directiveKind = v; popover(ctx);});
         text("Label", floating.opts.text || "", v => {if (v.trim()) floating.opts.text = v.trim(); else delete floating.opts.text;}, "Auto");
         if (dk === "netClass" || dk === "parameterSet") {
           text("Net class", floating.opts.netClass || "", v => {if (v.trim()) floating.opts.netClass = v.trim(); else delete floating.opts.netClass;}, "e.g. Power");
@@ -618,18 +618,17 @@ globalThis.WaffleSchPlace = (() => {
         }
         if (dk === "rule" || dk === "parameterSet") {
           const specs = globalThis.WaffleSchObjectInspector?.DIRECTIVE_RULE_SPECS;
-          const r0 = (floating.opts.rules ||= [specs?.width ? specs.width.def() : {type:"width", min:0.25, preferred:0.5, max:1}])[0];
+          const fallback = {
+            width:["Track width", {min:0.25, preferred:0.5, max:1}], clearance:["Clearance", {gap:0.25}],
+            diffPairsRouting:["Diff pair routing", {widthMin:0.12, widthPreferred:0.15, widthMax:0.25, gapMin:0.12, gapPreferred:0.15, gapMax:0.25}],
+            viaStyle:["Via style", {diameterMin:0.5, diameterPreferred:0.6, holeMin:0.25, holePreferred:0.3}],
+            length:["Length", {min:0, max:50}], matchedLengths:["Matched lengths", {tolerance:0.254}]
+          };
+          const makeRule = k => specs?.[k]?.def ? specs[k].def() : {type:k in fallback ? k : "width", ...(fallback[k] || fallback.width)[1]};
+          const r0 = (floating.opts.rules ||= [makeRule("width")])[0];
           const ruleOpts = specs ? Object.entries(specs).map(([k, s]) => [k, k === "width" ? "Track width" : s.title])
-            : [["width","Track width"],["clearance","Clearance"],["diffPairsRouting","Diff pair routing"],["viaStyle","Via style"],["length","Length"],["matchedLengths","Matched lengths"]];
-          select("Rule type", r0.type || "width", ruleOpts, v => {
-            floating.opts.rules = [specs?.[v]?.def ? specs[v].def()
-              : v === "clearance" ? {type:"clearance", gap:0.25}
-              : v === "diffPairsRouting" ? {type:"diffPairsRouting", widthMin:0.12, widthPreferred:0.15, widthMax:0.25, gapMin:0.12, gapPreferred:0.15, gapMax:0.25}
-              : v === "viaStyle" ? {type:"viaStyle", diameterMin:0.5, diameterPreferred:0.6, holeMin:0.25, holePreferred:0.3}
-              : v === "length" ? {type:"length", min:0, max:50}
-              : v === "matchedLengths" ? {type:"matchedLengths", tolerance:0.254}
-              : {type:"width", min:0.25, preferred:0.5, max:1}];
-          });
+            : Object.entries(fallback).map(([k, [label]]) => [k, label]);
+          select("Rule type", r0.type || "width", ruleOpts, v => { floating.opts.rules = [makeRule(v)]; });
         }
         break;
       }

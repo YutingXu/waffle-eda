@@ -97,20 +97,19 @@ globalThis.WaffleMultichannel = (() => {
     return out;
   }
   const overrideKey = part => typeof part === "string" ? part : (part?.link || part?.id || "");
+  const pick = (...vals) => vals.map(v => typeof v === "string" ? v.trim() : "").find(Boolean) || "";
   function overrideOf(project, inst, part) {
     const instId = typeof inst === "string" ? inst : inst?.id;
     if (!instId || !part) return "";
     const map = project?.multichannel?.overrides?.[instId];
-    if (map) {
-      if (typeof part === "string" && typeof map[part] === "string" && map[part].trim()) return map[part].trim();
-      if (part.link && typeof map[part.link] === "string" && map[part.link].trim()) return map[part.link].trim();
-      if (part.id && typeof map[part.id] === "string" && map[part.id].trim()) return map[part.id].trim();
-    }
-    if (part.instanceRefs && typeof part.instanceRefs === "object") {
-      if (typeof part.instanceRefs[instId] === "string" && part.instanceRefs[instId].trim()) return part.instanceRefs[instId].trim();
-      if (inst?.symbol?.id && typeof part.instanceRefs[inst.symbol.id] === "string" && part.instanceRefs[inst.symbol.id].trim()) return part.instanceRefs[inst.symbol.id].trim();
-    }
-    return "";
+    const ir = part.instanceRefs && typeof part.instanceRefs === "object" ? part.instanceRefs : null;
+    return pick(
+      typeof part === "string" && map?.[part],
+      part.link && map?.[part.link],
+      part.id && map?.[part.id],
+      ir?.[instId],
+      inst?.symbol?.id && ir?.[inst.symbol.id]
+    );
   }
   function formulaDesignator(project, part, inst) {
     return designator(settings(project), part?.ref, inst);
@@ -144,9 +143,8 @@ globalThis.WaffleMultichannel = (() => {
       delete ov[instId];
     } else {
       for (const m of Object.values(ov)) removed += Object.keys(m).length;
-      for (const k of Object.keys(ov)) delete ov[k];
     }
-    if (removed) store(project, {...(project.multichannel || {}), overrides: ov});
+    if (removed) store(project, {...(project.multichannel || {}), overrides: instId ? ov : {}});
     return removed;
   }
   function overrideRows(project, insts = instances(project).instances) {

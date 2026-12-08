@@ -109,45 +109,18 @@ globalThis.WaffleSchTemplates = (() => {
   // ------------------------------------------------------------------ UI
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
 
-  let uidSeq = 0;
-
   async function open(host) {
     const doc = host?.doc?.(), project = host?.project?.();
     if (!doc || doc.kind !== "schematic") {host?.info?.("Open a schematic sheet first."); return null;}
-    const K = globalThis.WaffleUIKit || (globalThis.WaffleLazy ? await WaffleLazy.need("WaffleUIKit") : null);
-    const btn = (label, o = {}) => K?.button ? K.button(label, o)
-      : globalThis.WaffleUI?.nativeButton ? WaffleUI.nativeButton(label, null, null, o.title, o)
-        : WaffleNavCommon.actionButton(label, o.run, "ui-button");
-    const makeSection = (heading, ...content) => K?.section
-      ? K.section(heading, {}, ...content)
-      : (() => {
-        const s = el("section", null, "ui-section"), hd = el("div", null, "ui-section-head");
-        hd.append(el("h3", heading, "ui-section-title"));
-        s.append(hd, ...content);
-        return s;
-      })();
-    const propDiv = (caption, inputEl, extra) => {
-      const id = inputEl.id || ("sch-tpl-" + (++uidSeq));
-      inputEl.id = id;
-      const r = el("div", null, "ui-prop-row");
-      const lbl = el("label", caption);
-      lbl.htmlFor = id;
-      const box = el("div", null, "sch-tpl-row");
-      box.append(inputEl);
-      if (extra) box.append(extra);
-      r.append(lbl, box);
-      return r;
-    };
+    const K = WaffleUIKit;
+    const rowBox = (...kids) => { const b = el("div", null, "sch-tpl-row"); b.append(...kids); return b; };
+    const stopEnter = e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); } };
+    let dlg = null;
 
-    const dlg = el("dialog", null, "ui-dialog work-dialog sch-tpl-dialog");
-    dlg.setAttribute("aria-label", "Sheet templates and title blocks");
-    const title = el("h2", "Sheet templates & title block", "ui-dialog-title");
-    const body = el("div", null, "ui-dialog-body sch-tpl-body");
-
-    const tplSel = el("select", null, "ui-field");
-    tplSel.setAttribute("aria-label", "Sheet template");
+    const body = el("div", null, "sch-tpl-body");
     const canDelete = id => list(project).some(t => t.id === id && t.source === "user");
-    const delBtn = btn("Delete", {variant: "quiet", size: "sm", run: () => {
+    const tplSel = K.select([], {label: "Sheet template", onChange: () => { delBtn.disabled = !canDelete(tplSel.value); }});
+    const delBtn = K.button("Delete", {variant: "quiet", size: "sm", run: () => {
       if (!canDelete(tplSel.value)) return;
       deleteUserTemplate(tplSel.value);
       refillTemplates();
@@ -159,22 +132,22 @@ globalThis.WaffleSchTemplates = (() => {
       delBtn.disabled = !canDelete(tplSel.value);
     }
 
-    const scopeSel = el("select", null, "ui-field");
-    scopeSel.setAttribute("aria-label", "Apply template to");
-    scopeSel.add(new Option("This sheet (" + (doc.name || "Sheet") + ")", "current"));
-    scopeSel.add(new Option("All schematic sheets", "all"));
+    const scopeSel = K.select([
+      ["current", "This sheet (" + (doc.name || "Sheet") + ")"],
+      ["all", "All schematic sheets"]
+    ], {value: "current", label: "Apply template to"});
+    const preserveRow = K.checkbox("Preserve per-sheet Title and Document Number", {checked: true});
+    const preserve = preserveRow.firstElementChild;
 
-    const preserve = el("input", null, "ui-checkbox"); preserve.type = "checkbox"; preserve.checked = true;
-    const preserveRow = el("label", null, "ui-checkbox-row"); preserveRow.append(preserve, el("span", "Preserve per-sheet Title and Document Number"));
-
-    body.append(makeSection("Apply template",
-      propDiv("Template", tplSel, delBtn),
-      propDiv("Apply to", scopeSel),
+    body.append(K.section("Apply template", {},
+      K.propRow("Template", rowBox(tplSel, delBtn)),
+      K.propRow("Apply to", scopeSel),
       preserveRow
     ));
 
     // Save current sheet settings as a reusable template.
-    const saveName = el("input", null, "ui-field"); saveName.type = "text"; saveName.placeholder = "Template name (e.g. Company A3)"; saveName.spellcheck = false;
+    const saveName = K.field({placeholder: "Template name (e.g. Company A3)", label: "Template name"});
+    saveName.spellcheck = false;
     const saveCurrent = () => {
       const name = saveName.value.trim();
       if (!name) { saveName.setAttribute("aria-invalid", "true"); saveName.focus(); return; }
@@ -184,9 +157,9 @@ globalThis.WaffleSchTemplates = (() => {
       host.info?.("Saved sheet template “" + tpl.name + "”.");
     };
     saveName.addEventListener("input", () => saveName.removeAttribute("aria-invalid"));
-    saveName.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); saveCurrent(); } });
-    const saveBtn = btn("Save template", {size: "sm", run: saveCurrent});
-    body.append(makeSection("Save current sheet as template", propDiv("Name", saveName, saveBtn)));
+    saveName.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); saveCurrent(); } });
+    const saveBtn = K.button("Save template", {size: "sm", run: saveCurrent});
+    body.append(K.section("Save current sheet as template", {}, K.propRow("Name", rowBox(saveName, saveBtn))));
 
     // Custom title block fields editor (when titleBlock === "custom").
     const customFields = clone(doc.sheet?.customTitleBlock?.fields || DEFAULT_CUSTOM_FIELDS);
@@ -195,52 +168,52 @@ globalThis.WaffleSchTemplates = (() => {
       fieldsBox.replaceChildren();
       customFields.forEach((f, idx) => {
         const r = el("div", null, "sch-tpl-field-row");
-        const li = el("input", null, "ui-field"); li.value = f.label || ""; li.placeholder = "Caption"; li.setAttribute("aria-label", "Field caption"); li.oninput = () => {f.label = li.value;};
-        const vi = el("input", null, "ui-field"); vi.value = f.value || ""; vi.placeholder = "=Title"; vi.setAttribute("aria-label", "Field value"); vi.oninput = () => {f.value = vi.value;};
-        const rm = K?.closeButton ? K.closeButton(() => {customFields.splice(idx, 1); renderFields();}, "Remove field")
-          : (() => {
-            const b = WaffleNavCommon.button("×", () => {customFields.splice(idx, 1); renderFields();}, "ui-close");
-            b.setAttribute("aria-label", "Remove field"); b.title = "Remove field";
-            return b;
-          })();
+        const li = K.field({value: f.label || "", placeholder: "Caption", label: "Field caption", onInput: v => { f.label = v; }});
+        const vi = K.field({value: f.value || "", placeholder: "=Title", label: "Field value", onInput: v => { f.value = v; }});
+        li.addEventListener("keydown", stopEnter);
+        vi.addEventListener("keydown", stopEnter);
+        const rm = K.closeButton(() => { customFields.splice(idx, 1); renderFields(); }, "Remove field");
         r.append(li, vi, rm); fieldsBox.append(r);
       });
     }
     renderFields();
-    const addFieldBtn = btn("Add field", {variant: "quiet", size: "sm", run: () => {customFields.push({label: "FIELD", value: "=Param"}); renderFields();}});
-    const useCustomBtn = btn("Use custom title block", {size: "sm", run: () => {
+    const addFieldBtn = K.button("Add field", {variant: "quiet", size: "sm", run: () => { customFields.push({label: "FIELD", value: "=Param"}); renderFields(); }});
+    const useCustomBtn = K.button("Use custom title block", {size: "sm", run: () => {
       host.edit(() => {
         if (!plain(doc.sheet)) doc.sheet = {};
         doc.sheet.titleBlock = "custom";
         doc.sheet.customTitleBlock = {width: doc.sheet.customTitleBlock?.width || 96, height: Math.max(16, Math.ceil(customFields.length / 2) * 8), fields: clone(customFields)};
       }, "Update custom title block", [{doc, items: [], fields: ["sheet"]}]);
       host.info?.("Updated custom title block on " + doc.name + ".");
-      dlg.close();
+      dlg?.close();
     }});
     const customActions = el("div", null, "sch-tpl-actions"); customActions.append(addFieldBtn, useCustomBtn);
-    body.append(makeSection("Custom title block fields", fieldsBox, customActions));
+    body.append(K.section("Custom title block fields", {}, fieldsBox, customActions));
 
-    tplSel.onchange = () => { delBtn.disabled = !canDelete(tplSel.value); };
     refillTemplates();
 
     const applySelected = () => {
       const tpl = list(project).find(t => t.id === tplSel.value); if (!tpl) return;
       if (scopeSel.value === "all") {
         let scopes = [];
-        host.edit(() => {scopes = applyToProject(project, tpl, {preserveTitle: preserve.checked});}, "Apply sheet template to all sheets", () => scopes);
+        host.edit(() => { scopes = applyToProject(project, tpl, {preserveTitle: preserve.checked}); }, "Apply sheet template to all sheets", () => scopes);
         host.info?.("Applied template “" + tpl.name + "” to " + scopes.length + " sheet" + (scopes.length === 1 ? "" : "s") + ".");
       } else {
         host.edit(() => applyTemplate(doc, tpl, {preserveTitle: preserve.checked}), "Apply sheet template", [{doc, items: [], fields: ["sheet"]}]);
         host.info?.("Applied template “" + tpl.name + "” to " + doc.name + ".");
       }
-      dlg.close();
     };
 
-    const foot = el("div", null, "ui-dialog-actions");
-    const closeBtn = btn("Close", {run: () => dlg.close()});
-    const applyBtn = btn("Apply template", {variant: "primary", run: applySelected});
-    foot.append(closeBtn, applyBtn);
-    WaffleShell.openDialog(dlg, {title, body: [body], actions: foot, initialFocus: tplSel});
+    dlg = WaffleShell.dialog({
+      title: "Sheet templates & title block",
+      className: "sch-tpl-dialog",
+      label: "Sheet templates and title blocks",
+      body: [body],
+      actions: [
+        {label: "Close"},
+        {label: "Apply template", primary: true, run: applySelected}
+      ]
+    });
     return dlg;
   }
 

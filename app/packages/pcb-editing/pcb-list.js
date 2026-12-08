@@ -127,6 +127,13 @@ globalThis.WafflePCBList = (() => {
     }
     return out;
   }
+  function resizeLinkedBox(doc, defs, i, field, num) {
+    const isSym = i.kind === "sheetsymbol", mod = isSym ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness;
+    const wires = isSym ? mod?.entryWires?.(doc, defs, i) : mod?.connectorWires?.(doc, defs, i);
+    i[field] = num; mod?.reflow?.(i);
+    wires?.apply(); wires?.finish();
+    return wires ? [i, ...wires.affected] : [i];
+  }
   // Apply one field to many objects. Text is parsed in the display unit (suffixes win).
   function apply(doc, defs, ids, field, text, {unit = "mm", layers = null, touched = null} = {}) {
     const f = FIELD[field], U = A().units, want = new Set(ids), res = {changed:0, skipped:0, errors:[]};
@@ -199,17 +206,8 @@ globalThis.WafflePCBList = (() => {
           break;
         case "w": case "h":
           if (i.kind === "port") {if (field === "w") i.width = num; else {res.skipped++; continue;}}
-          else if (i.kind === "sheetsymbol") {
-            const wires = globalThis.WaffleSchObjects?.entryWires?.(doc, defs, i);
-            i[field] = num; globalThis.WaffleSchObjects?.reflow?.(i);
-            wires?.apply(); wires?.finish();
-            moved = wires ? [i, ...wires.affected] : [i];
-          } else if (i.kind === "harnessconnector" && globalThis.WaffleSchHarness?.connectorWires) {
-            const H = WaffleSchHarness, wires = H.connectorWires(doc, defs, i);
-            i[field] = num; H.reflow?.(i);
-            wires?.apply(); wires?.finish();
-            moved = wires ? [i, ...wires.affected] : [i];
-          } else i[field] = num;
+          else if (i.kind === "sheetsymbol" || i.kind === "harnessconnector") moved = resizeLinkedBox(doc, defs, i, field, num);
+          else i[field] = num;
           break;
         case "lineWidth": i.width = num; break;
         case "schSize": i.size = num; break;
@@ -298,11 +296,11 @@ globalThis.WafflePCBList = (() => {
   const FIELDS_FOR = k => {
     let hit = fieldsForCache.get(k);
     if (hit) return hit;
-    const dummy = {kind:k, points:k === "track" || k === "wire" || k === "bus" || k === "graphic" || k === "polygon" ? [[0, 0], [1, 0]] : null, x:0, y:0, w:1, h:1, diameter:1, drill:0, size:1, width:1, angle:0, ref:"", text:"", value:"", number:"", net:"", layer:"Top", io:"unspecified", style:"gnd"};
-    const dummyDoc = {kind:"schematic", name:""};
+    const dummy = {kind:k, def:"d", points:k === "track" || k === "wire" || k === "bus" || k === "signalharness" || k === "graphic" || k === "polygon" ? [[0, 0], [1, 0]] : null, x:0, y:0, w:1, h:1, diameter:1, drill:0, size:1, width:1, angle:0, ref:"", text:"", value:"", number:"", net:k === "wire" || k === "bus" ? "N" : "", layer:"Top", io:"unspecified", style:"gnd"};
+    const dummyDoc = {kind:"schematic", name:""}, dummyCtx = {defs: new Map([["d", {name:"X"}]])};
     hit = FIELDS.filter(f => {
       if (f.key === "kind" || f.key === "sheet" || f.edit?.includes(k)) return true;
-      const v = f.read(dummy, dummyDoc);
+      const v = f.read(dummy, dummyDoc, dummyCtx);
       return v != null && v !== "";
     }).map(f => f.key);
     fieldsForCache.set(k, hit);
@@ -376,8 +374,9 @@ globalThis.WafflePCBList = (() => {
     scope.onchange = () => {state.scope = scope.value; refresh();};
     const kind = C.el("select", null, "ui-compact-field"); kind.setAttribute("aria-label", "Object kind");
     kind.onchange = () => {state.kind = kind.value; refresh();};
-    const filter = C.el("input", null, "ui-compact-field"); filter.type = "search"; filter.placeholder = "Filter…"; filter.setAttribute("aria-label", "Filter objects"); filter.spellcheck = false;
+    const filter = C.el("input", null, "ui-compact-field"); filter.placeholder = "Filter…"; filter.setAttribute("aria-label", "Filter objects"); filter.spellcheck = false;
     filter.oninput = () => {state.query = filter.value; refresh();};
+    const filterWrap = WaffleUI.searchField(filter, {type:"search", size:"compact"});
     filter.addEventListener("keydown", e => e.stopPropagation());
     const countNode = C.el("span", null, "pl-count");
     const field = C.el("select", null, "ui-compact-field"); field.setAttribute("aria-label", "Field to set");
@@ -387,7 +386,7 @@ globalThis.WafflePCBList = (() => {
     value.addEventListener("keydown", e => {if (e.key === "Enter") {e.preventDefault(); bulk();} e.stopPropagation();});
     const close = C.button("×", () => toggle(false), "ui-close msg-close", "Close List");
     const title = C.el("h2", "PCB List");
-    head.append(title, scope, kind, filter, countNode, C.el("span", null, "ui-toolbar-spacer"), C.el("span", "Set", "pl-label"), field, value, applyBtn, close);
+    head.append(title, scope, kind, filterWrap, countNode, C.el("span", null, "ui-toolbar-spacer"), C.el("span", "Set", "pl-label"), field, value, applyBtn, close);
     const scroller = C.el("div", null, "pl-grid"); scroller.tabIndex = 0;
     scroller.setAttribute("role", "grid"); scroller.setAttribute("aria-label", "Board objects"); scroller.setAttribute("aria-multiselectable", "true");
     const table = C.el("table", null, "ui-table"), thead = C.el("thead"), tbody = C.el("tbody");
@@ -413,11 +412,13 @@ globalThis.WafflePCBList = (() => {
   function header() {
     const tr = C.el("tr"), cols = activeCols.length ? activeCols : columns();
     cols.forEach(f => {
-      const th = C.el("th"), sort = C.el("button", f.label + (f.length ? " (" + host.units() + ")" : ""), "ui-sheet-sort");
-      sort.type = "button";
-      if (state.sortKey === f.key) sort.dataset.dir = state.sortDir > 0 ? "asc" : "desc";
-      sort.onclick = () => {if (state.sortKey === f.key) state.sortDir = -state.sortDir; else {state.sortKey = f.key; state.sortDir = 1;} refresh();};
-      th.scope = "col"; if (f.edit) th.classList.add("pl-editable"); th.append(sort); tr.append(th);
+      const th = C.el("th"), active = state.sortKey === f.key;
+      const label = f.label + (f.length ? " (" + host.units() + ")" : "") + (active ? (state.sortDir > 0 ? " ▲" : " ▼") : "");
+      const sort = WaffleUI.nativeButton(label, () => {if (state.sortKey === f.key) state.sortDir = -state.sortDir; else {state.sortKey = f.key; state.sortDir = 1;} refresh();}, null, null, {variant:"quiet", size:"sm"});
+      th.scope = "col";
+      if (active) th.setAttribute("aria-sort", state.sortDir > 0 ? "ascending" : "descending");
+      if (f.edit) th.classList.add("pl-editable");
+      th.append(sort); tr.append(th);
     });
     ui.thead.replaceChildren(tr);
     const fields = cols.filter(f => f.edit && list.some(r => editable(f.key, r.item, host?.doc?.())));
@@ -469,6 +470,11 @@ globalThis.WafflePCBList = (() => {
     ui.grid.refresh(list);
     if (list.length) ui.scroller.setAttribute("aria-activedescendant", "pl-active-cell");
   }
+  function selectPickedOnCurrentDoc(requireNonEmpty = false) {
+    const curId = host.doc()?.id;
+    const curIds = list.filter(x => picked.has(rowKey(x)) && (!x.docId || x.docId === curId)).map(x => x.id);
+    if (!requireNonEmpty || curIds.length) host.select(curIds);
+  }
   function clickRow(r, c, e) {
     const row = list[r]; if (!row) return;
     if (e.shiftKey && list[activeR]) {const [a, b] = [Math.min(activeR, r), Math.max(activeR, r)]; for (let k = a; k <= b; k++) picked.add(rowKey(list[k]));}
@@ -478,9 +484,7 @@ globalThis.WafflePCBList = (() => {
     // Selecting rows selects the objects on the active sheet (or switches sheet when in All sheets mode).
     if (state.scope !== "selection") {
       if (row.docId && row.docId !== host.doc()?.id) host.selectDocument?.(row.docId);
-      const curId = host.doc()?.id;
-      const curIds = list.filter(x => picked.has(rowKey(x)) && (!x.docId || x.docId === curId)).map(x => x.id);
-      if (curIds.length) host.select(curIds);
+      selectPickedOnCurrentDoc(true);
     }
     refresh();
   }
@@ -494,7 +498,7 @@ globalThis.WafflePCBList = (() => {
       if (e.shiftKey && mv[0] && list[activeR]) picked.add(rowKey(list[activeR]));
       ui.grid.scrollTo(activeR); refresh(); return;
     }
-    if (e.key === " " && list[activeR]) {e.preventDefault(); e.stopPropagation(); const k = rowKey(list[activeR]); if (picked.has(k)) picked.delete(k); else picked.add(k); if (state.scope !== "selection") {const curId = host.doc()?.id; host.select(list.filter(x => picked.has(rowKey(x)) && (!x.docId || x.docId === curId)).map(x => x.id));} refresh(); return;}
+    if (e.key === " " && list[activeR]) {e.preventDefault(); e.stopPropagation(); const k = rowKey(list[activeR]); if (picked.has(k)) picked.delete(k); else picked.add(k); if (state.scope !== "selection") selectPickedOnCurrentDoc(); refresh(); return;}
     if ((e.key === "a" || e.key === "A") && (e.ctrlKey || e.metaKey)) {e.preventDefault(); e.stopPropagation(); picked = new Set(list.map(rowKey)); refresh(); return;}
     if (e.key === "F2" || e.key === "Enter") {e.preventDefault(); e.stopPropagation(); beginEdit(activeR, activeC); return;}
     if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); if (picked.size) {picked.clear(); refresh();} else toggle(false); return;}
@@ -536,20 +540,14 @@ globalThis.WafflePCBList = (() => {
     return [...new Set([...copper, "Silk", "Bottom silk", "Mechanical", item.layer].filter(Boolean))];
   }
   function set(targets, field, text) {
-    const rowsList = targets.map(t => typeof t === "string" ? {doc:host.doc(), docId:host.doc().id, id:t} : t);
-    let res = null, scopes = [];
+    const cur = host.doc();
+    const rowsList = targets.map(t => typeof t === "string" ? {doc:cur, docId:cur.id, id:t} : {doc:t.doc || (t.docId === cur.id ? cur : null), ...t});
+    let res = null;
     try {
       host.edit(() => {
-        if (state.scope === "all-sheets" && host.project?.()) {
-          res = applyAcross(host.project(), host.defs(), rowsList, field, text, {unit:host.units()});
-          scopes = res.touchedScopes;
-        } else {
-          const d = host.doc(), touched = new Set();
-          res = apply(d, host.defs(), rowsList.map(r => r.id), field, text, {unit:host.units(), touched});
-          if (touched.size) scopes = [{doc:d, items:[...touched]}];
-        }
+        res = applyAcross(host.project?.(), host.defs(), rowsList, field, text, {unit:host.units()});
         if (res.errors.length || !res.changed) throw Object.assign(Error(res.errors[0] || "Nothing changed."), {quiet:!res.errors.length});
-      }, undefined, () => scopes);
+      }, undefined, () => res?.touchedScopes || []);
     } catch (e) {host.info(e.message); return res;}
     host.info(FIELD[field].label + " set on " + res.changed + " object" + (res.changed === 1 ? "" : "s") + (res.skipped ? " · " + res.skipped + " skipped" : "") + " (one undo step)");
     return res;

@@ -3,32 +3,12 @@
   width: round(down, min(980px, calc(100vw - 40px)), 1px);
   max-height: round(down, min(88vh, 820px), 1px);
 }
-.pcb-ann-split {
-  display: grid;
-  grid-template-columns: minmax(280px, .85fr) minmax(360px, 1.15fr);
-  gap: var(--s-16);
-  min-height: 0;
-  flex: 1;
-  overflow: hidden;
-}
-.pcb-ann-config,
-.pcb-ann-preview {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-8);
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-}
 .pcb-ann-back {
   margin-top: var(--s-8);
 }
 .pcb-ann-list {
   flex: 1;
   min-height: 180px;
-}
-.pcb-ann-status {
-  margin-inline-end: auto;
 }
 .pcb-ov-dialog {
   width: round(down, min(780px, calc(100vw - 40px)), 1px);
@@ -49,16 +29,4 @@
 }
 .pcb-ov-wrap {
   max-height: min(54vh, 420px);
-}
-.pcb-ov-empty {
-  padding: var(--s-16);
-}
-.pcb-ov-empty[hidden] {
-  display: none;
-}
-@media (max-width: 760px) {
-  .pcb-ann-split {
-    grid-template-columns: minmax(0, 1fr);
-    overflow: auto;
-  }
 }

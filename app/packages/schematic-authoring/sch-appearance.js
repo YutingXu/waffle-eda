@@ -185,14 +185,13 @@ globalThis.WaffleSchAppearance = (() => {
   // out, the pitch doubles so the lines never crowd closer than about 8 pixels.
   let dotTileCache=null;
   function dotGridTile(tilePx,dotPx,color){
-    if(dotTileCache&&dotTileCache.tilePx===tilePx&&dotTileCache.dotPx===dotPx&&dotTileCache.color===color)return dotTileCache.canvas;
+    if(dotTileCache?.tilePx===tilePx&&dotTileCache.dotPx===dotPx&&dotTileCache.color===color)return dotTileCache.canvas;
     const c=typeof OffscreenCanvas==="function"?new OffscreenCanvas(tilePx,tilePx):globalThis.document?.createElement?.("canvas");
     if(!c)return null;
-    c.width=tilePx;c.height=tilePx;
+    c.width=c.height=tilePx;
     const g=c.getContext?.("2d");if(!g)return null;
     g.fillStyle=color;g.fillRect(0,0,dotPx,dotPx);
-    dotTileCache={tilePx,dotPx,color,canvas:c};
-    return c;
+    return (dotTileCache={tilePx,dotPx,color,canvas:c}).canvas;
   }
   function sheetGrid(ctx,rect,step,scale,viewport,style="lines"){
     if(!(step>0 && scale>0))return;
@@ -200,14 +199,13 @@ globalThis.WaffleSchAppearance = (() => {
     while(spacing*scale<8)spacing*=2;
     const [x0,y0,x1,y1]=viewport?[Math.max(rect[0],viewport[0]),Math.max(rect[1],viewport[1]),Math.min(rect[2],viewport[2]),Math.min(rect[3],viewport[3])]:rect;
     if(!(x1>x0 && y1>y0) || (x1-x0)/spacing+(y1-y0)/spacing>4000)return;
+    const t=ctx.getTransform?.(),pixels=t?.a>0 && t.d>0 && t.b===0 && t.c===0;
     if(style==="dots"){
       const r=Math.max(1/scale,.12);
       ctx.fillStyle=palette.grid;
-      const t=ctx.getTransform?.();
-      if(t?.a>0 && t.d>0 && t.b===0 && t.c===0 && typeof ctx.createPattern==="function" && typeof DOMMatrix==="function"){
+      if(pixels && typeof ctx.createPattern==="function" && typeof DOMMatrix==="function"){
         const tilePx=Math.max(8,Math.min(256,Math.ceil(spacing*Math.max(t.a,t.d))));
-        const dotPx=Math.max(1,Math.round(r*tilePx/spacing));
-        const tile=dotGridTile(tilePx,dotPx,palette.grid);
+        const tile=dotGridTile(tilePx,Math.max(1,Math.round(r*tilePx/spacing)),palette.grid);
         const pat=tile?ctx.createPattern(tile,"repeat"):null;
         if(pat&&typeof pat.setTransform==="function"){
           const sx=spacing/tilePx;
@@ -219,21 +217,15 @@ globalThis.WaffleSchAppearance = (() => {
           return;
         }
       }
-      const cols=Math.floor((x1-x0)/spacing)+1,rows=Math.floor((y1-y0)/spacing)+1;
-      if(cols*rows>12000)return;
-      if(typeof ctx.rect==="function"&&typeof ctx.fill==="function"){
-        ctx.beginPath();
-        for(let ix=Math.ceil(x0/spacing),vx;(vx=ix*spacing)<=x1;ix++)
-          for(let iy=Math.ceil(y0/spacing),vy;(vy=iy*spacing)<=y1;iy++)ctx.rect(vx-r/2,vy-r/2,r,r);
-        ctx.fill();
-      }else{
-        for(let ix=Math.ceil(x0/spacing),vx;(vx=ix*spacing)<=x1;ix++)
-          for(let iy=Math.ceil(y0/spacing),vy;(vy=iy*spacing)<=y1;iy++)ctx.fillRect(vx-r/2,vy-r/2,r,r);
-      }
+      if((Math.floor((x1-x0)/spacing)+1)*(Math.floor((y1-y0)/spacing)+1)>12000)return;
+      const batch=typeof ctx.rect==="function"&&typeof ctx.fill==="function";
+      if(batch)ctx.beginPath();
+      for(let ix=Math.ceil(x0/spacing),vx;(vx=ix*spacing)<=x1;ix++)
+        for(let iy=Math.ceil(y0/spacing),vy;(vy=iy*spacing)<=y1;iy++)batch?ctx.rect(vx-r/2,vy-r/2,r,r):ctx.fillRect(vx-r/2,vy-r/2,r,r);
+      if(batch)ctx.fill();
       return;
     }
     // Snap a hairline to backing-pixel centres on screen, including Retina canvases.
-    const t=ctx.getTransform?.(),pixels=t?.a>0 && t.d>0 && t.b===0 && t.c===0;
     const align=(v,k,offset)=>(Math.round(v*k+offset)+.5-offset)/k;
     // Odd lines fade out before the pitch doubles (nothing pops while zooming).
     const fade=Math.min(1,(spacing*scale-8)/8);
@@ -318,20 +310,13 @@ globalThis.WaffleSchAppearance = (() => {
     else if(plain(source))for(const [k,v] of Object.entries(source))if(v!=null)table.set(k.toLowerCase(),String(v));
     return table;
   }
-  const SPECIAL_QUICK=/(?:^|[\s([{,;:/])=(?:"[^"]+"|'[^']+'|[A-Za-z_])/;
   const SPECIAL_TOKEN=/(^|[\s([{,;:/])=(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))/g;
-  const specialEnvCache=new WeakMap();
-  let lastClockSec=-1,lastDateStr="",lastTimeStr="";
+  const specialEnvCache=new WeakMap(),clockCache={sec:-1,date:"",time:""};
   function clockStrings(now){
     if(now)return {date:now.toLocaleDateString(),time:now.toLocaleTimeString(),sec:-1};
     const ms=Date.now(),sec=Math.floor(ms/1000);
-    if(sec!==lastClockSec){
-      const d=new Date(ms);
-      lastDateStr=d.toLocaleDateString();
-      lastTimeStr=d.toLocaleTimeString();
-      lastClockSec=sec;
-    }
-    return {date:lastDateStr,time:lastTimeStr,sec};
+    if(sec!==clockCache.sec){const d=new Date(ms);clockCache.sec=sec;clockCache.date=d.toLocaleDateString();clockCache.time=d.toLocaleTimeString();}
+    return clockCache;
   }
   function specialEnv(project,doc,now,sheetParams,projectParameters){
     const clock=clockStrings(now);
@@ -345,9 +330,8 @@ globalThis.WaffleSchAppearance = (() => {
     const sheets=project?.documents?.filter(d=>d.kind==="schematic")||[],at=doc?sheets.indexOf(doc):-1;
     const sheet=doc?.kind==="schematic"&&(isInfinite(doc)||!doc.schDrawing&&!doc.schRestored)?sheetOf(doc):null;
     const file=doc?(doc.sourceName||doc.name+".SchDoc"):"";
-    const variant=project?.variants?.find?.(v=>v.id===project.activeVariant)?.name || "";
     const total=sheets.length&&at>=0?String(sheets.length):undefined;
-    const vName=variant||"Base";
+    const vName=project?.variants?.find?.(v=>v.id===project.activeVariant)?.name||"Base";
     const builtin={title:doc?.name,sheetname:doc?.name,documentname:file,documentfullpathandname:file,projectname:project?.name,
       projectfilename:project?.name?project.name+".PrjPcb":undefined,
       company:project?.company,companyname:project?.company,
@@ -364,19 +348,14 @@ globalThis.WaffleSchAppearance = (() => {
     return env;
   }
   function resolveSpecialStrings(text,project,doc,{missing="*",now=null,sheetParams=true,projectParameters=undefined}={}){
-    if(typeof text!=="string" || !SPECIAL_QUICK.test(text))return text;
-    project=project||context;
-    const {builtin,tables}=specialEnv(project,doc,now,sheetParams,projectParameters);
+    if(typeof text!=="string" || !text.includes("="))return text;
+    let env;
     // A name with spaces is quoted, as in part text (Waffle.partText): ="Drawn By".
     return text.replace(SPECIAL_TOKEN,(all,lead,double,single,bare)=>{
+      env??=specialEnv(project||context,doc,now,sheetParams,projectParameters);
       const key=(double??single??bare).trim().toLowerCase();
-      let val;
-      for(const t of tables)if(t.has(key)&&t.get(key)!==""){val=t.get(key);break;}
-      if(val===undefined&&(key==="company"||key==="companyname")){
-        const alt=key==="company"?"companyname":"company";
-        for(const t of tables)if(t.has(alt)&&t.get(alt)!==""){val=t.get(alt);break;}
-      }
-      if(val===undefined)val=builtin[key];
+      const find=k=>{for(const t of env.tables){const v=t.get(k);if(v)return v;}};
+      const val=find(key)??(key==="company"||key==="companyname"?find(key==="company"?"companyname":"company"):undefined)??env.builtin[key];
       return lead+(val==null||val===""?missing:val);
     });
   }
@@ -385,7 +364,6 @@ globalThis.WaffleSchAppearance = (() => {
     let s=String(text??"");
     if(!s.includes("=") || !convertSpecialStrings())return s;
     if(part && A.partText)s=A.partText(s,part,def);
-    if(!SPECIAL_QUICK.test(s))return s;
     return resolveSpecialStrings(s,project||context,doc,{missing:"*"});
   }
   // Title blocks are laid out in their own millimetre frame, anchored to the drawing
@@ -426,29 +404,19 @@ globalThis.WaffleSchAppearance = (() => {
         ["=ApprovedBy",2,32,2.0,56],["=SheetSize",62,32,2.0,66],["=Scale",132,32,2.0,21],["=SheetTotal",157,32,2.2,21]],
       caption:{family:"Arial",size:1.4},value:{family:"Arial"}}
   };
-  function customBlock(ctx,doc,project,cfg,right,bottom,scale,k=1,projectParameters){
-    const fields=Array.isArray(cfg?.fields)&&cfg.fields.length?cfg.fields:[{label:"TITLE",value:"=Title"},{label:"REV",value:"=Revision"}];
-    const cols=2,rows=Math.max(1,Math.ceil(fields.length/cols));
-    const w=cfg?.width||96,h=cfg?.height||Math.max(16,rows*8),cw=w/cols,ch=h/rows;
-    ctx.save();ctx.translate(right-w*k,bottom-h*k);ctx.scale(k,k);
-    const s=scale*k;
-    ctx.fillStyle=palette.paper;ctx.fillRect(0,0,w,h);
-    ctx.strokeStyle=border;ctx.lineWidth=1/s;ctx.strokeRect(0,0,w,h);
-    ctx.beginPath();
-    for(let r=1;r<rows;r++){ctx.moveTo(0,r*ch);ctx.lineTo(w,r*ch);}
-    for(let c=1;c<cols;c++){ctx.moveTo(c*cw,0);ctx.lineTo(c*cw,h);}
-    ctx.stroke();
-    fields.forEach((f,idx)=>{
-      const cx=(idx%cols)*cw,cy=Math.floor(idx/cols)*ch;
-      glyph(ctx,f.label||"",cx+1,cy+.8,{family:"Arial",size:1.3,ink:border,baseline:"top"},s);
-      const val=resolveSpecialStrings(f.value||"",project,doc,{missing:"",projectParameters});
-      glyph(ctx,val,cx+1.4,cy+ch*.64,{family:"Arial",size:2.0,ink:wire,baseline:"middle",maxWidth:cw-2.4},s);
-    });
-    ctx.restore();
+  function templateOf(style,doc){
+    if(style!=="custom")return templates[style]||null;
+    const cfg=doc?.sheet?.customTitleBlock,fields=Array.isArray(cfg?.fields)&&cfg.fields.length?cfg.fields:[{label:"TITLE",value:"=Title"},{label:"REV",value:"=Revision"}];
+    const cols=2,rows=Math.max(1,Math.ceil(fields.length/cols)),width=cfg?.width||96,height=cfg?.height||Math.max(16,rows*8),cw=width/cols,ch=height/rows;
+    const lines=[];
+    for(let r=1;r<rows;r++)lines.push([0,r*ch,width,r*ch]);
+    for(let c=1;c<cols;c++)lines.push([c*cw,0,c*cw,height]);
+    return {width,height,lines,captions:fields.map((f,i)=>[f.label||"",(i%cols)*cw+1,Math.floor(i/cols)*ch+.8]),
+      values:fields.map((f,i)=>[f.value||"",(i%cols)*cw+1.4,Math.floor(i/cols)*ch+ch*.64,2.0,cw-2.4]),
+      caption:{family:"Arial",size:1.3},value:{family:"Arial"}};
   }
   function titleBlock(ctx,doc,project,style,right,bottom,scale,k=1,projectParameters){
-    if(style==="custom"){customBlock(ctx,doc,project,doc?.sheet?.customTitleBlock,right,bottom,scale,k,projectParameters);return;}
-    const t=templates[style];if(!t)return;
+    const t=templateOf(style,doc);if(!t)return;
     ctx.save();ctx.translate(right-t.width*k,bottom-t.height*k);ctx.scale(k,k);
     const s=scale*k;
     ctx.fillStyle=palette.paper;ctx.fillRect(0,0,t.width,t.height);
@@ -463,9 +431,16 @@ globalThis.WaffleSchAppearance = (() => {
   }
   // ASME Y14.1 numbers zones from the lower right corner and skips I and O.
   const zoneLetter=(i,ansi)=>ansi?"ABCDEFGHJKLMNPQRSTUVWXYZ"[i]||"?":String.fromCharCode(65+i);
+  function zoneLayout(p,sheet,[left,top,right,bottom]){
+    const w=right-left,h=bottom-top;
+    if(!(w>0&&h>0)||p?.border===false||sheet?.border===false)return null;
+    const inset=Math.min(sheet?.margin||5.08,w*.07,h*.07),x=left+inset,y=top+inset,r=right-inset,b=bottom-inset;
+    return {inset,inner:[x,y,r,b],zones:p?.zones!==false&&sheet?.showZones!==false,
+      cols:clamped(p?.zonesX||sheet?.zonesX||6,1,32),rows:clamped(p?.zonesY||sheet?.zonesY||4,1,26),ansi:sheet?.family==="ANSI"};
+  }
   function page(ctx,doc,scale,drawGrid,viewport,project,extent,projectParameters){
     if (isInfinite(doc)) {
-      const style = sheetOf(doc).titleBlock, title = templates[style];
+      const style = sheetOf(doc).titleBlock, title = templateOf(style, doc);
       const b = extent || ((!viewport || title) && drawingBounds(doc)), area = viewport || b;
       ctx.save(); ctx.fillStyle = palette.paper;
       ctx.fillRect(area[0], area[1], area[2]-area[0], area[3]-area[1]);
@@ -475,18 +450,16 @@ globalThis.WaffleSchAppearance = (() => {
       ctx.restore(); return;
     }
     const p=doc.schDrawing||doc.schRestored?.sheet,[left,top,right,bottom]=pageBounds(doc),w=right-left,h=bottom-top;
-    const sheet=p?null:sheetOf(doc),ansi=sheet?.family==="ANSI";
+    const sheet=p?null:sheetOf(doc);
     ctx.save();ctx.fillStyle=p?.paper||palette.paper;ctx.fillRect(left,top,w,h);
     // A drawGrid callback means the visible grid is on. The sheet draws its own lines (or dots).
     if(drawGrid && p?.showGrid!==false)sheetGrid(ctx,[left,top,right,bottom],doc.visibleGrid||p?.grid||Math.max(2.54,doc.grid||0),scale,viewport,doc.visibleGridStyle||"lines");
     ctx.strokeStyle=border;ctx.lineWidth=1/scale;ctx.strokeRect(left,top,w,h);
-    let inner=[left,top,right,bottom];
-    if(p?.border!==false && sheet?.border!==false){
-      const inset=Math.min(sheet?.margin||5.08,w*.07,h*.07),x=left+inset,y=top+inset,r=right-inset,b=bottom-inset;
-      inner=[x,y,r,b];
+    const zl=zoneLayout(p,sheet,[left,top,right,bottom]),inner=zl?zl.inner:[left,top,right,bottom];
+    if(zl){
+      const [x,y,r,b]=inner,{inset,zones,cols,rows,ansi}=zl;
       ctx.strokeStyle=border;ctx.lineWidth=1/scale;ctx.strokeRect(x,y,r-x,b-y);
-      if(p?.zones!==false && sheet?.showZones!==false){
-        const cols=clamped(p?.zonesX||sheet.zonesX,1,32),rows=clamped(p?.zonesY||sheet.zonesY,1,26);
+      if(zones){
         const paint={family:system,size:Math.min(fontSize*inset/5.08,inset*.55),align:"center",baseline:"middle",ink:border};
         for(let i=0;i<cols;i++){
           const x0=x+(r-x)*i/cols,mid=x0+(r-x)/(2*cols),name=String(ansi?cols-i:i+1);
@@ -644,18 +617,13 @@ globalThis.WaffleSchAppearance = (() => {
   function zoneOf(doc, point) {
     if (!doc || doc.kind !== "schematic" || !Array.isArray(point) || isInfinite(doc)) return "";
     const p = doc.schDrawing || doc.schRestored?.sheet;
-    if (p?.border === false || p?.zones === false) return "";
-    const [left, top, right, bottom] = pageBounds(doc), w = right - left, h = bottom - top;
-    if (!(w > 0 && h > 0)) return "";
-    const sheet = p ? null : sheetOf(doc), ansi = sheet?.family === "ANSI";
-    const inset = Math.min(sheet?.margin || 5.08, w * .07, h * .07);
-    const x = left + inset, y = top + inset, r = right - inset, b = bottom - inset;
-    const iw = r - x, ih = b - y;
+    const zl = zoneLayout(p, p ? null : sheetOf(doc), pageBounds(doc));
+    if (!zl || !zl.zones) return "";
+    const [x, y, r, b] = zl.inner, iw = r - x, ih = b - y;
     if (!(iw > 0 && ih > 0)) return "";
-    const cols = clamped(p?.zonesX || sheet?.zonesX || 6, 1, 32), rows = clamped(p?.zonesY || sheet?.zonesY || 4, 1, 26);
-    const ci = Math.max(0, Math.min(cols - 1, Math.floor((point[0] - x) / (iw / cols))));
-    const ri = Math.max(0, Math.min(rows - 1, Math.floor((point[1] - y) / (ih / rows))));
-    return zoneLetter(ansi ? rows - 1 - ri : ri, ansi) + String(ansi ? cols - ci : ci + 1);
+    const ci = Math.max(0, Math.min(zl.cols - 1, Math.floor((point[0] - x) / (iw / zl.cols))));
+    const ri = Math.max(0, Math.min(zl.rows - 1, Math.floor((point[1] - y) / (ih / zl.rows))));
+    return zoneLetter(zl.ansi ? zl.rows - 1 - ri : ri, zl.ansi) + String(zl.ansi ? zl.cols - ci : ci + 1);
   }
   function crossReferences(ctx,i,scale,highlight){
     for(const caption of i.schPaint?.crossReferences||[]){

@@ -273,53 +273,50 @@ globalThis.WafflePCBEdit = (() => {
     graphic: [["layer", "Layer", "anylayer"], ["width", "Width", "length"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
     polygon: [["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]]
   };
-  const SO = globalThis.WaffleSchObjects;
-  const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
   const SCH_ROT_OPTS = [["0", "0°"], ["90", "90°"], ["180", "180°"], ["270", "270°"]];
-  const SCH_IO_OPTS = (SO?.IO || ["unspecified", "input", "output", "bidirectional"]).map(v => [v, cap(v)]);
-  const SCH_POWER_OPTS = SO?.POWER_TITLES ? Object.entries(SO.POWER_TITLES) : [["gnd", "Power ground"], ["signal", "Signal ground"], ["earth", "Earth"], ["bar", "Bar"], ["arrow", "Arrow"], ["circle", "Circle"], ["wave", "Wave"]];
+  const SCH_IO_OPTS = [["unspecified", "Unspecified"], ["input", "Input"], ["output", "Output"], ["bidirectional", "Bidirectional"]];
+  const SCH_POWER_OPTS = [["gnd", "Power ground"], ["signal", "Signal ground"], ["earth", "Earth"], ["bar", "Bar"], ["arrow", "Arrow"], ["circle", "Circle"], ["wave", "Wave"]];
   const SCH_DIR_OPTS = [["0", "0° · Right"], ["1", "90° · Up"], ["2", "180° · Left"], ["3", "270° · Down"]];
-  const COMP_KIND_LABELS = {standard: "Standard", mechanical: "Mechanical", graphical: "Graphical", netTie: "Net tie", netTieNoBom: "Net tie (no BOM)", standardNoBom: "Standard (no BOM)", jumper: "Jumper"};
-  const SCH_COMP_OPTS = (SO?.COMPONENT_KINDS || Object.keys(COMP_KIND_LABELS)).map(k => [k, COMP_KIND_LABELS[k] || k]);
-  const NOERC_LABELS = {cross: "Cross (×)", thinCross: "Thin cross", triangle: "Triangle", circle: "Circle", checkbox: "Checkbox"};
-  const SCH_NOERC_OPTS = (SO?.NOERC_SYMBOLS || Object.keys(NOERC_LABELS)).map(k => [k, NOERC_LABELS[k] || k]);
+  const SCH_COMP_OPTS = [["standard", "Standard"], ["mechanical", "Mechanical"], ["graphical", "Graphical"], ["netTie", "Net tie"], ["netTieNoBom", "Net tie (no BOM)"], ["standardNoBom", "Standard (no BOM)"], ["jumper", "Jumper"]];
+  const SCH_NOERC_OPTS = [["cross", "Cross (×)"], ["thinCross", "Thin cross"], ["triangle", "Triangle"], ["circle", "Circle"], ["checkbox", "Checkbox"]];
   const SCH_POL_OPTS = [["", "Auto"], ["1", "+ (positive)"], ["-1", "− (negative)"]];
+  const XY = [["x", "X", "length"], ["y", "Y", "length"]];
+  const WH = [["w", "Width", "length"], ["h", "Height", "length"]];
+  const ROT = ["angle", "Rotation (°)", "select", SCH_ROT_OPTS];
+  const LOCK = ["locked", "Locked", "bool"];
+  const SIG_SHORT = [["signal", "Signal", "text"], ["tags", "Tags", "text"]];
+  const SIG_FULL = [["signal", "Signal", "text"], ["polarity", "Polarity", "select", SCH_POL_OPTS], ["tags", "Tags", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"]];
   const SCH_FIELDS = {
-    part: [["value", "Comment", "text"], ["x", "X", "length"], ["y", "Y", "length"], ["angle", "Rotation (°)", "select", SCH_ROT_OPTS], ["mirror", "Mirrored", "bool"], ["showRef", "Show designator", "bool"], ["showValue", "Show comment", "bool"], ["componentKind", "Component type", "select", SCH_COMP_OPTS], ["locked", "Locked", "bool"]],
-    wire: [["width", "Width", "length"], ["signal", "Signal", "text"], ["polarity", "Polarity", "select", SCH_POL_OPTS], ["tags", "Tags", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["locked", "Locked", "bool"]],
-    bus: [["net", "Net / Bus", "text"], ["width", "Width", "length"], ["locked", "Locked", "bool"]],
-    busentry: [["x", "X", "length"], ["y", "Y", "length"], ["angle", "Rotation (°)", "select", SCH_ROT_OPTS], ["size", "Size", "length"], ["locked", "Locked", "bool"]],
-    netlabel: [["text", "Text", "text"], ["x", "X", "length"], ["y", "Y", "length"], ["angle", "Rotation (°)", "select", SCH_ROT_OPTS], ["size", "Text height", "length"], ["signal", "Signal", "text"], ["polarity", "Polarity", "select", SCH_POL_OPTS], ["tags", "Tags", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["locked", "Locked", "bool"]],
-    power: [["text", "Net", "text"], ["style", "Style", "select", SCH_POWER_OPTS], ["direction", "Rotation (°)", "select", SCH_DIR_OPTS], ["showName", "Show net name", "bool"], ["x", "X", "length"], ["y", "Y", "length"], ["signal", "Signal", "text"], ["tags", "Tags", "text"], ["locked", "Locked", "bool"]],
-    port: [["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ["width", "Width", "length"], ["angle", "Rotation (°)", "select", SCH_ROT_OPTS], ["x", "X", "length"], ["y", "Y", "length"], ["signal", "Signal", "text"], ["tags", "Tags", "text"], ["locked", "Locked", "bool"]],
-    offsheet: [["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ["angle", "Rotation (°)", "select", SCH_ROT_OPTS], ["x", "X", "length"], ["y", "Y", "length"], ["signal", "Signal", "text"], ["tags", "Tags", "text"], ["locked", "Locked", "bool"]],
-    junction: [["x", "X", "length"], ["y", "Y", "length"], ["size", "Size", "length"], ["locked", "Locked", "bool"]],
-    sheetsymbol: [["name", "Designator", "text"], ["file", "File", "text"], ["x", "X", "length"], ["y", "Y", "length"], ["w", "Width", "length"], ["h", "Height", "length"], ["locked", "Locked", "bool"]],
-    label: [["text", "Text", "text"], ["x", "X", "length"], ["y", "Y", "length"], ["angle", "Rotation (°)", "select", SCH_ROT_OPTS], ["size", "Text height", "length"], ["url", "URL", "text"], ["locked", "Locked", "bool"]],
-    textframe: [["text", "Text", "text"], ["x", "X", "length"], ["y", "Y", "length"], ["w", "Width", "length"], ["h", "Height", "length"], ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], ["url", "URL", "text"], ["locked", "Locked", "bool"]],
-    note: [["text", "Text", "text"], ["x", "X", "length"], ["y", "Y", "length"], ["w", "Width", "length"], ["h", "Height", "length"], ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], ["locked", "Locked", "bool"]],
-    frame: [["text", "Name", "text"], ["x", "X", "length"], ["y", "Y", "length"], ["w", "Width", "length"], ["h", "Height", "length"], ["locked", "Locked", "bool"]],
-    noerc: [["x", "X", "length"], ["y", "Y", "length"], ["symbol", "Symbol", "select", SCH_NOERC_OPTS], ["color", "Colour", "color"], ["locked", "Locked", "bool"]],
-    graphic: [["width", "Width", "length"], ["closed", "Closed", "bool"], ["fill", "Filled", "bool"], ["locked", "Locked", "bool"]],
-    image: [["x", "X", "length"], ["y", "Y", "length"], ["w", "Width", "length"], ["h", "Height", "length"], ["locked", "Locked", "bool"]],
-    compilemask: [["enabled", "Enabled", "bool"], ["text", "Label", "text"], ["x", "X", "length"], ["y", "Y", "length"], ["w", "Width", "length"], ["h", "Height", "length"], ["locked", "Locked", "bool"]],
-    blanket: [["text", "Name", "text"], ["x", "X", "length"], ["y", "Y", "length"], ["w", "Width", "length"], ["h", "Height", "length"], ["signal", "Signal", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["tags", "Tags", "text"], ["locked", "Locked", "bool"]],
-    directive: [["text", "Label", "text"], ["x", "X", "length"], ["y", "Y", "length"], ["angle", "Rotation (°)", "select", SCH_ROT_OPTS], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["signal", "Signal", "text"], ["polarity", "Polarity", "select", SCH_POL_OPTS], ["tags", "Tags", "text"], ["locked", "Locked", "bool"]],
-    harnessconnector: [["harnessType", "Harness type", "text"], ["x", "X", "length"], ["y", "Y", "length"], ["w", "Width", "length"], ["h", "Height", "length"], ["locked", "Locked", "bool"]],
-    signalharness: [["width", "Width", "length"], ["locked", "Locked", "bool"]]
+    part: [["value", "Comment", "text"], ...XY, ROT, ["mirror", "Mirrored", "bool"], ["showRef", "Show designator", "bool"], ["showValue", "Show comment", "bool"], ["componentKind", "Component type", "select", SCH_COMP_OPTS], LOCK],
+    wire: [["width", "Width", "length"], ...SIG_FULL, LOCK],
+    bus: [["net", "Net / Bus", "text"], ["width", "Width", "length"], LOCK],
+    busentry: [...XY, ROT, ["size", "Size", "length"], LOCK],
+    netlabel: [["text", "Text", "text"], ...XY, ROT, ["size", "Text height", "length"], ...SIG_FULL, LOCK],
+    power: [["text", "Net", "text"], ["style", "Style", "select", SCH_POWER_OPTS], ["direction", "Rotation (°)", "select", SCH_DIR_OPTS], ["showName", "Show net name", "bool"], ...XY, ...SIG_SHORT, LOCK],
+    port: [["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ["width", "Width", "length"], ROT, ...XY, ...SIG_SHORT, LOCK],
+    offsheet: [["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ROT, ...XY, ...SIG_SHORT, LOCK],
+    junction: [...XY, ["size", "Size", "length"], LOCK],
+    sheetsymbol: [["name", "Designator", "text"], ["file", "File", "text"], ...XY, ...WH, LOCK],
+    label: [["text", "Text", "text"], ...XY, ROT, ["size", "Text height", "length"], ["url", "URL", "text"], LOCK],
+    textframe: [["text", "Text", "text"], ...XY, ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], ["url", "URL", "text"], LOCK],
+    note: [["text", "Text", "text"], ...XY, ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], LOCK],
+    frame: [["text", "Name", "text"], ...XY, ...WH, LOCK],
+    noerc: [...XY, ["symbol", "Symbol", "select", SCH_NOERC_OPTS], ["color", "Colour", "color"], LOCK],
+    graphic: [["width", "Width", "length"], ["closed", "Closed", "bool"], ["fill", "Filled", "bool"], LOCK],
+    image: [...XY, ...WH, LOCK],
+    compilemask: [["enabled", "Enabled", "bool"], ["text", "Label", "text"], ...XY, ...WH, LOCK],
+    blanket: [["text", "Name", "text"], ...XY, ...WH, ["signal", "Signal", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["tags", "Tags", "text"], LOCK],
+    directive: [["text", "Label", "text"], ...XY, ROT, ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["signal", "Signal", "text"], ["polarity", "Polarity", "select", SCH_POL_OPTS], ["tags", "Tags", "text"], LOCK],
+    harnessconnector: [["harnessType", "Harness type", "text"], ...XY, ...WH, LOCK],
+    signalharness: [["width", "Width", "length"], LOCK]
   };
+  const BOOL_FALSE_DEF = new Set(["mirror", "note", "closed"]);
+  const BOOL_TRUE_DEF = new Set(["plated", "showRef", "showValue", "showName", "border", "enabled"]);
   function read(i, key, doc) {
     if (key === "side") return isBottom(i) ? "Bottom" : "Top";
     if (key === "locked") return isLocked(i);
-    if (key === "plated") return i.plated !== false;
-    if (key === "mirror") return !!i.mirror;
-    if (key === "showRef") return i.showRef !== false;
-    if (key === "showValue") return i.showValue !== false;
-    if (key === "showName") return i.showName !== false;
-    if (key === "border") return i.border !== false;
-    if (key === "note") return !!i.note;
-    if (key === "closed") return !!i.closed;
-    if (key === "enabled") return i.enabled !== false;
+    if (BOOL_FALSE_DEF.has(key)) return !!i[key];
+    if (BOOL_TRUE_DEF.has(key)) return i[key] !== false;
     if (key === "fill") return doc?.kind === "schematic" && i.kind === "graphic" ? !!i.fill : i.fill || (i.note ? "#ffffd5" : "#ffffff");
     if (key === "color") return i.color || (Array.isArray(i.checks) && i.checks.length ? "#d97706" : "#ff0000");
     if (key === "symbol") return i.symbol || (Array.isArray(i.checks) && i.checks.length ? "triangle" : "cross");
@@ -373,30 +370,25 @@ globalThis.WafflePCBEdit = (() => {
       byKind.get(k).push(i);
     }
     const allKeepout = doc?.kind !== "schematic" && items.length > 0 && items.every(isKeepout);
-    if (kinds.size !== 1 && !allKeepout) {
+    const single = kinds.size === 1 || allKeepout;
+    const kind = single ? (kinds.size === 1 ? [...kinds.keys()][0] : "keepout") : null;
+    let defs = [];
+    if (single) {
+      const table = doc?.kind === "schematic" ? SCH_FIELDS : FIELDS;
+      defs = allKeepout ? keepoutSharedDefs(items)
+        : doc?.kind !== "schematic" && kind === "pad" ? padSharedDefs(items)
+        : doc?.kind !== "schematic" && kind === "polygon" ? polygonSharedDefs(items)
+        : (table[kind] || [LOCK]);
+    } else if (doc?.kind === "schematic" && items.length > 1) {
       // On schematics, also expose common fields shared across every selected kind (e.g. X, Y, Locked).
-      const common = [];
-      if (doc?.kind === "schematic" && items.length > 1) {
-        const defsList = [...kinds.keys()].map(k => SCH_FIELDS[k] || [["locked", "Locked", "bool"]]);
-        const sharedKeys = defsList[0].filter(([key, , type]) => defsList.every(d => d.some(f => f[0] === key && f[2] === type)));
-        for (const [key, label, type, options] of sharedKeys) {
-          const first = read(items[0], key, doc), same = items.every(i => {const v = read(i, key, doc); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9;});
-          common.push({key, label, type, ...(options ? {options} : {}), value: same ? first : VARIES});
-        }
-      }
-      return {kinds, byKind, kind: null, items, fields: common};
+      const defsList = [...kinds.keys()].map(k => SCH_FIELDS[k] || [LOCK]);
+      defs = defsList[0].filter(([key, , type]) => defsList.every(d => d.some(f => f[0] === key && f[2] === type)));
     }
-    const kind = kinds.size === 1 ? [...kinds.keys()][0] : "keepout";
-    const table = doc?.kind === "schematic" ? SCH_FIELDS : FIELDS;
-    const defs = allKeepout ? keepoutSharedDefs(items)
-      : doc?.kind !== "schematic" && kind === "pad" ? padSharedDefs(items)
-      : doc?.kind !== "schematic" && kind === "polygon" ? polygonSharedDefs(items)
-      : (table[kind] || [["locked", "Locked", "bool"]]);
     const fields = defs.map(([key, label, type, options]) => {
-      const scope = allKeepout && key === "width" ? items.filter(i => !i.fill)
-        : doc?.kind !== "schematic" && kind === "pad" && (key === "plated" || key === "slotLength") ? items.filter(i => i.drill > 0)
-        : doc?.kind !== "schematic" && kind === "pad" && key === "slotAngle" ? items.filter(i => i.drill > 0 && i.slotLength > i.drill)
-        : doc?.kind !== "schematic" && kind === "polygon" && key === "net" ? items.filter(i => !i.cutout)
+      const scope = single && allKeepout && key === "width" ? items.filter(i => !i.fill)
+        : single && doc?.kind !== "schematic" && kind === "pad" && (key === "plated" || key === "slotLength") ? items.filter(i => i.drill > 0)
+        : single && doc?.kind !== "schematic" && kind === "pad" && key === "slotAngle" ? items.filter(i => i.drill > 0 && i.slotLength > i.drill)
+        : single && doc?.kind !== "schematic" && kind === "polygon" && key === "net" ? items.filter(i => !i.cutout)
         : items;
       const first = read(scope[0], key, doc), same = scope.every(i => { const v = read(i, key, doc); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
       return {key, label, type, ...(options ? {options} : {}), value: same ? first : VARIES};
@@ -436,6 +428,13 @@ globalThis.WafflePCBEdit = (() => {
       }
     }
     return out;
+  }
+  function resizeLinkedBox(doc, defs, i, key, val) {
+    const isSym = i.kind === "sheetsymbol", mod = isSym ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness;
+    const wires = isSym ? mod?.entryWires?.(doc, defs, i) : mod?.connectorWires?.(doc, defs, i);
+    i[key] = val; mod?.reflow?.(i);
+    wires?.apply(); wires?.finish();
+    return wires?.affected || null;
   }
   /**
    * Set `key` to `value` on every selected object of the shared kind (call inside edit()).
@@ -498,21 +497,10 @@ globalThis.WafflePCBEdit = (() => {
           } else if (key in i) i[key] = value;
           n++; continue;
         }
-        if ((key === "w" || key === "h") && i.kind === "sheetsymbol") {
+        if ((key === "w" || key === "h") && (i.kind === "sheetsymbol" || i.kind === "harnessconnector")) {
           if (!(value > 0)) continue;
-          const wires = globalThis.WaffleSchObjects?.entryWires?.(doc, defs, i);
-          i[key] = value; globalThis.WaffleSchObjects?.reflow?.(i);
-          wires?.apply(); wires?.finish();
-          if (o.touched && wires) for (const obj of wires.affected) o.touched.add(obj);
-          n++; continue;
-        }
-        if ((key === "w" || key === "h") && i.kind === "harnessconnector") {
-          if (!(value > 0)) continue;
-          const H = globalThis.WaffleSchHarness;
-          const wires = H?.connectorWires?.(doc, defs, i);
-          i[key] = value; H?.reflow?.(i);
-          wires?.apply(); wires?.finish();
-          if (o.touched && wires) for (const obj of wires.affected) o.touched.add(obj);
+          const affected = resizeLinkedBox(doc, defs, i, key, value);
+          if (o.touched && affected) for (const obj of affected) o.touched.add(obj);
           n++; continue;
         }
         if (key === "showRef" || key === "showValue" || key === "showName" || key === "border" || key === "enabled") {

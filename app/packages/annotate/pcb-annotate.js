@@ -11,13 +11,12 @@ globalThis.WafflePCBAnnotate = (() => {
   const pending = ref => !String(ref ?? "").trim() || String(ref).includes("?");
 
   const FALLBACK_ORDERS = [
-    {key: "across-down", label: "Across Then Down", help: "Rows from top to bottom; each row from left to right."},
-    {key: "across-up", label: "Across Then Up", help: "Rows from bottom to top; each row from left to right."},
-    {key: "down-across", label: "Down Then Across", help: "Columns from left to right; each column from top to bottom."},
-    {key: "up-across", label: "Up Then Across", help: "Columns from left to right; each column from bottom to top."}
-  ];
-  const ORDER_KEYS = ["across-down", "across-up", "down-across", "up-across"];
-  const ORDERS = ORDER_KEYS.map(k => (AN()?.ORDERS || FALLBACK_ORDERS).find(o => o.key === k) || FALLBACK_ORDERS.find(o => o.key === k));
+    ["across-down", "Across Then Down", "Rows from top to bottom; each row from left to right."],
+    ["across-up", "Across Then Up", "Rows from bottom to top; each row from left to right."],
+    ["down-across", "Down Then Across", "Columns from left to right; each column from top to bottom."],
+    ["up-across", "Up Then Across", "Columns from left to right; each column from bottom to top."]
+  ].map(([key, label, help]) => ({key, label, help}));
+  const ORDERS = FALLBACK_ORDERS.map(o => AN()?.ORDERS?.find(x => x.key === o.key) || o);
   const SIDE_MODES = [
     {key: "top-then-bottom", label: "Top Then Bottom"},
     {key: "bottom-then-top", label: "Bottom Then Top"},
@@ -149,16 +148,13 @@ globalThis.WafflePCBAnnotate = (() => {
     const back = planBackAnnotation(project, board, listed.filter(e => e.active && e.proposed !== e.current), defs);
     for (const m of back.issues) issues.add(m);
     const backByBoardPart = new Map();
-    for (const r of back.schematic) {
-      const prev = backByBoardPart.get(r.boardPartId) || [];
-      prev.push(r.sheetName + ": " + r.before + " → " + r.after);
-      backByBoardPart.set(r.boardPartId, prev);
-    }
-    for (const o of back.channelOverrides) {
-      const prev = backByBoardPart.get(o.boardPartId) || [];
-      prev.push("Override " + o.channel + ": " + o.before + " → " + o.after);
-      backByBoardPart.set(o.boardPartId, prev);
-    }
+    const addBack = (id, msg) => {
+      const prev = backByBoardPart.get(id) || [];
+      prev.push(msg);
+      backByBoardPart.set(id, prev);
+    };
+    for (const r of back.schematic) addBack(r.boardPartId, r.sheetName + ": " + r.before + " → " + r.after);
+    for (const o of back.channelOverrides) addBack(o.boardPartId, "Override " + o.channel + ": " + o.before + " → " + o.after);
 
     const rows = listed.map(e => ({
       id: e.id,
@@ -387,33 +383,10 @@ globalThis.WafflePCBAnnotate = (() => {
   const applyPCB = (project, result, options) => preparePCB(project, result, options).execute();
 
   // ------------------------------------------------------------------ dialogs
-  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function uiBtn(label, fn, variant = "secondary", size) {
-    if (globalThis.WaffleUIKit?.button) return WaffleUIKit.button(label, {variant, size, run: fn});
-    if (globalThis.WaffleUI?.nativeButton) return WaffleUI.nativeButton(label, fn, "", "", {variant, size});
-    const b = el("button", label, "ui-button");
-    b.type = "button"; b.dataset.variant = variant;
-    if (size) b.dataset.size = size;
-    b.onclick = fn;
-    return b;
-  }
-  function makeSection(heading, ...content) {
-    if (globalThis.WaffleUIKit?.section) return WaffleUIKit.section(heading, {}, ...content);
-    const s = el("section", null, "ui-section"), hd = el("div", null, "ui-section-head");
-    hd.append(el("h3", heading, "ui-section-title"));
-    s.append(hd, ...content);
-    return s;
-  }
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   function showDialog(d, {title, body, actions, initialFocus}) {
-    if (globalThis.WaffleShell?.openDialog) {
-      WaffleShell.openDialog(d, {title, body, actions, initialFocus});
-    } else {
-      d.append(title, body, actions);
-      document.body.append(d);
-      d.onclose = () => d.remove();
-      globalThis.WaffleShell?.adoptDialog?.(d, {title, body, actions});
-      d.showModal();
-    }
+    d.append(title, body, actions);
+    WaffleShell.openDialog(d, {title, body, actions, initialFocus});
   }
 
   function open(ctx) {
@@ -422,129 +395,98 @@ globalThis.WafflePCBAnnotate = (() => {
       ctx.info("There are no PCB components to re-annotate.");
       return null;
     }
+    const K = WaffleUIKit;
     const selection = typeof ctx.selection === "function" ? ctx.selection() : ctx.selectedIds;
     const selected = [...(selection || [])];
     const rooms = globalThis.WaffleRooms ? WaffleRooms.list(board) : [];
     const state = {
-      order: "across-down",
-      sides: "top-then-bottom",
-      scope: "all",
-      band: 2.5,
-      startIndex: 1,
-      bottomStartIndex: null,
-      suffix: "",
-      room: "",
-      locks: {},
-      backAnnotate: true
+      order: "across-down", sides: "top-then-bottom", scope: "all",
+      band: 2.5, startIndex: 1, bottomStartIndex: null, suffix: "",
+      room: "", locks: {}, backAnnotate: true
     };
 
     const d = el("dialog", null, "work-dialog ui-dialog pcb-ann-dialog");
     d.setAttribute("aria-label", "Positional re-annotate PCB");
     const title = el("h2", "Positional re-annotate PCB", "ui-dialog-title");
-    const split = el("div", null, "pcb-ann-split");
-    const config = el("div", null, "pcb-ann-config");
-    const preview = el("div", null, "pcb-ann-preview");
+    const split = el("div", null, "ann-split");
+    const config = el("div", null, "ann-config");
+    const preview = el("div", null, "ann-changes");
 
-    // Order + diagram (reused from WaffleAnnotate)
-    const orderRow = el("div", null, "ann-order");
-    const orderSel = el("select", null, "ui-field");
-    orderSel.setAttribute("aria-label", "Order of processing");
-    for (const o of ORDERS) orderSel.add(new Option(o.label, o.key));
-    orderSel.value = state.order;
     const orderPic = el("div", null, "ann-figure");
     const orderHelp = el("small");
-    const orderPick = el("div", null, "ann-order-pick");
-    orderPick.append(orderSel, orderHelp);
-    orderRow.append(orderPick, orderPic);
-    config.append(makeSection("Order of processing", orderRow));
-
     const drawOrder = () => {
       if (AN()?.diagram) orderPic.replaceChildren(AN().diagram(state.order));
       orderHelp.textContent = ORDERS.find(o => o.key === state.order).help;
     };
+    const orderSel = K.select(ORDERS.map(o => [o.key, o.label]), {
+      value: state.order, label: "Order of processing",
+      onChange: v => { state.order = v; drawOrder(); refresh(); }
+    });
+    const orderPick = el("div", null, "ann-order-pick");
+    orderPick.append(orderSel, orderHelp);
+    const orderRow = el("div", null, "ann-order");
+    orderRow.append(orderPick, orderPic);
+    config.append(K.section("Order of processing", {}, orderRow));
 
-    // Side, scope, band, numbering
-    const optRows = [];
-    const addRow = (label, ctrl) => {
-      const l = el("label", null, "ui-prop-row");
-      l.append(el("span", label), ctrl);
-      optRows.push(l);
-      return ctrl;
-    };
-    const sideSel = el("select", null, "ui-field");
-    sideSel.setAttribute("aria-label", "Board sides");
-    for (const s of SIDE_MODES) sideSel.add(new Option(s.label, s.key));
-    sideSel.value = state.sides;
-    addRow("Sides", sideSel);
-
-    const scopeSel = el("select", null, "ui-field");
-    scopeSel.setAttribute("aria-label", "Component scope");
-    for (const s of SCOPES) if (s.key === "all" || selected.length) scopeSel.add(new Option(s.label, s.key));
-    scopeSel.disabled = !selected.length;
-    addRow("Scope", scopeSel);
-
-    let roomSel = null;
+    const optRows = [
+      K.propRow("Sides", K.select(SIDE_MODES.map(s => [s.key, s.label]), {
+        value: state.sides, label: "Board sides", onChange: v => { state.sides = v; refresh(); }
+      })),
+      K.propRow("Scope", K.select(SCOPES.filter(s => s.key === "all" || selected.length).map(s => [s.key, s.label]), {
+        value: state.scope, label: "Component scope", disabled: !selected.length, onChange: v => { state.scope = v; refresh(); }
+      }))
+    ];
     if (rooms.length) {
-      roomSel = el("select", null, "ui-field");
-      roomSel.setAttribute("aria-label", "Room filter");
-      roomSel.add(new Option("All rooms", ""));
-      for (const r of rooms) roomSel.add(new Option(r.name, r.id));
-      addRow("Room", roomSel);
+      optRows.push(K.propRow("Room", K.select([["", "All rooms"], ...rooms.map(r => [r.id, r.name])], {
+        value: "", label: "Room filter", onChange: v => { state.room = v; refresh(); }
+      })));
     }
+    const bandField = K.field({type: "number", value: state.band, unit: "mm", label: "Row or column band tolerance (mm)"});
+    const bandIn = bandField.firstElementChild;
+    bandIn.min = "0"; bandIn.step = "0.5";
+    bandIn.onchange = () => { state.band = Math.max(0, Number(bandIn.value) || 0); refresh(); };
+    const startIn = K.field({type: "number", value: 1, label: "Start index"});
+    startIn.min = "1"; startIn.step = "1";
+    startIn.onchange = () => { state.startIndex = Math.max(1, Math.floor(Number(startIn.value) || 1)); startIn.value = String(state.startIndex); refresh(); };
+    const botStartIn = K.field({type: "number", value: "", placeholder: "Continue", label: "Bottom start index"});
+    botStartIn.min = "1"; botStartIn.step = "1";
+    botStartIn.onchange = () => { const n = Math.floor(Number(botStartIn.value)); state.bottomStartIndex = n >= 1 ? n : null; refresh(); };
+    const suffixIn = K.field({type: "text", value: "", label: "Designator suffix"});
+    suffixIn.maxLength = 12; suffixIn.spellcheck = false;
+    suffixIn.onchange = () => { suffixIn.value = suffixIn.value.replace(/[\s?]/g, ""); state.suffix = suffixIn.value; refresh(); };
+    const backRow = K.checkbox("Back-annotate linked schematics & channel overrides", {
+      checked: true, onChange: v => { state.backAnnotate = v; refresh(); }
+    });
+    backRow.classList.add("pcb-ann-back");
+    optRows.push(
+      K.propRow("Row/col band", bandField),
+      K.propRow("Start index", startIn),
+      K.propRow("Bottom start", botStartIn),
+      K.propRow("Suffix", suffixIn),
+      backRow
+    );
+    config.append(K.section("Board options", {}, ...optRows));
 
-    const bandIn = el("input", null, "ui-field");
-    bandIn.type = "number"; bandIn.min = "0"; bandIn.step = "0.5"; bandIn.value = String(state.band);
-    bandIn.setAttribute("aria-label", "Row or column band tolerance (mm)");
-    addRow("Row/col band", WaffleNavCommon.measure(bandIn, "mm"));
-
-    const startIn = el("input", null, "ui-field");
-    startIn.type = "number"; startIn.min = "1"; startIn.step = "1"; startIn.value = "1";
-    startIn.setAttribute("aria-label", "Start index");
-    addRow("Start index", startIn);
-
-    const botStartIn = el("input", null, "ui-field");
-    botStartIn.type = "number"; botStartIn.min = "1"; botStartIn.step = "1"; botStartIn.placeholder = "Continue";
-    botStartIn.setAttribute("aria-label", "Bottom start index");
-    addRow("Bottom start", botStartIn);
-
-    const suffixIn = el("input", null, "ui-field");
-    suffixIn.type = "text"; suffixIn.maxLength = 12; suffixIn.spellcheck = false;
-    suffixIn.setAttribute("aria-label", "Designator suffix");
-    addRow("Suffix", suffixIn);
-
-    const backRow = el("label", null, "ui-checkbox-row pcb-ann-back");
-    const backBox = el("input", null, "ui-checkbox");
-    backBox.type = "checkbox"; backBox.checked = true;
-    backRow.append(backBox, el("span", "Back-annotate linked schematics & channel overrides"));
-    optRows.push(backRow);
-    config.append(makeSection("Board options", ...optRows));
-
-    // Preview table
-    const wrap = el("div", null, "ann-table-wrap pcb-ann-list");
-    const table = el("table", null, "ui-table ann-table");
-    const thead = el("thead"), thr = el("tr");
-    for (const [t, cls, sr] of [["Lock", "ann-lock", null], ["Side", "", null], ["Current", "", null], ["", "ann-arrow", "Direction"], ["Proposed", "", null], ["Back-annotation", "", null]]) {
-      const th = el("th", sr ? null : t, cls);
-      th.scope = "col";
-      if (sr) th.append(el("span", sr, "visually-hidden"));
-      thr.append(th);
-    }
-    thead.append(thr);
-    const tbody = el("tbody");
-    table.append(thead, tbody);
-    wrap.append(table);
+    const wrap = K.analysisTable(["Lock", "Side", "Current", "", "Proposed", "Back-annotation"], null, null, {
+      wrapClass: "ann-table-wrap pcb-ann-list", tableClass: "ui-table ann-table"
+    });
+    const ths = wrap.querySelectorAll("th");
+    ths[0].className = "ann-lock";
+    ths[3].className = "ann-arrow";
+    ths[3].append(el("span", "Direction", "visually-hidden"));
+    const tbody = wrap.querySelector("tbody");
     const summary = el("div", null, "ann-summary");
     summary.setAttribute("role", "status");
     const issuesEl = el("details", null, "ann-issues");
-    preview.append(makeSection("Proposed board & back-annotation changes", wrap, summary, issuesEl));
+    preview.append(K.section("Proposed board & back-annotation changes", {}, wrap, summary, issuesEl));
 
     split.append(config, preview);
 
-    const status = el("div", null, "ui-dialog-status pcb-ann-status");
+    const status = el("div", null, "ui-dialog-status");
     status.setAttribute("role", "status");
     const actions = el("div", null, "work-actions");
-    const closeBtn = uiBtn("Close", () => d.close(), "secondary");
-    const acceptBtn = uiBtn("Accept changes", applyChanges, "primary");
+    const closeBtn = K.button("Close", {variant: "secondary", run: () => d.close()});
+    const acceptBtn = K.button("Accept changes", {variant: "primary", run: applyChanges});
     actions.append(status, closeBtn, acceptBtn);
 
     let result = null, job = null, known = ctx.revision?.();
@@ -621,16 +563,6 @@ globalThis.WafflePCBAnnotate = (() => {
       } catch (e) { status.textContent = e.message; }
     }
 
-    orderSel.onchange = () => { state.order = orderSel.value; drawOrder(); refresh(); };
-    sideSel.onchange = () => { state.sides = sideSel.value; refresh(); };
-    scopeSel.onchange = () => { state.scope = scopeSel.value; refresh(); };
-    if (roomSel) roomSel.onchange = () => { state.room = roomSel.value; refresh(); };
-    bandIn.onchange = () => { state.band = Math.max(0, Number(bandIn.value) || 0); refresh(); };
-    startIn.onchange = () => { state.startIndex = Math.max(1, Math.floor(Number(startIn.value) || 1)); startIn.value = String(state.startIndex); refresh(); };
-    botStartIn.onchange = () => { const n = Math.floor(Number(botStartIn.value)); state.bottomStartIndex = n >= 1 ? n : null; refresh(); };
-    suffixIn.onchange = () => { suffixIn.value = suffixIn.value.replace(/[\s?]/g, ""); state.suffix = suffixIn.value; refresh(); };
-    backBox.onchange = () => { state.backAnnotate = backBox.checked; refresh(); };
-
     drawOrder();
     refresh();
     showDialog(d, {title, body: split, actions, initialFocus: orderSel});
@@ -676,47 +608,36 @@ globalThis.WafflePCBAnnotate = (() => {
     const title = el("h2", "Board-level channel designators", "ui-dialog-title");
     const body = el("div", null, "pcb-ov-body");
 
+    const K = WaffleUIKit;
     const topBar = el("div", null, "pcb-ov-bar");
-    const K = globalThis.WaffleUIKit;
-    const filterWrap = K?.search
-      ? K.search({placeholder: "Filter channel or designator…", label: "Filter channel designators", onInput: () => render()})
-      : (() => {
-        const w = el("div", null, "ui-search"), inp = el("input", null, "ui-field");
-        inp.type = "search"; inp.placeholder = "Filter channel or designator…";
-        inp.setAttribute("aria-label", "Filter channel designators");
-        inp.oninput = () => render();
-        w.append(inp);
-        return Object.assign(w, {input: inp, setCount() {}});
-      })();
+    const filterWrap = K.search({placeholder: "Filter channel or designator…", label: "Filter channel designators", onInput: () => render()});
     filterWrap.classList.add("pcb-ov-search");
     const filter = filterWrap.input;
-    const resetAllBtn = uiBtn("Reset all to formula", () => {
-      for (const k of drafts.keys()) drafts.set(k, "");
-      render();
-    }, "quiet", "sm");
+    const resetAllBtn = K.button("Reset all to formula", {
+      variant: "quiet", size: "sm",
+      run: () => { for (const k of drafts.keys()) drafts.set(k, ""); render(); }
+    });
     topBar.append(filterWrap, resetAllBtn);
 
-    const wrap = el("div", null, "ann-table-wrap pcb-ov-wrap");
-    const table = el("table", null, "ui-table ann-table");
-    const thead = el("thead"), thr = el("tr");
-    for (const h of ["Channel", "Sheet", "Logical", "Formula", "Board designator", "Source"]) {
-      const th = el("th", h);
-      th.scope = "col";
-      thr.append(th);
-    }
-    thead.append(thr);
-    const tbody = el("tbody");
-    table.append(thead, tbody);
-    const emptyHost = el("div", null, "pcb-ov-empty");
-    emptyHost.hidden = true;
-    wrap.append(table, emptyHost);
+    const wrap = K.analysisTable(["Channel", "Sheet", "Logical", "Formula", "Board designator", "Source"], null, null, {
+      wrapClass: "ann-table-wrap pcb-ov-wrap", tableClass: "ui-table ann-table"
+    });
+    const table = wrap.firstElementChild, tbody = table.tBodies[0];
+    const emptyEl = K.empty({
+      title: "No matching channel components",
+      text: "Try a different filter or clear the search box.",
+      actions: [K.button("Clear filter", {size: "sm", run: () => { filter.value = ""; render(); filter.focus(); }})],
+      centred: true
+    });
+    emptyEl.hidden = true;
+    wrap.append(emptyEl);
     body.append(topBar, wrap);
 
-    const status = el("div", null, "ui-dialog-status pcb-ann-status");
+    const status = el("div", null, "ui-dialog-status");
     status.setAttribute("role", "status");
     const actions = el("div", null, "work-actions");
-    const closeBtn = uiBtn("Close", () => d.close(), "secondary");
-    const applyBtn = uiBtn("Apply & sync board", () => {
+    const closeBtn = K.button("Close", {variant: "secondary", run: () => d.close()});
+    const applyBtn = K.button("Apply & sync board", {variant: "primary", run: () => {
       if (duplicateKeys().size) return;
       const touched = [{fields: ["multichannel"]}];
       ctx.edit(() => {
@@ -740,7 +661,7 @@ globalThis.WafflePCBAnnotate = (() => {
       const msg = count ? "Saved " + count + " channel designator override" + (count === 1 ? "" : "s") + "." : "All channel designators reset to formula.";
       ctx.info(msg);
       d.close();
-    }, "primary");
+    }});
     actions.append(status, closeBtn, applyBtn);
 
     const inputsByKey = new Map();
@@ -772,8 +693,7 @@ globalThis.WafflePCBAnnotate = (() => {
         inp.type = "text"; inp.value = cur; inp.placeholder = r.formula;
         inp.autocomplete = "off"; inp.spellcheck = false;
         inp.setAttribute("aria-label", "Board designator for " + r.logicalRef + " in " + r.channel);
-        const badge = el("span", isOv ? "Override" : "Formula", "ui-badge");
-        if (isOv) badge.dataset.tone = "info";
+        const badge = K.badge(isOv ? "Override" : "Formula", isOv ? "info" : "");
         inp.oninput = () => {
           const v = inp.value.trim();
           drafts.set(k, v);
@@ -797,22 +717,8 @@ globalThis.WafflePCBAnnotate = (() => {
       }
       tbody.append(frag);
       filterWrap.setCount(q ? shown + " / " + rows.length : "");
-      if (!shown) {
-        table.hidden = true;
-        emptyHost.hidden = false;
-        const clearBtn = uiBtn("Clear filter", () => { filter.value = ""; render(); filter.focus(); }, "secondary", "sm");
-        emptyHost.replaceChildren(K?.empty
-          ? K.empty({title: "No matching channel components", text: "Try a different filter or clear the search box.", actions: [clearBtn], centred: true})
-          : (() => {
-            const box = el("div", null, "ui-empty"); box.dataset.centred = "";
-            box.append(el("p", "No matching channel components", "ui-empty-title"), el("p", "Try a different filter or clear the search box."));
-            const act = el("div", null, "ui-empty-actions"); act.append(clearBtn); box.append(act);
-            return box;
-          })());
-      } else {
-        table.hidden = false;
-        emptyHost.hidden = true;
-      }
+      table.hidden = !shown;
+      emptyEl.hidden = !!shown;
       syncValidation();
     }
     render();

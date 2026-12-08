@@ -84,46 +84,51 @@ globalThis.WafflePasteSpecial = (() => {
         "Click to place " + (plan.copies > 1 ? plan.copies + " copies (" + shown + " objects)." : shown + (shown === 1 ? " object." : " objects.")));
     } catch (e) {h.info(e.message);}
   }
+  function openModal(titleText, okLabel, build) {
+    const d = el("dialog", null, "message-dialog ps-dialog"); d.setAttribute("aria-label", titleText);
+    const form = el("form"), title = el("h2", titleText);
+    form.method = "dialog"; form.append(title);
+    const row = (label, input) => {const l = el("label", null, "ps-row ui-prop-row"); l.append(el("span", label), input); input.setAttribute("aria-label", label); form.append(l); return input;};
+    const select = (label, value, options) => {const s = el("select", null, "ui-field"); for (const [v, t] of options) s.add(new Option(t, v)); s.value = value; return row(label, s);};
+    const note = el("p", "", "side-note ps-note");
+    const {initialFocus, onSubmit} = build({d, form, row, select, note});
+    form.append(note);
+    const ok = el("button", okLabel, "ui-button is-primary"); ok.type = "submit"; ok.dataset.variant = "primary";
+    const cancel = el("button", "Cancel", "ui-button"); cancel.type = "button"; cancel.onclick = () => d.close();
+    const actions = el("div", null, "ui-dialog-actions work-actions"); actions.append(cancel, ok);
+    form.append(actions); d.append(form); document.body.append(d);
+    d.onclose = () => d.remove();
+    form.onsubmit = e => { e.preventDefault(); onSubmit(); };
+    globalThis.WaffleShell?.adoptDialog?.(d, {title, body: form, actions, initialFocus});
+    d.showModal(); initialFocus?.focus();
+  }
   function dialog(array) {
     const h = H(), clip = clipboard();
     if (!clip) return;
-    const unit = h.units?.() || "mm", U = Waffle.units, grid = h.doc().grid || 1;
-    const d = el("dialog", null, "message-dialog ps-dialog"); d.setAttribute("aria-label", array ? "Paste Array" : "Paste Special");
-    const form = el("form"), title = el("h2", array ? "Paste Array" : "Paste Special");
-    form.method = "dialog"; form.append(title);
-    const row = (label, input) => {const l = el("label", null, "ps-row"); l.append(el("span", label), input); input.setAttribute("aria-label", label); form.append(l); return input;};
-    const select = (label, value, options) => {const s = el("select"); for (const [v, t] of options) s.add(new Option(t, v)); s.value = value; return row(label, s);};
-    const text = (label, value) => {const i = el("input"); i.type = "text"; i.value = value; i.autocomplete = "off"; return row(label, i);};
-    const pcb = h.doc().kind === "pcb";
-    const des = select("Designators", last.designators, [["reannotate", "Re-annotate (next free)"], ["keep", "Keep original"], ["increment", "Increment by step"]]);
-    const labels = pcb ? null : select("Net labels and ports", last.labels, [["keep", "Keep names"], ["increment", "Increment by step"]]);
-    const inc = text("Text increment", String(last.step));
-    const keepNets = el("input"); keepNets.type = "checkbox"; keepNets.checked = last.keepNets !== false; if (pcb) row("Keep net names", keepNets);
-    let count, dx, dy;
-    if (array) {
-      count = text("Count", String(last.count));
-      dx = text("X spacing (" + unit + ")", U.value(last.dx ?? grid * (pcb ? 20 : 8), unit));
-      dy = text("Y spacing (" + unit + ")", U.value(last.dy || 0, unit));
-    }
-    const note = el("p", "", "side-note ps-note"); form.append(note);
-    const ok = el("button", array ? "Place array" : "Paste", "is-primary"); ok.type = "submit";
-    const cancel = el("button", "Cancel"); cancel.type = "button"; cancel.onclick = () => d.close();
-    const actions = el("div", null, "work-actions"); actions.append(cancel, ok);
-    form.append(actions); d.append(form); document.body.append(d);
-    d.onclose = () => d.remove();
-    form.onsubmit = e => {
-      e.preventDefault();
-      const o = {designators:des.value, labels:labels?.value || "keep", step:Math.round(+inc.value) || 1, keepNets:pcb ? keepNets.checked : true};
-      if (array) {
-        o.count = Math.round(+count.value); o.dx = U.parse(dx.value, unit); o.dy = U.parse(dy.value, unit);
-        if (!(o.count >= 1 && o.count <= 500)) {note.textContent = "Enter a count from 1 to 500."; return;}
-        if (!Number.isFinite(o.dx) || !Number.isFinite(o.dy)) {note.textContent = "Enter the spacing as a length, such as 10mm or 400mil."; return;}
-      }
-      last = {...last, ...o};
-      d.close(); start(o);
-    };
-    globalThis.WaffleShell?.adoptDialog?.(d, {title, body:form, actions, initialFocus:des});
-    d.showModal(); des.focus();
+    const unit = h.units?.() || "mm", U = Waffle.units, grid = h.doc().grid || 1, pcb = h.doc().kind === "pcb";
+    openModal(array ? "Paste Array" : "Paste Special", array ? "Place array" : "Paste", ({d, row, select, note}) => {
+      const text = (label, value) => {const i = el("input", null, "ui-field"); i.type = "text"; i.value = value; i.autocomplete = "off"; return row(label, i);};
+      const des = select("Designators", last.designators, [["reannotate", "Re-annotate (next free)"], ["keep", "Keep original"], ["increment", "Increment by step"]]);
+      const labels = pcb ? null : select("Net labels and ports", last.labels, [["keep", "Keep names"], ["increment", "Increment by step"]]);
+      const inc = text("Text increment", String(last.step));
+      const keepNets = el("input", null, "ui-checkbox"); keepNets.type = "checkbox"; keepNets.checked = last.keepNets !== false; if (pcb) row("Keep net names", keepNets);
+      const count = array ? text("Count", String(last.count)) : null;
+      const dx = array ? text("X spacing (" + unit + ")", U.value(last.dx ?? grid * (pcb ? 20 : 8), unit)) : null;
+      const dy = array ? text("Y spacing (" + unit + ")", U.value(last.dy || 0, unit)) : null;
+      return {
+        initialFocus: des,
+        onSubmit() {
+          const o = {designators:des.value, labels:labels?.value || "keep", step:Math.round(+inc.value) || 1, keepNets:pcb ? keepNets.checked : true};
+          if (array) {
+            o.count = Math.round(+count.value); o.dx = U.parse(dx.value, unit); o.dy = U.parse(dy.value, unit);
+            if (!(o.count >= 1 && o.count <= 500)) {note.textContent = "Enter a count from 1 to 500."; return;}
+            if (!Number.isFinite(o.dx) || !Number.isFinite(o.dy)) {note.textContent = "Enter the spacing as a length, such as 10mm or 400mil."; return;}
+          }
+          last = {...last, ...o};
+          d.close(); start(o);
+        }
+      };
+    });
   }
   // ------------------------------------------------------------------ Smart Paste
   // Extract named signal entries from clipboard schematic objects (ports, net labels,
@@ -186,14 +191,10 @@ globalThis.WafflePasteSpecial = (() => {
     } else {
       entries.forEach((e, k) => {
         const y = +(k * pitch).toFixed(6), at = [0, y];
-        if (target === "netlabel") items.push({id: A.id(), kind: "netlabel", x: at[0], y: at[1], text: e.name});
-        else if (target === "port") items.push(S.make("port", at, {text: e.name, io: o.io || e.io}));
-        else if (target === "offsheet") items.push(S.make("offsheet", at, {text: e.name, io: o.io || e.io}));
-        else if (target === "power") {
-          const style = o.powerStyle || globalThis.WaffleSchPlace?.powerStyleFor?.(e.name) || "bar";
-          items.push(S.make("power", at, {text: e.name, style}));
-        }
-        if (withWires) items.push({id: A.id(), kind: "wire", points: [[at[0], at[1]], [+(at[0] - wireLen).toFixed(6), at[1]]]});
+        if (target === "netlabel") items.push({id: A.id(), kind: "netlabel", x: 0, y, text: e.name});
+        else if (target === "port" || target === "offsheet") items.push(S.make(target, at, {text: e.name, io: o.io || e.io}));
+        else if (target === "power") items.push(S.make("power", at, {text: e.name, style: o.powerStyle || globalThis.WaffleSchPlace?.powerStyleFor?.(e.name) || "bar"}));
+        if (withWires) items.push({id: A.id(), kind: "wire", points: [at, [+(-wireLen).toFixed(6), y]]});
       });
     }
     const bounds = A.docBounds({...doc, outline: [], items}, defs);
@@ -206,53 +207,43 @@ globalThis.WafflePasteSpecial = (() => {
   function smartDialog() {
     const h = H();
     if (h?.doc?.()?.kind !== "schematic") {h?.info?.("Smart Paste works on a schematic sheet."); return;}
-    const clip = h.clipboard?.();
-    const entries = extractEntries(clip);
+    const clip = h.clipboard?.(), entries = extractEntries(clip);
     if (!entries.length) {h.info("Copy ports, net labels, off-sheet connectors, or a sheet symbol first."); return;}
-    const d = el("dialog", null, "message-dialog ps-dialog"); d.setAttribute("aria-label", "Smart Paste");
-    const form = el("form"), title = el("h2", "Smart Paste"); form.method = "dialog"; form.append(title);
-    const row = (label, input) => {const l = el("label", null, "ps-row ui-prop-row"); l.append(el("span", label), input); input.setAttribute("aria-label", label); form.append(l); return input;};
-    const sel = el("select", null, "ui-field");
     const selSym = h.doc().items.find(i => i.kind === "sheetsymbol" && h.selection?.().includes(i.id));
-    for (const [v, t] of [["netlabel", "Net labels"], ["port", "Ports"], ["offsheet", "Off-sheet connectors"], ["power", "Power ports"], ["sheetsymbol", "New sheet symbol"], ...(selSym ? [["sheetentries", "Entries on " + selSym.name]] : [])]) sel.add(new Option(t, v));
-    // Smart default: ports -> net labels, net labels -> ports, sheet symbol -> ports.
-    const firstKind = clip?.items?.[0]?.kind;
-    sel.value = firstKind === "port" ? "netlabel" : firstKind === "netlabel" ? "port" : firstKind === "sheetsymbol" ? "port" : "netlabel";
-    row("Paste as", sel);
-    const wires = el("input", null, "ui-checkbox"); wires.type = "checkbox";
-    const wRow = el("label", null, "ui-checkbox-row"); wRow.append(wires, el("span", "Attach wire stubs")); form.append(wRow);
-    const syncWires = () => {
-      const noStubs = sel.value === "sheetsymbol" || sel.value === "sheetentries";
-      wires.disabled = noStubs;
-      wRow.hidden = noStubs;
-      if (noStubs) wires.checked = false;
-    };
-    sel.onchange = syncWires;
-    syncWires();
-    const note = el("p", entries.length + " signal" + (entries.length === 1 ? "" : "s") + ": " + entries.slice(0, 5).map(e => e.name).join(", ") + (entries.length > 5 ? "…" : ""), "side-note ps-note");
-    form.append(note);
-    const ok = el("button", "Paste", "ui-button is-primary"); ok.type = "submit"; ok.dataset.variant = "primary";
-    const cancel = el("button", "Cancel", "ui-button"); cancel.type = "button"; cancel.onclick = () => d.close();
-    const actions = el("div", null, "ui-dialog-actions work-actions"); actions.append(cancel, ok);
-    form.append(actions); d.append(form); document.body.append(d);
-    d.onclose = () => d.remove();
-    form.onsubmit = e => {
-      e.preventDefault();
-      try {
-        const plan = smartBuild(h.project(), h.doc(), {clip}, h.defs(), {targetKind: sel.value, withWires: !wires.disabled && wires.checked, symbol: selSym, selectedIds: h.selection?.()});
-        d.close();
-        if (sel.value === "sheetentries") {
-          let r;
-          h.edit(() => {r = plan.apply();}, "Smart Paste sheet entries", () => r?.touched || []);
-          h.info(r?.added?.length ? "Added " + r.added.length + " sheet entr" + (r.added.length === 1 ? "y" : "ies") + "." : "All entries already exist on " + selSym.name + ".");
-        } else {
-          h.placePlan(plan);
-          h.info("Smart Paste: click to place " + plan.items.length + " object" + (plan.items.length === 1 ? "" : "s") + ".");
+    openModal("Smart Paste", "Paste", ({d, form, select, note}) => {
+      const defTarget = {netlabel: "port", sheetsymbol: "port"}[clip?.items?.[0]?.kind] || "netlabel";
+      const sel = select("Paste as", defTarget, [
+        ["netlabel", "Net labels"], ["port", "Ports"], ["offsheet", "Off-sheet connectors"],
+        ["power", "Power ports"], ["sheetsymbol", "New sheet symbol"],
+        ...(selSym ? [["sheetentries", "Entries on " + selSym.name]] : [])
+      ]);
+      const wires = el("input", null, "ui-checkbox"); wires.type = "checkbox";
+      const wRow = el("label", null, "ui-checkbox-row"); wRow.append(wires, el("span", "Attach wire stubs")); form.append(wRow);
+      const syncWires = () => {
+        const noStubs = sel.value === "sheetsymbol" || sel.value === "sheetentries";
+        wires.disabled = wRow.hidden = noStubs;
+        if (noStubs) wires.checked = false;
+      };
+      sel.onchange = syncWires; syncWires();
+      note.textContent = entries.length + " signal" + (entries.length === 1 ? "" : "s") + ": " + entries.slice(0, 5).map(e => e.name).join(", ") + (entries.length > 5 ? "…" : "");
+      return {
+        initialFocus: sel,
+        onSubmit() {
+          try {
+            const plan = smartBuild(h.project(), h.doc(), {clip}, h.defs(), {targetKind: sel.value, withWires: !wires.disabled && wires.checked, symbol: selSym, selectedIds: h.selection?.()});
+            d.close();
+            if (sel.value === "sheetentries") {
+              let r;
+              h.edit(() => {r = plan.apply();}, "Smart Paste sheet entries", () => r?.touched || []);
+              h.info(r?.added?.length ? "Added " + r.added.length + " sheet entr" + (r.added.length === 1 ? "y" : "ies") + "." : "All entries already exist on " + selSym.name + ".");
+            } else {
+              h.placePlan(plan);
+              h.info("Smart Paste: click to place " + plan.items.length + " object" + (plan.items.length === 1 ? "" : "s") + ".");
+            }
+          } catch (err) {note.textContent = err.message;}
         }
-      } catch (err) {note.textContent = err.message;}
-    };
-    globalThis.WaffleShell?.adoptDialog?.(d, {title, body: form, actions, initialFocus: sel});
-    d.showModal(); sel.focus();
+      };
+    });
   }
 
   function install(h) {

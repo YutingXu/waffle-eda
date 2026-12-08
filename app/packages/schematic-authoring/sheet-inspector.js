@@ -46,7 +46,7 @@ globalThis.WaffleSheetInspector = (() => {
     }
     const tplBtn=WaffleNavCommon.actionButton("Templates & title block…",()=>globalThis.WaffleNavHost?.act?.("sch-sheet-template"),"ui-button");
     tplBtn.dataset.size="sm"; container.append(tplBtn);
-    if(current.size!=="none")for(const [axis,label,max] of [["x","Zones across",32],["y","Zones down",26]]){
+    if(current.size!=="none"&&current.border&&current.showZones)for(const [axis,label,max] of [["x","Zones across",32],["y","Zones down",26]]){
       const input=node("input");input.type="number";input.min="1";input.max=String(max);input.step="1";
       const given=plain(doc.sheet?.zones)?count(doc.sheet.zones[axis],max):null;
       input.value=given?String(given):"";input.placeholder=String(axis==="x"?current.zonesX:current.zonesY);

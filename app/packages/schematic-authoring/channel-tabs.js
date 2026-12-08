@@ -60,6 +60,13 @@ globalThis.WaffleChannelTabs = (() => {
     return true;
   }
 
+  const labelOf = (inst, fallback) => (inst.suffix || "").replace(/^_/, "") || inst.label || fallback;
+  function setCrossRefPaint(item, nextList) {
+    const next = {...item.schPaint};
+    if (nextList?.length) next.crossReferences = nextList; else delete next.crossReferences;
+    if (Object.keys(next).length) item.schPaint = next; else delete item.schPaint;
+  }
+
   // Compiled view projection for rendering physical designators & nets of a chosen channel instance.
   function compiledView(project, doc, instanceId, defs, rev = null) {
     if (!project || !doc || !instanceId || !H()) return null;
@@ -73,7 +80,7 @@ globalThis.WaffleChannelTabs = (() => {
       instance: inst,
       instanceId: inst.id,
       rev,
-      label: (inst.suffix || "").replace(/^_/, "") || inst.label || doc.name,
+      label: labelOf(inst, doc.name),
       refOf,
       displayPart(part) {
         if (!part || part.kind !== "part") return part;
@@ -131,13 +138,11 @@ globalThis.WaffleChannelTabs = (() => {
           const w = G.WaffleSchObjects?.portShape ? G.WaffleSchObjects.portShape(item).w : 10;
           const dx = off && G.Waffle.offsheetIO(item.io) === "unspecified" ? w + 1.4 : w + 1.0;
           const caption = {at: [dx, 0], text: "[" + info.text + "]", angle: 0, size: 1.58, family: "Times New Roman", align: "left", baseline: "middle", generated: true};
-          item.schPaint = {...(item.schPaint || {}), crossReferences: [caption]};
+          setCrossRefPaint(item, [caption]);
           changed.push(item);
           updated++;
         } else if (existing.length) {
-          const next = {...item.schPaint};
-          delete next.crossReferences;
-          if (Object.keys(next).length) item.schPaint = next; else delete item.schPaint;
+          setCrossRefPaint(item, null);
           changed.push(item);
           updated++;
         }
@@ -157,10 +162,7 @@ globalThis.WaffleChannelTabs = (() => {
       for (const item of doc.items) {
         const list = item.schPaint?.crossReferences;
         if (!Array.isArray(list) || !list.some(c => c.generated)) continue;
-        const kept = list.filter(c => !c.generated);
-        const next = {...item.schPaint};
-        if (kept.length) next.crossReferences = kept; else delete next.crossReferences;
-        if (Object.keys(next).length) item.schPaint = next; else delete item.schPaint;
+        setCrossRefPaint(item, list.filter(c => !c.generated));
         changed.push(item);
         cleared++;
       }
@@ -191,32 +193,24 @@ globalThis.WaffleChannelTabs = (() => {
   }
 
   // ------------------------------------------------------------------ bottom channel tab strip UI
-  let barEl = null;
+  let barRefs = null;
   function ensureBar() {
     if (typeof document === "undefined") return null;
-    if (barEl && barEl.isConnected) return barEl;
-    const area = document.getElementById("editor-area");
-    if (!area) return null;
-    const bar = document.createElement("div");
-    bar.id = "channel-tab-bar";
-    bar.className = "channel-tab-bar";
+    if (barRefs?.bar.isConnected) return barRefs;
+    const area = document.getElementById("editor-area"), N = G.WaffleNavCommon;
+    if (!area || !N) return null;
+    const bar = N.elWithAttributes("div", null, "channel-tab-bar", {id: "channel-tab-bar"});
     bar.hidden = true;
-    const tabs = document.createElement("div");
-    tabs.className = "ui-tabs channel-tabs-strip";
-    tabs.dataset.strip = "";
-    tabs.setAttribute("role", "tablist");
-    tabs.setAttribute("aria-label", "Compiled sheet channels");
-    const badge = document.createElement("span");
-    badge.className = "channel-tab-meta";
-    bar.append(tabs, badge);
+    const tabs = N.elWithAttributes("div", null, "ui-tabs channel-tabs-strip", {role: "tablist", "aria-label": "Compiled sheet channels", "data-strip": ""});
+    const meta = N.el("span", null, "channel-tab-meta");
+    bar.append(tabs, meta);
     const layerBar = area.querySelector(".layer-bar");
     if (layerBar) area.insertBefore(bar, layerBar);
     else area.append(bar);
-    G.WaffleTabOverflow?.watch?.(tabs);
-    return barEl = bar;
+    return barRefs = {bar, tabs, meta};
   }
   function hide() {
-    if (barEl) barEl.hidden = true;
+    if (barRefs) barRefs.bar.hidden = true;
   }
   function sync(host) {
     if (!host) return;
@@ -235,12 +229,12 @@ globalThis.WaffleChannelTabs = (() => {
     if (curId && !insts.some(i => i.id === curId)) st.activeByDoc.delete(doc.id);
     if (insts.length < 2) { st.tabSig = null; st.tabInstSig = null; hide(); return; }
 
-    const bar = ensureBar();
-    if (!bar) return;
-    const tabs = bar.firstElementChild, meta = bar.lastElementChild;
+    const refs = ensureBar();
+    if (!refs) return;
+    const {bar, tabs, meta} = refs;
     const activeId = st.activeByDoc.get(doc.id) || null;
-    const labelOf = inst => (inst.suffix || "").replace(/^_/, "") || inst.label || ("Instance " + (inst.ordinal || 1));
-    const instSig = doc.id + "|" + doc.name + "|" + insts.map(i => i.id + ":" + labelOf(i)).join(",");
+    const tabLabel = inst => labelOf(inst, "Instance " + (inst.ordinal || 1));
+    const instSig = doc.id + "|" + doc.name + "|" + insts.map(i => i.id + ":" + tabLabel(i)).join(",");
     const fullSig = instSig + "#" + (activeId || "");
     if (!bar.hidden && st.tabSig === fullSig) return;
 
@@ -253,31 +247,25 @@ globalThis.WaffleChannelTabs = (() => {
     } else {
       tabs.replaceChildren();
       const addTab = (id, label, title) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "ui-tab";
-        btn.setAttribute("role", "tab");
-        if (id) btn.dataset.instanceId = id;
         const selected = (id || null) === activeId;
-        btn.setAttribute("aria-selected", String(selected));
+        const btn = G.WaffleNavCommon.elWithAttributes("button", label, "ui-tab", {
+          type: "button", role: "tab", title, "aria-selected": String(selected)
+        });
+        if (id) btn.dataset.instanceId = id;
         btn.tabIndex = selected ? 0 : -1;
-        btn.textContent = label;
-        btn.title = title;
-        btn.onclick = () => {
-          setActiveInstance(host, doc.id, id);
-        };
+        btn.onclick = () => setActiveInstance(host, doc.id, id);
         tabs.append(btn);
       };
       addTab(null, "Editor", "Logical source sheet (" + doc.name + ")");
       for (const inst of insts) {
-        const label = labelOf(inst);
+        const label = tabLabel(inst);
         addTab(inst.id, label, "Compiled channel " + label + " of " + doc.name);
       }
       st.tabInstSig = instSig;
     }
     const activeInst = activeId ? insts.find(i => i.id === activeId) : null;
     meta.textContent = activeInst
-      ? "Compiled · " + labelOf(activeInst)
+      ? "Compiled · " + tabLabel(activeInst)
       : insts.length + " compiled channels";
     st.tabSig = fullSig;
     bar.hidden = false;

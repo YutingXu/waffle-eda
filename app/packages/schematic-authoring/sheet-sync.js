@@ -128,14 +128,9 @@ globalThis.WaffleSheetSync = (() => {
         });
       }
     }
+    const COUNT_KEY = {"missing-entry": "missingEntry", "missing-port": "missingPort", "io-mismatch": "ioMismatch", "harness-mismatch": "harnessMismatch"};
     const counts = {total: rows.length, missingEntry: 0, missingPort: 0, ioMismatch: 0, harnessMismatch: 0, matched: 0};
-    for (const r of rows) {
-      if (r.kind === "missing-entry") counts.missingEntry++;
-      else if (r.kind === "missing-port") counts.missingPort++;
-      else if (r.kind === "io-mismatch") counts.ioMismatch++;
-      else if (r.kind === "harness-mismatch") counts.harnessMismatch++;
-      else counts.matched++;
-    }
+    for (const r of rows) counts[COUNT_KEY[r.kind] || "matched"]++;
     return {pairs: list, rows, counts};
   }
 
@@ -246,6 +241,7 @@ globalThis.WaffleSheetSync = (() => {
         }
       }
       if (newPortsForEntries.length) {
+        symbol.entries ||= [];
         const added = so.layoutEntries(newPortsForEntries, symbol.entries);
         symbol.entries.push(...added);
         counts.addedEntries += added.length;
@@ -269,36 +265,31 @@ globalThis.WaffleSheetSync = (() => {
   }
 
   function summaryText(counts) {
-    const parts = [];
-    if (counts.addedEntries) parts.push(counts.addedEntries + " entr" + (counts.addedEntries === 1 ? "y" : "ies") + " added");
-    if (counts.addedPorts) parts.push(counts.addedPorts + " port" + (counts.addedPorts === 1 ? "" : "s") + " added");
-    if (counts.updatedEntries) parts.push(counts.updatedEntries + " entr" + (counts.updatedEntries === 1 ? "y" : "ies") + " updated");
-    if (counts.updatedPorts) parts.push(counts.updatedPorts + " port" + (counts.updatedPorts === 1 ? "" : "s") + " updated");
-    if (counts.removedEntries) parts.push(counts.removedEntries + " entr" + (counts.removedEntries === 1 ? "y" : "ies") + " removed");
-    if (counts.removedPorts) parts.push(counts.removedPorts + " port" + (counts.removedPorts === 1 ? "" : "s") + " removed");
+    const parts = [
+      ["addedEntries", "entry", "entries", "added"],
+      ["addedPorts", "port", "ports", "added"],
+      ["updatedEntries", "entry", "entries", "updated"],
+      ["updatedPorts", "port", "ports", "updated"],
+      ["removedEntries", "entry", "entries", "removed"],
+      ["removedPorts", "port", "ports", "removed"]
+    ].flatMap(([k, sg, pl, verb]) => counts[k] ? [counts[k] + " " + (counts[k] === 1 ? sg : pl) + " " + verb] : []);
     return parts.length ? "Synchronized: " + parts.join(", ") + "." : "Sheet entries and ports already match.";
   }
 
   // ------------------------------------------------------------------ dialog UI
-  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function badgeFor(kind) {
-    const b = el("span", {
-      "missing-entry": "Missing entry",
-      "missing-port": "Missing port",
-      "io-mismatch": "I/O mismatch",
-      "harness-mismatch": "Harness mismatch",
-      "matched": "Matched"
-    }[kind] || kind, "ui-badge");
-    const tone = {
-      "missing-entry": "warning",
-      "missing-port": "warning",
-      "io-mismatch": "info",
-      "harness-mismatch": "danger",
-      "matched": "success"
-    }[kind];
-    if (tone) b.dataset.tone = tone;
-    return b;
-  }
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
+  const KIND_META = {
+    "missing-entry": ["Missing entry", "warning"],
+    "missing-port": ["Missing port", "warning"],
+    "io-mismatch": ["I/O mismatch", "info"],
+    "harness-mismatch": ["Harness mismatch", "danger"],
+    matched: ["Matched", "success"]
+  };
+  const DIR_MAP = {
+    "from-ports": {"missing-entry": "add-entry", "missing-port": "remove-entry", _: "entry-from-port"},
+    "from-entries": {"missing-port": "add-port", "missing-entry": "remove-port", _: "port-from-entry"}
+  };
+
   function open(ctx, opts = {}) {
     const project = ctx.project();
     const allPairs = pairs(project);
@@ -306,6 +297,7 @@ globalThis.WaffleSheetSync = (() => {
       ctx.info("This project has no sheet symbols linked to child sheets.");
       return null;
     }
+    const K = WaffleUIKit;
     const selItem = opts.symbol || ctx.selected?.();
     const initialSymbol = selItem?.kind === "sheetsymbol" && allPairs.some(p => p.symbol.id === selItem.id) ? selItem.id : "";
     const state = {symbolId: initialSymbol, includeMatched: false, rows: []};
@@ -316,68 +308,38 @@ globalThis.WaffleSheetSync = (() => {
     const body = el("div", null, "sheet-sync-body");
 
     const controls = el("div", null, "sheet-sync-controls");
-    const symSel = el("select", null, "ui-field");
-    symSel.setAttribute("aria-label", "Sheet symbol scope");
-    symSel.add(new Option("All sheet symbols (" + allPairs.length + ")", ""));
-    for (const p of allPairs) symSel.add(new Option(p.parent.name + " / " + (p.symbol.name || "Sheet") + " → " + p.child.name, p.symbol.id));
-    symSel.value = state.symbolId;
+    const symSel = K.select([
+      ["", "All sheet symbols (" + allPairs.length + ")"],
+      ...allPairs.map(p => [p.symbol.id, p.parent.name + " / " + (p.symbol.name || "Sheet") + " → " + p.child.name])
+    ], {value: state.symbolId, label: "Sheet symbol scope", onChange: v => { state.symbolId = v; refresh(); }});
 
-    const showLabel = el("label", null, "ui-checkbox-row");
-    const showBox = el("input", null, "ui-checkbox");
-    showBox.type = "checkbox";
-    showBox.checked = false;
-    showLabel.append(showBox, el("span", "Show matched"));
+    const showLabel = K.checkbox("Show matched", {checked: false, onChange: v => { state.includeMatched = v; refresh(); }});
 
     const bulk = el("div", null, "sheet-sync-bulk");
-    const K = globalThis.WaffleUIKit;
-    const mkBtn = (label, fn, {variant = "quiet", size} = {}) => K?.button
-      ? K.button(label, {variant, size, run: fn})
-      : WaffleUI?.nativeButton
-        ? WaffleUI.nativeButton(label, fn, "", "", {variant, size})
-        : (() => { const b = el("button", label, "ui-button"); b.type = "button"; b.dataset.variant = variant; if (size) b.dataset.size = size; b.onclick = fn; return b; })();
     const setDirection = pref => {
-      for (const r of state.rows) {
-        if (r.kind === "matched") continue;
-        if (pref === "skip") r.action = "skip";
-        else if (pref === "from-ports") {
-          r.action = r.kind === "missing-entry" ? "add-entry"
-            : r.kind === "missing-port" ? "remove-entry"
-            : "entry-from-port";
-        } else if (pref === "from-entries") {
-          r.action = r.kind === "missing-port" ? "add-port"
-            : r.kind === "missing-entry" ? "remove-port"
-            : "port-from-entry";
-        }
-      }
+      const m = DIR_MAP[pref];
+      for (const r of state.rows) if (r.kind !== "matched") r.action = m ? (m[r.kind] || m._) : "skip";
       render();
     };
     bulk.append(
-      mkBtn("Sync from ports", () => setDirection("from-ports"), {size: "sm"}),
-      mkBtn("Sync from entries", () => setDirection("from-entries"), {size: "sm"}),
-      mkBtn("Ignore all", () => setDirection("skip"), {size: "sm"})
+      K.button("Sync from ports", {variant: "quiet", size: "sm", run: () => setDirection("from-ports")}),
+      K.button("Sync from entries", {variant: "quiet", size: "sm", run: () => setDirection("from-entries")}),
+      K.button("Ignore all", {variant: "quiet", size: "sm", run: () => setDirection("skip")})
     );
     controls.append(symSel, showLabel, bulk);
 
-    const wrap = el("div", null, "sheet-sync-table-wrap");
-    const table = el("table", null, "ui-table sheet-sync-table");
-    const thead = el("thead"), htr = el("tr");
-    for (const h of ["Sheet symbol", "Name", "Parent entry", "Child port", "Difference", "Action"]) {
-      const th = el("th", h);
-      th.scope = "col";
-      htr.append(th);
-    }
-    thead.append(htr);
-    const tbody = el("tbody");
-    table.append(thead, tbody);
-    wrap.append(table);
+    const wrap = K.analysisTable(["Sheet symbol", "Name", "Parent entry", "Child port", "Difference", "Action"], null, null, {
+      wrapClass: "sheet-sync-table-wrap", tableClass: "ui-table sheet-sync-table"
+    });
+    const tbody = wrap.querySelector("tbody");
 
-    const status = el("div", null, "ui-dialog-status sheet-sync-status");
+    const status = el("div", null, "ui-dialog-status");
     status.setAttribute("role", "status");
     body.append(controls, wrap);
 
     const actions = el("div", null, "work-actions");
-    const closeBtn = mkBtn("Close", () => d.close(), {variant: "secondary"});
-    const applyBtn = mkBtn("Apply changes", () => {
+    const closeBtn = K.button("Close", {variant: "secondary", run: () => d.close()});
+    const applyBtn = K.button("Apply changes", {variant: "primary", run: () => {
       const todo = state.rows.filter(r => r.action && r.action !== "skip");
       if (!todo.length) return;
       const touched = [];
@@ -386,7 +348,7 @@ globalThis.WaffleSheetSync = (() => {
       const msg = counts ? summaryText(counts) : null;
       if (msg) ctx.info?.(msg);
       refresh(msg);
-    }, {variant: "primary"});
+    }});
     actions.append(status, closeBtn, applyBtn);
 
     function refresh(statusMsg = null) {
@@ -407,15 +369,17 @@ globalThis.WaffleSheetSync = (() => {
         if (r.kind === "matched") {
           actionCell.textContent = "—";
         } else {
-          const sel = el("select", null, "ui-field");
-          sel.setAttribute("aria-label", "Action for " + r.name);
-          for (const a of r.actions) sel.add(new Option(ACTION_LABELS[a] || a, a));
-          sel.value = r.action;
-          sel.onchange = () => { r.action = sel.value; updateSummary(); };
-          actionCell.append(sel);
+          actionCell.append(K.select(r.actions.map(a => [a, ACTION_LABELS[a] || a]), {
+            value: r.action, label: "Action for " + r.name,
+            onChange: v => {
+              r.action = v;
+              if (v !== "skip") tr.dataset.state = "active"; else delete tr.dataset.state;
+              updateSummary();
+            }
+          }));
         }
         const diffCell = el("td");
-        diffCell.append(badgeFor(r.kind));
+        diffCell.append(K.badge(...(KIND_META[r.kind] || [r.kind])));
         tr.append(
           el("td", r.symbolName + " → " + r.childName),
           el("td", r.name, "sheet-sync-name"),
@@ -428,10 +392,9 @@ globalThis.WaffleSheetSync = (() => {
       }
       tbody.append(frag);
       if (!state.rows.length) {
-        const tr = el("tr"), td = el("td"), empty = el("div", "All sheet entries and child ports are in sync.", "ui-empty");
-        empty.dataset.centred = "";
+        const tr = el("tr"), td = el("td");
         td.colSpan = 6;
-        td.append(empty);
+        td.append(K.empty({text: "All sheet entries and child ports are in sync.", centred: true}));
         tr.append(td);
         tbody.append(tr);
       }
@@ -444,19 +407,9 @@ globalThis.WaffleSheetSync = (() => {
       applyBtn.disabled = selected === 0;
     }
 
-    symSel.onchange = () => { state.symbolId = symSel.value; refresh(); };
-    showBox.onchange = () => { state.includeMatched = showBox.checked; refresh(); };
-
     refresh();
-    if (globalThis.WaffleShell?.openDialog) {
-      WaffleShell.openDialog(d, {title, body, actions, initialFocus: symSel});
-    } else {
-      d.append(title, body, actions);
-      document.body.append(d);
-      d.onclose = () => d.remove();
-      globalThis.WaffleShell?.adoptDialog?.(d, {title, body, actions});
-      d.showModal();
-    }
+    d.append(title, body, actions);
+    WaffleShell.openDialog(d, {title, body, actions, initialFocus: symSel});
     return d;
   }
 

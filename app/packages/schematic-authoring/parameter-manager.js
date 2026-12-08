@@ -239,25 +239,17 @@ globalThis.WaffleParameterManager = (() => {
 
     function findReplace(param, find, replace, {regex = false, caseSensitive = false, rowKeys = null} = {}) {
       if (!find) return 0;
-      const re = regex ? new RegExp(find, caseSensitive ? "g" : "gi") : null;
-      const needle = caseSensitive ? find : find.toLowerCase();
+      const src = regex ? find : find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(src, caseSensitive ? "g" : "gi");
+      const repl = regex ? replace : () => replace;
       const targetCols = param ? [param] : columns();
       let n = 0;
       for (const r of pickRows(rowKeys)) {
         for (const col of targetCols) {
           const cur = currentCell(r.key, col);
           if (!cur.exists && !cur.value) continue;
-          const before = cur.value;
-          let after;
-          if (re) after = before.replace(re, replace);
-          else if (caseSensitive) after = before.split(find).join(replace);
-          else {
-            const low = before.toLowerCase();
-            let out = "", pos = 0, idx;
-            while ((idx = low.indexOf(needle, pos)) >= 0) {out += before.slice(pos, idx) + replace; pos = idx + needle.length;}
-            after = out + before.slice(pos);
-          }
-          if (after !== before) {set(r.key, col, after); n++;}
+          const after = cur.value.replace(re, repl);
+          if (after !== cur.value) {set(r.key, col, after); n++;}
         }
       }
       return n;
@@ -271,24 +263,20 @@ globalThis.WaffleParameterManager = (() => {
         if (!m) continue;
         for (const [param, ed] of m) {
           const base = baseOf(row, param);
+          const push = (kind, action, before, after) => {
+            const id = changeId(row.key, param, kind), accepted = !declined.has(id);
+            changes.push({id, kind, accepted, rowKey: row.key, docId: row.docId, sheet: row.sheet, target: row.target, param, action, before, after});
+            summary.total++; summary[action]++; if (accepted) summary.accepted++;
+          };
           if (ed.op === "remove") {
-            if (!base.own) continue;
-            const id = changeId(row.key, param, "value"), accepted = !declined.has(id);
-            const after = base.libValue !== undefined ? base.libValue + " (library)" : "";
-            changes.push({id, kind: "value", accepted, rowKey: row.key, docId: row.docId, sheet: row.sheet, target: row.target, param, action: "remove", before: base.value, after});
-            summary.total++; summary.remove++; if (accepted) summary.accepted++;
+            if (base.own) push("value", "remove", base.value, base.libValue !== undefined ? base.libValue + " (library)" : "");
             continue;
           }
-          if (ed.value !== undefined && (ed.value !== base.value || (!base.own && !base.inherited))) {
-            const action = base.exists ? "modify" : "add";
-            const id = changeId(row.key, param, "value"), accepted = !declined.has(id);
-            changes.push({id, kind: "value", accepted, rowKey: row.key, docId: row.docId, sheet: row.sheet, target: row.target, param, action, before: base.exists ? base.value : "", after: ed.value});
-            summary.total++; summary[action]++; if (accepted) summary.accepted++;
+          if (ed.value !== undefined && (ed.value !== base.value || (!base.own && !base.inherited && ed.value !== ""))) {
+            push("value", base.exists ? "modify" : "add", base.exists ? base.value : "", ed.value);
           }
           if (ed.show !== undefined && ed.show !== base.show) {
-            const id = changeId(row.key, param, "show"), accepted = !declined.has(id);
-            changes.push({id, kind: "show", accepted, rowKey: row.key, docId: row.docId, sheet: row.sheet, target: row.target, param, action: "visibility", before: base.show ? "Visible" : "Hidden", after: ed.show ? "Visible" : "Hidden"});
-            summary.total++; summary.visibility++; if (accepted) summary.accepted++;
+            push("show", "visibility", base.show ? "Visible" : "Hidden", ed.show ? "Visible" : "Hidden");
           }
         }
       }
@@ -310,14 +298,10 @@ globalThis.WaffleParameterManager = (() => {
       const plan = preview().changes.filter(c => !acceptedOnly || c.accepted);
       const touchedByDoc = new Map(), docFields = new Map();
       let projectTouched = false, applied = 0;
-      const touchItem = (doc, item) => {
-        if (!doc || !item) return;
-        let s = touchedByDoc.get(doc); if (!s) touchedByDoc.set(doc, s = new Set());
-        s.add(item);
-      };
-      const touchField = (doc, f) => {
-        let s = docFields.get(doc); if (!s) docFields.set(doc, s = new Set());
-        s.add(f);
+      const addSet = (map, key, val) => {
+        if (!key || !val) return;
+        let s = map.get(key); if (!s) map.set(key, s = new Set());
+        s.add(val);
       };
       for (const c of plan) {
         const row = byKey.get(c.rowKey); if (!row) continue;
@@ -340,7 +324,7 @@ globalThis.WaffleParameterManager = (() => {
               if (!Object.keys(row.item.paramShow).length) delete row.item.paramShow;
             }
           }
-          touchItem(row.doc, row.item);
+          addSet(touchedByDoc, row.doc, row.item);
           applied++;
         } else if (row.kind === "document") {
           row.doc.sheet = row.doc.sheet && typeof row.doc.sheet === "object" ? row.doc.sheet : {};
@@ -350,17 +334,17 @@ globalThis.WaffleParameterManager = (() => {
             if (row.doc.parameters && Object.hasOwn(row.doc.parameters, c.param)) {
               delete row.doc.parameters[c.param];
               if (!Object.keys(row.doc.parameters).length) delete row.doc.parameters;
-              touchField(row.doc, "parameters");
+              addSet(docFields, row.doc, "parameters");
             }
           } else {
             row.doc.sheet.params[c.param] = c.after;
             if (row.doc.parameters && Object.hasOwn(row.doc.parameters, c.param)) {
               row.doc.parameters[c.param] = c.after;
-              touchField(row.doc, "parameters");
+              addSet(docFields, row.doc, "parameters");
             }
           }
           if (!Object.keys(row.doc.sheet.params).length) delete row.doc.sheet.params;
-          touchField(row.doc, "sheet");
+          addSet(docFields, row.doc, "sheet");
           applied++;
         } else {
           project.parameters = project.parameters && typeof project.parameters === "object" && !Array.isArray(project.parameters) ? {...project.parameters} : {};
@@ -389,18 +373,7 @@ globalThis.WaffleParameterManager = (() => {
   async function open(host, opts = {}) {
     const project = host?.project?.();
     if (!project) return null;
-    const K = globalThis.WaffleUIKit || (globalThis.WaffleLazy ? await WaffleLazy.need("WaffleUIKit") : null);
-    const btn = (label, o = {}) => K?.button ? K.button(label, o)
-      : globalThis.WaffleUI?.nativeButton ? WaffleUI.nativeButton(label, null, null, o.title, o)
-        : WaffleNavCommon.actionButton(label, o.run, "ui-button");
-    const makeEmpty = (titleText, bodyText, actions = []) => K?.empty
-      ? K.empty({title: titleText, text: bodyText, actions, centred: true})
-      : (() => {
-        const d = el("div", null, "ui-empty"); d.dataset.centred = "";
-        d.append(el("p", titleText, "ui-empty-title"), el("p", bodyText));
-        if (actions.length) { const a = el("div", null, "ui-empty-actions"); a.append(...actions); d.append(a); }
-        return d;
-      })();
+    const K = WaffleUIKit;
 
     let scope = opts.scope || "parts", view = "edit", filterText = "";
     let session = createSession(project, {scope, defs: host.defs?.(), docId: host.doc?.()?.id, selectedIds: host.selection?.()});
@@ -412,19 +385,16 @@ globalThis.WaffleParameterManager = (() => {
     dlg.setAttribute("aria-label", "Parameter Manager");
     const head = el("div", null, "pm-head");
     const title = el("h2", "Parameter Manager", "ui-sheet-title");
-    const scopeSel = el("select", null, "ui-field ui-compact-field");
-    scopeSel.setAttribute("aria-label", "Parameter scope");
-    for (const [v, t] of [["parts", "All components"], ["selected", "Selected components"], ["documents", "Sheet parameters"], ["project", "Project parameters"]]) scopeSel.add(new Option(t, v));
-    scopeSel.value = scope;
-    const tabStrip = el("div", null, "ui-tabs");
-    tabStrip.setAttribute("role", "tablist");
-    tabStrip.setAttribute("aria-label", "Parameter Manager view");
-    tabStrip.dataset.boxed = "";
-    const editTab = el("button", "Parameters", "ui-tab"); editTab.type = "button"; editTab.setAttribute("role", "tab"); editTab.setAttribute("aria-selected", "true"); editTab.tabIndex = 0;
-    const previewTab = el("button", null, "ui-tab"); previewTab.type = "button"; previewTab.setAttribute("role", "tab"); previewTab.setAttribute("aria-selected", "false"); previewTab.tabIndex = -1;
-    const previewCount = el("span", "0", "ui-count");
-    previewTab.append("Change preview ", previewCount);
-    tabStrip.append(editTab, previewTab);
+    const scopeSel = K.select([
+      ["parts", "All components"], ["selected", "Selected components"],
+      ["documents", "Sheet parameters"], ["project", "Project parameters"]
+    ], {value: scope, label: "Parameter scope"});
+    scopeSel.classList.add("ui-compact-field");
+    const tabStrip = K.tabs([["edit", "Parameters"], ["preview", "Change preview "]], {
+      value: "edit", label: "Parameter Manager view", boxed: true, onChange: setTab
+    });
+    const previewCount = K.count(0);
+    tabStrip.children[1].append(previewCount);
     head.append(title, scopeSel, tabStrip);
 
     const toolbar = el("div", null, "ui-sheet-toolbar pm-toolbar");
@@ -437,21 +407,13 @@ globalThis.WaffleParameterManager = (() => {
       if (!val) { searchTimer = 0; applyFilter(""); return; }
       searchTimer = setTimeout(() => { searchTimer = 0; applyFilter(val); }, 120);
     };
-    const searchWrap = K?.search
-      ? K.search({placeholder: "Filter rows…", label: "Filter rows", onInput: scheduleFilter})
-      : (() => {
-        const w = el("div", null, "ui-search"), inp = el("input", null, "ui-field");
-        inp.type = "search"; inp.placeholder = "Filter rows…"; inp.setAttribute("aria-label", "Filter rows"); inp.spellcheck = false;
-        inp.addEventListener("input", () => scheduleFilter(inp.value));
-        w.append(inp);
-        return Object.assign(w, {input: inp, setCount() {}});
-      })();
+    const searchWrap = K.search({placeholder: "Filter rows…", label: "Filter rows", onInput: scheduleFilter});
     const search = searchWrap.input;
     search.spellcheck = false;
     searchWrap.classList.add("pm-search");
 
-    const addColInput = el("input", null, "ui-field ui-compact-field");
-    addColInput.type = "text"; addColInput.placeholder = "New parameter…"; addColInput.setAttribute("aria-label", "New parameter name"); addColInput.spellcheck = false;
+    const addColInput = K.field({placeholder: "New parameter…", label: "New parameter name"});
+    addColInput.classList.add("ui-compact-field"); addColInput.spellcheck = false;
     const runAddColumn = () => {
       const name = addColInput.value.trim();
       if (!name) {
@@ -471,10 +433,12 @@ globalThis.WaffleParameterManager = (() => {
     };
     addColInput.addEventListener("input", () => addColInput.removeAttribute("aria-invalid"));
     addColInput.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); runAddColumn(); } });
-    const addColBtn = btn("Add column", {size: "sm", run: runAddColumn});
+    const addColBtn = K.button("Add column", {size: "sm", run: runAddColumn});
 
-    const fillColSel = el("select", null, "ui-field ui-compact-field"); fillColSel.setAttribute("aria-label", "Column to fill");
-    const fillVal = el("input", null, "ui-field ui-compact-field"); fillVal.type = "text"; fillVal.placeholder = "Fill value"; fillVal.setAttribute("aria-label", "Fill value"); fillVal.spellcheck = false;
+    const fillColSel = K.select([], {label: "Column to fill"});
+    fillColSel.classList.add("ui-compact-field");
+    const fillVal = K.field({placeholder: "Fill value", label: "Fill value"});
+    fillVal.classList.add("ui-compact-field"); fillVal.spellcheck = false;
     const runFill = () => {
       if (!fillColSel.value) return;
       const targets = pickedRows.size ? [...pickedRows] : visibleRows.map(r => r.key);
@@ -483,42 +447,48 @@ globalThis.WaffleParameterManager = (() => {
       render();
     };
     fillVal.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); runFill(); } });
-    const fillBtn = btn("Fill", {size: "sm", run: runFill});
-    const revertBtn = btn("Revert all", {variant: "quiet", size: "sm", run: () => { session.revertAll(); render(); }});
+    const fillBtn = K.button("Fill", {size: "sm", run: runFill});
+    const revertBtn = K.button("Revert all", {variant: "quiet", size: "sm", run: () => { session.revertAll(); render(); }});
     toolbar.append(searchWrap, addColInput, addColBtn, el("span", null, "ui-toolbar-spacer"), fillColSel, fillVal, fillBtn, revertBtn);
 
-    const bodyWrap = el("div", null, "ui-sheet-body pm-body");
+    const bodyWrap = el("div", null, "ui-sheet-body");
     const editWrap = el("div", null, "ui-sheet-wrap ui-sheet-fields pm-grid-wrap");
     const editTable = el("table", null, "ui-sheet-grid pm-table"), editHead = el("thead"), editBody = el("tbody");
     editTable.append(editHead, editBody);
-    const editEmptyHost = el("div", null, "pm-empty-host"); editEmptyHost.hidden = true;
-    editWrap.append(editTable, editEmptyHost);
+    let editEmpty = null;
+    editWrap.append(editTable);
 
     const previewWrap = el("div", null, "ui-sheet-wrap pm-preview-wrap");
     previewWrap.hidden = true;
     const previewTable = el("table", null, "ui-sheet-grid pm-table"), previewHead = el("thead"), previewBody = el("tbody");
+    const previewAll = el("input", null, "ui-checkbox");
+    previewAll.type = "checkbox"; previewAll.setAttribute("aria-label", "Accept all changes");
+    previewAll.onchange = () => { session.setAllAccepted(previewAll.checked); render(); };
+    const phr = el("tr"), pth0 = el("th", null, "pm-check-col");
+    pth0.scope = "col"; pth0.append(previewAll); phr.append(pth0);
+    for (const h of ["Sheet", "Target", "Parameter", "Action", "Before", "After"]) { const th = el("th", h); th.scope = "col"; phr.append(th); }
+    previewHead.append(phr);
     previewTable.append(previewHead, previewBody);
-    const previewEmptyHost = el("div", null, "pm-empty-host"); previewEmptyHost.hidden = true;
-    previewWrap.append(previewTable, previewEmptyHost);
+    const previewEmpty = K.empty({title: "No staged changes", text: "Edit cells in Parameters to preview changes before applying.", centred: true});
+    previewEmpty.hidden = true;
+    previewWrap.append(previewTable, previewEmpty);
     bodyWrap.append(editWrap, previewWrap);
 
-    const foot = el("div", null, "ui-dialog-actions pm-foot");
-    const status = el("span", "", "ui-dialog-status pm-status");
+    const foot = el("div", null, "ui-dialog-actions");
+    const status = el("span", "", "ui-dialog-status");
     status.setAttribute("role", "status");
-    const closeBtn = btn("Cancel", {run: () => dlg.close()});
-    const applyBtn = btn("Apply changes", {variant: "primary", run: commit});
-    foot.append(status, el("span", null, "ui-toolbar-spacer"), closeBtn, applyBtn);
+    const closeBtn = K.button("Cancel", {run: () => dlg.close()});
+    const applyBtn = K.button("Apply changes", {variant: "primary", run: commit});
+    foot.append(status, closeBtn, applyBtn);
 
-    let selAll = null, previewAll = null;
-
-    function syncSelAll() {
-      if (!selAll) return;
-      let checkedCount = 0;
-      for (const r of visibleRows) if (pickedRows.has(r.key)) checkedCount++;
-      selAll.disabled = visibleRows.length === 0;
-      selAll.checked = visibleRows.length > 0 && checkedCount === visibleRows.length;
-      selAll.indeterminate = checkedCount > 0 && checkedCount < visibleRows.length;
-    }
+    let selAll = null;
+    const syncMaster = (cb, total, n) => {
+      if (!cb) return;
+      cb.disabled = !total;
+      cb.checked = total > 0 && n === total;
+      cb.indeterminate = n > 0 && n < total;
+    };
+    const syncSelAll = () => syncMaster(selAll, visibleRows.length, visibleRows.filter(r => pickedRows.has(r.key)).length);
 
     function commit() {
       const p = session.preview();
@@ -531,17 +501,11 @@ globalThis.WaffleParameterManager = (() => {
 
     function setTab(next) {
       view = next;
-      editTab.setAttribute("aria-selected", String(view === "edit"));
-      editTab.tabIndex = view === "edit" ? 0 : -1;
-      previewTab.setAttribute("aria-selected", String(view === "preview"));
-      previewTab.tabIndex = view === "preview" ? 0 : -1;
       editWrap.hidden = view !== "edit";
       previewWrap.hidden = view !== "preview";
       toolbar.hidden = view !== "edit";
       render();
     }
-    editTab.onclick = () => setTab("edit");
-    previewTab.onclick = () => setTab("preview");
     scopeSel.onchange = async () => {
       if (scopeSel.value === scope) return;
       if (session.preview().summary.total > 0 && globalThis.WaffleShell?.confirm) {
@@ -622,9 +586,7 @@ globalThis.WaffleParameterManager = (() => {
     }
 
     const editColCount = () => 1 + (scope === "parts" || scope === "selected" ? 3 : 1) + curCols.length;
-    const editWindow = globalThis.WaffleWindowedTable
-      ? WaffleWindowedTable(editWrap, editBody, editColCount, paintEditRow, {rowHeight: 28, overscan: 8, editable: true})
-      : null;
+    const editWindow = WaffleWindowedTable(editWrap, editBody, editColCount, paintEditRow, {rowHeight: 28, overscan: 8, editable: true});
 
     function paintPreviewRow(tr, c, idx) {
       tr.className = idx % 2 ? "odd" : "";
@@ -638,22 +600,12 @@ globalThis.WaffleParameterManager = (() => {
         syncSummary();
       };
       td0.append(cb);
-      const badge = el("span", ACTION_LABELS[c.action] || c.action, "ui-badge");
-      badge.dataset.tone = ACTION_TONES[c.action] || "info";
-      const tdAct = el("td"); tdAct.append(badge);
+      const tdAct = el("td"); tdAct.append(K.badge(ACTION_LABELS[c.action] || c.action, ACTION_TONES[c.action] || "info"));
       tr.append(td0, el("td", c.sheet), el("td", c.target), el("td", c.param), tdAct, el("td", c.before || "—"), el("td", c.after || "—"));
     }
-    const previewWindow = globalThis.WaffleWindowedTable
-      ? WaffleWindowedTable(previewWrap, previewBody, () => 7, paintPreviewRow, {rowHeight: 26, overscan: 8})
-      : null;
+    const previewWindow = WaffleWindowedTable(previewWrap, previewBody, () => 7, paintPreviewRow, {rowHeight: 26, overscan: 8});
     let previewRows = [];
-    function syncPreviewAll() {
-      if (!previewAll) return;
-      const acceptedCount = previewRows.filter(c => c.accepted).length;
-      previewAll.disabled = previewRows.length === 0;
-      previewAll.checked = previewRows.length > 0 && acceptedCount === previewRows.length;
-      previewAll.indeterminate = acceptedCount > 0 && acceptedCount < previewRows.length;
-    }
+    const syncPreviewAll = () => syncMaster(previewAll, previewRows.length, previewRows.filter(c => c.accepted).length);
 
     function renderEdit() {
       const cols = session.columns();
@@ -692,52 +644,28 @@ globalThis.WaffleParameterManager = (() => {
 
       if (!visibleRows.length) {
         editTable.hidden = true;
-        editEmptyHost.hidden = false;
-        const emptyActions = filterText ? [btn("Clear filter", {size: "sm", run: () => { search.value = ""; applyFilter(""); search.focus(); }})] : [];
-        editEmptyHost.replaceChildren(makeEmpty(
-          filterText ? "No matching rows" : "No targets in this scope",
-          filterText ? "Try a different filter or clear the search box." : "Switch scope or place schematic components to edit their parameters.",
-          emptyActions
-        ));
-        if (editWindow) editWindow.refresh([]); else editBody.replaceChildren();
+        editEmpty?.remove();
+        editEmpty = K.empty({
+          title: filterText ? "No matching rows" : "No targets in this scope",
+          text: filterText ? "Try a different filter or clear the search box." : "Switch scope or place schematic components to edit their parameters.",
+          actions: filterText ? [K.button("Clear filter", {size: "sm", run: () => { search.value = ""; applyFilter(""); search.focus(); }})] : [],
+          centred: true
+        });
+        editWrap.append(editEmpty);
+        editWindow.refresh([]);
         return;
       }
       editTable.hidden = false;
-      editEmptyHost.hidden = true;
-      if (editWindow) {
-        editWindow.refresh(visibleRows);
-      } else {
-        const frag = document.createDocumentFragment();
-        visibleRows.forEach((r, idx) => { const tr = el("tr"); paintEditRow(tr, r, idx); frag.append(tr); });
-        editBody.replaceChildren(frag);
-      }
+      editEmpty?.remove(); editEmpty = null;
+      editWindow.refresh(visibleRows);
     }
 
     function renderPreview() {
       previewRows = session.preview().changes;
-      const hr = el("tr");
-      previewAll = el("input", null, "ui-checkbox"); previewAll.type = "checkbox"; previewAll.setAttribute("aria-label", "Accept all changes");
-      previewAll.onchange = () => { session.setAllAccepted(previewAll.checked); render(); };
-      const th0 = el("th", null, "pm-check-col"); th0.scope = "col"; th0.append(previewAll); hr.append(th0);
-      for (const h of ["Sheet", "Target", "Parameter", "Action", "Before", "After"]) { const th = el("th", h); th.scope = "col"; hr.append(th); }
-      previewHead.replaceChildren(hr);
       syncPreviewAll();
-      if (!previewRows.length) {
-        previewTable.hidden = true;
-        previewEmptyHost.hidden = false;
-        previewEmptyHost.replaceChildren(makeEmpty("No staged changes", "Edit cells in Parameters to preview changes before applying."));
-        if (previewWindow) previewWindow.refresh([]); else previewBody.replaceChildren();
-        return;
-      }
-      previewTable.hidden = false;
-      previewEmptyHost.hidden = true;
-      if (previewWindow) {
-        previewWindow.refresh(previewRows);
-      } else {
-        const frag = document.createDocumentFragment();
-        previewRows.forEach((c, idx) => { const tr = el("tr"); paintPreviewRow(tr, c, idx); frag.append(tr); });
-        previewBody.replaceChildren(frag);
-      }
+      previewTable.hidden = !previewRows.length;
+      previewEmpty.hidden = !!previewRows.length;
+      previewWindow.refresh(previewRows);
     }
 
     function render() {
@@ -745,13 +673,14 @@ globalThis.WaffleParameterManager = (() => {
       if (view === "edit") renderEdit(); else renderPreview();
     }
 
+    dlg.append(head, toolbar, bodyWrap, foot);
     render();
     WaffleShell.openDialog(dlg, {
-      title: head, body: [toolbar, bodyWrap], actions: foot, initialFocus: search,
+      title, body: [toolbar, bodyWrap], actions: foot, initialFocus: search,
       onClose: () => {
         if (searchTimer) { clearTimeout(searchTimer); searchTimer = 0; }
-        editWindow?.dispose();
-        previewWindow?.dispose();
+        editWindow.dispose();
+        previewWindow.dispose();
       }
     });
     return dlg;

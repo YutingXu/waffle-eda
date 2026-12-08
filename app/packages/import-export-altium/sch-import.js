@@ -565,15 +565,16 @@ globalThis.WaffleSCH = (() => {
           addItem({id:A.id(),kind:"noerc",...xy(position),...(checks?.length?{checks}:{}),...(sym&&sym!=="cross"?{symbol:sym}:{}),...(color&&color!=="#ff0000"?{color}:{})},idx);
           recognized++;continue;
         }
+        const cornerRect = () => { const end = at(r, "CORNER"); return {x: Math.min(position[0], end[0]), y: Math.min(position[1], end[1]), w: Math.max(.5, Math.abs(end[0] - position[0])), h: Math.max(.5, Math.abs(end[1] - position[1]))}; };
+        const entryProps = () => { const harnessType = r.HARNESSTYPE ? String(r.HARNESSTYPE).trim() : ""; return {name: r.NAME || "", side: ["left", "right", "top", "bottom"][numeric(r.SIDE)] || "left", offset: numeric(r.DISTANCEFROMTOP) * 2.54 + numeric(r.DISTANCEFROMTOP_FRAC1) * .0000254, ...(harnessType ? {harnessType} : {})}; };
         if(t===211 && doc && !c){
-          const end=at(r,"CORNER"),x=Math.min(position[0],end[0]),y=Math.min(position[1],end[1]);
-          addItem({id:A.id(),kind:"compilemask",x,y,w:Math.max(.5,Math.abs(end[0]-position[0])),h:Math.max(.5,Math.abs(end[1]-position[1])),...(r.COLLAPSED==="T"||r.ENABLED==="F"?{enabled:false}:{})},idx);
+          addItem({id:A.id(),kind:"compilemask",...cornerRect(),...(r.COLLAPSED==="T"||r.ENABLED==="F"?{enabled:false}:{})},idx);
           recognized++;continue;
         }
         if(t===225 && doc && !c){
           const pts=vertices(r);
           if(pts.length>=3){const b=A.bounds(pts);addItem({id:A.id(),kind:"blanket",x:b[0],y:b[1],w:Math.max(.5,b[2]-b[0]),h:Math.max(.5,b[3]-b[1]),points:pts},idx);}
-          else{const end=at(r,"CORNER"),x=Math.min(position[0],end[0]),y=Math.min(position[1],end[1]);addItem({id:A.id(),kind:"blanket",x,y,w:Math.max(.5,Math.abs(end[0]-position[0])),h:Math.max(.5,Math.abs(end[1]-position[1]))},idx);}
+          else addItem({id:A.id(),kind:"blanket",...cornerRect()},idx);
           recognized++;continue;
         }
         if(t===15 && doc && !c){
@@ -585,11 +586,7 @@ globalThis.WaffleSCH = (() => {
           const s=sheetSymbols.get(owner);
           if(t===32)s.name=r.TEXT||s.name;
           else if(t===33)s.file=r.TEXT||"";
-          else{
-            const harnessType=r.HARNESSTYPE?String(r.HARNESSTYPE).trim():"";
-            s.entries.push({id:ids?ids.record(r,"entry",{owner:s.id,name:r.NAME||"",side:r.SIDE}):A.id(),name:r.NAME||"",side:["left","right","top","bottom"][numeric(r.SIDE)]||"left",
-              offset:numeric(r.DISTANCEFROMTOP)*2.54+numeric(r.DISTANCEFROMTOP_FRAC1)*.0000254,io:["unspecified","output","input","bidirectional"][numeric(r.IOTYPE)]||"unspecified",...(harnessType?{harnessType}:{})});
-          }
+          else s.entries.push({id:ids?ids.record(r,"entry",{owner:s.id,name:r.NAME||"",side:r.SIDE}):A.id(),...entryProps(),io:["unspecified","output","input","bidirectional"][numeric(r.IOTYPE)]||"unspecified"});
           recognized++;continue;
         }
         if(t===215 && doc && !c){
@@ -605,11 +602,7 @@ globalThis.WaffleSCH = (() => {
           kept();
           const hc=harnessConnectors.get(owner);
           if(t===217){const txt=String(r.TEXT||"").trim();if(txt)hc.harnessType=txt;}
-          else{
-            const harnessType=r.HARNESSTYPE?String(r.HARNESSTYPE).trim():"";
-            hc.entries.push({id:ids?ids.record(r,"hentry",{owner:hc.id,name:r.NAME||"",side:r.SIDE}):A.id(),name:r.NAME||"",side:["left","right","top","bottom"][numeric(r.SIDE)]||"left",
-              offset:numeric(r.DISTANCEFROMTOP)*2.54+numeric(r.DISTANCEFROMTOP_FRAC1)*.0000254,...(harnessType?{harnessType}:{})});
-          }
+          else hc.entries.push({id:ids?ids.record(r,"hentry",{owner:hc.id,name:r.NAME||"",side:r.SIDE}):A.id(),...entryProps()});
           recognized++;continue;
         }
         if(t===218 && doc && !c){

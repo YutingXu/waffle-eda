@@ -8,18 +8,14 @@ globalThis.WaffleAutoWire = (() => {
   const eps = 1e-4;
 
   function simplify(pts) {
-    const out = [];
-    for (const p of pts) {
-      if (!out.length || Math.hypot(p[0] - out[out.length - 1][0], p[1] - out[out.length - 1][1]) > 1e-6) out.push(p);
-    }
     const clean = [];
-    for (let i = 0; i < out.length; i++) {
+    for (const p of pts) {
+      if (clean.length && Math.hypot(p[0] - clean[clean.length - 1][0], p[1] - clean[clean.length - 1][1]) <= 1e-6) continue;
       if (clean.length >= 2) {
-        const a = clean[clean.length - 2], b = clean[clean.length - 1], c = out[i];
-        const col = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) < 1e-6;
-        if (col) {clean[clean.length - 1] = c; continue;}
+        const a = clean[clean.length - 2], b = clean[clean.length - 1];
+        if (Math.abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) < 1e-6) { clean[clean.length - 1] = p; continue; }
       }
-      clean.push(out[i]);
+      clean.push(p);
     }
     return clean;
   }
@@ -83,20 +79,15 @@ globalThis.WaffleAutoWire = (() => {
             Math.ceil((b[1] + margin) / g), Math.floor((b[3] - margin) / g));
         }
       } else if (item.kind === "wire" && item.points?.length >= 2) {
+        const addSeg = (segs, c, a0, b0) => {
+          const ic = Math.round(c / g);
+          if (Math.abs(ic * g - c) < g * 0.35) segs.push(ic, Math.ceil(Math.min(a0, b0) / g), Math.floor(Math.max(a0, b0) / g));
+        };
         for (const pt of item.points) addBlock(pt);
         for (let n = 1; n < item.points.length; n++) {
           const a = item.points[n - 1], b = item.points[n];
-          if (Math.abs(a[1] - b[1]) < eps) {
-            const iy = Math.round(a[1] / g);
-            if (Math.abs(iy * g - a[1]) < g * 0.35) {
-              hSegs.push(iy, Math.ceil(Math.min(a[0], b[0]) / g), Math.floor(Math.max(a[0], b[0]) / g));
-            }
-          } else if (Math.abs(a[0] - b[0]) < eps) {
-            const ix = Math.round(a[0] / g);
-            if (Math.abs(ix * g - a[0]) < g * 0.35) {
-              vSegs.push(ix, Math.ceil(Math.min(a[1], b[1]) / g), Math.floor(Math.max(a[1], b[1]) / g));
-            }
-          }
+          if (Math.abs(a[1] - b[1]) < eps) addSeg(hSegs, a[1], a[0], b[0]);
+          else if (Math.abs(a[0] - b[0]) < eps) addSeg(vSegs, a[0], a[1], b[1]);
         }
       } else if (item.kind === "junction" || item.kind === "netlabel") {
         addBlock([item.x, item.y]);
@@ -112,40 +103,17 @@ globalThis.WaffleAutoWire = (() => {
     const W = A();
     if (!gridPts.length) return simplify(W.pathBetween(from, to));
     const out = gridPts.map(p => p.slice());
-    const sPt = out[0];
-    if (!W.same(from, sPt)) {
-      if (out.length >= 2) {
-        const next = out[1];
-        if (Math.abs(sPt[1] - next[1]) < eps) {
-          out[0] = [from[0], sPt[1]];
-          out.unshift(from.slice());
-        } else if (Math.abs(sPt[0] - next[0]) < eps) {
-          out[0] = [sPt[0], from[1]];
-          out.unshift(from.slice());
-        } else {
-          out.unshift(from.slice(), [from[0], sPt[1]]);
-        }
-      } else {
-        out.unshift(from.slice(), [from[0], sPt[1]]);
-      }
-    }
-    const ePt = out[out.length - 1];
-    if (!W.same(to, ePt)) {
-      if (out.length >= 2) {
-        const prev = out[out.length - 2];
-        if (Math.abs(ePt[1] - prev[1]) < eps) {
-          out[out.length - 1] = [to[0], ePt[1]];
-          out.push(to.slice());
-        } else if (Math.abs(ePt[0] - prev[0]) < eps) {
-          out[out.length - 1] = [ePt[0], to[1]];
-          out.push(to.slice());
-        } else {
-          out.push([to[0], ePt[1]], to.slice());
-        }
-      } else {
-        out.push([to[0], ePt[1]], to.slice());
-      }
-    }
+    const jog = (pt, end, nb) => nb && Math.abs(end[0] - nb[0]) < eps ? [end[0], pt[1]] : [pt[0], end[1]];
+    const attach = (pt, atEnd) => {
+      const idx = atEnd ? out.length - 1 : 0, end = out[idx];
+      if (W.same(pt, end)) return;
+      const nb = out.length >= 2 ? out[atEnd ? idx - 1 : 1] : null, corner = jog(pt, end, nb);
+      const aligned = nb && (Math.abs(end[1] - nb[1]) < eps || Math.abs(end[0] - nb[0]) < eps);
+      if (aligned) out[idx] = corner; else if (atEnd) out.push(corner); else out.unshift(corner);
+      if (atEnd) out.push(pt.slice()); else out.unshift(pt.slice());
+    };
+    attach(from, false);
+    attach(to, true);
     return simplify(out);
   }
 
@@ -229,14 +197,9 @@ globalThis.WaffleAutoWire = (() => {
 
     const startCell = idx(s[0], s[1]), goalCell = idx(t[0], t[1]);
     const h = (ix, iy) => Math.abs(ix - t[0]) + Math.abs(iy - t[1]);
-    const startH = h(s[0], s[1]);
-    for (let d = 0; d < 4; d++) {
-      const st = startCell * 4 + d;
-      gScore[st] = 0;
-      parent[st] = -1;
-      gGen[st] = gen;
-      push(startH, st);
-    }
+    const startSt = startCell * 4;
+    gScore[startSt] = 0; parent[startSt] = -1; gGen[startSt] = gen;
+    push(h(s[0], s[1]), startSt);
 
     let bestGoal = -1, expanded = 0, limit = Math.min(totalStates, 90000);
     while (heapF.length && expanded++ < limit) {
@@ -297,56 +260,32 @@ globalThis.WaffleAutoWire = (() => {
     const s = [Math.round(from[0] / g), Math.round(from[1] / g)];
     const t = [Math.round(to[0] / g), Math.round(to[1] / g)];
     if (s[0] === t[0] && s[1] === t[1]) {
-      if (Math.abs(from[0] - to[0]) > eps && Math.abs(from[1] - to[1]) > eps) {
-        return simplify([from.slice(), [to[0], from[1]], to.slice()]);
-      }
-      return simplify([from.slice(), to.slice()]);
+      return simplify(Math.abs(from[0] - to[0]) > eps && Math.abs(from[1] - to[1]) > eps
+        ? [from.slice(), [to[0], from[1]], to.slice()] : [from.slice(), to.slice()]);
     }
-    const gridPts = routeGrid(doc, defs, s, t, g, opts);
-    if (!gridPts) return simplify(W.pathBetween(from, to));
-    return attachEndpoints(gridPts, from, to);
+    const cache = opts.cache, key = cache ? s[0] + "," + s[1] + ":" + t[0] + "," + t[1] : null;
+    let gridPts;
+    if (cache && cache.lastCellKey === key) gridPts = cache.lastGridPts;
+    else {
+      gridPts = routeGrid(doc, defs, s, t, g, opts);
+      if (cache) { cache.lastCellKey = key; cache.lastGridPts = gridPts; }
+    }
+    return gridPts ? attachEndpoints(gridPts, from, to) : simplify(W.pathBetween(from, to));
   }
 
   // ------------------------------------------------------------------ interactive tool
-  let host = null, origin = null, runToken = 0, session = null;
+  let host = null, runToken = 0, session = null;
   function clearSession(token = null) {
     if (token != null && session?.token !== token) return;
     if (session?.rafId) (globalThis.cancelAnimationFrame || clearTimeout)(session.rafId);
     session = null;
-    origin = null;
   }
   function overlay() {
     return (ctx, o) => {
-      if (!origin || !host) return;
-      const p = host.pointer?.(); if (!p) return;
-      const d = host.doc(); if (d?.kind !== "schematic") return;
-      let pts;
-      if (session && session.doc === d && session.origin === origin) {
-        const g = session.grid;
-        const tx = Math.round(p[0] / g), ty = Math.round(p[1] / g);
-        const key = tx + "," + ty;
-        if (session.lastCellKey !== key) {
-          session.lastCellKey = key;
-          if (session.startCell[0] === tx && session.startCell[1] === ty) {
-            session.lastGridPts = null;
-            session.sameCell = true;
-          } else {
-            session.sameCell = false;
-            session.lastGridPts = routeGrid(d, host.defs(), session.startCell, [tx, ty], g, {obstacles: session.obstacles});
-          }
-        }
-        if (session.sameCell) {
-          pts = Math.abs(origin[0] - p[0]) > eps && Math.abs(origin[1] - p[1]) > eps
-            ? simplify([origin.slice(), [p[0], origin[1]], p.slice()])
-            : simplify([origin.slice(), p.slice()]);
-        } else if (session.lastGridPts) {
-          pts = attachEndpoints(session.lastGridPts, origin, p);
-        } else {
-          pts = simplify(A().pathBetween(origin, p));
-        }
-      } else {
-        pts = route(d, host.defs(), origin, p);
-      }
+      if (!session || !host) return;
+      const p = host.pointer?.(), d = host.doc();
+      if (!p || d?.kind !== "schematic" || session.doc !== d) return;
+      const pts = route(d, host.defs(), session.origin, p, {obstacles: session.obstacles, grid: session.grid, cache: session});
       if (pts.length < 2) return;
       ctx.save();
       ctx.strokeStyle = globalThis.WaffleSchAppearance?.wire || "#000080";
@@ -365,12 +304,7 @@ globalThis.WaffleAutoWire = (() => {
     if (token !== runToken || !a || host.doc() !== d) return;
     const g = Math.max(0.254, d?.grid || 1.27);
     const obstacles = prepareObstacles(d, host.defs(), g);
-    origin = a;
-    const curSession = session = {
-      token, doc: d, origin: a, grid: g, obstacles,
-      startCell: [Math.round(a[0] / g), Math.round(a[1] / g)],
-      lastCellKey: null, lastGridPts: null, sameCell: false, rafId: 0
-    };
+    const curSession = session = {token, doc: d, origin: a, grid: g, obstacles, lastCellKey: null, lastGridPts: null, rafId: 0};
     const c = host.canvas?.();
     const raf = globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16));
     const move = () => {
@@ -408,7 +342,7 @@ globalThis.WaffleAutoWire = (() => {
     const reset = () => { runToken++; clearSession(); };
     if (h.onProjectScope) h.onProjectScope(s => s.add(reset));
     else h.on?.("replace", reset);
-    h.addRenderer?.((d, info) => origin && info?.active && d?.kind === "schematic" ? {overlay: overlay()} : null);
+    h.addRenderer?.((d, info) => session && info?.active && d?.kind === "schematic" ? {overlay: overlay()} : null);
     h.registerAction?.("sch-auto-wire", run);
   }
   globalThis.WaffleNavCommon?.ready(attach);
