@@ -282,6 +282,25 @@ test("a crosstalk finding names the nearest segment of its aggressor, whichever 
   s.ed.edit(() => { z.points = [[40, 9.5], [40, 10.8]]; }, s.on([z])); s.check("moved along");
   s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(z), 1); }, s.on([z])); s.check("removed");
 });
+test("a via's rows read again after the copper under its track changed read the track's pieces as they are", () => {
+  // CLK1 changes from Top to Inner 2 at v1, both over planes; a GND via 1 mm off stitches it. The via
+  // is read again when the GND via moves (its tracks' pieces are kept with the net), then the plane
+  // under the Top track's end is cut back (the track is read again, the via with it), then the GND
+  // via moves again (the via alone is read again, from the pieces kept for its tracks).
+  const s = session(() => plainBoard([track("t1", "CLK1", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK1", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    track("t2", "CLK1", "Inner 2", [[20, 10], [40, 10]]), {id: "s1", kind: "via", net: "GND", x: 20, y: 11, diameter: .6, drill: .3, layer: "Multi"}]));
+  s.check("open");
+  const s1 = s.doc.items.find(i => i.id === "s1");
+  s.ed.edit(() => { s1.x = 20.3; }, s.on([s1])); s.check("the stitching via moved");
+  const g1 = s.doc.items.find(i => i.id === "g1"), all = g1.points;
+  s.ed.edit(() => { g1.points = rect(0, 0, 15, 40); }, s.on([g1])); let res = s.check("the plane cut back from under the track's end");
+  const rows = () => res.insights.filter(x => x.check === "returnPlane" && x.objects.includes("v1")).map(x => x.message).join();
+  const cut = rows();
+  s.ed.edit(() => { s1.x = 20.6; }, s.on([s1])); res = s.check("the stitching via moved again");
+  assert.equal(rows(), cut, "the via reads the track over the void");
+  s.ed.edit(() => { g1.points = all; }, s.on([g1])); s.check("the plane put back");
+  s.ed.edit(() => { s1.x = 20.2; }, s.on([s1])); s.check("the stitching via moved once more");
+});
 test("partial vias in a chain are read as one layer change, as the chain gains and loses a via", () => {
   // CLK2 goes Top → Inner 2 through a blind via and on to Bottom through a buried one 1 mm away,
   // joined on Inner 2: one layer change Top → Bottom, read at the chain's first via.
