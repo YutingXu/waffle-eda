@@ -606,7 +606,16 @@
   // Units are a display and entry concern; the model stays in millimetres.
   const U=A.units,unit=()=>U.normal(project.units),len=(mm,digits)=>U.format(mm,unit(),digits),unitLabel=name=>name+" ("+unit()+")";
   const coordX=$("coord-x"),coordY=$("coord-y"),coordinatePrecision={fixed:true};
+  // The readout shows the last point in the next frame, once for all the moves before it.
+  let coordsDue=false,coordsAt=null;
   function showCoords(p){
+    coordsAt=p;
+    if(coordsDue)return;
+    coordsDue=true;
+    requestAnimationFrame(()=>{coordsDue=false;writeCoords(coordsAt);});
+  }
+  function writeCoords(p){
+    coordsAt=p;
     if(p&&globalThis.WaffleBoardShape&&pcb())p=WaffleBoardShape.toUser(doc(),p);
     const u=unit(),mm=u==="mm",digits=mm?2:1,precision=mm?coordinatePrecision:undefined;
     const x=p?U.format(p[0],u,digits,precision):"—",y=p?U.format(p[1],u,digits,precision):"—";
@@ -625,7 +634,7 @@
     const next=unit()==="mil"?"mm":"mil";
     if(next==="mil")project.units="mil";else delete project.units;
     // (Every readout changes its unit: they are brought up to date with the status line that names the new one.)
-    change({touched:{fields:["units"]}});flushChrome();if(pointer)showCoords(pointer);
+    change({touched:{fields:["units"]}});flushChrome();if(pointer)writeCoords(pointer);
     info("Units "+(next==="mil"?"mils":"millimetres")+" · "+gridText());
   }
   const gridText=()=>"Snap grid "+len(doc().grid);

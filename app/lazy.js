@@ -1078,7 +1078,12 @@ globalThis.WaffleLazy = (() => {
   const leavingReplays=new WeakSet(),abandoned=new WeakSet();
   let leaving=null;
   const runningCommits=()=>[...numericCommits,...globalThis.WaffleNumericFields?.inFlight?.() || []].filter(c=>!abandoned.has(c));
-  const numericBusy=()=>runningCommits().length>0;
+  const numericBusy=()=>{
+    for(const c of numericCommits)if(!abandoned.has(c))return true;
+    const flying=globalThis.WaffleNumericFields?.inFlight?.();
+    if(flying)for(const c of flying)if(!abandoned.has(c))return true;
+    return false;
+  };
   const numericDraft=input=>input?.tagName==="INPUT" && !!(globalThis.WaffleNumericFields?.draft?.(input) || input.waffleNumericWaiting && input.waffleNumericEdited);
   const eventDoc = e => e?.target?.ownerDocument || (e?.target?.nodeType === 9 ? e.target : doc());
   function openModals(d = doc()) {

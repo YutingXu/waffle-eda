@@ -368,6 +368,54 @@ module.exports = async function viewsFrame(browser) {
       "moving a via works out the states of its own slots and its connection lines alone (" + JSON.stringify(gpu) + ")");
 
     assert.deepEqual(errors, []);
+    // The coordinate readout follows the pointer in the frame, once for all the moves before it.
+    const readout = await page.evaluate(() => {
+      globalThis.__coordAtEnd = null;
+      addEventListener("pointermove", () => { __coordAtEnd = document.getElementById("coord-x").textContent; }, {once: true});
+      return document.getElementById("coord-x").textContent;
+    });
+    await page.mouse.move(target.x + 60, target.y);
+    const readAfter = await page.evaluate(async () => { const atEnd = __coordAtEnd; await __frames(); return {atEnd, after: document.getElementById("coord-x").textContent}; });
+    assert.equal(readAfter.atEnd, readout, "a pointer move leaves the readout to the frame");
+    assert.notEqual(readAfter.after, readout, "which shows the new point: " + JSON.stringify([readout, readAfter]));
+    // A drag that snaps to another via marks it on the overlay in the frame, without painting the board's canvas.
+    const snapTo = await page.evaluate(async () => {
+      const h = WaffleNavHost, c = h.canvas(), b = c.getBoundingClientRect(), view = h.view(), d = h.doc(), defs = h.defs();
+      // Two vias of their own, 60 px apart, where nothing else is near.
+      const free = (x, y) => [[0, 0], [60, 0]].every(([dx, dy]) => { const w = view.screenToWorld([x + dx, y + dy]), r = 30 / view.scale(); return !view.query(d, defs, [w[0] - r, w[1] - r, w[0] + r, w[1] + r]).some(i => i.kind !== "polygon"); });
+      let at = null;
+      for (let y = 60; y < c.clientHeight - 60 && !at; y += 20) for (let x = 60; x < c.clientWidth - 120 && !at; x += 20) if (free(x, y)) at = [x, y];
+      const [a, o] = [at, [at[0] + 60, at[1]]].map((s, k) => { const w = view.screenToWorld(s); return {id: "snap-probe-" + k, kind: "via", x: w[0], y: w[1], diameter: .6, drill: .3, net: ""}; });
+      h.edit(() => { d.items.push(a, o); }, "Add", [a, o]);
+      h.select([]); h.flushChrome(); await __frames();
+      const on = v => { const [x, y] = view.worldToScreen([v.x, v.y]); return [b.left + x, b.top + y]; };
+      return {from: on(a), to: on(o), canvas: [b.left, b.top]};
+    });
+    await page.mouse.move(snapTo.from[0], snapTo.from[1]);
+    // The overlay is sized and placed from the editor's measure of the canvas: the frame's callbacks read no
+    // canvas's size from the page.
+    await page.evaluate(() => {
+      const raf = requestAnimationFrame, c = WaffleNavHost.canvas(), reads = [];
+      let inFrame = 0;
+      globalThis.requestAnimationFrame = f => raf.call(globalThis, t => { inFrame++; try { return f(t); } finally { inFrame--; } });
+      for (const k of ["clientWidth", "clientHeight"]) { const d = Object.getOwnPropertyDescriptor(Element.prototype, k); Object.defineProperty(c, k, {configurable: true, get() { if (inFrame) reads.push(k); return d.get.call(this); }}); }
+      globalThis.__sizeReads = {reads, stop() { globalThis.requestAnimationFrame = raf; delete c.clientWidth; delete c.clientHeight; }};
+    });
+    await page.mouse.down();
+    for (let s = 1; s <= 6; s++) { await page.mouse.move(snapTo.from[0] + (snapTo.to[0] + 3 - snapTo.from[0]) * s / 6, snapTo.from[1] + (snapTo.to[1] + 2 - snapTo.from[1]) * s / 6); await page.evaluate(() => __frames()); }
+    const sizeReads = await page.evaluate(() => { __sizeReads.stop(); return __sizeReads.reads; });
+    const mark = await page.evaluate(([x, y, left, top]) => {
+      const o = document.querySelector(".pcb-edit-overlay"); if (!o) return -1;
+      const r = o.getBoundingClientRect(), k = o.width / r.width, g = o.getContext("2d");
+      const data = g.getImageData(Math.round((x - r.left - 12) * k), Math.round((y - r.top - 12) * k), Math.round(25 * k), Math.round(25 * k)).data;
+      let ink = 0; for (let n = 3; n < data.length; n += 4) if (data[n]) ink++;
+      return ink;
+    }, [...snapTo.to, ...snapTo.canvas]);
+    await page.keyboard.press("Escape"); await page.mouse.up();
+    await page.evaluate(async () => { WaffleNavHost.act("undo"); await __frames(); });
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.some(i => i.id.startsWith("snap-probe-"))), false, "the probe vias are gone again");
+    assert.ok(mark > 10, "the snap mark is drawn at the via the drag snaps to: " + mark);
+    assert.deepEqual(sizeReads, [], "the drag's frames read no canvas size from the page");
     console.log("PASS views follow an action in its frame, once for all actions since the last; flushChrome brings them at once; online DRC asks at once, then once per frame");
   } finally {
     await context.close();

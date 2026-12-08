@@ -340,7 +340,13 @@ for (const size of [12, 3000]) test("parts by definition: the projections answer
     {id: "b", kind: "pcb", name: "Board", items: Array.from({length: size}, (_, k) => make(k, "b"))}]};
   const E = editor(p);
   const scan = ids => { const want = new Set(ids), out = []; for (const d of p.documents) for (const i of d.items) if (i.kind === "part" && want.has(i.def)) out.push(d.id + ":" + i.id); return out; };
-  const read = (ids, left) => { const r = U.partsOf(p, ids, left); assert.ok(r, "the journal answers"); return r.map(([d, i]) => d.id + ":" + i.id); };
+  // (Asked whether any part uses them, it gives one of those parts, or none.)
+  const read = (ids, left) => {
+    const r = U.partsOf(p, ids, left), one = U.partsOf(p, ids, left, true); assert.ok(r && one, "the journal answers");
+    const all = r.map(([d, i]) => d.id + ":" + i.id), some = one.map(([d, i]) => d.id + ":" + i.id);
+    assert.ok(some.length === Math.min(1, all.length) && (!all.length || all.includes(some[0])), "any part: " + some + " of " + all.length);
+    return all;
+  };
   const pick = () => { const n = 1 + rnd(3), out = new Set(); while (out.size < n) out.add(defs[rnd(defs.length)]); return [...out]; };
   let nid = 0;
   for (let s = 0; s < 220; s++) {

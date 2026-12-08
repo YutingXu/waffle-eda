@@ -525,14 +525,23 @@ globalThis.WafflePCBEdit = (() => {
    */
   function objectSnap(doc, defs, p, o = {}) {
     const k = o.kinds || snapPrefs, r = o.radius, x = p[0], y = p[1];
-    let best = null, d2 = r * r;
-    const consider = (q, kind, id) => { const dx = q[0] - x, dy = q[1] - y, d = dx * dx + dy * dy; if (d < d2) { d2 = d; best = {point: [q[0], q[1]], kind, id}; } };
+    let best = null, d2 = r * r, item = null, shown = 0;
+    // An object's visibility is asked only when one of its hotspots is nearer than the best so far
+    // (shown: 0 not asked yet, 1 visible, -1 not).
+    const consider = (q, kind, id) => {
+      const dx = q[0] - x, dy = q[1] - y, d = dx * dx + dy * dy;
+      if (!(d < d2)) return;
+      if (!shown) shown = !o.visible || o.visible(item) ? 1 : -1;
+      if (shown > 0) { d2 = d; best = {point: [q[0], q[1]], kind, id}; }
+    };
     const items = o.query ? o.query([x - r, y - r, x + r, y + r]) : doc.items, ex = o.exclude, Aw = A().world;
-    for (const i of items) {
-      if (ex && ex.has(i.id) || o.visible && !o.visible(i)) continue;
+    for (let n = 0; n < items.length; n++) {
+      const i = items[n];
+      if (ex && ex.has(i.id)) continue;
+      item = i; shown = 0;
       if (i.kind === "via") { if (k.vias) consider([i.x, i.y], "via", i.id); }
       else if (i.kind === "pad") { if (k.pads) consider([i.x, i.y], "pad", i.id); }
-      else if (i.kind === "track") { if (k.tracks) for (const q of i.points) consider(q, "track", i.id); }
+      else if (i.kind === "track") { if (k.tracks) for (let m = 0; m < i.points.length; m++) consider(i.points[m], "track", i.id); }
       else if (i.kind === "part" && k.pads) {
         const fp = defs.get(i.def)?.footprint; if (!fp) continue;
         if (Math.abs(i.x - x) > r + 60 || Math.abs(i.y - y) > r + 60) continue;
@@ -546,6 +555,7 @@ globalThis.WafflePCBEdit = (() => {
         }
       }
     }
+    item = null; shown = 1;
     if (k.outline && Array.isArray(doc.outline)) for (const q of doc.outline) consider(q, "outline", null);
     return best;
   }
@@ -720,9 +730,12 @@ globalThis.WafflePCBEdit = (() => {
       if (!hud && !snapMark && !overlayCanvas) return;
       if (!hud && !snapMark && !drawn.length) return;
       const g = ensureOverlay(); if (!g) return;
-      const c = ctx.canvas(), w = c.clientWidth, h = c.clientHeight, dpr = Math.max(1, Math.min(4, globalThis.devicePixelRatio || 1));
+      // Where the board's canvas is, as the editor measured it for the frame (the layout is not read here, in
+      // the frame's callbacks); read from the page when it was never measured.
+      const c = ctx.canvas(), m = ctx.view().measured?.(), dpr = Math.max(1, Math.min(4, globalThis.devicePixelRatio || 1));
+      const w = m ? Math.round(m.width) : c.clientWidth, h = m ? Math.round(m.height) : c.clientHeight;
       if (overlayCanvas.width !== Math.round(w * dpr) || overlayCanvas.height !== Math.round(h * dpr)) { overlayCanvas.width = Math.round(w * dpr); overlayCanvas.height = Math.round(h * dpr); overlayCanvas.style.width = w + "px"; overlayCanvas.style.height = h + "px"; drawn = []; }
-      const left = c.offsetLeft + "px", top = c.offsetTop + "px";
+      const left = (m ? m.left : c.offsetLeft) + "px", top = (m ? m.top : c.offsetTop) + "px";
       if (overlayCanvas.style.left !== left) overlayCanvas.style.left = left;
       if (overlayCanvas.style.top !== top) overlayCanvas.style.top = top;
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -769,9 +782,13 @@ globalThis.WafflePCBEdit = (() => {
     }
 
     // ---------- pointer
+    // The overlay follows the pointer in the next frame, once for all the moves before it.
+    let overlayDue = false;
     function pointerMove(p) {
       lastPointer = p;
-      if (hud || snapMark || overlayCanvas) paintOverlay();
+      if (overlayDue || !(hud || snapMark || overlayCanvas)) return;
+      overlayDue = true;
+      (globalThis.requestAnimationFrame || (f => f(0)))(() => { overlayDue = false; paintOverlay(); });
     }
     function pointerDown(p) { origin = p; }
 

@@ -888,6 +888,13 @@ globalThis.WaffleCanvas = (() => {
     if(item.kind==="part")return 3;
     return 4;
   }
+  // A radius about a pad's centre that holds its land and its hole on every layer: NaN for a pad with
+  // rows per layer or an outline of its own, which are always placed.
+  function padReach(pad){
+    if(pad.poly||pad.padStack&&pad.stackMode&&pad.stackMode!=="simple")return NaN;
+    const w=pad.w??pad.diameter,h=pad.h??pad.diameter,drill=pad.drill>0?Math.max(pad.drill,pad.slotLength||0)/2:0;
+    return Math.max(w>0&&h>0?Math.hypot(w,h)/2:0,drill);
+  }
   function distanceToPad(point,pad,layer,declared){
     const g=PCB.padGeometry(pad,layer,declared);
     let d=g&&!g.holeOnly?WaffleResolvedLand.distance(g,point,[g.x,g.y]):Infinity;
@@ -1009,7 +1016,13 @@ globalThis.WaffleCanvas = (() => {
       const dist=Math.hypot(Math.max(box[0]-q[0],q[0]-box[2],0),Math.max(box[1]-q[1],q[1]-box[3],0));
       if(bodyVisible && (dist<=tol||doc.kind==="pcb"&&filtered.pads?.some(p=>p.padStack||p.poly||p.slotLength>p.drill))){
         let nearest=Infinity;
-        for(const pad of filtered.pads || [])nearest=Math.min(nearest,distanceToPad(q,pad,opts.layer||"Top",layerOf(i,pad)));
+        const pads=filtered.pads||[];
+        for(let n=0;n<pads.length;n++){
+          // A pad whose reach about its centre ends farther than the nearest found (or the tolerance) is not placed.
+          const pad=pads[n],reach=padReach(pad);
+          if(Math.hypot(q[0]-pad.x,q[1]-pad.y)-reach>Math.min(nearest,tol)+1e-9)continue;
+          nearest=Math.min(nearest,distanceToPad(q,pad,opts.layer||"Top",layerOf(i,pad)));
+        }
         for(const shape of filtered.shapes)if(shape.kind!=="text" || (doc.kind==="pcb"?!T:!glyphs))nearest=Math.min(nearest,distanceToShape(q,shape));
         for(const pin of filtered.pins || [])if(!pin.hidden)nearest=Math.min(nearest,gap(q,[pin.x,pin.y]));
         if(nearest<=tol)return nearest;
@@ -2517,6 +2530,7 @@ globalThis.WaffleCanvas = (() => {
     function hit(doc,defs,p,opts={}){return rankHits(doc,defs,p,opts,0);}
     function hits(doc,defs,p,opts={},limit=8){return limit>0?rankHits(doc,defs,p,opts,limit):[];}
     // One spatial query. Limit one keeps the scalar best; a longer stack ranks that same walk.
+    const NO_OPENINGS=Object.freeze([]);
     function rankHits(doc,defs,p,opts,limit){
       if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs);
       finishOpeningOverview(doc);
@@ -2573,30 +2587,47 @@ globalThis.WaffleCanvas = (() => {
       // of the other side is given only when no hit is on the current layer or Multi: when there is none and
       // a part or, with such a part found, any object was not judged, the walk below decides.
       if(scalar && doc.kind==="pcb" && nearby.length>1 && cache?.doc===doc){
-        const boxes=cache.boxes,px=1/scale,rows=[];
-        for(let n=0;n<nearby.length;n++){
-          const i=nearby[n];
-          if(!wanted(i))continue;
+        const boxes=cache.boxes,px=1/scale;
+        const row=(i,n,upper,openings)=>{
           const part=i.kind==="part";
-          let upper=part?partPriority:boardVisible(i,opts)?layerRank(boardLayer(i),opts,flipped)/101:-Infinity;
-          const openings=part||opts.contactOnly?[]:PCB.traceOpenings(i,boardLayer(i));
-          for(const opening of openings)if(boardVisible(opening,opts))upper=Math.max(upper,layerRank(opening.layer,opts,flipped)/101);
-          if(upper===-Infinity)continue;
           const b=!i.dimension&&!openings.length&&(part||i.points||i.kind==="via"||i.kind==="pad")?boxes.get(i):null;
           // (Inside its box an object's distance can be as low as less half its width.)
           const away=b?Math.hypot(Math.max(b[0]-p[0],p[0]-b[2],0),Math.max(b[1]-p[1],p[1]-b[3],0)):0,low=away>0?away-px:-Infinity;
-          rows.push({i,n,upper,low});
-        }
-        rows.sort((a,b)=>b.upper-a.upper||a.low-b.low);
+          return {i,n,upper,low};
+        };
+        const byRank=(a,b)=>b.upper-a.upper||a.low-b.low;
         let best=null,bestPriority=-1,bestDistance=Infinity,bestAt=-1,anyStrong=false,aside=null,asideDistance=Infinity,asideAt=-1,passed=false,passedPart=false;
-        for(const r of rows){
-          if(r.upper<bestPriority||r.upper===bestPriority&&r.low>bestDistance){passed=true;passedPart||=r.i.kind==="part";continue;}
-          const j=judge(r.i);
-          if(j.distance>tol)continue;
-          if(j.other){if(j.distance<asideDistance||j.distance===asideDistance&&r.n>asideAt){aside=r.i;asideDistance=j.distance;asideAt=r.n;}continue;}
-          anyStrong||=j.strong;
-          if(j.priority>bestPriority||j.priority===bestPriority&&(j.distance<bestDistance||j.distance===bestDistance&&r.n>bestAt)){best=r.i;bestPriority=j.priority;bestDistance=j.distance;bestAt=r.n;}
+        const walk=rows=>{
+          for(const r of rows){
+            if(r.upper<bestPriority||r.upper===bestPriority&&r.low>bestDistance){passed=true;passedPart||=r.i.kind==="part";continue;}
+            const j=judge(r.i);
+            if(j.distance>tol)continue;
+            if(j.other){if(j.distance<asideDistance||j.distance===asideDistance&&r.n>asideAt){aside=r.i;asideDistance=j.distance;asideAt=r.n;}continue;}
+            anyStrong||=j.strong;
+            if(j.priority>bestPriority||j.priority===bestPriority&&(j.distance<bestDistance||j.distance===bestDistance&&r.n>bestAt)){best=r.i;bestPriority=j.priority;bestDistance=j.distance;bestAt=r.n;}
+          }
+        };
+        // Where a part's rank is above every layer's, the parts come first in that order: when one is hit
+        // there (on a pad or a shape, not its body), nothing else can be, and the rest are never ranked.
+        const partsFirst=partPriority>PCB.topRank/101;
+        if(partsFirst){
+          const parts=[];
+          for(let n=0;n<nearby.length;n++){const i=nearby[n];if(i.kind==="part"&&wanted(i))parts.push(row(i,n,partPriority,NO_OPENINGS));}
+          parts.sort(byRank);walk(parts);
+          if(bestPriority>PCB.topRank/101)return best;
         }
+        const rows=[];
+        for(let n=0;n<nearby.length;n++){
+          const i=nearby[n];
+          const part=i.kind==="part";
+          if(part&&partsFirst||!wanted(i))continue;
+          let upper=part?partPriority:boardVisible(i,opts)?layerRank(boardLayer(i),opts,flipped)/101:-Infinity;
+          const openings=part||opts.contactOnly?NO_OPENINGS:PCB.traceOpenings(i,boardLayer(i));
+          for(const opening of openings)if(boardVisible(opening,opts))upper=Math.max(upper,layerRank(opening.layer,opts,flipped)/101);
+          if(upper===-Infinity)continue;
+          rows.push(row(i,n,upper,openings));
+        }
+        rows.sort(byRank);walk(rows);
         if(anyStrong||!(aside&&passed||passedPart))return aside&&!anyStrong?aside:best;
       }
       let best=null,bestPriority=-1,bestDistance=Infinity,anyStrong=false;const ranked=scalar?null:[];
@@ -2711,6 +2742,8 @@ globalThis.WaffleCanvas = (() => {
       // Where the canvas lies in its stage, as its host measured it with the page laid out. The GPU board layer
       // is placed there without reading the layout in the paint. (A view no host measures reads it there.)
       placed(left,top){I.placedLeft=left;I.placedTop=top;},
+      // The canvas's place in its stage and its size as its host last measured them (placed, resized), or null.
+      measured(){return I.placedLeft==null?null:{left:I.placedLeft,top:I.placedTop,width,height};},
       moving(wheelEnd=false){gesture=wheelEnd?"wheel-end":true;},
       finishMoving(framePending){
         // Keep the last queued pose and leave unrelated queued artwork paints alone.

@@ -101,7 +101,7 @@ globalThis.WaffleGenericDefinitions = (() => {
       unused = new Set();
       for (const id of left) {
         if (fresh.has(id)) continue;
-        const parts = read ? null : journal.partsOf(project, [id], left);
+        const parts = read ? null : journal.partsOf(project, [id], left, true);
         if (parts ? !parts.length : !used(project, id)) unused.add(id);
       }
     } else {

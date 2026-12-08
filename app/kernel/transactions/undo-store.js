@@ -1826,23 +1826,29 @@ globalThis.WaffleUndoStore = (() => {
   // projections, so it costs the items changed since they were last read and the parts it returns.
   // Inside an edit it answers as the project stood when the edit began, the edit's own changes not yet
   // recorded: a part is returned when its definition then was one of ids or of `left` (the definitions
-  // the edit may have moved parts away from) and is one of ids now.
-  function partsOf(project, ids, left) {
+  // the edit may have moved parts away from) and is one of ids now. With `some`, the first such part found
+  // is returned alone (whether any part uses them).
+  function partsOf(project, ids, left, some = false) {
     if (!root || root.ref !== project || dirty || scope || quiet || !Array.isArray(project.documents)) return null;
     const want = ids instanceof Set ? ids : new Set(ids), from = left ? new Set([...want, ...left]) : want, out = [];
     for (const doc of project.documents) {
       if (!doc || !Array.isArray(doc.items)) continue;
       const e = documentItems(doc, project, versionsOf(doc));
       if (!e) return null;
-      let found = null;
+      let found = null, n;
+      // In list order, as a pass over the document would give them: the places the shadow keeps (place()).
+      const at = item => {
+        if (n === undefined) { const docs = root.kids.get("documents"), k = docs?.t === "l" ? docs.refs.indexOf(doc) : -1; n = k >= 0 ? docs.vals[k]?.kids?.get("items") : null; }
+        const i = n?.t === "a" ? place(n, item) : -1; return i >= 0 && doc.items[i] === item ? i : doc.items.indexOf(item);
+      };
       for (const id of from) {
         const m = e.uses.get(id);
-        if (m) for (const item of m.values()) if (item.kind === "part" && want.has(item.def)) (found ??= new Set()).add(item);
+        if (m) for (const item of m.values()) if (item.kind === "part" && want.has(item.def)) {
+          if (some) { if (at(item) >= 0) return [[doc, item]]; continue; }
+          (found ??= new Set()).add(item);
+        }
       }
       if (!found) continue;
-      // In list order, as a pass over the document would give them: the places the shadow keeps (place()).
-      const docs = root.kids.get("documents"), k = docs?.t === "l" ? docs.refs.indexOf(doc) : -1, n = k >= 0 ? docs.vals[k]?.kids?.get("items") : null;
-      const at = item => { const i = n?.t === "a" ? place(n, item) : -1; return i >= 0 && doc.items[i] === item ? i : doc.items.indexOf(item); };
       // A part the edit took out of its document is not there any more.
       const list = [...found].map(item => [at(item), item]).filter(x => x[0] >= 0).sort((a, b) => a[0] - b[0]);
       for (const x of list) out.push([doc, x[1]]);
