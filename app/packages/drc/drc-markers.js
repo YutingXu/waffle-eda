@@ -116,18 +116,17 @@ globalThis.WaffleDRCMarkers = (() => {
   function visibleList(doc, defs, list, {hidden = null, selectable = null, rev = null, view = null, preview = null, publication = null, focused = null} = {}, eligibility = null) {
     return rowViews(rowsOf(doc, defs, list, rev, preview, publication), {hidden, selectable, view, publication, focused}, eligibility);
   }
-  function rowViews(entry, {hidden, selectable, view, publication, focused = null}, eligibility, members = null) {
+  // views: a pane's resolved rows (eligibilityFor), by row object.
+  function rowViews(entry, {hidden, selectable, view, publication, focused = null}, views, members = null) {
     const out = [];
     if (!entry) return out;
-    let cached = eligibility?.get(entry);
-    if (eligibility && !cached) eligibility.set(entry, cached = []);
     for (let i = 0; i < entry.rows.length; i++) {
       const r = entry.rows[i];
       if (!r || listedOut(r.v, focused) || !(members ? members(r, i) : reaches(r.box, view))) continue;
-      let row = cached?.[i];
+      let row = views?.get(r);
       if (row === undefined) {
         row = rowView(r, hidden, selectable, !!publication);
-        if (cached) cached[i] = row;
+        views?.set(r, row);
       }
       if (row) out.push(row);
     }
@@ -299,15 +298,27 @@ globalThis.WaffleDRCMarkers = (() => {
     try { return R().units.format(v.actual, unit, true); } catch { return v.actual.toFixed(3) + " mm"; }
   }
   const LOD_ROWS = 250, PADDING = P.MAX * 4 + 12;
-  // Camera moves keep layer and selection eligibility. Cache it against the publication, journal and
-  // pane filters. Within that snapshot, resolve newly exposed rows only when their world bounds reach
-  // the current viewport. The exact scale and viewport still decide every cell winner and draw order.
+  // Layer and selection eligibility, kept against the pane's filters. A row's view is resolved once for
+  // its row object: rowsOf replaces the row of a finding whose objects an edit touched, and a new
+  // publication carries the rows it kept, so an edit or a DRC reply resolves only the rows it changed.
+  // Newly exposed rows are resolved only when their world bounds reach the current viewport. The exact
+  // scale and viewport still decide every cell winner and draw order.
   const paneEligibility = new WeakMap();
-  function eligibilityFor(canvas, stamp) {
+  function eligibilityFor(canvas, stamp, doc, seq) {
     if (!canvas || !stamp) return null;
     const old = paneEligibility.get(canvas);
-    if (old?.stamp.length === stamp.length && stamp.every((v, i) => v === old.stamp[i])) return old;
-    const state = {stamp, rows: new WeakMap(), allowed: new Map()};
+    if (old?.stamp.length === stamp.length && stamp.every((v, i) => v === old.stamp[i])) {
+      if (old.seq !== seq) {
+        // An object the journal recorded may now answer the pane's filter differently: forget its
+        // answer, or every answer when the journal cannot say which objects changed.
+        const changed = old.seq != null && seq != null ? globalThis.WaffleUndoStore?.recordedChanges?.(doc, old.seq) : null;
+        if (changed?.ids && changed.items) for (const id of changed.ids) { const item = changed.items.get(id); if (item) old.allowed.delete(item); }
+        else old.allowed = new WeakMap();
+        old.seq = seq;
+      }
+      return old;
+    }
+    const state = {stamp, seq, views: new WeakMap(), allowed: new WeakMap(), index: null};
     paneEligibility.set(canvas, state);
     return state;
   }
@@ -323,7 +334,8 @@ globalThis.WaffleDRCMarkers = (() => {
         ...(o.visual || []), ...(o.hidden || [])] : null;
     const stamp = input && [...input, o.focused, o.hover];
     return planFor(doc, frame, stamp, () => {
-      const eligibility = eligibilityFor(frame.canvas, input);
+      // Eligibility outlives a publication and an edit: only the pane's filters reset it.
+      const eligibility = input && eligibilityFor(frame.canvas, [doc, defs, v.outer, v.library, ...(o.visual || []), ...(o.hidden || [])], doc, v.seq);
       const q = {...o, view: o.view || frame.worldViewport?.(null, PADDING)};
       if (o.selectable && (eligibility || o.publication && (list?.length || 0) + (o.waived?.length || 0) > LOD_ROWS)) {
         const allowed = eligibility?.allowed || new Map();
@@ -336,8 +348,8 @@ globalThis.WaffleDRCMarkers = (() => {
       const z = P.size(frame.scale, "pcb");
       if (cell) return coarsePlan(doc, defs, list, q, frame, z, cell, eligibility);
       if (eligibility) eligibility.index = null;
-      const rows = visibleList(doc, defs, list, q, eligibility?.rows);
-      const waived = visibleList(doc, defs, o.waived, q, eligibility?.rows);
+      const rows = visibleList(doc, defs, list, q, eligibility?.views);
+      const waived = visibleList(doc, defs, o.waived, q, eligibility?.views);
       const overview = rows.length + waived.length > LOD_ROWS && !!frame.worldToScreen;
       const detail = overview ? null : detailMarks(rows, waived, o, z, frame.scale);
       return {rows, waived, overview, ...(overview ? overviewMarks(rows, waived, o, z, frame.scale) : {marks: detail})};
@@ -511,7 +523,7 @@ globalThis.WaffleDRCMarkers = (() => {
     const count = entry?.rows.length || 0, total = count + (exceptions?.rows.length || 0);
     const next = new Int32Array(total).fill(-1), ids = new Int32Array(total).fill(-1);
     const columns = new Map(), cells = [], anchorless = [], listed = [];
-    const active = owner.rows.get(entry), waived = owner.rows.get(exceptions);
+    const views = owner.views;
     const raw = i => i < count ? entry.rows[i] : exceptions.rows[i - count];
     for (let i = 0; i < total; i++) {
       const row = raw(i);
@@ -533,7 +545,7 @@ globalThis.WaffleDRCMarkers = (() => {
       // On a later band, the pane may already have filtered all members.
       // Build those groups in the same pass, without consulting a new object.
       if (bin.complete) {
-        const row = i < count ? active?.[i] : waived?.[i - count];
+        const row = views.get(raw(i));
         if (row === undefined) { bin.complete = false; bin.group = undefined; }
         else bin.group = addIndexedMember(bin.group, row, i);
       }
@@ -553,16 +565,11 @@ globalThis.WaffleDRCMarkers = (() => {
   }
   function indexedRows(index, o, eligibility) {
     const {entry, exceptions, cell, count, cells, columns, raw, next, ids, anchorless, listed} = index, view = o.view;
-    const resolved = e => {
-      let rows = eligibility.rows.get(e);
-      if (!rows && e) eligibility.rows.set(e, rows = []);
-      return rows;
-    };
-    const active = resolved(entry), waived = resolved(exceptions);
+    const views = eligibility.views;
     const resolve = i => {
-      const list = i < count ? active : waived, k = i < count ? i : i - count;
-      let row = list[k];
-      if (row === undefined) list[k] = row = rowView(raw(i), o.hidden, o.selectable, true);
+      const r = raw(i);
+      let row = views.get(r);
+      if (row === undefined) views.set(r, row = rowView(r, o.hidden, o.selectable, true));
       return row;
     };
     const groups = [], outlines = [], admitted = new Uint8Array(cells.length), relevant = new Uint8Array(cells.length);
@@ -625,8 +632,8 @@ globalThis.WaffleDRCMarkers = (() => {
     // The full 2D raster cache still compares ordered rows. The direct GPU,
     // strip, and pointer routes only consume the smaller cell/outline plan.
     const include = (row, i) => i === focus ? focusAdmitted : ids[i] >= 0 ? admitted[ids[i]] : reaches(row.box, view);
-    const rowLists = () => ({rows: rowViews(entry, o, eligibility.rows, include),
-      waived: rowViews(exceptions, o, eligibility.rows, (row, i) => include(row, i + count))});
+    const rowLists = () => ({rows: rowViews(entry, o, views, include),
+      waived: rowViews(exceptions, o, views, (row, i) => include(row, i + count))});
     return {groups, outlines, rowLists, hasRows};
   }
   function coarsePlan(doc, defs, list, o, frame, z, cell, eligibility) {
@@ -643,8 +650,8 @@ globalThis.WaffleDRCMarkers = (() => {
         if (key) relevant.add(key);
       }
       const members = view && (r => reaches(r.box, view) || relevant.has(coarseKey(r.v, cell)));
-      rows = rowViews(entry, o, eligibility?.rows, members);
-      waived = rowViews(exceptions, o, eligibility?.rows, members);
+      rows = rowViews(entry, o, eligibility?.views, members);
+      waived = rowViews(exceptions, o, eligibility?.views, members);
       groups = P.cells([...rows, ...waived], atOf, 1, cell, scoreOf);
       outlines = rows.filter(r => !atOf(r));
     }

@@ -136,13 +136,15 @@ async function checkComposition(page) {
   assert.deepEqual(bandFrame.reads, [stored]);
   assert.deepEqual(bandFrame.labels, [stored]);
   assert.deepEqual(bandFrame.order, [stored]);
-  assert.ok(bandFrame.bands.length && bandFrame.bands.every(pour => pour.id === stored.id), "translucent bands keep the same copper list");
+  // A layer below full opacity is drawn from the GPU's retained geometry (#246): the 2D engine paints no band of it.
+  assert.equal(bandFrame.renderer, "gpu");
+  assert.deepEqual(bandFrame.bands, [], "a translucent layer is not handed to the 2D engine");
   assert.equal(failedGPU.fault, true);
   assert.equal(failedGPU.renderer, "2d");
   assert.deepEqual(failedGPU.reads, [stored], "fallback must not resolve a second list");
   assert.deepEqual(failedGPU.labels, [stored]);
   assert.notDeepEqual(failedGPU.pixel, firstHide.pixel, "fallback paints the resolved copper, not the offscreen decoy");
-  console.log("PASS first live copper preview and one source read across GPU bands, labels and Canvas2D fallback");
+  console.log("PASS first live copper preview and one source read across a translucent GPU frame, labels and Canvas2D fallback");
 }
 
 async function exerciseComposition() {

@@ -220,6 +220,8 @@ void main(){
     // Blob: x, y, half w, half h | angle, shape, shape parameter, kind | drill radius, hole kind (1 via, 2 pad), hairline, npth.
     // Shapes: 0 ellipse, 1 rectangle, 2 rounded rectangle, 3 octagon, 4 ring, 5 hole only, 6 rectangle outline.
     // Shapes 7–9 are the capped, filled and backdrilled via marks, with a CSS-pixel minimum drill diameter.
+    // Shape 10 is a slotted hole only: half w is half the slot's length along the blob's angle, the drill radius
+    // its half width. npth also marks the hole edge of an unplated hole drawn on its own (shapes 5 and 10).
     blob: [HEAD + CLIP + `
 layout(location=0) in vec4 i_a; layout(location=1) in vec4 i_b; layout(location=2) in vec4 i_c; layout(location=3) in vec2 i_st;
 out vec2 v_p; flat out vec4 v_b; flat out vec4 v_c; flat out vec2 v_h; flat out float v_st;
@@ -245,7 +247,7 @@ float sdf(vec2 p,vec2 r,int shape,float k){
 }
 void main(){
   float px=1./u_cam.z; int shape=int(v_b.y+.5);
-  if(shape>=7){
+  if(shape>=7&&shape<=9){
     if(2.*v_h.x*u_scale<v_c.z)discard;
     vec3 ink=shape==7?vec3(181.,138.,76.)/255.:shape==8?vec3(110.,115.,122.)/255.:vec3(224.,108.,117.)/255.;
     float radius=v_h.x, distance=length(v_p)-radius;
@@ -257,7 +259,7 @@ void main(){
     o=vec4(ink*alpha,alpha);return;
   }
   vec2 h=v_h;if(shape==0&&v_c.w<.5&&v_c.z>0.)h=max(h,vec2(.5*v_c.z/u_scale));
-  float aL=v_c.w>.5||shape==5?0.:clamp(.5-sdf(v_p,h,shape,v_b.z)/px,0.,1.);
+  float aL=v_c.w>.5||shape==5||shape==10?0.:clamp(.5-sdf(v_p,h,shape,v_b.z)/px,0.,1.);
   // Keep the coverage of native legacy silk dots, whose zero-width GPU edge
   // contributed only within the fill's antialias band.
   if(shape==0&&v_b.z>.5)aL+=(1.-aL)*clamp(.5-abs(length(v_p)-v_h.x)/px,0.,1.);
@@ -268,7 +270,8 @@ void main(){
   if(via&&u_blind>.5&&min(v_h.x,v_h.y)*2.*u_scale>=8.)land=mix(u_holeA,u_holeB,clamp(.5+v_p.y/px,0.,1.));
   vec4 c=vec4((v_st>.5?u_sel:land)*aL,aL);
   if(v_c.x>0.){
-    float r=length(v_p), aH=clamp(.5-(r-v_c.x)/px,0.,1.);
+    // A slot is a capsule: the distance to its spine, a segment of length 2 (half w - drill radius).
+    float r=shape==10?length(vec2(max(abs(v_p.x)-(v_h.x-v_c.x),0.),v_p.y)):length(v_p), aH=clamp(.5-(r-v_c.x)/px,0.,1.);
     vec3 hc=v_c.y>1.5?u_padHole:u_hole;
     c=vec4(hc*aH,aH)+c*(1.-aH);
     if(v_c.w>.5){float aE=clamp(.5-(abs(r-v_c.x)-.4/u_scale)/px,0.,1.);c=vec4(u_drillEdge*aE,aE)+c*(1.-aE);}
@@ -899,24 +902,32 @@ void main(){
       const g = PCB.padGeometry(p0, active, l.layer);
       if (!g) return;
       if (S.captions) captioned.push(l, p0, g, net, over);
-      const {w, h, shape, min:m} = g;
+      const {w, h, shape, min:m} = g, blobs = parts ? l.pblob : l.blob;
       let drill = g.drill > 0 ? g.drill / 2 : 0;
       const npth = g.holeOnly ? 1 : 0;
       const holeKind = p0.kind === "via" ? 1 : 2;
-      if(g.x!==p0.x || g.y!==p0.y){
-        if(drill)put(parts ? l.pblob : l.blob,[...tf([x,y]),drill,drill,angle,5,0,kind,drill,holeKind,0,0],net);
-        drill=0;x+=g.x-p0.x;y+=g.y-p0.y;
+      // A hole drawn as an instance of its own, after the land: one away from the land's centre, a slot (along
+      // the pad's angle plus its slot angle, as Waffle.drillCore turns it), or the edged hole of an unplated pad.
+      const slot = drill > 0 && g.slotLength > g.drill, unplated = npth || p0.plated === false;
+      let hole = null;
+      if (drill && (slot || unplated && !npth || g.x !== p0.x || g.y !== p0.y)) {
+        const at = tf([x, y]), edge = unplated ? 1 : 0;
+        hole = slot ? [...at, g.slotLength / 2, drill, angle + (mirror ? -1 : 1) * rad(g.slotAngle || 0), 10, 0, kind, drill, holeKind, 0, edge]
+          : [...at, drill, drill, angle, 5, 0, kind, drill, holeKind, 0, edge];
+        drill = 0;
       }
+      x += g.x - p0.x; y += g.y - p0.y;
       const turn=rad(g.angle-(p0.angle||0));local+=turn;angle+=mirror?-turn:turn;
       if (!npth && m > S.maxPad) S.maxPad = m;
       if (shape === "custom" && g.poly?.length > 2) {
         const a = Math.cos(local), s = Math.sin(local), at = q => tf([x + q[0] * a - q[1] * s, y + q[0] * s + q[1] * a]);
         if (!npth) fill(parts ? l.ptri : l.tri, PCB.padPolygon(g), false, kind, net, at);
-        if (drill || npth) put(parts ? l.pblob : l.blob, [...tf([x, y]), w / 2, h / 2, angle, 5, 0, kind, drill, holeKind, 0, npth], net);
-        return;
+        if (!hole && (drill || npth)) put(blobs, [...tf([x, y]), w / 2, h / 2, angle, 5, 0, kind, drill, holeKind, 0, npth], net);
+      } else if (!(hole && npth)) {
+        const code = shape === "circle" || shape === "ellipse" ? 0 : shape === "octagon" ? 3 : shape === "roundrect" || shape === "obround" ? 2 : 1;
+        put(blobs, [...tf([x, y]), w / 2, h / 2, angle, code, code === 2 ? g.r : g.t, kind, drill, holeKind, 0, npth], net);
       }
-      const code = shape === "circle" || shape === "ellipse" ? 0 : shape === "octagon" ? 3 : shape === "roundrect" || shape === "obround" ? 2 : 1;
-      put(parts ? l.pblob : l.blob, [...tf([x, y]), w / 2, h / 2, angle, code, code === 2 ? g.r : g.t, kind, drill, holeKind, 0, npth], net);
+      if (hole) put(blobs, hole, net);
     };
     const id = p => p;
     // Lettering (WaffleCanvas.partVectorText, itemVectorText) as segments and triangles in its layers' text buffers.
@@ -1689,7 +1700,7 @@ void main(){
     if (!st.shown) return;
     st.canvas.style.display = "none";
     I.canvas.style.position = st.position;
-    releaseOverlayCopy(st); releaseCanvas(st, "overlayWorld"); freeWide(st); releaseCanvas(st, "wideCanvas");
+    releaseOverlayCopy(st); releaseCanvas(st, "overlayWorld"); releaseRevealCopy(st); freeWide(st); releaseCanvas(st, "wideCanvas");
     st.exact = null;
     st.shown = false;
   }
@@ -1814,7 +1825,7 @@ void main(){
       stats: {builds: 0, buildMs: 0, updates: 0, updateMs: 0, updated: 0, pourBytes: 0, pourMs: 0, pourUploads: 0, pourUploadBytes: 0,
         pourCacheBytes: 0, pourCacheHits: 0, gridBufferAllocations: 0, driverFenceSubmissions: 0,
         driverMemoryChecks: 0, driverMemoryCheckMs: 0, setupMs: 0, last: null, restored: 0,
-        settleWorkMs: 0, wideWorkMs: 0,
+        settleWorkMs: 0, wideWorkMs: 0, revealCopies: 0,
         acc: {n: 0, update: 0, gl: 0, overlay: 0, board: 0, gesture: 0}}};
     listen(I, st);
     views.set(I, st);
@@ -1883,6 +1894,7 @@ void main(){
     freeUnion(st);
     freeCamFbos(st.gl, st.camFbos); st.camFbos = null;
     for (const key of ["overlayCopy", "overlayWorld", "wideCanvas"]) releaseCanvas(st,key);
+    releaseRevealCopy(st);
     st.exact = st.overlayV = st.ovAt = null; st.wideNowOff = false;
   }
   function freeBoard(st) {
@@ -2874,7 +2886,24 @@ void main(){
   }
   // Selection boxes, Board Planning, settled connection lines and tools above the GPU board.
   function overlay(I, st, doc, defs, opts, cam, V, exactWires, frame) {
-    st.overlayKey = overlayKey(opts);
+    const key = overlayKey(opts);
+    // A Repour All reveal frame (pour-anim.js) changes only how pours paint. The selection, Board Planning and
+    // settled wires below the tools are then the pixels the frame before it painted: copy them back
+    // instead of stroking every wire again.
+    const reveal = exactWires && G.WafflePourAnim?.active?.(doc) && !fault("wireGeometry") && !fault("wireTintOrder") ?
+      {doc, wires: exactWires, at: [st.scene.cache.rev, ...cam, I.canvas.width, I.canvas.height, key, opts.highlight ?? "",
+        st.tint.key, PCB.system.selection, PCB.system.connection, opts.planning?.region ?? ""].join("|")} : null;
+    const kept = st.revealCopy;
+    if (reveal && kept && kept.doc === doc && kept.wires === exactWires && kept.at === reveal.at && st.overlayKey === key) {
+      const g = I.ctx;
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "copy";
+      g.drawImage(kept.canvas, 0, 0); g.restore();
+      I.boardTransform();
+      st.stats.revealCopies++;
+      overlayTop(I, doc, defs, opts, null, undefined, V, frame);
+      return;
+    }
+    st.overlayKey = key;
     overlayWorld(I, st, doc, defs, opts, cam, V);
     if (exactWires) {
       // The editor already has a transparent tool canvas. Rasterize the settled wire path there
@@ -2884,7 +2913,12 @@ void main(){
       if (fault("wireGeometry") || fault("wireTintOrder")) faultWireRaster(I, exactWires, opts, cam[2]*cam[6], paint);
       else paint(opts.netColors);
     }
+    if (reveal) st.revealCopy = {...reveal, canvas: copyCanvas(I.canvas, kept?.canvas)};
+    else releaseRevealCopy(st);
     overlayTop(I, doc, defs, opts, null, undefined, V, frame);
+  }
+  function releaseRevealCopy(st) {
+    if (st.revealCopy) { st.revealCopy.canvas.width = st.revealCopy.canvas.height = 1; st.revealCopy = null; }
   }
   function overlayTop(I, doc, defs, opts, area, strips, V, frame) {
     const before = overlays;

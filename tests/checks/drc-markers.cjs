@@ -345,7 +345,8 @@ test("published overview paints and picks the same cell, including when zoom or 
 test("camera moves reuse world eligibility and leave the exact projected glyphs unchanged", () => {
   const U = WaffleUndoStore, tracks = [1, 5, 95].map((x, i) => track("t" + i, "A", [[x, 0], [x + 1, 0]]));
   const b = board(tracks), list = tracks.map(i => ({type: "width", id: i.id, at: i.points[0]}));
-  U.reset(); U.record({library: [], documents: [b]});
+  const project = {library: [], documents: [b]};
+  U.reset(); U.record(project);
   try {
     const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 500, height: 200})};
     const options = {hidden: new Set(), layer: "Top", layerMode: "all"};
@@ -384,9 +385,19 @@ test("camera moves reuse world eligibility and leave the exact projected glyphs 
     paint();
     assert.equal(pick(list[1]), null);
     assert.deepEqual(tested, ["t0", "t1"], "changing the filter replaces eligibility");
+    // Eligibility belongs to the row, and an object's answer to the object: a publication resolves only the
+    // findings it replaced, and an edit asks again only about the objects it changed.
     tested = []; publication = () => true;
     paint();
-    assert.deepEqual(tested, ["t0", "t1"], "a replacement publication revalidates rows");
+    assert.deepEqual(tested, [], "a publication that keeps its findings resolves none of them again");
+    tested = []; publication = () => true; list[1] = {...list[1]};
+    paint();
+    assert.equal(pick(list[1]), null);
+    assert.deepEqual(tested, [], "a replaced finding about the same object keeps that object's answer");
+    tested = []; tracks[0].points = [[1, .2], [2, .2]]; U.record(project, {doc: b, items: [tracks[0]]});
+    paint();
+    assert.equal(pick(list[0]), list[0]);
+    assert.deepEqual(tested, ["t0"], "an edit asks again only about the object it changed");
   } finally { U.reset(); }
 });
 
