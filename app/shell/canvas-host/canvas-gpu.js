@@ -1684,7 +1684,7 @@ void main(){
     if (!st.shown) return;
     st.canvas.style.display = "none";
     I.canvas.style.position = st.position;
-    releaseOverlayCopy(st); releaseCanvas(st, "overlayWorld"); freeWide(st); releaseCanvas(st, "wideCanvas");
+    releaseOverlayCopy(st); releaseCanvas(st, "overlayWorld"); releaseRevealCopy(st); freeWide(st); releaseCanvas(st, "wideCanvas");
     st.exact = null;
     st.shown = false;
   }
@@ -1809,7 +1809,7 @@ void main(){
       stats: {builds: 0, buildMs: 0, updates: 0, updateMs: 0, updated: 0, pourBytes: 0, pourMs: 0, pourUploads: 0, pourUploadBytes: 0,
         pourCacheBytes: 0, pourCacheHits: 0, gridBufferAllocations: 0, driverFenceSubmissions: 0,
         driverMemoryChecks: 0, driverMemoryCheckMs: 0, setupMs: 0, last: null, restored: 0,
-        settleWorkMs: 0, wideWorkMs: 0,
+        settleWorkMs: 0, wideWorkMs: 0, revealCopies: 0,
         acc: {n: 0, update: 0, gl: 0, overlay: 0, board: 0, gesture: 0}}};
     listen(I, st);
     views.set(I, st);
@@ -1877,6 +1877,7 @@ void main(){
     freeUnion(st);
     freeCamFbos(st.gl, st.camFbos); st.camFbos = null;
     for (const key of ["overlayCopy", "overlayWorld", "wideCanvas"]) releaseCanvas(st,key);
+    releaseRevealCopy(st);
     st.exact = st.overlayV = st.ovAt = null; st.wideNowOff = false;
   }
   function freeBoard(st) {
@@ -2779,7 +2780,24 @@ void main(){
   }
   // Selection boxes, Board Planning, settled connection lines and tools above the GPU board.
   function overlay(I, st, doc, defs, opts, cam, V, exactWires, frame) {
-    st.overlayKey = overlayKey(opts);
+    const key = overlayKey(opts);
+    // A Repour All reveal frame (pour-anim.js) changes only how pours paint. The selection, Board Planning and
+    // settled wires below the tools are then the pixels the frame before it painted: copy them back
+    // instead of stroking every wire again.
+    const reveal = exactWires && G.WafflePourAnim?.active?.(doc) && !fault("wireGeometry") && !fault("wireTintOrder") ?
+      {doc, wires: exactWires, at: [st.scene.cache.rev, ...cam, I.canvas.width, I.canvas.height, key, opts.highlight ?? "",
+        st.tint.key, PCB.system.selection, PCB.system.connection, opts.planning?.region ?? ""].join("|")} : null;
+    const kept = st.revealCopy;
+    if (reveal && kept && kept.doc === doc && kept.wires === exactWires && kept.at === reveal.at && st.overlayKey === key) {
+      const g = I.ctx;
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "copy";
+      g.drawImage(kept.canvas, 0, 0); g.restore();
+      I.boardTransform();
+      st.stats.revealCopies++;
+      overlayTop(I, doc, defs, opts, null, undefined, V, frame);
+      return;
+    }
+    st.overlayKey = key;
     overlayWorld(I, st, doc, defs, opts, cam, V);
     if (exactWires) {
       // The editor already has a transparent tool canvas. Rasterize the settled wire path there
@@ -2789,7 +2807,12 @@ void main(){
       if (fault("wireGeometry") || fault("wireTintOrder")) faultWireRaster(I, exactWires, opts, cam[2]*cam[6], paint);
       else paint(opts.netColors);
     }
+    if (reveal) st.revealCopy = {...reveal, canvas: copyCanvas(I.canvas, kept?.canvas)};
+    else releaseRevealCopy(st);
     overlayTop(I, doc, defs, opts, null, undefined, V, frame);
+  }
+  function releaseRevealCopy(st) {
+    if (st.revealCopy) { st.revealCopy.canvas.width = st.revealCopy.canvas.height = 1; st.revealCopy = null; }
   }
   function overlayTop(I, doc, defs, opts, area, strips, V, frame) {
     const before = overlays;

@@ -273,7 +273,7 @@ function probeGpuStrokes(GPU, PCB, doc) {
 
 globalThis.waffleGpuPixels = async function (o = {}) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, padCaptions, partLettering, textObjects, guides, slotDrills, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutFailure, terminalOverlay, pourArea, pourAreaLod};
+  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, padCaptions, partLettering, textObjects, guides, slotDrills, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutFailure, terminalOverlay, pourArea, pourAreaLod, revealWires};
   const selected = o.robustness && new Set(o.robustness);
   if (selected) for (const name of selected) {
     if (!Object.hasOwn(lifecycle,name)) throw new Error("Unknown GPU robustness check: " + name);
@@ -1049,6 +1049,85 @@ globalThis.waffleGpuPixels = async function (o = {}) {
   // Pours take the exact area they cover of each pixel on the GPU (canvas-gpu.js areaFill): a camera change,
   // an edit, a visibility toggle, a winding void and a clearance narrower than a pixel, against fresh views
   // and the 2D renderer.
+  // A Repour All reveal frame (pour-anim.js) changes only how pours paint, so the settled connection lines and the
+  // world overlay below the tools come back from the copy the frame before it painted (canvas-gpu.js overlay).
+  // Each reveal frame must match a cold frame, and anything else the overlay shows must paint it again.
+  function revealWires() {
+    const key = "revealWires", stage = document.createElement("div"), canvas = document.createElement("canvas");
+    stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:360px;height:256px";
+    canvas.style.cssText = "display:block;width:100%;height:100%";
+    stage.append(canvas); document.body.append(stage);
+    canvas.getContext("2d",{willReadFrequently:true});
+    const view = WaffleCanvas.create(canvas), I = view.internals(), defs = new Map();
+    const rect = (x,y,w,h) => [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+    const board = Waffle.sheet("pcb","Reveal wires");
+    board.outline = rect(-20,-14,40,28);
+    board.items = [{kind:"via",id:"v1",layer:"Multi",net:"A",x:-9,y:-7,diameter:1.2,drill:.5},{kind:"via",id:"v2",layer:"Multi",net:"B",x:9,y:6,diameter:1.2,drill:.5}];
+    const old = WafflePCBPours.region([rect(-16,-11,14,10)],"Top","GND"), fresh = WafflePCBPours.region([rect(-16,-11,14,10),rect(-12,-8,3,3)],"Top","GND");
+    board.pcbDrawing = {annotations:{},pours:[old]};
+    let wires = [{from:[-9,-7],to:[9,6],net:"A"},{from:[-15,8],to:[14,-9],net:"B"},{from:[-3,-12],to:[4,12],net:"A"}];
+    const live = globalThis.WafflePolygonPour, animation = globalThis.WafflePourAnim, inspect = WaffleConnectivity.inspect;
+    // The reveal: the new copper sweeps in from the left up to x (device pixels) over the old.
+    let showing = true, sweep = 0;
+    globalThis.WafflePolygonPour = {...live, displayState: (doc,...rest)=>doc===board?"source":live?.displayState?.(doc,...rest),
+      displayPours: (doc,...rest)=>doc===board?(showing?[old,fresh]:[old]):live?.displayPours?.(doc,...rest)};
+    globalThis.WafflePourAnim = {...animation, active: doc=>doc===board?showing:!!animation?.active?.(doc),
+      gpu: (r,cam,W) => !showing || (r !== old && r !== fresh) ? animation?.gpu?.(r,cam,W) ?? null :
+        r === fresh ? (sweep > 0 ? {alpha:.8,x0:0,x1:sweep} : false) : {alpha:1,x0:sweep,x1:W}};
+    WaffleConnectivity.inspect = (d,...args) => d === board ? {airwires:wires} : inspect(d,...args);
+    const opts = {editorPane:true,noReuse:true,grid:false,origin:false,showUnrouted:true,netNames:false};
+    const copies = () => GPU().stats(I)?.revealCopies || 0;
+    const shot = (extra = {}) => {
+      view.render(board,defs,{...opts,...extra});
+      const c = GPU().composite(I);
+      if (!c) throw Error("no GPU frame for the reveal");
+      return c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+    };
+    // The same frame with nothing kept: the overlay painted afresh.
+    const cold = (extra = {}) => { GPU().release(I); return shot(extra); };
+    const enabled = GPU().enabled();
+    try {
+      GPU().enable(true);
+      view.restoreCamera({cx:0,cy:0,scale:8,referenceScale:8});
+      view.invalidate(); view.boardConnectivity(board,defs);
+      const rows = [];
+      const step = (id, extra, reuse) => {
+        const before = copies(), warm = shot(extra), reused = copies() - before;
+        const reference = cold(extra);
+        rows.push({id, reused, apart:differentBytes(warm,reference)});
+        // A cold frame keeps a copy for the frame after it.
+        if (reuse) shot(extra);
+        return warm;
+      };
+      sweep = 90; shot(); shot();
+      const W = canvas.width;
+      // Reveal frames: the sweep moves, nothing else does.
+      for (const x of [140, W * .6, W]) { sweep = Math.round(x); step("sweep " + sweep, {}, true); }
+      sweep = 150; shot();
+      // Each of these changes the overlay: the frame paints it again.
+      step("highlight", {highlight:"A"});
+      step("net colours", {netColors:new Map([["B","#00ff00"]])});
+      step("selection", {selected:"v1"});
+      wires = [...wires,{from:[-18,0],to:[18,1],net:"B"}];
+      view.invalidate(); view.boardConnectivity(board,defs);
+      step("new wires", {});
+      view.restoreCamera({cx:2,cy:-1,scale:8,referenceScale:8});
+      step("camera", {});
+      // The reveal ends: the frame matches the document's.
+      showing = false;
+      const before = copies(), ended = {reused:(shot(), copies() - before), apart:differentBytes(shot(),cold())};
+      out.revealWires = {rows, ended};
+      const sweeps = rows.filter(r => r.id.startsWith("sweep")), changes = rows.filter(r => !r.id.startsWith("sweep"));
+      if (sweeps.some(r => r.reused !== 1) || changes.some(r => r.reused) || rows.some(r => r.apart) || ended.reused || ended.apart)
+        failLifecycle(key,JSON.stringify(out.revealWires));
+      else okLifecycle(key,"reveal frames reuse the settled wires and match a cold frame; highlight, net colours, selection, new wires and the camera paint them again");
+    } catch (error) { failLifecycle(key,String(error?.message || error)); }
+    finally {
+      globalThis.WafflePolygonPour = live; globalThis.WafflePourAnim = animation; WaffleConnectivity.inspect = inspect;
+      GPU().release(I); GPU().enable(enabled);
+      view.dispose(); stage.remove();
+    }
+  }
   function pourArea() {
     const stage = document.createElement("div"), canvas = document.createElement("canvas");
     stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:360px;height:256px";
