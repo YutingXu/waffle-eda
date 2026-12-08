@@ -78,33 +78,19 @@ private func futureMinor(_ header: [String:Any]?) -> Int? {
     return minor
 }
 private func writevAll(_ fd: Int32, _ buffers: [UnsafeRawBufferPointer]) {
-    var iovs = buffers.compactMap { buf -> iovec? in
-        guard buf.count > 0, let base = buf.baseAddress else { return nil }
-        return iovec(iov_base: UnsafeMutableRawPointer(mutating: base), iov_len: buf.count)
-    }
-    var start = 0
-    let maxIov = min(Int(IOV_MAX), 64)
+    var iovs = buffers.compactMap { b in b.count > 0 ? b.baseAddress.map { iovec(iov_base: UnsafeMutableRawPointer(mutating: $0), iov_len: b.count) } : nil }
+    var start = 0, maxIov = min(Int(IOV_MAX), 64)
     while start < iovs.count {
-        let count = min(iovs.count - start, maxIov)
-        let n: Int = iovs.withUnsafeMutableBufferPointer { ptr in
-            Darwin.writev(fd, ptr.baseAddress! + start, Int32(count))
-        }
-        if n < 0 {
-            if errno == EINTR { continue }
-            return
-        }
+        let n = iovs.withUnsafeBufferPointer { Darwin.writev(fd, $0.baseAddress! + start, Int32(min($0.count - start, maxIov))) }
+        if n < 0 { if errno == EINTR { continue }; return }
         guard n > 0 else { return }
-        var remaining = n
-        while remaining > 0 && start < iovs.count {
-            let len = iovs[start].iov_len
-            if remaining < len {
-                iovs[start].iov_base = iovs[start].iov_base!.advanced(by: remaining)
-                iovs[start].iov_len = len - remaining
-                remaining = 0
-            } else {
-                remaining -= len
-                start += 1
-            }
+        var left = n
+        while left > 0 && start < iovs.count {
+            if left < iovs[start].iov_len {
+                iovs[start].iov_base = iovs[start].iov_base!.advanced(by: left)
+                iovs[start].iov_len -= left
+                left = 0
+            } else { left -= iovs[start].iov_len; start += 1 }
         }
     }
 }

@@ -552,7 +552,8 @@ class ProjectHistory:
         # file bytes. Git writes the blob straight into the host's pipe. The
         # consumer checks the declared length and validates the project once.
         if output is not None:
-            _write_parts(output, (json.dumps({**info, "size": size}, ensure_ascii=True).encode("ascii"), b"\n"))
+            output.write(json.dumps({**info, "size": size}, ensure_ascii=True).encode("ascii")+b"\n")
+            output.flush()
             self.git(command, failed, output=output)
             return None
         data = self.git(command, failed, max_output=size)
@@ -1058,8 +1059,9 @@ class ProjectHistory:
             current_project(data, self.file.name, self._folder_id)
             info["blob"] = self.blob_id(data)
             if output is not None:
-                header = json.dumps({**info, "size": len(data)}, ensure_ascii=True).encode("ascii")
-                _write_parts(output, (header, b"\n", data))
+                output.write(json.dumps({**info, "size": len(data)}, ensure_ascii=True).encode("ascii") + b"\n")
+                output.write(data)
+                output.flush()
                 return None
             return {**info, "text": self.decode_project(data, False)}
         if revision == "index" or revision in STAGES:
@@ -2060,45 +2062,6 @@ def merge_driver(base_path, ours_path, theirs_path, name=None):
     return result
 
 
-_MAX_IOV = 64
-
-
-def _write_parts(output, parts):
-    """Write discontiguous buffers with Unix writev(2) on real file descriptors."""
-    views = [memoryview(p) for p in parts if p]
-    if not views:
-        return
-    if hasattr(os, "writev"):
-        try:
-            output.flush()
-            fd = output.fileno()
-        except (AttributeError, OSError):
-            fd = -1
-        if fd >= 0:
-            while views:
-                batch = views if len(views) <= _MAX_IOV else views[:_MAX_IOV]
-                try:
-                    written = os.writev(fd, batch)
-                except InterruptedError:
-                    continue
-                if written <= 0:
-                    raise OSError("Short vectored write made no progress.")
-                next_views = []
-                skip = written
-                for view in views:
-                    n = len(view)
-                    if skip >= n:
-                        skip -= n
-                        continue
-                    next_views.append(view[skip:] if skip else view)
-                    skip = 0
-                views = next_views
-            return
-    for view in views:
-        output.write(view)
-    output.flush()
-
-
 def read_session(project, source, output):
     """Serve serial picker reads for one desktop grant. Resolve the live repository on every call."""
     request_limit = 512 * 1024
@@ -2122,7 +2085,10 @@ def read_session(project, source, output):
         except (ValueError, OSError, RecursionError) as error:
             data = json.dumps(str(error)[:1600], ensure_ascii=True).encode("ascii")
             status = b"-"
-        _write_parts(output, (status, data, b"\n"))
+        output.write(status)
+        output.write(data)
+        output.write(b"\n")
+        output.flush()
 
 
 def main():
@@ -2181,7 +2147,7 @@ def main():
             response = project.history() if args.history else project.read(args.revision, None, True,
                                                                          sys.stdout.buffer if args.desktop_stream else None, any_ref=True)
         if response is not None:
-            _write_parts(sys.stdout.buffer, (json.dumps(response, ensure_ascii=True).encode("ascii"), b"\n"))
+            sys.stdout.buffer.write((json.dumps(response, ensure_ascii=True) + "\n").encode("ascii"))
     except (ValueError, OSError, RecursionError) as error:
         message = str(error)
         print("".join(ch for ch in message[:400] if ch.isprintable()) if args.merge_driver else message, file=sys.stderr)

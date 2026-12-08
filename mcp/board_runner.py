@@ -1124,106 +1124,34 @@ def _frames(parts):
 
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from pipe_io import MAX_IOV as _MAX_IOV, advance_iov as _advance_iov, write_parts as _write_parts
+from pipe_io import write_parts as _write_parts
 
 
-def _communicate_parts(process, command, parts, timeout, output=None):
-    """Send framed parts over stdin with Unix writev(2) (no full-payload copy) while reading stdout."""
-    if not hasattr(os, "writev"):
-        out, _ = process.communicate(_frames(parts), timeout=timeout)
-        return out
-    import selectors
+def _communicate_parts(process, parts, timeout):
+    """Stream framed parts via writev(2) on a feeder thread while communicate() reads stdout."""
+    from threading import Thread
+    header = _frame_header(parts)
+    stdin, process.stdin = process.stdin, None
 
-    deadline = time.monotonic() + timeout
-    iov = [memoryview(p) for p in (_frame_header(parts), *parts) if p]
-    in_stream = process.stdin
-    out_stream = process.stdout if output is None else None
-    chunks = []
-    selector = selectors.DefaultSelector()
-    in_fd = out_fd = -1
+    def feed():
+        try:
+            _write_parts(stdin, (header, *parts))
+        except OSError:
+            pass
+        finally:
+            try:
+                stdin.close()
+            except OSError:
+                pass
+
+    feeder = Thread(target=feed, daemon=True)
+    feeder.start()
     try:
-        if in_stream is not None:
-            in_fd = in_stream.fileno()
-            os.set_blocking(in_fd, False)
-            selector.register(in_fd, selectors.EVENT_WRITE, "in")
-        if out_stream is not None:
-            out_fd = out_stream.fileno()
-            os.set_blocking(out_fd, False)
-            selector.register(out_fd, selectors.EVENT_READ, "out")
-        while selector.get_map():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(command, timeout)
-            events = selector.select(timeout=remaining)
-            if not events:
-                if time.monotonic() >= deadline:
-                    raise subprocess.TimeoutExpired(command, timeout)
-                continue
-            for key, _ in events:
-                if key.data == "in":
-                    batch = iov if len(iov) <= _MAX_IOV else iov[:_MAX_IOV]
-                    try:
-                        written = os.writev(in_fd, batch)
-                    except InterruptedError:
-                        continue
-                    except BlockingIOError:
-                        continue
-                    except (BrokenPipeError, ConnectionResetError):
-                        selector.unregister(in_fd)
-                        try:
-                            in_stream.close()
-                        except OSError:
-                            pass
-                        process.stdin = in_stream = None
-                        iov = []
-                        continue
-                    if written <= 0:
-                        raise OSError("Short vectored write made no progress.")
-                    iov = _advance_iov(iov, written)
-                    if not iov:
-                        selector.unregister(in_fd)
-                        try:
-                            in_stream.close()
-                        except OSError:
-                            pass
-                        process.stdin = in_stream = None
-                else:
-                    try:
-                        chunk = os.read(out_fd, 65536)
-                    except InterruptedError:
-                        continue
-                    except BlockingIOError:
-                        continue
-                    if not chunk:
-                        selector.unregister(out_fd)
-                        try:
-                            out_stream.close()
-                        except OSError:
-                            pass
-                        process.stdout = out_stream = None
-                    else:
-                        chunks.append(chunk)
-        left = deadline - time.monotonic()
-        if left <= 0:
-            if process.poll() is None:
-                raise subprocess.TimeoutExpired(command, timeout)
-        else:
-            process.wait(timeout=left)
+        out, _ = process.communicate(timeout=timeout)
+        return out
     finally:
-        selector.close()
-        if in_stream is not None:
-            try:
-                in_stream.close()
-            except OSError:
-                pass
-            process.stdin = None
-        if out_stream is not None:
-            try:
-                out_stream.close()
-            except OSError:
-                pass
-            process.stdout = None
-    return b"".join(chunks) if output is None else None
+        if process.poll() is not None:
+            feeder.join(timeout=1.0)
 
 
 class TranslationCancelled(ValueError):
@@ -1266,7 +1194,7 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
                         return
         Thread(target=monitor, daemon=True).start()
     try:
-        out = _communicate_parts(process, command, parts, timeout + SCRIPT_GRACE, output=output)
+        out = _communicate_parts(process, parts, timeout + SCRIPT_GRACE)
     except subprocess.TimeoutExpired:
         kill_tree()
         process.communicate()

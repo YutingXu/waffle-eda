@@ -27,12 +27,10 @@ sys.path.insert(0, str(ROOT / "native" / "linux"))
 
 
 class _LazyModule:
-    """Defer native helper imports until first attribute use (trims cold-import and CLI startup)."""
-
+    """Defer native helper imports until first attribute use."""
     def __init__(self, name):
         object.__setattr__(self, "_name", name)
         object.__setattr__(self, "_mod", None)
-
     def _load(self):
         mod = object.__getattribute__(self, "_mod")
         if mod is None:
@@ -43,38 +41,21 @@ class _LazyModule:
             if globals().get(name) is self:
                 globals()[name] = mod
         return mod
-
-    def __getattr__(self, attr):
-        return getattr(self._load(), attr)
-
-    def __setattr__(self, attr, value):
-        setattr(self._load(), attr, value)
-
-    def __delattr__(self, attr):
-        delattr(self._load(), attr)
+    def __getattr__(self, attr): return getattr(self._load(), attr)
+    def __setattr__(self, attr, value): setattr(self._load(), attr, value)
+    def __delattr__(self, attr): delattr(self._load(), attr)
 
 
-webbrowser = _LazyModule("webbrowser")
-git_head = _LazyModule("git_head")
-external_tools = _LazyModule("external_tools")
-folder_project = _LazyModule("folder_project")
-import_export = _LazyModule("import_export")
-notebook_media = _LazyModule("notebook_media")
-
-_LAZY_GIT_ATTRS = {
-    "ProjectHistory": "ProjectHistory",
-    "baseline": "baseline",
-    "git_query": "query",
-    "HISTORY_TYPES": "SOURCE_EXTENSIONS",
-    "SOURCE_QUERIES": "SOURCE_QUERIES",
-    "FOLDER_QUERIES": "FOLDER_QUERIES",
-}
+webbrowser, git_head, external_tools, folder_project, import_export, notebook_media = (
+    _LazyModule(n) for n in ("webbrowser", "git_head", "external_tools", "folder_project", "import_export", "notebook_media")
+)
+_LAZY_GIT_ATTRS = {"ProjectHistory": "ProjectHistory", "baseline": "baseline", "git_query": "query",
+                   "HISTORY_TYPES": "SOURCE_EXTENSIONS", "SOURCE_QUERIES": "SOURCE_QUERIES", "FOLDER_QUERIES": "FOLDER_QUERIES"}
 
 
 def __getattr__(name):
     if name in _LAZY_GIT_ATTRS:
-        value = getattr(git_head, _LAZY_GIT_ATTRS[name])
-        globals()[name] = value
+        globals()[name] = value = getattr(git_head, _LAZY_GIT_ATTRS[name])
         return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

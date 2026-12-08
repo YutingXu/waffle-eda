@@ -111,18 +111,7 @@ def unmask(data, mask):
     return (int.from_bytes(data, "big") ^ int.from_bytes(key, "big")).to_bytes(n, "big")
 
 
-def _max_iov():
-    if hasattr(os, "writev") and hasattr(os, "sysconf"):
-        try:
-            limit = os.sysconf("SC_IOV_MAX")
-            if limit >= 16:
-                return min(64, limit)
-        except (ValueError, OSError):
-            pass
-    return 64
-
-
-MAX_IOV = _max_iov()
+MAX_IOV = 64
 MAX_BATCH_BYTES = 512 * 1024
 
 
@@ -144,53 +133,32 @@ def frame(op, payload):
 
 
 def _advance_iov(buffers, written):
-    """Return zero-copy memoryview slices of the bytes remaining after `written` bytes."""
-    remaining = []
-    skip = written
-    for buf in buffers:
+    for i, buf in enumerate(buffers):
         n = len(buf)
-        if skip >= n:
-            skip -= n
-            continue
-        if skip:
-            remaining.append(memoryview(buf)[skip:])
-            skip = 0
-        else:
-            remaining.append(buf)
-    return remaining
+        if written < n:
+            return [memoryview(buf)[written:], *buffers[i + 1:]] if written else list(buffers[i:])
+        written -= n
+    return []
 
 
 def _writev_nonblocking(writer, buffers, total=None):
-    """Send discontiguous buffers with one Unix writev(2) when the socket is plain TCP and idle.
-    Returns any unsent slices for asyncio's transport buffer, or () when all bytes were accepted."""
-    if not buffers:
-        return ()
-    if not hasattr(os, "writev") or writer.is_closing() or writer.get_extra_info("ssl_object") is not None:
+    """Send discontiguous buffers via Unix writev(2) when plain TCP and idle; return unsent slices."""
+    if not buffers or not hasattr(os, "writev") or writer.is_closing() or writer.get_extra_info("ssl_object") is not None:
         return buffers
-    transport = writer.transport
-    if transport is None or transport.get_write_buffer_size() != 0:
-        return buffers
-    sock = writer.get_extra_info("socket")
-    if sock is None:
-        return buffers
-    fd = sock.fileno()
-    if fd < 0:
+    transport, sock = writer.transport, writer.get_extra_info("socket")
+    if transport is None or transport.get_write_buffer_size() != 0 or sock is None or sock.fileno() < 0:
         return buffers
     if total is None:
         total = sum(len(b) for b in buffers)
-    batch = buffers if len(buffers) <= MAX_IOV else buffers[:MAX_IOV]
     while True:
         try:
-            written = os.writev(fd, batch)
+            written = os.writev(sock.fileno(), buffers[:MAX_IOV])
             break
         except InterruptedError:
             continue
         except OSError:
-            # Hand blocking, transient (ENOBUFS), or peer-reset errors to asyncio's transport.
             return buffers
-    if written >= total:
-        return ()
-    return _advance_iov(buffers, written)
+    return () if written >= total else _advance_iov(buffers, written)
 
 
 class Closed(Exception):

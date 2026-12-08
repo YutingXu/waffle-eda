@@ -390,13 +390,9 @@ def complete_payload(entry, limit):
     return data
 
 
-def pack_descriptor_parts(value):
-    payload = canonical_json(value)
-    return MAGIC, hashlib.sha256(payload).hexdigest().encode("ascii"), b"\n", payload
-
-
 def pack_descriptor(value):
-    return b"".join(pack_descriptor_parts(value))
+    payload = canonical_json(value)
+    return MAGIC + hashlib.sha256(payload).hexdigest().encode("ascii") + b"\n" + payload
 
 
 def check_order(entries, manifest):
@@ -704,38 +700,6 @@ def write_all(fd, data):
         if size <= 0:
             raise OSError("A journal write made no progress.")
         rest = rest[size:]
-
-
-_MAX_IOV = 64
-
-
-def writev_all(fd, parts):
-    """Write discontiguous buffers with Unix writev(2) when available, else write_all."""
-    views = [memoryview(p) for p in parts if p]
-    if not views:
-        return
-    if hasattr(os, "writev"):
-        while views:
-            batch = views if len(views) <= _MAX_IOV else views[:_MAX_IOV]
-            try:
-                written = os.writev(fd, batch)
-            except InterruptedError:
-                continue
-            if written <= 0:
-                raise OSError("A journal vectored write made no progress.")
-            next_views = []
-            skip = written
-            for view in views:
-                n = len(view)
-                if skip >= n:
-                    skip -= n
-                    continue
-                next_views.append(view[skip:] if skip else view)
-                skip = 0
-            views = next_views
-        return
-    for view in views:
-        write_all(fd, view)
 
 
 def rename_new(src_fd, src, dst_fd, dst):
@@ -1747,12 +1711,12 @@ class RootFolder:
         self.project_identity = identity
 
     def _publish(self, lock, desired, journal, verify, *, replace=False, require_writable=None):
-        parts = pack_descriptor_parts(desired)
-        if sum(len(part) for part in parts) > DESCRIPTOR_CAP:
+        raw = pack_descriptor(desired)
+        if len(raw) > DESCRIPTOR_CAP:
             raise FolderError("The save descriptor is too large.")
         name = ".active-" + desired["transaction"]
         with self._closing(self._temp(journal, name)) as out:
-            writev_all(out, parts)
+            write_all(out, raw)
             os.fsync(out)
         self.checkpoint("before-publish")
         verify()
