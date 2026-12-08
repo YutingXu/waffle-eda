@@ -1340,6 +1340,8 @@ globalThis.WaffleSI = (() => {
       // grids were made (s >= n0), whose places lie between those of the tracks around them (OX).
       let n = 0, n0 = 0, cap = 0, ST = null, P = null, wideP = false, stamp = null, OX = new Float64Array(64);
       let tn = 0, tcap = 0, TI = [], TK = [], TS = null, TD = null, live = 0, tick = 0, overN = 0, deadN = 0, tight = false;
+      // (a slot's net by number (NI), 0 when its track was taken out: netNo numbers the nets)
+      let NI = null, wideN = false, netNo = new Map();
       // (the live tracks by id, as it was when put in (TK; an object may be renamed in place): open
       // addressing on the id's hash, a track's number, -1 none, -2 one taken out)
       let ids = new Int32Array(16).fill(-1), used = 0;
@@ -1347,9 +1349,9 @@ globalThis.WaffleSI = (() => {
       const Bd = {rank: null};
       const growS = need => {
         if (need <= cap) return;
-        const c = Math.max(need, cap * 2, 1024), st = new Int32Array(c), p = wideP ? new Int32Array(c) : new Uint16Array(c), m = new Uint16Array(c);
-        if (ST) { st.set(ST.subarray(0, n)); p.set(P.subarray(0, n)); m.set(stamp.subarray(0, n)); }
-        ST = st; P = p; stamp = m; cap = c;
+        const c = Math.max(need, cap * 2, 1024), st = new Int32Array(c), p = wideP ? new Int32Array(c) : new Uint16Array(c), m = new Uint16Array(c), ni = wideN ? new Int32Array(c) : new Uint16Array(c);
+        if (ST) { st.set(ST.subarray(0, n)); p.set(P.subarray(0, n)); m.set(stamp.subarray(0, n)); ni.set(NI.subarray(0, n)); }
+        ST = st; P = p; stamp = m; NI = ni; cap = c;
       };
       const growT = need => {
         if (need <= tcap) return;
@@ -1360,7 +1362,7 @@ globalThis.WaffleSI = (() => {
       // (the slots and tracks made fit, once the grids are made: room for a few more)
       const fit = () => {
         const c = n + Math.max(1024, n >> 5), tc = tn + Math.max(256, tn >> 5);
-        if (c < cap) { ST = ST.slice(0, c); P = P.slice(0, c); stamp = stamp.slice(0, c); cap = c; }
+        if (c < cap) { ST = ST.slice(0, c); P = P.slice(0, c); stamp = stamp.slice(0, c); NI = NI.slice(0, c); cap = c; }
         if (tc < tcap) { TS = TS.slice(0, tc + 1); TD = TD.slice(0, tc); tcap = tc; }
       };
       const ord = s => s < n0 ? s : OX[s - n0];
@@ -1398,13 +1400,15 @@ globalThis.WaffleSI = (() => {
       // before and after it (at).
       function slots(i, put, at) {
         const pts = i.points, w = +i.width || .15, li = order.get(i.layer || "Top"), from = n, t = tn;
+        let k = netNo.get(i.net);
+        if (k === undefined) { netNo.set(i.net, k = netNo.size + 1); if (k > 0xffff && !wideN) { wideN = true; const x = new Int32Array(cap); if (NI) x.set(NI.subarray(0, n)); NI = x; } }
         if (pts.length > 0xffff && !wideP) { wideP = true; const p = new Int32Array(cap); if (P) p.set(P.subarray(0, n)); P = p; }
         for (let p = 1; p < pts.length; p++) {
           const a = pts[p - 1], b = pts[p];
           if (!(dist(a, b) > EPS)) continue;
           growS(n + 1);
           const s = n++;
-          ST[s] = t; P[s] = p; stamp[s] = 0;
+          ST[s] = t; P[s] = p; stamp[s] = 0; NI[s] = k;
           cells(a, b, w, key => put(li, key, s));
         }
         if (n === from) return;
@@ -1437,7 +1441,7 @@ globalThis.WaffleSI = (() => {
       }
       // Every analysed track of the board, in its order, gridded flat.
       function grid(list) {
-        n = 0; n0 = Infinity; cap = 0; ST = null; P = null; wideP = false; stamp = null; tn = 0; tcap = 0; TI = []; TK = []; TS = null; TD = null; live = 0;
+        n = 0; n0 = Infinity; cap = 0; ST = null; P = null; wideP = false; stamp = null; NI = null; wideN = false; netNo = new Map(); tn = 0; tcap = 0; TI = []; TK = []; TS = null; TD = null; live = 0;
         growS(1024); growT(256); ids = new Int32Array(16).fill(-1); used = 0; overN = 0; deadN = 0; tick = 0; tight = false;
         const tmp = keys.map(() => new Map());
         for (const i of list) if (analysed(i, order)) slots(i, (li, key, s) => { const m = tmp[li], c = m.get(key); if (c) c.push(s); else m.set(key, [s]); });
@@ -1473,7 +1477,7 @@ globalThis.WaffleSI = (() => {
       // An edited object: what it was taken out by its id, what it is (item, its holes hs) put in.
       Bd.edit = (id, item, hs) => {
         const t = trackOf(id);
-        if (t >= 0) { TD[t] = 1; deadN += TS[t + 1] - TS[t]; live--; dropId(t); }
+        if (t >= 0) { TD[t] = 1; NI.fill(0, TS[t], TS[t + 1]); deadN += TS[t + 1] - TS[t]; live--; dropId(t); }
         const e = hOf.get(id);
         if (e) {
           if (e.hs) for (const h of e.hs) { const key = holeKey(h), l = hcells.get(key), at = l ? l.indexOf(h) : -1; if (at >= 0) { l.splice(at, 1); if (!l.length) hcells.delete(key); } }
@@ -1513,7 +1517,9 @@ globalThis.WaffleSI = (() => {
         if (hi > L - 1) hi = L - 1;
         const x0 = Math.floor((Math.min(a[0], b[0]) - m) / GRID), x1 = Math.floor((Math.max(a[0], b[0]) + m) / GRID);
         const y0 = Math.floor((Math.min(a[1], b[1]) - m) / GRID), y1 = Math.floor((Math.max(a[1], b[1]) + m) / GRID);
-        const take = s => { const t = ST[s]; if (TD[t] || stamp[s] === tick) return false; stamp[s] = tick; const k = TI[t].net || ""; return (net === undefined || k === net) && k !== x && k !== y && visit(seg(s)) === true; };
+        const want = net === undefined ? -1 : netNo.get(net) ?? -2, xn = netNo.get(x) ?? -3, yn = netNo.get(y) ?? -3;
+        if (want === -2) return;
+        const take = s => { const k = NI[s]; if (k === 0 || stamp[s] === tick) return false; stamp[s] = tick; return (want < 0 || k === want) && k !== xn && k !== yn && visit(seg(s)) === true; };
         for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
           const key = cellKey(cx, cy);
           let one = null, oj = -1, many = false;
