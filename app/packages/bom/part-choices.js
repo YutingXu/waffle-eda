@@ -34,30 +34,24 @@ globalThis.WafflePartChoices = (() => {
   const fail = m => { throw Error("Part choices: " + m); };
   const makeId = () => "pc-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
 
-  function cleanEntry(e, index) {
+  const ALLOWED = new Set(["id", "mpn", "manufacturer", "supplier", "supplierPn", "rank", "status", "note"]);
+  const OPT_FIELDS = [["manufacturer", 120, "manufacturer name"], ["supplier", 80, "supplier name"], ["supplierPn", 120, "supplier part number"], ["note", 500, "note"]];
+
+  function cleanEntry(e, index, lenient = false) {
     if (!plain(e)) fail("each part choice must be an object.");
-    for (const k of Object.keys(e)) {
-      if (!["id", "mpn", "manufacturer", "supplier", "supplierPn", "rank", "status", "note"].includes(k)) {
-        fail("unsupported field " + k + ".");
-      }
+    const out = {};
+    if (lenient) {
+      for (const [k, v] of Object.entries(e)) if (!ALLOWED.has(k)) out[k] = v;
+    } else {
+      for (const k of Object.keys(e)) if (!ALLOWED.has(k)) fail("unsupported field " + k + ".");
     }
     const mpn = clean(e.mpn);
     if (!mpn || !str(mpn, 120)) fail("each part choice needs a manufacturer part number (1–120 chars).");
-    const out = {
-      id: str(e.id, 80) && e.id.trim() ? e.id.trim() : makeId(),
-      mpn
-    };
-    if (e.manufacturer != null && clean(e.manufacturer)) {
-      if (!str(e.manufacturer, 120)) fail("manufacturer name is too long.");
-      out.manufacturer = clean(e.manufacturer);
-    }
-    if (e.supplier != null && clean(e.supplier)) {
-      if (!str(e.supplier, 80)) fail("supplier name is too long.");
-      out.supplier = clean(e.supplier);
-    }
-    if (e.supplierPn != null && clean(e.supplierPn)) {
-      if (!str(e.supplierPn, 120)) fail("supplier part number is too long.");
-      out.supplierPn = clean(e.supplierPn);
+    out.id = str(e.id, 80) && e.id.trim() ? e.id.trim() : (lenient ? "pc-" + (index + 1) : makeId());
+    out.mpn = mpn;
+    for (const [k, max, label] of OPT_FIELDS) {
+      const v = clean(e[k]);
+      if (e[k] != null && v) { if (!str(e[k], max)) fail(label + " is too long."); out[k] = v; }
     }
     const rank = e.rank == null ? index + 1 : Number(e.rank);
     if (!Number.isInteger(rank) || rank < 1 || rank > MAX * 10) fail("rank must be a positive integer.");
@@ -65,10 +59,6 @@ globalThis.WafflePartChoices = (() => {
     const status = e.status == null || e.status === "" ? (rank === 1 ? "preferred" : "alternate") : String(e.status).trim().toLowerCase();
     if (!STATUSES.includes(status)) fail("invalid status " + e.status + ".");
     out.status = status;
-    if (e.note != null && clean(e.note)) {
-      if (!str(e.note, 500)) fail("note is too long.");
-      out.note = clean(e.note);
-    }
     return out;
   }
 
@@ -93,9 +83,8 @@ globalThis.WafflePartChoices = (() => {
 
   // Raw persisted choices on a part (override) or its library definition.
   function stored(item, def) {
-    if (Array.isArray(item?.partChoices) && item.partChoices.length) return normalise(item.partChoices.map((e, i) => cleanEntry(e, i)));
-    if (Array.isArray(def?.partChoices) && def.partChoices.length) return normalise(def.partChoices.map((e, i) => cleanEntry(e, i)));
-    return [];
+    const raw = item?.partChoices?.length ? item.partChoices : def?.partChoices?.length ? def.partChoices : null;
+    return Array.isArray(raw) ? normalise(raw.map((e, i) => cleanEntry(e, i, true))) : [];
   }
 
   // Effective ranked choices for BOM / optimiser:
@@ -145,32 +134,32 @@ globalThis.WafflePartChoices = (() => {
   function syncPrimaryParams(target, choices, options = {}) {
     const top = primary(choices);
     if (!top || !target) return false;
-    const fk = globalThis.Waffle?.partParameters?.FIELD_KEYS;
-    const mpnRe = fk?.mpn || /^MPN$|^MANUFACTURER PART NUMBER$/;
-    const mfrRe = fk?.manufacturer || /^MANUFACTURER$/;
-    const supRe = fk?.supplier || /^SUPPLIER$/;
-    const skuRe = fk?.supplierPn || /^SUPPLIER PART NUMBER$/;
-    const normKey = k => k.toUpperCase().replace(/[_\s]+/g, " ");
-    if (options.existingOnly) {
-      if (!target.parameters || typeof target.parameters !== "object") return false;
-      let synced = false;
-      for (const k of Object.keys(target.parameters)) {
-        const nk = normKey(k);
-        if (mpnRe.test(nk)) { target.parameters[k] = top.mpn; synced = true; }
-        else if (top.manufacturer && mfrRe.test(nk)) { target.parameters[k] = top.manufacturer; synced = true; }
-        else if (top.supplier && supRe.test(nk)) { target.parameters[k] = top.supplier; synced = true; }
-        else if (top.supplierPn && skuRe.test(nk)) { target.parameters[k] = top.supplierPn; synced = true; }
-      }
-      return synced;
-    }
+    if (options.existingOnly && (!target.parameters || typeof target.parameters !== "object")) return false;
     if (!target.parameters || typeof target.parameters !== "object") target.parameters = {};
+    const {FIELD_KEYS: fk, paramKey} = globalThis.Waffle?.partParameters || {};
+    const normKey = paramKey || (k => k.toUpperCase().replace(/[_\s]+/g, " "));
+    const FIELDS = [
+      ["mpn", fk?.mpn || /^MPN$|^MANUFACTURER PART NUMBER$/, "Manufacturer Part Number"],
+      ["manufacturer", fk?.manufacturer || /^MANUFACTURER$/, "Manufacturer"],
+      ["supplier", fk?.supplier || /^SUPPLIER$/, "Supplier"],
+      ["supplierPn", fk?.supplierPn || /^SUPPLIER PART NUMBER$/, "Supplier Part Number"]
+    ];
+    let synced = false;
     const keys = Object.keys(target.parameters);
-    const findKey = (re, fallback) => keys.find(k => re.test(normKey(k))) || fallback;
-    target.parameters[findKey(mpnRe, "Manufacturer Part Number")] = top.mpn;
-    if (top.manufacturer) target.parameters[findKey(mfrRe, "Manufacturer")] = top.manufacturer;
-    if (top.supplier) target.parameters[findKey(supRe, "Supplier")] = top.supplier;
-    if (top.supplierPn) target.parameters[findKey(skuRe, "Supplier Part Number")] = top.supplierPn;
-    return true;
+    for (const [f, re, fallback] of FIELDS) {
+      const matches = keys.filter(k => re.test(normKey(k)));
+      if (matches.length) {
+        for (const k of matches) {
+          if (top[f]) target.parameters[k] = top[f];
+          else delete target.parameters[k];
+        }
+        synced = true;
+      } else if (!options.existingOnly && top[f]) {
+        target.parameters[fallback] = top[f];
+        synced = true;
+      }
+    }
+    return synced;
   }
 
   function set(target, list, options = {}) {
@@ -190,28 +179,26 @@ globalThis.WafflePartChoices = (() => {
     return set(target, cur, options);
   }
 
+  const idxOf = (cur, id) => (typeof id === "number" ? id : cur.findIndex(c => c.id === id));
+
   function remove(target, indexOrId, options = {}) {
-    const cur = Array.isArray(target?.partChoices) ? target.partChoices.slice() : [];
-    const idx = typeof indexOrId === "number" ? indexOrId : cur.findIndex(c => c.id === indexOrId);
+    const cur = Array.isArray(target?.partChoices) ? normalise(target.partChoices) : [];
+    const idx = idxOf(cur, indexOrId);
     if (idx < 0 || idx >= cur.length) fail("no part choice at that position.");
     cur.splice(idx, 1);
     return set(target, cur, options);
   }
 
-  function move(target, fromIdx, toIdx, options = {}) {
+  function move(target, fromIdxOrId, toIdx, options = {}) {
     const cur = Array.isArray(target?.partChoices) ? normalise(target.partChoices) : [];
+    const fromIdx = idxOf(cur, fromIdxOrId);
     if (fromIdx < 0 || fromIdx >= cur.length || toIdx < 0 || toIdx >= cur.length) return cur;
     const [item] = cur.splice(fromIdx, 1);
     cur.splice(toIdx, 0, item);
     return set(target, cur.map((c, i) => ({...c, rank: i + 1})), options);
   }
 
-  function promote(target, indexOrId, options = {}) {
-    const cur = Array.isArray(target?.partChoices) ? normalise(target.partChoices) : [];
-    const idx = typeof indexOrId === "number" ? indexOrId : cur.findIndex(c => c.id === indexOrId);
-    if (idx < 0) return cur;
-    return move(target, idx, 0, options);
-  }
+  const promote = (target, indexOrId, options = {}) => move(target, indexOrId, 0, options);
 
   function formatSummary(choices) {
     const list = choices || [];
@@ -236,87 +223,43 @@ globalThis.WafflePartChoices = (() => {
     const list = choices.map(c => (plain(c) ? (({derived, ...rest}) => rest)(c) : c));
     const K = globalThis.WaffleUIKit;
 
-    const makeBtn = (label, fn, variant = "quiet", title = "") => K?.button
-      ? K.button(label, {variant, size: "sm", run: fn, title})
-      : (globalThis.WaffleUI?.nativeButton
-        ? WaffleUI.nativeButton(label, null, null, title, {variant, size: "sm", run: fn})
-        : (() => {
-            const b = el("button", label, "ui-button");
-            b.type = "button";
-            b.dataset.variant = variant;
-            b.dataset.size = "sm";
-            if (title) b.title = title;
-            b.onclick = fn;
-            return b;
-          })());
-
-    const makeMoveBtn = (dir, label, fn, disabled) => {
-      const cls = dir < 0 ? "pc-move-up" : "pc-move-down";
-      const b = K?.iconButton
-        ? K.iconButton("chevron", label, {size: "sm", run: fn, disabled, doc})
-        : (() => {
-            const btn = el("button", null, "ui-icon-button", {"aria-label": label, title: label});
-            btn.type = "button";
-            btn.dataset.size = "sm";
-            btn.disabled = !!disabled;
-            btn.onclick = fn;
-            const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-            svg.setAttribute("class", "icon");
-            svg.setAttribute("aria-hidden", "true");
-            const use = doc.createElementNS("http://www.w3.org/2000/svg", "use");
-            use.setAttribute("href", "#i-chevron");
-            svg.append(use);
-            btn.append(svg);
-            return btn;
-          })();
-      b.classList.add(cls);
-      return b;
-    };
-
     if (list.length) {
       const ol = el("ol", null, "pc-list");
       list.forEach((c, idx) => {
         const li = el("li", null, "pc-row");
-        const rankBadge = el("span", "#" + c.rank, "ui-count");
-        if (c.rank === 1 && c.status !== "do-not-use") rankBadge.dataset.tone = "accent";
+        const rankBadge = K.count("#" + c.rank, {tone: c.rank === 1 && c.status !== "do-not-use" ? "accent" : ""});
         const main = el("div", null, "pc-main");
         const mpnLine = el("div", null, "pc-mpn-line");
         mpnLine.append(el("strong", c.mpn, "pc-mpn"));
         if (c.manufacturer) mpnLine.append(el("span", c.manufacturer, "pc-mfr"));
-        const stBadge = el("span", STATUS_LABELS[c.status] || c.status, "ui-badge");
-        if (STATUS_TONES[c.status]) stBadge.dataset.tone = STATUS_TONES[c.status];
-        mpnLine.append(stBadge);
+        mpnLine.append(K.badge(STATUS_LABELS[c.status] || c.status, STATUS_TONES[c.status]));
         main.append(mpnLine);
-        if (c.supplier || c.supplierPn || c.note) {
-          const sub = [c.supplier, c.supplierPn, c.note].filter(Boolean).join(" · ");
-          main.append(el("span", sub, "pc-sub"));
-        }
+        if (c.supplier || c.supplierPn || c.note) main.append(el("span", [c.supplier, c.supplierPn, c.note].filter(Boolean).join(" · "), "pc-sub"));
         const acts = el("div", null, "pc-actions");
-        const stSel = el("select", null, "ui-compact-field pc-status-sel", {"aria-label": "Status for " + c.mpn});
-        for (const st of STATUSES) stSel.add(new Option(STATUS_LABELS[st], st));
-        stSel.value = c.status;
-        stSel.onchange = () => {
-          const next = list.map((x, i) => i === idx ? {...x, status: stSel.value} : x);
-          onSave(next, "update status for " + c.mpn);
+        if (!compact) {
+          const stSel = el("select", null, "ui-compact-field pc-status-sel", {"aria-label": "Status for " + c.mpn});
+          for (const st of STATUSES) stSel.add(new Option(STATUS_LABELS[st], st));
+          stSel.value = c.status;
+          stSel.onchange = () => onSave(list.map((x, i) => i === idx ? {...x, status: stSel.value} : x), "update status for " + c.mpn);
+          acts.append(stSel);
+        }
+        const moveBtn = dir => {
+          const disabled = dir < 0 ? idx === 0 : idx >= list.length - 1;
+          const b = K.iconButton("chevron", "Move " + c.mpn + (dir < 0 ? " up" : " down"), {
+            size: "sm", disabled, doc, run: () => {
+              if (disabled) return;
+              const next = list.slice(), j = idx + dir;
+              [next[j], next[idx]] = [next[idx], next[j]];
+              onSave(next.map((x, i) => ({...x, rank: i + 1})), "move " + c.mpn + (dir < 0 ? " up" : " down"));
+            }
+          });
+          b.classList.add(dir < 0 ? "pc-move-up" : "pc-move-down");
+          return b;
         };
-        const up = makeMoveBtn(-1, "Move " + c.mpn + " up", () => {
-          if (idx === 0) return;
-          const next = list.slice();
-          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-          onSave(next.map((x, i) => ({...x, rank: i + 1})), "move " + c.mpn + " up");
-        }, idx === 0);
-        const down = makeMoveBtn(1, "Move " + c.mpn + " down", () => {
-          if (idx >= list.length - 1) return;
-          const next = list.slice();
-          [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
-          onSave(next.map((x, i) => ({...x, rank: i + 1})), "move " + c.mpn + " down");
-        }, idx >= list.length - 1);
-        const del = makeBtn("Remove", () => {
-          const next = list.filter((_, i) => i !== idx).map((x, i) => ({...x, rank: i + 1}));
-          onSave(next, "remove " + c.mpn);
-        }, "quiet", "Remove this part choice");
-        if (!compact) acts.append(stSel);
-        acts.append(up, down, del);
+        acts.append(moveBtn(-1), moveBtn(1), K.button("Remove", {
+          variant: "quiet", size: "sm", title: "Remove this part choice",
+          run: () => onSave(list.filter((_, i) => i !== idx).map((x, i) => ({...x, rank: i + 1})), "remove " + c.mpn)
+        }));
         li.append(rankBadge, main, acts);
         ol.append(li);
       });
@@ -327,43 +270,43 @@ globalThis.WafflePartChoices = (() => {
 
     // Inline add form
     const form = el("form", null, "pc-add-form");
-    const mpnIn = el("input", null, "ui-field pc-in-mpn", {type: "text", placeholder: "MPN (e.g. RC0603FR-0710KL)", "aria-label": "Manufacturer part number", maxlength: "120"});
-    const mfrIn = el("input", null, "ui-field pc-in-mfr", {type: "text", placeholder: "Manufacturer", "aria-label": "Manufacturer", maxlength: "120"});
-    const supIn = el("input", null, "ui-field pc-in-sup", {type: "text", placeholder: "Supplier", "aria-label": "Supplier", maxlength: "80"});
-    const skuIn = el("input", null, "ui-field pc-in-sku", {type: "text", placeholder: "Supplier SKU", "aria-label": "Supplier part number", maxlength: "120"});
-    const addBtn = el("button", "Add choice", "ui-button");
-    addBtn.type = "submit";
-    addBtn.dataset.size = "sm";
+    const fields = [
+      ["mpn", "pc-in-mpn", "MPN (e.g. RC0603FR-0710KL)", "Manufacturer part number", "120"],
+      ["manufacturer", "pc-in-mfr", "Manufacturer", "Manufacturer", "120"],
+      ...(compact ? [] : [["supplier", "pc-in-sup", "Supplier", "Supplier", "80"], ["supplierPn", "pc-in-sku", "Supplier SKU", "Supplier part number", "120"]])
+    ];
+    const inputs = Object.fromEntries(fields.map(([k, cls, placeholder, aria, maxlength]) =>
+      [k, el("input", null, "ui-field " + cls, {type: "text", placeholder, "aria-label": aria, maxlength})]));
+    const addBtn = Object.assign(K.button("Add choice", {size: "sm"}), {type: "submit"});
     form.onsubmit = e => {
       e.preventDefault();
-      const mpn = clean(mpnIn.value);
-      if (!mpn) { mpnIn.focus(); return; }
+      const mpn = clean(inputs.mpn.value);
+      if (!mpn) { inputs.mpn.focus(); return; }
       const entry = {
-        id: makeId(),
-        mpn,
-        manufacturer: clean(mfrIn.value) || undefined,
-        supplier: clean(supIn.value) || undefined,
-        supplierPn: clean(skuIn.value) || undefined,
-        rank: list.length + 1,
-        status: list.length === 0 ? "preferred" : "alternate"
+        id: makeId(), mpn,
+        manufacturer: clean(inputs.manufacturer.value) || undefined,
+        supplier: clean(inputs.supplier?.value) || undefined,
+        supplierPn: clean(inputs.supplierPn?.value) || undefined,
+        rank: list.length + 1, status: list.length === 0 ? "preferred" : "alternate"
       };
       onSave([...list, entry], "add part choice " + mpn);
     };
-    if (compact) form.append(mpnIn, mfrIn, addBtn);
-    else form.append(mpnIn, mfrIn, supIn, skuIn, addBtn);
+    form.append(...Object.values(inputs), addBtn);
     wrap.append(form);
 
     // Optional one-click import from def.related alternates not already in partChoices
     const existingKeys = new Set(list.map(c => normMpn(c.mpn)));
     const importable = (relatedAlternates || []).filter(r => r?.kind === "alternate" && r.mpn && !existingKeys.has(normMpn(r.mpn)));
     if (importable.length) {
-      wrap.append(makeBtn("Import " + importable.length + " from related components", () => {
-        const added = importable.map((r, i) => ({
-          id: makeId(), mpn: r.mpn, manufacturer: r.manufacturer || undefined,
-          rank: list.length + i + 1, status: "alternate", note: r.note || undefined
-        }));
-        onSave([...list, ...added], "import alternates from related components");
-      }, "quiet"));
+      wrap.append(K.button("Import " + importable.length + " from related components", {
+        variant: "quiet", size: "sm", run: () => {
+          const added = importable.map((r, i) => ({
+            id: makeId(), mpn: r.mpn, manufacturer: r.manufacturer || undefined,
+            rank: list.length + i + 1, status: "alternate", note: r.note || undefined
+          }));
+          onSave([...list, ...added], "import alternates from related components");
+        }
+      }));
     }
 
     container.append(wrap);

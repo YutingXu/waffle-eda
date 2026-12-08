@@ -176,10 +176,7 @@
         case "var": { const i = e.i; return x => { const d = new Float64Array(n); d[i] = 1; return {v: x[i], d}; }; }
         case "env": { const name = e.name; return (x, env) => C(name === "time" ? env.time || 0 : env.temp ?? 27); }
         case "par": {
-          if (locals && Object.prototype.hasOwnProperty.call(locals, e.name)) {
-            const lf = locals[e.name];
-            return (x, env) => lf(x, env);
-          }
+          if (locals && Object.hasOwn(locals, e.name)) return locals[e.name];
           const v = params[e.name];
           if (v == null || !Number.isFinite(Number(v))) fail("Unknown name " + e.name + " in the expression.");
           const r = C(Number(v)); return () => r;
@@ -212,8 +209,9 @@
           const argFns = e.args.map(a => build(a, locals, fnDepth));
           const nextLocals = Object.create(null);
           def.args.forEach((aname, idx) => { nextLocals[aname] = argFns[idx]; });
-          const bodyAst = def.parsed ? def.parsed.ast : parse(def.body, {funcs}).ast;
-          return build(bodyAst, nextLocals, fnDepth + 1);
+          const parsedBody = def.parsed || parse(def.body, {funcs});
+          if (parsedBody.vars?.length) fail("Function " + e.name + "() cannot reference V() or I() nodes.");
+          return build(parsedBody.ast, nextLocals, fnDepth + 1);
         }
         case "fn": return fn(e.name, e.args.map(a => build(a, locals, fnDepth)));
       }
@@ -267,37 +265,17 @@
           };
         }
         // Stochastic / Monte Carlo & worst-case helpers (evaluated once per compiled expression when rng is supplied).
-        case "gauss": {
-          const sample = rng ? rng.gaussian() : 0;
-          return (x, env) => { const s = f0(x, env).v; return C(sample * s); };
+        case "gauss": case "flat": case "aunif": case "agauss": {
+          const s = rng ? (name === "gauss" || name === "agauss" ? rng.gaussian() : rng.next() * 2 - 1) : 0;
+          if (name === "gauss" || name === "flat") return (x, env) => C(s * f0(x, env).v);
+          if (name === "aunif") return (x, env) => C(f0(x, env).v + s * f1(x, env).v);
+          return (x, env) => C(f0(x, env).v + s * (f1(x, env).v / (f2(x, env).v || 3)));
         }
-        case "flat": {
-          const sample = rng ? (rng.next() * 2 - 1) : 0;
-          return (x, env) => { const a = f0(x, env).v; return C(sample * a); };
-        }
-        case "mc": case "unif": {
-          let frac = 0;
-          if (mcMode === "worstcase") frac = typeof options.nextSign === "function" ? options.nextSign() : wcSign;
-          else if (rng) {
-            if (name === "unif" || mcMode === "uniform") frac = rng.next() * 2 - 1;
-            else frac = Math.max(-1, Math.min(1, rng.gaussian() / 3)); // 3-sigma = tol, truncated
-          }
-          return (x, env) => { const v = f0(x, env).v, tol = f1(x, env).v; return C(v * (1 + frac * tol)); };
-        }
-        case "wc": {
-          const sgn = typeof options.nextSign === "function" ? options.nextSign() : (rng ? (rng.next() < 0.5 ? -1 : 1) : wcSign);
-          return (x, env) => { const v = f0(x, env).v, tol = f1(x, env).v; return C(v * (1 + sgn * tol)); };
-        }
-        case "aunif": {
-          const sample = rng ? (rng.next() * 2 - 1) : 0;
-          return (x, env) => C(f0(x, env).v + sample * f1(x, env).v);
-        }
-        case "agauss": {
-          const sample = rng ? rng.gaussian() : 0;
-          return (x, env) => {
-            const nom = f0(x, env).v, dev = f1(x, env).v, sig = f2(x, env).v || 3;
-            return C(nom + sample * (dev / sig));
-          };
+        case "mc": case "unif": case "wc": {
+          const sign = () => (typeof options.nextSign === "function" ? options.nextSign() : (name === "wc" && rng ? (rng.next() < 0.5 ? -1 : 1) : wcSign));
+          const frac = (name === "wc" || mcMode === "worstcase") ? sign()
+            : !rng ? 0 : (name === "unif" || mcMode === "uniform") ? (rng.next() * 2 - 1) : Math.max(-1, Math.min(1, rng.gaussian() / 3));
+          return (x, env) => C(f0(x, env).v * (1 + frac * f1(x, env).v));
         }
       }
       return fail("Unknown function " + name + "().");

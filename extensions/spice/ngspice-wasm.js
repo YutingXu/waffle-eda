@@ -11,22 +11,30 @@
 //   - When ngspice.wasm is not bundled in the extension package, callers in "auto" mode fall
 //     back cleanly to the built-in clean-room WaffleSpice solver; explicit "ngspice-wasm" mode
 //     reports actionable instructions pointing to scripts/build-ngspice-wasm.sh.
-const Raw = require("./raw.js"), X = require("./export.js"), S = require("./spice.js"), Vendor = require("./vendor.js");
+const Raw = require("./raw.js"), X = require("./export.js"), Vendor = require("./vendor.js");
 
 const ASSET_NAME = "ngspice.wasm";
 const FORBIDDEN_CARD = Vendor.FORBIDDEN_CARD;
+const CTRL_RE = /[\u0000-\u0008\u000b-\u001f\u007f\u0085\u2028\u2029]/;
+const unavail = msg => Object.assign(Error(msg), {code: "NGSPICE_WASM_UNAVAILABLE"});
 
 function sanitizeDeck(text) {
   const rawLines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  if (CTRL_RE.test(rawLines[0] || "")) throw Error("Invalid control character in SPICE deck.");
   const title = rawLines[0] || "* Waffle SPICE test bench";
+  const cards = [];
+  for (let i = 1; i < rawLines.length; i++) {
+    const line = rawLines[i];
+    if (CTRL_RE.test(line)) throw Error("Invalid control character in SPICE deck.");
+    const tr = line.trim();
+    if (!tr || tr.startsWith("*")) continue;
+    if (tr.startsWith("+") && cards.length) cards[cards.length - 1] += " " + tr.slice(1).trim();
+    else cards.push(tr);
+  }
   const out = [title.startsWith("*") ? title : "* " + title];
   const stripped = [];
   let inControl = false;
-  for (let i = 1; i < rawLines.length; i++) {
-    const line = rawLines[i];
-    const tr = line.trim();
-    if (!tr || tr.startsWith("*")) continue;
-    if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(line)) throw Error("Invalid control character in SPICE deck.");
+  for (const tr of cards) {
     if (/^\.control\b/i.test(tr)) { inControl = true; stripped.push(".control block"); continue; }
     if (/^\.endc\b/i.test(tr)) { inControl = false; continue; }
     if (inControl) continue;
@@ -40,12 +48,18 @@ function sanitizeDeck(text) {
 function buildBatchDeck(text, analysis, options = {}) {
   const {lines, stripped} = sanitizeDeck(text);
   const deck = lines.slice();
-  const hasAnalysis = deck.some(l => /^\.(op|dc|ac|tran|noise)\b/i.test(l));
-  if (!hasAnalysis && analysis) deck.push(X.analysisCard(analysis));
-  if (options.temp != null && !deck.some(l => /^\.temp\b/i.test(l))) deck.push(".temp " + options.temp);
-  if (options.compat && ["ps", "lt", "hs", "ki"].includes(options.compat)) {
-    deck.push("* ngbehavior=" + options.compat);
+  if (!deck.some(l => /^\.(op|dc|ac|tran|noise)\b/i.test(l)) && analysis) {
+    const card = String(X.analysisCard(analysis) || "").trim();
+    if (!/^\.(op|dc|ac|tran|noise)\b/i.test(card) || /[\r\n$\\;`"']/.test(card) || CTRL_RE.test(card) || FORBIDDEN_CARD.test(card))
+      throw Error("Invalid analysis card.");
+    deck.push(card);
   }
+  if (options.temp != null && !deck.some(l => /^\.temp\b/i.test(l))) {
+    const t = Number(options.temp);
+    if (!Number.isFinite(t)) throw Error("Invalid temperature setting.");
+    deck.push(".temp " + t);
+  }
+  if (options.compat && ["ps", "lt", "hs", "ki"].includes(options.compat)) deck.push("* ngbehavior=" + options.compat);
   deck.push(".end");
   return {deck: deck.join("\n") + "\n", stripped};
 }
@@ -78,13 +92,9 @@ function parseFourier(stdout) {
     if (thdM) { cur.thd = Number(thdM[1]); continue; }
     const row = /^\s*(\d+)\s+([+-]?\d\S*)\s+([+-]?\d\S*)\s+([+-]?\d\S*)\s+([+-]?\d\S*)\s+([+-]?\d\S*)/.exec(line);
     if (row) {
-      const n = Number(row[1]), freq = Number(row[2]), mag = Number(row[3]), phase = Number(row[4]);
-      const normMag = Number(row[5]), normPhase = Number(row[6]);
+      const [, n, freq, mag, phase, normMag, normPhase] = row.map(Number);
       if (n === 0) cur.dc = mag;
-      else {
-        if (n === 1) cur.freq = freq;
-        cur.harmonics.push({n, freq, mag, phase, normMag, normPhase});
-      }
+      else { if (n === 1) cur.freq = freq; cur.harmonics.push({n, freq, mag, phase, normMag, normPhase}); }
     }
   }
   return blocks;
@@ -95,56 +105,35 @@ let cachedRuntime = null;
 
 async function readAssetBytes(api) {
   if (cachedWasmBytes !== undefined) return cachedWasmBytes;
-  if (!api?.assets?.read) return (cachedWasmBytes = null);
   try {
-    const data = await api.assets.read(ASSET_NAME);
-    if (data && (data.byteLength > 0 || data.length > 0)) {
-      return (cachedWasmBytes = data instanceof Uint8Array ? data : new Uint8Array(data));
-    }
+    const data = await api?.assets?.read?.(ASSET_NAME);
+    if (data?.byteLength > 0 || data?.length > 0) return (cachedWasmBytes = data instanceof Uint8Array ? data : new Uint8Array(data));
   } catch {}
   return (cachedWasmBytes = null);
 }
 
-async function available(api, runtimeFactory) {
-  if (typeof runtimeFactory === "function") return true;
-  const bytes = await readAssetBytes(api);
-  return !!(bytes && bytes.byteLength > 0);
-}
-
-function resetCache() {
-  cachedWasmBytes = undefined;
-  cachedRuntime = null;
-}
+const available = async (api, runtimeFactory) => typeof runtimeFactory === "function" || !!((await readAssetBytes(api))?.byteLength > 0);
+const resetCache = () => { cachedWasmBytes = undefined; cachedRuntime = null; };
 
 // Run a simulation through an instantiated MEMFS-only ngspice WASM module.
 // runtimeFactory (optional, used by tests or custom glue) returns { runBatch(deckText, args) -> {exitCode, stdout, stderr, rawBytes} }.
 async function run(api, text, analysis, design, options = {}) {
   const started = Date.now();
   const {deck, stripped} = buildBatchDeck(text, analysis, options);
-  let rt = options.runtime || null;
-  if (!rt && typeof options.runtimeFactory === "function") {
-    rt = await options.runtimeFactory();
-  }
+  let rt = options.runtime || (typeof options.runtimeFactory === "function" ? await options.runtimeFactory() : null);
   if (!rt) {
     const bytes = await readAssetBytes(api);
-    if (!bytes) {
-      const err = Error("Embedded ngspice WebAssembly module (" + ASSET_NAME + ") is not bundled in this build. Build it locally with scripts/build-ngspice-wasm.sh or use the Built-in solver or an external ngspice installation.");
-      err.code = "NGSPICE_WASM_UNAVAILABLE";
-      throw err;
-    }
+    if (!bytes) throw unavail("Embedded ngspice WebAssembly module (" + ASSET_NAME + ") is not bundled in this build. Build it locally with scripts/build-ngspice-wasm.sh or use the Built-in solver or an external ngspice installation.");
     if (!cachedRuntime) {
       let glue = null;
       try { glue = require("./ngspice-wasm-glue.js"); } catch {}
-      if (!glue || typeof glue.createNgspice !== "function") {
-        const err = Error("ngspice WASM loader (ngspice-wasm-glue.js) is missing beside " + ASSET_NAME + ". Rebuild with scripts/build-ngspice-wasm.sh.");
-        err.code = "NGSPICE_WASM_UNAVAILABLE";
-        throw err;
-      }
+      if (typeof glue?.createNgspice !== "function")
+        throw unavail("ngspice WASM loader (ngspice-wasm-glue.js) is missing beside " + ASSET_NAME + ". Rebuild with scripts/build-ngspice-wasm.sh.");
       cachedRuntime = await glue.createNgspice({wasmBinary: bytes, noInitialRun: true, filesystem: "memfs"});
     }
     rt = cachedRuntime;
   }
-  const out = await rt.runBatch(deck, ["-n", "-b", "-r", "deck.raw", "deck.cir"]);
+  const out = await rt.runBatch(deck, ["-n", "-b", "-r", "/deck.raw", "/deck.cir"]);
   const stdout = String(out?.stdout || ""), stderr = String(out?.stderr || "");
   if (out?.exitCode !== 0 || !out?.rawBytes) {
     throw Error("ngspice (WASM): " + (stderr.trim() || stdout.trim() || "simulation failed (exit " + out?.exitCode + ").").slice(0, 1200));

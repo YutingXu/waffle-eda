@@ -7,27 +7,19 @@ globalThis.WaffleSpiceImportUI = (() => {
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
-
-  function uniqueSymbolPins(def) {
-    const raw = def?.symbol?.pins || [];
-    const fn = globalThis.WaffleLibraryStore?.uniqueSymbolPins || globalThis.WaffleSpiceVendor?.uniqueSymbolPins;
-    if (fn) return fn(raw);
-    const out = [], seen = new Set();
-    for (const p of raw) {
-      const num = String(p?.number ?? "").trim();
-      if (!num || seen.has(num)) continue;
-      seen.add(num);
-      out.push({
-        number: num,
-        name: String(p?.name ?? "").trim(),
-        fn: String(p?.fn ?? "").trim(),
-        x: Number(p?.x) || 0,
-        y: Number(p?.y) || 0,
-        noConnect: !!p?.noConnect
-      });
-    }
+  const MODEL_PORTS = {D: ["A", "K"], NPN: ["C", "B", "E"], PNP: ["C", "B", "E"], NMOS: ["D", "G", "S", "B"], PMOS: ["D", "G", "S", "B"], VDMOS: ["D", "G", "S", "B"], NJF: ["D", "G", "S"], PJF: ["D", "G", "S"]};
+  const uniqueSymbolPins = def => (globalThis.WaffleLibraryStore || globalThis.WaffleSpiceVendor).uniqueSymbolPins(def?.symbol?.pins || []);
+  const cleanMap = obj => {
+    const out = {};
+    for (const [k, v] of Object.entries(obj || {})) { const kk = String(k ?? "").trim(), vv = String(v ?? "").trim(); if (kk && vv) out[kk] = vv; }
     return out;
-  }
+  };
+  const svgEl = (doc, tag, attrs, text) => {
+    const n = doc.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) if (v != null) n.setAttribute(k, v);
+    if (text != null) n.textContent = text;
+    return n;
+  };
 
   // Pure DOM-free apply helper: writes normalized vendor model binding onto `def` and optionally embeds
   // the raw/normalised model text in `project.simulation.models` (SHA-256 keyed) with share acknowledgement.
@@ -39,16 +31,7 @@ globalThis.WaffleSpiceImportUI = (() => {
     const kind = plan.kind || (plan.subckt ? "subckt" : "model");
     const name = plan.name || plan.subckt || p.firstSubckt?.name || p.firstModel?.name || def.name || "SPICE";
     const subckt = kind === "subckt" ? (plan.subckt || name) : "";
-    const pinMap = {};
-    for (const [k, v] of Object.entries(plan.pinMap || {})) {
-      const kk = String(k ?? "").trim(), vv = String(v ?? "").trim();
-      if (kk && vv) pinMap[kk] = vv;
-    }
-    const pinTies = {};
-    for (const [k, v] of Object.entries(plan.pinTies || {})) {
-      const kk = String(k ?? "").trim(), vv = String(v ?? "").trim();
-      if (kk && vv) pinTies[kk] = vv;
-    }
+    const pinMap = cleanMap(plan.pinMap), pinTies = cleanMap(plan.pinTies);
     const embed = !!(plan.embedInProject && plan.allowEmbed !== false && project);
     let modelRef = "";
     if (embed) {
@@ -88,50 +71,29 @@ globalThis.WaffleSpiceImportUI = (() => {
   }
 
   function renderSymbolSvg(def, pins, mappedPins, doc) {
-    const svg = doc.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("class", "spice-import-svg");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", (def?.name || "Symbol") + " pin preview");
-    const pts = [];
-    for (const p of pins) pts.push([p.x, p.y]);
+    const pts = pins.map(p => [p.x, p.y]);
     for (const s of def?.symbol?.shapes || []) {
       if (s.kind === "rect") pts.push([s.x, s.y], [s.x + s.w, s.y + s.h]);
       else if (s.kind === "circle") pts.push([s.x - s.r, s.y - s.r], [s.x + s.r, s.y + s.r]);
-      else if (Array.isArray(s.points)) for (const q of s.points) pts.push(q);
+      else if (Array.isArray(s.points)) pts.push(...s.points);
     }
     if (!pts.length) pts.push([-10, -10], [10, 10]);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     const pad = Math.max(4, Math.max(x1 - x0, y1 - y0) * 0.25);
-    svg.setAttribute("viewBox", [x0 - pad, y0 - pad, (x1 - x0) + pad * 2, (y1 - y0) + pad * 2].join(" "));
+    const svg = svgEl(doc, "svg", {class: "spice-import-svg", role: "img", "aria-label": (def?.name || "Symbol") + " pin preview", viewBox: [x0 - pad, y0 - pad, (x1 - x0) + pad * 2, (y1 - y0) + pad * 2].join(" ")});
     for (const s of def?.symbol?.shapes || []) {
-      if (s.kind === "rect") {
-        const r = doc.createElementNS(SVG_NS, "rect");
-        r.setAttribute("x", s.x); r.setAttribute("y", s.y); r.setAttribute("width", s.w); r.setAttribute("height", s.h);
-        svg.append(r);
-      } else if (s.kind === "circle") {
-        const c = doc.createElementNS(SVG_NS, "circle");
-        c.setAttribute("cx", s.x); c.setAttribute("cy", s.y); c.setAttribute("r", s.r);
-        svg.append(c);
-      } else if (Array.isArray(s.points) && s.points.length >= 2) {
-        const pl = doc.createElementNS(SVG_NS, "polyline");
-        pl.setAttribute("points", s.points.map(q => q[0] + "," + q[1]).join(" "));
-        svg.append(pl);
-      }
+      if (s.kind === "rect") svg.append(svgEl(doc, "rect", {x: s.x, y: s.y, width: s.w, height: s.h}));
+      else if (s.kind === "circle") svg.append(svgEl(doc, "circle", {cx: s.x, cy: s.y, r: s.r}));
+      else if (Array.isArray(s.points) && s.points.length >= 2) svg.append(svgEl(doc, "polyline", {points: s.points.map(q => q[0] + "," + q[1]).join(" ")}));
     }
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     for (const p of pins) {
-      const mapped = mappedPins.has(p.number);
-      const c = doc.createElementNS(SVG_NS, "circle");
-      c.setAttribute("cx", p.x); c.setAttribute("cy", p.y); c.setAttribute("r", Math.max(0.6, pad * 0.14));
-      if (mapped) c.setAttribute("class", "si-pin-mapped");
-      const t = doc.createElementNS(SVG_NS, "text");
-      const dx = p.x >= cx ? pad * 0.22 : -pad * 0.22;
-      t.setAttribute("x", p.x + dx); t.setAttribute("y", p.y + (p.y >= cy ? 1.5 : -0.5));
-      t.setAttribute("text-anchor", p.x >= cx ? "start" : "end");
-      if (mapped) t.setAttribute("class", "si-pin-label-mapped");
-      t.textContent = p.number + (p.name ? " " + p.name : "");
-      svg.append(c, t);
+      const mapped = mappedPins.has(p.number), dx = p.x >= cx ? pad * 0.22 : -pad * 0.22;
+      svg.append(
+        svgEl(doc, "circle", {cx: p.x, cy: p.y, r: Math.max(0.6, pad * 0.14), class: mapped ? "si-pin-mapped" : null}),
+        svgEl(doc, "text", {x: p.x + dx, y: p.y + (p.y >= cy ? 1.5 : -0.5), "text-anchor": p.x >= cx ? "start" : "end", class: mapped ? "si-pin-label-mapped" : null}, p.number + (p.name ? " " + p.name : ""))
+      );
     }
     return svg;
   }
@@ -161,7 +123,6 @@ globalThis.WaffleSpiceImportUI = (() => {
       selectedModel: "",
       pinMap: {},
       pinTies: {},
-      reasons: {},
       units: "per-unit",
       embedInProject: false,
       shareAck: false
@@ -181,17 +142,18 @@ globalThis.WaffleSpiceImportUI = (() => {
     };
 
     const parseVendorText = async (text, file) => {
-      if (globalThis.WaffleSpiceVendor?.importText) return WaffleSpiceVendor.importText(text, {file});
-      const L = globalThis.WaffleLazy;
-      if (!globalThis.WaffleExtensions && L) await L.need("WaffleExtensions").catch(() => null);
-      if (globalThis.WaffleExtensions?.execute) {
-        try { return await WaffleExtensions.execute("spice.parseVendor", text, {file}); } catch {}
+      let res = null;
+      if (globalThis.WaffleSpiceVendor?.importText) res = WaffleSpiceVendor.importText(text, {file});
+      else {
+        const L = globalThis.WaffleLazy;
+        if (!globalThis.WaffleExtensions && L) await L.need("WaffleExtensions").catch(() => null);
+        if (globalThis.WaffleExtensions?.execute) {
+          try { res = await WaffleExtensions.execute("spice.parseVendor", text, {file}); } catch {}
+        }
       }
-      // Minimal offline fallback if SPICE extension is disabled
-      const p = globalThis.WaffleLibraryStore?.parseSpiceText?.(text) || {subckts: [], models: []};
-      return {ok: true, encrypted: false, dialect: "spice", engine: "builtin", sha256: "0".repeat(64), file,
-        subckts: p.subckts.map(s => ({...s, commentHints: {}})), models: p.models, firstSubckt: p.firstSubckt, firstModel: p.firstModel,
-        rewrites: [], warnings: [], stripped: [], unsupported: [], text};
+      if (!res) return {ok: false, error: "Enable the SPICE Simulation extension to import vendor models."};
+      if (res.ok && !res.sha256 && globalThis.WaffleSHA256?.text) res.sha256 = WaffleSHA256.text(text);
+      return res;
     };
 
     const parseCurrent = async (autoMap = true) => {
@@ -211,16 +173,8 @@ globalThis.WaffleSpiceImportUI = (() => {
     };
 
     const activeSubckt = () => state.parsed?.subckts?.find(s => s.name === state.selectedModel) || state.parsed?.firstSubckt || null;
-    const activePorts = () => {
-      if (state.kind === "subckt") return activeSubckt()?.ports || [];
-      const m = state.parsed?.models?.find(x => x.name === state.selectedModel) || state.parsed?.firstModel;
-      if (!m) return [];
-      if (m.type === "D") return ["A", "K"];
-      if (/^(NPN|PNP)$/.test(m.type)) return ["C", "B", "E"];
-      if (/^(NMOS|PMOS|VDMOS)$/.test(m.type)) return ["D", "G", "S", "B"];
-      if (/^(NJF|PJF)$/.test(m.type)) return ["D", "G", "S"];
-      return [];
-    };
+    const activePorts = () => state.kind === "subckt" ? (activeSubckt()?.ports || [])
+      : (MODEL_PORTS[(state.parsed?.models?.find(x => x.name === state.selectedModel) || state.parsed?.firstModel)?.type] || []);
 
     const autoMapNow = async () => {
       const pins = uniqueSymbolPins(state.def);
@@ -228,13 +182,12 @@ globalThis.WaffleSpiceImportUI = (() => {
       const hints = state.kind === "subckt" ? (activeSubckt()?.commentHints || {}) : {};
       if (!ports.length) return;
       if (globalThis.WaffleSpiceVendor?.suggestPinMap) {
-        const res = WaffleSpiceVendor.suggestPinMap(pins, ports, hints);
-        state.pinMap = res.pinMap; state.reasons = res.reasons; return;
+        state.pinMap = WaffleSpiceVendor.suggestPinMap(pins, ports, hints).pinMap; return;
       }
       if (globalThis.WaffleExtensions?.execute) {
         try {
           const res = await WaffleExtensions.execute("spice.suggestPins", pins, ports, hints);
-          if (res?.pinMap) { state.pinMap = res.pinMap; state.reasons = res.reasons || {}; return; }
+          if (res?.pinMap) { state.pinMap = res.pinMap; return; }
         } catch {}
       }
       if (globalThis.WaffleLibraryStore?.autoMapSpicePins) {
@@ -243,21 +196,9 @@ globalThis.WaffleSpiceImportUI = (() => {
     };
 
     const K = globalThis.WaffleUIKit;
-    const makeBtn = (label, run, variant, size) => K?.button
-      ? K.button(label, {variant: variant || "secondary", size, run})
-      : (globalThis.WaffleUI?.nativeButton
-        ? WaffleUI.nativeButton(label, null, null, null, {variant: variant || "secondary", size, run})
-        : (() => { const b = el("button", label, "ui-button"); b.type = "button"; if (variant) b.dataset.variant = variant; b.onclick = run; return b; })());
-    const makeNotice = (toneName, text, actions = []) => {
-      if (K?.notice) return K.notice({tone: toneName, text, actions, doc});
-      const n = el("div", null, "ui-notice");
-      if (toneName) n.dataset.tone = toneName;
-      const dot = el("span", null, "ui-dot");
-      if (toneName) dot.dataset.tone = toneName;
-      n.append(dot, el("div", text, "ui-notice-text"));
-      if (actions.length) { const a = el("div", null, "ui-notice-actions"); a.append(...actions); n.append(a); }
-      return n;
-    };
+    const makeBtn = (label, run, variant, size) => K.button(label, {variant: variant || "secondary", size, run});
+    const makeNotice = (tone, text, actions = []) => K.notice({tone, text, actions, doc});
+    const badge = (text, tone) => { const b = el("span", text, "ui-badge"); if (tone) b.dataset.tone = tone; return b; };
 
     // Component picker row
     const compSel = el("select", null, "ui-field", {"aria-label": "Target library component"});
@@ -361,16 +302,12 @@ globalThis.WaffleSpiceImportUI = (() => {
 
       // Dialect & security summary
       const meta = el("div", null, "spice-import-meta");
-      const db = el("span", "Dialect: " + state.parsed.dialect.toUpperCase(), "ui-badge");
-      db.dataset.tone = "info";
-      const eb = el("span", "Engine: " + (state.parsed.engine === "ngspice-wasm" ? "ngspice" : "Built-in"), "ui-badge");
-      const hb = el("span", "SHA-256 " + state.parsed.sha256.slice(0, 10), "ui-badge");
-      meta.append(db, eb, hb);
-      if (state.parsed.stripped.length) {
-        const sb = el("span", plural(state.parsed.stripped.length, "unsafe card") + " stripped", "ui-badge");
-        sb.dataset.tone = "warning";
-        meta.append(sb);
-      }
+      meta.append(
+        badge("Dialect: " + state.parsed.dialect.toUpperCase(), "info"),
+        badge("Engine: " + (state.parsed.engine === "ngspice-wasm" ? "ngspice" : "Built-in")),
+        badge("SHA-256 " + state.parsed.sha256.slice(0, 10))
+      );
+      if (state.parsed.stripped.length) meta.append(badge(plural(state.parsed.stripped.length, "unsafe card") + " stripped", "warning"));
       reportArea.append(meta);
 
       if (state.parsed.rewrites.length) {
@@ -450,39 +387,22 @@ globalThis.WaffleSpiceImportUI = (() => {
       tbl.append(thead, tbody);
       mapWrap.append(tbl);
 
-      // Unmapped SPICE ports: tie to GND (0) or another symbol pin (e.g. EN -> VIN or GND)
-      const unmappedPorts = ports.filter(port => !pinForPort(port));
-      if (unmappedPorts.length) {
-        for (const port of unmappedPorts) {
-          const tieRow = el("label", null, "ui-prop-row");
-          const fKey = "tie:" + port;
-          const tieSel = el("select", null, "ui-field", {"aria-label": "Unmapped SPICE port " + port + " tie", "data-focus-key": fKey});
-          tieSel.add(new Option("Unmapped (required)", ""));
-          tieSel.add(new Option("Tie to GND (0)", "0"));
-          for (const other of pins) tieSel.add(new Option("Tie to pin " + other.number + (other.name ? " (" + other.name + ")" : ""), other.number));
-          tieSel.value = state.pinTies[port] || "";
-          tieSel.onchange = () => { if (tieSel.value) state.pinTies[port] = tieSel.value; else delete state.pinTies[port]; render(fKey); };
-          tieRow.append(el("span", "Port " + port + " tie"), tieSel);
-          mapWrap.append(tieRow);
-        }
-      }
-
-      // Floating mapped symbol pins: optional fallback tie when left unconnected in a schematic
-      const mappedPins = pins.filter(p => mappedPinSet.has(p.number) && !p.noConnect);
-      if (mappedPins.length && ports.length && Object.keys(state.pinTies).some(k => mappedPinSet.has(k))) {
-        for (const mp of mappedPins.filter(p => state.pinTies[p.number])) {
-          const tieRow = el("label", null, "ui-prop-row");
-          const fKey = "ftie:" + mp.number;
-          const tieSel = el("select", null, "ui-field", {"aria-label": "Floating pin " + mp.number + " tie", "data-focus-key": fKey});
-          tieSel.add(new Option("Leave floating", ""));
-          tieSel.add(new Option("Tie to GND (0)", "0"));
-          for (const other of pins) if (other.number !== mp.number) tieSel.add(new Option("Tie to pin " + other.number + (other.name ? " (" + other.name + ")" : ""), other.number));
-          tieSel.value = state.pinTies[mp.number] || "";
-          tieSel.onchange = () => { if (tieSel.value) state.pinTies[mp.number] = tieSel.value; else delete state.pinTies[mp.number]; render(fKey); };
-          tieRow.append(el("span", "Pin " + mp.number + " fallback"), tieSel);
-          mapWrap.append(tieRow);
-        }
-      }
+      // Unmapped SPICE ports and floating mapped symbol pins: tie to GND (0) or another symbol pin
+      const addTieRow = (key, label, aria, fKey, emptyLabel, excludePin) => {
+        const tieRow = el("label", null, "ui-prop-row");
+        const tieSel = el("select", null, "ui-field", {"aria-label": aria, "data-focus-key": fKey});
+        tieSel.add(new Option(emptyLabel, ""));
+        tieSel.add(new Option("Tie to GND (0)", "0"));
+        for (const other of pins) if (other.number !== excludePin) tieSel.add(new Option("Tie to pin " + other.number + (other.name ? " (" + other.name + ")" : ""), other.number));
+        tieSel.value = state.pinTies[key] || "";
+        tieSel.onchange = () => { if (tieSel.value) state.pinTies[key] = tieSel.value; else delete state.pinTies[key]; render(fKey); };
+        tieRow.append(el("span", label), tieSel);
+        mapWrap.append(tieRow);
+      };
+      for (const port of ports.filter(p => !pinForPort(p)))
+        addTieRow(port, "Port " + port + " tie", "Unmapped SPICE port " + port + " tie", "tie:" + port, "Unmapped (required)");
+      if (ports.length) for (const mp of pins.filter(p => mappedPinSet.has(p.number) && !p.noConnect && state.pinTies[p.number]))
+        addTieRow(mp.number, "Pin " + mp.number + " fallback", "Floating pin " + mp.number + " tie", "ftie:" + mp.number, "Leave floating", mp.number);
 
       split.append(preview, mapWrap);
       mapperArea.append(split);
@@ -500,22 +420,17 @@ globalThis.WaffleSpiceImportUI = (() => {
       }
 
       // Storage options: component-inline vs project file (hidden when editing standalone symbols)
+      const addCheck = (prop, focusKey, text) => {
+        const cb = el("input", null, "ui-checkbox", {type: "checkbox", "data-focus-key": focusKey});
+        cb.checked = state[prop];
+        cb.onchange = () => { state[prop] = cb.checked; render(focusKey); };
+        const row = el("label", null, "ui-checkbox-row");
+        row.append(cb, el("span", text));
+        storageArea.append(row);
+      };
       if (allowEmbed) {
-        const embedCb = el("input", null, "ui-checkbox", {type: "checkbox", "data-focus-key": "embed"});
-        embedCb.checked = state.embedInProject;
-        embedCb.onchange = () => { state.embedInProject = embedCb.checked; render("embed"); };
-        const embedRow = el("label", null, "ui-checkbox-row");
-        embedRow.append(embedCb, el("span", "Embed model in this project file"));
-        storageArea.append(embedRow);
-
-        if (state.embedInProject) {
-          const ackCb = el("input", null, "ui-checkbox", {type: "checkbox", "data-focus-key": "ack"});
-          ackCb.checked = state.shareAck;
-          ackCb.onchange = () => { state.shareAck = ackCb.checked; render("ack"); };
-          const ackRow = el("label", null, "ui-checkbox-row");
-          ackRow.append(ackCb, el("span", "I may share this vendor SPICE model with everyone who receives this project."));
-          storageArea.append(ackRow);
-        }
+        addCheck("embedInProject", "embed", "Embed model in this project file");
+        if (state.embedInProject) addCheck("shareAck", "ack", "I may share this vendor SPICE model with everyone who receives this project.");
       }
 
       applyBtn.disabled = !validOk || (allowEmbed && state.embedInProject && !state.shareAck);
@@ -529,14 +444,7 @@ globalThis.WaffleSpiceImportUI = (() => {
 
     body.append(compRow, loadRow, textarea, reportArea, mapperArea, storageArea, status);
     d.append(heading, body, foot);
-    if (globalThis.WaffleShell?.openDialog) {
-      WaffleShell.openDialog(d, {title: heading, body: [body], actions: foot});
-    } else {
-      d.addEventListener("close", () => d.remove(), {once: true});
-      doc.body.append(d);
-      globalThis.WaffleShell?.adoptDialog?.(d, {title: heading, body: [body], actions: foot});
-      d.showModal();
-    }
+    WaffleShell.openDialog(d, {title: heading, body: [body], actions: foot});
     loadFromDef(state.def).then(() => { textarea.value = state.rawText; render(); });
     return d;
   }

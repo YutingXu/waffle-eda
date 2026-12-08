@@ -167,10 +167,10 @@ globalThis.WaffleBOM = (() => {
     const variant = applied ? {id: applied.variant.id, name: applied.variant.name} : project.variantApplied || null;
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     const {sheets, board, source} = pick(project, options);
-    const parts = d => {
+    const parts = (d, list) => {
       if (!d) return [];
       const masked = d.kind === "schematic" ? globalThis.WaffleSchObjects?.maskedIds?.(d, defs) : null;
-      return d.items.filter(i => i.kind === "part" && !masked?.has(i.id));
+      return (list || d.items).filter(i => i.kind === "part" && !masked?.has(i.id));
     };
     const appliedParams = globalThis.WaffleVariants?.appliedParameters(project, defs);
     const alternateDescription = globalThis.WaffleVariants?.appliedDescription(project, defs);
@@ -182,7 +182,7 @@ globalThis.WaffleBOM = (() => {
       entry.primaryDef = d?.mirrorOf ? defs.get(d.mirrorOf) || d : d;
       return entry;
     };
-    for (const sheet of sheets) for (const item of (multichannel?.sheetParts(project, sheet, hierarchy) || parts(sheet))) sch.push(withPrimary(describe(item, defs.get(item.def), sheet, read, alternateDescription), item));
+    for (const sheet of sheets) for (const item of parts(sheet, multichannel?.sheetParts(project, sheet, hierarchy))) sch.push(withPrimary(describe(item, defs.get(item.def), sheet, read, alternateDescription), item));
     const brd = parts(board).map(item => withPrimary(describe(item, defs.get(item.def), board, read, alternateDescription), item));
     const index = list => {
       const byLink = new Map(), byRef = new Map();
@@ -245,26 +245,20 @@ globalThis.WaffleBOM = (() => {
     const sheetUnique = unique(sch), boardUnique = unique(brd);
     const chosen = source === "pcb" ? boardUnique : sheetUnique;
     const included = [], excluded = [], dnp = [];
+    const PC = globalThis.WafflePartChoices, SOURCING = ["mpn", "manufacturer", "supplier", "supplierPn"];
     const activeVar = applied?.variant || (project.variantApplied ? (project.variants || []).find(v => v && v.id === project.variantApplied.id) : null);
-    const isSourcingKey = k => {
-      const nk = paramKey(k);
-      return FIELD_KEYS.mpn.test(nk) || FIELD_KEYS.manufacturer.test(nk) || FIELD_KEYS.supplier.test(nk) || FIELD_KEYS.supplierPn.test(nk);
-    };
+    const isSourcingKey = k => { const nk = paramKey(k); return SOURCING.some(f => FIELD_KEYS[f].test(nk)); };
     for (const e of chosen) {
       Object.assign(e, fieldOf(e.params));
-      const PC = globalThis.WafflePartChoices;
       const choices = PC ? PC.resolve(e.item, e.def, e.params) : [];
       e.partChoices = choices;
       const top = PC ? PC.primary(choices) : null;
       if (top) {
-        const vKey = globalThis.WaffleVariants ? WaffleVariants.keyOf(e.item) : (e.item.link || e.item.id);
-        const varEntry = activeVar?.parts && Object.prototype.hasOwnProperty.call(activeVar.parts, vKey) ? activeVar.parts[vKey] : null;
+        const vKey = activeVar?.parts ? (globalThis.WaffleVariants ? WaffleVariants.keyOf(e.item) : (e.item.link || e.item.id)) : null;
+        const varEntry = vKey && Object.hasOwn(activeVar.parts, vKey) ? activeVar.parts[vKey] : null;
         const varOverrides = !!(varEntry && varEntry.fitted !== false && (varEntry.alternate || (varEntry.params && Object.keys(varEntry.params).some(isSourcingKey))));
         const preferItemChoices = Array.isArray(e.item?.partChoices) && e.item.partChoices.length > 0 && !varOverrides;
-        if (preferItemChoices || !e.mpn) e.mpn = top.mpn;
-        if (top.manufacturer && (preferItemChoices || !e.manufacturer)) e.manufacturer = top.manufacturer;
-        if (top.supplier && (preferItemChoices || !e.supplier)) e.supplier = top.supplier;
-        if (top.supplierPn && (preferItemChoices || !e.supplierPn)) e.supplierPn = top.supplierPn;
+        for (const f of SOURCING) if (top[f] && (preferItemChoices || !e[f])) e[f] = top[f];
       }
       const reason = classify(e);
       if (reason) excluded.push({ref: e.ref, reason, comment: e.comment, id: e.id, docId: e.docId, docName: e.docName, at: e.at});
@@ -300,9 +294,13 @@ globalThis.WaffleBOM = (() => {
     const paramNames = new Set();
     for (const e of included) for (const k of Object.keys(e.params)) if (!reserved.has(k)) paramNames.add(k);
     if (applied) {
-      const items = new Map();
+      const items = new Map(), liveDefs = new Map((live.library || []).map(d => [d.id, d]));
       for (const d of live.documents) for (const i of d.items) if (i.kind === "part") items.set(d.id + "\u0001" + i.id, i);
-      for (const e of [...sch, ...brd]) e.item = items.get(e.docId + "\u0001" + e.id) || e.item;
+      for (const e of [...sch, ...brd]) {
+        e.item = items.get(e.docId + "\u0001" + e.id) || e.item;
+        if (e.def) e.def = liveDefs.get(e.def.id) || e.def;
+        if (e.primaryDef) e.primaryDef = liveDefs.get(e.primaryDef.id) || e.primaryDef;
+      }
     }
     const result = {source, variant, board: board ? {id: board.id, name: board.name} : null, sheets: sheets.map(s => ({id: s.id, name: s.name})),
       parts: included, excluded, dnp, mismatches, notes, params: [...paramNames].sort(naturalCompare)};
@@ -2019,74 +2017,48 @@ globalThis.WaffleBOM = (() => {
       const left = el("div", null, "bom-sol-parts"); left.append(head, chips);
       const sol = el("div", null, "bom-solutions");
       const mpn = row.values.mpn, maker = row.values.manufacturer;
-      const PC = globalThis.WafflePartChoices;
-      const firstPart = row.parts[0];
-      const liveDef = firstPart?.primaryDef || firstPart?.def || null;
-      const currentChoices = PC ? (firstPart?.partChoices || PC.resolve(firstPart?.item, liveDef, firstPart?.params)) : [];
+      const PC = globalThis.WafflePartChoices, firstPart = row.parts[0], liveDef = firstPart?.primaryDef || firstPart?.def || null;
+      const currentChoices = firstPart?.partChoices || PC.resolve(firstPart?.item, liveDef, firstPart?.params);
       const saveRowChoices = (nextChoices, what) => {
-        if (!PC) return;
         const defs = new Set(row.parts.map(p => p.primaryDef || p.def).filter(Boolean));
-        const rowPartSet = new Set(row.parts);
-        const d0 = defs.size === 1 ? [...defs][0] : null;
-        const sharedOutside = d0 ? (collected.parts || []).some(p => !rowPartSet.has(p) && (p.primaryDef || p.def) === d0) : false;
-        const useDef = !!d0 && !sharedOutside && !row.parts.some(p => Array.isArray(p.item?.partChoices) && p.item.partChoices.length);
-        const docsById = new Map((live().documents || []).map(d => [d.id, d]));
-        const byDoc = new Map();
+        const rowPartSet = new Set(row.parts), d0 = defs.size === 1 ? [...defs][0] : null;
+        const sharedOutside = d0 && (collected.parts || []).some(p => !rowPartSet.has(p) && (p.primaryDef || p.def) === d0);
+        const useDef = !!d0 && !sharedOutside && !row.parts.some(p => p.item?.partChoices?.length);
+        const docsById = new Map((live().documents || []).map(d => [d.id, d])), byDoc = new Map();
         const touchItem = (docId, item) => {
-          if (!item) return;
-          const doc = docsById.get(docId);
+          const doc = item && docsById.get(docId);
           if (!doc) return;
-          let list = byDoc.get(doc);
-          if (!list) byDoc.set(doc, list = []);
-          if (!list.includes(item)) list.push(item);
+          let set = byDoc.get(doc);
+          if (!set) byDoc.set(doc, set = new Set());
+          set.add(item);
         };
         const run = () => {
+          const insts = row.parts.flatMap(p => p.instances || [p]);
           if (useDef) {
             PC.set(d0, nextChoices, {syncPrimary: true});
-            for (const p of row.parts) {
-              for (const inst of p.instances || [p]) {
-                if (inst.item?.parameters && PC.syncPrimaryParams(inst.item, nextChoices, {existingOnly: true})) {
-                  touchItem(inst.docId || p.docId, inst.item);
-                }
-              }
+            for (const inst of insts) for (const [docId, item] of [[inst.docId, inst.item], [inst.mate?.docId, inst.mate?.item]]) {
+              if (item?.parameters && PC.syncPrimaryParams(item, nextChoices, {existingOnly: true})) touchItem(docId, item);
             }
           } else {
-            for (const p of row.parts) {
-              for (const inst of p.instances || [p]) {
-                if (inst.item) { PC.set(inst.item, nextChoices, {syncPrimary: true}); touchItem(inst.docId || p.docId, inst.item); }
-                if (inst.mate?.item) { PC.set(inst.mate.item, nextChoices, {syncPrimary: true}); touchItem(inst.mate.docId, inst.mate.item); }
-              }
+            for (const inst of insts) for (const [docId, item] of [[inst.docId, inst.item], [inst.mate?.docId, inst.mate?.item]]) {
+              if (item) { PC.set(item, nextChoices, {syncPrimary: true}); touchItem(docId, item); }
             }
           }
         };
-        const touched = () => [
-          ...(useDef ? [{library: true}] : []),
-          ...[...byDoc.entries()].map(([doc, items]) => ({doc, items}))
-        ];
+        const touched = () => [...(useDef ? [{library: true}] : []), ...[...byDoc.entries()].map(([doc, items]) => ({doc, items: [...items]}))];
         try {
           if (typeof ctx.edit === "function") ctx.edit(run, "Update part choices: " + what, touched);
           else run();
           status.textContent = "Saved part choices (" + what + ").";
-          recollect(row.parts[0]?.id);
+          recollect();
         } catch (err) { status.textContent = err.message || String(err); }
       };
-      if (PC) {
-        const pcHead = el("div", null, "bom-sol-mpn");
-        pcHead.append(el("span", "Part choices (ranked)", "bom-hint"),
-          el("strong", currentChoices.length ? currentChoices.length + " choice" + (currentChoices.length === 1 ? "" : "s") + (mpn ? " · #1 " + mpn : "") : (mpn ? mpn + (maker ? " · " + maker : "") : "None")));
-        sol.append(pcHead);
-        const pcHost = el("div", null, "bom-pc-host");
-        PC.renderEditor(pcHost, {
-          choices: currentChoices,
-          relatedAlternates: liveDef?.related || [],
-          onSave: saveRowChoices
-        });
-        sol.append(pcHost);
-      } else {
-        const mp = el("div", null, "bom-sol-mpn");
-        mp.append(el("span", "Manufacturer part", "bom-hint"), el("strong", mpn ? mpn + (maker ? " · " + maker : "") : "None — select the MPN cell and type one"));
-        sol.append(mp);
-      }
+      const pcHead = el("div", null, "bom-sol-mpn");
+      pcHead.append(el("span", "Part choices (ranked)", "bom-hint"),
+        el("strong", currentChoices.length ? currentChoices.length + " choice" + (currentChoices.length === 1 ? "" : "s") + (mpn ? " · #1 " + mpn : "") : (mpn ? mpn + (maker ? " · " + maker : "") : "None")));
+      const pcHost = el("div", null, "bom-pc-host");
+      PC.renderEditor(pcHost, {choices: currentChoices, relatedAlternates: liveDef?.related || [], onSave: saveRowChoices});
+      sol.append(pcHead, pcHost);
       const offers = state.offers.get(lineKey(row));
       if (offers?.length) {
         const qty = row.parts.length * Math.max(1, O?.loadSettings().quantity || 1);
@@ -2099,10 +2071,9 @@ globalThis.WaffleBOM = (() => {
           const use = small("Use", () => edit([...planEdit(row.parts, "supplier", r.offer.supplier), ...planEdit(row.parts, "supplierPn", r.offer.sku || "")], "the supplier"));
           use.title = "Write supplier and supplier part number to these parts";
           li.append(use);
-          if (PC && r.offer.mpn) {
+          if (r.offer.mpn) {
             const addChoice = small("+ Choice", () => {
-              const next = currentChoices.map(({derived, ...c}) => c);
-              next.push({mpn: r.offer.mpn, manufacturer: r.offer.manufacturer || "", supplier: r.offer.supplier, supplierPn: r.offer.sku || "", rank: next.length + 1, status: next.length ? "alternate" : "preferred"});
+              const next = [...currentChoices, {mpn: r.offer.mpn, manufacturer: r.offer.manufacturer || "", supplier: r.offer.supplier, supplierPn: r.offer.sku || "", rank: currentChoices.length + 1, status: currentChoices.length ? "alternate" : "preferred"}];
               saveRowChoices(next, "add " + r.offer.mpn);
             });
             addChoice.title = "Save this supplier offer as a ranked part choice";

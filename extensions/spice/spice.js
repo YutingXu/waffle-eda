@@ -45,23 +45,21 @@
     });
     return out;
   }
+  const unquote = s => { s = String(s ?? "").trim(); return /^\{[^]*\}$/.test(s) || /^'[^]*'$/.test(s) ? s.slice(1, -1).trim() : s; };
   const tokens = text => {
     // Keep {...} and '...' expressions intact as single tokens while splitting on whitespace/commas/parens outside them.
-    const out = [];
-    let i = 0, s = String(text);
+    const out = [], s = String(text);
+    let i = 0;
     const readTok = () => {
       let tok = "";
       while (i < s.length && !/[\s,()]/.test(s[i])) {
         if (s[i] === "{") {
           let d = 0;
-          do { if (s[i] === "{") d++; else if (s[i] === "}") d--; tok += s[i++]; } while (i < s.length && d > 0);
+          do { d += (s[i] === "{") - (s[i] === "}"); tok += s[i++]; } while (i < s.length && d > 0);
         } else if (s[i] === "'") {
-          tok += s[i++];
-          while (i < s.length && s[i] !== "'") tok += s[i++];
-          if (i < s.length) tok += s[i++];
-        } else {
-          tok += s[i++];
-        }
+          const end = s.indexOf("'", i + 1), stop = end < 0 ? s.length : end + 1;
+          tok += s.slice(i, stop); i = stop;
+        } else tok += s[i++];
       }
       return tok;
     };
@@ -69,14 +67,12 @@
       while (i < s.length && /[\s,()]/.test(s[i])) i++;
       if (i >= s.length) break;
       const tok = readTok();
-      // Collapse `key = val` into `key=val` when `=` is surrounded by spaces.
-      if (tok === "=" && out.length) {
+      if (!tok) continue;
+      if ((tok === "=" && out.length) || (tok.endsWith("=") && i < s.length)) {
         while (i < s.length && /\s/.test(s[i])) i++;
-        out[out.length - 1] += "=" + readTok();
-      } else if (tok.endsWith("=") && i < s.length) {
-        while (i < s.length && /\s/.test(s[i])) i++;
-        out.push(tok + readTok());
-      } else if (tok) out.push(tok);
+        if (tok === "=" && out.length) out[out.length - 1] += "=" + readTok();
+        else out.push(tok + readTok());
+      } else out.push(tok);
     }
     return out;
   };
@@ -123,24 +119,21 @@
     return "line 1 was read as the SPICE title card (\"" + rawFirst.slice(0, 80) + "\") and ignored as a circuit element; prepend a title line (e.g. \"* Circuit\") if this was meant to be a netlist card.";
   }
   function parseStepCard(t, tk, where) {
-    // .step [oct|dec|lin] param <name> <start> <stop> <step>
-    // .step param <name> list <v1> <v2> ...
-    // .step temp <start> <stop> <step> | .step temp list <v1> <v2> ...
-    // .step <src> <start> <stop> <step> | .step <src> list <v1> <v2> ...
     let i = 1, sweep = "lin";
-    if (tk[i] && /^(lin|dec|oct)$/i.test(tk[i])) sweep = tk[i++].toLowerCase();
+    const takeSweep = () => { if (tk[i] && /^(lin|dec|oct)$/i.test(tk[i])) sweep = tk[i++].toLowerCase(); };
+    takeSweep();
     let kind = "source", target = "";
     if (tk[i] && /^param$/i.test(tk[i])) { kind = "param"; target = (tk[++i] || "").toLowerCase(); i++; }
     else if (tk[i] && /^temp$/i.test(tk[i])) { kind = "temp"; target = "temp"; i++; }
-    else { kind = "source"; target = tk[i++] || ""; }
+    else target = tk[i++] || "";
     if (!target) fail(where + ": .step needs a target parameter, temp, or source.");
     if (tk[i] && /^list$/i.test(tk[i])) {
       const vals = tk.slice(i + 1).map(num);
       if (!vals.length || vals.some(v => !Number.isFinite(v))) fail(where + ": .step list needs numeric values.");
       return {kind, target, sweep: "list", values: vals};
     }
-    if (tk[i] && /^(lin|dec|oct)$/i.test(tk[i])) sweep = tk[i++].toLowerCase();
-    const start = num(tk[i]), stop = num(tk[i + 1]), step = num(tk[i + 2]);
+    takeSweep();
+    const [start, stop, step] = [num(tk[i]), num(tk[i + 1]), num(tk[i + 2])];
     if (![start, stop, step].every(Number.isFinite)) fail(where + ": .step needs start stop step (or list ...).");
     return {kind, target, sweep, start, stop, step};
   }
@@ -153,13 +146,11 @@
     return {type: "noise", outPos: vm[1], outNeg: vm[2] || "0", source: m[2], sweep: m[3].toLowerCase(), points: num(m[4]), fstart: num(m[5]), fstop: num(m[6])};
   }
   function parseFourCard(t, where) {
-    // .four <freq> v(out) [i(v1) ...]
     const m = /^\.four\s+(\S+)\s+(.+)$/i.exec(t);
     if (!m) fail(where + ": .four needs fundamental frequency and at least one signal.");
     const freq = num(m[1]);
     if (!(freq > 0)) fail(where + ": .four frequency must be positive.");
-    const sigs = [];
-    for (const sm of m[2].matchAll(/\b([vi]\(\s*[^)]+\s*\))/gi)) sigs.push(sm[1].replace(/\s+/g, ""));
+    const sigs = (m[2].match(/\b[vi]\(\s*[^)]+\s*\)/gi) || []).map(s => s.replace(/\s+/g, ""));
     if (!sigs.length) fail(where + ": .four needs signals like v(out) or i(v1).");
     return {freq, signals: sigs};
   }
@@ -175,9 +166,7 @@
     if (!m) fail(where + ": bad .func card.");
     const name = m[1].toLowerCase();
     const args = m[2].split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-    let body = m[3].trim();
-    if (/^\{[^]*\}$/.test(body) || /^'[^]*'$/.test(body)) body = body.slice(1, -1).trim();
-    return {name, args, body};
+    return {name, args, body: unquote(m[3])};
   }
   function parse(text) {
     const all = cards(text), deck = {title: all[0]?.title || "", elements: [], models: {}, subckts: {}, analyses: [], ic: {}, options: {}, params: {}, funcs: {}, steps: [], temps: [], fours: [], measures: [], probes: [], warnings: []};
@@ -257,10 +246,8 @@
   const EX = () => (typeof require === "function" ? require("./expr.js") : globalThis.WaffleSpiceExpr) || fail("expr.js is not loaded.");
   function behaviouralCard(t, where, funcs) {
     const m = /^(\S+)\s+(\S+)\s+(\S+)\s+([viq])\s*=\s*([^]+)$/i.exec(t) || fail(where + ": a B source reads Bname n+ n- V=expr, I=expr or Q=expr.");
-    let src = m[5].trim();
-    if (/^\{[^]*\}$/.test(src) || /^'[^]*'$/.test(src)) src = src.slice(1, -1);
     let parsed;
-    try { parsed = EX().parse(src, {funcs}); } catch (e) { fail(where + " (" + m[1] + "): " + e.message); }
+    try { parsed = EX().parse(unquote(m[5]), {funcs}); } catch (e) { fail(where + " (" + m[1] + "): " + e.message); }
     return {letter: "B", name: m[1], tokens: [m[1], m[2], m[3]], where, kind: m[4].toLowerCase(), parsed};
   }
 
@@ -487,27 +474,39 @@
       return m;
     };
     const evalToken = (tok, P, where) => {
-      if (tok == null) return NaN;
-      const s = String(tok).trim();
+      const s = String(tok ?? "").trim();
       if (!s) return NaN;
-      if (s.startsWith("{") || s.startsWith("'")) {
+      if (s[0] === "{" || s[0] === "'") {
         try { return EX().evalParam(s, P, evalOpts); } catch (e) { fail(where + ": " + e.message); }
       }
       const n0 = num(s);
-      if (Number.isFinite(n0)) return n0;
-      if (Object.prototype.hasOwnProperty.call(P, s.toLowerCase())) return P[s.toLowerCase()];
-      return NaN;
+      return Number.isFinite(n0) ? n0 : Object.hasOwn(P, s.toLowerCase()) ? P[s.toLowerCase()] : NaN;
     };
     const substTokens = (tk, P, where) => tk.map(tok => {
-      if (!tok.includes("{") && !tok.startsWith("'")) return tok;
-      if (/^[A-Za-z_]\w*=\{/.test(tok)) {
+      if (!tok.includes("{") && !tok.includes("'")) return tok;
+      if (/^[A-Za-z_]\w*=[{']/.test(tok)) {
         const i = tok.indexOf("=");
-        const v = evalToken(tok.slice(i + 1), P, where);
-        return tok.slice(0, i + 1) + String(v);
+        return tok.slice(0, i + 1) + evalToken(tok.slice(i + 1), P, where);
       }
-      if (tok.startsWith("{") || tok.startsWith("'")) return String(evalToken(tok, P, where));
+      if (tok[0] === "{" || tok[0] === "'") return String(evalToken(tok, P, where));
       return tok.replace(/\{([^}]+)\}/g, (_, inner) => String(evalToken("{" + inner + "}", P, where)));
     });
+    const swParams = (p, onK, offK, thK, hK, dTh, dH, minS) => {
+      const ron = Math.max(1e-6, p.ron ?? 1), roff = Math.max(ron * 10, p.roff ?? 1e9);
+      const hasOnOff = p[onK] != null && p[offK] != null;
+      return {
+        gon: 1 / ron, goff: 1 / roff,
+        th: p[thK] ?? (hasOnOff ? 0.5 * (p[onK] + p[offK]) : dTh),
+        span: Math.max(Math.abs(p[hK] ?? (hasOnOff ? 0.5 * Math.abs(p[onK] - p[offK]) : dH)), minS),
+        dir: hasOnOff && p[onK] < p[offK] ? -1 : 1
+      };
+    };
+    const swEval = (sw, ctrl, vsw) => {
+      const th = Math.tanh(sw.dir * (ctrl - sw.th) / sw.span);
+      const g = sw.goff + (sw.gon - sw.goff) * 0.5 * (1 + th);
+      const dg = (sw.gon - sw.goff) * 0.5 * (1 - th * th) * sw.dir / sw.span;
+      return {g, i: g * vsw, di: dg * vsw};
+    };
     let internal = 0, expanded = 0;
     const branchOwners = [];
     const partTol = devName => options.partTolerances ? (options.partTolerances[devName] ?? options.partTolerances[devName.toLowerCase()] ?? options.partTolerances[devName.toUpperCase()] ?? 0) : 0;
@@ -614,42 +613,24 @@
           break;
         }
         case "S": {
-          // Voltage-controlled switch: Sname n+ n- nc+ nc- model
-          const m = model(tk[5], ["sw", "vswitch"], where), p = m.params;
-          const ron = Math.max(1e-6, p.ron ?? 1), roff = Math.max(ron * 10, p.roff ?? 1e9);
-          const gon = 1 / ron, goff = 1 / roff;
-          const vt = p.vt ?? (p.von != null && p.voff != null ? 0.5 * (p.von + p.voff) : 0.5);
-          const vh = Math.abs(p.vh ?? (p.von != null && p.voff != null ? 0.5 * Math.abs(p.von - p.voff) : 0.05));
-          const span = Math.max(vh, 1e-3), dir = (p.von != null && p.voff != null && p.von < p.voff) ? -1 : 1;
+          const m = model(tk[5], ["sw", "vswitch"], where), sw = swParams(m.params, "von", "voff", "vt", "vh", 0.5, 0.05, 1e-3);
           dev.a = n(1); dev.b = n(2); dev.cp = n(3); dev.cn = n(4); dev.model = m.name;
           dev.load = ctx => {
             const va = V(ctx.x, dev.a), vb = V(ctx.x, dev.b), vcp = V(ctx.x, dev.cp), vcn = V(ctx.x, dev.cn);
-            const vsw = va - vb, vc = vcp - vcn, u = dir * (vc - vt) / span;
-            const th = Math.tanh(u), s = 0.5 * (1 + th), ds = 0.5 * (1 - th * th) * dir / span;
-            const g = goff + (gon - goff) * s, dg = (gon - goff) * ds;
-            const i = g * vsw, di_vc = dg * vsw;
+            const {g, i, di} = swEval(sw, vcp - vcn, va - vb);
             stampNL(ctx, [dev.a, dev.b, dev.cp, dev.cn], [i, -i, 0, 0],
-              [[g, -g, di_vc, -di_vc], [-g, g, -di_vc, di_vc], [0, 0, 0, 0], [0, 0, 0, 0]],
-              [va, vb, vcp, vcn]);
+              [[g, -g, di, -di], [-g, g, -di, di], [0, 0, 0, 0], [0, 0, 0, 0]], [va, vb, vcp, vcn]);
           };
           break;
         }
         case "W": {
-          // Current-controlled switch: Wname n+ n- Vctrl model
-          const m = model(tk[4], ["csw", "iswitch"], where), p = m.params;
-          const ron = Math.max(1e-6, p.ron ?? 1), roff = Math.max(ron * 10, p.roff ?? 1e9);
-          const gon = 1 / ron, goff = 1 / roff;
-          const it = p.it ?? (p.ion != null && p.ioff != null ? 0.5 * (p.ion + p.ioff) : 0.001);
-          const ih = Math.abs(p.ih ?? (p.ion != null && p.ioff != null ? 0.5 * Math.abs(p.ion - p.ioff) : 1e-4));
-          const span = Math.max(ih, 1e-6);
+          const m = model(tk[4], ["csw", "iswitch"], where), sw = swParams(m.params, "ion", "ioff", "it", "ih", 0.001, 1e-4, 1e-6);
           dev.a = n(1); dev.b = n(2); dev.ctrl = (prefix + tk[3]).toLowerCase(); dev.ctrlWhere = where; dev.model = m.name;
           dev.load = ctx => {
             const va = V(ctx.x, dev.a), vb = V(ctx.x, dev.b), ic = V(ctx.x, dev.ctrlDev.row);
-            const vsw = va - vb, u = (ic - it) / span, th = Math.tanh(u);
-            const g = goff + (gon - goff) * 0.5 * (1 + th), dg = (gon - goff) * 0.5 * (1 - th * th) / span;
-            const i = g * vsw, di_ic = dg * vsw;
+            const {g, i, di} = swEval(sw, ic, va - vb);
             stampNL(ctx, [dev.a, dev.b, dev.ctrlDev.row], [i, -i, 0],
-              [[g, -g, di_ic], [-g, g, -di_ic], [0, 0, 0]], [va, vb, ic]);
+              [[g, -g, di], [-g, g, -di], [0, 0, 0]], [va, vb, ic]);
           };
           break;
         }
@@ -1056,17 +1037,20 @@
     return {type: "tran", xName: "time", x: times, signals: sig, stats: {steps, rejected}};
   }
 
+  function logGrid(sweep, ptsPer, start, stop, maxN, label) {
+    const per = sweep === "oct" ? Math.log(2) : Math.log(10);
+    const total = Math.floor(Math.log(stop / start) / per * ptsPer + 1e-9);
+    if (total + 1 > maxN) fail(label + " exceeds the " + maxN + "-point limit.");
+    const out = [];
+    for (let i = 0; i <= total; i++) out.push(start * Math.exp(i * per / ptsPer));
+    if (out[out.length - 1] < stop * (1 - 1e-9)) out.push(stop);
+    return out;
+  }
   function freqGrid(sweep, points, fstart, fstop, label) {
     if (!(fstart > 0) || !(fstop >= fstart) || !(points >= 1)) fail(label + " needs points >= 1 and 0 < fstart <= fstop.");
-    const freqs = [];
-    if (sweep === "lin") for (let i = 0; i < points; i++) freqs.push(points === 1 ? fstart : fstart + (fstop - fstart) * i / (points - 1));
-    else {
-      const per = sweep === "oct" ? Math.log(2) : Math.log(10), total = Math.floor(Math.log(fstop / fstart) / per * points + 1e-9);
-      for (let i = 0; i <= total; i++) freqs.push(fstart * Math.exp(i * per / points));
-      if (freqs[freqs.length - 1] < fstop * (1 - 1e-9)) freqs.push(fstop);
-    }
-    if (freqs.length > 1e5) fail(label + " would take more than 100 000 points.");
-    return freqs;
+    if (sweep !== "lin") return logGrid(sweep, points, fstart, fstop, 1e5, label);
+    if (points > 1e5) fail(label + " would take more than 100 000 points.");
+    return Array.from({length: points}, (_, i) => (points === 1 ? fstart : fstart + (fstop - fstart) * i / (points - 1)));
   }
 
   function noise(ckt, an) {
@@ -1120,7 +1104,7 @@
           devSv += (dr * dr + di * di) * srcN.s;
         }
         sv += devSv;
-        if (devSv > 0) {
+        if (devSv > 0 || contribMap.has(d.name)) {
           let rec = contribMap.get(d.name);
           if (!rec) contribMap.set(d.name, rec = {name: d.name, prevSv: 0, totalSq: 0});
           if (prevF != null) rec.totalSq += 0.5 * (rec.prevSv + devSv) * (f - prevF);
@@ -1199,38 +1183,18 @@
 
   // Evaluate a waveform expression over a simulation result, returning a number array over res.x.
   function evalWaveform(exprText, res, params, funcs) {
-    let src = String(exprText ?? "").trim();
-    if (/^\{[^]*\}$/.test(src) || /^'[^]*'$/.test(src)) src = src.slice(1, -1).trim();
-    const applyWrap = (w, sigObj) => {
-      if (w === "db") return db(sigObj);
-      if (w === "mag") return mag(sigObj);
-      if (w === "ph" || w === "phase") return phase(sigObj);
-      if (w === "im") return sigObj.im || sigObj.re.map(() => 0);
-      return sigObj.re;
-    };
+    const WRAPS = {db, mag, ph: phase, phase, re: s => s.re, im: s => s.im || s.re.map(() => 0)};
+    let src = unquote(exprText), wrap = null;
     // Handle db(v(out)), mag(v(out)), ph(v(out)) wrappers only when the final ')' closes the opening '('.
-    let wrap = null;
     const wm = /^(db|mag|ph|phase|re|im)\s*\(/i.exec(src);
     if (wm && src.endsWith(")")) {
-      let depth = 0, closesAtEnd = true;
-      for (let i = wm[0].length - 1; i < src.length; i++) {
-        if (src[i] === "(") depth++;
-        else if (src[i] === ")") {
-          depth--;
-          if (depth === 0 && i < src.length - 1) { closesAtEnd = false; break; }
-        }
-      }
-      if (closesAtEnd && depth === 0) {
-        wrap = wm[1].toLowerCase();
-        src = src.slice(wm[0].length, -1).trim();
-      }
+      let d = 0, i = wm[0].length - 1;
+      for (; i < src.length; i++) { d += (src[i] === "(") - (src[i] === ")"); if (d === 0) break; }
+      if (i === src.length - 1) { wrap = wm[1].toLowerCase(); src = src.slice(wm[0].length, -1).trim(); }
     }
     // Fast path for a direct signal like v(out), i(v1), onoise_spectrum, inoise_spectrum.
     const direct = signal(res, src) || (res.signals || []).find(g => g.name.toLowerCase() === src.toLowerCase());
-    if (direct) {
-      if (wrap) return applyWrap(wrap, direct);
-      return res.type === "ac" ? mag(direct) : direct.re;
-    }
+    if (direct) return wrap ? WRAPS[wrap](direct) : res.type === "ac" ? mag(direct) : direct.re;
     // Pre-resolve embedded db(v(...)), ph(v(...)), etc. inside compound expressions like `db(v(out)) - db(v(in))`.
     const extraSigs = new Map();
     let extraIdx = 0;
@@ -1238,7 +1202,7 @@
       const s = signal(res, ref);
       if (!s) fail("Signal " + ref + " not found in .meas.");
       const key = "__meas_w" + (extraIdx++);
-      extraSigs.set(key, applyWrap(w.toLowerCase(), s));
+      extraSigs.set(key, WRAPS[w.toLowerCase()](s));
       return "v(" + key + ")";
     });
     const parsed = EX().parse(src, {funcs});
@@ -1254,9 +1218,7 @@
       for (let k = 0; k < varSigs.length; k++) xv[k] = varSigs[k][i];
       out[i] = fn(xv, {time: res.type === "tran" ? res.x[i] : 0, temp: res.temp ?? 27}).v;
     }
-    if (wrap === "db") return out.map(v => 20 * Math.log10(Math.max(Math.abs(v), 1e-300)));
-    if (wrap === "mag") return out.map(Math.abs);
-    return out;
+    return wrap ? WRAPS[wrap]({re: out}) : out;
   }
 
   function findCrossing(xs, ys, target, mode = "cross", count = 1, td = -Infinity) {
@@ -1284,110 +1246,50 @@
     const list = deck.measures || [];
     if (!list.length) return [];
     const results = [], envParams = {...(params || {})};
-    if (res.type === "noise") {
-      envParams.onoise_total = res.onoise_total;
-      envParams.inoise_total = res.inoise_total;
-    }
+    if (res.type === "noise") { envParams.onoise_total = res.onoise_total; envParams.inoise_total = res.inoise_total; }
+    const readVal = tok => { const n0 = num(tok); return Number.isFinite(n0) ? n0 : EX().evalParam(tok, envParams, {funcs: deck.funcs, temp: res.temp ?? 27}); };
+    const edgeOpts = rest => {
+      const tdM = /\btd\s*=\s*(\S+)/i.exec(rest), em = /\b(rise|fall|cross)\s*=\s*(\S+)/i.exec(rest);
+      return [em ? em[1].toLowerCase() : "cross", em ? em[2] : 1, tdM ? readVal(tdM[1]) : -Infinity];
+    };
     for (const m of list) {
       if (m.analysis && m.analysis !== res.type) continue;
       try {
         const spec = m.spec;
-        let val = NaN;
-        // 1. PARAM = <expr>
-        const pm = /^param\s*=\s*(.+)$/i.exec(spec);
-        if (pm) {
+        let val, pm, tm, fam, wm, rm;
+        if ((pm = /^param\s*=\s*(.+)$/i.exec(spec))) {
           val = EX().evalParam(pm[1], envParams, {funcs: deck.funcs, temp: res.temp ?? 27});
-          envParams[m.name.toLowerCase()] = val;
-          results.push({name: m.name, analysis: res.type, value: val, ok: Number.isFinite(val)});
-          continue;
-        }
-        if (res.type === "op") {
-          const fm = /^(?:find\s+)?(.+)$/i.exec(spec);
-          const expr = fm[1].trim();
+        } else if (res.type === "op") {
           const fakeRes = {type: "op", temp: res.temp, x: [0], signals: [...Object.entries(res.nodes || {}).map(([k, v]) => ({name: "v(" + k + ")", kind: "v", re: [v]})), ...Object.entries(res.currents || {}).map(([k, v]) => ({name: "i(" + k + ")", kind: "i", re: [v]}))]};
-          val = evalWaveform(expr, fakeRes, envParams, deck.funcs)[0];
-          envParams[m.name.toLowerCase()] = val;
-          results.push({name: m.name, analysis: res.type, value: val, ok: Number.isFinite(val)});
-          continue;
-        }
-        const readVal = tok => {
-          const n0 = num(tok);
-          if (Number.isFinite(n0)) return n0;
-          return EX().evalParam(tok, envParams, {funcs: deck.funcs, temp: res.temp ?? 27});
-        };
-        // 2. TRIG <e1> VAL=<v1> ... TARG <e2> VAL=<v2> ...
-        const tm = /^trig\s+(\S+)\s+(.+?)\s+targ\s+(\S+)\s+(.+)$/i.exec(spec);
-        if (tm) {
-          const parseEdge = (exprStr, rest) => {
+          val = evalWaveform(/^(?:find\s+)?(.+)$/i.exec(spec)[1].trim(), fakeRes, envParams, deck.funcs)[0];
+        } else if ((tm = /^trig\s+(\S+)\s+(.+?)\s+targ\s+(\S+)\s+(.+)$/i.exec(spec))) {
+          const edge = (exprStr, rest) => {
             const valM = /\bval\s*=\s*(\S+)/i.exec(rest);
-            const tdM = /\btd\s*=\s*(\S+)/i.exec(rest);
-            const riseM = /\brise\s*=\s*(\S+)/i.exec(rest);
-            const fallM = /\bfall\s*=\s*(\S+)/i.exec(rest);
-            const crossM = /\bcross\s*=\s*(\S+)/i.exec(rest);
-            const ys = evalWaveform(exprStr, res, envParams, deck.funcs);
-            const target = valM ? readVal(valM[1]) : 0;
-            const td = tdM ? readVal(tdM[1]) : -Infinity;
-            const mode = riseM ? "rise" : fallM ? "fall" : "cross";
-            const cnt = (riseM || fallM || crossM)?.[1] || 1;
-            return findCrossing(res.x, ys, target, mode, cnt, td);
+            return findCrossing(res.x, evalWaveform(exprStr, res, envParams, deck.funcs), valM ? readVal(valM[1]) : 0, ...edgeOpts(rest));
           };
-          const x1 = parseEdge(tm[1], tm[2]), x2 = parseEdge(tm[3], tm[4]);
+          const x1 = edge(tm[1], tm[2]), x2 = edge(tm[3], tm[4]);
           if (x1 == null || x2 == null) throw Error("Trigger or target condition was not met.");
           val = x2 - x1;
-          envParams[m.name.toLowerCase()] = val;
-          results.push({name: m.name, analysis: res.type, value: val, ok: true});
-          continue;
-        }
-        // 3. FIND <expr> AT=<x>
-        const fam = /^find\s+(.+?)\s+at\s*=\s*(\S+)$/i.exec(spec);
-        if (fam) {
-          const ys = evalWaveform(fam[1], res, envParams, deck.funcs);
-          const xAt = readVal(fam[2]);
-          val = at(res.x, ys, xAt);
-          envParams[m.name.toLowerCase()] = val;
-          results.push({name: m.name, analysis: res.type, value: val, ok: Number.isFinite(val)});
-          continue;
-        }
-        // 4. [FIND <expr>] WHEN <lhs>=<rhs> [RISE|FALL|CROSS=n] [TD=t]
-        const wm = /^(?:find\s+(.+?)\s+)?when\s+([^\s=]+)\s*=\s*(\S+)(.*)$/i.exec(spec);
-        if (wm) {
+        } else if ((fam = /^find\s+(.+?)\s+at\s*=\s*(\S+)$/i.exec(spec))) {
+          val = at(res.x, evalWaveform(fam[1], res, envParams, deck.funcs), readVal(fam[2]));
+        } else if ((wm = /^(?:find\s+(.+?)\s+)?when\s+([^\s=]+)\s*=\s*(\S+)(.*)$/i.exec(spec))) {
           const lhsY = evalWaveform(wm[2], res, envParams, deck.funcs);
           let rhsVal = NaN, rhsY = null;
           try { rhsVal = readVal(wm[3]); } catch { rhsY = evalWaveform(wm[3], res, envParams, deck.funcs); }
-          const diffY = rhsY ? lhsY.map((v, i) => v - rhsY[i]) : lhsY;
-          const rest = wm[4] || "";
-          const tdM = /\btd\s*=\s*(\S+)/i.exec(rest);
-          const riseM = /\brise\s*=\s*(\S+)/i.exec(rest);
-          const fallM = /\bfall\s*=\s*(\S+)/i.exec(rest);
-          const crossM = /\bcross\s*=\s*(\S+)/i.exec(rest);
-          const mode = riseM ? "rise" : fallM ? "fall" : "cross";
-          const cnt = (riseM || fallM || crossM)?.[1] || 1;
-          const xCross = findCrossing(res.x, diffY, rhsY ? 0 : rhsVal, mode, cnt, tdM ? readVal(tdM[1]) : -Infinity);
+          const xCross = findCrossing(res.x, rhsY ? lhsY.map((v, i) => v - rhsY[i]) : lhsY, rhsY ? 0 : rhsVal, ...edgeOpts(wm[4] || ""));
           if (xCross == null) throw Error("WHEN condition was not met.");
           val = wm[1] ? at(res.x, evalWaveform(wm[1], res, envParams, deck.funcs), xCross) : xCross;
-          envParams[m.name.toLowerCase()] = val;
-          results.push({name: m.name, analysis: res.type, value: val, ok: Number.isFinite(val)});
-          continue;
-        }
-        // 5. MAX | MIN | PP | AVG | RMS | INTEG <expr> [FROM=a] [TO=b]
-        const rm = /^(max|min|pp|avg|rms|integ)\s+(.+?)(?:\s+from\s*=\s*(\S+))?(?:\s+to\s*=\s*(\S+))?$/i.exec(spec);
-        if (rm) {
-          const opName = rm[1].toLowerCase();
-          const ys = evalWaveform(rm[2], res, envParams, deck.funcs);
+        } else if ((rm = /^(max|min|pp|avg|rms|integ)\s+(.+?)(?:\s+from\s*=\s*(\S+))?(?:\s+to\s*=\s*(\S+))?$/i.exec(spec))) {
+          const opName = rm[1].toLowerCase(), ys = evalWaveform(rm[2], res, envParams, deck.funcs);
           const x0 = rm[3] ? readVal(rm[3]) : res.x[0], x1 = rm[4] ? readVal(rm[4]) : res.x[res.x.length - 1];
-          const lo = Math.min(x0, x1), hi = Math.max(x0, x1);
-          const sx = [], sy = [];
+          const lo = Math.min(x0, x1), hi = Math.max(x0, x1), sx = [], sy = [];
           for (let i = 0; i < res.x.length; i++) if (res.x[i] >= lo - 1e-18 && res.x[i] <= hi + 1e-18) { sx.push(res.x[i]); sy.push(ys[i]); }
           if (!sx.length) throw Error("No samples inside [FROM, TO].");
           if (opName === "max" || opName === "min" || opName === "pp") {
             let mn = sy[0], mx = sy[0];
-            for (let i = 1; i < sy.length; i++) {
-              if (sy[i] < mn) mn = sy[i];
-              if (sy[i] > mx) mx = sy[i];
-            }
+            for (const y of sy) { if (y < mn) mn = y; if (y > mx) mx = y; }
             val = opName === "max" ? mx : opName === "min" ? mn : mx - mn;
-          }
-          else {
+          } else {
             let area = 0, areaSq = 0;
             for (let i = 1; i < sx.length; i++) {
               const dx = sx[i] - sx[i - 1];
@@ -1395,15 +1297,11 @@
               areaSq += 0.5 * (sy[i] * sy[i] + sy[i - 1] * sy[i - 1]) * dx;
             }
             const span = sx[sx.length - 1] - sx[0];
-            if (opName === "integ") val = area;
-            else if (opName === "avg") val = span > 0 ? area / span : sy[0];
-            else if (opName === "rms") val = span > 0 ? Math.sqrt(Math.max(0, areaSq / span)) : Math.abs(sy[0]);
+            val = opName === "integ" ? area : opName === "avg" ? (span > 0 ? area / span : sy[0]) : (span > 0 ? Math.sqrt(Math.max(0, areaSq / span)) : Math.abs(sy[0]));
           }
-          envParams[m.name.toLowerCase()] = val;
-          results.push({name: m.name, analysis: res.type, value: val, ok: Number.isFinite(val)});
-          continue;
-        }
-        throw Error("Unsupported .meas syntax: " + spec.slice(0, 60));
+        } else throw Error("Unsupported .meas syntax: " + spec.slice(0, 60));
+        envParams[m.name.toLowerCase()] = val;
+        results.push({name: m.name, analysis: res.type, value: val, ok: Number.isFinite(val)});
       } catch (e) {
         results.push({name: m.name, analysis: res.type, value: NaN, ok: false, error: e.message});
       }
@@ -1413,24 +1311,15 @@
 
   function expandStep(step) {
     if (step.sweep === "list") return step.values.slice(0, LIMITS.steps);
-    const {start, stop, sweep} = step;
-    let inc = Math.abs(step.step);
+    const {start, stop, sweep} = step, inc = Math.abs(step.step);
     if (!(inc > 0)) fail(".step needs a positive increment.");
-    const vals = [];
     if (sweep === "lin") {
-      const dir = stop >= start ? 1 : -1;
-      const count = Math.floor(Math.abs(stop - start) / inc + 1e-9) + 1;
+      const dir = stop >= start ? 1 : -1, count = Math.floor(Math.abs(stop - start) / inc + 1e-9) + 1;
       if (count > LIMITS.steps) fail(".step exceeds the " + LIMITS.steps + "-step limit.");
-      for (let i = 0; i < count; i++) vals.push(start + dir * i * inc);
-    } else {
-      if (!(start > 0) || !(stop >= start)) fail(".step " + sweep + " needs 0 < start <= stop.");
-      const per = sweep === "oct" ? Math.log(2) : Math.log(10);
-      const total = Math.floor(Math.log(stop / start) / per * inc + 1e-9);
-      if (total + 1 > LIMITS.steps) fail(".step exceeds the " + LIMITS.steps + "-step limit.");
-      for (let i = 0; i <= total; i++) vals.push(start * Math.exp(i * per / inc));
-      if (vals[vals.length - 1] < stop * (1 - 1e-9)) vals.push(stop);
+      return Array.from({length: count}, (_, i) => start + dir * i * inc);
     }
-    return vals;
+    if (!(start > 0) || !(stop >= start)) fail(".step " + sweep + " needs 0 < start <= stop.");
+    return logGrid(sweep, inc, start, stop, LIMITS.steps, ".step");
   }
 
   function statsOf(values, bins = 10) {
@@ -1473,9 +1362,7 @@
     else if (an.type === "tran") res = tran(ckt, an, deck, sampleLimit);
     else if (an.type === "noise") res = noise(ckt, an);
     else fail("Unknown analysis " + an.type + ".");
-    res.analysis = an; res.title = deck.title; res.warnings = ckt.warnings;
-    res.temp = ckt.temp;
-    res.nodes = res.nodes || undefined;
+    res.analysis = an; res.title = deck.title; res.warnings = ckt.warnings; res.temp = ckt.temp;
     const fourSpecs = [...(deck.fours || []), ...(an.four ? [an.four] : []), ...(options.four ? (Array.isArray(options.four) ? options.four : [options.four]) : [])];
     if (res.type === "tran" && fourSpecs.length) {
       res.fourier = fourSpecs.flatMap(spec => fourier(res, spec));
@@ -1491,94 +1378,71 @@
     const started = Date.now();
     const deck = typeof input === "string" ? parse(input) : input;
     const an = analysis || deck.analyses[0] || {type: "op"};
-    // Monte Carlo execution when requested via options.monteCarlo or an.monteCarlo.
+    const runBatch = (label, count, runOne) => {
+      const items = [];
+      let total = 0;
+      for (let i = 0; i < count; i++) {
+        const remaining = LIMITS.samples - total;
+        if (remaining <= 0) fail(label + " exceeded the " + LIMITS.samples.toLocaleString("en") + " cumulative sample limit; reduce runs or points.");
+        const {r, entry} = runOne(i, remaining);
+        total += (r.x?.length || 1) * (r.signals?.length || 1) * (r.type === "ac" ? 2 : 1);
+        if (total > LIMITS.samples) fail(label + " exceeded the " + LIMITS.samples.toLocaleString("en") + " cumulative sample limit; reduce runs or points.");
+        items.push(entry);
+      }
+      return items;
+    };
     const mc = options.monteCarlo || an.monteCarlo || null;
     if (mc && (mc.runs > 0 || mc.mode === "worstcase")) {
-      const dist = mc.distribution || mc.mode || "gaussian"; // "gaussian" | "uniform" | "worstcase"
+      const dist = mc.distribution || mc.mode || "gaussian";
       const seed = Number.isFinite(mc.seed) ? mc.seed : 1;
       const runs = dist === "worstcase" ? Math.max(4, Math.min(LIMITS.steps, Math.round(mc.runs || 8))) : Math.max(1, Math.min(LIMITS.steps, Math.round(mc.runs || 20)));
       const rng = EX().makeRng(seed);
-      const samples = [];
-      let totalSamples = 0;
-      for (let i = 0; i < runs; i++) {
+      const samples = runBatch("Monte Carlo", runs, (i, maxSamples) => {
         let bit = 0;
-        const nextSign = dist === "worstcase" ? () => {
-          const k = bit++;
-          if (k < 20) return ((i >> k) & 1) ? 1 : -1;
-          return rng.next() < 0.5 ? -1 : 1;
-        } : null;
-        const wcSign = i % 2 === 0 ? -1 : 1;
-        const remaining = LIMITS.samples - totalSamples;
-        if (remaining <= 0) fail("Monte Carlo exceeded the " + LIMITS.samples.toLocaleString("en") + " cumulative sample limit; reduce runs or points.");
-        const r = simulateSingle(deck, an, {...options, monteCarlo: null, rng, mcMode: dist, wcSign, nextSign, maxSamples: remaining});
-        totalSamples += (r.x?.length || 1) * (r.signals?.length || 1) * (r.type === "ac" ? 2 : 1);
-        if (totalSamples > LIMITS.samples) fail("Monte Carlo exceeded the " + LIMITS.samples.toLocaleString("en") + " cumulative sample limit; reduce runs or points.");
-        samples.push({run: i + 1, result: r, measures: r.measures || []});
-      }
+        const nextSign = dist === "worstcase" ? () => ((bit++ < 20 ? ((i >> (bit - 1)) & 1) : rng.next() >= 0.5) ? 1 : -1) : null;
+        const r = simulateSingle(deck, an, {...options, monteCarlo: null, rng, mcMode: dist, wcSign: i % 2 === 0 ? -1 : 1, nextSign, maxSamples});
+        return {r, entry: {run: i + 1, result: r, measures: r.measures || []}};
+      });
       const measByName = {};
-      for (const s of samples) {
-        for (const m of s.measures) {
-          if (!measByName[m.name]) measByName[m.name] = [];
-          measByName[m.name].push(m.value);
-        }
-      }
-      const measStats = {};
-      for (const [k, vals] of Object.entries(measByName)) measStats[k] = statsOf(vals);
-      const primary = {...samples[0].result};
-      primary.monteCarlo = {runs, seed, distribution: dist, samples, measures: measStats};
-      primary.steps = samples.map(s => ({label: "MC #" + s.run, params: {run: s.run}, temp: s.result.temp, result: s.result, measures: s.measures}));
-      primary.stepped = true;
-      primary.stats = {...primary.stats, runs, ms: Date.now() - started};
-      return primary;
+      for (const s of samples) for (const m of s.measures) (measByName[m.name] ||= []).push(m.value);
+      const measStats = Object.fromEntries(Object.entries(measByName).map(([k, v]) => [k, statsOf(v)]));
+      return {
+        ...samples[0].result,
+        monteCarlo: {runs, seed, distribution: dist, samples, measures: measStats},
+        steps: samples.map(s => ({label: "MC #" + s.run, params: {run: s.run}, temp: s.result.temp, result: s.result, measures: s.measures})),
+        stepped: true, stats: {...samples[0].result.stats, runs, ms: Date.now() - started}
+      };
     }
-    // Collect steps from .step cards, options.steps, or multi-value .temp cards.
     const stepDefs = [...(deck.steps || []), ...(options.steps || [])];
-    if (!stepDefs.some(s => s.kind === "temp") && deck.temps?.length > 1) {
-      stepDefs.push({kind: "temp", target: "temp", sweep: "list", values: deck.temps});
-    }
+    if (!stepDefs.some(s => s.kind === "temp") && deck.temps?.length > 1) stepDefs.push({kind: "temp", target: "temp", sweep: "list", values: deck.temps});
     if (!stepDefs.length) return simulateSingle(deck, an, options);
     if (stepDefs.length > 2) fail("At most 2 nested .step sweeps are supported.");
     const grids = stepDefs.map(s => ({def: s, values: expandStep(s)}));
     const totalRuns = grids.reduce((acc, g) => acc * g.values.length, 1);
     if (totalRuns > LIMITS.steps) fail("Nested .step sweeps total " + totalRuns + " runs (limit " + LIMITS.steps + ").");
-    const combos = [];
-    const walk = (idx, acc) => {
-      if (idx === grids.length) { combos.push(acc); return; }
-      const {def, values} = grids[idx];
-      for (const v of values) walk(idx + 1, [...acc, {def, value: v}]);
-    };
-    walk(0, []);
+    const combos = grids.reduce((acc, {def, values}) => acc.flatMap(c => values.map(value => [...c, {def, value}])), [[]]);
     const STOCHASTIC_RE = /\b(?:mc|wc|gauss|flat|unif|aunif|agauss)\s*\(/i;
     const scanStochastic = list => (list || []).some(el => (el.tokens || []).some(t => STOCHASTIC_RE.test(String(t))) || (el.parsed?.text && STOCHASTIC_RE.test(el.parsed.text)));
     const usesStochastic = (deck.params && Object.values(deck.params).some(v => STOCHASTIC_RE.test(String(v))))
-      || scanStochastic(deck.elements)
-      || Object.values(deck.subckts || {}).some(s => scanStochastic(s.elements));
+      || scanStochastic(deck.elements) || Object.values(deck.subckts || {}).some(s => scanStochastic(s.elements));
     const rng = options.rng || (usesStochastic ? EX().makeRng(options.seed || 1) : null);
-    const stepResults = [];
-    let totalStepSamples = 0;
-    for (const combo of combos) {
-      const paramOverrides = {...(options.paramOverrides || {})};
-      const sourceOverrides = {...(options.sourceOverrides || {})};
+    const stepResults = runBatch(".step", combos.length, (i, maxSamples) => {
+      const paramOverrides = {...(options.paramOverrides || {})}, sourceOverrides = {...(options.sourceOverrides || {})};
       let temp = options.temp;
       const labelParts = [], paramsUsed = {};
-      for (const {def, value} of combo) {
+      for (const {def, value} of combos[i]) {
         if (def.kind === "param") { paramOverrides[def.target] = value; paramsUsed[def.target] = value; labelParts.push(def.target + "=" + eng(value)); }
         else if (def.kind === "temp") { temp = value; paramsUsed.temp = value; labelParts.push("T=" + value + "°C"); }
         else { sourceOverrides[def.target] = value; paramsUsed[def.target] = value; labelParts.push(def.target + "=" + eng(value)); }
       }
-      const remaining = LIMITS.samples - totalStepSamples;
-      if (remaining <= 0) fail(".step exceeded the " + LIMITS.samples.toLocaleString("en") + " cumulative sample limit; reduce steps or points.");
-      const r = simulateSingle(deck, an, {...options, paramOverrides, sourceOverrides, temp, rng, mcMode: rng ? (options.mcMode || "gaussian") : "nominal", maxSamples: remaining});
-      totalStepSamples += (r.x?.length || 1) * (r.signals?.length || 1) * (r.type === "ac" ? 2 : 1);
-      if (totalStepSamples > LIMITS.samples) fail(".step exceeded the " + LIMITS.samples.toLocaleString("en") + " cumulative sample limit; reduce steps or points.");
-      stepResults.push({label: labelParts.join(", "), params: paramsUsed, temp: r.temp, result: r, measures: r.measures || []});
-    }
-    const primary = {...stepResults[0].result};
-    primary.steps = stepResults;
-    primary.stepped = true;
-    primary.stepParams = stepDefs.map(s => ({kind: s.kind, target: s.target}));
-    primary.stats = {...primary.stats, runs: stepResults.length, ms: Date.now() - started};
-    return primary;
+      const r = simulateSingle(deck, an, {...options, paramOverrides, sourceOverrides, temp, rng, mcMode: rng ? (options.mcMode || "gaussian") : "nominal", maxSamples});
+      return {r, entry: {label: labelParts.join(", "), params: paramsUsed, temp: r.temp, result: r, measures: r.measures || []}};
+    });
+    return {
+      ...stepResults[0].result,
+      steps: stepResults, stepped: true, stepParams: stepDefs.map(s => ({kind: s.kind, target: s.target})),
+      stats: {...stepResults[0].result.stats, runs: stepResults.length, ms: Date.now() - started}
+    };
   }
   // A signal by name, case-insensitive: "v(out)", "out", "i(v1)", "v(a,b)" (difference).
   function signal(result, name) {

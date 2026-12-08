@@ -712,11 +712,7 @@ globalThis.WaffleLibraryStore = (() => {
       modelText: p.modelText || p.text || sim.text || "",
       file,
       pinMap: sim.pinMap || {},
-      ...(p.pinTies && obj(p.pinTies) ? {pinTies: p.pinTies} : {}),
-      ...(p.dialect ? {dialect: p.dialect} : {}),
-      ...(p.sha256 ? {sha256: p.sha256} : {}),
-      ...(p.modelRef ? {modelRef: p.modelRef} : {}),
-      ...(p.units ? {units: p.units} : {})
+      pinTies: p.pinTies, dialect: p.dialect, sha256: p.sha256, modelRef: p.modelRef, units: p.units
     });
   }
 
@@ -746,13 +742,7 @@ globalThis.WaffleLibraryStore = (() => {
   function buildSimModelEntry(sp) {
     const pm = toAltiumPinMap(sp.pinMap);
     const parameters = {kind: sp.kind};
-    if (sp.subckt) parameters.subckt = sp.subckt;
-    if (sp.file) parameters.file = sp.file;
-    if (sp.modelText) parameters.modelText = sp.modelText;
-    if (sp.dialect) parameters.dialect = sp.dialect;
-    if (sp.sha256) parameters.sha256 = sp.sha256;
-    if (sp.modelRef) parameters.modelRef = sp.modelRef;
-    if (sp.units) parameters.units = sp.units;
+    for (const k of ["subckt", "file", "modelText", "dialect", "sha256", "modelRef", "units"]) if (sp[k]) parameters[k] = sp[k];
     if (sp.pinTies && Object.keys(sp.pinTies).length) parameters.pinTies = {...sp.pinTies};
     return {
       type: "SIM",
@@ -826,7 +816,7 @@ globalThis.WaffleLibraryStore = (() => {
 
   const SPICE_SYNONYMS = [
     ["IN+", "+IN", "INP", "NONINV", "VIN+", "VP_IN", "PLUS", "VIP"],
-    ["IN-", "-IN", "INN", "INV", "VIN-", "VN_IN", "MINUS", "VIN"],
+    ["IN-", "-IN", "INN", "INV", "VIN-", "VN_IN", "MINUS"],
     ["OUT", "VOUT", "OUTPUT", "VO", "O", "OUTA"],
     ["VCC", "VDD", "V+", "VP", "VS+", "VPOS", "PWR", "VDDP", "AVDD", "DVDD", "VIN"],
     ["VEE", "VSS", "V-", "VN", "VS-", "VNEG", "GND", "AGND", "DGND", "0"],
@@ -842,7 +832,6 @@ globalThis.WaffleLibraryStore = (() => {
   }
 
   function uniqueSymbolPins(pins) {
-    if (globalThis.WaffleSpiceVendor?.uniqueSymbolPins) return globalThis.WaffleSpiceVendor.uniqueSymbolPins(pins);
     const out = [], seen = new Set();
     for (const p of pins || []) {
       const num = String(p?.number ?? "").trim();
@@ -869,33 +858,19 @@ globalThis.WaffleLibraryStore = (() => {
     const map = {}, usedPins = new Set(), usedPorts = new Set();
     const list = (ports || []).map(x => String(x ?? "").trim()).filter(Boolean);
     const pinToks = p => [p.name, p.fn].filter(Boolean);
-    // 1. Exact name match
-    for (const port of list) {
-      const np = normTok(port);
-      const hit = uniquePins.find(p => !usedPins.has(p.number) && pinToks(p).some(t => normTok(t) === np));
-      if (hit) { map[hit.number] = port; usedPins.add(hit.number); usedPorts.add(port); }
-    }
-    // 2. Synonym match
-    for (const port of list) {
-      if (usedPorts.has(port)) continue;
-      const sg = synonymGroup(port);
-      if (sg < 0) continue;
-      const hit = uniquePins.find(p => !usedPins.has(p.number) && pinToks(p).some(t => synonymGroup(t) === sg));
-      if (hit) { map[hit.number] = port; usedPins.add(hit.number); usedPorts.add(port); }
-    }
-    // 3. Pin number match
-    for (const port of list) {
-      if (usedPorts.has(port)) continue;
-      const np = normTok(port);
-      const hit = uniquePins.find(p => !usedPins.has(p.number) && normTok(p.number) === np);
-      if (hit) { map[hit.number] = port; usedPins.add(hit.number); usedPorts.add(port); }
-    }
-    // 4. Positional fallback for remaining pins/ports when counts match
+    const matchPass = fn => {
+      for (const port of list) {
+        if (usedPorts.has(port)) continue;
+        const hit = uniquePins.find(p => !usedPins.has(p.number) && fn(p, port));
+        if (hit) { map[hit.number] = port; usedPins.add(hit.number); usedPorts.add(port); }
+      }
+    };
+    matchPass((p, port) => { const np = normTok(port); return pinToks(p).some(t => normTok(t) === np); });
+    matchPass((p, port) => { const sg = synonymGroup(port); return sg >= 0 && pinToks(p).some(t => synonymGroup(t) === sg); });
+    matchPass((p, port) => normTok(p.number) === normTok(port));
     const remPins = uniquePins.filter(p => !usedPins.has(p.number) && !p.noConnect);
     const remPorts = list.filter(port => !usedPorts.has(port));
-    if (remPins.length === remPorts.length) {
-      remPins.forEach((p, i) => { map[p.number] = remPorts[i]; });
-    }
+    if (remPins.length === remPorts.length) remPins.forEach((p, i) => { map[p.number] = remPorts[i]; });
     return map;
   }
 
@@ -903,15 +878,12 @@ globalThis.WaffleLibraryStore = (() => {
     const comps = summary?.components || [];
     const comp = comps.find(c => componentName && c.name.toLowerCase() === String(componentName).toLowerCase()) || comps[0];
     if (!comp) return {};
-    const map = {}, seen = new Set();
+    const map = {};
     const byPin = new Map(comp.pins.map(p => [normTok(p.pin), p]));
     const bySig = new Map(comp.pins.map(p => [normTok(p.signal), p]));
-    for (const p of pins || []) {
-      const num = String(p?.number ?? "").trim();
-      if (!num || seen.has(num)) continue;
-      seen.add(num);
-      const hit = byPin.get(normTok(num)) || (p.name ? bySig.get(normTok(p.name)) : null);
-      if (hit && !/^(POWER|GND|NC)$/i.test(hit.model)) map[num] = hit.pin;
+    for (const p of uniqueSymbolPins(pins)) {
+      const hit = byPin.get(normTok(p.number)) || (p.name ? bySig.get(normTok(p.name)) : null);
+      if (hit && !/^(POWER|GND|NC)$/i.test(hit.model)) map[p.number] = hit.pin;
     }
     return map;
   }

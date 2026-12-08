@@ -198,10 +198,11 @@ globalThis.WaffleBOMOptimiser = (() => {
   const CANONICAL_KEY = {mpn: "Manufacturer Part Number", manufacturer: "Manufacturer", supplierPn: "Supplier Part Number", supplier: "Supplier",
     tolerance: "Tolerance", voltage: "Voltage", power: "Power", tc: "Dielectric", technology: "Type"};
   const categoryOf = key => { const k = paramKey(key); for (const [c, re] of CATEGORIES) if (re.test(k)) return c; return null; };
-  // Category -> [{key, value, from}] with the original key spelling, item last.
-  function rawParams(item, def) {
+  // Category -> [{key, value, from}] with the original key spelling, item last (or from a flat variant map).
+  function rawParams(item, def, map) {
     const out = Object.create(null);
-    for (const [from, source] of [["def", def?.parameters], ["item", item?.parameters]]) {
+    const sources = map ? [["variant", map]] : [["def", def?.parameters], ["item", item?.parameters]];
+    for (const [from, source] of sources) {
       if (!source || typeof source !== "object") continue;
       for (const [k, v] of Object.entries(source)) {
         if (typeof v === "object") continue;
@@ -250,30 +251,13 @@ globalThis.WaffleBOMOptimiser = (() => {
     return null;
   }
 
-  function rawParamsFromMap(map) {
-    const out = Object.create(null);
-    if (!map || typeof map !== "object") return out;
-    for (const [k, v] of Object.entries(map)) {
-      if (typeof v === "object") continue;
-      const c = categoryOf(k);
-      if (!c) continue;
-      const list = out[c] || (out[c] = []);
-      list.push({key: k, value: clean(v), from: "variant"});
-    }
-    return out;
-  }
   // Everything known about one included BOM entry (an WaffleBOM.collect part).
   function specOf(e, memo, variant) {
     const key = clean(e.comment);
     let t = memo?.get(key);
     if (!t) { t = parseText(key); memo?.set(key, t); }
-    let raw;
-    if (variant) {
-      raw = rawParamsFromMap(e.params);
-    } else {
-      raw = rawParams(e.item, e.def);
-      if (e.mate) { const m = rawParams(e.mate.item, e.mate.def); for (const c in m) if (!raw[c]) raw[c] = m[c]; }
-    }
+    const raw = variant ? rawParams(null, null, e.params) : rawParams(e.item, e.def);
+    if (!variant && e.mate) { const m = rawParams(e.mate.item, e.mate.def); for (const c in m) if (!raw[c]) raw[c] = m[c]; }
     const hint = kindHint(e.ref, e.def);
     const s = {kind: null, value: null, valueKey: null, canonical: null, tolerance: t.tolerance, tolAbs: t.tolAbs, voltage: t.voltage, power: t.power,
       dielectric: t.dielectric, tempco: t.tempco, technology: t.technology, package: null, extra: t.extra, attrs: t.attrs,
@@ -479,16 +463,12 @@ globalThis.WaffleBOMOptimiser = (() => {
       const valueChanged = clean(part.comment) !== target.comment;
       const paramPatch = {};
       if (copyParams) {
-        const raw = rawParams(e.item, e.def);
+        const raw = rawParams(null, null, e.params);
         for (const c of PROCUREMENT) {
-          const want = targetParams[c];
-          const curVal = clean(part.spec.params[c]);
-          const wantVal = want ? want.value : "";
+          const want = targetParams[c], curVal = clean(part.spec.params[c]), wantVal = want ? want.value : "";
           if (curVal === wantVal) continue;
           const existingKey = (raw[c] || [])[0]?.key;
-          if (wantVal) paramPatch[existingKey || want.key] = wantVal;
-          else if (existingKey) paramPatch[existingKey] = null;
-          else paramPatch[CANONICAL_KEY[c]] = null;
+          paramPatch[existingKey || (wantVal ? want.key : CANONICAL_KEY[c])] = wantVal || null;
         }
       }
       if (valueChanged || Object.keys(paramPatch).length) {
@@ -643,7 +623,7 @@ globalThis.WaffleBOMOptimiser = (() => {
 
   // Apply chosen proposals to `project` in place. Every change is checked
   // against the value it replaces first, so a stale analysis changes nothing.
-  function apply(project, analysis, ids) {
+  function apply(project, analysis, ids, touchedOut) {
     const chosen = new Set(ids == null ? analysis.proposals.filter(p => p.selected).map(p => p.id) : ids);
     const props = analysis.proposals.filter(p => chosen.has(p.id));
     for (const p of props) if (!p.applicable) throw Error("“" + p.title + "” is advice only and can't be applied automatically.");
@@ -683,6 +663,18 @@ globalThis.WaffleBOMOptimiser = (() => {
       if (c.afterParams) patch.params = {...(cur?.params || {}), ...c.afterParams};
       V.setParts(project, vObj.id, [c.key], patch);
     }
+    if (Array.isArray(touchedOut)) {
+      if (varPlan.length) touchedOut.push({fields: ["variants"]});
+      const byDoc = new Map();
+      for (const [item, c] of plan) {
+        const doc = docs.get(c.doc);
+        if (!doc) continue;
+        let set = byDoc.get(doc);
+        if (!set) byDoc.set(doc, set = new Set());
+        set.add(item);
+      }
+      for (const [doc, items] of byDoc) touchedOut.push({doc, items: [...items]});
+    }
     const partIds = new Set([...plan.map(([i]) => i.id), ...varPlan.map(([, c]) => c.id || c.key)]);
     return {changed: plan.length + varPlan.length, proposals: props.length, parts: partIds.size};
   }
@@ -692,17 +684,14 @@ globalThis.WaffleBOMOptimiser = (() => {
   function runChecks(project, collected, parts, lineList, options) {
     const checks = [];
     const add = (id, severity, title, message, items) => { if (items.length) checks.push({id, severity, title, message, count: items.length, items}); };
-    const noMpn = lineList.filter(l => {
-      const pc = lineChoices(l);
-      const usablePc = pc.filter(c => c.status !== "do-not-use");
-      return !l.spec.mpn && !l.spec.supplierPn && !usablePc.length;
-    });
+    const noMpn = [], dnuOnly = [];
+    for (const l of lineList) {
+      const pc = lineChoices(l), hasUsable = pc.some(c => c.status !== "do-not-use");
+      if (!l.spec.mpn && !l.spec.supplierPn && !hasUsable) noMpn.push(l);
+      if (pc.length && !hasUsable) dnuOnly.push(l);
+    }
     add("missing-mpn", "warning", "Missing manufacturer part number", "Lines without an MPN can't be priced exactly or ordered unambiguously.",
       noMpn.map(l => ({refs: lineRefs(l), text: l.comment || "(no comment)"})));
-    const dnuOnly = lineList.filter(l => {
-      const pc = lineChoices(l);
-      return pc.length > 0 && pc.every(c => c.status === "do-not-use");
-    });
     add("choices-dnu", "warning", "All part choices marked Do Not Use", "Promote or add an approved alternate MPN for these lines.",
       dnuOnly.map(l => ({refs: lineRefs(l), text: l.comment || l.spec.mpn || "(part)"})));
     add("missing-manufacturer", "info", "Missing manufacturer", "These lines have a part number but no manufacturer.",
@@ -1171,22 +1160,16 @@ globalThis.WaffleBOMOptimiser = (() => {
     const result = {lines: new Map(), errors: [], requests: 0, cached: 0};
     const jobs = [];
     for (const line of lines) {
-      const usableChoices = Array.isArray(line.partChoices) ? line.partChoices.filter(c => c && c.mpn && c.status !== "do-not-use").slice(0, 6) : [];
-      if (usableChoices.length > 1) {
-        const qs = usableChoices.map(ch => ({
-          choice: ch,
-          line: {...line, mpn: ch.mpn, manufacturer: ch.manufacturer || line.manufacturer, supplierPn: ch.supplierPn || ""},
-          q: queryFor({...line, mpn: ch.mpn, manufacturer: ch.manufacturer || line.manufacturer, supplierPn: ch.supplierPn || ""})
-        })).filter(x => x.q);
-        result.lines.set(line.key, {query: qs[0]?.q || null, parts: [], offers: [], providers: []});
-        for (const x of qs) jobs.push({line: x.line, slotKey: line.key, q: x.q, choiceRank: x.choice.rank, choiceStatus: x.choice.status});
-      } else {
-        const ch = usableChoices[0];
-        const effLine = ch ? {...line, mpn: ch.mpn, manufacturer: ch.manufacturer || line.manufacturer, supplierPn: ch.supplierPn || line.supplierPn} : line;
-        const q = queryFor(effLine);
-        result.lines.set(line.key, {query: q, parts: [], offers: [], providers: []});
-        if (q) jobs.push({line: effLine, slotKey: line.key, q, choiceRank: ch?.rank || 1, choiceStatus: ch?.status || "preferred"});
-      }
+      const allChoices = Array.isArray(line.partChoices) ? line.partChoices.filter(c => c && c.mpn) : [];
+      const usableChoices = allChoices.filter(c => c.status !== "do-not-use").slice(0, 6);
+      const targets = usableChoices.length ? usableChoices : (allChoices.length ? [] : [null]);
+      const qs = targets.map(ch => {
+        const effLine = ch ? {...line, mpn: ch.mpn, manufacturer: ch.manufacturer || line.manufacturer,
+          supplierPn: ch.supplierPn || (usableChoices.length === 1 ? line.supplierPn : "")} : line;
+        return {ch, line: effLine, q: queryFor(effLine)};
+      }).filter(x => x.q);
+      result.lines.set(line.key, {query: qs[0]?.q || null, parts: [], offers: [], providers: []});
+      for (const x of qs) jobs.push({line: x.line, slotKey: line.key, q: x.q, choiceRank: x.ch?.rank || 1, choiceStatus: x.ch?.status || "preferred"});
     }
     const total = jobs.length * providers.length;
     let done = 0;
@@ -1270,16 +1253,10 @@ globalThis.WaffleBOMOptimiser = (() => {
         const badLife = ["eol", "obsolete"].includes(o.lifecycle);
         const rank = o.choiceRank || 1;
         const c = {offer: o, buy: p.buy, unit: p.unit, lineCost: p.unit * p.buy, fee, total: p.unit * p.buy + fee, inStock: o.stock >= need, rank, badLife};
+        const better = (a, b, tie) => !b || (a.badLife !== b.badLife ? !a.badLife : a.rank !== b.rank ? a.rank < b.rank : tie(a, b));
         if (c.inStock) {
-          const prev = bySupplier.get(o.supplier);
-          if (!prev || (!c.badLife && prev.badLife) || (c.badLife === prev.badLife && (c.rank < prev.rank || (c.rank === prev.rank && c.lineCost < prev.lineCost)))) bySupplier.set(o.supplier, c);
-          const better = !best
-            || (!c.badLife && best.badLife)
-            || (c.badLife === best.badLife && (
-              c.rank < best.rank
-              || (c.rank === best.rank && (c.total < best.total - 1e-12 || (Math.abs(c.total - best.total) < 1e-12 && o.basic && !best.offer.basic)))
-            ));
-          if (better) best = c;
+          if (better(c, bySupplier.get(o.supplier), (a, b) => a.lineCost < b.lineCost)) bySupplier.set(o.supplier, c);
+          if (better(c, best, (a, b) => a.total < b.total - 1e-12 || (Math.abs(a.total - b.total) < 1e-12 && a.offer.basic && !b.offer.basic))) best = c;
         }
       }
       for (const [s, c] of bySupplier) {
@@ -1608,36 +1585,10 @@ globalThis.WaffleBOMOptimiser = (() => {
       const ids = analysis.proposals.filter(p => p.applicable && chosen.has(p.id)).map(p => p.id);
       if (!ids.length) return;
       let r;
-      const touched = () => {
-        if (analysis.variant) return [{fields: ["variants"]}];
-        const proj = host.project();
-        const docs = new Map((proj.documents || []).map(d => [d.id, d]));
-        const itemsByDoc = new Map();
-        const byDoc = new Map();
-        const chosenSet = new Set(ids);
-        for (const p of analysis.proposals) {
-          if (!chosenSet.has(p.id)) continue;
-          for (const c of p.changes || []) {
-            if (!c.doc || !c.id) continue;
-            const doc = docs.get(c.doc);
-            if (!doc) continue;
-            let idx = itemsByDoc.get(doc);
-            if (!idx) {
-              idx = new Map((doc.items || []).map(i => [i.id, i]));
-              itemsByDoc.set(doc, idx);
-            }
-            const item = idx.get(c.id);
-            if (!item) continue;
-            let set = byDoc.get(doc);
-            if (!set) byDoc.set(doc, set = new Set());
-            set.add(item);
-          }
-        }
-        return [...byDoc.entries()].map(([doc, items]) => ({doc, items: [...items]}));
-      };
+      const touched = [];
       try {
-        const run = () => { r = apply(host.project(), analysis, ids); };
-        if (typeof ctx.edit === "function") ctx.edit(run, "Apply BOM optimisation", touched); else run();
+        const run = () => { r = apply(host.project(), analysis, ids, touched); };
+        if (typeof ctx.edit === "function") ctx.edit(run, "Apply BOM optimisation", () => touched); else run();
       } catch (e) { say(e.message || String(e)); return; }
       say("Applied " + plural(r.proposals, "proposal") + " to " + plural(r.parts, "part") + ". Undo reverts it in one step.");
       ctx.info?.("BOM optimisation applied");

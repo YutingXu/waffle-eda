@@ -43,9 +43,7 @@ exports.activate = function (api, context) {
     const into = st[st.analysis];
     if (into) for (const k of Object.keys(into)) if (values[k] != null) into[k] = k === "points" ? Number(values[k]) : k === "method" ? methodId(String(values[k])) : String(values[k]);
     if (values.name != null) st.name = String(values.name).trim().slice(0, 120);
-    if (values.temp != null) st.temp = String(values.temp).trim();
-    if (values.stepCard != null) st.stepCard = String(values.stepCard).trim();
-    if (values.measCards != null) st.measCards = String(values.measCards).trim();
+    for (const k of ["temp", "stepCard", "measCards"]) if (values[k] != null) st[k] = String(values[k]).trim();
     if (values.mcMode != null) st.mcMode = mcModeId(String(values.mcMode));
     if (values.mcRuns != null && Number.isFinite(Number(values.mcRuns))) st.mcRuns = Math.max(1, Math.min(500, Math.round(Number(values.mcRuns))));
     if (values.mcSeed != null && Number.isFinite(Number(values.mcSeed))) st.mcSeed = Math.round(Number(values.mcSeed));
@@ -156,26 +154,20 @@ exports.activate = function (api, context) {
     if (!st.dc.source) throw Error("Choose a source to sweep.");
     return {type: "dc", source: st.dc.source, start: need(st.dc.start, "Start"), stop: need(st.dc.stop, "Stop"), step: need(st.dc.step, "Step")};
   }
-  function extraDirectives() {
-    const dirs = [];
-    if (st.temp && String(st.temp).trim() && String(st.temp).trim() !== "27") dirs.push(".temp " + String(st.temp).trim());
-    if (st.stepCard && String(st.stepCard).trim()) {
-      const s = String(st.stepCard).trim();
-      dirs.push(/^\.step\b/i.test(s) ? s : ".step " + s);
-    }
-    if (st.measCards && String(st.measCards).trim()) {
-      for (const raw of String(st.measCards).split(/\r?\n|;/)) {
-        const s = raw.trim();
-        if (!s) continue;
-        dirs.push(/^\.meas/i.test(s) ? s : ".meas " + s);
-      }
+  function extraDirectives(src = st, existing = []) {
+    const dirs = [], has = re => existing.some(d => re.test(d));
+    const t = String(src.temp ?? "").trim();
+    if (t && t !== "27" && !has(/^\.temp\b/i)) dirs.push(".temp " + t);
+    const sc = String(src.stepCard ?? "").trim();
+    if (sc && !has(/^\.step\b/i)) dirs.push(/^\.step\b/i.test(sc) ? sc : ".step " + sc);
+    for (const raw of String(src.measCards ?? "").split(/\r?\n|;/)) {
+      const s = raw.trim();
+      if (s) dirs.push(/^\.meas/i.test(s) ? s : ".meas " + s);
     }
     return dirs;
   }
-  async function netlist(analysis, extraDirs = []) {
-    lib();
-    const d = await design();
-    const dirs = [...extraDirectives(), ...(Array.isArray(extraDirs) ? extraDirs : extraDirs ? [extraDirs] : [])];
+  function buildNetlist(d, analysis, extraDirs) {
+    const dirs = extraDirs !== undefined ? (Array.isArray(extraDirs) ? extraDirs : extraDirs ? [extraDirs] : []) : extraDirectives();
     const out = X.exportNetlist({...d, analysis, probes: st.probes, directives: dirs});
     st.input = d;
     st.title = d.title;
@@ -184,6 +176,10 @@ exports.activate = function (api, context) {
     if (!st.noise.source || !st.design.sources.includes(st.noise.source)) st.noise.source = st.design.sources[0] || "";
     if (!st.noise.outPos) st.noise.outPos = st.probes[0] || Object.values(out.nodeMap).find(n => !/^NC_|^Net/i.test(n)) || "";
     return out;
+  }
+  async function netlist(analysis, extraDirs) {
+    lib();
+    return buildNetlist(await design(), analysis, extraDirs);
   }
 
   // ---------------------------------------------------------------- simulation
@@ -206,7 +202,10 @@ exports.activate = function (api, context) {
     const token = ++generation, engine = st.engine;
     st.error = null; st.errorRefs = [];
     try {
-      const an = analysisSpec(), out = await netlist(an);
+      const d = await design();
+      if (token !== generation) return {error: "The bench changed during the run."};
+      buildNetlist(d, null);
+      const an = analysisSpec(), out = buildNetlist(d, an);
       if (token !== generation) return {error: "The bench changed during the run."};
       const mc = st.mcMode !== "off" ? {distribution: st.mcMode, runs: st.mcRuns, seed: st.mcSeed} : null;
       const res = await solve(engine, out.text, an, out, mc ? {monteCarlo: mc} : {});
@@ -335,71 +334,59 @@ exports.activate = function (api, context) {
     return {type: "plot", size: "large", title, xLabel: xu.label, yLabel, xLog: isLog(res),
       xRange: [view.lo * xu.k, view.hi * xu.k], series, vlines, zoomCommand: "spice.zoom", cursorCommand: "spice.cursor"};
   }
+  const cols = (...defs) => defs.map(([key, title, align]) => (align ? {key, title, align} : {key, title}));
   function cursorTable(res, list, view, fmt) {
     const xu = xUnit(res, view.lo, view.hi), at = (t, c) => S.at(res.x, t.y, c);
     const rows = [{sig: res.type === "tran" ? "time" : res.xName, a: S.eng(view.a, xu.u), b: S.eng(view.b, xu.u), d: S.eng(view.b - view.a, xu.u)}];
     for (const t of list) { const va = at(t, view.a), vb = at(t, view.b); rows.push({sig: t.name, a: fmt(va), b: fmt(vb), d: fmt(vb - va)}); }
     const dx = Math.abs(view.b - view.a);
     if (res.type !== "ac" && list.length) rows.push({sig: "1/Δ", a: "", b: "", d: dx > 0 ? S.eng(1 / dx, res.type === "tran" ? "Hz" : "") : "—"});
-    return {type: "table", columns: [{key: "sig", title: "Cursor"}, {key: "a", title: "A", align: "right"}, {key: "b", title: "B", align: "right"}, {key: "d", title: "Δ", align: "right"}], rows};
+    return {type: "table", columns: cols(["sig", "Cursor"], ["a", "A", "right"], ["b", "B", "right"], ["d", "Δ", "right"]), rows};
   }
   function resultView() {
     const R = st.result; if (!R) return [];
-    const res = R.res, out = [];
-    const stats = res.stats || {};
+    const res = R.res, out = [], stats = res.stats || {};
     out.push({type: "text", muted: true, text: [ENGINES[R.engine], res.type === "op" ? null : res.x.length + " points",
       stats.steps != null ? stats.steps + " steps (" + stats.rejected + " rejected)" : null,
       stats.unknowns != null ? stats.unknowns + " unknowns" : null, stats.iterations != null ? stats.iterations + " Newton iterations" : null, stats.ms + " ms"].filter(Boolean).join(" · ")});
     const extraTables = () => {
       const extra = [];
-      if (res.measures?.length) {
-        extra.push({type: "heading", text: "Measurements (.meas)"}, {type: "table",
-          columns: [{key: "name", title: "Name"}, {key: "val", title: "Value", align: "right"}, {key: "status", title: ""}],
-          rows: res.measures.map(m => ({name: m.name, val: m.ok ? S.eng(m.value) : (m.error || "failed"), status: m.ok ? "ok" : "error"}))});
-      }
-      if (res.fourier?.length) {
-        for (const f of res.fourier) {
-          extra.push({type: "heading", text: "Fourier (.four) · " + f.signal + " · THD " + (Number.isFinite(f.thd) ? f.thd.toFixed(3) + "%" : "—")});
-          if (f.error) { extra.push({type: "text", text: f.error, level: "warn"}); continue; }
-          extra.push({type: "text", muted: true, text: "Fundamental " + S.eng(f.freq, "Hz") + " · DC " + S.eng(f.dc, "V")});
-          extra.push({type: "table", columns: [{key: "n", title: "Harmonic"}, {key: "f", title: "Freq", align: "right"}, {key: "mag", title: "Mag", align: "right"}, {key: "ph", title: "Phase", align: "right"}, {key: "norm", title: "Norm", align: "right"}],
+      if (res.measures?.length) extra.push({type: "heading", text: "Measurements (.meas)"}, {type: "table",
+        columns: cols(["name", "Name"], ["val", "Value", "right"], ["status", ""]),
+        rows: res.measures.map(m => ({name: m.name, val: m.ok ? S.eng(m.value) : (m.error || "failed"), status: m.ok ? "ok" : "error"}))});
+      for (const f of res.fourier || []) {
+        extra.push({type: "heading", text: "Fourier (.four) · " + f.signal + " · THD " + (Number.isFinite(f.thd) ? f.thd.toFixed(3) + "%" : "—")});
+        if (f.error) { extra.push({type: "text", text: f.error, level: "warn"}); continue; }
+        extra.push({type: "text", muted: true, text: "Fundamental " + S.eng(f.freq, "Hz") + " · DC " + S.eng(f.dc, "V")},
+          {type: "table", columns: cols(["n", "Harmonic"], ["f", "Freq", "right"], ["mag", "Mag", "right"], ["ph", "Phase", "right"], ["norm", "Norm", "right"]),
             rows: f.harmonics.map(h => ({n: String(h.n), f: S.eng(h.freq, "Hz"), mag: S.eng(h.mag), ph: h.phase.toFixed(1) + "°", norm: (h.normMag * 100).toFixed(2) + "%"}))});
-        }
       }
       if (res.monteCarlo) {
-        const mc = res.monteCarlo;
+        const mc = res.monteCarlo, mEntries = Object.entries(mc.measures || {});
         extra.push({type: "heading", text: "Monte Carlo · " + mc.runs + " runs (" + mc.distribution + ", seed " + mc.seed + ")"});
-        const mEntries = Object.entries(mc.measures || {});
-        if (mEntries.length) {
-          extra.push({type: "table", columns: [{key: "name", title: "Measure"}, {key: "min", title: "Min", align: "right"}, {key: "mean", title: "Mean", align: "right"}, {key: "std", title: "σ", align: "right"}, {key: "max", title: "Max", align: "right"}],
-            rows: mEntries.map(([k, s]) => ({name: k, min: S.eng(s.min), mean: S.eng(s.mean), std: S.eng(s.std), max: S.eng(s.max)}))});
-        }
+        if (mEntries.length) extra.push({type: "table", columns: cols(["name", "Measure"], ["min", "Min", "right"], ["mean", "Mean", "right"], ["std", "σ", "right"], ["max", "Max", "right"]),
+          rows: mEntries.map(([k, s]) => ({name: k, min: S.eng(s.min), mean: S.eng(s.mean), std: S.eng(s.std), max: S.eng(s.max)}))});
       }
       return extra;
     };
     if (res.type === "op") {
       const cur = Object.entries(res.currents).filter(([n]) => /^[VEH]/i.test(n) && !n.includes(".")).slice(0, MAX_ROWS);
-      if (cur.length) out.push({type: "heading", text: "Source currents"}, {type: "table", columns: [{key: "n", title: "Source"}, {key: "i", title: "Current (into +)", align: "right"}, {key: "p", title: "Power", align: "right"}],
+      if (cur.length) out.push({type: "heading", text: "Source currents"}, {type: "table", columns: cols(["n", "Source"], ["i", "Current (into +)", "right"], ["p", "Power", "right"]),
         rows: cur.map(([n, i]) => ({n, i: S.eng(i, "A"), p: n[0].toUpperCase() === "V" ? S.eng(-i * sourceVolts(res, n), "W") : ""}))});
       const devs = Object.entries(res.devices).filter(([n]) => !n.includes(".")).slice(0, MAX_ROWS);
-      if (devs.length) out.push({type: "heading", text: "Semiconductors"}, {type: "table", columns: [{key: "n", title: "Part"}, {key: "m", title: "Model"}, {key: "a", title: "Operating point"}],
+      if (devs.length) out.push({type: "heading", text: "Semiconductors"}, {type: "table", columns: cols(["n", "Part"], ["m", "Model"], ["a", "Operating point"]),
         rows: devs.map(([n, d]) => ({n, m: d.model, a: d.type === "D" ? "Id " + S.eng(d.id, "A") + ", Vd " + S.eng(d.vd, "V") : d.type === "Q" ? "Ic " + S.eng(d.ic, "A") + ", Ib " + S.eng(d.ib, "A") + ", Vbe " + S.eng(d.vbe, "V") + ", Vce " + S.eng(d.vce, "V")
           : "Id " + S.eng(d.id, "A") + ", Vgs " + S.eng(d.vgs, "V") + ", Vds " + S.eng(d.vds, "V") + ", " + d.region}))});
-      out.push(...extraTables());
-      return out;
+      return out.concat(extraTables());
     }
     if (res.type === "noise") {
-      const v = st.view;
-      out.push({type: "text", text: "Integrated output noise (" + res.out + "): " + S.eng(res.onoise_total, "Vrms") + " · Input-referred (" + res.source + "): " + S.eng(res.inoise_total, res.inputUnit + "rms")});
-      const nList = [{name: "Output noise", y: res.onoise_spectrum}, {name: "Input-referred", y: res.inoise_spectrum}];
-      out.push(plot(res, "Noise spectral density", "V/√Hz", nList, v), cursorTable(res, nList, v, x => S.eng(x, "V/√Hz")));
-      if (res.contributors?.length) {
-        out.push({type: "heading", text: "Top noise contributors"}, {type: "table",
-          columns: [{key: "name", title: "Device"}, {key: "rms", title: "Integrated RMS", align: "right"}, {key: "share", title: "Share", align: "right"}],
-          rows: res.contributors.slice(0, 20).map(c => ({name: c.name, rms: S.eng(c.rms, "Vrms"), share: (c.share * 100).toFixed(1) + "%"}))});
-      }
-      out.push(...extraTables());
-      return out;
+      const v = st.view, nList = [{name: "Output noise", y: res.onoise_spectrum}, {name: "Input-referred", y: res.inoise_spectrum}];
+      out.push({type: "text", text: "Integrated output noise (" + res.out + "): " + S.eng(res.onoise_total, "Vrms") + " · Input-referred (" + res.source + "): " + S.eng(res.inoise_total, res.inputUnit + "rms")},
+        plot(res, "Noise spectral density", "V/√Hz", nList, v), cursorTable(res, nList, v, x => S.eng(x, "V/√Hz")));
+      if (res.contributors?.length) out.push({type: "heading", text: "Top noise contributors"}, {type: "table",
+        columns: cols(["name", "Device"], ["rms", "Integrated RMS", "right"], ["share", "Share", "right"]),
+        rows: res.contributors.slice(0, 20).map(c => ({name: c.name, rms: S.eng(c.rms, "Vrms"), share: (c.share * 100).toFixed(1) + "%"}))});
+      return out.concat(extraTables());
     }
     const list = traces(res), v = st.view;
     if (!list.length) { out.push({type: "text", text: "No probed net is in the simulated circuit. Probe nets that connect to simulated parts.", level: "warn"}); out.push(...extraTables()); return out; }
@@ -624,21 +611,7 @@ exports.activate = function (api, context) {
     for (const k of ["tstep", "tstop", "tstart", "tmax", "fstart", "fstop", "start", "stop", "step", "points"]) if (typeof a[k] === "string") a[k] = S.num(a[k]);
     const extraDirs = Array.isArray(args.directives) ? args.directives.map(s => String(s || "").trim()).filter(Boolean)
       : typeof args.directives === "string" ? args.directives.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
-    if (bench) {
-      if (args.temp == null && bench.temp && String(bench.temp).trim() && String(bench.temp).trim() !== "27" && !extraDirs.some(d => /^\.temp\b/i.test(d))) {
-        extraDirs.push(".temp " + String(bench.temp).trim());
-      }
-      if (bench.stepCard && String(bench.stepCard).trim() && !extraDirs.some(d => /^\.step\b/i.test(d))) {
-        const s = String(bench.stepCard).trim();
-        extraDirs.push(/^\.step\b/i.test(s) ? s : ".step " + s);
-      }
-      if (bench.measCards && String(bench.measCards).trim()) {
-        for (const raw of String(bench.measCards).split(/\r?\n|;/)) {
-          const s = raw.trim();
-          if (s) extraDirs.push(/^\.meas/i.test(s) ? s : ".meas " + s);
-        }
-      }
-    }
+    if (bench) extraDirs.push(...extraDirectives(args.temp != null ? {...bench, temp: ""} : bench, extraDirs));
     let text = args.netlist, nodeOf = n => n, out = null;
     if (!text) {
       out = await netlist(a, extraDirs);

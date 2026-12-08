@@ -45,52 +45,10 @@
     return out;
   }
 
-  // Deterministic lightweight SHA-256 fallback (pure JS) when WaffleSHA256 isn't loaded.
   function sha256Hex(str) {
     if (globalThis.WaffleSHA256?.text) return globalThis.WaffleSHA256.text(str);
-    const bytes = new TextEncoder().encode(String(str ?? ""));
-    const K = [
-      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
-      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
-      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
-      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
-      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
-      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
-      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
-      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
-    ];
-    const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
-    const bitLen = bytes.length * 8;
-    const padLen = ((bytes.length + 9 + 63) >> 6) << 6;
-    const buf = new Uint8Array(padLen);
-    buf.set(bytes);
-    buf[bytes.length] = 0x80;
-    const dv = new DataView(buf.buffer);
-    dv.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
-    dv.setUint32(padLen - 4, bitLen >>> 0, false);
-    const W = new Uint32Array(64);
-    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
-    for (let off = 0; off < padLen; off += 64) {
-      for (let i = 0; i < 16; i++) W[i] = dv.getUint32(off + i * 4, false);
-      for (let i = 16; i < 64; i++) {
-        const s0 = rotr(W[i - 15], 7) ^ rotr(W[i - 15], 18) ^ (W[i - 15] >>> 3);
-        const s1 = rotr(W[i - 2], 17) ^ rotr(W[i - 2], 19) ^ (W[i - 2] >>> 10);
-        W[i] = (W[i - 16] + s0 + W[i - 7] + s1) >>> 0;
-      }
-      let [a, b, c, d, e, f, g, h] = H;
-      for (let i = 0; i < 64; i++) {
-        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-        const ch = (e & f) ^ (~e & g);
-        const t1 = (h + S1 + ch + K[i] + W[i]) >>> 0;
-        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-        const maj = (a & b) ^ (a & c) ^ (b & c);
-        const t2 = (S0 + maj) >>> 0;
-        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
-      }
-      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
-      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
-    }
-    return H.map(x => x.toString(16).padStart(8, "0")).join("");
+    try { if (typeof require === "function") return require("node:crypto").createHash("sha256").update(String(str ?? "")).digest("hex"); } catch {}
+    return "";
   }
 
   // Extract vendor pin-order comments immediately preceding a .subckt card.
@@ -168,7 +126,7 @@
 
   const SYNONYM_GROUPS = [
     ["IN+", "+IN", "INP", "NONINV", "VIN+", "VP_IN", "PLUS", "VIP"],
-    ["IN-", "-IN", "INN", "INV", "VIN-", "VN_IN", "MINUS", "VIN"],
+    ["IN-", "-IN", "INN", "INV", "VIN-", "VN_IN", "MINUS"],
     ["OUT", "VOUT", "OUTPUT", "VO", "O", "OUTA"],
     ["VCC", "VDD", "V+", "VP", "VS+", "VPOS", "PWR", "VDDP", "AVDD", "DVDD", "VIN"],
     ["VEE", "VSS", "V-", "VN", "VS-", "VNEG", "GND", "AGND", "DGND", "0"],
@@ -191,37 +149,21 @@
     const bind = (pin, port, reason) => { map[pin.number] = port; usedPins.add(pin.number); usedPorts.add(port); reasons[pin.number] = reason; };
     const pinToks = p => [p.name, p.fn].filter(Boolean);
 
-    // 1. Exact normalized name match
-    for (const port of list) {
-      const np = normTok(port);
-      const hit = uniquePins.find(p => !usedPins.has(p.number) && pinToks(p).some(t => normTok(t) === np));
-      if (hit) bind(hit, port, "name");
-    }
-    // 2. Synonym match
-    for (const port of list) {
-      if (usedPorts.has(port)) continue;
-      const sg = synGroup(port);
-      if (sg < 0) continue;
-      const hit = uniquePins.find(p => !usedPins.has(p.number) && pinToks(p).some(t => synGroup(t) === sg));
-      if (hit) bind(hit, port, "synonym");
-    }
-    // 3. Vendor comment hint match
-    for (const port of list) {
-      if (usedPorts.has(port)) continue;
-      const hint = commentHints[port];
-      if (!hint) continue;
-      const role = roleFromComment(hint) || hint;
-      const rg = synGroup(role), nr = normTok(role);
-      const hit = uniquePins.find(p => !usedPins.has(p.number) && pinToks(p).some(t => normTok(t) === nr || (rg >= 0 && synGroup(t) === rg)));
-      if (hit) bind(hit, port, "comment");
-    }
-    // 4. Pin number match
-    for (const port of list) {
-      if (usedPorts.has(port)) continue;
-      const np = normTok(port);
-      const hit = uniquePins.find(p => !usedPins.has(p.number) && normTok(p.number) === np);
-      if (hit) bind(hit, port, "number");
-    }
+    const pass = (reason, match) => {
+      for (const port of list) {
+        if (usedPorts.has(port)) continue;
+        const hit = uniquePins.find(p => !usedPins.has(p.number) && match(p, port));
+        if (hit) bind(hit, port, reason);
+      }
+    };
+    pass("name", (p, port) => { const np = normTok(port); return pinToks(p).some(t => normTok(t) === np); });
+    pass("synonym", (p, port) => { const sg = synGroup(port); return sg >= 0 && pinToks(p).some(t => synGroup(t) === sg); });
+    pass("comment", (p, port) => {
+      const hint = commentHints[port]; if (!hint) return false;
+      const role = roleFromComment(hint) || hint, rg = synGroup(role), nr = normTok(role);
+      return pinToks(p).some(t => normTok(t) === nr || (rg >= 0 && synGroup(t) === rg));
+    });
+    pass("number", (p, port) => normTok(p.number) === normTok(port));
     // 5. Positional fallback when remaining counts match
     const remPins = uniquePins.filter(p => !usedPins.has(p.number) && !p.noConnect);
     const remPorts = list.filter(port => !usedPorts.has(port));
@@ -231,22 +173,19 @@
     return {pinMap: map, reasons};
   }
 
+  const failRes = (error, extra = {}) => ({ok: false, error, subckts: [], models: [], rewrites: [], warnings: [], stripped: [], unsupported: [], ...extra});
+  const stripBraces = s => { s = s.trim(); return /^\{[^]*\}$/.test(s) ? s.slice(1, -1).trim() : s; };
+
   // Parse, sanitise and dialect-normalise a vendor SPICE model file.
   function importText(rawText, options = {}) {
     const raw = String(rawText ?? "");
-    if (!raw.trim()) return {ok: false, error: "SPICE model text is empty.", subckts: [], models: [], rewrites: [], warnings: [], stripped: []};
-    if (raw.length > LIMITS.bytes) return {ok: false, error: "SPICE model file exceeds the 4 MB limit.", subckts: [], models: [], rewrites: [], warnings: [], stripped: []};
+    if (!raw.trim()) return failRes("SPICE model text is empty.");
+    if (raw.length > LIMITS.bytes) return failRes("SPICE model file exceeds the 4 MB limit.");
     const enc = detectEncrypted(raw);
-    if (enc) {
-      return {
-        ok: false, encrypted: true, vendor: enc.vendor, marker: enc.marker,
-        error: "This model is encrypted for " + enc.vendor + " and can only run there. Use a generic model instead.",
-        suggestGeneric: true, subckts: [], models: [], rewrites: [], warnings: [], stripped: []
-      };
-    }
+    if (enc) return failRes("This model is encrypted for " + enc.vendor + " and can only run there. Use a generic model instead.", {encrypted: true, vendor: enc.vendor, marker: enc.marker, suggestGeneric: true});
 
     const rawLines = raw.replace(/\r\n?/g, "\n").split("\n");
-    if (rawLines.length > LIMITS.lines) return {ok: false, error: "SPICE model exceeds " + LIMITS.lines + " lines.", subckts: [], models: [], rewrites: [], warnings: [], stripped: []};
+    if (rawLines.length > LIMITS.lines) return failRes("SPICE model exceeds " + LIMITS.lines + " lines.");
 
     const rewrites = [], warnings = [], stripped = [], unsupported = [];
     let dialectScore = {pspice: 0, ltspice: 0, hspice: 0};
@@ -312,7 +251,23 @@
         if (subckts.length >= LIMITS.subckts) { warnings.push("Subcircuit count limit reached."); continue; }
         const m = /^\.subckt\s+(\S+)(.*)$/i.exec(t);
         if (m) {
-          const name = m[1], rest = m[2].trim().split(/\s+/).filter(Boolean);
+          const name = m[1], tail = m[2].trim(), rest = [];
+          let i = 0;
+          const readWord = () => {
+            while (i < tail.length && /\s/.test(tail[i])) i++;
+            let tok = "";
+            while (i < tail.length && !/\s/.test(tail[i])) {
+              if (tail[i] === "{") { let d = 0; do { d += (tail[i] === "{") - (tail[i] === "}"); tok += tail[i++]; } while (i < tail.length && d > 0); }
+              else if (tail[i] === "'") { const e = tail.indexOf("'", i + 1), stop = e < 0 ? tail.length : e + 1; tok += tail.slice(i, stop); i = stop; }
+              else tok += tail[i++];
+            }
+            return tok;
+          };
+          for (let tok; (tok = readWord()); ) {
+            if (tok === "=" && rest.length) rest[rest.length - 1] += "=" + readWord();
+            else if (tok.endsWith("=") && i < tail.length) rest.push(tok + readWord());
+            else rest.push(tok);
+          }
           const ports = [], params = {};
           let inParams = false;
           for (const tok of rest) {
@@ -332,7 +287,7 @@
       }
       if (cmd === ".ends") { currentSub = null; outLines.push(t); continue; }
       if (currentSub && ++subCards > LIMITS.cards) {
-        return {ok: false, error: "Subcircuit " + currentSub.name + " exceeds " + LIMITS.cards + " cards.", subckts, models, rewrites, warnings, stripped};
+        return failRes("Subcircuit " + currentSub.name + " exceeds " + LIMITS.cards + " cards.", {subckts, models, rewrites, warnings, stripped, unsupported});
       }
 
       if (cmd === ".model") {
@@ -358,33 +313,17 @@
         continue;
       }
 
-      // PSpice E/G VALUE={...} -> B-source V=... / I=...
+      // PSpice E/G VALUE={...} or TABLE {expr} = (x1,y1)... -> B-source V=... / I=...
       const valM = /^([EG]\S*)\s+(\S+)\s+(\S+)\s+VALUE\s*=\s*(.+)$/i.exec(t);
-      if (valM) {
-        dialectScore.pspice++;
-        const isE = valM[1][0].toUpperCase() === "E";
-        let expr = valM[4].trim();
-        if (/^\{[^]*\}$/.test(expr)) expr = expr.slice(1, -1).trim();
-        const bName = "B" + valM[1];
-        const rewritten = bName + " " + valM[2] + " " + valM[3] + " " + (isE ? "V=" : "I=") + "{" + expr + "}";
-        rewrites.push({line: c.line, from: valM[1] + " VALUE=...", to: bName, note: "PSpice VALUE={} rewritten to B-source"});
-        outLines.push(rewritten);
-        continue;
-      }
-
-      // PSpice E/G TABLE {expr} = (x1,y1) (x2,y2) ... -> B-source table(...)
-      const tabM = /^([EG]\S*)\s+(\S+)\s+(\S+)\s+TABLE\s+(\{[^}]+\}|\S+)\s*=?\s*(.+)$/i.exec(t);
-      if (tabM) {
-        dialectScore.pspice++;
-        const isE = tabM[1][0].toUpperCase() === "E";
-        let xExpr = tabM[4].trim();
-        if (/^\{[^]*\}$/.test(xExpr)) xExpr = xExpr.slice(1, -1).trim();
-        const nums = tabM[5].replace(/[(),]/g, " ").trim().split(/\s+/).filter(Boolean);
-        if (nums.length >= 2 && nums.length % 2 === 0) {
-          const bName = "B" + tabM[1];
-          const rewritten = bName + " " + tabM[2] + " " + tabM[3] + " " + (isE ? "V=" : "I=") + "{table(" + xExpr + "," + nums.join(",") + ")}";
-          rewrites.push({line: c.line, from: tabM[1] + " TABLE", to: bName, note: "PSpice TABLE rewritten to B-source table()"});
-          outLines.push(rewritten);
+      const tabM = !valM && /^([EG]\S*)\s+(\S+)\s+(\S+)\s+TABLE\s+(\{[^}]+\}|\S+)\s*=?\s*(.+)$/i.exec(t);
+      if (valM || tabM) {
+        const m = valM || tabM, nums = tabM && tabM[5].replace(/[(),]/g, " ").trim().split(/\s+/).filter(Boolean);
+        if (valM || (nums.length >= 2 && nums.length % 2 === 0)) {
+          dialectScore.pspice++;
+          const bName = "B" + m[1], kind = m[1][0].toUpperCase() === "E" ? "V=" : "I=";
+          const expr = valM ? stripBraces(valM[4]) : "table(" + stripBraces(tabM[4]) + "," + nums.join(",") + ")";
+          rewrites.push({line: c.line, from: m[1] + (valM ? " VALUE=..." : " TABLE"), to: bName, note: valM ? "PSpice VALUE={} rewritten to B-source" : "PSpice TABLE rewritten to B-source table()"});
+          outLines.push(bName + " " + m[2] + " " + m[3] + " " + kind + "{" + expr + "}");
           continue;
         }
       }
@@ -397,7 +336,7 @@
       }
 
       // LTspice A-devices (digital primitives) -> flag unsupported
-      if (/^A\S*\s+/i.test(t) && !cmd.startsWith(".")) {
+      if (/^A\S*\s+/i.test(t)) {
         dialectScore.ltspice++;
         unsupported.push({line: c.line, construct: first, note: "LTspice A-device is unsupported; use Waffle's generic logic template"});
         warnings.push("Line " + c.line + ": LTspice A-device " + first + " is unsupported.");
@@ -409,21 +348,15 @@
       if (ltPar && /\b(rser|lser|cpar)\s*=/i.test(ltPar[5])) {
         dialectScore.ltspice++;
         const [, eName, n1, n2, val, rest] = ltPar;
-        const rserM = /\brser\s*=\s*(\S+)/i.exec(rest);
-        const lserM = /\blser\s*=\s*(\S+)/i.exec(rest);
         const cparM = /\bcpar\s*=\s*(\S+)/i.exec(rest);
         const restClean = rest.replace(/\b(?:rser|lser|cpar)\s*=\s*\S+/gi, "").trim();
         let inner = n1;
-        if (rserM) {
-          const next = eName + "#rs" + (++extraIdx);
-          outLines.push("R" + eName + "_ser " + inner + " " + next + " " + rserM[1]);
-          rewrites.push({line: c.line, from: eName + " Rser=" + rserM[1], to: "R" + eName + "_ser", note: "LTspice Rser expanded to explicit resistor"});
-          inner = next;
-        }
-        if (lserM) {
-          const next = eName + "#ls" + (++extraIdx);
-          outLines.push("L" + eName + "_ser " + inner + " " + next + " " + lserM[1]);
-          rewrites.push({line: c.line, from: eName + " Lser=" + lserM[1], to: "L" + eName + "_ser", note: "LTspice Lser expanded to explicit inductor"});
+        for (const [key, pfx, tag, what] of [["Rser", "R", "rs", "resistor"], ["Lser", "L", "ls", "inductor"]]) {
+          const pm = new RegExp("\\b" + key + "\\s*=\\s*(\\S+)", "i").exec(rest);
+          if (!pm) continue;
+          const next = eName + "#" + tag + (++extraIdx);
+          outLines.push(pfx + eName + "_ser " + inner + " " + next + " " + pm[1]);
+          rewrites.push({line: c.line, from: eName + " " + key + "=" + pm[1], to: pfx + eName + "_ser", note: "LTspice " + key + " expanded to explicit " + what});
           inner = next;
         }
         outLines.push(eName + " " + inner + " " + n2 + " " + val + (restClean ? " " + restClean : ""));
@@ -437,9 +370,8 @@
       outLines.push(t);
     }
 
-    const dialect = dialectScore.pspice >= dialectScore.ltspice && dialectScore.pspice >= dialectScore.hspice && dialectScore.pspice > 0 ? "pspice"
-      : dialectScore.ltspice >= dialectScore.hspice && dialectScore.ltspice > 0 ? "ltspice"
-      : dialectScore.hspice > 0 ? "hspice" : "spice";
+    const topDialect = Object.entries(dialectScore).sort((a, b) => b[1] - a[1])[0];
+    const dialect = topDialect[1] > 0 ? topDialect[0] : "spice";
     const text = outLines.join("\n") + (outLines.length ? "\n" : "");
     return {
       ok: true,

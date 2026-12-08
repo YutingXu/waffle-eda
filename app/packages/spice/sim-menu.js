@@ -65,11 +65,7 @@ globalThis.WaffleSimMenu = (() => {
   function attach(h) {
     host = h;
     host.registerAction("simulate", () => simulate(null));
-    host.registerAction("simulate-op", () => simulate("op"));
-    host.registerAction("simulate-dc", () => simulate("dc"));
-    host.registerAction("simulate-ac", () => simulate("ac"));
-    host.registerAction("simulate-tran", () => simulate("tran"));
-    host.registerAction("simulate-noise", () => simulate("noise"));
+    for (const k of Object.keys(ANALYSES)) host.registerAction("simulate-" + k, () => simulate(k));
   }
   globalThis.WaffleNavCommon?.ready(attach);
   return Object.freeze({state, simulate, ANALYSES});

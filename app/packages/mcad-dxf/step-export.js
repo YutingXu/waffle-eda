@@ -709,27 +709,24 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const altFp = altDef ? (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(altDef, i) : altDef.footprint) : null;
         const dispItem = globalThis.WaffleVariants?.displayItem ? WaffleVariants.displayItem(project, doc, i, defs, o.variant) : i;
         const base = {id: i.id, ref: String(i.ref || mDef.prefix || "U?"), name: String(altFp?.name || mDef.name || fp.name || def.name || ""), value: String(dispItem.value ?? mDef.value ?? def.value ?? ""), def: mDef.id, side};
-        if (altFp?.bodies3d?.length) {
-          importedBodies(altFp.bodies3d, i, base, altFp, altDef.id, fp, null, null);
+        const bodies = altDef ? altFp?.bodies3d : (i.bodies3d?.length ? i.bodies3d : fp.bodies3d);
+        if (bodies?.length) {
+          const own = !altDef && !!i.bodies3d?.length;
+          importedBodies(bodies, i, base, altDef ? altFp : (own ? doc : fp), altDef ? altDef.id : (own ? doc.id : def.id), fp, own ? fp : null, own ? def.id : null);
           continue;
         }
-        const altM3 = altDef ? (altDef.model3d || altFp?.model3d || null) : null;
-        if (!altM3 && (i.bodies3d?.length || fp.bodies3d?.length)) {
-          const own = !!i.bodies3d?.length;
-          importedBodies(own ? i.bodies3d : fp.bodies3d, i, base, own ? doc : fp, own ? doc.id : def.id, fp, own ? fp : null, own ? def.id : null);
-          continue;
-        }
-        const defM3 = altM3 || def.model3d || fp.model3d;
-        const ownPayload = !altM3 && !!(i.model3d && (i.model3d.stepText || i.model3d.sha256 || i.model3d.model ||
-          (i.model3d.file && (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(i.model3d.file) || (!defM3?.model && !defM3?.stepText && !defM3?.sha256)))));
-        const m3 = altM3 ? altM3 : (i.model3d && defM3 && !ownPayload ? {...defM3, ...i.model3d} : (i.model3d || defM3));
+        const defM3 = altDef ? (altDef.model3d || altFp?.model3d || null) : (def.model3d || fp.model3d);
+        const ownM3 = altDef ? null : i.model3d;
+        const ownPayload = !!(ownM3 && (ownM3.stepText || ownM3.sha256 || ownM3.model ||
+          (ownM3.file && (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(ownM3.file) || (!defM3?.model && !defM3?.stepText && !defM3?.sha256)))));
+        const m3 = ownM3 && defM3 && !ownPayload ? {...defM3, ...ownM3} : (ownM3 || defM3);
         let text = null, asset = null, decoded = null;
         if (m3 && o.models !== false) {
           // Inline, or stored once in project.blobs (format 1.4) and referenced by its SHA-256.
           text = typeof m3.stepText === "string" ? m3.stepText : typeof project.blobs?.[m3.sha256]?.stepText === "string" ? project.blobs[m3.sha256].stepText : null;
           if (!text && m3.model) {
-            const sameDefModel = !altM3 && !!(i.model3d?.model && defM3?.model && i.model3d.model.sha256 === defM3.model.sha256 && i.model3d.model.byteLength === defM3.model.byteLength);
-            asset = canonicalAsset(m3, altM3 ? altDef.id : (i.model3d?.model && !sameDefModel ? doc.id : def.id));
+            const sameDefModel = !!(ownM3?.model && defM3?.model && ownM3.model.sha256 === defM3.model.sha256 && ownM3.model.byteLength === defM3.model.byteLength);
+            asset = canonicalAsset(m3, ownM3?.model && !sameDefModel ? doc.id : mDef.id);
             // A saved native model with non-UTF-8 bytes is hydrated as zlib.
             if (asset && !o.deferBodyModels) {
               decoded = readBodyAsset(asset, e => "A component model could not be read (" + e.message + "); a generated body was used.");
