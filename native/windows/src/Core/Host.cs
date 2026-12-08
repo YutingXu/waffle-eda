@@ -94,7 +94,7 @@ namespace Waffle.Windows
         AltiumCopySource selectedSource;
         List<string> incoming = new List<string>();
         bool hasProject, openingProject;
-        string importingProject;
+        string importingProject, openingProjectPath;
         bool ready;
         bool discardApproved;
         string foreignImportId, foreignCloseRequested;
@@ -108,6 +108,23 @@ namespace Waffle.Windows
         /// The page's project name (its "dirty" reports); null with no project open.
         public string ProjectName { get; private set; }
         public string DesignPath => AdoptedPath;
+        public string OpeningPath => editorFailed ? null : (openingProject ? openingProjectPath : (incoming.Count == 1 ? TryCanonical(incoming[0]) : null));
+        void ClearOpening() { openingProject = false; openingProjectPath = null; }
+        string TryCanonical(string path) { try { return path != null ? fs.Canonical(path) : null; } catch (HostError) { return null; } }
+        bool MatchesProjectTarget(string a, string b)
+        {
+            if (a == null || b == null) return false;
+            if (fs.PathComparer.Equals(a, b)) return true;
+            if (Policy.Extension(a) == "waffle" && fs.PathComparer.Equals(System.IO.Path.GetDirectoryName(a), b)) return true;
+            if (Policy.Extension(b) == "waffle" && fs.PathComparer.Equals(a, System.IO.Path.GetDirectoryName(b))) return true;
+            return false;
+        }
+        bool IsOpeningSame(string path) => openingProject && MatchesProjectTarget(openingProjectPath, path);
+        public bool OwnsOrOpening(string path)
+        {
+            var canonical = TryCanonical(path);
+            return canonical != null && (MatchesProjectTarget(DesignPath, canonical) || MatchesProjectTarget(OpeningPath, canonical));
+        }
         public CollabLocks Locks => locks;
         public void WaitForCollab() => collab.Wait();
 
@@ -152,7 +169,7 @@ namespace Waffle.Windows
 
         public void PageGone()
         {
-            ready = false; pageGeneration++; ButterDropEnabled=false; typedDrop=null; ResetImportedSave(); pendingImportTokens.Clear(); ClearFolders(); ClearNativeDocuments(); pickedHistory = gitSource = null;
+            ready = false; pageGeneration++; ClearOpening(); importingProject = null; ButterDropEnabled=false; typedDrop=null; ResetImportedSave(); pendingImportTokens.Clear(); ClearFolders(); ClearNativeDocuments(); pickedHistory = gitSource = null;
             closeAfterSave = null; foreignCloseRequested = foreignImportId = null;
             // A reloaded or failed page has no session to share: after any lanStart still queued.
             var lan = Lan;
@@ -195,7 +212,7 @@ namespace Waffle.Windows
             HostLists.Store(fs, supportFolder, CrashLog, log);
         }
 
-        public void EditorFailed() { PageGone(); editorFailed = true; }
+        public void EditorFailed() { PageGone(); incoming.Clear(); editorFailed = true; }
 
         public void Command(string action)
         {
@@ -360,7 +377,7 @@ namespace Waffle.Windows
                     return;
                 case "finishedOpening":
                     if (importingProject != null && True(request, "success")) NoteRecent(importingProject);
-                    importingProject = null; openingProject = false;
+                    importingProject = null; ClearOpening();
                     return;
                 case "dirty":
                     reportedImportId=Str(request,"importId");
@@ -685,9 +702,11 @@ namespace Waffle.Windows
         void OpenDesignFiles(IList<string> paths, int id)
         {
             try { foreach (var path in paths) CheckProjectSelection(path); } catch (Exception e) { Reply(id,null,Message(e)); return; }
+            string singlePath = paths.Count == 1 ? TryCanonical(paths[0]) : null;
             if (fs is IFolderPlatform && paths.Count==1 && System.IO.Directory.Exists(paths[0])) {
+                if (IsOpeningSame(singlePath)) { Reply(id, new List<object>()); return; }
                 if(hasProject || openingProject || AdoptedPath!=null) { ui.OpenProjectWindow(paths); Reply(id,new List<object>()); return; }
-                openingProject=true; OfferFolder(paths[0],id,true); return;
+                openingProject=true; openingProjectPath=singlePath; OfferFolder(paths[0],id,true); return;
             }
             if (paths.Any(path => !translators.Accepts(path))) { Reply(id, null, "Choose a file in a supported import format."); return; }
             bool independent = false;
@@ -699,13 +718,16 @@ namespace Waffle.Windows
                 if (ext == "prjpcb") { manifest = path; manifestCount++; }
             }
             if (independent) {
+                if (IsOpeningSame(singlePath)) { Reply(id, new List<object>()); return; }
                 if (hasProject || openingProject || AdoptedPath != null) {
                     ui.OpenProjectWindow(paths);
                     Reply(id, new List<object>());
                     return;
                 }
+                var importing = manifestCount == 1 ? fs.Canonical(manifest) : null;
                 openingProject = true;
-                importingProject = manifestCount == 1 ? fs.Canonical(manifest) : null;
+                openingProjectPath = singlePath;
+                importingProject = importing;
             }
             ReadFiles(paths, id, false, false, independent);
         }
@@ -843,7 +865,7 @@ namespace Waffle.Windows
                     picked?.Dispose();
                     ui.Main(() => {
                         if (generation != pageGeneration) return;
-                        if (opening) { openingProject = false; importingProject = null; }
+                        if (opening) { ClearOpening(); importingProject = null; }
                         Reply(id, null, Message(e));
                     });
                 }

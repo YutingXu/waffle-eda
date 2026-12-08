@@ -187,7 +187,7 @@ ADAPTERS = {
     },
     "MH04": adapter_sites("hoverStatus(", r"(?<![\w-])(?:status-drc-hover|drc-hovering)(?![\w-])",
         "app/packages/drc/drc-markers.js app/packages/schematic-authoring/sch-markers.js"),
-    "BR03": adapter_sites("pipe-frames.js", r'\b(?:readSync|writeSync)\s*\(',
+    "BR03": adapter_sites("pipe-frames.js", r'\b(?:readSync|writeSync|writevSync)\s*\(',
         """mcp/board-runner.js mcp/headless.js"""),
     "CQ01": adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/shell/commands-keymap/keymap-presets.js"),
     "HS06": adapter_sites("labelTranslator", r'\bfunction\s+t\s*\(', "app/shell/prefs-theme-i18n/theme-editor.js"),

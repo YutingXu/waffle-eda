@@ -1965,7 +1965,7 @@ globalThis.WaffleHeadlessDiagnostics = (() => {
 // ---------------------------------------------------------------- Node worker
 if (typeof module !== "undefined" && typeof require === "function" && require.main === module) {
   const fs = require("node:fs"), crypto = require("node:crypto");
-  const {readFrame, writeExact} = require("./pipe-frames.js");
+  const {readFrame, writeExact, NEWLINE} = require("./pipe-frames.js");
   globalThis.crypto ??= crypto.webcrypto;
   const send = writeExact;
   const frames = () => {
@@ -1990,19 +1990,18 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
         const head = globalThis.WaffleHeadless(...args);
         if (request.streamOutput) {
           const {files} = JSON.parse(head);
-          send(head + "\n");
+          send([head, NEWLINE]);
           args.length = 0;
           for (const [index, file] of files.entries()) {
             const part = globalThis.WaffleHeadless(JSON.stringify({op: "translated_file", args: {index}}));
             const bytes = Buffer.from(part.slice(part.indexOf("\n") + 1), file.binary ? "latin1" : "utf8");
             const length = Buffer.allocUnsafe(4);
             length.writeUInt32LE(bytes.length);
-            send(length);
-            send(bytes);
+            send([length, bytes]);
           }
         } else send(head);
       } catch (error) {
-        send(JSON.stringify({error: error.message || String(error)}) + "\n");
+        send([JSON.stringify({error: error.message || String(error)}), NEWLINE]);
         process.exitCode = 1;
       }
     } else if (process.argv[2] === "--sandbox") {
@@ -2024,9 +2023,9 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
         }
         if (/^\{"pending":/.test(text)) text = JSON.stringify({log: [], error: "The script did not finish within its time limit.", result: null});
         return text;
-      })().then(text => send(JSON.stringify({text}) + "\n"), error => {
+      })().then(text => send([JSON.stringify({text}), NEWLINE]), error => {
         const message = /timed out/i.test(error?.message) ? "The script exceeded its time limit of " + limit / 1000 + " s." : error?.message || String(error);
-        send(JSON.stringify({error: message}) + "\n");
+        send([JSON.stringify({error: message}), NEWLINE]);
       });
     } else {
       const loaded = new Set();
@@ -2049,7 +2048,7 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
             line = request.entry === "WaffleBoardReport" || !request.entry ? '{"result":' + text + "}" : JSON.stringify({text});
           } catch (error) { line = JSON.stringify({error: error.message || String(error)}); }
           if (frame.large) { frame.args.length = 0; global.gc?.(); }
-          send(line + "\n");
+          send([line, NEWLINE]);
           if (pending) await new Promise(resolve=>setImmediate(resolve));
         }
       }

@@ -988,11 +988,7 @@ namespace Waffle.Windows
             Post(Json.Write(new Dictionary<string, object> { ["type"] = "waffleLink", ["url"] = url }));
         }
 
-        public bool OwnsProject(string path)
-        {
-            try { return host.DesignPath != null && fs.PathComparer.Equals(host.DesignPath, fs.Canonical(path)); }
-            catch (HostError) { return false; }
-        }
+        public bool OwnsProject(string path) => host.OwnsOrOpening(path);
 
         List<string> DroppedFiles(DragEventArgs e)
         {

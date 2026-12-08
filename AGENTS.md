@@ -2,6 +2,13 @@
 
 Read [HANDOFF.md](HANDOFF.md) for the code conventions, the startup budget and the verification commands.
 
+## Code & modularity
+
+- **Query the existing owner; never re-list or re-derive.** Before writing any table, geometry/layer helper, or index, search the codebase for the module that already owns it (`WaffleQueryFields`, `WaffleResolvedLand`, `WaffleViaStack`, `WafflePCBAppearance`, `WaffleSignals`, `WaffleSpatial`, etc.) and read its actual return shape before calling it.
+- **One code path, not two.** Do not duplicate full vs. incremental, single vs. batch, or UI vs. headless logic; share one core helper and wrap it thinly.
+- **Keep feature CSS minimal.** Feature stylesheets should only hold layout geometry not provided by `app/shell/ui/`; aim for <30 lines for a dialog or widget.
+- **Self-debloat before finishing.** After each feature's tests pass and before committing, re-read your own diff (`git diff`) and delete duplicated helpers, unused options, parallel maps, and dead branches. Test through the real downstream consumer (e.g. `WaffleDesignQuery.compile`, `Waffle.validate`, `WaffleSelectPopup`), not just your new parser/helper.
+
 ## UI
 
 - Build every piece of UI from the [UI library](docs/ui-library.md). This includes buttons, fields, selects, chips, badges, rows, sections, panels, notices, empty states, progress and dialogs. The library lives in `app/shell/ui/`. The lazy builders are in `WaffleUIKit`.
