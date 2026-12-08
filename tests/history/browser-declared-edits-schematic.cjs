@@ -105,7 +105,11 @@ async function sheetSymbols(page) {
   await select(page, ["sym"]);
   await step(page, "fit to entries", () => press(page, "Fit to entries"));
   await select(page, ["sym"]);
-  await step(page, "synchronise entries", () => press(page, "Sync entries"));
+  // Sync entries opens the difference dialog (sheet-sync.js); its Apply changes is the edit.
+  await press(page, "Sync entries");
+  await press(page, "Sync from entries", "dialog.sheet-sync-dialog[open]");
+  await step(page, "synchronise entries", () => press(page, "Apply changes", "dialog.sheet-sync-dialog[open]"));
+  await press(page, "Close", "dialog.sheet-sync-dialog[open]");
   await select(page, ["sym"]);
   await step(page, "remove a sheet entry", () => page.locator("#inspector .sch-entry-remove").first().click());
   await select(page, ["sym2"]);

@@ -89,6 +89,7 @@ globalThis.WafflePartInspector = (() => {
     const host = globalThis.WaffleNavHost, ui = ctx.ui || host?.ui;
     if (!section || part?.kind !== "part" || !ui) return;
     const row = ui.row, edit = fn => ctx.edit(() => fn(part), undefined, [part]), pcb = !!ctx.pcb, group = ctx.group || (() => section);
+    const canEdit = typeof ctx.edit === "function";
     // What each row shows of the part, for the next part a kept form serves (Properties in editor.js, showForm).
     const next = [];
     // Immediately applied settings are switches. On a board they sit under "Show on board"; the names stay.
@@ -290,7 +291,9 @@ globalThis.WafflePartInspector = (() => {
     }
     const fps = globalThis.Waffle?.footprintsOf ? Waffle.footprintsOf(def) : (def?.footprint ? [def.footprint] : []);
     const activeFp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, part) : def?.footprint;
-    if (fps.length > 1 && !section.querySelector('select[data-part-footprint]')) {
+    // (The editor offers the choice itself on a board; this module offers it where the editor does not.)
+    const ownFootprints = fps.length > 1 && !section.querySelector('select[data-part-footprint]');
+    if (ownFootprints) {
       const currentName = activeFp?.name || fps[0].name || "";
       const onChange = nextName => edit(p => {
         const isDef = def?.footprint && String(def.footprint.name || "").trim().toUpperCase() === String(nextName).trim().toUpperCase();
@@ -341,8 +344,9 @@ globalThis.WafflePartInspector = (() => {
     if (generic(part, def)) globalThis.WaffleLazy?.appendOnLoad("WaffleGenericPartsUI", section, (U, target) => U.inspect(target, part, def, ctx));
     // A form built for one part of a board serves the next (Properties in editor.js, showForm): the rows above
     // are given the next part and its library component. Parts with rows of their own (a generic part, a part
-    // missing from the library) keep forms of their own.
-    else if (pcb && typeof ctx.definition === "function") ui.rebinds?.({free: "*",
+    // missing from the library, a footprint choice this module offers itself) keep forms of their own.
+    if (generic(part, def)) return;
+    if (pcb && typeof ctx.definition === "function" && !ownFootprints) ui.rebinds?.({free: "*",
       can: to => { const d = ctx.definition(to); return !!d === !!def && !generic(to, d); },
       to(to) { part = to; def = ctx.definition(to); for (const show of next) show(); }});
   }
