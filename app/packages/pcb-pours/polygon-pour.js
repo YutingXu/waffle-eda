@@ -3423,6 +3423,14 @@ globalThis.WafflePolygonPour=(()=>{
       return K.clearanceLimit(compiled.clearanceRule(subject,other),"poly","hole");
     };
   }
+  // The board's pours by id: once a job (with the rule set it holds, which is the job's), not once a pour.
+  function pourOwners(doc,options){
+    const held=rulesHeld(doc,options);
+    if(held?.owners)return held.owners;
+    const owners=new Map(polygons(doc).map(p=>[p.id,p]));
+    if(held)held.owners=owners;
+    return owners;
+  }
   function clearanceGapFor(doc,poly,options){
     if(finite(options.clearance))return ()=>options.clearance;
     if(poly.clearance!=null)return ()=>poly.clearance;
@@ -3442,7 +3450,7 @@ globalThis.WafflePolygonPour=(()=>{
     return (net,kind,item,parent,at,core,radius=0)=>{
       if(unscoped)return K.clearanceGap(unscoped,"poly",kind);
       const ck=kind||"track";
-      if(ck==="poly"&&item?.polygon!=null){owners??=new Map(polygons(doc).map(p=>[p.id,p]));item=owners.get(item.polygon)||item;}
+      if(ck==="poly"&&item?.polygon!=null){owners??=pourOwners(doc,options);item=owners.get(item.polygon)||item;}
       if(!item&&ck==="poly")item={kind:"polygon",layer:poly.layer,net};
       const physicalKind=ck==="poly"?"polygon":ck==="hole"?item?.kind||"pad":ck==="th"||ck==="smd"?"pad":ck;
       const other=K.copperSubject(item||{kind:ck,layer:poly.layer,net},parent,physicalKind,at);
@@ -4756,7 +4764,11 @@ globalThis.WafflePolygonPour=(()=>{
     const job2={...job,regions,stats,arcs:e.arcs,tPrepare:(job.tPrepare||0)+(now()-t0)};
     // Remove Necks / Outlines Only go through solve() (the Rust core where it is loaded; the overlay of the islands alone gives them back).
     if(!e.shapes.length&&!job.final.morph){
-      const r=kept&&job.areaExact?areaKeep({islands:solved1.islands,stats:{edges:0,merged:0,passes:0,faces:0,rays:0,tPlanar:0,tMerge:0,tClassify:0,tTrace:0,tIslands:0}},job.final,kept.cache):null;
+      // Islands of a full solve, all new objects, come back as those the last keep tested where equal
+      // (as for stage 2 in pourSteps); a local patch's already are, or say where they came from.
+      let islands=solved1.islands;const c=kept?.cache;
+      if(c?.islands&&job.areaExact&&!islands.some(isl=>c.byIsland.has(isl)||areaDerived.has(isl)))islands=sameIslands(islands,c.islands);
+      const r=kept&&job.areaExact?areaKeep({islands,stats:{edges:0,merged:0,passes:0,faces:0,rays:0,tPlanar:0,tMerge:0,tClassify:0,tTrace:0,tIslands:0}},job.final,kept.cache):null;
       if(kept)kept.cache=r?.cache||null;
       return {job:job2,solved:r?r.solved:CORE.keepSolved(solved1,job.final,!!job.areaExact),stage1:solved1.stats};
     }
@@ -5658,7 +5670,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const stats={...solved.stats,deadIslands:dead,tDead:now()-t0,keep:same?"local":"full",keptIslands:local};
     stats.tSolve=(solved.stats?.tSolve||0)+stats.tDead;
-    return {solved:{islands:out,stats},cache:{anchors:A,removeDead:task.removeDead,minArea:task.minArea,minSize:task.minSize,byIsland}};
+    return {solved:{islands:out,stats},cache:{anchors:A,removeDead:task.removeDead,minArea:task.minArea,minSize:task.minSize,byIsland,islands:solved.islands}};
   }
   function areaBoundsMm(boxes,job){
     let b=null;for(const q of boxes)b=areaJoin(b,q);
@@ -7976,10 +7988,16 @@ globalThis.WafflePolygonPour=(()=>{
       if(area&&!s2.task.morph){
         const rawTask={...s2.task,anchors:[],removeDead:false,minArea:0,minSize:0};
         area2=yield* areaSolveSteps({job:s2.job,task:rawTask,prior:previousArea?.stage2,area,hash:null,stage:2,j,id:p.id});
-        const r=areaKeep(area2.solved,s2.task,previousArea?.kept||null);
+        // A full solve gives every island as a new object: one equal to an island the last keep tested
+        // comes back as that island (sameIslands), so its tests are kept (areaKeep) and what follows its
+        // rings by identity (stage 3's kept solutions, canonical forms) finds them again. A new one is
+        // a copy that owns its buffer, so nothing kept holds the whole solution.
+        let raw=area2.solved;
+        if(area2.stats.mode==="full"&&previousArea?.kept?.islands){const islands=sameIslands(raw.islands,previousArea.kept.islands);if(islands!==raw.islands)raw={...raw,islands};}
+        const r=areaKeep(raw,s2.task,previousArea?.kept||null);
         if(r){solved=r.solved;kept.cache=r.cache;}
         else{
-          solved=CORE.keepSolved(area2.solved,s2.task,true);
+          solved=CORE.keepSolved(raw,s2.task,true);
           solved.stats={...area2.solved.stats,deadIslands:solved.stats.deadIslands,tDead:solved.stats.tDead,
             tSolve:(area2.solved.stats.tSolve||0)+solved.stats.tSolve};
         }
