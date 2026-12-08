@@ -749,6 +749,32 @@ async function testUI() {
       delete globalThis.WaffleShell;
     }
 
+    // 11f. Burst of 1,000 synchronous onChange events coalesces into exactly 1 refresh (and 0 if disposed first)
+    {
+      let describeCalls = 0;
+      const burstListeners = new Set();
+      globalThis.WaffleAdaptive = {
+        PREF_DEFAULTS: { ...AdaptivePrefs.DEFAULTS },
+        describe: () => { describeCalls++; return { timing: ["Samples: " + describeCalls], transitions: [], suppression: [], naming: [], frecency: [], domains: [] }; },
+        onChange: fn => { burstListeners.add(fn); return () => burstListeners.delete(fn); }
+      };
+      staleContainer.replaceChildren();
+      const disp = AdaptivePrefs.renderPage(staleContainer, P);
+      assert.equal(describeCalls, 1, "Initial render calls describe once");
+      for (let i = 0; i < 1000; i++) for (const fn of [...burstListeners]) fn({ type: "timing" });
+      assert.equal(describeCalls, 1, "Synchronous burst does not rebuild DOM inline");
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(describeCalls, 2, "1,000 synchronous onChange events coalesce into exactly 1 microtask refresh");
+
+      // Burst followed by immediate dispose performs 0 extra refreshes
+      for (let i = 0; i < 100; i++) for (const fn of [...burstListeners]) fn({ type: "timing" });
+      disp();
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(describeCalls, 2, "Queued microtask refresh aborts cleanly after dispose");
+    }
+
     delete globalThis.WaffleIO;
     globalThis.WaffleAdaptive = prevAdaptive;
   }

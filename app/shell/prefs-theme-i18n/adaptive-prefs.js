@@ -396,10 +396,32 @@ globalThis.WaffleAdaptivePrefs = (() => {
         dlg.addEventListener("close", dispose, {once: true});
       }
     };
-    const onAdaptive = () => {
+    let refreshQueued = false;
+    let refreshEpoch = 0;
+    const flushRefresh = () => {
+      refreshEpoch++;
+      refreshQueued = false;
+      refresh();
+    };
+    const scheduleRefresh = () => {
+      if (refreshQueued || disposed) return;
+      refreshQueued = true;
+      const epoch = refreshEpoch;
+      const run = () => {
+        if (!refreshQueued || epoch !== refreshEpoch) return;
+        refreshQueued = false;
+        if (!isAlive()) { dispose(); return; }
+        bindDialogClose();
+        refresh();
+      };
+      if (typeof queueMicrotask === "function") queueMicrotask(run);
+      else Promise.resolve().then(run);
+    };
+    const onAdaptive = ev => {
       if (!isAlive()) { dispose(); return; }
       bindDialogClose();
-      refresh();
+      if (ev?.type === "clear" || ev?.type === "import") flushRefresh();
+      else scheduleRefresh();
     };
     const onPref = () => {
       if (!isAlive()) { dispose(); return; }
