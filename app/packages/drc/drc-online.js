@@ -808,11 +808,6 @@ globalThis.WaffleDRCOnline = (() => {
       const pending = state.pending, tracked = known || !reader.own;
       if (!dirty.size && !pending?.length) {
         if (copperChanged) state.violations = refreshCopper(state.violations);
-        if (copperChanged && hint?.netWide !== false && R().checkSelected(doc, "unrouted", onlineMode) && state.compiled.byType.unrouted?.length) {
-          const nwConn = typeof (hint?.connections ?? connections(doc, defs, hint)) === "function" ? (hint?.connections ?? connections(doc, defs, hint))() : hint?.connections;
-          const ur = R().drc(doc, defs, rules, {compiled: state.compiled, project: hint?.project, types: ["unrouted"], checkMode: "online", limit: LIMIT, ...(nwConn ? {connections: nwConn} : null), scopes: false});
-          state.netWide = (state.netWide || []).filter(v => v.type !== "unrouted").concat(ur.violations);
-        }
         Object.assign(state, deps, {at, lib:defs, revision:geometry?.revision, floor:hint?.floor});
         if (copperChanged || rulesRun) state.issues = state.compiled.measurementIssues.size;
         advance(); keepScan();

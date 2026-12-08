@@ -3852,12 +3852,13 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // The copper rules as text, the other half of that key: made once for the pass that holds the set
   // (heldRules) and compared by every pour of it, not written out again for each.
-  function areaRulesText(doc,options){
+  function areaRulesText(doc,options,defs){
     const held=rulesHeld(doc,options);
     if(held?.text!=null)return held.text;
     let text;
     try{
-      const m=globalThis.WaffleRules?.compiled&&compiledFor(doc,options.defs,options)?.members?.(scopeTypes);
+      const c=held?.compiled||(globalThis.WaffleRules?.compiled&&compiledFor(doc,defs??options.defs,options));
+      const m=c?.members?.(scopeTypes);
       if(m){
         const rules=pourRules(doc,options);
         text=m.base+"\0"+m.rules.map(r=>r.json).join("\0")+(!rules?.list?.length&&rules?.nets?"\0"+JSON.stringify(rules.nets):"");
@@ -3973,7 +3974,7 @@ globalThis.WafflePolygonPour=(()=>{
     const deferSpokes=!keyed&&!options.earlySpokes;
     // options.contrib (exact reuse): collects the ids of the items that gave this pour a shape, an anchor or a connect decision.
     const contrib=options.contrib||null;
-    const areaKey=areaPreparationKey(doc,P,options,connect),area=options.area,rulesText=areaKey!=null?areaRulesText(doc,options):null;
+    const areaKey=areaPreparationKey(doc,P,options,connect),area=options.area,rulesText=areaKey!=null?areaRulesText(doc,options,defs):null;
     const candidate=options.areaPrevious;
     const sourceRecords=areaKey!=null?new Map():null,sourceDecisions=sourceRecords?new Map():null;
     let reusedItems=0,preparedItems=0;
