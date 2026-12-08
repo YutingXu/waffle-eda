@@ -29,7 +29,7 @@ globalThis.WafflePrefs = (() => {
   const heldBack = (k, v, allow) => k in GUARDED && (v === true || v === "true" || v === 1) && get(k) !== true && !(allow || []).includes(k);
   const DEFAULTS = Object.freeze({
     "general.language": "system", "general.units": "mm", "general.autosave": true, "general.autosaveMinutes": 5, "general.autoIncrement": true, "general.startPage": "auto",
-    "schematic.grid": 1.27, "schematic.autoJunctions": true, "schematic.hopOvers": false, "schematic.sheetSize": "Altium A4", "schematic.orientation": "landscape", "schematic.titleBlock": "standard",
+    "schematic.grid": 1.27, "schematic.visibleGrid": 2.54, "schematic.visibleGridStyle": "lines", "schematic.electricalGrid": 1.016, "schematic.electricalGridOn": true, "schematic.autoJunctions": true, "schematic.autoSplitWire": true, "schematic.hopOvers": false, "schematic.convertSpecialStrings": true, "schematic.sheetSize": "Altium A4", "schematic.orientation": "landscape", "schematic.titleBlock": "standard",
     "schematic.afterUpdatePcb": "show", "schematic.singleNegation": true,
     "pcb.grid": .25, "pcb.snapGrid": true, "pcb.snapObjects": true, "pcb.snapRadius": 8, "pcb.rerouteOnDrag": true, "pcb.smartGuides": true, "pcb.hud": false, "pcb.showRatsnest": true,
     "pcb.designatorsFollow": false, "pcb.trackWidth": .25, "pcb.viaDiameter": .6, "pcb.viaDrill": .3, "pcb.importRules": "use",
@@ -43,12 +43,12 @@ globalThis.WafflePrefs = (() => {
   // Butter features ("butter.<feature>") start off; GRADUATED entries default to true (mirrored by GRADUATED_BUTTER in mcp/server.py).
   const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets", "drop", "odb"]);
   const CHOICES = {"general.units": ["mm", "mil"], "general.startPage": ["auto", "always", "never"], "schematic.orientation": ["landscape", "portrait"],
-    "schematic.titleBlock": ["standard", "ansi", "none"], "schematic.afterUpdatePcb": ["show", "stay"],
+    "schematic.titleBlock": ["standard", "ansi", "iso", "none"], "schematic.visibleGridStyle": ["lines", "dots"], "schematic.afterUpdatePcb": ["show", "stay"],
     "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"],
     "routing.cornerStyle": ["last", "45", "45arc", "90", "90arc", "any"],
     "routing.conflictMode": ["last", "walkaround", "hug", "push", "stop", "ignore"],
     "routing.glossEffort": ["weak", "strong", "off"]};
-  const RANGES = {"general.autosaveMinutes": [1, 120], "schematic.grid": [.0254, 25.4], "pcb.grid": [.001, 10], "pcb.snapRadius": [2, 40],
+  const RANGES = {"general.autosaveMinutes": [1, 120], "schematic.grid": [.0254, 25.4], "schematic.visibleGrid": [.0254, 50.8], "schematic.electricalGrid": [.0254, 12.7], "pcb.grid": [.001, 10], "pcb.snapRadius": [2, 40],
     "pcb.trackWidth": [.01, 20], "pcb.viaDiameter": [.05, 20], "pcb.viaDrill": [.02, 10], "routing.dragRerouteCap": [0, 256], "routing.dragRerouteDepth": [.1, 50], "routing.jitterTolerance": [0, 300]};
   const storage = (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
   const listeners = new Set();
@@ -161,6 +161,10 @@ globalThis.WafflePrefs = (() => {
     if (!doc) return doc;
     if (doc.kind === "pcb") { if (values["pcb.grid"]) doc.grid = values["pcb.grid"]; return doc; }
     if (values["schematic.grid"]) doc.grid = values["schematic.grid"];
+    if (values["schematic.visibleGrid"]) doc.visibleGrid = values["schematic.visibleGrid"];
+    if (values["schematic.visibleGridStyle"] === "dots") doc.visibleGridStyle = "dots";
+    if (values["schematic.electricalGrid"]) doc.electricalGrid = values["schematic.electricalGrid"];
+    if (values["schematic.electricalGridOn"] === false) doc.electricalGridOn = false;
     const s = {};
     if (values["schematic.sheetSize"]) s.size = values["schematic.sheetSize"];
     if (values["schematic.orientation"] === "portrait") s.orientation = "portrait";
@@ -182,6 +186,7 @@ globalThis.WafflePrefs = (() => {
     if (SNAP[key]) { try { globalThis.WafflePCBEdit?.setSnap?.(SNAP[key], value); host()?.redraw?.(); } catch {} return; }
     if (LIVE.test(key)) host()?.setPref?.(key, value);
     if (key === "schematic.singleNegation") globalThis.WaffleSchAppearance?.singleNegation?.(value, true); // redraws
+    if (key === "schematic.convertSpecialStrings") { globalThis.WaffleSchAppearance?.convertSpecialStrings?.(value); globalThis.WaffleNavHost?.redraw?.(true); }
   }
   // Editor state a preference drives directly (WaffleNavHost.setPref); the menu toggles for the
   // same state write back through WafflePref.set, so both stay in step.
@@ -191,7 +196,7 @@ globalThis.WafflePrefs = (() => {
   const READERS = Object.freeze({
     "general.units": ["shell/workbench/editor.js", "packages/editor-tools/templates.js"], "general.autosave": ["shell/project-io-staging/autosave.js", "shell/project-io-staging/folder-drafts.js"], "general.autosaveMinutes": ["shell/project-io-staging/folder-drafts.js"],
     "general.autoIncrement": ["packages/schematic-authoring/sch-place.js", "shell/workbench/editor.js"], "general.startPage": ["shell/prefs-theme-i18n/prefs.js"], "general.language": ["shell/prefs-theme-i18n/i18n.js"],
-    "schematic.grid": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "schematic.autoJunctions": ["shell/prefs-theme-i18n/prefs.js"], "schematic.hopOvers": ["shell/prefs-theme-i18n/prefs.js", "shell/workbench/editor.js"],
+    "schematic.grid": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "schematic.visibleGrid": ["shell/prefs-theme-i18n/prefs.js"], "schematic.visibleGridStyle": ["shell/prefs-theme-i18n/prefs.js"], "schematic.electricalGrid": ["shell/prefs-theme-i18n/prefs.js"], "schematic.electricalGridOn": ["shell/prefs-theme-i18n/prefs.js"], "schematic.autoJunctions": ["shell/prefs-theme-i18n/prefs.js", "packages/schematic-authoring/wire-edit.js"], "schematic.autoSplitWire": ["packages/schematic-authoring/wire-edit.js"], "schematic.hopOvers": ["shell/prefs-theme-i18n/prefs.js", "shell/workbench/editor.js"], "schematic.convertSpecialStrings": ["packages/schematic-authoring/sch-appearance.js"],
     "schematic.sheetSize": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "schematic.orientation": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "schematic.titleBlock": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"],
     "schematic.afterUpdatePcb": ["packages/eco-netlist/eco.js"], "schematic.singleNegation": ["packages/schematic-authoring/sch-appearance.js"],
     "pcb.grid": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "pcb.snapGrid": ["shell/prefs-theme-i18n/prefs.js"], "pcb.snapObjects": ["shell/prefs-theme-i18n/prefs.js", "packages/pcb-editing/pcb-edit.js"], "pcb.snapRadius": ["shell/prefs-theme-i18n/prefs.js"],
@@ -203,11 +208,12 @@ globalThis.WafflePrefs = (() => {
     "routing.dragReroute": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteCap": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteDepth": ["packages/pcb-routing/drag-reroute.js"],
     "checks.courtyard": ["packages/drc/rules.js"], "library.starterInNewProjects": ["shell/workbench/start-page.js"], "general.layoutByKind": ["shell/workbench/dock.js"], "keyboard.peekCheatsheet": ["packages/onboarding-compat/vscode-keys.js"]
   });
-  // Auto-junctions: a junction where a new wire ends on the inside of another wire, or another
-  // wire ends on the inside of the new one (a T), as Altium places them. Returns the junctions added.
-  function junctions(doc, wire) {
+  // Auto-junctions: delegates to WaffleWireEdit.autoJunctions when loaded (handles single or multiple wires).
+  function junctions(doc, wire, opts = {}) {
+    if (!get("schematic.autoJunctions") && !opts.force) return [];
+    if (globalThis.WaffleWireEdit?.autoJunctions) return WaffleWireEdit.autoJunctions(doc, wire, {...opts, force: true});
     const A = globalThis.Waffle, out = [];
-    if (!get("schematic.autoJunctions") || !A?.nearSegment || doc?.kind !== "schematic" || wire?.kind !== "wire" || A.isImplicitWire?.(wire)) return out;
+    if (!A?.nearSegment || doc?.kind !== "schematic" || wire?.kind !== "wire" || A.isImplicitWire?.(wire)) return out;
     const inside = (p, w) => w.points.some((q, n) => n > 0 && A.nearSegment(p, w.points[n - 1], q) < 1e-4 && !A.same(p, w.points[n - 1]) && !A.same(p, q));
     const ends = w => [w.points[0], w.points[w.points.length - 1]];
     const at = new Set(doc.items.filter(i => i.kind === "junction").map(i => A.pointKey([i.x, i.y])));
@@ -354,14 +360,20 @@ globalThis.WafflePrefs = (() => {
   }});
   registerPage({id: "schematic", title: "Schematic", order: 1, keywords: "grid junction sheet size template title block update pcb eco negation overline", render(c) {
     row(group(c, "General"), "schematic.singleNegation", "Single “\\” negation", "Draw \\RESET overlined without renaming the net.", {keywords: "overline active low bar backslash"});
+    row(group(c, "General"), "schematic.convertSpecialStrings", "Convert special strings on canvas", "Display =Title, =Revision and sheet parameters live on the schematic.", {keywords: "special strings parameters title block"});
     const g = group(c, "New sheets");
     row(g, "schematic.grid", "Snap grid", null, {options: [[.635, "25 mil (0.635 mm)"], [1.27, "50 mil (1.27 mm)"], [2.54, "100 mil (2.54 mm)"]]});
+    row(g, "schematic.visibleGrid", "Visible grid", null, {options: [[1.27, "50 mil (1.27 mm)"], [2.54, "100 mil (2.54 mm)"], [5.08, "200 mil (5.08 mm)"]]});
+    row(g, "schematic.visibleGridStyle", "Visible grid style", null, {options: [["lines", "Lines"], ["dots", "Dots"]]});
+    row(g, "schematic.electricalGridOn", "Electrical grid", "Magnetically snap to pins and wire hotspots within the capture range.");
+    row(g, "schematic.electricalGrid", "Electrical grid range", null, {options: [[.508, "20 mil (0.508 mm)"], [1.016, "40 mil (1.016 mm)"], [2.032, "80 mil (2.032 mm)"]]});
     const sizes = globalThis.WaffleSchAppearance?.sheetSizes || [{name: "Altium A4"}, {name: "A4"}, {name: "A3"}, {name: "ANSI A"}, {name: "ANSI B"}];
     row(g, "schematic.sheetSize", "Sheet size", null, {options: sizes.map(s => [s.name, s.family && s.label && s.name.startsWith(s.family + " ") ? s.label + " (" + s.family + "® legacy size)" : s.name])});
     row(g, "schematic.orientation", "Orientation", null, {options: [["landscape", "Landscape"], ["portrait", "Portrait"]]});
-    row(g, "schematic.titleBlock", "Title block template", null, {options: [["standard", "Standard"], ["ansi", "ANSI"], ["none", "None"]]});
+    row(g, "schematic.titleBlock", "Title block template", null, {options: [["standard", "Standard"], ["ansi", "ANSI"], ["iso", "ISO 7200"], ["none", "None"]]});
     const w = group(c, "Wiring");
     row(w, "schematic.autoJunctions", "Place junctions automatically where wires form a T");
+    row(w, "schematic.autoSplitWire", "Split wire when dropping a two-pin component on it");
     row(w, "schematic.hopOvers", "Hop-overs at unjoined wire crossings", "Applies to the open sheet and new sheets.");
     const u = group(c, "Update PCB");
     row(u, "schematic.afterUpdatePcb", "After Update PCB", "Fit the board in view after updating it.", {options: [["show", "Show the board"], ["stay", "Stay on the schematic"]], keywords: "eco engineering change order update pcb document"});

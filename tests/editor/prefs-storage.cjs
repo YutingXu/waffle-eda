@@ -98,7 +98,7 @@ const LEFT_OUT={
   "atrium.prefs":"its own export","atrium-prefs":"format name","atrium.theme":"its own export","atrium-theme":"format name","atrium.theme.cache":"derived cache",
   "atrium-keymap-v1":"its own export and reset","atrium-recovery-v2":"recovery","atrium-recovery-v2:":"recovery","atrium-workspace-v1":"project data",
   "atrium.suppliers":"secret","atrium.suppliers.cache":"supplier cache","atrium.clipboard.v1":"user content","atrium-clip-history":"format name",
-  "atrium.fabProfiles.v1":"user content","atrium.themes.user":"user content","waffle.drawingTemplates.v1":"user content","atrium.scripts.v1":"user content","atrium.libraries.v1":"user content","atrium.library-folders.v1":"this machine's folders",
+  "atrium.fabProfiles.v1":"user content","atrium.themes.user":"user content","waffle.drawingTemplates.v1":"user content","waffle.schTemplates.v1":"user content","atrium.scripts.v1":"user content","atrium.libraries.v1":"user content","atrium.library-folders.v1":"this machine's folders",
   "atrium.group-library.v1":"local library copies","atrium.group-member.v1":"local library member identity","atrium.collab.hostToken":"private relay credential",
   "atrium.camera.views.v1":"per-document content","atrium.selmem.v1":"per-document content","atrium-update":"format name",
   "atrium.extensions.v1":"extensions","atrium.extensions.registry":"extensions","atrium.extensions.registry.installed":"extensions",

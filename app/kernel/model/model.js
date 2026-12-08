@@ -496,6 +496,27 @@ globalThis.Waffle = (() => {
     const n = Math.max(d, s);
     return n > 0 ? n : null;
   }
+  // Hidden power pins (electrical === 7 / Power, not power_out, not noConnect) connect
+  // implicitly to pin.connectTo || pin.net || pin.name when not explicitly wired;
+  // an explicit pin.connectTo connects any hidden non-NC pin to that net.
+  function implicitPowerNet(pin) {
+    if (!pin || pin.hidden !== true || pin.noConnect) return "";
+    const explicit = String(pin.connectTo ?? "").trim();
+    if (explicit && explicit !== "~") return explicit;
+    const e = pin.electrical;
+    if (!(e === 7 || typeof e === "string" && e.trim().toLowerCase() === "power" || pin.kicadElectrical === "power_in") || pin.kicadElectrical === "power_out") return "";
+    const name = String(pin.net ?? pin.name ?? "").trim();
+    return name && name !== "~" ? name : "";
+  }
+  // Multi-part designator sharing check: distinct gates of one multi-part definition may share a ref.
+  function canShareDesignator(doc, item, nextRef, defs) {
+    const key = String(nextRef ?? "").trim().toUpperCase();
+    const others = (doc?.items || []).filter(i => i !== item && i.kind === "part" && String(i.ref ?? "").trim().toUpperCase() === key);
+    if (!others.length) return {ok: true, link: null};
+    const myUnit = unitOf(item) || 1;
+    if ((unitCount(defs?.get?.(item.def)) || 1) < 2 || others.some(o => o.def !== item.def || (unitOf(o) || 1) === myUnit)) return {ok: false, link: null};
+    return {ok: true, link: others.find(o => o.link)?.link || null};
+  }
   function designatorPrefix(ref, def, suffix = "") {
     let r = String(ref ?? "").trim();
     if (suffix && r.toUpperCase().endsWith(suffix.toUpperCase())) r = r.slice(0, r.length - suffix.length);
@@ -873,11 +894,13 @@ globalThis.Waffle = (() => {
     return span ? span.run(buildConnectivity, doc, defs) : buildConnectivity(doc, defs);
   }
   function buildConnectivity(doc, defs) {
-    const parent = new Map(), coords = new Map(), contacts = [], names = [], wires=[];
+    const parent = new Map(), coords = new Map(), contacts = [], names = [], wires=[], entryNodes = new Set();
     function node(p) {const k=pointKey(p); if(!parent.has(k)){parent.set(k,k);coords.set(k,p);} return k;}
     function root(k) {let r=k;while(parent.get(r)!==r)r=parent.get(r);while(k!==r){const next=parent.get(k);parent.set(k,r);k=next;}return r;}
     function join(a,b) {const x=root(a),y=root(b);if(x!==y)parent.set(y,x);}
+    const masked = doc.kind==="schematic" ? globalThis.WaffleSchObjects?.maskedIds?.(doc, defs) : null;
     for (const i of doc.items) {
+      if (masked?.has(i.id)) continue;
       if (i.kind==="part") for (const pin of pins(i,defs.get(i.def),"schematic")) contacts.push({i,pin,key:node(pin.at)});
       if (i.kind==="wire" && i.points.length>1) {
         const keys=i.points.map(node); for(const k of keys.slice(1))join(keys[0],k);
@@ -886,7 +909,7 @@ globalThis.Waffle = (() => {
       if (i.kind==="junction") node([i.x,i.y]);
       if (i.kind==="netlabel" && !globalThis.WaffleSchObjects?.isBus(i.text)) names.push([node([i.x,i.y]),i.text]);
       // Power ports, ports and off-sheet connectors name nets; sheet entries are plain nodes (sch-objects.js).
-      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [p,name] of WaffleSchObjects.netSources(i)) {const k=node(p);if(name)names.push([k,name]);}
+      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [p,name] of WaffleSchObjects.netSources(i)) {const k=node(p);if(name)names.push([k,name]);else entryNodes.add(k);}
     }
     // Index connection locations by axis for the common orthogonal case.
     const rows=new Map(),cols=new Map();
@@ -897,7 +920,19 @@ globalThis.Waffle = (() => {
       const candidates=a[1]===b[1]?rows.get(Math.round(a[1]*10000)):a[0]===b[0]?cols.get(Math.round(a[0]*10000)):coords;
       for(const [j,p] of candidates||[])if(nearSegment(p,a,b)<wireContactTolerance)join(k,j);
     }
+    // Signal harness local connections: entries with the same member name on one harness network join.
+    const harnessNets = globalThis.WaffleSchHarness?.harnessNetworks?.(doc, {masked});
+    const harnessBind = globalThis.WaffleSchHarness?.bindLocal?.(harnessNets, {node, parent, join});
+    // Implicit hidden power pins: connect to their power net name when not explicitly wired, named or touching a sheet entry.
+    let wiredRoots;
+    for (const c of contacts) {
+      const imp = implicitPowerNet(c.pin);
+      if (!imp) continue;
+      wiredRoots ??= new Set([...wires.map(w => w[1]), ...names.map(n => n[0]), ...entryNodes, ...(harnessBind?.hRoots?.values() || [])].map(root));
+      if (!wiredRoots.has(root(c.key))) names.push([c.key, imp]);
+    }
     const labelRoots=new Map();for(const [k,name] of names){if(labelRoots.has(name))join(k,labelRoots.get(name));else labelRoots.set(name,k);}
+    harnessBind?.joinBus(labelRoots);
     const groups=new Map();
     function group(k){const r=root(k);if(!groups.has(r))groups.set(r,{names:new Set(),pins:[],wires:[]});return groups.get(r);}
     for(const [k,name] of names)group(k).names.add(name);
@@ -937,6 +972,7 @@ globalThis.Waffle = (() => {
       const arc=src.arc,hold=src!==item&&!(dx||dy);
       if(arc?.kind==="arc")item.arc=hold?arc:{...arc,c:move(arc.c)};
       item.points=hold?src.points:src.points.map(move);
+      if(Number.isFinite(src.x)&&Number.isFinite(src.y)){item.x=src.x+dx;item.y=src.y+dy;}
       if(region)item.regionShape=hold?region:{...S.translate(region,dx,dy),sig:S.signature(item.points)};
     }
     else {item.x=src.x+dx;item.y=src.y+dy;}
@@ -1208,8 +1244,8 @@ globalThis.Waffle = (() => {
       return !!collapsed.size;
     }};
   }
-  // Power ports, ports, off sheet connectors and net labels alone on a part's pin turn with it.
-  const tagKinds = new Set(["power", "port", "offsheet", "netlabel"]);
+  // Power ports, ports, off sheet connectors, net labels and directives alone on a part's pin turn with it.
+  const tagKinds = new Set(["power", "port", "offsheet", "netlabel", "directive"]);
   function pinTags(doc, defs, item, selected = new Set([item.id]), query) {
     const ε = wireContactTolerance, out = [];
     for (const {at} of pins(item, defs.get(item.def), "schematic")) {
@@ -1334,7 +1370,7 @@ globalThis.Waffle = (() => {
     return Math.abs(sum)>1e-9;
   }
   const allowedItems=new Set(["part","wire","track","graphic","label","netlabel","junction","via","pad","polygon",
-    "power","port","offsheet","sheetsymbol","bus","busentry","noerc","textframe","image","imageMarkup"]);
+    "power","port","offsheet","sheetsymbol","bus","busentry","harnessconnector","signalharness","noerc","directive","textframe","image","imageMarkup","compilemask","blanket"]);
   const pcbTextJustifications=new Set(["top-left","middle-left","bottom-left","top-center","center","bottom-center","top-right","middle-right","bottom-right"]);
   const xy = v => typeof v==="number" && Number.isFinite(v) && Math.abs(v)<1e8;
   const point = p => Array.isArray(p)&&p.length===2&&p.every(xy);
@@ -1687,13 +1723,15 @@ globalThis.Waffle = (() => {
       }
       fp.pads.forEach(pad);
     }
+    function validPartChoices(list){if(!Array.isArray(list)||list.length>50||list.some(c=>!obj(c)||!str(c.mpn)||!c.mpn.trim()))invalid();if(globalThis.WafflePartChoices)try{WafflePartChoices.validate(list);}catch{invalid();}}
     for(const d of scoped?[]:p.library){identity(d);defs.set(d.id,d);if(!str(d.name)||(!d.symbol&&!d.footprint&&!(Array.isArray(d.footprints)&&d.footprints.length)))invalid();if(d.mirrorOf!=null&&!str(d.mirrorOf))invalid();
       if(d.activeFootprint!=null&&!str(d.activeFootprint))invalid();
       if(d.pinMap!=null){if(!obj(d.pinMap)||Array.isArray(d.pinMap))invalid();for(const [k,v] of Object.entries(d.pinMap)){if(!str(k)||!Array.isArray(v)||v.some(x=>!str(x)))invalid();}}
       if(d.models!=null&&(!Array.isArray(d.models)||d.models.some(m=>!obj(m))))invalid();
+      if(d.partChoices!=null)validPartChoices(d.partChoices);
       if(d.symbol){if(!Array.isArray(d.symbol.shapes))invalid();d.symbol.shapes.forEach(shape);}
       if(d.schDrawing!=null){if(!obj(d.schDrawing))invalid();pinAnnotations(d.schDrawing.pins);if(d.schDrawing.pinFont!=null)schPaint(d.schDrawing.pinFont);}
-      if(d.symbol){if(d.symbol.alternate!=null&&typeof d.symbol.alternate!=="boolean")invalid();if(d.symbol.displayModes!=null&&(!Array.isArray(d.symbol.displayModes)||d.symbol.displayModes.some(m=>!str(m))))invalid();if(!Array.isArray(d.symbol.pins))invalid();d.symbol.pins.forEach(v=>{pos(v);if(!str(v.number))invalid();if(v.alt!=null&&typeof v.alt!=="boolean")invalid();if(v.displayMode!=null&&(!Number.isInteger(v.displayMode)||v.displayMode<0))invalid();});}
+      if(d.symbol){if(d.symbol.alternate!=null&&typeof d.symbol.alternate!=="boolean")invalid();if(d.symbol.displayModes!=null&&(!Array.isArray(d.symbol.displayModes)||d.symbol.displayModes.some(m=>!str(m))))invalid();if(!Array.isArray(d.symbol.pins))invalid();d.symbol.pins.forEach(v=>{pos(v);if(!str(v.number))invalid();if(v.alt!=null&&typeof v.alt!=="boolean")invalid();if(v.displayMode!=null&&(!Number.isInteger(v.displayMode)||v.displayMode<0))invalid();if(v.connectTo!=null&&!str(v.connectTo))invalid();});}
       if(d.footprint)yield* validateFootprint(d.footprint);
       if(d.footprints!=null){
         if(!Array.isArray(d.footprints))invalid();
@@ -1709,7 +1747,10 @@ globalThis.Waffle = (() => {
       if(d.kind==="drawing"){if(!obj(d.drawing)||d.items.length)invalid();if(globalThis.WaffleDrawing)try{WaffleDrawing.validate(d.drawing);}catch{invalid();}}
       if(d.schDrawing!=null){if(d.kind!=="schematic")invalid();sheetDrawing(d.schDrawing);}
       if(d.schRestored!=null){if(d.kind!=="schematic")invalid();restoredDrawing(d.schRestored);}
-      if(d.hopOvers!=null&&(d.kind!=="schematic"||typeof d.hopOvers!=="boolean"))invalid();
+      for(const k of ["hopOvers","electricalGridOn","snapGridOn"])if(d[k]!=null&&(d.kind!=="schematic"||typeof d[k]!=="boolean"))invalid();
+      for(const k of ["visibleGrid","electricalGrid"])if(d[k]!=null&&(d.kind!=="schematic"||!xy(d[k])||d[k]<=0))invalid();
+      if(d.visibleGridStyle!=null&&(d.kind!=="schematic"||!["lines","dots"].includes(d.visibleGridStyle)&&!(lenient&&str(d.visibleGridStyle)&&d.visibleGridStyle.length<=32)))invalid();
+      if(d.parameters!=null&&(!obj(d.parameters)||Object.values(d.parameters).some(v=>!str(v)&&!xy(v))))invalid();
       if(d.sheet!=null){
         if(d.kind!=="schematic"&&d.kind!=="drawing")invalid();
         if(d.sheet.infinite!==undefined&&(d.kind!=="schematic"||typeof d.sheet.infinite!=="boolean"))invalid();
@@ -1755,7 +1796,7 @@ globalThis.Waffle = (() => {
         if(i.widget!=null && (d.kind!=="schematic"||i.kind!=="textframe"))invalid();
         if(i.kind==="imageMarkup"){if(d.kind!=="schematic"||!notebookImage.validMark(i))invalid();continue;}
         if(i.kind==="image"&&i.asset&&(d.kind!=="schematic"||!notebookImage.valid(i)))invalid();
-        if(i.kind==="wire"||i.kind==="track"||i.kind==="graphic"||i.kind==="polygon"||i.kind==="bus"){points(i.points);if(i.points.length<(i.kind==="polygon"?3:2))invalid();}else pos(i);
+        if(i.kind==="wire"||i.kind==="track"||i.kind==="graphic"||i.kind==="polygon"||i.kind==="bus"||i.kind==="signalharness"){points(i.points);if(i.points.length<(i.kind==="polygon"?3:2))invalid();}else pos(i);
         if(d.kind==="pcb"&&i.arc!=null&&typeof i.arc!=="boolean"&&!validPathArc(i.arc))invalid();
         if(i.schPaint!=null)itemPaint(i.schPaint);
         if(i.calculation!=null&&(d.kind!=="schematic"||i.kind!=="textframe"||!obj(i.calculation)||i.role!=null||i.math||i.widget!=null||i.richText!=null||
@@ -1775,6 +1816,7 @@ globalThis.Waffle = (() => {
         if(i.kind==="label"&&globalThis.WafflePCBText&&!WafflePCBText.valid(i,lenient))invalid();
         if(i.groupId!=null&&!str(i.groupId))invalid();
         if(i.kind==="part"&&(i.channel!=null&&!str(i.channel)||i.sourceLink!=null&&!str(i.sourceLink)||i.displayMode!=null&&(!Number.isInteger(i.displayMode)||i.displayMode<0)))invalid();
+        if(i.kind==="part"&&i.partChoices!=null)validPartChoices(i.partChoices);
         if(i.kind==="textframe"&&i.math===true&&d.kind!=="schematic")invalid();
         if(globalThis.WaffleSchObjects)WaffleSchObjects.validateItem(i,invalid,lenient);
         if(i.locked!=null&&typeof i.locked!=="boolean"||i.teardrop!=null&&typeof i.teardrop!=="boolean"||i.implicitNet!==undefined&&typeof i.implicitNet!=="boolean")invalid();
@@ -1803,5 +1845,5 @@ globalThis.Waffle = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName};
 })();

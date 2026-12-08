@@ -8,7 +8,8 @@ globalThis.WafflePCBSelectionInspector = (() => {
   // Plural kind names for schematic objects (boards use pcb-edit's LABELS).
   const SCH_LABELS = {part: "Components", wire: "Wires", bus: "Buses", busentry: "Bus entries", netlabel: "Net labels", power: "Power ports",
     port: "Ports", offsheet: "Off sheet connectors", junction: "Junctions", sheetsymbol: "Sheet symbols", sheetentry: "Sheet entries",
-    label: "Texts", note: "Notes", textframe: "Text frames", noerc: "No ERC markers", graphic: "Graphics", image: "Images", imageMarkup: "Image annotations"};
+    label: "Texts", note: "Notes", textframe: "Text frames", frame: "Frames", noerc: "No ERC markers", graphic: "Graphics", image: "Images", imageMarkup: "Image annotations",
+    compilemask: "Compile masks", blanket: "Blankets", directive: "Directives", harnessconnector: "Harness connectors", signalharness: "Signal harnesses"};
   function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap}) {
     const {isLocked, applyLock, lockPlan, applyFlip, flipPlan, unionOf, sharedFields, applyField, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
     const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
@@ -189,10 +190,12 @@ globalThis.WafflePCBSelectionInspector = (() => {
         const chips = el("div", null, "ui-chips pcb-edit-chips"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Narrow selection to one kind");
         for (const [kind, n] of info.kinds) chips.append(button(kindLabel(kind) + " (" + n + ")", () => ctx.select((info.byKind?.get(kind) || info.items.filter(i => i.kind === kind)).map(i => i.id)), "ui-chip pcb-edit-chip"));
         section.append(chips);
-        lockToggle(section, info.items);
-        return true;
+        if (!info.fields.length) {
+          lockToggle(section, info.items);
+          return true;
+        }
       }
-      const s = globalThis.WaffleNavHost.ui.section(panel, (allKeepout ? "Keep-outs" : kindLabel(info.kind)) + " · " + info.items.length);
+      const s = info.kinds.size > 1 && !allKeepout ? section : globalThis.WaffleNavHost.ui.section(panel, (allKeepout ? "Keep-outs" : kindLabel(info.kind)) + " · " + info.items.length);
       const apply = (key, value, values) => {
         const touched = new Set(info.items);
         const macros = info.kind === "track" && !allKeepout && key === "width" && globalThis.WaffleMacros;
@@ -236,7 +239,17 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }
         const l = el("label", null, "ui-prop-row"), mixed = f.value === VARIES;
         let input, unit = "";
-        if (f.type === "layer" || f.type === "cutoutlayer" || f.type === "anylayer" || f.type === "side" || f.type === "keepout") {
+        if (f.type === "select") {
+          input = el("select", null, "ui-field");
+          if (mixed) input.add(new Option("<varies>", "__varies__"));
+          for (const [v, text] of f.options || []) input.add(new Option(text, v));
+          input.value = mixed ? "__varies__" : String(f.value ?? "");
+          input.onchange = () => { if (input.value !== "__varies__") commit(f.key, input.value); };
+        } else if (f.type === "color") {
+          input = el("input", null, "ui-color-well"); input.type = "color";
+          input.value = !mixed && /^#[0-9a-f]{6}$/i.test(f.value) ? f.value : "#ffffff";
+          input.onchange = () => commit(f.key, input.value);
+        } else if (f.type === "layer" || f.type === "cutoutlayer" || f.type === "anylayer" || f.type === "side" || f.type === "keepout") {
           input = el("select", null, "ui-field");
           const values = f.type === "side" ? ["Top", "Bottom"]
             : f.type === "keepout" ? [...new Set(["Keepout", ...ctx.layers(), ...info.items.map(i => i.layer).filter(l => l && !/^keep-?out/i.test(l))])]
@@ -251,9 +264,10 @@ globalThis.WafflePCBSelectionInspector = (() => {
           input = el("input", null, "ui-field"); input.type = "text"; input.autocomplete = "off"; input.spellcheck = false;
           if(f.type==="length" || f.type==="number") {
             const length=f.type==="length",numeric=length ? ctx.unit() : f.key==="angle" || f.key==="slotAngle" ? "deg" : "";
-            const allowZero=f.key==="slotLength";
+            const allowNeg = f.key === "x" || f.key === "y";
+            const allowZero = f.key === "slotLength";
             input.inputMode="decimal";
-            globalThis.WaffleLazy?.numericField?.(input,{unit:numeric,storageUnit:length?"mm":numeric,nanometres:length,min:length ? (allowZero ? 0 : .000001) : undefined,optional:allowZero});
+            globalThis.WaffleLazy?.numericField?.(input,{unit:numeric,storageUnit:length?"mm":numeric,nanometres:length,min:length ? (allowNeg ? undefined : allowZero ? 0 : .000001) : undefined,optional:allowZero});
             unit = numeric === "deg" ? "°" : numeric;
           }
           input.placeholder = mixed ? "<varies>" : f.key === "slotLength" ? "Round" : "";
@@ -266,7 +280,8 @@ globalThis.WafflePCBSelectionInspector = (() => {
               return;
             }
             const v = f.type === "length" ? ctx.parseLength(t) : Number(t);
-            if (!Number.isFinite(v) || f.type === "length" && (f.key === "slotLength" ? v < 0 : v <= 0)) { ctx.info("Enter a length such as 0.25mm or 10mil."); input.value = ""; return; }
+            const allowNeg = f.key === "x" || f.key === "y";
+            if (!Number.isFinite(v) || f.type === "length" && !allowNeg && (f.key === "slotLength" ? v < 0 : v <= 0)) { ctx.info("Enter a length such as 0.25mm or 10mil."); input.value = ""; return; }
             commit(f.key, v);
           };
         }

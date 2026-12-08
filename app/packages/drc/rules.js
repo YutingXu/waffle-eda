@@ -563,19 +563,20 @@ globalThis.WaffleRules = (() => {
   const stored=(board,project)=>{const p=project??globalThis.WaffleSignals?.projectOf?.(board),P=globalThis.WaffleProjectRules;
     // A copy that carries rules of its own (a preview, a flattened panel board) reads them.
     if(board?.rules!=null&&!p?.documents?.includes(board))return board.rules;
-    if(board?.kind==="pcb"&&P&&p?.documents?.some(d=>d===board||d.id===board.id))return P.forBoard(p,board);
+    if(P&&p&&(!board||board.kind==="pcb"&&p.documents?.some(d=>d===board||d.id===board.id)))return P.forBoard(p,board||null);
     return board?.rules??null;};
   // A board's rules become `set` (one edit of the project rule book; class and pair keys go to the signal model).
   function store(board,project,set,extras){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
-    if(!P||!p)throw Error("Open the board in a project to change its rules.");
+    if(!P||!p)throw Error("Open the design in a project to change its rules.");
     // normalize() drops empty class maps; a set that emptied them (the last class removed) still says so.
-    const next=validate(normalize(migrate(set)));for(const k of P.CLASS_KEYS)if(set[k]!==undefined)next[k]=set[k];P.store(p,board,next,extras);}
+    const next=validate(normalize(migrate(set)));for(const k of P.CLASS_KEYS)if(set[k]!==undefined)next[k]=set[k];P.store(p,board||null,next,extras);}
   // The board's rules with the class and pair keys of the signal model (signals.js; its current view: spans can
   // move between saves), so readers of effective() see what DRC sees and editors of classes edit the model's.
   function effective(board,project){
     const set=migrate(stored(board,project)),S=globalThis.WaffleSignals,p=project??S?.projectOf?.(board);
-    if(!board||board.kind&&board.kind!=="pcb"||!S?.model||!p?.documents?.includes(board))return set;
-    const L=S.model(p,board).legacy();
+    if(!S?.model||!p)return set;
+    if(board&&(board.kind&&board.kind!=="pcb"||!p.documents?.includes(board)))return set;
+    const L=S.model(p,board||null).legacy();
     for(const k of ["netClasses","diffPairs","diffPairClasses"]){const v=L[k];if(Array.isArray(v)?v.length:Object.keys(v).length)set[k]=JSON.parse(JSON.stringify(v));else delete set[k];}
     return set;
   }
@@ -605,15 +606,15 @@ globalThis.WaffleRules = (() => {
   // a rules copy with other class keys (an editor's working copy) keeps its own.
   function signalEnv(set,cx){
     const S=globalThis.WaffleSignals,doc=cx?.doc;
-    if(!S?.scopeEnv||!doc||doc.kind&&doc.kind!=="pcb")return null;
-    let env=null;try{env=S.scopeEnv(doc,cx.project);}catch{env=null;}
+    if(!S?.scopeEnv||(!doc&&!cx?.project)||doc?.kind&&doc.kind!=="pcb")return null;
+    let env=null;try{env=S.scopeEnv(doc||null,cx.project);}catch{env=null;}
     if(!env)return null;
     // The board's own stored rules: the model. Rules handed in (an editor's working copy, a rule set) use the
     // model when they carry the board's stored mirror or the model's current view (effective()).
     if(!cx.explicit)return env;
     const proj=cx.project||S.projectOf(doc),strip=x=>JSON.stringify(S.canonicalLegacy({netClasses:x.netClasses||{},diffPairs:x.diffPairs||[],diffPairClasses:x.diffPairClasses||{}}));
     const mine=strip(set);
-    return mine===strip(S.legacyOf(doc,proj))||mine===strip(env.model.legacy())?env:null;
+    return (doc&&mine===strip(S.legacyOf(doc,proj)))||mine===strip(env.model.legacy())?env:null;
   }
   const netSubject = net => ({kind:"net",name:net,net});
   const NET_TIMING_RULES = new Set(["length","delay","matchedLengths","matchedDelays"]);
@@ -1092,7 +1093,7 @@ globalThis.WaffleRules = (() => {
       // The tuner and Constraint Manager address a timing subject by its net name.
       if(a.net&&!a.kind&&!a.item&&NET_TIMING_RULES.has(type))Object.assign(a,netSubject(a.net));
       // A long-lived resolver drops cached profile values when the stack-up changes (edits mutate it in place).
-      if(globalThis.WaffleStackup?.signature){const sg=WaffleStackup.signature(board);if(R.profiles.sig!==sg){R.profiles.clear();R.profiles.sig=sg;}}
+      if(board&&globalThis.WaffleStackup?.signature){const sg=WaffleStackup.signature(board);if(R.profiles.sig!==sg){R.profiles.clear();R.profiles.sig=sg;}}
       if(TYPES[type].two)return constraint(R.pair(type,a,objectFor(R,{...o,net:o.net2??"",pairName:undefined,pair:undefined})),o.layer,null,board,R.profiles,st);
       if(type==="viaStyle"){
         const {first,land,hole,diameter,drill}=R.viaStyle(a);

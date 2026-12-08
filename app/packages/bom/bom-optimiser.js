@@ -198,10 +198,11 @@ globalThis.WaffleBOMOptimiser = (() => {
   const CANONICAL_KEY = {mpn: "Manufacturer Part Number", manufacturer: "Manufacturer", supplierPn: "Supplier Part Number", supplier: "Supplier",
     tolerance: "Tolerance", voltage: "Voltage", power: "Power", tc: "Dielectric", technology: "Type"};
   const categoryOf = key => { const k = paramKey(key); for (const [c, re] of CATEGORIES) if (re.test(k)) return c; return null; };
-  // Category -> [{key, value, from}] with the original key spelling, item last.
-  function rawParams(item, def) {
+  // Category -> [{key, value, from}] with the original key spelling, item last (or from a flat variant map).
+  function rawParams(item, def, map) {
     const out = Object.create(null);
-    for (const [from, source] of [["def", def?.parameters], ["item", item?.parameters]]) {
+    const sources = map ? [["variant", map]] : [["def", def?.parameters], ["item", item?.parameters]];
+    for (const [from, source] of sources) {
       if (!source || typeof source !== "object") continue;
       for (const [k, v] of Object.entries(source)) {
         if (typeof v === "object") continue;
@@ -251,12 +252,12 @@ globalThis.WaffleBOMOptimiser = (() => {
   }
 
   // Everything known about one included BOM entry (an WaffleBOM.collect part).
-  function specOf(e, memo) {
+  function specOf(e, memo, variant) {
     const key = clean(e.comment);
     let t = memo?.get(key);
     if (!t) { t = parseText(key); memo?.set(key, t); }
-    const raw = rawParams(e.item, e.def);
-    if (e.mate) { const m = rawParams(e.mate.item, e.mate.def); for (const c in m) if (!raw[c]) raw[c] = m[c]; }
+    const raw = variant ? rawParams(null, null, e.params) : rawParams(e.item, e.def);
+    if (!variant && e.mate) { const m = rawParams(e.mate.item, e.mate.def); for (const c in m) if (!raw[c]) raw[c] = m[c]; }
     const hint = kindHint(e.ref, e.def);
     const s = {kind: null, value: null, valueKey: null, canonical: null, tolerance: t.tolerance, tolAbs: t.tolAbs, voltage: t.voltage, power: t.power,
       dielectric: t.dielectric, tempco: t.tempco, technology: t.technology, package: null, extra: t.extra, attrs: t.attrs,
@@ -383,10 +384,11 @@ globalThis.WaffleBOMOptimiser = (() => {
   function analyse(project, options = {}) {
     const t0 = clock();
     const B = BOM();
-    const collected = options.collected || B.collect(project, {source: options.source, board: options.board});
+    const collected = options.collected || B.collect(project, {source: options.source, board: options.board, variant: options.variant});
+    const variant = collected.variant || null;
     const memo = new Map(), parts = [];
     for (const e of collected.parts) {
-      const spec = specOf(e, memo);
+      const spec = specOf(e, memo, variant);
       parts.push({e, ref: e.ref, id: e.id, doc: e.docId, comment: clean(e.comment), footprint: clean(e.footprint), spec, smd: smdOf(spec.package, e.footprint)});
     }
     // Entry lines: what an assembler sees as distinct things to buy.
@@ -421,7 +423,7 @@ globalThis.WaffleBOMOptimiser = (() => {
           if (covered.length && (!best || covered.length > best.covered.length)) best = {D, covered};
         }
         if (!best) break;
-        proposals.push(mergeProposal(best.D, best.covered));
+        proposals.push(mergeProposal(best.D, best.covered, project, variant));
         for (const x of [best.D, ...best.covered.map(c => c.line)]) merged.add(x);
         pool = pool.filter(x => x !== best.D && !best.covered.some(c => c.line === x));
       }
@@ -431,22 +433,57 @@ globalThis.WaffleBOMOptimiser = (() => {
     const checks = runChecks(project, collected, parts, lineList, options);
     const smdLines = lineList.filter(l => l.smd).length;
     const result = {
-      version: 1, source: collected.source, board: collected.board, generated: new Date().toISOString(),
-      summary: {parts: parts.length, lineItems: lineList.length, feederSlots: smdLines, excluded: collected.excluded.length},
-      lines: lineList.map(l => ({key: l.key, comment: l.comment, footprint: l.footprint, package: l.spec.package, refs: l.parts.map(p => p.ref), ids: l.parts.map(p => p.id),
-        qty: l.qty, smd: l.smd, kind: l.spec.kind, value: l.spec.canonical, valueKey: l.spec.valueKey, description: describeSpec(l.spec, l),
-        mpn: l.spec.mpn, manufacturer: l.spec.manufacturer, supplierPn: l.spec.supplierPn, spec: plainSpec(l.spec)})),
+      version: 1, source: collected.source, board: collected.board, variant, generated: new Date().toISOString(),
+      summary: {parts: parts.length, lineItems: lineList.length, feederSlots: smdLines, excluded: collected.excluded.length, ...(variant ? {variant: variant.name} : {})},
+      lines: lineList.map(l => {
+        const pc = lineChoices(l);
+        return {key: l.key, comment: l.comment, footprint: l.footprint, package: l.spec.package, refs: l.parts.map(p => p.ref), ids: l.parts.map(p => p.id),
+          qty: l.qty, smd: l.smd, kind: l.spec.kind, value: l.spec.canonical, valueKey: l.spec.valueKey, description: describeSpec(l.spec, l),
+          mpn: l.spec.mpn, manufacturer: l.spec.manufacturer, supplierPn: l.spec.supplierPn,
+          ...(pc.length ? {partChoices: pc.map(({derived, ...c}) => c)} : {}),
+          spec: plainSpec(l.spec)};
+      }),
       proposals, checks
     };
     Object.assign(result.summary, after(result, proposals.filter(p => p.selected).map(p => p.id)));
     result.ms = Math.round((clock() - t0) * 10) / 10;
     return result;
   }
+  const lineChoices = l => l.parts.find(p => Array.isArray(p.e.partChoices) && p.e.partChoices.length)?.e.partChoices || [];
   const plainSpec = s => ({kind: s.kind, value: s.value, tolerance: s.tolerance, tolAbs: s.tolAbs, voltage: s.voltage, power: s.power,
     dielectric: s.dielectric, tempco: s.tempco, technology: s.technology, package: s.package, extra: s.extra});
 
-  function changesFor(part, target, targetParams, copyParams) {
+  function changesFor(part, target, targetParams, copyParams, project, variant) {
     const out = [], e = part.e;
+    if (variant) {
+      const V = globalThis.WaffleVariants;
+      const key = V ? V.keyOf(e.item) : (e.item.link || e.item.id);
+      const vObj = V?.find?.(project, variant.id);
+      const curEntry = vObj?.parts && Object.prototype.hasOwnProperty.call(vObj.parts, key) ? vObj.parts[key] : null;
+      const valueChanged = clean(part.comment) !== target.comment;
+      const paramPatch = {};
+      if (copyParams) {
+        const raw = rawParams(null, null, e.params);
+        for (const c of PROCUREMENT) {
+          const want = targetParams[c], curVal = clean(part.spec.params[c]), wantVal = want ? want.value : "";
+          if (curVal === wantVal) continue;
+          const existingKey = (raw[c] || [])[0]?.key;
+          paramPatch[existingKey || (wantVal ? want.key : CANONICAL_KEY[c])] = wantVal || null;
+        }
+      }
+      if (valueChanged || Object.keys(paramPatch).length) {
+        out.push({
+          variant: variant.id,
+          key,
+          id: e.item.id,
+          ref: part.ref,
+          beforeEntry: curEntry ? JSON.stringify(curEntry) : null,
+          afterValue: valueChanged ? target.comment : null,
+          afterParams: Object.keys(paramPatch).length ? paramPatch : null
+        });
+      }
+      return out;
+    }
     const items = [{item: e.item, def: e.def, doc: e.docId}];
     if (e.mate) items.push({item: e.mate.item, def: e.mate.def, doc: e.mate.docId, mate: true});
     for (const x of items) {
@@ -473,21 +510,29 @@ globalThis.WaffleBOMOptimiser = (() => {
     }
     return out;
   }
-  function mergeProposal(D, covered) {
+  function mergeProposal(D, covered, project, variant) {
     const s = D.spec, comment = canonicalComment(s, D.comment);
     const draw = rawParams(D.parts[0].e.item, D.parts[0].e.def);
     if (D.parts[0].e.mate) { const m = rawParams(D.parts[0].e.mate.item, D.parts[0].e.mate.def); for (const c in m) if (!draw[c]) draw[c] = m[c]; }
     const targetParams = {};
-    for (const c of PROCUREMENT) { const v = (draw[c] || []).find(x => x.value); if (v) targetParams[c] = {key: v.key, value: v.value}; }
+    for (const c of PROCUREMENT) {
+      if (variant) {
+        const val = clean(s.params[c]);
+        if (val) targetParams[c] = {key: (draw[c] || [])[0]?.key || CANONICAL_KEY[c], value: val};
+      } else {
+        const v = (draw[c] || []).find(x => x.value);
+        if (v) targetParams[c] = {key: v.key, value: v.value};
+      }
+    }
     const target = {comment, description: describeSpec(s, D), mpn: s.mpn, manufacturer: s.manufacturer, package: s.package,
       params: Object.entries(targetParams).map(([category, v]) => ({category, key: v.key, value: v.value}))};
     const lines = [D, ...covered.map(c => c.line)];
     const changes = [];
-    for (const p of D.parts) changes.push(...changesFor(p, target, targetParams, false));
+    for (const p of D.parts) changes.push(...changesFor(p, target, targetParams, false, project, variant));
     const caveats = [];
     let sameSpec = true, sameParams = true;
     for (const {line, caveats: cv} of covered) {
-      for (const p of line.parts) changes.push(...changesFor(p, target, targetParams, true));
+      for (const p of line.parts) changes.push(...changesFor(p, target, targetParams, true, project, variant));
       if (cv.length) caveats.push(lineRefs(line) + " has no " + [...new Set(cv.map(a => ATTR_LABEL[a]))].join(" or ") +
         "; the merged part is " + cv.map(a => formatAttr(a, s[a])).join(", ") + ". Check it suits that circuit.");
       for (const a of RATINGS) if (line.spec[a] !== s[a]) sameSpec = false;
@@ -578,7 +623,7 @@ globalThis.WaffleBOMOptimiser = (() => {
 
   // Apply chosen proposals to `project` in place. Every change is checked
   // against the value it replaces first, so a stale analysis changes nothing.
-  function apply(project, analysis, ids) {
+  function apply(project, analysis, ids, touchedOut) {
     const chosen = new Set(ids == null ? analysis.proposals.filter(p => p.selected).map(p => p.id) : ids);
     const props = analysis.proposals.filter(p => chosen.has(p.id));
     for (const p of props) if (!p.applicable) throw Error("“" + p.title + "” is advice only and can't be applied automatically.");
@@ -588,8 +633,17 @@ globalThis.WaffleBOMOptimiser = (() => {
       if (!index.has(doc)) index.set(doc, new Map((docs.get(doc)?.items || []).map(i => [i.id, i])));
       return index.get(doc).get(id);
     };
-    const plan = [];
+    const plan = [], varPlan = [], V = globalThis.WaffleVariants;
     for (const p of props) for (const c of p.changes) {
+      if (c.variant) {
+        if (!V) throw Error("Assembly variants module is required to apply variant optimisations.");
+        const vObj = V.find(project, c.variant);
+        if (!vObj) throw Error("The assembly variant is no longer in the design. Run the optimiser again.");
+        const cur = vObj.parts && Object.prototype.hasOwnProperty.call(vObj.parts, c.key) ? JSON.stringify(vObj.parts[c.key]) : null;
+        if (cur !== c.beforeEntry) throw Error(c.ref + " changed since the analysis. Run the optimiser again.");
+        varPlan.push([vObj, c]);
+        continue;
+      }
       const item = find(c.doc, c.id);
       if (!item) throw Error(c.ref + " is no longer in the design. Run the optimiser again.");
       const [k, sub] = c.path;
@@ -602,7 +656,27 @@ globalThis.WaffleBOMOptimiser = (() => {
       if (sub == null) item[k] = c.after;
       else { if (!item.parameters || typeof item.parameters !== "object") item.parameters = {}; item.parameters[sub] = c.after; }
     }
-    return {changed: plan.length, proposals: props.length, parts: new Set(plan.map(([i]) => i.id)).size};
+    for (const [vObj, c] of varPlan) {
+      const cur = vObj.parts && Object.prototype.hasOwnProperty.call(vObj.parts, c.key) ? vObj.parts[c.key] : null;
+      const patch = {};
+      if (c.afterValue != null) patch.alternate = {...(cur?.alternate || {}), value: c.afterValue};
+      if (c.afterParams) patch.params = {...(cur?.params || {}), ...c.afterParams};
+      V.setParts(project, vObj.id, [c.key], patch);
+    }
+    if (Array.isArray(touchedOut)) {
+      if (varPlan.length) touchedOut.push({fields: ["variants"]});
+      const byDoc = new Map();
+      for (const [item, c] of plan) {
+        const doc = docs.get(c.doc);
+        if (!doc) continue;
+        let set = byDoc.get(doc);
+        if (!set) byDoc.set(doc, set = new Set());
+        set.add(item);
+      }
+      for (const [doc, items] of byDoc) touchedOut.push({doc, items: [...items]});
+    }
+    const partIds = new Set([...plan.map(([i]) => i.id), ...varPlan.map(([, c]) => c.id || c.key)]);
+    return {changed: plan.length + varPlan.length, proposals: props.length, parts: partIds.size};
   }
 
   // ============================================================== checks
@@ -610,14 +684,37 @@ globalThis.WaffleBOMOptimiser = (() => {
   function runChecks(project, collected, parts, lineList, options) {
     const checks = [];
     const add = (id, severity, title, message, items) => { if (items.length) checks.push({id, severity, title, message, count: items.length, items}); };
-    const noMpn = lineList.filter(l => !l.spec.mpn && !l.spec.supplierPn);
+    const noMpn = [], dnuOnly = [];
+    for (const l of lineList) {
+      const pc = lineChoices(l), hasUsable = pc.some(c => c.status !== "do-not-use");
+      if (!l.spec.mpn && !l.spec.supplierPn && !hasUsable) noMpn.push(l);
+      if (pc.length && !hasUsable) dnuOnly.push(l);
+    }
     add("missing-mpn", "warning", "Missing manufacturer part number", "Lines without an MPN can't be priced exactly or ordered unambiguously.",
       noMpn.map(l => ({refs: lineRefs(l), text: l.comment || "(no comment)"})));
+    add("choices-dnu", "warning", "All part choices marked Do Not Use", "Promote or add an approved alternate MPN for these lines.",
+      dnuOnly.map(l => ({refs: lineRefs(l), text: l.comment || l.spec.mpn || "(part)"})));
     add("missing-manufacturer", "info", "Missing manufacturer", "These lines have a part number but no manufacturer.",
       lineList.filter(l => l.spec.mpn && !l.spec.manufacturer).map(l => ({refs: lineRefs(l), text: l.spec.mpn})));
     const dnp = collected.excluded.filter(x => x.reason === "Do not populate");
     add("dnp", "info", "Do not populate", "DNP parts are left out of the optimisation and the cost.", dnp.length ? [{refs: compress(dnp.map(x => x.ref)), text: plural(dnp.length, "part")}] : []);
-    if (project.variants) add("variants", "info", "Assembly variants", "The optimiser uses the base BOM; variant-specific fitting isn't modelled.", [{refs: "", text: "Variants found"}]);
+    if (collected.variant && globalThis.WaffleVariants) {
+      const resolved = WaffleVariants.resolve(project, collected.variant.id);
+      const altRefs = [], nfRefs = [];
+      for (const r of Object.values(resolved)) {
+        if (!r.fitted) nfRefs.push(r.ref);
+        else if (r.alternate || r.overridden) altRefs.push(r.ref);
+      }
+      const vItems = [];
+      if (altRefs.length) vItems.push({refs: compress(altRefs), text: altRefs.length + (altRefs.length === 1 ? " alternate or overridden part" : " alternate or overridden parts")});
+      if (nfRefs.length) vItems.push({refs: compress(nfRefs), text: nfRefs.length + " not fitted"});
+      if (!vItems.length) vItems.push({refs: "", text: "Matches base design"});
+      add("variants", "info", "Assembly variant: " + collected.variant.name,
+        "Analysing the “" + collected.variant.name + "” variant. Applying proposals updates this variant without changing the base design.", vItems);
+    } else if (Array.isArray(project.variants) && project.variants.length) {
+      add("variants", "info", "Assembly variants", "Showing the base design. Choose a variant to analyse and optimise its fitted parts and alternates.",
+        project.variants.map(v => ({refs: "", text: v.name})));
+    }
     add("unparsed", "info", "Value not understood", "Waffle can't read these passive values, so it leaves them alone.",
       lineList.filter(l => l.spec.kind && l.spec.unparsed).map(l => ({refs: lineRefs(l), text: "“" + l.comment + "”: " + l.spec.unparsed})));
     add("conflict", "warning", "Comment and parameters disagree", "The parameter value is used; fix the other one.",
@@ -699,7 +796,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       let row = out.get(key);
       if (!row) out.set(key, row = {key, refs: [], qty: 0, comment: m ? m.proposal.target.comment : l.comment, footprint: base.footprint,
         package: base.package, kind: base.kind, value: base.value, valueKey: base.valueKey, description: base.description, smd: base.smd,
-        mpn: base.mpn, manufacturer: base.manufacturer, supplierPn: base.supplierPn, spec: base.spec, merged: !!m});
+        mpn: base.mpn, manufacturer: base.manufacturer, supplierPn: base.supplierPn, partChoices: base.partChoices || [], spec: base.spec, merged: !!m});
       row.refs.push(...l.refs);
       row.qty += l.qty;
       if (!byKey.has(l.key)) continue;
@@ -1063,9 +1160,16 @@ globalThis.WaffleBOMOptimiser = (() => {
     const result = {lines: new Map(), errors: [], requests: 0, cached: 0};
     const jobs = [];
     for (const line of lines) {
-      const q = queryFor(line);
-      result.lines.set(line.key, {query: q, parts: [], offers: [], providers: []});
-      if (q) jobs.push({line, q});
+      const allChoices = Array.isArray(line.partChoices) ? line.partChoices.filter(c => c && c.mpn) : [];
+      const usableChoices = allChoices.filter(c => c.status !== "do-not-use").slice(0, 6);
+      const targets = usableChoices.length ? usableChoices : (allChoices.length ? [] : [null]);
+      const qs = targets.map(ch => {
+        const effLine = ch ? {...line, mpn: ch.mpn, manufacturer: ch.manufacturer || line.manufacturer,
+          supplierPn: ch.supplierPn || (usableChoices.length === 1 ? line.supplierPn : "")} : line;
+        return {ch, line: effLine, q: queryFor(effLine)};
+      }).filter(x => x.q);
+      result.lines.set(line.key, {query: qs[0]?.q || null, parts: [], offers: [], providers: []});
+      for (const x of qs) jobs.push({line: x.line, slotKey: line.key, q: x.q, choiceRank: x.ch?.rank || 1, choiceStatus: x.ch?.status || "preferred"});
     }
     const total = jobs.length * providers.length;
     let done = 0;
@@ -1102,10 +1206,14 @@ globalThis.WaffleBOMOptimiser = (() => {
     }));
     return result;
     function record(job, pv, parts) {
-      const slot = result.lines.get(job.line.key);
+      const slot = result.lines.get(job.slotKey || job.line.key);
       const ok = matchParts(job.line, job.q, parts);
-      slot.providers.push(pv.id);
-      for (const p of ok) { slot.parts.push(p); for (const o of p.offers) slot.offers.push({...o, mpn: p.mpn, manufacturer: p.manufacturer, lifecycle: o.lifecycle !== "unknown" ? o.lifecycle : p.lifecycle, provider: pv.id}); }
+      if (!slot.providers.includes(pv.id)) slot.providers.push(pv.id);
+      const rank = job.choiceRank || 1, status = job.choiceStatus || "preferred";
+      for (const p of ok) {
+        slot.parts.push({...p, choiceRank: rank, choiceStatus: status});
+        for (const o of p.offers) slot.offers.push({...o, mpn: p.mpn, manufacturer: p.manufacturer, lifecycle: o.lifecycle !== "unknown" ? o.lifecycle : p.lifecycle, provider: pv.id, choiceRank: rank, choiceStatus: status});
+      }
     }
   }
   const slim = parts => parts.slice(0, 20).map(p => ({mpn: p.mpn, manufacturer: p.manufacturer, description: (p.description || "").slice(0, 200), package: p.package || null,
@@ -1142,11 +1250,13 @@ globalThis.WaffleBOMOptimiser = (() => {
         const p = priceAt(o.priceBreaks, buy);
         if (!p) continue;
         const fee = jlc && o.basic !== true && /JLC/i.test(o.supplier) ? jlc : 0;
-        const c = {offer: o, buy: p.buy, unit: p.unit, lineCost: p.unit * p.buy, fee, total: p.unit * p.buy + fee, inStock: o.stock >= need};
+        const badLife = ["eol", "obsolete"].includes(o.lifecycle);
+        const rank = o.choiceRank || 1;
+        const c = {offer: o, buy: p.buy, unit: p.unit, lineCost: p.unit * p.buy, fee, total: p.unit * p.buy + fee, inStock: o.stock >= need, rank, badLife};
+        const better = (a, b, tie) => !b || (a.badLife !== b.badLife ? !a.badLife : a.rank !== b.rank ? a.rank < b.rank : tie(a, b));
         if (c.inStock) {
-          const prev = bySupplier.get(o.supplier);
-          if (!prev || c.lineCost < prev.lineCost) bySupplier.set(o.supplier, c);
-          if (!best || c.total < best.total - 1e-12 || (Math.abs(c.total - best.total) < 1e-12 && o.basic && !best.offer.basic)) best = c;
+          if (better(c, bySupplier.get(o.supplier), (a, b) => a.lineCost < b.lineCost)) bySupplier.set(o.supplier, c);
+          if (better(c, best, (a, b) => a.total < b.total - 1e-12 || (Math.abs(a.total - b.total) < 1e-12 && a.offer.basic && !b.offer.basic))) best = c;
         }
       }
       for (const [s, c] of bySupplier) {
@@ -1159,9 +1269,11 @@ globalThis.WaffleBOMOptimiser = (() => {
       else if (!best) row.flags.push("out-of-stock");
       if (best) {
         row.chosen = {supplier: best.offer.supplier, sku: best.offer.sku, mpn: best.offer.mpn, manufacturer: best.offer.manufacturer, unit: best.unit, buy: best.buy,
-          lineCost: best.lineCost, fee: best.fee, stock: best.offer.stock, lifecycle: best.offer.lifecycle, basic: best.offer.basic ?? null, url: best.offer.url || ""};
+          lineCost: best.lineCost, fee: best.fee, stock: best.offer.stock, lifecycle: best.offer.lifecycle, basic: best.offer.basic ?? null, url: best.offer.url || "",
+          choiceRank: best.rank, ...(best.rank > 1 ? {fallback: true} : {})};
         total += best.total; fees += best.fee; if (best.fee) extended++;
         if (["eol", "nrnd", "obsolete"].includes(best.offer.lifecycle)) row.flags.push(best.offer.lifecycle);
+        if (best.rank > 1) row.flags.push("alternate-rank");
       } else if (slot?.parts.length) {
         const life = slot.parts.map(p => p.lifecycle).find(l => ["eol", "nrnd", "obsolete"].includes(l));
         if (life) row.flags.push(life);
@@ -1262,6 +1374,7 @@ globalThis.WaffleBOMOptimiser = (() => {
     const now = options.now ? new Date(options.now) : new Date();
     return {title: "Optimised Bill of Materials", project: clean(project.name) || "Untitled",
       source: (analysis.source === "pcb" ? "Board" : "Schematic") + (costing ? " · " + plural(costing.boards, "board") + " · " + costing.currency + " " + costing.total.toFixed(2) + " per build" : ""),
+      ...(analysis.variant ? {variant: analysis.variant.name} : {}),
       date: options.date || now.toISOString().slice(0, 10), created: options.created || now.toISOString().replace(/\.\d+Z$/, "Z"),
       totalParts: analysis.summary.parts, lineCount: rows.length, excluded: analysis.summary.excluded, titleBlock: options.titleBlock !== false,
       columns, rows};
@@ -1270,7 +1383,7 @@ globalThis.WaffleBOMOptimiser = (() => {
   // A compact, JSON-friendly result for automation (MCP).
   function summarise(analysis, options = {}) {
     const limit = options.limit ?? 100;
-    return {summary: analysis.summary, ms: analysis.ms,
+    return {summary: analysis.summary, variant: analysis.variant || null, ms: analysis.ms,
       proposals: analysis.proposals.slice(0, limit).map(p => ({id: p.id, type: p.type, subtype: p.subtype, applicable: p.applicable, selected: p.selected,
         confidence: p.confidence, title: p.title, explanation: p.explanation, caveats: p.caveats, savings: p.savings,
         from: p.from, target: {comment: p.target.comment, description: p.target.description, mpn: p.target.mpn}, changes: p.changes.length})),
@@ -1315,7 +1428,7 @@ globalThis.WaffleBOMOptimiser = (() => {
   }
   // A key for "the BOM content the analysis read" when the caller has no undo revision to offer.
   function contentKey(collected) {
-    let s = (collected?.source || "") + "\u0002" + (collected?.board?.id || "") + "\u0002" + (collected?.excluded?.length || 0);
+    let s = (collected?.source || "") + "\u0002" + (collected?.board?.id || "") + "\u0002" + (collected?.variant?.id || "") + "\u0002" + (collected?.excluded?.length || 0);
     for (const e of collected?.parts || []) {
       s += "\u0003" + e.id + "\u0001" + e.ref + "\u0001" + e.comment + "\u0001" + e.footprint + "\u0001" + (e.mate?.id || "");
       for (const k in e.params) s += "\u0001" + k + "=" + e.params[k];
@@ -1400,6 +1513,11 @@ globalThis.WaffleBOMOptimiser = (() => {
       const s = after(analysis, [...chosen]);
       metrics.replaceChildren();
       const metric = (label, a, b) => { const m = el("span", null, "bomopt-metric"); m.append(el("span", label), el("strong", a === b ? String(a) : a + " → " + b)); metrics.append(m); };
+      if (analysis.variant) {
+        const vb = el("span", "Variant: " + analysis.variant.name, "ui-badge");
+        vb.dataset.tone = "accent";
+        metrics.append(vb);
+      }
       metric("Line items", analysis.summary.lineItems, s.lineItemsAfter);
       metric("Feeder slots", analysis.summary.feederSlots, s.feederSlotsAfter);
       metric("Parts", analysis.summary.parts, analysis.summary.parts);
@@ -1467,9 +1585,10 @@ globalThis.WaffleBOMOptimiser = (() => {
       const ids = analysis.proposals.filter(p => p.applicable && chosen.has(p.id)).map(p => p.id);
       if (!ids.length) return;
       let r;
+      const touched = [];
       try {
-        const run = () => { r = apply(host.project(), analysis, ids); };
-        if (typeof ctx.edit === "function") ctx.edit(run); else run();
+        const run = () => { r = apply(host.project(), analysis, ids, touched); };
+        if (typeof ctx.edit === "function") ctx.edit(run, "Apply BOM optimisation", () => touched); else run();
       } catch (e) { say(e.message || String(e)); return; }
       say("Applied " + plural(r.proposals, "proposal") + " to " + plural(r.parts, "part") + ". Undo reverts it in one step.");
       ctx.info?.("BOM optimisation applied");
@@ -1601,7 +1720,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       const issues = c.rows.filter(r => r.flags.length);
       if (issues.length) {
         const ul = el("ul", null, "bomopt-issues");
-        const text = {"out-of-stock": "Out of stock for this build", "no-match": "No exact match", "no-query": "Nothing to search for (add an MPN)", eol: "End of life", nrnd: "Not recommended for new designs", obsolete: "Obsolete"};
+        const text = {"out-of-stock": "Out of stock for this build", "no-match": "No exact match", "no-query": "Nothing to search for (add an MPN)", eol: "End of life", nrnd: "Not recommended for new designs", obsolete: "Obsolete", "alternate-rank": "Using alternate part choice"};
         for (const r of issues.slice(0, 200)) { const li = el("li"); li.append(el("code", compress(r.refs)), document.createTextNode(" " + r.flags.map(f => text[f] || f).join(", ") + (r.bestStock != null ? " (best stock " + r.bestStock + " of " + r.need + ")" : ""))); ul.append(li); }
         out.append(ul);
       }

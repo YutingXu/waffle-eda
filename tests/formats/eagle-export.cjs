@@ -462,14 +462,14 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
     .map(([name,hidden],k)=>({x:2.54*k,y:0,number:String(k+1),name,electrical:7,...(hidden ? {hidden} : {})}));
   const reg = {id:"reg",name:"REG",prefix:"U",value:"REG",symbol:{shapes:[],pins},
     footprint:{name:"REG8",pads:pins.map((q,k)=>({number:q.number,x:k,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0})),shapes:[]}};
-  // U1: hidden VCC on +5V, hidden VDD unwired, visible VOUT unwired, visible VIN on +12V, VDD/IO (written VDD_IO)
+  // U1: hidden VCC on +5V, hidden VDD unwired (implicitly connects to VDD), visible VOUT unwired, visible VIN on +12V, VDD/IO (written VDD_IO)
   //     on VDD/IO, hidden vbat on VBAT (EAGLE ignores case), GND on GND, and the second GND pin (written
   //     GND@2, which EAGLE shows and joins as GND) on GND_2.
   // U2: every pin on the net named after the pin as it is written, less an @n suffix: both GND pins on GND.
   const {out,text,dirsOf} = build(reg,[["u1","1","+5V"],["u1","4","+12V"],["u1","5","VDD/IO"],["u1","6","VBAT"],["u1","7","GND"],["u1","8","GND_2"],
     ["u2","1","VCC"],["u2","2","VDD"],["u2","3","VOUT"],["u2","4","VIN"],["u2","5","VDD_IO"],["u2","6","vbat"],["u2","7","GND"],["u2","8","GND"]]);
-  assert.deepEqual(dirsOf("U1"),{VCC:"pas",VDD:"pas",VOUT:"pas",VIN:"pas",VDD_IO:"pas",vbat:"pwr",GND:"pwr","GND@2":"pas"},
-    "hidden or visible power pins off the net named after their written name export as passive");
+  assert.deepEqual(dirsOf("U1"),{VCC:"pas",VDD:"pwr",VOUT:"pas",VIN:"pas",VDD_IO:"pas",vbat:"pwr",GND:"pwr","GND@2":"pas"},
+    "hidden or visible power pins off the net named after their written name export as passive; unwired hidden VDD connects implicitly to VDD");
   assert.deepEqual(dirsOf("U2"),{VCC:"pwr",VDD:"pwr",VOUT:"pwr",VIN:"pwr",VDD_IO:"pwr",vbat:"pwr",GND:"pwr","GND@2":"pwr"},
     "power pins on the net named after their written name stay pwr; a repeated pin name takes EAGLE's @n suffix");
   assert.ok(out.rows.some(r=>r.source.object==="u1" && r.status==="approximated" && POWER.test(r.reason)),"export report records the demoted power pins on the part");

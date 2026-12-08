@@ -910,7 +910,7 @@ globalThis.WaffleLibrary = (() => {
       def.id = old.id;
       if (old.symbol && !a.add_symbol) { def.symbol = old.symbol; if (old.schDrawing) def.schDrawing = old.schDrawing; else delete def.schDrawing; }
       if (!a.name) def.name = old.name;
-      const keep = ["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", ...(isMcp ? [] : ["state", "verified", "releaseNote"])];
+      const keep = ["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices", ...(isMcp ? [] : ["state", "verified", "releaseNote"])];
       for (const k of keep) if (a[k] == null && old[k] != null) def[k] = typeof old[k] === "object" ? JSON.parse(JSON.stringify(old[k])) : old[k];
       if (Array.isArray(def.footprints) && old.footprint?.name && !def.activeFootprint) def.activeFootprint = old.footprint.name;
       globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
@@ -2097,7 +2097,7 @@ globalThis.WaffleLibrary = (() => {
         made.id = def.id;
         if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
         made.name = def.name === def.footprint?.name ? made.name : def.name;
-        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models"]) if (def[k] != null) made[k] = JSON.parse(JSON.stringify(def[k]));
+        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices"]) if (def[k] != null) made[k] = JSON.parse(JSON.stringify(def[k]));
         if (Array.isArray(made.footprints) && def.footprint?.name && !made.activeFootprint) made.activeFootprint = def.footprint.name;
         globalThis.WaffleLibraryStore?.syncActiveFootprint?.(made);
       } else {

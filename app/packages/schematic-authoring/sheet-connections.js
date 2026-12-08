@@ -16,6 +16,7 @@ globalThis.WaffleSheetConnections = (() => {
     return S.busMembers(t.kind === "entry" ? S.repeatEntry(t.name) || t.name : t.name);
   }
   function pair(a, b, scope) {
+    const hier = scope === "hierarchical" || scope === "strict-hierarchical";
     if (a.kind === "port" && b.kind === "entry") return pair(b, a, scope);
     if (a.kind === "entry" && b.kind === "port") {
       if (scope === "flat" || b.instance.parent !== a.instance || b.instance.symbol !== a.item) return false;
@@ -23,24 +24,28 @@ globalThis.WaffleSheetConnections = (() => {
       return members(a).some(m => other.has(m));
     }
     if (a.kind !== b.kind || a.name !== b.name) return false;
-    if (a.kind === "port") return scope !== "hierarchical";
-    if (a.kind === "offsheet") return scope !== "hierarchical" || a.instance.parent === b.instance.parent;
-    return a.kind === "label" || a.kind === "power";
+    if (a.kind === "port") return !hier;
+    if (a.kind === "offsheet") return !hier || a.instance.parent === b.instance.parent;
+    if (a.kind === "power") return scope !== "strict-hierarchical";
+    return a.kind === "label";
   }
   function ignoredText(source, t, scope) {
     const what = labels[t.kind].toLowerCase();
+    const hier = scope === "hierarchical" || scope === "strict-hierarchical";
     let why;
-    if (source.kind === "port" && t.kind !== "entry" && scope === "hierarchical")
-      why = "hierarchical scope connects ports only to sheet entries";
+    if (source.kind === "power" && t.kind === "power" && scope === "strict-hierarchical")
+      why = "strict hierarchical scope keeps power ports local to their sheet";
+    else if (source.kind === "port" && t.kind !== "entry" && hier)
+      why = scope.replace("-", " ") + " scope connects ports only to sheet entries";
     else if (source.kind === "label" && t.kind === "label" && scope !== "global")
-      why = scope + " scope keeps net labels on their sheet";
-    else if (source.kind === "offsheet" && t.kind === "offsheet" && scope === "hierarchical")
-      why = "hierarchical scope connects off-sheet connectors only on sibling sheets";
+      why = scope.replace("-", " ") + " scope keeps net labels on their sheet";
+    else if (source.kind === "offsheet" && t.kind === "offsheet" && hier)
+      why = scope.replace("-", " ") + " scope connects off-sheet connectors only on sibling sheets";
     else if ((source.kind === "entry" || t.kind === "entry") && scope === "flat")
       why = "flat scope ignores sheet entries";
-    else if (scope === "hierarchical" && (source.kind === "entry" || t.kind === "entry"))
-      why = "hierarchical scope pairs a sheet entry with a port on its own child sheet";
-    else if (scope === "hierarchical") why = "hierarchical scope does not join these objects by name";
+    else if (hier && (source.kind === "entry" || t.kind === "entry"))
+      why = scope.replace("-", " ") + " scope pairs a sheet entry with a port on its own child sheet";
+    else if (hier) why = scope.replace("-", " ") + " scope does not join these objects by name";
     else return "";
     const where = t.kind === "entry" ? t.doc.name + " on " + t.item.name : t.doc.name;
     return (what === "off-sheet connector" ? "An " : "A ") + what + " named " + t.name + " exists on " + where + ", but " + why + ".";
@@ -183,5 +188,42 @@ globalThis.WaffleSheetConnections = (() => {
     const entry = entryId == null ? null : at(item?.entries, entryIndex, entryId);
     return item && (entryId == null || entry) ? {doc, item, entry, kind, name, io, instance} : null;
   }
-  return {labels, direction, stages, index, workerLookup, bindTarget};
+  // Zone cross-references for ports and off-sheet connectors on `doc`, using the compiled connectivity.
+  // Returns Map<itemId, {text, refs:[{sheetId, sheetName, sheetNumber, zone, label}]}>.
+  const natural = new Intl.Collator("en", {numeric: true, sensitivity: "base"}).compare;
+  function zoneCrossReferences(project, compiled, doc, instanceId = null) {
+    const out = new Map();
+    if (!project || !compiled || !doc || doc.kind !== "schematic") return out;
+    const sheets = project.documents.filter(d => d.kind === "schematic");
+    if (sheets.length < 2) return out;
+    const sheetNum = new Map(sheets.map((d, i) => [d.id, i + 1]));
+    const graph = index(compiled);
+    const zoneOf = globalThis.WaffleSchAppearance?.zoneOf;
+    for (const item of doc.items) {
+      const kind = H.sourceType(item);
+      if (kind !== "port" && kind !== "offsheet") continue;
+      const res = graph.targetsFor(doc.id, item.id, null, instanceId || undefined) ||
+        (instanceId ? graph.targetsFor(doc.id, item.id, null, undefined) : null);
+      if (!res) continue;
+      const list = (res.direct.length ? res.direct : res.targets).filter(t => t.doc.id !== doc.id);
+      if (!list.length) continue;
+      const seen = new Set(), refs = [];
+      for (const t of list) {
+        const pt = t.entry ? S.entryPoint(t.item, t.entry) : [t.item.x, t.item.y];
+        const num = sheetNum.get(t.doc.id) || 0;
+        const zone = zoneOf ? zoneOf(t.doc, pt) : "";
+        const label = zone ? num + "-" + zone : "S" + num;
+        if (seen.has(label)) continue;
+        seen.add(label);
+        refs.push({sheetId: t.doc.id, sheetName: t.doc.name, sheetNumber: num, zone, label});
+      }
+      if (!refs.length) continue;
+      refs.sort((a, b) => a.sheetNumber - b.sheetNumber || natural(a.zone, b.zone));
+      const shown = refs.slice(0, 4).map(r => r.label);
+      const text = shown.join(", ") + (refs.length > 4 ? " +" + (refs.length - 4) : "");
+      out.set(item.id, {text, refs});
+    }
+    return out;
+  }
+  return {labels, direction, stages, index, workerLookup, bindTarget, zoneCrossReferences};
 })();

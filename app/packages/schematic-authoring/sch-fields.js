@@ -45,21 +45,22 @@ globalThis.WaffleSchFields = (() => {
 
   // ------------------------------------------------------------------ the fields a part shows
   // The same positions and paints as WaffleSchAppearance.refs and WaffleSchObjects.drawParams.
-  function list(part, def, pos) {
+  function list(part, def, pos, doc) {
     const out = [], lab = A().gateLabel ? A().gateLabel(part, def) : part;
+    const disp = (s, isVal) => isVal && SCH()?.displayText ? SCH().displayText(s, doc, null, part, def) : String(s);
     for (const key of ["ref", "value"]) {
       const text = lab[key], offset = part[OFFSET[key]];
       if (part[SHOW[key]] === false || !text) continue;
       const at = offset ? A().world(offset, part) : pos?.[key];
       if (!at) continue;
       const src = part.schPaint?.[key];
-      out.push({key, label:label(key), text:String(text), at, paint:src ? {...src, angle:(src.angle || 0) + (part.angle || 0)} : face(offset ? "left" : pos.align)});
+      out.push({key, label:label(key), text:disp(text, key === "value"), at, paint:src ? {...src, angle:(src.angle || 0) + (part.angle || 0)} : face(offset ? "left" : pos.align)});
     }
     const S = globalThis.WaffleSchObjects, keys = S?.shownParams ? S.shownParams(part) : [];
     const base = part.valueAt ? A().world(part.valueAt, part) : pos?.value || [part.x, part.y];
     let stacked = 0;
     for (const k of keys) {
-      const paint = part.schPaint?.parameters?.[k], value = String(part.parameters?.[k] ?? paint?.text ?? "");
+      const paint = part.schPaint?.parameters?.[k], value = disp(part.parameters?.[k] ?? paint?.text ?? "", true);
       const key = "param:" + k;
       if (paint) out.push({key, label:k, text:paint.caption ? paint.caption + ": " + value : value, at:A().world(paint.at, part), paint:{...paint, angle:(paint.angle || 0) + (part.angle || 0)}});
       else out.push({key, label:k, text:value, at:[base[0], base[1] + ++stacked * SIZE * 1.15], paint:face(part.valueAt ? "left" : pos?.align || "left"), stacked:true});

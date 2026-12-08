@@ -59,7 +59,7 @@ globalThis.WaffleProjectRules = (() => {
   }
   const isErc = type => /^erc[A-Z]/.test(String(type || ""));
   const appliesToBoard = (r, id) => (!r.boards || r.boards.includes(id)) && !r.exceptBoards?.includes(id);
-  const layoutRule = board => r => !isErc(r.type) && r.where !== "schematic" && appliesToBoard(r,board.id);
+  const layoutRule = board => r => !isErc(r.type) && r.where !== "schematic" && (board ? appliesToBoard(r, board.id) : !r.boards?.length);
   const boardGroup = r => JSON.stringify([r.boards || null, r.exceptBoards || null]);
 
   // ------------------------------------------------------------------ validation
@@ -99,7 +99,7 @@ globalThis.WaffleProjectRules = (() => {
           if (assertionIds.has(r.id) || assertionTargets.has(target)) bad("Each calculation assertion needs one rule with a unique ID.");
           assertionIds.add(r.id); assertionTargets.add(target);
         }
-        if (r.matrix !== undefined && !(plain(r.matrix) && Object.entries(r.matrix).every(([k, v]) => /^\d,\d$/.test(k) && SEVERITY_LEVEL[v] !== undefined))) bad("ercPinMatrix maps pin type pairs to severities.");
+        if (r.matrix !== undefined && !(plain(r.matrix) && Object.entries(r.matrix).every(([k, v]) => { const m = /^(\d+),(\d+)$/.exec(k); return !!m && +m[1] <= 31 && +m[2] <= 31 && SEVERITY_LEVEL[v] !== undefined; }))) bad("ercPinMatrix maps pin, port and sheet-entry type pairs to severities.");
         if (r.netScope !== undefined && typeof r.netScope !== "string") bad("ercNetScope needs a scope.");
         continue;
       }
@@ -186,16 +186,17 @@ globalThis.WaffleProjectRules = (() => {
   function forBoard(project, board, b = book(project)) {
     let per = views.get(b);
     if (!per) views.set(b, per = new Map());
-    const hit = per.get(board.id);
+    const key = board?.id || "__project__";
+    const hit = per.get(key);
     const undo = G.WaffleUndoStore;
-    const recorded = b === project?.rules && undo?.documentVersions?.(board, project);
+    const recorded = board && b === project?.rules && undo?.documentVersions?.(board, project);
     const version = recorded ? undo.outer() : null;
     if (hit && version != null && hit.undo === undo && hit.version === version) return hit.set;
-    const overrides = b.boardKeys?.[board.id];
+    const overrides = board ? b.boardKeys?.[board.id] : null;
     const inputs = JSON.stringify([b.list, b.keys, overrides]);
     const set = hit?.inputs === inputs ? hit.set : R().normalize({format: "atrium-rules", version: 2, units: "mm",
       list: b.list.filter(layoutRule(board)).map(strip), ...clone(b.keys || {}), ...clone(overrides || {})});
-    per.set(board.id, {set, inputs, undo, version});
+    per.set(key, {set, inputs, undo, version});
     return set;
   }
   function ercFallbacks(project, b = book(project)) {
@@ -323,8 +324,8 @@ globalThis.WaffleProjectRules = (() => {
     const mine = new Map(b.list.filter(applies).map(r => [r.id, r]));
     const kept = [];
     // Replacing a board's imported types must preserve the old rules on sibling boards.
-    const addedTypes = new Set(set.list.filter(r => !mine.has(r.id) && extras.get(r.id)?.origin?.board === board.id).map(r => r.type));
-    if (addedTypes.size) {
+    const addedTypes = board ? new Set(set.list.filter(r => !mine.has(r.id) && extras.get(r.id)?.origin?.board === board.id).map(r => r.type)) : new Set();
+    if (board && addedTypes.size) {
       const incoming = new Set(set.list.map(r => r.id));
       for (const r of mine.values()) if (addedTypes.has(r.type) && !incoming.has(r.id)) {
         if (!r.boards) kept.push({...r, exceptBoards:[...(r.exceptBoards || []), board.id]});
@@ -337,7 +338,7 @@ globalThis.WaffleProjectRules = (() => {
     const baseline = forBoard(project, board, b), prior = new Map(baseline.list.map(r => [r.id, r]));
     const edited = R().migrate(set).list;
     const reprioritized = new Set(edited.filter(r => r.priority !== prior.get(r.id)?.priority).map(r => r.type));
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), boards = boardsOf(project);
     const next = edited.map(r => {
       const was = mine.get(r.id), view = prior.get(r.id), x = extras.get(r.id) || {};
       const rec = was?.type === r.type ? {...was} : clone(r);
@@ -353,14 +354,14 @@ globalThis.WaffleProjectRules = (() => {
         if (v == null || Array.isArray(v) && !v.length) delete rec[k];
         else rec[k] = clone(v);
       }
-      if (!rec.origin?.board && rec.boards && !same(rec.boards, was?.boards) && rec.boards.length === boardsOf(project).length) delete rec.boards;
+      if (board && !rec.origin?.board && rec.boards && !same(rec.boards, was?.boards) && rec.boards.length === boards.length) delete rec.boards;
       return rec;
     });
     b.list = replaceRules(b.list, applies, [...kept, ...next]);
     const keys = pickKeys(set);
     if (same(keys, pickKeys(baseline))) return b;
-    const multi = boardsOf(project).length > 1;
-    if (!multi) { if (Object.keys(keys).length) b.keys = keys; else delete b.keys; delete b.boardKeys; }
+    const multi = board && boards.length > 1;
+    if (!multi) { if (Object.keys(keys).length) b.keys = keys; else delete b.keys; if (boards.length <= 1) delete b.boardKeys; }
     else { b.boardKeys = {...(b.boardKeys || {}), [board.id]: keys}; if (!Object.keys(keys).length) delete b.boardKeys[board.id]; if (!Object.keys(b.boardKeys).length) delete b.boardKeys; }
     return b;
   }
@@ -447,12 +448,12 @@ globalThis.WaffleProjectRules = (() => {
     for (const [waiver, id] of rebind) waiver.ruleId = id;
     for (const d of boards) { classes(project, d, d.rules); delete d.rules; }
     const hints = docs.filter(d => typeof d?.netScope === "string").map(d => d.netScope);
-    if (hints.length && !hints.includes("global") && ["automatic", "flat", "hierarchical"].includes(hints[0]) && !book(project).list.some(r => r.type === "ercNetScope"))
+    if (hints.length && !hints.includes("global") && ["automatic", "flat", "hierarchical", "strict-hierarchical"].includes(hints[0]) && !book(project).list.some(r => r.type === "ercNetScope"))
       edit(project, b => { b.list.push({id: G.Waffle.id(), type: "ercNetScope", name: "NetIdentifierScope", enabled: true, priority: 1, scope: G.WaffleDesignQueryRecord.selector("all"), where: "schematic", netScope: hints[0]}); });
     return boards.length;
   }
 
-  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, absorb,
+  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, absorb,
     LEVEL_SEVERITY, SEVERITY_LEVEL});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleProjectRules;

@@ -1,0 +1,36 @@
+.sheet-sync-dialog {
+  width: round(down, min(860px, calc(100vw - 32px)), 1px);
+}
+.sheet-sync-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  min-height: 0;
+}
+.sheet-sync-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8);
+}
+.sheet-sync-controls select {
+  flex: 1 1 220px;
+}
+.sheet-sync-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+  margin-inline-start: auto;
+}
+.sheet-sync-table-wrap {
+  max-height: min(52vh, 420px);
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.sheet-sync-table {
+  width: 100%;
+}
+.sheet-sync-name {
+  font-weight: var(--fw-medium);
+}

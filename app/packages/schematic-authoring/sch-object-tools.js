@@ -25,7 +25,7 @@ globalThis.WaffleSchObjectTools = (() => {
     ctx.setTool("sch-place");
     state = {mode, opts, points:[], angle:opts.angle || 0, direction:opts.direction};
     // The status bar's tool name (editor toolName) was set before this state existed: name it now.
-    {const tv = typeof document !== "undefined" && document.getElementById("tool-value"); if (tv) tv.textContent = "Place " + (COMMANDS["sch-" + mode] || {sheetsymbol:"sheet symbol", busentry:"bus entry", entry:"sheet entry", textframe:"text frame"}[mode] || mode).toLowerCase();}
+    {const tv = typeof document !== "undefined" && document.getElementById("tool-value"); if (tv) tv.textContent = "Place " + (COMMANDS["sch-" + mode] || {sheetsymbol:"sheet symbol", busentry:"bus entry", entry:"sheet entry", textframe:"text frame", harnessconnector:"harness connector", harnessentry:"harness entry", signalharness:"signal harness", compilemask:"compile mask", directive:"directive"}[mode] || mode).toLowerCase();}
     ctx.info((prompt || "Click to place " + (COMMANDS["sch-" + mode] || mode).toLowerCase() + ".") + (mode === "frame" ? " Escape cancels." : " Space rotates. Escape or right-click ends."));
     ctx.draw();
   }
@@ -47,6 +47,7 @@ globalThis.WaffleSchObjectTools = (() => {
     ++formRequest; ctx = c;
     const doc = c.doc(), project = c.project();
     if (doc.kind !== "schematic" && a !== "sch-hierarchy-up") {c.info("Open a schematic sheet first."); return;}
+    if (/^sch-(?:harness-|signal-harness)/.test(a) && !globalThis.WaffleSchHarness && globalThis.WaffleLazy) await WaffleLazy.need("WaffleSchHarness");
     switch (a) {
       // Repeat placement (sch-place.js): no dialog. The tool stays armed after each click;
       // Tab on the cursor edits the net, name and style (with power presets).
@@ -64,7 +65,21 @@ globalThis.WaffleSchObjectTools = (() => {
       case "sch-sheet-entry": begin("entry", {}, "Click the border of a sheet symbol to add an entry."); return;
       case "sch-bus": begin("bus", {}, "Click to start the bus. Click adds a corner; double-click, Escape or right-click finishes."); return;
       case "sch-bus-entry": begin("busentry", {}, "Click to place a bus entry."); return;
+      case "sch-harness-connector": return withForms((forms, host) => forms.harnessConnector(host, begin));
+      case "sch-harness-entry": begin("harnessentry", {}, "Click the border of a harness connector to add an entry."); return;
+      case "sch-signal-harness": begin("signalharness", {}, "Click to start the signal harness. Click adds a corner; double-click, Escape or right-click finishes."); return;
       case "sch-noerc": begin("noerc", {}, "Click a pin or wire end to place a No ERC marker."); return;
+      case "sch-directive-netclass":
+        begin("directive", {directiveKind:"netClass", netClass:"Power"}, "Click a wire, pin, bus or blanket to place a Net Class directive. Tab edits;");
+        return;
+      case "sch-directive-diffpair":
+        begin("directive", {directiveKind:"diffPair", diffPair:""}, "Click a wire, pin or blanket to place a Differential Pair directive. Tab edits;");
+        return;
+      case "sch-directive-rule":
+        begin("directive", {directiveKind:"rule", rules:[{type:"width", min:0.25, preferred:0.5, max:1}]}, "Click a wire, pin, bus or blanket to place a PCB Rule directive. Tab edits;");
+        return;
+      case "sch-compile-mask": begin("compilemask", {}, "Click the first corner, then the opposite corner of the compile mask."); return;
+      case "sch-blanket": begin("blanket", {}, "Click the first corner, then the opposite corner of the blanket."); return;
       case "sch-text": {
         const r = await ask("Place text", [{key:"text", label:"Text", value:"Text"}]);
         if (r?.text) begin("text", {text:r.text}); return;
@@ -114,7 +129,13 @@ globalThis.WaffleSchObjectTools = (() => {
         c.info("Down to " + child.name + (S.repeatOf(s) ? " (channel 1 of " + s.name + ")" : "")); return;
       }
       case "sch-sync-entries": {
-        const s = c.selected?.(), child = s?.kind === "sheetsymbol" && A.childSheet(project, doc, s);
+        const s = c.selected?.();
+        if (typeof document !== "undefined" && (globalThis.WaffleSheetSync || globalThis.WaffleLazy)) {
+          const ui = globalThis.WaffleSheetSync || await globalThis.WaffleLazy.need("WaffleSheetSync");
+          ui.open(c, s?.kind === "sheetsymbol" ? {symbol: s} : {});
+          return;
+        }
+        const child = s?.kind === "sheetsymbol" && A.childSheet(project, doc, s);
         if (!child) {c.info("Select a sheet symbol whose child sheet exists."); return;}
         let r; c.edit(() => {r = syncEntries(s, child, doc, c.defs?.());});
         if (!r) return;
@@ -154,16 +175,17 @@ globalThis.WaffleSchObjectTools = (() => {
     switch (s.mode) {
       case "power": return make("power", p, {...o, direction:s.direction});
       case "port": case "offsheet": return make(s.mode, p, {...o, angle:s.angle});
-      case "sheetsymbol": return {...make("sheetsymbol", p, o), id:"preview"};
+      case "sheetsymbol": case "harnessconnector": return {...make(s.mode, p, o), id:"preview"};
       case "busentry": {const f = fitEntry(p, s.angle); return make("busentry", f.at, {angle:f.angle});}
       case "noerc": return make("noerc", p);
+      case "directive": return make("directive", p, {...o, angle:s.angle});
       case "text": return {id:"preview", kind:"label", x:p[0], y:p[1], text:o.text, angle:s.angle};
-      case "bus": return P.length ? make("bus", p, {points:[...P, ...A.pathBetween(P.at(-1), p).slice(1)]}) : null;
+      case "bus": case "signalharness": return P.length ? make(s.mode, p, {points:[...P, ...A.pathBetween(P.at(-1), p).slice(1)]}) : null;
       case "line": case "polygon": return P.length ? {id:"preview", kind:"graphic", points:[...P, p], ...(s.mode === "polygon" ? {closed:true} : {})} : null;
-      case "frame": case "rect": case "textframe": case "note": case "image": {
+      case "frame": case "rect": case "textframe": case "note": case "image": case "compilemask": case "blanket": {
         if (!P.length) return null;
         const r = rect(P[0], p);
-        if (s.mode === "frame") return make("frame", [r.x, r.y], r);
+        if (s.mode === "frame" || s.mode === "compilemask" || s.mode === "blanket") return make(s.mode, [r.x, r.y], r);
         if (s.mode === "rect") return {id:"preview", kind:"graphic", points:[[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h], [r.x, r.y]], closed:true};
         return s.mode === "image" ? make("image", [r.x, r.y], {w:r.w, h:r.h, src:o.src}) : make("textframe", [r.x, r.y], {w:r.w, h:r.h, text:"", note:s.mode === "note"});
       }
@@ -201,6 +223,12 @@ globalThis.WaffleSchObjectTools = (() => {
       case "port": case "offsheet": push(make(s.mode, p, {...o, angle:s.angle})); globalThis.WaffleSchPlace?.placed(s.mode, o); ctx.info(o.text + " next. Tab edits; Escape or right-click ends."); break;
       case "busentry": {const f = fitEntry(p, s.angle); push(make("busentry", f.at, {angle:f.angle})); break;}
       case "noerc": push(make("noerc", p)); break;
+      case "directive": {
+        const item = make("directive", p, {...o, angle:s.angle});
+        ctx.edit(() => ctx.doc().items.push(item), "Place directive", [item]);
+        ctx.info(S.directiveText(item) + " placed. Tab edits; Escape or right-click ends.");
+        break;
+      }
       case "text": push({id:A.id(), kind:"label", x:p[0], y:p[1], text:o.text, ...(s.angle ? {angle:s.angle} : {})}); break;
       case "sheetsymbol": {
         const child = A.childSheet(ctx.project(), doc, {sheet:o.sheet});
@@ -210,15 +238,26 @@ globalThis.WaffleSchObjectTools = (() => {
         push(item); ctx.setTool("select"); ctx.choose?.(item.id); ctx.info(item.name + " placed" + (item.entries.length ? " with " + item.entries.length + " entries" : "") + ".");
         break;
       }
-      case "entry": return withForms((forms, host) => forms.sheetEntry(host, p));
-      case "bus": case "line": case "polygon":
+      case "harnessconnector": {
+        const item = make("harnessconnector", p, o);
+        push(item); ctx.setTool("select"); ctx.choose?.(item.id);
+        ctx.info("Harness connector " + item.harnessType + " placed with " + item.entries.length + " entries.");
+        break;
+      }
+      case "entry": case "harnessentry": return withForms((forms, host) => forms[s.mode === "entry" ? "sheetEntry" : "harnessEntry"](host, p));
+      case "bus": case "signalharness": case "line": case "polygon":
         if (P.length && A.same(P.at(-1), p)) {finish(); return;}
-        if (s.mode === "bus" && P.length) P.push(...A.pathBetween(P.at(-1), p).slice(1)); else P.push(p);
+        if ((s.mode === "bus" || s.mode === "signalharness") && P.length) P.push(...A.pathBetween(P.at(-1), p).slice(1)); else P.push(p);
         ctx.draw(); break;
-      case "frame": case "rect": case "textframe": case "note": case "image": {
+      case "frame": case "rect": case "textframe": case "note": case "image": case "compilemask": case "blanket": {
         if (!P.length) {P.push(p); ctx.draw(); return;}
         const r = rect(P[0], p); s.points = [];
         if (r.w < 1e-6 || r.h < 1e-6) {ctx.info("Click a different opposite corner."); return;}
+        if (s.mode === "compilemask" || s.mode === "blanket") {
+          const item = make(s.mode, [r.x, r.y], r);
+          ctx.edit(() => doc.items.push(item), "Place " + (s.mode === "compilemask" ? "compile mask" : "blanket"), [item]);
+          ctx.setTool("select"); ctx.choose?.(item.id); break;
+        }
         if (s.mode === "frame") {
           const answer = await ask("Place frame", [{key:"name", label:"Name", value:"Frame", required:true, maxLength:300}]);
           if (!answer?.name || ctx.doc() !== doc || state !== s) return;
@@ -246,7 +285,7 @@ globalThis.WaffleSchObjectTools = (() => {
     if (!state || !state.points.length) return false;
     const s = state, P = s.points;
     s.points = [];
-    if (s.mode === "bus" && P.length > 1) push(make("bus", P[0], {points:P}));
+    if ((s.mode === "bus" || s.mode === "signalharness") && P.length > 1) push(make(s.mode, P[0], {points:P}));
     else if (s.mode === "line" && P.length > 1) push({id:A.id(), kind:"graphic", points:P});
     else if (s.mode === "polygon" && P.length > 2) push({id:A.id(), kind:"graphic", points:[...P, P[0]], closed:true, fill:true});
     else ctx.draw();
