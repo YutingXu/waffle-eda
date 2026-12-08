@@ -697,93 +697,74 @@ globalThis.WaffleContextMenu = (() => {
   // other projects are open in the window, closing switches to an adjacent open project; closing the last project
   // returns to the empty starter and Home. Answers only record: a Discard deletes the import's recovery copy at
   // the commit, so a later Cancel keeps it. The closed project is no longer reopened at the next launch.
+  const closingProjects = new Set();
   async function closeProject(host, targetId = null) {
     const list = host.projects?.() || [];
     if (list.length <= 1 && host.isStarter?.()) return true;
     const entry = targetId != null ? host.projectEntryInfo?.(targetId) : host.projectEntryInfo?.();
     if (targetId != null && !entry) return false;
-    let returnToId = null;
-    if (entry && !entry.active) {
-      if (!entry.dirty && !entry.imported) {
-        lastCtx = null;
-        if (!host.closeProjectEntry?.(entry.id)) return false;
-        host.info?.("Closed " + entry.name);
-        return true;
-      }
-      if (!entry.imported) {
-        const S = globalThis.WaffleShell, p = document.createElement("p");
-        p.textContent = "Your changes to “" + entry.name + "” are lost if you close it without saving.";
-        const choice = S?.dialog ? await S.dialog({title:"Save changes to “" + entry.name + "” before closing?", body:[p], className:"close-project-dialog",
-          actions:[{label:"Cancel"}, {label:"Don’t Save"}, {label:"Save", primary:true}]}).done : (globalThis.confirm?.("Close " + entry.name + " without saving?") ? "Don’t Save" : null);
-        if (!choice || choice === "Cancel") return false;
-        if (choice === "Don’t Save") {
-          lastCtx = null;
-          if (!host.closeProjectEntry?.(entry.id)) return false;
-          host.info?.("Closed " + entry.name);
-          return true;
-        }
-        returnToId = host.activeProjectId?.();
-        if (!await host.activateProject?.(entry.id) || host.activeProjectId?.() !== entry.id) return false;
-        const save = await host.saveProject?.();
-        if (!host.projectEntryInfo?.(entry.id)) return true;
-        if (save === false || host.activeProjectId?.() !== entry.id || host.isDirty()) {
-          if (returnToId && host.projects?.().some(p => p.id === returnToId)) await host.activateProject?.(returnToId);
-          return false;
-        }
-        lastCtx = null;
-        if ((host.projects?.()?.length || 1) > 1) {
-          if (!host.closeProjectEntry?.(entry.id)) return false;
-          host.info?.("Closed " + entry.name);
-          if (returnToId && host.activeProjectId?.() !== returnToId && host.projects?.().some(p => p.id === returnToId))
-            await host.activateProject?.(returnToId);
-          return true;
-        }
-        const empty = globalThis.Waffle.project("Untitled", globalThis.WaffleParts?.catalogue || []);
-        if (!await host.replaceProject(empty, {copy:true, starter:true, force:true, closeProject:true})) return false;
-        globalThis.WaffleAutosave?.closed?.();
-        host.info?.("Closed " + entry.name);
-        host.act("start-page");
-        return true;
-      }
-      returnToId = host.activeProjectId?.();
-      if (!await host.activateProject?.(entry.id) || host.activeProjectId?.() !== entry.id) return false;
-    }
-    const name = host.project().name || "Untitled";
-    const t = globalThis.WaffleLeaveProject.begin(host, {reason:"close", prompt});
-    try {
-      if (!await t.ask()) {
-        if (returnToId && host.projects?.().some(p => p.id === returnToId)) await host.activateProject?.(returnToId);
-        return false;
-      }
-      if ((host.projects?.()?.length || 1) > 1) {
-        if (!await t.ready() || !t.current()) {
-          if (returnToId && host.projects?.().some(p => p.id === returnToId)) await host.activateProject?.(returnToId);
-          return false;
-        }
-        lastCtx = null;
-        if (!host.closeProjectEntry?.(host.activeProjectId?.())) return false;
-        t.commit();
-        host.info?.("Closed " + name);
-        if (returnToId && host.activeProjectId?.() !== returnToId && host.projects?.().some(p => p.id === returnToId))
-          await host.activateProject?.(returnToId);
-        return true;
-      }
+    const lockKey = entry?.id || "__active__";
+    if (closingProjects.has(lockKey)) return false;
+    closingProjects.add(lockKey);
+    const session = entry ? host.session?.(entry.id) || null : host.activeSession?.() || null;
+    const startedInactive = !!(entry && !entry.active);
+    const startActiveId = startedInactive ? host.activeProjectId?.() || null : null;
+    const restoreReturnTo = async () => {
+      if (startActiveId && host.activeProjectId?.() !== startActiveId && host.projects?.().some(p => p.id === startActiveId))
+        await host.activateProject?.(startActiveId);
+    };
+    const closeEntry = (id, label, onCommit) => {
+      lastCtx = null;
+      if (!host.closeProjectEntry?.(id)) return false;
+      onCommit?.();
+      host.info?.("Closed " + label);
+      return true;
+    };
+    const closeLastProject = async (label, extra) => {
       lastCtx = null;
       const empty = globalThis.Waffle.project("Untitled", globalThis.WaffleParts?.catalogue || []);
-      if (!t.current() || !await host.replaceProject(empty, {copy:true, starter:true, leave:t, current:t.current, closeProject:true})) return false;
+      if (!await host.replaceProject(empty, {copy:true, starter:true, closeProject:true, ...extra})) return false;
       globalThis.WaffleAutosave?.closed?.();
-      host.info?.("Closed " + name);
+      host.info?.("Closed " + label);
       host.act("start-page");
       return true;
-    } finally { t.cancel(); }
-    async function prompt() {
-      const S = globalThis.WaffleShell, p = document.createElement("p");
-      p.textContent = "Your changes to “" + name + "” are lost if you close it without saving.";
-      const choice = S?.dialog ? await S.dialog({title:"Save changes to “" + name + "” before closing?", body:[p], className:"close-project-dialog",
-        actions:[{label:"Cancel"}, {label:"Don’t Save"}, {label:"Save", primary:true}]}).done : (globalThis.confirm?.("Close " + name + " without saving?") ? "Don’t Save" : null);
-      if (!t.current()) return false;
-      if (choice === "Save") return await host.saveProject?.() !== false && t.current() && !host.isDirty();
-      return choice === "Don’t Save";
+    };
+    try {
+      const t = globalThis.WaffleLeaveProject.begin(host, {
+        ...(session ? {session} : {}),
+        reason: "close",
+        async prompt({name}) {
+          const choice = await globalThis.WaffleLeaveProject.confirmSave(name);
+          if (!t.current()) return false;
+          if (choice !== "Save") return choice === "Don’t Save";
+          if (t.inactive && (!await host.activateProject?.(session.id) || host.activeProjectId?.() !== session.id)) return false;
+          return await host.saveProject?.() !== false && t.current() && !host.isDirty();
+        }
+      });
+      try {
+        if (!await t.ask()) {
+          await restoreReturnTo();
+          return false;
+        }
+        const label = (session?.name || host.project?.()?.name) || "Untitled";
+        if ((host.projects?.()?.length || 1) > 1) {
+          if (!await t.ready() || !t.current()) {
+            await restoreReturnTo();
+            return false;
+          }
+          const id = session?.id || host.activeProjectId?.();
+          if (!closeEntry(id, label, () => t.commit())) {
+            await restoreReturnTo();
+            return false;
+          }
+          await restoreReturnTo();
+          return true;
+        }
+        if (!t.current()) return false;
+        return await closeLastProject(label, {leave:t, current:t.current});
+      } finally { t.cancel(); }
+    } finally {
+      closingProjects.delete(lockKey);
     }
   }
   // Add Existing to Project…: a schematic, board or library document joins the open project.

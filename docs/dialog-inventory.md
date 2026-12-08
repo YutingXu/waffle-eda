@@ -140,7 +140,8 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/macros/macros-ui.js | shell | 4 | Macros: delete, import, run parameters and export |
 | app/packages/query/query-ui.js | shell | 2 | Query: save or rename a saved group and delete it |
 | app/shell/project-io-staging/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |
-| app/shell/workbench/context-menu.js | shell | 2 | Save before closing a project and DRC rule explanation |
+| app/shell/workbench/context-menu.js | shell | 1 | DRC rule explanation |
+| app/shell/project-io-staging/leave-project.js | shell | 1 | Save before leaving or closing a project |
 | app/packages/pcb-editing/component-classes.js | shell | 1 | Rename component class |
 | app/packages/datasheets/datasheet-reader.js | shell | 2 | Download a datasheet and Embed a datasheet |
 | app/shell/navigation/doc-tabs.js | shell | 1 | Save before closing one or more document tabs |

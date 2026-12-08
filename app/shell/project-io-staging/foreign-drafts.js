@@ -340,44 +340,63 @@ globalThis.WaffleForeignDrafts = (() => {
       return same();
     });
   }
-  async function resolveClose(host,pending,choice,deferDiscard=false) {
-    const same=()=>pendingOf(host)?.id===pending.id;
+  async function resolveClose(host,pending,choice,deferDiscard=false,session=null) {
+    const isInactive=()=>!!(session && host?.activeSession && session!==host.activeSession());
+    const same=()=>isInactive() ? (!session.disposed && session.imported?.id===pending.id) : pendingOf(host)?.id===pending.id;
+    const rev=()=>isInactive() ? session.revision : host.revision();
     if (!same() || !["save","keep","discard"].includes(choice)) return false;
-    if (choice==="save") return await host.saveProject()!==false && !host.isDirty() && (!pendingOf(host) || same());
+    if (choice==="save") {
+      if (isInactive() && (!await host.activateProject?.(session.id) || host.activeProjectId?.()!==session.id)) return false;
+      return await host.saveProject()!==false && !host.isDirty() && (!pendingOf(host) || pendingOf(host).id===pending.id);
+    }
     const record=sessionRecord(pending);
-    if (choice==="discard") { record.discardRevision=host.revision(); return deferDiscard || finishReview(host,pending.id); }
-    if (!await flush(host)) return false;
+    if (choice==="discard") { record.discardRevision=rev(); return deferDiscard || finishReview(host,pending.id); }
+    if (!isInactive()) {
+      if (!await flush(host)) return false;
+    } else {
+      const entries=G.WaffleImportReports?.retainedForSession?.(session.fileSession) || (pending.entry ? [pending.entry] : []);
+      const ok=await serialized(record,async () => {
+        if (!same()) return false;
+        const r=rev();
+        if (record.model===session.project && record.revision===r && record.head) return true;
+        return checkpoint(record,pending,session.project,entries,r,same);
+      });
+      if (!ok) return false;
+    }
     return serialized(record,async () => {
-      if (!same() || record.revision!==host.revision()) return false;
+      if (!same() || record.revision!==rev() || !record.head) return false;
       const head={...record.head,kept:true,stamp:crypto.randomUUID()};
       await scopes().write(scope,pending.id,record.head.stamp,head);
       record.head=head;
-      return same() && record.revision===host.revision();
+      return same() && record.revision===rev();
     });
   }
-  function review(host=G.WaffleNavHost,deferDiscard=false) {
-    const pending=pendingOf(host);
+  function review(host=G.WaffleNavHost,deferDiscard=false,session=null) {
+    const inactive=!!(session && host?.activeSession && session!==host.activeSession());
+    const pending=inactive ? session.imported : (session?.imported || pendingOf(host));
     if (!pending) return Promise.resolve(false);
     if (reviews.has(pending.id)) return reviews.get(pending.id);
-    const work=G.WaffleForeignDraftUI.closeChoice(pending).then(c=>resolveClose(host,pending,c,deferDiscard))
+    const work=G.WaffleForeignDraftUI.closeChoice(pending).then(c=>resolveClose(host,pending,c,deferDiscard,session))
       .catch(e=>{host.info?.(e.message);return false;}).finally(()=>reviews.delete(pending.id));
     reviews.set(pending.id,work); return work;
   }
   // Leaving the project (shell/project-io-staging/leave-project.js): the review only records its answer. Save saves now and Keep keeps
   // the recovery copy for later; Discard deletes the copy at the commit, so a later Cancel (or an open that fails)
   // keeps it. An answer holds for the authored revision it was given about: an edit made since asks again (a repour does not).
-  const LP=G.WaffleLeaveProject, ANSWER="foreign-drafts", authored=host=>host.authoredRevision?.() ?? host.revision();
+  const LP=G.WaffleLeaveProject, ANSWER="foreign-drafts";
   LP?.register(ANSWER,{order:LP.order.foreign,
     ask(t) {
-      const host=t.host,pending=pendingOf(host);
-      if (t.sameProject || t.settled || !pending || !needsReview(host)) return true;
+      const host=t.host, inactive=t.inactive;
+      const pending=inactive ? t.session?.imported : pendingOf(host);
+      const needs=inactive ? !!t.session?.needsForeignReview?.() : needsReview(host);
+      if (t.sameProject || t.settled || !pending || !needs) return true;
       const held=t.answers.get(ANSWER);
-      if (held?.id===pending.id && held.revision===authored(host)) return true;
+      if (held?.id===pending.id && held.revision===t.revision) return true;
       if (held?.discard) delete held.record.discardRevision;
-      return review(host,true).then(ok=>{
+      return review(host,true,t.session || null).then(ok=>{
         if (!ok) return false;
         const record=sessionRecord(pending);
-        t.answers.set(ANSWER,{id:pending.id,pending,record,revision:authored(host),discard:record.discardRevision!==undefined});
+        t.answers.set(ANSWER,{id:pending.id,pending,record,revision:t.revision,discard:record.discardRevision!==undefined});
         return true;
       });
     },
