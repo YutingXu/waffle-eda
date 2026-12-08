@@ -38,7 +38,8 @@ globalThis.WafflePrefs = (() => {
     "routing.cornerStyle": "last", "routing.conflictMode": "last", "routing.glossEffort": "weak", "routing.pushVias": true,
     "routing.neckDown": true, "routing.jitterTolerance": 100, "routing.liveReturnPath": true,
     "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
-    "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false
+    "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false,
+    "adaptive.enabled":true,"adaptive.timing":true,"adaptive.prewarm":true,"adaptive.suppression":true,"adaptive.namingPrior":true,"adaptive.contextualSearch":true
   });
   // Butter features ("butter.<feature>") start off; GRADUATED entries default to true (mirrored by GRADUATED_BUTTER in mcp/server.py).
   const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets", "drop", "odb"]);
@@ -193,20 +194,22 @@ globalThis.WafflePrefs = (() => {
   const LIVE = /^(pcb\.(rerouteOnDrag|smartGuides|hud|designatorsFollow|trackWidth|showRatsnest)|schematic\.hopOvers|routing\.liveReturnPath)$/;
   // Where each preference is read. tests/prefs-wiring.cjs checks every key a page shows is listed
   // here and that each file named reads that key; "prefs.js" readers are checked by behaviour.
+  const RP = "shell/prefs-theme-i18n/prefs.js", RF = "packages/pcb-routing/route-feel.js", RA = Object.freeze(["kernel/runtime/adaptive.js"]);
   const READERS = Object.freeze({
     "general.units": ["shell/workbench/editor.js", "packages/editor-tools/templates.js"], "general.autosave": ["shell/project-io-staging/autosave.js", "shell/project-io-staging/folder-drafts.js"], "general.autosaveMinutes": ["shell/project-io-staging/folder-drafts.js"],
-    "general.autoIncrement": ["packages/schematic-authoring/sch-place.js", "shell/workbench/editor.js"], "general.startPage": ["shell/prefs-theme-i18n/prefs.js"], "general.language": ["shell/prefs-theme-i18n/i18n.js"],
-    "schematic.grid": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "schematic.visibleGrid": ["shell/prefs-theme-i18n/prefs.js"], "schematic.visibleGridStyle": ["shell/prefs-theme-i18n/prefs.js"], "schematic.electricalGrid": ["shell/prefs-theme-i18n/prefs.js"], "schematic.electricalGridOn": ["shell/prefs-theme-i18n/prefs.js"], "schematic.autoJunctions": ["shell/prefs-theme-i18n/prefs.js", "packages/schematic-authoring/wire-edit.js"], "schematic.autoSplitWire": ["packages/schematic-authoring/wire-edit.js"], "schematic.hopOvers": ["shell/prefs-theme-i18n/prefs.js", "shell/workbench/editor.js"], "schematic.convertSpecialStrings": ["packages/schematic-authoring/sch-appearance.js"],
-    "schematic.sheetSize": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "schematic.orientation": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "schematic.titleBlock": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"],
+    "general.autoIncrement": ["packages/schematic-authoring/sch-place.js", "shell/workbench/editor.js"], "general.startPage": [RP], "general.language": ["shell/prefs-theme-i18n/i18n.js"],
+    "schematic.grid": [RP, "packages/editor-tools/templates.js"], "schematic.visibleGrid": [RP], "schematic.visibleGridStyle": [RP], "schematic.electricalGrid": [RP], "schematic.electricalGridOn": [RP], "schematic.autoJunctions": [RP, "packages/schematic-authoring/wire-edit.js"], "schematic.autoSplitWire": ["packages/schematic-authoring/wire-edit.js"], "schematic.hopOvers": [RP, "shell/workbench/editor.js"], "schematic.convertSpecialStrings": ["packages/schematic-authoring/sch-appearance.js"],
+    "schematic.sheetSize": [RP, "packages/editor-tools/templates.js"], "schematic.orientation": [RP, "packages/editor-tools/templates.js"], "schematic.titleBlock": [RP, "packages/editor-tools/templates.js"],
     "schematic.afterUpdatePcb": ["packages/eco-netlist/eco.js"], "schematic.singleNegation": ["packages/schematic-authoring/sch-appearance.js"],
-    "pcb.grid": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "pcb.snapGrid": ["shell/prefs-theme-i18n/prefs.js"], "pcb.snapObjects": ["shell/prefs-theme-i18n/prefs.js", "packages/pcb-editing/pcb-edit.js"], "pcb.snapRadius": ["shell/prefs-theme-i18n/prefs.js"],
+    "pcb.grid": [RP, "packages/editor-tools/templates.js"], "pcb.snapGrid": [RP], "pcb.snapObjects": [RP, "packages/pcb-editing/pcb-edit.js"], "pcb.snapRadius": [RP],
     "pcb.rerouteOnDrag": ["shell/workbench/editor.js"], "pcb.smartGuides": ["shell/workbench/editor.js"], "pcb.hud": ["shell/workbench/editor.js"], "pcb.showRatsnest": ["shell/workbench/editor.js"], "pcb.designatorsFollow": ["shell/workbench/editor.js"],
     "pcb.trackWidth": ["packages/pcb-routing/router.js", "shell/workbench/editor.js"], "pcb.viaDiameter": ["packages/pcb-routing/router.js"], "pcb.viaDrill": ["packages/pcb-routing/router.js"], "pcb.importRules": ["packages/translator-worker/import-rules.js"],
     "pcb.livePours": ["packages/pcb-pours/polygon-pour.js"], "pcb.livePourDrag": ["packages/pcb-pours/polygon-pour.js"],
-    "routing.spaceCyclesCorner": ["packages/pcb-routing/route-feel.js"], "routing.padEntry": ["packages/pcb-routing/route-feel.js"], "routing.snapLabels": ["packages/pcb-routing/route-feel.js"], "routing.cornerGlyph": ["packages/pcb-routing/route-feel.js"],
-    "routing.cornerStyle": ["packages/pcb-routing/route-feel.js"], "routing.conflictMode": ["packages/pcb-routing/route-feel.js"], "routing.glossEffort": ["packages/pcb-routing/route-feel.js"], "routing.pushVias": ["packages/pcb-routing/route-feel.js"], "routing.neckDown": ["packages/pcb-routing/route-feel.js"], "routing.jitterTolerance": ["packages/pcb-routing/route-feel.js"], "routing.liveReturnPath": ["packages/pcb-routing/route-feel.js", "packages/si/return-path.js"],
+    "routing.spaceCyclesCorner": [RF], "routing.padEntry": [RF], "routing.snapLabels": [RF], "routing.cornerGlyph": [RF],
+    "routing.cornerStyle": [RF], "routing.conflictMode": [RF], "routing.glossEffort": [RF], "routing.pushVias": [RF], "routing.neckDown": [RF], "routing.jitterTolerance": [RF], "routing.liveReturnPath": [RF, "packages/si/return-path.js"],
     "routing.dragReroute": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteCap": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteDepth": ["packages/pcb-routing/drag-reroute.js"],
-    "checks.courtyard": ["packages/drc/rules.js"], "library.starterInNewProjects": ["shell/workbench/start-page.js"], "general.layoutByKind": ["shell/workbench/dock.js"], "keyboard.peekCheatsheet": ["packages/onboarding-compat/vscode-keys.js"]
+    "checks.courtyard": ["packages/drc/rules.js"], "library.starterInNewProjects": ["shell/workbench/start-page.js"], "general.layoutByKind": ["shell/workbench/dock.js"], "keyboard.peekCheatsheet": ["packages/onboarding-compat/vscode-keys.js"],
+    "adaptive.enabled": RA, "adaptive.timing": RA, "adaptive.prewarm": RA, "adaptive.suppression": RA, "adaptive.namingPrior": RA, "adaptive.contextualSearch": RA
   });
   // Auto-junctions: delegates to WaffleWireEdit.autoJunctions when loaded (handles single or multiple wires).
   function junctions(doc, wire, opts = {}) {
@@ -768,11 +771,12 @@ globalThis.WafflePrefs = (() => {
     if (!focusedSection) (page ? pagePicker : ui.search)?.focus();
     const waitingForSection = !focusedSection && Object.hasOwn(parents,page);
     const initialFocus = doc.activeElement;
+    const L = globalThis.WaffleLazy;
     const modules = ["WaffleCanvasGPUPref", "WaffleExtensionDev", "WaffleCollabPresence", "WaffleCamera",
-      "WaffleChecks", "WaffleInsightsUI", "WaffleExternalTools", "WaffleClipHistory", "WaffleHistoryPanel", "WaffleRouteSuggest"];
+      "WaffleChecks", "WaffleInsightsUI", "WaffleExternalTools", "WaffleClipHistory", "WaffleHistoryPanel", "WaffleRouteSuggest", "WaffleAdaptivePrefs"];
     if (page === "search") modules.push("WafflePalettePersonal");
     const missing = modules.filter(name => !globalThis[name]);
-    if (missing.length && globalThis.WaffleLazy) Promise.allSettled(missing.map(name => globalThis.WaffleLazy.need(name))).then(() => {
+    if (missing.length && L) Promise.allSettled(missing.map(name => L.need(name))).then(() => {
       if (!dialog.open || request !== opening) return;
       const requested = pendingPage;
       const restoreSectionFocus = requested && waitingForSection && doc.activeElement === initialFocus;

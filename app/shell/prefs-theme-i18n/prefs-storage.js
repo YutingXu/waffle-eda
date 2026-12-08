@@ -37,7 +37,9 @@ globalThis.WafflePrefsStorage = (() => {
     // Exported with the panel layout by prefs.js; Reset all clears them here.
     "atrium.collapsed-sections", "atrium.collapsed-panels", "atrium.pcbView.v1",
     // Review notes: which note kinds each sheet shows or hides.
-    "waffle.notes.sheet."]);
+    "waffle.notes.sheet.",
+    // Adaptive processing: device-local timing and learned habits (reset clears; never exported by settings sync).
+    "waffle.adaptive.timing.v1", "waffle.adaptive.habits.v1"]);
 
   // Reset also removes the old Last Opened history, which used local project paths as keys.
   add("state", ["atrium.git.seen.v1"]);
@@ -84,10 +86,14 @@ globalThis.WafflePrefsStorage = (() => {
   // Preferences, the appearance, the panel layout and every registered key go back to the defaults.
   // The key map has its own Reset all (Keyboard shortcuts), so custom bindings are kept.
   function resetAll() {
+    const before = keys();
     try { G.WafflePrefs?.reset?.(); } catch {}
     try { G.WaffleTheme?.reset?.(); } catch {}
     try { G.WafflePCBAppearance?.reset?.(); } catch {}
-    return clear();
+    try { G.WaffleAdaptive?.clear?.("all", {includeDomains: true}); } catch {}
+    try { G.WaffleRouteHabits?.resetAll?.() ?? G.WaffleRouteHabits?.reset?.(G.WaffleNavHost?.project?.()); } catch {}
+    const after = clear();
+    return [...new Set([...before, ...after])].sort();
   }
   // Preferences › General › Settings sync: the Reset all settings row.
   function render(group, api) {

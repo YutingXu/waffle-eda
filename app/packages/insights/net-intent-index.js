@@ -282,6 +282,20 @@ globalThis.WaffleNetIntentIndex = (() => {
     return s.stem + (neg ? s.sign === "P" || s.sign === "PP" ? "N" : "-" : s.sign) + body;
   }
   const railId = s => renderRail(3.3, s) + " · " + renderRail(5, s);
+  function parseRailPrior(v) {
+    if (plain(v) && typeof v.stem === "string" && /^(?:[A-Z][A-Z0-9]{0,31}[_\-.])?$/.test(v.stem) &&
+        ["", "+", "P", "PP"].includes(v.sign) && (v.mark === "V" || v.mark === ".")) {
+      return {stem: v.stem, sign: v.sign, mark: v.mark, zero: !!v.zero};
+    }
+    if (typeof v === "string") {
+      const parts = v.split("·").map(x => x.trim()).filter(Boolean);
+      const a = parts[0] && railStyleOf(parts[0]);
+      if (!a || !["", "+", "P", "PP"].includes(a.sign)) return null;
+      const b = parts[1] && railStyleOf(parts[1]);
+      return {stem: a.stem, sign: a.sign, mark: a.mark || "V", zero: !!(b ? b.zero : a.zero)};
+    }
+    return null;
+  }
   /** @type {[string, RegExp][]} */
   const LOW_STYLES = [["\\", /^\\(?!\\)/], ["~{}", /^~\{/],["/", /^\//], ["!", /^!/], ["#", /#$/], ["n", /^n[A-Z]/], ["_N", /[_\-]N$/], ["n suffix", /[A-Z]n$/], ["_B", /[_\-]B$/], ["_L", /[_\-]L$/], ["X", /^X[A-Z]/]];
   const lowStyleOf = name => LOW_STYLES.find(([, re]) => re.test(name))?.[0] || null;
@@ -303,12 +317,21 @@ globalThis.WaffleNetIntentIndex = (() => {
       describe: describe?.(value) ?? value};
   }
   const convMemo = new WeakMap();
+  const observedConvSig = new WeakMap();
   function conventions(project, F) {
     F ||= facts(project);
     const raw = project?.signals?.conventions, sigs = project?.signals?.signals || null;
+    let adaptiveOn = false, prior = null, priorSig = "";
+    try {
+      adaptiveOn = !!G.WaffleAdaptive?.enabled?.("namingPrior");
+      if (adaptiveOn) {
+        prior = G.WaffleAdaptive?.naming?.prior?.() || null;
+        if (plain(prior)) priorSig = JSON.stringify(prior); else prior = null;
+      }
+    } catch { adaptiveOn = false; prior = null; priorSig = ""; }
     const old = project && convMemo.get(project);
     // (the conventions read the names of the nets, in order: facts of the same shape name the same)
-    if (old && (old.F === F || old.F.shape === F.shape) && old.raw === raw && old.sigs === sigs) { old.F = F; return old.out; }
+    if (old && (old.F === F || old.F.shape === F.shape) && old.raw === raw && old.sigs === sigs && old.priorSig === priorSig) { old.F = F; return old.out; }
     const stored = storedConventions(project), group = selectedGroup(raw), grouped = withGroup(stored, group);
     /** @returns {[Map<any, number>, Map<any, string[]>]} counts and examples by value */
     const tally = () => [new Map(), new Map()], NI = N();
@@ -353,18 +376,54 @@ globalThis.WaffleNetIntentIndex = (() => {
     const lone = card("loneN", loneN[0], loneN[1], {keep: {}, forget: [], ...stored}, v => v);
     const keptRail = plain(grouped.keep.rail) ? grouped.keep.rail : null;
     if (keptRail) railStyles.set(railId(keptRail), keptRail);
-    const pick = id => { const c = learned.find(x => x.id === id); return c.applied ? c.value : null; };
+    const cardOf = id => learned.find(x => x.id === id);
+    const pick = id => { const c = cardOf(id); return c.applied ? c.value : null; };
     // Spelling for completion: also a unanimous style seen fewer than MIN times (one 3V3 port is enough to
     // write 1V8, not +1.8V); a forgotten one is not used.
-    const style = id => { const c = learned.find(x => x.id === id); return c.applied || c.status === "seen" && c.agree >= AGREE ? c.value : null; };
+    const style = id => { const c = cardOf(id); return c.applied || c.status === "seen" && c.agree >= AGREE ? c.value : null; };
+    if (adaptiveOn) {
+      const observed = {};
+      for (const c of learned) {
+        if (c.status !== "learned" && c.status !== "kept") continue;
+        const tok = c.id === "rail" ? (c.value || (keptRail ? railId(keptRail) : null)) : c.value;
+        if (typeof tok === "string" && tok) observed[c.id] = tok;
+      }
+      if (stored.raw.loneN) observed.loneN = stored.loneN;
+      else if (lone.status === "learned" && lone.value) observed.loneN = lone.value;
+      if (Object.keys(observed).length) {
+        const sig = JSON.stringify(observed);
+        if (!project || observedConvSig.get(project) !== sig) {
+          if (project) observedConvSig.set(project, sig);
+          try { G.WaffleAdaptive?.naming?.observe?.(observed); } catch { /* adaptive optional */ }
+          try {
+            const nextPrior = G.WaffleAdaptive?.naming?.prior?.() || null;
+            prior = plain(nextPrior) ? nextPrior : null;
+            priorSig = prior ? JSON.stringify(prior) : "";
+          } catch { prior = null; priorSig = ""; }
+        }
+      }
+    }
+    const priorAllowed = id => { const c = cardOf(id); return !!c && c.status !== "kept" && c.status !== "group" && c.status !== "forgotten" && c.status !== "learned"; };
+    const projRail = keptRail || (style("rail") ? railStyles.get(style("rail")) : null);
+    const effRail = projRail || (prior && priorAllowed("rail") && prior.rail != null ? parseRailPrior(prior.rail) : null);
+    const projLow = style("activeLow");
+    const effLow = projLow || (prior && priorAllowed("activeLow") && typeof prior.activeLow === "string" && STYLES.activeLow.includes(prior.activeLow) ? prior.activeLow : null);
+    const projPair = pick("pair");
+    const effPair = projPair || (prior && priorAllowed("pair") && typeof prior.pair === "string" && STYLES.pair.includes(prior.pair) ? prior.pair : null);
+    const projBus = pick("bus");
+    const effBus = projBus || (prior && priorAllowed("bus") && typeof prior.bus === "string" && STYLES.bus.includes(prior.bus) ? prior.bus : null);
+    const projCase = pick("case");
+    const effCase = projCase || (prior && priorAllowed("case") && (prior.case === "upper" || prior.case === "mixed") ? prior.case : null);
+    const effLoneN = grouped.raw.loneN ? grouped.loneN : lone.status === "learned" ? lone.value
+      : prior && lone.status !== "forgotten" && (prior.loneN === "pair" || prior.loneN === "activeLow") ? prior.loneN : "activeLow";
     const effective = {
-      rail: keptRail || (style("rail") ? railStyles.get(style("rail")) : null),
-      activeLow: style("activeLow"), pairs: pick("pair") ? [pick("pair")] : [], bus: pick("bus"), upper: pick("case") === "upper",
-      loneN: grouped.raw.loneN ? grouped.loneN : lone.status === "learned" ? lone.value : "activeLow",
+      rail: effRail,
+      activeLow: effLow, pairs: effPair ? [effPair] : [], bus: effBus, upper: effCase === "upper",
+      loneN: effLoneN,
       rs485: grouped.rs485, stems: grouped.stems, never: grouped.never, tally: stored.tally
     };
     const out = {stored, learned, localCards, loneN: lone, effective, railStyles, group};
-    if (project) convMemo.set(project, {F, raw, sigs, out});
+    if (project) convMemo.set(project, {F, raw, sigs, priorSig, out});
     return out;
   }
   const EMPTY = Object.freeze({rail: null, activeLow: null, pairs: [], bus: null, upper: false, loneN: "activeLow", rs485: "A",

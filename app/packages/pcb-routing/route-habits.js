@@ -26,6 +26,9 @@ globalThis.WaffleRouteHabits = (() => {
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const r3 = v => Math.round(v * 1000) / 1000;
   const storage = (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
+  const store = () => { try { return globalThis.localStorage || storage || null; } catch { return storage || null; } };
+  const BAD_KEY = new Set(["__proto__", "constructor", "prototype"]);
+  const safeKey = k => typeof k === "string" && !BAD_KEY.has(k);
   const listeners = new Set();
   function empty() { return {format: FORMAT, version: VERSION, routes: 0, updated: null, classes: {}, dirs: {}, corners: {"45": 0, "90": 0, any: 0, arc: 0}, exit: {long: 0, short: 0}, fanout: {out: 0, in: 0}, spacing: {samples: 0, extra: 0}}; }
   // Accepts any older or partial profile; unknown fields are dropped.
@@ -33,12 +36,15 @@ globalThis.WaffleRouteHabits = (() => {
     const out = empty();
     if (!p || typeof p !== "object" || p.format !== FORMAT) return out;
     out.routes = finite(p.routes) ? Math.max(0, p.routes) : 0; out.updated = typeof p.updated === "string" ? p.updated.slice(0, 32) : null;
-    const num = o => Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {}).filter(([k, v]) => k.length < 64 && finite(v) && v >= 0).slice(0, 64));
+    const num = o => Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {}).filter(([k, v]) => safeKey(k) && k.length < 64 && finite(v) && v >= 0).slice(0, 64));
     for (const [cls, c] of Object.entries(p.classes && typeof p.classes === "object" ? p.classes : {}).slice(0, 64)) {
-      if (typeof cls !== "string" || cls.length > 128 || !c || typeof c !== "object") continue;
+      if (!safeKey(cls) || cls.length > 128 || !c || typeof c !== "object") continue;
       out.classes[cls] = {routes: finite(c.routes) ? c.routes : 0, vias: finite(c.vias) ? c.vias : 0, layers: num(c.layers), widths: num(c.widths), neck: {seen: finite(c.neck?.seen) ? c.neck.seen : 0, necked: finite(c.neck?.necked) ? c.neck.necked : 0}};
     }
-    for (const [L, d] of Object.entries(p.dirs && typeof p.dirs === "object" ? p.dirs : {}).slice(0, 130)) out.dirs[L] = {h: finite(d?.h) ? d.h : 0, v: finite(d?.v) ? d.v : 0, d: finite(d?.d) ? d.d : 0};
+    for (const [L, d] of Object.entries(p.dirs && typeof p.dirs === "object" ? p.dirs : {}).slice(0, 130)) {
+      if (!safeKey(L) || L.length > 64) continue;
+      out.dirs[L] = {h: finite(d?.h) ? d.h : 0, v: finite(d?.v) ? d.v : 0, d: finite(d?.d) ? d.d : 0};
+    }
     Object.assign(out.corners, num(p.corners)); Object.assign(out.exit, num(p.exit)); Object.assign(out.fanout, num(p.fanout));
     if (finite(p.spacing?.samples)) out.spacing = {samples: p.spacing.samples, extra: finite(p.spacing.extra) ? p.spacing.extra : 0};
     return out;
@@ -46,7 +52,7 @@ globalThis.WaffleRouteHabits = (() => {
 
   // ------------------------------------------------------------------ storage
   const pref = (k, d) => { try { const v = (globalThis.WafflePref || globalThis.WafflePrefs)?.get?.(k); return v === undefined || v === null ? d : v; } catch { return d; } };
-  const enabled = () => pref("routing.habits", false) === true;
+  const enabled = () => pref("routing.habits", true) !== false;
   const scope = () => pref("routing.habitsScope", "user");
   function keyFor(project) { return scope() === "project" && project?.name ? KEY + "@" + String(project.name).slice(0, 120) : KEY; }
   const memory = new Map();
@@ -54,17 +60,40 @@ globalThis.WaffleRouteHabits = (() => {
     const k = keyFor(project);
     if (memory.has(k)) return memory.get(k);
     let p = empty();
-    try { const raw = storage?.getItem(k); if (raw) p = clean(JSON.parse(raw)); } catch { /* corrupt or blocked: start empty */ }
+    try { const raw = store()?.getItem(k); if (raw) p = clean(JSON.parse(raw)); } catch { /* corrupt or blocked: start empty */ }
     memory.set(k, p); return p;
   }
   function save(project, p) {
     const k = keyFor(project); memory.set(k, p);
-    try { storage?.setItem(k, JSON.stringify(p)); } catch { /* storage full or blocked: keep in memory */ }
+    try { store()?.setItem(k, JSON.stringify(p)); } catch { /* storage full or blocked: keep in memory */ }
     for (const f of [...listeners]) try { f(p); } catch { /* listener */ }
   }
   function reset(project) {
     const k = keyFor(project); memory.delete(k);
-    try { storage?.removeItem(k); } catch { /* blocked */ }
+    try { store()?.removeItem(k); } catch { /* blocked */ }
+    for (const f of [...listeners]) try { f(empty()); } catch { /* listener */ }
+    return empty();
+  }
+  function resetAll() {
+    memory.clear();
+    try {
+      const st = store();
+      if (st) {
+        const keys = [];
+        if (typeof st.length === "number" && typeof st.key === "function") {
+          for (let i = 0; i < st.length; i++) {
+            const k = st.key(i);
+            if (k === KEY || (typeof k === "string" && k.startsWith(KEY + "@"))) keys.push(k);
+          }
+        } else {
+          for (const k of Object.keys(st)) {
+            if (k === KEY || k.startsWith(KEY + "@")) keys.push(k);
+          }
+        }
+        if (!keys.includes(KEY)) keys.push(KEY);
+        for (const k of keys) st.removeItem?.(k);
+      }
+    } catch { /* blocked */ }
     for (const f of [...listeners]) try { f(empty()); } catch { /* listener */ }
     return empty();
   }
@@ -251,7 +280,7 @@ globalThis.WaffleRouteHabits = (() => {
 
   // Preferences › Route Suggestions (self-registered, as camera.js does, so prefs.js stays small):
   // the switches, the Tab policy, and the learned profile with Reset, Export and Import.
-  const PREF_DEFAULTS = Object.freeze({"routing.suggest": true, "routing.suggestOn": "hover", "routing.suggestTab": "ghost", "routing.suggestNext": true, "routing.habits": false, "routing.habitsScope": "user"});
+  const PREF_DEFAULTS = Object.freeze({"routing.suggest": true, "routing.suggestOn": "hover", "routing.suggestTab": "ghost", "routing.suggestNext": true, "routing.habits": true, "routing.habitsScope": "user"});
   const ROWS = [
     ["routing.suggest", "Suggest routes (ghost completions)", "Preview a rule-checked route as you work."],
     ["routing.suggestOn", "Show suggestions", "Include previews while hovering.", [["hover", "On hover and while routing"], ["start", "Only after starting a route"]]],
@@ -282,7 +311,8 @@ globalThis.WaffleRouteHabits = (() => {
         if (key === "routing.suggestTab") {
           const K = globalThis.WaffleKeymap;
           const extra = K?.bindingsFor("route-suggest-accept").find(binding => binding.key !== "Tab" && !binding.when)?.key;
-          if (extra) h.append(" ", WaffleShortcut.render(extra, {variant:"inline"}));
+          const d = c.ownerDocument || globalThis.document;
+          if (extra) h.append(" ", WaffleShortcut.render(extra, {variant: "inline", doc: d}));
         }
       }
       g.append(wrap);
@@ -291,7 +321,7 @@ globalThis.WaffleRouteHabits = (() => {
     renderProfile(habits, {status});
   }
   function renderProfile(container, o = {}) {
-    const d = globalThis.document; if (!d || !container) return;
+    const d = container?.ownerDocument || globalThis.document; if (!d || !container) return;
     const project = globalThis.WaffleNavHost?.project?.();
     const box = d.createElement("div"); box.className = "rs-habits"; box.dataset.search = "habits learned profile reset export import privacy";
     const list = d.createElement("ul"); list.className = "rs-habits-list"; list.setAttribute("role", "list");
@@ -300,9 +330,15 @@ globalThis.WaffleRouteHabits = (() => {
     const bar = d.createElement("div"); bar.className = "prf-inline-actions";
     const btn = (text, fn, title) => { const b = d.createElement("button"); b.type = "button"; b.className = "ui-button"; b.textContent = text; if (title) b.title = title; b.onclick = fn; bar.append(b); return b; };
     btn("Reset habits", () => { reset(project); fill(); o.status?.("Routing habits reset to the defaults."); }, "Forget everything learned; suggestions go back to the rule defaults.");
-    btn("Export…", () => { (globalThis.WaffleIO?.exportFile || (() => {}))("routing-habits.json", exportText(load(project))); }, "Save the profile as a JSON file (it is not part of the project).");
+    btn("Export…", async () => {
+      try {
+        const ok = await globalThis.WaffleIO?.exportFile?.("routing-habits.json", exportText(load(project)));
+        if (ok === false) return;
+        if (ok) o.status?.("Routing habits exported.");
+      } catch (e) { o.status?.(e.message, true); }
+    }, "Save the profile as a JSON file (it is not part of the project).");
     btn("Import…", async () => {
-      try { const f = await globalThis.WaffleIO?.pickFile?.(".json"); const text = f?.text ? await f.text() : typeof f === "string" ? f : null; if (!text) return; save(project, importText(text)); fill(); o.status?.("Routing habits imported."); }
+      try { const f = await globalThis.WaffleIO?.pickFile?.([".json"], {doc: d}); const text = f?.text ? await f.text() : typeof f === "string" ? f : null; if (!text) return; save(project, importText(text)); fill(); o.status?.("Routing habits imported."); }
       catch (e) { o.status?.(e.message, true); }
     }, "Load a profile exported earlier.");
     const note = d.createElement("p"); note.className = "prf-note";
@@ -319,7 +355,21 @@ globalThis.WaffleRouteHabits = (() => {
     const P = globalThis.WafflePrefs; if (!P?.registerPage || !globalThis.document) return null;
     return P.registerPage({id: "route-suggestions", title: "Route Suggestions", order: 2.6, keywords: "route suggestion suggestions ghost autocomplete tab accept habits learn profile privacy", render: (c, api) => renderPage(c, P, api)});
   }
+  function registerAdaptive() {
+    const A = globalThis.WaffleAdaptive;
+    if (!A?.registerDomain) return false;
+    A.registerDomain("routing-habits", {
+      title: "Routing habits",
+      describe: () => describe(load(globalThis.WaffleNavHost?.project?.())),
+      reset: resetAll
+    });
+    return true;
+  }
   function onChange(f) { listeners.add(f); return () => listeners.delete(f); }
   registerPage();
-  return Object.freeze({FORMAT, VERSION, empty, clean, load, save, reset, observe, observeInto, fromBoard, bias, describe, exportText, importText, renderProfile, registerPage, PREF_DEFAULTS, onChange, classOf, enabled, keyFor});
+  if (!registerAdaptive() && typeof globalThis.addEventListener === "function") {
+    globalThis.addEventListener("waffle-adaptive-ready", () => { registerAdaptive(); }, {once: true});
+  }
+  return Object.freeze({FORMAT, VERSION, empty, clean, load, save, reset, resetAll, observe, observeInto, fromBoard, bias, describe, exportText, importText, renderProfile, registerPage, registerAdaptive, PREF_DEFAULTS, onChange, classOf, enabled, keyFor});
 })();
+if (typeof module !== "undefined") module.exports = globalThis.WaffleRouteHabits;

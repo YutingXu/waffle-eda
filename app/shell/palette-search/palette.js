@@ -235,18 +235,42 @@ globalThis.WafflePalette = (() => {
   let nextChord = null;
   let recent = [];
   try {recent = JSON.parse(globalThis.localStorage?.getItem(RECENT_KEY) || "[]").filter(k => typeof k === "string").slice(0, RECENT_MAX);} catch {}
+  const PORTABLE_FRECENCY_KEY = /^(?:cmd|menu|set|pref|help|insert|action|view|tool|panel):/;
+  const isPortableFrecencyKey = key => typeof key === "string" && PORTABLE_FRECENCY_KEY.test(key);
+  function searchContext(ctx = session) {
+    const docKind = ctx?.kind || host?.doc?.()?.kind || globalThis.document?.body?.dataset.kind || "none";
+    const sel = ctx?.selection ?? host?.selection?.();
+    const hasSel = Array.isArray(sel) ? sel.length > 0 : !!sel;
+    return docKind + ":" + (hasSel ? "sel" : "empty");
+  }
+  function contextualBonus(key, ctx = session, at = Date.now()) {
+    if (!isPortableFrecencyKey(key)) return 0;
+    try {
+      if (globalThis.WaffleAdaptive?.enabled?.("contextualSearch")) {
+        const b = globalThis.WaffleAdaptive.frecency?.bonus?.(searchContext(ctx), key, at);
+        if (typeof b === "number" && Number.isFinite(b) && b > 0) return Math.min(40, b);
+      }
+    } catch {}
+    return 0;
+  }
   function remember(key) {
+    const nowMs = Date.now();
     recent = [key, ...recent.filter(k => k !== key)].slice(0, RECENT_MAX);
     try {globalThis.localStorage?.setItem(RECENT_KEY, JSON.stringify(recent));} catch {}
     const u = {...usageMap()}, old = u[key];
     usageCache = u;
-    u[key] = [(old?.[0] || 0) + 1, Date.now()];
+    u[key] = [(old?.[0] || 0) + 1, nowMs];
     const keys = Object.keys(u);
     if (keys.length > USAGE_MAX) for (const k of keys.sort((a, b) => u[a][1] - u[b][1]).slice(0, keys.length - USAGE_MAX)) delete u[k];
     try {
       const P = globalThis.WafflePrefs || globalThis.WafflePref;
       if (P?.set) P.set(USAGE_PREF, u);
       else globalThis.localStorage?.setItem(USAGE_PREF, JSON.stringify(u));
+    } catch {}
+    try {
+      if (isPortableFrecencyKey(key) && globalThis.WaffleAdaptive?.enabled?.("contextualSearch")) {
+        globalThis.WaffleAdaptive.frecency?.record?.(searchContext(), key, nowMs);
+      }
     } catch {}
   }
   // Frequency and recency of use per result key: {key: [count, last used ms]}, local to this
@@ -261,11 +285,15 @@ globalThis.WafflePalette = (() => {
     usageCache = u && typeof u === "object" ? u : {};
     return usageCache;
   }
-  function usageBonus(key, at = Date.now()) {
+  function usageBonus(key, at = Date.now(), ctx = session) {
     const u = usageMap()[key];
-    if (!Array.isArray(u)) return 0;
-    const age = (at - (u[1] || 0)) / DAY;
-    return Math.min(50, 12 * Math.log2(1 + (u[0] || 0))) + 30 * Math.pow(.5, Math.max(0, age) / 3);
+    let base = 0;
+    if (Array.isArray(u)) {
+      const age = (at - (u[1] || 0)) / DAY;
+      base = Math.min(50, 12 * Math.log2(1 + (u[0] || 0))) + 30 * Math.pow(.5, Math.max(0, age) / 3);
+    }
+    const ctxBonus = contextualBonus(key, ctx, at);
+    return Math.min(110, base + ctxBonus);
   }
   let commandCache = null;
   globalThis.WaffleKeymap?.onChange?.(() => {
@@ -483,7 +511,7 @@ globalThis.WafflePalette = (() => {
   let IX = null, indexing = null, indexChanges = 0, indexedAt = -1, indexStats = null;
   let session = null, view = null, query = null, refreshFrame = 0, legacyDirty = true;
   const providers = new Map(), streamGroups = new Set();
-  let scope = "", scopedProvider = null, inline = new Map(), usage = new Map(), lastPartial = 0;
+  let scope = "", scopedProvider = null, inline = new Map(), usage = new Map(), usageAt = 0, lastPartial = 0;
   function withAliases(e) {
     const aliases = session && globalThis.WafflePalettePersonal?.aliases?.(e.key);
     return aliases?.length ? {...e,aliases,keywords:[...aliases,e.keywords || ""].join(" ")} : e;
@@ -880,8 +908,12 @@ globalThis.WafflePalette = (() => {
       if (globalThis.WaffleCatalogue) {facet = tests.join(" "); text = terms.filter(w => !tests.includes(w)).join(" ");}
       else if (loadCatalogue && loadCatalogueForQuery()) return groupEntries([]);
     }
-    const usageBoost = !ctx ? usageBonus : ctx.net ? key => (usage.get(key) || 0) + (netCommands.has(key) ? 75 : 0) :
-      usage.size ? key => usage.get(key) || 0 : null;
+    let adaptiveOn = false;
+    try { adaptiveOn = !!globalThis.WaffleAdaptive?.enabled?.("contextualSearch"); } catch {}
+    const at = ctx && usageAt ? usageAt : Date.now();
+    const sessionUsage = key => usage.has(key) ? usage.get(key) : (adaptiveOn ? contextualBonus(key, ctx, at) : 0);
+    const usageBoost = !ctx ? key => usageBonus(key, at, null) : ctx.net ? key => sessionUsage(key) + (netCommands.has(key) ? 75 : 0) :
+      (usage.size || adaptiveOn) ? sessionUsage : null;
     const exactText = ctx && !mode ? WaffleSearchIndex.norm(text) : "";
     const exactKind = ctx?.mode === "insert" ? "Insert" : ctx?.mode === "command" ? "Commands" : null;
     const libraryView = !facet && scope !== "provider" && !ctx?.surface ?
@@ -1153,7 +1185,7 @@ globalThis.WafflePalette = (() => {
           if (!entries.length) continue;
           streamGroups.add(name); IX.setGroup(name,entries);
           const filter = r => r.e?.stream && entries.includes(r.e);
-          const matched = IX.search(q,{limit:32,filter,usage:key => usage.get(key) || 0}).map(h => entryOf(h.rec));
+          const matched = IX.search(q,{limit:32,filter,usage:key => usage.has(key) ? usage.get(key) : contextualBonus(key, session, usageAt || Date.now())}).map(h => entryOf(h.rec));
           // Remote sources can match fields that the host deliberately never receives.
           const rankedKeys = new Set(matched.map(e => e.key));
           const omitted = entries.filter(e => !rankedKeys.has(e.key)).sort((a,b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
@@ -1431,8 +1463,9 @@ globalThis.WafflePalette = (() => {
     startIndex(); refreshSources();
     collectInline();
     const openedAt = Date.now();
-    usage = new Map(Object.keys(usageMap()).map(key => [key,usageBonus(key,openedAt)]));
-    recent.forEach((key,i) => {if (!usage.has(key)) usage.set(key,20-i);});
+    usageAt = openedAt;
+    usage = new Map(Object.keys(usageMap()).map(key => [key,usageBonus(key,openedAt,ctx)]));
+    recent.forEach((key,i) => {if (!usage.has(key)) usage.set(key,Math.min(110, (20-i) + contextualBonus(key,ctx,openedAt)));});
     if (!view) view = globalThis.WafflePaletteView.create(dialog,{choose:setActive,run,close,options,actions,request:i => requestOf(results[i])});
     view.open(session); absorbPrefix(); update();
     if (raw.entryKey?.startsWith("command:ext:")) {
@@ -1561,7 +1594,7 @@ globalThis.WafflePalette = (() => {
       for (const group of ["surface","commands",...Array.from(providers.keys(),id => "provider:" + id)]) IX?.setGroup(group,[]);
     }
     dialog.paletteRequest = null;
-    session = null; results = []; active = 0; nextChord = null; previous = null;
+    session = null; results = []; active = 0; nextChord = null; previous = null; usageAt = 0;
   }
   function close(refocus = true) {
     if (!dialog?.open) return;
@@ -1627,11 +1660,40 @@ globalThis.WafflePalette = (() => {
     globalThis.WafflePower?.onChange?.(({visible}) => {if (visible) requestIndex(); else stopIndex();});
   }
   let warmCountFn = () => 0;
+  function describeAdaptive() {
+    const uCount = Object.keys(usageMap()).length, rCount = recent.length;
+    if (!uCount && !rCount) return ["No Quick Search history learned yet."];
+    const parts = [];
+    if (uCount) parts.push(uCount + " ranked " + (uCount === 1 ? "item" : "items"));
+    if (rCount) parts.push(rCount + " recent " + (rCount === 1 ? "pick" : "picks"));
+    return ["Quick Search remembers " + parts.join(" and ") + " locally."];
+  }
+  function resetAdaptive() {
+    recent = [];
+    usageCache = {};
+    usage = new Map();
+    try { globalThis.localStorage?.removeItem(RECENT_KEY); } catch {}
+    try { (globalThis.WafflePrefs || globalThis.WafflePref)?.reset?.([USAGE_PREF]); } catch {}
+    try { globalThis.localStorage?.removeItem(USAGE_PREF); } catch {}
+  }
+  function registerAdaptive() {
+    const A = globalThis.WaffleAdaptive;
+    if (!A?.registerDomain) return false;
+    A.registerDomain("palette-search", {
+      title: "Quick Search ranking",
+      describe: describeAdaptive,
+      reset: resetAdaptive
+    });
+    return true;
+  }
+  if (!registerAdaptive() && typeof globalThis.addEventListener === "function") {
+    globalThis.addEventListener("waffle-adaptive-ready", () => { registerAdaptive(); }, {once: true});
+  }
   C?.ready(attach);
   if (typeof window !== "undefined") queueMicrotask(() => globalThis.dispatchEvent(new CustomEvent("waffle-palette-ready")));
   return {parse, parseLocation, search, titleCase, objectEntries, open, openLibrary, resume, close, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,toolGroup,
     actions, scope:setScope, present:(model,callbacks) => dialog?.open && view?.present?.(model,callbacks),context:() => session,
-    entries:mode => sources(mode || "", ""), recent:() => recent.slice(), remember, attach,
+    entries:mode => sources(mode || "", ""), recent:() => recent.slice(), remember, attach, registerAdaptive,
     searchAll(q,mode="") {
       if (!IX) startIndex();
       if (!IX || !host) return null;
