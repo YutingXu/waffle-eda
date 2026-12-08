@@ -39,7 +39,8 @@ assert.ok(R.isLibrary("parts.KICAD_SYM") && R.isProject("power.PrjPcb"));
 assert.equal(R.get("odb").import,false);
 assert.equal(R.get("odb").export,true);
 assert.equal(R.forName("film.gbr"),null);
-assert.throws(()=>WaffleTranslators.export("odb",{}),/Enable ODB\+\+ output in Experimental features/);
+assert.throws(()=>WaffleTranslators.export("odb",{}),/A project snapshot is required for export/);
+assert.throws(()=>WaffleTranslators.export("odb",{},{odbEnabled:false}),/ODB\+\+ output is disabled/);
 assert.throws(()=>WaffleTranslators.import([{name:"empty.odb",bytes:new Uint8Array()}]),
   {message:R.get("odb").label + " has no import translator."});
 console.log("PASS shared translator discovery, content signatures, filters and unsupported directions");

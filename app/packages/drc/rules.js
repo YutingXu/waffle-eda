@@ -243,9 +243,9 @@ globalThis.WaffleRules = (() => {
     viaStub:{category:"High Speed",title:"Max Via Stub Length",altium:"MaxViaStubLength",help:"Unused via barrel beyond the first or last copper layer the via connects to, from the layer stack (Tools → Via Stub Report). Back-drilled vias count their remaining stub.",fields:[L("max","Max stub length",.25)]},
     dfaSpacing:{category:"Placement",title:"DFA Spacing",altium:"DFASpacing",help:"Design for assembly: the gap between two components by package type pair (0402–0402, BGA–any …), body to body or courtyard to courtyard. Parts on opposite sides are not checked unless one is through-hole or Sides is Both. Edit the matrix in Design → Constraint Manager → DFA (dfa.js).",
       fields:[{key:"matrix",label:"Package spacing matrix",kind:"dfaMatrix",types:["0201","0402","0603","0805","1206","melf","sod","sot","soic","qfp","qfn","bga","tht","connector","other"],def:[{a:"0201",b:"0201",gap:.15},{a:"0402",b:"0402",gap:.2},{a:"0603",b:"0603",gap:.25},{a:"0805",b:"0805",gap:.3},{a:"0402",b:"0603",gap:.25},{a:"soic",b:"any",gap:.4},{a:"qfp",b:"any",gap:.5},{a:"qfn",b:"any",gap:.5},{a:"bga",b:"any",gap:1},{a:"tht",b:"any",gap:.8},{a:"connector",b:"any",gap:1}]},L("defaultGap","Default gap",.25),C("measure","Measure",[["body","Body to body"],["courtyard","Courtyard to courtyard"]],"body"),C("sides","Sides",[["same","Same side (through-hole: both)"],["both","Both sides"]],"same")]},
-    // Component clearance (collision-3d.js): 3D bodies, flat and in the rigid-flex fold.
-    componentClearance:{category:"Placement",title:"Component Clearance",altium:"ComponentClearance",two:true,help:"Gap between component 3D bodies: generated bodies (body or courtyard outline at the part height) and embedded STEP models (their bounding box). Two bodies violate when they are closer than the horizontal clearance and closer than the vertical clearance. On rigid-flex boards the check also runs fully folded, including bodies against the folded board. The 3D view shows collisions (View › Collisions).",
-      fields:[L("gap","Minimum horizontal clearance",.254),L("vertical","Vertical clearance",.254,{upper:MAX_ALTIUM_LENGTH}),C("mode","Check mode",[["bodies","3D bodies"],["boxes","Bounding boxes"],["authored","Authored Altium body geometry"]],"bodies"),{...B("skipMissingBody","Exclude components without a 3D body",false),optional:true,omitNull:true,def:null},C("fold","Rigid-flex fold state",[["both","Flat and folded"],["flat","Flat"],["folded","Folded"]],"both"),B("board","Bodies against the folded board",true)]},
+    // Component clearance (collision-3d.js): 3D bodies and STEP meshes, flat and in the rigid-flex fold, including enclosure checks.
+    componentClearance:{category:"Placement",title:"Component Clearance",altium:"ComponentClearance",two:true,help:"Gap between component 3D bodies: generated bodies (body or courtyard outline at the part height) and embedded STEP models (their triangulated STEP geometry). Two bodies violate when they are closer than the horizontal clearance and closer than the vertical clearance. On rigid-flex boards the check also runs fully folded, including bodies against the folded board and any attached or embedded MCAD enclosure. The 3D view shows collisions (View › Collisions).",
+      fields:[L("gap","Minimum horizontal clearance",.254),L("vertical","Vertical clearance",.254,{upper:MAX_ALTIUM_LENGTH}),C("mode","Check mode",[["bodies","3D bodies"],["boxes","Bounding boxes"],["authored","Authored Altium body geometry"]],"bodies"),{...B("skipMissingBody","Exclude components without a 3D body",false),optional:true,omitNull:true,def:null},C("fold","Rigid-flex fold state",[["both","Flat and folded"],["flat","Flat"],["folded","Folded"]],"both"),B("board","Bodies against the folded board",true),{...B("enclosure","Check against enclosure",true),optional:true,omitNull:true,def:null},{...L("enclosureGap","Enclosure clearance",null,{optional:true,omitNull:true})}]},
     // Rigid-flex (rigid-flex.js). Checked only on boards with regions or substacks.
     flexLayers:{category:"Rigid-Flex",title:"Region Layer Availability",altium:"RegionLayers",help:"Copper, vias and pads on a copper layer that the board region's substack does not have.",fields:[]},
     flexVias:{category:"Rigid-Flex",title:"Flex Via Keepout",altium:"FlexViaKeepout",help:"Vias and plated holes inside flex regions, and closer than the keepout to a bend zone.",
@@ -269,7 +269,7 @@ globalThis.WaffleRules = (() => {
   // Rule types the design rule check enforces. The others are stored for routing, fanout and fabrication tools.
   const CHECKED=new Set(ORDER.filter(t=>!["routingTopology","routingPriority","routingCorners","fanoutControl","solderMask","pasteMask","supplyNets"].includes(t)));
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
-  const NET_WIDE=new Set(["unrouted","modifiedPolygon","length","matchedLengths","delay","matchedDelays"]);
+  const NET_WIDE=new Set(["unrouted","modifiedPolygon","length","matchedLengths","delay","matchedDelays","componentClearance"]);
   // Checks that only run in batch DRC (not online while editing).
   const BATCH_ONLY=new Set([...NET_WIDE,"routingTopology","roomDefinition"]);
   // Built-in board checks governed by doc.ruleCheckSelection alongside authored rule types.
@@ -1059,7 +1059,7 @@ globalThis.WaffleRules = (() => {
     delay:"WaffleTiming",matchedDelays:"WaffleTiming",componentClearance:"WaffleCollision3D",routingTopology:"WaffleTopology",
     parallelSegment:"WaffleParallelSegment",returnPath:"WaffleReturnPath",currentCapacity:"WaffleIPC2152",returnPathVia:"WaffleViaFence",
     zClearance:"WaffleZClearance",flexRouting:"WaffleFlexDRC",flexBuild:"WaffleFlexDRC",width:"WaffleImpedanceChecks",diffPairsRouting:"WaffleImpedanceChecks"};
-  function modulesFor(rules){
+  function modulesFor(rules,doc){
     const lazy=new Set(globalThis.WaffleLazy?.modules?.()||[]),out=new Set();
     const add=name=>{if(!globalThis[name]&&lazy.has(name))out.add(name);};
     for(const r of rules?.list||[]){
@@ -1068,6 +1068,7 @@ globalThis.WaffleRules = (() => {
       // An xSignal scope (XS_SCOPE) is checked by the xSignals module.
       if(/xsignal/i.test(JSON.stringify([r.scope,r.scope2])))add("WaffleXSignals");
     }
+    if(doc&&(doc.mcad?.enclosure||globalThis.WaffleMCADStep?.current?.(doc)))add("WaffleCollision3D");
     return [...out];
   }
   // One raw physical DRC for the release gate and the Output Jobs report.
@@ -2156,7 +2157,7 @@ globalThis.WaffleRules = (() => {
     if(active("currentCapacity")){const CC=globalThis.WaffleIPC2152;if(CC)stats.candidates+=CC.drc(doc,defs,{rules:R.byType.currentCapacity,first:(t,o)=>R.first(t,o),flag,notes,geo,set,project:options.project})||0;else notes.push("Current capacity checks need the IPC-2152 module (ipc2152.js).");}
     if(active("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
     if(active("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
-    if(active("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,flag,notes,stats,project:options.project});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
+    if(active("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,flag,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
     if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText);
     if(active("width")||active("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
@@ -2221,6 +2222,10 @@ globalThis.WaffleRules = (() => {
     for(const d of diagnostics)flag(set.list.find(r=>r.id===d.ruleId),{id:d.objectId,what:"Rule scope",title:d.message,detail:d.message,scopeDiagnostic:d});
     const summary=set.list.filter(r=>ruleActive(set,r)&&(tallies.has(r.id)||CHECKED.has(r.type)||r.type==="routingTopology"&&TOPO_CHECKED.has(r.topology)/* hs-topology */)&&(!only||only.has(r.type))&&(flexBoard||!RIGID_FLEX.has(r.type))).map(r=>({id:r.id,name:r.name,type:r.type,priority:r.priority,count:tallies.get(r.id)?.count||0,description:describe(r,"mm"),...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null)}));
     if(globalThis.WaffleRooms&&checkSelected(scopeDoc,"roomDefinition",options)){const room=WaffleRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
+    if(!active("componentClearance")&&mode!=="online"&&(!options.scopeDoc||options.scopeDoc===doc)&&(!only||only.has("componentClearance"))&&globalThis.WaffleCollision3D?.hasEnclosure?.(doc,{enclosure:options.enclosure})){
+      const encRow=WaffleCollision3D.drcEnclosure(doc,defs,{flag,tallies,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});
+      if(encRow)summary.push(encRow);
+    }
     const total=summary.reduce((n,r)=>n+r.count,0);
     return {violations,rules:summary,total,complete:!diagnostics.length,diagnostics,unassigned:geo.unassigned,excluded:geo.excluded,notes,emptyScopes:empty,
       stats:{...stats,objects:geo.objects,copper:geo.copper.length,silk:geo.silk.length,holes:geo.holes.length,ms:Math.round(now()-started)}};

@@ -477,8 +477,26 @@ globalThis.WaffleFolderProject = (() => {
       }
       background?.abort(); background = null;
     }
+    let parked = false, pendingJournalConflict = null;
+    function setParked(on) {
+      const next = !!on;
+      if (parked === next) return;
+      parked = next;
+      if (parked) { cancelBackground(); foreground?.abort(); return; }
+      if (pendingJournalConflict) {
+        const st = pendingJournalConflict; pendingJournalConflict = null;
+        notify("diagnostic",{message:"Saved, external conflict. The durable changes were retained for recovery."});
+        notify("journal-conflict",st);
+      } else if (changedPaths.size || overflow) {
+        const paths = [...changedPaths], all = overflow;
+        changedPaths.clear(); overflow = false;
+        synchronize(paths,all).catch(() => {});
+      }
+      if (conflicts.size) for (const [id, c] of conflicts) notify("conflict",{...c, path:member(id)?.path ?? c.path});
+      schedule();
+    }
     function schedule() {
-      if (closed || paused() || !firstPresented || idle !== undefined || background || closureRequests) return;
+      if (closed || parked || paused() || !firstPresented || idle !== undefined || background || closureRequests) return;
       const next = nextDocument();
       if (!next) return;
       const run = () => {
@@ -1205,10 +1223,13 @@ globalThis.WaffleFolderProject = (() => {
             continue;
           }
           if (!record || record.sha256 === base?.sha256 && ref.path === base.path) continue;
+          if (parked) { changedPaths.add(ref.path); continue; }
           const disk = await worker.run("owner", {record, ref, install:false});
+          if (parked) { changedPaths.add(ref.path); continue; }
           if (dirty.has(ref.id)) conflictAt(ref, ref.name+" changed on disk while you have unsaved changes.", disk, record);
           else {
             await o.prepareOwner?.(disk.owner);
+            if (parked) { changedPaths.add(ref.path); continue; }
             install(disk, true);
             await worker.run("acceptExternal",{id:ref.id});
             delete ref.missing;
@@ -1250,14 +1271,16 @@ globalThis.WaffleFolderProject = (() => {
       }
       overflow ||= !!m.overflow;
       if (m.status === "conflict" || m.status?.state === "conflict") {
+        if (parked) { pendingJournalConflict = m.status; return; }
         notify("diagnostic",{message:"Saved, external conflict. The durable changes were retained for recovery."});
         notify("journal-conflict",m.status);
         return;
       }
-      if (m.status === "applying" || m.status?.state === "applying" || refreshQueued) return;
+      if (parked || m.status === "applying" || m.status?.state === "applying" || refreshQueued) return;
       refreshQueued = true;
       queueMicrotask(() => {
         refreshQueued = false;
+        if (parked || closed) return;
         const paths = [...changedPaths], all = overflow;
         changedPaths.clear(); overflow = false;
         if (paths.length || all) synchronize(paths,all).catch(() => {});
@@ -1333,7 +1356,7 @@ globalThis.WaffleFolderProject = (() => {
       offPower?.(); listeners.clear();
       await host.folderClose?.({grant});
     }
-    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,
+    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,
       importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),
       workspaceDocuments,
@@ -1349,7 +1372,7 @@ globalThis.WaffleFolderProject = (() => {
         globalThis.requestAnimationFrame?.(() => { timings.statusFrame = stamp(); });
       },
       on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-      get project() { return project; }, get readOnly() { return readOnly; }, get dirty() { return !!dirty.size || !!sharedEdit || !!sidecarsDirty; },
+      get project() { return project; }, get readOnly() { return readOnly; }, get closed() { return closed; }, get dirty() { return !!dirty.size || !!sharedEdit || !!sidecarsDirty; },
       get initialDiagnostic() { return initialDiagnostic; },
       get pendingSave() { return pendingSave > 0; }, get pendingWrites() { return pendingSave; }, get localState() { return local; }, get activeId() { return activeDoc; },
       get grant() { return grant; }, get manifestPath() { return manifestPath; }, get conflicts() { return new Map(conflicts); }, synchronize, resolveConflict,

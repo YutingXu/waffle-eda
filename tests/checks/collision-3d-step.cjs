@@ -1,0 +1,948 @@
+"use strict";
+// Real STEP geometry collision checks (BVH + exact tri-tri intersection & distance +
+// penetration depth), folded rigid-flex enclosure checks (components + folded board against
+// non-convex STEP enclosures), and Batch DRC integration (with componentClearance rules,
+// standalone embedded/attached enclosure checks, and WaffleDRCWorker).
+const assert = require("node:assert/strict");
+const {appFile} = require("../support/app-source-paths.cjs");
+
+for (const m of [
+  "model", "parts", "pcb-appearance", "pcb-pours", "altium-rules", "pcb-draw",
+  "component-classes", "query", "rules", "stackup", "board-shape", "rigid-flex",
+  "zip", "fab-outputs", "step-export", "flex-fold", "step-import", "collision-3d",
+  "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-step",
+  "nav-common", "checks", "waivers", "drc-waivers", "problem-marks", "drc-markers", "drc-inspector",
+  "drc", "drc-fixes", "drc-online", "drc-worker"
+]) require(appFile(m + ".js"));
+
+const A = Waffle, S = WaffleSTEP, C = WaffleCollision3D, ST = WaffleStackup, RF = WaffleRigidFlex;
+const R = WaffleRules, MCST = WaffleMCADStep, DRC = WaffleDRC;
+const near = (a, b, e = 1e-3, msg = "") => assert.ok(Math.abs(a - b) <= e, (msg ? msg + ": " : "") + a + " vs " + b);
+const L = (a, b) => ({a, b});
+const loopFromPts = pts => pts.map((p, i) => L(p, pts[(i + 1) % pts.length]));
+const rectLoop = (x0, y0, x1, y1, ccw = true) => {
+  const P = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  return loopFromPts(ccw ? P : P.slice().reverse());
+};
+
+// Build a valid ISO 10303-21 STEP string from an array of {name, loops, z0, z1} prisms.
+function makeStepSolids(name, prisms) {
+  const doc = {id: "s", kind: "pcb", name, grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []};
+  const m = S.model({name, documents: [doc], library: []}, "s", {components: false});
+  m.name = name;
+  m.board.bodies = prisms.map((p, i) => ({name: p.name || ("Solid" + i), prism: {loops: p.loops, z0: p.z0, z1: p.z1}}));
+  m.parts = []; m.layers = [];
+  return S.step(m, {deterministic: true});
+}
+
+// L-shaped STEP solid in local part coords: 10x10 mm outer [-5..5, -5..5],
+// with a 6x6 mm open cutout in the (+X, +Y) quadrant [-1..5, -1..5] (Y up).
+// Solid arms: X in [-5..-1], Y in [-5..5] AND X in [-1..5], Y in [-5..-1]; height Z in [0..4].
+const L_BRACKET_STEP = makeStepSolids("LBracket", [{
+  name: "LBody",
+  loops: [loopFromPts([[-5, -5], [5, -5], [5, -1], [-1, -1], [-1, 5], [-5, 5]])],
+  z0: 0, z1: 4
+}]);
+
+// 3D overhang / bridge STEP solid: two posts on left/right (X in [-6..-4] and [4..6])
+// supporting a top bridge at Z in [4..6], leaving a 4 mm tall open tunnel underneath (X in [-4..4], Z in [0..4]).
+const BRIDGE_STEP = makeStepSolids("Bridge", [
+  {name: "LeftPost", loops: [rectLoop(-6, -3, -4, 3)], z0: 0, z1: 4},
+  {name: "RightPost", loops: [rectLoop(4, -3, 6, 3)], z0: 0, z1: 4},
+  {name: "TopDeck", loops: [rectLoop(-6, -3, 6, 3)], z0: 4, z1: 6}
+]);
+
+// Simple rectangular STEP cube solid: w x h x height centred in XY, Z in [0..height].
+const cubeStep = (w, h, height, name = "Cube") => makeStepSolids(name, [{
+  name, loops: [rectLoop(-w / 2, -h / 2, w / 2, h / 2)], z0: 0, z1: height
+}]);
+
+const stepDef = (id, stepText, offset = [0, 0, 0]) => ({
+  id, name: id, prefix: "U",
+  footprint: {
+    name: id,
+    pads: [{number: "1", x: 0, y: 0, w: 0.8, h: 0.8}],
+    model3d: {stepText, offset, rotation: [0, 0, 0]}
+  }
+});
+
+const boxDef = (id, w, h, height) => ({
+  id, name: id, prefix: "U",
+  footprint: {
+    name: id,
+    pads: [{number: "1", x: -w / 2 + 0.3, y: 0, w: 0.5, h: 0.5}, {number: "2", x: w / 2 - 0.3, y: 0, w: 0.5, h: 0.5}],
+    shapes: [{kind: "path", layer: "Mechanical 13", closed: true, points: [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]}],
+    height
+  }
+});
+
+function makeFlatBoard(items, lib) {
+  const doc = A.sheet("pcb", "Board");
+  doc.outline = [[0, 0], [80, 0], [80, 60], [0, 60]];
+  doc.items.push(...items.map((it, k) => ({id: "p" + k, kind: "part", ref: it.ref || ("U" + (k + 1)), angle: 0, ...it})));
+  const defs = new Map(lib.map(d => [d.id, d]));
+  const project = {name: "StepCollisionTest", documents: [doc], library: lib};
+  return {doc, defs, project};
+}
+
+function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
+  const doc = A.sheet("pcb", "RigidFlex");
+  doc.outline = [[0, 0], [100, 0], [100, 30], [0, 30]];
+  const st = ST.preset(4); delete st.derived;
+  const cu = st.layers.filter(ST.isCopper);
+  st.substacks = [{id: "flex", name: "Flex", flex: true, layers: ST.flexLayers(["Top", "Bottom"], cu)}];
+  doc.stackup = JSON.parse(JSON.stringify(st));
+  ST.splitRegion(doc, {a: [35, -1], b: [35, 31]});
+  ST.splitRegion(doc, {a: [70, -1], b: [70, 31]});
+  ST.assignStack(doc, RF.regions(doc).find(g => RF.geometry.inside([50, 15], g.points)).id, "flex");
+  RF.addBend(doc, {a: [bendX, 0], b: [bendX, 30], angle, radius, name: "B1"});
+  doc.items.push(...items.map((it, k) => ({id: "p" + k, kind: "part", ref: it.ref || ("U" + (k + 1)), angle: 0, ...it})));
+  const defs = new Map(lib.map(d => [d.id, d]));
+  const project = {name: "FlexStepTest", documents: [doc], library: lib};
+  return {doc, defs, project};
+}
+
+// ============================================================================
+// 1. BVH + exact triangle-triangle primitives (distance, intersection, penetration)
+// ============================================================================
+{
+  const makeBoxTris = (x0, y0, z0, x1, y1, z1) => {
+    const step = makeStepSolids("B", [{name: "B", loops: [rectLoop(x0, y0, x1, y1)], z0, z1}]);
+    const res = WaffleSTEPImport.ensure(step);
+    let n = 0; for (const p of res.parts) n += p.indices.length / 3;
+    const T = new Float64Array(n * 9); let o = 0;
+    for (const p of res.parts) for (let i = 0; i < p.indices.length; i++) {
+      const v = p.indices[i] * 3; T[o++] = p.positions[v]; T[o++] = p.positions[v + 1]; T[o++] = p.positions[v + 2];
+    }
+    return C.buildBVH(T, [[(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2]]);
+  };
+  // Separated by exactly 1.25 mm along X.
+  const b1 = makeBoxTris(0, 0, 0, 4, 4, 4), b2 = makeBoxTris(5.25, 0, 0, 9.25, 4, 4);
+  const dSep = C.bvhMeshDistance(b1, b2, 2);
+  assert.ok(dSep && !dSep.hit);
+  near(dSep.d, 1.25, 1e-6, "exact separated box distance");
+  near(dSep.pA[0], 4, 1e-6, "closest point on A");
+  near(dSep.pB[0], 5.25, 1e-6, "closest point on B");
+
+  // Overlapping by 0.5 mm along X -> penetration depth === 0.5 mm.
+  const b3 = makeBoxTris(3.5, 0, 0, 7.5, 4, 4);
+  const dPen = C.bvhMeshDistance(b1, b3, 1);
+  assert.ok(dPen && dPen.hit && dPen.d === 0);
+  near(dPen.penetration, 0.5, 1e-4, "exact 0.5 mm penetration depth");
+
+  // Crossed beams overlapping by 0.4 mm in Z (no vertex of either beam inside the other!).
+  const beamA = makeBoxTris(0, 4, 0, 10, 6, 2);
+  const beamB = makeBoxTris(4, 0, 1.6, 6, 10, 3.6);
+  const dCross = C.bvhMeshDistance(beamA, beamB, 1);
+  assert.ok(dCross && dCross.hit && dCross.d === 0, "crossed beams collide");
+  near(dCross.penetration, 0.4, 1e-4, "crossed beams penetration depth");
+
+  // Complete containment (small cube inside big cube, no surface triangles intersect).
+  const big = makeBoxTris(0, 0, 0, 10, 10, 10), small = makeBoxTris(3, 3, 3, 5, 5, 5);
+  const dIn = C.bvhMeshDistance(small, big, 1);
+  assert.ok(dIn && dIn.hit && dIn.contained === "a-in-b", "containment detected via dual-ray BVH");
+  assert.ok(dIn.penetration >= 3 - 1e-4, "containment penetration >= distance to nearest wall");
+}
+
+// ============================================================================
+// 2. Concave L-shaped STEP mesh: overlapping AABBs with NO real collision!
+// ============================================================================
+{
+  const lib = [
+    stepDef("L", L_BRACKET_STEP),
+    stepDef("cube4", cubeStep(4, 4, 3, "Cube4")),
+    boxDef("gen4", 4, 4, 3)
+  ];
+  // L-bracket at (30, 30) -> world Y = -30.
+  // Its inner cutout in local coords (Y up) is X in [-1..5], Y in [-1..5], so world X in [29..35], world Y in [-31..-25] -> board Y in [25..31].
+  // Place U2 (4x4 mm) at board (32, 28) -> world (32, -28), spanning world X [30..34], world Y [-30..-26].
+  // Exact horizontal gap to L's inner walls (world X=29 and world Y=-31) is 1.0 mm!
+  // Meanwhile L's AABB is world X [25..35], world Y [-35..-25], completely containing U2's XY AABB!
+  for (const neighborDef of ["cube4", "gen4"]) {
+    const {doc, defs, project} = makeFlatBoard([
+      {def: "L", ref: "U1", x: 30, y: 30},
+      {def: neighborDef, ref: "U2", x: 32, y: 28}
+    ], lib);
+
+    // Bounding-box mode MUST report a false-positive collision (proving AABBs overlap).
+    const boxRes = C.check(doc, defs, {gap: 0.25, vertical: 0.25, mode: "boxes", project});
+    assert.equal(boxRes.findings.length, 1, "AABB boxes overlap for " + neighborDef);
+    assert.equal(boxRes.findings[0].kind, "collision");
+
+    // Real STEP mesh mode: 0 findings when required clearance is 0.5 mm (< 1.0 mm actual gap).
+    const stepClear = C.check(doc, defs, {gap: 0.5, vertical: 0.5, project});
+    assert.equal(stepClear.findings.length, 0, "real STEP mesh clears inside L-notch (" + neighborDef + ")");
+    assert.ok(stepClear.stats.mesh >= 1, "mesh BVH narrowphase ran");
+
+    // Real STEP mesh mode: exact 1.0 mm clearance violation when required clearance is 1.5 mm.
+    const stepClose = C.check(doc, defs, {gap: 1.5, vertical: 1.5, project});
+    assert.equal(stepClose.findings.length, 1, "detects exact 1.0 mm clearance violation");
+    const f = stepClose.findings[0];
+    assert.equal(f.geometry, "step");
+    near(f.actual, 1.0, 1e-3, "exact L-notch clearance distance");
+    assert.ok(f.at3d && f.otherAt3d, "exact 3D closest points reported");
+    near(Math.hypot(f.at3d[0] - f.otherAt3d[0], f.at3d[1] - f.otherAt3d[1], f.at3d[2] - f.otherAt3d[2]), 1.0, 1e-3, "distance between at3d and otherAt3d matches actual");
+  }
+
+  // Real STEP collision + exact penetration depth: shift U2 left by 1.6 mm so it penetrates the X=-1 wall by 0.6 mm.
+  // U2 at board (30.4, 28) -> world X [28.4..32.4] vs L's vertical arm X [25..29] -> 0.6 mm penetration!
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "L", ref: "U1", x: 30, y: 30},
+    {def: "cube4", ref: "U2", x: 30.4, y: 28}
+  ], lib);
+  const hitRes = C.check(doc, defs, {gap: 0.25, vertical: 0.25, project});
+  assert.equal(hitRes.findings.length, 1);
+  const hf = hitRes.findings[0];
+  assert.equal(hf.kind, "collision");
+  assert.equal(hf.actual, 0);
+  assert.equal(hf.geometry, "step");
+  near(hf.penetration, 0.6, 1e-3, "exact STEP penetration depth");
+  assert.ok(hf.at3d[0] >= 28.3 && hf.at3d[0] <= 29.1, "contact point X lies in overlap zone: " + hf.at3d[0]);
+}
+
+// ============================================================================
+// 3. 3D Overhang / Bridge STEP mesh: short part cleanly underneath overhang!
+// ============================================================================
+{
+  const lib = [
+    stepDef("bridge", BRIDGE_STEP),
+    stepDef("low", cubeStep(4, 3, 2, "LowPart"))
+  ];
+  // Bridge at (40, 30) has open tunnel X in [36..44], Z_local in [0..4].
+  // LowPart (4x3x2) at (40, 30) occupies X in [38..42], Z_local in [0..2]:
+  // Clears posts horizontally by 2.0 mm and clears bridge deck vertically by 2.0 mm!
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "bridge", ref: "J1", x: 40, y: 30},
+    {def: "low", ref: "U2", x: 40, y: 30}
+  ], lib);
+
+  // Bounding boxes report a false collision.
+  assert.equal(C.check(doc, defs, {gap: 0.25, vertical: 0.25, mode: "boxes", project}).findings.length, 1);
+  // Real STEP mesh clears cleanly at 0.5 mm!
+  assert.equal(C.check(doc, defs, {gap: 0.5, vertical: 0.5, project}).findings.length, 0, "part under bridge overhang clears");
+  // At 2.5 mm required clearance, detects exact 2.0 mm clearance!
+  const r25 = C.check(doc, defs, {gap: 2.5, vertical: 2.5, project});
+  assert.equal(r25.findings.length, 1);
+  near(r25.findings[0].actual, 2.0, 1e-3, "exact 2.0 mm tunnel clearance");
+}
+
+// ============================================================================
+// 4. Folded rigid-flex STEP self-collision across folded arms (clear flat, collides folded!)
+// ============================================================================
+{
+  const lib = [
+    stepDef("L", L_BRACKET_STEP),
+    stepDef("tallCube", cubeStep(3, 3, 3, "TallCube"))
+  ];
+  // 180° fold at x=50, radius=2: board folds back over itself so far-arm parts come face-to-face with fixed-arm parts.
+  // Place L-bracket at fixed arm (15, 15) and TallCube on far arm (85, 15) -> folds directly over (15, 15)!
+  // Wait: compute exact folded X of (85, 15) vs (15, 15):
+  // Let's inspect folded world position of a probe part at (85, 15) first so we test both notch-fit and arm-hit accurately!
+  const probe = makeRigidFlexBoard(180, [
+    {def: "L", ref: "UA", x: 15, y: 15},
+    {def: "tallCube", ref: "UB", x: 85, y: 15}
+  ], lib);
+  const foldedB = C.bodies(probe.doc, probe.defs, {t: 1, project: probe.project});
+  const ubBox = foldedB.list.find(b => b.ref === "UB").box;
+  const ubCenterX = (ubBox[0] + ubBox[3]) / 2;
+  // Place L-bracket at fixed arm so its cutout (+X, +Y in world, i.e. board X > xA - 1, board Y < yA + 1) surrounds ubCenterX!
+  // L-bracket at (ubCenterX - 2, 17):
+  //   - L solid vertical arm: world X in [ubCenterX-7 .. ubCenterX-3]
+  //   - L solid horizontal arm: world Y in [-22 .. -18]
+  //   - L cutout: world X in [ubCenterX-3 .. ubCenterX+3], world Y in [-18 .. -12]
+  //   - UB (3x3 mm) at (85, 15) folds to world X in [ubCenterX-1.5 .. ubCenterX+1.5], world Y in [-16.5 .. -13.5]!
+  //   -> UB fits cleanly inside UA's L-cutout with 1.5 mm clearance!
+  {
+    const {doc, defs, project} = makeRigidFlexBoard(180, [
+      {def: "L", ref: "UA", x: ubCenterX - 2, y: 17},
+      {def: "tallCube", ref: "UB", x: 85, y: 15}
+    ], lib);
+    assert.equal(C.check(doc, defs, {gap: 0.25, vertical: 0.25, t: 0, project}).findings.length, 0, "flat clear");
+    // Box mode falsely collides when folded because AABBs overlap!
+    const boxFold = C.check(doc, defs, {gap: 0.25, vertical: 0.25, t: 1, mode: "boxes", board: false, project});
+    assert.ok(boxFold.findings.some(f => f.a.ref === "UA" && f.b?.ref === "UB" || f.a.ref === "UB" && f.b?.ref === "UA"),
+      "folded box mode reports false positive when UB fits in UA's L-notch");
+    // Real STEP mesh clears cleanly when folded!
+    const stepFold = C.check(doc, defs, {gap: 0.25, vertical: 0.25, t: 1, board: false, project});
+    assert.equal(stepFold.findings.length, 0, "folded STEP meshes clear inside L-notch!");
+  }
+  // Now shift UA so UB hits UA's solid vertical arm when folded 180° (still completely clear when flat!).
+  {
+    const {doc, defs, project} = makeRigidFlexBoard(180, [
+      {def: "L", ref: "UA", x: ubCenterX + 3, y: 15},
+      {def: "tallCube", ref: "UB", x: 85, y: 15}
+    ], lib);
+    assert.equal(C.check(doc, defs, {gap: 0.25, vertical: 0.25, t: 0, project}).findings.length, 0, "flat clear");
+    const hitFold = C.check(doc, defs, {gap: 0.25, vertical: 0.25, t: 1, board: false, project});
+    assert.equal(hitFold.folded, true);
+    assert.equal(hitFold.findings.length, 1, "folded STEP arms collide");
+    assert.equal(hitFold.findings[0].kind, "collision");
+    assert.equal(hitFold.findings[0].geometry, "step");
+    assert.ok(hitFold.findings[0].penetration > 0.1, "real folded penetration depth > 0: " + hitFold.findings[0].penetration);
+  }
+}
+
+// ============================================================================
+// 5. Folded rigid-flex enclosure checks & non-convex enclosure cutout window
+// ============================================================================
+{
+  // Enclosure with a lid at z = 12..13 mm (clear when flat at z <= 4 mm, hit when 90° folded arm rises to z > 30 mm!).
+  const LID_ENC_STEP = makeStepSolids("Housing", [
+    {name: "Floor", loops: [rectLoop(-5, -35, 105, 5)], z0: -4, z1: -3},
+    {name: "Lid", loops: [rectLoop(-5, -35, 105, 5)], z0: 12, z1: 13}
+  ]);
+  const enc = MCST.enclosure(LID_ENC_STEP, {name: "housing.step"});
+  const lib = [stepDef("sPart", cubeStep(6, 6, 2, "SPart"))];
+  const {doc, defs, project} = makeRigidFlexBoard(90, [
+    {def: "sPart", ref: "U_FIXED", x: 15, y: 15},
+    {def: "sPart", ref: "U_FOLDED", x: 85, y: 15}
+  ], lib);
+
+  // Flat (t = 0): everything is below z = 4 mm, clears lid at z = 12 mm by > 8 mm!
+  const flatEnc = MCST.clearance(project, doc, enc, {gap: 0.5, t: 0});
+  assert.equal(flatEnc.folded, false);
+  assert.deepEqual(flatEnc.findings, [], "flat board and components clear enclosure");
+
+  // Slight fold (t = 0.1): arm lifts only slightly, still clears lid at z = 12 mm.
+  const partialEnc = MCST.clearance(project, doc, enc, {gap: 0.5, t: 0.1});
+  assert.equal(partialEnc.folded, true);
+  assert.equal(partialEnc.findings.length, 0, "10% fold still clears lid");
+
+  // Full 90° fold (t = 1): folded board and U_FOLDED shoot past z = 12 mm -> collide with lid!
+  const foldedEnc = MCST.clearance(project, doc, enc, {gap: 0.5, t: 1});
+  assert.equal(foldedEnc.folded, true);
+  assert.equal(foldedEnc.t, 1);
+  assert.ok(foldedEnc.findings.some(f => f.board && f.kind === "collision" && f.folded),
+    "folded board collision with enclosure lid detected: " + JSON.stringify(foldedEnc.findings));
+  // Make U_FOLDED straddle z = 12 mm (at board x = 58 -> ~10 mm up along the 90° arm, so U_FOLDED hits z = 12 mm directly!).
+  doc.items.find(i => i.ref === "U_FOLDED").x = 60;
+  const foldedHitComp = MCST.clearance(project, doc, enc, {gap: 0.5, t: 1});
+  const compHit = foldedHitComp.findings.find(f => f.ref === "U_FOLDED");
+  assert.ok(compHit && compHit.kind === "collision" && compHit.folded,
+    "folded STEP component hits enclosure lid: " + JSON.stringify(foldedHitComp.findings));
+  assert.ok(compHit.at3d && compHit.at3d[2] >= 11.5 && compHit.at3d[2] <= 13.5,
+    "contact point Z is at the enclosure lid (12..13 mm): " + JSON.stringify(compHit.at3d));
+
+  // Non-convex enclosure with a cutout window directly around a tall STEP connector: 0 false positives!
+  // Lid at z = 5..6 mm with a 12x12 mm cutout window centred at world (40, -30) -> X [34..46], Y [-36..-24].
+  const WINDOW_ENC_STEP = makeStepSolids("WindowLid", [{
+    name: "LidWithWindow",
+    loops: [rectLoop(0, -60, 80, 0, true), rectLoop(34, -36, 46, -24, false)],
+    z0: 5, z1: 6
+  }]);
+  const windowEnc = MCST.enclosure(WINDOW_ENC_STEP, {name: "window.step"});
+  const connLib = [stepDef("conn", cubeStep(6, 6, 8, "TallConn"))];
+  const fb = makeFlatBoard([{def: "conn", ref: "J1", x: 40, y: 30}], connLib);
+  // J1 spans world X [37..43], Y [-33..-27], Z [~1.6..9.6] -> clears cutout edge by exactly 3.0 mm!
+  const winClear = MCST.clearance(fb.project, fb.doc, windowEnc, {gap: 1.0});
+  assert.equal(winClear.findings.length, 0, "tall connector passes cleanly through enclosure cutout window");
+  const winTight = MCST.clearance(fb.project, fb.doc, windowEnc, {gap: 3.5});
+  assert.equal(winTight.findings.length, 1);
+  near(winTight.findings[0].distance, 3.0, 1e-3, "exact 3.0 mm clearance to cutout edge");
+  // Shift J1 into the lid material (x = 45 -> X [42..48] hits cutout wall at X = 46 by 2.0 mm).
+  fb.doc.items[0].x = 45;
+  const winHit = MCST.clearance(fb.project, fb.doc, windowEnc, {gap: 0.5});
+  assert.equal(winHit.findings.length, 1);
+  assert.equal(winHit.findings[0].kind, "collision");
+  near(winHit.findings[0].penetration, 1.0, 1e-3, "penetration into 1 mm thick lid");
+}
+
+// ============================================================================
+// 6. Batch DRC integration: componentClearance + embedded enclosure + folded state
+// ============================================================================
+{
+  const LID_ENC_STEP = makeStepSolids("Housing", [
+    {name: "Floor", loops: [rectLoop(-5, -35, 105, 5)], z0: -4, z1: -3},
+    {name: "Lid", loops: [rectLoop(-5, -35, 105, 5)], z0: 12, z1: 13}
+  ]);
+  const lib = [
+    stepDef("L", L_BRACKET_STEP),
+    stepDef("cube4", cubeStep(4, 4, 3, "Cube4")),
+    stepDef("sPart", cubeStep(6, 6, 2, "SPart"))
+  ];
+  // Board has:
+  //  - U1 (L-bracket) + U2 (cube4 inside U1's L-notch with 1.0 mm gap -> MUST NOT violate 0.25 mm rule!)
+  //  - U3 (sPart on 90° folded arm at x=60 -> clears enclosure when flat, COLLIDES with lid when folded!)
+  const {doc, defs, project} = makeRigidFlexBoard(90, [
+    {def: "L", ref: "U1", x: 15, y: 15},
+    {def: "cube4", ref: "U2", x: 17, y: 13},
+    {def: "sPart", ref: "U3", x: 60, y: 15}
+  ], lib);
+  // Embed the enclosure on the board document as MCAD stores it (doc.mcad.enclosure.text).
+  doc.mcad = {version: 1, enclosure: {name: "housing.step", digest: "test", bytes: LID_ENC_STEP.length, offset: [0, 0, 0], rz: 0, gap: 0.5, text: LID_ENC_STEP}};
+
+  // (a) Batch DRC WITH an explicit componentClearance rule:
+  const set = R.create();
+  set.list.push({
+    id: "cc-step", type: "componentClearance", name: "ComponentClearance", comment: "", enabled: true, priority: 1,
+    scope: WaffleDesignQueryRecord.selector("all"), scope2: WaffleDesignQueryRecord.selector("all"),
+    gap: 0.25, vertical: 0.25, mode: "bodies", fold: "both", board: true, enclosure: true, enclosureGap: 0.5
+  });
+  R.validate(set);
+  const res = DRC.batch(doc, defs, set, {types: ["componentClearance"], project});
+  const ccViols = res.violations.filter(v => v.type === "componentClearance");
+  // Zero false positives between U1 (L-bracket) and U2 (inside notch)!
+  assert.equal(ccViols.some(v => v.refs?.includes("U1") && v.refs?.includes("U2")), false,
+    "Batch DRC has zero false positives for concave STEP L-bracket");
+  // Folded enclosure violations reported for U3 and/or Board against housing.step!
+  const encViols = ccViols.filter(v => v.enclosure === "housing.step");
+  assert.ok(encViols.length >= 1, "Batch DRC reports folded enclosure violations: " + JSON.stringify(ccViols));
+  assert.ok(encViols.every(v => v.folded === true), "enclosure violations occur only in folded state");
+  const u3Viol = encViols.find(v => v.refs?.includes("U3"));
+  assert.ok(u3Viol, "U3 folded enclosure collision reported");
+  assert.equal(u3Viol.actual, 0);
+  assert.ok(Array.isArray(u3Viol.at3d) && u3Viol.at3d.length === 3, "structured 3D coordinates");
+  assert.ok(Array.isArray(u3Viol.otherAt3d) && u3Viol.otherAt3d.length === 3, "structured enclosure 3D coordinates");
+  assert.match(u3Viol.title, /U3.*housing\.step.*folded/);
+  assert.match(u3Viol.detail, /enclosure.*folded/i);
+
+  // (b) Batch DRC WITH DEFAULT RULES (no explicit componentClearance rule):
+  // Automatically runs standalone enclosure check (flat + folded) when doc.mcad.enclosure is present!
+  const defaultRules = R.create();
+  assert.equal(defaultRules.list.filter(r => r.type === "componentClearance").length, 0);
+  const autoRes = DRC.batch(doc, defs, defaultRules, {types: ["componentClearance"], project});
+  assert.ok(autoRes.rules.some(r => r.id === "enclosure-clearance" && r.count >= 1),
+    "Batch DRC automatically adds EnclosureClearance summary rule when an enclosure is attached");
+  assert.ok(autoRes.violations.some(v => v.enclosure === "housing.step" && v.folded === true && v.refs?.includes("U3")),
+    "Standalone Batch DRC reports folded enclosure violation with default rules");
+  // Also verify with legacy R.defaults() (no rules argument / flat defaults):
+  const autoLegacy = DRC.batch(doc, defs, R.defaults(), {types: ["componentClearance"], project});
+  assert.ok(autoLegacy.violations.some(v => v.enclosure === "housing.step" && v.folded === true && v.refs?.includes("U3")),
+    "Standalone Batch DRC works with R.defaults() too");
+
+  // (c) Batch DRC with session-attached enclosure (WaffleMCADStep.attach, without embedded text):
+  const attachedBoard = makeRigidFlexBoard(90, [{def: "sPart", ref: "U_ATT", x: 60, y: 15}], lib);
+  const attachedEnc = MCST.enclosure(LID_ENC_STEP, {name: "attached.step"});
+  MCST.attach(attachedBoard.doc, attachedEnc);
+  try {
+    const attRes = DRC.batch(attachedBoard.doc, attachedBoard.defs, defaultRules, {types: ["componentClearance"], project: attachedBoard.project});
+    assert.ok(attRes.violations.some(v => v.enclosure === "attached.step" && v.folded === true && v.refs?.includes("U_ATT")),
+      "Batch DRC picks up live session-attached enclosure in folded state");
+  } finally {
+    MCST.attach(attachedBoard.doc, null);
+  }
+
+  // (d) Folded STEP component vs folded board (short STEP clears its own seat, tall STEP hits folded flap):
+  {
+    const seatLib = [
+      stepDef("shortStep", cubeStep(6, 6, 1, "ShortStep")),
+      stepDef("tallStep", cubeStep(6, 6, 6, "TallStep"))
+    ];
+    const okFlex = makeRigidFlexBoard(180, [{def: "shortStep", ref: "US", x: 15, y: 15}], seatLib);
+    assert.equal(C.check(okFlex.doc, okFlex.defs, {gap: 0.25, vertical: 0.25, t: 1, project: okFlex.project}).findings.length, 0,
+      "short STEP component clears its own mounting seat and the folded flap");
+    const hitFlex = makeRigidFlexBoard(180, [{def: "tallStep", ref: "UT", x: 15, y: 15}], seatLib);
+    const hitBoard = C.check(hitFlex.doc, hitFlex.defs, {gap: 0.25, vertical: 0.25, t: 1, project: hitFlex.project});
+    assert.ok(hitBoard.findings.some(f => f.kind === "board" && f.a.ref === "UT" && f.geometry === "step" && f.folded),
+      "tall STEP component hitting folded board flap is detected with real STEP geometry");
+  }
+
+  // (e) Batch DRC with NO enclosure and default rules: zero overhead, no enclosure rule added.
+  const plainBoard = makeFlatBoard([{def: "cube4", ref: "U1", x: 20, y: 20}], lib);
+  const plainRes = DRC.batch(plainBoard.doc, plainBoard.defs, defaultRules, {types: ["componentClearance"], project: plainBoard.project});
+  assert.equal(plainRes.violations.length, 0);
+  assert.equal(plainRes.rules.length, 0, "no synthetic enclosure rule when board has no enclosure");
+
+  // (f) DRC Worker batch path (WaffleDRCWorker.check) + enclosure BVH cache:
+  doc.rules = set;
+  Promise.resolve(WaffleDRCWorker.check(project, doc, defs, {
+    operation: "report", types: ["componentClearance"], preferences: {}, version: {seq: 1}
+  }, {})).then(async out => {
+    const wViols = out.result.violations.filter(v => v.type === "componentClearance" && v.enclosure === "housing.step" && v.folded);
+    assert.ok(wViols.length >= 1, "WaffleDRCWorker batch report returns folded STEP enclosure violations");
+
+    // Verify worker caches enclosure BVH across repeated calls (including cached:true payload without tris).
+    const liveWorkerEnc = MCST.enclosure(LID_ENC_STEP, {name: "cached-housing.step", offset: [0, 0, 0], rz: 0});
+    const noTextDoc = {...doc, mcad: {version: 1, enclosure: {name: "cached-housing.step", digest: liveWorkerEnc.digest, offset: [0, 0, 0], rz: 0, gap: 0.5}}};
+    const noTextProj = {...project, documents: [noTextDoc]};
+    const encKey = liveWorkerEnc.digest + "|0,0,0|0|" + liveWorkerEnc.tris.length;
+    const w1 = await WaffleDRCWorker.check(noTextProj, noTextDoc, defs, {
+      operation: "report", types: ["componentClearance"], preferences: {}, version: {seq: 1},
+      enclosure: {name: liveWorkerEnc.name, digest: liveWorkerEnc.digest, offset: [0, 0, 0], rz: 0, key: encKey, tris: liveWorkerEnc.tris, bbox: liveWorkerEnc.bbox, gap: 0.5}
+    }, {});
+    assert.ok(w1.result.violations.some(v => v.enclosure === "cached-housing.step" && v.folded), "first worker check with live enclosure finds violation");
+    const w2 = await WaffleDRCWorker.check(noTextProj, noTextDoc, defs, {
+      operation: "report", types: ["componentClearance"], preferences: {}, version: {seq: 2},
+      enclosure: {cached: true, key: encKey, name: "renamed-housing.step", digest: liveWorkerEnc.digest, offset: [0, 0, 0], rz: 0, gap: 0.5}
+    }, {});
+    assert.ok(w2.result.violations.some(v => v.enclosure === "renamed-housing.step" && v.folded), "second worker check reuses cached enclosure BVH without tris");
+
+    console.log("collision-3d-step ok");
+  }).catch(err => {
+    console.error(err);
+    process.exit(1);
+  });
+}
+
+// ============================================================================
+// 7. Regression tests for PR #321 code review findings
+// ============================================================================
+
+// 7.1 Finding #1a: Concave C-bracket with a pin cleanly inside the cavity (0.5 mm air gap) -> 0 false positives!
+{
+  // C-bracket outer [-6..6, -6..6], inner cavity opening on +X: X in [-3..6], Y in [-3..3], Z in [0..5].
+  // Averaging the first 12 vertices lands right inside the empty cavity!
+  const C_BRACKET_STEP = makeStepSolids("CBracket", [{
+    name: "CBody",
+    loops: [loopFromPts([[-6, -6], [6, -6], [6, -3], [-3, -3], [-3, 3], [6, 3], [6, 6], [-6, 6]])],
+    z0: 0, z1: 5
+  }]);
+  // Pin 2x2x3 centered at local (0, 0) -> X in [-1..1], Y in [-1..1], inside the cavity with 2.0 mm clearance on -X, -Y, +Y.
+  // Shift pin to local (-1.5, 0) -> X in [-2.5..-0.5], Y in [-1..1]: exact 0.5 mm air gap to inner back wall X = -3!
+  const lib = [
+    stepDef("cBracket", C_BRACKET_STEP),
+    stepDef("pin", cubeStep(2, 2, 3, "Pin"))
+  ];
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "cBracket", ref: "J1", x: 30, y: 30},
+    {def: "pin", ref: "U1", x: 28.5, y: 30}
+  ], lib);
+  const clear = C.check(doc, defs, {gap: 0.25, vertical: 0.25, project});
+  assert.equal(clear.findings.length, 0, "concave C-bracket with pin in cavity (0.5 mm air gap) reports 0 collisions");
+  const tight = C.check(doc, defs, {gap: 0.6, vertical: 0.6, project});
+  assert.equal(tight.findings.length, 1, "tighter clearance detects exact 0.5 mm air gap inside C-bracket cavity");
+  near(tight.findings[0].actual, 0.5, 1e-3, "C-bracket cavity gap");
+}
+
+// 7.2 Finding #1b: Multi-solid same-color STEP model where solid #2 is completely inside another solid -> 1 collision!
+{
+  // Two disconnected posts in ONE same-color STEP part:
+  // Post1 at X in [-10..-8], Y in [-1..1], Z in [0..3] (outside);
+  // Post2 at X in [4..6], Y in [-1..1], Z in [1..2] (completely contained inside Block!).
+  const TWO_POSTS_STEP = makeStepSolids("TwoPosts", [
+    {name: "Post1", loops: [rectLoop(-10, -1, -8, 1)], z0: 0, z1: 3},
+    {name: "Post2", loops: [rectLoop(4, -1, 6, 1)], z0: 1, z1: 2}
+  ]);
+  const BLOCK_STEP = makeStepSolids("Block", [
+    {name: "Block", loops: [rectLoop(2, -4, 8, 4)], z0: 0, z1: 5}
+  ]);
+  const lib = [stepDef("posts", TWO_POSTS_STEP), stepDef("block", BLOCK_STEP)];
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "posts", ref: "U1", x: 30, y: 30},
+    {def: "block", ref: "U2", x: 30, y: 30}
+  ], lib);
+  const res = C.check(doc, defs, {gap: 0.25, vertical: 0.25, project});
+  assert.equal(res.findings.length, 1, "multi-solid STEP model with post #2 completely inside block reports 1 collision");
+  assert.equal(res.findings[0].kind, "collision");
+  assert.ok(res.findings[0].penetration >= 1 - 1e-3, "contained post #2 reports penetration depth: " + res.findings[0].penetration);
+}
+
+// 7.3 Finding #2: Altium-imported footprint.bodies3d STEP models use real STEP geometry (not 2D envelope)!
+{
+  const altiumStepDef = {
+    id: "altL", name: "altL", prefix: "U",
+    footprint: {
+      name: "altL",
+      pads: [{number: "1", x: 0, y: 0, w: 0.8, h: 0.8}],
+      bodyModels: [{id: "stepL", stepText: L_BRACKET_STEP}],
+      bodies3d: [{
+        type: "step", side: "Top", ownerSide: "Top", modelId: "stepL",
+        at: [0, 0], angle: 0, dz: 0, rotation: [0, 0, 0],
+        minZ: 0, maxZ: 4,
+        rings: [[[-5, -5], [5, -5], [5, 5], [-5, 5]]]
+      }]
+    }
+  };
+  const lib = [altiumStepDef, stepDef("cube4", cubeStep(4, 4, 3, "Cube4"))];
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "altL", ref: "U1", x: 30, y: 30},
+    {def: "cube4", ref: "U2", x: 32, y: 28}
+  ], lib);
+  const B = C.bodies(doc, defs, {project});
+  const altBody = B.list.find(b => b.ref === "U1");
+  assert.equal(altBody.source, "model", "Altium bodies3d STEP emits source:'model' in bodies mode");
+  assert.equal(altBody.hasStepMesh, true, "Altium bodies3d STEP builds real STEP mesh");
+  assert.equal(altBody.geometry, "step");
+  // Inside L-notch with 1.0 mm clearance -> 0 collisions (an envelope would falsely collide!).
+  assert.equal(C.check(doc, defs, {gap: 0.5, vertical: 0.5, project}).findings.length, 0,
+    "Altium bodies3d STEP uses real L-bracket geometry, not bounding envelope");
+  // Mode 'authored' preserves bodyEnvelopes: true semantics.
+  const BAuth = C.bodies(doc, defs, {mode: "authored", project});
+  assert.equal(BAuth.list.find(b => b.ref === "U1").source, "envelope", "mode:'authored' still emits envelope");
+}
+
+// 7.4 Finding #3: Online DRC skips componentClearance and drcEnclosure (runs strictly in Batch DRC)!
+{
+  const LID_ENC = makeStepSolids("OnlineEnc", [
+    {name: "Lid", loops: [rectLoop(-5, -35, 105, 5)], z0: 2, z1: 4}
+  ]);
+  const lib = [stepDef("tall", cubeStep(6, 6, 5, "Tall"))];
+  const {doc, defs, project} = makeFlatBoard([{def: "tall", ref: "U1", x: 30, y: 20}], lib);
+  doc.mcad = {version: 1, enclosure: {name: "low-lid.step", digest: "d1", bytes: LID_ENC.length, offset: [0, 0, 0], rz: 0, gap: 0.5, text: LID_ENC}};
+  const set = R.create();
+  set.list.push({
+    id: "cc-on", type: "componentClearance", name: "ComponentClearance", comment: "", enabled: true, priority: 1,
+    scope: WaffleDesignQueryRecord.selector("all"), scope2: WaffleDesignQueryRecord.selector("all"),
+    gap: 0.25, vertical: 0.25, mode: "bodies", fold: "both", board: true, enclosure: true, enclosureGap: 0.5
+  });
+  R.validate(set);
+  assert.equal(WaffleDRCOnline.NET_WIDE.has("componentClearance"), true, "componentClearance is in NET_WIDE");
+  const engine = WaffleDRCOnline.create();
+  const onlineRes = engine.update(doc, defs, set, {project});
+  assert.equal(onlineRes.violations.filter(v => v.type === "componentClearance").length, 0,
+    "online DRC never runs heavy componentClearance or drcEnclosure during live editing");
+  const onlineDefault = engine.update(doc, defs, R.create(), {project});
+  assert.equal(onlineDefault.violations.filter(v => v.type === "componentClearance").length, 0,
+    "online DRC with default rules skips standalone drcEnclosure");
+  // Batch DRC still finds the enclosure collision!
+  const batchRes = DRC.batch(doc, defs, R.create(), {project});
+  assert.ok(batchRes.violations.some(v => v.type === "componentClearance" && v.enclosure === "low-lid.step"),
+    "batch DRC still runs drcEnclosure");
+}
+
+// 7.5 Finding #4: Asymmetric h !== v (h=0.5, v=3.0) on bridge overhang and diagonal STEP pair!
+{
+  // Bridge posts at X in [-6..-4] and [4..6], top deck at Z in [4..6].
+  // Place a wide low part (6.6 x 3 x 3) centered at (40, 30):
+  //   - Horizontal gap to posts: (8 - 6.6)/2 = 0.7 mm >= h (0.5 mm) -> NON-VIOLATING horizontal!
+  //   - Vertical gap to top deck: 4.0 - 3.0 = 1.0 mm < v (3.0 mm) -> VIOLATING vertical!
+  const lib = [
+    stepDef("bridge", BRIDGE_STEP),
+    stepDef("wideLow", cubeStep(6.6, 3, 3, "WideLow")),
+    stepDef("c2", cubeStep(2, 2, 2, "C2"))
+  ];
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "bridge", ref: "J1", x: 40, y: 30},
+    {def: "wideLow", ref: "U2", x: 40, y: 30}
+  ], lib);
+  const res = C.check(doc, defs, {gap: 0.5, vertical: 3.0, project});
+  assert.equal(res.findings.length, 1, "asymmetric h=0.5, v=3.0 detects vertical overhang violation despite closer 0.7 mm horizontal post");
+  assert.equal(res.findings[0].kind, "vertical");
+  near(res.findings[0].actual, 1.0, 1e-3, "vertical overhang distance");
+  assert.equal(res.findings[0].required, 3.0);
+
+  // Diagonal pair: dh = 1.8 < h=2.0 and dv = 2.6 < v=3.0, where Euclidean d = hypot(1.8, 2.6) = 3.162 > max(h, v) = 3.0!
+  const diagLib = [
+    stepDef("lo", cubeStep(2, 2, 2, "Lo")),
+    stepDef("hi", cubeStep(2, 2, 2, "Hi"), [0, 0, 4.6]) // Z in [4.6..6.6], dv = 2.6 above Lo [0..2]
+  ];
+  // Lo at x=20 (X [19..21]), Hi at x=23.8 (X [22.8..24.8]) -> dh = 1.8, dv = 2.6!
+  const diag = makeFlatBoard([
+    {def: "lo", ref: "U1", x: 20, y: 20},
+    {def: "hi", ref: "U2", x: 23.8, y: 20}
+  ], diagLib);
+  const diagRes = C.check(diag.doc, diag.defs, {gap: 2.0, vertical: 3.0, project: diag.project});
+  assert.equal(diagRes.findings.length, 1, "diagonal pair with dh=1.8<2.0, dv=2.6<3.0 (d=3.16>max(h,v)) is NOT pruned");
+  near(diagRes.findings[0].horizontal, 1.8, 1e-3, "diagonal dh");
+  near(diagRes.findings[0].vertical, 2.6, 1e-3, "diagonal dv");
+}
+
+// 7.6 Finding #5: Coplanar/touching triTriDistance(..., 0) & bvhMeshDistance(..., 0)!
+{
+  const T1 = new Float64Array([0, 0, 0, 4, 0, 0, 0, 4, 0]);
+  const T2 = new Float64Array([1, 1, 0, 5, 1, 0, 1, 5, 0]);
+  const T2Eps = new Float64Array([1, 1, 1e-16, 5, 1, 1e-16, 1, 5, 1e-16]);
+  const rExact = C.triTriDistance(T1, 0, T2, 0, 0);
+  assert.ok(rExact && rExact.hit && rExact.dSq === 0, "coplanar overlapping triangles hit with maxDistSq === 0");
+  const rNoise = C.triTriDistance(T1, 0, T2Eps, 0, 0);
+  assert.ok(rNoise && rNoise.hit && rNoise.dSq === 0, "coplanar triangles with 1e-16 plane noise hit with maxDistSq === 0");
+  // Touching boxes sharing face X = 4 with maxDist = 0:
+  const bA = C.buildBVH(MCST.enclosure(cubeStep(4, 4, 4, "A"), {offset: [2, 2, 0]}).tris);
+  const bB = C.buildBVH(MCST.enclosure(cubeStep(4, 4, 4, "B"), {offset: [6, 2, 0]}).tris);
+  const touch = C.bvhMeshDistance(bA, bB, 0);
+  assert.ok(touch && touch.hit && touch.d === 0, "face-touching boxes hit with maxDist === 0");
+}
+
+// 7.7 Finding #6: Deep finely tessellated cylinder penetration depth!
+{
+  const CYL_STEP = makeStepSolids("Cyl", [{
+    name: "Cyl", loops: [S.circleLoop([0, 0], 2, true)], z0: 0, z1: 8
+  }]);
+  const BLK_STEP = makeStepSolids("Blk", [{
+    name: "Blk", loops: [rectLoop(-10, -10, 10, 10)], z0: 0, z1: 10
+  }]);
+  // Cylinder spans Z [7..15], penetrating 3.0 mm into Block Z [0..10] (center at X=0, Y=0, far from block side walls).
+  const cylBvh = C.buildBVH(MCST.enclosure(CYL_STEP, {offset: [0, 0, 7]}).tris);
+  const blkBvh = C.buildBVH(MCST.enclosure(BLK_STEP, {offset: [0, 0, 0]}).tris);
+  assert.ok(cylBvh.count >= 40, "finely tessellated cylinder has many triangles: " + cylBvh.count);
+  const penRes = C.bvhMeshDistance(cylBvh, blkBvh, 1);
+  assert.ok(penRes && penRes.hit, "cylinder penetrates block");
+  assert.ok(penRes.penetration >= 2.9 && penRes.penetration <= 3.05,
+    "deep cylinder penetration depth is ~3.0 mm, not underestimated: " + penRes.penetration);
+}
+
+// 7.8 Finding #7: Board-vs-Enclosure waiver safety, distinct waiver keys, and drc-inspector objects!
+{
+  const LID_ENC = makeStepSolids("WaiverEnc", [
+    {name: "Lid", loops: [rectLoop(-5, -35, 105, 5)], z0: 12, z1: 13}
+  ]);
+  const lib = [stepDef("sPart", cubeStep(6, 6, 2, "SPart"))];
+  const {doc, defs, project} = makeRigidFlexBoard(90, [{def: "sPart", ref: "U3", x: 60, y: 15}], lib);
+  doc.mcad = {version: 1, enclosure: {name: "waiver-housing.step", digest: "w1", bytes: LID_ENC.length, offset: [0, 0, 0], rz: 0, gap: 0.5, text: LID_ENC}};
+  const res = DRC.batch(doc, defs, R.create(), {types: ["componentClearance"], project});
+  const boardViol = res.violations.find(v => v.board === true && v.enclosure === "waiver-housing.step");
+  const u3Viol = res.violations.find(v => !v.board && v.enclosure === "waiver-housing.step");
+  assert.ok(boardViol && u3Viol, "both Board and U3 enclosure violations present");
+  assert.equal(boardViol.id, null, "Board-vs-Enclosure emits id: null");
+  assert.equal(boardViol.otherId, null, "Board-vs-Enclosure emits otherId: null");
+  assert.equal(WaffleWaivers.canWaive(boardViol), false, "Board-vs-Enclosure is not waivable");
+  assert.equal(WaffleDRCWaivers.canWaive(boardViol), false, "DRCWaivers agrees Board-vs-Enclosure is not waivable");
+  assert.throws(() => WaffleWaivers.waive(project, boardViol, {doc}), /names no object/,
+    "waiving Board-vs-Enclosure does not crash with 'no longer on the board'");
+
+  // Distinct keys for flat vs folded vs board vs enclosure violations on the same component U3!
+  const kFoldEnc = WaffleChecks.fromDRC(u3Viol, doc.id).key;
+  const kFlatEnc = WaffleChecks.fromDRC({...u3Viol, folded: false, subject: {enclosure: "waiver-housing.step", clearanceKey: "enc:waiver-housing.step|flat"}}, doc.id).key;
+  const kFoldBoard = WaffleChecks.fromDRC({...u3Viol, enclosure: undefined, subject: {target: "board", folded: true, clearanceKey: "board|folded"}}, doc.id).key;
+  const kOtherEnc = WaffleChecks.fromDRC({...u3Viol, enclosure: "other.step", subject: {enclosure: "other.step", folded: true, clearanceKey: "enc:other.step|folded"}}, doc.id).key;
+  assert.equal(new Set([kFoldEnc, kFlatEnc, kFoldBoard, kOtherEnc]).size, 4,
+    "flat/folded/board/enclosure violations on the same component produce 4 distinct waiver keys");
+
+  // Waiving U3 vs waiver-housing.step (folded) must NOT waive U3 vs folded board!
+  WaffleWaivers.waive(project, u3Viol, {doc, note: "checked"});
+  const boardFake = {...u3Viol, enclosure: undefined, title: "U3 ↔ board (folded)", subject: {target: "board", folded: true, clearanceKey: "board|folded"}};
+  const matched = WaffleWaivers.match(project, [u3Viol, boardFake], {doc});
+  assert.equal(matched.waived.length, 1, "only the waived enclosure finding is waived");
+  assert.equal(matched.active.length, 1, "component-vs-folded-board stays active");
+  // WaffleChecks.merge must keep component-vs-enclosure and component-vs-folded-board separate!
+  const merged = WaffleChecks.merge([WaffleChecks.fromDRC(u3Viol, doc.id), WaffleChecks.fromDRC(boardFake, doc.id)]);
+  assert.equal(merged.length, 2, "WaffleChecks.merge keeps distinct 3D clearance findings on the same component separate");
+
+  // drc-inspector displays BOTH U3 and enclosure name!
+  const inspObjs = WaffleDRCInspector.objects(u3Viol);
+  assert.equal(inspObjs.length, 2, "inspector lists both component and enclosure");
+  assert.equal(inspObjs[0].id, u3Viol.id);
+  assert.match(inspObjs[1].text, /waiver-housing\.step/);
+  assert.equal(inspObjs[1].id, null);
+}
+
+// 7.9 Finding #8: Through-hole STEP pin on 90° folded board -> 0 false-positive board collisions!
+{
+  // THT connector: housing at Z [0..4], through-hole pin extending down to Z [-2.5..0] through the 1.6 mm board!
+  const THT_STEP = makeStepSolids("THTConn", [
+    {name: "Housing", loops: [rectLoop(-3, -2, 3, 2)], z0: 0, z1: 4},
+    {name: "Pin1", loops: [S.circleLoop([-1, 0], 0.3, true)], z0: -2.5, z1: 0},
+    {name: "Pin2", loops: [S.circleLoop([1, 0], 0.3, true)], z0: -2.5, z1: 0}
+  ]);
+  const thtDef = {
+    id: "tht", name: "tht", prefix: "J",
+    footprint: {
+      name: "tht",
+      pads: [
+        {number: "1", x: -1, y: 0, w: 1.6, h: 1.6, drill: 1.0, shape: "round", layer: "Multi", plated: true},
+        {number: "2", x: 1, y: 0, w: 1.6, h: 1.6, drill: 1.0, shape: "round", layer: "Multi", plated: true}
+      ],
+      model3d: {stepText: THT_STEP, offset: [0, 0, 0], rotation: [0, 0, 0]}
+    }
+  };
+  const {doc, defs, project} = makeRigidFlexBoard(90, [
+    {def: "tht", ref: "J1", x: 15, y: 15},
+    {def: "tht", ref: "J2", x: 85, y: 15}
+  ], [thtDef]);
+  const thtRes = C.check(doc, defs, {gap: 0.25, vertical: 0.25, t: 1, project});
+  assert.equal(thtRes.findings.filter(f => f.kind === "board").length, 0,
+    "through-hole STEP parts on 90° folded board do NOT false-positive collide with their own board: " + JSON.stringify(thtRes.findings));
+}
+
+// 7.10 Finding #9: Shared-edge pointInsideBVH, mcad-step.insideMesh, embeddedEncCache stale meta, Undo resync, and prism with hole!
+{
+  // Shared-edge pointInsideBVH on a cube [0..4]^3 (including points along face diagonals y === z and x === y).
+  const cubeEnc = MCST.enclosure(cubeStep(4, 4, 4, "UnitCube"), {offset: [2, 2, 0]});
+  const cubeBvh = C.buildBVH(cubeEnc.tris);
+  for (const pt of [[2, 2, 2], [1, 2, 2], [2, 1, 1], [3, 3, 3], [2, 2 - 1.41421356e-9, 2 - 3.14159265e-9]]) {
+    assert.equal(C.pointInsideBVH(cubeBvh, pt), true, "pointInsideBVH robust on shared edges: " + JSON.stringify(pt));
+    assert.equal(MCST.insideMesh(cubeEnc, pt), true, "MCST.insideMesh delegates to pointInsideBVH: " + JSON.stringify(pt));
+  }
+  assert.equal(MCST.insideMesh(cubeEnc, [5, 2, 2]), false, "MCST.insideMesh outside returns false");
+
+  // embeddedEncCache does not serve stale name or gap when metadata changes for the same STEP text.
+  const encText = cubeStep(10, 10, 10, "CacheEnc");
+  const d1 = makeFlatBoard([], []).doc;
+  d1.mcad = {version: 1, enclosure: {name: "first.step", offset: [0, 0, 0], rz: 0, gap: 0.5, text: encText}};
+  const r1 = C.resolveEnclosure(d1).enc;
+  assert.equal(r1.name, "first.step");
+  assert.equal(r1.gap, 0.5);
+  d1.mcad.enclosure = {name: "second.step", offset: [0, 0, 0], rz: 0, gap: 2.0, text: encText};
+  const r2 = C.resolveEnclosure(d1).enc;
+  assert.equal(r2.name, "second.step", "embeddedEncCache returns updated name");
+  assert.equal(r2.gap, 2.0, "embeddedEncCache returns updated gap");
+  assert.equal(r2.bvh, r1.bvh, "embeddedEncCache still shares the cached BVH");
+
+  // Undo resync: live session enclosure placed at [20,0,0] resyncs to doc.mcad.enclosure offset [0,0,0].
+  const dUndo = makeFlatBoard([], []).doc;
+  const liveEnc = MCST.enclosure(encText, {name: "undo.step", offset: [20, 0, 0], rz: 45});
+  MCST.attach(dUndo, liveEnc);
+  dUndo.mcad = {version: 1, enclosure: {name: "undo.step", digest: liveEnc.digest, offset: [0, 0, 0], rz: 0, gap: 1}};
+  try {
+    const synced = C.resolveEnclosure(dUndo).enc;
+    assert.deepEqual(synced.offset, [0, 0, 0], "live enclosure offset resynced after Undo");
+    assert.equal(synced.rz, 0, "live enclosure rz resynced after Undo");
+  } finally {
+    MCST.attach(dUndo, null);
+  }
+
+  // Extruded prism with hole (p.body.loops with inner hole) triangulated cleanly via WaffleSTEPImport.core().triangulate:
+  // Frame outer [-6..6, -6..6] with inner hole [-3..3, -3..3], Z [0..4], and a 2x2x3 STEP pin centered inside the hole!
+  const frameDef = {
+    id: "frame", name: "frame", prefix: "U",
+    footprint: {
+      name: "frame",
+      pads: [{number: "1", x: 0, y: 0, w: 0.5, h: 0.5}],
+      bodies3d: [{
+        type: "extruded", side: "Top", ownerSide: "Top", minZ: 0, maxZ: 4,
+        rings: [[[-6, -6], [6, -6], [6, 6], [-6, 6]], [[-3, -3], [-3, 3], [3, 3], [3, -3]]]
+      }]
+    }
+  };
+  const holeBoard = makeFlatBoard([
+    {def: "frame", ref: "U1", x: 30, y: 30},
+    {def: "pin", ref: "U2", x: 30, y: 30}
+  ], [frameDef, stepDef("pin", cubeStep(2, 2, 3, "Pin"))]);
+  assert.equal(C.check(holeBoard.doc, holeBoard.defs, {gap: 0.5, vertical: 0.5, project: holeBoard.project}).findings.length, 0,
+    "STEP pin passing cleanly through an extruded prism's inner hole reports 0 collisions");
+}
+
+// 7.11 Pass-2 Finding #2: layout.componentClearance waivers stay non-stale on Online DRC!
+{
+  assert.equal(WaffleChecks.check("layout.componentClearance")?.incremental, "net",
+    "layout.componentClearance is registered as net-wide (batch-only)");
+  const LID_ENC = makeStepSolids("OnlineWaiverEnc", [
+    {name: "Lid", loops: [rectLoop(-5, -35, 105, 5)], z0: 2, z1: 4}
+  ]);
+  const lib = [stepDef("tallW", cubeStep(6, 6, 5, "TallW"))];
+  const {doc, defs, project} = makeFlatBoard([{def: "tallW", ref: "U1", x: 30, y: 20}], lib);
+  doc.mcad = {version: 1, enclosure: {name: "online-waiver.step", digest: "ow1", bytes: LID_ENC.length, offset: [0, 0, 0], rz: 0, gap: 0.5, text: LID_ENC}};
+  const batchRes = DRC.batch(doc, defs, R.create(), {types: ["componentClearance"], project});
+  const viol = batchRes.violations.find(v => v.type === "componentClearance" && v.id);
+  assert.ok(viol, "batch DRC reports componentClearance violation on U1");
+  WaffleWaivers.waive(project, viol, {doc, note: "verified mechanically"});
+
+  WaffleChecks.clear();
+  const adapt = v => WaffleChecks.fromDRC(v, doc.id);
+  // Online DRC pass publishes drc (pending:false) and drc-net (batch:false): waiver must NOT turn stale!
+  WaffleChecks.publish(doc.id, "drc", [], adapt, {pending: false});
+  WaffleChecks.publish(doc.id, "drc-net", [], adapt, {batch: false});
+  const onlineReport = WaffleChecks.problemReport(project);
+  assert.equal(onlineReport.stale.length, 0,
+    "layout.componentClearance waiver does NOT turn stale on Online DRC pass (drc-net batch:false)");
+
+  // Once a fresh Batch DRC pass (drc-net batch:true) runs with the violation gone, waiver turns stale.
+  WaffleChecks.publish(doc.id, "drc-net", [], adapt, {batch: true});
+  const batchReport = WaffleChecks.problemReport(project);
+  assert.equal(batchReport.stale.length, 1,
+    "layout.componentClearance waiver properly turns stale after Batch DRC confirms violation resolved");
+  WaffleChecks.clear();
+}
+
+// 7.12 Pass-2 Finding #3: Open clipped stepBVH on 45° folded board produces 0 false collisions & valid penetration!
+{
+  // THT connector on a 45° folded rigid-flex board: pins extend below z_local = 0 so stepBVH(b, true)
+  // clips triangles at z_local >= SEAT and marks bvh.open = true.
+  const THT45_STEP = makeStepSolids("THT45", [
+    {name: "Body", loops: [rectLoop(-4, -3, 4, 3)], z0: 0, z1: 5},
+    {name: "Lead1", loops: [S.circleLoop([-2, 0], 0.35, true)], z0: -2.2, z1: 0},
+    {name: "Lead2", loops: [S.circleLoop([2, 0], 0.35, true)], z0: -2.2, z1: 0}
+  ]);
+  const tht45Def = {
+    id: "tht45", name: "tht45", prefix: "J",
+    footprint: {
+      name: "tht45",
+      pads: [
+        {number: "1", x: -2, y: 0, w: 1.6, h: 1.6, drill: 1.0, shape: "round", layer: "Multi", plated: true},
+        {number: "2", x: 2, y: 0, w: 1.6, h: 1.6, drill: 1.0, shape: "round", layer: "Multi", plated: true}
+      ],
+      model3d: {stepText: THT45_STEP, offset: [0, 0, 0], rotation: [0, 0, 0]}
+    }
+  };
+  const {doc, defs, project} = makeRigidFlexBoard(45, [
+    {def: "tht45", ref: "J1", x: 18, y: 15},
+    {def: "tht45", ref: "J2", x: 82, y: 15}
+  ], [tht45Def]);
+  const res45 = C.check(doc, defs, {gap: 0.25, vertical: 0.25, t: 1, project});
+  assert.equal(res45.findings.filter(f => f.kind === "board").length, 0,
+    "open clipped STEP body on 45° folded board reports 0 false-positive board collisions: " + JSON.stringify(res45.findings));
+
+  // Synthetic open-box (bottom face removed) whose AABB overlaps a closed slab underneath without intersecting:
+  // bvhMeshDistance must NOT falsely report b-in-a containment, and on a real 0.4 mm overlap must report
+  // penetration ~0.4 mm (never bogus ray-escape depth against the open mesh).
+  const fullBoxTris = MCST.enclosure(cubeStep(6, 6, 6, "OpenBox"), {offset: [0, 0, 0]}).tris;
+  const openTrisArr = [];
+  for (let i = 0; i < fullBoxTris.length; i += 9) {
+    if (fullBoxTris[i + 2] <= 1e-6 && fullBoxTris[i + 5] <= 1e-6 && fullBoxTris[i + 8] <= 1e-6) continue;
+    for (let k = 0; k < 9; k++) openTrisArr.push(fullBoxTris[i + k]);
+  }
+  const openBvh = C.buildBVH(new Float64Array(openTrisArr));
+  openBvh.open = true;
+  // Tilted/overlapping AABB slab sitting strictly outside the open box (z in [-2..-0.2], x in [-2..2], y in [-2..2])
+  // shifted slightly into the open bottom cavity only via AABB overlap by putting an inner closed block at z in [1..2]
+  // Wait: place closed block strictly BELOW z=0 except a tiny AABB-only overlap? Better: put closed block at [0,0,-1.5.. -0.5]
+  // and tilt/offset open box so AABBs overlap without surface touch: a small cube inside the open cavity z in [0.5..1.5]
+  // has no surface intersection with openBvh and must NOT report b-in-a because openBvh is open!
+  const innerBlock = C.buildBVH(MCST.enclosure(cubeStep(1, 1, 1, "Inner"), {offset: [0, 0, 0.5]}).tris);
+  assert.equal(C.pointInsideBVH(openBvh, [0, 0, 1]), false, "pointInsideBVH returns false for open BVH");
+  assert.equal(C.bvhMeshDistance(openBvh, innerBlock, 0, {containment: true}), null,
+    "bvhMeshDistance never calls pointInsideBVH on open BVH as dst");
+  // Real penetration: closed slab z in [-2..0.4] overlaps open box bottom edge z = 0..6 by 0.4 mm.
+  const slabBvh = C.buildBVH(MCST.enclosure(cubeStep(20, 20, 2.4, "Slab"), {offset: [0, 0, -2.0]}).tris);
+  const pen = C.bvhMeshDistance(openBvh, slabBvh, 0, {collectHits: true, penetration: true, containment: true});
+  assert.ok(pen && pen.hit, "open mesh intersecting closed slab still detects real collision");
+  assert.ok(pen.penetration >= 0.35 && pen.penetration <= 0.45,
+    "penetration against closed slab is ~0.4 mm without bogus open-mesh probing: " + pen.penetration);
+}
+
+// 7.13 Pass-2 Finding #4: bvhMeshDistanceAniso sloped-triangle refinement (golden-section search)!
+{
+  // Exact sloped ramp repro:
+  //   U1: 4 x 4 x 1 box at X in [16..20], Y in [-22..-18], Z in [0..1] (right top edge at X=20, Z=1).
+  //   Ramp U2: extruded in local XY as right-trapezoid [(0.208, 0), (2, 0), (2, 10), (0, 10)] with z0=-2, z1=2,
+  //   rotated +90 deg about X and placed at (20, 20) with offset [0, 0, 1], so its slanted face runs from
+  //   (X=20.208, Z=1) to (X=20.0, Z=11) — relative to U1's top-right edge (X=20, Z=1):
+  //     dh(z) = 0.208 * (1 - z / 10), dv(z) = z; with h = 0.2, v = 1.0:
+  //     dh(z)/h == dv(z)/v at z* = 1.04 / 1.104 ≈ 0.94203 -> m* ≈ 0.94203 < 1.0 (VIOLATION!).
+  const RAMP_STEP = makeStepSolids("Ramp", [{
+    name: "Ramp",
+    loops: [loopFromPts([[0.208, 0], [2, 0], [2, 10], [0, 10]])],
+    z0: -2, z1: 2
+  }]);
+  const lib = [
+    stepDef("u1Box", cubeStep(4, 4, 1, "U1Box")),
+    {
+      id: "ramp", name: "ramp", prefix: "U",
+      footprint: {
+        name: "ramp",
+        pads: [{number: "1", x: 0, y: 0, w: 0.5, h: 0.5}],
+        model3d: {stepText: RAMP_STEP, offset: [0, 0, 1], rotation: [90, 0, 0]}
+      }
+    }
+  ];
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "u1Box", ref: "U1", x: 18, y: 20},
+    {def: "ramp", ref: "U2", x: 20, y: 20}
+  ], lib);
+  const rampRes = C.check(doc, defs, {gap: 0.2, vertical: 1.0, project});
+  assert.equal(rampRes.findings.length, 1,
+    "sloped ramp (0.208,0)->(0,10) with h=0.2, v=1.0 detects exact violation via golden-section refinement");
+  const f = rampRes.findings[0];
+  const mFound = Math.max(f.horizontal / 0.2, f.vertical / 1.0);
+  near(f.vertical, 0.94203, 5e-3, "sloped ramp vertical distance z* ≈ 0.942");
+  near(f.horizontal, 0.208 * (1 - 0.94203 / 10), 2e-3, "sloped ramp horizontal distance dh(z*) ≈ 0.1884");
+  assert.ok(mFound < 0.95 && mFound > 0.935, "sloped ramp anisotropic metric m ≈ 0.942 < 1.0: " + mFound);
+
+  // Also test refinement tightening when L2-scaled pair ALREADY beats bestM (if vs else if):
+  // Ramp from (0.19, 0) -> (0, 10) has L2-scaled m ≈ 0.948 < 1.0, yet true optimum is z* = 0.95/1.095 ≈ 0.8676!
+  const RAMP2_STEP = makeStepSolids("Ramp2", [{
+    name: "Ramp2",
+    loops: [loopFromPts([[0.19, 0], [2, 0], [2, 10], [0, 10]])],
+    z0: -2, z1: 2
+  }]);
+  const lib2 = [
+    stepDef("u1Box2", cubeStep(4, 4, 1, "U1Box2")),
+    {
+      id: "ramp2", name: "ramp2", prefix: "U",
+      footprint: {
+        name: "ramp2",
+        pads: [{number: "1", x: 0, y: 0, w: 0.5, h: 0.5}],
+        model3d: {stepText: RAMP2_STEP, offset: [0, 0, 1], rotation: [90, 0, 0]}
+      }
+    }
+  ];
+  const b2 = makeFlatBoard([
+    {def: "u1Box2", ref: "U1", x: 18, y: 20},
+    {def: "ramp2", ref: "U2", x: 20, y: 20}
+  ], lib2);
+  const ramp2Res = C.check(b2.doc, b2.defs, {gap: 0.2, vertical: 1.0, project: b2.project});
+  assert.equal(ramp2Res.findings.length, 1);
+  const f2 = ramp2Res.findings[0];
+  const m2 = Math.max(f2.horizontal / 0.2, f2.vertical / 1.0);
+  near(m2, 0.95 / 1.095, 5e-3, "refinement also tightens bestM when L2 pair already hit (< 1.0)");
+}

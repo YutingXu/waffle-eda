@@ -13,11 +13,11 @@ globalThis.WaffleDRC = (() => {
   // module that fails to load is not asked for again: its rules are checked without it and the
   // result notes the missing module, so a check never waits on it twice.
   const unavailable = new Set();
-  function prepare(rules) {
+  function prepare(rules, doc) {
     const lazy = globalThis.WaffleLazy;
     if (!lazy?.need) return;
     const query = !globalThis.WaffleDesignQuery && lazy.needsRuleQuery?.(rules, "pcb") ? lazy.need("WaffleDesignQuery") : null;
-    const optional = (R()?.modulesFor?.(rules) || []).filter(name => !unavailable.has(name)).map(name =>
+    const optional = (R()?.modulesFor?.(rules, doc) || []).filter(name => !unavailable.has(name)).map(name =>
       lazy.need(name).then(() => {if (!globalThis[name]) unavailable.add(name);}, () => {unavailable.add(name);}));
     if (query || optional.length) return Promise.all([query, ...optional]);
   }

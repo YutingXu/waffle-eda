@@ -471,12 +471,64 @@ function flexAndMixedStacks() {
   board.stackup=savedStack;
 
   const flex = S.flexLayers(["Top","Bottom"],S.stored(board).layers);
-  board.stackup.substacks = [{id:"tail",name:"Tail",flex:true,layers:flex}];
+  const flexWithStiffener = [...flex, {type:"Stiffener",name:"Bottom Stiffener",material:"FR-4",thickness:.25}];
+  board.stackup.substacks = [{id:"tail",name:"Tail",flex:true,layers:flexWithStiffener}];
   board.stackup.regions = [
     {id:"rigid",name:"Body",stack:"main",points:[[0,0],[9,0],[9,12],[0,12]]},
     {id:"flex",name:"Tail",stack:"tail",points:[[9,0],[18,0],[18,12],[9,12]]}
   ];
-  assert.throws(() => O.build(project,board.id,{date}), /stack regions, substacks or bends/);
+  board.stackup.bends = [
+    {id:"bend1",name:"Main Bend",a:[12,0],b:[12,12],angle:90,radius:1.2,width:2,dynamic:false,order:1}
+  ];
+  board.items.push(
+    {id:"rf-rigid-pad",kind:"pad",layer:"Top",x:4,y:6,w:1,h:.6,shape:"rect",net:"RF_R"},
+    {id:"rf-flex-pad",kind:"pad",layer:"Top",x:15,y:6,w:1,h:.6,shape:"rect",net:"RF_F"}
+  );
+  const rfBytes = O.build(project,board.id,{date,origin:"absolute"}).bytes;
+  const rf = R.read(rfBytes), rfStep = rf.steps.get("pcb");
+  // Matrix layers: solder mask, coverlay, stiffener, adhesive dielectrics, rigid_flex_zones, bend_area.
+  assert.equal(rf.matrix.layers.get("coverlay_top").subtype,"COVERLAY");
+  assert.equal(rf.matrix.layers.get("coverlay_bottom").subtype,"COVERLAY");
+  assert.equal(rf.matrix.layers.get("stiffener_bottom").type,"MASK");
+  assert.equal(rf.matrix.layers.get("stiffener_bottom").subtype,"STIFFENER");
+  assert.equal(rf.matrix.layers.get("rigid_flex_zones").subtype,"RIGID_FLEX");
+  assert.equal(rf.matrix.layers.get("bend_area").subtype,"BEND_AREA");
+  assert.equal(rf.matrix.layers.get("top").subtype,"SIGNAL_FLEX");
+  assert.equal(rf.matrix.layers.get("bottom").subtype,"SIGNAL_FLEX");
+  assert.equal(rf.matrix.layers.get("inner_1").subtype,"","Rigid-only inner plane stays rigid");
+  assert.ok(rf.entries.get("matrix/matrix").includes("DIELECTRIC_TYPE=ADHESIVE"),"Adhesive dielectric type emitted");
+  // Stackup XML: primary rigid + flex tail substack (no duplicate main), zones aligned with stackup thickness, bend areas.
+  assert.deepEqual([rf.stack.name,rf.stack.type],["Rigid","RIGID"]);
+  assert.equal(rf.stack.substacks.length,1,"Flex tail substack without duplicate main stackup");
+  assert.deepEqual(rf.stack.substacks.map(s=>[s.name,s.type]),[["Tail","FLEX"]]);
+  assert.equal(rf.stack.zones.length,2);
+  assert.deepEqual(rf.stack.zones.map(z=>[z.name,z.type]),[["Body","RIGID"],["Tail","FLEX"]]);
+  assert.equal(rf.stack.zones[0].thickness,rf.stack.total,"Main zone thickness matches primary stackup");
+  assert.equal(rf.stack.zones[1].thickness,rf.stack.substacks[0].total,"Substack zone thickness matches substack");
+  assert.equal(rf.stack.bends.length,1);
+  assert.deepEqual([rf.stack.bends[0].name,rf.stack.bends[0].angle,rf.stack.bends[0].radius,rf.stack.bends[0].order],
+    ["Main Bend",90,1.2,1]);
+  // Rigid-flex feature attributes and geometry.
+  const zonesPlot = rfStep.layers.get("rigid_flex_zones");
+  assert.equal(zonesPlot.features.length,2);
+  assert.ok(zonesPlot.features.some(f=>f.attributes[".rigid_region"]===true));
+  assert.ok(zonesPlot.features.some(f=>f.attributes[".flex_region"]===true));
+  const bendPlot = rfStep.layers.get("bend_area");
+  assert.ok(bendPlot.features.some(f=>f.op==="S" && f.attributes[".bend_area"]===true && f.attributes[".bend_angle"]==="90"));
+  assert.ok(bendPlot.features.some(f=>f.op==="L" && f.attributes[".bend_line"]===true && f.attributes[".bend_radius"]==="1.2"));
+  const stiffPlot = rfStep.layers.get("stiffener_bottom");
+  assert.equal(stiffPlot.features.length,1,"One stiffener outline surface on Tail");
+  assert.equal(stiffPlot.features[0].attributes[".stiffener"],true);
+  assert.ok(rfStep.layers.get("coverlay_top").features.length>=1,"Flex pad opening emitted in coverlay_top");
+  // Step attrlist carries rigid-flex summary attributes.
+  assert.match(rf.entries.get("steps/pcb/attrlist"),/\.rigid_flex=yes/);
+  assert.match(rf.entries.get("steps/pcb/attrlist"),/\.stackup_zones=2/);
+  assert.match(rf.entries.get("steps/pcb/attrlist"),/\.bend_count=1/);
+  // CADNET exposes pads open in EITHER solder_mask_top (rigid) OR coverlay_top (flex).
+  assert.equal(rfStep.electrical.points.find(p=>p.net==="RF_R")?.exposed,"e","Rigid pad open through solder mask");
+  assert.equal(rfStep.electrical.points.find(p=>p.net==="RF_F")?.exposed,"e","Flex pad open through coverlay");
+  // Deterministic rigid-flex bytes.
+  assert.ok(toArray(O.build(project,board.id,{date,origin:"absolute"}).bytes).equals(toArray(rfBytes)));
 
   board.stackup = {version:1,main:{name:"Flex",flex:true},layers:flex};
   board.items = [
@@ -499,12 +551,121 @@ function flexAndMixedStacks() {
     assert.ok(!result.matrix.layers.has("solder_mask_"+side),"No solder resist row in this stack");
   }
   assert.deepEqual(result.steps.get("pcb").electrical.points.map(row=>[row.net,row.exposed]).sort(),[["B","e"],["T","e"]]);
-  console.log("ODB++ matrix stack, backdrill spans, plated routs, uniform coverlay and mixed-stack refusal verified");
+
+  // Regression: stepped 4L+2L rigid board + shared Top Stiffener/Bottom Solder Mask across main and substacks (Finding 1).
+  {
+    const base4 = S.preset("4").layers;
+    const step2 = [
+      {type:"Overlay",name:"Top Overlay",material:"",thickness:0},
+      {type:"Solder Mask",name:"Top Solder",material:"Solder Resist",thickness:.01016,dk:3.5},
+      {...base4.find(l=>l.key==="Top"),key:"Top"},
+      {type:"Dielectric",name:"Step Core",material:"FR-4",thickness:.4,dielectric:"Core",dk:4.5,df:.02},
+      {...base4.find(l=>l.key==="Inner 1"),key:"Inner 1"},
+      {type:"Solder Mask",name:"Bottom Solder",material:"Solder Resist",thickness:.01016,dk:3.5},
+      {type:"Overlay",name:"Bottom Overlay",material:"",thickness:0}
+    ];
+    board.stackup = {
+      version:1, main:{name:"Rigid 4L",flex:false}, layers:base4,
+      substacks:[{id:"step2",name:"Step 2L",flex:false,layers:step2}],
+      regions:[
+        {id:"r1",name:"Main",stack:"main",points:[[0,0],[10,0],[10,12],[0,12]]},
+        {id:"r2",name:"Pocket",stack:"step2",points:[[10,0],[18,0],[18,12],[10,12]]}
+      ]
+    };
+    const stepped = R.read(O.build(project,board.id,{date,origin:"absolute"}).bytes);
+    assert.equal(stepped.stack.name,"Rigid 4L");
+    assert.deepEqual(stepped.stack.substacks.map(s=>s.name),["Step 2L"]);
+
+    // Board with bends (rigid-flex metadata without split/coverlay/stiffener) in a panel:
+    // panel step must not carry .rigid_flex attributes, while board step does (Finding 8f).
+    board.stackup = {
+      version:1, main:{name:"Rigid 4L",flex:false}, layers:base4,
+      bends:[{id:"b-panel",name:"Panel Bend",a:[6,0],b:[6,12],angle:45,radius:1.5,width:1,dynamic:false,order:1}]
+    };
+    const otherBend = JSON.parse(JSON.stringify(board));
+    otherBend.id = "bend-clone";
+    project.documents.push(otherBend);
+    const bendPanel = G.WafflePanel.create(project,{board:board.id,rows:1,cols:2,cells:{"0,1":{board:otherBend.id}}});
+    project.documents.push(bendPanel);
+    const panelOut = R.read(O.build(project,board.id,{date,panelId:bendPanel.id}).bytes);
+    assert.match(panelOut.entries.get("steps/pcb/attrlist"),/\.rigid_flex=yes/);
+    assert.ok(!panelOut.entries.get("steps/panel/attrlist")?.includes(".rigid_flex=yes"),"Panel step omits .rigid_flex");
+    project.documents = project.documents.filter(d=>d.id!==otherBend.id && d.id!==bendPanel.id);
+  }
+
+  // Regression: monotonic matrix/stackup order for full top+bottom stiffener/coverlay + adhesives,
+  // shared Top Stiffener on main+sub, duplicate StackupNames, and sanitized &N/attrlist strings (Findings 1, 2, 3, 8a, 8f).
+  {
+    const base4 = JSON.parse(JSON.stringify(S.preset("4").layers));
+    const mainWithStiff = [
+      base4[0],
+      {type:"Stiffener",name:"Main Top Stiffener",material:"FR-4; Main\nStiff™",thickness:.2},
+      ...base4.slice(1)
+    ];
+    const inner1 = base4.find(l=>l.key==="Inner 1"), inner2 = base4.find(l=>l.key==="Inner 2");
+    const fullFlex = [
+      {type:"Stiffener",name:"Top Stiffener",material:"PI; Top\nLine2",thickness:.15},
+      {type:"Adhesive",name:"Top Stiffener Adhesive",material:"PSA Top",thickness:.025,dk:3.5,df:.02},
+      {type:"Coverlay",name:"Top Coverlay",material:"Polyimide",thickness:.0125,dk:3.4,df:.004},
+      {type:"Adhesive",name:"Top Coverlay Adhesive",material:"Acrylic Top",thickness:.025,dk:3.6,df:.02},
+      {...inner1,key:"Inner 1"},
+      {type:"Dielectric",name:"Flex Core",material:"Polyimide",thickness:.05,dielectric:"Core",dk:3.4,df:.004},
+      {...inner2,key:"Inner 2"},
+      {type:"Adhesive",name:"Bottom Coverlay Adhesive",material:"Acrylic Bot",thickness:.025,dk:3.6,df:.02},
+      {type:"Coverlay",name:"Bottom Coverlay",material:"Polyimide",thickness:.0125,dk:3.4,df:.004},
+      {type:"Adhesive",name:"Bottom Stiffener Adhesive",material:"PSA Bot",thickness:.025,dk:3.5,df:.02},
+      {type:"Stiffener",name:"Bottom Stiffener",material:"FR-4; Bot\r\nGrade©",thickness:.25}
+    ];
+    const flexCopy = JSON.parse(JSON.stringify(fullFlex));
+    board.stackup = {
+      version:1, main:{name:"Flex",flex:false}, layers:mainWithStiff,
+      substacks:[
+        {id:"tail-a",name:"Flex",flex:true,layers:fullFlex},
+        {id:"tail-b",name:"Flex",flex:true,layers:flexCopy}
+      ],
+      regions:[
+        {id:"r-main",name:"Body; Main\nRow2",stack:"main",points:[[0,0],[6,0],[6,12],[0,12]]},
+        {id:"r-a",name:"Tail; A\r\n©",stack:"tail-a",points:[[6,0],[12,0],[12,12],[6,12]]},
+        {id:"r-b",name:"Tail B",stack:"tail-b",points:[[12,0],[18,0],[18,12],[12,12]]}
+      ],
+      bends:[
+        {id:"b-semi",name:"Bend; 1\nFold™",a:[9,0],b:[9,12],angle:90,radius:1.5,width:2,dynamic:false,order:1}
+      ]
+    };
+    const out = R.read(O.build(project,board.id,{date,origin:"absolute"}).bytes);
+    // Strict monotonic order verified by R.read; also verify physical order of tail-a's 11 layers in matrix.
+    const subA = out.stack.substacks[0];
+    const subNums = [...subA.layers.keys()].map(name=>out.matrix.layers.get(name).num);
+    assert.equal(subNums.length,11);
+    for (let i=1;i<subNums.length;i++) assert.ok(subNums[i]>subNums[i-1],"Strict monotonic matrix order at index "+i);
+    assert.deepEqual([subA.layers.keys().next().value,[...subA.layers.keys()].at(-1)],["stiffener_top","stiffener_bottom"]);
+    // Deduplicated StackupNames and aligned Zone references/thicknesses.
+    assert.equal(out.stack.name,"Flex");
+    assert.deepEqual(out.stack.substacks.map(s=>s.name),["Flex_2","Flex_3"]);
+    assert.deepEqual(out.stack.zones.map(z=>z.stackup),["Flex","Flex_2","Flex_3"]);
+    assert.equal(out.stack.zones[1].thickness,out.stack.substacks[0].total);
+    // Sanitized &N strings and attrlist values: no raw semicolons, CR/LF or non-ASCII.
+    for (const layerName of ["rigid_flex_zones","bend_area","stiffener_top","stiffener_bottom"]) {
+      const plot = out.steps.get("pcb").layers.get(layerName);
+      for (const s of plot.strings.values()) assert.ok(!/[;\r\n]/.test(s) && /^[\x20-\x7e]*$/.test(s),"Sanitized &N string: "+s);
+    }
+    const stiffAttr = out.entries.get("steps/pcb/layers/stiffener_top/attrlist");
+    assert.match(stiffAttr,/\.stiffener_material=FR-4_ Main Stiff\?/);
+    assert.ok(!stiffAttr.includes(";"));
+
+    // Panel export rejects boards with coverlay or stiffeners (Finding 8f).
+    board.stackup = {version:1, main:{name:"Stiffened",flex:false}, layers:mainWithStiff};
+    const panelStiff = G.WafflePanel.create(project,{board:board.id,rows:1,cols:2});
+    project.documents.push(panelStiff);
+    assert.throws(()=>O.build(project,board.id,{date,panelId:panelStiff.id}),/does not support boards with coverlay or stiffeners/);
+    project.documents = project.documents.filter(d=>d.id!==panelStiff.id);
+  }
+  console.log("ODB++ matrix stack, backdrill spans, plated routs, rigid-flex zones/bends/stiffeners/coverlays and mixed-stack checks verified");
 }
 
 function manufacturingReuse() {
   require("../../app/shell/project-io-staging/output-jobs.js");
-  const {project,board}=synthetic(), settings={date,odbEnabled:true}, J=G.WaffleOutputJobs;
+  const {project,board}=synthetic(), settings={date}, J=G.WaffleOutputJobs;
   const gerber={kind:"gerber",options:{drill:false,readme:false}};
   const odb={kind:"odb",options:{}};
   const calls=[];
@@ -842,6 +1003,41 @@ function profileNormalization() {
       const area = Math.abs(S.polyArea(contours[0].points));
       assert.ok(Math.abs(area - 4200) < 0.05, units + " area: " + area);
     }
+  }
+  // Pass-2 regression: Unicode names collapsing under ascii() and duplicate display names stay unique and agree across stackup.xml and rigid_flex_zones.
+  {
+    const ST = G.WaffleStackup;
+    const {project: pDup, board: bDup} = synthetic();
+    bDup.outline = [[0,0],[40,0],[40,12],[0,12]];
+    const base = ST.stored(bDup).layers;
+    const fl = ST.flexLayers(["Top","Bottom"], base);
+    bDup.stackup = {
+      version: 1,
+      main: {name: "Stack™", flex: false},
+      layers: base,
+      substacks: [
+        {id: "sub-copy", name: "Stack©", flex: true, layers: JSON.parse(JSON.stringify(fl))},
+        {id: "flex-a", name: "Flex", flex: true, layers: JSON.parse(JSON.stringify(fl))},
+        {id: "flex-b", name: "Flex", flex: true, layers: JSON.parse(JSON.stringify(fl))}
+      ],
+      regions: [
+        {id: "r0", name: "R0", stack: "main", points: [[0,0],[10,0],[10,12],[0,12]]},
+        {id: "r1", name: "R1", stack: "sub-copy", points: [[10,0],[20,0],[20,12],[10,12]]},
+        {id: "r2", name: "R2", stack: "flex-a", points: [[20,0],[30,0],[30,12],[20,12]]},
+        {id: "r3", name: "R3", stack: "flex-b", points: [[30,0],[40,0],[40,12],[30,12]]}
+      ]
+    };
+    const out = R.read(O.build(pDup, bDup.id, {date, origin:"absolute"}).bytes);
+    const xmlNames = [out.stack.name, ...out.stack.substacks.map(s => s.name)];
+    assert.deepEqual(xmlNames, ["Stack?", "Stack?_2", "Flex", "Flex_2"], "post-ascii deduplicated stackup names in stackup.xml");
+    assert.deepEqual(out.stack.zones.map(z => z.stackup), xmlNames, "stackup.xml zones match canonical stackup names");
+    const rfFeat = out.entries.get("steps/pcb/layers/rigid_flex_zones/features");
+    assert.ok(rfFeat, "rigid_flex_zones features present");
+    for (const name of xmlNames) {
+      assert.ok(rfFeat.includes(" " + name + "\n"), "rigid_flex_zones .stackup_name contains canonical name " + name);
+    }
+    const zoneStrs = [...rfFeat.matchAll(/^&\d+ (.+)$/gm)].map(m => m[1]);
+    for (const name of xmlNames) assert.ok(zoneStrs.includes(name), "string table includes " + name);
   }
 }
 

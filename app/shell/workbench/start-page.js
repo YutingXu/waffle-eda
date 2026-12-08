@@ -269,7 +269,7 @@ globalThis.WaffleStartPage = (() => {
     try {
       const project = await T.build(id, {name, prefs: P()?.changed?.() || {}, starter: P() ? P().get("library.starterInNewProjects") : true});
       const fab = id === "blank" || T.list().some(t => t.id === id && t.paper) ? await withFab(project) : null;
-      const ok = h.replaceProject ? await h.replaceProject(project, {copy: true}) : await adopt(project, name);
+      const ok = h.openProject ? await h.openProject(project, {copy: true}) : h.replaceProject ? await h.replaceProject(project, {copy: true}) : await adopt(project, name);
       if (ok === false) { status("Kept the current project."); return; }
       showSchematic(project);
       close();
@@ -307,7 +307,7 @@ globalThis.WaffleStartPage = (() => {
     if (!h) { status("The editor isn't ready yet.", true); return; }
     try {
       const p = WaffleParts.example();
-      const ok = h.replaceProject ? await h.replaceProject(p, {copy: true, dirty: false}) : await adopt(p, p.name);
+      const ok = h.openProject ? await h.openProject(p, {copy: true, dirty: false}) : h.replaceProject ? await h.replaceProject(p, {copy: true, dirty: false}) : await adopt(p, p.name);
       if (ok === false) { status("Kept the current project."); return; }
       close(); h.info?.("Opened the Sensor interface demo");
     } catch (e) { status(e.message, true); }
@@ -437,10 +437,14 @@ globalThis.WaffleStartPage = (() => {
     const fresh = startAction("new", "New Project…", "plus", () => pend(h => h?.act?.("new")));
     const openProject = startAction("open", "Open…", "open", () => pend(h => h?.openFilePicker?.()));
     const imports = startAction("import", "Import from Altium or KiCad…", "import", () => pend(h => h?.openFilePicker?.(FOREIGN_EXTS)));
+    const gerber = startAction("gerber-viewer", "Gerber Viewer", "layers", () => {
+      close();
+      host()?.act?.("gerber-viewer");
+    });
     const recover = startAction("recover", "Recover Unsaved Work…", "undo", () => run("recover"));
     recover.hidden = !globalThis.WaffleAutosave?.openBrowser;
     const demo = startAction("demo", "Try the Demo", "play", loadDemo);
-    actions.append(fresh, openProject, imports, recover, demo);
+    actions.append(fresh, openProject, imports, gerber, recover, demo);
     const customise = startAction("customise", "Customise Waffle…", "settings", () => setWelcome(true, true));
     customise.classList.add("sp-customise");
     const customiseDetail = el("span", "sp-customise-detail");
@@ -529,6 +533,14 @@ globalThis.WaffleStartPage = (() => {
       const command = keymap.firstPass(bindings, {kind, tool:"select", documentId:"welcome"}, true);
       const action = shortcuts.get(command?.command?.action || command?.id);
       if (action) {e.preventDefault(); action.b.click();}
+    });
+    d.addEventListener("dragover", e => { e.preventDefault(); });
+    d.addEventListener("drop", e => {
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      awaiting = true;
+      void host()?.openFiles?.(e.dataTransfer.files, {drop: true});
     });
     d.addEventListener("cancel", e => {e.preventDefault(); continueToEditor();});
     d.addEventListener("close", () => {

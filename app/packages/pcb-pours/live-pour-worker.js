@@ -415,6 +415,9 @@
           const doc = project.documents[board], ids = area.changedItems;
           previousCopper = incoming = null;
           if (m.incremental) changesFrom ??= m.from;
+          // Retain any full enclosure payload even if this queued request was superseded, so a later
+          // cached request on the same mirror still finds its triangle mesh.
+          if (m.enclosure && !m.enclosure.cached) G.WaffleDRCWorker.rememberEnclosure?.(doc, m.enclosure);
           // A cancelled check is skipped. Its edits stay in the mirror for the next check.
           if (cancelled.delete(m.id)) continue;
           // Detached query indexes observe the item-array identity between reads. Retain the

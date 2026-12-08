@@ -209,14 +209,55 @@ globalThis.WaffleForeignDrafts = (() => {
       }
     }).catch(()=>{});
   }
+  function openImportIds(host=G.WaffleNavHost) {
+    const ids=new Set(host?.openImportIds?.() || []);
+    const cur=pendingOf(host)?.id;
+    if (cur) ids.add(cur);
+    return ids;
+  }
+  function anyNeedsReview(host=G.WaffleNavHost) {
+    if (needsReview(host)) return true;
+    const entries=host?.openImportEntries?.() || [];
+    return entries.some(e=>e.pending && (!e.pending.exported && e.pending.state!=="export-preferred" || e.dirty));
+  }
+  function park(host=G.WaffleNavHost) {
+    const pending=pendingOf(host);
+    if (!pending || !needsReview(host)) return;
+    const record=records.get(pending.id);
+    if (!record) return;
+    const hadTimer=!!record.timer || !!record.edited;
+    clearTimeout(record.timer); record.timer=null; record.firstChange=null;
+    if (!hadTimer) return;
+    const model=host.project(), revision=host.revision(), entries=G.WaffleImportReports?.retained?.() || [];
+    serialized(record,async () => {
+      if (!records.has(pending.id)) return false;
+      if (record.model===model && record.revision===revision) {record.edited=false;return true;}
+      const written=await checkpoint(record,pending,model,entries,revision,()=>records.has(pending.id));
+      if (written) {record.edited=false;record.lastEditWrite=Date.now();}
+      return written;
+    }).catch(e=>host.info?.(e.message));
+  }
+  async function flushParked(pending,model,revision,entries,dirty=false) {
+    if (!pending || (pending.exported || pending.state==="export-preferred") && !dirty) return false;
+    const record=records.get(pending.id);
+    if (!record || (!record.edited && !record.timer)) return false;
+    clearTimeout(record.timer); record.timer=null; record.firstChange=null;
+    return serialized(record,async () => {
+      if (!records.has(pending.id)) return false;
+      if (record.model===model && record.revision===revision) {record.edited=false;return true;}
+      const written=await checkpoint(record,pending,model,entries || [],revision,()=>records.has(pending.id));
+      if (written) {record.edited=false;record.lastEditWrite=Date.now();}
+      return written;
+    });
+  }
   async function available(host=G.WaffleNavHost,rows) {
     rows ??= await scopes().list(scope);
-    const current=pendingOf(host)?.id;
+    const open=openImportIds(host);
     let live=null;
     try {
       if (G.navigator?.locks?.query) live=new Set((await G.navigator.locks.query()).held.map(l=>l.name));
     } catch { /* Storage compare-and-set still protects reviewed versions. */ }
-    return rows.filter(r=>r.pending && r.writer!==current && (!live || !r.session ||
+    return rows.filter(r=>r.pending && !open.has(r.writer) && (!live || !r.session ||
       r.session===G.WaffleAutosave?.session || !live.has("waffle-editor-draft-session:"+r.session))).sort((a,b)=>b.written-a.written);
   }
   async function restore(head,host=G.WaffleNavHost) {
@@ -284,7 +325,11 @@ globalThis.WaffleForeignDrafts = (() => {
     if (!record || record.discardRevision===undefined) return true;
     const expected=record.discardRevision; delete record.discardRevision;
     if (!commit) return true;
-    const same=()=>pendingOf(host)?.id===pendingId && host.revision()===expected;
+    const same=()=>{
+      if (pendingOf(host)?.id===pendingId) return host.revision()===expected;
+      const rev=host?.importRevision?.(pendingId);
+      return rev!==undefined && rev===expected;
+    };
     return serialized(record,async () => {
       if (!same() || !record.head) return false;
       clearTimeout(record.timer); record.timer=null;
@@ -352,22 +397,22 @@ globalThis.WaffleForeignDrafts = (() => {
       }
       release(held.pending);
     }});
-  function beforeUnload(event) { if (needsReview(G.WaffleNavHost)) {event.preventDefault();event.returnValue="";} }
+  function beforeUnload(event) { if (anyNeedsReview(G.WaffleNavHost)) {event.preventDefault();event.returnValue="";} }
   let lastSession;
   G.WaffleNavCommon?.ready(host=>host.on?.("import-session",()=>{
     const p=pendingOf(host), previous=lastSession;
     lastSession=p;
-    if (previous && previous.id!==p?.id) {
+    if (previous && previous.id!==p?.id && !openImportIds(host).has(previous.id)) {
       // Conversion adopts the target before its acknowledged Save retires the old record.
-      // Release large model/source references after that operation or an ordinary replacement.
-      const releasePrevious=()=>{if (pendingOf(host)?.id!==previous.id) release(previous);};
+      // Release large model/source references after that operation or an ordinary replacement/close.
+      const releasePrevious=()=>{if (!openImportIds(host).has(previous.id)) release(previous);};
       const saving=previous.operation?.promise;
       if (saving) saving.then(releasePrevious,releasePrevious); else releasePrevious();
     }
-    if (G.WaffleHost) G.WaffleHost.setDirty?.(host.isDirty(),host.isStarter?.() ? null : host.project()?.name);
-    else if (p && needsReview(host)) G.addEventListener?.("beforeunload",beforeUnload);
+    if (G.WaffleHost) host.syncHostDirty?.();
+    else if (anyNeedsReview(host)) G.addEventListener?.("beforeunload",beforeUnload);
     else G.removeEventListener?.("beforeunload",beforeUnload);
   }));
-  return Object.freeze({begin,bindSource,needsReview,schedule,configure,flush,retire,release,available,restore,review,resolveClose,finishReview,
+  return Object.freeze({begin,bindSource,needsReview,anyNeedsReview,schedule,configure,flush,park,flushParked,retire,release,available,restore,review,resolveClose,finishReview,
     discard:async head=>{requireValue(head.scope===scope,"Invalid imported draft.");await scopes().write(scope,head.writer,head.stamp,null);discover(head.writer,false);}});
 })();

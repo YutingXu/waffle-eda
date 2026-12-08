@@ -401,7 +401,7 @@ globalThis.WaffleGerberOverlay = (() => {
     fileInput.type = "file";
     fileInput.multiple = true;
     fileInput.hidden = true;
-    fileInput.accept = ".gbr,.gtl,.gbl,.gto,.gbo,.gts,.gbs,.gtp,.gbp,.gko,.gm1,.gml,.gd1,.drl,.xln,.ncd,.txt,.zip";
+    fileInput.accept = P()?.CAM_ACCEPT || ".gbr,.gtl,.gbl,.drl,.zip";
     fileInput.addEventListener("change", () => {
       if (fileInput.files?.length) void loadFileList(fileInput.files);
       fileInput.value = "";

@@ -163,6 +163,7 @@ globalThis.WaffleDropEditor = (() => {
   }
 
   function destination(event,host,attachments,kinds) {
+    if (kinds.every(kind => kind === "cam")) return {target:{kind:"workspace"}};
     const datasheets = G.WafflePrefs?.get("butter.datasheets") === true;
     if (datasheets && kinds.length === 1 && kinds[0] === "pdf" && event.target?.closest?.(".panel-datasheet"))
       return {target:{kind:"reader"},hit:null,datasheets};
@@ -192,11 +193,15 @@ globalThis.WaffleDropEditor = (() => {
   }
 
   const opensNormally = file => {
-    try {return ["design","library"].includes(D.fileMetadata({name:file?.name},true).kind);} catch {return false;}
+    try {return ["design","library","cam"].includes(D.fileMetadata({name:file?.name},true).kind);} catch {return false;}
   };
 
   async function handle(event,host,attachments,{load,signal}={}) {
     if (!enabled() || !event.isTrusted || !event.files.length) return false;
+    // Mixed fabrication drops (e.g. Gerbers + Excellon .txt or .zip) go straight to importFiles -> Gerber Viewer.
+    const suffixOf = name => { const i = String(name || "").lastIndexOf("."); return i > 0 ? String(name).slice(i + 1).toLowerCase() : ""; };
+    if (event.files.some(f => D.gerberExtensions?.has(suffixOf(f?.name)))
+        && event.files.some(f => /\.(?:txt|zip)$/i.test(f?.name || ""))) return false;
     // A drop on an inactive split pane activates it first, so the drop scope below is that pane's.
     if (event.target !== host.canvas() && event.target?.tagName === "CANVAS" && event.target.closest?.("#editor-panes"))
       host.canvasAt?.(event.clientX,event.clientY,true);
@@ -228,7 +233,7 @@ globalThis.WaffleDropEditor = (() => {
     }
     const {target,hit,datasheets} = destination(event,host,attachments,kinds);
     const route = D.routeFor(target,kinds);
-    if (!route || load && route === "open-design") return false;
+    if (!route || load && (route === "open-design" || route === "open-cam")) return false;
     const media = async ({inputs}) => {
       const ui = await L.need("WaffleNotebookImageUI");
       return {apply:({signal,commit})=>ui.insert({host,file:files[0],point:hit.point,signal,approved:inputs[0],beforeCommit:commit})};
@@ -244,8 +249,9 @@ globalThis.WaffleDropEditor = (() => {
         return ref;
       }};
     };
-    const receiver = D.createReceiver({enabled,current:live,delegate:["open-design","place-library"],load,handlers:{
+    const receiver = D.createReceiver({enabled,current:live,delegate:["open-design","open-cam","place-library"],load,handlers:{
       "open-design":()=>({apply:({signal,commit,check})=>host.openFiles(files,{drop:true,signal,beforeCommit:commit,current:check})}),
+      "open-cam":()=>({apply:({signal,commit,check})=>host.openFiles(files,{drop:true,signal,beforeCommit:commit,current:check})}),
       "insert-pdf":async args=>datasheets ? openDatasheet(args) : media(args),
       "open-pdf":openDatasheet,
       "insert-image":media,

@@ -20,7 +20,7 @@ globalThis.WaffleLivePourClient = (() => {
     // Command macros receive read-only proxies. Project those to plain records one bounded
     // message at a time; editor documents already support native structured cloning.
     const post = data => worker.postMessage(copy ? copy(data) : data);
-    function ask(data, still, drive) {
+    function ask(data, still, drive, onPost) {
       return new Promise((resolve, reject) => {
         const span = globalThis.WaffleDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
         const request = {id:++sequence, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
@@ -35,6 +35,7 @@ globalThis.WaffleLivePourClient = (() => {
           if (active !== request || !still()) throw moved();
           request.span?.start();
           post({...data, id:request.id});
+          onPost?.();
         }).catch(error => {
           if (active !== request) return;
           // An interrupted reset or delta may only have sent part of its data.
@@ -308,10 +309,22 @@ globalThis.WaffleLivePourClient = (() => {
         yield* batches("append", append, null, stats);
       }
       const messages = edits ? changes() : snapshot(project, doc, defs, stats, ids, pourRuns);
+      // Avoid re-cloning multi-MB enclosure triangle arrays when the warm worker already cached the same placement.
+      const prevEncKey = edits ? (previous?.encKey || null) : null;
+      let outgoing = command, encKey = prevEncKey;
+      if (command.enclosure?.tris?.length) {
+        const e = command.enclosure, off = Array.isArray(e.offset) ? e.offset.map(v => +v || 0) : [0, 0, 0], rz = Number.isFinite(+e.rz) ? +e.rz : 0;
+        const id = e.digest || ((e.name || "") + ":" + (e.bbox ? e.bbox.join(",") : ""));
+        const nextKey = id + "|" + off.join(",") + "|" + rz + "|" + e.tris.length;
+        outgoing = edits && prevEncKey === nextKey
+          ? {...command, enclosure:{cached:true, key:nextKey, name:e.name, digest:e.digest || "", offset:off, rz, gap:e.gap}}
+          : {...command, enclosure:{...e, key:nextKey, offset:off, rz}};
+        encKey = nextKey;
+      }
       // Invalidate a partial mirror until every message has been sent.
       mirror = null;
       // sameBoard: a snapshot of the board the mirror held, so the worker keeps its pours' sessions.
-      const result = await ask({...command, incremental:!!edits, rescope:!!edits && !!scoped, sameBoard:!edits && !check && previous?.doc?.id === doc.id, from:edits ? previous.seq : null,
+      const result = await ask({...outgoing, incremental:!!edits, rescope:!!edits && !!scoped, sameBoard:!edits && !check && previous?.doc?.id === doc.id, from:edits ? previous.seq : null,
         variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength}, still, async id => {
         let item;
         do {
@@ -334,7 +347,9 @@ globalThis.WaffleLivePourClient = (() => {
           for (const id of edits.change.ids) if (!edits.change.items.has(id)) ids.delete(id);
           for (const row of edits.insert ?? edits.append) ids.add(row.id);
         }
-        mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourRows:pours?.slice(),pourRuns,pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature};
+        mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourRows:pours?.slice(),pourRuns,pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature,encKey:prevEncKey};
+      }, () => {
+        if (mirror) mirror.encKey = encKey;
       });
       return {...result, transport:{...stats, receive:result.receive}};
     }

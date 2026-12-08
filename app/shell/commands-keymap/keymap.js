@@ -361,7 +361,7 @@ globalThis.WaffleKeymap = (() => {
     ["camera-store-9","Save view 9","View",{short:"Mark view 9"}],["camera-recall-9","Go to saved view 9","View",{short:"Saved view 9"}],["selmem-store-9","Store selection in memory 9","Edit"],["selmem-add-9","Add selection to memory 9","Edit"],["selmem-recall-9","Recall selection memory 9 (twice: fly to it)","Edit"],
     // VS Code-style workbench commands (vscode-keys.js, theme-picker.js, theme-editor.js; lazy).
     ["quick-open","Quick open (documents and recent files)…","View",{short:"Quick open",palette:"files"}],["theme-picker","Color theme…","View",{short:"Color theme"}],
-    ["theme-editor","Customize theme…","View",{short:"Customize theme"}],["doc-next","Next document (quick switcher)","Window"],["doc-prev","Previous document (quick switcher)","Window"],
+    ["theme-editor","Customize theme…","View",{short:"Customize theme"}],["doc-next","Next document (quick switcher)","Window"],["doc-prev","Previous document (quick switcher)","Window"],["next-project","Next project","Window"],["prev-project","Previous project","Window"],
     ["close-document","Close document tab","Window",{inForms:true}],["reopen-document","Reopen closed document tab","Window"],["focus-projects","Focus the Projects panel","Window"],
     ["focus-extensions","Show extensions","Window",{action:"extensions"}],["toggle-console","Toggle the scripting console","Window",{action:"scripting-console"}],
     ["rename-object","Rename designator or net","Edit",{short:"Rename"}],["cheatsheet","Keyboard cheat sheet (overlay)","Help",{short:"Cheat sheet"}],
@@ -444,7 +444,7 @@ globalThis.WaffleKeymap = (() => {
     ["PageUp","zoom-in-pointer"],["PageDown","zoom-out-pointer"],
     ["Shift+PageUp","zoom-in-pointer","!pcb"],["Shift+PageDown","zoom-out-pointer","!pcb"],
     ["Shift+PageUp","zoom-in-pointer-fine","pcb"],["Shift+PageDown","zoom-out-pointer-fine","pcb"],
-    ["L","flip-side","pcb && (moving || tool == place || dragging)"],["L","view-config","pcb && !placing && !dragging"],["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Shift+E","snap-object","pcb"],["1","view-planning","pcb && !routing && !tuning && !placing"],["2","view-2d","pcb && !routing && !tuning && !placing"],["3","view-3d","pcb && !routing && !tuning && !placing"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
+    ["L","flip-side","pcb && (moving || tool == place || dragging || view3d && selection)"],["L","view-config","pcb && !placing && !dragging && !(view3d && selection)"],["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Shift+E","snap-object","pcb"],["1","view-planning","pcb && !routing && !tuning && !placing"],["2","view-2d","pcb && !routing && !tuning && !placing"],["3","view-3d","pcb && !routing && !tuning && !placing"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
     ["W","route","!routing"],["H","pan"],["L","label","!pcb && !placing"],
     ["F","fit","!view3d"],["0","view3d-top","view3d"],["9","view3d-bottom","view3d"],["F","view3d-flip","view3d"],["G","grid-picker","pcb"],["G","grid-next","!pcb"],["Q","toggle-units"],
     // ---- Altium chord pass (the Waffle Classic preset, keymap-presets.js, keeps the table from before it)

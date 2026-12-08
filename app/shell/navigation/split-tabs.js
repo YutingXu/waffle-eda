@@ -226,6 +226,16 @@ globalThis.WaffleSplitTabs = (() => {
     host.registerAction("focus-pane-other", () => focusPane(1, true));
     sync();
   }
+  function captureState() {
+    if (!groups) return null;
+    return {groups: groups.map(g => [...g]), closed: [...closed]};
+  }
+  function restoreState(saved) {
+    if (!saved) return;
+    groups = Array.isArray(saved.groups) ? saved.groups.map(g => [...g]) : null;
+    closed.clear();
+    for (const id of saved.closed || []) closed.add(id);
+  }
   globalThis.WaffleNavCommon?.ready(attach);
-  return Object.freeze({plan, sync, ownTabs, show, closeTab, moveTab, swap, focusPane, get groups() {return groups && groups.map(g => [...g]);}});
+  return Object.freeze({plan, sync, ownTabs, show, closeTab, moveTab, swap, focusPane, captureState, restoreState, get groups() {return groups && groups.map(g => [...g]);}});
 })();

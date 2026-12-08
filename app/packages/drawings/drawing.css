@@ -28,3 +28,17 @@
 .drawing-check {display:inline-flex;align-items:center;gap:var(--s-4);color:var(--ink);font-size:var(--fs-12);min-height:var(--ctl-h-sm)}
 .drawing-check input {accent-color:var(--accent)}
 .drawing-warning {margin:var(--s-4) 0}
+/* Title Block Editor and Templates dialogs (placement only; controls come from shell/ui). */
+.drawing-tb-dialog {width:min(620px,calc(100vw - 32px))}
+.drawing-tb-body {display:grid;gap:var(--s-8);max-height:min(72vh,620px);overflow-y:auto}
+.drawing-tb-preview-wrap {padding-bottom:var(--s-6);border-bottom:1px solid var(--line)}
+.drawing-tb-preview {display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:var(--r-sm)}
+.drawing-tb-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-4) var(--s-12)}
+.drawing-tb-custom-list {display:grid;gap:var(--s-4)}
+.drawing-tb-custom-row {display:grid;grid-template-columns:minmax(96px,1fr) minmax(120px,1.4fr) auto;align-items:center;gap:var(--s-4)}
+.drawing-tpl-dialog {width:min(540px,calc(100vw - 32px))}
+.drawing-tpl-body {display:grid;gap:var(--s-8);max-height:min(70vh,560px);overflow-y:auto}
+.drawing-tpl-list {max-height:260px;overflow-y:auto}
+@media (max-width:560px) {
+  .drawing-tb-grid {grid-template-columns:minmax(0,1fr)}
+}
