@@ -7,7 +7,8 @@
 // again), on a board of signal layers between planes, differential pairs, partial vias, parts with
 // plated holes and poured copper. After every pass, the kept board answers each neighbour search as
 // the fresh context does, every field and in the same order:
-//   * near: the segments within a distance of a segment, on a range of layers;
+//   * near: the segments within a distance of a segment, on a range of layers (also passing over
+//     nets, and ending when a visit says so);
 //   * nearNet: a net's segments within a distance (a pair's partner search), any layer;
 //   * holesNear: the plated holes within a distance of a point;
 // for searches around each edited object, along every segment of the pairs, and at random places.
@@ -123,6 +124,11 @@ function answers(where, K, ctx, doc, r) {
     const a = at(), b = r() < .5 ? a : [a[0] + (r() - .5) * 10, a[1] + (r() - .5) * 4], lo = Math.floor(r() * L), hi = lo + Math.floor(r() * (L - lo));
     near(a, b, r() * 4, lo, hi);
     near(a, b, r() * 2);
+    // (nets passed over, and a visit that ends the search after some segments)
+    const n1 = pick(r, NETS), n2 = pick(r, [...NETS, undefined]), m = r() * 4, stop = Math.floor(r() * 6) + 1, x = [], y = [];
+    K.board.near(a, b, m, q => { x.push(segText(q)); return x.length >= stop; }, lo, hi, n1, n2);
+    ctx.near(a, b, m, q => { if (q.net === n1 || q.net === n2) return; y.push(segText(q)); return y.length >= stop; }, lo, hi, n1, n2);
+    assert.deepEqual(x, y, where + ": near " + JSON.stringify([a, b, m, lo, hi]) + " passing over " + n1 + " and " + n2 + ", ending after " + stop + ", differs from a whole-board context");
     nearNet(pick(r, NETS), a, b, r() * 4);
     holes(a, r() * 3);
   }
