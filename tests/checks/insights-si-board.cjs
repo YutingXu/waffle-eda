@@ -317,6 +317,29 @@ function ids(seed) {
   tests++;
 }
 ids(7);
+
+// The suggested stitching vias by where they are (si.js spots), against a Map read whole: those whose
+// reach meets a box, in the Map's order, through ids put in, moved, taken out and put in again.
+function spotsTest(seed) {
+  const r = rng(seed), reach = s => 1.25 * Math.max(s.r + .5, Math.min(2, s.r + .8) * .9) + .5 + 1e-3, T = SI.spots(reach), M = new Map();
+  const meets = (s, b) => { const d = reach(s); return s.at[0] - d <= b[2] && b[0] <= s.at[0] + d && s.at[1] - d <= b[3] && b[1] <= s.at[1] + d; };
+  let checks = 0;
+  for (let k = 0; k < 6000; k++) {
+    const id = "v" + Math.floor(r() * 80), x = r();
+    if (x < .5) { const s = {at: [r() * 60, r() * 40], r: .15 + r() * .4}; T.set(id, s); M.set(id, s); }
+    else if (x < .8) assert.equal(T.delete(id), M.delete(id));
+    else if (x < .801) { T.clear(); M.clear(); }
+    const boxes = Array.from({length: 1 + Math.floor(r() * 3)}, () => { const x0 = r() * 60, y0 = r() * 40, big = r() < .05 ? 400 : 0; return [x0 - big, y0 - big, x0 + r() * 6 + big, y0 + r() * 2 + big]; });
+    const want = [...M].filter(([, s]) => boxes.some(b => meets(s, b))).map(([i]) => i), got = [...T.near(boxes)].filter(([, s]) => boxes.some(b => meets(s, b))).map(([i]) => i);
+    assert.deepEqual(got, want, "spots step " + k);
+    assert.equal(T.size, M.size);
+    assert.deepEqual([...T].map(([i]) => i), [...M.keys()]);
+    checks++;
+  }
+  console.log("  spots: " + checks + " searches against a Map");
+  tests++;
+}
+spotsTest(8);
 crowd(5);
 churn(6);
 const seeds = quick ? [1] : [1, 2, 3, 4];
