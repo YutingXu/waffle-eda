@@ -273,7 +273,7 @@ function probeGpuStrokes(GPU, PCB, doc) {
 
 globalThis.waffleGpuPixels = async function (o = {}) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, padCaptions, partLettering, textObjects, guides, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutFailure, terminalOverlay, pourArea, pourAreaLod};
+  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, padCaptions, partLettering, textObjects, guides, slotDrills, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutFailure, terminalOverlay, pourArea, pourAreaLod};
   const selected = o.robustness && new Set(o.robustness);
   if (selected) for (const name of selected) {
     if (!Object.hasOwn(lifecycle,name)) throw new Error("Unknown GPU robustness check: " + name);
@@ -1599,6 +1599,77 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       setFault(priorFault);
       for (const {stage,view} of stages) { view.dispose(); stage.remove(); }
     }
+  }
+
+  // Slotted and unplated holes (#320): the GPU draws them where, and as, the 2D renderer does. Pads stand free
+  // and in parts, upright, turned and mirrored on the Bottom side, with slot angles of their own; one slot is a
+  // hole only, one land is unplated with a round hole. Each frame is set against the same board with every
+  // slot cut back to a round drill: the slots' own ink must agree with the 2D renderer's.
+  async function slotDrills() {
+    const key = "slotDrills", PCB = WafflePCBAppearance, board = Waffle.sheet("pcb","Slots");
+    board.outline = [[-16,-12],[16,-12],[16,12],[-16,12]];
+    const part = (id,x,y,angle,mirror) => ({id,kind:"part",def:"slot-part",layer:mirror?"Bottom":"Top",x,y,angle,mirror,showRef:false,showValue:false});
+    const free = (id,x,y,more) => ({id,kind:"pad",number:"",layer:"Multi",x,y,w:3.2,h:1.8,shape:"oval",drill:.8,...more});
+    board.items = [
+      part("upright",-7,-4,0,false), part("turned",-6,4,33,false), part("mirrored",6,-4,0,true), part("mirroredTurned",6,4,-61,true),
+      free("free",0,-8,{slotLength:2.4,slotAngle:0,angle:20}),
+      free("freeAcross",0,8,{w:2.4,h:2.4,shape:"circle",slotLength:1.9,slotAngle:90}),
+      // A Top land moved off its drill by a pad stack row: the hole is drawn over the land, as in drawPad.
+      free("offset",-12,0,{w:2.4,h:2.4,shape:"rect",stackMode:"full",padStack:{Top:{x:-11.3,y:.3,w:2.6,h:2}}})
+    ];
+    const defs = new Map([["slot-part",{footprint:{pads:[
+      {number:"1",layer:"Multi",shape:"oval",x:-2.2,y:0,w:3.4,h:1.7,drill:.7,slotLength:2.5},
+      {number:"2",layer:"Multi",shape:"rect",x:1.6,y:-.6,w:2.2,h:2.2,drill:.6,slotLength:1.7,slotAngle:40},
+      {number:"3",layer:"Multi",shape:"circle",x:1.8,y:2.2,w:1.6,h:1.6,drill:.8,plated:false},
+      {number:"4",layer:"Multi",shape:"oval",x:-2,y:2.4,w:2,h:1,drill:1,slotLength:2,holeOnly:true,plated:false}
+    ]}}]]);
+    const round = () => {
+      const strip = p => { const q = {...p}; delete q.slotLength; delete q.slotAngle; return q; };
+      return {board:{...board,items:board.items.map(i => i.kind === "pad" ? strip(i) : i)},
+        defs:new Map([["slot-part",{footprint:{pads:defs.get("slot-part").footprint.pads.map(strip)}}]])};
+    };
+    const rest = {editorPane:true,noReuse:true,grid:false,origin:false,showUnrouted:false,netNames:false,layer:"Top"};
+    const stages = [], make = () => {
+      const stage = document.createElement("div"), canvas = document.createElement("canvas");
+      stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:520px;height:360px";
+      canvas.style.cssText = "display:block;width:100%;height:100%";
+      stage.append(canvas); document.body.append(stage);
+      const view = WaffleCanvas.create(canvas);
+      stages.push({stage,view});
+      return {canvas,view,I:view.internals()};
+    };
+    // Each scene has its own GPU view, so a scene is never rebuilt in place. The 2D renderer draws the references.
+    const views = {gpu:make(), gpuRound:make(), painted:{...make(),twoD:true}};
+    const frame = ({view,I,canvas,twoD}, scene, pose) => {
+      view.restoreCamera({cx:0,cy:0,...pose}); view.render(scene.board,scene.defs,{...rest,...(twoD ? {editorPane:false} : null)});
+      const c = twoD ? canvas : GPU().composite(I);
+      if (!c) throw Error("no GPU frame for slotted holes");
+      return c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+    };
+    const strong = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2])) > 96) n++; return n; };
+    // Pixels in the drill edge colour: the outline of an unplated hole.
+    const edge = PCB.system.drillEdge, er = parseInt(edge.slice(1,3),16), eg = parseInt(edge.slice(3,5),16), eb = parseInt(edge.slice(5,7),16);
+    const edged = a => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i]-er) + Math.abs(a[i+1]-eg) + Math.abs(a[i+2]-eb) < 30) n++; return n; };
+    try {
+      const slotted = {board,defs}, plain = round(), rows = [];
+      for (const [id,pose] of [["near",{scale:16,referenceScale:16}],["flipped",{scale:16,referenceScale:16,flipped:true}],["close",{cx:6,cy:4,scale:40,referenceScale:40}]]) {
+        const shown = frame(views.gpu,slotted,pose), bare = frame(views.gpuRound,plain,pose);
+        const reference = frame(views.painted,slotted,pose), referenceBare = frame(views.painted,plain,pose);
+        // A slot drawn round, or out of place or turned the wrong way, differs from the 2D frame by about its own ink.
+        rows.push({id,ink:strong(shown,bare),referenceInk:strong(reference,referenceBare),apart:strong(shown,reference),
+          edge:edged(shown),referenceEdge:edged(reference)});
+        if (o.images === true) {
+          const png = (v, scene) => { frame(v, scene, pose); return (v.twoD ? v.canvas : GPU().composite(v.I)).toDataURL("image/png"); };
+          (out.images ??= {})["slotDrills." + id] = {"2d":png(views.painted,slotted),gpu:png(views.gpu,slotted),diff:png(views.gpuRound,plain)};
+        }
+      }
+      out.slotDrills = {rows};
+      const placed = rows.every(r => r.ink > 300 && r.referenceInk > 300 && r.apart < r.referenceInk * .2 &&
+        r.edge > r.referenceEdge * .6 && r.edge < r.referenceEdge * 1.6);
+      if (!placed) failLifecycle(key,JSON.stringify(out.slotDrills));
+      else okLifecycle(key,"slotted holes free and in parts, turned and mirrored, and unplated hole edges sit where the 2D engine paints them");
+    } catch (error) { failLifecycle(key,String(error?.message || error)); }
+    finally { for (const {stage,view} of stages) { view.dispose(); stage.remove(); } }
   }
 
   async function drcMarkerPan() {
