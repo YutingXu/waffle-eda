@@ -487,8 +487,9 @@ test("a board without an associative dimension is not read to sync them; one wit
 
 test("a board's stored rules stay compiled across edits that change nothing the compile read, and answer as a fresh compile", () => {
   const R = WaffleRules, K = R.kit;
-  // Compiled afresh, by the same path: a drag in progress keeps nothing.
-  const afresh = (doc, o) => { globalThis.WaffleNavHost = {drag: () => ({kind: "move"})}; try { return R.compiled(doc, o); } finally { delete globalThis.WaffleNavHost; } };
+  // Compiled afresh, by the same path: where the journal cannot say where it is, nothing is kept.
+  const afresh = (doc, o) => { const E = globalThis.WaffleEditSummary; globalThis.WaffleEditSummary = {...E, cursor: () => null}; try { return R.compiled(doc, o); } finally { globalThis.WaffleEditSummary = E; } };
+  const dragging = fn => { globalThis.WaffleNavHost = {drag: () => ({kind: "move"})}; try { return fn(); } finally { delete globalThis.WaffleNavHost; } };
   // Every rule subject of every object (as rule-scope-membership.cjs asks), and what each rule row says of it.
   const subjects = doc => { const out = [];
     for (const i of doc.items) K.ruleSubjects(i, defs, doc).forEach(base => { const at = i.kind === "part" ? [i.x, i.y] : i.points ? i.points[0] : [i.x, i.y];
@@ -545,8 +546,13 @@ test("a board's stored rules stay compiled across edits that change nothing the 
     assert.notEqual(R.compiled(doc, o), R.compiled(doc, o), "unrecorded");
     U.sync(project);
     const settled = R.compiled(doc, o);
-    assert.notEqual(afresh(doc, o), settled, "while a drag moves objects");
+    assert.notEqual(afresh(doc, o), settled, "where the journal cannot say where it is: compiled afresh");
     assert.equal(R.compiled(doc, o), settled);
+    // A drag moves objects the journal has not recorded; no scope here reads what it moves.
+    const held = doc.items.find(i => i.kind === "via");
+    held.x += 3; part.x += 1;
+    assert.equal(dragging(() => R.compiled(doc, o)), settled, "while a drag moves objects no scope reads: the same compile");
+    held.x -= 3; part.x -= 1;
   }
   // A scope that reads a net's length: any edit of an object compiles again.
   {
@@ -555,7 +561,14 @@ test("a board's stored rules stay compiled across edits that change nothing the 
     const first = R.compiled(doc, o);
     assert.ok(first.recheckBoardItems.length, "the test board has a scope that reads a length");
     doc.items.find(i => i.kind === "via").x += 1; record();
-    assert.notEqual(R.compiled(doc, o), first);
+    const after = R.compiled(doc, o);
+    assert.notEqual(after, first);
+    // While a drag moves objects, a scope that reads a length is not answered from a kept compile, and the
+    // compile made then is not kept.
+    const during = dragging(() => R.compiled(doc, o));
+    assert.notEqual(during, after, "while a drag moves objects a length scope reads: compiled afresh");
+    assert.notEqual(dragging(() => R.compiled(doc, o)), during);
+    assert.equal(R.compiled(doc, o), after, "after it, the compile of the journal's position");
   }
   assert.ok(kept > (quick ? 20 : 120) && again > (quick ? 40 : 300), JSON.stringify({kept, again}));
   console.log("  kept across " + kept + " steps, compiled again after " + again);

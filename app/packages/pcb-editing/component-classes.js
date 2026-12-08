@@ -117,7 +117,8 @@ globalThis.WaffleComponentClasses = (() => {
   // part brings the same names. The members stand while it also bears the same designator and, on a board
   // with rooms, is bound to the same room (the same part, link and channel).
   // A library change stands while every definition it changed that a part reads names the same classes
-  // as when it was read (K.read: the classes each definition a part reads named then).
+  // as when it was read (K.read: the classes each definition a part reads named then). A board keeps the
+  // classes of each project it was asked with (a reader without one reads the board's own).
   const kept = new WeakMap();
   let summaryAsked = false;
   const named = def => paramClasses(def?.parameters).join("\n");
@@ -164,8 +165,8 @@ globalThis.WaffleComponentClasses = (() => {
       if (!E && !summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => {}); }
       return null;
     }
-    const env = {project}, was = kept.get(doc);
-    if (was && was.project === project) {
+    const env = {project}, byProject = kept.get(doc), was = project ? byProject?.of.get(project) : byProject?.none;
+    if (was) {
       const S = E.of(doc, was.cursor, env), what = S?.outside ? moved(S, was.sources, project) : "names";
       if (what !== "names") { was.cursor = S.cursor; if (what) was.map = null; return was; }
     }
@@ -174,7 +175,9 @@ globalThis.WaffleComponentClasses = (() => {
     from.read = new Map();
     for (const p of parts(doc)) reads(p, from);
     const next = {cursor: at, project, map: m, names: [...m.keys()], sources: from};
-    if (at?.stamp) kept.set(doc, next); else kept.delete(doc);
+    const slot = byProject || {none: null, of: new WeakMap()}, keep = at?.stamp ? next : null;
+    if (project) { if (keep) slot.of.set(project, keep); else slot.of.delete(project); } else slot.none = keep;
+    kept.set(doc, slot);
     return next;
   }
   const plain = o => !o || !Object.keys(o).length;
