@@ -695,6 +695,31 @@ extension Desktop {
         log(cleared, "the first native Save retires the imported state and its banner")
         w.window.performClose(nil)
         await pause(0.3)
+
+        // Issue #240: two concurrent openRecent(..., {activate:true}) calls for one imported .PrjPcb
+        // leave a single window instead of spawning a duplicate while the import is still in flight.
+        let recentPath = canon(folder.appendingPathComponent(manifest))
+        let beforeRecent = Set(NSApp.windows.compactMap { $0.delegate as? Desktop }.map { ObjectIdentifier($0) })
+        let recentPair = await js("""
+            const [a, b] = await Promise.all([
+                WaffleHost.openRecent({path}, {activate:true}),
+                WaffleHost.openRecent({path}, {activate:true})
+            ]);
+            return [a.length, b.length];
+            """, ["path": recentPath]) as? [Int]
+        var recentOpened: [Desktop] = []
+        let recentReady = await until(30) {
+            recentOpened = NSApp.windows.compactMap { $0.delegate as? Desktop }.filter { !beforeRecent.contains(ObjectIdentifier($0)) }
+            guard recentOpened.count == 1, let win = recentOpened.first, win.web != nil, !win.web.isLoading else { return false }
+            return await Harness(win).truthy("return !!globalThis.WaffleNavHost && !WaffleNavHost.isStarter()")
+        }
+        await pause(0.5)
+        recentOpened = NSApp.windows.compactMap { $0.delegate as? Desktop }.filter { !beforeRecent.contains(ObjectIdentifier($0)) }
+        log(recentReady && recentOpened.count == 1 && recentPair == [0, 0],
+            "two openRecent(activate:true) calls for one imported Altium project open one window",
+            ["count": recentOpened.count, "pair": recentPair as Any])
+        for extra in recentOpened { extra.window.performClose(nil) }
+        await pause(0.3)
     }
 
     func editForeignLabel(_ name: String) async -> Bool {

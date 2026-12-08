@@ -2751,8 +2751,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
     }
 
-    private static func nativeProjectPath(_ urls: [URL]) -> URL? {
-        guard urls.count == 1, let url = urls.first, ProjectFileType.accepts(url) else { return nil }
+    private static func singleProjectPath(_ urls: [URL]) -> URL? {
+        guard urls.count == 1, let url = urls.first, opensDesign(urls) else { return nil }
+        if Self.isFolder(url), let name = try? FolderTransactions.selectedManifest(in: url) {
+            return ProjectWrites.canonical(url.appendingPathComponent(name))
+        }
         return ProjectWrites.canonical(url)
     }
 
@@ -2761,8 +2764,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     private func activateProjectWindow(for urls: [URL]) -> Bool {
-        if let path = Self.nativeProjectPath(urls), let existing = Self.editors.first(where: {
-            $0.visibleFolder?.manifest == path || $0.openingProjectPath == path || Self.nativeProjectPath($0.incoming) == path
+        if let path = Self.singleProjectPath(urls), let existing = Self.editors.first(where: {
+            $0.visibleFolder?.manifest == path || $0.openingProjectPath == path || Self.singleProjectPath($0.incoming) == path
         }) {
             existing.window.makeKeyAndOrderFront(nil)
             return true
@@ -2776,11 +2779,13 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     private func openDocument(_ url: URL, kind: String, id: Int) {
         openingProject = true
+        openingProjectPath = ProjectWrites.canonical(url)
         folderQueue.async { [self] in
             let owner = Result { try FolderTransactions.indexedDocument(url,kind:kind) }
             DispatchQueue.main.async {
                 guard self.currentRequest(id) else { return }
                 self.openingProject = false
+                self.openingProjectPath = nil
                 switch owner {
                 case .failure(let error):
                     self.reply(id,error:error.localizedDescription)
@@ -2803,7 +2808,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                         if let result = result {
                             self.openingProjectPath = result.manifest
                             self.offerFolder(result.manifest,id:id,asFile:true,memberPath:result.path)
-                        } else { self.offerNativeMember(url,kind:kind,id:id) }
+                        } else {
+                            self.openingProjectPath = ProjectWrites.canonical(url)
+                            self.offerNativeMember(url,kind:kind,id:id)
+                        }
                     }
                 }
             }
@@ -2828,6 +2836,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else { return }
                     self.openingProject = false
+                    self.openingProjectPath = nil
                     self.reply(id,error:error.localizedDescription)
                     if !self.incoming.isEmpty { self.issue("open") }
                 }
@@ -2887,7 +2896,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
         if activateProjectWindow(for: urls) { reply(id, []); return }
         openingProject = Self.opensDesign(urls)
-        openingProjectPath = Self.nativeProjectPath(urls)
+        openingProjectPath = Self.singleProjectPath(urls)
         readFiles(urls, id: id, opening: true)
     }
 
@@ -2908,6 +2917,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return
         }
         if !picking, urls.contains(where:ProjectFileType.documentName) {
+            if opening { openingProject = false; openingProjectPath = nil }
             reply(id,error:"Open Waffle documents separately from other file formats.")
             return
         }
@@ -2921,6 +2931,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             reply(id, error:"Open one Waffle project folder at a time."); return
         }
         guard picking || urls.allSatisfy(translators.accepts) else {
+            if opening { openingProject = false; openingProjectPath = nil }
             reply(id, error: "Choose a file in a supported import format.")
             return
         }

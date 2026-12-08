@@ -157,6 +157,7 @@ namespace Waffle.Windows
                 {
                     candidate.Dispose();
                     openingProject = false;
+                    openingProjectPath = null;
                     Reply(id, null, "Close an open Waffle document first.");
                     return;
                 }

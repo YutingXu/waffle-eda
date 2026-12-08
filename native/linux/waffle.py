@@ -1045,16 +1045,21 @@ class ProjectOpen:
         self.library_types = TRANSLATORS.libraries if library_types is None else library_types
         self.has_project = False
         self.opening = False
+        self.opening_path = None
         self.importing = None
 
     def open(self, paths):
         check_open_selection(paths)
         independent = any(Path(p).suffix.lower() not in self.library_types for p in paths)
         if independent:
+            selected = Path(paths[0]).resolve() if len(paths) == 1 else None
+            if self.opening and selected is not None and self.opening_path == selected:
+                return []
             if self.has_project or self.opening:
                 self.open_window([Path(p).absolute() for p in paths])
                 return []
             self.opening = True
+            self.opening_path = selected
             manifests = [Path(p).resolve() for p in paths if Path(p).suffix.lower() == ".prjpcb"]
             self.importing = manifests[0] if len(manifests) == 1 else None
         try:
@@ -1068,6 +1073,7 @@ class ProjectOpen:
         if success and self.importing is not None:
             self.note_recent(self.importing)
         self.importing = None
+        self.opening_path = None
         self.opening = False
 
     def recent(self, entries, value, activate):
@@ -1157,14 +1163,19 @@ def main():
                 owner = active if active in writers else writers[0]
                 windows[owner]["follow"](link)
                 return
-        if len(paths) == 1 and (paths[0].is_dir() or paths[0].suffix.lower() in PROJECT_EXTENSIONS):
+        if len(paths) == 1:
             selected = paths[0].resolve()
+            native_target = paths[0].is_dir() or paths[0].suffix.lower() in PROJECT_EXTENSIONS
             for window, peer in windows.items():
-                scope = peer["scope"]()
-                current = scope[0] if scope else None
-                if current == selected or (current is not None and selected.is_dir() and current.parent == selected):
+                if peer["opening"]() == selected:
                     peer["present"]()
                     return
+                if native_target:
+                    scope = peer["scope"]()
+                    current = scope[0] if scope else None
+                    if current == selected or (current is not None and selected.is_dir() and current.parent == selected):
+                        peer["present"]()
+                        return
         create_editor_window(Gdk, GLib, Gtk, WebKit2, paths, open_window, windows, recent, application, link)
 
     def command_line(_app, command):
@@ -3523,6 +3534,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             editor.run_javascript("window.__waffleOpenLink(" + json.dumps(url) + ")", None, None, None)
 
     windows[window] = {"scope": workspace_scope, "follow": follow_link, "present": present,
+                       "opening": lambda: project_open.opening_path or (startup[0].resolve() if len(startup) == 1 else None),
                        "writer": lambda: workspace_group is None or workspace_group.writer is workspace_peer}
 
     launch_timer = 0

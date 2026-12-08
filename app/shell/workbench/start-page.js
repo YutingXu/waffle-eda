@@ -190,7 +190,7 @@ globalThis.WaffleStartPage = (() => {
   function recent() { return loadingRecent ||= loadRecent().finally(() => { loadingRecent = null; }); }
 
   // ------------------------------------------------------------------ dialog
-  let dialog = null, ui = null, generation = 0, automatic = false, awaiting = false;
+  let dialog = null, ui = null, generation = 0, automatic = false, awaiting = false, openingRecent = null;
   function status(text, error) { ui.status.textContent = text || ""; ui.status.classList.toggle("sp-error", !!error); }
   function preview(outline, paper) {
     const s = svg("svg", {viewBox: "0 0 120 80", "aria-hidden": "true", class: "sp-preview"});
@@ -545,6 +545,8 @@ globalThis.WaffleStartPage = (() => {
     d.addEventListener("cancel", e => {e.preventDefault(); continueToEditor();});
     d.addEventListener("close", () => {
       awaiting = false;
+      openingRecent = null;
+      if (ui) ui.filter.disabled = false;
       if (!d.open) {
         if (firstRun) rememberWelcome();
         setWelcome(false);
@@ -625,6 +627,49 @@ globalThis.WaffleStartPage = (() => {
       ui.grid.append(item);
     }
   }
+  function showRecentBusy(b, time) {
+    b.setAttribute("aria-busy", "true");
+    b.setAttribute("aria-disabled", "true");
+    const busy = el("span", "sp-recent-busy"), spin = el("span", "ui-spinner");
+    spin.dataset.size = "sm";
+    spin.setAttribute("aria-hidden", "true");
+    busy.append(spin, "Opening…");
+    time.replaceChildren(busy);
+  }
+  async function openRecentRow(r, b, time) {
+    if (!dialog?.open || openingRecent) return;
+    const started = generation, token = {row: r};
+    openingRecent = token;
+    awaiting = true;
+    showRecentBusy(b, time);
+    for (const other of ui.recentList.querySelectorAll(".sp-recent-item")) {
+      if (other !== b) other.disabled = true;
+    }
+    ui.filter.disabled = true;
+    const label = "Opening " + r.name + "…";
+    status(label);
+    let failed = false;
+    try {
+      const ok = await r.open();
+      if (started === generation && dialog.open) {
+        if (ok !== false) close();
+        else status("");
+      }
+    } catch (e) {
+      failed = true;
+      if (started === generation && dialog.open) status(e.message, true);
+    } finally {
+      if (openingRecent === token) {
+        openingRecent = null;
+        if (started === generation && dialog.open) {
+          awaiting = false;
+          ui.filter.disabled = false;
+          paintRecent();
+          if (!failed && ui.status.textContent === label) status("");
+        }
+      }
+    }
+  }
   function paintRecent() {
     const {recentList:list, filter} = ui;
     const query = filter.value.trim().toLocaleLowerCase();
@@ -635,7 +680,9 @@ globalThis.WaffleStartPage = (() => {
       return;
     }
     for (const r of items) {
-      const li = el("li"), b = button(null, async () => { try { const ok = await r.open(); if (ok !== false) close(); } catch (e) { status(e.message, true); } }, "sp-recent-item", "quiet");
+      const li = el("li"), time = el("time", "sp-recent-time", formatRecentTime(r.when));
+      if (r.when) time.dateTime = new Date(r.when).toISOString();
+      const b = button(null, () => openRecentRow(r, b, time), "sp-recent-item", "quiet");
       const thumb = el("span", "sp-recent-thumb");
       if (r.thumbnail) {
         const image = el("img"); image.alt = ""; image.src = r.thumbnail; thumb.append(image);
@@ -645,9 +692,11 @@ globalThis.WaffleStartPage = (() => {
       if (r.path) label.append(el("span", "sp-recent-path", r.path));
       const badge = el("span", "sp-recent-meta");
       if (r.badge) badge.append(el("span", "ui-badge", r.badge)); // branch, revision or import: a library badge
-      const time = el("time", "sp-recent-time", formatRecentTime(r.when));
-      if (r.when) time.dateTime = new Date(r.when).toISOString();
       b.append(thumb, label, badge, time);
+      if (openingRecent) {
+        if (openingRecent.row === r) showRecentBusy(b, time);
+        else b.disabled = true;
+      }
       li.append(b); list.append(li);
     }
   }
@@ -664,6 +713,8 @@ globalThis.WaffleStartPage = (() => {
     generation++;
     automatic = o.launch === true;
     awaiting = false;
+    openingRecent = null;
+    ui.filter.disabled = false;
     try { globalThis.performance?.mark?.("atrium-start-page"); } catch {}
     const state = welcomeState(), welcome = !!o.welcome;
     firstRun = !state?.seen && !o.focus;
@@ -689,6 +740,8 @@ globalThis.WaffleStartPage = (() => {
     if (!dialog?.open) return;
     generation++;
     automatic = awaiting = false;
+    openingRecent = null;
+    if (ui) ui.filter.disabled = false;
     if (firstRun) rememberWelcome();
     dialog.close(); dialog.classList.remove("sp-launch");
   }

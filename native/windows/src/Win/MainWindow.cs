@@ -990,7 +990,12 @@ namespace Waffle.Windows
 
         public bool OwnsProject(string path)
         {
-            try { return host.DesignPath != null && fs.PathComparer.Equals(host.DesignPath, fs.Canonical(path)); }
+            try
+            {
+                var canonical = fs.Canonical(path);
+                return (host.DesignPath != null && fs.PathComparer.Equals(host.DesignPath, canonical)) ||
+                       (host.OpeningPath != null && fs.PathComparer.Equals(host.OpeningPath, canonical));
+            }
             catch (HostError) { return false; }
         }
 

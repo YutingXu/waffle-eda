@@ -144,6 +144,102 @@ module.exports=async function welcomeOpen(browser){
     await page.evaluate(() => { globalThis.WafflePrefs = __realPrefs; });
     assert.equal(await welcome(),false,"closing setup returns to the project");
     assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), documentId);
+
+    // Recent rows on a fresh launch Start Page: clicking immediately shows a spinner and Opening…,
+    // disables other rows, ignores a second click while opening is in flight, recovers cleanly on
+    // error, and closes on atrium-opening so the status-bar progress is immediately visible.
+    const recentPage = await browser.newPage({viewport:{width:1280,height:800}});
+    recentPage.on("pageerror", e => errors.push(e.message));
+    try {
+      await recentPage.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
+      await recentPage.locator('dialog.sp-dialog[open] [data-start-action="import"]').waitFor();
+      await recentPage.evaluate(() => {
+        localStorage.setItem("atrium.welcome.v1", JSON.stringify({v:1, seen:true}));
+        globalThis.__recentCalls = 0;
+        globalThis.__recentResolvers = [];
+        globalThis.WaffleHost = {
+          refreshRecentFiles: async () => [
+            {name:"PCB-PiDP11IOExpander.PrjPcb", path:"/recent/PCB-PiDP11IOExpander.PrjPcb", openedAt:Date.now()},
+            {name:"Other.waffle", path:"/recent/Other.waffle", openedAt:Date.now() - 60000},
+          ],
+          openRecent: (entry, opts) => {
+            globalThis.__recentCalls++;
+            globalThis.__lastRecentOpts = opts;
+            return new Promise((resolve, reject) => globalThis.__recentResolvers.push({resolve, reject, entry}));
+          },
+        };
+        WaffleStartPage.close();
+        WaffleStartPage.open({launch:true});
+      });
+      const recentRows = recentPage.locator("dialog.sp-dialog[open] .sp-recent-item");
+      await recentRows.first().waitFor();
+      assert.equal(await recentRows.count(), 2);
+      await recentRows.first().click();
+      await recentRows.first().click({force: true});
+      const busyState = await recentPage.evaluate(() => {
+        const [first, second] = document.querySelectorAll("dialog.sp-dialog[open] .sp-recent-item");
+        const filter = document.querySelector("dialog.sp-dialog[open] .sp-filter input");
+        const status = document.querySelector("dialog.sp-dialog[open] .sp-status");
+        return {
+          calls: globalThis.__recentCalls,
+          activate: globalThis.__lastRecentOpts?.activate,
+          ariaBusy: first.getAttribute("aria-busy"),
+          ariaDisabled: first.getAttribute("aria-disabled"),
+          hasSpinner: !!first.querySelector(".sp-recent-busy .ui-spinner[data-size='sm']"),
+          busyText: first.querySelector(".sp-recent-busy")?.textContent,
+          secondDisabled: second.disabled,
+          filterDisabled: filter.disabled,
+          statusText: status.textContent,
+        };
+      });
+      assert.deepEqual(busyState, {
+        calls: 1,
+        activate: true,
+        ariaBusy: "true",
+        ariaDisabled: "true",
+        hasSpinner: true,
+        busyText: "Opening…",
+        secondDisabled: true,
+        filterDisabled: true,
+        statusText: "Opening PCB-PiDP11IOExpander…",
+      }, "clicking a recent row immediately shows busy feedback and ignores a second click");
+      await recentPage.evaluate(() => globalThis.__recentResolvers.shift().reject(new Error("Project file moved")));
+      await recentPage.waitForFunction(() => document.querySelector("dialog.sp-dialog[open] .sp-status")?.classList.contains("sp-error"));
+      const recoveredState = await recentPage.evaluate(() => {
+        const [first, second] = document.querySelectorAll("dialog.sp-dialog[open] .sp-recent-item");
+        const filter = document.querySelector("dialog.sp-dialog[open] .sp-filter input");
+        return {
+          open: !!document.querySelector("dialog.sp-dialog[open]"),
+          error: document.querySelector("dialog.sp-dialog[open] .sp-status")?.textContent,
+          ariaBusy: first.getAttribute("aria-busy"),
+          secondDisabled: second.disabled,
+          filterDisabled: filter.disabled,
+        };
+      });
+      assert.deepEqual(recoveredState, {
+        open: true,
+        error: "Project file moved",
+        ariaBusy: null,
+        secondDisabled: false,
+        filterDisabled: false,
+      }, "a failed recent open restores the list and reports the error");
+      const fixtureNames = ["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"];
+      const fixturePayload = fixtureNames.map(n => ({name:n, bytes:[...require("node:fs").readFileSync(path.join(directory,n))]}));
+      await recentRows.first().click();
+      const closedOnOpening = await recentPage.evaluate(payload => new Promise(resolve => {
+        window.addEventListener("atrium-opening", () => {
+          const d = document.querySelector("dialog.sp-dialog");
+          resolve({seenOpening:true, closingOrClosed: !d?.open || !d.classList.contains("sp-launch")});
+        }, {once:true});
+        const files = payload.map(f => new File([new Uint8Array(f.bytes)], f.name));
+        globalThis.__recentResolvers.shift().resolve(files);
+      }), fixturePayload);
+      assert.deepEqual(closedOnOpening, {seenOpening:true, closingOrClosed:true},
+        "recent row closes Start Page on atrium-opening so opening progress is visible");
+      await recentPage.waitForFunction(() => !document.querySelector("dialog.sp-dialog[open]"), null, {timeout:5000});
+      await recentPage.waitForFunction(() => globalThis.WaffleNavHost?.project().name === "PCB-PiDP11IOExpander", null, {timeout:30000});
+      await recentPage.waitForFunction(() => !document.querySelector(".status-progress"));
+    } finally { await recentPage.close(); }
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 };
