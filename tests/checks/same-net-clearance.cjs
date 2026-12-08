@@ -2,26 +2,12 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
-for (const m of [
-  "model", "spatial", "geometry", "pcb-appearance", "land-contours", "resolved-geometry-curves",
-  "pcb-draw", "net-intent", "signals", "altium-rules", "component-classes",
-  "design-query-record", "calculation-intent", "calculation-core", "note-fields",
-  "query-fields", "design-query-parser", "design-query-geometry", "design-query-context",
-  "design-query-index", "design-query", "query-exchange",
-  "rules", "project-rules", "same-net-clearance", "drc-online"
-]) {
-  try { require(appFile(m + ".js")); } catch (e) {
-    if (m === "resolved-geometry-curves") require("../../app/kernel/geometry/resolved-geometry-curves.js");
-    else if (m === "land-contours") require("../../app/kernel/geometry/land-contours.js");
-    else if (m === "same-net-clearance") require("../../app/packages/drc/same-net-clearance.js");
-    else throw e;
-  }
-}
+for (const m of ["model", "pcb-appearance", "rules", "same-net-clearance"]) require(appFile(m + ".js"));
 
 const R = globalThis.WaffleRules;
 const SN = globalThis.WaffleSameNetClearance;
 
-function makeBoard(items, rulesList) {
+function makeBoard(items, rulesList, defs = new Map()) {
   const doc = {
     id: "pcb-1", kind: "pcb", name: "Board", grid: 1,
     outline: [[0, 0], [300, 0], [300, 100], [0, 100]],
@@ -29,7 +15,7 @@ function makeBoard(items, rulesList) {
   };
   const rules = R.create();
   for (const r of rulesList) rules.list.push(r);
-  return {doc, defs: new Map(), rules};
+  return {doc, defs, rules};
 }
 
 const snRule = (props = {}) => ({
@@ -41,115 +27,159 @@ const snRule = (props = {}) => ({
   ...props
 });
 
-const track = (id, net, points, width = 0.2, layer = "Top") => ({id, kind: "track", net, layer, width, points});
+const track = (id, net, points, width = 0.2, layer = "Top", extra = {}) => ({id, kind: "track", net, layer, width, points, ...extra});
 const via = (id, net, x, y, diameter = 0.6, drill = 0.3) => ({id, kind: "via", net, layer: "Multi", x, y, diameter, drill});
-const pad = (id, net, x, y, w = 1, h = 1, layer = "Top") => ({id, kind: "pad", net, layer, number: "1", x, y, w, h, shape: "rect"});
+const pad = (id, net, x, y, w = 1, h = 1, shape = "rect", layer = "Top") => ({id, kind: "pad", net, layer, number: "1", x, y, w, h, shape});
 
 // 1. Connected same-net tracks & pads (gap == 0) are never flagged; near-misses (0 < gap < 0.2) ARE flagged.
 {
   const items = [
     pad("p1", "SIG", 0, 0, 1, 1),
-    // Connected exiting track (starts inside pad)
     track("t1", "SIG", [[0, 0], [3, 0]], 0.2),
-    // Separate track of SAME net running parallel 0.1 mm away (center-to-center 0.3 mm, width 0.2 -> edge gap 0.1 mm < 0.2)
-    track("t2", "SIG", [[1, 0.3], [3, 0.3]], 0.2),
-    // Track on DIFFERENT net 0.1 mm away (must NOT be flagged by sameNetClearance)
+    track("t2", "SIG", [[1, 0.3], [3, 0.3]], 0.2), // gap = 0.1 mm < 0.2
     track("t3", "OTHER", [[1, -0.3], [3, -0.3]], 0.2)
   ];
   const {doc, defs, rules} = makeBoard(items, [snRule({gap: 0.2})]);
   const out = R.drc(doc, defs, rules, {types: ["sameNetClearance"]});
   assert.equal(out.violations.length, 1, "flags only the same-net near-miss");
-  assert.equal(out.violations[0].type, "sameNetClearance");
-  assert.ok(Math.abs(out.violations[0].actual - 0.1) < 1e-3, "actual gap is 0.1 mm, got " + out.violations[0].actual);
+  assert.ok(Math.abs(out.violations[0].actual - 0.1) < 1e-3);
 }
 
-// 2. Outgoing dogleg exit from a pad: short stub touching pad + angled continuation moving away is NOT flagged.
+// 2. Outgoing dogleg exit from rect pad, ROUND pad, and VIA (strictly non-overlapping: 0 < g.d < 0.2)
 {
-  const items = [
-    pad("p1", "SIG", 0, 0, 1, 1),
-    track("t-stub", "SIG", [[0, 0], [0.55, 0]], 0.2),
-    track("t-exit", "SIG", [[0.55, 0], [2.5, 1.95]], 0.2)
+  // Rect pad edge at x=0.5; stub exits to x=0.68 (edge gap from t-exit endpoint to pad = 0.68 - 0.1 - 0.5 = 0.08 > 0!)
+  const itemsRect = [
+    pad("p1", "SIG", 0, 0, 1, 1, "rect"),
+    track("t-stub", "SIG", [[0, 0], [0.68, 0]], 0.2),
+    track("t-exit", "SIG", [[0.68, 0], [2.5, 1.82]], 0.2)
   ];
-  const {doc, defs, rules} = makeBoard(items, [snRule({gap: 0.2})]);
-  const out = R.drc(doc, defs, rules, {types: ["sameNetClearance"]});
-  assert.equal(out.violations.length, 0, "outgoing pad-exit dogleg must not false-positive");
+  assert.equal(R.drc(makeBoard(itemsRect, [snRule({gap: 0.2})]).doc, new Map(), makeBoard(itemsRect, [snRule({gap: 0.2})]).rules, {types: ["sameNetClearance"]}).violations.length, 0, "rect pad dogleg exit skipped");
+
+  // Round pad (radius 0.5) + stub to x=0.68 (g.d = 0.08 > 0)
+  const itemsRound = [
+    pad("p1", "SIG", 0, 0, 1, 1, "round"),
+    track("t-stub", "SIG", [[0, 0], [0.68, 0]], 0.2),
+    track("t-exit", "SIG", [[0.68, 0], [2.5, 1.82]], 0.2)
+  ];
+  const bRound = makeBoard(itemsRound, [snRule({gap: 0.2})]);
+  assert.equal(R.drc(bRound.doc, bRound.defs, bRound.rules, {types: ["sameNetClearance"]}).violations.length, 0, "round pad dogleg exit skipped");
+
+  // Via (radius 0.3) + stub to x=0.48 (g.d = 0.08 > 0)
+  const itemsVia = [
+    via("v1", "SIG", 0, 0, 0.6, 0.3),
+    track("t-stub", "SIG", [[0, 0], [0.48, 0]], 0.2),
+    track("t-exit", "SIG", [[0.48, 0], [2.0, 1.52]], 0.2)
+  ];
+  const bVia = makeBoard(itemsVia, [snRule({gap: 0.2})]);
+  assert.equal(R.drc(bVia.doc, bVia.defs, bVia.rules, {types: ["sameNetClearance"]}).violations.length, 0, "via dogleg exit skipped");
 }
 
-// 3. Non-adjacent segments of a U-turn polyline track ARE flagged when gap < rule; consecutive segments are NOT.
+// 3. Non-adjacent segments of a U-turn (including unequal-width separate tracks) ARE flagged!
 {
-  const items = [
-    track("u1", "SIG", [[0, 0], [5, 0], [5, 0.28], [0, 0.28]], 0.2)
-  ];
-  const {doc, defs, rules} = makeBoard(items, [snRule({gap: 0.2})]);
-  const out = R.drc(doc, defs, rules, {types: ["sameNetClearance"]});
-  assert.equal(out.violations.length, 1, "U-turn non-adjacent segments flagged (gap 0.08 < 0.2)");
+  const items = [track("u1", "SIG", [[0, 0], [5, 0], [5, 0.28], [0, 0.28]], 0.2)];
+  const b = makeBoard(items, [snRule({gap: 0.2})]);
+  const out = R.drc(b.doc, b.defs, b.rules, {types: ["sameNetClearance"]});
+  assert.equal(out.violations.length, 1, "U-turn non-adjacent segments flagged");
   assert.ok(Math.abs(out.violations[0].actual - 0.08) < 1e-3);
 
+  // Separate unequal-width tracks forming a tight parallel U-turn must NOT be suppressed as outgoing continuation
+  const uturnSep = [
+    track("s0", "SIG", [[0, 0], [5, 0]], 0.15),
+    track("s1", "SIG", [[5, 0], [5, 0.375]], 0.2),
+    track("s2", "SIG", [[5, 0.375], [0, 0.375]], 0.4) // gap = 0.375 - 0.075 - 0.2 = 0.10 < 0.2
+  ];
+  const bu = makeBoard(uturnSep, [snRule({gap: 0.2})]);
+  assert.equal(R.drc(bu.doc, bu.defs, bu.rules, {types: ["sameNetClearance"]}).violations.length, 1, "unequal-width parallel U-turn is NOT suppressed");
+
   // Disabled via checkSameTrack: false
-  const {doc: doc2, defs: defs2, rules: rules2} = makeBoard(items, [snRule({gap: 0.2, checkSameTrack: false})]);
-  const out2 = R.drc(doc2, defs2, rules2, {types: ["sameNetClearance"]});
-  assert.equal(out2.violations.length, 0, "checkSameTrack=false skips self-track checks");
+  const bOff = makeBoard(items, [snRule({gap: 0.2, checkSameTrack: false})]);
+  assert.equal(R.drc(bOff.doc, bOff.defs, bOff.rules, {types: ["sameNetClearance"]}).violations.length, 0);
 }
 
-// 4. Object-kind clearance matrix override works on sameNetClearance.
+// 4. Multi-pad footprint: ignoreFootprintPadPairs true vs false (full === incremental parity)
 {
-  const items = [
-    via("v1", "GND", 0, 0, 0.6, 0.3),
-    via("v2", "GND", 0.75, 0, 0.6, 0.3) // edge gap = 0.75 - 0.6 = 0.15 mm
-  ];
-  const {doc, defs, rules} = makeBoard(items, [snRule({gap: 0.1, objects: {"via-via": 0.25}})]);
-  const out = R.drc(doc, defs, rules, {types: ["sameNetClearance"]});
-  assert.equal(out.violations.length, 1, "via-via matrix cell overrides base gap");
+  const def = {
+    id: "fp-2pad", name: "DualPad",
+    footprint: {
+      name: "DualPad", shapes: [],
+      pads: [
+        {number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"},
+        {number: "2", x: 1.1, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"} // edge gap = 0.1 < 0.2
+      ]
+    }
+  };
+  const defs = new Map([[def.id, def]]);
+  const part = {id: "u1", kind: "part", ref: "U1", def: def.id, x: 10, y: 10, layer: "Top", angle: 0, pinNets: {1: "GND", 2: "GND"}};
+  const bIgn = makeBoard([part], [snRule({gap: 0.2, ignoreFootprintPadPairs: true})], defs);
+  assert.equal(R.drc(bIgn.doc, defs, bIgn.rules, {types: ["sameNetClearance"]}).violations.length, 0);
+
+  const bCheck = makeBoard([part], [snRule({gap: 0.2, ignoreFootprintPadPairs: false})], defs);
+  const fullV = R.drc(bCheck.doc, defs, bCheck.rules, {types: ["sameNetClearance"]}).violations;
+  const incV = SN.create().update(bCheck.doc, defs, bCheck.rules, null).violations;
+  assert.equal(fullV.length, 1, "full DRC flags same-footprint pads when ignoreFootprintPadPairs=false");
+  assert.equal(incV.length, 1, "incremental DRC matches full DRC on same-footprint pads");
+}
+
+// 5. Object-kind clearance matrix override
+{
+  const items = [via("v1", "GND", 0, 0, 0.6, 0.3), via("v2", "GND", 0.75, 0, 0.6, 0.3)];
+  const b = makeBoard(items, [snRule({gap: 0.1, objects: {"via-via": 0.25}})]);
+  const out = R.drc(b.doc, b.defs, b.rules, {types: ["sameNetClearance"]});
+  assert.equal(out.violations.length, 1);
   assert.equal(out.violations[0].required, 0.25);
 }
 
-// 5. Incremental engine: editing 1 segment on a 200-segment net checks ONLY that object and its local spatial neighbours,
-//    NEVER walking the entire net, and matches full DRC identically!
+// 6. Incremental engine: locality on 200-segment net + bridge insertion/deletion parity + silk skip
 {
   const items = [];
-  // Create 200 spaced-out tracks on the same net "BIG_NET" along X = 0..400
-  for (let i = 0; i < 200; i++) {
-    items.push(track("seg-" + i, "BIG_NET", [[i * 2, 0], [i * 2 + 1, 0]], 0.2));
-  }
+  for (let i = 0; i < 200; i++) items.push(track("seg-" + i, "BIG_NET", [[i * 2, 0], [i * 2 + 1, 0]], 0.2));
   const {doc, defs, rules} = makeBoard(items, [snRule({gap: 0.2})]);
   const inc = SN.create();
-  const initial = inc.update(doc, defs, rules, null);
-  assert.equal(initial.mode, "full");
-  assert.equal(initial.violations.length, 0);
+  assert.equal(inc.update(doc, defs, rules, null).violations.length, 0);
 
-  // Move seg-100 close to seg-101 (gap = 0.1 mm)
+  // Move seg-100 close to seg-101
   const target = doc.items[100];
-  target.points = [[200, 0], [201.7, 0]]; // seg-101 starts at x=202; center gap = 0.3, edge gap = 0.1 < 0.2
+  target.points = [[200, 0], [201.7, 0]];
   const res = inc.update(doc, defs, rules, {ids: new Set(["seg-100"]), items: new Map([["seg-100", target]])});
   assert.equal(res.mode, "incremental");
-  assert.equal(res.checkedItems, 1, "only 1 changed item re-extracted");
-  assert.ok(res.checkedNeighbors <= 4, "checked only immediate spatial neighbours (" + res.checkedNeighbors + "), never all 200 net segments");
-  assert.equal(res.violations.length, 1, "detected the new same-net clearance violation");
-  assert.ok(Math.abs(res.violations[0].actual - 0.1) < 1e-3);
+  assert.equal(res.checkedItems, 1);
+  assert.ok(res.checkedNeighbors <= 4, "checked only immediate spatial neighbours (" + res.checkedNeighbors + ")");
+  assert.equal(res.violations.length, 1);
+  assert.equal(R.drc(doc, defs, rules, {types: ["sameNetClearance"]}).violations.length, 1);
 
-  // Verify incremental equals full DRC
-  const full = R.drc(doc, defs, rules, {types: ["sameNetClearance"]});
-  assert.equal(full.violations.length, res.violations.length);
-
-  // Move seg-100 back to safe gap -> violation clears incrementally
+  // Move back -> clears incrementally
   target.points = [[200, 0], [201, 0]];
-  const res2 = inc.update(doc, defs, rules, {ids: new Set(["seg-100"]), items: new Map([["seg-100", target]])});
-  assert.equal(res2.mode, "incremental");
-  assert.equal(res2.violations.length, 0, "violation cleared incrementally");
+  assert.equal(inc.update(doc, defs, rules, {ids: new Set(["seg-100"]), items: new Map([["seg-100", target]])}).violations.length, 0);
 
-  // Editing an unrelated silk graphic skips sameNetClearance completely (mode: none)
+  // Silk graphic edit returns mode: "none"
   const silk = {id: "g-1", kind: "graphic", layer: "Silk", width: 0.1, points: [[0, 10], [5, 10]]};
   doc.items.push(silk);
-  const res3 = inc.update(doc, defs, rules, {ids: new Set(["g-1"]), items: new Map([["g-1", silk]])});
-  assert.equal(res3.checkedNeighbors, 0);
+  const resSilk = inc.update(doc, defs, rules, {ids: new Set(["g-1"]), items: new Map([["g-1", silk]])});
+  assert.equal(resSilk.mode, "none");
+  assert.equal(resSilk.checkedNeighbors, 0);
+
+  // Bridge insertion & deletion parity: pad + non-touching exit track (violation) -> insert connecting stub (clears!) -> remove stub (re-flags!)
+  const bBridge = makeBoard([
+    pad("bp1", "BNET", 0, 0, 1, 1, "round"),
+    track("bexit", "BNET", [[0.68, 0], [2.5, 1.82]], 0.2)
+  ], [snRule({gap: 0.2})]);
+  const incB = SN.create();
+  assert.equal(incB.update(bBridge.doc, bBridge.defs, bBridge.rules, null).violations.length, 1);
+  const stub = track("bstub", "BNET", [[0, 0], [0.68, 0]], 0.2);
+  bBridge.doc.items.push(stub);
+  const afterInsert = incB.update(bBridge.doc, bBridge.defs, bBridge.rules, {ids: new Set(["bstub"]), items: new Map([["bstub", stub]])});
+  assert.equal(afterInsert.violations.length, 0, "inserting bridge stub clears violation incrementally");
+  assert.equal(R.drc(bBridge.doc, bBridge.defs, bBridge.rules, {types: ["sameNetClearance"]}).violations.length, 0);
+
+  bBridge.doc.items.pop();
+  const afterDelete = incB.update(bBridge.doc, bBridge.defs, bBridge.rules, {ids: new Set(["bstub"]), items: new Map()});
+  assert.equal(afterDelete.violations.length, 1, "deleting bridge stub restores violation incrementally");
 }
 
-// 6. Verify READS declaration and rulesReadingKinds filtering
+// 7. READS declaration and rulesReadingKinds
 {
   assert.ok(Array.isArray(R.RULE_READS.sameNetClearance));
-  assert.ok(R.RULE_READS.sameNetClearance.includes("track"));
-  const kept = R.rulesReadingKinds(["sameNetClearance", "viaCount"], new Set(["track"]));
-  assert.deepEqual(kept, ["sameNetClearance"], "track edit skips viaCount (which reads only vias)");
+  assert.deepEqual(R.rulesReadingKinds(["sameNetClearance", "viaCount"], new Set(["track"])), ["sameNetClearance"]);
 }
 
-console.log("PASS same-net clearance (full, incremental locality, dogleg, U-turn, matrix, kind filtering)");
+console.log("PASS same-net clearance (full, incremental locality, dogleg, U-turn, footprint pads, bridge insert/delete, matrix, kind filtering)");

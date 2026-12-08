@@ -150,7 +150,7 @@ globalThis.WaffleRules = (() => {
     // Same-net clearance (same-net-clearance.js): non-touching copper on the same net.
     sameNetClearance:{category:"Electrical",title:"Same-Net Clearance",altium:"SameNetClearance",two:true,reads:["track","arc","via","pad","part","graphic"],
       help:"Minimum edge-to-edge gap between non-touching copper objects of the same net on a shared copper layer. Connected objects (zero gap) are allowed; near-misses closer than the clearance are reported.",
-      fields:[L("gap","Minimum same-net clearance",.15),{...B("ignoreFootprintPadPairs","Ignore pad-to-pad clearance within a footprint",true),optional:true,omitNull:true,def:null},{...B("checkSameTrack","Check non-adjacent segments of the same track",true),optional:true,omitNull:true,def:null},{key:"objects",label:"Object clearances",kind:"clearanceMatrix",def:null,optional:true,omitNull:true}]},
+      fields:[L("gap","Minimum same-net clearance",.15),{...B("ignoreFootprintPadPairs","Ignore pad-to-pad clearance within a footprint (default: Yes)",true),optional:true,omitNull:true,def:null},{...B("checkSameTrack","Check non-adjacent segments of the same track (default: Yes)",true),optional:true,omitNull:true,def:null},{key:"objects",label:"Object clearances",kind:"clearanceMatrix",def:null,optional:true,omitNull:true}]},
     // Z-axis clearance (z-clearance.js): rigid-flex and HDI copper across the dielectric.
     zClearance:{category:"Electrical",title:"Z-Axis Clearance",altium:"ZAxisClearance",
       help:"Minimum 3D distance between copper of different nets on two copper layers, through the dielectric of the layer stack: hypot(lateral gap, dielectric thickness). For rigid-flex and HDI stacks with thin dielectrics. Checks tracks, SMD pads and copper regions (vias and through-hole pads span their layers and are covered by Clearance); with Include polygon pours, also poured copper against other nets' copper on the other layer. View → Z-Axis Clearance Overlay shows the violations.",
@@ -179,14 +179,14 @@ globalThis.WaffleRules = (() => {
       fields:[L("minSize","Minimum diameter",0),L("preferredSize","Preferred diameter",null,{optional:true,info:true}),L("maxSize","Maximum diameter",null,{optional:true}),
         L("minHole","Minimum drill",0),L("preferredHole","Preferred drill",null,{optional:true,info:true}),L("maxHole","Maximum drill",null,{optional:true}),
         B("allowTop","Allow top-side probes",true),B("allowBottom","Allow bottom-side probes",true)],ranges:[["minSize","maxSize"],["minHole","maxHole"]]},
-    fabricationTestpointUsage:{category:"Manufacturing",title:"Fabrication Testpoint Usage",altium:"FabricationTestpointUsage",reads:["via","pad","part"],help:"Requires each net in scope to have assigned fabrication testpoints on the allowed board sides. Assign probes in Tools › Testpoint Manager….",
+    fabricationTestpointUsage:{category:"Manufacturing",title:"Fabrication Testpoint Usage",altium:"FabricationTestpointUsage",reads:["via","pad","part","track"],help:"Requires each net in scope to have assigned fabrication testpoints on the allowed board sides. Assign probes in Tools › Testpoint Manager….",
       fields:[B("required","Require fabrication testpoint",true),I("minCount","Minimum testpoints per net",1,0,100),B("allowTop","Allow top side",true),B("allowBottom","Allow bottom side",true),B("singleSided","All testpoints on one side",false)]},
     assemblyTestpoint:{category:"Manufacturing",title:"Assembly Testpoint Style",altium:"AssemblyTestpoint",reads:["via","pad","part"],help:"Checks assigned assembly (ICT) testpoints on the selected board sides for land diameter, drill size, grid alignment and probe-to-probe clearance.",
       fields:[L("minSize","Minimum diameter",0),L("preferredSize","Preferred diameter",null,{optional:true,info:true}),L("maxSize","Maximum diameter",null,{optional:true}),
         L("minHole","Minimum drill",0),L("preferredHole","Preferred drill",null,{optional:true,info:true}),L("maxHole","Maximum drill",null,{optional:true}),
         L("grid","Probe grid",0),L("clearance","Min probe-to-probe clearance",0),
         B("allowTop","Allow top-side probes",true),B("allowBottom","Allow bottom-side probes",true)],ranges:[["minSize","maxSize"],["minHole","maxHole"]]},
-    assemblyTestpointUsage:{category:"Manufacturing",title:"Assembly Testpoint Usage",altium:"AssemblyTestpointUsage",reads:["via","pad","part"],help:"Requires each net in scope to have assigned assembly testpoints on the allowed board sides. Assign probes in Tools › Testpoint Manager….",
+    assemblyTestpointUsage:{category:"Manufacturing",title:"Assembly Testpoint Usage",altium:"AssemblyTestpointUsage",reads:["via","pad","part","track"],help:"Requires each net in scope to have assigned assembly testpoints on the allowed board sides. Assign probes in Tools › Testpoint Manager….",
       fields:[B("required","Require assembly testpoint",true),I("minCount","Minimum testpoints per net",1,0,100),B("allowTop","Allow top side",true),B("allowBottom","Allow bottom side",true)]},
     componentHeight:{category:"Placement",title:"Height",altium:"Height",help:"Checks a component's authored 3D body or component height from the board surface. Preferred height is the display fallback for components without an authored height.",
       fields:[L("min","Minimum height",0),L("preferred","Preferred height",null,{optional:true,info:true}),L("max","Maximum height",null,{optional:true,upper:MAX_ALTIUM_LENGTH})],ranges:[["min","preferred","max"]]},
@@ -292,7 +292,7 @@ globalThis.WaffleRules = (() => {
   // Rule types the design rule check enforces. The others are stored for routing, fanout and fabrication tools.
   const CHECKED=new Set(ORDER.filter(t=>!["routingTopology","routingPriority","routingCorners","fanoutControl","solderMask","pasteMask","supplyNets"].includes(t)));
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
-  const NET_WIDE=new Set(["unrouted","modifiedPolygon","length","matchedLengths","delay","matchedDelays","componentClearance"]);
+  const NET_WIDE=new Set(["unrouted","modifiedPolygon","length","matchedLengths","delay","matchedDelays","componentClearance","viaCount","smtToPlane","fabricationTestpointUsage","assemblyTestpointUsage"]);
   // Checks that only run in batch DRC (not online while editing).
   const BATCH_ONLY=new Set([...NET_WIDE,"routingTopology","roomDefinition"]);
   // Built-in board checks governed by doc.ruleCheckSelection alongside authored rule types.
@@ -1086,6 +1086,7 @@ globalThis.WaffleRules = (() => {
     fabricationTestpointUsage:"WaffleMoreRules",assemblyTestpoint:"WaffleMoreRules",assemblyTestpointUsage:"WaffleMoreRules"};
   // Object kinds read by each rule type that declares them (used by incremental DRC to skip unaffected rules).
   const RULE_READS=Object.freeze(Object.fromEntries(ORDER.filter(t=>Array.isArray(TYPES[t].reads)).map(t=>[t,Object.freeze([...TYPES[t].reads])])));
+  const MORE_RULE_TYPES=ORDER.filter(t=>RULE_MODULES[t]==="WaffleMoreRules");
   function rulesReadingKinds(ruleTypes,kinds){
     if(!kinds)return [...ruleTypes];
     const set=kinds instanceof Set?kinds:new Set(kinds);
@@ -1510,7 +1511,8 @@ globalThis.WaffleRules = (() => {
       if(!holesOnly&&options.planeHoles&&i.drill>0){
         base.planeHole=feature({},PCB.padDrillCore(i,parent,center),i.drill/2);
       }
-      if(!holesOnly&&!nettedCopperOnly&&i.fabTestpoint)geo.testpoints.push({...base,item:i});
+      const fabTP=parent?.padFabTestpoints?.[i.number]??i.fabTestpoint;
+      if(!holesOnly&&!nettedCopperOnly&&fabTP)geo.testpoints.push({...base,item:fabTP===i.fabTestpoint?i:{...i,fabTestpoint:fabTP}});
       if(i.kind==="via"){
         const viaStack=i.stackMode&&VS?stackLayers("via"):null;
         if(!nettedCopperOnly){
@@ -1945,7 +1947,7 @@ globalThis.WaffleRules = (() => {
       if(++t.count<=cap)violations.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v});
     }
     R.measurementIssues.clear();
-    const geo=options.geo??extract(doc,defs,options.padSlots ? {padSlots:true} : undefined);
+    const geo=options.geo??extract(doc,defs,(options.padSlots||active("sameNetClearance")) ? {padSlots:true} : undefined);
     // hs-xsignals: Length, Propagation Delay and Matched Lengths/Delays rules scoped to xSignals
     // (InxSignal / InxSignalClass) are checked per xSignal by xsignals.js, not per net.
     const xsBy={};
@@ -2186,8 +2188,8 @@ globalThis.WaffleRules = (() => {
     if(active("layerPairs")||active("hdiVias")){const VS=globalThis.WaffleViaStack;if(VS?.hdi)VS.hdi.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,active});else notes.push("Layer pair and HDI via checks need the via stack module.");}/* hdi-drc */
     if(active("viaStub")){const VS=globalThis.WaffleViaStubs;if(VS)VS.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,project:options.project});else notes.push("Via stub checks need the via stub module.");}
     if(active("zClearance")){const Z=globalThis.WaffleZClearance;if(Z)stats.candidates+=Z.drc(doc,defs,{geo,rules:R.byType.zClearance,first:(t,o)=>R.first(t,o),pairs,pieceGap,flag,notes,candidate:options.onRulePair})||0;else notes.push("Z-axis clearance checks need the Z-axis module (z-clearance.js).");}
-    if(active("sameNetClearance")){const SN=globalThis.WaffleSameNetClearance;if(SN)stats.candidates+=SN.drc(doc,defs,{geo,R,rules:R.byType.sameNetClearance,pairs,pieceGap,flag,notes})||0;else notes.push("Same-net clearance checks need the same-net clearance module (same-net-clearance.js).");}
-    if(["solderMaskSliver","smtToCorner","smtToPlane","smtNeckDown","viaCount","fabricationTestpointUsage","assemblyTestpoint","assemblyTestpointUsage"].some(active)){const MR=globalThis.WaffleMoreRules;if(MR)stats.candidates+=MR.drc(doc,defs,{geo,R,active,flag,notes,scopeDoc})||0;else notes.push("Additional manufacturing and SMT checks need the more-rules module (more-rules.js).");}
+    if(active("sameNetClearance")){const SN=globalThis.WaffleSameNetClearance;if(SN)stats.candidates+=SN.drc(doc,defs,{geo,R,flag})||0;else notes.push("Same-net clearance checks need the same-net clearance module (same-net-clearance.js).");}
+    if(MORE_RULE_TYPES.some(active)){const MR=globalThis.WaffleMoreRules;if(MR)stats.candidates+=MR.drc(doc,defs,{geo,R,active,flag,notes,scopeDoc})||0;else notes.push("Additional manufacturing and SMT checks need the more-rules module (more-rules.js).");}
     if(active("currentCapacity")){const CC=globalThis.WaffleIPC2152;if(CC)stats.candidates+=CC.drc(doc,defs,{rules:R.byType.currentCapacity,first:(t,o)=>R.first(t,o),flag,notes,geo,set,project:options.project})||0;else notes.push("Current capacity checks need the IPC-2152 module (ipc2152.js).");}
     if(active("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
     if(active("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
@@ -3338,6 +3340,7 @@ globalThis.WaffleRules = (() => {
           }
           return out;
         };
+        const xs=globalThis.WaffleSignals?.xsView?.(doc);
         return {
           nets:mergeNames(netList(),Object.values(eff?.netClasses||{}).flat(),(eff?.diffPairs||[]).flatMap(p=>[p?.positive,p?.negative])),
           netClasses:builtin("All Nets",mergeNames(Object.keys(eff?.netClasses||{}),Object.keys(working.netClasses||{}))),
@@ -3348,6 +3351,8 @@ globalThis.WaffleRules = (() => {
           componentClasses:builtin("All Components",componentClassNames),
           signals:signalNames.signals,
           tags:signalNames.tags,
+          xsignals:mergeNames((xs?.xSignals||[]).map(x=>x?.name)),
+          xsignalClasses:mergeNames(Object.keys(xs?.xSignalClasses||{}),(xs?.xSignals||[]).map(x=>x?.class)),
           rooms:(doc.rooms||[]).map(x=>x.name).filter(Boolean),
           polygons:[...new Set((doc.items||[]).filter(i=>i.kind==="polygon"&&i.name).map(i=>i.name))]
         };

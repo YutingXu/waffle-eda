@@ -1109,7 +1109,7 @@ globalThis.WaffleQuery = (() => {
     const builderBtn = d.createElement("button");
     builderBtn.type = "button";
     builderBtn.className = "ui-button rules-query-builder-toggle";
-    builderBtn.dataset.variant = "quiet";
+    builderBtn.dataset.variant = "secondary";
     builderBtn.dataset.size = "sm";
     builderBtn.textContent = "Builder";
     builderBtn.setAttribute("aria-pressed", "false");
@@ -1118,31 +1118,47 @@ globalThis.WaffleQuery = (() => {
     builderWrap.className = "rules-query-builder";
     builderWrap.hidden = true;
     fieldWrap.append(box, builderBtn);
-    let builderCtrl = null, builderOpen = false;
+    let builderCtrl = null, builderOpen = false, fromBuilder = false;
+    const builderSource = () => {
+      const raw = box.value.trim();
+      if (!raw) return "";
+      const lowered = X.fromClassic(raw, {layer: layerKey});
+      return lowered.ok ? lowered.scope.source : raw;
+    };
+    const closeBuilder = () => {
+      builderOpen = false;
+      builderBtn.setAttribute("aria-pressed", "false");
+      builderWrap.hidden = true;
+    };
     builderBtn.addEventListener("click", async () => {
-      builderOpen = !builderOpen;
-      builderBtn.setAttribute("aria-pressed", String(builderOpen));
-      builderWrap.hidden = !builderOpen;
-      if (!builderOpen) return;
+      if (builderOpen) { closeBuilder(); return; }
+      builderOpen = true;
+      builderBtn.setAttribute("aria-pressed", "true");
+      builderWrap.hidden = false;
       const QB = globalThis.WaffleQueryBuilder ?? await globalThis.WaffleLazy?.need?.("WaffleQueryBuilder").catch(() => null);
-      if (!QB || !builderOpen || disposed) return;
+      if (!QB) { closeBuilder(); return; }
+      if (!builderOpen || disposed) return;
       if (!builderCtrl) {
         builderCtrl = QB.mount(builderWrap, {
           project, doc,
           entities: () => (typeof entities === "function" ? entities() : entities) || QB.entitiesOf(project, doc),
-          initialSource: box.value.trim(),
+          initialSource: builderSource(),
           onChange: text => {
             if (box.value !== text) {
-              box.value = text;
-              box.dispatchEvent(new Event("input", {bubbles: true}));
+              fromBuilder = true;
+              try {
+                box.value = text;
+                const EventCtor = d.defaultView?.Event || Event;
+                box.dispatchEvent(new EventCtor("input", {bubbles: true}));
+              } finally { fromBuilder = false; }
             }
           }
         });
       } else {
-        builderCtrl.syncFromText(box.value.trim());
+        builderCtrl.syncFromText(builderSource());
       }
     });
-    box.addEventListener("input", () => { if (builderCtrl && builderOpen) builderCtrl.syncFromText(box.value.trim()); });
+    box.addEventListener("input", () => { if (!fromBuilder && builderCtrl && builderOpen) builderCtrl.syncFromText(builderSource()); });
 
     const status = d.createElement("small");
     status.className = "rules-query-status";
@@ -1567,6 +1583,7 @@ globalThis.WaffleQuery = (() => {
       box.hidden = !show;
       status.hidden = !show;
       if (!show) {
+        closeBuilder();
         clearTimeout(debounceTimer);
         debounceTimer = 0;
         epoch++;
@@ -1578,6 +1595,7 @@ globalThis.WaffleQuery = (() => {
       }
       value.hidden = true;
       box.value = source();
+      if (builderCtrl && builderOpen) builderCtrl.syncFromText(builderSource());
       ensureFieldHints();
       if (box.value.trim()) void scheduleValidate(0, {commit: false});
       else clearPreview();
@@ -1597,6 +1615,7 @@ globalThis.WaffleQuery = (() => {
         status.hidden = false;
         value.hidden = true;
         box.value = native() ? rule[key].source : custom() ? source() : scopeQuery(rule[key]);
+        if (builderCtrl && builderOpen) builderCtrl.syncFromText(builderSource());
         ensureFieldHints();
         if (box.value.trim()) void scheduleValidate(0, {commit: false});
         box.focus();
@@ -1629,6 +1648,8 @@ globalThis.WaffleQuery = (() => {
       previewAC = null;
       box.removeEventListener("blur", onBlur);
       completer?.dispose();
+      builderCtrl?.dispose();
+      builderCtrl = null;
       fieldHints?.dispose();
       fieldHints = null;
     }

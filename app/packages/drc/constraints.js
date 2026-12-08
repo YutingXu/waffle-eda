@@ -48,6 +48,9 @@ globalThis.WaffleConstraints = (() => {
   // kind: text | len (mm) | num | ps | ohm | status. edit: [rule type, field] for an editable constraint.
   // actual: true for measured values. heavy: computed per visible row only.
   const col = (key, label, kind, extra = {}) => ({key, label, kind, ...extra});
+  const SCOPE_COLS = [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text")];
+  const RULE_TABS = new Set(["mask", "plane", "manufacturing", "returnPath", "creepage"]);
+  const isNumCol = c => c.kind === "len" || c.kind === "num" || c.kind === "ps" || c.kind === "ohm";
   const COLUMNS = {
     nets: [col("name", "Net", "text"), col("status", "Status", "status"), col("classes", "Net classes", "text"), col("pair", "Diff pair", "text"),
       col("widthMin", "Width min", "len", {edit: ["width", "min"]}), col("widthMax", "Width max", "len", {edit: ["width", "max"]}),
@@ -98,28 +101,28 @@ globalThis.WaffleConstraints = (() => {
       col("from", "From", "text"), col("to", "To", "text"), col("through", "Through", "text"), col("nets", "Nets", "text"),
       col("length", "Path length", "len", {actual: true, heavy: true}), col("series", "Series parts", "len", {actual: true, heavy: true}), col("delay", "Delay", "ps", {actual: true, heavy: true}),
       col("group", "Match group", "text", {heavy: true}), col("target", "Target", "len", {actual: true, heavy: true}), col("delta", "Δ target", "len", {actual: true, heavy: true}),
-      col("topology", "Topology", "text", {edit: ["routingTopology", "topology"]}), col("maxStub", "Max stub", "len", {edit: ["routingTopology", "maxStub"]})],
-    physical: [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text"),
+      col("topology", "Topology", "choice", {edit: ["routingTopology", "topology"]}), col("maxStub", "Max stub", "len", {edit: ["routingTopology", "maxStub"]})],
+    physical: [...SCOPE_COLS,
       col("widthMin", "Width min", "len", {edit: ["width", "min"]}), col("widthPref", "Width preferred", "len", {edit: ["width", "preferred"]}), col("widthMax", "Width max", "len", {edit: ["width", "max"]}),
       col("profile", "Z profile", "text", {edit: ["width", "impedanceProfile"]}),
       col("viaMin", "Via dia min", "len", {edit: ["viaStyle", "diameterMin"]}), col("viaPref", "Via dia preferred", "len", {edit: ["viaStyle", "diameterPreferred"]}), col("viaMax", "Via dia max", "len", {edit: ["viaStyle", "diameterMax"]}),
       col("holeMin", "Via hole min", "len", {edit: ["viaStyle", "holeMin"]}), col("holePref", "Via hole preferred", "len", {edit: ["viaStyle", "holePreferred"]}), col("holeMax", "Via hole max", "len", {edit: ["viaStyle", "holeMax"]}),
       col("tracks", "Tracks", "num", {actual: true, heavy: true}), col("narrowest", "Narrowest", "len", {actual: true, heavy: true}), col("widest", "Widest", "len", {actual: true, heavy: true}),
       col("viaCount", "Vias", "num", {actual: true, heavy: true}), col("violations", "Violations", "num", {actual: true, heavy: true})],
-    mask: [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text"),
-      col("solderMaskExp", "Solder mask exp", "len", {edit: ["solderMask", "expansion"], signed: true}),
+    mask: [...SCOPE_COLS,
+      col("solderMaskExp", "Solder mask exp", "len", {edit: ["solderMask", "expansion"]}),
       col("tentTop", "Tent top", "bool", {edit: ["solderMask", "tentTop"]}),
       col("tentBottom", "Tent bottom", "bool", {edit: ["solderMask", "tentBottom"]}),
-      col("pasteMaskExp", "Paste mask exp", "len", {edit: ["pasteMask", "expansion"], signed: true}),
+      col("pasteMaskExp", "Paste mask exp", "len", {edit: ["pasteMask", "expansion"]}),
       col("maskSliver", "Min mask sliver", "len", {edit: ["solderMaskSliver", "min"]})],
-    plane: [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text"),
+    plane: [...SCOPE_COLS,
       col("connectStyle", "Connect style", "choice", {edit: ["polygonConnect", "style"]}),
       col("conductorWidth", "Spoke width", "len", {edit: ["polygonConnect", "conductorWidth"]}),
       col("entries", "Conductors", "choice", {edit: ["polygonConnect", "entries"]}),
       col("angle", "Angle", "choice", {edit: ["polygonConnect", "angle"]}),
       col("airGap", "Air gap", "len", {edit: ["polygonConnect", "airGap"]}),
       col("minEntries", "Min spokes", "num", {edit: ["polygonConnect", "minEntries"]})],
-    manufacturing: [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text"),
+    manufacturing: [...SCOPE_COLS,
       col("annularRing", "Annular ring", "len", {edit: ["annularRing", "min"]}),
       col("holeMin", "Hole min", "len", {edit: ["holeSize", "min"]}),
       col("holeMax", "Hole max", "len", {edit: ["holeSize", "max"]}),
@@ -133,7 +136,7 @@ globalThis.WaffleConstraints = (() => {
       col("smtNeck", "SMD neck-down %", "num", {edit: ["smtNeckDown", "minPercent"]}),
       col("viaCountMax", "Max vias", "num", {edit: ["viaCount", "max"]}),
       col("sameNetGap", "Same-net gap", "len", {edit: ["sameNetClearance", "gap"]})],
-    returnPath: [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text"),
+    returnPath: [...SCOPE_COLS,
       col("voids", "Check voids", "bool", {edit: ["returnPath", "voids"]}),
       col("splits", "Check splits", "bool", {edit: ["returnPath", "splits"]}),
       col("layerChange", "Layer change stitch", "bool", {edit: ["returnPath", "layerChange"]}),
@@ -141,7 +144,7 @@ globalThis.WaffleConstraints = (() => {
       col("capDist", "Stitch cap dist", "len", {edit: ["returnPath", "capDistance"]}),
       col("minVoid", "Min void", "len", {edit: ["returnPath", "minVoid"]}),
       col("returnViaDist", "Return via dist", "len", {edit: ["returnPathVia", "distance"]})],
-    creepage: [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text"),
+    creepage: [...SCOPE_COLS,
       col("voltage", "Voltage", "text", {actual: true}),
       col("standard", "Standard", "choice", {edit: ["creepage", "standard"]}),
       col("pollution", "Pollution", "choice", {edit: ["creepage", "pollution"]}),
@@ -259,31 +262,27 @@ globalThis.WaffleConstraints = (() => {
       else if (tab === "signals" || tab === "tags") rows = signalRows(tab);
       else if (tab === "groups") rows = groupRows();
       else if (tab === "xsignals") rows = xsRows();
-      else if (tab === "physical") {
-        rows = [{key: "all", name: "All", scope: {kind: "all"}, scopeKind: "All"}];
-        for (const c of Object.keys(set.netClasses || {}).sort(natural)) rows.push({key: "netclass:" + c, name: c, scope: {kind: "netclass", value: c}, scopeKind: "Net class"});
-        const layers = new Set(["Top", "Bottom"]);
-        for (const t of M.index().all.tracks) layers.add(t.layer);
-        for (const l of [...layers].sort((a, b) => copperIndex(a) - copperIndex(b))) rows.push({key: "layer:" + l, name: Rl.layerLabel(l), layer: l, scope: {kind: "layer", value: l}, scopeKind: "Layer"});
-      } else if (tab === "mask" || tab === "plane" || tab === "manufacturing" || tab === "returnPath" || tab === "creepage") {
-        rows = scopeRows(tab);
-      }
+      else if (tab === "physical" || RULE_TABS.has(tab)) rows = scopeRows(tab);
       rowsCache.set(tab, rows);
       return rows;
     };
     function scopeRows(tab) {
       const out = [{key: "all", name: "All", scope: {kind: "all"}, scopeKind: "All"}];
-      for (const c of Object.keys(set.netClasses || {}).sort(natural)) {
+      for (const c of Object.keys(set.netClasses || {}).sort(natural))
         out.push({key: "netclass:" + c, name: c, scope: {kind: "netclass", value: c}, scopeKind: "Net class"});
+      if (tab === "physical") {
+        const layers = new Set(["Top", "Bottom"]);
+        for (const t of M.index().all.tracks) layers.add(t.layer);
+        for (const l of [...layers].sort((a, b) => copperIndex(a) - copperIndex(b)))
+          out.push({key: "layer:" + l, name: Rl.layerLabel(l), layer: l, scope: {kind: "layer", value: l}, scopeKind: "Layer"});
+        return out;
       }
       if (tab === "returnPath" || tab === "mask") {
-        for (const p of (set.diffPairs || []).slice().sort((a, b) => natural(a.name, b.name))) {
+        for (const p of (set.diffPairs || []).slice().sort((a, b) => natural(a.name, b.name)))
           out.push({key: "diffpair:" + p.name, name: p.name, scope: {kind: "diffpair", value: p.name}, scopeKind: "Diff pair"});
-        }
       }
-      for (const n of netNames()) {
+      for (const n of netNames())
         out.push({key: "net:" + n, name: n, scope: {kind: "net", value: n}, scopeKind: "Net"});
-      }
       return out;
     }
     function groupRows() {
@@ -377,25 +376,29 @@ globalThis.WaffleConstraints = (() => {
       if (tab === "groups") return groupMetrics(row);
       if (tab === "xsignals") return xsMetrics(row);
       if (tab === "physical") return physicalMetrics(row);
-      if (tab === "mask" || tab === "plane" || tab === "manufacturing" || tab === "returnPath" || tab === "creepage") return sheetRuleMetrics(tab, row);
+      if (RULE_TABS.has(tab)) return sheetRuleMetrics(tab, row);
       return finish({}, new Set(), false);
     }
     let creepageVoltages = undefined;
+    function formatVoltage(v) {
+      if (!v) return "—";
+      if (v.ground) return "0 V (GND)";
+      if (v.mains) return v.ac != null ? "Mains (" + r4(v.ac) + " VAC)" : "Mains";
+      if (v.ac != null && v.dc != null) return r4(v.dc) + " VDC + " + r4(v.ac) + " VAC";
+      if (v.ac != null) return r4(v.ac) + " VAC";
+      if (v.dc != null) return r4(v.dc) + " V";
+      return "—";
+    }
     function sheetRuleMetrics(tab, row) {
       const cells = {name: row.name, scopeKind: row.scopeKind}, fails = new Set(), inherited = {};
-      const sample = row.scope.kind === "net" ? {net: row.scope.value, layer: "Top"}
-        : row.scope.kind === "netclass" ? {net: set.netClasses?.[row.scope.value]?.[0] || "", layer: "Top"}
-        : row.scope.kind === "diffpair" ? {pairName: row.scope.value, layer: "Top"}
-        : {net: "", layer: "Top"};
+      const sample = probeFor(set, row.scope, row);
       const ownByType = new Map(), effByType = new Map();
-      let anyOwn = false;
       for (const c of COLUMNS[tab]) {
         if (!c.edit) continue;
         const [type, field] = c.edit;
         if (!Rl.types[type]) { cells[c.key] = null; continue; }
         if (!ownByType.has(type)) ownByType.set(type, ruleFor(type, row.scope));
         const ownR = ownByType.get(type);
-        if (ownR) anyOwn = true;
         if (!effByType.has(type)) {
           const T = Rl.types[type];
           effByType.set(type, ownR || q(type, T.two ? {...sample, net2: ""} : sample));
@@ -408,13 +411,12 @@ globalThis.WaffleConstraints = (() => {
         if (creepageVoltages === undefined) {
           try { creepageVoltages = globalThis.WaffleCreepage?.voltages?.(project, doc, defs) || null; } catch { creepageVoltages = null; }
         }
-        const vInfo = creepageVoltages?.get?.(row.scope.value);
-        cells.voltage = vInfo ? (vInfo.mains ? "Mains (" + vInfo.volts + " V)" : vInfo.volts + " V") : "—";
+        cells.voltage = formatVoltage(creepageVoltages?.of?.(row.scope.value));
       } else if (tab === "creepage") {
         cells.voltage = "—";
       }
       cells.inherited = inherited;
-      return finish(cells, fails, anyOwn);
+      return finish(cells, fails, false);
     }
     function netMetrics(net) {
       const a = netActual(net), cells = {}, fails = new Set();
@@ -549,7 +551,7 @@ globalThis.WaffleConstraints = (() => {
     function physicalMetrics(row) {
       const cells = {name: row.name, scopeKind: row.scopeKind}, fails = new Set(), inherited = {};
       const w = ruleFor("width", row.scope), v = ruleFor("viaStyle", row.scope);
-      const sample = row.scope.kind === "netclass" ? {net: set.netClasses[row.scope.value]?.[0] || "", layer: "Top"} : row.scope.kind === "layer" ? {net: "", layer: row.layer} : {net: "", layer: "Top"};
+      const sample = probeFor(set, row.scope, row);
       const ew = w || q("width", sample), ev = v || q("viaStyle", {net: sample.net});
       const map = [["widthMin", ew, "min", w], ["widthPref", ew, "preferred", w], ["widthMax", ew, "max", w], ["profile", ew, "impedanceProfile", w],
         ["viaMin", ev, "diameterMin", v], ["viaPref", ev, "diameterPreferred", v], ["viaMax", ev, "diameterMax", v], ["holeMin", ev, "holeMin", v], ["holePref", ev, "holePreferred", v], ["holeMax", ev, "holeMax", v]];
@@ -583,10 +585,9 @@ globalThis.WaffleConstraints = (() => {
     // ---- clearance matrix (Spacing): rule cells between class pairs + per-net / per-pair spacing rows.
     M.spacing = () => {
       const names = ["All", ...Object.keys(set.netClasses || {}).sort(natural)];
-      const scopeOf = n => n === "All" ? {kind: "all"} : {kind: "netclass", value: n};
       const cell = (a, b) => {
-        const sa = scopeOf(a), sb = scopeOf(b);
-        const r = set.list.filter(x => x.type === "clearance" && x.enabled && (sameScope(x.scope, sa) && sameScope(x.scope2, sb) || sameScope(x.scope, sb) && sameScope(x.scope2, sa))).sort((x, y) => x.priority - y.priority)[0];
+        const sa = classScope(a), sb = classScope(b);
+        const r = set.list.filter(x => x.type === "clearance" && x.enabled && samePairScope(x, sa, sb)).sort((x, y) => x.priority - y.priority)[0];
         if (r) return {gap: r.gap, rule: r.name, own: true};
         const na = a === "All" ? "" : set.netClasses[a]?.[0] || "", nb = b === "All" ? "" : set.netClasses[b]?.[0] || "";
         const e = q("clearance", {net: na, net2: nb});
@@ -617,10 +618,44 @@ globalThis.WaffleConstraints = (() => {
     return M;
   }
   const scopeDisplay = s => !s || s.kind === "all" ? "All" : ({net: "Net: ", netclass: "Class: ", diffpair: "Pair: ", diffpairclass: "Pair class: ", layer: "Layer: "}[s.kind] || s.kind + ": ") + s.value;
+  const classScope = n => n === "All" ? {kind: "all"} : {kind: "netclass", value: n};
   const pickerScope = scope => scope?.languageVersion !== undefined ? globalThis.WaffleDesignQueryRecord.toSelector(scope) : scope;
   function sameScope(a, b) {
     const left = pickerScope(a), right = pickerScope(b);
     return !!left && !!right && left.kind === right.kind && (left.kind === "all" || left.value === right.value);
+  }
+  function samePairScope(x, sa, sb) {
+    const s2 = x.scope2 || {kind: "all"};
+    return sameScope(x.scope, sa) && sameScope(s2, sb) || sameScope(x.scope, sb) && sameScope(s2, sa);
+  }
+  function probeFor(set, scope, row) {
+    if (!scope || scope.kind === "all") return {net: "", layer: row?.layer || "Top"};
+    if (scope.kind === "net") return {net: scope.value, layer: "Top"};
+    if (scope.kind === "netclass") return {net: set.netClasses?.[scope.value]?.[0] || "", layer: "Top"};
+    if (scope.kind === "diffpair") return {pairName: scope.value, layer: "Top"};
+    if (scope.kind === "layer") return {net: "", layer: scope.value};
+    if (scope.kind === "xsignal") return {net: row?.netList?.[0] || "", layer: "Top"};
+    if (scope.kind === "signal" || scope.kind === "tag") return {net: row?.nets?.[0] || "", layer: "Top"};
+    return {net: "", layer: "Top"};
+  }
+  function normRange(rg, maxR, maxC) {
+    return {
+      r0: Math.max(0, Math.min(rg.r0, rg.r1)),
+      r1: Math.min(maxR - 1, Math.max(rg.r0, rg.r1)),
+      c0: Math.max(0, Math.min(rg.c0, rg.c1)),
+      c1: Math.min(maxC - 1, Math.max(rg.c0, rg.c1))
+    };
+  }
+  function matchOption(f, text, label) {
+    const k = String(text).toLowerCase().replace(/[^a-z0-9]/g, "");
+    const opt = f.options.find(([key, lbl]) => String(key).toLowerCase().replace(/[^a-z0-9]/g, "") === k || String(lbl).toLowerCase().replace(/[^a-z0-9]/g, "") === k);
+    if (!opt) fail(label + " must be one of " + f.options.map(o => o[1]).join(", ") + ".");
+    return opt[0];
+  }
+  function isClearable(c) {
+    if (!c?.edit) return false;
+    const [type, field] = c.edit, f = R().types[type]?.fields.find(x => x.key === field);
+    return !!(f && (f.optional || f.omitNull)) || (type === "matchedLengths" && field === "pairTolerance");
   }
   function isTemplate(set, kind, name) { return set.list.some(r => sameScope(r.scope, {kind, value: name}) && String(r.comment || "").startsWith(MARK)); }
 
@@ -664,10 +699,10 @@ globalThis.WaffleConstraints = (() => {
     return r;
   }
   const promoted = r => promotedBy.has(r) ? " (" + promotedBy.get(r).join(", ") + " so it applies)" : "";
-  const SCOPES = {nets: row => ({kind: "net", value: row.name}), classes: row => ({kind: "netclass", value: row.name}), pairs: row => ({kind: "diffpair", value: row.name}), physical: row => row.scope,
-    mask: row => row.scope, plane: row => row.scope, manufacturing: row => row.scope, returnPath: row => row.scope, creepage: row => row.scope,
+  const SCOPES = {nets: row => ({kind: "net", value: row.name}), classes: row => ({kind: "netclass", value: row.name}), pairs: row => ({kind: "diffpair", value: row.name}),
     signals: row => ({kind: "signal", value: row.name}), tags: row => ({kind: "tag", value: row.name}),
     xsignals: row => row.source === "xSignal" ? {kind: "xsignal", value: row.name} : {kind: "net", value: row.netList[0]}};
+  const scopeFor = (tab, row) => SCOPES[tab] ? SCOPES[tab](row) : row.scope;
   // Parse a typed value for a column: lengths in `unit` (blank clears an optional value), profiles, bools, numbers, choices.
   function parseValue(c, text, unit = "mm") {
     if (text == null) return null;
@@ -689,13 +724,7 @@ globalThis.WaffleConstraints = (() => {
     if (c.kind === "choice") {
       const [type, field] = c.edit || [];
       const f = type ? R().types[type]?.fields.find(x => x.key === field) : null;
-      if (f?.options) {
-        const k = s.toLowerCase().replace(/[^a-z0-9]/g, "");
-        const opt = f.options.find(([key, label]) => String(key).toLowerCase().replace(/[^a-z0-9]/g, "") === k || String(label).toLowerCase().replace(/[^a-z0-9]/g, "") === k);
-        if (!opt) fail(c.label + " must be one of " + f.options.map(o => o[1]).join(", ") + ".");
-        return opt[0];
-      }
-      return s;
+      return f?.options ? matchOption(f, s, c.label || field) : s;
     }
     if (c.kind === "ps") { const t = /^(\d*\.?\d+)\s*(ps|ns)?$/i.exec(s); if (!t) fail("Enter a delay, e.g. 120 ps or 0.5 ns."); return +t[1] * (/ns/i.test(t[2] || "") ? 1000 : 1); }
     const v = R().units.parse(s, unit);
@@ -707,7 +736,8 @@ globalThis.WaffleConstraints = (() => {
     const c = (COLUMNS[tab] || []).find(x => x.key === key);
     if (!c?.edit) fail("The " + (c?.label || key) + " column is not editable.");
     const [type, field] = c.edit, T = R().types[type], f = T.fields.find(x => x.key === field);
-    if (value == null && !(f.optional || f.omitNull) && !(type === "matchedLengths" && field === "pairTolerance")) fail(c.label + " needs a value.");
+    if (value == null && !isClearable(c)) fail(c.label + " needs a value.");
+    if (c.kind === "choice" && value != null && f?.options) value = matchOption(f, value, c.label);
     let r;
     if (tab === "groups") {
       r = row.rule ? set.list.find(x => x.id === row.rule.id) : null;
@@ -718,15 +748,11 @@ globalThis.WaffleConstraints = (() => {
       r = ownRule(set, type, SCOPES.pairs(row), null, null);
       r.withinPair = value != null; if (value != null) { r.pairTolerance = value; r.tolerance = Math.max(r.tolerance ?? value, value); }
     } else {
-      const scope = SCOPES[tab](row);
-      // Topology typed as its label (Fly-by, T-branch, Daisy-Simple ...) or its key.
-      if (type === "routingTopology" && field === "topology" && typeof value === "string") {
-        const k = value.toLowerCase().replace(/[^a-z]/g, ""), opt = f.options.find(([key, label]) => key.toLowerCase() === k || label.toLowerCase().replace(/[^a-z]/g, "") === k);
-        if (!opt) fail("Topology must be one of " + f.options.map(o => o[1]).join(", ") + ".");
-        value = opt[0];
-      }
-      const probe = tab === "xsignals" ? {net: row.netList[0] || ""} : tab === "nets" ? {net: row.name} : tab === "pairs" ? {pairName: row.name} : tab === "classes" ? {net: set.netClasses?.[row.name]?.[0] || ""} : tab === "signals" || tab === "tags" ? {net: row.nets?.[0] || ""} : row.scope?.kind === "net" ? {net: row.scope.value} : row.scope?.kind === "netclass" ? {net: set.netClasses?.[row.scope.value]?.[0] || ""} : row.scope?.kind === "diffpair" ? {pairName: row.scope.value} : {net: "", layer: row.layer};
+      const scope = scopeFor(tab, row);
+      const probe = probeFor(set, scope, row);
       const base = M?.q ? M.q(type, T.two ? {...probe, net2: ""} : probe) : null;
+      const existing = set.list.find(x => x.type === type && sameScope(x.scope, scope) && (!T.two || sameScope(x.scope2 || {kind: "all"}, {kind: "all"})));
+      if (value == null && !existing && base?.[field] == null) return c.label + " is already unset.";
       r = ownRule(set, type, scope, null, base);
       if ((field === "impedanceProfile" || f.omitNull) && value == null) delete r[field]; else r[field] = value;
     }
@@ -734,18 +760,19 @@ globalThis.WaffleConstraints = (() => {
     const shownVal = value == null ? "none" : typeof value === "boolean" ? (value ? "Yes" : "No") : typeof value === "number" ? r4(value) + unitSuffix : value;
     return (r.name + " · " + f.label + " = " + shownVal) + promoted(r);
   }
-  // Batch write multiple cells into `set` in one pass (so UI commits ONE declared edit).
+  // Batch write multiple cells into `set` atomically (validates a clone before mutating `set`).
   function setCells(set, tab, edits, M) {
     if (!Array.isArray(edits) || !edits.length) return {applied: [], count: 0};
-    const applied = [];
-    for (const e of edits) applied.push(setCell(set, tab, e.row, e.key, e.value, M));
+    const work = clone(set), applied = [];
+    for (const e of edits) applied.push(setCell(work, tab, e.row, e.key, e.value, M));
+    R().validate(R().normalize(clone(work)));
+    set.list = work.list;
     return {applied, count: applied.length};
   }
   // Copy a rectangular cell range `{r0, c0, r1, c1}` into TSV text.
   function copyRange(M, tab, rows, cols, range, unit = "mm") {
     if (!range || !rows.length || !cols.length) return "";
-    const r0 = Math.max(0, Math.min(range.r0, range.r1)), r1 = Math.min(rows.length - 1, Math.max(range.r0, range.r1));
-    const c0 = Math.max(0, Math.min(range.c0, range.c1)), c1 = Math.min(cols.length - 1, Math.max(range.c0, range.c1));
+    const {r0, r1, c0, c1} = normRange(range, rows.length, cols.length);
     const lines = [];
     for (let r = r0; r <= r1; r++) {
       const row = rows[r], m = M.metrics(tab, row);
@@ -769,49 +796,30 @@ globalThis.WaffleConstraints = (() => {
     const trimmed = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
     if (!trimmed.length && raw === "") return {applied: [], count: 0, skipped: 0};
     const grid = trimmed.split("\n").map(line => line.split("\t"));
-    const isSingle = grid.length === 1 && grid[0].length === 1;
+    const broadcast = grid.length === 1 && grid[0].length === 1 && selection && (selection.r0 !== selection.r1 || selection.c0 !== selection.c1);
+    const rg = broadcast
+      ? normRange(selection, rows.length, cols.length)
+      : {r0: Math.max(0, anchor?.r ?? 0), r1: Math.min(rows.length - 1, Math.max(0, anchor?.r ?? 0) + grid.length - 1),
+         c0: Math.max(0, anchor?.c ?? 0), c1: Math.min(cols.length - 1, Math.max(0, anchor?.c ?? 0) + Math.max(...grid.map(l => l.length)) - 1)};
     const edits = [];
     let skipped = 0;
-
-    if (isSingle && selection && (selection.r0 !== selection.r1 || selection.c0 !== selection.c1)) {
-      const r0 = Math.max(0, Math.min(selection.r0, selection.r1)), r1 = Math.min(rows.length - 1, Math.max(selection.r0, selection.r1));
-      const c0 = Math.max(0, Math.min(selection.c0, selection.c1)), c1 = Math.min(cols.length - 1, Math.max(selection.c0, selection.c1));
-      for (let r = r0; r <= r1; r++) {
-        for (let c = c0; c <= c1; c++) {
-          const colDef = cols[c];
-          if (!colDef?.edit) { skipped++; continue; }
-          const val = parseValue(colDef, grid[0][0], unit);
-          edits.push({row: rows[r], key: colDef.key, value: val});
-        }
-      }
-    } else {
-      const rStart = Math.max(0, anchor?.r ?? 0), cStart = Math.max(0, anchor?.c ?? 0);
-      for (let dr = 0; dr < grid.length; dr++) {
-        const r = rStart + dr;
-        if (r >= rows.length) break;
-        for (let dc = 0; dc < grid[dr].length; dc++) {
-          const c = cStart + dc;
-          if (c >= cols.length) break;
-          const colDef = cols[c];
-          if (!colDef?.edit) { skipped++; continue; }
-          const val = parseValue(colDef, grid[dr][dc], unit);
-          edits.push({row: rows[r], key: colDef.key, value: val});
-        }
+    for (let r = rg.r0; r <= rg.r1; r++) {
+      const line = broadcast ? grid[0] : grid[r - rg.r0];
+      for (let c = rg.c0; c <= rg.c1; c++) {
+        const dc = broadcast ? 0 : c - rg.c0;
+        if (!broadcast && dc >= line.length) break;
+        const colDef = cols[c];
+        if (!colDef?.edit) { skipped++; continue; }
+        edits.push({row: rows[r], key: colDef.key, value: parseValue(colDef, line[dc], unit)});
       }
     }
     if (!edits.length) fail("No editable cells in paste target.");
-    const res = setCells(set, tab, edits, M);
-    return {...res, skipped};
+    return {...setCells(set, tab, edits, M), skipped};
   }
   // Spacing: clearance between two scopes ("All" or a class name).
   function setSpacing(set, a, b, gap) {
-    const sc = n => n === "All" ? {kind: "all"} : {kind: "netclass", value: n};
     if (gap == null) fail("Clearance needs a value.");
-    const sa = sc(a), sb = sc(b);
-    let r = set.list.filter(x => x.type === "clearance" && (sameScope(x.scope, sa) && sameScope(x.scope2, sb) || sameScope(x.scope, sb) && sameScope(x.scope2, sa))).sort((x, y) => x.priority - y.priority)[0];
-    if (!r) r = ownRule(set, "clearance", sa, sb, null); else promote(set, r);
-    r.gap = gap;
-    return r.name + " · gap = " + r4(gap) + " mm" + promoted(r);
+    return setSpacingRow(set, classScope(a), classScope(b), gap, {type: "clearance"});
   }
   // Per-net / per-pair / same-net spacing row writer.
   function setSpacingRow(set, scope1, scope2, gap, opts = {}) {
@@ -819,7 +827,7 @@ globalThis.WaffleConstraints = (() => {
     const type = opts.type === "sameNetClearance" ? "sameNetClearance" : "clearance";
     const s1 = scope1 || {kind: "all"}, s2 = scope2 || {kind: "all"};
     let r = opts.ruleId ? set.list.find(x => x.id === opts.ruleId) : null;
-    if (!r) r = set.list.filter(x => x.type === type && (sameScope(x.scope, s1) && sameScope(x.scope2 || {kind: "all"}, s2) || sameScope(x.scope, s2) && sameScope(x.scope2 || {kind: "all"}, s1))).sort((x, y) => x.priority - y.priority)[0];
+    if (!r) r = set.list.filter(x => x.type === type && samePairScope(x, s1, s2)).sort((x, y) => x.priority - y.priority)[0];
     if (!r) r = ownRule(set, type, s1, s2, null); else promote(set, r);
     r.gap = gap;
     return r.name + " · gap = " + r4(gap) + " mm" + promoted(r);
@@ -912,7 +920,12 @@ globalThis.WaffleConstraints = (() => {
   function csv(M, tab, o = {}) {
     if (tab === "spacing") {
       const sp = M.spacing();
-      return [["", ...sp.names], ...sp.names.map(a => [a, ...sp.names.map(b => sp.cell(a, b).gap)])].map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+      const lines = [["", ...sp.names], ...sp.names.map(a => [a, ...sp.names.map(b => sp.cell(a, b).gap)])].map(r => r.map(csvCell).join(","));
+      if (sp.rows.length) {
+        lines.push("", ["Rule", "Kind", "Scope 1", "Scope 2", "Gap (mm)"].map(csvCell).join(","));
+        for (const r of sp.rows) lines.push([r.name, r.type === "sameNetClearance" ? "Same-net" : "Different-net", r.scope1Label, r.scope2Label, r.gap].map(csvCell).join(","));
+      }
+      return lines.join("\r\n") + "\r\n";
     }
     const cols = (o.keys ? o.keys.map(k => COLUMNS[tab].find(c => c.key === k)).filter(Boolean) : COLUMNS[tab].filter(c => !c.hidden));
     const rows = o.rows || M.rows(tab), lines = [cols.map(c => csvCell(c.label + (c.kind === "len" ? " (mm)" : c.kind === "ps" ? " (ps)" : c.kind === "ohm" ? " (Ω)" : ""))).join(",")];
@@ -942,7 +955,7 @@ globalThis.WaffleConstraints = (() => {
       const f = String(a.filter || "").toLowerCase();
       let rows = M.rows(tab).filter(r => !f || String(r.name).toLowerCase().includes(f));
       const cols = COLUMNS[tab];
-      let items = rows.map(r => { const m = M.metrics(tab, r); m.heavy?.(); const o = {name: r.name, status: m.status}; for (const c of cols) if (c.key !== "name" && c.key !== "status") { const v = m.cells[c.key] ?? r[c.key]; if (v != null && v !== "") o[c.key] = typeof v === "number" ? r4(v) : v; } if (m.fails.size) o.failing = [...m.fails]; return o; });
+      let items = rows.map(r => { const m = M.metrics(tab, r); m.heavy?.(); const o = {name: r.name, ...(r.key !== r.name ? {key: r.key} : {}), status: m.status}; for (const c of cols) if (c.key !== "name" && c.key !== "status") { const v = m.cells[c.key] ?? r[c.key]; if (v != null && v !== "") o[c.key] = typeof v === "number" ? r4(v) : v; } if (m.fails.size) o.failing = [...m.fails]; return o; });
       if (a.failing_only) items = items.filter(x => x.status === "fail");
       return {document_id: doc.id, tab, units: "mm", columns: cols.map(c => ({key: c.key, label: c.label, editable: !!c.edit, ...(c.edit ? {rule_type: c.edit[0], field: c.edit[1]} : {})})), ...H.page(items, a)};
     }
@@ -951,7 +964,11 @@ globalThis.WaffleConstraints = (() => {
       const M = model(p, doc, defs);
       for (const ch of a.changes || [a]) {
         const t = ch.tab || tab;
-        if (t === "spacing") done.push(setSpacing(set, ch.name, ch.other || ch.key, ch.value));
+        if (t === "spacing") {
+          if (ch.delete && ch.ruleId) done.push(deleteSpacingRow(set, ch.ruleId));
+          else if (ch.scope1 || ch.type === "sameNetClearance") done.push(setSpacingRow(set, ch.scope1, ch.scope2, ch.value, {type: ch.type, ruleId: ch.ruleId}));
+          else done.push(setSpacing(set, ch.name, ch.other || ch.key, ch.value));
+        }
         else if (t === "dfa") done.push(setDfa(set, {a: ch.name, b: ch.other || ch.key, gap: ch.value, ...(ch.settings || {})}));
         else {
           const row = M.rows(t).find(r => r.name === ch.name || r.key === ch.name) || fail("No " + t + " row is named " + ch.name + ".");
@@ -998,10 +1015,10 @@ globalThis.WaffleConstraints = (() => {
     const grip = el("div", null, "cm-grip"); grip.title = "Drag to resize";
     const head = el("div", null, "cm-head"), titles = el("div"), summary = el("p", null, "cm-summary"); summary.setAttribute("role", "status");
     titles.append(el("h2", "Constraint Manager", "ui-dialog-title ui-sheet-title"), summary);
-    const tabs = el("div", null, "cm-tabs ui-tabs"); tabs.dataset.boxed = ""; tabs.setAttribute("role", "tablist");
+    const tabs = el("div", null, "cm-tabs ui-tabs"); tabs.dataset.strip = ""; tabs.setAttribute("role", "tablist");
     for (const [k, label] of TABS) { const b = button(label, () => switchTab(k), "cm-tab ui-tab"); b.setAttribute("role", "tab"); b.dataset.tab = k; tabs.append(b); }
     const close = button("×", () => d.close(), "ui-close cm-close", "Close"); close.setAttribute("aria-label", "Close");
-    head.append(titles, tabs, close);
+    head.append(titles, close);
     const tools = el("div", null, "ui-sheet-toolbar");
     const search = el("input", null, "cm-search ui-field"); search.type = "search"; search.placeholder = "Filter rows"; search.setAttribute("aria-label", "Filter rows");
     const failing = button("Failing only", () => { state.failing = !state.failing; failing.setAttribute("aria-pressed", String(state.failing)); repaint(); }, "cm-toggle", "Show only rows that fail a constraint");
@@ -1018,8 +1035,8 @@ globalThis.WaffleConstraints = (() => {
     const matrix = el("div", null, "ui-sheet-wrap cm-matrix"); matrix.hidden = true;
     body.append(wrap, matrix, side);
     const status = el("p", null, "cm-status"); status.setAttribute("aria-live", "polite");
-    d.append(grip, head, tools, body, status);
-    d.addEventListener("close", () => { remember(); off.forEach(f => f?.()); openDialog = null; d.remove(); }, {once: true});
+    d.append(grip, head, tabs, tools, body, status);
+    d.addEventListener("close", () => { remember(); grid.dispose(); off.forEach(f => f?.()); openDialog = null; d.remove(); }, {once: true});
     const say = (t, bad) => { status.textContent = t; status.classList.toggle("bad", !!bad); };
 
     // -------- writing
@@ -1030,7 +1047,8 @@ globalThis.WaffleConstraints = (() => {
         const what = fn(set, getModel());
         R().validate(R().normalize(clone(set)));
         const touched = globalThis.WaffleProjectRules?.touched?.(project()) ?? [{fields: ["rules", "signals"]}];
-        (ctx.edit || host?.edit)(() => { R().store(board(), project(), set); }, label || "Constraint edit", touched);
+        const ok = (ctx.edit || host?.edit)(() => { R().store(board(), project(), set); }, label || "Constraint edit", touched);
+        if (ok === false) { say("This project is read-only.", true); return false; }
         say(Array.isArray(what) ? what.join("; ") : what || label);
         return true;
       } catch (e) { say(e.message, true); return false; }
@@ -1063,7 +1081,7 @@ globalThis.WaffleConstraints = (() => {
       const p = per(state.tab), tr = el("tr"), fr = el("tr", null, "ui-sheet-filter-row");
       for (const c of cols) {
         const th = el("th"); th.scope = "col"; th.dataset.key = c.key; th.draggable = true;
-        if (c.kind !== "text" && c.kind !== "status") th.classList.add("num");
+        if (isNumCol(c)) th.classList.add("num");
         if (c.edit) th.classList.add("editable"); if (c.actual) th.classList.add("actual");
         th.setAttribute("aria-sort", p.sort.key === c.key ? (p.sort.dir < 0 ? "descending" : "ascending") : "none");
         const b = el("button", c.label + unitLabel(c), "ui-sheet-sort"); b.type = "button"; b.dataset.key = c.key; b.tabIndex = -1;
@@ -1136,13 +1154,10 @@ globalThis.WaffleConstraints = (() => {
         const c = typeof x === "number" && typeof y === "number" ? x - y : natural(String(x), String(y)); return (c || natural(a[1].name, b[1].name)) * dir; });
       return decorated.map(x => x[1]);
     }
-    const C = globalThis.WaffleNavCommon;
     const grid = WaffleWindowedTable(wrap, tbody, () => cols.length, paintRow, {rowHeight: 24});
     function inCellRange(rIdx, cIdx) {
-      const rg = state.range;
-      if (!rg) return false;
-      const r0 = Math.min(rg.r0, rg.r1), r1 = Math.max(rg.r0, rg.r1);
-      const c0 = Math.min(rg.c0, rg.c1), c1 = Math.max(rg.c0, rg.c1);
+      if (!state.range) return false;
+      const {r0, r1, c0, c1} = normRange(state.range, rows.length, cols.length);
       return rIdx >= r0 && rIdx <= r1 && cIdx >= c0 && cIdx <= c1;
     }
     function paintRow(tr, row, i) {
@@ -1154,7 +1169,7 @@ globalThis.WaffleConstraints = (() => {
         td.dataset.c = c.key;
         if (c.key === "status") { const s = el("span", m.status === "fail" ? "Fail" : m.status === "pass" ? "Pass" : "—", "ui-badge cm-badge"); if (m.status === "fail" || m.status === "pass") s.dataset.tone = m.status === "fail" ? "danger" : "success"; td.append(s); }
         else td.textContent = fmt(c, v);
-        if (c.kind !== "text" && c.kind !== "status" && c.kind !== "bool" && c.kind !== "choice") td.classList.add("num");
+        if (isNumCol(c)) td.classList.add("num");
         if (c.edit) { td.classList.add("editable"); if (m.cells.inherited?.[c.key]) td.classList.add("inherited"); }
         if (m.fails.has(c.key)) td.classList.add("bad");
         if (c.actual && m.status === "pass" && !m.fails.has(c.key) && v != null && v !== "") td.classList.add("ok");
@@ -1211,7 +1226,20 @@ globalThis.WaffleConstraints = (() => {
     // -------- selection and cross-probe
     function rowItems(row) {
       const Mo = getModel(), idx = Mo.index().nets, ids = [];
-      const nets = state.tab === "nets" ? [row.name] : state.tab === "pairs" ? [row.positive, row.negative] : state.tab === "classes" || state.tab === "signals" || state.tab === "tags" ? row.nets : state.tab === "groups" ? row.group.members.flatMap(m => m.nets || []) : state.tab === "xsignals" ? row.netList : [];
+      let nets = [];
+      if (state.tab === "nets") nets = [row.name];
+      else if (state.tab === "pairs") nets = [row.positive, row.negative];
+      else if (state.tab === "classes" || state.tab === "signals" || state.tab === "tags") nets = row.nets;
+      else if (state.tab === "groups") nets = row.group.members.flatMap(m => m.nets || []);
+      else if (state.tab === "xsignals") nets = row.netList;
+      else if (row.scope) {
+        if (row.scope.kind === "net") nets = [row.scope.value];
+        else if (row.scope.kind === "netclass") nets = Mo.set.netClasses?.[row.scope.value] || [];
+        else if (row.scope.kind === "diffpair") {
+          const dp = (Mo.set.diffPairs || []).find(p => p.name === row.scope.value);
+          if (dp) nets = [dp.positive, dp.negative];
+        }
+      }
       for (const n of nets) ids.push(...(idx.get(n)?.ids || []));
       return {ids, nets};
     }
@@ -1237,19 +1265,37 @@ globalThis.WaffleConstraints = (() => {
         state.range = {r0: r, c0: c, r1: r, c1: c};
         state.sel = new Set([rows[r].key]);
       }
+      let x0 = 0; for (let k = 0; k < c; k++) x0 += widthOf(cols[k]);
+      const cw = widthOf(cols[c]);
+      if (x0 < wrap.scrollLeft) wrap.scrollLeft = x0;
+      else if (x0 + cw > wrap.scrollLeft + wrap.clientWidth) wrap.scrollLeft = Math.max(0, x0 + cw - wrap.clientWidth);
       grid.scrollTo(r);
-      grid.refresh();
+    }
+    function nextEditableCell(r, c, step) {
+      let nr = r, nc = c + step;
+      while (nr >= 0 && nr < rows.length) {
+        while (nc >= 0 && nc < cols.length) {
+          if (cols[nc].edit) return {r: nr, c: nc};
+          nc += step;
+        }
+        nr += step;
+        nc = step > 0 ? 0 : cols.length - 1;
+      }
+      return null;
     }
     function selectedEditableTargets() {
       const out = [];
-      if (state.range) {
-        const r0 = Math.max(0, Math.min(state.range.r0, state.range.r1)), r1 = Math.min(rows.length - 1, Math.max(state.range.r0, state.range.r1));
-        const c0 = Math.max(0, Math.min(state.range.c0, state.range.c1)), c1 = Math.min(cols.length - 1, Math.max(state.range.c0, state.range.c1));
+      if (state.range && rows.length && cols.length) {
+        const {r0, r1, c0, c1} = normRange(state.range, rows.length, cols.length);
         for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (cols[c]?.edit) out.push({row: rows[r], col: cols[c], r, c});
       }
       return out;
     }
+    let editor = null;
+    const hasEditor = () => { if (editor && !editor.isConnected) editor = null; return !!editor; };
+    function closeEditor() { if (editor) { editor.remove(); editor = null; } }
     wrap.onclick = e => {
+      if (hasEditor() && (editor === e.target || editor.contains(e.target))) return;
       const tr = e.target.closest("tr[data-key]"); if (!tr) return;
       const td = e.target.closest("td[data-c]");
       const key = tr.dataset.key, i = rows.findIndex(r => r.key === key);
@@ -1270,26 +1316,28 @@ globalThis.WaffleConstraints = (() => {
       if (!side.hidden && side.dataset.kind === "templates") paintTemplates();
     };
     // -------- inline editing (single cell or multi-cell batch in ONE declared edit)
-    let editor = null;
-    function closeEditor() { if (editor) { editor.remove(); editor = null; } }
     function beginEdit(td, seedChar = null) {
       const key = td.parentElement.dataset.key, c = cols.find(x => x.key === td.dataset.c), row = rows.find(r => r.key === key);
       if (!c?.edit || !row) return;
       if (state.tab === "groups" && !row.rule) { say("Group " + row.name + " is not a Matched Lengths rule; its tolerance comes from the length tuning manager.", true); return; }
       closeEditor();
       const Mo = getModel(), m = Mo.metrics(state.tab, row), v = m.cells[c.key];
+      const [type, field] = c.edit, f = R().types[type]?.fields.find(x => x.key === field);
       const multiTargets = selectedEditableTargets().filter(t => t.col.kind === c.kind);
       const useMulti = multiTargets.length > 1 && multiTargets.some(t => t.row.key === row.key && t.col.key === c.key);
       let input;
-      if (c.kind === "choice" && seedChar == null) {
-        const [type, field] = c.edit, f = R().types[type]?.fields.find(x => x.key === field);
+      const isSelect = (c.kind === "choice" || c.kind === "bool") && seedChar == null;
+      if (isSelect) {
         input = el("select", null, "ui-field"); input.dataset.gridEditing = "";
-        for (const [k, lbl] of f?.options || []) input.add(new Option(lbl, String(k)));
-        if (v != null) input.value = String(v);
-      } else if (c.kind === "bool" && seedChar == null) {
-        input = el("select", null, "ui-field"); input.dataset.gridEditing = "";
-        input.add(new Option("Yes", "true")); input.add(new Option("No", "false"));
-        input.value = v ? "true" : "false";
+        const addOpt = (lbl, val) => { const o = el("option", lbl); o.value = val; input.append(o); };
+        if (c.kind === "choice") {
+          for (const [k, lbl] of f?.options || []) addOpt(lbl, String(k));
+          input.value = v != null ? String(v) : (f?.def != null ? String(f.def) : "");
+        } else {
+          if (f?.optional) addOpt("—", "");
+          addOpt("Yes", "true"); addOpt("No", "false");
+          input.value = v == null ? (f?.optional ? "" : "false") : (v ? "true" : "false");
+        }
       } else {
         input = el("input", null, "ui-field"); input.dataset.gridEditing = "";
         input.value = seedChar != null ? seedChar : (c.kind === "len" && typeof v === "number" ? String(R().units.value(v, unit())) : v ?? "");
@@ -1303,29 +1351,51 @@ globalThis.WaffleConstraints = (() => {
         if (done) return; done = true;
         if (ok) {
           let val;
-          try { val = parseValue(c, input.value, unit()); } catch (e) { say(e.message, true); closeEditor(); grid.refresh(); return; }
+          try { val = parseValue(c, input.value, unit()); } catch (e) { say(e.message, true); closeEditor(); grid.refresh(); wrap.focus(); return; }
           if (useMulti) {
-            commit("Edit " + multiTargets.length + " cells", set => {
-              const res = setCells(set, state.tab, multiTargets.map(t => ({row: t.row, key: t.col.key, value: val})), getModel());
+            commit("Edit " + multiTargets.length + " cells", (set, M2) => {
+              const res = setCells(set, state.tab, multiTargets.map(t => ({row: t.row, key: t.col.key, value: val})), M2);
               return "Updated " + res.count + " cells";
             });
           } else {
-            commit("", set => setCell(set, state.tab, row, c.key, val, getModel()));
+            commit("", (set, M2) => setCell(set, state.tab, row, c.key, val, M2));
           }
         }
         editor = null;
-        if (move && state.cell) setActiveCell(state.cell.r + move[0], state.cell.c + move[1], false);
-        else grid.refresh();
+        if (move && state.cell) {
+          if (move === "next" || move === "prev") {
+            const nxt = nextEditableCell(state.cell.r, state.cell.c, move === "next" ? 1 : -1);
+            if (nxt) setActiveCell(nxt.r, nxt.c, false); else grid.refresh();
+          } else setActiveCell(state.cell.r + move[0], state.cell.c + move[1], false);
+        } else grid.refresh();
         wrap.focus();
       };
+      if (isSelect) input.onchange = () => finish(true);
       input.onkeydown = e => {
         if (e.key === "Enter") { e.preventDefault(); finish(true, [1, 0]); }
-        else if (e.key === "Tab") { e.preventDefault(); finish(true, [0, e.shiftKey ? -1 : 1]); }
+        else if (e.key === "Tab") { e.preventDefault(); finish(true, e.shiftKey ? "prev" : "next"); }
         else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
       };
-      input.onblur = () => finish(true);
+      input.onblur = () => {
+        if (isSelect) {
+          const P = globalThis.WaffleSelectPopup;
+          const box = P?.isOpen?.() && P.field?.() === input ? P.element?.() : null;
+          if (box) {
+            box.addEventListener("focusout", () => setTimeout(() => {
+              const ae = input.ownerDocument.activeElement;
+              if (done || ae === input || (box.isConnected && box.contains(ae))) return;
+              finish(true);
+            }, 0), {once: true});
+            return;
+          }
+        }
+        finish(true);
+      };
     }
-    wrap.ondblclick = e => { const td = e.target.closest("td.editable"); if (td) beginEdit(td); };
+    wrap.ondblclick = e => {
+      if (hasEditor() && (editor === e.target || editor.contains(e.target))) return;
+      const td = e.target.closest("td.editable"); if (td) beginEdit(td);
+    };
     function cellNodeAt(rIdx, cIdx) {
       const row = rows[rIdx], col = cols[cIdx];
       if (!row || !col) return null;
@@ -1336,27 +1406,28 @@ globalThis.WaffleConstraints = (() => {
       const rg = state.range || (state.cell ? {r0: state.cell.r, c0: state.cell.c, r1: state.cell.r, c1: state.cell.c} : null);
       if (!rg) return "";
       const text = copyRange(getModel(), state.tab, rows, cols, rg, unit());
-      try { navigator.clipboard?.writeText?.(text); } catch { /* fallback via copy event */ }
-      const rCount = Math.abs(rg.r1 - rg.r0) + 1, cCount = Math.abs(rg.c1 - rg.c0) + 1;
+      const {r0, r1, c0, c1} = normRange(rg, rows.length, cols.length);
+      const rCount = r1 - r0 + 1, cCount = c1 - c0 + 1;
       say("Copied " + rCount + "×" + cCount + " cell" + (rCount * cCount === 1 ? "" : "s") + ".");
       return text;
     }
     function doPaste(text) {
       if (!rows.length || !cols.length) return;
-      const anchor = state.cell || {r: 0, c: Math.max(0, cols.findIndex(c => c.edit))};
-      commit("Paste constraints", set => {
-        const res = pasteRange(set, getModel(), state.tab, rows, cols, anchor, text, unit(), state.range);
+      const rg = state.range ? normRange(state.range, rows.length, cols.length) : null;
+      const anchor = rg ? {r: rg.r0, c: rg.c0} : (state.cell || {r: 0, c: Math.max(0, cols.findIndex(c => c.edit))});
+      commit("Paste constraints", (set, M2) => {
+        const res = pasteRange(set, M2, state.tab, rows, cols, anchor, text, unit(), state.range);
         return "Pasted " + res.count + " cell" + (res.count === 1 ? "" : "s") + (res.skipped ? " (" + res.skipped + " read-only skipped)" : "") + ".";
       });
       grid.refresh();
     }
     wrap.addEventListener("copy", e => {
-      if (editor) return;
+      if (hasEditor()) return;
       const text = doCopy();
       if (text && e.clipboardData) { e.preventDefault(); e.clipboardData.setData("text/plain", text); }
     });
     wrap.addEventListener("paste", e => {
-      if (editor) return;
+      if (hasEditor()) return;
       const text = e.clipboardData?.getData("text/plain");
       if (text != null) { e.preventDefault(); doPaste(text); }
     });
@@ -1364,45 +1435,39 @@ globalThis.WaffleConstraints = (() => {
       if (e.target !== wrap || !rows.length || !cols.length) return;
       const cur = state.cell || {r: Math.max(0, rows.findIndex(r => r.key === state.anchor)), c: 0};
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "c") { e.preventDefault(); doCopy(); return; }
-      if (mod && e.key.toLowerCase() === "v") {
-        if (navigator.clipboard?.readText) { e.preventDefault(); navigator.clipboard.readText().then(t => { if (t != null) doPaste(t); }, () => {}); }
-        return;
-      }
-      if (e.key === "ArrowDown") { e.preventDefault(); setActiveCell(cur.r + 1, cur.c, e.shiftKey); if (!e.shiftKey) crossProbe(rows[state.cell.r]); }
-      else if (e.key === "ArrowUp") { e.preventDefault(); setActiveCell(cur.r - 1, cur.c, e.shiftKey); if (!e.shiftKey) crossProbe(rows[state.cell.r]); }
-      else if (e.key === "ArrowRight") { e.preventDefault(); setActiveCell(cur.r, cur.c + 1, e.shiftKey); }
-      else if (e.key === "ArrowLeft") { e.preventDefault(); setActiveCell(cur.r, cur.c - 1, e.shiftKey); }
-      else if (e.key === "Home") { e.preventDefault(); setActiveCell(mod ? 0 : cur.r, 0, e.shiftKey); }
-      else if (e.key === "End") { e.preventDefault(); setActiveCell(mod ? rows.length - 1 : cur.r, cols.length - 1, e.shiftKey); }
-      else if (e.key === "Tab") {
+      const nav = {ArrowDown: [cur.r + 1, cur.c, true], ArrowUp: [cur.r - 1, cur.c, true], ArrowRight: [cur.r, cur.c + 1, false], ArrowLeft: [cur.r, cur.c - 1, false],
+        Home: [mod ? 0 : cur.r, 0, false], End: [mod ? rows.length - 1 : cur.r, cols.length - 1, false]}[e.key];
+      if (nav) {
         e.preventDefault();
-        const step = e.shiftKey ? -1 : 1;
-        let r = cur.r, c = cur.c + step;
-        while (r >= 0 && r < rows.length) {
-          while (c >= 0 && c < cols.length) {
-            if (cols[c].edit) { setActiveCell(r, c, false); return; }
-            c += step;
-          }
-          r += step;
-          c = step > 0 ? 0 : cols.length - 1;
-        }
+        setActiveCell(nav[0], nav[1], e.shiftKey);
+        if (nav[2] && !e.shiftKey) crossProbe(rows[state.cell.r]);
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        const nxt = nextEditableCell(cur.r, cur.c, e.shiftKey ? -1 : 1);
+        if (nxt) setActiveCell(nxt.r, nxt.c, false);
       } else if (e.key === "F2" || e.key === "Enter") {
-        const td = (cols[cur.c]?.edit && cellNodeAt(cur.r, cur.c)) || tbody.querySelector('tr[data-key="' + CSS.escape(rows[cur.r]?.key || "") + '"] td.editable');
-        if (td) { e.preventDefault(); beginEdit(td); }
+        const ec = cols[cur.c]?.edit ? cur.c : cols.findIndex(c => c.edit);
+        if (ec >= 0) {
+          if (ec !== cur.c) setActiveCell(cur.r, ec, false);
+          const td = cellNodeAt(cur.r, ec);
+          if (td) { e.preventDefault(); beginEdit(td); }
+        }
       } else if (e.key === "Delete" || e.key === "Backspace") {
         const targets = selectedEditableTargets();
-        if (targets.length) {
-          e.preventDefault();
-          commit("Clear " + targets.length + " cells", set => {
-            const res = setCells(set, state.tab, targets.map(t => ({row: t.row, key: t.col.key, value: null})), getModel());
-            return "Cleared " + res.count + " cell" + (res.count === 1 ? "" : "s") + ".";
-          });
-          grid.refresh();
-        }
+        if (!targets.length) return;
+        e.preventDefault();
+        const clearable = targets.filter(t => isClearable(t.col));
+        if (!clearable.length) { say(targets.length === 1 ? targets[0].col.label + " needs a value." : "Selected constraints are required and cannot be cleared.", true); return; }
+        const skipped = targets.length - clearable.length;
+        commit("Clear " + clearable.length + " cells", (set, M2) => {
+          const res = setCells(set, state.tab, clearable.map(t => ({row: t.row, key: t.col.key, value: null})), M2);
+          return "Cleared " + res.count + " cell" + (res.count === 1 ? "" : "s") + (skipped ? " (" + skipped + " required kept)" : "") + ".";
+        });
+        grid.refresh();
       } else if (!mod && !e.altKey && e.key.length === 1 && cols[cur.c]?.edit) {
         const td = cellNodeAt(cur.r, cur.c);
-        if (td) { e.preventDefault(); beginEdit(td, e.key); }
+        const isDropdown = cols[cur.c].kind === "bool" || cols[cur.c].kind === "choice";
+        if (td) { e.preventDefault(); beginEdit(td, e.key === " " && isDropdown ? null : e.key); }
       }
     };
 
@@ -1472,8 +1537,13 @@ globalThis.WaffleConstraints = (() => {
     function matrixInput(valueMm, placeholder, onSet, label, source) {
       const i = el("input", null, source ? "ui-field ui-field-number" : "ui-field");
       if (source) i.dataset.valueSource = source;
-      i.value = valueMm == null ? "" : String(R().units.value(valueMm, unit())); i.placeholder = placeholder ?? ""; i.setAttribute("aria-label", label);
-      i.onchange = () => { let v; try { v = parseValue({key: "x"}, i.value, unit()); } catch (e) { say(e.message, true); return; } onSet(v); };
+      const orig = valueMm == null ? "" : String(R().units.value(valueMm, unit()));
+      i.value = orig; i.placeholder = placeholder ?? ""; i.setAttribute("aria-label", label);
+      i.onchange = () => {
+        let v;
+        try { v = parseValue({key: "x"}, i.value, unit()); } catch (e) { say(e.message, true); i.value = orig; return; }
+        if (onSet(v) === false) i.value = orig;
+      };
       i.onkeydown = e => { if (e.key === "Enter") i.blur(); };
       return i;
     }
@@ -1499,23 +1569,25 @@ globalThis.WaffleConstraints = (() => {
           t.append(tr);
         });
         // Per-net, per-pair, and same-net spacing rows beneath the class-to-class matrix.
-        const secHead = el("h3", "Per-Net & Per-Pair Spacing Rules", "cm-subhead");
+        const secHead = el("div", null, "ui-section-head cm-spacing-sec");
+        secHead.append(el("h3", "Per-Net & Per-Pair Spacing Rules", "ui-section-title"));
         const addBar = el("div", null, "cm-spacing-add");
-        const scopeOpts = (includeAll) => {
-          const out = includeAll ? [["all:", "All"]] : [];
+        const scopeOpts = () => {
+          const out = [["all:", "All"]];
           for (const n of sp.nets) out.push(["net:" + n, "Net: " + n]);
           for (const p of sp.pairs) out.push(["diffpair:" + p, "Pair: " + p]);
           for (const c of sp.names.filter(x => x !== "All")) out.push(["netclass:" + c, "Class: " + c]);
           return out;
         };
         const parseOpt = val => { const i = val.indexOf(":"); const k = val.slice(0, i), v = val.slice(i + 1); return k === "all" ? {kind: "all"} : {kind: k, value: v}; };
+        const addOpts = (sel, opts) => { for (const [val, lbl] of opts) { const o = el("option", lbl); o.value = val; sel.append(o); } };
         const selType = el("select", null, "ui-field"); selType.setAttribute("aria-label", "Spacing rule type");
-        selType.add(new Option("Different-net clearance", "clearance"));
-        selType.add(new Option("Same-net clearance", "sameNetClearance"));
-        const selA = el("select", null, "ui-field"); selA.setAttribute("aria-label", "First scope");
-        for (const [val, lbl] of scopeOpts(true)) selA.add(new Option(lbl, val));
-        const selB = el("select", null, "ui-field"); selB.setAttribute("aria-label", "Second scope");
-        for (const [val, lbl] of scopeOpts(true)) selB.add(new Option(lbl, val));
+        addOpts(selType, [["clearance", "Different-net clearance"], ["sameNetClearance", "Same-net clearance"]]);
+        const opts = scopeOpts();
+        const selA = el("select", null, "ui-field"); selA.setAttribute("aria-label", "First scope"); addOpts(selA, opts);
+        if (opts.length > 1) selA.value = opts[1][0];
+        const selB = el("select", null, "ui-field"); selB.setAttribute("aria-label", "Second scope"); addOpts(selB, opts);
+        selType.onchange = () => { if (selType.value === "sameNetClearance") selB.value = selA.value; };
         const gapInp = el("input", null, "ui-field ui-field-number"); gapInp.placeholder = unit(); gapInp.value = String(R().units.value(0.2, unit())); gapInp.setAttribute("aria-label", "Clearance gap");
         const addBtn = button("Add spacing rule", () => {
           let v; try { v = parseValue({key: "gap", kind: "len"}, gapInp.value, unit()); } catch (e) { say(e.message, true); return; }
@@ -1623,10 +1695,10 @@ globalThis.WaffleConstraints = (() => {
       e.preventDefault(); const y0 = e.clientY, h0 = d.getBoundingClientRect().height;
       globalThis.WafflePointerDrag.follow(grip, e, {move: ev => { d.style.height = Math.max(200, Math.min(innerHeight - 60, h0 - (ev.clientY - y0))) + "px"; grid.refresh(); }});
     };
-    d.addEventListener("keydown", e => { if (e.key === "Escape" && !editor) { e.preventDefault(); d.close(); } });
+    d.addEventListener("keydown", e => { if (e.key === "Escape" && !hasEditor()) { e.preventDefault(); d.close(); } });
     // -------- live updates: edits, undo, other tools
     let rt = 0;
-    const off = [host?.on?.("change", () => { clearTimeout(rt); rt = setTimeout(() => { if (d.isConnected && !editor) { if (!side.hidden) side.dataset.kind === "templates" ? paintTemplates() : null; repaint(); } }, 150); }),
+    const off = [host?.on?.("change", () => { clearTimeout(rt); rt = setTimeout(() => { if (d.isConnected && !hasEditor()) { if (!side.hidden) side.dataset.kind === "templates" ? paintTemplates() : null; repaint(); } }, 150); }),
       host?.on?.("document", () => { if (host.currentId?.() !== boardId && !project().documents.some(x => x.id === boardId)) d.close(); })];
     document.body.append(d);
     openDialog = d;

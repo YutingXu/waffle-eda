@@ -276,11 +276,11 @@ MODULES = {
     # Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions and ranked fixes for an impedance spec.
     "impedance-plan": _app("packages/impedance/impedance-plan", "stackup", "impedance", "rigid-flex", optional=True),
     "dfa": _app("packages/dfm-dfa/dfa", "rules", optional=True),
-    "constraints": _app("packages/drc/constraints", "rules", "stackup", "impedance", "dfa", "length", optional=True),
+    "constraints": _app("packages/drc/constraints", "rules", "stackup", "impedance", "dfa", "length", "creepage", optional=True),
     # Optional modules: skipped when this build does not include them.
     "z-clearance": _app("packages/drc/z-clearance", "geometry", "rules", "stackup", optional=True),
     "same-net-clearance": _app("packages/drc/same-net-clearance", "geometry", "rules", "spatial", optional=True),
-    "more-rules": _app("packages/drc/more-rules", "geometry", "rules", "mask-openings", "spatial", optional=True),
+    "more-rules": _app("packages/drc/more-rules", "rules", "mask-openings", optional=True),
     "testpoint-manager": _app("packages/drc/testpoint-manager", "rules", "more-rules", "pcb-appearance", optional=True),
     "flex-drc": _app("packages/drc/flex-drc", "rigid-flex", "rules", optional=True),
     "flex-fold": _app("packages/view3d/flex-fold", "rigid-flex", optional=True),

@@ -5,7 +5,7 @@ globalThis.WaffleDRCOnline = (() => {
   const R = () => globalThis.WaffleRules;
   const onlineMode = {checkMode:"online"};
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
-  const FALLBACK_NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays", "componentClearance"]);
+  const FALLBACK_NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays", "componentClearance", "viaCount", "smtToPlane", "fabricationTestpointUsage", "assemblyTestpointUsage"]);
   const NET_WIDE = R()?.NET_WIDE || FALLBACK_NET_WIDE;
   // Checks that read poured copper (pcbDrawing.pours): a refill re-runs only these. Creepage Distance
   // (creepage.js regionFeatures) measures poured regions too, so a pour that refills closer to a mains net
@@ -16,11 +16,11 @@ globalThis.WaffleDRCOnline = (() => {
   function signature(i) {return JSON.stringify(i) ?? "";}
   function reachOf(rules) {
     let gap = 0, maskExpansion = 0;
-    const silk = rules?.list?.some(r => r.type === "silkToMask" && r.enabled !== false);
+    const maskReach = rules?.list?.some(r => (r.type === "silkToMask" || r.type === "solderMaskSliver") && r.enabled !== false);
     for (const r of rules?.list || []) if (r.enabled !== false) {
       for (const k of ["gap", "clearance", "distance"]) if (Number.isFinite(r[k])) gap = Math.max(gap, r[k]);
       if (r.type === "solderMaskSliver" && Number.isFinite(r.min)) gap = Math.max(gap, r.min);
-      if (silk && r.type === "solderMask" && Number.isFinite(r.expansion)) maskExpansion = Math.max(maskExpansion, r.expansion);
+      if (maskReach && r.type === "solderMask" && Number.isFinite(r.expansion)) maskExpansion = Math.max(maskExpansion, r.expansion * 2);
       // Clearance object-kind matrix cells (rules.js) can exceed the rule's own gap.
       if (r.objects && typeof r.objects === "object") for (const v of Object.values(r.objects)) if (Number.isFinite(v)) gap = Math.max(gap, v);
       // Creepage Distance (creepage.js): the largest distance its voltages ask.
@@ -406,28 +406,19 @@ globalThis.WaffleDRCOnline = (() => {
         // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
         const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
         let runTypes = skip ? noClear : local;
-        // Skip new rules that declare explicit `reads` object kinds when neither the edited objects nor
-        // their spatial neighbourhood contain any kind those rules read.
-        if (R().rulesReadingKinds && items.length) {
+        // Skip rules declaring explicit `reads` kinds when no deleted items are involved and
+        // neither the edited objects nor their local neighbourhood contain any kind those rules read.
+        const hasDeletion = [...part].some(id => !changedItems?.get?.(id));
+        if (R().rulesReadingKinds && items.length && !hasDeletion) {
           const kinds = new Set();
           for (const it of items) if (it?.kind) kinds.add(it.kind);
           for (const id of part) { const it = changedItems?.get?.(id); if (it?.kind) kinds.add(it.kind); }
           if (kinds.size) runTypes = R().rulesReadingKinds(runTypes, kinds);
         }
-        // Same-net clearance uses its dedicated incremental place-index engine when available
-        // so edits inspect only the changed objects and their same-net neighbours.
-        const useSnInc = !!globalThis.WaffleSameNetClearance?.create && runTypes.includes("sameNetClearance") && state.compiled?.byType?.sameNetClearance?.length;
-        if (useSnInc) runTypes = runTypes.filter(t => t !== "sameNetClearance");
-        const r = R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:runTypes,checkMode:"online", limit:5000});
+        const runSet = new Set(runTypes);
+        const r = runTypes.length ? R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:runTypes,checkMode:"online", limit:5000}) : {violations:[]};
         const touches = v => part.has(v.id) || part.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
-        const skippedSet = new Set(local.filter(t => !runTypes.includes(t)));
-        violations = violations.filter(v => !touches(v) || (copperChanged && COPPER_TYPES.has(v.type)) ||
-          (skip && v.type === "clearance") || skippedSet.has(v.type)).concat(r.violations.filter(touches));
-        if (useSnInc) {
-          const sn = state.sameNet ||= globalThis.WaffleSameNetClearance.create();
-          const snRes = sn.update(doc, defs, rules, {ids: part, items: changedItems}, {compiled: state.compiled, project: hint?.project});
-          violations = violations.filter(v => v.type !== "sameNetClearance").concat(snRes.violations);
-        }
+        violations = violations.filter(v => !touches(v) || !runSet.has(v.type)).concat(r.violations.filter(touches));
         checked += items.length;
         partMs = Math.max(partMs * .5, now() - tp);
       }

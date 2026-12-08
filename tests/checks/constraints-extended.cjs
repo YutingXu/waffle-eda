@@ -3,11 +3,11 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
-  "model", "parts", "stackup", "impedance", "altium-rules", "net-intent", "signals",
+  "model", "parts", "stackup", "impedance", "altium-rules", "net-intent", "net-intent-index", "signals",
   "design-query-record", "calculation-intent", "calculation-core", "note-fields",
   "query-fields", "design-query-parser", "design-query-geometry", "design-query-context",
   "design-query-index", "design-query", "query-exchange",
-  "rules", "project-rules", "length-tuning", "dfa", "constraints"
+  "rules", "project-rules", "length-tuning", "dfa", "creepage", "constraints"
 ]) {
   require(appFile(m + ".js"));
 }
@@ -91,6 +91,10 @@ R.store(doc, project, baseSet);
   const snRow = sp.rows.find(r => r.type === "sameNetClearance" && r.scope1.value === "CLK");
   assert.ok(snRow && snRow.gap === 0.12);
 
+  // CSV export on spacing includes per-net/per-pair rows
+  const spCsv = C.csv(M2, "spacing");
+  assert.ok(spCsv.includes("Rule,Kind,Scope 1,Scope 2,Gap (mm)") && spCsv.includes("Net: CLK") && spCsv.includes("Same-net"), "spacing CSV includes per-net rows");
+
   // Remove a spacing row
   const set2 = JSON.parse(JSON.stringify(M2.set));
   C.deleteSpacingRow(set2, snRow.id);
@@ -149,6 +153,41 @@ R.store(doc, project, baseSet);
   assert.ok(Array.isArray(touched) && touched.length >= 2);
   assert.deepEqual(touched[0], {fields: ["rules", "signals"]});
   assert.equal(touched[1].doc, doc);
+}
+
+// 5. Atomic setCells (invalid edit leaves set untouched) + no spurious rule when clearing unset optional cell + Creepage voltage
+{
+  const M = C.model(project, doc, defs);
+  const rows = M.rows("nets");
+  const set = JSON.parse(JSON.stringify(M.set));
+  const before = JSON.stringify(set);
+  // First edit is valid, second edit makes widthMin > widthMax (fails rule validation)
+  assert.throws(() => C.setCells(set, "nets", [
+    {row: rows[0], key: "widthMin", value: 0.5},
+    {row: rows[0], key: "widthMax", value: 0.1}
+  ], M), "atomic setCells rejects invalid batch");
+  assert.equal(JSON.stringify(set), before, "set is unchanged after failed atomic batch");
+
+  // Clearing an already-unset optional field (tentTop on mask net row) does not create a spurious rule
+  const maskNetRow = M.rows("mask").find(r => r.scope?.kind === "net");
+  const ruleCountBefore = set.list.length;
+  const msg = C.setCell(set, "mask", maskNetRow, "tentTop", null, M);
+  assert.ok(msg.includes("already unset"), "reports already unset: " + msg);
+  assert.equal(set.list.length, ruleCountBefore, "no spurious rule created when clearing unset optional field");
+
+  // Creepage voltage column reads WaffleCreepage.voltages().of(net)
+  const vDoc = structuredClone(doc);
+  vDoc.items.push(
+    {id: "tv1", kind: "track", net: "GND", layer: "Top", width: 0.2, points: [[0, 20], [10, 20]]},
+    {id: "tv2", kind: "track", net: "VCC_24V", layer: "Top", width: 0.2, points: [[0, 25], [10, 25]]}
+  );
+  const vProj = {format: "atrium", version: 1, name: "V", documents: [vDoc], library: []};
+  const VM = C.model(vProj, vDoc, defs);
+  const gndRow = VM.rows("creepage").find(r => r.scope?.kind === "net" && r.scope.value === "GND");
+  const v24Row = VM.rows("creepage").find(r => r.scope?.kind === "net" && r.scope.value === "VCC_24V");
+  assert.equal(VM.metrics("creepage", gndRow).cells.voltage, "0 V (GND)");
+  assert.equal(VM.metrics("creepage", v24Row).cells.voltage, "24 V");
+  assert.equal(VM.metrics("creepage", gndRow).status, "none", "configured rule sheets do not fake green Pass status");
 }
 
 console.log("PASS constraint manager extended (5 new sheets, per-net/per-pair spacing rows, multi-cell edit, TSV copy/paste, declared-edit touched)");

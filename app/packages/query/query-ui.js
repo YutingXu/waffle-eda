@@ -294,7 +294,7 @@ globalThis.WaffleQueryUI = (() => {
     if (units.length) out.push(K.statusLine("Units inferred: " + [...new Set(units)].join(" · ")));
     const alternatives = (s.hints ?? []).filter(h => h.code === "case-alternative" && Array.isArray(h.span) && typeof h.replacement === "string");
     if (alternatives.length) out.push(K.toolbar(alternatives.slice(0, 4).map(h => K.button("Use " + h.replacement, {variant:"quiet", size:"sm",
-      run:() => { input.setRangeText(h.replacement, h.span[0], h.span[1], "end"); run(); }})), {label:"Suggestions"}));
+      run:() => { input.setRangeText(h.replacement, h.span[0], h.span[1], "end"); syncBuilder(); run(); }})), {label:"Suggestions"}));
     syncFieldHints(declareHints(s));
     selectButton.hidden = s.kind !== "complete" || !s.count;
     saveButton.hidden = !input.value.trim() || s.kind === "diagnostic";
@@ -305,7 +305,7 @@ globalThis.WaffleQueryUI = (() => {
     paintRows();
     if (s.kind === "empty") {
       out.push(K.empty({text:"Type a query, such as an object kind and a condition. Results update as you type.",
-        actions:EXAMPLES.map(e => K.button(e, {variant:"quiet", size:"sm", run:() => { input.value = e; run(); input.focus(); }}))}));
+        actions:EXAMPLES.map(e => K.button(e, {variant:"quiet", size:"sm", run:() => { input.value = e; syncBuilder(); run(); input.focus(); }}))}));
       return out;
     }
     if (s.kind === "denied") out.push(K.notice({tone:"danger", title:"Not allowed.", text:"This query reads a scope you cannot open."}));
@@ -526,7 +526,7 @@ globalThis.WaffleQueryUI = (() => {
       if (offer && event.key === "Escape") { event.preventDefault(); dismissCompletion(); return; }
       if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); run(); return; }
       if (event.key === "ArrowDown" && rows.length && currentRows() && !input.value.slice(input.selectionStart).includes("\n")) { event.preventDefault(); list.focus(); setActive(Math.max(active, 0), true); }
-      if (event.key === "Escape" && input.value) { event.preventDefault(); input.value = ""; run(); }
+      if (event.key === "Escape" && input.value) { event.preventDefault(); input.value = ""; syncBuilder(); run(); }
     });
     input.addEventListener("blur", dismissCompletion);
     list = K.list([], {label:"Matches"});
@@ -553,17 +553,26 @@ globalThis.WaffleQueryUI = (() => {
     saveButton = K.button("Save…", {size:"sm", variant:"quiet", run:() => saveDialog()});
     builderHost = K.el("div", "intel-query-builder");
     builderHost.hidden = true;
+    function syncBuilder() {
+      if (builderCtrl && builderOpen) builderCtrl.syncFromText(input.value.trim());
+    }
     async function toggleBuilder() {
       builderOpen = !builderOpen;
       builderButton.setAttribute("aria-pressed", String(builderOpen));
       builderHost.hidden = !builderOpen;
       if (!builderOpen) return;
       const QB = G.WaffleQueryBuilder ?? await L.need("WaffleQueryBuilder").catch(() => null);
-      if (!QB || !builderOpen || !panel?.open) return;
+      if (!QB) {
+        builderOpen = false;
+        builderButton.setAttribute("aria-pressed", "false");
+        builderHost.hidden = true;
+        return;
+      }
+      if (!builderOpen || !panel?.open) return;
       if (!builderCtrl) {
         builderCtrl = QB.mount(builderHost, {
-          project: host().project(),
-          doc: host().doc(),
+          project: () => host().project(),
+          doc: () => host().doc(),
           entities: () => QB.entitiesOf(host().project(), host().doc()),
           initialSource: input.value.trim(),
           onChange: text => {
@@ -577,13 +586,13 @@ globalThis.WaffleQueryUI = (() => {
         builderCtrl.syncFromText(input.value.trim());
       }
     }
-    builderButton = K.button("Builder", {size:"sm", variant:"quiet", pressed:false, run:toggleBuilder});
+    builderButton = K.button("Builder", {size:"sm", variant:"secondary", pressed:false, run:toggleBuilder});
     actions = K.el("div", "intel-query-actions");
     actions.append(scopeControl, builderButton, selectButton, saveButton);
     const h = host();
     subscriptions = [
       h.on("change", refreshSearch),
-      h.on("document", () => { if (scope === "document") refreshSearch(); if (tab === "rules") render(); }),
+      h.on("document", () => { if (builderCtrl && builderOpen) builderCtrl.refresh(); if (scope === "document") refreshSearch(); if (tab === "rules") render(); }),
       h.on("folder-owner", () => {
         completeFolder = undefined;
         if (!hydration) {
@@ -594,7 +603,7 @@ globalThis.WaffleQueryUI = (() => {
       h.on("replace", () => {
         stopSearch(); dismissCompletion(); saved = null; scopedInstance = undefined;
         completeFolder = undefined;
-        clearMatches(); state = {kind:"empty"}; input.value = ""; render();
+        clearMatches(); state = {kind:"empty"}; input.value = ""; syncBuilder(); render();
       })
     ];
   }
@@ -616,7 +625,7 @@ globalThis.WaffleQueryUI = (() => {
       if (targetScope) {
         setScope(targetDoc ? "document" : "project");
       }
-      input.value = source; setTab("search", true);
+      input.value = source; if (builderCtrl && builderOpen) builderCtrl.syncFromText(source.trim()); setTab("search", true);
     } else setTab(tab);
     if (tab === "search") input.focus();
     return livePanel;

@@ -49,6 +49,22 @@ async function run(browser) {
       for (const k of ["mask", "plane", "manufacturing", "returnPath", "creepage"]) {
         if (!tabKeys.includes(k)) throw Error("Missing tab: " + k);
       }
+      // Switch to Plane tab and test inline <select> editor with WaffleSelectPopup
+      d.querySelector('.cm-tab[data-tab="plane"]').click();
+      const styleTd = d.querySelector('tbody tr[data-key="all"] td[data-c="connectStyle"]');
+      styleTd.dispatchEvent(new MouseEvent("dblclick", {bubbles: true}));
+      const inlineSel = styleTd.querySelector("select");
+      const hasInlineSel = !!inlineSel;
+      let popupKeptEditor = false;
+      if (inlineSel) {
+        if (globalThis.WaffleSelectPopup) globalThis.WaffleSelectPopup.open(inlineSel);
+        popupKeptEditor = inlineSel.isConnected;
+        if (globalThis.WaffleSelectPopup?.isOpen()) globalThis.WaffleSelectPopup.close(true);
+        inlineSel.value = "direct";
+        inlineSel.dispatchEvent(new Event("change", {bubbles: true}));
+      }
+      const styleTextAfter = d.querySelector('tbody tr[data-key="all"] td[data-c="connectStyle"]')?.textContent || "";
+
       // Switch to Mask tab and verify rows render
       d.querySelector('.cm-tab[data-tab="mask"]').click();
       const maskRows = d.querySelectorAll("tbody tr[data-key]").length;
@@ -75,7 +91,7 @@ async function run(browser) {
       const declaredFields = Array.isArray(lastTouched) && lastTouched[0]?.fields?.includes("rules");
 
       d.close();
-      return {tabKeys, maskRows, hasSpacingAdd, selectedCells, editsAfterPaste, declaredFields};
+      return {tabKeys, maskRows, hasSpacingAdd, selectedCells, editsAfterPaste, declaredFields, hasInlineSel, popupKeptEditor, styleTextAfter};
     });
 
     assert.ok(cmRes.maskRows >= 1, "Mask tab renders scope rows");
@@ -83,6 +99,9 @@ async function run(browser) {
     assert.ok(cmRes.selectedCells >= 2, "Shift+ArrowDown selects 2-cell range, got " + cmRes.selectedCells);
     assert.equal(cmRes.editsAfterPaste, 1, "Multi-cell paste commits as ONE declared edit");
     assert.equal(cmRes.declaredFields, true, "Declared edit passes WaffleProjectRules.touched fields");
+    assert.equal(cmRes.hasInlineSel, true, "Choice cell opens inline <select>");
+    assert.equal(cmRes.popupKeptEditor, true, "WaffleSelectPopup open does not prematurely close inline <select>");
+    assert.ok(cmRes.styleTextAfter.toLowerCase().includes("direct"), "Inline <select> change commits and renders: " + cmRes.styleTextAfter);
 
     // 2. Testpoint Manager dialog: open, inspect summary, auto-assign in ONE edit, close
     const tpmRes = await page.evaluate(() => {
@@ -102,9 +121,10 @@ async function run(browser) {
     assert.ok(tpmRes.summaryBefore.includes("nets covered"), "Testpoint Manager shows coverage summary");
     assert.equal(tpmRes.editCalls, 1, "Auto-Assign commits as ONE declared edit");
 
-    // 3. Query Builder: mount and verify two-way sync
-    const qbRes = await page.evaluate(() => {
+    // 3. Query Builder: mount and verify two-way sync + Rules Editor scopeField focus retention on typing
+    const qbRes = await page.evaluate(async () => {
       const h = globalThis.WaffleNavHost;
+      await globalThis.WaffleLazy.need("WaffleQuery");
       const hostEl = document.createElement("div");
       document.body.append(hostEl);
       let emitted = "";
@@ -119,12 +139,35 @@ async function run(browser) {
       valInput.value = "0.3";
       valInput.dispatchEvent(new Event("input", {bubbles: true}));
       ctrl.dispose();
+
+      // Test Rules Editor scopeField Builder button & typing without losing focus
+      const row = document.createElement("div"), kind = document.createElement("select"), value = document.createElement("select"), preview = document.createElement("code");
+      kind.add(new Option("All", "all"));
+      row.append(kind, value);
+      hostEl.append(row, preview);
+      const rule = {scope: {kind: "query", value: "track where width < 0.2 mm"}};
+      const sf = globalThis.WaffleQuery.scopeField({
+        row, kind, value, preview, rule, key: "scope",
+        scopeQuery: () => "All", project: h.project(), doc: h.doc(), defs: h.defs(),
+        working: globalThis.WaffleRules.effective(h.doc(), h.project()), host: h
+      });
+      row.querySelector(".rules-query-builder-toggle").click();
+      await new Promise(r => setTimeout(r, 20));
+      const bVal = row.querySelector(".qb-val");
+      bVal.focus();
+      bVal.value = "0.35";
+      bVal.dispatchEvent(new Event("input", {bubbles: true}));
+      const keptFocus = document.activeElement === bVal && bVal.isConnected;
+      const syncedBox = sf.input.value;
+      sf.dispose();
       hostEl.remove();
-      return {kindVal, fieldVal, emitted};
+      return {kindVal, fieldVal, emitted, keptFocus, syncedBox};
     });
     assert.equal(qbRes.kindVal, "track");
     assert.equal(qbRes.fieldVal, "width");
     assert.equal(qbRes.emitted, "track where width < 0.3 mm");
+    assert.equal(qbRes.keptFocus, true, "Typing in Rules Editor Query Builder retains input focus");
+    assert.equal(qbRes.syncedBox, "track where width < 0.35 mm");
 
     assert.deepEqual(errors, [], "No uncaught page errors: " + errors.join("; "));
     console.log("PASS browser-section9-ui: Constraint Manager (sheets, spacing rows, keyboard nav, 1-edit paste), Testpoint Manager (1-edit auto-assign), Query Builder (two-way sync)");
