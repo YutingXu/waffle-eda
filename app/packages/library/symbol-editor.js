@@ -404,26 +404,12 @@ globalThis.WaffleSymbolEditor = (() => {
     }
 
     // ---------------- layout
-    const bar = el("div", null, "fe-toolbar"); bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Symbol tools");
     const TOOLS = [
-      ["select", "Select", "V"],
-      ["pin", "Pin", "P"],
-      ["pin-array", "Pin array", "N"],
-      ["rect", "Rect", "R"],
-      ["roundrect", "Round rect", "U"],
-      ["line", "Line", "L"],
-      ["polygon", "Polygon", "G"],
-      ["arc", "Arc", "A"],
-      ["circle", "Circle", "C"],
-      ["ellipse", "Ellipse", "E"],
-      ["bezier", "Bezier", "B"],
-      ["text", "Text", "T"]
+      ["select", "Select", "V"], ["pin", "Pin", "P"], ["pin-array", "Pin array", "N"], ["rect", "Rect", "R"],
+      ["roundrect", "Round rect", "U"], ["line", "Line", "L"], ["polygon", "Polygon", "G"], ["arc", "Arc", "A"],
+      ["circle", "Circle", "C"], ["ellipse", "Ellipse", "E"], ["bezier", "Bezier", "B"], ["text", "Text", "T"]
     ];
-    const toolButtons = new Map();
-    for (const [id, label, key] of TOOLS) {
-      const b = ui.editorTool(label, key, () => setTool(id));
-      toolButtons.set(id, b); bar.append(b);
-    }
+    const {bar, toolButtons} = SH.buildToolbar(ui, el, TOOLS, "Symbol tools", setTool);
     bar.append(el("span", null, "fe-sep"));
     const gates = el("div", null, "se-gates"); bar.append(gates);
     const canvas = el("canvas", null, "fe-canvas se-canvas"); canvas.tabIndex = 0; canvas.setAttribute("aria-label", "Symbol canvas");
@@ -439,9 +425,7 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     side.append(tabs, pane, checks);
     const body = el("div", null, "fe-body"); body.append(bar, centre, side);
-    const footer = el("div", null, "lib-actions"), saveButton = ui.button("Save", () => save(false), "lib-primary"), placeButton = ui.button("Save and place", () => save(true));
-    ui.shortcut(saveButton, "Save", "Mod+S");
-    footer.append(ui.editorKeys("Rotate pin"), ui.button("Cancel", () => tryClose()), placeButton, saveButton);
+    const {footer, saveButton, placeButton} = SH.buildFooter(ui, el, {rotateLabel: "Rotate pin", onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
     dlg.append(body, footer);
     const stage = ui.stage(canvas, {kind: "schematic", def, overlay, item: () => ({part: gate, displayMode, alt: displayMode === 1}), input: {
       tool: () => tool, undo: doUndo, precision: {
@@ -468,26 +452,20 @@ globalThis.WaffleSymbolEditor = (() => {
     const isPinTool = () => tool === "pin" || tool === "pin-array";
     const snapG = q => freeTouch() ? q.map(r6) : [r6(A.snap(q[0], G / 2 >= .5 && !isPinTool() && !(drag?.pins) ? G / 2 : G)), r6(A.snap(q[1], G / 2 >= .5 && !isPinTool() && !(drag?.pins) ? G / 2 : G))];
     const pinBase = p => { const d = DIR[p.orientation] || [-1, 0], l = p.length ?? 2 * G; return [p.x - d[0] * l, p.y - d[1] * l]; };
+    const SYM_BOX_OPTS = {pcbText: false, textSize: 1.5, textRatio: .6};
+    const shapeBox = s => FE.shapeBox(s, SYM_BOX_OPTS);
     function hit(q) {
       const tol = 5 / stage.scale();
       for (let i = model.pins.length - 1; i >= 0; i--) { const p = model.pins[i]; if (!visibleItem(p)) continue; if (A.nearSegment(q, [p.x, p.y], pinBase(p)) <= tol) return {type: "pin", index: i}; }
       let best = null, bd = tol;
       model.shapes.forEach((s, i) => {
         if (!visibleItem(s)) return;
-        let d;
-        if (s.kind === "circle") d = Math.abs(Math.hypot(q[0] - s.x, q[1] - s.y) - s.r);
-        else if (s.kind === "text") { const sz = s.size || 1.5, w = String(s.text).length * sz * .6; d = q[0] >= s.x - (s.align === "center" ? w / 2 : 0) && q[0] <= s.x + w && q[1] >= s.y - sz && q[1] <= s.y + .3 ? 0 : Infinity; }
-        else { const pts = s.closed ? [...s.points, s.points[0]] : s.points; d = Infinity; for (let k = 1; k < pts.length; k++) d = Math.min(d, A.nearSegment(q, pts[k - 1], pts[k])); if (s.fill && s.closed && FE.pointInPolygon(q, s.points)) d = Math.min(d, tol * .9); }
+        const d = FE.shapeDistance(s, q, {fillDist: tol * .9, textPad: .3, boxOpts: SYM_BOX_OPTS});
         if (d <= bd) { bd = d; best = {type: "shape", index: i}; }
       });
       return best;
     }
-    const shapeBox = s => s.kind === "circle" ? [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r] : s.kind === "text" ? [s.x, s.y - (s.size || 1.5), s.x + String(s.text).length * (s.size || 1.5) * .6, s.y] : A.bounds(s.points);
-    function move(s, dx, dy) {
-      if (s.points) s.points = s.points.map(([x, y]) => [r6(x + dx), r6(y + dy)]); else { s.x = r6(s.x + dx); s.y = r6(s.y + dy); }
-      if (s.arc) { s.arc.x = r6(s.arc.x + dx); s.arc.y = r6(s.arc.y + dy); }
-      if (s.roundRect) { s.roundRect.x = r6(s.roundRect.x + dx); s.roundRect.y = r6(s.roundRect.y + dy); }
-    }
+    const move = FE.moveShape;
 
     // ---------------- overlay
     function drawBadge(c, x, y, text, color) {
@@ -668,11 +646,7 @@ globalThis.WaffleSymbolEditor = (() => {
         || (tool === "bezier" && drawing.points.length === 4)) finishDrawing();
       stage.render();
     }
-    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, e => {
-      if (e.type === "lostpointercapture" && !drag) return;
-      const before = drag?.moved && drag.before; drag = null;
-      if (before) restore(before); else stage.render();
-    });
+    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, e => SH.abortDrag(e, drag, () => { drag = null; }, restore, () => stage.render()));
     canvas.addEventListener("pointerup", () => {
       if (drag?.move && drag.moved) { hist.push(drag.before); refresh(); }
       else if (drag?.marquee) {
@@ -716,35 +690,28 @@ globalThis.WaffleSymbolEditor = (() => {
       });
     }
     // ---------------- keyboard
-    dlg.addEventListener("keydown", e => {
-      if (ui.activationKey(e)) return;
-      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName), mod = e.metaKey || e.ctrlKey, k = e.key;
-      if (mod && k.toLowerCase() === "s") { e.preventDefault(); save(false); return; }
-      if (typing) { if (k === "Escape") { e.preventDefault(); e.target.blur(); canvas.focus(); } return; }
-      if (mod && k.toLowerCase() === "z") { e.preventDefault(); doUndo(!e.shiftKey); return; }
-      if (mod && k.toLowerCase() === "y") { e.preventDefault(); doUndo(false); return; }
-      if (k === "Escape") { e.preventDefault(); if (drawing) { drawing = null; stage.render(); } else if (tool !== "select") setTool("select"); else if (selection.pins.size || selection.shapes.size) { clearSel(); renderSide(); stage.render(); } else tryClose(); return; }
-      if (k === " ") {
-        e.preventDefault();
+    SH.bindEditorKeys(dlg, {
+      ui, canvas, tools: TOOLS, stage, doUndo, save, tryClose,
+      getTool: () => tool, setTool, getDrawing: () => drawing, cancelDrawing: () => { drawing = null; stage.render(); },
+      hasSelection: () => selection.pins.size || selection.shapes.size,
+      clearSelection: () => { clearSel(); renderSide(); stage.render(); },
+      selectAll: () => { selection = {pins: new Set([...model.pins.keys()].filter(i => visibleItem(model.pins[i]))), shapes: new Set([...model.shapes.keys()].filter(i => visibleItem(model.shapes[i])))}; renderSide(); stage.render(); },
+      onSpace: () => {
         if (tool === "pin") { template.orientation = ORIENT[(ORIENT.indexOf(template.orientation) + 1) % 4]; stage.render(); }
         else if (tool === "pin-array") { pinArrayOpts.orientation = ORIENT[(ORIENT.indexOf(pinArrayOpts.orientation) + 1) % 4]; pinArrayOpts.stepDir = (pinArrayOpts.orientation === "left" || pinArrayOpts.orientation === "right") ? "down" : "right"; renderSide(); stage.render(); }
         else if (selection.pins.size) change(() => selPins().forEach(p => { p.orientation = ORIENT[(ORIENT.indexOf(p.orientation) + 1) % 4]; }));
-        return;
+      },
+      onEnter: () => { if (!drawing) return false; finishDrawing(); return true; },
+      onDelete: () => change(() => { model.pins = model.pins.filter((_, i) => !selection.pins.has(i)); model.shapes = model.shapes.filter((_, i) => !selection.shapes.has(i)); clearSel(); }),
+      onArrow: (k, shift) => {
+        const st = shift ? 5 * G : G, d = {ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st]}[k];
+        change(() => { for (const p of selPins()) { p.x = r6(p.x + d[0]); p.y = r6(p.y + d[1]); } for (const s of selShapes()) move(s, d[0], d[1]); });
       }
-      if (k === "Enter" && drawing) { e.preventDefault(); finishDrawing(); return; }
-      if (k === "Delete" || k === "Backspace") { e.preventDefault(); change(() => { model.pins = model.pins.filter((_, i) => !selection.pins.has(i)); model.shapes = model.shapes.filter((_, i) => !selection.shapes.has(i)); clearSel(); }); return; }
-      if (mod && k.toLowerCase() === "a") { e.preventDefault(); selection = {pins: new Set([...model.pins.keys()].filter(i => visibleItem(model.pins[i]))), shapes: new Set([...model.shapes.keys()].filter(i => visibleItem(model.shapes[i])))}; renderSide(); stage.render(); return; }
-      if (k.startsWith("Arrow")) { e.preventDefault(); const st = e.shiftKey ? 5 * G : G, d = {ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st]}[k]; change(() => { for (const p of selPins()) { p.x = r6(p.x + d[0]); p.y = r6(p.y + d[1]); } for (const s of selShapes()) move(s, d[0], d[1]); }); return; }
-      if (mod || e.altKey) return;
-      const t = TOOLS.find(([, , key]) => key === k.toUpperCase())?.[0];
-      if (t) { e.preventDefault(); setTool(t); return; }
-      if (k === "f" || k === "F") { e.preventDefault(); stage.fit(); return; }
-      if (k === "+" || k === "=") stage.zoom(1.25); if (k === "-") stage.zoom(.8);
     });
 
     // ---------------- side panel
     const field = ui.propertyFields(), section = ui.editorSection;
-    const rowBox = (parent, cls = "fe-pair") => { const d = el("div", null, cls); parent.append(d); return d; };
+    const rowBox = (parent, cls = "fe-pair") => SH.makeRowBox(el, parent, cls);
     const ELEC = L.ELECTRICAL.map((t, i) => [String(i), t]);
     const modeOptions = () => [["all", "All modes"], ...model.displayModes.map((m, i) => [String(i), m])];
     const swapButtons = (indices, pinLabel, partLabel) => [
@@ -753,7 +720,7 @@ globalThis.WaffleSymbolEditor = (() => {
       ui.button("Clear swaps", () => change(() => clearSwapGroups(model.pins, indices)), "lib-mini")
     ];
     function pinFields(s, pins, apply, indices) {
-      const same = k => pins.every(p => JSON.stringify(p[k]) === JSON.stringify(pins[0][k])) ? pins[0][k] : undefined;
+      const same = k => SH.sameProp(pins, k);
       const set = (k, v) => apply(p => { if (v === undefined || v === false) delete p[k]; else p[k] = v; });
       if (pins.length === 1) { const pr = rowBox(s); field(pr, "Number", pins[0].number, v => set("number", String(v).trim())); field(pr, "Name", pins[0].name, v => set("name", String(v))); }
       field(s, "Electrical type", same("electrical") != null ? String(same("electrical")) : "", v => v !== "" && apply(p => L.setPinElectrical(p, +v)), {values: [["", "—"], ...ELEC]});
@@ -819,7 +786,7 @@ globalThis.WaffleSymbolEditor = (() => {
         const sh = shapes[0];
         const headingLabel = sh.arc ? "Arc" : sh.ellipse ? "Ellipse / elliptical arc" : sh.bezier ? "Bezier curve" : sh.roundRect ? "Rounded rectangle" : sh.kind === "path" ? (sh.closed ? "Rectangle / polygon" : "Polyline") : sh.kind === "circle" ? "Circle" : "Text";
         const s = section(pane, headingLabel);
-        if (sh.kind === "text") { field(s, "Text", sh.text, v => change(() => { sh.text = v; })); const pr = el("div", null, "fe-pair"); s.append(pr); field(pr, "Size", sh.size ?? 2.032, v => change(() => { sh.size = v; }), {number: true, min: .1}); field(pr, "Rotation °", sh.angle ?? 0, v => change(() => { sh.angle = v; }), {number: true}); field(s, "Align", sh.align || "left", v => change(() => { sh.align = v; }), {values: ["left", "center", "right"]}); }
+        if (sh.kind === "text") { field(s, "Text", sh.text, v => change(() => { sh.text = v; })); const pr = rowBox(s); field(pr, "Size", sh.size ?? 2.032, v => change(() => { sh.size = v; }), {number: true, min: .1}); field(pr, "Rotation °", sh.angle ?? 0, v => change(() => { sh.angle = v; }), {number: true}); field(s, "Align", sh.align || "left", v => change(() => { sh.align = v; }), {values: ["left", "center", "right"]}); }
         if (sh.roundRect) {
           field(s, "Corner radius", sh.roundRect.r, v => change(() => {
             const rr = sh.roundRect, nr = r6(Math.max(0, Math.min(v, rr.w / 2, rr.h / 2)));
@@ -828,8 +795,8 @@ globalThis.WaffleSymbolEditor = (() => {
           }), {number: true, min: 0});
         }
         if (sh.arc) {
-          const pr = el("div", null, "fe-pair"); s.append(pr); field(pr, "Radius", sh.arc.r, v => change(() => { sh.arc.r = v; sh.points = arcPoints(sh.arc.x, sh.arc.y, v, sh.arc.start, sh.arc.end); }), {number: true, min: .01});
-          const pq = el("div", null, "fe-pair"); s.append(pq); field(pq, "Start °", sh.arc.start, v => change(() => { sh.arc.start = v; sh.points = arcPoints(sh.arc.x, sh.arc.y, sh.arc.r, v, sh.arc.end); }), {number: true}); field(pq, "End °", sh.arc.end, v => change(() => { sh.arc.end = v; sh.points = arcPoints(sh.arc.x, sh.arc.y, sh.arc.r, sh.arc.start, v); }), {number: true});
+          const pr = rowBox(s); field(pr, "Radius", sh.arc.r, v => change(() => { sh.arc.r = v; sh.points = arcPoints(sh.arc.x, sh.arc.y, v, sh.arc.start, sh.arc.end); }), {number: true, min: .01});
+          const pq = rowBox(s); field(pq, "Start °", sh.arc.start, v => change(() => { sh.arc.start = v; sh.points = arcPoints(sh.arc.x, sh.arc.y, sh.arc.r, v, sh.arc.end); }), {number: true}); field(pq, "End °", sh.arc.end, v => change(() => { sh.arc.end = v; sh.points = arcPoints(sh.arc.x, sh.arc.y, sh.arc.r, sh.arc.start, v); }), {number: true});
         }
         if (sh.ellipse) {
           const ep = ellipseParams(sh);
@@ -840,10 +807,10 @@ globalThis.WaffleSymbolEditor = (() => {
               sh.points = g.points; sh.ellipse = g.ellipse;
               if (g.closed) sh.closed = true; else { delete sh.closed; delete sh.fill; }
             });
-            const pr = el("div", null, "fe-pair"); s.append(pr);
+            const pr = rowBox(s);
             field(pr, "Radius X", ep.rx, v => { if (v > 0) rebuild(v, ep.ry, ep.start, ep.end); }, {number: true, min: .01});
             field(pr, "Radius Y", ep.ry, v => { if (v > 0) rebuild(ep.rx, v, ep.start, ep.end); }, {number: true, min: .01});
-            const pq = el("div", null, "fe-pair"); s.append(pq);
+            const pq = rowBox(s);
             field(pq, "Start °", ep.start, v => rebuild(ep.rx, ep.ry, v, ep.end), {number: true});
             field(pq, "End °", ep.end, v => rebuild(ep.rx, ep.ry, ep.start, v), {number: true});
           }
@@ -851,7 +818,7 @@ globalThis.WaffleSymbolEditor = (() => {
         if (sh.bezier?.controlPoints && sh.points?.length) {
           const p0 = sh.points[0], rel = sh.bezier.controlPoints;
           rel.forEach((cp, idx) => {
-            const pr = el("div", null, "fe-pair"); s.append(pr);
+            const pr = rowBox(s);
             const ax = r6(p0[0] + cp[0] - rel[0][0]), ay = r6(p0[1] + cp[1] - rel[0][1]);
             const updatePt = (nx, ny) => change(() => {
               const abs = rel.map(q => [r6(p0[0] + q[0] - rel[0][0]), r6(p0[1] + q[1] - rel[0][1])]);
@@ -917,19 +884,13 @@ globalThis.WaffleSymbolEditor = (() => {
         const addChoices = fps.filter(d => !attachedNames.has(String(d.footprint?.name || d.name || "").trim().toUpperCase()));
         if (addChoices.length) field(fpS, "Add alternate", "", v => { const d = addChoices.find(x => x.id === v); if (d) change(() => { S.addFootprint(source, d.footprint, {activate: !source.footprint}); }); }, {values: [["", "— attach footprint —"], ...addChoices.map(d => [d.id, d.label])]});
       }
-      if (attached.length > 1 && K?.list && K?.row && S) {
-        const rows = attached.map(fp => {
-          const name = fp.name || "Footprint", isActive = name.trim().toUpperCase() === activeFpName;
-          const pads = (fp.pads || []).filter(p => !p.thermalVia).length;
-          const row = K.row({
-            title: name, detail: pads + (pads === 1 ? " pad" : " pads"), meta: isActive ? K.badge("Default", "accent") : null, current: isActive, role: "listitem",
-            actions: [K.iconButton("minus", "Remove footprint " + name, {size: "sm", run: e => { e.stopPropagation(); change(() => { S.removeFootprint(source, name); }); }})],
-            run: !isActive ? () => change(() => { S.setActiveFootprint(source, name); }) : undefined
-          });
-          row.dataset.footprintName = name;
-          return row;
-        });
-        fpS.append(K.list(rows, {role: "list", label: "Attached footprints"}));
+      if (attached.length > 1 && K?.list && K?.row && S && globalThis.WaffleLibraryInspector?.buildFootprintList) {
+        fpS.append(WaffleLibraryInspector.buildFootprintList(attached, activeFpName, {
+          label: "Attached footprints",
+          canRemove: () => true,
+          onRemove: name => change(() => { S.removeFootprint(source, name); }),
+          onSelect: name => change(() => { S.setActiveFootprint(source, name); })
+        }));
       }
       if (source.footprint && globalThis.WaffleCanvas?.preview) {
         const c = el("canvas", null, "se-fp-preview"), n = (source.footprint.pads || []).filter(p => !p.thermalVia).length;
@@ -948,25 +909,22 @@ globalThis.WaffleSymbolEditor = (() => {
     }
 
     // ---------------- models tab (library-level SPICE & IBIS bindings)
-    function uniquePins() {
-      const out = [], seen = new Set();
-      for (const p of model.pins) {
-        const num = String(p.number ?? "").trim();
-        if (!num || seen.has(num)) continue;
-        seen.add(num); out.push(p);
-      }
-      return out;
-    }
+    const uniquePins = () => S?.uniqueSymbolPins ? S.uniqueSymbolPins(model.pins) : model.pins.filter((p, i, a) => String(p.number ?? "").trim() && a.findIndex(q => String(q.number ?? "").trim() === String(p.number ?? "").trim()) === i);
     function pickLocalFile(accept, onText) {
-      const inp = el("input"); inp.type = "file"; inp.accept = accept;
-      inp.onchange = () => {
-        const file = inp.files?.[0];
+      ui.pickFiles({accept, multiple: false}).then(files => {
+        const file = files?.[0];
         if (!file) return;
         const reader = new FileReader();
         reader.onload = () => onText(file.name, String(reader.result || ""));
         reader.readAsText(file);
-      };
-      inp.click();
+      });
+    }
+    function appendModelText(parent, {rows, value, placeholder, label, onChange}) {
+      const ta = el("textarea", null, "ui-field se-paste");
+      ta.rows = rows; ta.spellcheck = false; ta.value = value || "";
+      ta.placeholder = placeholder; ta.setAttribute("aria-label", label);
+      ta.onchange = () => onChange(ta.value);
+      parent.append(ta);
     }
     function renderPinMapTable(parent, pins, pinMap, targetPlaceholder, onWrite, ariaPrefix) {
       if (!pins.length) { parent.append(el("p", "Add symbol pins first to map them.", "fe-note")); return; }
@@ -1018,17 +976,16 @@ globalThis.WaffleSymbolEditor = (() => {
           field(r1, "Subcircuit", m.subckt || "", v => change(() => { m.subckt = String(v).trim(); }));
           field(spSec, "Model file", m.file || "", v => change(() => { m.file = String(v).trim(); }));
         } else field(r1, "Model file", m.file || "", v => change(() => { m.file = String(v).trim(); }));
-        const ta = el("textarea", null, "ui-field se-paste");
-        ta.rows = 5; ta.spellcheck = false; ta.value = m.modelText || "";
-        ta.placeholder = ".SUBCKT MY_AMP IN+ IN- VCC VEE OUT\n...\n.ENDS MY_AMP";
-        ta.setAttribute("aria-label", "SPICE model text");
-        ta.onchange = () => change(() => {
-          m.modelText = ta.value;
-          const parsed = S?.parseSpiceText?.(ta.value);
-          if (parsed?.firstSubckt) { m.kind = "subckt"; if (!m.subckt) m.subckt = parsed.firstSubckt.name; if (!m.name) m.name = parsed.firstSubckt.name; }
-          else if (parsed?.firstModel && !m.name) m.name = parsed.firstModel.name;
+        appendModelText(spSec, {
+          rows: 5, value: m.modelText, label: "SPICE model text",
+          placeholder: ".SUBCKT MY_AMP IN+ IN- VCC VEE OUT\n...\n.ENDS MY_AMP",
+          onChange: text => change(() => {
+            m.modelText = text;
+            const parsed = S?.parseSpiceText?.(text);
+            if (parsed?.firstSubckt) { m.kind = "subckt"; if (!m.subckt) m.subckt = parsed.firstSubckt.name; if (!m.name) m.name = parsed.firstSubckt.name; }
+            else if (parsed?.firstModel && !m.name) m.name = parsed.firstModel.name;
+          })
         });
-        spSec.append(ta);
         const parsedSp = S?.parseSpiceText?.(m.modelText || "") || {subckts: [], models: []};
         const activeSub = parsedSp.subckts.find(x => x.name.toUpperCase() === (m.subckt || m.name || "").toUpperCase()) || parsedSp.firstSubckt;
         if (activeSub?.ports?.length) spSec.append(el("p", "Parsed .SUBCKT " + activeSub.name + " ports: " + activeSub.ports.join(", "), "fe-note"));
@@ -1072,17 +1029,16 @@ globalThis.WaffleSymbolEditor = (() => {
         field(r1, "IBIS file", ib.file || "", v => change(() => { ib.file = String(v).trim(); }));
         field(r1, "IBIS component", ib.component || "", v => change(() => { ib.component = String(v).trim(); }));
         field(ibSec, "Default IBIS model", ib.model || "", v => change(() => { ib.model = String(v).trim(); }));
-        const ta = el("textarea", null, "ui-field se-paste");
-        ta.rows = 4; ta.spellcheck = false; ta.value = ib.text || "";
-        ta.placeholder = "[IBIS Ver] 5.0\n[Component] U1\n[Pin] signal_name model_name\n...";
-        ta.setAttribute("aria-label", "IBIS model text");
-        ta.onchange = () => change(() => {
-          ib.text = ta.value;
-          const p = S?.parseIbisText?.(ta.value);
-          if (p?.components?.[0] && !ib.component) ib.component = p.components[0].name;
-          if (p?.models?.[0] && !ib.model) ib.model = p.models[0];
+        appendModelText(ibSec, {
+          rows: 4, value: ib.text, label: "IBIS model text",
+          placeholder: "[IBIS Ver] 5.0\n[Component] U1\n[Pin] signal_name model_name\n...",
+          onChange: text => change(() => {
+            ib.text = text;
+            const p = S?.parseIbisText?.(text);
+            if (p?.components?.[0] && !ib.component) ib.component = p.components[0].name;
+            if (p?.models?.[0] && !ib.model) ib.model = p.models[0];
+          })
         });
-        ibSec.append(ta);
         const parsedIb = S?.parseIbisText?.(ib.text || "") || {components: [], models: [], selectors: []};
         if (parsedIb.components.length || parsedIb.models.length)
           ibSec.append(el("p", "Parsed IBIS: " + (parsedIb.components.map(c => c.name).join(", ") || "no component") + (parsedIb.models.length ? " · models: " + parsedIb.models.slice(0, 6).join(", ") : ""), "fe-note"));
@@ -1262,10 +1218,7 @@ globalThis.WaffleSymbolEditor = (() => {
         placeAt(snapG(point), {});
         if (id === "pin") { clearSel(); selection.pins.add(model.pins.length - 1); setTool("select"); }
       },
-      commands: () => [
-        ...(undo.length ? [{key: "cmd:symbol:undo", kind: "command", label: "Undo", detail: "Symbol Editor", run: () => doUndo()}] : []),
-        ...(redo.length ? [{key: "cmd:symbol:redo", kind: "command", label: "Redo", detail: "Symbol Editor", run: () => doUndo(false)}] : [])
-      ]
+      commands: () => SH.undoCommands("symbol", "Symbol Editor", undo, redo, doUndo)
     });
     title.textContent = heading();
     ui.showSurface(dlg);

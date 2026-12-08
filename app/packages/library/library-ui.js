@@ -198,6 +198,30 @@ globalThis.WaffleLibraryRows = (() => {
     return row;
   }
 
+  function mountTreeBranch(parent, {title, count, depth, open: initialOpen, boxClass, headClass, category, onFocus, onToggle, buildChildren}) {
+    const k = K();
+    let open = !!initialOpen, built = false;
+    const box = k.el("div", boxClass || "lib-tree-branch");
+    box.setAttribute("role", "group");
+    box.hidden = !open;
+    const ensure = () => { if (open && !built) { built = true; buildChildren(box, depth + 1); } };
+    const head = groupRow({
+      title, count, depth, expanded: open, onFocus,
+      onToggle: () => {
+        open = !open;
+        head.setAttribute("aria-expanded", String(open));
+        box.hidden = !open;
+        onToggle?.(open, head);
+        ensure();
+      }
+    });
+    if (headClass) head.classList.add(headClass);
+    if (category) head.dataset.category = category;
+    ownBranch(head, box);
+    parent.append(head, box);
+    ensure();
+  }
+
   /** Render a category tree (Group › Category › component rows) using shared .ui-tree-row disclosures. */
   function categoryTree(list, defs, buildRow, o = {}) {
     const C = globalThis.WaffleCatalogue, k = K();
@@ -205,44 +229,14 @@ globalThis.WaffleLibraryRows = (() => {
       for (const d of defs) list.append(buildRow(d, null, 0));
       return;
     }
-    const key = o.key || "list", cap = o.cap || (defs.length > 400 ? 24 : 150), byGroup = new Map();
-    for (const d of defs) {
-      const r = C.record(d);
-      if (!byGroup.has(r.group)) byGroup.set(r.group, new Map());
-      const m = byGroup.get(r.group);
-      if (!m.has(r.cat)) m.set(r.cat, []);
-      m.get(r.cat).push(d);
-    }
-    const order = [...C.GROUPS.map(x => x[0]), "Other"];
-    const rankCat = c => { const i = C.LEAVES.indexOf(c); return i < 0 ? 1e3 : i; };
-
-    function mountBranch(parent, name, count, id, depth, buildChildren) {
+    const key = o.key || "list", cap = o.cap || (defs.length > 400 ? 24 : 150);
+    const branch = (parent, name, count, id, depth, buildChildren) => {
       const stateKey = key + "|" + id;
-      let open = !!o.open || !closedNodes.has(stateKey);
-      let built = false;
-      const box = k.el("div", "lib-tree-branch");
-      box.setAttribute("role", "group");
-      box.hidden = !open;
-      const ensure = () => { if (open && !built) { built = true; buildChildren(box, depth + 1); } };
-      const head = groupRow({
-        title: name,
-        count,
-        depth,
-        expanded: open,
-        onToggle: () => {
-          open = !open;
-          head.setAttribute("aria-expanded", String(open));
-          box.hidden = !open;
-          if (!o.open) { if (open) closedNodes.delete(stateKey); else closedNodes.add(stateKey); }
-          ensure();
-        }
+      mountTreeBranch(parent, {
+        title: name, count, depth, open: !!o.open || !closedNodes.has(stateKey), category: name, buildChildren,
+        onToggle: open => { if (!o.open) { if (open) closedNodes.delete(stateKey); else closedNodes.add(stateKey); } }
       });
-      head.dataset.category = name;
-      ownBranch(head, box);
-      parent.append(head, box);
-      ensure();
-    }
-
+    };
     function fillItems(box, items, depth) {
       const add = (from, n) => {
         for (const d of items.slice(from, from + n)) box.append(buildRow(d, null, depth));
@@ -258,22 +252,17 @@ globalThis.WaffleLibraryRows = (() => {
       };
       add(0, cap);
     }
-
-    for (const g of [...byGroup.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b))) {
-      const cats = [...byGroup.get(g)].sort((a, b) => rankCat(a[0]) - rankCat(b[0]) || C.natural(a[0], b[0]));
-      const total = cats.reduce((n, c) => n + c[1].length, 0);
-      mountBranch(list, g, total, g, 0, (box, depth) => {
+    for (const [g, cats, total] of C.groupByCategory(defs)) {
+      branch(list, g, total, g, 0, (box, depth) => {
         if (cats.length === 1 && cats[0][0] === g) { fillItems(box, cats[0][1], depth); return; }
-        for (const [c, items] of cats) {
-          mountBranch(box, c, items.length, g + "/" + c, depth, (cBox, cDepth) => fillItems(cBox, items, cDepth));
-        }
+        for (const [c, items] of cats) branch(box, c, items.length, g + "/" + c, depth, (cBox, cDepth) => fillItems(cBox, items, cDepth));
       });
     }
   }
 
   /** Render families (Family › Chip › Packages) followed by ungrouped category tree using .ui-tree-row. */
   function componentTree(list, defs, buildRow, o = {}) {
-    const members = o.members, k = K(), F = globalThis.WaffleComponentFamilies;
+    const members = o.members, F = globalThis.WaffleComponentFamilies, C = globalThis.WaffleCatalogue;
     if (!members?.size || !F) { categoryTree(list, defs, buildRow, o); return; }
     const scope = o.scope || o.owner || list;
     let opened = openFamilies.get(scope);
@@ -281,57 +270,35 @@ globalThis.WaffleLibraryRows = (() => {
     const grouped = [], ordinary = [];
     for (const d of defs) (members.has(d.id) ? grouped : ordinary).push(d);
     const families = F.browse(o.owner, grouped);
-    const sourced = def => {
-      for (const [key, value] of Object.entries(def?.parameters || {})) {
-        if (/^(lcsc ?#?|lcsc part|mpn|manufacturer part number|supplier part number|jlc ?#?)$/i.test(key) && String(value || "").trim()) return String(value).trim();
-      }
-      return "";
-    };
-
-    function mountFamilyBranch(parent, title, count, idKey, depth, reveal, boxClass, buildChildren) {
+    const branch = (parent, title, count, idKey, depth, reveal, boxClass, buildChildren) => {
       const id = JSON.stringify([o.key, o.source, idKey]);
-      let open = !!(o.open || reveal || opened.has(id));
-      let built = false;
-      const box = k.el("div", boxClass || "lib-tree-branch");
-      box.setAttribute("role", "group");
-      box.hidden = !open;
-      const ensure = () => { if (open && !built) { built = true; buildChildren(box, depth + 1); } };
-      const head = groupRow({
-        title,
-        count,
-        depth,
-        expanded: open,
-        onFocus: o.onGroup,
-        onToggle: () => {
-          open = !open;
-          head.setAttribute("aria-expanded", String(open));
-          box.hidden = !open;
+      mountTreeBranch(parent, {
+        title, count, depth, open: !!(o.open || reveal || opened.has(id)),
+        boxClass, headClass: depth === 0 ? "lib-family-head" : "lib-chip-head",
+        onFocus: o.onGroup, buildChildren,
+        onToggle: (open, head) => {
           if (!o.open && !reveal) { if (open) opened.add(id); else opened.delete(id); }
-          ensure();
           o.onGroup?.(head);
         }
       });
-      head.classList.add(depth === 0 ? "lib-family-head" : "lib-chip-head");
-      ownBranch(head, box);
-      parent.append(head, box);
-      ensure();
-    }
-
+    };
+    const packageRows = (family, part) => C?.familyPackageRows ? C.familyPackageRows(family, part) : (() => {
+      const labels = new Map();
+      for (const v of part.options) labels.set(v.packageName, (labels.get(v.packageName) || 0) + 1);
+      return part.options.map(v => {
+        const label = v.packageName || (v.def.symbol ? "Symbol only" : "Footprint");
+        const exactName = v.def.name === part.name ? "" : v.def.name;
+        const src = Object.entries(v.def?.parameters || {}).find(([k, val]) => /^(lcsc ?#?|lcsc part|mpn|manufacturer part number|supplier part number|jlc ?#?)$/i.test(k) && String(val || "").trim())?.[1] || "";
+        return {def: v.def, variant: {label, description: labels.get(v.packageName) > 1 ? [exactName, String(src).trim(), v.id].filter(Boolean).join(" · ") : exactName, context: family.name + ", " + part.name}};
+      });
+    })();
     for (const family of families) {
-      const partCount = family.parts.length;
-      const reveals = part => part.options.some(v => v.id === o.reveal);
-      mountFamilyBranch(list, family.name, partCount + (partCount === 1 ? " chip" : " chips"), family.id, 0, family.parts.some(reveals), "lib-tree-branch", (fBox, fDepth) => {
+      const partCount = family.parts.length, reveals = part => part.options.some(v => v.id === o.reveal);
+      branch(list, family.name, partCount + (partCount === 1 ? " chip" : " chips"), family.id, 0, family.parts.some(reveals), "lib-tree-branch", (fBox, fDepth) => {
         for (const part of family.parts) {
           const n = part.options.length;
-          mountFamilyBranch(fBox, part.name, n + (n === 1 ? " package" : " packages"), [family.id, part.name], fDepth, reveals(part), "cat-family-packages", (pBox, pDepth) => {
-            const labels = new Map();
-            for (const v of part.options) labels.set(v.packageName, (labels.get(v.packageName) || 0) + 1);
-            for (const v of part.options) {
-              const label = v.packageName || (v.def.symbol ? "Symbol only" : "Footprint");
-              const exactName = v.def.name === part.name ? "" : v.def.name;
-              const description = labels.get(v.packageName) > 1 ? [exactName, sourced(v.def), v.id].filter(Boolean).join(" · ") : exactName;
-              pBox.append(buildRow(v.def, {label, description, context: family.name + ", " + part.name}, pDepth));
-            }
+          branch(fBox, part.name, n + (n === 1 ? " package" : " packages"), [family.id, part.name], fDepth, reveals(part), "cat-family-packages", (pBox, pDepth) => {
+            for (const {def, variant} of packageRows(family, part)) pBox.append(buildRow(def, variant, pDepth));
           });
         }
       });
@@ -551,10 +518,13 @@ globalThis.WaffleLibraryFacetsUI = (() => {
 globalThis.WaffleLibraryInspector = (() => {
   const K = () => globalThis.WaffleUIKit;
 
+  const displayModesOf = sym => globalThis.Waffle?.displayModesOf ? Waffle.displayModesOf(sym)
+    : (sym?.displayModes?.length > 1 ? sym.displayModes : sym?.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
+
   function buildPinsTable(def) {
     const k = K(), pins = def?.symbol?.pins || [];
     if (!pins.length) return k.empty({text: "This component has no symbol pins."});
-    const gated = (def.symbol?.parts || 1) > 1, modes = globalThis.Waffle?.displayModesOf ? Waffle.displayModesOf(def.symbol) : (def.symbol?.displayModes?.length > 1 ? def.symbol.displayModes : def.symbol?.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
+    const gated = (def.symbol?.parts || 1) > 1, modes = displayModesOf(def.symbol);
     const alternate = modes.length > 1 && pins.some(p => p.alt != null || p.displayMode != null), mapped = !!def.pinMap;
     const cols = ["#", ...(mapped ? ["Pads"] : []), "Name", "Type", ...(gated ? ["Gate"] : []), ...(alternate ? ["View"] : [])];
     return k.analysisTable(cols, pins, pin => {
@@ -615,7 +585,7 @@ globalThis.WaffleLibraryInspector = (() => {
       const refs = [...new Set(used.map(u => u.item.ref))];
       add("Placed", refs.length ? refs.slice(0, 10).join(", ") + (refs.length > 10 ? " +" + (refs.length - 10) : "") : "Not placed");
     }
-    const dispModes = def.symbol ? (globalThis.Waffle?.displayModesOf ? Waffle.displayModesOf(def.symbol) : (def.symbol.displayModes?.length > 1 ? def.symbol.displayModes : def.symbol.alternate ? ["Normal", "De Morgan"] : ["Normal"])) : ["Normal"];
+    const dispModes = def.symbol ? displayModesOf(def.symbol) : ["Normal"];
     if (def.symbol?.parts > 1) add("Gates", def.symbol.parts + (dispModes.length > 1 ? " · " + dispModes.join(" / ") : ""));
     else if (dispModes.length > 1) add("Views", dispModes.join(" + "));
     const spModel = globalThis.WaffleLibraryStore?.readSpiceModel?.(def) || def.spiceModel;
@@ -694,42 +664,37 @@ globalThis.WaffleLibraryInspector = (() => {
     return cancelled;
   }
 
+  function buildFootprintList(fps, activeName, {label = "Component footprints", canRemove = () => false, onRemove, onSelect} = {}) {
+    const k = K(), activeKey = String(activeName || "").toUpperCase();
+    const rows = fps.map(fp => {
+      const name = fp.name || "Footprint", isActive = name.trim().toUpperCase() === activeKey;
+      const pads = (fp.pads || []).filter(p => !p.thermalVia).length;
+      const actions = onRemove && canRemove(fp) ? [k.iconButton("minus", "Remove footprint " + name, {size: "sm", run: e => { e.stopPropagation(); onRemove(name); }})] : null;
+      const row = k.row({
+        title: name, detail: pads + (pads === 1 ? " pad" : " pads"),
+        meta: isActive ? k.badge("Default", "accent") : null,
+        current: isActive, actions, role: "listitem",
+        run: !isActive && onSelect ? () => onSelect(name) : undefined
+      });
+      row.dataset.footprintName = name;
+      if (!isActive && onSelect) row.title = "Set " + name + " as the default footprint";
+      return row;
+    });
+    return k.list(rows, {role: "list", label});
+  }
+
   function buildFootprintsSection(def, spec) {
     const k = K(), S = globalThis.WaffleLibraryStore;
     const fps = S?.footprintsOf ? S.footprintsOf(def) : (globalThis.Waffle?.footprintsOf ? Waffle.footprintsOf(def) : (def?.footprint ? [def.footprint] : []));
-    const activeName = (S?.activeFootprintName ? S.activeFootprintName(def) : (def?.activeFootprint || def?.footprint?.name || "")).toUpperCase();
-    const headActions = [];
-    if (!spec.lib && spec.actions?.addFootprint) {
-      headActions.push(k.iconButton("plus", "Add alternate footprint", {size: "sm", run: () => spec.actions.addFootprint()}));
-    }
-    if (!fps.length) {
-      return k.section("Footprints", {quiet: true, actions: headActions}, k.empty({text: "No footprints attached."}));
-    }
-    const rows = fps.map(fp => {
-      const name = fp.name || "Footprint";
-      const isActive = name.trim().toUpperCase() === activeName;
-      const pads = (fp.pads || []).filter(p => !p.thermalVia).length;
-      const rowActions = [];
-      if (!spec.lib && spec.actions?.removeFootprint && (fps.length > 1 || !!def.symbol)) {
-        rowActions.push(k.iconButton("minus", "Remove footprint " + name, {
-          size: "sm",
-          run: e => { e.stopPropagation(); spec.actions.removeFootprint(name); }
-        }));
-      }
-      const row = k.row({
-        title: name,
-        detail: pads + (pads === 1 ? " pad" : " pads"),
-        meta: isActive ? k.badge("Default", "accent") : null,
-        current: isActive,
-        actions: rowActions.length ? rowActions : null,
-        role: "listitem",
-        run: !spec.lib && !isActive && spec.actions?.setActiveFootprint ? () => spec.actions.setActiveFootprint(name) : undefined
-      });
-      row.dataset.footprintName = name;
-      if (!spec.lib && !isActive && spec.actions?.setActiveFootprint) row.title = "Set " + name + " as the default footprint";
-      return row;
-    });
-    return k.section("Footprints", {quiet: true, actions: headActions}, k.list(rows, {role: "list", label: "Component footprints"}));
+    const activeName = S?.activeFootprintName ? S.activeFootprintName(def) : (def?.activeFootprint || def?.footprint?.name || "");
+    const headActions = !spec.lib && spec.actions?.addFootprint
+      ? [k.iconButton("plus", "Add alternate footprint", {size: "sm", run: () => spec.actions.addFootprint()})] : [];
+    if (!fps.length) return k.section("Footprints", {quiet: true, actions: headActions}, k.empty({text: "No footprints attached."}));
+    return k.section("Footprints", {quiet: true, actions: headActions}, buildFootprintList(fps, activeName, {
+      canRemove: () => !spec.lib && !!spec.actions?.removeFootprint && (fps.length > 1 || !!def.symbol),
+      onRemove: spec.actions?.removeFootprint,
+      onSelect: !spec.lib ? spec.actions?.setActiveFootprint : null
+    }));
   }
 
   /** Render the inspector into `host`. Supports compact (docked) and tabbed (workspace) layouts. */
@@ -888,7 +853,7 @@ globalThis.WaffleLibraryInspector = (() => {
     }
   }
 
-  return Object.freeze({render, cancelPreview, buildPinsTable, buildProperties, buildFootprintsSection});
+  return Object.freeze({render, cancelPreview, buildPinsTable, buildProperties, buildFootprintList, buildFootprintsSection, displayModesOf});
 })();
 
 // Docked Library tab (Design A), mounted inside WaffleDock's "library" tab.
@@ -953,6 +918,202 @@ globalThis.WaffleLibraryDockUI = (() => {
     if (!older.length) go([]); else api.chooseCopies(def, older, go);
   }
 
+  // Shared Dock & Workspace controller helpers (reused by library-workspace.js).
+  const allLibraries = api => [
+    ...api.sourceStore.sources(),
+    ...(globalThis.WaffleLibrarySources?.libraries() || []),
+    ...(globalThis.WaffleGroupLocal?.libraries() || [])
+  ];
+
+  function addLibraryMenu(getCtx, api, {getLib, selectSource, render}) {
+    return () => {
+      const ctx = getCtx(), lib = getLib();
+      return [
+        {label: "Open library file…", run: () => api.openLibraryFile(ctx).then(opened => { if (opened) selectSource(opened.id); })},
+        {label: "Add library folder…", run: () => api.folderUI(u => u.addFolder(ctx, {started: selectSource, done: () => render()}))},
+        {label: "Import library files…", run: () => api.folderUI(u => u.importFiles(ctx, {started: selectSource, done: selectSource}))},
+        {label: "Import Altium DbLib…", run: () => globalThis.WaffleLazy?.need?.("WaffleLibraryImportDbLib")?.then(d => d?.openDialog?.(ctx, {done: () => render()})).catch(e => ctx.info?.(e?.message || "Database library importer could not load."))},
+        {label: "Group library…", run: () => api.groupUI(u => u.dialog(ctx, lib?.kind === "group" ? lib.id : null, {onChoose: id => { if (id) selectSource(id); else render(); }}))},
+        "-",
+        {label: "Get KiCad libraries…", run: () => api.folderUI(u => u.getKiCad(ctx, {started: selectSource, done: () => render()}))},
+        {label: "Library sources…", run: () => api.manageLibraries(ctx, () => render())}
+      ];
+    };
+  }
+
+  function renderUpdateNotice(slot, {lib, project, statusOf, reviewUpdates}) {
+    const k = K(), focusStop = slot.contains(document.activeElement) && document.activeElement?.tagName === "BUTTON";
+    slot.replaceChildren();
+    slot.hidden = true;
+    if (lib) {
+      if (lib.kind === "folder") globalThis.WaffleLibrarySourcesUI?.sourceNotice(slot, lib, focusStop);
+      return;
+    }
+    const due = project.library.filter(d => !d.mirrorOf && ["update", "diverged"].includes(statusOf(d)?.state));
+    if (!due.length) return;
+    slot.hidden = false;
+    slot.append(k.notice({
+      tone: "warning", live: true,
+      text: due.length + " component" + (due.length === 1 ? " has a library update" : "s have library updates"),
+      actions: [k.button("Review…", {size: "sm", run: () => reviewUpdates(due.map(d => { const s = statusOf(d); return {def: d, lib: s.lib, src: s.src}; }))})]
+    }));
+  }
+
+  function createActions({getCtx, api, project, currentKind, getLib, getLibs, getDef, setSelected, guard, render, asTab = false}) {
+    const LIBRARY = defs => () => [{fields: true}, {library: defs()}];
+    const run = (fn, message, touched) => { try { getCtx().edit(fn, undefined, touched); if (message) getCtx().info?.(message); render(); } catch (e) { getCtx().info?.(e.message); } };
+    function replace(id, change, message) {
+      const touched = [];
+      run(() => {
+        const live = project().library.find(d => d.id === id);
+        if (!live) return;
+        const next = JSON.parse(JSON.stringify(live));
+        change(next);
+        api.replaceDef(project(), next, {touched});
+      }, message, () => touched.length ? touched : NOTHING);
+    }
+    function setLifecycle(def, next) {
+      const S = globalThis.WaffleLibraryStore, ctx = getCtx();
+      try {
+        const live = project().library.find(d => d.id === def.id);
+        if (!live) return false;
+        const check = S?.canTransition ? S.canTransition(live, next, {project: project()}) : {ok: true, state: next, warnings: []};
+        if (!check.ok) { ctx.info?.(check.errors[0]); return false; }
+        ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(live, next); else live.state = next; }, undefined, [{library: [live]}]);
+        const label = (S?.LIFECYCLE_LABELS?.[next]) || next;
+        ctx.info?.(live.name + " marked " + label + (check.warnings?.length ? " (" + check.warnings[0] + ")" : ""));
+        render();
+        return true;
+      } catch (e) { ctx.info?.(e.message); return false; }
+    }
+    const kindFor = def => currentKind() === "pcb" && def.footprint ? "pcb" : def.symbol ? "schematic" : "pcb";
+    const place = (def, kind) => ROWS().place(getCtx(), def, kind);
+    function ensureFromSource(lib, def) {
+      if (def.stub) {
+        const current = guard(lib, true);
+        globalThis.WaffleLibrarySources.load(lib, def.id).then(full => { if (current()) ensureFromSource(lib, full); }, e => { if (current()) getCtx().info?.(e.message); });
+        return null;
+      }
+      const p = project(), linked = p.library.find(d => api.linksEntry(lib, d.libraryRef, def.id));
+      if (linked) return linked;
+      let exact;
+      run(() => { exact = api.addFromLibrary(lib, def, p); }, def.name + " added to the project from " + lib.name, LIBRARY(() => [exact]));
+      return exact;
+    }
+    function placeFromSource(lib, def, kind) {
+      if (!ROWS().lifecycleInfo(def).placeable) { getCtx().info?.(ROWS().obsoleteMsg(def)); return; }
+      if (def.stub) {
+        const current = guard(lib, true);
+        globalThis.WaffleLibrarySources.load(lib, def.id).then(full => { if (current()) placeFromSource(lib, full, kind); }, e => { if (current()) getCtx().info?.(e.message); });
+        return;
+      }
+      if (!Waffle.geometries(def, kind)) return;
+      const exact = ensureFromSource(lib, def);
+      if (exact) place(exact, kind);
+    }
+    const placeEntry = (lib, def, kind = kindFor(def)) => (lib ? placeFromSource(lib, def, kind) : place(def, kind));
+    function editSelected(id, kind) {
+      if (getLib()) return;
+      const def = getDef(id);
+      if (def) (kind === "pcb" || (!kind && !def.symbol && def.footprint) ? api.openFootprintEditor : api.openSymbolEditor)(getCtx(), def, asTab ? {asTab: true} : undefined);
+    }
+    const duplicate = def => { let copy; run(() => { copy = api.duplicate(project(), def); setSelected(copy.id); }, "Duplicated " + def.name, LIBRARY(() => [copy])); };
+    function remove(def) {
+      let gone = [];
+      try { run(() => { gone = api.remove(project(), def.id); }, def.name + " deleted", LIBRARY(() => gone)); setSelected(null); }
+      catch (e) { getCtx().info?.(e.message); }
+    }
+    const reviewUpdates = entries => review(getCtx(), api, entries, {current: guard(null), libs: getLibs, done: () => render()});
+    return {replace, run, LIBRARY, setLifecycle, kindFor, placeEntry, place, editSelected, duplicate, remove, ensureFromSource, placeFromSource, reviewUpdates, listCommands: {edit: editSelected, duplicate, remove}};
+  }
+
+  function renderDetailPane(host, {ctx, api, project, kind, lib, libraries, selectedId, getRowDef, detailState, loadGuard, onDetailReady, onRender, setSelected, actions, family, extra, emptySourceText, emptyProjectText, showGroupButton = false}) {
+    const k = K(), el = k.el, p = project();
+    if (lib) {
+      const rowDef = selectedId && getRowDef(selectedId);
+      const def = detailState.detailBody?.row === rowDef && detailState.detailBody.lib === lib ? detailState.detailBody.def : rowDef;
+      if (!def) {
+        INSP().render(host, {
+          def: null, emptyText: emptySourceText,
+          beforeEmpty: hostNode => {
+            const title = el("div", "lib-detail-title");
+            title.append(el("strong", null, lib.name), el("small", null, (lib.kind === "group" ? "Local group copy" : lib.path || "library file") + " · " + lib.defs.length.toLocaleString("en") + " components"));
+            hostNode.append(title);
+            if (showGroupButton && lib.kind === "group") {
+              hostNode.append(k.button("Group library…", {size: "sm", run: () => api.groupUI(u => u.dialog(ctx, lib.id))}));
+            }
+            if (lib.kind === "folder") api.folderUI(u => u.folderDetail(ctx, hostNode, lib, {done: onRender}));
+          }
+        });
+        return;
+      }
+      if (def.stub) {
+        INSP().render(host, {def, lib});
+        if (detailState.detailRead?.row !== rowDef || detailState.detailRead.lib !== lib) {
+          const current = loadGuard(lib), req = detailState.detailRead = {row: rowDef, lib};
+          globalThis.WaffleLibrarySources.load(lib, def.id).then(full => {
+            if (detailState.detailRead !== req || !current()) return;
+            detailState.detailRead = null; detailState.detailBody = {row: rowDef, lib, def: full}; onDetailReady();
+          }, e => {
+            if (detailState.detailRead !== req || !current()) return;
+            detailState.detailRead = null; host.replaceChildren(k.notice({tone: "danger", text: e.message}));
+          });
+        }
+        return;
+      }
+      const linked = p.library.filter(d => api.linksEntry(lib, d.libraryRef, def.id));
+      let sourceDiffCount = 0;
+      if (linked[0]) {
+        const changes = api.diffDefs(linked[0], def);
+        if (!changes.length && !api.libraryStatus(linked[0], [lib], p)?.same) changes.push("Component metadata changed");
+        sourceDiffCount = changes.length;
+      }
+      INSP().render(host, {
+        def, lib, project: p, facts: api.facts(def), family: family?.(def),
+        linked, sourceDiffCount, currentKind: kind, ...extra,
+        actions: {
+          place: knd => actions.placeFromSource(lib, def, knd),
+          addToProject: () => actions.ensureFromSource(lib, def),
+          reviewUpdate: () => actions.reviewUpdates([{def: linked[0], lib, src: def}])
+        }
+      });
+      return;
+    }
+
+    const def = selectedId && getRowDef(selectedId);
+    if (!def) { INSP().render(host, {def: null, emptyText: emptyProjectText}); return; }
+    const status = api.libraryStatus(def, libraries, p);
+    INSP().render(host, {
+      def, project: p, facts: api.facts(def), used: api.usage(p, def.id),
+      validation: api.cachedValidate(def), family: family?.(def),
+      status, statusText: status ? api.stateText(status.missing ? {state: "missing", ref: def.libraryRef} : status) : null,
+      statusLabel: api.stateLabel(status), statusTone: status ? api.STATE_TONE[status.state] : null,
+      currentKind: kind, ...extra,
+      onReviewUpdate: status?.src && !status.same ? () => actions.reviewUpdates([{def, lib: status.lib, src: status.src}]) : null,
+      onChangeLifecycle: next => actions.setLifecycle(def, next),
+      actions: {
+        place: knd => actions.place(def, knd),
+        editSymbol: () => actions.editSelected(def.id, "schematic"),
+        editFootprint: () => actions.editSelected(def.id, "pcb"),
+        openWizard: () => api.openWizard(ctx, def),
+        addFootprint: () => { const live = project().library.find(d => d.id === def.id); if (live) api.addAlternateFootprintDialog?.(ctx, live, onRender); },
+        setActiveFootprint: name => actions.replace(def.id, next => globalThis.WaffleLibraryStore.setActiveFootprint(next, name), def.name + " default footprint set to " + name),
+        removeFootprint: name => actions.replace(def.id, next => globalThis.WaffleLibraryStore.removeFootprint(next, name), "Removed footprint " + name + " from " + def.name),
+        attachPackage: globalThis.WaffleLibraryFamiliesUI ? variant => {
+          const live = project().library.find(d => d.id === def.id);
+          if (live) WaffleLibraryFamiliesUI.attach(ctx, live, {variant, done: id => { setSelected(id); onRender(); }});
+        } : null,
+        manageFamily: globalThis.WaffleLibraryFamiliesUI ? () => WaffleLibraryFamiliesUI.manage(ctx, {initial: def.id, done: id => { setSelected(id); onRender(); }}) : null,
+        duplicate: () => actions.duplicate(def),
+        updateParts: () => updatePlaced(ctx, api, def, project, actions.run),
+        reviewUpdate: () => status?.src && actions.reviewUpdates([{def, lib: status.lib, src: status.src}]),
+        saveToLibrary: () => api.saveToLibraryDialog(ctx, def, onRender),
+        saveToFolder: (globalThis.WaffleHost?.chooseLibraryFolder || globalThis.showDirectoryPicker) ? () => api.folderUI(u => u.saveToFolder(ctx, def, onRender)) : null,
+        remove: () => actions.remove(def)
+      }
+    });
+  }
+
   function mount(ctx, api) {
     const k = K(), el = k.el;
     const P = {ctx, node: null, selected: null, filter: "all", source: "project", pinsOpen: false, lastRevision: -1, lastLibrary: null};
@@ -980,16 +1141,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     sourceBar.append(sourceSel, addBtn, openTabBtn, moreBtn);
 
     const selectSource = id => { if (id && P.source !== id) { P.source = id; P.selected = null; } render(); };
-    globalThis.WaffleNavCommon?.actionMenu?.(addBtn, () => [
-      {label: "Open library file…", run: () => api.openLibraryFile(P.ctx).then(lib => { if (lib) selectSource(lib.id); })},
-      {label: "Add library folder…", run: () => api.folderUI(u => u.addFolder(P.ctx, {started: selectSource, done: () => render()}))},
-      {label: "Import library files…", run: () => api.folderUI(u => u.importFiles(P.ctx, {started: selectSource, done: selectSource}))},
-      {label: "Import Altium DbLib…", run: () => globalThis.WaffleLazy?.need?.("WaffleLibraryImportDbLib")?.then(d => d?.openDialog?.(P.ctx, {done: () => render()})).catch(e => P.ctx.info?.(e?.message || "Database library importer could not load."))},
-      {label: "Group library…", run: () => api.groupUI(u => u.dialog(P.ctx, P.lib?.kind === "group" ? P.lib.id : null, {onChoose: id => { if (id) selectSource(id); else render(); }}))},
-      "-",
-      {label: "Get KiCad libraries…", run: () => api.folderUI(u => u.getKiCad(P.ctx, {started: selectSource, done: () => render()}))},
-      {label: "Library sources…", run: () => api.manageLibraries(P.ctx, () => render())}
-    ]);
+    globalThis.WaffleNavCommon?.actionMenu?.(addBtn, addLibraryMenu(() => P.ctx, api, {getLib: () => P.lib, selectSource, render}));
     globalThis.WaffleNavCommon?.actionMenu?.(moreBtn, () => [
       {label: "Open Library tab", run: () => P.ctx.act?.("library-workspace") || globalThis.WaffleNavHost?.act?.("library-workspace")},
       "-",
@@ -1111,8 +1263,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       render("selection");
     }
 
-    const folderLibs = () => globalThis.WaffleLibrarySources?.libraries() || [];
-    const libs = () => [...api.sourceStore.sources(), ...folderLibs(), ...(globalThis.WaffleGroupLocal?.libraries() || [])];
+    const libs = () => allLibraries(api);
 
     function renderSources(listSources) {
       if (P.source !== "project" && !listSources.some(l => l.id === P.source)) {
@@ -1262,24 +1413,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       return r;
     }
 
-    function renderNotice() {
-      const focusStop = noticeSlot.contains(document.activeElement) && document.activeElement?.tagName === "BUTTON";
-      noticeSlot.replaceChildren();
-      noticeSlot.hidden = true;
-      if (P.lib) {
-        if (P.lib.kind === "folder") globalThis.WaffleLibrarySourcesUI?.sourceNotice(noticeSlot, P.lib, focusStop);
-        return;
-      }
-      const due = project().library.filter(d => !d.mirrorOf && ["update", "diverged"].includes(statusOf(d)?.state));
-      if (!due.length) return;
-      noticeSlot.hidden = false;
-      noticeSlot.append(k.notice({
-        tone: "warning",
-        live: true,
-        text: due.length + " component" + (due.length === 1 ? " has a library update" : "s have library updates"),
-        actions: [k.button("Review…", {size: "sm", run: () => reviewUpdates(due.map(d => { const s = statusOf(d); return {def: d, lib: s.lib, src: s.src}; }))})]
-      }));
-    }
+    const renderNotice = () => renderUpdateNotice(noticeSlot, {lib: P.lib, project: project(), statusOf, reviewUpdates: actions.reviewUpdates});
 
     function render(update = "all") {
       if (!visible()) { needsRender = true; return; }
@@ -1363,100 +1497,13 @@ globalThis.WaffleLibraryDockUI = (() => {
 
     function renderDetail() {
       P.detailSelection = P.selected;
-      const p = project(), kind = currentKind();
-      if (P.lib) {
-        const lib = P.lib;
-        const rowDef = P.selected && currentDefinition(P.selected);
-        const def = P.detailBody?.row === rowDef && P.detailBody.lib === lib ? P.detailBody.def : rowDef;
-        if (!def) {
-          INSP().render(detail, {
-            def: null,
-            emptyText: "Select a library component to add it to the project or place it.",
-            beforeEmpty: hostNode => {
-              const title = el("div", "lib-detail-title");
-              title.append(el("strong", null, lib.name), el("small", null, (lib.kind === "group" ? "Local group copy" : lib.path || "library file") + " · " + lib.defs.length + " components"));
-              hostNode.append(title);
-              if (lib.kind === "group") {
-                hostNode.append(k.button("Group library…", {size: "sm", run: () => api.groupUI(u => u.dialog(P.ctx, lib.id))}));
-              }
-              if (lib.kind === "folder") api.folderUI(u => u.folderDetail(P.ctx, hostNode, lib, {done: () => render()}));
-            }
-          });
-          return;
-        }
-        if (def.stub) {
-          INSP().render(detail, {def, lib});
-          if (P.detailRead?.row !== rowDef || P.detailRead.lib !== lib) {
-            const current = guard(lib), request = P.detailRead = {row: rowDef, lib};
-            globalThis.WaffleLibrarySources.load(lib, def.id).then(full => {
-              if (P.detailRead !== request || !current()) return;
-              P.detailRead = null; P.detailBody = {row: rowDef, lib, def: full}; renderDetail();
-            }, e => {
-              if (P.detailRead !== request || !current()) return;
-              P.detailRead = null; detail.replaceChildren(k.notice({tone: "danger", text: e.message}));
-            });
-          }
-          return;
-        }
-        const linked = p.library.filter(d => api.linksEntry(lib, d.libraryRef, def.id));
-        let sourceDiffCount = 0;
-        if (linked[0]) {
-          const changes = api.diffDefs(linked[0], def);
-          if (!changes.length && !api.libraryStatus(linked[0], [lib], p)?.same) changes.push("Component metadata changed");
-          sourceDiffCount = changes.length;
-        }
-        INSP().render(detail, {
-          def, lib, project: p, facts: api.facts(def), family: P.members?.get(def.id),
-          linked, sourceDiffCount, currentKind: kind,
-          pinsOpen: P.pinsOpen, onTogglePins: () => { P.pinsOpen = !P.pinsOpen; renderDetail(); },
-          actions: {
-            place: knd => placeFromSource(lib, def, knd),
-            addToProject: () => ensureFromSource(lib, def),
-            reviewUpdate: () => reviewUpdates([{def: linked[0], lib, src: def}])
-          }
-        });
-        return;
-      }
-
-      const def = P.selected && currentDefinition(P.selected);
-      if (!def) {
-        INSP().render(detail, {def: null});
-        return;
-      }
-      const status = api.libraryStatus(def, P.libraries, p);
-      INSP().render(detail, {
-        def, project: p, facts: api.facts(def), used: api.usage(p, def.id),
-        validation: api.cachedValidate(def), family: P.members?.get(def.id),
-        status, statusText: status ? api.stateText(status.missing ? {state: "missing", ref: def.libraryRef} : status) : null,
-        statusLabel: api.stateLabel(status), statusTone: status ? api.STATE_TONE[status.state] : null,
-        currentKind: kind,
-        pinsOpen: P.pinsOpen, onTogglePins: () => { P.pinsOpen = !P.pinsOpen; renderDetail(); },
-        onReviewUpdate: status?.src && !status.same ? () => reviewUpdates([{def, lib: status.lib, src: status.src}]) : null,
-        onChangeLifecycle: next => setLifecycle(def, next),
-        actions: {
-          place: knd => place(def, knd),
-          editSymbol: () => editSelected(def.id, "schematic"),
-          editFootprint: () => editSelected(def.id, "pcb"),
-          openWizard: () => api.openWizard(P.ctx, def),
-          addFootprint: () => {
-            const live = project().library.find(d => d.id === def.id);
-            if (live) api.addAlternateFootprintDialog?.(P.ctx, live, () => render());
-          },
-          setActiveFootprint: name => replace(def.id, next => globalThis.WaffleLibraryStore.setActiveFootprint(next, name), def.name + " default footprint set to " + name),
-          removeFootprint: name => replace(def.id, next => globalThis.WaffleLibraryStore.removeFootprint(next, name), "Removed footprint " + name + " from " + def.name),
-          attachPackage: globalThis.WaffleLibraryFamiliesUI ? variant => {
-            const live = project().library.find(d => d.id === def.id);
-            if (live) WaffleLibraryFamiliesUI.attach(P.ctx, live, {variant, done: id => { P.selected = id; render(); }});
-          } : null,
-          manageFamily: globalThis.WaffleLibraryFamiliesUI ? () => manageFamilies(def.id) : null,
-          duplicate: () => duplicate(def),
-          updateParts: () => updatePlaced(P.ctx, api, def, project, run),
-          reviewUpdate: () => status?.src && reviewUpdates([{def, lib: status.lib, src: status.src}]),
-          saveToLibrary: () => api.saveToLibraryDialog(P.ctx, def, () => render()),
-          saveToFolder: (globalThis.WaffleHost?.chooseLibraryFolder || globalThis.showDirectoryPicker)
-            ? () => api.folderUI(u => u.saveToFolder(P.ctx, def, () => render())) : null,
-          remove: () => remove(def)
-        }
+      renderDetailPane(detail, {
+        ctx: P.ctx, api, project, kind: currentKind(), lib: P.lib, libraries: P.libraries,
+        selectedId: P.selected, getRowDef: currentDefinition, detailState: P, loadGuard: guard,
+        onDetailReady: renderDetail, onRender: () => render(), setSelected: id => { P.selected = id; },
+        actions, family: def => P.members?.get(def.id), showGroupButton: true,
+        emptySourceText: "Select a library component to add it to the project or place it.",
+        extra: {pinsOpen: P.pinsOpen, onTogglePins: () => { P.pinsOpen = !P.pinsOpen; renderDetail(); }}
       });
     }
 
@@ -1468,15 +1515,14 @@ globalThis.WaffleLibraryDockUI = (() => {
       let item = null, owner = null;
       for (const d of p.documents) { item = d.items.find(i => i.id === ids[0]); if (item) { owner = d; break; } }
       const def = item?.kind === "part" && p.library.find(d => d.id === item.def);
-      const sym = def?.symbol;
-      const modes = globalThis.Waffle?.displayModesOf ? Waffle.displayModesOf(sym) : (sym?.displayModes?.length > 1 ? sym.displayModes : sym?.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
+      const sym = def?.symbol, modes = INSP().displayModesOf(sym);
       if (!sym || !((sym.parts || 1) > 1 || modes.length > 1)) return;
       gateBar.hidden = false;
       gateBar.append(el("span", null, item.ref + ((sym.parts || 1) > 1 ? " gate" : " view")));
       if ((sym.parts || 1) > 1) for (let g = 1; g <= sym.parts; g++) {
         gateBar.append(k.chip(String.fromCharCode(64 + g), {
           pressed: (item.unit || item.part || 1) === g,
-          onToggle: () => run(() => { item.unit = g; delete item.part; }, item.ref + " now shows gate " + String.fromCharCode(64 + g), [{doc: owner, items: [item]}])
+          onToggle: () => actions.run(() => { item.unit = g; delete item.part; }, item.ref + " now shows gate " + String.fromCharCode(64 + g), [{doc: owner, items: [item]}])
         }));
       }
       if (modes.length > 1) {
@@ -1484,7 +1530,7 @@ globalThis.WaffleLibraryDockUI = (() => {
         modes.forEach((mName, mi) => {
           gateBar.append(k.chip(mName, {
             pressed: curMode === mi,
-            onToggle: () => run(() => {
+            onToggle: () => actions.run(() => {
               if (mi === 0) { delete item.displayMode; delete item.alt; }
               else if (mi === 1) { item.displayMode = 1; item.alt = true; }
               else { item.displayMode = mi; delete item.alt; }
@@ -1494,89 +1540,22 @@ globalThis.WaffleLibraryDockUI = (() => {
       }
     }
 
-    function reviewUpdates(entries) { return review(P.ctx, api, entries, {current: guard(null), libs, done: () => render()}); }
-    // Stores a changed copy of a definition; the edit declares what replaceDef reports it changed.
-    function replace(id, change, message) {
-      const touched = [];
-      run(() => {
-        const live = project().library.find(d => d.id === id);
-        if (!live) return;
-        const next = JSON.parse(JSON.stringify(live));
-        change(next);
-        api.replaceDef(project(), next, {touched});
-      }, message, () => touched.length ? touched : NOTHING);
-    }
-
-    // touched: what fn changes, for the undo journal (nothing said: the whole project is compared).
-    function run(fn, message, touched) { try { P.ctx.edit(fn, undefined, touched); if (message) P.ctx.info?.(message); render(); } catch (e) { P.ctx.info?.(e.message); } }
-    // A definition added, copied or removed: those definitions, and the project fields that follow them (families, a hoisted 3D model).
-    const LIBRARY = defs => () => [{fields: true}, {library: defs()}];
-    function setLifecycle(def, next) {
-      const S = globalThis.WaffleLibraryStore;
-      try {
-        const live = project().library.find(d => d.id === def.id);
-        if (!live) return false;
-        const check = S?.canTransition ? S.canTransition(live, next, {project: project()}) : {ok: true, state: next, warnings: []};
-        if (!check.ok) { P.ctx.info?.(check.errors[0]); return false; }
-        P.ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(live, next); else live.state = next; }, undefined, [{library: [live]}]);
-        const label = (S?.LIFECYCLE_LABELS?.[next]) || next;
-        P.ctx.info?.(live.name + " marked " + label + (check.warnings?.length ? " (" + check.warnings[0] + ")" : ""));
-        render();
-        return true;
-      } catch (e) { P.ctx.info?.(e.message); return false; }
-    }
-    const kindFor = def => currentKind() === "pcb" && def.footprint ? "pcb" : def.symbol ? "schematic" : "pcb";
-    function placeEntry(lib, def, kind = kindFor(def)) { if (lib) placeFromSource(lib, def, kind); else place(def, kind); }
     function currentDefinition(id) {
       const p = project();
       if (P.lib) return api.sourceEntry(P.lib, {id});
       return N?.project?.() === p ? N.defs().get(id) : p.library.find(d => d.id === id);
     }
+    const actions = createActions({
+      getCtx: () => P.ctx, api, project, currentKind, getLib: () => P.lib, getLibs: libs,
+      getDef: currentDefinition, setSelected: id => { P.selected = id; }, guard, render: () => render()
+    });
+    const {placeEntry, listCommands} = actions;
     function placeSelected(id, kind) {
       const def = currentDefinition(id);
       if (def) placeEntry(P.lib, def, kind);
     }
-    function place(def, kind) { ROWS().place(P.ctx, def, kind); }
-    function editSelected(id, kind) {
-      if (P.lib) return;
-      const def = currentDefinition(id);
-      if (def) (kind === "pcb" || (!kind && !def.symbol && def.footprint) ? api.openFootprintEditor : api.openSymbolEditor)(P.ctx, def);
-    }
-    function duplicate(def) { let copy; run(() => { copy = api.duplicate(project(), def); P.selected = copy.id; }, "Duplicated " + def.name, LIBRARY(() => [copy])); }
-    function remove(def) {
-      let gone = [];
-      try { run(() => { gone = api.remove(project(), def.id); }, def.name + " deleted", LIBRARY(() => gone)); P.selected = null; }
-      catch (e) { P.ctx.info?.(e.message); }
-    }
-    const listCommands = {edit: editSelected, duplicate, remove};
     function manageFamilies(initial) {
       globalThis.WaffleLibraryFamiliesUI?.manage(P.ctx, {initial, done: id => { P.selected = id; render(); }});
-    }
-    function ensureFromSource(lib, def) {
-      if (def.stub) {
-        const current = guard(lib, true);
-        globalThis.WaffleLibrarySources.load(lib, def.id).then(full => { if (current()) ensureFromSource(lib, full); }, e => { if (current()) P.ctx.info?.(e.message); });
-        return null;
-      }
-      const p = project(), linked = p.library.find(d => api.linksEntry(lib, d.libraryRef, def.id));
-      if (linked) return linked;
-      let exact;
-      run(() => { exact = api.addFromLibrary(lib, def, p); }, def.name + " added to the project from " + lib.name, LIBRARY(() => [exact]));
-      return exact;
-    }
-    function placeFromSource(lib, def, kind) {
-      if (!ROWS().lifecycleInfo(def).placeable) {
-        P.ctx.info?.(ROWS().obsoleteMsg(def));
-        return;
-      }
-      if (def.stub) {
-        const current = guard(lib, true);
-        globalThis.WaffleLibrarySources.load(lib, def.id).then(full => { if (current()) placeFromSource(lib, full, kind); }, e => { if (current()) P.ctx.info?.(e.message); });
-        return;
-      }
-      if (!Waffle.geometries(def, kind)) return;
-      const exact = ensureFromSource(lib, def);
-      if (exact) place(exact, kind);
     }
 
     const documentKind = () => P.ctx.documentKind?.() || P.ctx.doc?.kind || "schematic";
@@ -1707,5 +1686,5 @@ globalThis.WaffleLibraryDockUI = (() => {
     return P;
   }
 
-  return Object.freeze({mount, review, updatePlaced, listCommand});
+  return Object.freeze({mount, review, updatePlaced, listCommand, allLibraries, addLibraryMenu, renderUpdateNotice, createActions, renderDetailPane});
 })();

@@ -626,37 +626,9 @@ const exportSingle = (title, def, id, ref, pins) => SpiceExport.exportNetlist({
 // 6. Round-2 Findings A2 (buildPinsTable 2-mode "Both" vs 3-mode "All") & A3 (SymbolEditor pinMap undo/redo)
 // =========================================================================
 {
-  // A2: lightweight DOM shim works under both Node and JSC
-  const makeNode = tag => {
-    const n = {
-      tagName: String(tag).toUpperCase(),
-      children: [],
-      dataset: {},
-      className: "",
-      _text: "",
-      classList: {add(...cs) { n.className = [...new Set([...n.className.split(/\s+/).filter(Boolean), ...cs])].join(" "); }},
-      get textContent() { return n._text + n.children.map(c => c.textContent || "").join(""); },
-      set textContent(v) { n._text = String(v ?? ""); n.children = []; },
-      append(...a) { for (const x of a) if (x != null && x !== false) { if (typeof x === "string") n._text += x; else n.children.push(x); } },
-      setAttribute() {},
-      querySelectorAll(sel) {
-        const out = [];
-        const walk = (x, inBody) => {
-          for (const c of x.children || []) {
-            const nextBody = inBody || c.tagName === "TBODY";
-            if (sel === "tbody tr td:last-child" && inBody && c.tagName === "TR" && c.children.length) out.push(c.children[c.children.length - 1]);
-            else walk(c, nextBody);
-          }
-        };
-        walk(n, false);
-        return out;
-      }
-    };
-    return n;
-  };
-  const prevDoc = globalThis.document;
-  globalThis.document = {createElement: makeNode, createElementNS: (_ns, t) => makeNode(t)};
-  try {
+  // A2: shared lightweight DOM shim works under both Node and JSC
+  const {withMiniDOM} = require("./support/mini-dom.cjs");
+  withMiniDOM(() => {
     require(appFile("shell/ui/kit.js"));
     require(appFile("library-ui.js"));
     const tbl2 = WaffleLibraryInspector.buildPinsTable({
@@ -682,9 +654,7 @@ const exportSingle = (title, def, id, ref, pins) => SpiceExport.exportNetlist({
       }
     });
     assert.deepEqual(tbl3.querySelectorAll("tbody tr td:last-child").map(td => td.textContent), ["All", "Normal", "De Morgan", "IEEE"], "3-mode shared pin shows All");
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
   console.log("PASS 6a: LibraryInspector buildPinsTable shows Both for 2-mode De Morgan and All for 3+ modes");
 }
 

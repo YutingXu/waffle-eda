@@ -695,7 +695,7 @@ globalThis.WaffleSymbolWizard = (() => {
   }
 
   // ------------------------------------------------------------------ dialog
-  const footprintChoices = library => globalThis.WaffleSymbolEditor.footprintChoices(library, {uniquePads: true});
+  const footprintChoices = library => globalThis.WaffleSymbolEditor?.footprintChoices?.(library, {uniquePads: true}) || [];
 
   function open(ctx = {}) {
     const L = Lib(), ui = L.ui, el = ui.el;

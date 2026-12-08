@@ -671,18 +671,40 @@ globalThis.WaffleCatalogue = (() => {
     if (focus) [...host.querySelectorAll("[data-ref]")].find(n => n.dataset.ref === focus)?.focus();
     return nActive;
   }
+  // Pure grouping/row helpers shared with WaffleLibraryRows (library-ui.js).
+  const GROUP_ORDER = [...GROUPS.map(x => x[0]), "Other"];
+  const rankCat = c => { const i = LEAVES.indexOf(c); return i < 0 ? 1e3 : i; };
+  function groupByCategory(defs) {
+    const byGroup = new Map();
+    for (const d of defs) {
+      const r = rec(d);
+      let m = byGroup.get(r.group);
+      if (!m) byGroup.set(r.group, m = new Map());
+      let list = m.get(r.cat);
+      if (!list) m.set(r.cat, list = []);
+      list.push(d);
+    }
+    return [...byGroup.keys()].sort((a, b) => GROUP_ORDER.indexOf(a) - GROUP_ORDER.indexOf(b)).map(g => {
+      const cats = [...byGroup.get(g)].sort((a, b) => rankCat(a[0]) - rankCat(b[0]) || natural(a[0], b[0]));
+      return [g, cats, cats.reduce((n, c) => n + c[1].length, 0)];
+    });
+  }
+  function familyPackageRows(family, part) {
+    const labels = new Map();
+    for (const v of part.options) labels.set(v.packageName, (labels.get(v.packageName) || 0) + 1);
+    return part.options.map(v => {
+      const label = v.packageName || (v.def.symbol ? "Symbol only" : "Footprint");
+      const exactName = v.def.name === part.name ? "" : v.def.name;
+      const description = labels.get(v.packageName) > 1 ? [exactName, sourced(v.def), v.id].filter(Boolean).join(" · ") : exactName;
+      return {def: v.def, variant: {label, description, context: family.name + ", " + part.name}};
+    });
+  }
   // Rows grouped as group › category, each a <details>. Rows of a closed node are built when it
   // first opens; large categories show `cap` rows and a "Show more" button. o.open forces every
   // node open (while searching or filtering). Collapsed nodes are remembered per key.
   function tree(list, defs, row, o = {}) {
     // A broad result (thousands of parts) builds a few rows per category; "Show more" adds the rest.
-    const key = o.key || "list", cap = o.cap || (defs.length > 400 ? 24 : 150), byGroup = new Map();
-    for (const d of defs) {
-      const r = rec(d);
-      if (!byGroup.has(r.group)) byGroup.set(r.group, new Map());
-      const m = byGroup.get(r.group); if (!m.has(r.cat)) m.set(r.cat, []); m.get(r.cat).push(d);
-    }
-    const order = [...GROUPS.map(x => x[0]), "Other"], rankCat = c => { const i = LEAVES.indexOf(c); return i < 0 ? 1e3 : i; };
+    const key = o.key || "list", cap = o.cap || (defs.length > 400 ? 24 : 150);
     const node = (name, count, id, cls) => {
       const {node: d} = makeDisclosure(cls, name, count);
       d.open = !!o.open || !closed.has(key + "|" + id); d.dataset.category = name;
@@ -698,8 +720,7 @@ globalThis.WaffleCatalogue = (() => {
       };
       if (host.open) add(0, cap); else host.addEventListener("toggle", () => add(0, cap), {once: true});
     };
-    for (const g of [...byGroup.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b))) {
-      const cats = [...byGroup.get(g)].sort((a, b) => rankCat(a[0]) - rankCat(b[0]) || natural(a[0], b[0])), total = cats.reduce((n, c) => n + c[1].length, 0);
+    for (const [g, cats, total] of groupByCategory(defs)) {
       const gn = node(g, total, g, "cat-group");
       list.append(gn);
       if (cats.length === 1 && cats[0][0] === g) { fill(gn, cats[0][1]); continue; }
@@ -739,15 +760,8 @@ globalThis.WaffleCatalogue = (() => {
         for (const part of family.parts) {
           const n = part.options.length;
           branch(node, part.name, n + (n === 1 ? " package" : " packages"), [family.id, part.name], "cat-family-chip", reveals(part), chip => {
-            const labels = new Map();
-            for (const v of part.options) labels.set(v.packageName, (labels.get(v.packageName) || 0) + 1);
             const rows = el("div", null, "cat-family-packages");
-            for (const v of part.options) {
-              const label = v.packageName || (v.def.symbol ? "Symbol only" : "Footprint");
-              const exactName = v.def.name === part.name ? "" : v.def.name;
-              const description = labels.get(v.packageName) > 1 ? [exactName, sourced(v.def), v.id].filter(Boolean).join(" · ") : exactName;
-              rows.append(row(v.def, {label, description, context: family.name + ", " + part.name}));
-            }
+            for (const {def, variant} of familyPackageRows(family, part)) rows.append(row(def, variant));
             chip.append(rows);
           });
         }
@@ -970,5 +984,5 @@ globalThis.WaffleCatalogue = (() => {
   }
   return Object.freeze({fold, compact, natural, GROUPS, LEAVES, FACETS, SUPERSEDED, category, groupOf, groupFor, hidden, uniqueFootprints, fpKey,
     packageOf, facets, pinCount, mounting, matches, parse, query, prepare, queryPrepared, pick, find, get, summary, record: rec, built: () => built,
-    facetsUI: (...a) => hasDOM() ? facetsUI(...a) : 0, tree, componentTree, visibleRows, rowIcons, subtitle, preview, cancelPreview, render, clearFacets, state: stateOf});
+    facetsUI: (...a) => hasDOM() ? facetsUI(...a) : 0, tree, componentTree, groupByCategory, familyPackageRows, sourced, visibleRows, rowIcons, subtitle, preview, cancelPreview, render, clearFacets, state: stateOf});
 })();

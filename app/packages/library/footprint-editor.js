@@ -124,6 +124,68 @@ globalThis.WaffleFootprintEditor = (() => {
     hint.classList.remove("bad");
     return true;
   }
+  const sameProp = (items, k) => items.every(p => JSON.stringify(p[k]) === JSON.stringify(items[0][k])) ? items[0][k] : undefined;
+  const makeRowBox = (el, parent, cls = "fe-pair") => { const d = el("div", null, cls); parent.append(d); return d; };
+  function buildToolbar(ui, el, tools, ariaLabel, setTool) {
+    const bar = el("div", null, "fe-toolbar"), toolButtons = new Map();
+    bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", ariaLabel);
+    for (const [id, label, key] of tools) {
+      const b = ui.editorTool(label, key, () => setTool(id));
+      b.dataset.tool = id; toolButtons.set(id, b); bar.append(b);
+    }
+    return {bar, toolButtons};
+  }
+  function buildFooter(ui, el, {rotateLabel, onSave, onSavePlace, onCancel}) {
+    const footer = el("div", null, "lib-actions");
+    const saveButton = ui.button("Save", onSave, "lib-primary"), placeButton = ui.button("Save and place", onSavePlace);
+    ui.shortcut(saveButton, "Save", "Mod+S");
+    footer.append(ui.editorKeys(rotateLabel), ui.button("Cancel", onCancel), placeButton, saveButton);
+    return {footer, saveButton, placeButton};
+  }
+  function abortDrag(e, drag, clearDrag, restore, render) {
+    if (e.type === "lostpointercapture" && !drag) return;
+    const before = drag?.moved && drag.before;
+    clearDrag();
+    if (before) restore(before); else render();
+  }
+  function bindEditorKeys(dlg, o) {
+    dlg.addEventListener("keydown", e => {
+      if (o.ui.activationKey(e)) return;
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName), mod = e.metaKey || e.ctrlKey, k = e.key, low = k.toLowerCase();
+      if (mod && low === "s") { e.preventDefault(); o.save(false); return; }
+      if (typing) {
+        if (k === "Escape") { e.preventDefault(); e.target.blur(); o.canvas.focus(); return; }
+        o.onTypingKey?.(e, k);
+        return;
+      }
+      if (mod && low === "z") { e.preventDefault(); o.doUndo(!e.shiftKey); return; }
+      if (mod && low === "y") { e.preventDefault(); o.doUndo(false); return; }
+      if (k === "Escape") {
+        e.preventDefault();
+        if (o.getDrawing()) o.cancelDrawing();
+        else if (o.getTool() !== "select") o.setTool("select");
+        else if (o.hasSelection()) o.clearSelection();
+        else o.tryClose();
+        return;
+      }
+      if (k === " ") { e.preventDefault(); o.onSpace(); return; }
+      if (k === "Enter") { if (o.onEnter()) e.preventDefault(); return; }
+      if (mod && low === "a") { e.preventDefault(); o.selectAll(); return; }
+      if (k === "Delete" || k === "Backspace") { e.preventDefault(); o.onDelete(); return; }
+      if (k.startsWith("Arrow")) { e.preventDefault(); o.onArrow(k, e.shiftKey); return; }
+      if (o.onExtra?.(e, k, mod)) return;
+      if (mod || e.altKey) return;
+      const tk = o.tools.find(([, , key]) => key === k.toUpperCase())?.[0];
+      if (tk) { e.preventDefault(); o.setTool(tk); return; }
+      if (low === "f") { e.preventDefault(); o.stage.fit(); return; }
+      if (k === "+" || k === "=") o.stage.zoom(1.25);
+      else if (k === "-") o.stage.zoom(.8);
+    });
+  }
+  const undoCommands = (kind, detail, undo, redo, doUndo) => [
+    ...(undo.length ? [{key: "cmd:" + kind + ":undo", kind: "command", label: "Undo", detail, run: () => doUndo()}] : []),
+    ...(redo.length ? [{key: "cmd:" + kind + ":redo", kind: "command", label: "Redo", detail, run: () => doUndo(false)}] : [])
+  ];
   function renderChecksSection(host, {items, summary, tone, stats, listLabel, actions = [], onSelect, ui, el}) {
     host.replaceChildren();
     const k = globalThis.WaffleUIKit;
@@ -968,25 +1030,30 @@ globalThis.WaffleFootprintEditor = (() => {
     }
     return false;
   }
-  function shapeDistance(s, q) {
+  function shapeDistance(s, q, {fillDist = 0, textPad = .1, boxOpts} = {}) {
     if (s.kind === "circle") {
       const dist = Math.hypot(q[0] - s.x, q[1] - s.y);
-      return s.fill && dist <= s.r ? 0 : Math.abs(dist - s.r);
+      return s.fill && !boxOpts && dist <= s.r ? 0 : Math.abs(dist - s.r);
     }
-    if (s.kind === "text") { const b = shapeBox(s); return q[0] >= b[0] - .1 && q[0] <= b[2] + .1 && q[1] >= b[1] - .1 && q[1] <= b[3] + .1 ? 0 : Infinity; }
+    if (s.kind === "text") {
+      const b = shapeBox(s, boxOpts);
+      return q[0] >= b[0] - textPad && q[0] <= b[2] + textPad && q[1] >= b[1] - textPad && q[1] <= b[3] + textPad ? 0 : Infinity;
+    }
     if (!s.points?.length) return Infinity;
-    if (s.closed && s.fill && s.points.length >= 3 && pointInPolygon(q, s.points)) return 0;
+    if (s.closed && s.fill && s.points.length >= 3 && pointInPolygon(q, s.points)) return fillDist;
     const pts = s.closed ? [...s.points, s.points[0]] : s.points;
     if (pts.length === 1) return Math.hypot(q[0] - pts[0][0], q[1] - pts[0][1]);
     let d = Infinity;
     for (let i = 1; i < pts.length; i++) d = Math.min(d, A.nearSegment(q, pts[i - 1], pts[i]));
     return d;
   }
-  function shapeBox(s) {
+  function shapeBox(s, {pcbText = true, textSize = .8, textRatio = .62} = {}) {
     if (s.kind === "circle") return [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r];
     if (s.kind === "text") {
-      try { const b = globalThis.WafflePCBText?.hitBox(s); if (b?.length === 4 && b.every(Number.isFinite)) return b; } catch {}
-      const sz = s.size || .8, w = String(s.text || "").length * sz * .62, x0 = s.align === "center" ? s.x - w / 2 : s.align === "right" ? s.x - w : s.x; return [x0, s.y - sz, x0 + w, s.y];
+      if (pcbText) try { const b = globalThis.WafflePCBText?.hitBox(s); if (b?.length === 4 && b.every(Number.isFinite)) return b; } catch {}
+      const sz = s.size || textSize, w = String(s.text || "").length * sz * textRatio;
+      const x0 = s.align === "center" ? s.x - w / 2 : s.align === "right" ? s.x - w : s.x;
+      return [x0, s.y - sz, x0 + w, s.y];
     }
     return A.bounds(s.points);
   }
@@ -998,6 +1065,8 @@ globalThis.WaffleFootprintEditor = (() => {
         s.points = A.arcProjection(s.arc, 5);
       } else {
         s.points = s.points.map(move);
+        if (s.arc && Number.isFinite(s.arc.x)) { s.arc.x = r6(s.arc.x + dx); s.arc.y = r6(s.arc.y + dy); }
+        if (s.roundRect) { s.roundRect.x = r6(s.roundRect.x + dx); s.roundRect.y = r6(s.roundRect.y + dy); }
       }
     } else { s.x = r6(s.x + dx); s.y = r6(s.y + dy); }
   }
@@ -1318,27 +1387,13 @@ globalThis.WaffleFootprintEditor = (() => {
     const selectedShapes = () => [...selection.shapes].map(i => fp().shapes[i]).filter(Boolean);
 
     // ---------------- layout
-    const bar = el("div", null, "fe-toolbar"); bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Footprint tools");
     const TOOLS = [
-      ["select", "Select", "V"],
-      ["pad", "Pad", "P"],
-      ["customPad", "Custom pad", "U"],
-      ["array", "Array", "A"],
-      ["line", "Line", "L"],
-      ["arc", "Arc", "E"],
-      ["rect", "Rect", "R"],
-      ["circle", "Circle", "C"],
-      ["polygon", "Polygon", "O"],
-      ["pasteWindow", "Paste win", "W"],
-      ["text", "Text", "T"],
-      ["renumber", "Renumber", "N"],
-      ["measure", "Measure", "M"]
+      ["select", "Select", "V"], ["pad", "Pad", "P"], ["customPad", "Custom pad", "U"], ["array", "Array", "A"],
+      ["line", "Line", "L"], ["arc", "Arc", "E"], ["rect", "Rect", "R"], ["circle", "Circle", "C"],
+      ["polygon", "Polygon", "O"], ["pasteWindow", "Paste win", "W"], ["text", "Text", "T"],
+      ["renumber", "Renumber", "N"], ["measure", "Measure", "M"]
     ];
-    const toolButtons = new Map();
-    for (const [id, label, key] of TOOLS) {
-      const b = ui.editorTool(label, key, () => setTool(id)); b.dataset.tool = id;
-      toolButtons.set(id, b); bar.append(b);
-    }
+    const {bar, toolButtons} = buildToolbar(ui, el, TOOLS, "Footprint tools", setTool);
     bar.append(el("span", null, "fe-sep"));
     const layerSel = el("select", null, "ui-field"); layerSel.setAttribute("aria-label", "Drawing layer"); layerSel.title = "Layer for lines, arcs, rectangles, circles, polygons and text";
     for (const [k, l] of Object.entries(LAYERS)) layerSel.add(new Option(l.label, k));
@@ -1428,10 +1483,7 @@ globalThis.WaffleFootprintEditor = (() => {
     statusLine.append(coords, hint, viewSwitch);
     const centre = el("div", null, "fe-centre"); centre.append(stageWrap, statusLine);
     const body = el("div", null, "fe-body"); body.append(bar, centre, side);
-    const footer = el("div", null, "lib-actions");
-    const saveButton = ui.button("Save", () => save(false), "lib-primary"), placeButton = ui.button("Save and place", () => save(true));
-    ui.shortcut(saveButton, "Save", "Mod+S");
-    footer.append(ui.editorKeys("Rotate"), ui.button("Cancel", () => tryClose()), placeButton, saveButton);
+    const {footer, saveButton, placeButton} = buildFooter(ui, el, {rotateLabel: "Rotate", onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
     dlg.append(body, footer);
 
     // 3D preview interaction (orbit, pan, zoom) via WafflePointerDrag.follow (layer_lint compliant).
@@ -1778,11 +1830,7 @@ globalThis.WaffleFootprintEditor = (() => {
       }
     }
     canvas.addEventListener("dblclick", () => { if (drawing && ["line", "polygon", "customPad"].includes(drawing.kind)) finishDrawing(); });
-    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, e => {
-      if (e.type === "lostpointercapture" && !drag) return;
-      const before = drag?.moved && drag.before; drag = null; guideSession = null; guideResult = null;
-      if (before) restore(before); else stage.render();
-    });
+    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, e => abortDrag(e, drag, () => { drag = null; guideSession = null; guideResult = null; }, restore, () => stage.render()));
     canvas.addEventListener("pointerup", () => {
       if (drag?.move) { endMove(); }
       else if (drag?.marquee) {
@@ -1910,44 +1958,33 @@ globalThis.WaffleFootprintEditor = (() => {
     }
 
     // ---------------- keyboard
-    dlg.addEventListener("keydown", e => {
-      if (ui.activationKey(e)) return;
-      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
-      const modKey = e.metaKey || e.ctrlKey, k = e.key;
-      if (modKey && k.toLowerCase() === "s") { e.preventDefault(); save(false); return; }
-      if (modKey && k.toLowerCase() === "z") { if (typing) return; e.preventDefault(); doUndo(!e.shiftKey); return; }
-      if (modKey && k.toLowerCase() === "y") { if (typing) return; e.preventDefault(); doUndo(false); return; }
-      if (k === "Escape") {
-        e.preventDefault();
-        if (typing) { e.target.blur(); canvas.focus(); return; }
-        if (drawing) { drawing = null; stage.render(); return; }
-        if (tool !== "select") { setTool("select"); return; }
-        if (selection.pads.size || selection.shapes.size) { clearSelection(); renderProps(); stage.render(); return; }
-        tryClose(); return;
-      }
-      if (typing) { if (k === "Enter" && tool === "array" && e.target.closest(".fe-props")) { e.preventDefault(); createArray(); } return; }
-      if (k === " ") { e.preventDefault(); if (tool === "pad") { template.angle = ((template.angle || 0) + 90) % 360; stage.render(); } else rotateSelection(90); return; }
-      if (k === "Enter") { e.preventDefault(); if (drawing) finishDrawing(); else if (tool === "renumber") setTool("select"); else if (tool === "array") createArray(); return; }
-      if (modKey && k.toLowerCase() === "a") { e.preventDefault(); selection = {pads: new Set(fp().pads.keys()), shapes: new Set(fp().shapes.keys())}; renderProps(); stage.render(); return; }
-      if (modKey && k.toLowerCase() === "d") { e.preventDefault(); duplicateSelection(); return; }
-      if (k === "Delete" || k === "Backspace") { e.preventDefault(); deleteSelection(); return; }
-      if (k.startsWith("Arrow")) {
-        e.preventDefault();
-        const s = grid * (e.shiftKey ? 10 : 1), d = {ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s]}[k];
+    bindEditorKeys(dlg, {
+      ui, canvas, tools: TOOLS, stage, doUndo, save, tryClose,
+      getTool: () => tool, setTool, getDrawing: () => drawing, cancelDrawing: () => { drawing = null; stage.render(); },
+      hasSelection: () => selection.pads.size || selection.shapes.size,
+      clearSelection: () => { clearSelection(); renderProps(); stage.render(); },
+      selectAll: () => { selection = {pads: new Set(fp().pads.keys()), shapes: new Set(fp().shapes.keys())}; renderProps(); stage.render(); },
+      onTypingKey: (e, k) => { if (k === "Enter" && tool === "array" && e.target.closest(".fe-props")) { e.preventDefault(); createArray(); } },
+      onSpace: () => { if (tool === "pad") { template.angle = ((template.angle || 0) + 90) % 360; stage.render(); } else rotateSelection(90); },
+      onEnter: () => {
+        if (drawing) { finishDrawing(); return true; }
+        if (tool === "renumber") { setTool("select"); return true; }
+        if (tool === "array") { createArray(); return true; }
+        return false;
+      },
+      onDelete: deleteSelection,
+      onArrow: (k, shift) => {
+        const s = grid * (shift ? 10 : 1), d = {ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s]}[k];
         change(() => { for (const p of selectedPads()) movePadWithStack(p, d[0], d[1]); for (const sh of selectedShapes()) moveShape(sh, d[0], d[1]); });
-        return;
+      },
+      onExtra: (e, k, mod) => {
+        if (mod && k.toLowerCase() === "d") { e.preventDefault(); duplicateSelection(); return true; }
+        if (mod || e.altKey) return false;
+        if (k === "3") { e.preventDefault(); setViewMode(viewMode === "2d" ? "split" : viewMode === "split" ? "3d" : "2d"); return true; }
+        if (k === "g" || k === "G") { e.preventDefault(); grid = GRIDS[(GRIDS.indexOf(grid) + (k === "g" ? 1 : GRIDS.length - 1)) % GRIDS.length]; gridSel.value = grid; hint.textContent = "Grid " + grid + " mm"; return true; }
+        if ((k === "x" || k === "y") && (selection.pads.size + selection.shapes.size)) { e.preventDefault(); mirrorSelection(k === "x" ? 0 : 1); return true; }
+        return false;
       }
-      if (modKey || e.altKey) return;
-      const tk = TOOLS.find(([, , key]) => key === k.toUpperCase())?.[0];
-      if (tk) { e.preventDefault(); setTool(tk); return; }
-      if (k === "f" || k === "F") { e.preventDefault(); stage.fit(); return; }
-      if (k === "3") { e.preventDefault(); setViewMode(viewMode === "2d" ? "split" : viewMode === "split" ? "3d" : "2d"); return; }
-      if (k === "g") { e.preventDefault(); grid = GRIDS[(GRIDS.indexOf(grid) + 1) % GRIDS.length]; gridSel.value = grid; hint.textContent = "Grid " + grid + " mm"; return; }
-      if (k === "G") { e.preventDefault(); grid = GRIDS[(GRIDS.indexOf(grid) + GRIDS.length - 1) % GRIDS.length]; gridSel.value = grid; hint.textContent = "Grid " + grid + " mm"; return; }
-      if (k === "x" && selection.pads.size + selection.shapes.size) { e.preventDefault(); mirrorSelection(0); return; }
-      if (k === "y" && selection.pads.size + selection.shapes.size) { e.preventDefault(); mirrorSelection(1); return; }
-      if (k === "+" || k === "=") { stage.zoom(1.25); return; }
-      if (k === "-") { stage.zoom(.8); return; }
     });
     dlg.addEventListener("keydown", e => { if (e.key === " " && e.target === canvas) stage.spaceDown = true; });
     dlg.addEventListener("keyup", e => { if (e.key === " ") stage.spaceDown = false; });
@@ -2017,9 +2054,9 @@ globalThis.WaffleFootprintEditor = (() => {
 
     // ---------------- properties panel
     const field = ui.propertyFields(() => grid), section = ui.editorSection;
-    const rowBox = (parent, cls = "fe-pair") => { const d = el("div", null, cls); parent.append(d); return d; };
+    const rowBox = (parent, cls = "fe-pair") => makeRowBox(el, parent, cls);
     function padFields(parent, pads, apply, {isTemplate = false} = {}) {
-      const same = k => pads.every(p => JSON.stringify(p[k]) === JSON.stringify(pads[0][k])) ? pads[0][k] : undefined;
+      const same = k => sameProp(pads, k);
       const set = (k, v) => apply(p => { if (v === undefined) delete p[k]; else p[k] = v; });
       if (pads.length === 1 && !isTemplate) field(parent, "Number", pads[0].number, v => set("number", String(v).trim()), {title: "Pad designator. Several pads may share a number (they join one net)."});
       const pos = rowBox(parent);
@@ -2195,14 +2232,14 @@ globalThis.WaffleFootprintEditor = (() => {
         const s = section(props, "Pad array");
         const a = arraySpec, up = () => stage.render();
         field(s, "Type", a.type, v => { a.type = v; renderProps(); up(); }, {values: [["linear", "Linear"], ["circular", "Circular"], ["grid", "Grid"]]});
-        if (a.type === "linear") { field(s, "Count", a.count, v => { a.count = v; up(); }, {number: true, min: 1, unit: "ea", integer: true}); const pr = el("div", null, "fe-pair"); s.append(pr); field(pr, "Pitch X", a.dx, v => { a.dx = v; up(); }, {number: true}); field(pr, "Pitch Y", a.dy, v => { a.dy = v; up(); }, {number: true}); }
-        if (a.type === "circular") { field(s, "Count", a.count, v => { a.count = v; up(); }, {number: true, min: 1, unit: "ea", integer: true}); field(s, "Radius", a.radius, v => { a.radius = v; up(); }, {number: true, min: .01}); const pr = el("div", null, "fe-pair"); s.append(pr); field(pr, "Start °", a.startAngle, v => { a.startAngle = v; up(); }, {number: true, unit: "deg"}); field(pr, "Sweep °", a.sweep, v => { a.sweep = v; up(); }, {number: true, unit: "deg"}); field(s, "Rotate pads", a.rotate, v => { a.rotate = v; up(); }, {check: true}); }
+        if (a.type === "linear") { field(s, "Count", a.count, v => { a.count = v; up(); }, {number: true, min: 1, unit: "ea", integer: true}); const pr = rowBox(s); field(pr, "Pitch X", a.dx, v => { a.dx = v; up(); }, {number: true}); field(pr, "Pitch Y", a.dy, v => { a.dy = v; up(); }, {number: true}); }
+        if (a.type === "circular") { field(s, "Count", a.count, v => { a.count = v; up(); }, {number: true, min: 1, unit: "ea", integer: true}); field(s, "Radius", a.radius, v => { a.radius = v; up(); }, {number: true, min: .01}); const pr = rowBox(s); field(pr, "Start °", a.startAngle, v => { a.startAngle = v; up(); }, {number: true, unit: "deg"}); field(pr, "Sweep °", a.sweep, v => { a.sweep = v; up(); }, {number: true, unit: "deg"}); field(s, "Rotate pads", a.rotate, v => { a.rotate = v; up(); }, {check: true}); }
         if (a.type === "grid") {
-          const pr = el("div", null, "fe-pair"); s.append(pr); field(pr, "Rows", a.rows, v => { a.rows = v; up(); }, {number: true, min: 1, unit: "ea", integer: true}); field(pr, "Columns", a.cols, v => { a.cols = v; up(); }, {number: true, min: 1, unit: "ea", integer: true});
-          const pq = el("div", null, "fe-pair"); s.append(pq); field(pq, "Pitch X", a.pitchX, v => { a.pitchX = v; up(); }, {number: true}); field(pq, "Pitch Y", a.pitchY, v => { a.pitchY = v; up(); }, {number: true});
+          const pr = rowBox(s); field(pr, "Rows", a.rows, v => { a.rows = v; up(); }, {number: true, min: 1, unit: "ea", integer: true}); field(pr, "Columns", a.cols, v => { a.cols = v; up(); }, {number: true, min: 1, unit: "ea", integer: true});
+          const pq = rowBox(s); field(pq, "Pitch X", a.pitchX, v => { a.pitchX = v; up(); }, {number: true}); field(pq, "Pitch Y", a.pitchY, v => { a.pitchY = v; up(); }, {number: true});
           field(s, "Numbering", a.order, v => { a.order = v; up(); }, {values: [["rows", "Across rows"], ["columns", "Down columns"], ["snake", "Snake (zig-zag)"], ["alpha", "BGA style (A1, A2… B1)"]]});
         }
-        const pr = el("div", null, "fe-pair"); s.append(pr);
+        const pr = rowBox(s);
         field(pr, "First number", a.start, v => { a.start = String(v); up(); }); field(pr, "Step", a.step, v => { a.step = Math.round(v) || 1; up(); }, {number: true, unit: "", integer: true});
         const note = el("p", selectedPads()[0] ? "Template: pad " + selectedPads()[0].number + " (replaced by the array)." : "Template: the pad tool settings below.", "fe-note");
         note.append(...shortcutText(" Press {enter} to create.")); s.append(note);
@@ -2249,11 +2286,11 @@ globalThis.WaffleFootprintEditor = (() => {
         }), {values: Object.entries(LAYERS).map(([k, l]) => [k, l.title])});
         if (sh.kind !== "text") field(s, "Line width", sh.width ?? "", v => change(() => { sh.width = v; }), {number: true, min: 0});
         if (isArc) {
-          const ac = el("div", null, "fe-pair"); s.append(ac);
+          const ac = rowBox(s);
           field(ac, "Centre X", sh.arc.c[0], v => change(() => { sh.arc.c[0] = v; sh.points = A.arcProjection(sh.arc, 5); }), {number: true});
           field(ac, "Centre Y", sh.arc.c[1], v => change(() => { sh.arc.c[1] = v; sh.points = A.arcProjection(sh.arc, 5); }), {number: true});
           field(s, "Radius", sh.arc.r, v => change(() => { sh.arc.r = v; sh.points = A.arcProjection(sh.arc, 5); }), {number: true, min: .001});
-          const aa = el("div", null, "fe-pair"); s.append(aa);
+          const aa = rowBox(s);
           field(aa, "Start °", sh.arc.start, v => change(() => { sh.arc.start = v; sh.points = A.arcProjection(sh.arc, 5); }), {number: true, unit: "deg"});
           field(aa, "End °", sh.arc.end, v => change(() => { sh.arc.end = v; sh.points = A.arcProjection(sh.arc, 5); }), {number: true, unit: "deg"});
           field(s, "Counter-clockwise", !!sh.arc.ccw, v => change(() => { sh.arc.ccw = !!v; sh.points = A.arcProjection(sh.arc, 5); }), {check: true});
@@ -2264,7 +2301,7 @@ globalThis.WaffleFootprintEditor = (() => {
           const special = field(s, "Text", sh.text, v => change(() => { sh.text = v; }));
           special.setAttribute("list", "fe-special");
           const dl = el("datalist"); dl.id = "fe-special"; for (const v of [".Designator", ".Comment"]) dl.append(new Option(v, v)); s.append(dl);
-          const pr = el("div", null, "fe-pair"); s.append(pr);
+          const pr = rowBox(s);
           field(pr, "Height", sh.size ?? .8, v => change(() => { sh.size = v; }), {number: true, min: .05}); field(pr, "Rotation °", sh.angle ?? 0, v => change(() => { sh.angle = v; }), {number: true, unit: "deg"});
           field(s, "Align", sh.align || "left", v => change(() => { sh.align = v; }), {values: ["left", "center", "right"]});
         }
@@ -2526,8 +2563,7 @@ globalThis.WaffleFootprintEditor = (() => {
         if (id === "pad") setTool("select");
       },
       commands: () => [
-        ...(undo.length ? [{key: "cmd:footprint:undo", kind: "command", label: "Undo", detail: "Footprint Editor", run: () => doUndo()}] : []),
-        ...(redo.length ? [{key: "cmd:footprint:redo", kind: "command", label: "Redo", detail: "Footprint Editor", run: () => doUndo(false)}] : []),
+        ...undoCommands("footprint", "Footprint Editor", undo, redo, doUndo),
         {key: "cmd:footprint:toggle-3d", kind: "command", label: "Toggle 3D Preview", detail: "Footprint Editor", run: () => setViewMode(viewMode === "2d" ? "split" : "2d")}
       ]
     });
@@ -2561,6 +2597,6 @@ globalThis.WaffleFootprintEditor = (() => {
     arcFrom3Points, arcFromCenter, arcShape, filledPolygonShape,
     hexToBgr, bgrToHex, createExtrudedBody, createStepBody, listBodies3d, addBody3d, updateBody3d, removeBody3d,
     defaultCamera3D, build3DScene, project3DPoint, project3DScene, render3DPreview,
-    _shared: Object.freeze({localPoint, tracePath, createHistory, lifecycleOptions, isObsolete, syncPlaceButton, validateSave, renderChecksSection})
+    _shared: Object.freeze({localPoint, tracePath, createHistory, lifecycleOptions, isObsolete, syncPlaceButton, validateSave, renderChecksSection, sameProp, makeRowBox, buildToolbar, buildFooter, abortDrag, bindEditorKeys, undoCommands})
   });
 })();
