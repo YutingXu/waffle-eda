@@ -466,7 +466,7 @@ globalThis.WaffleInsightsUI = (() => {
     if (card && !card.hidden && card.contains(e.target)) return;
     if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) { return; }
     const p = paneOf(e.target), ins = p && host.tool() === "select" ? markerAt(p, e.clientX, e.clientY) : null;
-    if (!ins) { if (cardFor) closeCard(); return; }
+    if (!ins) { if (cardFor) closeCard({later: true}); return; }
     e.preventDefault(); e.stopPropagation();
     openCard(ins, p, {pinned: true});
   }
@@ -560,16 +560,22 @@ globalThis.WaffleInsightsUI = (() => {
     if (top + r.height > H - 8) top = Math.max(8 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), y - 12 - r.height); // below the title bar
     card.style.left = Math.round(left) + "px"; card.style.top = Math.round(top) + "px";
   }
+  let hideLater = null;
+  function hideCard(o) {
+    const surface = globalThis.WaffleSurfaceMotion;
+    if (surface) surface.popover(card, false, {instant: !!o.instant});
+    else card.hidden = true;
+  }
   function closeCard(o = {}) {
     canvasHover.cancel("insight"); canvasHover.release("insight");
     const had = !!cardFor;
     const canvas = cardCanvas?.isConnected ? cardCanvas : host?.canvas?.();
     cardFor = null; pinned = false; cardCanvas = null; cardPane = null;
     if (card) {
-      const surface = globalThis.WaffleSurfaceMotion;
-      if (surface) surface.popover(card, false, {instant: !!o.instant});
-      else card.hidden = true;
       card.dataset.preview = "";
+      // later: the card leaves in the next frame (a press on the board), unless it opened again before it.
+      if (o.later) hideLater ??= requestAnimationFrame(() => { hideLater = null; if (!cardFor) hideCard(o); });
+      else hideCard(o);
     }
     if (had) host?.invalidate?.();
     if (o.focus) canvas?.focus?.({preventScroll: true});

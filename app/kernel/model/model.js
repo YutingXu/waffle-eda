@@ -1249,8 +1249,8 @@ globalThis.Waffle = (() => {
   /** @param {{defs?: Map<string, Definition>, query?: (box: Box) => Item[], junctionCopies?: Map<string, JunctionItem>, avoidPinShorts?: boolean, selected?: Iterable<string>}} [options] */
   function transformPart(doc, item, def, change, wires, options = {}) {
     const {defs = new Map([[item.def, def]]), query, junctionCopies, avoidPinShorts = true, selected} = options;
-    const before = pins(item, def, doc.kind);
     if (doc.kind !== "schematic") {Object.assign(item, change); return [item];}
+    const before = pins(item, def, doc.kind);
     const angle = item.angle || 0, mirror = !!item.mirror;
     const turns = avoidPinShorts && ("mirror" in change && !!change.mirror !== mirror || "angle" in change && (change.angle || 0) !== angle);
     const chosen = selected ? new Set([item.id, ...selected]) : new Set([item.id]);

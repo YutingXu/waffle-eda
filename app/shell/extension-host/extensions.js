@@ -2479,12 +2479,12 @@ globalThis.WaffleExtensions = (() => {
       const kind = host.project().documents.find(d => d.id === host.documentId())?.kind;
       if (kind !== lastKind) { lastKind = kind; for (const id of kindWatchers) { const e = exts.get(id); if (e?.enabled && e.status === "inactive" && (e.manifest.activationEvents || []).includes("onDocumentKind:" + kind)) activate(id, "onDocumentKind:" + kind).catch(() => {}); } }
     }
-    // The `when` clauses are read once for a burst (many edits or selections in one task), when the task ends,
-    // and only when what they read (the kind of document, whether anything is selected) or the nodes that
-    // carry them changed since they were last read.
+    // The `when` clauses are read once for a burst (many edits or selections before a frame), in the next
+    // frame, and only when what they read (the kind of document, whether anything is selected) or the nodes
+    // that carry them changed since they were last read. A menu reads its own when it opens.
     if (whenNodes && doc && (name === "activeDocumentChanged" || name === "selectionChanged" || name === "documentChanged") && !whenAsked) {
       whenAsked = true;
-      Promise.resolve().then(() => {
+      (globalThis.requestAnimationFrame ? f => globalThis.requestAnimationFrame(f) : f => Promise.resolve().then(f))(() => {
         whenAsked = false; if (!whenNodes || !doc) return;
         const ctx = whenContext(), key = whenNodes + " " + ctx.pcb + " " + ctx.schematic + " " + ctx.selection;
         if (key !== whenRead) { whenRead = key; syncWhen(doc, ctx); }

@@ -732,6 +732,34 @@ async function conditionalExtensions(browser) {
     console.log("PASS conditional extension buttons belong to their kinds");
   } finally { await page.close(); }
 }
+// An installed extension's button with a `when` clause shows while the clause holds: it follows the
+// selection by the next frame.
+async function whenFollowsSelection(browser) {
+  const page = await open(browser);
+  try {
+    await page.evaluate(() => {
+      const manifest = {id:"test.whenbutton", name:"When Button", version:"1.0.0", apiVersion:1, main:"main.js", activationEvents:["onStartup"], permissions:["ui:command"],
+        contributes:{commands:[{command:"when.sel", title:"On Selection"}], menus:{activeBar:[{command:"when.sel", when:"selection"}]}}};
+      const files = {"waffle-extension.json":JSON.stringify(manifest), "main.js":'exports.activate = api => {api.commands.register("when.sel", () => {});};'};
+      globalThis.__install = WaffleLazy.need("WaffleExtensions").then(() => WaffleExtensions.install(files));
+    });
+    await page.waitForFunction(() => document.querySelector("dialog.ext-prompt[open]"), null, {timeout:20000});
+    await page.evaluate(() => [...document.querySelectorAll("dialog.ext-prompt[open] button")].find(b => b.textContent === "Install").click());
+    await page.waitForFunction(() => document.querySelector('#tools .ext-tool[data-command="when.sel"]'), null, {timeout:20000});
+    await settle(page);
+    const shown = () => page.evaluate(async () => {
+      for (let n = 0; n < 2; n++) await new Promise(r => requestAnimationFrame(r));
+      return !document.querySelector('#tools .ext-tool[data-command="when.sel"]').hidden;
+    });
+    await page.evaluate(() => WaffleNavHost.select([]));
+    assert.equal(await shown(), false, "hidden with nothing selected");
+    await page.evaluate(() => WaffleNavHost.select([WaffleNavHost.doc().items.find(i => i.kind === "part").id]));
+    assert.equal(await shown(), true, "shown once something is selected");
+    await page.evaluate(() => WaffleNavHost.select([]));
+    assert.equal(await shown(), false, "hidden again when the selection is cleared");
+    console.log("PASS an extension button's when clause follows the selection");
+  } finally { await page.close(); }
+}
 // [P2] A newcomer a full bar cannot take is written once, not on every pass.
 async function fullBarWrites(browser) {
   const page = await open(browser);
@@ -895,7 +923,7 @@ async function shots(browser) {
 
 async function run(browser) {
   const sections = {contract, toolbarsPage, sticky, overflow, icons, extensionsAndMacros, widgetsAndPower, settings,
-    overflowGroups, overflowKeyboard, iconsAfterKindSwitch, extensionFace, facesFollowGroups, facesFollowSettings, conditionalExtensions, fullBarWrites,
+    overflowGroups, overflowKeyboard, iconsAfterKindSwitch, extensionFace, facesFollowGroups, facesFollowSettings, conditionalExtensions, whenFollowsSelection, fullBarWrites,
     widgetsMenuFits, toolbarsFitsTouch, toolbarsKeepFocus, barKeepsToolState, orphanMenuCloses, shots};
   for (const [name, section] of Object.entries(sections)) if (!ONLY || ONLY.has(name)) await section(browser);
 }
