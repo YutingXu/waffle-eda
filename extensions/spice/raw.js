@@ -99,8 +99,17 @@ function parse(bytes, engine, analysis, design = {}) {
     else { col.signal.re.push(re); if (ac) col.signal.im.push(im); }
   }
   read.finish?.();
+  if (type === "noise") {
+    const pick = (re, idx) => (signals.find(s => re.test(s.name)) || signals[idx])?.re || x.map(() => 0);
+    const rmsOf = ys => { let s = 0; for (let i = 1; i < x.length; i++) s += 0.5 * (ys[i - 1] * ys[i - 1] + ys[i] * ys[i]) * Math.abs(x[i] - x[i - 1]); return Math.sqrt(Math.max(0, s)); };
+    const onoise = pick(/^(?:v\()?onoise/i, 0), inoise = pick(/^(?:v\()?inoise/i, 1);
+    const out = analysis.outPos ? (analysis.outNeg && analysis.outNeg !== "0" ? "v(" + analysis.outPos + "," + analysis.outNeg + ")" : "v(" + analysis.outPos + ")") : "";
+    return {type, analysis, title: h.fields.title || "", x, xName: "frequency", signals, warnings: [], stats: {},
+      onoise_spectrum: onoise, inoise_spectrum: inoise, onoise_total: rmsOf(onoise), inoise_total: rmsOf(inoise),
+      contributors: [], out, source: analysis.source || "", inputUnit: /^i/i.test(analysis.source || "") ? "A" : "V"};
+  }
   return {type, analysis, title: h.fields.title || "", x, warnings: [], stats: {},
-    ...(op ? {nodes, currents, devices: {}} : {xName: ac || type === "noise" ? "frequency" : type === "dc" ? analysis.source : "time", signals})};
+    ...(op ? {nodes, currents, devices: {}} : {xName: ac ? "frequency" : type === "dc" ? analysis.source : "time", signals})};
 }
 
 module.exports = {parse, decode};

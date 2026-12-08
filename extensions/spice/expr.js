@@ -24,6 +24,19 @@
   const E80 = Math.exp(80);
   const fail = m => { throw Error(m); };
 
+  // Strip a single balanced outer {...} or '...' wrapper without breaking multi-brace forms like "{a} + {b}".
+  function unquote(text) {
+    const s = String(text ?? "").trim();
+    if (s.length < 2) return s;
+    if (s[0] === "'" && s[s.length - 1] === "'" && s.indexOf("'", 1) === s.length - 1) return s.slice(1, -1).trim();
+    if (s[0] === "{" && s[s.length - 1] === "}") {
+      let d = 0;
+      for (let i = 0; i < s.length - 1; i++) { d += (s[i] === "{") - (s[i] === "}"); if (d <= 0) return s; }
+      return s.slice(1, -1).trim();
+    }
+    return s;
+  }
+
   // Deterministic Mulberry32 PRNG + Box-Muller Gaussian for seeded Monte Carlo runs.
   function makeRng(seed = 1) {
     let s = (Number(seed) >>> 0) || 1, spare = null;
@@ -60,11 +73,11 @@
       const rest = src.slice(i);
       let m;
       if ((m = /^((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(meg|mil|[tgkmunpf])?[a-z]*/i.exec(rest))) {
-        out.push({k: "num", v: Number(m[1]) * (m[2] ? SCALE[m[2].toLowerCase()] : 1)});
+        out.push({k: "num", v: Number(m[1]) * (m[2] ? SCALE[m[2].toLowerCase()] : 1), s: i, e: i + m[0].length});
       } else if ((m = /^[A-Za-z_][\w.$#]*/.exec(rest))) {
-        out.push({k: "id", v: m[0]});
+        out.push({k: "id", v: m[0], s: i, e: i + m[0].length});
       } else if ((m = /^(\*\*|<=|>=|==|!=|&&|\|\||[-+*/^()<>,?:!{}])/.exec(rest))) {
-        out.push({k: "op", v: m[0] === "{" ? "(" : m[0] === "}" ? ")" : m[0]});
+        out.push({k: "op", v: m[0] === "{" ? "(" : m[0] === "}" ? ")" : m[0], s: i, e: i + m[0].length});
       } else fail("Cannot read the expression at \"" + src.slice(i, i + 12) + "\".");
       i += m[0].length;
     }
@@ -103,15 +116,21 @@
       need("(");
       const names = [];
       for (;;) {
-        const t = tk[pos++];
-        if (!t || t.k === "op") fail(kind.toUpperCase() + "() needs a " + (kind === "v" ? "node" : "source") + " name.");
-        names.push(t.k === "num" ? String(t.v) : t.v);
+        const startPos = pos;
+        while (pos < tk.length && !(tk[pos].k === "op" && (tk[pos].v === "," || tk[pos].v === ")"))) {
+          if (tk[pos].k === "op" && !/^[-+!]$/.test(tk[pos].v)) break;
+          pos++;
+        }
+        if (pos === startPos) fail(kind.toUpperCase() + "() needs a " + (kind === "v" ? "node" : "source") + " name.");
+        const raw = src.slice(tk[startPos].s, tk[pos - 1].e).trim();
+        if (!raw || /\s/.test(raw)) fail(kind.toUpperCase() + "() needs a valid " + (kind === "v" ? "node" : "source") + " name.");
+        names.push(raw);
         if (take(")")) break;
         need(",");
       }
       if (kind === "i" && names.length !== 1) fail("I() takes one source name.");
       if (names.length > 2) fail("V() takes one or two node names.");
-      const ref = n => (/^(0|gnd)$/i.test(n) ? {k: "num", v: 0} : {k: "var", i: variable(kind, n)});
+      const ref = n => (/^(0|gnd!?)$/i.test(n) ? {k: "num", v: 0} : {k: "var", i: variable(kind, n)});
       return node(names.length === 1 ? ref(names[0]) : {k: "bin", op: "-", l: ref(names[0]), r: ref(names[1])});
     }
     function primary() {
@@ -260,14 +279,12 @@
 
   // Evaluate a constant parameter/card expression (may reference .param, .func, temp, and MC functions).
   function evalParam(text, params = {}, options = {}) {
-    let src = String(text ?? "").trim();
-    if (/^\{[^]*\}$/.test(src) || /^'[^]*'$/.test(src)) src = src.slice(1, -1).trim();
-    const parsed = parse(src, {funcs: options?.funcs});
+    const parsed = parse(unquote(text), {funcs: options?.funcs});
     if (parsed.vars.length) fail("Parameter expression cannot reference circuit V() or I() nodes.");
     return compile(parsed, params, options)([], {time: 0, temp: options?.temp ?? 27}).v;
   }
 
-  const api = {parse, compile, evalParam, makeRng, sampleFrac, LIMITS};
+  const api = {parse, compile, evalParam, makeRng, sampleFrac, unquote, LIMITS};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpiceExpr = api;
 })();

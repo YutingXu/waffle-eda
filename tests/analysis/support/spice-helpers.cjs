@@ -16,6 +16,7 @@ function solve(f, lo, hi) {
 
 const pin = (number, name, net) => ({number: String(number), ...(name != null ? {name} : {}), ...(net != null ? {net} : {})});
 const comp = (id, ref, value, pins, extra) => ({id, ref, value, pins, ...extra});
+const twoPin = (id, ref, value, a, b, extra) => comp(id, ref, value, [pin(1, "1", a), pin(2, "2", b)], extra);
 const vsrc = (id, ref, value, net) => comp(id, ref, value, [pin(1, "+", net), pin(2, "-", "GND")]);
 const divDeck = (r1, r2, extra = "") => `* div\nV1 in 0 10\nR1 in out ${r1}\nR2 out 0 ${r2}\n${extra ? extra + "\n" : ""}.op\n.end`;
 
@@ -24,4 +25,4 @@ const walkPanel = (v, f) => {
   else if (v && typeof v === "object") { f(v); walkPanel(v.children, f); }
 };
 
-module.exports = {near, solve, pin, comp, vsrc, divDeck, walkPanel};
+module.exports = {near, solve, pin, comp, twoPin, vsrc, divDeck, walkPanel};

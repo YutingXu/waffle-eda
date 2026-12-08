@@ -5,8 +5,8 @@
 // node tests/analysis/spice.cjs, or scripts/test-jsc.sh spice
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-const {near: nearCheck, solve, pin, comp: mkComp, walkPanel} = require("./support/spice-helpers.cjs");
-const S = require("../../extensions/spice/spice.js"), X = require("../../extensions/spice/export.js"), VT = S.VT;
+const {near: nearCheck, solve, pin, comp: mkComp, twoPin, walkPanel} = require("./support/spice-helpers.cjs");
+const S = require("../../extensions/spice/spice.js"), X = require("../../extensions/spice/export.js"), EX = require("../../extensions/spice/expr.js"), VT = S.VT;
 const rows = [];
 const near = (name, got, want, tol, abs = 0) => nearCheck(name, got, want, tol, abs, rows);
 const sim = (text, an, o) => S.simulate(text, an, o);
@@ -18,9 +18,9 @@ for (const [s, want, msg] of [["4.7k", 4700], ["10meg", 1e7], ["2.2uF", 2.2e-6],
   assert.equal(S.num(s), want, msg);
 assert.ok(Number.isNaN(S.num("abc")));
 {
-  const d = S.parse("title line\nR1 a b\n+ 1k ; trailing comment\n* comment\n.model dm D(IS=1e-15 N=2)\n.tran 1u 1m\n.end\nR9 junk");
+  const d = S.parse("title line\nR1 a b\n+ 1k ; trailing comment\n* comment\n.model dm D(IS=1e-15 N=2 mfg=OnSemi)\n.ic v(a)=1, v(b)=2\n.tran 1u 1m\n.end\nR9 junk");
   assert.equal(d.title, "title line"); assert.equal(d.elements.length, 1); assert.deepEqual(d.elements[0].tokens, ["R1", "a", "b", "1k"]);
-  assert.equal(d.models.dm.params.is, 1e-15); assert.equal(d.analyses[0].tstop, 1e-3);
+  assert.equal(d.models.dm.params.is, 1e-15); assert.equal(d.models.dm.params.mfg, undefined); assert.deepEqual(d.ic, {a: 1, b: 2}); assert.equal(d.analyses[0].tstop, 1e-3);
   for (const [fn, re] of [
     [() => S.parse("t\nZ1 a b 1"), /unsupported element Z1/], [() => sim("t\nV1 a 0 1\nV2 a 0 2\n.op"), /singular/],
     [() => sim("t\nV1 a 0 1\nD1 a 0 nomodel\n.op"), /no \.model nomodel/], [() => sim("t\nV1 a 0 1\nR1 a 0 1k\nX1 a 0 MISSING\n.op"), /no \.subckt MISSING/]
@@ -44,6 +44,9 @@ assert.ok(Number.isNaN(S.num("abc")));
   near("B I = 1m·tanh(V(a)) into 1k", sim("tanh\nV1 a 0 3\nB1 0 b I=1m*tanh(V(a))\nR1 b 0 1k\n.op").nodes.b, Math.tanh(3), 1e-6);
   near("B V = I(Vs)·1k", sim("sense\nV1 a 0 1\nVs a b 0\nR1 b 0 1k\nB1 c 0 V=I(Vs)*1k\nR2 c 0 1\n.op").nodes.c, 1, 1e-6);
   near("B in a subcircuit with a .param", sim("param\n.param gain=3\n.subckt amp i o\nB1 o 0 V={gain}*V(i)\n.ends\nV1 a 0 1\nX1 a b amp\nR1 b 0 1k\n.op").nodes.b, 3, 1e-9);
+  near("B multi-brace {a}*V(i)+{b}", sim("* mb\n.param a=2 b=3\nV1 in 0 1\nB1 out 0 V={a}*V(in)+{b}\nR1 out 0 1k\n.op").nodes.out, 5, 1e-9);
+  near("evalParam multi-brace {a}+{b}", EX.evalParam("{a} + {b}", {a: 2, b: 3}), 5, 1e-9);
+  near("B raw node names V(3V3)/V(01)/V(IN+)", sim("* raw\nV1 3V3 0 3.3\nV2 01 0 5\nV3 IN+ 0 2.5\nB1 out 0 V=V(3V3)+V(01)+V(IN+)\nR1 out 0 1k\n.op").nodes.out, 10.8, 1e-9);
   for (const [f, want] of [["limit(V(x)+1, 0, 0.5)", 0.5], ["table(V(x), 0, 0, 1, 2)", 0], ["-pwr(V(x)-1, 3)", solve(x => x + Math.pow(x - 1, 3), -2, 2)], ["max(0.3, 0.5*V(x))", 0.3], ["if(V(x) > 10, 1, 0.25)", 0.25], ["sqrt(abs(V(x)))*0 + exp(0)/4", 0.25]])
     near("B " + f, sim("fixed point\nB1 x 0 V={" + f + "}\nR1 x 0 1k\n.op").nodes.x, want, 1e-6, 1e-9);
   const vd = solve(x => 1e-14 * (Math.exp(x / VT) - 1) - (1 - x) / 1e3, 0, 1);
@@ -144,15 +147,16 @@ assert.ok(Number.isNaN(S.num("abc")));
 // ------------------------------------------------------------------ schematic → netlist
 {
   const comp = (id, ref, value, pins) => mkComp(id, ref, value, pins, {definition: ""});
+  const p2 = (id, ref, value, a, b) => twoPin(id, ref, value, a, b, {definition: ""});
   const netlist = {components: [
-    comp("v", "V1", "", [pin(1, "+", "IN"), pin(2, "−", "GND")]), comp("r", "R1", "4k7", [pin(1, "1", "IN"), pin(2, "2", "MID")]),
-    comp("c", "C1", "100nF", [pin(1, "1", "MID"), pin(2, "2", "GND")]), comp("rm", "R2", "1M", [pin(1, "1", "MID"), pin(2, "2", "GND")]),
+    comp("v", "V1", "", [pin(1, "+", "IN"), pin(2, "−", "GND")]), p2("r", "R1", "4k7", "IN", "MID"),
+    p2("c", "C1", "100nF", "MID", "GND"), p2("rm", "R2", "1M", "MID", "GND"),
     comp("d", "D1", "1N4148", [pin(1, "K", "OUT"), pin(2, "A", "MID")]), comp("q", "Q1", "2N3906", [pin(1, "E", "IN"), pin(2, "B", "MID"), pin(3, "C", "OUT")]),
     comp("m", "M1", "BSS138", [pin(1, "G", "MID"), pin(2, "S", "GND"), pin(3, "D", "OUT")]),
     comp("u", "U1", "LM358", [pin(1, "OUT", "OUT"), pin(2, "−IN", "OUT"), pin(3, "+IN", "MID"), pin(4, "V−", "GND"), pin(8, "V+", "IN")]),
-    comp("j", "J1", "Header", [pin(1, "1", "IN"), pin(2, "2", "GND")]), comp("dnp", "R9", "10k", [pin(1, "1", "IN"), pin(2, "2", "OUT")]),
-    comp("x", "X1", "", [pin(1, "1", "OUT"), pin(2, "2", "My Net(1)")]), comp("led", "LED1", "LED", [pin(1, "A", "OUT"), pin(2, "K", "GND")]),
-    comp("tpl", "R5", "1k", [pin(1, "1", "OUT"), pin(2, "2", "GND")])
+    p2("j", "J1", "Header", "IN", "GND"), p2("dnp", "R9", "10k", "IN", "OUT"),
+    p2("x", "X1", "", "OUT", "My Net(1)"), comp("led", "LED1", "LED", [pin(1, "A", "OUT"), pin(2, "K", "GND")]),
+    p2("tpl", "R5", "1k", "OUT", "GND")
   ]};
   const parts = [
     {id: "v", ref: "V1", parameters: {DC: "5", AC: "1", "AC Phase": "0", PULSE: "0 5 0 1u 1u 1m 2m"}},
@@ -187,8 +191,8 @@ assert.ok(Number.isNaN(S.num("abc")));
   assert.ok(bad.omitted.some(o => o.ref === "Q2" && /which pin/.test(o.reason)) && bad.omitted.some(o => o.ref === "V2" && /no source value/.test(o.reason)) && bad.warnings.some(w => /Spice\.Pins/.test(w)));
   assert.match(bad.elements.find(e => e.ref === "Q3").line, /^Q3 A B 0 NPN$/);
   const roles = [{number: "1", name: "1", fn: "K", net: "GND"}, {number: "2", name: "2", fn: "A", net: "BIAS"}];
-  const mapped = X.exportNetlist({netlist: {components: [comp("d", "D4", "", roles), comp("x", "U3", "", roles)]}, parts: [{id: "d", ref: "D4"}, {id: "x", ref: "U3", parameters: {Spice: "DUT", "Spice.Lib": ".subckt DUT A K\nRpass A K 1k\n.ends DUT"}}]});
-  assert.match(mapped.text, /^D4 BIAS 0 D$/m); assert.match(mapped.text, /^XU3 BIAS 0 DUT$/m);
+  const mapped = X.exportNetlist({netlist: {components: [comp("d", "D4", "", roles), comp("x", "U3", "", roles)]}, parts: [{id: "d", ref: "D4"}, {id: "x", ref: "U3", parameters: {Spice: "DUT", "Spice.Lib": ".subckt DUT A K\nB1 A K I=if(V(A)>1 || V(K)>1, 1m, 0)\nRpass A K 1k\n.ends DUT"}}]});
+  assert.match(mapped.text, /^D4 BIAS 0 D$/m); assert.match(mapped.text, /^XU3 BIAS 0 DUT$/m); assert.ok(mapped.text.includes("V(A)>1 || V(K)>1"));
 }
 
 // ------------------------------------------------------------------ the extension in the host
@@ -328,6 +332,9 @@ const done = (async () => {
   cov = await E.execute("spice.coverage");
   assert.equal(u1().rung, "Generic"); assert.equal(u1().template, "opamp@1"); assert.ok(u1().defaults >= 3);
   assert.equal((await E.execute("spice.simulate", {analysis: "op", netlist: "* t\nV1 a 0 1\nR1 a 0 1k\n.op"})).nodes.a, 1);
+  // Raw netlist simulation must not be filtered by stale schematic UI probes.
+  const rawTran = await E.execute("spice.simulate", {analysis: "tran", tstep: "10u", tstop: "100u", netlist: "* raw\nV1 in 0 5\nR1 in out 1k\nR2 out 0 1k\n.tran 10u 100u\n.end"});
+  assert.ok(Array.isArray(rawTran.signals.out) && rawTran.signals.out.length > 0);
   await E.execute("spice.modelWizard", "U1");
   const pre = await E.execute("spice.wizardPreview", {f_GBW: "2 MHz", s_GBW: "datasheet", p_GBW: "5", f_Rails: "RRO", s_Rails: "user", f_Supply: "±5 V", s_Supply: "datasheet", p_Supply: "1", f_SR: "1.5 V/µs", s_SR: "datasheet", p_SR: "5"});
   assert.ok(pre.passed && pre.measures.some(m => m.key === "GBW" && m.ok) && pre.measures.some(m => m.key === "SR" && m.ok));

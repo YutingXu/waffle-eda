@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const {near, divDeck} = require("./support/spice-helpers.cjs");
 const S = require("../../extensions/spice/spice.js"), X = require("../../extensions/spice/export.js");
-const Wasm = require("../../extensions/spice/ngspice-wasm.js"), Raw = require("../../extensions/spice/raw.js");
+const Wasm = require("../../extensions/spice/ngspice-wasm.js"), Raw = require("../../extensions/spice/raw.js"), Ext = require("../../extensions/spice/external.js");
 const KB = 1.380649e-23, QE = 1.602176634e-19;
 const assertSerializable = (res, label) => {
   assert.doesNotThrow(() => JSON.stringify(res), label + " JSON");
@@ -40,6 +40,8 @@ const assertSerializable = (res, label) => {
   near("late .func top-level B", lf.nodes.out, 7.5, 1e-9); near("late .func inside .subckt B", lf.nodes.subout, 6.0, 1e-9);
   const wr = S.simulate(divDeck("{mc(1k, 0.2)}", "{wc(1k, 0.2)}", ".step param run 1 6 1"));
   assert.ok(new Set(wr.steps.map(s => s.result.nodes.out.toFixed(6))).size >= 3);
+  const fStoch = S.simulate(divDeck("{jitter(1k)}", "1k", ".func jitter(v) = mc(v, 0.2)\n.step param run 1 6 1"));
+  assert.ok(new Set(fStoch.steps.map(s => s.result.nodes.out.toFixed(6))).size >= 3);
   const deep = S.simulate("* deep param chain\n.param a={b+1} b={c+1} c={d+1} d={e+1} e={f+1} f=1\nV1 in 0 {a}\nR1 in 0 1k\n.op");
   near("6-deep .param chain", deep.nodes.in, 6, 1e-9);
 }
@@ -60,6 +62,7 @@ const assertSerializable = (res, label) => {
   assert.equal(f.fourier.length, 1); const f0 = f.fourier[0];
   near(".four DC", f0.dc, 0.5, 1e-3); near(".four fundamental", f0.harmonics[0].mag, 1.0, 2e-3);
   near(".four 2nd ~ 0", f0.harmonics[1].mag, 0, 0, 5e-3); near(".four 3rd", f0.harmonics[2].mag, 0.1, 3e-3); near(".four THD = 10%", f0.thd, 10.0, 2e-2);
+  assert.match(S.fourier(f, {freq: 0, signals: ["v(out)"]})[0].error, /positive/);
 }
 
 // ------------------------------------------------------------------ 5. .meas (tran, ac compound db, rms/avg/integ, failure, large array)
@@ -79,6 +82,11 @@ const assertSerializable = (res, label) => {
   const xs = Array.from({length: 160000}, (_, i) => i * 1e-6), ys = Array.from({length: 160000}, (_, i) => Math.sin(i * 0.01) * 5);
   const bigM = S.evaluateMeasures({type: "tran", x: xs, signals: [{name: "v(out)", kind: "v", re: ys}]}, {measures: ["MAX", "MIN", "PP"].map(op => ({analysis: "tran", name: op, spec: op + " v(out)"})), funcs: {}}, {});
   assert.ok(bigM.every(x => x.ok)); near("large-array vpp", bigM[2].value, 10, 1e-3);
+  // Descending DC sweep AVG/RMS/INTEG & flat-target CROSS edge case
+  const descM = S.simulate("* desc\nV1 in 0 5\nR1 in 0 1k\n.dc V1 5 1 1\n.meas dc vavg avg v(in)\n.meas dc vint integ v(in)\n.end").measures;
+  near("desc dc avg", descM[0].value, 3, 1e-9); near("desc dc integ", descM[1].value, 12, 1e-9);
+  const flatM = S.evaluateMeasures({type: "tran", x: [0, 1, 2, 3], signals: [{name: "v(a)", kind: "v", re: [1, 1, 1, 1]}]}, {measures: [{analysis: "tran", name: "c", spec: "when v(a)=1 cross=1"}], funcs: {}}, {});
+  assert.equal(flatM[0].ok, false);
 }
 
 // ------------------------------------------------------------------ 6. Monte Carlo & 7. S/W/K
@@ -112,8 +120,15 @@ const assertSerializable = (res, label) => {
   assert.throws(() => Wasm.buildBatchDeck("t\nV1 a 0 1\n", {type: "tran", tstep: "1u\n.control", tstop: "1m"}), /analysis card/i);
   const cont = Wasm.sanitizeDeck("t\n.control\n+ shell id\n.endc\n.include\n+ /etc/passwd\nV1 a 0 1\n.op");
   assert.ok(!/shell|passwd/i.test(cont.lines.join("\n")) && cont.stripped.length >= 2);
-  const nr = Raw.parse(new TextEncoder().encode("Title: n\nPlotname: Noise Spectral Density Curves\nFlags: real\nNo. Variables: 3\nNo. Points: 1\nVariables:\n\t0\tfrequency\tfrequency\n\t1\tonoisespectrum\tvoltage\n\t2\tinoisespectrum\tvoltage\nValues:\n 0\t1000\n\t1e-16\n\t2e-16\n"), "ngspice", {type: "noise"});
+  const nr = Raw.parse(new TextEncoder().encode("Title: n\nPlotname: Noise Spectral Density Curves\nFlags: real\nNo. Variables: 3\nNo. Points: 2\nVariables:\n\t0\tfrequency\tfrequency\n\t1\tonoisespectrum\tvoltage\n\t2\tinoisespectrum\tvoltage\nValues:\n 0\t1000\n\t1e-8\n\t2e-8\n1\t2000\n\t1e-8\n\t2e-8\n"), "ngspice", {type: "noise", outPos: "out", source: "V1"});
   assert.deepEqual([nr.type, nr.xName, nr.signals.map(s => s.name)], ["noise", "frequency", ["onoisespectrum", "inoisespectrum"]]);
+  near("raw.js noise onoise_total", nr.onoise_total, 1e-8 * Math.sqrt(1000), 1e-9);
+  assert.deepEqual([nr.out, nr.source, nr.inputUnit], ["v(out)", "V1", "V"]);
+  // external.js deckFor allows .param expressions with spaces/parens, B+.func, noiseless R, 3-inductor K, and rejects bad B cleanly
+  const extDecks = [], extApi = {external: {run: async (_e, {files}) => { extDecks.push(files["deck.cir"]); return {exitCode: 0, files: [{name: "deck.raw", bytes: new TextEncoder().encode("Title: t\nPlotname: Operating Point\nFlags: real\nNo. Variables: 1\nNo. Points: 1\nVariables:\n\t0\tv(a)\tvoltage\nValues:\n 0\t1\n")}], stdout: "", stderr: "", durationMs: 1}; }}};
+  await Ext.run(extApi, "ngspice", "* ext\n.func dbl(x) = 2*x\n.param r = {1k + 2k} f = sin(0)\nV1 a 0 1\nR1 a 0 {r} noiseless\nB1 b 0 V=dbl(V(a))\nR2 b 0 1k\nL1 c 0 1m\nL2 d 0 1m\nL3 e 0 1m\nK1 L1 L2 L3 0.9\n.op", {type: "op"}, {});
+  assert.ok(extDecks.length === 1 && extDecks[0].includes("K1 L1 L2 L3 0.9"));
+  await assert.rejects(() => Ext.run(extApi, "ngspice", "* badB\nB1 a 0 V=1+\n.op", {type: "op"}, {}), /Unsupported card: B1/);
 
   const ms = Wasm.parseMeasures("Doing analysis\nvmax = 3.2981e+00\nt_rise = 2.19e-03\n");
   assert.equal(ms.length, 2); near("parsed ngspice .meas", ms[0].value, 3.2981, 1e-6);
@@ -154,6 +169,7 @@ const assertSerializable = (res, label) => {
   };
   const cmds1 = boot(), out = await cmds1.get("spice.simulate")({analysis: "op", netlist: divDeck("{Rtop}", "10k"), directives: [".param Rtop=30k", ".meas op v_out FIND V(out) AT=0"]});
   near("spice.simulate injects args.directives", out.nodes.out, 2.5, 1e-6); assert.ok(out.netlist.includes(".param Rtop=30k"));
+  assert.equal(out.measures[0].ok, true); near(".meas op FIND AT=0", out.measures[0].value, 2.5, 1e-6);
   const fields6D = {temp: "85", stepCard: ".step param k list 1 2", measCards: ".meas op v1 FIND v(out)", mcMode: "uniform", mcRuns: 12, mcSeed: 42};
   await cmds1.get("spice.analysis")("noise");
   await cmds1.get("spice.saveBench")({name: "Noise6D", outPos: "OUT", outNeg: "0", source: "V1", sweep: "dec", points: 5, fstart: "100", fstop: "10k", ...fields6D});

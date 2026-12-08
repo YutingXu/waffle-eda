@@ -42,8 +42,8 @@ require("../../app/packages/spice/spice-import-ui.js");
 
 // ------------------------------------------------------------------ 2. Dialects: PSpice TABLE/VSWITCH, LTspice parasitics/A1/VDMOS/.machine, HSPICE .protect/$
 {
-  const r = V.importText("* table\n.subckt CLAMP a b\nE1 b 0 TABLE {V(a)} = (0, 0) (1, 2) (5, 2)\nS1 a b a 0 SMOD\n.model SMOD VSWITCH(RON=1 ROFF=1G VON=2 VOFF=1)\n.ends");
-  assert.ok(r.ok && /table\(V\(a\),0,0,1,2,5,2\)/.test(r.text) && /\.model SMOD SW/.test(r.text));
+  const r = V.importText("* table\n.subckt CLAMP a b\nE1 b 0 TABLE {V(a)} = (0, 0) (1, 2) (5, 2)\nE2 b 0 VALUE={V(a)}+{V(b)}\nS1 a b a 0 SMOD\n.model SMOD VSWITCH(RON=1 ROFF=1G VON=2 VOFF=1)\n.ends");
+  assert.ok(r.ok && /table\(V\(a\),0,0,1,2,5,2\)/.test(r.text) && /BE2 b 0 V=\{\{V\(a\)\}\+\{V\(b\)\}\}/.test(r.text) && /\.model SMOD SW/.test(r.text));
   const rLt = V.importText("* LTspice\n.subckt CAP_ESL 1 2\nC1 1 2 10u Rser=50m Lser=2n Cpar=1p\nA1 1 0 0 0 0 0 2 0 AND\n.ends\n");
   assert.deepEqual([rLt.ok, rLt.dialect, rLt.unsupported.length], [true, "ltspice", 1]);
   assert.match(rLt.text, /RC1_ser\s+1\s+(\S+)\s+50m[\s\S]*LC1_ser\s+\1\s+(\S+)\s+2n[\s\S]*C1\s+\2\s+2\s+10u/);
@@ -59,10 +59,11 @@ require("../../app/packages/spice/spice-import-ui.js");
 
 // ------------------------------------------------------------------ 3. Encrypted refusal & unified security denylist
 {
-  for (const sample of ["* vendor\n$CDNENCSTART\nAABBCCDD\n", "* LTspice Encrypted File\n* Begin:\n0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF\n", "* hs\n.prot freelist\nmetaencrypt\n", "abc\u0000def"]) {
+  for (const sample of ["* vendor\n$CDNENCSTART\nAABBCCDD\n", "* LTspice Encrypted File\n* Begin:\n0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF\n", "* hs\n.prot freelist\nmetaencrypt\n", "abc\u0000def", " ".repeat(5000) + "\u0000"]) {
     const r = V.importText(sample);
     assert.deepEqual([r.ok, r.encrypted, r.suggestGeneric], [false, true, true]);
   }
+  assert.equal(V.importText("* t\n.model D1 D(IS=1e-14)\u0007\n").ok, false);
   const nasty = "* malicious\n.inc /etc/passwd\n.include /etc/hosts\n.lib /tmp/evil.lib\n.control\nshell id\n.endc\ncodemodel bad.cm\n.csdf\nwrdata /tmp/out.txt v(out)\nwrite /tmp/raw.raw all\nprint v(out)\nplot v(out)\nV1 in 0 1\nR1 in out 1k\nR2 out 0 1k\n.end";
   const forbidRe = /\.inc\b|\.include\b|\.lib\b|\.control\b|\bcodemodel\b|\.csdf\b|\bwrdata\b|\bwrite\b|\bprint\b|\bplot\b|\bshell\b/i;
   const vRes = V.importText(nasty), wRes = Wasm.sanitizeDeck(nasty);
@@ -115,5 +116,13 @@ require("../../app/packages/spice/spice-import-ui.js");
   const bDef = {id: "d-sym", name: "BUF", symbol: {pins: [pin(1, "in"), pin(2, "out")]}}, tmpProj = {library: [bDef]};
   const spec = WaffleSpiceImportUI.applyImport(tmpProj, bDef, {parsed: V.importText("* t\n.subckt BUF in out\nE1 out 0 in 0 1\n.ends\n"), kind: "subckt", name: "BUF", subckt: "BUF", pinMap: {"1": "in", "2": "out"}, embedInProject: true, allowEmbed: false, shareAck: true});
   assert.ok(spec.modelText.includes(".subckt BUF") && spec.modelRef === undefined && tmpProj.simulation === undefined);
+
+  // VDMOS library model on Q1 exports as M MOSFET; pinTies does not bleed onto numeric port names
+  const vdDef = {id: "d-vd", name: "FET", spiceModel: {name: "MYFET", kind: "model", modelText: ".model MYFET VDMOS(Vto=1.5 Kp=1)"}};
+  const vdNl = X.exportNetlist({netlist: {components: [comp("q1", "Q1", "FET", [pin(1, "D", "D"), pin(2, "G", "G"), pin(3, "S", "GND")])]}, parts: [{id: "q1", ref: "Q1", def: vdDef.id}], defs: [vdDef]});
+  assert.equal(vdNl.elements.find(e => e.ref === "Q1")?.line, "MQ1 D G 0 0 MYFET");
+  const npDef = {id: "d-np", name: "NP", spiceModel: {name: "NP", kind: "subckt", subckt: "NP", modelText: ".subckt NP 3 1 2\nR1 3 1 1k\nR2 1 2 1k\n.ends", pinMap: {"2": "2"}, pinTies: {"1": "0"}}};
+  const npNl = X.exportNetlist({netlist: {components: [comp("u1", "U1", "NP", [pin(1, "A", "IN"), pin(2, "B", "OUT")])]}, parts: [{id: "u1", ref: "U1", def: npDef.id}], defs: [npDef]});
+  assert.ok(npNl.omitted.some(o => o.ref === "U1" && /missing subcircuit port\(s\): 3/.test(o.reason)));
 }
 console.log("spice-vendor-import tests passed");

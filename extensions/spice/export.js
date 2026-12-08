@@ -56,6 +56,9 @@
   const PASSIVE_LABEL = {R: "resistor ", C: "capacitor ", L: "inductor "};
   const safeName = t => String(t).replace(/[^A-Za-z0-9_.+\-]/g, "_");
   const padBulk = (letter, nodes) => (letter === "M" && nodes?.length === 3 ? [...nodes, nodes[2]] : nodes);
+  const letterFromAlpha = (alpha, allowX) => (alpha === "LED" || /^(ZD|DZ)$/.test(alpha) ? "D"
+    : allowX && /^(U|IC|A|OA)$/.test(alpha) ? "X" : allowX && /^(B|BT|BAT)$/.test(alpha) ? "V"
+    : (allowX ? alpha.length === 1 : "DQMRCLVI".includes(alpha)) ? alpha : "");
 
   function cleanValue(v, letter) {
     let s = String(v ?? "").trim().split(/[\s/,;]+(?=\d+%|±)/)[0].replace(/\s+/g, "").replace(/[Ωω]|ohms?$/gi, "").replace(/[µμ]/g, "u");
@@ -148,7 +151,7 @@
       const part = partsById.get(c.id) || partsByRef.get(String(c.ref).toUpperCase()) || {}, def = defs.get(part.def) || {};
       const own = {...(part.parameters || {}), ...((input.overrides || {})[String(c.ref).toUpperCase()] || {})};
       const params = {...(def.parameters || {}), ...own}, get = lookup(params), lib = get("lib"), defSp = defSpiceModel(def);
-      if (lib) parseLibBlocks(lib.replace(/\|/g, "\n"), libText, userModels, userModelTypes, userSubckts, warnings);
+      if (lib) parseLibBlocks(lib.includes("\n") ? lib : lib.replace(/\|\||\|/g, m => (m === "||" ? "||" : "\n")), libText, userModels, userModelTypes, userSubckts, warnings);
       const refText = defSp && !defSp.modelText && defSp.modelRef ? simModelTexts[defSp.modelRef] || simModelTexts[defSp.modelRef.replace(/^sha256:/, "")] || "" : "";
       if (defSp?.modelText || refText) parseLibBlocks(defSp.modelText || refText, libText, userModels, userModelTypes, userSubckts, warnings);
       return {c, part, def, defSp, get, params, own: lookup(own), base: lookup(def.parameters || {})};
@@ -194,6 +197,7 @@
       const elName = letter => (ref.toUpperCase().startsWith(letter) ? "" : letter) + safeName(ref);
       const entry = {ref, value, part: part.id || c.id, def: part.def || null, pins: "0/" + pins.length};
       const finish = (rung, o) => coverage.push({...entry, rung, ...o});
+      const emit = (line, rung, o) => { elements.push({ref, line, ...(rung ? {rung} : {})}); finish(rung || "Vendor", o); };
       const skip = (reason, rung = "Missing", o = {}) => {
         omitted.push({ref, reason, rung});
         finish(rung, {model: "—", reason, ...o, ...(rung === "Missing" ? {suggest: o.suggest !== undefined ? o.suggest : models().suggest(c, def, alpha)} : {})});
@@ -230,9 +234,10 @@
           if (mapEntries.length || tieEntries.length) {
             const portNorms = new Set(ports.map(normal));
             const fromMap = ports.map((port, idx) => {
-              const pos = String(idx + 1), exact = pinForNode([port]) || (!portNorms.has(pos) ? pinForNode([pos]) : null);
+              const pos = String(idx + 1), usePos = !portNorms.has(pos);
+              const exact = pinForNode([port]) || (usePos ? pinForNode([pos]) : null);
               if (exact) return exact;
-              const tie = tieFor(port) || tieFor(pos);
+              const tie = tieFor(port) || (usePos ? tieFor(pos) : null);
               return tie ? tiedNet(tie[1]) : null;
             });
             if (!fromMap.every(Boolean)) { skip("library SPICE pinMap is missing subcircuit port(s): " + ports.filter((_, i) => !fromMap[i]).join(", ")); return; }
@@ -244,13 +249,12 @@
           if (!userSubckts.has(subUp)) used.add("SUB:" + subUp);
           const rung = userSubckts.has(subUp) ? "Vendor" : "Generic";
           const netOfPin = p => !p ? "0" : typeof p === "string" ? p : ((/^NC_/.test(String(p.net)) && tieFor(p.number) && tiedNet(tieFor(p.number)[1])) || node(p.net));
-          elements.push({ref, line: elName("X") + " " + nodes.map(netOfPin).join(" ") + " " + subCand, rung});
-          finish(rung, {model: userSubckts.has(subUp) ? "subcircuit " + subCand + " (library model)" : subCand + " (library builtin)", pins: nodes.length + "/" + pins.length, source: "library"});
+          emit(elName("X") + " " + nodes.map(netOfPin).join(" ") + " " + subCand, rung,
+            {model: userSubckts.has(subUp) ? "subcircuit " + subCand + " (library model)" : subCand + " (library builtin)", pins: nodes.length + "/" + pins.length, source: "library"});
           return;
         }
         const mType = modelType(modUp) || "";
-        const letter = (mType === "D" ? "D" : /^(NPN|PNP)$/.test(mType) ? "Q" : /^(NMOS|PMOS)$/.test(mType) ? "M" : /^(NJF|PJF)$/.test(mType) ? "J" : "")
-          || (alpha === "LED" || /^(ZD|DZ)$/.test(alpha) ? "D" : "DQMRCLVI".includes(alpha) ? alpha : "");
+        const letter = (mType === "D" ? "D" : /^(NPN|PNP)$/.test(mType) ? "Q" : /^(NMOS|PMOS|VDMOS)$/.test(mType) ? "M" : /^(NJF|PJF)$/.test(mType) ? "J" : "") || letterFromAlpha(alpha, false);
         if (!letter) { skip("cannot determine SPICE element type for library model " + (modCand || "(empty)")); return; }
         const need = "QMJ".includes(letter) ? 3 : 2;
         let nodes = null;
@@ -274,8 +278,7 @@
             used.add("MOD:" + fb); tail = fb; rung = "Generic"; label = fb + " (" + MODEL_INFO[fb].label + ")";
           }
         }
-        elements.push({ref, line: elName(letter) + " " + nodes.map(p => node(p.net)).join(" ") + " " + tail, rung});
-        finish(rung, {model: label, pins: nodes.length + "/" + pins.length, source: "library"});
+        emit(elName(letter) + " " + nodes.map(p => node(p.net)).join(" ") + " " + tail, rung, {model: label, pins: nodes.length + "/" + pins.length, source: "library"});
       }
 
       function template(a, source) {
@@ -300,7 +303,7 @@
 
       function legacy() {
         const model = get("model"), explicit = (get("prefix") || "").trim().toUpperCase()[0] || "";
-        const letter = explicit || (alpha === "LED" || /^(ZD|DZ)$/.test(alpha) ? "D" : /^(U|IC|A|OA)$/.test(alpha) ? "X" : /^(B|BT|BAT)$/.test(alpha) ? "V" : alpha.length === 1 ? alpha : "");
+        const letter = explicit || letterFromAlpha(alpha, true);
         if (!model && !explicit && (NON_SIM.test(alpha) || !"RCLVIDQMX".includes(letter || "?"))) {
           if (NOTHING[alpha] && !models().suggest(c, def, alpha)) { skip(NOTHING[alpha] + ": nothing to simulate", "Excluded"); return; }
           skip(letter && "EFGH".includes(letter) ? "a controlled source needs a Spice parameter" : "no simulation model (add a Spice parameter or use a generic model)"); return;
@@ -325,8 +328,8 @@
           const line = text.replace(/%\{([^}]+)\}/g, (_, w) => { const p = byName(w.toUpperCase()); if (!p) throw Error(ref + ": the Spice template names pin " + w + " which the part does not have."); return node(p.net); })
             .replace(/%ref\b/gi, name).replace(/%value\b/gi, value).replace(/%nodes\b/gi, nodes.join(" "))
             .replace(/%(\d+)/g, (_, d) => { const p = byWord(d); if (!p) throw Error(ref + ": the Spice template names pin " + d + " which the part does not have."); return node(p.net); });
-          elements.push({ref, line}); noteUse(line.split(/\s+/).slice(1));
-          finish("Vendor", {model: "Spice line template (user)", pins: pins.length + "/" + pins.length, source: "parameters"});
+          noteUse(line.split(/\s+/).slice(1));
+          emit(line, null, {model: "Spice line template (user)", pins: pins.length + "/" + pins.length, source: "parameters"});
           return;
         }
         const roles = (k, need) => order || rolePins(k, need);
@@ -344,7 +347,7 @@
         } else if ("DQM".includes(letter)) {
           const need = letter === "D" ? 2 : 3;
           nodes = padBulk(letter, roles(letter, need) || (letter !== "M" && pins.length === need ? pins : null));
-          const types = {D: ["D"], Q: ["NPN", "PNP"], M: ["NMOS", "PMOS"]}[letter];
+          const types = {D: ["D"], Q: ["NPN", "PNP"], M: ["NMOS", "PMOS", "VDMOS"]}[letter];
           tail = pickModel(text || value, fallbackModel(letter, alpha, def.name + " " + value + " " + text), types, ref);
         } else if (letter === "X") {
           const sub = (text || value).trim().split(/\s+/)[0], up = sub.toUpperCase(), ports = userSubckts.get(up) || SUBCKTS[up]?.ports;
@@ -364,8 +367,8 @@
           const m = tail.split(/\s+/)[0].toUpperCase();
           [rung, label] = userModels.has(m) ? ["Vendor", m + " (user model text)"] : ["Generic", m + " (" + MODEL_INFO[m].label + ")"];
         }
-        elements.push({ref, line: name + " " + nodes.map(p => node(p.net)).join(" ") + " " + tail, rung});
-        finish(rung, {model: label || tail, pins: nodes.length + "/" + pins.length, source: hasModelParams(own) ? "part parameters" : hasModelParams(base) ? "component parameters" : "designator " + alpha});
+        emit(name + " " + nodes.map(p => node(p.net)).join(" ") + " " + tail, rung,
+          {model: label || tail, pins: nodes.length + "/" + pins.length, source: hasModelParams(own) ? "part parameters" : hasModelParams(base) ? "component parameters" : "designator " + alpha});
       }
     }
     function noteUse(tokens) { for (const t of tokens) { const u = String(t).toUpperCase(); if (MODELS[u] && !userModels.has(u)) used.add("MOD:" + u); if (SUBCKTS[u] && !userSubckts.has(u)) used.add("SUB:" + u); } }

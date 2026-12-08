@@ -14,11 +14,11 @@
     if (/\$CDNENCSTART\b/i.test(s)) return {vendor: "PSpice", marker: "$CDNENCSTART"};
     if (/\*\s*LTspice\s+Encrypted/i.test(s) || /^\*+\s*Begin:\s*(?:\r?\n)[0-9a-fA-F\s]{40,}/m.test(s)) return {vendor: "LTspice", marker: "LTspice encrypted block"};
     if (/\bmetaencrypt\b|\.(?:prot|protect)\s+freelist\b/i.test(s)) return {vendor: "HSPICE", marker: "HSPICE encrypted block"};
+    if (s.indexOf("\0") >= 0) return {vendor: "Binary", marker: "NUL byte"};
     let ctrl = 0;
     const sample = Math.min(s.length, 4096);
     for (let i = 0; i < sample; i++) {
       const c = s.charCodeAt(i);
-      if (c === 0) return {vendor: "Binary", marker: "NUL byte"};
       if (c < 9 || (c > 13 && c < 32)) ctrl++;
     }
     return sample > 32 && ctrl / sample > 0.05 ? {vendor: "Binary", marker: "binary content"} : null;
@@ -145,27 +145,36 @@
   }
 
   const failRes = (error, extra = {}) => ({ok: false, error, subckts: [], models: [], rewrites: [], warnings: [], stripped: [], unsupported: [], ...extra});
-  const stripBraces = s => { s = s.trim(); return /^\{[^]*\}$/.test(s) ? s.slice(1, -1).trim() : s; };
+  function stripBraces(s) {
+    s = s.trim();
+    if (s.length < 2 || s[0] !== "{" || s[s.length - 1] !== "}") return s;
+    let d = 0;
+    for (let i = 0; i < s.length - 1; i++) { d += (s[i] === "{") - (s[i] === "}"); if (d <= 0) return s; }
+    return s.slice(1, -1).trim();
+  }
 
-  function splitSubcktTail(tail) {
-    const rest = [];
+  // Tokenise SPICE card tails keeping {...}, '...' (and optionally (...)) intact and joining key = value.
+  function splitTokens(s, opts = {}) {
+    const out = [], sep = opts.stripParens ? /[\s,()]/ : /[\s,]/;
     let i = 0;
-    const readWord = () => {
-      while (i < tail.length && /\s/.test(tail[i])) i++;
+    const read = () => {
+      while (i < s.length && sep.test(s[i])) i++;
       let tok = "";
-      while (i < tail.length && !/\s/.test(tail[i])) {
-        if (tail[i] === "{") { let d = 0; do { d += (tail[i] === "{") - (tail[i] === "}"); tok += tail[i++]; } while (i < tail.length && d > 0); }
-        else if (tail[i] === "'") { const e = tail.indexOf("'", i + 1), stop = e < 0 ? tail.length : e + 1; tok += tail.slice(i, stop); i = stop; }
-        else tok += tail[i++];
+      while (i < s.length && !sep.test(s[i])) {
+        if (s[i] === "{" || (opts.keepParens && s[i] === "(")) {
+          const open = s[i], close = open === "{" ? "}" : ")";
+          let d = 0; do { d += (s[i] === open) - (s[i] === close); tok += s[i++]; } while (i < s.length && d > 0);
+        } else if (s[i] === "'") { const e = s.indexOf("'", i + 1), stop = e < 0 ? s.length : e + 1; tok += s.slice(i, stop); i = stop; }
+        else tok += s[i++];
       }
       return tok;
     };
-    for (let tok; (tok = readWord()); ) {
-      if (tok === "=" && rest.length) rest[rest.length - 1] += "=" + readWord();
-      else if (tok.endsWith("=") && i < tail.length) rest.push(tok + readWord());
-      else rest.push(tok);
+    for (let tok; (tok = read()); ) {
+      if (tok === "=" && out.length) out[out.length - 1] += "=" + read();
+      else if (tok.endsWith("=") && i < s.length) out.push(tok + read());
+      else out.push(tok);
     }
-    return rest;
+    return out;
   }
 
   // Parse, sanitise and dialect-normalise a vendor SPICE model file.
@@ -176,7 +185,10 @@
     const enc = detectEncrypted(raw);
     if (enc) return failRes("This model is encrypted for " + enc.vendor + " and can only run there. Use a generic model instead.", {encrypted: true, vendor: enc.vendor, marker: enc.marker, suggestGeneric: true});
 
-    const {rawLines, cards, hspiceComments} = joinCards(raw, {keepComments: true, hspiceDollar: true, stripSemi: true});
+    let joined;
+    try { joined = joinCards(raw, {keepComments: true, hspiceDollar: true, stripSemi: true, checkCtrl: true}); }
+    catch (e) { return failRes(e.message); }
+    const {rawLines, cards, hspiceComments} = joined;
     if (rawLines.length > LIMITS.lines) return failRes("SPICE model exceeds " + LIMITS.lines + " lines.");
 
     const rewrites = [], warnings = [], stripped = [], unsupported = [], outLines = [], subckts = [], models = [];
@@ -199,7 +211,7 @@
         if (m) {
           const ports = [], params = {};
           let inParams = false;
-          for (const tok of splitSubcktTail(m[2].trim())) {
+          for (const tok of splitTokens(m[2].trim())) {
             if (/^params:?$/i.test(tok)) { dialectScore.pspice++; inParams = true; continue; }
             if (inParams || tok.includes("=")) { const eq = /^(\w+)\s*=\s*(.+)$/.exec(tok); if (eq) params[eq[1]] = eq[2]; }
             else ports.push(tok);
@@ -304,7 +316,7 @@
     return Object.keys(map).length ? map : null;
   }
 
-  const api = {importText, detectEncrypted, extractCommentHints, suggestPinMap, uniqueSymbolPins, parseKicadSimPins, sha256Hex, joinCards, FORBIDDEN_CARD, CTRL_RE, LIMITS};
+  const api = {importText, detectEncrypted, extractCommentHints, suggestPinMap, uniqueSymbolPins, parseKicadSimPins, sha256Hex, joinCards, splitTokens, FORBIDDEN_CARD, CTRL_RE, LIMITS};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpiceVendor = api;
 })();

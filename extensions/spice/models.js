@@ -83,6 +83,8 @@
   const acZDeck = (f, extra = "") => "I1 0 a AC 1\nX1 a 0 DUT\n" + extra + ".ac lin 1 " + g(f) + " " + g(f);
   const parsePairs = (str, posY) => String(str || "").split(/[,;]+/).map(s => s.split(":").map(Number)).filter(q => q.length === 2 && q.every(Number.isFinite) && q[0] > 0 && (!posY || q[1] > 0));
   const DIODE_PTS = [["Vf", "If"], ["Vf2", "If2"], ["Vf3", "If3"]];
+  const DIODE_OPT_FIELDS = [F("Vf2", "Second point: Vf", "V", 0, null), F("If2", "at If", "A", 0, null), F("Vf3", "High-current point: Vf (gives RS)", "V", 0, null), F("If3", "at If", "A", 0, null)];
+  const AMP_ROLES = [["IN+", 1], ["IN-", 1], ["OUT", 1], ["V+", 0], ["V-", 0]], AMP_PER_UNIT = ["IN+", "IN-", "OUT"];
   const pts = (v, pairs) => pairs.map(([a, b]) => ({v: v[a], i: v[b]})).filter(q => Number.isFinite(q.v) && Number.isFinite(q.i));
   const diodeBench = (v, pairs, label) => pts(v, pairs).map((q, k) => ({key: pairs[k][0], label: label + " at " + g(q.i) + " A", unit: "V", want: q.v, tol: 0.01, deck: "I1 0 a " + g(q.i) + "\nD1 a 0 DUT\n.op", read: r => r.nodes.a}));
 
@@ -105,8 +107,7 @@
 
   const T = {};
   T.opamp = {
-    v: 1, title: "Op-amp", rung: "Generic", letter: "X",
-    roles: [["IN+", 1], ["IN-", 1], ["OUT", 1], ["V+", 0], ["V-", 0]], perUnit: ["IN+", "IN-", "OUT"],
+    v: 1, title: "Op-amp", rung: "Generic", letter: "X", roles: AMP_ROLES, perUnit: AMP_PER_UNIT,
     fields: [F("GBW", "Gain-bandwidth", "Hz", 1, "1 MHz"), F("Rails", "Rail-to-rail", "", 1, "RRO", ["RRIO", "RRO", "RRI", "none"]), F("Supply", "Supply range", "text", 1, "5 V"),
       F("Aol", "Open-loop gain", "dB", 0, "100 dB"), F("SR", "Slew rate", "V/µs", 0, v => derived(0.5 * v.GBW / 1e6, "0.5 V/µs per MHz of GBW")),
       F("Vos", "Offset voltage", "V", 0, "0 V"), F("Ib", "Input bias current", "A", 0, "0 A"), F("Iq", "Quiescent current", "A", 0, "1 mA"),
@@ -148,8 +149,7 @@
     }
   };
   T.comparator = {
-    v: 1, title: "Comparator", rung: "Generic", letter: "X",
-    roles: [["IN+", 1], ["IN-", 1], ["OUT", 1], ["V+", 0], ["V-", 0]], perUnit: ["IN+", "IN-", "OUT"],
+    v: 1, title: "Comparator", rung: "Generic", letter: "X", roles: AMP_ROLES, perUnit: AMP_PER_UNIT,
     fields: [F("Output", "Output type", "", 1, "push-pull", ["push-pull", "open-drain"]), F("tpd", "Propagation delay", "s", 1, "1 µs"), F("Supply", "Supply range", "text", 1, "5 V"),
       F("Hyst", "Hysteresis", "V", 0, "0 V"), F("Vos", "Offset voltage", "V", 0, "0 V"), F("Rout", "Output resistance (push-pull) or Ron (open-drain)", "Ω", 0, "50 Ω"), F("Iq", "Quiescent current", "A", 0, "100 µA")],
     notModelled: ["metastability", "overdrive-dependent delay (a single tpd)", "separate rise and fall times", "input common-mode range limits"],
@@ -212,8 +212,7 @@
   T.diode = {
     v: 1, title: "Diode", rung: "Generic", letter: "D", roles: [["A", 1], ["K", 1]],
     fields: [F("Type", "Junction", "", 0, "silicon", ["silicon", "Schottky"]), F("Vf", "Forward voltage", "V", 1, v => [/schottky/i.test(v.Type) ? "0.35 V" : "0.7 V"]), F("If", "at forward current", "A", 1, "10 mA"),
-      F("Vf2", "Second point: Vf", "V", 0, null), F("If2", "at If", "A", 0, null), F("Vf3", "High-current point: Vf (gives RS)", "V", 0, null), F("If3", "at If", "A", 0, null),
-      F("Cj", "Junction capacitance", "F", 0, null), F("BV", "Reverse breakdown voltage", "V", 0, null), F("IR", "Reverse current at BV", "A", 0, null)],
+      ...DIODE_OPT_FIELDS, F("Cj", "Junction capacitance", "F", 0, null), F("BV", "Reverse breakdown voltage", "V", 0, null), F("IR", "Reverse current at BV", "A", 0, null)],
     notModelled: ["reverse recovery (trr: the Quick engine has no transit time)", "temperature beyond 27 °C", "capacitance voltage dependence"],
     model(v) {
       const j = fitJunction(pts(v, DIODE_PTS), /schottky/i.test(v.Type) ? 1.05 : 1.8);
@@ -233,7 +232,7 @@
     v: 1, title: "LED", rung: "Generic", letter: "D", roles: [["A", 1], ["K", 1]],
     fields: [F("Colour", "Colour", "", 0, "red", ["red", "orange", "amber", "yellow", "green", "blue", "white", "infrared", "ultraviolet"]),
       F("Vf", "Forward voltage", "V", 1, v => [g(LED_VF[String(v.Colour).toUpperCase()] || 2) + " V", "default", "typical for the colour (Waffle default)"]), F("If", "at forward current", "A", 1, "20 mA"),
-      F("Vf2", "Second point: Vf", "V", 0, null), F("If2", "at If", "A", 0, null), F("Vf3", "High-current point: Vf (gives RS)", "V", 0, null), F("If3", "at If", "A", 0, null)],
+      ...DIODE_OPT_FIELDS],
     notModelled: ["optical output (a brightness probe is proportional to current only)", "temperature", "reverse breakdown"],
     model(v) { const j = fitJunction(pts(v, DIODE_PTS), 2); return "D(IS=" + g(j.is) + " N=" + g(j.n) + (j.rs ? " RS=" + g(j.rs) : "") + ")"; },
     assume: v => (Number.isFinite(v.Vf2) && Number.isFinite(v.If2) ? [] : ["one Vf point: N = 2 (Waffle default)"]),

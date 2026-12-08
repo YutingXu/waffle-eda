@@ -3,7 +3,7 @@
 // engineering notation, provenance/rungs, template benches, goldens, pin mapping, assignments & coverage budget.
 // node tests/analysis/spice-models.cjs, or scripts/test-jsc.sh spice-models
 const assert = require("node:assert/strict");
-const {near, pin, comp} = require("./support/spice-helpers.cjs");
+const {near, pin, comp, twoPin, vsrc} = require("./support/spice-helpers.cjs");
 const S = require("../../extensions/spice/spice.js"), M = require("../../extensions/spice/models.js"), X = require("../../extensions/spice/export.js"), T = M.TEMPLATES;
 
 // ------------------------------------------------------------------ numbers & provenance/rungs
@@ -97,18 +97,18 @@ const defs = [
   {id: "lm", name: "LM321", parameters: {}}
 ];
 const netlist = {components: [
-  comp("v1", "V1", "5V", [pin(1, "+", "VIN"), pin(2, "-", "GND")]), comp("vs", "V2", "", [pin(1, "+", "SIG"), pin(2, "-", "GND")]), comp("v5", "V5", "5V", [pin(1, "+", "V5"), pin(2, "-", "GND")]),
+  vsrc("v1", "V1", "5V", "VIN"), vsrc("vs", "V2", "", "SIG"), vsrc("v5", "V5", "5V", "V5"),
   comp("u1a", "U1", "Op-amp", [pin(1, "1", "MID"), pin(2, "2", "FB1"), pin(3, "3", "SIG"), pin(4, "4", "GND"), pin(5, "5", "NC_U1_5"), pin(6, "6", "NC_U1_6"), pin(7, "7", "NC_U1_7"), pin(8, "8", "V5")]),
   comp("u1b", "U1", "Op-amp", [pin(1, "1", "NC_U1_1"), pin(2, "2", "NC_U1_2"), pin(3, "3", "NC_U1_3"), pin(4, "4", "GND"), pin(5, "5", "MID"), pin(6, "6", "OUT"), pin(7, "7", "OUT"), pin(8, "8", "V5")]),
-  comp("rf", "R1", "10k", [pin(1, "1", "MID"), pin(2, "2", "FB1")]), comp("rg", "R2", "10k", [pin(1, "1", "FB1"), pin(2, "2", "GND")]),
+  twoPin("rf", "R1", "10k", "MID", "FB1"), twoPin("rg", "R2", "10k", "FB1", "GND"),
   comp("u2", "U2", "LDO", [pin(1, "1", "VIN"), pin(2, "2", "GND"), pin(3, "3", "NC_U2_3"), pin(5, "5", "V3")]),
-  comp("rl", "R3", "33", [pin(1, "1", "V3"), pin(2, "2", "GND")]), comp("c3", "C3", "1u", [pin(1, "1", "V3"), pin(2, "2", "GND")]),
-  comp("q1", "Q1", "N-channel", [pin(1, "1", "V3"), pin(2, "2", "GND"), pin(3, "3", "DRN")]), comp("rd", "R4", "1k", [pin(1, "1", "V5"), pin(2, "2", "DRN")]),
+  twoPin("rl", "R3", "33", "V3", "GND"), twoPin("c3", "C3", "1u", "V3", "GND"),
+  comp("q1", "Q1", "N-channel", [pin(1, "1", "V3"), pin(2, "2", "GND"), pin(3, "3", "DRN")]), twoPin("rd", "R4", "1k", "V5", "DRN"),
   comp("u3", "U3", "NOT", [pin(2, "2", "DRN"), pin(3, "3", "GND"), pin(4, "4", "INV"), pin(5, "5", "V3")]),
   comp("u4", "U4", "NOR", [pin(1, "1", "V3"), pin(4, "4", "GND"), pin(8, "8", "V3")]),
-  comp("s1", "SW1", "SPST", [pin(1, "1", "V5"), pin(2, "2", "SWN")]), comp("rs", "R5", "1k", [pin(1, "1", "SWN"), pin(2, "2", "GND")]),
+  twoPin("s1", "SW1", "SPST", "V5", "SWN"), twoPin("rs", "R5", "1k", "SWN", "GND"),
   comp("u5", "U5", "LM321", [pin(1, "+IN", "SIG"), pin(3, "-IN", "B5"), pin(4, "OUT", "B5"), pin(5, "V+", "V5"), pin(2, "V-", "GND")]),
-  comp("j1", "J1", "Header", [pin(1, "1", "V5"), pin(2, "2", "GND")]), comp("y1", "Y1", "16 MHz", [pin(1, "1", "XI"), pin(2, "2", "XO")])
+  twoPin("j1", "J1", "Header", "V5", "GND"), twoPin("y1", "Y1", "16 MHz", "XI", "XO")
 ]};
 const parts = [
   {id: "v1", ref: "V1"}, {id: "vs", ref: "V2", parameters: {DC: "1"}},
@@ -156,7 +156,7 @@ const parts = [
   const comps = [], ps = [];
   for (let i = 0; i < 500; i++) {
     const k = i % 4;
-    comps.push(k === 0 ? comp("r" + i, "R" + i, "1k", [pin(1, "1", "N" + i), pin(2, "2", "N" + (i + 1))]) : k === 1 ? comp("c" + i, "C" + i, "1n", [pin(1, "1", "N" + i), pin(2, "2", "GND")])
+    comps.push(k === 0 ? twoPin("r" + i, "R" + i, "1k", "N" + i, "N" + (i + 1)) : k === 1 ? twoPin("c" + i, "C" + i, "1n", "N" + i, "GND")
       : k === 2 ? comp("u" + i, "U" + i, "Op-amp", [pin(1, "1", "N" + i), pin(2, "2", "N" + i), pin(3, "3", "N" + (i - 1)), pin(4, "4", "GND"), pin(8, "8", "V5")]) : comp("j" + i, "J" + i, "Header", [pin(1, "1", "N" + i)]));
     if (k === 2) ps.push({id: "u" + i, ref: "U" + i, def: "ph-opamp2"});
   }

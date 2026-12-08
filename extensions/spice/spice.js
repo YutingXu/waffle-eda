@@ -11,7 +11,6 @@
   const E80 = Math.exp(80);
   const fail = msg => { throw Error(msg); };
   const isGnd = n => /^(0|gnd!?)$/i.test(String(n));
-  const unquote = s => { s = String(s ?? "").trim(); return /^\{[^]*\}$/.test(s) || /^'[^]*'$/.test(s) ? s.slice(1, -1).trim() : s; };
 
   // A SPICE number: 4.7k, 10meg, 1e-3, 2.2uF (letters after the scale are ignored), and 4k7 / 1r5.
   function num(text) {
@@ -144,7 +143,7 @@
   function behaviouralCard(t, where, funcs) {
     const m = /^(\S+)\s+(\S+)\s+(\S+)\s+([viq])\s*=\s*([^]+)$/i.exec(t) || fail(where + ": a B source reads Bname n+ n- V=expr, I=expr or Q=expr.");
     let parsed;
-    try { parsed = EX().parse(unquote(m[5]), {funcs}); } catch (e) { fail(where + " (" + m[1] + "): " + e.message); }
+    try { parsed = EX().parse(EX().unquote(m[5]), {funcs}); } catch (e) { fail(where + " (" + m[1] + "): " + e.message); }
     return {letter: "B", name: m[1], tokens: [m[1], m[2], m[3]], where, kind: m[4].toLowerCase(), parsed};
   }
 
@@ -161,7 +160,7 @@
         if (cmd === ".end") break;
         if (cmd === ".model") {
           const m = /^\.model\s+(\S+)\s+([a-z0-9_]+)\s*\(?([^]*?)\)?\s*$/i.exec(t) || fail(where + ": bad .model card.");
-          const params = {}; for (const [, k, v] of m[3].matchAll(/(\w+)\s*=\s*([^\s,)]+)/g)) params[k.toLowerCase()] = num(v);
+          const params = {}; for (const [, k, v] of m[3].matchAll(/(\w+)\s*=\s*([^\s,)]+)/g)) { const n = num(v); if (Number.isFinite(n)) params[k.toLowerCase()] = n; }
           deck.models[m[1].toLowerCase()] = {name: m[1], type: m[2].toLowerCase(), params};
         } else if (cmd === ".subckt") {
           if (sub) fail(where + ": nested .subckt definitions are not supported.");
@@ -200,8 +199,8 @@
         } else if (cmd === ".func") {
           const m = /^\.func\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*=?\s*(.+)$/i.exec(t) || fail(where + ": bad .func card.");
           const name = m[1].toLowerCase();
-          deck.funcs[name] = {name, args: m[2].split(",").map(s => s.trim().toLowerCase()).filter(Boolean), body: unquote(m[3])};
-        } else if (cmd === ".ic") { for (const [, n, v] of t.matchAll(/v\(\s*([^)\s]+)\s*\)\s*=\s*([^\s]+)/gi)) deck.ic[n.toLowerCase()] = num(v); }
+          deck.funcs[name] = {name, args: m[2].split(",").map(s => s.trim().toLowerCase()).filter(Boolean), body: EX().unquote(m[3])};
+        } else if (cmd === ".ic") { for (const [, n, v] of t.matchAll(/v\(\s*([^)\s]+)\s*\)\s*=\s*([^\s,]+)/gi)) deck.ic[n.toLowerCase()] = num(v); }
         else if (cmd === ".options" || cmd === ".option") Object.assign(deck.options, kv(tk.slice(1)));
         else if (cmd === ".param") Object.assign(deck.params, kv(tk.slice(1)));
         else if (/^\.(?:probe|print|plot|save)$/.test(cmd)) { for (const [, k, n] of t.matchAll(/\b([vi])\(\s*([^)\s]+)\s*\)/gi)) deck.probes.push(k.toLowerCase() + "(" + n + ")"); }
@@ -297,6 +296,7 @@
     return vt * Math.log(vnew / vt);
   }
   const add = (ctx, i, j, v) => { if (i >= 0 && j >= 0) ctx.A[i * ctx.n + j] += v; };
+  const addIm = (ctx, i, j, v) => { if (i >= 0 && j >= 0) ctx.Ai[i * ctx.n + j] += v; };
   const rhs = (ctx, i, v) => { if (i >= 0) ctx.b[i] += v; };
   const conductance = (ctx, a, b, g) => { add(ctx, a, a, g); add(ctx, b, b, g); add(ctx, a, b, -g); add(ctx, b, a, -g); };
   const incidence = (ctx, a, b, br) => { add(ctx, a, br, 1); add(ctx, b, br, -1); add(ctx, br, a, 1); add(ctx, br, b, -1); };
@@ -439,7 +439,7 @@
         const g = trapScale(ctx) * c, ieq = g * dev.vp + (ctx.method === "be" ? 0 : dev.ip);
         conductance(ctx, a, b, g); rhs(ctx, a, ieq); rhs(ctx, b, -ieq);
       };
-      dev.ac = (ctx, w) => { const y = w * c; for (const [i, j, s] of [[a, a, 1], [b, b, 1], [a, b, -1], [b, a, -1]]) if (i >= 0 && j >= 0) ctx.Ai[i * ctx.n + j] += s * y; };
+      dev.ac = (ctx, w) => { const y = w * c; addIm(ctx, a, a, y); addIm(ctx, b, b, y); addIm(ctx, a, b, -y); addIm(ctx, b, a, -y); };
       dev.init = (x, uic) => { dev.vp = uic && ic != null ? ic : V(x, a) - V(x, b); dev.ip = 0; };
       dev.accept = (x, ctx) => { const v = V(x, a) - V(x, b), g = trapScale(ctx) * c; dev.ip = g * (v - dev.vp) - (ctx.method === "be" ? 0 : dev.ip); dev.vp = v; };
     }
@@ -474,7 +474,7 @@
           const g = trapScale(ctx), i = g * (v - dev.qp) - (ctx.method === "be" ? 0 : dev.ip);
           current(ctx, i, d.map(x => x * g), r, xs);
         };
-        dev.ac = (ctx, w) => { if (dev.qd) for (let k = 0; k < dev.qr.length; k++) for (const [row, s] of [[dev.a, 1], [dev.b, -1]]) if (row >= 0 && dev.qr[k] >= 0) ctx.Ai[row * ctx.n + dev.qr[k]] += s * w * dev.qd[k]; };
+        dev.ac = (ctx, w) => { if (dev.qd) for (let k = 0; k < dev.qr.length; k++) { const y = w * dev.qd[k]; addIm(ctx, dev.a, dev.qr[k], y); addIm(ctx, dev.b, dev.qr[k], -y); } };
         dev.init = x => { dev.qp = evalAt(x, {mode: "dc"}).v; dev.ip = 0; };
         dev.accept = (x, ctx) => { const q = evalAt(x, ctx).v, g = trapScale(ctx); dev.ip = g * (q - dev.qp) - (ctx.method === "be" ? 0 : dev.ip); dev.qp = q; };
       }
@@ -607,7 +607,7 @@
             for (const c of dev.coupled) { const rm = kTr * c.m; add(ctx, dev.row, c.other.row, -rm); rh -= rm * c.other.ip; }
             rhs(ctx, dev.row, rh);
           };
-          dev.ac = (ctx, w) => { ctx.Ai[dev.row * ctx.n + dev.row] -= w * dev.l; for (const c of dev.coupled) ctx.Ai[dev.row * ctx.n + c.other.row] -= w * c.m; };
+          dev.ac = (ctx, w) => { addIm(ctx, dev.row, dev.row, -w * dev.l); for (const c of dev.coupled) addIm(ctx, dev.row, c.other.row, -w * c.m); };
           dev.init = (x, uic) => { dev.ip = uic && dev.ic != null ? dev.ic : x[dev.row]; dev.vp = V(x, dev.a) - V(x, dev.b); };
           dev.accept = x => { dev.ip = x[dev.row]; dev.vp = V(x, dev.a) - V(x, dev.b); };
           break;
@@ -621,16 +621,14 @@
         }
         case "V": case "I": {
           dev.a = n(1); dev.b = n(2); source(dev, sourceSpec(tk.slice(3), where));
+          const phasor = () => { const ph = dev.spec.acPhase * Math.PI / 180; return [dev.spec.acMag * Math.cos(ph), dev.spec.acMag * Math.sin(ph)]; };
           if (L === "V") {
             branch();
             dev.load = ctx => { incidence(ctx, dev.a, dev.b, dev.row); rhs(ctx, dev.row, dev.value(ctx)); };
-            dev.acRhs = ctx => { ctx.br[dev.row] += dev.spec.acMag * Math.cos(dev.spec.acPhase * Math.PI / 180); ctx.bi[dev.row] += dev.spec.acMag * Math.sin(dev.spec.acPhase * Math.PI / 180); };
+            dev.acRhs = ctx => { const [re, im] = phasor(); ctx.br[dev.row] += re; ctx.bi[dev.row] += im; };
           } else {
             dev.load = ctx => { const i = dev.value(ctx); rhs(ctx, dev.a, -i); rhs(ctx, dev.b, i); };
-            dev.acRhs = ctx => {
-              const re = dev.spec.acMag * Math.cos(dev.spec.acPhase * Math.PI / 180), im = dev.spec.acMag * Math.sin(dev.spec.acPhase * Math.PI / 180);
-              if (dev.a >= 0) { ctx.br[dev.a] -= re; ctx.bi[dev.a] -= im; } if (dev.b >= 0) { ctx.br[dev.b] += re; ctx.bi[dev.b] += im; }
-            };
+            dev.acRhs = ctx => { const [re, im] = phasor(); if (dev.a >= 0) { ctx.br[dev.a] -= re; ctx.bi[dev.a] -= im; } if (dev.b >= 0) { ctx.br[dev.b] += re; ctx.bi[dev.b] += im; } };
           }
           break;
         }
@@ -944,7 +942,9 @@
   // .four <freq> <sig1> ... over the final period [tstop - 1/freq, tstop] of a .tran run.
   function fourier(res, spec, nharm = 9) {
     if (res.type !== "tran" || !res.x?.length) return [];
-    const freq = spec.freq, period = 1 / freq, tStart = res.x[res.x.length - 1] - period;
+    const freq = spec.freq;
+    if (!(freq > 0)) return (spec.signals || []).map(sigName => ({freq, signal: sigName, error: ".four frequency must be positive."}));
+    const period = 1 / freq, tStart = res.x[res.x.length - 1] - period;
     const N = Math.max(256, Math.min(4096, Math.pow(2, Math.ceil(Math.log2(Math.max(256, nharm * 64))))));
     return spec.signals.map(sigName => {
       const s = signal(res, sigName);
@@ -972,7 +972,7 @@
 
   function evalWaveform(exprText, res, params, funcs) {
     const WRAPS = {db, mag, ph: phase, phase, re: s => s.re, im: s => s.im || s.re.map(() => 0)};
-    let src = unquote(exprText), wrap = null;
+    let src = EX().unquote(exprText), wrap = null;
     const wm = /^(db|mag|ph|phase|re|im)\s*\(/i.exec(src);
     if (wm && src.endsWith(")")) {
       let d = 0, i = wm[0].length - 1;
@@ -1008,7 +1008,7 @@
     for (let i = 1; i < xs.length; i++) {
       if (xs[i] < td) continue;
       const y0 = ys[i - 1] - target, y1 = ys[i] - target, rising = y0 < 0 && y1 >= 0, falling = y0 > 0 && y1 <= 0;
-      if (!(mode === "rise" ? rising : mode === "fall" ? falling : (rising || falling || y1 === 0))) continue;
+      if (!(mode === "rise" ? rising : mode === "fall" ? falling : (rising || falling || (y0 !== 0 && y1 === 0)))) continue;
       const xCross = xs[i - 1] + (y1 === y0 ? 0 : -y0 / (y1 - y0)) * (xs[i] - xs[i - 1]);
       if (xCross < td) continue;
       lastX = xCross;
@@ -1037,7 +1037,7 @@
           val = EX().evalParam(match[1], envParams, {funcs: deck.funcs, temp: res.temp ?? 27});
         } else if (res.type === "op") {
           const fakeRes = {type: "op", temp: res.temp, x: [0], signals: [...Object.entries(res.nodes || {}).map(([k, v]) => ({name: "v(" + k + ")", kind: "v", re: [v]})), ...Object.entries(res.currents || {}).map(([k, v]) => ({name: "i(" + k + ")", kind: "i", re: [v]}))]};
-          val = ev(/^(?:find\s+)?(.+)$/i.exec(spec)[1].trim(), fakeRes)[0];
+          val = ev(/^(?:find\s+)?(.+?)(?:\s+at\s*=\s*\S+)?$/i.exec(spec)[1].trim(), fakeRes)[0];
         } else if ((match = /^trig\s+(\S+)\s+(.+?)\s+targ\s+(\S+)\s+(.+)$/i.exec(spec))) {
           const edge = (exprStr, rest) => { const vm = /\bval\s*=\s*(\S+)/i.exec(rest); return findCrossing(res.x, ev(exprStr), vm ? readVal(vm[1]) : 0, ...edgeOpts(rest)); };
           const x1 = edge(match[1], match[2]), x2 = edge(match[3], match[4]);
@@ -1064,8 +1064,8 @@
             val = opName === "max" ? mx : opName === "min" ? mn : mx - mn;
           } else {
             let area = 0, areaSq = 0;
-            for (let i = 1; i < sx.length; i++) { const dx = sx[i] - sx[i - 1]; area += 0.5 * (sy[i] + sy[i - 1]) * dx; areaSq += 0.5 * (sy[i] * sy[i] + sy[i - 1] * sy[i - 1]) * dx; }
-            const span = sx[sx.length - 1] - sx[0];
+            for (let i = 1; i < sx.length; i++) { const dx = Math.abs(sx[i] - sx[i - 1]); area += 0.5 * (sy[i] + sy[i - 1]) * dx; areaSq += 0.5 * (sy[i] * sy[i] + sy[i - 1] * sy[i - 1]) * dx; }
+            const span = Math.abs(sx[sx.length - 1] - sx[0]);
             val = opName === "integ" ? area : opName === "avg" ? (span > 0 ? area / span : sy[0]) : (span > 0 ? Math.sqrt(Math.max(0, areaSq / span)) : Math.abs(sy[0]));
           }
         } else throw Error("Unsupported .meas syntax: " + spec.slice(0, 60));
@@ -1168,7 +1168,8 @@
     const combos = grids.reduce((acc, {def, values}) => acc.flatMap(c => values.map(value => [...c, {def, value}])), [[]]);
     const STOCH = /\b(?:mc|wc|gauss|flat|unif|aunif|agauss)\s*\(/i;
     const scanStoch = list => (list || []).some(el => (el.tokens || []).some(t => STOCH.test(String(t))) || (el.parsed?.text && STOCH.test(el.parsed.text)));
-    const usesStoch = Object.values(deck.params || {}).some(v => STOCH.test(String(v))) || scanStoch(deck.elements) || Object.values(deck.subckts || {}).some(s => scanStoch(s.elements));
+    const usesStoch = Object.values(deck.params || {}).some(v => STOCH.test(String(v))) || Object.values(deck.funcs || {}).some(f => STOCH.test(f.body))
+      || scanStoch(deck.elements) || Object.values(deck.subckts || {}).some(s => scanStoch(s.elements) || Object.values(s.defaults || {}).some(v => STOCH.test(String(v))));
     const rng = options.rng || (usesStoch ? EX().makeRng(options.seed || 1) : null);
     const stepResults = runBatch(".step", combos.length, (i, maxSamples) => {
       const paramOverrides = {...(options.paramOverrides || {})}, sourceOverrides = {...(options.sourceOverrides || {})};
@@ -1192,12 +1193,12 @@
     let s = String(name).trim().toLowerCase();
     const diff = /^v\(\s*([^,\s)]+)\s*,\s*([^)\s]+)\s*\)$/.exec(s);
     if (diff) {
-      const a = signal(result, "v(" + diff[1] + ")"), b = diff[2] === "0" ? null : signal(result, "v(" + diff[2] + ")");
-      if (!a || (diff[2] !== "0" && !b)) return null;
+      const a = signal(result, "v(" + diff[1] + ")"), b = isGnd(diff[2]) ? null : signal(result, "v(" + diff[2] + ")");
+      if (!a || (!isGnd(diff[2]) && !b)) return null;
       return {name: s, kind: "v", re: a.re.map((v, i) => v - (b ? b.re[i] : 0)), im: a.im?.map((v, i) => v - (b ? b.im[i] : 0))};
     }
     if (!/^[vi]\(/.test(s)) s = "v(" + s + ")";
-    if (s === "v(0)" || s === "v(gnd)") return {name: s, kind: "v", re: result.x.map(() => 0), im: result.type === "ac" ? result.x.map(() => 0) : undefined};
+    if (/^v\((0|gnd!?)\)$/.test(s)) return {name: s, kind: "v", re: result.x.map(() => 0), im: result.type === "ac" ? result.x.map(() => 0) : undefined};
     return (result.signals || []).find(g => g.name.toLowerCase() === s) || null;
   }
   const mag = s => s.re.map((r, i) => Math.hypot(r, s.im ? s.im[i] : 0));

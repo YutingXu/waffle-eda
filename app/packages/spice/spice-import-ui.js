@@ -101,12 +101,13 @@ globalThis.WaffleSpiceImportUI = (() => {
     const activePorts = () => state.kind === "subckt" ? (activeSubckt()?.ports || [])
       : (MODEL_PORTS[(state.parsed?.models?.find(x => x.name === state.selectedModel) || state.parsed?.firstModel)?.type] || []);
 
+    const runVendor = async (method, cmd, ...args) => {
+      if (globalThis.WaffleSpiceVendor?.[method]) return WaffleSpiceVendor[method](...args);
+      if (!globalThis.WaffleExtensions && globalThis.WaffleLazy) await WaffleLazy.need("WaffleExtensions").catch(() => null);
+      try { return await globalThis.WaffleExtensions?.execute?.(cmd, ...args); } catch { return null; }
+    };
     const parseVendorText = async (text, file) => {
-      let res = globalThis.WaffleSpiceVendor?.importText?.(text, {file}) || null;
-      if (!res) {
-        if (!globalThis.WaffleExtensions && globalThis.WaffleLazy) await WaffleLazy.need("WaffleExtensions").catch(() => null);
-        try { res = await globalThis.WaffleExtensions?.execute?.("spice.parseVendor", text, {file}); } catch {}
-      }
+      const res = await runVendor("importText", "spice.parseVendor", text, {file});
       if (!res) return {ok: false, error: "Enable the SPICE Simulation extension to import vendor models."};
       if (res.ok && !res.sha256 && globalThis.WaffleSHA256?.text) res.sha256 = WaffleSHA256.text(text);
       return res;
@@ -114,16 +115,17 @@ globalThis.WaffleSpiceImportUI = (() => {
     const autoMapNow = async () => {
       const pins = uniqueSymbolPins(state.def), ports = activePorts(), hints = state.kind === "subckt" ? (activeSubckt()?.commentHints || {}) : {};
       if (!ports.length) return;
-      if (globalThis.WaffleSpiceVendor?.suggestPinMap) { state.pinMap = WaffleSpiceVendor.suggestPinMap(pins, ports, hints).pinMap; return; }
-      try { const res = await globalThis.WaffleExtensions?.execute?.("spice.suggestPins", pins, ports, hints); if (res?.pinMap) { state.pinMap = res.pinMap; return; } } catch {}
-      if (globalThis.WaffleLibraryStore?.autoMapSpicePins) state.pinMap = WaffleLibraryStore.autoMapSpicePins(pins, ports, hints);
+      const res = await runVendor("suggestPinMap", "spice.suggestPins", pins, ports, hints);
+      if (res?.pinMap) state.pinMap = res.pinMap;
+      else if (globalThis.WaffleLibraryStore?.autoMapSpicePins) state.pinMap = WaffleLibraryStore.autoMapSpicePins(pins, ports, hints);
     };
     const parseCurrent = async (autoMap = true) => {
       if (!state.rawText.trim()) { state.parsed = null; return; }
       state.parsed = await parseVendorText(state.rawText, state.file);
       if (!state.parsed?.ok) return;
       const {subckts: subs, models: mods} = state.parsed;
-      if (subs.length) { state.kind = "subckt"; if (!subs.some(s => s.name === state.selectedModel)) state.selectedModel = subs[0].name; }
+      const keepModel = state.kind === "model" && mods.some(m => m.name === state.selectedModel);
+      if (!keepModel && subs.length) { state.kind = "subckt"; if (!subs.some(s => s.name === state.selectedModel)) state.selectedModel = subs[0].name; }
       else if (mods.length) { state.kind = "model"; if (!mods.some(m => m.name === state.selectedModel)) state.selectedModel = mods[0].name; }
       if (autoMap) await autoMapNow();
     };
@@ -131,6 +133,8 @@ globalThis.WaffleSpiceImportUI = (() => {
       state.def = def;
       const existing = globalThis.WaffleLibraryStore?.readSpiceModel?.(def) || def?.spiceModel;
       state.file = existing?.file || "";
+      state.kind = existing?.kind === "model" ? "model" : "subckt";
+      state.selectedModel = existing?.subckt || existing?.name || "";
       state.rawText = existing?.modelText || (existing?.modelRef ? project.simulation?.models?.[existing.modelRef]?.text || "" : "");
       state.pinMap = {...(existing?.pinMap || {})}; state.pinTies = {...(existing?.pinTies || {})};
       state.units = existing?.units === "whole-part" ? "whole-part" : "per-unit";
@@ -149,7 +153,10 @@ globalThis.WaffleSpiceImportUI = (() => {
     });
     const fileInput = el("input", null, null, {type: "file", accept: ".lib,.mod,.sub,.cir,.ckt,.mdl,.sp,.txt", hidden: "true"});
     fileInput.onchange = async () => {
-      const f = fileInput.files?.[0]; if (!f) return;
+      const f = fileInput.files?.[0]; fileInput.value = "";
+      if (!f) return;
+      const maxBytes = globalThis.WaffleSpiceVendor?.LIMITS?.bytes || 4 * 1024 * 1024;
+      if (f.size > maxBytes) { state.file = f.name; state.parsed = {ok: false, error: "SPICE model file exceeds the 4 MB limit."}; render(); return; }
       state.file = f.name; state.rawText = await f.text(); textarea.value = state.rawText;
       await parseCurrent(true); render();
     };
@@ -172,9 +179,8 @@ globalThis.WaffleSpiceImportUI = (() => {
           file: state.file, pinMap: state.pinMap, pinTies: state.pinTies, units: state.units,
           embedInProject: allowEmbed && state.embedInProject, allowEmbed, shareAck: state.shareAck
         }, touched);
-        if (typeof ctx.edit === "function") ctx.edit(doSave, "Import vendor SPICE model", () => touched);
-        else if (host?.edit) host.edit(doSave, "Import vendor SPICE model", () => touched);
-        else doSave();
+        const edit = typeof ctx.edit === "function" ? ctx.edit : host?.edit;
+        if (edit) edit(doSave, "Import vendor SPICE model", () => touched); else doSave();
         ctx.onSaved?.(state.def);
         (ctx.info || host?.info)?.("Saved SPICE model " + state.selectedModel + " to " + (state.def.name || state.def.id) + ".");
         d.close();
@@ -185,6 +191,7 @@ globalThis.WaffleSpiceImportUI = (() => {
     function render(focusKey) {
       const restoreKey = focusKey || doc.activeElement?.dataset?.focusKey || null;
       const prevScrollTop = mapperArea.querySelector?.(".spice-import-map-wrap")?.scrollTop || 0;
+      status.textContent = "";
       fileNameSpan.textContent = state.file || (state.rawText.trim() ? "Pasted text" : "No file loaded");
       reportArea.replaceChildren(); mapperArea.replaceChildren(); storageArea.replaceChildren();
       applyBtn.disabled = true;

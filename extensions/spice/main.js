@@ -139,6 +139,7 @@ exports.activate = function (api, context) {
       const spec = {type: "tran", tstep: need(st.tran.tstep, "Step"), tstop: need(st.tran.tstop, "Stop time"), method: st.tran.method};
       if (String(st.tran.fourFreq || "").trim()) {
         const f0 = need(st.tran.fourFreq, "Fourier fundamental");
+        if (!(f0 > 0)) throw Error("Fourier fundamental frequency must be positive.");
         const sigs = (st.probes.length ? st.probes : Object.values(st.design?.out.nodeMap || {}).slice(0, 1)).map(n => "v(" + (st.design?.out.nodeOf ? st.design.out.nodeOf(n) : n) + ")");
         if (sigs.length) spec.four = {freq: f0, signals: sigs};
       }
@@ -149,7 +150,9 @@ exports.activate = function (api, context) {
       if (!st.noise.source) throw Error("Choose an input source for noise analysis.");
       const outPos = st.noise.outPos || st.probes[0] || Object.values(st.design?.out.nodeMap || {})[0] || "";
       if (!outPos) throw Error("Choose an output node for noise analysis.");
-      return {type: "noise", outPos: st.design?.out.nodeOf ? st.design.out.nodeOf(outPos) : outPos, outNeg: st.noise.outNeg || "0", source: st.noise.source,
+      const mapNode = n => (st.design?.out.nodeOf ? st.design.out.nodeOf(n) : n);
+      const outNegRaw = String(st.noise.outNeg || "").trim();
+      return {type: "noise", outPos: mapNode(outPos), outNeg: !outNegRaw || outNegRaw === "0" ? "0" : mapNode(outNegRaw), source: st.noise.source,
         sweep: st.noise.sweep, points: need(st.noise.points, "Points"), fstart: need(st.noise.fstart, "Start frequency"), fstop: need(st.noise.fstop, "Stop frequency")};
     }
     if (!st.dc.source) throw Error("Choose a source to sweep.");
@@ -365,25 +368,26 @@ exports.activate = function (api, context) {
           : "Id " + S.eng(d.id, "A") + ", Vgs " + S.eng(d.vgs, "V") + ", Vds " + S.eng(d.vds, "V") + ", " + d.region}))));
       return out.concat(extraTables());
     }
+    const v = st.view;
     if (res.type === "noise") {
-      const v = st.view, nList = [{name: "Output noise", y: res.onoise_spectrum}, {name: "Input-referred", y: res.inoise_spectrum}];
+      const nList = [{name: "Output noise", y: res.onoise_spectrum}, {name: "Input-referred", y: res.inoise_spectrum}];
       out.push(txt("Integrated output noise (" + res.out + "): " + S.eng(res.onoise_total, "Vrms") + " · Input-referred (" + res.source + "): " + S.eng(res.inoise_total, res.inputUnit + "rms")),
         plot(res, "Noise spectral density", "V/√Hz", nList, v), cursorTable(res, nList, v, x => S.eng(x, "V/√Hz")));
       if (res.contributors?.length) out.push(hdr("Top noise contributors"), tbl(cols(["name", "Device"], ["rms", "Integrated RMS", "right"], ["share", "Share", "right"]),
         res.contributors.slice(0, 20).map(c => ({name: c.name, rms: S.eng(c.rms, "Vrms"), share: (c.share * 100).toFixed(1) + "%"}))));
-      return out.concat(extraTables());
-    }
-    const list = traces(res), v = st.view;
-    if (!list.length) return [...out, txt("No probed net is in the simulated circuit. Probe nets that connect to simulated parts.", {level: "warn"}), ...extraTables()];
-    if (res.type === "ac") {
-      const mags = list.map(t => ({name: t.name, y: S.db(t.s)})), phs = list.map(t => ({name: t.name, y: S.phase(t.s)}));
-      const both = list.map((t, i) => ({name: t.name, y: mags[i].y, p: phs[i].y}));
-      const tab = cursorTable(res, both, v, x => x.toFixed(2) + " dB");
-      tab.rows.splice(1 + both.length, 0, ...both.map(t => ({sig: t.name + " ∠", a: S.at(res.x, t.p, v.a).toFixed(1) + "°", b: S.at(res.x, t.p, v.b).toFixed(1) + "°", d: (S.at(res.x, t.p, v.b) - S.at(res.x, t.p, v.a)).toFixed(1) + "°"})));
-      out.push(plot(res, "Magnitude", "dB", mags, v), plot(res, "Phase", "degrees", phs, v), tab);
     } else {
-      const ys = list.map(t => ({name: t.name, y: t.s.re}));
-      out.push(plot(res, res.type === "tran" ? "Transient" : "DC sweep", "V", ys, v), cursorTable(res, ys, v, x => S.eng(x, "V")));
+      const list = traces(res);
+      if (!list.length) return [...out, txt("No probed net is in the simulated circuit. Probe nets that connect to simulated parts.", {level: "warn"}), ...extraTables()];
+      if (res.type === "ac") {
+        const mags = list.map(t => ({name: t.name, y: S.db(t.s)})), phs = list.map(t => ({name: t.name, y: S.phase(t.s)}));
+        const both = list.map((t, i) => ({name: t.name, y: mags[i].y, p: phs[i].y}));
+        const tab = cursorTable(res, both, v, x => x.toFixed(2) + " dB");
+        tab.rows.splice(1 + both.length, 0, ...both.map(t => ({sig: t.name + " ∠", a: S.at(res.x, t.p, v.a).toFixed(1) + "°", b: S.at(res.x, t.p, v.b).toFixed(1) + "°", d: (S.at(res.x, t.p, v.b) - S.at(res.x, t.p, v.a)).toFixed(1) + "°"})));
+        out.push(plot(res, "Magnitude", "dB", mags, v), plot(res, "Phase", "degrees", phs, v), tab);
+      } else {
+        const ys = list.map(t => ({name: t.name, y: t.s.re}));
+        out.push(plot(res, res.type === "tran" ? "Transient" : "DC sweep", "V", ys, v), cursorTable(res, ys, v, x => S.eng(x, "V")));
+      }
     }
     const xu = xUnit(res, v.lo, v.hi), f = x => String(Number((x * xu.k).toPrecision(6)));
     return [...out, ...extraTables(),
@@ -477,7 +481,7 @@ exports.activate = function (api, context) {
     return nets;
   }
 
-  function summary(R, probes, text) {
+  function summary(R, probes, text, useUiProbes = true) {
     const res = R.res, base = {
       analysis: res.analysis, warnings: res.warnings, stats: res.stats, temp: res.temp,
       ...(res.measures ? {measures: res.measures} : {}), ...(res.fourier ? {fourier: res.fourier} : {}),
@@ -487,7 +491,7 @@ exports.activate = function (api, context) {
     };
     if (res.type === "op") return {...base, nodes: Object.fromEntries(Object.entries(res.nodes).map(([n, v]) => [R.nodeMap[n] || n, v])), currents: res.currents, devices: res.devices};
     if (res.type === "noise") return {...base, x: res.x, onoise_spectrum: res.onoise_spectrum, inoise_spectrum: res.inoise_spectrum, onoise_total: res.onoise_total, inoise_total: res.inoise_total, contributors: res.contributors};
-    const names = probes || (st.probes.length ? st.probes : null), sigs = {};
+    const names = probes || (useUiProbes && st.probes.length ? st.probes : null), sigs = {};
     for (const s of res.signals) {
       const node = s.name.slice(2, -1), net = s.kind === "v" ? R.nodeMap[node] || node : s.name;
       if (names && !names.some(p => String(p).toLowerCase() === String(net).toLowerCase() || R.nodeOf(p) === node)) continue;
@@ -572,7 +576,7 @@ exports.activate = function (api, context) {
     const fmtUnit = (val, u) => u === "dB" ? S.eng(val) + " dB" : S.eng(val, u || "");
     const fields = [];
     for (const f of t.fields) {
-      const r = w.params[f.k] && typeof w.params[f.k] === "object" ? w.params[f.k] : w.params[f.k] != null ? {v: String(w.params[f.k]), src: "user"} : null;
+      const r = MD.rec(w.params[f.k]);
       fields.push({key: "f_" + f.k, label: f.label + (f.req ? " *" : "") + (f.unit && f.unit !== "text" ? " (" + f.unit + ")" : ""),
         type: f.options ? "enum" : "string", options: f.options ? ["", ...f.options] : undefined,
         value: r ? r.v : "", placeholder: v.recs[f.k] && !r ? v.recs[f.k].v + " (" + MD.chip(v.recs[f.k]) + ")" : ""},
@@ -601,8 +605,9 @@ exports.activate = function (api, context) {
   const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { st.error = e.message; await render(); return {error: e.message}; } };
   const reg = (id, fn) => api.commands.register("spice." + id, fn);
   const regG = (id, fn) => reg(id, guard(fn));
+  const ensureDesign = async () => { if (!st.design) await netlist(analysisSpecSafe()); };
   const useGeneric = async (ref, template) => {
-    if (!st.design) await netlist(analysisSpecSafe());
+    await ensureDesign();
     const r = await proposeModels([genericEdit(ref, {template})], "Use generic model for " + ref);
     await refresh(); return r.applied || r.unchanged ? ref : r;
   };
@@ -682,25 +687,25 @@ exports.activate = function (api, context) {
     else if (bench?.mcMode && bench.mcMode !== "off") simOpts.monteCarlo = {distribution: bench.mcMode, runs: bench.mcRuns || 20, seed: bench.mcSeed ?? 1};
     if (args.four) simOpts.four = args.four;
     const res = await solve(engine, text, a, out || {}, simOpts);
-    return summary({res, an: a, nodeOf, nodeMap: out?.nodeMap || {}}, args.probes || bench?.probes, text);
+    return summary({res, an: a, nodeOf, nodeMap: out?.nodeMap || {}}, args.probes || (!args.netlist ? bench?.probes : null), text, !args.netlist);
   });
   regG("coverage", async () => { await syncBenches(); await netlist(analysisSpecSafe()); await render(); return JSON.parse(JSON.stringify(st.design.out.coverage)); });
   regG("useGeneric", useGeneric);
   regG("useGenericAll", async () => {
-    if (!st.design) await netlist(analysisSpecSafe());
+    await ensureDesign();
     const rows = st.design.out.coverage.rows.filter(r => r.rung === "Missing" && r.suggest);
     const reply = await proposeModels([...new Map(rows.map(r => [r.part, genericEdit(r.ref)])).values()], "Assign generic SPICE models");
     await refresh(); return reply.declined ? reply : rows.filter(r => covRow(r.ref)?.rung !== "Missing").map(r => r.ref);
   });
   regG("coverageRow", async row => {
-    if (!st.design) await netlist(analysisSpecSafe());
+    await ensureDesign();
     const r = covRow(row?.ref); if (!r) return;
     if (r.rung === "Missing" && r.suggest) return useGeneric(r.ref);
     if (r.rung === "Excluded" && r.source === "assigned") { await proposeModels([modelEdit(r.part, null)], "Include " + r.ref + " in simulation"); await refresh(); return; }
     if (!r.template && !r.suggest && r.rung !== "Missing" && r.rung !== "Generic") return;
     openWizard(r.ref); await render();
   });
-  regG("modelWizard", async ref => { await syncBenches(); await api.ui.showPanel(PANEL); if (!st.design) await netlist(analysisSpecSafe()); openWizard(typeof ref === "string" ? ref : null); await render(); return st.wizard.template; });
+  regG("modelWizard", async ref => { await syncBenches(); await api.ui.showPanel(PANEL); await ensureDesign(); openWizard(typeof ref === "string" ? ref : null); await render(); return st.wizard.template; });
   regG("wizardTemplate", async id => { openWizard(st.wizard?.ref, id); await render(); });
   regG("wizardPreview", async values => { lib(); readWizard(values); const r = previewWizard(); await render(); return {passed: r.passed, measures: st.wizard.check.measures}; });
   regG("wizardSave", async values => {

@@ -4,32 +4,36 @@
 const Raw = require("./raw.js"), X = require("./export.js"), S = require("./spice.js"), EX = require("./expr.js"), Vendor = require("./vendor.js");
 const IDENT = /^[A-Za-z0-9_][\w.+#-]*$/;
 const numeric = word => Number.isFinite(S.num(word));
-const assignment = word => { const pair = /^[A-Za-z_]\w*=(.+)$/.exec(word); return !!pair && numeric(pair[1]); };
-const param = word => numeric(word) || /^\{[A-Za-z_]\w*\}$/.test(word);
-const ID_COUNT = {R: 2, C: 2, L: 2, E: 4, G: 4, F: 3, H: 3, K: 2, D: 3, J: 4, M: 5, S: 5, W: 4};
+const safeExpr = (s, funcs) => { if (/[$\\;`"']/.test(s)) return false; try { EX.parse(EX.unquote(s), {funcs}); return true; } catch { return false; } };
+const param = (word, funcs) => numeric(word) || (/^\{[^]+\}$/.test(word) && safeExpr(word, funcs));
+const assignment = (word, funcs) => { const pair = /^[A-Za-z_]\w*=(.+)$/.exec(word); return !!pair && param(pair[1], funcs); };
+const ID_COUNT = {R: 2, C: 2, L: 2, E: 4, G: 4, F: 3, H: 3, D: 3, J: 4, M: 5, S: 5, W: 4};
 
-function checkCard(line) {
-  const [name, ...args] = line.replace(/[(),]/g, " ").replace(/\s*=\s*/g, "=").trim().split(/\s+/), card = name.toLowerCase();
-  if (card === ".model") return IDENT.test(args[0]) && /^(d|npn|pnp|nmos|pmos|njf|pjf|sw|csw|vswitch|iswitch)$/i.test(args[1]) && args.slice(2).every(assignment);
-  if (card === ".param") return !/[$\\;`"']/.test(line) && args.length > 0 && args.every(w => { const m = /^[A-Za-z_]\w*=(.+)$/.exec(w); if (!m) return false; try { EX.parse(m[1]); return true; } catch { return false; } });
+function checkCard(line, funcs) {
+  const [name = "", ...args] = Vendor.splitTokens(line, {stripParens: true}), card = name.toLowerCase();
+  if (card === ".model") return IDENT.test(args[0]) && /^(d|npn|pnp|nmos|pmos|vdmos|njf|pjf|sw|csw|vswitch|iswitch)$/i.test(args[1]) && args.slice(2).every(w => assignment(w, funcs));
+  if (card === ".param") {
+    if (/[$\\;`"']/.test(line)) return false;
+    const items = Vendor.splitTokens(line.replace(/^\.param\s+/i, ""), {keepParens: true});
+    return items.length > 0 && items.every(w => { const m = /^[A-Za-z_]\w*=(.+)$/.exec(w); return !!m && safeExpr(m[1], funcs); });
+  }
   if (card === ".temp") return args.length > 0 && args.every(numeric);
   if (card === ".four") return args.length >= 2 && numeric(args[0]) && !/[$\\;`"']/.test(line);
   if (/^\.(?:step|meas|measure|func)$/.test(card)) return args.length >= (card === ".step" ? 3 : 2) && !/[$\\;`"']/.test(line);
-  if (card === ".subckt") return args.length >= 2 && args.every(w => IDENT.test(w) || assignment(w) || /^params:$/i.test(w));
+  if (card === ".subckt") return args.length >= 2 && args.every(w => IDENT.test(w) || assignment(w, funcs) || /^params:$/i.test(w));
   if (card === ".ends") return args.length <= 1 && args.every(w => IDENT.test(w));
-  if (card === ".ic") return /^\.ic(?:\s+v\([\w.+#-]+\)\s*=\s*[\w.+-]+)+$/i.test(line);
+  if (card === ".ic") return /^\.ic(?:\s*,?\s*v\([\w.+#-]+\)\s*=\s*[\w.+-]+)+$/i.test(line);
   if (!IDENT.test(name)) return false;
   const kind = name[0].toUpperCase();
   if (kind === "B") {
     const m = /^(\S+)\s+(\S+)\s+(\S+)\s+([VIQ])\s*=\s*(.*)$/i.exec(line);
-    if (!m || !IDENT.test(m[2]) || !IDENT.test(m[3]) || /[$\\]/.test(m[5])) return false;
-    EX.parse(m[5]);
-    return true;
+    return !!m && IDENT.test(m[2]) && IDENT.test(m[3]) && safeExpr(m[5], funcs);
   }
-  if ("VI".includes(kind)) return args.slice(0, 2).every(w => IDENT.test(w)) && args.length >= 3 && args.slice(2).every(w => numeric(w) || /^(dc|ac|pulse|pwl|sin|sine|exp|sffm)$/i.test(w));
-  if (kind === "X") return args.length >= 2 && args.every(w => IDENT.test(w) || assignment(w));
+  if (kind === "K") return args.length >= 3 && args.slice(0, -1).every(w => IDENT.test(w)) && param(args[args.length - 1], funcs);
+  if ("VI".includes(kind)) return args.slice(0, 2).every(w => IDENT.test(w)) && args.length >= 3 && args.slice(2).every(w => param(w, funcs) || /^(dc|ac|pulse|pwl|sin|sine|exp|sffm)$/i.test(w));
+  if (kind === "X") return args.length >= 2 && args.every(w => IDENT.test(w) || assignment(w, funcs));
   const count = kind === "Q" ? (args.length >= 5 && IDENT.test(args[4]) && !numeric(args[4]) ? 5 : 4) : ID_COUNT[kind];
-  return count != null && args.length >= count && args.slice(0, count).every(w => IDENT.test(w)) && args.slice(count).every(w => param(w) || assignment(w) || /^off$/i.test(w));
+  return count != null && args.length >= count && args.slice(0, count).every(w => IDENT.test(w)) && args.slice(count).every(w => param(w, funcs) || assignment(w, funcs) || /^(off|noiseless)$/i.test(w));
 }
 
 function deckFor(text, analysis, engine) {
@@ -39,15 +43,20 @@ function deckFor(text, analysis, engine) {
       (analysis.type === "ac" || analysis.type === "noise") && !["lin", "oct", "dec"].includes(analysis.sweep || "dec") ||
       analysis.type === "noise" && (!isSrc(analysis.source) || typeof analysis.outPos !== "string" || !IDENT.test(analysis.outPos) ||
         (analysis.outNeg != null && analysis.outNeg !== "" && (typeof analysis.outNeg !== "string" || !IDENT.test(analysis.outNeg)))) ||
-      /[\r\n\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(analysisLine) ||
+      Vendor.CTRL_RE.test(analysisLine) || /[\r\n]/.test(analysisLine) ||
       !words.slice(({op: 1, ac: 2, dc: 2, tran: 1, noise: 4})[analysis.type]).every(w => numeric(w) || w === "uic"))
     throw Error("Invalid external analysis settings.");
   const {cards} = Vendor.joinCards(text, {skipTitle: true, stripSemi: true, checkCtrl: true});
+  const funcs = {};
+  for (const {text: line} of cards) {
+    const fm = /^\.func\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*=?\s*(.+)$/i.exec(line);
+    if (fm) funcs[fm[1].toLowerCase()] = {name: fm[1].toLowerCase(), args: fm[2].split(",").map(s => s.trim().toLowerCase()).filter(Boolean), body: fm[3]};
+  }
   const deck = ["* Waffle SPICE test bench"];
   for (const {text: line} of cards) {
     const name = line.split(/\s+/)[0];
     if (/^\.(op|dc|tran|ac|noise|probe|save|end)$/i.test(name)) continue;
-    if (!checkCard(line)) throw Error("External benches require self-contained device and model cards. Unsupported card: " + name.slice(0, 80) + ".");
+    if (!checkCard(line, funcs)) throw Error("External benches require self-contained device and model cards. Unsupported card: " + name.slice(0, 80) + ".");
     deck.push(line);
   }
   if (engine === "ltspice") deck.push(".options plotwinsize=0");
