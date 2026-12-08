@@ -1,9 +1,9 @@
 "use strict";
 if (!globalThis.WaffleMoreRules && typeof require === "function") require("./more-rules.js");
 // Testpoint Manager (Tools › Testpoint Manager…):
-// Reuses WaffleMoreRules.collectTestpoints / sideEligible for per-net fabrication
-// and assembly testpoint coverage, scoped rule validation, single-declared-edit
-// auto-assignment and clearing, CSV reporting, and UI built from WaffleUIKit.
+// Reuses WaffleMoreRules testpoint collection/eligibility for per-net fabrication
+// and assembly coverage, scoped rule validation, single-edit auto-assignment/clearing,
+// CSV reporting, and a UI dialog built on WaffleUIKit / WaffleShell.openDialog.
 globalThis.WaffleTestpointManager = (() => {
   const G = globalThis;
   const fail = m => { throw Error(m); };
@@ -13,52 +13,31 @@ globalThis.WaffleTestpointManager = (() => {
   const r4 = v => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const VALID_SIDES = new Set(["Top", "Bottom", "Both"]);
-
-  function compiledFor(doc, defs, rules, opts) {
-    const Rl = R();
-    const set = rules ?? Rl.effective(doc, opts?.project);
-    return Rl.compiled(doc, {rules: set, defs, project: opts?.project});
-  }
-
-  function styleRuleFor(compiled, type, cand, side) {
-    return compiled.first(type, MR().tpSubject(cand, side));
-  }
-
-  function usageRuleFor(compiled, type, net) {
-    return compiled.first(type, {kind: "net", name: net, net, span: [0, 127]});
-  }
+  const sidesOf = tag => tag === "Both" ? ["Top", "Bottom"] : tag ? [tag] : [];
+  const compiledFor = (doc, defs, rules, opts) => R().compiled(doc, {rules: rules ?? R().effective(doc, opts?.project), defs, project: opts?.project});
+  const styleRuleFor = (compiled, type, cand, side) => compiled.first(type, MR().tpSubject(cand, side));
+  const usageRuleFor = (compiled, type, net) => compiled.first(type, {kind: "net", name: net, net, span: [0, 127]});
+  const sideAllowed = (side, usage, allowTop = true, allowBottom = true) =>
+    side === "Top" ? allowTop && usage?.allowTop !== false : allowBottom && usage?.allowBottom !== false;
 
   function analyze(doc, defs, rules, opts = {}) {
     if (doc?.kind !== "pcb") fail("Open a PCB layout to manage testpoints.");
     const {byNet, probes} = MR().collectTestpoints(doc, defs);
-    const compiled = compiledFor(doc, defs, rules, opts);
-    const eps = EPS();
+    const compiled = compiledFor(doc, defs, rules, opts), eps = EPS();
 
-    // Collect ALL assembly probes by side (including clearance=0 and unassigned-net probes)
-    // so asymmetric clearance checks match checkAssemblyTestpoint in more-rules.js.
-    const assyBySide = {Top: [], Bottom: []};
+    const assyBySide = {Top: [], Bottom: []}, spacingIssues = new Map();
     for (const c of probes) {
-      if (!c.assy) continue;
-      const sides = c.assy === "Both" ? ["Top", "Bottom"] : [c.assy];
-      for (const s of sides) {
-        const sr = styleRuleFor(compiled, "assemblyTestpoint", c, s);
-        assyBySide[s].push({net: c.net, c, clearance: sr?.clearance || 0});
-      }
+      for (const s of sidesOf(c.assy)) assyBySide[s].push({net: c.net, c, clearance: styleRuleFor(compiled, "assemblyTestpoint", c, s)?.clearance || 0});
     }
-    const spacingIssues = new Map();
     for (const side of ["Top", "Bottom"]) {
       const list = assyBySide[side];
-      for (let i = 0; i < list.length; i++) {
-        for (let j = i + 1; j < list.length; j++) {
-          const req = Math.max(list[i].clearance, list[j].clearance);
-          if (!(req > eps)) continue;
-          if (dist(list[i].c.at, list[j].c.at) + eps < req) {
-            for (const x of [list[i], list[j]]) {
-              if (!x.net) continue;
-              const arr = spacingIssues.get(x.net) || [];
-              arr.push("Assy TP " + x.c.label + " (" + side + ") closer than " + req + " mm to another probe");
-              spacingIssues.set(x.net, arr);
-            }
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+        const req = Math.max(list[i].clearance, list[j].clearance);
+        if (req > eps && dist(list[i].c.at, list[j].c.at) + eps < req) {
+          for (const x of [list[i], list[j]]) if (x.net) {
+            const arr = spacingIssues.get(x.net) || [];
+            arr.push("Assy TP " + x.c.label + " (" + side + ") closer than " + req + " mm to another probe");
+            spacingIssues.set(x.net, arr);
           }
         }
       }
@@ -66,7 +45,6 @@ globalThis.WaffleTestpointManager = (() => {
 
     const nets = [];
     let fabCovered = 0, assyCovered = 0, violations = 0;
-
     for (const name of [...byNet.keys()].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}))) {
       const e = byNet.get(name);
       const fabUsage = usageRuleFor(compiled, "fabricationTestpointUsage", name);
@@ -78,17 +56,12 @@ globalThis.WaffleTestpointManager = (() => {
       const checkKind = (list, prop, styleType, usage, tagLabel) => {
         let top = 0, bottom = 0, valid = 0;
         for (const c of list) {
-          const tag = c[prop];
-          const sides = tag === "Both" ? ["Top", "Bottom"] : [tag];
           let anyOkSide = false;
-          for (const s of sides) {
-            if (s === "Top") top++;
-            else if (s === "Bottom") bottom++;
+          for (const s of sidesOf(c[prop])) {
+            if (s === "Top") top++; else if (s === "Bottom") bottom++;
             const sr = styleRuleFor(compiled, styleType, c, s);
-            if (!c.sides.includes(s) || (sr && !MR().sideEligible(c, s, sr))) {
-              issues.push(tagLabel + " TP " + c.label + " (" + s + ") violates style rule");
-            }
-            if (c.sides.includes(s) && (s === "Top" ? usage?.allowTop !== false : usage?.allowBottom !== false)) anyOkSide = true;
+            if (!c.sides.includes(s) || (sr && !MR().sideEligible(c, s, sr))) issues.push(tagLabel + " TP " + c.label + " (" + s + ") violates style rule");
+            if (c.sides.includes(s) && sideAllowed(s, usage)) anyOkSide = true;
           }
           if (anyOkSide) valid++;
         }
@@ -96,9 +69,8 @@ globalThis.WaffleTestpointManager = (() => {
         return valid;
       };
 
-      const fabValid = checkKind(e.fab, "fab", "fabricationTestpoint", fabUsage, "Fab");
-      const assyValid = checkKind(e.assy, "assy", "assemblyTestpoint", assyUsage, "Assy");
-      const fabOk = fabValid >= fabNeed, assyOk = assyValid >= assyNeed;
+      const fabOk = checkKind(e.fab, "fab", "fabricationTestpoint", fabUsage, "Fab") >= fabNeed;
+      const assyOk = checkKind(e.assy, "assy", "assemblyTestpoint", assyUsage, "Assy") >= assyNeed;
       if (fabOk) fabCovered++;
       if (assyOk) assyCovered++;
       if (fabUsage?.required && !fabOk) issues.push("Missing fabrication testpoint");
@@ -107,13 +79,10 @@ globalThis.WaffleTestpointManager = (() => {
 
       const proj = (c, side) => ({itemId: c.itemId, pin: c.pin, kind: c.kind, label: c.label, side, at: c.at, diameter: c.diameter, drill: c.drill});
       nets.push({
-        net: name,
-        fab: e.fab.map(c => proj(c, c.fab)),
-        assy: e.assy.map(c => proj(c, c.assy)),
+        net: name, fab: e.fab.map(c => proj(c, c.fab)), assy: e.assy.map(c => proj(c, c.assy)),
         candidates: e.candidates.map(c => ({itemId: c.itemId, pin: c.pin, kind: c.kind, label: c.label, sides: c.sides, at: c.at, diameter: c.diameter, drill: c.drill, fab: c.fab, assy: c.assy, isDedicatedTP: c.isDedicatedTP})),
         fabCount: e.fab.length, assyCount: e.assy.length, candidateCount: e.candidates.length,
-        status: issues.length ? "fail" : (fabOk || assyOk) ? "pass" : "missing",
-        issues
+        status: issues.length ? "fail" : (fabOk || assyOk) ? "pass" : "missing", issues
       });
     }
 
@@ -121,10 +90,9 @@ globalThis.WaffleTestpointManager = (() => {
     return {
       nets,
       summary: {
-        totalNets, fabCovered, assyCovered,
+        totalNets, fabCovered, assyCovered, violations,
         fabPercent: totalNets ? Math.round((fabCovered / totalNets) * 1000) / 10 : 100,
-        assyPercent: totalNets ? Math.round((assyCovered / totalNets) * 1000) / 10 : 100,
-        violations
+        assyPercent: totalNets ? Math.round((assyCovered / totalNets) * 1000) / 10 : 100
       }
     };
   }
@@ -134,8 +102,7 @@ globalThis.WaffleTestpointManager = (() => {
     const field = kind === "assy" ? "assyTestpoint" : "fabTestpoint";
     const mapField = kind === "assy" ? "padAssyTestpoints" : "padFabTestpoints";
     if (cand.kind === "via" || cand.kind === "pad") {
-      if (side) cand.item[field] = side;
-      else delete cand.item[field];
+      if (side) cand.item[field] = side; else delete cand.item[field];
     } else if (cand.kind === "partPad") {
       if (side) (cand.item[mapField] ||= {})[cand.pin] = side;
       else if (cand.item[mapField]) {
@@ -151,77 +118,38 @@ globalThis.WaffleTestpointManager = (() => {
     const kind = opts.kind === "assy" ? "assy" : "fab";
     const styleType = kind === "assy" ? "assemblyTestpoint" : "fabricationTestpoint";
     const usageType = kind === "assy" ? "assemblyTestpointUsage" : "fabricationTestpointUsage";
-    const preferSide = opts.side || "Bottom";
-    const allowTop = opts.allowTop !== false, allowBottom = opts.allowBottom !== false;
-    const minSpacing = Number.isFinite(opts.clearance) ? opts.clearance : 0;
-    const onlyNets = opts.nets ? new Set(opts.nets) : null;
+    const preferSide = opts.side || "Bottom", allowTop = opts.allowTop !== false, allowBottom = opts.allowBottom !== false;
+    const minSpacing = Number.isFinite(opts.clearance) ? opts.clearance : 0, onlyNets = opts.nets ? new Set(opts.nets) : null;
+    const {byNet, probes} = MR().collectTestpoints(doc, defs), compiled = compiledFor(doc, defs, rules, opts), eps = EPS();
 
-    const {byNet, probes} = MR().collectTestpoints(doc, defs);
-    const compiled = compiledFor(doc, defs, rules, opts);
-    const eps = EPS();
-
-    // Track every existing probe's position AND required clearance (including unassigned-net probes)
-    // so new placements respect symmetric clearance against existing probes.
     const placed = {Top: [], Bottom: []};
     for (const c of probes) {
-      const tag = c[kind];
-      if (!tag) continue;
-      for (const s of tag === "Both" ? ["Top", "Bottom"] : [tag]) {
-        const sr = styleRuleFor(compiled, styleType, c, s);
-        placed[s].push({at: c.at, clearance: Math.max(minSpacing, sr?.clearance || 0)});
-      }
+      for (const s of sidesOf(c[kind])) placed[s].push({at: c.at, clearance: Math.max(minSpacing, styleRuleFor(compiled, styleType, c, s)?.clearance || 0)});
     }
-
     const sideOrder = preferSide === "Top" ? ["Top", "Bottom"] : ["Bottom", "Top"];
-    const score = (c, side) => {
-      let s = c.isDedicatedTP ? 1000 : c.kind === "pad" ? 500 : c.kind === "via" ? 400 : c.drill > 0 ? 300 : 100;
-      if (side === preferSide) s += 50;
-      const d = MR().landSizeOnSide(c, side) ?? c.diameter ?? 0;
-      return s + Math.min(20, d * 10);
-    };
+    const score = (c, side) =>
+      (c.isDedicatedTP ? 1000 : c.kind === "pad" ? 500 : c.kind === "via" ? 400 : c.drill > 0 ? 300 : 100) +
+      (side === preferSide ? 50 : 0) + Math.min(20, (MR().landSizeOnSide(c, side) ?? c.diameter ?? 0) * 10);
 
-    const touchedSet = new Set();
+    const touchedSet = new Set(), skipped = [];
     let assigned = 0;
-    const skipped = [];
-
     for (const name of [...byNet.keys()].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}))) {
       if (onlyNets && !onlyNets.has(name)) continue;
-      const e = byNet.get(name);
-      const usage = usageRuleFor(compiled, usageType, name);
-      const minNeed = opts.minCount ?? usage?.minCount ?? 1;
-      const existing = e[kind];
-      // Count only valid existing probes (matching analyze() and checkTestpointUsage()).
+      const e = byNet.get(name), usage = usageRuleFor(compiled, usageType, name), minNeed = opts.minCount ?? usage?.minCount ?? 1;
       let have = 0, lockedSide = null;
-      for (const c of existing) {
-        const tag = c[kind];
-        const sides = tag === "Both" ? ["Top", "Bottom"] : [tag];
-        let validSide = null;
-        for (const s of sides) {
-          const allowed = s === "Top" ? allowTop && usage?.allowTop !== false : allowBottom && usage?.allowBottom !== false;
-          if (!allowed) continue;
-          const sr = styleRuleFor(compiled, styleType, c, s);
-          if (MR().sideEligible(c, s, sr)) { validSide = s; break; }
-        }
-        if (validSide) {
-          have++;
-          if (usage?.singleSided && !lockedSide) lockedSide = validSide;
-        }
+      for (const c of e[kind]) {
+        const validSide = sidesOf(c[kind]).find(s => sideAllowed(s, usage, allowTop, allowBottom) && MR().sideEligible(c, s, styleRuleFor(compiled, styleType, c, s)));
+        if (validSide) { have++; if (usage?.singleSided && !lockedSide) lockedSide = validSide; }
       }
       if (have >= minNeed) continue;
 
-      const allowedSides = sideOrder.filter(s =>
-        (!lockedSide || s === lockedSide) &&
-        (s === "Top" ? allowTop && usage?.allowTop !== false : allowBottom && usage?.allowBottom !== false)
-      );
-
+      const allowedSides = sideOrder.filter(s => (!lockedSide || s === lockedSide) && sideAllowed(s, usage, allowTop, allowBottom));
       const options = [];
       for (const c of e.candidates) {
         if (c[kind]) continue;
         for (const side of allowedSides) {
           const sr = styleRuleFor(compiled, styleType, c, side);
-          if (!MR().sideEligible(c, side, sr)) continue;
-          const reqSpacing = Math.max(minSpacing, sr?.clearance || 0);
-          options.push({c, side, reqSpacing, score: score(c, side)});
+          if (MR().sideEligible(c, side, sr)) options.push({c, side, reqSpacing: Math.max(minSpacing, sr?.clearance || 0), score: score(c, side)});
         }
       }
       options.sort((a, b) => b.score - a.score);
@@ -229,18 +157,12 @@ globalThis.WaffleTestpointManager = (() => {
       const usedCand = new Set();
       for (const opt of options) {
         if (have >= minNeed) break;
-        if (usedCand.has(opt.c)) continue;
-        if (usage?.singleSided && lockedSide && opt.side !== lockedSide) continue;
-        if (placed[opt.side].some(p => {
-          const req = Math.max(opt.reqSpacing, p.clearance);
-          return req > eps && dist(opt.c.at, p.at) + eps < req;
-        })) continue;
+        if (usedCand.has(opt.c) || (usage?.singleSided && lockedSide && opt.side !== lockedSide)) continue;
+        if (placed[opt.side].some(p => { const req = Math.max(opt.reqSpacing, p.clearance); return req > eps && dist(opt.c.at, p.at) + eps < req; })) continue;
         touchedSet.add(applyAssignment(opt.c, kind, opt.side));
         placed[opt.side].push({at: opt.c.at, clearance: opt.reqSpacing});
         if (usage?.singleSided && !lockedSide) lockedSide = opt.side;
-        usedCand.add(opt.c);
-        have++;
-        assigned++;
+        usedCand.add(opt.c); have++; assigned++;
       }
       if (have < minNeed) skipped.push(name);
     }
@@ -251,26 +173,23 @@ globalThis.WaffleTestpointManager = (() => {
 
   function clear(doc, opts = {}) {
     if (doc?.kind !== "pcb") fail("Open a PCB layout to clear testpoints.");
-    const kind = opts.kind || "both", onlyNets = opts.nets ? new Set(opts.nets) : null;
-    const touched = [];
+    const kind = opts.kind || "both", onlyNets = opts.nets ? new Set(opts.nets) : null, touched = [];
     let cleared = 0;
-
     for (const item of doc.items || []) {
       let hit = false;
       if (item.kind === "via" || item.kind === "pad") {
         if (onlyNets && !onlyNets.has(item.net)) continue;
-        if ((kind === "fab" || kind === "both") && item.fabTestpoint) { delete item.fabTestpoint; hit = true; cleared++; }
-        if ((kind === "assy" || kind === "both") && item.assyTestpoint) { delete item.assyTestpoint; hit = true; cleared++; }
+        for (const [k, f] of [["fab", "fabTestpoint"], ["assy", "assyTestpoint"]]) {
+          if ((kind === "both" || kind === k) && item[f]) { delete item[f]; hit = true; cleared++; }
+        }
       } else if (item.kind === "part") {
         for (const [k, mapField] of [["fab", "padFabTestpoints"], ["assy", "padAssyTestpoints"]]) {
-          if (kind !== "both" && kind !== k) continue;
-          const map = item[mapField];
-          if (!map) continue;
-          for (const pin of Object.keys(map)) {
+          if ((kind !== "both" && kind !== k) || !item[mapField]) continue;
+          for (const pin of Object.keys(item[mapField])) {
             if (onlyNets && !onlyNets.has(item.pinNets?.[pin])) continue;
-            delete map[pin]; hit = true; cleared++;
+            delete item[mapField][pin]; hit = true; cleared++;
           }
-          if (!Object.keys(map).length) delete item[mapField];
+          if (!Object.keys(item[mapField]).length) delete item[mapField];
         }
       }
       if (hit) touched.push(item);
@@ -288,9 +207,7 @@ globalThis.WaffleTestpointManager = (() => {
     const lines = [["Net", "Type", "Object", "Side", "X (mm)", "Y (mm)", "Diameter (mm)", "Drill (mm)"].map(csvCell).join(",")];
     for (const row of report?.nets || []) {
       for (const [label, list] of [["Fabrication", row.fab], ["Assembly", row.assy]]) {
-        for (const tp of list || []) {
-          lines.push([row.net, label, tp.label, tp.side, tp.at[0], tp.at[1], tp.diameter, tp.drill].map(csvCell).join(","));
-        }
+        for (const tp of list || []) lines.push([row.net, label, tp.label, tp.side, tp.at[0], tp.at[1], tp.diameter, tp.drill].map(csvCell).join(","));
       }
     }
     return lines.join("\r\n") + "\r\n";
@@ -304,28 +221,20 @@ globalThis.WaffleTestpointManager = (() => {
     const project = () => host?.project?.() || ctx.project;
     const board0 = ctx.doc?.kind === "pcb" ? ctx.doc : project().documents.find(d => d.kind === "pcb");
     if (!board0) { ctx.info?.("Open a PCB layout to manage testpoints."); return null; }
-    const boardId = board0.id;
-    const board = () => project().documents.find(d => d.id === boardId) || board0;
-    const defs = () => host?.defs?.() || ctx.defs;
-    const el = (tag, text, cls) => G.WaffleNavCommon.el(tag, text, cls);
-
+    const boardId = board0.id, board = () => project().documents.find(d => d.id === boardId) || board0;
+    const defs = () => host?.defs?.() || ctx.defs, el = (tag, text, cls) => G.WaffleNavCommon.el(tag, text, cls);
     const state = {kind: "fab", side: "Bottom", filter: "all", query: "", selected: new Set()};
 
     const d = el("dialog", null, "ui-dialog work-dialog tpm-dialog");
     d.setAttribute("aria-label", "Testpoint Manager");
-
     const title = el("h2", "Testpoint Manager", "ui-dialog-title");
     const summary = el("span", "", "ui-dialog-status tpm-summary");
     summary.setAttribute("role", "status");
 
-    // Proper .ui-segmented with .ui-segment children (per docs/ui-library.md).
     const kindSeg = el("div", null, "ui-segmented");
-    kindSeg.setAttribute("role", "radiogroup");
-    kindSeg.setAttribute("aria-label", "Testpoint type");
+    kindSeg.setAttribute("role", "radiogroup"); kindSeg.setAttribute("aria-label", "Testpoint type");
     const makeSeg = (val, lbl) => {
-      const b = el("button", lbl, "ui-segment");
-      b.type = "button";
-      b.setAttribute("role", "radio");
+      const b = el("button", lbl, "ui-segment"); b.type = "button"; b.setAttribute("role", "radio");
       b.onclick = () => { state.kind = val; paint(); };
       return b;
     };
@@ -333,183 +242,111 @@ globalThis.WaffleTestpointManager = (() => {
     kindSeg.append(fabBtn, assyBtn);
 
     const makeSelect = (opts, label, val, onChange) => {
-      const s = el("select", null, "ui-field");
-      s.setAttribute("aria-label", label);
-      for (const [v, l] of opts) s.add(new Option(l, v));
-      s.value = val;
-      s.onchange = () => onChange(s.value);
+      const s = el("select", null, "ui-field"); s.setAttribute("aria-label", label);
+      for (const [v, l] of opts) { const o = el("option", l); o.value = v; s.append(o); }
+      s.value = val; s.onchange = () => onChange(s.value);
       return s;
     };
     const sideSel = makeSelect([["Bottom", "Prefer Bottom"], ["Top", "Prefer Top"]], "Preferred probe side", state.side, v => { state.side = v; });
     const filterSel = makeSelect([["all", "All nets"], ["missing", "Uncovered"], ["covered", "Covered"], ["fail", "Violations"]], "Filter coverage", state.filter, v => { state.filter = v; paint(); });
 
     const searchInput = el("input", null, "ui-field");
-    searchInput.type = "search";
-    searchInput.placeholder = "Filter nets";
-    searchInput.setAttribute("aria-label", "Filter nets");
+    searchInput.type = "search"; searchInput.placeholder = "Filter nets"; searchInput.setAttribute("aria-label", "Filter nets");
     searchInput.oninput = () => { state.query = searchInput.value.trim().toLowerCase(); paint(); };
     const searchWrap = G.WaffleUI?.searchField ? G.WaffleUI.searchField(searchInput, {cls: "tpm-search"}) : searchInput;
 
-    const toolbar = el("div", null, "ui-toolbar tpm-toolbar");
-    toolbar.setAttribute("data-wrap", "");
+    const toolbar = el("div", null, "ui-toolbar tpm-toolbar"); toolbar.setAttribute("data-wrap", "");
     toolbar.append(kindSeg, sideSel, filterSel, searchWrap);
 
-    const wrap = el("div", null, "ui-manager-table-wrap tpm-table-wrap");
-    const table = el("table", null, "ui-table tpm-table");
+    const wrap = el("div", null, "ui-manager-table-wrap tpm-table-wrap"), table = el("table", null, "ui-table tpm-table");
     const thead = el("thead"), tbody = el("tbody"), hr = el("tr");
     for (const [h, num] of [["Net"], ["Status"], ["Assigned"], ["Side"], ["Candidates", true], ["Action"]]) {
-      const th = el("th", h, num ? "is-number" : null);
-      th.scope = "col";
-      hr.append(th);
+      const th = el("th", h, num ? "is-number" : null); th.scope = "col"; hr.append(th);
     }
-    thead.append(hr);
-    table.append(thead, tbody);
-    wrap.append(table);
+    thead.append(hr); table.append(thead, tbody); wrap.append(table);
 
-    const setStatus = (msg, tone) => {
-      summary.textContent = msg;
-      if (tone) summary.dataset.tone = tone;
-      else delete summary.dataset.tone;
-    };
-
+    const setStatus = (msg, tone) => { summary.textContent = msg; if (tone) summary.dataset.tone = tone; else delete summary.dataset.tone; };
     let paintedDuringEdit = false;
     const runEdit = (label, fn) => {
       try {
         const doc = board();
         let touched = [], msg = "";
         paintedDuringEdit = false;
-        // Pass a thunk so `touched` is read AFTER `fn(doc)` populates it, and scope to `doc.id`.
-        const ok = (ctx.edit || host?.edit)(() => {
-          const out = fn(doc);
-          touched = out.touched || [];
-          msg = out.msg || label;
-        }, label, () => [{doc, items: touched}], {documents: [doc.id]});
+        const ok = (ctx.edit || host?.edit)(() => { const out = fn(doc); touched = out.touched || []; msg = out.msg || label; }, label, () => [{doc, items: touched}], {documents: [doc.id]});
         if (ok === false) { setStatus("This board is read-only.", "warning"); return; }
         if (!paintedDuringEdit) paint();
         if (msg) setStatus(msg);
       } catch (e) { setStatus(e.message, "danger"); }
     };
 
-    const footer = el("div", null, "ui-dialog-actions tpm-footer");
-    const btn = (label, fn, variant = "secondary") => {
-      const b = el("button", label, "ui-button");
-      b.type = "button";
-      b.dataset.variant = variant;
-      b.onclick = fn;
-      return b;
-    };
-
-    const autoBtn = btn("Auto-Assign", () => {
-      runEdit("Auto-assign testpoints", doc => {
-        const res = autoAssign(doc, defs(), R().effective(doc, project()), {
-          project: project(), kind: state.kind, side: state.side,
-          nets: state.selected.size ? [...state.selected] : undefined
-        });
-        return {
-          touched: res.touched,
-          msg: "Assigned " + res.assigned + " " + (state.kind === "assy" ? "assembly" : "fabrication") + " testpoint" + (res.assigned === 1 ? "" : "s") +
-            (res.skipped.length ? " (" + res.skipped.length + " skipped)." : ".")
-        };
-      });
-    }, "primary");
-
-    const clearBtn = btn("Clear All", () => {
-      runEdit("Clear testpoints", doc => {
-        const res = clear(doc, {kind: state.kind, nets: state.selected.size ? [...state.selected] : undefined});
-        return {touched: res.touched, msg: "Cleared " + res.cleared + " testpoint assignment" + (res.cleared === 1 ? "" : "s") + "."};
-      });
-    });
-
+    const btn = (label, fn, variant = "secondary") => { const b = el("button", label, "ui-button"); b.type = "button"; b.dataset.variant = variant; b.onclick = fn; return b; };
+    const autoBtn = btn("Auto-Assign", () => runEdit("Auto-assign testpoints", doc => {
+      const res = autoAssign(doc, defs(), R().effective(doc, project()), {project: project(), kind: state.kind, side: state.side, nets: state.selected.size ? [...state.selected] : undefined});
+      return {touched: res.touched, msg: "Assigned " + res.assigned + " " + (state.kind === "assy" ? "assembly" : "fabrication") + " testpoint" + (res.assigned === 1 ? "" : "s") + (res.skipped.length ? " (" + res.skipped.length + " skipped)." : ".")};
+    }), "primary");
+    const clearBtn = btn("Clear All", () => runEdit("Clear testpoints", doc => {
+      const res = clear(doc, {kind: state.kind, nets: state.selected.size ? [...state.selected] : undefined});
+      return {touched: res.touched, msg: "Cleared " + res.cleared + " testpoint assignment" + (res.cleared === 1 ? "" : "s") + "."};
+    }));
     const csvBtn = btn("Export CSV", async () => {
       try {
-        const doc = board();
-        const rep = analyze(doc, defs(), R().effective(doc, project()), {project: project()});
-        const name = (doc.name || "Board").replace(/[\\/:*?"<>|]/g, "-") + "-testpoints.csv";
-        await (ctx.exportFile || host?.exportFile)(name, csv(rep));
+        const doc = board(), name = (doc.name || "Board").replace(/[\\/:*?"<>|]/g, "-") + "-testpoints.csv";
+        await (ctx.exportFile || host?.exportFile)(name, csv(analyze(doc, defs(), R().effective(doc, project()), {project: project()})));
         setStatus("Exported " + name);
       } catch (e) { setStatus(e.message, "danger"); }
     });
-
-    const doneBtn = btn("Close", () => d.close());
-    footer.append(summary, csvBtn, clearBtn, doneBtn, autoBtn);
-
+    const footer = el("div", null, "ui-dialog-actions tpm-footer");
+    footer.append(summary, csvBtn, clearBtn, btn("Close", () => d.close()), autoBtn);
     d.append(title, toolbar, wrap, footer);
 
     function paint() {
       paintedDuringEdit = true;
-      fabBtn.setAttribute("aria-checked", String(state.kind === "fab"));
-      fabBtn.tabIndex = state.kind === "fab" ? 0 : -1;
-      assyBtn.setAttribute("aria-checked", String(state.kind === "assy"));
-      assyBtn.tabIndex = state.kind === "assy" ? 0 : -1;
+      fabBtn.setAttribute("aria-checked", String(state.kind === "fab")); fabBtn.tabIndex = state.kind === "fab" ? 0 : -1;
+      assyBtn.setAttribute("aria-checked", String(state.kind === "assy")); assyBtn.tabIndex = state.kind === "assy" ? 0 : -1;
       autoBtn.textContent = state.selected.size ? "Auto-Assign Selected" : "Auto-Assign";
       clearBtn.textContent = state.selected.size ? "Clear Selected" : "Clear All";
 
-      const doc = board();
-      const rep = analyze(doc, defs(), R().effective(doc, project()), {project: project()});
+      const doc = board(), rep = analyze(doc, defs(), R().effective(doc, project()), {project: project()});
       const cov = state.kind === "assy" ? rep.summary.assyCovered : rep.summary.fabCovered;
       const pct = state.kind === "assy" ? rep.summary.assyPercent : rep.summary.fabPercent;
-      setStatus(cov + " of " + rep.summary.totalNets + " nets covered (" + pct + "%)" +
-        (rep.summary.violations ? " · " + rep.summary.violations + " issue" + (rep.summary.violations === 1 ? "" : "s") : ""));
+      setStatus(cov + " of " + rep.summary.totalNets + " nets covered (" + pct + "%)" + (rep.summary.violations ? " · " + rep.summary.violations + " issue" + (rep.summary.violations === 1 ? "" : "s") : ""));
 
       const rows = rep.nets.filter(row => {
         if (state.query && !row.net.toLowerCase().includes(state.query)) return false;
         const list = state.kind === "assy" ? row.assy : row.fab;
-        if (state.filter === "missing") return list.length === 0;
-        if (state.filter === "covered") return list.length > 0;
-        if (state.filter === "fail") return row.issues.length > 0;
-        return true;
+        return state.filter === "missing" ? !list.length : state.filter === "covered" ? !!list.length : state.filter === "fail" ? !!row.issues.length : true;
       });
 
       tbody.replaceChildren();
       for (const row of rows) {
-        const tr = el("tr");
-        const isSel = state.selected.has(row.net);
-        if (isSel) tr.setAttribute("aria-selected", "true");
-        const list = state.kind === "assy" ? row.assy : row.fab;
-        const tdStatus = el("td");
-        const badge = el("span", row.issues.length ? "Issue" : list.length ? "Covered" : "Uncovered", "ui-badge");
+        const tr = el("tr"), list = state.kind === "assy" ? row.assy : row.fab;
+        if (state.selected.has(row.net)) tr.setAttribute("aria-selected", "true");
+        const tdStatus = el("td"), badge = el("span", row.issues.length ? "Issue" : list.length ? "Covered" : "Uncovered", "ui-badge");
         badge.dataset.tone = row.issues.length ? "danger" : list.length ? "success" : "warning";
         if (row.issues.length) badge.title = row.issues.join("; ");
         tdStatus.append(badge);
 
-        const tdAct = el("td");
-        const actBtn = el("button", list.length ? "Clear" : "Assign", "ui-button");
-        actBtn.type = "button";
-        actBtn.dataset.variant = "quiet";
-        actBtn.dataset.size = "sm";
-        actBtn.disabled = !list.length && !row.candidateCount;
-        actBtn.onclick = ev => {
+        const tdAct = el("td"), actBtn = btn(list.length ? "Clear" : "Assign", ev => {
           ev.stopPropagation();
-          if (list.length) {
-            runEdit("Clear testpoint on " + row.net, doc2 => {
-              const res = clear(doc2, {kind: state.kind, nets: [row.net]});
-              return {touched: res.touched, msg: "Cleared testpoint on " + row.net + "."};
-            });
-          } else {
-            runEdit("Assign testpoint on " + row.net, doc2 => {
-              const res = autoAssign(doc2, defs(), R().effective(doc2, project()), {project: project(), kind: state.kind, side: state.side, nets: [row.net]});
-              return {touched: res.touched, msg: res.assigned ? "Assigned testpoint on " + row.net + "." : "No eligible candidate on " + row.net + "."};
-            });
-          }
-        };
+          runEdit((list.length ? "Clear" : "Assign") + " testpoint on " + row.net, doc2 => {
+            if (list.length) return {touched: clear(doc2, {kind: state.kind, nets: [row.net]}).touched, msg: "Cleared testpoint on " + row.net + "."};
+            const res = autoAssign(doc2, defs(), R().effective(doc2, project()), {project: project(), kind: state.kind, side: state.side, nets: [row.net]});
+            return {touched: res.touched, msg: res.assigned ? "Assigned testpoint on " + row.net + "." : "No eligible candidate on " + row.net + "."};
+          });
+        }, "quiet");
+        actBtn.dataset.size = "sm"; actBtn.disabled = !list.length && !row.candidateCount;
         tdAct.append(actBtn);
 
         tr.append(
-          el("td", row.net),
-          tdStatus,
+          el("td", row.net), tdStatus,
           el("td", list.length ? list.map(t => t.label).join(", ") : "—"),
           el("td", list.length ? [...new Set(list.map(t => t.side))].join(", ") : "—"),
-          el("td", String(row.candidateCount), "is-number"),
-          tdAct
+          el("td", String(row.candidateCount), "is-number"), tdAct
         );
         tr.onclick = ev => {
-          if (ev.metaKey || ev.ctrlKey) {
-            state.selected.has(row.net) ? state.selected.delete(row.net) : state.selected.add(row.net);
-          } else if (state.selected.size === 1 && state.selected.has(row.net)) {
-            state.selected.clear();
-          } else {
-            state.selected = new Set([row.net]);
-          }
+          if (ev.metaKey || ev.ctrlKey) state.selected.has(row.net) ? state.selected.delete(row.net) : state.selected.add(row.net);
+          else if (state.selected.size === 1 && state.selected.has(row.net)) state.selected.clear();
+          else state.selected = new Set([row.net]);
           if (host) {
             if (host.currentId?.() !== boardId) host.selectDocument?.(boardId);
             host.setHighlight?.(state.selected.has(row.net) ? row.net : "");
@@ -520,21 +357,12 @@ globalThis.WaffleTestpointManager = (() => {
         };
         tbody.append(tr);
       }
-      if (!rows.length) {
-        const empty = el("tr"), td = el("td", "No matching nets.", "ui-empty");
-        td.colSpan = 6;
-        empty.append(td);
-        tbody.append(empty);
-      }
+      if (!rows.length) { const empty = el("tr"), td = el("td", "No matching nets.", "ui-empty"); td.colSpan = 6; empty.append(td); tbody.append(empty); }
     }
 
-    const offs = [
-      host?.on?.("change", () => { if (d.isConnected) paint(); }),
-      host?.on?.("replace", () => { if (d.isConnected) d.close(); })
-    ];
+    const offs = [host?.on?.("change", () => { if (d.isConnected) paint(); }), host?.on?.("replace", () => { if (d.isConnected) d.close(); })];
     d.addEventListener("close", () => { offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; d.remove(); });
-    document.body.append(d);
-    openDialog = d;
+    document.body.append(d); openDialog = d;
     if (G.WaffleShell?.openDialog) G.WaffleShell.openDialog(d, {actions: footer, initialFocus: searchInput, defaultAction: false});
     else { G.WaffleShell?.adoptDialog?.(d, {actions: footer, initialFocus: searchInput}); d.showModal(); }
     paint();
@@ -542,11 +370,8 @@ globalThis.WaffleTestpointManager = (() => {
   }
 
   if (G.WaffleNavCommon?.ready && typeof document !== "undefined") {
-    G.WaffleNavCommon.ready(h => h.registerAction("testpoint-manager", () => open({
-      project: h.project(), doc: h.doc(), defs: h.defs(), info: h.info, edit: h.edit, exportFile: h.exportFile
-    })));
+    G.WaffleNavCommon.ready(h => h.registerAction("testpoint-manager", () => open({project: h.project(), doc: h.doc(), defs: h.defs(), info: h.info, edit: h.edit, exportFile: h.exportFile})));
   }
-
   return Object.freeze({analyze, autoAssign, clear, csv, open});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleTestpointManager;
