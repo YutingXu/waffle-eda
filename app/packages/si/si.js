@@ -691,7 +691,7 @@ globalThis.WaffleSI = (() => {
             const pa = (m.a[0] - ax) * ux + (m.a[1] - ay) * uy, pb = (m.b[0] - ax) * ux + (m.b[1] - ay) * uy, r = lim + (s.w + m.w) / 2 + 1e-6;
             mates.push(m, Math.min(pa, pb) - r, Math.max(pa, pb) + r);
           }
-        });
+        }, s.li);
       }
       ts.sort((x, y) => x - y);
       let last = null;
@@ -1334,7 +1334,7 @@ globalThis.WaffleSI = (() => {
     function board() {
       const L = keys.length, cellKey = (cx, cy) => cx * 73856093 ^ cy * 19349663;
       let cap = 0, n = 0, items = [], P = null, Ks = null, O = null, dead = null, stamp = null, tick = 0, overN = 0, deadN = 0, tight = false;
-      let first = new Map(), csr = [], over = [], hcells = new Map(), hOf = new Map(), netGrid = new Map();
+      let first = new Map(), csr = [], over = [], hcells = new Map(), hOf = new Map();
       const Bd = {rank: null};
       const grow = need => {
         if (need <= cap) return;
@@ -1362,7 +1362,6 @@ globalThis.WaffleSI = (() => {
           items[s] = i; P[s] = p; Ks[s] = k++; dead[s] = 0; stamp[s] = 0; O[s] = s;
           if (k === 1) first.set(i.id, s);
           cells(a, b, w, key => put(li, key, s));
-          if (pairOf.has(net)) { let g = netGrid.get(net); if (!g) netGrid.set(net, g = new Map()); cells(a, b, w, key => push(g, key, s)); }
         }
         if (ord && n > from) { const [lo, hi] = ord, d = (hi - lo) / (n - from + 1); for (let s = from; s < n; s++) O[s] = lo + d * (s - from + 1); if (!(d > 1e-7 * Math.max(1, Math.abs(lo)))) tight = true; }
       }
@@ -1385,7 +1384,7 @@ globalThis.WaffleSI = (() => {
       }
       // Every analysed track of the board, in its order, gridded flat.
       function grid(list) {
-        n = 0; items = []; cap = 0; P = null; grow(1024); first = new Map(); netGrid = new Map(); overN = 0; deadN = 0; tick = 0; tight = false;
+        n = 0; items = []; cap = 0; P = null; grow(1024); first = new Map(); overN = 0; deadN = 0; tick = 0; tight = false;
         const tmp = keys.map(() => new Map());
         for (const i of list) if (analysed(i, order)) slots(i, (li, key, s) => { const m = tmp[li], c = m.get(key); if (c) c.push(s); else m.set(key, [s]); });
         csr = tmp.map(m => {
@@ -1490,30 +1489,14 @@ globalThis.WaffleSI = (() => {
       }
       // (not, also: nets whose segments the caller passes over, left out before they are made)
       Bd.near = (a, b, m, visit, lo = 0, hi = L - 1, not, also) => search(a, b, m, visit, lo, hi, undefined, not, also);
-      // A pair's net: its own grid (buildContext's nearNet), each cell's slots in the board's order.
-      Bd.nearNet = (net, a, b, m, visit) => {
-        const g = netGrid.get(net);
-        if (!g) return search(a, b, m, visit, 0, L - 1, net);
-        if (++tick === 0xffffffff) { stamp.fill(0); tick = 1; }
-        const x0 = Math.floor((Math.min(a[0], b[0]) - m) / GRID), x1 = Math.floor((Math.max(a[0], b[0]) + m) / GRID);
-        const y0 = Math.floor((Math.min(a[1], b[1]) - m) / GRID), y1 = Math.floor((Math.max(a[1], b[1]) + m) / GRID);
-        for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
-          const key = cellKey(cx, cy), l = g.get(key);
-          if (!l) continue;
-          // (dead slots are dropped, and slots put in later put in order, when the cell is read)
-          let k = 0, sorted = true;
-          for (let j = 0; j < l.length; j++) { const s = l[j]; if (dead[s]) continue; if (k && O[l[k - 1]] > O[s]) sorted = false; l[k++] = s; }
-          l.length = k;
-          if (!k) { g.delete(key); continue; }
-          if (!sorted) l.sort(byOrd);
-          for (let j = 0; j < k; j++) { const s = l[j]; if (stamp[s] !== tick) { stamp[s] = tick; visit(seg(s)); } }
-        }
-      };
+      // A net's segments (a pair's partner search), on layer li alone when given (as the full search
+      // meets them there, a caller that reads one layer passing the others over).
+      Bd.nearNet = (net, a, b, m, visit, li) => li === undefined ? search(a, b, m, visit, 0, L - 1, net) : search(a, b, m, visit, li, li, net);
       Bd.holesNear = (p, r, visit) => {
         const x0 = Math.floor((p[0] - r) / GRID), x1 = Math.floor((p[0] + r) / GRID), y0 = Math.floor((p[1] - r) / GRID), y1 = Math.floor((p[1] + r) / GRID);
         for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) { const l = hcells.get(cellKey(cx, cy)); if (l) for (let j = 0; j < l.length; j++) visit(l[j]); }
       };
-      Bd.stats = () => ({slots: n, dead: deadN, over: overN, cap, cells: csr.reduce((t, C) => t + C.ks.length, 0), entries: csr.reduce((t, C) => t + C.ent.length, 0), holes: [...hOf.values()].filter(e => e.hs).length});
+      Bd.stats = () => ({slots: n, dead: deadN, over: overN, cap, cells: csr.reduce((t, C) => t + C.ks.length, 0), entries: csr.reduce((t, C) => t + C.ent.length, 0), holes: [...hOf.values()].filter(e => e.hs).length, tracks: first.size, kept: hOf.size, holeCells: hcells.size});
       return Bd;
     }
     const B = K.board = board();
@@ -1701,12 +1684,12 @@ globalThis.WaffleSI = (() => {
           const mate = pairOf.get(d.net)?.mate;
           if (mate) {
             // (from the kept board, around each segment: a partner's segment whose search meets it is
-            // within the limit, its own width and a cell or two of it)
+            // within the limit, its own width and a cell or two of it; readsMate reads its own layer)
             const lim = reachOf(pc, mate), P = d.segs.map(t => searchCells(t.a, t.b, t.w));
             d.segs.forEach((t, j) => B.nearNet(mate, t.a, t.b, lim + wide + 1 + t.w + 2 * GRID, s => {
               const Q = searchCells(s.a, s.b, lim + s.w + 1);
               if (meet(Q, P[j]) && readsMate(s, t, lim)) touch(mate, s.id, SEG, s.k);
-            }));
+            }, t.li));
           }
           // The stitching vias suggested near it.
           suggested(d.segs.map(t => growBox(segBox(t), t.w / 2)), d);

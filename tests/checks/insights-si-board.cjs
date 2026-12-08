@@ -9,7 +9,7 @@
 // the fresh context does, every field and in the same order:
 //   * near: the segments within a distance of a segment, on a range of layers (also passing over
 //     nets, and ending when a visit says so);
-//   * nearNet: a net's segments within a distance (a pair's partner search), any layer;
+//   * nearNet: a net's segments within a distance (a pair's partner search), on any layer or one;
 //   * holesNear: the plated holes within a distance of a point;
 // for searches around each edited object, along every segment of the pairs, and at random places.
 // Some passes make the board's grids again first (as many edits do), so that both the grids made
@@ -94,11 +94,12 @@ function answers(where, K, ctx, doc, r) {
     x.forEach((s, k) => assert.equal(s.item, y[k].item, where + ": near gives another object for " + s.id));
     n++;
   };
-  const nearNet = (net, a, b, m) => {
+  // (li: on that layer alone, as the whole board's search meets the net's segments there)
+  const nearNet = (net, a, b, m, li) => {
     const x = [], y = [];
-    Bd.nearNet(net, a, b, m, s => x.push(segText(s)));
-    ctx.nearNet(net, a, b, m, s => y.push(segText(s)));
-    assert.deepEqual(x, y, where + ": nearNet " + net + " " + JSON.stringify([a, b, m]) + " differs from a whole-board context");
+    Bd.nearNet(net, a, b, m, s => x.push(segText(s)), li);
+    ctx.nearNet(net, a, b, m, s => { if (li === undefined || s.li === li) y.push(segText(s)); });
+    assert.deepEqual(x, y, where + ": nearNet " + net + " " + JSON.stringify([a, b, m, li]) + " differs from a whole-board context");
     n++;
   };
   const holes = (p, rad) => {
@@ -116,7 +117,7 @@ function answers(where, K, ctx, doc, r) {
     for (const s of list) if (pair || r() < .05) {
       const m = pick(r, [0, .3, 1.2, 3.5]), li = ctx.order.get(s.layer);
       near(s.a, s.b, m, li - 1, li + 1);
-      if (pair) nearNet(PAIRS.find(p => p.includes(net)).find(x => x !== net), s.a, s.b, m + s.w + 1);
+      if (pair) { const mate = PAIRS.find(p => p.includes(net)).find(x => x !== net); nearNet(mate, s.a, s.b, m + s.w + 1); nearNet(mate, s.a, s.b, m + s.w + 1, s.li); }
       holes(s.a, pick(r, [.5, 2]));
     }
   }
@@ -130,6 +131,7 @@ function answers(where, K, ctx, doc, r) {
     ctx.near(a, b, m, q => { if (q.net === n1 || q.net === n2) return; y.push(segText(q)); return y.length >= stop; }, lo, hi, n1, n2);
     assert.deepEqual(x, y, where + ": near " + JSON.stringify([a, b, m, lo, hi]) + " passing over " + n1 + " and " + n2 + ", ending after " + stop + ", differs from a whole-board context");
     nearNet(pick(r, NETS), a, b, r() * 4);
+    nearNet(pick(r, NETS), a, b, r() * 4, Math.floor(r() * L));
     holes(a, r() * 3);
   }
   return n;
