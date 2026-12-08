@@ -562,18 +562,16 @@ globalThis.WaffleQueryUI = (() => {
       builderHost.hidden = !builderOpen;
       if (!builderOpen) return;
       const QB = G.WaffleQueryBuilder ?? await L.need("WaffleQueryBuilder").catch(() => null);
-      if (!QB) {
+      if (!QB || !builderOpen || !panel?.open) {
         builderOpen = false;
         builderButton.setAttribute("aria-pressed", "false");
         builderHost.hidden = true;
         return;
       }
-      if (!builderOpen || !panel?.open) return;
       if (!builderCtrl) {
         builderCtrl = QB.mount(builderHost, {
           project: () => host().project(),
           doc: () => host().doc(),
-          entities: () => QB.entitiesOf(host().project(), host().doc()),
           initialSource: input.value.trim(),
           onChange: text => {
             if (input.value.trim() !== text) {

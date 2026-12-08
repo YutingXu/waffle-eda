@@ -29,5 +29,5 @@
 .qb-row:first-child { padding-top: 0; border-top: 0; }
 
 .qb-val, .qb-rel-val, .qb-raw { flex: 1 1 84px; min-width: 68px; }
-.qb-unit { width: 66px; }
+.qb-unit { min-width: 78px; }
 .qb-preview { display: block; padding: var(--s-4) var(--s-6); font-size: var(--fs-11); color: var(--muted); overflow-wrap: anywhere; }

@@ -401,7 +401,7 @@ globalThis.WaffleConstraints = (() => {
         const ownR = ownByType.get(type);
         if (!effByType.has(type)) {
           const T = Rl.types[type];
-          effByType.set(type, ownR || q(type, T.two ? {...sample, net2: ""} : sample));
+          effByType.set(type, ownR || q(type, T.two ? {...sample, net2: type === "sameNetClearance" ? (sample.net || "") : ""} : sample));
         }
         const src = effByType.get(type);
         cells[c.key] = src?.[field] ?? null;
@@ -750,7 +750,7 @@ globalThis.WaffleConstraints = (() => {
     } else {
       const scope = scopeFor(tab, row);
       const probe = probeFor(set, scope, row);
-      const base = M?.q ? M.q(type, T.two ? {...probe, net2: ""} : probe) : null;
+      const base = M?.q ? M.q(type, T.two ? {...probe, net2: type === "sameNetClearance" ? (probe.net || "") : ""} : probe) : null;
       const existing = set.list.find(x => x.type === type && sameScope(x.scope, scope) && (!T.two || sameScope(x.scope2 || {kind: "all"}, {kind: "all"})));
       if (value == null && !existing && base?.[field] == null) return c.label + " is already unset.";
       r = ownRule(set, type, scope, null, base);
@@ -1097,10 +1097,10 @@ globalThis.WaffleConstraints = (() => {
     thead.onclick = e => {
       const b = e.target.closest(".ui-sheet-sort"); if (!b) return;
       const p = per(state.tab), k = b.dataset.key;
-      p.sort = {key: k, dir: p.sort.key === k ? -p.sort.dir : 1}; remember(); repaint();
+      p.sort = {key: k, dir: p.sort.key === k ? -p.sort.dir : 1}; clearCellSel(); remember(); repaint();
     };
     let ft = 0;
-    thead.oninput = e => { const i = e.target.closest(".ui-sheet-filter"); if (!i) return; const p = per(state.tab); if (i.value.trim()) p.filters[i.dataset.key] = i.value; else delete p.filters[i.dataset.key]; clearTimeout(ft); ft = setTimeout(repaint, 120); };
+    thead.oninput = e => { const i = e.target.closest(".ui-sheet-filter"); if (!i) return; const p = per(state.tab); if (i.value.trim()) p.filters[i.dataset.key] = i.value; else delete p.filters[i.dataset.key]; clearCellSel(); clearTimeout(ft); ft = setTimeout(repaint, 120); };
     thead.onpointerdown = e => {
       const g = e.target.closest(".ui-sheet-resize"); if (!g) return;
       e.preventDefault(); e.stopPropagation();
@@ -1209,8 +1209,9 @@ globalThis.WaffleConstraints = (() => {
       try { rows = sortedRows(); } catch (e) { rows = []; say(e.message, true); }
       grid.refresh(rows); paintSummary(); background();
     }
+    const clearCellSel = () => { state.cell = state.cellAnchor = state.range = null; };
     function switchTab(k) {
-      state.tab = k; state.sel.clear(); state.anchor = null; state.cell = null; state.cellAnchor = null; state.range = null; closeEditor();
+      state.tab = k; state.sel.clear(); state.anchor = null; clearCellSel(); closeEditor();
       for (const b of tabs.children) {
         const selected = b.dataset.tab === k;
         b.setAttribute("aria-selected", String(selected));
@@ -1221,7 +1222,7 @@ globalThis.WaffleConstraints = (() => {
       if (!side.hidden) side.dataset.kind === "columns" ? paintColumns() : paintTemplates();
       wrap.scrollTop = 0; remember(); repaint();
     }
-    search.oninput = () => { state.query = search.value; clearTimeout(ft); ft = setTimeout(repaint, 120); };
+    search.oninput = () => { state.query = search.value; clearCellSel(); clearTimeout(ft); ft = setTimeout(repaint, 120); };
 
     // -------- selection and cross-probe
     function rowItems(row) {
@@ -1323,7 +1324,7 @@ globalThis.WaffleConstraints = (() => {
       closeEditor();
       const Mo = getModel(), m = Mo.metrics(state.tab, row), v = m.cells[c.key];
       const [type, field] = c.edit, f = R().types[type]?.fields.find(x => x.key === field);
-      const multiTargets = selectedEditableTargets().filter(t => t.col.kind === c.kind);
+      const multiTargets = selectedEditableTargets().filter(t => c.kind === "choice" ? t.col.key === c.key : t.col.kind === c.kind);
       const useMulti = multiTargets.length > 1 && multiTargets.some(t => t.row.key === row.key && t.col.key === c.key);
       let input;
       const isSelect = (c.kind === "choice" || c.kind === "bool") && seedChar == null;
@@ -1381,13 +1382,26 @@ globalThis.WaffleConstraints = (() => {
           const P = globalThis.WaffleSelectPopup;
           const box = P?.isOpen?.() && P.field?.() === input ? P.element?.() : null;
           if (box) {
-            box.addEventListener("focusout", () => setTimeout(() => {
+            // Popup dismissal via click-outside/scroll/resize removes `box` without firing `focusout`
+            // and means the user did not change the option -> cancel without creating a spurious rule.
+            let mo = null;
+            const checkClosed = () => setTimeout(() => {
+              if (done) { mo?.disconnect(); return; }
               const ae = input.ownerDocument.activeElement;
-              if (done || ae === input || (box.isConnected && box.contains(ae))) return;
-              finish(true);
-            }, 0), {once: true});
+              if (ae === input || (box.isConnected && box.contains(ae))) return;
+              mo?.disconnect();
+              finish(false);
+            }, 0);
+            box.addEventListener("focusout", checkClosed, {once: true});
+            if (box.parentNode && globalThis.MutationObserver) {
+              mo = new MutationObserver(() => { if (!box.isConnected) checkClosed(); });
+              mo.observe(box.parentNode, {childList: true});
+            }
             return;
           }
+          // Unchanged blur on <select> (onchange already handles option changes) -> cancel cleanly.
+          finish(false);
+          return;
         }
         finish(true);
       };
@@ -1404,19 +1418,21 @@ globalThis.WaffleConstraints = (() => {
     }
     function doCopy() {
       const rg = state.range || (state.cell ? {r0: state.cell.r, c0: state.cell.c, r1: state.cell.r, c1: state.cell.c} : null);
-      if (!rg) return "";
-      const text = copyRange(getModel(), state.tab, rows, cols, rg, unit());
+      if (!rg || !rows.length || !cols.length) return "";
       const {r0, r1, c0, c1} = normRange(rg, rows.length, cols.length);
+      if (r0 > r1 || c0 > c1) return "";
+      const text = copyRange(getModel(), state.tab, rows, cols, {r0, c0, r1, c1}, unit());
       const rCount = r1 - r0 + 1, cCount = c1 - c0 + 1;
       say("Copied " + rCount + "×" + cCount + " cell" + (rCount * cCount === 1 ? "" : "s") + ".");
       return text;
     }
     function doPaste(text) {
-      if (!rows.length || !cols.length) return;
+      if (!rows.length || !cols.length || !text) return;
       const rg = state.range ? normRange(state.range, rows.length, cols.length) : null;
-      const anchor = rg ? {r: rg.r0, c: rg.c0} : (state.cell || {r: 0, c: Math.max(0, cols.findIndex(c => c.edit))});
+      const validRg = rg && rg.r0 <= rg.r1 && rg.c0 <= rg.c1 ? rg : null;
+      const anchor = validRg ? {r: validRg.r0, c: validRg.c0} : (state.cell && state.cell.r < rows.length && state.cell.c < cols.length ? state.cell : {r: 0, c: Math.max(0, cols.findIndex(c => c.edit))});
       commit("Paste constraints", (set, M2) => {
-        const res = pasteRange(set, M2, state.tab, rows, cols, anchor, text, unit(), state.range);
+        const res = pasteRange(set, M2, state.tab, rows, cols, anchor, text, unit(), validRg);
         return "Pasted " + res.count + " cell" + (res.count === 1 ? "" : "s") + (res.skipped ? " (" + res.skipped + " read-only skipped)" : "") + ".";
       });
       grid.refresh();
@@ -1449,6 +1465,7 @@ globalThis.WaffleConstraints = (() => {
         const ec = cols[cur.c]?.edit ? cur.c : cols.findIndex(c => c.edit);
         if (ec >= 0) {
           if (ec !== cur.c) setActiveCell(cur.r, ec, false);
+          else grid.scrollTo(cur.r);
           const td = cellNodeAt(cur.r, ec);
           if (td) { e.preventDefault(); beginEdit(td); }
         }
@@ -1465,6 +1482,7 @@ globalThis.WaffleConstraints = (() => {
         });
         grid.refresh();
       } else if (!mod && !e.altKey && e.key.length === 1 && cols[cur.c]?.edit) {
+        grid.scrollTo(cur.r);
         const td = cellNodeAt(cur.r, cur.c);
         const isDropdown = cols[cur.c].kind === "bool" || cols[cur.c].kind === "choice";
         if (td) { e.preventDefault(); beginEdit(td, e.key === " " && isDropdown ? null : e.key); }
@@ -1478,7 +1496,7 @@ globalThis.WaffleConstraints = (() => {
       for (const k of visibleOrder()) {
         const c = COLUMNS[state.tab].find(x => x.key === k), item = el("label", null, "cm-colitem"); item.dataset.key = k; item.draggable = true; item.setAttribute("role", "listitem");
         const box = el("input"); box.type = "checkbox"; box.checked = !p.hidden.has(k); box.disabled = k === "name";
-        box.onchange = () => { box.checked ? p.hidden.delete(k) : p.hidden.add(k); remember(); repaint(); };
+        box.onchange = () => { box.checked ? p.hidden.delete(k) : p.hidden.add(k); clearCellSel(); remember(); repaint(); };
         item.append(box, el("span", c.label + (c.edit ? " ✎" : "")));
         list.append(item);
       }
@@ -1588,6 +1606,7 @@ globalThis.WaffleConstraints = (() => {
         if (opts.length > 1) selA.value = opts[1][0];
         const selB = el("select", null, "ui-field"); selB.setAttribute("aria-label", "Second scope"); addOpts(selB, opts);
         selType.onchange = () => { if (selType.value === "sameNetClearance") selB.value = selA.value; };
+        selA.onchange = () => { if (selType.value === "sameNetClearance") selB.value = selA.value; };
         const gapInp = el("input", null, "ui-field ui-field-number"); gapInp.placeholder = unit(); gapInp.value = String(R().units.value(0.2, unit())); gapInp.setAttribute("aria-label", "Clearance gap");
         const addBtn = button("Add spacing rule", () => {
           let v; try { v = parseValue({key: "gap", kind: "len"}, gapInp.value, unit()); } catch (e) { say(e.message, true); return; }
@@ -1608,7 +1627,9 @@ globalThis.WaffleConstraints = (() => {
           );
           const tdGap = el("td");
           tdGap.append(matrixInput(row.gap, "", v => {
-            if (commit("Edit spacing row", set => setSpacingRow(set, row.scope1, row.scope2, v, {type: row.type, ruleId: row.id}))) paintMatrix();
+            const ok = commit("Edit spacing row", set => setSpacingRow(set, row.scope1, row.scope2, v, {type: row.type, ruleId: row.id}));
+            if (ok) paintMatrix();
+            return ok;
           }, "Gap for " + row.name, "authored"));
           const tdDel = el("td");
           const delBtn = button("Remove", () => {

@@ -90,6 +90,9 @@ R.store(doc, project, baseSet);
   assert.ok(sp.rows.some(r => r.type === "clearance" && r.scope1.kind === "diffpair" && r.scope1.value === "USB" && r.gap === 0.4));
   const snRow = sp.rows.find(r => r.type === "sameNetClearance" && r.scope1.value === "CLK");
   assert.ok(snRow && snRow.gap === 0.12);
+  // Manufacturing tab reflects the Net:CLK / Net:CLK same-net clearance rule (net2 === sample.net)
+  const mfgClk = M2.rows("manufacturing").find(r => r.scope?.kind === "net" && r.scope.value === "CLK");
+  assert.equal(M2.metrics("manufacturing", mfgClk).cells.sameNetGap, 0.12, "Manufacturing sameNetGap sees per-net sameNetClearance rule");
 
   // CSV export on spacing includes per-net/per-pair rows
   const spCsv = C.csv(M2, "spacing");

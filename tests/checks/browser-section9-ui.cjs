@@ -26,12 +26,13 @@ async function run(browser) {
       const pcb = h.project().documents.find(d => d.kind === "pcb");
       h.selectDocument(pcb.id);
       await globalThis.WaffleLazy.need("WaffleConstraints");
+      await globalThis.WaffleLazy.need("WaffleSelectPopup");
       await globalThis.WaffleLazy.need("WaffleTestpointManager");
       await globalThis.WaffleLazy.need("WaffleQueryBuilder");
     });
 
     // 1. Constraint Manager: open, verify 5 new sheets, keyboard nav, multi-cell edit & paste as ONE declared edit
-    const cmRes = await page.evaluate(() => {
+    const cmRes = await page.evaluate(async () => {
       const h = globalThis.WaffleNavHost;
       let editCalls = 0;
       let lastTouched = null;
@@ -52,8 +53,23 @@ async function run(browser) {
       // Switch to Plane tab and test inline <select> editor with WaffleSelectPopup
       d.querySelector('.cm-tab[data-tab="plane"]').click();
       const styleTd = d.querySelector('tbody tr[data-key="all"] td[data-c="connectStyle"]');
+      // First: open popup and dismiss via close(false) (click-outside) -> must remove editor & create 0 edits!
+      const editsBeforeDismiss = editCalls;
       styleTd.dispatchEvent(new MouseEvent("dblclick", {bubbles: true}));
-      const inlineSel = styleTd.querySelector("select");
+      const dismissSel = styleTd.querySelector("select");
+      let dismissCleaned = false;
+      if (dismissSel && globalThis.WaffleSelectPopup) {
+        globalThis.WaffleSelectPopup.open(dismissSel);
+        globalThis.WaffleSelectPopup.close(false);
+        await new Promise(r => setTimeout(r, 20));
+        dismissCleaned = !dismissSel.isConnected;
+      }
+      const editsAfterDismiss = editCalls - editsBeforeDismiss;
+
+      // Second: open again, keep open while popup opens, then commit via change
+      const styleTd2 = d.querySelector('tbody tr[data-key="all"] td[data-c="connectStyle"]');
+      styleTd2.dispatchEvent(new MouseEvent("dblclick", {bubbles: true}));
+      const inlineSel = styleTd2.querySelector("select");
       const hasInlineSel = !!inlineSel;
       let popupKeptEditor = false;
       if (inlineSel) {
@@ -91,7 +107,7 @@ async function run(browser) {
       const declaredFields = Array.isArray(lastTouched) && lastTouched[0]?.fields?.includes("rules");
 
       d.close();
-      return {tabKeys, maskRows, hasSpacingAdd, selectedCells, editsAfterPaste, declaredFields, hasInlineSel, popupKeptEditor, styleTextAfter};
+      return {tabKeys, maskRows, hasSpacingAdd, selectedCells, editsAfterPaste, declaredFields, hasInlineSel, popupKeptEditor, styleTextAfter, dismissCleaned, editsAfterDismiss};
     });
 
     assert.ok(cmRes.maskRows >= 1, "Mask tab renders scope rows");
@@ -99,6 +115,8 @@ async function run(browser) {
     assert.ok(cmRes.selectedCells >= 2, "Shift+ArrowDown selects 2-cell range, got " + cmRes.selectedCells);
     assert.equal(cmRes.editsAfterPaste, 1, "Multi-cell paste commits as ONE declared edit");
     assert.equal(cmRes.declaredFields, true, "Declared edit passes WaffleProjectRules.touched fields");
+    assert.equal(cmRes.dismissCleaned, true, "Popup click-outside dismissal removes inline <select>");
+    assert.equal(cmRes.editsAfterDismiss, 0, "Popup dismissal without change creates 0 spurious edits");
     assert.equal(cmRes.hasInlineSel, true, "Choice cell opens inline <select>");
     assert.equal(cmRes.popupKeptEditor, true, "WaffleSelectPopup open does not prematurely close inline <select>");
     assert.ok(cmRes.styleTextAfter.toLowerCase().includes("direct"), "Inline <select> change commits and renders: " + cmRes.styleTextAfter);

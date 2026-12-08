@@ -489,11 +489,17 @@ class Automation:
              dict(document_id=DOC, action={"enum": ["list", "set", "apply_template"]},
                   tab={"enum": ["nets", "signals", "classes", "tags", "pairs", "groups", "xsignals", "physical", "spacing", "mask", "plane", "manufacturing", "returnPath", "creepage", "dfa", "templates"]}, filter=STRING, failing_only=BOOL,
                   name=STRING, key={"type": "string", "maxLength": 64}, other=STRING, value={"type": ["number", "string", "boolean", "null"], "maxLength": 128},
+                  scope1={"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {"kind": {"enum": ["all", "net", "netclass", "diffpair", "diffpairclass", "layer"]}, "value": STRING}},
+                  scope2={"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {"kind": {"enum": ["all", "net", "netclass", "diffpair", "diffpairclass", "layer"]}, "value": STRING}},
+                  type={"enum": ["clearance", "sameNetClearance"]}, ruleId={"type": "string", "maxLength": 128}, delete=BOOL,
                   settings={"type": "object", "additionalProperties": False, "properties": {"enabled": BOOL, "measure": {"enum": ["body", "courtyard"]},
                             "sides": {"enum": ["same", "both"]}, "defaultGap": {"type": "number", "minimum": 0, "maximum": 100}}},
-                  changes={"type": "array", "maxItems": 200, "items": {"type": "object", "additionalProperties": False, "required": ["name"], "properties": {
+                  changes={"type": "array", "maxItems": 200, "items": {"type": "object", "additionalProperties": False, "properties": {
                       "tab": {"enum": ["nets", "signals", "classes", "tags", "pairs", "groups", "xsignals", "physical", "spacing", "mask", "plane", "manufacturing", "returnPath", "creepage", "dfa"]}, "name": STRING, "key": {"type": "string", "maxLength": 64},
-                      "other": STRING, "value": {"type": ["number", "string", "boolean", "null"], "maxLength": 128}}}},
+                      "other": STRING, "value": {"type": ["number", "string", "boolean", "null"], "maxLength": 128},
+                      "scope1": {"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {"kind": {"enum": ["all", "net", "netclass", "diffpair", "diffpairclass", "layer"]}, "value": STRING}},
+                      "scope2": {"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {"kind": {"enum": ["all", "net", "netclass", "diffpair", "diffpairclass", "layer"]}, "value": STRING}},
+                      "type": {"enum": ["clearance", "sameNetClearance"]}, "ruleId": {"type": "string", "maxLength": 128}, "delete": BOOL}}},
                   template={"type": "string", "maxLength": 128}, members={"type": "array", "items": STRING, "maxItems": 100000, "uniqueItems": True},
                   create_from={"type": "object", "additionalProperties": False, "properties": {"net": STRING, "pair": STRING}}, **edit, **page), ["action"], "edit")
         tool("list_rules", "List the effective design rules of a PCB (board rules, else project rules, else defaults) with scope, priority and a description in mm.",
@@ -1105,7 +1111,7 @@ class Automation:
         ),
         "constraints": (
             ("list",),
-            {"mode", "source_sha256", "name", "key", "other", "value", "settings", "changes", "template", "members", "create_from"},
+            {"mode", "source_sha256", "name", "key", "other", "value", "scope1", "scope2", "type", "ruleId", "delete", "settings", "changes", "template", "members", "create_from"},
             lambda props, req: ({**{k: v for k, v in props.items()
                                     if k in ("document_id", "action", "tab", "filter", "failing_only", "offset", "limit")},
                                  "action": {"enum": ["list"]}}, ["action"]),

@@ -170,4 +170,62 @@ function makeBoard(items, rulesList, defs = new Map()) {
   assert.equal(TPM.analyze(doc, defs, rules).summary.fabCovered, 0);
 }
 
+// 7. Round-2 fixes: pad-edge bend, through-pad track, interior stub neck-down, net-name query scope,
+//    assemblyTestpoint DRC (spacing + tented + holeOnly), asymmetric clearance parity in TPM
+{
+  // smtToCorner: pad-edge bend (exitDist = 0) and through-pad track
+  const cRule = {id: "sc-edge", type: "smtToCorner", name: "EdgeCorner", comment: "", enabled: true, priority: 1, scope: ALL(), min: 0.2, max: null};
+  const bEdge = makeBoard([
+    {id: "p1", kind: "pad", net: "N1", layer: "Top", x: 0, y: 0, w: 1.0, h: 1.0, shape: "rect"},
+    {id: "t1", kind: "track", net: "N1", layer: "Top", width: 0.2, points: [[0, 0], [0.5, 0], [0.5, 2]]}
+  ], [cRule]);
+  assert.equal(R.drc(bEdge.doc, bEdge.defs, bEdge.rules, {types: ["smtToCorner"]}).violations.length, 1, "pad-edge bend (exitDist=0) is flagged");
+
+  const bThru = makeBoard([
+    {id: "p1", kind: "pad", net: "N1", layer: "Top", x: 5, y: 0, w: 1.0, h: 1.0, shape: "rect"},
+    {id: "t1", kind: "track", net: "N1", layer: "Top", width: 0.2, points: [[0, 0], [5.55, 0], [5.55, 2]]}
+  ], [cRule]);
+  assert.equal(R.drc(bThru.doc, bThru.defs, bThru.rules, {types: ["smtToCorner"]}).violations.length, 1, "through-pad track bending 0.05 mm past pad is flagged");
+
+  // smtNeckDown: wholly-interior stub along wrong axis must NOT suppress the real exiting segment
+  const nRule = {id: "sn-stub", type: "smtNeckDown", name: "NeckStub", comment: "", enabled: true, priority: 1, scope: ALL(), minPercent: 50, maxPercent: 100};
+  const bStub = makeBoard([
+    {id: "p1", kind: "pad", net: "N1", layer: "Top", x: 0, y: 0, w: 2.0, h: 0.5, shape: "rect"},
+    // Stub runs horizontally inside pad (entry edge would be h=0.5 -> 0.4/0.5 = 80% ok),
+    // then exits vertically across long w=2.0 edge (0.4/2.0 = 20% < 50% -> MUST flag!)
+    {id: "t1", kind: "track", net: "N1", layer: "Top", width: 0.4, points: [[-0.2, 0], [0.2, 0], [0.2, 2.0]]}
+  ], [nRule]);
+  assert.equal(R.drc(bStub.doc, bStub.defs, bStub.rules, {types: ["smtNeckDown"]}).violations.length, 1, "interior stub does not hide exiting neck-down");
+
+  // viaCount with `net where name like "CLK*"` scope (requires `name: net` on net subject)
+  const vcScoped = {
+    id: "vc-q", type: "viaCount", name: "ClkViaMax", comment: "", enabled: true, priority: 1,
+    scope: globalThis.WaffleDesignQueryRecord.fromText ? globalThis.WaffleDesignQueryRecord.fromText('net where name like "CLK*"') : {languageVersion: 1, source: 'net where name like "CLK*"'},
+    max: 1
+  };
+  const bVc = makeBoard([
+    {id: "v1", kind: "via", net: "CLK_A", layer: "Multi", x: 1, y: 1, diameter: 0.6, drill: 0.3},
+    {id: "v2", kind: "via", net: "CLK_A", layer: "Multi", x: 2, y: 1, diameter: 0.6, drill: 0.3},
+    {id: "v3", kind: "via", net: "DATA_0", layer: "Multi", x: 3, y: 1, diameter: 0.6, drill: 0.3},
+    {id: "v4", kind: "via", net: "DATA_0", layer: "Multi", x: 4, y: 1, diameter: 0.6, drill: 0.3}
+  ], [vcScoped]);
+  const vcRes = R.drc(bVc.doc, bVc.defs, bVc.rules, {types: ["viaCount"]});
+  assert.equal(vcRes.violations.length, 1, "viaCount matches `net where name like \"CLK*\"`");
+  assert.ok(vcRes.violations[0].title.includes("CLK_A"));
+
+  // assemblyTestpoint DRC (spacing + tented) + holeOnly excluded from candidates + asymmetric clearance in TPM
+  const aClear2 = {id: "ap-a", type: "assemblyTestpoint", name: "AssyA", comment: "", enabled: true, priority: 1, scope: globalThis.WaffleDesignQueryRecord.selector("net", "NETA"), minSize: 0.5, preferredSize: null, maxSize: 2.0, minHole: 0, preferredHole: null, maxHole: 1.0, grid: 0, clearance: 5, allowTop: true, allowBottom: true};
+  const aClear0 = {id: "ap-b", type: "assemblyTestpoint", name: "AssyB", comment: "", enabled: true, priority: 2, scope: ALL(), minSize: 0.5, preferredSize: null, maxSize: 2.0, minHole: 0, preferredHole: null, maxHole: 1.0, grid: 0, clearance: 0, allowTop: true, allowBottom: true};
+  const bAssy = makeBoard([
+    {id: "va", kind: "via", net: "NETA", layer: "Multi", x: 0, y: 0, diameter: 1.0, drill: 0.4, assyTestpoint: "Bottom"},
+    {id: "vb", kind: "via", net: "NETB", layer: "Multi", x: 2, y: 0, diameter: 1.0, drill: 0.4, assyTestpoint: "Bottom"},
+    {id: "vh", kind: "pad", net: "NETH", layer: "Multi", x: 20, y: 0, w: 1.0, h: 1.0, drill: 0.8, holeOnly: true}
+  ], [aClear2, aClear0]);
+  assert.equal(R.drc(bAssy.doc, bAssy.defs, bAssy.rules, {types: ["assemblyTestpoint"]}).violations.length, 1, "assemblyTestpoint DRC flags asymmetric spacing");
+  const repAssy = TPM.analyze(bAssy.doc, bAssy.defs, bAssy.rules);
+  assert.ok(repAssy.summary.violations >= 2, "TPM.analyze catches asymmetric clearance (5 mm vs 0 mm)");
+  const netH = repAssy.nets.find(n => n.net === "NETH");
+  assert.equal(netH.candidates[0].sides.length, 0, "holeOnly pad has no testpoint sides");
+}
+
 console.log("PASS more rules (solderMaskSliver, smtToCorner, smtToPlane, smtNeckDown, viaCount, testpoints & manager)");

@@ -3340,7 +3340,7 @@ globalThis.WaffleRules = (() => {
           }
           return out;
         };
-        const xs=globalThis.WaffleSignals?.xsView?.(doc);
+        const xs=globalThis.WaffleSignals?.xsView?.(doc,project)||doc.lengthTuning;
         return {
           nets:mergeNames(netList(),Object.values(eff?.netClasses||{}).flat(),(eff?.diffPairs||[]).flatMap(p=>[p?.positive,p?.negative])),
           netClasses:builtin("All Nets",mergeNames(Object.keys(eff?.netClasses||{}),Object.keys(working.netClasses||{}))),

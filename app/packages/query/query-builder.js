@@ -51,15 +51,15 @@ globalThis.WaffleQueryBuilder = (() => {
   const RELATION_BY_FAMILY = new Map(RELATIONS.map(r => [r.family, r]));
 
   const UNITS = Object.freeze([
-    "", "mm", "mil", "µm", "Ω", "kΩ", "MΩ",
+    "", "mm", "mil", "µm", "in", "cm", "mΩ", "Ω", "kΩ", "MΩ",
     "pF", "nF", "µF", "mF", "F", "nH", "µH", "mH", "H",
-    "V", "mV", "A", "mA", "W", "mW", "Hz", "kHz", "MHz", "GHz", "ps", "ns", "deg", "%"
+    "V", "mV", "A", "mA", "W", "mW", "Hz", "kHz", "MHz", "GHz", "ps", "ns", "deg", "%", "ppm/K", "ea"
   ]);
-  const UNIT_ALIASES = {um: "µm", "μm": "µm", uF: "µF", "μF": "µF", uH: "µH", "μH": "µH", ohm: "Ω", kohm: "kΩ", Mohm: "MΩ", "°": "deg"};
+  const UNIT_ALIASES = {um: "µm", "μm": "µm", uF: "µF", "μF": "µF", uH: "µH", "μH": "µH", mohm: "mΩ", ohm: "Ω", kohm: "kΩ", Mohm: "MΩ", "°": "deg"};
   const FALLBACK_FIELDS = ["name", "designator", "value", "layer", "net.name", "width", "length", "x", "y"];
   const RESERVED = /^(and|or|not|where|in|on|near|like|true|false|case|inside|touches|within|from|to|net|class|layer|component|pair|signal|tag|xsignal|room|polygon)$/i;
   const NUM_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
-  const SCALAR_RE = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([A-Za-zΩµμ°%]+)?$/i;
+  const SCALAR_RE = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([A-Za-zΩµμ°%/]+)?$/i;
 
   function fieldsForKind(kind, project) {
     const seen = new Set(), out = [];
@@ -100,7 +100,9 @@ globalThis.WaffleQueryBuilder = (() => {
     const scanDoc = d => {
       for (const i of d?.items || []) {
         if (i.net) nets.push(i.net);
-        if (i.kind === "netlabel" && i.text) nets.push(i.text);
+        if ((i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") && (i.text || i.name)) {
+          nets.push(i.text || i.name);
+        }
         if (i.layer) layers.add(i.layer);
         if (i.kind === "part") {
           if (i.ref) components.push(i.ref);
@@ -121,7 +123,7 @@ globalThis.WaffleQueryBuilder = (() => {
       }
     } catch { /* optional */ }
     try {
-      const xs = board && G.WaffleSignals?.xsView ? G.WaffleSignals.xsView(board) : null;
+      const xs = (board && G.WaffleSignals?.xsView ? G.WaffleSignals.xsView(board, project) : null) || board?.lengthTuning;
       if (xs) {
         xsignals = (xs.xSignals || []).map(x => x?.name);
         xsignalClasses = [...Object.keys(xs.xSignalClasses || {}), ...(xs.xSignals || []).map(x => x?.class)];
@@ -166,9 +168,9 @@ globalThis.WaffleQueryBuilder = (() => {
     const m = SCALAR_RE.exec(s);
     if (m) {
       const u = m[2] ? normUnit(m[2]) : "";
-      if (!m[2] || u) return {value: m[1], unit: u};
+      if (!m[2] || u) return {ok: true, value: m[1], unit: u};
     }
-    return {value: s, unit: ""};
+    return {ok: false, value: s, unit: ""};
   }
 
   function formatCompareValue(value, unit, op, opts) {
@@ -176,13 +178,33 @@ globalThis.WaffleQueryBuilder = (() => {
     const u = String(unit ?? "").trim();
     if (!v) return '""';
     if (op === "like" || op === "like case") return quoteString(v);
+    if (opts?.fieldType === "text") return quoteString(v);
     if (u) return v + " " + u;
-    if (opts?.quoted || opts?.fieldType === "text") return quoteString(v);
+    if (opts?.quoted && opts?.fieldType !== "quantity" && opts?.fieldType !== "boolean") return quoteString(v);
     if (NUM_RE.test(v)) return v;
     const sc = SCALAR_RE.exec(v);
     if (sc && (!sc[2] || normUnit(sc[2]))) return sc[2] ? sc[1] + " " + normUnit(sc[2]) : sc[1];
     if (/^(true|false)$/i.test(v)) return v.toLowerCase();
     return quoteString(v);
+  }
+
+  function sliceBalanced(source, start, end) {
+    let s = source.slice(start, end), depth = 0, quote = "";
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (quote) { if (ch === "\\") i++; else if (ch === quote) quote = ""; continue; }
+      if (ch === '"' || ch === "'") { quote = ch; continue; }
+      if (ch === "(") depth++;
+      else if (ch === ")") depth = Math.max(0, depth - 1);
+    }
+    let pos = end;
+    while (depth > 0 && pos < source.length) {
+      const ch = source[pos++];
+      s += ch;
+      if (ch === ")") depth--;
+      else if (ch === "(") depth++;
+    }
+    return s;
   }
 
   function isOuterParens(s) {
@@ -203,15 +225,24 @@ globalThis.WaffleQueryBuilder = (() => {
     if (node.type === "not") {
       const inner = astNodeToClause(node.arg, source);
       if (inner && !inner.negated) return {...inner, negated: true};
-      return {type: "raw", negated: false, source: source.slice(node.span[0], node.span[1])};
+      return {type: "raw", negated: false, source: sliceBalanced(source, node.span[0], node.span[1])};
     }
     if (node.type === "compare" && node.field) {
-      const isQuotedText = node.right?.type === "text";
-      const parsed = isQuotedText ? {value: String(node.value ?? ""), unit: ""} : splitValueUnit(node.right?.source ?? node.value);
-      return {
-        type: "compare", negated: false, field: node.field, op: node.op,
-        value: parsed.value, unit: parsed.unit, quoted: isQuotedText
-      };
+      const rt = node.right?.type;
+      if (rt === "text") {
+        return {type: "compare", negated: false, field: node.field, op: node.op, value: String(node.value ?? ""), unit: "", quoted: true};
+      }
+      if (rt === "word" && /^(true|false)$/i.test(String(node.right.value ?? ""))) {
+        return {type: "compare", negated: false, field: node.field, op: node.op, value: String(node.right.value).toLowerCase(), unit: "", quoted: false};
+      }
+      if (rt === "scalar") {
+        const parsed = splitValueUnit(node.right.source ?? node.value);
+        if (parsed.ok) {
+          return {type: "compare", negated: false, field: node.field, op: node.op, value: parsed.value, unit: parsed.unit, quoted: false};
+        }
+      }
+      // Complex RHS (field ref, arithmetic, rule(), unrecognized unit): keep verbatim as raw.
+      return {type: "raw", negated: false, source: sliceBalanced(source, node.span[0], node.span[1])};
     }
     if (node.type === "relation" && RELATION_BY_FAMILY.has(node.family)) {
       return {type: "relation", negated: false, family: node.family, name: String(node.name ?? "")};
@@ -219,7 +250,7 @@ globalThis.WaffleQueryBuilder = (() => {
     if (node.type === "boolean") {
       return {type: "boolean", negated: false, field: node.field};
     }
-    return {type: "raw", negated: false, source: source.slice(node.span[0], node.span[1])};
+    return {type: "raw", negated: false, source: sliceBalanced(source, node.span[0], node.span[1])};
   }
 
   function parse(source) {
@@ -260,14 +291,19 @@ globalThis.WaffleQueryBuilder = (() => {
 
   function serialize(model, opts = {}) {
     const kind = model?.kind || "object";
-    const rawClauses = model?.clauses || [];
-    const nonEmpty = rawClauses.filter(c => serializeClause(c, {kind, project: opts.project, multi: false}));
-    const multi = nonEmpty.length > 1;
-    const active = nonEmpty.map(c => ({clause: c, text: serializeClause(c, {kind, project: opts.project, multi})})).filter(x => x.text);
-    if (!active.length) return kind;
+    const entries = [];
+    for (const clause of model?.clauses || []) {
+      const text = serializeClause(clause, {kind, project: opts.project, multi: false});
+      if (text) entries.push({clause, text});
+    }
+    if (!entries.length) return kind;
+    const multi = entries.length > 1;
+    const parts = multi
+      ? entries.map(({clause, text}) => clause.type === "raw" && !clause.negated && !isOuterParens(text) ? "(" + text + ")" : text)
+      : [entries[0].text];
     const comb = model?.combinator === "or" ? " or " : " and ";
-    const bareRel = active.length === 1 && active[0].clause.type === "relation" && !active[0].clause.negated;
-    return kind + (bareRel ? " " : " where ") + active.map(x => x.text).join(comb);
+    const bareRel = !multi && entries[0].clause.type === "relation" && !entries[0].clause.negated;
+    return kind + (bareRel ? " " : " where ") + parts.join(comb);
   }
 
   // ------------------------------------------------------------------ UI Component
@@ -399,7 +435,6 @@ globalThis.WaffleQueryBuilder = (() => {
           const opts = fields.includes(clause.field) ? fields : [clause.field, ...fields];
           for (const f of opts) if (f) addOpt(fieldSel, f, f);
           fieldSel.value = clause.field || opts[0] || "";
-          fieldSel.onchange = () => { clause.field = fieldSel.value; emit(); };
 
           const opSel = el("select", "ui-field qb-op");
           opSel.setAttribute("aria-label", "Operator");
@@ -411,13 +446,21 @@ globalThis.WaffleQueryBuilder = (() => {
           valInp.type = "text"; valInp.autocomplete = "off"; valInp.placeholder = "Value";
           valInp.setAttribute("aria-label", "Comparison value");
           valInp.value = clause.value ?? "";
-          valInp.oninput = () => { clause.value = valInp.value; emit(); };
+          valInp.oninput = () => { clause.value = valInp.value; clause.quoted = false; emit(); };
 
           const unitSel = el("select", "ui-field qb-unit");
           unitSel.setAttribute("aria-label", "Unit");
           for (const u of UNITS) addOpt(unitSel, u || "—", u);
           unitSel.value = UNITS.includes(clause.unit || "") ? (clause.unit || "") : "";
           unitSel.onchange = () => { clause.unit = unitSel.value; emit(); };
+
+          fieldSel.onchange = () => {
+            clause.field = fieldSel.value;
+            clause.quoted = false;
+            const ft = fieldTypeOf(clause.field, state.kind, getProject());
+            if (ft === "text" || ft === "boolean") { clause.unit = ""; unitSel.value = ""; }
+            emit();
+          };
 
           row.append(fieldSel, opSel, valInp, unitSel);
         } else if (clause.type === "relation") {
@@ -481,9 +524,15 @@ globalThis.WaffleQueryBuilder = (() => {
       }
     }
 
+    const setComb = c => {
+      state.combinator = c;
+      andBtn.setAttribute("aria-pressed", String(c !== "or"));
+      orBtn.setAttribute("aria-pressed", String(c === "or"));
+      emit();
+    };
     kindSel.onchange = () => { state.kind = kindSel.value; paintClauses(); emit(); };
-    andBtn.onclick = () => { state.combinator = "and"; paintClauses(); emit(); };
-    orBtn.onclick = () => { state.combinator = "or"; paintClauses(); emit(); };
+    andBtn.onclick = () => setComb("and");
+    orBtn.onclick = () => setComb("or");
     addBtn.onclick = () => {
       const fields = fieldsForKind(state.kind, getProject());
       state.clauses.push({type: "compare", negated: false, field: fields[0] || "name", op: "=", value: "", unit: ""});

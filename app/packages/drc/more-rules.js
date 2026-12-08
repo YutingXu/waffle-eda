@@ -14,17 +14,13 @@ globalThis.WaffleMoreRules = (() => {
   const boxGapExceeds = (a, b, need) =>
     a[0] - b[2] >= need || b[0] - a[2] >= need || a[1] - b[3] >= need || b[1] - a[3] >= need;
 
-  function readsMap() {
-    const rr = G.WaffleRules?.RULE_READS || {};
-    return Object.freeze(Object.fromEntries(TYPES.filter(t => rr[t]).map(t => [t, rr[t]])));
-  }
-
   function affectedTypes(kinds) {
     return G.WaffleRules?.rulesReadingKinds ? G.WaffleRules.rulesReadingKinds(TYPES, kinds) : [...TYPES];
   }
 
   // ------------------------------------------------------------------ Shared Testpoint Collection & Eligibility
   function padSides(item, parent) {
+    if (item?.holeOnly === true) return [];
     const PCB = G.WafflePCBAppearance;
     const layer = PCB?.padLayer ? PCB.padLayer(parent, item) : (item.layer || (item.drill > 0 ? "Multi" : parent?.layer || "Top"));
     if (layer === "Multi" || item.drill > 0) return ["Top", "Bottom"];
@@ -32,11 +28,31 @@ globalThis.WaffleMoreRules = (() => {
   }
 
   function viaSides(item) {
+    const VS = G.WaffleViaStack;
     const from = item.fromLayer || "Top", to = item.toLayer || "Bottom";
     const sides = [];
-    if (from === "Top" || to === "Top" || (!item.fromLayer && !item.toLayer)) sides.push("Top");
-    if (from === "Bottom" || to === "Bottom" || (!item.fromLayer && !item.toLayer)) sides.push("Bottom");
+    const hasCopper = side => {
+      if (!VS?.padOn) return true;
+      const land = VS.padOn(item, side);
+      return !(land && land.diameter <= 0);
+    };
+    if ((from === "Top" || to === "Top" || (!item.fromLayer && !item.toLayer)) && hasCopper("Top")) sides.push("Top");
+    if ((from === "Bottom" || to === "Bottom" || (!item.fromLayer && !item.toLayer)) && hasCopper("Bottom")) sides.push("Bottom");
     return sides;
+  }
+
+  function tpSubject(cand, side) {
+    const K = kit(), idx = K ? K.copperIndex(side) : (side === "Top" ? 0 : 127);
+    if (cand.kind === "via") {
+      return {id: cand.itemId, item: cand.item, kind: "via", net: cand.net, layer: side, span: [idx, idx], at: cand.at, drill: cand.drill};
+    }
+    const pad = cand.padItem || cand.item;
+    return {
+      id: cand.itemId, item: pad, parent: cand.parent, part: cand.parent,
+      component: cand.parent?.ref || "", pin: cand.pin, kind: "pad",
+      padKind: cand.drill > 0 ? "thru" : "smd", plated: pad?.plated !== false,
+      net: cand.net, layer: side, span: [idx, idx], at: cand.at, drill: cand.drill
+    };
   }
 
   function resolvePartFootprint(doc, defs, item) {
@@ -95,14 +111,17 @@ globalThis.WaffleMoreRules = (() => {
 
     for (const item of doc.items || []) {
       if (item.kind === "via") {
+        const VS = G.WaffleViaStack;
         const at = [item.x, item.y], sides = viaSides(item);
-        const dia = G.WaffleViaStack?.padOn?.(item, sides[0] || "Top")?.diameter ?? item.diameter ?? 0;
+        const dia = VS?.padOn?.(item, sides[0] || "Top")?.diameter ?? item.diameter ?? 0;
         const cand = {
           kind: "via", itemId: item.id, item, padItem: null, parent: null, pin: null,
           label: "Via (" + r4(at[0]) + ", " + r4(at[1]) + ")", net: item.net || "",
           at, sides, diameter: dia, drill: item.drill || 0,
           fab: item.fabTestpoint || null, assy: item.assyTestpoint || null,
-          isDedicatedTP: false, tentTop: !!item.tent?.top, tentBottom: !!item.tent?.bottom
+          isDedicatedTP: false,
+          tentTop: !!item.tent?.top || !!VS?.covered?.(item, "Top"),
+          tentBottom: !!item.tent?.bottom || !!VS?.covered?.(item, "Bottom")
         };
         if (cand.fab || cand.assy) probes.push(cand);
         if (item.net) {
@@ -178,12 +197,11 @@ globalThis.WaffleMoreRules = (() => {
     let f = K.feature(clean, shape.core, shape.radius);
     if (f && base.item && G.WaffleResolvedLand?.shape?.(base.item.shape, base.item.w, base.item.h) === "custom") {
       const pieces = G.WaffleRules?.fillPieces?.(shape.core);
-      if (pieces?.length) {
-        const sub = pieces.map(core => K.feature(clean, core, 0));
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const q of sub) { x0 = Math.min(x0, q.box[0]); y0 = Math.min(y0, q.box[1]); x1 = Math.max(x1, q.box[2]); y1 = Math.max(y1, q.box[3]); }
-        f = {...clean, box: [x0, y0, x1, y1], pieces: sub};
-      }
+      if (!pieces?.length) return null;
+      const sub = pieces.map(core => K.feature(clean, core, 0));
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const q of sub) { x0 = Math.min(x0, q.box[0]); y0 = Math.min(y0, q.box[1]); x1 = Math.max(x1, q.box[2]); y1 = Math.max(y1, q.box[3]); }
+      f = {...clean, box: [x0, y0, x1, y1], pieces: sub};
     }
     return f;
   }
@@ -342,6 +360,21 @@ globalThis.WaffleMoreRules = (() => {
   }
 
   // ------------------------------------------------------------------ 2. SMT To Corner
+  function isOnPadBoundary(K, pt, pad, eps) {
+    const step = eps * 6;
+    return pointDistToPad(K, [pt[0] + step, pt[1]], pad, eps * 2) > eps * 2 ||
+      pointDistToPad(K, [pt[0] - step, pt[1]], pad, eps * 2) > eps * 2 ||
+      pointDistToPad(K, [pt[0], pt[1] + step], pad, eps * 2) > eps * 2 ||
+      pointDistToPad(K, [pt[0], pt[1] - step], pad, eps * 2) > eps * 2;
+  }
+
+  function closestPointOnSeg(p, a, b) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+    let t = l2 > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return [a[0] + t * dx, a[1] + t * dy];
+  }
+
   function checkSmtToCorner(ctx, shared) {
     const K = kit(), R = ctx.R, eps = EPS();
     if (!K || !(R.byType.smtToCorner || []).length) return 0;
@@ -349,6 +382,70 @@ globalThis.WaffleMoreRules = (() => {
     if (!smds.length) return 0;
     const flagged = new Set();
     let count = 0;
+
+    function traceExit(pad, r, segs, segIdx, inPt, outPt) {
+      const s = segs[segIdx];
+      let currDir = [outPt[0] - inPt[0], outPt[1] - inPt[1]];
+      if (Math.hypot(currDir[0], currDir[1]) <= eps) return;
+      count++;
+
+      // Detect bend right on the pad boundary (exitDist = 0): an interior segment meets `inPt` at >5°.
+      let edgeBend = false;
+      if (isOnPadBoundary(K, inPt, pad, eps)) {
+        for (let j = 0; j < segs.length; j++) {
+          if (j === segIdx) continue;
+          const o = segs[j], tol = Math.max(eps * 4, (s.width + o.width) * 0.05);
+          const atA = dist2d(o.a, inPt) <= tol, atB = dist2d(o.b, inPt) <= tol;
+          if (!atA && !atB) continue;
+          const other = atA ? o.b : o.a;
+          const inDir = [inPt[0] - other[0], inPt[1] - other[1]];
+          if (Math.hypot(inDir[0], inDir[1]) > eps && angleBetween(inDir, currDir) > 5) { edgeBend = true; break; }
+        }
+      }
+
+      let hasBend = edgeBend, straightEnd = edgeBend ? inPt : outPt;
+      let exitDist = edgeBend ? 0 : exitDistFromPadEdge(K, inPt, outPt, pad);
+
+      if (!edgeBend) {
+        let currPt = outPt;
+        const visited = new Set([segIdx]);
+        for (let guard = 0; guard < 16; guard++) {
+          let collinear = null;
+          for (let j = 0; j < segs.length; j++) {
+            if (visited.has(j)) continue;
+            const o = segs[j], tol = Math.max(eps * 4, (s.width + o.width) * 0.05);
+            const atA = dist2d(o.a, currPt) <= tol, atB = dist2d(o.b, currPt) <= tol;
+            if (!atA && !atB) continue;
+            const far = atA ? o.b : o.a;
+            const oDir = [far[0] - currPt[0], far[1] - currPt[1]];
+            const oLen = Math.hypot(oDir[0], oDir[1]);
+            if (oLen <= eps) { visited.add(j); continue; } // ignore degenerate zero-length segments
+            if (angleBetween(currDir, oDir) > 5) { hasBend = true; break; }
+            if (!collinear) collinear = {j, far, oDir, oLen};
+          }
+          if (hasBend || !collinear) break;
+          visited.add(collinear.j);
+          exitDist += collinear.oLen;
+          straightEnd = currPt = collinear.far;
+          currDir = collinear.oDir;
+        }
+      }
+      if (!hasBend) return;
+
+      const fKey = pad.obj + ":" + s.track.id;
+      if (flagged.has(fKey)) return;
+      const low = r.min != null && exitDist + eps < r.min;
+      const high = !low && r.max != null && exitDist - eps > r.max;
+      if (low || high) {
+        flagged.add(fKey);
+        ctx.flag(r, {
+          id: s.track.id, otherId: pad.id,
+          title: pad.label + " → corner on " + s.track.label,
+          what: "SMD to corner", actual: exitDist, required: low ? r.min : r.max, limit: low ? "min" : "max",
+          at: straightEnd, otherAt: pad.at
+        });
+      }
+    }
 
     for (const pad of smds) {
       if (!pad.net) continue;
@@ -362,45 +459,16 @@ globalThis.WaffleMoreRules = (() => {
         if (boxGapExceeds(s.box, pad.box, eps * 4)) continue;
         const aIn = pointDistToPad(K, s.a, pad, eps * 2) <= eps * 2;
         const bIn = pointDistToPad(K, s.b, pad, eps * 2) <= eps * 2;
-        if (aIn === bIn) continue;
-        count++;
-        const inPt = aIn ? s.a : s.b, outPt = aIn ? s.b : s.a;
-        let hasBend = false, straightEnd = outPt, currPt = outPt;
-        let currDir = [outPt[0] - inPt[0], outPt[1] - inPt[1]];
-        const visited = new Set([i]);
-
-        for (let guard = 0; guard < 16; guard++) {
-          let collinear = null;
-          for (let j = 0; j < segs.length; j++) {
-            if (visited.has(j)) continue;
-            const o = segs[j], tol = Math.max(eps * 4, (s.width + o.width) * 0.05);
-            const atA = dist2d(o.a, currPt) <= tol, atB = dist2d(o.b, currPt) <= tol;
-            if (!atA && !atB) continue;
-            const far = atA ? o.b : o.a;
-            const oDir = [far[0] - currPt[0], far[1] - currPt[1]];
-            if (angleBetween(currDir, oDir) > 5) { hasBend = true; break; }
-            if (!collinear) collinear = {j, far, oDir};
+        if (aIn && bIn) continue;
+        if (aIn !== bIn) {
+          traceExit(pad, r, segs, i, aIn ? s.a : s.b, aIn ? s.b : s.a);
+        } else if (segDistToPad(K, s.a, s.b, 0, pad, eps * 2) <= eps * 2) {
+          // Track passes straight through the pad without a vertex inside it.
+          const mid = closestPointOnSeg(pad.at, s.a, s.b);
+          if (pointDistToPad(K, mid, pad, eps * 2) <= eps * 2) {
+            traceExit(pad, r, segs, i, mid, s.a);
+            traceExit(pad, r, segs, i, mid, s.b);
           }
-          if (hasBend || !collinear) break;
-          visited.add(collinear.j);
-          straightEnd = currPt = collinear.far;
-          currDir = collinear.oDir;
-        }
-        if (!hasBend) continue;
-
-        const exitDist = exitDistFromPadEdge(K, inPt, straightEnd, pad);
-        const fKey = pad.obj + ":" + s.track.id;
-        if (flagged.has(fKey)) continue;
-        const low = r.min != null && exitDist + eps < r.min;
-        const high = !low && r.max != null && exitDist - eps > r.max;
-        if (low || high) {
-          flagged.add(fKey);
-          ctx.flag(r, {
-            id: s.track.id, otherId: pad.id,
-            title: pad.label + " → corner on " + s.track.label,
-            what: "SMD to corner", actual: exitDist, required: low ? r.min : r.max, limit: low ? "min" : "max",
-            at: straightEnd, otherAt: pad.at
-          });
         }
       }
     }
@@ -409,7 +477,7 @@ globalThis.WaffleMoreRules = (() => {
 
   // ------------------------------------------------------------------ 3. SMT To Plane
   function checkSmtToPlane(doc, ctx, shared) {
-    const K = kit(), R = ctx.R, eps = EPS();
+    const K = kit(), R = ctx.R, eps = EPS(), VS = G.WaffleViaStack;
     if (!K || !(R.byType.smtToPlane || []).length) return 0;
     const smds = shared.smds();
     if (!smds.length) return 0;
@@ -426,66 +494,102 @@ globalThis.WaffleMoreRules = (() => {
     }
     const fullSegsByNL = fullDoc === doc ? shared.segsByNL()
       : buildTrackSegments((fullDoc.items || []).filter(i => i.kind === "track"), K.copperIndex);
-    let count = 0;
 
+    // Cache one multi-source Dijkstra from all valid vias per (net, layer) so large
+    // power/ground nets are solved ONCE instead of once per SMD pad.
+    const graphCache = new Map();
+    function routedGraph(net, layerIdx, layerName, netVias) {
+      const key = net + "\u0001" + layerIdx;
+      if (graphCache.has(key)) return graphCache.get(key);
+      const segs = fullSegsByNL.get(key) || [];
+      if (!segs.length) { graphCache.set(key, null); return null; }
+      const nodes = [], nodeIdx = new Map(), edges = [];
+      const getNode = p => {
+        const k = Math.round(p[0] * 1000) + "," + Math.round(p[1] * 1000);
+        let idx = nodeIdx.get(k);
+        if (idx === undefined) { idx = nodes.length; nodeIdx.set(k, idx); nodes.push({p, adj: []}); }
+        return idx;
+      };
+      for (const s of segs) {
+        const u = getNode(s.a), v = getNode(s.b), len = dist2d(s.a, s.b);
+        nodes[u].adj.push([v, len]);
+        nodes[v].adj.push([u, len]);
+        edges.push({u, v, s});
+      }
+      const distArr = new Float64Array(nodes.length).fill(Infinity);
+      const viaAt = new Array(nodes.length).fill(null);
+      const visited = new Uint8Array(nodes.length);
+      for (let i = 0; i < nodes.length; i++) {
+        for (const {item: via, dia} of netVias) {
+          if (dist2d(nodes[i].p, [via.x, via.y]) <= dia / 2 + eps * 4) { distArr[i] = 0; viaAt[i] = via; break; }
+        }
+      }
+      // Seed endpoints of segments that pass through a via mid-segment.
+      for (const {u, v, s} of edges) {
+        for (const {item: via, dia} of netVias) {
+          if (ptSegDist([via.x, via.y], s.a, s.b) <= dia / 2 + s.width / 2 + eps * 4) {
+            const du = dist2d(nodes[u].p, [via.x, via.y]), dv = dist2d(nodes[v].p, [via.x, via.y]);
+            if (du < distArr[u]) { distArr[u] = du; viaAt[u] = via; }
+            if (dv < distArr[v]) { distArr[v] = dv; viaAt[v] = via; }
+          }
+        }
+      }
+      for (let step = 0; step < nodes.length; step++) {
+        let u = -1, bestD = Infinity;
+        for (let i = 0; i < nodes.length; i++) if (!visited[i] && distArr[i] < bestD) { bestD = distArr[i]; u = i; }
+        if (u < 0) break;
+        visited[u] = 1;
+        for (const [v, w] of nodes[u].adj) {
+          if (bestD + w < distArr[v]) { distArr[v] = bestD + w; viaAt[v] = viaAt[u]; }
+        }
+      }
+      const g = {nodes, edges, distArr, viaAt};
+      graphCache.set(key, g);
+      return g;
+    }
+
+    let count = 0;
     for (const pad of smds) {
       if (!pad.net) continue;
       const r = R.first("smtToPlane", pad);
       if (!r || !(r.max >= 0)) continue;
-      const layerIdx = pad.span[0];
-      const netVias = (viasByNet.get(pad.net) || []).filter(v => v.span[0] <= layerIdx && layerIdx <= v.span[1]);
+      const layerIdx = pad.span[0], layerName = pad.layer || (layerIdx === 0 ? "Top" : layerIdx === 127 ? "Bottom" : "Inner " + layerIdx);
+      const netVias = [];
+      for (const v of viasByNet.get(pad.net) || []) {
+        if (v.span[0] > layerIdx || layerIdx > v.span[1]) continue;
+        const dia = VS?.padOn?.(v.item, layerName)?.diameter ?? v.item.diameter ?? 0;
+        if (!(dia > 0)) continue; // skip back-drilled vias with no copper on this layer
+        netVias.push({item: v.item, dia});
+      }
       if (!netVias.length) continue;
       count++;
 
       let bestDirect = Infinity, bestVia = netVias[0].item, bestCenterDist = Infinity;
-      for (const {item: v} of netVias) {
+      for (const {item: v, dia} of netVias) {
         const cd = dist2d(pad.at, [v.x, v.y]);
         if (cd < bestCenterDist) { bestCenterDist = cd; bestVia = v; }
-        const edge = Math.max(0, pointDistToPad(K, [v.x, v.y], pad, r.max + (v.diameter || 0)) - (v.diameter || 0) / 2);
+        const edge = Math.max(0, pointDistToPad(K, [v.x, v.y], pad, r.max + dia) - dia / 2);
         if (edge < bestDirect) bestDirect = edge;
       }
       if (bestDirect <= eps) continue;
 
-      const segs = fullSegsByNL.get(pad.net + "\u0001" + layerIdx) || [];
       let routedDist = Infinity, reachedVia = null;
-      if (segs.length) {
-        const nodes = [], nodeIdx = new Map();
-        const getNode = p => {
-          const k = Math.round(p[0] * 1000) + "," + Math.round(p[1] * 1000);
-          let idx = nodeIdx.get(k);
-          if (idx === undefined) { idx = nodes.length; nodeIdx.set(k, idx); nodes.push({p, adj: []}); }
-          return idx;
-        };
-        for (const s of segs) {
-          const u = getNode(s.a), v = getNode(s.b), len = dist2d(s.a, s.b);
-          nodes[u].adj.push([v, len, s]);
-          nodes[v].adj.push([u, len, s]);
-        }
-        const distArr = new Float64Array(nodes.length).fill(Infinity);
-        const visited = new Uint8Array(nodes.length);
-        for (let i = 0; i < nodes.length; i++) {
-          if (pointDistToPad(K, nodes[i].p, pad, eps * 4) <= eps * 4) distArr[i] = 0;
-        }
-        for (let step = 0; step < nodes.length; step++) {
-          let u = -1, bestD = Infinity;
-          for (let i = 0; i < nodes.length; i++) if (!visited[i] && distArr[i] < bestD) { bestD = distArr[i]; u = i; }
-          if (u < 0) break;
-          visited[u] = 1;
-          for (const {item: via} of netVias) {
-            const vr = (via.diameter || 0) / 2 + eps * 4;
-            if (dist2d(nodes[u].p, [via.x, via.y]) <= vr && bestD < routedDist) { routedDist = bestD; reachedVia = via; }
+      const g = routedGraph(pad.net, layerIdx, layerName, netVias);
+      if (g) {
+        for (let i = 0; i < g.nodes.length; i++) {
+          if (g.distArr[i] < routedDist && pointDistToPad(K, g.nodes[i].p, pad, eps * 4) <= eps * 4) {
+            routedDist = g.distArr[i];
+            reachedVia = g.viaAt[i];
           }
-          for (const [v, w, seg] of nodes[u].adj) {
-            // Also detect vias touched mid-segment (without an explicit track vertex at the via).
-            for (const {item: via} of netVias) {
-              const vr = (via.diameter || 0) / 2 + seg.width / 2 + eps * 4;
-              if (ptSegDist([via.x, via.y], seg.a, seg.b) <= vr) {
-                const viaD = bestD + dist2d(nodes[u].p, [via.x, via.y]);
-                if (viaD < routedDist) { routedDist = viaD; reachedVia = via; }
-              }
-            }
-            if (bestD + w < distArr[v]) distArr[v] = bestD + w;
-          }
+        }
+        // Also catch tracks crossing the SMD pad mid-segment without a vertex inside it.
+        for (const {u, v, s} of g.edges) {
+          if (boxGapExceeds(s.box, pad.box, eps * 4)) continue;
+          if (segDistToPad(K, s.a, s.b, 0, pad, eps * 2) > eps * 2) continue;
+          const mid = closestPointOnSeg(pad.at, s.a, s.b);
+          const du = g.distArr[u] + dist2d(s.a, mid), dv = g.distArr[v] + dist2d(s.b, mid);
+          if (du < routedDist) { routedDist = du; reachedVia = g.viaAt[u]; }
+          if (dv < routedDist) { routedDist = dv; reachedVia = g.viaAt[v]; }
         }
       }
       const actual = Number.isFinite(routedDist) ? routedDist : bestCenterDist;
@@ -532,6 +636,8 @@ globalThis.WaffleMoreRules = (() => {
 
       for (const s of segs) {
         if (!(s.width > eps) || boxGapExceeds(s.box, pad.box, eps * 4)) continue;
+        // Skip wholly-interior stubs so only the actual exiting segment determines pad entry edge.
+        if (pointDistToPad(K, s.a, pad, eps * 2) <= eps * 2 && pointDistToPad(K, s.b, pad, eps * 2) <= eps * 2) continue;
         // Require track centerline to actually intersect the pad (avoids flagging parallel grazing tracks).
         if (segDistToPad(K, s.a, s.b, 0, pad, eps * 2) > eps * 2) continue;
         const key = pad.obj + ":" + s.track.id;
@@ -573,7 +679,7 @@ globalThis.WaffleMoreRules = (() => {
     let count = 0;
     for (const [net, vias] of byNet) {
       count++;
-      const r = R.first("viaCount", {net, kind: "net", span: [0, 127]});
+      const r = R.first("viaCount", {kind: "net", name: net, net, span: [0, 127]});
       if (r && vias.length > r.max) {
         const first = vias[0];
         ctx.flag(r, {
@@ -599,12 +705,12 @@ globalThis.WaffleMoreRules = (() => {
       for (const side of ["Top", "Bottom"]) {
         if (c.assy !== side && c.assy !== "Both") continue;
         count++;
-        const idx = K ? K.copperIndex(side) : (side === "Top" ? 0 : 127);
-        const r = R.first("assemblyTestpoint", {id: c.itemId, item: c.item, kind: c.kind === "via" ? "via" : "pad", net: c.net, layer: side, span: [idx, idx]});
+        const r = R.first("assemblyTestpoint", tpSubject(c, side));
         if (!r) continue;
         bySide[side].push({c, r});
         const loc = {id: c.itemId, title: c.label + " · " + side + " assembly testpoint", at: c.at};
         if (!c.sides.includes(side)) ctx.flag(r, {...loc, detail: "Object has no copper land on " + side + " side"});
+        if ((side === "Top" && c.tentTop) || (side === "Bottom" && c.tentBottom)) ctx.flag(r, {...loc, detail: "Assembly testpoint is tented or covered on " + side + " side"});
         if (!r[side === "Top" ? "allowTop" : "allowBottom"]) ctx.flag(r, {...loc, detail: "Assembly testpoint side " + side + " is disallowed"});
         const size = landSizeOnSide(c, side);
         for (const [what, actual, min, max] of [["Land diameter", size, r.minSize, r.maxSize], ["Drill", c.drill, r.minHole, r.maxHole]]) {
@@ -644,7 +750,7 @@ globalThis.WaffleMoreRules = (() => {
     const {byNet} = shared.testpoints();
     let count = 0;
     for (const [net, info] of byNet) {
-      const r = R.first(type, {net, kind: "net", span: [0, 127]});
+      const r = R.first(type, {kind: "net", name: net, net, span: [0, 127]});
       if (!r || !r.required) continue;
       count++;
       let top = 0, bottom = 0, validTotal = 0;
@@ -696,10 +802,10 @@ globalThis.WaffleMoreRules = (() => {
   }
 
   return Object.freeze({
-    get READS() { return readsMap(); },
     affectedTypes,
     drc,
     collectTestpoints,
+    tpSubject,
     sideEligible,
     landSizeOnSide
   });

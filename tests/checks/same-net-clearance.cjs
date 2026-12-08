@@ -176,10 +176,67 @@ const pad = (id, net, x, y, w = 1, h = 1, shape = "rect", layer = "Top") => ({id
   assert.equal(afterDelete.violations.length, 1, "deleting bridge stub restores violation incrementally");
 }
 
-// 7. READS declaration and rulesReadingKinds
+// 7. Round-2 geometry cases: arcs, rounded corners, pad->arc, multi-vertex straight polylines,
+//    parallel-to-flat-pad-edge overshoot, shallow hairpin U-turn, non-overlapping layers
+{
+  const runArc = (items, opts) => {
+    const b = makeBoard(items, [snRule(opts)]);
+    return R.drc(b.doc, b.defs, b.rules, {types: ["sameNetClearance"]}).violations;
+  };
+  const mkArc = (id, arc, width = 0.15) => ({id, kind: "track", net: "N1", layer: "Top", width, points: globalThis.Waffle.arcProjection(arc), arc});
+  // Bare 90° copper arc: no self false positive
+  const q90 = {kind: "arc", c: [0, 0], r: 1, start: 90, end: 0, ccw: false};
+  assert.ok(globalThis.WaffleGeometryCurves.pathPoints(mkArc("a1", q90), 0.001).length > 10, "arc tessellates into >10 chords");
+  assert.equal(runArc([mkArc("a1", q90)], {gap: 0.3}).length, 0, "bare 90-deg copper arc has no self FP");
+
+  // Rounded 90° corner (track -> arc -> track): no false positive
+  const q90Pts = globalThis.Waffle.arcProjection(q90);
+  assert.equal(runArc([
+    {id: "t1", kind: "track", net: "N1", layer: "Top", width: 0.15, points: [[-3, q90Pts[0][1]], q90Pts[0]]},
+    mkArc("a1", q90),
+    {id: "t2", kind: "track", net: "N1", layer: "Top", width: 0.15, points: [q90Pts[q90Pts.length - 1], [q90Pts[q90Pts.length - 1][0], 3]]}
+  ], {gap: 0.25}).length, 0, "rounded 90-deg corner has no FP");
+
+  // Pad -> arc exit: no false positive
+  assert.equal(runArc([
+    {id: "p1", kind: "pad", net: "N1", layer: "Top", x: q90Pts[0][0], y: q90Pts[0][1], w: 0.6, h: 0.6, shape: "round"},
+    mkArc("a1", q90)
+  ], {gap: 0.25}).length, 0, "pad -> arc exit has no FP");
+
+  // >180° C-arc with close open ends MUST be flagged
+  const cArc = {kind: "arc", c: [0, 0], r: 0.5, start: 15, end: 345, ccw: true};
+  assert.equal(runArc([mkArc("c1", cArc)], {gap: 0.25}).length, 1, ">180-deg C-arc with close ends is flagged");
+
+  // Multi-vertex straight polyline with short segments (< gap): no self false positive
+  assert.equal(runArc([
+    {id: "ts", kind: "track", net: "N1", layer: "Top", width: 0.1, points: [[10, 0], [10.15, 0], [10.30, 0], [10.45, 0], [10.60, 0]]}
+  ], {gap: 0.3}).length, 0, "multi-vertex straight polyline has no self FP");
+
+  // 90° turn running parallel along a short flat pad edge MUST be flagged (no probe overshoot)
+  assert.equal(runArc([
+    {id: "p1", kind: "pad", net: "N1", layer: "Top", x: 0, y: 0, w: 1.0, h: 0.3, shape: "rect"},
+    {id: "s1", kind: "track", net: "N1", layer: "Top", width: 0.2, points: [[0, 0], [0.68, 0]]},
+    {id: "e1", kind: "track", net: "N1", layer: "Top", width: 0.2, points: [[0.68, 0], [0.68, 2.0]]}
+  ], {gap: 0.5}).length, 1, "90-deg turn parallel to short flat pad edge is flagged");
+
+  // Shallow 4.6° hairpin U-turn MUST be flagged
+  assert.equal(runArc([
+    {id: "t1", kind: "track", net: "N1", layer: "Top", width: 0.2, points: [[0, 0], [5, 0]]},
+    {id: "s1", kind: "track", net: "N1", layer: "Top", width: 0.2, points: [[5, 0], [5, 0.3]]},
+    {id: "t2", kind: "track", net: "N1", layer: "Top", width: 0.2, points: [[5, 0.3], [0, 0.7]]}
+  ], {gap: 0.2}).length, 1, "shallow hairpin U-turn is flagged");
+
+  // Non-overlapping copper layers (Top vs Bottom) are never flagged
+  assert.equal(runArc([
+    {id: "top1", kind: "track", net: "N1", layer: "Top", width: 0.2, points: [[0, 0], [5, 0]]},
+    {id: "bot1", kind: "track", net: "N1", layer: "Bottom", width: 0.2, points: [[0, 0.25], [5, 0.25]]}
+  ], {gap: 0.2}).length, 0, "Top vs Bottom same-net tracks do not collide");
+}
+
+// 8. READS declaration and rulesReadingKinds
 {
   assert.ok(Array.isArray(R.RULE_READS.sameNetClearance));
   assert.deepEqual(R.rulesReadingKinds(["sameNetClearance", "viaCount"], new Set(["track"])), ["sameNetClearance"]);
 }
 
-console.log("PASS same-net clearance (full, incremental locality, dogleg, U-turn, footprint pads, bridge insert/delete, matrix, kind filtering)");
+console.log("PASS same-net clearance (full, incremental locality, arcs, dogleg, flat-edge, hairpin, U-turn, footprint pads, bridge insert/delete, matrix, kind filtering)");

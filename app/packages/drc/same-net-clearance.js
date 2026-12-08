@@ -17,6 +17,7 @@ globalThis.WaffleSameNetClearance = (() => {
   const kit = () => G.WaffleRules?.kit;
   const now = () => G.performance?.now?.() ?? Date.now();
   const isTrackLike = k => k === "track" || k === "arc";
+  const spansOverlap = (a, b) => a.span[1] >= b.span[0] && b.span[1] >= a.span[0];
   const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
   const boxGapExceeds = (a, b, need) =>
     a[0] - b[2] >= need || b[0] - a[2] >= need || a[1] - b[3] >= need || b[1] - a[3] >= need;
@@ -101,8 +102,10 @@ globalThis.WaffleSameNetClearance = (() => {
   }
 
   // True when `seg` is a track/arc segment whose closest point to `target` is one of
-  // its endpoints, it moves strictly AWAY from `target` from that endpoint, and
-  // another local same-net feature bridges that endpoint to `target` (pad/via exit dogleg).
+  // its endpoints, it moves strictly AWAY from `target` (both immediately and at reach),
+  // and a bounded strictly-monotonic chain of local same-net features bridges that
+  // endpoint to `target` (handles pad/via doglegs, tessellated arcs, and straight chains
+  // while still flagging parallel U-turns, shallow hairpins, and >180° C-loops).
   function isOutgoingContinuation(K, seg, target, g, need, queryLocal) {
     if (!isTrackLike(seg.kind) || !Array.isArray(seg.core) || seg.core.length !== 2) return false;
     const EPS = K.EPS, [p0, p1] = seg.core, r = seg.radius || 0;
@@ -114,30 +117,47 @@ globalThis.WaffleSameNetClearance = (() => {
     else if (d1 <= g.d + EPS * 2) { endPt = p1; otherPt = p0; endFeat = f1; }
     if (!endPt) return false;
 
-    // Must move away from `target` (rejects parallel U-turns and inward bends).
+    // Must move away from `target` both right at `endPt` (prevents overshooting a short
+    // flat pad edge) and at full step (rejects parallel U-turns and shallow hairpins).
     const dx = otherPt[0] - endPt[0], dy = otherPt[1] - endPt[1], len = Math.hypot(dx, dy);
     if (len <= EPS) return false;
-    const step = Math.min(len, Math.max(need, r, 0.05));
-    const probe = [endPt[0] + dx * (step / len), endPt[1] + dy * (step / len)];
-    const dProbe = K.pieceGap(K.feature({}, [probe], r), target, g.d + step + EPS).d;
-    if (!(dProbe > g.d + Math.max(EPS * 2, step * 0.05))) return false;
+    const sFar = Math.min(len, Math.max(need, r, 0.05));
+    const sNear = Math.min(sFar, Math.max(EPS * 100, Math.min(r, need) * 0.25, 0.02));
+    const movesAway = step => {
+      const probe = [endPt[0] + dx * (step / len), endPt[1] + dy * (step / len)];
+      return K.pieceGap(K.feature({}, [probe], r), target, g.d + step + EPS).d > g.d + Math.max(EPS * 2, step * 0.25);
+    };
+    if (!movesAway(sNear) || (sFar > sNear + EPS && !movesAway(sFar))) return false;
 
-    const local = queryLocal(grow([endPt[0], endPt[1], endPt[0], endPt[1]], r + EPS * 4));
-    for (let i = 0; i < local.length; i++) {
-      const c = local[i];
-      if (c === seg || c === target || c.net !== seg.net) continue;
-      if (c.span[1] < seg.span[0] || seg.span[1] < c.span[0]) continue;
-      if (c.span[1] < target.span[0] || target.span[1] < c.span[0]) continue;
-      if (boxGapExceeds(c.box, target.box, EPS * 4)) continue;
-      if (K.pieceGap(endFeat, c, EPS * 2).d > EPS * 2) continue;
-      if (K.pieceGap(c, target, EPS * 2).d <= EPS * 2) return true;
+    const MAX_HOPS = 16;
+    const visited = new Set([seg]);
+    const queue = [{pt: endPt, feat: endFeat, dist: g.d, rad: r, hops: 0}];
+    for (let q = 0; q < queue.length; q++) {
+      const cur = queue[q];
+      const local = queryLocal(grow([cur.pt[0], cur.pt[1], cur.pt[0], cur.pt[1]], cur.rad + EPS * 4));
+      for (let i = 0; i < local.length; i++) {
+        const c = local[i];
+        if (c === target || visited.has(c) || c.net !== seg.net) continue;
+        if (!spansOverlap(c, seg) || !spansOverlap(c, target)) continue;
+        if (K.pieceGap(cur.feat, c, EPS * 2).d > EPS * 2) continue;
+        if (!boxGapExceeds(c.box, target.box, EPS * 4) && K.pieceGap(c, target, EPS * 2).d <= EPS * 2) return true;
+        visited.add(c);
+        if (cur.hops + 1 >= MAX_HOPS || !isTrackLike(c.kind) || !Array.isArray(c.core) || c.core.length !== 2) continue;
+        const cr = c.radius || 0;
+        for (const nextPt of c.core) {
+          if (Math.hypot(nextPt[0] - cur.pt[0], nextPt[1] - cur.pt[1]) <= EPS) continue;
+          const nf = K.feature({}, [nextPt], cr);
+          const nd = K.pieceGap(nf, target, cur.dist).d;
+          if (nd < cur.dist - EPS) queue.push({pt: nextPt, feat: nf, dist: nd, rad: cr, hops: cur.hops + 1});
+        }
+      }
     }
     return false;
   }
 
   function evaluatePair(K, compiled, rawA, rawB, queryLocal) {
     if (rawA === rawB || !rawA.net || rawA.net !== rawB.net) return null;
-    if (rawA.span[1] < rawB.span[0] || rawB.span[1] < rawA.span[0]) return null;
+    if (!spansOverlap(rawA, rawB)) return null;
     const [a, b] = featureKey(rawA) <= featureKey(rawB) ? [rawA, rawB] : [rawB, rawA];
     const r = compiled.pair("sameNetClearance", a, b);
     if (!r) return null;
@@ -198,11 +218,12 @@ globalThis.WaffleSameNetClearance = (() => {
     if (!(reach > 0)) return 0;
     const F = tagFeatures(ctx.geo?.copper || []);
     if (F.length < 2) return 0;
-    const index = createIndex(F);
+    let index = null;
+    const queryLocal = box => (index ??= createIndex(F)).query(box);
     const found = new Map();
     const candidates = K.pairs(F, reach, (a, b) => {
-      if (a.net !== b.net || a.span[1] < b.span[0] || b.span[1] < a.span[0]) return;
-      const v = evaluatePair(K, ctx.R, a, b, index.query);
+      if (a.net !== b.net || !spansOverlap(a, b)) return;
+      const v = evaluatePair(K, ctx.R, a, b, queryLocal);
       if (!v) return;
       const pk = pairKey(a, b);
       const prev = found.get(pk);
@@ -297,7 +318,8 @@ globalThis.WaffleSameNetClearance = (() => {
       const t0 = now();
       const K = kit(), Rl = G.WaffleRules;
       if (!K || !Rl) return {violations: [], mode: "full", checkedItems: 0, checkedNeighbors: 0, ms: 0};
-      const compiled = opts.compiled ?? Rl.compiled(doc, {rules, defs, project: opts.project});
+      const effRules = rules ?? Rl.effective(doc, opts.project);
+      const compiled = opts.compiled ?? Rl.compiled(doc, {rules: effRules, defs, project: opts.project});
       const reach = reachOf(K, compiled.byType.sameNetClearance);
       const geo = K.extract(doc, defs, {nettedCopperOnly: true, padSlots: true});
       const tagged = tagFeatures(geo.copper);
@@ -307,21 +329,23 @@ globalThis.WaffleSameNetClearance = (() => {
       let checkedNeighbors = 0;
       if (reach > 0 && tagged.length >= 2) {
         K.pairs(tagged, reach, (a, b) => {
-          if (a.net !== b.net || a.span[1] < b.span[0] || b.span[1] < a.span[0]) return;
+          if (a.net !== b.net || !spansOverlap(a, b)) return;
           checkedNeighbors++;
           const v = evaluatePair(K, compiled, a, b, index.query);
           if (v) store.setPair(a, b, v);
         });
       }
-      state = {doc, defs, project: opts.project, rulesSig: JSON.stringify(rules), compiled, reach, index, store};
+      state = {doc, defs, project: opts.project, rulesSig: JSON.stringify(effRules), roomsSig: JSON.stringify(doc.rooms || null), compiled, reach, index, store};
       return {violations: store.values(), mode: "full", checkedItems: index.byItem.size, checkedNeighbors, ms: now() - t0};
     }
 
     function update(doc, defs, rules, changes, opts = {}) {
       const t0 = now();
-      const K = kit();
-      const rulesSig = JSON.stringify(rules);
-      if (!state || state.doc !== doc || state.defs !== defs || state.rulesSig !== rulesSig || !changes ||
+      const K = kit(), Rl = G.WaffleRules;
+      const effRules = rules ?? Rl?.effective?.(doc, opts.project);
+      const rulesSig = JSON.stringify(effRules);
+      const roomsSig = JSON.stringify(doc.rooms || null);
+      if (!state || state.doc !== doc || state.defs !== defs || state.rulesSig !== rulesSig || state.roomsSig !== roomsSig || !changes ||
           (opts.compiled && state.compiled !== opts.compiled) || (!opts.compiled && state.project !== opts.project)) {
         return build(doc, defs, rules, opts);
       }
@@ -379,13 +403,13 @@ globalThis.WaffleSameNetClearance = (() => {
       }
 
       // 3. Query ONLY spatial same-net neighbours of fresh features within `reach`,
-      //    plus pairs touching any inserted/removed bridge area.
+      //    plus local pairs around any inserted/removed bridge area.
       let checkedNeighbors = 0;
       if (reach > 0) {
         const seenPairs = new Set();
         const checkPair = (a, b) => {
-          if (a === b || a.net !== b.net) return;
-          if (a.span[1] < b.span[0] || b.span[1] < a.span[0]) return;
+          if (a === b || a.net !== b.net || !spansOverlap(a, b)) return;
+          if (boxGapExceeds(a.box, b.box, reach)) return;
           const fk = store.fpOf(a, b);
           if (seenPairs.has(fk)) return;
           seenPairs.add(fk);
@@ -399,13 +423,12 @@ globalThis.WaffleSameNetClearance = (() => {
           for (let j = 0; j < nearby.length; j++) checkPair(a, nearby[j]);
         }
 
-        // Re-evaluate pairs among neighbours touching any inserted or removed bridge box.
-        const EPS = K.EPS;
+        // Re-evaluate pairs within `reach` of any inserted or removed bridge box.
         for (let i = 0; i < bridgeAreas.length; i++) {
           const ba = bridgeAreas[i];
-          const touching = index.query(grow(ba.box, EPS * 4)).filter(f => f.net === ba.net);
-          for (let p = 0; p < touching.length; p++) {
-            for (let q = p + 1; q < touching.length; q++) checkPair(touching[p], touching[q]);
+          const nearby = index.query(grow(ba.box, reach)).filter(f => f.net === ba.net);
+          for (let p = 0; p < nearby.length; p++) {
+            for (let q = p + 1; q < nearby.length; q++) checkPair(nearby[p], nearby[q]);
           }
         }
       }

@@ -1150,6 +1150,7 @@ globalThis.WaffleQuery = (() => {
                 box.value = text;
                 const EventCtor = d.defaultView?.Event || Event;
                 box.dispatchEvent(new EventCtor("input", {bubbles: true}));
+                completer?.dismiss();
               } finally { fromBuilder = false; }
             }
           }

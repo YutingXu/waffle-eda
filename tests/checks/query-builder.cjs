@@ -171,14 +171,55 @@ const compileOk = (src, project = {documents: [], library: []}) => {
     id: "sch-1", kind: "schematic", name: "Sheet1",
     items: [
       {id: "nl1", kind: "netlabel", text: "SCL"},
+      {id: "pw1", kind: "power", text: "VDD_3V3"},
+      {id: "pt1", kind: "port", name: "IRQ_N"},
       {id: "sp1", kind: "part", ref: "U2"}
     ]
   };
+  doc.lengthTuning = {xSignals: [{name: "DDR_DQ0", class: "DDR_BYTE0"}]};
   const project = {documents: [sch, doc], library: []};
   const ent = QB.entitiesOf(project, sch);
-  assert.ok(ent.nets.includes("GND") && ent.nets.includes("VCC") && ent.nets.includes("SCL"), "extracts PCB and schematic nets");
+  assert.ok(ent.nets.includes("GND") && ent.nets.includes("VCC") && ent.nets.includes("SCL") && ent.nets.includes("VDD_3V3") && ent.nets.includes("IRQ_N"), "extracts PCB and schematic netlabel/power/port nets");
   assert.ok(ent.components.includes("R1") && ent.components.includes("U2"), "extracts PCB and schematic components");
+  assert.ok(ent.xsignals.includes("DDR_DQ0") && ent.xsignalClasses.includes("DDR_BYTE0"), "extracts xSignals from lengthTuning fallback");
   assert.ok(ent.layers.includes("Top") && ent.layers.includes("Bottom"));
+}
+
+// 11. Round-2 fixes: trailing parenthesized raw clauses, complex RHS kept raw, ppm/K unit, stale quoted/unit protection
+{
+  // Trailing parenthesized sub-expressions keep balanced ')'
+  for (const src of [
+    "part where not (not locked)",
+    "part where (locked and (dnp or fitted)) or plated"
+  ]) {
+    const p = QB.parse(src);
+    assert.equal(p.ok, true, "parsed: " + src);
+    const out = QB.serialize(p);
+    assert.equal(P.parse(out).ok, true, "balanced re-parse: " + out);
+  }
+
+  // Field-ref & arithmetic RHS preserved verbatim as raw (not broken into quoted text)
+  for (const src of [
+    "track where width < length",
+    "track where width < 0.2 mm + 0.1 mm",
+    'track where width < rule("MinWidth")'
+  ]) {
+    const p = QB.parse(src);
+    assert.equal(p.ok, true);
+    assert.equal(p.clauses[0].type, "raw", "complex RHS stays raw: " + src);
+    assert.equal(QB.serialize(p), src, "complex RHS round-trips verbatim: " + src);
+  }
+
+  // Builtin compound unit ppm/K round-trips cleanly
+  const pTcr = QB.parse("resistor where tcr < 50 ppm/K");
+  assert.equal(pTcr.ok, true);
+  assert.equal(pTcr.clauses[0].type, "compare");
+  assert.equal(pTcr.clauses[0].unit, "ppm/K");
+  assert.equal(QB.serialize(pTcr), "resistor where tcr < 50 ppm/K");
+
+  // Stale unit on text field & stale quoted flag on quantity field are safely handled
+  assert.equal(QB.serialize({kind: "part", combinator: "and", clauses: [{type: "compare", field: "designator", op: "=", value: "R1", unit: "mm"}]}), 'part where designator = "R1"');
+  assert.equal(QB.serialize({kind: "track", combinator: "and", clauses: [{type: "compare", field: "width", op: "<", value: "0.2", unit: "", quoted: true}]}), "track where width < 0.2");
 }
 
 console.log("PASS query builder (parse, serialize, compile, round-trip, negation, quoting, raw grouping, fields, entities)");

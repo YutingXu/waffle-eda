@@ -11,7 +11,7 @@
 .cm-head {display:flex;align-items:center;gap:12px;padding:2px 8px 6px 12px;border-bottom:1px solid var(--line)}
 .cm-head > div:first-child {flex:0 1 auto;min-width:180px}
 .work-dialog.cm-dialog .cm-summary {margin:1px 0 0;font-size:var(--fs-11);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cm-tabs {padding:0 var(--s-12);overflow-x:auto;flex:none}
+.cm-tabs {padding:0 var(--s-12)}
 .work-dialog.cm-dialog .cm-close {background:transparent;border-color:transparent;font-size:var(--fs-16);line-height:1;width:28px;padding:0;color:var(--muted);margin-left:auto}
 .cm-dialog .ui-sheet-toolbar {gap:var(--s-6);padding-inline:var(--s-12)} /* lines up with .cm-head */
 .work-dialog.cm-dialog .cm-find {flex:0 1 260px;min-width:120px}
@@ -27,7 +27,7 @@
 .cm-dialog .ui-sheet-grid td.num {text-align:right}
 .cm-dialog .ui-sheet-grid tbody tr:hover td {background:color-mix(in srgb,var(--selection) 28%,var(--paper))}
 .cm-dialog .ui-sheet-grid tbody tr.sel td {background:color-mix(in srgb,var(--selection) 70%,var(--paper));color:var(--selection-ink)}
-.cm-dialog .ui-sheet-grid td.cell-sel {background:color-mix(in srgb,var(--selection) 85%,var(--paper))}
+.cm-dialog .ui-sheet-grid tbody tr.sel td.cell-sel {background:color-mix(in srgb,var(--selection) 85%,var(--paper))}
 .cm-dialog .ui-sheet-grid td.cell-active {outline:2px solid var(--focus);outline-offset:-2px}
 .cm-spacing-sec {margin-top:var(--s-12);padding-top:var(--s-8);border-top:1px solid var(--line)}
 .cm-dialog .ui-sheet-grid td.editable {cursor:text}

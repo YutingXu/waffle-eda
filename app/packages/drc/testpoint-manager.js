@@ -21,29 +21,28 @@ globalThis.WaffleTestpointManager = (() => {
   }
 
   function styleRuleFor(compiled, type, cand, side) {
-    const idx = side === "Top" ? 0 : 127;
-    return compiled.first(type, {id: cand.itemId, item: cand.item, kind: cand.kind === "via" ? "via" : "pad", net: cand.net, layer: side, span: [idx, idx]});
+    return compiled.first(type, MR().tpSubject(cand, side));
   }
 
   function usageRuleFor(compiled, type, net) {
-    return compiled.first(type, {net, kind: "net", span: [0, 127]});
+    return compiled.first(type, {kind: "net", name: net, net, span: [0, 127]});
   }
 
   function analyze(doc, defs, rules, opts = {}) {
     if (doc?.kind !== "pcb") fail("Open a PCB layout to manage testpoints.");
-    const {byNet} = MR().collectTestpoints(doc, defs);
+    const {byNet, probes} = MR().collectTestpoints(doc, defs);
     const compiled = compiledFor(doc, defs, rules, opts);
     const eps = EPS();
 
-    // Collect assembly probes by side to check probe-to-probe spacing violations.
+    // Collect ALL assembly probes by side (including clearance=0 and unassigned-net probes)
+    // so asymmetric clearance checks match checkAssemblyTestpoint in more-rules.js.
     const assyBySide = {Top: [], Bottom: []};
-    for (const e of byNet.values()) {
-      for (const c of e.assy) {
-        const sides = c.assy === "Both" ? ["Top", "Bottom"] : [c.assy];
-        for (const s of sides) {
-          const sr = styleRuleFor(compiled, "assemblyTestpoint", c, s);
-          if (sr?.clearance > eps) assyBySide[s].push({net: e.net, c, clearance: sr.clearance});
-        }
+    for (const c of probes) {
+      if (!c.assy) continue;
+      const sides = c.assy === "Both" ? ["Top", "Bottom"] : [c.assy];
+      for (const s of sides) {
+        const sr = styleRuleFor(compiled, "assemblyTestpoint", c, s);
+        assyBySide[s].push({net: c.net, c, clearance: sr?.clearance || 0});
       }
     }
     const spacingIssues = new Map();
@@ -52,8 +51,10 @@ globalThis.WaffleTestpointManager = (() => {
       for (let i = 0; i < list.length; i++) {
         for (let j = i + 1; j < list.length; j++) {
           const req = Math.max(list[i].clearance, list[j].clearance);
+          if (!(req > eps)) continue;
           if (dist(list[i].c.at, list[j].c.at) + eps < req) {
             for (const x of [list[i], list[j]]) {
+              if (!x.net) continue;
               const arr = spacingIssues.get(x.net) || [];
               arr.push("Assy TP " + x.c.label + " (" + side + ") closer than " + req + " mm to another probe");
               spacingIssues.set(x.net, arr);
@@ -155,16 +156,19 @@ globalThis.WaffleTestpointManager = (() => {
     const minSpacing = Number.isFinite(opts.clearance) ? opts.clearance : 0;
     const onlyNets = opts.nets ? new Set(opts.nets) : null;
 
-    const {byNet} = MR().collectTestpoints(doc, defs);
+    const {byNet, probes} = MR().collectTestpoints(doc, defs);
     const compiled = compiledFor(doc, defs, rules, opts);
     const eps = EPS();
 
+    // Track every existing probe's position AND required clearance (including unassigned-net probes)
+    // so new placements respect symmetric clearance against existing probes.
     const placed = {Top: [], Bottom: []};
-    for (const e of byNet.values()) {
-      for (const c of e[kind]) {
-        const tag = c[kind];
-        if (tag === "Top" || tag === "Both") placed.Top.push(c.at);
-        if (tag === "Bottom" || tag === "Both") placed.Bottom.push(c.at);
+    for (const c of probes) {
+      const tag = c[kind];
+      if (!tag) continue;
+      for (const s of tag === "Both" ? ["Top", "Bottom"] : [tag]) {
+        const sr = styleRuleFor(compiled, styleType, c, s);
+        placed[s].push({at: c.at, clearance: Math.max(minSpacing, sr?.clearance || 0)});
       }
     }
 
@@ -186,14 +190,24 @@ globalThis.WaffleTestpointManager = (() => {
       const usage = usageRuleFor(compiled, usageType, name);
       const minNeed = opts.minCount ?? usage?.minCount ?? 1;
       const existing = e[kind];
-      let have = existing.length;
-      if (have >= minNeed) continue;
-
-      let lockedSide = null;
-      if (usage?.singleSided && existing.length) {
-        const firstTag = existing[0][kind];
-        if (firstTag === "Top" || firstTag === "Bottom") lockedSide = firstTag;
+      // Count only valid existing probes (matching analyze() and checkTestpointUsage()).
+      let have = 0, lockedSide = null;
+      for (const c of existing) {
+        const tag = c[kind];
+        const sides = tag === "Both" ? ["Top", "Bottom"] : [tag];
+        let validSide = null;
+        for (const s of sides) {
+          const allowed = s === "Top" ? allowTop && usage?.allowTop !== false : allowBottom && usage?.allowBottom !== false;
+          if (!allowed) continue;
+          const sr = styleRuleFor(compiled, styleType, c, s);
+          if (MR().sideEligible(c, s, sr)) { validSide = s; break; }
+        }
+        if (validSide) {
+          have++;
+          if (usage?.singleSided && !lockedSide) lockedSide = validSide;
+        }
       }
+      if (have >= minNeed) continue;
 
       const allowedSides = sideOrder.filter(s =>
         (!lockedSide || s === lockedSide) &&
@@ -217,9 +231,12 @@ globalThis.WaffleTestpointManager = (() => {
         if (have >= minNeed) break;
         if (usedCand.has(opt.c)) continue;
         if (usage?.singleSided && lockedSide && opt.side !== lockedSide) continue;
-        if (opt.reqSpacing > eps && placed[opt.side].some(pt => dist(opt.c.at, pt) + eps < opt.reqSpacing)) continue;
+        if (placed[opt.side].some(p => {
+          const req = Math.max(opt.reqSpacing, p.clearance);
+          return req > eps && dist(opt.c.at, p.at) + eps < req;
+        })) continue;
         touchedSet.add(applyAssignment(opt.c, kind, opt.side));
-        placed[opt.side].push(opt.c.at);
+        placed[opt.side].push({at: opt.c.at, clearance: opt.reqSpacing});
         if (usage?.singleSided && !lockedSide) lockedSide = opt.side;
         usedCand.add(opt.c);
         have++;
@@ -277,21 +294,6 @@ globalThis.WaffleTestpointManager = (() => {
       }
     }
     return lines.join("\r\n") + "\r\n";
-  }
-
-  function headless(a, H) {
-    const action = a.action || "analyze";
-    const p = action === "analyze" || action === "csv" ? H.project() : H.mutable();
-    const doc = H.board(p, a.document_id), defs = H.defsOf(p), rules = R().effective(doc, p);
-    if (action === "analyze") { const rep = analyze(doc, defs, rules, {project: p}); return {document_id: doc.id, summary: rep.summary, ...H.page(rep.nets, a)}; }
-    if (action === "csv") return {document_id: doc.id, csv: csv(analyze(doc, defs, rules, {project: p}))};
-    if (action === "auto_assign") {
-      const res = autoAssign(doc, defs, rules, {project: p, kind: a.kind, side: a.side, allowTop: a.allow_top, allowBottom: a.allow_bottom, clearance: a.clearance, nets: a.nets});
-      H.touched();
-      return {document_id: doc.id, assigned: res.assigned, skipped: res.skipped, summary: res.report.summary};
-    }
-    if (action === "clear") { const res = clear(doc, {kind: a.kind, nets: a.nets}); H.touched(); return {document_id: doc.id, cleared: res.cleared}; }
-    fail("Unknown testpoint_manager action " + action + ".");
   }
 
   // ------------------------------------------------------------------ UI (WaffleUIKit + WaffleShell.openDialog)
@@ -370,10 +372,12 @@ globalThis.WaffleTestpointManager = (() => {
       else delete summary.dataset.tone;
     };
 
+    let paintedDuringEdit = false;
     const runEdit = (label, fn) => {
       try {
         const doc = board();
         let touched = [], msg = "";
+        paintedDuringEdit = false;
         // Pass a thunk so `touched` is read AFTER `fn(doc)` populates it, and scope to `doc.id`.
         const ok = (ctx.edit || host?.edit)(() => {
           const out = fn(doc);
@@ -381,7 +385,7 @@ globalThis.WaffleTestpointManager = (() => {
           msg = out.msg || label;
         }, label, () => [{doc, items: touched}], {documents: [doc.id]});
         if (ok === false) { setStatus("This board is read-only.", "warning"); return; }
-        paint();
+        if (!paintedDuringEdit) paint();
         if (msg) setStatus(msg);
       } catch (e) { setStatus(e.message, "danger"); }
     };
@@ -432,10 +436,11 @@ globalThis.WaffleTestpointManager = (() => {
     d.append(title, toolbar, wrap, footer);
 
     function paint() {
+      paintedDuringEdit = true;
       fabBtn.setAttribute("aria-checked", String(state.kind === "fab"));
-      fabBtn.setAttribute("aria-pressed", String(state.kind === "fab"));
+      fabBtn.tabIndex = state.kind === "fab" ? 0 : -1;
       assyBtn.setAttribute("aria-checked", String(state.kind === "assy"));
-      assyBtn.setAttribute("aria-pressed", String(state.kind === "assy"));
+      assyBtn.tabIndex = state.kind === "assy" ? 0 : -1;
       autoBtn.textContent = state.selected.size ? "Auto-Assign Selected" : "Auto-Assign";
       clearBtn.textContent = state.selected.size ? "Clear Selected" : "Clear All";
 
@@ -542,6 +547,6 @@ globalThis.WaffleTestpointManager = (() => {
     })));
   }
 
-  return Object.freeze({analyze, autoAssign, clear, csv, headless, open});
+  return Object.freeze({analyze, autoAssign, clear, csv, open});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleTestpointManager;
