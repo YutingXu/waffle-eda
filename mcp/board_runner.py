@@ -75,6 +75,7 @@ MODULES = {
     "design-query-context": _app("packages/query/design-query-context", "query-fields", "design-query-geometry"),
     "design-query-index": _app("packages/query/design-query-index", "design-query-context"),
     "design-query": _app("packages/query/design-query", "design-query-parser", "design-query-index"),
+    "query-builder": _app("packages/query/query-builder", "design-query-parser", "query-fields", optional=True),
     "butter-query-service": _app("packages/query/query-service", "design-query", "format-2-codec", "multichannel"),
     "calculation-helpers": _app("packages/calculations/calculation-helpers", "preferred-values"),
     "calculation-core": _app("packages/calculations/calculation-core", "calculation-intent"),
@@ -277,15 +278,17 @@ MODULES = {
     # Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions and ranked fixes for an impedance spec.
     "impedance-plan": _app("packages/impedance/impedance-plan", "stackup", "impedance", "rigid-flex", optional=True),
     "dfa": _app("packages/dfm-dfa/dfa", "rules", optional=True),
-    "constraints": _app("packages/drc/constraints", "rules", "stackup", "impedance", "dfa", "length", optional=True),
+    "constraints": _app("packages/drc/constraints", "rules", "stackup", "impedance", "dfa", "length", "creepage", optional=True),
     # Optional modules: skipped when this build does not include them.
     "z-clearance": _app("packages/drc/z-clearance", "geometry", "rules", "stackup", optional=True),
+    "same-net-clearance": _app("packages/drc/same-net-clearance", "geometry", "rules", "spatial", optional=True),
+    "more-rules": _app("packages/drc/more-rules", "rules", "mask-openings", optional=True),
     "flex-drc": _app("packages/drc/flex-drc", "rigid-flex", "rules", optional=True),
     "flex-fold": _app("packages/view3d/flex-fold", "rigid-flex", optional=True),
     "collision-3d": _app("packages/view3d/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
     # Creepage and clearance by voltage (app/packages/drc/creepage.js): the Creepage Distance rule's DRC hook and the layout hint.
     "creepage": _app("packages/drc/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
-    "drc": _app("packages/drc/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
+    "drc": _app("packages/drc/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
     "drc-fixes": _app("packages/drc/drc-fixes", "rules", "edit-summary"),
     "waivers": _app("kernel/records/waivers", "model", optional=True),

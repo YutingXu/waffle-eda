@@ -9,7 +9,7 @@ globalThis.WaffleDRCOnline = (() => {
   const R = () => globalThis.WaffleRules;
   const onlineMode = {checkMode:"online"};
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
-  const FALLBACK_NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays", "componentClearance"]);
+  const FALLBACK_NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays", "componentClearance", "viaCount", "smtToPlane", "fabricationTestpointUsage", "assemblyTestpointUsage"]);
   const NET_WIDE = R()?.NET_WIDE || FALLBACK_NET_WIDE;
   // Checks that read poured copper (pcbDrawing.pours): a refill re-runs only these. Creepage Distance
   // (creepage.js regionFeatures) measures poured regions too, so a pour that refills closer to a mains net
@@ -95,10 +95,11 @@ globalThis.WaffleDRCOnline = (() => {
   }
   function reachOf(rules) {
     let gap = 0, maskExpansion = 0;
-    const silk = rules?.list?.some(r => r.type === "silkToMask" && r.enabled !== false);
+    const maskReach = rules?.list?.some(r => (r.type === "silkToMask" || r.type === "solderMaskSliver") && r.enabled !== false);
     for (const r of rules?.list || []) if (r.enabled !== false) {
       for (const k of ["gap", "clearance", "distance"]) if (Number.isFinite(r[k])) gap = Math.max(gap, r[k]);
-      if (silk && r.type === "solderMask" && Number.isFinite(r.expansion)) maskExpansion = Math.max(maskExpansion, r.expansion);
+      if (r.type === "solderMaskSliver" && Number.isFinite(r.min)) gap = Math.max(gap, r.min);
+      if (maskReach && r.type === "solderMask" && Number.isFinite(r.expansion)) maskExpansion = Math.max(maskExpansion, r.expansion * 2);
       // Clearance object-kind matrix cells (rules.js) can exceed the rule's own gap.
       if (r.objects && typeof r.objects === "object") for (const v of Object.values(r.objects)) if (Number.isFinite(v)) gap = Math.max(gap, v);
       // Creepage Distance (creepage.js): the largest distance its voltages ask.
@@ -453,7 +454,7 @@ globalThis.WaffleDRCOnline = (() => {
     // A rule-only change: only the checks whose rules changed run
     // again, Clearance from the store; these per-object checks read no other type's rules. Any other
     // change (rule set fields, other rule types) is a full check.
-    const SELF = new Set(["clearance", "width", "routingLayers", "viaStyle", "holeSize", "annularRing"]);
+    const SELF = new Set(["clearance", "sameNetClearance", "width", "routingLayers", "viaStyle", "holeSize", "annularRing", "solderMaskSliver", "smtToCorner", "smtToPlane", "smtNeckDown", "viaCount", "fabricationTestpoint", "fabricationTestpointUsage", "assemblyTestpoint", "assemblyTestpointUsage"]);
     function rulesChange(doc, defs, rules, project, S) {
       const X = R().kit;
       if (!X || state.pending?.length) return null;
@@ -700,11 +701,22 @@ globalThis.WaffleDRCOnline = (() => {
         const sub = {...doc, items};
         // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
         const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
-        const r = R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:skip ? noClear : local,checkMode:"online", limit:LIMIT});
+        let runTypes = skip ? noClear : local;
+        // Skip rules declaring explicit `reads` kinds when no deleted items are involved and
+        // neither the edited objects nor their local neighbourhood contain any kind those rules read.
+        const hasDeletion = [...part].some(id => !changedItems?.get?.(id));
+        if (R().rulesReadingKinds && items.length && !hasDeletion) {
+          const kinds = new Set();
+          for (const it of items) if (it?.kind) kinds.add(it.kind);
+          for (const id of part) { const it = changedItems?.get?.(id); if (it?.kind) kinds.add(it.kind); }
+          if (kinds.size) runTypes = R().rulesReadingKinds(runTypes, kinds);
+        }
+        const runSet = new Set(runTypes);
+        const r = runTypes.length ? R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:runTypes,checkMode:"online", limit:LIMIT}) : {violations:[]};
         // A scope that lacked a measurement here leaves the check incomplete.
         if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
         const touches = v => part.has(v.id) || part.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
-        violations = violations.filter(v => !touches(v) || (copperChanged && COPPER_TYPES.has(v.type)) ||
+        violations = violations.filter(v => !touches(v) || !runSet.has(v.type) || (copperChanged && COPPER_TYPES.has(v.type)) ||
           (skip && v.type === "clearance") || pairWideFinding(v)).concat(r.violations.filter(v => touches(v) && !pairWideFinding(v)));
         checked += items.length;
         partMs = Math.max(partMs * .5, now() - tp);

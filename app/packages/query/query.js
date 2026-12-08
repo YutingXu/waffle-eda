@@ -1216,7 +1216,60 @@ globalThis.WaffleQuery = (() => {
     box.autocomplete = "off";
     box.setAttribute("aria-label", "Scope query");
     box.placeholder = "InNetClass('Power') Or InNet('VBUS')";
-    fieldWrap.append(box);
+    const builderBtn = d.createElement("button");
+    builderBtn.type = "button";
+    builderBtn.className = "ui-button rules-query-builder-toggle";
+    builderBtn.dataset.variant = "secondary";
+    builderBtn.dataset.size = "sm";
+    builderBtn.textContent = "Builder";
+    builderBtn.setAttribute("aria-pressed", "false");
+    builderBtn.title = "Build this scope visually";
+    const builderWrap = d.createElement("div");
+    builderWrap.className = "rules-query-builder";
+    builderWrap.hidden = true;
+    fieldWrap.append(box, builderBtn);
+    let builderCtrl = null, builderOpen = false, fromBuilder = false;
+    const builderSource = () => {
+      const raw = box.value.trim();
+      if (!raw) return "";
+      const lowered = X.fromClassic(raw, {layer: layerKey});
+      return lowered.ok ? lowered.scope.source : raw;
+    };
+    const closeBuilder = () => {
+      builderOpen = false;
+      builderBtn.setAttribute("aria-pressed", "false");
+      builderWrap.hidden = true;
+    };
+    builderBtn.addEventListener("click", async () => {
+      if (builderOpen) { closeBuilder(); return; }
+      builderOpen = true;
+      builderBtn.setAttribute("aria-pressed", "true");
+      builderWrap.hidden = false;
+      const QB = globalThis.WaffleQueryBuilder ?? await globalThis.WaffleLazy?.need?.("WaffleQueryBuilder").catch(() => null);
+      if (!QB) { closeBuilder(); return; }
+      if (!builderOpen || disposed) return;
+      if (!builderCtrl) {
+        builderCtrl = QB.mount(builderWrap, {
+          project, doc,
+          entities: () => (typeof entities === "function" ? entities() : entities) || QB.entitiesOf(project, doc),
+          initialSource: builderSource(),
+          onChange: text => {
+            if (box.value !== text) {
+              fromBuilder = true;
+              try {
+                box.value = text;
+                const EventCtor = d.defaultView?.Event || Event;
+                box.dispatchEvent(new EventCtor("input", {bubbles: true}));
+                completer?.dismiss();
+              } finally { fromBuilder = false; }
+            }
+          }
+        });
+      } else {
+        builderCtrl.syncFromText(builderSource());
+      }
+    });
+    box.addEventListener("input", () => { if (!fromBuilder && builderCtrl && builderOpen) builderCtrl.syncFromText(builderSource()); });
 
     const status = d.createElement("small");
     status.className = "rules-query-status";
@@ -1262,7 +1315,7 @@ globalThis.WaffleQuery = (() => {
     sampleList.hidden = true;
     previewBox.append(previewHead, sampleList);
 
-    row.append(fieldWrap, status, previewBox);
+    row.append(fieldWrap, builderWrap, status, previewBox);
 
     let disposed = false, epoch = 0, debounceTimer = 0, previewAC = null, pendingRun = null;
     let fieldHints = null, fieldHintsLoading = false, latestHints = null, latestHintCtx = null;
@@ -1641,6 +1694,7 @@ globalThis.WaffleQuery = (() => {
       box.hidden = !show;
       status.hidden = !show;
       if (!show) {
+        closeBuilder();
         clearTimeout(debounceTimer);
         debounceTimer = 0;
         epoch++;
@@ -1652,6 +1706,7 @@ globalThis.WaffleQuery = (() => {
       }
       value.hidden = true;
       box.value = source();
+      if (builderCtrl && builderOpen) builderCtrl.syncFromText(builderSource());
       ensureFieldHints();
       if (box.value.trim()) void scheduleValidate(0, {commit: false});
       else clearPreview();
@@ -1671,6 +1726,7 @@ globalThis.WaffleQuery = (() => {
         status.hidden = false;
         value.hidden = true;
         box.value = native() ? rule[key].source : custom() ? source() : scopeQuery(rule[key]);
+        if (builderCtrl && builderOpen) builderCtrl.syncFromText(builderSource());
         ensureFieldHints();
         if (box.value.trim()) void scheduleValidate(0, {commit: false});
         box.focus();
@@ -1703,6 +1759,8 @@ globalThis.WaffleQuery = (() => {
       previewAC = null;
       box.removeEventListener("blur", onBlur);
       completer?.dispose();
+      builderCtrl?.dispose();
+      builderCtrl = null;
       fieldHints?.dispose();
       fieldHints = null;
     }

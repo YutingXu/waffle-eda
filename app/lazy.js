@@ -254,6 +254,7 @@ globalThis.WaffleLazy = (() => {
     WaffleQueryFieldUI: {scripts:["packages/query/query-field-ui.js"],css:["packages/query/query-field-ui.css"],deps:["WaffleQueryFields"]},
     WaffleQueryExchange: {scripts:["packages/query/query-exchange.js"], deps:["WaffleDesignQueryRecord"]},
     WaffleQuery: {scripts: ["packages/query/query-complete.js", "packages/query/query.js"], css: ["packages/query/query.css"], deps: ["WaffleGeometry", "WaffleDesignQuery", "WaffleQueryExchange"]},
+    WaffleQueryBuilder: {scripts: ["packages/query/query-builder.js"], css: ["packages/query/query-builder.css"], deps: ["WaffleDesignQueryParser", "WaffleQueryFields"]},
     WaffleNavigatorPanel: {scripts: ["shell/navigation/navigator-panel.js"], css: ["packages/query/query.css"], deps: ["WaffleQuery", "WaffleCrossProbe", "WaffleLiveSchematic"]},
     WafflePCBLayerBar: {scripts: ["packages/pcb-editing/pcb-layer-bar.js"]},
     WaffleLayerSets: {scripts: ["packages/pcb-editing/layer-sets.js"], css: ["packages/query/query.css"], deps: ["WaffleStackup"]},
@@ -285,7 +286,10 @@ globalThis.WaffleLazy = (() => {
     WaffleRuleSets: {scripts: ["packages/drc/rule-sets.js"], css: ["packages/drc/rule-sets.css"], deps: ["WaffleFabProfiles", "WaffleRuleGroups"]},
     WaffleRuleGroups: {scripts: ["packages/drc/rule-groups.js"], css: ["shell/ui/rule-set-lists.css", "packages/drc/rule-groups.css"], deps: ["WaffleRules"]},
     WaffleZClearance: {scripts: ["packages/drc/z-clearance.js"], deps: ["WaffleGeometry", "WaffleRules", "WaffleStackup"]},
-    WaffleDRC: {scripts: ["packages/drc/drc.js"], deps: ["WaffleConnectivity", "WaffleImpedance", "WaffleRules", "WafflePCBDraw", "WaffleZClearance", "WaffleFlexDRC", "WafflePCBTextRich", "WaffleMaskOpenings"]},
+    WaffleSameNetClearance: {scripts: ["packages/drc/same-net-clearance.js"], deps: ["WaffleGeometry", "WaffleRules", "WaffleSpatial"]},
+    WaffleMoreRules: {scripts: ["packages/drc/more-rules.js"], deps: ["WaffleRules", "WaffleMaskOpenings"]},
+    WaffleTestpointManager: {scripts: ["packages/drc/testpoint-manager.js"], css: ["packages/drc/testpoint-manager.css"], deps: ["WaffleRules", "WaffleMoreRules"]},
+    WaffleDRC: {scripts: ["packages/drc/drc.js"], deps: ["WaffleConnectivity", "WaffleImpedance", "WaffleRules", "WafflePCBDraw", "WaffleZClearance", "WaffleSameNetClearance", "WaffleMoreRules", "WaffleFlexDRC", "WafflePCBTextRich", "WaffleMaskOpenings"]},
     // DFA spacing matrix (dfa.js): the dfaSpacing DRC rule and the live placement overlay.
     WaffleDFA: {scripts: ["packages/dfm-dfa/dfa.js"], deps: ["WaffleRules"]},
     WaffleViaFence: {scripts: ["packages/pcb-editing/via-fence.js"], css: ["packages/pcb-editing/via-fence.css"], deps: ["WaffleRouter", "WaffleBoardShapeAuthoring"]},
@@ -396,6 +400,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleUIGallery"],"ui-gallery");
   on(["WaffleUpdate"], "check-updates");
   on(["WaffleZClearance"], "z-clearance-overlay");
+  on(["WaffleTestpointManager"], "testpoint-manager");
   on(["WafflePCBDraw"], "pcb-pad", "pcb-fill", "pcb-region", "pcb-polygon", "pcb-keepout-track", "pcb-keepout-arc", "pcb-keepout-fill", "pcb-keepout-region",
     "pcb-line", "pcb-arc-center", "pcb-arc-edge", "pcb-arc-3pt", "pcb-dim-linear", "pcb-dim-aligned", "pcb-dim-radial", "pcb-dim-angular",
     "measure-primitives", "measure-selected", "polygon-pour");

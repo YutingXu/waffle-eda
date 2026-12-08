@@ -1684,8 +1684,10 @@ globalThis.Waffle = (() => {
         pinAnnotations(style.pins);if(style.pinFont!=null)schPaint(style.pinFont);
       }
     }
+    const TP_SIDES = new Set(["Top","Bottom","Both"]);
     function padOrVia(v){
-      if(v.fabTestpoint!=null&&!["Top","Bottom","Both"].includes(v.fabTestpoint))invalid();
+      if(v.fabTestpoint!=null&&!TP_SIDES.has(v.fabTestpoint))invalid();
+      if(v.assyTestpoint!=null&&!TP_SIDES.has(v.assyTestpoint))invalid();
       if(v.sourceDrillTool!=null&&!drillIndex(v.sourceDrillTool))invalid();
     }
     function cornerRatio(v){
@@ -1803,6 +1805,9 @@ globalThis.Waffle = (() => {
           !str(i.text)||!i.text.trim()||i.text.length>16384||!Number.isSafeInteger(i.calculation.languageVersion)||
           globalThis.WaffleCalculationRecords&&!WaffleCalculationRecords.valid(i,lenient)))invalid();
         if(i.pinNets!=null&&(!obj(i.pinNets)||!Object.values(i.pinNets).every(str)))invalid();
+        for(const k of ["padFabTestpoints","padAssyTestpoints"])if(i[k]!=null){
+          if(d.kind!=="pcb"||i.kind!=="part"||!obj(i[k])||!Object.values(i[k]).every(v=>TP_SIDES.has(v)))invalid();
+        }
         if(i.width!=null&&(!xy(i.width)||i.width<0))invalid();
         if(i.kind==="part"&&(i.footprintName!=null&&!str(i.footprintName)||!geometries(defs.get(i.def),d.kind,i)||!str(i.ref)||!str(i.value)))invalid();
         if((i.kind==="label"||i.kind==="netlabel")&&!str(i.text))invalid();
