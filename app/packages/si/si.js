@@ -425,6 +425,37 @@ globalThis.WaffleSI = (() => {
     };
     return T;
   }
+  // Things by id (a Map's get, has, set, delete, clear, size and order), and by where they are (s.at):
+  // near(boxes), in the Map's order, those whose reach (reach(s)) may meet a box, and others.
+  function spots(reach) {
+    const m = new Map(), seq = new Map(), cells = new Map(), C = 4;
+    let next = 0, far = 0;
+    const cell = (x, y) => (Math.floor(x / C) + 32768) * 65536 + Math.floor(y / C) + 32768;
+    const out = id => { const s = m.get(id), k = cell(s.at[0], s.at[1]), l = cells.get(k), j = l.indexOf(id); l.splice(j, 1); if (!l.length) cells.delete(k); };
+    return {
+      get size() { return m.size; },
+      get: id => m.get(id), has: id => m.has(id),
+      set(id, s) {
+        if (m.has(id)) out(id); else seq.set(id, next++);
+        m.set(id, s);
+        const k = cell(s.at[0], s.at[1]), l = cells.get(k);
+        if (l) l.push(id); else cells.set(k, [id]);
+        far = Math.max(far, reach(s));
+      },
+      delete(id) { if (!m.has(id)) return false; out(id); m.delete(id); seq.delete(id); return true; },
+      clear() { m.clear(); seq.clear(); cells.clear(); },
+      [Symbol.iterator]: () => m[Symbol.iterator](),
+      near(boxes) {
+        const ids = new Set();
+        for (const b of boxes) {
+          const x0 = Math.floor((b[0] - far) / C), x1 = Math.floor((b[2] + far) / C), y0 = Math.floor((b[1] - far) / C), y1 = Math.floor((b[3] + far) / C);
+          if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4 * cells.size + 64) return m;
+          for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) { const l = cells.get((cx + 32768) * 65536 + cy + 32768); if (l) for (const id of l) ids.add(id); }
+        }
+        return [...ids].sort((a, b) => seq.get(a) - seq.get(b)).map(id => [id, m.get(id)]);
+      }
+    };
+  }
   function holesOf(i, doc, defs, last, order) {
     if (i.kind === "via" && Number.isFinite(i.x)) return [{id: i.id, net: i.net || "", at: [i.x, i.y], r: (+i.diameter || .6) / 2, span: viaSpan(i, order, last), via: true}];
     if (i.kind === "pad" && i.drill > 0 && i.plated !== false && Number.isFinite(i.x)) return [{id: i.id, net: i.net || "", at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0) / 2, span: [0, last]}];
@@ -1408,39 +1439,8 @@ globalThis.WaffleSI = (() => {
     // For each aggressor net, the victim nets with a contribution of it (and how many): a
     // crosstalk finding names the aggressor's segment nearest to it, which any edit of the
     // aggressor's tracks can change.
-    // The suggested stitching vias by id (a Map's get, has, set, delete, clear, size and order), and
-    // by where they are: near(boxes), those whose reach (suggested's) may meet a box, in the Map's
-    // order.
-    function spots() {
-      const m = new Map(), seq = new Map(), cells = new Map(), C = 4;
-      let next = 0, far = 0;
-      const cell = (x, y) => (Math.floor(x / C) + 32768) * 65536 + Math.floor(y / C) + 32768;
-      const out = id => { const s = m.get(id), k = cell(s.at[0], s.at[1]), l = cells.get(k), j = l.indexOf(id); l.splice(j, 1); if (!l.length) cells.delete(k); };
-      return {
-        get size() { return m.size; },
-        get: id => m.get(id), has: id => m.has(id),
-        set(id, s) {
-          if (m.has(id)) out(id); else seq.set(id, next++);
-          m.set(id, s);
-          const k = cell(s.at[0], s.at[1]), l = cells.get(k);
-          if (l) l.push(id); else cells.set(k, [id]);
-          far = Math.max(far, 1.25 * Math.max(s.r + .5, Math.min(opts.returnRadius, s.r + .8) * .9) + .5 + 1e-3);
-        },
-        delete(id) { if (!m.has(id)) return false; out(id); m.delete(id); seq.delete(id); return true; },
-        clear() { m.clear(); seq.clear(); cells.clear(); },
-        [Symbol.iterator]: () => m[Symbol.iterator](),
-        near(boxes) {
-          const ids = new Set();
-          for (const b of boxes) {
-            const x0 = Math.floor((b[0] - far) / C), x1 = Math.floor((b[2] + far) / C), y0 = Math.floor((b[1] - far) / C), y1 = Math.floor((b[3] + far) / C);
-            if ((x1 - x0 + 1) * (y1 - y0 + 1) > cells.size) return m;
-            for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) { const l = cells.get((cx + 32768) * 65536 + cy + 32768); if (l) for (const id of l) ids.add(id); }
-          }
-          return [...ids].sort((a, b) => seq.get(a) - seq.get(b)).map(id => [id, m.get(id)]);
-        }
-      };
-    }
-    const sugs = spots(), aggr = new Map(), victims = new Map();
+    // (the suggested stitching vias: suggested reads them by where they are)
+    const sugs = spots(s => 1.25 * Math.max(s.r + .5, Math.min(opts.returnRadius, s.r + .8) * .9) + .5 + 1e-3), aggr = new Map(), victims = new Map();
     // wide: the widest track, viaR: the largest via; holes wider than BIG are kept aside (id → object).
     let pourNets = new Set(), wide = 0, viaR = 0, mgMax = 0;
     const bigHoles = new Map(), BIG = 1;
@@ -2847,6 +2847,6 @@ globalThis.WaffleSI = (() => {
     return {file: p.file || si.dataFiles?.[0]?.entity || "", component: p.component || "", model: p.model || si.name || "", text: p.text || si.text || "", pinMap: si.pinMap || {}};
   }
 
-  return Object.freeze({DEFAULTS, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept, idTable, walkPlaces, rewalk,
+  return Object.freeze({DEFAULTS, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept, idTable, spots, walkPlaces, rewalk,
     state: () => ({result: last, open: isOpen, modes: [...modes], focus: focusNet})});
 })();

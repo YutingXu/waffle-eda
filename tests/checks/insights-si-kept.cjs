@@ -351,6 +351,52 @@ test("a suggested stitching via moves when the track over its site leaves the re
   res = s.check("GND again");
   assert.deepEqual(fix(), before);
 });
+test("suggested stitching vias near edits, wherever the edit lies within their reach, as vias come and go", () => {
+  // Four layer changes with no stitching via near, each with a suggestion. Seeded short tracks of
+  // another net put in, moved and taken out around the suggested sites (in the site's cell and in
+  // cells next to it, within the suggestion's reach); vias moved away, taken out and put back.
+  const s = session(() => {
+    const items = [];
+    ["CLK0", "CLK1", "CLK2", "CLK3"].forEach((net, k) => {
+      const x = 12 + 11 * k, y = 8 + 7 * (k & 1);
+      items.push(track(net + "a", net, "Top", [[x - 8, y], [x, y]]), {id: "v" + k, kind: "via", net, x, y, diameter: .6, drill: .3, layer: "Multi"}, track(net + "b", net, "Bottom", [[x, y], [x + 8, y]]));
+    });
+    const p = plainBoard(items); p.documents[0].items.push({id: "g4", kind: "polygon", net: "GND", layer: "Inner 4", points: rect(0, 0, 60, 40)}); return p;
+  });
+  let res = s.check("open");
+  const r = rng(11), parked = [], added = [];
+  const sites = () => res.insights.filter(x => x.check === "returnPlane" && x.fix?.preview?.at).map(x => x.fix.preview.at);
+  for (let step = 0; step < (quick ? 24 : 60); step++) {
+    const x = r(), here = sites();
+    if (x < .4 && here.length) {
+      const at = pick(r, here), dx = (r() - .5) * 3, dy = (r() - .5) * 3, t = track(fresh("t"), "SDA", "Top", [[at[0] + dx, at[1] + dy - .6], [at[0] + dx, at[1] + dy + .6]], .15);
+      s.ed.edit(() => { s.doc.items.push(t); }, s.on([t])); added.push(t);
+      res = s.check("step " + step + " (a track near a site)");
+    } else if (x < .6 && added.length) {
+      const t = pick(r, added), dx = (r() - .5) * 2;
+      s.ed.edit(() => { t.points = t.points.map(q => [q[0] + dx, q[1]]); }, s.on([t]));
+      res = s.check("step " + step + " (a track moved)");
+    } else if (x < .72 && added.length) {
+      const t = added.splice(Math.floor(r() * added.length), 1)[0];
+      s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(t), 1); }, s.on([t]));
+      res = s.check("step " + step + " (a track taken out)");
+    } else if (x < .84) {
+      const vs = s.doc.items.filter(i => i.kind === "via");
+      if (!vs.length) continue;
+      const v = pick(r, vs);
+      s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(v), 1); }, s.on([v])); parked.push(v);
+      res = s.check("step " + step + " (via " + v.id + " taken out)");
+    } else if (parked.length) {
+      const v = parked.pop();
+      s.ed.edit(() => { s.doc.items.push(v); }, s.on([v]));
+      res = s.check("step " + step + " (via " + v.id + " put back)");
+    } else {
+      const v = pick(r, s.doc.items.filter(i => i.kind === "via")), dx = (r() - .5) * 2;
+      s.ed.edit(() => { v.x += dx; }, s.on([v]));
+      res = s.check("step " + step + " (via " + v.id + " moved)");
+    }
+  }
+});
 test("a coupling worked out for one pair of widths is the one a fresh analysis works out, whichever pair asked first", () => {
   // CLK0 (0.15 mm) beside SDA (0.15 mm), CLK1 (0.1 mm) beside RESET (0.2 mm): the same mean width
   // and gap, one of them as 0.15000000000000002. The pair that asked first goes.
