@@ -1947,7 +1947,7 @@ globalThis.WafflePCBDraw = (() => {
       if (f.type === "length") { inp.inputMode = "decimal";inp.dataset.unit=u; inp.value = f.value == null ? "" : String(U.value(f.value, u)); inp.title = "Value in " + u + ". Suffixes such as mil, mm or in are accepted."; }
       else inp.value = f.value ?? "";
       if (f.type === "number" || f.type === "percent") {inp.inputMode="decimal";inp.dataset.numericUnit=f.type==="percent"?"%":f.unit || "";}
-      if (f.type === "net") { const id = "pcbdraw-nets"; let dl = document.getElementById(id); if (!dl) { dl = el("datalist"); dl.id = id; document.body.append(dl); } inp.setAttribute("list", id); inp.addEventListener("focus", () => offerNets(dl)); }
+      if (f.type === "net") { const id = "pcbdraw-nets"; let dl = document.getElementById(id); if (!dl) { dl = el("datalist"); dl.id = id; document.body.append(dl); } inp.setAttribute("list", id); inp.onfocus = () => offerNets(dl); }
     }
     const label = f.type === "length" ? f.label + " (" + u + ")" : f.label;
     inp.classList.add(check ? (prop ? "ui-switch" : "ui-checkbox") : "ui-field");

@@ -87,7 +87,7 @@ async function keepoutRestrictions(browser) {
     assert.equal(placedMask, 29, "newly placed keepout inherits Tab dialog restriction mask");
 
     // 2. Single-select keepout: toggle bit -> DRC reacts, keyboard focus stays, undo/redo works.
-    await page.evaluate(() => WaffleNavHost.select(["ko-a"]));
+    await page.evaluate(() => { WaffleNavHost.select(["ko-a"]); WaffleNavHost.flushChrome?.(); });
     await inspector.locator('input[data-keepout-restriction="track"]').waitFor();
     const drcBefore = await page.evaluate(() => WafflePCBDraw.keepoutViolations(WaffleNavHost.doc(), WaffleNavHost.defs()).filter(v => v.otherId === "ko-a").map(v => v.id).sort());
     assert.deepEqual(drcBefore, ["tr-a", "via-a"], "unrestricted keepout flags both track and via");
@@ -101,22 +101,22 @@ async function keepoutRestrictions(browser) {
     assert.deepEqual(drcAfter, ["via-a"], "unchecking Tracks clears track DRC violation while keeping via violation");
 
     // Undo / Redo round-trip.
-    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.evaluate(() => { WaffleNavHost.act("undo"); WaffleNavHost.flushChrome?.(); });
     assert.equal(await page.evaluate(() => "keepoutRestrictions" in WaffleNavHost.doc().items.find(i => i.id === "ko-a")), false, "Undo restores unrestricted keepout");
     assert.equal(await inspector.locator('input[data-keepout-restriction="track"]').isChecked(), true);
-    await page.evaluate(() => WaffleNavHost.act("redo"));
+    await page.evaluate(() => { WaffleNavHost.act("redo"); WaffleNavHost.flushChrome?.(); });
     assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.id === "ko-a").keepoutRestrictions), 29, "Redo re-applies partial mask");
     assert.equal(await inspector.locator('input[data-keepout-restriction="track"]').isChecked(), false);
 
     // Legacy kind:"track" keepout single-select: shows 5 restrictions, no Net field, no Mask expansion.
-    await page.evaluate(() => WaffleNavHost.select(["ko-trk"]));
+    await page.evaluate(() => { WaffleNavHost.select(["ko-trk"]); WaffleNavHost.flushChrome?.(); });
     await inspector.locator('input[data-keepout-restriction="track"]').waitFor();
     assert.equal(await inspector.locator('input[aria-label="Net"]').count(), 0, "legacy track keepout has no Net field");
     assert.equal(await inspector.locator('input[data-keepout-restriction="track"]').isChecked(), true);
     assert.equal(await inspector.locator('input[data-keepout-restriction="copper"]').isChecked(), false);
 
     // 3. Multi-select mixed graphic (ko-b = 5: via|copper) + legacy track (ko-trk = 3: via|track).
-    await page.evaluate(() => WaffleNavHost.select(["ko-b", "ko-trk"]));
+    await page.evaluate(() => { WaffleNavHost.select(["ko-b", "ko-trk"]); WaffleNavHost.flushChrome?.(); });
     await inspector.locator('input[data-keepout-restriction="track"]').waitFor();
     assert.equal(await inspector.locator('input[aria-label="Net"]').count(), 0, "multi-select pure keepouts hide Net");
     const states = await inspector.evaluate(panel => Object.fromEntries(

@@ -1330,7 +1330,9 @@
     }
     if(!overview&&reuseOverview===true&&selectionStands(panel,d))return;
     if(!overview&&showForm(panel,d,reuseOverview==="selection",shown))return;
-    const focused=document.activeElement,filter=panel.contains(focused)&&focused.getAttribute("data-selection-kind");
+    // A control that had the keyboard focus has it again in the panel built anew (a selection filter, a keep-out
+    // restriction: the panel is built in the frame after the change, after the control's own handler).
+    const focused=document.activeElement,mine=panel.contains(focused),filter=mine&&focused.getAttribute("data-selection-kind"),restriction=mine&&focused.getAttribute("data-keepout-restriction");
     // (A form built again for the object it shows is not kept beside the new one.)
     if(formShown&&!overview&&selectedIds.size===1&&formShown.built.items[0]===selectedItems()[0])forget(formShown);
     setAside(panel,shown);if(overview)overviewAside=null;
@@ -1344,6 +1346,7 @@
     }
     gitBlameLine();if(selected&&selectedIds.size===1&&!pcb())globalThis.WaffleConnectionPreview?.properties(panel,d,active());
     if(filter&&document.activeElement===document.body)panel.querySelector(`[data-selection-kind="${filter}"]`)?.focus({preventScroll:true});
+    if(restriction&&document.activeElement===document.body)panel.querySelector(`[data-keepout-restriction="${restriction}"]`)?.focus({preventScroll:true});
   }
   // A form built for one object serves the next of its kind. Each part of the panel that can be given another
   // object says so while it builds (ui.rebinds): which properties may differ between the two objects and
