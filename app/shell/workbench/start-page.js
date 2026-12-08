@@ -155,13 +155,29 @@ globalThis.WaffleStartPage = (() => {
     const native = async () => {
       const H = globalThis.WaffleHost;
       const rows = await H?.refreshRecentFiles?.({metadataOnly:true}) ?? H?.recentFiles?.();
+      const release = files => {
+        for (const f of files) {
+          if (f?.folderProject?.grant) H.folderClose?.({grant:f.folderProject.grant})?.catch?.(() => {});
+          if (f?.standaloneMember?.grant) H.nativeMemberClose?.({grant:f.standaloneMember.grant})?.catch?.(() => {});
+        }
+      };
       return {rows,source:"native",open:async (e, opts) => {
         const selected = await H.openRecent(e,{activate:true});
         if (!selected?.length) return true;
-        if (opts?.cancelled?.()) { H.finishedOpening?.(false); return false; }
-        const ok = await host().openFiles(selected);
-        if (ok === false) H.finishedOpening?.(false);
-        return ok;
+        if (opts?.cancelled?.()) { release(selected); H.finishedOpening?.(false); return false; }
+        let started = false;
+        const onOpening = () => { started = true; };
+        globalThis.addEventListener?.("atrium-opening", onOpening, {once:true});
+        try {
+          const ok = await host().openFiles(selected);
+          if (!started && ok === false) { release(selected); H.finishedOpening?.(false); }
+          return ok;
+        } catch (err) {
+          if (!started) { release(selected); H.finishedOpening?.(false); }
+          throw err;
+        } finally {
+          globalThis.removeEventListener?.("atrium-opening", onOpening);
+        }
       }};
     };
     const results = await Promise.allSettled([local(),native()]);
@@ -363,6 +379,7 @@ globalThis.WaffleStartPage = (() => {
   let guidePanel;
   globalThis.WaffleLazy?.register("WaffleGettingStartedGuide", {scripts:["getting-started-guide.js"]});
   async function openGuide() {
+    if (openingRecent) return;
     const opened = generation;
     try {
       const rows = await WaffleLazy.need("WaffleGettingStartedGuide");
@@ -453,7 +470,7 @@ globalThis.WaffleStartPage = (() => {
     recover.hidden = !globalThis.WaffleAutosave?.openBrowser;
     const demo = startAction("demo", "Try the Demo", "play", loadDemo);
     actions.append(fresh, openProject, imports, gerber, recover, demo);
-    const customise = startAction("customise", "Customise Waffle…", "settings", () => setWelcome(true, true));
+    const customise = startAction("customise", "Customise Waffle…", "settings", () => { if (!openingRecent) setWelcome(true, true); });
     customise.classList.add("sp-customise");
     const customiseDetail = el("span", "sp-customise-detail");
     customiseDetail.setAttribute("aria-hidden", "true");
@@ -667,15 +684,13 @@ globalThis.WaffleStartPage = (() => {
     setFilterDisabled(true);
     const label = t ? t("start.opening_project", {name: r.name}) : "Opening " + r.name + "…";
     status(label);
-    let failed = false;
     try {
       const ok = await r.open({cancelled: () => started !== generation || !dialog.open});
       if (started === generation && dialog.open) {
         if (ok !== false) close();
-        else status("");
+        else if (ui.status.textContent === label) status("");
       }
     } catch (e) {
-      failed = true;
       if (started === generation && dialog.open) status(e.message, true);
     } finally {
       if (openingRecent === token) {
@@ -687,7 +702,6 @@ globalThis.WaffleStartPage = (() => {
             const restored = [...ui.recentList.querySelectorAll(".sp-recent-item")].find(n => n.dataset.recentKey === key);
             restored?.focus({preventScroll: true});
           }
-          if (!failed && ui.status.textContent === label) status("");
         }
       }
     }
@@ -717,10 +731,6 @@ globalThis.WaffleStartPage = (() => {
       const badge = el("span", "sp-recent-meta");
       if (r.badge) badge.append(el("span", "ui-badge", r.badge)); // branch, revision or import: a library badge
       b.append(thumb, label, badge, time);
-      if (openingRecent) {
-        if (openingRecent.key === key) showRecentBusy(b, time);
-        else b.disabled = true;
-      }
       li.append(b); list.append(li);
     }
   }
@@ -728,6 +738,7 @@ globalThis.WaffleStartPage = (() => {
     const items = await recent();
     if (generation !== expected || !dialog.open) return;
     recentItems = items;
+    if (openingRecent) return;
     paintRecent();
     if (focus && doc.activeElement === ui.filter) (ui.recentList.querySelector("button") || ui.filter).focus();
   }

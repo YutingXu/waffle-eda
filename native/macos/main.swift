@@ -2802,22 +2802,26 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     self.reply(id,error:error.localizedDescription)
                     if !self.incoming.isEmpty { self.issue("open") }
                 case .success(let result):
-                    if let result = result, let editor = Self.editors.first(where: {
-                        $0.visibleFolder?.manifest == result.manifest ||
-                        $0.openingProjectPath == result.manifest ||
-                        Self.singleProjectPath($0.incoming) == result.manifest
+                    if let editor = Self.editors.first(where: {
+                        (result != nil && ($0.visibleFolder?.manifest == result!.manifest ||
+                            $0.openingProjectPath == result!.manifest ||
+                            Self.singleProjectPath($0.incoming) == result!.manifest)) ||
+                        $0.openingProjectPath == canonical ||
+                        Self.singleProjectPath($0.incoming) == canonical
                     }) {
                         editor.window.makeKeyAndOrderFront(nil)
-                        if editor.visibleFolder?.manifest == result.manifest {
+                        if let result = result, editor.visibleFolder?.manifest == result.manifest {
                             editor.web?.callAsyncJavaScript("return window.__waffleFocusNativeMember(path);",
                                 arguments:["path":result.path],in:nil,in:.page,completionHandler:nil)
                         }
                         self.reply(id, [])
+                        if ownOpening && !self.incoming.isEmpty { self.issue("open") }
                     } else if self.hasProject || self.openingProject || !self.incoming.isEmpty {
                         let editor = Desktop()
                         editor.incoming = [url]
                         editor.createEditorWindow()
                         self.reply(id, [])
+                        if ownOpening && !self.incoming.isEmpty { self.issue("open") }
                     } else {
                         self.openingProject = true
                         if let result = result {
@@ -2909,9 +2913,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return
         }
         if activateProjectWindow(for: urls) { reply(id, []); return }
-        openingProject = Self.opensDesign(urls)
-        openingProjectPath = Self.singleProjectPath(urls)
-        readFiles(urls, id: id, opening: true)
+        let opensDesign = Self.opensDesign(urls)
+        if opensDesign {
+            openingProject = true
+            openingProjectPath = Self.singleProjectPath(urls)
+        }
+        readFiles(urls, id: id, opening: opensDesign)
     }
 
     private func readFiles(_ urls: [URL], id: Int, opening: Bool = false, picking: Bool = false, library: Bool = false, detached: Bool = false, expectedKey: String? = nil, operation: String? = nil) {

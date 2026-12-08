@@ -1789,7 +1789,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             root = folder_project.RootFolder.selected(candidates[0])
             selection = grant_folder(root)
             folder_pending = selection["grant"]
-            if project_open.opening:
+            if not background and project_open.opening:
                 project_open.opening_path = (root.directory / root.manifest).resolve()
             return [{"name": root.manifest, "folderProject": selection}]
         if any(not TRANSLATORS.accepts(p) for p in paths):

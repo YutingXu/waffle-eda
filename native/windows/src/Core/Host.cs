@@ -108,7 +108,7 @@ namespace Waffle.Windows
         /// The page's project name (its "dirty" reports); null with no project open.
         public string ProjectName { get; private set; }
         public string DesignPath => AdoptedPath;
-        public string OpeningPath => openingProject ? openingProjectPath : (incoming.Count == 1 ? TryCanonical(incoming[0]) : null);
+        public string OpeningPath => editorFailed ? null : (openingProject ? openingProjectPath : (incoming.Count == 1 ? TryCanonical(incoming[0]) : null));
         void ClearOpening() { openingProject = false; openingProjectPath = null; }
         string TryCanonical(string path) { try { return path != null ? fs.Canonical(path) : null; } catch (HostError) { return null; } }
         bool MatchesProjectTarget(string a, string b)
@@ -212,7 +212,7 @@ namespace Waffle.Windows
             HostLists.Store(fs, supportFolder, CrashLog, log);
         }
 
-        public void EditorFailed() { PageGone(); editorFailed = true; }
+        public void EditorFailed() { PageGone(); incoming.Clear(); editorFailed = true; }
 
         public void Command(string action)
         {
