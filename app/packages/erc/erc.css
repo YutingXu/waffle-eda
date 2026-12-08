@@ -51,7 +51,7 @@
 .msg-grid td.msg-net-pair-child {padding-inline-start:16px}
 .msg-grid tbody tr:hover td {background:var(--hover)}
 .msg-grid tbody tr[aria-selected=true] td {background:var(--selection);color:var(--selection-ink)}
-.msg-grid tr.msg-empty td {color:var(--muted);padding:8px 8px;cursor:default;background:none}
+.msg-grid tr.msg-empty td {height:auto;color:var(--muted);padding:8px 8px;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;cursor:default;background:none}
 .msg-fatal .msg-col-class span,.msg-error .msg-col-class span {color:var(--msg-error)}
 .msg-warning .msg-col-class span {color:var(--msg-warning)}
 .msg-info .msg-col-class span {color:var(--msg-info)}

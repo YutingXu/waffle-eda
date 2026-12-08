@@ -13,7 +13,7 @@ globalThis.WaffleNetsTable = (() => {
     schematicRequest = null;
     action = null;
   }
-  function schematicRows(d, project) {
+  function schematicRows(d, project, retries = 0) {
     if (schematicRequest || host.drag?.()?.before) return;
     if (schematicDoc !== d) {
       schematicDoc = d;
@@ -36,8 +36,15 @@ globalThis.WaffleNetsTable = (() => {
       dirty = false;
       paint();
     }).catch(error => {
+      // The worker also cancels when the journal commits a record without an editor revision (a camera or
+      // browsing record). Nothing else announces that, so a request that is still wanted starts again.
+      if (error?.name === "AbortError" && !request.controller.signal.aborted && !host.drag?.()?.before && current() && retries < 3) {
+        schematicRequest = null;
+        return schematicRows(d, project, retries + 1);
+      }
       if (current() && error?.name !== "AbortError") host.info(error.message || String(error));
     }).finally(() => {if (schematicRequest === request) schematicRequest = null;});
+    return request.promise;
   }
   function compute() {
     const d = host.doc(), defs = host.defs(), project = host.project();
@@ -240,9 +247,13 @@ globalThis.WaffleNetsTable = (() => {
     if (dirty) paint();
     const hierarchy = service.peek(host)?.hierarchy;
     if (hierarchy && !schematicRequest) {finish(hierarchy); return;}
-    Promise.resolve(schematicRequest?.promise).then(() => current() && !dirty ? service.request(host) : null)
+    const runCompiled = (retries = 0) => Promise.resolve(schematicRequest?.promise).then(() => current() && !dirty ? service.request(host) : null)
       .then(result => {if (result) finish(result.hierarchy);})
-      .catch(error => {if (current() && error?.name !== "AbortError") host.info(error.message || String(error));});
+      .catch(error => {
+        if (error?.name === "AbortError" && current() && retries < 3) return runCompiled(retries + 1);
+        if (current() && error?.name !== "AbortError") host.info(error.message || String(error));
+      });
+    runCompiled();
   }
   function highlight(r) {
     withCompiledRow(r, row => {

@@ -66,11 +66,14 @@ async function walk(browser, profile, shots) {
     await panel.locator(".ui-notice", {hasText:"Alias in use"}).waitFor();
     await shot(page, "7-alias-conflict");
     await panel.getByRole("button", {name:"Cancel"}).click();
+    // butter.query graduated on by default (#213); turn it off to test the broken-macro state for an unavailable command.
+    await page.evaluate(() => WafflePrefs.set("butter.query", false));
     await page.evaluate(() => WaffleButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, name:"Select thin tracks",
       alias:"thin", steps:[{command:"butter.query.search", args:{source:"track where width < 0.2 mm"}, select:true}]}}));
     await page.evaluate(() => WaffleMacrosUI.render());
     await panel.locator(".ui-row[data-state=broken]", {hasText:"Select thin tracks"}).waitFor();
     await shot(page, "8-catalogue");
+    await page.evaluate(() => WafflePrefs.set("butter.query", true));
 
     // Replay: steps and before/after in the shared review, applied as one Undo step.
     await page.evaluate(ids => WaffleNavHost.select(ids, ids[0]), ids);

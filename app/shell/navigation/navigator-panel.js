@@ -252,7 +252,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     const first = Math.max(0, Math.floor(top / ROW) - OVERSCAN);
     return [first, Math.ceil((top + height) / ROW) + OVERSCAN];
   }
-  function refreshWorker(keepActive, opening = false, sameView = false) {
+  function refreshWorker(keepActive, opening = false, sameView = false, retries = 0) {
     if (host.drag?.()?.before) {cancelView(); dirty = true; return;}
     const project = host.project(), revision = host.revision?.(), load = ensureLoaded(project);
     const controller = new AbortController(), {signal} = controller;
@@ -283,8 +283,12 @@ globalThis.WaffleNavigatorPanel = (() => {
       if (!projectLoad && !viewRequest) runPendingProbe();
     }).catch(error => {
       if (viewRequest !== controller) return;
+      // The worker also cancels when the journal commits a record without an editor revision (a camera or
+      // browsing record). Nothing else announces that, so a request that is still wanted starts again.
+      const retry = error?.name === "AbortError" && !signal.aborted && isCurrent() && retries < 3;
       viewRequest = null;
       dirty = true;
+      if (retry) {refreshWorker(keepActive, opening, sameView, retries + 1); return;}
       if (error?.name !== "AbortError") host.info(error.message || String(error));
     });
   }
@@ -482,9 +486,13 @@ globalThis.WaffleNavigatorPanel = (() => {
         const project = host.project(), revision = host.revision?.();
         const current = () => probeRequest === ticket && !panel.hidden && !dirty && !viewRequest &&
           !host.drag?.()?.before && host.project() === project && host.revision?.() === revision;
-        Promise.resolve(service || globalThis.WaffleLazy.need("WaffleLiveSchematic")).then(api => api.request(host)).then(result => {
+        const runProbe = (retries = 0) => Promise.resolve(service || globalThis.WaffleLazy.need("WaffleLiveSchematic")).then(api => api.request(host)).then(result => {
           if (current() && result?.hierarchy) probe(r, result.hierarchy);
-        }).catch(error => {if (current() && error?.name !== "AbortError") host.info(error.message || String(error));});
+        }).catch(error => {
+          if (error?.name === "AbortError" && current() && retries < 3) return runProbe(retries + 1);
+          if (current() && error?.name !== "AbortError") host.info(error.message || String(error));
+        });
+        runProbe();
         return;
       }
     }

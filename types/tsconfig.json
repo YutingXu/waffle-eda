@@ -5,6 +5,8 @@
     "allowJs": true,
     "checkJs": true,
     "noEmit": true,
+    // Modules share globals (types/globals.d.ts); do not follow Node require() fallbacks into unchecked or vendored JS.
+    "noResolve": true,
     "target": "ES2022",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": [],
@@ -28,6 +30,7 @@
   "files": [
     "globals.d.ts",
     "model.d.ts",
+    "../app/kernel/geometry/resolved-geometry.d.ts",
     "../app/shell/workbench/about.js",
     "../app/shell/canvas-host/input-diagnostics.js",
     "../app/packages/ai-assistant/ai.js",

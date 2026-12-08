@@ -1,0 +1,97 @@
+"use strict";
+// Browser regression test for Issue #263:
+// 1. In a narrow right-docked Messages panel (1280x720), a failed check's status wraps cleanly
+//    instead of clipping mid-word at the panel edge.
+// 2. After workers recover and the board is edited (so Online DRC succeeds), the stale failed
+//    Manual DRC status is replaced by "Run DRC to check this revision.".
+// Run: node tests/editor/browser-messages-status.cjs
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const {pathToFileURL} = require("node:url");
+
+async function run(browser) {
+  const page = await browser.newPage({viewport: {width: 1280, height: 720}});
+  page.setDefaultTimeout(20000);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  try {
+    await page.addInitScript(() => {
+      const Real = window.Worker;
+      window.Worker = function () { throw new DOMException("blocked", "SecurityError"); };
+      window.Worker.prototype = Real.prototype;
+      window.allowWorkers = () => { window.Worker = Real; };
+    });
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb");
+
+    // Run Manual DRC while workers are blocked (Messages opens docked on the right at its default narrow width).
+    await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleDRCView", "WaffleMessages", "WaffleEditorWorkflows"]);
+      await WaffleNavHost.act("drc");
+    });
+
+    await page.waitForFunction(() =>
+      document.querySelector(".msg-panel .msg-empty .ui-empty")?.textContent.includes("Could not run Design Rule Check")
+    );
+
+    const narrow = await page.evaluate(() => {
+      const panel = document.querySelector(".msg-panel");
+      const grid = panel.querySelector(".msg-grid");
+      const td = panel.querySelector("tr.msg-empty td");
+      const box = td.querySelector(".ui-empty");
+      const cs = getComputedStyle(td);
+      const gridRect = grid.getBoundingClientRect();
+      const boxRect = box.getBoundingClientRect();
+      return {
+        width: panel.clientWidth,
+        isList: panel.classList.contains("msg-list"),
+        text: box.textContent,
+        whiteSpace: cs.whiteSpace,
+        tdOverflow: td.scrollWidth - td.clientWidth,
+        boxOverflow: box.scrollWidth - box.clientWidth,
+        rightOverflow: boxRect.right - gridRect.right,
+        height: boxRect.height
+      };
+    });
+    assert.ok(narrow.isList, "narrow right-docked Messages panel is in list mode: " + JSON.stringify(narrow));
+    assert.match(narrow.text, /Could not run Design Rule Check\. The board worker could not start\./);
+    assert.equal(narrow.whiteSpace, "normal", "empty/status cell wraps text");
+    assert.ok(narrow.tdOverflow <= 1 && narrow.boxOverflow <= 1 && narrow.rightOverflow <= 1,
+      "failed status text is not clipped horizontally: " + JSON.stringify(narrow));
+    assert.ok(narrow.height > 24, "long status text wraps onto multiple lines in the narrow panel: " + JSON.stringify(narrow));
+
+    // Fault 2: allow workers again and edit the board; Online DRC recovers and Messages clears the stale failure.
+    await page.evaluate(() => {
+      window.allowWorkers();
+      const h = WaffleNavHost, track = h.doc().items.find(i => i.kind === "track");
+      h.edit(() => { track.width = +(track.width + 0.01).toFixed(3); });
+    });
+
+    await page.waitForFunction(() =>
+      WaffleDRCView.status() === null &&
+      document.querySelector(".msg-panel .msg-empty .ui-empty")?.textContent === "Run DRC to check this revision."
+    );
+    const recoveredFoot = await page.locator(".msg-panel .msg-foot").innerText();
+    assert.match(recoveredFoot, /Run DRC to check this revision\./);
+    assert.doesNotMatch(recoveredFoot, /Could not run Design Rule Check/);
+    assert.deepEqual(errors, []);
+    console.log("PASS browser-messages-status: narrow panel wraps failed status and clears it after recovery");
+  } finally {
+    await page.close();
+  }
+}
+
+module.exports = run;
+if (require.main === module) {
+  (async () => {
+    let playwright;
+    try { playwright = require("../support/playwright.cjs"); }
+    catch { console.log("SKIP browser-messages-status: Playwright Core unavailable."); return; }
+    const browser = await playwright.chromium.launch({
+      ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"}),
+      args: ["--allow-file-access-from-files"]
+    });
+    try { await run(browser); } finally { await browser.close(); }
+  })().catch(e => { console.error(e); process.exitCode = 1; });
+}
