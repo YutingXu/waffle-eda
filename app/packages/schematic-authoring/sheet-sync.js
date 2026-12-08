@@ -83,7 +83,7 @@ globalThis.WaffleSheetSync = (() => {
     return {pairs: list, rows, counts};
   }
 
-  function nextPortPoint(child, io, index) {
+  function nextPortPoint(child, io) {
     const a = A(), existingPorts = child.items.filter(isPortItem), leftSide = io !== "output";
     let x = leftSide ? 12.7 : 180.34, y = 12.7;
     if (existingPorts.length) {
@@ -100,17 +100,16 @@ globalThis.WaffleSheetSync = (() => {
       if (xs.length) { x = a.snap(leftSide ? Math.min(...xs) - GRID * 4 : Math.max(...xs) + GRID * 4, GRID); y = a.snap(Math.min(...ys), GRID); }
     }
     const occupied = new Set(child.items.filter(i => Number.isFinite(i.x) && Number.isFinite(i.y)).map(i => a.pointKey([i.x, i.y])));
-    let py = a.snap(y + index * GRID * 2, GRID);
+    let py = a.snap(y, GRID);
     for (let guard = 0; guard < 500 && occupied.has(a.pointKey([x, py])); guard++) py = a.snap(py + GRID * 2, GRID);
     return [a.snap(x, GRID), py];
   }
 
   function apply(project, rows, opts = {}) {
     const so = SO(), defs = opts.defs || new Map((project.library || []).map(d => [d.id, d]));
-    const docs = new Map((project.documents || []).map(d => [d.id, d])), touchedDocs = new Map();
+    const docs = new Map((project.documents || []).map(d => [d.id, d])), touchedDocs = new Map(), bySymbol = new Map();
     const touch = (doc, item) => { if (!doc) return; let s = touchedDocs.get(doc); if (!s) touchedDocs.set(doc, s = new Set()); if (item) s.add(item); };
     const counts = {addedEntries: 0, addedPorts: 0, removedEntries: 0, removedPorts: 0, updatedEntries: 0, updatedPorts: 0, total: 0};
-    const bySymbol = new Map(), childAddCount = new Map();
     for (const r of rows || []) {
       if (!r || r.action === "skip") continue;
       const k = r.parentId + "|" + r.symbolId;
@@ -130,8 +129,7 @@ globalThis.WaffleSheetSync = (() => {
           const idx = symbol.entries.findIndex(e => e.id === r.entry.id);
           if (idx >= 0) { symbol.entries.splice(idx, 1); symbolChanged = true; counts.removedEntries++; }
         } else if (r.action === "add-port" && r.entry) {
-          const n = childAddCount.get(child.id) || 0; childAddCount.set(child.id, n + 1);
-          const port = so.make("port", nextPortPoint(child, r.entry.io, n), {
+          const port = so.make("port", nextPortPoint(child, r.entry.io), {
             text: r.name, io: r.entry.io || "unspecified", angle: r.entry.io === "output" ? 180 : 0,
             ...(r.entry.harnessType ? {harnessType: r.entry.harnessType} : {})
           });
@@ -144,10 +142,7 @@ globalThis.WaffleSheetSync = (() => {
           if (e) { syncAttrs(e, r.port); symbolChanged = true; counts.updatedEntries++; }
         } else if (r.action === "port-from-entry" && r.entry && r.port) {
           const p = child.items.find(i => i.id === r.port.id);
-          if (p) {
-            if (!(p.kind === "netlabel" && p.schPaint?.type === "port") && p.kind !== "port") p.kind = "port";
-            syncAttrs(p, r.entry); touch(child, p); counts.updatedPorts++;
-          }
+          if (p) { syncAttrs(p, r.entry); touch(child, p); counts.updatedPorts++; }
         }
       }
       if (newPortsForEntries.length) {

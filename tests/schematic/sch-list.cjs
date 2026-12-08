@@ -2,13 +2,13 @@
 // Schematic List (app/packages/pcb-editing/pcb-list.js): text strings, text frames, notes,
 // bus entries, No-ERC markers, graphics, images — enumeration, filtering, editability and bulk apply.
 const assert = require("node:assert/strict");
-const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "parts", "sch-objects", "nav-common", "pcb-list"]) require(appFile(m + ".js"));
+const {load, defsOf, appFile, miniNode} = require("./support/helpers.cjs");
+load(["model", "parts", "sch-objects", "nav-common", "pcb-list"]);
 
 const A = Waffle, S = WaffleSchObjects, L = WafflePCBList;
 const project = A.project("SCH List", WaffleParts.catalogue);
 const sch = project.documents.find(d => d.kind === "schematic"), pcb = project.documents.find(d => d.kind === "pcb");
-const defs = new Map(project.library.map(d => [d.id, d]));
+const defs = defsOf(project);
 
 const textStr = {id: A.id(), kind: "label", x: 10, y: 20, text: "Rev A", angle: 90};
 const textFrame = S.make("textframe", [30, 40], {w: 25, h: 12, text: "Frame details"});
@@ -146,6 +146,78 @@ assert.ok(L.columns().some(f => f.pcb) && !L.columns().some(f => f.sch));
   const rmIsText = WaffleQuery.ruleMatcher("IsText"), rmTf = WaffleQuery.ruleMatcher("Kind = 'textframe'"), rmNote = WaffleQuery.ruleMatcher("Kind = 'note'");
   assert.deepEqual([rmIsText(textFrame), rmIsText(note), rmIsText(richNote), rmIsText(penStroke), rmTf(richNote), rmNote(richNote)], [true, true, false, false, false, true]);
   assert.deepEqual(WaffleQuery.run(project, sch, "Kind = 'imagemarkup'").ids, [imageMarkup.id]);
+}
+
+// 9. Regression: polygon blanket X/Y apply uses points[0] (matching read) even if item.x/y differ.
+{
+  const poly = {id: A.id(), kind: "blanket", points: [[10, 20], [30, 20], [30, 35], [10, 35]], text: "P"};
+  sch.items.push(poly);
+  const row = L.rows(sch, defs, {ids: [poly.id]})[0];
+  assert.deepEqual([row.cells.x, row.cells.y], [10, 20]);
+  assert.equal(L.apply(sch, defs, [poly.id], "x", "10").changed, 1);
+  assert.deepEqual(poly.points[0], [10, 20], "setting X to displayed points[0][0] is a no-op");
+  assert.equal(L.apply(sch, defs, [poly.id], "x", "15").changed, 1);
+  assert.equal(L.apply(sch, defs, [poly.id], "y", "25").changed, 1);
+  assert.deepEqual(poly.points[0], [15, 25]);
+  assert.deepEqual(poly.points[2], [35, 40]);
+}
+
+// 10. Regression: read-only message names row.item kind ("Note") and Shift+Tab never drops activeC below 0.
+{
+  const prev = {doc: globalThis.document, ui: globalThis.WaffleUI, sc: globalThis.WaffleShortcut, wt: globalThis.WaffleWindowedTable, opt: globalThis.Option};
+  const mkNode = tag => Object.assign(miniNode(tag), {
+    closest(sel) {
+      const m = sel === "tr[data-r]" ? x => x.tag === "tr" && x.dataset.r != null : sel === "td[data-c]" ? x => x.tag === "td" && x.dataset.c != null : () => false;
+      for (let cur = this; cur; cur = cur.parentNode) if (m(cur)) return cur;
+      return null;
+    },
+    querySelector(sel) {
+      const m = /tr\[data-r="(\d+)"\] td\[data-c="(\d+)"\]/.exec(sel);
+      return m ? this.children.find(c => c.dataset?.r === m[1])?.children.find(c => c.dataset?.c === m[2]) || null : null;
+    }
+  });
+  let tbody = null, infos = [];
+  globalThis.Option = function(t, v) { return {text: t, value: v ?? t}; };
+  globalThis.document = {createElement: mkNode, body: mkNode("body"), querySelector: () => null, querySelectorAll: () => []};
+  globalThis.WaffleUI = {searchField: i => i, nativeButton: () => mkNode("button")};
+  globalThis.WaffleShortcut = {render: t => t};
+  globalThis.WaffleWindowedTable = (_sc, tb, _cc, p) => {
+    tbody = tb;
+    return {
+      refresh(rows) {
+        if (!Array.isArray(rows)) return;
+        tb.replaceChildren();
+        rows.forEach((r, i) => { const tr = mkNode("tr"); tr.dataset.r = String(i); p(tr, r, i); tb.append(tr); });
+      }, scrollTo() {}
+    };
+  };
+  try {
+    L.attach({
+      project: () => project, doc: () => sch, defs: () => defs, units: () => "mm", revision: () => 1,
+      selection: () => new Set([note.id]), select() {}, canvas: () => ({focus() {}}),
+      registerAction() {}, on() {}, info: m => infos.push(m), edit: fn => fn()
+    });
+    L.open({scope: "all", kind: "note"});
+    // Double-click col 0 ("kind", read-only) on a Note row -> reports "Note", not "Text Frame"
+    const td0 = tbody.querySelector('tr[data-r="0"] td[data-c="0"]');
+    tbody.emit("dblclick", {target: td0});
+    assert.ok(infos.at(-1).includes("read-only for Note."), "got: " + infos.at(-1));
+    // Double-click col 1 ("name"), commit with Shift+Tab -> moves to col 0 (clamped >= 0), second dblclick works cleanly
+    const td1 = tbody.querySelector('tr[data-r="0"] td[data-c="1"]');
+    tbody.emit("dblclick", {target: td1});
+    const inp = td1.children[0];
+    inp.value = "Updated Note";
+    inp.emit("keydown", {key: "Tab", shiftKey: true, preventDefault() {}, stopPropagation() {}});
+    assert.equal(note.text, "Updated Note");
+    assert.equal(tbody.children[0].children[0].id, "pl-active-cell", "Shift+Tab lands on col 0");
+    // Re-entering edit on col 0 reports "Note" (row.item) cleanly
+    tbody.emit("dblclick", {target: tbody.querySelector('tr[data-r="0"] td[data-c="0"]')});
+    assert.ok(infos.at(-1).includes("read-only for Note."));
+    L.toggle(false);
+  } finally {
+    globalThis.document = prev.doc; globalThis.WaffleUI = prev.ui; globalThis.WaffleShortcut = prev.sc;
+    globalThis.WaffleWindowedTable = prev.wt; globalThis.Option = prev.opt;
+  }
 }
 
 console.log("PASS sch-list: schematic text strings, text frames, notes, bus entries and No-ERC markers");

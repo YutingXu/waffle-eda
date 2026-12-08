@@ -14,6 +14,8 @@ globalThis.WaffleHierarchy = (() => {
   const sheetsOf = p => p.documents.filter(d => d.kind === "schematic");
   const symbolsOf = doc => doc.items.filter(i => i.kind === "sheetsymbol");
   const pushMap = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, l = []); l.push(v); };
+  const mcNaming = p => JSON.stringify(p.multichannel ?? null);
+  const hierVer = p => globalThis.WaffleUndoStore?.hierarchyVersion?.(p);
 
   function dsu() {
     const parent = new Map();
@@ -157,10 +159,9 @@ globalThis.WaffleHierarchy = (() => {
   const structures = new WeakMap(), liveSizes = new WeakMap(), published = new WeakMap();
   function instancesCached(project) {
     const host = globalThis.WaffleNavHost;
-    const stamp = host?.project?.() === project && host.drag?.()?.before ? null : globalThis.WaffleUndoStore?.hierarchyVersion?.(project);
+    const stamp = host?.project?.() === project && host.drag?.()?.before ? null : hierVer(project);
     if (stamp == null) return instances(project);
-    const docs = project.documents, old = structures.get(project), channels = globalThis.WaffleMultichannel;
-    const naming = JSON.stringify(project.multichannel || null);
+    const docs = project.documents, old = structures.get(project), channels = globalThis.WaffleMultichannel, naming = mcNaming(project);
     if (old?.stamp === stamp && old.channels === channels && old.naming === naming &&
         docs.length === old.docs.length && docs.every((d, i) => old.docs[i][0] === d && old.docs[i][1] === d.id && old.docs[i][2] === d.kind)) return old.structure;
     const structure = instances(project);
@@ -418,9 +419,8 @@ globalThis.WaffleHierarchy = (() => {
     const defs = defsOf(project, opts.defs), scope = opts.scope || scopeSetting(project), docs = sheetsOf(project);
     const entries = new Map(docs.map(d => [d, A.sheetEntry(project, d, defs)]));
     const certified = docs.length && docs.every(d => entries.get(d));
-    const channels = globalThis.WaffleMultichannel, tree = globalThis.WaffleUndoStore?.hierarchyVersion?.(project);
+    const channels = globalThis.WaffleMultichannel, tree = hierVer(project), naming = mcNaming(project);
     const owner = entries.get(docs[0])?.projectCache, last = owner?.compiled;
-    const naming = JSON.stringify(project.multichannel ?? null);
     if (certified && last?.scope === scope && last.channels === channels && last.tree === tree && last.naming === naming &&
         last.entries.length === docs.length && docs.every((d, k) => entries.get(d) === last.entries[k]))
       return opts.publish === false ? last.result : publish(project, last.result);

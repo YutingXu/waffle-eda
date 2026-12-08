@@ -164,7 +164,7 @@ globalThis.WaffleConnectionPreview = (() => {
   function position(view) {
     const {root, t} = view, area = t.pane.canvas.getBoundingClientRect();
     const [x, y, r, b] = screenBox(t, t.pane), w = root.offsetWidth, h = root.offsetHeight, margin = 4;
-    const top = margin + parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || margin;
+    const top = margin + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0);
     const box = {left: margin, top, right: innerWidth - margin, bottom: innerHeight - margin};
     const anchor = {left: x, top: y, right: r, bottom: b}, spec = {gap: 9, order: ["right", "left", "bottom", "top"], ranks: ["start"]};
     const inside = rect => rect.left >= area.left && rect.right <= area.right && rect.top >= area.top && rect.bottom <= area.bottom;
@@ -358,7 +358,7 @@ globalThis.WaffleConnectionPreview = (() => {
     });
     h.on("panes", () => { close(); prepare(); });
     h.on("folder-owner", () => { close(); cancelPreparation(); prepared = null; updateLists(); prepare(); });
-    h.on("replace", () => { close(); clearFlash(); cancelPreparation(); prepared = pinned = focusEntry = occurrence = pendingProbe = null; T.reset(); });
+    h.on("replace", () => { close(); clearFlash(); cancelPreparation(); disposeView(pinned); prepared = pinned = focusEntry = occurrence = pendingProbe = null; T.reset(); });
     h.on("change", () => { close(); cancelPreparation(); if (!current()) { updateLists(); prepare(!!pinned?.root.isConnected); } });
     h.on("move-end", () => { if (!current()) prepare(!!pinned?.root.isConnected); });
     h.on("frame", () => {

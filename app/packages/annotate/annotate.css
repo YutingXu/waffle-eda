@@ -3,8 +3,8 @@
 .annotate-dialog[open] {display:flex}
 .annotate-dialog .ann-head-row {display:flex;align-items:baseline;gap:var(--s-12);padding:14px 18px 10px;background:var(--panel-head);border-bottom:1px solid var(--line)}
 .annotate-dialog .ann-head-row h2 {margin:0}
-.annotate-dialog .ann-sub,.ann-summary,.annotate-dialog .ann-issues,.ann-group small,.ann-back small,.ann-where,.ann-empty {color:var(--muted)}
-.annotate-dialog .ann-sub,.ann-summary,.annotate-dialog .ann-issues,.ann-check,.annotate-dialog h3,.ann-back legend {font-size:var(--fs-12)}
+.annotate-dialog .ann-sub,.ann-summary,.ann-issues,.ann-group small,.ann-back small,.ann-where,.ann-empty {color:var(--muted)}
+.annotate-dialog .ann-sub,.ann-summary,.ann-issues,.ann-check,.annotate-dialog h3,.ann-back legend {font-size:var(--fs-12)}
 .ann-split {display:grid;grid-template-columns:minmax(300px,.95fr) minmax(340px,1.05fr);min-height:0;flex:1;overflow:hidden}
 .ann-config,.ann-changes {display:flex;flex-direction:column;min-width:0;min-height:0;padding:var(--s-4) 18px 14px;overflow:auto}
 .ann-config {border-right:1px solid var(--line)}
@@ -41,8 +41,8 @@
 .ann-empty {padding:var(--s-16) 6px}
 .ann-inline {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-8);margin-top:var(--s-8)}
 .ann-summary {margin-top:var(--s-8);font-variant-numeric:tabular-nums}
-.annotate-dialog .ann-issues summary {margin:6px 0}
-.annotate-dialog .ann-issues ul {margin:0 0 6px;padding-left:18px}
+.ann-issues summary {margin:6px 0}
+.ann-issues ul {margin:0 0 6px;padding-left:18px}
 .ann-back {margin:var(--s-8) 0 0;padding:6px var(--s-8) var(--s-8)}
 .ann-back legend {padding:0 var(--s-4);color:var(--ink);font-weight:600}
 .ann-back .ann-inline {margin-top:var(--s-2)}

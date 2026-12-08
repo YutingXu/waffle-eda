@@ -6,58 +6,36 @@
 // 10. Strict hierarchical scope for power ports, compiled channel views, zone cross-references.
 // 11. Altium-style schematic signal harnesses (local, bus, nested, hierarchical, multichannel, ERC, Format 2, Altium import).
 const assert = require("node:assert/strict");
-const {appFile} = require("../support/app-source-paths.cjs");
+const {load, defsOf: defsFor, wire, nl, altiumRec} = require("./support/helpers.cjs");
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 
-for (const m of [
+load([
   "model", "parts", "sch-objects", "sch-harness", "sch-appearance", "sch-place",
   "multichannel", "hierarchy", "sheet-connections", "sheet-sync", "channel-tabs",
   "erc", "eco", "annotate", "pcb-annotate", "import-link", "altium-records", "sch-import",
   "rules", "project-rules"
-]) require(appFile(m + ".js"));
+]);
 
 const A = Waffle, SO = WaffleSchObjects, SH = WaffleSchHarness, SA = WaffleSchAppearance;
 const SP = WaffleSchPlace, MC = WaffleMultichannel, H = WaffleHierarchy, SC = WaffleSheetConnections;
 const SS = WaffleSheetSync, CT = WaffleChannelTabs, E = WaffleERC, ECO = WaffleECO;
 const PA = WafflePCBAnnotate, IL = WaffleImportLink, SCH = WaffleSCH;
 
-const defsFor = p => new Map(p.library.map(d => [d.id, d]));
-const wire = (...points) => ({id: A.id(), kind: "wire", points});
-const nl = (x, y, text, extra) => ({id: A.id(), kind: "netlabel", x, y, text, ...extra});
 const pcbPart = (def, ref, x, y, extra = {}) => ({id: A.id(), kind: "part", def: def.id, ref, value: def.value || "10k", x, y, angle: 0, layer: "Top", pinNets: {}, ...extra});
-const setNetScope = (p, scope) => {
-  p.rules = {format: "atrium-rules", version: 3, units: "mm", list: [{id: "ns", type: "ercNetScope", enabled: true, netScope: scope, scope: {languageVersion: 1, source: "object"}}]};
-};
+const setNetScope = (p, scope) => { p.rules = {format: "atrium-rules", version: 3, units: "mm", list: [{id: "ns", type: "ercNetScope", enabled: true, netScope: scope, scope: {languageVersion: 1, source: "object"}}]}; };
 const pinNet = (comp, inst, part, pin) => comp.byInstance.get(inst.id)?.byPin.get(part.id + "/" + pin);
 const resDef = () => A.clone(WaffleParts.catalogue.find(d => d.prefix === "R"));
-function hierProj(name, sheets, scope, lib = []) {
-  const p = A.project(name, lib);
-  p.documents = sheets;
-  if (scope) setNetScope(p, scope);
-  return p;
-}
+const hierProj = (name, sheets, scope, lib = []) => { const p = A.project(name, lib); p.documents = sheets; if (scope) setNetScope(p, scope); return p; };
 function dualGateDef(id = "dual-opamp", extraPins = []) {
   const box = (part, displayMode = 0) => ({kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true, style: "body", part, displayMode});
   const ys = [-1.9, -0.635, 0.635, 1.9];
+  const gatePins = (part, nums, suf) => [[nums[0], "OUT" + suf, 7.62, 0, 2], [nums[1], "IN" + suf + "-", -7.62, 2.54, 0], [nums[2], "IN" + suf + "+", -7.62, -2.54, 0]]
+    .map(([number, name, x, y, electrical]) => ({number, name, x, y, part, electrical}));
   return {
     id, name: "Dual Op-Amp", prefix: "U", value: "LM358", description: "Dual op-amp", category: "IC",
-    symbol: {
-      parts: 2, displayModes: ["Normal", "De Morgan"],
-      shapes: [box(1, 0), box(2, 0), box(1, 1)],
-      pins: [
-        {number: "1", name: "OUTA", x: 7.62, y: 0, part: 1, electrical: 2},
-        {number: "2", name: "INA-", x: -7.62, y: 2.54, part: 1, electrical: 0},
-        {number: "3", name: "INA+", x: -7.62, y: -2.54, part: 1, electrical: 0},
-        {number: "7", name: "OUTB", x: 7.62, y: 0, part: 2, electrical: 2},
-        {number: "6", name: "INB-", x: -7.62, y: 2.54, part: 2, electrical: 0},
-        {number: "5", name: "INB+", x: -7.62, y: -2.54, part: 2, electrical: 0},
-        ...extraPins
-      ]
-    },
-    footprint: {
-      name: "SOIC-8", courtyard: [-3.5, -2.5, 3.5, 2.5], shapes: [],
-      pads: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n), x: n <= 4 ? -2.5 : 2.5, y: n <= 4 ? ys[n - 1] : ys[8 - n], w: 1.5, h: 0.6, drill: 0, shape: "rect", angle: 0}))
-    }
+    symbol: {parts: 2, displayModes: ["Normal", "De Morgan"], shapes: [box(1, 0), box(2, 0), box(1, 1)], pins: [...gatePins(1, ["1", "2", "3"], "A"), ...gatePins(2, ["7", "6", "5"], "B"), ...extraPins]},
+    footprint: {name: "SOIC-8", courtyard: [-3.5, -2.5, 3.5, 2.5], shapes: [],
+      pads: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n), x: n <= 4 ? -2.5 : 2.5, y: n <= 4 ? ys[n - 1] : ys[8 - n], w: 1.5, h: 0.6, drill: 0, shape: "rect", angle: 0}))}
   };
 }
 
@@ -139,7 +117,13 @@ function dualGateDef(id = "dual-opamp", extraPins = []) {
   assert.equal(SS.apply(p, dAlt.rows, {defs: defsFor(p)}).updatedPorts, 1);
   assert.deepEqual([altPort.kind, altPort.schPaint.type, altPort.schPaint.offset, altPort.io, altPort.harnessType], ["netlabel", "port", [-10, 0], "input", "SPI"]);
   assert.equal(SS.diff(p, {symbol: sym, doc: top}).rows.length, 0);
-  A.validate(p);
+  // Adding multiple child ports in one sync steps linearly by GRID*2 (not quadratically).
+  const mTop = A.sheet("schematic", "MTop"), mChild = A.sheet("schematic", "MChild"), mp = hierProj("MultiPort", [mTop, mChild]);
+  mTop.items.push(SO.make("sheetsymbol", [20, 20], {name: "M", sheet: mChild.id, entries: ["P1", "P2", "P3", "P4"].map((name, i) => ({id: "e" + i, name, side: "left", offset: 2.54 * (i + 1), io: "input"}))}));
+  assert.equal(SS.apply(mp, SS.diff(mp).rows, {defs: defsFor(mp)}).addedPorts, 4);
+  const py = mChild.items.map(i => i.y).sort((a, b) => a - b);
+  assert.deepEqual(py.slice(1).map((y, i) => +(y - py[i]).toFixed(2)), [5.08, 5.08, 5.08]);
+  A.validate(p); A.validate(mp);
   console.log("PASS Item 7: two-way sheet entry & port sync");
 }
 
@@ -381,22 +365,22 @@ function dualGateDef(id = "dual-opamp", extraPins = []) {
 // ITEM 11: Altium-style schematic signal harnesses
 // =========================================================================
 {
-  const rD = resDef();
+  const rD = resDef(), sigH = (...points) => SH.make("signalharness", [0, 0], {points});
+  const wireToHC = (part, hc, count = 2) => {
+    const ps = A.pins(part, rD, "schematic");
+    return Array.from({length: count}, (_, i) => wire(ps[i].at, SH.entryPoint(hc, hc.entries[i])));
+  };
+  const stub = (pt, dx, text) => [wire(pt, [pt[0] + dx, pt[1]]), nl(pt[0] + dx, pt[1], text)];
 
   // 11a. Single-sheet connector-to-connector harness + bus member expansion + legacy off-sheet + negation overbars
   const s = A.sheet("schematic", "Single"), p = hierProj("HarnessSingle", [s], null, [rD]);
   const hc1 = SH.make("harnessconnector", [20, 20], {harnessType: "SPI", side: "right", entries: ["MOSI", "MISO", "D[0..1]"]});
   const hc2 = SH.make("harnessconnector", [80, 20], {harnessType: "SPI", side: "left", entries: ["MOSI", "MISO", "D[0..1]"]});
-  const p1 = SH.pinPoint(hc1), p2 = SH.pinPoint(hc2);
-  const r1 = A.instantiate(p, rD, [0, 0]), r2 = A.instantiate(p, rD, [120, 0]);
-  const r1p = A.pins(r1, rD, "schematic"), r2p = A.pins(r2, rD, "schematic");
-  s.items.push(hc1, hc2, SH.make("signalharness", [0, 0], {points: [p1, [p1[0] + 10, p1[1]], [p1[0] + 10, p2[1]], p2]}), r1, r2,
-    wire(r1p[0].at, SH.entryPoint(hc1, hc1.entries[0])), wire(r2p[0].at, SH.entryPoint(hc2, hc2.entries[0])),
-    wire(r1p[1].at, SH.entryPoint(hc1, hc1.entries[1])), wire(r2p[1].at, SH.entryPoint(hc2, hc2.entries[1])));
+  const p1 = SH.pinPoint(hc1), p2 = SH.pinPoint(hc2), r1 = A.instantiate(p, rD, [0, 0]), r2 = A.instantiate(p, rD, [120, 0]);
+  s.items.push(hc1, hc2, sigH(p1, [p1[0] + 10, p1[1]], [p1[0] + 10, p2[1]], p2), r1, r2, ...wireToHC(r1, hc1), ...wireToHC(r2, hc2));
   A.validate(p);
   const conn = A.connectivity(s, defsFor(p));
-  assert.equal(conn.byPin.get(r1.id + "/1"), conn.byPin.get(r2.id + "/1"));
-  assert.equal(conn.byPin.get(r1.id + "/2"), conn.byPin.get(r2.id + "/2"));
+  assert.deepEqual([conn.byPin.get(r1.id + "/1"), conn.byPin.get(r1.id + "/2")], [conn.byPin.get(r2.id + "/1"), conn.byPin.get(r2.id + "/2")]);
   assert.notEqual(conn.byPin.get(r1.id + "/1"), conn.byPin.get(r1.id + "/2"));
   const hn = SH.harnessNetworks(s);
   assert.ok(hn.length === 1 && hn[0].members.includes("D0") && hn[0].members.includes("D1"));
@@ -412,41 +396,31 @@ function dualGateDef(id = "dual-opamp", extraPins = []) {
   assert.ok(overbars.length >= 2);
 
   // 11b. Nested harness (single-sheet + cross-sheet through port/sheet entry)
+  const sensorEntries = side => [{name: "BUS", side, offset: 2.54, harnessType: "I2C"}, {name: "INT", side, offset: 5.08}];
   const sn = A.sheet("schematic", "Nested"), pn = hierProj("HarnessNested", [sn], null, [rD]);
   const subA = SH.make("harnessconnector", [0, 0], {harnessType: "I2C", side: "right", entries: ["SDA", "SCL"]});
-  const topA = SH.make("harnessconnector", [30, 0], {harnessType: "SENSOR", side: "right", entries: [{name: "BUS", side: "left", offset: 2.54, harnessType: "I2C"}, {name: "INT", side: "left", offset: 5.08}]});
-  const topB = SH.make("harnessconnector", [90, 0], {harnessType: "SENSOR", side: "left", entries: [{name: "BUS", side: "right", offset: 2.54, harnessType: "I2C"}, {name: "INT", side: "right", offset: 5.08}]});
+  const topA = SH.make("harnessconnector", [30, 0], {harnessType: "SENSOR", side: "right", entries: sensorEntries("left")});
+  const topB = SH.make("harnessconnector", [90, 0], {harnessType: "SENSOR", side: "left", entries: sensorEntries("right")});
   const subB = SH.make("harnessconnector", [120, 0], {harnessType: "I2C", side: "left", entries: ["SDA", "SCL"]});
   const nr1 = A.instantiate(pn, rD, [-20, 0]), nr2 = A.instantiate(pn, rD, [150, 0]);
   sn.items.push(subA, topA, topB, subB, nr1, nr2,
-    SH.make("signalharness", [0, 0], {points: [SH.pinPoint(subA), SH.entryPoint(topA, topA.entries[0])]}),
-    SH.make("signalharness", [0, 0], {points: [SH.pinPoint(topA), SH.pinPoint(topB)]}),
-    SH.make("signalharness", [0, 0], {points: [SH.entryPoint(topB, topB.entries[0]), SH.pinPoint(subB)]}),
-    wire(A.pins(nr1, rD, "schematic")[0].at, SH.entryPoint(subA, subA.entries[0])),
-    wire(A.pins(nr2, rD, "schematic")[0].at, SH.entryPoint(subB, subB.entries[0])));
+    sigH(SH.pinPoint(subA), SH.entryPoint(topA, topA.entries[0])), sigH(SH.pinPoint(topA), SH.pinPoint(topB)),
+    sigH(SH.entryPoint(topB, topB.entries[0]), SH.pinPoint(subB)), ...wireToHC(nr1, subA, 1), ...wireToHC(nr2, subB, 1));
   assert.equal(A.connectivity(sn, defsFor(pn)).byPin.get(nr1.id + "/1"), A.connectivity(sn, defsFor(pn)).byPin.get(nr2.id + "/1"));
 
   const sMid = A.sheet("schematic", "Top"), sSrc = A.sheet("schematic", "SubI2C"), sDst = A.sheet("schematic", "Dest");
   const px = hierProj("HarnessNestedCross", [sMid, sSrc, sDst], "hierarchical", [rD]);
   const srcHC = SH.make("harnessconnector", [30, 20], {harnessType: "I2C", side: "right", entries: ["SDA", "SCL"]});
-  const srcPort = SO.make("port", [60, 20], {text: "I2C_OUT", io: "bidirectional", harnessType: "I2C"});
-  const srcR = A.instantiate(px, rD, [0, 20]), srcRP = A.pins(srcR, rD, "schematic");
-  sSrc.items.push(srcHC, srcPort, SH.make("signalharness", [0, 0], {points: [SH.pinPoint(srcHC), [srcPort.x, srcPort.y]]}), srcR,
-    wire(srcRP[0].at, SH.entryPoint(srcHC, srcHC.entries[0])), wire(srcRP[1].at, SH.entryPoint(srcHC, srcHC.entries[1])));
+  const srcPort = SO.make("port", [60, 20], {text: "I2C_OUT", io: "bidirectional", harnessType: "I2C"}), srcR = A.instantiate(px, rD, [0, 20]);
+  sSrc.items.push(srcHC, srcPort, sigH(SH.pinPoint(srcHC), [srcPort.x, srcPort.y]), srcR, ...wireToHC(srcR, srcHC));
   const symSrc = SO.make("sheetsymbol", [0, 20], {name: "U_I2C", sheet: sSrc.id, entries: [{id: "e_i2c", name: "I2C_OUT", side: "right", offset: 5.08, io: "bidirectional", harnessType: "I2C"}]});
-  const midHC = SH.make("harnessconnector", [40, 20], {harnessType: "SENSOR", side: "right", entries: [{name: "BUS", side: "left", offset: 2.54, harnessType: "I2C"}, {name: "INT", side: "left", offset: 5.08}]});
+  const midHC = SH.make("harnessconnector", [40, 20], {harnessType: "SENSOR", side: "right", entries: sensorEntries("left")});
   const symDst = SO.make("sheetsymbol", [80, 20], {name: "U_Dst", sheet: sDst.id, entries: [{id: "e_sens", name: "SENS", side: "left", offset: 5.08, io: "bidirectional", harnessType: "SENSOR"}]});
-  sMid.items.push(symSrc, midHC, symDst,
-    SH.make("signalharness", [0, 0], {points: [SO.entryPoint(symSrc, symSrc.entries[0]), SH.entryPoint(midHC, midHC.entries[0])]}),
-    SH.make("signalharness", [0, 0], {points: [SH.pinPoint(midHC), SO.entryPoint(symDst, symDst.entries[0])]}));
+  sMid.items.push(symSrc, midHC, symDst, sigH(SO.entryPoint(symSrc, symSrc.entries[0]), SH.entryPoint(midHC, midHC.entries[0])), sigH(SH.pinPoint(midHC), SO.entryPoint(symDst, symDst.entries[0])));
   const dstPort = SO.make("port", [0, 20], {text: "SENS", io: "bidirectional", harnessType: "SENSOR"});
-  const dstSens = SH.make("harnessconnector", [30, 20], {harnessType: "SENSOR", side: "left", entries: [{name: "BUS", side: "right", offset: 2.54, harnessType: "I2C"}, {name: "INT", side: "right", offset: 5.08}]});
-  const dstI2c = SH.make("harnessconnector", [60, 20], {harnessType: "I2C", side: "left", entries: ["SDA", "SCL"]});
-  const dstR = A.instantiate(px, rD, [100, 20]), dstRP = A.pins(dstR, rD, "schematic");
-  sDst.items.push(dstPort, dstSens, dstI2c, dstR,
-    SH.make("signalharness", [0, 0], {points: [[dstPort.x, dstPort.y], SH.pinPoint(dstSens)]}),
-    SH.make("signalharness", [0, 0], {points: [SH.entryPoint(dstSens, dstSens.entries[0]), SH.pinPoint(dstI2c)]}),
-    wire(dstRP[0].at, SH.entryPoint(dstI2c, dstI2c.entries[0])), wire(dstRP[1].at, SH.entryPoint(dstI2c, dstI2c.entries[1])));
+  const dstSens = SH.make("harnessconnector", [30, 20], {harnessType: "SENSOR", side: "left", entries: sensorEntries("right")});
+  const dstI2c = SH.make("harnessconnector", [60, 20], {harnessType: "I2C", side: "left", entries: ["SDA", "SCL"]}), dstR = A.instantiate(px, rD, [100, 20]);
+  sDst.items.push(dstPort, dstSens, dstI2c, dstR, sigH([dstPort.x, dstPort.y], SH.pinPoint(dstSens)), sigH(SH.entryPoint(dstSens, dstSens.entries[0]), SH.pinPoint(dstI2c)), ...wireToHC(dstR, dstI2c));
   const xComp = H.compile(px, {defs: defsFor(px)}), iSrc = xComp.instances.find(i => i.doc.id === sSrc.id), iDst = xComp.instances.find(i => i.doc.id === sDst.id);
   const [srcSda, dstSda, srcScl, dstScl] = [pinNet(xComp, iSrc, srcR, "1"), pinNet(xComp, iDst, dstR, "1"), pinNet(xComp, iSrc, srcR, "2"), pinNet(xComp, iDst, dstR, "2")];
   assert.ok(srcSda && srcScl && srcSda === dstSda && srcScl === dstScl && srcSda !== srcScl);
@@ -454,26 +428,15 @@ function dualGateDef(id = "dual-opamp", extraPins = []) {
   // 11c. Hierarchical + multichannel + bus-bit + Repeat(...) harness + ERC harnessTypeMismatch + Format 2
   const hTop = A.sheet("schematic", "Top"), hChild = A.sheet("schematic", "Driver");
   const ph = hierProj("HarnessHier", [hTop, hChild], "hierarchical", [rD]);
-  const hSym = SO.make("sheetsymbol", [60, 20], {
-    name: "Repeat(DRV,1,2)", sheet: hChild.id,
-    entries: [{id: "he1", name: "SPI_PORT", side: "left", offset: 5.08, io: "bidirectional", harnessType: "SPI"}]
-  });
+  const hSym = SO.make("sheetsymbol", [60, 20], {name: "Repeat(DRV,1,2)", sheet: hChild.id, entries: [{id: "he1", name: "SPI_PORT", side: "left", offset: 5.08, io: "bidirectional", harnessType: "SPI"}]});
   const topHC = SH.make("harnessconnector", [20, 20], {harnessType: "SPI", side: "right", entries: ["SCK", "MOSI", "D[0..1]"]});
-  const topRes = A.instantiate(ph, rD, [0, 0]), topResP = A.pins(topRes, rD, "schematic");
-  const topBusR = A.instantiate(ph, rD, [0, 40]), topBusP = A.pins(topBusR, rD, "schematic");
-  hTop.items.push(hSym, topHC, SH.make("signalharness", [0, 0], {points: [SH.pinPoint(topHC), SO.entryPoint(hSym, hSym.entries[0])]}), topRes, topBusR,
-    wire(topResP[0].at, SH.entryPoint(topHC, topHC.entries[0])), wire(topResP[1].at, SH.entryPoint(topHC, topHC.entries[1])),
-    wire(topBusP[0].at, [topBusP[0].at[0] - 5, topBusP[0].at[1]]), nl(topBusP[0].at[0] - 5, topBusP[0].at[1], "D0"),
-    wire(topBusP[1].at, [topBusP[1].at[0] + 5, topBusP[1].at[1]]), nl(topBusP[1].at[0] + 5, topBusP[1].at[1], "D1"));
+  const topRes = A.instantiate(ph, rD, [0, 0]), topBusR = A.instantiate(ph, rD, [0, 40]), topBusP = A.pins(topBusR, rD, "schematic");
+  hTop.items.push(hSym, topHC, sigH(SH.pinPoint(topHC), SO.entryPoint(hSym, hSym.entries[0])), topRes, topBusR, ...wireToHC(topRes, topHC), ...stub(topBusP[0].at, -5, "D0"), ...stub(topBusP[1].at, 5, "D1"));
 
   const chPortH = SO.make("port", [10, 20], {text: "SPI_PORT", io: "bidirectional", harnessType: "SPI"});
   const chHC = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI", "D[0..1]"]});
-  const chRes = A.instantiate(ph, rD, [90, 20]), chResP = A.pins(chRes, rD, "schematic");
-  const chBusR = A.instantiate(ph, rD, [90, 50]), chBusP = A.pins(chBusR, rD, "schematic");
-  hChild.items.push(chPortH, chHC, SH.make("signalharness", [0, 0], {points: [[chPortH.x, chPortH.y], SH.pinPoint(chHC)]}), chRes, chBusR,
-    wire(chResP[0].at, SH.entryPoint(chHC, chHC.entries[0])), wire(chResP[1].at, SH.entryPoint(chHC, chHC.entries[1])),
-    wire(chBusP[0].at, [chBusP[0].at[0] - 5, chBusP[0].at[1]]), nl(chBusP[0].at[0] - 5, chBusP[0].at[1], "D0"),
-    wire(chBusP[1].at, [chBusP[1].at[0] + 5, chBusP[1].at[1]]), nl(chBusP[1].at[0] + 5, chBusP[1].at[1], "D1"));
+  const chRes = A.instantiate(ph, rD, [90, 20]), chBusR = A.instantiate(ph, rD, [90, 50]), chBusP = A.pins(chBusR, rD, "schematic");
+  hChild.items.push(chPortH, chHC, sigH([chPortH.x, chPortH.y], SH.pinPoint(chHC)), chRes, chBusR, ...wireToHC(chRes, chHC), ...stub(chBusP[0].at, -5, "D0"), ...stub(chBusP[1].at, 5, "D1"));
 
   const hDefs = defsFor(ph);
   assert.notEqual(A.connectivity(hTop, hDefs).byPin.get(topBusR.id + "/1"), A.connectivity(hTop, hDefs).byPin.get(topBusR.id + "/2"));
@@ -489,8 +452,7 @@ function dualGateDef(id = "dual-opamp", extraPins = []) {
   // Repeat(SPI_PORT) isolates channels instead of shorting
   hSym.entries[0].name = "Repeat(SPI_PORT)";
   const rTop1 = A.instantiate(ph, rD, [0, 80]), rTop2 = A.instantiate(ph, rD, [0, 100]);
-  const [rp1, rp2] = [A.pins(rTop1, rD, "schematic")[0].at, A.pins(rTop2, rD, "schematic")[0].at];
-  const repExtras = [rTop1, rTop2, wire(rp1, [rp1[0] - 5, rp1[1]]), nl(rp1[0] - 5, rp1[1], "SPI_PORT1.SCK"), wire(rp2, [rp2[0] - 5, rp2[1]]), nl(rp2[0] - 5, rp2[1], "SPI_PORT2.SCK")];
+  const repExtras = [rTop1, rTop2, ...stub(A.pins(rTop1, rD, "schematic")[0].at, -5, "SPI_PORT1.SCK"), ...stub(A.pins(rTop2, rD, "schematic")[0].at, -5, "SPI_PORT2.SCK")];
   hTop.items.push(...repExtras);
   const repC = H.compile(ph, {defs: hDefs}), repTopI = repC.instances.find(i => i.doc.id === hTop.id), repDrvs = repC.instances.filter(i => i.doc.id === hChild.id);
   const [c1Sck, c2Sck] = [pinNet(repC, repDrvs[0], chRes, "1"), pinNet(repC, repDrvs[1], chRes, "1")];
@@ -504,28 +466,24 @@ function dualGateDef(id = "dual-opamp", extraPins = []) {
   assert.ok(E.run(ph).messages.some(m => m.text.includes("Harness") && m.text.includes("SPI") && m.text.includes("UART")));
   chPortH.harnessType = "SPI";
 
-  const rTop = A.validate(nativeRoundTrip(ph)).documents.find(d => d.name === "Top");
-  const rHc = rTop.items.find(i => i.kind === "harnessconnector");
+  const rTop = A.validate(nativeRoundTrip(ph)).documents.find(d => d.name === "Top"), rHc = rTop.items.find(i => i.kind === "harnessconnector");
   assert.ok(rHc && rTop.items.some(i => i.kind === "signalharness") && rHc.harnessType === "SPI" && rHc.entries.length === 3 && A.same(SH.pinPoint(rHc), SH.pinPoint(topHC)));
 
   // 11d. Altium ASCII SchDoc import of Records 215–218 + Record 2 CONNECTTO
-  const L = ["|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=1|MINORVERSION=2|UNIQUEID=HAR1"];
-  const rec = f => L.push("|" + Object.entries(f).map(([k, v]) => k + "=" + v).join("|"));
-  rec({RECORD: 31, SHEETSTYLE: 4});
-  const cIdx = L.length - 1;
-  rec({RECORD: 1, LIBREFERENCE: "IC1", "LOCATION.X": 100, "LOCATION.Y": 200, CURRENTPARTID: 1, DISPLAYMODE: 0});
-  rec({RECORD: 2, OWNERINDEX: cIdx, OWNERPARTID: 1, DESIGNATOR: "1", NAME: "SIG", "LOCATION.X": 110, "LOCATION.Y": 200, PINLENGTH: 10, ELECTRICAL: 4, PINCONGLOMERATE: 0});
-  rec({RECORD: 2, OWNERINDEX: cIdx, OWNERPARTID: 1, DESIGNATOR: "2", NAME: "PWR", "LOCATION.X": 100, "LOCATION.Y": 210, PINLENGTH: 10, ELECTRICAL: 7, PINCONGLOMERATE: 4, CONNECTTO: "VDD_3V3"});
-  rec({RECORD: 34, OWNERINDEX: cIdx, NAME: "Designator", TEXT: "U1", "LOCATION.X": 100, "LOCATION.Y": 220});
-  const hcIdx1 = L.length - 1;
-  rec({RECORD: 215, "LOCATION.X": 200, "LOCATION.Y": 200, XSIZE: 40, YSIZE: 40, HARNESSCONNECTORSIDE: 1, PRIMARYCONNECTIONPOSITION: 20});
-  rec({RECORD: 216, OWNERINDEX: hcIdx1, NAME: "TX", SIDE: 0, DISTANCEFROMTOP: 1});
-  rec({RECORD: 217, OWNERINDEX: hcIdx1, TEXT: "UART"});
-  rec({RECORD: 218, LOCATIONCOUNT: 2, X1: 240, Y1: 180, X2: 300, Y2: 180});
-  rec({RECORD: 18, NAME: "UART_OUT", HARNESSTYPE: "UART", "LOCATION.X": 300, "LOCATION.Y": 180, WIDTH: 40, STYLE: 0, IOTYPE: 3});
-
-  const imp = SCH.read("HarnessAltium.SchDoc", null, L.join("\r\n")), impDoc = imp.documents[0];
-  const impHC = impDoc.items.find(i => i.kind === "harnessconnector");
+  const src = altiumRec([
+    "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=1|MINORVERSION=2|UNIQUEID=HAR1",
+    {RECORD: 31, SHEETSTYLE: 4},
+    {RECORD: 1, LIBREFERENCE: "IC1", "LOCATION.X": 100, "LOCATION.Y": 200, CURRENTPARTID: 1, DISPLAYMODE: 0},
+    {RECORD: 2, OWNERINDEX: 1, OWNERPARTID: 1, DESIGNATOR: "1", NAME: "SIG", "LOCATION.X": 110, "LOCATION.Y": 200, PINLENGTH: 10, ELECTRICAL: 4, PINCONGLOMERATE: 0},
+    {RECORD: 2, OWNERINDEX: 1, OWNERPARTID: 1, DESIGNATOR: "2", NAME: "PWR", "LOCATION.X": 100, "LOCATION.Y": 210, PINLENGTH: 10, ELECTRICAL: 7, PINCONGLOMERATE: 4, CONNECTTO: "VDD_3V3"},
+    {RECORD: 34, OWNERINDEX: 1, NAME: "Designator", TEXT: "U1", "LOCATION.X": 100, "LOCATION.Y": 220},
+    {RECORD: 215, "LOCATION.X": 200, "LOCATION.Y": 200, XSIZE: 40, YSIZE: 40, HARNESSCONNECTORSIDE: 1, PRIMARYCONNECTIONPOSITION: 20},
+    {RECORD: 216, OWNERINDEX: 5, NAME: "TX", SIDE: 0, DISTANCEFROMTOP: 1},
+    {RECORD: 217, OWNERINDEX: 5, TEXT: "UART"},
+    {RECORD: 218, LOCATIONCOUNT: 2, X1: 240, Y1: 180, X2: 300, Y2: 180},
+    {RECORD: 18, NAME: "UART_OUT", HARNESSTYPE: "UART", "LOCATION.X": 300, "LOCATION.Y": 180, WIDTH: 40, STYLE: 0, IOTYPE: 3}
+  ], "\r\n");
+  const imp = SCH.read("HarnessAltium.SchDoc", null, src), impDoc = imp.documents[0], impHC = impDoc.items.find(i => i.kind === "harnessconnector");
   assert.ok(impHC && impHC.harnessType === "UART" && impHC.entries.length === 1 && impHC.entries[0].name === "TX");
   assert.ok(impDoc.items.some(i => i.kind === "signalharness" && i.points.length === 2));
   assert.equal(impDoc.items.find(i => i.text === "UART_OUT")?.harnessType, "UART");

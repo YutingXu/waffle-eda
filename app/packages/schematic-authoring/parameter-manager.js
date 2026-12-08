@@ -9,9 +9,10 @@ globalThis.WaffleParameterManager = (() => {
   const rawVal = v => v && typeof v === "object" ? String(v.value ?? "") : v == null ? "" : String(v);
   const bagEntries = bag => !bag || typeof bag !== "object" ? []
     : Array.isArray(bag) ? bag.filter(r => r && typeof r.name === "string").map(r => [r.name, r]) : Object.entries(bag);
+  const plainObj = v => v && typeof v === "object" && !Array.isArray(v) ? {...v} : {};
   const delObjKey = (owner, prop, k) => {
     const map = owner[prop];
-    if (!map || !Object.hasOwn(map, k)) return false;
+    if (!map || Array.isArray(map) || !Object.hasOwn(map, k)) return false;
     const next = {...map}; delete next[k];
     if (Object.keys(next).length) owner[prop] = next; else delete owner[prop];
     return true;
@@ -94,6 +95,7 @@ globalThis.WaffleParameterManager = (() => {
       return e ? {exists: true, own: e.own, inherited: e.inherited, libValue: e.libValue, value: e.value, show: e.show}
         : {exists: false, own: false, inherited: false, value: "", show: false};
     }
+    const isValChanged = (base, ed) => ed.value !== undefined && (ed.value !== base.value || (!base.own && !base.inherited && ed.value !== ""));
     function currentCell(rowKey, param) {
       const row = byKey.get(rowKey);
       if (!row) return {value: "", exists: false, inherited: false, show: false, state: null};
@@ -104,17 +106,15 @@ globalThis.WaffleParameterManager = (() => {
         return {value: reverts ? base.libValue : "", exists: reverts, own: false, inherited: reverts, show: false, state: base.own ? "remove" : null};
       }
       const nextVal = ed.value !== undefined ? ed.value : base.value, nextShow = ed.show !== undefined ? ed.show : base.show;
-      const valChanged = ed.value !== undefined && (nextVal !== base.value || (!base.own && !base.inherited && nextVal !== ""));
-      const state = valChanged ? (base.exists ? "modify" : "add") : (ed.show !== undefined && nextShow !== base.show ? "visibility" : null);
+      const state = isValChanged(base, ed) ? (base.exists ? "modify" : "add") : (ed.show !== undefined && nextShow !== base.show ? "visibility" : null);
       return {value: nextVal, exists: true, own: true, inherited: false, show: nextShow, state};
     }
     function pruneIfClean(rowKey, param) {
       const row = byKey.get(rowKey), m = staged.get(rowKey), ed = m?.get(param);
       if (!row || !ed) return;
       const base = baseOf(row, param);
-      const valNoop = ed.op === "set" && (ed.value === undefined || ((base.own || base.inherited) && ed.value === base.value) || (!base.exists && ed.value === ""));
       const showNoop = ed.show === undefined || ed.show === base.show;
-      if ((ed.op === "set" && valNoop && showNoop) || (ed.op === "remove" && !base.own)) { m.delete(param); if (!m.size) staged.delete(rowKey); }
+      if ((ed.op === "set" && !isValChanged(base, ed) && showNoop) || (ed.op === "remove" && !base.own)) { m.delete(param); if (!m.size) staged.delete(rowKey); }
     }
     function set(rowKey, param, value) {
       if (!byKey.has(rowKey) || !param) return false;
@@ -207,7 +207,7 @@ globalThis.WaffleParameterManager = (() => {
             if (base.own) push("value", "remove", base.value, base.libValue !== undefined ? base.libValue + " (library)" : "");
             continue;
           }
-          if (ed.value !== undefined && (ed.value !== base.value || (!base.own && !base.inherited && ed.value !== "")))
+          if (isValChanged(base, ed))
             push("value", base.exists ? "modify" : "add", base.exists ? base.value : "", ed.value);
           if (ed.show !== undefined && ed.show !== base.show)
             push("show", "visibility", base.show ? "Visible" : "Hidden", ed.show ? "Visible" : "Hidden");
@@ -240,18 +240,20 @@ globalThis.WaffleParameterManager = (() => {
           addSet(touchedByDoc, row.doc, row.item);
         } else if (row.kind === "document") {
           row.doc.sheet = row.doc.sheet && typeof row.doc.sheet === "object" ? row.doc.sheet : {};
-          row.doc.sheet.params = row.doc.sheet.params && typeof row.doc.sheet.params === "object" ? {...row.doc.sheet.params} : {};
+          row.doc.sheet.params = plainObj(row.doc.sheet.params);
           if (c.action === "remove") {
             delete row.doc.sheet.params[c.param];
             if (delObjKey(row.doc, "parameters", c.param)) addSet(docFields, row.doc, "parameters");
           } else {
             row.doc.sheet.params[c.param] = c.after;
-            if (row.doc.parameters && Object.hasOwn(row.doc.parameters, c.param)) { row.doc.parameters[c.param] = c.after; addSet(docFields, row.doc, "parameters"); }
+            if (row.doc.parameters && !Array.isArray(row.doc.parameters) && Object.hasOwn(row.doc.parameters, c.param)) {
+              row.doc.parameters[c.param] = c.after; addSet(docFields, row.doc, "parameters");
+            }
           }
           if (!Object.keys(row.doc.sheet.params).length) delete row.doc.sheet.params;
           addSet(docFields, row.doc, "sheet");
         } else {
-          project.parameters = project.parameters && typeof project.parameters === "object" && !Array.isArray(project.parameters) ? {...project.parameters} : {};
+          project.parameters = plainObj(project.parameters);
           if (c.action === "remove") delete project.parameters[c.param]; else project.parameters[c.param] = c.after;
           if (!Object.keys(project.parameters).length) delete project.parameters;
           projectTouched = true;
@@ -311,8 +313,11 @@ globalThis.WaffleParameterManager = (() => {
     const searchWrap = K.search({placeholder: "Filter rows…", label: "Filter rows", onInput: scheduleFilter});
     const search = searchWrap.input; search.spellcheck = false; searchWrap.classList.add("pm-search");
 
-    const addColInput = K.field({placeholder: "New parameter…", label: "New parameter name"});
-    addColInput.classList.add("ui-compact-field"); addColInput.spellcheck = false;
+    const compactField = (opts, onEnter) => {
+      const f = K.field(opts); f.classList.add("ui-compact-field"); f.spellcheck = false;
+      f.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); onEnter(); } });
+      return f;
+    };
     const runAddColumn = () => {
       const name = addColInput.value.trim();
       if (!name || BUILTIN_RE.test(name)) {
@@ -323,17 +328,15 @@ globalThis.WaffleParameterManager = (() => {
       addColInput.removeAttribute("aria-invalid");
       if (session.addColumn(name)) { addColInput.value = ""; render(); }
     };
+    const addColInput = compactField({placeholder: "New parameter…", label: "New parameter name"}, runAddColumn);
     addColInput.addEventListener("input", () => addColInput.removeAttribute("aria-invalid"));
-    addColInput.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); runAddColumn(); } });
 
     const fillColSel = K.select([], {label: "Column to fill"}); fillColSel.classList.add("ui-compact-field");
-    const fillVal = K.field({placeholder: "Fill value", label: "Fill value"}); fillVal.classList.add("ui-compact-field"); fillVal.spellcheck = false;
     const runFill = () => {
       const targets = pickedRows.size ? [...pickedRows] : visibleRows.map(r => r.key);
-      if (!fillColSel.value || !targets.length) return;
-      session.fillColumn(fillColSel.value, fillVal.value, targets); render();
+      if (fillColSel.value && targets.length) { session.fillColumn(fillColSel.value, fillVal.value, targets); render(); }
     };
-    fillVal.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); runFill(); } });
+    const fillVal = compactField({placeholder: "Fill value", label: "Fill value"}, runFill);
     const revertBtn = K.button("Revert all", {variant: "quiet", size: "sm", run: () => { session.revertAll(); render(); }});
     toolbar.append(searchWrap, addColInput, K.button("Add column", {size: "sm", run: runAddColumn}), el("span", null, "ui-toolbar-spacer"), fillColSel, fillVal, K.button("Fill", {size: "sm", run: runFill}), revertBtn);
 

@@ -3,12 +3,10 @@
 // headless find_similar command on a schematic. Uses the shipped sample and the real Altium
 // fixture (tests/fixtures/altium/pidp11-io-expander, BSD-2-Clause; see its NOTICE).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const f of ["model", "parts", "sch-objects", "hierarchy", "sch-import", "pcb-pours", "pcb-import", "altium-rules", "source-file", "io",
-  "pcb-appearance", "rules", "pcb-edit", "legacy-command-contract", "commands-headless", "sch-similar"])
-  require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+const {load, defsOf} = require("./support/helpers.cjs");
+load(["model", "parts", "sch-objects", "hierarchy", "sch-import", "pcb-pours", "pcb-import", "altium-rules", "source-file", "io",
+  "pcb-appearance", "rules", "pcb-edit", "legacy-command-contract", "commands-headless", "sch-similar"], {cfb: true});
 const A = Waffle, S = WaffleSchSimilar;
-const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 const crit = (o = {}) => ({sheet: "same", ...o});
 
 // ---------------------------------------------------------------- sample project

@@ -273,11 +273,10 @@ globalThis.WaffleSchAuthor = (() => {
         }
         fail("cutouts[" + idx + "]: expected a polygon [[x,y],...], {rect:[x0,y0,x1,y1]}, or segment contour.");
       };
-      let contour;
-      if (a.rect != null) contour = BS.fromPolygon(rectPts(a.rect)).contour;
-      else if (a.points != null) contour = BS.fromPolygon(polyPts(a.points)).contour;
-      else if (a.contour != null) contour = parseContour(a.contour);
-      else {
+      let contour = a.rect != null ? BS.fromPolygon(rectPts(a.rect)).contour
+        : a.points != null ? BS.fromPolygon(polyPts(a.points)).contour
+        : a.contour != null ? parseContour(a.contour) : null;
+      if (!contour) {
         const cur = BS.fresh(doc);
         if (cur) contour = cur.contour.map(s => ({...s}));
         else if (Array.isArray(doc.outline) && doc.outline.length >= 3 && A.validOutline(doc.outline)) contour = BS.fromPolygon(doc.outline).contour;

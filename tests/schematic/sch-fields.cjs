@@ -1,12 +1,10 @@
 "use strict";
 // Part text fields (sch-fields.js) and imported pin numbers (sch-appearance.js pinText).
 const assert=require("node:assert/strict");
-const {appFile}=require("../support/app-source-paths.cjs");
-globalThis.CFB=require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
-for(const file of ["model","parts","sch-import","io","source-file","spatial","pcb-appearance","sch-appearance","canvas","sch-objects","sch-fields",
-  "format-2-codec","format-2-units","format-2-values","format-2-model"])require(appFile(file+".js"));
+const {load,close}=require("./support/helpers.cjs");
+load(["model","parts","sch-import","io","source-file","spatial","pcb-appearance","sch-appearance","canvas","sch-objects","sch-fields",
+  "format-2-codec","format-2-units","format-2-values","format-2-model"],{cfb:true});
 const A=Waffle,S=WaffleSchAppearance,F=WaffleSchFields,M=WaffleFormat2Model,F2=WaffleFormat2;
-const close=(a,b,tol=1e-6,what="")=>assert.ok(Math.abs(a-b)<=tol,what+": expected "+a+" ≈ "+b);
 
 // A context that records where each string is painted: the anchor, the angle and the baseline offset.
 function recorder(){

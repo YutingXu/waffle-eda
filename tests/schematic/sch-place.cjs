@@ -3,10 +3,10 @@
 // schplace integration patches (model.js world() honours part.mirror; sch-objects.js keeps
 // the tool armed without a dialog and exposes the floating object).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "kicad-export", "kicad-schematic", "sch-place"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const {load, defsOf: defsFor} = require("./support/helpers.cjs");
+load(["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "kicad-export", "kicad-schematic", "sch-place"]);
 const A = Waffle, S = WaffleSchObjects, P = WaffleSchPlace;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r"), C = WaffleParts.catalogue.find(d => d.id === "std-c");
-const defsFor = p => new Map(p.library.map(d => [d.id, d]));
 function blank() {const p = A.project("SCH", WaffleParts.catalogue); return {p, sch:p.documents[0]};}
 const pinAt = (part, def, n) => A.pins(part, def, "schematic").find(q => q.number === String(n)).at.map(v => +v.toFixed(4));
 const near = (a, b, msg) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6, msg + ": " + JSON.stringify(a) + " vs " + JSON.stringify(b));

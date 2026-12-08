@@ -66,9 +66,10 @@ globalThis.WafflePCBList = (() => {
   ];
   const FIELD = Object.fromEntries(FIELDS.map(f => [f.key, f]));
 
+  const fieldAllowed = (f, doc) => !!f && !(f.pcb && doc?.kind === "schematic") && !(f.sch && doc?.kind === "pcb");
   function editable(field, item, doc) {
     const f = FIELD[field];
-    if (!item || !f?.edit?.includes(item.kind) || (f.pcb && doc?.kind === "schematic") || (f.sch && doc?.kind === "pcb")) return false;
+    if (!item || !f?.edit?.includes(item.kind) || !fieldAllowed(f, doc)) return false;
     if ((field === "net" && item.kind === "polygon" && item.cutout) || (field === "name" && isRichTextFrame(item))) return false;
     if (field === "rotation") return canRotate(item, doc);
     return !((field === "w" || field === "h") && item.kind === "blanket" && Array.isArray(item.points));
@@ -104,7 +105,7 @@ globalThis.WafflePCBList = (() => {
   function apply(doc, defs, ids, field, text, {unit = "mm", layers = null, touched = null} = {}) {
     const f = FIELD[field], U = A().units, want = new Set(ids), res = {changed: 0, skipped: 0, errors: []};
     const err = m => { res.errors.push(m); return res; };
-    if (!f?.edit || (f.pcb && doc?.kind === "schematic") || (f.sch && doc?.kind === "pcb")) return err("“" + (f?.label || field) + "” cannot be edited.");
+    if (!f?.edit || !fieldAllowed(f, doc)) return err("“" + (f?.label || field) + "” cannot be edited.");
     const raw = String(text ?? "").trim();
     let num = null, boolVal = null;
     if (f.length) {
@@ -201,7 +202,7 @@ globalThis.WafflePCBList = (() => {
         case "x": case "y":
           if (i.kind === "part") moved = A().transformPart(doc, i, def, {[field]: num}, undefined, {defs});
           else if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3)
-            A().moveItem(i, field === "x" ? num - (i.x || 0) : 0, field === "y" ? num - (i.y || 0) : 0);
+            A().moveItem(i, field === "x" ? num - i.points[0][0] : 0, field === "y" ? num - i.points[0][1] : 0);
           else i[field] = num;
           break;
         case "rotation":
@@ -381,10 +382,11 @@ globalThis.WafflePCBList = (() => {
     const curId = host.doc()?.id, curIds = list.filter(x => picked.has(rowKey(x)) && (!x.docId || x.docId === curId)).map(x => x.id);
     if (!requireNonEmpty || curIds.length) host.select(curIds);
   }
+  const togglePick = k => { if (picked.has(k)) picked.delete(k); else picked.add(k); };
   function clickRow(r, c, e) {
     const row = list[r]; if (!row) return;
     if (e.shiftKey && list[activeR]) for (let k = Math.min(activeR, r), end = Math.max(activeR, r); k <= end; k++) picked.add(rowKey(list[k]));
-    else if (e.ctrlKey || e.metaKey) { const k = rowKey(row); if (picked.has(k)) picked.delete(k); else picked.add(k); }
+    else if (e.ctrlKey || e.metaKey) togglePick(rowKey(row));
     else picked = new Set([rowKey(row)]);
     activeR = r; activeC = c;
     if (state.scope !== "selection") { if (row.docId && row.docId !== host.doc()?.id) host.selectDocument?.(row.docId); selectPickedOnCurrentDoc(true); }
@@ -400,7 +402,7 @@ globalThis.WafflePCBList = (() => {
       if (e.shiftKey && mv[0] && list[activeR]) picked.add(rowKey(list[activeR]));
       ui.grid.scrollTo(activeR); refresh(); return;
     }
-    if (e.key === " " && list[activeR]) { stop(); const k = rowKey(list[activeR]); if (picked.has(k)) picked.delete(k); else picked.add(k); if (state.scope !== "selection") selectPickedOnCurrentDoc(); refresh(); return; }
+    if (e.key === " " && list[activeR]) { stop(); togglePick(rowKey(list[activeR])); if (state.scope !== "selection") selectPickedOnCurrentDoc(); refresh(); return; }
     if ((e.key === "a" || e.key === "A") && (e.ctrlKey || e.metaKey)) { stop(); picked = new Set(list.map(rowKey)); refresh(); return; }
     if (e.key === "F2" || e.key === "Enter") { stop(); beginEdit(activeR, activeC); return; }
     if (e.key === "Escape") { stop(); if (picked.size) { picked.clear(); refresh(); } else toggle(false); return; }
@@ -411,7 +413,7 @@ globalThis.WafflePCBList = (() => {
   const targetsFor = row => picked.has(rowKey(row)) && picked.size > 1 ? list.filter(x => picked.has(rowKey(x))) : [row];
   function beginEdit(r, c, initial) {
     const row = list[r], f = columns()[c];
-    if (!row || !f || !editable(f.key, row.item, host?.doc?.())) { host.info(f ? "“" + f.label + "” is read-only for " + (FIELD.kind.read(row || {}) || "this object") + "." : ""); return; }
+    if (!row || !f || !editable(f.key, row.item, host?.doc?.())) { host.info(f ? "“" + f.label + "” is read-only for " + (FIELD.kind.read(row?.item || {}) || "this object") + "." : ""); return; }
     activeR = r; activeC = c; ui.grid.refresh();
     const td = ui.tbody.querySelector('tr[data-r="' + r + '"] td[data-c="' + c + '"]');
     if (!td) return;
@@ -425,7 +427,7 @@ globalThis.WafflePCBList = (() => {
     const finish = commit => { if (editor !== input) return; editor = null; if (commit) set(targetsFor(row), f.key, input.value); refresh(); ui.scroller.focus({preventScroll: true}); };
     input.addEventListener("keydown", e => {
       e.stopPropagation();
-      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); finish(true); if (e.key === "Tab") { activeC = Math.min(columns().length - 1, activeC + (e.shiftKey ? -1 : 1)); refresh(); } }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); finish(true); if (e.key === "Tab") { activeC = Math.max(0, Math.min(columns().length - 1, activeC + (e.shiftKey ? -1 : 1))); refresh(); } }
       else if (e.key === "Escape") { e.preventDefault(); finish(false); }
     });
     input.addEventListener("blur", () => finish(true));

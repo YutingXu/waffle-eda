@@ -143,7 +143,13 @@ globalThis.WafflePartChoices = (() => {
   // ------------------------------------------------------------------ shared compact UI editor
   function renderEditor(container, opts) {
     const doc = container?.ownerDocument || document, K = globalThis.WaffleUIKit;
-    const el = (tag, text, cls, attrs) => WaffleNavCommon.elWithAttributes(tag, text, cls, attrs);
+    const el = (tag, text, cls, attrs) => {
+      const n = doc.createElement(tag);
+      if (text != null) n.textContent = text;
+      if (cls) n.className = cls;
+      if (attrs) for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+      return n;
+    };
     const {choices = [], onSave, relatedAlternates = [], compact = false} = opts;
     container.replaceChildren();
     const wrap = el("div", null, "pc-editor"), list = stripDerived(choices);
@@ -159,7 +165,7 @@ globalThis.WafflePartChoices = (() => {
         if (c.supplier || c.supplierPn || c.note) main.append(el("span", [c.supplier, c.supplierPn, c.note].filter(Boolean).join(" · "), "pc-sub"));
         if (!compact) {
           const stSel = el("select", null, "ui-compact-field pc-status-sel", {"aria-label": "Status for " + c.mpn});
-          for (const st of STATUSES) stSel.add(new Option(STATUS_LABELS[st], st));
+          for (const st of STATUSES) stSel.append(Object.assign(el("option", STATUS_LABELS[st]), {value: st}));
           stSel.value = c.status;
           stSel.onchange = () => onSave(list.map((x, i) => i === idx ? {...x, status: stSel.value} : x), "update status for " + c.mpn);
           acts.append(stSel);
@@ -207,8 +213,11 @@ globalThis.WafflePartChoices = (() => {
     form.append(...Object.values(inputs), Object.assign(K.button("Add choice", {size: "sm"}), {type: "submit"}));
     wrap.append(form);
 
-    const existingKeys = new Set(list.map(c => normMpn(c.mpn)));
-    const importable = (relatedAlternates || []).filter(r => r?.kind === "alternate" && r.mpn && !existingKeys.has(normMpn(r.mpn)));
+    const existingKeys = new Set(list.map(c => normMpn(c.mpn))), importable = [];
+    for (const r of relatedAlternates || []) {
+      const k = r?.kind === "alternate" && r.mpn ? normMpn(r.mpn) : "";
+      if (k && !existingKeys.has(k)) { existingKeys.add(k); importable.push(r); }
+    }
     if (importable.length) wrap.append(K.button("Import " + importable.length + " from related components", {
       variant: "quiet", size: "sm", run: () => onSave([...list, ...importable.map((r, i) => ({
         id: makeId(), mpn: r.mpn, manufacturer: r.manufacturer || undefined, rank: list.length + i + 1, status: "alternate", note: r.note || undefined

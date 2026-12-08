@@ -4,10 +4,10 @@
 // KiCad export and the placement tool state machine. Needs the sch-integration patches
 // (model.js connectivity and validation hooks).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "erc", "messages", "bom", "kicad-export", "kicad-schematic"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const {load, defsOf: defsFor} = require("./support/helpers.cjs");
+load(["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "erc", "messages", "bom", "kicad-export", "kicad-schematic"]);
 const A = Waffle, S = WaffleSchObjects, E = WaffleERC;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
-const defsFor = p => new Map(p.library.map(d => [d.id, d]));
 function blank(name = "SCH") {const p = A.project(name, WaffleParts.catalogue); return {p, sch:p.documents[0], pcb:p.documents[1]};}
 function place(doc, ref, x, y) {const part = {id:A.id(), kind:"part", def:R.id, ref, value:"10k", link:A.id(), x, y, angle:0, pinNets:{}}; doc.items.push(part); return part;}
 const pin = (part, n) => A.pins(part, R, "schematic").find(p => p.number === String(n)).at;

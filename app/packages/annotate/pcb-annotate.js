@@ -44,16 +44,17 @@ globalThis.WafflePCBAnnotate = (() => {
     return (a, b) => { const d = by(a, b); return (Math.abs(d) < 1e-6 ? 0 : d) || natural(a.current, b.current) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); };
   }
 
+  const pickKey = (list, val, fb) => list.some(o => o.key === val) ? val : fb;
+  const posInt = (v, fb) => Number.isInteger(v) && v > 0 ? v : fb;
+  const pcbDocs = p => (p.documents || []).filter(d => d.kind === "pcb");
+
   function planPCB(project, boardId, options = {}) {
     const a = A(), board = boardOf(project, boardId);
     if (!board) throw Error("Choose a board layout from this project.");
-    const order = ORDERS.some(o => o.key === options.order) ? options.order : "across-down";
-    const sides = SIDE_MODES.some(s => s.key === options.sides) ? options.sides : "top-then-bottom";
-    const scope = SCOPES.some(s => s.key === options.scope) ? options.scope : "all";
-    const action = ["annotate", "update", "none"].includes(options.action) ? options.action : "annotate";
+    const order = pickKey(ORDERS, options.order, "across-down"), sides = pickKey(SIDE_MODES, options.sides, "top-then-bottom");
+    const scope = pickKey(SCOPES, options.scope, "all"), action = ["annotate", "update", "none"].includes(options.action) ? options.action : "annotate";
     const band = typeof options.band === "number" && Number.isFinite(options.band) && options.band >= 0 ? options.band : 2.5;
-    const startIndex = Number.isInteger(options.startIndex) && options.startIndex > 0 ? options.startIndex : 1;
-    const bottomStart = Number.isInteger(options.bottomStartIndex) && options.bottomStartIndex > 0 ? options.bottomStartIndex : null;
+    const startIndex = posInt(options.startIndex, 1), bottomStart = posInt(options.bottomStartIndex, null);
     const suffix = typeof options.suffix === "string" ? options.suffix.trim() : "";
     const selected = new Set(options.selected || []), defs = new Map((project.library || []).map(d => [d.id, d])), issues = new Set();
 
@@ -365,11 +366,11 @@ globalThis.WafflePCBAnnotate = (() => {
       if (duplicateKeys().size) return;
       const touched = [{fields: ["multichannel"]}];
       ctx.edit(() => {
-        const beforeRefs = new Map();
-        for (const doc of project.documents || []) if (doc.kind === "pcb") for (const it of doc.items) if (it.kind === "part") beforeRefs.set(it, it.ref);
+        const boards = pcbDocs(project), beforeRefs = new Map();
+        for (const doc of boards) for (const it of doc.items) if (it.kind === "part") beforeRefs.set(it, it.ref);
         for (const r of rows) { const val = (drafts.get(keyOf(r)) || "").trim(); mc.setOverride(project, r.instanceId, r.partKey, val && val !== r.formula ? val : null); }
         mc.renameChannels(project, "*");
-        for (const doc of project.documents || []) if (doc.kind === "pcb") {
+        for (const doc of boards) {
           const changed = doc.items.filter(it => it.kind === "part" && beforeRefs.get(it) !== it.ref);
           if (changed.length) touched.push({doc, items: changed});
         }
