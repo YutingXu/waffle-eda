@@ -8,6 +8,7 @@
 //   order      shuffling the items changes no signature and no stored byte of a full repour
 //   version 4  a board saved with version 4 opens current; an edit stales its pour; a refill
 //              writes version 5; a pour whose saved signature no longer holds reads stale
+//   record     the words fastHasher.record keeps for a value (rowTerms), mixed later, are value() of it
 const assert = require("node:assert/strict");
 for (const name of ["model", "spatial", "pcb-appearance", "pcb-pours", "rules", "board-shape", "polygon-pour"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
@@ -104,6 +105,33 @@ test("mirror: kept sums equal a fresh signing, by difference, also after a pass 
   assert.deepEqual(drain(sign()), fresh(), "after a pass that stopped");
   edit("via-5", -1.9, .6);
   assert.deepEqual(drain(sign()), fresh(), "and the edit after it");
+});
+
+// A value as rows give them: connect keys and styles (strings), relief numbers (a list), gaps (numbers).
+let seed = 4242;
+const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296, pick = n => Math.floor(rnd() * n);
+const styles = ["relief", "direct", "none", "polygon", "thermal"];
+function someValue(depth = 0) {
+  const k = pick(depth > 1 ? 4 : 7);
+  if (k === 0) return +(rnd() * 3).toFixed(4);
+  if (k === 1) return styles[pick(styles.length)];
+  if (k === 2) return "U" + pick(40) + "." + pick(9);
+  if (k === 3) return [true, false, null, undefined][pick(4)];
+  if (k === 4) return Array.from({length: pick(4)}, () => someValue(depth + 1));
+  if (k === 5) return {width: rnd(), entries: pick(5), style: styles[pick(5)], sourceDrillTool: "ignored " + pick(9)};
+  return -pick(1e6) / 7;
+}
+test("record: the words kept for a value, mixed later, are value() of it", () => {
+  for (const precise of [false, true]) for (let n = 0; n < 400; n++) {
+    const v = n < 8 ? [0, -0, NaN, Infinity, "", "a", [], {}][n] : someValue();
+    const a = P._internal.fastHasher(precise), b = P._internal.fastHasher(precise), out = [];
+    a.mix(n); b.mix(n);
+    const start = b.words();
+    a.value(v); b.record(v, out);
+    assert.deepEqual(b.words(), start, "record mixes nothing");
+    for (const x of Int32Array.from(out)) b.mix(x);
+    assert.deepEqual(b.words(), a.words(), "value " + JSON.stringify(v) + (precise ? " (project precision)" : ""));
+  }
 });
 
 console.log(passed + " pour-signature-version tests passed");

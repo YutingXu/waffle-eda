@@ -195,7 +195,8 @@ function workerRefill(ed, doc, mirror, area, mirrorSignatures, resend, hold) {
 const prepared = {mended: 0, stands: 0, full: 0};
 function holder() {
   const table = I.scopeTable();
-  let jobs = 0, log = null;
+  const hold = {log: null, unlisted: false};
+  let jobs = 0;
   return (area, doc, defs, project, extra, unlisted = false) => {
     Object.assign(area, extra);
     const ids = area.changedItems instanceof Set && Array.isArray(area.dirtyBoxes) ? area.changedItems : null, items = new Map();
@@ -203,17 +204,8 @@ function holder() {
     if (ids) for (const i of doc.items) if (ids.has(i.id)) items.set(i.id, i);
     const touched = table ? I.scopeTouched(table, doc, defs, project, ids ? {ids, items} : null) : null;
     if (touched) { for (const id of touched) ids.add(id); area.narrowed = true; }
-    const seq = ++jobs, listed = !!area.narrowed && !!log && !unlisted;
-    if (listed) log.push({seq, ids: new Set(ids)}); else log = [];
-    area.seq = seq;
-    const entries = log;
-    if (area.narrowed) area.since = from => {
-      if (from == null || from >= seq || !entries.length || entries[0].seq > from + 1) return null;
-      const all = new Set(), rows = [], boxes = [];
-      for (const e of entries) if (e.seq > from) for (const id of e.ids) all.add(id);
-      for (const i of doc.items) if (all.has(i.id)) { rows.push(i); boxes.push(I.itemBox(i, defs)); }
-      return {ids: all, rows, boxes};
-    };
+    hold.unlisted = unlisted;
+    I.logJob(hold, area, ++jobs, doc, defs, id => { const k = doc.items.findIndex(i => i.id === id); return k < 0 ? null : k; });
   };
 }
 // The mirror as live-pour-worker.js keeps it: one board object; a row the journal names is replaced
@@ -240,12 +232,12 @@ function keptMirror() {
     forget() { basis.clear(); }
   };
 }
-function run(label, project, {seed, steps, worker = false, resend = false, held = false, kinds = null, kept = false}) {
+function run(label, project, {seed, steps, worker = false, resend = false, kinds = null, kept = false}) {
   const ed = editor(project), docOf = e => e.project.documents.find(d => d.kind === "pcb"), list = ops(docOf).filter(k => !kinds || kinds.test(k[0])), r = rng(seed);
   // The worker's area state (live-pour-worker.js): sessions, the changed items and their old and new boxes.
   const area = {sessions: new Map(), dirtyBoxes: null, changedItems: null}, rows = new Map(), mirrorSignatures = new WeakMap();
   let chained = 0;
-  const hold = held ? holder() : null, keeper = kept ? keptMirror() : null;
+  const keeper = kept ? keptMirror() : null;
   // The worker's mirror: a fresh row for every item the journal names (all of them without a journal).
   const mirrorOf = (doc, ids) => ({...doc, items: doc.items.map(i => {
     let m = rows.get(i.id);
@@ -279,10 +271,8 @@ function run(label, project, {seed, steps, worker = false, resend = false, held 
       assert.deepEqual(PP.inspectCopper(doc, defs, {project: ed.project}).stale, [], label + " seed " + seed + " step " + step + ": stale after the worker's jobs");
       at = U.changed(doc, at).seq;
     } else {
-      if (hold) hold(area, doc, defs, ed.project);
       inc = PP.repourAll(doc, defs, {project: ed.project, reuse: false, area});
       regions = inc.regions; signatures = inc.signatures;
-      if (hold) for (const s of Object.values(inc.stats.polygons)) { const p = s?.preparedItems; if (p) { prepared[p.mended ? "mended" : p.stands ? "stands" : "full"]++; if (p.full) prepared[p.full] = (prepared[p.full] || 0) + 1; } }
     }
     const full = PP.repourAll(doc, defs, {project: ed.project, reuse: false});
     assert.equal(inc.failed.length, 0, label + " seed " + seed + " step " + step + ": failed " + JSON.stringify(inc.failed));
@@ -316,7 +306,7 @@ let passed = 0;
 // ONLY_TEST=text runs the tests whose name holds it (and skips the summary's own check).
 const only = process.env.ONLY_TEST || "";
 // The tests run as two suites, each within a suite's time limit: this file's own, and
-// tests/pcb/pour-area-kept.cjs for the two that go through a holder kept as the refill worker keeps one.
+// tests/pcb/pour-area-kept.cjs for the one that goes through a holder kept as the refill worker keeps one.
 const part = process.env.POUR_AREA_PART === "kept" ? "kept" : "area";
 const test = (name, fn, group = "area") => { if (group !== part || only && !name.includes(only)) return; fn(); passed++; console.log("ok - " + name); };
 // SEEDS=n extra seeds per board, from 100, 200, ... plus SEED_BASE.
@@ -336,16 +326,6 @@ test("the board sent whole before every job, the sessions kept: stored copper eq
   for (const seed of [71, ...(quick ? [] : [72]), ...more(800)]) run("via grid, resent", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true, resend: true});
   for (const seed of [81, ...more(900)]) run("board 40, resent, every pour", bench(40), {seed, steps: quick ? 10 : 20, resend: true});
 });
-test("a holder that lists each job's changed rows: pours stand or are mended, and equal a full repour", () => {
-  for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [91, 92, ...(quick ? [] : [93, 94, 95, 96]), ...more(1000)]) run("board 40, listed", bench(40), {seed, steps: +process.env.STEPS || (quick ? 12 : 30), held: true});
-  for (const seed of process.env.VIA_SEED ? [+process.env.VIA_SEED] : [97, 98, ...(quick ? [] : [99, 110]), ...more(1100)]) run("via grid, listed", viaGrid(), {seed, steps: +process.env.STEPS || (quick ? 12 : 30), held: true});
-  // Mostly moves, as an editor's session is: the changed row gives each pour as many shapes as before.
-  const moves = /^(move|rotate|bend|track width|undo|redo|net change|connect style)/;
-  for (const seed of [111, 112, ...(quick ? [] : [113, 114]), ...more(1200)]) run("board 40, listed moves", bench(40), {seed, steps: +process.env.STEPS || (quick ? 16 : 40), held: true, kinds: moves});
-  for (const seed of [121, ...(quick ? [] : [122]), ...more(1300)]) run("via grid, listed moves", viaGrid(), {seed, steps: +process.env.STEPS || (quick ? 16 : 40), held: true, kinds: moves});
-  console.log("  preparations: " + JSON.stringify(prepared));
-  assert.ok(prepared.mended > 20 && prepared.full > 5 && prepared.stands > 20, "the changed rows of a pour were mended, and prepared in full where they could not be: " + JSON.stringify(prepared));
-}, "kept");
 test("the worker's jobs on a mirror kept as the worker keeps it (rows replaced in place, the log, the signing's table of rows)", () => {
   const before = {...prepared};
   for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [131, 132, ...(quick ? [] : [133, 134]), ...more(1400)]) run("board 40, kept mirror", bench(40), {seed, steps: +process.env.STEPS || (quick ? 12 : 25), worker: true, kept: true});
@@ -353,7 +333,8 @@ test("the worker's jobs on a mirror kept as the worker keeps it (rows replaced i
   const moves = /^(move|rotate|bend|track width|undo|redo|net change)/;
   for (const seed of [151, ...(quick ? [] : [152]), ...more(1600)]) run("board 40, kept mirror, moves", bench(40), {seed, steps: quick ? 16 : 40, worker: true, kept: true, kinds: moves});
   console.log("  preparations: " + JSON.stringify(Object.fromEntries(Object.entries(prepared).map(([k, n]) => [k, n - (before[k] || 0)]))));
-  assert.ok(prepared.mended - before.mended > 10 && prepared.stands - before.stands > 10, "the worker's jobs mended and kept preparations");
+  assert.ok(prepared.mended - before.mended > 10 && prepared.stands - before.stands > 10 && prepared.full - before.full > 5,
+    "the worker's jobs mended and kept preparations, and prepared in full where they could not: " + JSON.stringify(prepared));
 }, "kept");
 test("larger board (6,400 objects)", () => {
   for (const seed of [21, ...(quick ? [] : [22]), ...more(200)]) run("board 80", bench(80), {seed, steps: quick ? 5 : 10});

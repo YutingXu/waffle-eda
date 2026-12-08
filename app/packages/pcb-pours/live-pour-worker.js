@@ -67,22 +67,22 @@
       lastRow = row;
     }
   }
-  const NONE = new Map();
   // Which solves keep what they solved between refills (the key of the pour's cache in its solve
   // worker). Stage 1: its input is the pour's every object and an edit changes a few of its
   // components. Stage 2: the components of its two overlays, and each island's shaping (PourCore
-  // shapedSolve). Stage 3's first solve: the spokes against the obstacles round them are hundreds of
-  // small components (773 in a 100,000-object pour, none over a tenth of it). The join of stage 3
-  // (part 1, ":3j"): the islands its spokes touch with the pieces that join them, most of it one
-  // component that an edit away from it leaves as it was (AFC's largest pour: 31 -> 15 ms a refill).
+  // shapedSolve). Stage 3's first solve: the spokes against the obstacles round them, hundreds of
+  // small components. The join of stage 3 (part 1, ":3j"): the islands its spokes touch with the
+  // pieces that join them, mostly one component that an edit away from it leaves as it was.
   const keyOf = ({id, stage, part}) => id == null ? null : stage === 1 ? id + ":1" : stage === 2 ? id + ":2" : stage === 3 ? id + (part ? ":3j" : ":3") : null;
   // A refill that did not finish leaves the sessions and the signed rows (area.basis) of an unknown
   // revision: the next refill solves and signs in full.
   const forget = () => { area?.sessions.clear(); area?.basis?.clear(); };
+  // Something other than listed item edits reached the mirror: nothing signed or logged is vouched for.
+  const unlist = () => { area?.basis?.clear(); if (area) area.unlisted = true; };
   // The refill's solve workers. The refill worker prepares and finishes every stale pour; their
-  // solves, the long part, go to SOLVERS workers at once. A pour's stage 1 always goes to the same
-  // one, which keeps its solved components between refills (polygon-pour.js stickySolveSource). Without
-  // nested workers (or with too few cores) the pours are solved here one after another, as before.
+  // solves, the long part, go to SOLVERS workers, each solve key homed on one that keeps its solved
+  // components between refills (polygon-pour.js stickySolveSource). Without nested workers (or with
+  // too few cores) the pours are solved here one after another.
   const SOLVERS = 6;
   let solvers = null, solverStats = null;
   function solverPool(P) {
@@ -94,10 +94,13 @@
       const source = P._internal.stickySolveSource?.();
       if (!source) return null;
       const url = G.URL.createObjectURL(new G.Blob([source], {type:"text/javascript"}));
-      let sequence = 0;
-      const lost = () => { for (const slot of slots) { for (const job of slot.jobs.values()) job.no(Error("worker")); slot.jobs.clear(); try { slot.w.terminate(); } catch { /* gone */ } } solvers = false; };
-      const slots = Array.from({length:n}, () => {
-        const w = new G.Worker(url), jobs = new Map(), slot = {w, jobs, load:0, began:0, expect:0};
+      let sequence = 0, dead = false;
+      const stop = slot => { for (const job of slot.jobs.values()) job.no(Error("worker")); slot.jobs.clear(); try { slot.w.terminate(); } catch { /* gone */ } };
+      // A worker that fails takes the pool with it: solves still asked of it fail at once, and the next
+      // refill solves here again.
+      const lost = () => { dead = true; for (const slot of slots) stop(slot); solvers = false; };
+      const start = slot => {
+        const w = slot.w = new G.Worker(url), jobs = slot.jobs;
         w.onmessage = e => {
           const job = jobs.get(e.data.id);
           if (!job) return;
@@ -106,10 +109,9 @@
           if (e.data.stats && solverStats) for (const [k, v] of Object.entries(e.data.stats)) solverStats[k] = (solverStats[k] || 0) + v;
           if (e.data.error) job.no(Error(e.data.error)); else job.ok(e.data.result);
         };
-        // A worker that fails takes the pool with it: the next refill solves here again.
         w.onerror = e => { e?.preventDefault?.(); lost(); };
-        return slot;
-      });
+      };
+      const slots = Array.from({length:n}, () => { const slot = {w:null, jobs:new Map(), load:0, began:0, expect:0}; start(slot); return slot; });
       // Each solve key (a pour's stage) keeps the worker it was first given, where its cache is: the
       // one then carrying the least, by the shapes of the tasks of its keys. A task of no key goes to
       // the worker with the fewest solves waiting. What a key's solve costs is learnt from its worker's
@@ -140,8 +142,10 @@
         free(i) { return slots[i].jobs.size === 0; },
         left(i) { const s = slots[i]; return s.jobs.size ? Math.max(0, s.expect - (performance.now() - s.began)) : 0; },
         cost(route) { const at = route && home.get(keyOf(route)); return at ? {warm:at.warm, cold:at.cold} : null; },
-        // to: a worker to solve on instead of the key's own (which it then moves to).
+        // to: a worker to solve on instead of the key's own (which it then moves to). cancel(true): the
+        // solve ran past its budget, so its worker is replaced (its caches go; they are by content).
         run(task, transfer, progress, retry, route, to) {
+          if (dead) return Object.assign(Promise.reject(Error("worker")), {cancel() {}});
           const id = ++sequence, key = route ? keyOf(route) : null, at = key ? homeOf(key, task) : null, there = to != null ? slots[to] : null;
           const moving = !!at && !!there && there !== at.slot;
           if (moving) move(key, at, there);
@@ -150,7 +154,10 @@
           let cancel;
           const answer = new Promise((ok, no) => {
             slot.jobs.set(id, {ok, no, at});
-            cancel = () => { if (slot.jobs.delete(id)) no(Object.assign(Error("cancelled"), {cancelled:true})); };
+            cancel = hard => {
+              if (!slot.jobs.has(id)) return;
+              if (hard) { stop(slot); start(slot); } else { slot.jobs.delete(id); no(Object.assign(Error("cancelled"), {cancelled:true})); }
+            };
             slot.w.postMessage({id, task, key}, transfer || []);
           });
           return Object.assign(answer, {cancel});
@@ -209,38 +216,17 @@
       const touched = P._internal.scopeTouched(scopes, doc, defs, project, ids ? {ids, items} : null, {project, ruleSet});
       if (touched) { for (const id of touched) ids.add(id); useArea.narrowed = true; }
     }
-    // The jobs' changed rows (the edited ones and the ones the kit named), kept while every job
-    // names its own: a pour prepared some jobs ago asks what changed since (since(seq): the ids, and
-    // the rows still on the board as they are now, each with its box), to learn that no changed row
-    // gives it anything or to prepare only the changed ones again (prepareSteps). A job that does not
-    // list its changes, or one after anything else reached the mirror (definitions, fields, the
-    // project), starts the log again after itself: nothing prepared before it is vouched for.
-    const seq = ++jobs, listed = !!useArea.narrowed && !area.unlisted && !!area.log;
-    if (listed) { area.log.push({seq, ids:useArea.changedItems}); if (area.log.length > 32) area.log.shift(); }
-    else area.log = [];
-    area.unlisted = false;
-    useArea.seq = seq;
-    // (The design rule worker reads the changed rows for its own checks: its lists are not a refill's.)
-    if (useArea.narrowed && !G.WaffleDRCWorker) {
-      const log = area.log, memo = new Map();
-      useArea.since = from => {
-        if (from == null || from >= seq || !log.length || log[0].seq > from + 1) return null;
-        let answer = memo.get(from);
-        if (answer) return answer;
-        let ids = useArea.changedItems;
-        if (from < seq - 1) { ids = new Set(); for (const e of log) if (e.seq > from) for (const id of e.ids) ids.add(id); }
-        const at = index(doc.items), rows = [], boxes = [];
-        for (const id of ids) { const k = at.get(id); if (k != null) { rows.push(doc.items[k]); boxes.push(P._internal.itemBox(doc.items[k], defs)); } }
-        memo.set(from, answer = {ids, rows, boxes});
-        return answer;
-      };
-    }
+    // The jobs' changed rows, logged (polygon-pour.js logJob); the design rule worker reads the
+    // changed rows for its own checks: its lists are not a refill's.
+    P._internal.logJob(area, useArea, ++jobs, doc, defs, id => index(doc.items).get(id), !G.WaffleDRCWorker);
     useArea.basis = area.basis ??= new Map();
-    // For the table of rows the signing keeps with it (polygonBasisSteps): a stamp that changes when
-    // the list gains, loses or moves a row, and each row's place in the list.
-    if (!G.WaffleDRCWorker) { useArea.order = order; useArea.position = id => index(doc.items).get(id); }
-    // Every edited row's box, before and after, is in dirtyBoxes (edited; not in the design rule worker).
-    useArea.rowBoxes = !G.WaffleDRCWorker && Array.isArray(useArea.dirtyBoxes);
+    if (!G.WaffleDRCWorker) {
+      // For the table of rows the signing keeps with it (polygonBasisSteps): a stamp that changes when
+      // the list gains, loses or moves a row, and each row's place in the list.
+      useArea.order = order; useArea.position = id => index(doc.items).get(id);
+      // Every edited row's box, before and after, is in dirtyBoxes (edited).
+      useArea.rowBoxes = Array.isArray(useArea.dirtyBoxes);
+    }
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
     // establish which sessions were updated, so the next job must use a full solve.
     area.dirtyBoxes = []; area.changedItems = new Set(); pending = null;
@@ -263,11 +249,8 @@
           let solved;
           // A pour's independent components keep their solved boundaries between refills, by content:
           // a full solve then solves only the components an edit changed (PourCore componentBatch).
-          const key = keyOf(r.value);
-          const cache = key ? {previous:components.get(key) || NONE, next:new Map(), content:true, stats:windowed, witness:key.endsWith(":1")} : null;
-          try { solved = P._internal.core.solve(r.value.task, cache); }
+          try { solved = P._internal.core.keptSolve(r.value.task, components, keyOf(r.value), windowed); }
           catch (error) {r = g.throw(error);continue;}
-          if (key) { if (cache.next.size) components.set(key, cache.next); else components.delete(key); }
           r = g.next(solved);
         } else r = g.next();
       } while (!r.done && performance.now()-t < 8);
@@ -386,13 +369,13 @@
           lastRow = rows[rows.length-1];
         } else if (m.type === "definitions") {
           mirrorSignatures = boardText = null; // Footprint geometry also contributes to a part's signature.
-          area?.basis?.clear(); if (area) area.unlisted = true;
+          unlist();
           for (const row of m.rows) { defs.set(row.id, row); project.library.push(row); }
           lastRow = m.rows.at(-1);
         } else if (m.type === "field") {
           // Sliced data is the one path that appends to a row already in the mirror.
           mirrorSignatures = boardText = null;
-          area?.basis?.clear(); if (area) area.unlisted = true;
+          unlist();
           const p = lastRow[m.field];
           if (p == null) lastRow[m.field] = m.value;
           else if (Array.isArray(p)) p.push(...m.value);
@@ -404,13 +387,13 @@
         } else if (m.type === "project") {
           // Project fields (rules, classes, parameters). The documents and the library keep their identity.
           project = {...m.fields, documents:project.documents, library:project.library};
-          area?.basis?.clear(); if (area) area.unlisted = true;
+          unlist();
         } else if (m.type === "fields") {
           // The board's own fields change in place: its online engine is keyed by the document.
           const d = project.documents[m.index];
           for (const key of Object.keys(d)) if (key !== "items" && key !== "pcbDrawing" && !Object.hasOwn(m.fields, key)) delete d[key];
           Object.assign(d, m.fields);
-          area?.basis?.clear(); if (area) area.unlisted = true;
+          unlist();
         } else if (m.type === "drc") {
           const doc = project.documents[board], ids = area.changedItems;
           previousCopper = incoming = null;

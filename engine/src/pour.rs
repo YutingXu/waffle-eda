@@ -1199,48 +1199,65 @@ struct Poly { ring: Vec<f64>, tags: Vec<i32>, area: f64, bx: [f64; 4], holes: Ve
 
 fn contains(a: &[f64; 4], b: &[f64; 4]) -> bool { a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3] }
 
-/// Boxes in a uniform grid of about `n` cells, for the box tests of `islands` and `finish`: a query
-/// gives, in ascending order, every box that can meet the query box (inclusive edges), so each loop
-/// tests the same boxes in the same order as one over all of them, less the ones that cannot pass
-/// its box test. A box that is not finite is a candidate of every query.
-struct BoxGrid { x0: f64, y0: f64, cw: f64, ch: f64, nx: usize, ny: usize, cells: Vec<Vec<u32>>, loose: Vec<u32> }
+/// Boxes in a uniform grid of about `n` cells (at most `cap` a side), each cell the boxes that meet
+/// it, ascending. `query` gives, in ascending order, every box that can meet the query box (inclusive
+/// edges), so each loop of `islands` and `finish` tests the same boxes in the same order as one over
+/// all of them, less the ones that cannot pass its box test; `any` asks a yes-or-no question of the
+/// boxes a query box meets (an island's holes: `hole_grid`). A box that is not finite is a candidate
+/// of every query.
+struct BoxGrid { x0: f64, y0: f64, cw: f64, ch: f64, nx: usize, ny: usize, start: Vec<u32>, items: Vec<u32>, loose: Vec<u32> }
 
 impl BoxGrid {
-    fn new(boxes: &[[f64; 4]], n: usize) -> Self {
+    fn new(boxes: &[[f64; 4]], n: usize, cap: usize) -> Self {
         let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
         let finite = |b: &[f64; 4]| b.iter().all(|v| v.is_finite()) && b[0] <= b[2] && b[1] <= b[3];
         for b in boxes.iter().filter(|b| finite(b)) { x0 = x0.min(b[0]); y0 = y0.min(b[1]); x1 = x1.max(b[2]); y1 = y1.max(b[3]); }
-        let side = ((n.max(1) as f64).sqrt().ceil() as usize).clamp(1, 512);
+        let side = ((n.max(1) as f64).sqrt().ceil() as usize).clamp(1, cap);
         let (nx, ny) = if x0.is_finite() { (side, side) } else { (1, 1) };
         let cw = if x0.is_finite() && x1 > x0 { (x1 - x0) / nx as f64 } else { 1.0 };
         let ch = if y0.is_finite() && y1 > y0 { (y1 - y0) / ny as f64 } else { 1.0 };
-        let mut g = BoxGrid { x0: if x0.is_finite() { x0 } else { 0.0 }, y0: if y0.is_finite() { y0 } else { 0.0 }, cw, ch, nx, ny, cells: vec![Vec::new(); nx * ny], loose: Vec::new() };
+        let mut g = BoxGrid { x0: if x0.is_finite() { x0 } else { 0.0 }, y0: if y0.is_finite() { y0 } else { 0.0 }, cw, ch, nx, ny, start: vec![0; nx * ny + 1], items: Vec::new(), loose: Vec::new() };
         for (k, b) in boxes.iter().enumerate() {
             if !finite(b) { g.loose.push(k as u32); continue; }
             let (c0, r0, c1, r1) = g.span(b);
-            for r in r0..=r1 { for c in c0..=c1 { g.cells[r * nx + c].push(k as u32); } }
+            for r in r0..=r1 { for c in c0..=c1 { g.start[r * nx + c + 1] += 1; } }
+        }
+        for i in 0..nx * ny { g.start[i + 1] += g.start[i]; }
+        let mut at = g.start.clone();
+        g.items = vec![0; g.start[nx * ny] as usize];
+        for (k, b) in boxes.iter().enumerate() {
+            if !finite(b) { continue; }
+            let (c0, r0, c1, r1) = g.span(b);
+            for r in r0..=r1 { for c in c0..=c1 { let cell = r * nx + c; g.items[at[cell] as usize] = k as u32; at[cell] += 1; } }
         }
         g
     }
     fn col(&self, x: f64) -> usize { (((x - self.x0) / self.cw).floor().max(0.0) as usize).min(self.nx - 1) }
     fn row(&self, y: f64) -> usize { (((y - self.y0) / self.ch).floor().max(0.0) as usize).min(self.ny - 1) }
     fn span(&self, b: &[f64; 4]) -> (usize, usize, usize, usize) { (self.col(b[0]), self.row(b[1]), self.col(b[2]), self.row(b[3])) }
+    fn cell(&self, r: usize, c: usize) -> &[u32] { let i = r * self.nx + c; &self.items[self.start[i] as usize..self.start[i + 1] as usize] }
     /// Every box that can meet `q`, ascending, into `out` (`seen`: one slot a box, any values).
     fn query(&self, q: &[f64; 4], out: &mut Vec<u32>, seen: &mut [u32], stamp: u32) {
         out.clear();
-        out.extend_from_slice(&self.loose);
-        if q.iter().all(|v| v.is_finite()) && q[0] <= q[2] && q[1] <= q[3] {
-            let (c0, r0, c1, r1) = self.span(q);
-            for r in r0..=r1 { for c in c0..=c1 { for &k in &self.cells[r * self.nx + c] {
-                if seen[k as usize] != stamp { seen[k as usize] = stamp; out.push(k); }
-            } } }
-        } else {
+        if !(q.iter().all(|v| v.is_finite()) && q[0] <= q[2] && q[1] <= q[3]) {
             // A query box that is not finite: every box (the loop's own test decides).
-            out.clear();
             out.extend(0..seen.len() as u32);
             return;
         }
+        out.extend_from_slice(&self.loose);
+        let (c0, r0, c1, r1) = self.span(q);
+        for r in r0..=r1 { for c in c0..=c1 { for &k in self.cell(r, c) {
+            if seen[k as usize] != stamp { seen[k as usize] = stamp; out.push(k); }
+        } } }
         out.sort_unstable();
+    }
+    /// Whether `f` holds for a box listed in a cell that `q` meets, or one not finite (a box may be
+    /// asked twice: the answer is the loop's over every box).
+    fn any(&self, q: &[f64; 4], mut f: impl FnMut(usize) -> bool) -> bool {
+        if self.loose.iter().any(|&k| f(k as usize)) { return true; }
+        let (c0, r0, c1, r1) = self.span(q);
+        for r in r0..=r1 { for c in c0..=c1 { for &k in self.cell(r, c) { if f(k as usize) { return true; } } } }
+        false
     }
 }
 
@@ -1253,7 +1270,7 @@ fn islands(rings: Vec<Traced>) -> Vec<Poly> {
         if a > 0.0 { outers.push(p) } else { holes.push(p) }
     }
     // An outer that contains a hole's box contains the box's lower left corner: its cell's outers.
-    let grid = BoxGrid::new(&outers.iter().map(|o| o.bx).collect::<Vec<_>>(), outers.len());
+    let grid = BoxGrid::new(&outers.iter().map(|o| o.bx).collect::<Vec<_>>(), outers.len(), 512);
     let (mut near, mut seen) = (Vec::new(), vec![0u32; outers.len()]);
     for (stamp, h) in holes.into_iter().enumerate() {
         let mut best: Option<usize> = None;
@@ -1278,49 +1295,16 @@ fn segments_touch(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64,
     (d1 == 0.0 && on(ax, ay, bx, by, cx, cy)) || (d2 == 0.0 && on(ax, ay, bx, by, dx, dy)) || (d3 == 0.0 && on(cx, cy, dx, dy, ax, ay)) || (d4 == 0.0 && on(cx, cy, dx, dy, bx, by))
 }
 
-/// The holes of an island with many, by box: a uniform grid over the island's box, each cell the
-/// holes whose box meets it (a hole may be listed in several cells). The island tests below ask
-/// it only for the holes whose box can meet a point or an anchor's box, so a test costs what is
-/// near the anchor, not every hole of the island; a hole met twice is tested twice (the tests are
-/// yes-or-no questions, so the answers are those of the loop over every hole).
-struct HoleGrid { x0: f64, y0: f64, cw: f64, ch: f64, nx: usize, ny: usize, start: Vec<u32>, items: Vec<u32> }
-
-impl HoleGrid {
-    /// Islands with fewer holes test them all.
-    const MIN_HOLES: usize = 16;
-    fn new(isl: &Poly) -> Option<Self> {
-        let n = isl.holes.len();
-        let b = isl.bx;
-        if n < Self::MIN_HOLES || !b.iter().all(|v| v.is_finite()) || !(b[2] > b[0] && b[3] > b[1]) { return None; }
-        let side = ((n as f64).sqrt().ceil() as usize).clamp(1, 256);
-        let (nx, ny) = (side, side);
-        let mut g = HoleGrid { x0: b[0], y0: b[1], cw: (b[2] - b[0]) / nx as f64, ch: (b[3] - b[1]) / ny as f64, nx, ny, start: vec![0; nx * ny + 1], items: Vec::new() };
-        for h in &isl.holes { let (c0, r0, c1, r1) = g.span(&h.bx); for r in r0..=r1 { for c in c0..=c1 { g.start[r * nx + c + 1] += 1; } } }
-        for i in 0..nx * ny { g.start[i + 1] += g.start[i]; }
-        let mut at = g.start.clone();
-        g.items = vec![0; g.start[nx * ny] as usize];
-        for (k, h) in isl.holes.iter().enumerate() {
-            let (c0, r0, c1, r1) = g.span(&h.bx);
-            for r in r0..=r1 { for c in c0..=c1 { let cell = r * nx + c; g.items[at[cell] as usize] = k as u32; at[cell] += 1; } }
-        }
-        Some(g)
-    }
-    fn col(&self, x: f64) -> usize { (((x - self.x0) / self.cw).floor().max(0.0) as usize).min(self.nx - 1) }
-    fn row(&self, y: f64) -> usize { (((y - self.y0) / self.ch).floor().max(0.0) as usize).min(self.ny - 1) }
-    fn span(&self, b: &[f64; 4]) -> (usize, usize, usize, usize) { (self.col(b[0]), self.row(b[1]), self.col(b[2]), self.row(b[3])) }
-    /// Whether `f` holds for a hole listed in a cell that `q` meets (`q` finite and within the
-    /// island's box, which the callers' box tests ensure; clamped cells keep it so otherwise).
-    fn any(&self, q: &[f64; 4], mut f: impl FnMut(usize) -> bool) -> bool {
-        let (c0, r0, c1, r1) = self.span(q);
-        for r in r0..=r1 { for c in c0..=c1 {
-            let cell = r * self.nx + c;
-            for &k in &self.items[self.start[cell] as usize..self.start[cell + 1] as usize] { if f(k as usize) { return true; } }
-        } }
-        false
-    }
+/// The holes of an island with many (16 or more; fewer are all tested), by box. The island tests
+/// below ask it only for the holes whose box can meet a point or an anchor's box, so a test costs
+/// what is near the anchor, not every hole of the island.
+fn hole_grid(isl: &Poly) -> Option<BoxGrid> {
+    let (n, b) = (isl.holes.len(), isl.bx);
+    if n < 16 || !b.iter().all(|v| v.is_finite()) || !(b[2] > b[0] && b[3] > b[1]) { return None; }
+    Some(BoxGrid::new(&isl.holes.iter().map(|h| h.bx).collect::<Vec<_>>(), n, 256))
 }
 
-fn in_island(x: f64, y: f64, isl: &Poly, grid: Option<&HoleGrid>) -> bool {
+fn in_island(x: f64, y: f64, isl: &Poly, grid: Option<&BoxGrid>) -> bool {
     let o = isl.index.side(x, y, &isl.ring);
     if o < 0 { return false; }
     if o == 0 { return true; }
@@ -1332,7 +1316,7 @@ fn in_island(x: f64, y: f64, isl: &Poly, grid: Option<&HoleGrid>) -> bool {
     true
 }
 
-fn touches(r: &[f64], b: &[f64; 4], isl: &Poly, grid: Option<&HoleGrid>) -> bool {
+fn touches(r: &[f64], b: &[f64; 4], isl: &Poly, grid: Option<&BoxGrid>) -> bool {
     let ib = &isl.bx;
     if b[0] > ib[2] || b[2] < ib[0] || b[1] > ib[3] || b[3] < ib[1] { return false; }
     let n = r.len() >> 1;
@@ -1722,11 +1706,11 @@ fn finish(task: &Task, c: &[[i32; 6]], mut stats: Stats, blocked: bool) -> Resul
     if let Some(m) = &task.morph { found = shape_islands(found, m, blocked)?; }
     let anchors: Vec<(Vec<f64>, [f64; 4])> = task.anchors.iter().map(|a| { let r: Vec<f64> = a.iter().map(|&v| v as f64).collect(); let b = box_of(&r); (r, b) }).collect();
     // The anchors whose boxes can meet an island's, in their order: touches() rejects the others by box.
-    let grid = BoxGrid::new(&anchors.iter().map(|a| a.1).collect::<Vec<_>>(), anchors.len());
+    let grid = BoxGrid::new(&anchors.iter().map(|a| a.1).collect::<Vec<_>>(), anchors.len(), 512);
     let (mut near, mut seen) = (Vec::new(), vec![0u32; anchors.len()]);
     for (stamp, isl) in found.iter_mut().enumerate() {
         grid.query(&isl.bx, &mut near, &mut seen, stamp as u32 + 1);
-        let holes = if near.len() > 1 { HoleGrid::new(isl) } else { None };
+        let holes = if near.len() > 1 { hole_grid(isl) } else { None };
         for &k in &near {
             let (r, b) = &anchors[k as usize];
             if touches(r, b, isl, holes.as_ref()) { isl.links.push(k); }

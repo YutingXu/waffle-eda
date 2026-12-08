@@ -539,10 +539,7 @@ globalThis.WafflePCBPours=(()=>{
       for(let i=0;i<m;i++){
         acc=acc<<8|u[i];
         if(++have<3)continue;
-        ch=T[acc>>>18&63];a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;
-        ch=T[acc>>>12&63];a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;
-        ch=T[acc>>>6&63];a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;
-        ch=T[acc&63];a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;
+        for(let s=18;s>=0;s-=6){ch=T[acc>>>s&63];a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;}
         acc=0;have=0;
       }
     }

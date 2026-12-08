@@ -202,6 +202,9 @@ mod abi {
         pour_run(mode)
     }
 
+    // A solve's error as its return code: -1 bad input, -2 the JS core's to solve.
+    fn code(e: pour::Error) -> i32 { match e { pour::Error::Invalid => -1, pour::Error::Fallback => -2 } }
+
     fn pour_run(mode: u32) -> i32 {
         let s = state();
         let Some(task) = pour_task(&s.u32_in[0], &s.i32_in[0], &s.f64_in[0], &s.i32_in[1]) else { return -1; };
@@ -214,16 +217,14 @@ mod abi {
                     s.u32_out[0] = vec![st.passes, st.edges, st.merged, st.faces.unwrap_or(0), st.rays.unwrap_or(0), st.stuck.is_some() as u32, x as u32, y as u32];
                     0
                 }
-                Err(pour::Error::Invalid) => -1,
-                Err(pour::Error::Fallback) => -2,
+                Err(e) => code(e),
             };
         }
         if mode == 4 || mode == 5 {
             let result = if mode == 4 { pour::erode(&task) } else { pour::dilate(&task).map(|words| (words, Vec::new())) };
             return match result {
                 Ok((words, areas)) => { s.i32_out[0] = words; s.f64_out[0] = areas; 0 }
-                Err(pour::Error::Invalid) => -1,
-                Err(pour::Error::Fallback) => -2,
+                Err(e) => code(e),
             };
         }
         let result = if mode == 3 { pour::assemble(&task, &s.i32_in[2]) } else { pour::solve(&task) };
@@ -247,8 +248,7 @@ mod abi {
                     st.face_fallback as u32, st.broken_rings, st.dead_islands]);
                 0
             }
-            Err(pour::Error::Invalid) => -1,
-            Err(pour::Error::Fallback) => -2,
+            Err(e) => code(e),
         }
     }
 }

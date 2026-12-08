@@ -46,7 +46,7 @@ find("far").clearance=null;
 
 // The holder (live-pour-worker.js refill): each job's changed rows, the rows the rules kit adds, a log.
 const area={sessions:new Map(),dirtyBoxes:null,changedItems:null},table=I.scopeTable();
-let jobs=0,log=null,unlisted=false;
+const hold={log:null,unlisted:false};let jobs=0;
 function job(ids,boxes){
   area.changedItems=ids?new Set(ids):null;area.dirtyBoxes=ids?boxes:null;
   delete area.narrowed;delete area.since;
@@ -54,17 +54,7 @@ function job(ids,boxes){
   if(changed)for(const i of doc.items)if(changed.has(i.id))items.set(i.id,i);
   const touched=I.scopeTouched(table,doc,defs,project,changed?{ids:changed,items}:null);
   if(touched){for(const id of touched)changed.add(id);area.narrowed=true;}
-  const seq=++jobs,listed=!!area.narrowed&&!unlisted&&!!log;
-  if(listed)log.push({seq,ids:new Set(changed)});else log=[];
-  unlisted=false;area.seq=seq;
-  const entries=log;
-  if(area.narrowed)area.since=from=>{
-    if(from==null||from>=seq||!entries.length||entries[0].seq>from+1)return null;
-    const all=new Set(),rows=[],bs=[];
-    for(const e of entries)if(e.seq>from)for(const id of e.ids)all.add(id);
-    for(const i of doc.items)if(all.has(i.id)){rows.push(i);bs.push(I.itemBox(i,defs));}
-    return {ids:all,rows,boxes:bs};
-  };
+  I.logJob(hold,area,++jobs,doc,defs,id=>{const k=doc.items.findIndex(i=>i.id===id);return k<0?null:k;});
 }
 let steps=0,followed=0,listedPlaces=0;
 // A mended task tells the solve worker that keeps its pour's plan which places changed since it was
@@ -174,7 +164,7 @@ assert.equal(how("lower").mended,undefined,"no list of changed rows: every row i
 how=refill("a listed job after it",["obstacle"],move("obstacle",.1,-.2));
 assert.equal(how("lower").mended,true,"the log begins again with the job after");
 // A gap in the log (anything but rows reached the holder): nothing prepared before it is mended.
-unlisted=true;
+hold.unlisted=true;
 how=refill("after something unlisted",["obstacle"],move("obstacle",-.2,.1));
 assert.equal(how("lower").full,"unlisted");
 how=refill("the next job",["obstacle"],move("obstacle",.2,.1));
@@ -271,7 +261,7 @@ assert.equal(how("lower").mended,true);
 // pour's session held (the solution of the preparation before) must not serve the next refill: the
 // pour holds no session until a refill of it has finished.
 {
-  const core=I.core,solve=core.solve;
+  const solve=core.solve;
   let failing=true;
   core.solve=function(task,...rest){if(failing&&task.shapes?.length>50){failing=false;throw Error("solve failed (test)");}return solve.call(this,task,...rest);};
   const before=I.itemBox(find("obstacle"),defs);

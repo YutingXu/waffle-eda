@@ -22,13 +22,14 @@ const A = Waffle, PP = WafflePolygonPour, I = PP._internal, core = I.core;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const ringsOf = islands => islands.flatMap(i => [i, ...i.holes]);
-const viewOf = (data, from, to) => data.subarray(from, to);
+// Islands whose arrays each own their buffer.
+const lone = list => list.map(([ring, tags, links, holes]) => ({ring: Int32Array.from(ring), tags: Int32Array.from(tags), links, holes: holes.map(([r, t]) => ({ring: Int32Array.from(r), tags: Int32Array.from(t)}))}));
 // Islands as views of one buffer: each [ring, tags, links, holes: [[ring, tags]...]] of plain lists.
 function packed(spec) {
   const words = [];
   const put = list => { const from = words.length; for (const v of list) words.push(v); return [from, words.length]; };
   const spans = spec.map(([ring, tags, links, holes]) => ({ring: put(ring), tags: put(tags), links, holes: holes.map(([r, t]) => ({ring: put(r), tags: put(t)}))}));
-  const data = Int32Array.from([0, ...words, 0]), at = ([a, b]) => viewOf(data, a + 1, b + 1);
+  const data = Int32Array.from([0, ...words, 0]), at = ([a, b]) => data.subarray(a + 1, b + 1);
   return {data, islands: spans.map(s => ({ring: at(s.ring), tags: at(s.tags), links: s.links.slice(), holes: s.holes.map(h => ({ring: at(h.ring), tags: at(h.tags)}))}))};
 }
 const square = (x, y, s) => [x, y, x + s, y, x + s, y + s, x, y + s], none = [-1, -1, -1, -1];
@@ -85,7 +86,6 @@ test("kept: what stays of a partly changed solution owns its bytes", () => {
 });
 
 test("own: rings that own their buffers come back as they are where nothing matched", () => {
-  const lone = list => list.map(([ring, tags, links, holes]) => ({ring: Int32Array.from(ring), tags: Int32Array.from(tags), links, holes: holes.map(([r, t]) => ({ring: Int32Array.from(r), tags: Int32Array.from(t)}))}));
   const previous = lone(spec()), next = spec();
   next[1] = [square(900, 900, 7), none, [], []];
   const now = lone(next), out = I.sameIslands(now, previous);
@@ -101,8 +101,8 @@ test("transfer: the worker sources name each buffer once", () => {
   const shared = packed(spec()), list = bufs({islands: shared.islands});
   assert.deepEqual(list, [shared.data.buffer], "one buffer for a solution of views");
   if (typeof structuredClone === "function") structuredClone({islands: shared.islands}, {transfer: list});
-  const lone = spec().map(([ring, tags, links, holes]) => ({ring: Int32Array.from(ring), tags: Int32Array.from(tags), links, holes: holes.map(([r, t]) => ({ring: Int32Array.from(r), tags: Int32Array.from(t)}))}));
-  assert.equal(bufs({islands: lone}).length, 2 * ringsOf(lone).length, "a buffer for each array where each owns one");
+  const own = lone(spec());
+  assert.equal(bufs({islands: own}).length, 2 * ringsOf(own).length, "a buffer for each array where each owns one");
 });
 
 console.log(passed + " pour-same-islands tests passed");

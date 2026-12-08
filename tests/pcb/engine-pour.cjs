@@ -173,6 +173,9 @@ if (process.versions?.node) {
 }
 
 const withEngine = (on, f) => { globalThis.WaffleEngine = on ? engine : undefined; try { return f(); } finally { globalThis.WaffleEngine = engine; } };
+const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
+const disc = (cls, cx, cy, rad, n, tag) => { const ring = new Int32Array(2 * n); for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n; ring[2 * i] = Math.round(cx + rad * Math.cos(a)); ring[2 * i + 1] = Math.round(cy + rad * Math.sin(a)); } return {cls, sign: 1, ring, tags: new Int32Array(n).fill(tag)}; };
+const boxes = list => { const b = new Int32Array(4 * list.length); list.forEach((sh, k) => { const q = core.boxOf(sh.ring); b.set([q[0], q[1], q[2], q[3]], 4 * k); }); return b; };
 const timing = s => Object.fromEntries(Object.entries(s).filter(([k]) => !/^t[A-Z]/.test(k)));
 const clean = r => ({islands: r.islands.map(i => ({ring: Array.from(i.ring), tags: Array.from(i.tags), links: i.links,
   holes: i.holes.map(h => ({ring: Array.from(h.ring), tags: Array.from(h.tags)}))})), stats: timing(r.stats)});
@@ -281,7 +284,6 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
   // tag, class, winding or board flag does not.
   // Every other solve gets the task packed, as a solve worker does (its shapes are then read in place,
   // PourCore unpackLazy): both forms give each shape the same digest, so either finds the other's groups.
-  const copy = list => list.map(s => ({...s, ring:s.ring.slice(), tags:s.tags ? s.tags.slice() : null}));
   let kept = new Map(), sends = 0;
   function resent(shapes,options={}) {
     const t = {...task,shapes:copy(shapes),...options}, cache = {previous:kept,next:new Map(),content:true};
@@ -312,9 +314,7 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
 {
   let seed = 0xC0FFEE;
   const r = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-  const disc = (cls, cx, cy, rad, n, tag) => { const ring = new Int32Array(2 * n); for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n; ring[2 * i] = Math.round(cx + rad * Math.cos(a)); ring[2 * i + 1] = Math.round(cy + rad * Math.sin(a)); } return {cls, sign: 1, ring, tags: new Int32Array(n).fill(tag)}; };
   const slab = (cls, cx, cy, len, wid, ang) => { const c = Math.cos(ang), q = Math.sin(ang); return {cls, sign: 1, tags: null, ring: Int32Array.from([[-len, -wid], [len, -wid], [len, wid], [-len, wid]].flatMap(([x, y]) => [Math.round(cx + x * c - y * q), Math.round(cy + x * q + y * c)]))}; };
-  const boxes = list => { const b = new Int32Array(4 * list.length); list.forEach((sh, k) => { const q = core.boxOf(sh.ring); b.set([q[0], q[1], q[2], q[3]], 4 * k); }); return b; };
   let patched = 0, declined = 0, snapped = 0;
   for (let c = 0; c < 80; c++) {
     const world = c % 4, K = world === 3 ? 8 : 6, hasBoard = world >= 2, G = 64;
@@ -382,7 +382,6 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
     // The component cache as the exact refill uses it (copies of the shapes, by content): the islands
     // equal a fresh solve's after each edit, whichever way each component was solved.
     const far = disc(2, 3 * size, 3 * size, 200, 12, 1), stats = {};
-    const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
     let kept = new Map();
     // Each step moves a shape; later steps also delete one or add one elsewhere in the list, so the
     // shapes after it change places (the cache's kept groups follow shapes by content, not by place).
@@ -420,7 +419,6 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
     }
     const span = 800 + side * pitch;
     const outline = {cls: 0, sign: 1, tags: null, ring: Int32Array.from([0, 0, span, 0, span, span, 0, span])};
-    const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
     // A step that moves an obstacle in place sends the task as a solve worker gets it from a mended
     // preparation: with a token, the last task's token as its base and the place that changed
     // (PourCore plannedGroups then hashes and matches that shape alone).
@@ -480,7 +478,6 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
     }
     const span = 800 + side * pitch;
     const outline = {cls: 0, sign: 1, tags: null, ring: Int32Array.from([0, 0, span, 0, span, span, 0, span])};
-    const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
     let kept = new Map();
     for (let step = 0; step < 12; step++) {
       if (step) {
@@ -528,7 +525,6 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
     const t = PP._internal.discTemplate(34, 2).t, k = t.length / 2, u = PP._internal.discTemplate(37, 2, k).t;
     const keep = [Int32Array.from([300, 300, 700, 300, 700, 340, 300, 340])];
     const morph = shaping === 1 ? {mode: 1, t, u, keep} : {mode: 2, t, keep};
-    const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
     let kept = new Map(), steps = 0, islands = 0;
     for (let step = 0; step < 40; step++) {
       if (step) {
@@ -564,10 +560,8 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
 {
   let seed = 0xBEEF;
   const r = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-  const disc = (cls, cx, cy, rad, n, tag) => { const ring = new Int32Array(2 * n); for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n; ring[2 * i] = Math.round(cx + rad * Math.cos(a)); ring[2 * i + 1] = Math.round(cy + rad * Math.sin(a)); } return {cls, sign: 1, ring, tags: new Int32Array(n).fill(tag)}; };
-  const boxes = list => { const b = new Int32Array(4 * list.length); list.forEach((sh, k) => { const q = core.boxOf(sh.ring); b.set([q[0], q[1], q[2], q[3]], 4 * k); }); return b; };
   const long = list => { const m = new Map(); list.forEach((sh, i) => { if (sh.ring.length >= 2048) m.set(i, {cls: sh.cls, sign: sh.sign, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}); }); return m; };
-  let patched = 0, declined = 0, edits = 0, clipped = 0, why = {};
+  let patched = 0, declined = 0, edits = 0, clipped = 0;
   for (let c = 0; c < 40; c++) {
     const K = 6, size = 20000, n = 1100 + Math.floor(r() * 900), cx = size / 2, cy = size / 2;
     // A long wavy ring (an island of stage 1) with arc tags on some stretches, and obstacles on its edge.

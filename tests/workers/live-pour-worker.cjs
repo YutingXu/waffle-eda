@@ -359,6 +359,8 @@ async function main() {
       // How the mirror prepared each pour it refilled: from the changed rows alone (mended), or not at all.
       for (const st of Object.values(P.live.last.polygons || {})) if (st.preparedItems?.mended) mended++;
     };
+    // An edit, the refill it starts, and the checks above.
+    const step = async (fn, label, text) => { place(fn); await settle(label); check(text); };
     check("with more vias");
     const moves = [[0,29,12],[4,13,12],[2,20.4,11.2],[0,12.5,10.5],[5,21,13],[6,11,9],[3,23.3,15.1],[4,28,10]];
     for (const [k,x,y] of moves) {
@@ -373,73 +375,41 @@ async function main() {
     // The same with Remove Necks on every pour: island shaping is solved in full each time, and the
     // refill finishes only the copper that changed (the rings the last solution already had come back
     // as the arrays it had). The regions, their true arcs included, must still be a full repour's.
-    place(() => { for (const p of board.items) if (p.kind === "polygon" && !p.cutout) p.neckWidth = .3; });
-    await settle("Remove Necks on");
-    check("with Remove Necks");
+    await step(() => { for (const p of board.items) if (p.kind === "polygon" && !p.cutout) p.neckWidth = .3; }, "Remove Necks on", "with Remove Necks");
     for (const [k,x,y] of [[0,13,10],[2,19,12],[3,22.6,14.2],[5,29,15],[0,13.4,10.2],[2,19,12.5]]) {
-      place(() => { more[k].x = x; more[k].y = y; });
-      await settle("a via moves beside shaped copper");
-      check("with Remove Necks after via " + k + " moved to " + x + ", " + y);
+      await step(() => { more[k].x = x; more[k].y = y; }, "a via moves beside shaped copper", "with Remove Necks after via " + k + " moved to " + x + ", " + y);
     }
-    place(() => { for (const p of board.items) if (p.kind === "polygon") delete p.neckWidth; });
-    await settle("Remove Necks off");
-    check("without Remove Necks again");
-    place(() => { board.items.splice(board.items.indexOf(more[1]),1); more[3].net = "GND"; });
-    await settle("a via is deleted and another changes net");
-    check("after a deletion and a net change");
+    await step(() => { for (const p of board.items) if (p.kind === "polygon") delete p.neckWidth; }, "Remove Necks off", "without Remove Necks again");
+    await step(() => { board.items.splice(board.items.indexOf(more[1]),1); more[3].net = "GND"; }, "a via is deleted and another changes net", "after a deletion and a net change");
     // One job deletes a via and adds another: as many rows as before, most of them at another place
     // in the list. The table of rows the mirror keeps for signing goes by the order of the rows, not
     // their number, so the next edit (a via whose place shifted) is still read as itself. Then a pour
     // becomes a cutout and a pour again: a row that leaves that table and enters it.
     const swap = {id:"swap-via",kind:"via",layer:"Multi",net:"GND",x:25,y:12,diameter:.65,drill:.3};
-    place(() => { board.items.splice(board.items.indexOf(more[0]),1); board.items.push(swap); });
-    await settle("a via is deleted and another added in one edit");
-    check("after a deletion and an addition in one edit");
-    place(() => { more[4].x = 27; more[4].y = 11.5; });
-    await settle("a via whose place in the list shifted moves");
-    check("after a via whose place in the list shifted moved");
+    await step(() => { board.items.splice(board.items.indexOf(more[0]),1); board.items.push(swap); }, "a via is deleted and another added in one edit", "after a deletion and an addition in one edit");
+    await step(() => { more[4].x = 27; more[4].y = 11.5; }, "a via whose place in the list shifted moves", "after a via whose place in the list shifted moved");
     // A field of vias: many rows near each pour, each via moved in place a mended preparation.
     // (Overlays without snap rounding, as here, are patched in the refill worker; a solve worker plans
     // a snap-rounded pour from the places a mend wrote: tests/pcb/pour-mend.cjs, engine-pour.cjs.)
     const field = [];
     for (let i = 0; i < 12; i++) for (let j = 0; j < 8; j++) field.push({id:"field-" + i + "-" + j,kind:"via",layer:"Multi",net:"SIG",x:4.2 + i * 2.7,y:17 + j * 1.4,diameter:.45,drill:.2});
-    place(() => board.items.push(...field));
-    await settle("a field of vias");
-    check("with a field of vias");
+    await step(() => board.items.push(...field), "a field of vias", "with a field of vias");
     for (const [k,dx,dy] of [[5,.3,.1],[40,-.2,.25],[77,.15,-.1],[5,-.3,-.1],[60,.4,0],[40,.2,-.25]]) {
-      place(() => { field[k].x += dx; field[k].y += dy; });
-      await settle("a via of the field moves");
-      check("after field via " + k + " moved by " + dx + ", " + dy);
+      await step(() => { field[k].x += dx; field[k].y += dy; }, "a via of the field moves", "after field via " + k + " moved by " + dx + ", " + dy);
     }
     // A deleted via comes back by Undo while another is deleted, in one refill: the row returns to
     // its place in the list, so the rows after it shift and the list is as long as before. (Undo
     // brings the earlier copper back too, so the mirror takes the board anew.)
-    place(() => { board.items.splice(board.items.indexOf(more[3]),1); });
-    await settle("a via is deleted");
-    check("after a via was deleted");
+    await step(() => { board.items.splice(board.items.indexOf(more[3]),1); }, "a via is deleted", "after a via was deleted");
     host.undo();
-    place(() => { board.items.splice(board.items.indexOf(more[6]),1); });
-    await settle("the via returns by Undo and another is deleted");
-    check("after Undo of a deletion with another deletion");
-    place(() => { more[4].x = 26.2; more[4].y = 12.2; });
-    await settle("a via moves after the list shifted");
-    check("after a via moved in the shifted list");
+    await step(() => { board.items.splice(board.items.indexOf(more[6]),1); }, "the via returns by Undo and another is deleted", "after Undo of a deletion with another deletion");
+    await step(() => { more[4].x = 26.2; more[4].y = 12.2; }, "a via moves after the list shifted", "after a via moved in the shifted list");
     const turned = board.items.find(i => i.kind === "polygon" && !i.cutout && i.id !== "top");
-    place(() => { turned.cutout = true; });
-    await settle("a pour becomes a cutout");
-    check("with a pour turned into a cutout");
-    place(() => { more[5].x = 12; more[5].y = 14; });
-    await settle("a via moves beside the cutout");
-    check("after a via moved beside the cutout");
-    place(() => { delete turned.cutout; });
-    await settle("the cutout becomes a pour again");
-    check("with the pour back");
-    place(() => { more[5].x = 10.5; more[5].y = 9.5; });
-    await settle("a via moves in the pour that came back");
-    check("after a via moved in the pour that came back");
-    place(() => { for (const v of [...more,swap]) if (board.items.includes(v)) board.items.splice(board.items.indexOf(v),1); });
-    await settle("the vias are deleted");
-    check("without the vias");
+    await step(() => { turned.cutout = true; }, "a pour becomes a cutout", "with a pour turned into a cutout");
+    await step(() => { more[5].x = 12; more[5].y = 14; }, "a via moves beside the cutout", "after a via moved beside the cutout");
+    await step(() => { delete turned.cutout; }, "the cutout becomes a pour again", "with the pour back");
+    await step(() => { more[5].x = 10.5; more[5].y = 9.5; }, "a via moves in the pour that came back", "after a via moved in the pour that came back");
+    await step(() => { for (const v of [...more,swap]) if (board.items.includes(v)) board.items.splice(board.items.indexOf(v),1); }, "the vias are deleted", "without the vias");
     assert.ok(keptPasses > 8,"the editor's signing went by the journal: " + keptPasses + " passes");
     // A rule bound to one part, for what lies within 3 mm of it: moving the part changes what the rule
     // gives the vias near where it was and where it is, though they were not edited. The rules kit
@@ -464,9 +434,7 @@ async function main() {
       const data = () => JSON.stringify(board.pcbDrawing.pours.map(r => r.data));
       const first = data();
       for (const [x,y] of [[26,13.5],[12.4,12.2],[26.5,14],[19,13]]) {
-        place(() => { anchor.x = x; anchor.y = y; });
-        await settle("the rule's part moves");
-        check("with the rule's part at " + x + ", " + y);
+        await step(() => { anchor.x = x; anchor.y = y; }, "the rule's part moves", "with the rule's part at " + x + ", " + y);
       }
       assert.ok(keptPasses >= 4,"the rule's part moved under kept signing: " + keptPasses + " passes");
       assert.notEqual(data(),first,"the rule near the part decides copper");
@@ -488,41 +456,29 @@ async function main() {
     {
       const smd = {id:"smd-def",name:"Smd",footprint:{pads:[{number:"1",x:0,y:0,w:.8,h:.8,shape:"rect",layer:"Top"}],shapes:[]}};
       const part = {id:"smd-part",kind:"part",def:smd.id,x:9,y:9,angle:0,ref:"S1",pinNets:{}};
-      place(() => { project.library.push(smd); defs.set(smd.id,smd); board.items.push(part); });
-      await settle("a surface-mount part");
-      check("with a surface-mount part");
+      await step(() => { project.library.push(smd); defs.set(smd.id,smd); board.items.push(part); }, "a surface-mount part", "with a surface-mount part");
       const mode = id => P.live.last.polygons[id]?.area?.stage1?.mode;
       let stood = 0;
       for (const [x,y] of [[14,11],[21,13],[27,12],[18,15],[18.4,15.2]]) {
         const before = JSON.stringify(board.pcbDrawing.pours.filter(r => r.polygon === "bottom").map(r => r.data));
-        place(() => { part.x = x; part.y = y; });
-        await settle("the surface-mount part moves");
-        check("with the surface-mount part at " + x + ", " + y);
+        await step(() => { part.x = x; part.y = y; }, "the surface-mount part moves", "with the surface-mount part at " + x + ", " + y);
         assert.notEqual(mode("top"),"stands","the pour on the part's layer reads it, at " + x + ", " + y);
         if (mode("bottom") === "stands") stood++;
         assert.equal(JSON.stringify(board.pcbDrawing.pours.filter(r => r.polygon === "bottom").map(r => r.data)),before,"the part does not change the copper under it");
       }
       assert.ok(stood >= 4,"the pour under a surface-mount part stood: " + stood + " of 5 moves");
       const beside = {id:"smd-via",kind:"via",layer:"Multi",net:"SIG",x:19.6,y:15.2,diameter:.65,drill:.3};
-      place(() => { part.x = 18.6; board.items.push(beside); });
-      await settle("a via lands while the part moves");
-      check("with a via beside the part");
+      await step(() => { part.x = 18.6; board.items.push(beside); }, "a via lands while the part moves", "with a via beside the part");
       assert.notEqual(mode("bottom"),"stands","a via through the board is read by the pour under the part");
-      place(() => { part.y = 14.6; });
-      await settle("the part moves beside the via");
-      check("with the part moved beside the via");
+      await step(() => { part.y = 14.6; }, "the part moves beside the via", "with the part moved beside the via");
       assert.equal(mode("bottom"),"stands","the via stays, the part moves: the pour under it stands again");
       // The earlier pour on Top changes its own clearance. Nothing the later pour prepares from
       // changed, but the copper it clears did: its preparation stands and its copper does not.
       const top = board.items.find(i => i.id === "top"), second = () => JSON.stringify(board.pcbDrawing.pours.filter(r => r.polygon === "second").map(r => r.data));
       const narrow = second();
-      place(() => { top.clearance = .6; });
-      await settle("the earlier pour's clearance grows");
-      check("with a wider clearance on the earlier pour");
+      await step(() => { top.clearance = .6; }, "the earlier pour's clearance grows", "with a wider clearance on the earlier pour");
       assert.notEqual(mode("second"),"stands","the later pour clears the earlier pour's new copper");
-      place(() => { delete top.clearance; });
-      await settle("the earlier pour's clearance is as it was");
-      check("with the earlier pour's clearance back");
+      await step(() => { delete top.clearance; }, "the earlier pour's clearance is as it was", "with the earlier pour's clearance back");
       assert.equal(second(),narrow,"the later pour's copper is back");
       place(() => {
         for (const v of [part,beside]) board.items.splice(board.items.indexOf(v),1);

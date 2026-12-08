@@ -43,7 +43,6 @@ test("an edge's pieces from the edges that meet it are the whole first pass's", 
     if (tie) { ties++; continue; }
     const P = w.pieces, want = [];
     for (let i = 0; i < P.X1.length; i++) want.push(P.X1[i], P.Y1[i], P.X2[i], P.Y2[i]);
-    if (process.env.DEBUG && JSON.stringify(got) !== JSON.stringify(want)) { let i = 0; while (got[i] === want[i]) i++; console.log("round", round, "first diff at", i, "got", got.slice(i - i % 4 - 8, i - i % 4 + 12).join(","), "want", want.slice(i - i % 4 - 8, i - i % 4 + 12).join(","), JSON.stringify(shapes.map(s => [...s.ring]))); process.exit(1); }
     assert.deepEqual(got, want, "round " + round);
     compared++; pieces += P.X1.length;
   }
