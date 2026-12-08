@@ -33,29 +33,21 @@ globalThis.WaffleSchHarness = (() => {
   const str = v => typeof v === "string";
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const r6 = v => Math.round(v * 1e6) / 1e6;
-  const textWidth = (text, size = SIZE) => SO()?.textWidth ? SO().textWidth(text, size) : String(text || "").length * size * 0.62;
+  const textWidth = (text, size = SIZE) => SO().textWidth(text, size);
   const cleanType = t => String(t || "").trim();
-  const isHarness = i => i?.kind === "harnessconnector" || i?.kind === "signalharness";
   const oppositeSide = s => OPPOSITE[s] || "left";
 
   // ------------------------------------------------------------------ geometry
-  function pointOnSide(c, side, offset) {
-    const so = SO();
-    if (so?.entryPoint) return so.entryPoint(c, {side, offset}).map(r6);
-    if (side === "right") return [r6(c.x + c.w), r6(c.y + offset)];
-    if (side === "top") return [r6(c.x + offset), r6(c.y)];
-    if (side === "bottom") return [r6(c.x + offset), r6(c.y + c.h)];
-    return [r6(c.x), r6(c.y + offset)];
-  }
-  function pinSide(c) { return SIDES.includes(c?.side) ? c.side : "right"; }
+  const pointOnSide = (c, side, offset) => SO().entryPoint(c, {side, offset}).map(r6);
+  const pinSide = c => SIDES.includes(c?.side) ? c.side : "right";
   function pinOffset(c) {
     const side = pinSide(c), span = side === "left" || side === "right" ? c.h : c.w;
     if (num(c?.offset)) return Math.max(0, Math.min(span, c.offset));
     return r6(Math.max(GRID, Math.round((span / 2) / GRID) * GRID));
   }
-  function pinPoint(c) { return pointOnSide(c, pinSide(c), pinOffset(c)); }
-  function entryPoint(c, e) { return pointOnSide(c, e.side || oppositeSide(pinSide(c)), e.offset); }
-  const entryAngle = side => SO()?.entryAngle ? SO().entryAngle(side) : ({left: 0, right: 180, top: 90, bottom: 270})[side] ?? 0;
+  const pinPoint = c => pointOnSide(c, pinSide(c), pinOffset(c));
+  const entryPoint = (c, e) => pointOnSide(c, e.side || oppositeSide(pinSide(c)), e.offset);
+  const entryAngle = side => SO().entryAngle(side);
 
   function hotspots(i) {
     if (i.kind === "signalharness") return (i.points || []).map(p => p.slice());
@@ -72,12 +64,7 @@ globalThis.WaffleSchHarness = (() => {
       const b = A().bounds(i.points), r = (i.width || 0.85) / 2 + 0.25;
       return [b[0] - r, b[1] - r, b[2] + r, b[3] + r];
     }
-    if (i.kind === "harnessconnector") {
-      const b = [i.x, i.y - SIZE * 1.35, i.x + i.w, i.y + i.h];
-      b[2] = Math.max(b[2], i.x + textWidth(i.harnessType || "Harness") + 1);
-      return b;
-    }
-    return [i.x - 0.5, i.y - 0.5, i.x + 0.5, i.y + 0.5];
+    return [i.x, i.y - SIZE * 1.35, Math.max(i.x + i.w, i.x + textWidth(i.harnessType || "Harness") + 1), i.y + i.h];
   }
   function hit(i, p, tol) {
     if (i.kind === "signalharness") {
@@ -85,49 +72,11 @@ globalThis.WaffleSchHarness = (() => {
       for (let n = 1; n < i.points.length; n++) d = Math.min(d, A().nearSegment(p, i.points[n - 1], i.points[n]));
       return d - (i.width || 0.85) / 2;
     }
-    if (i.kind === "harnessconnector") {
-      const pin = pinPoint(i);
-      if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) <= tol) return 0;
-      for (const e of i.entries || []) {
-        const q = entryPoint(i, e);
-        if (Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol) return 0;
-      }
-      const b = box(i);
-      return Math.hypot(Math.max(b[0] - p[0], p[0] - b[2], 0), Math.max(b[1] - p[1], p[1] - b[3], 0));
-    }
-    return Infinity;
+    if (hotspots(i).some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol)) return 0;
+    const b = box(i);
+    return Math.hypot(Math.max(b[0] - p[0], p[0] - b[2], 0), Math.max(b[1] - p[1], p[1] - b[3], 0));
   }
-  function entryBox(c, e) {
-    const [x, y] = entryPoint(c, e), f = {x, y, angle: entryAngle(e.side)};
-    const label = textWidth(e.name, SIZE * 0.85), w = Math.max(2.6, label + 2.0);
-    return A().bounds([[0, -0.9], [w, -0.9], [w, 0.9], [0, 0.9]].map(q => A().world(q, f)));
-  }
-  function entryAt(c, p, tol = 1) {
-    for (const e of c.entries || []) {
-      const q = entryPoint(c, e);
-      if (Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol) return e;
-    }
-    for (const e of c.entries || []) {
-      const b = entryBox(c, e);
-      if (p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]) return e;
-    }
-    return null;
-  }
-  function edgeAt(c, p, grid = GRID) {
-    const so = SO();
-    if (so?.edgeAt) { const e = so.edgeAt(c, p, grid); return {...e, offset: r6(e.offset)}; }
-    const d = {
-      left: Math.abs(p[0] - c.x),
-      right: Math.abs(p[0] - c.x - c.w),
-      top: Math.abs(p[1] - c.y),
-      bottom: Math.abs(p[1] - c.y - c.h)
-    };
-    const side = Object.keys(d).sort((a, b) => d[a] - d[b])[0];
-    const span = side === "left" || side === "right" ? c.h : c.w;
-    const raw = side === "left" || side === "right" ? p[1] - c.y : p[0] - c.x;
-    const offset = r6(Math.min(span - grid, Math.max(grid, Math.round(raw / grid) * grid)));
-    return {side, offset, distance: d[side]};
-  }
+  const edgeAt = (c, p, grid = GRID) => { const e = SO().edgeAt(c, p, grid); return {...e, offset: r6(e.offset)}; };
   function minSize(c, grid = GRID) {
     const n = side => (c.entries || []).filter(e => e.side === side).length;
     return [
@@ -138,7 +87,7 @@ globalThis.WaffleSchHarness = (() => {
   function reflow(c, grid = GRID) {
     const ps = pinSide(c), pSpan = ps === "left" || ps === "right" ? c.h : c.w;
     if (num(c.offset)) c.offset = r6(Math.min(pSpan - grid, Math.max(grid, Math.round(c.offset / grid) * grid)));
-    return SO()?.reflow ? SO().reflow(c, grid) : c;
+    return SO().reflow(c, grid);
   }
   function fitConnector(c, o = {}) {
     if (o.doc) {
@@ -159,24 +108,10 @@ globalThis.WaffleSchHarness = (() => {
     );
     if (o.snug && (c.entries || []).length) { c.h = r6(h); c.w = r6(w); }
     else { c.h = r6(Math.max(c.h || 0, h)); c.w = r6(Math.max(c.w || 0, w)); }
-    const ps = pinSide(c), span = ps === "left" || ps === "right" ? c.h : c.w;
-    c.offset = r6(Math.max(GRID, Math.min(span - GRID, Math.round((span / 2) / GRID) * GRID)));
+    c.offset = pinOffset({...c, offset: null});
     return c;
   }
-  function connectorWires(doc, defs, c, selected = new Set([c.id])) {
-    const so = SO();
-    if (so?.entryWires) return so.entryWires(doc, defs, c, selected);
-    const was = doc ? (c.entries || []).map(e => [e, entryPoint(c, e)]) : [];
-    const edges = was.length ? A().schematicAttachments(doc, defs || new Map(), was.map(e => e[1]), selected) : null;
-    return {
-      get affected() { return edges?.affected || []; },
-      finish: () => !!edges?.finish(),
-      apply() {
-        const to = new Map(was.map(([e, at]) => [A().pointKey(at), entryPoint(c, e)]));
-        return edges ? edges.apply(at => { const p = to.get(A().pointKey(at)); return p && !A().same(p, at) ? p : null; }) : [];
-      }
-    };
-  }
+  const connectorWires = (doc, defs, c, selected = new Set([c.id])) => SO().entryWires(doc, defs, c, selected);
   function make(kind, at, o = {}) {
     const base = {id: A().id(), kind};
     if (kind === "signalharness") return {...base, points: (o.points || []).map(p => p.slice()), ...(o.width ? {width: o.width} : {})};
@@ -198,16 +133,6 @@ globalThis.WaffleSchHarness = (() => {
   // ------------------------------------------------------------------ validation
   function validateItem(i, invalid, lenient) {
     const one = (v, ok) => ok || lenient && str(v) && v.length <= 64;
-    if (i.kind === "port" || i.kind === "offsheet") {
-      if (i.harnessType != null && (!str(i.harnessType) || i.harnessType.length > 128)) invalid();
-      return;
-    }
-    if (i.kind === "sheetsymbol") {
-      for (const e of i.entries || []) {
-        if (e.harnessType != null && (!str(e.harnessType) || e.harnessType.length > 128)) invalid();
-      }
-      return;
-    }
     if (i.kind === "signalharness") {
       if (!Array.isArray(i.points) || i.points.length < 2 || !i.points.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) invalid();
       if (i.width != null && (!num(i.width) || i.width <= 0)) invalid();
@@ -240,18 +165,13 @@ globalThis.WaffleSchHarness = (() => {
   function harnessNetworks(doc, {masked} = {}) {
     const a = A(), so = SO();
     if (!doc?.items?.length) return [];
-    const isPort = i => so?.isPort ? so.isPort(i) : !!i && (i.kind === "port" || i.kind === "netlabel" && i.schPaint?.type === "port");
     const harnesses = [], connectors = [], ports = [], sheetEntries = [];
     for (const i of doc.items) {
       if (masked?.has(i.id)) continue;
       if (i.kind === "signalharness" && i.points?.length > 1) harnesses.push(i);
       else if (i.kind === "harnessconnector") connectors.push(i);
-      else if ((isPort(i) || i.kind === "offsheet" || a.isOffsheet?.(i)) && cleanType(i.harnessType)) ports.push(i);
-      else if (i.kind === "sheetsymbol") {
-        for (const e of i.entries || []) {
-          if (cleanType(e.harnessType)) sheetEntries.push({symbol: i, entry: e});
-        }
-      }
+      else if ((so.isPort(i) || i.kind === "offsheet" || a.isOffsheet?.(i)) && cleanType(i.harnessType)) ports.push(i);
+      else if (i.kind === "sheetsymbol") for (const e of i.entries || []) if (cleanType(e.harnessType)) sheetEntries.push({symbol: i, entry: e});
     }
     if (!harnesses.length && !connectors.length && !ports.length && !sheetEntries.length) return [];
 
@@ -321,69 +241,44 @@ globalThis.WaffleSchHarness = (() => {
 
     // Collect harness types and check mismatches.
     for (const g of list) {
-      const types = new Set();
-      for (const c of g.connectors) { const t = cleanType(c.item.harnessType); if (t) types.add(t); }
-      for (const p of g.ports) if (p.harnessType) types.add(p.harnessType);
-      for (const s of g.sheetEntries) if (s.harnessType) types.add(s.harnessType);
-      for (const ne of g.nestedSources) { const t = cleanType(ne.entry.harnessType); if (t) types.add(t); }
-      g.types = [...types];
-      g.type = g.types[0] || "";
-      g.mismatch = g.types.length > 1;
+      g.types = [...new Set([
+        ...g.connectors.map(c => cleanType(c.item.harnessType)),
+        ...g.ports.map(p => p.harnessType),
+        ...g.sheetEntries.map(s => s.harnessType),
+        ...g.nestedSources.map(ne => cleanType(ne.entry.harnessType))
+      ].filter(Boolean))];
+      g.type = g.types[0] || ""; g.mismatch = g.types.length > 1;
     }
 
-    // Resolve member names iteratively (handles nested harnesses up to depth 8).
+    // Resolve member names iteratively (handles nested harnesses up to depth 8) and build bindings.
     const netByRoot = new Map(list.map(g => [g.root, g]));
+    const gEntries = new Map(list.map(g => [g, g.connectors.flatMap(({item: c}) => (c.entries || []).map(e => {
+      const at = entryPoint(c, e), subType = cleanType(e.harnessType);
+      const subNet = subType ? netByRoot.get(root(node(at))) : null;
+      return {c, e, at, subType, subNet: subNet && subNet !== g ? subNet : null};
+    }))]));
     for (let pass = 0; pass < 8; pass++) {
       let changed = false;
       for (const g of list) {
         const set = new Set(g.members);
-        for (const {item: c} of g.connectors) {
-          for (const e of c.entries || []) {
-            const subType = cleanType(e.harnessType);
-            if (subType) {
-              const subNet = netByRoot.get(root(node(entryPoint(c, e))));
-              if (subNet && subNet !== g) {
-                if (subNet.members.length) {
-                  for (const m of subNet.members) {
-                    const full = e.name + "." + m;
-                    if (!set.has(full)) { set.add(full); changed = true; }
-                  }
-                }
-                continue;
-              }
-            }
-            for (const m of expandEntry(e.name)) {
-              if (!set.has(m)) { set.add(m); changed = true; }
-            }
-          }
+        for (const {e, subNet} of gEntries.get(g)) {
+          for (const m of subNet ? subNet.members.map(n => e.name + "." + n) : expandEntry(e.name))
+            if (!set.has(m)) { set.add(m); changed = true; }
         }
         g.members = [...set];
       }
       if (!changed) break;
     }
-
-    // Build per-connector member bindings: [{connector, entry, member, at, subMember?, subNetId?, bus?}]
-    // Nested harness entries whose sub-harness enters via a port/sheet entry (empty local members)
-    // are recorded in g.nestedLinks so hierarchy.js expands them using project-wide typeMembers.
     for (const g of list) {
       g.bindings = [];
-      for (const {item: c} of g.connectors) {
-        for (const e of c.entries || []) {
-          const at = entryPoint(c, e), subType = cleanType(e.harnessType);
-          if (subType) {
-            const subNet = netByRoot.get(root(node(at)));
-            if (subNet && subNet !== g) {
-              if (subNet.members.length) {
-                for (const m of subNet.members) g.bindings.push({connector: c, entry: e, member: e.name + "." + m, subMember: m, subNetId: subNet.id, at});
-              } else {
-                g.nestedLinks.push({connector: c, entry: e, prefix: e.name, subNetId: subNet.id, subType, at});
-              }
-              continue;
-            }
-          }
-          const bus = !!so?.isBus?.(e.name);
-          for (const m of expandEntry(e.name)) g.bindings.push({connector: c, entry: e, member: m, at, ...(bus ? {bus: true} : {})});
+      for (const {c, e, at, subType, subNet} of gEntries.get(g)) {
+        if (subNet) {
+          if (subNet.members.length) for (const m of subNet.members) g.bindings.push({connector: c, entry: e, member: e.name + "." + m, subMember: m, subNetId: subNet.id, at});
+          else g.nestedLinks.push({connector: c, entry: e, prefix: e.name, subNetId: subNet.id, subType, at});
+          continue;
         }
+        const bus = !!so.isBus(e.name);
+        for (const m of expandEntry(e.name)) g.bindings.push({connector: c, entry: e, member: m, at, ...(bus ? {bus: true} : {})});
       }
     }
     return list;
@@ -400,133 +295,130 @@ globalThis.WaffleSchHarness = (() => {
       if (!parent.has(r)) parent.set(r, r);
       return r;
     };
-    for (const hn of harnessNets) {
-      for (const b of hn.bindings) {
-        if (b.subNetId) {
-          if (includeSub && b.subMember) join(synthRoot(hKey(hn.id, b.member)), synthRoot(hKey(b.subNetId, b.subMember)));
-          continue;
-        }
-        if (b.bus) {
-          if (includeBus) busBindings.push([synthRoot(hKey(hn.id, b.member)), b.member]);
-          continue;
-        }
-        const ptKey = node(b.at), mk = hKey(hn.id, b.member);
-        if (hRoots.has(mk)) join(ptKey, hRoots.get(mk));
-        else hRoots.set(mk, ptKey);
-      }
+    for (const hn of harnessNets) for (const b of hn.bindings) {
+      if (b.subNetId) { if (includeSub && b.subMember) join(synthRoot(hKey(hn.id, b.member)), synthRoot(hKey(b.subNetId, b.subMember))); continue; }
+      if (b.bus) { if (includeBus) busBindings.push([synthRoot(hKey(hn.id, b.member)), b.member]); continue; }
+      const ptKey = node(b.at), mk = hKey(hn.id, b.member);
+      if (hRoots.has(mk)) join(ptKey, hRoots.get(mk)); else hRoots.set(mk, ptKey);
     }
-    const joinBus = roots => {
-      if (!roots) return;
-      for (const [hk, member] of busBindings) if (roots.has(member)) join(hk, roots.get(member));
-    };
+    const joinBus = roots => { if (roots) for (const [hk, member] of busBindings) if (roots.has(member)) join(hk, roots.get(member)); };
     if (labelRoots) joinBus(labelRoots);
     return {hRoots, busBindings, joinBus};
   }
 
-  // Project-wide member lookup by harnessType (so a sheet with only a harness port + signalharness
-  // still knows its member signals from sibling/parent/child sheets defining that harnessType,
-  // including cross-sheet nested harnesses).
+  // Project-wide member lookup by harnessType (including cross-sheet nested harnesses).
   function typeMembers(project, docNetworks) {
     const byType = new Map();
     const add = (t, m) => {
       if (!t || !m) return false;
       const k = t.toUpperCase();
-      if (!byType.has(k)) byType.set(k, new Set());
-      const set = byType.get(k);
+      let set = byType.get(k);
+      if (!set) byType.set(k, set = new Set());
       if (set.has(m)) return false;
-      set.add(m);
-      return true;
+      set.add(m); return true;
     };
-    for (const nets of docNetworks.values()) {
-      for (const g of nets) {
-        for (const t of g.types) for (const m of g.members) add(t, m);
-      }
-    }
-    if (project?.harnessTypes && plain(project.harnessTypes)) {
-      for (const [t, list] of Object.entries(project.harnessTypes)) {
-        if (Array.isArray(list)) for (const m of list) add(t, String(m));
-      }
-    }
+    for (const nets of docNetworks.values()) for (const g of nets) for (const t of g.types) for (const m of g.members) add(t, m);
+    if (plain(project?.harnessTypes)) for (const [t, list] of Object.entries(project.harnessTypes)) if (Array.isArray(list)) for (const m of list) add(t, String(m));
     for (let pass = 0; pass < 8; pass++) {
       let changed = false;
-      for (const nets of docNetworks.values()) {
-        for (const g of nets) {
-          if (!g.nestedLinks?.length || !g.types.length) continue;
-          for (const nl of g.nestedLinks) {
-            const sub = byType.get(nl.subType.toUpperCase());
-            if (!sub?.size) continue;
-            for (const m of sub) for (const t of g.types) if (add(t, nl.prefix + "." + m)) changed = true;
-          }
-        }
-      }
+      for (const nets of docNetworks.values()) for (const g of nets) if (g.nestedLinks?.length && g.types.length)
+        for (const nl of g.nestedLinks) for (const m of byType.get(nl.subType.toUpperCase()) || []) for (const t of g.types) if (add(t, nl.prefix + "." + m)) changed = true;
       if (!changed) break;
     }
     return byType;
   }
 
-  // ------------------------------------------------------------------ drawing
-  function drawText(ctx, s, x, y, o, scale) {
-    SO()?.text?.(ctx, s, x, y, o, scale);
+  // Link local signal-harness networks into project hierarchy union-find (called from hierarchy.js).
+  function linkHierarchy(inst, loc, ctx) {
+    const {make, J, key, named, portKeys, offKey, flat, children, repeatEntry, harnessTypeMembers, harnessFallbackNames, busLinks, issues, reportedMismatch} = ctx;
+    const hmKey = (hnId, m) => make("HN:" + inst.id + ":" + hnId + ":" + m);
+    const addFallback = (k, name) => { if (!harnessFallbackNames.has(k)) harnessFallbackNames.set(k, {name, depth: inst.depth, inst, order: inst.order}); };
+    for (const hn of loc.harnessNets) {
+      const mKey = inst.doc.id + ":" + hn.id;
+      if (hn.mismatch && !inst.channel?.index && !reportedMismatch.has(mKey)) {
+        reportedMismatch.add(mKey);
+        const item = hn.harnesses[0] || hn.connectors[0]?.item || hn.ports[0]?.item || hn.sheetEntries[0]?.symbol;
+        issues.push({kind: "harnessTypeMismatch", doc: inst.doc, item, text: "Signal harness combines different harness types: " + hn.types.join(", ")});
+      }
+      const memberSet = new Set(hn.members);
+      for (const t of hn.types) for (const m of harnessTypeMembers.get(t.toUpperCase()) || []) memberSet.add(m);
+      const labelPrefix = hn.ports[0]?.name || hn.sheetEntries[0]?.name || hn.type || "HARNESS";
+      for (const nl of hn.nestedLinks || []) {
+        for (const m of harnessTypeMembers.get(nl.subType.toUpperCase()) || []) {
+          const full = nl.prefix + "." + m, mk = hmKey(hn.id, full);
+          memberSet.add(full); J(mk, hmKey(nl.subNetId, m)); addFallback(mk, labelPrefix + "." + full);
+        }
+      }
+      const allMembers = [...memberSet];
+      for (const b of hn.bindings) {
+        if (b.subNetId) { J(hmKey(hn.id, b.member), hmKey(b.subNetId, b.subMember)); continue; }
+        const mk = hmKey(hn.id, b.member);
+        if (b.bus) { J(mk, named(inst, b.member)); addFallback(mk, labelPrefix + "." + b.member); continue; }
+        const idx = loc.harnessNetIndex?.get(hn.id + "\0" + b.member);
+        if (idx !== undefined) { J(key(inst, idx), mk); addFallback(mk, labelPrefix + "." + b.member); }
+      }
+      for (const p of hn.ports) {
+        const keys = allMembers.map(m => {
+          const k = hmKey(hn.id, m);
+          if (p.type === "port") for (const pk of portKeys(inst, p.name + "." + m)) J(k, pk);
+          else if (p.type === "offsheet") J(k, offKey(inst, p.name + "." + m));
+          addFallback(k, p.name + "." + m);
+          return k;
+        });
+        busLinks.push({inst, item: p.item, keys});
+      }
+      for (const se of hn.sheetEntries) {
+        const rep = repeatEntry(se.name), base = rep || se.name;
+        const keys = rep ? [] : allMembers.map(m => hmKey(hn.id, m));
+        if (!flat) for (const c of children(inst, se.symbol)) {
+          const chNum = rep && c.channel ? c.channel.number : "";
+          for (let i = 0; i < allMembers.length; i++) {
+            const m = allMembers[i];
+            const k = rep
+              ? (chNum !== "" && memberSet.has(m + chNum) ? hmKey(hn.id, m + chNum)
+                : chNum !== "" && memberSet.has(base + chNum + "." + m) ? hmKey(hn.id, base + chNum + "." + m)
+                : named(inst, base + chNum + "." + m))
+              : keys[i];
+            if (rep) keys.push(k);
+            J(k, "H:" + c.id + ":" + base + "." + m);
+            addFallback(k, (rep ? base + chNum : base) + "." + m);
+          }
+        }
+        busLinks.push({inst, item: se.symbol, entry: se.entry, keys});
+      }
+    }
   }
+
+  // ------------------------------------------------------------------ drawing
   function draw(ctx, i, o) {
-    const scale = o.scale, hot = o.selected || o.lit, sel = o.select || INK.select;
-    const ink = base => hot ? sel : base;
+    const so = SO(), scale = o.scale, hot = o.selected || o.lit, ink = base => hot ? (o.select || INK.select) : base;
     const thin = Math.max(0.15, 0.8 / scale);
     if (i.kind === "signalharness") {
       if (!i.points?.length) return;
       const w = Math.max(2.6 / scale, i.width || 0.85);
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(...i.points[0]);
+      ctx.save(); ctx.beginPath(); ctx.moveTo(...i.points[0]);
       for (let n = 1; n < i.points.length; n++) ctx.lineTo(...i.points[n]);
-      ctx.strokeStyle = ink(INK.stroke);
-      ctx.lineWidth = w;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.stroke();
-      if (!hot && w * scale >= 3.2) {
-        ctx.strokeStyle = INK.core;
-        ctx.lineWidth = w * 0.36;
-        ctx.stroke();
-      }
-      ctx.restore();
-      return;
+      ctx.strokeStyle = ink(INK.stroke); ctx.lineWidth = w; ctx.lineCap = ctx.lineJoin = "round"; ctx.stroke();
+      if (!hot && w * scale >= 3.2) { ctx.strokeStyle = INK.core; ctx.lineWidth = w * 0.36; ctx.stroke(); }
+      ctx.restore(); return;
     }
     if (i.kind === "harnessconnector") {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(i.x, i.y, i.w, i.h);
-      ctx.fillStyle = INK.fill;
-      ctx.fill();
-      ctx.strokeStyle = ink(INK.stroke);
-      ctx.lineWidth = Math.max(thin, 0.254);
-      ctx.stroke();
-      // Harness-side pin marker (small chamfered diamond / wedge on pinSide).
-      const pin = pinPoint(i), ps = pinSide(i), a = entryAngle(ps), r = 0.75;
-      const f = {x: pin[0], y: pin[1], angle: a};
+      ctx.save(); ctx.beginPath(); ctx.rect(i.x, i.y, i.w, i.h);
+      ctx.fillStyle = INK.fill; ctx.fill(); ctx.strokeStyle = ink(INK.stroke); ctx.lineWidth = Math.max(thin, 0.254); ctx.stroke();
+      const pin = pinPoint(i), ps = pinSide(i), f = {x: pin[0], y: pin[1], angle: entryAngle(ps)}, r = 0.75;
       const wedge = [[0, 0], [r * 1.4, -r], [r * 1.4, r]].map(q => A().world(q, f));
-      ctx.beginPath();
-      ctx.moveTo(...wedge[0]); ctx.lineTo(...wedge[1]); ctx.lineTo(...wedge[2]); ctx.closePath();
-      ctx.fillStyle = ink(INK.stroke);
-      ctx.fill();
-      // Harness type caption above the connector.
-      drawText(ctx, i.harnessType || "Harness", i.x, i.y - 0.55, {baseline: "bottom", bold: true, ink: ink(INK.text), size: SIZE * 0.92}, scale);
-      // Harness entries along the entry edges.
+      ctx.beginPath(); ctx.moveTo(...wedge[0]); ctx.lineTo(...wedge[1]); ctx.lineTo(...wedge[2]); ctx.closePath();
+      ctx.fillStyle = ink(INK.stroke); ctx.fill();
+      so.text(ctx, i.harnessType || "Harness", i.x, i.y - 0.55, {baseline: "bottom", bold: true, ink: ink(INK.text), size: SIZE * 0.92}, scale);
       for (const e of i.entries || []) {
-        const at = entryPoint(i, e), ea = entryAngle(e.side), ef = {x: at[0], y: at[1], angle: ea};
-        const stub = A().world([1.1, 0], ef);
-        ctx.beginPath();
-        ctx.moveTo(at[0], at[1]); ctx.lineTo(stub[0], stub[1]);
+        const at = entryPoint(i, e), ea = entryAngle(e.side || oppositeSide(ps)), ef = {x: at[0], y: at[1], angle: ea};
+        const stub = A().world([1.1, 0], ef), labelAt = A().world([1.5, 0], ef);
+        ctx.beginPath(); ctx.moveTo(at[0], at[1]); ctx.lineTo(stub[0], stub[1]);
         ctx.strokeStyle = ink(e.harnessType ? INK.stroke : INK.entry);
-        ctx.lineWidth = e.harnessType ? Math.max(thin * 1.6, 0.45) : Math.max(thin, 0.22);
-        ctx.stroke();
-        const labelAt = A().world([1.5, 0], ef), vertical = ea === 90 || ea === 270;
-        drawText(ctx, e.name, labelAt[0], labelAt[1], {
-          size: SIZE * 0.85,
-          ink: ink(INK.text),
-          align: ea === 180 || ea === 270 ? "right" : "left",
-          angle: vertical ? -90 : 0,
-          negate: true
+        ctx.lineWidth = e.harnessType ? Math.max(thin * 1.6, 0.45) : Math.max(thin, 0.22); ctx.stroke();
+        so.text(ctx, e.name, labelAt[0], labelAt[1], {
+          size: SIZE * 0.85, ink: ink(INK.text), align: ea === 180 || ea === 270 ? "right" : "left",
+          angle: ea === 90 || ea === 270 ? -90 : 0, negate: true
         }, scale);
       }
       ctx.restore();
@@ -535,8 +427,8 @@ globalThis.WaffleSchHarness = (() => {
 
   return {
     SIDES, OPPOSITE, GRID, INK, PRESETS,
-    isHarness, cleanType, oppositeSide, pinSide, pinOffset, pinPoint, entryPoint, entryAngle,
-    hotspots, netSources, box, hit, entryBox, entryAt, edgeAt, minSize, reflow, fitConnector, connectorWires,
-    make, validateItem, expandEntry, harnessNetworks, bindLocal, typeMembers, draw
+    cleanType, oppositeSide, pinSide, pinOffset, pinPoint, entryPoint, entryAngle,
+    hotspots, netSources, box, hit, edgeAt, minSize, reflow, fitConnector, connectorWires,
+    make, validateItem, expandEntry, harnessNetworks, bindLocal, typeMembers, linkHierarchy, draw
   };
 })();

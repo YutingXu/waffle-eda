@@ -504,8 +504,7 @@ globalThis.Waffle = (() => {
     const explicit = String(pin.connectTo ?? "").trim();
     if (explicit && explicit !== "~") return explicit;
     const e = pin.electrical;
-    const isPower = e === 7 || (typeof e === "string" && e.trim().toLowerCase() === "power") || pin.kicadElectrical === "power_in";
-    if (!isPower || pin.kicadElectrical === "power_out") return "";
+    if (!(e === 7 || typeof e === "string" && e.trim().toLowerCase() === "power" || pin.kicadElectrical === "power_in") || pin.kicadElectrical === "power_out") return "";
     const name = String(pin.net ?? pin.name ?? "").trim();
     return name && name !== "~" ? name : "";
   }
@@ -514,11 +513,9 @@ globalThis.Waffle = (() => {
     const key = String(nextRef ?? "").trim().toUpperCase();
     const others = (doc?.items || []).filter(i => i !== item && i.kind === "part" && String(i.ref ?? "").trim().toUpperCase() === key);
     if (!others.length) return {ok: true, link: null};
-    const def = defs?.get?.(item.def), count = unitCount(def) || 1;
-    if (count < 2) return {ok: false, link: null};
     const myUnit = unitOf(item) || 1;
-    if (others.some(o => o.def !== item.def || (unitOf(o) || 1) === myUnit)) return {ok: false, link: null};
-    return {ok: true, link: others[0].link || null};
+    if ((unitCount(defs?.get?.(item.def)) || 1) < 2 || others.some(o => o.def !== item.def || (unitOf(o) || 1) === myUnit)) return {ok: false, link: null};
+    return {ok: true, link: others.find(o => o.link)?.link || null};
   }
   function designatorPrefix(ref, def, suffix = "") {
     let r = String(ref ?? "").trim();
@@ -927,13 +924,11 @@ globalThis.Waffle = (() => {
     const harnessNets = globalThis.WaffleSchHarness?.harnessNetworks?.(doc, {masked});
     const harnessBind = globalThis.WaffleSchHarness?.bindLocal?.(harnessNets, {node, parent, join});
     // Implicit hidden power pins: connect to their power net name when not explicitly wired, named or touching a sheet entry.
-    const wiredRoots = new Set();
-    for (const [, k] of wires) wiredRoots.add(root(k));
-    for (const [k] of names) wiredRoots.add(root(k));
-    for (const k of entryNodes) wiredRoots.add(root(k));
+    let wiredRoots;
     for (const c of contacts) {
       const imp = implicitPowerNet(c.pin);
       if (!imp) continue;
+      wiredRoots ??= new Set([...wires.map(w => w[1]), ...names.map(n => n[0]), ...entryNodes, ...(harnessBind?.hRoots?.values() || [])].map(root));
       if (!wiredRoots.has(root(c.key))) names.push([c.key, imp]);
     }
     const labelRoots=new Map();for(const [k,name] of names){if(labelRoots.has(name))join(k,labelRoots.get(name));else labelRoots.set(name,k);}
@@ -1752,12 +1747,9 @@ globalThis.Waffle = (() => {
       if(d.kind==="drawing"){if(!obj(d.drawing)||d.items.length)invalid();if(globalThis.WaffleDrawing)try{WaffleDrawing.validate(d.drawing);}catch{invalid();}}
       if(d.schDrawing!=null){if(d.kind!=="schematic")invalid();sheetDrawing(d.schDrawing);}
       if(d.schRestored!=null){if(d.kind!=="schematic")invalid();restoredDrawing(d.schRestored);}
-      if(d.hopOvers!=null&&(d.kind!=="schematic"||typeof d.hopOvers!=="boolean"))invalid();
-      if(d.visibleGrid!=null&&(d.kind!=="schematic"||!xy(d.visibleGrid)||d.visibleGrid<=0))invalid();
+      for(const k of ["hopOvers","electricalGridOn","snapGridOn"])if(d[k]!=null&&(d.kind!=="schematic"||typeof d[k]!=="boolean"))invalid();
+      for(const k of ["visibleGrid","electricalGrid"])if(d[k]!=null&&(d.kind!=="schematic"||!xy(d[k])||d[k]<=0))invalid();
       if(d.visibleGridStyle!=null&&(d.kind!=="schematic"||!["lines","dots"].includes(d.visibleGridStyle)&&!(lenient&&str(d.visibleGridStyle)&&d.visibleGridStyle.length<=32)))invalid();
-      if(d.electricalGrid!=null&&(d.kind!=="schematic"||!xy(d.electricalGrid)||d.electricalGrid<=0))invalid();
-      if(d.electricalGridOn!=null&&(d.kind!=="schematic"||typeof d.electricalGridOn!=="boolean"))invalid();
-      if(d.snapGridOn!=null&&(d.kind!=="schematic"||typeof d.snapGridOn!=="boolean"))invalid();
       if(d.parameters!=null&&(!obj(d.parameters)||Object.values(d.parameters).some(v=>!str(v)&&!xy(v))))invalid();
       if(d.sheet!=null){
         if(d.kind!=="schematic"&&d.kind!=="drawing")invalid();

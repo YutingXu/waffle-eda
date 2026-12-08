@@ -338,7 +338,7 @@ globalThis.WaffleProjectRules = (() => {
     const baseline = forBoard(project, board, b), prior = new Map(baseline.list.map(r => [r.id, r]));
     const edited = R().migrate(set).list;
     const reprioritized = new Set(edited.filter(r => r.priority !== prior.get(r.id)?.priority).map(r => r.type));
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), boards = boardsOf(project);
     const next = edited.map(r => {
       const was = mine.get(r.id), view = prior.get(r.id), x = extras.get(r.id) || {};
       const rec = was?.type === r.type ? {...was} : clone(r);
@@ -354,14 +354,14 @@ globalThis.WaffleProjectRules = (() => {
         if (v == null || Array.isArray(v) && !v.length) delete rec[k];
         else rec[k] = clone(v);
       }
-      if (board && !rec.origin?.board && rec.boards && !same(rec.boards, was?.boards) && rec.boards.length === boardsOf(project).length) delete rec.boards;
+      if (board && !rec.origin?.board && rec.boards && !same(rec.boards, was?.boards) && rec.boards.length === boards.length) delete rec.boards;
       return rec;
     });
     b.list = replaceRules(b.list, applies, [...kept, ...next]);
     const keys = pickKeys(set);
     if (same(keys, pickKeys(baseline))) return b;
-    const multi = board && boardsOf(project).length > 1;
-    if (!multi) { if (Object.keys(keys).length) b.keys = keys; else delete b.keys; if (boardsOf(project).length <= 1) delete b.boardKeys; }
+    const multi = board && boards.length > 1;
+    if (!multi) { if (Object.keys(keys).length) b.keys = keys; else delete b.keys; if (boards.length <= 1) delete b.boardKeys; }
     else { b.boardKeys = {...(b.boardKeys || {}), [board.id]: keys}; if (!Object.keys(keys).length) delete b.boardKeys[board.id]; if (!Object.keys(b.boardKeys).length) delete b.boardKeys; }
     return b;
   }

@@ -563,8 +563,7 @@ globalThis.WaffleRules = (() => {
   const stored=(board,project)=>{const p=project??globalThis.WaffleSignals?.projectOf?.(board),P=globalThis.WaffleProjectRules;
     // A copy that carries rules of its own (a preview, a flattened panel board) reads them.
     if(board?.rules!=null&&!p?.documents?.includes(board))return board.rules;
-    if(board?.kind==="pcb"&&P&&p?.documents?.some(d=>d===board||d.id===board.id))return P.forBoard(p,board);
-    if(!board&&P&&p)return P.forBoard(p,null);
+    if(P&&p&&(!board||board.kind==="pcb"&&p.documents?.some(d=>d===board||d.id===board.id)))return P.forBoard(p,board||null);
     return board?.rules??null;};
   // A board's rules become `set` (one edit of the project rule book; class and pair keys go to the signal model).
   function store(board,project,set,extras){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);

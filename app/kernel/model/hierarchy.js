@@ -84,17 +84,12 @@ globalThis.WaffleHierarchy = (() => {
     const harnessNets = SH()?.harnessNetworks?.(doc, {masked}) || [];
     const harnessMemberKeys = SH()?.bindLocal?.(harnessNets, {node, parent, join, includeSub: false, includeBus: false})?.hRoots || new Map();
     // Implicit hidden power pins: connect to their power net name when not explicitly wired, named or touching a sheet entry.
-    if (A.implicitPowerNet) {
-      const wiredRoots = new Set();
-      for (const [, k] of wires) wiredRoots.add(root(k));
-      for (const s of sources) wiredRoots.add(root(s.key));
-      for (const e of entries) wiredRoots.add(root(e.key));
-      for (const b of buses) if (b.type === "entry") wiredRoots.add(root(b.key));
-      for (const c of contacts) {
-        const imp = A.implicitPowerNet(c.pin);
-        if (!imp) continue;
-        if (!wiredRoots.has(root(c.key))) sources.push({key:c.key, name:imp, type:"power", item:c.i, implicit:true, order:order++});
-      }
+    let wiredRoots;
+    if (A.implicitPowerNet) for (const c of contacts) {
+      const imp = A.implicitPowerNet(c.pin);
+      if (!imp) continue;
+      wiredRoots ??= new Set([...wires.map(w => w[1]), ...sources.map(s => s.key), ...entries.map(e => e.key), ...buses.filter(b => b.type === "entry").map(b => b.key), ...harnessMemberKeys.values()].map(root));
+      if (!wiredRoots.has(root(c.key))) sources.push({key:c.key, name:imp, type:"power", item:c.i, implicit:true, order:order++});
     }
     const byName = new Map();
     for (const s of sources) {if (byName.has(s.name)) join(s.key, byName.get(s.name)); else byName.set(s.name, s.key);}
@@ -315,16 +310,9 @@ globalThis.WaffleHierarchy = (() => {
     }
     const children = (inst, symbol) => childInstances.get(inst.id + "|" + symbol.id) || [];
     // Pre-build local sheets so project-wide harness type members are known before linking.
-    const docHarness = new Map();
-    for (const inst of insts) {
-      const loc = L(inst.doc);
-      if (loc.harnessNets?.length && !docHarness.has(inst.doc.id)) docHarness.set(inst.doc.id, loc.harnessNets);
-    }
-    const harnessTypeMembers = docHarness.size && SH()?.typeMembers ? SH().typeMembers(project, docHarness) : new Map();
-    const harnessFallbackNames = new Map(); // union key -> {name, depth, inst, order}
-    // A bus need not have a scalar pin or wire. Keep the actual member groups for
-    // navigation too, including the virtual nets on an otherwise empty child.
-    const busLinks = [];
+    const docHarness = new Map(), harnessFallbackNames = new Map(), busLinks = [];
+    for (const inst of insts) {const h = L(inst.doc).harnessNets; if (h?.length && !docHarness.has(inst.doc.id)) docHarness.set(inst.doc.id, h);}
+    const harnessCtx = docHarness.size && SH() ? {make, J, key, named, portKeys, offKey, flat, children, repeatEntry, harnessTypeMembers:SH().typeMembers(project, docHarness), harnessFallbackNames, busLinks, issues, reportedMismatch:new Set()} : null;
     for (const inst of insts) {
       const loc = L(inst.doc);
       for (const g of loc.nets) {
@@ -358,80 +346,7 @@ globalThis.WaffleHierarchy = (() => {
           busLinks.push({inst, item:b.item, keys});
         }
       }
-      // Signal harness networks: join local harness members across harness ports, off-sheet connectors and sheet entries.
-      if (loc.harnessNets?.length) {
-        const hmKey = (hnId, m) => make("HN:" + inst.id + ":" + hnId + ":" + m);
-        const reportedMismatch = new Set();
-        for (const hn of loc.harnessNets) {
-          if (hn.mismatch && !inst.channel?.index && !reportedMismatch.has(hn.id)) {
-            reportedMismatch.add(hn.id);
-            const item = hn.harnesses[0] || hn.connectors[0]?.item || hn.ports[0]?.item || hn.sheetEntries[0]?.symbol;
-            issues.push({kind:"harnessTypeMismatch", doc:inst.doc, item, text:"Signal harness combines different harness types: " + hn.types.join(", ")});
-          }
-          const memberSet = new Set(hn.members);
-          for (const t of hn.types) for (const m of harnessTypeMembers.get(t.toUpperCase()) || []) memberSet.add(m);
-          const labelPrefix = hn.ports[0]?.name || hn.sheetEntries[0]?.name || hn.type || "HARNESS";
-          for (const nl of hn.nestedLinks || []) {
-            const subMembers = harnessTypeMembers.get(nl.subType.toUpperCase());
-            if (!subMembers?.size) continue;
-            for (const m of subMembers) {
-              const full = nl.prefix + "." + m;
-              memberSet.add(full);
-              const mk = hmKey(hn.id, full);
-              J(mk, hmKey(nl.subNetId, m));
-              if (!harnessFallbackNames.has(mk)) harnessFallbackNames.set(mk, {name:labelPrefix + "." + full, depth:inst.depth, inst, order:inst.order});
-            }
-          }
-          const allMembers = [...memberSet];
-          for (const b of hn.bindings) {
-            if (b.subNetId) { J(hmKey(hn.id, b.member), hmKey(b.subNetId, b.subMember)); continue; }
-            if (b.bus) {
-              const mk = hmKey(hn.id, b.member);
-              J(mk, named(inst, b.member));
-              if (!harnessFallbackNames.has(mk)) harnessFallbackNames.set(mk, {name:labelPrefix + "." + b.member, depth:inst.depth, inst, order:inst.order});
-              continue;
-            }
-            const idx = loc.harnessNetIndex?.get(hn.id + "\0" + b.member);
-            if (idx !== undefined) {
-              const lk = key(inst, idx), mk = hmKey(hn.id, b.member);
-              J(lk, mk);
-              if (!harnessFallbackNames.has(mk)) harnessFallbackNames.set(mk, {name:labelPrefix + "." + b.member, depth:inst.depth, inst, order:inst.order});
-            }
-          }
-          for (const p of hn.ports) {
-            const keys = allMembers.map(m => {
-              const k = hmKey(hn.id, m);
-              if (p.type === "port") for (const pk of portKeys(inst, p.name + "." + m)) J(k, pk);
-              else if (p.type === "offsheet") J(k, offKey(inst, p.name + "." + m));
-              if (!harnessFallbackNames.has(k)) harnessFallbackNames.set(k, {name:p.name + "." + m, depth:inst.depth, inst, order:inst.order});
-              return k;
-            });
-            busLinks.push({inst, item:p.item, keys});
-          }
-          for (const se of hn.sheetEntries) {
-            const rep = repeatEntry(se.name), base = rep || se.name;
-            const keys = rep ? [] : allMembers.map(m => hmKey(hn.id, m));
-            if (!flat) for (const c of children(inst, se.symbol)) {
-              const chNum = rep && c.channel ? c.channel.number : "";
-              for (let i = 0; i < allMembers.length; i++) {
-                const m = allMembers[i];
-                let k;
-                if (rep) {
-                  k = chNum !== "" && memberSet.has(m + chNum) ? hmKey(hn.id, m + chNum)
-                    : chNum !== "" && memberSet.has(base + chNum + "." + m) ? hmKey(hn.id, base + chNum + "." + m)
-                    : named(inst, base + chNum + "." + m);
-                  keys.push(k);
-                } else {
-                  k = keys[i];
-                }
-                J(k, "H:" + c.id + ":" + base + "." + m);
-                if (!harnessFallbackNames.has(k)) harnessFallbackNames.set(k, {name:(rep ? base + chNum : base) + "." + m, depth:inst.depth, inst, order:inst.order});
-              }
-            }
-            busLinks.push({inst, item:se.symbol, entry:se.entry, keys});
-          }
-        }
-      }
+      if (loc.harnessNets?.length) SH()?.linkHierarchy?.(inst, loc, harnessCtx);
       for (const [x, y] of loc.aliases) J(named(inst, x), named(inst, y));
     }
     // Gather global nets.
@@ -513,7 +428,7 @@ globalThis.WaffleHierarchy = (() => {
       for (const e of s.entries || []) {
         const n = repeatEntry(e.name) || e.name;
         if (!ports.has(n) && !members(n).every(m => ports.has(m))) issues.push({kind:"unmatchedEntry", doc:inst.doc, item:s, entry:e, text:"Sheet entry " + e.name + " on " + s.name + " has no port on " + c.doc.name});
-        else if ((e.harnessType || "") !== (portHarness.get(n) || "")) issues.push({kind:"harnessTypeMismatch", doc:inst.doc, item:s, entry:e, text:"Harness type mismatch on " + e.name + " (" + (e.harnessType || "signal") + " vs " + (portHarness.get(n) || "signal") + " on " + c.doc.name + ")"});
+        else if (String(e.harnessType || "").trim().toUpperCase() !== String(portHarness.get(n) || "").trim().toUpperCase()) issues.push({kind:"harnessTypeMismatch", doc:inst.doc, item:s, entry:e, text:"Harness type mismatch on " + e.name + " (" + (e.harnessType || "signal") + " vs " + (portHarness.get(n) || "signal") + " on " + c.doc.name + ")"});
       }
       for (const p of ports) if (!entries.has(p) && !isBusMember(p, entries)) issues.push({kind:"unmatchedPort", doc:c.doc, port:p, text:"Port " + p + " on " + c.doc.name + " has no sheet entry on " + s.name});
     }

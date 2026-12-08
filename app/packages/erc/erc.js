@@ -69,31 +69,20 @@ globalThis.WaffleERC = (() => {
   // Altium's pin electrical types (0..7), followed by sheet entries (8..11) and ports (12..15).
   const PIN_TYPES = ["Input", "I/O", "Output", "Open Collector", "Passive", "HiZ", "Open Emitter", "Power"];
   const IN=0, IO=1, OUT=2, OC=3, PASSIVE=4, HIZ=5, OE=6, PWR=7;
-  const ENTRY_IN=8, ENTRY_IO=9, ENTRY_OUT=10, ENTRY_UNSPEC=11;
-  const PORT_IN=12, PORT_IO=13, PORT_OUT=14, PORT_UNSPEC=15;
-  const MATRIX_TYPES = [
-    ...PIN_TYPES.map(t => t + " Pin"),
-    "Input Sheet Entry", "I/O Sheet Entry", "Output Sheet Entry", "Unspecified Sheet Entry",
-    "Input Port", "I/O Port", "Output Port", "Unspecified Port"
-  ];
+  const IO_ORDER = ["Input", "I/O", "Output", "Unspecified"], IO_OFFSET = {input:0, bidirectional:1, output:2};
+  const ENTRY_IN=8, ENTRY_OUT=10, PORT_IN=12, PORT_OUT=14;
+  const MATRIX_TYPES = [...PIN_TYPES.map(t => t + " Pin"), ...IO_ORDER.map(t => t + " Sheet Entry"), ...IO_ORDER.map(t => t + " Port")];
   const MATRIX_COUNT = MATRIX_TYPES.length;
   const pairKey = (a, b) => Math.min(a, b) + "," + Math.max(a, b);
-  const entryMatrixType = io => ({input:ENTRY_IN, bidirectional:ENTRY_IO, output:ENTRY_OUT})[A.offsheetIO(io)] ?? ENTRY_UNSPEC;
-  const portMatrixType = io => ({input:PORT_IN, bidirectional:PORT_IO, output:PORT_OUT})[A.offsheetIO(io)] ?? PORT_UNSPEC;
+  const entryMatrixType = io => ENTRY_IN + (IO_OFFSET[A.offsheetIO(io)] ?? 3);
+  const portMatrixType = io => PORT_IN + (IO_OFFSET[A.offsheetIO(io)] ?? 3);
   // Altium-style connection matrix across pins, sheet entries and ports. Unlisted pairs are not reported.
   const MATRIX = {
     [pairKey(OUT, OUT)]:"Error", [pairKey(OUT, OC)]:"Error", [pairKey(OUT, OE)]:"Error", [pairKey(OUT, PWR)]:"Error",
     [pairKey(OC, OE)]:"Error", [pairKey(OC, PWR)]:"Warning", [pairKey(OE, PWR)]:"Warning",
     [pairKey(IO, OC)]:"Warning", [pairKey(IO, OE)]:"Warning", [pairKey(HIZ, OUT)]:"Warning",
-    // Output Sheet Entry drives its parent sheet net; conflicts with other drivers on the parent sheet.
-    [pairKey(OUT, ENTRY_OUT)]:"Error", [pairKey(OC, ENTRY_OUT)]:"Error", [pairKey(OE, ENTRY_OUT)]:"Error",
-    [pairKey(PWR, ENTRY_OUT)]:"Error", [pairKey(HIZ, ENTRY_OUT)]:"Warning", [pairKey(ENTRY_OUT, ENTRY_OUT)]:"Error",
-    // Input Port drives signals into its child sheet; conflicts with drivers inside the sheet.
-    [pairKey(OUT, PORT_IN)]:"Error", [pairKey(OC, PORT_IN)]:"Error", [pairKey(OE, PORT_IN)]:"Error",
-    [pairKey(PWR, PORT_IN)]:"Error", [pairKey(HIZ, PORT_IN)]:"Warning", [pairKey(ENTRY_OUT, PORT_IN)]:"Error",
-    [pairKey(PORT_IN, PORT_IN)]:"Error",
-    // Multiple Output Ports on one net (same sheet or flat cross-sheet).
-    [pairKey(PORT_OUT, PORT_OUT)]:"Error"
+    ...Object.fromEntries([ENTRY_OUT, PORT_IN].flatMap(d => [[OUT,"Error"],[OC,"Error"],[OE,"Error"],[PWR,"Error"],[HIZ,"Warning"],[d,"Error"]].map(([o,lvl]) => [pairKey(o,d),lvl]))),
+    [pairKey(ENTRY_OUT, PORT_IN)]:"Error", [pairKey(PORT_OUT, PORT_OUT)]:"Error"
   };
   const typeNames = {input:IN, in:IN, io:IO, "i/o":IO, bidirectional:IO, bidi:IO, output:OUT, out:OUT,
     "open collector":OC, opencollector:OC, "open-collector":OC, passive:PASSIVE, hiz:HIZ, tristate:HIZ, "tri-state":HIZ,
@@ -186,23 +175,15 @@ globalThis.WaffleERC = (() => {
   const labelType = i => A.isOffsheet(i) ? "port" : i.kind === "power" || i.schPaint?.type === "power" ? "power" : i.kind === "port" || i.schPaint?.type === "port" ? "port" : "label";
   const isNoErc = i => /^no-?erc$/i.test(i.kind || "");
   const isPortItem = i => SO()?.isPort ? SO().isPort(i) : !!i && (i.kind === "port" || i.kind === "netlabel" && i.schPaint?.type === "port");
-  function suppressedBy(rules, checkId, detail) {
-    if (!rules?.length) return false;
-    for (const set of rules) {
-      if (set === null) return true;
-      if (checkId && (set.has(checkId) || (detail && set.has(checkId + ":" + detail)))) return true;
-    }
-    return false;
-  }
-  function suppressSig(rules) {
-    if (!rules?.length) return "0";
-    return rules.map(s => s === null ? "*" : [...s].sort().join("+")).join("|");
-  }
+  const pushMap = (m, k, v) => { let a = m.get(k); if (!a) m.set(k, a = []); a.push(v); };
+  const POINT_OFFGRID_KINDS = new Set(["junction", "netlabel", "power", "port", "offsheet", "busentry", "directive"]);
+  const suppressedBy = (rules, checkId, detail) => !!rules?.some(s => s === null || (checkId && (s.has(checkId) || (detail && s.has(checkId + ":" + detail)))));
+  const suppressSig = rules => rules?.length ? rules.map(s => s === null ? "*" : [...s].sort().join("+")).join("|") : "0";
   function graph(doc, defs) {
     const parent = new Map(), coords = new Map(), contacts = [], names = [], wires = [], labels = [], junctions = new Map(), noErc = new Set();
     const noErcRules = new Map();
     const entryNodes = new Set(), busEnds = new Set(), directions = new Map(), objects = SO();
-    const portContacts = [], portContactByItem = new Map(), entryContacts = [], buses = [], busEntries = [], sheetSymbols = [];
+    const portContacts = new Map(), entryContacts = [], buses = [], busEntries = [];
     const masked = objects?.maskedIds?.(doc, defs) || null;
     const touches = new Map(), implicitPins = []; // node -> Set of wire ids whose segments pass through it
     function node(p) {const k = A.pointKey(p); if (!parent.has(k)) {parent.set(k, k); coords.set(k, p);} return k;}
@@ -223,10 +204,8 @@ globalThis.WaffleERC = (() => {
         for (const pin of A.pins(i, def, "schematic")) {
           const k = node(pin.at);
           contacts.push({i, pin, key:k});
-          if (pin.hidden && A.implicitPowerNet) {
-            const netName = A.implicitPowerNet(pin);
-            if (netName) implicitPins.push([k, netName, i]);
-          }
+          const netName = pin.hidden && A.implicitPowerNet?.(pin);
+          if (netName) implicitPins.push([k, netName, i]);
         }
       }
       if (i.kind === "wire" && i.points.length > 1) {
@@ -237,9 +216,7 @@ globalThis.WaffleERC = (() => {
       if (i.kind === "netlabel" && !objects?.isBus(i.text)) {const k = node([i.x, i.y]); names.push([k, i.text, i]); labels.push({item:i, key:k, type:labelType(i)});}
       if (isPortItem(i) && Number.isFinite(i.x) && Number.isFinite(i.y)) {
         const at = [i.x, i.y], k = node(at);
-        const pc = {i, doc, key:k, kind:"port", matrixType:portMatrixType(i.io), at, name:String(i.text || "").trim()};
-        portContacts.push(pc);
-        portContactByItem.set(i, pc);
+        portContacts.set(i, {i, doc, key:k, kind:"port", matrixType:portMatrixType(i.io), at, name:String(i.text || "").trim()});
       }
       if (objects?.KINDS.has(i.kind)) {
         // Power ports, ports and off-sheet connectors name nets; sheet entries are anonymous nodes.
@@ -254,7 +231,6 @@ globalThis.WaffleERC = (() => {
           if (pts.length >= 2) busEntries.push({item:i, a:pts[0], b:pts[1]});
         }
         if (i.kind === "sheetsymbol") {
-          sheetSymbols.push(i);
           for (const e of i.entries || []) {
             const at = objects.entryPoint(i, e), k = node(at);
             entryContacts.push({i, entry:e, doc, key:k, kind:"entry", matrixType:entryMatrixType(e.io), at, name:String(e.name || "").trim()});
@@ -264,14 +240,12 @@ globalThis.WaffleERC = (() => {
       if (isNoErc(i) && Number.isFinite(i.x) && Number.isFinite(i.y)) {
         const k = node([i.x, i.y]);
         const list = Array.isArray(i.checks) && i.checks.length ? new Set(i.checks.map(String)) : null;
-        if (!noErcRules.has(k)) noErcRules.set(k, []);
-        noErcRules.get(k).push(list);
+        pushMap(noErcRules, k, list);
         if (list === null) noErc.add(k);
       }
     }
     const rows = new Map(), cols = new Map();
-    const add = (m, k, v) => {if (!m.has(k)) m.set(k, []); m.get(k).push(v);};
-    for (const [k, p] of coords) {add(rows, Math.round(p[1] * 10000), [k, p]); add(cols, Math.round(p[0] * 10000), [k, p]);}
+    for (const [k, p] of coords) {pushMap(rows, Math.round(p[1] * 10000), [k, p]); pushMap(cols, Math.round(p[0] * 10000), [k, p]);}
     for (const [w, k] of wires) for (let n = 1; n < w.points.length; n++) {
       const a = w.points[n - 1], b = w.points[n];
       const candidates = a[1] === b[1] ? rows.get(Math.round(a[1] * 10000)) : a[0] === b[0] ? cols.get(Math.round(a[0] * 10000)) : coords;
@@ -285,23 +259,16 @@ globalThis.WaffleERC = (() => {
     const harnessNets = globalThis.WaffleSchHarness?.harnessNetworks?.(doc, {masked});
     const harnessBind = globalThis.WaffleSchHarness?.bindLocal?.(harnessNets, {node, parent, join});
     const attachedHarnessEntries = new Set();
-    if (harnessNets?.length) {
-      for (const hn of harnessNets) {
-        if (hn.harnesses.length || hn.connectors.length || hn.ports.length || hn.nestedSources.length || hn.sheetEntries.length > 1) {
-          for (const se of hn.sheetEntries) attachedHarnessEntries.add(se.entry);
-        }
-      }
-    }
+    for (const hn of harnessNets || [])
+      if (hn.harnesses.length || hn.connectors.length || hn.ports.length || hn.nestedSources.length || hn.sheetEntries.length > 1)
+        for (const se of hn.sheetEntries) attachedHarnessEntries.add(se.entry);
     // Physical groups, before net labels with the same name are joined.
     const physical = new Map();
     for (const k of parent.keys()) physical.set(k, root(k));
     // Hidden power pins (Waffle.implicitPowerNet) only take their implicit net when no
     // explicit wire, net label, port, power port or sheet entry connects to their physical group.
     if (implicitPins.length) {
-      const wiredPhysical = new Set();
-      for (const [, k] of wires) wiredPhysical.add(physical.get(k));
-      for (const [k] of names) wiredPhysical.add(physical.get(k));
-      for (const k of entryNodes) wiredPhysical.add(physical.get(k));
+      const wiredPhysical = new Set([...wires.map(w => w[1]), ...names.map(n => n[0]), ...entryNodes, ...(harnessBind?.hRoots?.values() || [])].map(k => physical.get(k)));
       for (const [k, netName, item] of implicitPins) if (!wiredPhysical.has(physical.get(k))) names.push([k, netName, item]);
     }
     const labelRoots = new Map();
@@ -334,7 +301,7 @@ globalThis.WaffleERC = (() => {
     const entryGroups = new Set([...entryNodes].map(k => physical.get(k)));
     const suppresses = (key, checkId, detail) => suppressedBy(noErcRules.get(key), checkId, detail);
     return {doc, byPin, byWire, nets, contacts, wires, labels, groups, noErc, noErcRules, suppresses, touches, junctions, pinsAt, labelsAt, vertexAt,
-      entryNodes, entryGroups, busEnds, buses, busEntries, sheetSymbols, portContacts, portContactByItem, entryContacts, attachedHarnessEntries, directions, masked,
+      entryNodes, entryGroups, busEnds, buses, busEntries, portContacts, entryContacts, attachedHarnessEntries, directions, masked,
       rootOf:k => parent.has(k) ? root(k) : k,
       physicalOf:k => physical.get(k), physicalContent:r => physicalContent.get(r) || {pins:0, wires:0, labels:0}, netOf:k => groups.get(root(k)),
       point:k => coords.get(k)};
@@ -515,17 +482,10 @@ globalThis.WaffleERC = (() => {
     const gateLabel = u => u <= 26 ? String.fromCharCode(64 + u) : String(u);
     const paramBag = (part, def) => {
       const m = new Map();
-      const read = bag => {
-        if (!bag || typeof bag !== "object") return;
-        const rows = Array.isArray(bag) ? bag.map(r => [r?.name, r?.value]) : Object.entries(bag);
-        for (const [k, v] of rows) {
-          if (typeof k !== "string" || /^(DESIGNATOR|COMMENT)$/i.test(k.trim())) continue;
-          const raw = v && typeof v === "object" ? v.value : v;
-          const val = String(raw ?? "").trim();
-          if (val) m.set(k.trim(), val); else m.delete(k.trim());
+      for (const bag of [def?.parameters, part.parameters]) if (bag && typeof bag === "object")
+        for (const [k, v] of Object.entries(bag)) if (!/^(DESIGNATOR|COMMENT)$/i.test(k.trim())) {
+          const val = String(v ?? "").trim(); if (val) m.set(k.trim(), val); else m.delete(k.trim());
         }
-      };
-      read(def?.parameters); read(part.parameters);
       m.set("Comment", String(part.value ?? def?.value ?? "").trim());
       m.set("Footprint", String(part.footprintName || def?.activeFootprint || def?.footprintName || def?.footprint?.name || "").trim());
       return m;
@@ -533,45 +493,38 @@ globalThis.WaffleERC = (() => {
     const byRef = new Map();
     for (const p of parts) {
       if (unannotated(p.i.ref)) {report("unannotated", p.doc, "Component " + (p.i.ref || "(no designator)") + " " + (defs.get(p.i.def)?.name || p.i.value || "") + " has not been annotated", p.i); continue;}
-      const k = upper(p.i.ref); if (!byRef.has(k)) byRef.set(k, []); byRef.get(k).push(p);
+      pushMap(byRef, upper(p.i.ref), p);
     }
     const multiGroups = [];
     for (const group of byRef.values()) {
+      const d = defs.get(group[0].i.def), count = A.unitCount(d) || 1;
+      if (count > 1 && group.every(p => p.i.def === d.id)) {
+        const used = new Set();
+        for (const p of group) {
+          const u = A.unitOf(p.i) || 1;
+          if (used.has(u)) report("duplicateGate", p.doc, "Gate " + gateLabel(u) + " of " + p.i.ref + " is placed more than once", p.i, undefined, {sig:"gate:" + u});
+          else used.add(u);
+        }
+        for (let g = 1; g <= count; g++) if (!used.has(g)) {
+          const own = (d.symbol.pins || []).filter(x => x.part === g);
+          if (own.length && own.every(x => pinType(x) === PWR))
+            report("missingPowerGate", group[0].doc, "Power gate " + gateLabel(g) + " of " + group[0].i.ref + " is not placed; pins " + own.map(x => x.number).join(", ") + " are unconnected", group[0].i, undefined, {sig:"gate:" + g});
+          else
+            report("unplacedGate", group[0].doc, "Gate " + gateLabel(g) + " of " + group[0].i.ref + " is not placed" + (own.length ? " (pins " + own.map(x => x.number).join(", ") + ")" : ""), group[0].i, undefined, {sig:"unplacedGate:" + g});
+        }
+        if (group.length > 1) multiGroups.push(group);
+        continue;
+      }
       if (group.length < 2) continue;
       // Altium multi-part components share one designator: the parts come from
       // one library reference and their visible pins do not overlap.
       const ds = group.map(p => defs.get(p.i.def));
-      if ((A.unitCount(ds[0]) || 1) > 1 && group.every(p => p.i.def === group[0].i.def)) {
-        const seen = new Map();
-        for (const p of group) {
-          const u = A.unitOf(p.i) || 1;
-          if (seen.has(u)) report("duplicateGate", p.doc, "Gate " + gateLabel(u) + " of " + p.i.ref + " is placed more than once", p.i, undefined, {sig:"gate:" + u});
-          else seen.set(u, p);
-        }
-        multiGroups.push(group);
-        continue;
-      }
-      const visible = ds.map(d => (d?.symbol?.pins || []).filter(pin => !pin.hidden).map(pin => pin.number));
+      const visible = ds.map(x => (x?.symbol?.pins || []).filter(pin => !pin.hidden).map(pin => pin.number));
       const numbers = visible.flat();
-      const multipart = ds.every(d => d && d.name === ds[0].name) && visible.every(v => v.length) && new Set(numbers).size === numbers.length;
-      if (multipart) { multiGroups.push(group); continue; }
+      if (ds.every(x => x && x.name === ds[0].name) && visible.every(v => v.length) && new Set(numbers).size === numbers.length) { multiGroups.push(group); continue; }
       for (const p of group) {
         const others = group.filter(o => o !== p).map(o => o.doc === p.doc ? "this sheet" : o.doc.name);
         report("duplicateDesignators", p.doc, "Duplicate component designator " + p.i.ref + " (also on " + list([...new Set(others)]) + ")", p.i);
-      }
-    }
-
-    for (const group of byRef.values()) {
-      const d = defs.get(group[0].i.def), count = A.unitCount(d) || 1;
-      if (!(count > 1) || !group.every(p => p.i.def === d.id)) continue;
-      const used = new Set(group.map(p => A.unitOf(p.i) || 1));
-      for (let g = 1; g <= count; g++) {
-        if (used.has(g)) continue;
-        const own = (d.symbol.pins || []).filter(x => x.part === g);
-        if (own.length && own.every(x => pinType(x) === PWR))
-          report("missingPowerGate", group[0].doc, "Power gate " + gateLabel(g) + " of " + group[0].i.ref + " is not placed; pins " + own.map(x => x.number).join(", ") + " are unconnected", group[0].i, undefined, {sig:"gate:" + g});
-        else
-          report("unplacedGate", group[0].doc, "Gate " + gateLabel(g) + " of " + group[0].i.ref + " is not placed" + (own.length ? " (pins " + own.map(x => x.number).join(", ") + ")" : ""), group[0].i, undefined, {sig:"unplacedGate:" + g});
       }
     }
     // Mismatched parameters across gates of a multi-part component.
@@ -581,14 +534,13 @@ globalThis.WaffleERC = (() => {
       for (const key of keys) {
         const vals = bags.map(b => b.map.get(key) || "");
         if (new Set(vals).size < 2) continue;
-        const firstDiff = bags.find((b, idx) => idx > 0 && vals[idx] !== vals[0])?.p || group[0];
+        const firstDiff = bags[vals.findIndex(v => v !== vals[0])].p;
         const detail = list(bags.map((b, idx) => b.p.i.ref + (A.unitCount(defs.get(b.p.i.def)) > 1 ? gateLabel(b.u) : "") + ": " + (vals[idx] || "(empty)")), 4);
         report("mismatchedPartParams", firstDiff.doc, "Multi-part component " + group[0].i.ref + " has mismatched " + key + " across gates (" + detail + ")", firstDiff.i, undefined, {sig:"param:" + key});
       }
     }
     // Duplicate pin numbers on a component symbol (within the same display mode).
     const dupPinChecked = new Set(), dupPinsByDef = new Map();
-    const pinMode = pin => A.itemDisplayMode ? A.itemDisplayMode(pin) : (Number.isInteger(pin.displayMode) && pin.displayMode >= 0 ? pin.displayMode : (pin.alt === true ? 1 : pin.alt === false ? 0 : null));
     for (const p of parts) {
       if (quiet(p.i)) continue;
       const d = defs.get(p.i.def), pins = d?.symbol?.pins;
@@ -598,25 +550,18 @@ globalThis.WaffleERC = (() => {
       dupPinChecked.add(ck);
       let sorted = dupPinsByDef.get(d.id);
       if (sorted === undefined) {
-        const modes = new Set(pins.map(pinMode).filter(m => m != null));
-        const modeList = modes.size ? [...modes] : [0];
-        const dups = new Set();
-        for (const m of modeList) {
-          const seen = new Set();
-          for (const pin of pins) {
-            const pm = pinMode(pin);
-            if (pm != null && pm !== m) continue;
-            const num = String(pin.number ?? "").trim();
-            if (!num) continue;
-            if (seen.has(num)) dups.add(num); else seen.add(num);
-          }
+        const byNum = new Map(), dups = new Set();
+        for (const pin of pins) {
+          const num = String(pin.number ?? "").trim(); if (!num) continue;
+          const pm = A.itemDisplayMode(pin), prev = byNum.get(num);
+          if (prev === undefined) byNum.set(num, pm == null ? null : new Set([pm]));
+          else if (prev === null || pm == null || prev.has(pm)) dups.add(num);
+          else prev.add(pm);
         }
         sorted = dups.size ? [...dups].sort(natural.compare) : null;
         dupPinsByDef.set(d.id, sorted);
       }
-      if (sorted) {
-        report("duplicatePinNumbers", p.doc, "Component " + p.i.ref + " (" + (d.name || d.id) + ") has duplicate pin number" + (sorted.length === 1 ? "" : "s") + ": " + list(sorted, 6), p.i, undefined, {sig:"dupPins:" + sorted.join(",")});
-      }
+      if (sorted) report("duplicatePinNumbers", p.doc, "Component " + p.i.ref + " (" + (d.name || d.id) + ") has duplicate pin number" + (sorted.length === 1 ? "" : "s") + ": " + list(sorted, 6), p.i, undefined, {sig:"dupPins:" + sorted.join(",")});
     }
     yield "designators";
     // Board links.
@@ -669,51 +614,32 @@ globalThis.WaffleERC = (() => {
     const S = SO(), busBase = n => String(n || "").trim().replace(/[[{].*$/, "");
     const onBusSeg = (pt, busList) => busList.some(b => b.points.some((q, n) => n && A.nearSegment(pt, b.points[n - 1], q) < 1e-4));
     if (S?.busNetworks) for (const doc of sheets) {
-      const g = graphByDoc.get(doc.id), masked = g?.masked;
+      const g = graphByDoc.get(doc.id), masked = g.masked;
+      const badBus = (name, item, at, msg) => !g.suppresses(A.pointKey(at), "busSlice") && report("busSlice", doc, msg, item, at, {sig:"malformed:" + name});
       // Malformed bus syntax on net labels, ports, off-sheet connectors and sheet entries.
       if (S.busMalformed) for (const i of doc.items) {
         if (masked?.has(i.id)) continue;
-        if (i.kind === "sheetsymbol") {
-          for (const e of i.entries || []) if (S.busMalformed(e.name)) {
-            const at = S.entryPoint(i, e);
-            if (!g?.suppresses(A.pointKey(at), "busSlice"))
-              report("busSlice", doc, "Malformed bus name " + e.name + " on sheet entry of " + (i.name || "sheet symbol"), i, at, {sig:"malformed:" + e.name});
-          }
-        } else if ((i.kind === "netlabel" || i.kind === "port" || i.kind === "offsheet") && S.busMalformed(i.text)) {
-          if (!g?.suppresses(A.pointKey([i.x, i.y]), "busSlice"))
-            report("busSlice", doc, "Malformed bus name " + i.text, i, [i.x, i.y], {sig:"malformed:" + i.text});
-        }
+        if (i.kind === "sheetsymbol") { for (const e of i.entries || []) if (S.busMalformed(e.name)) badBus(e.name, i, S.entryPoint(i, e), "Malformed bus name " + e.name + " on sheet entry of " + (i.name || "sheet symbol")); }
+        else if ((i.kind === "netlabel" || i.kind === "port" || i.kind === "offsheet") && S.busMalformed(i.text)) badBus(i.text, i, [i.x, i.y], "Malformed bus name " + i.text);
       }
-      let labelsByPhys = null;
-      if (g?.busEntries?.length) {
-        labelsByPhys = new Map();
-        for (const l of g.labels) {
-          if (l.type !== "label") continue;
-          const phys = g.physicalOf(l.key);
-          if (!phys) continue;
-          let arr = labelsByPhys.get(phys);
-          if (!arr) labelsByPhys.set(phys, arr = []);
-          arr.push(l);
-        }
-      }
+      const labelsByPhys = g.busEntries.length ? new Map() : null;
+      if (labelsByPhys) for (const l of g.labels) if (l.type === "label") { const phys = g.physicalOf(l.key); if (phys) pushMap(labelsByPhys, phys, l); }
       for (const net of S.busNetworks(doc)) {
         const names = [...new Map(net.names.filter(n => !masked?.has(n.item?.id) && !S.repeatEntry(n.name)).map(n => [n.name, n])).values()];
         const ranges = names.map(n => ({n, r:S.busRange?.(n.name) || null}));
         // Same-base vector sub-slices: check bounds against widest trunk on the same base.
         const byBase = new Map();
-        for (const x of ranges) if (x.r) { if (!byBase.has(x.r.base)) byBase.set(x.r.base, []); byBase.get(x.r.base).push(x); }
+        for (const x of ranges) if (x.r) pushMap(byBase, x.r.base, x);
         let allValidSubSlices = names.length >= 2 && ranges.every(x => x.r) && byBase.size === 1;
         for (const [base, group] of byBase) {
           if (group.length < 2) continue;
           const trunk = group.slice().sort((a, b) => b.r.width - a.r.width || a.r.lo - b.r.lo)[0];
           for (const sub of group) {
-            if (sub === trunk) continue;
-            if (sub.r.lo < trunk.r.lo || sub.r.hi > trunk.r.hi) {
-              allValidSubSlices = false;
-              const at = sub.n.entry ? S.entryPoint(sub.n.item, sub.n.entry) : Number.isFinite(sub.n.item?.x) ? [sub.n.item.x, sub.n.item.y] : undefined;
-              if (!at || !g?.suppresses(A.pointKey(at), "busSlice"))
-                report("busSlice", doc, "Bus slice " + sub.n.name + " falls outside bus " + trunk.n.name + " (base " + base + ")", sub.n.item, at, {sig:"slice:" + sub.n.name + ":" + trunk.n.name});
-            }
+            if (sub === trunk || sub.r.lo >= trunk.r.lo && sub.r.hi <= trunk.r.hi) continue;
+            allValidSubSlices = false;
+            const at = sub.n.entry ? S.entryPoint(sub.n.item, sub.n.entry) : Number.isFinite(sub.n.item?.x) ? [sub.n.item.x, sub.n.item.y] : undefined;
+            if (!at || !g.suppresses(A.pointKey(at), "busSlice"))
+              report("busSlice", doc, "Bus slice " + sub.n.name + " falls outside bus " + trunk.n.name + " (base " + base + ")", sub.n.item, at, {sig:"slice:" + sub.n.name + ":" + trunk.n.name});
           }
         }
         if (!allValidSubSlices && new Set(names.map(n => S.busWidth(n.name))).size >= 2) {
@@ -722,19 +648,14 @@ globalThis.WaffleERC = (() => {
         }
         // Bus-entry wire tap validation: a wire tapped off a named bus must carry a member of that bus.
         if (names.length && labelsByPhys?.size) {
-          const allowed = new Set(names.flatMap(n => S.busMembers(n.name)));
-          const busListText = list(names.map(n => n.name), 4);
-          const reportedTaps = new Set();
+          const allowed = new Set(names.flatMap(n => S.busMembers(n.name))), busListText = list(names.map(n => n.name), 4), reportedTaps = new Set();
           for (const be of g.busEntries) {
-            const aOn = onBusSeg(be.a, net.buses), bOn = onBusSeg(be.b, net.buses);
-            if (aOn === bOn) continue;
-            const tapKey = A.pointKey(aOn ? be.b : be.a), tapPhys = g.physicalOf(tapKey);
-            if (!tapPhys) continue;
-            for (const l of labelsByPhys.get(tapPhys) || []) {
-              const lname = String(l.item.text || "").trim();
-              if (!lname || allowed.has(lname) || S.isBus(lname) || g.suppresses(l.key, "busSlice")) continue;
-              const rk = l.item.id + "|" + lname;
-              if (reportedTaps.has(rk)) continue;
+            const aOn = onBusSeg(be.a, net.buses);
+            if (aOn === onBusSeg(be.b, net.buses)) continue;
+            const tapPhys = g.physicalOf(A.pointKey(aOn ? be.b : be.a));
+            for (const l of tapPhys && labelsByPhys.get(tapPhys) || []) {
+              const lname = String(l.item.text || "").trim(), rk = l.item.id + "|" + lname;
+              if (!lname || allowed.has(lname) || S.isBus(lname) || g.suppresses(l.key, "busSlice") || reportedTaps.has(rk)) continue;
               reportedTaps.add(rk);
               report("busSlice", doc, "Bus tap " + lname + " is not a member of bus " + busListText, l.item, [l.item.x, l.item.y], {sig:"tap:" + lname});
             }
@@ -750,12 +671,13 @@ globalThis.WaffleERC = (() => {
           if (!S.isBus(e.name) || ports.some(p => p.text.trim() === e.name.trim())) continue;
           const port = ports.find(p => busBase(p.text) === busBase(e.name));
           if (!port) continue;
+          const at = S.entryPoint(sym, e);
           if (S.busWidth(port.text) !== S.busWidth(e.name))
-            report("busWidth", doc, "Sheet entry " + e.name + " on " + (sym.name || "sheet symbol") + " is " + S.busWidth(e.name) + " wide; port " + port.text.trim() + " on " + child.name + " is " + S.busWidth(port.text), sym, S.entryPoint(sym, e), {sig:"entry:" + e.name});
+            report("busWidth", doc, "Sheet entry " + e.name + " on " + (sym.name || "sheet symbol") + " is " + S.busWidth(e.name) + " wide; port " + port.text.trim() + " on " + child.name + " is " + S.busWidth(port.text), sym, at, {sig:"entry:" + e.name});
           else {
             const er = S.busRange?.(e.name), pr = S.busRange?.(port.text);
-            if (er && pr && (er.lo !== pr.lo || er.hi !== pr.hi))
-              report("busSlice", doc, "Sheet entry bus slice " + e.name + " on " + (sym.name || "sheet symbol") + " does not match port " + port.text.trim() + " on " + child.name, sym, S.entryPoint(sym, e), {sig:"entrySlice:" + e.name + ":" + port.text.trim()});
+            if (er && pr && (er.lo !== pr.lo || er.hi !== pr.hi) && !g.suppresses(A.pointKey(at), "busSlice"))
+              report("busSlice", doc, "Sheet entry bus slice " + e.name + " on " + (sym.name || "sheet symbol") + " does not match port " + port.text.trim() + " on " + child.name, sym, at, {sig:"entrySlice:" + e.name + ":" + port.text.trim()});
           }
         }
       }
@@ -771,34 +693,32 @@ globalThis.WaffleERC = (() => {
     const scope = scopeOf(project, cfg), effective = hier?.effective || (scope === "automatic" ? "global" : scope);
     const localNames = effective === "flat" || effective === "hierarchical" || effective === "strict-hierarchical";
     function evaluateMatrix(typed, opts) {
-      const types = [...typed.keys()].sort((a, b) => a - b);
-      const fallback = fallbacks?.get("ercPinMatrix");
+      const types = [...typed.keys()].sort((a, b) => a - b), fallback = fallbacks?.get("ercPinMatrix");
+      const suppressed = opts.suppressed || ((c, k) => suppressedBy(c.suppress, "matrix", k));
       for (let x = 0; x < types.length; x++) for (let y = x; y < types.length; y++) {
         const a = types[x], b = types[y];
         if (b < (opts.minB || 0)) continue;
         const key = pairKey(a, b);
-        const listA = typed.get(a).filter(c => !opts.suppressed(c, key));
-        const listB = a === b ? listA : typed.get(b).filter(c => !opts.suppressed(c, key));
+        const listA = typed.get(a).filter(c => !suppressed(c, key));
+        const listB = a === b ? listA : typed.get(b).filter(c => !suppressed(c, key));
         if (a === b ? listA.length < 2 : (!listA.length || !listB.length)) continue;
         const involved = a === b ? listA : [...listA, ...listB];
         if (opts.accept && !opts.accept(involved)) continue;
-        const first = involved[0], doc = opts.doc || first.doc;
-        const subject = (scoped || options.onCheck) ? opts.subjectOf(first, doc) : null;
+        const first = involved[0], doc = opts.doc || first.doc, pt = first.at || first.pin?.at;
+        const subject = (scoped || options.onCheck) ? ruleSubject(doc, first.i, opts.netName, undefined, first.instance, pt) : null;
         const mr = scoped?.rule("pinMatrix", doc, subject);
         const selected = mr?.matrix?.[key], mode = selected ?? cfg.matrix[key];
         const rule = selected !== undefined ? mr : Object.hasOwn(fallback?.matrix || {}, key) ? fallback : null;
         if (!CLASS[mode]) { options.onCheck?.("pinMatrix", doc, subject, rule, null); continue; }
         const finding = {class:CLASS[mode], source:"Compiler", check:"matrix", text:opts.describe(a, b, involved),
           document:doc.name, documentId:doc.id, sig:opts.sigOf(a, b, involved), net:opts.netName,
-          objectId:first.i.id, point:opts.pointOf(first), time:now};
+          objectId:first.i.id, point:pt, time:now};
         messages.push(finding);
         options.onCheck?.("pinMatrix", doc, subject, rule, finding);
       }
     }
     for (const g of graphs) {
-      const doc = g.doc, e = options.entries.get(doc);
-      const grid = doc.grid ?? 1.27;
-      const physSig = cfgSig + "|" + (grid ?? "");
+      const doc = g.doc, e = options.entries.get(doc), grid = doc.grid ?? 1.27, physSig = cfgSig + "|" + grid;
       if (reusableScopes && e?.phys && e.physSig === physSig) reuse(e.phys);
       else {
       const start = messages.length;
@@ -806,11 +726,8 @@ globalThis.WaffleERC = (() => {
         if (c.pin.hidden || c.pin.noConnect || quiet(c.i)) continue;
         const net = g.netOf(c.key);
         if (net?.name || g.entryGroups.has(g.physicalOf(c.key))) continue;
-        if (pinType(c.pin) === IN && floatingInputsOn) {
-          if (!g.suppresses(c.key, "floatingInputs")) report("floatingInputs", doc, "Floating input pin " + pinText(c), c.i, c.pin.at, {sig:"pin:" + c.pin.number});
-        } else if (!g.suppresses(c.key, "unconnectedPins")) {
-          report("unconnectedPins", doc, "Unconnected pin " + pinText(c), c.i, c.pin.at, {sig:"pin:" + c.pin.number});
-        }
+        const isFloat = pinType(c.pin) === IN && floatingInputsOn, check = isFloat ? "floatingInputs" : "unconnectedPins";
+        if (!g.suppresses(c.key, check)) report(check, doc, (isFloat ? "Floating input pin " : "Unconnected pin ") + pinText(c), c.i, c.pin.at, {sig:"pin:" + c.pin.number});
       }
       for (const l of g.labels) {
         const attached = g.physicalContent(g.physicalOf(l.key));
@@ -830,11 +747,9 @@ globalThis.WaffleERC = (() => {
           if (!attached) {const net = g.netOf(k); report("danglingWires", doc, "Unconnected wire end" + (net?.names.size || net?.pins.length ? " on net " + net.name : ""), w, g.point(k), {sig:"end:" + (end ? 1 : 0), ...(net?.names.size ? {net:net.name} : {})});}
         }
       }
-      for (const net of g.nets) if (net.names.size > 1) {
-        if (net.sources.some(s => g.suppresses(s.key, "multipleNames"))) continue;
+      for (const net of g.nets) if (net.names.size > 1 && !net.sources.some(s => g.suppresses(s.key, "multipleNames"))) {
         const second = net.sources.find(s => s.name !== net.name);
-        if (!second || !g.suppresses(second.key, "multipleNames"))
-          report("multipleNames", doc, "Net has multiple names: " + list([...net.names], 6), second?.item || net.sources[0]?.item, undefined, {sig:"names:" + [...net.names].sort().join(","), net:net.name});
+        report("multipleNames", doc, "Net has multiple names: " + list([...net.names], 6), second?.item || net.sources[0]?.item, undefined, {sig:"names:" + [...net.names].sort().join(","), net:net.name});
       }
       // Unconnected parent sheet entries.
       for (const ec of g.entryContacts) {
@@ -845,52 +760,41 @@ globalThis.WaffleERC = (() => {
       }
       // Off-grid electrical objects.
       if (grid > 0) {
-        const isOff = pt => Math.abs(pt[0] - Math.round(pt[0] / grid) * grid) > 1e-4 || Math.abs(pt[1] - Math.round(pt[1] / grid) * grid) > 1e-4;
+        const offPt = pt => (Math.abs(pt[0] - Math.round(pt[0] / grid) * grid) > 1e-4 || Math.abs(pt[1] - Math.round(pt[1] / grid) * grid) > 1e-4) && !g.suppresses(A.pointKey(pt), "offGrid");
         const gridLabel = Math.round(grid * 1e4) / 1e4 + " mm";
+        const flagOff = (msg, i, pt, sig = i.id) => report("offGrid", doc, msg + " (grid " + gridLabel + ")", i, pt, {sig:"offGrid:" + sig});
         const visiblePinsByPart = new Map();
-        for (const c of g.contacts) {
-          if (c.pin.hidden) continue;
-          let arr = visiblePinsByPart.get(c.i.id);
-          if (!arr) visiblePinsByPart.set(c.i.id, arr = []);
-          arr.push(c.pin);
-        }
+        for (const c of g.contacts) if (!c.pin.hidden) pushMap(visiblePinsByPart, c.i.id, c.pin);
         for (const i of doc.items) {
           if (g.masked?.has(i.id)) continue;
           if (i.kind === "part") {
             if (quiet(i)) continue;
             const visiblePins = visiblePinsByPart.get(i.id);
             if (visiblePins?.length) {
-              const bad = visiblePins.filter(pin => isOff(pin.at) && !g.suppresses(A.pointKey(pin.at), "offGrid"));
+              const bad = visiblePins.filter(pin => offPt(pin.at));
               if (bad.length) report("offGrid", doc, "Off-grid pin" + (bad.length > 1 ? "s" : "") + " on " + (i.ref || "part") + " (" + list(bad.map(p => p.number), 4) + "; grid " + gridLabel + ")", i, bad[0].at, {sig:"offGrid:" + i.id});
-            } else if (Number.isFinite(i.x) && Number.isFinite(i.y) && isOff([i.x, i.y]) && !g.suppresses(A.pointKey([i.x, i.y]), "offGrid")) {
-              report("offGrid", doc, "Off-grid component " + (i.ref || i.id) + " (grid " + gridLabel + ")", i, [i.x, i.y], {sig:"offGrid:" + i.id});
-            }
+            } else if (Number.isFinite(i.x) && Number.isFinite(i.y) && offPt([i.x, i.y]))
+              flagOff("Off-grid component " + (i.ref || i.id), i, [i.x, i.y]);
           } else if ((i.kind === "wire" || i.kind === "bus") && Array.isArray(i.points)) {
-            const badPt = i.points.find(pt => isOff(pt) && !g.suppresses(A.pointKey(pt), "offGrid"));
-            if (badPt) report("offGrid", doc, "Off-grid " + i.kind + " vertex (grid " + gridLabel + ")", i, badPt, {sig:"offGrid:" + i.id});
-          } else if (["junction", "netlabel", "power", "port", "offsheet", "busentry", "directive"].includes(i.kind) && Number.isFinite(i.x) && Number.isFinite(i.y)) {
-            const pt = [i.x, i.y];
-            if (isOff(pt) && !g.suppresses(A.pointKey(pt), "offGrid"))
-              report("offGrid", doc, "Off-grid " + (i.text ? i.kind + " " + i.text : i.kind) + " (grid " + gridLabel + ")", i, pt, {sig:"offGrid:" + i.id});
-          } else if (i.kind === "sheetsymbol" && S?.entryPoint) {
-            for (const ent of i.entries || []) {
-              const pt = S.entryPoint(i, ent);
-              if (isOff(pt) && !g.suppresses(A.pointKey(pt), "offGrid"))
-                report("offGrid", doc, "Off-grid sheet entry " + ent.name + " on " + (i.name || "sheet symbol") + " (grid " + gridLabel + ")", i, pt, {sig:"offGrid:" + i.id + ":" + (ent.id || ent.name)});
-            }
+            const badPt = i.points.find(offPt);
+            if (badPt) flagOff("Off-grid " + i.kind + " vertex", i, badPt);
+          } else if (POINT_OFFGRID_KINDS.has(i.kind) && Number.isFinite(i.x) && Number.isFinite(i.y) && offPt([i.x, i.y])) {
+            flagOff("Off-grid " + (i.text ? i.kind + " " + i.text : i.kind), i, [i.x, i.y]);
           }
         }
+        for (const ec of g.entryContacts) if (offPt(ec.at))
+          flagOff("Off-grid sheet entry " + ec.name + " on " + (ec.i.name || "sheet symbol"), ec.i, ec.at, ec.i.id + ":" + (ec.entry.id || ec.name));
       }
       // Sheet-local Connection Matrix for Ports and Sheet Entries (Pins ↔ Ports, Pins ↔ Sheet Entries, Ports ↔ Sheet Entries).
-      if (g.portContacts.length || g.entryContacts.length) {
+      if (g.portContacts.size || g.entryContacts.length) {
         const localNets = new Map();
-        const pushLocal = (k, item) => { const r = g.rootOf(k); if (!localNets.has(r)) localNets.set(r, []); localNets.get(r).push(item); };
+        const pushLocal = (k, item) => pushMap(localNets, g.rootOf(k), item);
         for (const c of g.contacts) {
           if (quiet(c.i)) continue;
           const t = pinType(c.pin);
           if (t !== undefined) pushLocal(c.key, {...c, kind:"pin", matrixType:t, at:c.pin.at});
         }
-        for (const pc of g.portContacts) pushLocal(pc.key, pc);
+        for (const pc of g.portContacts.values()) pushLocal(pc.key, pc);
         for (const ec of g.entryContacts) pushLocal(ec.key, ec);
         const describeContact = c => c.kind === "port" ? MATRIX_TYPES[c.matrixType] + " " + (c.name || "(unnamed)")
           : c.kind === "entry" ? MATRIX_TYPES[c.matrixType] + " " + (c.name || "(unnamed)") + " on " + (c.i.name || "sheet symbol")
@@ -899,18 +803,13 @@ globalThis.WaffleERC = (() => {
         for (const [r, items] of localNets) {
           if (!items.some(c => c.kind === "port" || c.kind === "entry")) continue;
           const typed = new Map();
-          for (const c of items) {
-            if (!typed.has(c.matrixType)) typed.set(c.matrixType, []);
-            typed.get(c.matrixType).push(c);
-          }
+          for (const c of items) pushMap(typed, c.matrixType, c);
           const netName = g.groups.get(r)?.name || items.find(c => c.name)?.name || "(unnamed)";
           evaluateMatrix(typed, {
             doc, netName, minB: ENTRY_IN,
             suppressed: (c, key) => g.suppresses(c.key, "matrix", key),
-            subjectOf: first => ruleSubject(doc, first.i, netName, first.i.ref, undefined, first.at),
             describe: (a, b, involved) => "Net " + netName + " on " + doc.name + " contains " + (a === b ? "multiple " + MATRIX_TYPES[a] + "s" : MATRIX_TYPES[a] + " and " + MATRIX_TYPES[b]) + " (" + list(involved.map(describeContact)) + ")",
             sigOf: (a, b, involved) => "local:" + a + "," + b + ":" + involved.map(idOfContact).sort().join(","),
-            pointOf: first => first.at,
           });
         }
       }
@@ -928,8 +827,7 @@ globalThis.WaffleERC = (() => {
           if (net.sources.some(s => labelType(s.item) !== "label") || net.pins.some(c => g.entryGroups.has(g.physicalOf(c.key)))) pn.global = true;
         }
         if (localNames && net.names.size) {
-          if (!namedOn.has(net.name)) namedOn.set(net.name, []);
-          namedOn.get(net.name).push({doc, net, global:net.sources.some(s => s.name === net.name && labelType(s.item) !== "label")});
+          pushMap(namedOn, net.name, {doc, net, global:net.sources.some(s => s.name === net.name && labelType(s.item) !== "label")});
         }
       }
       yield "sheet";
@@ -942,7 +840,7 @@ globalThis.WaffleERC = (() => {
     }
     function addFlatPort(net, graph, item, instance) {
       if (!isPortItem(item)) return;
-      const pc = graph.portContactByItem ? graph.portContactByItem.get(item) : graph.portContacts.find(p => p.i === item);
+      const pc = graph.portContacts.get(item);
       if (pc) net.ports.push({...pc, instance, suppress:graph.noErcRules.get(pc.key) || null});
     }
     if (hier) {
@@ -950,7 +848,7 @@ globalThis.WaffleERC = (() => {
       const contactsOf = new Map(), directedSheets = new Map(), portSheets = new Map();
       for (const g of graphs) {
         if (g.directions.size) directedSheets.set(g.doc.id, g);
-        if ((effective === "flat" || effective === "global") && g.portContacts.length) portSheets.set(g.doc.id, g);
+        if ((effective === "flat" || effective === "global") && g.portContacts.size) portSheets.set(g.doc.id, g);
         if (!g.contactOf) {g.contactOf = new Map(); for (const c of g.contacts) g.contactOf.set(c.i.id + "/" + c.pin.number, {c, suppress:g.noErcRules.get(c.key) || null});}
         contactsOf.set(g.doc.id, g.contactOf);
       }
@@ -1000,7 +898,7 @@ globalThis.WaffleERC = (() => {
       if (++batch === 256) {batch = 0; yield "net findings";}
       let sig = null;
       const changed = c => rebuilt.has(c.doc.id);
-      const changedSheet = netCache && (net.pins.some(changed) || net.connectors.some(changed) || (net.ports || []).some(changed));
+      const changedSheet = netCache && (net.pins.some(changed) || net.connectors.some(changed) || net.ports.some(changed));
       // A net of a kept compile whose pins are all on sheets unchanged since the last run: its findings stand.
       if (sameStamp && net.hier && netCache.byHier?.has(net.hier) && !changedSheet) {
         const kept = netCache.byHier.get(net.hier);
@@ -1015,7 +913,7 @@ globalThis.WaffleERC = (() => {
         // No ERC markers and the pins' places (a finding is reported at its pin) change without a new compile.
         let flags = ""; for (const c of net.pins) flags += suppressSig(c.suppress) + ":" + c.pin.at[0] + "," + c.pin.at[1] + ";";
         for (const c of net.connectors) flags += JSON.stringify([c.instance, c.i.id, c.i.text, c.pin.electrical, c.pin.at, suppressSig(c.suppress)]);
-        for (const c of net.ports || []) flags += JSON.stringify([c.instance, c.i.id, c.name, c.matrixType, c.at, suppressSig(c.suppress)]);
+        for (const c of net.ports) flags += JSON.stringify([c.instance, c.i.id, c.name, c.matrixType, c.at, suppressSig(c.suppress)]);
         sig = base + "|" + flags;
         const hit = sameStamp && !changedSheet ? netCache.nets?.get(sig) : null;
         if (hit) { reuse(hit); nextNets.set(sig, hit); if (net.hier) byHier.set(net.hier, {sig, msgs:hit}); continue; }
@@ -1026,41 +924,33 @@ globalThis.WaffleERC = (() => {
     }
     function checkNet(net) {
       const activePins = net.pins.filter(c => !quiet(c.i));
-      const unSuppressedSingle = activePins.filter(c => !suppressedBy(c.suppress, "singlePinNets"));
-      if (activePins.length === 1 && unSuppressedSingle.length === 1) {
-        const c = unSuppressedSingle[0];
+      if (activePins.length === 1 && !suppressedBy(activePins[0].suppress, "singlePinNets")) {
+        const c = activePins[0];
         report("singlePinNets", c.doc, "Net " + net.name + " contains only one pin " + pinText(c), c.i, c.pin.at, {sig:"pin:" + c.pin.number, net:net.name});
       }
       // The matrix checks typed interfaces as well as physical pins. A connector
       // remains a net identifier for pin-count, floating-pin and driver checks.
       const typed = new Map();
-      const contacts = net.connectors.length ? activePins.concat(net.connectors) : activePins;
-      for (const c of contacts) {const t = pinType(c.pin); if (t === undefined) continue; if (!typed.has(t)) typed.set(t, []); typed.get(t).push(c);}
+      for (const c of net.connectors.length ? activePins.concat(net.connectors) : activePins) { const t = pinType(c.pin); if (t !== undefined) pushMap(typed, t, c); }
       evaluateMatrix(typed, {
         netName: net.name,
-        suppressed: (c, key) => suppressedBy(c.suppress, "matrix", key),
-        subjectOf: (first, doc) => ruleSubject(doc, first.i, net.name, first.i.ref, first.instance, first.pin?.at),
         describe: (a, b, involved) => {
           const what = involved.some(c => c.connector) ? " connections" : " pins";
           return "Net " + net.name + " contains " + (a === b ? "multiple " + PIN_TYPES[a] : PIN_TYPES[a] + " and " + PIN_TYPES[b]) + what +
             " (" + list(involved.map(c => PIN_TYPES[pinType(c.pin)] + (c.connector ? " off-sheet connector " + c.i.text + " on " + c.doc.name : " pin " + pinText(c)))) + ")";
         },
         sigOf: (a, b, involved) => "pins:" + a + "," + b + ":" + involved.map(c => c.connector ? c.instance + "/" + c.i.id : c.i.id + "/" + c.pin.number).sort().join(","),
-        pointOf: first => first.pin.at,
       });
       // Flat/global scope cross-sheet Port ↔ Port matrix check (same-sheet pairs are checked in e.phys).
-      if ((effective === "flat" || effective === "global") && net.ports?.length >= 2) {
+      if ((effective === "flat" || effective === "global") && net.ports.length >= 2) {
         const byType = new Map();
-        for (const p of net.ports) { if (!byType.has(p.matrixType)) byType.set(p.matrixType, []); byType.get(p.matrixType).push(p); }
+        for (const p of net.ports) pushMap(byType, p.matrixType, p);
         evaluateMatrix(byType, {
           netName: net.name,
-          suppressed: (p, key) => suppressedBy(p.suppress, "matrix", key),
           accept: involved => new Set(involved.map(p => p.doc.id)).size >= 2,
-          subjectOf: (first, doc) => ruleSubject(doc, first.i, net.name, undefined, first.instance, first.at),
           describe: (a, b, involved) => "Net " + net.name + " contains " + (a === b ? "multiple " + MATRIX_TYPES[a] + "s" : MATRIX_TYPES[a] + " and " + MATRIX_TYPES[b]) +
             " across sheets (" + list(involved.map(p => MATRIX_TYPES[p.matrixType] + " " + p.name + " on " + p.doc.name)) + ")",
           sigOf: (a, b, involved) => "ports:" + a + "," + b + ":" + involved.map(p => p.instance + "/" + p.i.id).sort().join(","),
-          pointOf: first => first.at,
         });
       }
       if (typed.has(IN) && !net.global) {
@@ -1575,7 +1465,7 @@ globalThis.WaffleERC = (() => {
         if (activeTabId) pane.setAttribute("aria-labelledby", activeTabId);
       }
       picker.value = page;
-      if (!query && page === "Connection Matrix") pageBody.dataset.wide = ""; else delete pageBody.dataset.wide;
+      pageBody.toggleAttribute("data-wide", !query && page === "Connection Matrix");
       if (query) renderSearch(query);
       else pages[page]();
       updateSummary();

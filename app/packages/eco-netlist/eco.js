@@ -244,7 +244,7 @@ globalThis.WaffleECO = (() => {
     for(const sheet of all){
       const scoped=inScope.has(sheet.id);
       const masked=globalThis.WaffleSchObjects?.maskedIds?.(sheet,defs);
-      for(const p of (globalThis.WaffleMultichannel?.sheetParts(project,sheet,hier)||componentItems(sheet,defs))){
+      for(const p of (globalThis.WaffleMultichannel?.sheetParts(project,sheet,hier)||sheet.items.filter(i=>i.kind==="part"))){
         if(masked?.has(p.id))continue;
         if((++tick&127)===0)yield;
         if(p.link)allLinks.add(p.link);
@@ -634,44 +634,21 @@ globalThis.WaffleECO = (() => {
   // (Net Class, Differential Pair, PCB Rule, Parameter Set) flow explicitly to the PCB through this ECO,
   // producing checkable netClass, diffPair and pcbRule changes that write into project.signals and
   // project.rules. Saved ECO reports with netClass / diffPair rows also still apply.
-  function directiveRuleSummary(r){
-    const R=globalThis.WaffleRules,title=R?.types?.[r.type]?.title||r.type;
-    const scope=r.scope?.source&&r.scope.source!=="object"?r.scope.source.replace(/^object\s+/i,""):"All";
-    const vals=[];
-    if(r.type==="width"){if(r.min!=null)vals.push("min "+r.min+"mm");if(r.preferred!=null)vals.push("pref "+r.preferred+"mm");if(r.max!=null)vals.push("max "+r.max+"mm");}
-    else if(r.type==="clearance"&&r.gap!=null)vals.push("gap "+r.gap+"mm");
-    else if(r.type==="diffPairsRouting"){if(r.widthMin!=null||r.widthPreferred!=null)vals.push("w "+(r.widthPreferred??r.widthMin)+"mm");if(r.gapMin!=null||r.gapPreferred!=null)vals.push("g "+(r.gapPreferred??r.gapMin)+"mm");if(r.maxUncoupled!=null)vals.push("uncoupled "+r.maxUncoupled+"mm");}
-    else if(r.type==="viaStyle"){if(r.diameterMin!=null)vals.push("dia "+r.diameterMin+"mm");if(r.holeMin!=null)vals.push("hole "+r.holeMin+"mm");}
-    else if(r.type==="length"){if(r.min!=null)vals.push("min "+r.min+"mm");if(r.max!=null)vals.push("max "+r.max+"mm");}
-    else if(r.type==="matchedLengths"&&r.tolerance!=null)vals.push("tol "+r.tolerance+"mm");
-    else if(r.gap!=null)vals.push("gap "+r.gap+"mm");
-    else if(r.min!=null)vals.push("min "+r.min+"mm");
-    return title+" ["+scope+"]"+(vals.length?" ("+vals.join(", ")+")":"");
-  }
+  const RULE_META_KEYS=new Set(["id","priority","boards","exceptBoards","origin","where","severity"]);
+  const directiveRuleSummary=r=>globalThis.WaffleRules?.describe?.(r,"mm")||r.type;
+  const directiveRulePayload=r=>Object.fromEntries(Object.keys(r).filter(k=>!RULE_META_KEYS.has(k)).sort().map(k=>[k,r[k]]));
   function buildDirectiveRule(spec,scopeObj,ctxInfo,board,multiBoard){
-    const R=globalThis.WaffleRules,Q=globalThis.WaffleDesignQueryRecord;
-    const typeSpec=R?.types?.[spec?.type];
-    if(!typeSpec||!Q)return null;
+    const Q=globalThis.WaffleDesignQueryRecord,typeSpec=globalThis.WaffleRules.types[spec.type];
     const rule={id:A.id(),type:spec.type,name:String(spec.name||"").trim()||(typeSpec.title+" ("+ctxInfo.targetLabel+")"),
       comment:String(spec.comment||"").trim()||("From schematic directive on "+ctxInfo.sheetName),
       enabled:spec.enabled!==false,priority:1,scope:scopeObj,where:"layout",origin:ctxInfo.origin};
     if(typeSpec.two)rule.scope2=spec.scope2&&Q.valid(spec.scope2)?Q.copy(spec.scope2):Q.selector("all");
     if(multiBoard)rule.boards=[board.id];
     for(const f of typeSpec.fields||[]){
-      if(own(spec,f.key)&&spec[f.key]!==undefined){
-        if(spec[f.key]===null&&f.omitNull)continue;
-        rule[f.key]=JSON.parse(JSON.stringify(spec[f.key]));
-      }else if(f.def!==undefined&&!(f.def===null&&f.omitNull)){
-        rule[f.key]=JSON.parse(JSON.stringify(f.def));
-      }
+      const v=own(spec,f.key)&&spec[f.key]!==undefined?spec[f.key]:f.def;
+      if(v!==undefined&&!(v===null&&f.omitNull))rule[f.key]=A.clone(v);
     }
     return rule;
-  }
-  function directiveRulePayload(r){
-    const skip=new Set(["id","priority","boards","exceptBoards","origin","where","severity"]);
-    const out={};
-    for(const k of Object.keys(r).sort())if(!skip.has(k))out[k]=r[k];
-    return out;
   }
   function directives(cx,add){
     const S=globalThis.WaffleSignals;
@@ -686,14 +663,13 @@ globalThis.WaffleECO = (() => {
     if(!add)return;
     // Placed `kind: "directive"` items in scope -> explicit ECO changes.
     const placed=records.filter(r=>r.placed&&(cx.scope==="*"||r.sheet===cx.scope));
-    const curClasses=M?.netClasses?.()||{};
-    const curPairs=M?.diffPairs?.()||[];
-    const curPairByName=new Map(curPairs.map(p=>[p.name.toLowerCase(),p]));
+    const curClasses=M?.netClasses?.()||{},curPairClasses=M?.diffPairClasses?.()||{};
+    const curPairByName=new Map((M?.diffPairs?.()||[]).map(p=>[p.name.toLowerCase(),p]));
     const classNets=new Map(),pairGroups=new Map(),ruleItems=new Map();
+    const putSet=(m,k,v)=>{let s=m.get(k);if(!s)m.set(k,s=new Set());s.add(v);};
     for(const r of placed){
-      for(const c of r.netTags){if(!classNets.has(c))classNets.set(c,new Set());classNets.get(c).add(r.net);}
       const pairName=r.diffPair||(r.directiveKind==="diffPair"||r.polarity?r.signal:null);
-      if(!pairName)for(const t of r.tags){if(!classNets.has(t))classNets.set(t,new Set());classNets.get(t).add(r.net);}
+      for(const c of pairName?r.netTags:[...r.netTags,...r.tags])putSet(classNets,c,r.net);
       if(pairName){
         const k=pairName.toLowerCase();
         if(!pairGroups.has(k))pairGroups.set(k,{name:pairName,nets:new Map(),tags:new Set(),sheetName:r.sheetName});
@@ -728,9 +704,7 @@ globalThis.WaffleECO = (() => {
       const {positive:pos,negative:neg,assumed}=S.orientPair(nets,g.nets,cmp);
       if(assumed)cx.issues.add("Polarity of "+g.name+" was assumed (+ = "+pos+"). Set polarity on its directive if that is wrong.");
       const want={name:g.name,positive:pos,negative:neg},cur=curPairByName.get(g.name.toLowerCase());
-      const wantTags=[...g.tags].sort(cmp);
-      const curPairClasses=M?.diffPairClasses?.()||{};
-      const missingTags=wantTags.filter(t=>!(curPairClasses[t]||[]).includes(g.name));
+      const wantTags=[...g.tags].sort(cmp),missingTags=wantTags.filter(t=>!(curPairClasses[t]||[]).includes(g.name));
       if(cur&&cur.positive===want.positive&&cur.negative===want.negative&&!missingTags.length)continue;
       const ch=add({action:"diffPair",id:changeId("diffPair",g.name),object:g.name,document:cx.board.name,before:cur||"",after:want,...(wantTags.length?{pairClasses:wantTags}:{})});
       addedPairIds.set(g.name.toLowerCase(),ch.id);
@@ -738,11 +712,9 @@ globalThis.WaffleECO = (() => {
     // PCB Design Rules from placed directives
     const PR=globalThis.WaffleProjectRules,R=globalThis.WaffleRules,Q=globalThis.WaffleDesignQueryRecord;
     if(!PR||!R||!Q)return;
-    const book=PR.book(cx.project);
-    const boards=cx.project.documents.filter(d=>d.kind==="pcb"),multiBoard=boards.length>1;
-    const onThisBoard=PR.layoutRule(cx.board);
-    const existingDirRules=new Map(),boardRules=(book.list||[]).filter(onThisBoard);
-    for(const r of boardRules)if(r.origin?.kind==="directive"&&r.origin.key)existingDirRules.set(r.origin.key,r);
+    const multiBoard=cx.project.documents.filter(d=>d.kind==="pcb").length>1;
+    const boardRules=(PR.book(cx.project).list||[]).filter(PR.layoutRule(cx.board));
+    const existingDirRules=new Map(boardRules.filter(r=>r.origin?.kind==="directive"&&r.origin.key).map(r=>[r.origin.key,r]));
     const desiredKeys=new Set(),plannedNames=new Set();
     for(const g of [...ruleItems.values()].sort((a,b)=>cmp(a.sheet,b.sheet)||cmp(a.item,b.item))){
       const nets=[...g.nets].sort(cmp),classes=[...g.classes].sort(cmp),pairs=[...g.pairs].sort(cmp);
@@ -771,19 +743,12 @@ globalThis.WaffleECO = (() => {
         const key=g.sheet+":"+g.item+":"+idx;
         desiredKeys.add(key);
         const built=buildDirectiveRule(spec,scopeObj,{sheetName:g.sheetName,targetLabel,origin:{kind:"directive",doc:g.sheet,item:g.item,index:idx,key}},cx.board,multiBoard);
-        if(!built)return;
         const cur=existingDirRules.get(key);
         built.name=uniqueRuleName(built.name,boardRules,cur?.id,plannedNames);
-        if(!cur){
-          const ch=add({action:"pcbRule",op:"add",id:changeId("pcbRule",key),object:built.name,sheet:g.sheet,sheetName:g.sheetName,document:cx.board.name,
-            before:"",after:directiveRuleSummary(built),rule:built});
-          if(req)ch.requires=[req];
-        }else if(!same(directiveRulePayload(cur),directiveRulePayload(built))){
-          const next={...built,id:cur.id,priority:cur.priority};
-          const ch=add({action:"pcbRule",op:"update",id:changeId("pcbRule",key),object:next.name,sheet:g.sheet,sheetName:g.sheetName,document:cx.board.name,
-            ruleId:cur.id,before:directiveRuleSummary(cur),after:directiveRuleSummary(next),rule:next});
-          if(req)ch.requires=[req];
-        }
+        if(cur&&same(directiveRulePayload(cur),directiveRulePayload(built)))return;
+        const rule=cur?{...built,id:cur.id,priority:cur.priority}:built;
+        add({action:"pcbRule",op:cur?"update":"add",id:changeId("pcbRule",key),object:rule.name,sheet:g.sheet,sheetName:g.sheetName,document:cx.board.name,
+          ...(cur?{ruleId:cur.id}:{}),before:cur?directiveRuleSummary(cur):"",after:directiveRuleSummary(rule),rule,...(req?{requires:[req]}:{})});
       });
     }
     // Remove orphaned PCB rules whose source schematic directive was deleted.
@@ -1015,11 +980,10 @@ globalThis.WaffleECO = (() => {
     S.applyClasses(env.project,env.board,{netClasses:Object.fromEntries(Object.entries(nc).map(([k,m])=>[k,[...new Set(m.map(swap))]])),diffPairs:dp.map(p=>({...p,positive:swap(p.positive),negative:swap(p.negative)}))});
   }
   function uniqueRuleName(baseName,existingRules,excludeId,extraTaken){
-    const taken=new Set(existingRules.filter(r=>r.id!==excludeId).map(r=>up(r.name)));
-    if(extraTaken)for(const n of extraTaken)taken.add(n);
+    const taken=new Set([...existingRules.filter(r=>r.id!==excludeId).map(r=>up(r.name)),...(extraTaken||[])]);
     let name=baseName,n=2;
     while(taken.has(up(name)))name=baseName+" "+(n++);
-    if(extraTaken)extraTaken.add(up(name));
+    extraTaken?.add(up(name));
     return name;
   }
   // A board's net classes and pairs as the signal model gives them; save() makes them the model's (signals.js).
@@ -1107,7 +1071,7 @@ globalThis.WaffleECO = (() => {
     },
     diffPair(env,c){
       const t=classTarget(env),list=t.set.diffPairs||[];
-      t.set.diffPairs=[...list.filter(p=>p.name!==c.object),{...c.after}];
+      t.set.diffPairs=[...list.filter(p=>p.name.toLowerCase()!==c.object.toLowerCase()),{...c.after}];
       if(Array.isArray(c.pairClasses)&&c.pairClasses.length){
         const pc=t.set.diffPairClasses={...(t.set.diffPairClasses||{})};
         for(const cls of c.pairClasses)pc[cls]=[...new Set([...(pc[cls]||[]),c.object])].sort(cmp);
@@ -1116,29 +1080,25 @@ globalThis.WaffleECO = (() => {
     },
     pcbRule(env,c){
       const PR=globalThis.WaffleProjectRules||fail("Project rules are not available in this build.");
-      const deep=v=>JSON.parse(JSON.stringify(v));
       PR.edit(env.project,book=>{
         const applies=PR.layoutRule(env.board);
-        if(c.op==="remove"){
-          const idx=book.list.findIndex(r=>r.id===c.ruleId&&applies(r));
-          if(idx>=0)book.list.splice(idx,1);
-          return;
-        }
+        const idx=c.op==="add"?-1:book.list.findIndex(r=>r.id===c.ruleId&&applies(r));
+        if(c.op==="remove"){if(idx>=0)book.list.splice(idx,1);return;}
+        const rule=A.clone(c.rule);
         if(c.op==="update"){
-          const idx=book.list.findIndex(r=>r.id===c.ruleId&&applies(r));
           expect(idx>=0,"The directive rule is no longer in the project rules.");
-          book.list[idx]=deep(c.rule);
+          rule.name=uniqueRuleName(rule.name,book.list.filter(applies),c.ruleId);
+          book.list[idx]=rule;
           return;
         }
         // add: bump existing same-type rules on this board so the directive rule takes highest priority.
-        const rule=deep(c.rule);
         if(!rule.id||book.list.some(r=>r.id===rule.id))rule.id=A.id();
         rule.name=uniqueRuleName(rule.name,book.list.filter(applies));
         for(const r of book.list)if(applies(r)&&r.type===rule.type)r.priority=(r.priority||1)+1;
         rule.priority=1;
         book.list.unshift(rule);
       });
-      return c.op==="remove"?"Rule removed":c.op==="update"?"Rule updated":"Rule added";
+      return {remove:"Rule removed",update:"Rule updated"}[c.op]||"Rule added";
     },
     room(env,c){
       const members=c.members.filter(id=>env.parts.has(id));
