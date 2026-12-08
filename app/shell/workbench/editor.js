@@ -5,9 +5,7 @@
   let canvas=$("canvas"), view=WaffleCanvas.create(canvas);
   if(matchMedia("(max-width:620px)").matches)document.body.classList.add("hide-left","hide-right");
   const uid=A.id;
-  const {el, appendPropertyRow: row, measure, button: navButton, icon} = WaffleNavCommon;
-  function btn(text,act,cls) {const n=el("button",text,cls);n.type="button";if(typeof act==="function")n.onclick=act;else n.dataset.action=act;return n;}
-  function inspectorButton(text,act,cls) {const n=btn(text,act,cls);return globalThis.WaffleUI?.button(n,"secondary")??n;}
+  const {el} = WaffleNavCommon;
   function info(text) {const node=$("status");if(node&&node.textContent!==text)node.textContent=text;}
   // i18n: the status text may be shown translated (i18n-dom.js); compare with both.
   const loadingStatus=()=>{const t=$("status")?.textContent;return t==="Loading…"||t===globalThis.WaffleI18n?.text?.("Loading…","status");};
@@ -49,211 +47,10 @@
   }
   function single(id){assignSelection(id?[id]:[],id);}
   let documentViews=new Map();
-  // Split view. Each pane owns a canvas and a view (camera and render caches). The active
-  // pane's canvas, view, document and visual state live in the editor globals; an inactive
-  // pane keeps a copy of its state and re-renders only when its inputs change.
-  const panes=[{canvas,stage:$("canvas-stage"),view,docId:null,state:null,version:0,sig:""}];
-  // A view asks for an exact frame after a pan or zoom gesture and after deferred airwires (canvas.js).
-  function paneRepaint(p, cameraMoving=false, inFrame=false){
-    if(!p.view)return;
-    // A superseded GPU text job must not settle the camera before its queued gesture draws.
-    if(cameraMoving&&p===activePane&&activeDirty&&frame&&viewportVisible&&!homeFit&&!p.covered&&!in3D(p))return;
-    p.version++;if(p.covered)return;
-    if(p===activePane){activeDirty=true;prepareDraw();}
-    if(!inFrame)schedule();
-  }
-  view.onRepaint?.(cameraMoving=>paneRepaint(panes[0],cameraMoving));
-  let activePane=panes[0],splitState=null;
-  function paneCoverage(c,covered){
-    const p=panes.find(p=>p.canvas===c);
-    if(!p||!!p.covered===covered)return;
-    p.covered=covered;
-    if(!covered){paneRepaint(p);navEmit("pane-revealed");return;}
-    pendingInput=pendingInput.filter(q=>q.p!==p);
-    for(const [id,owner] of coldContacts)if(owner===p)coldContacts.delete(id);
-    canvasInput?.prune();
-    globalThis.WaffleCamera?.takeCamera?.(p.view);
-    p.view.pausePaint?.();
-  }
-  const splitKey="atrium-split-v1";
   let homeFit=null,openFit=null;
-  // A pane whose size changed with nothing else (a dock or split sash, the window, a panel shown or hidden)
-  // draws a retained frame: the view keeps its centre, so the renderers move the pixels they hold, paint
-  // what a larger pane uncovers, and draw the exact frame once the size has rested (as after a pan).
-  function paneResized(p,rect){
-    const quiet=p.size?.width&&p.size.height&&(p===activePane?!activeDirty:p.sig===otherSig(p));
-    p.size={width:rect.width,height:rect.height};p.view?.resized?.(rect);
-    if(quiet)p.view?.moving?.();
-    p.version++;if(p===activePane)activeDirty=true;
-  }
-  // A pane that changes size (a dock or split sash, a panel opening, the window) is redrawn in this
-  // same frame: the observer runs after layout and before paint, so the canvas never shows a stretched,
-  // cleared or stale bitmap, or a void beside it, for one frame.
-  const paneObserver=new ResizeObserver(entries=>{
-    let sized=false;
-    for(const e of entries||[]){
-      const p=panes.find(q=>q.canvas===e.target);if(!p)continue;
-      const w=e.contentRect.width,h=e.contentRect.height;
-      p.view?.placed?.(p.canvas.offsetLeft,p.canvas.offsetTop);
-      if(p.size?.width===w&&p.size.height===h)continue; // this frame's paint already measured and drew it
-      paneResized(p,e.contentRect);
-      if(homeFit&&p===panes[0]&&e.contentRect.width&&e.contentRect.height){
-        const target=homeFit;homeFit=null;
-        if(p===activePane&&doc()===target&&starter)fit(e.contentRect);
-      }
-      if(!p.covered)sized=true;
-    }
-    if(!sized)return;
-    if(viewportVisible&&!homeFit){if(frame){cancelAnimationFrame(frame);frame=0;}paintFrame();}else schedule();
-  });
-  const otherPane=()=>panes[1]?(activePane===panes[0]?panes[1]:panes[0]):null;
   const docById=id=>folder()?.loadedDocument(id)||project.documents.find(d=>d.id===id);
-  function invalidateViews(d,items){for(const p of panes)if(p.view&&(p===activePane||p.docId===d.id))p.view.invalidate(d,items);}
-  // Selection follows component links across a schematic and its board.
-  function linkedIds(target,source,ids){
-    if(target===source)return [...ids];
-    const base=l=>l.split("@")[0],links=new Set();for(const i of source.items)if(i.link&&ids.has(i.id))links.add(base(i.link));
-    return links.size?target.items.filter(i=>i.link&&links.has(base(i.link))).map(i=>i.id):[];
-  }
-  const otherSig=p=>[revision,p.docId,highlight,showUnrouted,grid,selectionVersion,p.version,navVersion].join("|");
-  function renderOther(trace){
-    const p=otherPane(),d=p&&!p.covered&&docById(p.docId);if(!d)return;
-    const same=d===doc(),sig=otherSig(p);
-    if(!same&&sig===p.sig)return;
-    p.sig=sig;
-    const st=p.state,ids=same?selectedIds:new Set(linkedIds(d,doc(),selectedIds));
-    const schematicHighlightIds=schematicHighlight(d)?.ids;
-    const netByWire=d.kind!=="pcb"&&highlight&&!schematicHighlightIds?nets(d).byWire:undefined;
-    const opts={hidden:st.hidden,layer:st.layer,layerMode:st.layerMode,grid,selected:same?selected:ids.values().next().value??null,selectedIds:ids,highlight,showUnrouted,
-      transientGeometry:same&&!!drag?.before,routing:false,width:routeWidth,netByWire,schematicHighlightIds,...navRender(d,{active:false,same}),editorPane:true};
-    const started=trace?performance.now():0;
-    p.view.render(d,defs,opts,p.size);
-    if(trace&&p.size?.width&&p.size.height)trace.draw(p.canvas,started,performance.now());
-  }
-  function activatePane(p){
-    if(!p?.view||p===activePane)return;
-    if(drag)endDrag(true);
-    const prev=activePane,oldDoc=doc(),oldIds=new Set(selectedIds);
-    rememberDocumentView();
-    prev.docId=current;prev.state={refScale,hidden,layer,layerMode};prev.version++;
-    resetTools();
-    activePane=p;view=p.view;canvas=p.canvas;current=p.docId;
-    ({refScale,hidden,layer,layerMode}=p.state);layerCache=null;
-    const d=doc();assignSelection(linkedIds(d,oldDoc,oldIds));globalThis.WaffleExtensions?.notify("activeDocumentChanged");
-    p.stage.append($("tools"));
-    refresh();navEmit("document");
-  }
-  function counterpart(){
-    const d=doc(),kind=d.kind==="pcb"?"schematic":"pcb";
-    return A.preferredDocument(project,kind,null)?.id||folder()?.documents().find(x=>x.kind===kind)?.id||project.documents.find(x=>x!==d)?.id||d.id;
-  }
-  function saveSplit(){
-    const split=splitState?{...splitState,doc:otherPane()?.docId}:null;
-    if(folder())folder().setView({split});
-    else try{globalThis.sessionStorage?.setItem(splitKey,JSON.stringify(split));}catch{}
-  }
-  function clampRatio(r){return Math.min(.9,Math.max(.1,Number.isFinite(r)?r:.5));}
-  function applySplitLayout(){
-    const host=$("editor-panes"),second=panes[1];
-    host?.classList.toggle("is-split",!!second);host?.classList.toggle("split-down",splitState?.orientation==="down");
-    const first=panes[0].stage;
-    first.style.flex="";
-    if(second){
-      const ratio=splitState.ratio, basis=`round(nearest,calc((100% - var(--s-2)) * ${ratio}),1px)`;
-      if(globalThis.CSS?.supports?.("flex-basis","round(nearest,100%,1px)")){
-        first.style.flex="0 1 "+basis;
-        second.stage.style.flex="1 1 0px";
-      }else{
-        first.style.flex=ratio+" 1 0px";
-        second.stage.style.flex=(1-ratio)+" 1 0px";
-      }
-      const sash=$("canvas-sash");sash.setAttribute("aria-orientation",splitState.orientation==="down"?"horizontal":"vertical");
-      sash.setAttribute("aria-valuenow",String(Math.round(splitState.ratio*100)));
-    }
-  }
-  function bindSash(sash){
-    const host=$("editor-panes"),stacked=()=>getComputedStyle(host).flexDirection==="column";
-    sash.addEventListener("pointerdown",e=>{
-      if(e.button!==0)return;e.preventDefault();sash.classList.add("is-dragging");
-      let last=null,raf=0;
-      const apply=()=>{
-        raf=0;const ev=last;if(!ev||!splitState)return;last=null;
-        const b=host.getBoundingClientRect(),down=stacked(),size=down?b.height:b.width,min=down?120:240;
-        const at=(down?ev.clientY-b.top:ev.clientX-b.left)/size;
-        splitState.ratio=size>2*min+4?Math.min(1-min/size,Math.max(min/size,at)):.5;applySplitLayout();
-      };
-      // One layout per frame; the panes then redraw in that frame (paneObserver).
-      const follow=ev=>{last={clientX:ev.clientX,clientY:ev.clientY};if(!raf)raf=requestAnimationFrame(apply);};
-      // It ends with its capture (released, cancelled or taken), never on a later hover.
-      globalThis.WafflePointerDrag.follow(sash,e,{move:follow,end:()=>{if(raf)cancelAnimationFrame(raf);apply();sash.classList.remove("is-dragging");saveSplit();}});
-    });
-    sash.addEventListener("dblclick",()=>{splitState.ratio=.5;applySplitLayout();saveSplit();});
-    sash.addEventListener("keydown",e=>{
-      const down=stacked(),step=({ArrowLeft:-1,ArrowRight:1,ArrowUp:-1,ArrowDown:1})[e.key];
-      if(!step||(down!==(e.key==="ArrowUp"||e.key==="ArrowDown")))return;
-      e.preventDefault();e.stopPropagation();splitState.ratio=clampRatio(splitState.ratio+step*.02);applySplitLayout();saveSplit();
-    });
-  }
-  function openSplit(orientation="right",docId=null,{focus=true,ratio,refit=true,quiet=false,savedView=null,savedState=null}={}){
-    const session=folder(), requested=docId||counterpart();
-    if(session?.getDocumentRef(requested)&&!docById(requested)){
-      return session.ensureDocument(requested,{purpose:"view"}).then(()=>folder()===session&&openSplit(orientation,requested,{focus,ratio,refit,quiet,savedView,savedState}),e=>info(e.message));
-    }
-    if(panes[1]){
-      splitState.orientation=orientation;if(ratio!==undefined)splitState.ratio=clampRatio(ratio);applySplitLayout();
-      if(docId&&focus){const p=panes[1];if(activePane!==p)activatePane(p);selectDocument(docId);}
-      else if(docId)showInOther(docId);
-      saveSplit();syncSplit();return;
-    }
-    const host=$("editor-panes");if(!host)return;
-    const id=docById(docId)?docId:counterpart(),d=docById(id);
-    const stage=el("div",null,"split-pane"),c=el("canvas",null,"ui-viewport"),sash=el("div",null,"split-sash");
-    stage.id="canvas-stage-2";stage.setAttribute("role","region");
-    c.id="canvas-2";c.dataset.interaction="design";c.tabIndex=0;c.setAttribute("aria-label","Second design canvas");stage.append(c);
-    sash.id="canvas-sash";sash.tabIndex=0;sash.setAttribute("role","separator");sash.setAttribute("aria-label","Resize split editor");
-    sash.setAttribute("aria-valuemin","10");sash.setAttribute("aria-valuemax","90");
-    host.append(sash,stage);
-    const saved=documentViews.get(id), paneState=savedState||saved;
-    const p={canvas:c,stage,view:WaffleCanvas.create(c),docId:id,version:0,sig:"",
-      state:paneState?{refScale:paneState.refScale,hidden:new Set(paneState.hidden),layer:paneState.layer,layerMode:paneState.layerMode}:{refScale:1,hidden:new Set(),layer:"Top",layerMode:"all"}};
-    panes.push(p);p.view.saveWritePending?.(folderPending||folderSaving);p.view.onRepaint?.(cameraMoving=>paneRepaint(p,cameraMoving));splitState={orientation,ratio:clampRatio(ratio)};applySplitLayout();
-    bindCanvas(c);bindSash(sash);paneObserver.observe(c);
-    // The new pane is narrower than the canvas any saved camera came from: fit it unless restoring a split.
-    const camView=savedView||saved?.view;
-    if(!refit&&camView){p.view.restoreCamera(camView);}
-    else{p.view.fit(d,defs);p.state.refScale=p.view.scale()||1;}
-    /* chords-refit */if(refit&&activePane===panes[0])fit();
-    if(focus){activatePane(p);canvas.focus();}else{refresh();navEmit("panes");}
-    saveSplit();if(!quiet)info("Split "+(orientation==="down"?"down":"right")+" · "+d.name);
-  }
-  function closeSplit(quiet=false,remember=true){
-    const p=panes[1];if(!p)return;
-    if(drag)endDrag(true);
-    const first=panes[0];
-    if(activePane===p){
-      // Keep the document being worked on: the primary pane adopts it and its camera.
-      if(first.state)documentViews.set(first.docId,{view:first.view.camera(),...first.state});
-      const cam=view.camera();resetTools();
-      activePane=first;view=first.view;canvas=first.canvas;first.docId=current;view.restoreCamera(cam);
-      first.stage.append($("tools"));
-    }else if(docById(p.docId))documentViews.set(p.docId,{view:p.view.camera(),...p.state});
-    paneObserver.unobserve?.(p.canvas);globalThis.WaffleCanvasGPU?.release?.(p.view.internals());p.view.dispose();p.stage.remove();$("canvas-sash")?.remove();
-    p.view=null;panes.length=1;splitState=null;applySplitLayout();
-    for(const n of document.querySelectorAll(".pane-caption"))n.remove();
-    if(remember)saveSplit();
-    if(!quiet){refresh();canvas.focus();info("Split closed");}navEmit("panes");
-  }
-  function validatePanes(){
-    const other=otherPane();
-    if(other&&!docById(other.docId))closeSplit(true);
-  }
-  function restoreSplit(){
-    let saved=null;try{saved=JSON.parse(globalThis.sessionStorage?.getItem(splitKey)||"null");}catch{}
-    if(saved&&docById(saved.doc))openSplit(saved.orientation==="down"?"down":"right",saved.doc,{focus:false,ratio:saved.ratio});
-  }
   const shortcutBinding=(action,kind=doc()?.kind)=>globalThis.WaffleKeymap?.hintKey(action,kind);
-  function chromeAttribute(node,name,value){if(node.getAttribute(name)!==value)node.setAttribute(name,value);}
-  function chromeFlag(node,name,value){if(node[name]!==value)node[name]=value;}
+  const {chromeAttribute, chromeFlag, linkedIds} = WafflePaneHost;
   const actionSelector=actions=>actions.map(action=>'[data-action="'+action+'"]').join(",");
   let toolControls,checkedMenuControls;
   // The controls a selector names. The document is asked once, and again only after an element carrying one
@@ -274,78 +71,65 @@
     if(!list)controlLists.set(selector,list=[...document.querySelectorAll(selector)]);
     return list;
   }
-  function syncSplitTitles(force=false){
-    const isSplit=!!panes[1],kind=doc().kind;
-    if(!force&&lastSplitTitleKind===kind&&lastSplitTitleState===isSplit)return;
-    lastSplitTitleKind=kind;lastSplitTitleState=isSplit;
-    const C=globalThis.WaffleNavCommon;
-    const toggle=document.querySelector('.editor-tabbar [data-action="split-toggle"]');
-    if(toggle){
-      const label=isSplit?"Close split":"Split editor right";
-      C?.shortcutTitle(toggle,label,shortcutBinding("split-toggle",kind));
-      toggle.setAttribute("aria-label",label);
-    }
-    const counterpart=pcb()?"Split with Schematic":"Split with Board";
-    const label=globalThis.WaffleI18n?.text?.(counterpart,"menu")??counterpart;
-    for(const n of document.querySelectorAll('[data-action="split-counterpart"]')){
-      if(n.getAttribute("role")==="menuitem"){
-        if(n.textContent!==label)n.textContent=label;
-      }else{
-        C?.shortcutTitle(n,label,shortcutBinding("split-counterpart",kind));
-        n.setAttribute("aria-label",label);
+  const otherSig=p=>[revision,p.docId,highlight,showUnrouted,grid,selectionVersion,p.version,navVersion].join("|");
+  // Split view & pane lifecycle (app/shell/workbench/pane-host.js).
+  const primaryPane={canvas,stage:$("canvas-stage"),view,docId:null,state:null,version:0,sig:""};
+  const paneHost=WafflePaneHost.create(primaryPane,{
+    canDeferCameraRepaint:p=>activeDirty&&frame&&viewportVisible&&!homeFit&&!p.covered&&!in3D(p),
+    markActiveDirty:()=>{activeDirty=true;prepareDraw();},
+    setActiveDirty:()=>{activeDirty=true;},
+    isActiveDirty:()=>activeDirty,
+    schedule,
+    navEmit,
+    onPaneCovered:p=>{
+      pendingInput=pendingInput.filter(q=>q.p!==p);
+      for(const [id,owner] of coldContacts)if(owner===p)coldContacts.delete(id);
+      canvasInput?.prune();
+    },
+    onPaneResized:(p,rect)=>{
+      if(homeFit&&p===panes[0]&&rect.width&&rect.height){
+        const target=homeFit;homeFit=null;
+        if(p===paneHost.activePane()&&doc()===target&&starter)fit(rect);
       }
-    }
-  }
-  let lastSplitTitleKind,lastSplitTitleState;
-  function syncSplit(){
-    const second=panes[1],other=otherPane(),toggle=document.querySelector('.editor-tabbar [data-action="split-toggle"]');
-    if(toggle)chromeAttribute(toggle,"aria-pressed",String(!!second));
-    syncSplitTitles();
-    for(const n of document.querySelectorAll('[data-action="split-close"]'))chromeFlag(n,"disabled",!second);
-    for(const t of document.querySelectorAll("#document-tabs [data-tab]")){
-      const inOther=other&&t.dataset.tab===other.docId&&t.dataset.tab!==current;
-      if(inOther&&t.dataset.pane!=="other")t.dataset.pane="other";
-      if(!inOther&&t.dataset.pane)delete t.dataset.pane;
-    }
-    for(const p of panes){
-      p.stage.classList.toggle("is-active",!!second&&p===activePane);
-      let cap=[...p.stage.children].find(n=>n.classList.contains("pane-caption"));
-      if(!second){cap?.remove();continue;}
-      const d=docById(p===activePane?current:p.docId);
-      if(!cap){cap=el("div",null,"pane-caption");cap.setAttribute("aria-hidden","true");cap.append(el("i"),el("span"));p.stage.append(cap);}
-      const name=d?.name||"";
-      if(cap.lastChild.textContent!==name)cap.lastChild.textContent=name;
-      if(cap.title!==name)cap.title=name;
-      if(p!==first())chromeAttribute(p.stage,"aria-label",(name||"Design")+" (second view)");
-    }
-    /* chords-tabs */const T=globalThis.WaffleSplitTabs;if(T)T.sync();else if(second)globalThis.WaffleLazy?.need?.("WaffleSplitTabs").then(()=>syncSplit(),()=>{});
-    /* split-follow */const F=globalThis.WaffleSplitFollow;if(F)F.sync();else if(second)globalThis.WaffleLazy?.need?.("WaffleSplitFollow").then(()=>syncSplit(),()=>{});
-  }
-  const first=()=>panes[0];
-  let tabDropInstalled=false;
-  function installTabDrop(){
-    if(tabDropInstalled || !globalThis.WaffleTabDrop)return;
-    WaffleTabDrop.install({panes,docById,activatePane,selectDocument,openSplit,showInOther,info,el,
-      splitState:()=>splitState,activePane:()=>activePane,current:()=>current,canvas:()=>canvas});
-    tabDropInstalled=true;
-  }
+    },
+    afterPaneResize:()=>{
+      if(viewportVisible&&!homeFit){if(frame){cancelAnimationFrame(frame);frame=0;}paintFrame();}else schedule();
+    },
+    otherSig,
+    docById,doc:()=>doc(),defs:()=>defs,project:()=>project,folder:()=>folder(),currentId:()=>current,
+    selectedIds:()=>selectedIds,isPcb:()=>pcb(),documentViews:()=>documentViews,
+    isSavePending:()=>folderPending||folderSaving,
+    view:()=>view,canvas:()=>canvas,
+    otherRenderOptions:(d,p,st,ids,same)=>{
+      const schematicHighlightIds=schematicHighlight(d)?.ids;
+      const netByWire=d.kind!=="pcb"&&highlight&&!schematicHighlightIds?nets(d).byWire:undefined;
+      return {hidden:st.hidden,layer:st.layer,layerMode:st.layerMode,grid,selected:same?selected:ids.values().next().value??null,selectedIds:ids,highlight,showUnrouted,
+        transientGeometry:same&&!!drag?.before,routing:false,width:routeWidth,netByWire,schematicHighlightIds,...navRender(d,{active:false,same}),editorPane:true};
+    },
+    beforePaneSwitch:()=>{if(drag)endDrag(true);},
+    rememberDocumentView,
+    getLivePaneState:()=>({refScale,hidden:new Set(hidden),layer,layerMode}),
+    resetTools,
+    adoptActivePane:p=>{activePane=p;view=p.view;canvas=p.canvas;current=p.docId;({refScale,hidden,layer,layerMode}=p.state);layerCache=null;},
+    adoptPrimaryAfterSplitClose:(first,cam)=>{activePane=first;view=first.view;canvas=first.canvas;view.restoreCamera(cam);},
+    assignSelection,refresh,selectDocument,bindCanvas,fit,info,shortcutBinding
+  });
+  const {panes,paneObserver,otherPane,paneRepaint,paneCoverage,paneResized,invalidateViews,renderOther,activatePane,openSplit,closeSplit,validatePanes,restoreSplit,syncSplitTitles,syncSplit,showInOther,installTabDrop}=paneHost;
+  let activePane=paneHost.activePane();
+  view.onRepaint?.(cameraMoving=>paneRepaint(panes[0],cameraMoving));
   let starter=true;
   if(!project)project=A.project("Untitled",WaffleParts.catalogue);
   current=starter?project.documents[0].id:A.preferredDocument(project,"pcb")?.id||project.documents[0].id;
-  // Multi-project workspace: one window holds several open projects, each owned by a
-  // WaffleProjectSession (model, active doc, undo/autosave, camera views, split layout, scope).
+  // Multi-project workspace (app/shell/workbench/workspace.js + project-session.js).
   const PS=globalThis.WaffleProjectSession;
-  const projectCaches=PS.createCacheStore();
-  const scopeListeners=new Set();
-  const workspaceProjects=[];
-  let activeEntry=null, restoringSession=false, liveScope=null;
+  let activeEntry=null, restoringSession=false;
   function makeProjectEntry(p,docId,o={}){return PS.create(p,docId,o);}
   function ensureUndo(entry){
     const store=(UNDO||=globalThis.WaffleUndoStore);
     if(!store||!entry)return null;
     if(!entry.undo||entry.undo.isDisposed?.()){
       const cur=store.currentInstance?.();
-      entry.undo=cur&&!cur.isDisposed?.()&&!workspaceProjects.some(e=>e.undo===cur)?cur:store.create();
+      entry.undo=cur&&!cur.isDisposed?.()&&!workspace.list.some(e=>e.undo===cur)?cur:store.create();
     }
     return entry.undo;
   }
@@ -356,8 +140,8 @@
   }
   activeEntry=makeProjectEntry(project,current,{starter,documentViews});
   if(globalThis.WaffleAutosave)globalThis.WaffleAutosave.useSession(ensureAutosave(activeEntry));
-  liveScope=activeEntry.scope;
-  workspaceProjects.push(activeEntry);
+  const workspace=WaffleWorkspace.create(activeEntry);
+  const workspaceProjects=workspace.list;
   function syncActiveEntry(){
     if(!activeEntry||restoringSession)return;
     activeEntry.project=project;activeEntry.current=current;activeEntry.starter=starter;
@@ -367,26 +151,9 @@
     activeEntry.refScale=refScale;activeEntry.selected=selected;activeEntry.selectedIds=new Set(selectedIds);
     activeEntry.history=history;activeEntry.future=future;
   }
-  function rotateProjectScope(detail){
-    const prev=liveScope;
-    liveScope=activeEntry?.resetScope?.(detail)||PS.createScope();
-    if(prev&&prev!==liveScope)prev.dispose(detail);
-    for(const fn of scopeListeners)try{fn(liveScope,activeEntry);}catch(e){globalThis.console?.error?.(e);}
-  }
-  function onProjectScope(fn){
-    if(typeof fn!=="function")return ()=>{};
-    scopeListeners.add(fn);
-    if(liveScope)try{fn(liveScope,activeEntry);}catch(e){globalThis.console?.error?.(e);}
-    return ()=>scopeListeners.delete(fn);
-  }
-  const isNativeFolderSession=PS.isNativeFolderSession;
-  const isNativeImportSession=PS.isNativeImportSession;
-  const hasNativeFolder=()=>workspaceProjects.some(e=>e.isNativeFolder());
-  const hasOtherNativeFolder=(exclude=activeEntry)=>workspaceProjects.some(e=>e!==exclude&&e.isNativeFolder());
-  const hasNativeBindings=()=>workspaceProjects.some(e=>e.hasNativeBinding());
-  const hasOtherNativeBindings=(exclude=activeEntry)=>workspaceProjects.some(e=>e!==exclude&&e.hasNativeBinding());
-  const entryDirty=e=>e===activeEntry?!!dirty:e.isDirty();
-  const hasAnyDirty=()=>workspaceProjects.some(entryDirty);
+  const {rotateScope:rotateProjectScope,onProjectScope,hasNativeFolder,hasOtherNativeFolder,hasOtherNativeBindings,find:findProjectEntry}=workspace;
+  const entryDirty=e=>workspace.entryDirty(e,dirty);
+  const hasAnyDirty=()=>workspace.hasAnyDirty(dirty);
   function syncHostDirty(){
     const anyDirty=hasAnyDirty();
     const titleName=starter&&workspaceProjects.length===1?null:project.name;
@@ -395,22 +162,13 @@
   function notifyGitBindingChanged(fromSave=false){
     if(typeof CustomEvent==="function")globalThis.dispatchEvent?.(new CustomEvent("atrium-git-binding",{detail:{fromSave}}));
   }
-  function findProjectEntry(target){
-    if(!target)return null;
-    return workspaceProjects.find(e=>e===target||e.id===target||e.project===target)
-      || workspaceProjects.find(e=>e.project?.id===target) || null;
-  }
   function explorerProjects(){
     syncActiveEntry();
-    return workspaceProjects.map(e=>({
-      id:e.id,project:e.project,name:e.name,dirty:entryDirty(e),active:e===activeEntry,
-      starter:!!e.starter,currentId:e.current,revision:e.revision,
-      refs:e.fileSession?.folder?FUI()?.explorerDocuments?.(e.fileSession.folder):null
-    }));
+    return workspace.explorerProjects(f=>FUI()?.explorerDocuments?.(f),dirty);
   }
   function enterNewProjectEntry(nextEntry,{verifiedProject=null}={}){
     parkActiveProject();
-    workspaceProjects.push(nextEntry);activeEntry=nextEntry;
+    workspace.pushSession(nextEntry);activeEntry=nextEntry;
     fileSession=nextEntry.fileSession;documentViews=nextEntry.documentViews;
     history=nextEntry.history;future=nextEntry.future;
     hidden=nextEntry.hidden;layer=nextEntry.layer;layerMode=nextEntry.layerMode;refScale=nextEntry.refScale;
@@ -422,18 +180,7 @@
   function parkActiveProject(){
     if(drag)endDrag(true);
     rememberDocumentView();
-    const clonePaneState=s=>s?{refScale:s.refScale,hidden:new Set(s.hidden),layer:s.layer,layerMode:s.layerMode}:null;
-    const livePaneState=()=>({refScale,hidden:new Set(hidden),layer,layerMode});
-    activeEntry.split=splitState&&panes[1]?{
-      orientation:splitState.orientation,ratio:splitState.ratio,
-      primary:panes[0]===activePane?current:panes[0].docId,
-      secondary:panes[1]===activePane?current:panes[1].docId,
-      primaryView:panes[0].view?.camera?.()||null,
-      secondaryView:panes[1].view?.camera?.()||null,
-      primaryState:panes[0]===activePane?livePaneState():clonePaneState(panes[0].state),
-      secondaryState:panes[1]===activePane?livePaneState():clonePaneState(panes[1].state),
-      activePaneIndex:activePane===panes[1]?1:0
-    }:null;
+    activeEntry.split=paneHost.captureSplitState();
     closeSplit(true,false);
     syncActiveEntry();
     folder()?.setParked?.(true);
@@ -443,22 +190,18 @@
     setFolderPending(false);setFolderSaving(false);
     lockRevert=null;scopeCheckpoint=false;
   }
-  function releaseProjectEntry(entry){
-    if(!entry)return;
-    projectCaches.clear(entry.project);
-    entry.dispose();
-  }
+  const releaseProjectEntry=entry=>workspace.disposeSession(entry);
   function restoreProjectEntry(entry){
     const prevProject=project;
     globalThis.WafflePCBLayerBar?.release($("layer-tabs"));
     for(const pane of panes){pane.view?.invalidate?.();if(pane.view)globalThis.WaffleCanvasGPU?.release?.(pane.view.internals());}
     restoringSession=true;
     try{
-    activeEntry=entry;
+    workspace.setActive(entry);activeEntry=entry;
     const savedSplit=entry.split;
     const savedSelected=entry.selected,savedSelectedIds=[...(entry.selectedIds||[])];
     const restoreSplitValid=!!(savedSplit&&entry.project.documents.some(d=>d.id===savedSplit.primary)&&entry.project.documents.some(d=>d.id===savedSplit.secondary));
-    project=entry.project;current=restoreSplitValid?savedSplit.primary:entry.current;starter=entry.starter;
+    project=entry.project;current=restoreSplitValid?savedSplit.primary:entry.current;dropForms();starter=entry.starter;
     revision=entry.revision;authoredRevision=entry.authoredRevision;
     fileSession=entry.fileSession;documentViews=entry.documentViews;
     history=entry.history;future=entry.future;lockRevert=null;scopeCheckpoint=false;routeCorridor=null;
@@ -529,7 +272,7 @@
       const L=globalThis.WaffleLazy,readers=L?.boardRenderers(entry.project)||[];
       if(entry.project.rules!=null&&!globalThis.WaffleDesignQueryRecord)readers.push("WaffleDesignQueryRecord");
       await Promise.all([readers.length&&L?.need(readers),prepareWorkbench(entry.project,{starterView:entry.starter})]);
-      if(!t.current()||!workspaceProjects.includes(entry)||!await t.ready()||!workspaceProjects.includes(entry))return false;
+      if(!t.current()||!workspace.has(entry)||!await t.ready()||!workspace.has(entry))return false;
       if(entry===activeEntry){t.commit();await finishDoc();return true;}
       parkActiveProject();
       restoreProjectEntry(entry);
@@ -539,48 +282,35 @@
     }finally{t.cancel();}
   }
   function cycleProject(step){
-    if(workspaceProjects.length<2){info("Only one project is open.");return Promise.resolve(false);}
-    const idx=workspaceProjects.indexOf(activeEntry);
-    const next=workspaceProjects[(idx+step+workspaceProjects.length)%workspaceProjects.length];
+    const next=workspace.cycleTarget(step);
+    if(!next){info("Only one project is open.");return Promise.resolve(false);}
     return activateProject(next.id);
   }
-  let pendingNativeClose=Promise.resolve();
-  function trackNativeClose(hadNative,closing){
-    if(!hadNative)return closing;
-    const clear=()=>{if(!hasNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();};
-    if(!closing?.then){clear();return closing;}
-    const settled=closing.then(clear,clear);
-    pendingNativeClose=pendingNativeClose.then(()=>settled,()=>settled);
-    return settled;
-  }
   function closeOtherEntry(entry,o={}){
-    if(!entry||entry===activeEntry||workspaceProjects.length<2)return false;
-    const idx=workspaceProjects.indexOf(entry);
-    if(idx<0)return false;
+    if(!entry||entry===activeEntry||workspace.count()<2||!workspace.has(entry))return false;
     const closedImport=entry.fileSession?.imported||null;
-    const hadNative=isNativeFolderSession(entry.fileSession)||isNativeImportSession(entry.fileSession);
+    const hadNative=entry.hasNativeBinding();
     const closing=entry.fileSession?.close?.();
-    workspaceProjects.splice(idx,1);
+    workspace.removeSession(entry);
     releaseProjectEntry(entry);
     if(closedImport)globalThis.WaffleForeignDrafts?.release?.(closedImport);
-    const settled=trackNativeClose(hadNative,closing);
+    const settled=workspace.trackNativeClose(hadNative,closing);
     syncHostDirty();
     renderExplorer();
     return o.closingPromise?settled:true;
   }
   function detachActiveEntry(o={}){
-    if(workspaceProjects.length<2)return false;
-    const old=activeEntry,idx=workspaceProjects.indexOf(old);
-    const next=workspaceProjects[idx+1]||workspaceProjects[idx-1];
+    if(workspace.count()<2)return false;
+    const old=activeEntry,next=workspace.adjacentFor(old);
     if(!next)return false;
     if(drag)endDrag(true);
     closeSplit(true,false);
-    const hadNative=isNativeFolderSession(fileSession)||isNativeImportSession(fileSession);
+    const hadNative=old.hasNativeBinding();
     const closing=fileSession.close?.();setFolderPending(false);setFolderSaving(false);
     resetHistory();
-    workspaceProjects.splice(idx,1);
+    workspace.removeSession(old);
     releaseProjectEntry(old);
-    trackNativeClose(hadNative,closing);
+    workspace.trackNativeClose(hadNative,closing);
     restoreProjectEntry(next);
     return true;
   }
@@ -716,21 +446,20 @@
   }
   function folderContext(documentId){
     return {project:()=>project,current:()=>documentId??current,host:()=>navHost,session:folder,derived:()=>folderDerived,leave,info,dirty:dirtyState,
-      hasNativeFolder,
-      hasOtherNativeFolder:()=>hasOtherNativeFolder(),
-      nativeFolderProjectId:()=>workspaceProjects.find(e=>isNativeFolderSession(e.fileSession))?.id||null,
+      hasNativeFolder,hasOtherNativeFolder,
+      nativeFolderProjectId:()=>workspaceProjects.find(e=>e.isNativeFolder())?.id||null,
       async closeOtherNativeFolderForSave(){
-        const other=workspaceProjects.find(e=>e!==activeEntry&&isNativeFolderSession(e.fileSession));
+        const other=workspaceProjects.find(e=>e!==activeEntry&&e.isNativeFolder());
         if(!other)return true;
         const savingEntry=activeEntry;
         if(!entryDirty(other)){
           await Promise.resolve(closeOtherEntry(other,{closingPromise:true})).catch(()=>{});
-          await pendingNativeClose.catch(()=>{});
+          await workspace.awaitNativeClose();
           return !hasOtherNativeFolder();
         }
         const menu=await WaffleLazy.need("WaffleContextMenu");
         const closed=await menu.closeProject(navHost,other.id);
-        await pendingNativeClose.catch(()=>{});
+        await workspace.awaitNativeClose();
         if(activeEntry!==savingEntry&&workspaceProjects.includes(savingEntry))await activateProject(savingEntry.id);
         return !!closed&&!hasOtherNativeFolder();
       },
@@ -978,7 +707,7 @@
   globalThis.WafflePower?.onChange?.(({visible})=>{
     if(visible===viewportVisible)return;
     viewportVisible=visible;
-    if(visible){syncLayerControl();redraw(true);editPipeline?.resume();renderComponents();if(inspectorDirty)inspectInBackground();}
+    if(visible){syncLayerControl();redraw(true);editPipeline?.resume();renderComponents();if(inspectorHost.isDirty())inspectInBackground();}
     else {cancel3DIntent();editPipeline?.suspend();if(frame){cancelAnimationFrame(frame);frame=0;}}
   });
   function updateTuning(p){
@@ -1113,7 +842,6 @@
   }
   const partsList=$("parts"),partCount=$("part-count");
   let componentNav=null,componentsLoading=false,componentsVisible=false;
-  let inspectorVisible=true,inspectorDirty=false,inspectorStamp=null;
   function selectComponent(){if(componentsVisible&&viewportVisible)componentNav?.select(selected);}
   function renderComponents(){componentsAsked=false;
     if(!componentsVisible||!viewportVisible)return;
@@ -1137,11 +865,37 @@
     const count=String(componentNav.refresh(d,defs,selected,revision,items));
     if(partCount.textContent!==count)partCount.textContent=count;
   }
+  // Properties inspector controller (app/shell/workbench/inspector-host.js).
+  function selectedItems(){
+    const d=doc(),byId=selectedIds.size?documentItems(d)?.byId:null,out=[];
+    if(byId)for(const id of selectedIds){const i=byId.get(id);if(i)out.push(i);}
+    return out.length===selectedIds.size?out:d.items.filter(i=>selectedIds.has(i.id));
+  }
+  const inspectorHost=WaffleInspectorHost.create({
+    doc,active,defs:()=>defs,project:()=>project,view:()=>view,pcb,unit,
+    unitsUtil:U,len,unitLabel,
+    selected:()=>selected,selectedIds:()=>selectedIds,selectedItems,selectionVersion:()=>selectionVersion,
+    viewportVisible:()=>viewportVisible,tool:()=>tool,pcbEdit:()=>pcbEdit,fieldSel:()=>fieldSel,
+    SF,navHost:()=>navHost,navEmit,propLabel:()=>propLabel,fenceCtx:()=>fenceCtx(),currentLayers,
+    hidden:()=>hidden,layer:()=>layer,routing,toolName,
+    routeWidth:()=>routeWidth,routeNet:()=>routeNet,showUnrouted:()=>showUnrouted,
+    highlight:()=>highlight,setHighlight,nets,
+    documentItems,schCtx,info,
+    edit,editTransform,nudgeSelection,
+    assignSelection,choose,selectDocument,
+    pruneSelection,syncTools,syncLayerControl,draw,outlineDialog,pickPoint,
+    onInspectStart:()=>{chromePanel=false;chromeReuse=true;},
+    changeRouteLayer:v=>{if(routeSession){routerLayer(v);return;}if(chain.length){chain=[];routeStops=[];routeNet="";info("Layer changed. Click to start a new route.");}layer=v;},
+    setRouteWidth:v=>{routeWidth=v;routeWidthSet=true;routeSession?.setWidth?.(v);routePointer=null;draw();},
+    setRouteNet:v=>{routeNet=v;},
+    placeLinkedFromInspector:(item,def)=>{focusedPart=item;if(def.footprint)placeLinked(def);else {swapFootprint=item;showLibrary("pcb");}}
+  });
+  const {inspect,inspectInBackground,revealInspector,dropForms,field}=inspectorHost;
   const dockObserver=new ResizeObserver(entries=>{
     for(const {target,contentRect:r} of entries){
       const visible=r.width>0&&r.height>0;
       if(target===partsList.parentElement){if(visible!==componentsVisible){componentsVisible=visible;renderComponents();}}
-      else {inspectorVisible=visible;if(visible&&inspectorDirty)inspectInBackground();}
+      else inspectorHost.setVisible(visible);
     }
   });
   dockObserver.observe(partsList.parentElement);dockObserver.observe($("inspector"));
@@ -1160,75 +914,6 @@
   function choose(id,center=false){single(id);const i=active();if(center&&i){
     const at=view.worldToScreen(i.points?i.points[0]:[i.x,i.y]);if(at[0]<30||at[1]<30||at[0]>canvas.clientWidth-30||at[1]>canvas.clientHeight-30)view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]);}
     chromeLater("selection");draw();}
-  const expanded=new Set();
-  function disclosure(parent,title,build) {
-    const details=el("details",null,"inspector-disclosure"),summary=el("summary",title,"ui-disclosure-marker"),body=el("div",null,"inspector-disclosure-body");summary.dataset.t=title;
-    const collapse=el("div",null,"ui-collapse"),content=el("div",null,"ui-collapse-content");content.append(body);collapse.append(content);
-    // Whether a disclosure is open is remembered for each object: the key names the document, the object and
-    // the title. The element carries the document and the title; the object is the one shown now.
-    let key=doc().id+"/"+(selected||"document")+"/"+title,populated=false;
-    details.dataset.disclosureKey=doc().id+"/"+title;details._key=()=>key;
-    function populate(){if(!populated){build(body);populated=details._built=true;}}
-    details.append(summary,collapse);details.open=expanded.has(key);if(details.open)populate();
-    details.ontoggle=()=>{if(!details.isConnected)return;if(details.open){expanded.add(key);populate();}else expanded.delete(key);};
-    // A form shown for another object (showForm): the disclosure is that object's, under the title it has
-    // for it, and open when the user left that object's open.
-    details._retitle=text=>{if(text!==title){title=text;summary.textContent=text;summary.dataset.t=text;details.dataset.disclosureKey=doc().id+"/"+title;}};
-    details._rekey=()=>{key=doc().id+"/"+(selected||"document")+"/"+title;if(expanded.has(key)&&!details.open){details.open=true;populate();}};
-    formBuilding?.folds.push(details);
-    parent.append(details);return details;
-  }
-  function section(parent,title){const s=el("section",null,"inspect-section");s.append(el("h3",title));parent.append(s);return s;}
-  // The options of a list of values, made once for each list and copied for each field that offers it.
-  const optionSets=new Map();
-  function optionsOf(values){
-    const key=JSON.stringify(values);let made=optionSets.get(key);
-    if(!made){
-      made=document.createDocumentFragment();
-      for(const entry of values){const [v,t]=Array.isArray(entry)?entry:[entry,entry];made.append(new Option(t,v));}
-      if(optionSets.size>=256)optionSets.clear();
-      optionSets.set(key,made);
-    }
-    return made.cloneNode(true);
-  }
-  // The label names the field; a unit suffix, "X (mm)", moves into the field.
-  function field(parent,label,value,update,opt={}) {
-    const m=/ \(([^()]{1,4})\)$/.exec(label),u=opt.values?"":opt.length?unit():m?.[1],l=el("label",null,"ui-prop-row"), inp=el(opt.values?"select":"input",null,"ui-field");
-    const c=el("span",m?label.slice(0,m.index):label);c.title=c.textContent;l.append(c);if(opt.values)inp.append(optionsOf(opt.values));
-    else if(opt.length){inp.type="text";inp.inputMode="decimal";inp.autocomplete="off";inp.spellcheck=false;inp.dataset.unit=unit();inp.title="Value in "+unit()+". Suffixes such as mil, mm or in are accepted.";value=value==null?"":String(U.value(value,unit()));}
-    else {inp.type=opt.number?"number":"text";if(opt.number)inp.step=String(opt.step||"any");if(opt.min!=null)inp.min=String(opt.min);}
-    inp.value=value??"";inp.setAttribute("aria-label",label);
-    // A field that shows one property of the object says which, and can be given its new value (showPlaced, showForm).
-    // (opt.or: what the field shows of an object that does not carry the property.)
-    inp._show=v=>{v??=opt.or;value=opt.length?v==null?"":String(U.value(v,unit())):v;inp.value=value??"";};if(opt.key)inp._shows=opt.key;
-    if(opt.length || opt.number || opt.numericUnit) {
-      // The entry is wired to the object selected now. A form shown for another object is wired again (showForm).
-      // A unit that follows the object (opt.numericUnit as a function) is asked for then: without one the entry is plain text.
-      const wire=()=>{
-        const item=active(),d=doc(),u=opt.length?unit():(typeof opt.numericUnit==="function"?opt.numericUnit():opt.numericUnit) || "";
-        if(!opt.length&&!opt.number&&!u){delete inp.waffleNumeric;return;}
-        const target=opt.key && item ? {scope:"item",documentId:d.id,itemId:item.id,path:[opt.key]} : undefined;
-        globalThis.WaffleLazy?.numericField?.(inp,{unit:u,storageUnit:opt.length?"mm":u,nanometres:!!opt.length,
-          declaration:opt.valueUnit ? {kind:"part",item,definition:defs.get(item.def),field:"value",documentId:d.id}:undefined,
-          min:opt.min,max:opt.length||opt.number?1e7:undefined,period:opt.period,optional:!!opt.allowEmpty,integer:opt.step===1,target,textValue:!!opt.valueUnit,allowText:!!opt.valueUnit,
-          locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,d.id)});
-      };
-      wire();inp._rewire=wire;
-    }
-    inp.onchange=()=>{
-      if(opt.length){
-        if(opt.allowEmpty && !inp.value.trim()){update(null);return;}
-        const v=U.parse(inp.value,unit());
-        if(!Number.isFinite(v)||Math.abs(v)>1e7||v<(opt.min??-Infinity)){
-          inp.value=value;
-          info(!Number.isFinite(v)?"Enter a length such as 0.25mm or 10mil.":Math.abs(v)>1e7?"This length is too large.":opt.minMessage||"Enter a length of at least "+len(opt.min)+".");
-          return;
-        }
-        update(v);return;
-      }
-      const v=opt.number?Number(inp.value):opt.values?inp.value:inp.value.trim();if((opt.number&&(!inp.value||!Number.isFinite(v)||Math.abs(v)>1e7||v<(opt.min??-Infinity)))||(!opt.number&&!v&&!opt.allowEmpty)){inp.value=value;return;}update(v);};
-    l.append(u?measure(inp,u):inp);parent.append(l);return inp;
-  }
   function amend(fn,label,touched,scope){
     if(globalThis.WaffleRevisions?.guard?.(project))return false;
     return applyEdit(fn,label,touched,true,scope);
@@ -1309,453 +994,6 @@
       if(follow)moved.push(...followDesignators([item.id]));
       if(ghost)library=pcbEdit?.commitGhost(item)||false;
     },undefined,()=>[{doc:d,items:moved,library}]);
-  }
-  // git-blame: under Properties, who last changed the selected object (blame.js, lazy; desktop with a Git project only).
-  function revealInspector(launch=false){if(inspectorDirty&&$("inspector").getClientRects().length){inspectorVisible=true;inspectInBackground(false,launch);}}
-  // A rebuild that Properties did not ask for does not replace a draft there: that would drop the draft and
-  // its selection. Background rebuilds are a module arriving (moduleLoaded), a resize, reveal or wake that
-  // catches up a dirty panel, and an appearance or Labs change. The rebuild waits until focus leaves the
-  // panel, unless an edit or a selection change rebuilds it first. A length field commits on blur through the
-  // calculations worker, once numeric-fields.js has loaded, so the held rebuild waits for that commit:
-  // rebuilding under it would drop the value. A rejected value keeps its field and its message until it is
-  // corrected. Held means dirty too, so a panel hidden before focus leaves still rebuilds when shown again.
-  let backgroundInspect=false,inspectorHeld=false,heldPanel=null;
-  function typingInInspector(panel){const a=document.activeElement;return !!a&&panel.contains(a)&&a.matches("textarea,[contenteditable=true],input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=color])");}
-  function draftInInspector(panel){const N=globalThis.WaffleNumericFields;return typingInInspector(panel)||!!N?.draft&&[...panel.querySelectorAll("input")].some(i=>N.draft(i));}
-  function holdInspector(panel){
-    inspectorHeld=true;inspectorDirty=true;if(heldPanel===panel)return;heldPanel=panel;
-    panel.addEventListener("focusout",e=>{if(!inspectorHeld||panel.contains(e.relatedTarget))return;
-      setTimeout(()=>Promise.resolve(globalThis.WaffleLazy?.finishNumericEdits?.(navHost)).catch(()=>true)
-        .then(ok=>{if(ok!==false&&inspectorHeld&&!draftInInspector(panel))inspect();}),0);});
-  }
-  function inspectInBackground(reuseOverview=false,launch=false){
-    const was=backgroundInspect;backgroundInspect=true;try{inspect(reuseOverview,launch);}finally{backgroundInspect=was;}
-  }
-  // reuseOverview: true after an edit (what the panel shows stays where the change summary names nothing it
-  // shows), "selection" after a change of selection alone, false when the caller knows of something else.
-  function inspect(reuseOverview=false,launch=false){
-    chromePanel=false;chromeReuse=true;
-    inspectorDirty=!inspectorVisible||!viewportVisible&&!launch;if(inspectorDirty)return;
-    if(backgroundInspect&&draftInInspector($("inspector"))){holdInspector($("inspector"));return;}
-    inspectorHeld=false;
-    const panel=$("inspector"),d=doc(),overview=pcb()&&tool==="select"&&!selectedIds.size&&!globalThis.WafflePCBDraw?.session;
-    const facts=overview&&overviewFacts(d),shown=inspectorStamp,aside=!shown&&overviewAside||null;
-    // An overview set aside while a selection was shown is put back when it would be built the same.
-    inspectorStamp=facts&&globalThis.WaffleUndoStore?.trackOverview?.(d,project,aside?aside.stamp:shown,
-      [unit(),globalThis.WaffleBoardShape,globalThis.WaffleComponentClasses,globalThis.WaffleRooms,
-        pcbEdit,JSON.stringify(globalThis.WafflePCBEdit?.filters?.pcb),...facts],
-      // The Links section joins the built panel on its own and reads no board geometry: open, it holds nothing back.
-      aside?true:reuseOverview&&!panel.querySelector("details[open]:not(.intel-links)"));
-    if(inspectorStamp?.keep){
-      if(aside){setAside(panel,null);overviewAside=null;globalThis.WaffleTooltip?.standing?.(aside.nodes);panel.replaceChildren(...aside.nodes);selectionBuilt=null;}
-      return;
-    }
-    if(!overview&&reuseOverview===true&&selectionStands(panel,d))return;
-    if(!overview&&showForm(panel,d,reuseOverview==="selection",shown))return;
-    // A control that had the keyboard focus has it again in the panel built anew (a selection filter, a keep-out
-    // restriction: the panel is built in the frame after the change, after the control's own handler).
-    const focused=document.activeElement,mine=panel.contains(focused),filter=mine&&focused.getAttribute("data-selection-kind"),restriction=mine&&focused.getAttribute("data-keepout-restriction");
-    // (A form built again for the object it shows is not kept beside the new one.)
-    if(formShown&&!overview&&selectedIds.size===1&&formShown.built.items[0]===selectedItems()[0])forget(formShown);
-    setAside(panel,shown);if(overview)overviewAside=null;
-    const form=formBuilding=overview?null:{binders:[],folds:[],ok:true};
-    try{inspectBody(panel);}finally{formBuilding=null;}
-    selectionBuilt=overview?null:selectionStamp(d);
-    if(form?.ok&&form.binders.length&&selectionBuilt&&selectionBuilt.items.length===1){
-      form.built=selectionBuilt;form.kind=selectionBuilt.items[0].kind;form.mark=panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)");form.nodes=null;
-      const list=forms.get(form.kind)||[];if(!list.length)forms.set(form.kind,list);
-      list.unshift(formShown=form);if(list.length>FORMS)list.pop();
-    }
-    gitBlameLine();if(selected&&selectedIds.size===1&&!pcb())globalThis.WaffleConnectionPreview?.properties(panel,d,active());
-    if(filter&&document.activeElement===document.body)panel.querySelector(`[data-selection-kind="${filter}"]`)?.focus({preventScroll:true});
-    if(restriction&&document.activeElement===document.body)panel.querySelector(`[data-keepout-restriction="${restriction}"]`)?.focus({preventScroll:true});
-  }
-  // A form built for one object serves the next of its kind. Each part of the panel that can be given another
-  // object says so while it builds (ui.rebinds): which properties may differ between the two objects and
-  // still leave what it built right (free), a test of its own (can), and how it takes the object (to). A part
-  // that says nothing is built again for every object. The fields that show one property are given the new
-  // values; the rest of the form stands, because every other property is the same. A few forms are kept for
-  // each kind of object (vias of two sizes, tracks on outer and on inner layers; a large board can have a
-  // score of via constructions), and the board's overview beside them: the panel shows one and the others
-  // wait, set aside.
-  const forms=new Map(),FORMS=32;let formShown=null,formBuilding=null,overviewAside=null;
-  // The Links section and the history line join a built panel on their own and follow the selection: they
-  // are not the form's, and are made again for each selection.
-  const own=n=>!n.classList?.contains("intel-links")&&!n.classList?.contains("blame-line");
-  // Nothing in these nodes is under the caret, holds a draft or a control of its own, or has been opened.
-  function atRest(nodes,panel){
-    const N=globalThis.WaffleNumericFields,busy=i=>i===document.activeElement||N?.draft?.(i)||N?.attached?.(i);
-    // (The panel's own lists of its elements are kept by the browser from one call to the next.)
-    if(panel){
-      for(const x of panel.getElementsByTagName("details"))if((x.open||x._built)&&!x.classList.contains("intel-links"))return false;
-      for(const tag of ["input","select","textarea"])for(const i of panel.getElementsByTagName(tag))if(busy(i))return false;
-      return true;
-    }
-    for(const n of nodes){
-      if(n.nodeType!==1)continue;
-      for(const x of n.matches("details")?[n]:n.querySelectorAll("details"))if(x.open||x._built)return false;
-      for(const i of n.querySelectorAll("input,select,textarea"))if(busy(i))return false;
-    }
-    return true;
-  }
-  const forget=form=>{
-    if(form===formShown)formShown=null;
-    const list=forms.get(form.kind),at=list?list.indexOf(form):-1;if(at>=0)list.splice(at,1);
-  };
-  // What the panel shows, before it is replaced.
-  function setAside(panel,overviewStamp){
-    const form=formShown;formShown=null;
-    if(!overviewStamp&&!form)return;
-    const nodes=[...panel.childNodes].filter(own),whole=nodes.length&&atRest(nodes);
-    if(overviewStamp)overviewAside=whole?{stamp:overviewStamp,nodes}:null;
-    else if(whole&&form.mark?.parentNode===panel)form.nodes=nodes;
-    else forget(form);
-  }
-  // Another project: nothing built for the last one is kept, shown or set aside.
-  function dropForms(){forms.clear();formShown=null;overviewAside=null;inspectorStamp=null;selectionBuilt=null;}
-  const SELECTION_OWN=2;
-  function changedKeys(a,b){
-    const keys=[];
-    for(const k in a)if(!(k in b))keys.push(k);
-    for(const k in b){
-      if(!(k in a)){keys.push(k);continue;}
-      const u=a[k],v=b[k];
-      if(u!==v&&k!=="id"&&!(u&&v&&typeof u==="object"&&typeof v==="object"&&JSON.stringify(u)===JSON.stringify(v)))keys.push(k);
-    }
-    return keys;
-  }
-  function showForm(panel,d,same,overviewStamp){
-    const E=globalThis.WaffleEditSummary;
-    if(!E||selectedIds.size!==1||!pcb()||tool!=="select"||globalThis.WafflePCBDraw?.session||project.numericExpressions?.length)return false;
-    const next=selectedItems()[0],list=next&&forms.get(next.kind);
-    if(!list?.length)return false;
-    let inputs=null;
-    for(const form of [...list]){
-      const built=form.built,was=built.items[0],there=form===formShown;
-      if(built.doc!==d||built.project!==project||there&&form.mark?.parentNode!==panel){forget(form);continue;}
-      // The form shown, asked for its own object again, is the caller's to decide: after a change of
-      // selection alone it stands, otherwise it is built again.
-      if(was===next&&there&&!same)continue;
-      // Can this form serve the object? Each part of it is asked. (Which properties differ is worked out
-      // only for a part that names the ones it may take.)
-      let changed=null;let serves=true;
-      for(const b of form.binders){
-        const free=typeof b.free==="function"?b.free():b.free;
-        if(free!=="*"&&(changed??=changedKeys(was,next)).some(k=>!free.includes(k))||b.can&&!b.can(next)){serves=false;break;}
-      }
-      if(!serves)continue;
-      // Does it still stand? What it reads besides the object is as it was, and nothing in it is in use.
-      inputs||=selectionInputs();
-      let stands=inputs.length===built.inputs.length;
-      for(let i=SELECTION_OWN;stands&&i<inputs.length;i++)stands=inputs[i]===built.inputs[i];
-      const S=stands?E.of(d,built.cursor,{project,defs}):null;
-      if(!S?.outside||S.outside.any||S.outside.pours||S.objects.has(was.id)||!(there?atRest(null,panel):form.nodes&&atRest(form.nodes))){forget(form);continue;}
-      // The form is in the panel before its parts take the object: a part may add a row beside what stands there.
-      // (Nothing touched the form while it waited: its tooltips stand, tooltip.js.)
-      if(!there){setAside(panel,overviewStamp);globalThis.WaffleTooltip?.standing?.(form.nodes);panel.replaceChildren(...form.nodes);form.nodes=null;formShown=form;}
-      else panel.querySelector(":scope > .intel-links")?.remove();
-      for(const b of form.binders)b.to(next);
-      // (A field shows a plain value: one that differs is given the new value.)
-      for(const tag of ["input","select"])for(const i of panel.getElementsByTagName(tag)){const k=i._shows;if(k&&next[k]!==was[k])i._show(next[k]);i._rewire?.();}
-      for(const fold of form.folds)fold._rekey();
-      if(list[0]!==form){list.splice(list.indexOf(form),1);list.unshift(form);}
-      built.items=[next];built.cursor=S.cursor;built.inputs=inputs;selectionBuilt=built;
-      gitBlameLine();navEmit("properties");
-      return true;
-    }
-    return false;
-  }
-  // What Properties shows of a board selection: the selected objects, fields of the document, the project and
-  // the library, and of other objects only how many share a union, a group or a via fence, and a tuned
-  // length (those selections are not kept). While the change summary names none of these since the panel
-  // was built, an edit leaves the panel as it is.
-  let selectionBuilt=null;
-  const selectionInputs=()=>[selectionVersion,selected,tool,unit(),defs,currentLayers(),globalThis.WafflePCBLayerBar?.otherLayers(navHost),layer,[...hidden].join("\n"),
-    JSON.stringify(globalThis.WafflePCBEdit?.filters?.pcb),globalThis.WaffleComponentClasses?.filterValue?.(),globalThis.WaffleComponentClasses?.names?.(doc(),project).join("\n"),
-    // The modules that build parts of the panel: one that arrives later adds its rows at the next build.
-    pcbEdit,globalThis.WafflePCBSelectionInspector,globalThis.WaffleViaStack,globalThis.WafflePartInspector,globalThis.WaffleSupportPlace,globalThis.WafflePCBDraw,
-    globalThis.WafflePCBText,globalThis.WaffleSchObjects,globalThis.WaffleLength,globalThis.WaffleViaFence,globalThis.WaffleDocumentInspector,globalThis.WaffleRules,globalThis.WaffleStackup,
-    globalThis.WaffleSchObjectInspector,globalThis.WaffleMultichannel,globalThis.WaffleLibraryStore,globalThis.WaffleGenericPartsUI,globalThis.WafflePCBTextInspector];
-  function selectionStamp(d){
-    const E=globalThis.WaffleEditSummary;
-    if(!E||!pcb()||tool!=="select"||!selectedIds.size||globalThis.WafflePCBDraw?.session)return null;
-    const items=selectedItems(),tuned=!!d.lengthTuning?.meanders?.length;
-    if(items.some(i=>i.unionId||i.groupId||tuned&&i.kind==="track"))return null;
-    const cursor=E.cursor(d,{project,defs});
-    return cursor?.stamp?{doc:d,project,cursor,inputs:selectionInputs(),items}:null;
-  }
-  // Where an object is: what an edit changed of it when it only moved or turned it. Each has its own field
-  // in Properties and nothing else there reads it, so the fields are given the new values and the panel stays.
-  const PLACED=new Set(["x","y","angle"]);
-  function placedOnly(a,b){
-    const keys=[];
-    for(const k in a)if(!(k in b))return null;
-    for(const k in b){
-      if(!(k in a))return null;
-      const u=a[k],v=b[k];
-      if(u===v)continue;
-      if(PLACED.has(k)&&typeof u==="number"&&typeof v==="number")keys.push(k);
-      else if(!(u&&v&&typeof u==="object"&&typeof v==="object"&&JSON.stringify(u)===JSON.stringify(v)))return null;
-    }
-    return keys;
-  }
-  function showPlaced(panel,item,keys){
-    // A field under the caret, one holding a draft, and fields bound to expressions are built again as before.
-    if(!keys.length)return true;
-    if(project.numericExpressions?.length)return false;
-    const N=globalThis.WaffleNumericFields,inputs=[...panel.querySelectorAll("input")],todo=[];
-    for(const k of keys){
-      const shown=inputs.filter(i=>i._shows===k);
-      if(shown.length!==1||shown[0]===document.activeElement||N?.draft?.(shown[0]))return false;
-      todo.push([shown[0],item[k]]);
-    }
-    for(const [input,value] of todo)input._show(value);
-    return true;
-  }
-  function selectionStands(panel,d){
-    const built=selectionBuilt,E=globalThis.WaffleEditSummary;
-    if(!built||!E||built.doc!==d||built.project!==project||panel.querySelector("details[open]:not(.intel-links)"))return false;
-    const inputs=selectionInputs();
-    if(inputs.length!==built.inputs.length||inputs.some((value,i)=>value!==built.inputs[i]))return false;
-    const S=E.of(d,built.cursor,{project,defs});
-    if(!S?.outside||S.outside.any||S.outside.pours)return false;
-    // The fields act on the objects the panel was built for: another object under a selected id is a new panel.
-    const items=selectedItems();
-    if(items.length!==built.items.length||items.some((item,k)=>item!==built.items[k]))return false;
-    // A part's panel says what the part serves (its placement role, support-placement.js), which follows
-    // the other parts: what each is, its nets, its value. A part that only moved or turned leaves that as it was.
-    if(items.some(i=>i.kind==="part"))for(const x of S.objects.values()){
-      if(x.was?.kind!=="part"&&x.now?.kind!=="part")continue;
-      if(!x.was||!x.now||!placedOnly(x.was.item,x.now.item))return false;
-    }
-    let placed=null;
-    for(const id of selectedIds){
-      const x=S.objects.get(id);if(!x)continue;
-      const keys=selectedIds.size===1&&x.was&&x.now&&x.now.item===items[0]?placedOnly(x.was.item,x.now.item):null;
-      if(!keys)return false;
-      placed=keys;
-    }
-    if(placed&&!showPlaced(panel,items[0],placed))return false;
-    built.cursor=S.cursor;return true;
-  }
-  // What a board's collapsed overview shows of its objects. While these stand, an edit leaves the panel as it is.
-  function overviewFacts(d){
-    const counts=documentItems(d)?.counts;if(!counts)return null;
-    const parts=counts.get("part")||0;
-    return [parts,counts.get("track")||0,
-      !parts&&project.documents.some(x=>x.kind==="schematic"&&x.items.some(i=>i.kind==="part")),
-      globalThis.WaffleComponentClasses?.names?.(d,project).join("\n")??""];
-  }
-  // The objects of the other kind of document that carry a part's link: its symbols on the sheets, its
-  // footprints on the boards. A link names a channel after "@"; the objects of that very channel come first,
-  // else every object of the link. They are found through an index of each document's links that the change
-  // summary keeps from edit to edit (WaffleEditSummary.index): selecting a part reads no list.
-  let linkIndex=null;
-  function linkedObjects(d,item){
-    if(!item.link)return [];
-    const M=globalThis.WaffleMultichannel,E=globalThis.WaffleEditSummary,base=l=>M?.baseLink?M.baseLink(l):String(l||"").split("@")[0],want=base(item.link);
-    if(E?.index&&(!linkIndex||linkIndex.M!==M))linkIndex={M,index:E.index({keys:(i,x,f,add)=>{if(i.link)add(base(i.link));},outside:()=>false})};
-    const channel=item.link.includes("@"),exact=[],all=[];
-    for(const x of project.documents){
-      if(x.kind===d.kind)continue;
-      const list=E?.index?linkIndex.index.read(x,{project,defs}).get(want):x.items.filter(y=>y.link&&base(y.link)===want);
-      for(const y of list){if(channel&&y.link===item.link)exact.push([x,y]);if(want)all.push([x,y]);}
-    }
-    return exact.length?exact:all;
-  }
-  // The selected objects, found by the journal's index of the document's items (the list is read only
-  // when the index does not have them all, as before an added object is recorded).
-  function selectedItems(){
-    const d=doc(),byId=selectedIds.size?documentItems(d)?.byId:null,out=[];
-    if(byId)for(const id of selectedIds){const i=byId.get(id);if(i)out.push(i);}
-    return out.length===selectedIds.size?out:d.items.filter(i=>selectedIds.has(i.id));
-  }
-  function gitBlameLine(){const H=globalThis.WaffleHost,L=globalThis.WaffleLazy;if(!(H?.gitQuery&&H.folderGitGrant||H?.historyQuery&&H.historyPath)||!L||selectedIds.size>1)return;const item=active(),panel=$("inspector");if(!item||!panel)return;
-    (globalThis.WaffleBlame?Promise.resolve():L.need("WaffleBlame")).then(()=>{if(active()===item&&panel.isConnected)globalThis.WaffleBlame?.inspector(panel,navHost,item);},()=>{});}
-  function documentControls(panel,title,render){
-    disclosure(panel,title,s=>{
-      if(globalThis.WaffleDocumentInspector)render(globalThis.WaffleDocumentInspector,s);
-      else globalThis.WaffleLazy?.appendOnLoad("WaffleDocumentInspector",s,render,info);
-    });
-  }
-  function inspectBody(panel){
-    // A lazy extension or selection refresh can rebuild the panel before the browser's toggle event.
-    for(const details of panel.querySelectorAll("details[data-disclosure-key]")){
-      const key=details._key();
-      if(details.open)expanded.add(key);else expanded.delete(key);
-      details.ontoggle=null;
-    }
-    panel.replaceChildren();let item=active(),last=null;const d=doc();if(d.kind==="panel"){globalThis.WafflePanel?.inspect(panel,navHost);return;}if(d.kind==="drawing"&&globalThis.WaffleDrawing){WaffleDrawing.inspect(panel,navHost);return;}pcbEdit?.filterBar(panel);if(pcb()&&globalThis.WafflePCBDraw?.inspectTool(panel))return;
-    if(fieldSel&&d.kind==="schematic"&&SF()?.inspect(panel,{doc,defs:()=>defs,edit:(fn,touched)=>edit(fn,undefined,touched),field,section,row,select:id=>{choose(id);inspect();syncTools();draw();}},fieldSel))return;
-    if(d.kind==="schematic" && selectedIds.size===1 && globalThis.WaffleReviewNotes?.inspect(panel,item,navHost))return;
-    const availableCopper=()=>currentLayers();
-    if(selectedIds.size>1){
-      // (The selected objects are found through the journal's index, in the order they were selected.)
-      const s=section(panel,selectedIds.size+" objects selected"),counts=new Map(),items=selectedItems();
-      for(const obj of items){const k=globalThis.WaffleSchObjects?.isFrame(obj)?"frame":obj.kind;counts.set(k,(counts.get(k)||0)+1);}
-      for(const [kind,n] of counts)row(s,propLabel[kind]||kind,String(n));
-      // A whole via fence is selected (clicking one fence via selects its group): fence properties.
-      const fenceId=pcb()&&globalThis.WaffleViaFence?WaffleViaFence.fenceOfSelection(d,selectedIds,items):null;
-      const meanderId=!fenceId&&pcb()&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength?WaffleLength.meanderOfSelection(d,selectedIds,items):null;
-      if(fenceId)WaffleViaFence.inspector(panel,{...fenceCtx(),fenceId});
-      else if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
-      else pcbEdit?.inspectMulti(panel,s);
-      return;
-    }
-    if((routing()&&pcb())||tool==="via"){
-      const options=availableCopper().filter(name=>!hidden.has(name));
-      const changeLayer=v=>{if(routeSession){routerLayer(v);return;}if(chain.length){chain=[];routeStops=[];routeNet="";info("Layer changed. Click to start a new route.");}layer=v;};
-      if(!options.includes(layer))changeLayer(options[0]||"");
-      const s=section(panel,toolName(tool));
-      field(s,"Copper layer",layer,v=>{changeLayer(v);syncLayerControl();inspect();draw();},{values:options}).disabled=!options.length;
-      if(routing())field(s,unitLabel("Width"),routeWidth,v=>{routeWidth=v;routeWidthSet=true;routeSession?.setWidth?.(v);routePointer=null;draw();},{length:true,min:.001});
-      field(s,"Net",routeNet,v=>{routeNet=v;},{allowEmpty:true});}
-    if(item){
-      // A form built for one object serves the next of its kind (showForm). This part of it reads the object's
-      // kind and where it is, and takes the next object as its own; a part's rows are given the next part's
-      // values (whatNext), and a row whose make-up differs is made again in its place. The parts built
-      // elsewhere say the same for themselves (bound): one that says nothing ends the form's keeping.
-      const titleOf=i=>i.kind==="part"?i.ref:globalThis.WaffleSchObjects?.isFrame(i)?"Frame":i.calculation?"Calculation":propLabel[i.kind]||"Object";
-      const board=pcb()&&item.kind==="part",title=titleOf(item);
-      const formed=pcb()&&(item.kind==="via"||item.kind==="track"||item.kind==="graphic"||item.kind==="polygon"||item.kind==="label"||item.kind==="pad"||board)&&!item.calculation,placed="x" in item,arc=!!A.pathArc(item),whatNext=[];
-      let def=defs.get(item.def);
-      if(formBuilding){
-        if(formed)formBuilding.binders.push({free:"*",can:next=>!next.calculation&&("x" in next)===placed&&!!A.pathArc(next)===arc&&(board?!!defs.get(next.def):titleOf(next)===title),
-          to:next=>{item=next;def=defs.get(item.def);for(const show of whatNext)show();}});
-        else formBuilding.ok=false;
-      }
-      const bound=fn=>{const f=formBuilding;if(!f){fn();return;}const n=f.binders.length;fn();if(f.binders.length===n)f.ok=false;};
-      const editItem=(fn,label,touched)=>edit(fn,label,touched??[item]);const s=section(panel,title);
-      // group(key): a named section in a fixed order, whoever asks first; another key is s. A module that
-      // loads after shell.js has made the section collapsible gets its body, so its rows collapse too.
-      // (A group follows the nearest group before it that stands beside the object's section: one that its
-      // owner moved into a section is not a place for the next.)
-      const order=board?["Placement","Show on board","3D body","Parameters","Web links"]:item.kind==="part"?["Web links"]:pcb()&&item.kind==="track"?["Mask expansion"]:[],at={};
-      const group=(key,node)=>{if(!order.includes(key))return s;const g=at[key]||=((order.slice(0,order.indexOf(key)).reverse().map(k=>at[k]).find(n=>n&&n.parentNode===s.parentNode)||s).after(node||=section(document.createDocumentFragment(),key)),node);
-        return g.querySelector(":scope > .ui-collapse > .ui-collapse-content")||g;};
-      let linkedParts=null;
-      if(item.kind==="part"){
-        if(pcb()&&!globalThis.WaffleSupportPlace)globalThis.WaffleLazy?.need?.("WaffleSupportPlace").catch(()=>{});
-        const activeFp=board?A.resolveFootprint(def,item):null,fps=A.footprintsOf(def);
-        const lib=board?["Footprint",activeFp?.name||def.name]:["Symbol",def.name];
-        if(!board)row(s,...lib);
-        field(s,"Designator",item.ref,v=>{const share=A.canShareDesignator?A.canShareDesignator(doc(),item,v,defs):{ok:!doc().items.some(i=>i!==item&&i.kind==="part"&&i.ref===v),link:null};if(!share.ok){info("This designator is already in use.");inspect();return;}editItem(()=>{item.ref=v;if(share.link)item.link=share.link;});},{key:"ref"});
-        // (The unit a comment is read in follows the part: its family, else the letter its designator begins with.)
-        field(s,"Comment",item.value,v=>editItem(()=>{item.value=v;}),{allowEmpty:true,key:"value",valueUnit:true,
-          numericUnit:()=>({R:"Ω",C:"F",L:"H"})[String(defs.get(item.def)?.prefix || item.ref || "").charAt(0).toUpperCase()]});
-        if(board){
-          // The footprints the part can take: a choice of several, or the name of the one.
-          const footprint=parent=>{
-            const activeFp=A.resolveFootprint(def,item),fps=A.footprintsOf(def);
-            if(fps.length>1){
-              const fpSel=field(parent,"Footprint",activeFp?.name||fps[0].name,v=>{
-                if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Change footprint")){inspect();return;}
-                editItem(()=>{
-                  const isDef=def.footprint&&String(def.footprint.name||"").trim().toUpperCase()===String(v).trim().toUpperCase();
-                  if(isDef)delete item.footprintName;else item.footprintName=v;
-                  if(item.pinNets){const next=A.resolveFootprint(def,item);const keep=new Set((next?.pads||[]).map(p=>String(p.number)));item.pinNets=Object.fromEntries(Object.entries(item.pinNets).filter(([k])=>keep.has(k)));}
-                });
-              },{values:fps.map(f=>f.name)});
-              fpSel.dataset.partFootprint="1";
-            }else row(parent,"Footprint",activeFp?.name||def.name);
-            return parent.lastChild;
-          };
-          let shown=footprint(s),of=def,named=item.footprintName,choice=A.footprintsOf(def).length>1;
-          whatNext.push(()=>{
-            if(def===of&&item.footprintName===named)return;
-            const several=A.footprintsOf(def).length>1;
-            // (The name of the one footprint is written into the row that stands; a choice is made again.)
-            if(!several&&!choice)WaffleNavCommon.setPropertyRow(shown,A.resolveFootprint(def,item)?.name||def.name);
-            else {const made=footprint(document.createDocumentFragment());shown.replaceWith(made);shown=made;}
-            of=def;named=item.footprintName;choice=several;
-          });
-        }
-        let matches=linkedObjects(d,item);
-        linkedParts=matches.map(([,y])=>y).filter(y=>y.kind==="part");
-        const go=async()=>{
-          const owner=doc(), version=selectionVersion;
-          let probe=globalThis.WaffleCrossProbe;
-          try{probe??=await globalThis.WaffleLazy?.need("WaffleCrossProbe");}catch{/* use the existing matched component */}
-          if(doc()!==owner||selectionVersion!==version||probe?.probeSelection())return;
-          const [od,oi]=matches[0];selectDocument(od.id);choose(oi.id,true);
-        };
-        if(board){
-          // The section's title is the part's designator; beside it, the way to its symbol when it has one.
-          const head=s.firstChild,name=head.firstChild||head.appendChild(document.createTextNode(""));let heading=null;
-          const probe=()=>{
-            if(!!matches.length===!!heading)return;
-            if(heading){heading.replaceWith(head);heading=null;return;}
-            heading=el("div",null,"inspect-section-heading");const b=navButton("",go,"ui-icon-button","Show in schematic");b.append(icon("schematic"));
-            head.replaceWith(heading);heading.append(head,b);
-          };
-          probe();
-          whatNext.push(()=>{
-            name.data=String(item.ref??"");
-            matches=linkedObjects(d,item);linkedParts=matches.map(([,y])=>y).filter(y=>y.kind==="part");probe();
-          });
-        }
-        else if(matches.length)s.append(inspectorButton("Show on board",go));
-        else if(!pcb()){s.append(inspectorButton("Place footprint on board",()=>{focusedPart=item;if(def.footprint)placeLinked(def);else {swapFootprint=item;showLibrary("pcb");}}));}
-      }
-      if(globalThis.WaffleSchObjects){
-        if(item.kind==="part"){
-          // (A part's own schematic rows are built anew for each part.)
-          if(!pcb()){if(formBuilding)formBuilding.ok=false;WaffleSchObjects.inspector(s,item,schCtx(editItem));}
-          bound(()=>WaffleSchObjects.partParameters(panel,item,def,{...schCtx(editItem),linked:()=>linkedParts,place:node=>group("Web links",node),displace:()=>{delete at["Web links"];}}));
-        }
-        else if(!pcb())WaffleSchObjects.inspector(s,item,schCtx(editItem));
-      }else if(board&&formBuilding)formBuilding.ok=false;
-      if(item.kind==="label"&&pcb()&&globalThis.WafflePCBText)bound(()=>WafflePCBText.inspector(s,item,fn=>editItem(()=>fn(item)),unit(),{info}));
-      else if(item.kind==="label"||item.kind==="netlabel"){if(formBuilding)formBuilding.ok=false;field(s,"Text",item.text,v=>editItem(()=>{item.text=v;if(item.autoName)delete item.autoName;}));}
-      if(!pcb())globalThis.WaffleSchObjects?.directives?.(s,item,schCtx(editItem));
-      if("x" in item){
-        const p=group("Placement");
-        for(const k of ["x","y"])field(p,unitLabel(k.toUpperCase()),item[k],v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Move")){inspect();return;}item.kind==="part"?editTransform(item,{[k]:v}):globalThis.WaffleSchObjects?.isFrame(item)?nudgeSelection(k==="x"?v-item.x:0,k==="y"?v-item.y:0):editItem(()=>{item[k]=v;});},{length:true,key:k});
-        if(item.kind==="part")field(p,"Rotation (°)",item.angle||0,v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Rotate")){inspect();return;}editTransform(item,{angle:v%360});},{number:true,numericUnit:"deg",key:"angle",or:0,period:360});
-      }
-      bound(()=>{if(pcb())globalThis.WafflePCBDraw?.inspectItem(s,item);});
-      bound(()=>pcbEdit?.inspectItem(s,item,group));
-      if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength){const meanderId=WaffleLength.meanderOfSelection(d,[item.id]);if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});}
-      if(item.kind==="part"){
-        const extend=(inspector,target)=>inspector.extend(target,item,def,{pcb:pcb(),unit:unit(),edit:editItem,info,group,definition:i=>defs.get(i.def)});
-        if(globalThis.WafflePartInspector)bound(()=>extend(WafflePartInspector,s));
-        else {if(formBuilding)formBuilding.ok=false;globalThis.WaffleLazy?.appendOnLoad("WafflePartInspector",s,extend,info);}
-        // What the part serves (its placement role) goes after everything else the panel shows.
-        if(board)last=()=>bound(()=>globalThis.WaffleSupportPlace?.inspect?.(panel,item));
-      }
-      if(item.kind==="wire"&&nets().byWire.has(item.id))row(s,"Connected net",nets().byWire.get(item.id));
-      if(item.points && ["wire","track"].includes(item.kind) && !A.pathArc(item)){
-        disclosure(panel,"Vertices",vs=>{item.points.forEach((p,j)=>{const group=el("div",null,"vertex-row");vs.append(group);for(const [axis,k]of ["X","Y"].map((a,k)=>[a,k]))field(group,axis+(j+1),p[k],v=>editItem(()=>p[k]=v),{length:true});});});}
-      
-    }else{
-      const s=section(panel,pcb()?"Board":"Sheet");
-      const b=A.bounds(d.outline);if(pcb()&&b)row(s,"Dimensions",U.value(b[2]-b[0],unit())+" × "+len(b[3]-b[1]));
-      const kind=pcb()?"track":"wire",counts=documentItems(d)?.counts;
-      let parts=counts?.get("part")||0,lines=counts?.get(kind)||0;
-      if(!counts)for(const i of d.items){if(i.kind==="part")parts++;else if(i.kind===kind)lines++;}
-      row(s,"Components",String(parts));row(s,pcb()?"Tracks":"Wires",String(lines));
-      {/* integ-next: the next step on an empty sheet or board */const sch=pcb()&&!parts&&project.documents.some(x=>x.kind==="schematic"&&x.items.some(i=>i.kind==="part"));
-        const next=pcb()?(!parts&&sch?["This board has no components yet. Pull them in from the schematic.","Update PCB Document (Design › Update PCB Document…)","eco"]:!parts?["Empty board. Place a component, or draw on a schematic first.","Place Component (P, C)","library"]:!d.outline.length?["Set the board shape before routing.","Define Board Shape…","board-wizard"]:null)
-          :!d.items.length?["Empty sheet. Place a component to start, then wire it up.","Place Component (P, P)","library"]:null;
-        if(next)s.append(el("p",next[0],"side-note empty-hint"),inspectorButton(next[1],next[2]));}
-      if(pcb()&&!d.outline.length){/* newfix F17: the wizard once, typed coordinates as the alternative */if(!parts)s.append(inspectorButton("Define Board Shape…","board-wizard"));s.append(inspectorButton("Enter Coordinates…",()=>outlineDialog(d)));}
-      const parentSheet=!pcb()&&globalThis.WaffleHierarchy?.parentOf(project,d.id);if(parentSheet)s.append(inspectorButton("Up to "+parentSheet.doc.name+" · "+parentSheet.symbol.name,"sch-hierarchy-up"));
-    }
-    if(!item&&pcb()&&globalThis.WaffleBoardShape&&d.outline.length)disclosure(panel,"Board Shape",s=>{s.classList.add("bsh-section");WaffleBoardShape.properties(s,{doc:d,project,edit:(fn,label,touched)=>edit(fn,undefined,touched),info,pickPoint},{compact:true});});
-    if(pcb())documentControls(panel,"Layers",(ui,s)=>ui.layers(s,{d,defs,view,hidden,availableCopper,btn,el,toggle(k,prune){
-      if(hidden.has(k))hidden.delete(k);else hidden.add(k);
-      if(prune){pruneSelection();syncTools();}inspect();draw();
-    }}));
-    if(!item&&pcb())documentControls(panel,"Connectivity",(ui,s)=>ui.connectivity(s,showUnrouted,el,inspectorButton));
-    if(!item&&!pcb()){
-      const conflicts=nets().nets.filter(n=>n.conflict);
-      if(conflicts.length){const s=section(panel,"Connectivity");s.append(el("p",conflicts.length+" connected net"+(conflicts.length===1?" has":"s have")+" conflicting labels.","side-note"));}
-    }
-    if(!item){
-      documentControls(panel,"Document settings",(ui,s)=>ui.settings(s,{d,project,pcb:pcb(),field,edit:(fn,touched)=>edit(fn,undefined,touched),unitLabel,btn:inspectorButton,el,outlineDialog}));
-      documentControls(panel,"Nets",(ui,s)=>ui.netList(s,{d,pcb:pcb(),nets,highlight,setHighlight,field,row}));
-    }
-    last?.();
   }
   function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents;globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,doc().grid,unit());syncUnits();
     if(structure)renderExplorer();
@@ -2455,7 +1693,7 @@
       for(const pane of panes){pane.view?.invalidate?.();if(pane.view)globalThis.WaffleCanvasGPU?.release?.(pane.view.internals());}
     }
     project=p;current=id;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;if(replacement&&!same)activeEntry.tabState={split:null};}
-    if(replacement&&oldProject&&!history.length&&!future.length&&!workspaceProjects.some(e=>e.project===oldProject))projectCaches.clear(oldProject);
+    if(replacement&&oldProject&&!history.length&&!future.length)workspace.clearProjectCacheIfUnused(oldProject);
     navEmit("replace",replacement&&!same?undefined:{sameProject:true});documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools();
     if(clean){
@@ -3376,9 +2614,10 @@
     L.need("Waffle3D").then(()=>{load3DBusy=false;then();},fail);
   }
   function view3dCtx(){
-    const p=activePane,paneDoc=()=>p===activePane?doc():panes.includes(p)?docById(p.docId):null;
-    return {doc:doc(),defs,defsOf:()=>defs,project,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,units:unit,
-      alive:()=>panes.includes(p),holdIdle:editPipeline?.holdIdle,view2d:()=>p.view?.camera(),folder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:WaffleIO.exportFile,
+    const p=activePane,owner=project,ownerFolder=folder();
+    const paneDoc=()=>project!==owner?null:p===activePane?doc():panes.includes(p)?docById(p.docId):null;
+    return {doc:doc(),defs,defsOf:()=>defs,project:owner,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,units:unit,
+      alive:()=>panes.includes(p)&&project===owner,holdIdle:editPipeline?.holdIdle,view2d:()=>p.view?.camera(),folder:()=>project===owner?folder():ownerFolder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:WaffleIO.exportFile,
       edit:(fn,label,touched)=>{if(p!==activePane&&panes.includes(p))activatePane(p);return edit(fn,label,touched);},
       afterFlip:ids=>followDesignators(ids),
       guardLocked:(ids,label)=>{
@@ -3641,19 +2880,7 @@
         .then(handled=>{if(!handled)fallback();}).catch(error=>info(error.message));
     }else fallback();
   });
-  function flushParkedProjects(reason="exit"){
-    for(const e of workspaceProjects){
-      if(e===activeEntry)continue;
-      if(e.fileSession?.folder&&entryDirty(e))e.fileSession.folder.flushDrafts?.();
-      else if(e.fileSession?.imported){
-        const entries=globalThis.WaffleImportReports?.retainedForSession?.(e.fileSession)
-          ||(e.fileSession.imported.entry?[e.fileSession.imported.entry]:[]);
-        globalThis.WaffleForeignDrafts?.flushParked?.(e.fileSession.imported,e.project,e.revision,entries,entryDirty(e))?.catch?.(()=>{});
-      }else if(e.autosave?.hadPending&&entryDirty(e)&&!e.starter){
-        globalThis.WaffleAutosave?.flushSession?.(e.project,e.autosave,{dirty:true,revision:e.revision,reason})?.catch?.(()=>{});
-      }
-    }
-  }
+  const flushParkedProjects=(reason="exit")=>workspace.flushParked(reason,dirty);
   window.addEventListener("pagehide",()=>{if(dirty)persist();flushParkedProjects("exit");});
   matchMedia("(max-width:620px)").addEventListener?.("change",e=>{
     document.body.classList.toggle("hide-left",e.matches);document.body.classList.toggle("hide-right",e.matches);syncTools();draw();});
@@ -3682,19 +2909,6 @@
   }
   function paneOwner({view,docId,active}){
     return panes.find(p=>p.view===view&&(p===activePane)===active&&(active?current:p.docId)===docId);
-  }
-  // Show a document in the inactive split pane without activating it (cross-probe keeps focus).
-  function showInOther(id){
-    const p=otherPane();if(!p?.view||!docById(id))return false;
-    if(p.docId!==id){
-      globalThis.WaffleCamera?.stopWheel?.(p.view);
-      if(p.state&&docById(p.docId))documentViews.set(p.docId,{view:p.view.camera(),...p.state});
-      const saved=documentViews.get(id);p.docId=id;p.sig="";
-      p.state=saved?{refScale:saved.refScale,hidden:new Set(saved.hidden),layer:saved.layer,layerMode:saved.layerMode}:{refScale:1,hidden:new Set(),layer:"Top",layerMode:"all"};
-      if(saved)p.view.restoreCamera(saved.view);else{p.view.fit(docById(id),defs);p.state.refScale=p.view.scale()||1;}
-      syncSplit();saveSplit();navEmit("panes");
-    }
-    p.version++;schedule();return true;
   }
   function prepareWorkbench(p=project,{starterView=starter}={}){
     const modules=["WafflePCBEdit","WaffleDock","WaffleWireEdit","WaffleTabDrop","WaffleTooltip","WaffleSurfaceMotion","WaffleExtensions"];
@@ -3775,9 +2989,9 @@
       assignSelection(state.selection,state.selection[0]??null);setHighlight(state.netHighlight||"");
       selectComponent();syncTools();inspect();draw();return true;
     },
-    captureWorkspaceSplit(){return splitState&&otherPane()?.docId?{direction:splitState.orientation,ratio:splitState.ratio,secondary:otherPane().docId}:null;},
+    captureWorkspaceSplit(){const s=paneHost.splitState();return s&&otherPane()?.docId?{direction:s.orientation,ratio:s.ratio,secondary:otherPane().docId}:null;},
     async applyWorkspaceSplit(active,split){
-      if(!split){closeSplit(true);if(folder()?.localState.split)saveSplit();}
+      if(!split){closeSplit(true);if(folder()?.localState.split)paneHost.saveSplit();}
       await selectDocument(active);
       if(split)await openSplit(split.direction,split.secondary,{focus:false,ratio:split.ratio});
       refresh();
@@ -3847,9 +3061,7 @@
     addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},routeSessionNow:()=>routeSession,startRoute(s){const p=pointer;resetTools();pointer=p;tool="route";routeSession=s;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();draw();},
     registerAction(id,f){navActions.set(id,f);},
     // integ-ui: the Properties panel's row helpers, so module sections look like the editor's.
-    ui:{section:(p,t)=>section(p,t),row:(p,l,v)=>row(p,l,v),field:(...a)=>field(...a),disclosure:(...a)=>disclosure(...a),button:inspectorButton,
-      // What a part of the Properties form says while it builds, so that the form can serve the next object (showForm).
-      rebinds:binder=>{formBuilding?.binders.push(binder);}},
+    ui:inspectorHost.ui,
     // Autosave and recovery (autosave.js), recent projects (palette.js), board modules that load after first paint (lazy.js).
     // History panel (history-panel.js): the undo states, and jumps of n steps or to an alternate branch's state.
     undoSteps:()=>({history,future}),historyGo:(n,tree)=>undo(n>0,n,tree),
@@ -3857,7 +3069,7 @@
     restoreImportSession:input=>fileUI().then(ui=>ui.restoreImported(input,navHost)),
     showImportReport(result,ids,names,options){const s=fileSession;return WaffleLazy.need("WaffleImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},
     isDirty:()=>dirty,markUnsaved(){dirtyState(true);},openFiles:importFiles,openFilePicker,saveProject:save,
-    moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);backgroundInspect=lazy;try{refresh(lazy,!lazy||name==="WaffleMultichannel");}finally{backgroundInspect=false;}},
+    moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);inspectorHost.withBackground(lazy,()=>refresh(lazy,!lazy||name==="WaffleMultichannel"));},
     async openProject(p,o={}){
       if(workspaceProjects.length===1&&starter&&!o.forceNewSlot)return navHost.replaceProject(p,{force:true,...o});
       const t=o.leave||leave({reason:"activate",settled:true});
@@ -3882,15 +3094,12 @@
       return entry.info(entry===activeEntry);
     },
     activeSession:()=>{syncActiveEntry();return activeEntry;},
-    sessions:()=>{syncActiveEntry();return workspaceProjects.slice();},
+    sessions:()=>{syncActiveEntry();return workspace.sessions();},
     session(target){syncActiveEntry();return target!=null?findProjectEntry(target):activeEntry;},
-    projectCache:(key,create)=>projectCaches.get(project,key,create),
+    projectCache:(key,create)=>workspace.projectCache(project,key,create),
     onProjectScope,
     hasAnyDirty,syncHostDirty,hasNativeFolder,hasOtherNativeBindings,flushParkedProjects,
-    firstReviewImportId:()=>{
-      for(const e of workspaceProjects) if(e.needsForeignReview()) return e.imported.id;
-      return null;
-    },
+    firstReviewImportId:()=>workspace.firstReviewImportId(),
     // o.leave: a transaction the caller began and asked (Close Project); otherwise this replace asks its own.
     // o.force: the caller settled the project's own changes; tabs, notes and notebook editors still ask.
     // A forced or mirror replace asks nobody about the project, so an edit made while the destination loads stops it.

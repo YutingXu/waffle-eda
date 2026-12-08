@@ -59,6 +59,8 @@ SOURCES = [
     ("app/shell/workbench/nav-common.js", "shell", r'"nav-command-centre", ' + STR),
     ("app/shell/workbench/nav-common.js", "shell", r'cc\.append\(svg, el\("span", ' + STR + r'\)'),
     ("app/shell/workbench/editor.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/shell/workbench/pane-host.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/shell/workbench/inspector-host.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/packages/pcb-editing/smart-guides.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/packages/schematic-authoring/sch-place.js", "status", r'(?<!\.)\binfo\(\s*' + STR + r'\s*\)'),
     ("app/shell/project-io-staging/editor-files.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
@@ -136,10 +138,10 @@ SOURCES = [
     *((source, "prefs", r'(?:title: |api\.group\(c, |api\.el\("(?:label|small)", "prf-(?:label|help)", )' + STR) for source in
       ("app/shell/canvas-host/canvas-gpu-pref.js", "app/packages/editor-tools/clip-history.js", "app/packages/history-diff-merge/history-panel.js")),
     ("app/shell/problems-diagnostics/messages.js", "messages", "literals"),
-    ("app/shell/workbench/editor.js", "props", r'\bsection\(\s*panel\s*,\s*(?:pcb\(\)\s*\?\s*' + STR + r'\s*:\s*)?' + STR + r'\s*\)'),
-    ("app/shell/workbench/editor.js", "props", r'\b(?:disclosure|documentControls)\(\s*\w+\s*,\s*' + STR),
+    ("app/shell/workbench/inspector-host.js", "props", r'\bsection\(\s*panel\s*,\s*(?:pcb\s*\?\s*' + STR + r'\s*:\s*)?' + STR + r'\s*\)'),
+    ("app/shell/workbench/inspector-host.js", "props", r'\b(?:disclosure|documentControls)\(\s*\w+\s*,\s*' + STR),
     *((source, "props", r'\b(?:row|field)\(\s*s\s*,\s*' + STR) for source in
-      ("app/shell/workbench/editor.js", "app/*-inspector.js")),
+      ("app/shell/workbench/inspector-host.js", "app/*-inspector.js")),
     ("app/*-inspector.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/shell/workbench/editor-workflows.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
 ]
